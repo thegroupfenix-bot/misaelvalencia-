@@ -54,3 +54,6 @@ El inventario sigue en 21 PR abiertos. Esta comprobación cubre los relacionados
 | [50](https://github.com/thegroupfenix-bot/misaelvalencia-/pull/50) | `a666f2b090fe205a80b61988c4da38c69479855f` | Abierto | Sin ejecuciones devueltas para este SHA |
 
 El PR 174 conserva b97bacf con tres ejecuciones exitosas. Staging ejecuta b97bacf y producción 15074c2, ambos SUCCESS en Railway. La corrección del puente y su prueba de integración siguen pendientes. Se conservaron los flujos de PWA y los seguimientos de los PR 133 y 143.
+
+### Alcance de CI para Comercial y Operaciones, 28 de noviembre
+Verifiqué los trabajos de los PR 178 y 141. Los cuatro resultados verdes corresponden a validación de formularios y sitio estático. Falta evidencia funcional específica de asignación de cotizaciones y de integración de la operación logística en staging. Alta (PR 174) conserva b97bacf sin corrección nueva del puente. Prioridad de liberación: alta, comercial y operaciones, cada flujo con auditoría y prueba de integración en el SHA exacto.
