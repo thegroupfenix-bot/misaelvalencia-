@@ -25,7 +25,7 @@ const STATUS_CFG = {
 };
 
 const INCOTERMS = ["EXW","FCA","CPT","CIP","DAP","DPU","DDP","FAS","FOB","CFR","CIF"];
-const UNITS     = ["kg","TM","litros","unidades","sacos"];
+const UNITS     = ["kg","TM","litros","unidades","sacos","cabezas"];
 const STATUS_LIST = Object.keys(STATUS_CFG);
 
 // ── Shared styles ─────────────────────────────────────────────────────────────
@@ -1091,7 +1091,7 @@ function MisOperaciones({ user, setSubview, setSelectedOpId }) {
 
 export default function OperationsLogistics({ user, setView, showNotif }) {
   const level = rl(user?.role);
-  const isClient = user?.role === "CLIENT";
+  const isClient = user?.role === "CLIENT" || user?.role === "SUPPLIER";
 
   const defaultSubview = isClient ? "mis-operaciones" : "panel";
   const [subview, setSubview]         = useState(defaultSubview);

@@ -17,6 +17,9 @@ import { FinanceView } from "./components/FinanceView.jsx";
 import { TasksView } from "./components/TasksView.jsx";
 import CommercialWorkspace from "./components/CommercialWorkspace.jsx";
 import OperationsLogistics from "./components/OperationsLogistics.jsx";
+import VesselCharter from "./components/VesselCharter.jsx";
+import CargoIntelligence from "./components/CargoIntelligence.jsx";
+import VisualEvidence from "./components/VisualEvidence.jsx";
 import { GosLeadsPanel } from "./components/GosLeadsPanel.jsx";
 import { DRIVE_IMAGES, driveUrl } from "./config/driveImages.js";
 import { validateDocForm } from "./utils/validateDoc.js";
@@ -248,6 +251,9 @@ function Portal() {
         {view === "tasks"        && <TasksView user={user} showNotif={showNotif} />}
         {view === "commercial"   && <CommercialWorkspace user={user} setView={safeSetView} showNotif={showNotif} />}
         {view === "operations-logistics" && <OperationsLogistics user={user} setView={safeSetView} showNotif={showNotif} />}
+        {view === "vessel-charter"      && <VesselCharter user={user} setView={safeSetView} showNotif={showNotif} />}
+        {view === "cargo-intelligence"  && <CargoIntelligence user={user} setView={safeSetView} showNotif={showNotif} />}
+        {view === "visual-evidence"     && <VisualEvidence user={user} setView={safeSetView} showNotif={showNotif} />}
         {view?.startsWith?.("commercial-quote:") && <CommercialWorkspace user={user} setView={safeSetView} showNotif={showNotif} initialQuoteId={view.split(":")[1]} />}
         {view === "audit"        && hasAuditAccess && <AuditLog />}
         {view === "usuarios"     && isDirector && <UsersPanel />}
@@ -367,6 +373,7 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
   const isAdmin          = ADMINS.has(user?.role);
   const isGosRole        = GOS_ROLES.has(user?.role);
   const isMediaOnly      = user?.role === "MEDIA_MANAGER";
+  const isExternal       = user?.role === "CLIENT" || user?.role === "SUPPLIER";
   const isAgentOnly      = user?.role === "AGENTE";
   const hasFinanceAccess = isDirector || ["ACCOUNTING", "TREASURY"].includes(user?.role);
   const hasAuditAccess   = isDirector || user?.role === "AUDIT" || user?.role === "COMPLIANCE";
@@ -384,7 +391,10 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
     ...(!isAgentOnly ? [{ id: "media-center", icon: "ti-photo",            label: "Media Center" }] : []),
     ...(!isMediaOnly ? [{ id: "tasks",        icon: "ti-checklist",        label: "Tareas & Calidad" }] : []),
     ...(!isMediaOnly ? [{ id: "commercial",          icon: "ti-chart-bar",  label: "Comercial" }] : []),
-    ...(!isMediaOnly ? [{ id: "operations-logistics", icon: "ti-ship",       label: "Operaciones" }] : []),
+    ...(!isMediaOnly ? [{ id: "operations-logistics", icon: "ti-ship",       label: "Logística" }] : []),
+    ...(!isMediaOnly && !isExternal ? [{ id: "vessel-charter",      icon: "ti-anchor",     label: "Buques" }] : []),
+    ...(!isMediaOnly && !isExternal ? [{ id: "cargo-intelligence",  icon: "ti-package",    label: "Carga" }] : []),
+    ...(!isMediaOnly ? [{ id: "visual-evidence",     icon: "ti-eye",        label: "Evidencia" }] : []),
     ...(isDirector ? [
       { id: "spa",      icon: "ti-file-certificate", label: "SPA / Contratos" },
       { id: "usuarios", icon: "ti-users",            label: "Usuarios" },
