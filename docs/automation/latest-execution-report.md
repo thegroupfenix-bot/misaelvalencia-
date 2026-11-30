@@ -159,3 +159,16 @@ Ejecución completada para el PR #163 (rama `fix/gos-audit-screen-white-page`). 
 - **Resultados:** `npm run test:pwa` → 2/2. `node --check` de ambos archivos correcto.
 - **NO EJECUTADO:** la suite backend `client-portal-access` (5 casos) no se pudo correr en este runner: Node 24.22.3 no compila `better-sqlite3` 9.6.0 (`npm ci` falla en node-gyp) y la descarga de Node 22 fue denegada. La prueba nueva está sin ejecutar; debe correr en CI/Node 22: `cd glv-connect/backend && node --test --experimental-test-isolation=none tests/client-portal-access.test.js`.
 - Pendiente: validación en staging antes de producción. Sin merge ni despliegue.
+
+## Validación en Node 20 de `5ddae23` (PR 174)
+
+- **SHA validado:** `5ddae2306ce2f3c0f8ab717aa20b66f3d512a272`. No se modificó código: ninguna prueba demostró un fallo.
+- **Runtime:** contenedor Docker `node:20` (Node v20.20.2, igual que ambos stages del Dockerfile), `npm ci` con el lockfile, `better-sqlite3` 9.6.0. Repo montado en `/w`, SQLite aislada y datos `example.invalid`.
+- **Comando:** `cd glv-connect/backend && node tests/<suite>.test.js` (y `node --test tests/<suite>.test.js` donde se indica).
+- **Resultados (Node 20):**
+  - `client-portal-access`: 5/5 (incluye vínculo actual desde BD, cliente sin vínculo 403, inactivo 404, aislamiento A/B y 503 ante fallo de consulta de usuario sin llegar al controlador).
+  - `registration`: 4/4. `kyc-idempotency`: 5/5. `gos-bridge`: 5/5.
+  - `kyc-glv-atomic`: 37/37 y `integration-cross-module`: 18/18 ejecutados directamente con `node`.
+  - Frontend `npx vite build`: correcto. `npm run test:pwa`: 2/2.
+- **Nota de ejecutor:** con `node --test` en Node 20, `kyc-glv-atomic` (1 de 32) e `integration-cross-module` (1 de 17) dan un fallo a nivel de archivo, "Unable to deserialize cloned data due to invalid or unsupported version" (error del ejecutor al serializar la salida, no de una aserción). Ejecutados directamente pasan todos los casos. La bandera `--experimental-test-isolation=none` de entregas previas no existe en Node 20.
+- **No ejecutado:** prueba de correo real, staging, Railway, producción, `alta-integration` (no está en esta rama) ni pruebas de navegador (requieren `playwright-core`). Sin despliegue.
