@@ -1,3 +1,35 @@
+# Latest execution report — bloqueo PWA del PR #141
+
+- **SHA de partida:** a3371fb (rama `claude/gos-operations-cargo-evidence-integration`); referencia `origin/main` fe554dd. Sin merge ni reescritura de historial.
+- **Entorno:** Node v24.22.3 (runner), Chromium del sistema (headless).
+- **Recuperado desde `main` (copia literal, `git checkout origin/main -- …`):** `index.html`, `manifest.webmanifest`, `sw.js`, `.htaccess`, `PWA_INSTALL_GUIDE.md`, `assets/icons/*`, `tests/pwa-security.test.mjs`, `tests/deploy-htaccess.test.mjs`, `package.json` (script `test:pwa`), `.cpanel.yml` (lo exige `deploy-htaccess.test.mjs`), `.github/AI_AUTOMATION_PROTOCOL.md`.
+- **Conservado:** toda la integración de Logística/Buques/Carga/Evidencia (`glv-connect/` sin cambios).
+- **No recuperado a propósito:** `.github/workflows/*` (restricción de permisos), `assets/js/glv-forms.js` (cambio de verificación KYC fuera de alcance).
+- **Añadido:** `tests/pwa-browser.test.mjs` (regresión de navegador vía CDP, sin dependencias nuevas; no se enlazó a `test:pwa` porque hoy falla).
+
+## Resultados
+| Comando | Resultado |
+|---|---|
+| `npm run test:pwa` | **PASS** (2 archivos, 0 fallos) |
+| `node tests/pwa-browser.test.mjs` | **6/10 PASS, 4 FAIL** (ver abajo) |
+
+Navegador, PASS: botón de escritorio visible + `prompt()` solo tras clic con `beforeinstallprompt`; botón dentro del menú móvil con prompt nativo; instrucciones iOS en iPhone alcanzables; controles ocultos en modo instalado (escritorio y móvil, simulado con override de `matchMedia`); sin overlay PWA a pantalla completa al cargar `index.html` y `registro-clientes.html`; `registro-clientes.html` sin UI PWA ni `position: fixed` + `inset: 0`.
+
+## Fallos reales (también presentes en `main`; no se modificó `index.html` por quedar fuera del alcance «recuperar la implementación vigente»)
+1. **P3** Sin `beforeinstallprompt` no hay control ni guía breve en escritorio (el botón queda `display:none`).
+2. **P4 iPhone** La guía iOS es `.ios-guide-backdrop` (`position: fixed; inset: 0`, fondo oscuro): modal bloqueante, contra el protocolo.
+3. **P4 iPad** (UA iPad, 820 px) y **iPadOS de escritorio** (UA Macintosh + `maxTouchPoints`): no hay entrada de instrucciones; el menú móvil no existe a ese ancho y `isIOS` no detecta iPadOS de escritorio.
+
+## Sin verificar
+- Safari/WebKit real y diálogo nativo real de instalación (Chromium emulado; el evento es sintético).
+- Pruebas de backend/frontend de Logística no se reejecutaron (no se tocó `glv-connect/`; Node 24 no compila better-sqlite3).
+- Workflows de GitHub no modificados ni ejecutados.
+
+## Siguiente paso sugerido
+Corregir en `main` (o en este PR si se autoriza) los puntos 1–3 y enlazar `tests/pwa-browser.test.mjs` a `test:pwa`.
+
+---
+
 # Latest execution report — revisión acotada LIVE_ANIMALS (PR #141)
 
 - **SHA base revisado:** 4984a6032f26441f39b2a437e26c804416a9eb32 (rama `claude/gos-operations-cargo-evidence-integration`)
