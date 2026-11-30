@@ -373,6 +373,7 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
   const isAdmin          = ADMINS.has(user?.role);
   const isGosRole        = GOS_ROLES.has(user?.role);
   const isMediaOnly      = user?.role === "MEDIA_MANAGER";
+  const isExternal       = user?.role === "CLIENT" || user?.role === "SUPPLIER";
   const isAgentOnly      = user?.role === "AGENTE";
   const hasFinanceAccess = isDirector || ["ACCOUNTING", "TREASURY"].includes(user?.role);
   const hasAuditAccess   = isDirector || user?.role === "AUDIT" || user?.role === "COMPLIANCE";
@@ -390,9 +391,9 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
     ...(!isAgentOnly ? [{ id: "media-center", icon: "ti-photo",            label: "Media Center" }] : []),
     ...(!isMediaOnly ? [{ id: "tasks",        icon: "ti-checklist",        label: "Tareas & Calidad" }] : []),
     ...(!isMediaOnly ? [{ id: "commercial",          icon: "ti-chart-bar",  label: "Comercial" }] : []),
-    ...(!isMediaOnly ? [{ id: "operations-logistics", icon: "ti-ship",       label: "Operaciones" }] : []),
-    ...(!isMediaOnly ? [{ id: "vessel-charter",      icon: "ti-anchor",     label: "Buques" }] : []),
-    ...(!isMediaOnly ? [{ id: "cargo-intelligence",  icon: "ti-package",    label: "Carga" }] : []),
+    ...(!isMediaOnly ? [{ id: "operations-logistics", icon: "ti-ship",       label: "Logística" }] : []),
+    ...(!isMediaOnly && !isExternal ? [{ id: "vessel-charter",      icon: "ti-anchor",     label: "Buques" }] : []),
+    ...(!isMediaOnly && !isExternal ? [{ id: "cargo-intelligence",  icon: "ti-package",    label: "Carga" }] : []),
     ...(!isMediaOnly ? [{ id: "visual-evidence",     icon: "ti-eye",        label: "Evidencia" }] : []),
     ...(isDirector ? [
       { id: "spa",      icon: "ti-file-certificate", label: "SPA / Contratos" },
