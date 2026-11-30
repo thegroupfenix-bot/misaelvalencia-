@@ -3655,7 +3655,7 @@ window.addEventListener('scroll', () => {
           mobSlot.innerHTML = '<button class="mob-pwa-install-btn" id="mobIOSBtn" aria-label="Añadir GLV a pantalla de inicio">'
             + DL_ICON + '<span lang-es>Añadir a pantalla de inicio</span><span lang-en>Add to Home Screen</span><span lang-pt-br>Adicionar à tela inicial</span><span lang-ar>إضافة إلى الشاشة الرئيسية</span><span lang-zh>添加到主屏幕</span></button>';
           var iosBtn = document.getElementById('mobIOSBtn');
-          if (iosBtn) iosBtn.addEventListener('click', function() { closeMobMenu(); openGuide('ios'); });
+          if (iosBtn) iosBtn.addEventListener('click', function() { closeMobMenu(); installAction(); });
         } else {
           mobSlot.innerHTML = '<button class="mob-pwa-install-btn" id="mobInstallBtn" aria-label="Instalar GLV">'
             + DL_ICON + '<span lang-es>Instalar GLV</span><span lang-en>Install GLV</span><span lang-pt-br>Instalar GLV</span><span lang-ar>تثبيت GLV</span><span lang-zh>安装 GLV</span></button>';

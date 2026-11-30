@@ -109,6 +109,15 @@ for (const [k, opts] of [['iphone', { w: 390, h: 800, mobile: true, touch: 5 }],
     p.close();
   });
 }
+await scenario('P4b Safari iPhone con beforeinstallprompt sintético: prompt() nativo y sin guía', async () => {
+  const p = await open('/', { w: 390, h: 800, mobile: true, touch: 5, ua: UA.iphone }); await p.evaluate(fire);
+  await p.evaluate(`document.getElementById('navHamburger').click()`);
+  ok(await p.evaluate(visible('#mobIOSBtn')), '#mobIOSBtn not visible on iPhone');
+  await p.evaluate(`document.getElementById('mobIOSBtn').click()`);
+  ok(await p.evaluate('window.__prompted') === 1, 'prompt() not called once from #mobIOSBtn');
+  ok(!(await p.evaluate(visible('.ios-guide-dialog'))), 'guide shown although native prompt was available');
+  p.close();
+});
 await scenario('P5 installed (standalone): all install controls hidden', async () => {
   for (const o of [{}, { w: 390, h: 800, mobile: true, touch: 5 }]) {
     const p = await open('/', { ...o, standalone: true }); await p.evaluate(fire);
