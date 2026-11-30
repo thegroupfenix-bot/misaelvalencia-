@@ -125,3 +125,12 @@ Ejecución completada para el PR #163 (rama `fix/gos-audit-screen-white-page`). 
 - **Responsabilidades:** aprobación del merge y despliegue: propietario del repositorio. Corrección de las acciones abiertas: por asignar por el propietario.
 - No se afirma cumplimiento ni certificación ISO 9001/BASC: este informe solo aporta evidencia técnica parcial.
 
+
+
+## Portal CLIENT — carga infinita (PR 174, base HEAD b97bacf; producción 623e30d es ancestro, sin diferencias previas en frontend ni auth)
+
+- **Causa:** `ClientPortal.jsx` usaba `Promise.all` (perfil + solicitudes); al fallar cualquiera, `catch` fijaba `error` pero `if(!profile)` seguía mostrando "Cargando…" sin salida ni cierre de sesión. Además `authenticate` usaba `linked_client_id` del JWT (token emitido antes del vínculo ⇒ 403 permanente), y `VITE_API_URL` vacío caía por `||` al host antiguo.
+- **Cambios:** `ClientPortal.jsx` (estados loading/success/error/unlinked/expired, timeout 15 s, AbortController, reintento, "Cerrar sesión" siempre visible, fallo parcial de name-change-requests), `api.js` (status en errores, signal), `apiBase.js` nuevo (`""` = mismo origen; ausente = host heredado), `mediaAutoBinding.js`, `middleware/auth.js` (linked_client_id desde BD).
+- **Pruebas (Node 22.23.5, datos `example.invalid`):** `client-portal-access` 4/4 (0/4 sin el cambio en auth.js); `registration` 4/4; `kyc-idempotency` 5/5; `kyc-glv-atomic` 37/37; `integration-cross-module` 18/18; `npm run test:pwa` 2/2; `vite build` correcto; `apiBase.test.mjs` 4/4; navegador (Chromium, API simulada con page.route, build same-origin) `portal-browser.test.mjs` 7/7: vinculado + fallo parcial + reintento, no vinculado, inactivo, sesión vencida, 500, red abortada con recuperación sin recargar, aislamiento A/B.
+- **No probado:** producción, Railway, DB real, login con credenciales reales, timeout de 15 s en navegador (solo abortos), subida de documentos/contraseña en navegador. No toca el puente KYC ni animales vivos (se difirió). Sin despliegue ni cambios de secretos/DB.
+- **Nota:** `portal-browser.test.mjs` requiere `npm i --no-save playwright-core` y no está en CI.

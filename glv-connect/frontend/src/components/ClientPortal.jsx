@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
 
+const PORTAL_TIMEOUT_MS = 15000;
 const card = { background: "#fff", border: "1px solid #e5e7eb", borderRadius: 12, padding: 20, marginBottom: 16 };
 const input = { width: "100%", padding: "10px 12px", border: "1px solid #d1d5db", borderRadius: 8, boxSizing: "border-box", marginTop: 5 };
 
@@ -15,20 +16,76 @@ export default function ClientPortal({ user, logout }) {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
-  const load = async () => {
-    const [p, r] = await Promise.all([api.getClientPortalProfile(), api.getClientNameRequests()]);
-    setProfile(p);
-    setContact({ email: p.email || "", phone: p.phone || "", whatsapp: p.whatsapp || "", address: p.address || "" });
-    setRequests(r);
+  // status: loading | success | error | unlinked | expired
+  const [status, setStatus] = useState("loading");
+  const [loadError, setLoadError] = useState("");
+  const [requestsError, setRequestsError] = useState("");
+  const ctrlRef = useRef(null);
+
+  // Una solicitud con tiempo máximo y cancelación (desmontaje o reintento).
+  const withTimeout = (fn, parent) => {
+    const ctrl = new AbortController();
+    let timedOut = false;
+    const t = setTimeout(() => { timedOut = true; ctrl.abort(); }, PORTAL_TIMEOUT_MS);
+    const onParent = () => ctrl.abort();
+    parent.addEventListener("abort", onParent);
+    return fn(ctrl.signal).catch(e => {
+      if (timedOut) throw new Error("El servidor tardó demasiado en responder.");
+      throw e;
+    }).finally(() => { clearTimeout(t); parent.removeEventListener("abort", onParent); });
   };
-  useEffect(() => { load().catch(e => setError(e.message)); }, []);
+
+  const load = async ({ background = false } = {}) => {
+    ctrlRef.current?.abort();
+    const ctrl = new AbortController();
+    ctrlRef.current = ctrl;
+    if (!background) { setStatus("loading"); setLoadError(""); }
+    try {
+      // El perfil es obligatorio; las solicitudes de cambio de nombre son opcionales (fallo parcial).
+      const [p, r] = await Promise.allSettled([
+        withTimeout(s => api.getClientPortalProfile(s), ctrl.signal),
+        withTimeout(s => api.getClientNameRequests(s), ctrl.signal),
+      ]);
+      if (ctrl.signal.aborted && ctrl !== ctrlRef.current) return;
+      if (p.status === "rejected") throw p.reason;
+      setProfile(p.value);
+      setContact({ email: p.value.email || "", phone: p.value.phone || "", whatsapp: p.value.whatsapp || "", address: p.value.address || "" });
+      if (r.status === "fulfilled") { setRequests(r.value); setRequestsError(""); }
+      else setRequestsError("No se pudo cargar el historial de solicitudes de cambio de razón social. Puede seguir usando el portal.");
+      setStatus("success");
+    } catch (e) {
+      if (ctrl !== ctrlRef.current || e?.name === "AbortError") return;
+      if (e.status === 401) setStatus("expired");
+      else if (e.status === 403 || e.status === 404) setStatus("unlinked");
+      else setStatus("error");
+      setLoadError(e.message || "Error de red");
+    }
+  };
+  useEffect(() => { load(); return () => ctrlRef.current?.abort(); }, []);
 
   const run = async (fn, message) => {
     setError(""); setNotice(""); setSaving(true);
-    try { await fn(); setNotice(message); await load(); } catch (e) { setError(e.message); } finally { setSaving(false); }
+    try { await fn(); setNotice(message); await load({ background: true }); } catch (e) {
+      if (e.status === 401) { setStatus("expired"); setLoadError(e.message); } else setError(e.message);
+    } finally { setSaving(false); }
   };
 
-  if (!profile) return <div style={{ minHeight: "100vh", background: "#f3f4f6", padding: 30, color: "#374151" }}>Cargando portal de clientes...</div>;
+  if (status !== "success" || !profile) {
+    const msgs = {
+      loading: "Cargando portal de clientes...",
+      error: `No se pudo cargar el portal: ${loadError}`,
+      unlinked: "Su usuario no está vinculado a una cuenta de cliente activa. Contacte a GLV; no se concede acceso automáticamente.",
+      expired: "Su sesión venció. Cierre sesión e ingrese de nuevo.",
+    };
+    const bad = status !== "loading";
+    return <main style={{ minHeight: "100vh", background: "#f3f4f6", padding: 30, color: "#374151", fontFamily: "Arial, sans-serif" }}>
+      <p role={bad ? "alert" : "status"} data-testid="portal-state" data-state={status}>{msgs[status] || msgs.error}</p>
+      <div style={{ display: "flex", gap: 10 }}>
+        {(status === "error" || status === "loading") && <button onClick={() => load()} style={{ padding: "9px 12px", cursor: "pointer" }}>Reintentar</button>}
+        <button onClick={logout} style={{ border: "1px solid #1B2A4A", color: "#1B2A4A", background: "#fff", borderRadius: 7, padding: "9px 12px", cursor: "pointer" }}>Cerrar sesión</button>
+      </div>
+    </main>;
+  }
 
   const label = { display: "block", fontSize: 13, fontWeight: 600, color: "#374151", marginTop: 12 };
   return <main style={{ minHeight: "100vh", background: "#f3f4f6", padding: "24px", fontFamily: "Arial, sans-serif", boxSizing: "border-box" }}>
@@ -38,6 +95,7 @@ export default function ClientPortal({ user, logout }) {
         <button onClick={logout} style={{ border: "1px solid #1B2A4A", color: "#1B2A4A", background: "#fff", borderRadius: 7, padding: "9px 12px", cursor: "pointer" }}>Cerrar sesión</button>
       </header>
       {notice && <p style={{ background: "#dcfce7", color: "#166534", padding: 12, borderRadius: 8 }}>{notice}</p>}
+      {requestsError && <p style={{ background: "#fef3c7", color: "#92400e", padding: 12, borderRadius: 8 }}>{requestsError} <button onClick={() => load({ background: true })} style={{ marginLeft: 8, cursor: "pointer" }}>Reintentar</button></p>}
       {error && <p style={{ background: "#fee2e2", color: "#991b1b", padding: 12, borderRadius: 8 }}>{error}</p>}
 
       <section style={card}>

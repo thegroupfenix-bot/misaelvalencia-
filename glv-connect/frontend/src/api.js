@@ -1,4 +1,4 @@
-const BASE = import.meta.env.VITE_API_URL || "https://misaelvalencia-production.up.railway.app";
+import { API_BASE as BASE } from "./apiBase.js";
 
 // Authentication is exclusively via httpOnly cookie set by the server.
 // No token is stored in localStorage or sent in headers from the browser.
@@ -21,7 +21,9 @@ async function request(method, path, body, signal) {
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(err.error || "Error de red");
+    const e = new Error(err.error || "Error de red");
+    e.status = res.status;
+    throw e;
   }
   return res.json();
 }
@@ -45,9 +47,9 @@ export const api = {
   resetPassword:  (token, newPassword) => request("POST", "/auth/reset-password", { token, newPassword }),
 
   // Client portal
-  getClientPortalProfile: () => request("GET", "/client-portal/me"),
+  getClientPortalProfile: (signal) => request("GET", "/client-portal/me", undefined, signal),
   updateClientContact: (data) => request("PATCH", "/client-portal/contact", data),
-  getClientNameRequests: () => request("GET", "/client-portal/name-change-requests"),
+  getClientNameRequests: (signal) => request("GET", "/client-portal/name-change-requests", undefined, signal),
   createClientNameRequest: (data) => request("POST", "/client-portal/name-change-requests", data),
 
   // Documents

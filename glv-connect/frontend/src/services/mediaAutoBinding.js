@@ -1,6 +1,6 @@
 import { api } from "../api.js";
 
-const BASE = import.meta.env.VITE_API_URL || "https://misaelvalencia-production.up.railway.app";
+import { API_BASE as BASE } from "../apiBase.js";
 
 // Authentication is via httpOnly cookie — no token in headers for browser requests.
 function getAuthHeader() {
