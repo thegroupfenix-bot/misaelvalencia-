@@ -68,3 +68,31 @@ test("nombre-solicitudes aislado por cliente y usuario interno no usa el portal"
   assert.equal((await get("/auth/me", cookie(admin, "admin_h", "SUPER_ADMIN"))).status, 200, "acceso interno intacto");
   assert.ok(b);
 });
+
+test("fallo de la consulta de usuario en authenticate → 503 genérico y no se llega al controlador", async () => {
+  const uid = mkUser("cli_fail", "CLIENT", mkClient("Cliente Ficticio H"));
+  const c = cookie(uid, "cli_fail", "CLIENT", { linked_client_id: 1 });
+  const adminJwt = cookie(uid, "cli_fail", "SUPER_ADMIN", { linked_client_id: 1 });
+  const realPrepare = db.prepare.bind(db);
+  const seen = [];
+  db.prepare = (sql) => {
+    seen.push(String(sql));
+    if (/FROM users WHERE id = \?/.test(sql)) throw new Error("SQLITE_BUSY: detalle interno simulado");
+    return realPrepare(sql);
+  };
+  try {
+    for (const ck of [c, adminJwt]) {
+      for (const path of ["/client-portal/me", "/client-portal/name-change-requests", "/auth/me"]) {
+        seen.length = 0;
+        const r = await get(path, ck);
+        assert.equal(r.status, 503, path);
+        assert.deepEqual(r.body, { error: "Servicio no disponible. Intente de nuevo." });
+        assert.ok(!JSON.stringify(r.body).includes("SQLITE"), "sin detalle interno");
+        assert.equal(seen.filter((s) => !/FROM users WHERE id = \?/.test(s)).length, 0, "el controlador no consultó la BD");
+      }
+    }
+  } finally {
+    db.prepare = realPrepare;
+  }
+  assert.equal((await get("/client-portal/me", c)).status, 200, "recupera al volver la BD");
+});
