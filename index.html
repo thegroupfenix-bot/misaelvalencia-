@@ -1422,32 +1422,43 @@ nav {
   color: var(--text);
   padding: 0.4rem;
   line-height: 1;
-  min-width: 40px;
-  min-height: 40px;
+  min-width: 44px;
+  min-height: 44px;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: center;
+  border: 1px solid rgba(137,168,185,0.35);
+  position: relative;
+  z-index: 1;
 }
-@media (max-width: 768px) { .nav-hamburger { display: flex; } }
+.nav-hamburger svg { display: block; }
+@media (max-width: 768px) {
+  .nav-hamburger { display: flex; }
+  nav { min-width: 0; }
+  nav .nav-right { min-width: 0; flex: 1 1 auto; justify-content: flex-end; gap: 0.4rem; }
+  nav .nav-logo { flex: 0 1 auto; min-width: 0; }
+}
 
-/* Mobile menu overlay */
+/* Menú móvil: panel desplegable acotado bajo la barra (sin modal, sin fondo bloqueante) */
 .mob-menu-overlay {
   display: none;
   position: fixed;
-  inset: 0;
-  background: rgba(0,0,0,0.5);
+  top: 68px;
+  right: 8px;
+  left: auto;
+  width: min(320px, calc(100vw - 16px));
+  max-height: calc(100vh - 80px);
+  max-height: calc(100dvh - 80px);
   z-index: 1100;
+  background: rgba(8,26,38,0.98);
+  border: 1px solid rgba(137,168,185,0.25);
+  box-shadow: 0 10px 28px rgba(0,0,0,0.45);
+  overflow-y: auto;
 }
 .mob-menu-overlay.open { display: block; }
+@media (min-width: 769px) { .mob-menu-overlay, .mob-menu-overlay.open { display: none; } }
 .mob-menu-panel {
-  position: absolute;
-  top: 0; right: 0;
-  width: min(320px, 90vw);
-  height: 100%;
-  background: rgba(8,26,38,0.98);
-  backdrop-filter: blur(16px);
-  border-left: 1px solid rgba(137,168,185,0.15);
-  overflow-y: auto;
-  padding: 1.2rem 0 2rem;
+  padding: 0.6rem 0 1rem;
   display: flex;
   flex-direction: column;
 }
@@ -1690,7 +1701,7 @@ nav {
 </nav>
 
 <!-- ─── MOBILE MENU ─── -->
-<div class="mob-menu-overlay" id="mobMenuOverlay" role="dialog" aria-label="Menú de navegación" aria-modal="true">
+<div class="mob-menu-overlay" id="mobMenuOverlay" role="navigation" aria-label="Menú de navegación">
   <div class="mob-menu-panel" id="mobMenuPanel">
     <button class="mob-menu-close" id="mobMenuClose" aria-label="Cerrar menú">✕</button>
     <ul class="mob-menu-links">
@@ -3583,20 +3594,25 @@ window.addEventListener('scroll', () => {
         navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function(){});
       }
 
-      // Hamburger menu
+      // Menú móvil: panel desplegable acotado (sin modal, sin bloqueo de scroll ni de la página)
       function openMobMenu() {
         if (overlay) overlay.classList.add('open');
         if (hamburger) hamburger.setAttribute('aria-expanded', 'true');
-        document.body.style.overflow = 'hidden';
       }
       function closeMobMenu() {
         if (overlay) overlay.classList.remove('open');
         if (hamburger) hamburger.setAttribute('aria-expanded', 'false');
-        document.body.style.overflow = '';
       }
       window.closeMobMenu = closeMobMenu;
-      if (hamburger) hamburger.addEventListener('click', openMobMenu);
-      if (overlay) overlay.addEventListener('click', function(e) { if (e.target === overlay) closeMobMenu(); });
+      if (hamburger) hamburger.addEventListener('click', function() {
+        if (overlay && overlay.classList.contains('open')) closeMobMenu(); else openMobMenu();
+      });
+      document.addEventListener('click', function(e) {
+        if (!overlay || !overlay.classList.contains('open')) return;
+        if (overlay.contains(e.target) || (hamburger && hamburger.contains(e.target))) return;
+        closeMobMenu();
+      });
+      document.addEventListener('keydown', function(e) { if (e.key === 'Escape') closeMobMenu(); });
       if (mobClose) mobClose.addEventListener('click', closeMobMenu);
 
       // Guía de instalación en línea (no modal, no bloqueante)

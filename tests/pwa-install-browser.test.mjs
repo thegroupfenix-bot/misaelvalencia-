@@ -2,7 +2,7 @@
 // Requiere: npm i --no-save playwright-core ; CHROME_PATH=/usr/bin/chromium
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -10,8 +10,14 @@ import { createRequire } from 'node:module';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_CORE || 'playwright-core');
-const html = readFileSync(path.join(root, 'index.html'));
-const server = http.createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(q.url.split('?')[0] === '/' ? html : ''); }).listen(0);
+// Sirve los archivos reales del repositorio (CSS incluido); el tráfico externo (fuentes) se bloquea en el navegador.
+const types = { '.css': 'text/css', '.js': 'text/javascript', '.html': 'text/html', '.json': 'application/json', '.svg': 'image/svg+xml' };
+const server = http.createServer((q, r) => {
+  let u = decodeURIComponent(q.url.split('?')[0]); if (u === '/') u = '/index.html';
+  const f = path.join(root, u);
+  if (f.startsWith(root + path.sep) && existsSync(f) && statSync(f).isFile()) { r.setHeader('content-type', types[path.extname(f)] || 'application/octet-stream'); r.end(readFileSync(f)); }
+  else { r.statusCode = 404; r.end(''); }
+}).listen(0);
 const base = `http://127.0.0.1:${server.address().port}/`;
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] });
 
@@ -65,17 +71,41 @@ await t('prompt nativo solo con clic; cancelar muestra guía; aceptar oculta bot
 
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1';
 const IPAD_DESKTOP = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/17.0 Safari/605.1.15';
-await t('móvil: botón dentro del menú; guía iOS Compartir → Agregar a pantalla de inicio (iPhone)', async () => {
-  const p = await open({ ua: IPHONE, viewport: { width: 390, height: 800 }, touch: true });
-  assert.ok(!(await vis(p, '#pwa-install-nav-btn')));
-  await p.evaluate(() => document.getElementById('navHamburger').click()); // clic programático: en el sandbox sin red el nav desborda (preexistente)
-  assert.ok(await vis(p, '#mobInstallBtn'));
-  await p.click('#mobInstallBtn', { force: true });
-  assert.ok(await vis(p, '#pwaGuideIOS'));
-  const txt = await p.$eval('#pwaGuide', (e) => e.textContent);
-  assert.ok(/Compartir/.test(txt) && /Agregar a pantalla de inicio/.test(txt));
-  assert.ok(!(await vis(p, '#mobMenuOverlay')), 'el menú se cierra al abrir la guía');
-});
+for (const width of [320, 390]) {
+  await t(`móvil ${width}px: hamburguesa visible, toque real abre panel acotado sin overlay; instalar muestra guía iOS`, async () => {
+    const p = await open({ ua: IPHONE, viewport: { width, height: 800 }, touch: true });
+    assert.ok(!(await vis(p, '#pwa-install-nav-btn')));
+    // Visible, dentro del viewport y no tapado por otro elemento
+    const box = await p.$eval('#navHamburger', (e) => { const b = e.getBoundingClientRect(); return { l: b.left, r: b.right, t: b.top, b: b.bottom, w: b.width, h: b.height }; });
+    assert.ok(box.l >= 0 && box.r <= width && box.w >= 40 && box.h >= 40, `hamburguesa dentro del viewport ${JSON.stringify(box)}`);
+    const top = await p.evaluate(({ x, y }) => document.elementFromPoint(x, y).closest('#navHamburger') !== null, { x: (box.l + box.r) / 2, y: (box.t + box.b) / 2 });
+    assert.ok(top, 'la hamburguesa recibe el toque (no está tapada)');
+    // Toque/clic real sobre el control visible (sin invocación programática)
+    await p.tap('#navHamburger');
+    assert.ok(await vis(p, '#mobMenuOverlay'));
+    assert.equal(await p.getAttribute('#navHamburger', 'aria-expanded'), 'true');
+    const m = await p.$eval('#mobMenuOverlay', (e) => { const c = getComputedStyle(e), b = e.getBoundingClientRect(); return { pos: c.position, bg: c.backgroundColor, l: b.left, r: b.right, h: b.height, role: e.getAttribute('role'), modal: e.getAttribute('aria-modal') }; });
+    assert.ok(m.l >= 0 && m.r <= width, 'panel dentro del viewport');
+    assert.ok(m.h < 800, 'panel acotado, no ocupa toda la pantalla');
+    assert.notEqual(m.role, 'dialog'); assert.equal(m.modal, null);
+    assert.equal(await p.evaluate(() => document.body.style.overflow), '', 'no se bloquea el scroll');
+    // La página sigue interactiva: un toque fuera del panel lo cierra
+    await p.touchscreen.tap(8, 700);
+    assert.ok(!(await vis(p, '#mobMenuOverlay')));
+    await p.tap('#navHamburger');
+    await p.tap('#navHamburger');
+    assert.ok(!(await vis(p, '#mobMenuOverlay')), 'segundo toque en la hamburguesa cierra');
+    await p.tap('#navHamburger');
+    await p.keyboard.press('Escape');
+    assert.ok(!(await vis(p, '#mobMenuOverlay')));
+    await p.tap('#navHamburger');
+    await p.tap('#mobInstallBtn');
+    assert.ok(await vis(p, '#pwaGuideIOS'));
+    const txt = await p.$eval('#pwaGuide', (e) => e.textContent);
+    assert.ok(/Compartir/.test(txt) && /Agregar a pantalla de inicio/.test(txt));
+    assert.ok(!(await vis(p, '#mobMenuOverlay')), 'el menú se cierra al abrir la guía');
+  });
+}
 await t('iPadOS en modo escritorio (Macintosh + táctil) recibe la guía iOS; Mac real la genérica', async () => {
   const p = await open({ ua: IPAD_DESKTOP, touch: true }, "Object.defineProperty(navigator,'maxTouchPoints',{get:()=>5});Object.defineProperty(navigator,'platform',{get:()=>'MacIntel'});");
   await p.click('#pwa-install-nav-btn');
@@ -93,7 +123,6 @@ await t('modo standalone oculta botones y guía; appinstalled también', async (
   assert.ok(await vis(p, '#pwaGuide'));
   await p.evaluate(() => window.dispatchEvent(new Event('appinstalled')));
   assert.ok(!(await vis(p, '#pwa-install-nav-btn')) && !(await vis(p, '#pwaGuide')));
-  await p.evaluate(() => document.getElementById('navHamburger').click()); // clic programático: en el sandbox sin red el nav desborda (preexistente)
   assert.ok(!(await vis(p, '#mobInstallBtn')));
 });
 
