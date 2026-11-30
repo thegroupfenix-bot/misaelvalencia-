@@ -51,7 +51,7 @@ async function open(url, { w = 1280, h = 800, mobile = false, ua, touch = 0, sta
   // standalone is simulated by overriding matchMedia (display-mode emulation is not honoured by matchMedia).
   await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(navigator,'maxTouchPoints',{get:()=>${touch}});
     window.addEventListener('beforeinstallprompt',e=>{if(e.isTrusted)e.stopImmediatePropagation()},true);
-    ${standalone ? "const _mm=window.matchMedia.bind(window);window.matchMedia=q=>/display-mode:\\s*standalone/.test(q)?Object.assign(_mm('all'),{matches:true,media:q}):_mm(q);" : ''}` });
+    ${standalone ? "const _mm=window.matchMedia.bind(window);window.matchMedia=q=>{const m=_mm(q);return /display-mode:\\s*standalone/.test(q)?new Proxy(m,{get:(o,k)=>k==='matches'?true:(typeof o[k]==='function'?o[k].bind(o):o[k])}):m};" : ''}` });
   await p.send('Page.navigate', { url: origin + url });
   await new Promise(r => setTimeout(r, 1500));
   return p;
@@ -97,10 +97,15 @@ for (const [k, opts] of [['iphone', { w: 390, h: 800, mobile: true, touch: 5 }],
   await scenario(`P4 Safari ${k}: install instructions reachable and non-blocking`, async () => {
     const p = await open('/', { ...opts, ua: UA[k] });
     await p.evaluate(`(()=>{const h=document.getElementById('navHamburger');if(h&&getComputedStyle(h).display!=='none')h.click()})()`);
-    ok(await p.evaluate(visible('#mobIOSBtn')), 'iOS "Add to Home Screen" entry not available');
-    await p.evaluate(`document.getElementById('mobIOSBtn').click()`);
+    // Entry: the mobile-menu button when the hamburger is shown (<=768px), else the visible navbar button.
+    const entry = (await p.evaluate(visible('#mobIOSBtn'))) ? '#mobIOSBtn' : '#pwa-install-nav-btn';
+    ok(await p.evaluate(visible(entry)), 'install entry not available');
+    await p.evaluate(`document.querySelector('${entry}').click()`);
+    ok(await p.evaluate(`getComputedStyle(document.querySelector('.guide-ios')).display!=='none'`), 'Safari steps not shown');
     ok(await p.evaluate(visible('.ios-guide-dialog')), 'iOS instructions not shown');
     const o = await p.evaluate(overlays); ok(!o.some(x => /ios-?guide/i.test(x)), 'iOS guide is a full-screen overlay: ' + o);
+    await p.evaluate(`document.getElementById('iosGuideClose').click()`);
+    ok(!(await p.evaluate(visible('.ios-guide-dialog'))), 'guide not closable');
     p.close();
   });
 }
