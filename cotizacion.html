@@ -1838,10 +1838,14 @@ function filterCat(cat, btn) {
 // MODAL
 // ════════════════════════════════════════════
 var mProdName = '';
+var mSeq = 0; // contexto del panel: cambia al abrir otro producto o cerrar; invalida envíos/verificaciones previos
 function openModal(name) {
   // Panel integrado en la página: sin fondo, sin bloqueo de scroll ni captura de foco.
   var modal = document.getElementById('quoteModal');
   if (mProdName !== name) {
+    // Otro producto: se descarta cualquier verificación pendiente del anterior y se limpian los datos.
+    mSeq++;
+    if (window.GLVForms && GLVForms.cancelVerification) GLVForms.cancelVerification();
     ['m_n','m_e','m_em','m_t','m_d','m_o'].forEach(function(id) {
       var el = document.getElementById(id);
       if (el) el.value = '';
@@ -1855,26 +1859,38 @@ function openModal(name) {
   if (first) first.focus({preventScroll:true});
 }
 function closeModal() {
+  // Cerrar invalida el envío en curso y retira la verificación, para no dejarla huérfana.
+  mSeq++;
+  if (window.GLVForms && GLVForms.cancelVerification) GLVForms.cancelVerification();
   document.getElementById('quoteModal').classList.remove('show');
 }
 document.addEventListener('keydown', function(e) {
   var modal = document.getElementById('quoteModal');
   if (e.key === 'Escape' && modal && modal.classList.contains('show')) closeModal();
 });
-function modalMsg() {
-  return 'GLV - Solicitud de Cotizacion\n\nProducto: ' + mProdName
-    + '\nNombre: '  + gv('m_n')  + '\nEmpresa: ' + gv('m_e')
-    + '\nEmail: '   + gv('m_em') + '\nWA: '      + gv('m_t')
-    + '\nDestino/Cantidad: ' + gv('m_d') + '\nObservaciones: ' + gv('m_o')
+// Captura inmutable del producto y de los datos de UN envío.
+function modalSnapshot() {
+  return Object.freeze({
+    seq: mSeq, product: mProdName,
+    n: gv('m_n'), e: gv('m_e'), em: gv('m_em'), t: gv('m_t'), d: gv('m_d'), o: gv('m_o')
+  });
+}
+function modalMsg(s) {
+  return 'GLV - Solicitud de Cotizacion\n\nProducto: ' + s.product
+    + '\nNombre: '  + s.n  + '\nEmpresa: ' + s.e
+    + '\nEmail: '   + s.em + '\nWA: '      + s.t
+    + '\nDestino/Cantidad: ' + s.d + '\nObservaciones: ' + s.o
     + '\n\nPor favor enviar precio CIF, specs tecnicas y condiciones de pago.';
 }
 function modalSendWA(){
-  return GLVForms.submit('catalog',{extra:{_product:mProdName},success:function(result){
-    window.open('https://wa.me/573160865294?text='+encodeURIComponent(modalMsg()+'\nNúmero GLV: '+result.code),'_blank');
+  var snap = modalSnapshot();
+  return GLVForms.submit('catalog',{extra:{_product:snap.product},isStale:function(){return snap.seq!==mSeq;},success:function(result){
+    window.open('https://wa.me/573160865294?text='+encodeURIComponent(modalMsg(snap)+'\nNúmero GLV: '+result.code),'_blank');
   }});
 }
 function modalSendEmail(){
-  return GLVForms.submit('catalog',{extra:{_product:mProdName},success:function(result){
+  var snap = modalSnapshot();
+  return GLVForms.submit('catalog',{extra:{_product:snap.product},isStale:function(){return snap.seq!==mSeq;},success:function(result){
 
   }});
 }
@@ -1930,6 +1946,6 @@ window.addEventListener('scroll', function() {
 <p class="media-reference-note" style="margin:0;padding:0.8rem 1.5rem;text-align:center;font-size:0.75rem;color:#94a3b8;background:#0d1724;">Portada para redes sociales: <a href="/imagenes/og-cover.jpg" style="color:inherit;text-decoration:underline;">Imagen de referencia</a>.</p>
 <div class="agri-footer-link"><a href="/agronegocios-fertilizantes"><span lang-es>Agronegocios y Fertilizantes</span><span lang-en>Agribusiness and Fertilizers</span><span lang-pt-br>Agronegócios e Fertilizantes</span><span lang-ar>الأعمال الزراعية والأسمدة</span><span lang-zh>农业与肥料</span></a></div>
 <script src="/assets/js/glv-forms-config.js"></script>
-<script src="/assets/js/glv-forms.js?v=inline-verification-20261201"></script>
+<script src="/assets/js/glv-forms.js?v=inline-verification-20261201b"></script>
 </body>
 </html>

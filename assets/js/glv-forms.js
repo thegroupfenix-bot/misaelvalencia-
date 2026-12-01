@@ -137,6 +137,8 @@
       const payload={...challenge,kind,email:email.value.trim().toLowerCase(),source:spec.source,retryId:id,fields,website:root.querySelector('[name="glv_website"]')?.value || ''};
       const result=await requestJSON(endpointURL(),{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(payload)});
       if(result?.ok===true && result.state==='PENDIENTE'){
+        // Si el panel cambió de contexto mientras llegaba la respuesta (otro producto, cerrado), no se muestra una verificación ajena.
+        if(typeof options.isStale==='function'&&options.isStale())return result;
         status(root,'pendingVerification');showVerification(root,payload,result,options);return result;
       }
       if(!completed(result)){
@@ -157,6 +159,7 @@
     if(window.GLV_FORMS_CONFIG?.endpoint)initChallenge().catch(()=>{});
     new MutationObserver(()=>{statuses.forEach((value,el)=>{el.textContent=(messages[lang()]||messages.es)[value.key]+(value.code||'');el.dir=lang()==='ar'?'rtl':'auto';});}).observe(document.body,{attributes:true,attributeFilter:['class','dir','lang']});
   }
-  window.GLVForms={submit,status};
+  function cancelVerification(){if(verificationPanel)verificationPanel.close();}
+  window.GLVForms={submit,status,cancelVerification};
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })();

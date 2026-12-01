@@ -24,8 +24,8 @@ const panel = '[data-glv-verification]';
 
 async function open(viewport) {
   const ctx = await browser.newContext({ viewport, hasTouch: viewport.width < 500 });
-  const calls = [], bodies = [];
-  await ctx.route('**/*', (route) => {
+  const calls = [], bodies = [], gates = {};
+  await ctx.route('**/*', async (route) => {
     const u = route.request().url();
     if (u.startsWith('http://127.0.0.1')) return route.continue();
     if (u.startsWith('https://script.google.com/')) {
@@ -34,6 +34,7 @@ async function open(viewport) {
       if (req.method() === 'GET') return route.fulfill({ contentType: 'application/json', headers: h, body: JSON.stringify({ ok: true, origin: new URL(u).searchParams.get('origin'), channel: new URL(u).searchParams.get('channel'), issued: Date.now() - 5000, signature: 'sim' }) });
       const body = JSON.parse(req.postData() || '{}');
       calls.push(body.action || 'submit'); bodies.push(body);
+      const g = gates[body.action || 'submit']; if (g) await g.promise; // respuesta demorada
       let out;
       if (!body.action) out = { ok: true, state: 'PENDIENTE', resendAt: new Date(Date.now() + 2000).toISOString() };
       else if (body.verificationCode === GOOD) out = { ok: true, code: GLV, mailStatus: 'SENT', registeredAt: new Date().toISOString() };
@@ -48,7 +49,7 @@ async function open(viewport) {
   await page.waitForFunction(() => window.GLVForms && window.buildCatalog);
   await page.evaluate(() => { document.querySelectorAll('.stab').forEach((b) => { if (/catalogo/.test(b.getAttribute('onclick') || '')) b.click(); }); });
   await page.waitForSelector('.prod-btn-form', { state: 'visible' });
-  return { page, ctx, calls, bodies };
+  return { page, ctx, calls, bodies, gates };
 }
 
 async function layers(page) {
@@ -65,6 +66,61 @@ async function layers(page) {
     }
     return out;
   });
+}
+
+function gate(gates, key) { let release; const promise = new Promise((r) => { release = r; }); gates[key] = { promise, release: () => { delete gates[key]; release(); } }; return gates[key]; }
+const fillA = async (page, tag) => { await page.fill('#m_n', 'Ana ' + tag); await page.fill('#m_e', 'Empresa ' + tag); await page.fill('#m_em', 'ficticio@example.invalid'); await page.fill('#m_d', 'Destino ' + tag); };
+const visible = (page) => page.locator(panel).count();
+
+// A→B con respuestas demoradas: no se mezclan datos ni códigos y no queda verificación huérfana.
+async function contextSwitch(vp) {
+  const name = `${vp.width}px contexto`;
+  const { page, ctx, calls, bodies, gates } = await open(vp);
+  const prods = await page.evaluate(() => Array.from(document.querySelectorAll('.prod-btn-form')).slice(0, 2).map((b) => b.getAttribute('onclick').match(/openModal\('(.*)'\)/)[1]));
+  const [A, B] = prods; assert.notEqual(A, B);
+  const openProd = async (n) => { await page.evaluate((x) => openModal(x), n); };
+  const send = () => page.click('#quoteModal .bg');
+
+  // 1) Cambio de A a B mientras llega la respuesta del envío: no aparece verificación ajena.
+  await openProd(A); await fillA(page, 'A'); let g = gate(gates, 'submit'); await send();
+  await page.waitForFunction(() => document.querySelector('#quoteModal .bg').disabled);
+  await openProd(B);
+  assert.equal(await page.inputValue('#m_n'), '', name + ': datos de A limpiados al abrir B');
+  g.release(); await page.waitForTimeout(600);
+  assert.equal(await visible(page), 0, name + ': sin verificación de A tras cambiar a B');
+  assert.equal(await page.evaluate(() => window.__opened.length), 0);
+  assert.deepEqual(await layers(page), []);
+
+  // 2) Verificación de A visible y se abre B: se retira; B no hereda código ni datos.
+  await page.evaluate(() => closeModal());
+  await openProd(A); await fillA(page, 'A'); await send();
+  await page.waitForSelector(panel, { timeout: 15000 });
+  await openProd(B);
+  assert.equal(await visible(page), 0, name + ': la verificación de A se retira al abrir B');
+  assert.equal(await page.locator('#quoteModal').isVisible(), true);
+  assert.equal((await page.textContent('#mProd')).trim(), B);
+
+  // 3) Cerrar el panel no deja verificación huérfana.
+  await fillA(page, 'B'); await send(); await page.waitForSelector(panel, { timeout: 15000 });
+  await page.click('#quoteModal .modal-close');
+  assert.equal(await visible(page), 0, name + ': cerrar retira la verificación');
+
+  // 4) Verificación de A con respuesta demorada y cambio a B: el WhatsApp lleva SOLO datos de A y su GLV.
+  await openProd(A); await fillA(page, 'A'); await send(); await page.waitForSelector(panel, { timeout: 15000 });
+  await page.fill('#glv-verification-code', GOOD);
+  g = gate(gates, 'verify'); await page.click(`${panel} button[type=submit]`);
+  await page.waitForFunction(() => document.querySelector(`${'[data-glv-verification]'} button[type=submit]`)?.disabled);
+  await openProd(B); await fillA(page, 'B');
+  g.release();
+  await page.waitForFunction(() => window.__opened.length > 0, null, { timeout: 15000 });
+  const url = decodeURIComponent(await page.evaluate(() => window.__opened[0]));
+  assert.ok(url.includes(GLV) && url.includes(A) && url.includes('Ana A') && url.includes('Empresa A'), name + ': mensaje con producto y datos de A');
+  assert.ok(!url.includes(B) && !url.includes('Ana B') && !url.includes('Empresa B'), name + ': sin datos de B en el mensaje de A');
+  assert.equal(await page.inputValue('#m_n'), 'Ana B', name + ': los datos de B siguen intactos');
+  assert.equal(await visible(page), 0);
+  assert.deepEqual(await layers(page), []);
+  await page.evaluate(() => scrollBy(0, 200)); assert.ok(await page.evaluate(() => scrollY) > 0, name + ': página desplazable');
+  await ctx.close(); console.log('  PASS cambio A→B con respuestas demoradas a ' + vp.width + 'px');
 }
 
 const results = [];
@@ -119,5 +175,6 @@ for (const vp of [{ width: 1280, height: 800 }, { width: 390, height: 844 }, { w
   await ctx.close();
   results.push(name); console.log('  PASS cotización del catálogo en panel a ' + name);
 }
+for (const vp of [{ width: 1280, height: 800 }, { width: 390, height: 844 }, { width: 320, height: 640 }]) await contextSwitch(vp);
 await browser.close(); server.close();
 console.log('OK', results.length, 'viewports');
