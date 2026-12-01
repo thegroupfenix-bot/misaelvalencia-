@@ -195,3 +195,11 @@ Ejecución completada para el PR #163 (rama `fix/gos-audit-screen-white-page`). 
   - `node --test tests/glv-forms.test.cjs`: 24/24 (backend Apps Script simulado, sin cambios).
   - Control: con el `glv-forms.js` anterior la prueba nueva falla.
 - **No probado:** Safari/iPad/Android reales; otros formularios que usan el componente (cotizacion, registro-proveedores, home) solo por revisión de código (mismo `showVerification`), no en navegador; Apps Script y GOS reales; contenido en árabe (RTL) en navegador. Sin merge ni despliegue.
+
+## Cotización del catálogo como panel en la página (PR 174, base 1250e84)
+
+- **Cambio:** `#quoteModal` de `cotizacion.html` ya no es una capa fija (`.modal-bg` con `position:fixed; inset:0` y fondo). Ahora es un panel `role="region"` en el flujo, justo bajo `#catalogContainer`, sin fondo, sin bloqueo de scroll (se eliminó `body.style.overflow='hidden'`) y sin captura de foco. Se cierra con ✕ o Escape. Los datos se conservan al cerrar y reabrir el mismo producto. Validación, envío a Apps Script (`GLVForms.submit('catalog')`) y confirmación GLV sin cambios. La verificación de correo se inserta tras el panel.
+- **Pruebas:** `tests/cotizacion-quote-panel-browser.test.mjs` (nueva, incluida en `test:forms-browser`) con HTML/JS reales y Apps Script simulado a 1280, 390 y 320 px: producto, validación sin envío vacío, envío y GLV, cierre/Escape, ausencia de capa fija, página desplazable. `pwa-security` E6 ahora rechaza `.modal-bg` fijo y bloqueo de scroll en `cotizacion.html`.
+- **Comandos** (Node 24.22.3, Chromium del sistema, `playwright-core` fuera del repo): `PLAYWRIGHT_CORE=/tmp/pw/node_modules/playwright-core CHROME_PATH=/usr/bin/chromium npm run test:forms-browser`; `npm run test:pwa`; `NODE_PATH=/tmp/pw/node_modules ... npm run test:pwa-browser`; `node --test tests/glv-forms.test.cjs`.
+- **Resultados:** forms-browser 3/3 (registro) + 3/3 (cotización); test:pwa y glv-forms sin fallos; pwa-browser 6/6. La prueba nueva falla contra el `cotizacion.html` anterior.
+- **No probado:** Safari/iPad/Android reales, Apps Script real, RTL, otros idiomas. La prueba de navegador no está en CI.

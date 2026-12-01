@@ -182,9 +182,9 @@ nav{position:fixed;top:0;left:0;right:0;z-index:1000;background:rgba(8,26,38,0.9
 .prod-btn-form:hover{background:rgba(137,168,185,0.15);}
 
 /* MODAL / QUICK FORM */
-.modal-bg{display:none;position:fixed;inset:0;background:rgba(7,21,31,0.85);z-index:2000;align-items:center;justify-content:center;padding:1.5rem;}
-.modal-bg.show{display:flex;}
-.modal{background:var(--dark2);border:1px solid rgba(137,168,185,0.2);padding:2.5rem;max-width:560px;width:100%;max-height:90vh;overflow-y:auto;position:relative;}
+.modal-bg{display:none;position:static;margin:1.5rem 0;}
+.modal-bg.show{display:block;}
+.modal{background:var(--dark2);border:1px solid rgba(137,168,185,0.2);padding:clamp(1.2rem,4vw,2.5rem);max-width:560px;width:100%;margin:0 auto;box-sizing:border-box;position:relative;}
 .modal-close{position:absolute;top:1rem;right:1rem;background:none;border:none;color:var(--dim);font-size:1.3rem;cursor:pointer;transition:color 0.2s;}
 .modal-close:hover{color:var(--gold);}
 .modal-prod{font-family:"Playfair Display",serif;font-size:1.3rem;font-weight:700;color:var(--white);margin-bottom:0.3rem;}
@@ -867,6 +867,39 @@ nav {
       <button class="cfbtn" onclick="filterCat('otros',this)">📦 <span lang-es>Otros</span><span lang-en>Others</span><span lang-pt-br>Outros</span></button>
     </div>
     <div id="catalogContainer"></div>
+<!-- QUICK QUOTE PANEL (en el flujo de la página, sin capa de pantalla completa) -->
+<div class="modal-bg" id="quoteModal" role="region" aria-labelledby="mProd">
+  <div class="modal">
+    <button type="button" class="modal-close" onclick="closeModal()" aria-label="Cerrar / Close">✕</button>
+    <p style="font-size:0.95rem;font-weight:700;letter-spacing:0.2em;text-transform:uppercase;color:var(--blue);margin-bottom:0.5rem"><span lang-es>Solicitar Cotización</span><span lang-en>Request Quote</span><span lang-pt-br>Solicitar Cotação</span></p>
+    <div class="modal-prod" id="mProd">Producto</div>
+    <p class="modal-sub"><span lang-es>Complete los datos y un agente GLV le responderá en menos de 24 horas con precio, specs técnicas y documentación disponible.</span><span lang-en>Fill in the data and a GLV agent will respond in under 24 hours with price, technical specs and available documentation.</span><span lang-pt-br>Preencha os dados e um agente GLV responderá em menos de 24 horas com preço, especificações técnicas e documentação disponível.</span></p>
+
+    <div class="frow">
+      <div class="fg"><label><span lang-es>Su nombre *</span><span lang-en>Your name *</span><span lang-pt-br>Seu nome *</span></label><input type="text" id="m_n" data-ph-es="Nombre completo" data-ph-en="Full name" data-ph-ar="الاسم الكامل" data-ph-zh="全名" placeholder="Nombre completo"></div>
+      <div class="fg"><label><span lang-es>Empresa *</span><span lang-en>Company *</span><span lang-pt-br>Empresa *</span></label><input type="text" id="m_e" data-ph-es="Su empresa" data-ph-en="Your company" data-ph-ar="شركتك" data-ph-zh="您的公司" placeholder="Su empresa"></div>
+    </div>
+    <div class="frow">
+      <div class="fg"><label>Email *</label><input type="email" id="m_em" placeholder="correo@empresa.com"></div>
+      <div class="fg"><label>WhatsApp</label><input type="tel" id="m_t" placeholder="+000 000 0000"></div>
+    </div>
+    <div class="fg">
+      <label><span lang-es>País destino / Cantidad estimada</span><span lang-en>Destination country / Est. quantity</span><span lang-pt-br>País de destino / Qtd. estimada</span></label>
+      <input type="text" id="m_d" data-ph-es="País · Ej: 2 FCL, 500 MT..." data-ph-en="Country · E.g.: 2 FCL, 500 MT..." data-ph-ar="البلد · مثلاً: 2 FCL، 500 طن..." data-ph-zh="国家 · 例：2个FCL、500吨..." placeholder="País · Ej: 2 FCL, 500 MT...">
+    </div>
+    <div class="fg">
+      <label><span lang-es>Observaciones (Halal, private label, incoterm...)</span><span lang-en>Notes (Halal, private label, incoterm...)</span><span lang-pt-br>Observações (Halal, marca própria, incoterm...)</span></label>
+      <textarea id="m_o" style="min-height:70px" placeholder="Especificaciones adicionales..."></textarea>
+    </div>
+    <div style="display:flex;gap:0.7rem;flex-wrap:wrap">
+      <button class="bg" onclick="modalSendWA()">💬 <span lang-es>Enviar por WhatsApp</span><span lang-en>Send via WhatsApp</span><span lang-pt-br>Enviar via WhatsApp</span></button>
+      <button class="bb wa-green" onclick="modalSendEmail()">📧 Email</button>
+    </div>
+    <p style="font-size:0.95rem;color:var(--dim);margin-top:0.8rem">🔒 <span lang-es>Información confidencial · Respuesta en menos de 24 horas</span><span lang-en>Confidential · Response in under 24 hours</span><span lang-pt-br>Confidencial · Resposta em menos de 24 horas</span></p>
+  </div>
+</div>
+
+
   </div>
 
   <!-- ═══ PANEL 3 — GENERAL QUOTE ═══ -->
@@ -967,38 +1000,6 @@ nav {
     </div>
   </div>
 </aside>
-</div>
-
-<!-- QUICK QUOTE MODAL -->
-<div class="modal-bg" id="quoteModal">
-  <div class="modal">
-    <button class="modal-close" onclick="closeModal()">✕</button>
-    <p style="font-size:0.95rem;font-weight:700;letter-spacing:0.2em;text-transform:uppercase;color:var(--blue);margin-bottom:0.5rem"><span lang-es>Solicitar Cotización</span><span lang-en>Request Quote</span><span lang-pt-br>Solicitar Cotação</span></p>
-    <div class="modal-prod" id="mProd">Producto</div>
-    <p class="modal-sub"><span lang-es>Complete los datos y un agente GLV le responderá en menos de 24 horas con precio, specs técnicas y documentación disponible.</span><span lang-en>Fill in the data and a GLV agent will respond in under 24 hours with price, technical specs and available documentation.</span><span lang-pt-br>Preencha os dados e um agente GLV responderá em menos de 24 horas com preço, especificações técnicas e documentação disponível.</span></p>
-
-    <div class="frow">
-      <div class="fg"><label><span lang-es>Su nombre *</span><span lang-en>Your name *</span><span lang-pt-br>Seu nome *</span></label><input type="text" id="m_n" data-ph-es="Nombre completo" data-ph-en="Full name" data-ph-ar="الاسم الكامل" data-ph-zh="全名" placeholder="Nombre completo"></div>
-      <div class="fg"><label><span lang-es>Empresa *</span><span lang-en>Company *</span><span lang-pt-br>Empresa *</span></label><input type="text" id="m_e" data-ph-es="Su empresa" data-ph-en="Your company" data-ph-ar="شركتك" data-ph-zh="您的公司" placeholder="Su empresa"></div>
-    </div>
-    <div class="frow">
-      <div class="fg"><label>Email *</label><input type="email" id="m_em" placeholder="correo@empresa.com"></div>
-      <div class="fg"><label>WhatsApp</label><input type="tel" id="m_t" placeholder="+000 000 0000"></div>
-    </div>
-    <div class="fg">
-      <label><span lang-es>País destino / Cantidad estimada</span><span lang-en>Destination country / Est. quantity</span><span lang-pt-br>País de destino / Qtd. estimada</span></label>
-      <input type="text" id="m_d" data-ph-es="País · Ej: 2 FCL, 500 MT..." data-ph-en="Country · E.g.: 2 FCL, 500 MT..." data-ph-ar="البلد · مثلاً: 2 FCL، 500 طن..." data-ph-zh="国家 · 例：2个FCL、500吨..." placeholder="País · Ej: 2 FCL, 500 MT...">
-    </div>
-    <div class="fg">
-      <label><span lang-es>Observaciones (Halal, private label, incoterm...)</span><span lang-en>Notes (Halal, private label, incoterm...)</span><span lang-pt-br>Observações (Halal, marca própria, incoterm...)</span></label>
-      <textarea id="m_o" style="min-height:70px" placeholder="Especificaciones adicionales..."></textarea>
-    </div>
-    <div style="display:flex;gap:0.7rem;flex-wrap:wrap">
-      <button class="bg" onclick="modalSendWA()">💬 <span lang-es>Enviar por WhatsApp</span><span lang-en>Send via WhatsApp</span><span lang-pt-br>Enviar via WhatsApp</span></button>
-      <button class="bb wa-green" onclick="modalSendEmail()">📧 Email</button>
-    </div>
-    <p style="font-size:0.95rem;color:var(--dim);margin-top:0.8rem">🔒 <span lang-es>Información confidencial · Respuesta en menos de 24 horas</span><span lang-en>Confidential · Response in under 24 hours</span><span lang-pt-br>Confidencial · Resposta em menos de 24 horas</span></p>
-  </div>
 </div>
 
 <!-- SUBNAV -->
@@ -1838,22 +1839,27 @@ function filterCat(cat, btn) {
 // ════════════════════════════════════════════
 var mProdName = '';
 function openModal(name) {
+  // Panel integrado en la página: sin fondo, sin bloqueo de scroll ni captura de foco.
+  var modal = document.getElementById('quoteModal');
+  if (mProdName !== name) {
+    ['m_n','m_e','m_em','m_t','m_d','m_o'].forEach(function(id) {
+      var el = document.getElementById(id);
+      if (el) el.value = '';
+    });
+  }
   mProdName = name;
   document.getElementById('mProd').textContent = name;
-  ['m_n','m_e','m_em','m_t','m_d','m_o'].forEach(function(id) {
-    var el = document.getElementById(id);
-    if (el) el.value = '';
-  });
-  document.getElementById('quoteModal').classList.add('show');
-  document.body.style.overflow = 'hidden';
+  modal.classList.add('show');
+  modal.scrollIntoView({behavior:'smooth',block:'nearest'});
+  var first = document.getElementById('m_n');
+  if (first) first.focus({preventScroll:true});
 }
 function closeModal() {
   document.getElementById('quoteModal').classList.remove('show');
-  document.body.style.overflow = '';
 }
-document.addEventListener('DOMContentLoaded', function() {
+document.addEventListener('keydown', function(e) {
   var modal = document.getElementById('quoteModal');
-  if (modal) modal.addEventListener('click', function(e) { if (e.target === this) closeModal(); });
+  if (e.key === 'Escape' && modal && modal.classList.contains('show')) closeModal();
 });
 function modalMsg() {
   return 'GLV - Solicitud de Cotizacion\n\nProducto: ' + mProdName

@@ -242,6 +242,9 @@ const indexSource = readFileSync(path.join(root, 'index.html'), 'utf8');
   assert.ok(!/id="iosGuideBackdrop"|beforeinstallprompt/.test(reg), 'registro-clientes.html must not add an install modal');
   const formsJs = readFileSync(path.join(__dirname, '..', 'assets/js/glv-forms.js'), 'utf8');
   assert.ok(!/showModal\s*\(|createElement\('dialog'\)|position:fixed;inset:0|::backdrop/.test(formsJs), 'glv-forms.js verification must be an in-page panel (no showModal/backdrop/fixed inset:0)');
+  const cot = readFileSync(path.join(__dirname, '..', 'cotizacion.html'), 'utf8');
+  assert.ok(!/\.modal-bg\{[^}]*(position:fixed|inset:0)/.test(cot), 'cotizacion.html: .modal-bg must not be a fixed full-screen layer');
+  assert.ok(!/body\.style\.overflow\s*=\s*'hidden'/.test(cot), 'cotizacion.html must not lock scroll');
   console.log('  PASS E6 in-page non-modal install guide present');
 
   // E7: standalone detection present
