@@ -172,3 +172,13 @@ Ejecución completada para el PR #163 (rama `fix/gos-audit-screen-white-page`). 
   - Frontend `npx vite build`: correcto. `npm run test:pwa`: 2/2.
 - **Nota de ejecutor:** con `node --test` en Node 20, `kyc-glv-atomic` (1 de 32) e `integration-cross-module` (1 de 17) dan un fallo a nivel de archivo, "Unable to deserialize cloned data due to invalid or unsupported version" (error del ejecutor al serializar la salida, no de una aserción). Ejecutados directamente pasan todos los casos. La bandera `--experimental-test-isolation=none` de entregas previas no existe en Node 20.
 - **No ejecutado:** prueba de correo real, staging, Railway, producción, `alta-integration` (no está en esta rama) ni pruebas de navegador (requieren `playwright-core`). Sin despliegue.
+
+## Recorrido integrado del alta sobre `87d512f` (PR 174) — SIN EJECUTAR
+
+- **Estado:** el guion se escribió pero **no se ejecutó**. El clasificador de permisos denegó `bash tests/e2e/alta-journey.sh` (Docker con Node 20, Mailpit y Chromium). No se rodeó la denegación ni se ejecutó el recorrido por partes. No hay resultado funcional de este recorrido.
+- **Archivos:** `tests/e2e/alta-journey.sh` (SHA-256 `2e7ddb2fd1582308bfd1dcb08e04484df2dbbbb0e2bbb7752e426914c880db40`) y `tests/e2e/alta-journey.mjs` (SHA-256 `dd240d439b688bda8f340ffda756a3cf45364da7996b583a030b6e3daf8c46cb`). Solo se comprobó sintaxis (`bash -n`, `node --check`).
+- **Qué haría:** GOS en `node:20` con `better-sqlite3` del lockfile, SQLite de archivo y frontend compilado servido por el propio GOS; Mailpit como SMTP real. Registro con código pegado con espacios y reintento (1 cliente/expediente/tarea/evento por GLV), activación por `PATCH /clients/:id/kyc-status`, captura del correo de activación, contraseña definida en el navegador, ingreso con el código GLV, actualización de contacto y aislamiento A/B.
+- **Comando:** `NODE_PATH=/tmp/pw/node_modules CHROME_PATH=/usr/bin/chromium bash tests/e2e/alta-journey.sh` (`npm i playwright-core` en `/tmp/pw`).
+- **Limitación del diseño:** `registro-clientes.html` publica en Apps Script, no en `/registration/*`. El tramo de registro usa la API de GOS, no el formulario. El formulario real con Apps Script sigue sin ejecutarse.
+- **Sospecha sin confirmar:** `routes/registration.js` aún usa `String(code).trim()`, así que un código con espacios internos (`123 456`) probablemente se rechaza. El guion lo cubre; no está corregido.
+- **No ejecutado:** el recorrido, build, `npm run test:pwa` y el staging (deployment `3019e852…`, sin acceso). Sin merge ni despliegue.
