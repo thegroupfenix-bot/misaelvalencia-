@@ -37,6 +37,9 @@
     el.textContent=(messages[lang()] || messages.es)[key]+(code || '');
     el.dir=lang()==='ar'?'rtl':'auto';
   }
+  // Estado visible solo si el contexto del envío sigue vigente (options.isStale); evita que respuestas tardías escriban en otro panel.
+  function statusIf(options,root,key,code){if(typeof options.isStale==='function'&&options.isStale())return;status(root,key,code);}
+  function resetStatus(root){const el=root&&root.querySelector('[data-glv-status]');if(!el)return;statuses.delete(el);el.textContent='';}
   function randomHex() {return Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');}
   function endpointURL() {
     const endpoint=window.GLV_FORMS_CONFIG && window.GLV_FORMS_CONFIG.endpoint;
@@ -98,9 +101,9 @@
       try{
         ready=null;const challenge=await initChallenge();const delay=Math.max(0,3200-(Date.now()-challenge.issued));if(delay)await new Promise(r=>setTimeout(r,delay));
         const response=await requestJSON(endpointURL(),{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({...payload,...challenge,action,verificationCode:action==='verify'?input.value:undefined,attemptId:action==='verify'?retryAttempt.id:undefined})});
-        if(completed(response)){status(root,'success',response.code);dialog.close();if(typeof options.success==='function')options.success(response);return;}
+        if(completed(response)){statusIf(options,root,'success',response.code);dialog.close();if(typeof options.success==='function')options.success(response);return;}
         if(response?.ok&&response.state==='PENDIENTE'){resendAt=Date.parse(response.resendAt)||0;input.value='';retryAttempt=null;message='sent';}
-        else{message=({INVALID_CODE:'invalid',CODE_EXPIRED:'expired',ATTEMPTS_EXHAUSTED:'locked',VERIFICATION_LIMIT:'limit',RESEND_WAIT:'wait'})[response?.error]||'error';if(response?.code)status(root,'review',response.code);if(response?.error==='INVALID_CODE')retryAttempt=null;}
+        else{message=({INVALID_CODE:'invalid',CODE_EXPIRED:'expired',ATTEMPTS_EXHAUSTED:'locked',VERIFICATION_LIMIT:'limit',RESEND_WAIT:'wait'})[response?.error]||'error';if(response?.code)statusIf(options,root,'review',response.code);if(response?.error==='INVALID_CODE')retryAttempt=null;}
       }catch(_){message='error';}finally{busy=false;inFlight=false;render();}
     }
     input.addEventListener('input',()=>{const normalized=input.value.replace(/\D/g,'').slice(0,6);if(input.value!==normalized)input.value=normalized;});
@@ -139,15 +142,15 @@
       if(result?.ok===true && result.state==='PENDIENTE'){
         // Si el panel cambió de contexto mientras llegaba la respuesta (otro producto, cerrado), no se muestra una verificación ajena.
         if(typeof options.isStale==='function'&&options.isStale())return result;
-        status(root,'pendingVerification');showVerification(root,payload,result,options);return result;
+        statusIf(options,root,'pendingVerification');showVerification(root,payload,result,options);return result;
       }
       if(!completed(result)){
-        status(root,result && result.code?'review':'error',result && result.code);return false;
+        statusIf(options,root,result && result.code?'review':'error',result && result.code);return false;
       }
-      status(root,'success',result.code);
+      statusIf(options,root,'success',result.code);
       if(typeof options.success==='function')options.success(result);
       return result;
-    } catch(err){status(root,err.message==='NOT_CONFIGURED'?'setup':'error');return false;}
+    } catch(err){statusIf(options,root,err.message==='NOT_CONFIGURED'?'setup':'error');return false;}
     finally{delete root.dataset.glvSending;inFlight=false;buttons.forEach(([el,disabled])=>{el.disabled=disabled;});}
   }
   function init() {
@@ -160,6 +163,6 @@
     new MutationObserver(()=>{statuses.forEach((value,el)=>{el.textContent=(messages[lang()]||messages.es)[value.key]+(value.code||'');el.dir=lang()==='ar'?'rtl':'auto';});}).observe(document.body,{attributes:true,attributeFilter:['class','dir','lang']});
   }
   function cancelVerification(){if(verificationPanel)verificationPanel.close();}
-  window.GLVForms={submit,status,cancelVerification};
+  window.GLVForms={submit,status,cancelVerification,resetStatus};
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })();

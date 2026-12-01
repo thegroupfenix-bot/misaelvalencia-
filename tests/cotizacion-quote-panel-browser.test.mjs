@@ -70,6 +70,7 @@ async function layers(page) {
 
 function gate(gates, key) { let release; const promise = new Promise((r) => { release = r; }); gates[key] = { promise, release: () => { delete gates[key]; release(); } }; return gates[key]; }
 const fillA = async (page, tag) => { await page.fill('#m_n', 'Ana ' + tag); await page.fill('#m_e', 'Empresa ' + tag); await page.fill('#m_em', 'ficticio@example.invalid'); await page.fill('#m_d', 'Destino ' + tag); };
+const statusText = (page) => page.evaluate(() => (document.querySelector('#quoteModal [data-glv-status]')?.textContent || '').trim());
 const visible = (page) => page.locator(panel).count();
 
 // A→B con respuestas demoradas: no se mezclan datos ni códigos y no queda verificación huérfana.
@@ -88,6 +89,7 @@ async function contextSwitch(vp) {
   assert.equal(await page.inputValue('#m_n'), '', name + ': datos de A limpiados al abrir B');
   g.release(); await page.waitForTimeout(600);
   assert.equal(await visible(page), 0, name + ': sin verificación de A tras cambiar a B');
+  assert.equal(await statusText(page), '', name + ': el estado de B no muestra nada de A tras la respuesta demorada');
   assert.equal(await page.evaluate(() => window.__opened.length), 0);
   assert.deepEqual(await layers(page), []);
 
@@ -117,9 +119,35 @@ async function contextSwitch(vp) {
   assert.ok(url.includes(GLV) && url.includes(A) && url.includes('Ana A') && url.includes('Empresa A'), name + ': mensaje con producto y datos de A');
   assert.ok(!url.includes(B) && !url.includes('Ana B') && !url.includes('Empresa B'), name + ': sin datos de B en el mensaje de A');
   assert.equal(await page.inputValue('#m_n'), 'Ana B', name + ': los datos de B siguen intactos');
+  assert.equal(await statusText(page), '', name + ': el estado visible de B no contiene el GLV de A tras la verificación demorada');
+  assert.ok(!(await page.textContent('#quoteModal')).includes(GLV), name + ': el GLV de A no aparece en el panel de B');
+  await page.evaluate(() => closeModal()); await openProd(B);
+  assert.equal(await statusText(page), '', name + ': al reabrir, sin estado de A');
+  assert.ok(!(await page.textContent('#quoteModal')).includes(GLV));
   assert.equal(await visible(page), 0);
   assert.deepEqual(await layers(page), []);
   await page.evaluate(() => scrollBy(0, 200)); assert.ok(await page.evaluate(() => scrollY) > 0, name + ': página desplazable');
+
+  // 5) Respuesta tardía de revisión (con código) y de error durante el envío de A: no escribe en B ni reaparece al reabrir.
+  for (const mode of ['review', 'error']) {
+    await page.evaluate(() => closeModal());
+    await openProd(A); await fillA(page, 'A'); g = gate(gates, 'submit');
+    await page.route('https://script.google.com/macros/**', async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      await g.promise;
+      const h = { 'access-control-allow-origin': '*' };
+      return route.fulfill({ contentType: 'application/json', headers: h, body: JSON.stringify(mode === 'review' ? { ok: true, code: GLV, mailStatus: 'FAILED' } : { ok: false }) });
+    });
+    await send(); await page.waitForFunction(() => document.querySelector('#quoteModal .bg').disabled);
+    await openProd(B); await fillA(page, 'B');
+    g.release(); await page.waitForTimeout(800);
+    assert.equal(await statusText(page), '', name + ': respuesta tardía (' + mode + ') de A no escribe en B');
+    assert.ok(!(await page.textContent('#quoteModal')).includes(GLV));
+    await page.evaluate(() => closeModal()); await openProd(B);
+    assert.equal(await statusText(page), '', name + ': tras reabrir no reaparece (' + mode + ')');
+    await page.unroute('https://script.google.com/macros/**');
+  }
+  assert.deepEqual(await layers(page), []);
   await ctx.close(); console.log('  PASS cambio A→B con respuestas demoradas a ' + vp.width + 'px');
 }
 
