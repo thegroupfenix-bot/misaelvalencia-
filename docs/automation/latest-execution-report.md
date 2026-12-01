@@ -182,3 +182,16 @@ Ejecución completada para el PR #163 (rama `fix/gos-audit-screen-white-page`). 
 - **Limitación del diseño:** `registro-clientes.html` publica en Apps Script, no en `/registration/*`. El tramo de registro usa la API de GOS, no el formulario. El formulario real con Apps Script sigue sin ejecutarse.
 - **Sospecha sin confirmar:** `routes/registration.js` aún usa `String(code).trim()`, así que un código con espacios internos (`123 456`) probablemente se rechaza. El guion lo cubre; no está corregido.
 - **No ejecutado:** el recorrido, build, `npm run test:pwa` y el staging (deployment `3019e852…`, sin acceso). Sin merge ni despliegue.
+
+## Verificación de correo en línea (sin `dialog`/`showModal`) — base b3a2d5f
+
+- **Causa:** `assets/js/glv-forms.js` creaba un `<dialog>` con `showModal()` y `inset:0`: fondo modal sobre toda la página y foco atrapado.
+- **Cambio:** el paso es ahora un `<section role="region" data-glv-verification>` en el flujo de la página (justo tras el formulario; dentro de la raíz si ésta ya es una capa fija, como `quoteModal`). Sin backdrop, sin foco atrapado, sin bloqueo de scroll. Foco inicial en el código; estado `role=status aria-live=polite`, `aria-invalid`/`aria-describedby` en errores; Escape y «Volver al formulario» cierran. Contrato con Apps Script, reenvío, expiración, intentos, reintento y confirmación GLV sin cambios. Versión de caché del script subida a `inline-verification-20261201` en los 4 HTML que lo cargan (index, cotizacion, registro-clientes, registro-proveedores).
+- **Archivos:** `assets/js/glv-forms.js`, 4 HTML (solo la versión del script), `tests/pwa-security.test.mjs` (rechaza `showModal`, `createElement('dialog')`, `inset:0`, `::backdrop` en glv-forms.js), `tests/registro-clientes-verification-browser.test.mjs` (nuevo), `package.json` (`test:forms-browser`).
+- **Comandos y resultados (Node 24.22.3, Chromium del sistema, playwright-core instalado fuera del repo en /tmp/pw):**
+  - `PLAYWRIGHT_CORE=/tmp/pw/node_modules/playwright-core CHROME_PATH=/usr/bin/chromium npm run test:forms-browser`: 3/3 viewports (1280, 390, 320 px). HTML y JS reales de registro-clientes.html; Apps Script simulado con `page.route`; código incorrecto no confirma, reenvío, retorno al formulario, código correcto muestra `GLV-CL-2026-000001`; sin `dialog`, sin capa fija a pantalla completa, sin scroll bloqueado, sin recorte horizontal, foco inicial en el código y foco no atrapado.
+  - `npm run test:pwa`: 2/2.
+  - `npm run test:pwa-browser`: 6/6 (escritorio, prompt nativo, 320, 390, iPadOS, standalone).
+  - `node --test tests/glv-forms.test.cjs`: 24/24 (backend Apps Script simulado, sin cambios).
+  - Control: con el `glv-forms.js` anterior la prueba nueva falla.
+- **No probado:** Safari/iPad/Android reales; otros formularios que usan el componente (cotizacion, registro-proveedores, home) solo por revisión de código (mismo `showVerification`), no en navegador; Apps Script y GOS reales; contenido en árabe (RTL) en navegador. Sin merge ni despliegue.

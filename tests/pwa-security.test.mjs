@@ -240,6 +240,8 @@ const indexSource = readFileSync(path.join(root, 'index.html'), 'utf8');
   assert.ok(!/document\.body\.style\.overflow\s*=\s*'hidden'/.test(indexSource), 'Mobile menu must not lock page scroll');
   const reg = existsSync(path.join(__dirname, '..', 'registro-clientes.html')) ? readFileSync(path.join(__dirname, '..', 'registro-clientes.html'), 'utf8') : '';
   assert.ok(!/id="iosGuideBackdrop"|beforeinstallprompt/.test(reg), 'registro-clientes.html must not add an install modal');
+  const formsJs = readFileSync(path.join(__dirname, '..', 'assets/js/glv-forms.js'), 'utf8');
+  assert.ok(!/showModal\s*\(|createElement\('dialog'\)|position:fixed;inset:0|::backdrop/.test(formsJs), 'glv-forms.js verification must be an in-page panel (no showModal/backdrop/fixed inset:0)');
   console.log('  PASS E6 in-page non-modal install guide present');
 
   // E7: standalone detection present

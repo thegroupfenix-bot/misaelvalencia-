@@ -75,16 +75,18 @@
   function completed(result){return result?.ok===true && /^GLV-(CL|PRV|COT)-\d{4}-\d{6}$/.test(result.code||'') && result.mailStatus==='SENT';}
   function showVerification(root,payload,result,options){
     if(verificationPanel)verificationPanel.close();
-    const dialog=document.createElement('dialog');
-    dialog.setAttribute('aria-labelledby','glv-verification-title');
-    dialog.style.cssText='box-sizing:border-box;position:fixed;inset:0;margin:auto;width:min(94vw,520px);max-height:90dvh;overflow:auto;padding:clamp(20px,5vw,36px);background:#0b2332;color:#edf3f7;border:1px solid #526b7d;border-radius:12px;font-family:inherit;';
-    dialog.innerHTML='<form><h2 id="glv-verification-title" data-v="title"></h2><p data-v="intro"></p><label for="glv-verification-code" data-v="label"></label><input id="glv-verification-code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" minlength="6" required dir="ltr"><p role="status" aria-live="polite"></p><button type="submit" data-v="verify"></button><button type="button" data-resend></button><button type="button" data-back data-v="back"></button></form>';
-    const form=dialog.querySelector('form'),input=dialog.querySelector('input'),note=dialog.querySelector('[role="status"]'),resend=dialog.querySelector('[data-resend]'),back=dialog.querySelector('[data-back]'),verify=dialog.querySelector('[type="submit"]');
+    // Panel en el flujo de la página (no <dialog>/showModal): sin backdrop, sin foco atrapado y sin bloqueo de desplazamiento.
+    const dialog=document.createElement('section');
+    dialog.setAttribute('role','region');dialog.setAttribute('aria-labelledby','glv-verification-title');dialog.setAttribute('data-glv-verification','');
+    dialog.style.cssText='box-sizing:border-box;position:static;display:block;width:100%;max-width:520px;margin:20px auto;padding:clamp(16px,4vw,32px);background:#0b2332;color:#edf3f7;border:1px solid #526b7d;border-radius:12px;font-family:inherit;';
+    dialog.close=function(){if(!dialog.isConnected)return;clearInterval(dialog._timer);dialog.remove();if(verificationPanel===dialog)verificationPanel=null;};
+    dialog.innerHTML='<form><h2 id="glv-verification-title" data-v="title" tabindex="-1"></h2><p data-v="intro"></p><label for="glv-verification-code" data-v="label"></label><input id="glv-verification-code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" minlength="6" required dir="ltr"><p id="glv-verification-note" role="status" aria-live="polite" data-v-status></p><button type="submit" data-v="verify"></button><button type="button" data-resend></button><button type="button" data-back data-v="back"></button></form>';
+    const form=dialog.querySelector('form'),input=dialog.querySelector('input'),note=dialog.querySelector('[data-v-status]'),resend=dialog.querySelector('[data-resend]'),back=dialog.querySelector('[data-back]'),verify=dialog.querySelector('[type="submit"]');
     input.style.cssText='box-sizing:border-box;display:block;width:100%;margin:12px 0;padding:14px;font:inherit;font-size:24px;letter-spacing:.3em;background:#122f40;color:#fff;border:1px solid #819baa;border-radius:6px;';
     dialog.querySelectorAll('button').forEach(b=>{b.style.cssText='display:block;width:100%;margin-top:12px;padding:12px;font:inherit;cursor:pointer;border:1px solid #819baa;border-radius:6px;background:#17374a;color:#edf3f7;';});
     verify.style.background='#a88e52';verify.style.color='#071c28';
     let busy=false,message='',retryAttempt=null,resendAt=Date.parse(result.resendAt)||0;
-    function render(){const t=verificationText[lang()]||verificationText.es;dialog.dir=lang()==='ar'?'rtl':'ltr';dialog.querySelectorAll('[data-v]').forEach(e=>{e.textContent=t[e.dataset.v];});const seconds=Math.max(0,Math.ceil((resendAt-Date.now())/1000));resend.textContent=seconds?t.wait+' '+seconds+' '+t.seconds:t.resend;resend.disabled=busy||seconds>0;verify.disabled=busy;back.disabled=busy;note.textContent=t[message]||'';}
+    function render(){const t=verificationText[lang()]||verificationText.es;dialog.dir=lang()==='ar'?'rtl':'ltr';dialog.querySelectorAll('[data-v]').forEach(e=>{e.textContent=t[e.dataset.v];});const seconds=Math.max(0,Math.ceil((resendAt-Date.now())/1000));resend.textContent=seconds?t.wait+' '+seconds+' '+t.seconds:t.resend;resend.disabled=busy||seconds>0;verify.disabled=busy;back.disabled=busy;note.textContent=t[message]||'';input.setAttribute('aria-invalid',(message==='invalid'||message==='expired'||message==='locked')?'true':'false');if(message)input.setAttribute('aria-describedby','glv-verification-note');}
     async function action(action){
       if(busy||inFlight)return;
       if(action==='verify'){
@@ -103,9 +105,11 @@
     }
     input.addEventListener('input',()=>{const normalized=input.value.replace(/\D/g,'').slice(0,6);if(input.value!==normalized)input.value=normalized;});
     form.addEventListener('submit',e=>{e.preventDefault();action('verify');});resend.addEventListener('click',()=>action('resend'));back.addEventListener('click',()=>dialog.close());
-    dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
-    const timer=setInterval(render,1000);dialog.addEventListener('close',()=>{clearInterval(timer);dialog.remove();if(verificationPanel===dialog)verificationPanel=null;},{once:true});
-    document.body.appendChild(dialog);verificationPanel=dialog;render();dialog.showModal();input.focus();
+    dialog.addEventListener('keydown',e=>{if(e.key==='Escape'&&!busy){e.preventDefault();dialog.close();}});
+    dialog._timer=setInterval(render,1000);
+    // Si la raíz es ya una capa fija (p. ej. el modal del catálogo), el panel va dentro de ella; si no, justo después del formulario.
+    if(getComputedStyle(root).position==='fixed')root.appendChild(dialog);else root.insertAdjacentElement('afterend',dialog);
+    verificationPanel=dialog;render();input.focus({preventScroll:true});if(dialog.scrollIntoView)dialog.scrollIntoView({block:'nearest'});
   }
   async function submit(kind,options) {
     options=options || {};
