@@ -90,7 +90,8 @@ function fixture(seq, props, fetchImpl) {
     UrlFetchApp: {
       fetch(url, options) {
         fetches.push({ url, options });
-        return fetchImpl ? fetchImpl(url, options, fetches.length) : { getResponseCode: () => 201 };
+        const res = fetchImpl ? fetchImpl(url, options, fetches.length) : { getResponseCode: () => 201 };
+        return { ...res, getContentText: () => JSON.stringify({ok:true,client_id:1,glv_code:JSON.parse(options.payload).glv_code}) };
       },
     },
   };
@@ -195,7 +196,7 @@ test("3. habilitado: HTTPS, sin redirecciones, mismo GLV y retry_id; reintentos 
   assert.equal(done.state, "VERIFICADO");
   f.verifyAgain(code);
   f.verifyAgain(code);
-  assert.equal(f.fetches.length, 3);
+  assert.equal(f.fetches.length, 1, "durable acknowledgement prevents redundant delivery");
   for (const c of f.fetches) {
     assert.equal(c.url, `${GOS_URL}/clients/kyc`);
     assert.equal(c.options.method, "post");
@@ -209,7 +210,7 @@ test("3. habilitado: HTTPS, sin redirecciones, mismo GLV y retry_id; reintentos 
   assert.equal(f.mails.length, 4, "1 código + 3 correos; los reintentos no reenvían");
 
   const statuses = [];
-  for (const c of f.fetches) {
+  for (const c of [f.fetches[0],f.fetches[0],f.fetches[0]]) {
     const r = await replay(f, c);
     statuses.push([r.status, r.body.duplicate === true]);
   }
@@ -230,7 +231,7 @@ test("4. redirecciones 301/302/307/308 quedan FAILED, no se contacta otro destin
     const log = f.gosLog();
     assert.equal(log.length, 1);
     assert.equal(log[0][4], "FAILED");
-    assert.equal(log[0][5], `HTTP_${status}`);
+    assert.equal(log[0][5], "BRIDGE_DELIVERY_PENDING");
   });
 });
 
@@ -242,7 +243,7 @@ test("5. GOS 503 o excepción de UrlFetchApp: el alta se confirma, queda FAILED 
   assert.equal(first.state, "VERIFICADO");
   assert.equal(retry.code, first.code);
   assert.deepEqual(f.gosLog().map((r) => r[4]), ["FAILED", "SENT"]);
-  assert.equal(f.gosLog()[0][5], "HTTP_503");
+  assert.equal(f.gosLog()[0][5], "BRIDGE_DELIVERY_PENDING");
   // Solo el intento aceptado llega al receptor; ambos cuerpos son idénticos.
   assert.equal(f.fetches[0].options.payload, f.fetches[1].options.payload);
   const r = await replay(f, f.fetches[1]);

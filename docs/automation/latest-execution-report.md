@@ -219,3 +219,16 @@ Ejecución completada para el PR #163 (rama `fix/gos-audit-screen-white-page`). 
 - **Pruebas:** `tests/cotizacion-quote-panel-browser.test.mjs` extendida (1280/390/320 px): texto de `[data-glv-status]` de B vacío y sin el GLV de A tras la respuesta demorada de envío y de verificación, y tras cerrar/reabrir; respuestas tardías de revisión (con código) y de error durante el envío de A; WhatsApp solo con datos de A; sin dialog/capa fija/scroll bloqueado.
 - **Comandos** (Node 24.22.3, Chromium del sistema, playwright-core en /tmp/pw): `npm run test:forms-browser` (registro 3/3, cotización 3/3, A→B 3/3); `npm run test:pwa` 2/2; `npm run test:pwa-browser` 6/6; `node --test tests/glv-forms.test.cjs` 24/24. Control: sin los cambios en `glv-forms.js`/`cotizacion.html` la prueba falla ("el estado de B no muestra nada de A…").
 - **No probado:** Safari/iPad/Android reales, Apps Script real, RTL; navegador fuera de CI. Sin merge ni despliegue. SHA: el del commit publicado en la rama.
+
+
+## Alta: puente LIVE y reintento durable, candidato revisado sobre f716521
+
+Causa observada: el puente Apps Script estaba limitado a TEST y el manifiesto carecía de script.external_request. El candidato permite LIVE únicamente con activación explícita y host HTTPS exacto autorizado. Valida acuse JSON con código GLV y client_id, registra PENDING antes del envío, marca SENT tras acuse y permite reintentar pendientes verificados desde función privada o editor del propietario sin repetir correos ni importar históricos automáticamente. El modo TEST sigue rechazando el dominio productivo.
+
+Pruebas locales: node --test tests/glv-forms.test.cjs, 26/26 con Google simulado; npm run test:pwa, 2/2. No prueba de alta real. La suite backend gos-bridge fue adaptada al nuevo acuse, pero no ejecutada en este entorno (Node 24, Docker ausente).
+
+Bloqueos verificados por Railway: producción fe554dd1b0be8285c53cf798ec4541391afefa29, staging 87d512f747e003066c0cf0ccc6aaf78425ee58db. Producción no lista SMTP_HOST, SMTP_USER, SMTP_PASS ni CLIENT_ORIGIN. No se modificaron valores. El editor Apps Script y su despliegue activo no están accesibles aquí. No se activó el puente ni se desplegó este candidato.
+
+Siguiente ejecución: revisar fallo silencioso de sendPasswordResetEmail cuando falta SMTP; probar que portal_invitation.sent no indique envío inexistente. Revisar OTP con espacios internos. Ejecutar integración backend en runtime compatible y recorrido de alta completo. El guion Docker previamente denegado no debe eludir restricciones.
+
+Activación pendiente tras revisión y prueba: actualizar Apps Script conservando configuración existente, autorizar script.external_request con la cuenta propietaria, desplegar nueva versión conservando URL /exec, configurar destino HTTPS/host y aprobación LIVE. Instalar el reintento privado desde cuenta propietaria. Configurar CLIENT_ORIGIN=https://gos.glvservicesexp.com y SMTP mediante campos seguros de Railway. Verificar un registro controlado desde formulario público, correo, código GLV, un único expediente en Leads/KYC, aprobación interna, invitación, contraseña y acceso aislado al portal. Los registros históricos requieren revisión explícita, no se migran automáticamente.
