@@ -58,7 +58,12 @@ async function sendDocumentEmail(doc, agent) {
 }
 
 async function sendPasswordResetEmail(user, resetUrl) {
-  if (!process.env.SMTP_USER || !process.env.SMTP_PASS) return;
+  // Fallo explícito: nunca se reporta un envío que no ocurrió. Los llamadores deciden cómo responder
+  // (recuperación pública: respuesta uniforme antienumeración; invitación de portal: pendiente + auditoría).
+  if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
+    console.warn("[email] SMTP not configured — password reset/invitation email not sent");
+    throw new Error("SMTP_NOT_CONFIGURED");
+  }
 
   const transporter = createTransport();
   const html = `

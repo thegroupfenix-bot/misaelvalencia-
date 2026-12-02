@@ -442,12 +442,14 @@ router.patch("/:id/kyc-status", requireLevel(65), async (req, res) => {
     // para que el cliente defina su propia contraseña, nunca una contraseña temporal.
     let portalInvitation = null;
     if (kyc_status === "ACTIVE_CLIENT") {
+      let inviteTokenHash = null;
       try {
         const activated = db.prepare("SELECT id, glv_code FROM clients WHERE id=?").get(req.params.id);
         const account = db.prepare("SELECT id, username, name, email FROM users WHERE linked_client_id=? AND role='CLIENT' AND active=1").get(activated.id);
         if (account && account.email) {
           const rawToken = crypto.randomBytes(32).toString("hex");
           const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+          inviteTokenHash = tokenHash;
           const now = new Date();
           const expiresAt = new Date(now.getTime() + 60 * 60 * 1000).toISOString().slice(0, 19).replace("T", " ");
           db.prepare("INSERT INTO password_reset_tokens (token_hash, user_id, created_at, expires_at, created_from_ip) VALUES (?, ?, ?, ?, ?)")
@@ -461,10 +463,13 @@ router.patch("/:id/kyc-status", requireLevel(65), async (req, res) => {
         }
       } catch (inviteError) {
         console.error("[CLIENT_PORTAL_INVITATION]", inviteError.message);
-        portalInvitation = { sent: false };
+        // Invitación PENDIENTE (no enviada): sin SMTP, sin CLIENT_ORIGIN o con fallo de transporte.
+        portalInvitation = { sent: false, pending: true };
         try {
+          // El enlace nunca llegó al cliente: se invalida para no dejar un token vivo sin entregar.
+          if (inviteTokenHash) db.prepare("DELETE FROM password_reset_tokens WHERE token_hash=?").run(inviteTokenHash);
           db.prepare("INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)")
-            .run(req.user.username, "CLIENT_PORTAL_INVITATION_FAILED", client.glv_code, client.id, req.ip);
+            .run(req.user.username, "CLIENT_PORTAL_INVITATION_PENDING", client.glv_code, client.id, req.ip);
         } catch (_) {}
       }
     }

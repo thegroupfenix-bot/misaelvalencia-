@@ -134,3 +134,13 @@ test("numeración: mínimo 002356 con base vacía, previo inferior y previo supe
   clear();
   db.pragma("foreign_keys = ON");
 });
+
+test("código pegado con espacios internos y saltos confirma el alta", async () => {
+  const f = { ...form, email: "espacios@example.test", nit: "000000111" };
+  assert.equal((await request(app).post("/registration/request-code").send(f)).status, 200);
+  const code = [...sent].reverse().find(m => m.to.toLowerCase() === f.email.toLowerCase()).code;
+  const spaced = ` ${code.slice(0, 3)} \t${code.slice(3)}\n`;
+  const ok = await request(app).post("/registration/verify-code").send({ email: f.email, code: spaced });
+  assert.equal(ok.status, 201);
+  assert.equal(count("SELECT COUNT(*) n FROM clients WHERE lower(email)=?", f.email), 1);
+});
