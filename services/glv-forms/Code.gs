@@ -277,6 +277,22 @@ function retryPendingGOS_() {
   } finally { lock.releaseLock(); }
 }
 
+// Owner-only visibility of registrations that never reached "SENT" (unverified, REVIEW, WAIT_QUOTA, GOS pending).
+// Read-only: sends nothing and returns NO personal data (no name, email, phone or fields), only row, kind, state and age.
+function pendingRegistrationsReport() {
+  if (Session.getActiveUser().getEmail().toLowerCase() !== GLV_OWNER) throw new Error('OWNER_REQUIRED');
+  var book=SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('GLV_SHEET_ID')), out=[];
+  ['Clientes','Proveedores','Cotizaciones'].forEach(function(name){
+    var rows=book.getSheetByName(name).getDataRange().getValues();
+    for(var i=1;i<rows.length;i++){
+      var r=rows[i], unverified=r[15]==='PENDIENTE', delivery=r[8]!=='SENT', gos=name==='Clientes' && r[24]==='PENDING';
+      if(!r[9] || !(unverified||delivery||gos)) continue;
+      out.push({sheet:name,row:i+1,kind:r[1],glv:r[0]||'',verification:r[15]||'',delivery:r[8],gos:r[24]||'',ageHours:Math.round((Date.now()-new Date(r[2]).getTime())/3600000)});
+    }
+  });
+  return {pending:out.length,items:out};
+}
+
 // The only public RPC. Returns no submitted personal data.
 function submitForm(p) {
   var lock=LockService.getScriptLock(), locked=false, book;
