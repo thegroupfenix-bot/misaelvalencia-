@@ -255,3 +255,54 @@ Activación pendiente tras revisión y prueba: actualizar Apps Script conservand
 - **No ejecutado / sin acceso:** hoja `Proveedores`, `Registro de envíos`, buzones y sitios publicados (no se pudo identificar el envío del 2 de diciembre; acceso faltante: lectura de la hoja con la cuenta propietaria). Suites backend (requieren Node 20), pruebas de navegador, 100 iteraciones en backend, prueba con servicios reales. No se ejecutó nada contra producción.
 - **Pendiente (no implementado):** recepción de proveedores en GOS (tabla, receptor idempotente, puente), aviso interno de pendientes sin verificar, asignación manual de agente y notificación. Alcance separado.
 - **Despliegue/reversión (Apps Script):** pegar `Code.gs` como nueva versión conservando la URL /exec y propiedades; ejecutar `pendingRegistrationsReport` desde el editor con la cuenta propietaria. Reversión: volver a la versión anterior en Implementaciones. Cambio preparado, NO desplegado.
+
+## Recepción de proveedores — auditoría del sitio publicado, receptor GOS y puente (PR 174, base d8c7b25)
+
+**Base:** `d8c7b25`. Cambios preparados, NO desplegados. Sin merge, sin producción, sin secretos, sin tocar automatizaciones ni webhooks.
+
+### Evidencia sobre el incidente (qué se probó y qué no)
+- `glvservicesexp.com/assets/js/glv-forms.js` se descargó (solo lectura, 19 311 bytes): su SHA-256 `3094793b…6554` es **idéntico** al de `assets/js/glv-forms.js` en `origin/main` (`fe554dd`). El sitio publicado usa `fetch` (`?transport=json` para el desafío y POST `text/plain`), **no iframe ni postMessage**, y abre el código de verificación en un `<dialog>`+`showModal()`. `Bridge.html` (iframe/postMessage) ya no lo usa ningún formulario.
+- CSP de `.htaccess`: `connect-src 'self' https://script.google.com https://script.googleusercontent.com` permite el transporte `fetch` (incluida la redirección de Apps Script a `script.googleusercontent.com`). No hay `frame-src` y no hace falta.
+- Contrato de campos: todos los ids requeridos por `GLV_SCHEMA` (`supplier`, `service`, `other`) existen en `registro-proveedores.html`.
+- Falsas confirmaciones: no hay ninguna. `completed()` exige `ok`, GLV con formato `GLV-(CL|PRV|COT)-` y `mailStatus==='SENT'`.
+- **Reproducción aislada** (`tests/proveedores-reception-browser.test.mjs`): el HTML real y el JS publicado (`origin/main`) en Chromium, contra el `Code.gs` del repositorio en `vm`, guardan la fila en `Proveedores` como `PENDIENTE` y abren la verificación para los tres tipos. **No se reproduce un fallo de envío con este código.**
+- **No se pudo reproducir con el código exacto de producción:** el Apps Script activo es la versión 4 del 30/09/2026 y su código no está en el repositorio ni accesible desde este runner. Por tanto **no se demuestra la causa del registro ausente**. Lo que el código sí permite concluir: un envío rechazado antes de guardar (`REQUIRED_FIELDS`, `INVALID_FIELDS`, `SPAM_REJECTED`, `RATE_LIMIT`, `INVALID_ORIGIN`, `TEST_ONLY`, campo >8000 caracteres, cuerpo >45 000) no deja fila en `Proveedores`; solo deja una línea con el código técnico en la hoja **`Errores técnicos`**, y el visitante ve el mensaje genérico «No se pudo confirmar el envío». Pendiente para la sesión propietaria: revisar `Errores técnicos` y `Registro de envíos` (fechas 2 dic) y comparar el código de la versión 4 con `services/glv-forms/Code.gs`. No se atribuye el incidente a OTP pendiente ni a REVIEW.
+
+### Defectos demostrados y corregidos
+1. **Sin persistencia ni visibilidad en GOS para proveedores** (el puente solo enviaba `client`). Nuevo receptor `glv-connect/backend/routes/suppliers.js` montado en `/suppliers`:
+   - `POST /suppliers/intake`: autenticación fail-closed por `X-GLV-Bridge-Key` contra `SUPPLIER_BRIDGE_SECRET` (≥32 caracteres, comparación en tiempo constante, credencial propia, distinta de la de clientes). Sin configuración o credencial inválida → 401 antes de cualquier lectura/escritura.
+   - Idempotente por `glv_code` y `retry_id` (UNIQUE): contenido idéntico → 200 `duplicate`; contenido distinto → 409; no duplica fila, evento de auditoría (`SUPPLIER_APPLICATION_RECEIVED`) ni tarea (`SUPPLIER REVIEW REQUIRED — GLV`).
+   - La solicitud queda `PENDING_REVIEW`: **no aprueba, no activa, no crea usuario ni cliente**. Datos del formulario cifrados con `PII_ENCRYPTION_KEY`.
+   - `GET /suppliers/applications` (COMPLIANCE nivel 65+) lista estado, GLV, tipo, empresa y país, sin correo ni datos del formulario.
+2. **Puente `Code.gs` para `supplier`/`service`/`other`** (apagado por defecto; mismas condiciones que clientes: `GLV_GOS_BRIDGE=ENABLED`, TEST aislado o LIVE con `GLV_GOS_LIVE_APPROVED=YES`, URL HTTPS sin ruta y host permitido) más `GLV_GOS_BRIDGE_SECRET` (≥32). Sin secreto no hay llamada ni marcador. Estado `PENDING/SENT` en las columnas 25-27 de `Proveedores`; `retryPendingGOS_` y `pendingRegistrationsReport` ahora cubren `Proveedores`. El fallo de GOS no bloquea la confirmación al solicitante.
+3. **Primer envío del código fallido → panel sin correo:** si el correo del código fallaba (`UNKNOWN`), reenviar el mismo registro devolvía `PENDIENTE` sin enviar nada. Ahora reintenta el envío (sujeto a la espera de 60 s). Con el código anterior, el paso 6 de la prueba falla.
+
+### Pruebas (datos sintéticos `example.invalid`, Google simulado)
+Runtimes: Node 20.20.2 en contenedor `node:20` con `npm ci` del lockfile (backend); Node 24.22.3 + Chromium del sistema + `playwright-core` en `/tmp/pw` (resto).
+
+| Comando | Resultado |
+|---|---|
+| `node tests/proveedores-reception.test.mjs` (Code.gs real en `vm`) | 9 pasos × 100 = **900/900 aprobadas, 0 fallidas** |
+| `node tests/suppliers-intake.test.js` en `node:20` | 6/6; incluye 100 reintentos idénticos, 100 solicitudes distintas, 100 recorridos Code.gs→receptor con 503 inicial |
+| `npm run test:suppliers` (incluye reproducción en Chromium de los 3 formularios reales) | correcto |
+| `gos-bridge` 5/5, `kyc-idempotency` 5/5, `registration` 5/5, `client-portal-access` 5/5, `email-invitation` 5/5 (`node:20`) | correcto |
+| `kyc-glv-atomic`, `integration-cross-module` (`node tests/<x>.test.js`, `node:20`) | salida 0 |
+| `node --test tests/glv-forms.test.cjs` | 28/28 |
+| `npm run test:pwa` | 2/2 |
+| `npm run test:forms-browser` | registro, cotización y A→B: 3 viewports cada uno, OK |
+| `npm run test:pwa-browser` | 6/6 |
+
+Los 9 pasos (×100): recepción PENDIENTE sin GLV ni avisos internos; código inválido; código correcto con GLV `PRV` y 3 correos; doble clic/reintento sin duplicados; correo interno fallido (GLV conservado, `REVIEW` visible, sin reenvío ciego); transporte del código caído y recuperación; código vencido y reenvío; puente GOS con 503 y recuperación; puente cerrado sin credencial.
+
+### Qué NO está probado
+- Apps Script versión 4, Gmail real, hoja real, Railway o producción: nada de esto se ejecutó. Todo lo de arriba usa mocks de Google y SQLite aislada.
+- Concurrencia real entre procesos o ejecuciones simultáneas de Apps Script (el `vm` es síncrono).
+- Safari/iPad/Android reales. No se modificó ningún HTML ni la PWA; las suites PWA se repitieron solo como regresión.
+- No hay vista de detalle ni acción de aprobación de proveedores en GOS: pendiente de decisión del propietario (no se automatiza ninguna aprobación).
+
+### Despliegue (preparado) y reversión — para staging
+1. GOS staging (instancia aislada): desplegar este SHA y definir `SUPPLIER_BRIDGE_SECRET` (≥32, aleatorio, solo en Railway). La tabla `supplier_applications` se crea sola al arrancar. Comprobar `POST /suppliers/intake` sin encabezado → 401.
+2. Copia de Apps Script de pruebas (no la activa): pegar `Code.gs`, usar el manifiesto con `script.external_request` y `urlFetchWhitelist` del host de staging, y fijar `GLV_GOS_BRIDGE=ENABLED`, `GLV_MODE=TEST`, `GLV_GOS_ISOLATED=YES`, `GLV_GOS_URL`, `GLV_GOS_ALLOWED_HOST`, `GLV_GOS_BRIDGE_SECRET` (mismo valor que `SUPPLIER_BRIDGE_SECRET`).
+3. Enviar un proveedor ficticio desde el formulario, confirmar el código y repetir; contar en SQLite: 1 fila `PENDING_REVIEW`, 1 evento, 1 tarea.
+4. Producción solo tras validar lo anterior y con aprobación explícita; la versión 4 sigue activa hasta entonces.
+- **Reversión:** Apps Script → volver a la versión implementada anterior (la URL `/exec` no cambia); GOS → redeploy del SHA previo (la tabla nueva puede quedar vacía sin efecto) o quitar `SUPPLIER_BRIDGE_SECRET` (el receptor responde 401 y el puente no llama). Apagar el puente: `GLV_GOS_BRIDGE` distinto de `ENABLED`.

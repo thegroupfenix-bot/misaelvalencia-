@@ -187,7 +187,8 @@ function sendVerification_(book,sheet,index,row,n) {
 }
 function verifyPending_(book,sheet,index,row,n,p,isNew) {
   if(p.action==='resend')return sendVerification_(book,sheet,index,row,n);
-  if(p.action!=='verify')return isNew?sendVerification_(book,sheet,index,row,n):verificationReply_(row);
+  // Si el primer envío del código falló (UNKNOWN), reintentar el mismo registro lo reenvía (sujeto a la espera de 60 s) en lugar de mostrar un panel sin correo.
+  if(p.action!=='verify')return (isNew||row[23]==='UNKNOWN')?sendVerification_(book,sheet,index,row,n):verificationReply_(row);
   if(!/^[0-9]{6}$/.test(p.verificationCode||'') || !/^[a-f0-9-]{36}$/.test(p.attemptId||''))return {ok:false,error:'INVALID_CODE'};
   if(!row[16] || Date.now()>=new Date(row[17]).getTime())return {ok:false,error:'CODE_EXPIRED'};
   if(Number(row[18])>=5)return {ok:false,error:'ATTEMPTS_EXHAUSTED'};
@@ -207,7 +208,7 @@ function verifyPending_(book,sheet,index,row,n,p,isNew) {
 // Requiere GLV_GOS_BRIDGE=ENABLED y TEST+GLV_GOS_ISOLATED=YES o LIVE+GLV_GOS_LIVE_APPROVED=YES,
 // GLV_GOS_URL=https://<host> (solo origen, HTTPS obligatorio) y GLV_GOS_ALLOWED_HOST igual al host exacto.
 // La autorización del scope script.external_request debe completarse en Apps Script antes de activar.
-function gosBridgeTarget_() {
+function gosBridgeTarget_(kind) {
   var props = PropertiesService.getScriptProperties();
   if (props.getProperty('GLV_GOS_BRIDGE') !== 'ENABLED') return null;
   var mode = props.getProperty('GLV_MODE');
@@ -218,17 +219,26 @@ function gosBridgeTarget_() {
   if (!m) return null; // rechaza HTTP, rutas, credenciales, consultas y cualquier otro esquema
   var host = m[1], allowed = String(props.getProperty('GLV_GOS_ALLOWED_HOST') || '');
   if (!allowed || host !== allowed || (mode === 'TEST' && /(^|\.)glvservicesexp\.com(:|$)/.test(host))) return null;
-  return 'https://' + host + '/clients/kyc';
+  return 'https://' + host + (kind && kind !== 'client' ? '/suppliers/intake' : '/clients/kyc');
 }
 // Cuerpo determinista: sin marcas de tiempo, aleatorios ni código de verificación.
+function gosSupplierKind_(kind) {return kind === 'supplier' || kind === 'service' || kind === 'other';}
+// Proveedores: credencial dedicada (GLV_GOS_BRIDGE_SECRET, >= 32 caracteres, distinta de producción) en el encabezado X-GLV-Bridge-Key.
+function gosBridgeSecret_() {
+  var s = String(PropertiesService.getScriptProperties().getProperty('GLV_GOS_BRIDGE_SECRET') || '');
+  return s.length >= 32 ? s : '';
+}
 function gosPayload_(p, n, code) {
   var f = n.fields;
+  if (gosSupplierKind_(p.kind)) return JSON.stringify({glv_code:code, retry_id:p.retryId, kind:p.kind, empresa:n.name, email:n.email, pais:f[GLV_SCHEMA[p.kind].country] || '', form:f});
   return JSON.stringify({glv_code:code, retry_id:p.retryId, empresa:n.name, email:n.email, pais:f.k_pais || '', tel:f.k_tel || '', nit:f.k_nit || '', rep:f.k_rep || '', form:f});
 }
 var GLV_GOS_HEADERS = ['Estado GOS', 'Último intento GOS', 'Intentos GOS'];
 function gosBridge_(book, p, n, code, sheet, index) {
-  var url = gosBridgeTarget_();
-  if (!url || p.kind !== 'client') return;
+  var url = gosBridgeTarget_(p.kind), supplier = gosSupplierKind_(p.kind);
+  if (!url || (p.kind !== 'client' && !supplier)) return;
+  var secret = supplier ? gosBridgeSecret_() : '';
+  if (supplier && !secret) return; // fail-closed: sin credencial no hay llamada ni marcador PENDING
   if (sheet && String(sheet.getRange(index,25).getValue()) === 'SENT') return;
   if (sheet) {
     GLV_GOS_HEADERS.forEach(function(h,i){sheet.getRange(1,25+i).setValue(h);});
@@ -238,11 +248,11 @@ function gosBridge_(book, p, n, code, sheet, index) {
     SpreadsheetApp.flush(); // Durable retry marker BEFORE external request.
   }
   try {
-    var res = UrlFetchApp.fetch(url, {method:'post', contentType:'application/json', payload:gosPayload_(p, n, code), followRedirects:false, muteHttpExceptions:true});
+    var res = UrlFetchApp.fetch(url, {method:'post', contentType:'application/json', headers:supplier ? {'X-GLV-Bridge-Key':secret} : {}, payload:gosPayload_(p, n, code), followRedirects:false, muteHttpExceptions:true});
     var status = Number(res.getResponseCode());
     if (status !== 200 && status !== 201) throw new Error('HTTP_' + status);
     var receipt = JSON.parse(res.getContentText());
-    if (receipt.ok !== true || receipt.glv_code !== code || !receipt.client_id) throw new Error('INVALID_RECEIPT');
+    if (receipt.ok !== true || receipt.glv_code !== code || !(receipt.client_id || receipt.id)) throw new Error('INVALID_RECEIPT');
     if (sheet) { sheet.getRange(index,25).setValue('SENT'); SpreadsheetApp.flush(); }
     logSend_(book, code, 'GOS', 'GOS_BRIDGE', 'SENT', 'HTTP ' + status);
   } catch (err) {
@@ -259,20 +269,24 @@ function retryPendingGOS() {
 // Private handler also usable by an owner-installed time trigger.
 function retryPendingGOS_() {
   owner_();
-  if (!gosBridgeTarget_()) return {processed:0};
+  var props0=PropertiesService.getScriptProperties();
+  if (!gosBridgeTarget_('client') && !gosBridgeTarget_('supplier')) return {processed:0};
   var lock=LockService.getScriptLock();
   if (!lock.tryLock(1000)) return {processed:0,busy:true};
   try {
-    var book=SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('GLV_SHEET_ID'));
-    var sheet=book.getSheetByName('Clientes'), rows=sheet.getDataRange().getValues(), processed=0;
-    for (var i=1;i<rows.length && processed<10;i++) {
-      var row=rows[i];
-      if(row[1]!=='client' || row[15]!=='VERIFICADO' || !row[0] || row[24]!=='PENDING') continue;
-      var fields;
-      try { fields=JSON.parse(row[7]); } catch (_) { continue; }
-      gosBridge_(book,{kind:'client',retryId:row[9]},{fields:fields,name:fields.k_empresa,email:fields.k_email},row[0],sheet,i+1);
-      processed++;
-    }
+    var book=SpreadsheetApp.openById(props0.getProperty('GLV_SHEET_ID')), processed=0;
+    ['Clientes','Proveedores'].forEach(function(name){
+      var sheet=book.getSheetByName(name), rows=sheet.getDataRange().getValues();
+      for (var i=1;i<rows.length && processed<10;i++) {
+        var row=rows[i], kind=row[1];
+        if(!(kind==='client' || gosSupplierKind_(kind)) || row[15]!=='VERIFICADO' || !row[0] || row[24]!=='PENDING') continue;
+        var fields;
+        try { fields=JSON.parse(row[7]); } catch (_) { continue; }
+        var schema=GLV_SCHEMA[kind];
+        gosBridge_(book,{kind:kind,retryId:row[9]},{fields:fields,name:fields[schema.name],email:fields[schema.email]},row[0],sheet,i+1);
+        processed++;
+      }
+    });
     return {processed:processed};
   } finally { lock.releaseLock(); }
 }
@@ -285,7 +299,7 @@ function pendingRegistrationsReport() {
   ['Clientes','Proveedores','Cotizaciones'].forEach(function(name){
     var rows=book.getSheetByName(name).getDataRange().getValues();
     for(var i=1;i<rows.length;i++){
-      var r=rows[i], unverified=r[15]==='PENDIENTE', delivery=r[8]!=='SENT', gos=name==='Clientes' && r[24]==='PENDING';
+      var r=rows[i], unverified=r[15]==='PENDIENTE', delivery=r[8]!=='SENT', gos=name!=='Cotizaciones' && r[24]==='PENDING';
       if(!r[9] || !(unverified||delivery||gos)) continue;
       out.push({sheet:name,row:i+1,kind:r[1],glv:r[0]||'',verification:r[15]||'',delivery:r[8],gos:r[24]||'',ageHours:Math.round((Date.now()-new Date(r[2]).getTime())/3600000)});
     }
