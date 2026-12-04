@@ -209,3 +209,79 @@ test('legacy numbered records retain their number and never send a new verificat
  f.sheets.Clientes.appendRow(['GLV-CL-2026-000042','client',new Date().toISOString(),'PRUEBA TÉCNICA',n.email,'','','','SENT',p.retryId,n.hash,p.origin+p.source,'SENT','SENT','SENT']);
  assert.equal(f.context.submitForm(p).code,'GLV-CL-2026-000042');assert.equal(f.mails.length,0);
 });
+
+
+test('LIVE bridge requires explicit approval and persists retry until a matching GOS receipt',()=>{
+  const f=fixture();
+  f.properties.set('GLV_MODE','LIVE');
+  f.properties.set('GLV_GOS_BRIDGE','ENABLED');
+  f.properties.set('GLV_GOS_URL','https://gos.example.invalid');
+  f.properties.set('GLV_GOS_ALLOWED_HOST','gos.example.invalid');
+  assert.equal(f.context.gosBridgeTarget_(),null);
+  f.properties.set('GLV_GOS_LIVE_APPROVED','YES');
+  assert.equal(f.context.gosBridgeTarget_(),'https://gos.example.invalid/clients/kyc');
+  const calls=[];let valid=false;
+  f.context.UrlFetchApp={fetch:(url,options)=>{
+    calls.push({url,options});
+    const body=JSON.parse(options.payload);
+    return {getResponseCode:()=>201,getContentText:()=>JSON.stringify({ok:true,client_id:42,glv_code:valid?body.glv_code:'WRONG'})};
+  }};
+  const p=f.payload('client');f.context.submitForm(p);
+  assert.equal(calls.length,0,'unverified registration never enters GOS');
+  const code=f.mails[0].body.match(/es: (\d{6})/)[1];
+  const result=f.context.submitForm({...p,action:'verify',verificationCode:code,attemptId:crypto.randomUUID()});
+  assert.equal(result.ok,true,'mail confirmation remains available');
+  assert.equal(f.sheets.Clientes.rows[1][24],'PENDING','HTTP success without matching receipt is not delivery');
+  assert.equal(calls[0].options.followRedirects,false);
+  valid=true;
+  assert.equal(f.context.retryPendingGOS().processed,1);
+  assert.equal(calls[0].options.payload,calls[1].options.payload,'background retry is byte-identical');
+  assert.equal(f.sheets.Clientes.rows[1][24],'SENT');
+  assert.equal(f.mails.length,4,'retry does not send applicant mail');
+  assert.equal(f.context.retryPendingGOS().processed,0);
+  f.context.submitForm({...p,action:'verify',verificationCode:code,attemptId:crypto.randomUUID()});
+  assert.equal(calls.length,2,'acknowledged registration is not resent');
+});
+
+test('background GOS retry is owner restricted and does not import historical or unverified rows',()=>{
+  const f=fixture();f.properties.set('GLV_GOS_BRIDGE','ENABLED');f.properties.set('GLV_GOS_ISOLATED','YES');
+  f.properties.set('GLV_GOS_URL','https://gos.example.invalid');f.properties.set('GLV_GOS_ALLOWED_HOST','gos.example.invalid');
+  const row=[]; row[0]='GLV-CL-2026-000001';row[1]='client';row[15]='VERIFICADO';
+  f.sheets.Clientes.appendRow(row);
+  const pending=[...row];pending[24]='PENDING';pending[15]='PENDIENTE';f.sheets.Clientes.appendRow(pending);
+  f.context.UrlFetchApp={fetch:()=>{throw Error('must not fetch');}};
+  assert.equal(f.context.retryPendingGOS().processed,0);
+  f.owner('outsider@example.invalid');
+  assert.throws(()=>f.context.retryPendingGOS(),/OWNER_REQUIRED/);
+});
+
+test('LIVE may target exact approved corporate GOS host while TEST cannot',()=>{
+  const f=fixture();
+  f.properties.set('GLV_GOS_BRIDGE','ENABLED');f.properties.set('GLV_GOS_ISOLATED','YES');
+  f.properties.set('GLV_GOS_URL','https://gos.glvservicesexp.com');f.properties.set('GLV_GOS_ALLOWED_HOST','gos.glvservicesexp.com');
+  assert.equal(f.context.gosBridgeTarget_(),null);
+  f.properties.set('GLV_MODE','LIVE');f.properties.set('GLV_GOS_LIVE_APPROVED','YES');
+  assert.equal(f.context.gosBridgeTarget_(),'https://gos.glvservicesexp.com/clients/kyc');
+  f.properties.set('GLV_GOS_ALLOWED_HOST','other.glvservicesexp.com');
+  assert.equal(f.context.gosBridgeTarget_(),null);
+});
+test('pending report is owner-only, lists unverified suppliers without personal data (100 iterations)',()=>{
+  // Apps Script allows 25 submissions per hour in total (rateLimit_), so run 5 independent sheets x 20 iterations.
+  let pending=0;
+  for(let b=0;b<5;b++){
+    const f=fixture();f.properties.set('GLV_MODE','LIVE');
+    for(let i=0;i<20;i++){
+      const kind=['supplier','service','other'][i%3],p=f.payload(kind);p.fields[f.context.GLV_SCHEMA[kind].email]=`p${b}x${i}@example.invalid`;
+      // Requesting the code saves the row as PENDIENTE; no internal alert is sent until it is verified.
+      const first=f.context.submitForm(p);assert.equal(first.state,'PENDIENTE',JSON.stringify({b,i,first}));
+      if(i%2===0){const code=f.mails[f.mails.length-1].body.match(/es: (\d{6})/)[1];assert.equal(f.context.submitForm({...p,action:'verify',verificationCode:code,attemptId:crypto.randomUUID()}).ok,true);}
+    }
+    const r=f.context.pendingRegistrationsReport();pending+=r.pending;
+    assert.equal(r.pending,10);
+    assert.ok(r.items.every(x=>x.verification==='PENDIENTE'&&x.sheet==='Proveedores'));
+    assert.ok(!/example\.invalid|PRUEBA|PRIVATE_DOCUMENT/.test(JSON.stringify(r)),'no personal data in the report');
+    const before=f.mails.length;f.context.pendingRegistrationsReport();assert.equal(f.mails.length,before,'read-only');
+    f.owner('someone@example.invalid');assert.throws(()=>f.context.pendingRegistrationsReport(),/OWNER_REQUIRED/);
+  }
+  assert.equal(pending,50);
+});

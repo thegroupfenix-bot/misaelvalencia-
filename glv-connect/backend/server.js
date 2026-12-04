@@ -144,6 +144,7 @@ app.use("/profile",      profileRouter);
 app.use("/images",       imagesRouter);
 app.use("/admin",        adminLimiter, adminRouter);
 app.use("/clients",      clientsRouter);
+app.use("/suppliers",    require("./routes/suppliers"));
 app.use("/operations",   operationsRouter);
 app.use("/finance",      financeRouter);
 app.use("/tasks",        tasksRouter);

@@ -125,3 +125,220 @@ Ejecución completada para el PR #163 (rama `fix/gos-audit-screen-white-page`). 
 - **Responsabilidades:** aprobación del merge y despliegue: propietario del repositorio. Corrección de las acciones abiertas: por asignar por el propietario.
 - No se afirma cumplimiento ni certificación ISO 9001/BASC: este informe solo aporta evidencia técnica parcial.
 
+
+
+## Portal CLIENT — carga infinita (PR 174, base HEAD b97bacf; producción 623e30d es ancestro, sin diferencias previas en frontend ni auth)
+
+- **Causa:** `ClientPortal.jsx` usaba `Promise.all` (perfil + solicitudes); al fallar cualquiera, `catch` fijaba `error` pero `if(!profile)` seguía mostrando "Cargando…" sin salida ni cierre de sesión. Además `authenticate` usaba `linked_client_id` del JWT (token emitido antes del vínculo ⇒ 403 permanente), y `VITE_API_URL` vacío caía por `||` al host antiguo.
+- **Cambios:** `ClientPortal.jsx` (estados loading/success/error/unlinked/expired, timeout 15 s, AbortController, reintento, "Cerrar sesión" siempre visible, fallo parcial de name-change-requests), `api.js` (status en errores, signal), `apiBase.js` nuevo (`""` = mismo origen; ausente = host heredado), `mediaAutoBinding.js`, `middleware/auth.js` (linked_client_id desde BD).
+- **Pruebas (Node 22.23.5, datos `example.invalid`):** `client-portal-access` 4/4 (0/4 sin el cambio en auth.js); `registration` 4/4; `kyc-idempotency` 5/5; `kyc-glv-atomic` 37/37; `integration-cross-module` 18/18; `npm run test:pwa` 2/2; `vite build` correcto; `apiBase.test.mjs` 4/4; navegador (Chromium, API simulada con page.route, build same-origin) `portal-browser.test.mjs` 7/7: vinculado + fallo parcial + reintento, no vinculado, inactivo, sesión vencida, 500, red abortada con recuperación sin recargar, aislamiento A/B.
+- **No probado:** producción, Railway, DB real, login con credenciales reales, timeout de 15 s en navegador (solo abortos), subida de documentos/contraseña en navegador. No toca el puente KYC ni animales vivos (se difirió). Sin despliegue ni cambios de secretos/DB.
+- **Nota:** `portal-browser.test.mjs` requiere `npm i --no-save playwright-core` y no está en CI.
+
+
+## Instalación PWA sin modal — index.html (PR 174, base dbd2e0e; portal CLIENT conservado)
+
+- **Archivos:** `index.html`, `tests/pwa-security.test.mjs` (E6 ya no exige el modal), `tests/pwa-install-browser.test.mjs` (nuevo), `package.json` (script `test:pwa-browser`). No se tocaron `registro-clientes.html`, portal, KYC ni puente GOS.
+- **Cambios:** se eliminó `#iosGuideBackdrop` (fondo fijo `inset:0`). Nueva guía `#pwaGuide`, sección en el flujo de la página (sin `fixed`, sin `aria-modal`), cerrable con ✕ o Escape. Botón de escritorio visible por defecto y botón estático en el menú móvil. Clic: prompt nativo (`beforeinstallprompt` diferido) si existe; sin prompt o tras cancelarlo, guía (iOS: Compartir → Agregar a pantalla de inicio, incluido iPadOS con identificador Macintosh y `maxTouchPoints > 1`; en otros, guía genérica). Botones y guía ocultos en standalone, con `appinstalled` y tras aceptar.
+- **Comandos:** `npm run test:pwa` → 2/2 (E6 actualizado). Navegador: `npm i --no-save playwright-core && CHROME_PATH=/usr/bin/chromium npm run test:pwa-browser` → 5/5 en Chromium real (escritorio sin prompt, prompt nativo/cancelar/aceptar, iPhone, iPadOS escritorio vs Mac, standalone y `appinstalled`).
+- **No probado:** Safari/iPad/Android reales; el nav a 390 px desborda en el sandbox sin red (el hamburguesa queda fuera de viewport, también en dbd2e0e), por eso la prueba abre el menú con clic programático. El menú móvil `#mobMenuOverlay` sigue siendo un panel de navegación a pantalla completa (no es de instalación; fuera de este alcance). Prueba de navegador no está en CI.
+
+## Menú móvil acotado y acceso a instalación PWA a 320/390 px (PR 174, base 18c7853)
+
+- **Archivos:** `index.html`, `tests/pwa-security.test.mjs`, `tests/pwa-install-browser.test.mjs`. No se tocaron `registro-clientes.html`, portal CLIENT, KYC ni puente GOS.
+- **Cambios:** `#mobMenuOverlay` ya no es un overlay: pasa de `position:fixed; inset:0` con fondo `rgba(0,0,0,.5)` y `role="dialog" aria-modal` a un panel desplegable acotado (`top:68px; right:8px; width:min(320px,100vw-16px); max-height` ≈ viewport-80px, `role="navigation"`). Sin fondo bloqueante ni bloqueo de scroll; cierra con toque fuera, segundo toque en la hamburguesa, ✕, Escape o al elegir un enlace. Hamburguesa de 44 px con borde visible, `flex:0 0 auto` y `nav-right` reducible para que no quede fuera del viewport. Botón de escritorio, botón del menú, prompt nativo, guía no bloqueante iOS/iPadOS y ocultación en modo instalado se conservan.
+- **Pruebas:** E6 de `pwa-security` exige además que el menú no sea diálogo, no use `inset:0` ni fondo de cobertura y no bloquee el scroll. La prueba de navegador ahora sirve los archivos reales del repositorio (CSS incluido), bloquea el tráfico externo (fuentes no disponibles) y a 320 y 390 px usa toques reales (`tap`, `touchscreen.tap`), sin invocación programática: comprueba hamburguesa dentro del viewport y no tapada, panel acotado, cierre por toque fuera/segundo toque/Escape, botón de instalar dentro del menú y guía iOS.
+- **Comandos y resultados (Chromium del sistema, Node 24.x):** `npm run test:pwa` → 2/2. `NODE_PATH=/tmp/pw/node_modules PLAYWRIGHT_CORE=/tmp/pw/node_modules/playwright-core CHROME_PATH=/usr/bin/chromium npm run test:pwa-browser` → 6/6 (playwright-core instalado fuera del repo porque `npm i` en la raíz falla al compilar `better-sqlite3` con Node 24).
+- **Límites:** Chromium emulando iPhone/iPad, no Safari ni dispositivos reales. A 320 px `scrollWidth` del documento es 341 (desborde horizontal de otro contenido de la página, ya existente; la barra de navegación sí cabe: hamburguesa en 260–304 px). El panel usa `position:fixed` acotado (no cubre la pantalla). Prueba de navegador no está en CI. Sin merge ni despliegue.
+
+## authenticate fail-closed ante fallo de BD (PR 174, base a5f7717)
+
+- **Archivos:** `glv-connect/backend/middleware/auth.js`, `glv-connect/backend/tests/client-portal-access.test.js`.
+- **Cambio:** si la consulta de usuario falla, `authenticate` responde 503 `{"error":"Servicio no disponible. Intente de nuevo."}` (sin detalle interno; el error se registra solo en el servidor) y detiene la solicitud. Antes continuaba con rol y `linked_client_id` del JWT. 401 por token/usuario inactivo no cambia.
+- **Prueba nueva:** en `client-portal-access.test.js`, simula el fallo de `db.prepare` sobre `users`, con JWT de CLIENT y con JWT que declara SUPER_ADMIN, en `/client-portal/me`, `/client-portal/name-change-requests` y `/auth/me`: espera 503, cuerpo genérico y que no se ejecute ninguna otra consulta (el controlador no se alcanza); luego confirma que se recupera al volver la BD. Las 4 pruebas de acceso de clientes se conservan sin cambios.
+- **Resultados:** `npm run test:pwa` → 2/2. `node --check` de ambos archivos correcto.
+- **NO EJECUTADO:** la suite backend `client-portal-access` (5 casos) no se pudo correr en este runner: Node 24.22.3 no compila `better-sqlite3` 9.6.0 (`npm ci` falla en node-gyp) y la descarga de Node 22 fue denegada. La prueba nueva está sin ejecutar; debe correr en CI/Node 22: `cd glv-connect/backend && node --test --experimental-test-isolation=none tests/client-portal-access.test.js`.
+- Pendiente: validación en staging antes de producción. Sin merge ni despliegue.
+
+## Validación en Node 20 de `5ddae23` (PR 174)
+
+- **SHA validado:** `5ddae2306ce2f3c0f8ab717aa20b66f3d512a272`. No se modificó código: ninguna prueba demostró un fallo.
+- **Runtime:** contenedor Docker `node:20` (Node v20.20.2, igual que ambos stages del Dockerfile), `npm ci` con el lockfile, `better-sqlite3` 9.6.0. Repo montado en `/w`, SQLite aislada y datos `example.invalid`.
+- **Comando:** `cd glv-connect/backend && node tests/<suite>.test.js` (y `node --test tests/<suite>.test.js` donde se indica).
+- **Resultados (Node 20):**
+  - `client-portal-access`: 5/5 (incluye vínculo actual desde BD, cliente sin vínculo 403, inactivo 404, aislamiento A/B y 503 ante fallo de consulta de usuario sin llegar al controlador).
+  - `registration`: 4/4. `kyc-idempotency`: 5/5. `gos-bridge`: 5/5.
+  - `kyc-glv-atomic`: 37/37 y `integration-cross-module`: 18/18 ejecutados directamente con `node`.
+  - Frontend `npx vite build`: correcto. `npm run test:pwa`: 2/2.
+- **Nota de ejecutor:** con `node --test` en Node 20, `kyc-glv-atomic` (1 de 32) e `integration-cross-module` (1 de 17) dan un fallo a nivel de archivo, "Unable to deserialize cloned data due to invalid or unsupported version" (error del ejecutor al serializar la salida, no de una aserción). Ejecutados directamente pasan todos los casos. La bandera `--experimental-test-isolation=none` de entregas previas no existe en Node 20.
+- **No ejecutado:** prueba de correo real, staging, Railway, producción, `alta-integration` (no está en esta rama) ni pruebas de navegador (requieren `playwright-core`). Sin despliegue.
+
+## Recorrido integrado del alta sobre `87d512f` (PR 174) — SIN EJECUTAR
+
+- **Estado:** el guion se escribió pero **no se ejecutó**. El clasificador de permisos denegó `bash tests/e2e/alta-journey.sh` (Docker con Node 20, Mailpit y Chromium). No se rodeó la denegación ni se ejecutó el recorrido por partes. No hay resultado funcional de este recorrido.
+- **Archivos:** `tests/e2e/alta-journey.sh` (SHA-256 `2e7ddb2fd1582308bfd1dcb08e04484df2dbbbb0e2bbb7752e426914c880db40`) y `tests/e2e/alta-journey.mjs` (SHA-256 `dd240d439b688bda8f340ffda756a3cf45364da7996b583a030b6e3daf8c46cb`). Solo se comprobó sintaxis (`bash -n`, `node --check`).
+- **Qué haría:** GOS en `node:20` con `better-sqlite3` del lockfile, SQLite de archivo y frontend compilado servido por el propio GOS; Mailpit como SMTP real. Registro con código pegado con espacios y reintento (1 cliente/expediente/tarea/evento por GLV), activación por `PATCH /clients/:id/kyc-status`, captura del correo de activación, contraseña definida en el navegador, ingreso con el código GLV, actualización de contacto y aislamiento A/B.
+- **Comando:** `NODE_PATH=/tmp/pw/node_modules CHROME_PATH=/usr/bin/chromium bash tests/e2e/alta-journey.sh` (`npm i playwright-core` en `/tmp/pw`).
+- **Limitación del diseño:** `registro-clientes.html` publica en Apps Script, no en `/registration/*`. El tramo de registro usa la API de GOS, no el formulario. El formulario real con Apps Script sigue sin ejecutarse.
+- **Sospecha sin confirmar:** `routes/registration.js` aún usa `String(code).trim()`, así que un código con espacios internos (`123 456`) probablemente se rechaza. El guion lo cubre; no está corregido.
+- **No ejecutado:** el recorrido, build, `npm run test:pwa` y el staging (deployment `3019e852…`, sin acceso). Sin merge ni despliegue.
+
+## Verificación de correo en línea (sin `dialog`/`showModal`) — base b3a2d5f
+
+- **Causa:** `assets/js/glv-forms.js` creaba un `<dialog>` con `showModal()` y `inset:0`: fondo modal sobre toda la página y foco atrapado.
+- **Cambio:** el paso es ahora un `<section role="region" data-glv-verification>` en el flujo de la página (justo tras el formulario; dentro de la raíz si ésta ya es una capa fija, como `quoteModal`). Sin backdrop, sin foco atrapado, sin bloqueo de scroll. Foco inicial en el código; estado `role=status aria-live=polite`, `aria-invalid`/`aria-describedby` en errores; Escape y «Volver al formulario» cierran. Contrato con Apps Script, reenvío, expiración, intentos, reintento y confirmación GLV sin cambios. Versión de caché del script subida a `inline-verification-20261201` en los 4 HTML que lo cargan (index, cotizacion, registro-clientes, registro-proveedores).
+- **Archivos:** `assets/js/glv-forms.js`, 4 HTML (solo la versión del script), `tests/pwa-security.test.mjs` (rechaza `showModal`, `createElement('dialog')`, `inset:0`, `::backdrop` en glv-forms.js), `tests/registro-clientes-verification-browser.test.mjs` (nuevo), `package.json` (`test:forms-browser`).
+- **Comandos y resultados (Node 24.22.3, Chromium del sistema, playwright-core instalado fuera del repo en /tmp/pw):**
+  - `PLAYWRIGHT_CORE=/tmp/pw/node_modules/playwright-core CHROME_PATH=/usr/bin/chromium npm run test:forms-browser`: 3/3 viewports (1280, 390, 320 px). HTML y JS reales de registro-clientes.html; Apps Script simulado con `page.route`; código incorrecto no confirma, reenvío, retorno al formulario, código correcto muestra `GLV-CL-2026-000001`; sin `dialog`, sin capa fija a pantalla completa, sin scroll bloqueado, sin recorte horizontal, foco inicial en el código y foco no atrapado.
+  - `npm run test:pwa`: 2/2.
+  - `npm run test:pwa-browser`: 6/6 (escritorio, prompt nativo, 320, 390, iPadOS, standalone).
+  - `node --test tests/glv-forms.test.cjs`: 24/24 (backend Apps Script simulado, sin cambios).
+  - Control: con el `glv-forms.js` anterior la prueba nueva falla.
+- **No probado:** Safari/iPad/Android reales; otros formularios que usan el componente (cotizacion, registro-proveedores, home) solo por revisión de código (mismo `showVerification`), no en navegador; Apps Script y GOS reales; contenido en árabe (RTL) en navegador. Sin merge ni despliegue.
+
+## Cotización del catálogo como panel en la página (PR 174, base 1250e84)
+
+- **Cambio:** `#quoteModal` de `cotizacion.html` ya no es una capa fija (`.modal-bg` con `position:fixed; inset:0` y fondo). Ahora es un panel `role="region"` en el flujo, justo bajo `#catalogContainer`, sin fondo, sin bloqueo de scroll (se eliminó `body.style.overflow='hidden'`) y sin captura de foco. Se cierra con ✕ o Escape. Los datos se conservan al cerrar y reabrir el mismo producto. Validación, envío a Apps Script (`GLVForms.submit('catalog')`) y confirmación GLV sin cambios. La verificación de correo se inserta tras el panel.
+- **Pruebas:** `tests/cotizacion-quote-panel-browser.test.mjs` (nueva, incluida en `test:forms-browser`) con HTML/JS reales y Apps Script simulado a 1280, 390 y 320 px: producto, validación sin envío vacío, envío y GLV, cierre/Escape, ausencia de capa fija, página desplazable. `pwa-security` E6 ahora rechaza `.modal-bg` fijo y bloqueo de scroll en `cotizacion.html`.
+- **Comandos** (Node 24.22.3, Chromium del sistema, `playwright-core` fuera del repo): `PLAYWRIGHT_CORE=/tmp/pw/node_modules/playwright-core CHROME_PATH=/usr/bin/chromium npm run test:forms-browser`; `npm run test:pwa`; `NODE_PATH=/tmp/pw/node_modules ... npm run test:pwa-browser`; `node --test tests/glv-forms.test.cjs`.
+- **Resultados:** forms-browser 3/3 (registro) + 3/3 (cotización); test:pwa y glv-forms sin fallos; pwa-browser 6/6. La prueba nueva falla contra el `cotizacion.html` anterior.
+- **No probado:** Safari/iPad/Android reales, Apps Script real, RTL, otros idiomas. La prueba de navegador no está en CI.
+
+## Cotización del catálogo: contexto inmutable A→B (PR 174, base c0fd0b5)
+
+- **Causa:** `modalSendWA` leía `mProdName` y los campos mutables en el callback; con una respuesta demorada o la verificación de A visible, abrir B podía asociar el GLV de A a datos de B, y la verificación de A quedaba visible.
+- **Cambio:** `cotizacion.html` captura una instantánea congelada (`modalSnapshot`: producto y campos) por envío; `modalMsg(snap)` y el callback usan solo esa captura. `openModal` con otro producto y `closeModal` incrementan un contexto (`mSeq`) y llaman a `GLVForms.cancelVerification()`. `assets/js/glv-forms.js`: nueva opción `isStale` (una respuesta PENDIENTE tardía de un contexto obsoleto no muestra verificación) y `GLVForms.cancelVerification()`. Contrato con Apps Script sin cambios. Sin modal, fondo ni captura de foco. Versión de caché del script en cotizacion.html: `inline-verification-20261201b`.
+- **Pruebas:** `tests/cotizacion-quote-panel-browser.test.mjs` extendida (1280/390/320 px, respuestas demoradas simuladas): A→B durante el envío (sin verificación ajena), A→B con verificación visible (se retira), cerrar (sin verificación huérfana), A→B durante la verificación (WhatsApp solo con producto/datos/GLV de A; datos de B intactos), sin capa fija, página desplazable.
+- **Comandos** (Node 24.22.3, Chromium del sistema, playwright-core en /tmp/pw): `npm run test:forms-browser` (registro 3/3, cotización 3/3 + 3/3 contexto); `npm run test:pwa` sin fallos; `npm run test:pwa-browser` 6/6; `node --test tests/glv-forms.test.cjs` sin fallos. Control: contra el cotizacion.html/glv-forms.js anteriores la prueba nueva falla ("sin verificación de A tras cambiar a B").
+- **No probado:** Safari/iPad/Android reales, Apps Script real, RTL; navegador fuera de CI. Si se cierra el panel durante una verificación ya enviada, ese envío puede completarse y abrir WhatsApp con los datos de A (comportamiento intencional, vinculado a su captura). Sin merge ni despliegue.
+
+## Cotización del catálogo: aislamiento del estado visible A→B (PR 174, base 1a8a3b7)
+
+- **Causa:** `glv-forms.js` escribía `status(root,'success'|'review'|'error',…)` sobre `#quoteModal` tras respuestas demoradas (envío o verificación) de A, aunque el panel ya mostrara B; el GLV de A aparecía en `[data-glv-status]` de B.
+- **Cambio:** `glv-forms.js`: `statusIf(options,…)` omite toda escritura de estado posterior a una espera cuando `options.isStale()` es verdadero (éxito, revisión, error, pendiente, setup), tanto en `submit` como en la verificación; `options.success` se sigue invocando, así que el resultado de A queda ligado a su captura (WhatsApp). Nueva `GLVForms.resetStatus(root)`. `cotizacion.html`: `openModal` (otro producto) y `closeModal` limpian el estado visible; caché del script `inline-verification-20261201c`. Los demás formularios no pasan `isStale`, su comportamiento no cambia.
+- **Pruebas:** `tests/cotizacion-quote-panel-browser.test.mjs` extendida (1280/390/320 px): texto de `[data-glv-status]` de B vacío y sin el GLV de A tras la respuesta demorada de envío y de verificación, y tras cerrar/reabrir; respuestas tardías de revisión (con código) y de error durante el envío de A; WhatsApp solo con datos de A; sin dialog/capa fija/scroll bloqueado.
+- **Comandos** (Node 24.22.3, Chromium del sistema, playwright-core en /tmp/pw): `npm run test:forms-browser` (registro 3/3, cotización 3/3, A→B 3/3); `npm run test:pwa` 2/2; `npm run test:pwa-browser` 6/6; `node --test tests/glv-forms.test.cjs` 24/24. Control: sin los cambios en `glv-forms.js`/`cotizacion.html` la prueba falla ("el estado de B no muestra nada de A…").
+- **No probado:** Safari/iPad/Android reales, Apps Script real, RTL; navegador fuera de CI. Sin merge ni despliegue. SHA: el del commit publicado en la rama.
+
+
+## Alta: puente LIVE y reintento durable, candidato revisado sobre f716521
+
+Causa observada: el puente Apps Script estaba limitado a TEST y el manifiesto carecía de script.external_request. El candidato permite LIVE únicamente con activación explícita y host HTTPS exacto autorizado. Valida acuse JSON con código GLV y client_id, registra PENDING antes del envío, marca SENT tras acuse y permite reintentar pendientes verificados desde función privada o editor del propietario sin repetir correos ni importar históricos automáticamente. El modo TEST sigue rechazando el dominio productivo.
+
+Pruebas locales: node --test tests/glv-forms.test.cjs, 26/26 con Google simulado; npm run test:pwa, 2/2. No prueba de alta real. La suite backend gos-bridge fue adaptada al nuevo acuse, pero no ejecutada en este entorno (Node 24, Docker ausente).
+
+Bloqueos verificados por Railway: producción fe554dd1b0be8285c53cf798ec4541391afefa29, staging 87d512f747e003066c0cf0ccc6aaf78425ee58db. Producción no lista SMTP_HOST, SMTP_USER, SMTP_PASS ni CLIENT_ORIGIN. No se modificaron valores. El editor Apps Script y su despliegue activo no están accesibles aquí. No se activó el puente ni se desplegó este candidato.
+
+Siguiente ejecución: revisar fallo silencioso de sendPasswordResetEmail cuando falta SMTP; probar que portal_invitation.sent no indique envío inexistente. Revisar OTP con espacios internos. Ejecutar integración backend en runtime compatible y recorrido de alta completo. El guion Docker previamente denegado no debe eludir restricciones.
+
+Activación pendiente tras revisión y prueba: actualizar Apps Script conservando configuración existente, autorizar script.external_request con la cuenta propietaria, desplegar nueva versión conservando URL /exec, configurar destino HTTPS/host y aprobación LIVE. Instalar el reintento privado desde cuenta propietaria. Configurar CLIENT_ORIGIN=https://gos.glvservicesexp.com y SMTP mediante campos seguros de Railway. Verificar un registro controlado desde formulario público, correo, código GLV, un único expediente en Leads/KYC, aprobación interna, invitación, contraseña y acceso aislado al portal. Los registros históricos requieren revisión explícita, no se migran automáticamente.
+
+
+## Alta: invitación de portal sin envío falso, OTP con espacios (PR 174, base b5f2f76)
+
+- **Causa:** `sendPasswordResetEmail` retornaba sin error si faltaba `SMTP_USER`/`SMTP_PASS`, y `PATCH /clients/:id/kyc-status` informaba `portal_invitation.sent=true` sin envío. `registration/verify-code` usaba `trim()`: un código con espacios internos (`123 456`) fallaba (demostrado por el código; corregido con prueba).
+- **Cambios:** `utils/email.js` lanza `SMTP_NOT_CONFIGURED`. `routes/clients.js`: ante SMTP ausente, `CLIENT_ORIGIN` ausente o fallo de transporte responde `portal_invitation {sent:false,pending:true}`, audita `CLIENT_PORTAL_INVITATION_PENDING` y borra el token no entregado; la activación del cliente se conserva. `routes/auth.js` (forgot-password) no cambia: ya ignora el error y mantiene respuesta uniforme (probado). `routes/registration.js`: `replace(/\s+/g,"")`.
+- **Pruebas nuevas:** `tests/email-invitation.test.js` (5: SMTP ausente, transporte caído, envío correcto, activación pendiente/enviada con auditoría, antienumeración) y caso de espacios en `registration.test.js`. Transporte nodemailer simulado: NO es prueba de correo real.
+- **Comandos** (Docker `node:20` v20.20.2, `npm ci` con lockfile): `node --test tests/<suite>.test.js` → email-invitation 5/5, registration 5/5, kyc-idempotency 5/5, gos-bridge 5/5, client-portal-access 5/5; `node tests/kyc-glv-atomic.test.js` e `integration-cross-module.test.js` salida 0; `node --test tests/glv-forms.test.cjs` 27/27; `vite build` correcto; `npm run test:pwa` salida 0.
+- **Revisión del puente LIVE (`Code.gs`):** no modifiqué `Code.gs`; `gos-bridge` y `glv-forms` pasan con Google simulado. No encontré un defecto demostrado de duplicación; no hice auditoría línea a línea del patch ni prueba de concurrencia entre procesos.
+- **No ejecutado:** `tests/e2e/alta-journey.sh` (denegado antes; no se intentó). Pendiente: `NODE_PATH=/tmp/pw/node_modules CHROME_PATH=/usr/bin/chromium bash tests/e2e/alta-journey.sh` con permiso. Tampoco: pruebas de navegador, Apps Script/Railway/SMTP reales. El código está preparado; el alta pública NO está verificada.
+- **Activación (coordinador):** Railway GOS: definir `CLIENT_ORIGIN` (origen HTTPS del portal), `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`; verificar con un cliente ficticio que la activación devuelva `sent:true`. Apps Script: desplegar nueva versión conservando propiedades, autorizar `script.external_request` con la cuenta propietaria, fijar propiedades del puente LIVE y host HTTPS exacto, y probar el formulario con datos ficticios. Sin cambios de secretos hechos aquí.
+
+
+## Proveedores: investigación del incidente del 2 de diciembre y reporte de pendientes (PR 174, base 62b9491)
+
+- **Dónde persiste supplier/service/other (repositorio):** solo en la hoja `Proveedores` del Apps Script (`services/glv-forms/Code.gs`, `GLV_SCHEMA`). `registro-proveedores.html` publica en el endpoint de `assets/js/glv-forms-config.js`. GOS no tiene tabla ni ruta de proveedores y `gosBridge_` solo envía `kind === 'client'`.
+- **Verificación:** la fila se guarda `PENDIENTE` antes de verificar. Los avisos internos (contabilidad y `GLV_OWNER`) salen solo tras confirmar el código; un proveedor que no completó el código no genera aviso y solo existe como fila en la hoja. Si falla un envío interno la fila queda `REVIEW` sin alerta. Hipótesis más probable del incidente, NO confirmada: registro sin código confirmado o fila en `REVIEW`.
+- **Otro hallazgo:** `rateLimit_` aplica un tope global de 25 envíos/hora entre todos los formularios; excederlo devuelve `RATE_LIMIT` al visitante.
+- **Cambio:** `pendingRegistrationsReport()` (solo cuenta propietaria, solo lectura, no envía correo): lista hoja, fila, tipo, estado de verificación/entrega/GOS y antigüedad, sin datos personales. Prueba nueva con 100 iteraciones (5 hojas x 20, por el tope de 25/h): 50 pendientes detectados, sin datos personales, sin correos, rechazo a no propietarios.
+- **Comandos:** `node --test tests/glv-forms.test.cjs` → 28/28 (Node 24.22.3, Google simulado); `npm run test:pwa` → 2/2.
+- **No ejecutado / sin acceso:** hoja `Proveedores`, `Registro de envíos`, buzones y sitios publicados (no se pudo identificar el envío del 2 de diciembre; acceso faltante: lectura de la hoja con la cuenta propietaria). Suites backend (requieren Node 20), pruebas de navegador, 100 iteraciones en backend, prueba con servicios reales. No se ejecutó nada contra producción.
+- **Pendiente (no implementado):** recepción de proveedores en GOS (tabla, receptor idempotente, puente), aviso interno de pendientes sin verificar, asignación manual de agente y notificación. Alcance separado.
+- **Despliegue/reversión (Apps Script):** pegar `Code.gs` como nueva versión conservando la URL /exec y propiedades; ejecutar `pendingRegistrationsReport` desde el editor con la cuenta propietaria. Reversión: volver a la versión anterior en Implementaciones. Cambio preparado, NO desplegado.
+
+## Recepción de proveedores — auditoría del sitio publicado, receptor GOS y puente (PR 174, base d8c7b25)
+
+**Base:** `d8c7b25`. Cambios preparados, NO desplegados. Sin merge, sin producción, sin secretos, sin tocar automatizaciones ni webhooks.
+
+### Evidencia sobre el incidente (qué se probó y qué no)
+- `glvservicesexp.com/assets/js/glv-forms.js` se descargó (solo lectura, 19 311 bytes): su SHA-256 `3094793b…6554` es **idéntico** al de `assets/js/glv-forms.js` en `origin/main` (`fe554dd`). El sitio publicado usa `fetch` (`?transport=json` para el desafío y POST `text/plain`), **no iframe ni postMessage**, y abre el código de verificación en un `<dialog>`+`showModal()`. `Bridge.html` (iframe/postMessage) ya no lo usa ningún formulario.
+- CSP de `.htaccess`: `connect-src 'self' https://script.google.com https://script.googleusercontent.com` permite el transporte `fetch` (incluida la redirección de Apps Script a `script.googleusercontent.com`). No hay `frame-src` y no hace falta.
+- Contrato de campos: todos los ids requeridos por `GLV_SCHEMA` (`supplier`, `service`, `other`) existen en `registro-proveedores.html`.
+- Falsas confirmaciones: no hay ninguna. `completed()` exige `ok`, GLV con formato `GLV-(CL|PRV|COT)-` y `mailStatus==='SENT'`.
+- **Reproducción aislada** (`tests/proveedores-reception-browser.test.mjs`): el HTML real y el JS publicado (`origin/main`) en Chromium, contra el `Code.gs` del repositorio en `vm`, guardan la fila en `Proveedores` como `PENDIENTE` y abren la verificación para los tres tipos. **No se reproduce un fallo de envío con este código.**
+- **No se pudo reproducir con el código exacto de producción:** el Apps Script activo es la versión 4 del 30/09/2026 y su código no está en el repositorio ni accesible desde este runner. Por tanto **no se demuestra la causa del registro ausente**. Lo que el código sí permite concluir: un envío rechazado antes de guardar (`REQUIRED_FIELDS`, `INVALID_FIELDS`, `SPAM_REJECTED`, `RATE_LIMIT`, `INVALID_ORIGIN`, `TEST_ONLY`, campo >8000 caracteres, cuerpo >45 000) no deja fila en `Proveedores`; solo deja una línea con el código técnico en la hoja **`Errores técnicos`**, y el visitante ve el mensaje genérico «No se pudo confirmar el envío». Pendiente para la sesión propietaria: revisar `Errores técnicos` y `Registro de envíos` (fechas 2 dic) y comparar el código de la versión 4 con `services/glv-forms/Code.gs`. No se atribuye el incidente a OTP pendiente ni a REVIEW.
+
+### Defectos demostrados y corregidos
+1. **Sin persistencia ni visibilidad en GOS para proveedores** (el puente solo enviaba `client`). Nuevo receptor `glv-connect/backend/routes/suppliers.js` montado en `/suppliers`:
+   - `POST /suppliers/intake`: autenticación fail-closed por `X-GLV-Bridge-Key` contra `SUPPLIER_BRIDGE_SECRET` (≥32 caracteres, comparación en tiempo constante, credencial propia, distinta de la de clientes). Sin configuración o credencial inválida → 401 antes de cualquier lectura/escritura.
+   - Idempotente por `glv_code` y `retry_id` (UNIQUE): contenido idéntico → 200 `duplicate`; contenido distinto → 409; no duplica fila, evento de auditoría (`SUPPLIER_APPLICATION_RECEIVED`) ni tarea (`SUPPLIER REVIEW REQUIRED — GLV`).
+   - La solicitud queda `PENDING_REVIEW`: **no aprueba, no activa, no crea usuario ni cliente**. Datos del formulario cifrados con `PII_ENCRYPTION_KEY`.
+   - `GET /suppliers/applications` (COMPLIANCE nivel 65+) lista estado, GLV, tipo, empresa y país, sin correo ni datos del formulario.
+2. **Puente `Code.gs` para `supplier`/`service`/`other`** (apagado por defecto; mismas condiciones que clientes: `GLV_GOS_BRIDGE=ENABLED`, TEST aislado o LIVE con `GLV_GOS_LIVE_APPROVED=YES`, URL HTTPS sin ruta y host permitido) más `GLV_GOS_BRIDGE_SECRET` (≥32). Sin secreto no hay llamada ni marcador. Estado `PENDING/SENT` en las columnas 25-27 de `Proveedores`; `retryPendingGOS_` y `pendingRegistrationsReport` ahora cubren `Proveedores`. El fallo de GOS no bloquea la confirmación al solicitante.
+3. **Primer envío del código fallido → panel sin correo:** si el correo del código fallaba (`UNKNOWN`), reenviar el mismo registro devolvía `PENDIENTE` sin enviar nada. Ahora reintenta el envío (sujeto a la espera de 60 s). Con el código anterior, el paso 6 de la prueba falla.
+
+### Pruebas (datos sintéticos `example.invalid`, Google simulado)
+Runtimes: Node 20.20.2 en contenedor `node:20` con `npm ci` del lockfile (backend); Node 24.22.3 + Chromium del sistema + `playwright-core` en `/tmp/pw` (resto).
+
+| Comando | Resultado |
+|---|---|
+| `node tests/proveedores-reception.test.mjs` (Code.gs real en `vm`) | 9 pasos × 100 = **900/900 aprobadas, 0 fallidas** |
+| `node tests/suppliers-intake.test.js` en `node:20` | 6/6; incluye 100 reintentos idénticos, 100 solicitudes distintas, 100 recorridos Code.gs→receptor con 503 inicial |
+| `npm run test:suppliers` (incluye reproducción en Chromium de los 3 formularios reales) | correcto |
+| `gos-bridge` 5/5, `kyc-idempotency` 5/5, `registration` 5/5, `client-portal-access` 5/5, `email-invitation` 5/5 (`node:20`) | correcto |
+| `kyc-glv-atomic`, `integration-cross-module` (`node tests/<x>.test.js`, `node:20`) | salida 0 |
+| `node --test tests/glv-forms.test.cjs` | 28/28 |
+| `npm run test:pwa` | 2/2 |
+| `npm run test:forms-browser` | registro, cotización y A→B: 3 viewports cada uno, OK |
+| `npm run test:pwa-browser` | 6/6 |
+
+Los 9 pasos (×100): recepción PENDIENTE sin GLV ni avisos internos; código inválido; código correcto con GLV `PRV` y 3 correos; doble clic/reintento sin duplicados; correo interno fallido (GLV conservado, `REVIEW` visible, sin reenvío ciego); transporte del código caído y recuperación; código vencido y reenvío; puente GOS con 503 y recuperación; puente cerrado sin credencial.
+
+### Qué NO está probado
+- Apps Script versión 4, Gmail real, hoja real, Railway o producción: nada de esto se ejecutó. Todo lo de arriba usa mocks de Google y SQLite aislada.
+- Concurrencia real entre procesos o ejecuciones simultáneas de Apps Script (el `vm` es síncrono).
+- Safari/iPad/Android reales. No se modificó ningún HTML ni la PWA; las suites PWA se repitieron solo como regresión.
+- No hay vista de detalle ni acción de aprobación de proveedores en GOS: pendiente de decisión del propietario (no se automatiza ninguna aprobación).
+
+### Despliegue (preparado) y reversión — para staging
+1. GOS staging (instancia aislada): desplegar este SHA y definir `SUPPLIER_BRIDGE_SECRET` (≥32, aleatorio, solo en Railway). La tabla `supplier_applications` se crea sola al arrancar. Comprobar `POST /suppliers/intake` sin encabezado → 401.
+2. Copia de Apps Script de pruebas (no la activa): pegar `Code.gs`, usar el manifiesto con `script.external_request` y `urlFetchWhitelist` del host de staging, y fijar `GLV_GOS_BRIDGE=ENABLED`, `GLV_MODE=TEST`, `GLV_GOS_ISOLATED=YES`, `GLV_GOS_URL`, `GLV_GOS_ALLOWED_HOST`, `GLV_GOS_BRIDGE_SECRET` (mismo valor que `SUPPLIER_BRIDGE_SECRET`).
+3. Enviar un proveedor ficticio desde el formulario, confirmar el código y repetir; contar en SQLite: 1 fila `PENDING_REVIEW`, 1 evento, 1 tarea.
+4. Producción solo tras validar lo anterior y con aprobación explícita; la versión 4 sigue activa hasta entonces.
+- **Reversión:** Apps Script → volver a la versión implementada anterior (la URL `/exec` no cambia); GOS → redeploy del SHA previo (la tabla nueva puede quedar vacía sin efecto) o quitar `SUPPLIER_BRIDGE_SECRET` (el receptor responde 401 y el puente no llama). Apagar el puente: `GLV_GOS_BRIDGE` distinto de `ENABLED`.
+
+## Presencia pública del registro GACC (commit separado; base 0a9d3c1)
+
+**Alcance:** solo sitio estático. GOS, alta, proveedores, formularios, secretos y workflows sin cambios.
+
+### Validación del número y su alcance
+- **Publicado:** `YA110000PDY110K805` (`pollo-colombiano.html#china`, 5 idiomas; `imagenes/pollo/fuentes.json`). **Variante histórica** `YA11000PDY110K805` (un cero menos) aparece en `glv-connect` (`App.jsx`, `GlvPDF.jsx`, `routes/documents.js`): GOS no se tocó; **pendiente de decisión del responsable** (documentos/PDF de GOS pueden estar emitiendo un número distinto del publicado).
+- **Evidencia documental:** en el repositorio **no existe** certificado, carta, captura del portal GACC ni documento original que respalde el número, su alcance, vigencia ni plantas asociadas. La única referencia es `fuentes.json`: «supplied by owner; registration scope and validity require documentary confirmation before publication».
+- **Decisión:** se conserva el identificador ya publicado **sin certificarlo de nuevo**. No se añadió vigencia, plantas, productos ni autorización. **Bloqueo de validación:** el responsable debe aportar el documento original (o consulta oficial GACC) y confirmar cuál de las dos grafías es la correcta.
+- `estructura-corporativa.html` etiqueta la entidad de China como «GACC Registered»: no se modificó; requiere la misma confirmación.
+
+### Cambios
+- `index.html`: enlace «GACC» en la navegación de escritorio y «GACC · China» en el menú móvil (ambos a `/pollo-colombiano#china`); bloque destacado en portada (después de «Líneas de producción»), número legible, 5 idiomas, enlace al bloque existente.
+- `pollo.html` (sección avícola): bloque `#gacc` con número, aviso y enlace, 5 idiomas.
+- `pollo-colombiano.html#china`: párrafo `#gacc-alcance` (5 idiomas) bajo el aviso existente.
+- Texto: es un **identificador de registro corporativo de GLV**; no es aprobación sanitaria de producto, origen o planta ni autoriza por sí solo pollo colombiano para China; se trabaja con plantas certificadas únicamente con respaldo identificable.
+- `assets/js/agri-navigation.js`: **defecto hallado en la prueba**: reescribía todo enlace `/pollo-colombiano…` a `/pollo-colombiano/` y perdía `#china`. Ahora respeta los enlaces con ancla. Caché del script subida a `?v=20261204-gacc` en `index.html`.
+- Pruebas nuevas: `tests/gacc-presence.test.mjs` (estático), `tests/gacc-presence-browser.test.mjs` (Chromium); script `npm run test:gacc`.
+
+### Resultados (Node 24.22.3, Chromium del sistema, tráfico externo bloqueado)
+- `node --test tests/gacc-presence.test.mjs`: 5/5.
+- `PLAYWRIGHT_CORE=/tmp/pw/node_modules/playwright-core CHROME_PATH=/usr/bin/chromium node tests/gacc-presence-browser.test.mjs`: 18 grupos OK a 1280, 390 y 320 px (5 idiomas, número ≥17 px y dentro del viewport, enlaces con clic/toque real, alcance en 5 idiomas, sin capa fija a pantalla completa).
+- `npm run test:pwa`: 2/2. `npm run test:pwa-browser`: 6/6. `tests/glv-forms.test.cjs`: 28/28.
+
+### No probado / pendiente
+- Safari/iPhone/iPad reales; el sitio publicado (no se desplegó). Árabe solo por visibilidad de texto, sin revisión nativa de traducciones (ar/zh/pt-br a revisar por hablantes).
+- Documento original GACC y vigencia (ver bloqueo). Backend no ejecutado (no se tocó).
+
+## Visibilidad GACC en /pollo-brasil y portada (PR 174, base 16a371b)
+
+- **Archivos:** `pollo-brasil.html`, `index.html`, `tests/gacc-presence.test.mjs`, `tests/gacc-presence-browser.test.mjs`, este informe.
+- **/pollo-brasil:** bloque `#gacc` con `YA110000PDY110K805` inmediatamente debajo del hero y antes del catálogo, 5 idiomas (es/en/pt-br/ar/zh), enlace de navegación «GACC» (ancla `#gacc`) y enlace al bloque `/pollo-colombiano#china`. Texto: identificador de registro corporativo del exportador GLV Services S.A.S.; no es aprobación sanitaria de producto/origen/planta ni habilitación específica de planta o producto; plantas certificadas solo con respaldo identificable. Sin certificados ni vigencia inventados.
+- **Portada:** el bloque GACC pasó a estar inmediatamente debajo del hero (antes de «Líneas de producción»). Enlaces de menú de escritorio y móvil sin cambios.
+- **Evidencia documental:** sin cambios; sigue sin certificado ni consulta oficial GACC en el repositorio (ver sección anterior). El número publicado se conserva sin certificarlo de nuevo.
+- **Resultados (Node 24.22.3, Chromium, tráfico externo bloqueado):** `node --test tests/gacc-presence.test.mjs` 6/6; `tests/gacc-presence-browser.test.mjs` 24 grupos OK a 1280/390/320 px (incluye /pollo-brasil: idiomas, posición bajo el hero, ancla, enlace a #china, número legible dentro del viewport; portada: GACC bajo el hero; sin capa fija a pantalla completa en `/`, `/pollo`, `/pollo-colombiano`, `/pollo-brasil`); `npm run test:pwa` 2/2; `npm run test:pwa-browser` 6/6.
+- **No probado:** Safari/iPhone/iPad reales, sitio publicado (sin despliegue), revisión nativa de traducciones. Backend no tocado ni ejecutado. `/pollo-brasil` es una variante con origen Brasil: el texto no atribuye autorización específica para pollo brasileño; falta confirmar documentalmente el alcance.

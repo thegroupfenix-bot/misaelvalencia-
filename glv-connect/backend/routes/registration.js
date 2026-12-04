@@ -158,7 +158,7 @@ router.post("/verify-code", verifyLimiter, (req, res) => {
     }
 
     const em = email.toLowerCase().trim();
-    const submittedCode = String(code).trim();
+    const submittedCode = String(code).replace(/\s+/g, ""); // tolera espacios pegados desde el correo
 
     const record = db.prepare(`
       SELECT id, code_hash, expires_at, attempts, pending_data
@@ -374,3 +374,4 @@ router.post("/resend-code", resendLimiter, async (req, res) => {
 });
 
 module.exports = router;
+module.exports.generateGlvCode = generateGlvCode;

@@ -224,13 +224,28 @@ const indexSource = readFileSync(path.join(root, 'index.html'), 'utf8');
   );
   console.log('  PASS E8 Contacto precedes mob-pwa-slot in mobile menu');
 
-  // E6: iOS guide modal present with 3-step guide
-  assert.ok(indexSource.includes('id="iosGuideBackdrop"'), 'iOS guide modal must exist');
-  assert.ok(indexSource.includes('ios-guide-steps'), 'iOS guide steps list must exist');
-  assert.ok(indexSource.includes('ios-step-num'), 'iOS step numbers must exist');
+  // E6: guía de instalación en línea, sin modal ni backdrop de pantalla completa
+  assert.ok(!indexSource.includes('iosGuideBackdrop') && !indexSource.includes('ios-guide-backdrop'), 'Install modal/backdrop must not exist');
+  const guideTag = indexSource.match(/<section[^>]*id="pwaGuide"[^>]*>/);
+  assert.ok(guideTag, 'In-page install guide #pwaGuide must exist');
+  assert.ok(!/aria-modal/.test(guideTag[0]) && !/role="dialog"/.test(guideTag[0]), 'Install guide must not be a dialog');
+  const guideCss = (indexSource.match(/\.pwa-guide\s*\{[^}]*\}/) || [''])[0];
+  assert.ok(guideCss && !/position:\s*fixed/.test(guideCss) && !/inset:\s*0/.test(guideCss), 'Install guide must not be fixed/full-screen');
+  assert.ok(indexSource.includes('id="mobInstallBtn"') && indexSource.includes('id="pwa-install-nav-btn"'), 'Desktop and mobile-menu install buttons must exist');
   assert.ok(indexSource.includes('Compartir'), 'iOS guide must mention Compartir (Share)');
   assert.ok(indexSource.includes('Agregar a pantalla de inicio') || indexSource.includes('Add to Home Screen'), 'iOS guide must mention Add to Home Screen');
-  console.log('  PASS E6 iOS guide modal with 3-step instructions present');
+  assert.ok(!/id="mobMenuOverlay"[^>]*(role="dialog"|aria-modal)/.test(indexSource), 'Mobile menu must not be a modal dialog');
+  const menuCss = (indexSource.match(/\.mob-menu-overlay\s*\{[^}]*\}/) || [''])[0];
+  assert.ok(menuCss && !/inset:\s*0/.test(menuCss) && !/rgba\(0,\s*0,\s*0,\s*0?\.5\)/.test(menuCss), 'Mobile menu must be a bounded panel (no inset:0 / cover background)');
+  assert.ok(!/document\.body\.style\.overflow\s*=\s*'hidden'/.test(indexSource), 'Mobile menu must not lock page scroll');
+  const reg = existsSync(path.join(__dirname, '..', 'registro-clientes.html')) ? readFileSync(path.join(__dirname, '..', 'registro-clientes.html'), 'utf8') : '';
+  assert.ok(!/id="iosGuideBackdrop"|beforeinstallprompt/.test(reg), 'registro-clientes.html must not add an install modal');
+  const formsJs = readFileSync(path.join(__dirname, '..', 'assets/js/glv-forms.js'), 'utf8');
+  assert.ok(!/showModal\s*\(|createElement\('dialog'\)|position:fixed;inset:0|::backdrop/.test(formsJs), 'glv-forms.js verification must be an in-page panel (no showModal/backdrop/fixed inset:0)');
+  const cot = readFileSync(path.join(__dirname, '..', 'cotizacion.html'), 'utf8');
+  assert.ok(!/\.modal-bg\{[^}]*(position:fixed|inset:0)/.test(cot), 'cotizacion.html: .modal-bg must not be a fixed full-screen layer');
+  assert.ok(!/body\.style\.overflow\s*=\s*'hidden'/.test(cot), 'cotizacion.html must not lock scroll');
+  console.log('  PASS E6 in-page non-modal install guide present');
 
   // E7: standalone detection present
   assert.ok(indexSource.includes('display-mode: standalone'), 'Must detect standalone/installed mode');
