@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 
 const N = "YA110000PDY110K805";
 const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
-const pages = ["index.html", "pollo.html", "pollo-colombiano.html"];
+const pages = ["index.html", "pollo.html", "pollo-colombiano.html", "pollo-brasil.html"];
 
 test("el identificador publicado es único y sin la variante histórica", () => {
   for (const f of [...pages, "estructura-corporativa.html", "cotizacion.html", "registro-clientes.html"]) {
@@ -44,6 +44,22 @@ test("alcance: registro corporativo, no aprobación sanitaria ni autorización g
     assert.match(t, /plantas certificadas únicamente con respaldo identificable/);
     assert.match(t, /aprobación sanitaria de producto, origen o planta/);
   }
+});
+
+test("/pollo-brasil: bloque tras el hero y antes del catálogo; portada: bloque tras el hero", () => {
+  const b = read("pollo-brasil.html");
+  const hero = b.indexOf('class="poultry-hero"'), g = b.indexOf('id="gacc"'), cat = b.indexOf('<section class="section alt">');
+  assert.ok(hero >= 0 && g > hero && g < cat, "GACC entre el hero y el catálogo");
+  assert.ok(!b.slice(hero, g).includes("<section class=\"section"), "nada entre hero y GACC");
+  const blk = b.slice(g, b.indexOf("</section>", g));
+  for (const l of ["es", "en", "pt-br", "ar", "zh"]) assert.match(blk, new RegExp(`lang-${l}>`));
+  assert.match(blk, /GLV Services S\.A\.S\./);
+  assert.match(blk, /habilitación específica de planta o producto/);
+  assert.match(blk, /plantas certificadas únicamente con respaldo identificable/);
+  assert.match(b, /class="nav-gacc" href="#gacc"/);
+  const h = read("index.html");
+  const hs = h.indexOf('class="hero home-production"'), hg = h.indexOf('id="gacc"'), pl = h.indexOf('id="lineas-produccion"');
+  assert.ok(hs >= 0 && hg > hs && hg < pl, "portada: GACC entre el hero y las líneas de producción");
 });
 
 test("sin overlay ni modal en los bloques GACC", () => {

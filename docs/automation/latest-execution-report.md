@@ -333,3 +333,12 @@ Los 9 pasos (×100): recepción PENDIENTE sin GLV ni avisos internos; código in
 ### No probado / pendiente
 - Safari/iPhone/iPad reales; el sitio publicado (no se desplegó). Árabe solo por visibilidad de texto, sin revisión nativa de traducciones (ar/zh/pt-br a revisar por hablantes).
 - Documento original GACC y vigencia (ver bloqueo). Backend no ejecutado (no se tocó).
+
+## Visibilidad GACC en /pollo-brasil y portada (PR 174, base 16a371b)
+
+- **Archivos:** `pollo-brasil.html`, `index.html`, `tests/gacc-presence.test.mjs`, `tests/gacc-presence-browser.test.mjs`, este informe.
+- **/pollo-brasil:** bloque `#gacc` con `YA110000PDY110K805` inmediatamente debajo del hero y antes del catálogo, 5 idiomas (es/en/pt-br/ar/zh), enlace de navegación «GACC» (ancla `#gacc`) y enlace al bloque `/pollo-colombiano#china`. Texto: identificador de registro corporativo del exportador GLV Services S.A.S.; no es aprobación sanitaria de producto/origen/planta ni habilitación específica de planta o producto; plantas certificadas solo con respaldo identificable. Sin certificados ni vigencia inventados.
+- **Portada:** el bloque GACC pasó a estar inmediatamente debajo del hero (antes de «Líneas de producción»). Enlaces de menú de escritorio y móvil sin cambios.
+- **Evidencia documental:** sin cambios; sigue sin certificado ni consulta oficial GACC en el repositorio (ver sección anterior). El número publicado se conserva sin certificarlo de nuevo.
+- **Resultados (Node 24.22.3, Chromium, tráfico externo bloqueado):** `node --test tests/gacc-presence.test.mjs` 6/6; `tests/gacc-presence-browser.test.mjs` 24 grupos OK a 1280/390/320 px (incluye /pollo-brasil: idiomas, posición bajo el hero, ancla, enlace a #china, número legible dentro del viewport; portada: GACC bajo el hero; sin capa fija a pantalla completa en `/`, `/pollo`, `/pollo-colombiano`, `/pollo-brasil`); `npm run test:pwa` 2/2; `npm run test:pwa-browser` 6/6.
+- **No probado:** Safari/iPhone/iPad reales, sitio publicado (sin despliegue), revisión nativa de traducciones. Backend no tocado ni ejecutado. `/pollo-brasil` es una variante con origen Brasil: el texto no atribuye autorización específica para pollo brasileño; falta confirmar documentalmente el alcance.

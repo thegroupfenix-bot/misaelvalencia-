@@ -96,8 +96,40 @@ for (const w of widths) {
     await ctx.close();
   }
   ok(`#china ${w}px: alcance en 5 idiomas`);
+    // /pollo-brasil
+  for (const l of langs) {
+    const { p, ctx } = await page(w, '/pollo-brasil');
+    await p.selectOption('#agriLanguage', l);
+    const vis = await p.$$eval('#gacc [lang-' + l + ']', (els) => els.filter((e) => e.offsetParent).map((e) => e.textContent.trim()).filter(Boolean));
+    assert.ok(vis.length >= 3, `pollo-brasil ${l} ${w}`);
+    assert.match(await p.textContent('#gacc .gacc-id'), new RegExp(N));
+    assert.ok(await fontPx(p, '#gacc .gacc-id') >= 17, 'número legible');
+    const box = await p.$eval('#gacc .gacc-id', (e) => { const r = e.getBoundingClientRect(); return [r.left, r.right]; });
+    assert.ok(box[0] >= 0 && box[1] <= w, `número dentro del viewport ${w}`);
+    const pos = await p.evaluate(() => { const h = document.querySelector('.poultry-hero').getBoundingClientRect(), g = document.querySelector('#gacc').getBoundingClientRect(), c = document.querySelector('main > section.section.alt').getBoundingClientRect(); return [h.bottom, g.top, g.bottom, c.top]; });
+    assert.ok(Math.abs(pos[1] - pos[0]) < 2 && pos[2] <= pos[3] + 1, 'GACC bajo el hero y antes del catálogo');
+    await ctx.close();
+  }
+  {
+    const { p, ctx } = await page(w, '/pollo-brasil');
+    assert.ok(await p.isVisible('a.nav-gacc'));
+    await p.click('a.nav-gacc');
+    assert.match(p.url(), /#gacc$/);
+    await Promise.all([p.waitForURL(/pollo-colombiano.*#china/), p.click('#gacc a')]);
+    assert.ok(await p.isVisible('#china'));
+    await ctx.close();
+  }
+  ok(`/pollo-brasil ${w}px: 5 idiomas, posición, ancla y enlace a #china`);
+  // Portada: el bloque aparece al comenzar la visita (justo bajo el hero)
+  {
+    const { p, ctx } = await page(w, '/');
+    const pos = await p.evaluate(() => [document.querySelector('.hero.home-production').getBoundingClientRect().bottom, document.querySelector('#gacc').getBoundingClientRect().top]);
+    assert.ok(Math.abs(pos[1] - pos[0]) < 2, 'GACC inmediatamente bajo el hero');
+    await ctx.close();
+    ok(`portada ${w}px: GACC bajo el hero`);
+  }
   // Sin overlay fijo de pantalla completa
-  for (const u of ['/', '/pollo', '/pollo-colombiano']) {
+  for (const u of ['/', '/pollo', '/pollo-colombiano', '/pollo-brasil']) {
     const { p, ctx } = await page(w, u);
     const bad = await p.evaluate(() => [...document.querySelectorAll('*')].filter((e) => { const s = getComputedStyle(e); if (s.position !== 'fixed' || s.display === 'none' || s.visibility === 'hidden') return false; const r = e.getBoundingClientRect(); return r.width >= innerWidth - 1 && r.height >= innerHeight - 1; }).map((e) => e.id || e.className));
     assert.deepEqual(bad, [], `${u} ${w}: sin capa fija a pantalla completa`);
