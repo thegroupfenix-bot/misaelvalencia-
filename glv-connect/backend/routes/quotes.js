@@ -1,0 +1,216 @@
+"use strict";
+/**
+ * Leads de cotización (quote/sheep/eggs/catalog/home) enviados por el puente Apps Script.
+ *  - POST /quotes/intake                    (puente; X-GLV-Bridge-Key, fail-closed con QUOTE_BRIDGE_SECRET >= 32 caracteres)
+ *  - GET  /quotes/leads                     (COMPLIANCE 65+; sin datos personales)
+ *  - GET  /quotes/leads/:id                 (COMMERCIAL_DIRECTOR 70+; datos de contacto descifrados)
+ *  - PATCH /quotes/leads/:id/assign         (COMMERCIAL_DIRECTOR 70+; asignación MANUAL; notifica al agente)
+ *  - POST /quotes/leads/:id/notify-agent    (COMMERCIAL_DIRECTOR 70+; reintenta un aviso PENDING/FAILED)
+ * Un lead nace SIEMPRE sin agente (UNASSIGNED). Nunca se asigna automáticamente ni se exige al visitante elegir agente.
+ * Idempotente por glv_code y retry_id: contenido idéntico → 200 duplicate; contenido distinto → 409.
+ * El estado del aviso al agente dice "ACCEPTED" cuando el servidor SMTP aceptó el mensaje; no prueba entrega en el buzón.
+ */
+const express = require("express");
+const crypto = require("crypto");
+const db = require("../db/database");
+const pii = require("../utils/piiCrypto");
+const { authenticate } = require("../middleware/auth");
+const { requireLevel } = require("../middleware/rbac");
+const { rateLimit } = require("../middleware/rateLimiter");
+const mailer = require("../utils/email");
+
+const router = express.Router();
+const limiter = rateLimit(15 * 60 * 1000, 120);
+const IS_PROD = (process.env.NODE_ENV || "").toLowerCase() === "production";
+const KINDS = ["quote", "sheep", "eggs", "catalog", "home"];
+const AGENT_ROLES = ["AGENTE", "COMMERCIAL_AGENT"];
+const MAX_BODY = 50 * 1024;
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS quote_leads (
+    id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+    glv_code              TEXT NOT NULL UNIQUE,
+    retry_id              TEXT NOT NULL UNIQUE,
+    kind                  TEXT NOT NULL,
+    company               TEXT NOT NULL,
+    contact_name          TEXT,
+    email                 TEXT NOT NULL,
+    phone                 TEXT,
+    destination           TEXT,
+    product               TEXT,
+    quantity              TEXT,
+    source                TEXT,
+    utm                   TEXT,
+    payload_hash          TEXT NOT NULL,
+    data                  TEXT NOT NULL,
+    lead_status           TEXT NOT NULL DEFAULT 'UNASSIGNED',
+    assigned_agent        INTEGER REFERENCES users(id),
+    assigned_at           TEXT,
+    agent_notify_state    TEXT NOT NULL DEFAULT 'NONE',
+    agent_notify_for      INTEGER,
+    agent_notify_attempts INTEGER NOT NULL DEFAULT 0,
+    agent_notify_error    TEXT,
+    agent_notified_at     TEXT,
+    received_at           TEXT NOT NULL DEFAULT (datetime('now')),
+    last_seen_at          TEXT NOT NULL DEFAULT (datetime('now')),
+    receipts              INTEGER NOT NULL DEFAULT 1
+  );
+  CREATE INDEX IF NOT EXISTS idx_quote_leads_status ON quote_leads(lead_status);
+`);
+
+const sha = (v) => crypto.createHash("sha256").update(String(v)).digest();
+function bridgeAuth(req, res, next) {
+  const secret = process.env.QUOTE_BRIDGE_SECRET || "";
+  const provided = req.headers["x-glv-bridge-key"];
+  const ok = secret.length >= 32 && typeof provided === "string" && crypto.timingSafeEqual(sha(secret), sha(provided));
+  if (!ok) return res.status(401).json({ error: "No autorizado." });
+  next();
+}
+// JSON canónico (claves ordenadas): el hash no depende del orden de las claves del emisor.
+function canonical(v) {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+  if (v && typeof v === "object") return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(",")}}`;
+  return JSON.stringify(v);
+}
+const text = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+
+router.post("/intake", limiter, bridgeAuth, (req, res) => {
+  try {
+    const b = req.body || {};
+    const raw = JSON.stringify(b);
+    if (raw.length > MAX_BODY) return res.status(413).json({ error: "Payload excede el tamaño máximo permitido." });
+    if (IS_PROD && !pii.isConfigured()) return res.status(503).json({ error: "Servicio temporalmente no disponible." });
+    const { glv_code, retry_id, kind } = b;
+    const empresa = text(b.empresa, 200), email = text(b.email, 254).toLowerCase();
+    if (!/^GLV-COT-\d{4}-\d{6}$/.test(glv_code || "") || !/^[a-f0-9-]{36}$/.test(retry_id || "") || !KINDS.includes(kind)
+      || !empresa || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !b.form || typeof b.form !== "object" || Array.isArray(b.form)) {
+      return res.status(400).json({ error: "Solicitud inválida." });
+    }
+    const utm = {};
+    if (b.utm && typeof b.utm === "object" && !Array.isArray(b.utm)) {
+      for (const k of ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"]) if (typeof b.utm[k] === "string" && b.utm[k]) utm[k] = b.utm[k].slice(0, 200);
+    }
+    const hash = crypto.createHash("sha256").update(canonical(b)).digest("hex");
+    const ip = (req.headers["x-forwarded-for"] || req.ip || "").toString().split(",")[0].trim();
+    let out;
+    db.transaction(() => {
+      const prior = db.prepare("SELECT id, payload_hash, glv_code, retry_id, lead_status FROM quote_leads WHERE glv_code = ? OR retry_id = ?").get(glv_code, retry_id);
+      if (prior) {
+        if (prior.payload_hash !== hash || prior.glv_code !== glv_code || prior.retry_id !== retry_id) {
+          out = { status: 409, body: { error: "Conflicto: el GLV o el identificador ya existen con otro contenido." } };
+          return;
+        }
+        db.prepare("UPDATE quote_leads SET last_seen_at = datetime('now'), receipts = receipts + 1 WHERE id = ?").run(prior.id);
+        out = { status: 200, body: { ok: true, duplicate: true, id: prior.id, glv_code, lead_status: prior.lead_status } };
+        return;
+      }
+      const data = pii.isConfigured() ? pii.encrypt(raw) : raw;
+      const id = db.prepare(`INSERT INTO quote_leads
+        (glv_code, retry_id, kind, company, contact_name, email, phone, destination, product, quantity, source, utm, payload_hash, data)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        glv_code, retry_id, kind, empresa, text(b.contacto, 200), email, text(b.tel, 80), text(b.destino, 200),
+        text(b.producto, 300), text(b.cantidad, 120), text(b.source, 200), Object.keys(utm).length ? JSON.stringify(utm) : null, hash, data
+      ).lastInsertRowid;
+      db.prepare("INSERT INTO audit_log (username, action, doc_id, ip) VALUES ('WEB_PORTAL', 'QUOTE_LEAD_RECEIVED', ?, ?)").run(glv_code, ip);
+      const mgr = db.prepare("SELECT id FROM users WHERE role IN ('COMMERCIAL_MANAGER','COMMERCIAL_DIRECTOR') AND active = 1 ORDER BY id LIMIT 1").get();
+      db.prepare("INSERT INTO tasks (title, description, priority, assigned_to, created_by, status) VALUES (?, ?, 'medium', ?, ?, 'pending')")
+        .run(`QUOTE LEAD — ASIGNAR AGENTE — ${glv_code}`, "Solicitud de cotización recibida sin agente. Asignación manual pendiente; sin datos personales en esta tarea.", mgr ? mgr.id : null, mgr ? mgr.id : null);
+      out = { status: 201, body: { ok: true, id, glv_code, lead_status: "UNASSIGNED" } };
+    }).immediate();
+    return res.status(out.status).json(out.body);
+  } catch (e) {
+    console.error("[POST /quotes/intake]", e.message);
+    return res.status(500).json({ error: "Error interno." });
+  }
+});
+
+router.use(authenticate);
+
+router.get("/leads", requireLevel(65), (req, res) => {
+  try {
+    res.json(db.prepare(`SELECT id, glv_code, kind, destination, product, quantity, source, lead_status, assigned_agent,
+      agent_notify_state, agent_notify_attempts, received_at, last_seen_at, receipts FROM quote_leads ORDER BY received_at DESC, id DESC LIMIT 500`).all());
+  } catch (e) {
+    console.error("[GET /quotes/leads]", e.message);
+    res.status(500).json({ error: "Error recuperando leads." });
+  }
+});
+
+router.get("/leads/:id", requireLevel(70), (req, res) => {
+  try {
+    const lead = db.prepare("SELECT * FROM quote_leads WHERE id = ?").get(req.params.id);
+    if (!lead) return res.status(404).json({ error: "Lead no encontrado." });
+    delete lead.data; delete lead.payload_hash;
+    res.json(lead);
+  } catch (e) {
+    console.error("[GET /quotes/leads/:id]", e.message);
+    res.status(500).json({ error: "Error recuperando el lead." });
+  }
+});
+
+// Aviso al agente asignado. Reclamo atómico (PENDING/FAILED → SENDING): dos peticiones simultáneas nunca envían dos correos.
+async function notifyAgent(leadId) {
+  const claim = db.prepare(`UPDATE quote_leads SET agent_notify_state = 'SENDING', agent_notify_attempts = agent_notify_attempts + 1
+    WHERE id = ? AND assigned_agent IS NOT NULL AND agent_notify_state IN ('PENDING','FAILED')`).run(leadId);
+  if (!claim.changes) return { sent: false, state: db.prepare("SELECT agent_notify_state s FROM quote_leads WHERE id = ?").get(leadId)?.s };
+  const lead = db.prepare("SELECT * FROM quote_leads WHERE id = ?").get(leadId);
+  const agent = db.prepare("SELECT id, name, username, email FROM users WHERE id = ? AND active = 1").get(lead.assigned_agent);
+  const fail = (code) => {
+    db.prepare("UPDATE quote_leads SET agent_notify_state = 'FAILED', agent_notify_error = ? WHERE id = ? AND agent_notify_for IS ?").run(code, leadId, lead.agent_notify_for);
+    return { sent: false, state: "FAILED", error: code };
+  };
+  if (!agent || !agent.email) return fail("AGENT_EMAIL_MISSING");
+  try {
+    await mailer.sendQuoteAssignmentEmail(lead, agent);
+  } catch (e) {
+    return fail(e && e.message === "SMTP_NOT_CONFIGURED" ? "SMTP_NOT_CONFIGURED" : "MAIL_TRANSPORT_ERROR");
+  }
+  // El servidor SMTP aceptó el mensaje (ACCEPTED). No se afirma entrega en el buzón.
+  db.prepare("UPDATE quote_leads SET agent_notify_state = 'ACCEPTED', agent_notify_error = NULL, agent_notified_at = datetime('now') WHERE id = ? AND agent_notify_for IS ?")
+    .run(leadId, lead.agent_notify_for);
+  db.prepare("INSERT INTO audit_log (username, action, doc_id) VALUES ('SYSTEM', 'QUOTE_AGENT_NOTICE_ACCEPTED', ?)").run(lead.glv_code);
+  return { sent: true, state: "ACCEPTED" };
+}
+
+router.patch("/leads/:id/assign", requireLevel(70), async (req, res) => {
+  try {
+    const agentId = Number(req.body && req.body.agent_id);
+    if (!Number.isInteger(agentId) || agentId <= 0) return res.status(400).json({ error: "agent_id obligatorio." });
+    const agent = db.prepare("SELECT id, role, email FROM users WHERE id = ? AND active = 1").get(agentId);
+    if (!agent || !AGENT_ROLES.includes(agent.role)) return res.status(400).json({ error: "El usuario no es un agente comercial activo." });
+    if (!agent.email) return res.status(400).json({ error: "El agente no tiene correo corporativo registrado." });
+    let found = true;
+    db.transaction(() => {
+      const lead = db.prepare("SELECT id, glv_code, assigned_agent, agent_notify_state FROM quote_leads WHERE id = ?").get(req.params.id);
+      if (!lead) { found = false; return; }
+      if (lead.assigned_agent === agentId && lead.agent_notify_state !== "NONE") return; // misma asignación: no reinicia el aviso
+      db.prepare(`UPDATE quote_leads SET assigned_agent = ?, lead_status = 'ASSIGNED', assigned_at = datetime('now'),
+        agent_notify_state = 'PENDING', agent_notify_for = ?, agent_notify_attempts = 0, agent_notify_error = NULL, agent_notified_at = NULL WHERE id = ?`)
+        .run(agentId, agentId, lead.id);
+      db.prepare("INSERT INTO audit_log (username, action, doc_id, ip) VALUES (?, 'QUOTE_LEAD_ASSIGNED', ?, ?)").run(req.user.username, lead.glv_code, req.ip);
+    }).immediate();
+    if (!found) return res.status(404).json({ error: "Lead no encontrado." });
+    const notice = await notifyAgent(Number(req.params.id));
+    const row = db.prepare("SELECT id, glv_code, lead_status, assigned_agent, agent_notify_state, agent_notify_error FROM quote_leads WHERE id = ?").get(req.params.id);
+    res.json({ ok: true, ...row, notice_sent_now: notice.sent });
+  } catch (e) {
+    console.error("[PATCH /quotes/leads/:id/assign]", e.message);
+    res.status(500).json({ error: "Error asignando el lead." });
+  }
+});
+
+router.post("/leads/:id/notify-agent", requireLevel(70), async (req, res) => {
+  try {
+    const lead = db.prepare("SELECT id FROM quote_leads WHERE id = ?").get(req.params.id);
+    if (!lead) return res.status(404).json({ error: "Lead no encontrado." });
+    const notice = await notifyAgent(lead.id);
+    const row = db.prepare("SELECT id, glv_code, assigned_agent, agent_notify_state, agent_notify_error, agent_notify_attempts FROM quote_leads WHERE id = ?").get(lead.id);
+    res.json({ ok: true, ...row, notice_sent_now: notice.sent });
+  } catch (e) {
+    console.error("[POST /quotes/leads/:id/notify-agent]", e.message);
+    res.status(500).json({ error: "Error reintentando el aviso." });
+  }
+});
+
+module.exports = router;
+module.exports.notifyAgent = notifyAgent;

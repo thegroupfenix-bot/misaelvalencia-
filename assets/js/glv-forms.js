@@ -128,6 +128,7 @@
     const fields={};
     inputs.forEach(el=>{const key=el.id || el.name;if(key && key!=='glv_website')fields[key]=el.type==='checkbox'?String(el.checked):el.value.trim();});
     Object.assign(fields,options.extra || {});
+    if(/^(quote|sheep|eggs|catalog|home)$/.test(kind)){try{const q=new URLSearchParams(window.location.search);['utm_source','utm_medium','utm_campaign','utm_term','utm_content'].forEach(k=>{const v=(q.get(k)||'').trim().slice(0,200);if(v)fields[k]=v;});}catch(_){}}
     root.dataset.glvSending='true';inFlight=true;
     const buttons=Array.from(root.querySelectorAll('button')).map(el=>[el,el.disabled]);buttons.forEach(([el])=>{el.disabled=true;});
     status(root,'pending');
