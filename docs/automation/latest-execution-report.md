@@ -306,3 +306,30 @@ Los 9 pasos (×100): recepción PENDIENTE sin GLV ni avisos internos; código in
 3. Enviar un proveedor ficticio desde el formulario, confirmar el código y repetir; contar en SQLite: 1 fila `PENDING_REVIEW`, 1 evento, 1 tarea.
 4. Producción solo tras validar lo anterior y con aprobación explícita; la versión 4 sigue activa hasta entonces.
 - **Reversión:** Apps Script → volver a la versión implementada anterior (la URL `/exec` no cambia); GOS → redeploy del SHA previo (la tabla nueva puede quedar vacía sin efecto) o quitar `SUPPLIER_BRIDGE_SECRET` (el receptor responde 401 y el puente no llama). Apagar el puente: `GLV_GOS_BRIDGE` distinto de `ENABLED`.
+
+## Presencia pública del registro GACC (commit separado; base 0a9d3c1)
+
+**Alcance:** solo sitio estático. GOS, alta, proveedores, formularios, secretos y workflows sin cambios.
+
+### Validación del número y su alcance
+- **Publicado:** `YA110000PDY110K805` (`pollo-colombiano.html#china`, 5 idiomas; `imagenes/pollo/fuentes.json`). **Variante histórica** `YA11000PDY110K805` (un cero menos) aparece en `glv-connect` (`App.jsx`, `GlvPDF.jsx`, `routes/documents.js`): GOS no se tocó; **pendiente de decisión del responsable** (documentos/PDF de GOS pueden estar emitiendo un número distinto del publicado).
+- **Evidencia documental:** en el repositorio **no existe** certificado, carta, captura del portal GACC ni documento original que respalde el número, su alcance, vigencia ni plantas asociadas. La única referencia es `fuentes.json`: «supplied by owner; registration scope and validity require documentary confirmation before publication».
+- **Decisión:** se conserva el identificador ya publicado **sin certificarlo de nuevo**. No se añadió vigencia, plantas, productos ni autorización. **Bloqueo de validación:** el responsable debe aportar el documento original (o consulta oficial GACC) y confirmar cuál de las dos grafías es la correcta.
+- `estructura-corporativa.html` etiqueta la entidad de China como «GACC Registered»: no se modificó; requiere la misma confirmación.
+
+### Cambios
+- `index.html`: enlace «GACC» en la navegación de escritorio y «GACC · China» en el menú móvil (ambos a `/pollo-colombiano#china`); bloque destacado en portada (después de «Líneas de producción»), número legible, 5 idiomas, enlace al bloque existente.
+- `pollo.html` (sección avícola): bloque `#gacc` con número, aviso y enlace, 5 idiomas.
+- `pollo-colombiano.html#china`: párrafo `#gacc-alcance` (5 idiomas) bajo el aviso existente.
+- Texto: es un **identificador de registro corporativo de GLV**; no es aprobación sanitaria de producto, origen o planta ni autoriza por sí solo pollo colombiano para China; se trabaja con plantas certificadas únicamente con respaldo identificable.
+- `assets/js/agri-navigation.js`: **defecto hallado en la prueba**: reescribía todo enlace `/pollo-colombiano…` a `/pollo-colombiano/` y perdía `#china`. Ahora respeta los enlaces con ancla. Caché del script subida a `?v=20261204-gacc` en `index.html`.
+- Pruebas nuevas: `tests/gacc-presence.test.mjs` (estático), `tests/gacc-presence-browser.test.mjs` (Chromium); script `npm run test:gacc`.
+
+### Resultados (Node 24.22.3, Chromium del sistema, tráfico externo bloqueado)
+- `node --test tests/gacc-presence.test.mjs`: 5/5.
+- `PLAYWRIGHT_CORE=/tmp/pw/node_modules/playwright-core CHROME_PATH=/usr/bin/chromium node tests/gacc-presence-browser.test.mjs`: 18 grupos OK a 1280, 390 y 320 px (5 idiomas, número ≥17 px y dentro del viewport, enlaces con clic/toque real, alcance en 5 idiomas, sin capa fija a pantalla completa).
+- `npm run test:pwa`: 2/2. `npm run test:pwa-browser`: 6/6. `tests/glv-forms.test.cjs`: 28/28.
+
+### No probado / pendiente
+- Safari/iPhone/iPad reales; el sitio publicado (no se desplegó). Árabe solo por visibilidad de texto, sin revisión nativa de traducciones (ar/zh/pt-br a revisar por hablantes).
+- Documento original GACC y vigencia (ver bloqueo). Backend no ejecutado (no se tocó).

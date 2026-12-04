@@ -5,6 +5,7 @@
     "start": "node glv-connect/backend/server.js",
     "install-backend": "cd glv-connect/backend && npm install",
     "test:pwa": "node --test tests/pwa-security.test.mjs tests/deploy-htaccess.test.mjs",
+    "test:gacc": "node --test tests/gacc-presence.test.mjs && node tests/gacc-presence-browser.test.mjs",
     "test:pwa-browser": "node tests/pwa-install-browser.test.mjs",
     "test:suppliers": "node tests/proveedores-reception.test.mjs && node tests/proveedores-reception-browser.test.mjs",
     "test:forms-browser": "node tests/registro-clientes-verification-browser.test.mjs && node tests/cotizacion-quote-panel-browser.test.mjs"
