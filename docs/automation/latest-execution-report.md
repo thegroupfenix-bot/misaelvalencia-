@@ -378,3 +378,47 @@ Los 9 pasos (×100): recepción PENDIENTE sin GLV ni avisos internos; código in
   Reversión: quitar `GLV_GOS_BRIDGE` o el secreto del script; las altas siguen registrándose y quedan `CONFIG_MISSING`.
 - **Resultados locales** (Node 24.22.3, `playwright-core` en `/tmp/pw`): `npm run test:pwa` 2/2; `npm run test:pwa-browser` 6/6 + 8/8; `npm run test:gacc` 7/7 + navegador sin fallos; `node --test tests/glv-forms.test.cjs` 29/29. `npm run test:forms-browser` OK (registro-clientes y cotización, 3 viewports cada uno). Backend Node (`glv-connect/backend`) no se tocó en esta entrega y no se reejecutó.
 - **Pendiente / no probado:** secretos en Railway/Apps Script; prueba en staging; Safari iPhone/iPad reales; número GACC contra documento oficial; revisión nativa de traducciones nuevas (ar/zh/pt-br); el comportamiento de `Estado GOS` en una hoja real de Apps Script (se probó con simulador).
+
+## Cotizaciones → Leads GOS, avisos internos y aviso al agente (PR 179, base 470c92c, código en ebcc822)
+
+**Instrucción atendida:** comentario del propietario con marcador `glv-ai-execution`, entrega integrada en la rama `claude/pr-174-20261204-1748`. Ejecución secuencial (sin subagentes). No se hizo merge, despliegue, cambio de secretos, automatizaciones, webhooks ni contacto con clientes reales; todos los datos de prueba son ficticios (`example.invalid`).
+
+### Hallazgo reproducido (lectura de código y simulador de Apps Script)
+- `quote`, `sheep`, `eggs`, `catalog` y `home` se guardaban solo en la hoja `Cotizaciones`; `gosBridge_` admitía únicamente `client` y proveedores y `retryPendingGOS_` excluía `Cotizaciones`. Sin ruta alternativa hacia GOS. El correo interno ya iba a `serviciosglvsas@gmail.com` pero después de contabilidad: si ese primer envío fallaba, el aviso a serviciosglvsas no se enviaba.
+- No se reprodujo el recorrido en glvservicesexp.com real (sin acceso externo ni envíos reales).
+
+### Cambios
+- `glv-connect/backend/routes/quotes.js` (nuevo, montado en `/quotes`): `POST /quotes/intake` autenticado con `X-GLV-Bridge-Key` contra `QUOTE_BRIDGE_SECRET` (≥32 caracteres, tiempo constante, fail-closed). Tabla `quote_leads` (se crea sola). Idempotente por `glv_code` + `retry_id` con hash canónico (independiente del orden de claves): igual → 200 `duplicate`; distinto → 409. Guarda contacto, empresa, correo, teléfono, producto, cantidad, destino, origen/URL y UTM; el cuerpo completo se cifra con `PII_ENCRYPTION_KEY`. El lead nace `UNASSIGNED`, sin agente; una tarea sin datos personales para asignación manual.
+- Asignación manual `PATCH /quotes/leads/:id/assign` (nivel ≥70; solo agentes `AGENTE`/`COMMERCIAL_AGENT` activos con correo). Notifica al correo del agente con los datos de la cotización. Estado del aviso: `PENDING → SENDING → ACCEPTED | FAILED`. `ACCEPTED` significa que SMTP aceptó el mensaje, no entrega en buzón. Reclamo atómico: reintentos concurrentes (`POST /quotes/leads/:id/notify-agent`) no duplican. Reasignar notifica al nuevo agente; repetir la misma asignación no reenvía. `GET /quotes/leads` (≥65, sin datos personales) y `GET /quotes/leads/:id` (≥70).
+- `utils/email.js`: `sendQuoteAssignmentEmail` (falla explícito `SMTP_NOT_CONFIGURED`; nunca finge envío).
+- `services/glv-forms/Code.gs`: cotizaciones entran en `gosBridge_` (`/quotes/intake`, misma `GLV_GOS_BRIDGE_SECRET`, mismos estados `PENDING`/`CONFIG_MISSING`/`SENT`; nuevo `REJECTED` para 400/409/413 definitivos, visible en `pendingRegistrationsReport`). Incluidas en `retryPendingGOS_`. Correos extraídos a `deliverMails_`: para cotizaciones el aviso a `serviciosglvsas@gmail.com` sale primero, luego contabilidad y solicitante, y GOS se llama después de los avisos, de modo que GOS caído/lento no afecta el aviso. Registro en `Registro de envíos`: «Aceptado por MailApp; recepción en buzón pendiente de comprobar» (no se atribuye entrega en buzón). Nuevo `retryPendingNotices()` (solo dueño): completa avisos diferidos por cuota (`WAIT_QUOTA`) enviando solo correos aún pendientes; `SENT` no se reenvía, `SENDING`/`UNKNOWN` quedan en revisión manual. Nuevo `backfillQuoteLeadsGOS({apply,limit})` (solo dueño; por defecto solo cuenta): marca cotizaciones anteriores sin estado GOS para entregarlas con `retryPendingGOS`, sin tocar estados de correo (no reenvía avisos ya aceptados).
+- `assets/js/glv-forms.js`: para tipos de cotización añade `utm_*` de la URL cuando existen; `cotizacion.html` e `index.html` suben el parámetro de versión del script. `registro-clientes.html` no se modificó.
+- No existe interfaz de GOS para esta lista (el repositorio no incluye el frontend de GOS): la asignación y consulta quedan disponibles por API. Decisión: tabla propia `quote_leads` en vez de insertar en `clients` (evita mezclar solicitudes comerciales con expedientes KYC).
+- Sin cambios en KYC/proveedores, sus permisos ni sus claves.
+
+### Pruebas (Node 24.22.3, Chromium, datos ficticios)
+| Comando | Resultado |
+|---|---|
+| `node --test tests/glv-forms.test.cjs` | 38/38 (29 previas + 9 nuevas: 5 variantes, GOS caído, sin clave, rechazo definitivo, fallo de correo, cuota, backfill, backfill sin clave, concurrencia) |
+| `cd glv-connect/backend && npm test` | 370/370, incluye `quotes-intake` (9) y `quotes-e2e` (Code.gs real → receptor real → asignación → aviso, 5 variantes) |
+| `npm run test:pwa` | 2/2 |
+| `npm run test:pwa-browser` | OK (`estructura-corporativa` 8/8 y regresión de portada) |
+| `npm run test:forms-browser` | OK (registro-clientes y cotización) |
+| `npm run test:gacc`, `npm run test:suppliers` | OK (GACC 7/7 + 24 grupos de navegador; proveedores 900/900 iteraciones) |
+
+Nota de entorno: `better-sqlite3@9` no compila en Node 24 en este ejecutor; para correr el backend se instaló `better-sqlite3@12` con `--no-save` (sin cambios en `package.json`/lock). Para Chromium: `npm i --no-save playwright-core` en un directorio temporal y `PLAYWRIGHT_CORE`/`CHROME_PATH`.
+
+### Requisitos de activación (no ejecutados)
+**Railway (GOS)** — hoy producción no lista `KYC_BRIDGE_SECRET` ni `SUPPLIER_BRIDGE_SECRET`; esta entrega añade `QUOTE_BRIDGE_SECRET`:
+1. Generar un secreto aleatorio ≥32 caracteres y definir `KYC_BRIDGE_SECRET`, `SUPPLIER_BRIDGE_SECRET` y `QUOTE_BRIDGE_SECRET`. Como `Code.gs` usa una sola propiedad (`GLV_GOS_BRIDGE_SECRET`), los tres deben llevar el mismo valor (o añadir propiedades separadas en `Code.gs`). Confirmar también `PII_ENCRYPTION_KEY`, `SMTP_HOST/PORT/USER/PASS`, `MAIL_FROM`.
+2. Desplegar este SHA (la tabla `quote_leads` se crea al arrancar). Verificar: `POST /quotes/intake` sin encabezado → 401.
+**Apps Script** (después de GOS):
+3. Pegar `Code.gs`; propiedades `GLV_GOS_BRIDGE_SECRET` (mismo valor), `GLV_GOS_URL`, `GLV_GOS_ALLOWED_HOST`, `GLV_GOS_BRIDGE=ENABLED` y `GLV_GOS_ISOLATED=YES` (TEST) o `GLV_GOS_LIVE_APPROVED=YES` (LIVE); autorizar `script.external_request`.
+4. Probar en TEST con una solicitud `PRUEBA TÉCNICA` desde la cuenta del dueño: fila en `Cotizaciones` con `Estado GOS=SENT`, lead `UNASSIGNED` en `GET /quotes/leads`, aviso en `Registro de envíos` y comprobar manualmente el buzón de serviciosglvsas@gmail.com.
+5. Instalar disparadores temporales del dueño para `retryPendingGOS_` y `retryPendingNotices_`.
+6. Recuperación histórica: ejecutar `backfillQuoteLeadsGOS()` (solo cuenta), revisar, luego `backfillQuoteLeadsGOS({apply:true,limit:50})` y `retryPendingGOS()`.
+7. En GOS, asignar un agente de prueba con `PATCH /quotes/leads/:id/assign` y comprobar su buzón (la aceptación SMTP no prueba entrega).
+**Orden:** configurar secretos → desplegar GOS → publicar `Code.gs` → prueba TEST → activar LIVE. Reversión: `GLV_GOS_BRIDGE` distinto de `ENABLED` (los avisos por correo continúan) o quitar `QUOTE_BRIDGE_SECRET` (401, el puente deja `PENDING`).
+
+### No verificado / pendiente
+Producción **no** declarada operativa. Sin probar: hoja y MailApp reales, SMTP real, entrega en buzón, staging, Railway real, interfaz de GOS para asignar (no existe en este repositorio), traducciones, mapeo exacto de cantidad/destino de `sheep`/`eggs`/`catalog` (se usan `_summary`/`_product` y claves candidatas; ajustar tras ver datos reales).
