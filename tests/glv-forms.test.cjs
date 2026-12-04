@@ -219,6 +219,7 @@ test('LIVE bridge requires explicit approval and persists retry until a matching
   f.properties.set('GLV_GOS_ALLOWED_HOST','gos.example.invalid');
   assert.equal(f.context.gosBridgeTarget_(),null);
   f.properties.set('GLV_GOS_LIVE_APPROVED','YES');
+  f.properties.set('GLV_GOS_BRIDGE_SECRET','x'.repeat(40)); // clientes: sin credencial no hay llamada
   assert.equal(f.context.gosBridgeTarget_(),'https://gos.example.invalid/clients/kyc');
   const calls=[];let valid=false;
   f.context.UrlFetchApp={fetch:(url,options)=>{

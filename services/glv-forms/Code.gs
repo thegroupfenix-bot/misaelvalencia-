@@ -223,7 +223,7 @@ function gosBridgeTarget_(kind) {
 }
 // Cuerpo determinista: sin marcas de tiempo, aleatorios ni código de verificación.
 function gosSupplierKind_(kind) {return kind === 'supplier' || kind === 'service' || kind === 'other';}
-// Proveedores: credencial dedicada (GLV_GOS_BRIDGE_SECRET, >= 32 caracteres, distinta de producción) en el encabezado X-GLV-Bridge-Key.
+// Clientes (/clients/kyc → KYC_BRIDGE_SECRET) y proveedores (/suppliers/intake → SUPPLIER_BRIDGE_SECRET): credencial dedicada (GLV_GOS_BRIDGE_SECRET, >= 32 caracteres, distinta de producción) en el encabezado X-GLV-Bridge-Key.
 function gosBridgeSecret_() {
   var s = String(PropertiesService.getScriptProperties().getProperty('GLV_GOS_BRIDGE_SECRET') || '');
   return s.length >= 32 ? s : '';
@@ -237,8 +237,8 @@ var GLV_GOS_HEADERS = ['Estado GOS', 'Último intento GOS', 'Intentos GOS'];
 function gosBridge_(book, p, n, code, sheet, index) {
   var url = gosBridgeTarget_(p.kind), supplier = gosSupplierKind_(p.kind);
   if (!url || (p.kind !== 'client' && !supplier)) return;
-  var secret = supplier ? gosBridgeSecret_() : '';
-  if (supplier && !secret) return; // fail-closed: sin credencial no hay llamada ni marcador PENDING
+  var secret = gosBridgeSecret_();
+  if (!secret) return; // fail-closed: sin credencial no hay llamada ni marcador PENDING (clientes y proveedores)
   if (sheet && String(sheet.getRange(index,25).getValue()) === 'SENT') return;
   if (sheet) {
     GLV_GOS_HEADERS.forEach(function(h,i){sheet.getRange(1,25+i).setValue(h);});
@@ -248,7 +248,7 @@ function gosBridge_(book, p, n, code, sheet, index) {
     SpreadsheetApp.flush(); // Durable retry marker BEFORE external request.
   }
   try {
-    var res = UrlFetchApp.fetch(url, {method:'post', contentType:'application/json', headers:supplier ? {'X-GLV-Bridge-Key':secret} : {}, payload:gosPayload_(p, n, code), followRedirects:false, muteHttpExceptions:true});
+    var res = UrlFetchApp.fetch(url, {method:'post', contentType:'application/json', headers:{'X-GLV-Bridge-Key':secret}, payload:gosPayload_(p, n, code), followRedirects:false, muteHttpExceptions:true});
     var status = Number(res.getResponseCode());
     if (status !== 200 && status !== 201) throw new Error('HTTP_' + status);
     var receipt = JSON.parse(res.getContentText());

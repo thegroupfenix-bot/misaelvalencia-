@@ -70,3 +70,7 @@ test("sin overlay ni modal en los bloques GACC", () => {
   const st = pollo.slice(pollo.indexOf(".gacc-id{"), pollo.indexOf("</style>", pollo.indexOf(".gacc-id{")));
   assert.ok(!/position:\s*fixed|inset:\s*0/.test(st));
 });
+
+test("estructura-corporativa.html no afirma 'GACC Registered' sin respaldo documental", () => {
+  assert.ok(!/GACC Registered/i.test(read("estructura-corporativa.html")));
+});

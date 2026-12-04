@@ -18,6 +18,8 @@ const vm = require("vm");
 
 process.env.DB_PATH = ":memory:";
 process.env.JWT_SECRET = "gos-bridge-test-secret-xyzABCDEF123456";
+const KYC_KEY = "kyc-test-bridge-secret-0123456789abcdef-xyz";
+process.env.KYC_BRIDGE_SECRET = KYC_KEY;
 process.env.NODE_ENV = "test";
 process.env.PII_ENCRYPTION_KEY = crypto.randomBytes(32).toString("hex");
 
@@ -37,7 +39,7 @@ const CODE_GS = fs
   .replace(/[A-Za-z0-9._-]+@[A-Za-z0-9.-]+\.[a-z]+/g, (a) => (/@gmail\.com$/i.test(a) ? OWNER : ACCOUNTING));
 
 const ENABLED = {
-  GLV_GOS_BRIDGE: "ENABLED", GLV_MODE: "TEST", GLV_GOS_ISOLATED: "YES",
+  GLV_GOS_BRIDGE: "ENABLED", GLV_GOS_BRIDGE_SECRET: KYC_KEY, GLV_MODE: "TEST", GLV_GOS_ISOLATED: "YES",
   GLV_GOS_URL: GOS_URL, GLV_GOS_ALLOWED_HOST: GOS_HOST,
 };
 
@@ -137,7 +139,7 @@ function counts(glv) {
     events: count("SELECT COUNT(*) n FROM audit_log WHERE action = 'KYC_SUBMITTED' AND doc_id = ?", glv),
   };
 }
-const replay = (f, call) => request(app).post("/clients/kyc").set("X-Forwarded-For", f.ip).send(JSON.parse(call.options.payload));
+const replay = (f, call) => request(app).post("/clients/kyc").set(call.options.headers || {}).set("X-Forwarded-For", f.ip).send(JSON.parse(call.options.payload));
 /** Confirma el alta y reintenta con el mismo código. */
 function confirmWithRetries(f, retries) {
   const first = f.confirm();

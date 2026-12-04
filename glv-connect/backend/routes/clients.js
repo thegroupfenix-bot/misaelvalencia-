@@ -36,9 +36,22 @@ const KYC_MAX_BODY_SIZE = 50 * 1024;
 const GLV_CODE_REGEX = /^[A-Za-z0-9\-_]{2,50}$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-// ─── PUBLIC: Web KYC ingestion ────────────────────────────────────────────────
-// No auth required — called from public web portal (registro-clientes.html)
-router.post("/kyc", kycLimiter, (req, res) => {
+// ─── Web KYC ingestion (puente Apps Script → GOS) ─────────────────────────────
+// Autenticación fail-closed: encabezado X-GLV-Bridge-Key comparado en tiempo constante con KYC_BRIDGE_SECRET
+// (>= 32 caracteres, exclusivo de cada entorno). Sin secreto configurado, sin encabezado o con credencial
+// inválida → 401 antes de leer o escribir en la base. No existe bypass público.
+// Compatibilidad: el único emisor es el puente de Code.gs (gosBridge_), que envía la clave. La función
+// sendToERP de registro-clientes.html (llamada directa anónima) no se invoca en ningún flujo.
+const sha256 = (v) => crypto.createHash("sha256").update(String(v)).digest();
+function kycBridgeAuth(req, res, next) {
+  const secret = process.env.KYC_BRIDGE_SECRET || "";
+  const provided = req.headers["x-glv-bridge-key"];
+  const ok = secret.length >= 32 && typeof provided === "string" &&
+    crypto.timingSafeEqual(sha256(secret), sha256(provided));
+  if (!ok) return res.status(401).json({ error: "No autorizado." });
+  next();
+}
+router.post("/kyc", kycLimiter, kycBridgeAuth, (req, res) => {
   try {
     const body = req.body || {};
 
