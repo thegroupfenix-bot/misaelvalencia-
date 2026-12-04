@@ -422,3 +422,13 @@ Nota de entorno: `better-sqlite3@9` no compila en Node 24 en este ejecutor; para
 
 ### No verificado / pendiente
 Producción **no** declarada operativa. Sin probar: hoja y MailApp reales, SMTP real, entrega en buzón, staging, Railway real, interfaz de GOS para asignar (no existe en este repositorio), traducciones, mapeo exacto de cantidad/destino de `sheep`/`eggs`/`catalog` (se usan `_summary`/`_product` y claves candidatas; ajustar tras ver datos reales).
+
+## Cobertura PWA de cotizacion.html (PR179, auditado af98ffb)
+
+- **SHA del código:** `aa92a5b` (sobre `af98ffb`).
+- **Archivos:** `cotizacion.html` (botón de escritorio en la barra, botón de hamburguesa con panel acotado y botón dentro del menú móvil, guía integrada en el flujo y cerrable, script de instalación), `tests/cotizacion-pwa-browser.test.mjs` (nuevo), `package.json` (`test:pwa-browser` incluye la prueba nueva).
+- **Comportamiento:** el prompt nativo (`beforeinstallprompt`) solo se usa tras el clic. Sin prompt se muestra una guía breve no bloqueante: pasos de Safari para iPhone, iPad e iPadOS de escritorio, y una guía genérica en otros navegadores. En modo standalone y con `appinstalled` se ocultan ambos botones y la guía. Sin modal, backdrop ni capa fija a pantalla completa. El flujo de cotización (pestañas y formularios) no cambió.
+- **Comandos** (Node 24.22.3, Chromium del sistema, `playwright-core` en `/tmp/pw`, fuera del repo): `npm run test:pwa` → 2/2. `npm run test:pwa-browser` → 6/6, 8/8 (estructura-corporativa) y 9/9 (cotizacion, a 1280, 390 y 320 px). `npm run test:forms-browser` → registro-clientes 3/3 viewports y cotización en panel 3/3 más cambio A→B 3/3. `npm run test:gacc` → sin fallos.
+- **Nota:** un primer intento de la prueba nueva falló por una aserción mía (`overflow-x:hidden` previo del `body`); corregí la aserción para comprobar el estilo en línea. No hubo cambio de comportamiento.
+- **Pendiente:** Safari real en iPhone/iPad, revisión nativa de las traducciones de la guía, `test:suppliers` y las pruebas del backend no se reejecutaron (sin cambios en ese código). Lo pendiente de activación sigue como en las secciones anteriores.
+- No se hizo merge, despliegue, ni cambios en secretos, automatizaciones o webhooks.
