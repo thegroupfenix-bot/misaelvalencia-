@@ -244,6 +244,36 @@ test('LIVE bridge requires explicit approval and persists retry until a matching
   assert.equal(calls.length,2,'acknowledged registration is not resent');
 });
 
+test('missing bridge secret records a durable CONFIG_MISSING marker, sends nothing and recovers once configured without duplicates',()=>{
+  const f=fixture();
+  f.properties.set('GLV_MODE','LIVE');f.properties.set('GLV_GOS_BRIDGE','ENABLED');f.properties.set('GLV_GOS_LIVE_APPROVED','YES');
+  f.properties.set('GLV_GOS_URL','https://gos.example.invalid');f.properties.set('GLV_GOS_ALLOWED_HOST','gos.example.invalid');
+  const calls=[];
+  f.context.UrlFetchApp={fetch:(url,options)=>{calls.push({url,options});const b=JSON.parse(options.payload);return {getResponseCode:()=>201,getContentText:()=>JSON.stringify({ok:true,client_id:7,glv_code:b.glv_code})};}};
+  const p=f.payload('client');f.context.submitForm(p);
+  const code=f.mails[0].body.match(/es: (\d{6})/)[1];
+  const verify=()=>f.context.submitForm({...p,action:'verify',verificationCode:code,attemptId:crypto.randomUUID()});
+  assert.equal(verify().ok,true,'verified registration still completes and mails');
+  assert.equal(calls.length,0,'no request without credential');
+  assert.equal(f.sheets.Clientes.rows[1][24],'CONFIG_MISSING','durable, not silently omitted');
+  assert.equal(f.sheets.Clientes.rows[1][15],'VERIFICADO');
+  const mailsBefore=f.mails.length;
+  assert.deepEqual({...f.context.retryPendingGOS()},{processed:0,configMissing:true});
+  assert.equal(calls.length,0,'retry without credential sends nothing');
+  assert.equal(f.sheets.Clientes.rows[1][24],'CONFIG_MISSING');
+  assert.equal(f.context.pendingRegistrationsReport().items.filter(i=>i.gos==='CONFIG_MISSING').length,1,'visible in owner report');
+  f.properties.set('GLV_GOS_BRIDGE_SECRET','short'); // < 32 caracteres: sigue sin credencial
+  assert.equal(f.context.retryPendingGOS().configMissing,true);assert.equal(calls.length,0);
+  f.properties.set('GLV_GOS_BRIDGE_SECRET','x'.repeat(40));
+  assert.equal(f.context.retryPendingGOS().processed,1);
+  assert.equal(calls.length,1);assert.equal(calls[0].options.headers['X-GLV-Bridge-Key'],'x'.repeat(40));
+  assert.equal(f.sheets.Clientes.rows[1][24],'SENT');
+  assert.equal(f.context.retryPendingGOS().processed,0);verify();
+  assert.equal(calls.length,1,'no resend after SENT');
+  assert.equal(f.sheets.Clientes.rows.length,2,'one client row only');
+  assert.equal(f.mails.length,mailsBefore,'retry sends no additional mail');
+});
+
 test('background GOS retry is owner restricted and does not import historical or unverified rows',()=>{
   const f=fixture();f.properties.set('GLV_GOS_BRIDGE','ENABLED');f.properties.set('GLV_GOS_ISOLATED','YES');
   f.properties.set('GLV_GOS_URL','https://gos.example.invalid');f.properties.set('GLV_GOS_ALLOWED_HOST','gos.example.invalid');

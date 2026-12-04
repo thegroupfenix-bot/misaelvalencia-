@@ -237,9 +237,20 @@ var GLV_GOS_HEADERS = ['Estado GOS', 'Último intento GOS', 'Intentos GOS'];
 function gosBridge_(book, p, n, code, sheet, index) {
   var url = gosBridgeTarget_(p.kind), supplier = gosSupplierKind_(p.kind);
   if (!url || (p.kind !== 'client' && !supplier)) return;
-  var secret = gosBridgeSecret_();
-  if (!secret) return; // fail-closed: sin credencial no hay llamada ni marcador PENDING (clientes y proveedores)
   if (sheet && String(sheet.getRange(index,25).getValue()) === 'SENT') return;
+  var secret = gosBridgeSecret_();
+  if (!secret) {
+    // Fail-closed SIN omisión silenciosa: no hay llamada, pero el alta verificada queda marcada de forma durable
+    // (CONFIG_MISSING) para que retryPendingGOS la recupere cuando se configure GLV_GOS_BRIDGE_SECRET.
+    if (sheet && String(sheet.getRange(index,25).getValue()) !== 'CONFIG_MISSING') {
+      GLV_GOS_HEADERS.forEach(function(h,i){sheet.getRange(1,25+i).setValue(h);});
+      sheet.getRange(index,25).setValue('CONFIG_MISSING');
+      sheet.getRange(index,26).setValue(new Date().toISOString());
+      SpreadsheetApp.flush();
+      try { logSend_(book, code, 'GOS', 'GOS_BRIDGE', 'FAILED', 'BRIDGE_SECRET_MISSING'); } catch (ignored) {}
+    }
+    return;
+  }
   if (sheet) {
     GLV_GOS_HEADERS.forEach(function(h,i){sheet.getRange(1,25+i).setValue(h);});
     sheet.getRange(index,25).setValue('PENDING');
@@ -271,6 +282,7 @@ function retryPendingGOS_() {
   owner_();
   var props0=PropertiesService.getScriptProperties();
   if (!gosBridgeTarget_('client') && !gosBridgeTarget_('supplier')) return {processed:0};
+  if (!gosBridgeSecret_()) return {processed:0,configMissing:true}; // no se envía nada sin credencial; las filas conservan CONFIG_MISSING
   var lock=LockService.getScriptLock();
   if (!lock.tryLock(1000)) return {processed:0,busy:true};
   try {
@@ -279,7 +291,7 @@ function retryPendingGOS_() {
       var sheet=book.getSheetByName(name), rows=sheet.getDataRange().getValues();
       for (var i=1;i<rows.length && processed<10;i++) {
         var row=rows[i], kind=row[1];
-        if(!(kind==='client' || gosSupplierKind_(kind)) || row[15]!=='VERIFICADO' || !row[0] || row[24]!=='PENDING') continue;
+        if(!(kind==='client' || gosSupplierKind_(kind)) || row[15]!=='VERIFICADO' || !row[0] || (row[24]!=='PENDING' && row[24]!=='CONFIG_MISSING')) continue;
         var fields;
         try { fields=JSON.parse(row[7]); } catch (_) { continue; }
         var schema=GLV_SCHEMA[kind];
@@ -299,7 +311,7 @@ function pendingRegistrationsReport() {
   ['Clientes','Proveedores','Cotizaciones'].forEach(function(name){
     var rows=book.getSheetByName(name).getDataRange().getValues();
     for(var i=1;i<rows.length;i++){
-      var r=rows[i], unverified=r[15]==='PENDIENTE', delivery=r[8]!=='SENT', gos=name!=='Cotizaciones' && r[24]==='PENDING';
+      var r=rows[i], unverified=r[15]==='PENDIENTE', delivery=r[8]!=='SENT', gos=name!=='Cotizaciones' && (r[24]==='PENDING' || r[24]==='CONFIG_MISSING');
       if(!r[9] || !(unverified||delivery||gos)) continue;
       out.push({sheet:name,row:i+1,kind:r[1],glv:r[0]||'',verification:r[15]||'',delivery:r[8],gos:r[24]||'',ageHours:Math.round((Date.now()-new Date(r[2]).getTime())/3600000)});
     }
