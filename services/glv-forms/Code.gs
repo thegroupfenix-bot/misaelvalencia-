@@ -257,18 +257,19 @@ var GLV_GOS_HEADERS = ['Estado GOS', 'Último intento GOS', 'Intentos GOS'];
 function gosBridge_(book, p, n, code, sheet, index) {
   var url = gosBridgeTarget_(p.kind), supplier = gosSupplierKind_(p.kind);
   var quote = gosQuoteKind_(p.kind);
-  if (!url || (p.kind !== 'client' && !supplier && !quote)) return;
+  if (p.kind !== 'client' && !supplier && !quote) return;
   if (sheet && String(sheet.getRange(index,25).getValue()) === 'SENT') return;
   var secret = gosBridgeSecret_();
-  if (!secret) {
-    // Fail-closed SIN omisión silenciosa: no hay llamada, pero el alta verificada queda marcada de forma durable
-    // (CONFIG_MISSING) para que retryPendingGOS la recupere cuando se configure GLV_GOS_BRIDGE_SECRET.
+  if (!url || !secret) {
+    // Transición de despliegue: sin puente habilitado/aprobado o sin credencial NO hay llamada (no existe bypass), pero la fila
+    // verificada queda marcada de forma durable (CONFIG_MISSING) para entregarse y reconciliarse cuando se configure.
+    // El receptor es idempotente por retry_id, así que la recuperación posterior no duplica leads, expedientes ni tareas.
     if (sheet && String(sheet.getRange(index,25).getValue()) !== 'CONFIG_MISSING') {
       GLV_GOS_HEADERS.forEach(function(h,i){sheet.getRange(1,25+i).setValue(h);});
       sheet.getRange(index,25).setValue('CONFIG_MISSING');
       sheet.getRange(index,26).setValue(new Date().toISOString());
       SpreadsheetApp.flush();
-      try { logSend_(book, code, 'GOS', 'GOS_BRIDGE', 'FAILED', 'BRIDGE_SECRET_MISSING'); } catch (ignored) {}
+      try { logSend_(book, code, 'GOS', 'GOS_BRIDGE', 'FAILED', !url ? 'BRIDGE_NOT_ENABLED' : 'BRIDGE_SECRET_MISSING'); } catch (ignored) {}
     }
     return;
   }
@@ -288,6 +289,10 @@ function gosBridge_(book, p, n, code, sheet, index) {
       try { logSend_(book, code, 'GOS', 'GOS_BRIDGE', 'FAILED', 'BRIDGE_REJECTED_HTTP_' + status); } catch (ignored) {}
       return;
     }
+    // Receptor anterior sin la ruta nueva (404/405) o credencial rechazada (401/403): la fila sigue PENDING (reintento posterior,
+    // idéntico y sin duplicados) y el motivo queda visible en el registro de envíos. Nunca se omite la autenticación.
+    if (status === 404 || status === 405) { try { logSend_(book, code, 'GOS', 'GOS_BRIDGE', 'FAILED', 'BRIDGE_ROUTE_UNAVAILABLE_HTTP_' + status); } catch (ignored) {} return; }
+    if (status === 401 || status === 403) { try { logSend_(book, code, 'GOS', 'GOS_BRIDGE', 'FAILED', 'BRIDGE_AUTH_REJECTED_HTTP_' + status); } catch (ignored) {} return; }
     if (status !== 200 && status !== 201) throw new Error('HTTP_' + status);
     var receipt = JSON.parse(res.getContentText());
     if (receipt.ok !== true || receipt.glv_code !== code || !(receipt.client_id || receipt.id)) throw new Error('INVALID_RECEIPT');
@@ -308,7 +313,7 @@ function retryPendingGOS() {
 function retryPendingGOS_() {
   owner_();
   var props0=PropertiesService.getScriptProperties();
-  if (!gosBridgeTarget_('client') && !gosBridgeTarget_('supplier') && !gosBridgeTarget_('quote')) return {processed:0};
+  if (!gosBridgeTarget_('client') && !gosBridgeTarget_('supplier') && !gosBridgeTarget_('quote')) return {processed:0,bridgeDisabled:true}; // filas CONFIG_MISSING se conservan
   if (!gosBridgeSecret_()) return {processed:0,configMissing:true}; // no se envía nada sin credencial; las filas conservan CONFIG_MISSING
   var lock=LockService.getScriptLock();
   if (!lock.tryLock(1000)) return {processed:0,busy:true};
@@ -338,23 +343,31 @@ function backfillQuoteLeadsGOS(options) {
   if (Session.getActiveUser().getEmail().toLowerCase() !== GLV_OWNER) throw new Error('OWNER_REQUIRED');
   return backfillQuoteLeadsGOS_(options);
 }
-function backfillQuoteLeadsGOS_(options) {
+// Igual, pero para altas verificadas de Clientes y Proveedores sin estado GOS (históricas, anteriores al puente). Solo cuenta por defecto.
+function backfillRegistrationsGOS(options) {
+  if (Session.getActiveUser().getEmail().toLowerCase() !== GLV_OWNER) throw new Error('OWNER_REQUIRED');
+  return backfillQuoteLeadsGOS_(options, ['Clientes','Proveedores','Cotizaciones']);
+}
+function backfillQuoteLeadsGOS_(options, sheetNames) {
   owner_();
   var apply=!!(options && options.apply===true), limit=Math.max(1,Math.min(200,Number(options && options.limit)||50));
   var lock=LockService.getScriptLock();
   if (!lock.tryLock(1000)) return {candidates:0,marked:0,busy:true};
   try {
     var book=SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('GLV_SHEET_ID'));
-    var sheet=book.getSheetByName('Cotizaciones'), rows=sheet.getDataRange().getValues(), candidates=0, marked=0, state=gosBridgeSecret_()?'PENDING':'CONFIG_MISSING';
-    for (var i=1;i<rows.length;i++) {
-      var r=rows[i];
-      if(!gosQuoteKind_(r[1]) || !r[0] || !r[9] || r[24]) continue;
-      candidates++;
-      if(apply && marked<limit){
-        GLV_GOS_HEADERS.forEach(function(h,c){sheet.getRange(1,25+c).setValue(h);});
-        sheet.getRange(i+1,25).setValue(state);sheet.getRange(i+1,26).setValue(new Date().toISOString());marked++;
+    var candidates=0, marked=0, state=(gosBridgeSecret_() && (gosBridgeTarget_('client')||gosBridgeTarget_('quote')))?'PENDING':'CONFIG_MISSING';
+    (sheetNames||['Cotizaciones']).forEach(function(name){
+      var sheet=book.getSheetByName(name), rows=sheet.getDataRange().getValues();
+      for (var i=1;i<rows.length;i++) {
+        var r=rows[i], k=r[1], eligible=gosQuoteKind_(k) || ((k==='client' || gosSupplierKind_(k)) && r[15]==='VERIFICADO');
+        if(!eligible || !r[0] || !r[9] || r[24]) continue;
+        candidates++;
+        if(apply && marked<limit){
+          GLV_GOS_HEADERS.forEach(function(h,c){sheet.getRange(1,25+c).setValue(h);});
+          sheet.getRange(i+1,25).setValue(state);sheet.getRange(i+1,26).setValue(new Date().toISOString());marked++;
+        }
       }
-    }
+    });
     if(marked)SpreadsheetApp.flush();
     return {candidates:candidates,marked:marked,state:state,applied:apply};
   } finally { lock.releaseLock(); }

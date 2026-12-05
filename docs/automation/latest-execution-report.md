@@ -511,3 +511,46 @@ Otras suites en el árbol integrado: backend por archivo 376 aprobadas / 0 fallo
 2. Enviar UNA cotización controlada por cada variante (general, ovinos, huevos, catálogo, inicio) con datos ficticios y correo propio. Comprobar fila en `Cotizaciones`, estado GOS `SENT`, aviso en `serviciosglvsas@gmail.com` (la entrega en buzón se confirma mirando el buzón, no el registro).
 3. Entrar a GOS → «Leads de cotización»: ver un único lead «Sin asignar» con producto, cantidad, destino y UTM; asignar un agente de prueba con correo propio; comprobar «Aceptado por SMTP» y el correo recibido; repetir «Asignar» y «Reintentar aviso» y confirmar que no llega un segundo correo.
 4. Producción: solo una cotización controlada, sin envíos masivos, tras superar staging.
+
+---
+
+## Transición de despliegue Railway ↔ Apps Script (PR179)
+
+Base: `fbf360e`. El SHA del commit de código se registra en el comentario del PR (un commit no puede contener su propio SHA). Archivos: `services/glv-forms/Code.gs`, `tests/glv-forms.test.cjs`, este informe. Los HTML, PWA y el backend no cambiaron en esta entrega.
+
+### Cambios en el emisor (`Code.gs`)
+- `gosBridge_` ya no retorna en silencio cuando el puente está apagado o sin aprobar (`GLV_GOS_BRIDGE`, modo, URL/host). Toda alta verificada (cliente/proveedor) y toda cotización queda en `CONFIG_MISSING` (columna Y) con motivo en «Registro de envíos»: `BRIDGE_NOT_ENABLED` o `BRIDGE_SECRET_MISSING`. No se hace ninguna llamada sin puente ni credencial. **No hay bypass de autenticación.**
+- Receptor anterior sin la ruta nueva (404/405) o clave rechazada (401/403): la fila sigue `PENDING`, el motivo queda visible (`BRIDGE_ROUTE_UNAVAILABLE_HTTP_*`, `BRIDGE_AUTH_REJECTED_HTTP_*`) y `retryPendingGOS` reintenta con el cuerpo idéntico. El receptor es idempotente por `retry_id`, así que no duplica leads, expedientes ni tareas.
+- `retryPendingGOS` devuelve `bridgeDisabled:true` / `configMissing:true` sin enviar nada y conserva las filas.
+- Nueva `backfillRegistrationsGOS({apply,limit})` (solo propietario; por defecto solo cuenta): marca históricos sin estado GOS de Clientes/Proveedores **verificados** y Cotizaciones. Las altas sin verificar no entran. No toca el estado de correo: no reenvía avisos.
+- El correo interno sigue independiente de GOS (en cotizaciones sale primero; GOS se llama después). Una prueba nueva lo comprueba con la red caída.
+- Efecto a revisar: filas creadas mientras el puente estuvo apagado ahora quedan `CONFIG_MISSING` y se entregarán al activar el puente; antes eran históricos que no se importaban. Si algún alta antigua no debe ir a GOS, limpiar la columna Y antes de activar.
+
+### Pruebas (Node 24.22.3; backend con `better-sqlite3@12` instalado con `--no-save`, sin tocar `package.json` ni el lock)
+| Comando | Resultado |
+|---|---|
+| `node --test tests/glv-forms.test.cjs` | 41/41 (3 nuevas + 3 ajustadas) |
+| `npm run test:pwa` | 2/2 |
+| backend `quotes-journeys` (1500 recorridos) | 6/6 |
+| backend `quotes-e2e`, `quotes-intake`, `registro-clientes-e2e`, `kyc-bridge-auth` | 1/1, 9/9, 2/2, 5/5 |
+
+Pruebas nuevas: **orden A** (Code.gs primero: puente apagado → sin clave → receptor anterior 404 → clave rechazada 401 → receptor nuevo; 7 variantes, una entrada por solicitud, 0 correos extra); **orden B** (receptor primero: históricos sin estado, dry-run, `apply`, idempotencia, no verificados excluidos, permiso de propietario); aviso interno independiente.
+Ajustadas: tres pruebas asumían que con el puente apagado la fila quedaba sin estado.
+No reejecutadas en esta entrega (sin cambios en HTML/PWA): pruebas de navegador (`test:pwa-browser`, `test:forms-browser`, `test:gacc`) y `test:suppliers`.
+
+### SMTP no habilitado (estado visible)
+- Aviso al agente (GOS): sin `SMTP_USER`/`SMTP_PASS` la asignación se conserva, `agent_notify_state=FAILED` con `agent_notify_error=SMTP_NOT_CONFIGURED`; «Reintentar aviso» lo reenvía tras configurar SMTP. Nunca se muestra como enviado.
+- Aviso interno y de solicitante (MailApp): `SENT` = aceptado por MailApp, no entrega en buzón; cuota agotada = `WAIT_QUOTA`, completado con `retryPendingNotices()`.
+
+### Secuencia para staging y producción
+1. Mismo valor ≥32 caracteres en Railway (`KYC_BRIDGE_SECRET`, `SUPPLIER_BRIDGE_SECRET`, `QUOTE_BRIDGE_SECRET`) y en Apps Script `GLV_GOS_BRIDGE_SECRET` (o añadir propiedades separadas). No pegar secretos en tickets ni logs.
+2. **Camino recomendado:** publicar `Code.gs` primero con `GLV_GOS_BRIDGE` ≠ `ENABLED`: todo queda `CONFIG_MISSING`, nada se pierde. Después publicar GOS (Railway) y verificar `POST /quotes/intake` sin clave → 401. Luego configurar la clave, activar el puente y ejecutar `retryPendingGOS()` hasta `processed:0`.
+3. **Si Railway va primero:** el Code.gs anterior no marca nada; tras publicar el nuevo, ejecutar `backfillRegistrationsGOS()` (dry-run), revisar conteos, luego `{apply:true}` y `retryPendingGOS()`.
+4. Verificar con `pendingRegistrationsReport()` (sin datos personales) que no queden `PENDING`/`CONFIG_MISSING`/`REJECTED`, y en GOS «Leads de cotización» y Leads/KYC: una entrada por solicitud.
+5. Prueba controlada: una cotización y un alta propias, verificando GOS y el buzón real.
+
+### Reversión
+Poner `GLV_GOS_BRIDGE` ≠ `ENABLED` (o retirar la clave): las filas pasan a `CONFIG_MISSING` y se conservan; no se pierden ni se envían. Volver a una versión anterior de Code.gs deja los registros en la hoja con su estado; recuperarlos con `backfillRegistrationsGOS`. Revertir Railway no borra leads ya recibidos; Code.gs recibe 404 y mantiene `PENDING`.
+
+### Accesos faltantes / no probado
+Apps Script real, MailApp, SMTP y buzón real, Railway y secretos (no consultados ni modificados), staging, producción, Safari real. Producción no se declara operativa. Sin cambios en webhooks ni automatizaciones; sin merge ni despliegue.
