@@ -72,6 +72,10 @@ export const api = {
 
   // GOS Leads (KYC pipeline — Sprint 1.5)
   getLeads:            (params = {}) => { const q = new URLSearchParams(params).toString(); return request("GET", `/clients/leads${q ? `?${q}` : ""}`); },
+
+  // GOS Quote & Supplier Leads (cotizaciones + proveedores pipeline)
+  getQuoteLeads:          (params = {}) => { const q = new URLSearchParams(params).toString(); return request("GET", `/cotizacion/leads${q ? `?${q}` : ""}`); },
+  updateQuoteLeadEstado:  (id, estado)  => request("PATCH", `/cotizacion/leads/${id}/estado`, { estado }),
   getClientKycData:    (id)          => request("GET",   `/clients/${id}/kyc-data`),
   updateKycStatus:     (id, data)    => request("PATCH", `/clients/${id}/kyc-status`, data),
   archiveClient:       (id)          => request("PATCH", `/clients/${id}/archive`),

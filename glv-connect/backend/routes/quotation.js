@@ -3,7 +3,7 @@ const express = require("express");
 const router  = express.Router();
 const db      = require("../db/database");
 const { sendQuoteNotification } = require("../utils/email");
-const { requireLevel }  = require("../middleware/auth");
+const { requireLevel }  = require("../middleware/rbac");
 const { rateLimit }     = require("../middleware/rateLimiter");
 
 const quoteLimiter = rateLimit(15 * 60 * 1000, 10);
