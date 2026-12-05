@@ -1,4 +1,4 @@
-// Elegibilidad de instalación real (Chromium, contexto seguro localhost) de registro-proveedores y registro-clientes.
+// Elegibilidad de instalación real (Chromium, contexto seguro localhost) de cotizacion, registro-proveedores y registro-clientes.
 // Requiere: PLAYWRIGHT_CORE=<ruta a playwright-core> CHROME_PATH=/usr/bin/chromium
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -18,7 +18,7 @@ const server = http.createServer((q, r) => {
   else { r.statusCode = 404; r.end(''); }
 }).listen(0);
 const origin = `http://localhost:${server.address().port}`; // localhost = contexto seguro
-const PAGES = ['registro-proveedores', 'registro-clientes'];
+const PAGES = ['cotizacion', 'registro-proveedores', 'registro-clientes'];
 const t = async (name, fn) => { await fn(); console.log('  PASS', name); };
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
@@ -28,7 +28,7 @@ const browser = { async newContext() {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'pwa-')); const ctx = await chromium.launchPersistentContext(dir, opts);
   const close = ctx.close.bind(ctx); ctx.close = async () => { await close(); rmSync(dir, { recursive: true, force: true }); }; return ctx; }, async close() {} };
 
-await t('manifest servido: scope, start_url e iconos cubren las páginas de registro', async () => {
+await t('manifest servido: scope, start_url e iconos cubren Cotizaciones y las páginas de registro', async () => {
   const res = await fetch(origin + '/manifest.webmanifest');
   assert.equal(res.status, 200);
   assert.match(res.headers.get('content-type'), /manifest\+json|json/);

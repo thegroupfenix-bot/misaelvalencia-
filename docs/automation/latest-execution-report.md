@@ -722,3 +722,31 @@ Equivalente a `test:pwa-browser`: las tres pruebas del script se ejecutaron indi
 - La instalabilidad se comprobó en Chromium sobre `localhost` (contexto seguro), no sobre el dominio de producción en HTTPS; eso requiere verificarlo tras el despliegue. Chromium no muestra el prompt nativo automáticamente; la prueba verifica la ausencia de errores de instalabilidad.
 - `registro-clientes-verification-browser` busca `playwright-core` en el repo y no se pudo ejecutar; el envío y la verificación se cubren con `registro-pwa-browser` (formulario presente y operable con la guía abierta). `cotizacion.html` tampoco enlaza el manifiesto; queda fuera de este alcance.
 - No hubo merge ni despliegue.
+
+---
+
+## Instalación PWA real en Cotizaciones
+
+- **SHA base:** `cbd7d14` (el commit de esta ejecución se publica encima en la misma rama). Marcador `glv-ai-execution` verificado en el cuerpo original del comentario 7439751378.
+- **Entorno:** runner GitHub Actions, Node 24, Chromium del sistema, `playwright-core` instalado en `/tmp`.
+- **Hallazgo:** `cotizacion.html` conservaba controles y `beforeinstallprompt`, pero no enlazaba `/manifest.webmanifest` ni registraba `/sw.js`.
+
+### Cambios
+- `cotizacion.html`: `<link rel="manifest">`, `<meta name="theme-color">` y registro de `/sw.js` con `scope: "/"` al evento `load`, igual que en los dos registros. No se tocó el flujo del formulario, el manifiesto ni el service worker (que no cachea HTML, formularios, API, GOS ni auth).
+- `tests/registro-pwa-installability.test.mjs`: ahora cubre `cotizacion`, `registro-proveedores` y `registro-clientes` (manifiesto servido, enlace, scope del SW, sin errores de instalabilidad CDP en `localhost`, caché sin HTML ni rutas de formularios).
+
+### Resultados
+| Comando | Resultado |
+|---|---|
+| `node tests/registro-pwa-installability.test.mjs` | 10/10 (manifiesto + 3 por página) |
+| `npm run test:pwa` | 2/2 |
+| `cotizacion-pwa-browser` | 9/9 (escritorio, menú móvil, clic, guía Safari iPhone/iPad, modo instalado, sin overlay) |
+| `registro-pwa-browser` | 18/18 |
+| `pwa-install-browser`, `estructura-corporativa-pwa-browser` | 6/6 y 8/8 |
+| `pwa-install-behavior` | aprobada |
+
+### Limitaciones
+- Instalabilidad comprobada en `localhost`, no en el dominio de producción con HTTPS; verificar tras el despliegue. Chromium no lanza el prompt nativo por sí solo.
+- `registro-clientes-verification-browser` y `cotizacion-quote-panel-browser` siguen sin ejecutarse/analizarse (ya fallaban antes).
+- Playwright no está en el repo; se requiere `PLAYWRIGHT_CORE` y `CHROME_PATH`.
+- No hubo merge ni despliegue.
