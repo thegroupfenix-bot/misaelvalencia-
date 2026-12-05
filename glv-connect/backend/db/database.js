@@ -301,6 +301,29 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_reg_codes_email ON registration_codes(email);
 `);
 
+// ─── Quote & supplier leads from public forms ────────────────────────────────
+db.exec(`
+  CREATE TABLE IF NOT EXISTS quote_leads (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    glv_code      TEXT    NOT NULL UNIQUE,
+    form_type     TEXT    NOT NULL,
+    nombre        TEXT,
+    empresa       TEXT,
+    email         TEXT    NOT NULL,
+    telefono      TEXT,
+    pais          TEXT,
+    division      TEXT,
+    agente        TEXT,
+    campos_json   TEXT    NOT NULL DEFAULT '{}',
+    estado        TEXT    NOT NULL DEFAULT 'NUEVO',
+    ip            TEXT,
+    created_at    TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at    TEXT    NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_quote_leads_email  ON quote_leads(email);
+  CREATE INDEX IF NOT EXISTS idx_quote_leads_estado ON quote_leads(estado);
+`);
+
 // ─── KYC staging table (Sprint 1) ────────────────────────────────────────────
 db.exec(`
   CREATE TABLE IF NOT EXISTS kyc_submissions (
