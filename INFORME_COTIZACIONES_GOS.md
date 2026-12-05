@@ -265,8 +265,49 @@ Estos deben agregarse a `glv-connect/frontend/src/api.js` para que el GOS pueda 
 ## 8. Estado del PR
 
 - **PR #160** (draft): https://github.com/thegroupfenix-bot/misaelvalencia-/pull/160
-- Commits: 4 total (informe anterior + clientes + cotizaciones + merge)
+- Commits: 5 total (informe anterior + clientes + cotizaciones + merge + **fix verificado**)
 - **Sin merge. Sin despliegue. Esperando auditoría.**
+
+---
+
+## 9. Auditoría de verificación — 2026-12-05 (Sesión 2)
+
+### Bugs encontrados y corregidos
+
+| Bug | Archivo | Fix |
+|---|---|---|
+| `requireLevel` importado de `middleware/auth` (no exportado) | `routes/quotation.js` | Cambiado a `middleware/rbac` |
+| `getQuoteLeads()` y `updateQuoteLeadEstado()` faltaban | `frontend/src/api.js` | Agregadas las 2 funciones |
+
+### Tests ejecutados: 12/12 PASS
+
+```
+ok 1 - A: POST /cotizacion/request cotización válida → GLV-COT code
+ok 2 - B: POST /cotizacion/request proveedor → GLV-PRV code
+ok 3 - C: POST /cotizacion/request email inválido → 400
+ok 4 - D: POST /cotizacion/request form_type inválido → 400
+ok 5 - E: POST /cotizacion/request sin empresa ni nombre → 400
+ok 6 - F: GET /cotizacion/leads retorna leads (level 50+)
+ok 7 - G: GET /cotizacion/leads?form_type=supplier filtra por tipo
+ok 8 - H: PATCH /cotizacion/leads/:id/estado actualiza correctamente
+ok 9 - I: PATCH /cotizacion/leads/:id/estado con estado inválido → 400
+ok 10 - registration: fallo de envío recuperable
+ok 11 - registration: verificación sin duplicados
+ok 12 - registration: resend sin duplicados
+# tests 12 | pass 12 | fail 0
+```
+
+### Pipeline completo verificado
+
+| Formulario | Endpoint backend | Llega a GOS | Finance/Compliance |
+|---|---|---|---|
+| `cotizacion.html` → 7 tipos | `POST /cotizacion/request` ✓ | `GET /cotizacion/leads` ✓ | level 50+ |
+| `registro-proveedores.html` → 3 tipos | `POST /cotizacion/request` ✓ | `GET /cotizacion/leads?form_type=supplier` ✓ | level 50+ |
+| `registro-clientes.html` | `POST /registration/verify-code` ✓ | `GET /clients/leads` ✓ | level 65+ |
+
+GAS sigue como fallback automático en todos los formularios HTML.
+
+### Commit de esta sesión: `b0e0d25`
 
 ---
 
