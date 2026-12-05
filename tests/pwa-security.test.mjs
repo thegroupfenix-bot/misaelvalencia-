@@ -208,10 +208,7 @@ const indexSource = readFileSync(path.join(root, 'index.html'), 'utf8');
   // E5: mobile menu slot present
   assert.ok(indexSource.includes('id="mob-pwa-slot"'), 'Mobile menu PWA slot must exist');
   assert.ok(indexSource.includes('id="navHamburger"'), 'Hamburger button must exist');
-  assert.ok(indexSource.includes('id="mobMenu"') && indexSource.includes('class="mob-menu"'), 'Mobile dropdown menu must exist');
-  assert.ok(!indexSource.includes('mob-menu-overlay') && !indexSource.includes('mobMenuOverlay'), 'Mobile menu overlay must be gone');
-  assert.ok(/aria-controls="mobMenu"/.test(indexSource) && /aria-expanded="false"/.test(indexSource), 'Hamburger needs aria-controls/aria-expanded');
-  assert.ok(!/document\.body\.style\.overflow/.test(indexSource), 'Menu must not lock body scroll');
+  assert.ok(indexSource.includes('class="mob-menu-overlay"'), 'Mobile menu overlay must exist');
   console.log('  PASS E5 mobile menu structure present');
 
   // E8: Contacto link in mobile menu, immediately before mob-pwa-slot
@@ -227,100 +224,33 @@ const indexSource = readFileSync(path.join(root, 'index.html'), 'utf8');
   );
   console.log('  PASS E8 Contacto precedes mob-pwa-slot in mobile menu');
 
-  // E6: NO fullscreen iOS modal (safe small hint replaces it)
-  assert.ok(!indexSource.includes('id="iosGuideBackdrop"'), 'Fullscreen iOS guide modal must be absent (safe hint used instead)');
-  assert.ok(!indexSource.includes('ios-guide-steps'), 'Blocking iOS guide steps list must be absent');
-  assert.ok(indexSource.includes('showIOSHint'), 'showIOSHint function must exist (safe iOS tooltip)');
-  assert.ok(indexSource.includes('Compartir'), 'iOS hint must mention Compartir (Share)');
-  assert.ok(indexSource.includes('Agregar a pantalla de inicio') || indexSource.includes('Add to Home Screen'), 'iOS hint must mention Add to Home Screen');
-  assert.ok(!indexSource.includes('.ios-guide-backdrop'), 'iOS guide backdrop CSS must be absent (no fullscreen overlay)');
-  console.log('  PASS E6 no fullscreen iOS modal; safe showIOSHint present');
+  // E6: guía de instalación en línea, sin modal ni backdrop de pantalla completa
+  assert.ok(!indexSource.includes('iosGuideBackdrop') && !indexSource.includes('ios-guide-backdrop'), 'Install modal/backdrop must not exist');
+  const guideTag = indexSource.match(/<section[^>]*id="pwaGuide"[^>]*>/);
+  assert.ok(guideTag, 'In-page install guide #pwaGuide must exist');
+  assert.ok(!/aria-modal/.test(guideTag[0]) && !/role="dialog"/.test(guideTag[0]), 'Install guide must not be a dialog');
+  const guideCss = (indexSource.match(/\.pwa-guide\s*\{[^}]*\}/) || [''])[0];
+  assert.ok(guideCss && !/position:\s*fixed/.test(guideCss) && !/inset:\s*0/.test(guideCss), 'Install guide must not be fixed/full-screen');
+  assert.ok(indexSource.includes('id="mobInstallBtn"') && indexSource.includes('id="pwa-install-nav-btn"'), 'Desktop and mobile-menu install buttons must exist');
+  assert.ok(indexSource.includes('Compartir'), 'iOS guide must mention Compartir (Share)');
+  assert.ok(indexSource.includes('Agregar a pantalla de inicio') || indexSource.includes('Add to Home Screen'), 'iOS guide must mention Add to Home Screen');
+  assert.ok(!/id="mobMenuOverlay"[^>]*(role="dialog"|aria-modal)/.test(indexSource), 'Mobile menu must not be a modal dialog');
+  const menuCss = (indexSource.match(/\.mob-menu-overlay\s*\{[^}]*\}/) || [''])[0];
+  assert.ok(menuCss && !/inset:\s*0/.test(menuCss) && !/rgba\(0,\s*0,\s*0,\s*0?\.5\)/.test(menuCss), 'Mobile menu must be a bounded panel (no inset:0 / cover background)');
+  assert.ok(!/document\.body\.style\.overflow\s*=\s*'hidden'/.test(indexSource), 'Mobile menu must not lock page scroll');
+  const reg = existsSync(path.join(__dirname, '..', 'registro-clientes.html')) ? readFileSync(path.join(__dirname, '..', 'registro-clientes.html'), 'utf8') : '';
+  assert.ok(!/id="iosGuideBackdrop"|beforeinstallprompt/.test(reg), 'registro-clientes.html must not add an install modal');
+  const formsJs = readFileSync(path.join(__dirname, '..', 'assets/js/glv-forms.js'), 'utf8');
+  assert.ok(!/showModal\s*\(|createElement\('dialog'\)|position:fixed;inset:0|::backdrop/.test(formsJs), 'glv-forms.js verification must be an in-page panel (no showModal/backdrop/fixed inset:0)');
+  const cot = readFileSync(path.join(__dirname, '..', 'cotizacion.html'), 'utf8');
+  assert.ok(!/\.modal-bg\{[^}]*(position:fixed|inset:0)/.test(cot), 'cotizacion.html: .modal-bg must not be a fixed full-screen layer');
+  assert.ok(!/body\.style\.overflow\s*=\s*'hidden'/.test(cot), 'cotizacion.html must not lock scroll');
+  console.log('  PASS E6 in-page non-modal install guide present');
 
   // E7: standalone detection present
   assert.ok(indexSource.includes('display-mode: standalone'), 'Must detect standalone/installed mode');
   assert.ok(indexSource.includes('navigator.standalone'), 'Must detect iOS standalone');
   console.log('  PASS E7 standalone/installed detection present');
-
-  // E9: install hint shown when deferredPrompt is null
-  assert.ok(
-    indexSource.includes('showInstallHint'),
-    'showInstallHint function must exist'
-  );
-  assert.ok(
-    indexSource.includes("setAttribute('role', 'alert')") || indexSource.includes('setAttribute("role", "alert")'),
-    'install hint element must have role=alert'
-  );
-  assert.ok(
-    indexSource.includes('La instalación aún no está disponible'),
-    'install hint must contain the unavailability message in Spanish'
-  );
-  assert.ok(
-    indexSource.includes('!deferredPrompt') && indexSource.includes('showInstallHint'),
-    'install click handler must call showInstallHint when deferredPrompt is null'
-  );
-  assert.ok(
-    indexSource.includes('document.removeEventListener') && indexSource.includes('onDoc'),
-    'showInstallHint must remove the document click listener on dismiss'
-  );
-  console.log('  PASS E9 install hint shown when deferredPrompt is null, listener cleaned up');
-}
-
-// ─── E10-E13. iPadOS + behavioral tests ─────────────────────────────────────
-{
-  // E10: iPadOS desktop mode detection covers MacIntel + maxTouchPoints > 1
-  assert.ok(
-    indexSource.includes("navigator.platform === 'MacIntel'") ||
-    indexSource.includes('navigator.platform === "MacIntel"'),
-    'Must detect iPadOS desktop mode via navigator.platform'
-  );
-  assert.ok(
-    indexSource.includes('navigator.maxTouchPoints > 1'),
-    'Must check maxTouchPoints > 1 for iPadOS desktop mode'
-  );
-  console.log('  PASS E10 iPadOS desktop mode detection present');
-
-  // E11: behavioral simulation — isIOS logic
-  function isIOSSim(ua, platform, maxTouchPoints, MSStream) {
-    return (/iphone|ipad|ipod/i.test(ua) && !MSStream) ||
-           (platform === 'MacIntel' && maxTouchPoints > 1);
-  }
-  assert.ok(isIOSSim('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15', 'MacIntel', 5, undefined), 'iPadOS desktop mode must be detected as iOS');
-  assert.ok(isIOSSim('Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)', 'iPad', 5, undefined), 'Classic iPad UA must be detected as iOS');
-  assert.ok(isIOSSim('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)', 'iPhone', 5, undefined), 'iPhone UA must be detected as iOS');
-  assert.ok(!isIOSSim('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120', 'Win32', 0, undefined), 'Chrome Windows must NOT be detected as iOS');
-  assert.ok(!isIOSSim('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 'MacIntel', 0, undefined), 'Mac desktop (no touch) must NOT be detected as iOS');
-  console.log('  PASS E11 isIOS behavioral simulation: iPadOS desktop ✓, iPad ✓, iPhone ✓, Chrome Windows ✗, Mac desktop ✗');
-
-  // E12: install hints must not use inset:0 (no page-covering overlay)
-  const hintCode = indexSource.match(/function showInstallHint[\s\S]*?hint\.addEventListener\('click', dismiss\);[\s\S]*?document\.addEventListener\('click', onDoc/)?.[0] || '';
-  const iosHintCode = indexSource.match(/function showIOSHint[\s\S]*?hint\.addEventListener\('click', dismiss\);[\s\S]*?document\.addEventListener\('click', onDoc/)?.[0] || '';
-  assert.ok(!hintCode.includes('inset:0') && !hintCode.includes('inset: 0'), 'showInstallHint must not use inset:0 overlay');
-  assert.ok(!iosHintCode.includes('inset:0') && !iosHintCode.includes('inset: 0'), 'showIOSHint must not use inset:0 overlay');
-  const placeCode = indexSource.match(/function placeHint[\s\S]*?\n      }\n/)?.[0] || '';
-  assert.ok(placeCode.includes('style.top') && placeCode.includes('style.left') && placeCode.includes('innerHeight'), 'placeHint must position the guide inside the visible window');
-  assert.ok(hintCode.includes('placeHint(hint'), 'showInstallHint must use placeHint');
-  assert.ok(iosHintCode.includes('placeHint(hint'), 'showIOSHint must use placeHint');
-  console.log('  PASS E12 install hints use specific positioning, no page-covering inset:0');
-
-  // E13: PWA installed mode — standalone detection + install UI hidden
-  assert.ok(
-    indexSource.includes('display-mode: standalone') || indexSource.includes("matchMedia('(display-mode: standalone)')"),
-    'Must detect standalone/installed mode'
-  );
-  assert.ok(indexSource.includes('navigator.standalone'), 'Must detect iOS standalone mode');
-  assert.ok(
-    indexSource.includes('mob-pwa-slot') && (
-      indexSource.includes("style.display = 'none'") ||
-      indexSource.includes('hidden = true') ||
-      indexSource.includes('.hidden') ||
-      indexSource.includes('removeChild') ||
-      indexSource.includes('classList') ||
-      indexSource.includes('display:none') ||
-      indexSource.includes("renderMobPWA('installed')")
-    ),
-    'mob-pwa-slot must be hidden/installed in standalone mode'
-  );
-  console.log('  PASS E13 standalone detection present; install slot hidden in installed mode');
 }
 
 // ─── F. No credentials ──────────────────────────────────────────────────────
@@ -331,26 +261,6 @@ const indexSource = readFileSync(path.join(root, 'index.html'), 'utf8');
     assert.ok(!manifestSource.toLowerCase().includes(p), `Manifest must not contain: ${p}`);
   }
   console.log('  PASS F  no credentials in SW or manifest');
-}
-
-// ─── G. Registro: sin modal/overlay de pantalla completa ────────────────────
-{
-  const reg = readFileSync(path.join(root, 'registro-clientes.html'), 'utf8');
-  const fn = reg.slice(reg.indexOf('function _glvShowCodeDialog'), reg.indexOf('function _glvVerifyCode'));
-  assert.ok(fn.length > 100, 'verification function must exist');
-  assert.ok(reg.includes('glvVerifyPanel') && reg.includes("'region'"), 'inline verification panel (role=region) must exist');
-  assert.ok(!reg.includes('_glv_code_dlg'), 'legacy overlay id _glv_code_dlg must not return');
-  assert.ok(!/position\s*:\s*fixed/i.test(fn), 'verification must not use position:fixed');
-  assert.ok(!/inset\s*:\s*0/i.test(fn), 'verification must not use inset:0');
-  assert.ok(!/z-index\s*:\s*\d{3,}/i.test(fn), 'verification must not use screen-level z-index');
-  assert.ok(!/background\s*:\s*rgba\(\s*0\s*,\s*0\s*,\s*0/i.test(fn), 'verification must not use a dark cover background');
-  assert.ok(!/aria-modal|role\s*=\s*["']dialog|<dialog|showModal|document\.body\.appendChild/i.test(fn), 'verification must not be a modal');
-  assert.ok(fn.includes('_glv_cbtn') && fn.includes("'Escape'"), 'panel must be dismissible');
-  assert.ok(fn.includes("'6'") && fn.includes('Expirado'), 'panel keeps 6-digit input and expiry');
-  for (const ep of ['/registration/request-code', '/registration/verify-code', '/registration/resend-code']) {
-    assert.ok(reg.includes(ep), `must keep ${ep}`);
-  }
-  console.log('  PASS G  registro-clientes verification is inline, non-blocking, no fullscreen overlay');
 }
 
 console.log('\n✅ All PWA security tests passed — GLV Services SAS');

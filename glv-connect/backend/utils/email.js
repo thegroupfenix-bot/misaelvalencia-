@@ -57,6 +57,38 @@ async function sendDocumentEmail(doc, agent) {
   });
 }
 
+async function sendPasswordResetEmail(user, resetUrl) {
+  if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
+    console.warn("[email] SMTP not configured — password reset/invitation email not sent");
+    throw new Error("SMTP_NOT_CONFIGURED");
+  }
+
+  const transporter = createTransport();
+  const html = `
+    <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto">
+      <div style="background:#1B2A4A;padding:20px;border-radius:8px 8px 0 0">
+        <h2 style="color:#fff;margin:0;font-size:18px">GLV-Connect — Recuperación de contraseña</h2>
+      </div>
+      <div style="background:#f9fafb;padding:24px;border:1px solid #e5e7eb;border-top:none;border-radius:0 0 8px 8px">
+        <p style="font-size:14px;color:#374151">Hola <strong>${user.name || user.username}</strong>,</p>
+        <p style="font-size:14px;color:#374151">Recibimos una solicitud para restablecer tu contraseña. El enlace es válido por <strong>1 hora</strong>.</p>
+        <div style="text-align:center;margin:24px 0">
+          <a href="${resetUrl}" style="background:#1B2A4A;color:#fff;padding:12px 28px;border-radius:6px;text-decoration:none;font-size:14px;font-weight:600">
+            Restablecer contraseña
+          </a>
+        </div>
+        <p style="font-size:12px;color:#9ca3af">Si no solicitaste esto, ignora este mensaje. Tu contraseña no cambiará.</p>
+      </div>
+    </div>
+  `;
+  await transporter.sendMail({
+    from: process.env.MAIL_FROM || '"GLV-Connect" <notificaciones@glvservicesexp.com>',
+    to: user.email,
+    subject: "[GLV-Connect] Restablecimiento de contraseña",
+    html,
+  });
+}
+
 async function sendVerificationCode(to, code, empresa, lang) {
   if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
     console.warn("[email] SMTP not configured — verification code not sent");
@@ -159,6 +191,7 @@ async function sendRegistrationConfirmation(to, glvCode, empresa, lang) {
   });
 }
 
+<<<<<<< HEAD
 async function sendQuoteNotification(to, glvCode, empresa, formType, fields) {
   if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
     console.warn("[email] SMTP not configured — quote notification not sent for:", glvCode);
@@ -226,4 +259,26 @@ async function sendQuoteNotification(to, glvCode, empresa, formType, fields) {
   });
 }
 
-module.exports = { sendDocumentEmail, sendVerificationCode, sendRegistrationConfirmation, sendQuoteNotification };
+const escHtml = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+async function sendQuoteAssignmentEmail(lead, agent) {
+  if (!process.env.SMTP_USER || !process.env.SMTP_PASS) throw new Error("SMTP_NOT_CONFIGURED");
+  if (!agent || !agent.email) throw new Error("AGENT_EMAIL_MISSING");
+  let utm = "";
+  try { utm = lead.utm ? Object.entries(JSON.parse(lead.utm)).map(([k, v]) => `${k}=${v}`).join(", ") : ""; } catch (_) { utm = ""; }
+  const rows = [
+    ["Número GLV", lead.glv_code], ["Tipo de solicitud", lead.kind], ["Empresa", lead.company], ["Contacto", lead.contact_name],
+    ["Correo", lead.email], ["Teléfono", lead.phone], ["Producto", lead.product], ["Cantidad", lead.quantity],
+    ["Destino", lead.destination], ["Origen", lead.source], ["UTM", utm], ["Recibido", lead.received_at],
+  ];
+  const text = `Se le asignó una solicitud de cotización en GLV-Connect.\n\n${rows.map(([k, v]) => `${k}: ${v || "—"}`).join("\n")}\n`;
+  const html = `<div style="font-family:Arial,sans-serif;max-width:600px"><h2>Solicitud de cotización asignada</h2><table style="font-size:14px">${rows.map(([k, v]) => `<tr><td style="padding:4px 12px 4px 0;color:#6b7280">${escHtml(k)}</td><td>${escHtml(v || "—")}</td></tr>`).join("")}</table></div>`;
+  await createTransport().sendMail({
+    from: process.env.MAIL_FROM || '"GLV-Connect" <notificaciones@glvservicesexp.com>',
+    to: agent.email,
+    subject: `[GLV-Connect] Cotización asignada — ${lead.glv_code}`,
+    text, html,
+  });
+}
+
+module.exports = { sendDocumentEmail, sendPasswordResetEmail, sendVerificationCode, sendRegistrationConfirmation, sendQuoteNotification, sendQuoteAssignmentEmail };

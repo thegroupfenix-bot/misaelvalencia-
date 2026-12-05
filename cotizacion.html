@@ -182,9 +182,9 @@ nav{position:fixed;top:0;left:0;right:0;z-index:1000;background:rgba(8,26,38,0.9
 .prod-btn-form:hover{background:rgba(137,168,185,0.15);}
 
 /* MODAL / QUICK FORM */
-.modal-bg{display:none;position:fixed;inset:0;background:rgba(7,21,31,0.85);z-index:2000;align-items:center;justify-content:center;padding:1.5rem;}
-.modal-bg.show{display:flex;}
-.modal{background:var(--dark2);border:1px solid rgba(137,168,185,0.2);padding:2.5rem;max-width:560px;width:100%;max-height:90vh;overflow-y:auto;position:relative;}
+.modal-bg{display:none;position:static;margin:1.5rem 0;}
+.modal-bg.show{display:block;}
+.modal{background:var(--dark2);border:1px solid rgba(137,168,185,0.2);padding:clamp(1.2rem,4vw,2.5rem);max-width:560px;width:100%;margin:0 auto;box-sizing:border-box;position:relative;}
 .modal-close{position:absolute;top:1rem;right:1rem;background:none;border:none;color:var(--dim);font-size:1.3rem;cursor:pointer;transition:color 0.2s;}
 .modal-close:hover{color:var(--gold);}
 .modal-prod{font-family:"Playfair Display",serif;font-size:1.3rem;font-weight:700;color:var(--white);margin-bottom:0.3rem;}
@@ -412,6 +412,22 @@ nav {
   .lang-drop-btn { font-size: 0.78rem; padding: 0.5rem 0.6rem; }
 }
 /* ── End Language Dropdown ── */
+
+/* ─── PWA INSTALL (no bloqueante; el menú es un panel acotado bajo la barra) ─── */
+.nav-pwa-btn{display:inline-flex;align-items:center;gap:0.4rem;background:transparent;border:1px solid var(--gold);color:var(--gold);font-family:"Barlow",sans-serif;font-size:0.7rem;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;padding:0.3rem 0.7rem;min-height:36px;cursor:pointer;white-space:nowrap;transition:all 0.2s;}
+.nav-pwa-btn:hover{background:var(--gold);color:var(--dark);}
+.nav-hamburger{display:none;background:none;border:1px solid rgba(137,168,185,0.3);color:var(--gold);width:44px;height:44px;min-width:44px;cursor:pointer;align-items:center;justify-content:center;font-size:1.3rem;line-height:1;}
+.mob-menu-panel{display:none;position:absolute;top:100%;right:0;width:min(300px,100vw);background:rgba(8,26,38,0.99);border:1px solid rgba(137,168,185,0.2);box-shadow:0 8px 32px rgba(7,21,31,0.55);padding:0.5rem 0;}
+.mob-menu-panel.open{display:block;}
+.mob-menu-panel a{display:flex;align-items:center;min-height:44px;padding:0.5rem 1.2rem;color:var(--text);text-decoration:none;font-size:0.9rem;}
+.mob-pwa-install-btn{display:flex;align-items:center;gap:0.6rem;width:calc(100% - 2.4rem);margin:0.4rem 1.2rem;min-height:48px;padding:0.7rem 1rem;background:transparent;border:1px solid var(--gold);color:var(--gold);font-family:"Barlow",sans-serif;font-size:0.85rem;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;cursor:pointer;}
+.pwa-guide{position:relative;margin:76px auto 0;width:min(560px,calc(100% - 2rem));background:var(--dark2);border:1px solid rgba(137,168,185,0.25);padding:1rem 1.2rem;}
+.pwa-guide-header{display:flex;justify-content:space-between;align-items:center;gap:1rem;margin-bottom:0.6rem;font-weight:700;color:var(--gold);}
+.pwa-guide-close{background:none;border:1px solid rgba(137,168,185,0.3);color:var(--text);min-width:36px;min-height:36px;cursor:pointer;}
+.pwa-guide-steps{margin:0;padding-inline-start:1.3rem;line-height:1.6;}
+.pwa-guide[hidden],.pwa-guide-generic[hidden],.pwa-guide-steps[hidden],.nav-pwa-btn[hidden],.mob-pwa-install-btn[hidden],#mob-pwa-slot[hidden]{display:none!important;}
+@media(max-width:768px){.nav-pwa-btn{display:none!important;}.nav-hamburger{display:inline-flex;}.nback{display:none;}}
+/* ─── END PWA INSTALL ─── */
 </style>
   <link rel="icon" type="image/x-icon" href="/favicon.ico">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -450,7 +466,8 @@ nav {
   <a href="/" class="nlogo">GLV<span class="nsub">Services SAS<br>Cotización & Calculadora</span></a>
   <div class="nright">
     <a href="/" class="nback">← <span lang-es>Inicio</span><span lang-en>Home</span><span lang-pt-br>Início</span><span lang-ar>الرئيسية</span><span lang-zh>首页</span></a>
-        <div class="lang-drop" id="langDrop">
+        <button id="pwa-install-nav-btn" class="nav-pwa-btn" type="button" aria-label="Instalar aplicación GLV"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span lang-es>Instalar GLV</span><span lang-en>Install GLV</span><span lang-pt-br>Instalar GLV</span><span lang-ar>تثبيت GLV</span><span lang-zh>安装 GLV</span></button>
+    <div class="lang-drop" id="langDrop">
       <button class="lang-drop-btn" onclick="toggleLangDrop(event)" aria-haspopup="listbox" aria-expanded="false">
         🌐 <span id="langLabel">ES</span> <span class="lang-drop-arrow">▾</span>
       </button>
@@ -462,9 +479,27 @@ nav {
         <li role="option" data-lang="zh"    onclick="setLang('zh');closeLangDrop()">🇨🇳 中文</li>
       </ul>
     </div>
+    <button id="navHamburger" class="nav-hamburger" type="button" aria-label="Menú" aria-expanded="false" aria-controls="mobMenuOverlay">☰</button>
   </div>
+
 <details class="agri-menu"><summary><span lang-es>Divisiones</span><span lang-en>Divisions</span><span lang-pt-br>Divisões</span><span lang-ar>الأقسام</span><span lang-zh>业务部门</span></summary><div class="agri-menu-panel"><a href="/pollo-colombiano?v=20260915"><span lang-es>Pollo colombiano</span><span lang-en>Colombian chicken</span><span lang-pt-br>Frango colombiano</span><span lang-ar>الدجاج الكولومبي</span><span lang-zh>哥伦比亚鸡肉</span></a><a href="/agronegocios-fertilizantes"><span lang-es>Agronegocios y Fertilizantes</span><span lang-en>Agribusiness and Fertilizers</span><span lang-pt-br>Agronegócios e Fertilizantes</span><span lang-ar>الأعمال الزراعية والأسمدة</span><span lang-zh>农业与肥料</span></a></div></details>
+  <div class="mob-menu-panel" id="mobMenuOverlay">
+    <a href="/"><span lang-es>Inicio</span><span lang-en>Home</span><span lang-pt-br>Início</span><span lang-ar>الرئيسية</span><span lang-zh>首页</span></a>
+    <a href="/cotizacion"><span lang-es>Cotizar</span><span lang-en>Get Quote</span><span lang-pt-br>Solicitar Cotação</span><span lang-ar>اطلب عرضاً</span><span lang-zh>获取报价</span></a>
+    <div id="mob-pwa-slot"><button class="mob-pwa-install-btn" id="mobInstallBtn" type="button" aria-label="Instalar GLV"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span lang-es>Instalar GLV</span><span lang-en>Install GLV</span><span lang-pt-br>Instalar GLV</span><span lang-ar>تثبيت GLV</span><span lang-zh>安装 GLV</span></button></div>
+  </div>
 </nav>
+
+<!-- Guía de instalación PWA (en el flujo, cerrable, no bloqueante) -->
+<section class="pwa-guide" id="pwaGuide" role="region" aria-labelledby="pwaGuideTitle" hidden>
+  <div class="pwa-guide-header"><span id="pwaGuideTitle"><span lang-es>Añadir a pantalla de inicio</span><span lang-en>Add to Home Screen</span><span lang-pt-br>Adicionar à tela inicial</span><span lang-ar>إضافة إلى الشاشة الرئيسية</span><span lang-zh>添加到主屏幕</span></span><button class="pwa-guide-close" id="pwaGuideClose" type="button" aria-label="Cerrar">✕</button></div>
+  <p class="pwa-guide-generic" id="pwaGuideGeneric" hidden><span lang-es>Abre el menú del navegador y elige <strong>Instalar aplicación</strong> o <strong>Agregar a pantalla de inicio</strong>.</span><span lang-en>Open the browser menu and choose <strong>Install app</strong> or <strong>Add to Home Screen</strong>.</span><span lang-pt-br>Abra o menu do navegador e escolha <strong>Instalar aplicativo</strong> ou <strong>Adicionar à tela inicial</strong>.</span><span lang-ar>افتح قائمة المتصفح واختر <strong>تثبيت التطبيق</strong>.</span><span lang-zh>打开浏览器菜单，选择<strong>安装应用</strong>或<strong>添加到主屏幕</strong>。</span></p>
+  <ol class="pwa-guide-steps" id="pwaGuideIOS" hidden>
+    <li><span lang-es>Abre esta página en <strong>Safari</strong> (iPhone, iPad o iPadOS).</span><span lang-en>Open this page in <strong>Safari</strong> (iPhone, iPad or iPadOS).</span><span lang-pt-br>Abra esta página no <strong>Safari</strong> (iPhone, iPad ou iPadOS).</span><span lang-ar>افتح هذه الصفحة في <strong>Safari</strong>.</span><span lang-zh>在 <strong>Safari</strong> 中打开此页面。</span></li>
+    <li><span lang-es>Toca el botón <strong>Compartir</strong> (□↑).</span><span lang-en>Tap the <strong>Share</strong> button (□↑).</span><span lang-pt-br>Toque em <strong>Compartilhar</strong> (□↑).</span><span lang-ar>انقر على زر <strong>مشاركة</strong>.</span><span lang-zh>点击<strong>分享</strong>按钮。</span></li>
+    <li><span lang-es>Selecciona <strong>Agregar a pantalla de inicio</strong>.</span><span lang-en>Select <strong>Add to Home Screen</strong>.</span><span lang-pt-br>Selecione <strong>Adicionar à Tela de Início</strong>.</span><span lang-ar>اختر <strong>إضافة إلى الشاشة الرئيسية</strong>.</span><span lang-zh>选择<strong>添加到主屏幕</strong>。</span></li>
+  </ol>
+</section>
 
 <!-- HEADER -->
 <div class="hdr">
@@ -867,6 +902,39 @@ nav {
       <button class="cfbtn" onclick="filterCat('otros',this)">📦 <span lang-es>Otros</span><span lang-en>Others</span><span lang-pt-br>Outros</span></button>
     </div>
     <div id="catalogContainer"></div>
+<!-- QUICK QUOTE PANEL (en el flujo de la página, sin capa de pantalla completa) -->
+<div class="modal-bg" id="quoteModal" role="region" aria-labelledby="mProd">
+  <div class="modal">
+    <button type="button" class="modal-close" onclick="closeModal()" aria-label="Cerrar / Close">✕</button>
+    <p style="font-size:0.95rem;font-weight:700;letter-spacing:0.2em;text-transform:uppercase;color:var(--blue);margin-bottom:0.5rem"><span lang-es>Solicitar Cotización</span><span lang-en>Request Quote</span><span lang-pt-br>Solicitar Cotação</span></p>
+    <div class="modal-prod" id="mProd">Producto</div>
+    <p class="modal-sub"><span lang-es>Complete los datos y un agente GLV le responderá en menos de 24 horas con precio, specs técnicas y documentación disponible.</span><span lang-en>Fill in the data and a GLV agent will respond in under 24 hours with price, technical specs and available documentation.</span><span lang-pt-br>Preencha os dados e um agente GLV responderá em menos de 24 horas com preço, especificações técnicas e documentação disponível.</span></p>
+
+    <div class="frow">
+      <div class="fg"><label><span lang-es>Su nombre *</span><span lang-en>Your name *</span><span lang-pt-br>Seu nome *</span></label><input type="text" id="m_n" data-ph-es="Nombre completo" data-ph-en="Full name" data-ph-ar="الاسم الكامل" data-ph-zh="全名" placeholder="Nombre completo"></div>
+      <div class="fg"><label><span lang-es>Empresa *</span><span lang-en>Company *</span><span lang-pt-br>Empresa *</span></label><input type="text" id="m_e" data-ph-es="Su empresa" data-ph-en="Your company" data-ph-ar="شركتك" data-ph-zh="您的公司" placeholder="Su empresa"></div>
+    </div>
+    <div class="frow">
+      <div class="fg"><label>Email *</label><input type="email" id="m_em" placeholder="correo@empresa.com"></div>
+      <div class="fg"><label>WhatsApp</label><input type="tel" id="m_t" placeholder="+000 000 0000"></div>
+    </div>
+    <div class="fg">
+      <label><span lang-es>País destino / Cantidad estimada</span><span lang-en>Destination country / Est. quantity</span><span lang-pt-br>País de destino / Qtd. estimada</span></label>
+      <input type="text" id="m_d" data-ph-es="País · Ej: 2 FCL, 500 MT..." data-ph-en="Country · E.g.: 2 FCL, 500 MT..." data-ph-ar="البلد · مثلاً: 2 FCL، 500 طن..." data-ph-zh="国家 · 例：2个FCL、500吨..." placeholder="País · Ej: 2 FCL, 500 MT...">
+    </div>
+    <div class="fg">
+      <label><span lang-es>Observaciones (Halal, private label, incoterm...)</span><span lang-en>Notes (Halal, private label, incoterm...)</span><span lang-pt-br>Observações (Halal, marca própria, incoterm...)</span></label>
+      <textarea id="m_o" style="min-height:70px" placeholder="Especificaciones adicionales..."></textarea>
+    </div>
+    <div style="display:flex;gap:0.7rem;flex-wrap:wrap">
+      <button class="bg" onclick="modalSendWA()">💬 <span lang-es>Enviar por WhatsApp</span><span lang-en>Send via WhatsApp</span><span lang-pt-br>Enviar via WhatsApp</span></button>
+      <button class="bb wa-green" onclick="modalSendEmail()">📧 Email</button>
+    </div>
+    <p style="font-size:0.95rem;color:var(--dim);margin-top:0.8rem">🔒 <span lang-es>Información confidencial · Respuesta en menos de 24 horas</span><span lang-en>Confidential · Response in under 24 hours</span><span lang-pt-br>Confidencial · Resposta em menos de 24 horas</span></p>
+  </div>
+</div>
+
+
   </div>
 
   <!-- ═══ PANEL 3 — GENERAL QUOTE ═══ -->
@@ -967,38 +1035,6 @@ nav {
     </div>
   </div>
 </aside>
-</div>
-
-<!-- QUICK QUOTE MODAL -->
-<div class="modal-bg" id="quoteModal">
-  <div class="modal">
-    <button class="modal-close" onclick="closeModal()">✕</button>
-    <p style="font-size:0.95rem;font-weight:700;letter-spacing:0.2em;text-transform:uppercase;color:var(--blue);margin-bottom:0.5rem"><span lang-es>Solicitar Cotización</span><span lang-en>Request Quote</span><span lang-pt-br>Solicitar Cotação</span></p>
-    <div class="modal-prod" id="mProd">Producto</div>
-    <p class="modal-sub"><span lang-es>Complete los datos y un agente GLV le responderá en menos de 24 horas con precio, specs técnicas y documentación disponible.</span><span lang-en>Fill in the data and a GLV agent will respond in under 24 hours with price, technical specs and available documentation.</span><span lang-pt-br>Preencha os dados e um agente GLV responderá em menos de 24 horas com preço, especificações técnicas e documentação disponível.</span></p>
-
-    <div class="frow">
-      <div class="fg"><label><span lang-es>Su nombre *</span><span lang-en>Your name *</span><span lang-pt-br>Seu nome *</span></label><input type="text" id="m_n" data-ph-es="Nombre completo" data-ph-en="Full name" data-ph-ar="الاسم الكامل" data-ph-zh="全名" placeholder="Nombre completo"></div>
-      <div class="fg"><label><span lang-es>Empresa *</span><span lang-en>Company *</span><span lang-pt-br>Empresa *</span></label><input type="text" id="m_e" data-ph-es="Su empresa" data-ph-en="Your company" data-ph-ar="شركتك" data-ph-zh="您的公司" placeholder="Su empresa"></div>
-    </div>
-    <div class="frow">
-      <div class="fg"><label>Email *</label><input type="email" id="m_em" placeholder="correo@empresa.com"></div>
-      <div class="fg"><label>WhatsApp</label><input type="tel" id="m_t" placeholder="+000 000 0000"></div>
-    </div>
-    <div class="fg">
-      <label><span lang-es>País destino / Cantidad estimada</span><span lang-en>Destination country / Est. quantity</span><span lang-pt-br>País de destino / Qtd. estimada</span></label>
-      <input type="text" id="m_d" data-ph-es="País · Ej: 2 FCL, 500 MT..." data-ph-en="Country · E.g.: 2 FCL, 500 MT..." data-ph-ar="البلد · مثلاً: 2 FCL، 500 طن..." data-ph-zh="国家 · 例：2个FCL、500吨..." placeholder="País · Ej: 2 FCL, 500 MT...">
-    </div>
-    <div class="fg">
-      <label><span lang-es>Observaciones (Halal, private label, incoterm...)</span><span lang-en>Notes (Halal, private label, incoterm...)</span><span lang-pt-br>Observações (Halal, marca própria, incoterm...)</span></label>
-      <textarea id="m_o" style="min-height:70px" placeholder="Especificaciones adicionales..."></textarea>
-    </div>
-    <div style="display:flex;gap:0.7rem;flex-wrap:wrap">
-      <button class="bg" onclick="modalSendWA()">💬 <span lang-es>Enviar por WhatsApp</span><span lang-en>Send via WhatsApp</span><span lang-pt-br>Enviar via WhatsApp</span></button>
-      <button class="bb wa-green" onclick="modalSendEmail()">📧 Email</button>
-    </div>
-    <p style="font-size:0.95rem;color:var(--dim);margin-top:0.8rem">🔒 <span lang-es>Información confidencial · Respuesta en menos de 24 horas</span><span lang-en>Confidential · Response in under 24 hours</span><span lang-pt-br>Confidencial · Resposta em menos de 24 horas</span></p>
-  </div>
 </div>
 
 <!-- SUBNAV -->
@@ -1837,29 +1873,50 @@ function filterCat(cat, btn) {
 // MODAL
 // ════════════════════════════════════════════
 var mProdName = '';
+var mSeq = 0; // contexto del panel: cambia al abrir otro producto o cerrar; invalida envíos/verificaciones previos
 function openModal(name) {
+  // Panel integrado en la página: sin fondo, sin bloqueo de scroll ni captura de foco.
+  var modal = document.getElementById('quoteModal');
+  if (mProdName !== name) {
+    // Otro producto: se descarta cualquier verificación pendiente del anterior y se limpian los datos.
+    mSeq++;
+    if (window.GLVForms && GLVForms.cancelVerification) GLVForms.cancelVerification();
+    if (window.GLVForms && GLVForms.resetStatus) GLVForms.resetStatus(modal);
+    ['m_n','m_e','m_em','m_t','m_d','m_o'].forEach(function(id) {
+      var el = document.getElementById(id);
+      if (el) el.value = '';
+    });
+  }
   mProdName = name;
   document.getElementById('mProd').textContent = name;
-  ['m_n','m_e','m_em','m_t','m_d','m_o'].forEach(function(id) {
-    var el = document.getElementById(id);
-    if (el) el.value = '';
-  });
-  document.getElementById('quoteModal').classList.add('show');
-  document.body.style.overflow = 'hidden';
+  modal.classList.add('show');
+  modal.scrollIntoView({behavior:'smooth',block:'nearest'});
+  var first = document.getElementById('m_n');
+  if (first) first.focus({preventScroll:true});
 }
 function closeModal() {
+  // Cerrar invalida el envío en curso y retira la verificación, para no dejarla huérfana.
+  mSeq++;
+  if (window.GLVForms && GLVForms.cancelVerification) GLVForms.cancelVerification();
+  if (window.GLVForms && GLVForms.resetStatus) GLVForms.resetStatus(document.getElementById('quoteModal'));
   document.getElementById('quoteModal').classList.remove('show');
-  document.body.style.overflow = '';
 }
-document.addEventListener('DOMContentLoaded', function() {
+document.addEventListener('keydown', function(e) {
   var modal = document.getElementById('quoteModal');
-  if (modal) modal.addEventListener('click', function(e) { if (e.target === this) closeModal(); });
+  if (e.key === 'Escape' && modal && modal.classList.contains('show')) closeModal();
 });
-function modalMsg() {
-  return 'GLV - Solicitud de Cotizacion\n\nProducto: ' + mProdName
-    + '\nNombre: '  + gv('m_n')  + '\nEmpresa: ' + gv('m_e')
-    + '\nEmail: '   + gv('m_em') + '\nWA: '      + gv('m_t')
-    + '\nDestino/Cantidad: ' + gv('m_d') + '\nObservaciones: ' + gv('m_o')
+// Captura inmutable del producto y de los datos de UN envío.
+function modalSnapshot() {
+  return Object.freeze({
+    seq: mSeq, product: mProdName,
+    n: gv('m_n'), e: gv('m_e'), em: gv('m_em'), t: gv('m_t'), d: gv('m_d'), o: gv('m_o')
+  });
+}
+function modalMsg(s) {
+  return 'GLV - Solicitud de Cotizacion\n\nProducto: ' + s.product
+    + '\nNombre: '  + s.n  + '\nEmpresa: ' + s.e
+    + '\nEmail: '   + s.em + '\nWA: '      + s.t
+    + '\nDestino/Cantidad: ' + s.d + '\nObservaciones: ' + s.o
     + '\n\nPor favor enviar precio CIF, specs tecnicas y condiciones de pago.';
 }
 function modalSendWA(){
@@ -1923,50 +1980,93 @@ window.addEventListener('scroll', function() {
 </script>
 <p class="media-reference-note" style="margin:0;padding:0.8rem 1.5rem;text-align:center;font-size:0.75rem;color:#94a3b8;background:#0d1724;">Portada para redes sociales: <a href="/imagenes/og-cover.jpg" style="color:inherit;text-decoration:underline;">Imagen de referencia</a>.</p>
 <div class="agri-footer-link"><a href="/agronegocios-fertilizantes"><span lang-es>Agronegocios y Fertilizantes</span><span lang-en>Agribusiness and Fertilizers</span><span lang-pt-br>Agronegócios e Fertilizantes</span><span lang-ar>الأعمال الزراعية والأسمدة</span><span lang-zh>农业与肥料</span></a></div>
-<script src="/assets/js/glv-forms-config.js"></script>
-<script src="/assets/js/glv-forms.js?v=email-verification-20261001"></script>
 <script>
-// Backend-first submit: tries Railway API, falls back to GAS if unavailable.
+// GLV PWA Install: botón en barra (escritorio) + botón en menú móvil; sin modal ni overlay.
+(function() {
+  var deferredPrompt = null;
+  var navBtn = document.getElementById('pwa-install-nav-btn');
+  var mobBtn = document.getElementById('mobInstallBtn');
+  var mobSlot = document.getElementById('mob-pwa-slot');
+  var hamburger = document.getElementById('navHamburger');
+  var menu = document.getElementById('mobMenuOverlay');
+  var guide = document.getElementById('pwaGuide');
+  var guideIOS = document.getElementById('pwaGuideIOS');
+  var guideGeneric = document.getElementById('pwaGuideGeneric');
+  var guideClose = document.getElementById('pwaGuideClose');
+  var installed = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  function openMenu() { if (menu) menu.classList.add('open'); if (hamburger) hamburger.setAttribute('aria-expanded', 'true'); }
+  function closeMenu() { if (menu) menu.classList.remove('open'); if (hamburger) hamburger.setAttribute('aria-expanded', 'false'); }
+  function isIOSDevice() {
+    var ua = navigator.userAgent || '';
+    if (/iphone|ipad|ipod/i.test(ua)) return true;
+    return (/Macintosh/.test(ua) || navigator.platform === 'MacIntel') && navigator.maxTouchPoints > 1;
+  }
+  function showGuide() {
+    if (!guide || installed) return;
+    var ios = isIOSDevice();
+    if (guideIOS) guideIOS.hidden = !ios;
+    if (guideGeneric) guideGeneric.hidden = ios;
+    guide.hidden = false;
+  }
+  function closeGuide() { if (guide) guide.hidden = true; }
+  function hideInstallUI() {
+    installed = true;
+    if (navBtn) navBtn.hidden = true;
+    if (mobBtn) mobBtn.hidden = true;
+    if (mobSlot) mobSlot.hidden = true;
+    closeGuide();
+  }
+  function onInstallClick() {
+    if (installed) return;
+    closeMenu();
+    if (!deferredPrompt) { showGuide(); return; }
+    var p = deferredPrompt;
+    deferredPrompt = null;
+    p.prompt();
+    Promise.resolve(p.userChoice).then(function(r) { if (r && r.outcome === 'accepted') hideInstallUI(); else showGuide(); }, showGuide);
+  }
+  if (hamburger) hamburger.addEventListener('click', function() { if (menu && menu.classList.contains('open')) closeMenu(); else openMenu(); });
+  document.addEventListener('click', function(e) {
+    if (!menu || !menu.classList.contains('open')) return;
+    if (menu.contains(e.target) || (hamburger && hamburger.contains(e.target))) return;
+    closeMenu();
+  });
+  document.addEventListener('keydown', function(e) { if (e.key === 'Escape') { closeMenu(); closeGuide(); } });
+  if (guideClose) guideClose.addEventListener('click', closeGuide);
+  if (navBtn) navBtn.addEventListener('click', onInstallClick);
+  if (mobBtn) mobBtn.addEventListener('click', onInstallClick);
+  if (installed) { hideInstallUI(); return; }
+  window.addEventListener('beforeinstallprompt', function(e) { e.preventDefault(); deferredPrompt = e; });
+  window.addEventListener('appinstalled', function() { deferredPrompt = null; hideInstallUI(); });
+})();
+</script>
+<script src="/assets/js/glv-forms-config.js"></script>
+<script src="/assets/js/glv-forms.js?v=inline-verification-20261204-utm"></script>
+<script>
 (function () {
   var GLV_API = 'https://misaelvalencia-production.up.railway.app';
-  var ROOTS = {
-    quote:    'genForm',
-    sheep:    'tab-ovinos',
-    eggs:     'tab-huevos',
-    catalog:  'quoteModal',
-    supplier: 'prvForm',
-    service:  'svcForm',
-    other:    'otroForm'
-  };
+  var ROOTS = { quote:'genForm', sheep:'tab-ovinos', eggs:'tab-huevos', catalog:'quoteModal', supplier:'prvForm', service:'svcForm', other:'otroForm' };
   function collectFields(rootId) {
-    var root = rootId && rootId[0] === '.' ? document.querySelector(rootId) : document.getElementById(rootId);
+    var root = rootId && rootId[0]==='.' ? document.querySelector(rootId) : document.getElementById(rootId);
     if (!root) return {};
     var out = {};
-    root.querySelectorAll('input,select,textarea').forEach(function (el) {
-      if (el.disabled || el.type === 'file' || el.type === 'password') return;
+    root.querySelectorAll('input,select,textarea').forEach(function(el) {
+      if (el.disabled || el.type==='file' || el.type==='password') return;
       var key = el.id || el.name;
-      if (key && key !== 'glv_website') out[key] = el.type === 'checkbox' ? String(el.checked) : el.value.trim();
+      if (key && key !== 'glv_website') out[key] = el.type==='checkbox' ? String(el.checked) : el.value.trim();
     });
     return out;
   }
-  window._glvBackendFirst = function (formType, gasOptions) {
-    var rootId = ROOTS[formType];
-    var fields = collectFields(rootId);
+  window._glvBackendFirst = function(formType, gasOptions) {
+    var fields = collectFields(ROOTS[formType]);
     Object.assign(fields, gasOptions && gasOptions.extra || {});
-    fetch(GLV_API + '/cotizacion/request', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ form_type: formType, fields: fields })
+    fetch(GLV_API + '/cotizacion/request', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({form_type:formType, fields:fields}) })
+    .then(function(r){return r.json();})
+    .then(function(result){
+      if (result && result.ok && result.code) { if (typeof gasOptions.success==='function') gasOptions.success(result); }
+      else { GLVForms.submit(formType, gasOptions); }
     })
-    .then(function (r) { return r.json(); })
-    .then(function (result) {
-      if (result && result.ok && result.code) {
-        if (typeof gasOptions.success === 'function') gasOptions.success(result);
-      } else {
-        GLVForms.submit(formType, gasOptions);
-      }
-    })
-    .catch(function () { GLVForms.submit(formType, gasOptions); });
+    .catch(function(){ GLVForms.submit(formType, gasOptions); });
   };
 }());
 </script>

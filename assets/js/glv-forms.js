@@ -37,6 +37,9 @@
     el.textContent=(messages[lang()] || messages.es)[key]+(code || '');
     el.dir=lang()==='ar'?'rtl':'auto';
   }
+  // Estado visible solo si el contexto del envío sigue vigente (options.isStale); evita que respuestas tardías escriban en otro panel.
+  function statusIf(options,root,key,code){if(typeof options.isStale==='function'&&options.isStale())return;status(root,key,code);}
+  function resetStatus(root){const el=root&&root.querySelector('[data-glv-status]');if(!el)return;statuses.delete(el);el.textContent='';}
   function randomHex() {return Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');}
   function endpointURL() {
     const endpoint=window.GLV_FORMS_CONFIG && window.GLV_FORMS_CONFIG.endpoint;
@@ -75,33 +78,41 @@
   function completed(result){return result?.ok===true && /^GLV-(CL|PRV|COT)-\d{4}-\d{6}$/.test(result.code||'') && result.mailStatus==='SENT';}
   function showVerification(root,payload,result,options){
     if(verificationPanel)verificationPanel.close();
-    const dialog=document.createElement('dialog');
-    dialog.setAttribute('aria-labelledby','glv-verification-title');
-    dialog.style.cssText='box-sizing:border-box;position:fixed;inset:0;margin:auto;width:min(94vw,520px);max-height:90dvh;overflow:auto;padding:clamp(20px,5vw,36px);background:#0b2332;color:#edf3f7;border:1px solid #526b7d;border-radius:12px;font-family:inherit;';
-    dialog.innerHTML='<form><h2 id="glv-verification-title" data-v="title"></h2><p data-v="intro"></p><label for="glv-verification-code" data-v="label"></label><input id="glv-verification-code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" minlength="6" required dir="ltr"><p role="status" aria-live="polite"></p><button type="submit" data-v="verify"></button><button type="button" data-resend></button><button type="button" data-back data-v="back"></button></form>';
-    const form=dialog.querySelector('form'),input=dialog.querySelector('input'),note=dialog.querySelector('[role="status"]'),resend=dialog.querySelector('[data-resend]'),back=dialog.querySelector('[data-back]'),verify=dialog.querySelector('[type="submit"]');
+    // Panel en el flujo de la página (no <dialog>/showModal): sin backdrop, sin foco atrapado y sin bloqueo de desplazamiento.
+    const dialog=document.createElement('section');
+    dialog.setAttribute('role','region');dialog.setAttribute('aria-labelledby','glv-verification-title');dialog.setAttribute('data-glv-verification','');
+    dialog.style.cssText='box-sizing:border-box;position:static;display:block;width:100%;max-width:520px;margin:20px auto;padding:clamp(16px,4vw,32px);background:#0b2332;color:#edf3f7;border:1px solid #526b7d;border-radius:12px;font-family:inherit;';
+    dialog.close=function(){if(!dialog.isConnected)return;clearInterval(dialog._timer);dialog.remove();if(verificationPanel===dialog)verificationPanel=null;};
+    dialog.innerHTML='<form><h2 id="glv-verification-title" data-v="title" tabindex="-1"></h2><p data-v="intro"></p><label for="glv-verification-code" data-v="label"></label><input id="glv-verification-code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" minlength="6" required dir="ltr"><p id="glv-verification-note" role="status" aria-live="polite" data-v-status></p><button type="submit" data-v="verify"></button><button type="button" data-resend></button><button type="button" data-back data-v="back"></button></form>';
+    const form=dialog.querySelector('form'),input=dialog.querySelector('input'),note=dialog.querySelector('[data-v-status]'),resend=dialog.querySelector('[data-resend]'),back=dialog.querySelector('[data-back]'),verify=dialog.querySelector('[type="submit"]');
     input.style.cssText='box-sizing:border-box;display:block;width:100%;margin:12px 0;padding:14px;font:inherit;font-size:24px;letter-spacing:.3em;background:#122f40;color:#fff;border:1px solid #819baa;border-radius:6px;';
     dialog.querySelectorAll('button').forEach(b=>{b.style.cssText='display:block;width:100%;margin-top:12px;padding:12px;font:inherit;cursor:pointer;border:1px solid #819baa;border-radius:6px;background:#17374a;color:#edf3f7;';});
     verify.style.background='#a88e52';verify.style.color='#071c28';
     let busy=false,message='',retryAttempt=null,resendAt=Date.parse(result.resendAt)||0;
-    function render(){const t=verificationText[lang()]||verificationText.es;dialog.dir=lang()==='ar'?'rtl':'ltr';dialog.querySelectorAll('[data-v]').forEach(e=>{e.textContent=t[e.dataset.v];});const seconds=Math.max(0,Math.ceil((resendAt-Date.now())/1000));resend.textContent=seconds?t.wait+' '+seconds+' '+t.seconds:t.resend;resend.disabled=busy||seconds>0;verify.disabled=busy;back.disabled=busy;note.textContent=t[message]||'';}
+    function render(){const t=verificationText[lang()]||verificationText.es;dialog.dir=lang()==='ar'?'rtl':'ltr';dialog.querySelectorAll('[data-v]').forEach(e=>{e.textContent=t[e.dataset.v];});const seconds=Math.max(0,Math.ceil((resendAt-Date.now())/1000));resend.textContent=seconds?t.wait+' '+seconds+' '+t.seconds:t.resend;resend.disabled=busy||seconds>0;verify.disabled=busy;back.disabled=busy;note.textContent=t[message]||'';input.setAttribute('aria-invalid',(message==='invalid'||message==='expired'||message==='locked')?'true':'false');if(message)input.setAttribute('aria-describedby','glv-verification-note');}
     async function action(action){
       if(busy||inFlight)return;
-      if(action==='verify'&&!form.reportValidity())return;
+      if(action==='verify'){
+        input.value=input.value.replace(/\D/g,'').slice(0,6);
+        if(!form.reportValidity())return;
+      }
       busy=true;inFlight=true;message='busy';render();
       if(action==='verify'&&(!retryAttempt||retryAttempt.code!==input.value))retryAttempt={code:input.value,id:crypto.randomUUID()};
       try{
         ready=null;const challenge=await initChallenge();const delay=Math.max(0,3200-(Date.now()-challenge.issued));if(delay)await new Promise(r=>setTimeout(r,delay));
         const response=await requestJSON(endpointURL(),{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({...payload,...challenge,action,verificationCode:action==='verify'?input.value:undefined,attemptId:action==='verify'?retryAttempt.id:undefined})});
-        if(completed(response)){status(root,'success',response.code);dialog.close();if(typeof options.success==='function')options.success(response);return;}
+        if(completed(response)){statusIf(options,root,'success',response.code);dialog.close();if(typeof options.success==='function')options.success(response);return;}
         if(response?.ok&&response.state==='PENDIENTE'){resendAt=Date.parse(response.resendAt)||0;input.value='';retryAttempt=null;message='sent';}
-        else{message=({INVALID_CODE:'invalid',CODE_EXPIRED:'expired',ATTEMPTS_EXHAUSTED:'locked',VERIFICATION_LIMIT:'limit',RESEND_WAIT:'wait'})[response?.error]||'error';if(response?.code)status(root,'review',response.code);if(response?.error==='INVALID_CODE')retryAttempt=null;}
+        else{message=({INVALID_CODE:'invalid',CODE_EXPIRED:'expired',ATTEMPTS_EXHAUSTED:'locked',VERIFICATION_LIMIT:'limit',RESEND_WAIT:'wait'})[response?.error]||'error';if(response?.code)statusIf(options,root,'review',response.code);if(response?.error==='INVALID_CODE')retryAttempt=null;}
       }catch(_){message='error';}finally{busy=false;inFlight=false;render();}
     }
+    input.addEventListener('input',()=>{const normalized=input.value.replace(/\D/g,'').slice(0,6);if(input.value!==normalized)input.value=normalized;});
     form.addEventListener('submit',e=>{e.preventDefault();action('verify');});resend.addEventListener('click',()=>action('resend'));back.addEventListener('click',()=>dialog.close());
-    dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
-    const timer=setInterval(render,1000);dialog.addEventListener('close',()=>{clearInterval(timer);dialog.remove();if(verificationPanel===dialog)verificationPanel=null;},{once:true});
-    document.body.appendChild(dialog);verificationPanel=dialog;render();dialog.showModal();input.focus();
+    dialog.addEventListener('keydown',e=>{if(e.key==='Escape'&&!busy){e.preventDefault();dialog.close();}});
+    dialog._timer=setInterval(render,1000);
+    // Si la raíz es ya una capa fija (p. ej. el modal del catálogo), el panel va dentro de ella; si no, justo después del formulario.
+    if(getComputedStyle(root).position==='fixed')root.appendChild(dialog);else root.insertAdjacentElement('afterend',dialog);
+    verificationPanel=dialog;render();input.focus({preventScroll:true});if(dialog.scrollIntoView)dialog.scrollIntoView({block:'nearest'});
   }
   async function submit(kind,options) {
     options=options || {};
@@ -117,6 +128,7 @@
     const fields={};
     inputs.forEach(el=>{const key=el.id || el.name;if(key && key!=='glv_website')fields[key]=el.type==='checkbox'?String(el.checked):el.value.trim();});
     Object.assign(fields,options.extra || {});
+    if(/^(quote|sheep|eggs|catalog|home)$/.test(kind)){try{const q=new URLSearchParams(window.location.search);['utm_source','utm_medium','utm_campaign','utm_term','utm_content'].forEach(k=>{const v=(q.get(k)||'').trim().slice(0,200);if(v)fields[k]=v;});}catch(_){}}
     root.dataset.glvSending='true';inFlight=true;
     const buttons=Array.from(root.querySelectorAll('button')).map(el=>[el,el.disabled]);buttons.forEach(([el])=>{el.disabled=true;});
     status(root,'pending');
@@ -129,15 +141,17 @@
       const payload={...challenge,kind,email:email.value.trim().toLowerCase(),source:spec.source,retryId:id,fields,website:root.querySelector('[name="glv_website"]')?.value || ''};
       const result=await requestJSON(endpointURL(),{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(payload)});
       if(result?.ok===true && result.state==='PENDIENTE'){
-        status(root,'pendingVerification');showVerification(root,payload,result,options);return result;
+        // Si el panel cambió de contexto mientras llegaba la respuesta (otro producto, cerrado), no se muestra una verificación ajena.
+        if(typeof options.isStale==='function'&&options.isStale())return result;
+        statusIf(options,root,'pendingVerification');showVerification(root,payload,result,options);return result;
       }
       if(!completed(result)){
-        status(root,result && result.code?'review':'error',result && result.code);return false;
+        statusIf(options,root,result && result.code?'review':'error',result && result.code);return false;
       }
-      status(root,'success',result.code);
+      statusIf(options,root,'success',result.code);
       if(typeof options.success==='function')options.success(result);
       return result;
-    } catch(err){status(root,err.message==='NOT_CONFIGURED'?'setup':'error');return false;}
+    } catch(err){statusIf(options,root,err.message==='NOT_CONFIGURED'?'setup':'error');return false;}
     finally{delete root.dataset.glvSending;inFlight=false;buttons.forEach(([el,disabled])=>{el.disabled=disabled;});}
   }
   function init() {
@@ -149,6 +163,7 @@
     if(window.GLV_FORMS_CONFIG?.endpoint)initChallenge().catch(()=>{});
     new MutationObserver(()=>{statuses.forEach((value,el)=>{el.textContent=(messages[lang()]||messages.es)[value.key]+(value.code||'');el.dir=lang()==='ar'?'rtl':'auto';});}).observe(document.body,{attributes:true,attributeFilter:['class','dir','lang']});
   }
-  window.GLVForms={submit,status};
+  function cancelVerification(){if(verificationPanel)verificationPanel.close();}
+  window.GLVForms={submit,status,cancelVerification,resetStatus};
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })();

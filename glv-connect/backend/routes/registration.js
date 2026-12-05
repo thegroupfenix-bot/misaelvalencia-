@@ -13,6 +13,7 @@ const EMAIL_REGEX   = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CODE_EXPIRY   = 15 * 60 * 1000; // 15 minutes
 const MAX_ATTEMPTS  = 5;
 const MAX_RESENDS   = 3;
+const INITIAL_CLIENT_SEQUENCE = 2356;
 
 const resendInFlight = new Set();
 
@@ -46,10 +47,10 @@ function generateGlvCode() {
   const last = db.prepare(
     "SELECT glv_code FROM clients WHERE glv_code LIKE ? ORDER BY glv_code DESC LIMIT 1"
   ).get(prefix + "%");
-  let seq = 1;
+  let seq = INITIAL_CLIENT_SEQUENCE;
   if (last) {
     const n = parseInt((last.glv_code || "").split("-").pop(), 10);
-    if (!isNaN(n)) seq = n + 1;
+    if (!isNaN(n)) seq = Math.max(INITIAL_CLIENT_SEQUENCE, n + 1);
   }
   let glvCode, tries = 0;
   do {
@@ -157,7 +158,7 @@ router.post("/verify-code", verifyLimiter, (req, res) => {
     }
 
     const em = email.toLowerCase().trim();
-    const submittedCode = String(code).trim();
+    const submittedCode = String(code).replace(/\s+/g, ""); // tolera espacios pegados desde el correo
 
     const record = db.prepare(`
       SELECT id, code_hash, expires_at, attempts, pending_data
@@ -373,3 +374,4 @@ router.post("/resend-code", resendLimiter, async (req, res) => {
 });
 
 module.exports = router;
+module.exports.generateGlvCode = generateGlvCode;

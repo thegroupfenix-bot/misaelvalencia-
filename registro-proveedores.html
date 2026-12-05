@@ -957,7 +957,7 @@ window.addEventListener('scroll', function(){
 </script>
 <div class="agri-footer-link"><a href="/agronegocios-fertilizantes"><span lang-es>Agronegocios y Fertilizantes</span><span lang-en>Agribusiness and Fertilizers</span><span lang-pt-br>Agronegócios e Fertilizantes</span><span lang-ar>الأعمال الزراعية والأسمدة</span><span lang-zh>农业与肥料</span></a></div>
 <script src="/assets/js/glv-forms-config.js"></script>
-<script src="/assets/js/glv-forms.js?v=email-verification-20261001"></script>
+<script src="/assets/js/glv-forms.js?v=inline-verification-20261201"></script>
 <script>
 (function () {
   var GLV_API = 'https://misaelvalencia-production.up.railway.app';
@@ -966,30 +966,23 @@ window.addEventListener('scroll', function(){
     var root = document.getElementById(rootId);
     if (!root) return {};
     var out = {};
-    root.querySelectorAll('input,select,textarea').forEach(function (el) {
-      if (el.disabled || el.type === 'file' || el.type === 'password') return;
+    root.querySelectorAll('input,select,textarea').forEach(function(el) {
+      if (el.disabled || el.type==='file' || el.type==='password') return;
       var key = el.id || el.name;
-      if (key && key !== 'glv_website') out[key] = el.type === 'checkbox' ? String(el.checked) : el.value.trim();
+      if (key && key !== 'glv_website') out[key] = el.type==='checkbox' ? String(el.checked) : el.value.trim();
     });
     return out;
   }
-  window._glvBackendFirst = function (formType, gasOptions) {
+  window._glvBackendFirst = function(formType, gasOptions) {
     var fields = collectFields(ROOTS[formType] || formType);
     Object.assign(fields, gasOptions && gasOptions.extra || {});
-    fetch(GLV_API + '/cotizacion/request', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ form_type: formType, fields: fields })
+    fetch(GLV_API + '/cotizacion/request', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({form_type:formType, fields:fields}) })
+    .then(function(r){return r.json();})
+    .then(function(result){
+      if (result && result.ok && result.code) { if (typeof gasOptions.success==='function') gasOptions.success(result); }
+      else { GLVForms.submit(formType, gasOptions); }
     })
-    .then(function (r) { return r.json(); })
-    .then(function (result) {
-      if (result && result.ok && result.code) {
-        if (typeof gasOptions.success === 'function') gasOptions.success(result);
-      } else {
-        GLVForms.submit(formType, gasOptions);
-      }
-    })
-    .catch(function () { GLVForms.submit(formType, gasOptions); });
+    .catch(function(){ GLVForms.submit(formType, gasOptions); });
   };
 }());
 </script>

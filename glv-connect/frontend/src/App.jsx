@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, createContext, useContext } from "react";
-import { Routes, Route, Navigate, useNavigate } from "react-router-dom";
+import { Routes, Route, Navigate, useNavigate, useLocation } from "react-router-dom";
 import { api } from "./api.js";
 import { applySeo } from "./utils/seo.js";
 import { downloadPDF } from "./components/GlvPDF.jsx";
@@ -15,9 +15,19 @@ import MediaPanel from "./components/MediaPanel.jsx";
 import ClientDetailPage from "./components/ClientDetailPage.jsx";
 import { FinanceView } from "./components/FinanceView.jsx";
 import { TasksView } from "./components/TasksView.jsx";
+import CommercialWorkspace from "./components/CommercialWorkspace.jsx";
+import OperationsLogistics from "./components/OperationsLogistics.jsx";
+import VesselCharter from "./components/VesselCharter.jsx";
+import CargoIntelligence from "./components/CargoIntelligence.jsx";
+import VisualEvidence from "./components/VisualEvidence.jsx";
+import ProcurementInventory from "./components/ProcurementInventory.jsx";
+import CustomsDesk from "./components/CustomsDesk.jsx";
 import { GosLeadsPanel } from "./components/GosLeadsPanel.jsx";
+import { QuoteLeadsPanel } from "./components/QuoteLeadsPanel.jsx";
+import ClientPortal from "./components/ClientPortal.jsx";
 import { DRIVE_IMAGES, driveUrl } from "./config/driveImages.js";
 import { validateDocForm } from "./utils/validateDoc.js";
+import { loadAuditState } from "./utils/auditResponse.js";
 import { LANGUAGES, t } from "./i18n.js";
 
 const ADMINS    = new Set(["SUPER_ADMIN","CORPORATE_ADMIN"]);
@@ -38,9 +48,7 @@ function AuthProvider({ children }) {
   const [lang, setLang] = useState("es");
 
   useEffect(() => {
-    const token = localStorage.getItem("glv_token");
-    if (!token) { setLoading(false); return; }
-    const PROFILE_ROLES = new Set(["AGENTE", "LOGISTICS", "CLIENT", "SUPPLIER"]);
+    const PROFILE_ROLES = new Set(["AGENTE", "LOGISTICS"]);
     api.me()
       .then(async (u) => {
         setUser(u);
@@ -49,7 +57,7 @@ function AuthProvider({ children }) {
           try { setAgentProfile(await api.getProfile()); } catch {}
         }
       })
-      .catch(() => localStorage.removeItem("glv_token"))
+      .catch(() => {/* no active session — stay on login */})
       .finally(() => setLoading(false));
   }, []);
 
@@ -58,15 +66,14 @@ function AuthProvider({ children }) {
   }, [user?.preferred_lang]);
 
   const login = async (username, password) => {
-    const { token, user: u } = await api.login(username, password);
-    localStorage.setItem("glv_token", token);
+    const { user: u } = await api.login(username, password);
     setUser(u);
     if (u?.preferred_lang) setLang(u.preferred_lang);
     return u;
   };
 
   const logout = () => {
-    localStorage.removeItem("glv_token");
+    api.logout().catch(() => {});
     setUser(null);
     setAgentProfile(null);
   };
@@ -98,7 +105,7 @@ function AuthProvider({ children }) {
     );
   }
 
-  const AGENT_ROLES = new Set(["AGENTE", "LOGISTICS", "CLIENT", "SUPPLIER"]);
+  const AGENT_ROLES = new Set(["AGENTE", "LOGISTICS"]);
   const needsPasswordChange = user?.first_login === 1;
   const needsProfileSetup = user && !needsPasswordChange && !user.profile_completed && AGENT_ROLES.has(user.role);
 
@@ -175,12 +182,23 @@ function lookupPriceTable(destination) {
   return {};
 }
 
+function parseCommercialData(value) {
+  if (!value) return {};
+  if (typeof value !== "string") return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return {};
+  }
+}
+
 // ─── Root App ─────────────────────────────────────────────────────────────────
 export default function App() {
   return (
     <AuthProvider>
       <Routes>
         <Route path="/login" element={<LoginScreen />} />
+        <Route path="/reset-password" element={<ResetPasswordScreen />} />
         <Route path="/*" element={
           <RequireAuth>
             <Portal />
@@ -194,6 +212,7 @@ export default function App() {
 // ─── Portal shell ─────────────────────────────────────────────────────────────
 function Portal() {
   const { user, logout, lang, setLang, agentProfile, refreshProfile } = useAuth();
+
   const [view, setView] = useState("dashboard");
   const [modal, setModal] = useState(null);
   const [notification, setNotification] = useState(null);
@@ -201,6 +220,8 @@ function Portal() {
   const [newDocKey, setNewDocKey] = useState(0);
 
   useEffect(() => { applySeo(view); }, [view]);
+
+  if (user?.role === "CLIENT") return <ClientPortal user={user} logout={logout} />;
 
   // safeSetView guarantees NewDocForm remounts on EVERY new-* navigation,
   // even when the current view is already that same new-* route (e.g. user
@@ -220,6 +241,7 @@ function Portal() {
   const isAdmin          = ADMINS.has(user?.role);
   const hasFinanceAccess = isDirector || ["ACCOUNTING", "TREASURY"].includes(user?.role);
   const hasAuditAccess   = isDirector || user?.role === "AUDIT" || user?.role === "COMPLIANCE";
+  const hasSupplyAccess  = isDirector || ["LOGISTICS", "ACCOUNTING", "TREASURY", "COMPLIANCE"].includes(user?.role);
 
   return (
     <div style={{ display: "flex", minHeight: "100vh", background: "var(--color-background-tertiary)", fontFamily: "var(--font-sans)" }}>
@@ -243,10 +265,19 @@ function Portal() {
         {view === "clients"      && <ClientsView user={user} showNotif={showNotif} setView={safeSetView} />}
         {view?.startsWith?.("client-detail:") && <ClientDetailPage clientId={Number(view.split(":")[1])} user={user} setView={safeSetView} showNotif={showNotif} />}
         {view === "gos-leads"    && GOS_ROLES.has(user?.role) && <GosLeadsPanel user={user} showNotif={showNotif} />}
+        {view === "quote-leads"  && GOS_ROLES.has(user?.role) && <QuoteLeadsPanel user={user} showNotif={showNotif} />}
         {view === "finance"      && hasFinanceAccess && <FinanceView showNotif={showNotif} />}
+        {view === "procurement"  && hasSupplyAccess && <ProcurementInventory user={user} showNotif={showNotif} />}
+        {view === "customs"      && hasSupplyAccess && <CustomsDesk showNotif={showNotif} />}
         {view === "price-center"  && <PriceCenterView user={user} />}
         {view === "media-center"  && <MediaCenter user={user} />}
         {view === "tasks"        && <TasksView user={user} showNotif={showNotif} />}
+        {view === "commercial"   && <CommercialWorkspace user={user} setView={safeSetView} showNotif={showNotif} />}
+        {view === "operations-logistics" && <OperationsLogistics user={user} setView={safeSetView} showNotif={showNotif} />}
+        {view === "vessel-charter"      && <VesselCharter user={user} setView={safeSetView} showNotif={showNotif} />}
+        {view === "cargo-intelligence"  && <CargoIntelligence user={user} setView={safeSetView} showNotif={showNotif} />}
+        {view === "visual-evidence"     && <VisualEvidence user={user} setView={safeSetView} showNotif={showNotif} />}
+        {view?.startsWith?.("commercial-quote:") && <CommercialWorkspace user={user} setView={safeSetView} showNotif={showNotif} initialQuoteId={view.split(":")[1]} />}
         {view === "audit"        && hasAuditAccess && <AuditLog />}
         {view === "usuarios"     && isDirector && <UsersPanel />}
         {view === "admin-users"  && isAdmin    && <AdminUsers showNotif={showNotif} />}
@@ -269,6 +300,9 @@ function LoginScreen() {
   const [showPass, setShowPass] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [forgotMode, setForgotMode] = useState(false);
+  const [recoveryEmail, setRecoveryEmail] = useState("");
+  const [recoveryMessage, setRecoveryMessage] = useState("");
 
   useEffect(() => { if (user) navigate("/", { replace: true }); }, [user]);
 
@@ -285,6 +319,24 @@ function LoginScreen() {
     }
   };
 
+  const handleForgotPassword = async () => {
+    setError("");
+    setRecoveryMessage("");
+    if (!recoveryEmail.trim()) {
+      setError("Ingrese el correo corporativo asociado a su cuenta.");
+      return;
+    }
+    setLoading(true);
+    try {
+      const result = await api.forgotPassword(recoveryEmail.trim());
+      setRecoveryMessage(result.message || "Si el correo existe, recibirá instrucciones.");
+    } catch (e) {
+      setError(e.message || "No fue posible solicitar la recuperación.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#0d1b2a" }}>
       <div style={{ width: 420, background: "#fff", borderRadius: 16, padding: "2.5rem", boxShadow: "0 4px 32px rgba(0,0,0,0.18)" }}>
@@ -292,10 +344,16 @@ function LoginScreen() {
           <div style={{ width: 64, height: 64, borderRadius: 16, background: "#1B2A4A", display: "inline-flex", alignItems: "center", justifyContent: "center", marginBottom: 12 }}>
             <span style={{ color: "#fff", fontSize: 28, fontWeight: 700 }}>G</span>
           </div>
-          <h1 style={{ fontSize: 20, fontWeight: 700, color: "#1B2A4A", margin: "0 0 4px", letterSpacing: "-0.3px" }}>GLV GOS</h1>
+          <h1 style={{ fontSize: 20, fontWeight: 700, color: "#1B2A4A", margin: "0 0 4px", letterSpacing: "-0.3px" }}>{forgotMode ? "Recuperar acceso" : "GLV GOS"}</h1>
           <p style={{ fontSize: 12, color: "#6b7280", margin: "0 0 2px" }}>Global Operating System</p>
           <p style={{ fontSize: 11, color: "#9ca3af", margin: 0 }}>Enterprise Export & Operations Infrastructure</p>
         </div>
+        {forgotMode ? <div style={{ marginBottom: 20 }}>
+          <label style={{ fontSize: 13, fontWeight: 500, color: "#374151", display: "block", marginBottom: 6 }}>Correo corporativo</label>
+          <input type="email" value={recoveryEmail} onChange={e => setRecoveryEmail(e.target.value)} placeholder="nombre@empresa.com"
+            style={{ width: "100%", padding: "10px 12px", border: "1px solid #d1d5db", borderRadius: 8, fontSize: 14, boxSizing: "border-box" }}
+            onKeyDown={e => e.key === "Enter" && handleForgotPassword()} />
+        </div> : <>
         <div style={{ marginBottom: 14 }}>
           <label style={{ fontSize: 13, fontWeight: 500, color: "#374151", display: "block", marginBottom: 6 }}>Usuario</label>
           <input value={username} onChange={e => setUsername(e.target.value)} placeholder="usuario.apellido"
@@ -314,15 +372,65 @@ function LoginScreen() {
             </button>
           </div>
         </div>
+        </>}
         {error && <p style={{ fontSize: 13, color: "#dc2626", background: "#fef2f2", padding: "8px 12px", borderRadius: 8, marginBottom: 16 }}>{error}</p>}
-        <button onClick={handleLogin} disabled={loading}
+        {recoveryMessage && <p style={{ fontSize: 13, color: "#166534", background: "#f0fdf4", padding: "8px 12px", borderRadius: 8, marginBottom: 16 }}>{recoveryMessage}</p>}
+        <button onClick={forgotMode ? handleForgotPassword : handleLogin} disabled={loading}
           style={{ width: "100%", padding: "11px", background: loading ? "#6b7280" : "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 15, fontWeight: 600, cursor: loading ? "not-allowed" : "pointer" }}>
-          {loading ? "Verificando..." : "Acceder a GLV GOS"}
+          {loading ? "Verificando..." : forgotMode ? "Enviar instrucciones" : "Acceder a GLV GOS"}
+        </button>
+        <button type="button" onClick={() => { setForgotMode(v => !v); setError(""); setRecoveryMessage(""); }}
+          style={{ width: "100%", marginTop: 10, padding: 4, background: "transparent", border: "none", color: "#1B2A4A", cursor: "pointer", fontSize: 12 }}>
+          {forgotMode ? "Volver al inicio de sesión" : "¿Olvidó su contraseña?"}
         </button>
         <p style={{ fontSize: 11, color: "#9ca3af", textAlign: "center", marginTop: 16 }}>Acceso restringido — GLV Holding Group © 2026 · GLV GOS v1.0</p>
       </div>
     </div>
   );
+}
+
+
+function ResetPasswordScreen() {
+  const navigate = useNavigate();
+  const { search } = useLocation();
+  const token = new URLSearchParams(search).get("token") || "";
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [completed, setCompleted] = useState(false);
+
+  const submit = async () => {
+    setError("");
+    if (!token) return setError("El enlace de recuperación no es válido.");
+    if (newPassword.length < 12) return setError("La contraseña debe tener al menos 12 caracteres.");
+    if (newPassword !== confirmPassword) return setError("Las contraseñas no coinciden.");
+    setSaving(true);
+    try {
+      await api.resetPassword(token, newPassword);
+      setCompleted(true);
+    } catch (e) {
+      setError(e.message || "No fue posible restablecer la contraseña.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#0d1b2a", padding: "1rem", boxSizing: "border-box" }}>
+    <div style={{ width: "100%", maxWidth: 420, background: "#fff", borderRadius: 16, padding: "2.5rem", boxShadow: "0 4px 32px rgba(0,0,0,0.18)" }}>
+      <h1 style={{ fontSize: 20, color: "#1B2A4A", margin: "0 0 8px" }}>Crear nueva contraseña</h1>
+      <p style={{ fontSize: 13, color: "#6b7280", margin: "0 0 20px" }}>Use una contraseña de al menos 12 caracteres.</p>
+      {completed ? <>
+        <p style={{ fontSize: 13, color: "#166534", background: "#f0fdf4", padding: "10px 12px", borderRadius: 8 }}>Contraseña actualizada. Ya puede iniciar sesión.</p>
+        <button onClick={() => navigate("/login", { replace: true })} style={{ width: "100%", padding: "11px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 15, fontWeight: 600, cursor: "pointer" }}>Ir al inicio de sesión</button>
+      </> : <>
+        <input type="password" value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="Nueva contraseña" autoComplete="new-password" style={{ width: "100%", padding: "10px 12px", border: "1px solid #d1d5db", borderRadius: 8, fontSize: 14, boxSizing: "border-box", marginBottom: 12 }} />
+        <input type="password" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} placeholder="Confirmar contraseña" autoComplete="new-password" onKeyDown={e => e.key === "Enter" && submit()} style={{ width: "100%", padding: "10px 12px", border: "1px solid #d1d5db", borderRadius: 8, fontSize: 14, boxSizing: "border-box", marginBottom: 12 }} />
+        {error && <p style={{ fontSize: 13, color: "#dc2626", background: "#fef2f2", padding: "8px 12px", borderRadius: 8 }}>{error}</p>}
+        <button onClick={submit} disabled={saving} style={{ width: "100%", padding: "11px", background: saving ? "#6b7280" : "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 15, fontWeight: 600, cursor: saving ? "not-allowed" : "pointer" }}>{saving ? "Actualizando..." : "Actualizar contraseña"}</button>
+      </>}
+    </div>
+  </div>;
 }
 
 // ─── Onboarding ───────────────────────────────────────────────────────────────
@@ -368,6 +476,7 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
   const isAgentOnly      = user?.role === "AGENTE";
   const hasFinanceAccess = isDirector || ["ACCOUNTING", "TREASURY"].includes(user?.role);
   const hasAuditAccess   = isDirector || user?.role === "AUDIT" || user?.role === "COMPLIANCE";
+  const hasSupplyAccess  = isDirector || ["LOGISTICS", "ACCOUNTING", "TREASURY", "COMPLIANCE"].includes(user?.role);
 
   const navItems = [
     { id: "dashboard",    icon: "ti-dashboard",        label: "Dashboard" },
@@ -375,17 +484,25 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
     ...(!isMediaOnly ? [{ id: "clients",      icon: "ti-building",         label: "Clientes" }] : []),
     ...(isGosRole ? [
       { id: "gos-leads",  icon: "ti-users-group",      label: "GOS Leads / KYC" },
+      { id: "quote-leads", icon: "ti-file-invoice",    label: "Leads de cotización" },
     ] : []),
     ...(!isMediaOnly ? [{ id: "sco",          icon: "ti-file-description", label: "SCO" }] : []),
     ...(!isMediaOnly ? [{ id: "fco",          icon: "ti-file-check",       label: "FCO" }] : []),
     { id: "price-center", icon: "ti-database",         label: "Price Center" },
     ...(!isAgentOnly ? [{ id: "media-center", icon: "ti-photo",            label: "Media Center" }] : []),
     ...(!isMediaOnly ? [{ id: "tasks",        icon: "ti-checklist",        label: "Tareas & Calidad" }] : []),
+    ...(!isMediaOnly ? [{ id: "commercial",          icon: "ti-chart-bar",  label: "Comercial" }] : []),
+    ...(!isMediaOnly ? [{ id: "operations-logistics", icon: "ti-ship",       label: "Operaciones" }] : []),
+    ...(!isMediaOnly ? [{ id: "vessel-charter",      icon: "ti-anchor",     label: "Buques" }] : []),
+    ...(!isMediaOnly ? [{ id: "cargo-intelligence",  icon: "ti-package",    label: "Carga" }] : []),
+    ...(!isMediaOnly ? [{ id: "visual-evidence",     icon: "ti-eye",        label: "Evidencia" }] : []),
     ...(isDirector ? [
       { id: "spa",      icon: "ti-file-certificate", label: "SPA / Contratos" },
       { id: "usuarios", icon: "ti-users",            label: "Usuarios" },
     ] : []),
     ...(hasFinanceAccess ? [{ id: "finance", icon: "ti-currency-dollar", label: "Finanzas" }] : []),
+    ...(hasSupplyAccess ? [{ id: "procurement", icon: "ti-shopping-cart", label: "Compras e Inventario" },
+      { id: "customs", icon: "ti-file-invoice", label: "Aduanas" }] : []),
     ...(hasAuditAccess   ? [{ id: "audit",   icon: "ti-shield",          label: "Auditoría" }] : []),
     ...(isAdmin ? [
       { id: "admin-users",  icon: "ti-user-cog", label: "Gestión Usuarios" },
@@ -401,6 +518,7 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
     LOGISTICS: "#6b7280", AGENTE: "#2563eb", CLIENT: "#374151", SUPPLIER: "#374151",
   };
   const roleColor = ROLE_COLORS[user?.role] || "#6b7280";
+  const displayName = String(user?.name || user?.username || "Usuario").split(" ")[0];
 
   return (
     <aside style={{ width: 230, background: "#1B2A4A", display: "flex", flexDirection: "column", padding: "1.5rem 0", minHeight: "100vh" }}>
@@ -440,7 +558,7 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
       </div>
       <div style={{ padding: "0.75rem 0.75rem", borderTop: "1px solid rgba(255,255,255,0.1)" }}>
         <div style={{ padding: "8px 12px", marginBottom: 6 }}>
-          <p style={{ color: "#fff", fontSize: 13, fontWeight: 500, margin: "0 0 4px" }}>{user.name.split(" ")[0]}</p>
+          <p style={{ color: "#fff", fontSize: 13, fontWeight: 500, margin: "0 0 4px" }}>{displayName}</p>
           <span style={{ fontSize: 10, padding: "2px 8px", borderRadius: 20, background: roleColor + "33", color: "#fff", border: `1px solid ${roleColor}55` }}>{user.role}</span>
         </div>
         <button onClick={onOpenProfile}
@@ -488,7 +606,9 @@ function Dashboard({ user, setView, setModal }) {
         api.getOperations(),
         api.getTasks({ status: "pending" }),
       ]).then(([d, o, t]) => {
-        setDocs(d); setOps(o); setTasks(t);
+        setDocs(Array.isArray(d) ? d : []);
+        setOps(Array.isArray(o) ? o : []);
+        setTasks(Array.isArray(t) ? t : []);
       }).catch(console.error).finally(() => setLoading(false));
     }
   }, []);
@@ -587,7 +707,7 @@ function Dashboard({ user, setView, setModal }) {
                   {operations.length === 0 ? (
                     <p style={{ fontSize: 13, color: "var(--color-text-secondary)", textAlign: "center", padding: "1rem 0" }}>Sin operaciones aún</p>
                   ) : operations.slice(0, 5).map(op => {
-                    const cd = op.commercial_data ? (typeof op.commercial_data === "string" ? JSON.parse(op.commercial_data) : op.commercial_data) : {};
+                    const cd = op.commercial_data ? (typeof op.commercial_data === "string" ? parseCommercialData(op.commercial_data) : op.commercial_data) : {};
                     return (
                       <div key={op.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 0", borderBottom: "0.5px solid var(--color-border-tertiary)" }}>
                         <div>
@@ -1258,7 +1378,7 @@ function OperationsView({ user, setView, showNotif }) {
                 <div style={{ textAlign: "center", padding: "16px 0", color: "var(--color-text-secondary)", fontSize: 11 }}>Sin operaciones</div>
               )}
               {colOps.map(op => {
-                const commercial = op.commercial_data ? (typeof op.commercial_data === "string" ? JSON.parse(op.commercial_data) : op.commercial_data) : {};
+                const commercial = op.commercial_data ? (typeof op.commercial_data === "string" ? parseCommercialData(op.commercial_data) : op.commercial_data) : {};
                 const contractValue = commercial?.summary?.contractValue;
                 return (
                   <div key={op.id} onClick={() => setView(`op-detail:${op.id}`)}
@@ -1326,7 +1446,7 @@ function OperationsView({ user, setView, showNotif }) {
             <tbody>
               {operations.map(op => {
                 const sc = STATUS_COLORS[op.status] || STATUS_COLORS.DRAFT;
-                const commercial = op.commercial_data ? (typeof op.commercial_data === "string" ? JSON.parse(op.commercial_data) : op.commercial_data) : {};
+                const commercial = op.commercial_data ? (typeof op.commercial_data === "string" ? parseCommercialData(op.commercial_data) : op.commercial_data) : {};
                 return (
                   <tr key={op.id} onClick={() => setView(`op-detail:${op.id}`)} style={{ borderTop: "0.5px solid var(--color-border-tertiary)", cursor: "pointer" }}
                     onMouseEnter={e => e.currentTarget.style.background = "var(--color-background-secondary)"}
@@ -1474,7 +1594,7 @@ function OperationDetail({ opId, user, setView, showNotif }) {
   if (loading) return <LoadingSpinner />;
   if (!op) return <div style={{ color: "var(--color-text-secondary)", padding: "2rem" }}>Operación no encontrada.</div>;
 
-  const commercial = op.commercial_data ? (typeof op.commercial_data === "string" ? JSON.parse(op.commercial_data) : op.commercial_data) : {};
+  const commercial = op.commercial_data ? (typeof op.commercial_data === "string" ? parseCommercialData(op.commercial_data) : op.commercial_data) : {};
   const sc = STATUS_COLORS[op.status] || STATUS_COLORS.DRAFT;
   const fmtVal = (v, c = "USD") => v ? new Intl.NumberFormat("en-US", { style: "currency", currency: c, maximumFractionDigits: 0 }).format(v) : "—";
 
@@ -2078,16 +2198,33 @@ function CreateClientModal({ onClose, onCreated }) {
 function AuditLog() {
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [total, setTotal] = useState(0);
 
-  useEffect(() => {
-    api.getAudit().then(setLogs).catch(console.error).finally(() => setLoading(false));
-  }, []);
+  const loadAudit = async () => {
+    setLoading(true);
+    setError("");
+    const state = await loadAuditState(() => api.getAudit());
+    if (state.cause) console.error("[audit]", state.cause);
+    setLogs(state.logs);
+    setTotal(state.total);
+    setError(state.error);
+    setLoading(false);
+  };
+
+  useEffect(() => { loadAudit(); }, []);
 
   return (
     <div>
       <h1 style={{ fontSize: 22, fontWeight: 600, color: "var(--color-text-primary)", marginBottom: "1.5rem" }}>Registro de Auditoría</h1>
-      {loading ? <LoadingSpinner /> : (
+      {loading ? <LoadingSpinner /> : error ? (
+        <div role="alert" style={{ background: "#fef2f2", border: "1px solid #fca5a5", borderRadius: 12, padding: "1rem", color: "#991b1b", maxWidth: 700 }}>
+          <p style={{ margin: "0 0 .75rem" }}>{error}</p>
+          <button onClick={loadAudit} style={{ border: "none", borderRadius: 7, padding: "8px 12px", background: "#991b1b", color: "#fff", cursor: "pointer", fontWeight: 600 }}>Reintentar</button>
+        </div>
+      ) : (
         <div style={{ background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 12, overflow: "hidden" }}>
+          <div style={{ padding: "10px 16px", fontSize: 12, color: "var(--color-text-secondary)", borderBottom: "0.5px solid var(--color-border-tertiary)" }}>{total} registros disponibles</div>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
             <thead>
               <tr style={{ background: "var(--color-background-secondary)" }}>
@@ -2097,6 +2234,9 @@ function AuditLog() {
               </tr>
             </thead>
             <tbody>
+              {!logs.length && (
+                <tr><td colSpan={5} style={{ padding: "24px 16px", textAlign: "center", color: "var(--color-text-secondary)" }}>No hay registros de auditoría para mostrar.</td></tr>
+              )}
               {logs.map((log, i) => (
                 <tr key={i} style={{ borderTop: "0.5px solid var(--color-border-tertiary)" }}>
                   <td style={{ padding: "10px 16px", color: "var(--color-text-secondary)", fontFamily: "var(--font-mono)", fontSize: 12 }}>{log.ts}</td>
