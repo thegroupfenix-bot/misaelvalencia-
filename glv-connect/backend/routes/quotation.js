@@ -1,138 +1,45 @@
 "use strict";
+/**
+ * Ruta pública directa de los formularios (cotización y proveedor): POST /cotizacion/request.
+ * Escribe en las MISMAS tablas que el puente de Apps Script y que lee GOS (quote_leads → /quotes/leads,
+ * supplier_applications → /suppliers/applications), con el mismo receptor idempotente. No existe otra tabla ni otra vista:
+ * la consulta y la asignación de agente se hacen únicamente en /quotes/* y /suppliers/*.
+ * Idempotente por retry_id (el navegador lo genera una vez por envío): repetir devuelve el mismo código sin duplicar ni reenviar correos.
+ */
+const crypto  = require("crypto");
 const express = require("express");
 const router  = express.Router();
 const db      = require("../db/database");
 const { sendQuoteNotification } = require("../utils/email");
-const { requireLevel }  = require("../middleware/rbac");
-const { rateLimit }     = require("../middleware/rateLimiter");
+const { rateLimit } = require("../middleware/rateLimiter");
+const { receivePublic } = require("../utils/formIntake");
 
-const quoteLimiter = rateLimit(15 * 60 * 1000, 10);
+const quoteLimiter = rateLimit(15 * 60 * 1000, 30);
+const FORM_TYPES = ["quote", "sheep", "eggs", "catalog", "home", "supplier", "service", "other"];
+const EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 
-const COT_TYPES = ["quote", "sheep", "eggs", "catalog", "home"];
-const PRV_TYPES = ["supplier", "service", "other"];
-const ALL_TYPES = [...COT_TYPES, ...PRV_TYPES];
-
-function pick(fields, ...keys) {
-  for (const k of keys) {
-    const v = fields[k];
-    if (v && String(v).trim()) return String(v).trim().slice(0, 500);
-  }
-  return "";
-}
-
-function generateCode(prefix) {
-  const year = new Date().getFullYear();
-  const base = `GLV-${prefix}-${year}-`;
-  const last = db.prepare(
-    "SELECT glv_code FROM quote_leads WHERE glv_code LIKE ? ORDER BY glv_code DESC LIMIT 1"
-  ).get(base + "%");
-  let seq = 1;
-  if (last) {
-    const n = parseInt((last.glv_code || "").split("-").pop(), 10);
-    if (!isNaN(n)) seq = n + 1;
-  }
-  let code, tries = 0;
-  do {
-    code = base + String(seq).padStart(6, "0");
-    if (!db.prepare("SELECT id FROM quote_leads WHERE glv_code=?").get(code)) break;
-    seq++;
-  } while (++tries < 100);
-  return code;
-}
-
-// ─── POST /cotizacion/request  — public, no auth ──────────────────────────────
 router.post("/request", quoteLimiter, (req, res) => {
   try {
-    const { form_type, fields = {} } = req.body || {};
+    const { form_type, fields, retry_id } = req.body || {};
+    if (!FORM_TYPES.includes(form_type)) return res.status(400).json({ ok: false, error: "INVALID_FORM_TYPE" });
+    if (!fields || typeof fields !== "object" || Array.isArray(fields)) return res.status(400).json({ ok: false, error: "INVALID_FIELDS" });
+    if (retry_id !== undefined && !/^[a-f0-9-]{36}$/.test(String(retry_id))) return res.status(400).json({ ok: false, error: "INVALID_RETRY_ID" });
+    const ip = (req.headers["x-forwarded-for"] || req.ip || "").toString().split(",")[0].trim();
+    const source = String(req.headers.origin || "").slice(0, 200);
 
-    if (!ALL_TYPES.includes(form_type)) {
-      return res.status(400).json({ ok: false, error: "INVALID_FORM_TYPE" });
+    const r = receivePublic(db, form_type, fields, retry_id || crypto.randomUUID(), ip, source);
+    if (r.status === 400) return res.status(400).json({ ok: false, error: !EMAIL_RE.test(r.email || "") ? "INVALID_EMAIL" : "REQUIRED_FIELDS" });
+    if (r.status === 409) return res.status(409).json({ ok: false, error: "RETRY_CONFLICT" });
+    if (r.status !== 200 && r.status !== 201) return res.status(r.status === 503 ? 503 : 500).json({ ok: false, error: "SERVICE_ERROR" });
+
+    // Aviso por correo: solo en la primera recepción, sin bloquear ni invalidar el guardado.
+    const smtp = !!(process.env.SMTP_USER && process.env.SMTP_PASS);
+    if (r.created && smtp) {
+      sendQuoteNotification(r.email, r.code, r.empresa, form_type, fields).catch((e) => console.error("[cotizacion/request] correo:", e.message));
     }
-    if (typeof fields !== "object" || Array.isArray(fields)) {
-      return res.status(400).json({ ok: false, error: "INVALID_FIELDS" });
-    }
-
-    const ip = (req.headers["x-forwarded-for"] || req.ip || "").split(",")[0].trim();
-
-    const nombre  = pick(fields, "gn_n","ov_nombre","eg_nombre","m_n","nombre","p_rep","sv_rep","ot_rep");
-    const empresa = pick(fields, "gn_e","ov_empresa","eg_empresa","m_e","empresa","p_empresa","sv_empresa","ot_empresa");
-    const email   = pick(fields, "gn_em","ov_email","eg_email","m_em","email","p_email","sv_email","ot_email");
-    const telefono = pick(fields, "gn_t","ov_tel","eg_tel","m_t","telefono","p_tel","sv_tel","ot_tel");
-    const pais    = pick(fields, "gn_pa","ov_pais","eg_pais","m_d","destino","p_pais","sv_pais","ot_pais");
-    const division = pick(fields, "gn_d","gn_division","_summary","_product","mensaje","p_productos","sv_desc","ot_descripcion").slice(0, 2000);
-    const agente  = pick(fields, "gn_agent","ov_agent","eg_agent");
-
-    if (!email || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email)) {
-      return res.status(400).json({ ok: false, error: "INVALID_EMAIL" });
-    }
-    if (!empresa && !nombre) {
-      return res.status(400).json({ ok: false, error: "REQUIRED_FIELDS" });
-    }
-
-    const prefix = PRV_TYPES.includes(form_type) ? "PRV" : "COT";
-
-    const glvCode = db.transaction(() => {
-      const code = generateCode(prefix);
-      db.prepare(`
-        INSERT INTO quote_leads
-          (glv_code, form_type, nombre, empresa, email, telefono, pais, division, agente, campos_json, ip)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(code, form_type, nombre, empresa, email, telefono, pais, division, agente, JSON.stringify(fields), ip);
-
-      // Create a sales/comercial task for the team
-      db.prepare(`
-        INSERT INTO tasks (title, description, priority, status, assigned_to, created_by)
-        VALUES (?, ?, 'high', 'pending', NULL, NULL)
-      `).run(
-        `${code} — ${empresa || nombre}`,
-        `${prefix === "PRV" ? "Registro proveedor" : "Solicitud de cotización"} recibida por formulario ${form_type}.\nEmail: ${email}\nPaís: ${pais}${division ? "\n" + division.slice(0, 300) : ""}`
-      );
-
-      return code;
-    })();
-
-    // Email notifications — non-blocking, failure doesn't reject the response
-    sendQuoteNotification(email, glvCode, empresa || nombre, form_type, fields).catch(() => {});
-
-    return res.json({ ok: true, code: glvCode, mailStatus: "SENT", state: "RECIBIDO" });
+    return res.json({ ok: true, code: r.code, duplicate: r.status === 200 || undefined, mailStatus: r.created ? (smtp ? "QUEUED" : "NOT_CONFIGURED") : "ALREADY_SENT", state: "RECIBIDO" });
   } catch (e) {
     console.error("[POST /cotizacion/request]", e.message);
-    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
-  }
-});
-
-// ─── GET /cotizacion/leads  — requires auth level 50 (comercial / compliance) ─
-router.get("/leads", requireLevel(50), (req, res) => {
-  try {
-    const { estado, form_type, limit = 50, offset = 0 } = req.query;
-    let q = "SELECT * FROM quote_leads WHERE 1=1";
-    const params = [];
-    if (estado)    { q += " AND estado = ?";    params.push(estado); }
-    if (form_type) { q += " AND form_type = ?"; params.push(form_type); }
-    q += " ORDER BY created_at DESC LIMIT ? OFFSET ?";
-    params.push(Number(limit), Number(offset));
-    return res.json({ ok: true, leads: db.prepare(q).all(...params) });
-  } catch (e) {
-    console.error("[GET /cotizacion/leads]", e.message);
-    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
-  }
-});
-
-// ─── PATCH /cotizacion/leads/:id/estado  — update lead estado ─────────────────
-router.patch("/leads/:id/estado", requireLevel(50), (req, res) => {
-  try {
-    const VALID = ["NUEVO", "EN_REVISION", "RESPONDIDO", "DESCARTADO"];
-    const { estado } = req.body || {};
-    if (!VALID.includes(estado)) {
-      return res.status(400).json({ ok: false, error: "INVALID_ESTADO", valid: VALID });
-    }
-    const lead = db.prepare("SELECT id FROM quote_leads WHERE id = ?").get(req.params.id);
-    if (!lead) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
-    db.prepare("UPDATE quote_leads SET estado = ?, updated_at = datetime('now') WHERE id = ?")
-      .run(estado, req.params.id);
-    return res.json({ ok: true });
-  } catch (e) {
-    console.error("[PATCH /cotizacion/leads]", e.message);
     return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
   }
 });

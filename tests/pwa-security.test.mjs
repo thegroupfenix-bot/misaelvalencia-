@@ -238,8 +238,16 @@ const indexSource = readFileSync(path.join(root, 'index.html'), 'utf8');
   const menuCss = (indexSource.match(/\.mob-menu-overlay\s*\{[^}]*\}/) || [''])[0];
   assert.ok(menuCss && !/inset:\s*0/.test(menuCss) && !/rgba\(0,\s*0,\s*0,\s*0?\.5\)/.test(menuCss), 'Mobile menu must be a bounded panel (no inset:0 / cover background)');
   assert.ok(!/document\.body\.style\.overflow\s*=\s*'hidden'/.test(indexSource), 'Mobile menu must not lock page scroll');
-  const reg = existsSync(path.join(__dirname, '..', 'registro-clientes.html')) ? readFileSync(path.join(__dirname, '..', 'registro-clientes.html'), 'utf8') : '';
-  assert.ok(!/id="iosGuideBackdrop"|beforeinstallprompt/.test(reg), 'registro-clientes.html must not add an install modal');
+  for (const page of ['registro-clientes.html', 'registro-proveedores.html']) {
+    const h = readFileSync(path.join(__dirname, '..', page), 'utf8');
+    assert.ok(h.includes('id="pwa-install-nav-btn"') && h.includes('id="mobInstallBtn"') && h.includes('id="pwaGuide"') && h.includes('id="pwaGuideIOS"'), `${page}: install buttons and guide must exist`);
+    assert.ok(h.includes('beforeinstallprompt') && h.includes('appinstalled') && h.includes('display-mode: standalone') && h.includes('navigator.standalone'), `${page}: install contract must be present`);
+    assert.ok(h.includes('Compartir') && h.includes('Agregar a pantalla de inicio'), `${page}: Safari steps must be present`);
+    const pwaCss = h.slice(h.indexOf('PWA INSTALL ('), h.indexOf('END PWA INSTALL'));
+    assert.ok(pwaCss.length > 100 && !/position:\s*fixed/.test(pwaCss) && !/inset:\s*0/.test(pwaCss) && !/backdrop/i.test(pwaCss), `${page}: install CSS must not be fixed/full-screen/backdrop`);
+    assert.ok(!/id="iosGuideBackdrop"|aria-modal|role="dialog"/.test(h), `${page}: must not add an install modal`);
+    assert.ok(!/document\.body\.style\.overflow\s*=\s*'hidden'/.test(h), `${page}: must not lock scroll`);
+  }
   const formsJs = readFileSync(path.join(__dirname, '..', 'assets/js/glv-forms.js'), 'utf8');
   assert.ok(!/showModal\s*\(|createElement\('dialog'\)|position:fixed;inset:0|::backdrop/.test(formsJs), 'glv-forms.js verification must be an in-page panel (no showModal/backdrop/fixed inset:0)');
   const cot = readFileSync(path.join(__dirname, '..', 'cotizacion.html'), 'utf8');

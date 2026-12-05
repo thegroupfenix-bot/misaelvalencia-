@@ -1,3 +1,96 @@
+# Entrega a GOS de los formularios públicos tras el PR 181 (PR 180)
+
+- Fecha: 5 de diciembre de 2026. Rama: `claude/gos-verificacion-operativa`. Comparado primero con `origin/main` = `b4f5f53` (PR 181 integrado); la rama se fusionó con main sin conflictos. SHA de la fusión previa a esta corrección: `98749d9f8aed82b62c1055d0bdc236e3c40e2dd1` (el SHA del commit de esta ejecución figura en el historial de la rama).
+- Instrucción: comentario del propietario con marcador `glv-ai-execution` (id 7439372122), verificado en el cuerpo original vía API.
+- Entorno: runner de GitHub Actions, Node 22.23.5, GOS real sobre SQLite `:memory:`, correo simulado, datos ficticios `.invalid`. Sin acceso a Railway, Gmail, Apps Script, hoja ni Mailpit: **no se pudo rastrear ningún envío real**.
+
+## Causa (comprobada en código y reproducida)
+1. **Colisión de esquemas.** PR 181 añadió en `db/database.js` una tabla `quote_leads` (columnas `form_type`, `estado`, sin `retry_id`) y `routes/quotes.js` (GOS) crea otra `quote_leads` con `retry_id`, `lead_status`, asignación y aviso. `CREATE TABLE IF NOT EXISTS` no cambia la existente, y `routes/quotes.js` falla al crear su índice: **`SqliteError: no such column: lead_status`**, que es exactamente el fallo de *GOS release verification* del PR 181 (run 47475516280, excepción no capturada en todas las pruebas del backend). Con esa base, `/quotes/intake`, `/quotes/leads` y la asignación no pueden funcionar, y el arranque del servidor cae.
+2. **Ruta directa fuera de GOS.** `/cotizacion/request` guardaba cotizaciones y proveedores en esa tabla antigua (los proveedores con código `GLV-PRV` en `quote_leads`, nunca en `supplier_applications`) y enviaba el correo. Por eso el visitante y el equipo recibían correos con código sin que apareciera nada en GOS.
+3. **Vista.** `api.js` apuntaba `getQuoteLeads` a `/cotizacion/leads` (otro formato: `{ok, leads}`; `QuoteLeadsPanel` espera un arreglo) y no había lectura de proveedores.
+4. `mailStatus: "SENT"` se devolvía sin haber enviado nada.
+
+Clasificación: **no es fallo de guardado de los datos de origen** (la ruta directa sí escribió la fila de PR 181, y esa fila se conserva), **ni de permisos**: es un fallo de esquema/destino (entrega a la tabla equivocada) y de vista. Para alta de cliente, la ruta `/registration/request-code` → `/verify-code` crea el cliente solo tras verificar el código; un código recibido y no verificado no genera registro. Esto no puede confirmarse para el alta real sin acceso (ver bloqueos).
+
+## Corrección
+- `db/legacyPr181.js` + `db/database.js`: si existe `quote_leads` con el esquema de PR 181, se aparta a `quote_leads_pr181_legacy` (sin borrar datos) antes de que GOS cree el suyo.
+- `routes/quotes.js`, `routes/suppliers.js`: la lógica de recepción se extrae a `receiveQuote`/`receiveSupplier` (mismo comportamiento y contrato del puente; compartida con la ruta directa).
+- `utils/formIntake.js` + `routes/quotation.js`: `/cotizacion/request` arma el mismo cuerpo que Code.gs y escribe en `quote_leads` (GOS) o `supplier_applications`. Idempotente por `retry_id`; mismo `retry_id` con otro contenido → 409. Códigos nuevos desde la franja `>= 100000` para no chocar con la numeración de Apps Script. Correo solo en la primera recepción; `mailStatus` ahora es `QUEUED`/`NOT_CONFIGURED`/`ALREADY_SENT`. Se eliminaron las rutas paralelas `/cotizacion/leads`.
+- Reconciliación (`reconcileLegacy`): al arrancar, y manualmente con `node scripts/reconcile-pr181.js`, se importan los originales con su código y hora de recepción, `retry_id` determinista, sin agente y **sin correos**; repetir no duplica. Imprime solo códigos y contadores.
+- `cotizacion.html`, `registro-proveedores.html`: `retry_id` estable por contenido (doble clic o reintento = mismo registro). Sin cambios de diseño, PWA ni controles de instalación.
+- `glv-connect/frontend/src/api.js`: `getQuoteLeads` vuelve a `/quotes/leads`; se añade `getSupplierApplications`.
+- `/health` incluye `commit` (SHA de Railway, dato público) para comprobar qué código atiende los formularios.
+- `tests/e2e/staging-bridge-rehearsal.mjs`: ahora también una solicitud de proveedor y su reintento.
+- `tests/cotizacion.test.js` se sustituye por `tests/form-delivery-pr181.test.js`.
+
+## Evidencia por formulario (local, GOS real, correo simulado)
+| Formulario | Resultado |
+|---|---|
+| Cotización | `GLV-COT-2026-1xxxxx`: 1 fila en `quote_leads`, visible en `/quotes/leads` como `UNASSIGNED`; reintento con el mismo `retry_id` devuelve el mismo código (`duplicate`); otro contenido → 409 |
+| Cotización, asignación manual | `agent_notify_state=ACCEPTED`, 1 aviso al agente; repetir la asignación no reenvía |
+| Proveedor | `GLV-PRV-2026-1xxxxx`: 1 fila en `supplier_applications` (`PENDING_REVIEW`), visible en `/suppliers/applications`; 0 en `quote_leads` |
+| Alta de cliente | código emitido → verificación → 1 cliente; visible en `/clients/leads`; el código no se reutiliza |
+| Caso de referencia `GLV-COT-2026-000006` (sembrado ficticio con esquema PR 181) | tras reconciliar: 1 lead con su código y hora originales (`2026-12-05 03:00:00`), 3 ejecuciones seguidas sin duplicados y 0 correos |
+
+## Resultados de pruebas
+| Comando | Resultado |
+|---|---|
+| Antes de corregir: `node tests/quotes-intake.test.js` | `UNCAUGHT EXCEPTION: no such column: lead_status` (reproduce el fallo de GOS release verification) |
+| `for t in tests/*.test.js; do node $t; done` (backend, como en CI, Node 22) | 27/27 archivos con `# fail 0` y sin excepciones (incluye `form-delivery-pr181` 6/6, `quotes-*`, `suppliers-intake`, `registro-clientes-e2e`, `gos-bridge`, `gos-gateway-e2e`) |
+| `node --test tests/glv-forms.test.cjs` | 41/41 |
+| `node --test tests/gos-bridge-gateway.test.mjs tests/pwa-security.test.mjs tests/deploy-htaccess.test.mjs` | aprobados |
+| `npm run test:pwa` | 2/2 |
+| `node tests/pwa-install-behavior.test.mjs` | **falla** (`desktop appinstalled: installed message`); falla igual sin los cambios de esta ejecución, proviene de main (PR 181) y no forma parte de `test:pwa` ni de CI. No se modificó |
+| `test:pwa-browser`, `test:forms-browser` | no ejecutados: no hay Playwright en el runner. Los cambios en HTML se limitan al `retry_id` en el script de envío |
+| Frontend build (`npm run build`) | no ejecutado localmente; el cambio en `api.js` solo reapunta una ruta y añade un método |
+
+## Bloqueos y accesos que faltan
+1. **Rastreo de los tres envíos reales** (alta, proveedor, `GLV-COT-2026-000006` y los demás): sin acceso. Se necesita (a) Railway: logs del servicio web y `GET /health` (SHA `commit` y hora), (b) lectura de la base de producción o ejecutar `node scripts/reconcile-pr181.js` con copia previa, (c) Gmail/Apps Script: hoja "Registro de envíos" y estado GOS (`CONFIG_MISSING`/`PENDING`/`SENT`/`REJECTED`) de cada código, (d) la hora de cada envío. Sin ello no se puede afirmar qué ruta (directa o respaldo) atendió cada uno ni si el alta llegó a verificarse.
+2. **Recuperación de registros reales:** requiere desplegar esta rama (no se desplegó). Al arrancar con la base de producción, `quote_leads_pr181_legacy` + reconciliación recuperan lo guardado por la ruta directa. Lo que solo exista en la hoja de Apps Script (respaldo) se recupera con `retryPendingGOS`/`backfill*` del PR 179, tras autorizar el puente. El alta de cliente no verificada no existe en GOS; el visitante debe repetir la verificación.
+3. **Staging (Railway GLV GOS Staging, Mailpit, Apps Script aislado):** sin credenciales. Ver `services/glv-forms/STAGING_CONFIG.md`; ejecutar `tests/e2e/staging-bridge-rehearsal.mjs`.
+4. **Datos antiguos con PII sin cifrar:** `quote_leads_pr181_legacy` conserva `campos_json` en claro. Tras verificar la reconciliación, el propietario debe decidir su purga (no se borra automáticamente).
+5. Residual: si el respaldo Apps Script y la ruta antigua emitieron el mismo código con otro contenido, la entrega de Apps Script responde 409 (`REJECTED`, visible); la reconciliación lo lista en `conflict`.
+6. No hay panel de proveedores en el frontend; solo existe el endpoint `/suppliers/applications` (se añadió el método de API). Pendiente de producto.
+
+No se hizo merge, despliegue ni cambios de webhooks o protecciones; no se registraron claves ni datos reales.
+
+---
+
+# Historial: validación operativa GOS posterior al PR 179 (ejecución anterior)
+
+## Cambios
+- `services/gos-bridge-gateway/` (server.js, Dockerfile, README): gateway HTTPS mínimo para staging. Solo `POST /quotes/intake`, `/clients/kyc`, `/suppliers/intake` y `GET /health`; el resto da 404 sin llegar a GOS. Exige `X-GLV-Bridge-Key` ≥ 32, JSON y cuerpo ≤ 256 KB. No guarda claves.
+- `glv-connect/backend/tests/gos-gateway-e2e.test.js`: ensayo con HTTP real (Code.gs → gateway → GOS real).
+- `tests/gos-bridge-gateway.test.mjs`: pruebas del gateway.
+- `tests/e2e/staging-bridge-rehearsal.mjs`: ensayo remoto controlado (1 cotización ficticia + 1 reintento); rechaza hosts de producción.
+- `services/glv-forms/STAGING_CONFIG.md`: configuración reproducible de Apps Script y Railway.
+- `glv-connect/backend/tests/gos-bridge.test.js`: corregida la prueba 1, desactualizada tras el PR 179: sin puente aprobado no hay llamada, pero la fila queda `CONFIG_MISSING` y se registra `BRIDGE_NOT_ENABLED`/`BRIDGE_SECRET_MISSING`. El código de producción no cambió.
+
+## Resultados
+| Comando | Resultado |
+|---|---|
+| `node tests/gos-gateway-e2e.test.js` (backend) | 1/1 aprobado |
+| `for t in tests/*.test.js; do node $t; done` (backend, como en CI; incluye quotes-e2e, registro-clientes-e2e con 300 recorridos, gos-bridge) | todos aprobados |
+| `node --test tests/glv-forms.test.cjs tests/gos-bridge-gateway.test.mjs` | 42/42 |
+| `npm run test:pwa` | 2/2 |
+| `node tests/e2e/staging-bridge-rehearsal.mjs` sin variables | sale con código 2: BLOQUEADO (sin gateway ni clave de staging) |
+
+## Evidencias del ensayo aislado
+- Cotización: `GLV-COT-2026-008101`. Aviso interno primero; puente 503 y reintento idéntico; clave incorrecta → 401; 1 lead (`UNASSIGNED`, sin agente), el reenvío responde 200 `duplicate`; asignación manual → aviso al agente enviado (1).
+- Alta: `GLV-CL-2026-008201`. Sin verificar no hay llamada a GOS; código → verificación → GLV único; 3 correos; Leads/KYC: 1 cliente, 1 expediente, 1 tarea tras 3 entregas; lo entregado no se reenvía.
+- Gateway: `/clients/leads`, `/quotes/leads`, `/auth/login` y `/` → 404.
+- Regresión PWA: `test:pwa` aprobado. No se modificó HTML ni PWA; las pruebas de navegador (`test:pwa-browser`) no se ejecutaron.
+
+## Bloqueos concretos (no resueltos)
+1. **Staging Railway:** el runner no tiene credenciales de Railway. Falta (a) desplegar `services/gos-bridge-gateway` como servicio público con `GOS_UPSTREAM_URL` apuntando a `gos-pr179-validacion-privada`, (b) claves nuevas de staging en GOS y en Apps Script. Mailpit real no fue accesible: el correo se simuló.
+2. **Apps Script:** sin acceso a la copia aislada; falta la autorización `script.external_request` y las propiedades de `STAGING_CONFIG.md`.
+3. **Producción:** no se envió ninguna solicitud. Requiere clave propia, `GLV_GOS_LIVE_APPROVED=YES` y aprobación expresa del propietario. Pendiente.
+4. Una vez resueltos 1 y 2: ejecutar `tests/e2e/staging-bridge-rehearsal.mjs` y una solicitud por formulario.
+
+No se hizo merge, despliegue, cambios de webhooks ni de protecciones.
+
+---
+
 # Ejecución: Portal de Clientes GLV
 
 ## Alcance añadido
@@ -554,3 +647,137 @@ Poner `GLV_GOS_BRIDGE` ≠ `ENABLED` (o retirar la clave): las filas pasan a `CO
 
 ### Accesos faltantes / no probado
 Apps Script real, MailApp, SMTP y buzón real, Railway y secretos (no consultados ni modificados), staging, producción, Safari real. Producción no se declara operativa. Sin cambios en webhooks ni automatizaciones; sin merge ni despliegue.
+
+## Corrección de `tests/pwa-install-behavior.test.mjs` (PR 180)
+
+- **Base:** 96f36ec. Marcador `glv-ai-execution` verificado en el cuerpo original del comentario 7439599254 (vía API; GitHub lo oculta en la vista).
+- **Causa:** expectativa obsoleta, no defecto de comportamiento. El simulador `node:vm` modelaba el DOM antiguo de `index.html` (avisos `pwa-install-hint`/`pwa-ios-hint` creados dinámicamente, botón móvil inyectado y mensaje "ya está instalado"). El marcado actual (desde PR 179/181) usa `#pwa-install-nav-btn`, `#mobInstallBtn` en `#mob-pwa-slot`, una guía en el flujo `#pwaGuide` conmutada con `hidden` y, al instalar, oculta controles. El script de `index.html` es correcto, por lo que no se modificó. Los navegadores reales ya lo confirmaban.
+- **Corrección:** se reescribió la prueba con un DOM simulado fiel al marcado actual, sin omitir cobertura: `appinstalled` en las 3 plataformas, guía abierta + instalación, inicio standalone (`display-mode` y `navigator.standalone`), escritorio (botón visible, guía genérica sin evento, prompt nativo solo tras clic, uso único, rechazo/aceptación, Esc), iPhone/iPad/iPadOS escritorio (pasos Safari), menú móvil (alternar, cerrar, Esc, clic exterior, botón de instalar, sin bloqueo de scroll) y análisis estático de ausencia de modal/backdrop/overlay completo en `index`, `cotizacion`, `registro-proveedores`, `registro-clientes`, `estructura-corporativa` y `portal-clientes`.
+- **Archivos:** `tests/pwa-install-behavior.test.mjs`, este informe.
+
+### Resultados (Node 24.22.3, Chromium del runner + playwright-core temporal fuera del repo)
+| Comando | Resultado |
+|---|---|
+| `node tests/pwa-install-behavior.test.mjs` | aprobado (25 comprobaciones) |
+| `npm run test:pwa` | 2/2 |
+| `tests/pwa-install-browser.test.mjs` (index) | 6/6 |
+| `tests/estructura-corporativa-pwa-browser.test.mjs` | 8/8 |
+| `tests/cotizacion-pwa-browser.test.mjs` | 9/9 |
+| `tests/proveedores-reception-browser.test.mjs` | ejecuta, 1 registro por envío en los 3 tipos |
+
+Equivalente a `test:pwa-browser`: las tres pruebas del script se ejecutaron individualmente y pasaron.
+
+### Limitaciones
+- `registro-clientes-verification-browser.test.mjs` y `cotizacion-quote-panel-browser.test.mjs` (`test:forms-browser`, fuera del alcance pedido) agotan el tiempo de espera (`[data-glv-verification]`, `waitForFunction`). Fallan igual sin mis cambios (verificado con `git stash`), así que no proceden de este commit; quedan pendientes de análisis. La regresión de `registro-clientes.html` se cubrió con el análisis estático (sin overlay/fixed inset) y con `npm run test:pwa`.
+- Playwright no está en el repo; se instaló `playwright-core` en `/tmp` y se usó `/usr/bin/chromium`.
+- No hubo merge ni despliegue.
+
+## PWA en Registro de Proveedores y registro-clientes.html
+
+- **SHA base:** `412853d` (el SHA del commit resultante figura en el historial de la rama).
+- **Entorno:** runner GitHub Actions, Node 22, `playwright-core` instalado en `/tmp` y `/usr/bin/chromium`. Sin datos reales ni correos.
+- **Hallazgo:** ambas páginas carecían de botón, menú móvil y guía de instalación.
+
+### Cambios
+- `registro-proveedores.html` y `registro-clientes.html`: se reutiliza el patrón de `cotizacion.html`: botón `#pwa-install-nav-btn` en escritorio, `#navHamburger` con panel acotado `#mobMenuOverlay` y botón `#mobInstallBtn` en móvil, guía en el flujo `#pwaGuide` (genérica y pasos Safari iPhone/iPad/iPadOS), `beforeinstallprompt` solo mediante clic, y ocultación en modo instalado o con `appinstalled`. Sin modal, backdrop ni `position:fixed` propio. El formulario, el envío y la verificación no se tocaron.
+- `tests/registro-pwa-browser.test.mjs` (nuevo, 18 comprobaciones, 9 por página) y agregado a `test:pwa-browser`.
+- `tests/pwa-security.test.mjs`: la expectativa antigua prohibía `beforeinstallprompt` en `registro-clientes.html`; ahora exige el contrato de instalación en ambas páginas y rechaza modal, backdrop, `fixed`/`inset:0` y bloqueo de scroll.
+
+### Resultados
+| Comando | Resultado |
+|---|---|
+| `npm run test:pwa` | 2/2 |
+| `node tests/registro-pwa-browser.test.mjs` | 18/18 (escritorio, 320 y 390 px, iPhone, iPadOS, standalone, appinstalled, sin overlay) |
+| `node tests/pwa-install-behavior.test.mjs` | aprobado |
+| `node tests/glv-forms.test.cjs` | aprobado |
+| `pwa-install-browser`, `cotizacion-pwa-browser`, `estructura-corporativa-pwa-browser` | 6/6, 9/9, 8/8 |
+
+### Limitaciones
+- La prueba de navegador comprueba que el formulario sigue presente y operable con la guía abierta, pero no repite el envío completo: `registro-clientes-verification-browser` y `cotizacion-quote-panel-browser` ya agotaban el tiempo de espera antes de este cambio y no se reanalizaron.
+- Playwright no está en el repo; la prueba requiere `PLAYWRIGHT_CORE` y `CHROME_PATH`.
+- No hubo merge ni despliegue.
+
+---
+
+## Instalación PWA real en Registro de Clientes y Registro de Proveedores
+
+- **SHA base:** `bdcfbbb` (el commit de esta ejecución se publica encima en la misma rama).
+- **Entorno:** runner GitHub Actions, Node 24, Chromium del sistema (`/usr/bin/chromium`), `playwright-core` instalado en `/tmp`.
+- **Hallazgo:** `registro-clientes.html` y `registro-proveedores.html` no enlazaban `/manifest.webmanifest` ni registraban el service worker, así que Chromium no las ofrecía como instalables; las pruebas anteriores usaban un `beforeinstallprompt` sintético y no lo acreditaban.
+
+### Cambios
+- Ambas páginas: `<link rel="manifest" href="/manifest.webmanifest">`, `<meta name="theme-color">` y registro de `/sw.js` con `scope: "/"` al evento `load`. Se reutilizan el manifiesto y el SW publicados, sin modificarlos.
+- **Service worker:** sí hacía falta inicializarlo. Su alcance `/` cubre `/registro-clientes` y `/registro-proveedores`. No cachea HTML, ni rutas `/services/glv-forms/`, `/api/`, `/gos`, `/auth`, ni peticiones no GET o de otro origen; por eso el flujo y la caché de los formularios no cambian.
+- `tests/registro-pwa-installability.test.mjs` (nuevo, agregado a `test:pwa-browser`): sirve el sitio en `localhost` (contexto seguro) y valida el manifiesto servido (200, tipo, `scope`, `display`, iconos), el enlace y el scope del SW, que Chromium no reporte errores vía CDP `Page.getInstallabilityErrors`, el manifiesto que Chromium resuelve y que la caché del SW no contenga HTML ni rutas de formularios. Usa contexto persistente, porque `newContext()` es incógnito y Chromium devuelve `in-incognito`.
+
+### Resultados
+| Comando | Resultado |
+|---|---|
+| `node tests/registro-pwa-installability.test.mjs` | 7/7 aprobadas (manifiesto + 3 por página) |
+| `npm run test:pwa` | 2/2 |
+| `node tests/registro-pwa-browser.test.mjs` | 18/18 (controles, guía Safari, sin overlay, formulario intacto) |
+| `pwa-install-behavior`, `pwa-install-browser`, `cotizacion-pwa-browser` | aprobadas (6/6 y 9/9 en las de navegador) |
+
+### Limitaciones
+- La instalabilidad se comprobó en Chromium sobre `localhost` (contexto seguro), no sobre el dominio de producción en HTTPS; eso requiere verificarlo tras el despliegue. Chromium no muestra el prompt nativo automáticamente; la prueba verifica la ausencia de errores de instalabilidad.
+- `registro-clientes-verification-browser` busca `playwright-core` en el repo y no se pudo ejecutar; el envío y la verificación se cubren con `registro-pwa-browser` (formulario presente y operable con la guía abierta). `cotizacion.html` tampoco enlaza el manifiesto; queda fuera de este alcance.
+- No hubo merge ni despliegue.
+
+---
+
+## Instalación PWA real en Cotizaciones
+
+- **SHA base:** `cbd7d14` (el commit de esta ejecución se publica encima en la misma rama). Marcador `glv-ai-execution` verificado en el cuerpo original del comentario 7439751378.
+- **Entorno:** runner GitHub Actions, Node 24, Chromium del sistema, `playwright-core` instalado en `/tmp`.
+- **Hallazgo:** `cotizacion.html` conservaba controles y `beforeinstallprompt`, pero no enlazaba `/manifest.webmanifest` ni registraba `/sw.js`.
+
+### Cambios
+- `cotizacion.html`: `<link rel="manifest">`, `<meta name="theme-color">` y registro de `/sw.js` con `scope: "/"` al evento `load`, igual que en los dos registros. No se tocó el flujo del formulario, el manifiesto ni el service worker (que no cachea HTML, formularios, API, GOS ni auth).
+- `tests/registro-pwa-installability.test.mjs`: ahora cubre `cotizacion`, `registro-proveedores` y `registro-clientes` (manifiesto servido, enlace, scope del SW, sin errores de instalabilidad CDP en `localhost`, caché sin HTML ni rutas de formularios).
+
+### Resultados
+| Comando | Resultado |
+|---|---|
+| `node tests/registro-pwa-installability.test.mjs` | 10/10 (manifiesto + 3 por página) |
+| `npm run test:pwa` | 2/2 |
+| `cotizacion-pwa-browser` | 9/9 (escritorio, menú móvil, clic, guía Safari iPhone/iPad, modo instalado, sin overlay) |
+| `registro-pwa-browser` | 18/18 |
+| `pwa-install-browser`, `estructura-corporativa-pwa-browser` | 6/6 y 8/8 |
+| `pwa-install-behavior` | aprobada |
+
+### Limitaciones
+- Instalabilidad comprobada en `localhost`, no en el dominio de producción con HTTPS; verificar tras el despliegue. Chromium no lanza el prompt nativo por sí solo.
+- `registro-clientes-verification-browser` y `cotizacion-quote-panel-browser` siguen sin ejecutarse/analizarse (ya fallaban antes).
+- Playwright no está en el repo; se requiere `PLAYWRIGHT_CORE` y `CHROME_PATH`.
+- No hubo merge ni despliegue.
+
+## Ejecución sobre c7ae5cc: desbloqueo de PR 180 (verificación local)
+
+- Marcador `glv-ai-execution` verificado en el cuerpo original del comentario 7440627307 (API de GitHub).
+- SHA base: `c7ae5cc`. Entorno: Node 22.23.5 (Node 24 no compila `better-sqlite3`), datos ficticios, correo simulado.
+- No hubo cambios de código: no se encontró ningún fallo reproducible.
+
+### Validaciones `action_required`
+Las ejecuciones 47532002791 (GLV forms validation) y 47532002794 (Website validation) están en `action_required`: GitHub exige aprobación manual de un mantenedor para workflows de un PR de bot. Este runner no puede aprobarlas ni relanzarlas. Se ejecutaron localmente los checks afectados:
+
+| Check | Resultado |
+|---|---|
+| `node --test tests/glv-forms.test.cjs tests/gos-bridge-gateway.test.mjs` | 42/42 |
+| `node --check assets/js/glv-forms.js` y `glv-forms-config.js` | OK |
+| `npm run test:pwa` | 2/2 |
+| `tests/pwa-install-behavior.test.mjs` | aprobada |
+| Backend `tests/*.test.js` (como en CI, tras `npm ci`) | todos aprobados |
+| `form-delivery-pr181.test.js` | 6/6 |
+| `gos-gateway-e2e.test.js` | aprobada |
+
+No se ejecutaron localmente los pasos en línea de `website-validation.yml` ni `build-frontend`.
+
+### Tres formularios y reconciliación
+Cubiertos solo en entorno aislado local (SQLite temporal, SMTP simulado) por `form-delivery-pr181` y `gos-gateway-e2e`: un registro por envío en `quote_leads` (cotización), `supplier_applications` (proveedor) y clientes/KYC (alta); reintentos sin duplicados; aviso al agente tras asignación manual sin reenvío. La reconciliación se probó sobre una base temporal con fila ficticia: conserva código y hora originales, no duplica y no envía correos. No existe modo "dry-run" de solo lectura en `scripts/reconcile-pr181.js`; no se añadió en esta ejecución.
+
+### Bloqueos exactos y pasos restantes
+1. Un mantenedor debe aprobar las dos ejecuciones `action_required` en la pestaña Actions.
+2. Staging real: faltan credenciales de Railway, Mailpit y la copia aislada de Apps Script (el runner no tiene ninguno). Después ejecutar `tests/e2e/staging-bridge-rehearsal.mjs`.
+3. Reconciliación sobre datos reales: requiere una copia de la base de producción; sin ella no se verificó.
+4. Instalabilidad PWA en HTTPS real y Safari: tras el despliegue autorizado.
+5. No se hizo merge, despliegue ni cambios de webhooks o secretos.
