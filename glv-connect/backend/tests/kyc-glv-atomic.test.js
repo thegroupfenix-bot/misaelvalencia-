@@ -28,6 +28,8 @@ const crypto   = require("crypto");
 
 process.env.DB_PATH    = ":memory:";
 process.env.JWT_SECRET = "kyc-glv-atomic-test-secret-xyzABCDEF123456";
+const KYC_KEY = "kyc-test-bridge-secret-0123456789abcdef-xyz";
+process.env.KYC_BRIDGE_SECRET = KYC_KEY;
 process.env.NODE_ENV   = "test";
 // Enable PII encryption for most tests
 const TEST_PII_KEY = crypto.randomBytes(32).toString("hex");
@@ -44,6 +46,7 @@ const PROD_BASE_ENV = {
   PATH:       process.env.PATH || "/usr/bin:/bin",
   DB_PATH:    ":memory:",
   NODE_ENV:   "production",
+  KYC_BRIDGE_SECRET: KYC_KEY,
   JWT_SECRET: "probe-jwt-secret-at-least-32-chars-long-xyz",
   SEED_ADMIN_PASSWORD: "probe-bootstrap-password",
 };
@@ -163,7 +166,7 @@ describe("KYC — raw_data en kyc_submissions queda NULL tras procesamiento", ()
   before(async () => {
     // Submit a KYC record via the API (PII key is set so it won't be rejected)
     await request(app)
-      .post("/clients/kyc")
+      .post("/clients/kyc").set("X-GLV-Bridge-Key", KYC_KEY)
       .send({
         glv_code: glvCode,
         empresa: "Test Company Raw Data SA",
@@ -351,7 +354,7 @@ describe("KYC — tarea de Compliance sin PII y error message correcto", () => {
 
   before(async () => {
     await request(app)
-      .post("/clients/kyc")
+      .post("/clients/kyc").set("X-GLV-Bridge-Key", KYC_KEY)
       .send({
         glv_code: glvCodeTask,
         ...piiFields,
@@ -395,7 +398,7 @@ describe("KYC — tarea de Compliance sin PII y error message correcto", () => {
     // then verify the generic error message format.
     // We verify indirectly: the successful 201 response must not include the old message.
     const res = await request(app)
-      .post("/clients/kyc")
+      .post("/clients/kyc").set("X-GLV-Bridge-Key", KYC_KEY)
       .send({
         glv_code:        `GLV-ERR-MSG-${Date.now()}`,
         empresa:         "Error Test Corp",
@@ -479,7 +482,7 @@ describe("PII — clients tabla no retiene PII en texto plano tras WEB_KYC", () 
   };
 
   before(async () => {
-    await request(app).post("/clients/kyc").send(piiPayload);
+    await request(app).post("/clients/kyc").set("X-GLV-Bridge-Key", KYC_KEY).send(piiPayload);
   });
 
   test("clients.company is NULL after WEB_KYC submission", () => {
@@ -593,7 +596,7 @@ describe("Fallo de tarea Compliance — genera audit_log y client_timeline (no s
   before(async () => {
     // Temporarily break tasks table to force task creation failure
     // We submit the KYC first normally, then test the audit trail
-    await request(app).post("/clients/kyc").send({
+    await request(app).post("/clients/kyc").set("X-GLV-Bridge-Key", KYC_KEY).send({
       glv_code:        glvTaskFail,
       empresa:         "Task Fail Corp SA",
       email:           "taskfail@test.invalid",
@@ -644,7 +647,7 @@ describe("Fallo de tarea Compliance — genera audit_log y client_timeline (no s
       return originalPrepare(sql);
     };
     try {
-      failRes = await request(app).post("/clients/kyc").send(kycData);
+      failRes = await request(app).post("/clients/kyc").set("X-GLV-Bridge-Key", KYC_KEY).send(kycData);
     } finally {
       db.prepare = originalPrepare; // always restore, even if the request throws
     }

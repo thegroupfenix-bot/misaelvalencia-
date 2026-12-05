@@ -12,6 +12,8 @@ const crypto = require("crypto");
 
 process.env.DB_PATH = ":memory:";
 process.env.JWT_SECRET = "kyc-idempotency-test-secret-xyzABCDEF123456";
+const KYC_KEY = "kyc-test-bridge-secret-0123456789abcdef-xyz";
+process.env.KYC_BRIDGE_SECRET = KYC_KEY;
 process.env.NODE_ENV = "test";
 process.env.PII_ENCRYPTION_KEY = crypto.randomBytes(32).toString("hex");
 
@@ -24,7 +26,7 @@ const pii = require("../utils/piiCrypto");
 // distinta (X-Forwarded-For) para no depender del límite compartido.
 const post = (body) => {
   const n = Number(body.glv_code.slice(-1));
-  return request(app).post("/clients/kyc").set("X-Forwarded-For", `203.0.113.${n}`).send(body);
+  return request(app).post("/clients/kyc").set("X-GLV-Bridge-Key", KYC_KEY).set("X-Forwarded-For", `203.0.113.${n}`).send(body);
 };
 const count = (sql, ...p) => db.prepare(sql).get(...p).n;
 const title = (glv) => `KYC REVIEW REQUIRED — ${glv}`;

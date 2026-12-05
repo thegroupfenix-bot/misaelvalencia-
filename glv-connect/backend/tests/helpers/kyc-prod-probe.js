@@ -42,6 +42,7 @@ server.listen(0, "127.0.0.1", () => {
     method: "POST",
     headers: {
       "Content-Type":   "application/json",
+      "X-GLV-Bridge-Key": process.env.KYC_BRIDGE_SECRET || "",
       "Content-Length": Buffer.byteLength(payload),
     },
   }, (res) => {

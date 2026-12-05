@@ -412,6 +412,22 @@ nav {
   .lang-drop-btn { font-size: 0.78rem; padding: 0.5rem 0.6rem; }
 }
 /* ── End Language Dropdown ── */
+
+/* ─── PWA INSTALL (no bloqueante; el menú es un panel acotado bajo la barra) ─── */
+.nav-pwa-btn{display:inline-flex;align-items:center;gap:0.4rem;background:transparent;border:1px solid var(--gold);color:var(--gold);font-family:"Barlow",sans-serif;font-size:0.7rem;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;padding:0.3rem 0.7rem;min-height:36px;cursor:pointer;white-space:nowrap;transition:all 0.2s;}
+.nav-pwa-btn:hover{background:var(--gold);color:var(--dark);}
+.nav-hamburger{display:none;background:none;border:1px solid rgba(137,168,185,0.3);color:var(--gold);width:44px;height:44px;min-width:44px;cursor:pointer;align-items:center;justify-content:center;font-size:1.3rem;line-height:1;}
+.mob-menu-panel{display:none;position:absolute;top:100%;right:0;width:min(300px,100vw);background:rgba(8,26,38,0.99);border:1px solid rgba(137,168,185,0.2);box-shadow:0 8px 32px rgba(7,21,31,0.55);padding:0.5rem 0;}
+.mob-menu-panel.open{display:block;}
+.mob-menu-panel a{display:flex;align-items:center;min-height:44px;padding:0.5rem 1.2rem;color:var(--text);text-decoration:none;font-size:0.9rem;}
+.mob-pwa-install-btn{display:flex;align-items:center;gap:0.6rem;width:calc(100% - 2.4rem);margin:0.4rem 1.2rem;min-height:48px;padding:0.7rem 1rem;background:transparent;border:1px solid var(--gold);color:var(--gold);font-family:"Barlow",sans-serif;font-size:0.85rem;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;cursor:pointer;}
+.pwa-guide{position:relative;margin:76px auto 0;width:min(560px,calc(100% - 2rem));background:var(--dark2);border:1px solid rgba(137,168,185,0.25);padding:1rem 1.2rem;}
+.pwa-guide-header{display:flex;justify-content:space-between;align-items:center;gap:1rem;margin-bottom:0.6rem;font-weight:700;color:var(--gold);}
+.pwa-guide-close{background:none;border:1px solid rgba(137,168,185,0.3);color:var(--text);min-width:36px;min-height:36px;cursor:pointer;}
+.pwa-guide-steps{margin:0;padding-inline-start:1.3rem;line-height:1.6;}
+.pwa-guide[hidden],.pwa-guide-generic[hidden],.pwa-guide-steps[hidden],.nav-pwa-btn[hidden],.mob-pwa-install-btn[hidden],#mob-pwa-slot[hidden]{display:none!important;}
+@media(max-width:768px){.nav-pwa-btn{display:none!important;}.nav-hamburger{display:inline-flex;}.nback{display:none;}}
+/* ─── END PWA INSTALL ─── */
 </style>
   <link rel="icon" type="image/x-icon" href="/favicon.ico">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -450,7 +466,8 @@ nav {
   <a href="/" class="nlogo">GLV<span class="nsub">Services SAS<br>Cotización & Calculadora</span></a>
   <div class="nright">
     <a href="/" class="nback">← <span lang-es>Inicio</span><span lang-en>Home</span><span lang-pt-br>Início</span><span lang-ar>الرئيسية</span><span lang-zh>首页</span></a>
-        <div class="lang-drop" id="langDrop">
+        <button id="pwa-install-nav-btn" class="nav-pwa-btn" type="button" aria-label="Instalar aplicación GLV"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span lang-es>Instalar GLV</span><span lang-en>Install GLV</span><span lang-pt-br>Instalar GLV</span><span lang-ar>تثبيت GLV</span><span lang-zh>安装 GLV</span></button>
+    <div class="lang-drop" id="langDrop">
       <button class="lang-drop-btn" onclick="toggleLangDrop(event)" aria-haspopup="listbox" aria-expanded="false">
         🌐 <span id="langLabel">ES</span> <span class="lang-drop-arrow">▾</span>
       </button>
@@ -462,9 +479,27 @@ nav {
         <li role="option" data-lang="zh"    onclick="setLang('zh');closeLangDrop()">🇨🇳 中文</li>
       </ul>
     </div>
+    <button id="navHamburger" class="nav-hamburger" type="button" aria-label="Menú" aria-expanded="false" aria-controls="mobMenuOverlay">☰</button>
   </div>
+
 <details class="agri-menu"><summary><span lang-es>Divisiones</span><span lang-en>Divisions</span><span lang-pt-br>Divisões</span><span lang-ar>الأقسام</span><span lang-zh>业务部门</span></summary><div class="agri-menu-panel"><a href="/pollo-colombiano?v=20260915"><span lang-es>Pollo colombiano</span><span lang-en>Colombian chicken</span><span lang-pt-br>Frango colombiano</span><span lang-ar>الدجاج الكولومبي</span><span lang-zh>哥伦比亚鸡肉</span></a><a href="/agronegocios-fertilizantes"><span lang-es>Agronegocios y Fertilizantes</span><span lang-en>Agribusiness and Fertilizers</span><span lang-pt-br>Agronegócios e Fertilizantes</span><span lang-ar>الأعمال الزراعية والأسمدة</span><span lang-zh>农业与肥料</span></a></div></details>
+  <div class="mob-menu-panel" id="mobMenuOverlay">
+    <a href="/"><span lang-es>Inicio</span><span lang-en>Home</span><span lang-pt-br>Início</span><span lang-ar>الرئيسية</span><span lang-zh>首页</span></a>
+    <a href="/cotizacion"><span lang-es>Cotizar</span><span lang-en>Get Quote</span><span lang-pt-br>Solicitar Cotação</span><span lang-ar>اطلب عرضاً</span><span lang-zh>获取报价</span></a>
+    <div id="mob-pwa-slot"><button class="mob-pwa-install-btn" id="mobInstallBtn" type="button" aria-label="Instalar GLV"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span lang-es>Instalar GLV</span><span lang-en>Install GLV</span><span lang-pt-br>Instalar GLV</span><span lang-ar>تثبيت GLV</span><span lang-zh>安装 GLV</span></button></div>
+  </div>
 </nav>
+
+<!-- Guía de instalación PWA (en el flujo, cerrable, no bloqueante) -->
+<section class="pwa-guide" id="pwaGuide" role="region" aria-labelledby="pwaGuideTitle" hidden>
+  <div class="pwa-guide-header"><span id="pwaGuideTitle"><span lang-es>Añadir a pantalla de inicio</span><span lang-en>Add to Home Screen</span><span lang-pt-br>Adicionar à tela inicial</span><span lang-ar>إضافة إلى الشاشة الرئيسية</span><span lang-zh>添加到主屏幕</span></span><button class="pwa-guide-close" id="pwaGuideClose" type="button" aria-label="Cerrar">✕</button></div>
+  <p class="pwa-guide-generic" id="pwaGuideGeneric" hidden><span lang-es>Abre el menú del navegador y elige <strong>Instalar aplicación</strong> o <strong>Agregar a pantalla de inicio</strong>.</span><span lang-en>Open the browser menu and choose <strong>Install app</strong> or <strong>Add to Home Screen</strong>.</span><span lang-pt-br>Abra o menu do navegador e escolha <strong>Instalar aplicativo</strong> ou <strong>Adicionar à tela inicial</strong>.</span><span lang-ar>افتح قائمة المتصفح واختر <strong>تثبيت التطبيق</strong>.</span><span lang-zh>打开浏览器菜单，选择<strong>安装应用</strong>或<strong>添加到主屏幕</strong>。</span></p>
+  <ol class="pwa-guide-steps" id="pwaGuideIOS" hidden>
+    <li><span lang-es>Abre esta página en <strong>Safari</strong> (iPhone, iPad o iPadOS).</span><span lang-en>Open this page in <strong>Safari</strong> (iPhone, iPad or iPadOS).</span><span lang-pt-br>Abra esta página no <strong>Safari</strong> (iPhone, iPad ou iPadOS).</span><span lang-ar>افتح هذه الصفحة في <strong>Safari</strong>.</span><span lang-zh>在 <strong>Safari</strong> 中打开此页面。</span></li>
+    <li><span lang-es>Toca el botón <strong>Compartir</strong> (□↑).</span><span lang-en>Tap the <strong>Share</strong> button (□↑).</span><span lang-pt-br>Toque em <strong>Compartilhar</strong> (□↑).</span><span lang-ar>انقر على زر <strong>مشاركة</strong>.</span><span lang-zh>点击<strong>分享</strong>按钮。</span></li>
+    <li><span lang-es>Selecciona <strong>Agregar a pantalla de inicio</strong>.</span><span lang-en>Select <strong>Add to Home Screen</strong>.</span><span lang-pt-br>Selecione <strong>Adicionar à Tela de Início</strong>.</span><span lang-ar>اختر <strong>إضافة إلى الشاشة الرئيسية</strong>.</span><span lang-zh>选择<strong>添加到主屏幕</strong>。</span></li>
+  </ol>
+</section>
 
 <!-- HEADER -->
 <div class="hdr">
@@ -1947,7 +1982,67 @@ window.addEventListener('scroll', function() {
 </script>
 <p class="media-reference-note" style="margin:0;padding:0.8rem 1.5rem;text-align:center;font-size:0.75rem;color:#94a3b8;background:#0d1724;">Portada para redes sociales: <a href="/imagenes/og-cover.jpg" style="color:inherit;text-decoration:underline;">Imagen de referencia</a>.</p>
 <div class="agri-footer-link"><a href="/agronegocios-fertilizantes"><span lang-es>Agronegocios y Fertilizantes</span><span lang-en>Agribusiness and Fertilizers</span><span lang-pt-br>Agronegócios e Fertilizantes</span><span lang-ar>الأعمال الزراعية والأسمدة</span><span lang-zh>农业与肥料</span></a></div>
+<script>
+// GLV PWA Install: botón en barra (escritorio) + botón en menú móvil; sin modal ni overlay.
+(function() {
+  var deferredPrompt = null;
+  var navBtn = document.getElementById('pwa-install-nav-btn');
+  var mobBtn = document.getElementById('mobInstallBtn');
+  var mobSlot = document.getElementById('mob-pwa-slot');
+  var hamburger = document.getElementById('navHamburger');
+  var menu = document.getElementById('mobMenuOverlay');
+  var guide = document.getElementById('pwaGuide');
+  var guideIOS = document.getElementById('pwaGuideIOS');
+  var guideGeneric = document.getElementById('pwaGuideGeneric');
+  var guideClose = document.getElementById('pwaGuideClose');
+  var installed = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  function openMenu() { if (menu) menu.classList.add('open'); if (hamburger) hamburger.setAttribute('aria-expanded', 'true'); }
+  function closeMenu() { if (menu) menu.classList.remove('open'); if (hamburger) hamburger.setAttribute('aria-expanded', 'false'); }
+  function isIOSDevice() {
+    var ua = navigator.userAgent || '';
+    if (/iphone|ipad|ipod/i.test(ua)) return true;
+    return (/Macintosh/.test(ua) || navigator.platform === 'MacIntel') && navigator.maxTouchPoints > 1;
+  }
+  function showGuide() {
+    if (!guide || installed) return;
+    var ios = isIOSDevice();
+    if (guideIOS) guideIOS.hidden = !ios;
+    if (guideGeneric) guideGeneric.hidden = ios;
+    guide.hidden = false;
+  }
+  function closeGuide() { if (guide) guide.hidden = true; }
+  function hideInstallUI() {
+    installed = true;
+    if (navBtn) navBtn.hidden = true;
+    if (mobBtn) mobBtn.hidden = true;
+    if (mobSlot) mobSlot.hidden = true;
+    closeGuide();
+  }
+  function onInstallClick() {
+    if (installed) return;
+    closeMenu();
+    if (!deferredPrompt) { showGuide(); return; }
+    var p = deferredPrompt;
+    deferredPrompt = null;
+    p.prompt();
+    Promise.resolve(p.userChoice).then(function(r) { if (r && r.outcome === 'accepted') hideInstallUI(); else showGuide(); }, showGuide);
+  }
+  if (hamburger) hamburger.addEventListener('click', function() { if (menu && menu.classList.contains('open')) closeMenu(); else openMenu(); });
+  document.addEventListener('click', function(e) {
+    if (!menu || !menu.classList.contains('open')) return;
+    if (menu.contains(e.target) || (hamburger && hamburger.contains(e.target))) return;
+    closeMenu();
+  });
+  document.addEventListener('keydown', function(e) { if (e.key === 'Escape') { closeMenu(); closeGuide(); } });
+  if (guideClose) guideClose.addEventListener('click', closeGuide);
+  if (navBtn) navBtn.addEventListener('click', onInstallClick);
+  if (mobBtn) mobBtn.addEventListener('click', onInstallClick);
+  if (installed) { hideInstallUI(); return; }
+  window.addEventListener('beforeinstallprompt', function(e) { e.preventDefault(); deferredPrompt = e; });
+  window.addEventListener('appinstalled', function() { deferredPrompt = null; hideInstallUI(); });
+})();
+</script>
 <script src="/assets/js/glv-forms-config.js"></script>
-<script src="/assets/js/glv-forms.js?v=inline-verification-20261201c"></script>
+<script src="/assets/js/glv-forms.js?v=inline-verification-20261204-utm"></script>
 </body>
 </html>

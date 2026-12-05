@@ -45,14 +45,15 @@ test('all nine form variants save complete data and send exactly three emails',(
   for(const kind of Object.keys(fixture().context.GLV_SCHEMA)){
     const f=fixture(),p=f.payload(kind);let r=f.context.submitForm(p);const otp=r.state==='PENDIENTE';if(otp){const code=f.mails[0].body.match(/es: (\d{6})/)[1];r=f.context.submitForm({...p,action:'verify',verificationCode:code,attemptId:crypto.randomUUID()});}const mails=f.mails.slice(otp?1:0);
     assert.equal(r.ok,true,kind);assert.match(r.code,/^GLV-(CL|PRV|COT)-\d{4}-000001$/);
-    assert.equal(mails.length,3);assert.equal(mails[0].to,'contabilidad@glvservicesexp.com');
-    assert.equal(mails[1].to,'serviciosglvsas@gmail.com');assert.equal(mails[2].to,p.fields[f.context.GLV_SCHEMA[kind].email]);
+    assert.equal(mails.length,3);const cot=r.code.includes('-COT-');
+    assert.equal(mails[cot?1:0].to,'contabilidad@glvservicesexp.com');
+    assert.equal(mails[cot?0:1].to,'serviciosglvsas@gmail.com');assert.equal(mails[2].to,p.fields[f.context.GLV_SCHEMA[kind].email]);
     assert.equal(mails[0].body,mails[1].body);
     mails.forEach(m=>assert.ok(m.body.includes(r.code)));
     assert.ok(mails[0].body.includes('PRIVATE_DOCUMENT_DO_NOT_EMAIL_APPLICANT'));
     assert.ok(!mails[2].body.includes('PRIVATE_DOCUMENT_DO_NOT_EMAIL_APPLICANT'));
     assert.equal(f.sheets[f.context.GLV_SCHEMA[kind].sheet].rows[1][8],'SENT');
-    assert.equal(f.sheets['Registro de envíos'].rows.length,otp?5:4);
+    assert.equal(f.sheets['Registro de envíos'].rows.length,otp?6:5,'incl. one durable BRIDGE_NOT_ENABLED entry');
   }
 });
 test('identical retry returns same number without sending again',()=>{
@@ -92,7 +93,7 @@ test('uncertain delivery is logged and not resent automatically',()=>{
   const f=fixture(),p=f.payload();f.failAt(2);const a=f.context.submitForm(p);
   assert.equal(a.ok,false);assert.equal(a.error,'DELIVERY_REVIEW');f.failAt(0);
   const b=f.context.submitForm(p);assert.equal(a.code,b.code);assert.equal(b.ok,false);assert.equal(f.mails.length,1);
-  assert.equal(f.sheets.Cotizaciones.rows[1][13],'UNKNOWN');
+  assert.equal(f.sheets.Cotizaciones.rows[1][13],'SENT','internal GLV notice goes first for quotations');assert.equal(f.sheets.Cotizaciones.rows[1][12],'UNKNOWN');
 });
 test('quota recovery sends remaining mail only, preserving reference',()=>{
   const f=fixture(),p=f.payload();f.quota(1);const a=f.context.submitForm(p);assert.equal(a.error,'MAIL_QUOTA');
@@ -219,6 +220,7 @@ test('LIVE bridge requires explicit approval and persists retry until a matching
   f.properties.set('GLV_GOS_ALLOWED_HOST','gos.example.invalid');
   assert.equal(f.context.gosBridgeTarget_(),null);
   f.properties.set('GLV_GOS_LIVE_APPROVED','YES');
+  f.properties.set('GLV_GOS_BRIDGE_SECRET','x'.repeat(40)); // clientes: sin credencial no hay llamada
   assert.equal(f.context.gosBridgeTarget_(),'https://gos.example.invalid/clients/kyc');
   const calls=[];let valid=false;
   f.context.UrlFetchApp={fetch:(url,options)=>{
@@ -241,6 +243,36 @@ test('LIVE bridge requires explicit approval and persists retry until a matching
   assert.equal(f.context.retryPendingGOS().processed,0);
   f.context.submitForm({...p,action:'verify',verificationCode:code,attemptId:crypto.randomUUID()});
   assert.equal(calls.length,2,'acknowledged registration is not resent');
+});
+
+test('missing bridge secret records a durable CONFIG_MISSING marker, sends nothing and recovers once configured without duplicates',()=>{
+  const f=fixture();
+  f.properties.set('GLV_MODE','LIVE');f.properties.set('GLV_GOS_BRIDGE','ENABLED');f.properties.set('GLV_GOS_LIVE_APPROVED','YES');
+  f.properties.set('GLV_GOS_URL','https://gos.example.invalid');f.properties.set('GLV_GOS_ALLOWED_HOST','gos.example.invalid');
+  const calls=[];
+  f.context.UrlFetchApp={fetch:(url,options)=>{calls.push({url,options});const b=JSON.parse(options.payload);return {getResponseCode:()=>201,getContentText:()=>JSON.stringify({ok:true,client_id:7,glv_code:b.glv_code})};}};
+  const p=f.payload('client');f.context.submitForm(p);
+  const code=f.mails[0].body.match(/es: (\d{6})/)[1];
+  const verify=()=>f.context.submitForm({...p,action:'verify',verificationCode:code,attemptId:crypto.randomUUID()});
+  assert.equal(verify().ok,true,'verified registration still completes and mails');
+  assert.equal(calls.length,0,'no request without credential');
+  assert.equal(f.sheets.Clientes.rows[1][24],'CONFIG_MISSING','durable, not silently omitted');
+  assert.equal(f.sheets.Clientes.rows[1][15],'VERIFICADO');
+  const mailsBefore=f.mails.length;
+  assert.deepEqual({...f.context.retryPendingGOS()},{processed:0,configMissing:true});
+  assert.equal(calls.length,0,'retry without credential sends nothing');
+  assert.equal(f.sheets.Clientes.rows[1][24],'CONFIG_MISSING');
+  assert.equal(f.context.pendingRegistrationsReport().items.filter(i=>i.gos==='CONFIG_MISSING').length,1,'visible in owner report');
+  f.properties.set('GLV_GOS_BRIDGE_SECRET','short'); // < 32 caracteres: sigue sin credencial
+  assert.equal(f.context.retryPendingGOS().configMissing,true);assert.equal(calls.length,0);
+  f.properties.set('GLV_GOS_BRIDGE_SECRET','x'.repeat(40));
+  assert.equal(f.context.retryPendingGOS().processed,1);
+  assert.equal(calls.length,1);assert.equal(calls[0].options.headers['X-GLV-Bridge-Key'],'x'.repeat(40));
+  assert.equal(f.sheets.Clientes.rows[1][24],'SENT');
+  assert.equal(f.context.retryPendingGOS().processed,0);verify();
+  assert.equal(calls.length,1,'no resend after SENT');
+  assert.equal(f.sheets.Clientes.rows.length,2,'one client row only');
+  assert.equal(f.mails.length,mailsBefore,'retry sends no additional mail');
 });
 
 test('background GOS retry is owner restricted and does not import historical or unverified rows',()=>{
@@ -277,11 +309,190 @@ test('pending report is owner-only, lists unverified suppliers without personal 
       if(i%2===0){const code=f.mails[f.mails.length-1].body.match(/es: (\d{6})/)[1];assert.equal(f.context.submitForm({...p,action:'verify',verificationCode:code,attemptId:crypto.randomUUID()}).ok,true);}
     }
     const r=f.context.pendingRegistrationsReport();pending+=r.pending;
-    assert.equal(r.pending,10);
-    assert.ok(r.items.every(x=>x.verification==='PENDIENTE'&&x.sheet==='Proveedores'));
+    assert.equal(r.pending,20,'10 unverified + 10 verified awaiting the bridge (CONFIG_MISSING)');
+    assert.equal(r.items.filter(x=>x.verification==='PENDIENTE').length,10);
+    assert.ok(r.items.filter(x=>x.verification==='VERIFICADO').every(x=>x.gos==='CONFIG_MISSING'));
+    assert.ok(r.items.every(x=>x.sheet==='Proveedores'));
     assert.ok(!/example\.invalid|PRUEBA|PRIVATE_DOCUMENT/.test(JSON.stringify(r)),'no personal data in the report');
     const before=f.mails.length;f.context.pendingRegistrationsReport();assert.equal(f.mails.length,before,'read-only');
     f.owner('someone@example.invalid');assert.throws(()=>f.context.pendingRegistrationsReport(),/OWNER_REQUIRED/);
   }
-  assert.equal(pending,50);
+  assert.equal(pending,100);
+});
+
+// ── Cotizaciones → Leads GOS (PR179) ─────────────────────────────────────────
+const QUOTE_KINDS=['quote','sheep','eggs','catalog','home'];
+function quoteBridge(f,{secret='x'.repeat(40),fetch}={}){
+  f.properties.set('GLV_MODE','LIVE');f.properties.set('GLV_GOS_BRIDGE','ENABLED');f.properties.set('GLV_GOS_LIVE_APPROVED','YES');
+  f.properties.set('GLV_GOS_URL','https://gos.example.invalid');f.properties.set('GLV_GOS_ALLOWED_HOST','gos.example.invalid');
+  if(secret)f.properties.set('GLV_GOS_BRIDGE_SECRET',secret);
+  const calls=[];
+  f.context.UrlFetchApp={fetch:(url,options)=>{calls.push({url,options});if(fetch)return fetch(url,options,calls);const b=JSON.parse(options.payload);return {getResponseCode:()=>201,getContentText:()=>JSON.stringify({ok:true,id:9,glv_code:b.glv_code})};}};
+  return calls;
+}
+test('every quotation variant reaches GOS authenticated, without agent, with contact/product/destination/UTM, and owner notice is first',()=>{
+  for(const kind of QUOTE_KINDS){
+    const f=fixture(),calls=quoteBridge(f),p=f.payload(kind);p.fields.utm_source='newsletter';p.fields.gn_division='granos';p.fields.utm_campaign='prueba';
+    p.signature=f.context.sign_(p.origin+'|'+p.channel+'|'+p.issued);
+    f.properties.set('GLV_MODE','LIVE');
+    const r=f.context.submitForm(p);
+    assert.equal(r.ok,true,kind);assert.equal(calls.length,1,kind);
+    assert.equal(calls[0].url,'https://gos.example.invalid/quotes/intake');
+    assert.equal(calls[0].options.headers['X-GLV-Bridge-Key'],'x'.repeat(40));
+    const b=JSON.parse(calls[0].options.payload);
+    assert.equal(b.glv_code,r.code);assert.equal(b.retry_id,p.retryId);assert.equal(b.kind,kind);
+    assert.equal(b.empresa,'PRUEBA TÉCNICA');assert.equal(b.email,'serviciosglvsas@gmail.com');assert.equal(b.pais,'Colombia');assert.equal(b.tel,'0000000');
+    assert.ok(b.source.endsWith(f.context.GLV_SCHEMA[kind].source));assert.equal(b.utm.utm_source,'newsletter');assert.ok(b.producto,kind+' has product');
+    assert.ok(!('agent' in b)&&!('assigned_agent' in b)&&!('agente' in b),'no agent in payload');
+    assert.equal(f.sheets.Cotizaciones.rows[1][24],'SENT');
+    assert.equal(f.mails[0].to,'serviciosglvsas@gmail.com');assert.equal(f.mails.length,3);
+    assert.match(f.sheets['Registro de envíos'].rows.map(x=>x[5]).join('|'),/Aceptado por MailApp; recepción en buzón pendiente/);
+  }
+});
+test('GOS failure never blocks the internal notice; PENDING survives, retry is byte-identical and sends no extra mail',()=>{
+  const f=fixture();let up=false;
+  const calls=quoteBridge(f,{fetch:(u,o)=>{if(!up)throw Error('network down');const b=JSON.parse(o.payload);return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({ok:true,id:3,glv_code:b.glv_code})};}});
+  const p=f.payload('quote');f.properties.set('GLV_MODE','LIVE');
+  const r=f.context.submitForm(p);
+  assert.equal(r.ok,true);assert.equal(f.mails.length,3);assert.equal(f.sheets.Cotizaciones.rows[1][24],'PENDING');assert.equal(f.sheets.Cotizaciones.rows[1][26],1);
+  assert.ok(f.sheets['Registro de envíos'].rows.some(x=>x[2]==='GOS'&&x[4]==='FAILED'));
+  assert.equal(f.context.pendingRegistrationsReport().items.filter(i=>i.sheet==='Cotizaciones'&&i.gos==='PENDING').length,1);
+  up=true;assert.equal(f.context.retryPendingGOS().processed,1);
+  assert.equal(calls[0].options.payload,calls[1].options.payload);
+  assert.equal(f.sheets.Cotizaciones.rows[1][24],'SENT');assert.equal(f.mails.length,3,'no extra mail');
+  assert.equal(f.context.retryPendingGOS().processed,0);assert.equal(f.context.submitForm(p).code,r.code);assert.equal(calls.length,2);assert.equal(f.sheets.Cotizaciones.rows.length,2);
+});
+test('missing bridge secret marks quotation CONFIG_MISSING durably, sends no request, still notifies, recovers once configured',()=>{
+  const f=fixture(),calls=quoteBridge(f,{secret:''}),p=f.payload('eggs');f.properties.set('GLV_MODE','LIVE');
+  assert.equal(f.context.submitForm(p).ok,true);
+  assert.equal(calls.length,0);assert.equal(f.sheets.Cotizaciones.rows[1][24],'CONFIG_MISSING');assert.equal(f.mails.length,3);
+  assert.equal(f.context.retryPendingGOS().configMissing,true);assert.equal(calls.length,0);
+  f.properties.set('GLV_GOS_BRIDGE_SECRET','y'.repeat(40));
+  assert.equal(f.context.retryPendingGOS().processed,1);assert.equal(calls.length,1);assert.equal(f.sheets.Cotizaciones.rows[1][24],'SENT');assert.equal(f.mails.length,3);
+});
+test('definitive GOS rejection (400/409) is REJECTED, not retried in a loop, and stays visible to the owner',()=>{
+  const f=fixture(),calls=quoteBridge(f,{fetch:()=>({getResponseCode:()=>409,getContentText:()=>'{}'})});
+  f.properties.set('GLV_MODE','LIVE');f.context.submitForm(f.payload('home'));
+  assert.equal(f.sheets.Cotizaciones.rows[1][24],'REJECTED');assert.equal(f.context.retryPendingGOS().processed,0);assert.equal(calls.length,1);
+  assert.equal(f.context.pendingRegistrationsReport().items[0].gos,'REJECTED');
+});
+test('owner mail failure does not stop GOS delivery; uncertain mail is never auto-resent',()=>{
+  const f=fixture(),calls=quoteBridge(f);f.properties.set('GLV_MODE','LIVE');f.failAt(1);
+  const p=f.payload('sheep'),a=f.context.submitForm(p);
+  assert.equal(a.error,'DELIVERY_REVIEW');assert.equal(f.sheets.Cotizaciones.rows[1][24],'SENT','lead still delivered to GOS');
+  f.failAt(0);f.context.submitForm(p);assert.equal(f.mails.length,0,'UNKNOWN mail is not retried automatically');assert.equal(calls.length,1);
+});
+test('quota exhaustion defers notices; owner retry completes only pending mails, never SENT ones',()=>{
+  const f=fixture();quoteBridge(f);f.properties.set('GLV_MODE','LIVE');f.quota(1);
+  const r=f.context.submitForm(f.payload('catalog'));
+  assert.equal(r.error,'MAIL_QUOTA');assert.equal(f.mails.length,1);assert.equal(f.mails[0].to,'serviciosglvsas@gmail.com');
+  assert.equal(f.sheets.Cotizaciones.rows[1][24],'SENT','GOS delivery independent of mail quota');
+  assert.equal(f.context.retryPendingNotices().completed,0,'still no quota');
+  f.quota(100);assert.deepEqual({...f.context.retryPendingNotices()},{processed:1,completed:1});
+  assert.equal(f.mails.length,3);assert.equal(f.mails.filter(m=>m.to==='serviciosglvsas@gmail.com'&&m.body.startsWith('Número GLV')).length,1,'internal notice not duplicated');
+  assert.equal(f.context.retryPendingNotices().processed,0);
+  f.owner('outsider@example.invalid');assert.throws(()=>f.context.retryPendingNotices(),/OWNER_REQUIRED/);
+});
+test('controlled backfill: dry-run by default, marks only unmarked history, never resends delivered notices, idempotent',()=>{
+  const f=fixture(),calls=quoteBridge(f),p=f.payload('quote');
+  f.properties.set('GLV_GOS_BRIDGE','DISABLED');f.properties.set('GLV_MODE','LIVE');
+  assert.equal(f.context.submitForm(p).ok,true);const mails=f.mails.length;
+  f.sheets.Cotizaciones.rows[1][24]=undefined;f.sheets.Cotizaciones.rows[1][25]=undefined; // simula histórico anterior al puente (sin estado)
+  f.properties.set('GLV_GOS_BRIDGE','ENABLED');
+  assert.equal(f.context.retryPendingGOS().processed,0,'history is not imported implicitly');
+  assert.deepEqual({...f.context.backfillQuoteLeadsGOS()},{candidates:1,marked:0,state:'PENDING',applied:false});
+  assert.equal(f.sheets.Cotizaciones.rows[1][24],undefined);
+  assert.equal(f.context.backfillQuoteLeadsGOS({apply:true}).marked,1);
+  assert.equal(f.context.backfillQuoteLeadsGOS({apply:true}).candidates,0);
+  assert.equal(f.context.retryPendingGOS().processed,1);assert.equal(calls.length,1);assert.equal(f.sheets.Cotizaciones.rows[1][24],'SENT');
+  assert.equal(f.mails.length,mails,'no notice resent');
+  f.owner('outsider@example.invalid');assert.throws(()=>f.context.backfillQuoteLeadsGOS({apply:true}),/OWNER_REQUIRED/);
+});
+test('backfill without credential marks CONFIG_MISSING and sends nothing',()=>{
+  const f=fixture(),calls=quoteBridge(f,{secret:''}),p=f.payload('home');
+  f.properties.set('GLV_GOS_BRIDGE','DISABLED');f.properties.set('GLV_MODE','LIVE');f.context.submitForm(p);f.properties.set('GLV_GOS_BRIDGE','ENABLED');
+  assert.equal(f.context.backfillQuoteLeadsGOS({apply:true}).state,'CONFIG_MISSING');assert.equal(f.sheets.Cotizaciones.rows[1][24],'CONFIG_MISSING');assert.equal(calls.length,0);
+});
+test('concurrent submission is refused while the script lock is held and creates no duplicate',()=>{
+  const f=fixture(),calls=quoteBridge(f),p=f.payload('quote');f.properties.set('GLV_MODE','LIVE');
+  f.lock(true);assert.equal(f.context.submitForm(p).error,'BUSY');f.lock(false);
+  assert.equal(f.sheets.Cotizaciones.rows.length,1);
+  const a=f.context.submitForm(p),b=f.context.submitForm(p);
+  assert.equal(a.code,b.code);assert.equal(f.sheets.Cotizaciones.rows.length,2);assert.equal(calls.length,1);assert.equal(f.mails.length,3);
+});
+
+// ── Transición de despliegue: Railway y Apps Script se actualizan por separado ─────────────────────
+// Receptor simulado: idempotente por retry_id (como GOS). Cuenta una sola entrada por solicitud.
+function receiver(f,{mode='old'}={}){
+  const store=new Map(),log=[];
+  f.context.UrlFetchApp={fetch:(url,options)=>{
+    const b=JSON.parse(options.payload),key=options.headers&&options.headers['X-GLV-Bridge-Key'];log.push({url,key});
+    if(mode==='old')return {getResponseCode:()=>404,getContentText:()=>'{}'};          // receptor anterior sin la ruta nueva
+    if(mode==='badkey'||key!=='x'.repeat(40))return {getResponseCode:()=>401,getContentText:()=>'{}'}; // sin bypass de autenticación
+    const dup=store.has(b.retry_id);if(!dup)store.set(b.retry_id,b);
+    return {getResponseCode:()=>dup?200:201,getContentText:()=>JSON.stringify({ok:true,id:store.size,client_id:store.size,glv_code:b.glv_code,duplicate:dup})};
+  }};
+  return {store,log};
+}
+function enableBridge(f,secret){
+  f.properties.set('GLV_MODE','LIVE');f.properties.set('GLV_GOS_BRIDGE','ENABLED');f.properties.set('GLV_GOS_LIVE_APPROVED','YES');
+  f.properties.set('GLV_GOS_URL','https://gos.example.invalid');f.properties.set('GLV_GOS_ALLOWED_HOST','gos.example.invalid');
+  if(secret)f.properties.set('GLV_GOS_BRIDGE_SECRET',secret);
+}
+function submitVerified(f,kind){
+  const p=f.payload(kind);p.fields[f.context.GLV_SCHEMA[kind].email]=`${kind}${Math.random().toString(36).slice(2)}@example.invalid`;
+  const r=f.context.submitForm(p);if(r.state!=='PENDIENTE')return {p,r};
+  const code=f.mails[f.mails.length-1].body.match(/es: (\d{6})/)[1];
+  return {p,r:f.context.submitForm({...p,action:'verify',verificationCode:code,attemptId:crypto.randomUUID()})};
+}
+const sheetOf=(f,kind)=>f.sheets[f.context.GLV_SCHEMA[kind].sheet];
+test('transition A (Code.gs first): bridge off → no secret → old receiver 404/401 → new receiver; nothing lost, no duplicates, no extra mails',()=>{
+  const f=fixture(),kinds=['client','supplier','quote','sheep','eggs','catalog','home'],rec=receiver(f,{mode:'old'});
+  f.properties.set('GLV_MODE','LIVE'); // puente apagado
+  const sent=kinds.map(k=>submitVerified(f,k));sent.forEach(s=>assert.equal(s.r.ok,true));
+  const mails=f.mails.length;
+  kinds.forEach(k=>assert.equal(sheetOf(f,k).rows.find(r=>r[1]===k)[24],'CONFIG_MISSING',`${k} durable while bridge is off`));
+  assert.equal(rec.log.length,0,'no request while bridge off');
+  assert.equal(f.context.retryPendingGOS().bridgeDisabled,true);
+  enableBridge(f,''); // habilitado pero sin clave
+  assert.equal(f.context.retryPendingGOS().configMissing,true);assert.equal(rec.log.length,0,'no credential → no request');
+  enableBridge(f,'x'.repeat(40)); // clave configurada, receptor anterior sin ruta nueva
+  f.context.retryPendingGOS();f.context.retryPendingGOS();
+  assert.ok(rec.log.length>0);assert.equal(rec.store.size,0);
+  kinds.forEach(k=>assert.equal(sheetOf(f,k).rows.find(r=>r[1]===k)[24],'PENDING',`${k} kept PENDING on 404`));
+  assert.ok(f.sheets['Registro de envíos'].rows.some(r=>String(r.join('|')).includes('BRIDGE_ROUTE_UNAVAILABLE_HTTP_404')),'reason visible');
+  Object.assign(rec,receiver(f,{mode:'badkey'})); // receptor nuevo con otra clave: rechazado, sin bypass
+  f.context.retryPendingGOS();assert.equal(rec.store.size,0);
+  assert.ok(f.sheets['Registro de envíos'].rows.some(r=>String(r.join('|')).includes('BRIDGE_AUTH_REJECTED_HTTP_401')));
+  const ok=receiver(f,{mode:'new'});
+  for(let i=0;i<4;i++)f.context.retryPendingGOS();
+  assert.equal(ok.store.size,kinds.length,'exactly one entry per registration');
+  kinds.forEach(k=>assert.equal(sheetOf(f,k).rows.find(r=>r[1]===k)[24],'SENT'));
+  assert.equal(f.context.retryPendingGOS().processed,0);
+  assert.equal(f.mails.length,mails,'recovery sends no additional notice or applicant mail');
+});
+test('transition B (receiver first): records saved by the old Code.gs are recovered by an explicit owner backfill without duplicates or mails',()=>{
+  const f=fixture(),kinds=['client','supplier','quote','sheep','eggs','catalog','home'];f.properties.set('GLV_MODE','LIVE');
+  kinds.forEach(k=>assert.equal(submitVerified(f,k).r.ok,true));
+  const un=f.payload('client');un.fields.k_email='pend@example.invalid';assert.equal(f.context.submitForm(un).state,'PENDIENTE');
+  // Code.gs anterior: sin estado GOS
+  ['Clientes','Proveedores','Cotizaciones'].forEach(n=>f.sheets[n].rows.slice(1).forEach(r=>{r[24]=undefined;r[25]=undefined;}));
+  const mails=f.mails.length;enableBridge(f,'x'.repeat(40));const rec=receiver(f,{mode:'new'});
+  assert.equal(f.context.retryPendingGOS().processed,0,'history never imported implicitly');
+  assert.deepEqual({...f.context.backfillRegistrationsGOS()},{candidates:kinds.length,marked:0,state:'PENDING',applied:false},'dry run, unverified excluded');
+  assert.equal(f.context.backfillRegistrationsGOS({apply:true,limit:200}).marked,kinds.length);
+  assert.equal(f.context.backfillRegistrationsGOS({apply:true}).candidates,0);
+  for(let i=0;i<3;i++)f.context.retryPendingGOS();
+  assert.equal(rec.store.size,kinds.length);
+  assert.notEqual(f.sheets.Clientes.rows.find(r=>r[15]==='PENDIENTE')[24],'SENT','unverified never enters GOS');
+  assert.equal(f.mails.length,mails,'no notice resent');
+  f.owner('outsider@example.invalid');assert.throws(()=>f.context.backfillRegistrationsGOS({apply:true}),/OWNER_REQUIRED/);
+});
+test('internal notice never depends on the bridge state and is not resent by recovery',()=>{
+  const f=fixture();f.properties.set('GLV_MODE','LIVE');
+  f.context.UrlFetchApp={fetch:()=>{throw Error('network');}};
+  const p=f.payload('quote');assert.equal(f.context.submitForm(p).ok,true);
+  assert.equal(f.mails[0].to,'serviciosglvsas@gmail.com');assert.equal(f.sheets.Cotizaciones.rows[1][24],'CONFIG_MISSING');
+  const n=f.mails.length;enableBridge(f,'x'.repeat(40));receiver(f,{mode:'new'});f.context.retryPendingGOS();
+  assert.equal(f.sheets.Cotizaciones.rows[1][24],'SENT');assert.equal(f.mails.length,n);
 });
