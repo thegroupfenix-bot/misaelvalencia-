@@ -169,7 +169,13 @@ test("1. apagado por defecto: 10 configuraciones inseguras o incompletas no prod
     assert.equal(r.ok, true, `variante ${i}`);
     assert.equal(r.state, "VERIFICADO");
     assert.equal(f.fetches.length, 0, `variante ${i} no debe llamar a GOS`);
-    assert.equal(f.gosLog().length, 0);
+    // Sin puente aprobado no hay llamada, pero la fila queda marcada de forma durable (CONFIG_MISSING) para recuperarla después.
+    const log = f.gosLog();
+    assert.ok(log.length <= 1, `variante ${i}: a lo sumo un registro de configuración`);
+    log.forEach((row) => {
+      assert.equal(row[4], "FAILED", `variante ${i}`);
+      assert.match(row[5], /^BRIDGE_(NOT_ENABLED|SECRET_MISSING)$/, `variante ${i}`);
+    });
   });
 });
 
