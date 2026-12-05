@@ -198,13 +198,13 @@ Los archivos HTML NO se auto-despliegan a cPanel (despliegue manual):
 Subir a public_html/:
   cotizacion.html              ← _glvBackendFirst implementado
   registro-proveedores.html    ← _glvBackendFirst implementado
-  registro-clientes.html       ← ya modificado en sesión anterior (PR #160)
-  portal-clientes.html         ← nuevo (PR #160)
+  registro-clientes.html       ← ya modificado en sesión anterior (PR #181)
+  portal-clientes.html         ← nuevo (PR #181)
 ```
 
 ### 4.3 Merge y despliegue Railway (cuando esté aprobado)
 
-PR #160 debe mergearse para que el backend en Railway incluya:
+PR #181 debe mergearse para que el backend en Railway incluya:
 - `/registration/*` (clientes KYC con verificación de email)
 - `/cotizacion/*` (cotizaciones y proveedores → GOS leads)
 
@@ -241,7 +241,7 @@ Estos deben agregarse a `glv-connect/frontend/src/api.js` para que el GOS pueda 
 | BUG-Q01 | GAS retorna `TEST_ONLY` para todos los envíos reales | CRÍTICO — afecta todos los formularios si backend falla |
 | BUG-Q02 | GAS `origins_()` no incluye `glvglobalfoodservices.com` | ALTO — formularios GLV Global fallan con `INVALID_ORIGIN` |
 | BUG-Q03 | GOS no tiene vista de `quote_leads` en la UI | MEDIO — datos llegan pero no son visibles en ERP |
-| BUG-Q04 | `registro-clientes.html` backend path no desplegado en prod | ALTO — PR #160 sin mergear |
+| BUG-Q04 | `registro-clientes.html` backend path no desplegado en prod | ALTO — PR #181 sin mergear |
 
 ---
 
@@ -264,7 +264,7 @@ Estos deben agregarse a `glv-connect/frontend/src/api.js` para que el GOS pueda 
 
 ## 8. Estado del PR
 
-- **PR #160** (draft): https://github.com/thegroupfenix-bot/misaelvalencia-/pull/160
+- **PR #181**: https://github.com/thegroupfenix-bot/misaelvalencia-/pull/181
 - Commits: 5 total (informe anterior + clientes + cotizaciones + merge + **fix verificado**)
 - **Sin merge. Sin despliegue. Esperando auditoría.**
 

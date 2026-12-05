@@ -293,7 +293,7 @@ Los mismos cambios deben aplicarse al sitio `https://www.glvglobalfoodservices.c
 
 1. Configurar todas las variables de entorno listadas en §4
 2. Verificar que el volumen en `/data` esté montado (para SQLite persistente)
-3. Hacer `git push` del PR #160 después de aprobación de auditoría
+3. Hacer `git push` del PR #181 después de aprobación de auditoría
 4. Verificar `/health` tras el deploy
 5. Prueba staging con email de test controlado antes de abrir al público
 
@@ -322,7 +322,7 @@ Después de merge, subir manualmente a `public_html/`:
 
 ## 9. Estado del PR
 
-- **PR #160** (draft): https://github.com/thegroupfenix-bot/misaelvalencia-/pull/160
+- **PR #181** (draft): https://github.com/thegroupfenix-bot/misaelvalencia-/pull/160
 - **Base:** `claude/glv-services-workflow-JDGxj`
 - **Sin merge.** Sin despliegue. Esperando auditoría.
 - Todos los archivos pasaron `node --check` (validación de sintaxis)
