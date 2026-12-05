@@ -58,8 +58,6 @@ async function sendDocumentEmail(doc, agent) {
 }
 
 async function sendPasswordResetEmail(user, resetUrl) {
-  // Fallo explícito: nunca se reporta un envío que no ocurrió. Los llamadores deciden cómo responder
-  // (recuperación pública: respuesta uniforme antienumeración; invitación de portal: pendiente + auditoría).
   if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
     console.warn("[email] SMTP not configured — password reset/invitation email not sent");
     throw new Error("SMTP_NOT_CONFIGURED");
@@ -193,11 +191,75 @@ async function sendRegistrationConfirmation(to, glvCode, empresa, lang) {
   });
 }
 
+async function sendQuoteNotification(to, glvCode, empresa, formType, fields) {
+  if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
+    console.warn("[email] SMTP not configured — quote notification not sent for:", glvCode);
+    return;
+  }
+  const transporter = createTransport();
+  const isProveedor = ["supplier", "service", "other"].includes(formType);
+  const tipoLabel = isProveedor ? "Registro de Proveedor" : "Solicitud de Cotización";
+  const subject = `GLV ${glvCode} — ${tipoLabel} recibido`;
+
+  const rows = Object.entries(fields)
+    .filter(([k]) => !["glv_website"].includes(k))
+    .map(([k, v]) => `<tr><td style="padding:4px 8px;color:#6b7280;width:160px;font-size:13px">${k}</td><td style="padding:4px 8px;font-size:13px">${String(v).slice(0, 300)}</td></tr>`)
+    .join("");
+
+  const html = `
+    <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto">
+      <div style="background:#1B2A4A;padding:24px 28px;border-radius:8px 8px 0 0">
+        <h2 style="color:#C9A84C;margin:0;font-size:20px">GLV Services SAS</h2>
+        <p style="color:#94a3b8;margin:4px 0 0;font-size:13px">${tipoLabel}</p>
+      </div>
+      <div style="background:#f9fafb;padding:24px;border:1px solid #e5e7eb;border-top:none;border-radius:0 0 8px 8px">
+        <table style="width:100%;border-collapse:collapse">
+          <tr><td style="padding:4px 8px;color:#6b7280;font-size:13px;width:160px">Número GLV</td><td style="padding:4px 8px;font-weight:700;color:#1B2A4A">${glvCode}</td></tr>
+          <tr><td style="padding:4px 8px;color:#6b7280;font-size:13px">Tipo</td><td style="padding:4px 8px;font-size:13px">${formType}</td></tr>
+          <tr><td style="padding:4px 8px;color:#6b7280;font-size:13px">Empresa</td><td style="padding:4px 8px;font-size:13px">${empresa}</td></tr>
+          <tr><td style="padding:4px 8px;color:#6b7280;font-size:13px">Correo</td><td style="padding:4px 8px;font-size:13px">${to}</td></tr>
+          ${rows}
+        </table>
+        <hr style="border:none;border-top:1px solid #e5e7eb;margin:16px 0">
+        <p style="color:#9ca3af;font-size:11px;margin:0">GLV Services SAS · Generado automáticamente.</p>
+      </div>
+    </div>`;
+
+  // Send to internal team
+  await transporter.sendMail({
+    from: process.env.MAIL_FROM || '"GLV Services" <notificaciones@glvservicesexp.com>',
+    to: process.env.MAIL_TO || "contabilidad@glvservicesexp.com",
+    subject,
+    html,
+  });
+
+  // Confirmation to applicant
+  await transporter.sendMail({
+    from: process.env.MAIL_FROM || '"GLV Services" <notificaciones@glvservicesexp.com>',
+    to,
+    subject: `Confirmación de recepción — ${glvCode}`,
+    html: `
+      <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto">
+        <div style="background:#1B2A4A;padding:24px 28px;border-radius:8px 8px 0 0">
+          <h2 style="color:#C9A84C;margin:0;font-size:20px">GLV Services SAS</h2>
+          <p style="color:#94a3b8;margin:4px 0 0;font-size:13px">Confirmación de recepción</p>
+        </div>
+        <div style="background:#f9fafb;padding:28px;border:1px solid #e5e7eb;border-top:none;border-radius:0 0 8px 8px">
+          <p style="color:#374151;font-size:15px;margin-top:0">Estimado/a representante de <strong>${empresa}</strong>,</p>
+          <p style="color:#374151;font-size:14px">Hemos recibido su ${tipoLabel.toLowerCase()}. Su número de referencia es:</p>
+          <div style="text-align:center;margin:20px 0">
+            <span style="font-size:20px;font-weight:700;letter-spacing:0.12em;color:#1B2A4A;background:#fffbe6;padding:10px 20px;border-radius:8px;border:2px solid #C9A84C;display:inline-block">${glvCode}</span>
+          </div>
+          <p style="color:#374151;font-size:14px">Nuestro equipo revisará su solicitud y le responderá por los canales oficiales de GLV Services en un plazo de <strong>1–3 días hábiles</strong>.</p>
+          <hr style="border:none;border-top:1px solid #e5e7eb;margin:20px 0">
+          <p style="color:#9ca3af;font-size:11px;margin:0">GLV Services SAS · <a href="https://www.glvservicesexp.com" style="color:#9ca3af">glvservicesexp.com</a></p>
+        </div>
+      </div>`,
+  });
+}
 
 const escHtml = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-// Aviso al agente asignado manualmente a un lead de cotización. Falla explícitamente (nunca finge un envío).
-// Resolver significa que el servidor SMTP aceptó el mensaje; no prueba entrega en el buzón.
 async function sendQuoteAssignmentEmail(lead, agent) {
   if (!process.env.SMTP_USER || !process.env.SMTP_PASS) throw new Error("SMTP_NOT_CONFIGURED");
   if (!agent || !agent.email) throw new Error("AGENT_EMAIL_MISSING");
@@ -218,4 +280,4 @@ async function sendQuoteAssignmentEmail(lead, agent) {
   });
 }
 
-module.exports = { sendQuoteAssignmentEmail, sendDocumentEmail, sendPasswordResetEmail, sendVerificationCode, sendRegistrationConfirmation };
+module.exports = { sendDocumentEmail, sendPasswordResetEmail, sendVerificationCode, sendRegistrationConfirmation, sendQuoteNotification, sendQuoteAssignmentEmail };

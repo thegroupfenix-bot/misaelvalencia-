@@ -1577,7 +1577,7 @@ function genPDF() {
 function ovWA(){
   var msg=buildOvMsg();
   if(!msg){alert(MSG[currentLang()].noTierWA);return;}
-  return GLVForms.submit('sheep',{extra:{_summary:msg},success:function(result){
+  return _glvBackendFirst('sheep',{extra:{_summary:msg},success:function(result){
     sendToAgent(getSelectedAgent('ov_agent'),'GLV '+result.code,msg+'\nNúmero GLV: '+result.code);
   }});
 }
@@ -1585,7 +1585,7 @@ function ovWA(){
 function ovEmail(){
   var msg=buildOvMsg();
   if(!msg){alert(MSG[currentLang()].noTierWA);return;}
-  return GLVForms.submit('sheep',{extra:{_summary:msg},success:function(result){
+  return _glvBackendFirst('sheep',{extra:{_summary:msg},success:function(result){
 
   }});
 }
@@ -1775,7 +1775,7 @@ function genEggPDF() {
 function eggWA(){
   var msg=buildEggMsg();
   if(!msg){alert(MSG[currentLang()].noMarketWA);return;}
-  return GLVForms.submit('eggs',{extra:{_summary:msg},success:function(result){
+  return _glvBackendFirst('eggs',{extra:{_summary:msg},success:function(result){
     sendToAgent(getSelectedAgent('eg_agent'),'GLV '+result.code,msg+'\nNúmero GLV: '+result.code);
   }});
 }
@@ -1783,7 +1783,7 @@ function eggWA(){
 function eggEmail(){
   var msg=buildEggMsg();
   if(!msg){alert(MSG[currentLang()].noMarketEmail);return;}
-  return GLVForms.submit('eggs',{extra:{_summary:msg},success:function(result){
+  return _glvBackendFirst('eggs',{extra:{_summary:msg},success:function(result){
 
   }});
 }
@@ -1920,14 +1920,12 @@ function modalMsg(s) {
     + '\n\nPor favor enviar precio CIF, specs tecnicas y condiciones de pago.';
 }
 function modalSendWA(){
-  var snap = modalSnapshot();
-  return GLVForms.submit('catalog',{extra:{_product:snap.product},isStale:function(){return snap.seq!==mSeq;},success:function(result){
-    window.open('https://wa.me/573160865294?text='+encodeURIComponent(modalMsg(snap)+'\nNúmero GLV: '+result.code),'_blank');
+  return _glvBackendFirst('catalog',{extra:{_product:mProdName},success:function(result){
+    window.open('https://wa.me/573160865294?text='+encodeURIComponent(modalMsg()+'\nNúmero GLV: '+result.code),'_blank');
   }});
 }
 function modalSendEmail(){
-  var snap = modalSnapshot();
-  return GLVForms.submit('catalog',{extra:{_product:snap.product},isStale:function(){return snap.seq!==mSeq;},success:function(result){
+  return _glvBackendFirst('catalog',{extra:{_product:mProdName},success:function(result){
 
   }});
 }
@@ -1936,7 +1934,7 @@ function modalSendEmail(){
 // GENERAL FORM
 // ════════════════════════════════════════════
 function gnSend(via){
-  return GLVForms.submit('quote',{success:function(result){
+  return _glvBackendFirst('quote',{success:function(result){
     var succ=document.getElementById('genSuccess');
     GLVForms.status(succ,'success',result.code);
     document.getElementById('genForm').style.display='none';
@@ -2044,5 +2042,33 @@ window.addEventListener('scroll', function() {
 </script>
 <script src="/assets/js/glv-forms-config.js"></script>
 <script src="/assets/js/glv-forms.js?v=inline-verification-20261204-utm"></script>
+<script>
+(function () {
+  var GLV_API = 'https://misaelvalencia-production.up.railway.app';
+  var ROOTS = { quote:'genForm', sheep:'tab-ovinos', eggs:'tab-huevos', catalog:'quoteModal', supplier:'prvForm', service:'svcForm', other:'otroForm' };
+  function collectFields(rootId) {
+    var root = rootId && rootId[0]==='.' ? document.querySelector(rootId) : document.getElementById(rootId);
+    if (!root) return {};
+    var out = {};
+    root.querySelectorAll('input,select,textarea').forEach(function(el) {
+      if (el.disabled || el.type==='file' || el.type==='password') return;
+      var key = el.id || el.name;
+      if (key && key !== 'glv_website') out[key] = el.type==='checkbox' ? String(el.checked) : el.value.trim();
+    });
+    return out;
+  }
+  window._glvBackendFirst = function(formType, gasOptions) {
+    var fields = collectFields(ROOTS[formType]);
+    Object.assign(fields, gasOptions && gasOptions.extra || {});
+    fetch(GLV_API + '/cotizacion/request', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({form_type:formType, fields:fields}) })
+    .then(function(r){return r.json();})
+    .then(function(result){
+      if (result && result.ok && result.code) { if (typeof gasOptions.success==='function') gasOptions.success(result); }
+      else { GLVForms.submit(formType, gasOptions); }
+    })
+    .catch(function(){ GLVForms.submit(formType, gasOptions); });
+  };
+}());
+</script>
 </body>
 </html>
