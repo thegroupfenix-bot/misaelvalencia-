@@ -1,4 +1,4 @@
-// Ensayo remoto controlado (staging): UNA cotización ficticia y su reintento a través del gateway HTTPS limitado.
+// Ensayo remoto controlado (staging): UNA cotización y UNA solicitud de proveedor ficticias, cada una con su reintento, a través del gateway HTTPS limitado.
 // Uso: GOS_GATEWAY_URL=https://<gateway-staging> GLV_GOS_BRIDGE_SECRET=<clave de staging> node tests/e2e/staging-bridge-rehearsal.mjs
 // Rechaza hosts de producción y no imprime la clave. Una sola solicitud + un reintento; nunca en bucle.
 import assert from 'node:assert/strict';
@@ -14,4 +14,9 @@ const panel = await fetch(u.origin + '/clients/leads'); assert.equal(panel.statu
 assert.ok([401, 403].includes((await send('/quotes/intake', 'x'.repeat(40))).status), 'clave incorrecta debe rechazarse');
 const a = await send('/quotes/intake'); assert.equal(a.status, 201, JSON.stringify(a.body));
 const b = await send('/quotes/intake'); assert.equal(b.status, 200); assert.equal(b.body.duplicate, true);
-console.log('OK', JSON.stringify({ host: u.hostname, glv: JSON.parse(body).glv_code, creado: 201, reintento: 'duplicate' }));
+// Proveedor (módulo de proveedores): misma garantía, receptor y clave de proveedor propios (SUPPLIER_BRIDGE_SECRET; GLV_GOS_BRIDGE_SECRET_SUPPLIER si difiere).
+const pBody = JSON.stringify({ glv_code: `GLV-PRV-${new Date().getUTCFullYear()}-${String(seq).padStart(6, '0')}`, retry_id: crypto.randomUUID(), kind: 'supplier', empresa: 'PRUEBA TÉCNICA Proveedor Ficticio SA', email: 'prueba-prv@example.invalid', pais: 'Brasil', form: { p_rep: 'Persona Ficticia' } });
+const sendP = async () => { const r = await fetch(u.origin + '/suppliers/intake', { method: 'POST', headers: { 'content-type': 'application/json', 'x-glv-bridge-key': process.env.GLV_GOS_BRIDGE_SECRET_SUPPLIER || key }, body: pBody }); return { status: r.status, body: await r.json().catch(() => ({})) }; };
+const pa = await sendP(); assert.equal(pa.status, 201, JSON.stringify(pa.body));
+const pb = await sendP(); assert.equal(pb.status, 200); assert.equal(pb.body.duplicate, true);
+console.log('OK', JSON.stringify({ host: u.hostname, cotizacion: JSON.parse(body).glv_code, proveedor: JSON.parse(pBody).glv_code, creado: 201, reintento: 'duplicate' }));

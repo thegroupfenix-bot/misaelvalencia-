@@ -1,8 +1,62 @@
-# Validación operativa GOS posterior al PR 179 (PR 180)
+# Entrega a GOS de los formularios públicos tras el PR 181 (PR 180)
 
-- Fecha: 5 de diciembre de 2026. Rama: `claude/gos-verificacion-operativa`. SHA base: `169b95ef01da534831265b548dc1d2947a8a335a` (el SHA del commit de esta ejecución figura en el historial de la rama).
-- Entorno: runner de GitHub Actions, Node 22.23.5 (better-sqlite3 no compila en Node 24), GOS real en SQLite `:memory:`, Code.gs real con Google y correo simulados. Datos ficticios `.invalid`, claves aleatorias por ejecución; ninguna clave registrada.
-- Instrucción: comentario del propietario con marcador `glv-ai-execution` (id 7428944897), verificado en el cuerpo original vía API.
+- Fecha: 5 de diciembre de 2026. Rama: `claude/gos-verificacion-operativa`. Comparado primero con `origin/main` = `b4f5f53` (PR 181 integrado); la rama se fusionó con main sin conflictos. SHA de la fusión previa a esta corrección: `98749d9f8aed82b62c1055d0bdc236e3c40e2dd1` (el SHA del commit de esta ejecución figura en el historial de la rama).
+- Instrucción: comentario del propietario con marcador `glv-ai-execution` (id 7439372122), verificado en el cuerpo original vía API.
+- Entorno: runner de GitHub Actions, Node 22.23.5, GOS real sobre SQLite `:memory:`, correo simulado, datos ficticios `.invalid`. Sin acceso a Railway, Gmail, Apps Script, hoja ni Mailpit: **no se pudo rastrear ningún envío real**.
+
+## Causa (comprobada en código y reproducida)
+1. **Colisión de esquemas.** PR 181 añadió en `db/database.js` una tabla `quote_leads` (columnas `form_type`, `estado`, sin `retry_id`) y `routes/quotes.js` (GOS) crea otra `quote_leads` con `retry_id`, `lead_status`, asignación y aviso. `CREATE TABLE IF NOT EXISTS` no cambia la existente, y `routes/quotes.js` falla al crear su índice: **`SqliteError: no such column: lead_status`**, que es exactamente el fallo de *GOS release verification* del PR 181 (run 47475516280, excepción no capturada en todas las pruebas del backend). Con esa base, `/quotes/intake`, `/quotes/leads` y la asignación no pueden funcionar, y el arranque del servidor cae.
+2. **Ruta directa fuera de GOS.** `/cotizacion/request` guardaba cotizaciones y proveedores en esa tabla antigua (los proveedores con código `GLV-PRV` en `quote_leads`, nunca en `supplier_applications`) y enviaba el correo. Por eso el visitante y el equipo recibían correos con código sin que apareciera nada en GOS.
+3. **Vista.** `api.js` apuntaba `getQuoteLeads` a `/cotizacion/leads` (otro formato: `{ok, leads}`; `QuoteLeadsPanel` espera un arreglo) y no había lectura de proveedores.
+4. `mailStatus: "SENT"` se devolvía sin haber enviado nada.
+
+Clasificación: **no es fallo de guardado de los datos de origen** (la ruta directa sí escribió la fila de PR 181, y esa fila se conserva), **ni de permisos**: es un fallo de esquema/destino (entrega a la tabla equivocada) y de vista. Para alta de cliente, la ruta `/registration/request-code` → `/verify-code` crea el cliente solo tras verificar el código; un código recibido y no verificado no genera registro. Esto no puede confirmarse para el alta real sin acceso (ver bloqueos).
+
+## Corrección
+- `db/legacyPr181.js` + `db/database.js`: si existe `quote_leads` con el esquema de PR 181, se aparta a `quote_leads_pr181_legacy` (sin borrar datos) antes de que GOS cree el suyo.
+- `routes/quotes.js`, `routes/suppliers.js`: la lógica de recepción se extrae a `receiveQuote`/`receiveSupplier` (mismo comportamiento y contrato del puente; compartida con la ruta directa).
+- `utils/formIntake.js` + `routes/quotation.js`: `/cotizacion/request` arma el mismo cuerpo que Code.gs y escribe en `quote_leads` (GOS) o `supplier_applications`. Idempotente por `retry_id`; mismo `retry_id` con otro contenido → 409. Códigos nuevos desde la franja `>= 100000` para no chocar con la numeración de Apps Script. Correo solo en la primera recepción; `mailStatus` ahora es `QUEUED`/`NOT_CONFIGURED`/`ALREADY_SENT`. Se eliminaron las rutas paralelas `/cotizacion/leads`.
+- Reconciliación (`reconcileLegacy`): al arrancar, y manualmente con `node scripts/reconcile-pr181.js`, se importan los originales con su código y hora de recepción, `retry_id` determinista, sin agente y **sin correos**; repetir no duplica. Imprime solo códigos y contadores.
+- `cotizacion.html`, `registro-proveedores.html`: `retry_id` estable por contenido (doble clic o reintento = mismo registro). Sin cambios de diseño, PWA ni controles de instalación.
+- `glv-connect/frontend/src/api.js`: `getQuoteLeads` vuelve a `/quotes/leads`; se añade `getSupplierApplications`.
+- `/health` incluye `commit` (SHA de Railway, dato público) para comprobar qué código atiende los formularios.
+- `tests/e2e/staging-bridge-rehearsal.mjs`: ahora también una solicitud de proveedor y su reintento.
+- `tests/cotizacion.test.js` se sustituye por `tests/form-delivery-pr181.test.js`.
+
+## Evidencia por formulario (local, GOS real, correo simulado)
+| Formulario | Resultado |
+|---|---|
+| Cotización | `GLV-COT-2026-1xxxxx`: 1 fila en `quote_leads`, visible en `/quotes/leads` como `UNASSIGNED`; reintento con el mismo `retry_id` devuelve el mismo código (`duplicate`); otro contenido → 409 |
+| Cotización, asignación manual | `agent_notify_state=ACCEPTED`, 1 aviso al agente; repetir la asignación no reenvía |
+| Proveedor | `GLV-PRV-2026-1xxxxx`: 1 fila en `supplier_applications` (`PENDING_REVIEW`), visible en `/suppliers/applications`; 0 en `quote_leads` |
+| Alta de cliente | código emitido → verificación → 1 cliente; visible en `/clients/leads`; el código no se reutiliza |
+| Caso de referencia `GLV-COT-2026-000006` (sembrado ficticio con esquema PR 181) | tras reconciliar: 1 lead con su código y hora originales (`2026-12-05 03:00:00`), 3 ejecuciones seguidas sin duplicados y 0 correos |
+
+## Resultados de pruebas
+| Comando | Resultado |
+|---|---|
+| Antes de corregir: `node tests/quotes-intake.test.js` | `UNCAUGHT EXCEPTION: no such column: lead_status` (reproduce el fallo de GOS release verification) |
+| `for t in tests/*.test.js; do node $t; done` (backend, como en CI, Node 22) | 27/27 archivos con `# fail 0` y sin excepciones (incluye `form-delivery-pr181` 6/6, `quotes-*`, `suppliers-intake`, `registro-clientes-e2e`, `gos-bridge`, `gos-gateway-e2e`) |
+| `node --test tests/glv-forms.test.cjs` | 41/41 |
+| `node --test tests/gos-bridge-gateway.test.mjs tests/pwa-security.test.mjs tests/deploy-htaccess.test.mjs` | aprobados |
+| `npm run test:pwa` | 2/2 |
+| `node tests/pwa-install-behavior.test.mjs` | **falla** (`desktop appinstalled: installed message`); falla igual sin los cambios de esta ejecución, proviene de main (PR 181) y no forma parte de `test:pwa` ni de CI. No se modificó |
+| `test:pwa-browser`, `test:forms-browser` | no ejecutados: no hay Playwright en el runner. Los cambios en HTML se limitan al `retry_id` en el script de envío |
+| Frontend build (`npm run build`) | no ejecutado localmente; el cambio en `api.js` solo reapunta una ruta y añade un método |
+
+## Bloqueos y accesos que faltan
+1. **Rastreo de los tres envíos reales** (alta, proveedor, `GLV-COT-2026-000006` y los demás): sin acceso. Se necesita (a) Railway: logs del servicio web y `GET /health` (SHA `commit` y hora), (b) lectura de la base de producción o ejecutar `node scripts/reconcile-pr181.js` con copia previa, (c) Gmail/Apps Script: hoja "Registro de envíos" y estado GOS (`CONFIG_MISSING`/`PENDING`/`SENT`/`REJECTED`) de cada código, (d) la hora de cada envío. Sin ello no se puede afirmar qué ruta (directa o respaldo) atendió cada uno ni si el alta llegó a verificarse.
+2. **Recuperación de registros reales:** requiere desplegar esta rama (no se desplegó). Al arrancar con la base de producción, `quote_leads_pr181_legacy` + reconciliación recuperan lo guardado por la ruta directa. Lo que solo exista en la hoja de Apps Script (respaldo) se recupera con `retryPendingGOS`/`backfill*` del PR 179, tras autorizar el puente. El alta de cliente no verificada no existe en GOS; el visitante debe repetir la verificación.
+3. **Staging (Railway GLV GOS Staging, Mailpit, Apps Script aislado):** sin credenciales. Ver `services/glv-forms/STAGING_CONFIG.md`; ejecutar `tests/e2e/staging-bridge-rehearsal.mjs`.
+4. **Datos antiguos con PII sin cifrar:** `quote_leads_pr181_legacy` conserva `campos_json` en claro. Tras verificar la reconciliación, el propietario debe decidir su purga (no se borra automáticamente).
+5. Residual: si el respaldo Apps Script y la ruta antigua emitieron el mismo código con otro contenido, la entrega de Apps Script responde 409 (`REJECTED`, visible); la reconciliación lo lista en `conflict`.
+6. No hay panel de proveedores en el frontend; solo existe el endpoint `/suppliers/applications` (se añadió el método de API). Pendiente de producto.
+
+No se hizo merge, despliegue ni cambios de webhooks o protecciones; no se registraron claves ni datos reales.
+
+---
+
+# Historial: validación operativa GOS posterior al PR 179 (ejecución anterior)
 
 ## Cambios
 - `services/gos-bridge-gateway/` (server.js, Dockerfile, README): gateway HTTPS mínimo para staging. Solo `POST /quotes/intake`, `/clients/kyc`, `/suppliers/intake` y `GET /health`; el resto da 404 sin llegar a GOS. Exige `X-GLV-Bridge-Key` ≥ 32, JSON y cuerpo ≤ 256 KB. No guarda claves.

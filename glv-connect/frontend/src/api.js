@@ -89,10 +89,10 @@ export const api = {
 
   // GOS Leads (KYC pipeline — Sprint 1.5)
   getLeads:            (params = {}) => { const q = new URLSearchParams(params).toString(); return request("GET", `/clients/leads${q ? `?${q}` : ""}`); },
-  // GOS Quote & Supplier Leads — /cotizacion/* (backend-first pipeline)
-  getQuoteLeads:          (params = {}) => { const q = new URLSearchParams(params).toString(); return request("GET", `/cotizacion/leads${q ? `?${q}` : ""}`); },
-  updateQuoteLeadEstado:  (id, estado)  => request("PATCH", `/cotizacion/leads/${id}/estado`, { estado }),
-  // Quote leads — /quotes/* (advanced pipeline with agent assignment)
+  // Leads de cotización y solicitudes de proveedor (formulario público → /quotes/* y /suppliers/*): consulta y asignación manual de agente.
+  // /cotizacion/* es solo la ruta pública de recepción; nunca se lee desde GOS (devuelve otro formato).
+  getQuoteLeads:          (params = {}) => { const q = new URLSearchParams(params).toString(); return request("GET", `/quotes/leads${q ? `?${q}` : ""}`); },
+  getSupplierApplications: ()           => request("GET",   "/suppliers/applications"),
   getQuoteLead:           (id)          => request("GET",   `/quotes/leads/${id}`),
   getQuoteAgents:         ()            => request("GET",   "/quotes/agents"),
   assignQuoteLead:        (id, agentId) => request("PATCH", `/quotes/leads/${id}/assign`, { agent_id: agentId }),

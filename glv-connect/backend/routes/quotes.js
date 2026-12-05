@@ -75,49 +75,56 @@ function canonical(v) {
 }
 const text = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
-router.post("/intake", limiter, bridgeAuth, (req, res) => {
-  try {
-    const b = req.body || {};
-    const raw = JSON.stringify(b);
-    if (raw.length > MAX_BODY) return res.status(413).json({ error: "Payload excede el tamaño máximo permitido." });
-    if (IS_PROD && !pii.isConfigured()) return res.status(503).json({ error: "Servicio temporalmente no disponible." });
-    const { glv_code, retry_id, kind } = b;
-    const empresa = text(b.empresa, 200), email = text(b.email, 254).toLowerCase();
-    if (!/^GLV-COT-\d{4}-\d{6}$/.test(glv_code || "") || !/^[a-f0-9-]{36}$/.test(retry_id || "") || !KINDS.includes(kind)
-      || !empresa || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !b.form || typeof b.form !== "object" || Array.isArray(b.form)) {
-      return res.status(400).json({ error: "Solicitud inválida." });
-    }
-    const utm = {};
-    if (b.utm && typeof b.utm === "object" && !Array.isArray(b.utm)) {
-      for (const k of ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"]) if (typeof b.utm[k] === "string" && b.utm[k]) utm[k] = b.utm[k].slice(0, 200);
-    }
-    const hash = crypto.createHash("sha256").update(canonical(b)).digest("hex");
-    const ip = (req.headers["x-forwarded-for"] || req.ip || "").toString().split(",")[0].trim();
-    let out;
-    db.transaction(() => {
-      const prior = db.prepare("SELECT id, payload_hash, glv_code, retry_id, lead_status FROM quote_leads WHERE glv_code = ? OR retry_id = ?").get(glv_code, retry_id);
-      if (prior) {
-        if (prior.payload_hash !== hash || prior.glv_code !== glv_code || prior.retry_id !== retry_id) {
-          out = { status: 409, body: { error: "Conflicto: el GLV o el identificador ya existen con otro contenido." } };
-          return;
-        }
-        db.prepare("UPDATE quote_leads SET last_seen_at = datetime('now'), receipts = receipts + 1 WHERE id = ?").run(prior.id);
-        out = { status: 200, body: { ok: true, duplicate: true, id: prior.id, glv_code, lead_status: prior.lead_status } };
+// Núcleo compartido por el puente (/quotes/intake), la ruta pública directa (/cotizacion/request) y la reconciliación de PR 181.
+// Devuelve {status, body}; nunca envía correos. Idempotente por glv_code/retry_id.
+function receiveQuote(b, ip, receivedAt) {
+  b = b || {};
+  const raw = JSON.stringify(b);
+  if (raw.length > MAX_BODY) return { status: 413, body: { error: "Payload excede el tamaño máximo permitido." } };
+  if (IS_PROD && !pii.isConfigured()) return { status: 503, body: { error: "Servicio temporalmente no disponible." } };
+  const { glv_code, retry_id, kind } = b;
+  const empresa = text(b.empresa, 200), email = text(b.email, 254).toLowerCase();
+  if (!/^GLV-COT-\d{4}-\d{6}$/.test(glv_code || "") || !/^[a-f0-9-]{36}$/.test(retry_id || "") || !KINDS.includes(kind)
+    || !empresa || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !b.form || typeof b.form !== "object" || Array.isArray(b.form)) {
+    return { status: 400, body: { error: "Solicitud inválida." } };
+  }
+  const utm = {};
+  if (b.utm && typeof b.utm === "object" && !Array.isArray(b.utm)) {
+    for (const k of ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"]) if (typeof b.utm[k] === "string" && b.utm[k]) utm[k] = b.utm[k].slice(0, 200);
+  }
+  const hash = crypto.createHash("sha256").update(canonical(b)).digest("hex");
+  let out;
+  db.transaction(() => {
+    const prior = db.prepare("SELECT id, payload_hash, glv_code, retry_id, lead_status FROM quote_leads WHERE glv_code = ? OR retry_id = ?").get(glv_code, retry_id);
+    if (prior) {
+      if (prior.payload_hash !== hash || prior.glv_code !== glv_code || prior.retry_id !== retry_id) {
+        out = { status: 409, body: { error: "Conflicto: el GLV o el identificador ya existen con otro contenido." } };
         return;
       }
-      const data = pii.isConfigured() ? pii.encrypt(raw) : raw;
-      const id = db.prepare(`INSERT INTO quote_leads
-        (glv_code, retry_id, kind, company, contact_name, email, phone, destination, product, quantity, source, utm, payload_hash, data)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-        glv_code, retry_id, kind, empresa, text(b.contacto, 200), email, text(b.tel, 80), text(b.destino, 200),
-        text(b.producto, 300), text(b.cantidad, 120), text(b.source, 200), Object.keys(utm).length ? JSON.stringify(utm) : null, hash, data
-      ).lastInsertRowid;
-      db.prepare("INSERT INTO audit_log (username, action, doc_id, ip) VALUES ('WEB_PORTAL', 'QUOTE_LEAD_RECEIVED', ?, ?)").run(glv_code, ip);
-      const mgr = db.prepare("SELECT id FROM users WHERE role IN ('COMMERCIAL_MANAGER','COMMERCIAL_DIRECTOR') AND active = 1 ORDER BY id LIMIT 1").get();
-      db.prepare("INSERT INTO tasks (title, description, priority, assigned_to, created_by, status) VALUES (?, ?, 'medium', ?, ?, 'pending')")
-        .run(`QUOTE LEAD — ASIGNAR AGENTE — ${glv_code}`, "Solicitud de cotización recibida sin agente. Asignación manual pendiente; sin datos personales en esta tarea.", mgr ? mgr.id : null, mgr ? mgr.id : null);
-      out = { status: 201, body: { ok: true, id, glv_code, lead_status: "UNASSIGNED" } };
-    }).immediate();
+      db.prepare("UPDATE quote_leads SET last_seen_at = datetime('now'), receipts = receipts + 1 WHERE id = ?").run(prior.id);
+      out = { status: 200, body: { ok: true, duplicate: true, id: prior.id, glv_code, lead_status: prior.lead_status } };
+      return;
+    }
+    const data = pii.isConfigured() ? pii.encrypt(raw) : raw;
+    const id = db.prepare(`INSERT INTO quote_leads
+      (glv_code, retry_id, kind, company, contact_name, email, phone, destination, product, quantity, source, utm, payload_hash, data, received_at, last_seen_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), COALESCE(?, datetime('now')))`).run(
+      glv_code, retry_id, kind, empresa, text(b.contacto, 200), email, text(b.tel, 80), text(b.destino, 200),
+      text(b.producto, 300), text(b.cantidad, 120), text(b.source, 200), Object.keys(utm).length ? JSON.stringify(utm) : null, hash, data, receivedAt || null, receivedAt || null
+    ).lastInsertRowid;
+    db.prepare("INSERT INTO audit_log (username, action, doc_id, ip) VALUES ('WEB_PORTAL', 'QUOTE_LEAD_RECEIVED', ?, ?)").run(glv_code, ip || "");
+    const mgr = db.prepare("SELECT id FROM users WHERE role IN ('COMMERCIAL_MANAGER','COMMERCIAL_DIRECTOR') AND active = 1 ORDER BY id LIMIT 1").get();
+    db.prepare("INSERT INTO tasks (title, description, priority, assigned_to, created_by, status) VALUES (?, ?, 'medium', ?, ?, 'pending')")
+      .run(`QUOTE LEAD — ASIGNAR AGENTE — ${glv_code}`, "Solicitud de cotización recibida sin agente. Asignación manual pendiente; sin datos personales en esta tarea.", mgr ? mgr.id : null, mgr ? mgr.id : null);
+    out = { status: 201, body: { ok: true, id, glv_code, lead_status: "UNASSIGNED" } };
+  }).immediate();
+  return out;
+}
+
+router.post("/intake", limiter, bridgeAuth, (req, res) => {
+  try {
+    const ip = (req.headers["x-forwarded-for"] || req.ip || "").toString().split(",")[0].trim();
+    const out = receiveQuote(req.body, ip);
     return res.status(out.status).json(out.body);
   } catch (e) {
     console.error("[POST /quotes/intake]", e.message);
@@ -232,5 +239,7 @@ router.post("/leads/:id/notify-agent", requireLevel(70), async (req, res) => {
   }
 });
 
+router.receiveQuote = receiveQuote;
+router.canonical = canonical;
 module.exports = router;
 module.exports.notifyAgent = notifyAgent;

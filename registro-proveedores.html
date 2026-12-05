@@ -976,7 +976,10 @@ window.addEventListener('scroll', function(){
   window._glvBackendFirst = function(formType, gasOptions) {
     var fields = collectFields(ROOTS[formType] || formType);
     Object.assign(fields, gasOptions && gasOptions.extra || {});
-    fetch(GLV_API + '/cotizacion/request', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({form_type:formType, fields:fields}) })
+    // Un retry_id estable por contenido: reintentos o doble clic devuelven el mismo código y no crean otro registro en GOS.
+    var memo = (window._glvRetryIds = window._glvRetryIds || {}), key = formType + '|' + JSON.stringify(fields);
+    if (!memo[key]) memo[key] = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, function(){ return (Math.random()*16|0).toString(16); });
+    fetch(GLV_API + '/cotizacion/request', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({form_type:formType, fields:fields, retry_id:memo[key]}) })
     .then(function(r){return r.json();})
     .then(function(result){
       if (result && result.ok && result.code) { if (typeof gasOptions.success==='function') gasOptions.success(result); }

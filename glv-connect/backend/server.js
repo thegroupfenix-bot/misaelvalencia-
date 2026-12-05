@@ -130,7 +130,8 @@ app.get("/health", (_req, res) => {
     dbInfo = { media_assets: mediaCount, users: userCount };
     try { dbInfo.migrations = db.getMigrationStatus(); } catch (_) {}
   } catch (e) { dbInfo = { error: e.message }; }
-  res.json({ ok: true, ts: new Date().toISOString(), build: BUILD_TS, db: dbInfo });
+  // commit: SHA desplegado por Railway (dato público de versión, sin secretos) para comprobar qué código atiende los formularios.
+  res.json({ ok: true, ts: new Date().toISOString(), build: BUILD_TS, commit: (process.env.RAILWAY_GIT_COMMIT_SHA || process.env.GIT_COMMIT_SHA || "").slice(0, 40) || null, db: dbInfo });
 });
 
 // API routes
@@ -148,6 +149,11 @@ app.use("/admin",        adminLimiter, adminRouter);
 app.use("/clients",      clientsRouter);
 app.use("/suppliers",    require("./routes/suppliers"));
 app.use("/quotes",       require("./routes/quotes"));
+// Reconciliación idempotente (sin correos) de los envíos guardados con el esquema de PR 181 → tablas de GOS.
+try {
+  const rec = require("./utils/formIntake").reconcileLegacy(require("./db/database"));
+  if (rec.found) console.log(`[PR181 reconcile] encontrados=${rec.found} creados=${rec.created} ya_existentes=${rec.duplicate} conflictos=${rec.conflict.join(",") || 0} invalidos=${rec.invalid.join(",") || 0}`);
+} catch (e) { console.error("[PR181 reconcile] error:", e.message); }
 app.use("/operations",   operationsRouter);
 app.use("/finance",      financeRouter);
 app.use("/tasks",        tasksRouter);
