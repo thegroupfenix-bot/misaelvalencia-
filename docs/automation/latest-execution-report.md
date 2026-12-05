@@ -671,3 +671,28 @@ Equivalente a `test:pwa-browser`: las tres pruebas del script se ejecutaron indi
 - `registro-clientes-verification-browser.test.mjs` y `cotizacion-quote-panel-browser.test.mjs` (`test:forms-browser`, fuera del alcance pedido) agotan el tiempo de espera (`[data-glv-verification]`, `waitForFunction`). Fallan igual sin mis cambios (verificado con `git stash`), así que no proceden de este commit; quedan pendientes de análisis. La regresión de `registro-clientes.html` se cubrió con el análisis estático (sin overlay/fixed inset) y con `npm run test:pwa`.
 - Playwright no está en el repo; se instaló `playwright-core` en `/tmp` y se usó `/usr/bin/chromium`.
 - No hubo merge ni despliegue.
+
+## PWA en Registro de Proveedores y registro-clientes.html
+
+- **SHA base:** `412853d` (el SHA del commit resultante figura en el historial de la rama).
+- **Entorno:** runner GitHub Actions, Node 22, `playwright-core` instalado en `/tmp` y `/usr/bin/chromium`. Sin datos reales ni correos.
+- **Hallazgo:** ambas páginas carecían de botón, menú móvil y guía de instalación.
+
+### Cambios
+- `registro-proveedores.html` y `registro-clientes.html`: se reutiliza el patrón de `cotizacion.html`: botón `#pwa-install-nav-btn` en escritorio, `#navHamburger` con panel acotado `#mobMenuOverlay` y botón `#mobInstallBtn` en móvil, guía en el flujo `#pwaGuide` (genérica y pasos Safari iPhone/iPad/iPadOS), `beforeinstallprompt` solo mediante clic, y ocultación en modo instalado o con `appinstalled`. Sin modal, backdrop ni `position:fixed` propio. El formulario, el envío y la verificación no se tocaron.
+- `tests/registro-pwa-browser.test.mjs` (nuevo, 18 comprobaciones, 9 por página) y agregado a `test:pwa-browser`.
+- `tests/pwa-security.test.mjs`: la expectativa antigua prohibía `beforeinstallprompt` en `registro-clientes.html`; ahora exige el contrato de instalación en ambas páginas y rechaza modal, backdrop, `fixed`/`inset:0` y bloqueo de scroll.
+
+### Resultados
+| Comando | Resultado |
+|---|---|
+| `npm run test:pwa` | 2/2 |
+| `node tests/registro-pwa-browser.test.mjs` | 18/18 (escritorio, 320 y 390 px, iPhone, iPadOS, standalone, appinstalled, sin overlay) |
+| `node tests/pwa-install-behavior.test.mjs` | aprobado |
+| `node tests/glv-forms.test.cjs` | aprobado |
+| `pwa-install-browser`, `cotizacion-pwa-browser`, `estructura-corporativa-pwa-browser` | 6/6, 9/9, 8/8 |
+
+### Limitaciones
+- La prueba de navegador comprueba que el formulario sigue presente y operable con la guía abierta, pero no repite el envío completo: `registro-clientes-verification-browser` y `cotizacion-quote-panel-browser` ya agotaban el tiempo de espera antes de este cambio y no se reanalizaron.
+- Playwright no está en el repo; la prueba requiere `PLAYWRIGHT_CORE` y `CHROME_PATH`.
+- No hubo merge ni despliegue.
