@@ -471,3 +471,43 @@ Requisito previo: secuencia de secretos y publicación descrita en la sección d
 1. **Alta** (`https://glvservicesexp.com/registro-clientes`): completar con datos ficticios y el correo del propietario → llega el código al buzón real → confirmarlo → anotar el número `GLV-CL-…`. Verificar: hoja `Clientes` con `Estado GOS=SENT`; en GOS `GET /clients/leads` muestra un solo cliente con ese número, expediente en `/clients/:id/kyc-data` y una tarea `KYC REVIEW REQUIRED — <número>`; llegaron en el buzón el aviso interno, el de contabilidad y la confirmación al solicitante (MailApp solo prueba aceptación, no entrega: confirmar visualmente).
 2. **Cotización** (`/cotizacion`): enviar una con el mismo buzón → un lead `quote_leads` sin agente; aviso a `serviciosglvsas@gmail.com` visible en el buzón; asignar manualmente por `PATCH /quotes/leads/:id/assign` y comprobar el correo al agente (sin interfaz GOS en este repositorio todavía).
 3. Si algo falta: `retryPendingGOS()` y `retryPendingNotices()` desde el editor; no repetir envíos a clientes reales.
+
+## Validación del recorrido comercial completo de cotizaciones (PR179)
+
+**Código:** `7731d04` (mapeo real de campos, 1500 recorridos, interfaz GOS) integrado con los commits de la ejecución PWA `aa92a5b`, `8646dda` y `5905268` mediante el merge `790b703`. Este informe se publica en el commit siguiente. Sin merge a `main`, sin despliegue, sin cambios de secretos, automatizaciones ni webhooks.
+
+### Defecto encontrado al contrastar con los campos reales de los formularios
+`GLV_QUOTE_MAP` de `Code.gs` buscaba claves que los formularios no envían (`ov_producto`, `ov_cantidad`, `ov_destino`, `ov_pais`, `eg_producto`, `eg_cantidad`, `eg_destino`, `eg_pais`, `m_cantidad`, `cantidad`). Los formularios reales envían `ov_a` (animales), `ov_d` (destino), `ov_r` (raza), `eg_fcl`, `eg_tipo`, `_summary` (con la línea «Mercado:»), `m_d`, `_product` y, en la portada, `division`/`destino`/`mensaje`. Con el mapeo anterior, en ovinos y huevos el lead llegaba sin cantidad ni destino. Corregido: ovinos `quantity=ov_a`, `destination=ov_d`; huevos `quantity=eg_fcl + " FCL"` y destino tomado de «Mercado:» en `_summary`; catálogo y portada usan `m_d`/`destino`. La portada y el catálogo no tienen campo de cantidad; la cantidad queda en `mensaje`/`m_d` (texto libre) y en el cuerpo cifrado completo del lead. No se modificó ningún HTML.
+
+### Pruebas ejecutadas (Node 22.23.5, dependencias del lockfile con `npm ci`, Chromium del sistema; datos ficticios `example.invalid`; correo simulado)
+`glv-connect/backend/tests/quotes-journeys.test.js`: **1500 recorridos aislados, 1500 aprobados, 0 fallos**.
+
+| Variante | Recorridos | limpio | GOS 503 | GOS red | recibo perdido | cuota correo | clave ausente | correo interno falla |
+|---|---|---|---|---|---|---|---|---|
+| general (`quote`) | 300 | 43 | 43 | 43 | 43 | 43 | 43 | 42 |
+| ovinos (`sheep`) | 300 | 43 | 43 | 43 | 43 | 43 | 43 | 42 |
+| huevos (`eggs`) | 300 | 43 | 43 | 43 | 43 | 43 | 43 | 42 |
+| catálogo (`catalog`) | 300 | 43 | 43 | 43 | 43 | 43 | 43 | 42 |
+| inicio (`home`) | 300 | 43 | 43 | 43 | 43 | 43 | 43 | 42 |
+| **Total** | **1500** | | | | | | | |
+
+Cada recorrido, con una instancia nueva de `Code.gs` y claves de formulario verificadas contra el HTML publicado (`cotizacion.html`, `index.html`): firma y envío → fila única en `Cotizaciones` → un solo aviso interno a `serviciosglvsas@gmail.com` (nunca duplicado) → puente con la falla inducida y su recuperación → receptor real `POST /quotes/intake` (envíos que llegaron + repetición concurrente: exactamente una creación, el resto `duplicate`; contenido distinto → 409; clave incorrecta → 401) → **un único lead visible** en GOS, sin agente → permisos (COMPLIANCE ve el listado sin correo y no ve contacto ni asigna; agente sin correo rechazado) → asignación manual por el director con solicitudes concurrentes → exactamente un aviso al agente (cada 7.º recorrido con fallo SMTP inducido y recuperación por `notify-agent`) → un reintento posterior no duplica. Totales finales: 1500 leads únicos y 1500 avisos a agente (uno por lead). El 14 % de recorridos con «correo interno falla» deja el registro en REVISIÓN manual (no hay reenvío automático, por diseño) y el lead llega igualmente a GOS.
+
+Otras suites en el árbol integrado: backend por archivo 376 aprobadas / 0 fallos (incluye `quotes-intake` 9, `quotes-e2e` 1, `registro-clientes-e2e` 2, `kyc-*`, proveedores); `tests/glv-forms.test.cjs` 38/38; `npm run test:pwa` 2/2; navegador: `pwa-install-browser` 6/6, `estructura-corporativa-pwa-browser` 8/8, `cotizacion-pwa-browser` 9/9, `gacc-presence-browser` 24 grupos, `registro-clientes-verification-browser` 3 viewports, `cotizacion-quote-panel-browser` 3 viewports. `vite build` del frontend OK.
+
+### Interfaz GOS (antes solo API)
+- Ruta: menú lateral **«Leads de cotización»** (vista `quote-leads`, `QuoteLeadsPanel.jsx`), visible para los roles GOS existentes.
+- Consulta: COMPLIANCE y superiores (nivel 65+): listado con filtros por GLV/empresa, estado y tipo, sin correo ni teléfono. Detalle con contacto y asignación: nivel 70+ (`COMMERCIAL_DIRECTOR` y superiores).
+- Asignación manual: seleccionar agente activo con correo corporativo → «Asignar y avisar» (`PATCH /quotes/leads/:id/assign`) → estado del aviso visible (Aceptado por SMTP / Falló) y botón «Reintentar aviso» (`POST …/notify-agent`). «Aceptado» no prueba entrega en el buzón.
+- API añadida: `GET /quotes/leads?q=&status=&kind=` y `GET /quotes/agents` (nivel 70+). No se probó la pantalla en un navegador contra un backend real; solo compila (`vite build`) y su API se prueba por separado.
+
+### Impedimentos y limitaciones exactos
+- **Versión de Node:** el proyecto no fija `.nvmrc`; CI usa Node 20 (`validate-pr`, `build-frontend`) y 22 (`forms-validation`); `nixpacks.toml` usa `nodejs_20`. Node 20 no está en este ejecutor. En Node 24, `better-sqlite3@9.6.0` no compila; en Node 22.23.5 `npm ci` con el lockfile sí funciona y es lo usado aquí. La ejecución previa de Node 24 con `better-sqlite3@12 --no-save` queda sustituida por esta.
+- `node --test tests/*.test.js` (ejecutor de Node 22) falla en siete archivos antiguos con «Unable to deserialize cloned data» por el volumen de registro de peticiones; no es un fallo de aserciones (ejecutados uno a uno pasan). La prueba nueva silencia ese registro para no agravar el problema.
+- Apps Script, hoja, MailApp, SMTP y GOS son simulados: no se probó entrega real en buzón, ni staging, ni `glvservicesexp.com`. Safari real sigue sin probarse. Producción NO se declara operativa.
+
+### Pasos verificables en staging (no ejecutados)
+1. En Railway (staging): `QUOTE_BRIDGE_SECRET`, `KYC_BRIDGE_SECRET` y `SUPPLIER_BRIDGE_SECRET` con el mismo valor ≥32 caracteres que `GLV_GOS_BRIDGE_SECRET` de Apps Script, más SMTP y `PII_ENCRYPTION_KEY`. Publicar primero el backend GOS y después `Code.gs`.
+2. Enviar UNA cotización controlada por cada variante (general, ovinos, huevos, catálogo, inicio) con datos ficticios y correo propio. Comprobar fila en `Cotizaciones`, estado GOS `SENT`, aviso en `serviciosglvsas@gmail.com` (la entrega en buzón se confirma mirando el buzón, no el registro).
+3. Entrar a GOS → «Leads de cotización»: ver un único lead «Sin asignar» con producto, cantidad, destino y UTM; asignar un agente de prueba con correo propio; comprobar «Aceptado por SMTP» y el correo recibido; repetir «Asignar» y «Reintentar aviso» y confirmar que no llega un segundo correo.
+4. Producción: solo una cotización controlada, sin envíos masivos, tras superar staging.
