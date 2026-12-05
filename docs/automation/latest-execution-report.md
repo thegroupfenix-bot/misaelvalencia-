@@ -750,3 +750,34 @@ Equivalente a `test:pwa-browser`: las tres pruebas del script se ejecutaron indi
 - `registro-clientes-verification-browser` y `cotizacion-quote-panel-browser` siguen sin ejecutarse/analizarse (ya fallaban antes).
 - Playwright no está en el repo; se requiere `PLAYWRIGHT_CORE` y `CHROME_PATH`.
 - No hubo merge ni despliegue.
+
+## Ejecución sobre c7ae5cc: desbloqueo de PR 180 (verificación local)
+
+- Marcador `glv-ai-execution` verificado en el cuerpo original del comentario 7440627307 (API de GitHub).
+- SHA base: `c7ae5cc`. Entorno: Node 22.23.5 (Node 24 no compila `better-sqlite3`), datos ficticios, correo simulado.
+- No hubo cambios de código: no se encontró ningún fallo reproducible.
+
+### Validaciones `action_required`
+Las ejecuciones 47532002791 (GLV forms validation) y 47532002794 (Website validation) están en `action_required`: GitHub exige aprobación manual de un mantenedor para workflows de un PR de bot. Este runner no puede aprobarlas ni relanzarlas. Se ejecutaron localmente los checks afectados:
+
+| Check | Resultado |
+|---|---|
+| `node --test tests/glv-forms.test.cjs tests/gos-bridge-gateway.test.mjs` | 42/42 |
+| `node --check assets/js/glv-forms.js` y `glv-forms-config.js` | OK |
+| `npm run test:pwa` | 2/2 |
+| `tests/pwa-install-behavior.test.mjs` | aprobada |
+| Backend `tests/*.test.js` (como en CI, tras `npm ci`) | todos aprobados |
+| `form-delivery-pr181.test.js` | 6/6 |
+| `gos-gateway-e2e.test.js` | aprobada |
+
+No se ejecutaron localmente los pasos en línea de `website-validation.yml` ni `build-frontend`.
+
+### Tres formularios y reconciliación
+Cubiertos solo en entorno aislado local (SQLite temporal, SMTP simulado) por `form-delivery-pr181` y `gos-gateway-e2e`: un registro por envío en `quote_leads` (cotización), `supplier_applications` (proveedor) y clientes/KYC (alta); reintentos sin duplicados; aviso al agente tras asignación manual sin reenvío. La reconciliación se probó sobre una base temporal con fila ficticia: conserva código y hora originales, no duplica y no envía correos. No existe modo "dry-run" de solo lectura en `scripts/reconcile-pr181.js`; no se añadió en esta ejecución.
+
+### Bloqueos exactos y pasos restantes
+1. Un mantenedor debe aprobar las dos ejecuciones `action_required` en la pestaña Actions.
+2. Staging real: faltan credenciales de Railway, Mailpit y la copia aislada de Apps Script (el runner no tiene ninguno). Después ejecutar `tests/e2e/staging-bridge-rehearsal.mjs`.
+3. Reconciliación sobre datos reales: requiere una copia de la base de producción; sin ella no se verificó.
+4. Instalabilidad PWA en HTTPS real y Safari: tras el despliegue autorizado.
+5. No se hizo merge, despliegue ni cambios de webhooks o secretos.
