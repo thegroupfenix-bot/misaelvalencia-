@@ -1,3 +1,42 @@
+# Validación operativa GOS posterior al PR 179 (PR 180)
+
+- Fecha: 5 de diciembre de 2026. Rama: `claude/gos-verificacion-operativa`. SHA base: `169b95ef01da534831265b548dc1d2947a8a335a` (el SHA del commit de esta ejecución figura en el historial de la rama).
+- Entorno: runner de GitHub Actions, Node 22.23.5 (better-sqlite3 no compila en Node 24), GOS real en SQLite `:memory:`, Code.gs real con Google y correo simulados. Datos ficticios `.invalid`, claves aleatorias por ejecución; ninguna clave registrada.
+- Instrucción: comentario del propietario con marcador `glv-ai-execution` (id 7428944897), verificado en el cuerpo original vía API.
+
+## Cambios
+- `services/gos-bridge-gateway/` (server.js, Dockerfile, README): gateway HTTPS mínimo para staging. Solo `POST /quotes/intake`, `/clients/kyc`, `/suppliers/intake` y `GET /health`; el resto da 404 sin llegar a GOS. Exige `X-GLV-Bridge-Key` ≥ 32, JSON y cuerpo ≤ 256 KB. No guarda claves.
+- `glv-connect/backend/tests/gos-gateway-e2e.test.js`: ensayo con HTTP real (Code.gs → gateway → GOS real).
+- `tests/gos-bridge-gateway.test.mjs`: pruebas del gateway.
+- `tests/e2e/staging-bridge-rehearsal.mjs`: ensayo remoto controlado (1 cotización ficticia + 1 reintento); rechaza hosts de producción.
+- `services/glv-forms/STAGING_CONFIG.md`: configuración reproducible de Apps Script y Railway.
+- `glv-connect/backend/tests/gos-bridge.test.js`: corregida la prueba 1, desactualizada tras el PR 179: sin puente aprobado no hay llamada, pero la fila queda `CONFIG_MISSING` y se registra `BRIDGE_NOT_ENABLED`/`BRIDGE_SECRET_MISSING`. El código de producción no cambió.
+
+## Resultados
+| Comando | Resultado |
+|---|---|
+| `node tests/gos-gateway-e2e.test.js` (backend) | 1/1 aprobado |
+| `for t in tests/*.test.js; do node $t; done` (backend, como en CI; incluye quotes-e2e, registro-clientes-e2e con 300 recorridos, gos-bridge) | todos aprobados |
+| `node --test tests/glv-forms.test.cjs tests/gos-bridge-gateway.test.mjs` | 42/42 |
+| `npm run test:pwa` | 2/2 |
+| `node tests/e2e/staging-bridge-rehearsal.mjs` sin variables | sale con código 2: BLOQUEADO (sin gateway ni clave de staging) |
+
+## Evidencias del ensayo aislado
+- Cotización: `GLV-COT-2026-008101`. Aviso interno primero; puente 503 y reintento idéntico; clave incorrecta → 401; 1 lead (`UNASSIGNED`, sin agente), el reenvío responde 200 `duplicate`; asignación manual → aviso al agente enviado (1).
+- Alta: `GLV-CL-2026-008201`. Sin verificar no hay llamada a GOS; código → verificación → GLV único; 3 correos; Leads/KYC: 1 cliente, 1 expediente, 1 tarea tras 3 entregas; lo entregado no se reenvía.
+- Gateway: `/clients/leads`, `/quotes/leads`, `/auth/login` y `/` → 404.
+- Regresión PWA: `test:pwa` aprobado. No se modificó HTML ni PWA; las pruebas de navegador (`test:pwa-browser`) no se ejecutaron.
+
+## Bloqueos concretos (no resueltos)
+1. **Staging Railway:** el runner no tiene credenciales de Railway. Falta (a) desplegar `services/gos-bridge-gateway` como servicio público con `GOS_UPSTREAM_URL` apuntando a `gos-pr179-validacion-privada`, (b) claves nuevas de staging en GOS y en Apps Script. Mailpit real no fue accesible: el correo se simuló.
+2. **Apps Script:** sin acceso a la copia aislada; falta la autorización `script.external_request` y las propiedades de `STAGING_CONFIG.md`.
+3. **Producción:** no se envió ninguna solicitud. Requiere clave propia, `GLV_GOS_LIVE_APPROVED=YES` y aprobación expresa del propietario. Pendiente.
+4. Una vez resueltos 1 y 2: ejecutar `tests/e2e/staging-bridge-rehearsal.mjs` y una solicitud por formulario.
+
+No se hizo merge, despliegue, cambios de webhooks ni de protecciones.
+
+---
+
 # Ejecución: Portal de Clientes GLV
 
 ## Alcance añadido
