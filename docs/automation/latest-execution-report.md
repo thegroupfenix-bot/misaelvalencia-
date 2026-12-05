@@ -647,3 +647,27 @@ Poner `GLV_GOS_BRIDGE` ≠ `ENABLED` (o retirar la clave): las filas pasan a `CO
 
 ### Accesos faltantes / no probado
 Apps Script real, MailApp, SMTP y buzón real, Railway y secretos (no consultados ni modificados), staging, producción, Safari real. Producción no se declara operativa. Sin cambios en webhooks ni automatizaciones; sin merge ni despliegue.
+
+## Corrección de `tests/pwa-install-behavior.test.mjs` (PR 180)
+
+- **Base:** 96f36ec. Marcador `glv-ai-execution` verificado en el cuerpo original del comentario 7439599254 (vía API; GitHub lo oculta en la vista).
+- **Causa:** expectativa obsoleta, no defecto de comportamiento. El simulador `node:vm` modelaba el DOM antiguo de `index.html` (avisos `pwa-install-hint`/`pwa-ios-hint` creados dinámicamente, botón móvil inyectado y mensaje "ya está instalado"). El marcado actual (desde PR 179/181) usa `#pwa-install-nav-btn`, `#mobInstallBtn` en `#mob-pwa-slot`, una guía en el flujo `#pwaGuide` conmutada con `hidden` y, al instalar, oculta controles. El script de `index.html` es correcto, por lo que no se modificó. Los navegadores reales ya lo confirmaban.
+- **Corrección:** se reescribió la prueba con un DOM simulado fiel al marcado actual, sin omitir cobertura: `appinstalled` en las 3 plataformas, guía abierta + instalación, inicio standalone (`display-mode` y `navigator.standalone`), escritorio (botón visible, guía genérica sin evento, prompt nativo solo tras clic, uso único, rechazo/aceptación, Esc), iPhone/iPad/iPadOS escritorio (pasos Safari), menú móvil (alternar, cerrar, Esc, clic exterior, botón de instalar, sin bloqueo de scroll) y análisis estático de ausencia de modal/backdrop/overlay completo en `index`, `cotizacion`, `registro-proveedores`, `registro-clientes`, `estructura-corporativa` y `portal-clientes`.
+- **Archivos:** `tests/pwa-install-behavior.test.mjs`, este informe.
+
+### Resultados (Node 24.22.3, Chromium del runner + playwright-core temporal fuera del repo)
+| Comando | Resultado |
+|---|---|
+| `node tests/pwa-install-behavior.test.mjs` | aprobado (25 comprobaciones) |
+| `npm run test:pwa` | 2/2 |
+| `tests/pwa-install-browser.test.mjs` (index) | 6/6 |
+| `tests/estructura-corporativa-pwa-browser.test.mjs` | 8/8 |
+| `tests/cotizacion-pwa-browser.test.mjs` | 9/9 |
+| `tests/proveedores-reception-browser.test.mjs` | ejecuta, 1 registro por envío en los 3 tipos |
+
+Equivalente a `test:pwa-browser`: las tres pruebas del script se ejecutaron individualmente y pasaron.
+
+### Limitaciones
+- `registro-clientes-verification-browser.test.mjs` y `cotizacion-quote-panel-browser.test.mjs` (`test:forms-browser`, fuera del alcance pedido) agotan el tiempo de espera (`[data-glv-verification]`, `waitForFunction`). Fallan igual sin mis cambios (verificado con `git stash`), así que no proceden de este commit; quedan pendientes de análisis. La regresión de `registro-clientes.html` se cubrió con el análisis estático (sin overlay/fixed inset) y con `npm run test:pwa`.
+- Playwright no está en el repo; se instaló `playwright-core` en `/tmp` y se usó `/usr/bin/chromium`.
+- No hubo merge ni despliegue.
