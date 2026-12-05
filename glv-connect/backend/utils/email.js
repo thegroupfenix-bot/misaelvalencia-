@@ -191,7 +191,6 @@ async function sendRegistrationConfirmation(to, glvCode, empresa, lang) {
   });
 }
 
-<<<<<<< HEAD
 async function sendQuoteNotification(to, glvCode, empresa, formType, fields) {
   if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
     console.warn("[email] SMTP not configured — quote notification not sent for:", glvCode);
