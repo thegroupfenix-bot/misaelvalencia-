@@ -422,3 +422,52 @@ Nota de entorno: `better-sqlite3@9` no compila en Node 24 en este ejecutor; para
 
 ### No verificado / pendiente
 Producción **no** declarada operativa. Sin probar: hoja y MailApp reales, SMTP real, entrega en buzón, staging, Railway real, interfaz de GOS para asignar (no existe en este repositorio), traducciones, mapeo exacto de cantidad/destino de `sheep`/`eggs`/`catalog` (se usan `_summary`/`_product` y claves candidatas; ajustar tras ver datos reales).
+
+## Cobertura PWA de cotizacion.html (PR179, auditado af98ffb)
+
+- **SHA del código:** `aa92a5b` (sobre `af98ffb`).
+- **Archivos:** `cotizacion.html` (botón de escritorio en la barra, botón de hamburguesa con panel acotado y botón dentro del menú móvil, guía integrada en el flujo y cerrable, script de instalación), `tests/cotizacion-pwa-browser.test.mjs` (nuevo), `package.json` (`test:pwa-browser` incluye la prueba nueva).
+- **Comportamiento:** el prompt nativo (`beforeinstallprompt`) solo se usa tras el clic. Sin prompt se muestra una guía breve no bloqueante: pasos de Safari para iPhone, iPad e iPadOS de escritorio, y una guía genérica en otros navegadores. En modo standalone y con `appinstalled` se ocultan ambos botones y la guía. Sin modal, backdrop ni capa fija a pantalla completa. El flujo de cotización (pestañas y formularios) no cambió.
+- **Comandos** (Node 24.22.3, Chromium del sistema, `playwright-core` en `/tmp/pw`, fuera del repo): `npm run test:pwa` → 2/2. `npm run test:pwa-browser` → 6/6, 8/8 (estructura-corporativa) y 9/9 (cotizacion, a 1280, 390 y 320 px). `npm run test:forms-browser` → registro-clientes 3/3 viewports y cotización en panel 3/3 más cambio A→B 3/3. `npm run test:gacc` → sin fallos.
+- **Nota:** un primer intento de la prueba nueva falló por una aserción mía (`overflow-x:hidden` previo del `body`); corregí la aserción para comprobar el estilo en línea. No hubo cambio de comportamiento.
+- **Pendiente:** Safari real en iPhone/iPad, revisión nativa de las traducciones de la guía, `test:suppliers` y las pruebas del backend no se reejecutaron (sin cambios en ese código). Lo pendiente de activación sigue como en las secciones anteriores.
+- No se hizo merge, despliegue, ni cambios en secretos, automatizaciones o webhooks.
+
+## Validación del recorrido de registro-clientes.html (PR179, base 8646dda)
+
+Base de código verificada: `8646dda` (incluye `ebcc822` cotizaciones/GOS, `aa92a5b` PWA en cotizacion.html). Este informe no se declara producción operativa; el SHA del commit que añade la prueba figura en el historial de la rama (`git log -1 -- glv-connect/backend/tests/registro-clientes-e2e.test.js`).
+
+### Prueba nueva (archivo aparte, sin tocar los de cotización/PWA)
+`glv-connect/backend/tests/registro-clientes-e2e.test.js`. Carga el `Code.gs` real en `vm` con hoja, MailApp, UrlFetchApp y cerrojo simulados (almacenamiento aislado por recorrido, contador `SEQ_CL_<año>` propio) y envía el payload exacto que produce `Code.gs` al receptor real `POST /clients/kyc` (SQLite en memoria). Los campos son los de los `id="k_*"` de `registro-clientes.html` (coinciden con `GLV_SCHEMA.client`). Datos `example.invalid`; ningún correo real.
+Comando: `cd glv-connect/backend && RESULT_FILE=/tmp/r.json node --test tests/registro-clientes-e2e.test.js` (`REGISTRO_JOURNEYS` cambia el total).
+
+Por recorrido se comprueba: formulario → PENDIENTE sin número, un solo correo (OTP), sin llamada al puente → confirmación → número `GLV-CL-<año>-<SEQ+1>` único → tres correos finales (interno, contabilidad, solicitante) con el número y sin el código → fila `Estado GOS=SENT` → reintentos del formulario y `retryPendingGOS_` sin envíos nuevos → receptor real: 201 y tres duplicados concurrentes 200 → exactamente 1 cliente, 1 expediente, 1 tarea y 1 evento por número. Autenticación: clave incorrecta responde 401 (cada 25 recorridos).
+
+### Resultados (Node 24.22.3, mismo equipo, 1,9 s en total)
+| Variante | Recorridos | Aprobados |
+|---|---|---|
+| normal | 50 | 50 |
+| código inválido, código vencido y reenvío (con espera de 60 s simulada) | 50 | 50 |
+| doble clic (mismo intento) y validación concurrente (cerrojo → `BUSY`) | 50 | 50 |
+| fallo del puente (503) y recuperación idéntica | 50 | 50 |
+| fallo del correo de confirmación (`DELIVERY_REVIEW`, mismo número, sin reenvío ciego, puente igualmente recuperado) | 50 | 50 |
+| sin `GLV_GOS_BRIDGE_SECRET` (`CONFIG_MISSING`, sin llamadas) y configuración posterior | 50 | 50 |
+| **Total** | **300** | **300**, 300 números únicos, 300 clientes `WEB_KYC`, 0 fallos |
+
+Permisos (prueba adicional, aprobada): CLIENT sin vínculo recibe 403 en `/clients/leads`, `/clients/:id/kyc-data` y `/client-portal/me`; sin sesión 401; `POST /clients/kyc` sin clave 401; rol de dirección (nivel ≥65) sí consulta expediente y leads.
+
+### Regresión (mismo código, `8646dda`)
+- Backend completo `npm test`: 372/372 (incluye `quotes-intake`, `quotes-e2e`, `kyc-*` y las 2 nuevas).
+- `tests/glv-forms.test.cjs` 38/38; `test:pwa` 2/2; `test:pwa-browser` 6/6, 8/8 y 9/9 (portada, estructura-corporativa, cotizacion); `test:forms-browser` OK (registro-clientes y cotización, sin capa que bloquee el formulario); `test:gacc` 7/7 + 24 grupos; `test:suppliers` OK (900/900 en los 9 escenarios de 100).
+- Los tres comandos de navegador usan `PLAYWRIGHT_CORE=/tmp/pw/node_modules/playwright-core CHROME_PATH=/usr/bin/chromium` (playwright-core instalado fuera del repositorio).
+
+### Bloqueos e impedimentos exactos
+- **1500 recorridos de cotización (300 × 5): NO incluidos en este informe.** Los ejecuta la corrida 47450316073 sobre su propio archivo; al cerrar esta entrega no había commit suyo en la rama, así que no se reutilizan resultados ni se declaran conteos. Cuando publique su SHA, sus totales deben añadirse a su sección del informe.
+- `better-sqlite3@9` no compila en Node 24 (`npm ci` falla): el backend se ejecutó con `better-sqlite3@12` instalado con `--no-save`; `package.json` y el lock no cambiaron. Falta confirmar en CI o con la versión de Node del proyecto.
+- Apps Script real, MailApp, Railway, buzón real, Safari real y staging: sin acceso, no probados. Las pruebas son con simuladores.
+
+### Pruebas controladas posteriores al despliegue (preparadas, NO ejecutadas)
+Requisito previo: secuencia de secretos y publicación descrita en la sección de PR179 (`GLV_GOS_BRIDGE_SECRET` = `KYC_BRIDGE_SECRET` = `QUOTE_BRIDGE_SECRET` en Railway, `Code.gs` publicado y autorizado). Usar un único buzón controlado del propietario; no más de una solicitud por ruta.
+1. **Alta** (`https://glvservicesexp.com/registro-clientes`): completar con datos ficticios y el correo del propietario → llega el código al buzón real → confirmarlo → anotar el número `GLV-CL-…`. Verificar: hoja `Clientes` con `Estado GOS=SENT`; en GOS `GET /clients/leads` muestra un solo cliente con ese número, expediente en `/clients/:id/kyc-data` y una tarea `KYC REVIEW REQUIRED — <número>`; llegaron en el buzón el aviso interno, el de contabilidad y la confirmación al solicitante (MailApp solo prueba aceptación, no entrega: confirmar visualmente).
+2. **Cotización** (`/cotizacion`): enviar una con el mismo buzón → un lead `quote_leads` sin agente; aviso a `serviciosglvsas@gmail.com` visible en el buzón; asignar manualmente por `PATCH /quotes/leads/:id/assign` y comprobar el correo al agente (sin interfaz GOS en este repositorio todavía).
+3. Si algo falta: `retryPendingGOS()` y `retryPendingNotices()` desde el editor; no repetir envíos a clientes reales.
