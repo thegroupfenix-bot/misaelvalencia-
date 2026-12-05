@@ -696,3 +696,29 @@ Equivalente a `test:pwa-browser`: las tres pruebas del script se ejecutaron indi
 - La prueba de navegador comprueba que el formulario sigue presente y operable con la guía abierta, pero no repite el envío completo: `registro-clientes-verification-browser` y `cotizacion-quote-panel-browser` ya agotaban el tiempo de espera antes de este cambio y no se reanalizaron.
 - Playwright no está en el repo; la prueba requiere `PLAYWRIGHT_CORE` y `CHROME_PATH`.
 - No hubo merge ni despliegue.
+
+---
+
+## Instalación PWA real en Registro de Clientes y Registro de Proveedores
+
+- **SHA base:** `bdcfbbb` (el commit de esta ejecución se publica encima en la misma rama).
+- **Entorno:** runner GitHub Actions, Node 24, Chromium del sistema (`/usr/bin/chromium`), `playwright-core` instalado en `/tmp`.
+- **Hallazgo:** `registro-clientes.html` y `registro-proveedores.html` no enlazaban `/manifest.webmanifest` ni registraban el service worker, así que Chromium no las ofrecía como instalables; las pruebas anteriores usaban un `beforeinstallprompt` sintético y no lo acreditaban.
+
+### Cambios
+- Ambas páginas: `<link rel="manifest" href="/manifest.webmanifest">`, `<meta name="theme-color">` y registro de `/sw.js` con `scope: "/"` al evento `load`. Se reutilizan el manifiesto y el SW publicados, sin modificarlos.
+- **Service worker:** sí hacía falta inicializarlo. Su alcance `/` cubre `/registro-clientes` y `/registro-proveedores`. No cachea HTML, ni rutas `/services/glv-forms/`, `/api/`, `/gos`, `/auth`, ni peticiones no GET o de otro origen; por eso el flujo y la caché de los formularios no cambian.
+- `tests/registro-pwa-installability.test.mjs` (nuevo, agregado a `test:pwa-browser`): sirve el sitio en `localhost` (contexto seguro) y valida el manifiesto servido (200, tipo, `scope`, `display`, iconos), el enlace y el scope del SW, que Chromium no reporte errores vía CDP `Page.getInstallabilityErrors`, el manifiesto que Chromium resuelve y que la caché del SW no contenga HTML ni rutas de formularios. Usa contexto persistente, porque `newContext()` es incógnito y Chromium devuelve `in-incognito`.
+
+### Resultados
+| Comando | Resultado |
+|---|---|
+| `node tests/registro-pwa-installability.test.mjs` | 7/7 aprobadas (manifiesto + 3 por página) |
+| `npm run test:pwa` | 2/2 |
+| `node tests/registro-pwa-browser.test.mjs` | 18/18 (controles, guía Safari, sin overlay, formulario intacto) |
+| `pwa-install-behavior`, `pwa-install-browser`, `cotizacion-pwa-browser` | aprobadas (6/6 y 9/9 en las de navegador) |
+
+### Limitaciones
+- La instalabilidad se comprobó en Chromium sobre `localhost` (contexto seguro), no sobre el dominio de producción en HTTPS; eso requiere verificarlo tras el despliegue. Chromium no muestra el prompt nativo automáticamente; la prueba verifica la ausencia de errores de instalabilidad.
+- `registro-clientes-verification-browser` busca `playwright-core` en el repo y no se pudo ejecutar; el envío y la verificación se cubren con `registro-pwa-browser` (formulario presente y operable con la guía abierta). `cotizacion.html` tampoco enlaza el manifiesto; queda fuera de este alcance.
+- No hubo merge ni despliegue.
