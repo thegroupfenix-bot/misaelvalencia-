@@ -89,6 +89,12 @@ export const api = {
 
   // GOS Leads (KYC pipeline — Sprint 1.5)
   getLeads:            (params = {}) => { const q = new URLSearchParams(params).toString(); return request("GET", `/clients/leads${q ? `?${q}` : ""}`); },
+  // Leads de cotización (formulario público → /quotes/*): consulta y asignación manual de agente
+  getQuoteLeads:       (params = {}) => { const q = new URLSearchParams(params).toString(); return request("GET", `/quotes/leads${q ? `?${q}` : ""}`); },
+  getQuoteLead:        (id)          => request("GET",   `/quotes/leads/${id}`),
+  getQuoteAgents:      ()            => request("GET",   "/quotes/agents"),
+  assignQuoteLead:     (id, agentId) => request("PATCH", `/quotes/leads/${id}/assign`, { agent_id: agentId }),
+  retryQuoteAgentNotice: (id)        => request("POST",  `/quotes/leads/${id}/notify-agent`),
   getClientKycData:    (id)          => request("GET",   `/clients/${id}/kyc-data`),
   updateKycStatus:     (id, data)    => request("PATCH", `/clients/${id}/kyc-status`, data),
   archiveClient:       (id)          => request("PATCH", `/clients/${id}/archive`),

@@ -23,6 +23,7 @@ import VisualEvidence from "./components/VisualEvidence.jsx";
 import ProcurementInventory from "./components/ProcurementInventory.jsx";
 import CustomsDesk from "./components/CustomsDesk.jsx";
 import { GosLeadsPanel } from "./components/GosLeadsPanel.jsx";
+import { QuoteLeadsPanel } from "./components/QuoteLeadsPanel.jsx";
 import ClientPortal from "./components/ClientPortal.jsx";
 import { DRIVE_IMAGES, driveUrl } from "./config/driveImages.js";
 import { validateDocForm } from "./utils/validateDoc.js";
@@ -264,6 +265,7 @@ function Portal() {
         {view === "clients"      && <ClientsView user={user} showNotif={showNotif} setView={safeSetView} />}
         {view?.startsWith?.("client-detail:") && <ClientDetailPage clientId={Number(view.split(":")[1])} user={user} setView={safeSetView} showNotif={showNotif} />}
         {view === "gos-leads"    && GOS_ROLES.has(user?.role) && <GosLeadsPanel user={user} showNotif={showNotif} />}
+        {view === "quote-leads"  && GOS_ROLES.has(user?.role) && <QuoteLeadsPanel user={user} showNotif={showNotif} />}
         {view === "finance"      && hasFinanceAccess && <FinanceView showNotif={showNotif} />}
         {view === "procurement"  && hasSupplyAccess && <ProcurementInventory user={user} showNotif={showNotif} />}
         {view === "customs"      && hasSupplyAccess && <CustomsDesk showNotif={showNotif} />}
@@ -482,6 +484,7 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
     ...(!isMediaOnly ? [{ id: "clients",      icon: "ti-building",         label: "Clientes" }] : []),
     ...(isGosRole ? [
       { id: "gos-leads",  icon: "ti-users-group",      label: "GOS Leads / KYC" },
+      { id: "quote-leads", icon: "ti-file-invoice",    label: "Leads de cotización" },
     ] : []),
     ...(!isMediaOnly ? [{ id: "sco",          icon: "ti-file-description", label: "SCO" }] : []),
     ...(!isMediaOnly ? [{ id: "fco",          icon: "ti-file-check",       label: "FCO" }] : []),

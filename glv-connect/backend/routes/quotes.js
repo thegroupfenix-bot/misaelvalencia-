@@ -2,7 +2,8 @@
 /**
  * Leads de cotización (quote/sheep/eggs/catalog/home) enviados por el puente Apps Script.
  *  - POST /quotes/intake                    (puente; X-GLV-Bridge-Key, fail-closed con QUOTE_BRIDGE_SECRET >= 32 caracteres)
- *  - GET  /quotes/leads                     (COMPLIANCE 65+; sin datos personales)
+ *  - GET  /quotes/leads?q=&status=&kind=    (COMPLIANCE 65+; sin correo ni teléfono)
+ *  - GET  /quotes/agents                    (COMMERCIAL_DIRECTOR 70+; agentes activos para asignar)
  *  - GET  /quotes/leads/:id                 (COMMERCIAL_DIRECTOR 70+; datos de contacto descifrados)
  *  - PATCH /quotes/leads/:id/assign         (COMMERCIAL_DIRECTOR 70+; asignación MANUAL; notifica al agente)
  *  - POST /quotes/leads/:id/notify-agent    (COMMERCIAL_DIRECTOR 70+; reintenta un aviso PENDING/FAILED)
@@ -128,11 +129,30 @@ router.use(authenticate);
 
 router.get("/leads", requireLevel(65), (req, res) => {
   try {
-    res.json(db.prepare(`SELECT id, glv_code, kind, destination, product, quantity, source, lead_status, assigned_agent,
-      agent_notify_state, agent_notify_attempts, received_at, last_seen_at, receipts FROM quote_leads ORDER BY received_at DESC, id DESC LIMIT 500`).all());
+    const where = [], args = [];
+    const q = text(req.query.q, 80), status = text(req.query.status, 20), kind = text(req.query.kind, 20);
+    if (q) { where.push("(glv_code LIKE ? OR company LIKE ?)"); args.push(`%${q}%`, `%${q}%`); }
+    if (["UNASSIGNED", "ASSIGNED", "CONTACTED", "QUALIFIED", "ARCHIVED"].includes(status)) { where.push("lead_status = ?"); args.push(status); }
+    if (KINDS.includes(kind)) { where.push("kind = ?"); args.push(kind); }
+    // Listado sin correo ni teléfono; la empresa se muestra para identificar la solicitud. El detalle (70+) trae contacto.
+    res.json(db.prepare(`SELECT id, glv_code, kind, company, destination, product, quantity, source, lead_status, assigned_agent,
+      agent_notify_state, agent_notify_attempts, received_at, last_seen_at, receipts FROM quote_leads
+      ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY received_at DESC, id DESC LIMIT 500`).all(...args));
   } catch (e) {
     console.error("[GET /quotes/leads]", e.message);
     res.status(500).json({ error: "Error recuperando leads." });
+  }
+});
+
+// Agentes comerciales activos para la asignación manual (solo id, nombre y si tienen correo corporativo).
+router.get("/agents", requireLevel(70), (req, res) => {
+  try {
+    const marks = AGENT_ROLES.map(() => "?").join(",");
+    res.json(db.prepare(`SELECT id, name, username, CASE WHEN email IS NULL OR email = '' THEN 0 ELSE 1 END AS has_email
+      FROM users WHERE active = 1 AND role IN (${marks}) ORDER BY name`).all(...AGENT_ROLES));
+  } catch (e) {
+    console.error("[GET /quotes/agents]", e.message);
+    res.status(500).json({ error: "Error recuperando agentes." });
   }
 });
 

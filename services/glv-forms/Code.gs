@@ -227,16 +227,20 @@ function gosSupplierKind_(kind) {return kind === 'supplier' || kind === 'service
 function gosQuoteKind_(kind) {return kind === 'quote' || kind === 'sheep' || kind === 'eggs' || kind === 'catalog' || kind === 'home';}
 var GLV_QUOTE_MAP = {
   quote:   {contact:['gn_n'], product:['agri_product','poultry_product','gn_division'], quantity:['agri_volume','poultry_volume','gn_i'], destination:['poultry_destination','agri_city','gn_pa'], summary:['gn_d']},
-  sheep:   {contact:['ov_nombre'], product:['ov_producto'], quantity:['ov_cantidad'], destination:['ov_destino','ov_pais'], summary:['_summary'], fixed:'Ovinos (animales vivos)'},
-  eggs:    {contact:['eg_nombre'], product:['eg_producto'], quantity:['eg_cantidad'], destination:['eg_destino','eg_pais'], summary:['_summary'], fixed:'Huevos'},
-  catalog: {contact:['m_n'], product:['_product'], quantity:['m_cantidad'], destination:['m_d'], summary:['m_o']},
-  home:    {contact:['nombre'], product:['division'], quantity:['cantidad'], destination:['destino'], summary:['mensaje']}
+  sheep:   {contact:['ov_nombre'], product:['ov_r'], quantity:['ov_a'], destination:['ov_d'], summary:['_summary'], fixed:'Ovinos (animales vivos)'},
+  eggs:    {contact:['eg_nombre'], product:['eg_tipo'], quantity:['eg_fcl'], destination:[], summary:['_summary'], fixed:'Huevos', destFromSummary:/^Mercado:\s*(.+)$/m, unit:' FCL'},
+  catalog: {contact:['m_n'], product:['_product'], quantity:[], destination:['m_d'], summary:['m_o']},
+  home:    {contact:['nombre'], product:['division'], quantity:[], destination:['destino'], summary:['mensaje']}
 };
 function pick_(f, keys) {for (var i=0;i<keys.length;i++) if (f[keys[i]]) return String(f[keys[i]]).slice(0,300); return '';}
 function gosQuotePayload_(p, n, code) {
   var f = n.fields, m = GLV_QUOTE_MAP[p.kind], schema = GLV_SCHEMA[p.kind], utm = {};
   ['utm_source','utm_medium','utm_campaign','utm_term','utm_content'].forEach(function(k){if (f[k]) utm[k] = f[k];});
-  return JSON.stringify({glv_code:code, retry_id:p.retryId, kind:p.kind, source:p.source || '', empresa:n.name, email:n.email, contacto:pick_(f,m.contact), tel:f[schema.phone] || '', pais:f[schema.country] || '', destino:pick_(f,m.destination), producto:pick_(f,m.product) || m.fixed || '', cantidad:pick_(f,m.quantity), resumen:pick_(f,m.summary), utm:utm, form:f});
+  var dest = pick_(f,m.destination), sum = pick_(f,m.summary), prod = pick_(f,m.product), qty = pick_(f,m.quantity);
+  if (!dest && m.destFromSummary) { var mm = String(f._summary || '').match(m.destFromSummary); if (mm) dest = mm[1].trim().slice(0,300); }
+  if (qty && m.unit) qty += m.unit;
+  if (m.fixed) prod = prod ? m.fixed + ' — ' + prod : m.fixed;
+  return JSON.stringify({glv_code:code, retry_id:p.retryId, kind:p.kind, source:p.source || '', empresa:n.name, email:n.email, contacto:pick_(f,m.contact), tel:f[schema.phone] || '', pais:f[schema.country] || '', destino:dest, producto:prod, cantidad:qty, resumen:sum, utm:utm, form:f});
 }
 // Clientes (/clients/kyc → KYC_BRIDGE_SECRET) y proveedores (/suppliers/intake → SUPPLIER_BRIDGE_SECRET): credencial dedicada (GLV_GOS_BRIDGE_SECRET, >= 32 caracteres, distinta de producción) en el encabezado X-GLV-Bridge-Key.
 function gosBridgeSecret_() {
