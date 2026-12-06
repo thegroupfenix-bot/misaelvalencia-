@@ -89,6 +89,21 @@ export const api = {
 
   // GOS Leads (KYC pipeline — Sprint 1.5)
   getLeads:            (params = {}) => { const q = new URLSearchParams(params).toString(); return request("GET", `/clients/leads${q ? `?${q}` : ""}`); },
+  // Módulos, cargos y accesos — /access/*
+  getMyModules:        ()            => request("GET",   "/access/my-modules"),
+  getAccessModules:    ()            => request("GET",   "/access/modules"),
+  getAccessRoles:      ()            => request("GET",   "/access/roles"),
+  getPositions:        ()            => request("GET",   "/access/positions"),
+  createPosition:      (data)        => request("POST",  "/access/positions", data),
+  updatePosition:      (id, data)    => request("PATCH", `/access/positions/${id}`, data),
+  deletePosition:      (id)          => request("DELETE",`/access/positions/${id}`),
+  setPositionModules:  (id, modules) => request("PUT",   `/access/positions/${id}/modules`, { modules }),
+  setRoleModules:      (role, modules) => request("PUT", `/access/roles/${role}/modules`, { modules }),
+  getUserEffective:    (id)          => request("GET",   `/access/users/${id}/effective`),
+  setUserModules:      (id, grant, revoke) => request("PUT", `/access/users/${id}/modules`, { grant, revoke }),
+  setUserPosition:     (id, position_id, apply_default_role) =>
+                         request("PATCH", `/access/users/${id}/position`, { position_id, apply_default_role }),
+
   // GOS Quote Leads — /quotes/* (advanced pipeline: agent assignment, full columns)
   getQuoteLeads:          (params = {}) => { const q = new URLSearchParams(params).toString(); return request("GET", `/quotes/leads${q ? `?${q}` : ""}`); },
   getQuoteLead:           (id)          => request("GET",   `/quotes/leads/${id}`),

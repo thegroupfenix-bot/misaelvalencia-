@@ -8,6 +8,7 @@ import { ProfileModal } from "./components/ProfileModal.jsx";
 import { PaymentSelector } from "./components/PaymentSelector.jsx";
 import { ChangePasswordModal } from "./components/ChangePasswordModal.jsx";
 import { AdminUsers } from "./components/AdminUsers.jsx";
+import { AccessControlPanel } from "./components/AccessControlPanel.jsx";
 import { CommercialEngine } from "./components/CommercialEngine.jsx";
 import { PriceCenterView, PriceCenterModal } from "./components/PriceCenterView.jsx";
 import MediaCenter from "./components/MediaCenter.jsx";
@@ -281,6 +282,7 @@ function Portal() {
         {view === "audit"        && hasAuditAccess && <AuditLog />}
         {view === "usuarios"     && isDirector && <UsersPanel />}
         {view === "admin-users"  && isAdmin    && <AdminUsers showNotif={showNotif} />}
+        {view === "admin-access" && isAdmin    && <AccessControlPanel user={user} showNotif={showNotif} />}
         {view === "admin-images" && isAdmin    && <ImageAdmin showNotif={showNotif} />}
         {view === "new-sco"      && <NewDocForm key={newDocKey} type="SCO" user={user} setView={safeSetView} showNotif={showNotif} />}
         {view === "new-fco"      && <NewDocForm key={newDocKey} type="FCO" user={user} setView={safeSetView} showNotif={showNotif} />}
@@ -478,7 +480,18 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
   const hasAuditAccess   = isDirector || user?.role === "AUDIT" || user?.role === "COMPLIANCE";
   const hasSupplyAccess  = isDirector || ["LOGISTICS", "ACCOUNTING", "TREASURY", "COMPLIANCE"].includes(user?.role);
 
-  const navItems = [
+  // Módulos asignados desde GOS-07. Si la consulta falla o aún no responde,
+  // se usa la lista estática de abajo — el menú nunca queda vacío.
+  const [assigned, setAssigned] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    api.getMyModules()
+      .then(r => { if (alive) setAssigned(Array.isArray(r?.modules) ? r.modules : null); })
+      .catch(() => { if (alive) setAssigned(null); });
+    return () => { alive = false; };
+  }, [user?.id]);
+
+  const staticNavItems = [
     { id: "dashboard",    icon: "ti-dashboard",        label: "Dashboard" },
     ...(!isMediaOnly ? [{ id: "operations",   icon: "ti-briefcase",        label: "Operaciones" }] : []),
     ...(!isMediaOnly ? [{ id: "clients",      icon: "ti-building",         label: "Clientes" }] : []),
@@ -506,9 +519,14 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
     ...(hasAuditAccess   ? [{ id: "audit",   icon: "ti-shield",          label: "Auditoría" }] : []),
     ...(isAdmin ? [
       { id: "admin-users",  icon: "ti-user-cog", label: "Gestión Usuarios" },
+      { id: "admin-access", icon: "ti-lock-cog", label: "Cargos y Accesos" },
       { id: "admin-images", icon: "ti-photo",    label: "Imágenes Drive" },
     ] : []),
   ];
+
+  const navItems = assigned?.length
+    ? assigned.map(m => ({ id: m.code, icon: m.icon || "ti-circle", label: m.name }))
+    : staticNavItems;
 
   const ROLE_COLORS = {
     SUPER_ADMIN: "#dc2626", CORPORATE_ADMIN: "#7c3aed", CFO: "#0369a1",
