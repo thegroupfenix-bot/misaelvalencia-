@@ -2899,3 +2899,33 @@ db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_orde
   if(rid){const a=fid("SST_REGISTRO"),b=fid("SST_PERMISOS");
           if(a) insRF.run(rid,a,"A"); if(b) insRF.run(rid,b,"B");}
 }
+
+// ─── GOS-14: Agronegocios ────────────────────────────────────────────────────
+require("./schema/agribusiness")(db, safeAlter);
+db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description)
+  VALUES ('agro','Agronegocios','ti-plant','COMERCIAL',85,40,
+          'Catálogo de fertilizantes, costeo CIF y FOB, granel y ensacado')`).run();
+{
+  const p = db.prepare("INSERT OR IGNORE INTO permissions (module_code,resource,action,description) VALUES ('agro','*',?,?)");
+  [["VER","Consultar"],["CREAR","Registrar productos y costeos"],["EDITAR","Modificar"],
+   ["APROBAR","Aprobar costeo y precio de venta"],["ANULAR","Anular"],["EXPORTAR","Exportar"]]
+    .forEach(([a,d]) => p.run(a,d));
+  const insFn = db.prepare("INSERT OR IGNORE INTO functions (code,name,description,area) VALUES (?,?,?,?)");
+  [["AGRO_CATALOGO","Catálogo de productos","Mantener fertilizantes y especificaciones","COMERCIAL"],
+   ["AGRO_COSTEO","Costeo de importación","Calcular costo y precio de venta","COMERCIAL"],
+   ["AGRO_APRUEBA_PRECIO","Aprobación de precio","Autorizar el precio de venta","COMERCIAL"],
+  ].forEach(r => insFn.run(...r));
+  const fid=c=>db.prepare("SELECT id FROM functions WHERE code=?").get(c)?.id;
+  const pid=a=>db.prepare("SELECT id FROM permissions WHERE module_code='agro' AND action=?").get(a)?.id;
+  const ins=db.prepare("INSERT OR IGNORE INTO function_permissions (function_id,permission_id) VALUES (?,?)");
+  Object.entries({AGRO_CATALOGO:["VER","CREAR","EDITAR"],AGRO_COSTEO:["VER","CREAR","EDITAR","EXPORTAR"],
+    AGRO_APRUEBA_PRECIO:["VER","APROBAR","ANULAR"]})
+    .forEach(([f,acts])=>{const f_=fid(f); if(!f_)return; acts.forEach(a=>{const p_=pid(a); if(p_) ins.run(f_,p_);});});
+  db.prepare(`INSERT OR IGNORE INTO sod_risks (code,name,description,level,risk_type)
+    VALUES ('SOD_COSTEA_APRUEBA_PRECIO','Costear y aprobar el precio de venta',
+            'Permite fijar el margen y autorizarlo sin control comercial.','ALTO','SOD')`).run();
+  const rid=db.prepare("SELECT id FROM sod_risks WHERE code='SOD_COSTEA_APRUEBA_PRECIO'").get()?.id;
+  const insRF=db.prepare("INSERT OR IGNORE INTO sod_risk_functions (risk_id,function_id,side) VALUES (?,?,?)");
+  if(rid){const a=fid("AGRO_COSTEO"),b=fid("AGRO_APRUEBA_PRECIO");
+          if(a) insRF.run(rid,a,"A"); if(b) insRF.run(rid,b,"B");}
+}

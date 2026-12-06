@@ -1,0 +1,201 @@
+"use strict";
+// Costeo de importación y formación de precio.
+//
+// La secuencia es la que exige la DIAN: FOB más flete y seguro da el valor en
+// aduana; el arancel se calcula sobre ese valor; y la base del IVA es el valor
+// en aduana más el arancel, no la factura.
+//
+// Dos advertencias que el código refleja:
+//   La tasa de cambio para liquidar tributos es la del último día hábil de la
+//   semana anterior, no la del día. Por eso se recibe y se congela aparte.
+//   Muchos fertilizantes están excluidos de IVA. Cuando lo están, el IVA de los
+//   servicios no es descontable y entra como costo, no como crédito.
+
+const db = require("../db/database");
+
+const INCOTERMS = ["FOB", "CFR", "CIF", "DAP", "DDP", "EXW", "FCA", "CPT", "CIP"];
+const PRODUCT_TYPES = ["NITROGENADO", "FOSFATADO", "POTASICO", "COMPUESTO",
+                       "SECUNDARIO", "MENOR", "ENMIENDA", "ORGANICO"];
+const LINE_CATEGORIES = ["ORIGEN", "FLETE", "SEGURO", "TRIBUTO", "PUERTO",
+                         "ALMACENAJE", "EMPAQUE", "MERMA", "TRANSPORTE", "FINANCIERO", "OTRO"];
+
+const round = (n, d = 2) => Number(Number(n).toFixed(d));
+
+// Paso 1 a 3: del precio cotizado al valor en aduana, en dólares.
+//
+// El incoterm dice qué trae ya incluido el precio del proveedor, y por eso
+// determina qué falta sumar para llegar al valor en aduana:
+//   FOB — faltan flete y seguro
+//   CFR — el flete va incluido; falta el seguro
+//   CIF — flete y seguro van incluidos; no se suma nada
+//
+// Sumar el seguro a un precio CIF lo contaría dos veces e inflaría el costo.
+function toCif({ fobUsdT, freightUsdT = 0, insurancePct = 0, incoterm = "FOB" }) {
+  const price = Number(fobUsdT);
+  if (!Number.isFinite(price) || price <= 0) return { ok: false, error: "FOB_REQUIRED" };
+
+  const freightIncluded   = ["CIF", "CFR", "CPT", "CIP", "DAP", "DDP"].includes(incoterm);
+  const insuranceIncluded = ["CIF", "CIP", "DDP"].includes(incoterm);
+
+  const freight = freightIncluded ? 0 : Number(freightUsdT) || 0;
+  const base = price + freight;
+  const insurance = insuranceIncluded ? 0 : round(base * (Number(insurancePct) || 0) / 100, 4);
+
+  return {
+    ok: true, price, freight, insurance,
+    freight_included: freightIncluded,
+    insurance_included: insuranceIncluded,
+    fob: price,
+    cif: round(base + insurance, 4),
+  };
+}
+
+// Paso 4 en adelante: tributos y costos en pesos.
+// La tasa de cambio se recibe explícita porque la aduanera no es la del día.
+function computeCosting({
+  fobUsdT, freightUsdT = 0, insurancePct = 0, incoterm = "CIF",
+  trm, tariffPct = 0, vatPct = 0, vatExcluded = false,
+  portCostCopT = 0, storageCopT = 0, packagingCopT = 0,
+  shrinkagePct = 0, inlandFreightCopT = 0, financialCopT = 0, overheadCopT = 0,
+  marginPct = 0,
+}) {
+  const cifCalc = toCif({ fobUsdT, freightUsdT, insurancePct, incoterm });
+  if (!cifCalc.ok) return cifCalc;
+
+  const rate = Number(trm);
+  if (!Number.isFinite(rate) || rate <= 0) {
+    return { ok: false, error: "TRM_REQUIRED",
+             detail: "Use la tasa del último día hábil de la semana anterior para tributos." };
+  }
+
+  const lines = [];
+  let seq = 0;
+  const push = (concept, category, amount, isTax = false, note = null) => {
+    if (amount === 0 && category !== "ORIGEN") return;
+    lines.push({ sequence: ++seq, concept, category, amount_cop_t: round(amount), is_tax: isTax ? 1 : 0, note });
+  };
+
+  const cifCop = round(cifCalc.cif * rate);
+  push("Valor FOB", "ORIGEN", round(cifCalc.fob * rate));
+  push("Flete marítimo", "FLETE", round(cifCalc.freight * rate));
+  push("Seguro de la carga", "SEGURO", round(cifCalc.insurance * rate));
+
+  const tariff = round(cifCop * (Number(tariffPct) || 0) / 100);
+  push("Arancel", "TRIBUTO", tariff, true,
+       tariffPct ? null : "Verificar la tarifa vigente del arancel de aduanas");
+
+  // La base del IVA es el valor en aduana más el arancel, nunca la factura.
+  const vatBase = round(cifCop + tariff);
+  const vat = vatExcluded ? 0 : round(vatBase * (Number(vatPct) || 0) / 100);
+  if (!vatExcluded && vat > 0) {
+    push("IVA en importación", "TRIBUTO", vat, true, `Base: valor en aduana más arancel`);
+  }
+
+  push("Servicios portuarios", "PUERTO", Number(portCostCopT) || 0);
+  push("Almacenaje", "ALMACENAJE", Number(storageCopT) || 0);
+  push("Empaque", "EMPAQUE", Number(packagingCopT) || 0);
+
+  // La merma encarece la tonelada vendible: lo que se pierde lo pagan las que quedan.
+  const subtotalAntesMerma = cifCop + tariff + vat +
+    (Number(portCostCopT) || 0) + (Number(storageCopT) || 0) + (Number(packagingCopT) || 0);
+  const loss = Number(shrinkagePct) || 0;
+  const shrinkageCost = loss > 0 && loss < 100
+    ? round(subtotalAntesMerma * (loss / (100 - loss)))
+    : 0;
+  push("Merma", "MERMA", shrinkageCost, false,
+       loss ? `${loss} % de pérdida repartida sobre la tonelada vendible` : null);
+
+  push("Transporte interno", "TRANSPORTE", Number(inlandFreightCopT) || 0);
+  push("Costo financiero", "FINANCIERO", Number(financialCopT) || 0);
+  push("Gastos de administración", "OTRO", Number(overheadCopT) || 0);
+
+  const totalCost = round(lines.reduce((s, l) => s + l.amount_cop_t, 0));
+
+  // El IVA excluido vuelve no descontable el IVA de los servicios: queda como costo.
+  const note = vatExcluded
+    ? "Producto excluido de IVA: el IVA de los servicios no es descontable y entra como costo."
+    : null;
+
+  const margin = Number(marginPct) || 0;
+  const salePrice = margin > 0 && margin < 100
+    ? round(totalCost / (1 - margin / 100))
+    : totalCost;
+
+  return {
+    ok: true,
+    fob_usd_t: cifCalc.fob,
+    freight_usd_t: cifCalc.freight,
+    insurance_usd_t: cifCalc.insurance,
+    cif_usd_t: cifCalc.cif,
+    cif_cop_t: cifCop,
+    trm: rate,
+    tariff_cop_t: tariff,
+    vat_base_cop_t: vatBase,
+    vat_cop_t: vat,
+    vat_excluded: !!vatExcluded,
+    shrinkage_cop_t: shrinkageCost,
+    total_cost_cop_t: totalCost,
+    margin_pct: margin,
+    sale_price_cop_t: salePrice,
+    lines,
+    note,
+  };
+}
+
+// Convierte un precio por tonelada a la presentación en que se vende.
+function priceByPresentation({ pricePerTonne, presentation }) {
+  const kg = Number(presentation?.kg_per_unit);
+  if (!Number.isFinite(kg) || kg <= 0) return null;
+  const perUnit = round(Number(pricePerTonne) * kg / 1000);
+  return {
+    presentation: presentation.name,
+    kg_per_unit: kg,
+    units_per_tonne: round(1000 / kg, 4),
+    price_per_unit: perUnit,
+    price_per_tonne: round(Number(pricePerTonne)),
+  };
+}
+
+// Compara el análisis de un lote contra la especificación del producto.
+function checkSpecs({ productId, analysis = {} }) {
+  const specs = db.prepare("SELECT * FROM agro_specs WHERE product_id = ?").all(productId);
+  if (!specs.length) return { ok: true, checked: 0, results: [], conforms: true };
+
+  const results = specs.map(s => {
+    const value = analysis[s.parameter];
+    if (value === undefined || value === null) {
+      return { parameter: s.parameter, value: null, status: "SIN_DATO" };
+    }
+    const v = Number(value);
+    const belowMin = s.min_value != null && v < s.min_value;
+    const aboveMax = s.max_value != null && v > s.max_value;
+    return {
+      parameter: s.parameter, unit: s.unit, value: v,
+      min: s.min_value, max: s.max_value,
+      status: (belowMin || aboveMax) ? "FUERA_DE_ESPECIFICACION" : "CONFORME",
+      deviation: belowMin ? round(s.min_value - v, 4) : aboveMax ? round(v - s.max_value, 4) : 0,
+    };
+  });
+
+  return {
+    ok: true,
+    checked: results.filter(r => r.status !== "SIN_DATO").length,
+    results,
+    conforms: results.every(r => r.status !== "FUERA_DE_ESPECIFICACION"),
+    out_of_spec: results.filter(r => r.status === "FUERA_DE_ESPECIFICACION").map(r => r.parameter),
+  };
+}
+
+function nextCode(prefix, table, column) {
+  const year = new Date().getFullYear();
+  const last = db.prepare(
+    `SELECT ${column} AS code FROM ${table} WHERE ${column} LIKE ? ORDER BY ${column} DESC LIMIT 1`)
+    .get(`${prefix}-${year}-%`);
+  const n = last ? Number(String(last.code).split("-").pop()) + 1 : 1;
+  return `${prefix}-${year}-${String(n).padStart(4, "0")}`;
+}
+
+module.exports = {
+  INCOTERMS, PRODUCT_TYPES, LINE_CATEGORIES,
+  toCif, computeCosting, priceByPresentation, checkSpecs, nextCode, round,
+};
