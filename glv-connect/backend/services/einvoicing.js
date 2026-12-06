@@ -1,0 +1,271 @@
+"use strict";
+// Facturación electrónica — numeración, estados y conciliación.
+//
+// Reglas que protegen contra sanción:
+//
+//   El consecutivo lo asigna el ERP dentro de una transacción. Si lo asignan
+//   el ERP y el proveedor a la vez, se duplica o se salta, y un hueco en la
+//   numeración es sancionable.
+//
+//   Una factura rechazada por la DIAN consume su consecutivo. Hay que corregir
+//   y emitir uno nuevo, nunca reusar el rechazado.
+//
+//   No existe anular. Se corrige con nota crédito que referencia el documento
+//   original. Por eso este módulo no expone ninguna operación de anulación.
+//
+//   El XML firmado se guarda aquí. La obligación de conservarlo cinco años es
+//   del facturador, no del proveedor tecnológico.
+
+const crypto = require("node:crypto");
+const db = require("../db/database");
+
+const DOC_TYPES = ["FACTURA_VENTA", "NOTA_CREDITO", "NOTA_DEBITO",
+                   "DOCUMENTO_SOPORTE", "NOMINA_ELECTRONICA"];
+
+// Estados finales: no admiten más transiciones.
+const STATUS = {
+  BORRADOR:        ["NUMERADO"],
+  NUMERADO:        ["ENVIANDO", "DESCARTADO"],
+  ENVIANDO:        ["EN_VALIDACION", "ACEPTADA_DIAN", "RECHAZADA_DIAN", "ERROR_TRANSPORTE"],
+  ERROR_TRANSPORTE:["ENVIANDO"],
+  EN_VALIDACION:   ["ACEPTADA_DIAN", "RECHAZADA_DIAN"],
+  ACEPTADA_DIAN:   ["NOTIFICADA"],
+  NOTIFICADA:      ["ACUSADA"],
+  ACUSADA:         ["ACEPTADA_TACITA", "ACEPTADA_EXPRESA", "RECLAMADA"],
+  ACEPTADA_TACITA: [],
+  ACEPTADA_EXPRESA:[],
+  RECLAMADA:       [],
+  RECHAZADA_DIAN:  [],
+  DESCARTADO:      [],
+};
+const FINAL_STATUSES = Object.entries(STATUS).filter(([, v]) => v.length === 0).map(([k]) => k);
+
+const round = (n, d = 2) => Number(Number(n).toFixed(d));
+
+function canTransition(from, to) {
+  return (STATUS[from] || []).includes(to);
+}
+
+// ─── Numeración ──────────────────────────────────────────────────────────────
+
+// Reserva el siguiente consecutivo dentro de una transacción. Devuelve el
+// número reservado; si falla el envío, el número queda consumido igual, que es
+// el comportamiento correcto ante la DIAN.
+function reserveNumber(resolutionId) {
+  const r = db.prepare("SELECT * FROM fe_resolutions WHERE id = ?").get(resolutionId);
+  if (!r) return { ok: false, error: "RESOLUTION_NOT_FOUND" };
+  if (!r.active) return { ok: false, error: "RESOLUTION_INACTIVE" };
+
+  const today = new Date().toISOString().slice(0, 10);
+  if (today < r.valid_from) return { ok: false, error: "RESOLUTION_NOT_YET_VALID", valid_from: r.valid_from };
+  if (today > r.valid_until) return { ok: false, error: "RESOLUTION_EXPIRED", valid_until: r.valid_until };
+
+  const next = r.current_number + 1;
+  if (next > r.number_to) {
+    return { ok: false, error: "RANGE_EXHAUSTED", number_to: r.number_to,
+             detail: "Solicite una nueva resolución a la DIAN." };
+  }
+
+  db.prepare("UPDATE fe_resolutions SET current_number = ? WHERE id = ?").run(next, resolutionId);
+  return { ok: true, prefix: r.prefix, consecutive: next, full_number: `${r.prefix}${next}` };
+}
+
+// Avisa antes de quedarse sin rango o sin vigencia.
+function resolutionHealth(resolutionId) {
+  const r = db.prepare("SELECT * FROM fe_resolutions WHERE id = ?").get(resolutionId);
+  if (!r) return null;
+
+  const total = r.number_to - r.number_from + 1;
+  const used = Math.max(0, r.current_number - r.number_from + 1);
+  const usedPct = total > 0 ? round(used / total * 100, 1) : null;
+
+  const today = new Date();
+  const until = new Date(`${r.valid_until}T00:00:00Z`);
+  const daysLeft = Math.ceil((until - today) / 86400000);
+
+  const alerts = [];
+  if (usedPct != null && usedPct >= 80) {
+    alerts.push({ level: usedPct >= 95 ? "CRITICO" : "ALTO",
+      message: `Rango consumido al ${usedPct} %. Solicite una nueva resolución.` });
+  }
+  if (daysLeft <= 30) {
+    alerts.push({ level: daysLeft <= 0 ? "CRITICO" : daysLeft <= 15 ? "ALTO" : "MEDIO",
+      message: daysLeft <= 0
+        ? "La resolución está vencida."
+        : `La resolución vence en ${daysLeft} día(s).` });
+  }
+
+  return { resolution: r, total, used, available: total - used,
+           used_pct: usedPct, days_left: daysLeft, alerts };
+}
+
+// ─── Documentos ──────────────────────────────────────────────────────────────
+
+function computeTotals(lines) {
+  let subtotal = 0, taxes = 0;
+  const computed = lines.map((l, i) => {
+    const qty = Number(l.quantity), price = Number(l.unit_price);
+    const disc = Number(l.discount) || 0;
+    const base = round(qty * price - disc);
+    const rate = Number(l.tax_rate) || 0;
+    const tax = round(base * rate / 100);
+    subtotal += base; taxes += tax;
+    return { ...l, sequence: l.sequence ?? i + 1, discount: disc,
+             tax_rate: rate, tax_amount: tax, line_total: round(base + tax) };
+  });
+  return { lines: computed, subtotal: round(subtotal), taxes: round(taxes),
+           total: round(subtotal + taxes) };
+}
+
+function payloadHash(doc) {
+  return crypto.createHash("sha256")
+    .update(JSON.stringify({ t: doc.doc_type, c: doc.client_nit, d: doc.issue_date,
+                             l: doc.lines, tot: doc.total })).digest("hex");
+}
+
+function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, clientNit,
+                          issueDate, currency = "COP", exchangeRate, lines = [],
+                          withholdings = 0, referencesId, referenceReason,
+                          operationRef, userId }) {
+  if (!DOC_TYPES.includes(docType)) return { ok: false, error: "INVALID_DOC_TYPE", valid: DOC_TYPES };
+  if (!clientName) return { ok: false, error: "CLIENT_NAME_REQUIRED" };
+  if (!issueDate)  return { ok: false, error: "ISSUE_DATE_REQUIRED" };
+  if (!lines.length) return { ok: false, error: "LINES_REQUIRED" };
+  if (currency !== "COP" && !exchangeRate) {
+    return { ok: false, error: "EXCHANGE_RATE_REQUIRED",
+             detail: "Un documento en divisa debe registrar la tasa usada." };
+  }
+
+  // Una nota crédito o débito siempre referencia el documento que corrige.
+  if (["NOTA_CREDITO", "NOTA_DEBITO"].includes(docType)) {
+    if (!referencesId) {
+      return { ok: false, error: "REFERENCE_REQUIRED",
+               detail: "Una nota debe referenciar el documento que corrige." };
+    }
+    const ref = db.prepare("SELECT id, status FROM fe_documents WHERE id = ?").get(referencesId);
+    if (!ref) return { ok: false, error: "REFERENCED_DOC_NOT_FOUND" };
+    if (!["ACEPTADA_DIAN", "NOTIFICADA", "ACUSADA", "ACEPTADA_TACITA",
+          "ACEPTADA_EXPRESA", "RECLAMADA"].includes(ref.status)) {
+      return { ok: false, error: "REFERENCED_DOC_NOT_ACCEPTED", status: ref.status,
+               detail: "Solo se corrige un documento ya aceptado por la DIAN." };
+    }
+    if (!referenceReason) return { ok: false, error: "REFERENCE_REASON_REQUIRED" };
+  }
+
+  const t = computeTotals(lines);
+  const total = round(t.total - (Number(withholdings) || 0));
+
+  const id = db.transaction(() => {
+    const info = db.prepare(`INSERT INTO fe_documents
+      (doc_type, resolution_id, client_name, client_nit, issue_date, currency,
+       exchange_rate, subtotal, taxes, withholdings, total, references_id,
+       reference_reason, operation_ref, created_by)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(docType, resolutionId ?? null,
+      clientName, clientNit ?? null, issueDate, currency, exchangeRate ?? null,
+      t.subtotal, t.taxes, Number(withholdings) || 0, total,
+      referencesId ?? null, referenceReason ?? null, operationRef ?? null, userId ?? null);
+
+    const ins = db.prepare(`INSERT INTO fe_document_lines
+      (document_id, sequence, code, description, quantity, uom, unit_price,
+       discount, tax_code, tax_rate, tax_amount, line_total)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`);
+    t.lines.forEach(l => ins.run(info.lastInsertRowid, l.sequence, l.code ?? null,
+      l.description, l.quantity, l.uom || "TM", l.unit_price, l.discount,
+      l.tax_code ?? null, l.tax_rate, l.tax_amount, l.line_total));
+    return info.lastInsertRowid;
+  })();
+
+  const doc = db.prepare("SELECT * FROM fe_documents WHERE id = ?").get(id);
+  const hash = payloadHash({ ...doc, lines: t.lines });
+  db.prepare("UPDATE fe_documents SET payload_hash = ? WHERE id = ?").run(hash, id);
+
+  logEvent(id, "CREADO", null, `Documento ${docType} creado`);
+  return { ok: true, id, ...t, total, payload_hash: hash };
+}
+
+// Numerar es un paso aparte: separa preparar de comprometer un consecutivo.
+function numberDocument(documentId) {
+  const d = db.prepare("SELECT * FROM fe_documents WHERE id = ?").get(documentId);
+  if (!d) return { ok: false, error: "DOCUMENT_NOT_FOUND" };
+  if (d.status !== "BORRADOR") return { ok: false, error: "NOT_IN_DRAFT", status: d.status };
+  if (!d.resolution_id) return { ok: false, error: "RESOLUTION_REQUIRED" };
+
+  const r = reserveNumber(d.resolution_id);
+  if (!r.ok) return r;
+
+  const key = `${r.full_number}:${d.payload_hash}`;
+  db.prepare(`UPDATE fe_documents SET prefix = ?, consecutive = ?, full_number = ?,
+    status = 'NUMERADO', idempotency_key = ?, updated_at = datetime('now')
+    WHERE id = ?`).run(r.prefix, r.consecutive, r.full_number, key, documentId);
+
+  logEvent(documentId, "NUMERADO", null, `Consecutivo ${r.full_number}`);
+  return { ok: true, ...r, idempotency_key: key };
+}
+
+function transition(documentId, toStatus, { code, message, raw, cufe, providerDocId } = {}) {
+  const d = db.prepare("SELECT id, status, full_number FROM fe_documents WHERE id = ?").get(documentId);
+  if (!d) return { ok: false, error: "DOCUMENT_NOT_FOUND" };
+  if (!canTransition(d.status, toStatus)) {
+    return { ok: false, error: "INVALID_TRANSITION", from: d.status, to: toStatus,
+             allowed: STATUS[d.status] || [] };
+  }
+
+  db.transaction(() => {
+    const sets = ["status = ?", "updated_at = datetime('now')"];
+    const vals = [toStatus];
+    if (cufe)          { sets.push("cufe = ?");            vals.push(cufe); }
+    if (providerDocId) { sets.push("provider_doc_id = ?"); vals.push(providerDocId); }
+    if (toStatus === "ENVIANDO") sets.push("attempts = attempts + 1");
+    if (toStatus === "ERROR_TRANSPORTE" || toStatus === "RECHAZADA_DIAN") {
+      sets.push("last_error = ?"); vals.push(message ?? code ?? "sin detalle");
+    }
+    vals.push(documentId);
+    db.prepare(`UPDATE fe_documents SET ${sets.join(", ")} WHERE id = ?`).run(...vals);
+  })();
+
+  logEvent(documentId, toStatus, code, message, raw);
+  return { ok: true, from: d.status, to: toStatus, full_number: d.full_number };
+}
+
+function logEvent(documentId, eventType, code, message, raw) {
+  try {
+    db.prepare(`INSERT INTO fe_events (document_id, event_type, code, message, raw_payload)
+                VALUES (?,?,?,?,?)`).run(documentId, eventType, code ?? null,
+      message ?? null, raw ? JSON.stringify(raw) : null);
+  } catch { /* el registro de eventos nunca bloquea */ }
+}
+
+// El facturador conserva el XML firmado: la obligación es suya, no del proveedor.
+function storeFiles({ documentId, xmlSigned, pdfRef, appResponse }) {
+  const d = db.prepare("SELECT id FROM fe_documents WHERE id = ?").get(documentId);
+  if (!d) return { ok: false, error: "DOCUMENT_NOT_FOUND" };
+  if (!xmlSigned) return { ok: false, error: "XML_REQUIRED",
+    detail: "Sin el XML firmado no se cumple la obligación de conservación." };
+
+  const sha = crypto.createHash("sha256").update(xmlSigned).digest("hex");
+  db.prepare(`INSERT INTO fe_document_files (document_id, xml_signed, xml_sha256, pdf_ref, app_response)
+    VALUES (?,?,?,?,?)
+    ON CONFLICT(document_id) DO UPDATE SET
+      xml_signed = excluded.xml_signed, xml_sha256 = excluded.xml_sha256,
+      pdf_ref = excluded.pdf_ref, app_response = excluded.app_response,
+      stored_at = datetime('now')`).run(documentId, xmlSigned, sha, pdfRef ?? null,
+      appResponse ?? null);
+  return { ok: true, xml_sha256: sha };
+}
+
+// Documentos atascados: no llegaron a estado final y llevan tiempo quietos.
+function stuckDocuments(minutes = 15) {
+  const marks = FINAL_STATUSES.map(() => "?").join(",");
+  return db.prepare(`SELECT id, full_number, doc_type, status, attempts, last_error, updated_at
+    FROM fe_documents
+    WHERE status NOT IN (${marks}) AND status != 'BORRADOR'
+      AND updated_at <= datetime('now', ?)
+    ORDER BY updated_at`).all(...FINAL_STATUSES, `-${Number(minutes)} minutes`);
+}
+
+module.exports = {
+  DOC_TYPES, STATUS, FINAL_STATUSES,
+  canTransition, reserveNumber, resolutionHealth, computeTotals,
+  createDocument, numberDocument, transition, logEvent, storeFiles,
+  stuckDocuments, payloadHash, round,
+};

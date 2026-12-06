@@ -287,6 +287,41 @@ días verificando el escalón correcto, y la cobertura de servicios por terminal
 **Archivos:** `db/schema/portTariffs.js`, `services/portTariffs.js`,
 `routes/tariffs.js`
 
+### Facturación Electrónica
+
+**Commit:** `feat(einvoicing): facturación por proveedor tecnológico`
+
+GLV no se licencia ante la DIAN: integra un proveedor autorizado por API.
+Pero el ERP sigue siendo la fuente de verdad.
+
+**Tres reglas que evitan sanción:**
+
+1. **El consecutivo lo asigna el ERP**, dentro de una transacción. Si lo
+   asignan el ERP y el proveedor a la vez, se duplica o se salta, y un hueco
+   en la numeración es sancionable.
+2. **Una factura rechazada consume su consecutivo.** Hay que corregir y
+   emitir una nueva, nunca reusar el número rechazado.
+3. **No existe anular.** Se corrige con nota crédito que referencia el
+   documento original. Por eso no hay estado de anulación en el módulo.
+
+**Conservación:** el XML firmado se guarda en el ERP con su resumen
+criptográfico. La obligación de conservarlo cinco años es del facturador,
+no del proveedor tecnológico.
+
+**Alertas:** al 80 % de consumo del rango y a 30 días del vencimiento de la
+resolución.
+
+**Conciliación:** detecta documentos que llevan más de quince minutos sin
+llegar a estado final, para no asumir nada por tiempo de espera agotado.
+
+**Proveedores preconfigurados:** Alegra y Siigo con API REST, The Factory
+HKA con SOAP, Carvajal con protocolo propietario. Ninguno queda activo:
+se elige al configurar.
+
+**Pruebas:** 89
+
+**Archivos:** `db/schema/einvoicing.js`, `services/einvoicing.js`
+
 ### Sistema de diseño
 
 **Commit:** `feat(ui): sistema de diseño compartido y pantalla de Seguridad`
@@ -326,9 +361,9 @@ Ejecutada tras cada despliegue. Última verificación:
 - 68 rutas nuevas, todas con autenticación y control de permiso por acción
 - 31 módulos en catálogo, ninguno sin permisos definidos
 - 34 funciones, ninguna sin permisos asignados
-- 614 pruebas de módulos nuevos, todas deterministas
+- 703 pruebas de módulos nuevos, todas deterministas
 - Cero interpolación de cadenas en consultas SQL
-- 16 riesgos de segregación de funciones vigilados, 6 críticos
+- 17 riesgos de segregación de funciones vigilados, 6 críticos
 - Dato sensible de salud rechazado por diseño
 
 ### Riesgos conocidos

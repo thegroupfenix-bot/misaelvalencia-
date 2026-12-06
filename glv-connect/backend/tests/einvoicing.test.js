@@ -1,0 +1,436 @@
+"use strict";
+// Facturación electrónica — numeración, estados y conservación.
+// Este módulo toca dinero y responsabilidad ante la DIAN: las pruebas van
+// a los casos que producen sanción, no solo al camino feliz.
+
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+
+process.env.DB_PATH = ":memory:";
+process.env.JWT_SECRET = "test-fe";
+
+const db = require("../db/database");
+const fe = require("../services/einvoicing");
+
+let seq = 0;
+function mkResolution({ from = 1, to = 100, current = 0,
+                        validFrom = "2020-01-01", validUntil = "2099-12-31",
+                        active = 1, prefix } = {}) {
+  const p = prefix || `T${++seq}`;
+  return db.prepare(`INSERT INTO fe_resolutions
+    (resolution_no, prefix, number_from, number_to, current_number, valid_from, valid_until, active)
+    VALUES (?,?,?,?,?,?,?,?)`)
+    .run(`RES-${p}`, p, from, to, current, validFrom, validUntil, active).lastInsertRowid;
+}
+
+const LINEA = { description: "Urea granular", quantity: 1000, uom: "TM",
+                unit_price: 2000000, tax_rate: 0 };
+
+function mkDoc(over = {}) {
+  return fe.createDocument({ clientName: "Agro Caribe SAS", clientNit: "900123456",
+    issueDate: "2026-12-06", lines: [LINEA], ...over });
+}
+
+// Lleva un documento hasta aceptado por la DIAN.
+function aceptado(resolutionId) {
+  const d = mkDoc({ resolutionId });
+  fe.numberDocument(d.id);
+  fe.transition(d.id, "ENVIANDO");
+  fe.transition(d.id, "ACEPTADA_DIAN", { cufe: `CUFE-${d.id}` });
+  return d.id;
+}
+
+// ─── Totales ─────────────────────────────────────────────────────────────────
+
+test("el total es base más impuesto", () => {
+  const t = fe.computeTotals([{ quantity: 10, unit_price: 100, tax_rate: 19 }]);
+  assert.equal(t.subtotal, 1000);
+  assert.equal(t.taxes, 190);
+  assert.equal(t.total, 1190);
+});
+
+test("el descuento baja la base antes del impuesto", () => {
+  const t = fe.computeTotals([{ quantity: 10, unit_price: 100, discount: 200, tax_rate: 19 }]);
+  assert.equal(t.subtotal, 800);
+  assert.equal(t.taxes, 152);
+});
+
+test("varias líneas suman por separado y en total", () => {
+  const t = fe.computeTotals([
+    { quantity: 10, unit_price: 100, tax_rate: 19 },
+    { quantity: 5,  unit_price: 200, tax_rate: 0 },
+  ]);
+  assert.equal(t.subtotal, 2000);
+  assert.equal(t.taxes, 190);
+  assert.equal(t.lines[0].line_total, 1190);
+  assert.equal(t.lines[1].line_total, 1000);
+});
+
+test("un producto excluido no suma impuesto", () => {
+  const t = fe.computeTotals([{ quantity: 1000, unit_price: 2000000, tax_rate: 0 }]);
+  assert.equal(t.taxes, 0);
+  assert.equal(t.total, t.subtotal);
+});
+
+// Recorre cantidades y precios reales del negocio.
+for (const qty of [1, 50, 1000, 15000]) {
+  for (const price of [100000, 1750000, 2000000]) {
+    for (const rate of [0, 5, 19]) {
+      test(`totales exactos con ${qty} t a ${price} al ${rate} %`, () => {
+        const t = fe.computeTotals([{ quantity: qty, unit_price: price, tax_rate: rate }]);
+        assert.equal(t.subtotal, fe.round(qty * price));
+        assert.equal(t.taxes, fe.round(qty * price * rate / 100));
+        assert.equal(t.total, fe.round(t.subtotal + t.taxes));
+      });
+    }
+  }
+}
+
+// ─── Numeración ──────────────────────────────────────────────────────────────
+
+test("los consecutivos avanzan de uno en uno sin huecos", () => {
+  const r = mkResolution({ from: 1, to: 10 });
+  const nums = [];
+  for (let i = 0; i < 5; i++) nums.push(fe.reserveNumber(r).consecutive);
+  assert.deepEqual(nums, [1, 2, 3, 4, 5]);
+});
+
+test("el consecutivo arranca en el inicio del rango, no en uno", () => {
+  const r = mkResolution({ from: 5000, to: 5100, current: 4999 });
+  assert.equal(fe.reserveNumber(r).consecutive, 5000);
+});
+
+test("agotado el rango no se emite más", () => {
+  const r = mkResolution({ from: 1, to: 3 });
+  for (let i = 0; i < 3; i++) assert.equal(fe.reserveNumber(r).ok, true);
+  const x = fe.reserveNumber(r);
+  assert.equal(x.ok, false);
+  assert.equal(x.error, "RANGE_EXHAUSTED");
+  assert.match(x.detail, /nueva resolución/);
+});
+
+test("una resolución inactiva no numera", () => {
+  assert.equal(fe.reserveNumber(mkResolution({ active: 0 })).error, "RESOLUTION_INACTIVE");
+});
+
+test("una resolución vencida no numera", () => {
+  assert.equal(fe.reserveNumber(mkResolution({ validUntil: "2020-01-01" })).error,
+    "RESOLUTION_EXPIRED");
+});
+
+test("una resolución futura todavía no numera", () => {
+  assert.equal(fe.reserveNumber(mkResolution({ validFrom: "2099-01-01" })).error,
+    "RESOLUTION_NOT_YET_VALID");
+});
+
+test("una resolución inexistente no numera", () => {
+  assert.equal(fe.reserveNumber(999999).error, "RESOLUTION_NOT_FOUND");
+});
+
+test("dos documentos nunca comparten consecutivo", () => {
+  const r = mkResolution({ from: 1, to: 50 });
+  const vistos = new Set();
+  for (let i = 0; i < 20; i++) {
+    const n = fe.reserveNumber(r);
+    assert.ok(!vistos.has(n.full_number), `${n.full_number} se repitió`);
+    vistos.add(n.full_number);
+  }
+});
+
+test("la base de datos impide dos documentos con el mismo número", () => {
+  const r = mkResolution({ prefix: "DUP" });
+  const a = mkDoc({ resolutionId: r }); fe.numberDocument(a.id);
+  const num = db.prepare("SELECT prefix, consecutive FROM fe_documents WHERE id = ?").get(a.id);
+  const b = mkDoc({ resolutionId: r });
+  assert.throws(() => db.prepare("UPDATE fe_documents SET prefix = ?, consecutive = ? WHERE id = ?")
+    .run(num.prefix, num.consecutive, b.id), /UNIQUE/);
+});
+
+// ─── Salud de la resolución ──────────────────────────────────────────────────
+
+test("al 80 por ciento de consumo se alerta", () => {
+  const r = mkResolution({ from: 1, to: 100, current: 80 });
+  const h = fe.resolutionHealth(r);
+  assert.equal(h.used_pct, 80);
+  assert.ok(h.alerts.some(a => /Rango consumido/.test(a.message)));
+});
+
+test("al 95 por ciento la alerta es crítica", () => {
+  const h = fe.resolutionHealth(mkResolution({ from: 1, to: 100, current: 96 }));
+  assert.ok(h.alerts.some(a => a.level === "CRITICO"));
+});
+
+test("por debajo del 80 por ciento no se alerta por rango", () => {
+  const h = fe.resolutionHealth(mkResolution({ from: 1, to: 100, current: 50 }));
+  assert.ok(!h.alerts.some(a => /Rango consumido/.test(a.message)));
+});
+
+test("se alerta cuando faltan treinta días o menos de vigencia", () => {
+  const en20 = new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10);
+  const h = fe.resolutionHealth(mkResolution({ validUntil: en20 }));
+  assert.ok(h.alerts.some(a => /vence en/.test(a.message)));
+});
+
+test("una resolución vencida se reporta como crítica", () => {
+  const h = fe.resolutionHealth(mkResolution({ validUntil: "2020-01-01" }));
+  assert.ok(h.alerts.some(a => a.level === "CRITICO" && /vencida/.test(a.message)));
+});
+
+test("la salud informa cuántos números quedan", () => {
+  const h = fe.resolutionHealth(mkResolution({ from: 1, to: 100, current: 40 }));
+  assert.equal(h.used, 40);
+  assert.equal(h.available, 60);
+});
+
+// ─── Creación de documentos ──────────────────────────────────────────────────
+
+test("crear exige cliente, fecha y líneas", () => {
+  assert.equal(fe.createDocument({ issueDate: "2026-12-06", lines: [LINEA] }).error,
+    "CLIENT_NAME_REQUIRED");
+  assert.equal(fe.createDocument({ clientName: "X", lines: [LINEA] }).error, "ISSUE_DATE_REQUIRED");
+  assert.equal(fe.createDocument({ clientName: "X", issueDate: "2026-12-06", lines: [] }).error,
+    "LINES_REQUIRED");
+});
+
+test("un tipo de documento inventado se rechaza", () => {
+  assert.equal(mkDoc({ docType: "INVENTADO" }).error, "INVALID_DOC_TYPE");
+});
+
+test("un documento en divisa exige la tasa de cambio", () => {
+  const r = mkDoc({ currency: "USD" });
+  assert.equal(r.error, "EXCHANGE_RATE_REQUIRED");
+  assert.match(r.detail, /tasa usada/);
+});
+
+test("un documento en divisa con tasa sí se crea", () => {
+  assert.equal(mkDoc({ currency: "USD", exchangeRate: 4150 }).ok, true);
+});
+
+test("las retenciones bajan el total a pagar", () => {
+  const r = mkDoc({ lines: [{ ...LINEA, tax_rate: 19 }], withholdings: 50000 });
+  const d = db.prepare("SELECT subtotal, taxes, withholdings, total FROM fe_documents WHERE id = ?").get(r.id);
+  assert.equal(d.total, fe.round(d.subtotal + d.taxes - d.withholdings));
+});
+
+test("el documento nace en borrador y sin número", () => {
+  const r = mkDoc();
+  const d = db.prepare("SELECT status, consecutive, cufe FROM fe_documents WHERE id = ?").get(r.id);
+  assert.equal(d.status, "BORRADOR");
+  assert.equal(d.consecutive, null);
+  assert.equal(d.cufe, null);
+});
+
+// ─── Notas crédito y débito ──────────────────────────────────────────────────
+
+test("no existe anular: no hay estado de anulación", () => {
+  assert.ok(!Object.keys(fe.STATUS).includes("ANULADA"));
+  assert.ok(!fe.FINAL_STATUSES.includes("ANULADA"));
+});
+
+test("una nota crédito exige referenciar el documento que corrige", () => {
+  const r = mkDoc({ docType: "NOTA_CREDITO" });
+  assert.equal(r.error, "REFERENCE_REQUIRED");
+  assert.match(r.detail, /referenciar el documento/);
+});
+
+test("una nota crédito exige motivo", () => {
+  const res = mkResolution();
+  const id = aceptado(res);
+  assert.equal(mkDoc({ docType: "NOTA_CREDITO", referencesId: id }).error,
+    "REFERENCE_REASON_REQUIRED");
+});
+
+test("no se corrige un documento que la DIAN aún no aceptó", () => {
+  const borrador = mkDoc();
+  const r = mkDoc({ docType: "NOTA_CREDITO", referencesId: borrador.id,
+    referenceReason: "Devolución" });
+  assert.equal(r.error, "REFERENCED_DOC_NOT_ACCEPTED");
+});
+
+test("no se corrige un documento inexistente", () => {
+  assert.equal(mkDoc({ docType: "NOTA_CREDITO", referencesId: 999999,
+    referenceReason: "x" }).error, "REFERENCED_DOC_NOT_FOUND");
+});
+
+test("una nota crédito sobre documento aceptado sí se crea", () => {
+  const id = aceptado(mkResolution());
+  const r = mkDoc({ docType: "NOTA_CREDITO", referencesId: id,
+    referenceReason: "Devolución parcial de mercancía" });
+  assert.equal(r.ok, true);
+  const d = db.prepare("SELECT references_id, reference_reason FROM fe_documents WHERE id = ?").get(r.id);
+  assert.equal(d.references_id, id);
+});
+
+test("una nota débito sigue las mismas reglas", () => {
+  assert.equal(mkDoc({ docType: "NOTA_DEBITO" }).error, "REFERENCE_REQUIRED");
+  const id = aceptado(mkResolution());
+  assert.equal(mkDoc({ docType: "NOTA_DEBITO", referencesId: id,
+    referenceReason: "Mayor valor de flete" }).ok, true);
+});
+
+// ─── Máquina de estados ──────────────────────────────────────────────────────
+
+test("numerar exige borrador y resolución", () => {
+  const sin = mkDoc();
+  assert.equal(fe.numberDocument(sin.id).error, "RESOLUTION_REQUIRED");
+  const con = mkDoc({ resolutionId: mkResolution() });
+  assert.equal(fe.numberDocument(con.id).ok, true);
+  assert.equal(fe.numberDocument(con.id).error, "NOT_IN_DRAFT");
+});
+
+test("numerar genera clave de idempotencia", () => {
+  const d = mkDoc({ resolutionId: mkResolution() });
+  const n = fe.numberDocument(d.id);
+  assert.ok(n.idempotency_key.includes(n.full_number));
+});
+
+test("la clave de idempotencia es única en la base", () => {
+  const a = mkDoc({ resolutionId: mkResolution() });
+  const n = fe.numberDocument(a.id);
+  const b = mkDoc({ resolutionId: mkResolution() });
+  assert.throws(() => db.prepare("UPDATE fe_documents SET idempotency_key = ? WHERE id = ?")
+    .run(n.idempotency_key, b.id), /UNIQUE/);
+});
+
+test("no se salta de borrador a aceptada", () => {
+  const d = mkDoc({ resolutionId: mkResolution() });
+  assert.equal(fe.transition(d.id, "ACEPTADA_DIAN").error, "INVALID_TRANSITION");
+});
+
+test("un error de transporte permite reintentar", () => {
+  const d = mkDoc({ resolutionId: mkResolution() });
+  fe.numberDocument(d.id);
+  fe.transition(d.id, "ENVIANDO");
+  assert.equal(fe.transition(d.id, "ERROR_TRANSPORTE", { message: "timeout" }).ok, true);
+  assert.equal(fe.transition(d.id, "ENVIANDO").ok, true);
+});
+
+test("el reintento cuenta los intentos", () => {
+  const d = mkDoc({ resolutionId: mkResolution() });
+  fe.numberDocument(d.id);
+  fe.transition(d.id, "ENVIANDO");
+  fe.transition(d.id, "ERROR_TRANSPORTE", { message: "caída" });
+  fe.transition(d.id, "ENVIANDO");
+  assert.equal(db.prepare("SELECT attempts FROM fe_documents WHERE id = ?").get(d.id).attempts, 2);
+});
+
+test("un rechazo de la DIAN es final: el consecutivo queda consumido", () => {
+  const r = mkResolution({ from: 1, to: 10 });
+  const d = mkDoc({ resolutionId: r });
+  fe.numberDocument(d.id);
+  fe.transition(d.id, "ENVIANDO");
+  fe.transition(d.id, "RECHAZADA_DIAN", { code: "FAJ01", message: "NIT inválido" });
+  assert.deepEqual(fe.STATUS.RECHAZADA_DIAN, []);
+  // El siguiente documento toma el número siguiente, no el rechazado.
+  const d2 = mkDoc({ resolutionId: r });
+  const n2 = fe.numberDocument(d2.id);
+  assert.equal(n2.consecutive, 2);
+});
+
+test("el rechazo guarda el motivo", () => {
+  const d = mkDoc({ resolutionId: mkResolution() });
+  fe.numberDocument(d.id);
+  fe.transition(d.id, "ENVIANDO");
+  fe.transition(d.id, "RECHAZADA_DIAN", { code: "FAJ01", message: "NIT inválido" });
+  assert.equal(db.prepare("SELECT last_error FROM fe_documents WHERE id = ?").get(d.id).last_error,
+    "NIT inválido");
+});
+
+test("la aceptación guarda el CUFE", () => {
+  const d = mkDoc({ resolutionId: mkResolution() });
+  fe.numberDocument(d.id);
+  fe.transition(d.id, "ENVIANDO");
+  fe.transition(d.id, "ACEPTADA_DIAN", { cufe: "ABC123" });
+  assert.equal(db.prepare("SELECT cufe FROM fe_documents WHERE id = ?").get(d.id).cufe, "ABC123");
+});
+
+test("el recorrido completo llega a aceptación tácita", () => {
+  const d = mkDoc({ resolutionId: mkResolution() });
+  fe.numberDocument(d.id);
+  for (const s of ["ENVIANDO", "ACEPTADA_DIAN", "NOTIFICADA", "ACUSADA", "ACEPTADA_TACITA"]) {
+    assert.equal(fe.transition(d.id, s, { cufe: "X" }).ok, true, `falló al pasar a ${s}`);
+  }
+});
+
+test("un estado final no admite más transiciones", () => {
+  for (const f of fe.FINAL_STATUSES) assert.deepEqual(fe.STATUS[f], []);
+});
+
+test("cada transición deja evento", () => {
+  const d = mkDoc({ resolutionId: mkResolution() });
+  fe.numberDocument(d.id);
+  fe.transition(d.id, "ENVIANDO");
+  const ev = db.prepare("SELECT event_type FROM fe_events WHERE document_id = ? ORDER BY id").all(d.id);
+  assert.ok(ev.map(e => e.event_type).includes("CREADO"));
+  assert.ok(ev.map(e => e.event_type).includes("NUMERADO"));
+  assert.ok(ev.map(e => e.event_type).includes("ENVIANDO"));
+});
+
+// ─── Conservación de documentos ──────────────────────────────────────────────
+
+test("guardar archivos exige el XML firmado", () => {
+  const d = mkDoc({ resolutionId: mkResolution() });
+  const r = fe.storeFiles({ documentId: d.id, pdfRef: "x.pdf" });
+  assert.equal(r.error, "XML_REQUIRED");
+  assert.match(r.detail, /conservación/);
+});
+
+test("el XML se guarda con su resumen criptográfico", () => {
+  const d = mkDoc({ resolutionId: mkResolution() });
+  const r = fe.storeFiles({ documentId: d.id, xmlSigned: "<Invoice>...</Invoice>" });
+  assert.equal(r.ok, true);
+  assert.equal(r.xml_sha256.length, 64);
+});
+
+test("volver a guardar reemplaza, no duplica", () => {
+  const d = mkDoc({ resolutionId: mkResolution() });
+  fe.storeFiles({ documentId: d.id, xmlSigned: "<A/>" });
+  fe.storeFiles({ documentId: d.id, xmlSigned: "<B/>" });
+  const rows = db.prepare("SELECT COUNT(*) c FROM fe_document_files WHERE document_id = ?").get(d.id).c;
+  assert.equal(rows, 1);
+  assert.equal(db.prepare("SELECT xml_signed FROM fe_document_files WHERE document_id = ?").get(d.id).xml_signed, "<B/>");
+});
+
+test("el resumen cambia si cambia el XML", () => {
+  const d = mkDoc({ resolutionId: mkResolution() });
+  const a = fe.storeFiles({ documentId: d.id, xmlSigned: "<A/>" }).xml_sha256;
+  const b = fe.storeFiles({ documentId: d.id, xmlSigned: "<B/>" }).xml_sha256;
+  assert.notEqual(a, b);
+});
+
+// ─── Conciliación ────────────────────────────────────────────────────────────
+
+test("los documentos atascados se detectan", () => {
+  const d = mkDoc({ resolutionId: mkResolution() });
+  fe.numberDocument(d.id);
+  fe.transition(d.id, "ENVIANDO");
+  db.prepare("UPDATE fe_documents SET updated_at = datetime('now','-60 minutes') WHERE id = ?").run(d.id);
+  assert.ok(fe.stuckDocuments(15).some(x => x.id === d.id));
+});
+
+test("un documento en estado final no se reporta atascado", () => {
+  const d = mkDoc({ resolutionId: mkResolution() });
+  fe.numberDocument(d.id);
+  fe.transition(d.id, "ENVIANDO");
+  fe.transition(d.id, "RECHAZADA_DIAN", { message: "x" });
+  db.prepare("UPDATE fe_documents SET updated_at = datetime('now','-60 minutes') WHERE id = ?").run(d.id);
+  assert.ok(!fe.stuckDocuments(15).some(x => x.id === d.id));
+});
+
+test("un borrador tampoco se reporta atascado", () => {
+  const d = mkDoc();
+  db.prepare("UPDATE fe_documents SET updated_at = datetime('now','-60 minutes') WHERE id = ?").run(d.id);
+  assert.ok(!fe.stuckDocuments(15).some(x => x.id === d.id));
+});
+
+// ─── Proveedores ─────────────────────────────────────────────────────────────
+
+test("hay proveedores configurables y ninguno activo por defecto", () => {
+  assert.ok(db.prepare("SELECT COUNT(*) c FROM fe_providers").get().c >= 4);
+  assert.equal(db.prepare("SELECT COUNT(*) c FROM fe_providers WHERE active = 1").get().c, 0);
+});
+
+test("se registra el protocolo de cada proveedor", () => {
+  const p = db.prepare("SELECT protocol FROM fe_providers WHERE code = 'HKA'").get();
+  assert.equal(p.protocol, "SOAP");
+});

@@ -2957,3 +2957,31 @@ db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_orde
   if(rid){const a=fid("TARIFA_REGISTRO"),b=fid("TARIFA_APRUEBA");
           if(a) insRF.run(rid,a,"A"); if(b) insRF.run(rid,b,"B");}
 }
+
+// ─── GOS-16: Facturación electrónica ─────────────────────────────────────────
+require("./schema/einvoicing")(db, safeAlter);
+db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description)
+  VALUES ('einvoicing','Facturación Electrónica','ti-file-invoice','FINANZAS',172,50,
+          'Emisión por proveedor tecnológico, numeración y conservación de documentos')`).run();
+{
+  const p = db.prepare("INSERT OR IGNORE INTO permissions (module_code,resource,action,description) VALUES ('einvoicing','*',?,?)");
+  [["VER","Consultar"],["CREAR","Preparar documentos"],["EDITAR","Modificar borradores"],
+   ["APROBAR","Numerar y emitir ante la DIAN"],["ANULAR","Descartar borradores"],["EXPORTAR","Descargar XML y representación"]]
+    .forEach(([a,d]) => p.run(a,d));
+  const insFn = db.prepare("INSERT OR IGNORE INTO functions (code,name,description,area) VALUES (?,?,?,?)");
+  [["FE_PREPARA","Preparación de facturas","Crear documentos en borrador","FINANZAS"],
+   ["FE_EMITE","Emisión electrónica","Numerar y emitir ante la DIAN","FINANZAS"],
+  ].forEach(r => insFn.run(...r));
+  const fid=c=>db.prepare("SELECT id FROM functions WHERE code=?").get(c)?.id;
+  const pid=a=>db.prepare("SELECT id FROM permissions WHERE module_code='einvoicing' AND action=?").get(a)?.id;
+  const ins=db.prepare("INSERT OR IGNORE INTO function_permissions (function_id,permission_id) VALUES (?,?)");
+  Object.entries({FE_PREPARA:["VER","CREAR","EDITAR","ANULAR"],FE_EMITE:["VER","APROBAR","EXPORTAR"]})
+    .forEach(([f,acts])=>{const f_=fid(f); if(!f_)return; acts.forEach(a=>{const p_=pid(a); if(p_) ins.run(f_,p_);});});
+  db.prepare(`INSERT OR IGNORE INTO sod_risks (code,name,description,level,risk_type)
+    VALUES ('SOD_PREPARA_EMITE_FE','Preparar y emitir facturas electrónicas',
+            'Permite crear una factura y emitirla ante la DIAN sin revisión.','ALTO','SOD')`).run();
+  const rid=db.prepare("SELECT id FROM sod_risks WHERE code='SOD_PREPARA_EMITE_FE'").get()?.id;
+  const insRF=db.prepare("INSERT OR IGNORE INTO sod_risk_functions (risk_id,function_id,side) VALUES (?,?,?)");
+  if(rid){const a=fid("FE_PREPARA"),b=fid("FE_EMITE");
+          if(a) insRF.run(rid,a,"A"); if(b) insRF.run(rid,b,"B");}
+}
