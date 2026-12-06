@@ -1,0 +1,416 @@
+"use strict";
+// Sanidad animal y autoridades veterinarias.
+//
+// GOS opera con orígenes y destinos en varios países, así que la autoridad
+// sanitaria, el documento que emite y los requisitos no se pueden fijar a
+// Colombia. Cada país trae su autoridad y cada ruta origen-destino su propio
+// juego de exigencias.
+//
+// Un embarque de animales vivos sin el certificado del país destino no sale,
+// y uno que llega sin el permiso de importación se devuelve o se sacrifica.
+// Por eso el control de vigencias es el corazón del módulo.
+
+module.exports = function animalHealthSchema(db, safeAlter) {
+  db.exec(`
+    -- Autoridad veterinaria oficial de cada país.
+    CREATE TABLE IF NOT EXISTS vet_authorities (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      country_code  TEXT    NOT NULL,
+      country_name  TEXT    NOT NULL,
+      authority_name TEXT   NOT NULL,
+      acronym       TEXT,
+      role_kind     TEXT    NOT NULL DEFAULT 'AMBAS',
+      issues_json   TEXT,
+      website       TEXT,
+      notes         TEXT,
+      active        INTEGER NOT NULL DEFAULT 1,
+      UNIQUE(country_code, acronym)
+    );
+
+    -- Especies y categorías que se movilizan.
+    CREATE TABLE IF NOT EXISTS animal_species (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      code           TEXT    NOT NULL UNIQUE,
+      name           TEXT    NOT NULL,
+      scientific_name TEXT,
+      family         TEXT    NOT NULL DEFAULT 'BOVINO',
+      avg_weight_kg  REAL,
+      space_m2_head  REAL,
+      active         INTEGER NOT NULL DEFAULT 1
+    );
+
+    -- Requisitos sanitarios por ruta de comercio. Lo que exige el destino.
+    CREATE TABLE IF NOT EXISTS health_requirements (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      origin_country  TEXT    NOT NULL,
+      destination_country TEXT NOT NULL,
+      species_code    TEXT    NOT NULL,
+      requirement_kind TEXT   NOT NULL,
+      name            TEXT    NOT NULL,
+      description     TEXT,
+      mandatory       INTEGER NOT NULL DEFAULT 1,
+      lead_days       INTEGER,
+      validity_days   INTEGER,
+      issued_by       TEXT,
+      legal_basis     TEXT,
+      active          INTEGER NOT NULL DEFAULT 1,
+      UNIQUE(origin_country, destination_country, species_code, requirement_kind, name)
+    );
+
+    -- Lote de animales. La unidad que se mueve y se certifica.
+    CREATE TABLE IF NOT EXISTS animal_lots (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      lot_code        TEXT    NOT NULL UNIQUE,
+      species_code    TEXT    NOT NULL,
+      head_count      INTEGER NOT NULL,
+      avg_weight_kg   REAL,
+      total_weight_kg REAL,
+      origin_country  TEXT,
+      origin_farm     TEXT,
+      origin_farm_id  TEXT,
+      destination_country TEXT,
+      destination     TEXT,
+      client_name     TEXT,
+      operation_kind  TEXT    NOT NULL DEFAULT 'EXPORTACION',
+      status          TEXT    NOT NULL DEFAULT 'EN_FORMACION',
+      quarantine_start TEXT,
+      quarantine_end  TEXT,
+      shipped_at      TEXT,
+      arrived_at      TEXT,
+      created_by      INTEGER REFERENCES users(id),
+      created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+    );
+
+    -- Identificación individual. Cada animal lleva su marca.
+    CREATE TABLE IF NOT EXISTS animal_individuals (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      lot_id        INTEGER NOT NULL REFERENCES animal_lots(id) ON DELETE CASCADE,
+      tag_number    TEXT    NOT NULL,
+      tag_kind      TEXT    NOT NULL DEFAULT 'CARAVANA',
+      sex           TEXT,
+      age_months    INTEGER,
+      weight_kg     REAL,
+      breed         TEXT,
+      fit_for_transport INTEGER,
+      unfit_reason  TEXT,
+      status        TEXT    NOT NULL DEFAULT 'ACTIVO',
+      notes         TEXT,
+      UNIQUE(lot_id, tag_number)
+    );
+
+    -- Certificados y permisos emitidos o recibidos, con su vigencia.
+    CREATE TABLE IF NOT EXISTS health_certificates (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      certificate_no  TEXT    NOT NULL,
+      lot_id          INTEGER REFERENCES animal_lots(id) ON DELETE CASCADE,
+      certificate_kind TEXT   NOT NULL,
+      authority_id    INTEGER REFERENCES vet_authorities(id),
+      issuing_country TEXT,
+      issued_at       TEXT    NOT NULL,
+      valid_until     TEXT,
+      issued_by_name  TEXT,
+      license_number  TEXT,
+      file_ref        TEXT,
+      status          TEXT    NOT NULL DEFAULT 'VIGENTE',
+      notes           TEXT,
+      created_by      INTEGER REFERENCES users(id),
+      created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(certificate_no, certificate_kind)
+    );
+
+    -- Pruebas de laboratorio exigidas antes del embarque.
+    CREATE TABLE IF NOT EXISTS health_tests (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      lot_id        INTEGER REFERENCES animal_lots(id) ON DELETE CASCADE,
+      individual_id INTEGER REFERENCES animal_individuals(id),
+      test_name     TEXT    NOT NULL,
+      disease       TEXT,
+      sampled_at    TEXT,
+      result_at     TEXT,
+      result        TEXT,
+      laboratory    TEXT,
+      valid_until   TEXT,
+      file_ref      TEXT,
+      notes         TEXT
+    );
+
+    -- Inspección veterinaria: del lote o individual.
+    CREATE TABLE IF NOT EXISTS vet_inspections (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      inspection_code TEXT   NOT NULL UNIQUE,
+      lot_id         INTEGER REFERENCES animal_lots(id) ON DELETE CASCADE,
+      inspection_kind TEXT   NOT NULL DEFAULT 'PRE_EMBARQUE',
+      performed_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+      veterinarian   TEXT,
+      license_number TEXT,
+      location       TEXT,
+      head_inspected INTEGER,
+      head_fit       INTEGER,
+      head_unfit     INTEGER,
+      findings       TEXT,
+      verdict        TEXT    NOT NULL DEFAULT 'APTO',
+      file_ref       TEXT,
+      created_by     INTEGER REFERENCES users(id)
+    );
+
+    -- Mortalidad y novedades durante el viaje o la cuarentena.
+    CREATE TABLE IF NOT EXISTS animal_events (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      lot_id      INTEGER NOT NULL REFERENCES animal_lots(id) ON DELETE CASCADE,
+      individual_id INTEGER REFERENCES animal_individuals(id),
+      event_kind  TEXT    NOT NULL,
+      occurred_at TEXT    NOT NULL,
+      stage       TEXT    NOT NULL DEFAULT 'VIAJE',
+      head_count  INTEGER NOT NULL DEFAULT 1,
+      cause       TEXT,
+      reported_by TEXT,
+      notes       TEXT,
+      created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_vetauth_country ON vet_authorities(country_code);
+    CREATE INDEX IF NOT EXISTS idx_hreq_route      ON health_requirements(origin_country, destination_country);
+    CREATE INDEX IF NOT EXISTS idx_alot_status     ON animal_lots(status);
+    CREATE INDEX IF NOT EXISTS idx_aind_lot        ON animal_individuals(lot_id);
+    CREATE INDEX IF NOT EXISTS idx_hcert_lot       ON health_certificates(lot_id);
+    CREATE INDEX IF NOT EXISTS idx_htest_lot       ON health_tests(lot_id);
+    CREATE INDEX IF NOT EXISTS idx_aev_lot         ON animal_events(lot_id);
+  `);
+
+  // Perfil regulatorio por país. La base es el reglamento europeo, que es el
+  // más completo, y cada país agrega o reemplaza lo suyo. Ninguna cifra vive
+  // en el código: todas aquí, con su vigencia y su fuente, porque cambian.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS reg_profiles (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      country_code   TEXT    NOT NULL,
+      country_name   TEXT    NOT NULL,
+      permit_doc     TEXT    NOT NULL,
+      permit_name    TEXT    NOT NULL,
+      issuing_body   TEXT,
+      checkpoint_required INTEGER NOT NULL DEFAULT 0,
+      id_scheme      TEXT,
+      norm_refs      TEXT,
+      effective_from TEXT    NOT NULL,
+      effective_to   TEXT,
+      source_citation TEXT,
+      notes          TEXT,
+      UNIQUE(country_code, effective_from)
+    );
+
+    -- Densidad de carga. Un rango por categoría de peso, con su fuente.
+    CREATE TABLE IF NOT EXISTS reg_density_rules (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      profile_scope  TEXT    NOT NULL DEFAULT 'BASE',
+      species_family TEXT    NOT NULL,
+      category       TEXT    NOT NULL,
+      weight_from_kg REAL,
+      weight_to_kg   REAL,
+      m2_min         REAL    NOT NULL,
+      m2_max         REAL    NOT NULL,
+      transport_mode TEXT    NOT NULL DEFAULT 'TERRESTRE',
+      effective_from TEXT    NOT NULL,
+      effective_to   TEXT,
+      source_citation TEXT,
+      verified       INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(profile_scope, species_family, category, transport_mode, effective_from)
+    );
+
+    -- Tiempos máximos de viaje y descanso.
+    CREATE TABLE IF NOT EXISTS reg_journey_limits (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      profile_scope   TEXT    NOT NULL DEFAULT 'BASE',
+      species_family  TEXT    NOT NULL,
+      weaned          INTEGER NOT NULL DEFAULT 1,
+      max_leg_hours   REAL    NOT NULL,
+      rest_hours      REAL    NOT NULL,
+      max_total_hours REAL,
+      water_interval_hours REAL,
+      effective_from  TEXT    NOT NULL,
+      effective_to    TEXT,
+      source_citation TEXT,
+      verified        INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(profile_scope, species_family, weaned, effective_from)
+    );
+
+    -- Vehículo ganadero con su habilitación sanitaria.
+    CREATE TABLE IF NOT EXISTS livestock_vehicles (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      plate           TEXT    NOT NULL UNIQUE,
+      country_code    TEXT,
+      vehicle_type    TEXT,
+      internal_length_m REAL,
+      internal_width_m  REAL,
+      usable_area_m2  REAL,
+      pen_count       INTEGER,
+      clear_height_m  REAL,
+      floor_type      TEXT,
+      has_ramp        INTEGER NOT NULL DEFAULT 1,
+      sanitary_auth_no TEXT,
+      auth_expires_at TEXT,
+      species_allowed TEXT,
+      active          INTEGER NOT NULL DEFAULT 1
+    );
+
+    -- Alistamiento del vehículo antes de cargar animales.
+    CREATE TABLE IF NOT EXISTS vehicle_readiness (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      check_code    TEXT    NOT NULL UNIQUE,
+      vehicle_id    INTEGER REFERENCES livestock_vehicles(id),
+      lot_id        INTEGER REFERENCES animal_lots(id),
+      performed_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+      performed_by  INTEGER REFERENCES users(id),
+      inspector_name TEXT,
+      wash_cert_no  TEXT,
+      wash_product  TEXT,
+      bedding_type  TEXT,
+      seal_numbers  TEXT,
+      items_json    TEXT    NOT NULL,
+      verdict       TEXT    NOT NULL DEFAULT 'APTO',
+      blocking_failures INTEGER NOT NULL DEFAULT 0,
+      notes         TEXT
+    );
+
+    -- Bitácora de bienestar durante el viaje.
+    CREATE TABLE IF NOT EXISTS journey_welfare_log (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      lot_id       INTEGER NOT NULL REFERENCES animal_lots(id) ON DELETE CASCADE,
+      recorded_at  TEXT    NOT NULL,
+      stop_kind    TEXT    NOT NULL DEFAULT 'DESCANSO',
+      location     TEXT,
+      water_given  INTEGER NOT NULL DEFAULT 0,
+      feed_given   INTEGER NOT NULL DEFAULT 0,
+      animals_down INTEGER NOT NULL DEFAULT 0,
+      mortality    INTEGER NOT NULL DEFAULT 0,
+      temperature_c REAL,
+      humidity_pct REAL,
+      recorded_by  TEXT,
+      notes        TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_regprof_country ON reg_profiles(country_code);
+    CREATE INDEX IF NOT EXISTS idx_regdens_scope   ON reg_density_rules(profile_scope, species_family);
+    CREATE INDEX IF NOT EXISTS idx_vready_lot      ON vehicle_readiness(lot_id);
+    CREATE INDEX IF NOT EXISTS idx_jwlog_lot       ON journey_welfare_log(lot_id);
+  `);
+
+  // Perfiles regulatorios. Cada país con su documento de movilización.
+  const insP = db.prepare(`INSERT OR IGNORE INTO reg_profiles
+    (country_code, country_name, permit_doc, permit_name, issuing_body,
+     checkpoint_required, id_scheme, norm_refs, effective_from, source_citation, notes)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
+  db.transaction(() => [
+    ["CO", "Colombia", "GSMI", "Guía Sanitaria de Movilización Interna", "ICA", 1,
+     "DIN", "Resolución ICA 8940 de 2024", "2024-01-01",
+     "Resolución ICA 8940 de 2024, que derogó la 6896 de 2016 y la 93206 de 2021",
+     "Un solo origen, un solo destino, un solo vehículo. Se sella en los puestos de control."],
+    ["BR", "Brasil", "GTA", "Guia de Trânsito Animal", "MAPA", 1,
+     "SISBOV", "Instrução Normativa 09 de 2021; Portaria SDA 1280 de 2025", "2021-01-01",
+     "Instrução Normativa MAPA 09 de 2021", "Confirmar vigencia de la Portaria 1280 de 2025."],
+    ["AR", "Argentina", "DTE", "Documento de Tránsito Electrónico", "SENASA", 1,
+     "RENSPA", "Resolución SENASA 723 de 2025", "2025-01-01",
+     "Resolución SENASA 723 de 2025",
+     "Exige habilitación sanitaria del vehículo y certificado único de lavado permanente."],
+    ["UY", "Uruguay", "GPT", "Guía de Propiedad y Tránsito", "MGAP", 1,
+     "SNIG", "Decreto 464 de 2025", "2025-01-01", "Decreto 464 de 2025",
+     "Guía digital. Caravana individual antes de los seis meses o del primer movimiento."],
+    ["MX", "México", "CZM", "Certificado Zoosanitario de Movilización", "SENASICA", 1,
+     "SINIIGA", "NOM-051-ZOO-1995; NOM-024-ZOO-1995", "1995-01-01",
+     "NOM-051-ZOO-1995 sobre trato humanitario en la movilización", null],
+    ["EU", "Unión Europea", "LIBRO_RUTA", "Cuaderno de hoja de ruta", "Autoridad competente", 1,
+     "EID", "Reglamento (CE) 1/2005", "2005-01-05",
+     "Reglamento (CE) 1/2005, anexo I",
+     "Base de referencia del sistema. Exige certificado de competencia del conductor."],
+  ].forEach(r => insP.run(...r)))();
+
+  // Densidades de referencia del reglamento europeo. Marcadas como no
+  // verificadas porque la tabla consolidada difiere entre versiones: hay que
+  // confirmarlas contra el texto oficial antes de usarlas como regla dura.
+  const insD = db.prepare(`INSERT OR IGNORE INTO reg_density_rules
+    (profile_scope, species_family, category, weight_from_kg, weight_to_kg,
+     m2_min, m2_max, transport_mode, effective_from, source_citation, verified)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
+  const EU = "Reglamento (CE) 1/2005, anexo I, capítulo VII";
+  db.transaction(() => [
+    ["BASE","BOVINO","Terneros pequeños",    null,  60, 0.30, 0.40, "TERRESTRE", "2005-01-05", EU, 0],
+    ["BASE","BOVINO","Terneros medianos",      60, 140, 0.40, 0.70, "TERRESTRE", "2005-01-05", EU, 0],
+    ["BASE","BOVINO","Terneros pesados",      140, 250, 0.70, 0.95, "TERRESTRE", "2005-01-05", EU, 0],
+    ["BASE","BOVINO","Bovinos medianos",      250, 400, 0.95, 1.30, "TERRESTRE", "2005-01-05", EU, 0],
+    ["BASE","BOVINO","Bovinos pesados",       400, 700, 1.30, 1.60, "TERRESTRE", "2005-01-05", EU, 0],
+    ["BASE","BOVINO","Bovinos muy pesados",   700,null, 1.60, 2.00, "TERRESTRE", "2005-01-05", EU, 0],
+    ["BASE","OVINO","Ovinos esquilados",     null,  55, 0.20, 0.30, "TERRESTRE", "2005-01-05", EU, 0],
+    ["BASE","OVINO","Ovinos sin esquilar",   null,  55, 0.30, 0.40, "TERRESTRE", "2005-01-05", EU, 0],
+    ["BASE","PORCINO","Porcinos de engorde",  null, 100, 0.35, 0.50, "TERRESTRE", "2005-01-05", EU, 0],
+    ["BASE","EQUINO","Equinos adultos",       null,null, 1.75, 2.50, "TERRESTRE", "2005-01-05", EU, 0],
+  ].forEach(r => insD.run(...r)))();
+
+  // Tiempos máximos de viaje. También sin verificar contra el texto oficial.
+  const insJ = db.prepare(`INSERT OR IGNORE INTO reg_journey_limits
+    (profile_scope, species_family, weaned, max_leg_hours, rest_hours, max_total_hours,
+     water_interval_hours, effective_from, source_citation, verified)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`);
+  const EUV = "Reglamento (CE) 1/2005, anexo I, capítulo V";
+  db.transaction(() => [
+    ["BASE","BOVINO",  1, 14, 1, 29,  null, "2005-01-05", EUV, 0],
+    ["BASE","BOVINO",  0,  9, 1, 19,  null, "2005-01-05", EUV, 0],
+    ["BASE","OVINO",   1, 14, 1, 29,  null, "2005-01-05", EUV, 0],
+    ["BASE","OVINO",   0,  9, 1, 19,  null, "2005-01-05", EUV, 0],
+    ["BASE","PORCINO", 1, 24, 0, 24,  null, "2005-01-05", EUV, 0],
+    ["BASE","EQUINO",  1, 24, 0, 24,     8, "2005-01-05", EUV, 0],
+  ].forEach(r => insJ.run(...r)))();
+
+  // Autoridades veterinarias oficiales. Punto de partida verificable:
+  // cada una debe confirmarse con la autoridad antes de usarla en un embarque.
+  const insA = db.prepare(`INSERT OR IGNORE INTO vet_authorities
+    (country_code, country_name, authority_name, acronym, role_kind, issues_json, notes)
+    VALUES (?,?,?,?,?,?,?)`);
+  const CERT = JSON.stringify(["CERTIFICADO_ZOOSANITARIO", "PERMISO_IMPORTACION", "GUIA_MOVILIZACION"]);
+  db.transaction(() => [
+    ["CO", "Colombia", "Instituto Colombiano Agropecuario", "ICA", "AMBAS",
+     JSON.stringify(["CERTIFICADO_ZOOSANITARIO", "GUIA_MOVILIZACION", "REGISTRO_PREDIO"]),
+     "Expide la guía sanitaria de movilización interna y el certificado de exportación"],
+    ["BR", "Brasil", "Ministério da Agricultura e Pecuária", "MAPA", "AMBAS", CERT, null],
+    ["AR", "Argentina", "Servicio Nacional de Sanidad y Calidad Agroalimentaria", "SENASA", "AMBAS", CERT, null],
+    ["UY", "Uruguay", "Ministerio de Ganadería, Agricultura y Pesca", "MGAP", "AMBAS", CERT, null],
+    ["PY", "Paraguay", "Servicio Nacional de Calidad y Salud Animal", "SENACSA", "AMBAS", CERT, null],
+    ["CL", "Chile", "Servicio Agrícola y Ganadero", "SAG", "AMBAS", CERT, null],
+    ["MX", "México", "Servicio Nacional de Sanidad, Inocuidad y Calidad Agroalimentaria", "SENASICA", "AMBAS", CERT, null],
+    ["PE", "Perú", "Servicio Nacional de Sanidad Agraria", "SENASA_PE", "AMBAS", CERT, null],
+    ["EC", "Ecuador", "Agencia de Regulación y Control Fito y Zoosanitario", "AGROCALIDAD", "AMBAS", CERT, null],
+    ["BO", "Bolivia", "Servicio Nacional de Sanidad Agropecuaria", "SENASAG", "AMBAS", CERT, null],
+    ["US", "Estados Unidos", "Animal and Plant Health Inspection Service", "APHIS", "AMBAS", CERT, null],
+    ["AU", "Australia", "Department of Agriculture, Fisheries and Forestry", "DAFF", "EXPORTADOR", CERT,
+     "La autoridad marítima australiana certifica además los buques ganaderos"],
+    ["ES", "España", "Ministerio de Agricultura, Pesca y Alimentación", "MAPA_ES", "AMBAS", CERT, null],
+    ["TR", "Turquía", "Ministerio de Agricultura y Silvicultura", "TOB", "AMBAS", CERT, null],
+    ["SA", "Arabia Saudita", "Autoridad General de Alimentos y Medicamentos", "SFDA", "IMPORTADOR", CERT, null],
+    ["AE", "Emiratos Árabes Unidos", "Ministerio de Cambio Climático y Medio Ambiente", "MOCCAE", "IMPORTADOR", CERT, null],
+    ["EG", "Egipto", "Autoridad General de Servicios Veterinarios", "GOVS", "IMPORTADOR", CERT, null],
+    ["JO", "Jordania", "Ministerio de Agricultura", "MOA_JO", "IMPORTADOR", CERT, null],
+    ["LB", "Líbano", "Ministerio de Agricultura", "MOA_LB", "IMPORTADOR", CERT, null],
+    ["IQ", "Irak", "Ministerio de Agricultura", "MOA_IQ", "IMPORTADOR", CERT, null],
+    ["QA", "Catar", "Ministerio de Municipalidad", "MME", "IMPORTADOR", CERT, null],
+    ["KW", "Kuwait", "Autoridad Pública de Agricultura y Pesca", "PAAF", "IMPORTADOR", CERT, null],
+    ["OM", "Omán", "Ministerio de Agricultura, Pesca y Recursos Hídricos", "MAF", "IMPORTADOR", CERT, null],
+    ["MA", "Marruecos", "Oficina Nacional de Seguridad Sanitaria de Productos Alimentarios", "ONSSA", "AMBAS", CERT, null],
+  ].forEach(r => insA.run(...r)))();
+
+  // Especies con su espacio mínimo de referencia. Los valores deben ajustarse
+  // a la norma del destino: la europea y la australiana difieren.
+  const insS = db.prepare(`INSERT OR IGNORE INTO animal_species
+    (code, name, scientific_name, family, avg_weight_kg, space_m2_head) VALUES (?,?,?,?,?,?)`);
+  db.transaction(() => [
+    ["BOV_ENGORDE",  "Bovino de engorde",   "Bos taurus",      "BOVINO", 350, 1.20],
+    ["BOV_CRIA",     "Bovino de cría",      "Bos taurus",      "BOVINO", 450, 1.45],
+    ["BOV_TERNERO",  "Ternero",             "Bos taurus",      "BOVINO", 150, 0.70],
+    ["BOV_CEBU",     "Bovino cebú",         "Bos indicus",     "BOVINO", 400, 1.35],
+    ["OVI_ENGORDE",  "Ovino de engorde",    "Ovis aries",      "OVINO",   40, 0.25],
+    ["OVI_CRIA",     "Ovino de cría",       "Ovis aries",      "OVINO",   55, 0.32],
+    ["CAP_ENGORDE",  "Caprino de engorde",  "Capra hircus",    "CAPRINO", 35, 0.24],
+    ["AVE_PONEDORA", "Ave ponedora",        "Gallus gallus",   "AVE",       2, 0.025],
+    ["AVE_ENGORDE",  "Pollo de engorde",    "Gallus gallus",   "AVE",     2.5, 0.030],
+    ["AVE_PADRE",    "Reproductora",        "Gallus gallus",   "AVE",       3, 0.040],
+    ["POR_ENGORDE",  "Porcino de engorde",  "Sus scrofa",      "PORCINO", 100, 0.42],
+    ["EQU_CABALLO",  "Equino",              "Equus caballus",  "EQUINO",  450, 2.50],
+  ].forEach(r => insS.run(...r)))();
+};

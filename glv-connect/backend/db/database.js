@@ -3033,3 +3033,78 @@ db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_orde
   const f=fid("SOPORTES_EMITE");
   if(f) db.prepare("SELECT id FROM permissions WHERE module_code='doc-support'").all().forEach(x=>ins.run(f,x.id));
 }
+
+// ─── GOS-19: Sanidad animal y operación de animales vivos ────────────────────
+require("./schema/animalHealth")(db, safeAlter);
+
+// Nombre mitológico de cada módulo. No es adorno: un nombre corto y memorable
+// se dice mejor en radio y en la operación que "módulo de operación portuaria".
+safeAlter("ALTER TABLE modules ADD COLUMN mythic_name TEXT");
+safeAlter("ALTER TABLE modules ADD COLUMN mythic_meaning TEXT");
+{
+  const m = db.prepare("UPDATE modules SET mythic_name = ?, mythic_meaning = ? WHERE code = ?");
+  [
+    ["port-ops",      "POSEIDÓN", "Dios del mar y de los puertos"],
+    ["control-tower", "ARGOS",    "El vigía de cien ojos que todo lo veía"],
+    ["agro",          "DEMÉTER",  "Diosa de la agricultura y la cosecha"],
+    ["tariffs",       "CRONOS",   "Señor del tiempo, que mide lo que cuesta cada día"],
+    ["client-reports","IRIS",     "Mensajera de los dioses entre mundos"],
+    ["einvoicing",    "HERMES",   "Dios del comercio y los mensajes"],
+    ["management",    "ATENEA",   "Diosa de la estrategia y el buen gobierno"],
+    ["sst",           "HIGEA",    "Diosa de la salud y la prevención"],
+    ["admin-security","ÉGIDA",    "El escudo de Zeus, que protege a quien lo porta"],
+    ["admin-access",  "JANO",     "Dios de las puertas y los accesos"],
+    ["doc-support",   "CLÍO",     "Musa de la historia, que guarda memoria de todo"],
+    ["finance",       "PLUTO",    "Dios de la riqueza"],
+    ["audit",         "NÉMESIS",  "Diosa que mide y corrige lo que se desvía"],
+    ["clients",       "HESTIA",   "Diosa del hogar y de quienes se reciben en él"],
+    ["commercial",    "MERCURIO", "Dios del intercambio y la negociación"],
+    ["vessel-charter","NEPTUNO",  "Señor de las naves y las travesías"],
+    ["procurement",   "VULCANO",  "Forjador y proveedor de lo necesario"],
+    ["customs",       "TERMINUS", "Guardián de las fronteras y los límites"],
+  ].forEach(([code, name, meaning]) => m.run(name, meaning, code));
+}
+
+// Módulo de animales vivos.
+db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description, mythic_name, mythic_meaning)
+  VALUES ('livestock','Animales Vivos','ti-cow','OPERACIONES',138,40,
+          'Lotes, sanidad, certificados, cuarentena y bienestar animal',
+          'PALES','Deidad protectora de los rebaños y los pastores')`).run();
+{
+  const p = db.prepare("INSERT OR IGNORE INTO permissions (module_code,resource,action,description) VALUES ('livestock','*',?,?)");
+  [["VER","Consultar"],["CREAR","Registrar lotes y animales"],["EDITAR","Actualizar"],
+   ["APROBAR","Certificar aptitud y emitir certificados"],["ANULAR","Anular"],["EXPORTAR","Exportar e imprimir"]]
+    .forEach(([a,d]) => p.run(a,d));
+  const insFn = db.prepare("INSERT OR IGNORE INTO functions (code,name,description,area) VALUES (?,?,?,?)");
+  [["GANADO_REGISTRO","Registro de ganado","Registrar lotes, animales y eventos","OPERACIONES"],
+   ["GANADO_VETERINARIA","Certificación veterinaria","Inspeccionar y certificar aptitud","SANIDAD"],
+   ["GANADO_MANEJO","Manejo y bienestar","Alistamiento, cargue y bienestar animal","OPERACIONES"],
+  ].forEach(r => insFn.run(...r));
+  const fid=c=>db.prepare("SELECT id FROM functions WHERE code=?").get(c)?.id;
+  const pid=a=>db.prepare("SELECT id FROM permissions WHERE module_code='livestock' AND action=?").get(a)?.id;
+  const ins=db.prepare("INSERT OR IGNORE INTO function_permissions (function_id,permission_id) VALUES (?,?)");
+  Object.entries({GANADO_REGISTRO:["VER","CREAR","EDITAR"],
+                  GANADO_VETERINARIA:["VER","APROBAR","EXPORTAR"],
+                  GANADO_MANEJO:["VER","CREAR","EDITAR"]})
+    .forEach(([f,acts])=>{const f_=fid(f); if(!f_)return; acts.forEach(a=>{const p_=pid(a); if(p_) ins.run(f_,p_);});});
+
+  // Quien registra el lote no certifica su aptitud: el dictamen veterinario
+  // debe ser independiente de quien tiene prisa por embarcar.
+  db.prepare(`INSERT OR IGNORE INTO sod_risks (code,name,description,level,risk_type)
+    VALUES ('SOD_REGISTRA_CERTIFICA_GANADO','Registrar lote y certificar su aptitud',
+            'Permite declarar aptos animales del propio lote sin dictamen independiente.','CRITICO','SOD')`).run();
+  const rid=db.prepare("SELECT id FROM sod_risks WHERE code='SOD_REGISTRA_CERTIFICA_GANADO'").get()?.id;
+  const insRF=db.prepare("INSERT OR IGNORE INTO sod_risk_functions (risk_id,function_id,side) VALUES (?,?,?)");
+  if(rid){const a=fid("GANADO_REGISTRO"),b=fid("GANADO_VETERINARIA");
+          if(a) insRF.run(rid,a,"A"); if(b) insRF.run(rid,b,"B");}
+
+  // Cargos del área de sanidad y operación en tierra.
+  const insPos = db.prepare(`INSERT OR IGNORE INTO positions (code,name,description,default_role,area) VALUES (?,?,?,?,?)`);
+  [["MEDICO_VETERINARIO","Médico Veterinario","Dictamina aptitud, certifica sanidad y acompaña el embarque","VETERINARIO","SANIDAD"],
+   ["VETERINARIO_OFICIAL","Veterinario Oficial de Enlace","Interlocutor con la autoridad sanitaria del país","VETERINARIO","SANIDAD"],
+   ["ZOOTECNISTA","Zootecnista","Nutrición, densidad de carga y bienestar durante el viaje","ZOOTECNISTA","SANIDAD"],
+   ["JEFE_OPERACION_TIERRA","Jefe de Operación en Tierra","Dirige corrales, alistamiento, cargue y despacho","JEFE_OPERACION_TIERRA","OPERACIONES"],
+   ["COORDINADOR_CUARENTENA","Coordinador de Cuarentena","Controla la cuarentena de pre-embarque y sus registros","VETERINARIO","SANIDAD"],
+   ["ENCARGADO_BIENESTAR","Encargado de Bienestar Animal","Vela por el trato y las condiciones de los animales","ZOOTECNISTA","SANIDAD"],
+  ].forEach(r => insPos.run(...r));
+}

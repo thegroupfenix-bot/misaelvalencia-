@@ -1,0 +1,297 @@
+"use strict";
+// Sanidad y bienestar animal.
+//
+// Dos decisiones de diseño que vienen de que GOS se usa en varios países:
+//
+//   Ninguna cifra regulatoria vive en el código. Densidades, tiempos de viaje
+//   y documentos exigidos salen de tablas con vigencia y fuente citada. El
+//   reglamento europeo es la base y cada país la sustituye con lo suyo.
+//
+//   Las cifras sembradas vienen marcadas como no verificadas. Antes de usarlas
+//   como regla que bloquea un embarque hay que confirmarlas contra el texto
+//   oficial, porque las versiones consolidadas difieren entre sí.
+
+const db = require("../db/database");
+
+const UNFIT_REASONS = [
+  "PRENEZ_AVANZADA", "PARTO_RECIENTE", "CRIA_OMBLIGO_NO_CICATRIZADO", "COJERA",
+  "HERIDA_ABIERTA", "PROLAPSO", "DEBILIDAD_CAQUEXIA", "ENFERMEDAD_EVIDENTE",
+  "DESHIDRATACION", "CEGUERA_BILATERAL", "ASTA_FRACTURADA", "SIN_IDENTIFICACION", "OTRO",
+];
+
+// Ítems del alistamiento del vehículo. Los bloqueantes impiden cargar.
+const READINESS_ITEMS = [
+  { code: "PISO_SANO",       label: "Piso sano, sin perforaciones ni tablas flojas", severity: "BLOQUEANTE" },
+  { code: "ANTIDESLIZANTE",  label: "Superficie antideslizante sin zonas lisas",     severity: "BLOQUEANTE" },
+  { code: "ALTURA_LIBRE",    label: "Altura libre para el animal más alto de pie",   severity: "BLOQUEANTE" },
+  { code: "VENTILACION",     label: "Aberturas de ventilación operativas",           severity: "BLOQUEANTE" },
+  { code: "DIVISIONES",      label: "Divisiones internas aseguradas y graduables",   severity: "MAYOR" },
+  { code: "RAMPA",           label: "Rampa con antideslizante y barandas completas", severity: "BLOQUEANTE" },
+  { code: "PUERTAS_SEGUROS", label: "Puertas y seguros traban y no se abren solos",  severity: "BLOQUEANTE" },
+  { code: "SIN_CORTANTES",   label: "Sin bordes cortantes ni tornillos salientes",   severity: "BLOQUEANTE" },
+  { code: "LIMPIEZA",        label: "Lavado y desinfección previos registrados",     severity: "BLOQUEANTE" },
+  { code: "CERT_LAVADO",     label: "Certificado de lavado y desinfección vigente",  severity: "BLOQUEANTE" },
+  { code: "CAMA",            label: "Cama o material absorbente suficiente",         severity: "MAYOR" },
+  { code: "CONTINGENCIA",    label: "Agua, bebederos, botiquín y elementos de apoyo",severity: "MAYOR" },
+  { code: "PRECINTOS",       label: "Precintos disponibles cuando se exijan",        severity: "MENOR" },
+];
+
+const round = (n, d = 2) => Number(Number(n).toFixed(d));
+
+// ─── Perfil regulatorio ──────────────────────────────────────────────────────
+
+// Devuelve el perfil vigente de un país, o la base si no hay uno propio.
+function profileFor(countryCode, onDate = new Date().toISOString().slice(0, 10)) {
+  const own = db.prepare(`SELECT * FROM reg_profiles
+    WHERE country_code = ? AND effective_from <= ?
+      AND (effective_to IS NULL OR effective_to >= ?)
+    ORDER BY effective_from DESC LIMIT 1`).get(countryCode, onDate, onDate);
+  if (own) return { ...own, scope: "PAIS" };
+  const base = db.prepare("SELECT * FROM reg_profiles WHERE country_code = 'EU'").get();
+  return base ? { ...base, scope: "BASE", fallback_reason:
+    `Sin perfil propio para ${countryCode}: se usa el reglamento base.` } : null;
+}
+
+// ─── Densidad de carga ───────────────────────────────────────────────────────
+
+function densityRule({ speciesFamily, weightKg, scope = "BASE", mode = "TERRESTRE" }) {
+  const w = Number(weightKg);
+  const rows = db.prepare(`SELECT * FROM reg_density_rules
+    WHERE profile_scope = ? AND species_family = ? AND transport_mode = ?
+      AND (effective_to IS NULL OR effective_to >= date('now'))
+    ORDER BY weight_from_kg`).all(scope, speciesFamily, mode);
+  if (!rows.length) return null;
+  return rows.find(r =>
+    (r.weight_from_kg == null || w >= r.weight_from_kg) &&
+    (r.weight_to_kg == null || w <= r.weight_to_kg)) || rows[rows.length - 1];
+}
+
+// Capacidad de un vehículo. El factor climático aumenta el espacio por animal:
+// con calor o viaje largo la norma permite ampliarlo hasta un 20 %.
+function vehicleCapacity({ usableAreaM2, speciesFamily, weightKg, climateFactor = 0,
+                           scope = "BASE", mode = "TERRESTRE" }) {
+  const area = Number(usableAreaM2);
+  if (!(area > 0)) return { ok: false, error: "USABLE_AREA_REQUIRED" };
+
+  const rule = densityRule({ speciesFamily, weightKg, scope, mode });
+  if (!rule) return { ok: false, error: "NO_DENSITY_RULE",
+    detail: `Sin regla de densidad para ${speciesFamily} en modo ${mode}.` };
+
+  const factor = 1 + (Number(climateFactor) || 0);
+  const perHeadMin = round(rule.m2_min * factor, 4);
+  const perHeadMax = round(rule.m2_max * factor, 4);
+
+  return {
+    ok: true,
+    category: rule.category,
+    m2_per_head_min: perHeadMin,
+    m2_per_head_max: perHeadMax,
+    capacity_max: Math.floor(area / perHeadMin),
+    capacity_recommended: Math.floor(area / perHeadMax),
+    source: rule.source_citation,
+    verified: !!rule.verified,
+    warning: rule.verified ? null
+      : "Cifra sin verificar contra el texto oficial: confírmela antes de usarla como regla que bloquee un embarque.",
+  };
+}
+
+// Valida que un lote no exceda la densidad permitida.
+function checkStocking({ headCount, usableAreaM2, speciesFamily, weightKg,
+                         climateFactor = 0, scope = "BASE" }) {
+  const cap = vehicleCapacity({ usableAreaM2, speciesFamily, weightKg, climateFactor, scope });
+  if (!cap.ok) return cap;
+
+  const head = Number(headCount);
+  if (!(head > 0)) return { ok: false, error: "HEAD_COUNT_REQUIRED" };
+
+  const perHead = round(Number(usableAreaM2) / head, 4);
+  const overCapacity = head > cap.capacity_max;
+
+  return {
+    ok: true,
+    head_count: head,
+    area_per_head: perHead,
+    required_min: cap.m2_per_head_min,
+    recommended: cap.m2_per_head_max,
+    capacity_max: cap.capacity_max,
+    capacity_recommended: cap.capacity_recommended,
+    compliant: !overCapacity,
+    comfortable: perHead >= cap.m2_per_head_max,
+    excess_head: overCapacity ? head - cap.capacity_max : 0,
+    source: cap.source,
+    verified: cap.verified,
+    warning: overCapacity
+      ? `Sobrecarga: ${head - cap.capacity_max} animal(es) por encima de la capacidad.`
+      : cap.warning,
+  };
+}
+
+// ─── Plan de viaje ───────────────────────────────────────────────────────────
+
+function journeyLimit({ speciesFamily, weaned = true, scope = "BASE" }) {
+  return db.prepare(`SELECT * FROM reg_journey_limits
+    WHERE profile_scope = ? AND species_family = ? AND weaned = ?
+      AND (effective_to IS NULL OR effective_to >= date('now'))
+    ORDER BY effective_from DESC LIMIT 1`).get(scope, speciesFamily, weaned ? 1 : 0);
+}
+
+// Parte un viaje en tramos con sus descansos obligatorios.
+function planJourney({ speciesFamily, weaned = true, totalHours, scope = "BASE" }) {
+  const limit = journeyLimit({ speciesFamily, weaned, scope });
+  if (!limit) return { ok: false, error: "NO_JOURNEY_LIMIT",
+    detail: `Sin límite de viaje definido para ${speciesFamily}.` };
+
+  const total = Number(totalHours);
+  if (!(total > 0)) return { ok: false, error: "TOTAL_HOURS_REQUIRED" };
+
+  const legs = [];
+  let remaining = total, elapsed = 0;
+  while (remaining > 0) {
+    const leg = Math.min(remaining, limit.max_leg_hours);
+    legs.push({ kind: "TRAMO", hours: round(leg), from_hour: round(elapsed),
+                to_hour: round(elapsed + leg) });
+    elapsed += leg; remaining -= leg;
+    if (remaining > 0 && limit.rest_hours > 0) {
+      legs.push({ kind: "DESCANSO", hours: limit.rest_hours, from_hour: round(elapsed),
+                  to_hour: round(elapsed + limit.rest_hours),
+                  requires: "Revisión, agua y alimento" });
+      elapsed += limit.rest_hours;
+    }
+    if (legs.length > 40) break;   // viaje irreal: no seguir partiendo
+  }
+
+  const exceedsTotal = limit.max_total_hours != null && elapsed > limit.max_total_hours;
+
+  return {
+    ok: true,
+    driving_hours: round(total),
+    total_with_rest: round(elapsed),
+    legs,
+    rest_stops: legs.filter(l => l.kind === "DESCANSO").length,
+    max_leg_hours: limit.max_leg_hours,
+    max_total_hours: limit.max_total_hours,
+    exceeds_total: exceedsTotal,
+    source: limit.source_citation,
+    verified: !!limit.verified,
+    warning: exceedsTotal
+      ? "El viaje supera el máximo permitido: exige descanso prolongado con descargue."
+      : (limit.verified ? null
+         : "Tiempos sin verificar contra el texto oficial: confírmelos antes de usarlos como regla dura."),
+  };
+}
+
+// ─── Aptitud para el transporte ──────────────────────────────────────────────
+
+function assessFitness({ lotId, assessments = [] }) {
+  if (!Array.isArray(assessments) || !assessments.length) {
+    return { ok: false, error: "ASSESSMENTS_REQUIRED" };
+  }
+  const bad = assessments.filter(a =>
+    a.decision === "NO_APTO" && !UNFIT_REASONS.includes(a.reason_code));
+  if (bad.length) return { ok: false, error: "INVALID_UNFIT_REASON",
+    valid: UNFIT_REASONS, tags: bad.map(b => b.tag_number) };
+
+  const fit       = assessments.filter(a => a.decision === "APTO").length;
+  const condition = assessments.filter(a => a.decision === "APTO_CONDICIONADO").length;
+  const unfit     = assessments.filter(a => a.decision === "NO_APTO");
+
+  return {
+    ok: true,
+    inspected: assessments.length,
+    fit, conditional: condition, unfit: unfit.length,
+    unfit_detail: unfit.map(u => ({ tag: u.tag_number, reason: u.reason_code, note: u.note })),
+    fit_pct: round(fit / assessments.length * 100, 1),
+    verdict: unfit.length === 0 ? "LOTE_APTO"
+           : unfit.length === assessments.length ? "LOTE_RECHAZADO" : "APTO_PARCIAL",
+  };
+}
+
+// ─── Alistamiento del vehículo ───────────────────────────────────────────────
+
+function evaluateReadiness(items = []) {
+  const byCode = new Map(items.map(i => [i.code, i]));
+  const results = READINESS_ITEMS.map(def => {
+    const got = byCode.get(def.code);
+    return { ...def, result: got?.result ?? "SIN_EVALUAR",
+             note: got?.note ?? null, evidence: got?.evidence ?? null };
+  });
+
+  const blocking = results.filter(r =>
+    r.severity === "BLOQUEANTE" && r.result !== "OK" && r.result !== "NO_APLICA");
+  const pending = results.filter(r => r.result === "SIN_EVALUAR");
+
+  return {
+    items: results,
+    total: results.length,
+    evaluated: results.length - pending.length,
+    blocking_failures: blocking.length,
+    blocking_detail: blocking.map(b => b.label),
+    verdict: blocking.length ? "NO_APTO" : pending.length ? "INCOMPLETO" : "APTO",
+    can_load: blocking.length === 0 && pending.length === 0,
+  };
+}
+
+// ─── Requisitos de una ruta ──────────────────────────────────────────────────
+
+// Qué exige el destino para traer animales de este origen.
+function routeRequirements({ originCountry, destinationCountry, speciesCode }) {
+  const reqs = db.prepare(`SELECT * FROM health_requirements
+    WHERE origin_country = ? AND destination_country = ?
+      AND (species_code = ? OR species_code = '*') AND active = 1
+    ORDER BY mandatory DESC, lead_days DESC`).all(originCountry, destinationCountry, speciesCode);
+
+  const originAuth = db.prepare(
+    "SELECT * FROM vet_authorities WHERE country_code = ? AND active = 1").get(originCountry);
+  const destAuth = db.prepare(
+    "SELECT * FROM vet_authorities WHERE country_code = ? AND active = 1").get(destinationCountry);
+
+  return {
+    origin_authority: originAuth || null,
+    destination_authority: destAuth || null,
+    requirements: reqs,
+    mandatory_count: reqs.filter(r => r.mandatory).length,
+    max_lead_days: reqs.reduce((m, r) => Math.max(m, r.lead_days || 0), 0),
+    configured: reqs.length > 0,
+    warning: reqs.length === 0
+      ? `Sin requisitos cargados para ${originCountry} hacia ${destinationCountry}. Consúltelos con la autoridad antes de embarcar.`
+      : null,
+  };
+}
+
+// ─── Mortalidad ──────────────────────────────────────────────────────────────
+
+function mortalityRate(lotId) {
+  const lot = db.prepare("SELECT head_count FROM animal_lots WHERE id = ?").get(lotId);
+  if (!lot) return null;
+
+  const rows = db.prepare(`SELECT stage, COALESCE(SUM(head_count),0) n
+    FROM animal_events WHERE lot_id = ? AND event_kind = 'MORTALIDAD'
+    GROUP BY stage`).all(lotId);
+
+  const byStage = Object.fromEntries(rows.map(r => [r.stage, r.n]));
+  const total = rows.reduce((s, r) => s + r.n, 0);
+
+  return {
+    head_shipped: lot.head_count,
+    deaths_total: total,
+    by_stage: byStage,
+    rate_pct: lot.head_count > 0 ? round(total / lot.head_count * 100, 3) : null,
+    surviving: lot.head_count - total,
+  };
+}
+
+function nextCode(prefix, table, column) {
+  const year = new Date().getFullYear();
+  const last = db.prepare(
+    `SELECT ${column} AS code FROM ${table} WHERE ${column} LIKE ? ORDER BY ${column} DESC LIMIT 1`)
+    .get(`${prefix}-${year}-%`);
+  const n = last ? Number(String(last.code).split("-").pop()) + 1 : 1;
+  return `${prefix}-${year}-${String(n).padStart(5, "0")}`;
+}
+
+module.exports = {
+  UNFIT_REASONS, READINESS_ITEMS,
+  profileFor, densityRule, vehicleCapacity, checkStocking,
+  journeyLimit, planJourney, assessFitness, evaluateReadiness,
+  routeRequirements, mortalityRate, nextCode, round,
+};
