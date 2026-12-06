@@ -1,0 +1,287 @@
+"use strict";
+// Torre de Control — transporte terrestre de carga.
+//
+// Sigue cada despacho desde que se asigna el vehículo hasta el cumplido ante
+// el Registro Nacional de Despachos de Carga, con eventos que puede reportar
+// GLV, la transportadora, el conductor, el equipo de rastreo o el propio RNDC.
+//
+// Tres reglas legales que el modelo refleja:
+//
+//   El Decreto 1017 de 2025 impide expedir manifiesto si el flete está por
+//   debajo del mínimo oficial, fija cinco días para pagarlo y limita a ocho
+//   horas el cargue y el descargue.
+//
+//   Primero se cumplen todas las remesas, después el manifiesto. Y el flete
+//   se reporta con la factura electrónica antes de cumplir el manifiesto.
+//
+//   El artículo 1028 del Código de Comercio exige protestar un faltante
+//   notorio en el acto de la entrega, y dentro de tres días en los demás
+//   casos. Vencido el plazo se pierde el reclamo, así que el sistema lo
+//   calcula solo.
+
+module.exports = function controlTowerSchema(db, safeAlter) {
+  db.exec(`
+    -- Corredor de transporte con su tiempo de tránsito estimado.
+    CREATE TABLE IF NOT EXISTS ct_routes (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      code            TEXT    NOT NULL UNIQUE,
+      name            TEXT    NOT NULL,
+      origin          TEXT    NOT NULL,
+      destination     TEXT    NOT NULL,
+      distance_km     REAL,
+      transit_hours   REAL,
+      risk_level      TEXT    NOT NULL DEFAULT 'MEDIO',
+      corridor_geojson TEXT,
+      notes           TEXT,
+      active          INTEGER NOT NULL DEFAULT 1
+    );
+
+    CREATE TABLE IF NOT EXISTS ct_checkpoints (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      route_id   INTEGER NOT NULL REFERENCES ct_routes(id) ON DELETE CASCADE,
+      sequence   INTEGER NOT NULL,
+      name       TEXT    NOT NULL,
+      latitude   REAL,
+      longitude  REAL,
+      mandatory  INTEGER NOT NULL DEFAULT 1,
+      eta_hours  REAL
+    );
+
+    CREATE TABLE IF NOT EXISTS ct_geofences (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      code        TEXT    NOT NULL UNIQUE,
+      name        TEXT    NOT NULL,
+      fence_kind  TEXT    NOT NULL DEFAULT 'PARADA_AUTORIZADA',
+      latitude    REAL,
+      longitude   REAL,
+      radius_m    REAL,
+      polygon_geojson TEXT,
+      active      INTEGER NOT NULL DEFAULT 1
+    );
+
+    -- El despacho. Un vehículo, un conductor, una carga, una ruta.
+    CREATE TABLE IF NOT EXISTS ct_dispatches (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      dispatch_code   TEXT    NOT NULL UNIQUE,
+      state           TEXT    NOT NULL DEFAULT 'CREADO',
+      carrier_id      INTEGER REFERENCES port_carriers(id),
+      carrier_name    TEXT,
+      vehicle_plate   TEXT,
+      trailer_plate   TEXT,
+      driver_name     TEXT,
+      driver_document TEXT,
+      driver_phone    TEXT,
+      route_id        INTEGER REFERENCES ct_routes(id),
+      origin          TEXT,
+      destination     TEXT,
+      client_name     TEXT,
+      product         TEXT,
+      lot_ref         TEXT,
+      planned_kg      REAL,
+      tare_kg         REAL,
+      gross_kg        REAL,
+      net_kg          REAL,
+      seal_numbers    TEXT,
+      loading_order_id INTEGER REFERENCES loading_orders(id),
+      visit_id        INTEGER REFERENCES truck_visits(id),
+      freight_value   REAL,
+      freight_currency TEXT NOT NULL DEFAULT 'COP',
+      sicetac_minimum REAL,
+      rndc_remesa     TEXT,
+      rndc_manifiesto TEXT,
+      remesa_fulfilled_at    TEXT,
+      manifiesto_fulfilled_at TEXT,
+      invoice_document_id INTEGER REFERENCES fe_documents(id),
+      security_cleared INTEGER NOT NULL DEFAULT 0,
+      security_cleared_at TEXT,
+      security_valid_until TEXT,
+      loading_started_at   TEXT,
+      loading_ended_at     TEXT,
+      unloading_started_at TEXT,
+      unloading_ended_at   TEXT,
+      departed_at     TEXT,
+      arrived_at      TEXT,
+      delivered_at    TEXT,
+      closed_at       TEXT,
+      created_by      INTEGER REFERENCES users(id),
+      created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+      updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+    );
+
+    -- Evento canónico. Lo mismo reporta GLV, la transportadora o el rastreo.
+    CREATE TABLE IF NOT EXISTS ct_events (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      dispatch_id    INTEGER NOT NULL REFERENCES ct_dispatches(id) ON DELETE CASCADE,
+      event_type     TEXT    NOT NULL,
+      from_state     TEXT,
+      to_state       TEXT,
+      source         TEXT    NOT NULL DEFAULT 'GLV',
+      actor_name     TEXT,
+      user_id        INTEGER REFERENCES users(id),
+      occurred_at    TEXT    NOT NULL DEFAULT (datetime('now')),
+      reported_at    TEXT    NOT NULL DEFAULT (datetime('now')),
+      latitude       REAL,
+      longitude      REAL,
+      geofence_id    INTEGER REFERENCES ct_geofences(id),
+      payload_json   TEXT,
+      attachments    TEXT,
+      idempotency_key TEXT UNIQUE,
+      note           TEXT
+    );
+
+    -- Posiciones del equipo de rastreo. Tabla aparte por volumen.
+    CREATE TABLE IF NOT EXISTS ct_positions (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      dispatch_id INTEGER NOT NULL REFERENCES ct_dispatches(id) ON DELETE CASCADE,
+      recorded_at TEXT    NOT NULL,
+      latitude    REAL    NOT NULL,
+      longitude   REAL    NOT NULL,
+      speed_kmh   REAL,
+      heading     REAL,
+      odometer_km REAL,
+      ignition    INTEGER,
+      provider    TEXT
+    );
+
+    -- Alertas de seguridad en ruta.
+    CREATE TABLE IF NOT EXISTS ct_alerts (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      dispatch_id  INTEGER NOT NULL REFERENCES ct_dispatches(id) ON DELETE CASCADE,
+      alert_type   TEXT    NOT NULL,
+      severity     TEXT    NOT NULL DEFAULT 'MEDIA',
+      raised_at    TEXT    NOT NULL DEFAULT (datetime('now')),
+      latitude     REAL,
+      longitude    REAL,
+      detail       TEXT,
+      status       TEXT    NOT NULL DEFAULT 'ABIERTA',
+      contacted_at TEXT,
+      contact_result TEXT,
+      escalated_at TEXT,
+      escalated_to TEXT,
+      closed_at    TEXT,
+      closed_by    INTEGER REFERENCES users(id),
+      resolution   TEXT
+    );
+
+    -- Novedades de entrega. El plazo de protesta se calcula, no se digita.
+    CREATE TABLE IF NOT EXISTS ct_delivery_issues (
+      id               INTEGER PRIMARY KEY AUTOINCREMENT,
+      issue_code       TEXT    NOT NULL UNIQUE,
+      dispatch_id      INTEGER NOT NULL REFERENCES ct_dispatches(id) ON DELETE CASCADE,
+      issue_type       TEXT    NOT NULL,
+      notorious        INTEGER NOT NULL DEFAULT 0,
+      detected_at      TEXT    NOT NULL,
+      delivered_at     TEXT,
+      protest_deadline TEXT,
+      within_deadline  INTEGER,
+      quantity_kg      REAL,
+      estimated_value  REAL,
+      tolerance_kg     REAL,
+      excess_kg        REAL,
+      responsible      TEXT,
+      evidence         TEXT,
+      status           TEXT    NOT NULL DEFAULT 'ABIERTA',
+      charged_value    REAL,
+      debit_note_id    INTEGER REFERENCES fe_documents(id),
+      created_by       INTEGER REFERENCES users(id),
+      created_at       TEXT    NOT NULL DEFAULT (datetime('now'))
+    );
+
+    -- Anticipos de transporte y su legalización.
+    CREATE TABLE IF NOT EXISTS ct_advances (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      advance_code   TEXT    NOT NULL UNIQUE,
+      dispatch_id    INTEGER REFERENCES ct_dispatches(id),
+      carrier_id     INTEGER REFERENCES port_carriers(id),
+      carrier_name   TEXT,
+      freight_value  REAL    NOT NULL,
+      advance_pct    REAL,
+      advance_value  REAL    NOT NULL,
+      concept        TEXT    NOT NULL DEFAULT 'COMBUSTIBLE',
+      payment_method TEXT,
+      beneficiary    TEXT,
+      requested_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+      approved_by    INTEGER REFERENCES users(id),
+      approved_at    TEXT,
+      disbursed_at   TEXT,
+      settled_value  REAL    NOT NULL DEFAULT 0,
+      status         TEXT    NOT NULL DEFAULT 'SOLICITADO',
+      created_by     INTEGER REFERENCES users(id),
+      created_at     TEXT    NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS ct_advance_settlements (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      advance_id  INTEGER NOT NULL REFERENCES ct_advances(id) ON DELETE CASCADE,
+      evidence_ref TEXT   NOT NULL,
+      evidence_type TEXT  NOT NULL DEFAULT 'FACTURA',
+      value       REAL    NOT NULL,
+      settled_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+      approved_by INTEGER REFERENCES users(id),
+      note        TEXT
+    );
+
+    -- Cola de mensajes al RNDC. Se persiste antes de enviar y se reintenta.
+    CREATE TABLE IF NOT EXISTS ct_rndc_queue (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      dispatch_id   INTEGER REFERENCES ct_dispatches(id),
+      process_id    TEXT    NOT NULL,
+      process_name  TEXT,
+      payload       TEXT    NOT NULL,
+      status        TEXT    NOT NULL DEFAULT 'PENDIENTE',
+      radication_no TEXT,
+      error_code    TEXT,
+      error_message TEXT,
+      error_kind    TEXT,
+      attempts      INTEGER NOT NULL DEFAULT 0,
+      last_attempt_at TEXT,
+      idempotency_key TEXT UNIQUE,
+      created_at    TEXT    NOT NULL DEFAULT (datetime('now'))
+    );
+
+    -- Conectores por transportadora. Admite modo degradado sin API.
+    CREATE TABLE IF NOT EXISTS ct_connectors (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      carrier_id    INTEGER REFERENCES port_carriers(id),
+      carrier_name  TEXT    NOT NULL,
+      mode          TEXT    NOT NULL DEFAULT 'MANUAL',
+      base_url      TEXT,
+      webhook_token TEXT,
+      provider      TEXT,
+      event_mapping TEXT,
+      active        INTEGER NOT NULL DEFAULT 1,
+      last_seen_at  TEXT,
+      notes         TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_ctd_state    ON ct_dispatches(state);
+    CREATE INDEX IF NOT EXISTS idx_ctd_carrier  ON ct_dispatches(carrier_id);
+    CREATE INDEX IF NOT EXISTS idx_ctev_disp    ON ct_events(dispatch_id);
+    CREATE INDEX IF NOT EXISTS idx_ctpos_disp   ON ct_positions(dispatch_id, recorded_at);
+    CREATE INDEX IF NOT EXISTS idx_ctal_status  ON ct_alerts(status, severity);
+    CREATE INDEX IF NOT EXISTS idx_ctdi_disp    ON ct_delivery_issues(dispatch_id);
+    CREATE INDEX IF NOT EXISTS idx_ctadv_status ON ct_advances(status);
+    CREATE INDEX IF NOT EXISTS idx_ctq_status   ON ct_rndc_queue(status);
+  `);
+
+  // Geocercas base de la operación.
+  const insG = db.prepare(`INSERT OR IGNORE INTO ct_geofences
+    (code, name, fence_kind, radius_m) VALUES (?,?,?,?)`);
+  db.transaction(() => [
+    ["ORIG-SPRB",   "Puerto de Barranquilla",      "ORIGEN",            500],
+    ["ORIG-ZF-BAQ", "Zona Franca Barranquilla",    "ORIGEN",            400],
+    ["PARADA-01",   "Parada autorizada km 50",     "PARADA_AUTORIZADA", 200],
+    ["RIESGO-01",   "Zona de riesgo identificada", "ZONA_RIESGO",      2000],
+  ].forEach(r => insG.run(...r)))();
+
+  const insR = db.prepare(`INSERT OR IGNORE INTO ct_routes
+    (code, name, origin, destination, distance_km, transit_hours, risk_level)
+    VALUES (?,?,?,?,?,?,?)`);
+  db.transaction(() => [
+    ["BAQ-BOG", "Barranquilla a Bogotá",     "Barranquilla", "Bogotá",     1000, 24, "ALTO"],
+    ["BAQ-MDE", "Barranquilla a Medellín",   "Barranquilla", "Medellín",    700, 18, "ALTO"],
+    ["BAQ-BGA", "Barranquilla a Bucaramanga","Barranquilla", "Bucaramanga", 560, 14, "MEDIO"],
+    ["BAQ-VPR", "Barranquilla a Valledupar", "Barranquilla", "Valledupar",  300,  7, "MEDIO"],
+    ["BAQ-STM", "Barranquilla a Santa Marta","Barranquilla", "Santa Marta",  95,  2, "BAJO"],
+  ].forEach(r => insR.run(...r)))();
+};

@@ -2985,3 +2985,34 @@ db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_orde
   if(rid){const a=fid("FE_PREPARA"),b=fid("FE_EMITE");
           if(a) insRF.run(rid,a,"A"); if(b) insRF.run(rid,b,"B");}
 }
+
+// ─── GOS-17: Torre de Control ────────────────────────────────────────────────
+require("./schema/controlTower")(db, safeAlter);
+db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description)
+  VALUES ('control-tower','Torre de Control','ti-radar','OPERACIONES',137,40,
+          'Despachos en ruta, seguridad, novedades de entrega y anticipos')`).run();
+{
+  const p = db.prepare("INSERT OR IGNORE INTO permissions (module_code,resource,action,description) VALUES ('control-tower','*',?,?)");
+  [["VER","Consultar"],["CREAR","Registrar despachos y eventos"],["EDITAR","Actualizar estado"],
+   ["APROBAR","Aprobar anticipos y estudios de seguridad"],["ANULAR","Anular"],["EXPORTAR","Exportar e imprimir"]]
+    .forEach(([a,d]) => p.run(a,d));
+  const insFn = db.prepare("INSERT OR IGNORE INTO functions (code,name,description,area) VALUES (?,?,?,?)");
+  [["TC_DESPACHO","Despacho de transporte","Crear y seguir despachos","OPERACIONES"],
+   ["TC_SEGURIDAD","Seguridad en ruta","Atender alertas y estudios de seguridad","CUMPLIMIENTO"],
+   ["TC_ANTICIPOS","Aprobación de anticipos","Aprobar y legalizar anticipos de transporte","FINANZAS"],
+  ].forEach(r => insFn.run(...r));
+  const fid=c=>db.prepare("SELECT id FROM functions WHERE code=?").get(c)?.id;
+  const pid=a=>db.prepare("SELECT id FROM permissions WHERE module_code='control-tower' AND action=?").get(a)?.id;
+  const ins=db.prepare("INSERT OR IGNORE INTO function_permissions (function_id,permission_id) VALUES (?,?)");
+  Object.entries({TC_DESPACHO:["VER","CREAR","EDITAR","EXPORTAR"],
+                  TC_SEGURIDAD:["VER","APROBAR","EDITAR"],
+                  TC_ANTICIPOS:["VER","APROBAR","ANULAR"]})
+    .forEach(([f,acts])=>{const f_=fid(f); if(!f_)return; acts.forEach(a=>{const p_=pid(a); if(p_) ins.run(f_,p_);});});
+  db.prepare(`INSERT OR IGNORE INTO sod_risks (code,name,description,level,risk_type)
+    VALUES ('SOD_DESPACHA_APRUEBA_ANTICIPO','Despachar y aprobar el anticipo',
+            'Permite crear un despacho y autorizarse el anticipo de transporte.','CRITICO','SOD')`).run();
+  const rid=db.prepare("SELECT id FROM sod_risks WHERE code='SOD_DESPACHA_APRUEBA_ANTICIPO'").get()?.id;
+  const insRF=db.prepare("INSERT OR IGNORE INTO sod_risk_functions (risk_id,function_id,side) VALUES (?,?,?)");
+  if(rid){const a=fid("TC_DESPACHO"),b=fid("TC_ANTICIPOS");
+          if(a) insRF.run(rid,a,"A"); if(b) insRF.run(rid,b,"B");}
+}

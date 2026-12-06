@@ -322,6 +322,48 @@ se elige al configurar.
 
 **Archivos:** `db/schema/einvoicing.js`, `services/einvoicing.js`
 
+### Torre de Control
+
+**Commit:** `feat(control-tower): transporte en ruta con RNDC y anticipos`
+
+Sigue cada despacho desde que se asigna el vehículo hasta el cumplido ante
+el Registro Nacional de Despachos de Carga. Veintidós estados, con eventos
+que reportan GLV, la transportadora, el conductor, el equipo de rastreo o
+el propio registro.
+
+**Tres reglas legales que el módulo hace cumplir:**
+
+1. **Decreto 1017 de 2025** — el registro no expide manifiesto si el flete
+   está por debajo del mínimo oficial; el cargue y el descargue tienen
+   límite de ocho horas y el exceso queda medido.
+2. **Orden de cumplidos** — primero la remesa, después el manifiesto. Y el
+   manifiesto exige la factura electrónica del flete ya reportada.
+3. **Artículo 1028 del Código de Comercio** — un faltante notorio se
+   protesta en el acto de la entrega; los demás, dentro de tres días.
+   Vencido el plazo se pierde el reclamo, así que el sistema lo calcula
+   solo y advierte.
+
+**Controles bloqueantes:** sin estudio de seguridad aprobado el vehículo no
+carga; sin peso neto no se emiten documentos; el neto sale de tara y
+destara y se compara contra lo planeado.
+
+**Novedades de entrega:** solo se reclama el exceso sobre la tolerancia de
+merma pactada, no el faltante completo.
+
+**Anticipos:** consolidado por transportadora con antigüedad de lo no
+legalizado a treinta y sesenta días.
+
+**Cola del registro nacional:** el mensaje se persiste antes de enviarse y
+se reintenta. Un error de red se reintenta solo; uno de validación va a
+bandeja de corrección manual.
+
+**Conectores:** por transportadora, con modo degradado para las que no
+tienen API.
+
+**Pruebas:** 91
+
+**Archivos:** `db/schema/controlTower.js`, `services/controlTower.js`
+
 ### Sistema de diseño
 
 **Commit:** `feat(ui): sistema de diseño compartido y pantalla de Seguridad`
@@ -359,11 +401,11 @@ de ruta. Resumen de lo próximo:
 Ejecutada tras cada despliegue. Última verificación:
 
 - 68 rutas nuevas, todas con autenticación y control de permiso por acción
-- 31 módulos en catálogo, ninguno sin permisos definidos
+- 33 módulos en catálogo, ninguno sin permisos definidos
 - 34 funciones, ninguna sin permisos asignados
-- 703 pruebas de módulos nuevos, todas deterministas
+- 794 pruebas de módulos nuevos, todas deterministas
 - Cero interpolación de cadenas en consultas SQL
-- 17 riesgos de segregación de funciones vigilados, 6 críticos
+- 18 riesgos de segregación de funciones vigilados, 7 críticos
 - Dato sensible de salud rechazado por diseño
 
 ### Riesgos conocidos
