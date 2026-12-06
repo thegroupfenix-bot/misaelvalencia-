@@ -236,6 +236,41 @@ Se apoya en el núcleo de gestión y agrega lo exclusivo de la norma colombiana.
 
 **Archivos:** `db/schema/agribusiness.js`, `services/agribusiness.js`
 
+### Tarifario Portuario
+
+**Commit:** `feat(tariffs): tarifario portuario con escalones por década`
+
+Modela las dos formas de cobro de los puertos y operadores colombianos:
+tarifa plana por tonelada y tarifa escalonada por período.
+
+Las dos tarifas de las cotizaciones recibidas vienen cargadas:
+
+- **Puerto de Barranquilla** — descargue directo 8,20 y a bodega 10,20
+  dólares por tonelada; almacenaje por décadas sobre el valor en aduana al
+  0,88 %, 0,99 %, 1,20 % y 1,80 %, con quince días libres
+- **Delta Logística** — nueve servicios en pesos por tonelada y cuatro de
+  zona franca por evento
+
+**Reglas del escalonamiento:**
+
+- Los días libres no se cobran pero sí cuentan para ubicar la década: con
+  quince libres, el día 16 cae en la primera década y no reinicia el conteo
+- Una década iniciada se cobra completa. Quien saca el día 26 paga la
+  segunda década entera
+- La cuarta década es abierta: no se agregan más escalones después
+- Toda liquidación guarda copia de la tarifa usada, así renegociar no
+  cambia los números ya facturados
+
+**Controles:** quien carga una tarifa no la pone en vigencia; quien liquida
+no aprueba su propia liquidación; una tarifa vencida no liquida una
+operación posterior a su vigencia; una tarifa vigente no se modifica.
+
+**Pruebas:** 105, incluido un recorrido día por día de los primeros sesenta
+días verificando el escalón correcto.
+
+**Archivos:** `db/schema/portTariffs.js`, `services/portTariffs.js`,
+`routes/tariffs.js`
+
 ### Sistema de diseño
 
 **Commit:** `feat(ui): sistema de diseño compartido y pantalla de Seguridad`
@@ -264,21 +299,20 @@ de ruta. Resumen de lo próximo:
 
 | # | Módulo | Depende de |
 |---|---|---|
-| 1 | Tarifario Portuario | Operación Portuaria |
-| 2 | Control de Mermas | Tarifario |
-| 3 | Contratos de Commodities | Agronegocios (listo) |
-| 4 | Costeo de desembarque | Contratos, Tarifario, Mermas |
+| 1 | Control de Mermas | Tarifario (listo) |
+| 2 | Contratos de Commodities | Agronegocios (listo) |
+| 3 | Costeo de desembarque | Contratos, Tarifario, Mermas |
 
 ### Auditoría de seguridad
 
 Ejecutada tras cada despliegue. Última verificación:
 
 - 68 rutas nuevas, todas con autenticación y control de permiso por acción
-- 30 módulos en catálogo, ninguno sin permisos definidos
+- 31 módulos en catálogo, ninguno sin permisos definidos
 - 34 funciones, ninguna sin permisos asignados
-- 489 pruebas de módulos nuevos, todas deterministas
+- 594 pruebas de módulos nuevos, todas deterministas
 - Cero interpolación de cadenas en consultas SQL
-- 15 riesgos de segregación de funciones vigilados, 6 críticos
+- 16 riesgos de segregación de funciones vigilados, 6 críticos
 - Dato sensible de salud rechazado por diseño
 
 ### Riesgos conocidos

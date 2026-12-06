@@ -1,0 +1,209 @@
+"use strict";
+// Tarifario portuario — tarifas, escalones y liquidaciones.
+
+const express = require("express");
+const router  = express.Router();
+const db      = require("../db/database");
+const { authenticate } = require("../middleware/auth");
+const { requirePerm }  = require("../services/permissionAccess");
+const pt = require("../services/portTariffs");
+
+const M = "tariffs";
+const ok  = (res, d = {}) => res.json({ ok: true, ...d });
+const bad = (res, code, extra = {}) => res.status(400).json({ ok: false, error: code, ...extra });
+
+const audit = (req, action, entity, id, details) => {
+  try {
+    db.prepare(`INSERT INTO audit_log (action, entity, entity_id, user_id, details, ip)
+                VALUES (?,?,?,?,?,?)`).run(action, entity, String(id ?? ""), req.user?.id ?? null,
+      details ? JSON.stringify(details) : null,
+      (req.headers["x-forwarded-for"] || req.ip || "").split(",")[0].trim());
+  } catch { /* la auditoría nunca bloquea */ }
+};
+
+router.use(authenticate);
+
+// ─── Tarifas ─────────────────────────────────────────────────────────────────
+router.get("/", requirePerm(M, "VER"), (req, res) => {
+  const { status } = req.query;
+  let q = "SELECT * FROM tariffs WHERE 1=1";
+  const p = [];
+  if (status) { q += " AND status = ?"; p.push(status); }
+  q += " ORDER BY valid_from DESC, id DESC";
+  const today = new Date().toISOString().slice(0, 10);
+  const tariffs = db.prepare(q).all(...p).map(t => ({
+    ...t,
+    expired: !!(t.valid_until && t.valid_until < today),
+    items: db.prepare("SELECT COUNT(*) c FROM tariff_items WHERE tariff_id = ?").get(t.id).c,
+  }));
+  return ok(res, { tariffs });
+});
+
+router.get("/:id", requirePerm(M, "VER"), (req, res) => {
+  const t = db.prepare("SELECT * FROM tariffs WHERE id = ?").get(req.params.id);
+  if (!t) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+  const items = db.prepare(
+    "SELECT * FROM tariff_items WHERE tariff_id = ? ORDER BY sort_order, id").all(t.id);
+  return ok(res, { tariff: t, items: items.map(i => ({
+    ...i,
+    brackets: db.prepare(
+      "SELECT * FROM tariff_brackets WHERE item_id = ? ORDER BY sequence").all(i.id),
+  })) });
+});
+
+router.post("/", requirePerm(M, "CREAR"), (req, res) => {
+  try {
+    const b = req.body || {};
+    if (!b.code)       return bad(res, "CODE_REQUIRED");
+    if (!b.name)       return bad(res, "NAME_REQUIRED");
+    if (!b.provider)   return bad(res, "PROVIDER_REQUIRED");
+    if (!b.valid_from) return bad(res, "VALID_FROM_REQUIRED");
+    if (b.valid_until && b.valid_until < b.valid_from) return bad(res, "INVALID_VALIDITY_RANGE");
+    const info = db.prepare(`INSERT INTO tariffs
+      (code, name, provider, port_code, currency, valid_from, valid_until, document_ref, notes, created_by)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(b.code, b.name, b.provider, b.port_code ?? null,
+      b.currency || "COP", b.valid_from, b.valid_until ?? null, b.document_ref ?? null,
+      b.notes ?? null, req.user.id);
+    audit(req, "TARIFF_CREATE", "tariff", info.lastInsertRowid, { code: b.code });
+    return ok(res, { id: info.lastInsertRowid });
+  } catch (e) {
+    if (String(e.message).includes("UNIQUE")) return res.status(409).json({ ok: false, error: "DUPLICATE_CODE" });
+    console.error("[POST /tariffs]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+// Poner una tarifa en vigencia es decisión de quien aprueba, no de quien la carga.
+router.post("/:id/approve", requirePerm(M, "APROBAR"), (req, res) => {
+  const t = db.prepare("SELECT id, code, status, created_by FROM tariffs WHERE id = ?").get(req.params.id);
+  if (!t) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+  if (t.status === "VIGENTE") return bad(res, "ALREADY_CURRENT");
+  if (t.created_by === req.user.id && req.user.role !== "SUPER_ADMIN") {
+    return res.status(403).json({ ok: false, error: "SELF_APPROVAL_FORBIDDEN",
+      detail: "Quien carga una tarifa no la pone en vigencia." });
+  }
+  const items = db.prepare("SELECT COUNT(*) c FROM tariff_items WHERE tariff_id = ?").get(t.id).c;
+  if (!items) return bad(res, "TARIFF_HAS_NO_ITEMS", { detail: "Cargue los conceptos antes de aprobar." });
+  db.prepare(`UPDATE tariffs SET status = 'VIGENTE', approved_by = ?, approved_at = datetime('now')
+              WHERE id = ?`).run(req.user.id, t.id);
+  audit(req, "TARIFF_APPROVE", "tariff", t.id, { code: t.code });
+  return ok(res);
+});
+
+// ─── Conceptos y escalones ───────────────────────────────────────────────────
+router.post("/:id/items", requirePerm(M, "CREAR"), (req, res) => {
+  try {
+    const t = db.prepare("SELECT id, status FROM tariffs WHERE id = ?").get(req.params.id);
+    if (!t) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+    if (t.status === "VIGENTE") {
+      return bad(res, "TARIFF_IS_CURRENT",
+        { detail: "Una tarifa vigente no se modifica: cree una nueva versión." });
+    }
+    const b = req.body || {};
+    if (!b.service_code) return bad(res, "SERVICE_CODE_REQUIRED");
+    if (!b.name)         return bad(res, "NAME_REQUIRED");
+    if (!pt.RATE_TYPES.includes(b.rate_type || "POR_TONELADA")) {
+      return bad(res, "INVALID_RATE_TYPE", { valid: pt.RATE_TYPES });
+    }
+    const brackets = Array.isArray(b.brackets) ? b.brackets : [];
+    if ((b.rate_type === "ESCALONADO") && !brackets.length) {
+      return bad(res, "BRACKETS_REQUIRED", { detail: "Un concepto escalonado necesita sus escalones." });
+    }
+    const id = db.transaction(() => {
+      const r = db.prepare(`INSERT INTO tariff_items
+        (tariff_id, service_code, name, rate_type, rate_value, currency, uom, min_charge,
+         free_days, period_days, basis, prorate, notes, sort_order)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(t.id, b.service_code, b.name,
+        b.rate_type || "POR_TONELADA", b.rate_value ?? null, b.currency ?? null,
+        b.uom || "TM", b.min_charge ?? null, b.free_days ?? 0, b.period_days ?? null,
+        b.basis || "PESO_DESCARGADO", b.prorate || "PERIODO_COMPLETO", b.notes ?? null,
+        b.sort_order ?? 100);
+      const ins = db.prepare(`INSERT INTO tariff_brackets
+        (item_id, sequence, label, period_from_day, period_to_day, rate_value, rate_type)
+        VALUES (?,?,?,?,?,?,?)`);
+      brackets.forEach((br, i) => ins.run(r.lastInsertRowid, br.sequence ?? i + 1,
+        br.label ?? null, br.period_from_day, br.period_to_day ?? null,
+        br.rate_value, br.rate_type || "PCT_CIF"));
+      return r.lastInsertRowid;
+    })();
+    audit(req, "TARIFF_ITEM_CREATE", "tariff_item", id, { service: b.service_code });
+    return ok(res, { id });
+  } catch (e) {
+    if (String(e.message).includes("UNIQUE")) return res.status(409).json({ ok: false, error: "DUPLICATE_SERVICE" });
+    console.error("[POST /tariffs/:id/items]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+// ─── Simulación y liquidación ────────────────────────────────────────────────
+
+// Simular no guarda nada: sirve para cotizar antes de comprometerse.
+router.post("/simulate", requirePerm(M, "VER"), (req, res) => {
+  const b = req.body || {};
+  if (!b.tariff_id) return bad(res, "TARIFF_REQUIRED");
+  const r = pt.settle({ tariffId: Number(b.tariff_id), quantityT: Number(b.quantity_t),
+    cifValue: b.cif_value, entryDate: b.entry_date, exitDate: b.exit_date,
+    events: b.events || {}, services: b.services || null });
+  if (!r.ok) return res.status(r.error === "TARIFF_NOT_FOUND" ? 404 : 400).json({ ok: false, ...r });
+  return ok(res, r);
+});
+
+router.get("/settlements/list", requirePerm(M, "VER"), (_req, res) => {
+  const rows = db.prepare("SELECT * FROM tariff_settlements ORDER BY id DESC LIMIT 100").all();
+  return ok(res, { settlements: rows.map(s => ({
+    ...s, lines: db.prepare(
+      "SELECT * FROM tariff_settlement_lines WHERE settlement_id = ? ORDER BY sequence").all(s.id),
+  })) });
+});
+
+router.post("/settlements", requirePerm(M, "CREAR"), (req, res) => {
+  try {
+    const b = req.body || {};
+    if (!b.tariff_id) return bad(res, "TARIFF_REQUIRED");
+    const r = pt.settle({ tariffId: Number(b.tariff_id), quantityT: Number(b.quantity_t),
+      cifValue: b.cif_value, entryDate: b.entry_date, exitDate: b.exit_date,
+      events: b.events || {}, services: b.services || null });
+    if (!r.ok) return res.status(r.error === "TARIFF_NOT_FOUND" ? 404 : 400).json({ ok: false, ...r });
+
+    const code = pt.nextCode("LIQ", "tariff_settlements", "settlement_code");
+    const id = db.transaction(() => {
+      const ins = db.prepare(`INSERT INTO tariff_settlements
+        (settlement_code, tariff_id, client_name, operation_ref, product, lot_ref,
+         quantity_t, cif_value, cif_currency, trm, entry_date, exit_date, storage_days,
+         total_amount, currency, rate_snapshot, created_by)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, b.tariff_id,
+        b.client_name ?? null, b.operation_ref ?? null, b.product ?? null, b.lot_ref ?? null,
+        r.quantity_t, b.cif_value ?? null, b.cif_currency || "USD", b.trm ?? null,
+        b.entry_date ?? null, b.exit_date ?? null, r.storage_days,
+        r.total, r.currency, pt.snapshot(Number(b.tariff_id)), req.user.id);
+      const insL = db.prepare(`INSERT INTO tariff_settlement_lines
+        (settlement_id, sequence, service_code, concept, detail, quantity, uom,
+         rate_value, rate_type, amount, currency) VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
+      r.lines.forEach(l => insL.run(ins.lastInsertRowid, l.sequence, l.service_code,
+        l.concept, l.detail, l.quantity, l.uom, l.rate_value, l.rate_type, l.amount, l.currency));
+      return ins.lastInsertRowid;
+    })();
+    audit(req, "TARIFF_SETTLEMENT", "tariff_settlement", id, { code, total: r.total });
+    return ok(res, { id, settlement_code: code, total: r.total, currency: r.currency, lines: r.lines });
+  } catch (e) {
+    console.error("[POST /tariffs/settlements]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+router.post("/settlements/:id/approve", requirePerm(M, "APROBAR"), (req, res) => {
+  const s = db.prepare(
+    "SELECT id, settlement_code, status, created_by FROM tariff_settlements WHERE id = ?").get(req.params.id);
+  if (!s) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+  if (s.status === "APROBADA") return bad(res, "ALREADY_APPROVED");
+  if (s.created_by === req.user.id && req.user.role !== "SUPER_ADMIN") {
+    return res.status(403).json({ ok: false, error: "SELF_APPROVAL_FORBIDDEN",
+      detail: "Quien liquida no aprueba su propia liquidación." });
+  }
+  db.prepare(`UPDATE tariff_settlements SET status = 'APROBADA', approved_by = ?,
+    approved_at = datetime('now') WHERE id = ?`).run(req.user.id, s.id);
+  audit(req, "TARIFF_SETTLEMENT_APPROVE", "tariff_settlement", s.id, { code: s.settlement_code });
+  return ok(res);
+});
+
+module.exports = router;

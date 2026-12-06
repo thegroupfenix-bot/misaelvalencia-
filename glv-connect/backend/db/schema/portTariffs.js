@@ -1,0 +1,186 @@
+"use strict";
+// Tarifario portuario.
+//
+// Modela las dos formas en que cobran los puertos y operadores colombianos:
+//
+//   Tarifa plana por tonelada — Delta cobra empaque, transporte a zona franca,
+//   arrume y almacenamiento en pesos por tonelada.
+//
+//   Tarifa escalonada por período — Barranquilla cobra almacenaje por décadas
+//   sobre el valor CIF: 0,88 % la primera, 0,99 % la segunda, 1,20 % la
+//   tercera y 1,80 % la cuarta, tras 15 días libres.
+//
+// Regla clave: una década iniciada se cobra completa. Y toda liquidación
+// guarda copia de la tarifa con que se calculó, para que renegociar no cambie
+// los números históricos.
+
+module.exports = function portTariffsSchema(db, safeAlter) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS tariffs (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      code         TEXT    NOT NULL UNIQUE,
+      name         TEXT    NOT NULL,
+      provider     TEXT    NOT NULL,
+      port_code    TEXT,
+      currency     TEXT    NOT NULL DEFAULT 'COP',
+      valid_from   TEXT    NOT NULL,
+      valid_until  TEXT,
+      document_ref TEXT,
+      notes        TEXT,
+      status       TEXT    NOT NULL DEFAULT 'BORRADOR',
+      approved_by  INTEGER REFERENCES users(id),
+      approved_at  TEXT,
+      created_by   INTEGER REFERENCES users(id),
+      created_at   TEXT    NOT NULL DEFAULT (datetime('now'))
+    );
+
+    -- Un concepto cobrable. rate_type dice cómo se calcula.
+    CREATE TABLE IF NOT EXISTS tariff_items (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      tariff_id   INTEGER NOT NULL REFERENCES tariffs(id) ON DELETE CASCADE,
+      service_code TEXT   NOT NULL,
+      name        TEXT    NOT NULL,
+      rate_type   TEXT    NOT NULL DEFAULT 'POR_TONELADA',
+      rate_value  REAL,
+      currency    TEXT,
+      uom         TEXT    NOT NULL DEFAULT 'TM',
+      min_charge  REAL,
+      free_days   INTEGER NOT NULL DEFAULT 0,
+      period_days INTEGER,
+      basis       TEXT    NOT NULL DEFAULT 'PESO_DESCARGADO',
+      prorate     TEXT    NOT NULL DEFAULT 'PERIODO_COMPLETO',
+      notes       TEXT,
+      sort_order  INTEGER NOT NULL DEFAULT 100,
+      UNIQUE(tariff_id, service_code)
+    );
+
+    -- Escalones de un concepto escalonado. Las décadas de Barranquilla.
+    CREATE TABLE IF NOT EXISTS tariff_brackets (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      item_id         INTEGER NOT NULL REFERENCES tariff_items(id) ON DELETE CASCADE,
+      sequence        INTEGER NOT NULL,
+      label           TEXT,
+      period_from_day INTEGER NOT NULL,
+      period_to_day   INTEGER,
+      rate_value      REAL    NOT NULL,
+      rate_type       TEXT    NOT NULL DEFAULT 'PCT_CIF',
+      UNIQUE(item_id, sequence)
+    );
+
+    -- Liquidación. Congela la tarifa usada para que el histórico no cambie.
+    CREATE TABLE IF NOT EXISTS tariff_settlements (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      settlement_code TEXT    NOT NULL UNIQUE,
+      tariff_id       INTEGER REFERENCES tariffs(id),
+      client_name     TEXT,
+      operation_ref   TEXT,
+      product         TEXT,
+      lot_ref         TEXT,
+      quantity_t      REAL    NOT NULL,
+      cif_value       REAL,
+      cif_currency    TEXT    NOT NULL DEFAULT 'USD',
+      trm             REAL,
+      entry_date      TEXT,
+      exit_date       TEXT,
+      storage_days    INTEGER,
+      total_amount    REAL,
+      currency        TEXT    NOT NULL DEFAULT 'COP',
+      rate_snapshot   TEXT,
+      status          TEXT    NOT NULL DEFAULT 'BORRADOR',
+      approved_by     INTEGER REFERENCES users(id),
+      approved_at     TEXT,
+      created_by      INTEGER REFERENCES users(id),
+      created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS tariff_settlement_lines (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      settlement_id INTEGER NOT NULL REFERENCES tariff_settlements(id) ON DELETE CASCADE,
+      sequence      INTEGER NOT NULL,
+      service_code  TEXT,
+      concept       TEXT    NOT NULL,
+      detail        TEXT,
+      quantity      REAL,
+      uom           TEXT,
+      rate_value    REAL,
+      rate_type     TEXT,
+      amount        REAL    NOT NULL,
+      currency      TEXT    NOT NULL DEFAULT 'COP'
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_titem_tariff  ON tariff_items(tariff_id);
+    CREATE INDEX IF NOT EXISTS idx_tbrk_item     ON tariff_brackets(item_id);
+    CREATE INDEX IF NOT EXISTS idx_tsl_settle    ON tariff_settlement_lines(settlement_id);
+    CREATE INDEX IF NOT EXISTS idx_tset_status   ON tariff_settlements(status);
+  `);
+
+  // Las dos tarifas de las cotizaciones recibidas, como punto de partida.
+  const insT = db.prepare(`INSERT OR IGNORE INTO tariffs
+    (code, name, provider, port_code, currency, valid_from, valid_until, document_ref, notes, status)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`);
+  const insI = db.prepare(`INSERT OR IGNORE INTO tariff_items
+    (tariff_id, service_code, name, rate_type, rate_value, uom, free_days, period_days, basis, notes, sort_order)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
+  const insB = db.prepare(`INSERT OR IGNORE INTO tariff_brackets
+    (item_id, sequence, label, period_from_day, period_to_day, rate_value, rate_type)
+    VALUES (?,?,?,?,?,?,?)`);
+  const tid = (c) => db.prepare("SELECT id FROM tariffs WHERE code = ?").get(c)?.id;
+  const iid = (t, s) => db.prepare(
+    "SELECT id FROM tariff_items WHERE tariff_id = ? AND service_code = ?").get(t, s)?.id;
+
+  db.transaction(() => {
+    // Puerto de Barranquilla — operación a granel, vigente todo 2027.
+    insT.run("SPRB-GRANEL-2027", "Operación portuaria a granel", "Puerto de Barranquilla",
+      "SPRB", "USD", "2027-01-01", "2027-12-31", "FCO 130",
+      "Oferta mercantil para fertilizantes a granel. Almacenaje por décadas sobre valor CIF.",
+      "VIGENTE");
+    const baq = tid("SPRB-GRANEL-2027");
+    if (baq) {
+      insI.run(baq, "DESCARGUE_DIRECTO", "Descargue directo", "POR_TONELADA", 8.20, "TM", 0, null,
+        "PESO_DESCARGADO", "Incluye uso de instalaciones a la carga y al operador marítimo", 10);
+      insI.run(baq, "DESCARGUE_INDIRECTO", "Descargue indirecto a bodega interna", "POR_TONELADA",
+        10.20, "TM", 0, null, "PESO_DESCARGADO",
+        "Incluye porteo, arrume y cargue a camión", 20);
+      insI.run(baq, "ALMACENAJE", "Almacenaje en bodega interna", "ESCALONADO", null, "TM",
+        15, 10, "VALOR_CIF",
+        "Quince días libres. Luego por décadas sobre el mayor saldo de la década.", 30);
+
+      const alm = iid(baq, "ALMACENAJE");
+      if (alm) {
+        insB.run(alm, 1, "Primera década",  16, 25, 0.88, "PCT_CIF");
+        insB.run(alm, 2, "Segunda década",  26, 35, 0.99, "PCT_CIF");
+        insB.run(alm, 3, "Tercera década",  36, 45, 1.20, "PCT_CIF");
+        insB.run(alm, 4, "Cuarta década",   46, null, 1.80, "PCT_CIF");
+      }
+    }
+
+    // Delta Logística — servicios en zona franca, vigencia corta.
+    insT.run("DELTA-SPBQ-2026", "Servicios portuarios y zona franca", "Delta Logística y Equipos",
+      "SPRB", "COP", "2026-11-27", "2026-12-27", "PBQ20261127",
+      "Oferta de servicios. Vigencia de 30 días. Anticipo 50 % y 15 días contra factura.",
+      "VIGENTE");
+    const delta = tid("DELTA-SPBQ-2026");
+    if (delta) {
+      [
+        ["EMPAQUE_BODEGA",   "Empaque en bodega",                   78400, 10],
+        ["TRANSPORTE_ZF",    "Transporte a almacenamiento zona franca", 24651, 20],
+        ["ARRUME_MAQUINARIA","Arrume en bodega con maquinaria",     11541, 30],
+        ["ALMACENAJE_MES",   "Almacenamiento mensual",              25460, 40],
+        ["ARMADO_BIGBAG",    "Armado de big bag",                   70000, 50],
+        ["EMPAQUE_COSTADO",  "Empaque a costado de buque",          60200, 60],
+        ["TRANSPORTE_ZF_SAC","Transporte a zona franca en sacos",   25680, 70],
+        ["RECIBO_BODEGA",    "Recibo de producto en bodega",        15320, 80],
+        ["ALMACENAJE_SACOS", "Almacenamiento mensual en sacos",     22680, 90],
+      ].forEach(([code, name, rate, order]) =>
+        insI.run(delta, code, name, "POR_TONELADA", rate, "TM", 0, null, "PESO_DESCARGADO", null, order));
+
+      [
+        ["BASCULA",        "Servicio de báscula",                    22410, 100],
+        ["FMM",            "Formulario de movimiento de mercancías", 22410, 110],
+        ["DESCOMPACTACION","Descompactación",                        10205, 120],
+        ["PASE_SALIDA",    "Pase por salida de vehículo",             8964, 130],
+      ].forEach(([code, name, rate, order]) =>
+        insI.run(delta, code, name, "POR_EVENTO", rate, "EVENTO", 0, null, "EVENTO", null, order));
+    }
+  })();
+};

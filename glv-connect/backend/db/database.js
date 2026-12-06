@@ -2929,3 +2929,31 @@ db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_orde
   if(rid){const a=fid("AGRO_COSTEO"),b=fid("AGRO_APRUEBA_PRECIO");
           if(a) insRF.run(rid,a,"A"); if(b) insRF.run(rid,b,"B");}
 }
+
+// ─── GOS-15: Tarifario portuario ─────────────────────────────────────────────
+require("./schema/portTariffs")(db, safeAlter);
+db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description)
+  VALUES ('tariffs','Tarifario Portuario','ti-receipt','OPERACIONES',136,45,
+          'Tarifas por tonelada y escalonadas, con liquidación por operación')`).run();
+{
+  const p = db.prepare("INSERT OR IGNORE INTO permissions (module_code,resource,action,description) VALUES ('tariffs','*',?,?)");
+  [["VER","Consultar"],["CREAR","Registrar tarifas y liquidaciones"],["EDITAR","Modificar"],
+   ["APROBAR","Aprobar tarifas y liquidaciones"],["ANULAR","Anular"],["EXPORTAR","Exportar"]]
+    .forEach(([a,d]) => p.run(a,d));
+  const insFn = db.prepare("INSERT OR IGNORE INTO functions (code,name,description,area) VALUES (?,?,?,?)");
+  [["TARIFA_REGISTRO","Registro de tarifas","Cargar tarifas y liquidar operaciones","OPERACIONES"],
+   ["TARIFA_APRUEBA","Aprobación de tarifas","Aprobar tarifas y liquidaciones","FINANZAS"],
+  ].forEach(r => insFn.run(...r));
+  const fid=c=>db.prepare("SELECT id FROM functions WHERE code=?").get(c)?.id;
+  const pid=a=>db.prepare("SELECT id FROM permissions WHERE module_code='tariffs' AND action=?").get(a)?.id;
+  const ins=db.prepare("INSERT OR IGNORE INTO function_permissions (function_id,permission_id) VALUES (?,?)");
+  Object.entries({TARIFA_REGISTRO:["VER","CREAR","EDITAR","EXPORTAR"],TARIFA_APRUEBA:["VER","APROBAR","ANULAR"]})
+    .forEach(([f,acts])=>{const f_=fid(f); if(!f_)return; acts.forEach(a=>{const p_=pid(a); if(p_) ins.run(f_,p_);});});
+  db.prepare(`INSERT OR IGNORE INTO sod_risks (code,name,description,level,risk_type)
+    VALUES ('SOD_LIQUIDA_APRUEBA','Liquidar y aprobar la liquidación',
+            'Permite calcular un cobro al cliente y autorizarlo sin revisión.','ALTO','SOD')`).run();
+  const rid=db.prepare("SELECT id FROM sod_risks WHERE code='SOD_LIQUIDA_APRUEBA'").get()?.id;
+  const insRF=db.prepare("INSERT OR IGNORE INTO sod_risk_functions (risk_id,function_id,side) VALUES (?,?,?)");
+  if(rid){const a=fid("TARIFA_REGISTRO"),b=fid("TARIFA_APRUEBA");
+          if(a) insRF.run(rid,a,"A"); if(b) insRF.run(rid,b,"B");}
+}
