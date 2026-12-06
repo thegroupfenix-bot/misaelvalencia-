@@ -23,7 +23,7 @@ export function QuoteLeadsPanel({ user, showNotif }) {
   const load = useCallback(() => {
     const params = Object.fromEntries(Object.entries(filters).filter(([, v]) => v));
     setLoading(true);
-    api.getQuoteLeads(params).then(setRows).catch(e => showNotif(e.message, "error")).finally(() => setLoading(false));
+    api.getQuoteLeads(params).then(r => setRows(Array.isArray(r) ? r : (r?.leads ?? r?.rows ?? []))).catch(e => showNotif(e.message, "error")).finally(() => setLoading(false));
   }, [filters, showNotif]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { if (canAssign) api.getQuoteAgents().then(setAgents).catch(e => showNotif(e.message, "error")); }, [canAssign, showNotif]);
