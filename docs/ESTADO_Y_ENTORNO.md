@@ -210,6 +210,32 @@ Se apoya en el núcleo de gestión y agrega lo exclusivo de la norma colombiana.
 **Archivos:** `db/schema/occupationalSafety.js`,
 `services/occupationalSafety.js`, `routes/sst.js`
 
+### Agronegocios
+
+**Commit:** `feat(agro): agronegocios con catálogo de fertilizantes y costeo CIF/FOB`
+
+- 27 fertilizantes con grado, densidad, subpartida y uso típico
+- 4 presentaciones con su merma de proceso y tara
+- 8 unidades de medida con su equivalencia en kilos
+- Especificaciones de calidad con tolerancias editables
+- Motor de costeo de importación con desglose línea por línea
+
+**Reglas del costeo:**
+
+- El incoterm determina qué falta sumar al precio cotizado. En CIF no se
+  suma seguro porque ya está incluido; sumarlo lo contaría dos veces.
+- La base del IVA es valor en aduana más arancel, nunca la factura.
+- La merma se reparte sobre la tonelada vendible: perder 1 % reparte el
+  costo entre el 99 % restante.
+- Un producto excluido de IVA advierte que el IVA de los servicios deja de
+  ser descontable y entra como costo.
+- El bulto guarda su equivalencia explícita: 50 kg en fertilizantes pero
+  62,5 kg en la definición agropecuaria del DANE.
+
+**Pruebas:** 52
+
+**Archivos:** `db/schema/agribusiness.js`, `services/agribusiness.js`
+
 ### Sistema de diseño
 
 **Commit:** `feat(ui): sistema de diseño compartido y pantalla de Seguridad`
@@ -238,19 +264,21 @@ de ruta. Resumen de lo próximo:
 
 | # | Módulo | Depende de |
 |---|---|---|
-| 1 | Agronegocios y fertilizantes | — |
-| 2 | Tarifario Portuario | Operación Portuaria |
-| 3 | Control de Mermas | Tarifario |
-| 4 | Contratos de Commodities | Agronegocios |
-| 5 | Costeo de desembarque | Contratos, Tarifario, Mermas |
+| 1 | Tarifario Portuario | Operación Portuaria |
+| 2 | Control de Mermas | Tarifario |
+| 3 | Contratos de Commodities | Agronegocios (listo) |
+| 4 | Costeo de desembarque | Contratos, Tarifario, Mermas |
 
 ### Auditoría de seguridad
 
 Ejecutada tras cada despliegue. Última verificación:
 
 - 68 rutas nuevas, todas con autenticación y control de permiso por acción
+- 30 módulos en catálogo, ninguno sin permisos definidos
+- 34 funciones, ninguna sin permisos asignados
+- 489 pruebas de módulos nuevos, todas deterministas
 - Cero interpolación de cadenas en consultas SQL
-- 14 riesgos de segregación de funciones vigilados, 6 críticos
+- 15 riesgos de segregación de funciones vigilados, 6 críticos
 - Dato sensible de salud rechazado por diseño
 
 ### Riesgos conocidos
