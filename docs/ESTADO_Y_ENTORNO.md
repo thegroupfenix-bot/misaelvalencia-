@@ -1,0 +1,241 @@
+# GOS — Estado, entorno y traspaso
+
+**Última actualización:** 2026-12-06
+**Sistema:** GLV Global Operating System (GOS)
+**Repositorio:** `thegroupfenix-bot/misaelvalencia-` · rama `main`
+
+Este documento es el punto de entrada para cualquier persona o asistente que
+retome el trabajo. Describe dónde corre el sistema, qué está terminado y
+verificado, y qué falta.
+
+---
+
+## 1. Entorno
+
+### Producción
+
+| Qué | Dónde |
+|---|---|
+| Aplicación GOS | `misaelvalencia-production.up.railway.app` |
+| Hospedaje | Railway — proyecto **GLV GOS**, servicio **gos-api** |
+| Construcción | Docker, `Dockerfile` en la raíz; `railway.toml` apunta a él |
+| Base de datos | SQLite en volumen Railway montado en `/data` |
+| Verificación de salud | `GET /health` |
+| Sitio público | `glvservicesexp.com` en Hostinger, despliegue automático desde `main` |
+
+El despliegue en Railway es automático al hacer push a `main`. La construcción
+toma entre 2 y 4 minutos.
+
+### Estructura del repositorio
+
+```
+glv-connect/
+  backend/
+    server.js              Punto de entrada; monta todos los routers
+    db/
+      database.js          Esquema central y semillas
+      schema/              Esquemas por módulo (portOperations, clientReports)
+    routes/                Un archivo por módulo
+    services/              Lógica de negocio separada de las rutas
+    tests/                 Pruebas con node:test
+  frontend/
+    src/
+      App.jsx              Enrutamiento y menú lateral
+      api.js               Cliente HTTP
+      theme.css            Variables de color, modo claro y oscuro
+      components/
+        ui/Kit.jsx         Piezas visuales compartidas
+        ui/printDoc.js     Generador de comprobantes imprimibles
+```
+
+### Cómo levantarlo localmente
+
+```bash
+cd glv-connect/backend && npm install
+cd ../frontend && npm install
+
+# Construir el frontend apuntando al mismo origen
+VITE_API_URL="" npm run build
+
+# Servirlo desde el backend
+cd ../backend && rm -rf public && cp -r ../frontend/dist public
+PORT=8099 NODE_ENV=development JWT_SECRET=una_clave node server.js
+```
+
+**Importante:** sin `VITE_API_URL=""` el frontend apunta al host de producción
+por compatibilidad histórica (`src/apiBase.js`). Es la causa de que una prueba
+local falle silenciosamente.
+
+### Pruebas
+
+```bash
+cd glv-connect/backend && npm test                    # suite completa
+node --test tests/port-operations.test.js             # un archivo
+```
+
+La suite global es **inestable**: entre corridas varía de 229 a 299 pruebas y
+de 5 a 10 fallas. Los archivos que fallan son siempre los mismos y las fallas
+son anteriores a este trabajo. Los módulos nuevos sí son deterministas.
+
+Para pruebas de navegador, Playwright está en `/opt/node-tools/node_modules/`
+y se importa así:
+
+```js
+import pw from "/opt/node-tools/node_modules/playwright/index.js";
+const { chromium } = pw;
+```
+
+---
+
+## 2. Terminado, desplegado y funcionando
+
+Todo lo de esta sección está en `main`, desplegado en Railway y verificado en
+navegador real.
+
+### Arquitectura de accesos y seguridad
+
+**Commits:** `feat(access): sistema de módulos, cargos y accesos granulares`,
+`feat(security): eje de acciones, segregación de funciones y auditoría`
+
+- 26 módulos en catálogo, 14 cargos base, 123 permisos módulo × acción
+- 23 funciones reutilizables que agrupan permisos
+- 12 riesgos de segregación de funciones, 5 críticos
+- Motor preventivo que simula antes de asignar y bloquea los críticos
+- Toda asignación lleva vigencia; las excepciones exigen motivo y vencimiento
+- Auditoría de cambios de permisos con motivo y conflicto asociado
+- Dimensiones organizacionales: líneas de negocio, puertos, sedes
+
+**Compatibilidad:** sin funciones configuradas, los permisos se derivan del
+nivel del rol igual que antes. Nada cambió para nadie hasta que se configure.
+
+**Archivos:** `services/moduleAccess.js`, `services/permissionAccess.js`,
+`services/sodEngine.js`, `routes/access.js`,
+`components/AccessControlPanel.jsx`, `components/SecurityPanel.jsx`
+
+### Operación Portuaria
+
+**Commit:** `feat(port-ops): operación portuaria — comprobantes, báscula y ciclo del camión`
+
+- Maestros: transportadoras, vehículos, conductores, básculas con control de
+  verificación metrológica, equipos, ubicaciones con régimen aduanero
+- Ciclo del camión: 14 estados con hora en cada paso y evento inmutable
+- Tiquete de báscula con tara y destara; el neto es bruto menos tara en ambos
+  sentidos
+- Comprobantes con consecutivo por tipo, sede y año
+- Saldos de bodega calculados desde movimientos
+
+**Controles:** quien crea una orden de cargue no la autoriza; el camión no
+entra con orden sin autorizar; la planilla exige tiquete cerrado; el pase sale
+solo con documentos listos; el horómetro no retrocede.
+
+**Pruebas:** 119 de backend (67 lógica + 52 API), 12 de navegador
+
+**Archivos:** `db/schema/portOperations.js`, `services/portOperations.js`,
+`routes/portOps.js`, `components/PortOpsPanel.jsx`
+
+### Reportes al Cliente
+
+**Commit:** `feat(client-reports): reportes al cliente por tipo de carga y operación`
+
+- Tres tipos de carga: suelta, contenedores, barco completo
+- Cuatro tipos de operación: venta, exportación, importación, armador
+- 15 reportes en catálogo, cada uno declara a qué combinación aplica
+- Expediente de operación con documentos, fotos y videos
+- Cada pieza se marca visible para el cliente o interna
+- La entrega rechaza documentos marcados como internos
+- Merma calculada por etapa
+
+**Pruebas:** 50 de backend, 17 de navegador
+
+**Archivos:** `db/schema/clientReports.js`, `services/clientReports.js`,
+`routes/clientReports.js`, `components/ClientReportsPanel.jsx`
+
+### Sistema de diseño
+
+**Commit:** `feat(ui): sistema de diseño compartido y pantalla de Seguridad`
+
+- `theme.css` con variables de color y modo oscuro automático
+- `ui/Kit.jsx`: Card, Btn, Chip, Field, Table, Empty, Stat
+- `ui/printDoc.js`: comprobantes imprimibles para firmar
+
+### Correcciones de producción
+
+- Tabla `quote_leads` renombrada a `cotizacion_leads` — resolvía un fallo de
+  arranque en Railway
+- Middleware `authenticate` agregado antes de `requireLevel` en
+  `/cotizacion/leads` — causaba "Permisos insuficientes" al super usuario
+- `QuoteLeadsPanel` extraía mal la respuesta de la API — causaba pantalla en
+  blanco por `TypeError: r.map is not a function`
+- `index.html` ahora se sirve sin caché — el navegador cargaba el paquete
+  JavaScript viejo tras cada despliegue
+
+---
+
+## 3. Pendiente
+
+23 módulos. El orden completo con dependencias y horas está en el documento
+de ruta. Resumen de lo próximo:
+
+| # | Módulo | Depende de |
+|---|---|---|
+| 1 | Núcleo común de sistema de gestión | — |
+| 2 | Seguridad y Salud en el Trabajo | Núcleo |
+| 3 | Agronegocios y fertilizantes | — |
+| 4 | Tarifario Portuario | Operación Portuaria |
+| 5 | Control de Mermas | Tarifario |
+| 6 | Contratos de Commodities | Agronegocios |
+| 7 | Costeo de desembarque | Contratos, Tarifario, Mermas |
+
+### Riesgos conocidos
+
+1. **Suite de pruebas inestable.** Varía entre corridas. Mientras siga así no
+   es red de seguridad confiable.
+2. **Tablas referenciadas que no existen.** `supplier_applications` y
+   `entity_events` se consultan en rutas pero nunca se crearon. Riesgo de
+   error 500 si alguien entra a esas pantallas.
+3. **Tablas creadas dentro de archivos de ruta** en procurement, customs y
+   governance. Frágil: si el router no se carga, las tablas no existen.
+
+### Decisiones pendientes del usuario
+
+1. Grupo NIIF de GLV (1 o 2) — lo define el contador
+2. Moneda base de la contabilidad
+3. Si GLV es usuario de zona franca calificado y desde cuándo
+4. Municipios donde opera, para las tarifas de industria y comercio
+5. Clase de riesgo ARL real de la operación portuaria
+
+---
+
+## 4. Normativa investigada
+
+Diez investigaciones completas. Lo verificado y lo que no:
+
+| Dominio | Estado |
+|---|---|
+| Contabilidad y fiscal Colombia | Completo; sin verificar: umbrales NIIF, algoritmo CUFE |
+| ERP portuario y comercio | Completo |
+| Accesos en ERP maduros | Completo |
+| Mapa sectorial de commodities | Completo |
+| Recursos humanos Colombia | Completo; sin verificar: escalonamiento FSP, % aprendiz |
+| Uso ejecutivo móvil | Parcial; fuentes de vendors bloqueadas por red |
+| SG-SST e ISO 9001 | Completo; sin verificar: cómputo exacto de los 20 años |
+| Terminología portuaria | Completo |
+| Agronegocios y fertilizantes | Completo; sin verificar: límite de cadmio en Colombia |
+| BASC | Completo; la norma es propiedad restringida, pedirla al capítulo |
+
+**Nota de entorno:** varios dominios oficiales colombianos (DIAN, Función
+Pública, normograma) no resuelven desde el entorno de desarrollo. Existe un
+entorno Railway llamado `GOS normativa Colombia` creado para habilitarlos.
+
+---
+
+## 5. Convenciones del código
+
+- Los módulos nuevos usan `requirePerm(modulo, ACCION)` del eje de acciones.
+  Las rutas existentes siguen con `requireLevel(n)` y no se tocan.
+- Todo comprobante lleva consecutivo y se anula con motivo, nunca se borra.
+- La auditoría nunca bloquea una operación: va en `try/catch` silencioso.
+- Los esquemas nuevos van en `db/schema/` y se requieren desde `database.js`.
+- Un módulo nuevo se registra en la tabla `modules` con sus permisos; mientras
+  no se asigne a un cargo, nadie lo ve.
+- Comentarios solo donde el porqué no es obvio.
