@@ -16,6 +16,8 @@ const db      = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL, ALL_ROLES } = require("../middleware/rbac");
 const { listModules, resolveUserModules } = require("../services/moduleAccess");
+const { listFunctions } = require("../services/permissionAccess");
+const { evaluateFunctionSet, simulate, scanAll, openViolations, loadRisks } = require("../services/sodEngine");
 
 const audit = (req, action, entity, entityId, details) => {
   try {
@@ -24,6 +26,18 @@ const audit = (req, action, entity, entityId, details) => {
       req.user?.id ?? null, details ? JSON.stringify(details) : null,
       (req.headers["x-forwarded-for"] || req.ip || "").split(",")[0].trim());
   } catch { /* la auditoría nunca bloquea la operación */ }
+};
+
+// Toda modificación de permisos deja rastro con motivo. Nunca bloquea la operación.
+const permAudit = (req, targetType, targetId, objectType, objectRef, action, oldVal, newVal, reason, sodNote) => {
+  try {
+    db.prepare(`INSERT INTO permission_audit
+      (actor_id, target_type, target_id, object_type, object_ref, action, old_value, new_value, reason, sod_note, ip)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(
+      req.user?.id ?? null, targetType, String(targetId), objectType, objectRef ?? null,
+      action, oldVal ?? null, newVal ?? null, reason ?? null, sodNote ?? null,
+      (req.headers["x-forwarded-for"] || req.ip || "").split(",")[0].trim());
+  } catch { /* la auditoría nunca bloquea */ }
 };
 
 router.use(authenticate);
@@ -257,6 +271,202 @@ router.patch("/users/:id/position", requireLevel(90), (req, res) => {
     return res.json({ ok: true });
   } catch (e) {
     console.error("[PATCH /access/users/:id/position]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+// ─── Funciones (agrupadores de permisos) ─────────────────────────────────────
+router.get("/functions", requireLevel(75), (_req, res) => {
+  try {
+    return res.json({ ok: true, functions: listFunctions({ includeInactive: true }) });
+  } catch (e) {
+    console.error("[GET /access/functions]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+router.get("/permissions", requireLevel(75), (_req, res) => {
+  try {
+    return res.json({ ok: true, permissions: db.prepare(
+      "SELECT id, module_code, action, description FROM permissions ORDER BY module_code, action").all() });
+  } catch (e) {
+    console.error("[GET /access/permissions]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+router.put("/positions/:id/functions", requireLevel(90), (req, res) => {
+  try {
+    const pos = db.prepare("SELECT id, code FROM positions WHERE id = ?").get(req.params.id);
+    if (!pos) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+    const { functions, reason } = req.body || {};
+    if (!Array.isArray(functions)) return res.status(400).json({ ok: false, error: "FUNCTIONS_ARRAY_REQUIRED" });
+
+    const valid = new Set(db.prepare("SELECT id FROM functions").all().map(f => f.id));
+    const bad = functions.filter(f => !valid.has(Number(f)));
+    if (bad.length) return res.status(400).json({ ok: false, error: "UNKNOWN_FUNCTIONS", functions: bad });
+
+    // El cargo entero se evalúa contra la matriz de riesgos antes de guardar.
+    const conflicts = evaluateFunctionSet(functions.map(Number));
+    const blocking = conflicts.filter(c => c.level === "CRITICO");
+    if (blocking.length && !req.body.accept_risk) {
+      return res.status(409).json({ ok: false, error: "SOD_CONFLICT", conflicts, blocking,
+        hint: "Envíe accept_risk con una justificación para registrar el riesgo aceptado." });
+    }
+
+    const before = db.prepare("SELECT function_id FROM position_functions WHERE position_id = ?")
+      .all(pos.id).map(r => r.function_id);
+    db.transaction(() => {
+      db.prepare("DELETE FROM position_functions WHERE position_id = ?").run(pos.id);
+      const ins = db.prepare("INSERT OR IGNORE INTO position_functions (position_id, function_id) VALUES (?,?)");
+      functions.forEach(f => ins.run(pos.id, Number(f)));
+    })();
+
+    permAudit(req, "position", pos.id, "function", pos.code, "SET",
+      JSON.stringify(before), JSON.stringify(functions), reason,
+      conflicts.length ? conflicts.map(c => c.code).join(",") : null);
+    return res.json({ ok: true, functions, conflicts });
+  } catch (e) {
+    console.error("[PUT /access/positions/:id/functions]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+router.put("/users/:id/functions", requireLevel(90), (req, res) => {
+  try {
+    const u = db.prepare("SELECT id, username, role, position_id FROM users WHERE id = ?").get(req.params.id);
+    if (!u) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+    const { grant = [], revoke = [], valid_until, reason } = req.body || {};
+    if (!Array.isArray(grant) || !Array.isArray(revoke)) {
+      return res.status(400).json({ ok: false, error: "GRANT_AND_REVOKE_MUST_BE_ARRAYS" });
+    }
+    // Una excepción por usuario sin motivo y sin vencimiento no se acepta:
+    // los permisos que no caducan solo se acumulan.
+    if (grant.length && !reason) return res.status(400).json({ ok: false, error: "REASON_REQUIRED" });
+    if (grant.length && !valid_until) return res.status(400).json({ ok: false, error: "EXPIRY_REQUIRED" });
+
+    const sim = simulate({ userId: u.id, addFunctionIds: grant.map(Number) });
+    if (sim.blocking?.length && !req.body.accept_risk) {
+      return res.status(409).json({ ok: false, error: "SOD_CONFLICT",
+        conflicts: sim.newConflicts, blocking: sim.blocking,
+        hint: "Envíe accept_risk con justificación para registrar el riesgo aceptado." });
+    }
+
+    db.transaction(() => {
+      db.prepare("DELETE FROM user_functions WHERE user_id = ?").run(u.id);
+      const ins = db.prepare(`INSERT OR IGNORE INTO user_functions
+        (user_id, function_id, granted, valid_until, reason, granted_by) VALUES (?,?,?,?,?,?)`);
+      grant.forEach(f  => ins.run(u.id, Number(f), 1, valid_until, reason, req.user.id));
+      revoke.forEach(f => ins.run(u.id, Number(f), 0, valid_until || null, reason || null, req.user.id));
+    })();
+
+    permAudit(req, "user", u.id, "function", u.username, "SET",
+      null, JSON.stringify({ grant, revoke, valid_until }), reason,
+      sim.newConflicts?.length ? sim.newConflicts.map(c => c.code).join(",") : null);
+    return res.json({ ok: true, conflicts: sim.newConflicts || [] });
+  } catch (e) {
+    console.error("[PUT /access/users/:id/functions]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+// ─── Segregación de funciones ────────────────────────────────────────────────
+router.get("/sod/risks", requireLevel(75), (_req, res) => {
+  return res.json({ ok: true, risks: loadRisks() });
+});
+
+router.get("/sod/violations", requireLevel(75), (_req, res) => {
+  try {
+    return res.json({ ok: true, violations: openViolations() });
+  } catch (e) {
+    console.error("[GET /access/sod/violations]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+router.post("/sod/scan", requireLevel(90), (req, res) => {
+  try {
+    const result = scanAll();
+    audit(req, "SOD_SCAN", "sod", null, result);
+    return res.json({ ok: true, ...result, violations: openViolations() });
+  } catch (e) {
+    console.error("[POST /access/sod/scan]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+router.post("/sod/simulate", requireLevel(75), (req, res) => {
+  try {
+    const { user_id, position_id, functions = [] } = req.body || {};
+    if (!user_id) return res.status(400).json({ ok: false, error: "USER_ID_REQUIRED" });
+    return res.json(simulate({ userId: user_id, positionId: position_id,
+      addFunctionIds: functions.map(Number) }));
+  } catch (e) {
+    console.error("[POST /access/sod/simulate]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+router.post("/sod/violations/:id/mitigate", requireLevel(90), (req, res) => {
+  try {
+    const v = db.prepare("SELECT id FROM sod_violations WHERE id = ?").get(req.params.id);
+    if (!v) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+    const { control_desc, owner_id, periodicity, expires_at } = req.body || {};
+    if (!control_desc) return res.status(400).json({ ok: false, error: "CONTROL_REQUIRED" });
+    if (!owner_id)     return res.status(400).json({ ok: false, error: "OWNER_REQUIRED" });
+    db.transaction(() => {
+      db.prepare(`INSERT INTO sod_mitigations
+        (violation_id, control_desc, owner_id, periodicity, expires_at, approved_by)
+        VALUES (?,?,?,?,?,?)`).run(v.id, control_desc, owner_id, periodicity || null,
+        expires_at || null, req.user.id);
+      db.prepare("UPDATE sod_violations SET status = 'MITIGADA' WHERE id = ?").run(v.id);
+    })();
+    permAudit(req, "violation", v.id, "mitigation", null, "MITIGATE", null, control_desc, control_desc, null);
+    return res.json({ ok: true });
+  } catch (e) {
+    console.error("[POST /access/sod/violations/:id/mitigate]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+// ─── Dimensiones organizacionales ────────────────────────────────────────────
+router.get("/dimensions", requireLevel(75), (_req, res) => {
+  return res.json({ ok: true, dimensions: db.prepare(
+    "SELECT id, dim_type, code, name, parent_id, active FROM dimensions WHERE active = 1 ORDER BY dim_type, name").all() });
+});
+
+router.put("/users/:id/dimensions", requireLevel(90), (req, res) => {
+  try {
+    const u = db.prepare("SELECT id, username FROM users WHERE id = ?").get(req.params.id);
+    if (!u) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+    const { dimensions } = req.body || {};
+    if (!Array.isArray(dimensions)) return res.status(400).json({ ok: false, error: "DIMENSIONS_ARRAY_REQUIRED" });
+    const valid = new Set(db.prepare("SELECT id FROM dimensions").all().map(d => d.id));
+    const bad = dimensions.filter(d => !valid.has(Number(d)));
+    if (bad.length) return res.status(400).json({ ok: false, error: "UNKNOWN_DIMENSIONS", dimensions: bad });
+    db.transaction(() => {
+      db.prepare("DELETE FROM user_dimensions WHERE user_id = ?").run(u.id);
+      const ins = db.prepare("INSERT OR IGNORE INTO user_dimensions (user_id, dimension_id) VALUES (?,?)");
+      dimensions.forEach(d => ins.run(u.id, Number(d)));
+    })();
+    permAudit(req, "user", u.id, "dimension", u.username, "SET", null, JSON.stringify(dimensions), null, null);
+    return res.json({ ok: true });
+  } catch (e) {
+    console.error("[PUT /access/users/:id/dimensions]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+// ─── Auditoría de permisos ───────────────────────────────────────────────────
+router.get("/audit", requireLevel(75), (req, res) => {
+  try {
+    const limit = Math.min(Number(req.query.limit) || 200, 1000);
+    return res.json({ ok: true, entries: db.prepare(`
+      SELECT a.*, u.username AS actor_username
+      FROM permission_audit a LEFT JOIN users u ON u.id = a.actor_id
+      ORDER BY a.created_at DESC LIMIT ?`).all(limit) });
+  } catch (e) {
+    console.error("[GET /access/audit]", e.message);
     return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
   }
 });

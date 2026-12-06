@@ -2432,3 +2432,321 @@ safeAlter("ALTER TABLE users ADD COLUMN last_login TEXT");
     ["GESTOR_CONTENIDO","Gestor de Contenido","Administración de activos digitales","MEDIA_MANAGER","MEDIA"],
   ].forEach(r => insPos.run(...r)))();
 }
+
+// ─── GOS-08: Eje de acciones, funciones y vigencias ──────────────────────────
+// Un permiso es módulo × recurso × acción. Las funciones agrupan permisos y son
+// lo que se asigna a un cargo — no módulos sueltos. Sin el eje de acción no se
+// puede separar "registra" de "aprueba", y sin eso no hay segregación de funciones.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS permissions (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    module_code TEXT    NOT NULL,
+    resource    TEXT    NOT NULL DEFAULT '*',
+    action      TEXT    NOT NULL,
+    description TEXT,
+    UNIQUE(module_code, resource, action)
+  );
+
+  CREATE TABLE IF NOT EXISTS functions (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    code        TEXT    NOT NULL UNIQUE,
+    name        TEXT    NOT NULL,
+    description TEXT,
+    area        TEXT,
+    active      INTEGER NOT NULL DEFAULT 1,
+    created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS function_permissions (
+    function_id   INTEGER NOT NULL REFERENCES functions(id) ON DELETE CASCADE,
+    permission_id INTEGER NOT NULL REFERENCES permissions(id) ON DELETE CASCADE,
+    PRIMARY KEY(function_id, permission_id)
+  );
+
+  CREATE TABLE IF NOT EXISTS position_functions (
+    position_id INTEGER NOT NULL REFERENCES positions(id) ON DELETE CASCADE,
+    function_id INTEGER NOT NULL REFERENCES functions(id) ON DELETE CASCADE,
+    valid_from  TEXT,
+    valid_until TEXT,
+    PRIMARY KEY(position_id, function_id)
+  );
+
+  -- Excepción por usuario. Siempre lleva motivo y vencimiento: un permiso sin
+  -- fecha de caducidad solo crece y nunca se revisa.
+  CREATE TABLE IF NOT EXISTS user_functions (
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    function_id INTEGER NOT NULL REFERENCES functions(id) ON DELETE CASCADE,
+    granted     INTEGER NOT NULL DEFAULT 1,
+    valid_from  TEXT    NOT NULL DEFAULT (datetime('now')),
+    valid_until TEXT,
+    reason      TEXT,
+    granted_by  INTEGER REFERENCES users(id),
+    granted_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY(user_id, function_id)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_permissions_module   ON permissions(module_code);
+  CREATE INDEX IF NOT EXISTS idx_func_perms_function  ON function_permissions(function_id);
+  CREATE INDEX IF NOT EXISTS idx_pos_funcs_position   ON position_functions(position_id);
+  CREATE INDEX IF NOT EXISTS idx_user_funcs_user      ON user_functions(user_id);
+`);
+
+// Vigencia en las asignaciones de módulo que ya existían.
+safeAlter("ALTER TABLE position_modules ADD COLUMN valid_from TEXT");
+safeAlter("ALTER TABLE position_modules ADD COLUMN valid_until TEXT");
+safeAlter("ALTER TABLE role_modules     ADD COLUMN valid_from TEXT");
+safeAlter("ALTER TABLE role_modules     ADD COLUMN valid_until TEXT");
+safeAlter("ALTER TABLE user_modules     ADD COLUMN valid_until TEXT");
+safeAlter("ALTER TABLE user_modules     ADD COLUMN reason TEXT");
+
+// Permisos por módulo. Cada módulo declara qué acciones tienen sentido en él.
+{
+  const ACTIONS = {
+    VER:      "Consultar",
+    CREAR:    "Registrar nuevos",
+    EDITAR:   "Modificar existentes",
+    APROBAR:  "Aprobar o autorizar",
+    ANULAR:   "Anular o eliminar",
+    EXPORTAR: "Exportar o descargar",
+  };
+  const RWX  = ["VER", "CREAR", "EDITAR", "EXPORTAR"];
+  const FULL = ["VER", "CREAR", "EDITAR", "APROBAR", "ANULAR", "EXPORTAR"];
+
+  const MODULE_ACTIONS = {
+    "dashboard": ["VER"],
+    "operations": FULL,
+    "clients": FULL,
+    "gos-leads": FULL,
+    "quote-leads": FULL,
+    "sco": FULL,
+    "fco": FULL,
+    "spa": FULL,
+    "price-center": RWX,
+    "media-center": ["VER", "CREAR", "EDITAR", "ANULAR", "EXPORTAR"],
+    "tasks": FULL,
+    "commercial": FULL,
+    "operations-logistics": FULL,
+    "vessel-charter": FULL,
+    "cargo-intelligence": RWX,
+    "visual-evidence": ["VER", "CREAR", "EDITAR", "ANULAR", "EXPORTAR"],
+    "finance": FULL,
+    "procurement": FULL,
+    "customs": FULL,
+    "audit": ["VER", "EXPORTAR"],
+    "usuarios": ["VER", "EXPORTAR"],
+    "admin-users": ["VER", "CREAR", "EDITAR", "ANULAR"],
+    "admin-access": ["VER", "CREAR", "EDITAR", "APROBAR"],
+    "admin-images": RWX,
+  };
+
+  const insPerm = db.prepare(
+    "INSERT OR IGNORE INTO permissions (module_code, resource, action, description) VALUES (?,'*',?,?)");
+  db.transaction(() => {
+    for (const [mod, actions] of Object.entries(MODULE_ACTIONS)) {
+      for (const a of actions) insPerm.run(mod, a, ACTIONS[a]);
+    }
+  })();
+
+  // Funciones base — agrupadores reutilizables que se asignan a los cargos.
+  const insFn = db.prepare(
+    "INSERT OR IGNORE INTO functions (code, name, description, area) VALUES (?,?,?,?)");
+  db.transaction(() => [
+    ["CONSULTA_GENERAL","Consulta general","Ver tablero, clientes y documentos sin modificar","GENERAL"],
+    ["COMERCIAL_REGISTRO","Registro comercial","Crear y editar leads, cotizaciones y documentos comerciales","COMERCIAL"],
+    ["COMERCIAL_APROBACION","Aprobación comercial","Aprobar cotizaciones y documentos comerciales","COMERCIAL"],
+    ["CLIENTES_ALTA","Alta de clientes","Registrar y editar clientes","COMERCIAL"],
+    ["CLIENTES_APROBACION_KYC","Aprobación KYC","Aprobar la verificación de clientes","CUMPLIMIENTO"],
+    ["OPERACION_REGISTRO","Registro operativo","Registrar operaciones, buques, carga y evidencia","OPERACIONES"],
+    ["OPERACION_APROBACION","Aprobación operativa","Aprobar y cerrar operaciones","OPERACIONES"],
+    ["INVENTARIO_MOVIMIENTO","Movimiento de inventario","Registrar entradas y salidas de bodega","OPERACIONES"],
+    ["INVENTARIO_AJUSTE","Ajuste de inventario","Ajustar saldos de inventario","OPERACIONES"],
+    ["COMPRAS_SOLICITUD","Solicitud de compra","Crear solicitudes de compra","OPERACIONES"],
+    ["COMPRAS_APROBACION","Aprobación de compras","Aprobar órdenes de compra","FINANZAS"],
+    ["PROVEEDORES_ALTA","Alta de proveedores","Registrar y editar proveedores","OPERACIONES"],
+    ["FINANZAS_REGISTRO","Registro contable","Registrar documentos y soportes contables","FINANZAS"],
+    ["FINANZAS_APROBACION","Aprobación financiera","Aprobar pagos y documentos financieros","FINANZAS"],
+    ["ADUANAS_GESTION","Gestión aduanera","Gestionar trámites y documentos de aduana","OPERACIONES"],
+    ["AUDITORIA_CONSULTA","Consulta de auditoría","Ver el registro de auditoría del sistema","CUMPLIMIENTO"],
+    ["MEDIA_GESTION","Gestión de contenido","Administrar activos digitales","MEDIA"],
+    ["ADMIN_USUARIOS","Administración de usuarios","Crear funcionarios y asignarles cargo","ADMIN"],
+    ["ADMIN_ACCESOS","Administración de accesos","Definir cargos, funciones y permisos","ADMIN"],
+  ].forEach(r => insFn.run(...r)))();
+
+  // Permisos de cada función.
+  const fnId   = (c) => db.prepare("SELECT id FROM functions WHERE code=?").get(c)?.id;
+  const permId = (m, a) => db.prepare("SELECT id FROM permissions WHERE module_code=? AND action=?").get(m, a)?.id;
+  const insFP  = db.prepare("INSERT OR IGNORE INTO function_permissions (function_id, permission_id) VALUES (?,?)");
+
+  const GRANTS = {
+    CONSULTA_GENERAL:        [["dashboard","VER"],["clients","VER"],["sco","VER"],["fco","VER"],["price-center","VER"]],
+    COMERCIAL_REGISTRO:      [["commercial","VER"],["commercial","CREAR"],["commercial","EDITAR"],["quote-leads","VER"],["quote-leads","CREAR"],["quote-leads","EDITAR"],["gos-leads","VER"],["gos-leads","CREAR"],["gos-leads","EDITAR"],["sco","CREAR"],["sco","EDITAR"],["fco","CREAR"],["fco","EDITAR"]],
+    COMERCIAL_APROBACION:    [["commercial","APROBAR"],["sco","APROBAR"],["fco","APROBAR"],["spa","APROBAR"],["quote-leads","APROBAR"]],
+    CLIENTES_ALTA:           [["clients","VER"],["clients","CREAR"],["clients","EDITAR"]],
+    CLIENTES_APROBACION_KYC: [["clients","APROBAR"],["gos-leads","APROBAR"]],
+    OPERACION_REGISTRO:      [["operations","VER"],["operations","CREAR"],["operations","EDITAR"],["operations-logistics","VER"],["operations-logistics","CREAR"],["operations-logistics","EDITAR"],["vessel-charter","VER"],["vessel-charter","CREAR"],["vessel-charter","EDITAR"],["cargo-intelligence","VER"],["cargo-intelligence","CREAR"],["visual-evidence","VER"],["visual-evidence","CREAR"]],
+    OPERACION_APROBACION:    [["operations","APROBAR"],["operations-logistics","APROBAR"],["vessel-charter","APROBAR"]],
+    INVENTARIO_MOVIMIENTO:   [["procurement","VER"],["procurement","CREAR"],["procurement","EDITAR"]],
+    INVENTARIO_AJUSTE:       [["procurement","APROBAR"],["procurement","ANULAR"]],
+    COMPRAS_SOLICITUD:       [["procurement","VER"],["procurement","CREAR"]],
+    COMPRAS_APROBACION:      [["procurement","APROBAR"]],
+    PROVEEDORES_ALTA:        [["procurement","VER"],["procurement","CREAR"],["procurement","EDITAR"]],
+    FINANZAS_REGISTRO:       [["finance","VER"],["finance","CREAR"],["finance","EDITAR"],["finance","EXPORTAR"]],
+    FINANZAS_APROBACION:     [["finance","APROBAR"],["finance","ANULAR"]],
+    ADUANAS_GESTION:         [["customs","VER"],["customs","CREAR"],["customs","EDITAR"],["customs","EXPORTAR"]],
+    AUDITORIA_CONSULTA:      [["audit","VER"],["audit","EXPORTAR"]],
+    MEDIA_GESTION:           [["media-center","VER"],["media-center","CREAR"],["media-center","EDITAR"],["media-center","ANULAR"],["media-center","EXPORTAR"]],
+    ADMIN_USUARIOS:          [["admin-users","VER"],["admin-users","CREAR"],["admin-users","EDITAR"],["usuarios","VER"]],
+    ADMIN_ACCESOS:           [["admin-access","VER"],["admin-access","CREAR"],["admin-access","EDITAR"],["admin-access","APROBAR"]],
+  };
+  db.transaction(() => {
+    for (const [fn, perms] of Object.entries(GRANTS)) {
+      const f = fnId(fn);
+      if (!f) continue;
+      for (const [m, a] of perms) { const p = permId(m, a); if (p) insFP.run(f, p); }
+    }
+  })();
+}
+
+// ─── GOS-09: Segregación de funciones, dimensiones y auditoría de permisos ───
+db.exec(`
+  -- Un riesgo SoD es la combinación de dos funciones que no deben convivir.
+  -- Un riesgo de acción crítica se dispara con una sola función.
+  CREATE TABLE IF NOT EXISTS sod_risks (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    code        TEXT    NOT NULL UNIQUE,
+    name        TEXT    NOT NULL,
+    description TEXT,
+    level       TEXT    NOT NULL DEFAULT 'ALTO',
+    risk_type   TEXT    NOT NULL DEFAULT 'SOD',
+    active      INTEGER NOT NULL DEFAULT 1
+  );
+
+  CREATE TABLE IF NOT EXISTS sod_risk_functions (
+    risk_id     INTEGER NOT NULL REFERENCES sod_risks(id) ON DELETE CASCADE,
+    function_id INTEGER NOT NULL REFERENCES functions(id) ON DELETE CASCADE,
+    side        TEXT    NOT NULL DEFAULT 'A',
+    PRIMARY KEY(risk_id, function_id)
+  );
+
+  CREATE TABLE IF NOT EXISTS sod_violations (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    risk_id     INTEGER NOT NULL REFERENCES sod_risks(id) ON DELETE CASCADE,
+    detected_at TEXT    NOT NULL DEFAULT (datetime('now')),
+    origin      TEXT,
+    status      TEXT    NOT NULL DEFAULT 'ABIERTA',
+    UNIQUE(user_id, risk_id)
+  );
+
+  -- Un riesgo que no se puede eliminar se acepta con control compensatorio
+  -- y dueño nombrado. Nunca se ignora en silencio.
+  CREATE TABLE IF NOT EXISTS sod_mitigations (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    violation_id   INTEGER NOT NULL REFERENCES sod_violations(id) ON DELETE CASCADE,
+    control_desc   TEXT    NOT NULL,
+    owner_id       INTEGER REFERENCES users(id),
+    periodicity    TEXT,
+    expires_at     TEXT,
+    approved_by    INTEGER REFERENCES users(id),
+    approved_at    TEXT    NOT NULL DEFAULT (datetime('now'))
+  );
+
+  -- Dimensiones organizacionales: empresa, puerto, bodega, línea de negocio.
+  CREATE TABLE IF NOT EXISTS dimensions (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    dim_type  TEXT    NOT NULL,
+    code      TEXT    NOT NULL,
+    name      TEXT    NOT NULL,
+    parent_id INTEGER REFERENCES dimensions(id),
+    active    INTEGER NOT NULL DEFAULT 1,
+    UNIQUE(dim_type, code)
+  );
+
+  CREATE TABLE IF NOT EXISTS user_dimensions (
+    user_id             INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    dimension_id        INTEGER NOT NULL REFERENCES dimensions(id) ON DELETE CASCADE,
+    include_descendants INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY(user_id, dimension_id)
+  );
+
+  -- Toda modificación de permisos queda registrada con motivo.
+  CREATE TABLE IF NOT EXISTS permission_audit (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor_id     INTEGER REFERENCES users(id),
+    target_type  TEXT    NOT NULL,
+    target_id    TEXT    NOT NULL,
+    object_type  TEXT    NOT NULL,
+    object_ref   TEXT,
+    action       TEXT    NOT NULL,
+    old_value    TEXT,
+    new_value    TEXT,
+    reason       TEXT,
+    sod_note     TEXT,
+    ip           TEXT,
+    created_at   TEXT    NOT NULL DEFAULT (datetime('now'))
+  );
+
+  -- Delegación de aprobaciones durante ausencias. Siempre con vigencia.
+  CREATE TABLE IF NOT EXISTS delegations (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    delegator_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    delegate_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    scope        TEXT    NOT NULL DEFAULT 'APROBACIONES',
+    category     TEXT,
+    valid_from   TEXT    NOT NULL,
+    valid_until  TEXT    NOT NULL,
+    reason       TEXT,
+    created_by   INTEGER REFERENCES users(id),
+    active       INTEGER NOT NULL DEFAULT 1,
+    CHECK(delegator_id != delegate_id)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_sod_viol_user    ON sod_violations(user_id);
+  CREATE INDEX IF NOT EXISTS idx_user_dims_user   ON user_dimensions(user_id);
+  CREATE INDEX IF NOT EXISTS idx_permaudit_target ON permission_audit(target_type, target_id);
+  CREATE INDEX IF NOT EXISTS idx_deleg_delegate   ON delegations(delegate_id, active);
+`);
+
+// Riesgos de segregación propios de una importadora con operación portuaria.
+{
+  const insRisk = db.prepare(
+    "INSERT OR IGNORE INTO sod_risks (code, name, description, level, risk_type) VALUES (?,?,?,?,?)");
+  const RISKS = [
+    ["SOD_PROV_PAGO","Crear proveedor y aprobar pagos","Permite inventar un proveedor y autorizarle pagos a sí mismo.","CRITICO","SOD",["PROVEEDORES_ALTA","FINANZAS_APROBACION"]],
+    ["SOD_PROV_FACTURA","Crear proveedor y registrar facturas","Permite crear un proveedor ficticio y cargarle facturas.","ALTO","SOD",["PROVEEDORES_ALTA","FINANZAS_REGISTRO"]],
+    ["SOD_RECIBE_AJUSTA","Recibir mercancía y ajustar inventario","Permite ocultar faltantes ajustando el saldo que uno mismo recibió.","CRITICO","SOD",["INVENTARIO_MOVIMIENTO","INVENTARIO_AJUSTE"]],
+    ["SOD_CLIENTE_KYC","Crear cliente y aprobar su verificación","Permite dar de alta un cliente y aprobarle el KYC sin revisión independiente.","ALTO","SOD",["CLIENTES_ALTA","CLIENTES_APROBACION_KYC"]],
+    ["SOD_COTIZA_APRUEBA","Cotizar y aprobar la cotización","Permite fijar precios y autorizarlos sin control comercial.","ALTO","SOD",["COMERCIAL_REGISTRO","COMERCIAL_APROBACION"]],
+    ["SOD_COMPRA_APRUEBA","Solicitar y aprobar compras","Permite ordenar compras sin autorización de un tercero.","CRITICO","SOD",["COMPRAS_SOLICITUD","COMPRAS_APROBACION"]],
+    ["SOD_REGISTRA_APRUEBA_FIN","Registrar y aprobar documentos financieros","Permite registrar un pago y aprobarlo sin segunda firma.","CRITICO","SOD",["FINANZAS_REGISTRO","FINANZAS_APROBACION"]],
+    ["SOD_OPERA_APRUEBA","Registrar y aprobar operaciones","Permite cerrar la propia operación sin revisión.","MEDIO","SOD",["OPERACION_REGISTRO","OPERACION_APROBACION"]],
+    ["SOD_USUARIOS_ACCESOS","Crear usuarios y definir sus permisos","Permite crear una cuenta y auto-asignarle cualquier acceso.","CRITICO","SOD",["ADMIN_USUARIOS","ADMIN_ACCESOS"]],
+    ["CRIT_AJUSTE_INVENTARIO","Ajuste de inventario","Acción sensible: modifica saldos sin contrapartida documental.","ALTO","ACCION_CRITICA",["INVENTARIO_AJUSTE"]],
+    ["CRIT_ADMIN_ACCESOS","Administración de accesos","Acción sensible: define quién puede hacer qué en todo el sistema.","ALTO","ACCION_CRITICA",["ADMIN_ACCESOS"]],
+  ];
+  const insRF = db.prepare("INSERT OR IGNORE INTO sod_risk_functions (risk_id, function_id, side) VALUES (?,?,?)");
+  const fnId  = (c) => db.prepare("SELECT id FROM functions WHERE code=?").get(c)?.id;
+  db.transaction(() => {
+    for (const [code, name, desc, level, type, fns] of RISKS) {
+      insRisk.run(code, name, desc, level, type);
+      const rid = db.prepare("SELECT id FROM sod_risks WHERE code=?").get(code)?.id;
+      if (!rid) continue;
+      fns.forEach((f, i) => { const id = fnId(f); if (id) insRF.run(rid, id, i === 0 ? "A" : "B"); });
+    }
+  })();
+
+  // Dimensiones base: líneas de negocio y puertos de operación.
+  const insDim = db.prepare("INSERT OR IGNORE INTO dimensions (dim_type, code, name) VALUES (?,?,?)");
+  db.transaction(() => [
+    ["LINEA_NEGOCIO","FERTILIZANTES","Fertilizantes"],
+    ["LINEA_NEGOCIO","GRANOS","Granos"],
+    ["LINEA_NEGOCIO","CARNES","Carnes"],
+    ["LINEA_NEGOCIO","POLLO","Pollo"],
+    ["PUERTO","SPRB","Barranquilla — SPRB"],
+    ["PUERTO","CTG","Cartagena"],
+    ["PUERTO","SMR","Santa Marta"],
+    ["PUERTO","BUN","Buenaventura"],
+    ["SEDE","BOG","Bogotá D.C."],
+    ["SEDE","BAQ","Barranquilla"],
+  ].forEach(r => insDim.run(...r)))();
+}
