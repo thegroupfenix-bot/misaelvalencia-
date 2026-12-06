@@ -11,6 +11,7 @@ import { AdminUsers } from "./components/AdminUsers.jsx";
 import { AccessControlPanel } from "./components/AccessControlPanel.jsx";
 import { SecurityPanel } from "./components/SecurityPanel.jsx";
 import { PortOpsPanel } from "./components/PortOpsPanel.jsx";
+import { ClientReportsPanel } from "./components/ClientReportsPanel.jsx";
 import { CommercialEngine } from "./components/CommercialEngine.jsx";
 import { PriceCenterView, PriceCenterModal } from "./components/PriceCenterView.jsx";
 import MediaCenter from "./components/MediaCenter.jsx";
@@ -287,6 +288,7 @@ function Portal() {
         {view === "admin-access" && isAdmin    && <AccessControlPanel user={user} showNotif={showNotif} />}
         {view === "admin-security" && isAdmin  && <SecurityPanel user={user} showNotif={showNotif} />}
         {view === "port-ops"               && <PortOpsPanel user={user} showNotif={showNotif} />}
+        {view === "client-reports"         && <ClientReportsPanel user={user} showNotif={showNotif} />}
         {view === "admin-images" && isAdmin    && <ImageAdmin showNotif={showNotif} />}
         {view === "new-sco"      && <NewDocForm key={newDocKey} type="SCO" user={user} setView={safeSetView} showNotif={showNotif} />}
         {view === "new-fco"      && <NewDocForm key={newDocKey} type="FCO" user={user} setView={safeSetView} showNotif={showNotif} />}
@@ -511,6 +513,7 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
     ...(!isMediaOnly ? [{ id: "commercial",          icon: "ti-chart-bar",  label: "Comercial" }] : []),
     ...(!isMediaOnly ? [{ id: "operations-logistics", icon: "ti-ship",       label: "Operaciones" }] : []),
     ...(!isMediaOnly ? [{ id: "port-ops",             icon: "ti-crane",      label: "Operación Portuaria" }] : []),
+    ...(!isMediaOnly ? [{ id: "client-reports",       icon: "ti-report",     label: "Reportes al Cliente" }] : []),
     ...(!isMediaOnly ? [{ id: "vessel-charter",      icon: "ti-anchor",     label: "Buques" }] : []),
     ...(!isMediaOnly ? [{ id: "cargo-intelligence",  icon: "ti-package",    label: "Carga" }] : []),
     ...(!isMediaOnly ? [{ id: "visual-evidence",     icon: "ti-eye",        label: "Evidencia" }] : []),

@@ -104,6 +104,22 @@ export const api = {
   setUserPosition:     (id, position_id, apply_default_role) =>
                          request("PATCH", `/access/users/${id}/position`, { position_id, apply_default_role }),
 
+  // Reportes al cliente — /client-reports/*
+  getReportCatalog:    (params = {}) => { const q = new URLSearchParams(params).toString(); return request("GET", `/client-reports/catalog${q ? `?${q}` : ""}`); },
+  getClientProfiles:   ()            => request("GET",  "/client-reports/profiles"),
+  createClientProfile: (data)        => request("POST", "/client-reports/profiles", data),
+  updateClientProfile: (id, data)    => request("PATCH",`/client-reports/profiles/${id}`, data),
+  getProfileReports:   (id)          => request("GET",  `/client-reports/profiles/${id}/reports`),
+  setProfileReports:   (id, body)    => request("PUT",  `/client-reports/profiles/${id}/reports`, body),
+  getClientOperations: (params = {}) => { const q = new URLSearchParams(params).toString(); return request("GET", `/client-reports/operations${q ? `?${q}` : ""}`); },
+  getClientOperation:  (id)          => request("GET",  `/client-reports/operations/${id}`),
+  createClientOperation:(data)       => request("POST", "/client-reports/operations", data),
+  updateClientOperation:(id, data)   => request("PATCH",`/client-reports/operations/${id}`, data),
+  addOperationDocument:(id, data)    => request("POST", `/client-reports/operations/${id}/documents`, data),
+  setDocumentVisibility:(id, visible)=> request("PATCH",`/client-reports/documents/${id}/visibility`, { visible_to_client: visible }),
+  createClientDelivery:(id, data)    => request("POST", `/client-reports/operations/${id}/deliveries`, data),
+  getClientView:       (id)          => request("GET",  `/client-reports/operations/${id}/client-view`),
+
   // Operación portuaria — /port-ops/*
   getPortMasters:      (kind)        => request("GET",  `/port-ops/masters/${kind}`),
   createPortMaster:    (kind, data)  => request("POST", `/port-ops/masters/${kind}`, data),
