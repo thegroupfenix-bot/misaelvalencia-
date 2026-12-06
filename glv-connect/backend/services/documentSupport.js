@@ -1,0 +1,153 @@
+"use strict";
+// Emisión, archivo y distribución de soportes documentales.
+
+const crypto = require("node:crypto");
+const db = require("../db/database");
+
+const CHANNELS = ["SISTEMA", "CORREO", "IMPRESO"];
+
+function nextCode() {
+  const year = new Date().getFullYear();
+  const last = db.prepare(
+    "SELECT issuance_code FROM doc_issuances WHERE issuance_code LIKE ? ORDER BY issuance_code DESC LIMIT 1")
+    .get(`SOP-${year}-%`);
+  const n = last ? Number(String(last.issuance_code).split("-").pop()) + 1 : 1;
+  return `SOP-${year}-${String(n).padStart(6, "0")}`;
+}
+
+function template(docKind) {
+  return db.prepare("SELECT * FROM doc_templates WHERE doc_kind = ? AND active = 1").get(docKind);
+}
+
+function listTemplates() {
+  return db.prepare("SELECT * FROM doc_templates WHERE active = 1 ORDER BY name").all()
+    .map(t => ({ ...t,
+      copies: JSON.parse(t.copies_json || "[]"),
+      areas: JSON.parse(t.areas_json || "[]"),
+      signers: JSON.parse(t.signers_json || "[]") }));
+}
+
+// El resumen permite demostrar después que el soporte no se alteró.
+function contentHash(payload) {
+  return crypto.createHash("sha256")
+    .update(typeof payload === "string" ? payload : JSON.stringify(payload)).digest("hex");
+}
+
+// Emite el soporte: deja la guía en el sistema y lo reporta a las áreas.
+function issue({ docKind, docNumber, sourceModule, sourceEntity, sourceId,
+                 title, content, fileRef, userId, extraAreas = [] }) {
+  const t = template(docKind);
+  if (!t) return { ok: false, error: "TEMPLATE_NOT_FOUND", doc_kind: docKind };
+  if (!title) return { ok: false, error: "TITLE_REQUIRED" };
+
+  const copies = JSON.parse(t.copies_json || "[]");
+  const areas = [...new Set([...JSON.parse(t.areas_json || "[]"), ...extraAreas])];
+  const code = nextCode();
+  const hash = content ? contentHash(content) : null;
+
+  const id = db.transaction(() => {
+    const info = db.prepare(`INSERT INTO doc_issuances
+      (issuance_code, doc_kind, doc_number, source_module, source_entity, source_id,
+       title, copies_json, content_hash, file_ref, issued_by)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(code, docKind, docNumber ?? null,
+      sourceModule || t.source_module, sourceEntity ?? null, sourceId ?? null,
+      title, JSON.stringify(copies), hash, fileRef ?? null, userId ?? null);
+
+    const ins = db.prepare(`INSERT OR IGNORE INTO doc_distributions
+      (issuance_id, area_code, area_name, channel) VALUES (?,?,?,?)`);
+    for (const area of areas) {
+      const p = db.prepare("SELECT name FROM mg_processes WHERE code = ?").get(area);
+      ins.run(info.lastInsertRowid, area, p?.name ?? area, "SISTEMA");
+    }
+    return info.lastInsertRowid;
+  })();
+
+  return { ok: true, id, issuance_code: code, copies, areas,
+           content_hash: hash, retention_years: t.retention_years,
+           requires_signature: !!t.requires_signature,
+           signers: JSON.parse(t.signers_json || "[]") };
+}
+
+// Una reimpresión siempre lleva motivo: un tiquete reimpreso después de una
+// disputa necesita explicación.
+function reprint({ issuanceId, reason, copies, userId, ip }) {
+  if (!reason) return { ok: false, error: "REASON_REQUIRED",
+    detail: "Una reimpresión sin motivo no se puede explicar después." };
+  const d = db.prepare("SELECT id, status, issuance_code FROM doc_issuances WHERE id = ?").get(issuanceId);
+  if (!d) return { ok: false, error: "ISSUANCE_NOT_FOUND" };
+  if (d.status === "ANULADO") return { ok: false, error: "ISSUANCE_VOIDED" };
+
+  db.transaction(() => {
+    db.prepare(`INSERT INTO doc_reprints (issuance_id, reason, copies, printed_by, ip)
+                VALUES (?,?,?,?,?)`).run(issuanceId, reason,
+      copies ? JSON.stringify(copies) : null, userId ?? null, ip ?? null);
+    db.prepare(`UPDATE doc_issuances SET reprinted_count = reprinted_count + 1,
+                last_reprint_at = datetime('now') WHERE id = ?`).run(issuanceId);
+  })();
+  return { ok: true, issuance_code: d.issuance_code };
+}
+
+// Un soporte no se borra: se anula con motivo y queda visible.
+function voidIssuance({ issuanceId, reason, userId }) {
+  if (!reason) return { ok: false, error: "REASON_REQUIRED" };
+  const d = db.prepare("SELECT id, status FROM doc_issuances WHERE id = ?").get(issuanceId);
+  if (!d) return { ok: false, error: "ISSUANCE_NOT_FOUND" };
+  if (d.status === "ANULADO") return { ok: false, error: "ALREADY_VOIDED" };
+  db.prepare(`UPDATE doc_issuances SET status = 'ANULADO', void_reason = ?,
+    voided_by = ?, voided_at = datetime('now') WHERE id = ?`).run(reason, userId ?? null, issuanceId);
+  return { ok: true };
+}
+
+function acknowledge({ issuanceId, areaCode, userId }) {
+  const d = db.prepare(
+    "SELECT id, status FROM doc_distributions WHERE issuance_id = ? AND area_code = ?")
+    .get(issuanceId, areaCode);
+  if (!d) return { ok: false, error: "DISTRIBUTION_NOT_FOUND" };
+  if (d.status === "ACUSADO") return { ok: false, error: "ALREADY_ACKNOWLEDGED" };
+  db.prepare(`UPDATE doc_distributions SET status = 'ACUSADO',
+    acknowledged_at = datetime('now'), acknowledged_by = ? WHERE id = ?`).run(userId ?? null, d.id);
+  return { ok: true };
+}
+
+function getIssuance(issuanceId) {
+  const d = db.prepare("SELECT * FROM doc_issuances WHERE id = ?").get(issuanceId);
+  if (!d) return null;
+  return {
+    ...d,
+    copies: JSON.parse(d.copies_json || "[]"),
+    distributions: db.prepare(
+      "SELECT * FROM doc_distributions WHERE issuance_id = ? ORDER BY area_code").all(d.id),
+    reprints: db.prepare(
+      "SELECT r.*, u.username FROM doc_reprints r LEFT JOIN users u ON u.id = r.printed_by WHERE r.issuance_id = ? ORDER BY r.id DESC").all(d.id),
+  };
+}
+
+// Soportes de una entidad: todos los papeles de un despacho o una visita.
+function issuancesOf(sourceEntity, sourceId) {
+  return db.prepare(`SELECT id, issuance_code, doc_kind, doc_number, title, issued_at,
+    status, reprinted_count FROM doc_issuances
+    WHERE source_entity = ? AND source_id = ? ORDER BY id DESC`).all(sourceEntity, sourceId);
+}
+
+// Lo que un área tiene sin acusar.
+function pendingForArea(areaCode) {
+  return db.prepare(`SELECT d.area_code, i.id, i.issuance_code, i.doc_kind, i.title,
+    i.doc_number, i.issued_at, d.sent_at
+    FROM doc_distributions d JOIN doc_issuances i ON i.id = d.issuance_id
+    WHERE d.area_code = ? AND d.status = 'ENVIADO' AND i.status != 'ANULADO'
+    ORDER BY d.sent_at`).all(areaCode);
+}
+
+// Reimpresiones repetidas sobre el mismo soporte: vale la pena mirarlas.
+function suspiciousReprints(threshold = 3) {
+  return db.prepare(`SELECT i.id, i.issuance_code, i.doc_kind, i.doc_number,
+    i.reprinted_count, i.last_reprint_at
+    FROM doc_issuances i WHERE i.reprinted_count >= ?
+    ORDER BY i.reprinted_count DESC`).all(Number(threshold));
+}
+
+module.exports = {
+  CHANNELS, nextCode, template, listTemplates, contentHash,
+  issue, reprint, voidIssuance, acknowledge, getIssuance,
+  issuancesOf, pendingForArea, suspiciousReprints,
+};

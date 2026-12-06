@@ -3016,3 +3016,20 @@ db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_orde
   if(rid){const a=fid("TC_DESPACHO"),b=fid("TC_ANTICIPOS");
           if(a) insRF.run(rid,a,"A"); if(b) insRF.run(rid,b,"B");}
 }
+
+// ─── GOS-18: Soportes documentales ───────────────────────────────────────────
+require("./schema/documentSupport")(db, safeAlter);
+db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description)
+  VALUES ('doc-support','Soportes','ti-files','GOBIERNO',198,40,
+          'Emisión de comprobantes con original y copias, archivo y distribución a las áreas')`).run();
+{
+  const p = db.prepare("INSERT OR IGNORE INTO permissions (module_code,resource,action,description) VALUES ('doc-support','*',?,?)");
+  [["VER","Consultar"],["CREAR","Emitir soportes"],["EDITAR","Acusar recibo"],
+   ["ANULAR","Anular soportes"],["EXPORTAR","Imprimir y reimprimir"]].forEach(([a,d]) => p.run(a,d));
+  const insFn = db.prepare("INSERT OR IGNORE INTO functions (code,name,description,area) VALUES (?,?,?,?)");
+  insFn.run("SOPORTES_EMITE","Emisión de soportes","Emitir e imprimir comprobantes","OPERACIONES");
+  const fid=c=>db.prepare("SELECT id FROM functions WHERE code=?").get(c)?.id;
+  const ins=db.prepare("INSERT OR IGNORE INTO function_permissions (function_id,permission_id) VALUES (?,?)");
+  const f=fid("SOPORTES_EMITE");
+  if(f) db.prepare("SELECT id FROM permissions WHERE module_code='doc-support'").all().forEach(x=>ins.run(f,x.id));
+}

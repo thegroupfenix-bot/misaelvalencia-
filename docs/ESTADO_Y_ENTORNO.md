@@ -364,6 +364,40 @@ tienen API.
 
 **Archivos:** `db/schema/controlTower.js`, `services/controlTower.js`
 
+### Soportes documentales
+
+**Commit:** `feat(doc-support): comprobantes con original y copias`
+
+Cada momento de la operación deja un soporte en PDF imprimible, con su
+original y las copias que correspondan, todas en el mismo archivo y cada
+una marcada con su destinatario.
+
+Catorce plantillas definidas, una por tipo de soporte. El tiquete de
+báscula, por ejemplo, lleva cuatro ejemplares: original al cliente, copia
+al conductor, a portería y a archivo. Si alguien reclama, la marca dice
+quién tenía cada papel.
+
+**Qué pasa al emitir:**
+
+1. Se genera el PDF con todos los ejemplares
+2. Queda la guía en el sistema con resumen criptográfico del contenido
+3. Se reporta a las áreas que deben enterarse, que acusan recibo
+
+**Controles:**
+
+- Una reimpresión exige motivo. Un tiquete reimpreso después de una
+  disputa necesita explicación, y el sistema marca los que se reimprimen
+  más de tres veces.
+- Un soporte no se borra: se anula con motivo y queda visible.
+- Los soportes de seguridad y salud declaran conservación de veinte años.
+- Cada soporte firmable declara quién debe firmarlo.
+
+**Pruebas:** 54 de backend y verificación en navegador de los cuatro
+ejemplares en un solo documento.
+
+**Archivos:** `db/schema/documentSupport.js`, `services/documentSupport.js`,
+`frontend/src/components/ui/printDoc.js`
+
 ### Sistema de diseño
 
 **Commit:** `feat(ui): sistema de diseño compartido y pantalla de Seguridad`
@@ -401,9 +435,9 @@ de ruta. Resumen de lo próximo:
 Ejecutada tras cada despliegue. Última verificación:
 
 - 68 rutas nuevas, todas con autenticación y control de permiso por acción
-- 33 módulos en catálogo, ninguno sin permisos definidos
+- 34 módulos en catálogo, ninguno sin permisos definidos
 - 34 funciones, ninguna sin permisos asignados
-- 794 pruebas de módulos nuevos, todas deterministas
+- 848 pruebas de módulos nuevos, todas deterministas
 - Cero interpolación de cadenas en consultas SQL
 - 18 riesgos de segregación de funciones vigilados, 7 críticos
 - Dato sensible de salud rechazado por diseño
