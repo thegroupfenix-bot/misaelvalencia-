@@ -89,14 +89,15 @@ export const api = {
 
   // GOS Leads (KYC pipeline — Sprint 1.5)
   getLeads:            (params = {}) => { const q = new URLSearchParams(params).toString(); return request("GET", `/clients/leads${q ? `?${q}` : ""}`); },
-  // GOS Quote & Supplier Leads — /cotizacion/* (backend-first pipeline)
-  getQuoteLeads:          (params = {}) => { const q = new URLSearchParams(params).toString(); return request("GET", `/cotizacion/leads${q ? `?${q}` : ""}`); },
-  updateQuoteLeadEstado:  (id, estado)  => request("PATCH", `/cotizacion/leads/${id}/estado`, { estado }),
-  // Quote leads — /quotes/* (advanced pipeline with agent assignment)
+  // GOS Quote Leads — /quotes/* (advanced pipeline: agent assignment, full columns)
+  getQuoteLeads:          (params = {}) => { const q = new URLSearchParams(params).toString(); return request("GET", `/quotes/leads${q ? `?${q}` : ""}`); },
   getQuoteLead:           (id)          => request("GET",   `/quotes/leads/${id}`),
   getQuoteAgents:         ()            => request("GET",   "/quotes/agents"),
   assignQuoteLead:        (id, agentId) => request("PATCH", `/quotes/leads/${id}/assign`, { agent_id: agentId }),
   retryQuoteAgentNotice:  (id)          => request("POST",  `/quotes/leads/${id}/notify-agent`),
+  // Cotizacion public form leads — /cotizacion/* (simple pipeline: estado only)
+  getCotizacionLeads:     (params = {}) => { const q = new URLSearchParams(params).toString(); return request("GET", `/cotizacion/leads${q ? `?${q}` : ""}`); },
+  updateCotizacionEstado: (id, estado)  => request("PATCH", `/cotizacion/leads/${id}/estado`, { estado }),
   getClientKycData:    (id)          => request("GET",   `/clients/${id}/kyc-data`),
   updateKycStatus:     (id, data)    => request("PATCH", `/clients/${id}/kyc-status`, data),
   archiveClient:       (id)          => request("PATCH", `/clients/${id}/archive`),
