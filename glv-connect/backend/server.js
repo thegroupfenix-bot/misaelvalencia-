@@ -176,10 +176,14 @@ if (indexBuffer) {
   // Static assets (JS, CSS, images) — stream from disk with index: false so / falls through
   app.use(express.static(DIST, { dotfiles: "ignore", fallthrough: true, index: false }));
   // SPA catch-all — serve from memory buffer, no file streaming
+  // index.html must never be cached: static assets use content-hashed filenames so they can be.
   app.get("*", (_req, res) => {
     res.writeHead(200, {
       "Content-Type": "text/html; charset=utf-8",
       "Content-Length": indexBuffer.length,
+      "Cache-Control": "no-cache, no-store, must-revalidate",
+      "Pragma": "no-cache",
+      "Expires": "0",
     });
     res.end(indexBuffer);
   });
