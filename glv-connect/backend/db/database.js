@@ -2322,3 +2322,113 @@ function seedGos06Catalogs() {
     ["CA","Canada","Canadá","Americas","North America",56.13,-106.35],
   ].forEach(r => insCC.run(...r)))();
 }
+
+// ─── GOS-07: Módulos, Cargos y Accesos ───────────────────────────────────────
+// Registro canónico de módulos + asignación por rol, cargo o usuario.
+// Resolución en cascada con fallback a min_level: si nada está configurado,
+// el comportamiento es idéntico al anterior (cero ruptura).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS modules (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    code        TEXT    NOT NULL UNIQUE,
+    name        TEXT    NOT NULL,
+    icon        TEXT,
+    category    TEXT    NOT NULL DEFAULT 'GENERAL',
+    sort_order  INTEGER NOT NULL DEFAULT 100,
+    min_level   INTEGER NOT NULL DEFAULT 0,
+    description TEXT,
+    active      INTEGER NOT NULL DEFAULT 1
+  );
+
+  CREATE TABLE IF NOT EXISTS positions (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    code         TEXT    NOT NULL UNIQUE,
+    name         TEXT    NOT NULL,
+    description  TEXT,
+    default_role TEXT,
+    area         TEXT,
+    active       INTEGER NOT NULL DEFAULT 1,
+    created_at   TEXT    NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS position_modules (
+    position_id INTEGER NOT NULL REFERENCES positions(id) ON DELETE CASCADE,
+    module_code TEXT    NOT NULL,
+    PRIMARY KEY(position_id, module_code)
+  );
+
+  CREATE TABLE IF NOT EXISTS role_modules (
+    role        TEXT NOT NULL,
+    module_code TEXT NOT NULL,
+    PRIMARY KEY(role, module_code)
+  );
+
+  CREATE TABLE IF NOT EXISTS user_modules (
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    module_code TEXT    NOT NULL,
+    granted     INTEGER NOT NULL DEFAULT 1,
+    granted_by  INTEGER REFERENCES users(id),
+    granted_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY(user_id, module_code)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_position_modules_pos ON position_modules(position_id);
+  CREATE INDEX IF NOT EXISTS idx_role_modules_role    ON role_modules(role);
+  CREATE INDEX IF NOT EXISTS idx_user_modules_user    ON user_modules(user_id);
+`);
+
+safeAlter("ALTER TABLE users ADD COLUMN position_id INTEGER REFERENCES positions(id)");
+safeAlter("ALTER TABLE users ADD COLUMN phone TEXT");
+safeAlter("ALTER TABLE users ADD COLUMN last_login TEXT");
+
+// Registro de módulos — min_level replica el acceso actual del sidebar.
+{
+  const insMod = db.prepare(`INSERT OR IGNORE INTO modules
+    (code, name, icon, category, sort_order, min_level, description) VALUES (?,?,?,?,?,?,?)`);
+  db.transaction(() => [
+    ["dashboard","Dashboard","ti-dashboard","CORE",10,0,"Panel principal con indicadores"],
+    ["operations","Operaciones","ti-briefcase","CORE",20,0,"Operaciones generales"],
+    ["clients","Clientes","ti-building","COMERCIAL",30,0,"Directorio de clientes"],
+    ["gos-leads","GOS Leads / KYC","ti-users-group","COMERCIAL",40,65,"Pipeline de leads y verificación KYC"],
+    ["quote-leads","Leads de cotización","ti-file-invoice","COMERCIAL",50,65,"Solicitudes del formulario público"],
+    ["sco","SCO","ti-file-description","DOCUMENTOS",60,0,"Sales Contract Offer"],
+    ["fco","FCO","ti-file-check","DOCUMENTOS",70,0,"Full Corporate Offer"],
+    ["spa","SPA / Contratos","ti-file-certificate","DOCUMENTOS",80,75,"Sale and Purchase Agreement"],
+    ["price-center","Price Center","ti-database","COMERCIAL",90,0,"Centro de precios de productos"],
+    ["media-center","Media Center","ti-photo","MEDIA",100,0,"Gestión de activos digitales"],
+    ["tasks","Tareas & Calidad","ti-checklist","CORE",110,0,"Gestión de tareas y control de calidad"],
+    ["commercial","Comercial","ti-chart-bar","COMERCIAL",120,0,"Documentos y cotizaciones comerciales"],
+    ["operations-logistics","Operaciones Logísticas","ti-ship","OPERACIONES",130,20,"Seguimiento de operaciones logísticas"],
+    ["vessel-charter","Buques","ti-anchor","OPERACIONES",140,20,"Fletamento y gestión de buques"],
+    ["cargo-intelligence","Carga","ti-package","OPERACIONES",150,20,"Cálculo de carga y estiba"],
+    ["visual-evidence","Evidencia","ti-eye","OPERACIONES",160,20,"Evidencia visual y conteo"],
+    ["finance","Finanzas","ti-currency-dollar","FINANZAS",170,60,"Gestión financiera"],
+    ["procurement","Compras e Inventario","ti-shopping-cart","OPERACIONES",180,45,"Compras, órdenes e inventario"],
+    ["customs","Aduanas","ti-file-invoice","OPERACIONES",190,45,"Gestión aduanera"],
+    ["audit","Auditoría","ti-shield","GOBIERNO",200,55,"Registro de auditoría del sistema"],
+    ["usuarios","Usuarios","ti-users","ADMIN",210,75,"Directorio de usuarios"],
+    ["admin-users","Gestión Usuarios","ti-user-cog","ADMIN",220,90,"Alta y administración de funcionarios"],
+    ["admin-access","Cargos y Accesos","ti-lock-cog","ADMIN",225,90,"Definir cargos y asignar módulos"],
+    ["admin-images","Imágenes Drive","ti-photo","ADMIN",230,90,"Gestión de imágenes corporativas"],
+  ].forEach(r => insMod.run(...r)))();
+
+  // Cargos base de la organización — editables desde la interfaz.
+  const insPos = db.prepare(`INSERT OR IGNORE INTO positions
+    (code, name, description, default_role, area) VALUES (?,?,?,?,?)`);
+  db.transaction(() => [
+    ["GERENTE_GENERAL","Gerente General","Dirección ejecutiva de la compañía","SUPER_ADMIN","DIRECCION"],
+    ["DIRECTOR_COMERCIAL","Director Comercial","Lidera el área comercial y de ventas","COMMERCIAL_DIRECTOR","COMERCIAL"],
+    ["GERENTE_COMERCIAL","Gerente Comercial","Gestión de cuentas y negociación","COMMERCIAL_MANAGER","COMERCIAL"],
+    ["AGENTE_COMERCIAL","Agente Comercial","Atención de leads y cotizaciones","COMMERCIAL_AGENT","COMERCIAL"],
+    ["DIRECTOR_OPERACIONES","Director de Operaciones","Lidera operaciones portuarias y logísticas","DIRECTOR","OPERACIONES"],
+    ["JEFE_OPERACIONES_PORTUARIAS","Jefe de Operaciones Portuarias","Coordina descargue, almacenamiento y despacho","LOGISTICS","OPERACIONES"],
+    ["COORDINADOR_LOGISTICO","Coordinador Logístico","Seguimiento de embarques y transporte","LOGISTICS","OPERACIONES"],
+    ["CFO","Director Financiero","Dirección financiera y tesorería","CFO","FINANZAS"],
+    ["CONTADOR","Contador","Registro contable y conciliaciones","ACCOUNTING","FINANZAS"],
+    ["TESORERO","Tesorero","Gestión de pagos y flujo de caja","TREASURY","FINANZAS"],
+    ["ANALISTA_COMERCIO_EXTERIOR","Analista de Comercio Exterior","Documentación aduanera e importaciones","LOGISTICS","OPERACIONES"],
+    ["OFICIAL_CUMPLIMIENTO","Oficial de Cumplimiento","Verificación KYC y debida diligencia","COMPLIANCE","CUMPLIMIENTO"],
+    ["AUDITOR_INTERNO","Auditor Interno","Auditoría de procesos y controles","AUDIT","CUMPLIMIENTO"],
+    ["GESTOR_CONTENIDO","Gestor de Contenido","Administración de activos digitales","MEDIA_MANAGER","MEDIA"],
+  ].forEach(r => insPos.run(...r)))();
+}

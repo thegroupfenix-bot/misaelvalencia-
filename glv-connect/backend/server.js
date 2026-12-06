@@ -64,6 +64,7 @@ const governanceRouter    = require("./routes/governance");
 const procurementRouter   = require("./routes/procurement");
 const reportsRouter       = require("./routes/reports");
 const customsRouter       = require("./routes/customs");
+const accessRouter        = require("./routes/access");
 
 const app = express();
 
@@ -163,6 +164,7 @@ app.use("/governance",         governanceRouter);
 app.use("/procurement",        procurementRouter);
 app.use("/reports",            reportsRouter);
 app.use("/customs",            customsRouter);
+app.use("/access",             accessRouter);
 
 // Serve React frontend
 const DIST = path.join(__dirname, "public");
