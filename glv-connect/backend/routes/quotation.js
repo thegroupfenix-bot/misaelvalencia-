@@ -3,6 +3,7 @@ const express = require("express");
 const router  = express.Router();
 const db      = require("../db/database");
 const { sendQuoteNotification } = require("../utils/email");
+const { authenticate }  = require("../middleware/auth");
 const { requireLevel }  = require("../middleware/rbac");
 const { rateLimit }     = require("../middleware/rateLimiter");
 
@@ -102,7 +103,7 @@ router.post("/request", quoteLimiter, (req, res) => {
 });
 
 // ─── GET /cotizacion/leads  — requires auth level 50 (comercial / compliance) ─
-router.get("/leads", requireLevel(50), (req, res) => {
+router.get("/leads", authenticate, requireLevel(50), (req, res) => {
   try {
     const { estado, form_type, limit = 50, offset = 0 } = req.query;
     let q = "SELECT * FROM cotizacion_leads WHERE 1=1";
@@ -119,7 +120,7 @@ router.get("/leads", requireLevel(50), (req, res) => {
 });
 
 // ─── PATCH /cotizacion/leads/:id/estado  — update lead estado ─────────────────
-router.patch("/leads/:id/estado", requireLevel(50), (req, res) => {
+router.patch("/leads/:id/estado", authenticate, requireLevel(50), (req, res) => {
   try {
     const VALID = ["NUEVO", "EN_REVISION", "RESPONDIDO", "DESCARTADO"];
     const { estado } = req.body || {};
