@@ -13,20 +13,23 @@ process.env.JWT_SECRET = "test-secret-cotizacion";
 process.env.SMTP_USER = "";
 process.env.SMTP_PASS = "";
 
+const jwt = require("jsonwebtoken");
+const cookieParser = require("cookie-parser");
 const db = require("../db/database");
 const quotationRouter = require("../routes/quotation");
-const authMiddleware = require("../middleware/auth");
+
+// Seed a test user so authenticate() can find them in the in-memory DB
+db.prepare(`INSERT OR IGNORE INTO users (username, password, role, name, email, active)
+  VALUES ('testuser', 'x', 'COMPLIANCE', 'Test User', 'test@test.com', 1)`).run();
+const TEST_USER = db.prepare("SELECT id FROM users WHERE username='testuser'").get();
+const TEST_TOKEN = jwt.sign({ id: TEST_USER.id, username: "testuser", role: "COMPLIANCE" },
+  process.env.JWT_SECRET, { expiresIn: "1h" });
 
 // ─── Minimal test app ─────────────────────────────────────────────────────────
 const app = express();
 app.use(express.json());
+app.use(cookieParser());
 app.set("trust proxy", 1);
-
-// Inject a fake authenticated user for protected routes
-app.use("/cotizacion/leads", (req, _res, next) => {
-  req.user = { id: 1, username: "test", role: "COMPLIANCE", level: 65 };
-  next();
-});
 
 app.use("/cotizacion", quotationRouter);
 
@@ -56,15 +59,15 @@ async function post(path, body) {
   return { status: res.status, body: await res.json() };
 }
 
-async function get(path, token) {
-  const headers = token ? { Authorization: `Bearer ${token}` } : {};
-  const res = await fetch(`${baseUrl}${path}`, { headers });
+async function get(path) {
+  const res = await fetch(`${baseUrl}${path}`, {
+    headers: { "Cookie": `glv_token=${TEST_TOKEN}` },
+  });
   return { status: res.status, body: await res.json() };
 }
 
-async function patch(path, body, token) {
-  const headers = { "Content-Type": "application/json" };
-  if (token) headers["Authorization"] = `Bearer ${token}`;
+async function patch(path, body) {
+  const headers = { "Content-Type": "application/json", "Cookie": `glv_token=${TEST_TOKEN}` };
   const res = await fetch(`${baseUrl}${path}`, {
     method: "PATCH",
     headers,
