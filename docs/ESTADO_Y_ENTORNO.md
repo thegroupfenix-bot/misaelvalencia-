@@ -1,6 +1,6 @@
 # GOS — Estado, entorno y traspaso
 
-**Última actualización:** 2026-12-06
+**Última actualización:** 2026-12-06 (núcleo de gestión incluido)
 **Sistema:** GLV Global Operating System (GOS)
 **Repositorio:** `thegroupfenix-bot/misaelvalencia-` · rama `main`
 
@@ -150,6 +150,29 @@ solo con documentos listos; el horómetro no retrocede.
 **Archivos:** `db/schema/clientReports.js`, `services/clientReports.js`,
 `routes/clientReports.js`, `components/ClientReportsPanel.jsx`
 
+### Núcleo común de sistema de gestión
+
+**Commit:** `feat(management): núcleo común para SG-SST, ISO 9001 y BASC`
+
+Una sola implementación de lo que las tres normas piden igual, con una
+columna que dice a qué normas aplica cada registro.
+
+- 12 procesos de la organización sembrados
+- 38 requisitos: 14 de SG-SST, 11 de ISO 9001, 13 de BASC
+- 12 indicadores, incluidos los seis obligatorios de SG-SST con sus fórmulas
+- Documentos con versiones; solo una queda vigente a la vez
+- Auditoría integrada: un recorrido califica las tres normas
+- Hallazgos con causa raíz, acción correctiva y verificación de eficacia
+
+**Controles:** quien prepara un documento no lo aprueba; quien levanta un
+hallazgo no verifica su cierre; un hallazgo no se cierra sin causa raíz,
+acción y verificación; el indicador guarda numerador y denominador para
+que la auditoría pueda rehacer el cálculo.
+
+**Pruebas:** 48
+
+**Archivos:** `db/schema/managementCore.js`, `services/managementCore.js`
+
 ### Sistema de diseño
 
 **Commit:** `feat(ui): sistema de diseño compartido y pantalla de Seguridad`
@@ -178,13 +201,12 @@ de ruta. Resumen de lo próximo:
 
 | # | Módulo | Depende de |
 |---|---|---|
-| 1 | Núcleo común de sistema de gestión | — |
-| 2 | Seguridad y Salud en el Trabajo | Núcleo |
-| 3 | Agronegocios y fertilizantes | — |
-| 4 | Tarifario Portuario | Operación Portuaria |
-| 5 | Control de Mermas | Tarifario |
-| 6 | Contratos de Commodities | Agronegocios |
-| 7 | Costeo de desembarque | Contratos, Tarifario, Mermas |
+| 1 | Seguridad y Salud en el Trabajo | Núcleo (listo) |
+| 2 | Agronegocios y fertilizantes | — |
+| 3 | Tarifario Portuario | Operación Portuaria |
+| 4 | Control de Mermas | Tarifario |
+| 5 | Contratos de Commodities | Agronegocios |
+| 6 | Costeo de desembarque | Contratos, Tarifario, Mermas |
 
 ### Riesgos conocidos
 

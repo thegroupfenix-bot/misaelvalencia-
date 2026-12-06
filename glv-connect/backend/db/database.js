@@ -2831,3 +2831,37 @@ db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_orde
    Object.entries({CLIENTE_REPORTES:["VER","CREAR","EDITAR"],CLIENTE_REPORTES_APRUEBA:["VER","APROBAR","EXPORTAR"]})
     .forEach(([f,acts])=>{const f_=fid(f); if(!f_)return; acts.forEach(a=>{const p_=pid(a); if(p_) ins.run(f_,p_);});}));
 }
+
+// ─── GOS-12: Núcleo común de sistema de gestión ──────────────────────────────
+require("./schema/managementCore")(db, safeAlter);
+db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description)
+  VALUES ('management','Sistema de Gestión','ti-certificate','GOBIERNO',196,50,
+          'Documentos, auditorías, hallazgos, capacitación e indicadores para SST, ISO 9001 y BASC')`).run();
+{
+  const p = db.prepare("INSERT OR IGNORE INTO permissions (module_code,resource,action,description) VALUES ('management','*',?,?)");
+  [["VER","Consultar"],["CREAR","Registrar"],["EDITAR","Modificar"],
+   ["APROBAR","Aprobar documentos y cerrar hallazgos"],["ANULAR","Anular"],["EXPORTAR","Exportar e imprimir"]]
+    .forEach(([a,d]) => p.run(a,d));
+  const insFn = db.prepare("INSERT OR IGNORE INTO functions (code,name,description,area) VALUES (?,?,?,?)");
+  [["GESTION_REGISTRO","Registro de gestión","Registrar documentos, hallazgos y capacitación","CUMPLIMIENTO"],
+   ["GESTION_AUDITORIA","Auditoría interna","Planificar y ejecutar auditorías internas","CUMPLIMIENTO"],
+   ["GESTION_APROBACION","Aprobación de gestión","Aprobar documentos y cerrar hallazgos","CUMPLIMIENTO"],
+  ].forEach(r => insFn.run(...r));
+  const fid=c=>db.prepare("SELECT id FROM functions WHERE code=?").get(c)?.id;
+  const pid=a=>db.prepare("SELECT id FROM permissions WHERE module_code='management' AND action=?").get(a)?.id;
+  const ins=db.prepare("INSERT OR IGNORE INTO function_permissions (function_id,permission_id) VALUES (?,?)");
+  Object.entries({
+    GESTION_REGISTRO:  ["VER","CREAR","EDITAR"],
+    GESTION_AUDITORIA: ["VER","CREAR","EDITAR","EXPORTAR"],
+    GESTION_APROBACION:["VER","APROBAR","ANULAR","EXPORTAR"],
+  }).forEach(([f,acts])=>{const f_=fid(f); if(!f_)return; acts.forEach(a=>{const p_=pid(a); if(p_) ins.run(f_,p_);});});
+
+  // Quien ejecuta la auditoría no debe cerrar sus propios hallazgos.
+  db.prepare(`INSERT OR IGNORE INTO sod_risks (code,name,description,level,risk_type)
+    VALUES ('SOD_AUDITA_CIERRA','Auditar y cerrar hallazgos',
+            'Permite levantar un hallazgo y darlo por cerrado sin verificación independiente.','ALTO','SOD')`).run();
+  const rid=db.prepare("SELECT id FROM sod_risks WHERE code='SOD_AUDITA_CIERRA'").get()?.id;
+  const insRF=db.prepare("INSERT OR IGNORE INTO sod_risk_functions (risk_id,function_id,side) VALUES (?,?,?)");
+  if(rid){const a=fid("GESTION_AUDITORIA"),b=fid("GESTION_APROBACION");
+          if(a) insRF.run(rid,a,"A"); if(b) insRF.run(rid,b,"B");}
+}
