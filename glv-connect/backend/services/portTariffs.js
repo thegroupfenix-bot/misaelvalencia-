@@ -192,6 +192,67 @@ function snapshot(tariffId) {
   });
 }
 
+// Cadena de servicios que una operación de importación a granel necesita
+// cubrir de punta a punta. Si el terminal no presta uno, hay que contratarlo.
+const SERVICE_CHAIN = [
+  { code: "DESCARGUE",         name: "Descargue del buque",            required: true },
+  { code: "PORTEO",            name: "Porteo del muelle a bodega",     required: false },
+  { code: "ALMACENAJE",        name: "Almacenamiento",                 required: false },
+  { code: "EMPAQUE",           name: "Ensacado o armado de big bag",   required: false },
+  { code: "CARGUE_CAMION",     name: "Cargue a camión",                required: true },
+  { code: "TRANSPORTE_INTERNO",name: "Transporte interno",             required: false },
+  { code: "BASCULA",           name: "Pesaje en báscula",              required: true },
+];
+
+const TERMINAL_CAPABILITY = {
+  DESCARGUE:          () => true,
+  ALMACENAJE:         (t) => !!t.has_storage,
+  EMPAQUE:            (t) => !!t.has_bagging,
+  TRANSPORTE_INTERNO: (t) => !!t.has_inland_transport,
+  CARGUE_CAMION:      (t) => !!t.has_direct_truck_load,
+};
+
+// Qué cubre el terminal y qué hay que contratar aparte para esta operación.
+// Es la pregunta que se hace al elegir muelle: Monómeros solo descarga.
+function coverageGaps({ terminalId, needed = null }) {
+  const t = db.prepare("SELECT * FROM port_terminals WHERE id = ?").get(terminalId);
+  if (!t) return { ok: false, error: "TERMINAL_NOT_FOUND" };
+
+  const offers = new Set(JSON.parse(t.services_json || "[]"));
+  const wanted = needed
+    ? SERVICE_CHAIN.filter(s => needed.includes(s.code))
+    : SERVICE_CHAIN.filter(s => s.required);
+
+  const covered = [], gaps = [];
+  for (const s of wanted) {
+    const byFlag = TERMINAL_CAPABILITY[s.code];
+    const has = offers.has(s.code)
+      || [...offers].some(o => o.startsWith(s.code))
+      || (byFlag ? byFlag(t) : false);
+    (has ? covered : gaps).push(s);
+  }
+
+  return {
+    ok: true,
+    terminal: { id: t.id, code: t.code, name: t.name, operator: t.operator },
+    offers: [...offers],
+    covered,
+    gaps,
+    fully_covered: gaps.length === 0,
+    warning: gaps.length
+      ? `Este terminal no presta: ${gaps.map(g => g.name.toLowerCase()).join(", ")}. Hay que contratarlo aparte.`
+      : null,
+  };
+}
+
+// Compara terminales para una misma operación.
+function compareTerminals({ portCode, needed = null }) {
+  const terms = db.prepare(
+    "SELECT id FROM port_terminals WHERE active = 1 AND (? IS NULL OR port_code = ?) ORDER BY name")
+    .all(portCode ?? null, portCode ?? null);
+  return terms.map(t => coverageGaps({ terminalId: t.id, needed })).filter(r => r.ok);
+}
+
 function nextCode(prefix, table, column) {
   const year = new Date().getFullYear();
   const last = db.prepare(
@@ -202,6 +263,7 @@ function nextCode(prefix, table, column) {
 }
 
 module.exports = {
-  RATE_TYPES, BASIS_TYPES, PRORATE,
+  RATE_TYPES, BASIS_TYPES, PRORATE, SERVICE_CHAIN,
+  coverageGaps, compareTerminals,
   daysBetween, splitBrackets, settleStorage, settle, snapshot, nextCode, round,
 };

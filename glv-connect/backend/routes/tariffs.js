@@ -23,6 +23,59 @@ const audit = (req, action, entity, id, details) => {
 
 router.use(authenticate);
 
+// ─── Terminales ──────────────────────────────────────────────────────────────
+// Un puerto tiene varios muelles y cada sociedad portuaria ofrece lo suyo.
+router.get("/terminals", requirePerm(M, "VER"), (req, res) => {
+  const { port_code } = req.query;
+  let q = "SELECT * FROM port_terminals WHERE active = 1";
+  const p = [];
+  if (port_code) { q += " AND port_code = ?"; p.push(port_code); }
+  q += " ORDER BY port_code, name";
+  return ok(res, { terminals: db.prepare(q).all(...p).map(t => ({
+    ...t, services: JSON.parse(t.services_json || "[]"),
+    tariffs: db.prepare("SELECT COUNT(*) c FROM tariffs WHERE terminal_id = ?").get(t.id).c,
+  })) });
+});
+
+router.post("/terminals", requirePerm(M, "CREAR"), (req, res) => {
+  try {
+    const b = req.body || {};
+    if (!b.code)      return bad(res, "CODE_REQUIRED");
+    if (!b.name)      return bad(res, "NAME_REQUIRED");
+    if (!b.port_code) return bad(res, "PORT_CODE_REQUIRED");
+    if (!b.operator)  return bad(res, "OPERATOR_REQUIRED");
+    const info = db.prepare(`INSERT INTO port_terminals
+      (code, name, port_code, port_name, operator, terminal_kind, max_loa_m, max_beam_m,
+       max_draft_m, max_holds, has_storage, has_bagging, has_inland_transport,
+       has_direct_truck_load, services_json, notes)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(b.code, b.name, b.port_code,
+      b.port_name ?? null, b.operator, b.terminal_kind || "MULTIPROPOSITO",
+      b.max_loa_m ?? null, b.max_beam_m ?? null, b.max_draft_m ?? null, b.max_holds ?? null,
+      b.has_storage ? 1 : 0, b.has_bagging ? 1 : 0, b.has_inland_transport ? 1 : 0,
+      b.has_direct_truck_load ? 1 : 0, JSON.stringify(b.services || []), b.notes ?? null);
+    audit(req, "TERMINAL_CREATE", "port_terminal", info.lastInsertRowid, { code: b.code });
+    return ok(res, { id: info.lastInsertRowid });
+  } catch (e) {
+    if (String(e.message).includes("UNIQUE")) return res.status(409).json({ ok: false, error: "DUPLICATE_CODE" });
+    console.error("[POST /tariffs/terminals]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+// Qué cubre el terminal y qué hay que contratar aparte.
+router.post("/terminals/:id/coverage", requirePerm(M, "VER"), (req, res) => {
+  const r = pt.coverageGaps({ terminalId: Number(req.params.id),
+    needed: req.body?.needed || null });
+  if (!r.ok) return res.status(404).json({ ok: false, ...r });
+  return ok(res, r);
+});
+
+// Compara muelles para una misma operación: ayuda a elegir dónde atracar.
+router.post("/terminals/compare", requirePerm(M, "VER"), (req, res) => {
+  return ok(res, { comparison: pt.compareTerminals({
+    portCode: req.body?.port_code || null, needed: req.body?.needed || null }) });
+});
+
 // ─── Tarifas ─────────────────────────────────────────────────────────────────
 router.get("/", requirePerm(M, "VER"), (req, res) => {
   const { status } = req.query;

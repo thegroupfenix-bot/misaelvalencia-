@@ -16,12 +16,40 @@
 
 module.exports = function portTariffsSchema(db, safeAlter) {
   db.exec(`
+    -- Un puerto tiene varios muelles y cada sociedad portuaria opera el suyo
+    -- con oferta propia. Monómeros, por ejemplo, solo presta descargue: el
+    -- ensacado, la bodega, el transporte interno y el cargue se contratan
+    -- aparte con otros proveedores.
+    CREATE TABLE IF NOT EXISTS port_terminals (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      code          TEXT    NOT NULL UNIQUE,
+      name          TEXT    NOT NULL,
+      port_code     TEXT    NOT NULL,
+      port_name     TEXT,
+      operator      TEXT    NOT NULL,
+      terminal_kind TEXT    NOT NULL DEFAULT 'MULTIPROPOSITO',
+      max_loa_m     REAL,
+      max_beam_m    REAL,
+      max_draft_m   REAL,
+      max_holds     INTEGER,
+      has_storage   INTEGER NOT NULL DEFAULT 0,
+      has_bagging   INTEGER NOT NULL DEFAULT 0,
+      has_inland_transport INTEGER NOT NULL DEFAULT 0,
+      has_direct_truck_load INTEGER NOT NULL DEFAULT 0,
+      services_json TEXT,
+      notes         TEXT,
+      active        INTEGER NOT NULL DEFAULT 1,
+      created_at    TEXT    NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE TABLE IF NOT EXISTS tariffs (
       id           INTEGER PRIMARY KEY AUTOINCREMENT,
       code         TEXT    NOT NULL UNIQUE,
       name         TEXT    NOT NULL,
       provider     TEXT    NOT NULL,
+      terminal_id  INTEGER REFERENCES port_terminals(id),
       port_code    TEXT,
+      scope        TEXT    NOT NULL DEFAULT 'TERMINAL',
       currency     TEXT    NOT NULL DEFAULT 'COP',
       valid_from   TEXT    NOT NULL,
       valid_until  TEXT,
@@ -114,6 +142,47 @@ module.exports = function portTariffsSchema(db, safeAlter) {
     CREATE INDEX IF NOT EXISTS idx_tset_status   ON tariff_settlements(status);
   `);
 
+  // Migración: las tarifas creadas antes de existir los terminales.
+  safeAlter("ALTER TABLE tariffs ADD COLUMN terminal_id INTEGER REFERENCES port_terminals(id)");
+  safeAlter("ALTER TABLE tariffs ADD COLUMN scope TEXT NOT NULL DEFAULT 'TERMINAL'");
+
+  // Terminales del puerto de Barranquilla. Cada sociedad portuaria tiene su
+  // oferta: lo que no presta hay que contratarlo con un tercero.
+  //
+  // Las capacidades marcadas aquí deben confirmarse con cada terminal antes
+  // de usarlas en una cotización en firme.
+  const insTerm = db.prepare(`INSERT OR IGNORE INTO port_terminals
+    (code, name, port_code, port_name, operator, terminal_kind, max_loa_m, max_beam_m,
+     max_draft_m, max_holds, has_storage, has_bagging, has_inland_transport,
+     has_direct_truck_load, services_json, notes)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  db.transaction(() => [
+    ["SPRB", "Sociedad Portuaria Regional de Barranquilla", "BAQ", "Barranquilla",
+     "Sociedad Portuaria Regional de Barranquilla S.A.", "MULTIPROPOSITO",
+     210, 32, null, 5, 1, 0, 0, 1,
+     JSON.stringify(["DESCARGUE_DIRECTO","DESCARGUE_INDIRECTO","ALMACENAJE","PORTEO","CARGUE_CAMION"]),
+     "Presta descargue y almacenaje en bodega interna. El ensacado se contrata aparte."],
+    ["MONOMEROS", "Muelle de Monómeros", "BAQ", "Barranquilla",
+     "Monómeros Colombo Venezolanos S.A.", "GRANEL_SOLIDO",
+     null, null, null, null, 0, 0, 0, 1,
+     JSON.stringify(["DESCARGUE_DIRECTO"]),
+     "Solo presta descargue. Bodega, ensacado, transporte interno y cargue para distribución se contratan por separado."],
+    ["BITCO", "Barranquilla International Terminal Company", "BAQ", "Barranquilla",
+     "BITCO S.A.", "MULTIPROPOSITO", null, null, null, null, 1, 0, 0, 1,
+     JSON.stringify(["DESCARGUE_DIRECTO","DESCARGUE_INDIRECTO","ALMACENAJE"]),
+     "Terminal del grupo Puerto de Barranquilla."],
+    ["RIOGRANDE", "Sociedad Portuaria Río Grande", "BAQ", "Barranquilla",
+     "Sociedad Portuaria Río Grande S.A.", "MULTIPROPOSITO",
+     null, null, null, null, 1, 0, 0, 1,
+     JSON.stringify(["DESCARGUE_DIRECTO","DESCARGUE_INDIRECTO","ALMACENAJE"]),
+     "Terminal del grupo Puerto de Barranquilla; emite la oferta comercial del grupo."],
+    ["ZF-BAQ", "Zona Franca de Barranquilla", "BAQ", "Barranquilla",
+     "Operador de zona franca", "ZONA_FRANCA",
+     null, null, null, null, 1, 1, 1, 1,
+     JSON.stringify(["ALMACENAJE","EMPAQUE","TRANSPORTE_INTERNO","BASCULA","FMM"]),
+     "Régimen de zona franca. Requiere formulario de movimiento de mercancías."],
+  ].forEach(r => insTerm.run(...r)))();
+
   // Las dos tarifas de las cotizaciones recibidas, como punto de partida.
   const insT = db.prepare(`INSERT OR IGNORE INTO tariffs
     (code, name, provider, port_code, currency, valid_from, valid_until, document_ref, notes, status)
@@ -131,7 +200,7 @@ module.exports = function portTariffsSchema(db, safeAlter) {
   db.transaction(() => {
     // Puerto de Barranquilla — operación a granel, vigente todo 2027.
     insT.run("SPRB-GRANEL-2027", "Operación portuaria a granel", "Puerto de Barranquilla",
-      "SPRB", "USD", "2027-01-01", "2027-12-31", "FCO 130",
+      "BAQ", "USD", "2027-01-01", "2027-12-31", "FCO 130",
       "Oferta mercantil para fertilizantes a granel. Almacenaje por décadas sobre valor CIF.",
       "VIGENTE");
     const baq = tid("SPRB-GRANEL-2027");
@@ -182,5 +251,10 @@ module.exports = function portTariffsSchema(db, safeAlter) {
       ].forEach(([code, name, rate, order]) =>
         insI.run(delta, code, name, "POR_EVENTO", rate, "EVENTO", 0, null, "EVENTO", null, order));
     }
+    // Vincular cada tarifa con el terminal que la emite.
+    const termId = (c) => db.prepare("SELECT id FROM port_terminals WHERE code = ?").get(c)?.id;
+    const link = db.prepare("UPDATE tariffs SET terminal_id = ? WHERE code = ? AND terminal_id IS NULL");
+    link.run(termId("RIOGRANDE"), "SPRB-GRANEL-2027");
+    link.run(termId("ZF-BAQ"),    "DELTA-SPBQ-2026");
   })();
 };

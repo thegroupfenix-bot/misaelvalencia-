@@ -251,6 +251,22 @@ Las dos tarifas de las cotizaciones recibidas vienen cargadas:
 - **Delta Logística** — nueve servicios en pesos por tonelada y cuatro de
   zona franca por evento
 
+**Corrección de modelo:** un puerto tiene varios muelles y cada sociedad
+portuaria opera el suyo con oferta propia. El primer diseño trataba el puerto
+como un solo operador, lo cual es falso.
+
+Terminales de Barranquilla sembrados con lo que cada uno presta:
+
+| Terminal | Presta | Hay que contratar aparte |
+|---|---|---|
+| Monómeros | Solo descargue | Almacenaje, ensacado, transporte interno, báscula |
+| Sociedad Portuaria Regional | Descargue, almacenaje, porteo, cargue | Ensacado, transporte interno |
+| Río Grande y BITCO | Descargue y almacenaje | Ensacado, transporte interno |
+| Zona Franca | Cadena completa | Nada |
+
+El sistema avisa qué servicios quedan sin cubrir al elegir muelle, y compara
+terminales para una misma operación.
+
 **Reglas del escalonamiento:**
 
 - Los días libres no se cobran pero sí cuentan para ubicar la década: con
@@ -265,8 +281,8 @@ Las dos tarifas de las cotizaciones recibidas vienen cargadas:
 no aprueba su propia liquidación; una tarifa vencida no liquida una
 operación posterior a su vigencia; una tarifa vigente no se modifica.
 
-**Pruebas:** 105, incluido un recorrido día por día de los primeros sesenta
-días verificando el escalón correcto.
+**Pruebas:** 125, incluido un recorrido día por día de los primeros sesenta
+días verificando el escalón correcto, y la cobertura de servicios por terminal.
 
 **Archivos:** `db/schema/portTariffs.js`, `services/portTariffs.js`,
 `routes/tariffs.js`
@@ -310,7 +326,7 @@ Ejecutada tras cada despliegue. Última verificación:
 - 68 rutas nuevas, todas con autenticación y control de permiso por acción
 - 31 módulos en catálogo, ninguno sin permisos definidos
 - 34 funciones, ninguna sin permisos asignados
-- 594 pruebas de módulos nuevos, todas deterministas
+- 614 pruebas de módulos nuevos, todas deterministas
 - Cero interpolación de cadenas en consultas SQL
 - 16 riesgos de segregación de funciones vigilados, 6 críticos
 - Dato sensible de salud rechazado por diseño

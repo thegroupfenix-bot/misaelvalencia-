@@ -319,3 +319,112 @@ test("un escalón se marca completo solo si se superó su último día", () => {
   const completo = pt.splitBrackets({ storageDays: 30, freeDays: 15, brackets });
   assert.equal(completo[0].complete, true);
 });
+
+// ─── Terminales: cada sociedad portuaria con su oferta ───────────────────────
+
+test("el puerto de Barranquilla tiene varios terminales", () => {
+  const n = db.prepare("SELECT COUNT(*) c FROM port_terminals WHERE port_code = 'BAQ'").get().c;
+  assert.ok(n >= 5, "deben estar los terminales que operan en Barranquilla");
+});
+
+test("Monómeros solo presta descargue", () => {
+  const t = db.prepare("SELECT * FROM port_terminals WHERE code = 'MONOMEROS'").get();
+  assert.equal(t.has_storage, 0);
+  assert.equal(t.has_bagging, 0);
+  assert.equal(t.has_inland_transport, 0);
+  assert.deepEqual(JSON.parse(t.services_json), ["DESCARGUE_DIRECTO"]);
+});
+
+test("ningún terminal presta ensacado salvo la zona franca", () => {
+  const con = db.prepare(
+    "SELECT code FROM port_terminals WHERE has_bagging = 1").all().map(t => t.code);
+  assert.deepEqual(con, ["ZF-BAQ"]);
+});
+
+test("las tarifas quedan vinculadas al terminal que las emite", () => {
+  const rows = db.prepare(`SELECT t.code, pt.code AS terminal
+    FROM tariffs t JOIN port_terminals pt ON pt.id = t.terminal_id`).all();
+  assert.ok(rows.length >= 2);
+  assert.ok(rows.every(r => r.terminal));
+});
+
+// ─── Cobertura de servicios ──────────────────────────────────────────────────
+
+const tid = (c) => db.prepare("SELECT id FROM port_terminals WHERE code = ?").get(c).id;
+const CADENA = ["DESCARGUE", "ALMACENAJE", "EMPAQUE", "CARGUE_CAMION",
+                "TRANSPORTE_INTERNO", "BASCULA"];
+
+test("Monómeros deja cuatro servicios sin cubrir en una operación completa", () => {
+  const r = pt.coverageGaps({ terminalId: tid("MONOMEROS"), needed: CADENA });
+  assert.equal(r.fully_covered, false);
+  const faltan = r.gaps.map(g => g.code);
+  assert.ok(faltan.includes("ALMACENAJE"));
+  assert.ok(faltan.includes("EMPAQUE"));
+  assert.ok(faltan.includes("TRANSPORTE_INTERNO"));
+});
+
+test("Monómeros sí cubre el descargue", () => {
+  const r = pt.coverageGaps({ terminalId: tid("MONOMEROS"), needed: CADENA });
+  assert.ok(r.covered.map(c => c.code).includes("DESCARGUE"));
+});
+
+test("la zona franca cubre la cadena completa", () => {
+  const r = pt.coverageGaps({ terminalId: tid("ZF-BAQ"), needed: CADENA });
+  assert.equal(r.fully_covered, true);
+  assert.equal(r.gaps.length, 0);
+  assert.equal(r.warning, null);
+});
+
+test("el aviso nombra en español lo que hay que contratar aparte", () => {
+  const r = pt.coverageGaps({ terminalId: tid("MONOMEROS"), needed: CADENA });
+  assert.match(r.warning, /no presta/);
+  assert.match(r.warning, /contratarlo aparte/);
+  assert.match(r.warning, /almacenamiento/);
+});
+
+test("un terminal con bodega cubre el almacenaje", () => {
+  const r = pt.coverageGaps({ terminalId: tid("SPRB"), needed: ["DESCARGUE", "ALMACENAJE"] });
+  assert.equal(r.fully_covered, true);
+});
+
+test("pedir solo descargue lo cubre cualquier terminal", () => {
+  for (const c of ["MONOMEROS", "SPRB", "BITCO", "RIOGRANDE"]) {
+    const r = pt.coverageGaps({ terminalId: tid(c), needed: ["DESCARGUE"] });
+    assert.equal(r.fully_covered, true, `${c} debe cubrir el descargue`);
+  }
+});
+
+test("un terminal inexistente se rechaza", () => {
+  assert.equal(pt.coverageGaps({ terminalId: 999999 }).error, "TERMINAL_NOT_FOUND");
+});
+
+test("la comparación lista todos los terminales del puerto", () => {
+  const r = pt.compareTerminals({ portCode: "BAQ", needed: CADENA });
+  assert.ok(r.length >= 5);
+  assert.ok(r.some(x => x.terminal.code === "MONOMEROS" && !x.fully_covered));
+  assert.ok(r.some(x => x.terminal.code === "ZF-BAQ" && x.fully_covered));
+});
+
+test("la comparación ayuda a elegir muelle por cobertura", () => {
+  const r = pt.compareTerminals({ portCode: "BAQ", needed: CADENA });
+  const completos = r.filter(x => x.fully_covered).map(x => x.terminal.code);
+  const parciales = r.filter(x => !x.fully_covered).map(x => x.terminal.code);
+  assert.ok(completos.length >= 1);
+  assert.ok(parciales.includes("MONOMEROS"));
+});
+
+// Cada servicio de la cadena debe poder consultarse por separado.
+for (const s of CADENA) {
+  test(`la cobertura del servicio ${s} se evalúa por terminal`, () => {
+    const r = pt.coverageGaps({ terminalId: tid("MONOMEROS"), needed: [s] });
+    assert.equal(r.ok, true);
+    assert.equal(r.covered.length + r.gaps.length, 1);
+  });
+}
+
+test("la cadena de servicios declara cuáles son obligatorios", () => {
+  const req = pt.SERVICE_CHAIN.filter(s => s.required).map(s => s.code);
+  assert.ok(req.includes("DESCARGUE"));
+  assert.ok(req.includes("CARGUE_CAMION"));
+  assert.ok(req.includes("BASCULA"));
+});
