@@ -1,0 +1,296 @@
+"use strict";
+// Seguridad y Salud en el Trabajo.
+//
+// Se apoya en el núcleo de gestión para lo compartido (documentos, hallazgos,
+// capacitación, indicadores) y agrega lo exclusivo de la norma colombiana:
+// matriz de peligros, permisos de trabajo, inspecciones, entrega de elementos
+// de protección, accidentes, exámenes médicos, plan anual y autoevaluación.
+//
+// La operación portuaria es riesgo IV o V, así que aplican los 60 estándares
+// mínimos completos sin importar el número de trabajadores.
+//
+// Conservación: 20 años desde que cesa la relación laboral para exámenes,
+// entrega de elementos, inducción, capacitación y actas de comité.
+
+module.exports = function occupationalSafetySchema(db, safeAlter) {
+  db.exec(`
+    -- Firma electrónica reutilizable. Sirve a cualquier formato, también de BASC.
+    -- Guarda lo que la Ley 527 y el Decreto 2364 exigen para que sea oponible:
+    -- identidad, vínculo con el documento y detección de alteración.
+    CREATE TABLE IF NOT EXISTS sig_signatures (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      entity_type    TEXT    NOT NULL,
+      entity_id      INTEGER NOT NULL,
+      signer_role    TEXT    NOT NULL,
+      signer_name    TEXT    NOT NULL,
+      signer_document TEXT,
+      signer_position TEXT,
+      user_id        INTEGER REFERENCES users(id),
+      method         TEXT    NOT NULL DEFAULT 'TRAZO_TABLET',
+      stroke_ref     TEXT,
+      document_hash  TEXT,
+      template_version TEXT,
+      signed_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+      latitude       REAL,
+      longitude      REAL,
+      gps_accuracy   REAL,
+      device_info    TEXT,
+      ip             TEXT
+    );
+
+    -- Matriz de peligros bajo GTC 45.
+    CREATE TABLE IF NOT EXISTS sst_hazards (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      code            TEXT    NOT NULL UNIQUE,
+      process_id      INTEGER REFERENCES mg_processes(id),
+      activity        TEXT    NOT NULL,
+      routine         INTEGER NOT NULL DEFAULT 1,
+      hazard_class    TEXT    NOT NULL,
+      hazard_desc     TEXT    NOT NULL,
+      effects         TEXT,
+      existing_source TEXT,
+      existing_medium TEXT,
+      existing_person TEXT,
+      nd              INTEGER,
+      ne              INTEGER,
+      np              INTEGER,
+      nc              INTEGER,
+      nr              INTEGER,
+      risk_level      TEXT,
+      acceptability   TEXT,
+      exposed_count   INTEGER,
+      proposed_controls TEXT,
+      prepared_by     INTEGER REFERENCES users(id),
+      reviewed_by     INTEGER REFERENCES users(id),
+      approved_by     INTEGER REFERENCES users(id),
+      valid_from      TEXT,
+      active          INTEGER NOT NULL DEFAULT 1,
+      created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+    );
+
+    -- Permisos de trabajo de alto riesgo. Vencen el mismo día o turno.
+    CREATE TABLE IF NOT EXISTS sst_work_permits (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      permit_number   TEXT    NOT NULL UNIQUE,
+      permit_type     TEXT    NOT NULL,
+      task            TEXT    NOT NULL,
+      location        TEXT,
+      height_meters   REAL,
+      atmosphere_o2   REAL,
+      atmosphere_lel  REAL,
+      atmosphere_h2s  REAL,
+      atmosphere_co   REAL,
+      atmosphere_at   TEXT,
+      hot_work_guard  TEXT,
+      rescue_plan     TEXT,
+      weather_note    TEXT,
+      checklist_json  TEXT,
+      valid_from      TEXT    NOT NULL,
+      valid_until     TEXT    NOT NULL,
+      issued_by       INTEGER REFERENCES users(id),
+      closed_at       TEXT,
+      closed_by       INTEGER REFERENCES users(id),
+      status          TEXT    NOT NULL DEFAULT 'ABIERTO',
+      cancel_reason   TEXT,
+      created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+    );
+
+    -- Inspecciones de seguridad con sus hallazgos.
+    CREATE TABLE IF NOT EXISTS sst_inspections (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      inspection_code TEXT   NOT NULL UNIQUE,
+      inspection_type TEXT   NOT NULL DEFAULT 'GENERAL',
+      process_id     INTEGER REFERENCES mg_processes(id),
+      location       TEXT,
+      inspector_id   INTEGER REFERENCES users(id),
+      performed_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+      status         TEXT    NOT NULL DEFAULT 'ABIERTA',
+      summary        TEXT,
+      created_at     TEXT    NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS sst_inspection_items (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      inspection_id INTEGER NOT NULL REFERENCES sst_inspections(id) ON DELETE CASCADE,
+      item          TEXT    NOT NULL,
+      result        TEXT    NOT NULL DEFAULT 'CONFORME',
+      severity      TEXT,
+      observation   TEXT,
+      photo_ref     TEXT,
+      responsible_id INTEGER REFERENCES users(id),
+      due_date      TEXT,
+      closed_at     TEXT,
+      finding_id    INTEGER REFERENCES mg_findings(id)
+    );
+
+    -- Entrega de elementos de protección personal. Conservar 20 años.
+    CREATE TABLE IF NOT EXISTS sst_ppe_deliveries (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      delivery_code TEXT    NOT NULL UNIQUE,
+      person_name   TEXT    NOT NULL,
+      person_document TEXT  NOT NULL,
+      position      TEXT,
+      process_id    INTEGER REFERENCES mg_processes(id),
+      delivered_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+      delivered_by  INTEGER REFERENCES users(id),
+      reason        TEXT    NOT NULL DEFAULT 'NUEVO',
+      items_json    TEXT    NOT NULL,
+      signed        INTEGER NOT NULL DEFAULT 0,
+      created_at    TEXT    NOT NULL DEFAULT (datetime('now'))
+    );
+
+    -- Accidentes e incidentes. El reporte a la aseguradora va en 2 días hábiles.
+    CREATE TABLE IF NOT EXISTS sst_incidents (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      incident_code   TEXT    NOT NULL UNIQUE,
+      incident_type   TEXT    NOT NULL DEFAULT 'INCIDENTE',
+      occurred_at     TEXT    NOT NULL,
+      reported_at     TEXT    NOT NULL DEFAULT (datetime('now')),
+      process_id      INTEGER REFERENCES mg_processes(id),
+      location        TEXT,
+      person_name     TEXT,
+      person_document TEXT,
+      position        TEXT,
+      description     TEXT    NOT NULL,
+      injury_type     TEXT,
+      body_part       TEXT,
+      witnesses       TEXT,
+      lost_days       INTEGER NOT NULL DEFAULT 0,
+      charged_days    INTEGER NOT NULL DEFAULT 0,
+      furat_sent      INTEGER NOT NULL DEFAULT 0,
+      furat_sent_at   TEXT,
+      furat_reference TEXT,
+      investigated_at TEXT,
+      immediate_causes TEXT,
+      basic_causes    TEXT,
+      method          TEXT,
+      actions         TEXT,
+      finding_id      INTEGER REFERENCES mg_findings(id),
+      status          TEXT    NOT NULL DEFAULT 'REPORTADO',
+      created_by      INTEGER REFERENCES users(id),
+      created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+    );
+
+    -- Exámenes médicos ocupacionales. El diagnóstico NO se guarda aquí:
+    -- es dato sensible bajo la Ley 1581 y queda en custodia del médico.
+    CREATE TABLE IF NOT EXISTS sst_medical_exams (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      exam_code       TEXT    NOT NULL UNIQUE,
+      person_name     TEXT    NOT NULL,
+      person_document TEXT    NOT NULL,
+      position        TEXT,
+      exam_type       TEXT    NOT NULL,
+      performed_at    TEXT    NOT NULL,
+      valid_until     TEXT,
+      provider        TEXT,
+      aptitude        TEXT,
+      restrictions    TEXT,
+      recommendations TEXT,
+      acknowledged    INTEGER NOT NULL DEFAULT 0,
+      created_by      INTEGER REFERENCES users(id),
+      created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+    );
+
+    -- Plan anual de trabajo bajo ciclo de mejora.
+    CREATE TABLE IF NOT EXISTS sst_annual_plans (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      year        INTEGER NOT NULL UNIQUE,
+      budget      REAL,
+      approved_by INTEGER REFERENCES users(id),
+      approved_at TEXT,
+      status      TEXT    NOT NULL DEFAULT 'BORRADOR'
+    );
+
+    CREATE TABLE IF NOT EXISTS sst_plan_activities (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      plan_id         INTEGER NOT NULL REFERENCES sst_annual_plans(id) ON DELETE CASCADE,
+      phva            TEXT    NOT NULL DEFAULT 'PLANEAR',
+      requirement_id  INTEGER REFERENCES mg_requirements(id),
+      description     TEXT    NOT NULL,
+      responsible_id  INTEGER REFERENCES users(id),
+      financial_resource TEXT,
+      human_resource  TEXT,
+      technical_resource TEXT,
+      planned_date    TEXT,
+      executed_date   TEXT,
+      weight          REAL    NOT NULL DEFAULT 1,
+      status          TEXT    NOT NULL DEFAULT 'PROGRAMADA',
+      evidence_ref    TEXT,
+      note            TEXT
+    );
+
+    -- Autoevaluación de estándares mínimos. Si da 85 % o menos, hay plan de mejora.
+    CREATE TABLE IF NOT EXISTS sst_self_assessments (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      year        INTEGER NOT NULL UNIQUE,
+      standard_set TEXT   NOT NULL DEFAULT '60',
+      total_score REAL,
+      rating      TEXT,
+      performed_at TEXT,
+      performed_by INTEGER REFERENCES users(id),
+      sent_to_arl INTEGER NOT NULL DEFAULT 0,
+      sent_at     TEXT,
+      status      TEXT    NOT NULL DEFAULT 'BORRADOR'
+    );
+
+    CREATE TABLE IF NOT EXISTS sst_self_assessment_items (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      assessment_id INTEGER NOT NULL REFERENCES sst_self_assessments(id) ON DELETE CASCADE,
+      standard_code TEXT    NOT NULL,
+      standard_name TEXT    NOT NULL,
+      cycle         TEXT,
+      max_score     REAL    NOT NULL,
+      obtained      REAL    NOT NULL DEFAULT 0,
+      complies      TEXT    NOT NULL DEFAULT 'NO',
+      justification TEXT,
+      evidence_ref  TEXT,
+      activity_id   INTEGER REFERENCES sst_plan_activities(id),
+      UNIQUE(assessment_id, standard_code)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_sig_entity    ON sig_signatures(entity_type, entity_id);
+    CREATE INDEX IF NOT EXISTS idx_sstperm_stat  ON sst_work_permits(status);
+    CREATE INDEX IF NOT EXISTS idx_sstinsp_item  ON sst_inspection_items(inspection_id);
+    CREATE INDEX IF NOT EXISTS idx_sstinc_occ    ON sst_incidents(occurred_at);
+    CREATE INDEX IF NOT EXISTS idx_sstexam_doc   ON sst_medical_exams(person_document);
+    CREATE INDEX IF NOT EXISTS idx_sstact_plan   ON sst_plan_activities(plan_id);
+    CREATE INDEX IF NOT EXISTS idx_sstsai_assess ON sst_self_assessment_items(assessment_id);
+  `);
+
+  // Peligros típicos de descargue de granel y bodega, bajo GTC 45.
+  const insHaz = db.prepare(`INSERT OR IGNORE INTO sst_hazards
+    (code, activity, hazard_class, hazard_desc, effects, exposed_count, proposed_controls)
+    VALUES (?,?,?,?,?,?,?)`);
+  db.transaction(() => [
+    ["PEL-001", "Descargue de granel en muelle", "FISICO",
+     "Material particulado de urea en suspensión", "Irritación respiratoria y ocular", 12,
+     "Respirador con filtro, humectación, rotación de personal"],
+    ["PEL-002", "Operación bajo gancho de grúa", "CONDICIONES_SEGURIDAD",
+     "Caída de carga suspendida", "Trauma grave o muerte", 8,
+     "Señalización de área, prohibición de tránsito bajo carga, vigía"],
+    ["PEL-003", "Trimado manual en bodega de buque", "BIOMECANICO",
+     "Manipulación de cargas y postura forzada", "Lesión osteomuscular", 10,
+     "Pausas activas, herramienta adecuada, rotación"],
+    ["PEL-004", "Ingreso a bodega de buque", "CONDICIONES_SEGURIDAD",
+     "Espacio confinado con posible deficiencia de oxígeno", "Asfixia", 6,
+     "Permiso de trabajo, medición de atmósfera, vigía y plan de rescate"],
+    ["PEL-005", "Tránsito de montacargas en bodega", "CONDICIONES_SEGURIDAD",
+     "Atropellamiento o colisión", "Trauma grave", 15,
+     "Vías demarcadas, alarma de retroceso, chaleco reflectivo"],
+    ["PEL-006", "Ensacado con cosedora", "MECANICO",
+     "Atrapamiento en partes móviles", "Amputación o herida", 8,
+     "Guardas fijas, parada de emergencia, capacitación"],
+    ["PEL-007", "Trabajo en altura sobre arrumes", "CONDICIONES_SEGURIDAD",
+     "Caída de altura superior a 1,50 metros", "Trauma grave o muerte", 5,
+     "Permiso de trabajo en alturas, arnés, línea de vida, persona autorizada"],
+    ["PEL-008", "Operación en muelle a la intemperie", "FISICO",
+     "Exposición a radiación solar y calor", "Golpe de calor, lesión dérmica", 20,
+     "Hidratación, sombra, protector solar, ropa adecuada"],
+    ["PEL-009", "Manejo de carnes y pollo en frío", "FISICO",
+     "Exposición a baja temperatura", "Hipotermia, lesión articular", 6,
+     "Ropa térmica, tiempos de exposición limitados"],
+    ["PEL-010", "Conducción de vehículo de carga", "CONDICIONES_SEGURIDAD",
+     "Accidente de tránsito", "Trauma grave o muerte", 12,
+     "Plan estratégico de seguridad vial, control de fatiga, mantenimiento"],
+  ].forEach(r => insHaz.run(...r)))();
+};

@@ -1,0 +1,446 @@
+"use strict";
+// Seguridad y Salud en el Trabajo.
+
+const express = require("express");
+const router  = express.Router();
+const db      = require("../db/database");
+const { authenticate } = require("../middleware/auth");
+const { requirePerm }  = require("../services/permissionAccess");
+const sst = require("../services/occupationalSafety");
+
+const M = "sst";
+const ok  = (res, d = {}) => res.json({ ok: true, ...d });
+const bad = (res, code, extra = {}) => res.status(400).json({ ok: false, error: code, ...extra });
+
+const audit = (req, action, entity, id, details) => {
+  try {
+    db.prepare(`INSERT INTO audit_log (action, entity, entity_id, user_id, details, ip)
+                VALUES (?,?,?,?,?,?)`).run(action, entity, String(id ?? ""), req.user?.id ?? null,
+      details ? JSON.stringify(details) : null,
+      (req.headers["x-forwarded-for"] || req.ip || "").split(",")[0].trim());
+  } catch { /* la auditoría nunca bloquea */ }
+};
+const clientIp = (req) => (req.headers["x-forwarded-for"] || req.ip || "").split(",")[0].trim();
+
+router.use(authenticate);
+
+// ─── Tablero ─────────────────────────────────────────────────────────────────
+router.get("/dashboard", requirePerm(M, "VER"), (req, res) => {
+  try {
+    const period = req.query.period || new Date().toISOString().slice(0, 7);
+    const workers = Number(req.query.workers) || null;
+    const exp = sst.upcomingExpirations(Number(req.query.days) || 30);
+    const plan = db.prepare("SELECT id, year FROM sst_annual_plans ORDER BY year DESC LIMIT 1").get();
+    return ok(res, {
+      period,
+      indicadores: workers ? sst.computeIndicators({ period, workers }) : null,
+      vencimientos: exp,
+      permisos_abiertos: exp.permisos_abiertos.length,
+      permisos_vencidos: exp.permisos_abiertos.filter(p => p.vencido).length,
+      examenes_vencidos: exp.examenes.filter(e => e.vencido).length,
+      plan: plan ? { ...plan, ...sst.planProgress(plan.id) } : null,
+      peligros_no_aceptables: db.prepare(
+        "SELECT COUNT(*) c FROM sst_hazards WHERE active = 1 AND risk_level IN ('I','II')").get().c,
+      accidentes_mes: db.prepare(
+        `SELECT COUNT(*) c FROM sst_incidents WHERE incident_type = 'ACCIDENTE'
+         AND strftime('%Y-%m', occurred_at) = ?`).get(period).c,
+    });
+  } catch (e) {
+    console.error("[GET /sst/dashboard]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+// ─── Matriz de peligros ──────────────────────────────────────────────────────
+router.get("/hazards", requirePerm(M, "VER"), (_req, res) => {
+  return ok(res, { hazards: db.prepare(`SELECT h.*, p.name AS process_name
+    FROM sst_hazards h LEFT JOIN mg_processes p ON p.id = h.process_id
+    WHERE h.active = 1 ORDER BY h.nr DESC NULLS LAST, h.code`).all() });
+});
+
+router.post("/hazards", requirePerm(M, "CREAR"), (req, res) => {
+  try {
+    const b = req.body || {};
+    if (!b.activity)    return bad(res, "ACTIVITY_REQUIRED");
+    if (!b.hazard_desc) return bad(res, "HAZARD_DESC_REQUIRED");
+    const calc = (b.nd != null && b.ne != null && b.nc != null)
+      ? sst.gtc45({ nd: b.nd, ne: b.ne, nc: b.nc }) : null;
+    const code = b.code || sst.nextCode("PEL", "sst_hazards", "code");
+    const info = db.prepare(`INSERT INTO sst_hazards
+      (code, process_id, activity, routine, hazard_class, hazard_desc, effects,
+       existing_source, existing_medium, existing_person, nd, ne, np, nc, nr,
+       risk_level, acceptability, exposed_count, proposed_controls, prepared_by, valid_from)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      code, b.process_id ?? null, b.activity, b.routine === false ? 0 : 1,
+      b.hazard_class || "OTRO", b.hazard_desc, b.effects ?? null,
+      b.existing_source ?? null, b.existing_medium ?? null, b.existing_person ?? null,
+      b.nd ?? null, b.ne ?? null, calc?.np ?? null, b.nc ?? null, calc?.nr ?? null,
+      calc?.risk_level ?? null, calc?.acceptability ?? null, b.exposed_count ?? null,
+      b.proposed_controls ?? null, req.user.id, b.valid_from ?? null);
+    audit(req, "SST_HAZARD_CREATE", "sst_hazard", info.lastInsertRowid, { code, nr: calc?.nr });
+    return ok(res, { id: info.lastInsertRowid, code, ...(calc || {}) });
+  } catch (e) {
+    if (String(e.message).includes("UNIQUE")) return res.status(409).json({ ok: false, error: "DUPLICATE_CODE" });
+    console.error("[POST /sst/hazards]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+// ─── Permisos de trabajo ─────────────────────────────────────────────────────
+router.get("/permits", requirePerm(M, "VER"), (req, res) => {
+  const { status, limit = 100 } = req.query;
+  let q = "SELECT * FROM sst_work_permits WHERE 1=1";
+  const p = [];
+  if (status) { q += " AND status = ?"; p.push(status); }
+  q += " ORDER BY id DESC LIMIT ?"; p.push(Number(limit));
+  const permits = db.prepare(q).all(...p).map(x => ({
+    ...x, effective_status: sst.permitStatus(x),
+    signatures: sst.signaturesOf("sst_work_permit", x.id),
+  }));
+  return ok(res, { permits });
+});
+
+// Emitir un permiso exige permiso de aprobación: es autorización de un trabajo
+// que puede matar a alguien, no un registro administrativo.
+router.post("/permits", requirePerm(M, "APROBAR"), (req, res) => {
+  try {
+    const b = req.body || {};
+    const errors = sst.validatePermit(b);
+    if (errors.length) return bad(res, "PERMIT_INVALID", { errors });
+    const number = sst.nextCode("PT", "sst_work_permits", "permit_number");
+    const info = db.prepare(`INSERT INTO sst_work_permits
+      (permit_number, permit_type, task, location, height_meters, atmosphere_o2,
+       atmosphere_lel, atmosphere_h2s, atmosphere_co, atmosphere_at, hot_work_guard,
+       rescue_plan, weather_note, checklist_json, valid_from, valid_until, issued_by)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      number, b.permit_type, b.task, b.location ?? null, b.height_meters ?? null,
+      b.atmosphere_o2 ?? null, b.atmosphere_lel ?? null, b.atmosphere_h2s ?? null,
+      b.atmosphere_co ?? null, b.atmosphere_at ?? null, b.hot_work_guard ?? null,
+      b.rescue_plan ?? null, b.weather_note ?? null,
+      b.checklist ? JSON.stringify(b.checklist) : null,
+      b.valid_from, b.valid_until, req.user.id);
+    audit(req, "SST_PERMIT_ISSUE", "sst_work_permit", info.lastInsertRowid,
+      { number, type: b.permit_type });
+    return ok(res, { id: info.lastInsertRowid, permit_number: number });
+  } catch (e) {
+    console.error("[POST /sst/permits]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+router.post("/permits/:id/close", requirePerm(M, "APROBAR"), (req, res) => {
+  const p = db.prepare("SELECT * FROM sst_work_permits WHERE id = ?").get(req.params.id);
+  if (!p) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+  if (p.status !== "ABIERTO") return bad(res, "NOT_OPEN", { status: p.status });
+  db.prepare(`UPDATE sst_work_permits SET status = 'CERRADO', closed_at = datetime('now'),
+    closed_by = ? WHERE id = ?`).run(req.user.id, p.id);
+  audit(req, "SST_PERMIT_CLOSE", "sst_work_permit", p.id, { number: p.permit_number });
+  return ok(res);
+});
+
+router.post("/permits/:id/cancel", requirePerm(M, "ANULAR"), (req, res) => {
+  const { reason } = req.body || {};
+  if (!reason) return bad(res, "REASON_REQUIRED");
+  const p = db.prepare("SELECT id, status FROM sst_work_permits WHERE id = ?").get(req.params.id);
+  if (!p) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+  db.prepare("UPDATE sst_work_permits SET status = 'ANULADO', cancel_reason = ? WHERE id = ?")
+    .run(reason, p.id);
+  audit(req, "SST_PERMIT_CANCEL", "sst_work_permit", p.id, { reason });
+  return ok(res);
+});
+
+// ─── Inspecciones ────────────────────────────────────────────────────────────
+router.get("/inspections", requirePerm(M, "VER"), (_req, res) => {
+  const list = db.prepare("SELECT * FROM sst_inspections ORDER BY id DESC LIMIT 100").all();
+  const items = db.prepare("SELECT * FROM sst_inspection_items").all();
+  return ok(res, { inspections: list.map(i => {
+    const own = items.filter(x => x.inspection_id === i.id);
+    return { ...i, items: own,
+      no_conformes: own.filter(x => x.result === "NO_CONFORME").length,
+      abiertos: own.filter(x => x.result === "NO_CONFORME" && !x.closed_at).length };
+  }) });
+});
+
+router.post("/inspections", requirePerm(M, "CREAR"), (req, res) => {
+  try {
+    const b = req.body || {};
+    const code = sst.nextCode("INS", "sst_inspections", "inspection_code");
+    const items = Array.isArray(b.items) ? b.items : [];
+    const id = db.transaction(() => {
+      const r = db.prepare(`INSERT INTO sst_inspections
+        (inspection_code, inspection_type, process_id, location, inspector_id, summary)
+        VALUES (?,?,?,?,?,?)`).run(code, b.inspection_type || "GENERAL", b.process_id ?? null,
+        b.location ?? null, req.user.id, b.summary ?? null);
+      const ins = db.prepare(`INSERT INTO sst_inspection_items
+        (inspection_id, item, result, severity, observation, photo_ref, responsible_id, due_date)
+        VALUES (?,?,?,?,?,?,?,?)`);
+      items.forEach(it => ins.run(r.lastInsertRowid, it.item, it.result || "CONFORME",
+        it.severity ?? null, it.observation ?? null, it.photo_ref ?? null,
+        it.responsible_id ?? null, it.due_date ?? null));
+      return r.lastInsertRowid;
+    })();
+    audit(req, "SST_INSPECTION_CREATE", "sst_inspection", id, { code, items: items.length });
+    return ok(res, { id, inspection_code: code });
+  } catch (e) {
+    console.error("[POST /sst/inspections]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+// ─── Entrega de elementos de protección ──────────────────────────────────────
+router.get("/ppe", requirePerm(M, "VER"), (_req, res) => {
+  const rows = db.prepare("SELECT * FROM sst_ppe_deliveries ORDER BY id DESC LIMIT 200").all();
+  return ok(res, { deliveries: rows.map(d => ({
+    ...d, items: JSON.parse(d.items_json || "[]"),
+    signatures: sst.signaturesOf("sst_ppe_delivery", d.id) })) });
+});
+
+router.post("/ppe", requirePerm(M, "CREAR"), (req, res) => {
+  try {
+    const b = req.body || {};
+    if (!b.person_name)     return bad(res, "PERSON_NAME_REQUIRED");
+    if (!b.person_document) return bad(res, "PERSON_DOCUMENT_REQUIRED");
+    const items = Array.isArray(b.items) ? b.items : [];
+    if (!items.length) return bad(res, "ITEMS_REQUIRED");
+    const code = sst.nextCode("EPP", "sst_ppe_deliveries", "delivery_code");
+    const info = db.prepare(`INSERT INTO sst_ppe_deliveries
+      (delivery_code, person_name, person_document, position, process_id, delivered_by, reason, items_json)
+      VALUES (?,?,?,?,?,?,?,?)`).run(code, b.person_name, b.person_document,
+      b.position ?? null, b.process_id ?? null, req.user.id, b.reason || "NUEVO",
+      JSON.stringify(items));
+    audit(req, "SST_PPE_DELIVERY", "sst_ppe_delivery", info.lastInsertRowid,
+      { code, person: b.person_document, items: items.length });
+    return ok(res, { id: info.lastInsertRowid, delivery_code: code });
+  } catch (e) {
+    console.error("[POST /sst/ppe]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+// ─── Accidentes e incidentes ─────────────────────────────────────────────────
+router.get("/incidents", requirePerm(M, "VER"), (req, res) => {
+  const { type, limit = 100 } = req.query;
+  let q = "SELECT * FROM sst_incidents WHERE 1=1";
+  const p = [];
+  if (type) { q += " AND incident_type = ?"; p.push(type); }
+  q += " ORDER BY occurred_at DESC LIMIT ?"; p.push(Number(limit));
+  return ok(res, { incidents: db.prepare(q).all(...p) });
+});
+
+router.post("/incidents", requirePerm(M, "CREAR"), (req, res) => {
+  try {
+    const b = req.body || {};
+    if (!b.occurred_at)  return bad(res, "OCCURRED_AT_REQUIRED");
+    if (!b.description)  return bad(res, "DESCRIPTION_REQUIRED");
+    const TYPES = ["INCIDENTE", "ACCIDENTE", "ACCIDENTE_MORTAL", "ENFERMEDAD_LABORAL"];
+    if (b.incident_type && !TYPES.includes(b.incident_type)) {
+      return bad(res, "INVALID_INCIDENT_TYPE", { valid: TYPES });
+    }
+    const code = sst.nextCode("ACC", "sst_incidents", "incident_code");
+    const info = db.prepare(`INSERT INTO sst_incidents
+      (incident_code, incident_type, occurred_at, process_id, location, person_name,
+       person_document, position, description, injury_type, body_part, witnesses,
+       lost_days, charged_days, created_by)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, b.incident_type || "INCIDENTE",
+      b.occurred_at, b.process_id ?? null, b.location ?? null, b.person_name ?? null,
+      b.person_document ?? null, b.position ?? null, b.description, b.injury_type ?? null,
+      b.body_part ?? null, b.witnesses ?? null, b.lost_days ?? 0, b.charged_days ?? 0,
+      req.user.id);
+    audit(req, "SST_INCIDENT_REPORT", "sst_incident", info.lastInsertRowid,
+      { code, type: b.incident_type });
+    return ok(res, { id: info.lastInsertRowid, incident_code: code,
+      aviso: "El reporte a la aseguradora de riesgos laborales vence en 2 días hábiles." });
+  } catch (e) {
+    console.error("[POST /sst/incidents]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+router.patch("/incidents/:id/investigate", requirePerm(M, "EDITAR"), (req, res) => {
+  const i = db.prepare("SELECT id FROM sst_incidents WHERE id = ?").get(req.params.id);
+  if (!i) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+  const b = req.body || {};
+  if (!b.immediate_causes) return bad(res, "IMMEDIATE_CAUSES_REQUIRED");
+  if (!b.basic_causes)     return bad(res, "BASIC_CAUSES_REQUIRED");
+  if (!b.actions)          return bad(res, "ACTIONS_REQUIRED");
+  db.prepare(`UPDATE sst_incidents SET investigated_at = datetime('now'),
+    immediate_causes = ?, basic_causes = ?, method = ?, actions = ?, status = 'INVESTIGADO'
+    WHERE id = ?`).run(b.immediate_causes, b.basic_causes, b.method ?? null, b.actions, i.id);
+  audit(req, "SST_INCIDENT_INVESTIGATE", "sst_incident", i.id, {});
+  return ok(res);
+});
+
+// ─── Exámenes médicos ────────────────────────────────────────────────────────
+router.get("/medical-exams", requirePerm(M, "VER"), (_req, res) => {
+  return ok(res, { exams: db.prepare(`SELECT exam_code, person_name, person_document, position,
+    exam_type, performed_at, valid_until, provider, aptitude, restrictions, acknowledged
+    FROM sst_medical_exams ORDER BY performed_at DESC LIMIT 200`).all() });
+});
+
+router.post("/medical-exams", requirePerm(M, "CREAR"), (req, res) => {
+  try {
+    const b = req.body || {};
+    if (!b.person_name)     return bad(res, "PERSON_NAME_REQUIRED");
+    if (!b.person_document) return bad(res, "PERSON_DOCUMENT_REQUIRED");
+    if (!sst.EXAM_TYPES.includes(b.exam_type)) return bad(res, "INVALID_EXAM_TYPE", { valid: sst.EXAM_TYPES });
+    if (!b.performed_at)    return bad(res, "PERFORMED_AT_REQUIRED");
+    if (b.diagnosis) {
+      return res.status(400).json({ ok: false, error: "DIAGNOSIS_NOT_ALLOWED",
+        detail: "El diagnóstico es dato sensible y queda en custodia del médico, no en el sistema." });
+    }
+    const code = sst.nextCode("EMO", "sst_medical_exams", "exam_code");
+    const info = db.prepare(`INSERT INTO sst_medical_exams
+      (exam_code, person_name, person_document, position, exam_type, performed_at,
+       valid_until, provider, aptitude, restrictions, recommendations, created_by)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, b.person_name, b.person_document,
+      b.position ?? null, b.exam_type, b.performed_at, b.valid_until ?? null,
+      b.provider ?? null, b.aptitude ?? null, b.restrictions ?? null,
+      b.recommendations ?? null, req.user.id);
+    audit(req, "SST_MEDICAL_EXAM", "sst_medical_exam", info.lastInsertRowid,
+      { code, type: b.exam_type });
+    return ok(res, { id: info.lastInsertRowid, exam_code: code });
+  } catch (e) {
+    console.error("[POST /sst/medical-exams]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+// ─── Plan anual ──────────────────────────────────────────────────────────────
+router.get("/plans", requirePerm(M, "VER"), (_req, res) => {
+  const plans = db.prepare("SELECT * FROM sst_annual_plans ORDER BY year DESC").all();
+  return ok(res, { plans: plans.map(p => ({ ...p, progress: sst.planProgress(p.id) })) });
+});
+
+router.get("/plans/:id/activities", requirePerm(M, "VER"), (req, res) => {
+  return ok(res, {
+    activities: db.prepare(`SELECT a.*, u.name AS responsible_name
+      FROM sst_plan_activities a LEFT JOIN users u ON u.id = a.responsible_id
+      WHERE a.plan_id = ? ORDER BY a.planned_date, a.id`).all(req.params.id),
+    progress: sst.planProgress(Number(req.params.id)),
+  });
+});
+
+router.post("/plans", requirePerm(M, "CREAR"), (req, res) => {
+  try {
+    const year = Number(req.body?.year) || new Date().getFullYear();
+    const info = db.prepare("INSERT INTO sst_annual_plans (year, budget) VALUES (?,?)")
+      .run(year, req.body?.budget ?? null);
+    audit(req, "SST_PLAN_CREATE", "sst_annual_plan", info.lastInsertRowid, { year });
+    return ok(res, { id: info.lastInsertRowid, year });
+  } catch (e) {
+    if (String(e.message).includes("UNIQUE")) return res.status(409).json({ ok: false, error: "PLAN_EXISTS" });
+    console.error("[POST /sst/plans]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+router.post("/plans/:id/activities", requirePerm(M, "CREAR"), (req, res) => {
+  const b = req.body || {};
+  if (!b.description) return bad(res, "DESCRIPTION_REQUIRED");
+  if (b.phva && !sst.PHVA.includes(b.phva)) return bad(res, "INVALID_PHVA", { valid: sst.PHVA });
+  const p = db.prepare("SELECT id FROM sst_annual_plans WHERE id = ?").get(req.params.id);
+  if (!p) return res.status(404).json({ ok: false, error: "PLAN_NOT_FOUND" });
+  const info = db.prepare(`INSERT INTO sst_plan_activities
+    (plan_id, phva, requirement_id, description, responsible_id, financial_resource,
+     human_resource, technical_resource, planned_date, weight)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`).run(p.id, b.phva || "PLANEAR", b.requirement_id ?? null,
+    b.description, b.responsible_id ?? null, b.financial_resource ?? null,
+    b.human_resource ?? null, b.technical_resource ?? null, b.planned_date ?? null,
+    b.weight ?? 1);
+  return ok(res, { id: info.lastInsertRowid });
+});
+
+// Una actividad no se da por ejecutada sin evidencia: es lo que revisa la inspección.
+router.post("/activities/:id/execute", requirePerm(M, "EDITAR"), (req, res) => {
+  const a = db.prepare("SELECT id, status FROM sst_plan_activities WHERE id = ?").get(req.params.id);
+  if (!a) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+  const { evidence_ref, executed_date, note } = req.body || {};
+  if (!evidence_ref) {
+    return bad(res, "EVIDENCE_REQUIRED",
+      { detail: "Una actividad sin evidencia no cuenta para el avance del plan." });
+  }
+  db.prepare(`UPDATE sst_plan_activities SET status = 'EJECUTADA', evidence_ref = ?,
+    executed_date = ?, note = ? WHERE id = ?`).run(evidence_ref,
+    executed_date || new Date().toISOString().slice(0, 10), note ?? null, a.id);
+  audit(req, "SST_ACTIVITY_EXECUTE", "sst_plan_activity", a.id, { evidence_ref });
+  return ok(res, { progress: sst.planProgress(
+    db.prepare("SELECT plan_id FROM sst_plan_activities WHERE id = ?").get(a.id).plan_id) });
+});
+
+// ─── Autoevaluación ──────────────────────────────────────────────────────────
+router.get("/assessments", requirePerm(M, "VER"), (_req, res) => {
+  const list = db.prepare("SELECT * FROM sst_self_assessments ORDER BY year DESC").all();
+  return ok(res, { assessments: list.map(a => ({ ...a, score: sst.assessmentScore(a.id) })) });
+});
+
+router.post("/assessments", requirePerm(M, "CREAR"), (req, res) => {
+  try {
+    const year = Number(req.body?.year) || new Date().getFullYear();
+    const info = db.prepare(`INSERT INTO sst_self_assessments (year, standard_set, performed_by)
+      VALUES (?,?,?)`).run(year, req.body?.standard_set || "60", req.user.id);
+    audit(req, "SST_ASSESSMENT_CREATE", "sst_self_assessment", info.lastInsertRowid, { year });
+    return ok(res, { id: info.lastInsertRowid, year });
+  } catch (e) {
+    if (String(e.message).includes("UNIQUE")) return res.status(409).json({ ok: false, error: "ASSESSMENT_EXISTS" });
+    console.error("[POST /sst/assessments]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+router.put("/assessments/:id/items", requirePerm(M, "EDITAR"), (req, res) => {
+  const a = db.prepare("SELECT id FROM sst_self_assessments WHERE id = ?").get(req.params.id);
+  if (!a) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+  const items = Array.isArray(req.body?.items) ? req.body.items : null;
+  if (!items) return bad(res, "ITEMS_REQUIRED");
+  db.transaction(() => {
+    const ins = db.prepare(`INSERT INTO sst_self_assessment_items
+      (assessment_id, standard_code, standard_name, cycle, max_score, obtained, complies, justification, evidence_ref)
+      VALUES (?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(assessment_id, standard_code) DO UPDATE SET
+        obtained = excluded.obtained, complies = excluded.complies,
+        justification = excluded.justification, evidence_ref = excluded.evidence_ref`);
+    items.forEach(i => ins.run(a.id, i.standard_code, i.standard_name || i.standard_code,
+      i.cycle ?? null, Number(i.max_score) || 0, Number(i.obtained) || 0,
+      i.complies || "NO", i.justification ?? null, i.evidence_ref ?? null));
+  })();
+  const score = sst.assessmentScore(a.id);
+  db.prepare("UPDATE sst_self_assessments SET total_score = ?, rating = ? WHERE id = ?")
+    .run(score.total, score.rating, a.id);
+  audit(req, "SST_ASSESSMENT_SCORE", "sst_self_assessment", a.id, score);
+  return ok(res, { score });
+});
+
+// ─── Firma electrónica ───────────────────────────────────────────────────────
+router.post("/sign", requirePerm(M, "CREAR"), (req, res) => {
+  const b = req.body || {};
+  const r = sst.signDocument({
+    entityType: b.entity_type, entityId: b.entity_id, signerRole: b.signer_role,
+    signerName: b.signer_name, signerDocument: b.signer_document,
+    signerPosition: b.signer_position, userId: req.user.id, method: b.method,
+    strokeRef: b.stroke_ref, documentHash: b.document_hash,
+    templateVersion: b.template_version, latitude: b.latitude, longitude: b.longitude,
+    gpsAccuracy: b.gps_accuracy, deviceInfo: b.device_info, ip: clientIp(req),
+  });
+  if (!r.ok) return bad(res, r.error, { detail: r.detail });
+  // Marca el documento como firmado donde corresponda.
+  if (b.entity_type === "sst_ppe_delivery") {
+    db.prepare("UPDATE sst_ppe_deliveries SET signed = 1 WHERE id = ?").run(b.entity_id);
+  }
+  audit(req, "SST_SIGN", b.entity_type, b.entity_id, { role: b.signer_role, name: b.signer_name });
+  return ok(res, r);
+});
+
+router.get("/signatures/:entityType/:entityId", requirePerm(M, "VER"), (req, res) => {
+  return ok(res, { signatures: sst.signaturesOf(req.params.entityType, Number(req.params.entityId)) });
+});
+
+// ─── Indicadores ─────────────────────────────────────────────────────────────
+router.get("/indicators", requirePerm(M, "VER"), (req, res) => {
+  const period  = req.query.period || new Date().toISOString().slice(0, 7);
+  const workers = Number(req.query.workers);
+  if (!(workers > 0)) return bad(res, "WORKERS_REQUIRED",
+    { detail: "Indique el número de trabajadores del período." });
+  return ok(res, sst.computeIndicators({ period, workers }));
+});
+
+module.exports = router;

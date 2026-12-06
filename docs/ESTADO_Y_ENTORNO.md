@@ -173,6 +173,43 @@ que la auditoría pueda rehacer el cálculo.
 
 **Archivos:** `db/schema/managementCore.js`, `services/managementCore.js`
 
+### Seguridad y Salud en el Trabajo
+
+**Commit:** `feat(sst): seguridad y salud en el trabajo con formatos firmables`
+
+Se apoya en el núcleo de gestión y agrega lo exclusivo de la norma colombiana.
+
+- Matriz de peligros bajo GTC 45 con cálculo automático del nivel de riesgo
+- 10 peligros de operación portuaria sembrados
+- Permisos de trabajo de alto riesgo: alturas, espacio confinado, trabajo en
+  caliente y energía peligrosa
+- Inspecciones, entrega de elementos de protección, accidentes con
+  investigación, exámenes médicos
+- Plan anual con ciclo de mejora y autoevaluación de estándares mínimos
+- Firma electrónica reutilizable, también para formatos de BASC
+
+**Controles de vida verificados:**
+
+- Un espacio confinado no se autoriza sin medir el oxígeno
+- Oxígeno fuera de 19,5 % a 23,5 % bloquea el permiso
+- Límite de explosividad desde 10 % bloquea el permiso
+- Espacio confinado y alturas exigen plan de rescate
+- Trabajo en caliente exige vigilante contra incendio
+- Emitir un permiso exige nivel de aprobación, no es registro administrativo
+
+**Controles de cumplimiento:**
+
+- Una actividad del plan sin evidencia no cuenta para el avance
+- La autoevaluación en 85 o menos marca plan de mejoramiento obligatorio
+- Los indicadores guardan numerador y denominador
+- **El diagnóstico médico se rechaza:** es dato sensible bajo la Ley 1581 y
+  queda en custodia del médico. La tabla ni siquiera tiene esa columna.
+
+**Pruebas:** 120
+
+**Archivos:** `db/schema/occupationalSafety.js`,
+`services/occupationalSafety.js`, `routes/sst.js`
+
 ### Sistema de diseño
 
 **Commit:** `feat(ui): sistema de diseño compartido y pantalla de Seguridad`
@@ -201,12 +238,20 @@ de ruta. Resumen de lo próximo:
 
 | # | Módulo | Depende de |
 |---|---|---|
-| 1 | Seguridad y Salud en el Trabajo | Núcleo (listo) |
-| 2 | Agronegocios y fertilizantes | — |
-| 3 | Tarifario Portuario | Operación Portuaria |
-| 4 | Control de Mermas | Tarifario |
-| 5 | Contratos de Commodities | Agronegocios |
-| 6 | Costeo de desembarque | Contratos, Tarifario, Mermas |
+| 1 | Agronegocios y fertilizantes | — |
+| 2 | Tarifario Portuario | Operación Portuaria |
+| 3 | Control de Mermas | Tarifario |
+| 4 | Contratos de Commodities | Agronegocios |
+| 5 | Costeo de desembarque | Contratos, Tarifario, Mermas |
+
+### Auditoría de seguridad
+
+Ejecutada tras cada despliegue. Última verificación:
+
+- 68 rutas nuevas, todas con autenticación y control de permiso por acción
+- Cero interpolación de cadenas en consultas SQL
+- 14 riesgos de segregación de funciones vigilados, 6 críticos
+- Dato sensible de salud rechazado por diseño
 
 ### Riesgos conocidos
 

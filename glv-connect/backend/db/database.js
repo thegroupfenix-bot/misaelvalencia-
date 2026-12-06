@@ -2865,3 +2865,37 @@ db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_orde
   if(rid){const a=fid("GESTION_AUDITORIA"),b=fid("GESTION_APROBACION");
           if(a) insRF.run(rid,a,"A"); if(b) insRF.run(rid,b,"B");}
 }
+
+// ─── GOS-13: Seguridad y Salud en el Trabajo ─────────────────────────────────
+require("./schema/occupationalSafety")(db, safeAlter);
+db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description)
+  VALUES ('sst','Seguridad y Salud','ti-shield-heart','GOBIERNO',197,40,
+          'Matriz de peligros, permisos de trabajo, inspecciones, accidentes y plan anual')`).run();
+{
+  const p = db.prepare("INSERT OR IGNORE INTO permissions (module_code,resource,action,description) VALUES ('sst','*',?,?)");
+  [["VER","Consultar"],["CREAR","Registrar"],["EDITAR","Modificar"],
+   ["APROBAR","Autorizar permisos de trabajo"],["ANULAR","Anular"],["EXPORTAR","Imprimir formatos"]]
+    .forEach(([a,d]) => p.run(a,d));
+  const insFn = db.prepare("INSERT OR IGNORE INTO functions (code,name,description,area) VALUES (?,?,?,?)");
+  [["SST_REGISTRO","Registro de SST","Registrar inspecciones, entregas y accidentes","CUMPLIMIENTO"],
+   ["SST_PERMISOS","Autorización de permisos","Emitir y cerrar permisos de trabajo de alto riesgo","CUMPLIMIENTO"],
+   ["SST_COORDINACION","Coordinación de SST","Matriz de peligros, plan anual y autoevaluación","CUMPLIMIENTO"],
+  ].forEach(r => insFn.run(...r));
+  const fid=c=>db.prepare("SELECT id FROM functions WHERE code=?").get(c)?.id;
+  const pid=a=>db.prepare("SELECT id FROM permissions WHERE module_code='sst' AND action=?").get(a)?.id;
+  const ins=db.prepare("INSERT OR IGNORE INTO function_permissions (function_id,permission_id) VALUES (?,?)");
+  Object.entries({
+    SST_REGISTRO:     ["VER","CREAR","EDITAR","EXPORTAR"],
+    SST_PERMISOS:     ["VER","APROBAR","EXPORTAR"],
+    SST_COORDINACION: ["VER","CREAR","EDITAR","ANULAR","EXPORTAR"],
+  }).forEach(([f,acts])=>{const f_=fid(f); if(!f_)return; acts.forEach(a=>{const p_=pid(a); if(p_) ins.run(f_,p_);});});
+
+  // Quien ejecuta el trabajo de alto riesgo no debe autorizarse el permiso.
+  db.prepare(`INSERT OR IGNORE INTO sod_risks (code,name,description,level,risk_type)
+    VALUES ('SOD_EJECUTA_AUTORIZA_PERMISO','Registrar y autorizar permisos de alto riesgo',
+            'Permite autorizarse a sí mismo un trabajo en alturas o espacio confinado.','CRITICO','SOD')`).run();
+  const rid=db.prepare("SELECT id FROM sod_risks WHERE code='SOD_EJECUTA_AUTORIZA_PERMISO'").get()?.id;
+  const insRF=db.prepare("INSERT OR IGNORE INTO sod_risk_functions (risk_id,function_id,side) VALUES (?,?,?)");
+  if(rid){const a=fid("SST_REGISTRO"),b=fid("SST_PERMISOS");
+          if(a) insRF.run(rid,a,"A"); if(b) insRF.run(rid,b,"B");}
+}
