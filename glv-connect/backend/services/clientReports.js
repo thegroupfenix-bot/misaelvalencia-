@@ -1,0 +1,131 @@
+"use strict";
+// Qué reportes le corresponden a cada cliente.
+//
+// Un reporte aplica si su catálogo incluye el tipo de carga y el tipo de
+// operación del cliente. '*' significa "cualquiera".
+//
+// Sobre eso, el perfil del cliente puede habilitar o deshabilitar reportes
+// uno por uno: lo aplicable es el punto de partida, no la última palabra.
+
+const db = require("../db/database");
+
+const CARGO_TYPES     = ["CARGA_SUELTA", "CONTENEDOR", "BARCO_COMPLETO"];
+const OPERATION_TYPES = ["VENTA", "EXPORTACION", "IMPORTACION", "ARMADOR"];
+
+const CARGO_LABEL = {
+  CARGA_SUELTA:   "Carga suelta",
+  CONTENEDOR:     "Contenedores",
+  BARCO_COMPLETO: "Barco completo",
+};
+const OPERATION_LABEL = {
+  VENTA:       "Venta",
+  EXPORTACION: "Exportación",
+  IMPORTACION: "Importación",
+  ARMADOR:     "Armador — descargue",
+};
+
+function matches(spec, value) {
+  if (!spec || spec === "*") return true;
+  return spec.split(",").map(s => s.trim()).includes(value);
+}
+
+// Reportes del catálogo que aplican a esta combinación.
+function applicableReports(cargoType, operationType) {
+  return db.prepare("SELECT * FROM report_catalog WHERE active = 1 ORDER BY sort_order, name")
+    .all()
+    .filter(r => matches(r.cargo_types, cargoType) && matches(r.operation_types, operationType));
+}
+
+// Reportes efectivos de un cliente: lo aplicable, ajustado por su perfil.
+function clientReports(profileId) {
+  const p = db.prepare("SELECT * FROM client_op_profiles WHERE id = ?").get(profileId);
+  if (!p) return null;
+
+  const overrides = new Map(
+    db.prepare("SELECT report_code, enabled FROM client_enabled_reports WHERE profile_id = ?")
+      .all(profileId).map(r => [r.report_code, r.enabled]));
+
+  const applicable = applicableReports(p.cargo_type, p.operation_type);
+
+  return {
+    profile: p,
+    reports: applicable.map(r => ({
+      ...r,
+      enabled: overrides.has(r.code) ? !!overrides.get(r.code) : true,
+      overridden: overrides.has(r.code),
+    })),
+    // Un reporte habilitado a mano que no aplica a este tipo de cliente se
+    // reporta aparte: suele ser un error de configuración.
+    unexpected: [...overrides.entries()]
+      .filter(([code, on]) => on && !applicable.some(r => r.code === code))
+      .map(([code]) => code),
+  };
+}
+
+function setClientReports(profileId, { enable = [], disable = [], userId }) {
+  const p = db.prepare("SELECT id FROM client_op_profiles WHERE id = ?").get(profileId);
+  if (!p) return { ok: false, error: "PROFILE_NOT_FOUND" };
+
+  const known = new Set(db.prepare("SELECT code FROM report_catalog").all().map(r => r.code));
+  const bad = [...enable, ...disable].filter(c => !known.has(c));
+  if (bad.length) return { ok: false, error: "UNKNOWN_REPORTS", reports: bad };
+
+  const both = enable.filter(c => disable.includes(c));
+  if (both.length) return { ok: false, error: "REPORT_IN_BOTH_LISTS", reports: both };
+
+  db.transaction(() => {
+    db.prepare("DELETE FROM client_enabled_reports WHERE profile_id = ?").run(profileId);
+    const ins = db.prepare(`INSERT OR IGNORE INTO client_enabled_reports
+      (profile_id, report_code, enabled, enabled_by) VALUES (?,?,?,?)`);
+    enable.forEach(c  => ins.run(profileId, c, 1, userId ?? null));
+    disable.forEach(c => ins.run(profileId, c, 0, userId ?? null));
+  })();
+  return { ok: true };
+}
+
+// Documentos que el cliente puede ver de una operación.
+function clientVisibleDocuments(operationId) {
+  return db.prepare(`SELECT id, doc_type, title, file_ref, media_kind, issued_at, issuer, uploaded_at
+                     FROM operation_documents
+                     WHERE operation_id = ? AND visible_to_client = 1
+                     ORDER BY media_kind, issued_at DESC, id DESC`).all(operationId);
+}
+
+// Resumen de pesos de una operación, con la merma calculada por etapa.
+function operationSummary(operationId) {
+  const op = db.prepare("SELECT * FROM client_operations WHERE id = ?").get(operationId);
+  if (!op) return null;
+
+  const pct = (from, to) =>
+    (from && to && from > 0) ? Number(((from - to) / from * 100).toFixed(3)) : null;
+
+  return {
+    ...op,
+    cargo_label: CARGO_LABEL[op.cargo_type] || op.cargo_type,
+    operation_label: OPERATION_LABEL[op.operation_type] || op.operation_type,
+    merma_descargue_pct: pct(op.declared_kg, op.received_kg),
+    merma_despacho_pct:  pct(op.received_kg, op.delivered_kg),
+    merma_total_pct:     pct(op.declared_kg, op.delivered_kg),
+    documents: db.prepare(
+      "SELECT COUNT(*) c FROM operation_documents WHERE operation_id = ?").get(operationId).c,
+    documents_visible: db.prepare(
+      "SELECT COUNT(*) c FROM operation_documents WHERE operation_id = ? AND visible_to_client = 1")
+      .get(operationId).c,
+  };
+}
+
+function nextCode(prefix, table, column) {
+  const year = new Date().getFullYear();
+  const like = `${prefix}-${year}-%`;
+  const last = db.prepare(
+    `SELECT ${column} AS code FROM ${table} WHERE ${column} LIKE ? ORDER BY ${column} DESC LIMIT 1`)
+    .get(like);
+  const n = last ? Number(String(last.code).split("-").pop()) + 1 : 1;
+  return `${prefix}-${year}-${String(n).padStart(5, "0")}`;
+}
+
+module.exports = {
+  CARGO_TYPES, OPERATION_TYPES, CARGO_LABEL, OPERATION_LABEL,
+  matches, applicableReports, clientReports, setClientReports,
+  clientVisibleDocuments, operationSummary, nextCode,
+};

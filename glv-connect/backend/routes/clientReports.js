@@ -1,0 +1,259 @@
+"use strict";
+// Reportes al cliente — perfiles, operaciones, documentos y entregas.
+
+const express = require("express");
+const router  = express.Router();
+const db      = require("../db/database");
+const { authenticate } = require("../middleware/auth");
+const { requirePerm }  = require("../services/permissionAccess");
+const cr = require("../services/clientReports");
+
+const M = "client-reports";
+const ok  = (res, d = {}) => res.json({ ok: true, ...d });
+const bad = (res, code, extra = {}) => res.status(400).json({ ok: false, error: code, ...extra });
+
+const audit = (req, action, entity, id, details) => {
+  try {
+    db.prepare(`INSERT INTO audit_log (action, entity, entity_id, user_id, details, ip)
+                VALUES (?,?,?,?,?,?)`).run(action, entity, String(id ?? ""), req.user?.id ?? null,
+      details ? JSON.stringify(details) : null,
+      (req.headers["x-forwarded-for"] || req.ip || "").split(",")[0].trim());
+  } catch { /* la auditoría nunca bloquea */ }
+};
+
+router.use(authenticate);
+
+// ─── Catálogo ────────────────────────────────────────────────────────────────
+router.get("/catalog", requirePerm(M, "VER"), (req, res) => {
+  const { cargo_type, operation_type } = req.query;
+  const reports = (cargo_type || operation_type)
+    ? cr.applicableReports(cargo_type || "CARGA_SUELTA", operation_type || "VENTA")
+    : db.prepare("SELECT * FROM report_catalog WHERE active = 1 ORDER BY sort_order").all();
+  return ok(res, { reports, cargo_types: cr.CARGO_TYPES, operation_types: cr.OPERATION_TYPES,
+    cargo_labels: cr.CARGO_LABEL, operation_labels: cr.OPERATION_LABEL });
+});
+
+// ─── Perfiles de cliente ─────────────────────────────────────────────────────
+router.get("/profiles", requirePerm(M, "VER"), (_req, res) => {
+  const profiles = db.prepare("SELECT * FROM client_op_profiles WHERE active = 1 ORDER BY client_name").all();
+  const counts = db.prepare(
+    "SELECT profile_id, COUNT(*) n FROM client_operations GROUP BY profile_id").all();
+  const byProfile = new Map(counts.map(c => [c.profile_id, c.n]));
+  return ok(res, { profiles: profiles.map(p => ({
+    ...p,
+    cargo_label: cr.CARGO_LABEL[p.cargo_type] || p.cargo_type,
+    operation_label: cr.OPERATION_LABEL[p.operation_type] || p.operation_type,
+    operations_count: byProfile.get(p.id) || 0,
+    applicable_reports: cr.applicableReports(p.cargo_type, p.operation_type).length,
+  })) });
+});
+
+router.post("/profiles", requirePerm(M, "CREAR"), (req, res) => {
+  try {
+    const b = req.body || {};
+    if (!b.client_name) return bad(res, "CLIENT_NAME_REQUIRED");
+    if (b.cargo_type && !cr.CARGO_TYPES.includes(b.cargo_type)) {
+      return bad(res, "INVALID_CARGO_TYPE", { valid: cr.CARGO_TYPES });
+    }
+    if (b.operation_type && !cr.OPERATION_TYPES.includes(b.operation_type)) {
+      return bad(res, "INVALID_OPERATION_TYPE", { valid: cr.OPERATION_TYPES });
+    }
+    const info = db.prepare(`INSERT INTO client_op_profiles
+      (client_id, client_name, cargo_type, operation_type, portal_access, contact_email, notes, created_by)
+      VALUES (?,?,?,?,?,?,?,?)`).run(b.client_id ?? null, b.client_name,
+      b.cargo_type || "CARGA_SUELTA", b.operation_type || "VENTA",
+      b.portal_access ? 1 : 0, b.contact_email ?? null, b.notes ?? null, req.user.id);
+    audit(req, "CLIENT_PROFILE_CREATE", "client_profile", info.lastInsertRowid, b);
+    return ok(res, { id: info.lastInsertRowid });
+  } catch (e) {
+    if (String(e.message).includes("UNIQUE")) return res.status(409).json({ ok: false, error: "DUPLICATE_CLIENT" });
+    console.error("[POST /client-reports/profiles]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+router.patch("/profiles/:id", requirePerm(M, "EDITAR"), (req, res) => {
+  try {
+    const p = db.prepare("SELECT id FROM client_op_profiles WHERE id = ?").get(req.params.id);
+    if (!p) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+    const b = req.body || {};
+    if (b.cargo_type && !cr.CARGO_TYPES.includes(b.cargo_type)) return bad(res, "INVALID_CARGO_TYPE");
+    if (b.operation_type && !cr.OPERATION_TYPES.includes(b.operation_type)) return bad(res, "INVALID_OPERATION_TYPE");
+    const cols = ["client_name","cargo_type","operation_type","portal_access","contact_email","notes","active"]
+      .filter(c => b[c] !== undefined);
+    if (!cols.length) return bad(res, "NO_FIELDS");
+    db.prepare(`UPDATE client_op_profiles SET ${cols.map(c => `${c} = ?`).join(", ")} WHERE id = ?`)
+      .run(...cols.map(c => typeof b[c] === "boolean" ? (b[c] ? 1 : 0) : b[c]), p.id);
+    audit(req, "CLIENT_PROFILE_UPDATE", "client_profile", p.id, b);
+    return ok(res);
+  } catch (e) {
+    console.error("[PATCH /client-reports/profiles]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+router.get("/profiles/:id/reports", requirePerm(M, "VER"), (req, res) => {
+  const r = cr.clientReports(Number(req.params.id));
+  if (!r) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+  return ok(res, r);
+});
+
+router.put("/profiles/:id/reports", requirePerm(M, "APROBAR"), (req, res) => {
+  const { enable = [], disable = [] } = req.body || {};
+  if (!Array.isArray(enable) || !Array.isArray(disable)) return bad(res, "LISTS_REQUIRED");
+  const r = cr.setClientReports(Number(req.params.id),
+    { enable, disable, userId: req.user.id });
+  if (!r.ok) return res.status(r.error === "PROFILE_NOT_FOUND" ? 404 : 400).json({ ok: false, ...r });
+  audit(req, "CLIENT_REPORTS_SET", "client_profile", req.params.id, { enable, disable });
+  return ok(res, cr.clientReports(Number(req.params.id)));
+});
+
+// ─── Operaciones ─────────────────────────────────────────────────────────────
+router.get("/operations", requirePerm(M, "VER"), (req, res) => {
+  const { status, profile_id, limit = 100 } = req.query;
+  let q = "SELECT * FROM client_operations WHERE 1=1";
+  const p = [];
+  if (status)     { q += " AND status = ?";     p.push(status); }
+  if (profile_id) { q += " AND profile_id = ?"; p.push(profile_id); }
+  q += " ORDER BY id DESC LIMIT ?"; p.push(Number(limit));
+  const rows = db.prepare(q).all(...p).map(o => cr.operationSummary(o.id));
+  return ok(res, { operations: rows });
+});
+
+router.get("/operations/:id", requirePerm(M, "VER"), (req, res) => {
+  const summary = cr.operationSummary(Number(req.params.id));
+  if (!summary) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+  const docs = db.prepare(
+    "SELECT * FROM operation_documents WHERE operation_id = ? ORDER BY media_kind, id DESC").all(summary.id);
+  const reports = cr.applicableReports(summary.cargo_type, summary.operation_type);
+  const deliveries = db.prepare(
+    "SELECT * FROM client_deliveries WHERE operation_id = ? ORDER BY id DESC").all(summary.id);
+  return ok(res, { operation: summary, documents: docs, reports, deliveries });
+});
+
+router.post("/operations", requirePerm(M, "CREAR"), (req, res) => {
+  try {
+    const b = req.body || {};
+    if (!b.client_name) return bad(res, "CLIENT_NAME_REQUIRED");
+    if (b.cargo_type && !cr.CARGO_TYPES.includes(b.cargo_type)) return bad(res, "INVALID_CARGO_TYPE");
+    if (b.operation_type && !cr.OPERATION_TYPES.includes(b.operation_type)) return bad(res, "INVALID_OPERATION_TYPE");
+    const code = cr.nextCode("OPC", "client_operations", "operation_code");
+    const info = db.prepare(`INSERT INTO client_operations
+      (operation_code, profile_id, client_name, cargo_type, operation_type, vessel_name,
+       voyage_ref, bl_reference, product, declared_kg, received_kg, delivered_kg,
+       port_code, started_at, finished_at, created_by)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, b.profile_id ?? null, b.client_name,
+      b.cargo_type || "CARGA_SUELTA", b.operation_type || "VENTA", b.vessel_name ?? null,
+      b.voyage_ref ?? null, b.bl_reference ?? null, b.product ?? null,
+      b.declared_kg ?? null, b.received_kg ?? null, b.delivered_kg ?? null,
+      b.port_code ?? null, b.started_at ?? null, b.finished_at ?? null, req.user.id);
+    audit(req, "CLIENT_OPERATION_CREATE", "client_operation", info.lastInsertRowid, { code });
+    return ok(res, { id: info.lastInsertRowid, operation_code: code });
+  } catch (e) {
+    console.error("[POST /client-reports/operations]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+router.patch("/operations/:id", requirePerm(M, "EDITAR"), (req, res) => {
+  try {
+    const o = db.prepare("SELECT id FROM client_operations WHERE id = ?").get(req.params.id);
+    if (!o) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+    const b = req.body || {};
+    const cols = ["vessel_name","voyage_ref","bl_reference","product","declared_kg","received_kg",
+                  "delivered_kg","port_code","started_at","finished_at","status"]
+      .filter(c => b[c] !== undefined);
+    if (!cols.length) return bad(res, "NO_FIELDS");
+    db.prepare(`UPDATE client_operations SET ${cols.map(c => `${c} = ?`).join(", ")} WHERE id = ?`)
+      .run(...cols.map(c => b[c]), o.id);
+    audit(req, "CLIENT_OPERATION_UPDATE", "client_operation", o.id, b);
+    return ok(res, { summary: cr.operationSummary(o.id) });
+  } catch (e) {
+    console.error("[PATCH /client-reports/operations]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+// ─── Documentos y evidencia ──────────────────────────────────────────────────
+router.post("/operations/:id/documents", requirePerm(M, "CREAR"), (req, res) => {
+  try {
+    const o = db.prepare("SELECT id FROM client_operations WHERE id = ?").get(req.params.id);
+    if (!o) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+    const b = req.body || {};
+    if (!b.doc_type) return bad(res, "DOC_TYPE_REQUIRED");
+    if (!b.title)    return bad(res, "TITLE_REQUIRED");
+    const MEDIA = ["DOCUMENTO", "FOTO", "VIDEO"];
+    if (b.media_kind && !MEDIA.includes(b.media_kind)) return bad(res, "INVALID_MEDIA_KIND", { valid: MEDIA });
+    const info = db.prepare(`INSERT INTO operation_documents
+      (operation_id, doc_type, title, file_ref, media_kind, issued_at, issuer,
+       visible_to_client, uploaded_by, notes) VALUES (?,?,?,?,?,?,?,?,?,?)`).run(
+      o.id, b.doc_type, b.title, b.file_ref ?? null, b.media_kind || "DOCUMENTO",
+      b.issued_at ?? null, b.issuer ?? null,
+      b.visible_to_client === false ? 0 : 1, req.user.id, b.notes ?? null);
+    audit(req, "OPERATION_DOCUMENT_ADD", "operation_document", info.lastInsertRowid,
+      { operation: o.id, type: b.doc_type });
+    return ok(res, { id: info.lastInsertRowid });
+  } catch (e) {
+    console.error("[POST /client-reports/operations/:id/documents]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+// Cambiar la visibilidad de un documento es decisión de quien aprueba entregas.
+router.patch("/documents/:id/visibility", requirePerm(M, "APROBAR"), (req, res) => {
+  const d = db.prepare("SELECT id, title FROM operation_documents WHERE id = ?").get(req.params.id);
+  if (!d) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+  const visible = req.body?.visible_to_client;
+  if (typeof visible !== "boolean") return bad(res, "VISIBLE_BOOLEAN_REQUIRED");
+  db.prepare("UPDATE operation_documents SET visible_to_client = ? WHERE id = ?")
+    .run(visible ? 1 : 0, d.id);
+  audit(req, "DOCUMENT_VISIBILITY_SET", "operation_document", d.id, { visible, title: d.title });
+  return ok(res);
+});
+
+// ─── Entregas ────────────────────────────────────────────────────────────────
+router.post("/operations/:id/deliveries", requirePerm(M, "EXPORTAR"), (req, res) => {
+  try {
+    const o = db.prepare("SELECT id, client_name FROM client_operations WHERE id = ?").get(req.params.id);
+    if (!o) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+    const b = req.body || {};
+    const docs = Array.isArray(b.document_ids) ? b.document_ids : [];
+    if (!docs.length) return bad(res, "NO_DOCUMENTS", { detail: "Seleccione qué se entrega." });
+
+    // Solo se entrega lo que está marcado visible para el cliente.
+    const marks = docs.map(() => "?").join(",");
+    const hidden = db.prepare(`SELECT id, title FROM operation_documents
+      WHERE id IN (${marks}) AND operation_id = ? AND visible_to_client = 0`).all(...docs, o.id);
+    if (hidden.length) {
+      return res.status(409).json({ ok: false, error: "DOCUMENTS_NOT_VISIBLE", documents: hidden,
+        detail: "Hay documentos marcados como internos." });
+    }
+    const code = cr.nextCode("ENT", "client_deliveries", "delivery_code");
+    const info = db.prepare(`INSERT INTO client_deliveries
+      (delivery_code, operation_id, report_code, channel, recipient, document_ids,
+       sent_at, sent_by, status) VALUES (?,?,?,?,?,?,datetime('now'),?,'ENVIADA')`).run(
+      code, o.id, b.report_code ?? null, b.channel || "PORTAL", b.recipient ?? null,
+      JSON.stringify(docs), req.user.id);
+    audit(req, "CLIENT_DELIVERY", "client_delivery", info.lastInsertRowid,
+      { code, client: o.client_name, documents: docs.length });
+    return ok(res, { id: info.lastInsertRowid, delivery_code: code });
+  } catch (e) {
+    console.error("[POST /client-reports/operations/:id/deliveries]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+// Lo que vería el cliente: solo documentos visibles y reportes habilitados.
+router.get("/operations/:id/client-view", requirePerm(M, "VER"), (req, res) => {
+  const summary = cr.operationSummary(Number(req.params.id));
+  if (!summary) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+  const enabled = summary.profile_id ? cr.clientReports(summary.profile_id) : null;
+  return ok(res, {
+    operation: summary,
+    documents: cr.clientVisibleDocuments(summary.id),
+    reports: enabled ? enabled.reports.filter(r => r.enabled)
+                     : cr.applicableReports(summary.cargo_type, summary.operation_type),
+  });
+});
+
+module.exports = router;

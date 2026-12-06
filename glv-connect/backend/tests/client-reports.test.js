@@ -1,0 +1,357 @@
+"use strict";
+// Reportes al cliente — qué aplica según tipo de carga y de operación.
+
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const express = require("express");
+const http = require("node:http");
+
+process.env.DB_PATH = ":memory:";
+process.env.JWT_SECRET = "test-client-reports";
+
+const jwt = require("jsonwebtoken");
+const cookieParser = require("cookie-parser");
+const db = require("../db/database");
+const cr = require("../services/clientReports");
+const router = require("../routes/clientReports");
+
+function seedUser(username, role) {
+  db.prepare(`INSERT OR IGNORE INTO users (username,password,role,name,email,active)
+              VALUES (?,'x',?,?,?,1)`).run(username, role, username, `${username}@t.local`);
+  return db.prepare("SELECT id FROM users WHERE username = ?").get(username).id;
+}
+const ADMIN_ID = seedUser("cr_admin", "SUPER_ADMIN");
+const AGENT_ID = seedUser("cr_agente", "AGENTE");
+const tok = (id, u, r) => jwt.sign({ id, username: u, role: r }, process.env.JWT_SECRET, { expiresIn: "1h" });
+const ADMIN = tok(ADMIN_ID, "cr_admin", "SUPER_ADMIN");
+const AGENT = tok(AGENT_ID, "cr_agente", "AGENTE");
+
+const app = express();
+app.use(express.json()); app.use(cookieParser());
+app.use("/client-reports", router);
+let server, base;
+before(() => new Promise(r => {
+  server = http.createServer(app);
+  server.listen(0, "127.0.0.1", () => { base = `http://127.0.0.1:${server.address().port}`; r(); });
+}));
+after(() => server.close());
+
+async function call(method, path, token, body) {
+  const res = await fetch(`${base}${path}`, {
+    method, headers: { "Content-Type": "application/json", Cookie: `glv_token=${token}` },
+    body: body !== undefined ? JSON.stringify(body) : undefined });
+  let json = null; try { json = await res.json(); } catch {}
+  return { status: res.status, body: json };
+}
+
+// ─── Coincidencia de especificación ──────────────────────────────────────────
+
+test("el asterisco aplica a cualquier valor", () => {
+  assert.equal(cr.matches("*", "CARGA_SUELTA"), true);
+  assert.equal(cr.matches("*", "BARCO_COMPLETO"), true);
+});
+
+test("una especificación vacía aplica a cualquier valor", () => {
+  assert.equal(cr.matches("", "CONTENEDOR"), true);
+  assert.equal(cr.matches(null, "CONTENEDOR"), true);
+});
+
+test("una lista aplica solo a los suyos", () => {
+  assert.equal(cr.matches("CARGA_SUELTA,CONTENEDOR", "CARGA_SUELTA"), true);
+  assert.equal(cr.matches("CARGA_SUELTA,CONTENEDOR", "BARCO_COMPLETO"), false);
+});
+
+test("la lista tolera espacios alrededor de las comas", () => {
+  assert.equal(cr.matches("CARGA_SUELTA, CONTENEDOR", "CONTENEDOR"), true);
+});
+
+// ─── Reportes aplicables por combinación ─────────────────────────────────────
+
+test("carga suelta en venta incluye conciliación de pesos y merma", () => {
+  const codes = cr.applicableReports("CARGA_SUELTA", "VENTA").map(r => r.code);
+  assert.ok(codes.includes("CONCILIACION_PESOS"));
+  assert.ok(codes.includes("INFORME_MERMA"));
+  assert.ok(codes.includes("INVENTARIO_BODEGA"));
+});
+
+test("contenedores no recibe informe de merma ni inventario de bodega", () => {
+  const codes = cr.applicableReports("CONTENEDOR", "VENTA").map(r => r.code);
+  assert.ok(!codes.includes("INFORME_MERMA"));
+  assert.ok(!codes.includes("INVENTARIO_BODEGA"));
+});
+
+test("contenedores sí recibe movimientos y control de sellos", () => {
+  const codes = cr.applicableReports("CONTENEDOR", "VENTA").map(r => r.code);
+  assert.ok(codes.includes("MOVIMIENTO_CONTENEDORES"));
+  assert.ok(codes.includes("CONTROL_SELLOS"));
+});
+
+test("el armador recibe acta de hechos, calados y liquidación de plancha", () => {
+  const codes = cr.applicableReports("BARCO_COMPLETO", "ARMADOR").map(r => r.code);
+  assert.ok(codes.includes("SOF_ACTA_HECHOS"));
+  assert.ok(codes.includes("DRAFT_SURVEY"));
+  assert.ok(codes.includes("LIQUIDACION_PLANCHA"));
+  assert.ok(codes.includes("RENDIMIENTO_DESCARGUE"));
+});
+
+test("una venta no recibe los reportes propios del armador", () => {
+  const codes = cr.applicableReports("BARCO_COMPLETO", "VENTA").map(r => r.code);
+  assert.ok(!codes.includes("SOF_ACTA_HECHOS"));
+  assert.ok(!codes.includes("LIQUIDACION_PLANCHA"));
+});
+
+test("los reportes generales llegan a todas las combinaciones", () => {
+  for (const cargo of cr.CARGO_TYPES) {
+    for (const op of cr.OPERATION_TYPES) {
+      const codes = cr.applicableReports(cargo, op).map(r => r.code);
+      assert.ok(codes.includes("BL_COPIA"), `falta BL en ${cargo}/${op}`);
+      assert.ok(codes.includes("EVIDENCIA_VISUAL"), `falta evidencia en ${cargo}/${op}`);
+    }
+  }
+});
+
+// Cada combinación debe producir al menos un reporte y ninguno repetido.
+for (const cargo of cr.CARGO_TYPES) {
+  for (const op of cr.OPERATION_TYPES) {
+    test(`la combinación ${cargo}/${op} produce reportes sin repetir`, () => {
+      const codes = cr.applicableReports(cargo, op).map(r => r.code);
+      assert.ok(codes.length > 0);
+      assert.equal(new Set(codes).size, codes.length);
+    });
+  }
+}
+
+// ─── Perfiles por HTTP ───────────────────────────────────────────────────────
+
+test("sin sesión no se consulta el catálogo", async () => {
+  const res = await fetch(`${base}/client-reports/catalog`);
+  assert.equal(res.status, 401);
+});
+
+test("el catálogo devuelve tipos y etiquetas", async () => {
+  const { status, body } = await call("GET", "/client-reports/catalog", ADMIN);
+  assert.equal(status, 200);
+  assert.deepEqual(body.cargo_types, cr.CARGO_TYPES);
+  assert.equal(body.cargo_labels.BARCO_COMPLETO, "Barco completo");
+});
+
+test("el catálogo filtra por tipo cuando se le pide", async () => {
+  const { body } = await call("GET",
+    "/client-reports/catalog?cargo_type=CONTENEDOR&operation_type=VENTA", ADMIN);
+  assert.ok(body.reports.some(r => r.code === "CONTROL_SELLOS"));
+  assert.ok(!body.reports.some(r => r.code === "INFORME_MERMA"));
+});
+
+test("crear perfil exige nombre de cliente", async () => {
+  const { status, body } = await call("POST", "/client-reports/profiles", ADMIN, {});
+  assert.equal(status, 400);
+  assert.equal(body.error, "CLIENT_NAME_REQUIRED");
+});
+
+test("crear perfil rechaza un tipo de carga inventado", async () => {
+  const { status, body } = await call("POST", "/client-reports/profiles", ADMIN,
+    { client_name: "Prueba", cargo_type: "INVENTADO" });
+  assert.equal(status, 400);
+  assert.equal(body.error, "INVALID_CARGO_TYPE");
+  assert.deepEqual(body.valid, cr.CARGO_TYPES);
+});
+
+test("crear perfil rechaza un tipo de operación inventado", async () => {
+  const { body } = await call("POST", "/client-reports/profiles", ADMIN,
+    { client_name: "Prueba", operation_type: "INVENTADO" });
+  assert.equal(body.error, "INVALID_OPERATION_TYPE");
+});
+
+test("el perfil informa cuántos reportes le aplican", async () => {
+  await call("POST", "/client-reports/profiles", ADMIN,
+    { client_name: "Naviera del Norte", cargo_type: "BARCO_COMPLETO", operation_type: "ARMADOR" });
+  const { body } = await call("GET", "/client-reports/profiles", ADMIN);
+  const p = body.profiles.find(x => x.client_name === "Naviera del Norte");
+  assert.ok(p.applicable_reports >= 10);
+  assert.equal(p.operation_label, "Armador — descargue");
+});
+
+test("no se repite el perfil de un mismo cliente", async () => {
+  await call("POST", "/client-reports/profiles", ADMIN, { client_name: "Único", client_id: 7788 });
+  const { status } = await call("POST", "/client-reports/profiles", ADMIN,
+    { client_name: "Repetido", client_id: 7788 });
+  assert.equal(status, 409);
+});
+
+// ─── Habilitar y deshabilitar reportes ───────────────────────────────────────
+
+test("por defecto todos los aplicables quedan habilitados", async () => {
+  const p = await call("POST", "/client-reports/profiles", ADMIN,
+    { client_name: "Agro Caribe", cargo_type: "CARGA_SUELTA", operation_type: "VENTA" });
+  const { body } = await call("GET", `/client-reports/profiles/${p.body.id}/reports`, ADMIN);
+  assert.ok(body.reports.length > 0);
+  assert.ok(body.reports.every(r => r.enabled));
+});
+
+test("se puede deshabilitar un reporte a un cliente concreto", async () => {
+  const p = await call("POST", "/client-reports/profiles", ADMIN,
+    { client_name: "Sin Merma SA", cargo_type: "CARGA_SUELTA", operation_type: "VENTA" });
+  await call("PUT", `/client-reports/profiles/${p.body.id}/reports`, ADMIN,
+    { disable: ["INFORME_MERMA"] });
+  const { body } = await call("GET", `/client-reports/profiles/${p.body.id}/reports`, ADMIN);
+  const merma = body.reports.find(r => r.code === "INFORME_MERMA");
+  assert.equal(merma.enabled, false);
+  assert.equal(merma.overridden, true);
+});
+
+test("un reporte no puede estar en las dos listas", async () => {
+  const p = await call("POST", "/client-reports/profiles", ADMIN, { client_name: "Conflicto SA" });
+  const { status, body } = await call("PUT", `/client-reports/profiles/${p.body.id}/reports`, ADMIN,
+    { enable: ["BL_COPIA"], disable: ["BL_COPIA"] });
+  assert.equal(status, 400);
+  assert.equal(body.error, "REPORT_IN_BOTH_LISTS");
+});
+
+test("no se habilita un reporte que no existe", async () => {
+  const p = await call("POST", "/client-reports/profiles", ADMIN, { client_name: "Inventa SA" });
+  const { body } = await call("PUT", `/client-reports/profiles/${p.body.id}/reports`, ADMIN,
+    { enable: ["NO_EXISTE"] });
+  assert.equal(body.error, "UNKNOWN_REPORTS");
+});
+
+test("se avisa cuando se habilita un reporte que no aplica al tipo de cliente", async () => {
+  const p = await call("POST", "/client-reports/profiles", ADMIN,
+    { client_name: "Contenedores SA", cargo_type: "CONTENEDOR", operation_type: "VENTA" });
+  await call("PUT", `/client-reports/profiles/${p.body.id}/reports`, ADMIN,
+    { enable: ["LIQUIDACION_PLANCHA"] });
+  const { body } = await call("GET", `/client-reports/profiles/${p.body.id}/reports`, ADMIN);
+  assert.ok(body.unexpected.includes("LIQUIDACION_PLANCHA"));
+});
+
+// ─── Operaciones y merma ─────────────────────────────────────────────────────
+
+test("la operación calcula la merma por etapa", async () => {
+  const o = await call("POST", "/client-reports/operations", ADMIN,
+    { client_name: "Agro Caribe", product: "Urea granular",
+      declared_kg: 1000000, received_kg: 992000, delivered_kg: 988000 });
+  const { body } = await call("GET", `/client-reports/operations/${o.body.id}`, ADMIN);
+  assert.equal(body.operation.merma_descargue_pct, 0.8);
+  assert.equal(body.operation.merma_total_pct, 1.2);
+});
+
+test("sin pesos no se inventa una merma", async () => {
+  const o = await call("POST", "/client-reports/operations", ADMIN, { client_name: "Sin Pesos SA" });
+  const { body } = await call("GET", `/client-reports/operations/${o.body.id}`, ADMIN);
+  assert.equal(body.operation.merma_total_pct, null);
+});
+
+test("la operación nace con consecutivo del año", async () => {
+  const o = await call("POST", "/client-reports/operations", ADMIN, { client_name: "Consecutivo SA" });
+  assert.match(o.body.operation_code, /^OPC-\d{4}-\d{5}$/);
+});
+
+test("la operación trae los reportes que le corresponden", async () => {
+  const o = await call("POST", "/client-reports/operations", ADMIN,
+    { client_name: "Armador SA", cargo_type: "BARCO_COMPLETO", operation_type: "ARMADOR" });
+  const { body } = await call("GET", `/client-reports/operations/${o.body.id}`, ADMIN);
+  assert.ok(body.reports.some(r => r.code === "SOF_ACTA_HECHOS"));
+});
+
+// ─── Documentos y visibilidad ────────────────────────────────────────────────
+
+test("agregar documento exige tipo y título", async () => {
+  const o = await call("POST", "/client-reports/operations", ADMIN, { client_name: "Docs SA" });
+  const a = await call("POST", `/client-reports/operations/${o.body.id}/documents`, ADMIN, { title: "x" });
+  assert.equal(a.body.error, "DOC_TYPE_REQUIRED");
+  const b = await call("POST", `/client-reports/operations/${o.body.id}/documents`, ADMIN, { doc_type: "BL" });
+  assert.equal(b.body.error, "TITLE_REQUIRED");
+});
+
+test("el tipo de medio se valida", async () => {
+  const o = await call("POST", "/client-reports/operations", ADMIN, { client_name: "Medio SA" });
+  const { body } = await call("POST", `/client-reports/operations/${o.body.id}/documents`, ADMIN,
+    { doc_type: "FOTO", title: "x", media_kind: "AUDIO" });
+  assert.equal(body.error, "INVALID_MEDIA_KIND");
+});
+
+test("se aceptan fotos y videos como evidencia", async () => {
+  const o = await call("POST", "/client-reports/operations", ADMIN, { client_name: "Evidencia SA" });
+  for (const kind of ["DOCUMENTO", "FOTO", "VIDEO"]) {
+    const r = await call("POST", `/client-reports/operations/${o.body.id}/documents`, ADMIN,
+      { doc_type: "EVIDENCIA", title: `prueba ${kind}`, media_kind: kind });
+    assert.equal(r.status, 200, `falló ${kind}`);
+  }
+});
+
+test("un documento interno no aparece en la vista del cliente", async () => {
+  const o = await call("POST", "/client-reports/operations", ADMIN, { client_name: "Interno SA" });
+  await call("POST", `/client-reports/operations/${o.body.id}/documents`, ADMIN,
+    { doc_type: "BL", title: "Visible", visible_to_client: true });
+  await call("POST", `/client-reports/operations/${o.body.id}/documents`, ADMIN,
+    { doc_type: "COSTEO", title: "Margen interno", visible_to_client: false });
+  const { body } = await call("GET", `/client-reports/operations/${o.body.id}/client-view`, ADMIN);
+  assert.equal(body.documents.length, 1);
+  assert.equal(body.documents[0].title, "Visible");
+});
+
+test("cambiar visibilidad exige un valor booleano", async () => {
+  const o = await call("POST", "/client-reports/operations", ADMIN, { client_name: "Vis SA" });
+  const d = await call("POST", `/client-reports/operations/${o.body.id}/documents`, ADMIN,
+    { doc_type: "BL", title: "x" });
+  const { body } = await call("PATCH", `/client-reports/documents/${d.body.id}/visibility`, ADMIN,
+    { visible_to_client: "si" });
+  assert.equal(body.error, "VISIBLE_BOOLEAN_REQUIRED");
+});
+
+// ─── Entregas ────────────────────────────────────────────────────────────────
+
+test("no se entrega sin seleccionar documentos", async () => {
+  const o = await call("POST", "/client-reports/operations", ADMIN, { client_name: "Entrega SA" });
+  const { status, body } = await call("POST", `/client-reports/operations/${o.body.id}/deliveries`,
+    ADMIN, { document_ids: [] });
+  assert.equal(status, 400);
+  assert.equal(body.error, "NO_DOCUMENTS");
+});
+
+test("no se entrega un documento marcado como interno", async () => {
+  const o = await call("POST", "/client-reports/operations", ADMIN, { client_name: "Fuga SA" });
+  const d = await call("POST", `/client-reports/operations/${o.body.id}/documents`, ADMIN,
+    { doc_type: "COSTEO", title: "Margen", visible_to_client: false });
+  const { status, body } = await call("POST", `/client-reports/operations/${o.body.id}/deliveries`,
+    ADMIN, { document_ids: [d.body.id] });
+  assert.equal(status, 409);
+  assert.equal(body.error, "DOCUMENTS_NOT_VISIBLE");
+});
+
+test("se entrega lo que sí es visible y queda registrado", async () => {
+  const o = await call("POST", "/client-reports/operations", ADMIN, { client_name: "OK SA" });
+  const d = await call("POST", `/client-reports/operations/${o.body.id}/documents`, ADMIN,
+    { doc_type: "BL", title: "Conocimiento de embarque" });
+  const r = await call("POST", `/client-reports/operations/${o.body.id}/deliveries`, ADMIN,
+    { document_ids: [d.body.id], channel: "CORREO", recipient: "cliente@ejemplo.com" });
+  assert.equal(r.status, 200);
+  assert.match(r.body.delivery_code, /^ENT-\d{4}-\d{5}$/);
+  const row = db.prepare("SELECT status, channel FROM client_deliveries WHERE id = ?").get(r.body.id);
+  assert.equal(row.status, "ENVIADA");
+  assert.equal(row.channel, "CORREO");
+});
+
+test("un agente no puede autorizar entregas", async () => {
+  const o = await call("POST", "/client-reports/operations", ADMIN, { client_name: "Permiso SA" });
+  const d = await call("POST", `/client-reports/operations/${o.body.id}/documents`, ADMIN,
+    { doc_type: "BL", title: "x" });
+  const r = await call("POST", `/client-reports/operations/${o.body.id}/deliveries`, AGENT,
+    { document_ids: [d.body.id] });
+  assert.equal(r.status, 403);
+});
+
+test("un agente tampoco cambia la visibilidad de un documento", async () => {
+  const o = await call("POST", "/client-reports/operations", ADMIN, { client_name: "Permiso2 SA" });
+  const d = await call("POST", `/client-reports/operations/${o.body.id}/documents`, ADMIN,
+    { doc_type: "BL", title: "x" });
+  const r = await call("PATCH", `/client-reports/documents/${d.body.id}/visibility`, AGENT,
+    { visible_to_client: false });
+  assert.equal(r.status, 403);
+});
+
+test("operación, documento y entrega inexistentes devuelven 404", async () => {
+  assert.equal((await call("GET", "/client-reports/operations/999999", ADMIN)).status, 404);
+  assert.equal((await call("GET", "/client-reports/profiles/999999/reports", ADMIN)).status, 404);
+  assert.equal((await call("PATCH", "/client-reports/documents/999999/visibility", ADMIN,
+    { visible_to_client: true })).status, 404);
+});
