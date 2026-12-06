@@ -1,0 +1,167 @@
+"use strict";
+// Lógica de la operación portuaria: consecutivos, ciclo del camión y pesaje.
+
+const db = require("../db/database");
+
+// ─── Consecutivos ────────────────────────────────────────────────────────────
+const PREFIX = {
+  ORDEN_CARGUE: "OC", VISITA: "VIS", TIQUETE: "TQ", PLANILLA: "PD",
+  PASE: "PS", MOVIMIENTO: "MV", ORDEN_EQUIPO: "OE", CUADRILLA: "CU",
+};
+
+function nextNumber(docType, siteCode = "SPRB") {
+  const year = new Date().getFullYear();
+  const prefix = PREFIX[docType] || docType.slice(0, 3).toUpperCase();
+  return db.transaction(() => {
+    db.prepare(`INSERT OR IGNORE INTO port_doc_sequences (doc_type, site_code, year, last_number)
+                VALUES (?,?,?,0)`).run(docType, siteCode, year);
+    db.prepare(`UPDATE port_doc_sequences SET last_number = last_number + 1
+                WHERE doc_type = ? AND site_code = ? AND year = ?`).run(docType, siteCode, year);
+    const { last_number } = db.prepare(`SELECT last_number FROM port_doc_sequences
+      WHERE doc_type = ? AND site_code = ? AND year = ?`).get(docType, siteCode, year);
+    return `${prefix}-${siteCode}-${year}-${String(last_number).padStart(5, "0")}`;
+  })();
+}
+
+// ─── Ciclo del camión ────────────────────────────────────────────────────────
+// Transiciones permitidas. Un estado no listado aquí no se alcanza.
+const TRANSITIONS = {
+  CITADO:       ["ANUNCIADO", "EN_FILA", "ANULADO"],
+  ANUNCIADO:    ["EN_FILA", "RECHAZADO", "ANULADO"],
+  EN_FILA:      ["INGRESADO", "RECHAZADO", "ANULADO"],
+  INGRESADO:    ["TARADO", "RECHAZADO"],
+  TARADO:       ["EN_OPERACION", "RECHAZADO"],
+  EN_OPERACION: ["DESTARADO"],
+  DESTARADO:    ["DOCUMENTADO", "REPESAJE"],
+  REPESAJE:     ["DESTARADO"],
+  DOCUMENTADO:  ["PASE_EMITIDO"],
+  PASE_EMITIDO: ["SALIDO"],
+  SALIDO:       ["CUMPLIDO"],
+  CUMPLIDO:     [],
+  RECHAZADO:    [],
+  ANULADO:      [],
+};
+
+// Marca de tiempo que corresponde a cada estado.
+const STATE_STAMP = {
+  EN_FILA: "arrival_at", INGRESADO: "gate_in_at", TARADO: "first_weigh_at",
+  EN_OPERACION: "op_start_at", DESTARADO: "second_weigh_at",
+  DOCUMENTADO: "documents_at", PASE_EMITIDO: "pass_at", SALIDO: "gate_out_at",
+};
+
+function canTransition(from, to) {
+  return (TRANSITIONS[from] || []).includes(to);
+}
+
+function transition(visitId, toState, userId, note) {
+  const v = db.prepare("SELECT id, state FROM truck_visits WHERE id = ?").get(visitId);
+  if (!v) return { ok: false, error: "VISIT_NOT_FOUND" };
+  if (!canTransition(v.state, toState)) {
+    return { ok: false, error: "INVALID_TRANSITION", from: v.state, to: toState,
+             allowed: TRANSITIONS[v.state] || [] };
+  }
+  db.transaction(() => {
+    const stamp = STATE_STAMP[toState];
+    if (stamp) {
+      db.prepare(`UPDATE truck_visits SET state = ?, ${stamp} = datetime('now') WHERE id = ?`)
+        .run(toState, visitId);
+    } else {
+      db.prepare("UPDATE truck_visits SET state = ? WHERE id = ?").run(toState, visitId);
+    }
+    db.prepare(`INSERT INTO truck_visit_events (visit_id, from_state, to_state, user_id, note)
+                VALUES (?,?,?,?,?)`).run(visitId, v.state, toState, userId ?? null, note ?? null);
+  })();
+  return { ok: true, from: v.state, to: toState };
+}
+
+// Tiempos del ciclo, en minutos. Sirven para facturar espera y medir servicio.
+function visitTimings(visit) {
+  const min = (a, b) => (a && b)
+    ? Math.round((new Date(b + "Z") - new Date(a + "Z")) / 60000) : null;
+  return {
+    espera_externa:  min(visit.arrival_at, visit.gate_in_at),
+    porteria_a_tara: min(visit.gate_in_at, visit.first_weigh_at),
+    tara_a_operacion:min(visit.first_weigh_at, visit.op_start_at),
+    operacion:       min(visit.op_start_at, visit.second_weigh_at),
+    documentos:      min(visit.second_weigh_at, visit.documents_at),
+    pase_a_salida:   min(visit.pass_at, visit.gate_out_at),
+    total_en_sitio:  min(visit.gate_in_at, visit.gate_out_at),
+  };
+}
+
+// ─── Pesaje ──────────────────────────────────────────────────────────────────
+// El neto es siempre bruto menos tara, sin importar el orden en que se pesó.
+function computeNet({ first_weigh_type, first_weight_kg, second_weight_kg }) {
+  if (second_weight_kg == null) return null;
+  return first_weigh_type === "TARA"
+    ? Number((second_weight_kg - first_weight_kg).toFixed(2))
+    : Number((first_weight_kg - second_weight_kg).toFixed(2));
+}
+
+function scaleCertValid(scaleId) {
+  if (!scaleId) return null;
+  const s = db.prepare("SELECT next_verification FROM port_scales WHERE id = ?").get(scaleId);
+  if (!s?.next_verification) return null;
+  return s.next_verification >= new Date().toISOString().slice(0, 10) ? 1 : 0;
+}
+
+function openTicket({ visitId, scaleId, operationKind, weighType, weightKg, operatorId,
+                      product, lotRef, clientName, tolerancePct, siteCode }) {
+  if (!(weightKg > 0)) return { ok: false, error: "INVALID_WEIGHT" };
+  if (!["TARA", "BRUTO"].includes(weighType)) return { ok: false, error: "INVALID_WEIGH_TYPE" };
+
+  const number = nextNumber("TIQUETE", siteCode);
+  const info = db.prepare(`INSERT INTO weight_tickets
+    (ticket_number, visit_id, scale_id, operation_kind, first_weigh_type, first_weight_kg,
+     first_operator_id, product, lot_ref, client_name, tolerance_pct, scale_cert_valid, created_by)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    number, visitId ?? null, scaleId ?? null, operationKind || "CARGUE", weighType, weightKg,
+    operatorId ?? null, product ?? null, lotRef ?? null, clientName ?? null,
+    tolerancePct ?? null, scaleCertValid(scaleId), operatorId ?? null);
+  return { ok: true, id: info.lastInsertRowid, ticket_number: number };
+}
+
+function closeTicket({ ticketId, weightKg, operatorId, driverSigned }) {
+  const t = db.prepare("SELECT * FROM weight_tickets WHERE id = ?").get(ticketId);
+  if (!t) return { ok: false, error: "TICKET_NOT_FOUND" };
+  if (t.status !== "ABIERTO") return { ok: false, error: "TICKET_NOT_OPEN", status: t.status };
+  if (!(weightKg > 0)) return { ok: false, error: "INVALID_WEIGHT" };
+
+  const net = computeNet({ first_weigh_type: t.first_weigh_type,
+                           first_weight_kg: t.first_weight_kg, second_weight_kg: weightKg });
+  if (net === null || net <= 0) {
+    return { ok: false, error: "INVALID_NET", detail: "El bruto debe superar la tara.", net };
+  }
+
+  // Si la visita viene de una orden de cargue, se compara contra lo autorizado.
+  let within = null;
+  if (t.visit_id && t.tolerance_pct != null) {
+    const ord = db.prepare(`SELECT lo.authorized_kg FROM truck_visits tv
+      JOIN loading_orders lo ON lo.id = tv.loading_order_id WHERE tv.id = ?`).get(t.visit_id);
+    if (ord?.authorized_kg) {
+      const diff = Math.abs(net - ord.authorized_kg) / ord.authorized_kg * 100;
+      within = diff <= t.tolerance_pct ? 1 : 0;
+    }
+  }
+
+  db.prepare(`UPDATE weight_tickets SET second_weight_kg = ?, second_weigh_at = datetime('now'),
+    second_operator_id = ?, net_kg = ?, within_tolerance = ?, driver_signed = ?, status = 'CERRADO'
+    WHERE id = ?`).run(weightKg, operatorId ?? null, net, within, driverSigned ? 1 : 0, ticketId);
+
+  return { ok: true, net_kg: net, within_tolerance: within };
+}
+
+function annulTicket({ ticketId, reason, userId }) {
+  if (!reason) return { ok: false, error: "REASON_REQUIRED" };
+  const t = db.prepare("SELECT id, status FROM weight_tickets WHERE id = ?").get(ticketId);
+  if (!t) return { ok: false, error: "TICKET_NOT_FOUND" };
+  if (t.status === "ANULADO") return { ok: false, error: "ALREADY_ANNULLED" };
+  db.prepare(`UPDATE weight_tickets SET status = 'ANULADO', annulled_reason = ?,
+    annulled_by = ?, annulled_at = datetime('now') WHERE id = ?`).run(reason, userId ?? null, ticketId);
+  return { ok: true };
+}
+
+module.exports = {
+  nextNumber, TRANSITIONS, canTransition, transition, visitTimings,
+  computeNet, openTicket, closeTicket, annulTicket, scaleCertValid,
+};

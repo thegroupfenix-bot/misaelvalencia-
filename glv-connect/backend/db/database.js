@@ -2766,3 +2766,47 @@ db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_orde
       .forEach(x => ins.run(f.id, x.id));
   }
 }
+
+// ─── GOS-10: Operación portuaria ─────────────────────────────────────────────
+require("./schema/portOperations")(db, safeAlter);
+
+// Módulo de operación portuaria en el catálogo, con sus permisos y funciones.
+db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description)
+  VALUES ('port-ops','Operación Portuaria','ti-crane','OPERACIONES',135,45,
+          'Órdenes de cargue, ciclo del camión, báscula, bodega, equipos y cuadrillas')`).run();
+{
+  const p = db.prepare("INSERT OR IGNORE INTO permissions (module_code, resource, action, description) VALUES ('port-ops','*',?,?)");
+  [["VER","Consultar"],["CREAR","Registrar"],["EDITAR","Modificar y pesar"],
+   ["APROBAR","Autorizar órdenes de cargue"],["ANULAR","Anular comprobantes"],["EXPORTAR","Exportar"]]
+    .forEach(([a,d]) => p.run(a,d));
+
+  const insFn = db.prepare("INSERT OR IGNORE INTO functions (code,name,description,area) VALUES (?,?,?,?)");
+  [["PORTUARIA_BASCULA","Operación de báscula","Pesar camiones y emitir tiquetes","OPERACIONES"],
+   ["PORTUARIA_DESPACHO","Despacho portuario","Emitir planillas y pases de salida","OPERACIONES"],
+   ["PORTUARIA_AUTORIZA","Autorización de cargue","Autorizar órdenes de cargue","OPERACIONES"],
+   ["PORTUARIA_EQUIPOS","Equipos y cuadrillas","Registrar uso de equipos y cuadrillas","OPERACIONES"],
+  ].forEach(r => insFn.run(...r));
+
+  const fid = c => db.prepare("SELECT id FROM functions WHERE code=?").get(c)?.id;
+  const pid = a => db.prepare("SELECT id FROM permissions WHERE module_code='port-ops' AND action=?").get(a)?.id;
+  const ins = db.prepare("INSERT OR IGNORE INTO function_permissions (function_id,permission_id) VALUES (?,?)");
+  const GR = {
+    PORTUARIA_BASCULA:  ["VER","CREAR","EDITAR"],
+    PORTUARIA_DESPACHO: ["VER","CREAR","EDITAR","EXPORTAR"],
+    PORTUARIA_AUTORIZA: ["VER","APROBAR","ANULAR"],
+    PORTUARIA_EQUIPOS:  ["VER","CREAR","EDITAR"],
+  };
+  for (const [f, acts] of Object.entries(GR)) {
+    const f_ = fid(f); if (!f_) continue;
+    acts.forEach(a => { const p_ = pid(a); if (p_) ins.run(f_, p_); });
+  }
+
+  // Pesar y autorizar órdenes no deben convivir: quien pesa no autoriza lo que pesa.
+  db.prepare(`INSERT OR IGNORE INTO sod_risks (code,name,description,level,risk_type)
+    VALUES ('SOD_PESA_AUTORIZA','Pesar y autorizar órdenes de cargue',
+            'Permite autorizar una orden y luego pesarla uno mismo sin control.','ALTO','SOD')`).run();
+  const rid = db.prepare("SELECT id FROM sod_risks WHERE code='SOD_PESA_AUTORIZA'").get()?.id;
+  const insRF = db.prepare("INSERT OR IGNORE INTO sod_risk_functions (risk_id,function_id,side) VALUES (?,?,?)");
+  if (rid) { const a=fid("PORTUARIA_BASCULA"), b=fid("PORTUARIA_AUTORIZA");
+             if(a) insRF.run(rid,a,"A"); if(b) insRF.run(rid,b,"B"); }
+}
