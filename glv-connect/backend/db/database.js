@@ -308,7 +308,7 @@ db.exec(`
 
 // ─── Quote & supplier leads from public forms ────────────────────────────────
 db.exec(`
-  CREATE TABLE IF NOT EXISTS quote_leads (
+  CREATE TABLE IF NOT EXISTS cotizacion_leads (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     glv_code      TEXT    NOT NULL UNIQUE,
     form_type     TEXT    NOT NULL,
@@ -325,8 +325,8 @@ db.exec(`
     created_at    TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at    TEXT    NOT NULL DEFAULT (datetime('now'))
   );
-  CREATE INDEX IF NOT EXISTS idx_quote_leads_email  ON quote_leads(email);
-  CREATE INDEX IF NOT EXISTS idx_quote_leads_estado ON quote_leads(estado);
+  CREATE INDEX IF NOT EXISTS idx_cotizacion_leads_email  ON cotizacion_leads(email);
+  CREATE INDEX IF NOT EXISTS idx_cotizacion_leads_estado ON cotizacion_leads(estado);
 `);
 
 // ─── Client legal-name change workflow ────────────────────────────────────────
