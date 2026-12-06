@@ -24,7 +24,7 @@ function generateCode(prefix) {
   const year = new Date().getFullYear();
   const base = `GLV-${prefix}-${year}-`;
   const last = db.prepare(
-    "SELECT glv_code FROM quote_leads WHERE glv_code LIKE ? ORDER BY glv_code DESC LIMIT 1"
+    "SELECT glv_code FROM cotizacion_leads WHERE glv_code LIKE ? ORDER BY glv_code DESC LIMIT 1"
   ).get(base + "%");
   let seq = 1;
   if (last) {
@@ -34,7 +34,7 @@ function generateCode(prefix) {
   let code, tries = 0;
   do {
     code = base + String(seq).padStart(6, "0");
-    if (!db.prepare("SELECT id FROM quote_leads WHERE glv_code=?").get(code)) break;
+    if (!db.prepare("SELECT id FROM cotizacion_leads WHERE glv_code=?").get(code)) break;
     seq++;
   } while (++tries < 100);
   return code;
@@ -74,7 +74,7 @@ router.post("/request", quoteLimiter, (req, res) => {
     const glvCode = db.transaction(() => {
       const code = generateCode(prefix);
       db.prepare(`
-        INSERT INTO quote_leads
+        INSERT INTO cotizacion_leads
           (glv_code, form_type, nombre, empresa, email, telefono, pais, division, agente, campos_json, ip)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(code, form_type, nombre, empresa, email, telefono, pais, division, agente, JSON.stringify(fields), ip);
@@ -105,7 +105,7 @@ router.post("/request", quoteLimiter, (req, res) => {
 router.get("/leads", requireLevel(50), (req, res) => {
   try {
     const { estado, form_type, limit = 50, offset = 0 } = req.query;
-    let q = "SELECT * FROM quote_leads WHERE 1=1";
+    let q = "SELECT * FROM cotizacion_leads WHERE 1=1";
     const params = [];
     if (estado)    { q += " AND estado = ?";    params.push(estado); }
     if (form_type) { q += " AND form_type = ?"; params.push(form_type); }
@@ -126,9 +126,9 @@ router.patch("/leads/:id/estado", requireLevel(50), (req, res) => {
     if (!VALID.includes(estado)) {
       return res.status(400).json({ ok: false, error: "INVALID_ESTADO", valid: VALID });
     }
-    const lead = db.prepare("SELECT id FROM quote_leads WHERE id = ?").get(req.params.id);
+    const lead = db.prepare("SELECT id FROM cotizacion_leads WHERE id = ?").get(req.params.id);
     if (!lead) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
-    db.prepare("UPDATE quote_leads SET estado = ?, updated_at = datetime('now') WHERE id = ?")
+    db.prepare("UPDATE cotizacion_leads SET estado = ?, updated_at = datetime('now') WHERE id = ?")
       .run(estado, req.params.id);
     return res.json({ ok: true });
   } catch (e) {
