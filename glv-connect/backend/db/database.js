@@ -2750,3 +2750,19 @@ db.exec(`
     ["SEDE","BAQ","Barranquilla"],
   ].forEach(r => insDim.run(...r)))();
 }
+
+// Módulo de seguridad en el catálogo.
+db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description)
+  VALUES ('admin-security','Seguridad','ti-shield-lock','ADMIN',227,90,
+          'Segregación de funciones, matriz de riesgos y auditoría de permisos')`).run();
+{
+  const p = db.prepare("INSERT OR IGNORE INTO permissions (module_code, resource, action, description) VALUES (?,'*',?,?)");
+  [["VER","Consultar"],["EDITAR","Modificar"],["APROBAR","Aceptar riesgos"],["EXPORTAR","Exportar"]]
+    .forEach(([a, d]) => p.run("admin-security", a, d));
+  const f = db.prepare("SELECT id FROM functions WHERE code='ADMIN_ACCESOS'").get();
+  if (f) {
+    const ins = db.prepare("INSERT OR IGNORE INTO function_permissions (function_id, permission_id) VALUES (?,?)");
+    db.prepare("SELECT id FROM permissions WHERE module_code='admin-security'").all()
+      .forEach(x => ins.run(f.id, x.id));
+  }
+}

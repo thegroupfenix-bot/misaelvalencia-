@@ -1,0 +1,114 @@
+/* Tema de GOS. Un solo lugar define color, profundidad y ritmo tipográfico.
+   El modo oscuro se activa solo con la preferencia del sistema, y puede
+   forzarse con data-theme="light" o "dark" en :root. */
+
+:root {
+  --bg:           #f6f7f9;
+  --surface:      #ffffff;
+  --surface-alt:  #f8f9fb;
+  --fg:           #16202e;
+  --muted:        #64748b;
+  --line:         #e2e6ec;
+  --line-soft:    #eef1f5;
+
+  --accent:       #1B2A4A;
+  --accent-soft:  #eef2f9;
+
+  --chip-bg:      #f1f4f8;
+  --chip-fg:      #475569;
+
+  --ok-bg:        #e9f6ed;  --ok-fg:     #15803d;  --ok-bd:     #c3e6cf;
+  --warn-bg:      #fdf3e3;  --warn-fg:   #b45309;  --warn-bd:   #f3dfb8;
+  --danger-bg:    #fdecec;  --danger-fg: #b91c1c;  --danger-bd: #f5c9c9;
+  --info-bg:      #eaf1fb;  --info-fg:   #1d4ed8;  --info-bd:   #c7d9f5;
+
+  --shadow-sm:    0 1px 2px rgba(16, 24, 40, .05), 0 1px 3px rgba(16, 24, 40, .04);
+  --shadow-md:    0 4px 10px rgba(16, 24, 40, .07), 0 2px 4px rgba(16, 24, 40, .04);
+
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg:           #0f141b;
+    --surface:      #161c25;
+    --surface-alt:  #1b222c;
+    --fg:           #e6eaf0;
+    --muted:        #90a0b5;
+    --line:         #27303c;
+    --line-soft:    #1f2730;
+
+    --accent:       #5b8def;
+    --accent-soft:  #1a2436;
+
+    --chip-bg:      #1f2733;
+    --chip-fg:      #a9b8cc;
+
+    --ok-bg:        #112a1c;  --ok-fg:     #4ade80;  --ok-bd:     #1e4330;
+    --warn-bg:      #2c2110;  --warn-fg:   #fbbf24;  --warn-bd:   #4a3718;
+    --danger-bg:    #2d1416;  --danger-fg: #f87171;  --danger-bd: #4d2124;
+    --info-bg:      #131f35;  --info-fg:   #7aa5f5;  --info-bd:   #223354;
+
+    --shadow-sm:    0 1px 2px rgba(0, 0, 0, .3);
+    --shadow-md:    0 4px 12px rgba(0, 0, 0, .38);
+
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] {
+  --bg:           #0f141b;
+  --surface:      #161c25;
+  --surface-alt:  #1b222c;
+  --fg:           #e6eaf0;
+  --muted:        #90a0b5;
+  --line:         #27303c;
+  --line-soft:    #1f2730;
+
+  --accent:       #5b8def;
+  --accent-soft:  #1a2436;
+
+  --chip-bg:      #1f2733;
+  --chip-fg:      #a9b8cc;
+
+  --ok-bg:        #112a1c;  --ok-fg:     #4ade80;  --ok-bd:     #1e4330;
+  --warn-bg:      #2c2110;  --warn-fg:   #fbbf24;  --warn-bd:   #4a3718;
+  --danger-bg:    #2d1416;  --danger-fg: #f87171;  --danger-bd: #4d2124;
+  --info-bg:      #131f35;  --info-fg:   #7aa5f5;  --info-bd:   #223354;
+
+  --shadow-sm:    0 1px 2px rgba(0, 0, 0, .3);
+  --shadow-md:    0 4px 12px rgba(0, 0, 0, .38);
+
+  color-scheme: dark;
+}
+
+/* Controles de formulario — heredan el tema sin que cada pantalla lo repita. */
+input, select, textarea {
+  font-family: inherit;
+  font-size: 13.5px;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 7px 10px;
+  transition: border-color .15s, box-shadow .15s;
+}
+
+input:focus, select:focus, textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+input:disabled, select:disabled, textarea:disabled {
+  background: var(--surface-alt);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+::placeholder { color: var(--muted); opacity: .7; }
+
+/* En pantalla de teléfono las tablas se desplazan solas, sin arrastrar la página. */
+@media (max-width: 768px) {
+  body { -webkit-text-size-adjust: 100%; }
+}

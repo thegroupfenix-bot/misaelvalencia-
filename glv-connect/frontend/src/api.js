@@ -104,6 +104,21 @@ export const api = {
   setUserPosition:     (id, position_id, apply_default_role) =>
                          request("PATCH", `/access/users/${id}/position`, { position_id, apply_default_role }),
 
+  // Seguridad — funciones, segregación de funciones, dimensiones y auditoría
+  getFunctions:        ()            => request("GET",  "/access/functions"),
+  getPermissions:      ()            => request("GET",  "/access/permissions"),
+  setPositionFunctions:(id, functions, reason, accept_risk) =>
+                         request("PUT", `/access/positions/${id}/functions`, { functions, reason, accept_risk }),
+  setUserFunctions:    (id, body)    => request("PUT",  `/access/users/${id}/functions`, body),
+  getSodRisks:         ()            => request("GET",  "/access/sod/risks"),
+  getSodViolations:    ()            => request("GET",  "/access/sod/violations"),
+  runSodScan:          ()            => request("POST", "/access/sod/scan"),
+  simulateSod:         (body)        => request("POST", "/access/sod/simulate", body),
+  mitigateSodViolation:(id, body)    => request("POST", `/access/sod/violations/${id}/mitigate`, body),
+  getDimensions:       ()            => request("GET",  "/access/dimensions"),
+  setUserDimensions:   (id, dimensions) => request("PUT", `/access/users/${id}/dimensions`, { dimensions }),
+  getPermissionAudit:  (limit = 200) => request("GET",  `/access/audit?limit=${limit}`),
+
   // GOS Quote Leads — /quotes/* (advanced pipeline: agent assignment, full columns)
   getQuoteLeads:          (params = {}) => { const q = new URLSearchParams(params).toString(); return request("GET", `/quotes/leads${q ? `?${q}` : ""}`); },
   getQuoteLead:           (id)          => request("GET",   `/quotes/leads/${id}`),

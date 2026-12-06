@@ -9,6 +9,7 @@ import { PaymentSelector } from "./components/PaymentSelector.jsx";
 import { ChangePasswordModal } from "./components/ChangePasswordModal.jsx";
 import { AdminUsers } from "./components/AdminUsers.jsx";
 import { AccessControlPanel } from "./components/AccessControlPanel.jsx";
+import { SecurityPanel } from "./components/SecurityPanel.jsx";
 import { CommercialEngine } from "./components/CommercialEngine.jsx";
 import { PriceCenterView, PriceCenterModal } from "./components/PriceCenterView.jsx";
 import MediaCenter from "./components/MediaCenter.jsx";
@@ -283,6 +284,7 @@ function Portal() {
         {view === "usuarios"     && isDirector && <UsersPanel />}
         {view === "admin-users"  && isAdmin    && <AdminUsers showNotif={showNotif} />}
         {view === "admin-access" && isAdmin    && <AccessControlPanel user={user} showNotif={showNotif} />}
+        {view === "admin-security" && isAdmin  && <SecurityPanel user={user} showNotif={showNotif} />}
         {view === "admin-images" && isAdmin    && <ImageAdmin showNotif={showNotif} />}
         {view === "new-sco"      && <NewDocForm key={newDocKey} type="SCO" user={user} setView={safeSetView} showNotif={showNotif} />}
         {view === "new-fco"      && <NewDocForm key={newDocKey} type="FCO" user={user} setView={safeSetView} showNotif={showNotif} />}
@@ -520,6 +522,7 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
     ...(isAdmin ? [
       { id: "admin-users",  icon: "ti-user-cog", label: "Gestión Usuarios" },
       { id: "admin-access", icon: "ti-lock-cog", label: "Cargos y Accesos" },
+      { id: "admin-security", icon: "ti-shield-lock", label: "Seguridad" },
       { id: "admin-images", icon: "ti-photo",    label: "Imágenes Drive" },
     ] : []),
   ];
