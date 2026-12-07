@@ -726,3 +726,158 @@ test("un documento en pesos no necesita tasa, pero si la trae se lee", () => {
   assert.equal(malo.ok, false);
   assert.equal(malo.error, "EXCHANGE_RATE_INVALID");
 });
+
+// ─── GOS-40 · Lo que una nota NO puede hacerle a su factura ─────────────────
+//
+// LO QUE HABÍA, Y ESTABA BIEN
+//
+// La nota exige referencia, que el documento exista, que esté aceptado por la
+// DIAN y que haya un motivo. Las cuatro cosas correctas.
+//
+// LO QUE NO HABÍA: NADA RELACIONABA LAS CIFRAS
+//
+// Medido antes de escribir el arreglo, estas cuatro pasaban sin una queja:
+//
+//   · una nota crédito de 99.999.999 contra una factura de 1.000.000
+//   · una nota en dólares contra una factura en pesos
+//   · una nota a nombre de otro cliente
+//   · una nota con fecha ANTERIOR a la factura que corrige
+//
+// Ninguna de las cuatro es una regla de negocio: son aritmética y son
+// identidad, así que se bloquean.
+
+function facturaAceptada(over = {}) {
+  const r = mkDoc({ resolutionId: mkResolution(), clientName: "Cliente Nota",
+                    clientNit: "900111222", issueDate: "2026-12-01",
+                    currency: "COP",
+                    lines: [{ description: "Urea", quantity: 10, uom: "TM",
+                              unit_price: 100000, tax_rate: 0 }], ...over });
+  db.prepare("UPDATE fe_documents SET status = 'ACEPTADA_DIAN' WHERE id = ?").run(r.id);
+  return r;
+}
+
+const notaCredito = (facturaId, over = {}) => mkDoc({
+  docType: "NOTA_CREDITO", resolutionId: mkResolution(), referencesId: facturaId,
+  referenceReason: "error de precio", clientName: "Cliente Nota",
+  clientNit: "900111222", issueDate: "2026-12-02", currency: "COP",
+  lines: [{ description: "Devolución", quantity: 1, unit_price: 100000, tax_rate: 0 }],
+  ...over });
+
+test("una nota crédito NO puede devolver más de lo facturado", () => {
+  // El saldo de esa factura quedaría noventa y nueve millones NEGATIVO, y la
+  // contabilidad mostraría una deuda con el cliente que no existe.
+  const f = facturaAceptada();
+  const r = notaCredito(f.id, {
+    lines: [{ description: "Devolución", quantity: 1, unit_price: 99999999, tax_rate: 0 }] });
+
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "CREDIT_NOTE_EXCEEDS_INVOICE");
+  assert.equal(r.invoice_total, 1000000);
+  assert.match(r.detail, /saldo de la factura quedaría negativo/);
+});
+
+test("las notas crédito anteriores SE SUMAN, y es la mitad que importa", () => {
+  // Comprobar solo esta nota contra el total de la factura deja pasar el caso
+  // real: diez notas de 100.000 contra una factura de 1.000.000. Cada una pasa
+  // sola y entre todas devuelven el millón entero; la once ya devolvería más.
+  const f = facturaAceptada();
+  for (let i = 0; i < 10; i++) {
+    const n = notaCredito(f.id);
+    assert.equal(n.ok, true, `la nota ${i + 1} de 100.000 debería pasar`);
+  }
+  const once = notaCredito(f.id);
+  assert.equal(once.ok, false);
+  assert.equal(once.error, "CREDIT_NOTE_EXCEEDS_INVOICE");
+  assert.equal(once.notas_previas, 1000000);
+  assert.equal(once.acumulado, 1100000);
+});
+
+test("una nota ANULADA no cuenta en el acumulado", () => {
+  // Contarla bloquearía una corrección legítima por culpa de un intento fallido
+  // anterior: la nota anulada no acreditó nada.
+  const f = facturaAceptada();
+  const anulada = notaCredito(f.id, {
+    lines: [{ description: "Todo", quantity: 1, unit_price: 1000000, tax_rate: 0 }] });
+  assert.equal(anulada.ok, true);
+  db.prepare("UPDATE fe_documents SET status = 'ANULADA' WHERE id = ?").run(anulada.id);
+
+  const nueva = notaCredito(f.id);
+  assert.equal(nueva.ok, true, "la nota anulada no debería estorbar");
+});
+
+test("la nota DÉBITO no lleva tope, y es a propósito", () => {
+  // Sube el valor de la factura: un flete que subió o una diferencia de peso en
+  // el puerto pueden sumar cualquier cifra. Poner un tope ahí SÍ sería inventar
+  // una regla de negocio.
+  const f = facturaAceptada();
+  const r = mkDoc({ docType: "NOTA_DEBITO", resolutionId: mkResolution(),
+    referencesId: f.id, referenceReason: "el flete subió", clientName: "Cliente Nota",
+    clientNit: "900111222", issueDate: "2026-12-02", currency: "COP",
+    lines: [{ description: "Flete", quantity: 1, unit_price: 50000000, tax_rate: 0 }] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+});
+
+test("una nota en otra moneda no corrige nada", () => {
+  // La nota diría 100 y la factura 1.000.000, y no habría nada que relacione
+  // las dos cifras. Convertirla con la tasa sería peor: la corrección quedaría
+  // dependiendo de qué tasa usó quien la emitió.
+  const f = facturaAceptada();
+  const r = notaCredito(f.id, { currency: "USD", exchangeRate: 4000,
+    lines: [{ description: "Dev", quantity: 1, unit_price: 100, tax_rate: 0 }] });
+
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "NOTE_CURRENCY_MISMATCH");
+  assert.equal(r.invoice_currency, "COP");
+});
+
+test("una nota crédito a otro cliente le abona a quien no le facturaron", () => {
+  const f = facturaAceptada();
+  const r = notaCredito(f.id, { clientNit: "800999888" });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "NOTE_CLIENT_MISMATCH");
+  assert.equal(r.invoice_nit, "900111222");
+});
+
+test("se compara el NIT y no el NOMBRE, y la diferencia importa", () => {
+  // El nombre cambia por un error de dedo o por una razón social nueva; el NIT
+  // no. Bloquear por nombre rechazaría correcciones legítimas.
+  const f = facturaAceptada();
+  const r = notaCredito(f.id, { clientName: "CLIENTE NOTA S.A.S." });
+  assert.equal(r.ok, true, "mismo NIT, nombre escrito distinto: pasa");
+});
+
+test("sin NIT en la factura no se bloquea por cliente", () => {
+  // Hay ventas sin NIT. Si la factura no lo tiene, no hay con qué comparar, y
+  // bloquear ahí sería impedir toda corrección de esas facturas.
+  const f = facturaAceptada({ clientNit: null });
+  const r = notaCredito(f.id, { clientNit: "800999888" });
+  assert.equal(r.ok, true);
+});
+
+test("una nota no puede tener fecha anterior a la factura que corrige", () => {
+  const f = facturaAceptada();
+  const r = notaCredito(f.id, { issueDate: "2026-11-01" });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "NOTE_BEFORE_INVOICE");
+  assert.equal(r.invoice_date, "2026-12-01");
+});
+
+test("una nota del MISMO día que la factura sí pasa", () => {
+  // El borde: corregir el mismo día es normal —se detecta el error antes de
+  // cerrar—. Si el límite fuera estricto, ese caso se escaparía y nadie
+  // entendería por qué.
+  const f = facturaAceptada();
+  const r = notaCredito(f.id, { issueDate: "2026-12-01" });
+  assert.equal(r.ok, true);
+});
+
+test("una nota crédito por el total exacto de la factura pasa", () => {
+  // El otro borde, y el más común de todos: anular una venta entera. Si el tope
+  // fuera estricto, la devolución completa se rechazaría.
+  const f = facturaAceptada();
+  const r = notaCredito(f.id, {
+    lines: [{ description: "Devolución total", quantity: 10, uom: "TM",
+              unit_price: 100000, tax_rate: 0 }] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.total, 1000000);
+});

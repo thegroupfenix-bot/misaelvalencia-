@@ -323,7 +323,35 @@ test("DETECTOR DE FUGAS: ninguna consulta toca una tabla con alcance sin filtrar
 //                   lógica ni sabe de funciones. Pero una comprobación que de
 //                   verdad protege a una consulta está escrita junto a ella, y
 //                   no cincuenta líneas más arriba.
-const DEUDA_ALCANCE_HEREDADO = 62;
+//   62 -> 63  (2026-12-07, GOS-40) El tope del acumulado de notas crédito.
+//
+//                   Una sola consulta nueva: la suma de las notas crédito
+//                   anteriores contra la misma factura, que es lo que impide que
+//                   cinco notas de 300.000 devuelvan millón y medio sobre una
+//                   factura de un millón. Sin ella el tope se comprueba nota por
+//                   nota y el caso real se escapa.
+//
+//                   LO QUE SÍ HICE ANTES DE SUBIR EL TOPE
+//
+//                   El arreglo traía TRES consultas nuevas. Dos eran duplicados
+//                   de una que ya existía: `SELECT id, status FROM fe_documents`
+//                   se ensanchó a `SELECT *` y se reusa para la moneda, el NIT,
+//                   la fecha y el total. De 65 quedó en 63.
+//
+//                   POR QUÉ ESTA SE QUEDA
+//
+//                   `fe_documents` no tiene columna de organización: la hereda de
+//                   `operations_spine`, y `createDocument` no recibe el usuario.
+//                   Pero la suma está acotada a `references_id = ?`, es decir a
+//                   las notas de UNA factura, y a esa factura solo se llega
+//                   pasando las comprobaciones de referencia. No hay forma de
+//                   usarla para leer notas de otra organización.
+//
+//                   Es el caso en que la heurística tiene razón en general y la
+//                   consulta es segura en particular. Lo subo con el motivo
+//                   escrito en lugar de inventarle una comprobación de alcance
+//                   que no protegería nada.
+const DEUDA_ALCANCE_HEREDADO = 63;
 
 test("DETECTOR HEREDADO: la deuda de alcance no crece", () => {
   // La fuga que el detector original no vio: las tablas hijas no tienen

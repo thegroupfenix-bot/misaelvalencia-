@@ -449,20 +449,78 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
     exchangeRate = tasa.value;
   }
 
+  // La factura referida se lee UNA vez y se reusa en las comprobaciones de la
+  // nota y en el tope del acumulado.
+  let facturaReferida = null;
+
   // Una nota crédito o débito siempre referencia el documento que corrige.
   if (["NOTA_CREDITO", "NOTA_DEBITO"].includes(docType)) {
     if (!referencesId) {
       return { ok: false, error: "REFERENCE_REQUIRED",
                detail: "Una nota debe referenciar el documento que corrige." };
     }
-    const ref = db.prepare("SELECT id, status FROM fe_documents WHERE id = ?").get(referencesId);
+    // `SELECT *` y no `id, status`: las comprobaciones de abajo necesitan la
+    // moneda, el NIT y la fecha de la factura. Una consulta que trae todo lo que
+    // hace falta en lugar de tres que traen un campo cada una — y el detector de
+    // alcance heredado cuenta consultas, así que tres habrían sido tres deudas.
+    const ref = db.prepare("SELECT * FROM fe_documents WHERE id = ?").get(referencesId);
     if (!ref) return { ok: false, error: "REFERENCED_DOC_NOT_FOUND" };
+    facturaReferida = ref;
     if (!["ACEPTADA_DIAN", "NOTIFICADA", "ACUSADA", "ACEPTADA_TACITA",
           "ACEPTADA_EXPRESA", "RECLAMADA"].includes(ref.status)) {
       return { ok: false, error: "REFERENCED_DOC_NOT_ACCEPTED", status: ref.status,
                detail: "Solo se corrige un documento ya aceptado por la DIAN." };
     }
     if (!referenceReason) return { ok: false, error: "REFERENCE_REASON_REQUIRED" };
+
+    // ─── GOS-40 · Lo que una nota NO puede hacerle a su factura ─────────────
+    //
+    // Lo que había: la nota exige referencia, que el documento exista, que esté
+    // aceptado y que haya un motivo. Todo correcto, y nada relaciona las dos
+    // CIFRAS. Medido antes de escribir esto, las cuatro cosas pasaban:
+    //
+    //   · una nota crédito de 99.999.999 contra una factura de 1.000.000
+    //   · una nota en dólares contra una factura en pesos
+    //   · una nota a nombre de otro cliente
+    //   · una nota con fecha ANTERIOR a la factura que corrige
+    //
+    // Las cuatro se bloquean, y ninguna es una regla de negocio que me toque
+    // inventar: son aritmética y son identidad.
+    // LA MONEDA. Una nota en otra moneda no corrige nada: la nota dice 100 y la
+    // factura 1.000.000, y no hay nada que relacione las dos cifras. Se podría
+    // convertir con la tasa, y sería peor: la corrección quedaría dependiendo de
+    // qué tasa usó quien la emitió.
+    if (String(currency) !== String(ref.currency)) {
+      return { ok: false, error: "NOTE_CURRENCY_MISMATCH",
+               note_currency: currency, invoice_currency: ref.currency,
+               detail: `La nota va en ${currency} y la factura que corrige en ` +
+                       `${ref.currency}. Una nota corrige en la misma ` +
+                       `moneda: convertirla dejaría la corrección dependiendo de ` +
+                       `qué tasa usó quien la emitió.` };
+    }
+
+    // EL CLIENTE. Se compara el NIT y no el nombre: el nombre cambia por un
+    // error de dedo o una razón social nueva, el NIT no. Si la factura no tiene
+    // NIT —hay ventas sin él— no se bloquea, porque no habría con qué comparar.
+    if (ref.client_nit && clientNit &&
+        String(ref.client_nit).trim() !== String(clientNit).trim()) {
+      return { ok: false, error: "NOTE_CLIENT_MISMATCH",
+               note_nit: clientNit, invoice_nit: ref.client_nit,
+               detail: `La nota está a nombre de ${clientNit} y la factura de ` +
+                       `${ref.client_nit}. Una nota crédito a otro cliente ` +
+                       `le abona a quien no le facturaron.` };
+    }
+
+    // LA FECHA. Una corrección no puede ser anterior a lo que corrige. Se
+    // compara con la fecha de la OPERACIÓN, no con el reloj del servidor, que
+    // corre en UTC mientras la operación está en UTC−5.
+    if (String(issueDate).slice(0, 10) < String(ref.issue_date).slice(0, 10)) {
+      return { ok: false, error: "NOTE_BEFORE_INVOICE",
+               note_date: issueDate, invoice_date: ref.issue_date,
+               detail: `La nota tiene fecha ${issueDate} y la factura que corrige ` +
+                       `es del ${ref.issue_date}. Una corrección no puede ` +
+                       `ser anterior a lo que corrige.` };
+    }
   }
 
   // Doble envío: la clave de idempotencia.
@@ -499,6 +557,55 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
   const t = computeTotals(lines, currency);
   if (t.ok === false) return t;
   const total = round(t.total - (Number(withholdings) || 0));
+
+  // ─── GOS-40 · Una nota crédito no puede devolver más de lo facturado ──────
+  //
+  // Es aritmética y no una regla de negocio: no se puede acreditar lo que no se
+  // cobró. Una nota crédito de 99.999.999 contra una factura de 1.000.000 deja
+  // el saldo de esa factura noventa y nueve millones NEGATIVO, y la
+  // contabilidad muestra una deuda con el cliente que no existe.
+  //
+  // SE SUMAN LAS NOTAS ANTERIORES, y es la mitad que importa.
+  //
+  // Comprobar solo esta nota contra el total de la factura deja pasar el caso
+  // real: cinco notas de 300.000 contra una factura de 1.000.000. Cada una pasa
+  // sola y entre todas devuelven millón y medio. El tope es sobre lo ACUMULADO.
+  //
+  // La nota DÉBITO no lleva tope: sube el valor de la factura, y un flete que
+  // subió o una diferencia de peso en el puerto pueden sumar cualquier cifra.
+  // Poner un tope ahí sí sería inventar una regla.
+  if (docType === "NOTA_CREDITO") {
+    const ref = facturaReferida;   // ya leída arriba: no se consulta otra vez
+
+    // Solo cuentan las notas que siguen vivas. Una nota anulada o rechazada no
+    // acredita nada, y contarla bloquearía una corrección legítima por culpa de
+    // un intento fallido anterior.
+    const previas = db.prepare(`SELECT COALESCE(SUM(total), 0) acumulado
+        FROM fe_documents
+       WHERE references_id = ? AND doc_type = 'NOTA_CREDITO'
+         AND status NOT IN ('ANULADA', 'RECHAZADA_DIAN')`).get(referencesId);
+
+    // Se suma con el motor de dinero y no con `+`: los totales salen de columnas
+    // REAL y sumarlos en punto flotante arrastra el error de cada término. Un
+    // tope que se pasa por un centavo de ruido binario es un tope que rechaza
+    // una nota correcta.
+    const acumulado = M.toDecimal(M.sumRates([previas.acumulado, total], ref.currency, 2));
+
+    if (acumulado > Number(ref.total)) {
+      return { ok: false, error: "CREDIT_NOTE_EXCEEDS_INVOICE",
+               invoice_total: Number(ref.total),
+               notas_previas: Number(previas.acumulado),
+               esta_nota: total, acumulado,
+               detail: `Esta nota crédito deja el acumulado en ${acumulado} sobre ` +
+                       `una factura de ${ref.total}` +
+                       (Number(previas.acumulado) > 0
+                         ? ` (ya había ${previas.acumulado} en notas anteriores)`
+                         : "") +
+                       `. No se puede acreditar más de lo que se cobró: el saldo ` +
+                       `de la factura quedaría negativo y la contabilidad mostraría ` +
+                       `una deuda con el cliente que no existe.` };
+    }
+  }
 
   // LA CLAVE SE ESCRIBE DENTRO DEL INSERT, Y NO DESPUÉS
   //

@@ -114,6 +114,25 @@ baja el valor de una factura ya emitida, la débito lo sube. Sin la débito, un
 flete que subió después de facturar o una diferencia de peso en el puerto no
 tienen cómo cobrarse sobre la factura original.
 
+**ESTADO (2026-12-07): las dos existen, y se les cerró la integridad.** Los dos
+tipos estaban en el sistema con su referencia obligatoria, el documento referido
+tenía que estar aceptado por la DIAN y el motivo era obligatorio. Lo que **no**
+había era nada que relacionara las CIFRAS. Medido antes del arreglo, estas cuatro
+pasaban sin una queja:
+
+- una nota crédito de 99.999.999 contra una factura de 1.000.000
+- una nota en dólares contra una factura en pesos
+- una nota a nombre de otro cliente
+- una nota con fecha anterior a la factura que corrige
+
+Las cuatro se bloquean, y el tope de la nota crédito es sobre el **acumulado**:
+diez notas de 100.000 contra una factura de 1.000.000 pasan y la once no. Sin
+eso, comprobar nota por nota deja escapar el caso real.
+
+La nota **débito no lleva tope**, a propósito: sube el valor de la factura y un
+flete que subió puede sumar cualquier cifra. Poner un tope ahí sí sería inventar
+una regla de negocio.
+
 **RADIAN** registra la factura como título valor, que es lo que permite
 negociarla o descontarla en un banco. Si GLV alguna vez va a factoring —cobrar
 hoy una factura a 90 días— sin RADIAN esa factura no es negociable. **Pregunta:
