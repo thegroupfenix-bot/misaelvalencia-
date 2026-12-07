@@ -536,3 +536,43 @@ el proveedor se desincronizaron.
 - ¿Descuentan facturas? (decide si hace falta RADIAN)
 - ¿La operación de Brasil ya factura por algún sistema?
 - ¿Los metadatos de GPS y fecha de los JPG se conservan o se borran?
+
+---
+
+## GOS-38 · Preguntas que dejó la pantalla de firmas (2026-12-07)
+
+### ¿Quién puede firmar QUÉ? — decisión de negocio, pendiente
+
+La pantalla ofrece como destinatarios a quien tenga nivel igual o mayor que
+quien envía, y la firma valida que la calidad declarada sea una que la persona
+tenga (rol, cargo o autoridad de TEMIS). Eso es **orden de una lista y
+comprobación de identidad**, no una regla de autorización.
+
+Lo que falta decidir: si un permiso de trabajo en alturas lo puede firmar
+cualquiera cuyo cargo el sistema reconozca, o si hay cargos concretos por tipo
+de documento. Hoy el único formato con exigencia es el permiso de trabajo, y
+exige que la calidad sea **comprobada** —no cuál—.
+
+No lo asumo: las dos respuestas son defendibles y la segunda necesita una tabla
+de «qué cargo firma qué formato» que nadie ha pedido todavía.
+
+### Alcance de la búsqueda por clave de formulario — deuda anterior
+
+`services/einvoicing.js`, `porClaveDeFormulario`. La clave de idempotencia la
+genera el cliente y la búsqueda es global: una clave adivinable devolvería el
+número y el estado de la factura de otra organización.
+
+Arreglarlo necesita decidir de dónde sale la organización de un documento que
+todavía no existe. El vínculo con `operations_spine` se establece después de
+crear el documento, así que en el momento de la comprobación no hay a qué
+compararlo. Las salidas posibles: exigir `operationRef` al crear, o pasar la
+organización del usuario y guardarla en `fe_documents`. La segunda es la que se
+parece al resto del sistema, y es un cambio de esquema.
+
+### Numeración de la huella del documento electrónico — resuelto, pero con historia
+
+Los documentos creados antes de hoy tienen huella `v1`, que no es reproducible
+desde lo guardado. `GET /einvoicing/:id` los reporta `NO_VERIFICABLE` en lugar
+de acusarlos. Si alguna vez hace falta verificar los viejos, hay que recalcular
+su huella con el algoritmo nuevo y anotar que se hizo —lo cual **destruye** la
+poca garantía que tuvieran—. No se hace sin que alguien lo pida por escrito.

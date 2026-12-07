@@ -141,8 +141,32 @@ router.post("/permits/:id/close", requirePerm(M, "APROBAR"), (req, res) => {
 router.post("/permits/:id/cancel", requirePerm(M, "ANULAR"), (req, res) => {
   const { reason } = req.body || {};
   if (!reason) return bad(res, "REASON_REQUIRED");
-  const p = db.prepare("SELECT id, status FROM sst_work_permits WHERE id = ?").get(req.params.id);
+  const p = db.prepare(
+    "SELECT id, status, closed_at, permit_number FROM sst_work_permits WHERE id = ?")
+    .get(req.params.id);
   if (!p) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+
+  // Defecto 56 · Un permiso CERRADO no se anula.
+  //
+  // `cancel` no miraba el estado. Un permiso cerrado —el trabajo se hizo y se
+  // firmó la constancia— pasaba a ANULADO, que es el estado de lo que NUNCA se
+  // ejecutó, y conservaba su `closed_at`: quedaba anulado y cerrado a la vez.
+  //
+  // Lo que desaparece con eso es el registro de que el trabajo se hizo, y es
+  // justo el papel que se presenta en una investigación de accidente. Si se
+  // cerró por error, el camino es una corrección anotada, no borrar el hecho.
+  if (p.status === "CERRADO") {
+    return res.status(409).json({ ok: false, error: "PERMISO_CERRADO",
+      status: p.status, closed_at: p.closed_at,
+      detail: `El permiso ${p.permit_number} está cerrado: el trabajo se hizo. ` +
+              `Anularlo lo pondría en el estado de lo que nunca se ejecutó y ` +
+              `borraría el registro que se presenta en una investigación. ` +
+              `Si se cerró por error, corríjalo con una anotación.` });
+  }
+  if (p.status === "ANULADO") {
+    return res.status(409).json({ ok: false, error: "YA_ANULADO", status: p.status });
+  }
+
   db.prepare("UPDATE sst_work_permits SET status = 'ANULADO', cancel_reason = ? WHERE id = ?")
     .run(reason, p.id);
   audit(req, "SST_PERMIT_CANCEL", "sst_work_permit", p.id, { reason });

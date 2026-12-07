@@ -258,36 +258,47 @@ describe("corregir después de aprobar, en los módulos de cumplimiento", () => 
     assert.equal(b.body.error, "NOT_OPEN");
   });
 
-  test("DEFECTO 56: un permiso CERRADO se puede anular después, y queda sin cerrar",
-    async () => {
-      // `cancel` no mira el estado. Un permiso cerrado —el trabajo ya se hizo
-      // y se firmó la constancia— pasa a ANULADO, que es el estado de lo que
-      // nunca se ejecutó. El registro del trabajo realizado desaparece.
-      const p = await call("POST", "/sst/permits", { token: ADMIN.token, body: {
-        permit_type: "TRABAJO_CALIENTE", task: "Corte de tubería",
-        valid_from: "2026-07-02T07:00", valid_until: "2026-07-02T15:00",
-        hot_work_guard: "Ana Gómez" }});
-      await call("POST", `/sst/permits/${p.body.id}/close`, { token: ADMIN.token });
-      const r = await call("POST", `/sst/permits/${p.body.id}/cancel`, { token: ADMIN.token,
-        body: { reason: "Me equivoqué de permiso" } });
-      assert.equal(r.status, 200, JSON.stringify(r.body));
-      const fila = db.prepare("SELECT status, closed_at FROM sst_work_permits WHERE id = ?")
-                     .get(p.body.id);
-      assert.equal(fila.status, "ANULADO");
-      assert.ok(fila.closed_at, "sigue teniendo fecha de cierre: anulado Y cerrado a la vez");
-    });
+  // DEFECTO 56 · CERRADO.
+  //
+  // `cancel` no miraba el estado. Un permiso cerrado —el trabajo ya se hizo y
+  // se firmó la constancia— pasaba a ANULADO, que es el estado de lo que nunca
+  // se ejecutó, y conservaba su `closed_at`: anulado Y cerrado a la vez. El
+  // registro del trabajo realizado desaparecía, y es el que se presenta en una
+  // investigación de accidente.
+  //
+  // Esta prueba describía el defecto; ahora describe el arreglo. La de abajo
+  // estaba omitida esperando la decisión, y corre.
+  test("REPARADO: un permiso CERRADO ya no se puede anular", async () => {
+    const p = await call("POST", "/sst/permits", { token: ADMIN.token, body: {
+      permit_type: "TRABAJO_CALIENTE", task: "Corte de tubería",
+      valid_from: "2026-07-02T07:00", valid_until: "2026-07-02T15:00",
+      hot_work_guard: "Ana Gómez" }});
+    await call("POST", `/sst/permits/${p.body.id}/close`, { token: ADMIN.token });
+    const r = await call("POST", `/sst/permits/${p.body.id}/cancel`, { token: ADMIN.token,
+      body: { reason: "Me equivoqué de permiso" } });
 
-  test("anular un permiso ya cerrado debería bloquearse",
-    { skip: "defecto 56 de la segunda pasada" }, async () => {
-      const p = await call("POST", "/sst/permits", { token: ADMIN.token, body: {
-        permit_type: "TRABAJO_CALIENTE", task: "Corte 2",
-        valid_from: "2026-07-03T07:00", valid_until: "2026-07-03T15:00",
-        hot_work_guard: "Ana Gómez" }});
-      await call("POST", `/sst/permits/${p.body.id}/close`, { token: ADMIN.token });
-      const r = await call("POST", `/sst/permits/${p.body.id}/cancel`, { token: ADMIN.token,
-        body: { reason: "x" } });
-      assert.equal(r.status, 400);
-    });
+    assert.equal(r.status, 409, JSON.stringify(r.body));
+    assert.equal(r.body.error, "PERMISO_CERRADO");
+
+    const fila = db.prepare("SELECT status, closed_at FROM sst_work_permits WHERE id = ?")
+                   .get(p.body.id);
+    assert.equal(fila.status, "CERRADO", "sigue cerrado, no en un estado mixto");
+    assert.ok(fila.closed_at, "y conserva la constancia de que el trabajo se hizo");
+  });
+
+  test("REPARADO: anular un permiso ya cerrado se bloquea", async () => {
+    const p = await call("POST", "/sst/permits", { token: ADMIN.token, body: {
+      permit_type: "TRABAJO_CALIENTE", task: "Corte 2",
+      valid_from: "2026-07-03T07:00", valid_until: "2026-07-03T15:00",
+      hot_work_guard: "Ana Gómez" }});
+    await call("POST", `/sst/permits/${p.body.id}/close`, { token: ADMIN.token });
+    const r = await call("POST", `/sst/permits/${p.body.id}/cancel`, { token: ADMIN.token,
+      body: { reason: "x" } });
+    // La auditoría esperaba 400. Es 409: el documento existe y la petición es
+    // válida; lo que impide la acción es el ESTADO en que está, que es
+    // justamente lo que significa un conflicto y no una petición mal formada.
+    assert.equal(r.status, 409);
+  });
 
   test("al menos la anulación deja rastro de quién y por qué", async () => {
     // Lo que sí está bien: el motivo es obligatorio y queda guardado, y la

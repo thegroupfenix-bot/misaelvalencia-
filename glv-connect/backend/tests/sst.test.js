@@ -213,6 +213,64 @@ test("anular un permiso exige motivo", async () => {
   assert.equal(r.body.error, "REASON_REQUIRED");
 });
 
+// Defecto 56 · Un permiso CERRADO no se anula.
+//
+// `cancel` no miraba el estado. Un permiso cerrado —el trabajo se hizo y se
+// firmó la constancia— pasaba a ANULADO, que es el estado de lo que NUNCA se
+// ejecutó, y conservaba su `closed_at`: quedaba anulado y cerrado a la vez.
+//
+// Lo que desaparece con eso es el registro de que el trabajo se hizo, que es
+// justo el papel que se presenta en una investigación de accidente.
+test("un permiso CERRADO no se puede anular: borraría el registro del trabajo", async () => {
+  const p = await call("POST", "/sst/permits", ADMIN, { permit_type: "TRABAJO_CALIENTE",
+    task: "Soldadura en tanque", hot_work_guard: "Luisa",
+    valid_from: "2026-12-06 08:00", valid_until: "2026-12-06 17:00" });
+  await call("POST", `/sst/permits/${p.body.id}/close`, ADMIN);
+
+  const r = await call("POST", `/sst/permits/${p.body.id}/cancel`, ADMIN,
+    { reason: "Me equivoqué" });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.error, "PERMISO_CERRADO");
+  assert.match(r.body.detail, /investigaci/i,
+    "el mensaje tiene que decir qué se pierde, o parece una traba arbitraria");
+
+  // Y el permiso sigue CERRADO, no en un estado mixto.
+  const fila = db.prepare(
+    "SELECT status, closed_at, cancel_reason FROM sst_work_permits WHERE id = ?")
+    .get(p.body.id);
+  assert.equal(fila.status, "CERRADO");
+  assert.ok(fila.closed_at, "conserva la constancia de que el trabajo se hizo");
+  assert.equal(fila.cancel_reason, null, "y no quedó un motivo de anulación suelto");
+});
+
+test("un permiso ABIERTO sí se anula, con motivo", async () => {
+  // La otra mitad: la guarda nueva no puede haber trabado el caso legítimo. Un
+  // permiso que se emitió y el trabajo no se hizo es exactamente lo que ANULADO
+  // significa.
+  const p = await call("POST", "/sst/permits", ADMIN, { permit_type: "TRABAJO_CALIENTE",
+    task: "Soldadura", hot_work_guard: "Ana",
+    valid_from: "2026-12-06 08:00", valid_until: "2026-12-06 17:00" });
+  const r = await call("POST", `/sst/permits/${p.body.id}/cancel`, ADMIN,
+    { reason: "Se suspendió la maniobra" });
+  assert.equal(r.status, 200);
+  assert.equal(db.prepare("SELECT status FROM sst_work_permits WHERE id = ?")
+    .get(p.body.id).status, "ANULADO");
+});
+
+test("un permiso ya anulado no se anula otra vez", async () => {
+  const p = await call("POST", "/sst/permits", ADMIN, { permit_type: "TRABAJO_CALIENTE",
+    task: "x", hot_work_guard: "Ana",
+    valid_from: "2026-12-06 08:00", valid_until: "2026-12-06 17:00" });
+  await call("POST", `/sst/permits/${p.body.id}/cancel`, ADMIN, { reason: "Primera" });
+  const r = await call("POST", `/sst/permits/${p.body.id}/cancel`, ADMIN, { reason: "Segunda" });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.error, "YA_ANULADO");
+  // Y el motivo original no se sobreescribe: el segundo intento no reescribe la
+  // historia del primero.
+  assert.equal(db.prepare("SELECT cancel_reason FROM sst_work_permits WHERE id = ?")
+    .get(p.body.id).cancel_reason, "Primera");
+});
+
 // ─── Matriz de peligros ──────────────────────────────────────────────────────
 
 test("los peligros de la operación portuaria vienen sembrados", async () => {

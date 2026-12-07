@@ -63,9 +63,48 @@ router.get("/", requirePerm(M, "VER"), guard((req, res) => {
 router.get("/:id", requirePerm(M, "VER"), guard((req, res) => {
   const doc = db.prepare("SELECT * FROM fe_documents WHERE id = ?").get(Number(req.params.id));
   if (!doc) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
-  res.json({ ok: true, document: doc,
-    lines: db.prepare("SELECT * FROM fe_document_lines WHERE document_id = ? ORDER BY sequence")
-             .all(doc.id),
+  const lines = db.prepare(
+    "SELECT * FROM fe_document_lines WHERE document_id = ? ORDER BY sequence").all(doc.id);
+
+  // Defecto 55 · La huella existía y NADIE la comparaba.
+  //
+  // `payload_hash` está para poder demostrar que lo guardado es lo que se envió.
+  // Se calculaba al crear y ahí se quedaba: si el contenido cambiaba —por SQL,
+  // por una corrección a mano, por un endpoint futuro— la huella seguía siendo
+  // la del contenido viejo y ninguna consulta la comparaba con nada. Era un
+  // campo que se llamaba integridad.
+  //
+  // Recalcular y comparar es la diferencia entre tener integridad y tener el
+  // nombre. Se devuelve en la misma consulta que el documento para que nadie
+  // tenga que acordarse de preguntar.
+  const recalculada = fe.payloadHash({ ...doc, lines });
+  const integridad = !doc.payload_hash
+    // Sin huella guardada no se puede decir que cuadre NI que no cuadre, y
+    // confundir «no sé» con «está bien» es justo lo peligroso: los documentos
+    // creados antes de que existiera el campo no tienen huella.
+    ? { estado: "SIN_HUELLA", cuadra: null,
+        detail: "Este documento no tiene huella guardada, así que no se puede " +
+                "verificar. No quiere decir que el contenido esté intacto." }
+    // Huella de un algoritmo anterior. La primera versión resumía las líneas
+    // calculadas y no era reproducible desde la base: compararla acusaría de
+    // alterado a un documento que nadie tocó, y un mecanismo de integridad que
+    // acusa en falso se desactiva en una semana.
+    : (doc.payload_hash_algo || null) !== fe.ALGO_HUELLA
+    ? { estado: "NO_VERIFICABLE", cuadra: null,
+        algoritmo_guardado: doc.payload_hash_algo || "v1",
+        algoritmo_actual: fe.ALGO_HUELLA,
+        detail: "La huella de este documento se calculó con una versión anterior " +
+                "que no se puede reproducir desde lo guardado. No se puede " +
+                "verificar, y tampoco se le acusa de nada." }
+    : doc.payload_hash === recalculada
+      ? { estado: "CUADRA", cuadra: true }
+      : { estado: "ALTERADO", cuadra: false,
+          huella_guardada: doc.payload_hash, huella_actual: recalculada,
+          detail: "El contenido guardado NO corresponde a la huella que se " +
+                  "calculó al crear el documento: cambió después. Si ya se " +
+                  "envió, lo enviado y lo guardado no son lo mismo." };
+
+  res.json({ ok: true, document: doc, lines, integridad,
     events: db.prepare("SELECT * FROM fe_events WHERE document_id = ? ORDER BY id DESC")
               .all(doc.id) });
 }));

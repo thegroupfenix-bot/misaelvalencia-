@@ -164,4 +164,17 @@ module.exports = function einvoicingSchema(db, safeAlter) {
     db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_fedoc_idem
              ON fe_documents(idempotency_key) WHERE idempotency_key IS NOT NULL`);
   } catch { /* el índice ya existe */ }
+
+  // Defecto 55 · Con qué algoritmo se calculó la huella.
+  //
+  // Hace falta porque la huella cambió de forma: la primera versión resumía las
+  // líneas calculadas y no era reproducible desde la base, así que un documento
+  // intacto daba «alterado». La nueva resume una proyección canónica.
+  //
+  // Sin esta columna, todos los documentos anteriores pasarían a decir
+  // «ALTERADO» el día del cambio, y eso es exactamente lo que no debe hacer un
+  // mecanismo de integridad: acusar a documentos que nadie tocó. Con la
+  // columna, un documento con huella vieja dice «no verificable» —que es la
+  // verdad— en lugar de acusarlo o absolverlo.
+  safeAlter("ALTER TABLE fe_documents ADD COLUMN payload_hash_algo TEXT");
 };

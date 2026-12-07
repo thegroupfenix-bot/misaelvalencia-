@@ -214,11 +214,90 @@ function computeTotals(lines, currency = "COP") {
            total:    M.toDecimal(M.add(subtotal, taxes)) };
 }
 
+// ─── La huella del documento ────────────────────────────────────────────────
+//
+// Defecto 55, y resultó peor de lo que decía la auditoría. Ésta decía que la
+// huella se calculaba y nadie la comparaba. Al escribir la comparación salió
+// que la huella NO ERA REPRODUCIBLE: un documento intacto daba «alterado».
+//
+// La causa: al crear se resumían las líneas CALCULADAS —los objetos que
+// `computeTotals` devuelve— y al verificar había que resumir las filas
+// GUARDADAS, que traen además `id` y `document_id`, con las columnas en el
+// orden del esquema y los números como los devuelve SQLite. Dos objetos
+// distintos del mismo documento, dos huellas distintas.
+//
+// Así que el campo no era «integridad sin consultar». Era un número que no
+// correspondía a nada verificable, y agregar la comparación sin probar el caso
+// normal habría puesto una alarma que suena en TODOS los documentos. La
+// encontró la primera prueba que escribí: la del documento sin tocar.
+//
+// Ahora se resume una PROYECCIÓN CANÓNICA: campos fijos, en orden fijo, con los
+// números normalizados. Da lo mismo si las líneas vienen del cálculo o de la
+// base.
+const ALGO_HUELLA = "v2";
+
+const numeroCanonico = (v) =>
+  v === null || v === undefined || v === "" ? null : Number(v);
+
+const lineaCanonica = (l) => [
+  // `id` y `document_id` quedan FUERA a propósito: no son parte del contenido
+  // del documento y cambian entre el cálculo y la fila guardada.
+  numeroCanonico(l.sequence),
+  l.code ?? null,
+  l.description ?? null,
+  numeroCanonico(l.quantity),
+  l.uom ?? null,
+  numeroCanonico(l.unit_price),
+  numeroCanonico(l.discount),
+  l.tax_code ?? null,
+  numeroCanonico(l.tax_rate),
+  numeroCanonico(l.tax_amount),
+  numeroCanonico(l.line_total),
+];
+
 function payloadHash(doc) {
+  const lineas = (doc.lines || [])
+    .map(lineaCanonica)
+    // El orden tiene que ser el mismo: la consulta las trae por `sequence` y el
+    // cálculo las produce en el orden del formulario. Si coincidieran por
+    // casualidad hoy, dejarían de coincidir el día que alguien agregue un
+    // ORDER BY distinto.
+    .sort((a, b) => Number(a[0]) - Number(b[0]));
+
   return crypto.createHash("sha256")
-    .update(JSON.stringify({ t: doc.doc_type, c: doc.client_nit, d: doc.issue_date,
-                             l: doc.lines, tot: doc.total })).digest("hex");
+    .update(JSON.stringify({
+      v: ALGO_HUELLA,
+      t: doc.doc_type ?? null,
+      c: doc.client_nit ?? null,
+      d: doc.issue_date ?? null,
+      cur: doc.currency ?? null,
+      tot: numeroCanonico(doc.total),
+      sub: numeroCanonico(doc.subtotal),
+      imp: numeroCanonico(doc.taxes),
+      ret: numeroCanonico(doc.withholdings),
+      l: lineas,
+    })).digest("hex");
 }
+
+// El documento que creó un envío anterior del MISMO formulario.
+//
+// Una sola consulta para los dos sitios que la necesitan —la comprobación
+// previa y el choque contra el índice único—, y no por ahorrar tres líneas: el
+// detector de alcance heredado cuenta cada consulta sobre una tabla hija sin
+// comprobación de organización, y una regla escrita dos veces es una regla que
+// alguien va a arreglar una sola vez.
+//
+// ALCANCE PENDIENTE —y lo anoto en lugar de arreglarlo a medias—
+//
+// Esta búsqueda es global: la clave viene del cliente, así que una clave
+// adivinable podría devolver el número y el estado de la factura de OTRA
+// organización. Es deuda anterior a este cambio y arreglarla necesita decidir
+// de dónde sale la organización de un documento que todavía no existe —hoy el
+// vínculo con `operations_spine` se establece después—. Queda en
+// docs/COLA_DE_TRABAJO.md y no lo decido yo.
+const porClaveDeFormulario = (clave) => db.prepare(
+  "SELECT id, full_number, status FROM fe_documents WHERE idempotency_key = ?")
+  .get(String(clave));
 
 function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, clientNit,
                           issueDate, currency = "COP", exchangeRate, lines = [],
@@ -304,9 +383,7 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
   //
   // Sin clave no se deduplica: adivinar sería volver al error anterior.
   if (idempotencyKey) {
-    const previo = db.prepare(
-      "SELECT id, full_number, status FROM fe_documents WHERE idempotency_key = ?")
-      .get(String(idempotencyKey));
+    const previo = porClaveDeFormulario(idempotencyKey);
 
     if (previo) {
       return { ok: true, id: previo.id, deduplicated: true,
@@ -321,15 +398,34 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
   if (t.ok === false) return t;
   const total = round(t.total - (Number(withholdings) || 0));
 
-  const id = db.transaction(() => {
+  // LA CLAVE SE ESCRIBE DENTRO DEL INSERT, Y NO DESPUÉS
+  //
+  // Estaba en un UPDATE posterior a la transacción, y eso dejaba abierta una
+  // ventana entre el SELECT de arriba y el momento en que la clave queda
+  // guardada. Dos peticiones simultáneas: las dos consultan y no ven nada, las
+  // dos insertan, y la segunda revienta contra el índice único AL PONER LA
+  // CLAVE —cuando su documento ya está confirmado—. Queda un borrador duplicado
+  // sin clave y el usuario ve un error 500, que es peor que las dos cosas que
+  // el arreglo original vino a evitar.
+  //
+  // NO ES ALCANZABLE HOY, y lo digo para no inflar el hallazgo: better-sqlite3
+  // es síncrono y el servidor corre un solo proceso, así que dos peticiones no
+  // se intercalan. Se vuelve alcanzable el día que haya un segundo proceso o
+  // con PostgreSQL —que el expediente de migración ya señala—, y cuesta mover
+  // una columna de sitio. Un índice único que atrapa el duplicado DESPUÉS de
+  // crearlo no es una garantía, es un informe de daños.
+  let id;
+  try {
+    id = db.transaction(() => {
     const info = db.prepare(`INSERT INTO fe_documents
       (doc_type, resolution_id, client_name, client_nit, issue_date, currency,
        exchange_rate, subtotal, taxes, withholdings, total, references_id,
-       reference_reason, operation_ref, created_by)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(docType, resolutionId ?? null,
+       reference_reason, operation_ref, created_by, idempotency_key)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(docType, resolutionId ?? null,
       clientName, clientNit ?? null, issueDate, currency, exchangeRate ?? null,
       t.subtotal, t.taxes, Number(withholdings) || 0, total,
-      referencesId ?? null, referenceReason ?? null, operationRef ?? null, userId ?? null);
+      referencesId ?? null, referenceReason ?? null, operationRef ?? null, userId ?? null,
+      idempotencyKey ? String(idempotencyKey) : null);
 
     const ins = db.prepare(`INSERT INTO fe_document_lines
       (document_id, sequence, code, description, quantity, uom, unit_price,
@@ -339,12 +435,34 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
       l.description, l.quantity, l.uom || "TM", l.unit_price, l.discount,
       l.tax_code ?? null, l.tax_rate, l.tax_amount, l.line_total));
     return info.lastInsertRowid;
-  })();
+    })();
+  } catch (e) {
+    // Si el índice único rechaza la clave, el otro envío ganó la carrera. La
+    // respuesta correcta es la MISMA que arriba: devolver su documento. La
+    // transacción se deshizo entera, así que no quedó ningún borrador a medias.
+    //
+    // Se comprueba que la fila exista de verdad antes de darla por buena: un
+    // `UNIQUE` de otra columna no debe devolver un documento ajeno ni tragarse
+    // el error.
+    const choque = /UNIQUE/i.test(e.message) && /idempotency_key/i.test(e.message);
+    const previo = choque && idempotencyKey && porClaveDeFormulario(idempotencyKey);
+    if (previo) {
+      return { ok: true, id: previo.id, deduplicated: true, carrera: true,
+               full_number: previo.full_number, status: previo.status,
+               detail: "Este formulario se envió dos veces a la vez. Se devuelve " +
+                       "el documento que creó el primer envío; el segundo no " +
+                       "creó nada y no gastó consecutivo." };
+    }
+    throw e;
+  }
 
   const doc = db.prepare("SELECT * FROM fe_documents WHERE id = ?").get(id);
   const hash = payloadHash({ ...doc, lines: t.lines });
-  db.prepare("UPDATE fe_documents SET payload_hash = ?, idempotency_key = ? WHERE id = ?")
-    .run(hash, idempotencyKey ? String(idempotencyKey) : null, id);
+  // La huella sí va en un UPDATE: se calcula sobre la fila GUARDADA y no es una
+  // garantía de unicidad, así que no hay carrera que proteger. La clave sí lo
+  // era, y por eso se movió al INSERT.
+  db.prepare("UPDATE fe_documents SET payload_hash = ?, payload_hash_algo = ? WHERE id = ?")
+    .run(hash, ALGO_HUELLA, id);
 
   logEvent(id, "CREADO", null, `Documento ${docType} creado`);
   return { ok: true, id, ...t, total, payload_hash: hash };
@@ -563,5 +681,5 @@ module.exports = {
   canTransition, reserveNumber, resolutionHealth, computeTotals,
   createDocument, numberDocument, recordProviderNumber, transition, logEvent, storeFiles,
   MODO_NUMERACION, NUMERA_EL_PROVEEDOR,
-  stuckDocuments, payloadHash, round,
+  stuckDocuments, payloadHash, ALGO_HUELLA, round,
 };

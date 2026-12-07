@@ -889,11 +889,20 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
 - **Qué debería pasar:** antes de insertar, buscar un documento con la misma
   huella en estado BORRADOR; si existe, devolver su identificador. Es
   idempotencia, no deduplicación: la huella ya está calculada para esto.
-- **Estado:** anotado. Hay que decidir la ventana —¿el mismo día? ¿siempre?— y
-  qué pasa con dos facturas legítimamente iguales al mismo cliente el mismo
-  día, que existen.
-- **Recomendación:** idempotencia por huella mientras el documento esté en
-  BORRADOR, que es el estado en el que el duplicado no ha hecho daño todavía.
+- **Estado: CERRADO (2026-12-07).** La pregunta de la ventana no hubo que
+  contestarla: deduplicar por CONTENIDO era el camino equivocado —dos ventas
+  idénticas el mismo día son legítimas, y veintiséis pruebas lo delataron—. La
+  forma correcta es una clave que el cliente genera una vez por formulario
+  abierto y reenvía en cada intento: dos envíos del mismo formulario traen la
+  misma clave, dos ventas distintas traen claves distintas por idénticas que
+  sean sus cifras.
+- **Segunda pasada (2026-12-07):** la clave se escribía en un UPDATE posterior
+  a la transacción, dejando una ventana entre el SELECT y el guardado. Dos
+  peticiones simultáneas insertaban las dos y la segunda reventaba AL PONER LA
+  CLAVE, con su documento ya confirmado: borrador duplicado más error 500. No
+  era alcanzable —un proceso, better-sqlite3 síncrono— y se vuelve alcanzable
+  con PostgreSQL. La clave ahora viaja en el INSERT y el choque devuelve el
+  documento del primer envío.
 
 ### 32. El peso neto puede superar al bruto en un documento comercial — GRAVE
 
@@ -1092,9 +1101,20 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   —por SQL, por una corrección manual, por un endpoint futuro— la huella sigue
   siendo la del contenido viejo y **ningún endpoint la compara con el
   contenido**, así que el mecanismo de integridad no detecta nada.
-- **Recomendación:** que `GET /einvoicing/:id` devuelva si la huella cuadra con
-  el contenido. Es la diferencia entre tener integridad y tener un campo que se
-  llama así.
+- **Estado: CERRADO (2026-12-07), y era PEOR de lo descrito.** Al escribir la
+  comparación salió que la huella **no era reproducible**: se resumían las
+  líneas CALCULADAS al crear, y verificar exige resumir las filas GUARDADAS, que
+  traen además `id` y `document_id`. Un documento intacto daba «alterado». Lo
+  encontró la primera prueba escrita —la del documento sin tocar—, no la del
+  documento alterado.
+- **Lo que se hizo:** la huella resume una proyección canónica —campos fijos, en
+  orden fijo, números normalizados, líneas ordenadas por secuencia— que da lo
+  mismo si vienen del cálculo o de la base. `GET /einvoicing/:id` devuelve
+  `integridad` en cada consulta, con cuatro estados: CUADRA, ALTERADO,
+  SIN_HUELLA (no hay nada que comparar) y NO_VERIFICABLE (huella de la versión
+  anterior). Los dos últimos devuelven `cuadra: null` y no `false`: confundir
+  «no sé» con «está mal» acusaría a documentos que nadie tocó, y un mecanismo
+  de integridad que acusa en falso se desactiva en una semana.
 
 ### 56. Un permiso de trabajo CERRADO se puede anular después — GRAVE
 
@@ -1106,8 +1126,15 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   investigación de accidente.
 - **Lo que SÍ está bien:** el motivo es obligatorio, queda guardado y la acción
   entra en la bitácora de auditoría (ahora que la bitácora escribe, defecto 28).
-- **Recomendación:** bloquear la anulación de un permiso cerrado. Si se cerró
-  por error, el camino es una corrección anotada, no borrar el hecho.
+- **Estado: CERRADO (2026-12-07).** `POST /permits/:id/cancel` devuelve 409
+  PERMISO_CERRADO y el permiso conserva estado CERRADO y su `closed_at`. Un
+  permiso ya anulado devuelve 409 YA_ANULADO y no sobreescribe el motivo
+  original. El caso legítimo —anular un permiso ABIERTO cuyo trabajo no se
+  hizo— sigue funcionando, con motivo obligatorio.
+- **Nota sobre el código de estado:** la auditoría esperaba 400. Es 409: el
+  documento existe y la petición es válida; lo que impide la acción es el estado
+  en que está, que es lo que significa un conflicto y no una petición mal
+  formada.
 
 ### 35. Un hallazgo se abre con la fecha de cierre ya vencida — MENOR
 

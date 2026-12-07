@@ -318,6 +318,42 @@ test("la clave de idempotencia es única en la base", () => {
     .run("form-unico", b.id), /UNIQUE/);
 });
 
+test("la clave queda escrita por el INSERT, no por un UPDATE posterior", () => {
+  // POR QUÉ IMPORTA DÓNDE SE ESCRIBE LA CLAVE
+  //
+  // Estaba en un UPDATE posterior a la transacción. Entre el SELECT que busca
+  // un envío previo y el momento en que la clave queda guardada había una
+  // ventana: dos peticiones simultáneas consultan, ninguna ve nada, las dos
+  // insertan, y la segunda choca contra el índice único AL PONER LA CLAVE,
+  // cuando su documento ya está confirmado. Queda un borrador duplicado sin
+  // clave y el usuario ve un error 500: las dos cosas que la idempotencia vino
+  // a evitar, más una tercera.
+  //
+  // NO HAY PRUEBA QUE CORRA LA CARRERA, y es a propósito: better-sqlite3 es
+  // síncrono y el servidor corre un proceso solo, así que dos peticiones no se
+  // intercalan y una prueba que afirmara correrla estaría mintiendo. Lo que sí
+  // se puede verificar es que el índice ahora guarda el momento correcto: la
+  // clave viaja con el INSERT, así que el duplicado se rechaza ANTES de existir
+  // en lugar de después. Se vuelve alcanzable con un segundo proceso o con
+  // PostgreSQL, que el expediente de migración ya señala.
+  const d = mkDoc({ resolutionId: mkResolution(), idempotencyKey: "form-en-insert" });
+
+  // Si la clave viniera de un UPDATE posterior, el documento habría existido un
+  // instante sin ella. Que esté acá no lo demuestra por sí solo, así que lo que
+  // se comprueba es la consecuencia: insertar a mano una segunda fila con la
+  // misma clave falla, y falla en el INSERT.
+  assert.equal(db.prepare("SELECT idempotency_key FROM fe_documents WHERE id = ?")
+    .get(d.id).idempotency_key, "form-en-insert");
+
+  assert.throws(() => db.prepare(`INSERT INTO fe_documents
+      (doc_type, client_name, issue_date, currency, total, idempotency_key)
+    VALUES ('FACTURA','Cliente','2026-01-01','COP',100,'form-en-insert')`).run(),
+    /UNIQUE/, "el índice rechaza la fila en el INSERT, no después");
+
+  assert.equal(db.prepare("SELECT COUNT(*) c FROM fe_documents WHERE idempotency_key = ?")
+    .get("form-en-insert").c, 1, "y no quedó ningún duplicado a medias");
+});
+
 test("el índice UNIQUE no estorba a los documentos sin clave", () => {
   // El índice es parcial —solo cubre las claves no nulas— porque un documento
   // puede crearse sin clave y NULL no choca con NULL en SQLite. Si el índice
