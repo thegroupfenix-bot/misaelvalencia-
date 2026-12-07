@@ -787,3 +787,66 @@ test("el grado del lote se guarda con su escala", () => {
   assert.equal(row.marbling_scale, "BMS");
   assert.equal(row.marbling_grade, 9);
 });
+
+// ─── Segregación exigida al ejecutar, no solo detectada ─────────────────────
+//
+// El riesgo SOD_CERTIFICA_Y_LIBERA estaba en el catálogo y el motor lo
+// detectaba, pero eso es detección al CONCEDER funciones, no impedimento al
+// EJECUTAR. Se había presentado como un bloqueo y no lo era. Estas pruebas
+// fijan el bloqueo real.
+
+test("quien carga el certificado no libera el mismo lote", () => {
+  const u = db.prepare(`INSERT INTO users (username,password,role,name,email,active)
+    VALUES ('sod_ana','x','COMPLIANCE','Ana','ana@t.local',1)`).run().lastInsertRowid;
+
+  me.recordCertificate({ lotCode: "SOD-1", scheme: "HALAL", bodyCode: "CIRA",
+    certificateNumber: "H-SOD1", validUntil: FUTURO, userId: u });
+
+  const r = me.selfReleaseCheck({ lotCode: "SOD-1", userId: u, userRole: "COMPLIANCE" });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "CERTIFICA_Y_LIBERA");
+  assert.deepEqual(r.schemes, ["HALAL"]);
+  assert.match(r.detail, /necesita otra persona/);
+});
+
+test("otra persona sí puede liberar ese lote", () => {
+  const otro = db.prepare(`INSERT INTO users (username,password,role,name,email,active)
+    VALUES ('sod_beto','x','DIRECTOR','Beto','beto@t.local',1)`).run().lastInsertRowid;
+
+  assert.equal(me.selfReleaseCheck({ lotCode: "SOD-1", userId: otro,
+                                     userRole: "DIRECTOR" }).ok, true);
+});
+
+test("el control es sobre la persona y el lote, no sobre las funciones", () => {
+  // Aunque alguien tenga las dos funciones por una razón legítima —una
+  // empresa pequeña, un turno de noche— no puede verificar su propio trabajo
+  // sobre el mismo lote. Y sobre OTRO lote sí puede.
+  const u = db.prepare("SELECT id FROM users WHERE username='sod_ana'").get().id;
+  assert.equal(me.selfReleaseCheck({ lotCode: "SOD-OTRO", userId: u,
+                                     userRole: "COMPLIANCE" }).ok, true);
+});
+
+test("un lote sin certificados propios no bloquea", () => {
+  const u = db.prepare("SELECT id FROM users WHERE username='sod_beto'").get().id;
+  assert.equal(me.selfReleaseCheck({ lotCode: "SOD-1", userId: u }).ok, true);
+});
+
+test("el super usuario puede, pero queda señalado", () => {
+  // Concentra todo por definición del rol. Se le permite y se marca: un
+  // permiso que no deja rastro es indistinguible de un control que no existe.
+  const u = db.prepare(`INSERT INTO users (username,password,role,name,email,active)
+    VALUES ('sod_super','x','SUPER_ADMIN','Super','sup@t.local',1)`).run().lastInsertRowid;
+
+  me.recordCertificate({ lotCode: "SOD-2", scheme: "HALAL", bodyCode: "CIRA",
+    certificateNumber: "H-SOD2", validUntil: FUTURO, userId: u });
+
+  const r = me.selfReleaseCheck({ lotCode: "SOD-2", userId: u, userRole: "SUPER_ADMIN" });
+  assert.equal(r.ok, true);
+  assert.equal(r.override, "SUPER_ADMIN");
+  assert.deepEqual(r.schemes, ["HALAL"]);
+});
+
+test("sin lote o sin usuario el control no inventa un bloqueo", () => {
+  assert.equal(me.selfReleaseCheck({ lotCode: null, userId: 1 }).ok, true);
+  assert.equal(me.selfReleaseCheck({ lotCode: "SOD-1", userId: null }).ok, true);
+});

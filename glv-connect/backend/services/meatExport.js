@@ -432,6 +432,47 @@ function evaluateShipment({ destination, species, productCode = null,
   };
 }
 
+// ─── Segregación de funciones, exigida al ejecutar ──────────────────────────
+//
+// El riesgo SOD_CERTIFICA_Y_LIBERA estaba registrado en el catálogo y el motor
+// lo detectaba, pero eso es detección y aviso al CONCEDER funciones, no
+// impedimento al EJECUTAR. Nada bloqueaba que la misma persona cargara el
+// certificado y liberara el embarque.
+//
+// La distinción importa y se había presentado como más fuerte de lo que era:
+// un control detectivo encuentra el problema después, uno preventivo lo
+// impide. Para un certificado halal el momento de impedirlo es antes de
+// embarcar, no en el informe del mes siguiente.
+//
+// El control es sobre la PERSONA y el LOTE concretos, no sobre las funciones
+// que tenga: aunque alguien tenga las dos funciones por una razón legítima
+// —una empresa pequeña, un turno de noche— no puede verificar su propio
+// trabajo sobre el mismo lote.
+function selfReleaseCheck({ lotCode, userId, userRole }) {
+  if (!lotCode || userId == null) return { ok: true };
+
+  const propios = db.prepare(`
+    SELECT scheme_code, certificate_number FROM lot_certificates
+     WHERE lot_code = ? AND created_by = ? AND status = 'VIGENTE'`)
+    .all(lotCode, userId);
+
+  if (!propios.length) return { ok: true };
+
+  // El super usuario concentra todo por definición del rol. Se le permite,
+  // pero queda señalado para que la auditoría lo vea: un permiso que no deja
+  // rastro es indistinguible de un control que no existe.
+  if (userRole === "SUPER_ADMIN") {
+    return { ok: true, override: "SUPER_ADMIN",
+             schemes: propios.map(c => c.scheme_code) };
+  }
+
+  return { ok: false, error: "CERTIFICA_Y_LIBERA",
+           schemes: propios.map(c => c.scheme_code),
+           detail: `Quien carga el certificado no lo libera. Usted registró ` +
+                   `${propios.map(c => c.scheme_code).join(", ")} del lote ${lotCode}, ` +
+                   `así que la liberación necesita otra persona.` };
+}
+
 // Vista previa para la etapa de cotización: qué haría falta para poder
 // cotizar este destino, sin lote todavía.
 function quotePrecheck({ destination, species, plantCode = null,
@@ -464,5 +505,5 @@ module.exports = {
   requirementsFor, acceptedBodies,
   registerPlant, plantStatus,
   recordCertificate, certificatesFor,
-  evaluateShipment, quotePrecheck,
+  evaluateShipment, quotePrecheck, selfReleaseCheck,
 };

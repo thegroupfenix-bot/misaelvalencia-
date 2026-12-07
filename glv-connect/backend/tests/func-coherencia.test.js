@@ -1,0 +1,521 @@
+"use strict";
+// Coherencia entre módulos: dónde se pierde o se transforma un dato.
+//
+// Cada módulo cuadra consigo mismo —de eso ya hay pruebas— y el problema
+// aparece en las costuras: un importe que pasa de la cotización a la factura y
+// al costeo, un peso neto que sale de la báscula y tiene que ser el mismo en
+// la liquidación, un despacho que debería aparecer en el expediente.
+//
+// Lo que se busca no es un cálculo mal hecho: es un dato correcto que al
+// cruzar la frontera entre dos módulos se queda por el camino.
+
+const { test, before, after, describe } = require("node:test");
+const assert = require("node:assert/strict");
+
+process.env.DB_PATH = ":memory:";
+process.env.JWT_SECRET = "test-func-coherencia";
+process.env.NODE_ENV = "test";
+
+const H = require("./helpers/func-harness");
+const db = H.db;
+const M = require("../services/money");
+
+let srv, call;
+before(async () => {
+  const s = await H.start(H.makeApp());
+  srv = s.server;
+  call = H.client(s.base);
+});
+after(() => srv.close());
+
+const ADMIN = H.seed("coh_admin", "SUPER_ADMIN");
+const DIR   = H.seed("coh_dir",   "DIRECTOR");
+const CFO   = H.seed("coh_cfo",   "CFO");
+
+function resolucion() {
+  const ex = db.prepare("SELECT id FROM fe_resolutions WHERE prefix = 'COH'").get();
+  if (ex) return ex.id;
+  return db.prepare(`INSERT INTO fe_resolutions
+    (resolution_no, prefix, number_from, number_to, current_number, valid_from, valid_until, active)
+    VALUES ('COH-1','COH', 1, 100000, 0, '2020-01-01', '2099-12-31', 1)`)
+    .run().lastInsertRowid;
+}
+
+// ─── El importe de punta a punta ─────────────────────────────────────────────
+
+describe("el importe que pasa de costeo a factura cuadra", () => {
+  test("el precio de venta del costeo por las toneladas es el subtotal de la factura", async () => {
+    const costeo = await call("POST", "/agro/costing", { token: CFO.token, body: {
+      fobUsdT: 455, freightUsdT: 62, insurancePct: 0.4, incoterm: "FOB",
+      trm: 4215.73, tariffPct: 5, vatPct: 19, portCostCopT: 51300,
+      storageCopT: 28700, shrinkagePct: 1.2, inlandFreightCopT: 102400, marginPct: 14 }});
+    assert.equal(costeo.status, 200, JSON.stringify(costeo.body));
+
+    const toneladas = 27.455;
+    const factura = await call("POST", "/einvoicing", { token: CFO.token, body: {
+      resolutionId: resolucion(), clientName: "Coherencia SAS", issueDate: "2026-02-10",
+      currency: "COP",
+      lines: [{ description: "Urea", quantity: toneladas, uom: "TM",
+                unit_price: costeo.body.sale_price_cop_t, tax_rate: 0 }] }});
+    assert.equal(factura.status, 200, JSON.stringify(factura.body));
+
+    // El cruce se hace con la misma aritmética entera que usa el módulo de
+    // dinero: multiplicar en flotante y comparar con el resultado entero daría
+    // una diferencia de centavos que no significa nada.
+    const esperado = M.toDecimal(M.lineTotal({
+      unitPrice: costeo.body.sale_price_cop_t, quantity: toneladas, currency: "COP" }));
+    assert.equal(factura.body.subtotal, esperado);
+  });
+
+  test("lo guardado en la base es lo que respondió la emisión", async () => {
+    const factura = await call("POST", "/einvoicing", { token: CFO.token, body: {
+      resolutionId: resolucion(), clientName: "Guardado SAS", issueDate: "2026-02-11",
+      lines: [{ description: "Fosfato", quantity: 12.345, uom: "TM",
+                unit_price: 1_872_450.37, tax_rate: 19 }] }});
+    assert.equal(factura.status, 200, JSON.stringify(factura.body));
+
+    const fila = db.prepare("SELECT subtotal, taxes, total FROM fe_documents WHERE id = ?")
+                   .get(factura.body.id);
+    assert.equal(fila.subtotal, factura.body.subtotal);
+    assert.equal(fila.taxes, factura.body.taxes);
+    assert.equal(fila.total, factura.body.total);
+    // Y el total es exactamente subtotal más impuestos, sin arrastre.
+    assert.equal(M.toDecimal(M.add(M.fromDecimal(fila.subtotal, "COP"),
+                                   M.fromDecimal(fila.taxes, "COP"))), fila.total);
+  });
+
+  test("la suma de las líneas guardadas es el subtotal del documento", async () => {
+    const lines = Array.from({ length: 37 }, (_, i) => ({
+      description: `Renglón ${i}`, quantity: 1 + i / 7, uom: "TM",
+      unit_price: 333_333.33 + i, tax_rate: i % 2 ? 19 : 5 }));
+    const factura = await call("POST", "/einvoicing", { token: CFO.token, body: {
+      resolutionId: resolucion(), clientName: "Muchas líneas SAS",
+      issueDate: "2026-02-12", lines }});
+    assert.equal(factura.status, 200, JSON.stringify(factura.body));
+
+    const guardadas = db.prepare(
+      "SELECT line_total, tax_amount FROM fe_document_lines WHERE document_id = ?")
+      .all(factura.body.id);
+    assert.equal(guardadas.length, 37);
+    const sumaLineas = M.sum(guardadas.map(l => M.fromDecimal(l.line_total, "COP")), "COP");
+    assert.equal(M.toDecimal(sumaLineas), factura.body.total);
+    const sumaIva = M.sum(guardadas.map(l => M.fromDecimal(l.tax_amount, "COP")), "COP");
+    assert.equal(M.toDecimal(sumaIva), factura.body.taxes);
+  });
+
+  test("una nota crédito no puede corregir por más de lo facturado sin que nadie lo note",
+       { skip: "defecto 14 del informe" }, async () => {
+    const base = await call("POST", "/einvoicing", { token: CFO.token, body: {
+      resolutionId: resolucion(), clientName: "Nota SAS", issueDate: "2026-02-13",
+      lines: [{ description: "Servicio", quantity: 1, unit_price: 1_000_000, tax_rate: 19 }] }});
+    await call("POST", `/einvoicing/${base.body.id}/number`, { token: ADMIN.token });
+    for (const to of ["ENVIANDO", "ACEPTADA_DIAN"]) {
+      await call("POST", `/einvoicing/${base.body.id}/transition`, { token: ADMIN.token,
+        body: { toStatus: to } });
+    }
+    const nota = await call("POST", "/einvoicing", { token: CFO.token, body: {
+      docType: "NOTA_CREDITO", referencesId: base.body.id,
+      referenceReason: "anulación total", resolutionId: resolucion(),
+      clientName: "Nota SAS", issueDate: "2026-02-14",
+      lines: [{ description: "Servicio", quantity: 1, unit_price: 50_000_000, tax_rate: 19 }] }});
+    assert.equal(nota.status, 400, "una nota por cincuenta veces lo facturado no debería pasar");
+  });
+});
+
+// ─── El peso neto de punta a punta ───────────────────────────────────────────
+
+describe("el peso neto de la báscula es el mismo en todas partes", () => {
+  test("el neto del tiquete es bruto menos tara en los dos órdenes de pesaje", async () => {
+    const scale = db.prepare("SELECT id FROM port_scales LIMIT 1").get();
+
+    // Camión que entra vacío: primero tara, después bruto.
+    const cargue = await call("POST", "/port-ops/tickets", { token: ADMIN.token,
+      body: { scale_id: scale.id, operation_kind: "CARGUE", weigh_type: "TARA",
+              weight_kg: 14_820.5 } });
+    const cerradoCargue = await call("POST", `/port-ops/tickets/${cargue.body.id}/close`,
+      { token: ADMIN.token, body: { weight_kg: 47_630.25 } });
+    assert.equal(cerradoCargue.body.net_kg, 32_809.75);
+
+    // Camión que entra cargado: primero bruto, después tara.
+    const descargue = await call("POST", "/port-ops/tickets", { token: ADMIN.token,
+      body: { scale_id: scale.id, operation_kind: "DESCARGUE", weigh_type: "BRUTO",
+              weight_kg: 47_630.25 } });
+    const cerradoDesc = await call("POST", `/port-ops/tickets/${descargue.body.id}/close`,
+      { token: ADMIN.token, body: { weight_kg: 14_820.5 } });
+    assert.equal(cerradoDesc.body.net_kg, 32_809.75, "el orden del pesaje no cambia el neto");
+  });
+
+  test("el neto fuera de la tolerancia de la orden de cargue queda marcado", async () => {
+    const vehiculo = db.prepare(`INSERT INTO port_vehicles (plate) VALUES ('COH001')`)
+                       .run().lastInsertRowid;
+    const scale = db.prepare("SELECT id FROM port_scales LIMIT 1").get();
+
+    const orden = await call("POST", "/port-ops/loading-orders", { token: ADMIN.token,
+      body: { client_name: "Tolerancia SAS", product: "Urea", authorized_kg: 32_000,
+              tolerance_pct: 0.5 } });
+    assert.equal(orden.status, 200, JSON.stringify(orden.body));
+    await call("POST", `/port-ops/loading-orders/${orden.body.id}/authorize`,
+               { token: ADMIN.token, body: {} });
+
+    const visita = await call("POST", "/port-ops/visits", { token: ADMIN.token,
+      body: { vehicle_id: vehiculo, loading_order_id: orden.body.id } });
+    assert.equal(visita.status, 200, JSON.stringify(visita.body));
+
+    const tq = await call("POST", "/port-ops/tickets", { token: ADMIN.token,
+      body: { visit_id: visita.body.id, scale_id: scale.id, weigh_type: "TARA",
+              weight_kg: 15_000, tolerance_pct: 0.5 } });
+    const cerrado = await call("POST", `/port-ops/tickets/${tq.body.id}/close`,
+      { token: ADMIN.token, body: { weight_kg: 50_000 } });   // neto 35 000: 9,4 % de más
+    assert.equal(cerrado.body.net_kg, 35_000);
+    assert.equal(cerrado.body.within_tolerance, 0,
+      "un neto 9 % por encima de lo autorizado tiene que quedar marcado");
+  });
+
+  test("el neto dentro de la tolerancia queda marcado como conforme", async () => {
+    const vehiculo = db.prepare(`INSERT INTO port_vehicles (plate) VALUES ('COH002')`)
+                       .run().lastInsertRowid;
+    const scale = db.prepare("SELECT id FROM port_scales LIMIT 1").get();
+    const orden = await call("POST", "/port-ops/loading-orders", { token: ADMIN.token,
+      body: { client_name: "Tolerancia SAS", product: "Urea", authorized_kg: 32_000,
+              tolerance_pct: 0.5 } });
+    await call("POST", `/port-ops/loading-orders/${orden.body.id}/authorize`,
+               { token: ADMIN.token, body: {} });
+    const visita = await call("POST", "/port-ops/visits", { token: ADMIN.token,
+      body: { vehicle_id: vehiculo, loading_order_id: orden.body.id } });
+    const tq = await call("POST", "/port-ops/tickets", { token: ADMIN.token,
+      body: { visit_id: visita.body.id, scale_id: scale.id, weigh_type: "TARA",
+              weight_kg: 15_000, tolerance_pct: 0.5 } });
+    const cerrado = await call("POST", `/port-ops/tickets/${tq.body.id}/close`,
+      { token: ADMIN.token, body: { weight_kg: 47_100 } });   // neto 32 100: 0,31 %
+    assert.equal(cerrado.body.within_tolerance, 1);
+  });
+
+  test("el neto del despacho terrestre y el del tiquete no se cruzan en ninguna parte",
+       { skip: "defecto 15 del informe" }, async () => {
+    // El mismo camión pesado en la báscula del puerto y registrado en la torre
+    // de control puede quedar con dos netos distintos y nada lo señala.
+    const scale = db.prepare("SELECT id FROM port_scales LIMIT 1").get();
+    const tq = await call("POST", "/port-ops/tickets", { token: ADMIN.token,
+      body: { scale_id: scale.id, weigh_type: "TARA", weight_kg: 15_000 } });
+    await call("POST", `/port-ops/tickets/${tq.body.id}/close`,
+      { token: ADMIN.token, body: { weight_kg: 47_000 } });    // neto 32 000
+
+    const despacho = db.prepare(`INSERT INTO ct_dispatches (dispatch_code, planned_kg)
+      VALUES ('DSP-COH-1', 32000)`).run().lastInsertRowid;
+    const pesos = await call("POST", `/control-tower/dispatches/${despacho}/weights`,
+      { token: ADMIN.token, body: { tareKg: 15_000, grossKg: 51_000 } });  // neto 36 000
+    assert.notEqual(pesos.status, 200,
+      "dos netos distintos para el mismo camión deberían chocar");
+  });
+
+  test("hoy los dos netos conviven sin que nada los compare", async () => {
+    const despacho = db.prepare(`INSERT INTO ct_dispatches (dispatch_code, planned_kg)
+      VALUES ('DSP-COH-2', 32000)`).run().lastInsertRowid;
+    const pesos = await call("POST", `/control-tower/dispatches/${despacho}/weights`,
+      { token: ADMIN.token, body: { tareKg: 15_000, grossKg: 51_000 } });
+    assert.equal(pesos.status, 200);
+    assert.equal(pesos.body.net_kg, 36_000);
+    // La desviación contra lo planeado sí se calcula: es lo único que avisa.
+    assert.equal(pesos.body.deviation_pct, 12.5);
+  });
+});
+
+// ─── La liquidación portuaria ────────────────────────────────────────────────
+
+describe("la liquidación portuaria guarda lo que calculó", () => {
+  test("el total guardado es la suma de los renglones guardados", async () => {
+    const t = db.prepare("SELECT id FROM tariffs WHERE status = 'VIGENTE' LIMIT 1").get();
+    const r = await call("POST", "/tariffs/settlements", { token: CFO.token, body: {
+      tariff_id: t.id, quantity_t: 48.735, cif_value: 1_250_000,
+      entry_date: "2026-02-01", exit_date: "2026-02-26", client_name: "Liquidación SAS" }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+
+    const cab = db.prepare("SELECT total_amount, currency, storage_days FROM tariff_settlements WHERE id = ?")
+                  .get(r.body.id);
+    const ren = db.prepare("SELECT amount, currency FROM tariff_settlement_lines WHERE settlement_id = ?")
+                  .all(r.body.id);
+    assert.ok(ren.length > 0);
+    const suma = M.sum(ren.filter(l => (l.currency || cab.currency) === cab.currency)
+                          .map(l => M.fromDecimal(l.amount, cab.currency)), cab.currency);
+    assert.equal(M.toDecimal(suma), cab.total_amount);
+    assert.equal(cab.storage_days, 25);
+  });
+
+  test("la copia de la tarifa congela lo facturado aunque después se renegocie", async () => {
+    const t = db.prepare("SELECT id FROM tariffs WHERE status = 'VIGENTE' LIMIT 1").get();
+    const item = db.prepare(
+      "SELECT id, rate_value FROM tariff_items WHERE tariff_id = ? AND rate_type = 'POR_TONELADA' LIMIT 1")
+      .get(t.id);
+
+    const antes = await call("POST", "/tariffs/settlements", { token: CFO.token, body: {
+      tariff_id: t.id, quantity_t: 100, cif_value: 500_000,
+      entry_date: "2026-03-01", exit_date: "2026-03-05" }});
+    const totalAntes = antes.body.total;
+
+    db.prepare("UPDATE tariff_items SET rate_value = rate_value * 2 WHERE id = ?").run(item.id);
+    try {
+      const guardado = db.prepare("SELECT total_amount, rate_snapshot FROM tariff_settlements WHERE id = ?")
+                         .get(antes.body.id);
+      assert.equal(guardado.total_amount, totalAntes,
+        "renegociar la tarifa no puede cambiar lo ya liquidado");
+      const snap = JSON.parse(guardado.rate_snapshot);
+      const enCopia = snap.items.find(i => i.rate_value === item.rate_value);
+      assert.ok(enCopia, "la copia debe guardar la tarifa que se usó, no la nueva");
+    } finally {
+      db.prepare("UPDATE tariff_items SET rate_value = ? WHERE id = ?")
+        .run(item.rate_value, item.id);
+    }
+  });
+
+  test("una liquidación con renglones en dos monedas debería guardar las dos",
+       { skip: "defecto 16 del informe" }, async () => {
+    const t = db.prepare("SELECT id, currency FROM tariffs WHERE status = 'VIGENTE' LIMIT 1").get();
+    db.prepare(`INSERT INTO tariff_items
+      (tariff_id, service_code, name, rate_type, rate_value, uom, currency)
+      VALUES (?, 'PORTEO_MIXTO', 'Porteo en pesos', 'POR_TONELADA', 12000, 'TON', 'COP')`)
+      .run(t.id);
+    try {
+      const r = await call("POST", "/tariffs/settlements", { token: CFO.token, body: {
+        tariff_id: t.id, quantity_t: 100, cif_value: 500_000,
+        entry_date: "2026-04-01", exit_date: "2026-04-03" }});
+      const fila = db.prepare("SELECT * FROM tariff_settlements WHERE id = ?").get(r.body.id);
+      // La liquidación tiene renglones en pesos y en dólares; el registro
+      // debería dejar constancia de los dos totales.
+      assert.ok(fila.totals_by_currency || fila.total_cop,
+        "la liquidación guardada no deja rastro del total en la otra moneda");
+    } finally {
+      db.prepare("DELETE FROM tariff_items WHERE service_code = 'PORTEO_MIXTO'").run();
+    }
+  });
+
+  test("hoy el total guardado ignora en silencio los renglones de la otra moneda", async () => {
+    const t = db.prepare("SELECT id, currency FROM tariffs WHERE status = 'VIGENTE' LIMIT 1").get();
+    db.prepare(`INSERT INTO tariff_items
+      (tariff_id, service_code, name, rate_type, rate_value, uom, currency)
+      VALUES (?, 'PORTEO_MIXTO2', 'Porteo en pesos', 'POR_TONELADA', 12000, 'TON', 'COP')`)
+      .run(t.id);
+    try {
+      const r = await call("POST", "/tariffs/settlements", { token: CFO.token, body: {
+        tariff_id: t.id, quantity_t: 100, cif_value: 500_000,
+        entry_date: "2026-04-10", exit_date: "2026-04-12" }});
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+
+      const enPesos = r.body.lines.filter(l => l.currency === "COP");
+      assert.equal(enPesos.length, 1, "hay un renglón en pesos");
+      assert.equal(enPesos[0].amount, 1_200_000);
+
+      const fila = db.prepare("SELECT total_amount, currency FROM tariff_settlements WHERE id = ?")
+                     .get(r.body.id);
+      assert.equal(fila.currency, t.currency);
+      // El renglón de 1 200 000 pesos no está en ninguna parte del encabezado.
+      assert.ok(fila.total_amount < 1_200_000,
+        `el total guardado (${fila.total_amount} ${fila.currency}) no incluye el renglón en pesos`);
+      // Y el listado tampoco lo dice.
+      const lista = await call("GET", "/tariffs/settlements/list", { token: CFO.token });
+      const s = lista.body.settlements.find(x => x.id === r.body.id);
+      assert.equal(s.total_amount, fila.total_amount);
+      assert.equal(s.totals_by_currency, undefined);
+    } finally {
+      db.prepare("DELETE FROM tariff_items WHERE service_code = 'PORTEO_MIXTO2'").run();
+    }
+  });
+});
+
+// ─── El vínculo con el expediente ────────────────────────────────────────────
+
+describe("lo que produce cada módulo aparece en el expediente", () => {
+  let opId, opCode;
+  before(async () => {
+    const r = await call("POST", "/operations-spine", { token: DIR.token, body: {
+      operationKind: "IMPORTACION", clientName: "Expediente SAS", product: "Urea",
+      quantity: 30_000 }});
+    opId = r.body.id; opCode = r.body.operation_code;
+  });
+
+  test("un tiquete, una factura y una liquidación vinculados salen en el expediente", async () => {
+    const scale = db.prepare("SELECT id FROM port_scales LIMIT 1").get();
+    const tq = await call("POST", "/port-ops/tickets", { token: ADMIN.token,
+      body: { scale_id: scale.id, weigh_type: "TARA", weight_kg: 15_000 } });
+    const fa = await call("POST", "/einvoicing", { token: CFO.token, body: {
+      resolutionId: resolucion(), clientName: "Expediente SAS", issueDate: "2026-05-01",
+      lines: [{ description: "Urea", quantity: 1, unit_price: 1000, tax_rate: 0 }] }});
+    const t = db.prepare("SELECT id FROM tariffs WHERE status = 'VIGENTE' LIMIT 1").get();
+    const li = await call("POST", "/tariffs/settlements", { token: CFO.token, body: {
+      tariff_id: t.id, quantity_t: 30, operation_ref: opCode }});
+
+    for (const [moduleCode, entity, entityId] of [
+      ["port-ops", "weight_tickets", tq.body.id],
+      ["einvoicing", "fe_documents", fa.body.id],
+      ["tariffs", "tariff_settlements", li.body.id],
+    ]) {
+      const r = await call("POST", `/operations-spine/${opId}/link`, { token: DIR.token,
+        body: { moduleCode, entity, entityId, reference: opCode } });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+    }
+
+    const d = await call("GET", `/operations-spine/${opId}/dossier`, { token: DIR.token });
+    assert.equal(d.body.links.length, 3);
+    assert.deepEqual(d.body.links.map(l => l.module_code).sort(),
+                     ["einvoicing", "port-ops", "tariffs"]);
+  });
+
+  test("un despacho de la torre de control debería poder encontrarse por la operación",
+       { skip: "defecto 17 del informe" }, async () => {
+    // El esquema de la columna vertebral añadió `ct_dispatches.operation_id`
+    // justamente para esto, y el listado lo filtra. Pero NINGÚN endpoint
+    // escribe esa columna, así que el filtro no devuelve nunca nada.
+    const despacho = db.prepare(`INSERT INTO ct_dispatches (dispatch_code, client_name)
+      VALUES ('DSP-COH-EXP', 'Expediente SAS')`).run().lastInsertRowid;
+    await call("POST", `/operations-spine/${opId}/link`, { token: DIR.token,
+      body: { moduleCode: "control-tower", entity: "ct_dispatches", entityId: despacho } });
+
+    const r = await call("GET", `/control-tower/dispatches?operation_id=${opId}`,
+                         { token: ADMIN.token });
+    assert.equal(r.body.total, 1,
+      "vincular el despacho debería dejarlo encontrable por la operación");
+  });
+
+  test("hoy las columnas operation_id de los otros módulos nunca se escriben", () => {
+    // Si algún día un endpoint empieza a escribirlas, esta prueba falla y el
+    // defecto 17 se puede cerrar.
+    const TABLAS = ["ct_dispatches", "loading_orders", "truck_visits", "weight_tickets",
+                    "tariff_settlements", "fe_documents", "warehouse_movements"];
+    const conValor = [];
+    for (const t of TABLAS) {
+      const n = db.prepare(`SELECT COUNT(*) n FROM ${t} WHERE operation_id IS NOT NULL`).get().n;
+      if (n > 0) conValor.push(`${t}: ${n}`);
+    }
+    assert.deepEqual(conValor, [],
+      "ninguna ruta escribe operation_id: el vínculo solo existe en operation_links");
+  });
+
+  test("el expediente cuenta la evidencia obligatoria y no la opcional", async () => {
+    const r = await call("POST", "/operations-spine", { token: DIR.token, body: {
+      clientName: "Conteo SAS", product: "DAP" }});
+    // Se aporta solo la opcional de la primera etapa.
+    await call("POST", `/operations-spine/${r.body.id}/evidence`, { token: DIR.token,
+      body: { stageCode: "CLIENTE_KYC", evidenceKind: "CUPO" } });
+    const d = await call("GET", `/operations-spine/${r.body.id}/dossier`, { token: DIR.token });
+    assert.equal(d.body.mandatory_provided, 0, "lo opcional no cuenta para el progreso");
+    assert.equal(d.body.progress_pct, 0);
+    const kyc = d.body.stages.find(s => s.stage_code === "CLIENTE_KYC");
+    assert.equal(kyc.complete, false);
+    assert.equal(kyc.missing_mandatory, 2);
+  });
+
+  test("la suma de la evidencia obligatoria por etapa es la del expediente", async () => {
+    const r = await call("POST", "/operations-spine", { token: DIR.token, body: {
+      clientName: "Suma SAS", product: "KCl" }});
+    const d = await call("GET", `/operations-spine/${r.body.id}/dossier`, { token: DIR.token });
+    const porEtapa = d.body.stages.reduce(
+      (a, s) => a + s.evidence.filter(e => e.mandatory).length, 0);
+    assert.equal(porEtapa, d.body.mandatory_total);
+  });
+
+  test("el costeo de agro no se puede referenciar porque no se guarda",
+       { skip: "defecto 18 del informe" }, async () => {
+    const costeo = await call("POST", "/agro/costing", { token: CFO.token,
+      body: { fobUsdT: 420, trm: 4100, marginPct: 10 } });
+    assert.equal(costeo.status, 200);
+    assert.ok(costeo.body.id, "el costeo debería quedar guardado con un identificador");
+  });
+
+  test("hoy el costeo se calcula y se descarta: la tabla queda vacía", async () => {
+    const antes = db.prepare("SELECT COUNT(*) n FROM agro_costings").get().n;
+    await call("POST", "/agro/costing", { token: CFO.token,
+      body: { fobUsdT: 420, trm: 4100, marginPct: 10 } });
+    const despues = db.prepare("SELECT COUNT(*) n FROM agro_costings").get().n;
+    assert.equal(despues, antes);
+    assert.equal(antes, 0, "nadie escribe agro_costings, y GET /agro/costings la lee");
+    const lista = await call("GET", "/agro/costings", { token: CFO.token });
+    assert.deepEqual(lista.body.costings, []);
+  });
+});
+
+// ─── Módulos sin forma de crear su entidad principal ─────────────────────────
+
+describe("cada módulo con ruta HTTP puede crear su entidad principal", () => {
+  // Un módulo cuyo registro principal no se puede crear por HTTP está inerte:
+  // se puede listar lo que no existe y cambiar el estado de lo que nunca nació.
+  const INERTES = [
+    ["control-tower", "ct_dispatches",   "no hay POST /control-tower/dispatches"],
+    ["control-tower", "ct_advances",     "no hay POST /control-tower/advances"],
+    ["control-tower", "ct_delivery_issues", "no hay POST /control-tower/issues"],
+    ["einvoicing",    "fe_resolutions",  "no hay POST /einvoicing/resolutions"],
+    ["livestock",     "animal_lots",     "no hay POST /livestock/lots"],
+    ["management",    "mg_documents",    "no hay POST /management/documents"],
+    ["management",    "mg_audits",       "no hay POST /management/audits"],
+    ["management",    "mg_findings",     "no hay POST /management/findings"],
+    ["agro",          "agro_costings",   "no hay forma de guardar un costeo"],
+  ];
+
+  for (const [modulo, tabla, porque] of INERTES) {
+    test(`${modulo}: ${tabla} debería poder alimentarse por HTTP (${porque})`,
+         { skip: "defecto 3 del informe" }, () => {
+      const escribe = require("node:fs")
+        .readdirSync(`${__dirname}/../routes`)
+        .some(f => require("node:fs")
+          .readFileSync(`${__dirname}/../routes/${f}`, "utf8")
+          .includes(`INSERT INTO ${tabla}`));
+      assert.ok(escribe, `ninguna ruta inserta en ${tabla}`);
+    });
+  }
+
+  test("hoy nueve tablas principales no las escribe ninguna ruta", () => {
+    const fs = require("node:fs");
+    const fuentes = ["routes", "services"].flatMap(d =>
+      fs.readdirSync(`${__dirname}/../${d}`).filter(f => f.endsWith(".js"))
+        .map(f => fs.readFileSync(`${__dirname}/../${d}/${f}`, "utf8")));
+    const sinEscritor = INERTES
+      .map(([, tabla]) => tabla)
+      .filter(t => !fuentes.some(s => s.includes(`INSERT INTO ${t}`)
+                                   || s.includes(`INSERT OR IGNORE INTO ${t}`)));
+    assert.deepEqual(sinEscritor.sort(), [
+      "agro_costings", "animal_lots", "ct_advances", "ct_delivery_issues",
+      "ct_dispatches", "fe_resolutions", "mg_audits", "mg_documents", "mg_findings",
+    ]);
+  });
+
+  test("y además esas tablas llegan vacías a un despliegue nuevo", () => {
+    for (const t of ["ct_advances", "ct_delivery_issues", "fe_resolutions",
+                     "animal_lots", "mg_documents", "mg_audits", "mg_findings"]) {
+      const n = db.prepare(`SELECT COUNT(*) n FROM ${t}`).get().n;
+      // fe_resolutions la siembra esta prueba, las demás no las siembra nadie.
+      if (t !== "fe_resolutions") {
+        assert.equal(n, 0, `${t} tiene ${n} filas: alguien empezó a sembrarla`);
+      }
+    }
+  });
+});
+
+// ─── Convenciones de la frontera HTTP ────────────────────────────────────────
+
+describe("la convención del cuerpo de la petición es la misma en todos los módulos",
+         () => {
+  // Dos convenciones conviven: /operations-spine, /control-tower, /agro y
+  // /livestock reciben camelCase; /port-ops, /tariffs, /sst y /client-reports
+  // reciben minúscula_con_guiones. Quien integra la aplicación tiene que
+  // saberse de memoria cuál usa cada módulo.
+  test("el mismo concepto se nombra igual en los dos módulos que lo usan",
+       { skip: "defecto 19 del informe" }, async () => {
+    const t = db.prepare("SELECT id FROM tariffs WHERE status = 'VIGENTE' LIMIT 1").get();
+    const r = await call("POST", "/tariffs/settlements", { token: CFO.token,
+      body: { tariffId: t.id, quantityT: 100 } });
+    assert.equal(r.status, 200, "camelCase debería funcionar donde funciona en otros módulos");
+  });
+
+  test("hoy el mismo cuerpo en camelCase se rechaza en /tariffs y se acepta en /control-tower",
+       async () => {
+    const t = db.prepare("SELECT id FROM tariffs WHERE status = 'VIGENTE' LIMIT 1").get();
+    const enTarifas = await call("POST", "/tariffs/settlements", { token: CFO.token,
+      body: { tariffId: t.id, quantityT: 100 } });
+    assert.equal(enTarifas.status, 400);
+    assert.equal(enTarifas.body.error, "TARIFF_REQUIRED");
+
+    const despacho = db.prepare(`INSERT INTO ct_dispatches (dispatch_code)
+      VALUES ('DSP-COH-CONV')`).run().lastInsertRowid;
+    const enTorre = await call("POST", `/control-tower/dispatches/${despacho}/weights`,
+      { token: ADMIN.token, body: { tareKg: 15_000, grossKg: 47_000 } });
+    assert.equal(enTorre.status, 200, "la torre de control sí usa camelCase");
+  });
+});

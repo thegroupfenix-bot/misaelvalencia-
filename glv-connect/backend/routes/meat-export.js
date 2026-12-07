@@ -109,6 +109,18 @@ router.post("/evaluate", requirePerm(M, "VER"), guard((req, res) => {
 // Esta sí es una acción, y requiere APROBAR. Quien cargó el certificado no
 // debería ser quien libera: el riesgo SOD_CERTIFICA_Y_LIBERA lo vigila.
 router.post("/release", requirePerm(M, "APROBAR"), guard((req, res) => {
+  // Primero la segregación: no tiene sentido evaluar el embarque de alguien
+  // que no puede liberarlo. Y se comprueba aquí, en la ruta, porque el
+  // usuario sale del token y no del cuerpo de la petición.
+  const sod = me.selfReleaseCheck({
+    lotCode: req.body?.lotCode, userId: req.user?.id, userRole: req.user?.role });
+
+  if (!sod.ok) {
+    audit(req, "LIBERACION_SEGREGACION", "lot_certificates", req.body?.lotCode,
+          { schemes: sod.schemes });
+    return res.status(409).json({ ok: false, ...sod });
+  }
+
   const r = me.evaluateShipment(req.body || {});
   if (r.error) return res.status(400).json(r);
 
@@ -120,8 +132,11 @@ router.post("/release", requirePerm(M, "APROBAR"), guard((req, res) => {
 
   audit(req, "EMBARQUE_LIBERADO", "lot_certificates", req.body?.lotCode,
         { destination: r.destination, species: r.species,
-          warnings: r.warnings.map(w => w.code) });
-  res.json({ ok: true, released: true, ...r });
+          warnings: r.warnings.map(w => w.code),
+          // Si un super usuario liberó su propio certificado, queda dicho.
+          sod_override: sod.override ?? null });
+  res.json({ ok: true, released: true, ...r,
+             sod_override: sod.override ?? null });
 }));
 
 module.exports = router;

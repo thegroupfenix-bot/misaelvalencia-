@@ -1,0 +1,167 @@
+"use strict";
+// El eje de acciones por cargo, sobre peticiones HTTP reales.
+//
+// Defecto encontrado por la auditoría de funcionalidad el 2026-12-07.
+//
+// `effectiveFunctionIds` resuelve las funciones leyendo `user.position_id`.
+// Ese campo no llegaba a `req.user`: el token lleva id, usuario y rol, y
+// `authenticate` releía de la base solo rol, nombre, correo y cliente
+// vinculado. Así que sobre HTTP `position_id` siempre era undefined, las
+// funciones del cargo salían vacías, y **el eje de acciones por cargo no
+// tenía efecto sobre ninguna petición**.
+//
+// No era un fallo visible: el sistema caía al camino de compatibilidad por
+// nivel de rol y respondía. Simplemente la pantalla de Cargos y Accesos
+// configuraba algo que no se aplicaba a nada.
+
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const express = require("express");
+const http = require("node:http");
+
+process.env.DB_PATH = ":memory:";
+process.env.JWT_SECRET = "test-posfn";
+
+const jwt = require("jsonwebtoken");
+const cookieParser = require("cookie-parser");
+const db = require("../db/database");
+const meatRouter = require("../routes/meat-export");
+
+const ORG = db.prepare("SELECT id FROM organizations WHERE code = 'GLV'").get().id;
+
+function cargoCon(codigo, nombre, funciones) {
+  const pos = db.prepare("INSERT INTO positions (code,name,active) VALUES (?,?,1)")
+                .run(codigo, nombre).lastInsertRowid;
+  const ins = db.prepare("INSERT INTO position_functions (position_id,function_id) VALUES (?,?)");
+  for (const f of funciones) {
+    const id = db.prepare("SELECT id FROM functions WHERE code = ?").get(f)?.id;
+    assert.ok(id, `la función ${f} no existe`);
+    ins.run(pos, id);
+  }
+  return pos;
+}
+
+function usuario(username, role, positionId) {
+  db.prepare(`INSERT INTO users (username,password,role,name,email,active,position_id,organization_id)
+              VALUES (?,'x',?,?,?,1,?,?)`)
+    .run(username, role, username, `${username}@t.local`, positionId, ORG);
+  return db.prepare("SELECT id, username, role FROM users WHERE username = ?").get(username);
+}
+
+const tok = (u) => jwt.sign({ id: u.id, username: u.username, role: u.role },
+                            process.env.JWT_SECRET, { expiresIn: "1h" });
+
+let catalogador, liberador, server, base;
+
+const app = express();
+app.use(express.json());
+app.use(cookieParser());
+app.use("/meat-export", meatRouter);
+
+before(() => new Promise(r => {
+  // Dos cargos con funciones distintas del mismo módulo.
+  const pCat = cargoCon("P_CATALOGO", "Catalogador", ["CARNE_CATALOGO"]);
+  const pLib = cargoCon("P_LIBERA", "Liberador", ["CARNE_LIBERACION"]);
+
+  // Ambos con rol AGENTE (nivel 40), que por el camino de compatibilidad
+  // concede VER, CREAR y EDITAR pero nunca APROBAR. Así se distingue lo que
+  // viene del cargo de lo que vendría del rol.
+  catalogador = usuario("pf_cat", "AGENTE", pCat);
+  liberador   = usuario("pf_lib", "AGENTE", pLib);
+
+  server = http.createServer(app);
+  server.listen(0, "127.0.0.1", () => { base = `http://127.0.0.1:${server.address().port}`; r(); });
+}));
+after(() => server.close());
+
+async function call(method, path, { user, body } = {}) {
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers: { "Content-Type": "application/json",
+               ...(user ? { Cookie: `glv_token=${tok(user)}` } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  let json = null;
+  try { json = await res.json(); } catch { /* sin cuerpo */ }
+  return { status: res.status, body: json };
+}
+
+test("el sistema está en modo eje de acciones, no en compatibilidad", () => {
+  // Si no hubiera filas en position_functions el sistema concedería por nivel
+  // de rol y estas pruebas no probarían nada.
+  assert.ok(db.prepare("SELECT 1 FROM position_functions LIMIT 1").get(),
+    "hacen falta cargos con funciones para que el eje esté activo");
+});
+
+test("la función del cargo concede acceso por HTTP", () => {
+  // Es la prueba que fallaba: position_id no llegaba a req.user.
+  return call("GET", "/meat-export/catalog", { user: catalogador })
+    .then(r => assert.equal(r.status, 200,
+      `el cargo concede meat-export.VER y respondió ${r.status}: ${JSON.stringify(r.body)}`));
+});
+
+test("la función del cargo NO concede lo que no incluye", async () => {
+  // CARNE_CATALOGO da VER, CREAR, EDITAR y EXPORTAR. No da APROBAR.
+  const r = await call("POST", "/meat-export/release", { user: catalogador, body: {} });
+  assert.equal(r.status, 403);
+  assert.match(r.body.error, /meat-export\.APROBAR/);
+});
+
+test("otro cargo con la función de liberación sí llega a APROBAR", async () => {
+  // Mismo rol AGENTE, distinto cargo: la diferencia viene del cargo y no del
+  // rol, que es justamente lo que el eje de acciones debe permitir.
+  const r = await call("POST", "/meat-export/release", { user: liberador,
+    body: { destination: "SA", species: "OVINO", lotCode: "PF-1" } });
+  assert.notEqual(r.status, 403,
+    "el cargo concede APROBAR, así que no puede ser un 403 de permiso");
+});
+
+test("y ese cargo NO concede lo que el otro sí tenía", async () => {
+  // CARNE_LIBERACION da VER, APROBAR, ANULAR y EXPORTAR. No da CREAR.
+  const r = await call("POST", "/meat-export/plants", { user: liberador,
+    body: { plantCode: "X", scheme: "GACC" } });
+  assert.equal(r.status, 403);
+  assert.match(r.body.error, /meat-export\.CREAR/);
+});
+
+test("quitarle el cargo a alguien surte efecto de inmediato", async () => {
+  // Sale de la base y no del token a propósito: si viniera del token habría
+  // que esperar a que expire la sesión, y una retirada de accesos que tarda
+  // ocho horas no es una retirada de accesos.
+  assert.equal((await call("GET", "/meat-export/catalog", { user: catalogador })).status, 200);
+
+  db.prepare("UPDATE users SET position_id = NULL WHERE id = ?").run(catalogador.id);
+  try {
+    const r = await call("GET", "/meat-export/catalog", { user: catalogador });
+    assert.equal(r.status, 403, "sin cargo no debería ver el módulo");
+  } finally {
+    const pos = db.prepare("SELECT id FROM positions WHERE code='P_CATALOGO'").get().id;
+    db.prepare("UPDATE users SET position_id = ? WHERE id = ?").run(pos, catalogador.id);
+  }
+});
+
+test("una concesión directa al usuario se suma a la del cargo", async () => {
+  const fn = db.prepare("SELECT id FROM functions WHERE code='CARNE_LIBERACION'").get().id;
+  db.prepare("INSERT INTO user_functions (user_id, function_id, granted) VALUES (?,?,1)")
+    .run(catalogador.id, fn);
+  try {
+    const r = await call("POST", "/meat-export/release", { user: catalogador,
+      body: { destination: "SA", species: "OVINO", lotCode: "PF-2" } });
+    assert.notEqual(r.status, 403, "la concesión directa debería añadir APROBAR");
+  } finally {
+    db.prepare("DELETE FROM user_functions WHERE user_id = ?").run(catalogador.id);
+  }
+});
+
+test("una revocación al usuario gana sobre la del cargo", async () => {
+  // Es la regla de precedencia del eje: lo revocado manda sobre lo concedido.
+  const fn = db.prepare("SELECT id FROM functions WHERE code='CARNE_CATALOGO'").get().id;
+  db.prepare("INSERT INTO user_functions (user_id, function_id, granted) VALUES (?,?,0)")
+    .run(catalogador.id, fn);
+  try {
+    const r = await call("GET", "/meat-export/catalog", { user: catalogador });
+    assert.equal(r.status, 403, "la revocación debe ganarle al cargo");
+  } finally {
+    db.prepare("DELETE FROM user_functions WHERE user_id = ?").run(catalogador.id);
+  }
+});
