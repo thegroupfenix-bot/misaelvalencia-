@@ -40,7 +40,16 @@ function resolveUserModules(user) {
       : []
   );
 
+  // Un cargo ACOTADO ignora los módulos del rol: ve solo los suyos. Es la
+  // contrapartida del modo aditivo, y existe para los cargos que están para
+  // limitar —un auxiliar que solo captura, un externo que solo consulta—.
+  const acotado = user.position_id
+    ? db.prepare("SELECT scope_mode FROM positions WHERE id = ?")
+        .get(user.position_id)?.scope_mode === "ACOTADO"
+    : false;
+
   const fromRole = new Set(
+    acotado ? [] :
     db.prepare("SELECT module_code FROM role_modules WHERE role = ?")
       .all(user.role).map(r => r.module_code)
   );

@@ -1,0 +1,516 @@
+"use strict";
+// Autoridad y cadena de autorización.
+//
+// Dos ejes ortogonales: el de acciones dice qué puede HACER alguien con un
+// módulo; el de autoridad dice qué puede AUTORIZAR, y hasta qué monto.
+//
+// El propietario lo planteó así: "cuando tenemos veterinarios podemos [tener]
+// varios realizando las mismas funciones, pero debemos asignarle
+// responsabilidades mayores a unos". Misma función, distinta autoridad.
+//
+// Varias reglas de estas pruebas NO estaban en su planteamiento y se agregan
+// porque sin ellas el mecanismo se vuelve en contra de quien lo usa. La más
+// importante: el silencio nunca aprueba.
+
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+
+process.env.DB_PATH = ":memory:";
+process.env.JWT_SECRET = "test-authority";
+
+const db = require("../db/database");
+const au = require("../services/authority");
+
+const ORG = db.prepare("SELECT id FROM organizations WHERE code='GLV'").get().id;
+let seq = 0;
+function mk(nombre, role = "VETERINARIO") {
+  const u = `au_${nombre}_${++seq}`;
+  db.prepare(`INSERT INTO users (username,password,role,name,email,active,organization_id)
+    VALUES (?,'x',?,?,?,1,?)`).run(u, role, nombre, `${u}@t.local`, ORG);
+  return db.prepare("SELECT id, name FROM users WHERE username = ?").get(u).id;
+}
+
+const MAÑANA = "2027-12-31";
+const AYER = "2020-01-01";
+
+// ─── Misma función, distinta autoridad ──────────────────────────────────────
+
+test("dos veterinarios con la misma función tienen autoridad distinta", () => {
+  // Es el caso que motiva el módulo entero.
+  const raso = mk("vet raso");
+  const jefe = mk("vet jefe");
+
+  assert.equal(au.grantAuthority({ userId: jefe, authorityCode: "APROBADOR_AREA",
+    scope: "livestock", limitMinor: 50000000, limitCurrency: "COP",
+    validUntil: MAÑANA }).ok, true);
+
+  assert.equal(au.canAuthorize({ userId: jefe, authorityCode: "APROBADOR_AREA",
+    scope: "livestock" }).ok, true);
+  assert.equal(au.canAuthorize({ userId: raso, authorityCode: "APROBADOR_AREA",
+    scope: "livestock" }).ok, false);
+});
+
+test("la autoridad no concede acceso al módulo", () => {
+  // Ejes ortogonales. Si conceder autoridad abriera el módulo, nombrar a
+  // alguien aprobador le daría de paso puertas que nadie pidió abrir.
+  const u = mk("solo autoridad", "AGENTE");
+  au.grantAuthority({ userId: u, authorityCode: "CIERRE_CASO", scope: "sst",
+    validUntil: MAÑANA });
+
+  const pa = require("../services/permissionAccess");
+  const usuario = db.prepare("SELECT id,username,role,position_id FROM users WHERE id=?").get(u);
+  assert.equal(au.canAuthorize({ userId: u, authorityCode: "CIERRE_CASO", scope: "sst" }).ok, true);
+  assert.equal(pa.userCan(usuario, "authority", "APROBAR"), false,
+    "tener autoridad no es tener el permiso del módulo");
+});
+
+// ─── Alcance y techo: lo que el planteamiento no decía ──────────────────────
+
+test("una autoridad que exige alcance no se concede sobre todo", () => {
+  // Ser aprobador "de todo" vuelve inútil el control: nadie sabe de qué
+  // responde esa persona.
+  const u = mk("global");
+  const r = au.grantAuthority({ userId: u, authorityCode: "APROBADOR_AREA",
+    scope: "*", limitMinor: 1000 });
+  assert.equal(r.error, "ALCANCE_REQUERIDO");
+  assert.match(r.detail, /no se puede auditar/);
+});
+
+test("una autoridad con techo exige que se lo fijen", () => {
+  const u = mk("sin techo");
+  const r = au.grantAuthority({ userId: u, authorityCode: "COORDINADOR",
+    scope: "finance" });
+  assert.equal(r.error, "TECHO_REQUERIDO");
+  assert.match(r.detail, /autoridad ilimitada sin decirlo/);
+});
+
+test("un techo sin definir no autoriza nada, no autoriza todo", () => {
+  // Si un techo olvidado significara "sin límite", olvidarlo sería la forma
+  // de conseguirlo todo.
+  const u = mk("techo nulo");
+  db.prepare(`INSERT INTO user_authorities
+    (user_id, authority_code, scope, limit_minor, active) VALUES (?,?,?,NULL,1)`)
+    .run(u, "APROBADOR_AREA", "finance");
+
+  const r = au.canAuthorize({ userId: u, authorityCode: "APROBADOR_AREA",
+    scope: "finance", amountMinor: 100 });
+  assert.equal(r.error, "SIN_TECHO_DEFINIDO");
+});
+
+test("el monto por encima del techo no se autoriza", () => {
+  const u = mk("con techo");
+  au.grantAuthority({ userId: u, authorityCode: "APROBADOR_AREA", scope: "finance",
+    limitMinor: 500000, limitCurrency: "COP", validUntil: MAÑANA });
+
+  assert.equal(au.canAuthorize({ userId: u, authorityCode: "APROBADOR_AREA",
+    scope: "finance", amountMinor: 400000, currency: "COP" }).ok, true);
+
+  const r = au.canAuthorize({ userId: u, authorityCode: "APROBADOR_AREA",
+    scope: "finance", amountMinor: 600000, currency: "COP" });
+  assert.equal(r.error, "SUPERA_EL_TECHO");
+});
+
+test("un techo en otra moneda no se compara a ojo", () => {
+  const u = mk("moneda");
+  au.grantAuthority({ userId: u, authorityCode: "APROBADOR_AREA", scope: "finance",
+    limitMinor: 500000, limitCurrency: "COP", validUntil: MAÑANA });
+
+  const r = au.canAuthorize({ userId: u, authorityCode: "APROBADOR_AREA",
+    scope: "finance", amountMinor: 100, currency: "USD" });
+  assert.equal(r.error, "MONEDA_DISTINTA_DEL_TECHO");
+  assert.match(r.detail, /tasa explícita/);
+});
+
+test("una autoridad vencida ya no autoriza", () => {
+  const u = mk("vencido");
+  au.grantAuthority({ userId: u, authorityCode: "CIERRE_CASO", scope: "sst",
+    validUntil: AYER });
+  assert.equal(au.canAuthorize({ userId: u, authorityCode: "CIERRE_CASO",
+    scope: "sst" }).ok, false);
+});
+
+// ─── Delegación por turno ───────────────────────────────────────────────────
+
+test("el turno se delega con fechas y motivo, no se deduce", () => {
+  // Si el sistema dedujera el turno, nadie podría decir quién tenía la
+  // autoridad el martes pasado.
+  const jefe = mk("jefe turno");
+  const supl = mk("suplente");
+  au.grantAuthority({ userId: jefe, authorityCode: "CIERRE_OPERACION",
+    scope: "port-ops", validUntil: MAÑANA });
+
+  assert.equal(au.delegate({ fromUserId: jefe, toUserId: supl,
+    authorityCode: "CIERRE_OPERACION", scope: "port-ops",
+    validFrom: "2020-01-01", validUntil: MAÑANA, reason: "Turno de noche" }).ok, true);
+
+  const r = au.canAuthorize({ userId: supl, authorityCode: "CIERRE_OPERACION",
+    scope: "port-ops" });
+  assert.equal(r.ok, true);
+  assert.equal(r.delegated, true);
+  assert.equal(r.onBehalfOf, jefe, "debe quedar dicho en nombre de quién");
+});
+
+test("una delegación sin fechas o sin motivo se rechaza", () => {
+  const a = mk("del a"), b = mk("del b");
+  au.grantAuthority({ userId: a, authorityCode: "CIERRE_CASO", scope: "sst",
+    validUntil: MAÑANA });
+
+  assert.equal(au.delegate({ fromUserId: a, toUserId: b, authorityCode: "CIERRE_CASO",
+    scope: "sst", reason: "x" }).error, "VIGENCIA_REQUERIDA");
+
+  assert.equal(au.delegate({ fromUserId: a, toUserId: b, authorityCode: "CIERRE_CASO",
+    scope: "sst", validFrom: "2026-01-01", validUntil: MAÑANA }).error, "MOTIVO_REQUERIDO");
+});
+
+test("no se delega lo que no se tiene", () => {
+  const a = mk("no tiene"), b = mk("recibe");
+  const r = au.delegate({ fromUserId: a, toUserId: b, authorityCode: "DIRECCION",
+    scope: "*", validFrom: "2026-01-01", validUntil: MAÑANA, reason: "prueba" });
+  assert.equal(r.error, "NO_TIENE_ESA_AUTORIDAD");
+});
+
+// ─── La cadena ──────────────────────────────────────────────────────────────
+
+test("sin nadie que pueda autorizar, la solicitud no se crea a morir de silencio", () => {
+  const u = mk("solicita", "AGENTE");
+  const r = au.createRequest({ subject: "Compra de repuestos",
+    requestKind: "GASTO", scope: "procurement",
+    description: "Repuestos de grúa", amountMinor: 100000, currency: "COP",
+    requestedBy: u });
+  assert.equal(r.error, "SIN_QUIEN_AUTORICE");
+  assert.match(r.detail, /asignar la autoridad antes de solicitar/);
+});
+
+test("una solicitud arma su cadena y avisa al primer eslabón", () => {
+  const sol = mk("pide", "AGENTE");
+  const apr = mk("aprueba", "DIRECTOR");
+  au.grantAuthority({ userId: apr, authorityCode: "APROBADOR_AREA",
+    scope: "procurement", limitMinor: 10000000, limitCurrency: "COP",
+    validUntil: MAÑANA });
+
+  const r = au.createRequest({ subject: "Compra de repuestos",
+    requestKind: "GASTO", scope: "procurement", description: "Repuestos",
+    amountMinor: 500000, currency: "COP", requestedBy: sol });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.match(r.request_code, /^AUT-\d{4}-\d{5}$/);
+
+  assert.equal(au.submit({ requestId: r.id, userId: sol }).ok, true);
+  const pend = au.pendingFor(apr);
+  assert.equal(pend.length, 1, "al aprobador le tiene que llegar el aviso");
+  assert.equal(pend[0].request_code, r.request_code);
+});
+
+test("quien solicita no aparece como candidato de su propia cadena", () => {
+  const u = mk("solicita y aprueba", "DIRECTOR");
+  au.grantAuthority({ userId: u, authorityCode: "APROBADOR_AREA", scope: "tasks",
+    limitMinor: 99999999, limitCurrency: "COP", validUntil: MAÑANA });
+  const otro = mk("otro aprobador", "DIRECTOR");
+  au.grantAuthority({ userId: otro, authorityCode: "APROBADOR_AREA", scope: "tasks",
+    limitMinor: 99999999, limitCurrency: "COP", validUntil: MAÑANA });
+
+  const cand = au.candidatesFor({ authorityCode: "APROBADOR_AREA", scope: "tasks",
+    amountMinor: 1000, currency: "COP", excludeUserId: u });
+  assert.ok(!cand.some(c => c.user_id === u), "el solicitante no puede ser candidato");
+  assert.ok(cand.some(c => c.user_id === otro));
+});
+
+test("nadie decide su propia solicitud", () => {
+  const u = mk("auto", "DIRECTOR");
+  const otro = mk("par", "DIRECTOR");
+  for (const x of [u, otro]) {
+    au.grantAuthority({ userId: x, authorityCode: "APROBADOR_AREA", scope: "tasks",
+      limitMinor: 99999999, limitCurrency: "COP", validUntil: MAÑANA });
+  }
+  const r = au.createRequest({ subject: "Lo mío", requestKind: "GASTO", scope: "tasks",
+    description: "x", amountMinor: 1000, currency: "COP", requestedBy: u });
+  au.submit({ requestId: r.id, userId: u });
+
+  const d = au.decide({ requestId: r.id, userId: u, approve: true });
+  assert.equal(d.error, "NO_AUTORIZA_LO_PROPIO");
+});
+
+test("un rechazo corta la cadena: no se sigue preguntando hacia arriba", () => {
+  // Seguir preguntando después de un "no" convierte el rechazo en una opinión.
+  const sol = mk("pide2", "AGENTE");
+  const a1 = mk("eslabón 1", "DIRECTOR");
+  const a2 = mk("eslabón 2", "CFO");
+  au.grantAuthority({ userId: a1, authorityCode: "SUPERVISOR", scope: "port-ops",
+    validUntil: MAÑANA });
+  au.grantAuthority({ userId: a2, authorityCode: "CIERRE_OPERACION", scope: "port-ops",
+    validUntil: MAÑANA });
+
+  const r = au.createRequest({ subject: "Cerrar operación",
+    requestKind: "CIERRE_OPERACION", scope: "port-ops",
+    description: "Operación terminada", requestedBy: sol });
+  au.submit({ requestId: r.id, userId: sol });
+
+  const d = au.decide({ requestId: r.id, userId: a1, approve: false, note: "Falta tiquete" });
+  assert.equal(d.request_status, "RECHAZADA");
+
+  const pasos = au.dossier(r.id).steps;
+  assert.equal(pasos[0].status, "RECHAZADO");
+  assert.equal(pasos[1].status, "OMITIDO", "el eslabón siguiente no debe quedar pendiente");
+});
+
+test("la cadena completa autoriza al llegar al último eslabón", () => {
+  const sol = mk("pide3", "AGENTE");
+  const a1 = mk("sup", "DIRECTOR");
+  const a2 = mk("cierra", "CFO");
+  au.grantAuthority({ userId: a1, authorityCode: "SUPERVISOR", scope: "agro",
+    validUntil: MAÑANA });
+  au.grantAuthority({ userId: a2, authorityCode: "CIERRE_OPERACION", scope: "agro",
+    validUntil: MAÑANA });
+
+  const r = au.createRequest({ subject: "Cierre", requestKind: "CIERRE_OPERACION",
+    scope: "agro", description: "ok", requestedBy: sol });
+  au.submit({ requestId: r.id, userId: sol });
+
+  const d1 = au.decide({ requestId: r.id, userId: a1, approve: true });
+  assert.equal(d1.request_status, "EN_CURSO");
+  assert.equal(d1.next_authority, "CIERRE_OPERACION");
+
+  const d2 = au.decide({ requestId: r.id, userId: a2, approve: true });
+  assert.equal(d2.request_status, "AUTORIZADA");
+});
+
+test("quien decide por delegación queda registrado en nombre de quién", () => {
+  const sol = mk("pide4", "AGENTE");
+  const jefe = mk("titular", "CFO");
+  const supl = mk("suple", "DIRECTOR");
+  au.grantAuthority({ userId: jefe, authorityCode: "AUTORIZA_INGRESO",
+    scope: "port-ops", validUntil: MAÑANA });
+  au.delegate({ fromUserId: jefe, toUserId: supl, authorityCode: "AUTORIZA_INGRESO",
+    scope: "port-ops", validFrom: "2020-01-01", validUntil: MAÑANA,
+    reason: "Vacaciones del titular" });
+
+  const r = au.createRequest({ subject: "Ingreso de vehículo",
+    requestKind: "INGRESO", scope: "port-ops", description: "Placa ABC123",
+    requestedBy: sol });
+  au.submit({ requestId: r.id, userId: sol });
+
+  assert.equal(au.decide({ requestId: r.id, userId: supl, approve: true }).ok, true);
+  const paso = au.dossier(r.id).steps[0];
+  assert.equal(paso.decided_by, supl);
+  assert.equal(paso.on_behalf_of, jefe);
+});
+
+// ─── El silencio no aprueba ─────────────────────────────────────────────────
+
+test("un paso vencido ESCALA, no se aprueba solo", () => {
+  // Si venciera en aprobado, la forma más fácil de autorizar algo irregular
+  // sería pedirlo un viernes a las seis de la tarde.
+  const sol = mk("pide5", "AGENTE");
+  const a1 = mk("lento", "DIRECTOR");
+  const a2 = mk("jefe arriba", "CFO");
+  au.grantAuthority({ userId: a1, authorityCode: "REVISOR", scope: "sst",
+    validUntil: MAÑANA });
+  au.grantAuthority({ userId: a2, authorityCode: "CIERRE_CASO", scope: "sst",
+    validUntil: MAÑANA });
+
+  const r = au.createRequest({ subject: "Cierre de hallazgo",
+    requestKind: "CIERRE_CASO", scope: "sst", description: "x", requestedBy: sol });
+  au.submit({ requestId: r.id, userId: sol });
+
+  db.prepare(`UPDATE authorization_steps SET due_at = '2020-01-01 00:00:00'
+    WHERE request_id = ? AND sequence = 1`).run(r.id);
+
+  const s = au.sweepOverdue();
+  assert.equal(s.escalados, 1);
+
+  const d = au.dossier(r.id);
+  assert.equal(d.request.status, "EN_CURSO", "vencer no puede autorizar");
+  assert.equal(d.steps[0].status, "ESCALADO");
+  assert.notEqual(d.steps[0].status, "APROBADO");
+  assert.equal(au.pendingFor(a2).length, 1, "al de arriba le tiene que llegar");
+});
+
+test("sin a quién escalar, el paso CADUCA: tampoco se aprueba", () => {
+  const sol = mk("pide6", "AGENTE");
+  const unico = mk("único", "DIRECTOR");
+  au.grantAuthority({ userId: unico, authorityCode: "AUTORIZA_INGRESO",
+    scope: "clients", validUntil: MAÑANA });
+
+  const r = au.createRequest({ subject: "Ingreso", requestKind: "INGRESO",
+    scope: "clients", description: "x", requestedBy: sol });
+  au.submit({ requestId: r.id, userId: sol });
+
+  db.prepare("UPDATE authorization_steps SET due_at = '2020-01-01 00:00:00' WHERE request_id = ?")
+    .run(r.id);
+
+  const s = au.sweepOverdue();
+  assert.equal(s.caducados, 1);
+  assert.equal(au.dossier(r.id).request.status, "VENCIDA");
+});
+
+// ─── Lo que nace fuera del sistema ──────────────────────────────────────────
+
+test("una solicitud externa no se tramita sin su soporte", () => {
+  // Sin la prueba de lo que se pidió, el sistema autorizaría algo cuya
+  // petición original no existe en ninguna parte.
+  const sol = mk("pide7", "AGENTE");
+  const apr = mk("aprueba7", "DIRECTOR");
+  au.grantAuthority({ userId: apr, authorityCode: "APROBADOR_AREA", scope: "finance",
+    limitMinor: 99999999, limitCurrency: "COP", validUntil: MAÑANA });
+
+  const r = au.createRequest({ subject: "Pago urgente pedido por correo",
+    requestKind: "GASTO", scope: "finance", description: "Solicitado por gerencia",
+    amountMinor: 100000, currency: "COP", origin: "EXTERNA",
+    externalRef: "correo del 2026-12-07", requestedBy: sol });
+  assert.equal(r.ok, true);
+
+  const sinSoporte = au.submit({ requestId: r.id, userId: sol });
+  assert.equal(sinSoporte.error, "SOPORTE_REQUERIDO");
+  assert.match(sinSoporte.detail, /contra qué contrastar/);
+
+  au.addEvidence({ requestId: r.id, kind: "CORREO",
+    reference: "msg-id-123", note: "Correo interno de gerencia", userId: sol });
+  assert.equal(au.submit({ requestId: r.id, userId: sol }).ok, true);
+});
+
+test("una solicitud interna no exige soporte", () => {
+  const sol = mk("pide8", "AGENTE");
+  const apr = mk("aprueba8", "DIRECTOR");
+  au.grantAuthority({ userId: apr, authorityCode: "APROBADOR_AREA", scope: "tasks",
+    limitMinor: 99999999, limitCurrency: "COP", validUntil: MAÑANA });
+
+  const r = au.createRequest({ subject: "Interna", requestKind: "GASTO", scope: "tasks",
+    description: "x", amountMinor: 1000, currency: "COP", requestedBy: sol });
+  assert.equal(au.submit({ requestId: r.id, userId: sol }).ok, true);
+});
+
+// ─── Lo autorizado contra lo ejecutado ──────────────────────────────────────
+
+test("lo autorizado queda congelado y se puede contrastar", () => {
+  // La disputa clásica es "yo autoricé otra cosa".
+  const sol = mk("pide9", "AGENTE");
+  const apr = mk("aprueba9", "DIRECTOR");
+  au.grantAuthority({ userId: apr, authorityCode: "APROBADOR_AREA", scope: "finance",
+    limitMinor: 99999999, limitCurrency: "COP", validUntil: MAÑANA });
+
+  const contenido = { proveedor: "Repuestos SAS", monto: 500000, concepto: "Grúa" };
+  const r = au.createRequest({ subject: "Compra", requestKind: "GASTO", scope: "finance",
+    description: "Repuestos", amountMinor: 500000, currency: "COP",
+    payload: contenido, requestedBy: sol });
+  au.submit({ requestId: r.id, userId: sol });
+  au.decide({ requestId: r.id, userId: apr, approve: true });
+
+  assert.equal(au.verifyPayload({ requestId: r.id, payload: contenido }).ok, true);
+
+  const alterado = { ...contenido, monto: 5000000 };
+  const v = au.verifyPayload({ requestId: r.id, payload: alterado });
+  assert.equal(v.error, "CONTENIDO_ALTERADO");
+  assert.match(v.detail, /no es lo que se autorizó/);
+});
+
+test("no se contrasta contra una solicitud que no está autorizada", () => {
+  const sol = mk("pide10", "AGENTE");
+  const apr = mk("aprueba10", "DIRECTOR");
+  au.grantAuthority({ userId: apr, authorityCode: "APROBADOR_AREA", scope: "tasks",
+    limitMinor: 99999999, limitCurrency: "COP", validUntil: MAÑANA });
+  const r = au.createRequest({ subject: "x", requestKind: "GASTO", scope: "tasks",
+    description: "x", amountMinor: 1, currency: "COP", payload: { a: 1 },
+    requestedBy: sol });
+  assert.equal(au.verifyPayload({ requestId: r.id, payload: { a: 1 } }).error, "NO_AUTORIZADA");
+});
+
+// ─── Cargo que acota ────────────────────────────────────────────────────────
+
+test("un cargo ACOTADO ve solo lo suyo, no lo de su rol", () => {
+  // Es la opción que el propietario aprobó: por omisión el cargo suma, pero
+  // hay cargos que existen para limitar.
+  const pa = require("../services/permissionAccess");
+  const pos = db.prepare(`INSERT INTO positions (code,name,active,scope_mode)
+    VALUES ('P_ACOTADO','Auxiliar de captura',1,'ACOTADO')`).run().lastInsertRowid;
+  const fn = db.prepare("SELECT id FROM functions WHERE code='CARNE_CATALOGO'").get().id;
+  db.prepare("INSERT INTO position_functions (position_id,function_id) VALUES (?,?)")
+    .run(pos, fn);
+
+  db.prepare(`INSERT INTO users (username,password,role,name,email,active,organization_id,position_id)
+    VALUES ('acotado','x','CFO','Acotado','ac@t.local',1,?,?)`).run(ORG, pos);
+  const u = db.prepare("SELECT id,username,role,position_id FROM users WHERE username='acotado'").get();
+
+  assert.equal(pa.userCan(u, "meat-export", "VER"), true, "lo que su cargo concede, sí");
+  assert.equal(pa.userCan(u, "finance", "VER"), false,
+    "un CFO con cargo acotado NO hereda finanzas de su rol");
+});
+
+test("el modo por omisión sigue siendo aditivo", () => {
+  // Acotar sin querer le quita accesos a la gente sin que nadie lo note, así
+  // que tiene que ser explícito.
+  const pa = require("../services/permissionAccess");
+  const pos = db.prepare(`INSERT INTO positions (code,name,active)
+    VALUES ('P_NORMAL','Cargo normal',1)`).run().lastInsertRowid;
+  assert.equal(db.prepare("SELECT scope_mode FROM positions WHERE id=?").get(pos).scope_mode,
+    "ADITIVO");
+
+  db.prepare(`INSERT INTO users (username,password,role,name,email,active,organization_id,position_id)
+    VALUES ('normal','x','CFO','Normal','no@t.local',1,?,?)`).run(ORG, pos);
+  const u = db.prepare("SELECT id,username,role,position_id FROM users WHERE username='normal'").get();
+  assert.equal(pa.userCan(u, "finance", "VER"), true, "conserva lo de su rol");
+});
+
+// ─── Segregación ────────────────────────────────────────────────────────────
+
+test("quien administra autoridades no debería decidir con ellas", () => {
+  // Podría concederse la autoridad que le falta justo antes de usarla.
+  const sod = require("../services/sodEngine");
+  const fid = c => db.prepare("SELECT id FROM functions WHERE code=?").get(c).id;
+  const codes = sod.evaluateFunctionSet([fid("AUTORIDAD_ADMIN"), fid("AUTORIZACION_DECIDE")])
+    .map(r => r.code);
+  assert.ok(codes.includes("SOD_ADMINISTRA_Y_DECIDE_AUTORIDAD"), JSON.stringify(codes));
+});
+
+// ─── Entradas imposibles ────────────────────────────────────────────────────
+
+test("ninguna función revienta con un cuerpo vacío", () => {
+  assert.equal(au.grantAuthority({}).error, "AUTORIDAD_DESCONOCIDA");
+  assert.equal(au.createRequest({}).error, "CAMPOS_REQUERIDOS");
+  assert.equal(au.delegate({}).error, "VIGENCIA_REQUERIDA");
+  assert.equal(au.decide({ requestId: 999999 }).error, "NOT_FOUND");
+  assert.equal(au.submit({ requestId: 999999 }).error, "NOT_FOUND");
+  assert.equal(au.dossier(999999), null);
+});
+
+test("un monto negativo o no entero se rechaza", () => {
+  const u = mk("neg", "AGENTE");
+  for (const m of [-100, 1.5, "mucho"]) {
+    const r = au.createRequest({ subject: "x", requestKind: "GASTO", scope: "tasks",
+      description: "x", amountMinor: m, currency: "COP", requestedBy: u });
+    assert.equal(r.error, "MONTO_INVALIDO", `${m} debió rechazarse`);
+  }
+});
+
+test("una delegación a sí mismo se rechaza", () => {
+  const u = mk("mismo");
+  au.grantAuthority({ userId: u, authorityCode: "CIERRE_CASO", scope: "sst",
+    validUntil: MAÑANA });
+  assert.equal(au.delegate({ fromUserId: u, toUserId: u, authorityCode: "CIERRE_CASO",
+    scope: "sst", validFrom: "2026-01-01", validUntil: MAÑANA, reason: "x" }).error,
+    "DELEGACION_A_SI_MISMO");
+});
+
+test("si NINGÚN eslabón tiene candidatos, la solicitud no se queda esperando sola", () => {
+  // Un eslabón sin candidatos nace OMITIDO. Antes, submit avisaba siempre al
+  // paso 1, así que una cadena cuyo primer eslabón estaba vacío quedaba en
+  // curso sin que nadie se enterara: esperando en silencio a alguien a quien
+  // nunca se le dijo. Es justo lo que este módulo existe para evitar.
+  const sol = mk("pide11", "AGENTE");
+  const soloCierre = mk("solo cierra", "CFO");
+  au.grantAuthority({ userId: soloCierre, authorityCode: "CIERRE_CASO",
+    scope: "customs", validUntil: MAÑANA });
+
+  const r = au.createRequest({ subject: "Cierre sin revisor",
+    requestKind: "CIERRE_CASO", scope: "customs", description: "x",
+    requestedBy: sol });
+  assert.equal(r.ok, true);
+
+  // El primer eslabón (REVISOR) no tiene a nadie; el segundo sí.
+  const d = au.dossier(r.id);
+  assert.equal(d.steps[0].status, "OMITIDO");
+  assert.equal(d.steps[1].status, "PENDIENTE");
+
+  assert.equal(au.submit({ requestId: r.id, userId: sol }).first_step, 2,
+    "debe avisarse al primer paso PENDIENTE, no al paso 1");
+  assert.equal(au.pendingFor(soloCierre).length, 1,
+    "a quien sí puede decidir le tiene que llegar el aviso");
+});

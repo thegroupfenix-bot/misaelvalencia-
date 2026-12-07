@@ -281,6 +281,26 @@ safeAlter("ALTER TABLE clients ADD COLUMN onboarding_notes TEXT");
 // ─── audit_log client tracking (Sprint 1) ────────────────────────────────────
 safeAlter("ALTER TABLE audit_log ADD COLUMN client_id INTEGER");
 
+// ─── audit_log: las columnas que los módulos nuevos escriben ─────────────────
+//
+// Defecto encontrado en la segunda pasada de la auditoría de funcionalidad.
+// `routes/_helpers.js` tiene un `audit()` que todos los módulos nuevos usan
+// —columna vertebral, torre de control, facturación, ganado, gestión, agro,
+// puerto, SST, tarifas, carne, soportes— y escribe en
+// `(action, entity, entity_id, user_id, details, ip)`. Cuatro de esas seis
+// columnas no existían en esta tabla.
+//
+// La inserción fallaba SIEMPRE, y `audit()` la envuelve en un try/catch
+// silencioso con el comentario «la auditoría nunca bloquea una operación».
+// Lo que no bloqueaba tampoco registraba: once módulos llevaban sin escribir
+// una sola línea de bitácora y la pantalla de auditoría los mostraba vacíos
+// sin que nada indicara por qué. Un rastro que no existe es peor que no
+// tenerlo, porque se cuenta con él.
+safeAlter("ALTER TABLE audit_log ADD COLUMN entity TEXT");
+safeAlter("ALTER TABLE audit_log ADD COLUMN entity_id TEXT");
+safeAlter("ALTER TABLE audit_log ADD COLUMN user_id INTEGER");
+safeAlter("ALTER TABLE audit_log ADD COLUMN details TEXT");
+
 // ─── clients lifecycle (GOS-03) ───────────────────────────────────────────────
 safeAlter("ALTER TABLE clients ADD COLUMN lifecycle_status TEXT DEFAULT 'ACTIVE'");
 safeAlter("ALTER TABLE clients ADD COLUMN lifecycle_reason TEXT");
@@ -3203,3 +3223,43 @@ db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_orde
 // que la tabla `modules` ya esté sembrada para poder conceder sus módulos a la
 // organización propia.
 require("./schema/tenancy")(db, safeAlter);
+
+// ─── GOS-23 · Autoridad y cadena de autorización ─────────────────────────────
+// TEMIS: la que pesa lo que corresponde a cada quien. Quién puede AUTORIZAR,
+// que no es lo mismo que quién puede HACER.
+require("./schema/authority")(db, safeAlter);
+db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description, mythic_name, mythic_meaning)
+  VALUES ('authority','Autorizaciones','ti-gavel','CORE',16,40,
+          'Autoridad por área, cadena de aprobación con escalamiento y solicitudes que nacen fuera del sistema',
+          'TEMIS','La que pesa lo que corresponde a cada quien')`).run();
+{
+  const p = db.prepare("INSERT OR IGNORE INTO permissions (module_code,resource,action,description) VALUES ('authority','*',?,?)");
+  [["VER","Consultar autorizaciones y autoridades"],["CREAR","Solicitar autorización"],
+   ["EDITAR","Adjuntar soportes y corregir borradores"],["APROBAR","Decidir sobre una solicitud"],
+   ["ANULAR","Anular una solicitud"],["EXPORTAR","Exportar el expediente de autorización"]]
+    .forEach(([a,d]) => p.run(a,d));
+
+  const insFn = db.prepare("INSERT OR IGNORE INTO functions (code,name,description,area) VALUES (?,?,?,?)");
+  [["AUTORIZACION_SOLICITA","Solicitar autorización","Crear y enviar solicitudes de autorización","OPERACIONES"],
+   ["AUTORIZACION_DECIDE","Decidir autorizaciones","Aprobar o rechazar solicitudes según su autoridad","DIRECCION"],
+   ["AUTORIDAD_ADMIN","Administrar autoridades","Conceder, revocar y delegar autoridad","DIRECCION"],
+  ].forEach(r => insFn.run(...r));
+
+  const fid=c=>db.prepare("SELECT id FROM functions WHERE code=?").get(c)?.id;
+  const pid=a=>db.prepare("SELECT id FROM permissions WHERE module_code='authority' AND action=?").get(a)?.id;
+  const ins=db.prepare("INSERT OR IGNORE INTO function_permissions (function_id,permission_id) VALUES (?,?)");
+  Object.entries({AUTORIZACION_SOLICITA:["VER","CREAR","EDITAR"],
+                  AUTORIZACION_DECIDE:["VER","APROBAR"],
+                  AUTORIDAD_ADMIN:["VER","CREAR","EDITAR","ANULAR","EXPORTAR"]})
+    .forEach(([f,acts])=>{const f_=fid(f); if(!f_)return; acts.forEach(a=>{const p_=pid(a); if(p_) ins.run(f_,p_);});});
+
+  // Quien administra quién autoriza no debería ser quien autoriza: podría
+  // concederse la autoridad que le falta justo antes de usarla.
+  db.prepare(`INSERT OR IGNORE INTO sod_risks (code,name,description,level,risk_type)
+    VALUES ('SOD_ADMINISTRA_Y_DECIDE_AUTORIDAD','Administrar autoridades y decidir con ellas',
+            'Permite concederse la autoridad que falta y usarla de inmediato sobre la misma solicitud.','ALTO','SOD')`).run();
+  const rid=db.prepare("SELECT id FROM sod_risks WHERE code='SOD_ADMINISTRA_Y_DECIDE_AUTORIDAD'").get()?.id;
+  const insRF=db.prepare("INSERT OR IGNORE INTO sod_risk_functions (risk_id,function_id,side) VALUES (?,?,?)");
+  if(rid){const a=fid("AUTORIDAD_ADMIN"),b=fid("AUTORIZACION_DECIDE");
+          if(a) insRF.run(rid,a,"A"); if(b) insRF.run(rid,b,"B");}
+}

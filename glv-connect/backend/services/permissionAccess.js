@@ -89,7 +89,25 @@ function resolveUserPermissions(user) {
   }
 
   // 1. BASE
-  const perms = fallbackPermissions(user);
+  //
+  // Un cargo puede ACOTAR en lugar de solo sumar.
+  //
+  // Por omisión el cargo suma: el rol da los módulos del área y el cargo
+  // agrega funciones encima. Pero hay cargos que existen precisamente para
+  // limitar —un auxiliar que solo captura, un externo que solo consulta— y
+  // con el modelo puramente aditivo no había forma de expresarlo salvo
+  // anulando módulos persona por persona.
+  //
+  // `positions.scope_mode = 'ACOTADO'` invierte eso para quien tenga ese
+  // cargo: la base deja de venir del rol y pasa a ser SOLO lo que el cargo
+  // concede. Es explícito y por cargo, no una conducta por omisión, porque
+  // acotar sin querer le quita accesos a la gente sin que nadie lo note.
+  const acotado = user.position_id
+    ? db.prepare("SELECT scope_mode FROM positions WHERE id = ?")
+        .get(user.position_id)?.scope_mode === "ACOTADO"
+    : false;
+
+  const perms = acotado ? new Set() : fallbackPermissions(user);
 
   // 2. EXTRAS
   const revokedFns = db.prepare(
