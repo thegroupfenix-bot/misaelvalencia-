@@ -5,6 +5,7 @@ const db      = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
+const M = require("../services/money");
 
 const router = express.Router();
 router.use(authenticate);
@@ -479,21 +480,82 @@ router.post("/quotes/:id/calculate", crear40, (req, res) => {
     }
 
     // All price values come exclusively from the authorized matrix
+    //
+    // ─── LA MONEDA DE LA MATRIZ MANDA, Y TIENE QUE COINCIDIR ─────────────────
+    //
+    // Los números salen de la matriz de precios; la etiqueta de moneda la
+    // traía la cotización. El UPDATE de abajo nunca tocaba `currency`, así que
+    // una matriz en USD alimentando una cotización en COP producía precios de
+    // dólares ETIQUETADOS EN PESOS, sin un solo error.
+    //
+    // Un kilo a 4,50 presentado como 4,50 pesos, o 18.000 pesos presentados
+    // como 18.000 dólares. No es un centavo: es la cotización que se le manda
+    // al cliente y que después se convierte en factura.
+    //
+    // No se convierte automáticamente. Convertir exige una TRM y una regla de
+    // cuál se usa —la del día de la cotización, la del embarque, la pactada en
+    // el contrato— y eso es decisión del dueño, no mía. Así que se rechaza
+    // diciendo las dos monedas, que es lo que permite arreglarlo.
+    if (matrix.currency && quote.currency && matrix.currency !== quote.currency) {
+      quoteAudit(quote.id, "CALCULATION_FAILED", req.user.username, req.user.role,
+        { currency: quote.currency }, { matrix_currency: matrix.currency }, "BLOCKED",
+        `Moneda de la cotización (${quote.currency}) distinta a la de la matriz (${matrix.currency})`);
+      return res.status(422).json({
+        error: `La cotización está en ${quote.currency} y la matriz de precios autorizada ` +
+               `para esta ruta está en ${matrix.currency}. No se convierte automáticamente: ` +
+               `hace falta decidir con qué tasa y de qué fecha.`,
+        code: "CURRENCY_MISMATCH",
+        quote_currency: quote.currency, matrix_currency: matrix.currency,
+        blocked: true,
+      });
+    }
+    const moneda = matrix.currency || quote.currency || M.DEFAULT_CURRENCY;
+
     const base_cost          = matrix.base_cost;
     const freight_cost       = matrix.freight_cost;
     const insurance_cost     = matrix.insurance_cost;
     const operational_cost   = matrix.operational_cost;
-    const total_cost_per_unit = base_cost + freight_cost + insurance_cost + operational_cost;
+
+    // Los cuatro costos son columnas REAL. Sumarlos con `+` acumula el error
+    // de cada uno; se suman en unidades menores enteras y se redondea una sola
+    // vez, con el exponente de la moneda.
+    const total_cost_per_unit = M.toDecimal(M.sum(
+      [base_cost, freight_cost, insurance_cost, operational_cost]
+        .map(v => M.fromDecimal(v || 0, moneda)), moneda));
+
     const target_margin      = matrix.target_margin;
     const price_per_unit     = matrix.sale_price;
     const min_authorized_price = matrix.min_authorized_price;
-    const total_value        = parseFloat((price_per_unit * quote.quantity).toFixed(4));
+
+    // `total_value` se guardaba como (precio × cantidad).toFixed(4).
+    //
+    // Cuatro decimales no son la precisión de NINGUNA moneda que este sistema
+    // maneje para un total: el dólar tiene dos, el dinar tres, el yen cero. Un
+    // total con medio centavo no se puede facturar, y esta cotización es la
+    // que se convierte en factura electrónica.
+    //
+    // Peor: `toFixed` redondea sobre el texto decimal de un doble que ya es
+    // inexacto. 1,005 × 3 da 3.0149999999999997 en coma flotante, y toFixed(4)
+    // lo deja en 3,015 —medio centavo— cuando en dólares son 3,02.
+    //
+    // `lineTotal` multiplica en unidades menores con escala extra y redondea
+    // UNA sola vez al exponente de la moneda. Es el mismo cálculo que ya hace
+    // la facturación, así que la cotización y la factura dan igual.
+    const total_value = M.toDecimal(M.lineTotal({
+      unitPrice: price_per_unit, quantity: quote.quantity, currency: moneda,
+    }));
 
     // Check effective floor from rule (rule is guaranteed non-null at this point)
     const ruleFloor    = rule.min_price_floor || 0;
-    const effectiveMin = Math.max(min_authorized_price, ruleFloor);
+    // El piso efectivo se compara en unidades menores enteras: con flotantes,
+    // un precio exactamente igual al mínimo puede quedar por debajo por un
+    // error de representación y bloquear una cotización legítima.
+    const minMatriz = M.fromDecimal(min_authorized_price || 0, moneda);
+    const minRegla  = M.fromDecimal(ruleFloor, moneda);
+    const minMoney  = M.max(minMatriz, minRegla);
+    const effectiveMin = M.toDecimal(minMoney);
 
-    if (price_per_unit < effectiveMin) {
+    if (M.lt(M.fromDecimal(price_per_unit || 0, moneda), minMoney)) {
       try {
         db.prepare(`
           INSERT INTO tasks (title, description, priority, status)
@@ -520,6 +582,10 @@ router.post("/quotes/:id/calculate", crear40, (req, res) => {
         base_cost = ?, freight_cost = ?, insurance_cost = ?, operational_cost = ?,
         total_cost_per_unit = ?, target_margin = ?, price_per_unit = ?,
         total_value = ?, min_authorized_price = ?,
+        -- La moneda se guarda junto con los números que la matriz autorizó.
+        -- Antes no se tocaba, así que una cotización podía quedar con cifras
+        -- de una moneda y la etiqueta de otra y nadie lo veía.
+        currency = ?,
         matrix_id = ?, rule_id = ?,
         calculated_by = ?, calculated_at = ?,
         status = 'DRAFT', updated_at = datetime('now')
@@ -528,6 +594,7 @@ router.post("/quotes/:id/calculate", crear40, (req, res) => {
       base_cost, freight_cost, insurance_cost, operational_cost,
       total_cost_per_unit, target_margin, price_per_unit,
       total_value, min_authorized_price,
+      moneda,
       matrix.id, rule.id,
       req.user.username, now,
       quote.id
