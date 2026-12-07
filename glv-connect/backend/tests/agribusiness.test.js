@@ -308,3 +308,79 @@ test("un producto sin especificación no bloquea el lote", () => {
   assert.equal(r.conforms, true);
   assert.equal(r.checked, 0);
 });
+
+// ─── La TRM: el error de captura que no se nota ─────────────────────────────
+//
+// Defecto de la auditoría de errores humanos. `Number("3.900")` es 3,9 y
+// pasaba la validación de "mayor que cero". Con esa tasa el valor en aduana,
+// el arancel, la base del IVA, el costo por tonelada y el precio de venta
+// salen TODOS divididos por mil, y el resultado es coherente consigo mismo:
+// quien lo revise no verá nada raro.
+//
+// Lo que lo volvía peor: `Number("4.215,73")` es NaN y sí daba error. El
+// fallo se detectaba o no según cuántos separadores llevara la cifra, lo cual
+// le enseña a quien captura que el sistema avisa.
+
+const BASE_TRM = { fobUsdT: 450, freightUsdT: 40, incoterm: "FOB",
+                   quantityT: 1000, tariffPct: 5, vatPct: 19 };
+
+test("el punto de los miles se lee como miles, no como decimal", () => {
+  assert.equal(Number("3.900"), 3.9, "así lo leía antes");
+  const r = ag.computeCosting({ ...BASE_TRM, trm: "3.900" });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.trm, 3900);
+});
+
+test("la coma decimal también se lee bien, y antes daba NaN", () => {
+  assert.ok(Number.isNaN(Number("4.215,73")), "así lo leía antes");
+  const r = ag.computeCosting({ ...BASE_TRM, trm: "4.215,73" });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.trm, 4215.73);
+});
+
+test("las tres formas de escribir la misma tasa dan el mismo costeo", () => {
+  // Es lo que hace invisible el defecto: el resultado es coherente consigo
+  // mismo. La única defensa es que las tres formas coincidan.
+  const a = ag.computeCosting({ ...BASE_TRM, trm: "3900" });
+  const b = ag.computeCosting({ ...BASE_TRM, trm: "3.900" });
+  const c = ag.computeCosting({ ...BASE_TRM, trm: 3900 });
+  assert.equal(b.total_cost_cop_t, a.total_cost_cop_t);
+  assert.equal(c.total_cost_cop_t, a.total_cost_cop_t);
+});
+
+test("una tasa fuera de lo verosímil se bloquea, no se advierte", () => {
+  // Se bloquea porque el resultado erróneo NO se nota: no hay nada en el
+  // costeo que delate que está mil veces fuera de escala.
+  const r = ag.computeCosting({ ...BASE_TRM, trm: 3.9 });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "TRM_FUERA_DE_RANGO");
+  // Y sugiere lo que probablemente quiso escribir.
+  assert.match(r.detail, /3900/);
+  assert.match(r.detail, /separador de miles/);
+});
+
+test("una tasa absurdamente alta también se bloquea", () => {
+  const r = ag.computeCosting({ ...BASE_TRM, trm: 3900000 });
+  assert.equal(r.error, "TRM_FUERA_DE_RANGO");
+  assert.match(r.detail, /3900/);
+});
+
+test("una tasa ilegible se rechaza diciendo que no se puede leer", () => {
+  const r = ag.computeCosting({ ...BASE_TRM, trm: "cuatro mil" });
+  assert.equal(r.error, "TRM_ILEGIBLE");
+  assert.match(r.detail, /No se puede leer/);
+});
+
+test("cero y vacío siguen pidiendo la tasa", () => {
+  for (const t of [0, "", null, undefined]) {
+    const r = ag.computeCosting({ ...BASE_TRM, trm: t });
+    assert.equal(r.error, "TRM_REQUIRED", `falló con ${JSON.stringify(t)}`);
+  }
+});
+
+test("las tasas reales del rango colombiano pasan", () => {
+  for (const t of [1800, 2500, 3200, "4.215,73", 4800, 5500]) {
+    assert.equal(ag.computeCosting({ ...BASE_TRM, trm: t }).ok, true,
+      `${t} debería aceptarse`);
+  }
+});

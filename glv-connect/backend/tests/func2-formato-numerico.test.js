@@ -214,37 +214,53 @@ describe("importes que entran por HTTP sin pasar por la aritmética de dinero", 
       assert.equal(r.status, 400);
     });
 
-  test("DEFECTO 46: la TRM del costeo lee 3.900 como tres con nueve", async () => {
-    // `Number(trm)` con "3.900" da 3,9. La validación pide `> 0` y 3,9 lo
-    // cumple, así que el costeo entero se calcula con una tasa de cambio mil
-    // veces menor: el valor en aduana, el arancel, el IVA y el precio de
-    // venta salen todos divididos por mil, y el resultado es coherente
-    // consigo mismo, que es lo que lo vuelve indetectable a ojo.
+  // DEFECTO 46, REPARADO. Estas pruebas afirmaban la conducta rota y ahora
+  // fijan la reparación: la TRM se lee con el motor de dinero y la convención
+  // del peso colombiano.
+  test("REPARADO: la TRM 3.900 se lee como tres mil novecientos", async () => {
+    assert.equal(Number("3.900"), 3.9, "así la leía antes");
+
     const r = await call("POST", "/agro/costing", { token: ADMIN.token, body: {
       fobUsdT: 420, freightUsdT: 55, incoterm: "FOB", trm: "3.900",
       tariffPct: 5, vatPct: 19, marginPct: 12 }});
     assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.equal(r.body.trm, 3.9);
-    assert.ok(r.body.sale_price_cop_t < 3000,
-      `precio de venta por tonelada: ${r.body.sale_price_cop_t} COP`);
+    assert.equal(r.body.trm, 3900);
   });
 
-  test("una TRM con separador de miles debería rechazarse o leerse bien",
-    { skip: "defecto 46 de la segunda pasada" }, async () => {
-      const r = await call("POST", "/agro/costing", { token: ADMIN.token, body: {
-        fobUsdT: 420, freightUsdT: 55, incoterm: "FOB", trm: "3.900",
-        tariffPct: 5, vatPct: 19, marginPct: 12 }});
-      assert.ok(r.status === 400 || r.body.trm === 3900, JSON.stringify(r.body));
-    });
+  test("REPARADO: la TRM con coma decimal también se lee, y antes era NaN", async () => {
+    // La inconsistencia era lo peor: el error se detectaba o no según
+    // cuántos separadores llevara la cifra, lo cual le enseña a quien captura
+    // que el sistema avisa.
+    assert.ok(Number.isNaN(Number("4.215,73")), "así la leía antes");
 
-  test("una TRM con separador repetido sí se rechaza hoy", async () => {
-    // `Number("4.215,73")` es NaN, y ahí sí salta. La inconsistencia es
-    // exactamente eso: el error se detecta o no según cuántos separadores
-    // lleve la cifra.
     const r = await call("POST", "/agro/costing", { token: ADMIN.token, body: {
       fobUsdT: 420, incoterm: "CIF", trm: "4.215,73" }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.trm, 4215.73);
+  });
+
+  test("las tres formas de escribir la misma tasa dan el mismo costeo", async () => {
+    // Es la única defensa contra un error que es coherente consigo mismo.
+    const cuerpo = (trm) => ({ fobUsdT: 420, freightUsdT: 55, incoterm: "FOB",
+      trm, tariffPct: 5, vatPct: 19, marginPct: 12 });
+
+    const a = await call("POST", "/agro/costing", { token: ADMIN.token, body: cuerpo("3900") });
+    const b = await call("POST", "/agro/costing", { token: ADMIN.token, body: cuerpo("3.900") });
+    const c = await call("POST", "/agro/costing", { token: ADMIN.token, body: cuerpo(3900) });
+
+    assert.equal(b.body.sale_price_cop_t, a.body.sale_price_cop_t);
+    assert.equal(c.body.sale_price_cop_t, a.body.sale_price_cop_t);
+  });
+
+  test("una tasa fuera de lo verosímil se bloquea y sugiere la correcta", async () => {
+    // Se bloquea en vez de advertir porque el resultado erróneo NO se nota:
+    // nada en el costeo delata que está mil veces fuera de escala, y una
+    // advertencia sobre algo invisible se ignora.
+    const r = await call("POST", "/agro/costing", { token: ADMIN.token, body: {
+      fobUsdT: 420, incoterm: "CIF", trm: 3.9 }});
     assert.equal(r.status, 400, JSON.stringify(r.body));
-    assert.equal(r.body.error, "TRM_REQUIRED");
+    assert.equal(r.body.error, "TRM_FUERA_DE_RANGO");
+    assert.match(r.body.detail, /3900/);
   });
 });
 

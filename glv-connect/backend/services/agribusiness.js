@@ -87,10 +87,49 @@ function computeCosting({
   const cifCalc = toCif({ fobUsdT, freightUsdT, insurancePct, incoterm });
   if (!cifCalc.ok) return cifCalc;
 
-  const rate = Number(trm);
+  // La TRM se lee con el motor de dinero, no con Number().
+  //
+  // Number("3.900") es 3,9 y pasa la validación de "mayor que cero". Con esa
+  // tasa, el valor en aduana, el arancel, la base del IVA, el costo por
+  // tonelada y el precio de venta salen TODOS divididos por mil, y el
+  // resultado es coherente consigo mismo: quien lo revise no verá nada raro.
+  //
+  // Lo que lo volvía peor: Number("4.215,73") es NaN y sí daba error. El
+  // fallo se detectaba o no según cuántos separadores llevara la cifra, lo
+  // cual le enseña a quien captura que el sistema avisa.
+  //
+  // El motor lee las dos formas con la convención del peso colombiano:
+  // "3.900" son tres mil novecientos y "4.215,73" son cuatro mil doscientos
+  // quince con setenta y tres.
+  let rate;
+  try {
+    rate = M.toDecimal(M.fromDecimal(trm, "COP"));
+  } catch (e) {
+    return { ok: false, error: "TRM_ILEGIBLE", detail:
+      `No se puede leer "${trm}" como tasa de cambio. ${e.detail || e.message}` };
+  }
+
   if (!Number.isFinite(rate) || rate <= 0) {
     return { ok: false, error: "TRM_REQUIRED",
              detail: "Use la tasa del último día hábil de la semana anterior para tributos." };
+  }
+
+  // Rango de verosimilitud.
+  //
+  // Ninguna TRM real ha estado por debajo de cien ni por encima de cincuenta
+  // mil. Un valor fuera de ahí es con casi total seguridad un error de
+  // captura —el separador de miles tomado como decimal, o al revés—, y es
+  // preferible frenar que producir un costeo coherente y equivocado.
+  //
+  // Se bloquea en vez de advertir porque el resultado erróneo NO se nota: no
+  // hay nada en el costeo que delate que está mil veces fuera de escala.
+  const TRM_MIN = 100, TRM_MAX = 50000;
+  if (rate < TRM_MIN || rate > TRM_MAX) {
+    return { ok: false, error: "TRM_FUERA_DE_RANGO", trm: rate,
+             detail: `Una TRM de ${rate} está fuera de lo verosímil ` +
+               `(entre ${TRM_MIN} y ${TRM_MAX}). Suele ser el separador de miles ` +
+               `leído como decimal: revise si quiso escribir ${rate < TRM_MIN
+                 ? Math.round(rate * 1000) : Math.round(rate / 1000)}.` };
   }
 
   const lines = [];
