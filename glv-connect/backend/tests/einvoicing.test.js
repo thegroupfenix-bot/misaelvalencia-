@@ -9,6 +9,15 @@ const assert = require("node:assert/strict");
 process.env.DB_PATH = ":memory:";
 process.env.JWT_SECRET = "test-fe";
 
+// GOS-35 · Este archivo ejercita la numeración PROPIA de GOS, que sigue siendo
+// un modo válido —si una empresa del grupo tiene resolución propia— pero NO es
+// el de producción. El dueño decidió que la numeración la asigna el proveedor
+// tecnológico licenciado, así que el modo por omisión es PROVEEDOR y acá se
+// pide PROPIA explícitamente.
+//
+// Se fija ANTES de requerir el servicio: el modo se lee al cargar el módulo.
+process.env.FE_NUMERACION = "PROPIA";
+
 const db = require("../db/database");
 const fe = require("../services/einvoicing");
 

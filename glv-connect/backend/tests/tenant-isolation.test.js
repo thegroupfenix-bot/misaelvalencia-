@@ -122,6 +122,19 @@ const SENALES_DE_ALCANCE = [
   /scopeOf\s*\(/,
 ];
 
+// Cuántas líneas alrededor de la consulta se consideran "cerca". Veinticinco
+// cubre el cuerpo de una función normal de este código y no llega al vecino.
+const VENTANA_DE_ALCANCE = 25;
+
+function alcanceCerca(fuente, index) {
+  const lineas = fuente.split("\n");
+  const linea = fuente.slice(0, index).split("\n").length - 1;
+  const desde = Math.max(0, linea - VENTANA_DE_ALCANCE);
+  const hasta = Math.min(lineas.length, linea + VENTANA_DE_ALCANCE + 1);
+  const trozo = lineas.slice(desde, hasta).join("\n");
+  return SENALES_DE_ALCANCE.some(re => re.test(trozo));
+}
+
 function detectarFugasHeredadas() {
   const hijas = tablasHijas();
   const fugas = [];
@@ -132,11 +145,28 @@ function detectarFugasHeredadas() {
       if (EXENTOS[norm]) continue;
 
       const fuente = fs.readFileSync(path.join(RAIZ, rel), "utf8");
-      if (SENALES_DE_ALCANCE.some(re => re.test(fuente))) continue;
 
       for (const { sql, index } of sqlDe(fuente)) {
         const tocadas = [...tablasDe(sql)].filter(t => hijas.has(t));
         if (!tocadas.length) continue;
+        // La señal de alcance se busca CERCA de la consulta, no en cualquier
+        // parte del archivo.
+        //
+        // Antes era por archivo: `if (señal en todo el fuente) continue`. Eso
+        // tenía una consecuencia que descubrí arreglando un defecto mío.
+        //
+        // `services/einvoicing.js` tenía catorce consultas en deuda, once
+        // preexistentes y tres que acabo de agregar. Al ir a comprobar el
+        // alcance en MIS tres, el archivo pasaba a mencionar el alcance y el
+        // detector dejaba de contar las catorce: mi arreglo habría tapado
+        // once deudas ajenas y la deuda habría "bajado" de 64 a 53 sin que
+        // nadie arreglara nada.
+        //
+        // Una ventana de líneas no es análisis de verdad —no sigue la lógica,
+        // no sabe de funciones— pero vale mucho más que el archivo entero:
+        // una comprobación de alcance que de verdad protege a una consulta
+        // está escrita junto a ella, no cincuenta líneas más arriba.
+        if (alcanceCerca(fuente, index)) continue;
 
         fugas.push({
           archivo: norm,
@@ -232,7 +262,39 @@ test("DETECTOR DE FUGAS: ninguna consulta toca una tabla con alcance sin filtrar
 //                   perfiles del portal de clientes pertenecen a una
 //                   organización, que es parte de la Fase 5 y no un ajuste
 //                   suelto. Se sube el tope en lugar de fingir que se arregló.
-const DEUDA_ALCANCE_HEREDADO = 64;
+//   62  2026-12-07  BAJA, y por dos motivos que conviene separar.
+//
+//                   El primero: `services/einvoicing.js` pasó de 11 a 8.
+//                   `recordProviderNumber` y `numberDocument` ahora comprueban
+//                   el alcance contra `operations_spine`, que es de donde
+//                   `fe_documents` lo hereda. Son dos comprobaciones de
+//                   verdad, con prueba.
+//
+//                   El segundo: el detector CAMBIÓ. Antes eximía el archivo
+//                   entero si mencionaba el alcance en cualquier parte; ahora
+//                   lo busca a 25 líneas de la consulta.
+//
+//                   Lo cambié porque descubrí la trampa arreglando un defecto
+//                   mío. Había agregado tres consultas en deuda a
+//                   `services/einvoicing.js`, y al ir a protegerlas el archivo
+//                   pasaba a mencionar el alcance: con la regla anterior el
+//                   detector habría dejado de contar las CATORCE y la deuda
+//                   habría "bajado" de 64 a 53 sin que nadie arreglara las
+//                   once ajenas. Mi arreglo habría tapado deuda de otros.
+//
+//                   La regla nueva descubrió una consulta más en
+//                   `services/operationSpine.js` que una mención distante
+//                   estaba eximiendo, y de paso me mostró que mi propia
+//                   comprobación estaba eximiendo por vecindad una consulta de
+//                   `numberDocument` que yo no protegía. Preferí hacer
+//                   verdadera esa exención —agregando ahí la comprobación— a
+//                   discutir el tamaño de la ventana.
+//
+//                   La ventana de líneas no es análisis de verdad: no sigue la
+//                   lógica ni sabe de funciones. Pero una comprobación que de
+//                   verdad protege a una consulta está escrita junto a ella, y
+//                   no cincuenta líneas más arriba.
+const DEUDA_ALCANCE_HEREDADO = 62;
 
 test("DETECTOR HEREDADO: la deuda de alcance no crece", () => {
   // La fuga que el detector original no vio: las tablas hijas no tienen

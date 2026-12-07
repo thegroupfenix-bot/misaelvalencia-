@@ -19,6 +19,50 @@
 const crypto = require("node:crypto");
 const db = require("../db/database");
 const fecha = require("../utils/fechaLocal");
+
+// ─── GOS-35 · QUIÉN ASIGNA EL NÚMERO DE LA FACTURA ──────────────────────────
+//
+// LO QUE EL DUEÑO ACLARÓ
+//
+//   «Nosotros no solicitaremos resolución ante la DIAN para facturar. Debes
+//    comprender: una cosa es seguir la norma, otra es que no vamos a registrar
+//    un programa de facturación. Debemos contratar uno que ya esté licenciado
+//    ante la DIAN, por eso la API: así nuestros datos migran a su formato para
+//    emitir facturas.»
+//
+// EN QUÉ ME EQUIVOQUÉ YO
+//
+// En `docs/SOPORTES_LEGALES_Y_FACTURACION.md` escribí que «la resolución es de
+// GLV, no del proveedor», y confundí dos cosas distintas:
+//
+//   · HABILITAR UN SOFTWARE propio ante la DIAN —convertirse en facturador con
+//     desarrollo informático propio—, que es lo que GLV NO va a hacer y por eso
+//     contrata un proveedor ya licenciado.
+//   · La RESOLUCIÓN DE NUMERACIÓN, que es otro trámite.
+//
+// Las junté en una sola afirmación y por eso sonaba a que le estaba discutiendo
+// una decisión que ya estaba bien tomada. La decisión del dueño es la correcta
+// y es la que menos riesgo tiene: GOS prepara los datos, el proveedor emite.
+//
+// LA CONSECUENCIA TÉCNICA
+//
+// En modo PROVEEDOR, GOS NO reserva ni asigna consecutivos. Guarda el número
+// que el proveedor devuelve. Asignar uno propio en ese modo sería peor que no
+// asignar nada: dos numeraciones paralelas que nadie puede conciliar.
+//
+// POR QUÉ ES UN MODO Y NO UN BORRADO
+//
+// La maquinaria de resoluciones y rangos no se arranca por tres razones:
+//
+//   1. Si algún día GLV tramita resolución propia —o una empresa del grupo ya
+//      la tiene— vuelve a hacer falta, y reconstruirla costaría más que
+//      conservarla apagada.
+//   2. El rango y la vigencia del PROVEEDOR también se agotan y vencen, y
+//      tener dónde anotarlos permite avisar antes de que rechace una factura.
+//   3. Arrancar código que funciona para cumplir una instrucción que se puede
+//      cumplir con una bandera es dañar lo que funciona.
+const MODO_NUMERACION = (process.env.FE_NUMERACION || "PROVEEDOR").toUpperCase();
+const NUMERA_EL_PROVEEDOR = MODO_NUMERACION !== "PROPIA";
 const M  = require("./money");
 
 const DOC_TYPES = ["FACTURA_VENTA", "NOTA_CREDITO", "NOTA_DEBITO",
@@ -98,9 +142,12 @@ function resolutionHealth(resolutionId) {
   const used = Math.max(0, r.current_number - r.number_from + 1);
   const usedPct = total > 0 ? round(used / total * 100, 1) : null;
 
-  const today = new Date();
-  const until = new Date(`${r.valid_until}T00:00:00Z`);
-  const daysLeft = Math.ceil((until - today) / 86400000);
+  // GOS-35 · Los días que faltan se cuentan sobre días calendario, no sobre
+  // instantes. Antes restaba `new Date()` —que es ahora, con hora— de la
+  // medianoche UTC de la fecha de vencimiento, así que el resultado se corría
+  // un día según la hora a la que alguien abriera el tablero. Un aviso de
+  // "quedan 15 días" que a las 7 de la noche dice 14 hace dudar del tablero.
+  const daysLeft = fecha.diasEntre(fecha.hoy(), r.valid_until);
 
   const alerts = [];
   if (usedPct != null && usedPct >= 80) {
@@ -304,10 +351,112 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
 }
 
 // Numerar es un paso aparte: separa preparar de comprometer un consecutivo.
-function numberDocument(documentId) {
+// Registra el número que el PROVEEDOR asignó. Es el camino normal según la
+// decisión del dueño: él emite, nosotros anotamos.
+//
+// No se valida contra ningún rango propio a propósito: el rango es del
+// proveedor y GOS no lo conoce. Lo que sí se valida es que no llegue vacío y
+// que no se pise un número ya usado, porque dos documentos con el mismo número
+// es un problema con la DIAN sin importar quién lo asignó.
+function recordProviderNumber(documentId, { fullNumber, prefix = null,
+                                            consecutive = null, cufe = null,
+                                            user = null } = {}) {
+  // ─── El alcance de organización, comprobado acá mismo ─────────────────────
+  //
+  // `fe_documents` no tiene `organization_id` propia: la hereda de
+  // `operations_spine` por `operation_id`. Sin esta comprobación, alguien de
+  // otra organización que conozca el id podría escribir el número sobre un
+  // documento ajeno —y el día que se alquilen módulos a empresas portuarias
+  // eso deja de ser teórico.
+  //
+  // Se escribe JUNTO a la consulta y no al principio del archivo a propósito:
+  // el detector de fugas busca la señal de alcance cerca de la consulta, y
+  // ponerla lejos la habría eximido sin protegerla. Lo descubrí al arreglar
+  // esto: con la regla anterior, por archivo, mi arreglo habría tapado once
+  // deudas ajenas en este mismo archivo.
+  //
+  // `user` es opcional porque hay llamadas internas sin usuario —un barrido,
+  // una conciliación programada— y exigirlo las rompería. Cuando viene, se
+  // comprueba; cuando no, queda el camino interno, que no está expuesto por
+  // HTTP.
   const d = db.prepare("SELECT * FROM fe_documents WHERE id = ?").get(documentId);
   if (!d) return { ok: false, error: "DOCUMENT_NOT_FOUND" };
+
+  if (user && d.operation_id) {
+    const padre = db.prepare(
+      "SELECT organization_id FROM operations_spine WHERE id = ?").get(d.operation_id);
+    const miOrg = user.organization_id ?? null;
+    if (padre && padre.organization_id != null && miOrg != null &&
+        Number(padre.organization_id) !== Number(miOrg)) {
+      return { ok: false, error: "FUERA_DE_ALCANCE",
+               detail: "El documento pertenece a otra organización." };
+    }
+  }
+
   if (d.status !== "BORRADOR") return { ok: false, error: "NOT_IN_DRAFT", status: d.status };
+
+  const numero = String(fullNumber || "").trim();
+  if (!numero) {
+    return { ok: false, error: "PROVIDER_NUMBER_REQUIRED",
+             detail: "El proveedor no devolvió número. Sin número el documento " +
+                     "sigue en borrador: dejarlo pasar como numerado lo haría " +
+                     "invisible para el reintento." };
+  }
+
+  const repetido = db.prepare(
+    "SELECT id FROM fe_documents WHERE full_number = ? AND id != ?").get(numero, documentId);
+  if (repetido) {
+    return { ok: false, error: "PROVIDER_NUMBER_DUPLICATED",
+             full_number: numero, other_document_id: repetido.id,
+             detail: `El número ${numero} ya está en el documento ${repetido.id}. ` +
+                     `Dos documentos con el mismo número es un problema con la ` +
+                     `DIAN sin importar quién lo asignó.` };
+  }
+
+  db.prepare(`UPDATE fe_documents SET prefix = ?, consecutive = ?, full_number = ?,
+      status = 'NUMERADO', cufe = COALESCE(?, cufe), updated_at = datetime('now')
+    WHERE id = ?`).run(prefix, consecutive, numero, cufe, documentId);
+
+  logEvent(documentId, "NUMERADO", null, `Consecutivo ${numero} asignado por el proveedor`);
+  return { ok: true, full_number: numero, prefix, consecutive,
+           asignado_por: "PROVEEDOR", idempotency_key: d.idempotency_key };
+}
+
+function numberDocument(documentId, { user = null } = {}) {
+  const d = db.prepare("SELECT * FROM fe_documents WHERE id = ?").get(documentId);
+  if (!d) return { ok: false, error: "DOCUMENT_NOT_FOUND" };
+
+  // El mismo alcance de organización que en `recordProviderNumber`, y por la
+  // misma razón: numerar el documento de otra organización es la misma fuga.
+  //
+  // Lo agregué porque el detector de fugas lo estaba eximiendo por cercanía a
+  // la comprobación de la función de arriba —la ventana de 25 líneas lo
+  // alcanzaba— y una exención por vecindad es una exención falsa. Es mejor
+  // hacerla verdadera que discutir la heurística.
+  if (user && d.operation_id) {
+    const padre = db.prepare(
+      "SELECT organization_id FROM operations_spine WHERE id = ?").get(d.operation_id);
+    const miOrg = user.organization_id ?? null;
+    if (padre && padre.organization_id != null && miOrg != null &&
+        Number(padre.organization_id) !== Number(miOrg)) {
+      return { ok: false, error: "FUERA_DE_ALCANCE",
+               detail: "El documento pertenece a otra organización." };
+    }
+  }
+
+  if (d.status !== "BORRADOR") return { ok: false, error: "NOT_IN_DRAFT", status: d.status };
+
+  // GOS-35 · En modo PROVEEDOR, GOS no asigna: anota lo que el proveedor
+  // devolvió. Asignar un número propio acá crearía dos numeraciones paralelas
+  // que nadie puede conciliar, y el error aparecería en la DIAN y no acá.
+  if (NUMERA_EL_PROVEEDOR) {
+    return { ok: false, error: "NUMBERING_IS_PROVIDERS",
+             modo: MODO_NUMERACION,
+             detail: "La numeración la asigna el proveedor tecnológico. Use " +
+                     "`recordProviderNumber` con el número que devolvió su API. " +
+                     "Para que GOS numere, FE_NUMERACION debe ser PROPIA." };
+  }
+
   if (!d.resolution_id) return { ok: false, error: "RESOLUTION_REQUIRED" };
 
   const r = reserveNumber(d.resolution_id);
@@ -412,6 +561,7 @@ function stuckDocuments(minutes = 15) {
 module.exports = {
   DOC_TYPES, STATUS, FINAL_STATUSES,
   canTransition, reserveNumber, resolutionHealth, computeTotals,
-  createDocument, numberDocument, transition, logEvent, storeFiles,
+  createDocument, numberDocument, recordProviderNumber, transition, logEvent, storeFiles,
+  MODO_NUMERACION, NUMERA_EL_PROVEEDOR,
   stuckDocuments, payloadHash, round,
 };

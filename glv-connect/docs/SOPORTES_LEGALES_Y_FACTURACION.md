@@ -16,60 +16,67 @@
 
 ---
 
-## 1 · Lo primero, porque corrige la premisa
+## 1 · Lo primero: me equivoqué y el dueño lo corrigió
 
-**La resolución de numeración de la DIAN es de GLV, no del proveedor
-tecnológico.** Esto cambia el diseño, así que va antes que todo lo demás.
+En la primera versión de este documento escribí que «la resolución de
+numeración de la DIAN es de GLV, no del proveedor tecnológico», y lo puse como
+una corrección a su premisa. **Junté dos cosas distintas y por eso sonó a que
+le discutía una decisión que ya estaba bien tomada.**
 
-Lo que dice la norma, verificado en las fuentes del final:
+Lo que él aclaró:
 
-- El facturador electrónico **genera, transmite, expide, entrega y recibe** sus
-  documentos. Puede contratar un proveedor tecnológico **habilitado por la
-  DIAN**, y eso es exactamente lo que usted propone y es lo correcto.
-- **Pero el facturador sigue siendo el responsable** de su facturación aunque
-  use un tercero. La responsabilidad no se traslada con el contrato.
-- **La resolución de numeración —rangos y prefijos— está a nombre del emisor**,
-  no del proveedor. No se pierde al cambiar de proveedor, porque es de GLV.
-- El facturador **debe informar sus rangos y prefijos** al proveedor o al
-  software que use. Si el software no tiene la numeración asociada, la DIAN
-  **rechaza** las facturas con códigos como `FAB05` y `FAB19b`.
+> «Nosotros no solicitaremos resolución ante la DIAN para facturar. Debes
+> comprender: una cosa es seguir la norma, otra es que no vamos a registrar un
+> programa de facturación. Debemos contratar uno que ya esté licenciado ante la
+> DIAN, por eso la API: así nuestros datos migran a su formato para emitir
+> facturas.»
 
-### Qué significa para GOS
+Las dos cosas que yo había confundido:
 
-La frase «el sistema externo que cuenta con resolución de la DIAN» no es como
-funciona: el proveedor cuenta con una **habilitación como proveedor
-tecnológico** y con su certificado de firma. La **resolución con los rangos la
-tiene GLV**.
+- **Habilitar un software propio ante la DIAN** — convertirse en facturador con
+  desarrollo informático propio, con todo lo que eso trae: pruebas de
+  habilitación, certificado de firma, mantenerse al día con cada cambio de
+  esquema. **Eso es lo que GLV no va a hacer, y es la decisión correcta.**
+- **La resolución de numeración**, que es otro trámite.
 
-Eso tiene una consecuencia concreta y buena: **el control de resoluciones y
-consecutivos que GOS ya tiene no es redundante.** Es el único sitio donde se
-puede saber cuántos números quedan, cuándo vence la resolución y si el
-proveedor y GLV se desincronizaron. Un proveedor no le va a avisar que el rango
-se está agotando; le va a rechazar la factura número 5.001 de un rango de
-5.000.
+La decisión del dueño es la de menor riesgo: **GOS prepara los datos y el
+proveedor licenciado emite.** No hay nada que discutirle ahí.
 
-Lo que **sí** hay que decidir es quién asigna el número oficial, y hay dos
-modelos válidos. Esto no lo decido yo porque depende del contrato con el
-proveedor:
+### La consecuencia técnica, que ya está implementada
 
-| | **Modelo A — GOS asigna** | **Modelo B — el proveedor asigna** |
-|---|---|---|
-| Quién pone el consecutivo | GOS, y lo manda en el XML | El proveedor, al recibir el documento |
-| Qué guarda GOS | el número que asignó | el número que el proveedor devolvió |
-| Riesgo principal | que GOS y el proveedor se desincronicen y la DIAN rechace | que el proveedor caiga y no haya número |
-| Qué hay que construir | ya está construido | reconciliación: pedir el número y guardarlo |
-| Contingencia | GOS puede seguir con numeración de contingencia | sin proveedor no hay documento |
+**GOS no asigna consecutivos de la DIAN.** Anota el que el proveedor devuelve
+por la API. Asignar uno propio crearía dos numeraciones paralelas que nadie
+puede conciliar, y el error saldría en la DIAN y no en el sistema.
 
-**Recomiendo el Modelo A**, que es lo que GOS ya hace, por dos razones: la
-responsabilidad legal es de GLV de todos modos, y en una contingencia del
-proveedor la operación no se detiene. Pero el contrato del proveedor puede
-imponer el B, y entonces lo que hay que construir es la reconciliación, no la
-asignación.
+Implementado como un modo, `FE_NUMERACION`, que por omisión vale `PROVEEDOR`:
 
-**Pregunta para usted:** ¿el proveedor que vayan a contratar asigna el número o
-lo recibe?
+- En modo `PROVEEDOR`, `numberDocument` **se niega** y dice qué usar en su
+  lugar. No reserva el consecutivo al negarse: si lo reservara, el modo
+  gastaría rangos sin emitir nada.
+- `recordProviderNumber` guarda el número, el prefijo y el CUFE que devolvió el
+  proveedor. Rechaza un número vacío —dejarlo pasar como numerado volvería el
+  documento invisible para el reintento: sin número no existe para la DIAN, y
+  sin estado de borrador nadie lo reenvía— y rechaza un número repetido, porque
+  dos documentos con el mismo número es un problema con la DIAN sin importar
+  quién lo asignó.
 
----
+**La maquinaria de resoluciones no se arrancó**, y no es por pereza:
+
+1. Si una empresa del grupo ya tiene resolución propia, vuelve a hacer falta.
+2. **El rango y la vigencia del proveedor también se agotan y vencen.** Tener
+   dónde anotarlos es lo que permite avisar antes de que rechace una factura:
+   un proveedor no avisa que el rango se acaba, rechaza la número 5.001 de un
+   rango de 5.000.
+3. Arrancar código que funciona para cumplir una instrucción que se cumple con
+   una bandera es dañar lo que funciona.
+
+### Lo único que sigue siendo pregunta
+
+La responsabilidad legal del facturador no se traslada con el contrato: el
+emisor responde por su facturación aunque use un tercero. Eso no cambia la
+decisión —que es correcta— pero sí significa que **el proveedor hay que
+elegirlo mirando su habilitación vigente en el catálogo de la DIAN**, no solo
+el precio.
 
 ## 2 · El catálogo completo de documentos
 
@@ -120,6 +127,8 @@ No van a la DIAN, pero son los que sostienen la contabilidad y una auditoría.
 |---|---|---|
 | **Recibo de caja** | ingreso de dinero | no |
 | **Comprobante de egreso** | **salida de dinero** | no |
+| **Recibo de caja menor** | **compras en campo y en viaje** | no |
+| **Legalización de viáticos** | **gastos de representación** | no |
 | **Orden de compra** | compromiso de compra | sí, en el módulo de compras |
 | **Orden de servicio** | contratación de un servicio | no |
 | **Remisión / entrega** | **que la mercancía salió** | no |
@@ -140,6 +149,51 @@ verdad:
   reclamo: sin acta, «llegó con menos peso» no tiene contra qué compararse.
 - **Los certificados de retención** los pide cada cliente en febrero o marzo.
   Hacerlos a mano para cien clientes es una semana de trabajo al año.
+
+### 2.2.1 · Los recibos no son solo de transporte
+
+Otra aclaración del dueño que cambia el alcance:
+
+> «Los recibos no solo aplican para transporte, aplican para compras en campo
+> cuando se está de viaje, viáticos de representación. Por eso te dije crear
+> módulos completos contables con todo por área, así quedará todo en el sistema
+> desde el inicio. Que las áreas puedan cargar información es bueno, evita que
+> envíen documentos por mail todo el tiempo, adicional cargan en tiempo real
+> casi todo.»
+
+Yo había leído «recibos» como la legalización de anticipos de flete, que es lo
+que ya existe en torre de control. Es más amplio:
+
+- **Compras en campo durante un viaje.** Alguien en una finca o en un puerto
+  compra algo y paga de su bolsillo o de una caja menor. Hoy eso llega por
+  correo y alguien lo transcribe.
+- **Viáticos y gastos de representación.** Un anticipo de viaje que se legaliza
+  contra recibos, con un saldo que se devuelve o se reembolsa.
+
+Y lo que pidió detrás de eso es más importante que los documentos: **que cada
+área cargue su propia información, en el momento, en lugar de mandarla por
+correo.** Eso cambia el diseño en tres puntos:
+
+1. **Captura desde el teléfono**, porque el recibo de campo se fotografía donde
+   se recibe. Si hay que esperar a volver a la oficina, vuelve el correo.
+2. **Un borrador vale.** Quien está en una finca sin señal tiene que poder
+   dejar el gasto a medias y completarlo después; obligar a llenarlo todo de una
+   hace que no se llene nunca.
+3. **Cada área ve lo suyo.** Es exactamente el alcance de datos que se acaba de
+   construir: sin eso, «que las áreas carguen» significa que todas ven todo.
+
+Lo que el dueño no nombró y hace falta para que esto funcione de verdad:
+
+- **Caja menor por área, con monto asignado y responsable.** Sin eso no hay
+  contra qué legalizar y los gastos quedan colgando de la nada.
+- **Reembolso.** Si alguien pagó de su bolsillo, hay que poder devolverle la
+  plata y dejar rastro de que se le devolvió.
+- **Tope por tipo de gasto.** Un almuerzo y un flete no se aprueban igual, y
+  sin tope todo gasto sube al mismo nivel de autorización, que es como se
+  vuelve un trámite que nadie cumple.
+- **Qué pasa con un gasto rechazado.** Alguien ya gastó la plata: rechazarlo no
+  la devuelve. Hace falta un estado de «no reembolsable» con responsable, o el
+  rechazo no significa nada.
 
 ### 2.3 · Documentos de la exportación
 

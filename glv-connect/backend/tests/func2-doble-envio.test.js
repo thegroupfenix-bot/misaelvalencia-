@@ -27,6 +27,14 @@ process.env.DB_PATH = ":memory:";
 process.env.JWT_SECRET = "test-func2-doble";
 process.env.NODE_ENV = "test";
 
+// GOS-35 · Estas pruebas ejercitan la numeración PROPIA de GOS. El dueño decidió
+// que en producción la asigna el proveedor tecnológico licenciado —«no vamos a
+// registrar un programa de facturación»— así que el modo por omisión es
+// PROVEEDOR y acá se pide PROPIA explícitamente.
+//
+// Se fija ANTES de requerir el servicio: el modo se lee al cargar el módulo.
+process.env.FE_NUMERACION = "PROPIA";
+
 const H = require("./helpers/func-harness");
 const db = H.db;
 
