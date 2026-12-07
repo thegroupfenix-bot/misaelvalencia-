@@ -2227,6 +2227,21 @@ function seedGos06Catalogs() {
     ["SHRIMP","Shrimp","SEAFOOD","MT"],
   ].forEach(r => insProd.run(...r)))();
 
+  // Alcance real del catálogo, según el propietario de la operación.
+  //
+  // Esto va en el código a propósito. La desactivación de las aves vivas se
+  // había hecho con un UPDATE directo sobre la base, así que producción la
+  // conservaba pero un despliegue en una base nueva volvía a habilitarlas.
+  // Un dato de alcance pertenece al código, no a una base concreta.
+  //
+  // En pie se comercializan bovinos y ovinos; los caprinos quedan cargados
+  // para una operación futura. Búfalo y camello no están en el negocio, y el
+  // pollo y el cerdo se exportan como carne, no vivos.
+  db.transaction(() => {
+    const off = db.prepare("UPDATE product_catalog SET active = 0 WHERE code = ?");
+    ["POULTRY_LIVE", "BUFFALO", "CAMEL"].forEach(c => off.run(c));
+  })();
+
   // Product Master seed — product-level codes used by the Media Resolver.
   // These mirror the `product` keys already produced by CommercialEngine.jsx
   // (PRODUCT_CATEGORIES[category].products) so no new field is required on
@@ -3135,5 +3150,47 @@ db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_orde
   const rid=db.prepare("SELECT id FROM sod_risks WHERE code='SOD_GESTIONA_CIERRA_OPERACION'").get()?.id;
   const insRF=db.prepare("INSERT OR IGNORE INTO sod_risk_functions (risk_id,function_id,side) VALUES (?,?,?)");
   if(rid){const a=fid("OPERACION_GESTION"),b=fid("OPERACION_CIERRE");
+          if(a) insRF.run(rid,a,"A"); if(b) insRF.run(rid,b,"B");}
+}
+
+// ─── GOS-21 · Exportación de carnes y certificación por destino ──────────────
+// HÉRCULES: su décimo trabajo fue llevar los rebaños de Gerión de un extremo
+// del mundo al otro cruzando el mar. Es, literalmente, este negocio.
+require("./schema/meatExport")(db, safeAlter);
+db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description, mythic_name, mythic_meaning)
+  VALUES ('meat-export','Exportación de Carnes','ti-meat','COMERCIAL',26,40,
+          'Cortes de bovino, cordero, cerdo y pollo con certificación halal, kosher y registro GACC según destino',
+          'HÉRCULES','El de los doce trabajos, que llevó los rebaños de Gerión de un extremo del mundo al otro')`).run();
+{
+  const p = db.prepare("INSERT OR IGNORE INTO permissions (module_code,resource,action,description) VALUES ('meat-export','*',?,?)");
+  [["VER","Consultar catálogo y certificados"],["CREAR","Registrar certificados y plantas"],
+   ["EDITAR","Corregir certificados y registros"],["APROBAR","Liberar embarque certificado"],
+   ["ANULAR","Anular certificados"],["EXPORTAR","Exportar catálogo y expediente de certificación"]]
+    .forEach(([a,d]) => p.run(a,d));
+
+  const insFn = db.prepare("INSERT OR IGNORE INTO functions (code,name,description,area) VALUES (?,?,?,?)");
+  [["CARNE_CATALOGO","Catálogo de carnes","Mantener cortes, presentaciones y subpartidas","COMERCIAL"],
+   ["CARNE_CERTIFICACION","Carga de certificación","Registrar certificados de lote y registros de planta","CALIDAD"],
+   ["CARNE_LIBERACION","Liberación de embarque","Aprobar que el embarque cumple la certificación del destino","DIRECCION"],
+  ].forEach(r => insFn.run(...r));
+
+  const fid=c=>db.prepare("SELECT id FROM functions WHERE code=?").get(c)?.id;
+  const pid=a=>db.prepare("SELECT id FROM permissions WHERE module_code='meat-export' AND action=?").get(a)?.id;
+  const ins=db.prepare("INSERT OR IGNORE INTO function_permissions (function_id,permission_id) VALUES (?,?)");
+  Object.entries({CARNE_CATALOGO:["VER","CREAR","EDITAR","EXPORTAR"],
+                  CARNE_CERTIFICACION:["VER","CREAR","EDITAR"],
+                  CARNE_LIBERACION:["VER","APROBAR","ANULAR","EXPORTAR"]})
+    .forEach(([f,acts])=>{const f_=fid(f); if(!f_)return; acts.forEach(a=>{const p_=pid(a); if(p_) ins.run(f_,p_);});});
+
+  // Quien carga el certificado no debería ser quien libera el embarque: si es
+  // la misma persona, nadie verifica que el certificado sea auténtico y que
+  // la certificadora esté aceptada por el destino. Es el control que evita
+  // que un contenedor llegue a Yeda con un halal que allá no vale.
+  db.prepare(`INSERT OR IGNORE INTO sod_risks (code,name,description,level,risk_type)
+    VALUES ('SOD_CERTIFICA_Y_LIBERA','Cargar la certificación y liberar el embarque',
+            'Permite registrar el certificado halal, kosher o el registro de planta y aprobar el embarque sin verificación independiente.','ALTO','SOD')`).run();
+  const rid=db.prepare("SELECT id FROM sod_risks WHERE code='SOD_CERTIFICA_Y_LIBERA'").get()?.id;
+  const insRF=db.prepare("INSERT OR IGNORE INTO sod_risk_functions (risk_id,function_id,side) VALUES (?,?,?)");
+  if(rid){const a=fid("CARNE_CERTIFICACION"),b=fid("CARNE_LIBERACION");
           if(a) insRF.run(rid,a,"A"); if(b) insRF.run(rid,b,"B");}
 }

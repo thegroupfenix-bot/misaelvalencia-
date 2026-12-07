@@ -27,6 +27,14 @@ otro desarrollador, GPT— no tenga que reconstruir el contexto desde cero.
 | 6 | Costeo de desembarque | Pendiente | Cierra la etapa `COSTOS` de la cadena de ocho etapas. |
 | 7 | Transporte marítimo de animales vivos | Pendiente | — |
 | 8 | **Expansión de destinos MENA y resto del mundo** | **En cola (nueva)** | Agregada el 2026-12-07. No se adelanta: el catálogo actual de 50 países ya cubre los orígenes y los diez destinos de Medio Oriente que se operan hoy. Es ampliación, no corrección. |
+| 9 | **Verificación del arancel y de las cartas de aceptación** | En cola (nueva) | Agregada el 2026-12-07. Depende del negocio, no de ingeniería: los diez dígitos del arancel colombiano para los 64 productos cárnicos y las cartas de aceptación de certificadoras por destino. Hasta que lleguen, el sistema advierte `SUBPARTIDA_SIN_VERIFICAR` y trata la aceptación no cargada como rechazo. |
+
+### Fuera de la cola, ya ejecutado como corrección
+
+El módulo de exportación de carnes (GOS-21, HÉRCULES) **no entró en cola**:
+corrigió el catálogo de ganado en pie, que estaba mal, y cargó el alcance real
+de producto que el propietario definió. Una corrección se arregla, no se
+encola. Queda documentado en `docs/ESTADO_Y_ENTORNO.md`, sección 7.
 
 ---
 

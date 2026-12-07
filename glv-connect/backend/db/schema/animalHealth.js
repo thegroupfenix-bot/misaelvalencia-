@@ -413,4 +413,34 @@ module.exports = function animalHealthSchema(db, safeAlter) {
     ["POR_ENGORDE",  "Porcino de engorde",  "Sus scrofa",      "PORCINO", 100, 0.42],
     ["EQU_CABALLO",  "Equino",              "Equus caballus",  "EQUINO",  450, 2.50],
   ].forEach(r => insS.run(...r)))();
+
+  // Alcance real del ganado en pie, según el propietario de la operación:
+  // ovinos (ovejas y corderos) y bovinos (novillos, vacas de leche y vacas de
+  // genética) en gran volumen. Los caprinos quedan cargados para una
+  // operación futura. El cerdo y el pollo se comercializan como carne, no en
+  // pie, y el equino nunca estuvo en el negocio.
+  //
+  // El espacio por cabeza sigue el mismo modelo alométrico que las especies
+  // ya sembradas (Área = k × Peso^0,66, con k ≈ 0,0255 en bovinos y 0,022 en
+  // ovinos), para que no haya dos criterios conviviendo en la misma tabla.
+  db.transaction(() => {
+    [
+      ["BOV_NOVILLO",       "Novillo de engorde",            "Bos taurus", "BOVINO", 420, 1.37],
+      ["BOV_VACA_LECHE",    "Vaca de leche",                 "Bos taurus", "BOVINO", 550, 1.64],
+      ["BOV_VACA_GENETICA", "Vaca de genética (reproductora)", "Bos taurus", "BOVINO", 550, 1.64],
+      ["OVI_OVEJA",         "Oveja adulta",                  "Ovis aries", "OVINO",   55, 0.32],
+      ["OVI_CORDERO",       "Cordero",                       "Ovis aries", "OVINO",   40, 0.25],
+    ].forEach(r => insS.run(...r));
+
+    // Se desactiva, no se borra: si alguno vuelve al alcance basta reactivarlo
+    // y el histórico de lotes que lo referencie sigue siendo legible.
+    const off = db.prepare("UPDATE animal_species SET active = 0 WHERE code = ?");
+
+    // Cubiertos por los códigos nuevos; tener dos códigos para el mismo
+    // animal hace que un lote se clasifique de dos maneras distintas.
+    ["BOV_ENGORDE", "BOV_CRIA", "OVI_ENGORDE", "OVI_CRIA"].forEach(c => off.run(c));
+
+    // Fuera del negocio: el cerdo se exporta como canal y cortes, no en pie.
+    ["POR_ENGORDE", "EQU_CABALLO"].forEach(c => off.run(c));
+  })();
 };

@@ -612,3 +612,134 @@ Se encontraron al escribir las pruebas, no en producción:
 `backend/tests/money.test.js`: 100 pruebas, sin base de datos. Incluye seis
 pruebas de propiedad sobre mil casos aleatorios cada una (la suma no depende
 del orden, todo reparto suma el total, base + impuesto = total, `a+b-b=a`).
+
+---
+
+## 7. GOS-21 · Exportación de carnes (HÉRCULES)
+
+`backend/db/schema/meatExport.js` · `backend/services/meatExport.js` ·
+`backend/tests/meat-export.test.js` (62 pruebas)
+
+Alcance definido por el propietario de la operación: pollo congelado entero y
+todos los cortes, cerdo entero y cortes, carne bovina en cortes congelado y
+refrigerado, cordero en carcasa y cortes, con certificación halal, kosher o
+registro GACC según el destino.
+
+**64 productos cargados:** bovino 22, pollo 16, ovino 14, porcino 12.
+
+### La distinción que ordena todo el módulo
+
+Las tres certificaciones **no son la misma clase de requisito y no se cumplen
+en el mismo momento.** Quien venga a trabajar sobre esto debería tenerlo claro
+antes de tocar nada:
+
+| Esquema | Clase | Se verifica contra | Cuándo |
+|---|---|---|---|
+| HALAL | Religiosa | El lote | Antes de embarcar |
+| KOSHER | Religiosa | El lote | Antes de embarcar |
+| GACC | Registro de planta | La planta | **Antes de cotizar** |
+| CERT_SANITARIO | Sanitaria | El embarque | Antes de embarcar |
+
+GACC no certifica el producto: registra la planta ante la aduana de China. Si
+la planta no está registrada no hay embarque posible, por conforme que esté el
+lote, y el registro tarda meses. Por eso se verifica en la cotización y no en
+el despacho: `quotePrecheck()` bloquea por planta y deja lo del lote como
+pendiente.
+
+### Las reglas que bloquean
+
+1. **No basta un halal: hace falta un halal que el destino acepte.** Arabia
+   Saudita y Malasia no aceptan las mismas certificadoras.
+2. **Que no haya constancia de aceptación se trata como rechazo, no como
+   permiso.** No saber si Arabia acepta a una certificadora no es lo mismo que
+   que la acepte. El sistema dice qué carta falta cargar.
+3. **Halal y kosher son excluyentes sobre el mismo lote.** Son dos ritos de
+   sacrificio distintos. Se impide al registrar el segundo certificado, no al
+   embarcar, porque a esa altura alguien tendría que explicar cuál de los dos
+   miente.
+4. **Un refrigerado con más tránsito que vida útil se bloquea.** Bovino al
+   vacío sostiene unos 90 días; con 120 días de tránsito va congelado.
+5. **Quien carga la certificación no libera el embarque** (riesgo
+   `SOD_CERTIFICA_Y_LIBERA`, nivel ALTO). Si es la misma persona, nadie
+   verifica que el certificado sea auténtico.
+
+### Lo que está cargado y lo que deliberadamente no
+
+**Cargado:** los esquemas, las certificadoras que existen en los orígenes
+sudamericanos (FAMBRAS, CDIAL, CIRA, CIU para halal; OU, OK, Star-K para
+kosher), y los requisitos estructurales por destino —los dieciséis destinos de
+mayoría musulmana exigen halal, China exige GACC, Israel exige kosher.
+
+**Deliberadamente vacío:** `cert_body_acceptance`, o sea qué certificadora
+acepta cada destino. Esa lista cambia a menudo y se carga desde las cartas de
+aceptación reales. Sembrar una aceptación inventada haría pasar un embarque que
+el destino rechazaría en puerto, que es precisamente el error que este módulo
+existe para evitar. Una prueba verifica que la tabla esté vacía.
+
+**Subpartidas:** las de seis dígitos del Sistema Armonizado están cargadas y
+son estables, pero `hs_verified` está en 0 en los 64 productos porque el
+arancel colombiano usa diez dígitos. El servicio advierte
+`SUBPARTIDA_SIN_VERIFICAR`: sirve para cotizar, no para declarar.
+
+### Catálogo de ganado en pie, corregido
+
+Activos: `BOV_NOVILLO`, `BOV_VACA_LECHE`, `BOV_VACA_GENETICA`, `BOV_TERNERO`,
+`BOV_CEBU`, `OVI_OVEJA`, `OVI_CORDERO`, `CAP_ENGORDE`.
+
+Los caprinos quedan cargados y activos por decisión del propietario, para una
+operación futura.
+
+Desactivados, no borrados: `BOV_ENGORDE` y `BOV_CRIA` (los cubren NOVILLO y
+VACA_GENETICA; dos códigos para el mismo animal lo clasifican de dos maneras),
+`OVI_ENGORDE` y `OVI_CRIA` (ídem con CORDERO y OVEJA), `POR_ENGORDE` y
+`EQU_CABALLO` (el cerdo se exporta como canal y cortes, no en pie; el equino
+nunca estuvo en el negocio).
+
+En `product_catalog` quedan inactivos `POULTRY_LIVE`, `BUFFALO` y `CAMEL`.
+
+### Un defecto corregido de paso
+
+La desactivación de las aves vivas se había hecho con un **UPDATE directo sobre
+la base**, no en el código. Producción la conservaba porque Railway persiste el
+volumen, pero **un despliegue en una base nueva volvía a habilitar aves
+vivas.** Ahora va en `db/database.js` y una prueba lo verifica sobre una base
+recién creada. Un dato de alcance pertenece al código, no a una base concreta.
+
+### Pendiente de confirmar con el propietario
+
+- Si búfalo, camello y equino deben salir del catálogo del todo o quedar
+  cargados como los caprinos.
+- Los diez dígitos del arancel colombiano para los 64 productos.
+- Las cartas de aceptación de certificadoras por destino.
+
+---
+
+## 8. Hallazgo crítico: ocho módulos sin ruta HTTP
+
+Auditoría del 2026-12-07, cruzando `services/` contra `routes/`:
+
+| Servicio | Módulo | ¿Alcanzable desde la interfaz? |
+|---|---|---|
+| `agribusiness` | DEMÉTER · Agronegocios | **No** |
+| `animalHealth` | PALES · Animales vivos | **No** |
+| `controlTower` | ARGOS · Torre de control | **No** |
+| `documentSupport` | CLÍO · Soportes documentales | **No** |
+| `einvoicing` | HERMES · Facturación electrónica | **No** |
+| `managementCore` | ATENEA · Núcleo gerencial | **No** |
+| `meatExport` | HÉRCULES · Exportación de carnes | **No** |
+| `operationSpine` | ARIADNA · Centro de operación | **No** |
+
+Los ocho tienen esquema, lógica de negocio y pruebas que pasan. Ninguno tiene
+una ruta que los exponga, así que **nada de eso se puede ver ni usar desde la
+aplicación.** Están registrados en la tabla `modules`, de modo que aparecen en
+el menú de un cargo que los tenga asignados, pero no hay endpoint detrás.
+
+`money.js` no necesita ruta: es una librería de cálculo, no un módulo.
+
+Esto no es una tarea nueva de alcance: es trabajo ya hecho que quedó sin
+conectar. Exponerlo es completar lo entregado, no ampliarlo, y debería ir antes
+que cualquier módulo nuevo. El propietario pidió explícitamente poder ver
+dinero y operaciones desde el móvil, y hoy esos ocho módulos no se lo permiten.
+
+Cada ruta debe usar `requirePerm(modulo, ACCION)` del eje de acciones, no
+`requireLevel(n)`, que es la convención para los módulos nuevos.

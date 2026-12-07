@@ -1,0 +1,600 @@
+"use strict";
+// Exportación de carnes — catálogo, alcance y certificación por destino.
+//
+// Lo que estas pruebas protegen no es el catálogo: es que el sistema no deje
+// salir un embarque que el destino va a rechazar. Un halal que Arabia no
+// acepta, una planta sin registro GACC o un refrigerado con más tránsito que
+// vida útil son contenedores perdidos, y el costo del retorno no lo paga el
+// destino.
+
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+
+process.env.DB_PATH = ":memory:";
+process.env.JWT_SECRET = "test-meat";
+
+const db = require("../db/database");
+const me = require("../services/meatExport");
+
+const HOY = "2026-12-07";
+const AYER = "2026-12-06";
+const FUTURO = "2027-12-31";
+
+// ─── Alcance del ganado en pie ───────────────────────────────────────────────
+
+test("en pie solo hay bovinos, ovinos y caprinos activos", () => {
+  const activas = db.prepare("SELECT code, name FROM animal_species WHERE active = 1").all();
+  const familias = new Set(activas.map(s => s.code.slice(0, 3)));
+  assert.deepEqual([...familias].sort(), ["BOV", "CAP", "OVI"]);
+});
+
+test("están las especies que el propietario nombró", () => {
+  const codes = db.prepare("SELECT code FROM animal_species WHERE active = 1").all()
+                  .map(s => s.code);
+  for (const c of ["BOV_NOVILLO", "BOV_VACA_LECHE", "BOV_VACA_GENETICA",
+                   "OVI_OVEJA", "OVI_CORDERO"]) {
+    assert.ok(codes.includes(c), `falta ${c}`);
+  }
+});
+
+test("los caprinos quedan cargados para una operación futura", () => {
+  const cap = db.prepare("SELECT * FROM animal_species WHERE code = 'CAP_ENGORDE'").get();
+  assert.ok(cap, "los caprinos deben seguir cargados");
+  assert.equal(cap.active, 1, "cargados y disponibles si llega la operación");
+});
+
+test("el cerdo y el caballo no se comercializan en pie", () => {
+  for (const c of ["POR_ENGORDE", "EQU_CABALLO"]) {
+    const s = db.prepare("SELECT * FROM animal_species WHERE code = ?").get(c);
+    assert.ok(s, "se desactiva, no se borra: el histórico debe seguir legible");
+    assert.equal(s.active, 0, `${c} debe estar inactivo`);
+  }
+});
+
+test("no hay dos códigos activos para el mismo animal", () => {
+  // BOV_ENGORDE y BOV_NOVILLO son el mismo novillo; OVI_ENGORDE y OVI_CORDERO
+  // el mismo cordero. Tener los dos activos clasifica un lote de dos maneras.
+  for (const c of ["BOV_ENGORDE", "BOV_CRIA", "OVI_ENGORDE", "OVI_CRIA"]) {
+    assert.equal(db.prepare("SELECT active FROM animal_species WHERE code = ?").get(c).active, 0);
+  }
+});
+
+test("las aves vivas y el búfalo y camello quedan fuera del catálogo comercial", () => {
+  // Esto estaba hecho con un UPDATE directo sobre la base, así que un
+  // despliegue en una base nueva volvía a habilitarlas. Ahora va en el código,
+  // y esta prueba lo verifica sobre una base recién creada.
+  for (const c of ["POULTRY_LIVE", "BUFFALO", "CAMEL"]) {
+    const p = db.prepare("SELECT * FROM product_catalog WHERE code = ?").get(c);
+    assert.ok(p, `${c} debe seguir en el catálogo`);
+    assert.equal(p.active, 0, `${c} debe estar inactivo`);
+  }
+  // Y el pollo congelado sí se comercializa.
+  assert.equal(db.prepare("SELECT active FROM product_catalog WHERE code='POULTRY_FROZEN'").get().active, 1);
+});
+
+// ─── Catálogo de carnes ──────────────────────────────────────────────────────
+
+test("están las cuatro especies cárnicas del alcance", () => {
+  const sp = me.catalogSummary().map(s => s.species).sort();
+  assert.deepEqual(sp, ["BOVINO", "OVINO", "POLLO", "PORCINO"]);
+});
+
+test("el pollo tiene entero y todos los cortes", () => {
+  const pollo = me.catalog({ species: "POLLO" });
+  const codes = pollo.map(p => p.code);
+
+  assert.ok(codes.includes("POL_ENTERO"), "falta el pollo entero");
+  for (const c of ["PECHUGA_CH", "PECHUGA_SH", "PIERNA_PERNIL", "MUSLO",
+                   "CONTRAMUSLO", "ALA", "MEDIA_ALA", "PUNTA_ALA"]) {
+    assert.ok(codes.includes(`POL_${c}`), `falta el corte ${c}`);
+  }
+  // Las menudencias y las patas son renglones de exportación, no residuos.
+  for (const c of ["PATAS", "HIGADO", "CORAZON", "MOLLEJA"]) {
+    assert.ok(codes.includes(`POL_${c}`), `falta ${c}`);
+  }
+});
+
+test("el pollo se maneja congelado", () => {
+  for (const p of me.catalog({ species: "POLLO" })) {
+    assert.equal(p.thermal, "CONGELADO", `${p.code} debería ser congelado`);
+  }
+});
+
+test("el cerdo tiene entero y cortes", () => {
+  const codes = me.catalog({ species: "PORCINO" }).map(p => p.code);
+  assert.ok(codes.includes("POR_CANAL"), "falta la canal porcina");
+  for (const c of ["PIERNA", "BRAZUELO", "LOMO", "COSTILLA", "PANCETA"]) {
+    assert.ok(codes.includes(`POR_${c}`), `falta el corte ${c}`);
+  }
+});
+
+test("el bovino tiene cortes en congelado y refrigerado", () => {
+  const bov = me.catalog({ species: "BOVINO" });
+  assert.ok(bov.length >= 20, "el bovino necesita el surtido completo de cortes");
+
+  // Todos deben servir para las dos cadenas de frío, con subpartida distinta.
+  for (const p of bov) {
+    assert.equal(p.thermal, "AMBAS", `${p.code} debe poder ir congelado y refrigerado`);
+    assert.ok(p.hs_frozen, `${p.code} sin subpartida de congelado`);
+    assert.ok(p.hs_chilled, `${p.code} sin subpartida de refrigerado`);
+    assert.notEqual(p.hs_frozen, p.hs_chilled,
+      `${p.code}: congelado y refrigerado no comparten subpartida`);
+  }
+
+  const codes = bov.map(p => p.code);
+  for (const c of ["LOMO_FINO", "LOMO_ANCHO", "BIFE_ANGOSTO", "PUNTA_ANCA",
+                   "CENTRO_PIERNA", "BOLA_PIERNA", "MUCHACHO", "CADERA", "PECHO"]) {
+    assert.ok(codes.includes(`BOV_${c}`), `falta el corte ${c}`);
+  }
+});
+
+test("el cordero tiene carcasa y cortes", () => {
+  const codes = me.catalog({ species: "OVINO" }).map(p => p.code);
+  assert.ok(codes.includes("OVI_CARCASA"), "falta la canal de cordero");
+  assert.ok(codes.includes("OVI_MEDIA_CARCASA"), "falta la media canal");
+  assert.ok(codes.includes("OVI_CARCASA_OVEJA"), "la canal de oveja tiene otra subpartida que la de cordero");
+  for (const c of ["PIERNA", "BRAZUELO", "COSTILLAR", "FRENCH_RACK", "LOMO", "CHULETA"]) {
+    assert.ok(codes.includes(`OVI_${c}`), `falta el corte ${c}`);
+  }
+});
+
+test("la canal de cordero y la de oveja no comparten subpartida", () => {
+  const cordero = me.product("OVI_CARCASA");
+  const oveja = me.product("OVI_CARCASA_OVEJA");
+  assert.notEqual(cordero.hs_frozen, oveja.hs_frozen);
+});
+
+test("ninguna subpartida está marcada como verificada todavía", () => {
+  // Las de seis dígitos del Sistema Armonizado son estables, pero el arancel
+  // colombiano usa diez. Marcarlas verificadas sin confrontarlas sería
+  // exactamente el dato falso con apariencia de dato cargado.
+  const verificadas = db.prepare("SELECT COUNT(*) n FROM meat_products WHERE hs_verified = 1").get().n;
+  assert.equal(verificadas, 0);
+});
+
+test("el catálogo se filtra por presentación y estado térmico", () => {
+  const canales = me.catalog({ presentation: "CARCASA" });
+  assert.ok(canales.length >= 3);
+  assert.ok(canales.every(p => p.presentation === "CARCASA"));
+
+  const refrigerados = me.catalog({ thermal: "REFRIGERADO" });
+  assert.ok(refrigerados.every(p => p.thermal === "REFRIGERADO" || p.thermal === "AMBAS"));
+  // El pollo es congelado, así que no aparece entre los refrigerados.
+  assert.ok(!refrigerados.some(p => p.species === "POLLO"));
+});
+
+// ─── Requisitos por destino ──────────────────────────────────────────────────
+
+test("los destinos árabes exigen halal", () => {
+  for (const d of ["SA", "AE", "QA", "KW", "EG", "MA"]) {
+    const r = me.requirementsFor({ destination: d });
+    assert.ok(r.ok);
+    assert.ok(r.requirements.some(x => x.scheme_code === "HALAL"),
+      `${d} debería exigir halal`);
+  }
+});
+
+test("China exige registro de planta, no certificación religiosa", () => {
+  const r = me.requirementsFor({ destination: "CN" });
+  const gacc = r.requirements.find(x => x.scheme_code === "GACC");
+  assert.ok(gacc, "China debe exigir GACC");
+  assert.equal(gacc.kind, "REGISTRO_PLANTA");
+  assert.equal(gacc.binds_at, "PLANTA", "el registro se verifica antes de cotizar");
+  assert.ok(!r.requirements.some(x => x.scheme_code === "HALAL"));
+});
+
+test("Israel exige kosher", () => {
+  const r = me.requirementsFor({ destination: "IL" });
+  assert.ok(r.requirements.some(x => x.scheme_code === "KOSHER"));
+});
+
+test("un destino sin requisitos cargados avisa en lugar de callar", () => {
+  const r = me.requirementsFor({ destination: "ZZ" });
+  assert.ok(r.ok);
+  assert.equal(r.loaded, false);
+  assert.match(r.warning, /falta cargarlo/);
+});
+
+test("sin destino no hay requisito que evaluar", () => {
+  assert.equal(me.requirementsFor({}).error, "DESTINO_REQUERIDO");
+});
+
+test("halal y kosher están clasificados como requisitos religiosos por lote", () => {
+  for (const s of ["HALAL", "KOSHER"]) {
+    const row = db.prepare("SELECT * FROM export_cert_schemes WHERE scheme_code = ?").get(s);
+    assert.equal(row.kind, "RELIGIOSA");
+    assert.equal(row.binds_at, "LOTE");
+  }
+});
+
+test("no se siembra ninguna aceptación de certificadora", () => {
+  // La lista de certificadoras aceptadas cambia a menudo y se carga desde las
+  // cartas reales. Sembrar una aceptación inventada haría pasar un embarque
+  // que el destino rechazaría en puerto.
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM cert_body_acceptance").get().n, 0);
+  // Pero las certificadoras que existen sí están cargadas.
+  assert.ok(db.prepare("SELECT COUNT(*) n FROM cert_bodies").get().n >= 7);
+});
+
+// ─── Registro de plantas ─────────────────────────────────────────────────────
+
+test("una planta sin registro no pasa", () => {
+  const r = me.plantStatus({ plantCode: "PLANTA_X", scheme: "GACC", destination: "CN" });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "PLANTA_SIN_REGISTRO");
+});
+
+test("una planta registrada y vigente pasa", () => {
+  me.registerPlant({ plantCode: "P001", plantName: "Frigorífico Uno", country: "CO",
+    scheme: "GACC", destination: "CN", registrationNumber: "CN-0001",
+    species: ["POLLO"], validFrom: "2026-01-01", validUntil: FUTURO });
+
+  const r = me.plantStatus({ plantCode: "P001", scheme: "GACC", destination: "CN",
+                             species: "POLLO", asOf: HOY });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(r.registration.registration_number, "CN-0001");
+});
+
+test("un registro vencido no pasa", () => {
+  me.registerPlant({ plantCode: "P002", scheme: "GACC", destination: "CN",
+    registrationNumber: "CN-0002", species: ["POLLO"], validUntil: AYER });
+  const r = me.plantStatus({ plantCode: "P002", scheme: "GACC", destination: "CN", asOf: HOY });
+  assert.equal(r.error, "REGISTRO_VENCIDO");
+  assert.match(r.detail, /venció/);
+});
+
+test("un registro suspendido no pasa", () => {
+  me.registerPlant({ plantCode: "P003", scheme: "GACC", destination: "CN",
+    registrationNumber: "CN-0003", species: ["POLLO"], status: "SUSPENDIDO",
+    validUntil: FUTURO });
+  const r = me.plantStatus({ plantCode: "P003", scheme: "GACC", destination: "CN", asOf: HOY });
+  assert.equal(r.error, "REGISTRO_NO_VIGENTE");
+  assert.equal(r.status, "SUSPENDIDO");
+});
+
+test("un registro que no cubre la especie no pasa", () => {
+  // La planta está registrada para pollo; quiere embarcar bovino.
+  const r = me.plantStatus({ plantCode: "P001", scheme: "GACC", destination: "CN",
+                             species: "BOVINO", asOf: HOY });
+  assert.equal(r.error, "ESPECIE_NO_AUTORIZADA");
+  assert.deepEqual(r.authorized, ["POLLO"]);
+});
+
+test("registrar la misma planta dos veces actualiza, no duplica", () => {
+  me.registerPlant({ plantCode: "P004", scheme: "GACC", destination: "CN",
+    registrationNumber: "CN-A", species: ["POLLO"], validUntil: FUTURO });
+  me.registerPlant({ plantCode: "P004", scheme: "GACC", destination: "CN",
+    registrationNumber: "CN-B", species: ["POLLO", "PORCINO"], validUntil: FUTURO });
+
+  const rows = db.prepare(`SELECT * FROM plant_registrations
+    WHERE plant_code='P004' AND scheme_code='GACC'`).all();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].registration_number, "CN-B");
+});
+
+test("un esquema desconocido no se registra", () => {
+  const r = me.registerPlant({ plantCode: "P009", scheme: "INVENTADO" });
+  assert.equal(r.error, "ESQUEMA_DESCONOCIDO");
+});
+
+// ─── Halal y kosher son excluyentes ──────────────────────────────────────────
+
+test("un lote no puede ser halal y kosher a la vez", () => {
+  me.recordCertificate({ lotCode: "L100", scheme: "HALAL", bodyCode: "CIRA",
+    certificateNumber: "H-100", validUntil: FUTURO, species: "OVINO" });
+
+  const r = me.recordCertificate({ lotCode: "L100", scheme: "KOSHER", bodyCode: "OU",
+    certificateNumber: "K-100", validUntil: FUTURO, species: "OVINO" });
+
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "HALAL_KOSHER_EXCLUYENTES");
+  assert.match(r.detail, /ritos de sacrificio distintos/);
+});
+
+test("el bloqueo funciona en el otro orden también", () => {
+  me.recordCertificate({ lotCode: "L101", scheme: "KOSHER", bodyCode: "OU",
+    certificateNumber: "K-101", validUntil: FUTURO });
+  const r = me.recordCertificate({ lotCode: "L101", scheme: "HALAL", bodyCode: "CIRA",
+    certificateNumber: "H-101", validUntil: FUTURO });
+  assert.equal(r.error, "HALAL_KOSHER_EXCLUYENTES");
+});
+
+test("el certificado sanitario conviven con el halal sin problema", () => {
+  const r = me.recordCertificate({ lotCode: "L100", scheme: "CERT_SANITARIO",
+    certificateNumber: "S-100", validUntil: FUTURO });
+  assert.ok(r.ok);
+});
+
+// ─── La verificación que bloquea el embarque ─────────────────────────────────
+
+test("un embarque a Arabia sin certificado halal se bloquea", () => {
+  const r = me.evaluateShipment({ destination: "SA", species: "OVINO",
+    productCode: "OVI_CARCASA", lotCode: "L200", asOf: HOY });
+
+  assert.equal(r.ok, false);
+  assert.ok(r.blocking.some(b => b.code === "CERTIFICADO_FALTANTE" && b.scheme === "HALAL"));
+});
+
+test("un halal de una certificadora sin aceptación cargada se bloquea", () => {
+  // Esta es la regla que más embarques salva: no basta un halal, hace falta
+  // un halal que el destino acepte.
+  me.recordCertificate({ lotCode: "L201", scheme: "HALAL", bodyCode: "CIRA",
+    certificateNumber: "H-201", validUntil: FUTURO, species: "OVINO" });
+  me.recordCertificate({ lotCode: "L201", scheme: "CERT_SANITARIO",
+    certificateNumber: "S-201", validUntil: FUTURO });
+
+  const r = me.evaluateShipment({ destination: "SA", species: "OVINO",
+    productCode: "OVI_CARCASA", lotCode: "L201", asOf: HOY });
+
+  assert.equal(r.ok, false);
+  const b = r.blocking.find(x => x.code === "ACEPTACION_NO_CARGADA");
+  assert.ok(b, JSON.stringify(r.blocking));
+  assert.match(b.detail, /No saberlo no es lo mismo/);
+});
+
+test("con la aceptación cargada el embarque pasa", () => {
+  db.prepare(`INSERT INTO cert_body_acceptance
+    (scheme_code, body_code, destination_country, accepted, valid_until, source, verified)
+    VALUES ('HALAL','CIRA','SA',1,?,'Carta de aceptación 2026',1)`).run(FUTURO);
+
+  const r = me.evaluateShipment({ destination: "SA", species: "OVINO",
+    productCode: "OVI_CARCASA", lotCode: "L201", asOf: HOY });
+
+  assert.equal(r.ok, true, JSON.stringify(r.blocking));
+});
+
+test("una certificadora explícitamente no aceptada se bloquea", () => {
+  db.prepare(`INSERT INTO cert_body_acceptance
+    (scheme_code, body_code, destination_country, accepted, source, verified)
+    VALUES ('HALAL','CIU','SA',0,'Retiro de reconocimiento',1)`).run();
+
+  me.recordCertificate({ lotCode: "L202", scheme: "HALAL", bodyCode: "CIU",
+    certificateNumber: "H-202", validUntil: FUTURO });
+  me.recordCertificate({ lotCode: "L202", scheme: "CERT_SANITARIO",
+    certificateNumber: "S-202", validUntil: FUTURO });
+
+  const r = me.evaluateShipment({ destination: "SA", species: "OVINO",
+    productCode: "OVI_CARCASA", lotCode: "L202", asOf: HOY });
+
+  assert.equal(r.ok, false);
+  assert.ok(r.blocking.some(b => b.code === "CERTIFICADORA_NO_ACEPTADA"));
+});
+
+test("una aceptación vencida se bloquea", () => {
+  db.prepare(`INSERT INTO cert_body_acceptance
+    (scheme_code, body_code, destination_country, accepted, valid_until, verified)
+    VALUES ('HALAL','CDIAL','AE',1,?,1)`).run(AYER);
+
+  me.recordCertificate({ lotCode: "L203", scheme: "HALAL", bodyCode: "CDIAL",
+    certificateNumber: "H-203", validUntil: FUTURO });
+  me.recordCertificate({ lotCode: "L203", scheme: "CERT_SANITARIO",
+    certificateNumber: "S-203", validUntil: FUTURO });
+
+  const r = me.evaluateShipment({ destination: "AE", species: "BOVINO",
+    productCode: "BOV_LOMO_FINO", lotCode: "L203", asOf: HOY });
+
+  assert.ok(r.blocking.some(b => b.code === "ACEPTACION_VENCIDA"));
+});
+
+test("un certificado vencido se bloquea", () => {
+  me.recordCertificate({ lotCode: "L204", scheme: "HALAL", bodyCode: "CIRA",
+    certificateNumber: "H-204", validUntil: AYER });
+
+  const r = me.evaluateShipment({ destination: "SA", species: "OVINO",
+    productCode: "OVI_PIERNA", lotCode: "L204", asOf: HOY });
+
+  assert.ok(r.blocking.some(b => b.code === "CERTIFICADO_VENCIDO" && b.scheme === "HALAL"));
+});
+
+test("un halal sin decir quién lo emitió se bloquea", () => {
+  me.recordCertificate({ lotCode: "L205", scheme: "HALAL",
+    certificateNumber: "H-205", validUntil: FUTURO });
+
+  const r = me.evaluateShipment({ destination: "SA", species: "OVINO",
+    productCode: "OVI_PIERNA", lotCode: "L205", asOf: HOY });
+
+  assert.ok(r.blocking.some(b => b.code === "CERTIFICADORA_SIN_INDICAR"));
+});
+
+test("una aceptación cargada pero sin verificar avisa, no bloquea", () => {
+  db.prepare(`INSERT INTO cert_body_acceptance
+    (scheme_code, body_code, destination_country, accepted, verified)
+    VALUES ('HALAL','FAMBRAS','QA',1,0)`).run();
+
+  me.recordCertificate({ lotCode: "L206", scheme: "HALAL", bodyCode: "FAMBRAS",
+    certificateNumber: "H-206", validUntil: FUTURO });
+  me.recordCertificate({ lotCode: "L206", scheme: "CERT_SANITARIO",
+    certificateNumber: "S-206", validUntil: FUTURO });
+
+  const r = me.evaluateShipment({ destination: "QA", species: "BOVINO",
+    productCode: "BOV_PECHO", lotCode: "L206", asOf: HOY });
+
+  assert.equal(r.ok, true, JSON.stringify(r.blocking));
+  assert.ok(r.warnings.some(w => w.code === "ACEPTACION_SIN_VERIFICAR"));
+});
+
+// ─── China y el registro GACC ────────────────────────────────────────────────
+
+test("un embarque a China sin indicar planta se bloquea", () => {
+  const r = me.evaluateShipment({ destination: "CN", species: "POLLO",
+    productCode: "POL_PATAS", lotCode: "L300", asOf: HOY });
+
+  assert.equal(r.ok, false);
+  assert.ok(r.blocking.some(b => b.code === "PLANTA_REQUERIDA"));
+});
+
+test("un embarque a China de una planta sin registro se bloquea", () => {
+  const r = me.evaluateShipment({ destination: "CN", species: "POLLO",
+    productCode: "POL_PATAS", lotCode: "L301", plantCode: "SIN_REGISTRO", asOf: HOY });
+
+  assert.ok(r.blocking.some(b => b.code === "PLANTA_SIN_REGISTRO"));
+});
+
+test("un embarque a China de una planta registrada y con sanitario pasa", () => {
+  me.recordCertificate({ lotCode: "L302", scheme: "CERT_SANITARIO",
+    certificateNumber: "S-302", validUntil: FUTURO });
+
+  const r = me.evaluateShipment({ destination: "CN", species: "POLLO",
+    productCode: "POL_PATAS", lotCode: "L302", plantCode: "P001", asOf: HOY });
+
+  assert.equal(r.ok, true, JSON.stringify(r.blocking));
+});
+
+test("China no exige halal: el pollo pasa sin certificación religiosa", () => {
+  const r = me.evaluateShipment({ destination: "CN", species: "POLLO",
+    productCode: "POL_PATAS", lotCode: "L302", plantCode: "P001", asOf: HOY });
+  assert.ok(!r.requirements.some(x => x.scheme === "HALAL"));
+});
+
+test("las patas de pollo llevan la nota de que exigen GACC", () => {
+  const p = me.product("POL_PATAS");
+  assert.match(p.notes, /GACC/);
+});
+
+// ─── Cadena de frío y vida útil ──────────────────────────────────────────────
+
+test("un refrigerado con más tránsito que vida útil se bloquea", () => {
+  // Bovino al vacío sostiene unos 90 días; 120 días de tránsito lo entregan
+  // vencido y el destino lo rechaza.
+  const r = me.evaluateShipment({ destination: "SA", species: "BOVINO",
+    productCode: "BOV_LOMO_FINO", thermal: "REFRIGERADO", transitDays: 120,
+    lotCode: "L400", asOf: HOY });
+
+  const b = r.blocking.find(x => x.code === "TRANSITO_EXCEDE_VIDA_UTIL");
+  assert.ok(b, JSON.stringify(r.blocking));
+  assert.match(b.detail, /va congelado/);
+});
+
+test("un refrigerado con tránsito dentro de la vida útil no se bloquea por eso", () => {
+  const r = me.evaluateShipment({ destination: "SA", species: "BOVINO",
+    productCode: "BOV_LOMO_FINO", thermal: "REFRIGERADO", transitDays: 30,
+    lotCode: "L401", asOf: HOY });
+
+  assert.ok(!r.blocking.some(b => b.code === "TRANSITO_EXCEDE_VIDA_UTIL"));
+});
+
+test("sin días de tránsito no se inventa un bloqueo", () => {
+  const r = me.evaluateShipment({ destination: "SA", species: "BOVINO",
+    productCode: "BOV_LOMO_FINO", thermal: "REFRIGERADO", lotCode: "L402", asOf: HOY });
+  assert.ok(!r.blocking.some(b => b.code === "TRANSITO_EXCEDE_VIDA_UTIL"));
+});
+
+test("pedir pollo refrigerado se bloquea porque se maneja congelado", () => {
+  const r = me.evaluateShipment({ destination: "CN", species: "POLLO",
+    productCode: "POL_PECHUGA_SH", thermal: "REFRIGERADO", plantCode: "P001",
+    lotCode: "L403", asOf: HOY });
+
+  assert.ok(r.blocking.some(b => b.code === "ESTADO_TERMICO_NO_PREVISTO"));
+});
+
+// ─── Producto y validaciones de entrada ──────────────────────────────────────
+
+test("un producto inactivo se bloquea", () => {
+  db.prepare("UPDATE meat_products SET active = 0 WHERE code = 'POR_PAPADA'").run();
+  const r = me.evaluateShipment({ destination: "SA", species: "PORCINO",
+    productCode: "POR_PAPADA", lotCode: "L500", asOf: HOY });
+  assert.ok(r.blocking.some(b => b.code === "PRODUCTO_INACTIVO"));
+  db.prepare("UPDATE meat_products SET active = 1 WHERE code = 'POR_PAPADA'").run();
+});
+
+test("la subpartida sin verificar avisa pero no bloquea", () => {
+  const r = me.evaluateShipment({ destination: "CN", species: "POLLO",
+    productCode: "POL_ENTERO", plantCode: "P001", lotCode: "L302", asOf: HOY });
+  const w = r.warnings.find(x => x.code === "SUBPARTIDA_SIN_VERIFICAR");
+  assert.ok(w);
+  assert.match(w.detail, /para cotizar, no para declarar/);
+});
+
+test("un producto desconocido falla con código", () => {
+  const r = me.evaluateShipment({ destination: "SA", species: "OVINO",
+    productCode: "NO_EXISTE", lotCode: "L501" });
+  assert.equal(r.error, "PRODUCTO_DESCONOCIDO");
+});
+
+test("una especie o estado térmico inválidos fallan", () => {
+  assert.equal(me.evaluateShipment({ destination: "SA", species: "DRAGON" }).error,
+               "ESPECIE_DESCONOCIDA");
+  assert.equal(me.evaluateShipment({ destination: "SA", species: "OVINO", thermal: "TIBIO" }).error,
+               "ESTADO_TERMICO_INVALIDO");
+  assert.equal(me.evaluateShipment({ species: "OVINO" }).error, "DESTINO_REQUERIDO");
+});
+
+test("un destino que exige halal sin lote indicado se bloquea", () => {
+  const r = me.evaluateShipment({ destination: "SA", species: "OVINO",
+    productCode: "OVI_CARCASA", asOf: HOY });
+  assert.ok(r.blocking.some(b => b.code === "LOTE_REQUERIDO"));
+});
+
+// ─── Verificación previa a la cotización ─────────────────────────────────────
+
+test("en la cotización el registro GACC bloquea pero el certificado de lote no", () => {
+  // El registro de una planta tarda meses y no se consigue mientras el barco
+  // espera, así que se verifica antes de cotizar. El halal del lote todavía
+  // no existe a esa altura: es pendiente, no bloqueo.
+  const r = me.quotePrecheck({ destination: "CN", species: "POLLO", plantCode: "SIN_REG" });
+  assert.equal(r.ok, false);
+  assert.ok(r.blocking.some(b => b.code === "PLANTA_SIN_REGISTRO"));
+});
+
+test("con la planta registrada se puede cotizar a China", () => {
+  const r = me.quotePrecheck({ destination: "CN", species: "POLLO", plantCode: "P001" });
+  assert.equal(r.ok, true, JSON.stringify(r.blocking));
+  // El sanitario queda como pendiente del embarque, no como bloqueo.
+  assert.ok(r.pending_at_lot.some(p => p.scheme === "CERT_SANITARIO"));
+});
+
+test("se puede cotizar a Arabia con el halal pendiente del lote", () => {
+  const r = me.quotePrecheck({ destination: "SA", species: "OVINO" });
+  assert.equal(r.ok, true, JSON.stringify(r.blocking));
+  const esquemas = r.pending_at_lot.map(p => p.scheme);
+  assert.ok(esquemas.includes("HALAL"));
+});
+
+// ─── Registro del módulo ─────────────────────────────────────────────────────
+
+test("el módulo está registrado con su nombre mitológico", () => {
+  const m = db.prepare("SELECT * FROM modules WHERE code = 'meat-export'").get();
+  assert.ok(m);
+  assert.equal(m.mythic_name, "HÉRCULES");
+  assert.match(m.mythic_meaning, /Gerión/);
+});
+
+test("el módulo tiene los seis permisos del eje de acciones", () => {
+  const acts = db.prepare("SELECT action FROM permissions WHERE module_code='meat-export'")
+                 .all().map(p => p.action).sort();
+  assert.deepEqual(acts, ["ANULAR", "APROBAR", "CREAR", "EDITAR", "EXPORTAR", "VER"]);
+});
+
+test("quien carga la certificación no debería liberar el embarque", () => {
+  const r = db.prepare("SELECT * FROM sod_risks WHERE code='SOD_CERTIFICA_Y_LIBERA'").get();
+  assert.ok(r, "falta el riesgo de segregación");
+  assert.equal(r.level, "ALTO");
+
+  const sides = db.prepare(`
+    SELECT f.code, rf.side FROM sod_risk_functions rf
+      JOIN functions f ON f.id = rf.function_id
+     WHERE rf.risk_id = ?`).all(r.id);
+  assert.equal(sides.length, 2);
+  assert.ok(sides.some(s => s.code === "CARNE_CERTIFICACION"));
+  assert.ok(sides.some(s => s.code === "CARNE_LIBERACION"));
+});
+
+test("el motor de segregación detecta el conflicto al evaluar el conjunto", () => {
+  const sod = require("../services/sodEngine");
+  const fid = c => db.prepare("SELECT id FROM functions WHERE code = ?").get(c).id;
+
+  const conflictos = sod.evaluateFunctionSet([fid("CARNE_CERTIFICACION"), fid("CARNE_LIBERACION")])
+    .map(r => r.code);
+  assert.ok(conflictos.includes("SOD_CERTIFICA_Y_LIBERA"), JSON.stringify(conflictos));
+});
+
+test("cada función por separado no produce conflicto", () => {
+  const sod = require("../services/sodEngine");
+  const fid = c => db.prepare("SELECT id FROM functions WHERE code = ?").get(c).id;
+
+  for (const f of ["CARNE_CERTIFICACION", "CARNE_LIBERACION"]) {
+    const codes = sod.evaluateFunctionSet([fid(f)]).map(r => r.code);
+    assert.ok(!codes.includes("SOD_CERTIFICA_Y_LIBERA"),
+      `${f} sola no debería disparar el riesgo`);
+  }
+});
