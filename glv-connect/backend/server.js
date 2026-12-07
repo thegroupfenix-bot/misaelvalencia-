@@ -222,6 +222,11 @@ app.use("/data-scope", require("./routes/data-scope"));
 // apliquen «a todo lo que necesite firma de soporte o autorización en el ERP».
 app.use("/firmas", require("./routes/firmas"));
 
+// GOS-39 · DEMÉTER — el documento sin el cual la compra de ganado a un
+// productor que no factura no es deducible. Colombia y Brasil por la misma
+// puerta: son el mismo mecanismo.
+app.use("/purchase-support", require("./routes/purchase-support"));
+
 // Serve React frontend
 const DIST = path.join(__dirname, "public");
 const indexHtml = path.join(DIST, "index.html");

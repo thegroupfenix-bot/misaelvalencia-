@@ -3352,6 +3352,15 @@ require("./schema/operationTerms")(db, safeAlter);
 // estados. El dueño confirmó que se separan. Las dos primeras son alcance de
 // datos y van acá; la tercera es autoridad y ya existe en TEMIS.
 require("./schema/dataScope")(db, safeAlter);
+
+// ─── GOS-39 · Documento soporte de compra a no obligados a facturar ─────────
+// El primero de los módulos contables, y el que más cuesta no tener: sin él la
+// compra de ganado a un productor que no factura NO ES DEDUCIBLE en renta.
+//
+// Colombia y Brasil son el mismo mecanismo —lo emite el comprador porque el
+// vendedor no puede— así que la jurisdicción es una columna y no un módulo. El
+// dueño avisó de las compras en Brasil antes de que se escribiera una línea.
+require("./schema/purchaseSupport")(db, safeAlter);
 db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description, mythic_name, mythic_meaning)
   VALUES ('authority','Autorizaciones','ti-gavel','CORE',16,40,
           'Autoridad por área, cadena de aprobación con escalamiento y solicitudes que nacen fuera del sistema',

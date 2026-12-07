@@ -750,3 +750,78 @@ quiero vacío» borraría datos reales. Hay que ver qué manda cada formulario a
 
 Es también un asunto de datos personales: si alguien pide que le borren el
 teléfono, hoy el sistema dice que lo borró y no lo borró.
+
+---
+
+# GOS-39 · Documento soporte de compra — preguntas para el dueño
+
+Está construido y funcionando para Colombia y Brasil. Lo que falta no es
+código: son datos y confirmaciones que no me tocan.
+
+## 1 · BRASIL: el CFOP y los campos obligatorios están SIN CONFIRMAR
+
+Esto es lo más importante de la lista.
+
+El mecanismo está claro y es el mismo que en Colombia: el **produtor rural
+pessoa física** que no tiene **inscrição estadual** no puede emitir su nota de
+saída, así que **la emite el comprador** — allá le dicen *contranota* o *nota de
+entrada*.
+
+Lo que **no** está claro, y por eso quedó marcado como pendiente en la base:
+
+- **El CFOP.** Las fuentes que consulté son de **tres estados distintos y no
+  dicen lo mismo**: São Paulo orienta 1.101 para gado magro de engorde porque es
+  actividad productiva y no reventa; Minas Gerais trata un caso donde el
+  comprador lanza la nota con 1.101 *después del abate*; Acre tiene una
+  instrucción normativa de 2024 donde el frigorífico emite con 1.101 al abatir y
+  antes escritura con 1.949.
+- **La lista completa de campos obligatorios**, que también cambia por estado.
+
+Escribir «1.101» en el código sería decidir por un contador brasileño que nadie
+ha consultado, y ese número va en un documento fiscal. El sistema emite con lo
+que hay registrado **y avisa** de que está pendiente.
+
+**Preguntas:**
+
+- ¿En qué estado o estados de Brasil van a comprar ganado? La regla cambia por
+  UF y sin eso no se puede fijar.
+- ¿Tienen contador en Brasil? Si no, es la primera contratación que hace falta
+  para que el módulo sirva allá.
+- ¿Compran para engorde, para reventa o para abate? Es lo que decide el CFOP.
+
+## 2 · El proveedor tecnológico, en los dos países
+
+GOS **no genera** el CUDS colombiano ni la chave de acesso brasileña: los
+**recibe** del proveedor y los guarda, según su decisión de contratar uno ya
+licenciado. El endpoint donde se llamará a su API ya existe
+(`POST /purchase-support/:id/send`) y hoy solo marca que el documento salió.
+
+**Preguntas:**
+
+- ¿Qué proveedor tecnológico van a contratar en Colombia?
+- ¿El mismo puede emitir NF-e en Brasil, o hace falta otro? Son dos
+  habilitaciones distintas ante dos autoridades distintas.
+
+## 3 · La GTA brasileña NO es el soporte de la compra
+
+Lo aclaro porque es fácil confundirlo y sale caro. La **Guia de Trânsito
+Animal** es obligatoria para mover bovinos en Brasil, pero es **sanitaria**: la
+emite el órgano de sanidad del estado y acompaña el transporte. No reemplaza la
+nota de entrada.
+
+Quedó registrada como documento aparte, con esa nota, para que nadie crea que
+teniendo la GTA ya tiene el soporte fiscal. Se puede adjuntar al documento como
+respaldo, y el módulo ya lo admite.
+
+## 4 · Lo que el módulo todavía no tiene
+
+- **Pantalla.** Hoy el flujo existe completo por API y no tiene dónde hacerse
+  clic. Es el mismo caso que las firmas antes de esta semana.
+- **La carga de archivos.** La tabla de adjuntos existe con su huella SHA-256
+  —para poder demostrar que el adjunto de hoy es el que se cargó entonces— pero
+  el endpoint de subida no está escrito. Es lo que usted pidió: «poder cargar
+  archivos en PDF o JPG de recibos de campo o facturas de terceros».
+- **Una pregunta de privacidad que dejé abierta antes:** ¿se conservan o se
+  borran los datos de GPS y fecha de las fotos JPG que se suban? Una foto de
+  recibo de campo lleva dónde y cuándo se tomó, y eso puede servir de prueba o
+  ser un dato personal de más.

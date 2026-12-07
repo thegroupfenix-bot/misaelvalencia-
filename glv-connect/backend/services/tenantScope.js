@@ -35,6 +35,15 @@ const db = require("../db/database");
 // el detector la declare cubierta sin estarlo.
 const ORG_SCOPED = new Set([
   "operations_spine",
+  // GOS-39 · `dsc_documents` nace con su propia columna de organización, así
+  // que es alcance de primera clase y no deuda heredada.
+  //
+  // Se registra acá a propósito, aunque lo vuelve MÁS estricto: el detector de
+  // fugas va a exigir `organization_id` en cada consulta que la toque. Es lo
+  // correcto —un documento soporte es el papel con el que una empresa defiende
+  // una deducción, y no debe cruzar de una empresa del grupo a otra— y es la
+  // única forma de que no se sume a la deuda de las 238 tablas sin alcance.
+  "dsc_documents",
 ]);
 
 // Tablas que son catálogo compartido y NO llevan alcance, con el motivo.
