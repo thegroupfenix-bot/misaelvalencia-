@@ -52,18 +52,26 @@ describe("Phase 0 — Auth", () => {
     assert.equal(res.status, 401);
   });
 
-  test("login rate-limits after 5 failed attempts", async () => {
-    // Use a unique user that won't interfere with other tests
+  // GOS-36 · El bloqueo de 429 se reemplazó por una demora creciente, por
+  // decisión del dueño: el bloqueo se eludía rotando la IP, y un bloqueo por
+  // cuenta deja que un atacante saque a un empleado del sistema a voluntad.
+  test("login delays, does not lock, after repeated failures", async () => {
     const db = require("../db/database");
     const bcrypt = require("bcryptjs");
     db.prepare("INSERT OR IGNORE INTO users (username, password, role, name, email, active) VALUES (?, ?, ?, ?, ?, 1)")
       .run("ratelimit_test", bcrypt.hashSync("TestPass12345!", 10), "AGENTE", "Rate Test", "ratelimit@test.com");
 
-    for (let i = 0; i < 5; i++) {
-      await agent.post("/auth/login").send({ username: "ratelimit_test", password: "wrongwrong" });
+    for (let i = 0; i < 2; i++) {
+      const r = await agent.post("/auth/login")
+        .send({ username: "ratelimit_test", password: "wrongwrong" });
+      assert.equal(r.status, 401, "los fallos devuelven 401, nunca 429");
     }
-    const res = await agent.post("/auth/login").send({ username: "ratelimit_test", password: "wrongwrong" });
-    assert.equal(res.status, 429, "should be rate limited after 5 failed attempts");
+
+    const t = Date.now();
+    const res = await agent.post("/auth/login")
+      .send({ username: "ratelimit_test", password: "wrongwrong" });
+    assert.equal(res.status, 401, "ya no hay bloqueo");
+    assert.ok(Date.now() - t >= 950, "el tercer fallo tiene que demorarse");
   });
 
   test("change-password enforces minimum 12 characters", async () => {

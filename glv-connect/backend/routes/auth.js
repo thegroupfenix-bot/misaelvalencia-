@@ -8,8 +8,58 @@ const { authLimiter } = require("../middleware/rateLimiter");
 
 const router = express.Router();
 
-const MAX_ATTEMPTS  = 5;
-const LOCKOUT_MS    = 15 * 60 * 1000;
+// ─── GOS-36 · Demora creciente, sin bloqueo ─────────────────────────────────
+//
+// LO QUE HABÍA Y POR QUÉ NO SERVÍA
+//
+// Cinco intentos y bloqueo de quince minutos, con identificador `IP:usuario`.
+// Dos problemas, y se los planteé al dueño:
+//
+//   1. SE ELUDE ROTANDO LA IP. El contador cuelga de la IP, así que un
+//      atacante cambia de salida y vuelve a cero. Contra fuerza bruta real
+//      —que viene de muchas IP— el bloqueo no estorba.
+//   2. UN BLOQUEO POR CUENTA ES UN ARMA. Si el contador colgara solo del
+//      usuario, cualquiera podría dejar a un empleado afuera fallándole la
+//      contraseña cinco veces a propósito, justo cuando necesita entrar.
+//
+// Respondió que sí a la demora creciente sin bloqueo.
+//
+// CÓMO QUEDA
+//
+// El contador cuelga del USUARIO, no de la IP: rotar de salida ya no lo
+// reinicia. Y en lugar de bloquear, la respuesta FALLIDA se demora, y la
+// demora crece con los fallos recientes.
+//
+// LA DEMORA SOLO SE APLICA AL FALLO, Y ESO ES LO QUE DESARMA EL ABUSO
+//
+// Una contraseña correcta responde de inmediato aunque haya veinte fallos
+// encima, y además limpia el contador. Así que alguien que le falle la
+// contraseña a un compañero a propósito no le quita el acceso: la persona
+// escribe bien su contraseña y entra sin esperar un segundo. Lo único que el
+// atacante consigue es hacer más lento su propio ataque, que es exactamente el
+// objetivo.
+//
+// POR QUÉ LA ESCALA ES ASÍ
+//
+// Los dos primeros fallos no esperan: equivocarse dos veces es humano y
+// castigarlo molesta a la gente sin frenar a nadie. Del tercero en adelante
+// duplica, y se detiene en ocho segundos.
+//
+// El tope existe porque la demora la paga el servidor manteniendo la petición
+// abierta: sin tope, un atacante podría abrir miles de conexiones lentas y la
+// defensa se volvería el ataque. Ocho segundos por intento bajan un ataque de
+// miles de pruebas por minuto a siete, y eso ya lo hace inviable.
+const DEMORAS_MS = [0, 0, 1000, 2000, 4000, 8000];
+const DEMORA_MAXIMA_MS = 8000;
+
+// A partir de cuántos fallos seguidos se deja constancia en auditoría. No
+// bloquea: avisa. El dueño pidió que seguridad reciba alertas, y un ataque
+// contra una cuenta concreta es justo lo que hay que poder ver después.
+const FALLOS_PARA_ALERTA = 10;
+
+// Los fallos viejos no cuentan. Sin ventana, alguien que se equivocó tres
+// veces hace seis meses arrastraría la demora para siempre.
+const VENTANA_FALLOS_MIN = 30;
 // Hash señuelo para igualar el tiempo de respuesta cuando el usuario NO existe.
 // Sin él, bcrypt solo se ejecuta cuando la cuenta existe, de modo que un
 // usuario inexistente responde en ~2 ms y uno existente con contraseña errónea
@@ -66,33 +116,67 @@ function setCookie(res, token) {
 
 // ── Rate-limiting helpers ────────────────────────────────────────────────────
 
-function checkRateLimit(identifier) {
+// Cuántos fallos seguidos lleva esta cuenta dentro de la ventana, y qué demora
+// le corresponde al PRÓXIMO fallo.
+//
+// No devuelve `blocked` porque ya no se bloquea: devolver un campo que nadie
+// usa invita a que alguien lo vuelva a usar.
+function demoraPorFallos(identifier) {
   const row = db.prepare(
-    "SELECT attempt_count, locked_until FROM login_attempts WHERE identifier = ?"
+    "SELECT attempt_count, last_attempt FROM login_attempts WHERE identifier = ?"
   ).get(identifier);
-  if (!row) return { blocked: false };
-  if (row.locked_until && new Date(row.locked_until) > new Date()) {
-    return { blocked: true, lockedUntil: row.locked_until };
+  if (!row) return { fallos: 0, demoraMs: 0 };
+
+  // Fuera de la ventana el contador se ignora. No se borra acá —borrar en una
+  // lectura esconde el rastro de un ataque que terminó hace una hora— se
+  // ignora para la demora y se reinicia al siguiente fallo.
+  const ultimo = row.last_attempt ? Date.parse(`${row.last_attempt.replace(" ", "T")}Z`) : 0;
+  if (!ultimo || Date.now() - ultimo > VENTANA_FALLOS_MIN * 60 * 1000) {
+    return { fallos: 0, demoraMs: 0, vencido: true };
   }
-  return { blocked: false };
+
+  const n = row.attempt_count || 0;
+  const demoraMs = n < DEMORAS_MS.length ? DEMORAS_MS[n] : DEMORA_MAXIMA_MS;
+  return { fallos: n, demoraMs };
 }
 
+const esperar = (ms) => ms > 0
+  ? new Promise(r => setTimeout(r, ms))
+  : Promise.resolve();
+
 function recordFailedAttempt(identifier) {
-  const existing = db.prepare("SELECT id, attempt_count FROM login_attempts WHERE identifier = ?").get(identifier);
+  // `last_attempt` va en el SELECT, y la primera versión lo olvidó.
+  //
+  // Sin esa columna, `existing.last_attempt` era `undefined`, la ventana salía
+  // siempre falsa y el contador se quedaba clavado en 1: la demora NUNCA se
+  // habría aplicado y nada habría dado error. Es el mismo modo de fallo que
+  // este sistema produce una y otra vez —no se cae, acepta y se comporta mal—
+  // y lo encontró una prueba que medía los milisegundos, no leer el código.
+  const existing = db.prepare(
+    "SELECT id, attempt_count, last_attempt FROM login_attempts WHERE identifier = ?")
+    .get(identifier);
   const now = new Date();
   if (!existing) {
     db.prepare(
       "INSERT INTO login_attempts (identifier, attempt_count, last_attempt) VALUES (?, 1, ?)"
     ).run(identifier, now.toISOString().slice(0, 19).replace("T", " "));
-    return;
+    return 1;
   }
-  const newCount = existing.attempt_count + 1;
-  const lockedUntil = newCount >= MAX_ATTEMPTS
-    ? new Date(now.getTime() + LOCKOUT_MS).toISOString().slice(0, 19).replace("T", " ")
-    : null;
+  // Si el último fallo quedó fuera de la ventana, el contador arranca de nuevo.
+  const ultimo = existing.last_attempt
+    ? Date.parse(`${existing.last_attempt.replace(" ", "T")}Z`) : 0;
+  const dentroDeVentana = ultimo && (now.getTime() - ultimo) <= VENTANA_FALLOS_MIN * 60 * 1000;
+  const newCount = dentroDeVentana ? existing.attempt_count + 1 : 1;
+
+  // `locked_until` se deja SIEMPRE en nulo: ya no se bloquea. La columna se
+  // conserva en la tabla porque borrarla exige migrar, y un nulo constante no
+  // hace daño; lo que sí haría daño es que alguien vuelva a escribirla sin
+  // darse cuenta de que el bloqueo se quitó a propósito.
   db.prepare(
-    "UPDATE login_attempts SET attempt_count = ?, locked_until = ?, last_attempt = ? WHERE identifier = ?"
-  ).run(newCount, lockedUntil, now.toISOString().slice(0, 19).replace("T", " "), identifier);
+    "UPDATE login_attempts SET attempt_count = ?, locked_until = NULL, last_attempt = ? WHERE identifier = ?"
+  ).run(newCount, now.toISOString().slice(0, 19).replace("T", " "), identifier);
+
+  return newCount;
 }
 
 function clearAttempts(identifier) {
@@ -101,21 +185,23 @@ function clearAttempts(identifier) {
 
 // ── POST /auth/login ─────────────────────────────────────────────────────────
 
-router.post("/login", (req, res) => {
+router.post("/login", async (req, res) => {
   const { username, password } = req.body;
   if (!username || !password) {
     return res.status(400).json({ error: "Usuario y contraseña requeridos" });
   }
 
-  const identifier = `${(req.ip || "").slice(0, 45)}:${username.toLowerCase()}`;
-  const rl = checkRateLimit(identifier);
-  if (rl.blocked) {
-    try {
-      db.prepare("INSERT INTO audit_log (username, action, ip) VALUES (?, ?, ?)")
-        .run(username.toLowerCase(), "LOGIN_BRUTE_FORCE_BLOCKED", (req.ip || "").slice(0, 45));
-    } catch (_) {}
-    return res.status(429).json({ error: "Cuenta bloqueada temporalmente. Intenta más tarde.", lockedUntil: rl.lockedUntil });
-  }
+  // GOS-36 · El contador cuelga del USUARIO, no de la IP.
+  //
+  // Antes era `IP:usuario`, y eso se elude rotando de salida: el atacante
+  // cambia de IP y el contador vuelve a cero. Contra fuerza bruta real —que
+  // viene de muchas IP— el bloqueo no estorbaba.
+  //
+  // El usuario se normaliza igual que en la consulta de abajo, porque si el
+  // contador distinguiera mayúsculas se reiniciaría alternando "Pedro" y
+  // "pedro".
+  const identifier = username.toLowerCase().slice(0, 64);
+  const estado = demoraPorFallos(identifier);
 
   const user = db.prepare("SELECT * FROM users WHERE username = ? AND active = 1").get(username.toLowerCase());
 
@@ -128,7 +214,36 @@ router.post("/login", (req, res) => {
     : (bcrypt.compareSync(password, DUMMY_HASH), false);
 
   if (!passwordOk) {
-    recordFailedAttempt(identifier);
+    const fallos = recordFailedAttempt(identifier);
+
+    // ─── La demora va ACÁ, solo en el fallo ─────────────────────────────────
+    //
+    // Una contraseña correcta responde de inmediato aunque haya veinte fallos
+    // encima. Eso es lo que desarma el abuso: alguien que le falle la
+    // contraseña a un compañero a propósito no le quita el acceso, porque la
+    // persona escribe bien su contraseña y entra sin esperar. Lo único que el
+    // atacante logra es hacer más lento su propio ataque.
+    //
+    // La demora se calcula con el conteo de ANTES de este fallo, que es el que
+    // ya estaba anunciado en el intento anterior. Usar el de después
+    // adelantaría un escalón sin ganar nada.
+    //
+    // Y se aplica exista o no la cuenta: si solo se demoraran las cuentas
+    // existentes, la demora misma sería un oráculo de enumeración, que es el
+    // defecto que el hash señuelo de arriba vino a cerrar. Sería absurdo
+    // cerrarlo por un lado y abrirlo por otro.
+    await esperar(estado.demoraMs);
+
+    if (fallos === FALLOS_PARA_ALERTA) {
+      // Una sola vez al cruzar el umbral, no en cada intento: un ataque de mil
+      // intentos llenaría la auditoría de mil líneas iguales y taparía todo lo
+      // demás. No bloquea, avisa.
+      try {
+        db.prepare("INSERT INTO audit_log (username, action, ip) VALUES (?, ?, ?)")
+          .run(identifier, `LOGIN_FALLOS_REPETIDOS:${fallos}`, req.ip || "");
+      } catch (_) { /* la auditoría nunca bloquea el login */ }
+    }
+
     return res.status(401).json({ error: "Credenciales incorrectas" });
   }
 

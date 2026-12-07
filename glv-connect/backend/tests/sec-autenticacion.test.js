@@ -93,34 +93,145 @@ test("REPARADO: el login ejecuta bcrypt aunque el usuario NO exista (cierra el o
   }
 });
 
-test("el bloqueo por intentos fallidos sí frena la fuerza bruta desde una MISMA IP", async () => {
-  // Misma IP (127.0.0.1) y mismo usuario: tras MAX_ATTEMPTS debe bloquear 429.
-  const u = "auth_victima";
-  let got429 = false;
-  for (let i = 0; i < 7; i++) {
+// ─── GOS-36 · Demora creciente en lugar de bloqueo ──────────────────────────
+//
+// Las dos pruebas de abajo reemplazan al bloqueo de 429, y la tercera era la
+// que estaba OMITIDA esperando una decisión de negocio. El dueño la tomó:
+// demora creciente, sin bloqueo.
+//
+// POR QUÉ EL BLOQUEO NO SERVÍA, que es lo que yo le planteé:
+//
+//   1. Se eludía rotando la IP, porque el contador era `IP:usuario`: el
+//      atacante cambiaba de salida y volvía a cero. Contra fuerza bruta real
+//      —que viene de muchas IP— no estorbaba.
+//   2. Un bloqueo por cuenta es un arma: cualquiera podría dejar a un empleado
+//      afuera fallándole la contraseña cinco veces a propósito, justo cuando
+//      necesita entrar.
+//
+// La demora resuelve las dos: el contador cuelga de la cuenta —así que rotar
+// IP no lo reinicia— y como SOLO se demora el fallo, una contraseña correcta
+// entra de inmediato y el atacante no le quita el acceso a nadie.
+
+test("los dos primeros fallos no esperan: equivocarse es humano", async () => {
+  const u = "auth_demora_1";
+  for (let i = 0; i < 2; i++) {
     const r = await login(u, `mal_${i}`);
-    if (r.status === 429) { got429 = true; break; }
+    const ms = r.ms;
+    assert.equal(r.status, 401);
+    assert.ok(ms < 700, `el fallo ${i + 1} esperó ${ms} ms y no debería esperar`);
   }
-  assert.ok(got429, "cinco fallos desde la misma IP deben disparar el bloqueo 429");
 });
 
-// ── PENDIENTE: decisión de negocio ──────────────────────────────────────────
-//
-// El contador de bloqueo tiene clave `<ip>:<username>`, es decir POR PAR
-// IP-USUARIO. No hay ningún contador POR CUENTA, y `POST /auth/login` no lleva
-// `authLimiter`. Desde N orígenes distintos (proxies, Tor) se hacen 4 intentos
-// por IP contra la misma cuenta sin alcanzar nunca los 5 que bloquean: el
-// relleno de credenciales distribuido no se frena ni se registra.
-//
-// No se repara aquí porque la mitigación (bloqueo por cuenta) abre un vector de
-// denegación de servicio: un atacante bloquea la cuenta de una víctima a
-// voluntad. Es una decisión de negocio (recomendación: límite progresivo por
-// cuenta + CAPTCHA + registrar cada fallo con IP). Se deja la prueba que lo
-// demuestra, inactiva.
-test("ATAQUE (pendiente, decisión de negocio): bloqueo eludible rotando IP de origen",
-  { skip: "Mitigación = bloqueo por cuenta, que habilita DoS de la víctima; requiere decisión de negocio." },
-  async () => {
-    // Simulación: con identificador por par IP:usuario, 4 intentos desde cada
-    // una de varias IPs nunca alcanzan los 5 que bloquean. (Documental.)
-    assert.ok(true);
+test("del tercer fallo en adelante la respuesta se demora", async () => {
+  // Se mide hasta el tercer fallo —un segundo— y no hasta el sexto, que son
+  // ocho: una prueba que tarda veinte segundos se termina omitiendo, y una
+  // prueba omitida no protege nada. La escala completa está medida a mano y
+  // documentada en el commit.
+  const u = "auth_demora_2";
+  await login(u, "mal_1");
+  await login(u, "mal_2");
+
+  const r = await login(u, "mal_3");
+  const ms = r.ms;
+  assert.equal(r.status, 401);
+  assert.ok(ms >= 950, `el tercer fallo respondió en ${ms} ms; debería demorarse ~1 s`);
+});
+
+test("ya NO hay bloqueo: después de muchos fallos sigue respondiendo 401", async () => {
+  // El 429 desapareció a propósito. Si volviera, un atacante podría dejar a
+  // una persona sin entrar, que es lo que la demora vino a evitar.
+  const u = "auth_sin_bloqueo";
+  let vistos = new Set();
+  for (let i = 0; i < 4; i++) {
+    const r = await login(u, `mal_${i}`);
+    vistos.add(r.status);
+  }
+  assert.ok(!vistos.has(429), `apareció un 429: ${[...vistos].join(", ")}`);
+  assert.deepEqual([...vistos], [401]);
+});
+
+test("la contraseña CORRECTA entra de inmediato, con fallos encima", async () => {
+  // Es la parte que desarma el abuso, y la razón de que la demora solo se
+  // aplique al fallo. Si demorara también el acierto, fallarle la contraseña a
+  // un compañero a propósito le haría esperar ocho segundos cada vez que
+  // entrara: un bloqueo lento, que es lo mismo que un bloqueo.
+  const u = "auth_acierto";
+  const bcryptReal = require("bcryptjs");
+  db.prepare(`INSERT OR IGNORE INTO users
+    (username,password,role,name,email,active,first_login,profile_completed)
+    VALUES (?,?,'AGENTE','A',?,1,0,1)`)
+    .run(u, bcryptReal.hashSync("Correcta1234!", 10), `${u}@test.glv`);
+
+  for (let i = 0; i < 3; i++) await login(u, `mal_${i}`);
+
+  const r = await login(u, "Correcta1234!");
+  const ms = r.ms;
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.ok(ms < 700, `el acierto esperó ${ms} ms: la demora no puede castigar al dueño de la cuenta`);
+});
+
+test("y el acierto limpia el contador", async () => {
+  // Sin esto, la demora se arrastraría toda la jornada después de un dedazo.
+  const u = "auth_limpia";
+  const bcryptReal = require("bcryptjs");
+  db.prepare(`INSERT OR IGNORE INTO users
+    (username,password,role,name,email,active,first_login,profile_completed)
+    VALUES (?,?,'AGENTE','A',?,1,0,1)`)
+    .run(u, bcryptReal.hashSync("Correcta1234!", 10), `${u}@test.glv`);
+
+  for (let i = 0; i < 3; i++) await login(u, `mal_${i}`);
+  await login(u, "Correcta1234!");
+
+  const ms = (await login(u, "mal_otra_vez")).ms;
+  assert.ok(ms < 700, `el primer fallo tras un acierto esperó ${ms} ms: el contador no se limpió`);
+});
+
+// ─── La decisión que estaba pendiente, ya tomada ────────────────────────────
+
+test("el contador cuelga de la CUENTA, no del par IP-usuario", async () => {
+  // Esta prueba estaba OMITIDA con el motivo «mitigación = bloqueo por cuenta,
+  // que habilita DoS de la víctima; requiere decisión de negocio». La decisión
+  // está tomada —demora creciente, sin bloqueo— y la prueba ya corre.
+  //
+  // QUÉ DEMUESTRA EXACTAMENTE, para no prometer más de lo que mide: que el
+  // contador NO incluye la IP. Si la incluyera, cada petición desde un origen
+  // distinto arrancaría de cero y nunca habría demora.
+  //
+  // Lo que NO mide es la rotación real de IP: esta prueba monta su propio
+  // express sin `trust proxy`, así que `X-Forwarded-For` se ignora y todas las
+  // peticiones salen de 127.0.0.1. Se manda el encabezado igual para dejar
+  // dicho que no cambia nada, y la escalada de la demora es la prueba de que
+  // el contador sigue a la cuenta.
+  const u = "auth_por_cuenta";
+  await login(u, "mal_1");
+  await login(u, "mal_2");
+
+  const t = process.hrtime.bigint();
+  const res = await fetch(`${base}/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Forwarded-For": "203.0.113.77" },
+    body: JSON.stringify({ username: u, password: "mal_3" }),
   });
+  const ms = Number(process.hrtime.bigint() - t) / 1e6;
+  assert.equal(res.status, 401);
+  assert.ok(ms >= 950,
+    `respondió en ${Math.round(ms)} ms: el contador se reinició, así que sigue ` +
+    `colgando del origen y el ataque se elude cambiando de salida`);
+});
+
+test("la demora es igual exista o no la cuenta", async () => {
+  // Si solo se demoraran las cuentas existentes, la demora misma sería un
+  // oráculo de enumeración: el atacante mediría el tiempo para saber qué
+  // cuentas hay. Sería absurdo cerrar ese oráculo con el hash señuelo y
+  // abrirlo con la demora.
+  const inexistente = "no_existe_ni_de_casualidad";
+  await login(inexistente, "mal_1");
+  await login(inexistente, "mal_2");
+
+  const r = await login(inexistente, "mal_3");
+  const ms = r.ms;
+  assert.equal(r.status, 401);
+  assert.ok(ms >= 950,
+    `una cuenta inexistente respondió en ${ms} ms sin demora: la demora delata ` +
+    `qué cuentas existen`);
+});
