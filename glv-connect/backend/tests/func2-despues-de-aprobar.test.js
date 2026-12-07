@@ -87,13 +87,19 @@ async function expedienteCerrado(cliente, abrePor = DIR, cierraPor = ADMIN) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("corregir un expediente después de cerrarlo", () => {
-  test("DEFECTO 53: se añade evidencia a una operación CERRADA, y sin rastro", async () => {
-    // El caso: se cierra el expediente y al día siguiente llega el
-    // certificado que faltaba. Quien lo recibe lo carga «para que quede
-    // completo». `provideEvidence` no mira el estado de la operación y no
-    // escribe en la bitácora, así que el expediente cerrado cambia de
-    // contenido y la bitácora sigue diciendo que el último movimiento fue el
-    // cierre.
+  // DEFECTO 53, REPARADO A MEDIAS Y A PROPÓSITO.
+  //
+  // El caso: se cierra el expediente y al día siguiente llega el certificado
+  // que faltaba. Quien lo recibe lo carga «para que quede completo».
+  //
+  // La auditoría dejaba dos salidas: bloquear —el cierre es el cierre— o
+  // permitirlo dejando rastro. No se eligió la primera: bloquear detendría un
+  // caso legítimo que hoy funciona, y el margen de esa operación ya se liquidó,
+  // así que quién decide eso es el negocio. Queda en docs/COLA_DE_TRABAJO.md.
+  //
+  // Lo que sí se arregló es lo que la auditoría declaraba inaceptable en los
+  // dos casos: «lo que no puede es cambiar en silencio».
+  test("REPARADO: la evidencia posterior al cierre queda marcada como tal", async () => {
     const id = await expedienteCerrado("Cerrado y Tocado SAS");
 
     // Una evidencia OPCIONAL que quedó sin aportar.
@@ -113,12 +119,24 @@ describe("corregir un expediente después de cerrarlo", () => {
 
     const bitacoraDespues = db.prepare("SELECT COUNT(*) n FROM operation_log WHERE operation_id = ?")
                               .get(id).n;
-    assert.equal(bitacoraDespues, bitacoraAntes,
-      "la bitácora del expediente no registra el cambio posterior al cierre");
+    assert.ok(bitacoraDespues > bitacoraAntes,
+      "la bitácora del expediente registra el cambio posterior al cierre");
+
+    // Y lo registra con su PROPIA clase de evento. Una línea EVIDENCIA normal
+    // obligaría a quien abre el expediente a comparar su fecha con la del
+    // cierre para darse cuenta, y nadie lo hace.
+    const ultima = db.prepare(`SELECT event_kind, detail FROM operation_log
+      WHERE operation_id = ? ORDER BY id DESC LIMIT 1`).get(id);
+    assert.equal(ultima.event_kind, "EVIDENCIA_TRAS_CIERRE");
+    assert.match(ultima.detail, /DESPUÉS del cierre/);
+
+    // Quien la aportó recibe el aviso, no solo el expediente.
+    assert.equal(r.body.tras_cierre, true);
+    assert.match(r.body.aviso, /margen de esta operación ya/);
   });
 
-  test("aportar evidencia a una operación cerrada debería bloquearse o quedar registrado",
-    { skip: "defecto 53 de la segunda pasada" }, async () => {
+  test("REPARADO: aportar evidencia a una operación cerrada queda registrado",
+    async () => {
       const id = await expedienteCerrado("Cerrado Protegido SAS");
       const opcional = db.prepare(`SELECT stage_code, evidence_kind FROM operation_evidence
         WHERE operation_id = ? AND mandatory = 0 AND provided = 0 LIMIT 1`).get(id);
@@ -132,14 +150,40 @@ describe("corregir un expediente después de cerrarlo", () => {
       assert.ok(r.status === 409 || despues > antes, JSON.stringify(r.body));
     });
 
-  test("DEFECTO 54: se vincula una pieza nueva a una operación CERRADA", async () => {
+  // DEFECTO 54, REPARADO. La auditoría lo anotó aparte del 53 porque la
+  // decisión puede ser distinta: vincular no cambia las cifras del expediente,
+  // solo dice que esta factura pertenece a esta operación. Por eso acá bloquear
+  // sería todavía menos defendible: la factura de un servicio que llegó tarde
+  // pertenece a la operación aunque esté cerrada, y no vincularla pierde el dato.
+  test("REPARADO: el vínculo posterior al cierre queda marcado como tal", async () => {
     const id = await expedienteCerrado("Vínculo Tardío SAS");
     const r = await call("POST", `/operations-spine/${id}/link`, { token: DIR.token,
       body: { moduleCode: "einvoicing", entity: "fe_documents", entityId: 4242 } });
     assert.equal(r.status, 200, JSON.stringify(r.body));
-    const n = db.prepare(`SELECT COUNT(*) n FROM operation_links
-      WHERE operation_id = ? AND entity_id = 4242`).get(id).n;
-    assert.equal(n, 1, "el expediente cerrado admite piezas nuevas");
+    assert.equal(db.prepare(`SELECT COUNT(*) n FROM operation_links
+      WHERE operation_id = ? AND entity_id = 4242`).get(id).n, 1,
+      "el expediente cerrado sigue admitiendo piezas nuevas");
+
+    assert.equal(r.body.tras_cierre, true);
+    const linea = db.prepare(`SELECT event_kind, detail FROM operation_log
+      WHERE operation_id = ? AND event_kind = 'VINCULO_TRAS_CIERRE'`).get(id);
+    assert.ok(linea, "y deja línea en la bitácora del expediente");
+    assert.match(linea.detail, /4242/);
+  });
+
+  test("REPARADO: vincular dos veces lo mismo no escribe dos líneas", async () => {
+    // El doble clic no son dos hechos. Si cada reintento dejara su línea, la
+    // bitácora de un expediente cerrado se llenaría de cambios que no ocurrieron.
+    const id = await expedienteCerrado("Vínculo Doble SAS");
+    const cuerpo = { moduleCode: "einvoicing", entity: "fe_documents", entityId: 7777 };
+    await call("POST", `/operations-spine/${id}/link`, { token: DIR.token, body: cuerpo });
+    const segundo = await call("POST", `/operations-spine/${id}/link`,
+      { token: DIR.token, body: cuerpo });
+
+    assert.equal(segundo.status, 200);
+    assert.equal(segundo.body.already_linked, true);
+    assert.equal(db.prepare(`SELECT COUNT(*) n FROM operation_log
+      WHERE operation_id = ? AND event_kind = 'VINCULO_TRAS_CIERRE'`).get(id).n, 1);
   });
 
   test("lo que SÍ se defiende: una operación cerrada no avanza ni se vuelve a cerrar",
@@ -503,32 +547,65 @@ describe("una operación de varios pasos interrumpida a la mitad", () => {
     assert.ok(tipos.includes("AVANCE"));
   });
 
-  test("DEFECTO 57: el paso de aportar evidencia no entra en la bitácora del expediente",
+  // DEFECTO 57, REPARADO. La bitácora del expediente tenía APERTURA, AVANCE y
+  // CIERRE. Aportar evidencia —el acto por el que alguien se hace responsable de
+  // un documento— no dejaba línea: quedaba en `operation_evidence.provided_by`,
+  // que es un campo que se sobreescribe, no un histórico. En la bitácora
+  // general sí quedaba; en la que mira quien retoma el expediente, no, y ésa es
+  // la que se lee cuando alguien pregunta quién respondió por el certificado.
+  test("REPARADO: aportar evidencia deja línea en la bitácora del expediente",
     async () => {
-      // La bitácora tiene APERTURA, AVANCE y CIERRE. Aportar evidencia —que
-      // es el acto por el que alguien se hace responsable de un documento— no
-      // deja línea. Queda en `operation_evidence.provided_by`, que es un
-      // campo que se sobreescribe, no un histórico: si la evidencia se
-      // reemplaza no queda quién la había aportado antes.
       const op = await call("POST", "/operations-spine", { token: DIR.token, body: {
-        operationKind: "IMPORTACION", clientName: "Sin Rastro de Evidencia SAS",
+        operationKind: "IMPORTACION", clientName: "Con Rastro de Evidencia SAS",
         product: "Urea" }});
       const e = db.prepare(`SELECT stage_code, evidence_kind FROM operation_evidence
         WHERE operation_id = ? AND stage_code = 'CLIENTE_KYC' LIMIT 1`).get(op.body.id);
       const antes = db.prepare("SELECT COUNT(*) n FROM operation_log WHERE operation_id = ?")
                       .get(op.body.id).n;
       await call("POST", `/operations-spine/${op.body.id}/evidence`, { token: DIR.token,
-        body: { stageCode: e.stage_code, evidenceKind: e.evidence_kind } });
+        body: { stageCode: e.stage_code, evidenceKind: e.evidence_kind,
+                notes: "Cédula del representante" } });
+
       const despues = db.prepare("SELECT COUNT(*) n FROM operation_log WHERE operation_id = ?")
                         .get(op.body.id).n;
-      assert.equal(despues, antes);
+      assert.equal(despues, antes + 1);
 
-      // La acción SÍ está en la bitácora GENERAL de auditoría; lo que no está
-      // es en la bitácora del expediente, que es la que mira quien retoma.
-      const aud = db.prepare(`SELECT COUNT(*) n FROM audit_log
-        WHERE action = 'EVIDENCIA_APORTADA'`).get().n;
-      assert.ok(aud >= 1, "en la bitácora general sí queda");
+      const linea = db.prepare(`SELECT event_kind, stage_code, detail, user_id
+        FROM operation_log WHERE operation_id = ? ORDER BY id DESC LIMIT 1`).get(op.body.id);
+      assert.equal(linea.event_kind, "EVIDENCIA",
+        "y no EVIDENCIA_TRAS_CIERRE: este expediente está abierto");
+      assert.equal(linea.stage_code, e.stage_code);
+      assert.match(linea.detail, /Cédula del representante/,
+        "la nota va en la línea: es lo que explica QUÉ se aportó");
+      assert.ok(linea.user_id, "y con quién, que es el punto del defecto");
+
+      // Sigue estando en la bitácora GENERAL además de en la del expediente.
+      // Las dos sirven para cosas distintas y arreglar una no reemplaza la otra.
+      assert.ok(db.prepare(`SELECT COUNT(*) n FROM audit_log
+        WHERE action = 'EVIDENCIA_APORTADA'`).get().n >= 1);
     });
+
+  test("la bitácora del expediente distingue evidencia de avance", async () => {
+    // Si las dos clases de evento fueran la misma, la bitácora diría «pasó algo
+    // en esta etapa» y no serviría para reconstruir el expediente, que es para
+    // lo que existe.
+    const op = await call("POST", "/operations-spine", { token: DIR.token, body: {
+      operationKind: "IMPORTACION", clientName: "Bitácora Legible SAS",
+      product: "Urea" }});
+    const faltan = db.prepare(`SELECT stage_code, evidence_kind FROM operation_evidence
+      WHERE operation_id = ? AND stage_code = 'CLIENTE_KYC' AND mandatory = 1`).all(op.body.id);
+    for (const e of faltan) {
+      await call("POST", `/operations-spine/${op.body.id}/evidence`, { token: DIR.token,
+        body: { stageCode: e.stage_code, evidenceKind: e.evidence_kind } });
+    }
+    await call("POST", `/operations-spine/${op.body.id}/advance`, { token: DIR.token });
+
+    const tipos = db.prepare(`SELECT DISTINCT event_kind FROM operation_log
+      WHERE operation_id = ?`).all(op.body.id).map(r => r.event_kind);
+    for (const esperado of ["APERTURA", "EVIDENCIA", "AVANCE"]) {
+      assert.ok(tipos.includes(esperado), `falta ${esperado} en ${tipos.join(", ")}`);
+    }
+  });
 
   test("aportar evidencia debería dejar línea en la bitácora del expediente",
     { skip: "defecto 57 de la segunda pasada" }, async () => {

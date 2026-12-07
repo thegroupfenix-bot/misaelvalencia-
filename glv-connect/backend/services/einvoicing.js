@@ -342,9 +342,32 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
              detail: "Las líneas del documento deben venir como una lista." };
   }
   if (!lines.length) return { ok: false, error: "LINES_REQUIRED" };
-  if (currency !== "COP" && !exchangeRate) {
-    return { ok: false, error: "EXCHANGE_RATE_REQUIRED",
-             detail: "Un documento en divisa debe registrar la tasa usada." };
+  // Defecto 45 · La tasa del documento era el último importe de la emisión que
+  // NO pasaba por el motor de dinero: solo se comprobaba que existiera. Un
+  // texto entraba tal cual en la columna, y la conversión a pesos que se
+  // hiciera después daba NaN o cero según quién la hiciera.
+  //
+  // Se lee con `M.parseRate` y no con `M.fromDecimal`: una tasa no se liquida,
+  // se multiplica, así que no debe caer en el exponente de la moneda. La
+  // convención es la del peso porque la tasa de un documento se registra en
+  // pesos por unidad de divisa, y es la que resuelve «3.900».
+  if (currency !== "COP") {
+    const tasa = M.parseRate(exchangeRate, { convention: "COP" });
+    if (!tasa.ok) {
+      return tasa.error === "TASA_REQUERIDA"
+        ? { ok: false, error: "EXCHANGE_RATE_REQUIRED",
+            detail: "Un documento en divisa debe registrar la tasa usada." }
+        : { ok: false, error: "EXCHANGE_RATE_INVALID",
+            causa: tasa.error, detail: tasa.detail };
+    }
+    exchangeRate = tasa.value;
+  } else if (exchangeRate !== undefined && exchangeRate !== null && exchangeRate !== "") {
+    // Un documento en pesos con tasa registrada es raro pero no imposible —una
+    // nota que corrige una factura en divisa—. Si llega, se lee igual: lo que
+    // no puede es entrar sin leerse solo por estar en la moneda local.
+    const tasa = M.parseRate(exchangeRate, { convention: "COP" });
+    if (!tasa.ok) return { ok: false, error: "EXCHANGE_RATE_INVALID", detail: tasa.detail };
+    exchangeRate = tasa.value;
   }
 
   // Una nota crédito o débito siempre referencia el documento que corrige.

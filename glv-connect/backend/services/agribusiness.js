@@ -101,18 +101,21 @@ function computeCosting({
   // El motor lee las dos formas con la convención del peso colombiano:
   // "3.900" son tres mil novecientos y "4.215,73" son cuatro mil doscientos
   // quince con setenta y tres.
-  let rate;
-  try {
-    rate = M.toDecimal(M.fromDecimal(trm, "COP"));
-  } catch (e) {
-    return { ok: false, error: "TRM_ILEGIBLE", detail:
-      `No se puede leer "${trm}" como tasa de cambio. ${e.detail || e.message}` };
+  // Se lee con `M.parseRate`, el mismo lector que usa la tasa del documento
+  // electrónico (defecto 45). Antes era `M.fromDecimal(trm, "COP")`, que
+  // desambigua bien pero REDONDEA AL EXPONENTE DEL PESO: una TRM queda en dos
+  // decimales. Para el peso contra el dólar da igual —así se publica—, pero
+  // tener dos lectores del mismo concepto es cómo uno de los dos se arregla
+  // solo. La convención sigue siendo la del peso: es lo que resuelve «3.900».
+  const leida = M.parseRate(trm, { convention: "COP" });
+  if (!leida.ok) {
+    return leida.error === "TASA_REQUERIDA" || leida.error === "TASA_NO_POSITIVA"
+      ? { ok: false, error: "TRM_REQUIRED",
+          detail: "Use la tasa del último día hábil de la semana anterior para tributos." }
+      : { ok: false, error: "TRM_ILEGIBLE", detail:
+          `No se puede leer "${trm}" como tasa de cambio. ${leida.detail || ""}`.trim() };
   }
-
-  if (!Number.isFinite(rate) || rate <= 0) {
-    return { ok: false, error: "TRM_REQUIRED",
-             detail: "Use la tasa del último día hábil de la semana anterior para tributos." };
-  }
+  const rate = leida.value;
 
   // Rango de verosimilitud.
   //

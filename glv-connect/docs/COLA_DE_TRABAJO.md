@@ -576,3 +576,42 @@ desde lo guardado. `GET /einvoicing/:id` los reporta `NO_VERIFICABLE` en lugar
 de acusarlos. Si alguna vez hace falta verificar los viejos, hay que recalcular
 su huella con el algoritmo nuevo y anotar que se hizo —lo cual **destruye** la
 poca garantía que tuvieran—. No se hace sin que alguien lo pida por escrito.
+
+---
+
+## Defectos 53 y 54 · ¿Se bloquea tocar un expediente CERRADO? (2026-12-07)
+
+**Pregunta para el dueño.** Hoy se permite y queda marcado.
+
+Se cierra el expediente de una operación y al día siguiente llega el certificado
+que faltaba, o la factura del servicio que se prestó. Quien lo recibe lo carga
+«para que quede completo».
+
+Lo que hace el sistema hoy: lo acepta, y deja en la bitácora del expediente una
+línea `EVIDENCIA_TRAS_CIERRE` o `VINCULO_TRAS_CIERRE` con quién y cuándo, más un
+aviso en la respuesta. Ya no cambia en silencio.
+
+Lo que no decidí: **si debe aceptarse del todo.** El margen de esa operación ya
+se liquidó contra lo que había, así que agregarle un costo después cambia un
+número que alguien ya reportó. Las tres salidas posibles:
+
+1. Como está: se acepta y queda marcado. No pierde el dato y no detiene a nadie.
+2. Se bloquea: el cierre es el cierre, y lo que llega tarde va a una operación
+   nueva o a un ajuste contable aparte.
+3. Se acepta solo con autorización —TEMIS ya tiene el eje para esto— y queda
+   marcado igual.
+
+No elegí la 2 porque detendría un caso legítimo que hoy funciona, y porque
+«mejorar no dañar lo que funciona». Pero la 3 es defendible y es un cambio
+pequeño sobre lo que ya está.
+
+## Rango de verosimilitud de las tasas de cambio
+
+`money.parseRate` no lleva rango: solo rechaza cero y negativos.
+`services/agribusiness.js` tiene el suyo para la TRM, 100 a 50.000, y bloquea.
+
+Falta decidir si la tasa del documento electrónico —que puede ser de cualquier
+par de monedas, no solo peso/dólar— merece rango propio, y cuál. Una tasa
+euro/dólar de 1,08 incumpliría el rango de la TRM, así que el rango tiene que
+conocer el par. Es lo que de verdad atraparía una cifra mal tecleada que no sea
+ambigua.

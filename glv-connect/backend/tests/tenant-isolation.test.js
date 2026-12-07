@@ -50,7 +50,36 @@ function archivosJs(dir) {
 
 // Extrae las sentencias SQL de un archivo JavaScript. No es un analizador de
 // SQL: busca literales que contengan las palabras clave y basta.
-function sqlDe(fuente) {
+// Los comentarios de línea NO son código, y el detector los leía como si lo
+// fueran.
+//
+// CÓMO SALIÓ
+//
+// Al documentar un arreglo escribí en un comentario la consulta que estaba
+// reemplazando, entre acentos graves. El detector la extrajo como si fuera un
+// literal de plantilla y reportó una fuga que no existe —cosió el `//` de la
+// línea siguiente y hasta salió un `SELECT // status FROM ...` en el mensaje—.
+//
+// Lo preocupante no es el falso positivo. Es que un comentario pueda cambiar lo
+// que el detector ve: quien quisiera callarlo tendría cómo, y un detector que se
+// puede callar con un comentario no es una red de seguridad.
+//
+// Se vacían los comentarios que EMPIEZAN la línea, reemplazándolos por espacios
+// para que los índices —y con ellos los números de línea del informe— no se
+// muevan. No se tocan los de media línea: un `//` ahí puede estar dentro de una
+// cadena —«https://…»— y borrarlo rompería ese literal. El estilo de este
+// código pone los comentarios en su propia línea, así que alcanza.
+function sinComentariosDeLinea(fuente) {
+  return fuente.split("\n")
+    .map(l => {
+      const m = /^(\s*)\/\//.exec(l);
+      return m ? m[1] + " ".repeat(l.length - m[1].length) : l;
+    })
+    .join("\n");
+}
+
+function sqlDe(fuenteCruda) {
+  const fuente = sinComentariosDeLinea(fuenteCruda);
   const out = [];
   // Literales de plantilla y cadenas con comillas simples o dobles.
   const re = /`([^`]*)`|"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'/g;

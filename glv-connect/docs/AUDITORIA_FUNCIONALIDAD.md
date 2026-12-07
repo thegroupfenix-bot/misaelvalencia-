@@ -868,11 +868,16 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   `money.fromDecimal(trm, "COP")`, que resuelve la ambigüedad con la convención
   del peso. Y además merece un rango de plausibilidad: una tasa de cambio de
   3,9 pesos por dólar no existe.
-- **Estado:** anotado. La reparación del defecto 30 cubrió las nueve altas de
-  `entityCreate`, no este cálculo, y tocar el motor de costeo a mitad de una
-  auditoría de coherencia de importes no era prudente.
-- **Recomendación:** rechazar la cifra ambigua como en el defecto 30, y avisar
-  —no bloquear— cuando la TRM se salga de un rango configurable.
+- **Estado: CERRADO.** La TRM se lee con la convención del peso y hay rango de
+  verosimilitud (100 a 50.000), que **bloquea** en vez de avisar: un costeo mil
+  veces fuera de escala es coherente consigo mismo y nadie lo nota al revisarlo.
+- **Unificado (2026-12-07):** pasó a `money.parseRate`, el mismo lector del
+  defecto 45. Antes era `fromDecimal(trm, "COP")`, que desambigua bien pero
+  recorta a dos decimales. Para el peso contra el dólar da igual —así se
+  publica—, pero dos lectores del mismo concepto es cómo uno de los dos se
+  arregla solo. El rango se queda en `agribusiness`: vale para el peso contra el
+  dólar y no para cualquier par —una tasa euro/dólar de 1,08 lo incumpliría—, así
+  que es de quien conoce el par y no del lector.
 
 ### 48. El doble clic en «emitir factura» consume dos consecutivos de la DIAN — BLOQUEANTE
 
@@ -1013,8 +1018,19 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   tal cual en la columna, y la conversión a pesos que se haga después con ese
   valor da NaN o cero según quién la haga. Es el último importe de la emisión
   que no pasa por el motor de dinero.
-- **Recomendación:** leerlo con `money.fromDecimal` igual que la retención, que
-  es exactamente la misma reparación del defecto 60.
+- **Estado: CERRADO (2026-12-07).** Se lee con `money.parseRate`, un lector
+  nuevo para tasas.
+- **La recomendación era correcta a medias, y la otra mitad importa.** La
+  convención del peso resuelve el único caso ambiguo —«3.900» son tres mil
+  novecientos en pesos y tres con nueve en dólares— y eso es exactamente lo que
+  hacía falta. Pero `fromDecimal` **redondea al exponente de la moneda**, porque
+  un importe se liquida y no se puede facturar medio centavo. Una tasa no se
+  liquida: se multiplica. Leída como importe en pesos queda en dos decimales, y
+  una tasa de 0,000234 —el peso contra una moneda fuerte— quedaría en CERO.
+- `parseRate` usa la convención para desambiguar y la escala de tasas (seis
+  decimales) para no perder precisión. Son dos cosas distintas que `fromDecimal`
+  junta porque para un importe coinciden. Es el mismo error que costó un precio
+  de venta en cero al sumar costos unitarios con `sum` (ver `services/money.js`).
 
 ### 47. El pesaje sigue leyendo «2.500» como 2,5 — GRAVE
 
@@ -1085,6 +1101,19 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   El expediente cerrado cambia de contenido y la bitácora sigue diciendo que el
   último movimiento fue el cierre. Lo mismo con `link`: se vincula una factura
   nueva a una operación cerrada (defecto 54, MENOR).
+- **Estado: CERRADO A MEDIAS, A PROPÓSITO (2026-12-07).** De las dos salidas se
+  tomó la segunda: la evidencia posterior al cierre se registra y queda marcada
+  con su propia clase de evento, `EVIDENCIA_TRAS_CIERRE`, y quien la aporta
+  recibe el aviso. **Bloquear no se decidió**: detendría un caso legítimo que hoy
+  funciona —el certificado que llega al día siguiente— y el margen ya liquidado
+  es asunto del negocio. Queda en `docs/COLA_DE_TRABAJO.md`.
+- **Hallazgo colateral, y mayor:** al leer el estado de la operación el detector
+  de fugas marcó la consulta nueva sin filtro de organización. Yendo a ponerle el
+  filtro se vio que **`provideEvidence` no comprobaba el alcance en ningún
+  momento**: con el número de una operación ajena se le podía aportar evidencia y
+  desbloquear su avance. `link`, treinta líneas más abajo y menos grave, sí lo
+  comprobaba. Cerrado, con la comprobación ANTES de buscar la evidencia para que
+  las respuestas no cuenten qué etapas tiene una operación ajena.
 - **Qué debería pasar:** o se bloquea —el cierre es el cierre— o se permite
   dejando línea en la bitácora del expediente con quién y cuándo. Lo que no
   puede es cambiar en silencio: el margen de esa operación ya se liquidó contra
@@ -1177,6 +1206,12 @@ lo genera el sistema—.
 Lo mismo que el defecto 53, en `link`. Se anota aparte porque la decisión puede
 ser distinta: vincular no cambia las cifras del expediente.
 
+**CERRADO (2026-12-07).** Se registra con `VINCULO_TRAS_CIERRE` y el aviso vuelve
+a quien vincula. Bloquear acá sería aún menos defendible que en la evidencia: la
+factura de un servicio que llegó tarde pertenece a la operación aunque esté
+cerrada, y no vincularla pierde el dato. Vincular dos veces lo mismo **no**
+escribe una segunda línea: un doble clic no son dos hechos.
+
 ### 57. Aportar evidencia no entra en la bitácora del expediente — MENOR
 
 `services/operationSpine.js`, `provideEvidence`: la bitácora del expediente
@@ -1185,6 +1220,11 @@ se hace responsable de un documento— no deja línea; queda en
 `operation_evidence.provided_by`, que es un campo que se sobreescribe, no un
 histórico. En la bitácora general sí queda, ahora que escribe; en la que mira
 quien retoma el expediente, no.
+
+**CERRADO (2026-12-07).** Deja línea `EVIDENCIA` con la etapa, la nota y quién.
+La bitácora del expediente distingue ahora APERTURA, EVIDENCIA, AVANCE y CIERRE:
+si las clases de evento se fundieran, la bitácora diría «pasó algo en esta etapa»
+y no serviría para reconstruir el expediente, que es para lo que existe.
 
 ### 58. Un despacho abandonado no se distingue de uno activo — MENOR
 

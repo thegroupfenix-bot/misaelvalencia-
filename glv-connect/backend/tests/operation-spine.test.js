@@ -236,6 +236,61 @@ test("vincular a la operación de otra organización se rechaza igual que si no 
   assert.equal(r.error, "OPERATION_NOT_FOUND");
 });
 
+// EL HUECO QUE ESTO CIERRA
+//
+// `provideEvidence` no comprobaba el alcance EN NINGÚN MOMENTO. La búsqueda de
+// la evidencia es por `operation_id` a secas, así que con el número de una
+// operación ajena se le podía aportar evidencia —y con eso desbloquear su
+// avance—. `link`, que hace algo menos grave, sí lo comprobaba, y su prueba
+// está justo arriba.
+//
+// Lo encontró el detector de fugas: al cerrar los defectos 53 y 57 hubo que
+// leer el estado de la operación, y la consulta nueva salió sin filtro de
+// organización. Yendo a ponerle el filtro se vio que la función entera no
+// tenía ninguno.
+test("aportar evidencia a la operación de otra organización se rechaza", () => {
+  const otra = db.prepare(
+    "INSERT INTO organizations (code, name, kind) VALUES ('EVID_Z','Portuaria Z','OPERADOR_PORTUARIO')").run();
+  const userZ = mkUser("sp_z", "LOGISTICS", otra.lastInsertRowid);
+
+  const mia = abrir();
+  const ev = db.prepare(`SELECT stage_code, evidence_kind FROM operation_evidence
+    WHERE operation_id = ? LIMIT 1`).get(mia.id);
+
+  const r = sp.provideEvidence({ operationId: mia.id, stageCode: ev.stage_code,
+    evidenceKind: ev.evidence_kind, userId: userZ });
+
+  // No se responde «existe pero no es tuya»: eso ya revelaría que existe.
+  assert.equal(r.error, "OPERATION_NOT_FOUND");
+
+  // Y la evidencia sigue sin aportar: la comprobación va antes de escribir.
+  assert.equal(db.prepare(`SELECT provided FROM operation_evidence
+    WHERE operation_id = ? AND stage_code = ? AND evidence_kind = ?`)
+    .get(mia.id, ev.stage_code, ev.evidence_kind).provided, 0);
+});
+
+test("y no revela qué evidencia espera una operación ajena", () => {
+  // La comprobación de alcance va PRIMERO, antes de buscar la evidencia. Si
+  // fuera después, EVIDENCE_NOT_EXPECTED y ALREADY_PROVIDED contarían qué
+  // etapas tiene y qué le falta a una operación ajena: no se escribiría nada,
+  // pero se habría respondido una pregunta que no corresponde.
+  const otra = db.prepare(
+    "INSERT INTO organizations (code, name, kind) VALUES ('EVID_W','Portuaria W','OPERADOR_PORTUARIO')").run();
+  const userW = mkUser("sp_w", "LOGISTICS", otra.lastInsertRowid);
+  const mia = abrir();
+
+  const inventada = sp.provideEvidence({ operationId: mia.id,
+    stageCode: "CLIENTE_KYC", evidenceKind: "NO_EXISTE_ESTE_TIPO", userId: userW });
+  const real = db.prepare(`SELECT stage_code, evidence_kind FROM operation_evidence
+    WHERE operation_id = ? LIMIT 1`).get(mia.id);
+  const verdadera = sp.provideEvidence({ operationId: mia.id,
+    stageCode: real.stage_code, evidenceKind: real.evidence_kind, userId: userW });
+
+  // La misma respuesta para las dos: la diferencia entre ellas ES la filtración.
+  assert.equal(inventada.error, "OPERATION_NOT_FOUND");
+  assert.equal(verdadera.error, "OPERATION_NOT_FOUND");
+});
+
 test("todos los módulos operativos pueden vincularse", () => {
   const o = abrir();
   const modulos = ["port-ops", "control-tower", "tariffs", "livestock",

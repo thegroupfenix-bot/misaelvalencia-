@@ -190,29 +190,54 @@ describe("importes que entran por HTTP sin pasar por la aritmética de dinero", 
     assert.equal(d.total, d.subtotal + d.taxes - d.withholdings);
   });
 
-  test("DEFECTO 45: la tasa de cambio del documento no se valida como número",
+  // DEFECTO 45, REPARADO. Era el último importe de la emisión que no pasaba por
+  // el motor de dinero: solo se comprobaba que existiera. Un texto entraba tal
+  // cual en la columna —SQLite acepta texto en una columna REAL sin quejarse— y
+  // la conversión a pesos que se hiciera después daba NaN o cero según quién la
+  // hiciera.
+  //
+  // Se lee con `money.parseRate` y NO con `money.fromDecimal`, que es lo que
+  // recomendaba la auditoría. La mitad de esa recomendación era correcta —la
+  // convención del peso resuelve «3.900»— y la otra no: `fromDecimal` redondea
+  // al exponente de la moneda porque un importe se liquida, y una tasa no se
+  // liquida, se multiplica.
+  test("REPARADO: un texto que no es una tasa se rechaza en lugar de guardarse",
     async () => {
-      // Solo se comprueba que exista (`!exchangeRate`). Un texto entra tal
-      // cual en la columna, y la conversión a pesos que se haga después con
-      // ese valor da NaN o cero según quién la haga.
       const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
         resolutionId: resolucion(), clientName: "Divisa SAS", currency: "USD",
         issueDate: "2026-04-06", exchangeRate: "cuatro mil doscientos",
         lines: [{ description: "Servicio", quantity: 1, unit_price: 1000, tax_rate: 0 }] }});
-      assert.equal(r.status, 200, JSON.stringify(r.body));
-      const d = db.prepare("SELECT exchange_rate FROM fe_documents WHERE id = ?").get(r.body.id);
-      assert.equal(d.exchange_rate, "cuatro mil doscientos");
-      assert.ok(Number.isNaN(Number(d.exchange_rate)));
+      assert.equal(r.status, 400, JSON.stringify(r.body));
+      assert.equal(r.body.error, "EXCHANGE_RATE_INVALID");
+
+      assert.equal(db.prepare(`SELECT COUNT(*) n FROM fe_documents
+        WHERE client_name = 'Divisa SAS'`).get().n, 0,
+        "y no quedó el documento creado con la tasa ilegible");
     });
 
-  test("la tasa de cambio debería validarse como número positivo",
-    { skip: "defecto 45 de la segunda pasada" }, async () => {
+  test("REPARADO: «3.900» en la tasa del documento son tres mil novecientos",
+    async () => {
       const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
-        resolutionId: resolucion(), clientName: "Divisa Mala SAS", currency: "USD",
-        issueDate: "2026-04-07", exchangeRate: "cuatro mil doscientos",
-        lines: [{ description: "Servicio", quantity: 1, unit_price: 1000 }] }});
-      assert.equal(r.status, 400);
+        resolutionId: resolucion(), clientName: "Divisa Buena SAS", currency: "USD",
+        issueDate: "2026-04-07", exchangeRate: "3.900",
+        lines: [{ description: "Servicio", quantity: 1, unit_price: 1000, tax_rate: 0 }] }});
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal(db.prepare("SELECT exchange_rate FROM fe_documents WHERE id = ?")
+        .get(r.body.id).exchange_rate, 3900);
     });
+
+  test("REPARADO: una tasa de seis decimales no se recorta", async () => {
+    // La prueba que separa `parseRate` de `fromDecimal`: con el exponente del
+    // peso esto quedaría en cero y toda conversión hecha con esa tasa daría
+    // cero.
+    const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+      resolutionId: resolucion(), clientName: "Divisa Fina SAS", currency: "USD",
+      issueDate: "2026-04-08", exchangeRate: 0.000234,
+      lines: [{ description: "Servicio", quantity: 1, unit_price: 1000, tax_rate: 0 }] }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(db.prepare("SELECT exchange_rate FROM fe_documents WHERE id = ?")
+      .get(r.body.id).exchange_rate, 0.000234);
+  });
 
   // DEFECTO 46, REPARADO. Estas pruebas afirmaban la conducta rota y ahora
   // fijan la reparación: la TRM se lee con el motor de dinero y la convención

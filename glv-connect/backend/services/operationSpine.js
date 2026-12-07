@@ -245,6 +245,18 @@ function provideEvidence({ operationId, stageCode, evidenceKind, sourceModule,
     return { ok: false, error: "STAGE_AND_KIND_REQUIRED",
              detail: "La etapa y el tipo de evidencia deben ser texto." };
   }
+  // El alcance, que no estaba. `provideEvidence` no lo comprobaba en ningún
+  // momento: con el número de una operación ajena se le podía aportar evidencia
+  // y desbloquear su avance. Va PRIMERO porque EVIDENCE_NOT_EXPECTED y
+  // ALREADY_PROVIDED ya cuentan qué etapas tiene y qué le falta.
+  const sc = scopeOf(userId);
+  if (!sc.ok) return { ok: false, ...sc };
+
+  const op = db.prepare(`SELECT status, closed_at FROM operations_spine
+    WHERE id = ? AND (? = 1 OR organization_id = ?)`)
+    .get(operationId, sc.cross, sc.orgId);
+  if (!op) return { ok: false, error: "OPERATION_NOT_FOUND" };
+
   const e = db.prepare(`SELECT * FROM operation_evidence
     WHERE operation_id = ? AND stage_code = ? AND evidence_kind = ?`)
     .get(operationId, stageCode, evidenceKind);
@@ -252,13 +264,39 @@ function provideEvidence({ operationId, stageCode, evidenceKind, sourceModule,
     detail: `La etapa ${stageCode} no espera evidencia de tipo ${evidenceKind}.` };
   if (e.provided) return { ok: false, error: "ALREADY_PROVIDED" };
 
-  db.prepare(`UPDATE operation_evidence SET provided = 1, provided_at = datetime('now'),
-    provided_by = ?, source_module = ?, source_entity = ?, source_id = ?,
-    issuance_id = ?, notes = ? WHERE id = ?`).run(userId ?? null, sourceModule ?? null,
-    sourceEntity ?? null, sourceId ?? null, issuanceId ?? null, notes ?? null, e.id);
+  // Defectos 53 y 57. Aportar evidencia no dejaba línea en la bitácora del
+  // expediente —solo en `provided_by`, que se sobreescribe— y menos aún si el
+  // expediente ya estaba cerrado. Bloquear el aporte posterior al cierre es
+  // decisión del negocio y queda en docs/COLA_DE_TRABAJO.md; lo que no puede es
+  // cambiar en silencio, así que lleva su propia clase de evento.
+  const trasCierre = op.status === "CERRADA" || !!op.closed_at;
+
+  db.transaction(() => {
+    db.prepare(`UPDATE operation_evidence SET provided = 1, provided_at = datetime('now'),
+      provided_by = ?, source_module = ?, source_entity = ?, source_id = ?,
+      issuance_id = ?, notes = ? WHERE id = ?`).run(userId ?? null, sourceModule ?? null,
+      sourceEntity ?? null, sourceId ?? null, issuanceId ?? null, notes ?? null, e.id);
+
+    db.prepare(`INSERT INTO operation_log
+        (operation_id, event_kind, stage_code, detail, user_id)
+      VALUES (?,?,?,?,?)`).run(operationId,
+      trasCierre ? "EVIDENCIA_TRAS_CIERRE" : "EVIDENCIA",
+      stageCode,
+      `${evidenceKind} aportada en ${stageCode}` +
+        (trasCierre ? ` DESPUÉS del cierre del expediente` : "") +
+        (sourceModule ? ` desde ${sourceModule}` : "") +
+        (notes ? `: ${notes}` : ""),
+      userId ?? null);
+  })();
 
   const ready = stageReadiness(operationId, stageCode);
   return { ok: true, can_advance: ready.can_advance,
+           tras_cierre: trasCierre || undefined,
+           aviso: trasCierre
+             ? "El expediente estaba CERRADO. La evidencia se registró y quedó " +
+               "marcada como posterior al cierre: el margen de esta operación ya " +
+               "se liquidó contra lo que había."
+             : undefined,
            still_missing: ready.missing_mandatory.map(m => m.name) };
 }
 
@@ -284,19 +322,48 @@ function link({ operationId, moduleCode, entity, entityId, reference, userId }) 
   if (!sc.ok) return { ok: false, ...sc };
 
   const op = db.prepare(
-    "SELECT id FROM operations_spine WHERE id = ? AND (? = 1 OR organization_id = ?)")
+    "SELECT id, status, closed_at FROM operations_spine WHERE id = ? AND (? = 1 OR organization_id = ?)")
     .get(operationId, sc.cross, sc.orgId);
   if (!op) return { ok: false, error: "OPERATION_NOT_FOUND" };
+
+  // Defecto 54 · lo mismo que el 53, en `link`. Acá bloquear sería aún menos
+  // defendible: vincular no cambia las cifras, y la factura de un servicio que
+  // llegó tarde pertenece a la operación aunque esté cerrada. Lo que no puede
+  // es pasar sin rastro.
+  const trasCierre = op.status === "CERRADA" || !!op.closed_at;
+
+  let yaEstaba = false;
   try {
-    db.prepare(`INSERT INTO operation_links
-      (operation_id, module_code, entity, entity_id, reference, linked_by)
-      VALUES (?,?,?,?,?,?)`).run(operationId, moduleCode, entity, entityId,
-      reference ?? null, userId ?? null);
+    db.transaction(() => {
+      db.prepare(`INSERT INTO operation_links
+        (operation_id, module_code, entity, entity_id, reference, linked_by)
+        VALUES (?,?,?,?,?,?)`).run(operationId, moduleCode, entity, entityId,
+        reference ?? null, userId ?? null);
+
+      if (trasCierre) {
+        db.prepare(`INSERT INTO operation_log
+            (operation_id, event_kind, detail, user_id)
+          VALUES (?,'VINCULO_TRAS_CIERRE',?,?)`).run(operationId,
+          `${moduleCode}/${entity} #${entityId} vinculado DESPUÉS del cierre` +
+            (reference ? ` (${reference})` : ""),
+          userId ?? null);
+      }
+    })();
   } catch (e) {
-    if (String(e.message).includes("UNIQUE")) return { ok: true, already_linked: true };
-    throw e;
+    // Vincular dos veces lo mismo no es un error: es el doble clic. Devuelve el
+    // vínculo que ya estaba y NO escribe una segunda línea en la bitácora, que
+    // es lo que convertiría un doble clic en dos hechos distintos.
+    if (String(e.message).includes("UNIQUE")) yaEstaba = true;
+    else throw e;
   }
-  return { ok: true, already_linked: false };
+  if (yaEstaba) return { ok: true, already_linked: true };
+
+  return { ok: true, already_linked: false,
+           tras_cierre: trasCierre || undefined,
+           aviso: trasCierre
+             ? "El expediente estaba CERRADO. El vínculo se registró y quedó " +
+               "marcado como posterior al cierre."
+             : undefined };
 }
 
 // El expediente: todo lo que la operación produjo, de todos los módulos.

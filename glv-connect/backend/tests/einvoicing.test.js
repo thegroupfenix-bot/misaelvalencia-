@@ -643,3 +643,86 @@ test("el documento devuelto por deduplicación dice en qué estado está", () =>
   assert.equal(otra.id, r.id);
   assert.equal(otra.status, "BORRADOR");
 });
+
+// ─── Defecto 45 · La tasa de cambio no se validaba como número ──────────────
+//
+// Solo se comprobaba que existiera (`!exchangeRate`). Un texto entraba tal cual
+// en la columna, y la conversión a pesos que se hiciera después con ese valor
+// daba NaN o cero según quién la hiciera. Era el último importe de la emisión
+// que no pasaba por el motor de dinero.
+//
+// POR QUÉ NO SE LEE CON `fromDecimal`, QUE ES LO QUE RECOMENDABA LA AUDITORÍA
+//
+// La auditoría decía «leerlo con money.fromDecimal igual que la retención». La
+// mitad es correcta —la convención del peso resuelve «3.900»— y la otra no:
+// `fromDecimal` redondea al exponente de la moneda, porque un importe se
+// liquida. Una tasa no se liquida, se multiplica. `parseRate` usa la convención
+// para desambiguar y la escala de tasas para no perder precisión.
+
+test("una tasa tecleada «3.900» son tres mil novecientos, no tres con nueve", () => {
+  const d = mkDoc({ resolutionId: mkResolution(), currency: "USD",
+                    exchangeRate: "3.900" });
+  assert.equal(d.ok, true, JSON.stringify(d));
+  assert.equal(db.prepare("SELECT exchange_rate FROM fe_documents WHERE id = ?")
+    .get(d.id).exchange_rate, 3900);
+});
+
+test("y «4.215,73» son cuatro mil doscientos quince con setenta y tres", () => {
+  const d = mkDoc({ resolutionId: mkResolution(), currency: "USD",
+                    exchangeRate: "4.215,73" });
+  assert.equal(db.prepare("SELECT exchange_rate FROM fe_documents WHERE id = ?")
+    .get(d.id).exchange_rate, 4215.73);
+});
+
+test("una tasa de seis decimales NO se recorta", () => {
+  // La prueba que separa `parseRate` de `fromDecimal`. Con `fromDecimal(.., "COP")`
+  // esto quedaría en 0 —el exponente del peso es 2— y toda conversión hecha con
+  // esa tasa daría cero. Una tasa de 0,000234 es legítima: así se expresa el
+  // peso colombiano contra una moneda fuerte.
+  const d = mkDoc({ resolutionId: mkResolution(), currency: "USD",
+                    exchangeRate: 0.000234 });
+  assert.equal(d.ok, true);
+  assert.equal(db.prepare("SELECT exchange_rate FROM fe_documents WHERE id = ?")
+    .get(d.id).exchange_rate, 0.000234);
+});
+
+test("un texto que no es una tasa se rechaza en lugar de guardarse", () => {
+  // Antes entraba tal cual en la columna: SQLite acepta texto en una columna
+  // REAL sin quejarse, y el error aparecía semanas después en una conversión.
+  const r = mkDoc({ resolutionId: mkResolution(), currency: "USD",
+                    exchangeRate: "la del banco" });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "EXCHANGE_RATE_INVALID");
+  assert.match(r.detail, /no se puede leer/i);
+});
+
+test("una tasa de cero o negativa se rechaza", () => {
+  for (const malo of [0, "0", -3900, "-3900"]) {
+    const r = mkDoc({ resolutionId: mkResolution(), currency: "USD", exchangeRate: malo });
+    assert.equal(r.ok, false, `${malo} debería rechazarse`);
+    // Cero llega como ausencia —`!0` es verdadero— y eso está bien: el mensaje
+    // que importa es que falta la tasa. Negativa es otra cosa: invierte el
+    // signo de todo importe convertido.
+    assert.ok(["EXCHANGE_RATE_REQUIRED", "EXCHANGE_RATE_INVALID"].includes(r.error),
+      `error inesperado para ${malo}: ${r.error}`);
+  }
+});
+
+test("un documento en divisa SIGUE exigiendo tasa", () => {
+  // La guarda vieja no puede haberse perdido con el cambio.
+  const r = mkDoc({ resolutionId: mkResolution(), currency: "USD" });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "EXCHANGE_RATE_REQUIRED");
+});
+
+test("un documento en pesos no necesita tasa, pero si la trae se lee", () => {
+  const sin = mkDoc({ resolutionId: mkResolution(), currency: "COP" });
+  assert.equal(sin.ok, true, "en pesos la tasa no hace falta");
+
+  // Y si llega —una nota que corrige una factura en divisa— no entra sin
+  // leerse solo por estar en la moneda local.
+  const malo = mkDoc({ resolutionId: mkResolution(), currency: "COP",
+                       exchangeRate: "ayer" });
+  assert.equal(malo.ok, false);
+  assert.equal(malo.error, "EXCHANGE_RATE_INVALID");
+});

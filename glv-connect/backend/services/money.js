@@ -701,6 +701,71 @@ function sumRates(values, currency = DEFAULT_CURRENCY, scale = RATE_SCALE) {
   return Number(acc) / Number(pow10(escala));
 }
 
+// Lee una TASA desde texto o número: tasa de cambio, TRM, factor.
+//
+// DEFECTOS 45 Y 46 · El mismo error en dos sitios.
+//
+//   45. `services/einvoicing.js`: la tasa del documento solo se comprobaba con
+//       `!exchangeRate`. Un texto entraba tal cual en la columna y la
+//       conversión posterior daba NaN o cero según quién la hiciera.
+//   46. `services/agribusiness.js`: `Number(trm)`. Una TRM tecleada «3.900»
+//       se leía como 3,9 y el costeo entero salía mil veces menor —valor en
+//       aduana, arancel, base de IVA, costo por tonelada, precio de venta—,
+//       **coherente consigo mismo**, que es lo que lo volvía indetectable.
+//       Y asimétrico: con «4.215,73» sí fallaba, porque `Number()` de eso es
+//       NaN. El error se detectaba o no según cuántos separadores llevara.
+//
+// POR QUÉ NO ES `fromDecimal`, QUE ES LO QUE RECOMENDABA LA AUDITORÍA
+//
+// La auditoría dice «la TRM es un importe y debería leerse con
+// `money.fromDecimal(trm, "COP")`». La mitad es correcta: la convención del
+// peso resuelve el único caso ambiguo —«3.900» son tres mil novecientos en
+// pesos y tres con nueve en dólares— y eso es exactamente lo que hace falta.
+//
+// La otra mitad no: `fromDecimal` REDONDEA AL EXPONENTE DE LA MONEDA, porque
+// un importe se liquida y no se puede facturar medio centavo. Una tasa no se
+// liquida: se multiplica. Leerla como importe en COP la recorta a dos
+// decimales, y leerla como importe en una moneda de exponente 0 —yen, won— la
+// recorta a enteros. Es el mismo error que me costó un precio de venta en cero
+// al sumar costos unitarios con `sum`, treinta líneas más arriba.
+//
+// Así que se usa la CONVENCIÓN de la moneda para desambiguar, y la escala de
+// tasas para no perder precisión. Son dos cosas distintas que `fromDecimal`
+// junta porque para un importe coinciden.
+function parseRate(input, { convention = "COP", scale = RATE_SCALE } = {}) {
+  if (input === null || input === undefined || input === "") {
+    return { ok: false, error: "TASA_REQUERIDA" };
+  }
+  let valor;
+  try {
+    // `convention` solo aporta la convención de separadores. La escala es la de
+    // tasas y no la del exponente de esa moneda.
+    const minor = decimalToMinorBig(input, scale, ROUND.HALF_UP, convention);
+    valor = Number(minor) / Number(pow10(scale));
+  } catch (e) {
+    return { ok: false, error: "TASA_INVALIDA",
+             detail: `No se puede leer ${JSON.stringify(String(input))} como tasa.` };
+  }
+  if (!Number.isFinite(valor)) {
+    return { ok: false, error: "TASA_INVALIDA", detail: "La tasa no es un número finito." };
+  }
+  // Cero o negativo no es una tasa de cambio plausible: es una división por
+  // cero esperando a ocurrir, o un signo invertido que da importes negativos.
+  //
+  // El RANGO de plausibilidad —«una TRM de 3,9 pesos por dólar no existe»— no
+  // va acá y sí va en quien llama. `services/agribusiness.js` ya tiene el suyo,
+  // 100 a 50.000, y bloquea en lugar de avisar porque un costeo mil veces fuera
+  // de escala es coherente consigo mismo y nadie lo nota al revisarlo. Ese
+  // rango vale para el peso contra el dólar y no para cualquier par: una tasa
+  // euro/dólar de 1,08 lo incumpliría. Por eso el rango es de quien conoce el
+  // par, y este lector solo garantiza que «3.900» no se convierta en 3,9.
+  if (valor <= 0) {
+    return { ok: false, error: "TASA_NO_POSITIVA", value: valor,
+             detail: `Una tasa de cambio debe ser mayor que cero, llegó ${valor}.` };
+  }
+  return { ok: true, value: valor };
+}
+
 // ─── Agregados que vienen de SQL ────────────────────────────────────────────
 //
 // EL PROBLEMA QUE RESUELVE
@@ -748,7 +813,7 @@ function roundAggregate(value, currency = DEFAULT_CURRENCY) {
 
 module.exports = {
   CURRENCIES, DEFAULT_CURRENCY, RATE_SCALE, ROUND, MoneyError,
-  roundAggregate, sumRates,
+  roundAggregate, sumRates, parseRate,
   currencyInfo, isMoney,
   fromDecimal, fromMinor, zero, coerce,
   toDecimal, toMinor, toString, format,
