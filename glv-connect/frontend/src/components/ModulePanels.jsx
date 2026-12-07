@@ -840,3 +840,218 @@ export function SstPanel() {
     </PanelShell>
   );
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TEMIS — Autorizaciones
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// Dos ejes que la pantalla no debe mezclar: lo que la persona puede HACER con
+// un módulo, y lo que puede AUTORIZAR. Por eso lo primero que se ve es su
+// bandeja —lo que le toca decidir— y no el catálogo de autoridades, que es
+// administración y le interesa a pocos.
+
+export function AuthorityPanel() {
+  const pendientes = useDatos("/authority/pending");
+  const mias = useDatos("/authority/mine");
+  const solicitudes = useDatos("/authority/requests?limit=100");
+  const catalogo = useDatos("/authority/catalog");
+
+  const [abierta, setAbierta] = useState(null);
+  const [decidiendo, setDecidiendo] = useState(null);
+  const [nota, setNota] = useState("");
+
+  const pend = pendientes.datos?.pending ?? [];
+  const reqs = solicitudes.datos?.requests ?? [];
+
+  async function decidir(requestId, approve) {
+    setDecidiendo(requestId);
+    try {
+      await apiFetch(`/authority/requests/${requestId}/decide`,
+        { method: "POST", body: { approve, note: nota || null } });
+      setNota("");
+      pendientes.recargar();
+      solicitudes.recargar();
+    } catch (e) {
+      // El servidor explica por qué no se puede: sin autoridad, por encima del
+      // techo, o es la propia solicitud de quien decide.
+      alert(e.message);
+    } finally {
+      setDecidiendo(null);
+    }
+  }
+
+  const vencidas = reqs.filter(r => r.status === "VENCIDA");
+
+  return (
+    <PanelShell
+      titulo="Autorizaciones" mitico="TEMIS"
+      subtitulo="La que pesa lo que corresponde a cada quien. Quién puede autorizar no es lo mismo que quién puede hacer: dos personas con la misma función pueden tener responsabilidades distintas."
+      cargando={pendientes.cargando} error={pendientes.error}
+      onRecargar={() => { pendientes.recargar(); mias.recargar();
+                          solicitudes.recargar(); catalogo.recargar(); }}
+    >
+      <Cifras items={[
+        { label: "Esperan su decisión", value: pend.length,
+          tone: pend.length ? "warn" : "ok",
+          hint: pend.length ? "Le llegaron por su autoridad" : "Nada pendiente" },
+        { label: "En curso", value: reqs.filter(r => r.status === "EN_CURSO").length },
+        { label: "Autorizadas", value: reqs.filter(r => r.status === "AUTORIZADA").length, tone: "ok" },
+        { label: "Vencidas sin respuesta", value: vencidas.length,
+          tone: vencidas.length ? "danger" : "ok",
+          hint: "El silencio nunca aprueba" },
+        { label: "Su autoridad", value: (mias.datos?.authorities ?? []).length },
+      ]} />
+
+      {pend.length > 0 && (
+        <Card tone="warn">
+          <strong>Esperan su decisión</strong>
+          <p style={{ margin: "6px 0 12px", fontSize: 13 }}>
+            Le llegan porque usted tiene la autoridad del paso. Nadie decide su
+            propia solicitud, y no contestar no aprueba: escala o caduca.
+          </p>
+
+          <div style={{ display: "grid", gap: 10 }}>
+            {pend.map(p => (
+              <Card key={p.id} compact>
+                <div style={{ display: "flex", justifyContent: "space-between",
+                              gap: 12, flexWrap: "wrap", alignItems: "flex-start" }}>
+                  <div>
+                    <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
+                      <strong>{p.subject}</strong>
+                      <Chip tone="info" mono>{p.request_code}</Chip>
+                      <Chip tone="neutral" mono>{p.authority_code}</Chip>
+                    </div>
+                    <p style={{ margin: "4px 0 0", fontSize: 13, opacity: 0.8 }}>{p.body}</p>
+                    {p.amount_minor != null && (
+                      <p style={{ margin: "4px 0 0", fontSize: 14, fontWeight: 600 }}>
+                        {fmtMoneda(p.amount_minor / 100, { currency: p.currency })}
+                      </p>
+                    )}
+                  </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <Btn variant="primary" disabled={decidiendo === p.request_id}
+                         onClick={() => decidir(p.request_id, true)}>Autorizar</Btn>
+                    <Btn disabled={decidiendo === p.request_id}
+                         onClick={() => decidir(p.request_id, false)}>Rechazar</Btn>
+                  </div>
+                </div>
+              </Card>
+            ))}
+          </div>
+
+          <div style={{ marginTop: 10 }}>
+            <Field label="Nota de la decisión" hint="Queda en el expediente">
+              <input value={nota} onChange={e => setNota(e.target.value)}
+                     placeholder="Motivo, condición o salvedad" />
+            </Field>
+          </div>
+        </Card>
+      )}
+
+      <Card>
+        <strong>Su autoridad</strong>
+        <p style={{ margin: "6px 0 10px", fontSize: 13 }}>
+          Lo que puede autorizar, sobre qué área y hasta qué monto. Lo recibido
+          por delegación aparece marcado y dice en nombre de quién.
+        </p>
+        <Lista filas={mias.datos?.authorities ?? []}
+          cols={[
+            ["authority_code", "Autoridad"],
+            ["name", "Nombre"],
+            ["scope", "Alcance", (v) => v === "*" ? "toda la organización" : v],
+            ["limit_minor", "Techo", (v, f) => v == null
+              ? (f.has_limit ? <Chip tone="danger" mono>sin fijar</Chip> : "—")
+              : fmtMoneda(v / 100, { currency: f.limit_currency })],
+            ["valid_until", "Vence", fmtFecha],
+            ["delegated", "Origen", (v) => v
+              ? <Chip tone="warn" mono>delegada</Chip> : "propia"],
+          ]}
+          vacio={{ title: "Sin autoridad asignada",
+                   hint: "Puede usar el módulo, pero no decidir. La autoridad la concede quien administra accesos." }} />
+      </Card>
+
+      <Card>
+        <strong>Solicitudes</strong>
+        <div style={{ marginTop: 10 }}>
+          <Lista filas={reqs} onFila={(f) => setAbierta(f.id)}
+            cols={[
+              ["request_code", "Código"],
+              ["subject", "Asunto"],
+              ["request_kind", "Tipo"],
+              ["scope", "Alcance"],
+              ["amount_minor", "Monto", (v, f) => v == null ? "—"
+                : fmtMoneda(v / 100, { currency: f.currency })],
+              ["origin", "Origen", (v) => v === "EXTERNA"
+                ? <Chip tone="warn" mono>externa</Chip> : "interna"],
+              ["status", "Estado", fmtEstado],
+            ]}
+            vacio={{ title: "Sin solicitudes" }} />
+        </div>
+      </Card>
+
+      {abierta && <Expediente_ id={abierta} onCerrar={() => setAbierta(null)} />}
+
+      <Card>
+        <strong>Catálogo de autoridades</strong>
+        <p style={{ margin: "6px 0 10px", fontSize: 13 }}>
+          Ordenadas por rango: la cadena de escalamiento se arma con este orden.
+        </p>
+        <Lista filas={catalogo.datos?.authorities ?? []}
+          cols={[
+            ["rank", "Rango"],
+            ["code", "Código"],
+            ["name", "Nombre"],
+            ["kind", "Clase"],
+            ["needs_scope", "Exige área", (v) => v ? "sí" : "no"],
+            ["has_limit", "Lleva techo", (v) => v ? "sí" : "no"],
+          ]} />
+      </Card>
+    </PanelShell>
+  );
+}
+
+function Expediente_({ id, onCerrar }) {
+  const { datos, cargando, error } = useDatos(`/authority/requests/${id}`);
+  if (cargando) return <Card><span style={{ opacity: 0.6 }}>Cargando…</span></Card>;
+  if (error) return <Card tone="danger">{error.message}</Card>;
+  if (!datos) return null;
+
+  const { request, steps = [], evidence = [] } = datos;
+
+  return (
+    <Card tone="surface">
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+        <strong>{request.request_code} · {request.subject}</strong>
+        <Btn onClick={onCerrar}>Cerrar detalle</Btn>
+      </div>
+      <p style={{ margin: "8px 0", fontSize: 13 }}>{request.description}</p>
+
+      <div style={{ marginTop: 12 }}>
+        <strong style={{ fontSize: 13 }}>La cadena</strong>
+        <Lista filas={steps}
+          cols={[
+            ["sequence", "#"],
+            ["authority_code", "Autoridad"],
+            ["status", "Estado", fmtEstado],
+            ["decided_by_name", "Decidió"],
+            ["on_behalf_of_name", "En nombre de", (v) => v || "—"],
+            ["decided_at", "Cuándo", fmtFecha],
+            ["decision_note", "Nota"],
+          ]} />
+      </div>
+
+      {request.origin === "EXTERNA" && (
+        <div style={{ marginTop: 12 }}>
+          <strong style={{ fontSize: 13 }}>Soportes</strong>
+          <p style={{ margin: "4px 0 8px", fontSize: 12, opacity: 0.75 }}>
+            Una solicitud nacida fuera del sistema no se tramita sin la prueba de
+            lo que se pidió: sin ella no hay contra qué contrastar lo autorizado.
+          </p>
+          <Lista filas={evidence}
+            cols={[["kind", "Tipo"], ["reference", "Referencia"],
+                   ["note", "Nota"], ["uploaded_at", "Cargado", fmtFecha]]} />
+        </div>
+      )}
+    </Card>
+  );
+}

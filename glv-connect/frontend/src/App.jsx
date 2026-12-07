@@ -14,7 +14,7 @@ import { PortOpsPanel } from "./components/PortOpsPanel.jsx";
 import {
   OperationSpinePanel, MeatExportPanel, EinvoicingPanel, ControlTowerPanel,
   DocSupportPanel, ManagementPanel, AgroPanel, LivestockPanel,
-  TariffsPanel, SstPanel,
+  TariffsPanel, SstPanel, AuthorityPanel,
 } from "./components/ModulePanels.jsx";
 import { ModuloSinPanel } from "./components/ui/Panel.jsx";
 import { ClientReportsPanel } from "./components/ClientReportsPanel.jsx";
@@ -50,7 +50,7 @@ import { LANGUAGES, t } from "./i18n.js";
 // nada: el módulo mostrará "en construcción" aunque su panel exista, lo que es
 // visible de inmediato y fácil de corregir.
 const VISTAS_CON_PANEL = new Set([
-  "admin-access", "admin-images", "admin-security", "admin-users", "agro",
+  "authority", "admin-access", "admin-images", "admin-security", "admin-users", "agro",
   "audit", "cargo-intelligence", "client-reports", "clients", "commercial",
   "control-tower", "customs", "dashboard", "doc-support", "einvoicing",
   "fco", "finance", "gos-leads", "livestock", "management", "meat-export",
@@ -332,6 +332,7 @@ function Portal() {
         {view === "livestock"        && <LivestockPanel />}
         {view === "tariffs"          && <TariffsPanel />}
         {view === "sst"              && <SstPanel />}
+        {view === "authority"        && <AuthorityPanel />}
 
         {/* Respaldo.
 
