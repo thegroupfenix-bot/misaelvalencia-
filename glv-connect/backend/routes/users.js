@@ -1,5 +1,6 @@
 const express = require("express");
 const db = require("../db/database");
+const au = require("../services/authority");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel } = require("../middleware/rbac");
 
@@ -30,13 +31,72 @@ router.patch("/:id/active", (req, res) => {
   const { active } = req.body;
   if (active === undefined) return res.status(400).json({ error: "active requerido" });
 
-  const target = db.prepare("SELECT id, username FROM users WHERE id = ?").get(req.params.id);
+  const target = db.prepare(
+    "SELECT id, username, name, department FROM users WHERE id = ?").get(req.params.id);
   if (!target) return res.status(404).json({ error: "Usuario no encontrado" });
 
   db.prepare("UPDATE users SET active = ? WHERE id = ?").run(active ? 1 : 0, req.params.id);
 
   const action = active ? `user_activated:${target.username}` : `user_deactivated:${target.username}`;
   db.prepare("INSERT INTO audit_log (username, action, ip) VALUES (?, ?, ?)").run(req.user.username, action, req.ip);
+
+  // ─── GOS-34 · Al coordinador del área le llega la alerta ──────────────────
+  //
+  // Le pregunté al dueño si desactivar a un compañero es una función que se
+  // concede o un acto de administración. Respondió que reservado a
+  // administración, y que al coordinador le llegue el aviso.
+  //
+  // Reservado es lo que ya estaba: este router exige nivel 75 y no se tocó. Lo
+  // que faltaba era el aviso, y faltaba del todo: hasta ahora el jefe de un
+  // área se enteraba de que a su gente le cortaron el acceso cuando la persona
+  // llamaba a decir que no podía entrar.
+  //
+  // Los responsables salen de TEMIS —autoridad `JEFE_AREA` con alcance en el
+  // departamento de la persona— en lugar de una columna «jefe» nueva: ese dato
+  // ya está modelado y duplicarlo lo habría dejado desincronizado.
+  //
+  // Si el área no tiene jefe asignado, el aviso va a dirección en lugar de
+  // perderse. Un aviso que cae en el vacío es peor que no tenerlo, porque
+  // alguien cree que se envió.
+  const aviso = (userId) => {
+    db.prepare(`INSERT INTO authority_notices (user_id, notice_kind, title, body)
+      VALUES (?,?,?,?)`).run(
+      userId,
+      active ? "USUARIO_ACTIVADO" : "USUARIO_DESACTIVADO",
+      active ? `Se reactivó el acceso de ${target.name || target.username}`
+             : `Se desactivó el acceso de ${target.name || target.username}`,
+      `${req.user.name || req.user.username} ${active ? "reactivó" : "desactivó"} ` +
+      `a ${target.name || target.username}` +
+      (target.department ? ` (${target.department})` : "") +
+      `. Si no corresponde, avise a administración.`);
+  };
+
+  try {
+    const area = target.department || null;
+    let responsables = area
+      ? au.candidatesFor({ authorityCode: "JEFE_AREA", scope: area,
+                           excludeUserId: req.user.id })
+      : [];
+    if (!responsables.length) {
+      responsables = au.candidatesFor({ authorityCode: "DIRECCION", scope: "*",
+                                        excludeUserId: req.user.id });
+    }
+    // Sin duplicados: alguien puede tener las dos autoridades y recibiría dos
+    // avisos del mismo hecho.
+    const vistos = new Set();
+    for (const r of responsables) {
+      if (vistos.has(r.user_id)) continue;
+      vistos.add(r.user_id);
+      aviso(r.user_id);
+    }
+  } catch (e) {
+    // El aviso no puede impedir la desactivación: si alguien tiene que salir
+    // del sistema hoy, sale, y el aviso se resuelve después. Pero no se calla:
+    // un aviso que no se envió y nadie sabe es la mitad del defecto que esto
+    // viene a cerrar.
+    console.error(`[usuarios] no se pudo avisar la ${active ? "activación" : "desactivación"} ` +
+                  `de ${target.username}: ${e.message}`);
+  }
 
   res.json({ ok: true });
 });

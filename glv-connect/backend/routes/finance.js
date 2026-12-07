@@ -5,6 +5,7 @@ const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 const { ensureFinanceSchema } = require("../utils/financeSchema");
 const M = require("../services/money");
+const ds = require("../services/dataScope");
 
 const router = express.Router();
 ensureFinanceSchema(db);
@@ -30,22 +31,20 @@ const crearEnte = requirePermOrLevel("finance", "CREAR",   70);
 const emitir    = requirePermOrLevel("finance", "APROBAR", 60);
 const anular    = requirePermOrLevel("finance", "ANULAR",  60);
 
-// `financeManager` NO se migra, y no es olvido.
+// GOS-34 · `financeManager` ahora pregunta por el ALCANCE DE DATOS.
 //
-// No decide si se puede entrar a un endpoint: decide si alguien ve los
-// documentos comerciales de OTROS o solo los propios (ver `canReadDocument`).
-// Eso es alcance de datos, no eje de acciones.
+// Antes mezclaba dos cosas en un número: el nivel 70 decidía a la vez «trabaja
+// en finanzas» y «ve los documentos de los demás». Se lo pregunté al dueño y
+// confirmó que son distintas.
 //
-// Si usara la unión, conceder `finance.VER` para que alguien abra la pantalla
-// de finanzas le daría de paso las facturas de todo el mundo. Son dos cosas
-// distintas —"puede trabajar en finanzas" y "puede ver lo de los demás"— y
-// unirlas sería decidir por el dueño una regla que nadie me ha dicho.
+// No cabían en el eje de acciones —sus seis verbos no incluyen «ve los
+// registros ajenos»— y conflictuarlo con VER habría hecho que conceder acceso a
+// la pantalla de finanzas diera de paso las facturas de toda la empresa.
 //
-// Queda como pregunta en docs/COLA_DE_TRABAJO.md: hace falta saber si existe
-// un "ve todas las facturas" aparte de "trabaja en finanzas", porque si
-// existe necesita su propio nombre asignable y no se deduce del nivel 60.
+// NADIE PIERDE NADA: sin concesión explícita el alcance sigue saliendo del
+// nivel 70, igual que antes. La concesión SUMA.
 function financeManager(user) {
-  return (ROLE_LEVEL[user?.role] || 0) >= 60;
+  return ds.veTodo(user, "finance");
 }
 
 function canReadDocument(user, document) {

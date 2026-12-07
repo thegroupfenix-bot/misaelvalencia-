@@ -12,6 +12,7 @@
 // irregular sería pedirlo un viernes a las seis de la tarde.
 
 const db = require("../db/database");
+const fechaLocal = require("../utils/fechaLocal");
 const M = require("./money");
 
 const ESTADOS = ["BORRADOR", "EN_CURSO", "AUTORIZADA", "RECHAZADA", "VENCIDA", "ANULADA"];
@@ -28,7 +29,15 @@ const VIGENTE = `(valid_from IS NULL OR valid_from <= date('now'))
 // registra con fechas y motivo, no se deduce del turno: si se dedujera, nadie
 // podría decir quién tenía la autoridad el martes pasado.
 function authoritiesOf(userId, { asOf = null } = {}) {
-  const fecha = asOf || new Date().toISOString().slice(0, 10);
+  // GOS-34 · La fecha sale de la zona de la OPERACIÓN, no de UTC.
+  //
+  // Esto usaba `new Date().toISOString()`, que es UTC. Entre las 19:00 y la
+  // medianoche de Bogotá el servidor ya creía que era mañana, así que una
+  // autoridad que vence hoy se apagaba cinco horas antes y una que empieza
+  // mañana ya autorizaba. Es el mismo defecto que se cerró en la vigencia de la
+  // resolución DIAN y en las vigencias de funciones; son tres sitios con la
+  // misma causa, y este era el tercero.
+  const fecha = asOf || fechaLocal.hoy();
 
   const propias = db.prepare(`
     SELECT ua.*, a.name, a.kind, a.rank, a.has_limit, 0 AS delegated, NULL AS from_user_id
@@ -208,7 +217,11 @@ function nextCode() {
 // Quiénes pueden responder un paso: los que tienen la autoridad con alcance
 // suficiente y, si hay monto, techo suficiente. Se excluye al solicitante.
 function candidatesFor({ authorityCode, scope, amountMinor, currency, excludeUserId }) {
-  const fecha = new Date().toISOString().slice(0, 10);
+  // GOS-34 · La misma fecha local que en `authoritiesOf`. Era el cuarto sitio
+  // con `new Date().toISOString()`: un candidato cuya autoridad vence hoy
+  // desaparecía de la lista cinco horas antes en Bogotá, y la cadena de
+  // aprobación se armaba sin él.
+  const fecha = fechaLocal.hoy();
 
   const filas = db.prepare(`
     SELECT ua.user_id, ua.limit_minor, ua.limit_currency, u.name, u.username

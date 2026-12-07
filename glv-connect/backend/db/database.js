@@ -3333,6 +3333,13 @@ require("./schema/permissionAxis")(db, safeAlter);
 // esté armando, más anticipos, reserva y tiempos de pago por tipo. Y pidió
 // poder agregar tipos nuevos sin que nadie toque código, así que es una tabla.
 require("./schema/operationTerms")(db, safeAlter);
+
+// ─── GOS-34 · Alcance de datos: de quién son los registros que alguien ve ────
+// Tres preguntas que el nivel 70 decidía juntas y son distintas: ver las
+// facturas de otros, ver las operaciones de otros, y saltarse la máquina de
+// estados. El dueño confirmó que se separan. Las dos primeras son alcance de
+// datos y van acá; la tercera es autoridad y ya existe en TEMIS.
+require("./schema/dataScope")(db, safeAlter);
 db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description, mythic_name, mythic_meaning)
   VALUES ('authority','Autorizaciones','ti-gavel','CORE',16,40,
           'Autoridad por área, cadena de aprobación con escalamiento y solicitudes que nacen fuera del sistema',

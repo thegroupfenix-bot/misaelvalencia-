@@ -3,6 +3,8 @@ const express = require("express");
 const db = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, DIRECTORS, ROLE_LEVEL } = require("../middleware/rbac");
+const ds = require("../services/dataScope");
+const au = require("../services/authority");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 
 const router = express.Router();
@@ -79,10 +81,16 @@ router.get("/", (req, res) => {
   if (category) { conditions.push("o.product_category = ?"); params.push(category); }
   if (agent)    { conditions.push("o.assigned_agent = ?");   params.push(agent); }
 
-  // Agents (level < 70) only see their own operations
-  if ((ROLE_LEVEL[req.user.role] || 0) < 70) {
-    conditions.push("(o.assigned_agent = ? OR o.created_by = ?)");
-    params.push(req.user.id, req.user.id);
+  // GOS-34 · El alcance de datos decide si ve las de otros.
+  //
+  // Antes era el nivel 70 escrito a mano acá. El dueño confirmó que «quién ve
+  // las operaciones de otros» es una pregunta aparte de «quién puede trabajar
+  // en operaciones», así que ahora es un alcance concedible. Sin concesión
+  // explícita sale del mismo nivel 70, o sea que nadie pierde nada.
+  const filtro = ds.filtroSql(req.user, "operations", ["o.assigned_agent", "o.created_by"]);
+  if (filtro.sql) {
+    conditions.push(filtro.sql);
+    params.push(...filtro.params);
   }
 
   if (conditions.length) q += " WHERE " + conditions.join(" AND ");
@@ -196,8 +204,8 @@ router.patch("/:id/status", cambiarEstadoOp, (req, res) => {
   const op = db.prepare("SELECT id, status, assigned_agent, created_by FROM operations WHERE id = ?").get(req.params.id);
   if (!op) return res.status(404).json({ error: "Operación no encontrada" });
 
-  // Ownership: agents (level < 70) can only update their own operations
-  if ((ROLE_LEVEL[req.user.role] || 0) < 70) {
+  // GOS-34 · Mismo alcance para modificar: si no ve las de otros, no las toca.
+  if (!ds.veTodo(req.user, "operations")) {
     if (op.assigned_agent !== req.user.id && op.created_by !== req.user.id) {
       return res.status(403).json({ error: "Acceso denegado — solo puedes modificar tus propias operaciones" });
     }
@@ -206,8 +214,28 @@ router.patch("/:id/status", cambiarEstadoOp, (req, res) => {
   const currentStatus = (op.status || "ACTIVE").toUpperCase();
   const allowed = OP_STATUS_TRANSITIONS[currentStatus] || [];
 
-  // Directors+ can bypass state machine for corrections
-  if ((ROLE_LEVEL[req.user.role] || 0) < 70 && !allowed.includes(normalized)) {
+  // ─── GOS-34 · Saltarse la máquina de estados es AUTORIDAD, no alcance ─────
+  //
+  // Esta era la tercera de las tres preguntas que el nivel 70 decidía juntas, y
+  // es de otra naturaleza: ver una operación ajena y deshacer un estado que ya
+  // se declaró cerrado no se parecen en nada.
+  //
+  // Va por TEMIS. Iba a crear una autoridad nueva y al mirar el catálogo
+  // resultó que ya estaba: `AUTORIZA_EXCEPCION`, descrita como «autoriza
+  // apartarse de un procedimiento; es la autoridad que más rastro debe dejar,
+  // porque es la que justifica lo que normalmente no se permite». Eso es
+  // exactamente esto, así que no se agregó nada: dos autoridades para lo mismo
+  // habrían hecho que conceder una no sirviera porque el código pregunta por la
+  // otra.
+  //
+  // El nivel 70 se conserva como puerta heredada, igual que en todo lo demás de
+  // hoy: quien la tenía sigue pudiendo, y ahora además se puede conceder a
+  // quien corresponda sin ascenderlo.
+  const puedeSaltarEstado =
+    (ROLE_LEVEL[req.user.role] || 0) >= 70 ||
+    au.authoritiesOf(req.user.id).some(a => a.authority_code === "AUTORIZA_EXCEPCION");
+
+  if (!puedeSaltarEstado && !allowed.includes(normalized)) {
     return res.status(400).json({
       error: `Transición inválida: "${currentStatus}" → "${normalized}". Transiciones permitidas: ${allowed.join(", ") || "(ninguna — estado terminal)"}`,
     });

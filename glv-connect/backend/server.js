@@ -215,6 +215,8 @@ app.use("/authority",          authorityRouter);
 // GOS-27 · Condiciones comerciales por tipo de operación: margen mínimo,
 // anticipos, reserva y tiempos de pago, configurables por el dueño.
 app.use("/operation-terms", require("./routes/operation-terms"));
+// GOS-34 · Alcance de datos: quién ve los registros de otros.
+app.use("/data-scope", require("./routes/data-scope"));
 
 // Serve React frontend
 const DIST = path.join(__dirname, "public");
