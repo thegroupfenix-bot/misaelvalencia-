@@ -95,25 +95,62 @@ test("están las cinco especies cárnicas del alcance", () => {
   assert.deepEqual(sp, ["BOVINO", "BUFALINO", "OVINO", "POLLO", "PORCINO"]);
 });
 
-test("el pollo tiene entero y todos los cortes", () => {
-  const pollo = me.catalog({ species: "POLLO" });
-  const codes = pollo.map(p => p.code);
+test("del pollo solo se venden dos productos: entero blanco y entero amarillo", () => {
+  // El alcance es estrecho y deliberado. Un catálogo con dieciséis renglones
+  // de pollo cuando se venden dos invita a cotizar lo que no se vende, y una
+  // cotización de algo que no se produce cuesta más que no haberla hecho.
+  const codes = me.catalog({ species: "POLLO" }).map(p => p.code).sort();
+  assert.deepEqual(codes, ["POL_ENTERO_AMARILLO", "POL_ENTERO_BLANCO"]);
+});
 
-  assert.ok(codes.includes("POL_ENTERO"), "falta el pollo entero");
-  for (const c of ["PECHUGA_CH", "PECHUGA_SH", "PIERNA_PERNIL", "MUSLO",
-                   "CONTRAMUSLO", "ALA", "MEDIA_ALA", "PUNTA_ALA"]) {
-    assert.ok(codes.includes(`POL_${c}`), `falta el corte ${c}`);
-  }
-  // Las menudencias y las patas son renglones de exportación, no residuos.
-  for (const c of ["PATAS", "HIGADO", "CORAZON", "MOLLEJA"]) {
-    assert.ok(codes.includes(`POL_${c}`), `falta ${c}`);
+test("blanco y amarillo son dos productos, no una variante del mismo", () => {
+  // El color de la piel depende de la alimentación —el amarillo viene de
+  // dietas con maíz y xantofilas— y define mercados distintos: algunos
+  // destinos solo aceptan uno de los dos.
+  const b = me.product("POL_ENTERO_BLANCO");
+  const a = me.product("POL_ENTERO_AMARILLO");
+  assert.ok(b && a);
+  assert.notEqual(b.code, a.code);
+  assert.equal(b.presentation, "ENTERO");
+  assert.equal(a.presentation, "ENTERO");
+});
+
+test("el pollo solo se maneja congelado y entero", () => {
+  for (const p of me.catalog({ species: "POLLO" })) {
+    assert.equal(p.thermal, "CONGELADO", `${p.code} debería ser congelado`);
+    assert.equal(p.presentation, "ENTERO", `${p.code} debería ser entero`);
   }
 });
 
-test("el pollo se maneja congelado", () => {
-  for (const p of me.catalog({ species: "POLLO" })) {
-    assert.equal(p.thermal, "CONGELADO", `${p.code} debería ser congelado`);
+test("los orígenes del pollo son Colombia y Brasil", () => {
+  for (const c of ["POL_ENTERO_BLANCO", "POL_ENTERO_AMARILLO"]) {
+    assert.deepEqual(JSON.parse(me.product(c).origin_countries), ["CO", "BR"]);
   }
+});
+
+test("ningún producto de pollo fuera del alcance está activo", () => {
+  // El invariante se cumple por dos caminos distintos según la base, y
+  // conviene tenerlo claro:
+  //
+  //   - En una base NUEVA estos códigos no se siembran, así que no existen.
+  //   - En la base YA DESPLEGADA sí existen, porque se sembraron antes, y el
+  //     bloque de alcance de db/schema/meatExport.js los desactiva.
+  //
+  // De ahí que la desactivación parezca código muerto al mirar una base
+  // limpia. No lo es: es lo único que corrige producción. Borrarla
+  // reactivaría dieciséis productos de pollo allá.
+  for (const c of ["POL_PATAS", "POL_PECHUGA_SH", "POL_PIERNA_PERNIL",
+                   "POL_MDM", "POL_ENTERO", "POL_ENTERO_SM", "POL_ALA",
+                   "POL_MUSLO", "POL_HIGADO", "POL_MOLLEJA"]) {
+    const p = db.prepare("SELECT * FROM meat_products WHERE code = ?").get(c);
+    if (p) assert.equal(p.active, 0, `${c} existe y debería estar inactivo`);
+  }
+
+  // Y la comprobación que no depende del camino: solo hay dos productos de
+  // pollo activos.
+  assert.equal(
+    db.prepare("SELECT COUNT(*) n FROM meat_products WHERE species='POLLO' AND active=1").get().n,
+    2);
 });
 
 test("el cerdo tiene entero y cortes", () => {
@@ -433,7 +470,7 @@ test("una aceptación cargada pero sin verificar avisa, no bloquea", () => {
 
 test("un embarque a China sin indicar planta se bloquea", () => {
   const r = me.evaluateShipment({ destination: "CN", species: "POLLO",
-    productCode: "POL_PATAS", lotCode: "L300", asOf: HOY });
+    productCode: "POL_ENTERO_BLANCO", lotCode: "L300", asOf: HOY });
 
   assert.equal(r.ok, false);
   assert.ok(r.blocking.some(b => b.code === "PLANTA_REQUERIDA"));
@@ -441,7 +478,7 @@ test("un embarque a China sin indicar planta se bloquea", () => {
 
 test("un embarque a China de una planta sin registro se bloquea", () => {
   const r = me.evaluateShipment({ destination: "CN", species: "POLLO",
-    productCode: "POL_PATAS", lotCode: "L301", plantCode: "SIN_REGISTRO", asOf: HOY });
+    productCode: "POL_ENTERO_BLANCO", lotCode: "L301", plantCode: "SIN_REGISTRO", asOf: HOY });
 
   assert.ok(r.blocking.some(b => b.code === "PLANTA_SIN_REGISTRO"));
 });
@@ -451,20 +488,21 @@ test("un embarque a China de una planta registrada y con sanitario pasa", () => 
     certificateNumber: "S-302", validUntil: FUTURO });
 
   const r = me.evaluateShipment({ destination: "CN", species: "POLLO",
-    productCode: "POL_PATAS", lotCode: "L302", plantCode: "P001", asOf: HOY });
+    productCode: "POL_ENTERO_BLANCO", lotCode: "L302", plantCode: "P001", asOf: HOY });
 
   assert.equal(r.ok, true, JSON.stringify(r.blocking));
 });
 
 test("China no exige halal: el pollo pasa sin certificación religiosa", () => {
   const r = me.evaluateShipment({ destination: "CN", species: "POLLO",
-    productCode: "POL_PATAS", lotCode: "L302", plantCode: "P001", asOf: HOY });
+    productCode: "POL_ENTERO_BLANCO", lotCode: "L302", plantCode: "P001", asOf: HOY });
   assert.ok(!r.requirements.some(x => x.scheme === "HALAL"));
 });
 
-test("las patas de pollo llevan la nota de que exigen GACC", () => {
-  const p = me.product("POL_PATAS");
-  assert.match(p.notes, /GACC/);
+test("el pollo lleva anotado su alcance", () => {
+  const p = me.product("POL_ENTERO_BLANCO");
+  assert.match(p.notes, /Colombia y Brasil/);
+  assert.match(p.notes, /congelado entero/);
 });
 
 // ─── Cadena de frío y vida útil ──────────────────────────────────────────────
@@ -495,12 +533,24 @@ test("sin días de tránsito no se inventa un bloqueo", () => {
   assert.ok(!r.blocking.some(b => b.code === "TRANSITO_EXCEDE_VIDA_UTIL"));
 });
 
-test("pedir pollo refrigerado se bloquea porque se maneja congelado", () => {
+test("pedir pollo refrigerado se bloquea porque solo se vende congelado", () => {
   const r = me.evaluateShipment({ destination: "CN", species: "POLLO",
-    productCode: "POL_PECHUGA_SH", thermal: "REFRIGERADO", plantCode: "P001",
+    productCode: "POL_ENTERO_BLANCO", thermal: "REFRIGERADO", plantCode: "P001",
     lotCode: "L403", asOf: HOY });
 
   assert.ok(r.blocking.some(b => b.code === "ESTADO_TERMICO_NO_PREVISTO"));
+});
+
+test("un corte de pollo fuera del alcance no se puede cotizar", () => {
+  // Según la base el motivo difiere, y los dos son correctos: en una base
+  // nueva el código no existe, en la desplegada existe desactivado. Lo que
+  // importa es que no se pueda cotizar por ninguno de los dos caminos.
+  const r = me.evaluateShipment({ destination: "CN", species: "POLLO",
+    productCode: "POL_PATAS", plantCode: "P001", lotCode: "L404", asOf: HOY });
+
+  const bloqueado = r.error === "PRODUCTO_DESCONOCIDO" ||
+                    (r.blocking || []).some(b => b.code === "PRODUCTO_INACTIVO");
+  assert.ok(bloqueado, `debió bloquearse: ${JSON.stringify(r).slice(0, 200)}`);
 });
 
 // ─── Producto y validaciones de entrada ──────────────────────────────────────
@@ -515,7 +565,7 @@ test("un producto inactivo se bloquea", () => {
 
 test("la subpartida sin verificar avisa pero no bloquea", () => {
   const r = me.evaluateShipment({ destination: "CN", species: "POLLO",
-    productCode: "POL_ENTERO", plantCode: "P001", lotCode: "L302", asOf: HOY });
+    productCode: "POL_ENTERO_BLANCO", plantCode: "P001", lotCode: "L302", asOf: HOY });
   const w = r.warnings.find(x => x.code === "SUBPARTIDA_SIN_VERIFICAR");
   assert.ok(w);
   assert.match(w.detail, /para cotizar, no para declarar/);

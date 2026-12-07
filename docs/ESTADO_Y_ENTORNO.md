@@ -1062,3 +1062,103 @@ vez. Un sitio olvidado muestra importes cien veces mal, en silencio.
 
 El beneficio real —que la aritmética sea exacta— ya está conseguido sin esa
 migración.
+
+
+---
+
+## 12. Alcance del pollo, corregido a dos productos
+
+El propietario precisó: desde Colombia o Brasil se vende **pollo blanco
+congelado entero** y **pollo amarillo congelado entero**. Solo eso.
+
+Se habían sembrado dieciséis productos de pollo —entero, nueve cortes, cuatro
+menudencias y carne separada mecánicamente—. Eso fue exceso de alcance por mi
+parte, no una instrucción suya. Un catálogo con dieciséis renglones de pollo
+cuando se venden dos invita a cotizar lo que no se vende, y una cotización de
+algo que no se produce cuesta más que no haberla hecho.
+
+Quedan activos `POL_ENTERO_BLANCO` y `POL_ENTERO_AMARILLO`.
+
+**Son dos productos, no una variante del mismo.** El color de la piel depende
+de la alimentación —el amarillo viene de dietas con maíz y xantofilas— y define
+mercados distintos: algunos destinos aceptan solo uno de los dos.
+
+Se añadió `meat_products.origin_countries`, con `["CO","BR"]` en los dos. Es la
+primera vez que el origen entra al catálogo de producto, y encaja con el modelo
+de admisibilidad por pareja origen-destino que está en la cola: el origen es
+parte del producto, no un dato de la operación.
+
+### Una trampa que conviene conocer
+
+Los dieciséis anteriores se **desactivan, no se borran**: ya se desplegaron, y
+un lote histórico que los referencie debe seguir siendo legible.
+
+Pero el invariante "ningún pollo fuera de alcance está activo" se cumple por
+**dos caminos distintos según la base**:
+
+- En una base **nueva** esos códigos ya no se siembran, así que no existen.
+- En la base **ya desplegada** sí existen, y el bloque de alcance de
+  `db/schema/meatExport.js` los desactiva.
+
+De ahí que esa desactivación **parezca código muerto al mirar una base limpia.
+No lo es: es lo único que corrige producción.** Borrarla reactivaría allá
+dieciséis productos de pollo que no se venden. Queda advertido en el código y
+fijado en una prueba que acepta los dos caminos.
+
+### Lo que se pierde al salir del alcance
+
+Las **patas de pollo** son el renglón de pollo de mayor margen hacia China. Si
+alguna vez vuelven al alcance, reactivarlas exige **registro GACC de la
+planta**, que tarda meses y se verifica antes de cotizar, no antes de embarcar.
+
+### Catálogo cárnico resultante: 75 productos activos
+
+| Especie | Activos |
+|---|---|
+| Bovino | 30 (22 comerciales + 8 wagyu) |
+| Bufalino | 17 |
+| Ovino | 14 |
+| Porcino | 12 |
+| Pollo | 2 |
+
+---
+
+## 13. Sobre el orden de ejecución, y una corrección al rumbo
+
+El propietario preguntó si se está trabajando el orden correcto. La respuesta
+honesta es **no del todo**.
+
+El orden documentado era: 1) precisión monetaria, 2) `organization_id`,
+3) informes ejecutivos, 4) mermas, 5) contratos, 6) costeo de desembarque.
+
+Lo ejecutado fue: cola, dinero (#1), carnes, rutas, arreglo del suite, cableado
+del dinero (#1), bufalinos y wagyu, pollo.
+
+**Tres desviaciones se sostienen** porque taparon huecos que no podían esperar:
+las ocho rutas faltantes, el suite corrompido que ocultaba 116 pruebas, y el
+IVA mal cobrado en el 21 % de las facturas.
+
+**Las demás vinieron de instrucciones del propietario** sobre alcance de
+producto. No son desviación, pero el efecto neto es que `organization_id` lleva
+dos pasos sin tocarse.
+
+### Lo que eleva `organization_id` de deuda a camino crítico
+
+El propietario informó que **va a alquilar módulos a empresas portuarias** en
+su propio servidor. Eso *es* multi-tenencia: cada empresa portuaria es una
+organización que no puede ver los datos de otra.
+
+`organization_id` deja de ser deuda técnica y pasa a ser **el requisito del que
+depende poder cobrar alquiler**. Hoy ninguna de las 221 tablas lo tiene, así
+que el producto que se quiere vender no se puede vender todavía. Por eso va
+antes de los informes ejecutivos, y no después.
+
+### Auditoría de seguridad: lo que es durable y lo que no
+
+Una auditoría ejecutada desde una sesión de desarrollo **vive mientras vive esa
+sesión**. No sustituye a un control permanente.
+
+Lo que sí sobrevive, y está pendiente de construir: un auditor **dentro del
+repositorio**, que corra en cada despliegue y de forma programada, escriba
+hallazgos con severidad y alerte. Eso funciona igual en Railway y en el
+servidor propio, sin depender de que alguien esté conectado.
