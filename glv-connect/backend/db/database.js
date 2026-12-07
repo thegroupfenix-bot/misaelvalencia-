@@ -3228,6 +3228,79 @@ require("./schema/tenancy")(db, safeAlter);
 // TEMIS: la que pesa lo que corresponde a cada quien. Quién puede AUTORIZAR,
 // que no es lo mismo que quién puede HACER.
 require("./schema/authority")(db, safeAlter);
+
+// ─── GOS-24 · Los dos módulos que no se podían conceder por función ──────────
+//
+// `admin-images` y `tasks` tenían permisos declarados y ninguna función que
+// los agrupara. Un módulo así solo se puede conceder por el camino del nivel
+// de rol, nunca por el eje de acciones: el super usuario abre la pantalla de
+// Cargos y Accesos y no tiene nada que marcar.
+//
+// `admin-images` pedía nivel 90 además, así que para que alguien de comercial
+// pudiera subir la foto de un producto había que hacerlo administrador
+// corporativo del ERP. Conceder de más por no poder conceder lo justo es
+// exactamente cómo se termina con todo el mundo siendo administrador.
+//
+// Esto NO le concede nada a nadie: crea los nombres asignables. A quién se le
+// asignan es decisión del dueño, no mía.
+{
+  const insFn = db.prepare(
+    "INSERT OR IGNORE INTO functions (code,name,description,area) VALUES (?,?,?,?)");
+  [["IMAGENES_CARGA", "Cargar imágenes de producto",
+    "Subir y reemplazar las imágenes del catálogo sin administrar el ERP", "MEDIA"],
+   ["IMAGENES_CONSULTA", "Consultar imágenes",
+    "Ver y exportar el repositorio de imágenes", "MEDIA"],
+   ["TAREAS_GESTIONA", "Gestionar tareas",
+    "Crear, asignar y actualizar tareas de calidad", "CALIDAD"],
+   ["TAREAS_CIERRA", "Cerrar tareas",
+    "Dar por cerrada o anular una tarea; es la responsabilidad, no la ejecución", "CALIDAD"],
+  ].forEach(r => insFn.run(...r));
+
+  const fid = c => db.prepare("SELECT id FROM functions WHERE code=?").get(c)?.id;
+  const pid = (m, a) => db.prepare(
+    "SELECT id FROM permissions WHERE module_code=? AND action=?").get(m, a)?.id;
+  const insFp = db.prepare(
+    "INSERT OR IGNORE INTO function_permissions (function_id,permission_id) VALUES (?,?)");
+
+  // Cargar imágenes no incluye EXPORTAR: bajarse el repositorio entero es
+  // otra cosa que subir una foto, y conviene poder dar una sin la otra.
+  const mapa = {
+    IMAGENES_CARGA:    ["admin-images", ["VER", "CREAR", "EDITAR"]],
+    IMAGENES_CONSULTA: ["admin-images", ["VER", "EXPORTAR"]],
+    TAREAS_GESTIONA:   ["tasks", ["VER", "CREAR", "EDITAR"]],
+    // Cerrar lleva VER porque no se puede cerrar lo que no se ve, y lleva
+    // ANULAR porque anular una tarea es la otra cara de cerrarla.
+    TAREAS_CIERRA:     ["tasks", ["VER", "APROBAR", "ANULAR"]],
+  };
+  for (const [fn, [mod, acts]] of Object.entries(mapa)) {
+    const f = fid(fn);
+    if (!f) continue;
+    for (const a of acts) { const p = pid(mod, a); if (p) insFp.run(f, p); }
+  }
+
+  // Quien ejecuta una tarea de calidad no es quien declara que quedó bien.
+  // Es la misma regla que ya rige en aduanas para los requisitos.
+  db.prepare(`INSERT OR IGNORE INTO sod_risks (code,name,description,level,risk_type)
+    VALUES ('SOD_GESTIONA_Y_CIERRA_TAREA','Gestionar y cerrar la misma tarea',
+            'Permite ejecutar una tarea de calidad y declarar uno mismo que quedó conforme.',
+            'MEDIO','SOD')`).run();
+  const rid = db.prepare(
+    "SELECT id FROM sod_risks WHERE code='SOD_GESTIONA_Y_CIERRA_TAREA'").get()?.id;
+  if (rid) {
+    const insRF = db.prepare(
+      "INSERT OR IGNORE INTO sod_risk_functions (risk_id,function_id,side) VALUES (?,?,?)");
+    const a = fid("TAREAS_GESTIONA"), b = fid("TAREAS_CIERRA");
+    if (a) insRF.run(rid, a, "A");
+    if (b) insRF.run(rid, b, "B");
+  }
+}
+
+// ─── GOS-24 · Medición de la transición entre los dos ejes de permiso ────────
+// Catorce archivos de ruta deciden por función y veinticuatro por nivel de
+// rol. En los segundos, conceder una función adicional no surtía efecto. La
+// tabla mide cuál de los dos ejes decide cada petición, porque cerrar la
+// puerta del nivel le quita el acceso a roles concretos y eso no se adivina.
+require("./schema/permissionAxis")(db, safeAlter);
 db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description, mythic_name, mythic_meaning)
   VALUES ('authority','Autorizaciones','ti-gavel','CORE',16,40,
           'Autoridad por área, cadena de aprobación con escalamiento y solicitudes que nacen fuera del sistema',

@@ -4,6 +4,7 @@ const express = require("express");
 const db = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
+const { requirePermOrLevel } = require("../services/permissionAccess");
 
 const router = express.Router();
 router.use(authenticate);
@@ -197,23 +198,34 @@ function currentUnitCost(itemId, warehouseId) {
   const item = db.prepare("SELECT standard_cost FROM inventory_items WHERE id=?").get(itemId);
   return Math.max(0, Number(item?.standard_cost) || 0);
 }
-function purchaseAccess(req, res, next) {
-  if ((ROLE_LEVEL[req.user.role] || 0) < 40) return res.status(403).json({ error: "Permisos insuficientes para compras." });
-  next();
-}
-function inventoryAccess(req, res, next) {
-  if ((ROLE_LEVEL[req.user.role] || 0) < 45) return res.status(403).json({ error: "Permisos insuficientes para inventario." });
-  next();
-}
+// GOS-24 · El eje aditivo, con los niveles conservados como puerta heredada.
+//
+// Compras e inventario decidian solo por ROLE_LEVEL, asi que conceder la
+// funcion de comprador o de almacenista no abria nada. Ahora concede quien
+// tenga la accion del modulo O alcance el nivel que ya se exigia, y queda
+// registrado cual de los dos decidio.
+//
+// Las dos puertas se conservan tal cual estaban —40 para compras, 45 para
+// inventario, 65 para aprobar y emitir— porque bajarlas o subirlas al migrar
+// seria cambiar quien puede comprar sin que nadie lo haya decidido.
+const verCompra    = requirePermOrLevel("procurement", "VER",     40);
+const crearCompra  = requirePermOrLevel("procurement", "CREAR",   40);
+const editarCompra = requirePermOrLevel("procurement", "EDITAR",  40);
+const verInv       = requirePermOrLevel("procurement", "VER",     45);
+const crearInv     = requirePermOrLevel("procurement", "CREAR",   45);
+const editarInv    = requirePermOrLevel("procurement", "EDITAR",  45);
+const aprobar      = requirePermOrLevel("procurement", "APROBAR", 65);
+const crear65      = requirePermOrLevel("procurement", "CREAR",   65);
+const verEventos   = requirePermOrLevel("procurement", "VER",     55);
 
-router.get("/requests", purchaseAccess, (_req, res) => {
+router.get("/requests", verCompra, (_req, res) => {
   const rows = db.prepare(`SELECT r.*,u.name requested_name,a.name approved_name,
     (SELECT COUNT(*) FROM purchase_request_items i WHERE i.request_id=r.id) item_count
     FROM purchase_requests r JOIN users u ON u.id=r.requested_by LEFT JOIN users a ON a.id=r.approved_by
     ORDER BY r.created_at DESC LIMIT 200`).all();
   res.json(rows);
 });
-router.post("/requests", purchaseAccess, (req, res) => {
+router.post("/requests", crearCompra, (req, res) => {
   const { title, description = null, priority = "medium", department = null, cost_center = null, operation_id = null, needed_by = null, items } = req.body || {};
   if (!title || !Array.isArray(items) || items.length === 0) return res.status(400).json({ error: "Título e ítems son obligatorios." });
   if (items.some(i => !i.description || !(Number(i.quantity) > 0) || !i.unit)) return res.status(400).json({ error: "Cada ítem requiere descripción, cantidad y unidad." });
@@ -229,7 +241,7 @@ router.post("/requests", purchaseAccess, (req, res) => {
   const id = create();
   res.status(201).json(db.prepare("SELECT * FROM purchase_requests WHERE id=?").get(id));
 });
-router.post("/requests/:id/submit", purchaseAccess, (req, res) => {
+router.post("/requests/:id/submit", editarCompra, (req, res) => {
   const request = db.prepare("SELECT * FROM purchase_requests WHERE id=?").get(req.params.id);
   if (!request) return res.status(404).json({ error: "Solicitud no encontrada." });
   if (request.requested_by !== req.user.id && (ROLE_LEVEL[req.user.role] || 0) < 65) return res.status(403).json({ error: "Solo el solicitante o supervisión puede enviar la solicitud." });
@@ -238,7 +250,7 @@ router.post("/requests/:id/submit", purchaseAccess, (req, res) => {
   event("purchase_request", request.id, "submitted", req.user.id);
   res.json(db.prepare("SELECT * FROM purchase_requests WHERE id=?").get(request.id));
 });
-router.post("/requests/:id/approve", requireLevel(65), (req, res) => {
+router.post("/requests/:id/approve", aprobar, (req, res) => {
   const request = db.prepare("SELECT * FROM purchase_requests WHERE id=?").get(req.params.id);
   if (!request) return res.status(404).json({ error: "Solicitud no encontrada." });
   if (request.requested_by === req.user.id) return res.status(403).json({ error: "El solicitante no puede aprobar su propia solicitud." });
@@ -251,12 +263,12 @@ router.post("/requests/:id/approve", requireLevel(65), (req, res) => {
   res.json(db.prepare("SELECT * FROM purchase_requests WHERE id=?").get(request.id));
 });
 
-router.get("/orders", purchaseAccess, (_req, res) => {
+router.get("/orders", verCompra, (_req, res) => {
   res.json(db.prepare(`SELECT o.*,u.name created_name,a.name approved_name,
     (SELECT COALESCE(SUM(quantity*unit_cost),0) FROM purchase_order_items i WHERE i.purchase_order_id=o.id) total
     FROM purchase_orders o JOIN users u ON u.id=o.created_by LEFT JOIN users a ON a.id=o.approved_by ORDER BY o.created_at DESC LIMIT 200`).all());
 });
-router.post("/orders", requireLevel(45), (req, res) => {
+router.post("/orders", crearInv, (req, res) => {
   const { request_id = null, supplier_name, supplier_tax_id = null, currency = "USD", cost_center = null, operation_id = null, expected_date = null, items } = req.body || {};
   if (!supplier_name || !Array.isArray(items) || !items.length) return res.status(400).json({ error: "Proveedor e ítems son obligatorios." });
   if (items.some(i => !i.description || !(Number(i.quantity) > 0) || !(Number(i.unit_cost) >= 0) || !i.unit)) return res.status(400).json({ error: "Cada ítem requiere descripción, cantidad, unidad y costo." });
@@ -275,7 +287,7 @@ router.post("/orders", requireLevel(45), (req, res) => {
   const id = create();
   res.status(201).json(db.prepare("SELECT * FROM purchase_orders WHERE id=?").get(id));
 });
-router.post("/orders/:id/issue", requireLevel(65), (req, res) => {
+router.post("/orders/:id/issue", aprobar, (req, res) => {
   const order = db.prepare("SELECT * FROM purchase_orders WHERE id=?").get(req.params.id);
   if (!order) return res.status(404).json({ error: "Orden no encontrada." });
   if (order.status !== "draft") return res.status(409).json({ error: "La orden ya fue emitida." });
@@ -284,7 +296,7 @@ router.post("/orders/:id/issue", requireLevel(65), (req, res) => {
   event("purchase_order", order.id, "issued", req.user.id);
   res.json(db.prepare("SELECT * FROM purchase_orders WHERE id=?").get(order.id));
 });
-router.post("/orders/:id/receipts", inventoryAccess, (req, res) => {
+router.post("/orders/:id/receipts", editarInv, (req, res) => {
   const { warehouse_id, document_ref = null, notes = null, items } = req.body || {};
   if (!warehouse_id || !Array.isArray(items) || !items.length) return res.status(400).json({ error: "Bodega e ítems recibidos son obligatorios." });
   const order = db.prepare("SELECT * FROM purchase_orders WHERE id=?").get(req.params.id);
@@ -322,16 +334,16 @@ router.post("/orders/:id/receipts", inventoryAccess, (req, res) => {
   catch (e) { res.status(400).json({ error: e.message }); }
 });
 
-router.get("/warehouses", inventoryAccess, (_req, res) => res.json(db.prepare("SELECT * FROM warehouses WHERE active=1 ORDER BY name").all()));
-router.post("/warehouses", requireLevel(65), (req, res) => {
+router.get("/warehouses", verInv, (_req, res) => res.json(db.prepare("SELECT * FROM warehouses WHERE active=1 ORDER BY name").all()));
+router.post("/warehouses", crear65, (req, res) => {
   const { code: warehouseCode, name, country = null, address = null } = req.body || {};
   if (!warehouseCode || !name) return res.status(400).json({ error: "Código y nombre son obligatorios." });
   try { const result = db.prepare("INSERT INTO warehouses (code,name,country,address) VALUES (?,?,?,?)").run(warehouseCode.trim().toUpperCase(), name.trim(), country, address);
     event("warehouse", result.lastInsertRowid, "created", req.user.id); res.status(201).json(db.prepare("SELECT * FROM warehouses WHERE id=?").get(result.lastInsertRowid)); }
   catch (_) { res.status(409).json({ error: "El código de bodega ya existe." }); }
 });
-router.get("/items", inventoryAccess, (_req, res) => res.json(db.prepare("SELECT * FROM inventory_items WHERE active=1 ORDER BY name LIMIT 500").all()));
-router.post("/items", requireLevel(45), (req, res) => {
+router.get("/items", verInv, (_req, res) => res.json(db.prepare("SELECT * FROM inventory_items WHERE active=1 ORDER BY name LIMIT 500").all()));
+router.post("/items", crearInv, (req, res) => {
   const { sku, name, description = null, unit, minimum_stock = 0, standard_cost = 0, currency = "USD" } = req.body || {};
   if (!sku || !name || !unit || Number(minimum_stock) < 0 || Number(standard_cost) < 0) return res.status(400).json({ error: "SKU, nombre, unidad y valores válidos son obligatorios." });
   try { const result = db.prepare(`INSERT INTO inventory_items (sku,name,description,unit,minimum_stock,standard_cost,currency,created_by) VALUES (?,?,?,?,?,?,?,?)`)
@@ -339,7 +351,7 @@ router.post("/items", requireLevel(45), (req, res) => {
     event("inventory_item", result.lastInsertRowid, "created", req.user.id); res.status(201).json(db.prepare("SELECT * FROM inventory_items WHERE id=?").get(result.lastInsertRowid)); }
   catch (_) { res.status(409).json({ error: "El SKU ya existe." }); }
 });
-router.post("/movements", inventoryAccess, (req, res) => {
+router.post("/movements", editarInv, (req, res) => {
   const { item_id, warehouse_id, movement_type, quantity, unit_cost = 0, operation_id = null, notes = null } = req.body || {};
   if (!item_id || !warehouse_id || !MOVEMENT_TYPES.has(movement_type) || !(Number(quantity) > 0)) return res.status(400).json({ error: "Datos de movimiento inválidos." });
   const reducing = ["issue", "transfer_out", "adjustment_out"].includes(movement_type);
@@ -354,7 +366,7 @@ router.post("/movements", inventoryAccess, (req, res) => {
   event("inventory_movement", result.lastInsertRowid, movement_type, req.user.id, { item_id, warehouse_id, quantity: Number(quantity) });
   res.status(201).json(db.prepare("SELECT * FROM inventory_movements WHERE id=?").get(result.lastInsertRowid));
 });
-router.get("/kardex", inventoryAccess, (req, res) => {
+router.get("/kardex", verInv, (req, res) => {
   const { item_id, warehouse_id } = req.query;
   let sql = `SELECT m.*,i.sku,i.name,w.code warehouse_code,w.name warehouse_name,l.lot_code
     FROM inventory_movements m JOIN inventory_items i ON i.id=m.item_id JOIN warehouses w ON w.id=m.warehouse_id
@@ -365,7 +377,7 @@ router.get("/kardex", inventoryAccess, (req, res) => {
   if (parts.length) sql += " WHERE " + parts.join(" AND ");
   res.json(db.prepare(sql + " ORDER BY m.created_at DESC LIMIT 1000").all(...values));
 });
-router.get("/stock", inventoryAccess, (_req, res) => {
+router.get("/stock", verInv, (_req, res) => {
   const rows=db.prepare(`SELECT i.id item_id,i.sku,i.name,i.unit,i.minimum_stock,w.id warehouse_id,w.code warehouse_code,w.name warehouse_name,
     COALESCE(SUM(CASE WHEN m.movement_type IN ('receipt','transfer_in','adjustment_in') THEN m.quantity WHEN m.movement_type IN ('issue','transfer_out','adjustment_out') THEN -m.quantity ELSE 0 END),0) physical,
     COALESCE((SELECT SUM(r.quantity) FROM inventory_reservations r WHERE r.item_id=i.id AND r.warehouse_id=w.id AND r.status='active'),0) reserved,
@@ -376,6 +388,6 @@ router.get("/stock", inventoryAccess, (_req, res) => {
     WHERE i.active=1 AND w.active=1 GROUP BY i.id,w.id HAVING physical != 0 OR reserved != 0 OR i.minimum_stock > 0 ORDER BY i.name,w.name`).all();
   res.json(rows);
 });
-router.get("/events/:type/:id", requireLevel(55), (req,res) => res.json(db.prepare("SELECT e.*,u.name actor_name FROM entity_events e LEFT JOIN users u ON u.id=e.actor_id WHERE e.entity_type=? AND e.entity_id=? ORDER BY e.created_at DESC").all(req.params.type,req.params.id)));
+router.get("/events/:type/:id", verEventos, (req,res) => res.json(db.prepare("SELECT e.*,u.name actor_name FROM entity_events e LEFT JOIN users u ON u.id=e.actor_id WHERE e.entity_type=? AND e.entity_id=? ORDER BY e.created_at DESC").all(req.params.type,req.params.id)));
 
 module.exports=router;

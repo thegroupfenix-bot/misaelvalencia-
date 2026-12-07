@@ -113,10 +113,21 @@ test("todo módulo tiene permisos declarados", () => {
     "un módulo sin permisos no se puede asignar a ningún cargo");
 });
 
-test("inventario de módulos sin funciones asignadas", () => {
-  // No falla: documenta. Un módulo con permisos pero sin ninguna función que
-  // los agrupe solo se puede conceder por el camino del nivel de rol, nunca
-  // por el eje de acciones.
+test("todo módulo tiene al menos una función que lo haga asignable", () => {
+  // Esta prueba era un inventario que solo imprimía. Documentaba dos módulos
+  // —`admin-images` y `tasks`— con permisos declarados y ninguna función que
+  // los agrupara, y un módulo así solo se puede conceder por el camino del
+  // nivel de rol: el super usuario abre Cargos y Accesos y no tiene nada que
+  // marcar.
+  //
+  // `admin-images` pedía además nivel 90, así que para que alguien de
+  // comercial subiera la foto de un producto había que hacerlo administrador
+  // corporativo del ERP entero. Conceder de más por no poder conceder lo
+  // justo es cómo se termina con todo el mundo siendo administrador.
+  //
+  // Ya están las cuatro funciones, el inventario quedó en cero, y por eso
+  // esto pasa de imprimir a exigir: un inventario que nadie lee vuelve a
+  // llenarse. Si registras un módulo nuevo, dale su función aquí mismo.
   const sinFunciones = modulos().filter(m =>
     db.prepare(`SELECT COUNT(DISTINCT fp.function_id) n
                   FROM function_permissions fp
@@ -124,11 +135,8 @@ test("inventario de módulos sin funciones asignadas", () => {
                  WHERE p.module_code = ?`).get(m.code).n === 0
   ).map(m => m.code);
 
-  if (sinFunciones.length) {
-    console.error(`[sin funciones] ${sinFunciones.length} módulo(s) solo asignables ` +
-      `por nivel de rol:\n  ${sinFunciones.join("\n  ")}`);
-  }
-  assert.ok(Array.isArray(sinFunciones));
+  assert.deepEqual(sinFunciones, [],
+    "estos módulos no se pueden conceder por el eje de acciones, solo por nivel de rol");
 });
 
 // ─── El módulo de autoridad, recién conectado ───────────────────────────────

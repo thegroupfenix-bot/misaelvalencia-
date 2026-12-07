@@ -633,3 +633,45 @@ vivo con una petición concreta):
 La suite completa pasa: **1884 pruebas, 1857 ok, 0 fallos, 27 omitidas**
 (las 27 incluyen las 2 nuevas con `{ skip }` de esta pasada). Las cuatro
 pruebas nuevas viven en `backend/tests/sec-*.test.js`.
+
+---
+
+## 2026-12-07 · Centro de precios: dos hallazgos que son decisión del dueño
+
+Encontrados al migrar `price-center` al eje aditivo. **No los resolví**, porque
+los dos dependen de una regla de negocio que nadie me ha dicho y que no voy a
+suponer.
+
+### 1. Clientes y proveedores leen FOB y CIF de todo el catálogo
+
+`GET /price-center/products` solo exige estar autenticado. La consulta es
+`SELECT * FROM pc_products`, y esa tabla tiene `fob_price` y `cif_price`. Los
+roles CLIENT y SUPPLIER son nivel 20 y pasan sin más.
+
+Que un **cliente** vea la lista de precios probablemente es lo que se quiere:
+para eso existe una lista de precios.
+
+Que un **proveedor** vea el FOB y el CIF de lo que él mismo nos vende es otra
+cosa: con el precio al que compramos —que él conoce— y el precio al que
+vendemos, tiene nuestro margen exacto. Eso es información de negociación
+entrando en manos de la contraparte, y entra por una pantalla de consulta que
+nadie pensó como pública.
+
+**Lo que haría falta decidir:** si el proveedor debe ver precios, y si el
+cliente debe ver el catálogo completo o solo lo que se le cotiza.
+
+**Lo técnico ya está listo para cualquiera de las respuestas:** las nueve
+escrituras del módulo ya pasan por el eje aditivo, así que acotar la lectura es
+cambiar una línea por `requirePermOrLevel("price-center","VER", 40)` o por
+filtro según rol, sin tocar nada más.
+
+### 2. `pc_products` no tiene `organization_id`
+
+Treinta y seis columnas y ninguna de alcance. Hoy no importa porque hay una
+sola organización operando.
+
+El día que se alquilen módulos a empresas portuarias —que es el plan dicho— la
+lista de precios de una empresa queda visible para la otra. Dentro de la deuda
+de alcance de la Fase 5 (233 tablas pendientes), ésta no es una más: es la
+tabla cuyo contenido vale dinero para un competidor. Debería ir primero en esa
+cola, no por orden alfabético.

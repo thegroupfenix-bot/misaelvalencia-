@@ -1,6 +1,8 @@
 const express = require("express");
 const db = require("../db/database");
 const { authenticate } = require("../middleware/auth");
+const { ADMINS } = require("../middleware/rbac");
+const { requirePermOrLevel } = require("../services/permissionAccess");
 
 const router = express.Router();
 router.use(authenticate);
@@ -78,14 +80,23 @@ router.get("/products/:id/price-history", (req, res) => {
 });
 
 // ─── Admin-only CRUD ──────────────────────────────────────────────────────────
-const ADMINS = new Set(["SUPER_ADMIN", "CORPORATE_ADMIN"]);
-function requireAdmin(req, res, next) {
-  if (!ADMINS.has(req.user?.role)) return res.status(403).json({ error: "Acceso restringido" });
-  next();
-}
+// GOS-24 · El eje aditivo, con la lista de administradores conservada como
+// puerta heredada.
+//
+// Antes el centro de precios solo dejaba escribir a SUPER_ADMIN y
+// CORPORATE_ADMIN. Conceder a un analista de precios la funcion del modulo
+// no le abria nada: la ruta preguntaba el rol, no las funciones. Ahora
+// concede quien tenga la accion del modulo O siga estando en la lista, y
+// queda registrado cual de los dos decidio.
+//
+// No se quita a nadie: los dos administradores siguen pasando por la puerta
+// heredada aunque no tengan ninguna funcion configurada.
+const admCrear  = requirePermOrLevel("price-center", "CREAR",  ADMINS);
+const admEditar = requirePermOrLevel("price-center", "EDITAR", ADMINS);
+const admAnular = requirePermOrLevel("price-center", "ANULAR", ADMINS);
 
 // POST /price-center/products
-router.post("/products", requireAdmin, (req, res) => {
+router.post("/products", admCrear, (req, res) => {
   const b = req.body;
   if (!b.category_slug || !b.name_es) return res.status(400).json({ error: "category_slug y name_es requeridos" });
   const result = db.prepare(`
@@ -111,7 +122,7 @@ router.post("/products", requireAdmin, (req, res) => {
 });
 
 // PATCH /price-center/products/:id
-router.patch("/products/:id", requireAdmin, (req, res) => {
+router.patch("/products/:id", admEditar, (req, res) => {
   const b = req.body;
   const existing = db.prepare("SELECT * FROM pc_products WHERE id = ?").get(req.params.id);
   if (!existing) return res.status(404).json({ error: "Producto no encontrado" });
@@ -151,13 +162,13 @@ router.patch("/products/:id", requireAdmin, (req, res) => {
 });
 
 // DELETE /price-center/products/:id  (archive — soft delete)
-router.delete("/products/:id", requireAdmin, (req, res) => {
+router.delete("/products/:id", admAnular, (req, res) => {
   db.prepare("UPDATE pc_products SET active = 0, updated_at = datetime('now') WHERE id = ?").run(req.params.id);
   res.json({ ok: true });
 });
 
 // POST /price-center/products/:id/restore
-router.post("/products/:id/restore", requireAdmin, (req, res) => {
+router.post("/products/:id/restore", admEditar, (req, res) => {
   // Restaurar un producto que no existe no actualiza nada, el SELECT devuelve
   // undefined y `formatProduct` revienta al leer `origin_countries`. Es un
   // 404, no un 500. La ruta hermana /duplicate ya lo comprobaba; esta no.
@@ -169,7 +180,7 @@ router.post("/products/:id/restore", requireAdmin, (req, res) => {
 });
 
 // POST /price-center/products/:id/duplicate
-router.post("/products/:id/duplicate", requireAdmin, (req, res) => {
+router.post("/products/:id/duplicate", admCrear, (req, res) => {
   const src = db.prepare("SELECT * FROM pc_products WHERE id = ?").get(req.params.id);
   if (!src) return res.status(404).json({ error: "Producto no encontrado" });
   const result = db.prepare(`
@@ -192,7 +203,7 @@ router.post("/products/:id/duplicate", requireAdmin, (req, res) => {
 });
 
 // POST /price-center/products/bulk
-router.post("/products/bulk", requireAdmin, (req, res) => {
+router.post("/products/bulk", admEditar, (req, res) => {
   const { ids, action } = req.body;
   if (!Array.isArray(ids) || !ids.length) return res.status(400).json({ error: "ids requeridos" });
   const placeholders = ids.map(() => "?").join(",");
@@ -209,7 +220,7 @@ router.post("/products/bulk", requireAdmin, (req, res) => {
 });
 
 // POST /price-center/categories
-router.post("/categories", requireAdmin, (req, res) => {
+router.post("/categories", admCrear, (req, res) => {
   const { slug, name_es, name_en, icon, color, parent_slug, sort_order } = req.body;
   if (!slug || !name_es || !name_en) return res.status(400).json({ error: "slug, name_es, name_en requeridos" });
   db.prepare("INSERT INTO pc_categories (slug,name_es,name_en,icon,color,parent_slug,sort_order) VALUES (?,?,?,?,?,?,?)")
@@ -218,7 +229,7 @@ router.post("/categories", requireAdmin, (req, res) => {
 });
 
 // PATCH /price-center/categories/:id
-router.patch("/categories/:id", requireAdmin, (req, res) => {
+router.patch("/categories/:id", admEditar, (req, res) => {
   const { name_es, name_en, icon, color, sort_order, active } = req.body;
   const sets = []; const p = [];
   if (name_es !== undefined)    { sets.push("name_es=?"); p.push(name_es); }
@@ -234,7 +245,7 @@ router.patch("/categories/:id", requireAdmin, (req, res) => {
 });
 
 // POST /price-center/breeds
-router.post("/breeds", requireAdmin, (req, res) => {
+router.post("/breeds", admCrear, (req, res) => {
   const { species, name, name_en, origin_countries, avg_weight_kg, weight_range, cargo_type, notes } = req.body;
   if (!species || !name) return res.status(400).json({ error: "species y name requeridos" });
   const r = db.prepare("INSERT INTO pc_breeds (species,name,name_en,origin_countries,avg_weight_kg,weight_range,cargo_type,notes) VALUES (?,?,?,?,?,?,?,?)")

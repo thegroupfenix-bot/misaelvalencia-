@@ -299,3 +299,113 @@ entonces el señuelo es el agujero.
 
 Las 16 horas de pruebas no son adorno: son la parte que determina si el
 señuelo protege o expone.
+
+---
+
+## GOS-24 · Terminar la migración de los dos ejes de permiso
+
+**Estado:** empezado. Tres módulos migrados, veintiuno pendientes.
+**Encontrado:** 2026-12-07, midiendo cobertura de pruebas por módulo.
+
+### El defecto
+
+El dueño pidió que un super usuario pueda sumarle funciones a un funcionario.
+Eso está construido y funciona en catorce archivos de ruta. En los otros
+veinticuatro —doscientos cuarenta y ocho endpoints— la ruta pregunta el
+**nivel del rol** y no mira las funciones.
+
+Conceder una función ahí no hacía nada. No fallaba: la pantalla mostraba la
+función concedida, la base la tenía concedida, y la puerta seguía cerrada por
+una razón que la pantalla no nombraba.
+
+### Por qué no se migra de una vez
+
+Los dos ejes no coinciden, y la diferencia va en ambas direcciones:
+
+| Regla heredada | Al migrar | Efecto |
+|---|---|---|
+| `requireLevel(65)` → `APROBAR` | APROBAR se deriva del nivel 70 | **quita** acceso a COMPLIANCE (65) |
+| `requireLevel(45)` → `CREAR` | CREAR se deriva del nivel 40 | **abre** a AGENTE (40) y COMMERCIAL_AGENT (42) |
+| `requireAdmin` → `CREAR` | la base por nivel concede CREAR | **abre** de 2 roles a todo nivel 40 con el módulo |
+
+La tercera fila la descubrió una prueba, no yo: mi primera versión del
+middleware de unión usaba `userCan`, que incluye la base derivada del nivel, y
+con eso amplió los nueve endpoints de escritura del centro de precios de dos
+roles administradores a cualquier AGENTE. Una línea escrita para no ampliar
+nada, ampliando nueve endpoints. Está corregido: la unión cuenta solo con lo
+concedido **explícitamente**.
+
+### Lo hecho
+
+`requirePermOrLevel(modulo, accion, legado)` concede si cualquiera de los dos
+ejes concede, y registra en `permission_axis_usage` cuál decidió, **con nombre
+de rol**. Migrados: `customs` (7 endpoints), `procurement` (16),
+`price-center` (9 de escritura) — los tres que además no tenían una sola
+prueba HTTP.
+
+### Lo que falta, con su regla heredada
+
+| Archivo | Endpoints | Niveles que usa |
+|---|---|---|
+| clients | 40 | 40, 65, 75, 90, 100 + inline 65 |
+| vessel-charter | 28 | 20, 40, 42, 45, 60, 70 |
+| operations-logistics | 18 | 20, 40, 42, 45 |
+| visual-evidence | 16 | 40, 55, 80 |
+| commercial | 14 | 20, 40, 70 |
+| finance | 10 | 42, 60, 70 |
+| cargo-intelligence | 10 | 20, 40, 45 |
+| quotes | 6 | 65, 70 |
+| governance | 5 | 45, 55, 65, 75 |
+| documents | 5 | 40, 75 + inline 75 |
+| operations | 4 | 40 + inline 70 + lista de roles |
+| tasks | 4 | 40, 65 + inline 65 |
+| quotation | 3 | 50 |
+| suppliers | 2 | 65 |
+| users | 2 | 75 |
+| audit / reports | 2 | 55, 65 |
+
+### Tres que NO deben migrarse, y por qué
+
+No es pereza: migrarlos empeora la seguridad.
+
+- **`auth`** (7 endpoints) no pertenece a ningún módulo. Iniciar sesión,
+  cerrarla y recuperar contraseña no son acciones de un módulo del ERP, y
+  darles un permiso de módulo obliga a tener permiso para poder autenticarse.
+- **`backup`** (5) es infraestructura. Quien restaura una copia reemplaza la
+  base entera, incluida la tabla de permisos. Hacer eso concedible por función
+  es conceder todo con un paso intermedio.
+- **`access`** y **`governance`** (29) son el gobierno de los permisos mismos,
+  a nivel 75 y 90. Si conceder permisos fuera concedible por función, quien
+  reciba esa función podría concederse el resto. Ya se cerraron cuatro vías de
+  escalada a SUPER_ADMIN por ahí; esta sería la quinta, y por diseño.
+
+Quedan **211 endpoints** para migrar y **41** que se quedan donde están a
+propósito. La diferencia debe estar dicha en el código, no solo aquí.
+
+### Cómo decidir cuándo cerrar la puerta del nivel
+
+No por calendario. `permissionAxisReport()` separa tres cosas:
+
+- **`soloLegado`** — entró por nivel; el eje de funciones lo habría negado.
+  Cada fila es un rol que se queda afuera el día que se cierre.
+- **`soloFuncion`** — entró por una función concedida. Es la capacidad nueva,
+  en uso.
+- **`migrables`** — endpoints donde los dos ejes siempre coincidieron. Esos se
+  pueden pasar a `requirePerm` puro y nadie lo nota.
+
+Un endpoint se cierra cuando lleva un ciclo completo de operación —cierre de
+mes incluido, porque contabilidad usa roles que no aparecen el resto del
+mes— sin una sola fila `soloLegado`. Antes de eso, cerrarlo es adivinar.
+
+### Esfuerzo estimado
+
+| Parte | Horas |
+|---|---|
+| Migrar los 211 endpoints restantes, por archivo | 18 |
+| Pruebas HTTP de no regresión por archivo (el nivel conserva, la función abre) | 22 |
+| Pantalla que lea `permissionAxisReport()` para que el dueño vea la discrepancia | 6 |
+| Cierre de la puerta del nivel, endpoint por endpoint, con datos | 12 |
+| **Total** | **58** |
+
+Las 22 horas de pruebas son el grueso porque son lo único que distingue migrar
+de romper.

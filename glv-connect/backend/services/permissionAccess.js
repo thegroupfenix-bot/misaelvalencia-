@@ -153,6 +153,150 @@ function requirePerm(moduleCode, action) {
   };
 }
 
+// ─── Transición entre los dos ejes ──────────────────────────────────────────
+//
+// Concede si CUALQUIERA de los dos ejes concede: el de funciones, que es el
+// modelo aditivo que pidió el dueño, o la regla heredada que la ruta usaba.
+//
+// El motivo está largo en db/schema/permissionAxis.js. En corto: los dos ejes
+// no coinciden y la diferencia va en ambas direcciones, así que migrar a
+// ciegas quita acceso a unos roles y lo abre a otros en la misma línea. La
+// unión hace que conceder una función SURTA EFECTO donde antes no surtía
+// —que es lo que no funcionaba— sin quitarle a nadie lo que ya tenía.
+//
+// `legacy` es la regla que la ruta usaba: un número (nivel mínimo) o una
+// lista de roles (el caso `requireAdmin`).
+//
+// No es el estado final. Es el estado que permite medir cuál debe ser.
+// Solo los EXTRAS: lo que el cargo y el super usuario concedieron de forma
+// explícita, menos lo revocado. Sin la base derivada del nivel del rol.
+//
+// Es la capa 2 de `resolveUserPermissions` aislada. Se necesita aparte porque
+// la pregunta "¿esta persona tiene esto porque alguien se lo concedió?" no es
+// la misma que "¿esta persona puede hacer esto?", y confundirlas fue
+// exactamente el defecto que trajo este bloque de comentario a existir.
+//
+// Nota sobre revocaciones: una función revocada no cuenta aquí, pero si el
+// nivel del rol abre la puerta heredada la persona sigue entrando. Revocar no
+// alcanza para cerrar un endpoint todavía sin migrar. Hoy revocar ahí no hace
+// absolutamente nada, así que esto no empeora nada; pero es una limitación
+// real mientras la puerta del nivel siga abierta, y conviene que esté dicha
+// en el código y no solo en la cabeza de quien lo escribió.
+function grantedFunctionPermissions(user) {
+  if (!user?.id) return new Set();
+
+  const revoked = db.prepare(
+    `SELECT function_id FROM user_functions WHERE user_id = ? AND granted = 0 AND ${VIGENTE}`)
+    .all(user.id).map(r => r.function_id);
+  const granted = db.prepare(
+    `SELECT function_id FROM user_functions WHERE user_id = ? AND granted = 1 AND ${VIGENTE}`)
+    .all(user.id).map(r => r.function_id);
+  const porCargo = user.position_id
+    ? db.prepare(`SELECT function_id FROM position_functions WHERE position_id = ? AND ${VIGENTE}`)
+        .all(user.position_id).map(r => r.function_id)
+    : [];
+
+  const vigentes = [...new Set([...porCargo, ...granted])]
+    .filter(id => !revoked.includes(id));
+  return new Set(permsOfFunctions(vigentes));
+}
+
+// El predicado. Se expone aparte del middleware porque varias rutas hacen la
+// comprobación DENTRO del handler, cuando depende del cuerpo de la petición:
+// en aduanas, aprobar un requisito exige más que editarlo, y eso no se sabe
+// hasta leer `body.status`. Esos casos quedaban fuera del eje de funciones
+// solo por estar escritos en otro sitio.
+function canByEither(user, moduleCode, action, legacy) {
+  const porRoles = Array.isArray(legacy) || legacy instanceof Set;
+  const roles = porRoles ? new Set(legacy) : null;
+  const regla = porRoles ? `roles:${[...roles].sort().join(",")}` : `nivel>=${legacy}`;
+  const rol = user?.role || "(sin rol)";
+
+  // Aquí va `grantedFunctionPermissions` y NO `userCan`, y la diferencia es
+  // la que hace que esto sea una unión y no una apertura.
+  //
+  // `userCan` incluye la base derivada del nivel del rol: concede CREAR y
+  // EDITAR a cualquiera de nivel 40 sobre todo módulo que tenga asignado. Si
+  // la unión usara eso, metería el nivel por la segunda puerta y AMPLIARÍA
+  // todo endpoint cuya regla heredada fuera más estricta que esa base.
+  //
+  // Lo descubrió una prueba del centro de precios: escribir ahí era cosa de
+  // dos roles administradores, y con `userCan` pasaba a poder cualquier
+  // AGENTE que tuviera el módulo. Una línea que yo mismo escribí para no
+  // ampliar nada, ampliando nueve endpoints de precios.
+  //
+  // Así que el eje de funciones cuenta aquí solo con lo CONCEDIDO
+  // EXPLÍCITAMENTE: funciones del cargo y del usuario, menos las revocadas.
+  const porFuncion = !!user && (user.role === "SUPER_ADMIN" ||
+    grantedFunctionPermissions(user).has(`${moduleCode}.${String(action).toUpperCase()}`));
+  const porLegado = porRoles ? roles.has(rol) : (ROLE_LEVEL[rol] || 0) >= Number(legacy);
+
+  registrarEje(moduleCode, action, regla, rol,
+    porFuncion && porLegado ? "AMBOS"
+    : porFuncion            ? "SOLO_FUNCION"
+    : porLegado             ? "SOLO_LEGADO"
+    :                         "NINGUNO");
+
+  return { ok: porFuncion || porLegado, porFuncion, porLegado, regla };
+}
+
+function requirePermOrLevel(moduleCode, action, legacy) {
+  return (req, res, next) => {
+    if (!req.user) return res.status(401).json({ error: "No autenticado" });
+    const r = canByEither(req.user, moduleCode, action, legacy);
+    if (r.ok) return next();
+
+    // El mensaje nombra las dos puertas: quien lo lea en un registro tiene
+    // que poder decidir si falta la función o falta el nivel, sin adivinar.
+    return res.status(403).json({
+      error: `Permiso requerido: ${moduleCode}.${action} (o ${r.regla})`,
+    });
+  };
+}
+
+// La escritura de medición nunca puede tumbar la petición, pero tampoco puede
+// callarse: un try/catch silencioso ya hizo que once módulos no escribieran
+// una sola línea de auditoría durante meses y nadie se enterara. Así que
+// falla en voz alta UNA vez y después se calla, que es lo que distingue un
+// aviso de una inundación.
+let avisoEjeEmitido = false;
+function registrarEje(moduleCode, action, regla, role, decidido) {
+  try {
+    db.prepare(`
+      INSERT INTO permission_axis_usage
+             (module_code, action, legacy_rule, role, decided_by, hits)
+      VALUES (?, ?, ?, ?, ?, 1)
+      ON CONFLICT(module_code, action, legacy_rule, role, decided_by)
+        DO UPDATE SET hits = hits + 1, last_seen = datetime('now')
+    `).run(moduleCode, action, regla, role, decidido);
+  } catch (e) {
+    if (!avisoEjeEmitido) {
+      avisoEjeEmitido = true;
+      console.error("[ejes] no se puede medir la transición de permisos; " +
+        "las decisiones siguen tomándose, pero dejan de quedar registradas: " +
+        e.message);
+    }
+  }
+}
+
+// Lo medido, para que el informe no se haga a mano. `soloLegado` es la lista
+// de lo que se rompería al cerrar la puerta del nivel, con nombre de rol.
+function permissionAxisReport() {
+  const filas = db.prepare(`SELECT * FROM permission_axis_usage
+                            ORDER BY module_code, action, role`).all();
+  return {
+    filas,
+    soloLegado:  filas.filter(f => f.decided_by === "SOLO_LEGADO"),
+    soloFuncion: filas.filter(f => f.decided_by === "SOLO_FUNCION"),
+    migrables: [...new Set(filas
+      .filter(f => f.decided_by === "AMBOS")
+      .map(f => `${f.module_code}.${f.action}`))]
+      .filter(k => !filas.some(f =>
+        `${f.module_code}.${f.action}` === k &&
+        (f.decided_by === "SOLO_LEGADO" || f.decided_by === "SOLO_FUNCION"))),
+  };
+}
+
 function listFunctions({ includeInactive = false } = {}) {
   const where = includeInactive ? "" : "WHERE f.active = 1";
   const fns = db.prepare(`SELECT f.id, f.code, f.name, f.description, f.area, f.active
@@ -171,4 +315,5 @@ function listFunctions({ includeInactive = false } = {}) {
 module.exports = {
   resolveUserPermissions, userCan, requirePerm, listFunctions,
   fallbackPermissions, systemHasFunctionConfig,
+  requirePermOrLevel, canByEither, grantedFunctionPermissions, permissionAxisReport,
 };
