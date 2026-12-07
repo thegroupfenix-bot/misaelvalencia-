@@ -4,6 +4,7 @@ const router  = express.Router();
 const db      = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
+const { requirePermOrLevel } = require("../services/permissionAccess");
 
 function roleLevel(role) { return ROLE_LEVEL[role] || 0; }
 
@@ -87,7 +88,22 @@ function autoCreateTasks(opId, newStatus, userId) {
 
 // ── PROVIDERS ────────────────────────────────────────────────────────────────
 
-router.get("/providers", requireLevel(20), (req, res) => {
+// GOS-24 · Eje aditivo con los niveles conservados. El módulo es
+// `operations-logistics`; el detalle del motivo, en db/schema/permissionAxis.js.
+//
+// Los niveles 20 de consulta se conservan: proveedores, puertos y el listado
+// de operaciones los lee también el portal del cliente, y subirlos ahora
+// dejaría clientes sin ver su propia carga.
+const M = "operations-logistics";
+const ver20    = requirePermOrLevel(M, "VER",    20);
+const ver40    = requirePermOrLevel(M, "VER",    40);
+const crear40  = requirePermOrLevel(M, "CREAR",  40);
+const crear42  = requirePermOrLevel(M, "CREAR",  42);
+const crear45  = requirePermOrLevel(M, "CREAR",  45);
+const editar42 = requirePermOrLevel(M, "EDITAR", 42);
+const editar45 = requirePermOrLevel(M, "EDITAR", 45);
+
+router.get("/providers", ver20, (req, res) => {
   const { type, status } = req.query;
   const p = [];
   let q = "SELECT * FROM logistics_providers WHERE 1=1";
@@ -97,7 +113,7 @@ router.get("/providers", requireLevel(20), (req, res) => {
   res.json(db.prepare(q).all(...p));
 });
 
-router.post("/providers", requireLevel(45), (req, res) => {
+router.post("/providers", crear45, (req, res) => {
   const { name, type, country, contact_name, contact_email, contact_phone, scac_code, notes } = req.body;
   if (!name || !type) return res.status(400).json({ error: "name y type son obligatorios" });
   const r = db.prepare(
@@ -107,7 +123,7 @@ router.post("/providers", requireLevel(45), (req, res) => {
   res.status(201).json({ id: r.lastInsertRowid });
 });
 
-router.patch("/providers/:id", requireLevel(45), (req, res) => {
+router.patch("/providers/:id", editar45, (req, res) => {
   const allowed = ["name","status","contact_name","contact_email","contact_phone","notes"];
   const fields = []; const vals = [];
   for (const k of allowed) {
@@ -121,13 +137,13 @@ router.patch("/providers/:id", requireLevel(45), (req, res) => {
 
 // ── PORTS ────────────────────────────────────────────────────────────────────
 
-router.get("/ports", requireLevel(20), (_req, res) => {
+router.get("/ports", ver20, (_req, res) => {
   res.json(db.prepare("SELECT * FROM op_ports WHERE status='ACTIVE' ORDER BY name").all());
 });
 
 // ── DASHBOARD SUMMARY ────────────────────────────────────────────────────────
 
-router.get("/dashboard/summary", requireLevel(40), (req, res) => {
+router.get("/dashboard/summary", ver40, (req, res) => {
   if (req.user.role === "CLIENT" || req.user.role === "SUPPLIER")
     return res.status(403).json({ error: "Acceso denegado" });
 
@@ -175,7 +191,7 @@ router.get("/dashboard/summary", requireLevel(40), (req, res) => {
 
 // ── OPERATIONS LIST ───────────────────────────────────────────────────────────
 
-router.get("/", requireLevel(20), (req, res) => {
+router.get("/", ver20, (req, res) => {
   const u   = req.user;
   const lvl = roleLevel(u.role);
   const { status, client_id, responsible } = req.query;
@@ -206,7 +222,7 @@ router.get("/", requireLevel(20), (req, res) => {
 
 // ── OPERATION DETAIL ──────────────────────────────────────────────────────────
 
-router.get("/:id", requireLevel(20), (req, res) => {
+router.get("/:id", ver20, (req, res) => {
   const u   = req.user;
   const lvl = roleLevel(u.role);
   const op  = db.prepare(
@@ -271,7 +287,7 @@ router.get("/:id", requireLevel(20), (req, res) => {
 
 // ── CREATE OPERATION ──────────────────────────────────────────────────────────
 
-router.post("/", requireLevel(40), (req, res) => {
+router.post("/", crear40, (req, res) => {
   const u = req.user;
   if (u.role === "CLIENT" || u.role === "SUPPLIER")
     return res.status(403).json({ error: "Acceso denegado" });
@@ -306,7 +322,7 @@ router.post("/", requireLevel(40), (req, res) => {
 
 // ── CHANGE STATUS ─────────────────────────────────────────────────────────────
 
-router.patch("/:id/status", requireLevel(42), requireManagedOperation, (req, res) => {
+router.patch("/:id/status", editar42, requireManagedOperation, (req, res) => {
   const u  = req.user;
   if (u.role === "CLIENT" || u.role === "SUPPLIER")
     return res.status(403).json({ error: "Acceso denegado" });
@@ -346,7 +362,7 @@ router.patch("/:id/status", requireLevel(42), requireManagedOperation, (req, res
 
 // ── UPDATE FIELDS ─────────────────────────────────────────────────────────────
 
-router.patch("/:id", requireLevel(42), requireManagedOperation, (req, res) => {
+router.patch("/:id", editar42, requireManagedOperation, (req, res) => {
   const u = req.user;
   if (u.role === "CLIENT" || u.role === "SUPPLIER")
     return res.status(403).json({ error: "Acceso denegado" });
@@ -366,7 +382,7 @@ router.patch("/:id", requireLevel(42), requireManagedOperation, (req, res) => {
 
 // ── VOYAGE ────────────────────────────────────────────────────────────────────
 
-router.post("/:id/voyage", requireLevel(42), requireManagedOperation, (req, res) => {
+router.post("/:id/voyage", crear42, requireManagedOperation, (req, res) => {
   const u  = req.user;
   const op = req.logisticsOp;
 
@@ -411,7 +427,7 @@ router.post("/:id/voyage", requireLevel(42), requireManagedOperation, (req, res)
 
 // ── CONTAINERS ────────────────────────────────────────────────────────────────
 
-router.post("/:id/containers", requireLevel(42), requireManagedOperation, (req, res) => {
+router.post("/:id/containers", crear42, requireManagedOperation, (req, res) => {
   const u  = req.user;
   const op = req.logisticsOp;
   const { container_number, container_type, seal_number, gross_weight_kg, vgm_kg, vgm_date, vgm_method, voyage_id, notes } = req.body;
@@ -425,7 +441,7 @@ router.post("/:id/containers", requireLevel(42), requireManagedOperation, (req, 
   res.status(201).json({ id: r.lastInsertRowid });
 });
 
-router.patch("/:id/containers/:cid", requireLevel(42), requireManagedOperation, (req, res) => {
+router.patch("/:id/containers/:cid", editar42, requireManagedOperation, (req, res) => {
   const u = req.user;
   const { seal_number, gross_weight_kg, vgm_kg, vgm_date, vgm_method, inspection_required, inspection_date, inspection_result, inspection_agency } = req.body;
   db.prepare(
@@ -442,7 +458,7 @@ router.patch("/:id/containers/:cid", requireLevel(42), requireManagedOperation, 
 
 // ── MILESTONES ────────────────────────────────────────────────────────────────
 
-router.post("/:id/milestones", requireLevel(42), requireManagedOperation, (req, res) => {
+router.post("/:id/milestones", crear42, requireManagedOperation, (req, res) => {
   const u  = req.user;
   const op = req.logisticsOp;
   const { milestone_key, milestone_label, planned_date, actual_date, responsible_username, evidence_note, status } = req.body;
@@ -456,7 +472,7 @@ router.post("/:id/milestones", requireLevel(42), requireManagedOperation, (req, 
   res.status(201).json({ id: r.lastInsertRowid });
 });
 
-router.patch("/:id/milestones/:mid", requireLevel(42), requireManagedOperation, (req, res) => {
+router.patch("/:id/milestones/:mid", editar42, requireManagedOperation, (req, res) => {
   const u = req.user;
   const { actual_date, status, evidence_note, delay_days } = req.body;
   db.prepare(
@@ -471,7 +487,7 @@ router.patch("/:id/milestones/:mid", requireLevel(42), requireManagedOperation, 
 
 // ── INCIDENTS ─────────────────────────────────────────────────────────────────
 
-router.post("/:id/incidents", requireLevel(40), requireManagedOperation, (req, res) => {
+router.post("/:id/incidents", crear40, requireManagedOperation, (req, res) => {
   const u = req.user;
   if (u.role === "CLIENT" || u.role === "SUPPLIER")
     return res.status(403).json({ error: "Acceso denegado" });
@@ -485,7 +501,7 @@ router.post("/:id/incidents", requireLevel(40), requireManagedOperation, (req, r
   res.status(201).json({ id: r.lastInsertRowid });
 });
 
-router.patch("/:id/incidents/:iid", requireLevel(42), requireManagedOperation, (req, res) => {
+router.patch("/:id/incidents/:iid", editar42, requireManagedOperation, (req, res) => {
   const u = req.user;
   const { status, resolution } = req.body;
   const resolved_at = (status === "RESOLVED" || status === "CLOSED") ? new Date().toISOString() : null;
@@ -499,7 +515,7 @@ router.patch("/:id/incidents/:iid", requireLevel(42), requireManagedOperation, (
 
 // ── ASSIGNMENTS ───────────────────────────────────────────────────────────────
 
-router.post("/:id/assignments", requireLevel(45), requireManagedOperation, (req, res) => {
+router.post("/:id/assignments", crear45, requireManagedOperation, (req, res) => {
   const u  = req.user;
   const op = req.logisticsOp;
   const { provider_id, role, notes } = req.body;

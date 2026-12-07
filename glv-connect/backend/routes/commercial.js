@@ -4,6 +4,7 @@ const express = require("express");
 const db      = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
+const { requirePermOrLevel } = require("../services/permissionAccess");
 
 const router = express.Router();
 router.use(authenticate);
@@ -47,7 +48,22 @@ function nextQuoteNumber() {
 // ── PRICE MATRIX ──────────────────────────────────────────────────────────────
 
 // GET /commercial/price-matrix  (level >= 40, not CLIENT/SUPPLIER)
-router.get("/price-matrix", requireLevel(40), (req, res) => {
+// GOS-24 · Eje aditivo con los niveles conservados tal cual estaban.
+// El motivo de la union, en db/schema/permissionAxis.js.
+//
+// El nivel 20 de consulta de cotizaciones se conserva: lo usa el portal
+// del cliente, y subirlo dejaria clientes sin ver su propia cotizacion.
+// Aprobar y rechazar comparten la accion APROBAR: decidir es una sola
+// responsabilidad, y el sentido de la decision no cambia quien puede
+// tomarla.
+const verCom = requirePermOrLevel("commercial", "VER", 40);
+const ver20 = requirePermOrLevel("commercial", "VER", 20);
+const crear40 = requirePermOrLevel("commercial", "CREAR", 40);
+const crear70 = requirePermOrLevel("commercial", "CREAR", 70);
+const editar70 = requirePermOrLevel("commercial", "EDITAR", 70);
+const aprobar = requirePermOrLevel("commercial", "APROBAR", 70);
+
+router.get("/price-matrix", verCom, (req, res) => {
   if (req.user.role === "CLIENT" || req.user.role === "SUPPLIER") {
     return res.status(403).json({ error: "Acceso denegado — clientes externos no acceden a la matriz de precios." });
   }
@@ -66,7 +82,7 @@ router.get("/price-matrix", requireLevel(40), (req, res) => {
 });
 
 // POST /commercial/price-matrix  (level >= 70 = COMMERCIAL_DIRECTOR+)
-router.post("/price-matrix", requireLevel(70), (req, res) => {
+router.post("/price-matrix", crear70, (req, res) => {
   try {
     const {
       product_id, product_code, origin_country, destination_country,
@@ -120,7 +136,7 @@ router.post("/price-matrix", requireLevel(70), (req, res) => {
 });
 
 // PATCH /commercial/price-matrix/:id  (level >= 70)
-router.patch("/price-matrix/:id", requireLevel(70), (req, res) => {
+router.patch("/price-matrix/:id", editar70, (req, res) => {
   try {
     const existing = db.prepare("SELECT * FROM commercial_price_matrix WHERE id = ?").get(req.params.id);
     if (!existing) return res.status(404).json({ error: "Entrada de matriz no encontrada." });
@@ -160,7 +176,7 @@ router.patch("/price-matrix/:id", requireLevel(70), (req, res) => {
 // ── COMMERCIAL RULES ──────────────────────────────────────────────────────────
 
 // GET /commercial/rules  (level >= 40, not CLIENT/SUPPLIER)
-router.get("/rules", requireLevel(40), (req, res) => {
+router.get("/rules", verCom, (req, res) => {
   if (req.user.role === "CLIENT" || req.user.role === "SUPPLIER") {
     return res.status(403).json({ error: "Acceso denegado — clientes externos no acceden a reglas comerciales." });
   }
@@ -179,7 +195,7 @@ router.get("/rules", requireLevel(40), (req, res) => {
 });
 
 // POST /commercial/rules  (level >= 70)
-router.post("/rules", requireLevel(70), (req, res) => {
+router.post("/rules", crear70, (req, res) => {
   try {
     const {
       product_id, product_code, origin_country, destination_country, incoterm,
@@ -218,7 +234,7 @@ router.post("/rules", requireLevel(70), (req, res) => {
 });
 
 // PATCH /commercial/rules/:id  (level >= 70)
-router.patch("/rules/:id", requireLevel(70), (req, res) => {
+router.patch("/rules/:id", editar70, (req, res) => {
   try {
     const existing = db.prepare("SELECT * FROM commercial_rules WHERE id = ?").get(req.params.id);
     if (!existing) return res.status(404).json({ error: "Regla no encontrada." });
@@ -248,7 +264,7 @@ router.patch("/rules/:id", requireLevel(70), (req, res) => {
 // ── COMMERCIAL QUOTES ─────────────────────────────────────────────────────────
 
 // GET /commercial/quotes
-router.get("/quotes", requireLevel(20), (req, res) => {
+router.get("/quotes", ver20, (req, res) => {
   try {
     const isClient = req.user.role === "CLIENT" || req.user.role === "SUPPLIER";
     let sql = `
@@ -275,7 +291,7 @@ router.get("/quotes", requireLevel(20), (req, res) => {
 });
 
 // GET /commercial/quotes/:id
-router.get("/quotes/:id", requireLevel(20), (req, res) => {
+router.get("/quotes/:id", ver20, (req, res) => {
   try {
     const quote = db.prepare(`
       SELECT q.*, p.name_es AS product_name_lookup, c.glv_code AS client_glv
@@ -304,7 +320,7 @@ router.get("/quotes/:id", requireLevel(20), (req, res) => {
 });
 
 // POST /commercial/quotes  — create draft (level >= 40, NOT CLIENT/SUPPLIER)
-router.post("/quotes", requireLevel(40), (req, res) => {
+router.post("/quotes", crear40, (req, res) => {
   if (req.user.role === "CLIENT" || req.user.role === "SUPPLIER") {
     return res.status(403).json({ error: "Clientes externos no pueden crear cotizaciones." });
   }
@@ -362,7 +378,7 @@ router.post("/quotes", requireLevel(40), (req, res) => {
 // POST /commercial/quotes/:id/calculate
 // CRITICAL: Backend recalculates ALL price fields from authorized matrix.
 // Browser-submitted price values are COMPLETELY IGNORED.
-router.post("/quotes/:id/calculate", requireLevel(40), (req, res) => {
+router.post("/quotes/:id/calculate", crear40, (req, res) => {
   if (req.user.role === "CLIENT" || req.user.role === "SUPPLIER") {
     return res.status(403).json({ error: "Clientes externos no pueden calcular cotizaciones." });
   }
@@ -531,7 +547,7 @@ router.post("/quotes/:id/calculate", requireLevel(40), (req, res) => {
 });
 
 // POST /commercial/quotes/:id/submit  (level >= 40, NOT CLIENT/SUPPLIER)
-router.post("/quotes/:id/submit", requireLevel(40), (req, res) => {
+router.post("/quotes/:id/submit", crear40, (req, res) => {
   if (req.user.role === "CLIENT" || req.user.role === "SUPPLIER") {
     return res.status(403).json({ error: "Acceso denegado." });
   }
@@ -574,7 +590,7 @@ router.post("/quotes/:id/submit", requireLevel(40), (req, res) => {
 });
 
 // POST /commercial/quotes/:id/approve  (level >= 70)
-router.post("/quotes/:id/approve", requireLevel(70), (req, res) => {
+router.post("/quotes/:id/approve", aprobar, (req, res) => {
   try {
     const quote = db.prepare("SELECT * FROM commercial_quotes WHERE id = ?").get(req.params.id);
     if (!quote) return res.status(404).json({ error: "Cotización no encontrada." });
@@ -620,7 +636,7 @@ router.post("/quotes/:id/approve", requireLevel(70), (req, res) => {
 });
 
 // POST /commercial/quotes/:id/reject  (level >= 70)
-router.post("/quotes/:id/reject", requireLevel(70), (req, res) => {
+router.post("/quotes/:id/reject", aprobar, (req, res) => {
   try {
     const quote = db.prepare("SELECT * FROM commercial_quotes WHERE id = ?").get(req.params.id);
     if (!quote) return res.status(404).json({ error: "Cotización no encontrada." });
@@ -653,7 +669,7 @@ router.post("/quotes/:id/reject", requireLevel(70), (req, res) => {
 });
 
 // POST /commercial/quotes/:id/link-document  (level >= 40, NOT CLIENT/SUPPLIER)
-router.post("/quotes/:id/link-document", requireLevel(40), (req, res) => {
+router.post("/quotes/:id/link-document", crear40, (req, res) => {
   if (req.user.role === "CLIENT" || req.user.role === "SUPPLIER") {
     return res.status(403).json({ error: "Acceso denegado." });
   }

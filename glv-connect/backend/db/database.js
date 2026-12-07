@@ -2559,7 +2559,13 @@ safeAlter("ALTER TABLE user_modules     ADD COLUMN reason TEXT");
     "sco": FULL,
     "fco": FULL,
     "spa": FULL,
-    "price-center": RWX,
+    // ANULAR agregado en GOS-24. `DELETE /price-center/products/:id` archiva
+    // un producto, y archivar no es editarlo: lo saca de toda cotización que
+    // se haga desde ese momento. La acción existía en la ruta y no en la
+    // tabla, así que ninguna función podía concederla y el borrado quedaba
+    // reservado a los dos administradores en silencio: la unión de ejes
+    // degeneraba a solo-nivel sin avisar.
+    "price-center": [...RWX, "ANULAR"],
     "media-center": ["VER", "CREAR", "EDITAR", "ANULAR", "EXPORTAR"],
     "tasks": FULL,
     "commercial": FULL,

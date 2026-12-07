@@ -2,6 +2,7 @@ const express = require("express");
 const db = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
+const { requirePermOrLevel } = require("../services/permissionAccess");
 const { ensureFinanceSchema } = require("../utils/financeSchema");
 const M = require("../services/money");
 
@@ -20,6 +21,29 @@ function totalsByCurrency(rows, field) {
 const DOCUMENT_TYPES = new Set(["PROFORMA", "COMMERCIAL_INVOICE"]);
 const INCOTERMS = new Set(["EXW", "FCA", "FAS", "FOB", "CFR", "CIF", "CPT", "CIP", "DAP", "DPU", "DDP"]);
 
+// GOS-24 · Las guardas de endpoint pasan al eje aditivo, con sus niveles
+// conservados. Ver la tabla y el motivo en db/schema/permissionAxis.js.
+const verFin    = requirePermOrLevel("finance", "VER",     60);
+const verBasico = requirePermOrLevel("finance", "VER",     42);
+const crearDoc  = requirePermOrLevel("finance", "CREAR",   42);
+const crearEnte = requirePermOrLevel("finance", "CREAR",   70);
+const emitir    = requirePermOrLevel("finance", "APROBAR", 60);
+const anular    = requirePermOrLevel("finance", "ANULAR",  60);
+
+// `financeManager` NO se migra, y no es olvido.
+//
+// No decide si se puede entrar a un endpoint: decide si alguien ve los
+// documentos comerciales de OTROS o solo los propios (ver `canReadDocument`).
+// Eso es alcance de datos, no eje de acciones.
+//
+// Si usara la unión, conceder `finance.VER` para que alguien abra la pantalla
+// de finanzas le daría de paso las facturas de todo el mundo. Son dos cosas
+// distintas —"puede trabajar en finanzas" y "puede ver lo de los demás"— y
+// unirlas sería decidir por el dueño una regla que nadie me ha dicho.
+//
+// Queda como pregunta en docs/COLA_DE_TRABAJO.md: hace falta saber si existe
+// un "ve todas las facturas" aparte de "trabaja en finanzas", porque si
+// existe necesita su propio nombre asignable y no se deduce del nivel 60.
 function financeManager(user) {
   return (ROLE_LEVEL[user?.role] || 0) >= 60;
 }
@@ -89,7 +113,7 @@ function validateLines(lines, currency = "USD") {
 }
 
 // ─── GET /finance/summary — dashboard financiero ──────────────────────────────
-router.get("/summary", requireLevel(60), (req, res) => {
+router.get("/summary", verFin, (req, res) => {
   try {
     const docs = db.prepare(`
       SELECT type, status, total_value, currency, created_at, client, destination, agent
@@ -133,7 +157,7 @@ router.get("/summary", requireLevel(60), (req, res) => {
 });
 
 // ─── GET /finance/invoices — tabla de facturas/valores por operación ──────────
-router.get("/invoices", requireLevel(60), (req, res) => {
+router.get("/invoices", verFin, (req, res) => {
   try {
     const rows = db.prepare(`
       SELECT o.id AS operation_id, o.status, o.contract_value, o.currency,
@@ -152,7 +176,7 @@ router.get("/invoices", requireLevel(60), (req, res) => {
 });
 
 // ─── Legal entities for commercial documents. These are not tax registrations.
-router.get("/legal-entities", requireLevel(42), (_req, res) => {
+router.get("/legal-entities", verBasico, (_req, res) => {
   try {
     res.json(db.prepare(`SELECT id, legal_name, country_code, tax_id, address, active FROM legal_entities WHERE active=1 ORDER BY legal_name`).all());
   } catch (e) {
@@ -160,7 +184,7 @@ router.get("/legal-entities", requireLevel(42), (_req, res) => {
   }
 });
 
-router.post("/legal-entities", requireLevel(70), (req, res) => {
+router.post("/legal-entities", crearEnte, (req, res) => {
   const { legal_name, country_code, tax_id = null, address = null } = req.body || {};
   if (!legal_name || !/^[A-Za-z]{2}$/.test(String(country_code || ""))) {
     return res.status(400).json({ error: "legal_name y country_code ISO de dos letras son obligatorios." });
@@ -178,7 +202,7 @@ router.post("/legal-entities", requireLevel(70), (req, res) => {
 });
 
 // ─── Commercial documents. Values are stored as integer minor units, never REAL.
-router.get("/commercial-documents", requireLevel(42), (req, res) => {
+router.get("/commercial-documents", verBasico, (req, res) => {
   try {
     const where = financeManager(req.user) ? "" : "WHERE d.created_by = ?";
     const docs = db.prepare(`
@@ -194,7 +218,7 @@ router.get("/commercial-documents", requireLevel(42), (req, res) => {
   }
 });
 
-router.get("/commercial-documents/:id", requireLevel(42), (req, res) => {
+router.get("/commercial-documents/:id", verBasico, (req, res) => {
   try {
     const document = db.prepare(`
       SELECT d.*, e.legal_name, e.country_code AS legal_entity_country, c.name AS client_name
@@ -209,7 +233,7 @@ router.get("/commercial-documents/:id", requireLevel(42), (req, res) => {
   }
 });
 
-router.post("/commercial-documents", requireLevel(42), (req, res) => {
+router.post("/commercial-documents", crearDoc, (req, res) => {
   try {
     const body = req.body || {};
     const type = String(body.document_type || "").toUpperCase();
@@ -277,7 +301,7 @@ router.post("/commercial-documents", requireLevel(42), (req, res) => {
 });
 
 // Issuing locks commercial content. A fiscal adapter is deliberately out of scope.
-router.post("/commercial-documents/:id/issue", requireLevel(60), (req, res) => {
+router.post("/commercial-documents/:id/issue", emitir, (req, res) => {
   try {
     const issue = db.transaction(() => {
       const document = db.prepare("SELECT * FROM commercial_documents WHERE id=?").get(req.params.id);
@@ -298,7 +322,7 @@ router.post("/commercial-documents/:id/issue", requireLevel(60), (req, res) => {
   }
 });
 
-router.post("/commercial-documents/:id/cancel", requireLevel(60), (req, res) => {
+router.post("/commercial-documents/:id/cancel", anular, (req, res) => {
   const reason = String(req.body?.reason || "").trim();
   if (!reason) return res.status(400).json({ error: "reason es obligatorio para cancelar." });
   try {
@@ -316,7 +340,7 @@ router.post("/commercial-documents/:id/cancel", requireLevel(60), (req, res) => 
 });
 
 // ─── GET /finance/by-country — agrupado por país destino ─────────────────────
-router.get("/by-country", requireLevel(60), (req, res) => {
+router.get("/by-country", verFin, (req, res) => {
   try {
     const rows = db.prepare(`
       SELECT destination_country AS country,

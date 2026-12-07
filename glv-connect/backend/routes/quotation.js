@@ -5,6 +5,7 @@ const db      = require("../db/database");
 const { sendQuoteNotification } = require("../utils/email");
 const { authenticate }  = require("../middleware/auth");
 const { requireLevel }  = require("../middleware/rbac");
+const { requirePermOrLevel } = require("../services/permissionAccess");
 const { rateLimit }     = require("../middleware/rateLimiter");
 
 const quoteLimiter = rateLimit(15 * 60 * 1000, 10);
@@ -103,7 +104,12 @@ router.post("/request", quoteLimiter, (req, res) => {
 });
 
 // ─── GET /cotizacion/leads  — requires auth level 50 (comercial / compliance) ─
-router.get("/leads", authenticate, requireLevel(50), (req, res) => {
+// GOS-24 · Eje aditivo con los niveles conservados tal cual estaban.
+// El motivo de la union, en db/schema/permissionAxis.js.
+const verCotiz = requirePermOrLevel("quote-leads", "VER", 50);
+const editarCotiz = requirePermOrLevel("quote-leads", "EDITAR", 50);
+
+router.get("/leads", authenticate, verCotiz, (req, res) => {
   try {
     const { estado, form_type, limit = 50, offset = 0 } = req.query;
     let q = "SELECT * FROM cotizacion_leads WHERE 1=1";
@@ -120,7 +126,7 @@ router.get("/leads", authenticate, requireLevel(50), (req, res) => {
 });
 
 // ─── PATCH /cotizacion/leads/:id/estado  — update lead estado ─────────────────
-router.patch("/leads/:id/estado", authenticate, requireLevel(50), (req, res) => {
+router.patch("/leads/:id/estado", authenticate, editarCotiz, (req, res) => {
   try {
     const VALID = ["NUEVO", "EN_REVISION", "RESPONDIDO", "DESCARTADO"];
     const { estado } = req.body || {};

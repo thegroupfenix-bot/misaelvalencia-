@@ -12,6 +12,7 @@ const db = require("../db/database");
 const pii = require("../utils/piiCrypto");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel } = require("../middleware/rbac");
+const { requirePermOrLevel } = require("../services/permissionAccess");
 const { rateLimit } = require("../middleware/rateLimiter");
 
 const router = express.Router();
@@ -87,7 +88,14 @@ router.post("/intake", limiter, bridgeAuth, (req, res) => {
   }
 });
 
-router.get("/applications", authenticate, requireLevel(65), (req, res) => {
+// GOS-24 · Eje aditivo con los niveles conservados tal cual estaban.
+// El motivo de la union, en db/schema/permissionAxis.js.
+//
+// Las postulaciones de proveedor viven bajo el modulo de clientes, que es
+// donde esta su permiso declarado. No se renombro nada.
+const verPostul = requirePermOrLevel("clients", "VER", 65);
+
+router.get("/applications", authenticate, verPostul, (req, res) => {
   try {
     res.json(db.prepare(`SELECT id, glv_code, kind, company, country, status, received_at, last_seen_at, receipts
       FROM supplier_applications ORDER BY received_at DESC LIMIT 500`).all());

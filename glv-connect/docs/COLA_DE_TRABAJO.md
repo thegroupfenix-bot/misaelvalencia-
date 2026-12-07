@@ -343,26 +343,51 @@ de rol**. Migrados: `customs` (7 endpoints), `procurement` (16),
 `price-center` (9 de escritura) — los tres que además no tenían una sola
 prueba HTTP.
 
+### Migrados (once archivos, 95 endpoints)
+
+`customs` 7 · `procurement` 16 · `price-center` 9 · `finance` 10 ·
+`operations-logistics` 18 · `commercial` 14 · `quotes` 5 · `quotation` 2 ·
+`suppliers` 1 · `reports` 1 · `tasks` 3
+
+En todos se conservó el nivel exacto que ya exigían. Donde el módulo tenía
+dos niveles distintos para la misma acción —`finance` pide 42 para listar
+entidades legales y 60 para el resumen— se conservaron los dos: la regla
+heredada es parte de la clave de medición, así que no se confunden.
+
+**Un defecto encontrado por una prueba de la propia migración.**
+`DELETE /price-center/products/:id` quedó guardado con `price-center.ANULAR`,
+y esa acción no existía en `permissions`. El efecto es el peor posible porque
+no se ve: la guarda funciona, nadie recibe error, y el eje de funciones
+**nunca** puede conceder ese permiso, así que el borrado de productos queda
+reservado a los dos administradores para siempre mientras el código dice que
+es concedible. Agregada la acción, y agregada una prueba que recorre todas las
+guardas y exige que el par módulo.acción exista.
+
+**Una cosa que NO se migró a propósito dentro de `finance`.**
+`financeManager` no decide si se entra a un endpoint: decide si alguien ve los
+documentos comerciales de OTROS o solo los propios. Eso es alcance de datos.
+Si usara la unión, conceder `finance.VER` para que alguien abra la pantalla le
+daría de paso las facturas de todo el mundo. **Pregunta pendiente para el
+dueño:** ¿existe un "ve todas las facturas" aparte de "trabaja en finanzas"?
+Si existe necesita su propio nombre asignable, y no se deduce del nivel 60.
+
 ### Lo que falta, con su regla heredada
 
 | Archivo | Endpoints | Niveles que usa |
 |---|---|---|
 | clients | 40 | 40, 65, 75, 90, 100 + inline 65 |
 | vessel-charter | 28 | 20, 40, 42, 45, 60, 70 |
-| operations-logistics | 18 | 20, 40, 42, 45 |
 | visual-evidence | 16 | 40, 55, 80 |
-| commercial | 14 | 20, 40, 70 |
-| finance | 10 | 42, 60, 70 |
 | cargo-intelligence | 10 | 20, 40, 45 |
-| quotes | 6 | 65, 70 |
-| governance | 5 | 45, 55, 65, 75 |
+| admin | 6 | listas de rol |
 | documents | 5 | 40, 75 + inline 75 |
 | operations | 4 | 40 + inline 70 + lista de roles |
-| tasks | 4 | 40, 65 + inline 65 |
-| quotation | 3 | 50 |
-| suppliers | 2 | 65 |
 | users | 2 | 75 |
-| audit / reports | 2 | 55, 65 |
+| audit | 1 | 55 |
+
+**153 endpoints pendientes**, de los cuales **41** son los que se quedan en el
+eje de nivel a propósito (`auth` 7, `backup` 5, `access` 24, `governance` 5):
+**112 por migrar**.
 
 ### Tres que NO deben migrarse, y por qué
 
@@ -379,7 +404,7 @@ No es pereza: migrarlos empeora la seguridad.
   reciba esa función podría concederse el resto. Ya se cerraron cuatro vías de
   escalada a SUPER_ADMIN por ahí; esta sería la quinta, y por diseño.
 
-Quedan **211 endpoints** para migrar y **41** que se quedan donde están a
+Quedan **112 endpoints** para migrar y **41** que se quedan donde están a
 propósito. La diferencia debe estar dicha en el código, no solo aquí.
 
 ### Cómo decidir cuándo cerrar la puerta del nivel
@@ -401,11 +426,11 @@ mes— sin una sola fila `soloLegado`. Antes de eso, cerrarlo es adivinar.
 
 | Parte | Horas |
 |---|---|
-| Migrar los 211 endpoints restantes, por archivo | 18 |
-| Pruebas HTTP de no regresión por archivo (el nivel conserva, la función abre) | 22 |
+| Migrar los 112 endpoints restantes, por archivo | 10 |
+| Pruebas HTTP de no regresión por archivo (el nivel conserva, la función abre) | 20 |
 | Pantalla que lea `permissionAxisReport()` para que el dueño vea la discrepancia | 6 |
 | Cierre de la puerta del nivel, endpoint por endpoint, con datos | 12 |
-| **Total** | **58** |
+| **Total** | **48** |
 
-Las 22 horas de pruebas son el grueso porque son lo único que distingue migrar
+Las 20 horas de pruebas son el grueso porque son lo único que distingue migrar
 de romper.

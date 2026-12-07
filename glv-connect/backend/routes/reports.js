@@ -3,10 +3,15 @@ const express=require("express");
 const db=require("../db/database");
 const {authenticate}=require("../middleware/auth");
 const {requireLevel}=require("../middleware/rbac");
+const { requirePermOrLevel } = require("../services/permissionAccess");
 const router=express.Router();
 router.use(authenticate);
 
-router.get("/executive",requireLevel(65),(_req,res)=>{
+// GOS-24 · Eje aditivo con los niveles conservados tal cual estaban.
+// El motivo de la union, en db/schema/permissionAxis.js.
+const verEjec = requirePermOrLevel("management", "VER", 65);
+
+router.get("/executive",verEjec,(_req,res)=>{
   const scalar=(sql,...args)=>db.prepare(sql).get(...args)?.value || 0;
   const openAlerts=scalar("SELECT COUNT(*) value FROM operational_alerts WHERE status='open'");
   const pendingRequests=scalar("SELECT COUNT(*) value FROM purchase_requests WHERE status IN ('draft','submitted')");

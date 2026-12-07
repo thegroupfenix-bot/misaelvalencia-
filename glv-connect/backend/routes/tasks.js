@@ -3,6 +3,7 @@ const express = require("express");
 const db = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
+const { requirePermOrLevel } = require("../services/permissionAccess");
 
 const router = express.Router();
 router.use(authenticate);
@@ -49,7 +50,16 @@ router.get("/", (req, res) => {
 });
 
 // ─── POST /tasks ──────────────────────────────────────────────────────────────
-router.post("/", requireLevel(40), (req, res) => {
+// GOS-24 · Eje aditivo con los niveles conservados tal cual estaban.
+// El motivo de la union, en db/schema/permissionAxis.js.
+//
+// Las cuatro funciones de este modulo se crearon hoy: antes no se podia
+// conceder por el eje de acciones porque no habia nada que marcar.
+const crearTarea = requirePermOrLevel("tasks", "CREAR", 40);
+const editarTarea = requirePermOrLevel("tasks", "EDITAR", 40);
+const anularTarea = requirePermOrLevel("tasks", "ANULAR", 65);
+
+router.post("/", crearTarea, (req, res) => {
   try {
     const { title, description, priority = "medium", assigned_to, supervisor_id, deadline, operation_id, doc_id, module = "operations", department = null } = req.body;
     if (!title || typeof title !== "string" || !title.trim()) {
@@ -79,7 +89,7 @@ router.post("/", requireLevel(40), (req, res) => {
 });
 
 // ─── PATCH /tasks/:id ─────────────────────────────────────────────────────────
-router.patch("/:id", requireLevel(40), (req, res) => {
+router.patch("/:id", editarTarea, (req, res) => {
   try {
     const task = db.prepare("SELECT * FROM tasks WHERE id = ?").get(req.params.id);
     if (!task) return res.status(404).json({ error: "Tarea no encontrada." });
@@ -147,7 +157,7 @@ router.patch("/:id", requireLevel(40), (req, res) => {
 });
 
 // ─── DELETE /tasks/:id ────────────────────────────────────────────────────────
-router.delete("/:id", requireLevel(65), (req, res) => {
+router.delete("/:id", anularTarea, (req, res) => {
   try {
     const task = db.prepare("SELECT id, created_by FROM tasks WHERE id = ?").get(req.params.id);
     if (!task) return res.status(404).json({ error: "Tarea no encontrada." });

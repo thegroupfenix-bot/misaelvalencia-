@@ -126,6 +126,52 @@ const medicion = (action, role) => db.prepare(
   `SELECT decided_by, hits FROM permission_axis_usage
     WHERE module_code = ? AND action = ? AND role = ?`).all(MOD, action, role);
 
+// ─── Ninguna guarda puede ser imposible de satisfacer ───────────────────────
+
+test("todo par módulo.acción usado en una guarda existe en permissions", () => {
+  // La prueba que encontró un defecto real en la migración de hoy.
+  //
+  // `DELETE /price-center/products/:id` quedó guardado con
+  // `price-center.ANULAR`, y esa acción no existía en la tabla: el centro de
+  // precios tenía VER, CREAR, EDITAR y EXPORTAR, sin ANULAR.
+  //
+  // El efecto es el peor de todos los posibles, porque no se ve: la guarda
+  // funciona, nadie recibe un error, y el eje de funciones simplemente NUNCA
+  // puede conceder ese permiso. La unión degenera a solo-nivel y el borrado
+  // de productos se queda reservado a los dos administradores para siempre,
+  // con el código diciendo que es concedible.
+  //
+  // Es exactamente la forma de fallo que más se repite en este sistema: no se
+  // cae, acepta, y queda incoherente consigo mismo.
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const dir = path.join(__dirname, "..", "routes");
+
+  const faltantes = [];
+  for (const f of fs.readdirSync(dir).filter(n => n.endsWith(".js"))) {
+    const texto = fs.readFileSync(path.join(dir, f), "utf8");
+    // El módulo puede ir literal o por la constante `M` del archivo.
+    const porConstante = (texto.match(/const M\s*=\s*"([^"]+)"/) || [])[1];
+    const pares = [
+      ...[...texto.matchAll(/requirePermOrLevel\(\s*"([^"]+)"\s*,\s*"([^"]+)"/g)]
+        .map(m => [m[1], m[2]]),
+      ...[...texto.matchAll(/requirePermOrLevel\(\s*M\s*,\s*"([^"]+)"/g)]
+        .map(m => [porConstante, m[1]]),
+      ...[...texto.matchAll(/canByEither\([^,]+,\s*"([^"]+)"\s*,\s*"([^"]+)"/g)]
+        .map(m => [m[1], m[2]]),
+    ];
+    for (const [mod, accion] of pares) {
+      if (!mod) { faltantes.push(`${f}: módulo sin resolver para ${accion}`); continue; }
+      const existe = db.prepare("SELECT 1 FROM permissions WHERE module_code=? AND action=?")
+                       .get(mod, accion);
+      if (!existe) faltantes.push(`${f}: ${mod}.${accion}`);
+    }
+  }
+
+  assert.deepEqual(faltantes, [],
+    "estas guardas no se pueden satisfacer por función: el permiso no existe");
+});
+
 // ─── Nadie pierde lo que tenía ───────────────────────────────────────────────
 
 test("COMPLIANCE conserva el acceso que le daba el nivel 65", async () => {

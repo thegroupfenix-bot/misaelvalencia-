@@ -17,6 +17,7 @@ const db = require("../db/database");
 const pii = require("../utils/piiCrypto");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel } = require("../middleware/rbac");
+const { requirePermOrLevel } = require("../services/permissionAccess");
 const { rateLimit } = require("../middleware/rateLimiter");
 const mailer = require("../utils/email");
 
@@ -127,7 +128,17 @@ router.post("/intake", limiter, bridgeAuth, (req, res) => {
 
 router.use(authenticate);
 
-router.get("/leads", requireLevel(65), (req, res) => {
+// GOS-24 · Eje aditivo con los niveles conservados tal cual estaban.
+// El motivo de la union, en db/schema/permissionAxis.js.
+//
+// POST /intake no se migra: entra por bridgeAuth, sin usuario del sistema.
+// Es la puerta publica del formulario y no hay a quien preguntarle funciones.
+const verLeads = requirePermOrLevel("quote-leads", "VER", 65);
+const verDetalle = requirePermOrLevel("quote-leads", "VER", 70);
+const editarLead = requirePermOrLevel("quote-leads", "EDITAR", 70);
+const notificar = requirePermOrLevel("quote-leads", "CREAR", 70);
+
+router.get("/leads", verLeads, (req, res) => {
   try {
     const where = [], args = [];
     const q = text(req.query.q, 80), status = text(req.query.status, 20), kind = text(req.query.kind, 20);
@@ -145,7 +156,7 @@ router.get("/leads", requireLevel(65), (req, res) => {
 });
 
 // Agentes comerciales activos para la asignación manual (solo id, nombre y si tienen correo corporativo).
-router.get("/agents", requireLevel(70), (req, res) => {
+router.get("/agents", verDetalle, (req, res) => {
   try {
     const marks = AGENT_ROLES.map(() => "?").join(",");
     res.json(db.prepare(`SELECT id, name, username, CASE WHEN email IS NULL OR email = '' THEN 0 ELSE 1 END AS has_email
@@ -156,7 +167,7 @@ router.get("/agents", requireLevel(70), (req, res) => {
   }
 });
 
-router.get("/leads/:id", requireLevel(70), (req, res) => {
+router.get("/leads/:id", verDetalle, (req, res) => {
   try {
     const lead = db.prepare("SELECT * FROM quote_leads WHERE id = ?").get(req.params.id);
     if (!lead) return res.status(404).json({ error: "Lead no encontrado." });
@@ -192,7 +203,7 @@ async function notifyAgent(leadId) {
   return { sent: true, state: "ACCEPTED" };
 }
 
-router.patch("/leads/:id/assign", requireLevel(70), async (req, res) => {
+router.patch("/leads/:id/assign", editarLead, async (req, res) => {
   try {
     const agentId = Number(req.body && req.body.agent_id);
     if (!Number.isInteger(agentId) || agentId <= 0) return res.status(400).json({ error: "agent_id obligatorio." });
@@ -219,7 +230,7 @@ router.patch("/leads/:id/assign", requireLevel(70), async (req, res) => {
   }
 });
 
-router.post("/leads/:id/notify-agent", requireLevel(70), async (req, res) => {
+router.post("/leads/:id/notify-agent", notificar, async (req, res) => {
   try {
     const lead = db.prepare("SELECT id FROM quote_leads WHERE id = ?").get(req.params.id);
     if (!lead) return res.status(404).json({ error: "Lead no encontrado." });
