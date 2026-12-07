@@ -1,0 +1,184 @@
+# Cola de trabajo de GOS
+
+Este documento existe para una regla concreta del propietario del sistema:
+
+> *"Mejorar, no dañar lo que funciona. Mejorarlo, agregar en tareas, no cambiar
+> el orden ya establecido. Agregar a cola y dejar informe para ejecutar al
+> llegar a su momento."*
+
+Por lo tanto: **nada de lo que entra aquí se adelanta.** Una tarea nueva se
+anota al final con su informe de ejecución completo, y se ejecuta cuando le
+llega el turno. El orden solo lo cambia el propietario.
+
+Cada tarea lleva un informe suficiente para que quien la ejecute —otra sesión,
+otro desarrollador, GPT— no tenga que reconstruir el contexto desde cero.
+
+---
+
+## Orden establecido
+
+| # | Tarea | Estado | Razón de su posición |
+|---|-------|--------|----------------------|
+| 1 | Precisión monetaria: 89 columnas de dinero en `REAL` | **En curso** | El plan maestro lo prohíbe expresamente. Afecta a todo cálculo financiero del sistema, así que cuanto más tarde se corrija, más datos hay que migrar. |
+| 2 | `organization_id` en las tablas operativas | Pendiente | Requisito previo de la Fase 5 (multi-organización). Debe ir después de la precisión monetaria porque toca las mismas tablas y conviene una sola migración por tabla. |
+| 3 | Informes ejecutivos: gráficos animados, tablas dinámicas, exportación a PDF | Pendiente | Depende de que los importes sean exactos (tarea 1). Un tablero que muestra cifras con error de coma flotante es peor que no tenerlo. |
+| 4 | Control de mermas | Pendiente | Necesita la columna vertebral de operación, ya desplegada. |
+| 5 | Contratos de commodities | Pendiente | — |
+| 6 | Costeo de desembarque | Pendiente | Cierra la etapa `COSTOS` de la cadena de ocho etapas. |
+| 7 | Transporte marítimo de animales vivos | Pendiente | — |
+| 8 | **Expansión de destinos MENA y resto del mundo** | **En cola (nueva)** | Agregada el 2026-12-07. No se adelanta: el catálogo actual de 50 países ya cubre los orígenes y los diez destinos de Medio Oriente que se operan hoy. Es ampliación, no corrección. |
+
+---
+
+## Tarea 8 — Expansión de destinos MENA y resto del mundo
+
+### Por qué existe esta tarea
+
+Instrucción del propietario (2026-12-07):
+
+> *"Exportamos a la zona MENA, a todo el mundo donde haya admisibilidad del
+> país desde donde armamos la exportación desde Sudamérica. Por lo tanto es
+> importante que manejemos países árabes, China, Rusia a futuro, India, Asia,
+> Europa, pero el fuerte es algunos países árabes y todos los árabes. Orígenes
+> ya los tienes en el sistema."*
+
+Dos cosas de esa frase definen el alcance, y conviene no perderlas:
+
+1. **"donde haya admisibilidad del país desde donde armamos la exportación"** —
+   el destino no se habilita solo. Se habilita la **pareja origen-destino**.
+   Colombia puede estar habilitada para bovino en pie a Egipto y no a Arabia
+   Saudita; Brasil puede estarlo a los dos. El modelo de datos tiene que
+   representar la pareja, no una lista plana de destinos.
+2. **"el fuerte es algunos países árabes y todos los árabes"** — la Liga Árabe
+   completa es el objetivo, con prioridad en los que ya se operan.
+
+### Estado verificado del sistema (auditado el 2026-12-07)
+
+El catálogo `country_catalog` tiene **50 países**. No está vacío ni es un
+esbozo: los orígenes están completos y los destinos principales también.
+
+**Orígenes sudamericanos — completos, no hay nada que agregar:**
+AR, BO, BR, CL, CO, EC, PY, PE, UY. Más CA, US, MX en Norteamérica.
+
+**Destinos de Medio Oriente ya presentes (10):**
+SA Arabia Saudita · BH Baréin · QA Catar · AE Emiratos Árabes Unidos ·
+IQ Irak · IR Irán · JO Jordania · KW Kuwait · LB Líbano · OM Omán
+
+**Rusia (RU) ya está en el catálogo**, en la región Europe. La instrucción la
+menciona como destino "a futuro", de modo que no hace falta crearla: cuando
+llegue el momento solo hay que cargar sus requisitos sanitarios.
+
+**Asia ya presente (8):** CN, PH, IN, ID, MY, PK, TH, VN
+**Europa ya presente (9):** incluye ES, IT, NL, GB, DE, FR, TR, UA, RU
+**África ya presente (10):** EG, MA, NG, GH, CI, SN, KE, TZ, ET, ZA
+
+### Lo que falta (32 países)
+
+Agrupados por para qué sirven, porque no todos valen lo mismo.
+
+**Bloque A — Liga Árabe, los que faltan (11).** Prioridad alta: la instrucción
+pide "todos los árabes" y estos son los que no están.
+
+| Código | País | Nota operativa |
+|--------|------|----------------|
+| SY | Siria | Verificar sanciones antes de habilitar comercialmente. |
+| YE | Yemen | Importador histórico de ovino en pie; situación de puertos variable. |
+| LY | Libia | Importador relevante de bovino y ovino en pie. |
+| DZ | Argelia | Mercado grande de carne y de ganado en pie. |
+| TN | Túnez | — |
+| SD | Sudán | Es más origen que destino en ganado; revisar el sentido del flujo. |
+| MR | Mauritania | — |
+| SO | Somalia | Más origen que destino; igual revisar el sentido. |
+| DJ | Yibuti | Puerto de tránsito hacia Etiopía y la península arábiga. |
+| KM | Comoras | Volumen menor; se incluye por completitud de la Liga Árabe. |
+| PS | Palestina | Requiere definir la vía de ingreso efectiva. |
+
+Con estos once, más los diez ya presentes, Egipto, Marruecos y Jordania, la
+cobertura de la Liga Árabe queda completa.
+
+**Bloque B — Asia y Eurasia (10).** Mercados de la instrucción que faltan:
+KR Corea del Sur · JP Japón · SG Singapur · HK Hong Kong · TW Taiwán ·
+BD Bangladés · LK Sri Lanka · KZ Kazajistán · UZ Uzbekistán · AZ Azerbaiyán
+
+Corea del Sur y Japón exigen protocolos sanitarios de los más estrictos del
+mundo; Singapur y Hong Kong funcionan sobre todo como reexportadores.
+
+**Bloque C — Europa, los que faltan (5):**
+PT, GR, BE, PL, RO
+
+**Bloque D — Otros (6):**
+IL Israel · GE Georgia · AM Armenia · AF Afganistán · AO Angola · MZ Mozambique
+
+### Lo que hay que construir, no solo cargar
+
+Agregar 32 filas al catálogo es media hora de trabajo y no resuelve el problema
+real. El problema real es la admisibilidad por pareja origen-destino. Propuesta
+de modelo, para que quien ejecute no tenga que inventarlo:
+
+```
+market_admissibility
+  origin_country       TEXT NOT NULL    -- CO, BR, UY, ...
+  destination_country  TEXT NOT NULL    -- SA, EG, DZ, ...
+  product_category     TEXT NOT NULL    -- BOVINO_VIVO, OVINO_VIVO,
+                                        -- CARNE_BOVINA, FERTILIZANTE, ...
+  status               TEXT NOT NULL    -- HABILITADO | SUSPENDIDO |
+                                        -- EN_TRAMITE | NO_HABILITADO
+  authority            TEXT             -- autoridad del destino que habilita
+  protocol_reference   TEXT             -- número del protocolo o acuerdo
+  halal_required       INTEGER          -- 1 en la mayoría de destinos árabes
+  halal_certifier      TEXT             -- entidad certificadora aceptada
+  valid_from           TEXT
+  valid_until          TEXT
+  notes                TEXT
+  UNIQUE(origin_country, destination_country, product_category)
+```
+
+Reglas que debe hacer cumplir, en el mismo espíritu que el resto de GOS —no
+avisar, **bloquear**:
+
+- Una operación cuya pareja origen-destino-producto no esté `HABILITADO` no
+  debe poder pasar de la etapa `COTIZACION`. Cotizar a un destino cerrado es
+  exactamente el error que cuesta un contenedor devuelto.
+- Si `halal_required` es 1, el expediente no se cierra sin certificado halal de
+  una entidad que el destino acepte. No basta "un" certificado halal: Arabia
+  Saudita y Malasia no aceptan los mismos certificadores.
+- La habilitación caduca. `valid_until` vencido debe tratarse igual que
+  `NO_HABILITADO`, no como una advertencia.
+
+### Lo que NO debe hacer quien ejecute esta tarea
+
+- **No tocar los 50 países ya cargados.** Están en uso. Solo agregar.
+- **No renombrar ni recodificar** regiones ni subregiones existentes: los
+  perfiles sanitarios de animales vivos (`animalHealth.js`) resuelven por país
+  y caen al perfil base de la UE cuando no encuentran uno propio. Cambiar las
+  claves rompería esa resolución en silencio.
+- **No cargar cifras sanitarias inventadas.** El patrón establecido es perfil
+  base más perfiles por país, con advertencia explícita cuando se está usando
+  el base. Un dato falso con apariencia de dato cargado es peor que un hueco
+  declarado.
+- **No adelantar esta tarea** por encima de las siete anteriores.
+
+### Esfuerzo estimado
+
+| Parte | Horas |
+|-------|-------|
+| Cargar los 32 países con región, subregión y moneda | 1 |
+| Tabla `market_admissibility`, migración e índices | 3 |
+| Bloqueo en la etapa `COTIZACION` y en el cierre del expediente | 4 |
+| Reglas de certificación halal por destino | 4 |
+| Carga inicial de parejas origen-destino para los destinos árabes que ya se operan | 6 |
+| Pruebas | 6 |
+| **Total** | **24** |
+
+La carga inicial de parejas es la parte que no se puede hacer sin el negocio:
+requiere los protocolos reales firmados con cada autoridad. Quien ejecute debe
+pedirlos antes de empezar esa parte, y dejar el resto funcionando con las
+parejas en `EN_TRAMITE` mientras llegan.
+
+---
+
+## Cómo se agrega algo a esta cola
+
+Al final, con su informe, sin mover el resto. El informe tiene que contestar
+cuatro preguntas: por qué existe la tarea, qué hay ya en el sistema (verificado,
+no supuesto), qué hay que construir, y qué no se debe tocar.
