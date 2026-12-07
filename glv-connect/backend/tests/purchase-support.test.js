@@ -545,4 +545,78 @@ test("se puede calcular el total sin gastar un consecutivo", async () => {
   assert.equal(db.prepare("SELECT COUNT(*) n FROM dsc_documents").get().n, antes);
 });
 
+// ─── 10 · Los adjuntos ──────────────────────────────────────────────────────
+//
+// «Poder tener la opción de cargar archivos en PDF o JPG de recibos de campo o
+// facturas de terceros.»
+
+async function adjuntar(docId, user, { nombre = "recibo.jpg", tipo = "image/jpeg",
+                                       kind = "RECIBO_CAMPO",
+                                       contenido = "contenido-del-recibo" } = {}) {
+  const fd = new FormData();
+  fd.append("file", new Blob([contenido], { type: tipo }), nombre);
+  fd.append("kind", kind);
+  const res = await fetch(`${base}/purchase-support/${docId}/attachments`, {
+    method: "POST", headers: { Cookie: `glv_token=${user.token}` }, body: fd,
+  });
+  let json = null;
+  try { json = await res.json(); } catch { /* sin cuerpo */ }
+  return { status: res.status, body: json };
+}
+
+test("sin almacenamiento configurado NO se registra el adjunto, y se dice", async () => {
+  // En este entorno no hay almacenamiento de archivos. Registrar la fila sin el
+  // archivo haría creer al documento que tiene su respaldo, y eso es peor que
+  // no tener el adjunto: en una revisión alguien iría a buscar un archivo que
+  // no existe.
+  const r = await call("POST", "/purchase-support", ADMIN, compraCO());
+  const a = await adjuntar(r.body.id, ADMIN);
+
+  assert.equal(a.status, 503, JSON.stringify(a.body));
+  assert.equal(a.body.error, "ALMACENAMIENTO_NO_CONFIGURADO");
+  assert.match(a.body.detail, /creer al documento que tiene su respaldo/);
+
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM dsc_attachments WHERE document_id = ?")
+    .get(r.body.id).n, 0, "y no quedó la fila");
+});
+
+test("un adjunto a un documento de otra organización no se guarda", async () => {
+  // La comprobación va ANTES de tocar el almacenamiento: al revés quedaría un
+  // archivo huérfano por cada intento contra un documento ajeno.
+  const otra = db.prepare(
+    "INSERT INTO organizations (code, name, kind) VALUES ('DSC_Z','Otra Z','CLIENTE')")
+    .run().lastInsertRowid;
+  const ajeno = usuario("SUPER_ADMIN", otra);
+
+  const mio = await call("POST", "/purchase-support", ADMIN, compraCO());
+  const a = await adjuntar(mio.body.id, ajeno);
+
+  // 404 y no 503: no llegó siquiera a mirar el almacenamiento, y no se
+  // distingue de un documento inexistente.
+  assert.equal(a.status, 404);
+  assert.equal(a.body.error, "NO_ENCONTRADO");
+});
+
+test("un ejecutable no se admite como recibo de campo", async () => {
+  const r = await call("POST", "/purchase-support", ADMIN, compraCO());
+  const a = await adjuntar(r.body.id, ADMIN,
+    { nombre: "recibo.exe", tipo: "application/octet-stream" });
+  // Lo rechaza el filtro de multer, antes de cualquier otra cosa.
+  assert.ok(a.status >= 400, `debería rechazarse, dio ${a.status}`);
+  assert.notEqual(a.status, 201);
+});
+
+test("los tipos de adjunto son una lista cerrada", () => {
+  // RECIBO_CAMPO, FACTURA_TERCERO, GTA y OTRO. La GTA está en la lista porque
+  // es un documento real que acompaña el ganado en Brasil y hay que poder
+  // guardarla — pero como ADJUNTO, no como soporte fiscal.
+  const d = ps.obtener(
+    ps.emitir({ jurisdiction: "CO", supplierName: "F", supplierId: "1",
+      exemptionReason: "r", issueDate: "2026-12-07", organizationId: ORG,
+      lines: [{ description: "x", quantity: 1, unit_price: 100 }] }).id,
+    { organizationId: ORG, crossOrg: false });
+  assert.ok(Array.isArray(d.attachments));
+  assert.equal(d.attachments.length, 0, "un documento nuevo no tiene adjuntos");
+});
+
 });

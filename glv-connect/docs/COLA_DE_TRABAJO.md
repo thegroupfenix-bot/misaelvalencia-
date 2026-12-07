@@ -813,15 +813,30 @@ Quedó registrada como documento aparte, con esa nota, para que nadie crea que
 teniendo la GTA ya tiene el soporte fiscal. Se puede adjuntar al documento como
 respaldo, y el módulo ya lo admite.
 
-## 4 · Lo que el módulo todavía no tiene
+## 4 · Lo que el módulo ya tiene (cerrado el 2026-12-07)
 
-- **Pantalla.** Hoy el flujo existe completo por API y no tiene dónde hacerse
-  clic. Es el mismo caso que las firmas antes de esta semana.
-- **La carga de archivos.** La tabla de adjuntos existe con su huella SHA-256
-  —para poder demostrar que el adjunto de hoy es el que se cargó entonces— pero
-  el endpoint de subida no está escrito. Es lo que usted pidió: «poder cargar
-  archivos en PDF o JPG de recibos de campo o facturas de terceros».
-- **Una pregunta de privacidad que dejé abierta antes:** ¿se conservan o se
-  borran los datos de GPS y fecha de las fotos JPG que se suban? Una foto de
-  recibo de campo lleva dónde y cuándo se tomó, y eso puede servir de prueba o
-  ser un dato personal de más.
+- **Pantalla.** Emitir, listar, abrir, enviar al proveedor, anular con motivo,
+  ver la historia y firmar. Los campos se derivan de las reglas que da el
+  servidor, así que el día que un contador brasileño confirme el CFOP la
+  pantalla cambia sola, sin tocar el frontend.
+- **La carga de archivos.** PDF y fotos, con huella SHA-256 del archivo y
+  rechazo del mismo archivo dos veces. En un entorno sin almacenamiento
+  configurado **no registra la fila**: una fila que apunta a un archivo que no se
+  guardó haría creer al documento que tiene su respaldo.
+- **Firma.** El soporte entró en la lista de documentos firmables, con la misma
+  celda del resto del ERP.
+
+### La pregunta del GPS en las fotos: resuelta, y al contrario de lo que esperaba
+
+Dejé abierto si se quitan los datos de GPS y fecha de las fotos JPG. Al escribir
+la carga se resolvió: **un recibo de campo es una prueba.** Quitarle metadatos
+cambia el archivo, y un archivo alterado —aunque sea para bien— ya no es el que
+se tomó; la huella SHA-256 que se guarda no serviría de nada si lo que se
+guarda no es lo que se recibió.
+
+Así que **se conserva tal cual**. Si alguna vez hay que quitar los metadatos, el
+camino correcto es guardar las dos cosas: el original intacto y una copia limpia
+para compartir. No mutilar la prueba.
+
+Si usted prefiere otra cosa, dígalo y se cambia — pero sabiendo que el precio es
+el valor probatorio del adjunto.

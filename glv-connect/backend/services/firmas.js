@@ -68,6 +68,10 @@ const FIRMABLES = {
   sst_inspection:    "sst_inspections",
   sst_medical_exam:  "sst_medical_exams",
   sst_self_assessment: "sst_self_assessments",
+  // GOS-39 · El soporte de una compra de ganado necesita firma de quien la
+  // hizo: es el documento con el que se defiende una deducción, y una compra en
+  // campo la hace una persona que debe responder por ella.
+  dsc_document: "dsc_documents",
 };
 
 // A qué módulo pertenece cada tipo firmable.
@@ -85,6 +89,7 @@ const MODULO_DE = {
   sst_work_permit: "sst",   sst_ppe_delivery: "sst",
   sst_incident: "sst",      sst_inspection: "sst",
   sst_medical_exam: "sst",  sst_self_assessment: "sst",
+  dsc_document: "purchase-support",
 };
 
 // Los nombres de tabla se comprueban AL ARRANCAR, no al firmar.

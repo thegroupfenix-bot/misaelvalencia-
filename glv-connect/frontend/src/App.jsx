@@ -19,6 +19,7 @@ import {
 import { ModuloSinPanel } from "./components/ui/Panel.jsx";
 import { ClientReportsPanel } from "./components/ClientReportsPanel.jsx";
 import { FirmasPanel } from "./components/Firmas.jsx";
+import { PurchaseSupportPanel } from "./components/PurchaseSupportPanel.jsx";
 import { CommercialEngine } from "./components/CommercialEngine.jsx";
 import { PriceCenterView, PriceCenterModal } from "./components/PriceCenterView.jsx";
 import MediaCenter from "./components/MediaCenter.jsx";
@@ -54,6 +55,7 @@ const VISTAS_CON_PANEL = new Set([
   "authority", "admin-access", "admin-images", "admin-security", "admin-users", "agro",
   "audit", "cargo-intelligence", "client-reports", "clients", "commercial",
   "control-tower", "customs", "dashboard", "doc-support", "einvoicing", "firmas",
+  "purchase-support",
   "fco", "finance", "gos-leads", "livestock", "management", "meat-export",
   "media-center", "new-fco", "new-sco", "new-spa", "operations",
   "operations-logistics", "operations-spine", "port-ops", "price-center",
@@ -335,6 +337,7 @@ function Portal() {
         {view === "sst"              && <SstPanel />}
         {view === "authority"        && <AuthorityPanel />}
         {view === "firmas"           && <FirmasPanel />}
+        {view === "purchase-support" && <PurchaseSupportPanel />}
 
         {/* Respaldo.
 
