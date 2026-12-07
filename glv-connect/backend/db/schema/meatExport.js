@@ -126,6 +126,9 @@ module.exports = function meatExportSchema(db, safeAlter) {
       valid_until         TEXT,
       notes               TEXT,
       created_at          TEXT    NOT NULL DEFAULT (datetime('now')),
+      -- destination_country usa el centinela '*' para "cualquier destino", no
+      -- NULL: con NULL esta restricción no impediría duplicados, porque en SQL
+      -- NULL no es igual a NULL.
       UNIQUE(plant_code, scheme_code, destination_country)
     );
 
@@ -194,23 +197,48 @@ module.exports = function meatExportSchema(db, safeAlter) {
   const HALAL_DEST = ["SA", "AE", "QA", "KW", "BH", "OM", "JO", "IQ", "IR", "LB",
                       "EG", "MA", "MY", "ID", "PK", "TR"];
 
+  // "Todas las especies" se escribe con el centinela '*', no con NULL.
+  //
+  // El motivo es un defecto que estuvo en producción: en SQL **NULL no es
+  // igual a NULL**, así que UNIQUE(destination_country, species, scheme_code)
+  // NO impide duplicados cuando species es NULL, y `INSERT OR IGNORE` nunca
+  // ve conflicto. La tabla crecía 36 filas en cada arranque —cada despliegue,
+  // cada reinicio, cada corrida de pruebas— y llegó a 2.160 filas donde
+  // debían haber 36.
+  //
+  // Con un centinela la restricción funciona sola, sin índices sobre
+  // expresiones, y la intención queda legible: '*' significa "todas".
+  const TODAS = "*";
+
+  db.transaction(() => {
+    // Limpieza de los duplicados que dejó el defecto. Conserva la fila de
+    // menor id de cada combinación.
+    db.prepare(`DELETE FROM destination_cert_requirements WHERE id NOT IN (
+      SELECT MIN(id) FROM destination_cert_requirements
+       GROUP BY destination_country, COALESCE(species, '*'), scheme_code)`).run();
+
+    // Y normaliza las que quedaron con NULL.
+    db.prepare(`UPDATE destination_cert_requirements SET species = ?
+                 WHERE species IS NULL`).run(TODAS);
+  })();
+
   db.transaction(() => {
     for (const d of HALAL_DEST) {
-      insReq.run(d, null, "HALAL", 1, 0,
+      insReq.run(d, TODAS, "HALAL", 1, 0,
         "Regla estructural: destino de mayoría musulmana",
         "Confirmar la certificadora aceptada en cert_body_acceptance antes de cotizar.");
-      insReq.run(d, null, "CERT_SANITARIO", 1, 0, "Regla estructural", null);
+      insReq.run(d, TODAS, "CERT_SANITARIO", 1, 0, "Regla estructural", null);
     }
 
-    insReq.run("CN", null, "GACC", 1, 0,
+    insReq.run("CN", TODAS, "GACC", 1, 0,
       "Regla estructural: China exige registro de planta",
       "El registro se verifica antes de cotizar, no antes de embarcar.");
-    insReq.run("CN", null, "CERT_SANITARIO", 1, 0, "Regla estructural", null);
+    insReq.run("CN", TODAS, "CERT_SANITARIO", 1, 0, "Regla estructural", null);
 
-    insReq.run("IL", null, "KOSHER", 1, 0,
+    insReq.run("IL", TODAS, "KOSHER", 1, 0,
       "Regla estructural: destino kosher",
       "El Rabinato del destino debe aprobar la planta y la supervisión.");
-    insReq.run("IL", null, "CERT_SANITARIO", 1, 0, "Regla estructural", null);
+    insReq.run("IL", TODAS, "CERT_SANITARIO", 1, 0, "Regla estructural", null);
   })();
 
   // ─── Certificadoras ────────────────────────────────────────────────────
@@ -318,32 +346,38 @@ module.exports = function meatExportSchema(db, safeAlter) {
                VU_CONG, VU_REFR_CORTO, "Caja de cartón", null);
     }
 
-    // ── POLLO: entero, blanco y amarillo ─────────────────────────────────
+    // ── POLLO: entero y todas las partes ─────────────────────────────────
     //
-    // El alcance es estrecho y deliberado. El propietario lo precisó: desde
-    // Colombia o Brasil se vende pollo blanco congelado entero y pollo
-    // amarillo congelado entero. Solo eso.
-    //
-    // La distinción blanco/amarillo no es cosmética: es el color de la piel,
-    // que depende de la alimentación —el amarillo viene de dietas con maíz y
-    // xantofilas— y define mercados distintos. Algunos destinos solo aceptan
-    // uno de los dos, así que son dos productos, no una variante del mismo.
-    //
-    // No se catalogan cortes ni menudencias. Un catálogo con dieciséis
-    // renglones de pollo cuando se venden dos invita a cotizar lo que no se
-    // vende, y una cotización de algo que no se produce cuesta más que no
-    // haberla hecho.
+    // Se venden todas las partes. El entero viene en dos líneas, blanco y
+    // amarillo, porque el color de la piel depende de la alimentación —el
+    // amarillo de dietas con maíz y xantofilas— y define mercados distintos:
+    // algunos destinos aceptan solo uno de los dos.
     const POL = [
-      ["ENTERO_BLANCO",   "Pollo blanco entero congelado",
-       "Whole white-skinned chicken, frozen"],
-      ["ENTERO_AMARILLO", "Pollo amarillo entero congelado",
-       "Whole yellow-skinned chicken, frozen"],
+      ["ENTERO_BLANCO",   "Pollo blanco entero",           "Whole white-skinned chicken", "ENTERO", "CON_HUESO", "0207.12", "0207.11"],
+      ["ENTERO_AMARILLO", "Pollo amarillo entero",         "Whole yellow-skinned chicken", "ENTERO", "CON_HUESO", "0207.12", "0207.11"],
+      ["ENTERO",          "Pollo entero",                  "Whole chicken",             "ENTERO", "CON_HUESO", "0207.12", "0207.11"],
+      ["ENTERO_SM",       "Pollo entero sin menudencias",  "Whole chicken, no offal",   "ENTERO", "CON_HUESO", "0207.12", "0207.11"],
+      ["PECHUGA_CH",      "Pechuga con hueso",             "Bone-in breast",            "CORTE", "CON_HUESO", "0207.14", "0207.13"],
+      ["PECHUGA_SH",      "Pechuga sin hueso",             "Boneless breast",           "CORTE", "SIN_HUESO", "0207.14", "0207.13"],
+      ["PIERNA_PERNIL",   "Pierna pernil",                 "Leg quarter",               "CORTE", "CON_HUESO", "0207.14", "0207.13"],
+      ["MUSLO",           "Muslo",                         "Drumstick",                 "CORTE", "CON_HUESO", "0207.14", "0207.13"],
+      ["CONTRAMUSLO",     "Contramuslo",                   "Thigh",                     "CORTE", "CON_HUESO", "0207.14", "0207.13"],
+      ["ALA",             "Ala",                           "Wing",                      "CORTE", "CON_HUESO", "0207.14", "0207.13"],
+      ["MEDIA_ALA",       "Media ala",                     "Wing mid-joint",            "CORTE", "CON_HUESO", "0207.14", "0207.13"],
+      ["PUNTA_ALA",       "Punta de ala",                  "Wing tip",                  "CORTE", "CON_HUESO", "0207.14", "0207.13"],
+      ["ESPINAZO",        "Espinazo",                      "Back",                      "CORTE", "CON_HUESO", "0207.14", "0207.13"],
+      ["PATAS",           "Patas de pollo",                "Chicken paws",              "MENUDENCIA", "CON_HUESO", "0207.14", "0207.13"],
+      ["HIGADO",          "Hígado de pollo",               "Chicken liver",             "MENUDENCIA", "NA", "0207.14", "0207.13"],
+      ["CORAZON",         "Corazón de pollo",              "Chicken heart",             "MENUDENCIA", "NA", "0207.14", "0207.13"],
+      ["MOLLEJA",         "Molleja",                       "Gizzard",                   "MENUDENCIA", "NA", "0207.14", "0207.13"],
+      ["MDM",             "Carne separada mecánicamente",  "Mechanically deboned meat", "MDM", "SIN_HUESO", "0207.14", "0207.13"],
     ];
-    for (const [c, es, en] of POL) {
-      insP.run(`POL_${c}`, "POLLO", es, en, "ENTERO", "CON_HUESO", "CONGELADO",
-               "0207.12", "0207.11",
+    for (const [c, es, en, pres, bone, hsF, hsC] of POL) {
+      insP.run(`POL_${c}`, "POLLO", es, en, pres, bone, "CONGELADO", hsF, hsC,
                VU_CONG, VU_REFR_CORTO, "Caja de cartón, bolsa individual",
-               "Orígenes: Colombia y Brasil. Solo congelado entero.");
+               c === "PATAS"
+                 ? "Renglón de mayor margen hacia China: ese destino exige registro GACC de la planta."
+                 : null);
     }
   })();
 
@@ -436,33 +470,20 @@ module.exports = function meatExportSchema(db, safeAlter) {
     }
   })();
 
-  // ─── Alcance del pollo, corregido ──────────────────────────────────────
+  // ─── Orígenes del pollo ────────────────────────────────────────────────
   //
-  // Antes se sembraron dieciséis productos de pollo: entero, nueve cortes,
-  // cuatro menudencias y carne separada mecánicamente. El propietario precisó
-  // que solo se vende entero, blanco y amarillo. Se desactivan en lugar de
-  // borrarse, porque ya se desplegaron y un lote histórico que los referencie
-  // debe seguir siendo legible.
-  //
-  // CUIDADO: en una base nueva estas filas no existen, porque ya no se
-  // siembran, así que este bloque parece código muerto. No lo es. Es lo único
-  // que corrige la base ya desplegada, donde los dieciséis sí están. Borrarlo
-  // reactivaría allá dieciséis productos de pollo que no se venden.
-  //
-  // Vale anotar qué se pierde, por si alguna vez vuelve al alcance: las patas
-  // de pollo son el renglón de pollo de mayor margen hacia China, y
-  // reactivarlas exige registro GACC de la planta, que tarda meses.
+  // El propietario precisó que el pollo se arma desde Colombia o Brasil. El
+  // origen es parte del producto porque la admisibilidad se habilita por
+  // pareja origen-destino, no por destino suelto.
   db.transaction(() => {
-    const off = db.prepare("UPDATE meat_products SET active = 0 WHERE code = ?");
-    ["POL_ENTERO", "POL_ENTERO_SM", "POL_PECHUGA_CH", "POL_PECHUGA_SH",
-     "POL_PIERNA_PERNIL", "POL_MUSLO", "POL_CONTRAMUSLO", "POL_ALA",
-     "POL_MEDIA_ALA", "POL_PUNTA_ALA", "POL_ESPINAZO", "POL_PATAS",
-     "POL_HIGADO", "POL_CORAZON", "POL_MOLLEJA", "POL_MDM"].forEach(c => off.run(c));
+    const org = db.prepare("UPDATE meat_products SET origin_countries = ? WHERE species = 'POLLO'");
+    org.run(JSON.stringify(["CO", "BR"]));
 
-    // Y se registra el origen de los dos que quedan.
-    const org = db.prepare("UPDATE meat_products SET origin_countries = ? WHERE code = ?");
-    ["POL_ENTERO_BLANCO", "POL_ENTERO_AMARILLO"]
-      .forEach(c => org.run(JSON.stringify(["CO", "BR"]), c));
+    // Y se revierte una desactivación anterior: se habían desactivado catorce
+    // productos de pollo por una lectura equivocada del alcance. Se venden
+    // todas las partes. Esto repara la base ya desplegada, donde quedaron
+    // inactivos.
+    db.prepare("UPDATE meat_products SET active = 1 WHERE species = 'POLLO'").run();
   })();
 
   // Enlace con la columna vertebral de la operación.

@@ -74,8 +74,8 @@ function requirementsFor({ destination, species = null }) {
       FROM destination_cert_requirements r
       JOIN export_cert_schemes s ON s.scheme_code = r.scheme_code
      WHERE r.destination_country = ?
-       AND (r.species IS NULL OR r.species = ?)
-     ORDER BY s.binds_at, r.scheme_code`).all(dest, species ? String(species).toUpperCase() : null);
+       AND (r.species = '*' OR r.species = ?)
+     ORDER BY s.binds_at, r.scheme_code`).all(dest, species ? String(species).toUpperCase() : "*");
 
   return {
     ok: true,
@@ -128,7 +128,7 @@ function registerPlant({ plantCode, plantName, country, scheme, destination = nu
       valid_until = excluded.valid_until,
       notes = excluded.notes`)
     .run(plantCode, plantName || null, country || null, sch.scheme_code,
-         destination ? String(destination).toUpperCase() : null,
+         destination ? String(destination).toUpperCase() : "*",
          registrationNumber || null,
          JSON.stringify((species || []).map(s => String(s).toUpperCase())),
          status, validFrom, validUntil, notes);
@@ -143,12 +143,13 @@ function plantStatus({ plantCode, scheme, destination = null, species = null, as
   const dest = destination ? String(destination).toUpperCase() : null;
 
   // Un registro específico para el destino manda sobre uno general.
+  // Un registro para el destino concreto manda sobre uno general ('*').
   const row = db.prepare(`
     SELECT * FROM plant_registrations
      WHERE plant_code = ? AND scheme_code = ?
-       AND (destination_country = ? OR destination_country IS NULL)
-     ORDER BY CASE WHEN destination_country IS NULL THEN 1 ELSE 0 END
-     LIMIT 1`).get(plantCode, sc, dest);
+       AND (destination_country = ? OR destination_country = '*')
+     ORDER BY CASE WHEN destination_country = '*' THEN 1 ELSE 0 END
+     LIMIT 1`).get(plantCode, sc, dest || "*");
 
   if (!row) {
     return { ok: false, error: "PLANTA_SIN_REGISTRO",

@@ -190,3 +190,112 @@ parejas en `EN_TRAMITE` mientras llegan.
 Al final, con su informe, sin mover el resto. El informe tiene que contestar
 cuatro preguntas: por qué existe la tarea, qué hay ya en el sistema (verificado,
 no supuesto), qué hay que construir, y qué no se debe tocar.
+
+
+---
+
+## Tarea 10 — Ambiente señuelo para intrusos
+
+Agregada el 2026-12-07 por instrucción del propietario, que pidió dejarla en
+cola y preguntó si es técnicamente posible.
+
+### ¿Es posible? Sí, y además es una disciplina establecida
+
+El propietario planteó que quizá nadie había pensado en esto. Conviene ser
+exacto en lugar de halagador: **se piensa desde hace décadas y tiene nombre
+propio.** Se llama *deception technology*, y las piezas que describió
+corresponden una a una a técnicas conocidas:
+
+| Lo que pidió | Cómo se llama |
+|---|---|
+| Ambiente falso que parezca el real | *honeypot* de alta interacción |
+| Datos falsos que delaten al que los use | *honeytokens* / *canary tokens* |
+| Credenciales falsas sembradas a propósito | *honeycredentials* |
+| Entretener al intruso mientras se actúa | *tarpitting*, demoras deliberadas |
+| Alerta al momento del primer contacto | lo propio del señuelo: cero falsos positivos |
+| Rastro para las autoridades | cadena de custodia del registro |
+
+Hay productos comerciales dedicados a esto. Que exista el campo no resta valor
+a la idea: **la aplicada a un ERP multi-inquilino es poco común y encaja
+especialmente bien aquí**, por una razón concreta que se explica más abajo.
+
+### Lo que lo hace especialmente adecuado para GOS
+
+Un señuelo tiene un problema clásico: distinguir al intruso del usuario
+despistado. En GOS ese problema está resuelto de antemano por el modelo
+multi-organización que ya existe.
+
+Un usuario legítimo **nunca** consulta un registro de otra organización: el
+alcance se lo impide y la interfaz no se lo ofrece. Así que un intento de
+cruzar la frontera entre organizaciones es, por construcción, **o un ataque o
+un defecto del sistema**, y las dos cosas hay que saberlas.
+
+Esa señal ya se está registrando: la tabla `tenant_access_denials` guarda cada
+intento con usuario, organización propia, organización ajena, entidad e IP.
+**El cimiento del señuelo ya está puesto**, sin haberlo diseñado para eso.
+
+### Lo que hay que construir
+
+1. **Organización señuelo.** Una organización `kind = 'SEÑUELO'` con datos
+   verosímiles y enteramente ficticios: operaciones, clientes, importes,
+   documentos. Verosímil importa: un señuelo vacío se delata en diez segundos.
+2. **Desvío en lugar de rechazo.** Hoy un cruce responde `NOT_FOUND`, que es
+   correcto y no revela nada. El señuelo invierte eso para una sesión marcada:
+   responde **datos falsos** de la organización señuelo, de modo que el intruso
+   crea que entró.
+3. **Marca de sesión.** Qué dispara el desvío: N intentos de cruce en una
+   ventana de tiempo, uso de un honeytoken, o marca manual.
+4. **Honeytokens.** Registros cebo en la organización propia que ningún flujo
+   legítimo lee. Cualquier lectura es, sin ambigüedad, acceso no autorizado.
+5. **Aislamiento real.** Y aquí está el riesgo que hay que mirar de frente.
+
+### El riesgo, dicho sin adornos
+
+**Un señuelo de alta interacción mal aislado es una vía de entrada, no una
+defensa.** Si el ambiente falso corre en el mismo proceso y la misma base que
+el real, basta un defecto en el desvío —una consulta que se escape del filtro,
+un identificador que no se traduzca— para que el intruso llegue a los datos
+verdaderos desde dentro, con sesión válida y creyéndose en un juego.
+
+Por eso el señuelo **no puede compartir base de datos con el sistema real**.
+Tiene que ser un proceso aparte, con su propia base, sin credenciales del
+entorno real, sin acceso de red hacia él, y con el desvío ocurriendo en la capa
+de entrada —no dentro de la lógica de negocio.
+
+Dicho de otro modo: el señuelo es un servicio separado que se parece a GOS, no
+un modo de GOS.
+
+### Sobre el rastreo por las autoridades
+
+Lo que el sistema puede aportar de forma legítima: registro con hora exacta,
+dirección IP, agente de usuario, credenciales usadas, qué se tocó y en qué
+orden, todo con integridad verificable para que sirva como prueba.
+
+Lo que **no** debe hacer, y conviene decirlo antes de que alguien lo pida:
+contraatacar, intentar identificar al atacante por medios propios, o acceder a
+sus sistemas. Es ilegal en Colombia y en casi todas las jurisdicciones, y
+convierte a la víctima en parte acusada. El sistema recoge pruebas; identificar
+y perseguir es de la Fiscalía y la policía judicial.
+
+### Qué se requiere antes de empezar
+
+Esta tarea va **después** de que el aislamiento entre organizaciones esté
+completo en todas las tablas, no antes. El señuelo se apoya en ese alcance: si
+el alcance real tiene fugas, el desvío del señuelo también las tendrá, y
+entonces el señuelo es el agujero.
+
+### Esfuerzo estimado
+
+| Parte | Horas |
+|---|---|
+| Servicio señuelo separado, con su base | 10 |
+| Generador de datos verosímiles | 8 |
+| Marca de sesión y desvío en la capa de entrada | 10 |
+| Honeytokens y su detección | 6 |
+| Registro con integridad verificable | 8 |
+| Alertas | 4 |
+| Pruebas de aislamiento, incluido intentar escapar del señuelo | 16 |
+| **Total** | **62** |
+
+Las 16 horas de pruebas no son adorno: son la parte que determina si el
+señuelo protege o expone.
