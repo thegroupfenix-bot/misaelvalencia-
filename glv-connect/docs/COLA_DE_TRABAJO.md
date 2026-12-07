@@ -493,3 +493,46 @@ transportadora puede estar pactado en porcentaje o en valor, y cuál manda es
 regla del negocio— y la reconciliación funciona bajo las dos lecturas.
 
 Eso vale aunque el campo termine quitándose: mientras exista, no puede mentir.
+
+
+---
+
+## GOS-33 · Soportes legales, contables y de operación
+
+**Documento propio:** `docs/SOPORTES_LEGALES_Y_FACTURACION.md`
+**Estado:** investigado y diseñado, no implementado. 232 horas estimadas.
+
+Pedido por el dueño el 2026-12-07: todos los soportes legales digitales
+contables, con diseño corporativo por empresa y zona, y carga de PDF o JPG de
+recibos de campo y facturas de terceros.
+
+### Lo que corrige una premisa
+
+La resolución de numeración de la DIAN **es de GLV, no del proveedor
+tecnológico**. El proveedor tiene una habilitación; los rangos y prefijos están
+a nombre del emisor, y el emisor sigue siendo responsable aunque contrate a un
+tercero. Por eso el control de resoluciones y consecutivos que GOS ya tiene **no
+es redundante**: es el único sitio donde se ve cuántos números quedan y si GLV y
+el proveedor se desincronizaron.
+
+### Los tres hallazgos que el dueño no había nombrado
+
+1. **Documento soporte en adquisiciones a no obligados a facturar.** GLV compra
+   ganado a productores que no facturan. Sin ese documento —XML, firma digital y
+   CUDS— **esa compra no es deducible en renta**, y es el costo más grande del
+   negocio de ganado.
+2. **Nota débito.** Nombró solo la nota crédito, y son opuestas: sin la débito,
+   un flete que subió o una diferencia de peso en el puerto no se pueden cobrar
+   sobre la factura ya emitida.
+3. **Brasil no se parece a Colombia.** La exportación exige NF-e modelo 55 con
+   CFOP 7.x, y **la mercancía no puede despacharse sin la NF-e autorizada**: no
+   es un requisito contable posterior, es requisito para que el contenedor
+   salga. El motor de documentos tiene que nacer con jurisdicción, o hay que
+   rehacerlo cuando entre Brasil.
+
+### Cuatro preguntas que quedan abiertas
+
+- ¿El proveedor tecnológico asigna el consecutivo o lo recibe?
+- ¿Descuentan facturas? (decide si hace falta RADIAN)
+- ¿La operación de Brasil ya factura por algún sistema?
+- ¿Los metadatos de GPS y fecha de los JPG se conservan o se borran?

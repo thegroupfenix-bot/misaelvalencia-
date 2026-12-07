@@ -1,0 +1,319 @@
+# GOS-33 · Soportes legales, contables y de operación
+
+**Estado:** investigado y diseñado. No implementado.
+**Origen:** instrucción del propietario del 2026-12-07.
+**Qué pidió, literal:**
+
+> «Pregunta si vamos a contratar sistema de facturación externo, por qué
+> complicarnos nosotros. Adicional, si este sistema es para después transferir
+> factura al sistema externo que cuenta con resolución de la DIAN y certificado
+> vía API, si estoy de acuerdo. Por lo demás debemos tener todos los soportes
+> legales digitales contables, desde nota crédito, recibos de caja, órdenes de
+> compra, órdenes de servicio, todo con diseño corporativo de GLV por empresa
+> de zona de acuerdo a su zona. Poder tener la opción de cargar archivos en PDF
+> o JPG de recibos de campo o facturas de terceros, etc. Investiga todo para
+> agregar todo lo que haga falta que yo no nombré.»
+
+---
+
+## 1 · Lo primero, porque corrige la premisa
+
+**La resolución de numeración de la DIAN es de GLV, no del proveedor
+tecnológico.** Esto cambia el diseño, así que va antes que todo lo demás.
+
+Lo que dice la norma, verificado en las fuentes del final:
+
+- El facturador electrónico **genera, transmite, expide, entrega y recibe** sus
+  documentos. Puede contratar un proveedor tecnológico **habilitado por la
+  DIAN**, y eso es exactamente lo que usted propone y es lo correcto.
+- **Pero el facturador sigue siendo el responsable** de su facturación aunque
+  use un tercero. La responsabilidad no se traslada con el contrato.
+- **La resolución de numeración —rangos y prefijos— está a nombre del emisor**,
+  no del proveedor. No se pierde al cambiar de proveedor, porque es de GLV.
+- El facturador **debe informar sus rangos y prefijos** al proveedor o al
+  software que use. Si el software no tiene la numeración asociada, la DIAN
+  **rechaza** las facturas con códigos como `FAB05` y `FAB19b`.
+
+### Qué significa para GOS
+
+La frase «el sistema externo que cuenta con resolución de la DIAN» no es como
+funciona: el proveedor cuenta con una **habilitación como proveedor
+tecnológico** y con su certificado de firma. La **resolución con los rangos la
+tiene GLV**.
+
+Eso tiene una consecuencia concreta y buena: **el control de resoluciones y
+consecutivos que GOS ya tiene no es redundante.** Es el único sitio donde se
+puede saber cuántos números quedan, cuándo vence la resolución y si el
+proveedor y GLV se desincronizaron. Un proveedor no le va a avisar que el rango
+se está agotando; le va a rechazar la factura número 5.001 de un rango de
+5.000.
+
+Lo que **sí** hay que decidir es quién asigna el número oficial, y hay dos
+modelos válidos. Esto no lo decido yo porque depende del contrato con el
+proveedor:
+
+| | **Modelo A — GOS asigna** | **Modelo B — el proveedor asigna** |
+|---|---|---|
+| Quién pone el consecutivo | GOS, y lo manda en el XML | El proveedor, al recibir el documento |
+| Qué guarda GOS | el número que asignó | el número que el proveedor devolvió |
+| Riesgo principal | que GOS y el proveedor se desincronicen y la DIAN rechace | que el proveedor caiga y no haya número |
+| Qué hay que construir | ya está construido | reconciliación: pedir el número y guardarlo |
+| Contingencia | GOS puede seguir con numeración de contingencia | sin proveedor no hay documento |
+
+**Recomiendo el Modelo A**, que es lo que GOS ya hace, por dos razones: la
+responsabilidad legal es de GLV de todos modos, y en una contingencia del
+proveedor la operación no se detiene. Pero el contrato del proveedor puede
+imponer el B, y entonces lo que hay que construir es la reconciliación, no la
+asignación.
+
+**Pregunta para usted:** ¿el proveedor que vayan a contratar asigna el número o
+lo recibe?
+
+---
+
+## 2 · El catálogo completo de documentos
+
+Lo que usted nombró, más lo que la norma exige y usted no nombró. La columna
+«hoy» es lo que GOS ya tiene.
+
+### 2.1 · Documentos electrónicos ante la DIAN
+
+| Documento | Para qué | Hoy en GOS |
+|---|---|---|
+| **Factura electrónica de venta** | la venta | sí, con resoluciones y consecutivos |
+| **Nota crédito electrónica** | anular o rebajar una factura | parcial: el estado existe, el documento no |
+| **Nota débito electrónica** | **cobrar de más sobre una factura ya emitida** | **no** |
+| **Documento soporte en adquisiciones a no obligados a facturar** | **comprar a quien no factura** | **no** |
+| **Documento soporte de pago de nómina electrónica** | deducir la nómina en renta | no |
+| **RADIAN** | registrar la factura como título valor | no |
+| **Documento equivalente / tiquete POS** | venta al detal | no, y probablemente no aplica |
+
+Tres de esos merecen explicación porque usted no los nombró y dos son los más
+importantes de toda esta lista para GLV.
+
+**El documento soporte en adquisiciones a no obligados a facturar es el que más
+le falta.** GLV compra ganado en pie a fincas y productores. Un ganadero que no
+es responsable de facturar **no emite factura**, y sin documento soporte **esa
+compra no es deducible en renta**. Es el costo más grande del negocio de ganado
+y es el que se puede perder entero por no tener el documento.
+
+Requisitos que encontré: debe llamarse expresamente así, generarse en **XML**,
+llevar **firma digital** y el **CUDS** (Código Único de Documento Soporte). O
+sea: no es un PDF que se arma en una plantilla. Va por el mismo proveedor
+tecnológico que las facturas.
+
+**La nota débito** la nombró solo como nota crédito, y son opuestas: la crédito
+baja el valor de una factura ya emitida, la débito lo sube. Sin la débito, un
+flete que subió después de facturar o una diferencia de peso en el puerto no
+tienen cómo cobrarse sobre la factura original.
+
+**RADIAN** registra la factura como título valor, que es lo que permite
+negociarla o descontarla en un banco. Si GLV alguna vez va a factoring —cobrar
+hoy una factura a 90 días— sin RADIAN esa factura no es negociable. **Pregunta:
+¿descuentan facturas o lo han pensado?**
+
+### 2.2 · Soportes contables internos
+
+No van a la DIAN, pero son los que sostienen la contabilidad y una auditoría.
+
+| Documento | Para qué | Hoy |
+|---|---|---|
+| **Recibo de caja** | ingreso de dinero | no |
+| **Comprobante de egreso** | **salida de dinero** | no |
+| **Orden de compra** | compromiso de compra | sí, en el módulo de compras |
+| **Orden de servicio** | contratación de un servicio | no |
+| **Remisión / entrega** | **que la mercancía salió** | no |
+| **Acta de recibo o conformidad** | **que el cliente la recibió conforme** | no |
+| **Nota de ajuste de inventario** | mermas, sobrantes, reclasificaciones | parcial: hay movimientos, no documento |
+| **Comprobante de diario** | asiento manual | no |
+| **Certificado de retención en la fuente** | **el cliente lo exige cada año** | no |
+| **Certificados de reteIVA y reteICA** | igual | no |
+| **Conciliación bancaria** | cuadrar el extracto | no |
+| **Legalización de anticipo** | cerrar un anticipo de flete | sí, en torre de control |
+
+Los que marqué en negrita son los que usted no nombró y que hacen falta de
+verdad:
+
+- **El comprobante de egreso** es el par del recibo de caja. Sin él, el dinero
+  entra documentado y sale sin documentar.
+- **La remisión y el acta de recibo** son los que defienden a GLV en un
+  reclamo: sin acta, «llegó con menos peso» no tiene contra qué compararse.
+- **Los certificados de retención** los pide cada cliente en febrero o marzo.
+  Hacerlos a mano para cien clientes es una semana de trabajo al año.
+
+### 2.3 · Documentos de la exportación
+
+Estos ya existen en parte en GOS como SCO, FCO y SPA, y conviene verlos juntos
+porque un embarque no sale sin ellos:
+
+| Documento | Hoy |
+|---|---|
+| Factura comercial | sí |
+| Lista de empaque (*packing list*) | no |
+| Certificado de origen | no |
+| Conocimiento de embarque (BL) o guía aérea | parcial: hay campo de referencia |
+| Certificado zoosanitario o fitosanitario | parcial, en el módulo de sanidad |
+| Certificación halal, kósher o GACC | parcial, en carnes |
+| Póliza de seguro de la carga | no |
+| Declaración de exportación (DEX) | no |
+| **Declaración de cambio por exportación de bienes** | **no** |
+
+**La declaración de cambio no la nombró y es obligatoria.** Toda exportación de
+bienes desde Colombia obliga a reintegrar las divisas por el mercado cambiario
+y a declararlo ante el Banco de la República. No es un documento de la DIAN y
+se olvida justamente por eso.
+
+### 2.4 · Brasil, que es de donde exportan la mayor parte
+
+Esto lo investigué porque usted dijo que exportan la mayor parte desde Brasil y
+que el sistema lo van a usar funcionarios brasileños, puertos de Brasil y
+operadores navieros. **Brasil no se parece a Colombia en nada de esto:**
+
+- La exportación de mercancía exige **NF-e modelo 55** con **CFOP que empieza
+  en 7** —típicamente 7.101 o 7.102—. Y lo más importante para la operación:
+  **la mercancía no puede despacharse sin la NF-e autorizada.** No es un
+  requisito contable posterior, es un requisito para que el contenedor salga.
+- La exportación de **servicios** va por **NFS-e**, que es otro documento, y
+  es obligatoria desde enero de 2026.
+- Hay cambios de la reforma tributaria con campos nuevos en la NF-e durante la
+  transición 2026–2033, y una fecha de agosto de 2026 para la obligatoriedad de
+  las reglas nuevas. Esa fecha hay que verificarla: la fuente es un boletín de
+  un estudio jurídico, no la Receita.
+
+**Consecuencia de diseño:** el módulo de documentos **no puede asumir el
+esquema colombiano.** Un documento pertenece a una **jurisdicción**, y la
+jurisdicción decide qué tipos existen, qué campos son obligatorios y contra qué
+autoridad se transmite. Si se construye primero para Colombia y después se
+«agrega Brasil», hay que rehacerlo.
+
+**Pregunta:** ¿la operación de Brasil ya factura por algún sistema, o eso
+también entraría a GOS?
+
+---
+
+## 3 · Lo que usted pidió y hay que diseñar
+
+### 3.1 · Diseño corporativo por empresa y por zona
+
+> «todo con diseño corporativo de GLV por empresa de zona de acuerdo a su zona»
+
+Lo leo así: hay varias empresas del grupo, cada una opera una zona, y cada
+documento tiene que salir con la identidad de la empresa que lo emite.
+
+Lo que eso implica, y es más que un logo:
+
+- **Entidad emisora** con razón social, NIT, dirección, teléfono, régimen
+  tributario y resolución de la DIAN propia. Esto ya existe parcialmente como
+  `legal_entities` en finanzas.
+- **Zona** asociada a la entidad: cada zona puede tener su puerto, su moneda de
+  trabajo y su juego de plantillas.
+- **Plantilla por tipo de documento y por entidad.** No una plantilla con el
+  logo cambiado: un documento de Brasil lleva otros campos obligatorios que uno
+  de Colombia.
+- **Consecutivo independiente por entidad y por tipo.** Dos empresas del grupo
+  no pueden compartir numeración, y la factura y el recibo de caja tampoco.
+- **Lo emitido no cambia cuando cambia la plantilla.** Es la misma regla que ya
+  rige en el tarifario portuario: toda liquidación guarda copia de la tarifa con
+  que se calculó. Si se rediseña el membrete, los documentos de hace un año
+  tienen que seguir viéndose como salieron.
+
+### 3.2 · Cargar PDF y JPG de recibos de campo y facturas de terceros
+
+> «poder tener la opción de cargar archivos en PDF o JPG de recibos de campo o
+> facturas de terceros»
+
+Esto es lo más fácil de hacer mal, así que va con lo que hace falta de verdad:
+
+- **Tipo verificado por contenido, no por extensión.** Un `.pdf` puede ser
+  cualquier cosa. Se comprueban los bytes iniciales.
+- **Huella SHA-256 del archivo al subirlo.** Sin eso, un soporte se puede
+  reemplazar después por otro y nadie lo nota. Es el mismo razonamiento de la
+  huella de los documentos comerciales que ya existe.
+- **Tamaño máximo y conteo máximo por documento**, o un teléfono con la cámara
+  en máxima resolución llena el disco en una semana.
+- **Quién subió qué y cuándo**, en auditoría.
+- **No se borra, se anula.** Un soporte contable que desaparece es un problema
+  en una revisión. Se marca anulado con motivo y queda.
+- **Los metadatos del JPG tienen GPS y fecha.** Para un recibo de campo eso es
+  valioso —prueba dónde se pesó— y para otra cosa es un dato personal que se
+  está guardando sin querer. **Pregunta: ¿los conservamos o los borramos?**
+- **Qué se hace cuando el soporte contradice el documento.** Un recibo de campo
+  que dice 24.800 kg contra una remisión de 25.000: el sistema puede avisar, y
+  avisar sin umbral es ruido. Ese umbral es el mismo defecto 37 que quedó
+  pendiente de su decisión.
+
+---
+
+## 4 · Lo que recomiendo construir, en orden
+
+El orden es por lo que cuesta no tenerlo, no por lo que cuesta hacerlo.
+
+| # | Qué | Por qué primero | Horas |
+|---|---|---|---|
+| 1 | **Documento soporte en adquisiciones a no obligados** | sin él la compra de ganado no es deducible; es el costo más grande | 24 |
+| 2 | **Nota crédito y nota débito electrónicas** | sin ellas una factura emitida no se corrige | 20 |
+| 3 | **Motor de documentos con plantillas por entidad y zona** | es la base de todo lo demás; hacerlo después obliga a rehacer | 32 |
+| 4 | **Adjuntos con huella, tipo verificado y auditoría** | lo pidió explícitamente y es independiente del resto | 16 |
+| 5 | **Recibo de caja y comprobante de egreso** | el dinero entra y sale documentado | 14 |
+| 6 | **Remisión y acta de recibo** | es la defensa en un reclamo de peso o calidad | 12 |
+| 7 | **Orden de servicio** | compras ya tiene orden de compra; los servicios no | 10 |
+| 8 | **Certificados de retención** | una semana de trabajo manual al año | 12 |
+| 9 | **Transmisión al proveedor tecnológico por API** | depende de qué proveedor; sin contrato no se puede cerrar | 24 |
+| 10 | **Jurisdicción Brasil: NF-e y NFS-e** | la mercancía no sale sin NF-e autorizada | 40 |
+| 11 | **Declaración de cambio por exportación** | obligatoria y se olvida | 12 |
+| 12 | **RADIAN** | solo si van a descontar facturas | 16 |
+| | **Total** | | **232** |
+
+El 9 es el único que no se puede empezar sin una decisión suya: **qué proveedor
+tecnológico.** Cada uno tiene su API y su propio juego de códigos de error, y
+construir contra un proveedor genérico produce una capa de abstracción que no
+le sirve a ninguno.
+
+---
+
+## 5 · Lo que hay que verificar con su contador antes de construir
+
+No soy su asesor tributario y varias de estas fuentes son blogs comerciales de
+proveedores de software, no normas. Lo digo claro porque construir sobre una
+guía comercial equivocada cuesta más que preguntar:
+
+1. **Cuál resolución rige hoy.** La Resolución 000165 de 2023 fue **compilada**
+   en la Resolución Única 000227 de 2025, que reúne 733 artículos de 69
+   resoluciones. Las fuentes **no coinciden** en la fecha exacta de entrada en
+   vigencia —unas dicen 25 de septiembre de 2025, otras el 26, otras octubre— y
+   algunos artículos entran a regir el 1 de enero de 2026. Hay que leerlo en el
+   normograma oficial.
+2. **Si GLV está obligada a nómina electrónica**, y desde cuándo.
+3. **Si el documento soporte aplica** a su forma de comprar ganado, y qué pasa
+   con las compras ya hechas sin él.
+4. **Si hace falta numeración de contingencia** autorizada previamente, para el
+   caso de que el proveedor caiga.
+5. **Cuánto tiempo hay que conservar** cada soporte. En Colombia son años, y
+   eso decide si los adjuntos van en la base o en almacenamiento aparte.
+6. **Para Brasil:** si la operación ya factura allá y con qué sistema.
+
+---
+
+## 6 · Fuentes
+
+Marcadas por calidad, porque no todas valen lo mismo.
+
+**Oficiales:**
+- [Resolución 000227 de 2025 — normograma DIAN](https://normograma.dian.gov.co/dian/compilacion/docs/resolucion_dian_0227_2025.htm)
+- [Resolución 000042 de 2020 — DIAN](https://www.dian.gov.co/normatividad/Normatividad/Resoluci%C3%B3n%20000042%20de%2005-05-2020.pdf)
+- [Resolución 000085 de 2022 — DIAN](https://www.dian.gov.co/normatividad/Normatividad/Resoluci%C3%B3n%20000085%20de%2008-04-2022.pdf)
+- [Catálogo de proveedores tecnológicos habilitados — DIAN](https://micrositios.dian.gov.co/sistema-de-facturacion-electronica/proveedores-tecnologicos/)
+- [NFS-e obligatoria desde enero de 2026 — Ministerio de Hacienda de Brasil](https://www.gov.br/fazenda/pt-br/assuntos/noticias/2025/agosto/a-partir-de-janeiro-de-2026-a-nota-fiscal-de-servico-eletronica-nfs-e-sera-obrigatoria-a-fim-de-simplificar-cotidiano-das-empresas)
+
+**Secundarias, útiles pero a verificar:**
+- [Resolución 165 de 2023, análisis — Actualícese](https://actualicese.com/resolucion-165-del-01-11-2023/)
+- [Documentos electrónicos para no obligados a facturar](https://facturo.com.co/documentos-electronicos-cuales-son-obligatorios-para-los-no-obligados-a-facturar/)
+- [Proveedor tecnológico DIAN: qué es y cómo cambiar](https://tecnoticscontable.com/blog/proveedor-tecnologico-dian)
+- [Resolución 000227, impacto en empresas — NumRot](https://www.numrot.com/dian-unifica-su-normativa-todo-sobre-la-resolucion-000227-y-como-impacta-la-operacion-de-su-empresa/)
+- [Nota fiscal de exportación — FazComex](https://www.fazcomex.com.br/npe/nota-fiscal-de-exportacao-guia-definitivo/)
+- [Nuevas reglas de la NF-e desde agosto de 2026 — RP Law](https://rplaw.com.br/informativo/informe-tributario-novas-regras-da-nf-e-entram-em-vigor-em-agosto-de-2026-e-exigem-adequacao-dos-sistemas-de-faturamento/)
+
+**Material comercial de proveedores de software**, que coincide entre sí pero
+tiene interés en vender: las guías de Highteck, Facele, Alegra, Syscafe y
+Siempre al Día. Sirvieron para orientar la búsqueda, no para fijar un
+requisito.
