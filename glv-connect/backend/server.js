@@ -82,11 +82,30 @@ const livestockRouter     = require("./routes/livestock");
 
 const app = express();
 
-// Log every request so we can confirm Express is receiving traffic
-app.use((req, _res, next) => {
-  console.log(`→ ${req.method} ${req.path}`);
-  next();
-});
+// Registro de peticiones, para confirmar que Express recibe tráfico.
+//
+// Silenciado bajo el corredor de pruebas, y no por pulcritud de la salida.
+// `node --test` ejecuta cada archivo en un proceso hijo que le devuelve los
+// resultados como marcos serializados con V8 **por stdout** —de ahí el valor
+// "child-v8" de NODE_TEST_CONTEXT—. Un console.log de la aplicación escribe
+// en ese mismo flujo, así que cientos de líneas de petición se intercalan con
+// los marcos y el corredor acaba leyendo un trozo que no puede deserializar:
+//
+//   Unable to deserialize cloned data due to invalid or unsupported version.
+//
+// El síntoma es desconcertante porque no tiene relación con el contenido de la
+// prueba: todas las subpruebas pasan y el archivo entero se reporta como
+// fallido. Veintidós archivos de prueba importan este módulo, así que el suite
+// cambiaba de resultado entre corridas —entre cinco y diez archivos caídos al
+// azar— y no servía como control de nada.
+const UNDER_TEST_RUNNER = !!process.env.NODE_TEST_CONTEXT;
+
+if (!UNDER_TEST_RUNNER) {
+  app.use((req, _res, next) => {
+    console.log(`→ ${req.method} ${req.path}`);
+    next();
+  });
+}
 
 const IS_PRODUCTION = (process.env.NODE_ENV || "").toLowerCase() === "production";
 
@@ -241,6 +260,25 @@ if (require.main === module) {
 
 module.exports = app;
 
+// ─── Tareas de arranque del servidor real ────────────────────────────────────
+//
+// Van dentro del guardia a propósito. Estaban fuera, de modo que cualquier
+// prueba que importara la app las programaba, y disparaban 5 y 15 segundos
+// después —ya terminada la prueba— haciendo trabajo asíncrono contra R2 y la
+// base de datos.
+//
+// Eso producía el error "A resource generated asynchronous activity after the
+// test ended", que a su vez corrompía la comunicación entre el corredor de
+// pruebas y sus procesos hijos ("Unable to deserialize cloned data") y hacía
+// fallar archivos de prueba completos, al azar y sin relación con su
+// contenido. Nueve archivos de prueba requieren este módulo, así que el suite
+// cambiaba de resultado entre corridas y no servía como control.
+//
+// Un programador de respaldos y una reconciliación de medios son tareas del
+// servidor en ejecución. Una prueba que importa la app no tiene por qué
+// ejecutarlas.
+if (require.main === module) {
+
 // Start backup scheduler (only if R2 configured) — 5s after start
 setTimeout(() => {
   const backup = require("./services/backup");
@@ -311,3 +349,5 @@ setTimeout(async () => {
     console.warn("[startup-reconcile] Error during auto-reconcile:", e.message);
   }
 }, 15000);
+
+} // fin de las tareas de arranque

@@ -804,3 +804,78 @@ endpoints existen, que no responden sin autenticación, que exigen el permiso
 correcto, que las reglas de negocio llegan intactas por HTTP, y que un
 identificador no numérico o un cuerpo vacío no tumban el servidor con los otros
 siete módulos dentro.
+
+
+---
+
+## 9. El suite de pruebas no era confiable, y por qué
+
+Hallazgo del 2026-12-07, mientras se verificaba que las rutas nuevas no
+rompieran nada.
+
+### El síntoma
+
+Entre cinco y diez archivos de prueba se reportaban como fallidos en cada
+corrida, **y no eran los mismos archivos.** Un archivo daba 19 pruebas pasadas
+y cero fallos en un intento y 1 pasada con 1 fallo en el siguiente, sin cambiar
+una línea. El error, siempre el mismo:
+
+```
+Unable to deserialize cloned data due to invalid or unsupported version.
+  #processRawBuffer (node:internal/test_runner/runner:354:20)
+```
+
+Desconcertante, porque **todas las subpruebas pasaban** y el archivo entero
+se reportaba caído.
+
+### La causa
+
+`node --test` ejecuta cada archivo en un proceso hijo que devuelve los
+resultados como marcos serializados con V8 **por stdout**. Lo confirma el
+propio valor de la variable que el corredor pone en el hijo:
+`NODE_TEST_CONTEXT = "child-v8"`.
+
+`server.js` tenía un registrador de peticiones que escribía
+`console.log` en **cada** petición HTTP. Veintidós archivos de prueba importan
+`server.js`. Cientos de líneas `→ POST /auth/login` se intercalaban con los
+marcos serializados en el mismo flujo, y tarde o temprano el corredor leía un
+trozo que no podía deserializar y abortaba el archivo.
+
+Qué archivos caían dependía de la temporización, no del contenido. De ahí que
+cambiara entre corridas.
+
+### El arreglo
+
+El registrador queda silenciado cuando `process.env.NODE_TEST_CONTEXT` está
+presente. Nueve archivos que fallaban al azar pasan ahora **256 de 256 pruebas
+en tres corridas consecutivas**.
+
+### Lo que esto significaba
+
+Esas 256 pruebas **no se estaban contando**: el archivo moría antes de
+reportarlas. El suite no solo era inestable, estaba ocultando pruebas, y un
+fallo real en cualquiera de esos nueve archivos habría quedado indistinguible
+del ruido.
+
+Mientras duró, cualquier afirmación de la forma "el suite pasa menos ocho
+fallos preexistentes" era más débil de lo que parecía: ocho de los que caían
+eran ruido, pero un noveno real no se habría podido ver.
+
+### Segundo arreglo, del mismo tipo
+
+Dos `setTimeout` de nivel de módulo en `server.js` —el programador de respaldos
+a los 5 segundos y la reconciliación de medios de R2 a los 15— estaban **fuera**
+del guardia `require.main === module`. Cualquier prueba que importara la app los
+programaba, y disparaban ya terminada la prueba, haciendo trabajo asíncrono
+contra R2 y la base de datos. Node lo reportaba como *"A resource generated
+asynchronous activity after the test ended"*.
+
+No era la causa del problema anterior, pero es un defecto real: un programador
+de respaldos es tarea del servidor en ejecución, no de una prueba que importa
+la app. Ya van dentro del guardia.
+
+### Regla que conviene mantener
+
+**Nada de la aplicación debe escribir en stdout durante las pruebas.** El
+corredor usa ese flujo. Para depurar desde una prueba, `console.error`, que va
+por stderr y no interfiere.
