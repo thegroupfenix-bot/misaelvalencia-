@@ -83,6 +83,85 @@ router.get("/price-matrix", verCom, (req, res) => {
 });
 
 // POST /commercial/price-matrix  (level >= 70 = COMMERCIAL_DIRECTOR+)
+// ─── La validación de la matriz, en UN solo sitio ───────────────────────────
+//
+// EL DEFECTO QUE CIERRA
+//
+// `POST /price-matrix` validaba con cuidado: base_cost número >= 0,
+// target_margin entre 0 y 0,99. `PATCH /price-matrix/:id` validaba SOLO
+// `status`, y recalculaba el precio de venta desde el estado fusionado.
+//
+// Con eso, el precio autorizado de una ruta se podía dejar así —medido, no
+// supuesto:
+//
+//   target_margin = 1      ->  sale_price = Infinity, y SQLite lo guarda
+//   target_margin = 1.5    ->  sale_price = -20, un precio negativo
+//   base_cost = -1000      ->  todo negativo
+//   base_cost = "abc"      ->  "abc" + 0 + 0 + 0 = "abc000", NaN, guarda NULL
+//   target_margin = null   ->  1 - null = 1, vende al costo sin un solo error
+//
+// Y `calculate` dice, con razón, que "todos los valores de precio salen
+// exclusivamente de la matriz autorizada". Así que esos números pasaban a las
+// cotizaciones del cliente.
+//
+// La validación no FALTABA en el código: faltaba en uno de los dos caminos.
+// Por eso se extrae en lugar de copiarse: dos copias de la misma regla es
+// exactamente cómo apareció esta diferencia.
+const CAMPOS_COSTO = ["base_cost", "freight_cost", "insurance_cost", "operational_cost"];
+
+function validarMatriz(m) {
+  for (const c of CAMPOS_COSTO) {
+    const v = m[c];
+    if (v === undefined || v === null) {
+      // base_cost es obligatorio; los otros tres tienen 0 por omisión, así que
+      // si llegan nulos en un PATCH es porque alguien los borró a propósito.
+      if (c === "base_cost") return `${c} es obligatorio.`;
+      continue;
+    }
+    if (typeof v !== "number" || !Number.isFinite(v)) {
+      return `${c} debe ser un número (llegó ${JSON.stringify(v)}).`;
+    }
+    if (v < 0) return `${c} no puede ser negativo.`;
+  }
+  const tm = m.target_margin;
+  if (typeof tm !== "number" || !Number.isFinite(tm) || tm < 0 || tm >= 1) {
+    return "target_margin debe estar entre 0 y 0.99 (porcentaje decimal).";
+  }
+  return null;
+}
+
+// El precio de venta y el mínimo, derivados. Nunca vienen del cliente.
+//
+// El costo total se suma en unidades menores enteras: los cuatro componentes
+// son columnas REAL y sumarlos con `+` arrastra el error de cada uno.
+//
+// El precio unitario SÍ se queda con seis decimales, y eso es a propósito: un
+// precio por kilo puede valer legítimamente menos de un centavo, y redondearlo
+// al exponente de la moneda lo convertiría en cero. Lo que tiene que caer en
+// el exponente es el TOTAL de la línea, y de eso se encarga `lineTotal` al
+// cotizar.
+//
+// El 1,01 del mínimo autorizado es una REGLA DE NEGOCIO escrita en el código:
+// "el mínimo es el costo más 1%". No la cambio —no sé si ese 1% es lo que el
+// dueño quiere— pero queda nombrada en lugar de ser un número suelto.
+const RECARGO_MINIMO = 1.01;
+
+function derivarPrecios(m, moneda) {
+  // `sumRates` y no `sum`: estos cuatro son PRECIOS UNITARIOS, no importes.
+  // `sum` redondea al exponente de la moneda, y con eso un costo legítimo de
+  // 0,0042 dólares por kilo se convierte en cero y el precio de venta de la
+  // ruta queda en cero. Me pasó al escribir esto, y lo detectó una prueba.
+  const costoTotal = M.sumRates(CAMPOS_COSTO.map(c => m[c]), moneda);
+  const venta = parseFloat((costoTotal / (1 - m.target_margin)).toFixed(6));
+  const minimo = parseFloat((costoTotal * RECARGO_MINIMO).toFixed(6));
+  if (!Number.isFinite(venta) || !Number.isFinite(minimo)) {
+    // No debería ocurrir con la validación delante, pero si ocurre es mejor
+    // que se caiga que guardar Infinity como el precio autorizado de una ruta.
+    throw new Error(`Precio derivado no finito (venta ${venta}, mínimo ${minimo})`);
+  }
+  return { costoTotal, venta, minimo };
+}
+
 router.post("/price-matrix", crear70, (req, res) => {
   try {
     const {
@@ -98,17 +177,12 @@ router.post("/price-matrix", crear70, (req, res) => {
     if (!VALID_INCOTERMS.includes(incoterm)) {
       return res.status(400).json({ error: `Incoterm inválido. Válidos: ${VALID_INCOTERMS.join(", ")}` });
     }
-    if (typeof base_cost !== "number" || base_cost < 0) {
-      return res.status(400).json({ error: "base_cost debe ser un número >= 0." });
-    }
-    if (typeof target_margin !== "number" || target_margin < 0 || target_margin >= 1) {
-      return res.status(400).json({ error: "target_margin debe estar entre 0 y 0.99 (porcentaje decimal)." });
-    }
+    const campos = { base_cost, freight_cost, insurance_cost, operational_cost, target_margin };
+    const malo = validarMatriz(campos);
+    if (malo) return res.status(400).json({ error: malo });
 
     // Backend calculates sale_price and min_authorized_price — never from client
-    const totalCost = base_cost + (freight_cost || 0) + (insurance_cost || 0) + (operational_cost || 0);
-    const sale_price = parseFloat((totalCost / (1 - target_margin)).toFixed(6));
-    const min_authorized_price = parseFloat((totalCost * 1.01).toFixed(6));
+    const { venta: sale_price, minimo: min_authorized_price } = derivarPrecios(campos, currency);
 
     const result = db.prepare(`
       INSERT INTO commercial_price_matrix
@@ -155,10 +229,16 @@ router.patch("/price-matrix/:id", editar70, (req, res) => {
     }
 
     // Recalculate derived fields from merged state
+    //
+    // Se valida el ESTADO FUSIONADO, no el cuerpo de la petición: un PATCH que
+    // solo manda `target_margin` tiene que validarse contra los costos que ya
+    // están guardados, porque el precio se deriva de los dos juntos.
     const merged = { ...existing, ...req.body };
-    const totalCost = merged.base_cost + merged.freight_cost + merged.insurance_cost + merged.operational_cost;
-    const sale_price = parseFloat((totalCost / (1 - merged.target_margin)).toFixed(6));
-    const min_authorized_price = parseFloat((totalCost * 1.01).toFixed(6));
+    const malo = validarMatriz(merged);
+    if (malo) return res.status(400).json({ error: malo });
+
+    const { venta: sale_price, minimo: min_authorized_price } =
+      derivarPrecios(merged, merged.currency);
     sets.push("sale_price = ?", "min_authorized_price = ?", "updated_at = datetime('now')");
     params.push(sale_price, min_authorized_price, req.params.id);
 
@@ -516,12 +596,16 @@ router.post("/quotes/:id/calculate", crear40, (req, res) => {
     const insurance_cost     = matrix.insurance_cost;
     const operational_cost   = matrix.operational_cost;
 
-    // Los cuatro costos son columnas REAL. Sumarlos con `+` acumula el error
-    // de cada uno; se suman en unidades menores enteras y se redondea una sola
-    // vez, con el exponente de la moneda.
-    const total_cost_per_unit = M.toDecimal(M.sum(
-      [base_cost, freight_cost, insurance_cost, operational_cost]
-        .map(v => M.fromDecimal(v || 0, moneda)), moneda));
+    // Los cuatro costos son columnas REAL y sumarlos con `+` acumula el error
+    // de cada uno. Se suman con `sumRates` y NO con `sum`, porque son precios
+    // UNITARIOS y no importes: `sum` redondea al exponente de la moneda, y con
+    // eso un costo legítimo de 0,0042 dólares por kilo se vuelve cero.
+    //
+    // Esa es la versión corregida. La primera que escribí usaba `sum` y tenía
+    // exactamente ese defecto; lo encontró una prueba del precio unitario que
+    // había escrito para otra cosa.
+    const total_cost_per_unit = M.sumRates(
+      [base_cost, freight_cost, insurance_cost, operational_cost], moneda);
 
     const target_margin      = matrix.target_margin;
     const price_per_unit     = matrix.sale_price;

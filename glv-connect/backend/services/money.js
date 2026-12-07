@@ -669,6 +669,38 @@ function marginPct(revenue, cost) {
   return Number(divRound(profit * 10000n, BigInt(r.minor), ROUND.HALF_UP)) / 100;
 }
 
+// ─── Tasas y precios unitarios: NO son importes ─────────────────────────────
+//
+// LA DISTINCIÓN QUE ESTO EXISTE PARA MARCAR
+//
+// Un importe se liquida: tiene que caer en el exponente de su moneda, porque
+// no se puede facturar medio centavo. Un precio unitario NO se liquida: se
+// multiplica por una cantidad y es el PRODUCTO el que se liquida.
+//
+// Por eso un costo de 0,0042 dólares por kilo es perfectamente legítimo, y
+// 0,0042 × 250.000 kg = 1.050,00 es un importe exacto.
+//
+// Lo aprendí rompiéndolo. Sumé los cuatro costos unitarios de la matriz de
+// precios con `sum`, que redondea al exponente de la moneda, y un costo de
+// 0,0042 por kilo se convirtió en CERO. El precio de venta de esa ruta quedó
+// en cero y la prueba que lo detectó la había escrito yo mismo diez minutos
+// antes para otra cosa.
+//
+// Así que las tasas se suman a `exponent + scale` —seis decimales extra por
+// omisión, los mismos que usa `lineTotal` para el precio unitario— y el
+// redondeo al exponente ocurre una sola vez, al calcular el total de la línea.
+function sumRates(values, currency = DEFAULT_CURRENCY, scale = RATE_SCALE) {
+  const info = currencyInfo(currency);
+  const escala = info.exponent + scale;
+  let acc = 0n;
+  for (const v of values) {
+    acc += decimalToMinorBig(v == null ? 0 : v, escala, ROUND.HALF_UP, info.code);
+  }
+  // Se devuelve decimal, no Money: un Money a esta escala mentiría sobre lo
+  // que es, porque `minor` dejaría de ser unidades menores de la moneda.
+  return Number(acc) / Number(pow10(escala));
+}
+
 // ─── Agregados que vienen de SQL ────────────────────────────────────────────
 //
 // EL PROBLEMA QUE RESUELVE
@@ -716,7 +748,7 @@ function roundAggregate(value, currency = DEFAULT_CURRENCY) {
 
 module.exports = {
   CURRENCIES, DEFAULT_CURRENCY, RATE_SCALE, ROUND, MoneyError,
-  roundAggregate,
+  roundAggregate, sumRates,
   currencyInfo, isMoney,
   fromDecimal, fromMinor, zero, coerce,
   toDecimal, toMinor, toString, format,
