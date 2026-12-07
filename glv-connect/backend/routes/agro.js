@@ -9,6 +9,7 @@ const { requirePerm }  = require("../services/permissionAccess");
 const { audit, send, guard } = require("./_helpers");
 const ag = require("../services/agribusiness");
 const ec = require("../services/entityCreate");
+const mag = require("../services/magnitud");
 
 const M = "agro";
 
@@ -52,10 +53,33 @@ router.post("/costings", requirePerm(M, "CREAR"), guard((req, res) => {
   const calculo = ag.computeCosting(req.body || {});
   if (calculo.ok === false) return send(res, calculo);
 
+  // ─── GOS-37 · El aviso de magnitud, defecto 37 ───────────────────────────
+  //
+  // Se calcula ANTES de guardar, porque después el propio registro entraría en
+  // la historia y se compararía consigo mismo: un error de 15.000 toneladas
+  // subiría la referencia y se avisaría menos de lo que debe.
+  //
+  // Avisa, NO bloquea. El dueño pidió avisar, y 15.000 toneladas es un
+  // granelero completo: bloquearlo detendría la operación por un dato
+  // correcto.
+  const magnitud = mag.magnitudDeCosteo({
+    productId: req.body?.product_id ?? null,
+    quantityT: req.body?.quantity_t,
+  });
+
   const r = ec.saveCosting(req.body, req.user?.id, calculo);
-  if (r.ok) audit(req, "AGRO_COSTEO_GUARDADO", "agro_costings", r.id,
-                  { code: r.costing_code });
-  send(res, r.ok ? { ...r, costing: calculo } : r);
+  if (r.ok) {
+    audit(req, "AGRO_COSTEO_GUARDADO", "agro_costings", r.id,
+          { code: r.costing_code,
+            // El aviso queda en auditoría cuando salta: si alguien guardó un
+            // costeo con una cantidad rara y la aprobó de todos modos, eso
+            // tiene que poder verse después.
+            aviso_magnitud: magnitud.aviso?.tipo || null });
+  }
+  send(res, r.ok
+    ? { ...r, costing: calculo, warnings: magnitud.aviso ? [magnitud.aviso] : [],
+        magnitud }
+    : r);
 }));
 
 router.get("/costings", requirePerm(M, "VER"), guard((req, res) => {

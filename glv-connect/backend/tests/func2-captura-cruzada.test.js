@@ -395,33 +395,83 @@ describe("fechas invertidas entre dos casillas", () => {
 // pasar en silencio junto a otra de 15.
 
 describe("la cantidad en la unidad equivocada", () => {
-  test("DEFECTO 37: un costeo de 15 000 t se guarda igual que uno de 15, sin aviso",
+  // DEFECTO 37 — CERRADO el 2026-12-07, con decisión del dueño.
+  //
+  // Era el único de su grupo que no se podía cerrar sin él, porque «fuera de lo
+  // normal» depende del negocio: 15.000 toneladas es un granelero completo.
+  // Aprobó avisar cuando una cantidad sea diez veces la habitual de los últimos
+  // seis meses de ese producto.
+  //
+  // Tres cosas se hicieron distinto de su enunciado, y están probadas una por
+  // una en tests/magnitud.test.js: mediana en lugar de promedio —el promedio se
+  // lo lleva el mismo valor atípico que se busca—, aviso en las DOS direcciones
+  // —diez veces menor es el mismo error con el cero del otro lado— y silencio
+  // explícito cuando no hay historia suficiente.
+  // Productos agro REALES de la siembra. Antes usaba id inventados —4242,
+  // 4343— y violaban la clave externa con un 500: el aviso de magnitud exige
+  // historia del MISMO producto, así que hacen falta productos distintos para
+  // que las historias no se mezclen entre pruebas.
+  const [PROD_A, PROD_B, PROD_C] = db.prepare(
+    "SELECT id FROM agro_products ORDER BY id LIMIT 3").all().map(r => r.id);
+
+  test("DEFECTO 37 cerrado: hay canal de avisos en la respuesta", async () => {
+    // Lo que la prueba original afirmaba era la ausencia del canal:
+    // `assert.ok(!("warnings" in r.body))`. Ahora existe.
+    const r = await call("POST", "/agro/costings", { token: ADMIN.token, body: {
+      quantity_t: 15, fobUsdT: 420, freightUsdT: 55, incoterm: "FOB",
+      trm: 4200, tariffPct: 5, vatPct: 19 }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.ok(Array.isArray(r.body.warnings), "debe haber canal de avisos");
+    assert.ok(r.body.magnitud, "y el detalle de la comparación, para poder explicarlo");
+  });
+
+  test("DEFECTO 37 cerrado: sin historia suficiente no inventa una alarma",
     async () => {
-      const grande = await call("POST", "/agro/costings", { token: ADMIN.token, body: {
+      // Con pocos costeos de un producto, cualquier estadística es ruido. Se
+      // responde que no hay con qué comparar, que es distinto de decir que
+      // está bien.
+      const r = await call("POST", "/agro/costings", { token: ADMIN.token, body: {
         quantity_t: 15000, fobUsdT: 420, freightUsdT: 55, incoterm: "FOB",
         trm: 4200, tariffPct: 5, vatPct: 19 }});
-      assert.equal(grande.status, 200, JSON.stringify(grande.body));
-      const chico = await call("POST", "/agro/costings", { token: ADMIN.token, body: {
-        quantity_t: 15, fobUsdT: 420, freightUsdT: 55, incoterm: "FOB",
-        trm: 4200, tariffPct: 5, vatPct: 19 }});
-      assert.equal(chico.status, 200);
-      // Ninguna de las dos respuestas menciona la diferencia de magnitud.
-      for (const r of [grande, chico]) {
-        assert.ok(!("warnings" in r.body), "no hay canal de avisos en la respuesta");
-        assert.ok(!("avisos" in r.body));
-      }
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.deepEqual(r.body.warnings, [],
+        "sin historia no se avisa: una alarma en el cuarto registro de un " +
+        "producto nuevo enseña a ignorar las alarmas");
+      assert.equal(r.body.magnitud.sin_historia, true);
     });
 
-  test("DEFECTO 37: la operación se abre con la cantidad en kilos y la unidad en toneladas",
+  test("DEFECTO 37 cerrado: con historia, una cantidad mil veces mayor avisa",
     async () => {
-      const r = await call("POST", "/operations-spine", { token: ADMIN.token, body: {
-        operationKind: "IMPORTACION", clientName: "Unidad Cruzada SAS",
-        product: "Urea granular", quantity: 32000, uom: "TM" }});
+      // Seis costeos de ~22 toneladas y después uno de 22.000: el caso real
+      // del dedo en la unidad.
+      for (const q of [20, 25, 22, 24, 21, 23]) {
+        await call("POST", "/agro/costings", { token: ADMIN.token, body: {
+          product_id: PROD_A, quantity_t: q, fobUsdT: 420, freightUsdT: 55,
+          incoterm: "FOB", trm: 4200, tariffPct: 5, vatPct: 19 }});
+      }
+      const r = await call("POST", "/agro/costings", { token: ADMIN.token, body: {
+        product_id: PROD_A, quantity_t: 22000, fobUsdT: 420, freightUsdT: 55,
+        incoterm: "FOB", trm: 4200, tariffPct: 5, vatPct: 19 }});
       assert.equal(r.status, 200, JSON.stringify(r.body));
-      const op = db.prepare("SELECT quantity, uom FROM operations_spine WHERE id = ?").get(r.body.id);
-      assert.equal(op.quantity, 32000);
-      assert.equal(op.uom, "TM", "32 000 toneladas: treinta y dos graneleros");
+      assert.equal(r.body.warnings.length, 1, JSON.stringify(r.body.magnitud));
+      assert.equal(r.body.warnings[0].tipo, "CANTIDAD_MUY_ALTA");
     });
+
+  test("DEFECTO 37 cerrado: el aviso NO bloquea, el costeo se guarda", async () => {
+    // El dueño pidió avisar. Bloquear detendría la operación por un dato que
+    // puede ser correcto: un granelero completo existe.
+    for (const q of [20, 25, 22, 24, 21, 23]) {
+      await call("POST", "/agro/costings", { token: ADMIN.token, body: {
+        product_id: PROD_B, quantity_t: q, fobUsdT: 420, freightUsdT: 55,
+        incoterm: "FOB", trm: 4200, tariffPct: 5, vatPct: 19 }});
+    }
+    const r = await call("POST", "/agro/costings", { token: ADMIN.token, body: {
+      product_id: PROD_B, quantity_t: 30000, fobUsdT: 420, freightUsdT: 55,
+      incoterm: "FOB", trm: 4200, tariffPct: 5, vatPct: 19 }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.ok(r.body.id, "el costeo tiene que haberse guardado");
+    assert.ok(r.body.warnings.length, "y con su aviso");
+  });
 
   // DEFECTO 38 — CERRADO el 2026-12-07. `open` no miraba el campo, y una
   // cantidad negativa no tiene lectura legítima en ninguna unidad. De esa
@@ -454,16 +504,26 @@ describe("la cantidad en la unidad equivocada", () => {
     assert.equal(r.status, 200, JSON.stringify(r.body));
   });
 
-  test("una cantidad tres órdenes de magnitud fuera de lo normal debería avisarse",
-    { skip: "defecto 37 de la segunda pasada" }, async () => {
+  // Esta prueba estaba OMITIDA con el motivo «defecto 37 de la segunda pasada»,
+  // esperando que el dueño fijara el umbral. Ya corre.
+  //
+  // El enunciado original decía «se guarda —puede ser un granelero completo—
+  // pero con un aviso que obligue a mirarlo dos veces», y eso es exactamente lo
+  // que hace. Lo que le faltaba era la historia: sin seis costeos previos del
+  // mismo producto no hay con qué comparar, y por eso se siembran.
+  test("una cantidad tres órdenes de magnitud fuera de lo normal se avisa",
+    async () => {
+      for (const q of [20, 25, 22, 24, 21, 23]) {
+        await call("POST", "/agro/costings", { token: ADMIN.token, body: {
+          product_id: PROD_C, quantity_t: q, fobUsdT: 420, freightUsdT: 55,
+          incoterm: "FOB", trm: 4200, tariffPct: 5, vatPct: 19 }});
+      }
       const r = await call("POST", "/agro/costings", { token: ADMIN.token, body: {
-        quantity_t: 15000, fobUsdT: 420, freightUsdT: 55, incoterm: "FOB",
-        trm: 4200, tariffPct: 5, vatPct: 19 }});
-      // Se guarda —puede ser un granelero completo— pero con un aviso que
-      // obligue a mirarlo dos veces.
+        product_id: PROD_C, quantity_t: 15000, fobUsdT: 420, freightUsdT: 55,
+        incoterm: "FOB", trm: 4200, tariffPct: 5, vatPct: 19 }});
       assert.equal(r.status, 200);
       assert.ok(Array.isArray(r.body.warnings) && r.body.warnings.length,
-        "debería traer un aviso de magnitud");
+        `debería traer un aviso de magnitud: ${JSON.stringify(r.body.magnitud)}`);
     });
 
   test("lo que SÍ se defiende: el alta de lote exige cabezas enteras y positivas", async () => {
