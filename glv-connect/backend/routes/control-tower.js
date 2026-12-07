@@ -44,6 +44,15 @@ router.post("/issues", requirePerm(M, "CREAR"), guard((req, res) => {
 }));
 
 // ─── Despachos ───────────────────────────────────────────────────────────────
+// La máquina de estados del despacho, para que la pantalla no la adivine. Son
+// dieciocho estados y veinte transiciones: una copia en el frontend se desfasa
+// en la primera semana.
+router.get("/transitions", requirePerm(M, "VER"), guard((_req, res) => {
+  res.json({ ok: true, transiciones: ct.TRANSITIONS,
+    terminales: [...ct.ESTADOS_TERMINALES],
+    tipos_novedad: ct.ISSUE_TYPES });
+}));
+
 router.get("/dispatches", requirePerm(M, "VER"), guard((req, res) => {
   const { state, carrier, operation_id, limit = 50, offset = 0 } = req.query;
   const where = [];

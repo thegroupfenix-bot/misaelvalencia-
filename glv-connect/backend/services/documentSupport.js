@@ -142,6 +142,44 @@ function issuancesOf(sourceEntity, sourceId) {
     WHERE source_entity = ? AND source_id = ? ORDER BY id DESC`).all(sourceEntity, sourceId);
 }
 
+// Todos los soportes emitidos, para poder verlos.
+//
+// GOS-43 · No había forma de listarlos. Se podía abrir uno si ya se sabía su
+// número, y `issuancesOf` busca los de una entidad concreta — así que la
+// pregunta «¿qué se ha emitido?» no tenía respuesta, y el panel de soportes
+// mostraba las plantillas y ningún documento.
+//
+// Trae si le falta la firma que su plantilla exige, que es la pregunta que de
+// verdad importa: un acta de recibo sin firma no prueba que el cliente recibió
+// conforme, y eso se descubre el día del reclamo, que es el único día en que ya
+// no se puede conseguir.
+function listIssuances({ docKind = null, status = null, sinFirma = false,
+                         limit = 100, offset = 0 } = {}) {
+  const extra = [];
+  const args = [];
+  if (docKind) { extra.push("i.doc_kind = ?"); args.push(docKind); }
+  if (status)  { extra.push("i.status = ?");   args.push(status); }
+  const y = extra.length ? ` AND ${extra.join(" AND ")}` : "";
+  const soloSinFirma = sinFirma
+    ? ` AND t.requires_signature = 1 AND NOT EXISTS (
+          SELECT 1 FROM sig_signatures s
+           WHERE s.entity_type = 'doc_issuance' AND s.entity_id = i.id
+             AND s.revoked_at IS NULL)`
+    : "";
+
+  return db.prepare(`SELECT i.id, i.issuance_code, i.doc_kind, i.doc_number, i.title,
+        i.issued_at, i.status, i.reprinted_count, i.source_module, i.source_entity,
+        i.source_id, t.requires_signature,
+        (SELECT COUNT(*) FROM sig_signatures s
+          WHERE s.entity_type = 'doc_issuance' AND s.entity_id = i.id
+            AND s.revoked_at IS NULL) AS firmas
+      FROM doc_issuances i
+      LEFT JOIN doc_templates t ON t.doc_kind = i.doc_kind
+     WHERE 1 = 1${y}${soloSinFirma}
+     ORDER BY i.id DESC LIMIT ? OFFSET ?`)
+    .all(...args, Math.min(Number(limit) || 100, 500), Number(offset) || 0);
+}
+
 // Lo que un área tiene sin acusar.
 function pendingForArea(areaCode) {
   return db.prepare(`SELECT d.area_code, i.id, i.issuance_code, i.doc_kind, i.title,
@@ -162,5 +200,5 @@ function suspiciousReprints(threshold = 3) {
 module.exports = {
   CHANNELS, nextCode, template, listTemplates, contentHash,
   issue, reprint, voidIssuance, acknowledge, getIssuance,
-  issuancesOf, pendingForArea, suspiciousReprints,
+  issuancesOf, listIssuances, pendingForArea, suspiciousReprints,
 };

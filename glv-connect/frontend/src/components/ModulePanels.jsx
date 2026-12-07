@@ -14,6 +14,7 @@ import {
   fmtMoneda, fmtFecha, fmtNum, fmtEstado,
 } from "./ui/Panel.jsx";
 import { apiFetch } from "../api.js";
+import { AccionesDeEstado, AccionConMotivo, useAccion, inputEstilo } from "./ui/Acciones.jsx";
 import { CeldaDeFirma } from "./Firmas.jsx";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -90,18 +91,31 @@ export function OperationSpinePanel() {
         </div>
       </Card>
 
-      {abierta && <Expediente id={abierta} onCerrar={() => setAbierta(null)} />}
+      {abierta && <Expediente id={abierta} onCerrar={() => setAbierta(null)}
+                              onCambio={() => { pano.recargar(); lista.recargar(); }} />}
     </PanelShell>
   );
 }
 
-function Expediente({ id, onCerrar }) {
-  const { datos, cargando, error } = useDatos(`/operations-spine/${id}/dossier`);
+// GOS-43 · El expediente se podía VER y no se podía mover.
+//
+// Avanzar de etapa, aportar evidencia y cerrar existían por API desde el
+// principio. La operación se abría desde la pantalla y después quedaba inmóvil:
+// había que pedirle a alguien que la moviera por otro medio, que es exactamente
+// lo que el dueño quiere evitar —«evita que envíen documentos por mail todo el
+// tiempo»—.
+function Expediente({ id, onCerrar, onCambio }) {
+  const { datos, cargando, error, recargar } = useDatos(`/operations-spine/${id}/dossier`);
+  const { obrando, correr, Aviso } = useAccion({
+    onHecho: () => { recargar(); onCambio?.(); } });
+
   if (cargando) return <Card><span style={{ opacity: 0.6 }}>Cargando expediente…</span></Card>;
   if (error) return <Card tone="danger">{error.message}</Card>;
   if (!datos) return null;
 
   const { operation, stages = [], evidence = [], links = [] } = datos;
+  const faltan = evidence.filter(e => e.mandatory && !e.provided);
+  const cerrada = operation?.status === "CERRADA";
 
   return (
     <Card tone="surface">
@@ -110,11 +124,68 @@ function Expediente({ id, onCerrar }) {
         <Btn onClick={onCerrar}>Cerrar detalle</Btn>
       </div>
 
+      <Aviso />
+
       <Cifras items={[
         { label: "Avance", value: datos.progress_pct ?? 0, unit: "%" },
         { label: "Evidencia obligatoria", value: `${datos.mandatory_provided ?? 0}/${datos.mandatory_total ?? 0}` },
         { label: "Piezas vinculadas", value: links.length },
       ]} />
+
+      {/* LO QUE FALTA, PRIMERO Y CON SU BOTÓN.
+          La etapa no avanza sin su evidencia obligatoria. Mostrar «Avanzar» sin
+          decir qué falta hace que la persona lo pulse y reciba un error que el
+          sistema ya sabía: la lista de lo que falta ya venía en la respuesta. */}
+      {!cerrada && faltan.length > 0 && (
+        <Card tone="warn" compact style={{ marginTop: 12 }}>
+          <strong style={{ fontSize: 13 }}>Falta esto para avanzar</strong>
+          <div style={{ marginTop: 8, display: "grid", gap: 6 }}>
+            {faltan.map(e => (
+              <div key={e.id ?? `${e.stage_code}-${e.evidence_kind}`}
+                   style={{ display: "flex", justifyContent: "space-between",
+                            alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <span style={{ fontSize: 12.5 }}>
+                  {e.name}{" "}
+                  <span style={{ color: "var(--muted)" }}>({e.stage_code})</span>
+                </span>
+                <Btn disabled={obrando}
+                     onClick={() => correr(
+                       () => apiFetch(`/operations-spine/${id}/evidence`, { method: "POST",
+                         body: { stageCode: e.stage_code, evidenceKind: e.evidence_kind } }),
+                       `${e.name}: aportada.`)}>
+                  Aportar
+                </Btn>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {!cerrada && (
+        <div style={{ marginTop: 14, display: "flex", gap: 8, flexWrap: "wrap",
+                      alignItems: "center" }}>
+          <Btn variant="primary" disabled={obrando || faltan.length > 0}
+               onClick={() => correr(
+                 () => apiFetch(`/operations-spine/${id}/advance`, { method: "POST" }),
+                 "Avanzó de etapa.")}>
+            Avanzar de etapa
+          </Btn>
+          {operation?.stage === "CIERRE" && (
+            <Btn variant="primary" disabled={obrando}
+                 onClick={() => correr(
+                   () => apiFetch(`/operations-spine/${id}/close`, { method: "POST" }),
+                   "Expediente cerrado.")}>
+              Cerrar el expediente
+            </Btn>
+          )}
+          {/* El servidor impide que quien abrió la operación la cierre: el margen
+              necesita revisión independiente. Se dice acá para que el 403 no
+              parezca una falla del sistema. */}
+          <span style={{ fontSize: 12, color: "var(--muted)" }}>
+            Quien abrió la operación no puede cerrarla.
+          </span>
+        </div>
+      )}
 
       <div style={{ marginTop: 12 }}>
         <strong style={{ fontSize: 13 }}>Las ocho etapas</strong>
@@ -311,10 +382,178 @@ export function MeatExportPanel() {
 // HERMES — Facturación electrónica
 // ─────────────────────────────────────────────────────────────────────────────
 
+// ─────────────────────────────────────────────────────────────────────────────
+// HERMES — Facturación Electrónica
+//
+// GOS-43 · Este panel era una pantalla de SOLO LECTURA sobre el módulo con más
+// backend del sistema: emitir, numerar, transitar los doce estados, registrar la
+// respuesta del proveedor, notas crédito y débito con todo su control de
+// integridad. Nada de eso tenía dónde hacerse clic.
+//
+// El dueño lo dijo: «todavía hay muchos módulos sin botones y sin funciones».
+//
+// LAS TRANSICIONES LAS DA EL SERVIDOR, NO ESTE ARCHIVO
+//
+// Son doce estados. Una copia de las transiciones acá se desfasa en la primera
+// semana, y entonces la pantalla ofrece un botón que el servidor rechaza — que
+// es peor que no ofrecerlo, porque enseña que el sistema falla.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// Nombres de estado en palabras. El código del estado sirve para el servidor;
+// «ACEPTADA_TACITA» no le dice nada a quien factura.
+const FE_PASO = {
+  NUMERADO: "Numerar", ENVIANDO: "Enviar al proveedor",
+  EN_VALIDACION: "Marcar en validación", ACEPTADA_DIAN: "Aceptada por la DIAN",
+  RECHAZADA_DIAN: "Rechazada por la DIAN", ERROR_TRANSPORTE: "Error de transporte",
+  NOTIFICADA: "Notificada al cliente", ACUSADA: "Acusada por el cliente",
+  ACEPTADA_TACITA: "Aceptación tácita", ACEPTADA_EXPRESA: "Aceptación expresa",
+  RECLAMADA: "Reclamada por el cliente", DESCARTADO: "Descartar",
+};
+
+function FeDocumento({ id, maquina, onCambio, onCerrar }) {
+  const d = useDatos(`/einvoicing/${id}`);
+  const { obrando, correr, Aviso } = useAccion({ onHecho: () => { d.recargar(); onCambio?.(); } });
+  const [numeroProveedor, setNumeroProveedor] = useState("");
+  const [cufe, setCufe] = useState("");
+
+  const doc = d.datos?.document;
+  if (d.cargando) return <Card><span style={{ opacity: .6 }}>Cargando…</span></Card>;
+  if (!doc) return <Card tone="danger">No se encontró el documento.</Card>;
+
+  const integridad = d.datos.integridad;
+  const proveedorNumera = maquina?.modo_numeracion !== "PROPIA";
+
+  return (
+    <Card>
+      <div style={{ display: "flex", justifyContent: "space-between",
+                    alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
+          <strong>{doc.full_number || `(sin numerar) #${doc.id}`}</strong>
+          <Chip tone="info">{doc.doc_type}</Chip>
+          <Chip tone={doc.status?.startsWith("ACEPTADA") ? "ok"
+                    : doc.status?.startsWith("RECHAZADA") ? "danger" : "neutral"}>
+            {doc.status}
+          </Chip>
+        </div>
+        <Btn variant="ghost" onClick={onCerrar}>Cerrar</Btn>
+      </div>
+
+      <Aviso />
+
+      {/* La integridad del contenido se muestra siempre. Existe para esto: un
+          documento alterado después de emitirse se descubre acá o no se
+          descubre. */}
+      {integridad && integridad.cuadra === false && (
+        <Card tone="danger" compact style={{ marginTop: 10 }}>
+          <strong>El contenido cambió después de emitirse.</strong>
+          <p style={{ margin: "5px 0 0", fontSize: 12.5 }}>{integridad.detail}</p>
+        </Card>
+      )}
+      {integridad && integridad.cuadra === null && (
+        <Card tone="warn" compact style={{ marginTop: 10 }}>
+          <span style={{ fontSize: 12.5 }}>{integridad.detail}</span>
+        </Card>
+      )}
+
+      <div style={{ marginTop: 12, display: "grid", gap: 4, fontSize: 13.5 }}>
+        {[["Cliente", doc.client_name], ["NIT", doc.client_nit],
+          ["Fecha", fmtFecha(doc.issue_date)], ["Moneda", doc.currency],
+          ["Tasa", doc.exchange_rate], ["Base", fmtMoneda(doc.subtotal)],
+          ["Impuestos", fmtMoneda(doc.taxes)],
+          ["Retenciones", fmtMoneda(doc.withholdings)],
+          ["Total", fmtMoneda(doc.total)], ["CUFE", doc.cufe],
+          ["Corrige el documento", doc.references_id],
+          ["Motivo de la corrección", doc.reference_reason]]
+          .filter(([, v]) => v !== null && v !== undefined && v !== "")
+          .map(([k, v]) => (
+            <div key={k} style={{ display: "flex", gap: 10,
+                                  borderBottom: "1px solid var(--line)", padding: "4px 0" }}>
+              <span style={{ minWidth: 170, color: "var(--muted)", fontSize: 12 }}>{k}</span>
+              <span style={{ wordBreak: "break-word" }}>{String(v)}</span>
+            </div>
+          ))}
+      </div>
+
+      {(d.datos.lines ?? []).length > 0 && (
+        <div style={{ marginTop: 12 }}>
+          <Lista filas={d.datos.lines}
+            cols={[["description", "Qué"], ["quantity", "Cantidad"], ["uom", "Unidad"],
+                   ["unit_price", "Precio", fmtMoneda], ["tax_rate", "IVA %"],
+                   ["line_total", "Total", fmtMoneda]]} />
+        </div>
+      )}
+
+      {/* EL NÚMERO DEL PROVEEDOR.
+          El dueño decidió contratar un proveedor ya licenciado ante la DIAN, así
+          que GOS no numera: registra el número que devuelve su API. Ese camino
+          existía en el servicio y NO TENÍA RUTA ni botón — en el modo de
+          producción no había forma de numerar un documento. */}
+      {proveedorNumera && doc.status === "BORRADOR" && (
+        <Card tone="info" compact style={{ marginTop: 14 }}>
+          <strong style={{ fontSize: 13 }}>Número del proveedor</strong>
+          <p style={{ margin: "5px 0 9px", fontSize: 12.5 }}>
+            GOS no numera: el consecutivo lo asigna el proveedor tecnológico
+            licenciado. Pegue acá el número que devolvió su API.
+          </p>
+          <div style={{ display: "grid", gap: 8,
+                        gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))" }}>
+            <Field label="Número completo *">
+              <input style={inputEstilo} value={numeroProveedor} disabled={obrando}
+                     onChange={e => setNumeroProveedor(e.target.value)}
+                     placeholder="SETP990000001" />
+            </Field>
+            <Field label="CUFE" hint="El que devolvió el proveedor, si lo trae.">
+              <input style={inputEstilo} value={cufe} disabled={obrando}
+                     onChange={e => setCufe(e.target.value)} />
+            </Field>
+          </div>
+          <div style={{ marginTop: 9 }}>
+            <Btn variant="primary" disabled={obrando || !numeroProveedor.trim()}
+                 onClick={() => correr(
+                   () => apiFetch(`/einvoicing/${id}/provider-number`, { method: "POST",
+                     body: { full_number: numeroProveedor.trim(), cufe: cufe || null } }),
+                   "Número del proveedor registrado.")}>
+              Registrar el número
+            </Btn>
+          </div>
+        </Card>
+      )}
+
+      <AccionesDeEstado estado={doc.status} transiciones={maquina?.transiciones}
+        etiquetas={FE_PASO} obrando={obrando}
+        nota={`El documento está ${doc.status} y de ahí no se sale. No existe un ` +
+              `estado anulado por diseño: un documento emitido se corrige con una ` +
+              `nota crédito que lo referencia, nunca se borra.`}
+        onIr={(a) => correr(
+          () => apiFetch(`/einvoicing/${id}/transition`, { method: "POST",
+            body: { toStatus: a } }),
+          `Pasó a ${FE_PASO[a] || a}.`)} />
+
+      {(d.datos.events ?? []).length > 0 && (
+        <div style={{ marginTop: 16 }}>
+          <strong style={{ fontSize: 13 }}>Historia</strong>
+          <div style={{ marginTop: 6, display: "grid", gap: 3 }}>
+            {d.datos.events.map(e => (
+              <div key={e.id} style={{ fontSize: 12, color: "var(--muted)" }}>
+                {e.event_kind}
+                {e.from_status ? ` · ${e.from_status} → ${e.to_status}` : ""}
+                {` · ${e.occurred_at || e.created_at || ""}`}
+                {e.detail ? ` · ${e.detail}` : ""}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 export function EinvoicingPanel() {
   const docs = useDatos("/einvoicing/?limit=100");
   const res = useDatos("/einvoicing/resolutions");
   const atascados = useDatos("/einvoicing/monitor/stuck");
+  const maquina = useDatos("/einvoicing/transitions");
+  const [abierto, setAbierto] = useState(null);
 
   const lista = docs.datos?.documents ?? [];
   const alertas = (res.datos?.resolutions ?? [])
@@ -325,7 +564,8 @@ export function EinvoicingPanel() {
       titulo="Facturación Electrónica" mitico="HERMES"
       subtitulo="Emisión, numeración y seguimiento. No existe un estado anulado por diseño: un documento emitido se corrige con una nota crédito que lo referencia, nunca se borra."
       cargando={docs.cargando} error={docs.error}
-      onRecargar={() => { docs.recargar(); res.recargar(); atascados.recargar(); }}
+      onRecargar={() => { docs.recargar(); res.recargar(); atascados.recargar();
+                          maquina.recargar(); setAbierto(null); }}
     >
       <Cifras items={[
         { label: "Documentos", value: docs.datos?.total ?? lista.length },
@@ -336,6 +576,19 @@ export function EinvoicingPanel() {
         { label: "Alertas de numeración", value: alertas.length,
           tone: alertas.length ? "warn" : "ok" },
       ]} />
+
+      {/* En qué modo se numera. Decide qué botón tiene sentido y nadie lo sabía
+          mirando la pantalla. */}
+      {maquina.datos?.modo_numeracion && (
+        <Card compact>
+          <span style={{ fontSize: 12.5 }}>
+            Numeración: <strong>{maquina.datos.modo_numeracion}</strong>.{" "}
+            {maquina.datos.modo_numeracion === "PROPIA"
+              ? "GOS asigna el consecutivo contra una resolución propia de la DIAN."
+              : "El consecutivo lo asigna el proveedor tecnológico licenciado y GOS lo registra. GOS no emite ante la DIAN."}
+          </span>
+        </Card>
+      )}
 
       {alertas.length > 0 && (
         <Card tone="warn">
@@ -348,6 +601,12 @@ export function EinvoicingPanel() {
             {alertas.map((a, i) => <li key={i}>{a.prefix}: {a.message ?? a.detail ?? a.code}</li>)}
           </ul>
         </Card>
+      )}
+
+      {abierto && (
+        <FeDocumento id={abierto} maquina={maquina.datos}
+                     onCerrar={() => setAbierto(null)}
+                     onCambio={() => { docs.recargar(); res.recargar(); }} />
       )}
 
       <Card>
@@ -370,14 +629,13 @@ export function EinvoicingPanel() {
         <div style={{ marginTop: 10 }}>
           <Lista filas={lista}
             cols={[
-              ["number", "Número", (v, f) => v || `(sin numerar) ${f.id}`],
+              ["full_number", "Número", (v, f) => v || `(sin numerar) ${f.id}`],
               ["doc_type", "Tipo"],
               ["client_name", "Cliente"],
               ["issue_date", "Fecha", fmtFecha],
-              ["subtotal", "Base", fmtMoneda],
-              ["taxes", "Impuestos", fmtMoneda],
               ["total", "Total", fmtMoneda],
               ["status", "Estado", fmtEstado],
+              ["id", "", (v) => <Btn onClick={() => setAbierto(v)}>Abrir</Btn>],
             ]}
             vacio={{ title: "Sin documentos" }} />
         </div>
@@ -386,50 +644,179 @@ export function EinvoicingPanel() {
   );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// ARGOS — Torre de Control
-// ─────────────────────────────────────────────────────────────────────────────
+// El despacho abierto: dieciocho estados, el pesaje y las novedades.
+//
+// GOS-43 · Antes era una fila en una tabla. Enturnar, aprobar seguridad, tarar,
+// cargar, destarar, despachar, entregar y cumplir remesa y manifiesto —toda la
+// operación de un camión— existía por API y no tenía dónde hacerse clic.
+function CtDespacho({ id, maquina, onCambio, onCerrar }) {
+  const d = useDatos(`/control-tower/dispatches/${id}`);
+  const { obrando, correr, Aviso } = useAccion({ onHecho: () => { d.recargar(); onCambio?.(); } });
+  const [tara, setTara] = useState("");
+  const [bruto, setBruto] = useState("");
+
+  const x = d.datos?.dispatch;
+  if (d.cargando) return <Card><span style={{ opacity: .6 }}>Cargando…</span></Card>;
+  if (!x) return <Card tone="danger">No se encontró el despacho.</Card>;
+
+  // El pesaje solo tiene sentido en los estados donde se pesa. Mostrarlo siempre
+  // invita a pesar un camión que todavía no llegó.
+  const pesable = ["LISTO_PARA_CARGUE", "TARADO", "CARGADO", "DESTARADO", "REPESAJE"]
+    .includes(x.state);
+
+  return (
+    <Card>
+      <div style={{ display: "flex", justifyContent: "space-between",
+                    alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
+          <strong>{x.dispatch_code}</strong>
+          <Chip tone="info">{x.vehicle_plate}</Chip>
+          <Chip tone={maquina?.terminales?.includes(x.state) ? "neutral" : "ok"}>
+            {x.state}
+          </Chip>
+        </div>
+        <Btn variant="ghost" onClick={onCerrar}>Cerrar</Btn>
+      </div>
+
+      <Aviso />
+
+      <div style={{ marginTop: 12, display: "grid", gap: 4, fontSize: 13.5 }}>
+        {[["Transportadora", x.carrier_name], ["Conductor", x.driver_name],
+          ["Ruta", x.origin && x.destination ? `${x.origin} → ${x.destination}` : null],
+          ["Producto", x.product], ["Planeado", fmtNum(x.planned_kg, null, 0)],
+          ["Tara", fmtNum(x.tare_kg, null, 0)], ["Bruto", fmtNum(x.gross_kg, null, 0)],
+          ["Neto", fmtNum(x.net_kg, null, 0)], ["Flete", fmtMoneda(x.freight_value)],
+          ["Entregado", fmtFecha(x.delivered_at)],
+          ["Remesa RNDC", x.rndc_remesa], ["Manifiesto RNDC", x.rndc_manifiesto]]
+          .filter(([, v]) => v !== null && v !== undefined && v !== "" && v !== "—")
+          .map(([k, v]) => (
+            <div key={k} style={{ display: "flex", gap: 10,
+                                  borderBottom: "1px solid var(--line)", padding: "4px 0" }}>
+              <span style={{ minWidth: 160, color: "var(--muted)", fontSize: 12 }}>{k}</span>
+              <span>{String(v)}</span>
+            </div>
+          ))}
+      </div>
+
+      {/* EL PESAJE. La cantidad va sin separador de miles: en kilos no hay moneda
+          con la que resolver un «2.500», y el sistema se niega a adivinar —una
+          tara de 2,5 kg para una tractomula daba un neto dos toneladas más alto
+          y el tiquete quedaba firmado—. */}
+      {pesable && (
+        <Card compact style={{ marginTop: 14 }}>
+          <strong style={{ fontSize: 13 }}>Pesaje</strong>
+          <p style={{ margin: "5px 0 9px", fontSize: 12 }}>
+            Sin separador de miles: escriba 14000, no 14.000. En kilos no hay
+            moneda con la que resolver la ambigüedad.
+          </p>
+          <div style={{ display: "grid", gap: 8,
+                        gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))" }}>
+            <Field label="Tara (kg)">
+              <input style={inputEstilo} value={tara} disabled={obrando} inputMode="decimal"
+                     onChange={e => setTara(e.target.value)} placeholder="14000" />
+            </Field>
+            <Field label="Bruto (kg)">
+              <input style={inputEstilo} value={bruto} disabled={obrando} inputMode="decimal"
+                     onChange={e => setBruto(e.target.value)} placeholder="48000" />
+            </Field>
+          </div>
+          <div style={{ marginTop: 9 }}>
+            <Btn variant="primary" disabled={obrando || !tara || !bruto}
+                 onClick={() => correr(
+                   () => apiFetch(`/control-tower/dispatches/${id}/weights`,
+                     { method: "POST", body: { tareKg: tara, grossKg: bruto } }),
+                   "Pesaje registrado.")}>
+              Registrar pesaje
+            </Btn>
+          </div>
+        </Card>
+      )}
+
+      <AccionesDeEstado estado={x.state} transiciones={maquina?.transiciones}
+        obrando={obrando}
+        nota={`El despacho está ${x.state}: es un estado final y no admite más pasos.`}
+        onIr={(a) => correr(
+          () => apiFetch(`/control-tower/dispatches/${id}/transition`,
+            { method: "POST", body: { toState: a } }),
+          `Pasó a ${a}.`)} />
+
+      {(d.datos.events ?? []).length > 0 && (
+        <div style={{ marginTop: 16 }}>
+          <strong style={{ fontSize: 13 }}>Historia</strong>
+          <div style={{ marginTop: 6, display: "grid", gap: 3 }}>
+            {d.datos.events.map(e => (
+              <div key={e.id} style={{ fontSize: 12, color: "var(--muted)" }}>
+                {e.from_state ? `${e.from_state} → ${e.to_state}` : e.event_kind}
+                {` · ${e.occurred_at || e.created_at || ""}`}
+                {e.note ? ` · ${e.note}` : ""}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+}
 
 export function ControlTowerPanel() {
   const desp = useDatos("/control-tower/dispatches?limit=100");
   const anticipos = useDatos("/control-tower/advances");
   const novedades = useDatos("/control-tower/issues");
   const rndc = useDatos("/control-tower/rndc/queue");
+  const maquina = useDatos("/control-tower/transitions");
+  const [abierto, setAbierto] = useState(null);
 
   const lista = desp.datos?.dispatches ?? [];
   const cola = rndc.datos?.queue ?? [];
   const pendientesRndc = cola.filter(q => q.status !== "OK" && q.status !== "ENVIADO");
+
+  // Los despachos quietos. El listado los ordena con lo más quieto primero —el
+  // orden ES la alerta— y acá se cuentan para que el número se vea sin bajar.
+  const quietos = lista.filter(x => !x.terminado && (x.dias_sin_movimiento ?? 0) >= 3);
 
   return (
     <PanelShell
       titulo="Torre de Control" mitico="ARGOS"
       subtitulo="El vigía de cien ojos: enturne, seguridad, cargue, tara y destara, cumplidos, novedades y anticipos. El reporte al RNDC va en cola con reintento, así que si el RNDC no responde el despacho no se detiene."
       cargando={desp.cargando} error={desp.error}
-      onRecargar={() => { desp.recargar(); anticipos.recargar(); novedades.recargar(); rndc.recargar(); }}
+      onRecargar={() => { desp.recargar(); anticipos.recargar(); novedades.recargar();
+                          rndc.recargar(); maquina.recargar(); setAbierto(null); }}
     >
       <Cifras items={[
         { label: "Despachos", value: desp.datos?.total ?? lista.length },
+        { label: "Quietos 3 días o más", value: quietos.length,
+          tone: quietos.length ? "warn" : "ok",
+          hint: quietos.length ? "Suben primero en la lista" : "Todo en movimiento" },
         { label: "Novedades de entrega", value: (novedades.datos?.issues ?? []).length,
           tone: (novedades.datos?.issues ?? []).length ? "warn" : "ok" },
         { label: "Cola RNDC pendiente", value: pendientesRndc.length,
           tone: pendientesRndc.length ? "warn" : "ok" },
-        { label: "Transportadoras con anticipo",
-          value: (anticipos.datos?.by_carrier ?? []).length },
       ]} />
+
+      {abierto && (
+        <CtDespacho id={abierto} maquina={maquina.datos}
+                    onCerrar={() => setAbierto(null)}
+                    onCambio={() => { desp.recargar(); novedades.recargar(); }} />
+      )}
 
       <Card>
         <strong>Despachos</strong>
+        <p style={{ margin: "6px 0 0", fontSize: 12.5, color: "var(--muted)" }}>
+          Lo más quieto primero: el orden es la alerta, no hace falta buscar.
+        </p>
         <div style={{ marginTop: 10 }}>
           <Lista filas={lista}
             cols={[
               ["dispatch_code", "Código", (v, f) => v || f.id],
               ["carrier_name", "Transportadora"],
-              ["plate", "Placa"],
+              ["vehicle_plate", "Placa"],
               ["state", "Estado", fmtEstado],
-              ["tare_kg", "Tara", (v) => fmtNum(v, null, 0)],
-              ["gross_kg", "Bruto", (v) => fmtNum(v, null, 0)],
+              ["dias_sin_movimiento", "Días quieto",
+                (v, f) => f.terminado ? "—"
+                  : <Chip tone={v >= 7 ? "danger" : v >= 3 ? "warn" : "neutral"}>{v ?? "—"}</Chip>],
               ["net_kg", "Neto", (v) => fmtNum(v, null, 0)],
               ["freight_value", "Flete", fmtMoneda],
+              ["id", "", (v) => <Btn onClick={() => setAbierto(v)}>Abrir</Btn>],
             ]}
             vacio={{ title: "Sin despachos" }} />
         </div>
@@ -467,29 +854,107 @@ export function ControlTowerPanel() {
   );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// CLÍO — Soportes documentales
-// ─────────────────────────────────────────────────────────────────────────────
-
 export function DocSupportPanel() {
   const plantillas = useDatos("/doc-support/templates");
   const sospechosas = useDatos("/doc-support/monitor/reprints?threshold=3");
+  const emitidos = useDatos("/doc-support/issuances?limit=100");
+  const { obrando, correr, Aviso } = useAccion({
+    onHecho: () => { emitidos.recargar(); sospechosas.recargar(); } });
+
+  const [emitiendo, setEmitiendo] = useState(false);
+  const [kind, setKind] = useState("");
+  const [titulo, setTitulo] = useState("");
+  const [numero, setNumero] = useState("");
 
   const susp = sospechosas.datos?.suspicious ?? [];
+  const docs = emitidos.datos?.issuances ?? [];
+  const sinFirma = emitidos.datos?.sin_firma ?? 0;
 
   return (
     <PanelShell
       titulo="Soportes Documentales" mitico="CLÍO"
       subtitulo="La musa de la historia. Cada momento de la operación deja un soporte con consecutivo, en PDF imprimible con original y copias 1, 2 y 3 en el mismo documento. Un soporte emitido no se borra: se anula con motivo."
       cargando={plantillas.cargando} error={plantillas.error}
-      onRecargar={() => { plantillas.recargar(); sospechosas.recargar(); }}
+      acciones={!emitiendo && (
+        <Btn variant="primary" onClick={() => setEmitiendo(true)}>Emitir soporte</Btn>
+      )}
+      onRecargar={() => { plantillas.recargar(); sospechosas.recargar();
+                          emitidos.recargar(); }}
     >
       <Cifras items={[
         { label: "Plantillas", value: (plantillas.datos?.templates ?? []).length },
+        { label: "Emitidos", value: docs.length },
+        { label: "Sin la firma que exigen", value: sinFirma,
+          tone: sinFirma ? "danger" : "ok",
+          hint: sinFirma ? "El papel no prueba lo que dice probar" : "Todos firmados" },
         { label: "Reimpresiones a revisar", value: susp.length,
-          tone: susp.length ? "warn" : "ok",
-          hint: susp.length ? "Por encima del umbral" : "Ninguna" },
+          tone: susp.length ? "warn" : "ok" },
       ]} />
+
+      <Aviso />
+
+      {/* LA CIFRA QUE IMPORTA Y NO EXISTÍA.
+          Catorce plantillas declaran que exigen firma y hasta hoy NINGUNA se
+          podía firmar: el tipo no estaba en la lista blanca del motor de firmas.
+          Un acta de recibo sin firma no prueba que el cliente recibió conforme,
+          y eso se descubre el día del reclamo — el único día en que ya no se
+          puede conseguir. */}
+      {sinFirma > 0 && (
+        <Card tone="danger">
+          <strong>{sinFirma} soporte(s) sin la firma que su plantilla exige</strong>
+          <p style={{ margin: "6px 0 0", fontSize: 13 }}>
+            Un acta de recibo sin firma no prueba que el cliente recibió conforme,
+            que es lo único para lo que existe. Ábralos y fírmelos, o pídale la
+            firma a quien corresponda desde la bandeja de firmas.
+          </p>
+        </Card>
+      )}
+
+      {emitiendo && (
+        <Card>
+          <strong>Emitir un soporte</strong>
+          <div style={{ marginTop: 12, display: "grid", gap: 10 }}>
+            <Field label="Qué soporte *"
+                   hint="La plantilla decide cuántas copias lleva, a qué áreas se reporta y si exige firma.">
+              <select style={inputEstilo} value={kind} disabled={obrando}
+                      onChange={e => setKind(e.target.value)}>
+                <option value="">Elija…</option>
+                {(plantillas.datos?.templates ?? []).map(t => (
+                  <option key={t.doc_kind} value={t.doc_kind}>
+                    {t.name}{t.requires_signature ? " (exige firma)" : ""}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <div style={{ display: "grid", gap: 10,
+                          gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" }}>
+              <Field label="Título *">
+                <input style={inputEstilo} value={titulo} disabled={obrando}
+                       onChange={e => setTitulo(e.target.value)} />
+              </Field>
+              <Field label="Número del documento"
+                     hint="Si lo deja vacío, el sistema asigna el consecutivo.">
+                <input style={inputEstilo} value={numero} disabled={obrando}
+                       onChange={e => setNumero(e.target.value)} />
+              </Field>
+            </div>
+            <div style={{ display: "flex", gap: 8 }}>
+              <Btn variant="primary" disabled={obrando || !kind || !titulo.trim()}
+                   onClick={() => correr(
+                     () => apiFetch("/doc-support/issue", { method: "POST", body: {
+                       docKind: kind, title: titulo.trim(),
+                       docNumber: numero || undefined } }),
+                     "Soporte emitido.").then(r => { if (r) { setEmitiendo(false);
+                       setKind(""); setTitulo(""); setNumero(""); } })}>
+                Emitir
+              </Btn>
+              <Btn variant="ghost" disabled={obrando} onClick={() => setEmitiendo(false)}>
+                Cancelar
+              </Btn>
+            </div>
+          </div>
+        </Card>
+      )}
 
       {susp.length > 0 && (
         <Card tone="warn">
@@ -503,6 +968,55 @@ export function DocSupportPanel() {
                    ["reprints", "Reimpresiones"], ["last_reason", "Último motivo"]]} />
         </Card>
       )}
+
+      <Card>
+        <strong>Soportes emitidos</strong>
+        <div style={{ marginTop: 10 }}>
+          {docs.length === 0
+            ? <Empty icon="○" title="Sin soportes emitidos"
+                     hint="Cada momento de la operación deja el suyo." />
+            : (
+              <Lista filas={docs}
+                cols={[
+                  ["doc_number", "Número", (v, f) => v || f.issuance_code],
+                  ["doc_kind", "Tipo"],
+                  ["title", "Título"],
+                  ["issued_at", "Emitido", fmtFecha],
+                  ["status", "Estado", fmtEstado],
+                  ["firmas", "Firma", (v, f) => !f.requires_signature
+                    ? "no exige"
+                    : v > 0 ? <Chip tone="ok">{v}</Chip>
+                            : <Chip tone="danger">falta</Chip>],
+                  ["reprinted_count", "Reimpresiones"],
+                  ["id", "", (v, f) => (
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      {/* Reimprimir y anular PIDEN MOTIVO, y lo piden antes del
+                          error: reimprimir un tiquete de báscula es cómo se
+                          mueve carga dos veces con un solo soporte. */}
+                      <AccionConMotivo etiqueta="Reimprimir" variant="default"
+                        titulo="Por qué se reimprime"
+                        hint="Queda en el registro y cuenta para el aviso de reimpresiones."
+                        obrando={obrando}
+                        onConfirmar={(m) => correr(
+                          () => apiFetch(`/doc-support/issuances/${v}/reprint`,
+                            { method: "POST", body: { reason: m } }),
+                          "Reimpreso, con el motivo registrado.")} />
+                      {f.status !== "ANULADO" && (
+                        <AccionConMotivo etiqueta="Anular" variant="danger"
+                          titulo="Por qué se anula"
+                          hint="Un soporte emitido no se borra: se anula con motivo y queda."
+                          obrando={obrando}
+                          onConfirmar={(m) => correr(
+                            () => apiFetch(`/doc-support/issuances/${v}/void`,
+                              { method: "POST", body: { reason: m } }),
+                            "Anulado, y queda en el registro.")} />
+                      )}
+                    </div>
+                  )],
+                ]} />
+            )}
+        </div>
+      </Card>
 
       <Card>
         <strong>Plantillas de soporte</strong>
@@ -520,24 +1034,33 @@ export function DocSupportPanel() {
   );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// ATENEA — Sistema de Gestión
-// ─────────────────────────────────────────────────────────────────────────────
-
 export function ManagementPanel() {
   const hallazgos = useDatos("/management/findings/overview");
+  const lista = useDatos("/management/findings?limit=100");
   const docs = useDatos("/management/documents");
   const indic = useDatos("/management/indicators");
   const auditorias = useDatos("/management/audits");
+  const { obrando, correr, Aviso } = useAccion({
+    onHecho: () => { lista.recargar(); hallazgos.recargar(); } });
+
+  const [abriendo, setAbriendo] = useState(false);
+  const [desc, setDesc] = useState("");
+  const [tipo, setTipo] = useState("NO_CONFORMIDAD");
+  const [plazo, setPlazo] = useState("");
 
   const h = hallazgos.datos ?? {};
+  const findings = lista.datos?.findings ?? [];
 
   return (
     <PanelShell
       titulo="Sistema de Gestión" mitico="ATENEA"
       subtitulo="ISO 9001, auditoría interna e indicadores. Un hallazgo no se cierra sin verificación de eficacia: cerrarlo con la acción ejecutada pero sin comprobar que sirvió es como no cerrarlo."
       cargando={hallazgos.cargando} error={hallazgos.error}
-      onRecargar={() => { hallazgos.recargar(); docs.recargar(); indic.recargar(); auditorias.recargar(); }}
+      acciones={!abriendo && (
+        <Btn variant="primary" onClick={() => setAbriendo(true)}>Abrir hallazgo</Btn>
+      )}
+      onRecargar={() => { hallazgos.recargar(); lista.recargar(); docs.recargar();
+                          indic.recargar(); auditorias.recargar(); }}
     >
       <Cifras items={[
         { label: "Hallazgos abiertos", value: h.open ?? 0,
@@ -548,6 +1071,93 @@ export function ManagementPanel() {
         { label: "Auditorías", value: (auditorias.datos?.audits ?? []).length },
         { label: "Indicadores", value: (indic.datos?.indicators ?? []).length },
       ]} />
+
+      <Aviso />
+
+      {abriendo && (
+        <Card>
+          <strong>Abrir un hallazgo</strong>
+          <div style={{ marginTop: 12, display: "grid", gap: 10 }}>
+            <Field label="Qué se encontró *">
+              <input style={inputEstilo} value={desc} disabled={obrando}
+                     onChange={e => setDesc(e.target.value)}
+                     placeholder="Falta el registro de calibración de la báscula 3" />
+            </Field>
+            <div style={{ display: "grid", gap: 10,
+                          gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" }}>
+              <Field label="Tipo">
+                <select style={inputEstilo} value={tipo} disabled={obrando}
+                        onChange={e => setTipo(e.target.value)}>
+                  {["NO_CONFORMIDAD", "OBSERVACION", "OPORTUNIDAD_MEJORA"].map(t => (
+                    <option key={t} value={t}>{t.replace(/_/g, " ").toLowerCase()}</option>
+                  ))}
+                </select>
+              </Field>
+              {/* Un hallazgo con plazo pasado nace vencido y contamina todo
+                  indicador del plan de acción. El sistema avisa y no bloquea,
+                  porque cargar una auditoría vieja con su fecha real es
+                  legítimo. */}
+              <Field label="Plazo de cierre"
+                     hint="Si pone una fecha pasada el sistema avisa: el hallazgo nacería vencido.">
+                <input type="date" style={inputEstilo} value={plazo} disabled={obrando}
+                       onChange={e => setPlazo(e.target.value)} />
+              </Field>
+            </div>
+            <div style={{ display: "flex", gap: 8 }}>
+              <Btn variant="primary" disabled={obrando || !desc.trim()}
+                   onClick={() => correr(
+                     () => apiFetch("/management/findings", { method: "POST", body: {
+                       description: desc.trim(), finding_type: tipo,
+                       due_date: plazo || undefined } }),
+                     "Hallazgo abierto.").then(r => { if (r) { setAbriendo(false);
+                       setDesc(""); setPlazo(""); } })}>
+                Abrir
+              </Btn>
+              <Btn variant="ghost" disabled={obrando} onClick={() => setAbriendo(false)}>
+                Cancelar
+              </Btn>
+            </div>
+          </div>
+        </Card>
+      )}
+
+      {/* GOS-43 · El LISTADO de hallazgos no existía: solo el resumen con los
+          conteos. Se veía «3 vencidos» y no se podía abrir ninguno. */}
+      <Card tone={(h.overdue ?? 0) > 0 ? "warn" : "surface"}>
+        <strong>Hallazgos</strong>
+        <p style={{ margin: "6px 0 0", fontSize: 12.5, color: "var(--muted)" }}>
+          Cerrar un hallazgo exige causa raíz, acción correctiva y verificación de
+          eficacia. Y quien lo levanta no verifica su propio cierre.
+        </p>
+        <div style={{ marginTop: 10 }}>
+          {findings.length === 0
+            ? <Empty icon="○" title="Sin hallazgos" />
+            : (
+              <Lista filas={findings}
+                cols={[
+                  ["finding_code", "Código"],
+                  ["description", "Qué se encontró"],
+                  ["finding_type", "Tipo", fmtEstado],
+                  ["due_date", "Plazo", (v, f) => f.vencido
+                    ? <Chip tone="danger">{fmtFecha(v)}</Chip> : fmtFecha(v)],
+                  ["status", "Estado", fmtEstado],
+                  ["falta_para_cerrar", "Falta para cerrar",
+                    (v) => !v?.length ? "—"
+                      : <span style={{ fontSize: 11.5 }}>{v.join(", ")}</span>],
+                  ["id", "", (v, f) => f.status === "CERRADO" ? null : (
+                    <AccionConMotivo etiqueta="Cerrar" variant="primary"
+                      titulo="Verificación de eficacia"
+                      hint="Qué comprueba que la acción sirvió. Sin esto no se cierra: cerrarlo con la acción ejecutada pero sin comprobar que sirvió es como no cerrarlo."
+                      obrando={obrando}
+                      onConfirmar={(m) => correr(
+                        () => apiFetch(`/management/findings/${v}/close`,
+                          { method: "POST", body: { effectivenessCheck: m } }),
+                        "Hallazgo cerrado con su verificación.")} />
+                  )],
+                ]} />
+            )}
+        </div>
+      </Card>
 
       <Card>
         <strong>Indicadores</strong>
@@ -572,10 +1182,6 @@ export function ManagementPanel() {
     </PanelShell>
   );
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// DEMÉTER — Agronegocios
-// ─────────────────────────────────────────────────────────────────────────────
 
 export function AgroPanel() {
   const prods = useDatos("/agro/products");
@@ -787,25 +1393,168 @@ export function LivestockPanel() {
 
 export function TariffsPanel() {
   const terminales = useDatos("/tariffs/terminals");
+  const { obrando, correr, Aviso } = useAccion({ onHecho: () => terminales.recargar() });
+  const [registrando, setRegistrando] = useState(false);
+  const [t, setT] = useState({
+    code: "", name: "", port_code: "", port_name: "", operator: "",
+    terminal_kind: "MULTIPROPOSITO", notes: "",
+    has_storage: false, has_bagging: false,
+    has_inland_transport: false, has_direct_truck_load: false,
+  });
+  const set = (k, v) => setT(x => ({ ...x, [k]: v }));
+
+  const lista = terminales.datos?.terminals ?? [];
+  const puertos = [...new Set(lista.map(x => x.port_code).filter(Boolean))];
 
   return (
     <PanelShell
       titulo="Tarifario Portuario" mitico="CRONOS"
       subtitulo="Señor del tiempo, que mide lo que cuesta cada día. Un puerto tiene varios muelles y cada sociedad portuaria ofrece lo suyo: hay terminales que solo descargan y obligan a contratar ensacado, bodega y transporte por aparte."
       cargando={terminales.cargando} error={terminales.error}
+      acciones={!registrando && (
+        <Btn variant="primary" onClick={() => setRegistrando(true)}>
+          Registrar terminal
+        </Btn>
+      )}
       onRecargar={() => terminales.recargar()}
     >
       <Cifras items={[
-        { label: "Terminales", value: (terminales.datos?.terminals ?? []).length },
+        { label: "Terminales", value: lista.length },
+        { label: "Puertos", value: puertos.length,
+          hint: puertos.join(", ") || "—" },
       ]} />
+
+      <Aviso />
+
+      {/* LO QUE EL DUEÑO SEÑALÓ, DICHO EN LA PANTALLA.
+          «Recuerda que en Colombia hay varios puertos y sociedades portuarias:
+          Cartagena, Santa Marta, Buenaventura.»
+
+          El registro tiene cinco terminales y todas son de Barranquilla. No las
+          agrego yo: cada sociedad portuaria se registra con su operador y con
+          QUÉ PRESTA, y una terminal a la que yo le atribuya ensacado terminaría
+          citada en una oferta a un cliente. El formulario es para que lo haga
+          quien lo sabe. */}
+      {puertos.length <= 1 && lista.length > 0 && (
+        <Card tone="warn">
+          <strong>El registro solo conoce {puertos[0] || "un puerto"}</strong>
+          <p style={{ margin: "6px 0 0", fontSize: 13 }}>
+            En Colombia operan varios puertos y sociedades portuarias —Cartagena,
+            Santa Marta, Buenaventura— y en Brasil también. Cada una se registra
+            con su operador y con qué presta: descargue directo, almacenaje,
+            ensacado, transporte interno, cargue a camión.
+            <br /><br />
+            Esos datos no los puede poner el sistema: una terminal a la que se le
+            atribuya un servicio que no presta termina citada en una oferta a un
+            cliente. Regístrelas con el botón de arriba.
+          </p>
+        </Card>
+      )}
+
+      {registrando && (
+        <Card>
+          <strong>Registrar una terminal o sociedad portuaria</strong>
+          <div style={{ marginTop: 12, display: "grid", gap: 10 }}>
+            <div style={{ display: "grid", gap: 10,
+                          gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))" }}>
+              <Field label="Código *" hint="Corto y único. Va en el consecutivo de los documentos del sitio.">
+                <input style={inputEstilo} value={t.code} disabled={obrando}
+                       onChange={e => set("code", e.target.value.toUpperCase())}
+                       placeholder="SPRC" />
+              </Field>
+              <Field label="Nombre *">
+                <input style={inputEstilo} value={t.name} disabled={obrando}
+                       onChange={e => set("name", e.target.value)}
+                       placeholder="Sociedad Portuaria Regional de Cartagena" />
+              </Field>
+              <Field label="Puerto *" hint="El código del puerto: BAQ, CTG, SMR, BUN…">
+                <input style={inputEstilo} value={t.port_code} disabled={obrando}
+                       onChange={e => set("port_code", e.target.value.toUpperCase())}
+                       placeholder="CTG" />
+              </Field>
+              <Field label="Ciudad del puerto">
+                <input style={inputEstilo} value={t.port_name} disabled={obrando}
+                       onChange={e => set("port_name", e.target.value)}
+                       placeholder="Cartagena" />
+              </Field>
+              <Field label="Operador *">
+                <input style={inputEstilo} value={t.operator} disabled={obrando}
+                       onChange={e => set("operator", e.target.value)} />
+              </Field>
+              <Field label="Tipo">
+                <select style={inputEstilo} value={t.terminal_kind} disabled={obrando}
+                        onChange={e => set("terminal_kind", e.target.value)}>
+                  {["MULTIPROPOSITO", "GRANEL_SOLIDO", "GRANEL_LIQUIDO",
+                    "CONTENEDORES", "ZONA_FRANCA"].map(k => (
+                    <option key={k} value={k}>{k.replace(/_/g, " ").toLowerCase()}</option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+
+            {/* QUÉ PRESTA. Es lo que decide si hay que contratar ensacado,
+                bodega y transporte por aparte, y es la razón de que este módulo
+                exista. Marcar de más aquí hace que una cotización salga sin
+                costos que sí van. */}
+            <div>
+              <strong style={{ fontSize: 13 }}>Qué presta esta terminal</strong>
+              <p style={{ margin: "4px 0 8px", fontSize: 11.5, color: "var(--muted)" }}>
+                Marque solo lo que presta de verdad. Lo que no esté marcado hay que
+                contratarlo aparte, y es lo que el costeo va a sumar.
+              </p>
+              <div style={{ display: "grid", gap: 6,
+                            gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))" }}>
+                {[["has_storage", "Almacenaje en bodega"],
+                  ["has_bagging", "Ensacado"],
+                  ["has_inland_transport", "Transporte interno"],
+                  ["has_direct_truck_load", "Cargue directo a camión"]].map(([k, l]) => (
+                  <label key={k} style={{ display: "flex", gap: 8, fontSize: 12.5,
+                                          cursor: "pointer" }}>
+                    <input type="checkbox" checked={t[k]} disabled={obrando}
+                           onChange={e => set(k, e.target.checked)} />
+                    {l}
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            <Field label="Notas"
+                   hint="Lo que hay que saber al cotizar en esta terminal.">
+              <input style={inputEstilo} value={t.notes} disabled={obrando}
+                     onChange={e => set("notes", e.target.value)} />
+            </Field>
+
+            <div style={{ display: "flex", gap: 8 }}>
+              <Btn variant="primary"
+                   disabled={obrando || !t.code || !t.name || !t.port_code || !t.operator}
+                   onClick={() => correr(
+                     () => apiFetch("/tariffs/terminals", { method: "POST", body: t }),
+                     `Terminal ${t.code} registrada.`).then(r => {
+                       if (r) { setRegistrando(false);
+                         setT({ code: "", name: "", port_code: "", port_name: "",
+                                operator: "", terminal_kind: "MULTIPROPOSITO", notes: "",
+                                has_storage: false, has_bagging: false,
+                                has_inland_transport: false, has_direct_truck_load: false }); }
+                     })}>
+                Registrar
+              </Btn>
+              <Btn variant="ghost" disabled={obrando} onClick={() => setRegistrando(false)}>
+                Cancelar
+              </Btn>
+            </div>
+          </div>
+        </Card>
+      )}
 
       <Card>
         <strong>Terminales y sociedades portuarias</strong>
         <div style={{ marginTop: 10 }}>
-          <Lista filas={terminales.datos?.terminals ?? []}
+          <Lista filas={lista}
             cols={[
               ["code", "Código"], ["name", "Terminal"],
               ["port_code", "Puerto"], ["operator", "Operador"],
+              ["has_storage", "Bodega", (v) => v ? "sí" : "no"],
+              ["has_bagging", "Ensacado", (v) => v ? "sí" : "no"],
               ["services", "Servicios"],
             ]}
             vacio={{ title: "Sin terminales cargadas" }} />
@@ -814,10 +1563,6 @@ export function TariffsPanel() {
     </PanelShell>
   );
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// HIGEA — Seguridad y salud en el trabajo
-// ─────────────────────────────────────────────────────────────────────────────
 
 export function SstPanel() {
   const planes = useDatos("/sst/plans");   // GOS-32: era "/sst/annual-plans", que no existe

@@ -24,6 +24,24 @@ router.get("/templates", requirePerm(M, "VER"), guard((req, res) => {
   res.json({ ok: true, templates: ds.listTemplates() });
 }));
 
+// GOS-43 · El listado NO EXISTÍA. Se podía abrir un soporte si ya se sabía su
+// número, así que la pregunta «¿qué se ha emitido?» no tenía respuesta y el
+// panel mostraba las plantillas y ningún documento.
+//
+// Va ANTES de `/issuances/:id` porque Express compara en orden: al revés,
+// `/issuances` no llegaría. Hay una prueba que barre los 46 archivos de rutas
+// buscando justo eso, y hoy me atrapó en otro módulo.
+router.get("/issuances", requirePerm(M, "VER"), guard((req, res) => {
+  const { doc_kind, status, sin_firma, limit, offset } = req.query;
+  const filas = ds.listIssuances({ docKind: doc_kind, status,
+    sinFirma: sin_firma === "1", limit, offset });
+  res.json({ ok: true, issuances: filas,
+    // Cuántos les falta la firma que su plantilla exige. Es el número que hay
+    // que mirar: catorce plantillas la exigen y hasta hoy ninguna se podía
+    // firmar, así que lo normal es que falten.
+    sin_firma: ds.listIssuances({ sinFirma: true, limit: 500 }).length });
+}));
+
 router.get("/issuances/:id", requirePerm(M, "VER"), guard((req, res) => {
   const i = ds.getIssuance(Number(req.params.id));
   if (!i) return res.status(404).json({ ok: false, error: "NOT_FOUND" });

@@ -6,7 +6,8 @@ const router  = express.Router();
 const db      = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
-const { audit, send, guard } = require("./_helpers");
+const { audit, send, guard, topeLimite } = require("./_helpers");
+const fecha = require("../utils/fechaLocal");
 const mc = require("../services/managementCore");
 const ec = require("../services/entityCreate");
 
@@ -62,6 +63,37 @@ router.post("/audits/:id/checklist", requirePerm(M, "CREAR"), guard((req, res) =
 }));
 
 // ─── Hallazgos ───────────────────────────────────────────────────────────────
+// GOS-43 · El LISTADO de hallazgos no existía: solo el resumen con los conteos.
+//
+// O sea que se veía «3 hallazgos vencidos» y no se podía abrir ninguno. Cerrar
+// un hallazgo exige causa raíz, acción correctiva y verificación de eficacia, y
+// nada de eso se podía ni leer ni escribir desde la pantalla.
+//
+// Trae lo que FALTA para poder cerrarlo. Es la pregunta que hace quien va a
+// cerrarlo, y calcularla acá evita que la pantalla la adivine o que la persona
+// lo intente y reciba un error que ya se sabía.
+router.get("/findings", requirePerm(M, "VER"), guard((req, res) => {
+  const { status, limit = 100 } = req.query;
+  const extra = status ? " WHERE f.status = ?" : "";
+  const args = status ? [status] : [];
+  const filas = db.prepare(`SELECT f.*, u.name AS responsible_name
+      FROM mg_findings f LEFT JOIN users u ON u.id = f.responsible_id${extra}
+     ORDER BY f.status, f.due_date IS NULL, f.due_date, f.id DESC
+     LIMIT ?`).all(...args, topeLimite(limit));
+
+  const hoy = fecha.hoy();
+  res.json({ ok: true, findings: filas.map(f => ({
+    ...f,
+    vencido: f.status !== "CERRADO" && f.due_date &&
+             String(f.due_date).slice(0, 10) < hoy,
+    falta_para_cerrar: f.status === "CERRADO" ? [] : [
+      !f.root_cause && "causa raíz",
+      !f.corrective_action && "acción correctiva",
+      "verificación de eficacia",
+    ].filter(Boolean),
+  })) });
+}));
+
 router.get("/findings/overview", requirePerm(M, "VER"), guard((req, res) => {
   res.json({ ok: true, ...mc.findingsOverview() });
 }));

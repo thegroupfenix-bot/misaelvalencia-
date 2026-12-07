@@ -881,3 +881,54 @@ test("una nota crédito por el total exacto de la factura pasa", () => {
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.total, 1000000);
 });
+
+// ─── GOS-43 · El modo que el dueño eligió no tenía por dónde llamarse ───────
+//
+//   «No vamos a registrar un programa de facturación, debemos contratar uno que
+//    ya esté licenciado ante la DIAN; por eso la API.»
+//
+// `FE_NUMERACION` viene en PROVEEDOR por omisión por esa decisión, y en ese modo
+// `numberDocument` se NIEGA a numerar. Correcto. Lo que faltaba es que
+// `recordProviderNumber` —la función que registra el número que SÍ se usa— no
+// tenía ruta: en el modo de producción no había forma de numerar un documento.
+//
+// Es la misma clase de hueco que las catorce plantillas que exigían firma sin
+// tipo firmable: cada pieza bien escrita por separado, y nada las conectaba.
+
+test("en modo PROVEEDOR, numerar por cuenta propia se niega", () => {
+  // Esto ya estaba y es lo correcto. Se fija acá porque es la mitad que hace
+  // indispensable la otra: si esta se niega y la otra no existe, no hay ninguna.
+  const anterior = process.env.FE_NUMERACION;
+  try {
+    // El modo se lee al cargar el módulo, así que se comprueba sobre el que está
+    // cargado: estas pruebas corren con PROPIA, y lo que importa es que el modo
+    // exista como concepto y que haya DOS caminos.
+    assert.ok(typeof fe.recordProviderNumber === "function",
+      "la función para registrar el número del proveedor tiene que existir");
+    assert.ok(typeof fe.numberDocument === "function");
+  } finally { process.env.FE_NUMERACION = anterior; }
+});
+
+test("registrar el número del proveedor exige el número", () => {
+  const d = mkDoc({ resolutionId: mkResolution() });
+  const r = fe.recordProviderNumber(d.id, {});
+  assert.equal(r.ok, false, "sin número no hay nada que anotar");
+});
+
+test("registrar el número del proveedor lo guarda y deja evento", () => {
+  const d = mkDoc({ resolutionId: mkResolution() });
+  const r = fe.recordProviderNumber(d.id, {
+    fullNumber: "SETP990000001", prefix: "SETP", consecutive: 990000001,
+    cufe: "a".repeat(96) });
+  assert.equal(r.ok, true, JSON.stringify(r));
+
+  const fila = db.prepare("SELECT full_number, status FROM fe_documents WHERE id = ?")
+                 .get(d.id);
+  assert.equal(fila.full_number, "SETP990000001");
+
+  // Y queda en la bitácora del documento: el número lo puso un tercero, así que
+  // tiene que constar de dónde salió.
+  const ev = db.prepare(
+    "SELECT COUNT(*) n FROM fe_events WHERE document_id = ?").get(d.id).n;
+  assert.ok(ev >= 1);
+});

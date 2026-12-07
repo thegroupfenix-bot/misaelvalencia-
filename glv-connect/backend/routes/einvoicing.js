@@ -60,6 +60,20 @@ router.get("/", requirePerm(M, "VER"), guard((req, res) => {
     total: db.prepare(`SELECT COUNT(*) n FROM fe_documents${w}`).get(...args).n });
 }));
 
+// ─── La máquina de estados, para que la pantalla no la adivine ──────────────
+//
+// Sin esto el panel tendría que llevar su propia copia de las transiciones
+// válidas, y el día que cambie una en el servidor la pantalla ofrecería un botón
+// que el servidor rechaza. Un botón que falla enseña que el sistema falla.
+//
+// Se devuelve también el modo de numeración, porque decide qué botón tiene
+// sentido: en modo PROVEEDOR no se ofrece «numerar», se ofrece «registrar el
+// número que dio el proveedor».
+router.get("/transitions", requirePerm(M, "VER"), guard((_req, res) => {
+  res.json({ ok: true, transiciones: fe.STATUS, finales: [...fe.FINAL_STATUSES],
+    doc_types: fe.DOC_TYPES, modo_numeracion: fe.MODO_NUMERACION });
+}));
+
 router.get("/:id", requirePerm(M, "VER"), guard((req, res) => {
   const doc = db.prepare("SELECT * FROM fe_documents WHERE id = ?").get(Number(req.params.id));
   if (!doc) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
@@ -128,6 +142,40 @@ router.post("/:id/number", requirePerm(M, "APROBAR"), guard((req, res) => {
   const r = fe.numberDocument(Number(req.params.id));
   if (r.ok) audit(req, "FE_DOCUMENTO_NUMERADO", "fe_documents", req.params.id,
                   { number: r.number });
+  send(res, r);
+}));
+
+// ─── El número que asignó el PROVEEDOR ──────────────────────────────────────
+//
+// GOS-43 · Esta ruta NO EXISTÍA, y es el modo que el dueño eligió.
+//
+//   «No vamos a registrar un programa de facturación, debemos contratar uno que
+//    ya esté licenciado ante la DIAN; por eso la API, así nuestros datos migran
+//    a su formato para emitir facturas.»
+//
+// `FE_NUMERACION` viene en PROVEEDOR por omisión justamente por eso, y en ese
+// modo `numberDocument` se NIEGA a numerar. O sea que la ruta de numeración
+// propia respondía «no, acá no se numera» y la ruta para registrar el número que
+// sí se usa no estaba escrita: en el modo de producción no había forma de
+// numerar un documento.
+//
+// Es la misma clase de hueco que las catorce plantillas que exigían firma sin
+// tipo firmable: cada pieza bien escrita por separado, y nada las conectaba.
+router.post("/:id/provider-number", requirePerm(M, "APROBAR"), guard((req, res) => {
+  const b = req.body || {};
+  if (!b.full_number) {
+    return res.status(400).json({ ok: false, error: "NUMERO_DEL_PROVEEDOR_REQUERIDO",
+      detail: "Es el número que devolvió la API del proveedor tecnológico. GOS no " +
+              "lo genera: lo registra. Sin él no hay nada que anotar." });
+  }
+  const r = fe.recordProviderNumber(Number(req.params.id), {
+    fullNumber: b.full_number, prefix: b.prefix, consecutive: b.consecutive,
+    cufe: b.cufe, user: req.user,
+  });
+  if (r.ok) {
+    audit(req, "FE_NUMERO_DEL_PROVEEDOR", "fe_documents", req.params.id,
+          { numero: b.full_number, cufe: b.cufe ? "(registrado)" : null });
+  }
   send(res, r);
 }));
 
