@@ -24,6 +24,7 @@ const { authenticate } = require("../middleware/auth");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 const { audit, send, guard, topeLimite } = require("./_helpers");
 const cj = require("../services/cashDocuments");
+const { montarAdjuntos } = require("./_adjuntos");
 const ts = require("../services/tenantScope");
 
 const M = "cash-documents";
@@ -258,5 +259,23 @@ router.post("/:id/annul", requirePermOrLevel(M, "ANULAR", 60), guard((req, res) 
         { motivo: req.body?.reason, desde: r.from });
   res.json(r);
 }));
+
+// ─── Adjuntar un archivo ────────────────────────────────────────────────────
+//
+// La foto del recibo del almuerzo, la factura del hotel, el recibo de la compra
+// en la finca. El endpoint es el MISMO que usa el documento soporte de compra
+// —`routes/_adjuntos.js`— y no una copia: los dos módulos adjuntan lo mismo por
+// el mismo motivo, y lo único que cambia es a qué tabla apunta.
+//
+// Se monta con permiso de CREAR y no de APROBAR: subir el recibo del almuerzo es
+// parte de cargar el gasto, no de autorizarlo.
+montarAdjuntos(router, {
+  tabla: "cj_attachments", tablaPadre: "cj_documents",
+  kinds: ["RECIBO", "FACTURA_TERCERO", "TIQUETE", "FOTO", "OTRO"],
+  buscar: (id, alcance) => cj.documentoEnAlcance(id, alcance),
+  prefijo: "cash-documents",
+  alcanceDe: conAlcance,
+  guard, audit, permiso: requirePermOrLevel(M, "CREAR", 40),
+});
 
 module.exports = router;

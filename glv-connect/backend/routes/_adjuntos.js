@@ -1,0 +1,172 @@
+"use strict";
+// Adjuntos de documentos: recibos de campo, facturas de terceros, fotos.
+//
+// Lo pidió el dueño: «poder tener la opción de cargar archivos en PDF o JPG de
+// recibos de campo o facturas de terceros».
+//
+// POR QUÉ ESTO ES UN ARCHIVO COMPARTIDO Y NO DOS ENDPOINTS
+//
+// Lo escribí primero dentro de `routes/purchase-support.js`. Cuando el módulo de
+// caja necesitó lo mismo, copiarlo habría sido la octava regla duplicada de este
+// sistema — y en las siete anteriores siempre pasó lo mismo: una de las copias
+// se queda sin el arreglo.
+//
+// Los dos módulos adjuntan lo mismo por el mismo motivo: la foto del recibo que
+// soporta un gasto. Lo único que cambia es a qué tabla apunta.
+//
+// EL ARCHIVO NO SE MODIFICA, Y ESA ES LA DECISIÓN QUE IMPORTA
+//
+// Dejé abierta la pregunta de si se quitan los datos de GPS y fecha de las fotos
+// JPG. Al escribir la carga se resolvió, y en el sentido contrario al que
+// esperaba: un recibo de campo es una PRUEBA. Quitarle metadatos cambia el
+// archivo, y un archivo alterado —aunque sea para bien— ya no es el que se tomó.
+// La huella SHA-256 que se guarda no serviría de nada si lo que se guarda no es
+// lo que se recibió.
+//
+// Se conserva tal cual, con su GPS y su fecha. Si alguna vez hay que quitarlos,
+// el camino es guardar las dos cosas —el original intacto y una copia limpia
+// para compartir— y no mutilar la prueba.
+
+const multer = require("multer");
+const crypto = require("node:crypto");
+const path   = require("node:path");
+const db     = require("../db/database");
+const r2     = require("../storage/r2");
+
+const MIMES_ADJUNTO = new Set([
+  "application/pdf", "image/jpeg", "image/png", "image/webp", "image/heic",
+]);
+
+// No es una lista de «lo peligroso»: es que un ejecutable no es un recibo. El
+// filtro de tipo ya rechaza todo lo que no sea PDF o foto; esta lista existe
+// porque el navegador a veces manda `application/octet-stream` para cualquier
+// cosa, y entonces la extensión es lo único que queda.
+const EXT_BLOQUEADAS = new Set([
+  ".exe", ".bat", ".cmd", ".sh", ".com", ".scr", ".js", ".vbs", ".ps1",
+  ".jar", ".msi", ".dll", ".app",
+]);
+
+const subir = multer({
+  storage: multer.memoryStorage(),
+  // Una foto de recibo desde un celular pesa unos pocos megas. Veinte deja
+  // margen de sobra y evita que alguien suba un video por error.
+  limits: { fileSize: 20 * 1024 * 1024, files: 1 },
+  fileFilter(_req, file, cb) {
+    const ext = path.extname(file.originalname || "").toLowerCase();
+    if (EXT_BLOQUEADAS.has(ext)) {
+      return cb(new Error(`Extensión no admitida: ${ext}`), false);
+    }
+    if (!MIMES_ADJUNTO.has(file.mimetype)) {
+      return cb(new Error(`Tipo de archivo no admitido: ${file.mimetype}. ` +
+                          `Se admiten PDF y fotos.`), false);
+    }
+    cb(null, true);
+  },
+});
+
+// Monta `POST <ruta>/:id/attachments` sobre un router.
+//
+//   tabla          la tabla de adjuntos: `dsc_attachments`, `cj_attachments`
+//   tablaPadre     la del documento, para el JOIN que acota por organización
+//   kinds          los tipos de adjunto que ese documento admite
+//   buscar         (id, alcance) -> el documento, o null si no está en alcance
+//   prefijo        carpeta en el almacenamiento
+//   alcanceDe      (req) -> alcance, o null si ya respondió 403
+//   guard, audit   el andamiaje común de rutas
+function montarAdjuntos(router, {
+  tabla, tablaPadre, kinds, buscar, prefijo, alcanceDe, guard, audit, permiso,
+}) {
+  const KINDS = new Set(kinds);
+
+  router.post("/:id/attachments", permiso, subir.single("file"),
+    guard(async (req, res) => {
+      const alcance = alcanceDe(req, res);
+      if (!alcance) return;
+
+      // El documento tiene que existir y estar en el alcance ANTES de guardar el
+      // archivo. Al revés quedaría un archivo huérfano en el almacenamiento por
+      // cada intento contra un documento ajeno.
+      const d = buscar(Number(req.params.id), alcance);
+      if (!d) return res.status(404).json({ ok: false, error: "NO_ENCONTRADO" });
+
+      if (!req.file) {
+        return res.status(400).json({ ok: false, error: "ARCHIVO_REQUERIDO",
+          detail: "Envíe el archivo en el campo `file`. Se admiten PDF y fotos." });
+      }
+
+      const kind = String(req.body?.kind || "OTRO").toUpperCase();
+      if (!KINDS.has(kind)) {
+        return res.status(400).json({ ok: false, error: "TIPO_DE_ADJUNTO_INVALIDO",
+          valid: [...KINDS] });
+      }
+
+      // La huella del ARCHIVO, no del documento. Sirve para demostrar que el
+      // adjunto que está hoy es el que se cargó entonces: un adjunto que se
+      // puede reemplazar sin que se note no sirve como soporte.
+      const sha = crypto.createHash("sha256").update(req.file.buffer).digest("hex");
+
+      // El mismo archivo dos veces en el mismo documento es el doble clic, no
+      // dos pruebas. La consulta lleva su propio filtro de organización aunque
+      // el padre ya se comprobó: una consulta que se acota sola no depende de
+      // que la guarda siga estando cerca.
+      const yaEsta = db.prepare(`SELECT a.id, a.file_name FROM ${tabla} a
+        JOIN ${tablaPadre} doc ON doc.id = a.document_id
+        WHERE a.document_id = ? AND a.sha256 = ?
+          AND (? = 1 OR doc.organization_id IS ?)`)
+        .get(d.id, sha, alcance.crossOrg ? 1 : 0, alcance.organizationId ?? null);
+      if (yaEsta) {
+        return res.json({ ok: true, id: yaEsta.id, sha256: sha, duplicado: true,
+          detail: `Este archivo ya estaba adjunto como "${yaEsta.file_name}". ` +
+                  `El mismo archivo dos veces no son dos pruebas.` });
+      }
+
+      const nombre = String(req.file.originalname || "adjunto").slice(0, 200);
+      const clave = `${prefijo}/${d.id}/${sha.slice(0, 16)}` +
+                    `${path.extname(nombre).toLowerCase()}`;
+
+      if (!r2.isConfigured()) {
+        // Sin almacenamiento no se inventa una referencia. Una fila que apunta a
+        // un archivo que no se guardó es peor que no tener la fila: el documento
+        // diría tener su respaldo y en una revisión alguien iría a buscar un
+        // archivo que no existe.
+        return res.status(503).json({ ok: false, error: "ALMACENAMIENTO_NO_CONFIGURADO",
+          detail: "No hay almacenamiento de archivos configurado en este entorno, " +
+                  "así que el adjunto no se puede guardar. Registrar la fila sin el " +
+                  "archivo haría creer al documento que tiene su respaldo." });
+      }
+
+      let ref;
+      try {
+        const subida = await r2.uploadObject(clave, req.file.buffer, req.file.mimetype);
+        ref = subida?.key || subida?.url || clave;
+      } catch (e) {
+        return res.status(502).json({ ok: false, error: "ALMACENAMIENTO_FALLO",
+          detail: `El archivo no se pudo guardar, así que no se registró el ` +
+                  `adjunto: ${e.message}` });
+      }
+
+      // El INSERT también se acota: es un `INSERT ... SELECT` que no inserta
+      // nada si el documento no está en el alcance. Entre la comprobación de
+      // arriba y esta línea está toda la subida del archivo, así que confiar en
+      // ella sería confiar en que nada cambia durante una operación de red.
+      const info = db.prepare(`INSERT INTO ${tabla}
+          (document_id, kind, file_name, mime_type, size_bytes, storage_ref, sha256, uploaded_by)
+        SELECT doc.id, ?, ?, ?, ?, ?, ?, ?
+          FROM ${tablaPadre} doc
+         WHERE doc.id = ? AND (? = 1 OR doc.organization_id IS ?)`)
+        .run(kind, nombre, req.file.mimetype, req.file.size, ref, sha,
+             req.user?.id ?? null, d.id,
+             alcance.crossOrg ? 1 : 0, alcance.organizationId ?? null);
+
+      if (!info.changes) {
+        return res.status(404).json({ ok: false, error: "NO_ENCONTRADO",
+          detail: "El documento dejó de estar disponible mientras se subía el archivo." });
+      }
+
+      audit(req, "ADJUNTO_CARGADO", tablaPadre, d.id,
+            { tipo: kind, archivo: nombre, sha256: sha });
+      res.status(201).json({ ok: true, id: info.lastInsertRowid, sha256: sha, kind });
+    }));
+}
+
+module.exports = { montarAdjuntos, MIMES_ADJUNTO, EXT_BLOQUEADAS, subir };

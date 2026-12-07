@@ -1,0 +1,593 @@
+// GOS-41 · PLUTO — Caja y egresos.
+//
+//   «Crear módulos completos contables con todo por área, así quedará todo en el
+//    sistema desde el inicio. Que las áreas puedan cargar información es bueno:
+//    evita que envíen documentos por mail todo el tiempo, y adicional cargan en
+//    tiempo real casi todo.»
+//
+// Esa última frase es la que decide la forma de la pantalla. «Cargan en tiempo
+// real casi todo» quiere decir que esto se usa DESDE EL CAMPO, con el teléfono,
+// de pie al lado de una tienda de pueblo. Así que:
+//
+//   · el gasto de caja menor se carga en un formulario corto, no en uno con
+//     veinte campos;
+//   · el saldo del fondo se ve ANTES de cargar, porque de nada sirve enterarse
+//     de que no alcanza después de escribir todo;
+//   · y los botones dicen lo que pasa, no el nombre del estado.
+//
+// LO QUE LA PANTALLA NO PIDE
+//
+// La DIRECCIÓN. La deriva el servidor del tipo de documento. Si fuera un campo,
+// existiría un recibo de caja que saca dinero y nada diría que está al revés.
+
+import React, { useState, useMemo } from "react";
+import { apiFetch } from "../api.js";
+import { Card, Btn, Chip, Field, Empty, Table, Stat } from "./ui/Kit.jsx";
+import { PanelShell, useDatos, fmtFecha } from "./ui/Panel.jsx";
+
+const inp = {
+  width: "100%", padding: "9px 11px", borderRadius: 7,
+  border: "1px solid var(--line)", fontSize: 14, fontFamily: "inherit",
+  background: "var(--surface)", color: "var(--fg)", boxSizing: "border-box",
+};
+const mono = { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" };
+
+const TONO = {
+  BORRADOR: "neutral", PRESENTADO: "info", AUTORIZADO: "ok",
+  PAGADO: "ok", RECHAZADO: "danger", ANULADO: "warn",
+};
+
+const NOMBRE_TIPO = {
+  RECIBO_CAJA: "Recibo de caja",
+  COMPROBANTE_EGRESO: "Comprobante de egreso",
+  RECIBO_CAJA_MENOR: "Gasto de caja menor",
+  LEGALIZACION_VIATICOS: "Legalización de viáticos",
+};
+
+const plata = (v, moneda = "COP") => {
+  if (v === null || v === undefined) return "—";
+  try {
+    return new Intl.NumberFormat(moneda === "BRL" ? "pt-BR" : "es-CO",
+      { style: "currency", currency: moneda, maximumFractionDigits: 0 }).format(Number(v));
+  } catch { return `${v} ${moneda}`; }
+};
+
+// ─── Los fondos de caja menor ───────────────────────────────────────────────
+
+function Fondos({ fondos, onRecargar }) {
+  const [verificando, setVerificando] = useState(null);
+  const [resultado, setResultado] = useState(null);
+
+  async function verificar(id) {
+    setVerificando(id); setResultado(null);
+    try {
+      setResultado(await apiFetch(`/cash-documents/funds/${id}/verify`));
+    } catch (e) { setResultado({ error: e.message }); }
+    finally { setVerificando(null); }
+  }
+
+  if (!fondos.length) {
+    return (
+      <Card>
+        <strong>Fondos de caja menor</strong>
+        <Empty icon="○" title="Sin fondos abiertos"
+               hint="Un fondo se abre entregando plata a un área, y arranca con ese monto como saldo." />
+      </Card>
+    );
+  }
+
+  return (
+    <Card>
+      <strong>Fondos de caja menor</strong>
+      <div style={{ marginTop: 10, display: "grid", gap: 8 }}>
+        {fondos.map(f => {
+          const vacio = Number(f.balance) <= 0;
+          return (
+            <div key={f.id} style={{ border: "1px solid var(--line)", borderRadius: 8,
+                                     padding: "10px 12px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between",
+                            alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <div>
+                  <div style={{ display: "flex", gap: 8, alignItems: "baseline",
+                                flexWrap: "wrap" }}>
+                    <strong style={{ ...mono, fontSize: 13.5 }}>{f.fund_code}</strong>
+                    <span style={{ fontSize: 13 }}>{f.name}</span>
+                    {f.area && <Chip tone="info">{f.area}</Chip>}
+                    {!f.active && <Chip tone="warn">cerrado</Chip>}
+                    {/* Un fondo en cero no está roto, pero no admite más gastos:
+                        decirlo acá evita que alguien escriba el gasto entero
+                        para enterarse al guardar. */}
+                    {vacio && f.active && <Chip tone="danger">sin saldo</Chip>}
+                  </div>
+                  <div style={{ marginTop: 4, fontSize: 11.5, color: "var(--muted)" }}>
+                    Responde {f.holder_name || "—"} · asignado{" "}
+                    {plata(f.assigned_amount, f.currency)}
+                  </div>
+                </div>
+                <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                  <div style={{ textAlign: "right" }}>
+                    <div style={{ fontSize: 11, color: "var(--muted)" }}>saldo</div>
+                    <strong style={{ fontSize: 16 }}>{plata(f.balance, f.currency)}</strong>
+                  </div>
+                  <Btn onClick={() => verificar(f.id)} disabled={verificando === f.id}>
+                    {verificando === f.id ? "Verificando…" : "Cuadrar"}
+                  </Btn>
+                </div>
+              </div>
+
+              {/* El resultado del cuadre. Es el control que hace útil tener el
+                  saldo guardado: dos números que deberían coincidir delatan un
+                  movimiento perdido o aplicado dos veces. */}
+              {resultado && resultado.fund_id === f.id && (
+                <Card tone={resultado.cuadra ? "ok" : "danger"} compact
+                      style={{ marginTop: 10 }}>
+                  {resultado.cuadra
+                    ? <span style={{ fontSize: 13 }}>
+                        El saldo cuadra con la suma de los movimientos:{" "}
+                        {plata(resultado.balance_calculado, f.currency)}.
+                      </span>
+                    : <>
+                        <strong style={{ fontSize: 13 }}>El saldo NO cuadra.</strong>
+                        <div style={{ marginTop: 5, fontSize: 12.5 }}>
+                          Guardado {plata(resultado.balance_guardado, f.currency)} ·
+                          calculado {plata(resultado.balance_calculado, f.currency)}.
+                          {resultado.detail ? ` ${resultado.detail}` : ""}
+                        </div>
+                      </>}
+                </Card>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <div style={{ marginTop: 10 }}>
+        <Btn variant="ghost" onClick={onRecargar}>Actualizar saldos</Btn>
+      </div>
+    </Card>
+  );
+}
+
+// ─── Cargar un movimiento ───────────────────────────────────────────────────
+
+function Cargar({ tipos, fondos, onCargado, onCancelar }) {
+  const [tipo, setTipo] = useState("RECIBO_CAJA_MENOR");
+  const [campos, setCampos] = useState({
+    fund_id: "", counterparty_name: "", concept: "", expense_category: "",
+    doc_date: new Date().toISOString().slice(0, 10), currency: "COP",
+    amount: "", area: "", payment_method: "", reference: "", advance_id: "",
+  });
+  const [enviando, setEnviando] = useState(false);
+  const [error, setError] = useState(null);
+
+  // La clave se genera UNA VEZ por formulario abierto, no por envío. Dos clics
+  // traen la misma clave y el servidor devuelve el documento que ya creó; dos
+  // gastos distintos traen claves distintas. Generada en cada clic, el doble
+  // clic descontaría el fondo dos veces por un solo gasto.
+  const clave = useMemo(() => `cj-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`, []);
+
+  const def = (tipos || []).find(t => t.tipo === tipo) || {};
+  const set = (k, v) => setCampos(c => ({ ...c, [k]: v }));
+
+  const fondo = fondos.find(f => String(f.id) === String(campos.fund_id));
+  const monto = Number(String(campos.amount).replace(/[^\d.-]/g, "")) || 0;
+  const quedaria = fondo ? Number(fondo.balance) - monto : null;
+
+  async function cargar(e) {
+    e.preventDefault();
+    setEnviando(true); setError(null);
+    try {
+      const r = await apiFetch("/cash-documents", { method: "POST", body: {
+        doc_type: tipo, ...campos,
+        fund_id: campos.fund_id || undefined,
+        advance_id: campos.advance_id || undefined,
+        idempotency_key: clave,
+      } });
+      onCargado?.(r);
+    } catch (e2) { setError(e2.message); }
+    finally { setEnviando(false); }
+  }
+
+  return (
+    <Card>
+      <strong>Cargar un movimiento</strong>
+
+      <div style={{ marginTop: 10, display: "flex", gap: 8, flexWrap: "wrap" }}>
+        {Object.keys(NOMBRE_TIPO).map(t => (
+          <Btn key={t} variant={tipo === t ? "primary" : "default"}
+               onClick={() => setTipo(t)}>
+            {NOMBRE_TIPO[t]}
+          </Btn>
+        ))}
+      </div>
+
+      {/* La dirección se muestra, no se pide: la decide el tipo. */}
+      <p style={{ margin: "10px 0 0", fontSize: 12.5, color: "var(--muted)" }}>
+        {def.direction === "ENTRADA" ? "Entra dinero." : "Sale dinero."}
+        {def.deFondo && " Se descuenta del fondo del área."}
+        {def.requiereAuth && " Necesita autorización de otra persona antes de pagarse."}
+      </p>
+
+      <form style={{ marginTop: 14, display: "grid", gap: 10 }} onSubmit={cargar}>
+        {def.deFondo && (
+          <Field label="De qué fondo *"
+                 hint={fondo
+                   ? `Saldo hoy: ${plata(fondo.balance, fondo.currency)}`
+                   : "El gasto se descuenta de este fondo."}>
+            <select style={inp} value={campos.fund_id} disabled={enviando}
+                    onChange={e => {
+                      set("fund_id", e.target.value);
+                      const f = fondos.find(x => String(x.id) === e.target.value);
+                      if (f) set("currency", f.currency);
+                    }}>
+              <option value="">Elija…</option>
+              {fondos.filter(f => f.active).map(f => (
+                <option key={f.id} value={f.id}>
+                  {f.fund_code} — {f.name} ({plata(f.balance, f.currency)})
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+
+        {/* EL SALDO QUE QUEDARÍA, ANTES DE GUARDAR.
+            De nada sirve enterarse de que no alcanza después de escribir todo,
+            y menos si se está de pie al lado de una tienda de pueblo. */}
+        {def.deFondo && fondo && monto > 0 && (
+          <Card tone={quedaria < 0 ? "danger" : "surface"} compact>
+            <span style={{ fontSize: 13 }}>
+              {quedaria < 0
+                ? `No alcanza: el fondo tiene ${plata(fondo.balance, fondo.currency)} ` +
+                  `y el gasto es de ${plata(monto, fondo.currency)}. Hay que reponer ` +
+                  `el fondo con un recibo de caja antes.`
+                : `Después de este gasto el fondo queda en ` +
+                  `${plata(quedaria, fondo.currency)}.`}
+            </span>
+          </Card>
+        )}
+
+        {tipo === "LEGALIZACION_VIATICOS" && (
+          <Field label="Número del anticipo que legaliza *"
+                 hint="Lo que se gastó por encima del anticipo no se legaliza: se pide como reembolso aparte.">
+            <input style={inp} value={campos.advance_id} disabled={enviando}
+                   onChange={e => set("advance_id", e.target.value)}
+                   placeholder="identificador del comprobante de egreso" />
+          </Field>
+        )}
+
+        <div style={{ display: "grid", gap: 10,
+                      gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" }}>
+          <Field label={def.direction === "ENTRADA" ? "De quién se recibió *" : "A quién se le pagó *"}>
+            <input style={inp} value={campos.counterparty_name} disabled={enviando}
+                   onChange={e => set("counterparty_name", e.target.value)}
+                   placeholder="Tienda La Finca" />
+          </Field>
+
+          <Field label="Cuánto *">
+            <input style={inp} value={campos.amount} disabled={enviando}
+                   inputMode="decimal" placeholder="500000"
+                   onChange={e => set("amount", e.target.value)} />
+          </Field>
+
+          <Field label="Cuándo *" hint="No puede ser futura: la plata ya se movió.">
+            <input type="date" style={inp} value={campos.doc_date} disabled={enviando}
+                   onChange={e => set("doc_date", e.target.value)} />
+          </Field>
+
+          <Field label="Moneda">
+            <select style={inp} value={campos.currency} disabled={enviando || !!fondo}
+                    onChange={e => set("currency", e.target.value)}>
+              {["COP", "BRL", "USD"].map(c => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </Field>
+        </div>
+
+        <Field label="Por qué *"
+               hint="Es lo que explica el movimiento. Sin concepto, en una revisión no se puede defender.">
+          <input style={inp} value={campos.concept} disabled={enviando}
+                 onChange={e => set("concept", e.target.value)}
+                 placeholder="Almuerzos de la cuadrilla en el cargue" />
+        </Field>
+
+        <div style={{ display: "grid", gap: 10,
+                      gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" }}>
+          <Field label="Categoría de gasto"
+                 hint="Los topes por categoría están pendientes de fijar: hoy el gasto entra sin comprobarse contra ninguno.">
+            <input style={inp} value={campos.expense_category} disabled={enviando}
+                   onChange={e => set("expense_category", e.target.value.toUpperCase())}
+                   placeholder="ALIMENTACION" />
+          </Field>
+          <Field label="Área">
+            <input style={inp} value={campos.area} disabled={enviando}
+                   onChange={e => set("area", e.target.value.toUpperCase())} />
+          </Field>
+          <Field label="Cómo se pagó">
+            <input style={inp} value={campos.payment_method} disabled={enviando}
+                   onChange={e => set("payment_method", e.target.value)}
+                   placeholder="efectivo" />
+          </Field>
+        </div>
+
+        {error && <div style={{ fontSize: 13, color: "var(--danger-fg)" }}>{error}</div>}
+
+        <div style={{ display: "flex", gap: 8 }}>
+          <Btn variant="primary" type="submit"
+               disabled={enviando || !campos.counterparty_name || !campos.concept ||
+                         !campos.amount || quedaria < 0}>
+            {enviando ? "Guardando…" : "Guardar"}
+          </Btn>
+          <Btn variant="ghost" type="button" disabled={enviando} onClick={onCancelar}>
+            Cancelar
+          </Btn>
+        </div>
+      </form>
+    </Card>
+  );
+}
+
+// ─── El movimiento abierto ──────────────────────────────────────────────────
+
+function Detalle({ id, onCambio, onCerrar }) {
+  const d = useDatos(`/cash-documents/${id}`);
+  const [obrando, setObrando] = useState(false);
+  const [aviso, setAviso] = useState(null);
+  const [motivo, setMotivo] = useState("");
+
+  const doc = d.datos?.document;
+
+  async function accion(path, body, exito) {
+    setObrando(true); setAviso(null);
+    try {
+      await apiFetch(path, { method: "POST", body });
+      setAviso({ t: "ok", m: exito });
+      d.recargar();
+      onCambio?.();
+    } catch (e) { setAviso({ t: "danger", m: e.message }); }
+    finally { setObrando(false); }
+  }
+
+  if (d.cargando) return <Card><span style={{ opacity: .6 }}>Cargando…</span></Card>;
+  if (!doc) return <Card tone="danger">No se encontró el movimiento.</Card>;
+
+  const i = d.datos.integridad;
+
+  return (
+    <Card>
+      <div style={{ display: "flex", justifyContent: "space-between",
+                    alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
+          <strong style={mono}>{doc.doc_number}</strong>
+          <Chip tone="info">{NOMBRE_TIPO[doc.doc_type] || doc.doc_type}</Chip>
+          <Chip tone={doc.direction === "ENTRADA" ? "ok" : "neutral"}>
+            {doc.direction === "ENTRADA" ? "entra" : "sale"}
+          </Chip>
+          <Chip tone={TONO[doc.state] || "neutral"}>{doc.state}</Chip>
+        </div>
+        <Btn variant="ghost" onClick={onCerrar}>Cerrar</Btn>
+      </div>
+
+      {aviso && (
+        <Card tone={aviso.t === "ok" ? "ok" : "danger"} compact style={{ marginTop: 10 }}>
+          {aviso.m}
+        </Card>
+      )}
+
+      {i && i.cuadra === false && (
+        <Card tone="danger" compact style={{ marginTop: 10 }}>
+          <strong>El contenido cambió después de crearse.</strong>
+          <p style={{ margin: "5px 0 0", fontSize: 12.5 }}>{i.detail}</p>
+        </Card>
+      )}
+
+      <div style={{ marginTop: 12, display: "grid", gap: 4, fontSize: 13.5 }}>
+        {[["Monto", plata(doc.amount, doc.currency)],
+          [doc.direction === "ENTRADA" ? "De" : "A", doc.counterparty_name],
+          ["Concepto", doc.concept],
+          ["Fecha", fmtFecha(doc.doc_date)],
+          ["Área", doc.area], ["Categoría", doc.expense_category],
+          ["Cómo se pagó", doc.payment_method],
+          ["Motivo del rechazo", doc.rejection_reason],
+          ["Motivo de la anulación", doc.annulled_reason]]
+          .filter(([, v]) => v !== null && v !== undefined && v !== "")
+          .map(([k, v]) => (
+            <div key={k} style={{ display: "flex", gap: 10,
+                                  borderBottom: "1px solid var(--line)", padding: "5px 0" }}>
+              <span style={{ minWidth: 160, color: "var(--muted)", fontSize: 12 }}>{k}</span>
+              <span style={{ wordBreak: "break-word" }}>{String(v)}</span>
+            </div>
+          ))}
+      </div>
+
+      {/* Los botones dicen lo que pasa, no el nombre del estado. Y solo aparecen
+          los que el estado admite: mostrar uno que el servidor va a rechazar
+          enseña que el sistema falla. */}
+      <div style={{ marginTop: 14, display: "flex", gap: 8, flexWrap: "wrap" }}>
+        {doc.state === "BORRADOR" && (
+          <Btn variant="primary" disabled={obrando}
+               onClick={() => accion(`/cash-documents/${id}/present`, {},
+                 "Presentado. Queda esperando autorización.")}>
+            Presentar para autorización
+          </Btn>
+        )}
+        {doc.state === "PRESENTADO" && (
+          <>
+            <Btn variant="primary" disabled={obrando}
+                 onClick={() => accion(`/cash-documents/${id}/authorize`, {},
+                   "Autorizado.")}>
+              Autorizar
+            </Btn>
+            <span style={{ fontSize: 12, color: "var(--muted)", alignSelf: "center" }}>
+              Quien lo cargó no puede autorizarlo.
+            </span>
+          </>
+        )}
+        {doc.state === "AUTORIZADO" && (
+          <Btn variant="primary" disabled={obrando}
+               onClick={() => accion(`/cash-documents/${id}/pay`, {}, "Marcado como pagado.")}>
+            Marcar como pagado
+          </Btn>
+        )}
+      </div>
+
+      {/* Rechazar y anular piden motivo. En el rechazo el motivo le llega a quien
+          cargó el gasto, y la plata vuelve al fondo. */}
+      {["PRESENTADO", "BORRADOR", "AUTORIZADO", "PAGADO"].includes(doc.state) && (
+        <div style={{ marginTop: 16, paddingTop: 12, borderTop: "1px solid var(--line)",
+                      display: "grid", gap: 9 }}>
+          <Field label={doc.state === "PRESENTADO" ? "No lo autorizo, porque…" : "Anular, porque…"}
+                 hint={doc.state === "PRESENTADO"
+                   ? "El motivo le llega a quien lo cargó, y la plata vuelve al fondo."
+                   : "Un soporte de movimiento de dinero no se anula sin decir por qué."}>
+            <input style={inp} value={motivo} disabled={obrando}
+                   onChange={e => setMotivo(e.target.value)} />
+          </Field>
+          <div style={{ display: "flex", gap: 8 }}>
+            {doc.state === "PRESENTADO" && (
+              <Btn variant="danger" disabled={obrando || !motivo.trim()}
+                   onClick={() => accion(`/cash-documents/${id}/reject`,
+                     { reason: motivo.trim() },
+                     "No autorizado. El motivo le llegó a quien lo cargó.")}>
+                No autorizar
+              </Btn>
+            )}
+            <Btn variant="danger" disabled={obrando || !motivo.trim()}
+                 onClick={() => accion(`/cash-documents/${id}/annul`,
+                   { reason: motivo.trim() }, "Anulado.")}>
+              Anular
+            </Btn>
+          </div>
+        </div>
+      )}
+
+      {(d.datos.events ?? []).length > 0 && (
+        <div style={{ marginTop: 16 }}>
+          <strong style={{ fontSize: 13 }}>Historia</strong>
+          <div style={{ marginTop: 6, display: "grid", gap: 4 }}>
+            {d.datos.events.map(e => (
+              <div key={e.id} style={{ fontSize: 12, color: "var(--muted)" }}>
+                <span style={mono}>{e.event_kind}</span>
+                {e.from_state && ` · ${e.from_state} → ${e.to_state}`}
+                {` · ${e.occurred_at}`}
+                {e.detail && ` · ${e.detail}`}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+// ─── El panel ───────────────────────────────────────────────────────────────
+
+export function CashDocumentsPanel() {
+  const lista = useDatos("/cash-documents?limit=100");
+  const fondosD = useDatos("/cash-documents/funds");
+  const tiposD = useDatos("/cash-documents/types");
+  const reglasD = useDatos("/cash-documents/expense-rules");
+
+  const [cargando, setCargando] = useState(false);
+  const [abierto, setAbierto] = useState(null);
+  const [aviso, setAviso] = useState(null);
+
+  const docs = lista.datos?.documents ?? [];
+  const fondos = fondosD.datos?.funds ?? [];
+  const esperando = docs.filter(d => d.state === "PRESENTADO").length;
+
+  const entra = docs.filter(d => d.direction === "ENTRADA" && d.state !== "ANULADO")
+                    .reduce((s, d) => s + Number(d.amount || 0), 0);
+  const sale = docs.filter(d => d.direction === "SALIDA" && d.state !== "ANULADO")
+                   .reduce((s, d) => s + Number(d.amount || 0), 0);
+
+  return (
+    <PanelShell
+      titulo="Caja y Egresos" mitico="PLUTO"
+      subtitulo="Dios de la riqueza guardada, que responde por lo que entra y lo que sale. Recibos de caja, comprobantes de egreso, caja menor por área y legalización de viáticos."
+      cargando={lista.cargando} error={lista.error}
+      acciones={!cargando && (
+        <Btn variant="primary" onClick={() => { setCargando(true); setAviso(null); }}>
+          Cargar movimiento
+        </Btn>
+      )}
+      onRecargar={() => { lista.recargar(); fondosD.recargar(); reglasD.recargar();
+                          setAbierto(null); }}
+    >
+      {aviso && <Card tone={aviso.t === "ok" ? "ok" : "warn"}>{aviso.m}</Card>}
+
+      {/* El aviso de los topes sin fijar va arriba y siempre: un gasto que entra
+          sin comprobarse contra ningún tope no debería parecer aprobado. */}
+      {reglasD.datos?.aviso && (
+        <Card tone="warn" compact>{reglasD.datos.aviso}</Card>
+      )}
+
+      <div style={{ display: "grid", gap: 12,
+                    gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))" }}>
+        <Stat label="Esperan autorización" value={esperando}
+              tone={esperando ? "warn" : "ok"}
+              hint={esperando ? "Alguien distinto de quien los cargó" : "Nada pendiente"} />
+        <Stat label="Entró" value={plata(entra)} tone="ok" />
+        <Stat label="Salió" value={plata(sale)} />
+        <Stat label="Fondos abiertos" value={fondos.filter(f => f.active).length} />
+      </div>
+
+      {cargando && (
+        <Cargar tipos={tiposD.datos?.tipos ?? []} fondos={fondos}
+                onCancelar={() => setCargando(false)}
+                onCargado={(r) => {
+                  setCargando(false);
+                  lista.recargar(); fondosD.recargar();
+                  setAbierto(r.id);
+                  setAviso({ t: r.aviso ? "warn" : "ok",
+                             m: r.deduplicado
+                               ? `Este formulario ya se había enviado: se abre el ` +
+                                 `movimiento ${r.doc_number} que creó. El fondo se ` +
+                                 `descontó una sola vez.`
+                               : `Guardado ${r.doc_number}.` + (r.aviso ? ` ${r.aviso}` : "") });
+                }} />
+      )}
+
+      {abierto && (
+        <Detalle id={abierto} onCerrar={() => setAbierto(null)}
+                 onCambio={() => { lista.recargar(); fondosD.recargar(); }} />
+      )}
+
+      <Fondos fondos={fondos} onRecargar={() => fondosD.recargar()} />
+
+      <Card>
+        <strong>Movimientos</strong>
+        <div style={{ marginTop: 12 }}>
+          {docs.length === 0
+            ? <Empty icon="○" title="Sin movimientos"
+                     hint="Cada peso que entra y sale deja su soporte acá." />
+            : (
+              <Table head={["Número", "Tipo", "", "Con quién", "Fecha", "Monto", "Estado", ""]}>
+                {docs.map(d => (
+                  <tr key={d.id}>
+                    <td style={{ padding: "8px 13px", ...mono }}>{d.doc_number}</td>
+                    <td style={{ padding: "8px 13px", fontSize: 12.5 }}>
+                      {NOMBRE_TIPO[d.doc_type] || d.doc_type}
+                    </td>
+                    <td style={{ padding: "8px 13px" }}>
+                      <Chip tone={d.direction === "ENTRADA" ? "ok" : "neutral"}>
+                        {d.direction === "ENTRADA" ? "entra" : "sale"}
+                      </Chip>
+                    </td>
+                    <td style={{ padding: "8px 13px" }}>{d.counterparty_name}</td>
+                    <td style={{ padding: "8px 13px" }}>{fmtFecha(d.doc_date)}</td>
+                    <td style={{ padding: "8px 13px" }}>{plata(d.amount, d.currency)}</td>
+                    <td style={{ padding: "8px 13px" }}>
+                      <Chip tone={TONO[d.state] || "neutral"}>{d.state}</Chip>
+                    </td>
+                    <td style={{ padding: "8px 13px" }}>
+                      <Btn onClick={() => setAbierto(d.id)}>Abrir</Btn>
+                    </td>
+                  </tr>
+                ))}
+              </Table>
+            )}
+        </div>
+      </Card>
+    </PanelShell>
+  );
+}
+
+export default CashDocumentsPanel;

@@ -550,4 +550,78 @@ test("la organización sale del usuario y no del cuerpo", async () => {
     .get(r.body.id).organization_id, ORG);
 });
 
+// ─── 9 · Los adjuntos, por el endpoint COMPARTIDO ───────────────────────────
+//
+// La foto del recibo del almuerzo, la factura del hotel. El endpoint es el mismo
+// que usa el documento soporte de compra —`routes/_adjuntos.js`— y no una copia:
+// los dos módulos adjuntan lo mismo por el mismo motivo, y lo único que cambia
+// es a qué tabla apunta.
+//
+// Copiarlo habría sido la octava regla duplicada de este sistema, y en las siete
+// anteriores siempre se quedó una copia sin el arreglo.
+
+async function adjuntar(docId, user, { nombre = "recibo.jpg", tipo = "image/jpeg",
+                                       kind = "RECIBO", contenido = "foto" } = {}) {
+  const fd = new FormData();
+  fd.append("file", new Blob([contenido], { type: tipo }), nombre);
+  fd.append("kind", kind);
+  const res = await fetch(`${base}/cash-documents/${docId}/attachments`, {
+    method: "POST", headers: { Cookie: `glv_token=${user.token}` }, body: fd,
+  });
+  let json = null;
+  try { json = await res.json(); } catch { /* sin cuerpo */ }
+  return { status: res.status, body: json };
+}
+
+test("sin almacenamiento configurado no se registra el adjunto, y se dice", async () => {
+  const f = abrirFondo(1000000);
+  const g = await call("POST", "/cash-documents", ADMIN, gastoDeCampo(f.id));
+  const a = await adjuntar(g.body.id, ADMIN);
+
+  assert.equal(a.status, 503, JSON.stringify(a.body));
+  assert.equal(a.body.error, "ALMACENAMIENTO_NO_CONFIGURADO");
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM cj_attachments WHERE document_id = ?")
+    .get(g.body.id).n, 0);
+});
+
+test("un adjunto a un movimiento de otra organización no se guarda", async () => {
+  // La comprobación va ANTES de tocar el almacenamiento: al revés quedaría un
+  // archivo huérfano por cada intento contra un documento ajeno. Por eso la
+  // respuesta es 404 y no 503.
+  const otra = db.prepare(
+    "INSERT INTO organizations (code, name, kind) VALUES ('CJ_ADJ','Otra Adj','CLIENTE')")
+    .run().lastInsertRowid;
+  const ajeno = usuario("SUPER_ADMIN", otra);
+
+  const mio = await call("POST", "/cash-documents", ADMIN, {
+    doc_type: "RECIBO_CAJA", counterparty_name: "X", concept: "y",
+    doc_date: "2026-12-07", amount: 1000 });
+  const a = await adjuntar(mio.body.id, ajeno);
+
+  assert.equal(a.status, 404);
+  assert.equal(a.body.error, "NO_ENCONTRADO");
+});
+
+test("los tipos de adjunto de caja son los suyos, no los de compras", async () => {
+  // El endpoint es compartido; la lista de tipos NO. En un soporte de compra
+  // tiene sentido adjuntar una GTA; en un recibo de caja menor, no.
+  const f = abrirFondo(1000000);
+  const g = await call("POST", "/cash-documents", ADMIN, gastoDeCampo(f.id));
+  const a = await adjuntar(g.body.id, ADMIN, { kind: "GTA" });
+
+  assert.equal(a.status, 400);
+  assert.equal(a.body.error, "TIPO_DE_ADJUNTO_INVALIDO");
+  assert.ok(a.body.valid.includes("RECIBO"));
+  assert.ok(!a.body.valid.includes("GTA"));
+});
+
+test("un ejecutable no se admite como recibo", async () => {
+  const f = abrirFondo(1000000);
+  const g = await call("POST", "/cash-documents", ADMIN, gastoDeCampo(f.id));
+  const a = await adjuntar(g.body.id, ADMIN,
+    { nombre: "recibo.exe", tipo: "application/octet-stream" });
+  assert.ok(a.status >= 400);
+  assert.notEqual(a.status, 201);
+});
+
 });

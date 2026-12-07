@@ -907,9 +907,19 @@ dice que el exceso se pide como reembolso aparte. Ese documento de reembolso
 **Pregunta:** ¿quiere un tipo de documento de reembolso, o el exceso se maneja
 como un comprobante de egreso normal a nombre del funcionario?
 
-## 6 · Lo que el módulo todavía no tiene
+## 6 · Lo que el módulo ya tiene (cerrado el 2026-12-07)
 
-- **Pantalla.** Esta vez lo digo antes de que me lo señalen: el flujo existe por
-  API y no tiene dónde hacerse clic. Va enseguida.
-- **Carga de adjuntos.** La tabla existe con su huella; el endpoint se reusa del
-  que ya está escrito en soportes de compra, pero hay que conectarlo.
+- **Pantalla.** Cargar los cuatro tipos, ver los fondos con su saldo, cuadrar un
+  fondo, presentar, autorizar, no autorizar con motivo, pagar y anular.
+  Pensada para usarse **desde el campo**: «cargan en tiempo real casi todo»,
+  dijo usted, y eso quiere decir de pie al lado de una tienda de pueblo con el
+  teléfono. Por eso el formulario de gasto es corto y **el saldo que quedaría se
+  ve antes de guardar**: de nada sirve enterarse de que no alcanza después de
+  escribir todo.
+- **Carga de adjuntos**, por el **mismo** endpoint que usa el documento soporte
+  de compra. No una copia: se extrajo a `routes/_adjuntos.js` y lo usan los dos.
+  Copiarlo habría sido la octava regla duplicada de este sistema, y en las siete
+  anteriores siempre se quedó una copia sin el arreglo.
+
+  Los **tipos** de adjunto sí son distintos por módulo: en un soporte de compra
+  tiene sentido adjuntar una GTA; en un recibo de caja menor, no.
