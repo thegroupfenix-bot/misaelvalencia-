@@ -4,6 +4,7 @@ const crypto  = require("crypto");
 const bcrypt  = require("bcryptjs");
 const path    = require("path");
 const db      = require("../db/database");
+const { ipDeLaPeticion } = require("./_helpers");
 const { authenticate }         = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
@@ -91,7 +92,7 @@ router.post("/kyc", kycLimiter, kycBridgeAuth, (req, res) => {
     const submType = submission_type || "CLIENT";
     const rawJson  = JSON.stringify(body);
     const encryptedJson = pii.isConfigured() ? pii.encrypt(rawJson) : rawJson;
-    const clientIp = (req.headers["x-forwarded-for"] || req.ip || "").toString().split(",")[0].trim();
+    const clientIp = ipDeLaPeticion(req);
     const ua       = (req.headers["user-agent"] || "").slice(0, 512);
 
     const { rep, pais, tel, nit, comercial } = body;

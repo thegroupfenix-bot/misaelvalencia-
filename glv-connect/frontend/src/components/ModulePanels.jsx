@@ -819,7 +819,7 @@ export function TariffsPanel() {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export function SstPanel() {
-  const planes = useDatos("/sst/annual-plans");
+  const planes = useDatos("/sst/plans");   // GOS-32: era "/sst/annual-plans", que no existe
 
   return (
     <PanelShell

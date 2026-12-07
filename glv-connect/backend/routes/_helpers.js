@@ -32,7 +32,7 @@ function audit(req, action, entity, id, details) {
       .run(req.user?.username ?? "sistema", action, entity, ref, ref,
            req.user?.id ?? null,
            details ? JSON.stringify(details) : null,
-           (req.headers["x-forwarded-for"] || req.ip || "").split(",")[0].trim());
+           ipDeLaPeticion(req));
   } catch { /* la auditoría nunca bloquea */ }
 }
 
@@ -103,6 +103,37 @@ function manejar(e, res, next) {
   return next(e);
 }
 
+// ─── GOS-32 · La IP que se audita no la pone el cliente ─────────────────────
+//
+// EL DEFECTO
+//
+// Diez manejadores hacían:
+//
+//     (req.headers["x-forwarded-for"] || req.ip || "").split(",")[0].trim()
+//
+// Ese encabezado lo manda el cliente, y el valor de más a la izquierda es
+// justamente el suyo. Cualquiera podía escribir `X-Forwarded-For: 8.8.8.8` y
+// la auditoría de un alta de KYC o de una concesión de permiso quedaba
+// apuntando a donde él quisiera.
+//
+// Verificado antes de reportarlo: la IP solo se REGISTRA, no decide nada en
+// ninguno de los diez, así que no era elusión de un control. Era integridad
+// forense: el rastro de quién hizo qué, falsificable por quien lo hizo.
+//
+// POR QUÉ `req.ip` SÍ SIRVE
+//
+// `server.js` ya tiene `app.set("trust proxy", 1)`, así que Express resuelve
+// `req.ip` tomando el salto de confianza correcto del encabezado en lugar del
+// primero que venga. Es decir: la pieza buena ya estaba puesta y diez sitios
+// la rodeaban leyendo el encabezado crudo.
+//
+// Si algún día el sistema queda detrás de dos proxies, el número del
+// `trust proxy` se cambia en UN sitio y los diez quedan bien. Con el
+// encabezado crudo había que acordarse de diez.
+function ipDeLaPeticion(req) {
+  return req?.ip || "";
+}
+
 // ─── Campos numéricos en un PATCH ───────────────────────────────────────────
 //
 // EL PATRÓN QUE ESTO CORTA
@@ -151,4 +182,4 @@ function camposNumericos(body, campos, { permitirNegativo = false } = {}) {
 }
 
 module.exports = { ok, bad, audit, send, guard, CONFLICT, topeLimite, corrimiento,
-                   camposNumericos };
+                   camposNumericos, ipDeLaPeticion };

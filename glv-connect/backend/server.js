@@ -223,13 +223,67 @@ const indexHtml = path.join(DIST, "index.html");
 // Pre-load index.html into memory — avoids file-stream issues with Railway's proxy
 const indexBuffer = fs.existsSync(indexHtml) ? fs.readFileSync(indexHtml) : null;
 
+// ─── GOS-32 · Una ruta de API mal escrita responde 404, no el HTML del SPA ──
+//
+// EL DEFECTO
+//
+// El `app.get("*")` del SPA está registrado después de los routers y antes de
+// cualquier 404, así que CUALQUIER GET que no coincida con una ruta real
+// devolvía 200 con el index.html.
+//
+// Medido por el auditor con `public/index.html` presente, como en producción:
+//
+//   GET  /sst/annual-plans    ->  200 text/html   <!doctype html>…
+//   GET  /sst/plans           ->  200 application/json
+//   POST /ruta/que/no/existe  ->  404
+//
+// O sea: las ESCRITURAS fallaban con un 404 honesto y las LECTURAS no fallaban
+// nunca. `api.js` hace `res.json()` sin try/catch cuando `res.ok`, así que el
+// panel mostraba "No se pudo cargar — Unexpected token '<'". Un error de
+// sintaxis de JavaScript en lugar de "esa ruta no existe".
+//
+// Y lo peor: el entorno de pruebas arranca SIN `public/index.html`, así que
+// recorre la otra rama y responde JSON. El camino de producción nunca se
+// ejercitaba. Por eso 2267 pruebas no vieron una ruta inexistente que el
+// frontend llamaba todos los días.
+//
+// CÓMO SE DISTINGUE UNA RUTA DE API DE UNA DEL SPA
+//
+// Por el primer segmento. Si coincide con un prefijo que el servidor monta,
+// era una llamada de API y merece un 404 de API. Si no, es una ruta del
+// navegador —/clientes, /operaciones— y le toca el index.html, que es
+// justamente para lo que existe el catch-all.
+//
+// Se extrae de los `app.use` ya registrados en lugar de mantener una lista a
+// mano: una lista a mano se desincroniza, y este archivo ya tuvo siete copias
+// de otra tabla por esa misma razón.
+const PREFIJOS_API = new Set(
+  app._router.stack
+    .filter(capa => capa.name === "router" && capa.regexp)
+    .map(capa => {
+      const m = String(capa.regexp).match(/\^\\\/([a-z0-9-]+)/i);
+      return m ? m[1] : null;
+    })
+    .filter(Boolean));
+
+function esLlamadaDeApi(req) {
+  const primero = req.path.split("/")[1];
+  return !!primero && PREFIJOS_API.has(primero);
+}
+
 if (indexBuffer) {
   console.log(`Frontend cargado en memoria: ${indexBuffer.length} bytes`);
   // Static assets (JS, CSS, images) — stream from disk with index: false so / falls through
   app.use(express.static(DIST, { dotfiles: "ignore", fallthrough: true, index: false }));
   // SPA catch-all — serve from memory buffer, no file streaming
   // index.html must never be cached: static assets use content-hashed filenames so they can be.
-  app.get("*", (_req, res) => {
+  app.get("*", (req, res) => {
+    // GOS-32 · Si el primer segmento es un prefijo de API, la ruta no existe y
+    // se dice así. Devolver el index.html hacía que el frontend reventara con
+    // un error de sintaxis en lugar de un 404 legible.
+    if (esLlamadaDeApi(req)) {
+      return res.status(404).json({ error: "Ruta no encontrada", path: req.path });
+    }
     res.writeHead(200, {
       "Content-Type": "text/html; charset=utf-8",
       "Content-Length": indexBuffer.length,
@@ -243,6 +297,21 @@ if (indexBuffer) {
   console.warn(`WARNING: Frontend build not found at ${DIST} — serving API only`);
   app.get("*", (_req, res) => res.status(200).json({ ok: true, api: "GLV-Connect", hint: "Frontend not built" }));
 }
+
+// GOS-32 · El 404 de API, para cualquier método.
+//
+// El catch-all del SPA solo cubre GET, así que un POST, PATCH o DELETE a una
+// ruta mal escrita caía en el 404 por omisión de Express, que responde HTML.
+// El frontend hace `res.json()` y revienta con un error de sintaxis igual que
+// en las lecturas, solo que por otro camino.
+app.use((req, res, next) => {
+  if (res.headersSent) return next();
+  if (esLlamadaDeApi(req)) {
+    return res.status(404).json({ error: "Ruta no encontrada",
+                                  method: req.method, path: req.path });
+  }
+  next();
+});
 
 app.use((err, _req, res, _next) => {
   console.error("Server error:", err.message);

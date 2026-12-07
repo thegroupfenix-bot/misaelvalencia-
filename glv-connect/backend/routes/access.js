@@ -25,7 +25,7 @@ const { evaluateFunctionSet, simulate, scanAll, openViolations, loadRisks } = re
 // NOT NULL, así que la inserción fallaba siempre y el try/catch silencioso se
 // lo tragaba. Cinco copias del mismo error es lo que pasa cuando se duplica
 // una función en lugar de importarla.
-const { audit } = require("./_helpers");
+const { audit, ipDeLaPeticion } = require("./_helpers");
 
 // Toda modificación de permisos deja rastro con motivo. Nunca bloquea la operación.
 const permAudit = (req, targetType, targetId, objectType, objectRef, action, oldVal, newVal, reason, sodNote) => {
@@ -35,7 +35,7 @@ const permAudit = (req, targetType, targetId, objectType, objectRef, action, old
       VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(
       req.user?.id ?? null, targetType, String(targetId), objectType, objectRef ?? null,
       action, oldVal ?? null, newVal ?? null, reason ?? null, sodNote ?? null,
-      (req.headers["x-forwarded-for"] || req.ip || "").split(",")[0].trim());
+      ipDeLaPeticion(req));
   } catch { /* la auditoría nunca bloquea */ }
 };
 
@@ -70,7 +70,7 @@ function auditDeniedGrant(req, role, detail) {
     db.prepare(`INSERT INTO audit_log (username, action, ip) VALUES (?, ?, ?)`).run(
       req.user?.username ?? null,
       `denied_role_grant:${role}:${detail}`,
-      (req.headers["x-forwarded-for"] || req.ip || "").split(",")[0].trim());
+      ipDeLaPeticion(req));
   } catch { /* la auditoría nunca bloquea la negación */ }
 }
 

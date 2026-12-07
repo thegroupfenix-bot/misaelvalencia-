@@ -3,6 +3,7 @@
 const express = require("express");
 const crypto  = require("crypto");
 const db      = require("../db/database");
+const { ipDeLaPeticion } = require("./_helpers");
 const { rateLimit } = require("../middleware/rateLimiter");
 const pii     = require("../utils/piiCrypto");
 const mailer  = require("../utils/email");
@@ -258,7 +259,7 @@ router.post("/verify-code", verifyLimiter, (req, res) => {
     }
 
     const { empresa, rep, pais, tel, nit, comercial } = formData;
-    const ip = (req.headers["x-forwarded-for"] || req.ip || "").toString().split(",")[0].trim();
+    const ip = ipDeLaPeticion(req);
 
     // Atomic client creation
     let glvCode;

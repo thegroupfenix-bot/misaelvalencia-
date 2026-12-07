@@ -9,6 +9,7 @@
 const express = require("express");
 const crypto = require("crypto");
 const db = require("../db/database");
+const { ipDeLaPeticion } = require("./_helpers");
 const pii = require("../utils/piiCrypto");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel } = require("../middleware/rbac");
@@ -66,7 +67,7 @@ router.post("/intake", limiter, bridgeAuth, (req, res) => {
       return res.status(400).json({ error: "Solicitud inválida." });
     }
     const hash = crypto.createHash("sha256").update(raw).digest("hex");
-    const ip = (req.headers["x-forwarded-for"] || req.ip || "").toString().split(",")[0].trim();
+    const ip = ipDeLaPeticion(req);
     let out;
     db.transaction(() => {
       const prior = db.prepare("SELECT id, payload_hash, retry_id FROM supplier_applications WHERE glv_code = ? OR retry_id = ?").get(glv_code, retry_id);

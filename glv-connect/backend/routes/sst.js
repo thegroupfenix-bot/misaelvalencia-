@@ -7,7 +7,7 @@ const db      = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const sst = require("../services/occupationalSafety");
-const { topeLimite, audit } = require("./_helpers");
+const { topeLimite, audit, ipDeLaPeticion } = require("./_helpers");
 
 const M = "sst";
 const ok  = (res, d = {}) => res.json({ ok: true, ...d });
@@ -19,7 +19,7 @@ const bad = (res, code, extra = {}) => res.status(400).json({ ok: false, error: 
 // NOT NULL, así que la inserción fallaba siempre y el try/catch silencioso se
 // lo tragaba. Cinco copias del mismo error es lo que pasa cuando se duplica
 // una función en lugar de importarla.
-const clientIp = (req) => (req.headers["x-forwarded-for"] || req.ip || "").split(",")[0].trim();
+const clientIp = (req) => ipDeLaPeticion(req);
 
 router.use(authenticate);
 

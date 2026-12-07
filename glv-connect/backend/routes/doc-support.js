@@ -13,7 +13,7 @@ const express = require("express");
 const router  = express.Router();
 const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
-const { audit, send, guard } = require("./_helpers");
+const { audit, send, guard, ipDeLaPeticion } = require("./_helpers");
 const ds = require("../services/documentSupport");
 
 const M = "doc-support";
@@ -52,7 +52,7 @@ router.post("/issue", requirePerm(M, "CREAR"), guard((req, res) => {
 router.post("/issuances/:id/reprint", requirePerm(M, "EDITAR"), guard((req, res) => {
   const r = ds.reprint({ ...req.body, issuanceId: Number(req.params.id),
                          userId: req.user?.id,
-                         ip: (req.headers["x-forwarded-for"] || req.ip || "").split(",")[0].trim() });
+                         ip: ipDeLaPeticion(req) });
   if (r.ok) audit(req, "SOPORTE_REIMPRESO", "doc_issuances", req.params.id,
                   { reason: req.body?.reason, copies: req.body?.copies });
   send(res, r);

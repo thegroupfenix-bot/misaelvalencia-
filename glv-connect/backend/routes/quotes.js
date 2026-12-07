@@ -14,6 +14,7 @@
 const express = require("express");
 const crypto = require("crypto");
 const db = require("../db/database");
+const { ipDeLaPeticion } = require("./_helpers");
 const pii = require("../utils/piiCrypto");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel } = require("../middleware/rbac");
@@ -97,7 +98,7 @@ router.post("/intake", limiter, bridgeAuth, (req, res) => {
       for (const k of ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"]) if (typeof b.utm[k] === "string" && b.utm[k]) utm[k] = b.utm[k].slice(0, 200);
     }
     const hash = crypto.createHash("sha256").update(canonical(b)).digest("hex");
-    const ip = (req.headers["x-forwarded-for"] || req.ip || "").toString().split(",")[0].trim();
+    const ip = ipDeLaPeticion(req);
     let out;
     db.transaction(() => {
       const prior = db.prepare("SELECT id, payload_hash, glv_code, retry_id, lead_status FROM quote_leads WHERE glv_code = ? OR retry_id = ?").get(glv_code, retry_id);

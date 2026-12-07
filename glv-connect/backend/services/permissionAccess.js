@@ -19,8 +19,55 @@ const db = require("../db/database");
 const { ROLE_LEVEL } = require("../middleware/rbac");
 const { resolveUserModules } = require("./moduleAccess");
 
-const VIGENTE = `(valid_from IS NULL OR valid_from <= datetime('now'))
-             AND (valid_until IS NULL OR valid_until >= datetime('now'))`;
+// ─── GOS-32 · El último día de la vigencia se perdía ────────────────────────
+//
+// EL DEFECTO
+//
+// Esto comparaba `valid_until >= datetime('now')`. El campo llega como
+// `'2026-12-07'` —el input es `type="date"`— y `datetime('now')` devuelve
+// `'2026-12-07 14:03:36'`. Son dos textos, y la cadena corta es prefijo de la
+// larga, por tanto MENOR. Resultado: falso.
+//
+// Medido: una concesión con `valid_until` = hoy daba `false`; con mañana,
+// `true`. Y `routes/access.js` EXIGE `valid_until` en toda concesión, así que
+// toda excepción duraba un día menos de lo que decía.
+//
+// La dirección de riesgo es la revocación temporal: dejaba de aplicarse a la
+// medianoche del día anterior y el permiso volvía antes de lo previsto.
+//
+// LA CORRECCIÓN, Y POR QUÉ ASÍ
+//
+// Se compara DÍA contra DÍA, no día contra instante, que es lo que el campo
+// significa: "vence el 7 de diciembre" quiere decir que el 7 todavía vale.
+//
+// Y el día de hoy se calcula en la zona de la OPERACIÓN y no con el `now` de
+// SQLite, que es UTC: con UTC, un permiso que vence hoy se apagaría a las
+// 19:00 de Bogotá, cinco horas antes, y eso es el mismo defecto de la
+// resolución DIAN con otra cara.
+//
+// La fecha se interpola en el SQL en lugar de ir como parámetro porque este
+// fragmento se incrusta en siete consultas que ya tienen sus propios
+// parámetros, y agregarlo cambiaría el orden de los argumentos en todas. Es
+// seguro porque el valor lo produce `Intl` y NO viene de nadie de afuera, y
+// se comprueba el formato antes de usarlo: si algún día dejara de ser una
+// fecha, falla acá y no con una consulta rara.
+const fecha = require("../utils/fechaLocal");
+
+function vigenteSql() {
+  const hoy = fecha.hoy();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(hoy)) {
+    throw new Error(`fechaLocal.hoy() devolvió "${hoy}", que no es una fecha`);
+  }
+  return `(valid_from IS NULL OR date(valid_from) <= '${hoy}')
+      AND (valid_until IS NULL OR date(valid_until) >= '${hoy}')`;
+}
+
+// Se conserva el nombre `VIGENTE` para no tocar las siete consultas, pero
+// ahora es una función: el día cambia mientras el proceso vive, y una
+// constante calculada al cargar el módulo habría dejado el servidor pensando
+// que sigue siendo el día en que arrancó. Un servidor que no se reinicia en
+// una semana habría vencido los permisos con una semana de atraso.
+const VIGENTE = { toString: vigenteSql };
 
 function permsOfFunctions(functionIds) {
   if (!functionIds.length) return [];

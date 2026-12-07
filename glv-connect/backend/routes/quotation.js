@@ -2,6 +2,7 @@
 const express = require("express");
 const router  = express.Router();
 const db      = require("../db/database");
+const { ipDeLaPeticion } = require("./_helpers");
 const { sendQuoteNotification } = require("../utils/email");
 const { authenticate }  = require("../middleware/auth");
 const { requireLevel }  = require("../middleware/rbac");
@@ -54,7 +55,7 @@ router.post("/request", quoteLimiter, (req, res) => {
       return res.status(400).json({ ok: false, error: "INVALID_FIELDS" });
     }
 
-    const ip = (req.headers["x-forwarded-for"] || req.ip || "").split(",")[0].trim();
+    const ip = ipDeLaPeticion(req);
 
     const nombre  = pick(fields, "gn_n","ov_nombre","eg_nombre","m_n","nombre","p_rep","sv_rep","ot_rep");
     const empresa = pick(fields, "gn_e","ov_empresa","eg_empresa","m_e","empresa","p_empresa","sv_empresa","ot_empresa");
