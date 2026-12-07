@@ -31,7 +31,60 @@ const PREFIX = {
   PASE: "PS", MOVIMIENTO: "MV", ORDEN_EQUIPO: "OE", CUADRILLA: "CU",
 };
 
-function nextNumber(docType, siteCode = "SPRB") {
+// El puerto por omisión sale de la configuración, no de una cadena enterrada en
+// la firma de una función.
+//
+// EL PROBLEMA QUE ESTO RESUELVE —y lo señaló el dueño—
+//
+//   «Recuerda que en Colombia hay varios puertos y sociedades portuarias:
+//    Cartagena, Santa Marta, Buenaventura. En Brasil también existen diversos
+//    puertos y sociedades portuarias. En todo el mundo existen muchos puertos.»
+//
+// El consecutivo de los documentos portuarios es POR SITIO —la llave de
+// `port_doc_sequences` es (tipo, sitio, año)—, y eso está bien. Lo que estaba
+// mal es que el sitio tenía un valor por omisión: `"SPRB"`, Barranquilla. Un
+// tiquete pesado en Cartagena sin declarar el sitio salía numerado
+// «TQ-SPRB-2026-00001». El número no se repite; MIENTE sobre dónde ocurrió, y
+// es el número que va en el papel que firma el conductor.
+//
+// No hay un valor por omisión seguro: Barranquilla es tan arbitrario como
+// cualquier otro. Se deja configurable para no romper lo que hoy funciona en un
+// solo puerto, y se avisa en el arranque si el configurado no existe.
+const PUERTO_POR_OMISION = process.env.GOS_PUERTO_POR_OMISION || "SPRB";
+
+// ¿El código de sitio existe?
+//
+// SEGUNDO DEFECTO, Y PEOR QUE EL PRIMERO
+//
+// `INSERT OR IGNORE INTO port_doc_sequences` acepta CUALQUIER cadena. Un código
+// mal tecleado —«SPRBB», «CTG» antes de que Cartagena esté registrada— no
+// fallaba: arrancaba una serie nueva en 1. Quedaban dos documentos numerados
+// 00001 que parecen de puertos distintos, y uno de los dos puertos no existe.
+//
+// Se comprueba contra el registro de terminales, que es donde están las
+// sociedades portuarias, y la consulta se prepara en cada llamada a propósito:
+// el registro crece —hoy solo tiene las cinco de Barranquilla— y una consulta
+// cacheada al cargar el módulo no vería las que se agreguen después.
+function sitioValido(siteCode) {
+  return !!db.prepare(
+    "SELECT 1 FROM port_terminals WHERE code = ? AND active = 1").get(siteCode);
+}
+
+function nextNumber(docType, siteCode) {
+  const sitio = siteCode == null || siteCode === "" ? PUERTO_POR_OMISION : String(siteCode).trim();
+
+  if (!sitioValido(sitio)) {
+    const existentes = db.prepare(
+      "SELECT code FROM port_terminals WHERE active = 1 ORDER BY code").all().map(r => r.code);
+    return { ok: false, error: "SITIO_NO_REGISTRADO", site_code: sitio,
+             registrados: existentes,
+             detail: `El sitio "${sitio}" no está en el registro de terminales. ` +
+                     `Numerar un documento con un sitio que no existe arranca una ` +
+                     `serie nueva en 1: quedan dos documentos 00001 y uno dice un ` +
+                     `puerto que nadie registró. Registrados: ${existentes.join(", ") || "ninguno"}.` };
+  }
+  siteCode = sitio;
+
   const year = new Date().getFullYear();
   const prefix = PREFIX[docType] || docType.slice(0, 3).toUpperCase();
   return db.transaction(() => {
@@ -134,7 +187,11 @@ function openTicket({ visitId, scaleId, operationKind, weighType, weightKg, oper
   weightKg = p.value;
   if (!["TARA", "BRUTO"].includes(weighType)) return { ok: false, error: "INVALID_WEIGH_TYPE" };
 
+  // Si el sitio no está registrado, `nextNumber` devuelve el error en lugar de
+  // un número. Antes numeraba igual, con el puerto por omisión, y el tiquete
+  // salía diciendo Barranquilla para un pesaje hecho en otro puerto.
   const number = nextNumber("TIQUETE", siteCode);
+  if (number.ok === false) return number;
   const info = db.prepare(`INSERT INTO weight_tickets
     (ticket_number, visit_id, scale_id, operation_kind, first_weigh_type, first_weight_kg,
      first_operator_id, product, lot_ref, client_name, tolerance_pct, scale_cert_valid, created_by)

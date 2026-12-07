@@ -615,3 +615,89 @@ par de monedas, no solo peso/dólar— merece rango propio, y cuál. Una tasa
 euro/dólar de 1,08 incumpliría el rango de la TRM, así que el rango tiene que
 conocer el par. Es lo que de verdad atraparía una cifra mal tecleada que no sea
 ambigua.
+
+---
+
+# Puntos del dueño del 2026-12-07 (tarde)
+
+## 1 · Puertos y sociedades portuarias — PARCIAL
+
+> «Recuerda que en Colombia hay varios puertos y sociedades portuarias:
+> Cartagena, Santa Marta, Buenaventura. En Brasil también existen diversos
+> puertos y sociedades portuarias. En todo el mundo existen muchos puertos.»
+
+**Lo que se arregló ya (es técnica, no datos).** El consecutivo de los
+documentos portuarios ya era por sitio —la llave de `port_doc_sequences` es
+(tipo, sitio, año)— y eso estaba bien. Lo que estaba mal eran dos cosas:
+
+- `nextNumber(docType, siteCode = "SPRB")`: un tiquete pesado en Cartagena sin
+  declarar el sitio salía numerado «TQ-SPRB-2026-00001». El número no se repite;
+  **miente** sobre dónde ocurrió, y es el número del papel que firma el conductor.
+  El valor por omisión ahora sale de `GOS_PUERTO_POR_OMISION` y no de una cadena
+  enterrada en una firma.
+- **Cualquier cadena valía como sitio.** `INSERT OR IGNORE` creaba la serie en el
+  momento, así que un código mal tecleado arrancaba otra serie en 1: dos
+  documentos 00001, uno de ellos nombrando un puerto que nadie registró. Ahora se
+  valida contra `port_terminals` y el error dice qué códigos existen.
+
+**Lo que falta, y es dato del negocio.** El registro de terminales tiene **cinco,
+todas de Barranquilla**: SPRB, MONOMEROS, BITCO, RIOGRANDE, ZF-BAQ. El registro
+mundial `op_ports` tiene Cartagena (COCTG) y Santos (BRSST) pero **le faltan
+Santa Marta y Buenaventura**.
+
+No las agrego yo. Cada sociedad portuaria se registra con su operador, sus
+servicios (¿presta descargue directo? ¿almacenaje? ¿ensacado?) y sus límites de
+nave, y eso es información operativa: una terminal a la que yo le atribuya
+ensacado terminaría citada en una oferta a un cliente.
+
+**Preguntas:**
+
+- ¿Qué sociedades portuarias de Cartagena, Santa Marta y Buenaventura usan, y
+  qué presta cada una?
+- ¿Cuáles de Brasil? El sistema ya sabe que exportan desde allá.
+- ¿Cada puerto es una organización distinta en GOS, o son sitios de la misma?
+  Cambia quién ve qué: hoy el alcance es por organización.
+
+Hay una prueba que **falla a propósito** el día que se registre una terminal de
+otro puerto (`tests/port-operations.test.js`, «el registro de terminales solo
+conoce Barranquilla»). Es la medida del trabajo que falta, no una afirmación de
+que esté bien.
+
+## 2 · Módulos sin botones ni funciones
+
+> «Todavía hay muchos módulos sin botones y sin funciones.»
+
+Confirmado y pendiente de inventario. La pantalla de firmas de hoy era un caso
+exacto de esto: el flujo existía completo por API y no tenía dónde hacerse clic.
+
+Falta recorrer módulo por módulo y listar qué tiene pantalla, qué tiene pantalla
+sin acciones, y qué no tiene nada. Va después de los defectos de la auditoría,
+según el orden que el dueño fijó.
+
+## 3 · Auditoría de formularios — PEDIDA PARA DESPUÉS, SIN TOCAR NADA
+
+> «Para después auditar formularios: cotizaciones, clientes, proveedores.
+> Verificar rutas recurrentes, envíos y demás. No tocar nada, no alterar nada,
+> solo presentar informe y contestar.»
+
+Encargo explícito: **informe, sin cambios.** Las preguntas que hay que contestar,
+tal como las planteó:
+
+- Cuando un cliente solicita una cotización, ¿hasta dónde llega hoy? Debe llegar
+  a **leads cotizaciones**.
+- Clientes, a **leads clientes**.
+- Proveedores debe llegar también a **un módulo de contabilidad que diga
+  proveedores**.
+
+Y el correo:
+
+- Todos → `serviciosglvsas@gmail.com`
+- Clientes y proveedores → además `contabilidad@glvservicesexp.com`
+
+**Lo que hay que resolver antes de que el correo funcione, y no es una decisión
+mía:** enviar correo necesita credenciales de un servicio de envío, y la regla
+permanente de esta sesión es que no van credenciales en el código. Van en
+variables de entorno del servidor final. Así que el envío queda escrito y
+desactivado hasta que esas variables existan, o se usa la cuenta de Google que
+ya está conectada —y eso es decisión del dueño, porque implica que el ERP mande
+correo en nombre de esa cuenta.

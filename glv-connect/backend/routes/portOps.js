@@ -97,7 +97,9 @@ router.post("/loading-orders", requirePerm(M, "CREAR"), (req, res) => {
     const b = req.body || {};
     if (!b.product)           return bad(res, "PRODUCT_REQUIRED");
     if (!(b.authorized_kg > 0)) return bad(res, "AUTHORIZED_KG_REQUIRED");
-    const number = ops.nextNumber("ORDEN_CARGUE", b.site_code);
+    const num = ops.nextNumber("ORDEN_CARGUE", b.site_code);
+    if (num.ok === false) return res.status(400).json(num);
+    const number = num;
     const info = db.prepare(`INSERT INTO loading_orders
       (order_number, order_type, client_id, client_name, product, presentation, authorized_kg,
        location_id, lot_ref, destination, carrier_id, vehicle_id, driver_id, bl_reference,
@@ -188,7 +190,9 @@ router.post("/visits", requirePerm(M, "CREAR"), (req, res) => {
           detail: "El camión no puede entrar con una orden sin autorizar." });
       }
     }
-    const number = ops.nextNumber("VISITA", b.site_code);
+    const num = ops.nextNumber("VISITA", b.site_code);
+    if (num.ok === false) return res.status(400).json(num);
+    const number = num;
     const info = db.prepare(`INSERT INTO truck_visits
       (visit_number, loading_order_id, vehicle_id, driver_id, carrier_id, appointment_at, created_by)
       VALUES (?,?,?,?,?,?,?)`).run(number, b.loading_order_id ?? null, b.vehicle_id,
@@ -274,7 +278,9 @@ router.post("/dispatch-sheets", requirePerm(M, "CREAR"), (req, res) => {
     if (b.weight_ticket_id && (!t || t.status !== "CERRADO")) {
       return bad(res, "TICKET_NOT_CLOSED", { detail: "La planilla exige un tiquete cerrado." });
     }
-    const number = ops.nextNumber("PLANILLA", b.site_code);
+    const num = ops.nextNumber("PLANILLA", b.site_code);
+    if (num.ok === false) return res.status(400).json(num);
+    const number = num;
     const info = db.prepare(`INSERT INTO dispatch_sheets
       (sheet_number, visit_id, loading_order_id, weight_ticket_id, net_kg, packages_count,
        seals, vessel_name, bl_reference, destination, dispatcher_id, driver_signed)
@@ -306,7 +312,9 @@ router.post("/exit-passes", requirePerm(M, "CREAR"), (req, res) => {
       return bad(res, "VISIT_NOT_DOCUMENTED", { state: v.state,
         detail: "El pase se emite solo con los documentos listos." });
     }
-    const number = ops.nextNumber("PASE", b.site_code);
+    const num = ops.nextNumber("PASE", b.site_code);
+    if (num.ok === false) return res.status(400).json(num);
+    const number = num;
     const info = db.prepare(`INSERT INTO exit_passes
       (pass_number, visit_id, docs_verified, issued_by, guard_name) VALUES (?,?,?,?,?)`)
       .run(number, b.visit_id, JSON.stringify(b.docs_verified || []), req.user.id, b.guard_name ?? null);
@@ -338,7 +346,9 @@ router.post("/warehouse-movements", requirePerm(M, "CREAR"), (req, res) => {
       return bad(res, "INVALID_MOVEMENT_TYPE");
     }
     if (!(Math.abs(Number(b.qty_kg)) > 0)) return bad(res, "QTY_REQUIRED");
-    const number = ops.nextNumber("MOVIMIENTO", b.site_code);
+    const num = ops.nextNumber("MOVIMIENTO", b.site_code);
+    if (num.ok === false) return res.status(400).json(num);
+    const number = num;
     const info = db.prepare(`INSERT INTO warehouse_movements
       (movement_number, movement_type, location_id, lot_ref, product, qty_kg, packages_count,
        packaging_state, source_doc_type, source_doc_ref, visit_id, weight_ticket_id,
@@ -387,7 +397,9 @@ router.post("/equipment-orders", requirePerm(M, "CREAR"), (req, res) => {
     const b = req.body || {};
     if (!b.equipment_id) return bad(res, "EQUIPMENT_REQUIRED");
     if (!b.shift_date)   return bad(res, "SHIFT_DATE_REQUIRED");
-    const number = ops.nextNumber("ORDEN_EQUIPO", b.site_code);
+    const num = ops.nextNumber("ORDEN_EQUIPO", b.site_code);
+    if (num.ok === false) return res.status(400).json(num);
+    const number = num;
     const info = db.prepare(`INSERT INTO equipment_service_orders
       (order_number, equipment_id, client_name, vessel_name, shift_date, shift,
        hourmeter_start, operator_id, rate, rate_basis, created_by)
@@ -451,7 +463,9 @@ router.post("/gang-controls", requirePerm(M, "CREAR"), (req, res) => {
   try {
     const b = req.body || {};
     if (!b.shift_date) return bad(res, "SHIFT_DATE_REQUIRED");
-    const number = ops.nextNumber("CUADRILLA", b.site_code);
+    const num = ops.nextNumber("CUADRILLA", b.site_code);
+    if (num.ok === false) return res.status(400).json(num);
+    const number = num;
     const info = db.prepare(`INSERT INTO gang_controls
       (control_number, vessel_name, hold_ref, shift_date, shift, foreman_name, workers_count,
        start_at, end_at, tons_moved, packages_moved, rate, created_by)
