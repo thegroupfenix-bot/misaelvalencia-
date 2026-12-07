@@ -156,7 +156,20 @@ describe("neto y bruto cruzados en el documento comercial", () => {
     return { entidad: e.id, cliente: c.id };
   }
 
-  test("DEFECTO 32: un neto mayor que el bruto se guarda sin un aviso", async () => {
+  // DEFECTO 32 — CERRADO el 2026-12-07.
+  //
+  // Los dos pesos se guardaban tal como llegaban, sin compararse: 25.000 kg de
+  // bruto con 25.400 de neto declara 400 kg de carga que pesan menos que el
+  // envase que los contiene.
+  //
+  // No es un detalle de pantalla. Los dos números van a la factura comercial y
+  // al manifiesto, y la aduana de destino compara bruto y neto como primera
+  // verificación: un neto mayor que el bruto es motivo de devolución del
+  // embarque.
+  //
+  // Es física, no una regla de negocio: el bruto incluye al neto por
+  // definición, así que no hubo nada que preguntar.
+  test("DEFECTO 32 cerrado: un neto mayor que el bruto se rechaza", async () => {
     const { entidad, cliente } = entidadYCliente();
     const r = await call("POST", "/finance/commercial-documents", { token: ADMIN.token, body: {
       document_type: "PROFORMA", legal_entity_id: entidad, client_id: cliente,
@@ -164,11 +177,37 @@ describe("neto y bruto cruzados en el documento comercial", () => {
       lines: [{ description: "Urea granular", quantity: "25", unit: "TM",
                 unit_price_minor: 42000, line_total_minor: 1050000,
                 gross_weight_kg: 25000, net_weight_kg: 25400 }] }});
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.match(r.body.error, /neto/i);
+    // El mensaje trae los dos números y dice la consecuencia: sin eso, quien
+    // lo reciba corrige al azar uno de los dos.
+    assert.match(r.body.error, /25400/);
+    assert.match(r.body.error, /25000/);
+  });
+
+  test("DEFECTO 32 cerrado: bruto igual a neto SÍ se acepta", async () => {
+    // Carga a granel sin envase: la tara es cero y los dos pesos coinciden.
+    // Si el arreglo hubiera usado "mayor o igual", habría bloqueado el granel,
+    // que es justamente lo que esta empresa mueve.
+    const { entidad, cliente } = entidadYCliente();
+    const r = await call("POST", "/finance/commercial-documents", { token: ADMIN.token, body: {
+      document_type: "PROFORMA", legal_entity_id: entidad, client_id: cliente,
+      currency_code: "USD", issue_date: "2026-03-01",
+      lines: [{ description: "Urea a granel", quantity: "25", unit: "TM",
+                unit_price_minor: 42000, line_total_minor: 1050000,
+                gross_weight_kg: 25000, net_weight_kg: 25000 }] }});
     assert.equal(r.status, 201, JSON.stringify(r.body));
-    // 400 kg de carga que pesan menos que el envase. La aduana de destino lo
-    // devuelve; el sistema no dijo nada.
-    assert.equal(r.body.lines[0].net_weight_kg, "25400");
-    assert.equal(r.body.lines[0].gross_weight_kg, "25000");
+  });
+
+  test("DEFECTO 32 cerrado: un peso que no es número se rechaza", async () => {
+    const { entidad, cliente } = entidadYCliente();
+    const r = await call("POST", "/finance/commercial-documents", { token: ADMIN.token, body: {
+      document_type: "PROFORMA", legal_entity_id: entidad, client_id: cliente,
+      currency_code: "USD", issue_date: "2026-03-01",
+      lines: [{ description: "Urea", quantity: "25", unit: "TM",
+                unit_price_minor: 42000, line_total_minor: 1050000,
+                gross_weight_kg: "veinticinco mil", net_weight_kg: 24000 }] }});
+    assert.equal(r.status, 400, JSON.stringify(r.body));
   });
 
   test("el neto no debería poder superar al bruto",
@@ -384,24 +423,36 @@ describe("la cantidad en la unidad equivocada", () => {
       assert.equal(op.uom, "TM", "32 000 toneladas: treinta y dos graneleros");
     });
 
-  test("DEFECTO 38: una cantidad NEGATIVA abre la operación sin una queja", async () => {
-    // Esta ya no es cuestión de magnitud. Una cantidad negativa no tiene
-    // lectura legítima en ninguna unidad y `open` no mira el campo.
+  // DEFECTO 38 — CERRADO el 2026-12-07. `open` no miraba el campo, y una
+  // cantidad negativa no tiene lectura legítima en ninguna unidad. De esa
+  // operación cuelga toda la columna vertebral: etapas, documentos, costeo.
+  test("DEFECTO 38 cerrado: una cantidad negativa no abre la operación", async () => {
     const r = await call("POST", "/operations-spine", { token: ADMIN.token, body: {
       operationKind: "IMPORTACION", clientName: "Negativa SAS",
       product: "Urea", quantity: -500, uom: "TM" }});
-    assert.equal(r.status, 200, JSON.stringify(r.body));
-    const op = db.prepare("SELECT quantity FROM operations_spine WHERE id = ?").get(r.body.id);
-    assert.equal(op.quantity, -500);
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "QUANTITY_NOT_POSITIVE");
   });
 
-  test("una cantidad negativa debería bloquearse",
-    { skip: "defecto 38 de la segunda pasada" }, async () => {
-      const r = await call("POST", "/operations-spine", { token: ADMIN.token, body: {
-        operationKind: "IMPORTACION", clientName: "Negativa Bloqueada SAS",
-        product: "Urea", quantity: -500, uom: "TM" }});
-      assert.equal(r.status, 400);
-    });
+  test("DEFECTO 38 cerrado: cero tampoco", async () => {
+    // Una operación de cero toneladas no es una operación: es un borrador que
+    // va a ocupar un consecutivo y a aparecer en los tableros como carga real.
+    const r = await call("POST", "/operations-spine", { token: ADMIN.token, body: {
+      operationKind: "IMPORTACION", clientName: "Cero SAS",
+      product: "Urea", quantity: 0, uom: "TM" }});
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+  });
+
+  test("DEFECTO 38 cerrado: sin cantidad SÍ se puede abrir", async () => {
+    // Una operación puede abrirse antes de saber el tonelaje definitivo, y eso
+    // se conserva. Lo que no puede es venir y ser imposible. Si el arreglo
+    // hubiera hecho obligatoria la cantidad, habría roto el flujo de apertura
+    // temprana, que es como se trabaja de verdad.
+    const r = await call("POST", "/operations-spine", { token: ADMIN.token, body: {
+      operationKind: "IMPORTACION", clientName: "Sin Tonelaje SAS",
+      product: "Urea", uom: "TM" }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+  });
 
   test("una cantidad tres órdenes de magnitud fuera de lo normal debería avisarse",
     { skip: "defecto 37 de la segunda pasada" }, async () => {
@@ -423,21 +474,52 @@ describe("la cantidad en la unidad equivocada", () => {
     }
   });
 
-  test("DEFECTO 39: el peso total del lote puede contradecir al promedio por cabeza",
-    async () => {
-      // El alta calcula el total cuando no viene, pero si viene lo cree. 120
-      // cabezas de 410 kg son 49 200 kg; quien escribió 4 920 se saltó un
-      // cero y el lote queda declarando una décima parte de su peso.
-      const r = await call("POST", "/livestock/lots", { token: ADMIN.token, body: {
-        species_code: "BOV_NOVILLO", head_count: 120, avg_weight_kg: 410,
-        total_weight_kg: 4920 }});
-      assert.equal(r.status, 200, JSON.stringify(r.body));
-      const l = db.prepare(`SELECT head_count, avg_weight_kg, total_weight_kg
-                              FROM animal_lots WHERE id = ?`).get(r.body.id);
-      assert.equal(l.total_weight_kg, 4920);
-      assert.equal(l.head_count * l.avg_weight_kg, 49200,
-        "el total declarado es la décima parte del que sale de los otros dos campos");
-    });
+  // DEFECTO 39 — CERRADO el 2026-12-07.
+  //
+  // El alta calculaba el total cuando no venía, pero si venía lo creía sin
+  // comparar. 120 cabezas de 410 kg son 49.200 kg; quien escribió 4.920 se
+  // saltó un cero y el lote quedaba declarando una décima parte de su peso.
+  //
+  // Ese peso va al certificado zoosanitario, al manifiesto y al cálculo de la
+  // bodega del buque: un lote que dice pesar la décima parte se carga mal.
+  //
+  // Se reconcilia, igual que el porcentaje del anticipo, y por la misma razón.
+  // TAMPOCO se elige cuál manda: un lote se pesa en bruto en la balanza del
+  // camión, o se estima por cabeza, según dónde se cargue.
+  test("DEFECTO 39 cerrado: un total que contradice al promedio se rechaza", async () => {
+    const r = await call("POST", "/livestock/lots", { token: ADMIN.token, body: {
+      species_code: "BOV_NOVILLO", head_count: 120, avg_weight_kg: 410,
+      total_weight_kg: 4920 }});
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "PESO_NO_CONCUERDA");
+    assert.equal(r.body.total_calculado, 49200);
+    assert.equal(r.body.total_declarado, 4920);
+  });
+
+  test("DEFECTO 39 cerrado: enviar solo uno de los dos sigue funcionando", async () => {
+    const soloProm = await call("POST", "/livestock/lots", { token: ADMIN.token, body: {
+      species_code: "BOV_NOVILLO", head_count: 120, avg_weight_kg: 410 }});
+    assert.equal(soloProm.status, 200, JSON.stringify(soloProm.body));
+    assert.equal(db.prepare("SELECT total_weight_kg FROM animal_lots WHERE id=?")
+      .get(soloProm.body.id).total_weight_kg, 49200, "el total se deriva");
+
+    const soloTotal = await call("POST", "/livestock/lots", { token: ADMIN.token, body: {
+      species_code: "BOV_NOVILLO", head_count: 120, total_weight_kg: 49200 }});
+    assert.equal(soloTotal.status, 200, JSON.stringify(soloTotal.body));
+    assert.equal(db.prepare("SELECT avg_weight_kg FROM animal_lots WHERE id=?")
+      .get(soloTotal.body.id).avg_weight_kg, 410, "el promedio se deriva");
+  });
+
+  test("DEFECTO 39 cerrado: el redondeo de la balanza no bloquea el alta", async () => {
+    // El promedio por cabeza viene redondeado de la balanza, así que un total
+    // pesado de verdad nunca cuadra al gramo con el promedio × cabezas. La
+    // tolerancia es del uno por ciento: suficiente para ese redondeo, y no
+    // para esconder un cero de diferencia, que es el error real.
+    const r = await call("POST", "/livestock/lots", { token: ADMIN.token, body: {
+      species_code: "BOV_NOVILLO", head_count: 120, avg_weight_kg: 410,
+      total_weight_kg: 49500 }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+  });
 
   test("sin total declarado, el alta lo deriva bien de cabezas por promedio", async () => {
     const r = await call("POST", "/livestock/lots", { token: ADMIN.token, body: {

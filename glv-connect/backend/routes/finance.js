@@ -108,6 +108,41 @@ function validateLines(lines, currency = "USD") {
         `(${line.quantity} × ${line.unit_price_minor}). El total de la línea lo calcula el servidor.`);
     }
 
+    // ─── DEFECTO 32 · El neto no puede ser mayor que el bruto ───────────────
+    //
+    // Los dos pesos se guardaban tal como llegaban, sin compararse. Una línea
+    // con 25.000 kg de bruto y 25.400 de neto declara 400 kg de carga que
+    // pesan menos que el envase que los contiene.
+    //
+    // No es un detalle de pantalla: estos dos números van a la factura
+    // comercial y al manifiesto. La aduana de destino compara bruto y neto
+    // como primera verificación, y un neto mayor que el bruto es motivo de
+    // devolución del embarque. El sistema no decía nada.
+    //
+    // Es física, no una regla de negocio: el bruto incluye al neto por
+    // definición. Permitir que sean IGUALES sí es legítimo —carga a granel sin
+    // envase, donde la tara es cero— así que la comparación es estrictamente
+    // mayor.
+    const bruto = line.gross_weight_kg;
+    const neto  = line.net_weight_kg;
+    for (const [campo, valor] of [["gross_weight_kg", bruto], ["net_weight_kg", neto]]) {
+      if (valor === undefined || valor === null || valor === "") continue;
+      const n = Number(valor);
+      if (!Number.isFinite(n) || n < 0) {
+        throw new Error(
+          `La línea ${index + 1} tiene ${campo} = ${JSON.stringify(valor)}, ` +
+          `que no es un peso en kilos.`);
+      }
+    }
+    if (bruto !== undefined && bruto !== null && bruto !== "" &&
+        neto !== undefined && neto !== null && neto !== "" &&
+        Number(neto) > Number(bruto)) {
+      throw new Error(
+        `La línea ${index + 1} declara un neto de ${neto} kg sobre un bruto de ` +
+        `${bruto} kg. El bruto incluye al neto, así que no puede ser menor: ` +
+        `la aduana de destino devuelve el embarque por esto.`);
+    }
+
     return { ...line, quantity: String(line.quantity), line_total_minor: calculado };
   });
 }

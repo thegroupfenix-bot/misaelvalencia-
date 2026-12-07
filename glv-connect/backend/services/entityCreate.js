@@ -366,7 +366,58 @@ function createLot(b = {}, userId = null) {
     return { ok: false, error: "CODIGO_EN_USO", code };
   }
 
-  const total = b.total_weight_kg ?? (b.avg_weight_kg ? Number(b.avg_weight_kg) * head : null);
+  // ─── DEFECTO 39 · El peso total no puede contradecir al promedio ──────────
+  //
+  // El alta calculaba el total cuando no venía, pero si venía lo creía sin
+  // comparar. 120 cabezas de 410 kg son 49.200 kg; quien escribió 4.920 se
+  // saltó un cero y el lote quedaba declarando una décima parte de su peso.
+  //
+  // Eso no se queda en la base: el peso declarado del lote va al certificado
+  // zoosanitario, al manifiesto y al cálculo de la bodega del buque. Un lote
+  // que dice pesar la décima parte se carga mal.
+  //
+  // Es la misma reconciliación que los anticipos de flete, y por la misma
+  // razón: dos campos que describen lo mismo no pueden poder contradecirse.
+  // Tampoco se elige cuál manda —un lote se pesa en bruto en la balanza del
+  // camión, o se estima por cabeza, según dónde se cargue— así que si llegan
+  // los dos tienen que concordar, y si llega uno se deriva el otro.
+  const prom = b.avg_weight_kg === undefined || b.avg_weight_kg === null || b.avg_weight_kg === ""
+    ? null : Number(b.avg_weight_kg);
+  const totalDado = b.total_weight_kg === undefined || b.total_weight_kg === null ||
+                    b.total_weight_kg === "" ? null : Number(b.total_weight_kg);
+
+  for (const [campo, valor] of [["avg_weight_kg", prom], ["total_weight_kg", totalDado]]) {
+    if (valor === null) continue;
+    if (!Number.isFinite(valor) || valor <= 0) {
+      return { ok: false, error: "PESO_INVALIDO", field: campo, value: b[campo],
+               detail: `${campo} tiene que ser un peso en kilos mayor que cero.` };
+    }
+  }
+
+  let total = totalDado;
+  if (prom !== null && totalDado !== null) {
+    const esperado = prom * head;
+    // Tolerancia del uno por ciento: el promedio por cabeza viene redondeado
+    // de la balanza, así que un total pesado de verdad nunca cuadra al gramo
+    // con el promedio × cabezas. El uno por ciento cubre ese redondeo y no
+    // alcanza para esconder un cero de diferencia, que es el error real.
+    const desvio = Math.abs(totalDado - esperado) / esperado;
+    if (desvio > 0.01) {
+      return { ok: false, error: "PESO_NO_CONCUERDA",
+               detail: `El total declarado (${totalDado} kg) no concuerda con ` +
+                       `${head} cabezas de ${prom} kg, que son ${esperado} kg. ` +
+                       `Corrija uno de los dos, o envíe solo uno y se calcula el otro.`,
+               total_declarado: totalDado, total_calculado: esperado,
+               desvio_pct: Math.round(desvio * 10000) / 100 };
+    }
+  } else if (prom !== null) {
+    total = prom * head;
+  } else if (totalDado !== null && head > 0) {
+    // Si solo viene el total, el promedio se deriva: dejarlo nulo obligaría a
+    // recalcularlo en cada pantalla que lo muestre, y cada una lo redondearía
+    // a su manera.
+    b.avg_weight_kg = Math.round((totalDado / head) * 100) / 100;
+  }
   const info = insertar("animal_lots", {
     lot_code: code, species_code: b.species_code, head_count: head,
     avg_weight_kg: b.avg_weight_kg, total_weight_kg: total,

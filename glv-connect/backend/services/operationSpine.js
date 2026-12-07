@@ -39,11 +39,35 @@ function nextCode(kind = "IMPORTACION", organizationId = null) {
   const orgCode = org ? org.code : "SIN_ORG";
 
   const serie = `${orgCode}-${prefix}-${year}-`;
+
+  // ─── `organization_id = NULL` nunca es verdadero ──────────────────────────
+  //
+  // Esta consulta decía `(? = 1 OR organization_id = ?)` y el primer parámetro
+  // se pasaba siempre en 0, así que la rama OR era código muerto —un
+  // interruptor de "todas las organizaciones" que nunca se cableó— y quedaba
+  // `organization_id = ?`.
+  //
+  // Con `organizationId` nulo eso es `organization_id = NULL`, y en SQL NULL
+  // no es igual a NULL: la comparación da NULL, que no es verdadero. Así que
+  // `last` salía vacío SIEMPRE y el consecutivo volvía a 1 cada vez.
+  //
+  // El efecto: toda operación sin organización recibía el código 00001, y la
+  // SEGUNDA chocaba contra la restricción UNIQUE con un 500. Una sola
+  // operación sin organización por año y por tipo.
+  //
+  // Hoy eso afecta a cualquier camino que no fije la organización. Cuando la
+  // multi-organización esté completa el parámetro vendrá siempre lleno y el
+  // defecto se volvería invisible sin haberse arreglado, que es la peor forma
+  // de que desaparezca.
+  //
+  // `IS` en SQLite compara con NULL de verdad, a diferencia de `=`. Es la
+  // misma trampa que obligó a usar el centinela '*' en las claves UNIQUE de
+  // este sistema.
   const last = db.prepare(
     `SELECT operation_code FROM operations_spine
-      WHERE operation_code LIKE ? AND (? = 1 OR organization_id = ?)
+      WHERE operation_code LIKE ? AND organization_id IS ?
       ORDER BY operation_code DESC LIMIT 1`)
-    .get(`${serie}%`, 0, organizationId);
+    .get(`${serie}%`, organizationId ?? null);
 
   const n = last ? Number(String(last.operation_code).split("-").pop()) + 1 : 1;
   return `${serie}${String(n).padStart(5, "0")}`;
@@ -88,6 +112,33 @@ function open({ operationKind = "IMPORTACION", clientName, product, quantity, uo
     return { ok: false, error: "INVALID_OPERATION_KIND", valid: OPERATION_KINDS };
   }
   if (!clientName) return { ok: false, error: "CLIENT_NAME_REQUIRED" };
+
+  // ─── DEFECTO 38 · La cantidad no se miraba ────────────────────────────────
+  //
+  // `open` guardaba `quantity` tal como llegaba. Una cantidad negativa abría
+  // la operación sin una queja: -500 TM de urea, y toda la columna vertebral
+  // —etapas, documentos, costeo— cuelga de ahí.
+  //
+  // No es cuestión de magnitud ni de unidad: una cantidad negativa no tiene
+  // lectura legítima en ninguna unidad. Tampoco cero: una operación de cero
+  // toneladas no es una operación, es un borrador que va a ocupar un
+  // consecutivo y a aparecer en los tableros como carga real.
+  //
+  // La cantidad SÍ puede faltar —una operación puede abrirse antes de saber
+  // el tonelaje definitivo— y eso se conserva: lo que no puede es venir y ser
+  // imposible.
+  if (quantity !== undefined && quantity !== null && quantity !== "") {
+    const q = Number(quantity);
+    if (!Number.isFinite(q)) {
+      return { ok: false, error: "QUANTITY_NOT_A_NUMBER", value: quantity,
+               detail: `"${quantity}" no es una cantidad. Escríbala como 500 o 500.5.` };
+    }
+    if (q <= 0) {
+      return { ok: false, error: "QUANTITY_NOT_POSITIVE", value: q,
+               detail: `La cantidad es ${q}. Una operación necesita una cantidad ` +
+                       `mayor que cero, o ninguna si todavía no se conoce.` };
+    }
+  }
 
   const code = nextCode(operationKind, organizationId ?? null);
   const id = db.transaction(() => {
