@@ -36,7 +36,10 @@ router.get("/dispatches/:id", requirePerm(M, "VER"), guard((req, res) => {
   const d = db.prepare("SELECT * FROM ct_dispatches WHERE id = ?").get(Number(req.params.id));
   if (!d) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
   res.json({ ok: true, dispatch: d, times: ct.operationTimes(d),
-    events: db.prepare("SELECT * FROM ct_dispatch_events WHERE dispatch_id = ? ORDER BY id DESC")
+    // La tabla de eventos del despacho es `ct_events`: es la que crea el
+    // esquema y la que escribe `ct.transition`. `ct_dispatch_events` no existe
+    // en ninguna parte, así que consultar CUALQUIER despacho devolvía 500.
+    events: db.prepare("SELECT * FROM ct_events WHERE dispatch_id = ? ORDER BY id DESC")
               .all(d.id) });
 }));
 

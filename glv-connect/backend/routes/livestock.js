@@ -72,7 +72,14 @@ router.post("/fitness", requirePerm(M, "VER"), guard((req, res) => {
 }));
 
 router.post("/readiness", requirePerm(M, "VER"), guard((req, res) => {
-  res.json({ ok: true, ...ah.evaluateReadiness(req.body?.items || []) });
+  // Un `items` que no es lista pasaba el `|| []` —un texto no vacío es
+  // verdadero— y reventaba en `.map`. Se responde 400, no 500.
+  const items = req.body?.items ?? [];
+  if (!Array.isArray(items)) {
+    return res.status(400).json({ ok: false, error: "ITEMS_MUST_BE_ARRAY",
+      detail: "Los puntos de alistamiento deben venir como una lista." });
+  }
+  res.json({ ok: true, ...ah.evaluateReadiness(items) });
 }));
 
 // ─── Lotes ───────────────────────────────────────────────────────────────────

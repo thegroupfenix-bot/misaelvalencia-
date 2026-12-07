@@ -183,8 +183,17 @@ function advance({ operationId, userId }) {
 }
 
 // Registrar evidencia. Puede venir de otro módulo o de un soporte emitido.
+// Un identificador que no es texto no se puede enlazar a una consulta:
+// better-sqlite3 rechaza listas y objetos con "Too few parameter values were
+// provided", que salía como 500. Un campo mal tipado es un 400.
+const esTexto = (v) => typeof v === "string" || typeof v === "number";
+
 function provideEvidence({ operationId, stageCode, evidenceKind, sourceModule,
                            sourceEntity, sourceId, issuanceId, userId, notes }) {
+  if (!esTexto(stageCode) || !esTexto(evidenceKind)) {
+    return { ok: false, error: "STAGE_AND_KIND_REQUIRED",
+             detail: "La etapa y el tipo de evidencia deben ser texto." };
+  }
   const e = db.prepare(`SELECT * FROM operation_evidence
     WHERE operation_id = ? AND stage_code = ? AND evidence_kind = ?`)
     .get(operationId, stageCode, evidenceKind);
@@ -204,6 +213,22 @@ function provideEvidence({ operationId, stageCode, evidenceKind, sourceModule,
 
 // Vincula lo que produce un módulo con la operación.
 function link({ operationId, moduleCode, entity, entityId, reference, userId }) {
+  // Las tres columnas del vínculo son NOT NULL. Sin esta validación un cuerpo
+  // incompleto llegaba al INSERT y la restricción salía como 500: el cliente
+  // recibía "error interno" cuando lo que faltaba era un campo suyo.
+  if (!esTexto(moduleCode) || !esTexto(entity)) {
+    return { ok: false, error: "MODULE_AND_ENTITY_REQUIRED",
+             detail: "El vínculo necesita el módulo y la entidad como texto." };
+  }
+  // `Number([])` es 0, así que no basta con convertir: hay que exigir que el
+  // valor llegue como número o como texto numérico.
+  const eid = esTexto(entityId) ? Number(entityId) : NaN;
+  if (!Number.isInteger(eid) || eid <= 0) {
+    return { ok: false, error: "ENTITY_ID_REQUIRED",
+             detail: "El vínculo necesita el identificador numérico de la pieza vinculada." };
+  }
+  entityId = eid;
+
   const sc = scopeOf(userId);
   if (!sc.ok) return { ok: false, ...sc };
 

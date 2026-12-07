@@ -1,0 +1,452 @@
+"use strict";
+// Matriz de rol × endpoint × acción.
+//
+// Las pruebas de cableado que ya existen comprueban dos usuarios: un super
+// administrador que puede todo y un agente que no puede nada. Entre esos dos
+// extremos hay veinte roles, y es ahí donde vive el problema real: un paso que
+// un rol bajo logra ejecutar sin deber, y —igual de grave— un paso que un rol
+// que SÍ debería poder no logra ejecutar, porque eso para la operación.
+//
+// La expectativa no se escribe a mano endpoint por endpoint: se DERIVA de la
+// misma regla que el sistema dice aplicar en modo compatibilidad —nivel ≥ 40
+// concede CREAR y EDITAR, ≥ 50 EXPORTAR, ≥ 70 APROBAR y ANULAR, sobre los
+// módulos que el rol alcanza por `modules.min_level`—. Si la ruta y la regla
+// no coinciden, una de las dos está mal y la prueba dice cuál.
+
+const { test, before, after, describe } = require("node:test");
+const assert = require("node:assert/strict");
+
+process.env.DB_PATH = ":memory:";
+process.env.JWT_SECRET = "test-func-roles";
+process.env.NODE_ENV = "test";
+
+const H = require("./helpers/func-harness");
+const db = H.db;
+const { ROLE_LEVEL, ALL_ROLES } = H;
+
+let srv, call;
+before(async () => {
+  const s = await H.start(H.makeApp());
+  srv = s.server;
+  call = H.client(s.base);
+});
+after(() => srv.close());
+
+// Un usuario por rol, todos en la organización GLV.
+const USERS = {};
+for (const role of ALL_ROLES) {
+  USERS[role] = H.seed(`mx_${role.toLowerCase()}`, role);
+}
+
+const MIN_LEVEL = Object.fromEntries(
+  db.prepare("SELECT code, min_level FROM modules").all().map(m => [m.code, m.min_level]));
+
+// La regla que el sistema declara en services/permissionAccess.js.
+function deberiaPoder(role, moduleCode, action) {
+  if (role === "SUPER_ADMIN") return true;
+  const level = ROLE_LEVEL[role] || 0;
+  const min = MIN_LEVEL[moduleCode];
+  if (min === undefined) return false;          // módulo no registrado: nadie
+  if (level < min) return false;                 // no alcanza el módulo
+  if (action === "VER") return true;
+  if (action === "CREAR" || action === "EDITAR") return level >= 40;
+  if (action === "EXPORTAR") return level >= 50;
+  if (action === "APROBAR" || action === "ANULAR") return level >= 70;
+  return false;
+}
+
+// Endpoints con el permiso que declaran. Se escribe el permiso porque es lo
+// que la ruta exige, no lo que uno supone que exige.
+//
+// Los cuerpos son mínimos a propósito: lo que se mide es la DECISIÓN de
+// acceso, así que un 400 por cuerpo incompleto es un resultado válido para
+// quien sí tiene permiso. Lo que no es válido nunca es un 500.
+const MATRIZ = [
+  // Lectura
+  ["GET",  "/operations-spine/overview",      "operations-spine", "VER"],
+  ["GET",  "/operations-spine/stages",        "operations-spine", "VER"],
+  ["GET",  "/operations-spine/",              "operations-spine", "VER"],
+  ["GET",  "/meat-export/catalog",            "meat-export",      "VER"],
+  ["GET",  "/meat-export/schemes",            "meat-export",      "VER"],
+  ["GET",  "/meat-export/plants",             "meat-export",      "VER"],
+  ["GET",  "/einvoicing/",                    "einvoicing",       "VER"],
+  ["GET",  "/einvoicing/resolutions",         "einvoicing",       "VER"],
+  ["GET",  "/einvoicing/monitor/stuck",       "einvoicing",       "VER"],
+  ["GET",  "/control-tower/dispatches",       "control-tower",    "VER"],
+  ["GET",  "/control-tower/advances",         "control-tower",    "VER"],
+  ["GET",  "/control-tower/issues",           "control-tower",    "VER"],
+  ["GET",  "/control-tower/rndc/queue",       "control-tower",    "VER"],
+  ["GET",  "/doc-support/templates",          "doc-support",      "VER"],
+  ["GET",  "/doc-support/monitor/reprints",   "doc-support",      "VER"],
+  ["GET",  "/management/documents",           "management",       "VER"],
+  ["GET",  "/management/audits",              "management",       "VER"],
+  ["GET",  "/management/indicators",          "management",       "VER"],
+  ["GET",  "/agro/products",                  "agro",             "VER"],
+  ["GET",  "/agro/costings",                  "agro",             "VER"],
+  ["GET",  "/agro/price-index",               "agro",             "VER"],
+  ["GET",  "/livestock/species",              "livestock",        "VER"],
+  ["GET",  "/livestock/lots",                 "livestock",        "VER"],
+  ["GET",  "/port-ops/loading-orders",        "port-ops",         "VER"],
+  ["GET",  "/port-ops/visits",                "port-ops",         "VER"],
+  ["GET",  "/port-ops/tickets",               "port-ops",         "VER"],
+  ["GET",  "/port-ops/stock",                 "port-ops",         "VER"],
+  ["GET",  "/tariffs/",                       "tariffs",          "VER"],
+  ["GET",  "/tariffs/terminals",              "tariffs",          "VER"],
+  ["GET",  "/tariffs/settlements/list",       "tariffs",          "VER"],
+  ["GET",  "/sst/hazards",                    "sst",              "VER"],
+  ["GET",  "/sst/permits",                    "sst",              "VER"],
+  ["GET",  "/sst/incidents",                  "sst",              "VER"],
+  ["GET",  "/sst/indicators",                 "sst",              "VER"],
+  ["GET",  "/client-reports/catalog",         "client-reports",   "VER"],
+  ["GET",  "/client-reports/profiles",        "client-reports",   "VER"],
+  ["GET",  "/client-reports/operations",      "client-reports",   "VER"],
+
+  // Creación
+  ["POST", "/operations-spine",               "operations-spine", "CREAR", {}],
+  ["POST", "/port-ops/tickets",               "port-ops",         "CREAR", {}],
+  ["POST", "/port-ops/loading-orders",        "port-ops",         "CREAR", {}],
+  ["POST", "/einvoicing",                     "einvoicing",       "CREAR", {}],
+  ["POST", "/control-tower/rndc/enqueue",     "control-tower",    "CREAR", {}],
+  ["POST", "/doc-support/issue",              "doc-support",      "CREAR", {}],
+  ["POST", "/meat-export/plants",             "meat-export",      "CREAR", {}],
+  ["POST", "/meat-export/certificates",       "meat-export",      "CREAR", {}],
+  ["POST", "/tariffs/",                       "tariffs",          "CREAR", {}],
+  ["POST", "/tariffs/settlements",            "tariffs",          "CREAR", {}],
+  ["POST", "/sst/hazards",                    "sst",              "CREAR", {}],
+  ["POST", "/sst/incidents",                  "sst",              "CREAR", {}],
+  ["POST", "/client-reports/profiles",        "client-reports",   "CREAR", {}],
+  ["POST", "/client-reports/operations",      "client-reports",   "CREAR", {}],
+
+  // Edición
+  ["POST", "/operations-spine/1/advance",     "operations-spine", "EDITAR", {}],
+  ["POST", "/operations-spine/1/evidence",    "operations-spine", "EDITAR", {}],
+  ["POST", "/operations-spine/1/link",        "operations-spine", "EDITAR", {}],
+  ["POST", "/einvoicing/1/transition",        "einvoicing",       "EDITAR", {}],
+  ["POST", "/einvoicing/1/files",             "einvoicing",       "EDITAR", {}],
+  ["POST", "/control-tower/dispatches/1/weights", "control-tower","EDITAR", {}],
+  ["POST", "/doc-support/issuances/1/reprint","doc-support",      "EDITAR", {}],
+  ["POST", "/port-ops/tickets/1/close",       "port-ops",         "EDITAR", {}],
+
+  // Aprobación — la frontera que separa registrar de autorizar
+  ["POST", "/operations-spine/1/close",       "operations-spine", "APROBAR", {}],
+  ["POST", "/einvoicing/1/number",            "einvoicing",       "APROBAR", {}],
+  ["POST", "/meat-export/release",            "meat-export",      "APROBAR", {}],
+  ["POST", "/tariffs/1/approve",              "tariffs",          "APROBAR", {}],
+  ["POST", "/tariffs/settlements/1/approve",  "tariffs",          "APROBAR", {}],
+  ["POST", "/management/versions/1/approve",  "management",       "APROBAR", {}],
+  ["POST", "/management/findings/1/close",    "management",       "APROBAR", {}],
+  ["POST", "/sst/permits",                    "sst",              "APROBAR", {}],
+  ["POST", "/port-ops/loading-orders/1/authorize", "port-ops",    "APROBAR", {}],
+  ["PUT",  "/client-reports/profiles/1/reports",   "client-reports", "APROBAR", {}],
+
+  // Anulación
+  ["POST", "/port-ops/tickets/1/annul",       "port-ops",         "ANULAR", { reason: "prueba" }],
+  ["POST", "/doc-support/issuances/1/void",   "doc-support",      "ANULAR", { reason: "prueba" }],
+  ["POST", "/sst/permits/1/cancel",           "sst",              "ANULAR", { reason: "prueba" }],
+
+  // Exportación
+  ["POST", "/client-reports/operations/1/deliveries", "client-reports", "EXPORTAR", {}],
+];
+
+describe("sin sesión ningún endpoint de la matriz responde", () => {
+  for (const [method, path] of MATRIZ) {
+    test(`${method} ${path} exige sesión`, async () => {
+      const r = await call(method, path, { body: {} });
+      assert.equal(r.status, 401, `${method} ${path} respondió ${r.status} sin sesión`);
+    });
+  }
+});
+
+describe("la decisión de acceso coincide con la regla declarada", () => {
+  for (const [method, path, moduleCode, action, body] of MATRIZ) {
+    test(`${method} ${path} (${moduleCode}.${action})`, async () => {
+      const fallos = [];
+      for (const role of ALL_ROLES) {
+        const r = await call(method, path, { token: USERS[role].token, body });
+        const esperado = deberiaPoder(role, moduleCode, action);
+        const denegado = r.status === 403;
+
+        if (r.status === 500) {
+          fallos.push(`${role}: 500 — ${JSON.stringify(r.body)}`);
+        } else if (esperado && denegado) {
+          fallos.push(`${role} (nivel ${ROLE_LEVEL[role]}) debería poder y recibió 403`);
+        } else if (!esperado && !denegado) {
+          fallos.push(`${role} (nivel ${ROLE_LEVEL[role]}) NO debería poder y recibió ${r.status}`);
+        }
+      }
+      assert.deepEqual(fallos, [], `${method} ${path}\n  - ${fallos.join("\n  - ")}`);
+    });
+  }
+});
+
+// ─── El cliente y el proveedor no entran a los módulos internos ──────────────
+
+describe("CLIENT y SUPPLIER no alcanzan los módulos internos", () => {
+  const INTERNOS = MATRIZ.filter(([, , m]) => (MIN_LEVEL[m] ?? 0) > 20);
+  for (const rol of ["CLIENT", "SUPPLIER"]) {
+    test(`${rol} recibe 403 en los ${INTERNOS.length} endpoints internos`, async () => {
+      const colados = [];
+      for (const [method, path, , , body] of INTERNOS) {
+        const r = await call(method, path, { token: USERS[rol].token, body });
+        if (r.status !== 403) colados.push(`${method} ${path} → ${r.status}`);
+      }
+      assert.deepEqual(colados, []);
+    });
+  }
+});
+
+// ─── Un usuario sin organización no ve nada ──────────────────────────────────
+
+describe("el alcance de organización falla cerrado", () => {
+  const SIN_ORG = H.seed("mx_sin_org", "DIRECTOR", { orgId: null });
+  const OTRA = H.makeOrg("OTRAORG", "Otra Portuaria SA");
+  const AJENO = H.seed("mx_ajeno", "DIRECTOR", { orgId: OTRA });
+
+  test("un director sin organización no abre ni lista operaciones", async () => {
+    const lista = await call("GET", "/operations-spine/", { token: SIN_ORG.token });
+    assert.equal(lista.status, 403);
+    assert.equal(lista.body.error, "USUARIO_SIN_ORGANIZACION");
+
+    const abrir = await call("POST", "/operations-spine", { token: SIN_ORG.token,
+      body: { clientName: "X", product: "Y" } });
+    assert.equal(abrir.status, 403);
+  });
+
+  test("el panorama de un usuario sin organización viene vacío, no completo", async () => {
+    // Que un usuario mal configurado lo viera TODO es exactamente el fallo que
+    // el alcance cerrado evita. Aquí se comprueba el sentido de la falla.
+    const r = await call("GET", "/operations-spine/overview", { token: SIN_ORG.token });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body.operations, []);
+  });
+
+  test("una operación de otra organización no se ve ni se toca", async () => {
+    const mia = await call("POST", "/operations-spine", { token: USERS.DIRECTOR.token,
+      body: { clientName: "Cliente GLV", product: "Urea" } });
+    assert.equal(mia.status, 200);
+
+    const dossier = await call("GET", `/operations-spine/${mia.body.id}/dossier`,
+                               { token: AJENO.token });
+    assert.equal(dossier.status, 404, "al ajeno se le responde NOT_FOUND, no FORBIDDEN");
+
+    const avance = await call("POST", `/operations-spine/${mia.body.id}/advance`,
+                              { token: AJENO.token });
+    assert.equal(avance.body.error, "OPERATION_NOT_FOUND");
+
+    const cierre = await call("POST", `/operations-spine/${mia.body.id}/close`,
+                              { token: AJENO.token });
+    assert.equal(cierre.body.error, "OPERATION_NOT_FOUND");
+
+    const vinculo = await call("POST", `/operations-spine/${mia.body.id}/link`,
+      { token: AJENO.token, body: { moduleCode: "x", entity: "y", entityId: 1 } });
+    assert.equal(vinculo.body.error, "OPERATION_NOT_FOUND");
+
+    const lista = await call("GET", "/operations-spine/", { token: AJENO.token });
+    assert.equal(lista.status, 200);
+    assert.ok(!lista.body.operations.some(o => o.id === mia.body.id));
+  });
+
+  test("cada organización lleva su propia serie de consecutivos", async () => {
+    const a = await call("POST", "/operations-spine", { token: USERS.DIRECTOR.token,
+      body: { operationKind: "EXPORTACION", clientName: "Serie GLV", product: "Carne" } });
+    const b = await call("POST", "/operations-spine", { token: AJENO.token,
+      body: { operationKind: "EXPORTACION", clientName: "Serie ajena", product: "Carne" } });
+    assert.match(a.body.operation_code, /^GLV-EXP-/);
+    assert.match(b.body.operation_code, /^OTRAORG-EXP-/);
+    // Y la serie de una no delata cuántas operaciones abrió la otra.
+    assert.equal(b.body.operation_code.split("-").pop(), "00001");
+  });
+
+  test("una organización suspendida deja de ver sus propios datos", async () => {
+    const SUSP = H.makeOrg("SUSPENDIDA", "Portuaria suspendida");
+    const u = H.seed("mx_susp", "DIRECTOR", { orgId: SUSP });
+    db.prepare("UPDATE organizations SET status = 'SUSPENDIDA' WHERE id = ?").run(SUSP);
+    const r = await call("GET", "/operations-spine/", { token: u.token });
+    assert.equal(r.status, 403);
+    assert.equal(r.body.error, "ORGANIZACION_NO_ACTIVA");
+  });
+});
+
+// ─── El eje de funciones ─────────────────────────────────────────────────────
+
+// ─── Permisos que se conceden y ninguna ruta exige ───────────────────────────
+//
+// El catálogo de funciones declara separaciones que después nadie aplica. Si
+// `livestock.APROBAR` no lo exige ningún endpoint, la función del veterinario
+// no concede nada y la segregación entre registrar y certificar el ganado es
+// una línea en una tabla, no un control.
+describe("el catálogo de permisos y lo que las rutas exigen deben coincidir", () => {
+  // Lo que cada módulo exige de verdad, leído de los enrutadores.
+  const EXIGIDO = {
+    "agro":             ["VER"],
+    "livestock":        ["VER"],
+    "client-reports":   ["VER", "CREAR", "EDITAR", "APROBAR", "EXPORTAR"],
+    "control-tower":    ["VER", "CREAR", "EDITAR"],
+    "doc-support":      ["VER", "CREAR", "EDITAR", "ANULAR"],
+    "einvoicing":       ["VER", "CREAR", "EDITAR", "APROBAR"],
+    "management":       ["VER", "CREAR", "APROBAR"],
+    "meat-export":      ["VER", "CREAR", "APROBAR"],
+    "operations-spine": ["VER", "CREAR", "EDITAR", "APROBAR"],
+    "port-ops":         ["VER", "CREAR", "EDITAR", "APROBAR", "ANULAR"],
+    "sst":              ["VER", "CREAR", "EDITAR", "APROBAR", "ANULAR"],
+    "tariffs":          ["VER", "CREAR", "APROBAR"],
+  };
+
+  test("una función cuyo único permiso no se exige en ninguna ruta no concede nada",
+       { skip: "defecto 9 del informe" }, () => {
+    const huerfanas = [];
+    const fns = db.prepare(`SELECT f.code,
+        group_concat(p.module_code || '.' || p.action) perms
+      FROM functions f
+      JOIN function_permissions fp ON fp.function_id = f.id
+      JOIN permissions p ON p.id = fp.permission_id
+      GROUP BY f.id`).all();
+
+    for (const f of fns) {
+      const perms = f.perms.split(",");
+      const alcanzables = perms.filter(p => {
+        const [mod, act] = p.split(".");
+        return !EXIGIDO[mod] || EXIGIDO[mod].includes(act);
+      });
+      if (!alcanzables.length) huerfanas.push(f.code);
+      // Una función que SOLO añade permisos que nadie exige, además de VER,
+      // tampoco aporta nada por encima de la consulta.
+      const utiles = alcanzables.filter(p => !p.endsWith(".VER"));
+      if (!utiles.length && perms.some(p => !p.endsWith(".VER"))) huerfanas.push(f.code);
+    }
+    assert.deepEqual([...new Set(huerfanas)], []);
+  });
+
+  test("hoy la función del veterinario no concede nada que una ruta exija", () => {
+    // GANADO_VETERINARIA concede livestock.APROBAR y livestock.EXPORTAR, y en
+    // /livestock TODOS los endpoints exigen solo VER. La separación entre
+    // registrar el lote y certificarlo no la aplica nadie.
+    const perms = db.prepare(`SELECT p.module_code || '.' || p.action AS perm
+      FROM functions f JOIN function_permissions fp ON fp.function_id = f.id
+      JOIN permissions p ON p.id = fp.permission_id
+      WHERE f.code = 'GANADO_VETERINARIA'`).all().map(r => r.perm);
+    assert.deepEqual(perms.sort(), ["livestock.APROBAR", "livestock.EXPORTAR", "livestock.VER"]);
+    assert.deepEqual(EXIGIDO.livestock, ["VER"],
+      "mientras /livestock solo exija VER, APROBAR y EXPORTAR no separan nada");
+  });
+
+  test("lo mismo con la aprobación de precio de agro", () => {
+    assert.deepEqual(EXIGIDO.agro, ["VER"],
+      "SOD_COSTEA_APRUEBA_PRECIO no puede bloquear nada: no hay endpoint que apruebe un precio");
+  });
+});
+
+describe("eje de funciones: concesión por usuario", () => {
+  // Al terminar se limpia: con filas de funciones el sistema deja de conceder
+  // por nivel, y eso cambiaría el resultado de las otras pruebas del archivo.
+  after(() => H.clearFunctionConfig());
+
+  test("con funciones configuradas, el nivel del rol deja de conceder", async () => {
+    const registra = H.seed("fn_registra", "AGENTE");
+    const cierra   = H.seed("fn_cierra",   "AGENTE");
+    H.grantFunction(registra.id, "OPERACION_GESTION");
+    H.grantFunction(cierra.id,   "OPERACION_CIERRE");
+
+    // El agente con la función de gestión abre; el de cierre, no.
+    const abre = await call("POST", "/operations-spine", { token: registra.token,
+      body: { clientName: "Por función", product: "DAP" } });
+    assert.equal(abre.status, 200, JSON.stringify(abre.body));
+
+    const noAbre = await call("POST", "/operations-spine", { token: cierra.token,
+      body: { clientName: "No debería", product: "DAP" } });
+    assert.equal(noAbre.status, 403, "OPERACION_CIERRE no concede CREAR");
+
+    // Y al contrario con el cierre.
+    const noCierra = await call("POST", `/operations-spine/${abre.body.id}/close`,
+                                { token: registra.token });
+    assert.equal(noCierra.status, 403, "OPERACION_GESTION no concede APROBAR");
+  });
+
+  test("una función revocada gana sobre la concedida", async () => {
+    const u = H.seed("fn_revocado", "DIRECTOR");
+    H.grantFunction(u.id, "OPERACION_GESTION");
+    const antes = await call("GET", "/operations-spine/", { token: u.token });
+    assert.equal(antes.status, 200);
+
+    H.grantFunction(u.id, "OPERACION_GESTION", { granted: 0 });
+    const despues = await call("GET", "/operations-spine/", { token: u.token });
+    assert.equal(despues.status, 403, "la revocación debe ganar");
+  });
+
+  test("una concesión vencida ya no concede", async () => {
+    const u = H.seed("fn_vencido", "AGENTE");
+    H.grantFunction(u.id, "OPERACION_GESTION", { validUntil: "2020-01-01" });
+    const r = await call("GET", "/operations-spine/", { token: u.token });
+    assert.equal(r.status, 403, "una vigencia pasada no concede");
+  });
+
+  test("un director sin funciones pierde el acceso en cuanto alguien configura funciones", async () => {
+    // Este es el efecto lateral que importa: basta UNA fila de funciones en
+    // todo el sistema para que `systemHasFunctionConfig` sea cierto y el
+    // sistema deje de conceder por nivel a TODOS los demás.
+    const otro = H.seed("fn_tercero", "CFO");
+    H.grantFunction(H.seed("fn_cualquiera", "AGENTE").id, "OPERACION_GESTION");
+    const r = await call("GET", "/operations-spine/", { token: otro.token });
+    assert.equal(r.status, 403,
+      "un CFO sin funciones asignadas queda sin acceso: está documentado como defecto 2");
+  });
+});
+
+// ─── Roles que la operación real necesita y la regla de nivel no contempla ───
+//
+// El umbral de APROBAR es el nivel 70 para TODOS los módulos por igual. Eso
+// funciona en finanzas, donde aprobar es un acto directivo, y no funciona en
+// los módulos donde aprobar es un acto TÉCNICO: el veterinario es quien
+// certifica el ganado, el jefe de operación en tierra es quien firma un
+// permiso de trabajo en altura, y ninguno de los dos llega a 70. Hoy la
+// operación se detiene hasta que firma un director que no estuvo allí.
+describe("pasos que un rol técnico debería poder ejecutar y no puede", () => {
+  const BLOQUEOS = [
+    ["JEFE_OPERACION_TIERRA", "POST", "/sst/permits", "sst", "APROBAR",
+     "el jefe de operación en tierra autoriza el permiso de trabajo"],
+    ["COMPLIANCE", "POST", "/meat-export/release", "meat-export", "APROBAR",
+     "cumplimiento libera el embarque contra el certificado"],
+    ["AUDIT", "POST", "/management/findings/1/close", "management", "APROBAR",
+     "el auditor interno cierra el hallazgo que él abrió"],
+  ];
+
+  for (const [rol, method, path, , , porque] of BLOQUEOS) {
+    test(`${rol} debería poder ${method} ${path}: ${porque}`,
+         { skip: "defecto 8 del informe" }, async () => {
+      const r = await call(method, path, { token: USERS[rol].token, body: {} });
+      assert.notEqual(r.status, 403);
+    });
+
+    // Lo que hoy pasa, registrado para que el cambio se note cuando llegue.
+    test(`hoy ${rol} recibe 403 en ${method} ${path}`, async () => {
+      const r = await call(method, path, { token: USERS[rol].token, body: {} });
+      assert.equal(r.status, 403);
+    });
+  }
+});
+
+describe("eje de funciones por cargo", () => {
+  after(() => H.clearFunctionConfig());
+
+  // Un cargo con la función de gestión operativa, y un usuario con ese cargo.
+  const pos = db.prepare("SELECT id FROM positions WHERE code = 'COORDINADOR_LOGISTICO'").get();
+
+  test("la función del CARGO no se resuelve por HTTP", { skip: "defecto 1 del informe" }, async () => {
+    H.grantPositionFunction(pos.id, "OPERACION_GESTION");
+    const u = H.seed("fn_cargo", "AGENTE", { positionCode: "COORDINADOR_LOGISTICO" });
+    const r = await call("GET", "/operations-spine/", { token: u.token });
+    assert.equal(r.status, 200,
+      "el cargo concede operations-spine.VER, pero el token no lleva position_id");
+  });
+
+  test("la misma función resuelta en el servicio sí concede: el fallo está en la frontera HTTP", () => {
+    H.grantPositionFunction(pos.id, "OPERACION_GESTION");
+    const u = H.seed("fn_cargo2", "AGENTE", { positionCode: "COORDINADOR_LOGISTICO" });
+    const { userCan } = require("../services/permissionAccess");
+    // Con position_id —como lo tiene la fila de la base— el permiso existe.
+    assert.equal(userCan({ id: u.id, role: "AGENTE", position_id: pos.id },
+                         "operations-spine", "VER"), true);
+    // Sin position_id —como llega en cada petición HTTP— no existe.
+    assert.equal(userCan({ id: u.id, role: "AGENTE" }, "operations-spine", "VER"), false);
+  });
+});

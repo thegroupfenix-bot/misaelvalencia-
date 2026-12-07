@@ -10,6 +10,7 @@ const db      = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const ops = require("../services/portOperations");
+const { topeLimite } = require("./_helpers");
 
 const M = "port-ops";
 const ok  = (res, data) => res.json({ ok: true, ...data });
@@ -89,7 +90,7 @@ router.get("/loading-orders", requirePerm(M, "VER"), (req, res) => {
            LEFT JOIN port_locations l ON l.id = lo.location_id WHERE 1=1`;
   const p = [];
   if (status) { q += " AND lo.status = ?"; p.push(status); }
-  q += " ORDER BY lo.id DESC LIMIT ?"; p.push(Number(limit));
+  q += " ORDER BY lo.id DESC LIMIT ?"; p.push(topeLimite(limit));
   return ok(res, { orders: db.prepare(q).all(...p) });
 });
 
@@ -161,7 +162,7 @@ router.get("/visits", requirePerm(M, "VER"), (req, res) => {
            LEFT JOIN loading_orders lo ON lo.id = tv.loading_order_id WHERE 1=1`;
   const p = [];
   if (state) { q += " AND tv.state = ?"; p.push(state); }
-  q += " ORDER BY tv.id DESC LIMIT ?"; p.push(Number(limit));
+  q += " ORDER BY tv.id DESC LIMIT ?"; p.push(topeLimite(limit));
   const visits = db.prepare(q).all(...p).map(v => ({ ...v, timings: ops.visitTimings(v) }));
   return ok(res, { visits });
 });
@@ -223,7 +224,7 @@ router.get("/tickets", requirePerm(M, "VER"), (req, res) => {
            LEFT JOIN port_vehicles v ON v.id = tv.vehicle_id WHERE 1=1`;
   const p = [];
   if (status) { q += " AND t.status = ?"; p.push(status); }
-  q += " ORDER BY t.id DESC LIMIT ?"; p.push(Number(limit));
+  q += " ORDER BY t.id DESC LIMIT ?"; p.push(topeLimite(limit));
   return ok(res, { tickets: db.prepare(q).all(...p) });
 });
 
@@ -321,7 +322,7 @@ router.get("/warehouse-movements", requirePerm(M, "VER"), (req, res) => {
   const p = [];
   if (location_id) { q += " AND m.location_id = ?"; p.push(location_id); }
   if (lot_ref)     { q += " AND m.lot_ref = ?";     p.push(lot_ref); }
-  q += " ORDER BY m.id DESC LIMIT ?"; p.push(Number(limit));
+  q += " ORDER BY m.id DESC LIMIT ?"; p.push(topeLimite(limit));
   return ok(res, { movements: db.prepare(q).all(...p) });
 });
 

@@ -158,6 +158,12 @@ router.delete("/products/:id", requireAdmin, (req, res) => {
 
 // POST /price-center/products/:id/restore
 router.post("/products/:id/restore", requireAdmin, (req, res) => {
+  // Restaurar un producto que no existe no actualiza nada, el SELECT devuelve
+  // undefined y `formatProduct` revienta al leer `origin_countries`. Es un
+  // 404, no un 500. La ruta hermana /duplicate ya lo comprobaba; esta no.
+  const existe = db.prepare("SELECT id FROM pc_products WHERE id = ?").get(req.params.id);
+  if (!existe) return res.status(404).json({ error: "Producto no encontrado" });
+
   db.prepare("UPDATE pc_products SET active = 1, updated_at = datetime('now') WHERE id = ?").run(req.params.id);
   res.json(formatProduct(db.prepare("SELECT * FROM pc_products WHERE id=?").get(req.params.id)));
 });

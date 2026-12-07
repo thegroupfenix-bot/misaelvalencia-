@@ -1,0 +1,730 @@
+"use strict";
+// Casos límite: nada debe devolver 500.
+//
+// Un 500 no es "el usuario mandó algo raro": es el servidor admitiendo que no
+// sabe qué pasó. El cliente no puede corregir nada porque no sabe qué estaba
+// mal, y la pila de la excepción se queda en el registro del servidor.
+//
+// La parte más útil de este archivo es el barrido: en lugar de nombrar
+// endpoints a mano, recorre la pila de cada enrutador montado y llama a TODOS
+// los que haya con cuerpo vacío, identificadores inexistentes, identificadores
+// no numéricos y valores extremos. Así cubre también los que se añadan después.
+
+const { test, before, after, describe } = require("node:test");
+const assert = require("node:assert/strict");
+
+process.env.DB_PATH = ":memory:";
+process.env.JWT_SECRET = "test-func-limites";
+process.env.NODE_ENV = "test";
+
+const H = require("./helpers/func-harness");
+const db = H.db;
+
+let srv, call;
+before(async () => {
+  const s = await H.start(H.makeApp());
+  srv = s.server;
+  call = H.client(s.base);
+});
+after(() => srv.close());
+
+const ADMIN = H.seed("lim_admin", "SUPER_ADMIN");
+
+// Un vehículo del maestro portuario, o uno sembrado si la base no trae ninguno.
+// La visita del camión lo exige y sin él la prueba mediría otra cosa.
+function vehiculo() {
+  const v = db.prepare("SELECT id FROM port_vehicles LIMIT 1").get();
+  if (v) return v.id;
+  return db.prepare(`INSERT INTO port_vehicles (plate) VALUES ('LIM123')`).run().lastInsertRowid;
+}
+
+// ─── Inventario de rutas ─────────────────────────────────────────────────────
+
+// La pila del enrutador de Express dice qué rutas existen de verdad. Se lee de
+// ahí y no de una lista escrita a mano porque una lista a mano envejece: el
+// endpoint nuevo que nadie agregó a la lista es justo el que no se prueba.
+function inventario() {
+  const out = [];
+  for (const [mount, file] of Object.entries(H.MOUNTS)) {
+    const router = require(`../routes/${file}`);
+    for (const layer of router.stack || []) {
+      if (!layer.route) continue;
+      const sub = layer.route.path;
+      for (const m of Object.keys(layer.route.methods)) {
+        if (m === "_all") continue;
+        out.push({ method: m.toUpperCase(), mount, sub,
+                   path: `${mount}${sub === "/" ? "/" : sub}` });
+      }
+    }
+  }
+  return out;
+}
+
+const RUTAS = inventario();
+
+// Las rutas de ingesta pública llevan su propia autenticación de puente y no
+// cookie de sesión: quedan fuera del barrido porque su 401 no mide lo mismo.
+const FUERA = new Set(["/quotes/intake", "/suppliers/intake"]);
+
+const sustituir = (path, valor) => path.replace(/:[A-Za-z_]+/g, valor);
+
+describe("inventario de rutas", () => {
+  test("el barrido alcanza una cantidad razonable de rutas", () => {
+    assert.ok(RUTAS.length > 200, `solo se encontraron ${RUTAS.length} rutas`);
+  });
+
+  test("ninguna ruta se monta dos veces con el mismo método", () => {
+    const vistas = new Map();
+    const dobles = [];
+    for (const r of RUTAS) {
+      const k = `${r.method} ${r.path}`;
+      if (vistas.has(k)) dobles.push(k);
+      vistas.set(k, true);
+    }
+    assert.deepEqual(dobles, []);
+  });
+});
+
+// ─── Barrido: cuerpo vacío ───────────────────────────────────────────────────
+
+describe("cuerpo vacío: ninguna ruta devuelve 500", () => {
+  const ESCRIBEN = RUTAS.filter(r => ["POST", "PUT", "PATCH"].includes(r.method)
+                                  && !FUERA.has(r.path));
+
+  test(`${ESCRIBEN.length} rutas de escritura con {} y con identificador 1`, async () => {
+    const quiebran = [];
+    for (const r of ESCRIBEN) {
+      const path = sustituir(r.path, "1");
+      const res = await call(r.method, path, { token: ADMIN.token, body: {} });
+      if (res.status === 500) quiebran.push(`${r.method} ${path} → ${JSON.stringify(res.body)}`);
+    }
+    assert.deepEqual(quiebran, [], `\n  - ${quiebran.join("\n  - ")}`);
+  });
+
+  test("sin cuerpo en absoluto tampoco", async () => {
+    const quiebran = [];
+    for (const r of ESCRIBEN) {
+      const path = sustituir(r.path, "1");
+      const res = await call(r.method, path, { token: ADMIN.token });
+      if (res.status === 500) quiebran.push(`${r.method} ${path} → ${JSON.stringify(res.body)}`);
+    }
+    assert.deepEqual(quiebran, [], `\n  - ${quiebran.join("\n  - ")}`);
+  });
+});
+
+// ─── Barrido: identificadores que no existen o no son números ────────────────
+
+describe("identificadores imposibles: ninguna ruta devuelve 500", () => {
+  const CON_ID = RUTAS.filter(r => /:/.test(r.path) && !FUERA.has(r.path));
+
+  for (const valor of ["999999999", "abc", "-1", "0", "1'; DROP TABLE users;--", "ñ"]) {
+    test(`identificador ${JSON.stringify(valor)} en ${CON_ID.length} rutas`, async () => {
+      const quiebran = [];
+      for (const r of CON_ID) {
+        const path = sustituir(r.path, encodeURIComponent(valor));
+        const res = await call(r.method, path, { token: ADMIN.token, body: {} });
+        if (res.status === 500) quiebran.push(`${r.method} ${path} → ${JSON.stringify(res.body)}`);
+      }
+      assert.deepEqual(quiebran, [], `\n  - ${quiebran.join("\n  - ")}`);
+    });
+  }
+
+  test("la tabla de usuarios sigue existiendo después del barrido", () => {
+    assert.ok(db.prepare("SELECT COUNT(*) n FROM users").get().n > 0);
+  });
+});
+
+// ─── Barrido: lectura con parámetros de consulta absurdos ────────────────────
+
+describe("parámetros de consulta absurdos: ninguna lectura devuelve 500", () => {
+  const LEEN = RUTAS.filter(r => r.method === "GET" && !FUERA.has(r.path));
+  const QUERIES = [
+    "?limit=abc&offset=abc",
+    "?limit=-50&offset=-50",
+    "?limit=999999999",
+    "?status=&client=&stage=",
+    "?client=%25%25%25",
+    "?client=" + encodeURIComponent("'; DROP TABLE users;--"),
+    "?client=" + encodeURIComponent("ñandú 🐄 日本語"),
+    "?minutes=0&threshold=0",
+  ];
+
+  for (const q of QUERIES) {
+    test(`consulta ${q} en ${LEEN.length} lecturas`, async () => {
+      const quiebran = [];
+      for (const r of LEEN) {
+        const res = await call("GET", `${sustituir(r.path, "1")}${q}`, { token: ADMIN.token });
+        if (res.status === 500) quiebran.push(`GET ${r.path}${q} → ${JSON.stringify(res.body)}`);
+      }
+      assert.deepEqual(quiebran, [], `\n  - ${quiebran.join("\n  - ")}`);
+    });
+  }
+});
+
+// ─── Tipos que no son los esperados ──────────────────────────────────────────
+
+describe("un campo con el tipo equivocado no debe tumbar el manejador", () => {
+  const CASOS = [
+    // El campo que debería ser una lista llega como texto.
+    ["POST", "/einvoicing/preview", { lines: "no soy una lista" }],
+    ["POST", "/einvoicing",         { lines: "no soy una lista", clientName: "X",
+                                      issueDate: "2026-01-01" }],
+    ["POST", "/einvoicing",         { lines: [{ description: null, quantity: "mucho",
+                                                unit_price: {} }],
+                                      clientName: "X", issueDate: "2026-01-01" }],
+    ["POST", "/livestock/readiness",{ items: "no soy una lista" }],
+    ["POST", "/meat-export/evaluate", { destination: ["AE"], species: { x: 1 } }],
+    ["POST", "/agro/check-specs",   { productId: "abc", analysis: "no soy objeto" }],
+    ["POST", "/agro/costing",       { fobUsdT: "cuatrocientos", trm: "mil" }],
+    ["POST", "/agro/price-by-presentation", { pricePerTonne: "x", presentation: "y" }],
+    ["POST", "/control-tower/issues/evaluate", { deliveredAt: {}, detectedAt: [] }],
+    ["POST", "/control-tower/rndc/enqueue", { processId: 1, payload: { a: { b: { c: 1 } } } }],
+    ["POST", "/tariffs/terminals/compare", { portCode: 123, needed: "DESCARGUE" }],
+    ["POST", "/tariffs/simulate",   { tariffId: "abc", quantityT: "abc" }],
+    ["POST", "/operations-spine",   { operationKind: [], clientName: {}, quantity: "muchas" }],
+    ["POST", "/operations-spine/1/link", { moduleCode: {}, entity: [], entityId: "abc" }],
+    ["POST", "/operations-spine/1/evidence", { stageCode: [], evidenceKind: {} }],
+    ["POST", "/doc-support/issue",  { docKind: [], title: {}, content: { a: 1 } }],
+    ["POST", "/sst/sign",           { entityType: [], entityId: {} }],
+    ["PUT",  "/sst/assessments/1/items", { items: "no soy una lista" }],
+  ];
+
+  for (const [method, path, body] of CASOS) {
+    test(`${method} ${path} con tipos equivocados`, async () => {
+      const r = await call(method, path, { token: ADMIN.token, body });
+      assert.notEqual(r.status, 500,
+        `${method} ${path} devolvió 500: ${JSON.stringify(r.body)}`);
+    });
+  }
+});
+
+// ─── Números fuera de rango ──────────────────────────────────────────────────
+
+describe("números negativos, ceros y desbordes", () => {
+  test("un costeo con cantidades negativas no inventa un costo positivo", async () => {
+    const r = await call("POST", "/agro/costing", { token: ADMIN.token,
+      body: { fobUsdT: -420, trm: 4100 } });
+    assert.equal(r.status, 400);
+    assert.equal(r.body.error, "FOB_REQUIRED");
+  });
+
+  test("una tasa de cambio cero se rechaza en lugar de dividir por cero", async () => {
+    const r = await call("POST", "/agro/costing", { token: ADMIN.token,
+      body: { fobUsdT: 420, trm: 0 } });
+    assert.equal(r.status, 400);
+    assert.equal(r.body.error, "TRM_REQUIRED");
+  });
+
+  test("una merma del cien por ciento no produce un costo infinito", async () => {
+    const r = await call("POST", "/agro/costing", { token: ADMIN.token,
+      body: { fobUsdT: 420, trm: 4100, shrinkagePct: 100 } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.ok(Number.isFinite(r.body.total_cost_cop_t));
+    assert.equal(r.body.shrinkage_cop_t, 0, "con el 100 % de merma no hay tonelada vendible");
+  });
+
+  test("un margen del cien por ciento no produce un precio infinito", async () => {
+    const r = await call("POST", "/agro/costing", { token: ADMIN.token,
+      body: { fobUsdT: 420, trm: 4100, marginPct: 100 } });
+    assert.equal(r.status, 200);
+    assert.ok(Number.isFinite(r.body.sale_price_cop_t));
+  });
+
+  test("un costeo que desborda el entero seguro se rechaza, no devuelve un número falso", async () => {
+    // La aritmética de dinero es entera y se niega a pasar de 2^53 en lugar de
+    // perder precisión en silencio. Eso es correcto; lo que estaba mal era que
+    // la negativa saliera como 500 y el cliente no supiera qué número bajar.
+    const r = await call("POST", "/agro/costing", { token: ADMIN.token,
+      body: { fobUsdT: 1e9, freightUsdT: 1e9, trm: 1e6, tariffPct: 99, vatPct: 19 } });
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "IMPORTE_DESBORDE");
+  });
+
+  test("un costeo con valores grandes pero razonables sigue siendo finito", async () => {
+    const r = await call("POST", "/agro/costing", { token: ADMIN.token,
+      body: { fobUsdT: 900, freightUsdT: 120, trm: 4800, tariffPct: 10, vatPct: 19,
+              portCostCopT: 90000, storageCopT: 60000, shrinkagePct: 2, marginPct: 15 } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.ok(Number.isFinite(r.body.total_cost_cop_t));
+    assert.ok(r.body.sale_price_cop_t > r.body.total_cost_cop_t);
+  });
+
+  test("un tiquete de báscula con peso cero o negativo se rechaza", async () => {
+    const scale = db.prepare("SELECT id FROM port_scales LIMIT 1").get();
+    for (const w of [0, -1, -15400]) {
+      const r = await call("POST", "/port-ops/tickets", { token: ADMIN.token,
+        body: { scale_id: scale.id, weigh_type: "TARA", weight_kg: w } });
+      assert.equal(r.status, 400, `peso ${w} debería rechazarse`);
+      assert.equal(r.body.error, "INVALID_WEIGHT");
+    }
+  });
+
+  test("un destare por debajo de la tara no produce un neto negativo", async () => {
+    const scale = db.prepare("SELECT id FROM port_scales LIMIT 1").get();
+    const t = await call("POST", "/port-ops/tickets", { token: ADMIN.token,
+      body: { scale_id: scale.id, weigh_type: "TARA", weight_kg: 20000 } });
+    const c = await call("POST", `/port-ops/tickets/${t.body.id}/close`, { token: ADMIN.token,
+      body: { weight_kg: 15000 } });
+    assert.equal(c.status, 400);
+    assert.equal(c.body.error, "INVALID_NET");
+    // Y el tiquete sigue abierto: un neto imposible no se guarda.
+    const fila = db.prepare("SELECT status, net_kg FROM weight_tickets WHERE id = ?")
+                   .get(t.body.id);
+    assert.equal(fila.status, "ABIERTO");
+    assert.equal(fila.net_kg, null);
+  });
+
+  test("un bruto exactamente igual a la tara da neto cero y se rechaza", async () => {
+    const scale = db.prepare("SELECT id FROM port_scales LIMIT 1").get();
+    const t = await call("POST", "/port-ops/tickets", { token: ADMIN.token,
+      body: { scale_id: scale.id, weigh_type: "TARA", weight_kg: 18000 } });
+    const c = await call("POST", `/port-ops/tickets/${t.body.id}/close`, { token: ADMIN.token,
+      body: { weight_kg: 18000 } });
+    assert.equal(c.status, 400);
+    assert.equal(c.body.error, "INVALID_NET");
+    assert.equal(c.body.net, 0, "el neto calculado se devuelve para que se vea por qué");
+  });
+
+  test("una liquidación con cantidad cero o negativa se rechaza", async () => {
+    const tar = db.prepare("SELECT id FROM tariffs WHERE status = 'VIGENTE' LIMIT 1").get();
+    for (const q of [0, -100]) {
+      const r = await call("POST", "/tariffs/settlements", { token: ADMIN.token,
+        body: { tariff_id: tar.id, quantity_t: q } });
+      assert.equal(r.status, 400);
+      assert.equal(r.body.error, "QUANTITY_REQUIRED");
+    }
+  });
+
+  test("un peso de despacho con bruto menor que la tara se rechaza", async () => {
+    const id = db.prepare(`INSERT INTO ct_dispatches (dispatch_code, planned_kg)
+      VALUES ('DSP-LIM-1', 32000)`).run().lastInsertRowid;
+    const r = await call("POST", `/control-tower/dispatches/${id}/weights`, { token: ADMIN.token,
+      body: { tareKg: 15000, grossKg: 14000 } });
+    assert.equal(r.status, 400);
+    assert.equal(r.body.error, "GROSS_BELOW_TARE");
+  });
+});
+
+// ─── Fechas invertidas ───────────────────────────────────────────────────────
+
+describe("fechas invertidas e imposibles", () => {
+  test("una liquidación con la salida antes de la entrada no cobra almacenaje", async () => {
+    const tar = db.prepare("SELECT id FROM tariffs WHERE status = 'VIGENTE' LIMIT 1").get();
+    const r = await call("POST", "/tariffs/settlements", { token: ADMIN.token,
+      body: { tariff_id: tar.id, quantity_t: 100, cif_value: 500000,
+              entry_date: "2026-03-30", exit_date: "2026-03-01" } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    // Los días salen negativos y no se cobra ningún escalón. No se inventa un
+    // cargo, pero tampoco se avisa de que las fechas están al revés: queda
+    // anotado como defecto 11.
+    const almacenaje = r.body.lines.filter(l => l.uom === "DIA");
+    assert.deepEqual(almacenaje, []);
+  });
+
+  test("una fecha que no es fecha debería rechazarse como fecha, no como tarifa vencida",
+       { skip: "defecto 11 del informe" }, async () => {
+    const tar = db.prepare("SELECT id FROM tariffs WHERE status = 'VIGENTE' LIMIT 1").get();
+    const r = await call("POST", "/tariffs/simulate", { token: ADMIN.token,
+      body: { tariff_id: tar.id, quantity_t: 100, cif_value: 500000,
+              entry_date: "no-es-fecha", exit_date: "tampoco" } });
+    assert.equal(r.body.error, "INVALID_DATE");
+  });
+
+  test("hoy una fecha ilegible hace parecer vencida una tarifa vigente", async () => {
+    // La comparación es de TEXTO: "tampoco" > "2027-12-31" es cierto, así que
+    // una fecha mal escrita produce TARIFF_EXPIRED sobre una tarifa que está
+    // perfectamente vigente. El error apunta al sitio equivocado.
+    const tar = db.prepare("SELECT id FROM tariffs WHERE status = 'VIGENTE' LIMIT 1").get();
+    const r = await call("POST", "/tariffs/simulate", { token: ADMIN.token,
+      body: { tariff_id: tar.id, quantity_t: 100, cif_value: 500000,
+              entry_date: "no-es-fecha", exit_date: "tampoco" } });
+    assert.equal(r.status, 400);
+    assert.equal(r.body.error, "TARIFF_EXPIRED");
+    assert.equal(r.body.operation_date, "tampoco");
+  });
+
+  test("el plazo de protesta de una entrega sin fecha es nulo, no hoy", async () => {
+    const r = await call("POST", "/control-tower/issues/evaluate", { token: ADMIN.token,
+      body: { notorious: false, quantityKg: 500 } });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.protest_deadline, null);
+    assert.equal(r.body.within_deadline, null);
+    assert.equal(r.body.claimable, false, "sin fecha de entrega no hay reclamo reclamable");
+  });
+
+  test("una novedad detectada después del plazo pierde el derecho a reclamar", async () => {
+    const r = await call("POST", "/control-tower/issues/evaluate", { token: ADMIN.token,
+      body: { deliveredAt: "2026-01-01", detectedAt: "2026-01-20", notorious: false,
+              quantityKg: 800, tolerancePct: 0.5, plannedKg: 32000 } });
+    assert.equal(r.body.within_deadline, false);
+    assert.equal(r.body.claimable, false);
+    assert.match(r.body.warning, /plazo de protesta/);
+  });
+
+  test("una resolución de facturación vencida no entrega consecutivo", async () => {
+    const res = db.prepare(`INSERT INTO fe_resolutions
+      (resolution_no, prefix, number_from, number_to, current_number, valid_from, valid_until, active)
+      VALUES ('VENCIDA','VZ', 1, 100, 0, '2019-01-01', '2019-12-31', 1)`).run().lastInsertRowid;
+    const doc = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+      resolutionId: res, clientName: "Cliente", issueDate: "2026-01-01",
+      lines: [{ description: "x", quantity: 1, unit_price: 1000, tax_rate: 19 }] }});
+    assert.equal(doc.status, 200, JSON.stringify(doc.body));
+    const num = await call("POST", `/einvoicing/${doc.body.id}/number`, { token: ADMIN.token });
+    assert.equal(num.status, 400);
+    assert.equal(num.body.error, "RESOLUTION_EXPIRED");
+  });
+
+  test("un rango de numeración agotado se avisa en lugar de repetir el número", async () => {
+    const res = db.prepare(`INSERT INTO fe_resolutions
+      (resolution_no, prefix, number_from, number_to, current_number, valid_from, valid_until, active)
+      VALUES ('AGOTADA','AG', 1, 1, 1, '2020-01-01', '2099-12-31', 1)`).run().lastInsertRowid;
+    const doc = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+      resolutionId: res, clientName: "Cliente", issueDate: "2026-01-01",
+      lines: [{ description: "x", quantity: 1, unit_price: 1000, tax_rate: 19 }] }});
+    const num = await call("POST", `/einvoicing/${doc.body.id}/number`, { token: ADMIN.token });
+    assert.equal(num.body.error, "RANGE_EXHAUSTED");
+  });
+});
+
+// ─── Texto largo y unicode ───────────────────────────────────────────────────
+
+describe("texto muy largo y caracteres unicode", () => {
+  const LARGO = "Ñ".repeat(50000);
+  const RARO  = "Ñandú 🐄 日本語 العربية \u0000 <script>alert(1)</script> \\'; --";
+
+  test("un nombre de cliente muy largo se guarda o se rechaza, pero no rompe", async () => {
+    const r = await call("POST", "/operations-spine", { token: ADMIN.token,
+      body: { clientName: LARGO, product: "Urea", quantity: 100 } });
+    assert.notEqual(r.status, 500, JSON.stringify(r.body).slice(0, 200));
+  });
+
+  test("unicode y caracteres de control sobreviven el viaje de ida y vuelta", async () => {
+    const r = await call("POST", "/operations-spine", { token: ADMIN.token,
+      body: { clientName: RARO, product: "🐂 Carne", quantity: 1 } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const d = await call("GET", `/operations-spine/${r.body.id}/dossier`, { token: ADMIN.token });
+    // El NUL es el que más suele romper: SQLite lo guarda pero muchos
+    // serializadores lo cortan. Lo que importa es que no se pierda el resto.
+    assert.match(d.body.operation.client_name, /Ñandú/);
+    assert.match(d.body.operation.client_name, /日本語/);
+    assert.equal(d.body.operation.product, "🐂 Carne");
+  });
+
+  test("el filtro por nombre encuentra el cliente con tilde y emoji", async () => {
+    await call("POST", "/operations-spine", { token: ADMIN.token,
+      body: { clientName: "Compañía Ñuñoa 🐄", product: "DAP", quantity: 2 } });
+    const r = await call("GET", `/operations-spine/?client=${encodeURIComponent("Ñuñoa")}`,
+                         { token: ADMIN.token });
+    assert.equal(r.status, 200);
+    assert.ok(r.body.operations.some(o => /Ñuñoa/.test(o.client_name)));
+  });
+
+  test("un comodín de SQL en el filtro no devuelve todo el universo", async () => {
+    const todas = await call("GET", "/operations-spine/", { token: ADMIN.token });
+    const comodin = await call("GET", "/operations-spine/?client=%25",
+                               { token: ADMIN.token });
+    // `%` dentro de un LIKE es un comodín, así que coincidir con todo es el
+    // comportamiento correcto de SQL. Lo que se comprueba es que no haya
+    // inyección: el total no puede CRECER por encima del listado completo.
+    assert.ok(comodin.body.total <= todas.body.total);
+  });
+
+  test("una descripción muy larga en una factura no rompe el cálculo", async () => {
+    const r = await call("POST", "/einvoicing/preview", { token: ADMIN.token,
+      body: { lines: [{ description: LARGO, quantity: 1, unit_price: 1000, tax_rate: 19 }] } });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.total, 1190);
+  });
+
+  test("mil líneas de factura suman exacto, sin arrastre de decimales", async () => {
+    const lines = Array.from({ length: 1000 }, (_, i) => ({
+      description: `Línea ${i}`, quantity: 0.333, unit_price: 3333.33, tax_rate: 19 }));
+    const r = await call("POST", "/einvoicing/preview", { token: ADMIN.token, body: { lines } });
+    assert.equal(r.status, 200);
+    // La suma de los totales de línea tiene que ser el total del documento.
+    const suma = r.body.lines.reduce((a, l) => a + l.line_total, 0);
+    assert.ok(Math.abs(suma - r.body.total) < 0.01,
+      `suma de líneas ${suma} vs total ${r.body.total}`);
+    assert.ok(Math.abs(r.body.subtotal + r.body.taxes - r.body.total) < 0.005);
+  });
+});
+
+// ─── Importes negativos en una factura ───────────────────────────────────────
+
+describe("importes que no deberían poder emitirse", () => {
+  test("una factura con precio unitario negativo se emite sin aviso",
+       { skip: "defecto 10 del informe" }, async () => {
+    const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+      clientName: "Cliente negativo", issueDate: "2026-01-01",
+      lines: [{ description: "Devolución", quantity: 10, unit_price: -50000, tax_rate: 19 }] }});
+    assert.equal(r.status, 400, "un documento de venta no puede tener importe negativo");
+  });
+
+  test("hoy una factura con importe negativo se acepta", async () => {
+    const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+      clientName: "Cliente negativo 2", issueDate: "2026-01-01",
+      lines: [{ description: "Devolución", quantity: 10, unit_price: -50000, tax_rate: 19 }] }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.ok(r.body.total < 0, "queda un documento de venta con total negativo");
+  });
+
+  test("una retención mayor que el total deja un total negativo",
+       { skip: "defecto 10 del informe" }, async () => {
+    const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+      clientName: "Cliente retenido", issueDate: "2026-01-01", withholdings: 99999999,
+      lines: [{ description: "Servicio", quantity: 1, unit_price: 100000, tax_rate: 19 }] }});
+    assert.equal(r.status, 400);
+  });
+
+  test("una cantidad cero produce una línea de valor cero, no un error", async () => {
+    const r = await call("POST", "/einvoicing/preview", { token: ADMIN.token,
+      body: { lines: [{ description: "Nada", quantity: 0, unit_price: 100000, tax_rate: 19 }] } });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.total, 0);
+  });
+
+  test("una nota crédito sin documento de origen se rechaza", async () => {
+    const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+      docType: "NOTA_CREDITO", clientName: "X", issueDate: "2026-01-01",
+      lines: [{ description: "x", quantity: 1, unit_price: 100, tax_rate: 0 }] }});
+    assert.equal(r.status, 400);
+    assert.equal(r.body.error, "REFERENCE_REQUIRED");
+  });
+
+  test("una nota crédito sobre un documento no aceptado por la DIAN se rechaza", async () => {
+    const base = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+      clientName: "Base", issueDate: "2026-01-01",
+      lines: [{ description: "x", quantity: 1, unit_price: 100, tax_rate: 0 }] }});
+    const nota = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+      docType: "NOTA_CREDITO", referencesId: base.body.id, referenceReason: "error de precio",
+      clientName: "Base", issueDate: "2026-01-02",
+      lines: [{ description: "x", quantity: 1, unit_price: 100, tax_rate: 0 }] }});
+    assert.equal(nota.status, 400);
+    assert.equal(nota.body.error, "REFERENCED_DOC_NOT_ACCEPTED");
+  });
+
+  test("un documento en divisa sin tasa de cambio se rechaza", async () => {
+    const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+      clientName: "Exterior", issueDate: "2026-01-01", currency: "USD",
+      lines: [{ description: "x", quantity: 1, unit_price: 100, tax_rate: 0 }] }});
+    assert.equal(r.status, 400);
+    assert.equal(r.body.error, "EXCHANGE_RATE_REQUIRED");
+  });
+});
+
+// ─── Defectos concretos encontrados en el barrido ────────────────────────────
+
+describe("defectos concretos que el barrido saca a la luz", () => {
+  test("un despacho existente se puede consultar (defecto 4, reparado)", async () => {
+    const id = db.prepare(`INSERT INTO ct_dispatches (dispatch_code) VALUES ('DSP-LIM-GET')`)
+                 .run().lastInsertRowid;
+    const r = await call("GET", `/control-tower/dispatches/${id}`, { token: ADMIN.token });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+  });
+
+  test("el despacho consultado trae sus eventos de la tabla correcta", async () => {
+    const id = db.prepare(`INSERT INTO ct_dispatches (dispatch_code, state, security_cleared)
+      VALUES ('DSP-LIM-GET2','ENTURNADO',1)`).run().lastInsertRowid;
+    await call("POST", `/control-tower/dispatches/${id}/transition`, { token: ADMIN.token,
+      body: { toState: "SEGURIDAD_APROBADA" } });
+    const r = await call("GET", `/control-tower/dispatches/${id}`, { token: ADMIN.token });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.events.length, 1);
+    assert.equal(r.body.events[0].to_state, "SEGURIDAD_APROBADA");
+  });
+
+  test("un vínculo sin identificador de entidad responde 400 (defecto 12, reparado)", async () => {
+    const op = await call("POST", "/operations-spine", { token: ADMIN.token,
+      body: { clientName: "Vínculo incompleto", product: "Urea" } });
+    const r = await call("POST", `/operations-spine/${op.body.id}/link`, { token: ADMIN.token,
+      body: { moduleCode: "port-ops", entity: "weight_tickets" } });
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+  });
+
+  test("un vínculo con identificador no numérico también responde 400", async () => {
+    const op = await call("POST", "/operations-spine", { token: ADMIN.token,
+      body: { clientName: "Vínculo incompleto 2", product: "Urea" } });
+    for (const entityId of ["abc", {}, [], null, 1.5]) {
+      const r = await call("POST", `/operations-spine/${op.body.id}/link`, { token: ADMIN.token,
+        body: { moduleCode: "port-ops", entity: "weight_tickets", entityId } });
+      assert.equal(r.status, 400, `entityId ${JSON.stringify(entityId)} → ${r.status}`);
+      assert.equal(r.body.error, "ENTITY_ID_REQUIRED");
+    }
+  });
+
+  test("un tipo de buque fuera de la lista responde 400 con la lista (defecto 7, reparado)", async () => {
+    const r = await call("POST", "/vessel-charter/vessels", { token: ADMIN.token,
+      body: { imo_number: "1111111", vessel_name: "MV Límite", vessel_type: "bulk_carrier" } });
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+  });
+
+  test("un tipo de flete o de laytime fuera de la lista también responde 400", async () => {
+    for (const [campo, valor] of [["freight_type", "per_mt"], ["laytime_type", "reversible"],
+                                  ["despatch_on", "siempre"]]) {
+      const r = await call("POST", "/vessel-charter/fixtures", { token: ADMIN.token,
+        body: { [campo]: valor } });
+      assert.equal(r.status, 400, `${campo}=${valor} → ${r.status}`);
+      assert.ok(Array.isArray(r.body.valid), "la respuesta dice cuáles son los válidos");
+    }
+  });
+
+  test("un fletamento vacío se crea sin un solo dato", async () => {
+    // No es un 500, es peor en cierto sentido: queda un fletamento sin buque,
+    // sin carga y sin flete, que después hay que explicar. Defecto 13.
+    const r = await call("POST", "/vessel-charter/fixtures", { token: ADMIN.token, body: {} });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    const f = db.prepare("SELECT * FROM charter_fixtures WHERE id = ?").get(r.body.id);
+    assert.equal(f.vessel_id, null);
+    assert.equal(f.cargo_quantity, null);
+    assert.equal(f.freight_rate, null);
+  });
+});
+
+// ─── Transiciones de estado imposibles ───────────────────────────────────────
+
+describe("ninguna máquina de estados acepta un salto imposible", () => {
+  test("la visita del camión no salta de CITADO a SALIDO", async () => {
+    const v = await call("POST", "/port-ops/visits", { token: ADMIN.token,
+      body: { vehicle_id: vehiculo() } });
+    assert.equal(v.status, 200, JSON.stringify(v.body));
+    const t = await call("POST", `/port-ops/visits/${v.body.id}/transition`, { token: ADMIN.token,
+      body: { to_state: "SALIDO" } });
+    assert.ok([400, 409].includes(t.status), `respondió ${t.status}`);
+    assert.equal(t.body.error, "INVALID_TRANSITION");
+    assert.ok(Array.isArray(t.body.allowed));
+  });
+
+  test("un estado que no existe se rechaza con la lista de los que sí", async () => {
+    const v = await call("POST", "/port-ops/visits", { token: ADMIN.token,
+      body: { vehicle_id: vehiculo() } });
+    const t = await call("POST", `/port-ops/visits/${v.body.id}/transition`, { token: ADMIN.token,
+      body: { to_state: "TELETRANSPORTADO" } });
+    assert.ok([400, 409].includes(t.status));
+    assert.equal(t.body.error, "INVALID_TRANSITION");
+  });
+
+  test("el despacho no carga sin estudio de seguridad aprobado", async () => {
+    const id = db.prepare(`INSERT INTO ct_dispatches (dispatch_code, state)
+      VALUES ('DSP-LIM-SEG','ENTURNADO')`).run().lastInsertRowid;
+    const r = await call("POST", `/control-tower/dispatches/${id}/transition`,
+      { token: ADMIN.token, body: { toState: "SEGURIDAD_APROBADA" } });
+    assert.equal(r.status, 400);
+    assert.equal(r.body.error, "SECURITY_NOT_CLEARED");
+  });
+
+  test("el despacho no emite documentos sin peso neto", async () => {
+    const id = db.prepare(`INSERT INTO ct_dispatches (dispatch_code, state, security_cleared)
+      VALUES ('DSP-LIM-NETO','DESTARADO',1)`).run().lastInsertRowid;
+    const r = await call("POST", `/control-tower/dispatches/${id}/transition`,
+      { token: ADMIN.token, body: { toState: "DOCUMENTOS_EMITIDOS" } });
+    assert.equal(r.body.error, "NET_WEIGHT_REQUIRED");
+  });
+
+  test("el manifiesto no se cumple antes de la remesa", async () => {
+    const id = db.prepare(`INSERT INTO ct_dispatches (dispatch_code, state, net_kg)
+      VALUES ('DSP-LIM-MAN','ENTREGADO', 32000)`).run().lastInsertRowid;
+    await call("POST", `/control-tower/dispatches/${id}/transition`,
+      { token: ADMIN.token, body: { toState: "CUMPLIDO_REMESA" } });
+    db.prepare("UPDATE ct_dispatches SET remesa_fulfilled_at = NULL WHERE id = ?").run(id);
+    const r = await call("POST", `/control-tower/dispatches/${id}/transition`,
+      { token: ADMIN.token, body: { toState: "CUMPLIDO_MANIFIESTO" } });
+    assert.equal(r.body.error, "REMESA_NOT_FULFILLED");
+  });
+
+  test("una factura no salta de borrador a aceptada por la DIAN", async () => {
+    const doc = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+      clientName: "Salto", issueDate: "2026-01-01",
+      lines: [{ description: "x", quantity: 1, unit_price: 100, tax_rate: 0 }] }});
+    const r = await call("POST", `/einvoicing/${doc.body.id}/transition`, { token: ADMIN.token,
+      body: { toStatus: "ACEPTADA_DIAN" } });
+    assert.equal(r.body.error, "INVALID_TRANSITION");
+    assert.deepEqual(r.body.allowed, ["NUMERADO"]);
+  });
+
+  test("una transición sin estado destino se rechaza", async () => {
+    const doc = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+      clientName: "Sin destino", issueDate: "2026-01-01",
+      lines: [{ description: "x", quantity: 1, unit_price: 100, tax_rate: 0 }] }});
+    const r = await call("POST", `/einvoicing/${doc.body.id}/transition`,
+                         { token: ADMIN.token, body: {} });
+    assert.notEqual(r.status, 500);
+    assert.equal(r.body.error, "INVALID_TRANSITION");
+  });
+
+  test("un estado final no admite más transiciones", async () => {
+    const doc = db.prepare(`INSERT INTO fe_documents
+      (doc_type, client_name, issue_date, status, subtotal, taxes, total)
+      VALUES ('FACTURA_VENTA','Final','2026-01-01','RECHAZADA_DIAN',0,0,0)`)
+      .run().lastInsertRowid;
+    for (const to of ["NUMERADO", "ENVIANDO", "ACEPTADA_DIAN"]) {
+      const r = await call("POST", `/einvoicing/${doc}/transition`, { token: ADMIN.token,
+        body: { toStatus: to } });
+      assert.equal(r.body.error, "INVALID_TRANSITION");
+      assert.deepEqual(r.body.allowed, []);
+    }
+  });
+});
+
+// ─── Idempotencia ────────────────────────────────────────────────────────────
+
+describe("repetir la misma operación no la duplica", () => {
+  test("encolar dos veces el mismo reporte al RNDC no crea dos filas", async () => {
+    const cuerpo = { dispatchId: 1, processId: 32, processName: "Remesa",
+                     payload: { placa: "ABC123" } };
+    const a = await call("POST", "/control-tower/rndc/enqueue", { token: ADMIN.token, body: cuerpo });
+    const b = await call("POST", "/control-tower/rndc/enqueue", { token: ADMIN.token, body: cuerpo });
+    assert.equal(a.status, 200, JSON.stringify(a.body));
+    assert.equal(b.body.duplicate, true);
+    assert.equal(a.body.id, b.body.id);
+  });
+
+  test("anular dos veces el mismo tiquete avisa en lugar de anular dos veces", async () => {
+    const scale = db.prepare("SELECT id FROM port_scales LIMIT 1").get();
+    const t = await call("POST", "/port-ops/tickets", { token: ADMIN.token,
+      body: { scale_id: scale.id, weigh_type: "BRUTO", weight_kg: 40000 } });
+    const a = await call("POST", `/port-ops/tickets/${t.body.id}/annul`, { token: ADMIN.token,
+      body: { reason: "error de digitación" } });
+    assert.equal(a.status, 200);
+    const b = await call("POST", `/port-ops/tickets/${t.body.id}/annul`, { token: ADMIN.token,
+      body: { reason: "otra vez" } });
+    assert.equal(b.status, 400);
+    assert.equal(b.body.error, "ALREADY_ANNULLED");
+  });
+
+  test("anular sin motivo se rechaza", async () => {
+    const scale = db.prepare("SELECT id FROM port_scales LIMIT 1").get();
+    const t = await call("POST", "/port-ops/tickets", { token: ADMIN.token,
+      body: { scale_id: scale.id, weigh_type: "BRUTO", weight_kg: 41000 } });
+    const r = await call("POST", `/port-ops/tickets/${t.body.id}/annul`, { token: ADMIN.token,
+      body: {} });
+    assert.equal(r.status, 400);
+    assert.equal(r.body.error, "REASON_REQUIRED");
+  });
+
+  test("reimprimir un soporte sin motivo se rechaza", async () => {
+    const plantilla = db.prepare("SELECT doc_kind FROM doc_templates LIMIT 1").get();
+    const em = await call("POST", "/doc-support/issue", { token: ADMIN.token,
+      body: { docKind: plantilla.doc_kind, title: "Soporte de prueba",
+              content: { a: 1 } } });
+    assert.equal(em.status, 200, JSON.stringify(em.body));
+    const sin = await call("POST", `/doc-support/issuances/${em.body.id}/reprint`,
+      { token: ADMIN.token, body: {} });
+    assert.equal(sin.status, 400);
+    assert.equal(sin.body.error, "REASON_REQUIRED");
+
+    const con = await call("POST", `/doc-support/issuances/${em.body.id}/reprint`,
+      { token: ADMIN.token, body: { reason: "el conductor perdió la copia" } });
+    assert.equal(con.status, 200);
+  });
+
+  test("un soporte anulado no se reimprime", async () => {
+    const plantilla = db.prepare("SELECT doc_kind FROM doc_templates LIMIT 1").get();
+    const em = await call("POST", "/doc-support/issue", { token: ADMIN.token,
+      body: { docKind: plantilla.doc_kind, title: "Soporte a anular" } });
+    await call("POST", `/doc-support/issuances/${em.body.id}/void`, { token: ADMIN.token,
+      body: { reason: "emitido por error" } });
+    const r = await call("POST", `/doc-support/issuances/${em.body.id}/reprint`,
+      { token: ADMIN.token, body: { reason: "da igual" } });
+    assert.equal(r.body.error, "ISSUANCE_VOIDED");
+  });
+});

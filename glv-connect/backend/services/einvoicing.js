@@ -113,6 +113,13 @@ function resolutionHealth(resolutionId) {
 // columnas de la base todavía guardan decimales. La conversión ocurre en la
 // frontera y el cálculo intermedio es entero.
 function computeTotals(lines, currency = "COP") {
+  // `lines` tiene que ser una lista. Si llega un texto, `lines.length` es
+  // verdadero y `lines.map` no existe: la vista previa de una factura salía
+  // como 500 por un campo mal tipado del cliente.
+  if (!Array.isArray(lines)) {
+    return { ok: false, error: "LINES_MUST_BE_ARRAY",
+             detail: "Las líneas del documento deben venir como una lista." };
+  }
   let subtotal = M.zero(currency);
   let taxes    = M.zero(currency);
 
@@ -155,6 +162,10 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
   if (!DOC_TYPES.includes(docType)) return { ok: false, error: "INVALID_DOC_TYPE", valid: DOC_TYPES };
   if (!clientName) return { ok: false, error: "CLIENT_NAME_REQUIRED" };
   if (!issueDate)  return { ok: false, error: "ISSUE_DATE_REQUIRED" };
+  if (!Array.isArray(lines)) {
+    return { ok: false, error: "LINES_MUST_BE_ARRAY",
+             detail: "Las líneas del documento deben venir como una lista." };
+  }
   if (!lines.length) return { ok: false, error: "LINES_REQUIRED" };
   if (currency !== "COP" && !exchangeRate) {
     return { ok: false, error: "EXCHANGE_RATE_REQUIRED",
@@ -178,6 +189,7 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
   }
 
   const t = computeTotals(lines, currency);
+  if (t.ok === false) return t;
   const total = round(t.total - (Number(withholdings) || 0));
 
   const id = db.transaction(() => {

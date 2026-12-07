@@ -47,17 +47,46 @@ function send(res, result) {
   return res.json(result.ok === true ? result : { ok: true, ...result });
 }
 
+// Tope de un `limit` que llega de la URL.
+//
+// `Number("abc")` es NaN, y un NaN en el LIMIT de SQLite no es un cero: es un
+// "datatype mismatch" que sale como 500. El cliente mandó un parámetro malo y
+// recibe un error del servidor que no le dice nada. Nueve endpoints lo hacían.
+function topeLimite(valor, { porDefecto = 50, maximo = 500 } = {}) {
+  const n = Number(valor);
+  if (!Number.isFinite(n) || n <= 0) return porDefecto;
+  return Math.min(Math.floor(n), maximo);
+}
+
+function corrimiento(valor) {
+  const n = Number(valor);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.floor(n);
+}
+
 // Atrapa el error de un manejador en lugar de dejar caer el proceso. Un fallo
 // en un módulo no debe tumbar el servidor con los otros siete dentro.
+//
+// Un MoneyError es un dato de entrada que no se puede leer como importe o que
+// desborda el entero seguro: eso es culpa de la petición, no del servidor, y
+// sale como 400 con el código. Antes salía como 500 y el cliente no tenía
+// forma de saber qué número corregir.
 function guard(fn) {
   return (req, res, next) => {
     try {
       const r = fn(req, res, next);
-      if (r && typeof r.catch === "function") r.catch(next);
+      if (r && typeof r.catch === "function") r.catch(e => manejar(e, res, next));
     } catch (e) {
-      next(e);
+      manejar(e, res, next);
     }
   };
 }
 
-module.exports = { ok, bad, audit, send, guard, CONFLICT };
+function manejar(e, res, next) {
+  if (e && e.name === "MoneyError" && !res.headersSent) {
+    return res.status(400).json({ ok: false, error: `IMPORTE_${e.code}`, detail: e.detail });
+  }
+  return next(e);
+}
+
+module.exports = { ok, bad, audit, send, guard, CONFLICT, topeLimite, corrimiento };

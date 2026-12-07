@@ -7,6 +7,18 @@ const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 
 function roleLevel(role) { return ROLE_LEVEL[role] || 0; }
 
+// Los valores que la base acepta en cada columna con CHECK. Están aquí para
+// poder responder 400 con la lista en lugar de dejar que la restricción de la
+// base salga como 500: un CHECK violado es un dato malo del cliente, y el
+// cliente necesita saber cuáles son los valores buenos.
+const VESSEL_TYPES = ["BULK_CARRIER", "CONTAINER", "TANKER", "GENERAL_CARGO", "REEFER",
+                      "RORO", "LPG", "LNG", "OFFSHORE", "OTHER"];
+const FREIGHT_TYPES = ["RATE_PER_MT", "FLAT_RATE", "LUMPSUM", "RATE_PER_DAY",
+                       "WORLDSCALE", "COA"];
+const LAYTIME_TYPES = ["SHINC", "SHEX", "SHEX_UU", "SHEX_EIU", "WWD", "FHEX", "FHINC",
+                       "PWWD", "WIBON", "WIPON", "WCCON"];
+const DESPATCH_ON   = ["ALL_TIME_SAVED", "WORKING_TIME_SAVED"];
+
 router.use(authenticate);
 
 // ── helpers ───────────────────────────────────────────────────────────────────
@@ -163,6 +175,12 @@ router.post("/vessels", requireLevel(45), (req, res) => {
     classification_society, class_expiry, p_and_i_club, p_and_i_expiry, notes } = req.body;
   if (!imo_number || !vessel_name || !vessel_type)
     return res.status(400).json({ error: "imo_number, vessel_name y vessel_type son obligatorios" });
+  // La tabla restringe el tipo con un CHECK. Sin esta comprobación un tipo
+  // fuera de la lista —"bulk_carrier" en minúsculas, por ejemplo— llegaba al
+  // INSERT y salía como 500 sin decir cuáles son los válidos.
+  if (!VESSEL_TYPES.includes(vessel_type)) {
+    return res.status(400).json({ error: "vessel_type no es de la lista", valid: VESSEL_TYPES });
+  }
   try {
     const r = db.prepare(
       `INSERT INTO vessels (imo_number,vessel_name,vessel_type,flag,year_built,dwt,grt,nrt,loa,beam,
@@ -284,6 +302,16 @@ router.post("/fixtures", requireLevel(70), (req, res) => {
     recap_text, cp_form, cp_signed_date,
     voyage_cost_usd, expected_margin_usd,
   } = req.body;
+
+  for (const [campo, valor, validos] of [
+    ["freight_type", freight_type, FREIGHT_TYPES],
+    ["laytime_type", laytime_type, LAYTIME_TYPES],
+    ["despatch_on",  despatch_on,  DESPATCH_ON],
+  ]) {
+    if (valor != null && !validos.includes(valor)) {
+      return res.status(400).json({ error: `${campo} no es de la lista`, valid: validos });
+    }
+  }
 
   const fixNum = nextFixtureNumber();
   const r = db.prepare(

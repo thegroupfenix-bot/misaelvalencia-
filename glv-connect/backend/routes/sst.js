@@ -7,6 +7,7 @@ const db      = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const sst = require("../services/occupationalSafety");
+const { topeLimite } = require("./_helpers");
 
 const M = "sst";
 const ok  = (res, d = {}) => res.json({ ok: true, ...d });
@@ -92,7 +93,7 @@ router.get("/permits", requirePerm(M, "VER"), (req, res) => {
   let q = "SELECT * FROM sst_work_permits WHERE 1=1";
   const p = [];
   if (status) { q += " AND status = ?"; p.push(status); }
-  q += " ORDER BY id DESC LIMIT ?"; p.push(Number(limit));
+  q += " ORDER BY id DESC LIMIT ?"; p.push(topeLimite(limit));
   const permits = db.prepare(q).all(...p).map(x => ({
     ...x, effective_status: sst.permitStatus(x),
     signatures: sst.signaturesOf("sst_work_permit", x.id),
@@ -223,7 +224,7 @@ router.get("/incidents", requirePerm(M, "VER"), (req, res) => {
   let q = "SELECT * FROM sst_incidents WHERE 1=1";
   const p = [];
   if (type) { q += " AND incident_type = ?"; p.push(type); }
-  q += " ORDER BY occurred_at DESC LIMIT ?"; p.push(Number(limit));
+  q += " ORDER BY occurred_at DESC LIMIT ?"; p.push(topeLimite(limit));
   return ok(res, { incidents: db.prepare(q).all(...p) });
 });
 

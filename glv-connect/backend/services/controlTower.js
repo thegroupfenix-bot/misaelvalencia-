@@ -151,6 +151,10 @@ function protestDeadline({ deliveredAt, notorious }) {
   const base = String(deliveredAt).slice(0, 10);
   if (notorious) return base;                       // mismo día de la entrega
   const d = new Date(`${base}T00:00:00Z`);
+  // Una fecha que no se puede leer no es un plazo de cero: es la ausencia de
+  // plazo. Antes `toISOString` lanzaba "Invalid time value" y la consulta de
+  // una novedad con la fecha mal escrita salía como 500.
+  if (isNaN(d)) return null;
   d.setUTCDate(d.getUTCDate() + 3);
   return d.toISOString().slice(0, 10);
 }

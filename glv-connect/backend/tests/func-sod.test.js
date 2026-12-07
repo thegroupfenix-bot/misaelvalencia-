@@ -1,0 +1,462 @@
+"use strict";
+// Segregación de funciones: los veintiún riesgos, y si de verdad bloquean.
+//
+// Hay dos preguntas distintas y el sistema las trata como una sola:
+//
+//   ¿DETECTA el motor la combinación prohibida? — es lo que hace sodEngine.
+//   ¿BLOQUEA el sistema la acción? — es lo que tendría que hacer la ruta.
+//
+// Detectar sin bloquear deja un informe de riesgos bonito y la operación
+// expuesta. Esta prueba recorre los veintiún riesgos por el primer camino y
+// después busca, uno por uno, si el segundo existe.
+
+const { test, before, after, describe } = require("node:test");
+const assert = require("node:assert/strict");
+
+process.env.DB_PATH = ":memory:";
+process.env.JWT_SECRET = "test-func-sod";
+process.env.NODE_ENV = "test";
+
+const H = require("./helpers/func-harness");
+const db = H.db;
+const sod = require("../services/sodEngine");
+
+let srv, call;
+before(async () => {
+  const s = await H.start(H.makeApp());
+  srv = s.server;
+  call = H.client(s.base);
+});
+after(() => srv.close());
+
+const ADMIN = H.seed("sod_admin", "SUPER_ADMIN");
+const CORP  = H.seed("sod_corp",  "CORPORATE_ADMIN");
+const DIR   = H.seed("sod_dir",   "DIRECTOR");
+
+const RIESGOS = sod.loadRisks();
+const fid = (code) => db.prepare("SELECT id FROM functions WHERE code = ?").get(code).id;
+
+// ─── El catálogo ─────────────────────────────────────────────────────────────
+
+describe("el catálogo de riesgos está completo y bien formado", () => {
+  test("hay veintiún riesgos activos", () => {
+    assert.equal(RIESGOS.length, 21);
+  });
+
+  test("cada riesgo SOD tiene funciones en los DOS lados", () => {
+    const mal = RIESGOS.filter(r => r.risk_type === "SOD")
+      .filter(r => !r.sideA.length || !r.sideB.length)
+      .map(r => r.code);
+    // Un riesgo SOD con un solo lado nunca se dispara: es una regla muerta.
+    assert.deepEqual(mal, []);
+  });
+
+  test("cada riesgo de acción crítica tiene lado A y no tiene lado B", () => {
+    const mal = RIESGOS.filter(r => r.risk_type === "ACCION_CRITICA")
+      .filter(r => !r.sideA.length || r.sideB.length).map(r => r.code);
+    assert.deepEqual(mal, []);
+  });
+
+  test("todos los niveles son de la escala conocida", () => {
+    const raros = RIESGOS.filter(r => !["CRITICO", "ALTO", "MEDIO", "BAJO"].includes(r.level));
+    assert.deepEqual(raros.map(r => r.code), []);
+  });
+});
+
+// ─── Detección: un riesgo por vez ────────────────────────────────────────────
+
+describe("el motor detecta cada combinación prohibida", () => {
+  for (const r of RIESGOS.filter(x => x.risk_type === "SOD")) {
+    test(`${r.code}: un solo lado no dispara, los dos sí`, () => {
+      const soloA = sod.evaluateFunctionSet([r.sideA[0]]).map(x => x.code);
+      const soloB = sod.evaluateFunctionSet([r.sideB[0]]).map(x => x.code);
+      const ambos = sod.evaluateFunctionSet([r.sideA[0], r.sideB[0]]).map(x => x.code);
+
+      assert.ok(!soloA.includes(r.code), `${r.code} se disparó con solo el lado A`);
+      assert.ok(!soloB.includes(r.code), `${r.code} se disparó con solo el lado B`);
+      assert.ok(ambos.includes(r.code), `${r.code} NO se disparó con los dos lados`);
+    });
+  }
+
+  for (const r of RIESGOS.filter(x => x.risk_type === "ACCION_CRITICA")) {
+    test(`${r.code}: basta tener la función`, () => {
+      assert.ok(sod.evaluateFunctionSet([r.sideA[0]]).map(x => x.code).includes(r.code));
+    });
+  }
+
+  test("un conjunto vacío no dispara ningún riesgo de combinación", () => {
+    assert.deepEqual(sod.evaluateFunctionSet([]).map(r => r.code), []);
+  });
+
+  test("tener TODAS las funciones dispara los veintiún riesgos", () => {
+    const todas = db.prepare("SELECT id FROM functions").all().map(f => f.id);
+    assert.equal(sod.evaluateFunctionSet(todas).length, 21);
+  });
+
+  test("un riesgo desactivado deja de detectarse", () => {
+    const r = RIESGOS.find(x => x.code === "SOD_COTIZA_APRUEBA");
+    db.prepare("UPDATE sod_risks SET active = 0 WHERE id = ?").run(r.id);
+    try {
+      const d = sod.evaluateFunctionSet([r.sideA[0], r.sideB[0]]).map(x => x.code);
+      assert.ok(!d.includes("SOD_COTIZA_APRUEBA"));
+    } finally {
+      db.prepare("UPDATE sod_risks SET active = 1 WHERE id = ?").run(r.id);
+    }
+  });
+});
+
+// ─── Funciones efectivas del usuario ─────────────────────────────────────────
+
+describe("las funciones efectivas respetan vigencia y revocación", () => {
+  after(() => H.clearFunctionConfig());
+
+  test("una concesión vencida no cuenta para el riesgo", () => {
+    const u = H.seed("sod_vencido", "ACCOUNTING");
+    H.grantFunction(u.id, "FINANZAS_REGISTRO");
+    H.grantFunction(u.id, "FINANZAS_APROBACION", { validUntil: "2019-12-31" });
+    const v = sod.violationsForUser({ id: u.id, role: "ACCOUNTING" }).map(r => r.code);
+    assert.ok(!v.includes("SOD_REGISTRA_APRUEBA_FIN"),
+      "la función vencida no debería sostener el conflicto");
+  });
+
+  test("una revocación explícita deshace el riesgo", () => {
+    const u = H.seed("sod_revocado", "ACCOUNTING");
+    H.grantFunction(u.id, "FINANZAS_REGISTRO");
+    H.grantFunction(u.id, "FINANZAS_APROBACION");
+    const antes = sod.violationsForUser({ id: u.id, role: "ACCOUNTING" }).map(r => r.code);
+    assert.ok(antes.includes("SOD_REGISTRA_APRUEBA_FIN"));
+
+    H.grantFunction(u.id, "FINANZAS_APROBACION", { granted: 0 });
+    const despues = sod.violationsForUser({ id: u.id, role: "ACCOUNTING" }).map(r => r.code);
+    assert.ok(!despues.includes("SOD_REGISTRA_APRUEBA_FIN"));
+  });
+
+  test("el super usuario se reporta como riesgo estructural, no se esconde", () => {
+    const v = sod.violationsForUser({ id: ADMIN.id, role: "SUPER_ADMIN" });
+    assert.ok(v.length > 0, "concentrar todo tiene que quedar reportado");
+    assert.ok(v.every(r => r.risk_type === "ACCION_CRITICA"));
+    assert.ok(v.every(r => /super usuario/i.test(r.note)));
+  });
+
+  test("un usuario que no existe no tiene funciones ni violaciones", () => {
+    assert.deepEqual(sod.effectiveFunctionIds({ id: 999999 }), []);
+    assert.deepEqual(sod.violationsForUser({ id: 999999 }), []);
+    assert.deepEqual(sod.effectiveFunctionIds(null), []);
+    assert.deepEqual(sod.effectiveFunctionIds({}), []);
+  });
+});
+
+// ─── Simulación preventiva ───────────────────────────────────────────────────
+
+describe("la simulación preventiva no modifica nada y clasifica bien", () => {
+  after(() => H.clearFunctionConfig());
+
+  test("simular un conflicto crítico lo marca como bloqueante", () => {
+    const u = H.seed("sod_sim", "ACCOUNTING");
+    const s = sod.simulate({ userId: u.id,
+      addFunctionIds: [fid("FINANZAS_REGISTRO"), fid("FINANZAS_APROBACION")] });
+    assert.equal(s.ok, true);
+    assert.ok(s.conflicts.map(c => c.code).includes("SOD_REGISTRA_APRUEBA_FIN"));
+    assert.ok(s.blocking.map(c => c.code).includes("SOD_REGISTRA_APRUEBA_FIN"));
+    // Y no guardó nada: simular es mirar, no asignar.
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM user_functions WHERE user_id = ?")
+                   .get(u.id).n, 0);
+  });
+
+  test("un conflicto de nivel medio sale como conflicto pero no bloquea", () => {
+    const u = H.seed("sod_sim_medio", "LOGISTICS");
+    const s = sod.simulate({ userId: u.id,
+      addFunctionIds: [fid("OPERACION_REGISTRO"), fid("OPERACION_APROBACION")] });
+    const codigos = s.conflicts.map(c => c.code);
+    assert.ok(codigos.includes("SOD_OPERA_APRUEBA"));
+    assert.ok(!s.blocking.map(c => c.code).includes("SOD_OPERA_APRUEBA"),
+      "SOD_OPERA_APRUEBA es MEDIO: se reporta, no se bloquea");
+  });
+
+  test("un conflicto que ya existía no se cuenta como nuevo", () => {
+    const u = H.seed("sod_sim_previo", "ACCOUNTING");
+    H.grantFunction(u.id, "FINANZAS_REGISTRO");
+    H.grantFunction(u.id, "FINANZAS_APROBACION");
+    const s = sod.simulate({ userId: u.id, addFunctionIds: [fid("PROVEEDORES_ALTA")] });
+    const nuevos = s.newConflicts.map(c => c.code);
+    assert.ok(!nuevos.includes("SOD_REGISTRA_APRUEBA_FIN"), "ese ya estaba");
+    assert.ok(nuevos.includes("SOD_PROV_PAGO"), "este es nuevo y es crítico");
+  });
+
+  test("simular sobre un usuario inexistente responde, no revienta", () => {
+    assert.deepEqual(sod.simulate({ userId: 999999 }), { ok: false, error: "USER_NOT_FOUND" });
+  });
+});
+
+// ─── Barrido detectivo ───────────────────────────────────────────────────────
+
+describe("el barrido registra y cierra las violaciones", () => {
+  after(() => { H.clearFunctionConfig(); db.prepare("DELETE FROM sod_violations").run(); });
+
+  test("el barrido abre la violación y la cierra cuando deja de aplicar", () => {
+    const u = H.seed("sod_barrido", "TREASURY");
+    H.grantFunction(u.id, "PROVEEDORES_ALTA");
+    H.grantFunction(u.id, "FINANZAS_APROBACION");
+
+    sod.scanAll();
+    const abiertas = db.prepare(`SELECT r.code FROM sod_violations v
+      JOIN sod_risks r ON r.id = v.risk_id
+      WHERE v.user_id = ? AND v.status = 'ABIERTA'`).all(u.id).map(r => r.code);
+    assert.ok(abiertas.includes("SOD_PROV_PAGO"));
+
+    // Se retira una de las dos funciones y el barrido debe cerrar la violación.
+    db.prepare("DELETE FROM user_functions WHERE user_id = ? AND function_id = ?")
+      .run(u.id, fid("FINANZAS_APROBACION"));
+    sod.scanAll();
+    const sigue = db.prepare(`SELECT r.code FROM sod_violations v
+      JOIN sod_risks r ON r.id = v.risk_id
+      WHERE v.user_id = ? AND v.status = 'ABIERTA'`).all(u.id).map(r => r.code);
+    assert.ok(!sigue.includes("SOD_PROV_PAGO"), "la violación resuelta debe cerrarse");
+  });
+
+  test("el barrido no abre violaciones contra el super usuario", () => {
+    sod.scanAll();
+    const n = db.prepare("SELECT COUNT(*) n FROM sod_violations WHERE user_id = ?")
+                .get(ADMIN.id).n;
+    assert.equal(n, 0, "el super usuario se reporta aparte, no como violación abierta");
+  });
+
+  test("el barrido no cuenta usuarios inactivos", () => {
+    const u = H.seed("sod_inactivo", "TREASURY");
+    H.grantFunction(u.id, "PROVEEDORES_ALTA");
+    H.grantFunction(u.id, "FINANZAS_APROBACION");
+    db.prepare("UPDATE users SET active = 0 WHERE id = ?").run(u.id);
+    sod.scanAll();
+    const n = db.prepare("SELECT COUNT(*) n FROM sod_violations WHERE user_id = ? AND status='ABIERTA'")
+                .get(u.id).n;
+    assert.equal(n, 0);
+  });
+
+  test("las violaciones abiertas salen ordenadas por gravedad", () => {
+    const u1 = H.seed("sod_ord_critico", "TREASURY");
+    H.grantFunction(u1.id, "PROVEEDORES_ALTA");
+    H.grantFunction(u1.id, "FINANZAS_APROBACION");
+    const u2 = H.seed("sod_ord_medio", "LOGISTICS");
+    H.grantFunction(u2.id, "OPERACION_REGISTRO");
+    H.grantFunction(u2.id, "OPERACION_APROBACION");
+    sod.scanAll();
+
+    const niveles = sod.openViolations().map(v => v.level);
+    const orden = { CRITICO: 1, ALTO: 2, MEDIO: 3 };
+    for (let i = 1; i < niveles.length; i++) {
+      assert.ok((orden[niveles[i - 1]] ?? 4) <= (orden[niveles[i]] ?? 4),
+        `el orden de gravedad se rompe en ${niveles[i - 1]} → ${niveles[i]}`);
+    }
+  });
+});
+
+// ─── Las rutas de accesos: el control preventivo de verdad ───────────────────
+
+describe("asignar funciones por HTTP respeta la segregación", () => {
+  after(() => H.clearFunctionConfig());
+
+  test("asignar a un cargo dos funciones críticamente incompatibles se rechaza", async () => {
+    const pos = db.prepare("SELECT id FROM positions WHERE code = 'CONTADOR'").get();
+    const r = await call("PUT", `/access/positions/${pos.id}/functions`, {
+      token: CORP.token,
+      body: { functions: [fid("FINANZAS_REGISTRO"), fid("FINANZAS_APROBACION")],
+              reason: "prueba de segregación" } });
+    assert.equal(r.status, 409, JSON.stringify(r.body));
+    assert.equal(r.body.error, "SOD_CONFLICT");
+    assert.ok(r.body.blocking.map(b => b.code).includes("SOD_REGISTRA_APRUEBA_FIN"));
+    // Y no guardó nada.
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM position_functions WHERE position_id = ?")
+                   .get(pos.id).n, 0);
+  });
+
+  test("con el riesgo aceptado se guarda y queda constancia del motivo", async () => {
+    const pos = db.prepare("SELECT id FROM positions WHERE code = 'TESORERO'").get();
+    const r = await call("PUT", `/access/positions/${pos.id}/functions`, {
+      token: CORP.token,
+      body: { functions: [fid("FINANZAS_REGISTRO"), fid("FINANZAS_APROBACION")],
+              reason: "empresa de dos personas, control compensatorio mensual",
+              accept_risk: true } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.ok(r.body.conflicts.map(c => c.code).includes("SOD_REGISTRA_APRUEBA_FIN"));
+    const nota = db.prepare(`SELECT sod_note, reason FROM permission_audit
+      WHERE target_type = 'position' AND target_id = ? ORDER BY id DESC LIMIT 1`)
+      .get(String(pos.id));
+    assert.match(nota.sod_note, /SOD_REGISTRA_APRUEBA_FIN/);
+    assert.match(nota.reason, /dos personas/);
+  });
+
+  test("un conflicto de nivel medio se guarda y solo se reporta", async () => {
+    const pos = db.prepare("SELECT id FROM positions WHERE code = 'COORDINADOR_LOGISTICO'").get();
+    const r = await call("PUT", `/access/positions/${pos.id}/functions`, {
+      token: CORP.token,
+      body: { functions: [fid("OPERACION_REGISTRO"), fid("OPERACION_APROBACION")],
+              reason: "operación pequeña" } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.ok(r.body.conflicts.map(c => c.code).includes("SOD_OPERA_APRUEBA"));
+  });
+
+  test("una excepción por usuario sin motivo ni vencimiento se rechaza", async () => {
+    const u = H.seed("sod_http_user", "ACCOUNTING");
+    const sinMotivo = await call("PUT", `/access/users/${u.id}/functions`, {
+      token: CORP.token, body: { grant: [fid("FINANZAS_REGISTRO")] } });
+    assert.equal(sinMotivo.status, 400);
+    assert.equal(sinMotivo.body.error, "REASON_REQUIRED");
+
+    const sinFecha = await call("PUT", `/access/users/${u.id}/functions`, {
+      token: CORP.token, body: { grant: [fid("FINANZAS_REGISTRO")], reason: "turno" } });
+    assert.equal(sinFecha.status, 400);
+    assert.equal(sinFecha.body.error, "EXPIRY_REQUIRED");
+  });
+
+  test("conceder a un usuario las dos caras de un riesgo crítico se rechaza", async () => {
+    const u = H.seed("sod_http_critico", "ACCOUNTING");
+    const r = await call("PUT", `/access/users/${u.id}/functions`, {
+      token: CORP.token, body: { grant: [fid("PROVEEDORES_ALTA"), fid("FINANZAS_APROBACION")],
+                                 reason: "reemplazo de vacaciones",
+                                 valid_until: "2027-12-31" } });
+    assert.equal(r.status, 409, JSON.stringify(r.body));
+    assert.ok(r.body.blocking.map(b => b.code).includes("SOD_PROV_PAGO"));
+  });
+
+  test("solo el administrador corporativo asigna funciones", async () => {
+    const pos = db.prepare("SELECT id FROM positions WHERE code = 'CONTADOR'").get();
+    const r = await call("PUT", `/access/positions/${pos.id}/functions`, {
+      token: DIR.token, body: { functions: [], reason: "x" } });
+    assert.equal(r.status, 403, "el nivel 75 no alcanza: asignar accesos exige 90");
+  });
+
+  // El reemplazo de un conjunto de funciones se simula SUMANDO al conjunto
+  // anterior, pero al guardar el conjunto anterior se BORRA. La simulación
+  // evalúa un estado que nunca va a existir.
+  test("reemplazar la función de un usuario por la contraria debería poderse",
+       { skip: "defecto 5 del informe" }, async () => {
+    const u = H.seed("sod_reemplazo", "ACCOUNTING");
+    const alta = await call("PUT", `/access/users/${u.id}/functions`, {
+      token: CORP.token, body: { grant: [fid("FINANZAS_REGISTRO")],
+                                 reason: "registra", valid_until: "2027-12-31" } });
+    assert.equal(alta.status, 200, JSON.stringify(alta.body));
+
+    // Deja de registrar y pasa a aprobar: el conjunto RESULTANTE es una sola
+    // función y no tiene ningún conflicto. Debería guardarse sin más.
+    const cambio = await call("PUT", `/access/users/${u.id}/functions`, {
+      token: CORP.token, body: { grant: [fid("FINANZAS_APROBACION")],
+                                 reason: "ahora aprueba", valid_until: "2027-12-31" } });
+    assert.equal(cambio.status, 200,
+      `el conjunto final no tiene conflicto: ${JSON.stringify(cambio.body)}`);
+  });
+
+  test("hoy ese reemplazo se rechaza con un conflicto que no va a existir", async () => {
+    const u = H.seed("sod_reemplazo2", "ACCOUNTING");
+    await call("PUT", `/access/users/${u.id}/functions`, {
+      token: CORP.token, body: { grant: [fid("FINANZAS_REGISTRO")],
+                                 reason: "registra", valid_until: "2027-12-31" } });
+    const cambio = await call("PUT", `/access/users/${u.id}/functions`, {
+      token: CORP.token, body: { grant: [fid("FINANZAS_APROBACION")],
+                                 reason: "ahora aprueba", valid_until: "2027-12-31" } });
+    assert.equal(cambio.status, 409);
+    assert.ok(cambio.body.blocking.map(b => b.code).includes("SOD_REGISTRA_APRUEBA_FIN"));
+  });
+});
+
+// ─── Lo que bloquea de verdad ────────────────────────────────────────────────
+
+describe("las reglas que deben bloquear, bloquean", () => {
+  test("quien abre la operación no la cierra, aunque sea el dueño del módulo", async () => {
+    const dueno = H.seed("sod_dueno", "CFO");
+    const otro  = H.seed("sod_otro",  "CFO");
+    const op = await call("POST", "/operations-spine", { token: dueno.token,
+      body: { clientName: "Cierre propio", product: "Urea" } });
+
+    // Se completa la cadena para llegar a CIERRE.
+    const CADENA = [
+      ["CLIENTE_KYC", ["KYC", "LISTA_RESTRICTIVA"]],
+      ["COTIZACION", ["COTIZACION", "APROBACION_PRECIO"]],
+      ["CONTRATO", ["CONTRATO", "PRESUPUESTO"]],
+      ["COMPRA", ["ORDEN_COMPRA"]],
+      ["LOGISTICA", ["BL", "DECLARACION_IMPORTACION", "LEVANTE", "TIQUETE_BASCULA"]],
+      ["ENTREGA", ["ACTA_ENTREGA", "FACTURA"]],
+      ["COSTOS", ["COSTEO", "LIQUIDACION_PORTUARIA", "CONCILIACION"]],
+      ["CIERRE", ["MARGEN", "EXPEDIENTE"]],
+    ];
+    for (const [stage, kinds] of CADENA) {
+      for (const k of kinds) {
+        await call("POST", `/operations-spine/${op.body.id}/evidence`, { token: dueno.token,
+          body: { stageCode: stage, evidenceKind: k } });
+      }
+      if (stage !== "CIERRE") {
+        await call("POST", `/operations-spine/${op.body.id}/advance`, { token: dueno.token });
+      }
+    }
+
+    const propio = await call("POST", `/operations-spine/${op.body.id}/close`,
+                              { token: dueno.token });
+    assert.equal(propio.status, 409);
+    assert.equal(propio.body.error, "SELF_CLOSE_FORBIDDEN");
+
+    const ajeno = await call("POST", `/operations-spine/${op.body.id}/close`,
+                             { token: otro.token });
+    assert.equal(ajeno.status, 200, JSON.stringify(ajeno.body));
+  });
+
+  test("el super usuario SÍ puede cerrar su propia operación: es la excepción declarada", async () => {
+    const op = await call("POST", "/operations-spine", { token: ADMIN.token,
+      body: { clientName: "Cierre de super usuario", product: "DAP" } });
+    const CADENA = [
+      ["CLIENTE_KYC", ["KYC", "LISTA_RESTRICTIVA"]],
+      ["COTIZACION", ["COTIZACION", "APROBACION_PRECIO"]],
+      ["CONTRATO", ["CONTRATO", "PRESUPUESTO"]],
+      ["COMPRA", ["ORDEN_COMPRA"]],
+      ["LOGISTICA", ["BL", "DECLARACION_IMPORTACION", "LEVANTE", "TIQUETE_BASCULA"]],
+      ["ENTREGA", ["ACTA_ENTREGA", "FACTURA"]],
+      ["COSTOS", ["COSTEO", "LIQUIDACION_PORTUARIA", "CONCILIACION"]],
+      ["CIERRE", ["MARGEN", "EXPEDIENTE"]],
+    ];
+    for (const [stage, kinds] of CADENA) {
+      for (const k of kinds) {
+        await call("POST", `/operations-spine/${op.body.id}/evidence`, { token: ADMIN.token,
+          body: { stageCode: stage, evidenceKind: k } });
+      }
+      if (stage !== "CIERRE") {
+        await call("POST", `/operations-spine/${op.body.id}/advance`, { token: ADMIN.token });
+      }
+    }
+    const r = await call("POST", `/operations-spine/${op.body.id}/close`, { token: ADMIN.token });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+  });
+
+  // El comentario de routes/meat-export.js dice que SOD_CERTIFICA_Y_LIBERA
+  // vigila que quien carga el certificado no libere el embarque. El riesgo
+  // existe en el catálogo, pero la ruta de liberación no mira quién cargó el
+  // certificado: solo mira el permiso.
+  test("quien carga el certificado no debería liberar el embarque",
+       { skip: "defecto 6 del informe" }, async () => {
+    const quienCertifica = H.seed("sod_certifica", "CORPORATE_ADMIN");
+    const planta = await call("POST", "/meat-export/plants", { token: quienCertifica.token,
+      body: { code: "PL-SOD-1", name: "Planta SoD", country: "CO", species: ["BOVINO"] } });
+    assert.ok([200, 400].includes(planta.status));
+
+    const cert = await call("POST", "/meat-export/certificates", { token: quienCertifica.token,
+      body: { lotCode: "LOTE-SOD-1", schemeCode: "HALAL", certBodyCode: "X",
+              issuedOn: "2026-01-01", validUntil: "2027-01-01" } });
+    assert.ok([200, 400, 409].includes(cert.status));
+
+    // La misma persona libera. Debería recibir 409 por segregación.
+    const lib = await call("POST", "/meat-export/release", { token: quienCertifica.token,
+      body: { destination: "AE", species: "BOVINO", lotCode: "LOTE-SOD-1" } });
+    assert.equal(lib.status, 409);
+    assert.match(String(lib.body.error), /SOD|SEGREGACION/);
+  });
+
+  test("hoy la liberación no mira quién cargó el certificado", async () => {
+    const quien = H.seed("sod_certifica2", "CORPORATE_ADMIN");
+    const lib = await call("POST", "/meat-export/release", { token: quien.token,
+      body: { destination: "AE", species: "BOVINO", lotCode: "LOTE-SOD-2" } });
+    // Cualquiera de los dos resultados posibles sirve: lo que importa es que
+    // el motivo NUNCA es la segregación de funciones.
+    assert.ok([200, 400, 409].includes(lib.status));
+    if (lib.body?.error) {
+      assert.ok(!/SOD|SEGREGACION/.test(String(lib.body.error)),
+        "si algún día bloquea por segregación, actualice el defecto 6");
+    }
+  });
+});

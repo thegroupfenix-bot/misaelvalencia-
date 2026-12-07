@@ -64,7 +64,7 @@ router.get("/:id", requirePerm(M, "VER"), guard((req, res) => {
 // Calcular totales sin crear nada: la cotización necesita ver el IVA antes
 // de comprometer un número de resolución.
 router.post("/preview", requirePerm(M, "VER"), guard((req, res) => {
-  res.json({ ok: true, ...fe.computeTotals(req.body?.lines || []) });
+  send(res, { ok: true, ...fe.computeTotals(req.body?.lines || []) });
 }));
 
 router.post("/", requirePerm(M, "CREAR"), guard((req, res) => {

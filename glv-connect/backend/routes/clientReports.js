@@ -7,6 +7,7 @@ const db      = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const cr = require("../services/clientReports");
+const { topeLimite } = require("./_helpers");
 
 const M = "client-reports";
 const ok  = (res, d = {}) => res.json({ ok: true, ...d });
@@ -115,7 +116,7 @@ router.get("/operations", requirePerm(M, "VER"), (req, res) => {
   const p = [];
   if (status)     { q += " AND status = ?";     p.push(status); }
   if (profile_id) { q += " AND profile_id = ?"; p.push(profile_id); }
-  q += " ORDER BY id DESC LIMIT ?"; p.push(Number(limit));
+  q += " ORDER BY id DESC LIMIT ?"; p.push(topeLimite(limit));
   const rows = db.prepare(q).all(...p).map(o => cr.operationSummary(o.id));
   return ok(res, { operations: rows });
 });

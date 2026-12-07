@@ -16,6 +16,7 @@ function getSharp() {
 }
 
 const { ROLE_LEVEL, requirePermission } = require("../middleware/rbac");
+const { topeLimite, corrimiento } = require("./_helpers");
 
 const router = express.Router();
 router.use(authenticate);
@@ -179,7 +180,12 @@ router.get("/", requireMediaAccess, (req, res) => {
   if (country)   { base += " AND country_origin = ?"; filterParams.push(country); }
   if (product)   { base += " AND product_relation = ?"; filterParams.push(product); }
   if (search)    { base += " AND (original_name LIKE ? OR tags_json LIKE ? OR subcategory LIKE ?)"; filterParams.push(`%${search}%`,`%${search}%`,`%${search}%`); }
-  const rows = db.prepare(base + " ORDER BY upload_date DESC LIMIT ? OFFSET ?").all(...filterParams, +limit, +offset).map(serializeAsset);
+  // `+limit` de "abc" es NaN, y un NaN en el LIMIT de SQLite sale como 500
+  // con "datatype mismatch". Un parámetro de URL malo se corrige, no se
+  // convierte en un error del servidor.
+  const rows = db.prepare(base + " ORDER BY upload_date DESC LIMIT ? OFFSET ?")
+    .all(...filterParams, topeLimite(limit, { porDefecto: 100 }), corrimiento(offset))
+    .map(serializeAsset);
   const total = db.prepare(base.replace("SELECT *", "SELECT COUNT(*) AS c")).get(...filterParams).c;
   res.json({ assets: rows, total });
 });
@@ -754,6 +760,12 @@ router.post("/upload", requireMediaWrite, upload.array("files", 50), async (req,
 
 // PATCH /media/:id — update metadata/tags/relations
 router.patch("/:id", requireMediaWrite, (req, res) => {
+  // Sin esta comprobación el UPDATE no afecta ninguna fila, el SELECT final
+  // devuelve undefined y `serializeAsset` revienta al leer `public_url`: un
+  // 500 donde corresponde un 404.
+  const existe = db.prepare("SELECT id FROM media_assets WHERE id = ?").get(req.params.id);
+  if (!existe) return res.status(404).json({ error: "Activo no encontrado" });
+
   const { category, subcategory, country_origin, product_relation, operation_relation,
           document_relation, tags, visibility, language, author_id, dam_version } = req.body;
   const sets = ["updated_at = datetime('now')"]; const params = [];
@@ -837,7 +849,7 @@ router.get("/match/:category", requireMediaAccess, (req, res) => {
   const mediaCat = catMap[req.params.category] || "products";
   sql += " AND category LIKE ?"; params.push(`${mediaCat}%`);
   if (country) { sql += " AND (country_origin = ? OR country_origin IS NULL)"; params.push(country); }
-  sql += " ORDER BY upload_date DESC LIMIT ?"; params.push(+limit);
+  sql += " ORDER BY upload_date DESC LIMIT ?"; params.push(topeLimite(limit, { porDefecto: 6 }));
   const rows = db.prepare(sql).all(...params).map(serializeAsset);
   res.json(rows);
 });

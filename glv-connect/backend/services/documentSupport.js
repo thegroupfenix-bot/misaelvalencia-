@@ -36,9 +36,22 @@ function contentHash(payload) {
 // Emite el soporte: deja la guía en el sistema y lo reporta a las áreas.
 function issue({ docKind, docNumber, sourceModule, sourceEntity, sourceId,
                  title, content, fileRef, userId, extraAreas = [] }) {
+  // `docKind` se enlaza a una consulta: una lista o un objeto hacen que
+  // better-sqlite3 lance "Too few parameter values were provided" y la
+  // emisión salía como 500 en lugar de 400.
+  if (typeof docKind !== "string" || !docKind) {
+    return { ok: false, error: "DOC_KIND_REQUIRED",
+             detail: "El tipo de soporte debe venir como texto." };
+  }
+  if (!Array.isArray(extraAreas)) {
+    return { ok: false, error: "EXTRA_AREAS_MUST_BE_ARRAY" };
+  }
   const t = template(docKind);
   if (!t) return { ok: false, error: "TEMPLATE_NOT_FOUND", doc_kind: docKind };
-  if (!title) return { ok: false, error: "TITLE_REQUIRED" };
+  if (typeof title !== "string" || !title) return { ok: false, error: "TITLE_REQUIRED" };
+  if (docNumber != null && typeof docNumber !== "string" && typeof docNumber !== "number") {
+    return { ok: false, error: "DOC_NUMBER_MUST_BE_SCALAR" };
+  }
 
   const copies = JSON.parse(t.copies_json || "[]");
   const areas = [...new Set([...JSON.parse(t.areas_json || "[]"), ...extraAreas])];
