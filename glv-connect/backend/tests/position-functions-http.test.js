@@ -116,32 +116,48 @@ test("otro cargo con la función de liberación sí llega a APROBAR", async () =
     "el cargo concede APROBAR, así que no puede ser un 403 de permiso");
 });
 
-test("y ese cargo NO concede lo que el otro sí tenía", async () => {
-  // CARNE_LIBERACION da VER, APROBAR, ANULAR y EXPORTAR. No da CREAR.
-  const r = await call("POST", "/meat-export/plants", { user: liberador,
-    body: { plantCode: "X", scheme: "GACC" } });
-  assert.equal(r.status, 403);
-  assert.match(r.body.error, /meat-export\.CREAR/);
+test("el cargo SUMA a lo que el rol ya daba, no lo reemplaza", async () => {
+  // El modelo es aditivo: el rol da los módulos iniciales del área y las
+  // funciones del cargo se suman encima. Antes era al revés, y tener cargo
+  // hacía PERDER lo que el rol daba.
+  //
+  // AGENTE es nivel 40, así que su base ya incluye CREAR. El cargo
+  // CARNE_LIBERACION le suma APROBAR, que el nivel 40 no alcanza.
+  const crear = await call("POST", "/meat-export/plants", { user: liberador,
+    body: { plantCode: "PF-X", scheme: "GACC" } });
+  assert.notEqual(crear.status, 403,
+    "CREAR viene de la base del rol y el cargo no se lo puede quitar");
+
+  const aprobar = await call("POST", "/meat-export/release", { user: liberador,
+    body: { destination: "SA", species: "OVINO", lotCode: "PF-3" } });
+  assert.notEqual(aprobar.status, 403,
+    "APROBAR viene del cargo: el nivel 40 por sí solo no lo daría");
 });
 
 test("cambiar el cargo surte efecto de inmediato, sin esperar a la sesión", async () => {
   // position_id sale de la base y no del token a propósito: si viniera del
   // token habría que esperar a que expire la sesión, y una retirada de
   // accesos que tarda ocho horas no es una retirada de accesos.
-  assert.equal((await call("GET", "/meat-export/catalog", { user: catalogador })).status, 200);
+  //
+  // Se mide con APROBAR, que SOLO viene del cargo: el nivel 40 del rol AGENTE
+  // no lo alcanza, así que quitar el cargo tiene que quitarlo.
+  const conCargo = await call("POST", "/meat-export/release", { user: liberador,
+    body: { destination: "SA", species: "OVINO", lotCode: "PF-4" } });
+  assert.notEqual(conCargo.status, 403, "con el cargo, APROBAR existe");
 
   const vacio = db.prepare(
     "INSERT INTO positions (code,name,active) VALUES ('P_SIN_FN','Sin funciones',1)")
     .run().lastInsertRowid;
   const original = db.prepare("SELECT position_id FROM users WHERE id = ?")
-                     .get(catalogador.id).position_id;
+                     .get(liberador.id).position_id;
 
-  db.prepare("UPDATE users SET position_id = ? WHERE id = ?").run(vacio, catalogador.id);
+  db.prepare("UPDATE users SET position_id = ? WHERE id = ?").run(vacio, liberador.id);
   try {
-    const r = await call("GET", "/meat-export/catalog", { user: catalogador });
-    assert.equal(r.status, 403, "el cargo nuevo no tiene la función");
+    const r = await call("POST", "/meat-export/release", { user: liberador, body: {} });
+    assert.equal(r.status, 403,
+      "sin ese cargo, APROBAR desaparece: el nivel 40 no lo da");
   } finally {
-    db.prepare("UPDATE users SET position_id = ? WHERE id = ?").run(original, catalogador.id);
+    db.prepare("UPDATE users SET position_id = ? WHERE id = ?").run(original, liberador.id);
   }
 });
 
@@ -240,20 +256,22 @@ test("configurar a un usuario no le quita el acceso a los demás", () => {
     "quien está bajo el eje solo tiene lo que su función concede");
 });
 
-test("un cargo vacío es la forma explícita de dejar a alguien sin accesos", () => {
-  // Tener CARGO cuenta aunque el cargo no tenga funciones. Si no contara, un
-  // cargo vacío caería al nivel de rol y no habría manera de distinguir
-  // "restringido a propósito" de "todavía sin configurar".
+test("para quitarle un módulo a una persona se anula ese módulo para ella", () => {
+  // En el modelo aditivo un cargo vacío NO restringe: la base del rol sigue
+  // ahí, que es justamente lo que el propietario pidió. La forma de retirarle
+  // algo a alguien es la anulación por usuario, que ya existe y tiene su
+  // endpoint: PUT /access/users/:id/modules.
   const pa = require("../services/permissionAccess");
   const org = db.prepare("SELECT id FROM organizations WHERE code='GLV'").get().id;
-  const vacio = db.prepare(
-    "INSERT INTO positions (code,name,active) VALUES ('P_VACIO','Cargo sin funciones',1)")
-    .run().lastInsertRowid;
 
-  db.prepare(`INSERT INTO users (username,password,role,name,email,active,organization_id,position_id)
-    VALUES ('mig_restringido','x','CFO','R','r@t.local',1,?,?)`).run(org, vacio);
+  db.prepare(`INSERT INTO users (username,password,role,name,email,active,organization_id)
+    VALUES ('mig_restringido','x','CFO','R','r@t.local',1,?)`).run(org);
   const u = db.prepare("SELECT id,username,role,position_id FROM users WHERE username='mig_restringido'").get();
 
+  assert.equal(pa.userCan(u, "finance", "VER"), true, "su rol se lo da");
+
+  db.prepare("INSERT INTO user_modules (user_id, module_code, granted) VALUES (?, 'finance', 0)")
+    .run(u.id);
   assert.equal(pa.userCan(u, "finance", "VER"), false,
-    "un CFO con cargo vacío no debe heredar accesos por su nivel de rol");
+    "anular el módulo para esa persona sí se lo quita");
 });

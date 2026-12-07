@@ -341,25 +341,35 @@ describe("eje de funciones: concesión por usuario", () => {
   // por nivel, y eso cambiaría el resultado de las otras pruebas del archivo.
   after(() => H.clearFunctionConfig());
 
-  test("con funciones configuradas, el nivel del rol deja de conceder", async () => {
+  test("las funciones SUMAN sobre lo que el rol ya daba", async () => {
+    // El modelo de accesos es aditivo, por indicación del propietario: el rol
+    // da los módulos iniciales del área y las funciones concedidas se suman
+    // encima. Antes era lo contrario y conceder una función hacía PERDER lo
+    // que el rol daba.
+    //
+    // AGENTE es nivel 40: su base ya incluye CREAR, y nunca APROBAR, que
+    // empieza en 70. Por eso APROBAR es lo que distingue a quien tiene la
+    // función de quien no.
     const registra = H.seed("fn_registra", "AGENTE");
     const cierra   = H.seed("fn_cierra",   "AGENTE");
     H.grantFunction(registra.id, "OPERACION_GESTION");
     H.grantFunction(cierra.id,   "OPERACION_CIERRE");
 
-    // El agente con la función de gestión abre; el de cierre, no.
     const abre = await call("POST", "/operations-spine", { token: registra.token,
       body: { clientName: "Por función", product: "DAP" } });
     assert.equal(abre.status, 200, JSON.stringify(abre.body));
 
-    const noAbre = await call("POST", "/operations-spine", { token: cierra.token,
-      body: { clientName: "No debería", product: "DAP" } });
-    assert.equal(noAbre.status, 403, "OPERACION_CIERRE no concede CREAR");
+    // El de cierre también abre: CREAR le viene de su nivel, no de la función.
+    const tambienAbre = await call("POST", "/operations-spine", { token: cierra.token,
+      body: { clientName: "También", product: "DAP" } });
+    assert.notEqual(tambienAbre.status, 403,
+      "CREAR viene de la base del rol y la función no se lo puede quitar");
 
-    // Y al contrario con el cierre.
+    // Pero cerrar solo lo puede quien tiene OPERACION_CIERRE.
     const noCierra = await call("POST", `/operations-spine/${abre.body.id}/close`,
                                 { token: registra.token });
-    assert.equal(noCierra.status, 403, "OPERACION_GESTION no concede APROBAR");
+    assert.equal(noCierra.status, 403,
+      "APROBAR no viene del nivel 40 ni de OPERACION_GESTION");
   });
 
   test("una función revocada gana sobre la concedida", async () => {
@@ -373,11 +383,28 @@ describe("eje de funciones: concesión por usuario", () => {
     assert.equal(despues.status, 403, "la revocación debe ganar");
   });
 
-  test("una concesión vencida ya no concede", async () => {
+  test("una concesión vencida deja de sumar, y la base del rol sigue", async () => {
+    // Lo que vence es el EXTRA, no la base. Si vencer devolviera al usuario a
+    // un estado distinto del que tenía antes de la concesión, el paso del
+    // tiempo estaría cambiando accesos por su cuenta.
     const u = H.seed("fn_vencido", "AGENTE");
-    H.grantFunction(u.id, "OPERACION_GESTION", { validUntil: "2020-01-01" });
-    const r = await call("GET", "/operations-spine/", { token: u.token });
-    assert.equal(r.status, 403, "una vigencia pasada no concede");
+
+    const antes = await call("POST", "/operations-spine", { token: u.token,
+      body: { clientName: "Antes", product: "DAP" } });
+    assert.notEqual(antes.status, 403, "su nivel ya le daba CREAR");
+
+    H.grantFunction(u.id, "OPERACION_CIERRE", { validUntil: "2020-01-01" });
+
+    // El extra vencido no suma: APROBAR no aparece.
+    const noCierra = await call("POST", `/operations-spine/${antes.body.id}/close`,
+                                { token: u.token });
+    assert.equal(noCierra.status, 403, "una concesión vencida no suma APROBAR");
+
+    // Y la base sigue intacta.
+    const despues = await call("POST", "/operations-spine", { token: u.token,
+      body: { clientName: "Después", product: "DAP" } });
+    assert.notEqual(despues.status, 403,
+      "vencer un extra no puede quitarle lo que su rol le daba");
   });
 
   test("configurar a un usuario NO le quita el acceso a quien todavía no se ha configurado", async () => {

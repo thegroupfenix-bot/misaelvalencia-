@@ -199,39 +199,34 @@ test("sin configuración de funciones el sistema cae al nivel del rol, a propós
   assert.equal(r.status, 200, "en modo compatibilidad un AGENTE ve el catálogo");
 });
 
-test("con el eje de acciones activo, quien no tiene la función recibe 403", async () => {
-  // El usuario tiene que estar BAJO el eje para que el eje lo gobierne. Se le
-  // asigna un cargo sin la función que se pide.
+test("una acción que el nivel del rol no alcanza solo llega por una función", async () => {
+  // El modelo es aditivo: el rol da los módulos iniciales y las funciones se
+  // suman. Así que para distinguir lo que viene del cargo hay que mirar una
+  // acción que la base NO dé.
   //
-  // No basta con que exista una fila de funciones en otro usuario: esa era
-  // justamente la conducta defectuosa, donde configurar a uno dejaba sin
-  // accesos a todos los demás.
-  const pos = db.prepare(
-    "INSERT INTO positions (code, name, active) VALUES ('P_PRUEBA','Cargo de prueba',1)").run();
-  const fn = db.prepare("SELECT id FROM functions WHERE code = 'CARNE_CATALOGO'").get().id;
-  db.prepare("INSERT INTO position_functions (position_id, function_id) VALUES (?,?)")
-    .run(pos.lastInsertRowid, fn);
-
-  const otroCargo = db.prepare(
-    "INSERT INTO positions (code, name, active) VALUES ('P_OTRO','Otro cargo',1)")
-    .run().lastInsertRowid;
-  const antes = db.prepare("SELECT position_id FROM users WHERE id = ?").get(
-    db.prepare("SELECT id FROM users WHERE username='r_nadie'").get().id).position_id;
+  // AGENTE es nivel 40: tiene VER, CREAR y EDITAR por su nivel, y nunca
+  // APROBAR, que empieza en 70. Esa es la que solo puede venir de una función.
   const nadieId = db.prepare("SELECT id FROM users WHERE username='r_nadie'").get().id;
-  db.prepare("UPDATE users SET position_id = ? WHERE id = ?").run(otroCargo, nadieId);
 
+  const sinFuncion = await call("POST", "/meat-export/release", { token: NADIE, body: {} });
+  assert.equal(sinFuncion.status, 403);
+  assert.match(sinFuncion.body.error, /meat-export\.APROBAR/);
+
+  // Pero VER sí lo tiene, porque viene de su nivel.
+  assert.equal((await call("GET", "/meat-export/catalog", { token: NADIE })).status, 200,
+    "VER viene de la base del rol, no de una función");
+
+  // Con la función concedida, APROBAR aparece y lo demás se conserva.
+  const fn = db.prepare("SELECT id FROM functions WHERE code='CARNE_LIBERACION'").get().id;
+  db.prepare("INSERT INTO user_functions (user_id, function_id, granted) VALUES (?,?,1)")
+    .run(nadieId, fn);
   try {
-    const r = await call("GET", "/meat-export/catalog", { token: NADIE });
-    assert.equal(r.status, 403);
-    assert.match(r.body.error, /meat-export\.VER/);
-
-    const l = await call("POST", "/meat-export/release", { token: NADIE, body: {} });
-    assert.equal(l.status, 403);
-    assert.match(l.body.error, /meat-export\.APROBAR/);
+    const conFuncion = await call("POST", "/meat-export/release", { token: NADIE, body: {} });
+    assert.notEqual(conFuncion.status, 403, "la función concedida suma APROBAR");
+    assert.equal((await call("GET", "/meat-export/catalog", { token: NADIE })).status, 200,
+      "y no le quita lo que ya tenía");
   } finally {
-    db.prepare("UPDATE users SET position_id = ? WHERE id = ?").run(antes, nadieId);
-    db.prepare("DELETE FROM position_functions WHERE position_id = ?").run(pos.lastInsertRowid);
-    db.prepare("DELETE FROM positions WHERE id IN (?,?)").run(pos.lastInsertRowid, otroCargo);
+    db.prepare("DELETE FROM user_functions WHERE user_id = ?").run(nadieId);
   }
 });
 

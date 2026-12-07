@@ -46,43 +46,35 @@ function fallbackPermissions(user) {
   return out;
 }
 
-// ¿Está ESTE usuario bajo el eje de acciones?
+// ─── Resolución de permisos: BASE + EXTRAS − REVOCACIONES ───────────────────
 //
-// Antes la pregunta era global: bastaba UNA fila en position_functions o
-// user_functions, de cualquier usuario, para que todo el mundo pasara al eje
-// nuevo. El efecto era catastrófico y silencioso: asignarle una función a un
-// agente de prueba le quitaba el acceso a finanzas al CFO y al director, y a
-// cualquiera que todavía no tuviera funciones.
+// El modelo que el propietario describió, y que conviene leer antes de tocar
+// nada aquí:
 //
-// Dicho de otro modo, no había forma de empezar a configurar el eje sin
-// tumbar a toda la empresa en el mismo instante.
+//   "Asignamos un funcionario. Le asignamos un rol de acuerdo al área a la
+//    que estará vinculado, y ése le asigna los módulos iniciales del área.
+//    Pero también deseo que un super usuario pueda asignarle a un funcionario
+//    funciones adicionales."
 //
-// Ahora la pregunta es por usuario, y eso permite migrar de a uno: quien ya
-// tiene cargo o funciones propias se rige por el eje; quien no, sigue por el
-// nivel de rol hasta que se le configure.
+// Es ADITIVO. El rol da un punto de partida según el área; las funciones que
+// el super usuario conceda se SUMAN encima.
 //
-// Tener CARGO cuenta aunque el cargo no tenga funciones. Así existe una forma
-// explícita de dejar a alguien sin accesos —asignarle un cargo vacío— que no
-// se confunde con "todavía no configurado".
-function userUnderFunctionAxis(user) {
-  if (user?.position_id) return true;
+// Antes era lo contrario, y el efecto era desconcertante: en cuanto se le
+// concedía UNA función adicional a alguien, esa persona dejaba de recibir los
+// módulos de su rol y se quedaba SOLO con la función nueva. Un veterinario
+// con cuatro módulos pasaba a tener uno. Conceder quitaba.
+//
+// Las tres capas, en orden:
+//
+//   1. BASE      — los módulos que le tocan por su rol y su cargo, con las
+//                  acciones que su nivel permite. Es lo que ve el día que
+//                  entra, sin que nadie configure nada.
+//   2. EXTRAS    — las funciones del cargo y las que el super usuario le haya
+//                  concedido. Se suman.
+//   3. QUITADO   — las funciones revocadas explícitamente. Se restan al final,
+//                  para que sirvan también contra la base: es la única forma
+//                  de quitarle a alguien algo que su rol sí le daría.
 
-  // Cualquier fila cuenta, VENCIDA O NO, y eso es deliberado.
-  //
-  // Si solo contaran las vigentes, al vencer una concesión temporal el
-  // usuario volvería a su nivel de rol, que puede ser MÁS de lo que la
-  // función le daba. A un CFO con una función estrecha y temporal, el
-  // vencimiento le devolvería el acceso completo a finanzas: una escalada
-  // de privilegios producida por el paso del tiempo, sin que nadie actúe.
-  //
-  // Una vez configurado, el usuario se queda bajo el eje. Vencer significa
-  // "sin ese permiso", no "de vuelta al nivel de rol".
-  return !!db.prepare(
-    "SELECT 1 FROM user_functions WHERE user_id = ? LIMIT 1").get(user.id);
-}
-
-// Se conserva para la pantalla de accesos, que necesita saber si la
-// organización ya empezó a usar el eje. No decide permisos de nadie.
 function systemHasFunctionConfig() {
   const a = db.prepare(`SELECT 1 FROM position_functions LIMIT 1`).get();
   if (a) return true;
@@ -96,8 +88,10 @@ function resolveUserPermissions(user) {
       "SELECT module_code || '.' || action AS perm FROM permissions").all().map(r => r.perm));
   }
 
-  if (!userUnderFunctionAxis(user)) return fallbackPermissions(user);
+  // 1. BASE
+  const perms = fallbackPermissions(user);
 
+  // 2. EXTRAS
   const revokedFns = db.prepare(
     `SELECT function_id FROM user_functions WHERE user_id = ? AND granted = 0 AND ${VIGENTE}`)
     .all(user.id).map(r => r.function_id);
@@ -109,14 +103,20 @@ function resolveUserPermissions(user) {
         .all(user.position_id).map(r => r.function_id)
     : [];
 
-  const effectiveFns = [...new Set([...positionFns, ...grantedFns])]
+  const sumadas = [...new Set([...positionFns, ...grantedFns])]
     .filter(id => !revokedFns.includes(id));
+  const permsSumados = permsOfFunctions(sumadas);
+  for (const p of permsSumados) perms.add(p);
 
-  const perms = new Set(permsOfFunctions(effectiveFns));
-  // Los permisos revocados explícitamente se retiran aunque otra función los otorgue.
+  // 3. QUITADO
+  //
+  // Se resta al final y también contra la base, porque si solo restara contra
+  // los extras no habría manera de retirarle a alguien un permiso que su rol
+  // le concede. Lo que otra función concedida siga otorgando no se quita.
   for (const p of permsOfFunctions(revokedFns)) {
-    if (!permsOfFunctions(grantedFns).includes(p)) perms.delete(p);
+    if (!permsSumados.includes(p)) perms.delete(p);
   }
+
   return perms;
 }
 
@@ -151,7 +151,6 @@ function listFunctions({ includeInactive = false } = {}) {
 }
 
 module.exports = {
-  userUnderFunctionAxis,
   resolveUserPermissions, userCan, requirePerm, listFunctions,
   fallbackPermissions, systemHasFunctionConfig,
 };
