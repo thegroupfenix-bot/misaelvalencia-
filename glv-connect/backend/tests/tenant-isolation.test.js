@@ -78,6 +78,79 @@ function tablasDe(sql) {
   return out;
 }
 
+// Tablas que heredan el alcance de un padre con alcance.
+//
+// El detector original solo miraba las tablas registradas en ORG_SCOPED, y
+// por eso NO vio una fuga real: `GET /operations-spine/:id/log` y
+// `/:id/readiness/:stage` leían operation_log y operation_stages por id sin
+// verificar la organización del padre, y un usuario de otra organización se
+// llevaba la bitácora completa de una operación ajena.
+//
+// Esas tablas no tienen organization_id propio, así que para el detector eran
+// invisibles. El detector se construyó justamente para no depender del
+// criterio de quien escribe el código, y tenía un punto ciego de la misma
+// clase que el defecto que buscaba.
+//
+// Se derivan de las claves externas y no de una lista escrita a mano: así la
+// cobertura crece sola cuando alguien añade una tabla hija.
+function tablasHijas() {
+  const out = new Map();
+  const tablas = db.prepare(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
+    .all().map(t => t.name);
+
+  for (const t of tablas) {
+    if (ts.ORG_SCOPED.has(t)) continue;
+    const padres = db.prepare(`PRAGMA foreign_key_list(${t})`).all()
+      .filter(f => ts.ORG_SCOPED.has(f.table))
+      .map(f => f.table);
+    if (padres.length) out.set(t, [...new Set(padres)]);
+  }
+  return out;
+}
+
+// Señales de que un archivo comprueba el alcance de alguna forma. Es un
+// análisis estático, así que no puede seguir la lógica: lo que detecta es que
+// un archivo consulte tablas con alcance heredado SIN mencionar el alcance en
+// ninguna parte, que es exactamente la forma del defecto encontrado.
+const SENALES_DE_ALCANCE = [
+  /organization_id/i,
+  /operationInScope/,
+  /assertOwned/,
+  /tenantScope/,
+  /\bts\.scope\b/,
+  /scopeOf\s*\(/,
+];
+
+function detectarFugasHeredadas() {
+  const hijas = tablasHijas();
+  const fugas = [];
+
+  for (const dir of ["routes", "services"]) {
+    for (const rel of archivosJs(dir)) {
+      const norm = rel.split(path.sep).join("/");
+      if (EXENTOS[norm]) continue;
+
+      const fuente = fs.readFileSync(path.join(RAIZ, rel), "utf8");
+      if (SENALES_DE_ALCANCE.some(re => re.test(fuente))) continue;
+
+      for (const { sql, index } of sqlDe(fuente)) {
+        const tocadas = [...tablasDe(sql)].filter(t => hijas.has(t));
+        if (!tocadas.length) continue;
+
+        fugas.push({
+          archivo: norm,
+          linea: lineaDe(fuente, index),
+          tablas: tocadas,
+          padres: [...new Set(tocadas.flatMap(t => hijas.get(t)))],
+          sql: sql.replace(/\s+/g, " ").trim().slice(0, 110),
+        });
+      }
+    }
+  }
+  return fugas;
+}
+
 function detectarFugas() {
   const fugas = [];
   const dirs = ["routes", "services", "db"];
@@ -129,6 +202,76 @@ test("DETECTOR DE FUGAS: ninguna consulta toca una tabla con alcance sin filtrar
 
   assert.equal(fugas.length, 0,
     `${fugas.length} consulta(s) sin filtro de organización:\n${detalle}`);
+});
+
+// Deuda conocida de alcance heredado, con trinquete.
+//
+// Hoy solo operations_spine tiene alcance aplicado; las otras 233 tablas
+// están pendientes y eso está documentado en docs/COLA_DE_TRABAJO.md. Sus
+// tablas hijas arrastran la misma situación, así que exigir cero aquí
+// bloquearía el suite por una migración ya planificada.
+//
+// En vez de eso, un trinquete: la deuda queda inventariada y NO PUEDE CRECER.
+// Cada tabla que reciba alcance baja este número; nadie puede añadir una
+// consulta nueva sin alcance sin que la prueba lo diga.
+//
+// El número sale de medir, no de estimar. Si baja, hay que bajarlo aquí
+// también: dejarlo alto escondería deuda nueva detrás de deuda saldada.
+const DEUDA_ALCANCE_HEREDADO = 63;
+
+test("DETECTOR HEREDADO: la deuda de alcance no crece", () => {
+  // La fuga que el detector original no vio: las tablas hijas no tienen
+  // organization_id, así que su alcance viene del padre y hay que ir a
+  // buscarlo. Un archivo que las consulta sin mencionar el alcance en ninguna
+  // parte no puede estar comprobándolo.
+  const fugas = detectarFugasHeredadas();
+  const detalle = fugas.map(f =>
+    `  ${f.archivo}:${f.linea}  [${f.tablas.join(", ")}] hija de ${f.padres.join(", ")}`
+  ).join("\n");
+
+  assert.ok(fugas.length <= DEUDA_ALCANCE_HEREDADO,
+    `la deuda de alcance heredado subió de ${DEUDA_ALCANCE_HEREDADO} a ${fugas.length}. ` +
+    `Alguien añadió una consulta sobre una tabla hija sin comprobar el alcance:\n${detalle}`);
+
+  if (fugas.length < DEUDA_ALCANCE_HEREDADO) {
+    console.error(`[alcance heredado] la deuda bajó a ${fugas.length}. ` +
+      `Actualizar DEUDA_ALCANCE_HEREDADO en este archivo, o la bajada deja de protegerse.`);
+  }
+});
+
+test("el inventario de deuda nombra los archivos que faltan por migrar", () => {
+  // Sirve para planificar: dice qué archivos hay que tocar cuando le toque el
+  // turno a cada tabla, sin tener que volver a buscarlos.
+  const porArchivo = new Map();
+  for (const f of detectarFugasHeredadas()) {
+    porArchivo.set(f.archivo, (porArchivo.get(f.archivo) || 0) + 1);
+  }
+  assert.ok(porArchivo.size > 0);
+  console.error("[alcance heredado] archivos por migrar:\n  " +
+    [...porArchivo.entries()].sort((a, b) => b[1] - a[1])
+      .map(([a, n]) => `${a} (${n})`).join("\n  "));
+});
+
+test("hay tablas hijas que vigilar, y se derivan de las claves externas", () => {
+  // Si esto diera cero, el detector heredado no estaría mirando nada y
+  // pasaría por bueno sin hacer trabajo.
+  const hijas = tablasHijas();
+  assert.ok(hijas.size >= 10,
+    `solo ${hijas.size} tablas hijas: el detector no estaría cubriendo casi nada`);
+  for (const t of ["operation_log", "operation_stages", "operation_evidence"]) {
+    assert.ok(hijas.has(t), `${t} debería contarse como hija con alcance heredado`);
+  }
+});
+
+test("el detector heredado reconoce una fuga de verdad", () => {
+  // Un detector que nunca encuentra nada no prueba que no haya fugas: prueba
+  // que no sabe buscar.
+  const malo = 'db.prepare("SELECT * FROM operation_log WHERE operation_id = ?")';
+  const sqls = sqlDe(malo);
+  assert.equal(sqls.length, 1);
+  assert.ok([...tablasDe(sqls[0].sql)].includes("operation_log"));
+  assert.ok(!SENALES_DE_ALCANCE.some(re => re.test(malo)),
+    "esta consulta no comprueba alcance y el detector debe notarlo");
 });
 
 test("el detector encuentra una fuga de verdad cuando la hay", () => {
