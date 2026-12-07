@@ -11,6 +11,12 @@ import { AdminUsers } from "./components/AdminUsers.jsx";
 import { AccessControlPanel } from "./components/AccessControlPanel.jsx";
 import { SecurityPanel } from "./components/SecurityPanel.jsx";
 import { PortOpsPanel } from "./components/PortOpsPanel.jsx";
+import {
+  OperationSpinePanel, MeatExportPanel, EinvoicingPanel, ControlTowerPanel,
+  DocSupportPanel, ManagementPanel, AgroPanel, LivestockPanel,
+  TariffsPanel, SstPanel,
+} from "./components/ModulePanels.jsx";
+import { ModuloSinPanel } from "./components/ui/Panel.jsx";
 import { ClientReportsPanel } from "./components/ClientReportsPanel.jsx";
 import { CommercialEngine } from "./components/CommercialEngine.jsx";
 import { PriceCenterView, PriceCenterModal } from "./components/PriceCenterView.jsx";
@@ -33,6 +39,27 @@ import { DRIVE_IMAGES, driveUrl } from "./config/driveImages.js";
 import { validateDocForm } from "./utils/validateDoc.js";
 import { loadAuditState } from "./utils/auditResponse.js";
 import { LANGUAGES, t } from "./i18n.js";
+
+// Las vistas que tienen pantalla.
+//
+// Se usa para el respaldo del render: el menú se genera de los módulos
+// asignados al cargo, así que un módulo registrado puede aparecer sin tener
+// pantalla. Sin esta lista, pulsarlo dejaba la pantalla en blanco.
+//
+// Si se agrega una vista al render, hay que agregarla aquí. Omitirla no rompe
+// nada: el módulo mostrará "en construcción" aunque su panel exista, lo que es
+// visible de inmediato y fácil de corregir.
+const VISTAS_CON_PANEL = new Set([
+  "admin-access", "admin-images", "admin-security", "admin-users", "agro",
+  "audit", "cargo-intelligence", "client-reports", "clients", "commercial",
+  "control-tower", "customs", "dashboard", "doc-support", "einvoicing",
+  "fco", "finance", "gos-leads", "livestock", "management", "meat-export",
+  "media-center", "new-fco", "new-sco", "new-spa", "operations",
+  "operations-logistics", "operations-spine", "port-ops", "price-center",
+  "procurement", "quote-leads", "sco", "spa", "sst", "tariffs", "tasks",
+  "usuarios", "vessel-charter", "visual-evidence",
+]);
+
 
 const ADMINS    = new Set(["SUPER_ADMIN","CORPORATE_ADMIN"]);
 const DIRECTORS = new Set(["SUPER_ADMIN","CORPORATE_ADMIN","DIRECTOR","DIRECTIVO","CFO","COMMERCIAL_DIRECTOR"]);
@@ -293,6 +320,32 @@ function Portal() {
         {view === "new-sco"      && <NewDocForm key={newDocKey} type="SCO" user={user} setView={safeSetView} showNotif={showNotif} />}
         {view === "new-fco"      && <NewDocForm key={newDocKey} type="FCO" user={user} setView={safeSetView} showNotif={showNotif} />}
         {view === "new-spa"      && isDirector && <NewDocForm key={newDocKey} type="SPA" user={user} setView={safeSetView} showNotif={showNotif} />}
+
+        {/* Los diez módulos que tenían backend y no tenían pantalla. */}
+        {view === "operations-spine" && <OperationSpinePanel />}
+        {view === "meat-export"      && <MeatExportPanel />}
+        {view === "einvoicing"       && <EinvoicingPanel />}
+        {view === "control-tower"    && <ControlTowerPanel />}
+        {view === "doc-support"      && <DocSupportPanel />}
+        {view === "management"       && <ManagementPanel />}
+        {view === "agro"             && <AgroPanel />}
+        {view === "livestock"        && <LivestockPanel />}
+        {view === "tariffs"          && <TariffsPanel />}
+        {view === "sst"              && <SstPanel />}
+
+        {/* Respaldo.
+
+            El menú se genera de los módulos asignados al cargo, así que un
+            módulo registrado aparece aunque su pantalla no exista. Antes de
+            esto, pulsarlo dejaba la pantalla EN BLANCO, sin explicación: una
+            puerta que se ve y no abre.
+
+            Esto no es relleno. Es la diferencia entre "el sistema está roto" y
+            "esto todavía no está construido", y cubre también los módulos que
+            se registren en el futuro antes de tener panel. */}
+        {!VISTAS_CON_PANEL.has(view) && !view?.includes?.(":") && (
+          <ModuloSinPanel code={view} />
+        )}
       </main>
       {modal && <DocPreviewModal doc={modal} onClose={() => setModal(null)} />}
     </div>

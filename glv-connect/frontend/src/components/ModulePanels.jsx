@@ -1,0 +1,842 @@
+// Paneles de los diez módulos que tenían backend y no tenían pantalla.
+//
+// La auditoría del 2026-12-07 encontró que diez módulos con esquema, lógica y
+// pruebas no se podían usar: el menú los mostraba —se genera de los módulos
+// asignados al cargo— y pulsarlos dejaba la pantalla en blanco.
+//
+// Cada panel entra por donde el usuario entra: primero las cifras que se miran
+// de un vistazo desde el móvil, después el detalle. No al revés.
+
+import React, { useState } from "react";
+import { Card, Btn, Chip, Field, Empty } from "./ui/Kit.jsx";
+import {
+  PanelShell, Cifras, Lista, Bloqueos, useDatos,
+  fmtMoneda, fmtFecha, fmtNum, fmtEstado,
+} from "./ui/Panel.jsx";
+import { apiFetch } from "../api.js";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ARIADNA — Centro de Operación
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function OperationSpinePanel() {
+  const pano = useDatos("/operations-spine/overview");
+  const lista = useDatos("/operations-spine/?limit=100");
+  const [abierta, setAbierta] = useState(null);
+
+  const ops = lista.datos?.operations ?? [];
+  // El campo que marca el bloqueo es `blocked`, no `can_advance`. Se verificó
+  // contra la respuesta real del servicio: una captura de pantalla mostró
+  // "0 trabadas" con dos operaciones bloqueadas, porque la condición nunca se
+  // cumplía. Una prueba unitaria del panel no lo habría visto.
+  const trabadas = (pano.datos?.operations ?? []).filter(o => o.blocked);
+
+  return (
+    <PanelShell
+      titulo="Centro de Operación" mitico="ARIADNA"
+      subtitulo="El hilo que une comercial, compras, logística, aduana, entrega y cierre bajo un identificador común. Una operación no avanza si le falta una evidencia obligatoria."
+      cargando={pano.cargando || lista.cargando}
+      error={pano.error || lista.error}
+      onRecargar={() => { pano.recargar(); lista.recargar(); }}
+    >
+      <Cifras items={[
+        { label: "Operaciones abiertas", value: ops.filter(o => o.status === "ABIERTA").length },
+        { label: "Trabadas sin evidencia", value: trabadas.length,
+          tone: trabadas.length ? "warn" : "ok",
+          hint: trabadas.length ? "No pueden avanzar de etapa" : "Ninguna trabada" },
+        { label: "Cerradas", value: ops.filter(o => o.status === "CERRADA").length, tone: "ok" },
+        { label: "Total", value: lista.datos?.total ?? ops.length },
+      ]} />
+
+      {trabadas.length > 0 && (
+        <Card tone="warn">
+          <strong>Operaciones que no pueden avanzar</strong>
+          <p style={{ margin: "6px 0 10px", fontSize: 13 }}>
+            A cada una le falta evidencia obligatoria de su etapa actual.
+          </p>
+          <Lista
+            filas={trabadas}
+            cols={[
+              ["operation_code", "Código"],
+              ["client_name", "Cliente"],
+              ["stage", "Etapa"],
+              ["missing", "Falta", (v) => Array.isArray(v) ? v.join(" · ") : (v ?? "—")],
+              ["days_open", "Días abierta", (v) => v ?? "—"],
+            ]}
+          />
+        </Card>
+      )}
+
+      <Card>
+        <strong>Todas las operaciones</strong>
+        <div style={{ marginTop: 10 }}>
+          <Lista
+            filas={ops}
+            onFila={(f) => setAbierta(f.id)}
+            cols={[
+              ["operation_code", "Código"],
+              ["client_name", "Cliente"],
+              ["product", "Producto"],
+              ["quantity", "Cantidad", (v, f) => v == null ? "—" : `${fmtNum(v)} ${f.uom || ""}`],
+              ["origin_country", "Origen"],
+              ["destination_country", "Destino"],
+              ["stage", "Etapa"],
+              ["status", "Estado", fmtEstado],
+            ]}
+            vacio={{ title: "Sin operaciones",
+                     hint: "Las operaciones abiertas aparecerán aquí." }}
+          />
+        </div>
+      </Card>
+
+      {abierta && <Expediente id={abierta} onCerrar={() => setAbierta(null)} />}
+    </PanelShell>
+  );
+}
+
+function Expediente({ id, onCerrar }) {
+  const { datos, cargando, error } = useDatos(`/operations-spine/${id}/dossier`);
+  if (cargando) return <Card><span style={{ opacity: 0.6 }}>Cargando expediente…</span></Card>;
+  if (error) return <Card tone="danger">{error.message}</Card>;
+  if (!datos) return null;
+
+  const { operation, stages = [], evidence = [], links = [] } = datos;
+
+  return (
+    <Card tone="surface">
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+        <strong>Expediente {operation?.operation_code}</strong>
+        <Btn onClick={onCerrar}>Cerrar detalle</Btn>
+      </div>
+
+      <Cifras items={[
+        { label: "Avance", value: datos.progress_pct ?? 0, unit: "%" },
+        { label: "Evidencia obligatoria", value: `${datos.mandatory_provided ?? 0}/${datos.mandatory_total ?? 0}` },
+        { label: "Piezas vinculadas", value: links.length },
+      ]} />
+
+      <div style={{ marginTop: 12 }}>
+        <strong style={{ fontSize: 13 }}>Las ocho etapas</strong>
+        <Lista
+          filas={stages}
+          cols={[
+            ["sequence", "#"],
+            ["name", "Etapa"],
+            ["status", "Estado", fmtEstado],
+            ["due_date", "Plazo", fmtFecha],
+            ["completed_at", "Completada", fmtFecha],
+          ]}
+        />
+      </div>
+
+      <div style={{ marginTop: 12 }}>
+        <strong style={{ fontSize: 13 }}>Evidencia</strong>
+        <Lista
+          filas={evidence}
+          cols={[
+            ["stage_code", "Etapa"],
+            ["name", "Documento"],
+            ["mandatory", "Obligatoria", (v) => v ? <Chip tone="warn" mono>sí</Chip> : "no"],
+            ["provided", "Aportada", (v) => v ? <Chip tone="ok" mono>sí</Chip> : <Chip tone="danger" mono>no</Chip>],
+          ]}
+        />
+      </div>
+
+      {links.length > 0 && (
+        <div style={{ marginTop: 12 }}>
+          <strong style={{ fontSize: 13 }}>Lo que produjo cada módulo</strong>
+          <Lista filas={links}
+            cols={[["module_code", "Módulo"], ["entity", "Pieza"],
+                   ["reference", "Referencia"], ["linked_at", "Vinculado", fmtFecha]]} />
+        </div>
+      )}
+    </Card>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// HÉRCULES — Exportación de carnes
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function MeatExportPanel() {
+  const resumen = useDatos("/meat-export/catalog/summary");
+  const [especie, setEspecie] = useState("");
+  const cat = useDatos(`/meat-export/catalog${especie ? `?species=${especie}` : ""}`);
+  const plantas = useDatos("/meat-export/plants");
+
+  const [consulta, setConsulta] = useState({ destination: "", species: "", productCode: "", marbling: "" });
+  const [verif, setVerif] = useState(null);
+  const [verificando, setVerificando] = useState(false);
+
+  async function verificar() {
+    setVerificando(true);
+    try {
+      const q = new URLSearchParams(
+        Object.entries(consulta).filter(([, v]) => v !== "")).toString();
+      setVerif(await apiFetch(`/meat-export/precheck?${q}`));
+    } catch (e) {
+      setVerif({ ok: false, blocking: [{ code: "ERROR", detail: e.message }] });
+    } finally {
+      setVerificando(false);
+    }
+  }
+
+  const especies = (resumen.datos?.summary ?? []).map(s => s.species);
+
+  return (
+    <PanelShell
+      titulo="Exportación de Carnes" mitico="HÉRCULES"
+      subtitulo="Cortes de bovino, bufalino, ovino, porcino y pollo. La certificación depende del destino: halal y kosher se certifican por lote, el registro GACC de China se verifica antes de cotizar porque tarda meses."
+      cargando={resumen.cargando}
+      error={resumen.error}
+      onRecargar={() => { resumen.recargar(); cat.recargar(); plantas.recargar(); }}
+    >
+      <Cifras items={(resumen.datos?.summary ?? []).map(s => ({
+        label: s.species, value: s.total,
+        hint: `${s.cortes} cortes · ${s.menudencias} menudencias`,
+      }))} />
+
+      <Card tone="info">
+        <strong>¿Se puede cotizar este destino?</strong>
+        <p style={{ margin: "6px 0 10px", fontSize: 13 }}>
+          Verifica antes de ofrecer. Para China comprueba el registro de la planta;
+          para destinos árabes dice qué certificación hará falta en el lote.
+        </p>
+        <div style={{ display: "grid", gap: 10,
+                      gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))" }}>
+          <Field label="Destino (ISO)">
+            <input value={consulta.destination} placeholder="SA, AE, CN…"
+              onChange={e => setConsulta(c => ({ ...c, destination: e.target.value.toUpperCase() }))} />
+          </Field>
+          <Field label="Especie">
+            <select value={consulta.species}
+              onChange={e => setConsulta(c => ({ ...c, species: e.target.value }))}>
+              <option value="">—</option>
+              {especies.map(s => <option key={s} value={s}>{s}</option>)}
+            </select>
+          </Field>
+          <Field label="Producto (opcional)">
+            <input value={consulta.productCode} placeholder="WAG_LOMO_ANCHO"
+              onChange={e => setConsulta(c => ({ ...c, productCode: e.target.value.toUpperCase() }))} />
+          </Field>
+          <Field label="Marmoleo" hint="Solo wagyu, escala BMS">
+            <input value={consulta.marbling} inputMode="numeric"
+              onChange={e => setConsulta(c => ({ ...c, marbling: e.target.value }))} />
+          </Field>
+        </div>
+        <div style={{ marginTop: 10 }}>
+          <Btn variant="primary" onClick={verificar}
+               disabled={verificando || !consulta.destination}>
+            {verificando ? "Verificando…" : "Verificar"}
+          </Btn>
+        </div>
+
+        {verif && (
+          <div style={{ marginTop: 12 }}>
+            {verif.ok
+              ? <Card tone="ok" compact><strong>Se puede cotizar.</strong></Card>
+              : <Card tone="danger" compact><strong>No se puede cotizar todavía.</strong></Card>}
+            <div style={{ marginTop: 10 }}>
+              <Bloqueos blocking={verif.blocking} warnings={verif.warnings} />
+            </div>
+            {verif.pending_at_lot?.length > 0 && (
+              <Card tone="info" compact style={{ marginTop: 10 }}>
+                <strong>Pendiente de conseguir en el lote</strong>
+                <ul style={{ margin: "6px 0 0", paddingLeft: 18, fontSize: 13 }}>
+                  {verif.pending_at_lot.map((p, i) => <li key={i}>{p.detail}</li>)}
+                </ul>
+              </Card>
+            )}
+          </div>
+        )}
+      </Card>
+
+      <Card>
+        <div style={{ display: "flex", justifyContent: "space-between",
+                      alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <strong>Catálogo</strong>
+          <select value={especie} onChange={e => setEspecie(e.target.value)}>
+            <option value="">Todas las especies</option>
+            {especies.map(s => <option key={s} value={s}>{s}</option>)}
+          </select>
+        </div>
+        <div style={{ marginTop: 10 }}>
+          <Lista
+            filas={cat.datos?.products ?? []}
+            cols={[
+              ["code", "Código"],
+              ["name_es", "Producto"],
+              ["species", "Especie"],
+              ["presentation", "Presentación"],
+              ["bone", "Hueso"],
+              ["thermal", "Cadena"],
+              ["breed_line", "Línea", (v, f) => v === "WAGYU"
+                ? <Chip tone="warn" mono>{`WAGYU ${f.marbling_scale} ≥ ${f.marbling_min}`}</Chip>
+                : (v || "—")],
+              ["hs_verified", "Subpartida", (v, f) =>
+                <span title={v ? "Verificada" : "Del Sistema Armonizado, sin confrontar con el arancel"}>
+                  {f.thermal === "REFRIGERADO" ? f.hs_chilled : f.hs_frozen}
+                  {!v && <Chip tone="warn" mono>sin verificar</Chip>}
+                </span>],
+            ]}
+          />
+        </div>
+      </Card>
+
+      <Card>
+        <strong>Plantas registradas</strong>
+        <div style={{ marginTop: 10 }}>
+          <Lista
+            filas={plantas.datos?.plants ?? []}
+            cols={[
+              ["plant_code", "Planta"],
+              ["plant_name", "Nombre"],
+              ["scheme_code", "Esquema"],
+              ["destination_country", "Destino", (v) => v === "*" ? "cualquiera" : (v || "—")],
+              ["registration_number", "Registro"],
+              ["status", "Estado", fmtEstado],
+              ["valid_until", "Vence", fmtFecha],
+            ]}
+            vacio={{ title: "Sin plantas registradas",
+                     hint: "Sin registro GACC no hay embarque posible a China." }}
+          />
+        </div>
+      </Card>
+    </PanelShell>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// HERMES — Facturación electrónica
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function EinvoicingPanel() {
+  const docs = useDatos("/einvoicing/?limit=100");
+  const res = useDatos("/einvoicing/resolutions");
+  const atascados = useDatos("/einvoicing/monitor/stuck");
+
+  const lista = docs.datos?.documents ?? [];
+  const alertas = (res.datos?.resolutions ?? [])
+    .flatMap(r => (r.health?.alerts ?? []).map(a => ({ ...a, prefix: r.prefix })));
+
+  return (
+    <PanelShell
+      titulo="Facturación Electrónica" mitico="HERMES"
+      subtitulo="Emisión, numeración y seguimiento. No existe un estado anulado por diseño: un documento emitido se corrige con una nota crédito que lo referencia, nunca se borra."
+      cargando={docs.cargando} error={docs.error}
+      onRecargar={() => { docs.recargar(); res.recargar(); atascados.recargar(); }}
+    >
+      <Cifras items={[
+        { label: "Documentos", value: docs.datos?.total ?? lista.length },
+        { label: "Atascados", value: (atascados.datos?.stuck ?? []).length,
+          tone: (atascados.datos?.stuck ?? []).length ? "danger" : "ok",
+          hint: "Esperando respuesta del proveedor" },
+        { label: "Resoluciones", value: (res.datos?.resolutions ?? []).length },
+        { label: "Alertas de numeración", value: alertas.length,
+          tone: alertas.length ? "warn" : "ok" },
+      ]} />
+
+      {alertas.length > 0 && (
+        <Card tone="warn">
+          <strong>Numeración por agotarse</strong>
+          <p style={{ margin: "6px 0 10px", fontSize: 13 }}>
+            Quedarse sin numeración detiene la facturación de toda la empresa, así que
+            se avisa al 80 % del rango o a 30 días del vencimiento.
+          </p>
+          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>
+            {alertas.map((a, i) => <li key={i}>{a.prefix}: {a.message ?? a.detail ?? a.code}</li>)}
+          </ul>
+        </Card>
+      )}
+
+      <Card>
+        <strong>Resoluciones</strong>
+        <div style={{ marginTop: 10 }}>
+          <Lista filas={res.datos?.resolutions ?? []}
+            cols={[
+              ["prefix", "Prefijo"],
+              ["number_from", "Desde"],
+              ["number_to", "Hasta"],
+              ["health", "Uso", (h) => h ? `${h.used}/${h.total} (${h.used_pct}%)` : "—"],
+              ["health", "Días", (h) => h?.days_left ?? "—"],
+              ["valid_until", "Vence", fmtFecha],
+            ]} />
+        </div>
+      </Card>
+
+      <Card>
+        <strong>Documentos</strong>
+        <div style={{ marginTop: 10 }}>
+          <Lista filas={lista}
+            cols={[
+              ["number", "Número", (v, f) => v || `(sin numerar) ${f.id}`],
+              ["doc_type", "Tipo"],
+              ["client_name", "Cliente"],
+              ["issue_date", "Fecha", fmtFecha],
+              ["subtotal", "Base", fmtMoneda],
+              ["taxes", "Impuestos", fmtMoneda],
+              ["total", "Total", fmtMoneda],
+              ["status", "Estado", fmtEstado],
+            ]}
+            vacio={{ title: "Sin documentos" }} />
+        </div>
+      </Card>
+    </PanelShell>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ARGOS — Torre de Control
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function ControlTowerPanel() {
+  const desp = useDatos("/control-tower/dispatches?limit=100");
+  const anticipos = useDatos("/control-tower/advances");
+  const novedades = useDatos("/control-tower/issues");
+  const rndc = useDatos("/control-tower/rndc/queue");
+
+  const lista = desp.datos?.dispatches ?? [];
+  const cola = rndc.datos?.queue ?? [];
+  const pendientesRndc = cola.filter(q => q.status !== "OK" && q.status !== "ENVIADO");
+
+  return (
+    <PanelShell
+      titulo="Torre de Control" mitico="ARGOS"
+      subtitulo="El vigía de cien ojos: enturne, seguridad, cargue, tara y destara, cumplidos, novedades y anticipos. El reporte al RNDC va en cola con reintento, así que si el RNDC no responde el despacho no se detiene."
+      cargando={desp.cargando} error={desp.error}
+      onRecargar={() => { desp.recargar(); anticipos.recargar(); novedades.recargar(); rndc.recargar(); }}
+    >
+      <Cifras items={[
+        { label: "Despachos", value: desp.datos?.total ?? lista.length },
+        { label: "Novedades de entrega", value: (novedades.datos?.issues ?? []).length,
+          tone: (novedades.datos?.issues ?? []).length ? "warn" : "ok" },
+        { label: "Cola RNDC pendiente", value: pendientesRndc.length,
+          tone: pendientesRndc.length ? "warn" : "ok" },
+        { label: "Transportadoras con anticipo",
+          value: (anticipos.datos?.by_carrier ?? []).length },
+      ]} />
+
+      <Card>
+        <strong>Despachos</strong>
+        <div style={{ marginTop: 10 }}>
+          <Lista filas={lista}
+            cols={[
+              ["dispatch_code", "Código", (v, f) => v || f.id],
+              ["carrier_name", "Transportadora"],
+              ["plate", "Placa"],
+              ["state", "Estado", fmtEstado],
+              ["tare_kg", "Tara", (v) => fmtNum(v, null, 0)],
+              ["gross_kg", "Bruto", (v) => fmtNum(v, null, 0)],
+              ["net_kg", "Neto", (v) => fmtNum(v, null, 0)],
+              ["freight_value", "Flete", fmtMoneda],
+            ]}
+            vacio={{ title: "Sin despachos" }} />
+        </div>
+      </Card>
+
+      <Card>
+        <strong>Anticipos por transportadora</strong>
+        <div style={{ marginTop: 10 }}>
+          <Lista filas={anticipos.datos?.by_carrier ?? []}
+            cols={[
+              ["carrier_nit", "NIT"],
+              ["carrier_name", "Transportadora"],
+              ["advances", "Anticipos"],
+              ["advance_total", "Entregado", fmtMoneda],
+              ["settled_total", "Legalizado", fmtMoneda],
+              ["balance", "Saldo", fmtMoneda],
+            ]}
+            vacio={{ title: "Sin anticipos" }} />
+        </div>
+      </Card>
+
+      {pendientesRndc.length > 0 && (
+        <Card tone="warn">
+          <strong>Cola del RNDC</strong>
+          <p style={{ margin: "6px 0 10px", fontSize: 13 }}>
+            Guardar y reenviar con idempotencia: un reintento no duplica el reporte.
+          </p>
+          <Lista filas={pendientesRndc}
+            cols={[["dispatch_id", "Despacho"], ["process_name", "Proceso"],
+                   ["status", "Estado", fmtEstado], ["attempts", "Intentos"],
+                   ["last_error", "Último error"]]} />
+        </Card>
+      )}
+    </PanelShell>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CLÍO — Soportes documentales
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function DocSupportPanel() {
+  const plantillas = useDatos("/doc-support/templates");
+  const sospechosas = useDatos("/doc-support/monitor/reprints?threshold=3");
+
+  const susp = sospechosas.datos?.suspicious ?? [];
+
+  return (
+    <PanelShell
+      titulo="Soportes Documentales" mitico="CLÍO"
+      subtitulo="La musa de la historia. Cada momento de la operación deja un soporte con consecutivo, en PDF imprimible con original y copias 1, 2 y 3 en el mismo documento. Un soporte emitido no se borra: se anula con motivo."
+      cargando={plantillas.cargando} error={plantillas.error}
+      onRecargar={() => { plantillas.recargar(); sospechosas.recargar(); }}
+    >
+      <Cifras items={[
+        { label: "Plantillas", value: (plantillas.datos?.templates ?? []).length },
+        { label: "Reimpresiones a revisar", value: susp.length,
+          tone: susp.length ? "warn" : "ok",
+          hint: susp.length ? "Por encima del umbral" : "Ninguna" },
+      ]} />
+
+      {susp.length > 0 && (
+        <Card tone="warn">
+          <strong>Reimpresiones por encima de lo normal</strong>
+          <p style={{ margin: "6px 0 10px", fontSize: 13 }}>
+            No bloquea, señala. Reimprimir un tiquete de báscula es precisamente cómo
+            se mueve carga dos veces con un solo soporte, así que conviene mirarlo.
+          </p>
+          <Lista filas={susp}
+            cols={[["doc_number", "Soporte"], ["doc_kind", "Tipo"],
+                   ["reprints", "Reimpresiones"], ["last_reason", "Último motivo"]]} />
+        </Card>
+      )}
+
+      <Card>
+        <strong>Plantillas de soporte</strong>
+        <div style={{ marginTop: 10 }}>
+          <Lista filas={plantillas.datos?.templates ?? []}
+            cols={[
+              ["doc_kind", "Tipo"],
+              ["name", "Nombre"],
+              ["copies", "Copias", (v, f) => f.copies ?? f.copy_set ?? "—"],
+              ["requires_signature", "Firma", (v) => v ? <Chip tone="warn" mono>sí</Chip> : "no"],
+            ]} />
+        </div>
+      </Card>
+    </PanelShell>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ATENEA — Sistema de Gestión
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function ManagementPanel() {
+  const hallazgos = useDatos("/management/findings/overview");
+  const docs = useDatos("/management/documents");
+  const indic = useDatos("/management/indicators");
+  const auditorias = useDatos("/management/audits");
+
+  const h = hallazgos.datos ?? {};
+
+  return (
+    <PanelShell
+      titulo="Sistema de Gestión" mitico="ATENEA"
+      subtitulo="ISO 9001, auditoría interna e indicadores. Un hallazgo no se cierra sin verificación de eficacia: cerrarlo con la acción ejecutada pero sin comprobar que sirvió es como no cerrarlo."
+      cargando={hallazgos.cargando} error={hallazgos.error}
+      onRecargar={() => { hallazgos.recargar(); docs.recargar(); indic.recargar(); auditorias.recargar(); }}
+    >
+      <Cifras items={[
+        { label: "Hallazgos abiertos", value: h.open ?? 0,
+          tone: (h.open ?? 0) > 0 ? "warn" : "ok" },
+        { label: "Vencidos", value: h.overdue ?? 0,
+          tone: (h.overdue ?? 0) > 0 ? "danger" : "ok" },
+        { label: "Cerrados", value: h.closed ?? 0, tone: "ok" },
+        { label: "Auditorías", value: (auditorias.datos?.audits ?? []).length },
+        { label: "Indicadores", value: (indic.datos?.indicators ?? []).length },
+      ]} />
+
+      <Card>
+        <strong>Indicadores</strong>
+        <div style={{ marginTop: 10 }}>
+          <Lista filas={indic.datos?.indicators ?? []}
+            cols={[["code", "Código"], ["name", "Indicador"],
+                   ["target", "Meta", fmtNum], ["unit", "Unidad"],
+                   ["frequency", "Frecuencia"]]}
+            vacio={{ title: "Sin indicadores" }} />
+        </div>
+      </Card>
+
+      <Card>
+        <strong>Documentos del sistema</strong>
+        <div style={{ marginTop: 10 }}>
+          <Lista filas={docs.datos?.documents ?? []}
+            cols={[["code", "Código"], ["name", "Documento"],
+                   ["doc_type", "Tipo"], ["process_code", "Proceso"]]}
+            vacio={{ title: "Sin documentos" }} />
+        </div>
+      </Card>
+    </PanelShell>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DEMÉTER — Agronegocios
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function AgroPanel() {
+  const prods = useDatos("/agro/products");
+  const costeos = useDatos("/agro/costings");
+  const pres = useDatos("/agro/presentations");
+
+  const [cif, setCif] = useState({ fobUsdT: "", freightUsdT: "", insurancePct: "", incoterm: "FOB" });
+  const [res, setRes] = useState(null);
+
+  async function calcular() {
+    try {
+      setRes(await apiFetch("/agro/cif", { method: "POST", body: {
+        fobUsdT: Number(cif.fobUsdT) || 0,
+        freightUsdT: Number(cif.freightUsdT) || 0,
+        insurancePct: Number(cif.insurancePct) || 0,
+        incoterm: cif.incoterm,
+      }}));
+    } catch (e) { setRes({ ok: false, error: e.message }); }
+  }
+
+  return (
+    <PanelShell
+      titulo="Agronegocios" mitico="DEMÉTER"
+      subtitulo="Fertilizantes, costeo CIF y FOB, ensacado y granel. El incoterm decide qué trae ya incluido el precio del proveedor: sumar el seguro a un precio CIF lo cuenta dos veces."
+      cargando={prods.cargando} error={prods.error}
+      onRecargar={() => { prods.recargar(); costeos.recargar(); pres.recargar(); }}
+    >
+      <Cifras items={[
+        { label: "Productos", value: (prods.datos?.products ?? []).length },
+        { label: "Presentaciones", value: (pres.datos?.presentations ?? []).length },
+        { label: "Costeos guardados", value: (costeos.datos?.costings ?? []).length },
+      ]} />
+
+      <Card tone="info">
+        <strong>Valor en aduana</strong>
+        <p style={{ margin: "6px 0 10px", fontSize: 13 }}>
+          El incoterm determina qué falta sumar. En CIF el flete y el seguro ya vienen
+          incluidos, así que no se suman.
+        </p>
+        <div style={{ display: "grid", gap: 10,
+                      gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))" }}>
+          <Field label="FOB USD/t">
+            <input inputMode="decimal" value={cif.fobUsdT}
+              onChange={e => setCif(c => ({ ...c, fobUsdT: e.target.value }))} />
+          </Field>
+          <Field label="Flete USD/t">
+            <input inputMode="decimal" value={cif.freightUsdT}
+              onChange={e => setCif(c => ({ ...c, freightUsdT: e.target.value }))} />
+          </Field>
+          <Field label="Seguro %">
+            <input inputMode="decimal" value={cif.insurancePct}
+              onChange={e => setCif(c => ({ ...c, insurancePct: e.target.value }))} />
+          </Field>
+          <Field label="Incoterm">
+            <select value={cif.incoterm}
+              onChange={e => setCif(c => ({ ...c, incoterm: e.target.value }))}>
+              {["FOB", "CFR", "CIF", "DAP", "DDP", "EXW", "FCA", "CPT", "CIP"]
+                .map(i => <option key={i} value={i}>{i}</option>)}
+            </select>
+          </Field>
+        </div>
+        <div style={{ marginTop: 10 }}>
+          <Btn variant="primary" onClick={calcular}>Calcular</Btn>
+        </div>
+        {res && (res.ok === false
+          ? <Card tone="danger" compact style={{ marginTop: 10 }}>{res.error ?? res.detail}</Card>
+          : <div style={{ marginTop: 12 }}>
+              <Cifras items={[
+                { label: "Precio", value: fmtMoneda(res.price) },
+                { label: "Flete a sumar", value: fmtMoneda(res.freight),
+                  hint: res.freight === 0 ? "Ya incluido en el incoterm" : null },
+                { label: "Seguro a sumar", value: fmtMoneda(res.insurance),
+                  hint: res.insurance === 0 ? "Ya incluido en el incoterm" : null },
+                { label: "Valor en aduana", value: fmtMoneda(res.cif), tone: "ok" },
+              ]} />
+            </div>)}
+      </Card>
+
+      <Card>
+        <strong>Fertilizantes</strong>
+        <div style={{ marginTop: 10 }}>
+          <Lista filas={prods.datos?.products ?? []}
+            cols={[
+              ["code", "Código"], ["commercial_name", "Producto"],
+              ["product_type", "Tipo"],
+              ["n_pct", "N %", fmtNum], ["p2o5_pct", "P₂O₅ %", fmtNum],
+              ["k2o_pct", "K₂O %", fmtNum],
+              ["requires_ica", "ICA", (v) => v ? <Chip tone="warn" mono>requiere</Chip> : "no"],
+            ]}
+            vacio={{ title: "Sin productos" }} />
+        </div>
+      </Card>
+    </PanelShell>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PALES — Animales vivos
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function LivestockPanel() {
+  const especies = useDatos("/livestock/species");
+  const autoridades = useDatos("/livestock/authorities");
+  const lotes = useDatos("/livestock/lots");
+
+  const [cap, setCap] = useState({ usableAreaM2: "", speciesFamily: "BOVINO",
+                                   weightKg: "", climateFactor: "0" });
+  const [res, setRes] = useState(null);
+
+  async function calcular() {
+    try {
+      setRes(await apiFetch("/livestock/capacity", { method: "POST", body: {
+        usableAreaM2: Number(cap.usableAreaM2) || 0,
+        speciesFamily: cap.speciesFamily,
+        weightKg: Number(cap.weightKg) || 0,
+        climateFactor: Number(cap.climateFactor) || 0,
+      }}));
+    } catch (e) { setRes({ ok: false, error: e.message }); }
+  }
+
+  const familias = [...new Set((especies.datos?.species ?? []).map(s => s.family))];
+
+  return (
+    <PanelShell
+      titulo="Animales Vivos" mitico="PALES"
+      subtitulo="La deidad protectora de los rebaños. El espacio por cabeza sigue un modelo alométrico —área = k × peso^0,66— y no una tabla de cifras fijas, porque la norma cambia por país y una tabla quemada en el código envejece mal."
+      cargando={especies.cargando} error={especies.error}
+      onRecargar={() => { especies.recargar(); autoridades.recargar(); lotes.recargar(); }}
+    >
+      <Cifras items={[
+        { label: "Especies activas", value: (especies.datos?.species ?? []).length },
+        { label: "Autoridades sanitarias", value: (autoridades.datos?.authorities ?? []).length },
+        { label: "Lotes", value: (lotes.datos?.lots ?? []).length },
+      ]} />
+
+      <Card tone="info">
+        <strong>Capacidad del vehículo o bodega</strong>
+        <p style={{ margin: "6px 0 10px", fontSize: 13 }}>
+          El factor climático importa: la misma área lleva menos cabezas en travesía
+          cálida, y la ruta a los países árabes lo es.
+        </p>
+        <div style={{ display: "grid", gap: 10,
+                      gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))" }}>
+          <Field label="Área útil m²">
+            <input inputMode="decimal" value={cap.usableAreaM2}
+              onChange={e => setCap(c => ({ ...c, usableAreaM2: e.target.value }))} />
+          </Field>
+          <Field label="Familia">
+            <select value={cap.speciesFamily}
+              onChange={e => setCap(c => ({ ...c, speciesFamily: e.target.value }))}>
+              {(familias.length ? familias : ["BOVINO", "BUFALINO", "OVINO", "CAPRINO"])
+                .map(f => <option key={f} value={f}>{f}</option>)}
+            </select>
+          </Field>
+          <Field label="Peso kg/cabeza">
+            <input inputMode="decimal" value={cap.weightKg}
+              onChange={e => setCap(c => ({ ...c, weightKg: e.target.value }))} />
+          </Field>
+          <Field label="Factor climático %" hint="0 en clima templado">
+            <input inputMode="decimal" value={cap.climateFactor}
+              onChange={e => setCap(c => ({ ...c, climateFactor: e.target.value }))} />
+          </Field>
+        </div>
+        <div style={{ marginTop: 10 }}>
+          <Btn variant="primary" onClick={calcular}>Calcular</Btn>
+        </div>
+        {res && (res.ok === false
+          ? <Card tone="danger" compact style={{ marginTop: 10 }}>{res.error ?? res.detail}</Card>
+          : <div style={{ marginTop: 12 }}>
+              <Cifras items={[
+                { label: "Área por cabeza", value: fmtNum(res.area_per_head_m2), unit: "m²" },
+                { label: "Cabezas", value: res.head_capacity, tone: "ok" },
+                { label: "Área exigida", value: fmtNum(res.required_area_m2), unit: "m²" },
+              ]} />
+              {res.warning && <Card tone="warn" compact style={{ marginTop: 10 }}>{res.warning}</Card>}
+            </div>)}
+      </Card>
+
+      <Card>
+        <strong>Especies</strong>
+        <div style={{ marginTop: 10 }}>
+          <Lista filas={especies.datos?.species ?? []}
+            cols={[
+              ["code", "Código"], ["name", "Especie"],
+              ["scientific_name", "Nombre científico"],
+              ["family", "Familia"],
+              ["avg_weight_kg", "Peso medio", (v) => `${fmtNum(v, null, 0)} kg`],
+              ["space_m2_head", "m²/cabeza", (v) => fmtNum(v)],
+            ]} />
+        </div>
+      </Card>
+
+      <Card>
+        <strong>Autoridades sanitarias por país</strong>
+        <div style={{ marginTop: 10 }}>
+          <Lista filas={autoridades.datos?.authorities ?? []}
+            cols={[["country_code", "País"], ["country_name", "Nombre"],
+                   ["authority_name", "Autoridad"], ["acronym", "Sigla"],
+                   ["scope", "Alcance"]]} />
+        </div>
+      </Card>
+    </PanelShell>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CRONOS — Tarifario portuario
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function TariffsPanel() {
+  const terminales = useDatos("/tariffs/terminals");
+
+  return (
+    <PanelShell
+      titulo="Tarifario Portuario" mitico="CRONOS"
+      subtitulo="Señor del tiempo, que mide lo que cuesta cada día. Un puerto tiene varios muelles y cada sociedad portuaria ofrece lo suyo: hay terminales que solo descargan y obligan a contratar ensacado, bodega y transporte por aparte."
+      cargando={terminales.cargando} error={terminales.error}
+      onRecargar={() => terminales.recargar()}
+    >
+      <Cifras items={[
+        { label: "Terminales", value: (terminales.datos?.terminals ?? []).length },
+      ]} />
+
+      <Card>
+        <strong>Terminales y sociedades portuarias</strong>
+        <div style={{ marginTop: 10 }}>
+          <Lista filas={terminales.datos?.terminals ?? []}
+            cols={[
+              ["code", "Código"], ["name", "Terminal"],
+              ["port_code", "Puerto"], ["operator", "Operador"],
+              ["services", "Servicios"],
+            ]}
+            vacio={{ title: "Sin terminales cargadas" }} />
+        </div>
+      </Card>
+    </PanelShell>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// HIGEA — Seguridad y salud en el trabajo
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function SstPanel() {
+  const planes = useDatos("/sst/annual-plans");
+
+  return (
+    <PanelShell
+      titulo="Seguridad y Salud" mitico="HIGEA"
+      subtitulo="Diosa de la salud y la prevención. Matriz de riesgos por GTC 45, permisos de trabajo, entrega de elementos de protección y formatos para firmar en tableta o móvil."
+      cargando={planes.cargando} error={planes.error}
+      onRecargar={() => planes.recargar()}
+    >
+      <Card>
+        <strong>Planes anuales</strong>
+        <div style={{ marginTop: 10 }}>
+          <Lista filas={planes.datos?.plans ?? planes.datos?.annual_plans ?? []}
+            cols={[["year", "Año"], ["status", "Estado", fmtEstado],
+                   ["budget", "Presupuesto", fmtMoneda]]}
+            vacio={{ title: "Sin planes cargados" }} />
+        </div>
+      </Card>
+    </PanelShell>
+  );
+}
