@@ -103,4 +103,52 @@ function manejar(e, res, next) {
   return next(e);
 }
 
-module.exports = { ok, bad, audit, send, guard, CONFLICT, topeLimite, corrimiento };
+// ─── Campos numéricos en un PATCH ───────────────────────────────────────────
+//
+// EL PATRÓN QUE ESTO CORTA
+//
+// Apareció tres veces el 2026-12-07, en tres archivos distintos, siempre
+// igual: el POST valida con cuidado y el PATCH del mismo recurso no valida
+// nada. Quien escribió el PATCH armó un bucle sobre una lista de campos
+// permitidos —que es buena idea, evita que el cliente escriba columnas que no
+// debe— y se le pasó que permitir un campo no es validarlo.
+//
+// Lo que eso dejaba hacer, medido en esta base:
+//
+//   un número donde iba texto    SQLite guarda el TEXTO en la columna REAL,
+//                                por afinidad, sin una queja. money.js lanza
+//                                al leerlo después, así que el error aparece
+//                                en otra pantalla y otro día.
+//   un negativo                  costos y precios negativos que el POST
+//                                rechaza y el PATCH acepta.
+//   Infinity                     SQLite lo guarda tal cual.
+//   NaN                          SQLite lo guarda como NULL: el valor
+//                                desaparece y nadie lo nota.
+//
+// Es la forma de fallo que más se repite en este sistema: no se cae, acepta,
+// y queda incoherente consigo mismo.
+//
+// `camposNumericos` devuelve el mensaje del primer campo malo, o null. Nombra
+// el campo y lo que llegó, porque "datos inválidos" obliga a adivinar entre
+// quince campos permitidos.
+function camposNumericos(body, campos, { permitirNegativo = false } = {}) {
+  for (const campo of campos) {
+    const v = body?.[campo];
+    // Ausente es legítimo en un PATCH: significa "no lo cambies". Nulo
+    // también, cuando la columna lo admite: significa "bórralo".
+    if (v === undefined || v === null) continue;
+    if (typeof v !== "number" || !Number.isFinite(v)) {
+      // `JSON.stringify(Infinity)` y `JSON.stringify(NaN)` devuelven "null",
+      // y null es un valor que esta función SÍ acepta: el mensaje diría
+      // "llegó null" sobre algo permitido y mandaría a buscar por el lado
+      // equivocado. Los no finitos se nombran por su nombre.
+      const comoLlego = typeof v === "number" ? String(v) : JSON.stringify(v);
+      return `${campo} debe ser un número finito (llegó ${comoLlego}).`;
+    }
+    if (!permitirNegativo && v < 0) return `${campo} no puede ser negativo.`;
+  }
+  return null;
+}
+
+module.exports = { ok, bad, audit, send, guard, CONFLICT, topeLimite, corrimiento,
+                   camposNumericos };

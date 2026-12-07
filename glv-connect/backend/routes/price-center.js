@@ -1,5 +1,17 @@
 const express = require("express");
 const db = require("../db/database");
+const { camposNumericos } = require("./_helpers");
+
+// GOS-25 · Los dos precios del catálogo, validados antes de guardarse en los
+// DOS caminos: crear y actualizar. Son los que alimentan toda cotización que
+// arranque del centro de precios.
+//
+// Se declara aquí arriba y no junto al primer handler que la usa: en la
+// versión anterior quedaba declarada DESPUÉS de uno de sus dos usos y
+// funcionaba solo porque ese uso está dentro de una función que corre más
+// tarde. Ese tipo de dependencia de orden ya rompió tres cosas en este
+// sistema, siempre en una instalación nueva y nunca en la de desarrollo.
+const PRECIOS_PRODUCTO = ["fob_price", "cif_price"];
 const { authenticate } = require("../middleware/auth");
 const { ADMINS } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
@@ -99,6 +111,11 @@ const admAnular = requirePermOrLevel("price-center", "ANULAR", ADMINS);
 router.post("/products", admCrear, (req, res) => {
   const b = req.body;
   if (!b.category_slug || !b.name_es) return res.status(400).json({ error: "category_slug y name_es requeridos" });
+  // GOS-25 · Los precios faltaban por validar en LOS DOS caminos, no solo en
+  // el PATCH. Un producto nuevo con fob_price = "4,50" —con coma, que es como
+  // se escribe en Colombia— se guardaba como texto y rompía la cotización.
+  const maloNum = camposNumericos(b, PRECIOS_PRODUCTO);
+  if (maloNum) return res.status(400).json({ error: maloNum });
   const result = db.prepare(`
     INSERT INTO pc_products (category_slug, name_es, name_en, commercial_name, subcategory,
       origin_countries, fob_price, cif_price, incoterms, moq, packaging, units_per_box,
@@ -132,6 +149,12 @@ router.patch("/products/:id", admEditar, (req, res) => {
     "packaging","shelf_life","hs_code","container_capacity","image_url","availability","export_notes",
     "supplier_name","reefer_required","frozen_required","cargo_type","pallet_config","loading_config"];
   const jsonFields = ["origin_countries","incoterms","images","certifications","ports","market_segments","specs"];
+
+  // GOS-25 · Antes de tocar nada: los dos precios tienen que ser números.
+  // Un texto se guarda como texto en la columna REAL por afinidad de SQLite y
+  // revienta al cotizar, en otra pantalla y otro día.
+  const maloNum = camposNumericos(b, PRECIOS_PRODUCTO);
+  if (maloNum) return res.status(400).json({ error: maloNum });
 
   const priceChanged = (b.fob_price !== undefined && b.fob_price !== existing.fob_price) ||
                        (b.cif_price !== undefined && b.cif_price !== existing.cif_price);

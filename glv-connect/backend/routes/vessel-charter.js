@@ -2,6 +2,7 @@
 const express = require("express");
 const router  = express.Router();
 const db      = require("../db/database");
+const { camposNumericos } = require("./_helpers");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
@@ -391,6 +392,16 @@ router.patch("/fixtures/:id", editar60, (req, res) => {
   for (const k of allowed) {
     if (req.body[k] !== undefined) { fields.push(`${k}=?`); vals.push(req.body[k]); }
   }
+  // GOS-25 · El POST de fletamentos valida sus listas; este PATCH no validaba
+  // nada, y permite dos campos de dinero: el margen real y el costo del viaje.
+  // Un texto ahí se guarda como texto en una columna REAL por afinidad de
+  // SQLite, y revienta más tarde en otra pantalla.
+  const maloNum = camposNumericos(req.body, ["actual_margin_usd", "voyage_cost_usd"],
+    // El margen SÍ puede ser negativo: un viaje puede dar pérdida, y ocultarlo
+    // sería peor que mostrarlo.
+    { permitirNegativo: true });
+  if (maloNum) return res.status(400).json({ error: maloNum });
+
   if (!fields.length) return res.status(400).json({ error: "Nada que actualizar" });
   fields.push("updated_at=datetime('now')");
   db.prepare(`UPDATE charter_fixtures SET ${fields.join(",")} WHERE id=?`).run(...vals, f.id);

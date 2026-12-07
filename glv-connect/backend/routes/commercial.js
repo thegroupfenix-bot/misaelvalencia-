@@ -276,6 +276,60 @@ router.get("/rules", verCom, (req, res) => {
 });
 
 // POST /commercial/rules  (level >= 70)
+// ─── La validación de la regla comercial, en UN solo sitio ──────────────────
+//
+// El mismo defecto que la matriz de precios, en el mismo archivo. `POST /rules`
+// validaba `max_discount_pct` entre 0 y 100. `PATCH /rules/:id` no validaba
+// NADA: ni el estado, ni el descuento, ni el piso de precio.
+//
+// Lo que eso dejaba hacer, medido:
+//
+//   min_price_floor = "abc"  ->  SQLite guarda el TEXTO "abc" en la columna
+//                                REAL (afinidad), money.js lanza al leerlo, y
+//                                cotizar esa ruta devuelve 500. La regla se ve
+//                                normal en el listado.
+//   status = "BANANA"        ->  la regla deja de ser ACTIVE, y como
+//                                `calculate` EXIGE una regla vigente, esa ruta
+//                                deja de poder cotizarse con un 422 que dice
+//                                "no existe regla comercial" mientras la regla
+//                                está ahí, a la vista.
+//   max_discount_pct = 500   ->  un descuento del 500%.
+//
+// `min_price_floor` no se validaba en NINGUNO de los dos caminos, no solo en
+// el PATCH: es el piso que decide si una cotización se bloquea por precio
+// bajo, así que un texto ahí rompe el bloqueo que protege el margen.
+const ESTADOS_REGLA = ["ACTIVE", "INACTIVE", "SUPERSEDED"];
+
+function validarRegla(r) {
+  if (r.status !== undefined && r.status !== null && !ESTADOS_REGLA.includes(r.status)) {
+    // Sin esto, un estado mal escrito desactiva la regla en silencio y la
+    // ruta deja de cotizar sin que nada señale por qué.
+    return `status inválido. Válidos: ${ESTADOS_REGLA.join(", ")}.`;
+  }
+  const d = r.max_discount_pct;
+  if (d !== undefined && d !== null) {
+    if (typeof d !== "number" || !Number.isFinite(d) || d < 0 || d > 100) {
+      return "max_discount_pct debe estar entre 0 y 100.";
+    }
+  }
+  const piso = r.min_price_floor;
+  if (piso !== undefined && piso !== null) {
+    if (typeof piso !== "number" || !Number.isFinite(piso)) {
+      return `min_price_floor debe ser un número (llegó ${JSON.stringify(piso)}).`;
+    }
+    if (piso < 0) return "min_price_floor no puede ser negativo.";
+  }
+  const vol = r.min_volume;
+  if (vol !== undefined && vol !== null) {
+    if (typeof vol !== "number" || !Number.isFinite(vol) || vol <= 0) {
+      // Un volumen mínimo de cero o negativo hace que la regla aplique a todo,
+      // que es lo contrario de poner un mínimo.
+      return "min_volume debe ser un número mayor que cero.";
+    }
+  }
+  return null;
+}
+
 router.post("/rules", crear70, (req, res) => {
   try {
     const {
@@ -284,9 +338,8 @@ router.post("/rules", crear70, (req, res) => {
       min_price_floor, max_discount_pct = 0, valid_from, valid_until, notes,
     } = req.body;
 
-    if (typeof max_discount_pct !== "number" || max_discount_pct < 0 || max_discount_pct > 100) {
-      return res.status(400).json({ error: "max_discount_pct debe estar entre 0 y 100." });
-    }
+    const maloRegla = validarRegla({ max_discount_pct, min_price_floor, min_volume });
+    if (maloRegla) return res.status(400).json({ error: maloRegla });
 
     const result = db.prepare(`
       INSERT INTO commercial_rules
@@ -328,6 +381,16 @@ router.patch("/rules/:id", editar70, (req, res) => {
       if (req.body[key] !== undefined) { sets.push(`${key} = ?`); params.push(req.body[key]); }
     }
     if (sets.length === 0) return res.status(400).json({ error: "No hay campos para actualizar." });
+
+    // Se valida lo que LLEGA, no el estado fusionado: a diferencia de la
+    // matriz de precios, aquí no se deriva ningún valor de la combinación de
+    // campos, así que lo que ya está guardado no tiene por qué volver a
+    // pasar la validación —y si una regla vieja tiene un valor que hoy no
+    // aceptaríamos, un PATCH de otro campo no debería quedar bloqueado por
+    // eso.
+    const maloRegla = validarRegla(req.body);
+    if (maloRegla) return res.status(400).json({ error: maloRegla });
+
     sets.push("updated_at = datetime('now')");
     params.push(req.params.id);
 
