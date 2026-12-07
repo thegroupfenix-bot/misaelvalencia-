@@ -128,6 +128,55 @@ function resumenDe(objeto) {
     .digest("hex");
 }
 
+// ─── La reautenticación: la registra el servidor, no la afirma el cliente ───
+//
+// EL AGUJERO QUE ESTO CIERRA, Y ERA MÍO
+//
+// La primera versión de `firmar` recibía `reauthAt` del CUERPO de la petición.
+// Cualquiera mandaba la hora actual y se saltaba la reautenticación entera: la
+// guarda existía y no guardaba nada.
+//
+// Es exactamente el defecto que este módulo vino a cerrar —confiarle al cliente
+// un dato que debe PROBAR algo— un nivel más arriba. Arreglé el nombre del
+// firmante y dejé que el cliente afirmara haber escrito su contraseña.
+//
+// Lo encontré al ir a escribir la ruta: cuando tuve que decidir de dónde salía
+// ese campo, se vio que no salía de ninguna parte.
+//
+// POR QUÉ LA REAUTENTICACIÓN SE ATA A UN DOCUMENTO
+//
+// Sin alcance, escribir la contraseña para firmar un recibo de caja serviría
+// para firmar un permiso de alturas en los cinco minutos siguientes. La persona
+// autorizó una cosa, no cualquiera. Con alcance, cada firma pide su
+// confirmación.
+function registrarReauth(userId, { ip = null, scopeType = null, scopeId = null } = {}) {
+  db.prepare(`INSERT INTO sig_reauth (user_id, at, ip, scope_type, scope_id)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET
+      at = excluded.at, ip = excluded.ip,
+      scope_type = excluded.scope_type, scope_id = excluded.scope_id`)
+    .run(userId, new Date().toISOString(), ip, scopeType, scopeId);
+  return { ok: true, vigencia_minutos: REAUTH_VIGENCIA_MS / 60000 };
+}
+
+// Devuelve la reautenticación vigente de alguien PARA ESE DOCUMENTO, o null.
+function reauthVigente(userId, entityType, entityId) {
+  const f = db.prepare("SELECT * FROM sig_reauth WHERE user_id = ?").get(userId);
+  if (!f) return null;
+
+  const edad = Date.now() - Date.parse(f.at);
+  if (!Number.isFinite(edad) || edad < 0 || edad > REAUTH_VIGENCIA_MS) return null;
+
+  // Si se autenticó para un documento concreto, solo vale para ése. Si se
+  // autenticó sin alcance —el caso de una pantalla que firma varios a la vez—
+  // vale para los que siga firmando dentro de la vigencia.
+  if (f.scope_type != null) {
+    if (String(f.scope_type) !== String(entityType)) return null;
+    if (f.scope_id != null && Number(f.scope_id) !== Number(entityId)) return null;
+  }
+  return f;
+}
+
 // ─── Comprobar el cargo contra lo que la persona es ─────────────────────────
 //
 // Devuelve si el cargo declarado concuerda con el cargo del usuario o con
@@ -173,7 +222,6 @@ function firmar({ entityType, entityId, cargo, documentHash, templateVersion,
                   onBehalfOfUserId = null, onBehalfOfName = null,
                   onBehalfOfDocument = null,
                   latitude, longitude, gpsAccuracy, deviceInfo, ip,
-                  reauthAt = null,
                   // Un permiso de trabajo en alturas NO puede firmarse con un
                   // cargo sin verificar: ahí la firma es lo único que separa a
                   // alguien de subirse a un andamio. Lo decide el tipo de
@@ -209,21 +257,18 @@ function firmar({ entityType, entityId, cargo, documentHash, templateVersion,
     return { ok: false, error: "METODO_INVALIDO", valid: METODOS };
   }
 
-  // La reautenticación es obligatoria y reciente. Es lo que distingue una firma
-  // de un clic en una sesión que alguien dejó abierta.
-  if (!reauthAt) {
+  // La reautenticación se CONSULTA, no se recibe. Antes llegaba en el cuerpo y
+  // cualquiera mandaba la hora actual: la guarda existía y no guardaba nada.
+  const reauth = reauthVigente(user.id, entityType, entityId);
+  if (!reauth) {
     return { ok: false, error: "REAUTENTICACION_REQUERIDA",
-             detail: "Para firmar hay que volver a escribir la contraseña. Una " +
-                     "sesión abierta en un computador de patio la usa " +
-                     "cualquiera que pase." };
-  }
-  const edad = Date.now() - Date.parse(reauthAt);
-  if (!Number.isFinite(edad) || edad < 0 || edad > REAUTH_VIGENCIA_MS) {
-    return { ok: false, error: "REAUTENTICACION_VENCIDA",
              vigencia_minutos: REAUTH_VIGENCIA_MS / 60000,
-             detail: "La confirmación de identidad caducó. Vuelva a escribir la " +
-                     "contraseña para firmar." };
+             detail: "Para firmar hay que volver a escribir la contraseña, y " +
+                     "para ESTE documento. Una sesión abierta en un computador " +
+                     "de patio la usa cualquiera que pase, y una confirmación " +
+                     "dada para otro documento no autoriza este." };
   }
+  const reauthAt = reauth.at;
 
   // El nombre se LEE de la base. No se acepta del cliente ni para mostrarlo:
   // ahí estaba el defecto.
@@ -550,6 +595,7 @@ function barrerVencidas({ asOf = null } = {}) {
 module.exports = {
   METODOS, REAUTH_VIGENCIA_MS,
   FIRMABLES, entidadExiste,
+  registrarReauth, reauthVigente,
   resumenDe, verificarCargo, firmar, anular, firmasDe, verificarIntegridad,
   pedirFirma, pendientesDe, firmarSolicitud, rechazarSolicitud, barrerVencidas,
 };

@@ -217,6 +217,10 @@ app.use("/authority",          authorityRouter);
 app.use("/operation-terms", require("./routes/operation-terms"));
 // GOS-34 · Alcance de datos: quién ve los registros de otros.
 app.use("/data-scope", require("./routes/data-scope"));
+// GOS-38 · Firmas: en el formato o mandadas al jefe de turno por el ERP.
+// Van en su propia ruta y no dentro de /sst porque el dueño pidió que se
+// apliquen «a todo lo que necesite firma de soporte o autorización en el ERP».
+app.use("/firmas", require("./routes/firmas"));
 
 // Serve React frontend
 const DIST = path.join(__dirname, "public");

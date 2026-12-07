@@ -421,6 +421,11 @@ router.post("/sign", requirePerm(M, "CREAR"), (req, res) => {
   // director. La tabla cita la Ley 527 y el Decreto 2364 —identidad, vínculo
   // con el documento, detección de alteración— y la identidad era texto libre.
   //
+  // La reautenticación NO se recibe del cuerpo: el servidor la anota en
+  // `POST /firmas/reauth` y el servicio la consulta. Recibirla del cliente
+  // dejaba que cualquiera mandara la hora actual, y la guarda existía sin
+  // guardar nada.
+  //
   // `signer_name` del cuerpo YA NO SE USA. El nombre se lee de la base por el
   // id del usuario autenticado. Si alguien sigue mandándolo, se ignora en
   // silencio, y eso es a propósito: rechazar la petición rompería a los
@@ -443,7 +448,6 @@ router.post("/sign", requirePerm(M, "CREAR"), (req, res) => {
     onBehalfOfDocument: b.on_behalf_of_document,
     latitude: b.latitude, longitude: b.longitude,
     gpsAccuracy: b.gps_accuracy, deviceInfo: b.device_info, ip: ipDeLaPeticion(req),
-    reauthAt: b.reauth_at,
     exigirCargoVerificado: exigeCargoVerificado,
   }, req.user);
   if (!r.ok) return bad(res, r.error, { detail: r.detail, ...r });

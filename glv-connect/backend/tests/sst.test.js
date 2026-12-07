@@ -477,17 +477,27 @@ test("la firma exige nombre y rol del firmante", () => {
 //
 // Ahora el nombre se lee de la base por el id del usuario autenticado, y
 // firmar exige volver a escribir la contraseña.
-const ahoraIso = () => new Date().toISOString();
+// La reautenticación la REGISTRA el servidor cuando comprueba la contraseña, y
+// `firmar` la consulta. La primera versión de estas pruebas mandaba
+// `reauth_at` en el cuerpo, igual que el servicio lo recibía de ahí —y eso era
+// el agujero: cualquiera mandaba la hora actual y la guarda no guardaba nada.
+//
+// Acá se registra llamando al servicio, que es lo mismo que hace
+// `POST /firmas/reauth` después de verificar la contraseña. Este archivo monta
+// solo el router de SST, así que no puede llamar esa ruta por HTTP.
+const fm = require("../services/firmas");
+const autenticar = (scopeType = null, scopeId = null) =>
+  fm.registrarReauth(ADMIN_ID, { scopeType, scopeId });
 
 test("la firma guarda la identidad REAL, la hora y la ubicación", async () => {
   const d = await call("POST", "/sst/ppe", ADMIN, { person_name: "Rosa",
     person_document: "999", items: [{ tipo: "Guantes" }] });
+  autenticar();
   const r = await call("POST", "/sst/sign", ADMIN, { entity_type: "sst_ppe_delivery",
     entity_id: d.body.id, signer_role: "TRABAJADOR",
     // Se manda un nombre falso a propósito: tiene que ignorarse.
     signer_name: "Rosa Díaz Falsa",
-    document_hash: "abc123", latitude: 10.96, longitude: -74.79,
-    reauth_at: ahoraIso() });
+    document_hash: "abc123", latitude: 10.96, longitude: -74.79 });
   assert.equal(r.status, 200, JSON.stringify(r.body));
 
   const sigs = sst.signaturesOf("sst_ppe_delivery", d.body.id);
@@ -503,20 +513,42 @@ test("sin volver a autenticarse no se firma", async () => {
   // computador de patio la usa cualquiera que pase.
   const d = await call("POST", "/sst/ppe", ADMIN, { person_name: "Ana",
     person_document: "777", items: [{ tipo: "Botas" }] });
+  // SIN registrar la reautenticación a propósito: es lo que esta prueba mide.
+  db.prepare("DELETE FROM sig_reauth WHERE user_id = ?").run(ADMIN_ID);
   const r = await call("POST", "/sst/sign", ADMIN, { entity_type: "sst_ppe_delivery",
     entity_id: d.body.id, signer_role: "TRABAJADOR", document_hash: "h-sin-reauth" });
   assert.equal(r.status, 400, JSON.stringify(r.body));
   assert.equal(r.body.error, "REAUTENTICACION_REQUERIDA");
 });
 
-test("una reautenticación vieja no sirve", async () => {
+test("mandar la hora en el cuerpo NO vale como reautenticarse", async () => {
+  // El agujero que tenía mi primera versión: `reauth_at` llegaba en el cuerpo
+  // y cualquiera mandaba la hora actual. La guarda existía y no guardaba nada.
+  //
+  // Lo encontré al escribir la ruta de reautenticación: cuando tuve que
+  // decidir de dónde salía ese campo, se vio que no salía de ninguna parte.
   const d = await call("POST", "/sst/ppe", ADMIN, { person_name: "Luis",
     person_document: "666", items: [{ tipo: "Gafas" }] });
+  db.prepare("DELETE FROM sig_reauth WHERE user_id = ?").run(ADMIN_ID);
   const r = await call("POST", "/sst/sign", ADMIN, { entity_type: "sst_ppe_delivery",
     entity_id: d.body.id, signer_role: "TRABAJADOR", document_hash: "h-vieja",
-    reauth_at: new Date(Date.now() - 10 * 60 * 1000).toISOString() });
+    reauth_at: new Date().toISOString() });
+  assert.equal(r.status, 400, JSON.stringify(r.body));
+  assert.equal(r.body.error, "REAUTENTICACION_REQUERIDA");
+});
+
+test("una reautenticación vencida en el servidor tampoco sirve", async () => {
+  const d = await call("POST", "/sst/ppe", ADMIN, { person_name: "Marta",
+    person_document: "555", items: [{ tipo: "Tapabocas" }] });
+  autenticar();
+  // Se envejece la fila del SERVIDOR, que es donde vive de verdad.
+  db.prepare("UPDATE sig_reauth SET at = ? WHERE user_id = ?")
+    .run(new Date(Date.now() - 10 * 60 * 1000).toISOString(), ADMIN_ID);
+
+  const r = await call("POST", "/sst/sign", ADMIN, { entity_type: "sst_ppe_delivery",
+    entity_id: d.body.id, signer_role: "TRABAJADOR", document_hash: "h-vencida" });
   assert.equal(r.status, 400);
-  assert.equal(r.body.error, "REAUTENTICACION_VENCIDA");
+  assert.equal(r.body.error, "REAUTENTICACION_REQUERIDA");
 });
 
 test("un permiso de trabajo EXIGE que el cargo esté verificado", async () => {
@@ -524,9 +556,10 @@ test("un permiso de trabajo EXIGE que el cargo esté verificado", async () => {
   // subirse a un andamio, así que ahí no basta con marcar el cargo como no
   // verificado: se rechaza. Los demás formatos sí admiten un cargo que el
   // sistema no conoce —un contratista, un testigo— y ahí queda marcado.
+  autenticar();
   const r = await call("POST", "/sst/sign", ADMIN, { entity_type: "sst_work_permit",
     entity_id: 1, signer_role: "INTERVENTOR_EXTERNO_QUE_NO_EXISTE",
-    document_hash: "h-permiso", reauth_at: ahoraIso() });
+    document_hash: "h-permiso" });
   assert.equal(r.status, 400, JSON.stringify(r.body));
   assert.equal(r.body.error, "CARGO_NO_VERIFICADO");
   assert.ok(Array.isArray(r.body.sus_cargos),
@@ -536,9 +569,10 @@ test("un permiso de trabajo EXIGE que el cargo esté verificado", async () => {
 test("firmar marca la entrega como firmada", async () => {
   const d = await call("POST", "/sst/ppe", ADMIN, { person_name: "Carlos",
     person_document: "888", items: [{ tipo: "Casco" }] });
+  autenticar();
   await call("POST", "/sst/sign", ADMIN, { entity_type: "sst_ppe_delivery",
     entity_id: d.body.id, signer_role: "TRABAJADOR",
-    document_hash: "h2", reauth_at: ahoraIso() });
+    document_hash: "h2" });
   assert.equal(db.prepare("SELECT signed FROM sst_ppe_deliveries WHERE id = ?").get(d.body.id).signed, 1);
 });
 

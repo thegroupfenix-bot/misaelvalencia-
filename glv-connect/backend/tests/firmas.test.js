@@ -47,7 +47,12 @@ function usuario(rol, cargo = null) {
     .run(u, rol, `Persona ${n}`, `${u}@t.glv`, ORG, cargo).lastInsertRowid;
   return { id, role: rol, name: `Persona ${n}` };
 }
-const ahora = () => new Date().toISOString();
+// La reautenticación la registra el SERVIDOR. La primera versión de estas
+// pruebas pasaba `reauthAt` en la llamada, igual que el servicio lo recibía del
+// cuerpo —y eso era el agujero: cualquiera mandaba la hora actual—. Ahora se
+// registra como lo hace la ruta.
+const autenticar = (u, scopeType = null, scopeId = null) =>
+  fm.registrarReauth(u.id, { scopeType, scopeId });
 
 // Un documento firmable DE VERDAD: el tipo tiene que existir y la fila también.
 //
@@ -77,9 +82,10 @@ test("el nombre del firmante se lee de la base, no del cuerpo", () => {
   // EL defecto. Se manda un nombre falso a propósito.
   const dir = usuario("DIRECTOR", "Director de Operaciones");
   const id = permiso();
+  autenticar(dir);
   const r = fm.firmar({ entityType: "sst_work_permit", entityId: id,
     cargo: "DIRECTOR", signerName: "Juan Pérez Falso",
-    documentHash: "h1", reauthAt: ahora() }, dir);
+    documentHash: "h1" }, dir);
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.firmante, dir.name);
 
@@ -90,7 +96,7 @@ test("el nombre del firmante se lee de la base, no del cuerpo", () => {
 
 test("sin usuario autenticado no se firma", () => {
   const r = fm.firmar({ entityType: "sst_work_permit", entityId: permiso(),
-    cargo: "DIRECTOR", documentHash: "h", reauthAt: ahora() }, null);
+    cargo: "DIRECTOR", documentHash: "h" }, null);
   assert.equal(r.error, "FIRMANTE_NO_AUTENTICADO");
 });
 
@@ -123,9 +129,10 @@ test("firmar con un cargo ajeno se permite pero queda MARCADO", () => {
   // contratista, un testigo— y rechazarlos convertiría la verificación en un
   // estorbo que alguien desactivaría. Lo que importa es que quede dicho.
   const ag = usuario("AGENTE");
+  autenticar(ag);
   const r = fm.firmar({ entityType: "sst_ppe_delivery",
     entityId: entregaEpp(),
-    cargo: "DIRECTOR", documentHash: "h", reauthAt: ahora() }, ag);
+    cargo: "DIRECTOR", documentHash: "h" }, ag);
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.cargo_verificado, false);
   assert.match(r.aviso, /SIN verificar/);
@@ -137,8 +144,9 @@ test("un documento que lo exige NO acepta un cargo sin verificar", () => {
   // En un permiso de alturas la firma es lo único que separa a alguien de
   // subirse a un andamio. Ahí marcar no alcanza.
   const ag = usuario("AGENTE");
+  autenticar(ag);
   const r = fm.firmar({ entityType: "sst_work_permit", entityId: permiso(),
-    cargo: "DIRECTOR", documentHash: "h", reauthAt: ahora(),
+    cargo: "DIRECTOR", documentHash: "h",
     exigirCargoVerificado: true }, ag);
   assert.equal(r.ok, false);
   assert.equal(r.error, "CARGO_NO_VERIFICADO");
@@ -159,20 +167,61 @@ test("firmar exige volver a autenticarse", () => {
 
 test("una reautenticación vieja no sirve", () => {
   const dir = usuario("DIRECTOR");
+  autenticar(dir);
+  // Se envejece la fila del SERVIDOR, no un campo del cuerpo: así se prueba el
+  // mecanismo real y no una afirmación del cliente.
+  db.prepare("UPDATE sig_reauth SET at = ? WHERE user_id = ?")
+    .run(new Date(Date.now() - 10 * 60 * 1000).toISOString(), dir.id);
+
   const r = fm.firmar({ entityType: "sst_work_permit", entityId: permiso(),
-    cargo: "DIRECTOR", documentHash: "h",
-    reauthAt: new Date(Date.now() - 10 * 60 * 1000).toISOString() }, dir);
-  assert.equal(r.error, "REAUTENTICACION_VENCIDA");
+    cargo: "DIRECTOR", documentHash: "h" }, dir);
+  assert.equal(r.error, "REAUTENTICACION_REQUERIDA");
   assert.equal(r.vigencia_minutos, 5);
 });
 
 test("ni una del futuro", () => {
-  // Un reloj adelantado en el cliente no puede comprar vigencia.
+  // Un reloj adelantado no compra vigencia. Hoy la hora la pone el servidor,
+  // así que esto solo pasaría con un reloj de servidor movido hacia atrás,
+  // pero la guarda se conserva: una vigencia que acepta el futuro acepta
+  // cualquier cosa.
+  const dir = usuario("DIRECTOR");
+  autenticar(dir);
+  db.prepare("UPDATE sig_reauth SET at = ? WHERE user_id = ?")
+    .run(new Date(Date.now() + 60 * 60 * 1000).toISOString(), dir.id);
+
+  const r = fm.firmar({ entityType: "sst_work_permit", entityId: permiso(),
+    cargo: "DIRECTOR", documentHash: "h" }, dir);
+  assert.equal(r.error, "REAUTENTICACION_REQUERIDA");
+});
+
+test("el cliente NO puede afirmar su propia reautenticación", () => {
+  // El agujero que tenía mi primera versión: `reauthAt` llegaba en el cuerpo y
+  // cualquiera mandaba la hora actual. La guarda existía y no guardaba nada.
+  //
+  // Lo encontré al ir a escribir la ruta: cuando tuve que decidir de dónde
+  // salía ese campo, se vio que no salía de ninguna parte.
   const dir = usuario("DIRECTOR");
   const r = fm.firmar({ entityType: "sst_work_permit", entityId: permiso(),
     cargo: "DIRECTOR", documentHash: "h",
-    reauthAt: new Date(Date.now() + 60 * 60 * 1000).toISOString() }, dir);
-  assert.equal(r.error, "REAUTENTICACION_VENCIDA");
+    reauthAt: new Date().toISOString() }, dir);
+  assert.equal(r.error, "REAUTENTICACION_REQUERIDA",
+    "mandar la hora en el cuerpo no puede valer como haber escrito la contraseña");
+});
+
+test("una confirmación dada para OTRO documento no autoriza este", () => {
+  // Sin alcance, escribir la contraseña para firmar un recibo de caja serviría
+  // para firmar un permiso de alturas en los cinco minutos siguientes. La
+  // persona autorizó una cosa, no cualquiera.
+  const dir = usuario("DIRECTOR", "Director de Operaciones");
+  const a = permiso();
+  const b = permiso();
+  autenticar(dir, "sst_work_permit", a);
+
+  assert.equal(fm.firmar({ entityType: "sst_work_permit", entityId: b,
+    cargo: "DIRECTOR", documentHash: "h" }, dir).error, "REAUTENTICACION_REQUERIDA");
+
+  assert.equal(fm.firmar({ entityType: "sst_work_permit", entityId: a,
+    cargo: "DIRECTOR", documentHash: "h" }, dir).ok, true, "para el suyo sí");
 });
 
 // ─── 3 · Firma asistida: los dos nombres ────────────────────────────────────
@@ -186,9 +235,10 @@ test("una firma asistida guarda los DOS nombres", () => {
   // quién es la firma.
   const supervisor = usuario("JEFE_OPERACION_TIERRA", "Supervisor de Patio");
   const soldador = usuario("AGENTE");
+  autenticar(supervisor);
   const r = fm.firmar({ entityType: "sst_work_permit", entityId: permiso(),
     cargo: "Supervisor de Patio", documentHash: "h", method: "ASISTIDA",
-    onBehalfOfUserId: soldador.id, reauthAt: ahora() }, supervisor);
+    onBehalfOfUserId: soldador.id }, supervisor);
   assert.equal(r.ok, true, JSON.stringify(r));
 
   const f = db.prepare(`SELECT signer_name, on_behalf_of_name, on_behalf_of_user_id, method
@@ -200,8 +250,9 @@ test("una firma asistida guarda los DOS nombres", () => {
 
 test("una asistida sin decir a nombre de quién se rechaza", () => {
   const sup = usuario("JEFE_OPERACION_TIERRA");
+  autenticar(sup);
   const r = fm.firmar({ entityType: "sst_work_permit", entityId: permiso(),
-    cargo: "X", documentHash: "h", method: "ASISTIDA", reauthAt: ahora() }, sup);
+    cargo: "X", documentHash: "h", method: "ASISTIDA" }, sup);
   assert.equal(r.error, "FALTA_A_NOMBRE_DE");
 });
 
@@ -209,9 +260,10 @@ test("una asistida a nombre propio se rechaza", () => {
   // No significa nada: si firma usted, el método es EN_LINEA. Permitirlo
   // dejaría una firma que dice ser asistida por sí misma.
   const u = usuario("AGENTE");
+  autenticar(u);
   const r = fm.firmar({ entityType: "sst_work_permit", entityId: permiso(),
     cargo: "X", documentHash: "h", method: "ASISTIDA",
-    onBehalfOfUserId: u.id, reauthAt: ahora() }, u);
+    onBehalfOfUserId: u.id }, u);
   assert.equal(r.error, "ASISTIDA_A_SI_MISMO");
 });
 
@@ -223,7 +275,7 @@ test("un tipo de documento que no es firmable se rechaza", () => {
   // recomendación de la auditoría de identidad y estaba abierta.
   const dir = usuario("DIRECTOR");
   const r = fm.firmar({ entityType: "lo_que_sea", entityId: 999,
-    cargo: "DIRECTOR", documentHash: "h", reauthAt: ahora() }, dir);
+    cargo: "DIRECTOR", documentHash: "h" }, dir);
   assert.equal(r.error, "TIPO_NO_FIRMABLE");
   assert.ok(r.valid.includes("sst_work_permit"), "el error dice cuáles sí");
 });
@@ -231,7 +283,7 @@ test("un tipo de documento que no es firmable se rechaza", () => {
 test("un documento inexistente tampoco se firma", () => {
   const dir = usuario("DIRECTOR");
   const r = fm.firmar({ entityType: "sst_work_permit", entityId: 999999,
-    cargo: "DIRECTOR", documentHash: "h", reauthAt: ahora() }, dir);
+    cargo: "DIRECTOR", documentHash: "h" }, dir);
   assert.equal(r.error, "DOCUMENTO_NO_EXISTE");
 });
 
@@ -263,8 +315,9 @@ test("editar el documento después de firmarlo se detecta", () => {
   const dir = usuario("DIRECTOR");
   const id = permiso();
   const doc = { permiso: "ALT-1", altura_m: 12 };
+  autenticar(dir);
   fm.firmar({ entityType: "sst_work_permit", entityId: id, cargo: "DIRECTOR",
-    documentHash: fm.resumenDe(doc), reauthAt: ahora() }, dir);
+    documentHash: fm.resumenDe(doc) }, dir);
 
   assert.equal(fm.verificarIntegridad("sst_work_permit", id, doc).alterado, false);
 
@@ -278,7 +331,7 @@ test("editar el documento después de firmarlo se detecta", () => {
 test("sin resumen no se firma", () => {
   const dir = usuario("DIRECTOR");
   const r = fm.firmar({ entityType: "sst_work_permit", entityId: permiso(),
-    cargo: "DIRECTOR", reauthAt: ahora() }, dir);
+    cargo: "DIRECTOR" }, dir);
   assert.equal(r.error, "RESUMEN_REQUERIDO");
 });
 
@@ -289,8 +342,9 @@ test("una firma se anula con motivo y queda", () => {
   // investigación, la ausencia de una firma y su anulación son cosas distintas.
   const dir = usuario("DIRECTOR");
   const id = permiso();
+  autenticar(dir);
   const f = fm.firmar({ entityType: "sst_work_permit", entityId: id,
-    cargo: "DIRECTOR", documentHash: "h", reauthAt: ahora() }, dir);
+    cargo: "DIRECTOR", documentHash: "h" }, dir);
 
   assert.equal(fm.anular({ signatureId: f.id }, dir).error, "MOTIVO_REQUERIDO");
   assert.equal(fm.anular({ signatureId: f.id, reason: "Permiso cancelado" }, dir).ok, true);
@@ -305,8 +359,9 @@ test("una firma anulada no sostiene la integridad del documento", () => {
   const dir = usuario("DIRECTOR");
   const id = permiso();
   const doc = { a: 1 };
+  autenticar(dir);
   const f = fm.firmar({ entityType: "sst_work_permit", entityId: id, cargo: "DIRECTOR",
-    documentHash: fm.resumenDe(doc), reauthAt: ahora() }, dir);
+    documentHash: fm.resumenDe(doc) }, dir);
   fm.anular({ signatureId: f.id, reason: "Anulada" }, dir);
 
   const v = fm.verificarIntegridad("sst_work_permit", id, doc);

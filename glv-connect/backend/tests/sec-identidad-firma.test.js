@@ -27,6 +27,9 @@ process.env.JWT_SECRET = "sec-identidad";
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const H = require("./helpers/func-harness");
+// La reautenticación la registra el servidor; acá se llama al servicio, que es
+// lo mismo que hace `POST /firmas/reauth` tras verificar la contraseña.
+const fm = require("../services/firmas");
 
 let server, base, call;
 
@@ -79,7 +82,6 @@ test("el ataque ya no funciona: no se firma a nombre de otro", async () => {
       signer_name: "Misael Valencia Barahona",
       signer_document: "CC 1",
       document_hash: "a".repeat(64),
-      reauth_at: new Date().toISOString(),
     },
   });
 
@@ -99,13 +101,13 @@ test("y sobre un documento que SÍ existe, el nombre del cuerpo se ignora", asyn
       (delivery_code, person_name, person_document, items_json)
     VALUES ('EPP-SEC-1','Trabajador','123','[]')`).run().lastInsertRowid;
 
+  fm.registrarReauth(atacante.id);
   const r = await call("POST", "/sst/sign", {
     token: atacante.token,
     body: { entity_type: "sst_ppe_delivery", entity_id: id,
             signer_role: "TRABAJADOR",
             signer_name: "Misael Valencia Barahona",
-            document_hash: "a".repeat(64),
-            reauth_at: new Date().toISOString() },
+            document_hash: "a".repeat(64) },
   });
   assert.equal(r.status, 200, JSON.stringify(r.body));
 
@@ -127,11 +129,11 @@ test("un permiso de trabajo no acepta un cargo directivo sin verificar", async (
     VALUES ('PT-SEC-1','ALTURAS','Soldadura','2026-01-01','2026-12-31','ABIERTO')`)
     .run().lastInsertRowid;
 
+  fm.registrarReauth(atacante.id);
   const r = await call("POST", "/sst/sign", {
     token: atacante.token,
     body: { entity_type: "sst_work_permit", entity_id: id,
-            signer_role: "DIRECTOR", document_hash: "a".repeat(64),
-            reauth_at: new Date().toISOString() },
+            signer_role: "DIRECTOR", document_hash: "a".repeat(64) },
   });
   assert.equal(r.status, 400, JSON.stringify(r.body));
   assert.equal(r.body.error, "CARGO_NO_VERIFICADO");
@@ -147,10 +149,11 @@ test("la lectura SÍ devuelve quién registró la firma", async () => {
       (delivery_code, person_name, person_document, items_json)
     VALUES ('EPP-SEC-2','Juan','CC9','[]')`).run().lastInsertRowid;
 
+  fm.registrarReauth(dir.id);
   await call("POST", "/sst/sign", {
     token: dir.token,
     body: { entity_type: "sst_ppe_delivery", entity_id: id, signer_role: "DIRECTOR",
-            document_hash: "b".repeat(64), reauth_at: new Date().toISOString() },
+            document_hash: "b".repeat(64) },
   });
 
   const sigs = await call("GET", `/sst/signatures/sst_ppe_delivery/${id}`, { token: dir.token });

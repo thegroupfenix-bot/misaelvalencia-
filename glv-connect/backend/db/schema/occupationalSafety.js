@@ -354,6 +354,36 @@ module.exports = function occupationalSafetySchema(db, safeAlter) {
   safeAlter("ALTER TABLE sig_signatures ADD COLUMN revoked_reason TEXT");
   safeAlter("ALTER TABLE sig_signatures ADD COLUMN revoked_by INTEGER REFERENCES users(id)");
 
+  // ─── La reautenticación la registra el SERVIDOR ───────────────────────────
+  //
+  // Un agujero en mi propia primera versión: `firmar` recibía `reauthAt` del
+  // CUERPO de la petición. Cualquiera mandaba la hora actual y se saltaba la
+  // reautenticación entera.
+  //
+  // Es exactamente el defecto que este módulo vino a cerrar —confiarle al
+  // cliente un dato que debe probar algo— un nivel más arriba: arreglé el
+  // nombre del firmante y dejé que el cliente afirmara haber escrito su
+  // contraseña.
+  //
+  // Ahora el servidor anota la reautenticación cuando comprueba la contraseña,
+  // y `firmar` la CONSULTA. El cliente no manda ninguna hora.
+  //
+  // Una fila por usuario: la reautenticación más reciente es la única que
+  // importa, y guardar el historial de cada una llenaría la tabla sin que
+  // nadie lo mire. Lo que sí queda es la firma, que lleva su `reauth_at`.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sig_reauth (
+      user_id    INTEGER PRIMARY KEY REFERENCES users(id),
+      at         TEXT    NOT NULL,
+      ip         TEXT,
+      -- Para qué documento se autenticó. Sin esto, autenticarse para firmar un
+      -- recibo de caja serviría para firmar un permiso de alturas en los
+      -- siguientes cinco minutos, y eso no es lo que la persona autorizó.
+      scope_type TEXT,
+      scope_id   INTEGER
+    );
+  `);
+
   // ─── Envío a firma por el ERP interno ─────────────────────────────────────
   //
   // «el funcionario generador pueda enviarlo al coordinador o jefe en turno vía
