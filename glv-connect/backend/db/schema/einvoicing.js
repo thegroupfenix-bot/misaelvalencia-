@@ -18,6 +18,7 @@
 // ni operación de anulación en este módulo.
 
 module.exports = function einvoicingSchema(db, safeAlter) {
+
   db.exec(`
     -- Resolución de facturación otorgada por la DIAN.
     CREATE TABLE IF NOT EXISTS fe_resolutions (
@@ -143,4 +144,24 @@ module.exports = function einvoicingSchema(db, safeAlter) {
     ["CARVAJAL","Carvajal T&S",      "PROPIETARIO",
      "Servicio corporativo. Credenciales y endpoints los entrega el proveedor."],
   ].forEach(r => insP.run(...r)))();
+  // Clave de idempotencia del formulario que creó el documento.
+  //
+  // Va al FINAL del esquema a propósito. Estaba al principio y la tabla
+  // todavía no existía: en una base nueva el ALTER y el índice fallaban en
+  // silencio, y en la de desarrollo funcionaba porque la tabla ya estaba de
+  // arranques anteriores. Es el mismo error de orden que dejó a la
+  // organización propia sin el último módulo registrado.
+  //
+  // El cliente genera la clave una vez al abrir el formulario y la reenvía en
+  // cada intento: dos envíos del mismo formulario traen la misma clave, dos
+  // ventas distintas traen claves distintas por idénticas que sean sus cifras.
+  //
+  // El índice es UNIQUE en la base y no solo una comprobación en el código:
+  // un doble clic simultáneo puede pasar la comprobación dos veces antes de
+  // que ninguna inserte, y la restricción es lo único que lo detiene.
+  safeAlter("ALTER TABLE fe_documents ADD COLUMN idempotency_key TEXT");
+  try {
+    db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_fedoc_idem
+             ON fe_documents(idempotency_key) WHERE idempotency_key IS NOT NULL`);
+  } catch { /* el índice ya existe */ }
 };

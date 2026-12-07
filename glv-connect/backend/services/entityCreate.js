@@ -66,6 +66,31 @@ function faltantes(body, campos) {
     : null;
 }
 
+// ¿El texto es un número escrito de forma ambigua?
+//
+// Esto NO es una sutileza de formato: es el error de captura más caro del
+// sistema. Quien teclea cifras en Colombia escribe "2.500" para dos mil
+// quinientos, y `Number("2.500")` es 2,5. El dato entraba sin una sola queja
+// y quedaba guardado tres órdenes de magnitud por debajo: un flete de dos
+// millones y medio registrado como 2,5 pesos, una tonelada declarada como
+// 1,5 kg.
+//
+// La salida correcta no es adivinar cuál de las dos lecturas quiso: es
+// negarse. `services/money.js` sí puede resolverlo porque conoce la moneda y
+// por tanto la convención del separador; aquí no hay moneda —son kilos,
+// cabezas de ganado y toneladas—, así que no hay nada con lo que decidir.
+// Entre guardar una cifra mil veces menor y pedir que la reescriban, se pide.
+function numeroAmbiguo(v) {
+  if (typeof v !== "string") return false;
+  const s = v.trim();
+  if (!s) return false;
+  // Una coma en una cifra sin moneda: puede ser el decimal europeo o el
+  // separador de miles anglosajón, y las dos lecturas son plausibles.
+  if (s.includes(",")) return true;
+  // Agrupación de miles con punto: "2.500", "2.500.000".
+  return /^\d{1,3}(\.\d{3})+$/.test(s);
+}
+
 // Un número que debe ser positivo. Devuelve el error, no el valor, para que
 // quien llama decida.
 function positivo(body, campo, { requerido = false } = {}) {
@@ -74,6 +99,12 @@ function positivo(body, campo, { requerido = false } = {}) {
     return requerido
       ? { ok: false, error: "CAMPO_REQUERIDO", field: campo }
       : null;
+  }
+  if (numeroAmbiguo(v)) {
+    return { ok: false, error: "NUMERO_AMBIGUO", field: campo,
+             detail: `"${v}" se puede leer de dos maneras según de dónde sea ` +
+                     `quien lo escribió. Escriba ${campo} sin separador de ` +
+                     `miles y con punto decimal: 2500 o 2500.75.` };
   }
   const n = Number(v);
   if (!Number.isFinite(n)) {
@@ -242,6 +273,11 @@ function createLot(b = {}, userId = null) {
   const falta = faltantes(b, ["species_code", "head_count"]);
   if (falta) return falta;
 
+  if (numeroAmbiguo(b.head_count)) {
+    return { ok: false, error: "NUMERO_AMBIGUO", field: "head_count",
+             detail: `"${b.head_count}" se puede leer de dos maneras. ` +
+                     `Escriba las cabezas sin separador de miles: 1500.` };
+  }
   const head = Number(b.head_count);
   if (!Number.isInteger(head) || head < 1) {
     return { ok: false, error: "CABEZAS_INVALIDAS",
@@ -261,6 +297,16 @@ function createLot(b = {}, userId = null) {
   for (const c of ["quarantine_start", "quarantine_end"]) {
     const f = fechaValida(b, c);
     if (f) return f;
+  }
+  // La cuarentena no termina antes de empezar. `createAudit` ya hacía esta
+  // misma comprobación sobre sus dos fechas; aquí faltaba, y una cuarentena
+  // invertida pasa por buena: el lote queda con una cuarentena de días
+  // negativos y nadie lo mira hasta que el país de destino pide el
+  // certificado.
+  if (b.quarantine_start && b.quarantine_end &&
+      String(b.quarantine_end) < String(b.quarantine_start)) {
+    return { ok: false, error: "FECHAS_INVERTIDAS",
+             detail: "La cuarentena no puede terminar antes de empezar." };
   }
 
   const code = b.lot_code || nextCode("animal_lots", "lot_code", "LOT");
@@ -394,7 +440,7 @@ function saveCosting(b = {}, userId = null, resultado = null) {
 }
 
 module.exports = {
-  nextCode, faltantes, positivo, fechaValida,
+  nextCode, faltantes, positivo, fechaValida, numeroAmbiguo,
   createDispatch, createAdvance, createIssue,
   createResolution, createLot,
   createMgDocument, createAudit, createFinding,

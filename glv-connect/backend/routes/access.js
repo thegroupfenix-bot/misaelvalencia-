@@ -19,14 +19,13 @@ const { listModules, resolveUserModules } = require("../services/moduleAccess");
 const { listFunctions } = require("../services/permissionAccess");
 const { evaluateFunctionSet, simulate, scanAll, openViolations, loadRisks } = require("../services/sodEngine");
 
-const audit = (req, action, entity, entityId, details) => {
-  try {
-    db.prepare(`INSERT INTO audit_log (action, entity, entity_id, user_id, details, ip)
-                VALUES (?,?,?,?,?,?)`).run(action, entity, String(entityId ?? ""),
-      req.user?.id ?? null, details ? JSON.stringify(details) : null,
-      (req.headers["x-forwarded-for"] || req.ip || "").split(",")[0].trim());
-  } catch { /* la auditoría nunca bloquea la operación */ }
-};
+// La bitácora la escribe el andamiaje común. Esta ruta tenía su propia copia
+// de `audit()`, idéntica a la de los otros cuatro módulos y con el mismo
+// defecto: insertaba en columnas que no existían y omitía `username`, que es
+// NOT NULL, así que la inserción fallaba siempre y el try/catch silencioso se
+// lo tragaba. Cinco copias del mismo error es lo que pasa cuando se duplica
+// una función en lugar de importarla.
+const { audit } = require("./_helpers");
 
 // Toda modificación de permisos deja rastro con motivo. Nunca bloquea la operación.
 const permAudit = (req, targetType, targetId, objectType, objectRef, action, oldVal, newVal, reason, sodNote) => {

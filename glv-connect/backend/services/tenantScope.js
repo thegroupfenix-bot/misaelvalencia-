@@ -190,6 +190,23 @@ function recentDenials({ limit = 100 } = {}) {
 // no deja embarcar.
 function moduleActive({ organizationId, moduleCode, asOf = null }) {
   const today = asOf || new Date().toISOString().slice(0, 10);
+
+  // La organización propia tiene todos los módulos por definición, sin
+  // depender de que alguien le haya sembrado la fila.
+  //
+  // No es una comodidad: es un arreglo. La siembra concedía a GLV los módulos
+  // registrados HASTA ESE PUNTO del arranque, así que cualquier módulo que se
+  // registrara después quedaba fuera. El defecto era especialmente
+  // traicionero porque se corregía solo en el segundo arranque: fallaba en
+  // una instalación nueva y funcionaba en la de desarrollo, que ya había
+  // arrancado muchas veces.
+  const org = db.prepare("SELECT kind FROM organizations WHERE id = ?").get(organizationId);
+  if (org?.kind === "PROPIA") {
+    const existe = db.prepare("SELECT 1 FROM modules WHERE code = ?").get(moduleCode);
+    if (existe) return { ok: true, owner: true };
+    return { ok: false, error: "MODULO_DESCONOCIDO", detail: `No existe el módulo ${moduleCode}.` };
+  }
+
   const row = db.prepare(`SELECT * FROM organization_modules
     WHERE organization_id = ? AND module_code = ?`).get(organizationId, moduleCode);
 

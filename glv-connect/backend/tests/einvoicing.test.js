@@ -499,3 +499,74 @@ test("base más impuesto es siempre exactamente el total", () => {
       `las líneas no suman el total con ${n} líneas`);
   }
 });
+
+// ─── Doble envío: el consecutivo de la DIAN no se gasta dos veces ───────────
+//
+// Defecto de la auditoría de errores humanos: un doble clic en "emitir
+// factura" creaba DOS documentos, y numerar los dos gastaba dos consecutivos
+// por una sola venta. Un consecutivo gastado solo se devuelve con una nota
+// crédito.
+
+test("dos envíos del mismo formulario crean un solo documento", () => {
+  const datos = { clientName: "Agro Caribe", clientNit: "900123456-1",
+    issueDate: "2026-12-07", currency: "COP",
+    lines: [{ description: "Urea granular", quantity: 10, unit_price: 100000, tax_rate: 19 }],
+    idempotencyKey: "form-abc-123" };
+
+  const a = fe.createDocument(datos);
+  const b = fe.createDocument(datos);
+
+  assert.equal(a.ok, true);
+  assert.equal(b.ok, true);
+  assert.equal(b.id, a.id, "el segundo envío debe devolver el mismo documento");
+  assert.equal(b.deduplicated, true);
+  assert.match(b.detail, /gastar un consecutivo/);
+});
+
+test("dos ventas idénticas con claves distintas SÍ son dos documentos", () => {
+  // El primer intento de arreglo deduplicaba por el contenido, y estaba mal:
+  // dos ventas idénticas el mismo día son legítimas y las habría fundido en
+  // una. Veintiséis pruebas lo delataron.
+  const base = { clientName: "Agro Caribe", clientNit: "900123456-1",
+    issueDate: "2026-12-07", currency: "COP",
+    lines: [{ description: "Urea granular", quantity: 10, unit_price: 100000, tax_rate: 19 }] };
+
+  const a = fe.createDocument({ ...base, idempotencyKey: "form-uno" });
+  const b = fe.createDocument({ ...base, idempotencyKey: "form-dos" });
+  assert.notEqual(b.id, a.id, "cifras idénticas no significan el mismo documento");
+});
+
+test("sin clave no se deduplica: adivinar sería volver al error anterior", () => {
+  const base = { clientName: "Sin clave", clientNit: "900999999-9",
+    issueDate: "2026-12-07", currency: "COP",
+    lines: [{ description: "Servicio", quantity: 1, unit_price: 1000, tax_rate: 0 }] };
+  const a = fe.createDocument(base);
+  const b = fe.createDocument(base);
+  assert.notEqual(b.id, a.id);
+});
+
+test("la base impide dos documentos con la misma clave, no solo el código", () => {
+  // Un doble clic simultáneo puede pasar la comprobación dos veces antes de
+  // que ninguna inserte. La restricción única es lo único que lo detiene.
+  const idx = db.prepare(
+    "SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_fedoc_idem'").get();
+  assert.ok(idx, "debe existir el índice único sobre idempotency_key");
+  assert.match(idx.sql, /UNIQUE/);
+});
+
+test("el documento devuelto por deduplicación dice en qué estado está", () => {
+  // Si el primero ya se numeró, quien reenvía necesita saberlo en vez de
+  // creer que acaba de crear un borrador.
+  const r = fe.createDocument({ clientName: "Estado", clientNit: "900111222-3",
+    issueDate: "2026-12-07", currency: "COP",
+    lines: [{ description: "Servicio", quantity: 1, unit_price: 5000, tax_rate: 0 }],
+    idempotencyKey: "form-estado" });
+
+  const otra = fe.createDocument({ clientName: "Estado", clientNit: "900111222-3",
+    issueDate: "2026-12-07", currency: "COP",
+    lines: [{ description: "Servicio", quantity: 1, unit_price: 5000, tax_rate: 0 }],
+    idempotencyKey: "form-estado" });
+
+  assert.equal(otra.id, r.id);
+  assert.equal(otra.status, "BORRADOR");
+});

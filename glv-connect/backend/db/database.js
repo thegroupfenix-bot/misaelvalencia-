@@ -3263,3 +3263,22 @@ db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_orde
   if(rid){const a=fid("AUTORIDAD_ADMIN"),b=fid("AUTORIZACION_DECIDE");
           if(a) insRF.run(rid,a,"A"); if(b) insRF.run(rid,b,"B");}
 }
+
+// ─── La organización propia recibe todos los módulos ─────────────────────────
+//
+// Va al FINAL a propósito, cuando ya están registrados todos. Estaba dentro
+// de schema/tenancy.js y concedía solo los módulos existentes hasta ese punto
+// del arranque, así que el último módulo registrado quedaba fuera.
+//
+// El defecto era traicionero: se corregía solo en el segundo arranque, porque
+// la siembra vuelve a correr. Fallaba en una instalación nueva y funcionaba en
+// la de desarrollo, que ya había arrancado decenas de veces.
+{
+  const propia = db.prepare("SELECT id FROM organizations WHERE kind = 'PROPIA'").get();
+  if (propia) {
+    const insM = db.prepare(`INSERT OR IGNORE INTO organization_modules
+      (organization_id, module_code, status) VALUES (?,?,'ACTIVO')`);
+    db.transaction(() => db.prepare("SELECT code FROM modules").all()
+      .forEach(m => insM.run(propia.id, m.code)))();
+  }
+}

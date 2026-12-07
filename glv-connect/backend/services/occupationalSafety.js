@@ -34,6 +34,24 @@ function permitStatus(permit, now = new Date()) {
   return "ABIERTO";
 }
 
+// Una medición que no se puede leer como número NO es una medición.
+//
+// Las comparaciones de abajo son numéricas, y JavaScript convierte el texto
+// antes de comparar. `"20,9" < 19.5` no es falso porque el oxígeno esté bien:
+// es falso porque la conversión da NaN y toda comparación con NaN es falsa.
+// Resultado: una medición de oxígeno tecleada con coma decimal —que es como
+// se escribe aquí— pasaba las DOS comprobaciones de rango y el permiso de
+// espacio confinado se firmaba. Lo mismo con "1,5": un 1,5 % de oxígeno mata
+// en segundos y el permiso salía ABIERTO sin un solo error.
+//
+// Esto no admite matices de negocio: si la cifra no se puede leer, no hay
+// medición, y sin medición no se entra.
+function medicionIlegible(v) {
+  if (v === null || v === undefined) return false; // ausencia: la trata quien llama
+  const n = Number(v);
+  return !Number.isFinite(n);
+}
+
 // Un permiso de espacio confinado exige medición de atmósfera antes de entrar.
 function validatePermit(body) {
   const errors = [];
@@ -45,12 +63,16 @@ function validatePermit(body) {
   }
   if (body.permit_type === "ESPACIO_CONFINADO") {
     if (body.atmosphere_o2 == null) errors.push("OXYGEN_MEASUREMENT_REQUIRED");
+    else if (medicionIlegible(body.atmosphere_o2)) errors.push("OXYGEN_MEASUREMENT_UNREADABLE");
     else if (body.atmosphere_o2 < 19.5 || body.atmosphere_o2 > 23.5) errors.push("OXYGEN_OUT_OF_RANGE");
-    if (body.atmosphere_lel != null && body.atmosphere_lel >= 10) errors.push("LEL_TOO_HIGH");
+    if (body.atmosphere_lel != null && medicionIlegible(body.atmosphere_lel)) {
+      errors.push("LEL_MEASUREMENT_UNREADABLE");
+    } else if (body.atmosphere_lel != null && body.atmosphere_lel >= 10) errors.push("LEL_TOO_HIGH");
     if (!body.rescue_plan) errors.push("RESCUE_PLAN_REQUIRED");
   }
   if (body.permit_type === "ALTURAS") {
     if (body.height_meters == null) errors.push("HEIGHT_REQUIRED");
+    else if (medicionIlegible(body.height_meters)) errors.push("HEIGHT_UNREADABLE");
     else if (body.height_meters < 1.5) errors.push("HEIGHT_BELOW_THRESHOLD");
     if (!body.rescue_plan) errors.push("RESCUE_PLAN_REQUIRED");
   }

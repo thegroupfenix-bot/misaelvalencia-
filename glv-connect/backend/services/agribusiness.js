@@ -14,7 +14,12 @@
 const db = require("../db/database");
 const M  = require("./money");
 
-const INCOTERMS = ["FOB", "CFR", "CIF", "DAP", "DDP", "EXW", "FCA", "CPT", "CIP"];
+// Los once incoterms de la regla 2020. Antes faltaban FAS y DPU, que sí
+// están en `routes/finance.js` y en `routes/commercial.js`: tres listas del
+// mismo concepto y una de ellas más corta es una discrepancia esperando a que
+// alguien cotice DPU.
+const INCOTERMS = ["EXW", "FCA", "FAS", "FOB", "CFR", "CIF",
+                   "CPT", "CIP", "DAP", "DPU", "DDP"];
 const PRODUCT_TYPES = ["NITROGENADO", "FOSFATADO", "POTASICO", "COMPUESTO",
                        "SECUNDARIO", "MENOR", "ENMIENDA", "ORGANICO"];
 const LINE_CATEGORIES = ["ORIGEN", "FLETE", "SEGURO", "TRIBUTO", "PUERTO",
@@ -31,12 +36,31 @@ const round = (n, d = 2) => Number(Number(n).toFixed(d));
 //   CIF — flete y seguro van incluidos; no se suma nada
 //
 // Sumar el seguro a un precio CIF lo contaría dos veces e inflaría el costo.
+// La pertenencia a una de las dos listas de abajo es lo único que decide si
+// el flete se suma, y un valor que no está en el catálogo NO significa "no
+// incluye nada": significa que nadie sabe qué significa.
+//
+// El caso real: alguien escribe el incoterm en minúscula —"cif"— o se come
+// una letra —"CF"—. `["CIF",...].includes("cif")` es falso, así que el precio
+// CIF se trataba como FOB y se le volvía a sumar el flete y el seguro que ya
+// traía dentro. Un costeo inflado sin un solo aviso, y el precio de venta
+// sale de ahí. Normalizar el texto y rechazar lo que no se reconoce es lo
+// único correcto: `routes/finance.js` ya valida el incoterm contra una lista,
+// y aquí, donde el valor mueve cifras, no se validaba nada.
 function toCif({ fobUsdT, freightUsdT = 0, insurancePct = 0, incoterm = "FOB" }) {
   const price = Number(fobUsdT);
   if (!Number.isFinite(price) || price <= 0) return { ok: false, error: "FOB_REQUIRED" };
 
-  const freightIncluded   = ["CIF", "CFR", "CPT", "CIP", "DAP", "DDP"].includes(incoterm);
-  const insuranceIncluded = ["CIF", "CIP", "DDP"].includes(incoterm);
+  const term = String(incoterm ?? "").trim().toUpperCase();
+  if (!INCOTERMS.includes(term)) {
+    return { ok: false, error: "INCOTERM_DESCONOCIDO", incoterm, valid: INCOTERMS,
+             detail: `"${incoterm}" no es un incoterm reconocido. El incoterm ` +
+                     `decide si el flete y el seguro ya van dentro del precio: ` +
+                     `con uno que no se reconoce se sumarían dos veces.` };
+  }
+
+  const freightIncluded   = ["CIF", "CFR", "CPT", "CIP", "DAP", "DPU", "DDP"].includes(term);
+  const insuranceIncluded = ["CIF", "CIP", "DDP"].includes(term);
 
   const freight = freightIncluded ? 0 : Number(freightUsdT) || 0;
   const base = price + freight;

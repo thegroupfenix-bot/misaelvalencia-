@@ -39,8 +39,18 @@ const fid = (code) => db.prepare("SELECT id FROM functions WHERE code = ?").get(
 // ─── El catálogo ─────────────────────────────────────────────────────────────
 
 describe("el catálogo de riesgos está completo y bien formado", () => {
-  test("hay veintiún riesgos activos", () => {
-    assert.equal(RIESGOS.length, 21);
+  // El número exacto se deriva del catálogo activo, no se escribe a mano: el
+  // catálogo de riesgos crece —durante la segunda pasada pasó de 21 a 22— y
+  // una cifra fija convierte cada riesgo nuevo en una prueba en rojo que no
+  // señala ningún defecto. Lo que importa afirmar es que el motor carga
+  // TODOS los riesgos activos y ninguno inactivo, que es lo que esta prueba
+  // mide de verdad.
+  const ACTIVOS = db.prepare("SELECT COUNT(*) n FROM sod_risks WHERE active = 1").get().n;
+
+  test("el motor carga todos los riesgos activos del catálogo, y solo esos", () => {
+    assert.ok(ACTIVOS >= 21, `el catálogo tiene ${ACTIVOS} riesgos activos`);
+    assert.equal(RIESGOS.length, ACTIVOS);
+    assert.ok(RIESGOS.every(r => r.active !== 0));
   });
 
   test("cada riesgo SOD tiene funciones en los DOS lados", () => {
@@ -88,9 +98,13 @@ describe("el motor detecta cada combinación prohibida", () => {
     assert.deepEqual(sod.evaluateFunctionSet([]).map(r => r.code), []);
   });
 
-  test("tener TODAS las funciones dispara los veintiún riesgos", () => {
+  test("tener TODAS las funciones dispara TODOS los riesgos del catálogo", () => {
+    // Igual que arriba: el número sale del catálogo. Lo que se afirma es que
+    // no queda ni un riesgo que, teniéndolo todo, no se dispare —esos son las
+    // reglas muertas—.
     const todas = db.prepare("SELECT id FROM functions").all().map(f => f.id);
-    assert.equal(sod.evaluateFunctionSet(todas).length, 21);
+    const activos = db.prepare("SELECT COUNT(*) n FROM sod_risks WHERE active = 1").get().n;
+    assert.equal(sod.evaluateFunctionSet(todas).length, activos);
   });
 
   test("un riesgo desactivado deja de detectarse", () => {

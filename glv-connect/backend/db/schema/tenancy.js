@@ -122,10 +122,16 @@ module.exports = function tenancySchema(db, safeAlter) {
     db.prepare("UPDATE operations_spine SET organization_id = ? WHERE organization_id IS NULL")
       .run(glv.id);
 
-    // GLV tiene todos los módulos, por ser la organización propia.
-    const mods = db.prepare("SELECT code FROM modules").all();
-    const insM = db.prepare(`INSERT OR IGNORE INTO organization_modules
-      (organization_id, module_code, status) VALUES (?,?,'ACTIVO')`);
-    db.transaction(() => mods.forEach(m => insM.run(glv.id, m.code)))();
+    // La siembra de módulos para la organización propia NO se hace aquí.
+    //
+    // Se hacía, y concedía los módulos registrados hasta este punto del
+    // arranque: cualquier módulo que se registrara después quedaba fuera. El
+    // defecto se corregía solo en el segundo arranque, así que fallaba en una
+    // instalación nueva y funcionaba en la de desarrollo.
+    //
+    // Ahora hay dos defensas: moduleActive() reconoce a la organización
+    // PROPIA sin mirar la tabla, y la siembra corre al final de database.js,
+    // cuando ya están registrados todos los módulos. Las filas siguen
+    // existiendo porque la pantalla de suscripciones las muestra.
   }
 };

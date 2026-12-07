@@ -1,0 +1,404 @@
+"use strict";
+// Segunda pasada — EL NÚMERO PEGADO DEL PORTAPAPELES.
+//
+// En Colombia se escribe 1.234,56. En el sistema, casi todo el código lee los
+// números con `Number()`, que espera 1234.56. Las dos convenciones conviven
+// en la misma pantalla porque quien captura viene de una hoja de cálculo, de
+// un correo del proveedor o de un chat.
+//
+// El peligro no es que `Number("1.234,56")` falle: es que no falla siempre.
+//
+//     Number("2.500.000")  ->  NaN      (se rechaza: bien)
+//     Number("2.500")      ->  2.5      (se acepta: mil veces menos)
+//
+// Es decir: la cifra grande, la que más duele, se rechaza; y la mediana, que
+// es la que más se teclea, entra con tres órdenes de magnitud de menos. Eso
+// es lo peor de los dos mundos, porque enseña al usuario que "el sistema
+// avisa cuando está mal".
+//
+// `services/money.js` sí sabe resolverlo, y lo hace bien: conoce la moneda y
+// por tanto la convención del separador. Este archivo comprueba dos cosas
+// distintas:
+//
+//   1. Que los importes que entran por HTTP de verdad pasan por money.js
+//      (y nombra los que no).
+//   2. Que donde NO hay moneda —kilos, cabezas, toneladas— el sistema se
+//      niega a adivinar en lugar de elegir una lectura.
+
+const { test, before, after, describe } = require("node:test");
+const assert = require("node:assert/strict");
+
+process.env.DB_PATH = ":memory:";
+process.env.JWT_SECRET = "test-func2-formato";
+process.env.NODE_ENV = "test";
+
+const H = require("./helpers/func-harness");
+const db = H.db;
+const M = require("../services/money");
+
+let srv, call;
+before(async () => {
+  const s = await H.start(H.makeApp());
+  srv = s.server;
+  call = H.client(s.base);
+});
+after(() => srv.close());
+
+const ADMIN = H.seed("fmt_admin", "SUPER_ADMIN");
+
+function resolucion(prefijo = "FMT") {
+  const ex = db.prepare("SELECT id FROM fe_resolutions WHERE prefix = ?").get(prefijo);
+  if (ex) return ex.id;
+  return db.prepare(`INSERT INTO fe_resolutions
+    (resolution_no, prefix, number_from, number_to, current_number, valid_from, valid_until, active)
+    VALUES (?,?,1,100000,0,'2020-01-01','2099-12-31',1)`)
+    .run(`RES-${prefijo}`, prefijo).lastInsertRowid;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 1. LO QUE MONEY.JS DEFIENDE BIEN
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// Esto es una garantía que vale fijar: el motor de dinero resuelve la
+// ambigüedad con la convención de la moneda, no adivinando.
+
+describe("money.js lee las dos convenciones según la moneda", () => {
+  test("en pesos, 1.234,56 y 1234.56 son el mismo importe", () => {
+    assert.equal(M.toDecimal(M.fromDecimal("1.234,56", "COP")), 1234.56);
+    assert.equal(M.toDecimal(M.fromDecimal("1234.56", "COP")), 1234.56);
+    assert.equal(M.toDecimal(M.fromDecimal("1234,56", "COP")), 1234.56);
+  });
+
+  test("en dólares también, con la convención invertida", () => {
+    assert.equal(M.toDecimal(M.fromDecimal("1,234.56", "USD")), 1234.56);
+    assert.equal(M.toDecimal(M.fromDecimal("1.234,56", "USD")), 1234.56);
+  });
+
+  test("el caso ambiguo lo decide la moneda, que es lo único que puede decidirlo", () => {
+    // "1.500" en pesos es mil quinientos; en dólares es uno con cinco. No hay
+    // una respuesta universal, y por eso money.js pide la moneda.
+    assert.equal(M.toDecimal(M.fromDecimal("1.500", "COP")), 1500);
+    assert.equal(M.toDecimal(M.fromDecimal("1.500", "USD")), 1.5);
+  });
+
+  test("lo que no se puede leer como importe se rechaza, no se interpreta", () => {
+    for (const malo of ["mil quinientos", "1.2.3", "1.23.456", "$$", "1e5x"]) {
+      assert.throws(() => M.fromDecimal(malo, "COP"),
+        e => e.name === "MoneyError", `"${malo}" debería rechazarse`);
+    }
+  });
+
+  test("y por HTTP eso sale como 400 con el código, no como 500", async () => {
+    const r = await call("POST", "/einvoicing/preview", { token: ADMIN.token,
+      body: { lines: [{ description: "X", quantity: 1, unit_price: "mil pesos" }] } });
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.ok(String(r.body.error).startsWith("IMPORTE_"), r.body.error);
+  });
+
+  test("el precio unitario de la factura en pesos lee 1.234,56 correctamente", async () => {
+    const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+      resolutionId: resolucion(), clientName: "Formato SAS", currency: "COP",
+      issueDate: "2026-04-01",
+      lines: [{ description: "Servicio", quantity: 1, unit_price: "1.234,56", tax_rate: 0 }] }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.subtotal, 1234.56);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 2. LA ASIMETRÍA ENTRE EL PRECIO Y LA CANTIDAD
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("el precio y la cantidad no se leen con la misma convención", () => {
+  test("DEFECTO 44: el MISMO texto en dos casillas de la misma línea difiere mil veces",
+    async () => {
+      // `money.lineTotal` lee el precio con la convención de la MONEDA del
+      // documento y la cantidad con la convención por omisión del módulo, que
+      // es la del dólar. En una factura en pesos, "1.500" en el precio son
+      // mil quinientos y "1.500" en la cantidad es uno con cinco.
+      const precio = await call("POST", "/einvoicing/preview", { token: ADMIN.token,
+        body: { lines: [{ description: "X", quantity: 1, unit_price: "1.500" }] } });
+      const cantidad = await call("POST", "/einvoicing/preview", { token: ADMIN.token,
+        body: { lines: [{ description: "X", quantity: "1.500", unit_price: 1 }] } });
+      assert.equal(precio.status, 200, JSON.stringify(precio.body));
+      assert.equal(cantidad.status, 200, JSON.stringify(cantidad.body));
+      assert.equal(precio.body.subtotal, 1500);
+      assert.equal(cantidad.body.subtotal, 1.5);
+      // Quien captura no tiene forma de saber que las dos casillas de la misma
+      // línea hablan idiomas distintos.
+    });
+
+  test("las dos casillas deberían leer el mismo texto igual",
+    { skip: "defecto 44 de la segunda pasada" }, async () => {
+      const precio = await call("POST", "/einvoicing/preview", { token: ADMIN.token,
+        body: { lines: [{ description: "X", quantity: 1, unit_price: "1.500" }] } });
+      const cantidad = await call("POST", "/einvoicing/preview", { token: ADMIN.token,
+        body: { lines: [{ description: "X", quantity: "1.500", unit_price: 1 }] } });
+      assert.equal(precio.body.subtotal, cantidad.body.subtotal * 1000 / 1000);
+      assert.equal(precio.body.subtotal, cantidad.body.subtotal);
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 3. LOS IMPORTES QUE NO PASAN POR MONEY.JS
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("importes que entran por HTTP sin pasar por la aritmética de dinero", () => {
+  test("REPARADO: una retención tecleada en formato colombiano ya no se vuelve cero",
+    async () => {
+      // `Number(withholdings) || 0` convertía "1.234,56" en NaN y el `|| 0`
+      // lo volvía cero sin decir nada. El total salía MÁS alto de lo debido y
+      // la retención desaparecía del documento: el cliente la practica
+      // igualmente y la factura no cuadra con el pago.
+      const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+        resolutionId: resolucion(), clientName: "Retención SAS", currency: "COP",
+        issueDate: "2026-04-02", withholdings: "1.234,56",
+        lines: [{ description: "Servicio", quantity: 1, unit_price: 1000000, tax_rate: 0 }] }});
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      const d = db.prepare("SELECT withholdings, total FROM fe_documents WHERE id = ?")
+                  .get(r.body.id);
+      assert.equal(d.withholdings, 1234.56, "se leyó con la convención del peso");
+      assert.equal(d.total, 1000000 - 1234.56);
+    });
+
+  test("REPARADO: una retención ilegible se rechaza en lugar de valer cero", async () => {
+    const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+      resolutionId: resolucion(), clientName: "Retención Mala SAS", currency: "COP",
+      issueDate: "2026-04-03", withholdings: "cuatro mil",
+      lines: [{ description: "Servicio", quantity: 1, unit_price: 1000000 }] }});
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "WITHHOLDINGS_INVALID");
+  });
+
+  test("REPARADO: una retención negativa, que inflaba el total, se rechaza", async () => {
+    const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+      resolutionId: resolucion(), clientName: "Retención Negativa SAS", currency: "COP",
+      issueDate: "2026-04-04", withholdings: -500000,
+      lines: [{ description: "Servicio", quantity: 1, unit_price: 1000000 }] }});
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "WITHHOLDINGS_NEGATIVE");
+  });
+
+  test("una retención numérica normal sigue restando como antes", async () => {
+    const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+      resolutionId: resolucion(), clientName: "Retención Normal SAS", currency: "COP",
+      issueDate: "2026-04-05", withholdings: 50000,
+      lines: [{ description: "Servicio", quantity: 1, unit_price: 1000000, tax_rate: 19 }] }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const d = db.prepare("SELECT subtotal, taxes, withholdings, total FROM fe_documents WHERE id = ?")
+                .get(r.body.id);
+    assert.equal(d.total, d.subtotal + d.taxes - d.withholdings);
+  });
+
+  test("DEFECTO 45: la tasa de cambio del documento no se valida como número",
+    async () => {
+      // Solo se comprueba que exista (`!exchangeRate`). Un texto entra tal
+      // cual en la columna, y la conversión a pesos que se haga después con
+      // ese valor da NaN o cero según quién la haga.
+      const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+        resolutionId: resolucion(), clientName: "Divisa SAS", currency: "USD",
+        issueDate: "2026-04-06", exchangeRate: "cuatro mil doscientos",
+        lines: [{ description: "Servicio", quantity: 1, unit_price: 1000, tax_rate: 0 }] }});
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      const d = db.prepare("SELECT exchange_rate FROM fe_documents WHERE id = ?").get(r.body.id);
+      assert.equal(d.exchange_rate, "cuatro mil doscientos");
+      assert.ok(Number.isNaN(Number(d.exchange_rate)));
+    });
+
+  test("la tasa de cambio debería validarse como número positivo",
+    { skip: "defecto 45 de la segunda pasada" }, async () => {
+      const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+        resolutionId: resolucion(), clientName: "Divisa Mala SAS", currency: "USD",
+        issueDate: "2026-04-07", exchangeRate: "cuatro mil doscientos",
+        lines: [{ description: "Servicio", quantity: 1, unit_price: 1000 }] }});
+      assert.equal(r.status, 400);
+    });
+
+  test("DEFECTO 46: la TRM del costeo lee 3.900 como tres con nueve", async () => {
+    // `Number(trm)` con "3.900" da 3,9. La validación pide `> 0` y 3,9 lo
+    // cumple, así que el costeo entero se calcula con una tasa de cambio mil
+    // veces menor: el valor en aduana, el arancel, el IVA y el precio de
+    // venta salen todos divididos por mil, y el resultado es coherente
+    // consigo mismo, que es lo que lo vuelve indetectable a ojo.
+    const r = await call("POST", "/agro/costing", { token: ADMIN.token, body: {
+      fobUsdT: 420, freightUsdT: 55, incoterm: "FOB", trm: "3.900",
+      tariffPct: 5, vatPct: 19, marginPct: 12 }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.trm, 3.9);
+    assert.ok(r.body.sale_price_cop_t < 3000,
+      `precio de venta por tonelada: ${r.body.sale_price_cop_t} COP`);
+  });
+
+  test("una TRM con separador de miles debería rechazarse o leerse bien",
+    { skip: "defecto 46 de la segunda pasada" }, async () => {
+      const r = await call("POST", "/agro/costing", { token: ADMIN.token, body: {
+        fobUsdT: 420, freightUsdT: 55, incoterm: "FOB", trm: "3.900",
+        tariffPct: 5, vatPct: 19, marginPct: 12 }});
+      assert.ok(r.status === 400 || r.body.trm === 3900, JSON.stringify(r.body));
+    });
+
+  test("una TRM con separador repetido sí se rechaza hoy", async () => {
+    // `Number("4.215,73")` es NaN, y ahí sí salta. La inconsistencia es
+    // exactamente eso: el error se detecta o no según cuántos separadores
+    // lleve la cifra.
+    const r = await call("POST", "/agro/costing", { token: ADMIN.token, body: {
+      fobUsdT: 420, incoterm: "CIF", trm: "4.215,73" }});
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "TRM_REQUIRED");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 4. LAS CIFRAS SIN MONEDA: KILOS, CABEZAS, TONELADAS
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// Aquí money.js no puede ayudar porque no hay moneda con la que resolver la
+// ambigüedad. La única salida correcta es negarse a adivinar.
+
+describe("cifras sin moneda: el sistema se niega a adivinar", () => {
+  const dispatchBase = { carrier_name: "Transportes Formato", vehicle_plate: "FMT123",
+                         origin: "Cartagena", destination: "Medellín" };
+
+  test("REPARADO: un peso planeado escrito 2.500 ya no se guarda como 2,5", async () => {
+    const r = await call("POST", "/control-tower/dispatches", { token: ADMIN.token,
+      body: { ...dispatchBase, planned_kg: "2.500" } });
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "NUMERO_AMBIGUO");
+    assert.equal(r.body.field, "planned_kg");
+  });
+
+  test("REPARADO: un flete escrito 1.800.000 ya no se rechaza con un mensaje confuso",
+    async () => {
+      // Antes daba NO_ES_NUMERO, que es cierto pero no dice qué hacer. Ahora
+      // el error explica la ambigüedad y cómo escribirlo.
+      const r = await call("POST", "/control-tower/dispatches", { token: ADMIN.token,
+        body: { ...dispatchBase, planned_kg: 34000, freight_value: "1.800.000" } });
+      assert.equal(r.status, 400, JSON.stringify(r.body));
+      assert.equal(r.body.error, "NUMERO_AMBIGUO");
+      assert.match(r.body.detail, /separador de\s+miles/);
+    });
+
+  test("REPARADO: un importe con coma decimal también se rechaza con explicación",
+    async () => {
+      const r = await call("POST", "/control-tower/dispatches", { token: ADMIN.token,
+        body: { ...dispatchBase, planned_kg: "34000,5" } });
+      assert.equal(r.status, 400, JSON.stringify(r.body));
+      assert.equal(r.body.error, "NUMERO_AMBIGUO");
+    });
+
+  test("REPARADO: el anticipo y el flete, que se comparan entre sí, también", async () => {
+    // Era el caso más peligroso de los nueve: con flete "2.000" (leído 2) y
+    // anticipo "1.500" (leído 1,5), la comprobación «el anticipo no supera el
+    // flete» se cumple y el anticipo queda registrado por 1,5 pesos.
+    const r = await call("POST", "/control-tower/advances", { token: ADMIN.token, body: {
+      carrier_name: "Transportes Formato", freight_value: "2.000", advance_value: "1.500" }});
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "NUMERO_AMBIGUO");
+  });
+
+  test("REPARADO: las cabezas de ganado también se niegan a adivinar", async () => {
+    const r = await call("POST", "/livestock/lots", { token: ADMIN.token,
+      body: { species_code: "BOV_NOVILLO", head_count: "1.500", avg_weight_kg: 410 } });
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "NUMERO_AMBIGUO");
+    assert.equal(r.body.field, "head_count");
+  });
+
+  test("REPARADO: las toneladas del costeo guardado, también", async () => {
+    const r = await call("POST", "/agro/costings", { token: ADMIN.token, body: {
+      quantity_t: "1.500", fobUsdT: 420, incoterm: "CIF", trm: 4200 }});
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "NUMERO_AMBIGUO");
+  });
+
+  test("y las cifras escritas sin separador siguen entrando igual que antes", async () => {
+    const r = await call("POST", "/control-tower/dispatches", { token: ADMIN.token,
+      body: { ...dispatchBase, vehicle_plate: "FMT456",
+              planned_kg: 34000, freight_value: 1800000, sicetac_minimum: 1600000 } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const d = db.prepare("SELECT planned_kg, freight_value FROM ct_dispatches WHERE id = ?")
+                .get(r.body.id);
+    assert.equal(d.planned_kg, 34000);
+    assert.equal(d.freight_value, 1800000);
+  });
+
+  test("y un decimal con punto que NO se puede leer como miles entra sin problema",
+    async () => {
+      // "32.95" tiene dos dígitos detrás del punto y "32.9555" tiene cuatro:
+      // ninguno de los dos puede ser una agrupación de miles, así que no hay
+      // ambigüedad que resolver y pasan.
+      for (const q of ["32.95", "32.9555", "32", 32.955]) {
+        const r = await call("POST", "/agro/costings", { token: ADMIN.token, body: {
+          quantity_t: q, fobUsdT: 420, incoterm: "CIF", trm: 4200 }});
+        assert.equal(r.status, 200, `quantity_t ${q}: ${JSON.stringify(r.body)}`);
+      }
+    });
+
+  test("el precio de negarse a adivinar: un decimal de tres cifras también se rechaza",
+    async () => {
+      // "32.955" como texto es indistinguible de treinta y dos mil
+      // novecientos cincuenta y cinco. En toneladas lo primero es lo
+      // probable, y aun así se rechaza: la alternativa es que el mismo texto
+      // signifique una cosa en un campo y otra en el de al lado, que es
+      // justo el defecto 44. Quien lo necesite lo manda como NÚMERO
+      // —`32.955` sin comillas— y entra, porque un número de JSON no tiene
+      // convención de separadores que interpretar.
+      const texto = await call("POST", "/agro/costings", { token: ADMIN.token, body: {
+        quantity_t: "32.955", fobUsdT: 420, incoterm: "CIF", trm: 4200 }});
+      assert.equal(texto.status, 400);
+      assert.equal(texto.body.error, "NUMERO_AMBIGUO");
+
+      const numero = await call("POST", "/agro/costings", { token: ADMIN.token, body: {
+        quantity_t: 32.955, fobUsdT: 420, incoterm: "CIF", trm: 4200 }});
+      assert.equal(numero.status, 200, JSON.stringify(numero.body));
+      const c = db.prepare("SELECT quantity_t FROM agro_costings WHERE id = ?").get(numero.body.id);
+      assert.equal(Number(c.quantity_t), 32.955);
+    });
+
+  test("y un texto que no es número en absoluto sigue dando NO_ES_NUMERO", async () => {
+    // La reparación no debe tragarse el caso que ya funcionaba: distinguir
+    // «no es un número» de «es un número ambiguo» importa, porque el primero
+    // se corrige escribiendo una cifra y el segundo reescribiendo la misma.
+    const r = await call("POST", "/control-tower/dispatches", { token: ADMIN.token,
+      body: { ...dispatchBase, vehicle_plate: "FMT789", planned_kg: "mucho" } });
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "NO_ES_NUMERO");
+  });
+
+  test("DEFECTO 47: el pesaje de la torre de control sigue leyendo 2.500 como 2,5",
+    async () => {
+      // La reparación cubrió las nueve altas de `entityCreate`. El pesaje no
+      // pasa por ahí: `recordWeights` usa `Number(tareKg)` directo. Una tara
+      // de 2,5 kg para una tractomula no es creíble y nada la detiene, porque
+      // la única comprobación es que el bruto supere a la tara.
+      const d = await call("POST", "/control-tower/dispatches", { token: ADMIN.token,
+        body: { ...dispatchBase, vehicle_plate: "FMT321", planned_kg: 20000 } });
+      assert.equal(d.status, 200, JSON.stringify(d.body));
+      const r = await call("POST", `/control-tower/dispatches/${d.body.id}/weights`,
+        { token: ADMIN.token, body: { tareKg: "2.500", grossKg: 34000 } });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal(r.body.net_kg, 33997.5, "neto calculado sobre una tara de 2,5 kg");
+    });
+
+  test("el pesaje debería negarse a adivinar igual que las altas",
+    { skip: "defecto 47 de la segunda pasada" }, async () => {
+      const d = await call("POST", "/control-tower/dispatches", { token: ADMIN.token,
+        body: { ...dispatchBase, vehicle_plate: "FMT322", planned_kg: 20000 } });
+      const r = await call("POST", `/control-tower/dispatches/${d.body.id}/weights`,
+        { token: ADMIN.token, body: { tareKg: "2.500", grossKg: 34000 } });
+      assert.equal(r.status, 400);
+    });
+
+  test("DEFECTO 47: el tiquete de báscula del puerto, igual", async () => {
+    const v = db.prepare("INSERT INTO port_vehicles (plate) VALUES ('FMT999')")
+                .run().lastInsertRowid;
+    const visita = await call("POST", "/port-ops/visits", { token: ADMIN.token,
+      body: { vehicle_id: v, driver_name: "Formato" } });
+    const t = await call("POST", "/port-ops/tickets", { token: ADMIN.token, body: {
+      visit_id: visita.body.id, weigh_type: "TARA", weight_kg: "2.500" }});
+    assert.equal(t.status, 200, JSON.stringify(t.body));
+    const fila = db.prepare("SELECT first_weight_kg FROM weight_tickets WHERE id = ?")
+                   .get(t.body.id);
+    assert.equal(Number(fila.first_weight_kg), 2.5);
+  });
+});

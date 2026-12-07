@@ -158,10 +158,41 @@ function payloadHash(doc) {
 function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, clientNit,
                           issueDate, currency = "COP", exchangeRate, lines = [],
                           withholdings = 0, referencesId, referenceReason,
-                          operationRef, userId }) {
+                          operationRef, userId, idempotencyKey = null }) {
   if (!DOC_TYPES.includes(docType)) return { ok: false, error: "INVALID_DOC_TYPE", valid: DOC_TYPES };
   if (!clientName) return { ok: false, error: "CLIENT_NAME_REQUIRED" };
   if (!issueDate)  return { ok: false, error: "ISSUE_DATE_REQUIRED" };
+  // La fecha de emisión no se validaba de ninguna forma: cualquier texto
+  // entraba. Quien pega "15/03/2026" desde una hoja de cálculo —o teclea el
+  // día primero, que es como se escribe la fecha aquí— deja una factura
+  // electrónica con una fecha que la DIAN no admite y que el resto del
+  // sistema compara como texto ISO, así que el documento no aparece en
+  // ningún rango de fechas. Y para entonces ya consumió un consecutivo.
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(issueDate)) ||
+      Number.isNaN(Date.parse(`${issueDate}T00:00:00Z`))) {
+    return { ok: false, error: "ISSUE_DATE_INVALID",
+             detail: `La fecha de emisión debe ser AAAA-MM-DD, llegó "${issueDate}".` };
+  }
+  // La retención era el único importe del documento que NO pasaba por la
+  // aritmética de dinero: `Number(withholdings) || 0`. Una retención tecleada
+  // "1.234,56" da NaN y el `|| 0` la convierte en cero sin decir nada, así
+  // que el total queda MÁS alto de lo que debía y el cliente paga la
+  // retención dos veces. Una retención negativa, en cambio, inflaba el total.
+  if (withholdings !== undefined && withholdings !== null && withholdings !== "" &&
+      withholdings !== 0) {
+    let wh;
+    try {
+      wh = M.toDecimal(M.fromDecimal(withholdings, currency));
+    } catch {
+      return { ok: false, error: "WITHHOLDINGS_INVALID",
+               detail: `No se puede leer "${withholdings}" como importe de retención.` };
+    }
+    if (wh < 0) {
+      return { ok: false, error: "WITHHOLDINGS_NEGATIVE",
+               detail: "Una retención negativa suma al total en lugar de restar." };
+    }
+    withholdings = wh;
+  }
   if (!Array.isArray(lines)) {
     return { ok: false, error: "LINES_MUST_BE_ARRAY",
              detail: "Las líneas del documento deben venir como una lista." };
@@ -186,6 +217,39 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
                detail: "Solo se corrige un documento ya aceptado por la DIAN." };
     }
     if (!referenceReason) return { ok: false, error: "REFERENCE_REASON_REQUIRED" };
+  }
+
+  // Doble envío: la clave de idempotencia.
+  //
+  // El problema real, encontrado por la auditoría de errores humanos: un
+  // doble clic en "emitir factura" creaba DOS documentos, y numerar los dos
+  // gastaba dos consecutivos de la DIAN por una sola venta. Un consecutivo
+  // gastado solo se devuelve con una nota crédito.
+  //
+  // El primer intento de arreglo fue deduplicar por el CONTENIDO del
+  // documento, y estaba mal: dos ventas idénticas el mismo día son
+  // perfectamente legítimas, y el sistema las habría fundido en una. Veintiséis
+  // pruebas lo delataron de inmediato.
+  //
+  // La forma correcta es una clave que el cliente genera UNA VEZ por
+  // formulario abierto y reenvía en cada intento. Dos envíos del mismo
+  // formulario traen la misma clave; dos ventas distintas traen claves
+  // distintas, por idénticas que sean sus cifras. Es el patrón que este
+  // mismo sistema ya usa en cotizaciones y proveedores.
+  //
+  // Sin clave no se deduplica: adivinar sería volver al error anterior.
+  if (idempotencyKey) {
+    const previo = db.prepare(
+      "SELECT id, full_number, status FROM fe_documents WHERE idempotency_key = ?")
+      .get(String(idempotencyKey));
+
+    if (previo) {
+      return { ok: true, id: previo.id, deduplicated: true,
+               full_number: previo.full_number, status: previo.status,
+               detail: "Este formulario ya se había enviado. Se devuelve el " +
+                       "documento que creó, en lugar de crear otro y gastar un " +
+                       "consecutivo de la resolución." };
+    }
   }
 
   const t = computeTotals(lines, currency);
@@ -214,7 +278,8 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
 
   const doc = db.prepare("SELECT * FROM fe_documents WHERE id = ?").get(id);
   const hash = payloadHash({ ...doc, lines: t.lines });
-  db.prepare("UPDATE fe_documents SET payload_hash = ? WHERE id = ?").run(hash, id);
+  db.prepare("UPDATE fe_documents SET payload_hash = ?, idempotency_key = ? WHERE id = ?")
+    .run(hash, idempotencyKey ? String(idempotencyKey) : null, id);
 
   logEvent(id, "CREADO", null, `Documento ${docType} creado`);
   return { ok: true, id, ...t, total, payload_hash: hash };

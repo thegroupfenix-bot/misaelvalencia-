@@ -7,20 +7,18 @@ const db      = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const sst = require("../services/occupationalSafety");
-const { topeLimite } = require("./_helpers");
+const { topeLimite, audit } = require("./_helpers");
 
 const M = "sst";
 const ok  = (res, d = {}) => res.json({ ok: true, ...d });
 const bad = (res, code, extra = {}) => res.status(400).json({ ok: false, error: code, ...extra });
 
-const audit = (req, action, entity, id, details) => {
-  try {
-    db.prepare(`INSERT INTO audit_log (action, entity, entity_id, user_id, details, ip)
-                VALUES (?,?,?,?,?,?)`).run(action, entity, String(id ?? ""), req.user?.id ?? null,
-      details ? JSON.stringify(details) : null,
-      (req.headers["x-forwarded-for"] || req.ip || "").split(",")[0].trim());
-  } catch { /* la auditoría nunca bloquea */ }
-};
+// La bitácora la escribe el andamiaje común. Esta ruta tenía su propia copia
+// de `audit()`, idéntica a la de los otros cuatro módulos y con el mismo
+// defecto: insertaba en columnas que no existían y omitía `username`, que es
+// NOT NULL, así que la inserción fallaba siempre y el try/catch silencioso se
+// lo tragaba. Cinco copias del mismo error es lo que pasa cuando se duplica
+// una función en lugar de importarla.
 const clientIp = (req) => (req.headers["x-forwarded-for"] || req.ip || "").split(",")[0].trim();
 
 router.use(authenticate);

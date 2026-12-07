@@ -1,0 +1,578 @@
+"use strict";
+// Segunda pasada — CORREGIR DESPUÉS DE APROBAR, Y QUEDARSE A MEDIAS.
+//
+// Dos errores humanos distintos que acaban en el mismo sitio:
+//
+//   1. «Me equivoqué, lo corrijo». Alguien aprueba, cierra o emite, y
+//      después se da cuenta de que un dato estaba mal. Lo cambia. La
+//      pregunta no es si puede —a veces debe poder— sino si queda rastro de
+//      que lo hizo y de qué había antes.
+//
+//   2. «Se me cerró la sesión». Una operación de varios pasos —abrir
+//      expediente, aportar ocho evidencias, avanzar siete etapas— se
+//      interrumpe a la mitad. La pregunta es si lo que quedó a medias se
+//      puede retomar o si hay que empezar de nuevo, y si mientras tanto
+//      alguien lo ve y lo entiende.
+//
+// Lo que distingue un sistema usable de uno que no lo es no es impedir la
+// corrección: es dejar constancia. Un dato cambiado sin rastro es peor que un
+// dato equivocado, porque el equivocado se detecta al cuadrar y el cambiado
+// hace que el cuadre salga bien sobre una cifra falsa.
+
+const { test, before, after, describe } = require("node:test");
+const assert = require("node:assert/strict");
+
+process.env.DB_PATH = ":memory:";
+process.env.JWT_SECRET = "test-func2-aprobar";
+process.env.NODE_ENV = "test";
+
+const H = require("./helpers/func-harness");
+const db = H.db;
+
+let srv, call;
+before(async () => {
+  const s = await H.start(H.makeApp());
+  srv = s.server;
+  call = H.client(s.base);
+});
+after(() => srv.close());
+
+const ADMIN = H.seed("apr_admin", "SUPER_ADMIN");
+const DIR   = H.seed("apr_dir",   "DIRECTOR");
+const CFO   = H.seed("apr_cfo",   "CFO");
+
+function resolucion(prefijo = "APR") {
+  const ex = db.prepare("SELECT id FROM fe_resolutions WHERE prefix = ?").get(prefijo);
+  if (ex) return ex.id;
+  return db.prepare(`INSERT INTO fe_resolutions
+    (resolution_no, prefix, number_from, number_to, current_number, valid_from, valid_until, active)
+    VALUES (?,?,1,100000,0,'2020-01-01','2099-12-31',1)`)
+    .run(`RES-${prefijo}`, prefijo).lastInsertRowid;
+}
+
+// Abre un expediente y lo lleva hasta el cierre, aportando toda la evidencia
+// obligatoria. Devuelve su identificador.
+async function expedienteCerrado(cliente, abrePor = DIR, cierraPor = ADMIN) {
+  const op = await call("POST", "/operations-spine", { token: abrePor.token, body: {
+    operationKind: "IMPORTACION", clientName: cliente, product: "Urea granular",
+    quantity: 30, uom: "TM" }});
+  assert.equal(op.status, 200, JSON.stringify(op.body));
+  const evs = db.prepare(`SELECT stage_code, evidence_kind FROM operation_evidence
+    WHERE operation_id = ? AND mandatory = 1`).all(op.body.id);
+  for (const e of evs) {
+    await call("POST", `/operations-spine/${op.body.id}/evidence`, { token: abrePor.token,
+      body: { stageCode: e.stage_code, evidenceKind: e.evidence_kind } });
+  }
+  for (let i = 0; i < 12; i++) {
+    const av = await call("POST", `/operations-spine/${op.body.id}/advance`,
+      { token: abrePor.token });
+    if (av.status !== 200) break;
+  }
+  const cierre = await call("POST", `/operations-spine/${op.body.id}/close`,
+    { token: cierraPor.token });
+  assert.equal(cierre.status, 200, JSON.stringify(cierre.body));
+  return op.body.id;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 1. TOCAR UN EXPEDIENTE YA CERRADO
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("corregir un expediente después de cerrarlo", () => {
+  test("DEFECTO 53: se añade evidencia a una operación CERRADA, y sin rastro", async () => {
+    // El caso: se cierra el expediente y al día siguiente llega el
+    // certificado que faltaba. Quien lo recibe lo carga «para que quede
+    // completo». `provideEvidence` no mira el estado de la operación y no
+    // escribe en la bitácora, así que el expediente cerrado cambia de
+    // contenido y la bitácora sigue diciendo que el último movimiento fue el
+    // cierre.
+    const id = await expedienteCerrado("Cerrado y Tocado SAS");
+
+    // Una evidencia OPCIONAL que quedó sin aportar.
+    const opcional = db.prepare(`SELECT stage_code, evidence_kind FROM operation_evidence
+      WHERE operation_id = ? AND mandatory = 0 AND provided = 0 LIMIT 1`).get(id);
+    assert.ok(opcional, "hace falta una evidencia opcional sin aportar para medir esto");
+
+    const bitacoraAntes = db.prepare("SELECT COUNT(*) n FROM operation_log WHERE operation_id = ?")
+                            .get(id).n;
+    const r = await call("POST", `/operations-spine/${id}/evidence`, { token: DIR.token,
+      body: { stageCode: opcional.stage_code, evidenceKind: opcional.evidence_kind,
+              notes: "Llegó después del cierre" } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+
+    const op = db.prepare("SELECT status FROM operations_spine WHERE id = ?").get(id);
+    assert.equal(op.status, "CERRADA", "la operación sigue cerrada y acaba de cambiar");
+
+    const bitacoraDespues = db.prepare("SELECT COUNT(*) n FROM operation_log WHERE operation_id = ?")
+                              .get(id).n;
+    assert.equal(bitacoraDespues, bitacoraAntes,
+      "la bitácora del expediente no registra el cambio posterior al cierre");
+  });
+
+  test("aportar evidencia a una operación cerrada debería bloquearse o quedar registrado",
+    { skip: "defecto 53 de la segunda pasada" }, async () => {
+      const id = await expedienteCerrado("Cerrado Protegido SAS");
+      const opcional = db.prepare(`SELECT stage_code, evidence_kind FROM operation_evidence
+        WHERE operation_id = ? AND mandatory = 0 AND provided = 0 LIMIT 1`).get(id);
+      const antes = db.prepare("SELECT COUNT(*) n FROM operation_log WHERE operation_id = ?")
+                      .get(id).n;
+      const r = await call("POST", `/operations-spine/${id}/evidence`, { token: DIR.token,
+        body: { stageCode: opcional.stage_code, evidenceKind: opcional.evidence_kind } });
+      const despues = db.prepare("SELECT COUNT(*) n FROM operation_log WHERE operation_id = ?")
+                        .get(id).n;
+      // Una de las dos: 409 porque está cerrada, o 200 con línea de bitácora.
+      assert.ok(r.status === 409 || despues > antes, JSON.stringify(r.body));
+    });
+
+  test("DEFECTO 54: se vincula una pieza nueva a una operación CERRADA", async () => {
+    const id = await expedienteCerrado("Vínculo Tardío SAS");
+    const r = await call("POST", `/operations-spine/${id}/link`, { token: DIR.token,
+      body: { moduleCode: "einvoicing", entity: "fe_documents", entityId: 4242 } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const n = db.prepare(`SELECT COUNT(*) n FROM operation_links
+      WHERE operation_id = ? AND entity_id = 4242`).get(id).n;
+    assert.equal(n, 1, "el expediente cerrado admite piezas nuevas");
+  });
+
+  test("lo que SÍ se defiende: una operación cerrada no avanza ni se vuelve a cerrar",
+    async () => {
+      const id = await expedienteCerrado("Cerrado Firme SAS");
+      const av = await call("POST", `/operations-spine/${id}/advance`, { token: DIR.token });
+      assert.equal(av.status, 400, JSON.stringify(av.body));
+      assert.equal(av.body.error, "OPERATION_NOT_OPEN");
+      const ci = await call("POST", `/operations-spine/${id}/close`, { token: ADMIN.token });
+      assert.equal(ci.body.error, "ALREADY_CLOSED");
+    });
+
+  test("lo que SÍ se defiende: quien abre no cierra, y queda dicho por qué", async () => {
+    const op = await call("POST", "/operations-spine", { token: DIR.token, body: {
+      operationKind: "IMPORTACION", clientName: "Autocierre SAS", product: "Urea" }});
+    const evs = db.prepare(`SELECT stage_code, evidence_kind FROM operation_evidence
+      WHERE operation_id = ? AND mandatory = 1`).all(op.body.id);
+    for (const e of evs) {
+      await call("POST", `/operations-spine/${op.body.id}/evidence`, { token: DIR.token,
+        body: { stageCode: e.stage_code, evidenceKind: e.evidence_kind } });
+    }
+    for (let i = 0; i < 12; i++) {
+      const av = await call("POST", `/operations-spine/${op.body.id}/advance`, { token: DIR.token });
+      if (av.status !== 200) break;
+    }
+    const r = await call("POST", `/operations-spine/${op.body.id}/close`, { token: DIR.token });
+    assert.equal(r.status, 409, JSON.stringify(r.body));
+    assert.equal(r.body.error, "SELF_CLOSE_FORBIDDEN");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 2. TOCAR UNA FACTURA YA NUMERADA O ACEPTADA
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("corregir una factura después de numerarla", () => {
+  test("lo que SÍ se defiende: una factura numerada no se vuelve a numerar", async () => {
+    const d = await call("POST", "/einvoicing", { token: CFO.token, body: {
+      resolutionId: resolucion(), clientName: "Numerada SAS", currency: "COP",
+      issueDate: "2026-06-01",
+      lines: [{ description: "Urea", quantity: 10, unit_price: 1800000, tax_rate: 0 }] }});
+    const n = await call("POST", `/einvoicing/${d.body.id}/number`, { token: CFO.token });
+    assert.equal(n.status, 200, JSON.stringify(n.body));
+    const otra = await call("POST", `/einvoicing/${d.body.id}/number`, { token: CFO.token });
+    assert.equal(otra.body.error, "NOT_IN_DRAFT");
+  });
+
+  test("lo que SÍ se defiende: una factura no salta de borrador a aceptada", async () => {
+    const d = await call("POST", "/einvoicing", { token: CFO.token, body: {
+      resolutionId: resolucion(), clientName: "Salto SAS", currency: "COP",
+      issueDate: "2026-06-02",
+      lines: [{ description: "Urea", quantity: 10, unit_price: 1800000 }] }});
+    const r = await call("POST", `/einvoicing/${d.body.id}/transition`, { token: CFO.token,
+      body: { toStatus: "ACEPTADA_DIAN" } });
+    assert.equal(r.status, 409, JSON.stringify(r.body));
+    assert.equal(r.body.error, "INVALID_TRANSITION");
+  });
+
+  test("DEFECTO 55: la huella del documento NO se recalcula, así que no detecta un cambio",
+    async () => {
+      // `payload_hash` es la huella del contenido: tipo, NIT, fecha, líneas y
+      // total. Existe para poder demostrar que lo que se envió a la DIAN es
+      // lo que está guardado. Pero solo se calcula al crear: si alguien
+      // cambia una línea por SQL —o un endpoint futuro lo hace— la huella
+      // sigue siendo la del contenido viejo y el sistema no lo nota.
+      const d = await call("POST", "/einvoicing", { token: CFO.token, body: {
+        resolutionId: resolucion(), clientName: "Huella SAS", currency: "COP",
+        issueDate: "2026-06-03",
+        lines: [{ description: "Urea", quantity: 10, unit_price: 1800000, tax_rate: 0 }] }});
+      const antes = db.prepare("SELECT payload_hash FROM fe_documents WHERE id = ?")
+                      .get(d.body.id).payload_hash;
+
+      db.prepare("UPDATE fe_document_lines SET unit_price = 1 WHERE document_id = ?")
+        .run(d.body.id);
+
+      const despues = db.prepare("SELECT payload_hash FROM fe_documents WHERE id = ?")
+                        .get(d.body.id).payload_hash;
+      assert.equal(despues, antes,
+        "el contenido cambió y la huella que debería delatarlo no se mueve");
+
+      // Y no hay ningún endpoint que compare la huella con el contenido.
+      const ver = await call("GET", `/einvoicing/${d.body.id}`, { token: CFO.token });
+      assert.equal(ver.status, 200);
+      assert.equal(ver.body.lines[0].unit_price, 1);
+      assert.equal(ver.body.document.payload_hash, antes);
+    });
+
+  test("debería existir forma de comprobar que la huella corresponde al contenido",
+    { skip: "defecto 55 de la segunda pasada" }, async () => {
+      const d = await call("POST", "/einvoicing", { token: CFO.token, body: {
+        resolutionId: resolucion(), clientName: "Huella Verificada SAS", currency: "COP",
+        issueDate: "2026-06-04",
+        lines: [{ description: "Urea", quantity: 10, unit_price: 1800000 }] }});
+      const ver = await call("GET", `/einvoicing/${d.body.id}`, { token: CFO.token });
+      assert.ok("payload_hash_valid" in ver.body.document ||
+                "integrity" in ver.body.document,
+        "la consulta debería decir si la huella cuadra con el contenido");
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 3. TOCAR UN PERMISO, UN HALLAZGO O UN DOCUMENTO YA APROBADO
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("corregir después de aprobar, en los módulos de cumplimiento", () => {
+  test("lo que SÍ se defiende: un permiso cerrado no se vuelve a cerrar", async () => {
+    const p = await call("POST", "/sst/permits", { token: ADMIN.token, body: {
+      permit_type: "TRABAJO_CALIENTE", task: "Soldadura de baranda",
+      valid_from: "2026-07-01T07:00", valid_until: "2026-07-01T15:00",
+      hot_work_guard: "Carlos Pérez" }});
+    assert.equal(p.status, 200, JSON.stringify(p.body));
+    const a = await call("POST", `/sst/permits/${p.body.id}/close`, { token: ADMIN.token });
+    assert.equal(a.status, 200, JSON.stringify(a.body));
+    const b = await call("POST", `/sst/permits/${p.body.id}/close`, { token: ADMIN.token });
+    assert.equal(b.status, 400, JSON.stringify(b.body));
+    assert.equal(b.body.error, "NOT_OPEN");
+  });
+
+  test("DEFECTO 56: un permiso CERRADO se puede anular después, y queda sin cerrar",
+    async () => {
+      // `cancel` no mira el estado. Un permiso cerrado —el trabajo ya se hizo
+      // y se firmó la constancia— pasa a ANULADO, que es el estado de lo que
+      // nunca se ejecutó. El registro del trabajo realizado desaparece.
+      const p = await call("POST", "/sst/permits", { token: ADMIN.token, body: {
+        permit_type: "TRABAJO_CALIENTE", task: "Corte de tubería",
+        valid_from: "2026-07-02T07:00", valid_until: "2026-07-02T15:00",
+        hot_work_guard: "Ana Gómez" }});
+      await call("POST", `/sst/permits/${p.body.id}/close`, { token: ADMIN.token });
+      const r = await call("POST", `/sst/permits/${p.body.id}/cancel`, { token: ADMIN.token,
+        body: { reason: "Me equivoqué de permiso" } });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      const fila = db.prepare("SELECT status, closed_at FROM sst_work_permits WHERE id = ?")
+                     .get(p.body.id);
+      assert.equal(fila.status, "ANULADO");
+      assert.ok(fila.closed_at, "sigue teniendo fecha de cierre: anulado Y cerrado a la vez");
+    });
+
+  test("anular un permiso ya cerrado debería bloquearse",
+    { skip: "defecto 56 de la segunda pasada" }, async () => {
+      const p = await call("POST", "/sst/permits", { token: ADMIN.token, body: {
+        permit_type: "TRABAJO_CALIENTE", task: "Corte 2",
+        valid_from: "2026-07-03T07:00", valid_until: "2026-07-03T15:00",
+        hot_work_guard: "Ana Gómez" }});
+      await call("POST", `/sst/permits/${p.body.id}/close`, { token: ADMIN.token });
+      const r = await call("POST", `/sst/permits/${p.body.id}/cancel`, { token: ADMIN.token,
+        body: { reason: "x" } });
+      assert.equal(r.status, 400);
+    });
+
+  test("al menos la anulación deja rastro de quién y por qué", async () => {
+    // Lo que sí está bien: el motivo es obligatorio y queda guardado, y la
+    // acción entra en la bitácora de auditoría.
+    const p = await call("POST", "/sst/permits", { token: ADMIN.token, body: {
+      permit_type: "TRABAJO_CALIENTE", task: "Soldadura 3",
+      valid_from: "2026-07-04T07:00", valid_until: "2026-07-04T15:00",
+      hot_work_guard: "Luis" }});
+    const sin = await call("POST", `/sst/permits/${p.body.id}/cancel`, { token: ADMIN.token,
+      body: {} });
+    assert.equal(sin.status, 400);
+    assert.equal(sin.body.error, "REASON_REQUIRED");
+
+    await call("POST", `/sst/permits/${p.body.id}/cancel`, { token: ADMIN.token,
+      body: { reason: "El andamio no estaba certificado" } });
+    const fila = db.prepare("SELECT cancel_reason FROM sst_work_permits WHERE id = ?")
+                   .get(p.body.id);
+    assert.equal(fila.cancel_reason, "El andamio no estaba certificado");
+    const rastro = db.prepare(`SELECT COUNT(*) n FROM audit_log
+      WHERE action = 'SST_PERMIT_CANCEL' AND entity_id = ?`).get(String(p.body.id)).n;
+    assert.ok(rastro >= 1, "la anulación está en la bitácora");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 3 bis. «¿QUEDA RASTRO?» — LA BITÁCORA QUE NO ESCRIBÍA NADA
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// Toda la pregunta de este archivo —si alguien corrige un dato después de
+// aprobar, ¿queda rastro?— depende de que la bitácora funcione. No
+// funcionaba.
+//
+// `routes/_helpers.js` tiene un `audit()` que escribe en
+// `(action, entity, entity_id, user_id, details, ip)`. Cuatro de esas seis
+// columnas no existían en `audit_log`, y `username` es NOT NULL y no se
+// enviaba. La inserción fallaba en todas las llamadas y el try/catch
+// silencioso —puesto a propósito, para que la bitácora no bloquee una
+// operación— se lo tragaba sin un mensaje.
+//
+// El resultado: once módulos creían dejar rastro y no dejaban ninguno, y la
+// pantalla de auditoría los mostraba vacíos sin decir por qué. Y cinco rutas
+// más tenían su propia copia del mismo `audit()` con el mismo defecto.
+//
+// Es la forma más pura del hallazgo que se buscaba en esta pasada: el sistema
+// no falla, responde 200, y no guarda lo que dice guardar.
+
+describe("la bitácora de auditoría registra de verdad", () => {
+  const actuacion = (accion) =>
+    db.prepare("SELECT COUNT(*) n FROM audit_log WHERE action = ?").get(accion).n;
+
+  test("REPARADO: la tabla tiene las columnas que los módulos escriben", () => {
+    const cols = db.prepare("PRAGMA table_info(audit_log)").all().map(c => c.name);
+    for (const c of ["username", "action", "entity", "entity_id", "user_id", "details", "ip"]) {
+      assert.ok(cols.includes(c), `falta la columna ${c}`);
+    }
+  });
+
+  test("REPARADO: abrir una operación deja línea, con quién y con qué", async () => {
+    const antes = actuacion("OPERACION_ABIERTA");
+    const op = await call("POST", "/operations-spine", { token: DIR.token, body: {
+      operationKind: "IMPORTACION", clientName: "Con Rastro SAS", product: "Urea" }});
+    assert.equal(op.status, 200, JSON.stringify(op.body));
+    assert.equal(actuacion("OPERACION_ABIERTA"), antes + 1);
+
+    const fila = db.prepare(`SELECT * FROM audit_log WHERE action = 'OPERACION_ABIERTA'
+                               ORDER BY id DESC LIMIT 1`).get();
+    assert.equal(fila.username, DIR.username, "queda QUIÉN");
+    assert.equal(fila.user_id, DIR.id);
+    assert.equal(fila.entity, "operations_spine");
+    assert.equal(fila.entity_id, String(op.body.id), "y SOBRE QUÉ");
+    assert.equal(JSON.parse(fila.details).code, op.body.operation_code);
+  });
+
+  test("REPARADO: y cada módulo que usaba el andamiaje escribe igual", async () => {
+    // Una por módulo, de los que pasaron a usar el `audit()` compartido.
+    const casos = [];
+
+    const d = await call("POST", "/control-tower/dispatches", { token: ADMIN.token, body: {
+      carrier_name: "T", vehicle_plate: "APR500", origin: "A", destination: "B" }});
+    assert.equal(d.status, 200, JSON.stringify(d.body));
+    casos.push(["CT_DESPACHO_CREADO", d.body.id]);
+
+    const fe = await call("POST", "/einvoicing", { token: CFO.token, body: {
+      resolutionId: resolucion(), clientName: "Rastro FE SAS", currency: "COP",
+      issueDate: "2026-08-01",
+      lines: [{ description: "Urea", quantity: 1, unit_price: 100000 }] }});
+    assert.equal(fe.status, 200, JSON.stringify(fe.body));
+    casos.push(["FE_DOCUMENTO_CREADO", fe.body.id]);
+
+    const lo = await call("POST", "/livestock/lots", { token: ADMIN.token, body: {
+      species_code: "BOV_NOVILLO", head_count: 50, avg_weight_kg: 400 }});
+    assert.equal(lo.status, 200, JSON.stringify(lo.body));
+
+    const mg = await call("POST", "/management/findings", { token: ADMIN.token, body: {
+      description: "Rastro de hallazgo" }});
+    assert.equal(mg.status, 200, JSON.stringify(mg.body));
+    casos.push(["MG_HALLAZGO_ABIERTO", mg.body.id]);
+
+    const ag = await call("POST", "/agro/costings", { token: ADMIN.token, body: {
+      quantity_t: 25, fobUsdT: 420, incoterm: "CIF", trm: 4200 }});
+    assert.equal(ag.status, 200, JSON.stringify(ag.body));
+    casos.push(["AGRO_COSTEO_GUARDADO", ag.body.id]);
+
+    for (const [accion, id] of casos) {
+      const n = db.prepare(`SELECT COUNT(*) n FROM audit_log
+        WHERE action = ? AND entity_id = ?`).get(accion, String(id)).n;
+      assert.equal(n, 1, `${accion} no quedó en la bitácora`);
+    }
+  });
+
+  test("REPARADO: el permiso de trabajo de SST, que tenía su propia copia del defecto",
+    async () => {
+      const p = await call("POST", "/sst/permits", { token: ADMIN.token, body: {
+        permit_type: "TRABAJO_CALIENTE", task: "Rastro de soldadura",
+        valid_from: "2026-08-02T07:00", valid_until: "2026-08-02T15:00",
+        hot_work_guard: "Vigía" }});
+      assert.equal(p.status, 200, JSON.stringify(p.body));
+      const n = db.prepare(`SELECT COUNT(*) n FROM audit_log
+        WHERE action = 'SST_PERMIT_ISSUE' AND entity_id = ?`).get(String(p.body.id)).n;
+      assert.equal(n, 1);
+    });
+
+  test("REPARADO: y la consulta del visor de auditoría ya los devuelve", () => {
+    // La misma consulta que hace `GET /audit`: filtro por acción y orden
+    // descendente. Antes devolvía cero filas de todos los módulos nuevos.
+    const rows = db.prepare(`SELECT * FROM audit_log WHERE action LIKE ?
+                               ORDER BY ts DESC LIMIT 500`).all("%OPERACION%");
+    assert.ok(rows.some(x => x.action === "OPERACION_ABIERTA"),
+      "la pantalla de auditoría no veía ninguna acción de los módulos nuevos");
+    // Y traen los campos que la pantalla muestra.
+    const fila = rows.find(x => x.action === "OPERACION_ABIERTA");
+    for (const k of ["ts", "username", "action", "ip"]) {
+      assert.ok(k in fila, `la fila no trae ${k}`);
+    }
+  });
+
+  test("y la bitácora sigue sin poder bloquear una operación", async () => {
+    // La garantía que NO se debe perder al repararlo: si la bitácora falla,
+    // la operación continúa. Se comprueba con un `details` que no se puede
+    // serializar —una referencia circular hace fallar `JSON.stringify`— sobre
+    // una ruta que audita.
+    const { audit } = require("../routes/_helpers");
+    const circular = {};
+    circular.yo = circular;
+    assert.doesNotThrow(() =>
+      audit({ user: { id: 1, username: "x" }, headers: {}, ip: "" },
+            "PRUEBA_CIRCULAR", "nada", 1, circular));
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 4. LA SESIÓN QUE SE CAE A MITAD DE UNA OPERACIÓN DE VARIOS PASOS
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("una operación de varios pasos interrumpida a la mitad", () => {
+  test("el expediente a medias se puede retomar: nada queda bloqueado", async () => {
+    // Esta es la garantía importante, y el sistema la cumple: cada paso es una
+    // petición completa en su propia transacción, así que lo que se alcanzó a
+    // guardar está guardado y lo que no, no. No hay un estado intermedio del
+    // que no se pueda salir.
+    const op = await call("POST", "/operations-spine", { token: DIR.token, body: {
+      operationKind: "IMPORTACION", clientName: "Interrumpida SAS", product: "Urea" }});
+    const evs = db.prepare(`SELECT stage_code, evidence_kind FROM operation_evidence
+      WHERE operation_id = ? AND mandatory = 1 AND stage_code = 'CLIENTE_KYC'`).all(op.body.id);
+
+    // Se aporta la primera evidencia y «se cae la sesión» a la mitad.
+    await call("POST", `/operations-spine/${op.body.id}/evidence`, { token: DIR.token,
+      body: { stageCode: evs[0].stage_code, evidenceKind: evs[0].evidence_kind } });
+
+    // Otra persona —o la misma al volver a entrar— ve exactamente qué falta.
+    const prep = await call("GET", `/operations-spine/${op.body.id}/readiness/CLIENTE_KYC`,
+      { token: CFO.token });
+    assert.equal(prep.status, 200, JSON.stringify(prep.body));
+    assert.equal(prep.body.provided, 1);
+    assert.ok(prep.body.missing_mandatory.length >= 0);
+
+    // Y el panorama lo muestra como bloqueado con el nombre de lo que falta,
+    // que es lo que convierte un trabajo a medias en un trabajo retomable.
+    const pan = await call("GET", "/operations-spine/overview", { token: DIR.token });
+    const mia = pan.body.operations.find(o => o.id === op.body.id);
+    assert.ok(mia, "la operación a medias aparece en el panorama");
+    if (!prep.body.can_advance) {
+      assert.equal(mia.blocked, true);
+      assert.ok(mia.missing.length > 0, "y dice qué falta, por su nombre");
+    }
+  });
+
+  test("la bitácora deja ver hasta dónde se llegó", async () => {
+    const op = await call("POST", "/operations-spine", { token: DIR.token, body: {
+      operationKind: "IMPORTACION", clientName: "Bitácora Parcial SAS", product: "Urea" }});
+    const evs = db.prepare(`SELECT stage_code, evidence_kind FROM operation_evidence
+      WHERE operation_id = ? AND mandatory = 1 AND stage_code = 'CLIENTE_KYC'`).all(op.body.id);
+    for (const e of evs) {
+      await call("POST", `/operations-spine/${op.body.id}/evidence`, { token: DIR.token,
+        body: { stageCode: e.stage_code, evidenceKind: e.evidence_kind } });
+    }
+    await call("POST", `/operations-spine/${op.body.id}/advance`, { token: DIR.token });
+    const log = await call("GET", `/operations-spine/${op.body.id}/log`, { token: DIR.token });
+    assert.equal(log.status, 200);
+    const tipos = log.body.log.map(l => l.event_kind);
+    assert.ok(tipos.includes("APERTURA"));
+    assert.ok(tipos.includes("AVANCE"));
+  });
+
+  test("DEFECTO 57: el paso de aportar evidencia no entra en la bitácora del expediente",
+    async () => {
+      // La bitácora tiene APERTURA, AVANCE y CIERRE. Aportar evidencia —que
+      // es el acto por el que alguien se hace responsable de un documento— no
+      // deja línea. Queda en `operation_evidence.provided_by`, que es un
+      // campo que se sobreescribe, no un histórico: si la evidencia se
+      // reemplaza no queda quién la había aportado antes.
+      const op = await call("POST", "/operations-spine", { token: DIR.token, body: {
+        operationKind: "IMPORTACION", clientName: "Sin Rastro de Evidencia SAS",
+        product: "Urea" }});
+      const e = db.prepare(`SELECT stage_code, evidence_kind FROM operation_evidence
+        WHERE operation_id = ? AND stage_code = 'CLIENTE_KYC' LIMIT 1`).get(op.body.id);
+      const antes = db.prepare("SELECT COUNT(*) n FROM operation_log WHERE operation_id = ?")
+                      .get(op.body.id).n;
+      await call("POST", `/operations-spine/${op.body.id}/evidence`, { token: DIR.token,
+        body: { stageCode: e.stage_code, evidenceKind: e.evidence_kind } });
+      const despues = db.prepare("SELECT COUNT(*) n FROM operation_log WHERE operation_id = ?")
+                        .get(op.body.id).n;
+      assert.equal(despues, antes);
+
+      // La acción SÍ está en la bitácora GENERAL de auditoría; lo que no está
+      // es en la bitácora del expediente, que es la que mira quien retoma.
+      const aud = db.prepare(`SELECT COUNT(*) n FROM audit_log
+        WHERE action = 'EVIDENCIA_APORTADA'`).get().n;
+      assert.ok(aud >= 1, "en la bitácora general sí queda");
+    });
+
+  test("aportar evidencia debería dejar línea en la bitácora del expediente",
+    { skip: "defecto 57 de la segunda pasada" }, async () => {
+      const op = await call("POST", "/operations-spine", { token: DIR.token, body: {
+        operationKind: "IMPORTACION", clientName: "Rastro Completo SAS", product: "Urea" }});
+      const e = db.prepare(`SELECT stage_code, evidence_kind FROM operation_evidence
+        WHERE operation_id = ? AND stage_code = 'CLIENTE_KYC' LIMIT 1`).get(op.body.id);
+      const antes = db.prepare("SELECT COUNT(*) n FROM operation_log WHERE operation_id = ?")
+                      .get(op.body.id).n;
+      await call("POST", `/operations-spine/${op.body.id}/evidence`, { token: DIR.token,
+        body: { stageCode: e.stage_code, evidenceKind: e.evidence_kind } });
+      const despues = db.prepare("SELECT COUNT(*) n FROM operation_log WHERE operation_id = ?")
+                        .get(op.body.id).n;
+      assert.ok(despues > antes);
+    });
+
+  test("un costeo interrumpido no deja líneas huérfanas", async () => {
+    // El guardado del costeo mete la cabecera y sus renglones; los renglones
+    // van dentro de una transacción. Si algo falla a mitad, no queda un
+    // costeo con la mitad de sus conceptos, que es lo que haría imposible
+    // auditarlo.
+    const r = await call("POST", "/agro/costings", { token: ADMIN.token, body: {
+      quantity_t: 30, fobUsdT: 420, freightUsdT: 55, incoterm: "FOB",
+      trm: 4200, tariffPct: 5, vatPct: 19, portCostCopT: 50000 }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const lineas = db.prepare("SELECT COUNT(*) n FROM agro_costing_lines WHERE costing_id = ?")
+                     .get(r.body.id).n;
+    assert.ok(lineas >= 4, `el costeo guardó ${lineas} renglones`);
+    const huerfanas = db.prepare(`SELECT COUNT(*) n FROM agro_costing_lines l
+      LEFT JOIN agro_costings c ON c.id = l.costing_id WHERE c.id IS NULL`).get().n;
+    assert.equal(huerfanas, 0);
+  });
+
+  test("DEFECTO 58: un despacho abandonado en el primer estado no se distingue de uno activo",
+    async () => {
+      // Quien abre el despacho y no sigue deja una fila en el estado inicial.
+      // No hay antigüedad ni alerta: el listado los muestra igual que los
+      // despachos vivos, y el tablero de la torre de control cuenta los dos.
+      const d = await call("POST", "/control-tower/dispatches", { token: ADMIN.token, body: {
+        carrier_name: "Transportes Abandono", vehicle_plate: "APR001",
+        origin: "Cartagena", destination: "Bogotá", planned_kg: 34000 }});
+      assert.equal(d.status, 200, JSON.stringify(d.body));
+      const l = await call("GET", "/control-tower/dispatches", { token: ADMIN.token });
+      assert.equal(l.status, 200);
+      const mio = l.body.dispatches.find(x => x.id === d.body.id);
+      assert.ok(mio);
+      // Ni `days_in_state`, ni `stale`, ni nada que diga que lleva ahí parado.
+      assert.ok(!("days_in_state" in mio) && !("stale" in mio),
+        "el listado no expone antigüedad en el estado");
+    });
+
+  test("el panorama de la columna vertebral SÍ expone la antigüedad, que es el contraste",
+    async () => {
+      // El mismo problema resuelto bien en otro módulo: `overview` calcula
+      // `days_open` y ordena por él, así que lo abandonado sube solo.
+      const r = await call("GET", "/operations-spine/overview", { token: DIR.token });
+      assert.equal(r.status, 200);
+      assert.ok(r.body.operations.length > 0);
+      for (const o of r.body.operations) {
+        assert.ok(typeof o.days_open === "number", "cada operación trae su antigüedad");
+      }
+      const dias = r.body.operations.map(o => o.days_open);
+      assert.deepEqual(dias, [...dias].sort((a, b) => b - a),
+        "y vienen ordenadas de la más vieja a la más nueva");
+    });
+});

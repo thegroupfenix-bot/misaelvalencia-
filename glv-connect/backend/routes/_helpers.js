@@ -12,11 +12,25 @@ const ok  = (res, d = {}) => res.json({ ok: true, ...d });
 const bad = (res, code, extra = {}) => res.status(400).json({ ok: false, error: code, ...extra });
 
 // La auditoría nunca bloquea una operación: va en try/catch silencioso.
+//
+// Ese try/catch es correcto —no se detiene un despacho porque falle la
+// bitácora— pero durante mucho tiempo estuvo tapando que la inserción
+// fallaba en TODAS las llamadas: `entity`, `entity_id`, `user_id` y `details`
+// no existían en `audit_log`, y `username` es NOT NULL y no se enviaba. Once
+// módulos creían estar dejando rastro y no dejaban ninguno.
+//
+// Las columnas se añadieron en `db/database.js`. Aquí se completan los dos
+// campos que la tabla ya exigía y que el visor de auditoría usa para filtrar:
+// `username`, que es obligatorio, y `doc_id`, que es por donde se busca una
+// entidad concreta en `GET /audit?doc_id=`.
 function audit(req, action, entity, id, details) {
   try {
-    db.prepare(`INSERT INTO audit_log (action, entity, entity_id, user_id, details, ip)
-                VALUES (?,?,?,?,?,?)`)
-      .run(action, entity, String(id ?? ""), req.user?.id ?? null,
+    const ref = String(id ?? "");
+    db.prepare(`INSERT INTO audit_log
+                  (username, action, entity, entity_id, doc_id, user_id, details, ip)
+                VALUES (?,?,?,?,?,?,?,?)`)
+      .run(req.user?.username ?? "sistema", action, entity, ref, ref,
+           req.user?.id ?? null,
            details ? JSON.stringify(details) : null,
            (req.headers["x-forwarded-for"] || req.ip || "").split(",")[0].trim());
   } catch { /* la auditoría nunca bloquea */ }

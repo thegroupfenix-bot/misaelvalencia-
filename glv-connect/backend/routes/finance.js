@@ -3,6 +3,7 @@ const db = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { ensureFinanceSchema } = require("../utils/financeSchema");
+const M = require("../services/money");
 
 const router = express.Router();
 ensureFinanceSchema(db);
@@ -46,7 +47,7 @@ function nextDocumentNumber(type) {
   return `${prefix}-${new Date().getUTCFullYear()}-${String(sequence.last_seq).padStart(6, "0")}`;
 }
 
-function validateLines(lines) {
+function validateLines(lines, currency = "USD") {
   if (!Array.isArray(lines) || !lines.length) throw new Error("Se requiere al menos una línea comercial.");
   return lines.map((line, index) => {
     if (!line || typeof line.description !== "string" || !line.description.trim()) {
@@ -58,10 +59,32 @@ function validateLines(lines) {
     if (!line.unit || !Number.isSafeInteger(line.unit_price_minor) || line.unit_price_minor < 0) {
       throw new Error(`La línea ${index + 1} requiere unidad y precio entero en unidades menores.`);
     }
-    if (!Number.isSafeInteger(line.line_total_minor) || line.line_total_minor < 0) {
-      throw new Error(`La línea ${index + 1} requiere total entero en unidades menores.`);
+    // El total de la línea lo CALCULA el servidor, no lo acepta del cliente.
+    //
+    // Antes llegaba del navegador y solo se comprobaba que fuera un entero no
+    // negativo: nadie verificaba que fuera precio por cantidad. Veinticinco
+    // toneladas a 420,00 son 10.500,00, y el documento guardaba un centavo
+    // con subtotal y total coherentes con la cifra falsa. Quien lo revisara
+    // vería un documento consistente consigo mismo.
+    //
+    // Se recalcula con el motor de dinero, en aritmética entera, y si el
+    // cliente mandó otra cosa se rechaza en lugar de sobrescribir en
+    // silencio: una diferencia aquí es un defecto del cliente o un intento de
+    // manipulación, y las dos merecen enterarse.
+    const calculado = M.toMinor(M.lineTotal({
+      unitPrice: M.toDecimal(M.fromMinor(line.unit_price_minor, currency)),
+      quantity: line.quantity,
+      currency,
+    }));
+
+    if (line.line_total_minor !== undefined && line.line_total_minor !== null
+        && Number(line.line_total_minor) !== calculado) {
+      throw new Error(
+        `La línea ${index + 1} dice ${line.line_total_minor} y el cálculo da ${calculado} ` +
+        `(${line.quantity} × ${line.unit_price_minor}). El total de la línea lo calcula el servidor.`);
     }
-    return { ...line, quantity: String(line.quantity) };
+
+    return { ...line, quantity: String(line.quantity), line_total_minor: calculado };
   });
 }
 
@@ -210,10 +233,14 @@ router.post("/commercial-documents", requireLevel(42), (req, res) => {
         return res.status(400).json({ error: "La operación debe existir y pertenecer al cliente seleccionado." });
       }
     }
-    const lines = validateLines(body.lines);
+    const lines = validateLines(body.lines, body.currency_code || "USD");
     const freight = Number.isSafeInteger(body.freight_minor) && body.freight_minor >= 0 ? body.freight_minor : 0;
     const insurance = Number.isSafeInteger(body.insurance_minor) && body.insurance_minor >= 0 ? body.insurance_minor : 0;
-    const subtotal = lines.reduce((sum, line) => sum + line.line_total_minor, 0);
+    // Suma exacta: son enteros, pero el motor comprueba además el desborde
+    // del entero seguro en lugar de dejar que se degrade en silencio.
+    const subtotal = M.toMinor(M.sum(
+      lines.map(l => M.fromMinor(l.line_total_minor, body.currency_code || "USD")),
+      body.currency_code || "USD"));
     if (!Number.isSafeInteger(subtotal + freight + insurance)) throw new Error("Total fuera del rango seguro.");
     const create = db.transaction(() => {
       const documentNumber = nextDocumentNumber(type);

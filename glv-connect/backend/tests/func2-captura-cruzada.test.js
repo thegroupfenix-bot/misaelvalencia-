@@ -1,0 +1,605 @@
+"use strict";
+// Segunda pasada — CASILLA EQUIVOCADA.
+//
+// El error que más veces se comete no es escribir una barbaridad: es escribir
+// el dato bueno en la casilla de al lado. El bruto en la tara, la salida
+// antes de la entrada, los kilos donde se esperan toneladas.
+//
+// Lo que distingue este archivo del barrido de casos límite de la primera
+// pasada es que aquí TODOS los valores son plausibles. No hay un "abc" ni un
+// objeto donde va un número: hay cifras y fechas perfectamente legibles,
+// puestas en el sitio equivocado. Un validador de tipos no las ve, y por eso
+// el sistema las acepta o no según si alguien pensó en la relación ENTRE dos
+// campos, no en cada campo por separado.
+//
+// La regla con la que se juzga cada caso:
+//
+//   BLOQUEAR  — cuando ninguna lectura del dato es legítima: un neto
+//               negativo, una cuarentena que termina antes de empezar.
+//   AVISAR    — cuando la cifra podría ser verdad pero es rarísima: una
+//               cantidad tres órdenes de magnitud fuera de lo normal.
+//
+// Un sistema que bloquea lo segundo es inusable en el turno de la noche. Uno
+// que no bloquea lo primero guarda basura con cara de dato bueno.
+
+const { test, before, after, describe } = require("node:test");
+const assert = require("node:assert/strict");
+
+process.env.DB_PATH = ":memory:";
+process.env.JWT_SECRET = "test-func2-captura";
+process.env.NODE_ENV = "test";
+
+const H = require("./helpers/func-harness");
+const db = H.db;
+
+let srv, call;
+before(async () => {
+  const s = await H.start(H.makeApp());
+  srv = s.server;
+  call = H.client(s.base);
+});
+after(() => srv.close());
+
+const ADMIN = H.seed("c2x_admin", "SUPER_ADMIN");
+const JEFE  = H.seed("c2x_jefe",  "JEFE_OPERACION_TIERRA");
+
+// ─── Utilidades de siembra ───────────────────────────────────────────────────
+
+function vehiculo(placa = "CRZ123") {
+  const v = db.prepare("SELECT id FROM port_vehicles WHERE plate = ?").get(placa);
+  if (v) return v.id;
+  return db.prepare("INSERT INTO port_vehicles (plate) VALUES (?)").run(placa).lastInsertRowid;
+}
+
+async function despacho(over = {}) {
+  const r = await call("POST", "/control-tower/dispatches", { token: ADMIN.token, body: {
+    carrier_name: "Transportes Cruzados", vehicle_plate: "CRZ123",
+    origin: "Barranquilla", destination: "Bogotá", planned_kg: 34000, ...over }});
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  return r.body.id;
+}
+
+function resolucion(prefijo = "CRZ") {
+  const ex = db.prepare("SELECT id FROM fe_resolutions WHERE prefix = ?").get(prefijo);
+  if (ex) return ex.id;
+  return db.prepare(`INSERT INTO fe_resolutions
+    (resolution_no, prefix, number_from, number_to, current_number, valid_from, valid_until, active)
+    VALUES (?,?,1,100000,0,'2020-01-01','2099-12-31',1)`)
+    .run(`RES-${prefijo}`, prefijo).lastInsertRowid;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 1. BRUTO Y TARA INTERCAMBIADOS
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// El caso más viejo de la báscula: el pesador llega con el camión cargado,
+// teclea 34 000 donde dice "tara" y 14 000 donde dice "bruto". Si el sistema
+// resta, el neto es −20 000 kg. Un neto negativo no admite interpretación:
+// bloquear.
+
+describe("el bruto y la tara en la casilla contraria", () => {
+  test("la torre de control rechaza un bruto por debajo de la tara", async () => {
+    const id = await despacho();
+    const r = await call("POST", `/control-tower/dispatches/${id}/weights`,
+      { token: JEFE.token, body: { tareKg: 34000, grossKg: 14000 } });
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "GROSS_BELOW_TARE");
+  });
+
+  test("y no deja el pesaje a medias: el despacho sigue sin pesos", async () => {
+    // Importa tanto como el rechazo. Un rechazo que ya escribió la tara deja
+    // el registro en un estado que nadie pidió, y el siguiente pesaje parte
+    // de un dato inventado.
+    const id = await despacho();
+    await call("POST", `/control-tower/dispatches/${id}/weights`,
+      { token: JEFE.token, body: { tareKg: 34000, grossKg: 14000 } });
+    const d = db.prepare("SELECT tare_kg, gross_kg, net_kg FROM ct_dispatches WHERE id = ?").get(id);
+    assert.equal(d.tare_kg, null);
+    assert.equal(d.gross_kg, null);
+    assert.equal(d.net_kg, null);
+  });
+
+  test("el tiquete de báscula del puerto tampoco cierra con un neto negativo", async () => {
+    const visita = await call("POST", "/port-ops/visits", { token: JEFE.token,
+      body: { vehicle_id: vehiculo(), driver_name: "Pedro" } });
+    assert.equal(visita.status, 200, JSON.stringify(visita.body));
+    const t = await call("POST", "/port-ops/tickets", { token: JEFE.token, body: {
+      visit_id: visita.body.id, operation_kind: "CARGUE",
+      weigh_type: "BRUTO", weight_kg: 14000 } });
+    assert.equal(t.status, 200, JSON.stringify(t.body));
+
+    // Primero pesó BRUTO 14 000 (venía vacío y se equivocó de botón) y ahora
+    // cierra con 32 000: el segundo peso es la tara y sale mayor que el bruto.
+    const cierre = await call("POST", `/port-ops/tickets/${t.body.id}/close`,
+      { token: JEFE.token, body: { weight_kg: 32000 } });
+    assert.equal(cierre.status, 400, JSON.stringify(cierre.body));
+    assert.equal(cierre.body.error, "INVALID_NET");
+  });
+
+  test("el tiquete queda ABIERTO tras el rechazo, para volver a pesar", async () => {
+    const visita = await call("POST", "/port-ops/visits", { token: JEFE.token,
+      body: { vehicle_id: vehiculo("CRZ777"), driver_name: "Luis" } });
+    const t = await call("POST", "/port-ops/tickets", { token: JEFE.token, body: {
+      visit_id: visita.body.id, weigh_type: "BRUTO", weight_kg: 14000 } });
+    await call("POST", `/port-ops/tickets/${t.body.id}/close`,
+      { token: JEFE.token, body: { weight_kg: 32000 } });
+    const fila = db.prepare("SELECT status, second_weight_kg, net_kg FROM weight_tickets WHERE id = ?")
+                   .get(t.body.id);
+    assert.equal(fila.status, "ABIERTO");
+    assert.equal(fila.second_weight_kg, null);
+    assert.equal(fila.net_kg, null);
+  });
+
+  test("con el orden correcto el neto es el mismo en los dos sentidos de pesaje", () => {
+    // La garantía que vale fijar: el sistema no exige que se pese en un orden
+    // concreto, y por eso mismo no puede confundirse con el orden.
+    const po = require("../services/portOperations");
+    const a = po.computeNet({ first_weigh_type: "TARA",  first_weight_kg: 14000, second_weight_kg: 34000 });
+    const b = po.computeNet({ first_weigh_type: "BRUTO", first_weight_kg: 34000, second_weight_kg: 14000 });
+    assert.equal(a, 20000);
+    assert.equal(b, 20000);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 2. EL PESO NETO MAYOR QUE EL BRUTO EN LA FACTURA COMERCIAL
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("neto y bruto cruzados en el documento comercial", () => {
+  function entidadYCliente() {
+    const e = db.prepare("SELECT id FROM legal_entities LIMIT 1").get()
+      ?? { id: db.prepare(`INSERT INTO legal_entities (legal_name, country_code, created_by)
+             VALUES ('GLV Global SAS','CO',?)`).run(ADMIN.id).lastInsertRowid };
+    const c = db.prepare("SELECT id FROM clients WHERE active = 1 LIMIT 1").get()
+      ?? { id: db.prepare(`INSERT INTO clients (type, name, created_by) VALUES ('buyer','Cruzado SA',?)`)
+             .run(ADMIN.id).lastInsertRowid };
+    return { entidad: e.id, cliente: c.id };
+  }
+
+  test("DEFECTO 32: un neto mayor que el bruto se guarda sin un aviso", async () => {
+    const { entidad, cliente } = entidadYCliente();
+    const r = await call("POST", "/finance/commercial-documents", { token: ADMIN.token, body: {
+      document_type: "PROFORMA", legal_entity_id: entidad, client_id: cliente,
+      currency_code: "USD", issue_date: "2026-03-01",
+      lines: [{ description: "Urea granular", quantity: "25", unit: "TM",
+                unit_price_minor: 42000, line_total_minor: 1050000,
+                gross_weight_kg: 25000, net_weight_kg: 25400 }] }});
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    // 400 kg de carga que pesan menos que el envase. La aduana de destino lo
+    // devuelve; el sistema no dijo nada.
+    assert.equal(r.body.lines[0].net_weight_kg, "25400");
+    assert.equal(r.body.lines[0].gross_weight_kg, "25000");
+  });
+
+  test("el neto no debería poder superar al bruto",
+    { skip: "defecto 32 de la segunda pasada" }, async () => {
+      const { entidad, cliente } = entidadYCliente();
+      const r = await call("POST", "/finance/commercial-documents", { token: ADMIN.token, body: {
+        document_type: "PROFORMA", legal_entity_id: entidad, client_id: cliente,
+        currency_code: "USD", issue_date: "2026-03-01",
+        lines: [{ description: "Urea granular", quantity: "25", unit: "TM",
+                  unit_price_minor: 42000, line_total_minor: 1050000,
+                  gross_weight_kg: 25000, net_weight_kg: 25400 }] }});
+      assert.equal(r.status, 400);
+    });
+
+  test("DEFECTO 33: el total de la línea lo pone el cliente y nadie lo recalcula",
+    async () => {
+      // `validateLines` exige que el total sea un entero no negativo y lo
+      // guarda tal cual. Precio por cantidad no se comprueba, así que un
+      // formulario con el total viejo en pantalla —el que quedó antes de
+      // corregir la cantidad— emite el documento con el importe anterior.
+      const { entidad, cliente } = entidadYCliente();
+      const r = await call("POST", "/finance/commercial-documents", { token: ADMIN.token, body: {
+        document_type: "PROFORMA", legal_entity_id: entidad, client_id: cliente,
+        currency_code: "USD", issue_date: "2026-03-02",
+        lines: [{ description: "Urea granular", quantity: "25", unit: "TM",
+                  unit_price_minor: 42000, line_total_minor: 1 }] }});
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      // 25 × 420,00 son 10 500,00 y el documento dice un centavo.
+      assert.equal(r.body.total_minor, 1);
+    });
+
+  test("el total de la línea debería salir del precio por la cantidad",
+    { skip: "defecto 33 de la segunda pasada" }, async () => {
+      const { entidad, cliente } = entidadYCliente();
+      const r = await call("POST", "/finance/commercial-documents", { token: ADMIN.token, body: {
+        document_type: "PROFORMA", legal_entity_id: entidad, client_id: cliente,
+        currency_code: "USD", issue_date: "2026-03-02",
+        lines: [{ description: "Urea granular", quantity: "25", unit: "TM",
+                  unit_price_minor: 42000, line_total_minor: 1 }] }});
+      // O se recalcula y el total es 1 050 000, o se rechaza la discrepancia.
+      assert.ok(r.status === 400 || r.body.total_minor === 1050000,
+        JSON.stringify(r.body));
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 3. FECHAS EN LA CASILLA CONTRARIA
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("fechas invertidas entre dos casillas", () => {
+  test("la resolución de la DIAN no se registra si vence antes de empezar", async () => {
+    const r = await call("POST", "/einvoicing/resolutions", { token: ADMIN.token, body: {
+      resolution_no: "INV-1", prefix: "INV1", number_from: 1, number_to: 1000,
+      valid_from: "2027-12-31", valid_until: "2027-01-01" }});
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "VIGENCIA_INVERTIDA");
+  });
+
+  test("ni con el rango de numeración al revés", async () => {
+    const r = await call("POST", "/einvoicing/resolutions", { token: ADMIN.token, body: {
+      resolution_no: "INV-2", prefix: "INV2", number_from: 5000, number_to: 1,
+      valid_from: "2026-01-01", valid_until: "2027-01-01" }});
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "RANGO_INVERTIDO");
+  });
+
+  test("la auditoría interna no se planifica para terminar antes de empezar", async () => {
+    const r = await call("POST", "/management/audits", { token: ADMIN.token, body: {
+      scope: "Proceso de exportación", planned_from: "2026-06-30", planned_to: "2026-06-01" }});
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "FECHAS_INVERTIDAS");
+  });
+
+  test("REPARADO: la cuarentena del lote tampoco termina antes de empezar", async () => {
+    // La comprobación existía en el alta de auditoría y faltaba aquí: dos
+    // altas del mismo archivo con criterios distintos sobre el mismo error.
+    const r = await call("POST", "/livestock/lots", { token: ADMIN.token, body: {
+      species_code: "BOV_NOVILLO", head_count: 120, avg_weight_kg: 410,
+      quarantine_start: "2026-05-20", quarantine_end: "2026-05-01" }});
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "FECHAS_INVERTIDAS");
+  });
+
+  test("una cuarentena en el orden correcto sí se registra", async () => {
+    const r = await call("POST", "/livestock/lots", { token: ADMIN.token, body: {
+      species_code: "BOV_NOVILLO", head_count: 120, avg_weight_kg: 410,
+      quarantine_start: "2026-05-01", quarantine_end: "2026-05-20" }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+  });
+
+  test("DEFECTO 34: la novedad se detecta años antes de la entrega y pasa", async () => {
+    // Quien captura la novedad tiene dos fechas delante —cuándo se entregó y
+    // cuándo se detectó el faltante— y las intercambia. El plazo de protesta
+    // del artículo 1028 se calcula desde la entrega, así que con las fechas al
+    // revés el reclamo sale SIEMPRE dentro de plazo y reclamable.
+    const id = await despacho({ vehicle_plate: "CRZ900" });
+    const r = await call("POST", "/control-tower/issues", { token: ADMIN.token, body: {
+      dispatch_id: id, issue_type: "FALTANTE",
+      detected_at: "2020-01-01", delivered_at: "2026-06-01", quantity_kg: 500 }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+
+    const ev = await call("POST", "/control-tower/issues/evaluate", { token: ADMIN.token,
+      body: { deliveredAt: "2026-06-01", detectedAt: "2020-01-01",
+              quantityKg: 500, tolerancePct: 0.5, plannedKg: 34000 } });
+    assert.equal(ev.body.within_deadline, true,
+      "detectado seis años antes de entregar y el plazo se considera cumplido");
+    assert.equal(ev.body.claimable, true);
+  });
+
+  test("una novedad detectada antes de la entrega debería avisarse",
+    { skip: "defecto 34 de la segunda pasada" }, async () => {
+      const id = await despacho({ vehicle_plate: "CRZ901" });
+      const r = await call("POST", "/control-tower/issues", { token: ADMIN.token, body: {
+        dispatch_id: id, issue_type: "FALTANTE",
+        detected_at: "2020-01-01", delivered_at: "2026-06-01", quantity_kg: 500 }});
+      assert.equal(r.status, 400);
+    });
+
+  test("DEFECTO 35: un hallazgo se abre con la fecha de cierre ya vencida", async () => {
+    const r = await call("POST", "/management/findings", { token: ADMIN.token, body: {
+      description: "Falta el registro de calibración de la báscula 3",
+      finding_type: "NO_CONFORMIDAD", due_date: "2019-01-01" }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const f = db.prepare("SELECT due_date, status FROM mg_findings WHERE id = ?").get(r.body.id);
+    assert.equal(f.due_date, "2019-01-01");
+    assert.equal(f.status, "ABIERTO", "nace abierto y ya incumplido");
+  });
+
+  test("DEFECTO 36: la factura se emite con una fecha futura sin aviso", async () => {
+    const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+      resolutionId: resolucion(), clientName: "Futuro SAS", currency: "COP",
+      issueDate: "2031-01-01",
+      lines: [{ description: "Servicio", quantity: 1, unit_price: 100000, tax_rate: 19 }] }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const d = db.prepare("SELECT issue_date FROM fe_documents WHERE id = ?").get(r.body.id);
+    assert.equal(d.issue_date, "2031-01-01");
+  });
+
+  test("REPARADO: una fecha de emisión en formato de hoja de cálculo se rechaza", async () => {
+    // "15/03/2026" pegado desde Excel entraba tal cual en una columna que
+    // todo el sistema compara como texto ISO.
+    const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+      resolutionId: resolucion(), clientName: "Pegado SAS", currency: "COP",
+      issueDate: "15/03/2026",
+      lines: [{ description: "Servicio", quantity: 1, unit_price: 100000 }] }});
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "ISSUE_DATE_INVALID");
+  });
+
+  test("REPARADO: y la fecha ISO de siempre sigue pasando", async () => {
+    const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+      resolutionId: resolucion(), clientName: "ISO SAS", currency: "COP",
+      issueDate: "2026-03-15",
+      lines: [{ description: "Servicio", quantity: 1, unit_price: 100000 }] }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 4. LA UNIDAD EQUIVOCADA: KILOS DONDE SE ESPERAN TONELADAS
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// Esto es lo contrario de un dato inválido: 15 000 es un número perfecto. El
+// problema es que el campo se llama `quantity_t` y 15 000 toneladas de urea
+// no caben en el buque que la trae. Tres órdenes de magnitud.
+//
+// Aquí la respuesta correcta es AVISAR, no bloquear: hay operaciones de
+// 15 000 toneladas, son las de un granelero completo. Lo que no debería es
+// pasar en silencio junto a otra de 15.
+
+describe("la cantidad en la unidad equivocada", () => {
+  test("DEFECTO 37: un costeo de 15 000 t se guarda igual que uno de 15, sin aviso",
+    async () => {
+      const grande = await call("POST", "/agro/costings", { token: ADMIN.token, body: {
+        quantity_t: 15000, fobUsdT: 420, freightUsdT: 55, incoterm: "FOB",
+        trm: 4200, tariffPct: 5, vatPct: 19 }});
+      assert.equal(grande.status, 200, JSON.stringify(grande.body));
+      const chico = await call("POST", "/agro/costings", { token: ADMIN.token, body: {
+        quantity_t: 15, fobUsdT: 420, freightUsdT: 55, incoterm: "FOB",
+        trm: 4200, tariffPct: 5, vatPct: 19 }});
+      assert.equal(chico.status, 200);
+      // Ninguna de las dos respuestas menciona la diferencia de magnitud.
+      for (const r of [grande, chico]) {
+        assert.ok(!("warnings" in r.body), "no hay canal de avisos en la respuesta");
+        assert.ok(!("avisos" in r.body));
+      }
+    });
+
+  test("DEFECTO 37: la operación se abre con la cantidad en kilos y la unidad en toneladas",
+    async () => {
+      const r = await call("POST", "/operations-spine", { token: ADMIN.token, body: {
+        operationKind: "IMPORTACION", clientName: "Unidad Cruzada SAS",
+        product: "Urea granular", quantity: 32000, uom: "TM" }});
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      const op = db.prepare("SELECT quantity, uom FROM operations_spine WHERE id = ?").get(r.body.id);
+      assert.equal(op.quantity, 32000);
+      assert.equal(op.uom, "TM", "32 000 toneladas: treinta y dos graneleros");
+    });
+
+  test("DEFECTO 38: una cantidad NEGATIVA abre la operación sin una queja", async () => {
+    // Esta ya no es cuestión de magnitud. Una cantidad negativa no tiene
+    // lectura legítima en ninguna unidad y `open` no mira el campo.
+    const r = await call("POST", "/operations-spine", { token: ADMIN.token, body: {
+      operationKind: "IMPORTACION", clientName: "Negativa SAS",
+      product: "Urea", quantity: -500, uom: "TM" }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const op = db.prepare("SELECT quantity FROM operations_spine WHERE id = ?").get(r.body.id);
+    assert.equal(op.quantity, -500);
+  });
+
+  test("una cantidad negativa debería bloquearse",
+    { skip: "defecto 38 de la segunda pasada" }, async () => {
+      const r = await call("POST", "/operations-spine", { token: ADMIN.token, body: {
+        operationKind: "IMPORTACION", clientName: "Negativa Bloqueada SAS",
+        product: "Urea", quantity: -500, uom: "TM" }});
+      assert.equal(r.status, 400);
+    });
+
+  test("una cantidad tres órdenes de magnitud fuera de lo normal debería avisarse",
+    { skip: "defecto 37 de la segunda pasada" }, async () => {
+      const r = await call("POST", "/agro/costings", { token: ADMIN.token, body: {
+        quantity_t: 15000, fobUsdT: 420, freightUsdT: 55, incoterm: "FOB",
+        trm: 4200, tariffPct: 5, vatPct: 19 }});
+      // Se guarda —puede ser un granelero completo— pero con un aviso que
+      // obligue a mirarlo dos veces.
+      assert.equal(r.status, 200);
+      assert.ok(Array.isArray(r.body.warnings) && r.body.warnings.length,
+        "debería traer un aviso de magnitud");
+    });
+
+  test("lo que SÍ se defiende: el alta de lote exige cabezas enteras y positivas", async () => {
+    for (const head of [0, -5, 1.5, "muchas"]) {
+      const r = await call("POST", "/livestock/lots", { token: ADMIN.token,
+        body: { species_code: "BOV_NOVILLO", head_count: head, avg_weight_kg: 400 } });
+      assert.equal(r.status, 400, `head_count ${head} debería rechazarse`);
+    }
+  });
+
+  test("DEFECTO 39: el peso total del lote puede contradecir al promedio por cabeza",
+    async () => {
+      // El alta calcula el total cuando no viene, pero si viene lo cree. 120
+      // cabezas de 410 kg son 49 200 kg; quien escribió 4 920 se saltó un
+      // cero y el lote queda declarando una décima parte de su peso.
+      const r = await call("POST", "/livestock/lots", { token: ADMIN.token, body: {
+        species_code: "BOV_NOVILLO", head_count: 120, avg_weight_kg: 410,
+        total_weight_kg: 4920 }});
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      const l = db.prepare(`SELECT head_count, avg_weight_kg, total_weight_kg
+                              FROM animal_lots WHERE id = ?`).get(r.body.id);
+      assert.equal(l.total_weight_kg, 4920);
+      assert.equal(l.head_count * l.avg_weight_kg, 49200,
+        "el total declarado es la décima parte del que sale de los otros dos campos");
+    });
+
+  test("sin total declarado, el alta lo deriva bien de cabezas por promedio", async () => {
+    const r = await call("POST", "/livestock/lots", { token: ADMIN.token, body: {
+      species_code: "BOV_NOVILLO", head_count: 120, avg_weight_kg: 410 }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const l = db.prepare("SELECT total_weight_kg FROM animal_lots WHERE id = ?").get(r.body.id);
+    assert.equal(l.total_weight_kg, 49200);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 5. EL PORCENTAJE CON EL PUNTO CORRIDO
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("porcentajes fuera de escala", () => {
+  test("DEFECTO 40: un margen del 150 % vende AL COSTO, en silencio", async () => {
+    // Quien quería 15 % escribe 150. El despeje del precio sobre el margen
+    // solo se aplica con `margen > 0 && margen < 100`; fuera de ese rango la
+    // función devuelve el costo como precio de venta sin decir nada. La
+    // cotización sale sin un peso de utilidad y parece correcta.
+    const r = await call("POST", "/agro/costing", { token: ADMIN.token, body: {
+      fobUsdT: 420, freightUsdT: 55, incoterm: "FOB", trm: 4200, marginPct: 150 }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.sale_price_cop_t, r.body.total_cost_cop_t,
+      "precio de venta igual al costo: margen cero");
+    assert.equal(r.body.margin_pct, 150, "y el 150 queda guardado como si se hubiera aplicado");
+  });
+
+  test("un margen imposible debería rechazarse, no devolver el costo",
+    { skip: "defecto 40 de la segunda pasada" }, async () => {
+      const r = await call("POST", "/agro/costing", { token: ADMIN.token, body: {
+        fobUsdT: 420, freightUsdT: 55, incoterm: "FOB", trm: 4200, marginPct: 150 }});
+      assert.equal(r.status, 400);
+    });
+
+  test("un margen en escala correcta sí levanta el precio sobre el costo", async () => {
+    const r = await call("POST", "/agro/costing", { token: ADMIN.token, body: {
+      fobUsdT: 420, freightUsdT: 55, incoterm: "FOB", trm: 4200, marginPct: 15 }});
+    assert.equal(r.status, 200);
+    assert.ok(r.body.sale_price_cop_t > r.body.total_cost_cop_t);
+  });
+
+  test("DEFECTO 41: una merma del 120 % no cuesta nada, en silencio", async () => {
+    const r = await call("POST", "/agro/costing", { token: ADMIN.token, body: {
+      fobUsdT: 420, incoterm: "CIF", trm: 4200, shrinkagePct: 120 }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.shrinkage_cop_t, 0);
+  });
+
+  test("REPARADO: un incoterm en minúscula ya no suma dos veces el flete", async () => {
+    // El caso real: el incoterm se escribe a mano. "cif" no estaba en la
+    // lista, así que el precio CIF se trataba como FOB y se le volvía a sumar
+    // el flete y el seguro que ya traía dentro.
+    const malo = await call("POST", "/agro/cif", { token: ADMIN.token,
+      body: { fobUsdT: 400, freightUsdT: 60, insurancePct: 0.5, incoterm: "cif" } });
+    assert.equal(malo.status, 200, JSON.stringify(malo.body));
+    assert.equal(malo.body.cif, 400, "minúscula normalizada: el flete no se suma de nuevo");
+    assert.equal(malo.body.freight_included, true);
+  });
+
+  test("REPARADO: un incoterm que no existe se rechaza en lugar de tratarse como FOB",
+    async () => {
+      const r = await call("POST", "/agro/cif", { token: ADMIN.token,
+        body: { fobUsdT: 400, freightUsdT: 60, insurancePct: 0.5, incoterm: "CF" } });
+      assert.equal(r.status, 400, JSON.stringify(r.body));
+      assert.equal(r.body.error, "INCOTERM_DESCONOCIDO");
+      assert.ok(Array.isArray(r.body.valid) && r.body.valid.includes("CFR"));
+    });
+
+  test("REPARADO: DPU se trata como condición con flete incluido, igual que DAP", () => {
+    const ag = require("../services/agribusiness");
+    const r = ag.toCif({ fobUsdT: 400, freightUsdT: 60, incoterm: "DPU" });
+    assert.equal(r.ok, true);
+    assert.equal(r.freight_included, true);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 6. LA MEDICIÓN QUE NO SE PUEDE LEER EN UN PERMISO DE ALTO RIESGO
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("mediciones ilegibles en un permiso de trabajo", () => {
+  test("REPARADO: un oxígeno tecleado con coma decimal ya no firma el permiso", async () => {
+    // "20,9" no se comparaba con nada: `Number("20,9")` es NaN y toda
+    // comparación con NaN es falsa, así que el valor pasaba las DOS
+    // comprobaciones de rango. El permiso salía ABIERTO sin medición.
+    const r = await call("POST", "/sst/permits", { token: ADMIN.token, body: {
+      permit_type: "ESPACIO_CONFINADO", task: "Limpieza de tanque",
+      valid_from: "2026-04-01T07:00", valid_until: "2026-04-01T15:00",
+      atmosphere_o2: "20,9", rescue_plan: "Plan de rescate PR-02" }});
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.ok(r.body.errors.includes("OXYGEN_MEASUREMENT_UNREADABLE"),
+      JSON.stringify(r.body.errors));
+  });
+
+  test("REPARADO: un oxígeno mortal escrito con coma tampoco pasa", async () => {
+    const r = await call("POST", "/sst/permits", { token: ADMIN.token, body: {
+      permit_type: "ESPACIO_CONFINADO", task: "Inspección interior",
+      valid_from: "2026-04-01T07:00", valid_until: "2026-04-01T15:00",
+      atmosphere_o2: "1,5", rescue_plan: "Plan PR-02" }});
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.ok(r.body.errors.includes("OXYGEN_MEASUREMENT_UNREADABLE"));
+  });
+
+  test("REPARADO: el explosímetro ilegible también detiene el permiso", async () => {
+    const r = await call("POST", "/sst/permits", { token: ADMIN.token, body: {
+      permit_type: "ESPACIO_CONFINADO", task: "Soldadura interior",
+      valid_from: "2026-04-01T07:00", valid_until: "2026-04-01T15:00",
+      atmosphere_o2: 20.9, atmosphere_lel: "cero coma cinco",
+      rescue_plan: "Plan PR-02" }});
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.ok(r.body.errors.includes("LEL_MEASUREMENT_UNREADABLE"));
+  });
+
+  test("REPARADO: una altura ilegible detiene el permiso de alturas", async () => {
+    const r = await call("POST", "/sst/permits", { token: ADMIN.token, body: {
+      permit_type: "ALTURAS", task: "Cambio de luminaria",
+      valid_from: "2026-04-01T07:00", valid_until: "2026-04-01T15:00",
+      height_meters: "4,5", rescue_plan: "Plan PR-07" }});
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.ok(r.body.errors.includes("HEIGHT_UNREADABLE"));
+  });
+
+  test("y una medición bien escrita sigue abriendo el permiso", async () => {
+    const r = await call("POST", "/sst/permits", { token: ADMIN.token, body: {
+      permit_type: "ESPACIO_CONFINADO", task: "Limpieza de tanque",
+      valid_from: "2026-04-01T07:00", valid_until: "2026-04-01T15:00",
+      atmosphere_o2: 20.9, atmosphere_lel: 0.5, rescue_plan: "Plan PR-02" }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+  });
+
+  test("y un oxígeno fuera de rango sigue dando el error de rango, no el de lectura",
+    async () => {
+      const r = await call("POST", "/sst/permits", { token: ADMIN.token, body: {
+        permit_type: "ESPACIO_CONFINADO", task: "Limpieza",
+        valid_from: "2026-04-01T07:00", valid_until: "2026-04-01T15:00",
+        atmosphere_o2: 15.2, rescue_plan: "Plan PR-02" }});
+      assert.equal(r.status, 400);
+      assert.ok(r.body.errors.includes("OXYGEN_OUT_OF_RANGE"));
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 7. EL ANTICIPO Y EL FLETE
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("anticipo contra flete", () => {
+  test("un anticipo mayor que el flete se bloquea", async () => {
+    const r = await call("POST", "/control-tower/advances", { token: ADMIN.token, body: {
+      carrier_name: "Transportes Cruzados", freight_value: 2000000, advance_value: 3000000 }});
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "ANTICIPO_MAYOR_QUE_FLETE");
+  });
+
+  test("DEFECTO 42: un anticipo del 100 % del flete pasa sin aviso", async () => {
+    // Legítimo en un caso excepcional, impagable como norma: si se anticipa
+    // todo, no queda saldo contra el que descontar una novedad de entrega.
+    // Es el caso de AVISAR, no de bloquear.
+    const r = await call("POST", "/control-tower/advances", { token: ADMIN.token, body: {
+      carrier_name: "Transportes Cruzados", freight_value: 2000000,
+      advance_value: 2000000, advance_pct: 100 }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+  });
+
+  test("DEFECTO 43: el porcentaje de anticipo no tiene que cuadrar con el valor",
+    async () => {
+      // Dos casillas que dicen lo mismo de dos formas y nadie las compara: el
+      // 30 % de 2 000 000 son 600 000, no 1 800 000. La legalización
+      // posterior usa una u otra según quién la mire.
+      const r = await call("POST", "/control-tower/advances", { token: ADMIN.token, body: {
+        carrier_name: "Transportes Cruzados", freight_value: 2000000,
+        advance_value: 1800000, advance_pct: 30 }});
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      const a = db.prepare(`SELECT freight_value, advance_value, advance_pct
+                              FROM ct_advances WHERE id = ?`).get(r.body.id);
+      assert.equal(a.advance_value, 1800000);
+      assert.equal(a.advance_pct, 30);
+      assert.equal(a.freight_value * a.advance_pct / 100, 600000,
+        "el porcentaje dice 600 000 y el valor dice 1 800 000");
+    });
+});
