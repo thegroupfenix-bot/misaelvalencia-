@@ -3,17 +3,28 @@ const express = require("express");
 const router  = express.Router();
 const db      = require("../db/database");
 const { authenticate }         = require("../middleware/auth");
-const { requireLevel, ROLE_LEVEL: _RL } = require("../middleware/rbac");
+// GOS-30 · La tabla de niveles se IMPORTA, no se copia.
+//
+// Acá había una copia local pegada a mano que omitía tres roles:
+// JEFE_OPERACION_TIERRA (55), VETERINARIO (50) y ZOOTECNISTA (45). Los tres
+// quedaban en nivel 0, que es menos que un cliente.
+//
+// Y lo peor: la canónica se importaba en esta misma línea como `_RL` y no se
+// usaba nunca. La copia la tapaba tres líneas más abajo.
+//
+// Efecto medido por el auditor con un usuario de rol VETERINARIO y cargo
+// MEDICO_VETERINARIO: el menú le mostraba 28 módulos —porque `moduleAccess`
+// sí usa la canónica— y esta ruta lo mandaba por la rama degradada de
+// cliente/proveedor. El veterinario entraba a su propio módulo y lo veía de
+// solo lectura.
+//
+// `db/database.js` siembra seis cargos con esos tres roles, así que no es un
+// caso hipotético: es la gente que existe en el sistema.
+const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 
 router.use(authenticate);
 
-const ROLE_LEVEL = {
-  SUPER_ADMIN:100,CORPORATE_ADMIN:90,CFO:80,DIRECTOR:75,DIRECTIVO:75,
-  COMMERCIAL_MANAGER:72,COMMERCIAL_DIRECTOR:70,COMPLIANCE:65,ACCOUNTING:60,
-  TREASURY:60,AUDIT:55,TAX_REVIEWER:50,COUNTRY_ACCOUNTANT:50,LOGISTICS:45,
-  COMMERCIAL_AGENT:42,AGENTE:40,MEDIA_MANAGER:35,CLIENT:20,SUPPLIER:20
-};
 const rl = (role) => ROLE_LEVEL[role] || 0;
 
 function nextEvdNumber() {

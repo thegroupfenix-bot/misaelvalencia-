@@ -18,6 +18,7 @@
 
 const crypto = require("node:crypto");
 const db = require("../db/database");
+const fecha = require("../utils/fechaLocal");
 const M  = require("./money");
 
 const DOC_TYPES = ["FACTURA_VENTA", "NOTA_CREDITO", "NOTA_DEBITO",
@@ -57,7 +58,24 @@ function reserveNumber(resolutionId) {
   if (!r) return { ok: false, error: "RESOLUTION_NOT_FOUND" };
   if (!r.active) return { ok: false, error: "RESOLUTION_INACTIVE" };
 
-  const today = new Date().toISOString().slice(0, 10);
+  // ─── GOS-29 · La vigencia se evalúa donde está la DIAN, no donde está el
+  // servidor ────────────────────────────────────────────────────────────────
+  //
+  // Esto decía `new Date().toISOString().slice(0, 10)`, que es la fecha en
+  // UTC. El servidor corre en UTC y la operación está en Bogotá (UTC−5), así
+  // que entre las 19:00 y la medianoche —cinco horas de cada día, que son
+  // horas de trabajo en un puerto— el servidor ya creía que era mañana.
+  //
+  // Reproducido con una resolución vigente hasta el 31 de diciembre de 2026:
+  //
+  //   31-dic-2026 19:30 Bogotá  ->  RESOLUTION_EXPIRED: deja de facturar
+  //                                 cuatro horas y media antes
+  //   31-dic-2025 19:30 Bogotá  ->  numera SETP1 un día ANTES de entrar en
+  //                                 vigencia, que es causal de rechazo DIAN
+  //
+  // Las dos direcciones son caras, y la segunda es peor: la factura sale, el
+  // cliente la recibe, y el rechazo llega después.
+  const today = fecha.hoy();
   if (today < r.valid_from) return { ok: false, error: "RESOLUTION_NOT_YET_VALID", valid_from: r.valid_from };
   if (today > r.valid_until) return { ok: false, error: "RESOLUTION_EXPIRED", valid_until: r.valid_until };
 
@@ -295,13 +313,39 @@ function numberDocument(documentId) {
   const r = reserveNumber(d.resolution_id);
   if (!r.ok) return r;
 
-  const key = `${r.full_number}:${d.payload_hash}`;
+  // ─── NUMERAR NO TOCA LA CLAVE DE IDEMPOTENCIA ─────────────────────────────
+  //
+  // Acá estaba el defecto, y era mío, del mismo día en que construí la
+  // deduplicación. Esta línea hacía:
+  //
+  //     idempotency_key = `${r.full_number}:${d.payload_hash}`
+  //
+  // con lo cual SOBRESCRIBÍA la clave que había mandado el formulario, que es
+  // justo la que `createDocument` consulta para deduplicar. Reproducido:
+  //
+  //   1. El formulario manda la clave "form-abc-123"  -> documento 1
+  //   2. Se numera                                     -> SETP1, y la clave
+  //                                                       "form-abc-123" deja
+  //                                                       de existir
+  //   3. El usuario reenvía el mismo formulario        -> documento 2, SETP2
+  //
+  // Dos facturas por una venta y DOS consecutivos de la DIAN quemados, que
+  // solo se devuelven con nota crédito. Es literalmente el daño que este
+  // mecanismo se construyó para evitar.
+  //
+  // La clave pertenece al ENVÍO DEL FORMULARIO. Numerar es otro evento y no
+  // tiene por qué tocarla. Y re-numerar ya estaba bloqueado dos líneas arriba
+  // por `status !== "BORRADOR"`, así que la sobrescritura no protegía nada: solo
+  // rompía la deduplicación.
   db.prepare(`UPDATE fe_documents SET prefix = ?, consecutive = ?, full_number = ?,
-    status = 'NUMERADO', idempotency_key = ?, updated_at = datetime('now')
-    WHERE id = ?`).run(r.prefix, r.consecutive, r.full_number, key, documentId);
+    status = 'NUMERADO', updated_at = datetime('now')
+    WHERE id = ?`).run(r.prefix, r.consecutive, r.full_number, documentId);
 
   logEvent(documentId, "NUMERADO", null, `Consecutivo ${r.full_number}`);
-  return { ok: true, ...r, idempotency_key: key };
+  // Se devuelve la clave del documento tal como está, sin inventar otra: quien
+  // numeró puede necesitarla para correlacionar, y tiene que ser la misma con
+  // la que el formulario se identificó.
+  return { ok: true, ...r, idempotency_key: d.idempotency_key };
 }
 
 function transition(documentId, toStatus, { code, message, raw, cufe, providerDocId } = {}) {

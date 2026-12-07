@@ -1,15 +1,9 @@
 import { useState, useEffect, useCallback } from "react";
 import { api } from "../api.js";
 import { WORLD_COUNTRIES } from "../config/worldCountries.js";
+import { roleLevel } from "../roleLevels.js";
 
-const ROLE_LEVEL = {
-  SUPER_ADMIN: 100, CORPORATE_ADMIN: 90, CFO: 80, DIRECTOR: 75, DIRECTIVO: 75,
-  COMMERCIAL_MANAGER: 72, COMMERCIAL_DIRECTOR: 70, COMPLIANCE: 65, ACCOUNTING: 60,
-  TREASURY: 60, AUDIT: 55, TAX_REVIEWER: 50, COUNTRY_ACCOUNTANT: 50, LOGISTICS: 45,
-  AGENTE: 40, COMMERCIAL_AGENT: 42, MEDIA_MANAGER: 35, CLIENT: 20, SUPPLIER: 20,
-};
 
-function roleLevel(role) { return ROLE_LEVEL[role] || 0; }
 
 const STATUS_COLORS = {
   DRAFT: "#6b7280",

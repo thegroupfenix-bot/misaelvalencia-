@@ -278,18 +278,46 @@ test("numerar exige borrador y resolución", () => {
   assert.equal(fe.numberDocument(con.id).error, "NOT_IN_DRAFT");
 });
 
-test("numerar genera clave de idempotencia", () => {
-  const d = mkDoc({ resolutionId: mkResolution() });
+// Esta prueba afirmaba `n.idempotency_key.includes(n.full_number)`, es decir,
+// afirmaba EL DEFECTO: que numerar generaba una clave derivada del consecutivo
+// y con eso sobrescribía la del formulario, que es la que deduplica.
+//
+// El escenario crear → numerar → reenviar creaba una segunda factura y quemaba
+// un segundo consecutivo de la DIAN. Lo encontró el auditor divergente, y la
+// razón de que estas 2200 pruebas no lo vieran es que ninguna numeraba antes
+// de reenviar.
+//
+// Ahora afirma lo contrario: numerar CONSERVA la clave. El escenario completo
+// está en tests/einvoicing-idempotencia-zona.test.js.
+test("numerar CONSERVA la clave de idempotencia del formulario", () => {
+  const d = mkDoc({ resolutionId: mkResolution(), idempotencyKey: "form-conserva" });
   const n = fe.numberDocument(d.id);
-  assert.ok(n.idempotency_key.includes(n.full_number));
+  assert.equal(n.idempotency_key, "form-conserva",
+    "numerar no puede tocar la clave con que se identificó el formulario");
+  assert.equal(db.prepare("SELECT idempotency_key FROM fe_documents WHERE id = ?")
+    .get(d.id).idempotency_key, "form-conserva");
 });
 
 test("la clave de idempotencia es única en la base", () => {
-  const a = mkDoc({ resolutionId: mkResolution() });
-  const n = fe.numberDocument(a.id);
-  const b = mkDoc({ resolutionId: mkResolution() });
+  // La intención de esta prueba sigue intacta —el índice UNIQUE es lo que
+  // impide dos documentos con la misma clave— pero antes tomaba la clave de
+  // `numberDocument`, que ya no genera ninguna. Ahora usa una clave explícita,
+  // que además es como llegan de verdad: del formulario.
+  const a = mkDoc({ resolutionId: mkResolution(), idempotencyKey: "form-unico" });
+  const b = mkDoc({ resolutionId: mkResolution(), idempotencyKey: "form-otro" });
   assert.throws(() => db.prepare("UPDATE fe_documents SET idempotency_key = ? WHERE id = ?")
-    .run(n.idempotency_key, b.id), /UNIQUE/);
+    .run("form-unico", b.id), /UNIQUE/);
+});
+
+test("el índice UNIQUE no estorba a los documentos sin clave", () => {
+  // El índice es parcial —solo cubre las claves no nulas— porque un documento
+  // puede crearse sin clave y NULL no choca con NULL en SQLite. Si el índice
+  // fuera total, el segundo documento sin clave reventaría.
+  const a = mkDoc({ resolutionId: mkResolution() });
+  const b = mkDoc({ resolutionId: mkResolution() });
+  assert.equal(a.ok, true);
+  assert.equal(b.ok, true);
+  assert.notEqual(a.id, b.id);
 });
 
 test("no se salta de borrador a aceptada", () => {

@@ -1,12 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { api } from "../api.js";
+import { ROLE_LEVEL as RL } from "../roleLevels.js";
 
-const RL = {
-  SUPER_ADMIN: 100, CORPORATE_ADMIN: 90, CFO: 80, DIRECTOR: 75, DIRECTIVO: 75,
-  COMMERCIAL_MANAGER: 72, COMMERCIAL_DIRECTOR: 70, COMPLIANCE: 65,
-  ACCOUNTING: 60, TREASURY: 60, AUDIT: 55, LOGISTICS: 45, COMMERCIAL_AGENT: 42,
-  AGENTE: 40, MEDIA_MANAGER: 35, CLIENT: 20, SUPPLIER: 20,
-};
 
 const css = {
   wrap: { padding: "24px", fontFamily: "inherit" },

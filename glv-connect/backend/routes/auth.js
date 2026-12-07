@@ -20,16 +20,23 @@ const RESET_TTL_MS  = 60 * 60 * 1000;
 const MIN_PW_LENGTH = 12;
 const IS_PROD       = (process.env.NODE_ENV || "").toLowerCase() === "production";
 
-const ROLE_LEVELS = {
-  SUPER_ADMIN: 100, CORPORATE_ADMIN: 90, CFO: 80,
-  DIRECTOR: 75, DIRECTIVO: 75, COMMERCIAL_DIRECTOR: 70,
-  COMPLIANCE: 65, ACCOUNTING: 60, TREASURY: 60,
-  AUDIT: 55, TAX_REVIEWER: 50, COUNTRY_ACCOUNTANT: 50,
-  LOGISTICS: 45, AGENTE: 40, MEDIA_MANAGER: 35,
-  CLIENT: 20, SUPPLIER: 20,
-};
+// GOS-30 · La séptima copia de la tabla de niveles, y la encontró el trinquete
+// de la prueba, no una auditoría.
+//
+// Esta omitía CINCO roles —JEFE_OPERACION_TIERRA, VETERINARIO, ZOOTECNISTA,
+// COMMERCIAL_MANAGER y COMMERCIAL_AGENT—, dos más que las otras seis.
+//
+// Hoy no tenía efecto, y vale decirlo con precisión: su único uso es un umbral
+// de 90 en `/auth/migration-status`, y los cinco roles omitidos están todos por
+// debajo de 90, así que la respuesta era la correcta por casualidad.
+//
+// Se borra igual porque era un arma cargada: el próximo que usara este
+// ayudante con un umbral de 50 habría dejado afuera al veterinario sin que
+// nada lo señalara, y el defecto habría aparecido en una pantalla que no tiene
+// nada que ver con autenticación.
+const { ROLE_LEVEL } = require("../middleware/rbac");
 
-function roleLevel(role) { return ROLE_LEVELS[role] || 0; }
+function roleLevel(role) { return ROLE_LEVEL[role] || 0; }
 
 function buildPayload(user) {
   return {
