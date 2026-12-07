@@ -35,9 +35,71 @@ const router  = express.Router();
 const db      = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { guard, audit, ipDeLaPeticion } = require("./_helpers");
+const { userCan } = require("../services/permissionAccess");
+const { ROLE_LEVEL } = require("../middleware/rbac");
 const fm = require("../services/firmas");
 
 router.use(authenticate);
+
+// ─── Qué se puede firmar ────────────────────────────────────────────────────
+//
+// La pantalla necesita saber los tipos para no inventarlos. Es una lista
+// estática de nombres de tipo: no revela ningún dato de ningún documento.
+router.get("/firmables", guard((req, res) => {
+  res.json({ ok: true, metodos: fm.METODOS,
+    vigencia_reauth_minutos: fm.REAUTH_VIGENCIA_MS / 60000,
+    firmables: Object.keys(fm.FIRMABLES).map(tipo => ({
+      tipo, modulo: fm.MODULO_DE[tipo] || null })) });
+}));
+
+// ─── En qué calidades puede firmar quien pregunta ───────────────────────────
+//
+// La pantalla ofrece estas y no un campo de texto libre. Un formato que exige
+// cargo comprobado y deja escribir la calidad a mano es un formulario que no se
+// puede enviar: la persona tendría que adivinar la cadena exacta que el
+// servidor va a aceptar, y el error no le diría cuál es.
+//
+// Sale del usuario autenticado, nunca de la URL: los cargos de otro no son
+// asunto de nadie.
+router.get("/mis-cargos", guard((req, res) => {
+  res.json({ ok: true, cargos: fm.cargosDe(req.user) });
+}));
+
+// ─── El resumen del documento, para poder firmarlo ──────────────────────────
+//
+// La pantalla pide el resumen y lo devuelve al firmar. No lo calcula ella:
+// `services/firmas.js` explica por qué un resumen calculado en el navegador
+// daría otro número y no probaría nada.
+//
+// LEER PARA FIRMAR PIDE EL MISMO PERMISO QUE LEER EN EL MÓDULO
+//
+// `userCan(user, modulo, "VER")` es exactamente la puerta de `/sst/...`. Sin
+// esto, `/firmas` sería una puerta lateral: el módulo cuida sus rutas y la
+// pantalla de firmas las dejaría de lado. Con `?documento=1` entrega también
+// la fila, y esa es la parte que de verdad necesita el permiso —el resumen por
+// sí solo no revela nada, pero pedir dos permisos distintos para la misma
+// pantalla solo confundiría a quien lea el código.
+router.get("/resumen/:entityType/:entityId", guard((req, res) => {
+  const { entityType, entityId } = req.params;
+  const modulo = fm.MODULO_DE[entityType];
+  if (!modulo) {
+    return res.status(400).json({ ok: false, error: "TIPO_NO_FIRMABLE",
+      valid: Object.keys(fm.FIRMABLES) });
+  }
+  if (!userCan(req.user, modulo, "VER")) {
+    return res.status(403).json({ ok: false, error: "SIN_ACCESO_AL_MODULO",
+      modulo,
+      detail: `Para firmar ${entityType} hay que poder verlo en el módulo ` +
+              `«${modulo}». Firmar a ciegas no es firmar.` });
+  }
+
+  const r = fm.resumenDeDocumento(entityType, Number(entityId));
+  if (!r.ok) return res.status(r.error === "DOCUMENTO_NO_EXISTE" ? 404 : 400).json(r);
+
+  res.json({ ok: true, hash: r.hash, modulo: r.modulo,
+    documento: req.query.documento === "1" ? r.documento : undefined,
+    firmas: fm.firmasDe(entityType, Number(entityId)) });
+}));
 
 // ─── Autenticarse en la celda de firma ──────────────────────────────────────
 //
@@ -123,8 +185,64 @@ router.post("/integridad/:entityType/:entityId", guard((req, res) => {
 
 // ─── Mandar a firmar por el ERP ─────────────────────────────────────────────
 
+// ─── A quién se le puede mandar a firmar ────────────────────────────────────
+//
+// Hace falta porque `/users` pide nivel 75: un operador que arma un permiso de
+// trabajo no puede listar usuarios, y sin lista no hay a quién mandárselo. La
+// alternativa era que escribiera el número de usuario a mano, lo que termina
+// en solicitudes mandadas a la persona equivocada.
+//
+// LO QUE DEVUELVE Y LO QUE NO
+//
+// Nombre, cargo y nivel. Ni correo, ni documento, ni teléfono: para elegir a
+// quién mandarle un formato no hace falta nada más, y un directorio completo
+// accesible a todo el mundo es un problema distinto que nadie pidió.
+//
+// EL FILTRO ES TÉCNICO Y NO DE NEGOCIO —y la diferencia importa—
+//
+// Muestra a quien tiene nivel igual o mayor, porque una firma de autorización
+// la da alguien de arriba y ofrecer a toda la empresa haría la lista inútil.
+// QUIÉN puede firmar QUÉ es una regla de negocio que no me toca inventar: la
+// firma la sigue validando `verificarCargo`, y queda la pregunta en
+// docs/COLA_DE_TRABAJO.md. Esto es el orden de una lista, no una autorización.
+router.get("/destinatarios", guard((req, res) => {
+  const mio = ROLE_LEVEL[req.user.role] || 0;
+  const todos = db.prepare(`SELECT u.id, u.name, u.username, u.role, p.name AS position_name
+      FROM users u LEFT JOIN positions p ON p.id = u.position_id
+     WHERE u.active = 1 AND u.id != ? ORDER BY u.name, u.username`).all(req.user.id);
+
+  res.json({ ok: true, mi_nivel: mio,
+    destinatarios: todos
+      .map(u => ({ ...u, nivel: ROLE_LEVEL[u.role] || 0 }))
+      .filter(u => u.nivel >= mio)
+      .sort((a, b) => b.nivel - a.nivel ||
+                      String(a.name || a.username).localeCompare(String(b.name || b.username))) });
+}));
+
+// SOLO SE MANDA A FIRMAR LO QUE UNO PODRÍA VER
+//
+// Esto lo encontré al escribir la bandeja, y es un hueco mío del commit
+// anterior. Mandar a firmar no pedía NINGÚN permiso sobre el documento: con un
+// tipo y un número, cualquiera con cuenta activa creaba una solicitud sobre un
+// permiso de trabajo ajeno, y a partir de ahí el documento quedaba legible
+// para dos personas —quien lo mandó y a quien se lo mandó— ninguna de las
+// cuales necesitaba tener SST.
+//
+// Es la misma forma del defecto que arreglé dos veces esta semana: la guarda
+// estaba en la puerta del módulo y la ruta nueva entraba por el costado.
 router.post("/pedir", guard((req, res) => {
   const b = req.body || {};
+  const modulo = fm.MODULO_DE[b.entity_type];
+  if (!modulo) {
+    return res.status(400).json({ ok: false, error: "TIPO_NO_FIRMABLE",
+      valid: Object.keys(fm.FIRMABLES) });
+  }
+  if (!userCan(req.user, modulo, "VER")) {
+    return res.status(403).json({ ok: false, error: "SIN_ACCESO_AL_MODULO",
+      modulo,
+      detail: `No se manda a firmar un documento que uno no puede ver. ` +
+              `Para enviar un ${b.entity_type} hay que tener el módulo «${modulo}».` });
+  }
   const r = fm.pedirFirma({
     entityType: b.entity_type, entityId: b.entity_id,
     requestedRole: b.requested_role, requestedTo: b.requested_to,
@@ -142,6 +260,41 @@ router.post("/pedir", guard((req, res) => {
 // le toca firmar a otro.
 router.get("/pendientes", guard((req, res) => {
   res.json({ ok: true, pendientes: fm.pendientesDe(req.user.id) });
+}));
+
+// Abrir el formato desde la bandeja.
+//
+// POR QUÉ ESTA NO PIDE EL MÓDULO Y LA DE ARRIBA SÍ
+//
+// «Este abre el mensaje, que es el formato, y lo firma», pidió el dueño. El
+// jefe en turno a quien se le manda un permiso de trabajo no tiene por qué
+// tener SST asignado: justamente se le manda porque es el jefe, no porque
+// administre SST. Si esta ruta pidiera el módulo, el camino por el ERP
+// fallaría para exactamente la persona para la que se hizo.
+//
+// Lo que autoriza acá es la solicitud: está dirigida a usted y está pendiente.
+// Y por eso tenía que cerrar el agujero de arriba primero —si cualquiera
+// pudiera crear solicitudes, esta ruta sería la forma de leer cualquier
+// documento del sistema pidiéndose permiso a sí mismo a través de un tercero.
+router.get("/solicitudes/:id/documento", guard((req, res) => {
+  const s = db.prepare("SELECT * FROM sig_requests WHERE id = ?").get(Number(req.params.id));
+  if (!s) return res.status(404).json({ ok: false, error: "SOLICITUD_NO_ENCONTRADA" });
+  if (Number(s.requested_to) !== Number(req.user.id) &&
+      Number(s.requested_by) !== Number(req.user.id)) {
+    return res.status(403).json({ ok: false, error: "NO_ES_SU_SOLICITUD",
+      detail: "El formato lo abre quien debe firmarlo o quien lo envió." });
+  }
+
+  const r = fm.resumenDeDocumento(s.entity_type, s.entity_id);
+  if (!r.ok) return res.status(404).json(r);
+
+  // El resumen de AHORA y el de cuando se envió, los dos. Si no coinciden, el
+  // documento cambió en el camino y `firmarSolicitud` lo va a rechazar: más
+  // vale que la pantalla lo diga ANTES de que la persona escriba su contraseña.
+  res.json({ ok: true, solicitud: s, documento: r.documento,
+    hash: r.hash, hash_al_enviar: s.hash_at_request,
+    cambio_desde_el_envio: r.hash !== s.hash_at_request,
+    firmas: fm.firmasDe(s.entity_type, s.entity_id) });
 }));
 
 router.post("/solicitudes/:id/firmar", guard((req, res) => {

@@ -18,6 +18,7 @@ import {
 } from "./components/ModulePanels.jsx";
 import { ModuloSinPanel } from "./components/ui/Panel.jsx";
 import { ClientReportsPanel } from "./components/ClientReportsPanel.jsx";
+import { FirmasPanel } from "./components/Firmas.jsx";
 import { CommercialEngine } from "./components/CommercialEngine.jsx";
 import { PriceCenterView, PriceCenterModal } from "./components/PriceCenterView.jsx";
 import MediaCenter from "./components/MediaCenter.jsx";
@@ -52,7 +53,7 @@ import { LANGUAGES, t } from "./i18n.js";
 const VISTAS_CON_PANEL = new Set([
   "authority", "admin-access", "admin-images", "admin-security", "admin-users", "agro",
   "audit", "cargo-intelligence", "client-reports", "clients", "commercial",
-  "control-tower", "customs", "dashboard", "doc-support", "einvoicing",
+  "control-tower", "customs", "dashboard", "doc-support", "einvoicing", "firmas",
   "fco", "finance", "gos-leads", "livestock", "management", "meat-export",
   "media-center", "new-fco", "new-sco", "new-spa", "operations",
   "operations-logistics", "operations-spine", "port-ops", "price-center",
@@ -333,6 +334,7 @@ function Portal() {
         {view === "tariffs"          && <TariffsPanel />}
         {view === "sst"              && <SstPanel />}
         {view === "authority"        && <AuthorityPanel />}
+        {view === "firmas"           && <FirmasPanel />}
 
         {/* Respaldo.
 
@@ -587,9 +589,24 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
     ] : []),
   ];
 
-  const navItems = assigned?.length
-    ? assigned.map(m => ({ id: m.code, icon: m.icon || "ti-circle", label: m.name }))
-    : staticNavItems;
+  // GOS-38 · La bandeja de firmas va en los DOS casos, y no es un descuido.
+  //
+  // Cuando el cargo tiene módulos asignados, el menú son SOLO esos módulos. Si
+  // las firmas fueran un módulo más, el jefe en turno a quien le mandan a
+  // firmar un permiso de trabajo no vería la bandeja: justamente se le manda
+  // porque es el jefe, no porque administre SST. El camino que el dueño pidió
+  // —«enviarlo al coordinador o jefe en turno vía ERP interna»— no tendría
+  // dónde terminar.
+  //
+  // Es transversal por la misma razón que las notificaciones: le llega a
+  // cualquiera, así que tiene que estar visible para cualquiera. Lo que se
+  // puede firmar lo sigue decidiendo el permiso del módulo, en el servidor.
+  const navItems = [
+    ...(assigned?.length
+      ? assigned.map(m => ({ id: m.code, icon: m.icon || "ti-circle", label: m.name }))
+      : staticNavItems),
+    { id: "firmas", icon: "ti-signature", label: "Firmas" },
+  ];
 
   const ROLE_COLORS = {
     SUPER_ADMIN: "#dc2626", CORPORATE_ADMIN: "#7c3aed", CFO: "#0369a1",

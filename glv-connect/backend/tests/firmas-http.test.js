@@ -382,4 +382,225 @@ test("anular una firma exige motivo y la deja marcada", async () => {
   assert.equal(r.body.signatures[0].revoked_reason, "Permiso cancelado");
 });
 
+// ─── 5 · Lo que la pantalla necesita del servidor ───────────────────────────
+//
+// La pantalla de firmas no puede calcular el resumen del documento. Si lo
+// calculara sobre el objeto que tiene en el formulario, daría otro número que
+// el del servidor y `verificarIntegridad` diría que TODO está alterado: una
+// alarma que suena siempre se apaga. Así que el resumen se pide.
+
+test("el resumen del documento lo da el servidor, y es el mismo que firma", async () => {
+  const dir = usuario("DIRECTOR", "Director de Operaciones");
+  const id = permiso();
+
+  const r = await call("GET", `/firmas/resumen/sst_work_permit/${id}`, dir);
+  assert.equal(r.status, 200);
+  assert.match(r.body.hash, /^[0-9a-f]{64}$/, "sha-256 en hexadecimal");
+  assert.equal(r.body.modulo, "sst");
+
+  // Y el que da sirve para firmar: es la prueba de que el camino cierra. Si
+  // la pantalla tuviera que calcularlo, acá es donde se vería que no coincide.
+  await call("POST", "/firmas/reauth", dir, { password: CLAVE });
+  const f = await call("POST", "/firmas/firmar", dir, {
+    entity_type: "sst_work_permit", entity_id: id, cargo: "DIRECTOR",
+    document_hash: r.body.hash });
+  assert.equal(f.status, 201);
+
+  // Y el documento sin tocar NO aparece alterado, que es lo que fallaría si el
+  // navegador hubiera armado el resumen por su cuenta.
+  const doc = db.prepare("SELECT * FROM sst_work_permits WHERE id = ?").get(id);
+  const chk = await call("POST", `/firmas/integridad/sst_work_permit/${id}`, dir,
+    { document: doc });
+  assert.equal(chk.body.alterado, false);
+});
+
+test("el resumen no entrega el documento salvo que se pida", async () => {
+  const dir = usuario("DIRECTOR", "Director de Operaciones");
+  const id = permiso();
+  const sin = await call("GET", `/firmas/resumen/sst_work_permit/${id}`, dir);
+  assert.equal(sin.body.documento, undefined, "el resumen solo no revela nada");
+
+  const con = await call("GET", `/firmas/resumen/sst_work_permit/${id}?documento=1`, dir);
+  assert.equal(con.body.documento.permit_type, "ALTURAS");
+});
+
+test("un documento que no existe da 404 y no un resumen de la nada", async () => {
+  const dir = usuario("DIRECTOR", "Director de Operaciones");
+  assert.equal((await call("GET", "/firmas/resumen/sst_work_permit/999999", dir)).status, 404);
+  assert.equal((await call("GET", "/firmas/resumen/inventado/1", dir)).status, 400);
+});
+
+test("leer para firmar pide el MISMO permiso que leer en el módulo", async () => {
+  // Sin esto, /firmas sería una puerta lateral: el módulo cuida sus rutas y la
+  // pantalla de firmas las dejaría de lado.
+  const ajeno = usuario("CLIENTE");
+  const id = permiso();
+  const r = await call("GET", `/firmas/resumen/sst_work_permit/${id}`, ajeno);
+  assert.equal(r.status, 403);
+  assert.equal(r.body.error, "SIN_ACCESO_AL_MODULO");
+  assert.equal(r.body.modulo, "sst");
+});
+
+test("no se manda a firmar un documento que uno no puede ver", async () => {
+  // Agujero propio, encontrado al escribir la bandeja: `pedirFirma` no pedía
+  // NINGÚN permiso sobre el documento. Con un tipo y un número, cualquiera con
+  // cuenta activa creaba una solicitud sobre un permiso de trabajo ajeno, y a
+  // partir de ahí el documento quedaba legible para dos personas que no
+  // necesitaban tener SST.
+  const ajeno = usuario("CLIENTE");
+  const jefe = usuario("JEFE_OPERACION_TIERRA", "Jefe de Turno");
+  const id = permiso();
+  const r = await call("POST", "/firmas/pedir", ajeno, {
+    entity_type: "sst_work_permit", entity_id: id,
+    requested_role: "Jefe de Turno", requested_to: jefe.id, document_hash: "h-x" });
+  assert.equal(r.status, 403);
+  assert.equal(r.body.error, "SIN_ACCESO_AL_MODULO");
+
+  assert.equal(db.prepare(`SELECT COUNT(*) c FROM sig_requests
+    WHERE entity_type = 'sst_work_permit' AND entity_id = ?`).get(id).c, 0,
+    "y no queda la solicitud creada");
+});
+
+// ─── Abrir el formato desde la bandeja ──────────────────────────────────────
+
+test("el jefe abre el formato que le mandaron sin tener el módulo", async () => {
+  // «Este abre el mensaje, que es el formato, y lo firma.» El jefe en turno no
+  // tiene por qué administrar SST: se le manda porque es el jefe. Lo que
+  // autoriza es la solicitud dirigida a él.
+  const generador = usuario("DIRECTOR", "Director de Operaciones");
+  const jefe = usuario("CLIENTE");           // a propósito: sin SST
+  const id = permiso();
+  const hash = (await call("GET", `/firmas/resumen/sst_work_permit/${id}`, generador)).body.hash;
+
+  const ped = await call("POST", "/firmas/pedir", generador, {
+    entity_type: "sst_work_permit", entity_id: id,
+    requested_role: "Jefe de Turno", requested_to: jefe.id, document_hash: hash });
+  assert.equal(ped.status, 201);
+
+  const abierto = await call("GET", `/firmas/solicitudes/${ped.body.id}/documento`, jefe);
+  assert.equal(abierto.status, 200);
+  assert.equal(abierto.body.documento.permit_type, "ALTURAS");
+  assert.equal(abierto.body.cambio_desde_el_envio, false);
+});
+
+test("un tercero no abre el formato de una solicitud ajena", async () => {
+  const generador = usuario("DIRECTOR", "Director de Operaciones");
+  const jefe = usuario("JEFE_OPERACION_TIERRA", "Jefe de Turno");
+  const curioso = usuario("JEFE_OPERACION_TIERRA", "Jefe de Turno");
+  const id = permiso();
+  const hash = (await call("GET", `/firmas/resumen/sst_work_permit/${id}`, generador)).body.hash;
+  const ped = await call("POST", "/firmas/pedir", generador, {
+    entity_type: "sst_work_permit", entity_id: id,
+    requested_role: "Jefe de Turno", requested_to: jefe.id, document_hash: hash });
+
+  assert.equal((await call("GET", `/firmas/solicitudes/${ped.body.id}/documento`, curioso)).status, 403);
+  // El generador sí: mandó el documento, ya lo tenía.
+  assert.equal((await call("GET", `/firmas/solicitudes/${ped.body.id}/documento`, generador)).status, 200);
+});
+
+test("la pantalla avisa del cambio ANTES de pedir la contraseña", async () => {
+  // `firmarSolicitud` ya rechaza un documento cambiado. Pero si la pantalla
+  // solo se enterara al firmar, la persona habría escrito su contraseña para
+  // nada. Abrir el formato lo dice de entrada.
+  const generador = usuario("DIRECTOR", "Director de Operaciones");
+  const jefe = usuario("JEFE_OPERACION_TIERRA", "Jefe de Turno");
+  const id = permiso();
+  const hash = (await call("GET", `/firmas/resumen/sst_work_permit/${id}`, generador)).body.hash;
+  const ped = await call("POST", "/firmas/pedir", generador, {
+    entity_type: "sst_work_permit", entity_id: id,
+    requested_role: "Jefe de Turno", requested_to: jefe.id, document_hash: hash });
+
+  db.prepare("UPDATE sst_work_permits SET task = 'Otra cosa' WHERE id = ?").run(id);
+
+  const abierto = await call("GET", `/firmas/solicitudes/${ped.body.id}/documento`, jefe);
+  assert.equal(abierto.body.cambio_desde_el_envio, true);
+  assert.notEqual(abierto.body.hash, abierto.body.hash_al_enviar);
+});
+
+// ─── A quién mandárselo ─────────────────────────────────────────────────────
+
+test("la lista de destinatarios no incluye a uno mismo ni a los de abajo", async () => {
+  const jefe = usuario("JEFE_OPERACION_TIERRA", "Jefe de Turno");
+  const agente = usuario("AGENTE");
+  const dir = usuario("DIRECTOR", "Director de Operaciones");
+
+  const r = await call("GET", "/firmas/destinatarios", jefe);
+  assert.equal(r.status, 200);
+  const ids = r.body.destinatarios.map(d => d.id);
+  assert.ok(!ids.includes(jefe.id), "no se manda a sí mismo");
+  assert.ok(!ids.includes(agente.id), "ni hacia abajo: la lista sería inútil");
+  assert.ok(ids.includes(dir.id), "sí hacia arriba");
+});
+
+test("la lista de destinatarios no entrega correos ni documentos", async () => {
+  // Para elegir a quién mandarle un formato basta el nombre y el cargo. Un
+  // directorio completo accesible a todo el mundo es otro problema que nadie
+  // pidió.
+  const jefe = usuario("JEFE_OPERACION_TIERRA", "Jefe de Turno");
+  usuario("DIRECTOR", "Director de Operaciones");
+  const r = await call("GET", "/firmas/destinatarios", jefe);
+  const uno = r.body.destinatarios[0];
+  assert.ok(uno.name && uno.role, "nombre y cargo sí");
+  for (const campo of ["email", "password", "document", "phone", "id_number"]) {
+    assert.equal(uno[campo], undefined, `${campo} no debería viajar`);
+  }
+});
+
+test("los tipos firmables se consultan, no se adivinan en la pantalla", async () => {
+  const dir = usuario("DIRECTOR", "Director de Operaciones");
+  const r = await call("GET", "/firmas/firmables", dir);
+  assert.equal(r.status, 200);
+  assert.ok(r.body.firmables.length >= 6);
+  // Cada tipo dice su módulo: sin eso la pantalla no sabe contra qué permiso
+  // preguntar, y el servidor no sabría contra qué comprobar.
+  for (const f of r.body.firmables) {
+    assert.ok(f.modulo, `${f.tipo} sin módulo declarado`);
+  }
+  assert.equal(r.body.vigencia_reauth_minutos, 5);
+});
+
+test("la pantalla ofrece los cargos que la persona TIENE, no un campo libre", async () => {
+  // Trampa que yo mismo puse: dejé «Responsable de SST» fijo en el panel de SST
+  // con cargo comprobado obligatorio. Eso habría rechazado a todo el mundo
+  // salvo a quien tuviera ese nombre exacto, y el error no habría dicho cuál
+  // era la cadena aceptada. Un campo obligatorio cuyo único valor válido nadie
+  // tiene es un formulario que no se puede enviar.
+  const dir = usuario("DIRECTOR", "Director de Operaciones");
+  const r = await call("GET", "/firmas/mis-cargos", dir);
+  assert.equal(r.status, 200);
+
+  const cargos = r.body.cargos.map(c => c.cargo);
+  assert.ok(cargos.includes("DIRECTOR"), `su rol: ${JSON.stringify(cargos)}`);
+  assert.ok(cargos.includes("Director de Operaciones"), "y su cargo");
+
+  // Y cada uno dice DE DÓNDE sale: quien lea «firmó como DIRECTOR» dentro de
+  // dos años tiene que poder saber si eso era su rol, su cargo o una autoridad.
+  for (const c of r.body.cargos) {
+    assert.ok(["ROL", "CARGO", "AUTORIDAD"].includes(c.origen), `origen raro: ${c.origen}`);
+  }
+
+  // El cierre del camino: cualquiera de los que ofrece sirve para firmar un
+  // formato que EXIGE cargo comprobado. Es la prueba de que la lista y la
+  // validación son la misma lista.
+  const id = permiso();
+  const hash = (await call("GET", `/firmas/resumen/sst_work_permit/${id}`, dir)).body.hash;
+  await call("POST", "/firmas/reauth", dir, {
+    password: CLAVE, entity_type: "sst_work_permit", entity_id: id });
+  const f = await call("POST", "/firmas/firmar", dir, {
+    entity_type: "sst_work_permit", entity_id: id, cargo: cargos[0],
+    document_hash: hash, exigir_cargo_verificado: true });
+  assert.equal(f.status, 201, JSON.stringify(f.body));
+  assert.equal(f.body.cargo_verificado, true);
+});
+
+test("los cargos salen del token y no de la URL", async () => {
+  const a = usuario("DIRECTOR", "Director de Operaciones");
+  const b = usuario("AGENTE", "Agente Comercial");
+  const suyos = (await call("GET", "/firmas/mis-cargos", b)).body.cargos.map(c => c.cargo);
+  assert.ok(!suyos.includes("Director de Operaciones"),
+    "los cargos de otro no son asunto de nadie");
+  assert.ok(suyos.includes("Agente Comercial"));
+  assert.ok(a.id !== b.id);
+});
+
 });

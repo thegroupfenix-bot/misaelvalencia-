@@ -14,6 +14,7 @@ import {
   fmtMoneda, fmtFecha, fmtNum, fmtEstado,
 } from "./ui/Panel.jsx";
 import { apiFetch } from "../api.js";
+import { CeldaDeFirma } from "./Firmas.jsx";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ARIADNA — Centro de Operación
@@ -820,14 +821,86 @@ export function TariffsPanel() {
 
 export function SstPanel() {
   const planes = useDatos("/sst/plans");   // GOS-32: era "/sst/annual-plans", que no existe
+  const permisos = useDatos("/sst/permits?limit=50");
+  const [abierto, setAbierto] = useState(null);
+
+  const lista = permisos.datos?.permits ?? [];
 
   return (
     <PanelShell
       titulo="Seguridad y Salud" mitico="HIGEA"
       subtitulo="Diosa de la salud y la prevención. Matriz de riesgos por GTC 45, permisos de trabajo, entrega de elementos de protección y formatos para firmar en tableta o móvil."
-      cargando={planes.cargando} error={planes.error}
-      onRecargar={() => planes.recargar()}
+      cargando={planes.cargando || permisos.cargando}
+      error={planes.error || permisos.error}
+      onRecargar={() => { planes.recargar(); permisos.recargar(); }}
     >
+      {/* GOS-38 · Los permisos de trabajo son el primer formato con celda de
+          firma, y no por casualidad: en un permiso de alturas la firma es lo
+          único que separa a alguien de subirse a un andamio. Hasta ahora el
+          sistema registraba firmas por API y no tenía dónde hacerse clic. */}
+      <Card>
+        <strong>Permisos de trabajo</strong>
+        <p style={{ margin: "6px 0 12px", fontSize: 13, opacity: .75 }}>
+          Abra un permiso para ver sus firmas, firmarlo, o mandarlo a quien
+          deba firmarlo.
+        </p>
+
+        {lista.length === 0
+          ? <Empty icon="○" title="Sin permisos emitidos" />
+          : (
+            <div style={{ display: "grid", gap: 8 }}>
+              {lista.map(p => {
+                const firmado = (p.signatures ?? []).some(s => !s.revoked_at);
+                return (
+                  <div key={p.id} style={{ border: "1px solid var(--line)",
+                                           borderRadius: 8, padding: "10px 12px" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between",
+                                  alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                      <div>
+                        <div style={{ display: "flex", gap: 8, alignItems: "baseline",
+                                      flexWrap: "wrap" }}>
+                          <strong style={{ fontSize: 13.5 }}>{p.permit_number}</strong>
+                          <Chip tone="info">{p.permit_type}</Chip>
+                          <Chip tone={p.effective_status === "VENCIDO" ? "danger" : "neutral"}>
+                            {fmtEstado(p.effective_status || p.status)}
+                          </Chip>
+                          {/* Que un permiso esté sin firmar es lo que hay que
+                              ver de un vistazo: un permiso abierto y sin firma
+                              es alguien trabajando sin autorización. */}
+                          {firmado
+                            ? <Chip tone="ok">firmado</Chip>
+                            : <Chip tone="warn">sin firmar</Chip>}
+                        </div>
+                        <div style={{ marginTop: 4, fontSize: 11.5, color: "var(--muted)" }}>
+                          {p.task} · vigente {fmtFecha(p.valid_from)} a {fmtFecha(p.valid_until)}
+                        </div>
+                      </div>
+                      <Btn onClick={() => setAbierto(abierto === p.id ? null : p.id)}>
+                        {abierto === p.id ? "Cerrar" : "Firmas"}
+                      </Btn>
+                    </div>
+
+                    {abierto === p.id && (
+                      <div style={{ marginTop: 10 }}>
+                        <CeldaDeFirma
+                          entityType="sst_work_permit" entityId={p.id}
+                          cargo="Responsable de SST"
+                          titulo={`Firma del permiso ${p.permit_number}`}
+                          /* Un permiso de trabajo NO se firma con un cargo sin
+                             comprobar. Lo decide el formato y no la celda: un
+                             acta de reunión con un testigo externo sí admite un
+                             cargo que el sistema no conoce. */
+                          exigirCargoVerificado
+                          onFirmado={() => permisos.recargar()} />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+      </Card>
+
       <Card>
         <strong>Planes anuales</strong>
         <div style={{ marginTop: 10 }}>

@@ -70,6 +70,23 @@ const FIRMABLES = {
   sst_self_assessment: "sst_self_assessments",
 };
 
+// A qué módulo pertenece cada tipo firmable.
+//
+// Hace falta porque leer un documento para firmarlo tiene que pedir el mismo
+// permiso que leerlo en su propio módulo. Sin este mapa, `/firmas` sería una
+// puerta lateral para leer documentos de SST sin tener SST asignado: el
+// módulo cuida sus rutas y la pantalla de firmas las dejaría de lado.
+//
+// Explícito y no derivado del prefijo del tipo, por lo mismo que la lista
+// blanca: `sst_` acierta hoy con los seis, y el día que entre un tipo cuyo
+// prefijo no sea el módulo, derivarlo habría acertado por casualidad hasta
+// dejar de acertar en silencio.
+const MODULO_DE = {
+  sst_work_permit: "sst",   sst_ppe_delivery: "sst",
+  sst_incident: "sst",      sst_inspection: "sst",
+  sst_medical_exam: "sst",  sst_self_assessment: "sst",
+};
+
 // Los nombres de tabla se comprueban AL ARRANCAR, no al firmar.
 //
 // La primera versión de esta lista tenía tres tablas que no existen
@@ -91,6 +108,17 @@ const FIRMABLES = {
   if (faltan.length) {
     console.error("[firmas] tipos firmables cuya tabla NO existe; firmarlos va a " +
       `fallar en el momento de firmar:\n  ${faltan.join("\n  ")}`);
+  }
+
+  // Y que cada tipo diga a qué módulo pertenece. Un tipo sin módulo no se
+  // podría leer desde la pantalla de firmas: la comprobación de permiso no
+  // sabría contra qué preguntar. Esto se descubre al agregar el tipo, que es
+  // cuando está delante quien puede arreglarlo, y no cuando alguien abre la
+  // bandeja.
+  const sinModulo = Object.keys(FIRMABLES).filter(t => !MODULO_DE[t]);
+  if (sinModulo.length) {
+    console.error("[firmas] tipos firmables sin módulo declarado en MODULO_DE; " +
+      `leerlos desde la bandeja va a fallar: ${sinModulo.join(", ")}`);
   }
 }
 
@@ -126,6 +154,46 @@ function resumenDe(objeto) {
   return crypto.createHash("sha256")
     .update(JSON.stringify(ordenado(objeto)))
     .digest("hex");
+}
+
+// ─── El resumen lo calcula el SERVIDOR, no el navegador ─────────────────────
+//
+// POR QUÉ ESTO EXISTE
+//
+// La pantalla de firmas necesita el resumen para firmar. La salida obvia era
+// que el navegador lo calculara sobre el documento que ya tiene en pantalla, y
+// es la salida equivocada por dos razones distintas:
+//
+//   1. NO DARÍA EL MISMO NÚMERO. `resumenDe` ordena las claves y serializa con
+//      `JSON.stringify` de Node. Un objeto armado en React desde un formulario
+//      —con campos que el formulario muestra y la fila no tiene, números que
+//      viajaron como texto, fechas que el navegador reformateó— produce otro
+//      resumen. Entonces `verificarIntegridad` diría que TODO documento está
+//      alterado, y una alarma que suena siempre se apaga.
+//   2. NO PROBARÍA NADA. Un resumen que el cliente calcula es un resumen del
+//      objeto que el cliente quiso resumir. La firma tiene que quedar atada a
+//      lo que está GUARDADO, que es lo que un juez va a leer dentro de dos años.
+//
+// Así que el servidor lee la fila y la resume. El navegador pide el resumen y
+// lo devuelve al firmar; si la fila cambió entremedio, el resumen no coincide
+// y la firma se rechaza, que es justo lo que se quiere.
+function documentoDe(entityType, entityId) {
+  const tabla = FIRMABLES[entityType];
+  if (!tabla) return { ok: false, error: "TIPO_NO_FIRMABLE", valid: Object.keys(FIRMABLES) };
+  // El nombre de tabla sale de la lista blanca, nunca del cliente.
+  const fila = db.prepare(`SELECT * FROM ${tabla} WHERE id = ?`).get(entityId);
+  if (!fila) return { ok: false, error: "DOCUMENTO_NO_EXISTE", entityType, entityId };
+  return { ok: true, documento: fila, tabla };
+}
+
+// El resumen de un documento guardado, más el documento. Quien llama decide si
+// entrega el contenido o solo el resumen: el resumen no revela nada y el
+// contenido sí.
+function resumenDeDocumento(entityType, entityId) {
+  const d = documentoDe(entityType, entityId);
+  if (!d.ok) return d;
+  return { ok: true, hash: resumenDe(d.documento), documento: d.documento,
+           modulo: MODULO_DE[entityType] || null };
 }
 
 // ─── La reautenticación: la registra el servidor, no la afirma el cliente ───
@@ -187,32 +255,63 @@ function reauthVigente(userId, entityType, entityId) {
 // Lo que importa es que quede DICHO si se verificó o no. Un documento de hace
 // dos años tiene que poder distinguir «firmó el director, comprobado» de
 // «alguien escribió director».
-function verificarCargo(user, cargoDeclarado) {
-  if (!cargoDeclarado) return { verificado: false, motivo: "SIN_CARGO" };
-  const declarado = String(cargoDeclarado).trim().toUpperCase();
-
+// Las calidades en que alguien PUEDE firmar con el cargo comprobado.
+//
+// Se extrajo de `verificarCargo` al escribir la pantalla, y por un motivo que
+// no vi hasta tener la celda delante: en el panel de SST dejé el cargo fijo en
+// «Responsable de SST», y con `exigirCargoVerificado` eso habría rechazado a
+// todo el mundo salvo a quien tuviera ese nombre exacto en su cargo. Un campo
+// obligatorio cuyo único valor aceptado nadie tiene es un formulario que no se
+// puede enviar, y nadie habría sabido por qué.
+//
+// Entonces la pantalla ofrece lo que la persona TIENE, en lugar de pedirle que
+// adivine la cadena que el servidor va a aceptar. Devuelve también de dónde
+// sale cada una: quien lea «firmó como JEFE_OPERACION_TIERRA» tiene que poder
+// saber si eso era su rol, su cargo, o una autoridad delegada.
+function cargosDe(user) {
   const fila = db.prepare(
-    "SELECT role, position, position_id FROM users WHERE id = ?").get(user.id);
-  if (!fila) return { verificado: false, motivo: "USUARIO_NO_ENCONTRADO" };
+    "SELECT role, position, position_id FROM users WHERE id = ?").get(user?.id);
+  if (!fila) return [];
 
-  const candidatos = new Set();
-  if (fila.role) candidatos.add(String(fila.role).toUpperCase());
-  if (fila.position) candidatos.add(String(fila.position).toUpperCase());
+  const vistos = new Set();
+  const salida = [];
+  const sumar = (valor, origen) => {
+    if (!valor) return;
+    const v = String(valor).trim();
+    if (!v || vistos.has(v.toUpperCase())) return;
+    vistos.add(v.toUpperCase());
+    salida.push({ cargo: v, origen });
+  };
+
+  sumar(fila.role, "ROL");
+  sumar(fila.position, "CARGO");
   if (fila.position_id) {
     const p = db.prepare("SELECT code, name FROM positions WHERE id = ?").get(fila.position_id);
-    if (p) { candidatos.add(String(p.code).toUpperCase()); candidatos.add(String(p.name).toUpperCase()); }
+    if (p) { sumar(p.name, "CARGO"); sumar(p.code, "CARGO"); }
   }
   // Las autoridades de TEMIS también valen: quien tiene la autoridad
   // «autorizado para emitir certificado» firma en esa calidad aunque su cargo
   // se llame de otra forma. Es justo el modelo que el dueño pidió.
   for (const a of au.authoritiesOf(user.id)) {
-    candidatos.add(String(a.authority_code).toUpperCase());
-    if (a.name) candidatos.add(String(a.name).toUpperCase());
+    sumar(a.name, "AUTORIDAD");
+    sumar(a.authority_code, "AUTORIDAD");
   }
+  return salida;
+}
 
-  if (candidatos.has(declarado)) return { verificado: true, motivo: "COINCIDE" };
+function verificarCargo(user, cargoDeclarado) {
+  if (!cargoDeclarado) return { verificado: false, motivo: "SIN_CARGO" };
+  const declarado = String(cargoDeclarado).trim().toUpperCase();
+
+  const fila = db.prepare("SELECT 1 FROM users WHERE id = ?").get(user?.id);
+  if (!fila) return { verificado: false, motivo: "USUARIO_NO_ENCONTRADO" };
+
+  const suyos = cargosDe(user);
+  if (suyos.some(c => c.cargo.toUpperCase() === declarado)) {
+    return { verificado: true, motivo: "COINCIDE" };
+  }
   return { verificado: false, motivo: "NO_COINCIDE", declarado,
-           suyos: [...candidatos].filter(Boolean) };
+           suyos: suyos.map(c => c.cargo.toUpperCase()) };
 }
 
 // ─── Firmar ─────────────────────────────────────────────────────────────────
@@ -594,8 +693,8 @@ function barrerVencidas({ asOf = null } = {}) {
 
 module.exports = {
   METODOS, REAUTH_VIGENCIA_MS,
-  FIRMABLES, entidadExiste,
+  FIRMABLES, MODULO_DE, entidadExiste, documentoDe, resumenDeDocumento,
   registrarReauth, reauthVigente,
-  resumenDe, verificarCargo, firmar, anular, firmasDe, verificarIntegridad,
+  resumenDe, cargosDe, verificarCargo, firmar, anular, firmasDe, verificarIntegridad,
   pedirFirma, pendientesDe, firmarSolicitud, rechazarSolicitud, barrerVencidas,
 };
