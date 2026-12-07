@@ -33,6 +33,19 @@ const TRANSITIONS = {
   ANULADO:           [],
 };
 
+// Estados de los que no se sale: el despacho terminó.
+//
+// Se DERIVA de la máquina de estados en lugar de escribirse a mano. Escribí la
+// lista a mano primero y puse ENTREGADO, que está mal: ENTREGADO tiene
+// transición a CUMPLIDO_REMESA, así que un despacho entregado cuya remesa nunca
+// se cumplió SÍ está trabado — y es justo el caso que hay que ver, porque sin
+// remesa cumplida no se le paga al transportador.
+//
+// Derivarlo hace imposible esa clase de error: si mañana alguien le agrega una
+// transición a CERRADO, deja de contarse como terminado solo.
+const ESTADOS_TERMINALES = new Set(
+  Object.entries(TRANSITIONS).filter(([, salidas]) => salidas.length === 0).map(([e]) => e));
+
 // Sello de tiempo que corresponde a cada estado.
 const STATE_STAMP = {
   EN_CARGUE: "loading_started_at", CARGADO: "loading_ended_at",
@@ -391,6 +404,7 @@ function nextCode(prefix, table, column) {
 }
 
 module.exports = {
+  ESTADOS_TERMINALES,
   TRANSITIONS, STATE_STAMP, ISSUE_TYPES, ALERT_TYPES, EVENT_SOURCES,
   ADVANCE_CONCEPTS, MAX_LOADING_HOURS, TRANSIENT_ERRORS,
   canTransition, transition, recordWeights, hoursBetween,

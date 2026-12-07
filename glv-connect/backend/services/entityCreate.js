@@ -127,6 +127,39 @@ function createDispatch(b = {}, userId = null) {
     return { ok: false, error: "CODIGO_EN_USO", code };
   }
 
+  // ─── DEFECTO 50 · El mismo despacho dos veces con la misma placa ──────────
+  //
+  // Los dos despachos se reportan al RNDC y uno de los dos es un manifiesto que
+  // no existe: un documento de transporte ante el ministerio para un viaje que
+  // nadie hizo.
+  //
+  // AVISA Y NO BLOQUEA: la misma placa puede hacer dos viajes el mismo día, y
+  // en una ruta corta es lo normal. Lo que no debería es que el segundo se cree
+  // sin que nadie lo mencione.
+  //
+  // El aviso solo mira despachos VIVOS. Si el primer viaje ya está cerrado, el
+  // segundo no es un duplicado: es el segundo viaje. Avisar también ahí llenaría
+  // la pantalla de alarmas en toda ruta de dos vueltas, y una alarma que salta
+  // siempre se aprende a ignorar.
+  // LA CONSULTA VA ACOTADA A LA ORGANIZACIÓN DE QUIEN CREA
+  //
+  // Lo atrapó el detector de fugas: `ct_dispatches` no tiene columna de
+  // organización, así que la primera versión buscaba la placa en TODAS. Una
+  // empresa que crea un despacho habría recibido el código de despacho de otra
+  // que usa el mismo camión —las placas se repiten entre transportadoras
+  // contratadas por varias—, y eso es dato ajeno.
+  //
+  // Se acota por la organización de quien lo creó, que además hace el aviso más
+  // exacto: un formulario enviado dos veces lo envía la misma persona.
+  const mismaPlacaHoy = !userId ? [] : db.prepare(`SELECT d.id, d.dispatch_code, d.state
+      FROM ct_dispatches d
+      JOIN users u ON u.id = d.created_by
+     WHERE d.vehicle_plate = ?
+       AND date(d.created_at) = ?
+       AND d.state NOT IN ('CERRADO','ANULADO')
+       AND u.organization_id IS (SELECT organization_id FROM users WHERE id = ?)
+     ORDER BY d.id DESC LIMIT 5`).all(b.vehicle_plate, fecha.hoy(), userId);
+
   const info = insertar("ct_dispatches", {
     dispatch_code: code, carrier_name: b.carrier_name, carrier_id: b.carrier_id,
     vehicle_plate: b.vehicle_plate, trailer_plate: b.trailer_plate,
@@ -138,7 +171,16 @@ function createDispatch(b = {}, userId = null) {
     sicetac_minimum: b.sicetac_minimum, operation_id: b.operation_id,
     created_by: userId });
 
-  return { ok: true, id: info.lastInsertRowid, dispatch_code: code };
+  return { ok: true, id: info.lastInsertRowid, dispatch_code: code,
+    ...(mismaPlacaHoy.length ? {
+      posible_duplicado: mismaPlacaHoy.map(d => ({ id: d.id, dispatch_code: d.dispatch_code,
+                                                   state: d.state })),
+      aviso: `La placa ${b.vehicle_plate} ya tiene ${mismaPlacaHoy.length} despacho(s) ` +
+             `sin cerrar de hoy: ${mismaPlacaHoy.map(d => d.dispatch_code).join(", ")}. ` +
+             `Puede ser un segundo viaje legítimo. Si se envió el formulario dos ` +
+             `veces, anule ${code} antes de reportarlo al RNDC: los dos se reportan ` +
+             `y uno sería un manifiesto de un viaje que nadie hizo.`,
+    } : {}) };
 }
 
 function createAdvance(b = {}, userId = null) {

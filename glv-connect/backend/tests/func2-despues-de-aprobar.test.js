@@ -639,23 +639,91 @@ describe("una operación de varios pasos interrumpida a la mitad", () => {
     assert.equal(huerfanas, 0);
   });
 
-  test("DEFECTO 58: un despacho abandonado en el primer estado no se distingue de uno activo",
+  // DEFECTO 58, REPARADO IMITANDO EL PATRÓN QUE YA ESTABA EN EL REPOSITORIO.
+  //
+  // Quien abre un despacho y no sigue dejaba una fila en el estado inicial, sin
+  // antigüedad ni alerta, contada igual que los despachos vivos.
+  //
+  // La auditoría señaló el contraste: `operationSpine.overview` calcula
+  // `days_open` y ORDENA POR ÉL, así que lo abandonado sube solo. No hacía falta
+  // un estado nuevo ni un barrido: hacía falta que la antigüedad se viera.
+  //
+  // NO SE DEFINE UN UMBRAL de abandono. «Cuántos días sin moverse es abandonado»
+  // depende de la ruta —un viaje Barranquilla–Bogotá no es uno de ciudad— y eso
+  // es de la operación. Lo que sí se puede decir sin decidir nada es cuántos
+  // días lleva quieto: con eso quien mira la lista decide.
+  test("REPARADO: el listado dice cuántos días lleva quieto cada despacho",
     async () => {
-      // Quien abre el despacho y no sigue deja una fila en el estado inicial.
-      // No hay antigüedad ni alerta: el listado los muestra igual que los
-      // despachos vivos, y el tablero de la torre de control cuenta los dos.
       const d = await call("POST", "/control-tower/dispatches", { token: ADMIN.token, body: {
         carrier_name: "Transportes Abandono", vehicle_plate: "APR001",
         origin: "Cartagena", destination: "Bogotá", planned_kg: 34000 }});
       assert.equal(d.status, 200, JSON.stringify(d.body));
+
       const l = await call("GET", "/control-tower/dispatches", { token: ADMIN.token });
-      assert.equal(l.status, 200);
       const mio = l.body.dispatches.find(x => x.id === d.body.id);
       assert.ok(mio);
-      // Ni `days_in_state`, ni `stale`, ni nada que diga que lleva ahí parado.
-      assert.ok(!("days_in_state" in mio) && !("stale" in mio),
-        "el listado no expone antigüedad en el estado");
+      assert.equal(typeof mio.dias_sin_movimiento, "number");
+      assert.equal(typeof mio.dias_abierto, "number");
+      assert.equal(mio.terminado, false);
     });
+
+  test("REPARADO: lo más quieto sube primero, como en el panorama", async () => {
+    // El orden ES la alerta: no hace falta que nadie busque.
+    const nuevo = await call("POST", "/control-tower/dispatches", { token: ADMIN.token, body: {
+      carrier_name: "Transportes Hoy", vehicle_plate: "APR777",
+      origin: "Cartagena", destination: "Bogotá", planned_kg: 34000 }});
+    const viejo = await call("POST", "/control-tower/dispatches", { token: ADMIN.token, body: {
+      carrier_name: "Transportes Viejo", vehicle_plate: "APR888",
+      origin: "Cartagena", destination: "Bogotá", planned_kg: 34000 }});
+    // Se le envejece a mano: el despacho se creó hace un instante.
+    db.prepare(`UPDATE ct_dispatches SET created_at = '2026-01-01 08:00:00',
+      updated_at = '2026-01-01 08:00:00' WHERE id = ?`).run(viejo.body.id);
+
+    const l = await call("GET", "/control-tower/dispatches", { token: ADMIN.token });
+    const activos = l.body.dispatches.filter(x => !x.terminado);
+    const iViejo = activos.findIndex(x => x.id === viejo.body.id);
+    const iNuevo = activos.findIndex(x => x.id === nuevo.body.id);
+
+    assert.ok(iViejo >= 0 && iNuevo >= 0);
+    assert.ok(iViejo < iNuevo,
+      `el quieto desde enero tiene que ir antes que el de hoy (${iViejo} vs ${iNuevo})`);
+    assert.ok(activos.find(x => x.id === viejo.body.id).dias_sin_movimiento > 200);
+  });
+
+  test("REPARADO: un despacho CERRADO no cuenta como quieto", async () => {
+    // Un despacho terminado no está parado: terminó. Marcarlo como estancado
+    // llenaría la lista de falsos positivos y nadie volvería a mirar la columna.
+    const d = await call("POST", "/control-tower/dispatches", { token: ADMIN.token, body: {
+      carrier_name: "Transportes Cerrado", vehicle_plate: "APR999",
+      origin: "Cartagena", destination: "Bogotá", planned_kg: 34000 }});
+    db.prepare(`UPDATE ct_dispatches SET state = 'CERRADO',
+      updated_at = '2026-01-01 08:00:00' WHERE id = ?`).run(d.body.id);
+
+    const l = await call("GET", "/control-tower/dispatches", { token: ADMIN.token });
+    const mio = l.body.dispatches.find(x => x.id === d.body.id);
+    assert.equal(mio.terminado, true);
+    // Y va al final, detrás de todos los activos.
+    const idx = l.body.dispatches.findIndex(x => x.id === d.body.id);
+    const ultimoActivo = l.body.dispatches.reduce(
+      (acc, x, i) => (x.terminado ? acc : i), -1);
+    assert.ok(idx > ultimoActivo, "los terminados van después de los activos");
+  });
+
+  test("REPARADO: ENTREGADO sí cuenta como quieto, y eso es deliberado", async () => {
+    // Escribí la lista de estados terminales a mano primero y puse ENTREGADO.
+    // Está MAL: ENTREGADO tiene transición a CUMPLIDO_REMESA, así que un
+    // despacho entregado cuya remesa nunca se cumplió sí está trabado — y es
+    // justo el caso que hay que ver, porque sin remesa cumplida no se le paga al
+    // transportador.
+    //
+    // La lista se deriva ahora de la máquina de estados, lo que hace imposible
+    // esa clase de error.
+    const ct = require("../services/controlTower");
+    assert.ok(!ct.ESTADOS_TERMINALES.has("ENTREGADO"),
+      "ENTREGADO no es terminal: le falta cumplir la remesa");
+    assert.ok(ct.ESTADOS_TERMINALES.has("CERRADO"));
+    assert.ok(ct.ESTADOS_TERMINALES.has("ANULADO"));
+  });
 
   test("el panorama de la columna vertebral SÍ expone la antigüedad, que es el contraste",
     async () => {

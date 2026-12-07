@@ -9,6 +9,7 @@
 
 const db = require("../db/database");
 const ts = require("./tenantScope");
+const fecha = require("../utils/fechaLocal");
 
 const STAGES = ["CLIENTE_KYC", "COTIZACION", "CONTRATO", "COMPRA",
                 "LOGISTICA", "ENTREGA", "COSTOS", "CIERRE"];
@@ -140,6 +141,40 @@ function open({ operationKind = "IMPORTACION", clientName, product, quantity, uo
     }
   }
 
+  // ─── DEFECTO 49 · Volver atrás y reenviar abría dos expedientes ───────────
+  //
+  // Dos envíos idénticos creaban dos operaciones con consecutivos distintos,
+  // cada una con sus ocho etapas y sus dieciocho evidencias. La segunda se
+  // quedaba ABIERTA para siempre en el panorama, trabada por evidencia que
+  // nadie va a aportar a un expediente que no sabe que existe, y sumando en
+  // todo informe que cuente operaciones abiertas.
+  //
+  // AVISA Y NO BLOQUEA, como recomendó la auditoría: que existan dos
+  // operaciones iguales del mismo cliente el mismo día es posible —dos
+  // embarques, dos buques—; lo que no debería es que se abran sin que nadie lo
+  // mencione.
+  //
+  // POR QUÉ NO USO UNA CLAVE DE IDEMPOTENCIA ACÁ, QUE ES LO QUE HICE EN LA
+  // FACTURA
+  //
+  // En la factura el duplicado cuesta un consecutivo de la DIAN, que solo se
+  // devuelve con una nota crédito: ahí hay que IMPEDIRLO, y la clave del
+  // formulario lo impide sin confundir dos ventas iguales. Acá el duplicado
+  // cuesta un expediente que se puede cerrar, y el daño es que nadie se dé
+  // cuenta. Avisar resuelve eso y no estorba al caso legítimo. Si más adelante
+  // el formulario manda clave, se puede endurecer.
+  const parecidas = db.prepare(`SELECT id, operation_code, opened_at
+      FROM operations_spine
+     WHERE status = 'ABIERTA'
+       AND organization_id IS ?
+       AND client_name = ?
+       AND product IS ?
+       AND (quantity IS ? OR (quantity IS NOT NULL AND ? IS NOT NULL AND quantity = ?))
+       AND date(opened_at) = ?
+     ORDER BY id DESC LIMIT 5`)
+    .all(organizationId ?? null, clientName, product ?? null,
+         quantity ?? null, quantity ?? null, quantity ?? null, fecha.hoy());
+
   const code = nextCode(operationKind, organizationId ?? null);
   const id = db.transaction(() => {
     const info = db.prepare(`INSERT INTO operations_spine
@@ -172,7 +207,16 @@ function open({ operationKind = "IMPORTACION", clientName, product, quantity, uo
     return opId;
   })();
 
-  return { ok: true, id, operation_code: code };
+  return { ok: true, id, operation_code: code,
+    ...(parecidas.length ? {
+      posible_duplicado: parecidas.map(p => ({ id: p.id, operation_code: p.operation_code })),
+      aviso: `Ya hay ${parecidas.length} operación(es) ABIERTA(S) de hoy para este ` +
+             `mismo cliente, producto y cantidad: ` +
+             `${parecidas.map(p => p.operation_code).join(", ")}. Si se envió el ` +
+             `formulario dos veces, cierre o anule ${code}: un expediente abierto ` +
+             `que nadie va a atender se queda trabado en el panorama para siempre ` +
+             `y suma en todo informe de operaciones en curso.`,
+    } : {}) };
 }
 
 // Qué falta para cerrar una etapa.

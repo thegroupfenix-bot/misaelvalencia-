@@ -53,9 +53,57 @@ router.get("/dispatches", requirePerm(M, "VER"), guard((req, res) => {
   if (operation_id) { where.push("operation_id = ?"); args.push(Number(operation_id)); }
 
   const w = where.length ? ` WHERE ${where.join(" AND ")}` : "";
+  const filas = db.prepare(`SELECT * FROM ct_dispatches${w} ORDER BY id DESC LIMIT ? OFFSET ?`)
+                  .all(...args, Math.min(Number(limit) || 50, 200), Number(offset) || 0);
+
+  // Defecto 58 · Un despacho abandonado no se distinguía de uno activo.
+  //
+  // Quien abre un despacho y no sigue deja una fila en el estado inicial, sin
+  // antigüedad ni alerta, contada igual que los despachos vivos. Se acumulan en
+  // la torre de control y en todo informe que cuente despachos en curso.
+  //
+  // EL PATRÓN A IMITAR ESTABA EN EL MISMO REPOSITORIO, y la auditoría lo
+  // señaló: `operationSpine.overview` calcula `days_open` y ORDENA POR ÉL, así
+  // que lo abandonado sube solo a la cabeza de la lista. No hace falta un
+  // estado nuevo ni un barrido: hace falta que la antigüedad se vea.
+  //
+  // NO DEFINO UN UMBRAL de abandono. «Cuántos días sin moverse es abandonado»
+  // depende de la ruta —un viaje Barranquilla–Bogotá no es uno de ciudad— y eso
+  // es de la operación. Lo que sí se puede decir sin decidir nada es cuántos
+  // días lleva quieto y en qué estado: con eso quien mira la lista decide.
+  const AHORA = Date.now();
+  const diasDesde = (t) => {
+    if (!t) return null;
+    const ms = Date.parse(String(t).replace(" ", "T") + (String(t).includes("Z") ? "" : "Z"));
+    return Number.isNaN(ms) ? null : Math.floor((AHORA - ms) / 86400000);
+  };
+
+  const dispatches = filas.map(d => ({
+    ...d,
+    dias_abierto: diasDesde(d.created_at),
+    // La antigüedad del ÚLTIMO movimiento, no la del alta: un despacho creado
+    // hace un mes que se movió ayer está vivo, y uno creado ayer que nunca se
+    // movió también lo está. El que no se movió en diez días es el que importa.
+    dias_sin_movimiento: diasDesde(d.updated_at || d.created_at),
+    // Un despacho cerrado o anulado no está quieto: terminó. Marcarlo como
+    // estancado llenaría la lista de falsos positivos y nadie volvería a mirar
+    // la columna.
+    //
+    // La lista sale de la máquina de estados —los que no tienen salida— y no
+    // escrita a mano. A mano puse ENTREGADO y está MAL: tiene transición a
+    // CUMPLIDO_REMESA, así que un despacho entregado cuya remesa nunca se
+    // cumplió sí está trabado, y es justo el caso que hay que ver, porque sin
+    // remesa cumplida no se le paga al transportador.
+    terminado: ct.ESTADOS_TERMINALES.has(d.state),
+  }));
+
   res.json({ ok: true,
-    dispatches: db.prepare(`SELECT * FROM ct_dispatches${w} ORDER BY id DESC LIMIT ? OFFSET ?`)
-                  .all(...args, Math.min(Number(limit) || 50, 200), Number(offset) || 0),
+    // Lo quieto primero, como hace el panorama de operaciones. El orden es la
+    // alerta: no hace falta que nadie busque.
+    dispatches: dispatches.sort((a, b) => {
+      if (a.terminado !== b.terminado) return a.terminado ? 1 : -1;
+      return (b.dias_sin_movimiento ?? -1) - (a.dias_sin_movimiento ?? -1);
+    }),
     total: db.prepare(`SELECT COUNT(*) n FROM ct_dispatches${w}`).get(...args).n });
 }));
 

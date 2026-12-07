@@ -1096,10 +1096,14 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   segunda se queda abierta para siempre en el panorama, bloqueada por evidencia
   que nadie va a aportar a un expediente que no sabe que existe. Y suma en todo
   informe que cuente operaciones abiertas.
-- **Recomendación:** avisar —no bloquear— cuando ya exista una operación
-  ABIERTA del mismo cliente, producto y cantidad abierta hoy. Que dos
-  operaciones iguales del mismo cliente el mismo día existan es posible; que se
-  abran sin que nadie lo mencione, no debería.
+- **Estado: CERRADO (2026-12-07).** Avisa y no bloquea, como recomendaba: la
+  respuesta trae `posible_duplicado` con el código de la otra operación y un
+  aviso que explica qué cuesta —un expediente abierto que nadie va a atender se
+  queda trabado en el panorama y suma en todo informe de operaciones en curso—.
+- **Por qué aviso y no clave de idempotencia, que es lo que se hizo en la
+  factura:** en la factura el duplicado cuesta un consecutivo de la DIAN, que
+  solo se devuelve con nota crédito, así que ahí hay que IMPEDIRLO. Acá cuesta un
+  expediente que se puede cerrar, y el daño es que nadie se dé cuenta.
 
 ### 51. El mismo NIT en dos clientes distintos — GRAVE
 
@@ -1133,8 +1137,22 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   el pesaje del tiquete y la anulación resuelven la concurrencia **por estado**:
   el segundo encuentra `ALREADY_CLOSED`, `TICKET_NOT_OPEN`, `ALREADY_ANNULLED`.
   Eso es robusto y no necesita versiones.
-- **Recomendación:** lo primero y barato, auditar el `PUT`. Lo segundo,
-  `updated_at` como versión optimista y 409 si no coincide.
+- **Estado: CERRADO (2026-12-07), las dos mitades que recomendaba.**
+- **La bitácora:** `PUT /clients/:id` escribe `CLIENT_UPDATED` con quién, cuándo
+  y qué campos cambiaron. Solo si algo cambió de verdad: una línea por cada
+  guardado inútil convierte la bitácora en ruido y entonces nadie la lee.
+- **La privacidad, que obligó a una decisión:** `audit_log` no está cifrada, y
+  nombre, correo, teléfono, dirección y NIT sí se cifran en `clients`. Volcar los
+  valores a la bitácora crearía una SEGUNDA COPIA EN CLARO de exactamente lo que
+  se cifró, y el cifrado dejaría de servir. De los campos personales se registra
+  qué cambió y no a qué; de los demás —país, idioma, activo, tipo— sí se guarda
+  el valor, porque reconstruir «le cambiaron el país» no expone a nadie. La
+  reconstrucción completa de un dato personal pisado no es posible, y es el
+  precio correcto.
+- **La versión optimista:** `updated_at` (columna nueva). Quien edita manda
+  `expected_updated_at`; si no coincide, 409 con los campos en conflicto y no se
+  pisa nada. Es **opcional** a propósito: exigirla rompería a todo formulario que
+  hoy no la manda. Cuando el frontend la envíe, la protección se activa sola.
 
 ### 53. Se añade evidencia a una operación CERRADA, y sin rastro — GRAVE
 
@@ -1251,7 +1269,19 @@ descontar una novedad de entrega. **Debe AVISARSE.**
 
 `routes/control-tower.js`: los dos despachos se reportan al RNDC y uno de los
 dos es un manifiesto que no existe. **Debe AVISARSE:** la misma placa puede
-hacer dos viajes el mismo día. Lo que SÍ se defiende, y quedó fijado: un
+hacer dos viajes el mismo día.
+
+**CERRADO (2026-12-07).** Avisa con el código del despacho anterior. Solo mira
+despachos VIVOS: si el primer viaje ya está cerrado, el segundo no es un
+duplicado, es el segundo viaje, y avisar ahí llenaría la pantalla en toda ruta de
+dos vueltas.
+
+**Hallazgo colateral:** la primera versión de la consulta buscaba la placa en
+TODAS las organizaciones —`ct_dispatches` no tiene columna de organización—, así
+que una empresa habría recibido el código de despacho de otra que usa el mismo
+camión. Lo atrapó el detector de fugas. Ahora se acota por la organización de
+quien crea, lo que además hace el aviso más exacto: un formulario enviado dos
+veces lo envía la misma persona. Lo que SÍ se defiende, y quedó fijado: un
 `dispatch_code` pegado del portapapeles que ya existe se rechaza con
 `CODIGO_EN_USO`, así que nadie sobreescribe un despacho ajeno —aunque el alta
 aceptando el código del cuerpo contradice su propia regla de que el consecutivo
@@ -1289,6 +1319,21 @@ deja una fila en el estado inicial, sin antigüedad ni alerta, contada igual que
 los despachos vivos. El contraste está en el mismo repositorio:
 `operationSpine.overview` calcula `days_open` y **ordena por él**, así que lo
 abandonado sube solo. Eso es lo que debería hacer la torre de control.
+
+**CERRADO (2026-12-07)** imitando ese patrón. El listado trae `dias_abierto`,
+`dias_sin_movimiento` y `terminado`, y ordena lo quieto primero: **el orden es la
+alerta**, no hace falta que nadie busque.
+
+**No se define umbral de abandono.** «Cuántos días sin moverse es abandonado»
+depende de la ruta —un viaje Barranquilla–Bogotá no es uno de ciudad— y es de la
+operación. Decir cuántos días lleva quieto no decide nada.
+
+**Un error propio en el camino:** escribí la lista de estados terminales a mano y
+puse ENTREGADO. Está mal: ENTREGADO tiene transición a CUMPLIDO_REMESA, así que
+un despacho entregado cuya remesa nunca se cumplió sí está trabado — y es justo el
+caso que hay que ver, porque sin remesa cumplida no se le paga al transportador.
+La lista se deriva ahora de la máquina de estados, lo que hace imposible esa
+clase de error.
 
 ## Lo que el sistema SÍ defiende bien (pruebas de regresión)
 

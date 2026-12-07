@@ -563,26 +563,110 @@ router.post("/", crearCli, (req, res) => {
 });
 
 // ─── PUT /clients/:id — update client ────────────────────────────────────────
-router.put("/:id", editarCli, (req, res) => {
-  const c = db.prepare("SELECT id FROM clients WHERE id = ?").get(req.params.id);
-  if (!c) return res.status(404).json({ error: "Cliente no encontrado" });
+// Defecto 52 · El último que guarda ganaba, sin versión y sin auditoría.
+//
+// Los campos que se auditan con VALOR y los que solo con NOMBRE.
+//
+// La bitácora tiene que permitir reconstruir un cambio pisado; eso pide guardar
+// el valor anterior. Pero `audit_log` no está cifrada, y nombre, correo,
+// teléfono, dirección y NIT son datos personales que el sistema sí cifra en su
+// tabla. Volcarlos en la bitácora crearía una SEGUNDA COPIA EN CLARO de
+// exactamente lo que se cifró en la primera, y el cifrado de `clients` dejaría
+// de servir para nada.
+//
+// Así que de los campos personales se registra QUÉ cambió y no a qué: queda la
+// atribución —quién, cuándo, qué campo— sin una copia nueva del dato. De los
+// demás se registra el valor, porque reconstruir «lo pusieron en INACTIVO» o
+// «le cambiaron el país» no expone a nadie.
+const CLI_CAMPOS_PII = new Set(["name", "company", "representative", "email",
+                                "phone", "whatsapp", "address", "tax_id"]);
 
-  const { type, name, company, country, representative, email, phone, whatsapp, address, tax_id, preferred_lang, active } = req.body;
+router.put("/:id", editarCli, (req, res) => {
+  const antes = db.prepare("SELECT * FROM clients WHERE id = ?").get(req.params.id);
+  if (!antes) return res.status(404).json({ error: "Cliente no encontrado" });
+
+  const { type, name, company, country, representative, email, phone, whatsapp,
+          address, tax_id, preferred_lang, active } = req.body;
+
+  // LA VERSIÓN OPTIMISTA
+  //
+  // Quien edita manda la fecha de modificación que leyó. Si no coincide, otro
+  // guardó entremedio: se responde 409 con lo que cambió y no se pisa nada.
+  //
+  // Es OPCIONAL a propósito. Exigirla rompería a todo formulario que hoy no la
+  // manda, y el frontend todavía no la envía. Sin ella el comportamiento es el
+  // de siempre —el último gana— pero ahora queda auditado, que era «lo primero
+  // y barato» que recomendó la auditoría. Cuando el formulario la mande, la
+  // protección se activa sola.
+  const esperada = req.body.expected_updated_at;
+  if (esperada !== undefined && esperada !== null &&
+      String(esperada) !== String(antes.updated_at ?? "")) {
+    const cambiados = ["type", "name", "company", "country", "representative",
+                       "email", "phone", "whatsapp", "address", "tax_id",
+                       "preferred_lang", "active"]
+      .filter(k => req.body[k] !== undefined &&
+                   String(req.body[k] ?? "") !== String(antes[k] ?? ""));
+    return res.status(409).json({
+      error: "CLIENTE_MODIFICADO",
+      updated_at: antes.updated_at,
+      expected_updated_at: esperada,
+      campos_en_conflicto: cambiados,
+      detail: "Otra persona guardó esta ficha después de que usted la abrió. " +
+              "Si guarda ahora, su versión pisa la de ella sin que se entere. " +
+              "Vuelva a cargar la ficha y repita solo lo que quiera cambiar.",
+    });
+  }
+
+  const ahora = new Date().toISOString();
   db.prepare(`
     UPDATE clients SET
       type = COALESCE(?, type), name = COALESCE(?, name), company = COALESCE(?, company),
       country = COALESCE(?, country), representative = COALESCE(?, representative),
       email = COALESCE(?, email), phone = COALESCE(?, phone), whatsapp = COALESCE(?, whatsapp),
       address = COALESCE(?, address), tax_id = COALESCE(?, tax_id),
-      preferred_lang = COALESCE(?, preferred_lang), active = COALESCE(?, active)
+      preferred_lang = COALESCE(?, preferred_lang), active = COALESCE(?, active),
+      updated_at = ?
     WHERE id = ?
   `).run(
     type||null, name||null, company||null, country||null, representative||null,
     email||null, phone||null, whatsapp||null, address||null, tax_id||null,
-    preferred_lang||null, active !== undefined ? (active ? 1 : 0) : null, req.params.id
+    preferred_lang||null, active !== undefined ? (active ? 1 : 0) : null,
+    ahora, req.params.id
   );
 
-  res.json(db.prepare("SELECT * FROM clients WHERE id = ?").get(req.params.id));
+  const despues = db.prepare("SELECT * FROM clients WHERE id = ?").get(req.params.id);
+
+  // LA BITÁCORA, QUE NO EXISTÍA
+  //
+  // `PUT /clients/:id` no escribía una sola línea. Un cambio pisado no dejaba
+  // rastro ni para reconstruirlo después: no se sabía quién lo hizo, cuándo, ni
+  // qué tocó.
+  //
+  // Solo se escribe si algo cambió de verdad. Una línea por cada guardado que no
+  // cambió nada convierte la bitácora en ruido, y entonces nadie la lee cuando
+  // hace falta.
+  const diff = {};
+  for (const k of Object.keys(despues)) {
+    if (k === "updated_at" || String(antes[k] ?? "") === String(despues[k] ?? "")) continue;
+    diff[k] = CLI_CAMPOS_PII.has(k)
+      ? "(dato personal: cambió, el valor no se copia a la bitácora)"
+      : { antes: antes[k], despues: despues[k] };
+  }
+
+  if (Object.keys(diff).length) {
+    try {
+      db.prepare(`INSERT INTO audit_log (username, action, doc_id, client_id, ip, details)
+        VALUES (?,?,?,?,?,?)`).run(req.user.username, "CLIENT_UPDATED",
+        antes.glv_code || null, antes.id, ipDeLaPeticion(req),
+        JSON.stringify({ campos: Object.keys(diff), diff }));
+    } catch (e) {
+      // La bitácora no puede tumbar el guardado, pero tampoco callarse: once
+      // módulos pasaron meses sin escribir una línea por un catch silencioso.
+      console.error(`[PUT /clients/${req.params.id}] cambio guardado sin auditar: ${e.message}`);
+    }
+  }
+
+  res.json(despues);
 });
 
 // ─── PATCH /clients/:id/archive — archive client (DIRECTOR 75+) ──────────────

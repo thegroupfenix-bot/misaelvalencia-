@@ -531,6 +531,18 @@ safeAlter("ALTER TABLE clients ADD COLUMN risk_score         REAL DEFAULT 0");
 safeAlter("ALTER TABLE clients ADD COLUMN risk_level         TEXT DEFAULT 'LOW'");
 safeAlter("ALTER TABLE clients ADD COLUMN compliance_score   REAL DEFAULT 0");
 
+// Defecto 52 · La ficha de cliente no tenía fecha de última modificación.
+//
+// Dos comerciales abren la misma ficha con la pantalla cargada desde antes. El
+// COALESCE por campo salva lo que el segundo no tocó —eso está bien pensado—
+// pero lo que AMBOS tocaron se queda con el valor del segundo y el primero no se
+// entera. La petición no llevaba versión, así que el servidor no podía
+// distinguir «quiero cambiarlo a esto» de «no sabía que ya había cambiado».
+//
+// `updated_at` es la versión: quien edita manda la que leyó y el servidor
+// compara. No hace falta un contador aparte.
+safeAlter("ALTER TABLE clients ADD COLUMN updated_at TEXT");
+
 // ─── GOS-06J: Client Notes ────────────────────────────────────────────────────
 db.exec(`
   CREATE TABLE IF NOT EXISTS client_notes (

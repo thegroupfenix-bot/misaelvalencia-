@@ -724,3 +724,29 @@ consecutivo ya se gastó.
 
 Si la operación factura con más adelanto —un contrato anticipado, un cierre de
 mes distinto— el número se sube en esa variable. ¿Cuántos días hacen falta?
+
+---
+
+## Defecto 52 · El frontend todavía no manda la versión de la ficha
+
+`PUT /clients/:id` ya acepta `expected_updated_at` y responde 409 si otro guardó
+entremedio. Es **opcional**: sin ella el comportamiento es el de siempre —el
+último gana— pero ahora queda auditado.
+
+Falta que el formulario de cliente lea `updated_at` al abrir la ficha y lo
+reenvíe al guardar. Son dos líneas en el frontend y activan la protección sin
+tocar el backend.
+
+## Defecto encontrado de paso, no auditado: un campo de cliente no se puede borrar
+
+`PUT /clients/:id` usa `campo || null` con `COALESCE`, así que un correo o un
+teléfono enviado como cadena vacía se convierte en null y el COALESCE **conserva
+el valor anterior**. El servidor responde 200 y devuelve el dato viejo: quien
+quiso borrar un teléfono cree que lo borró.
+
+No lo arreglé porque el arreglo es riesgoso a ciegas: si algún formulario manda
+cadenas vacías para los campos que no tocó, distinguir «no lo mandé» de «lo
+quiero vacío» borraría datos reales. Hay que ver qué manda cada formulario antes.
+
+Es también un asunto de datos personales: si alguien pide que le borren el
+teléfono, hoy el sistema dice que lo borró y no lo borró.
