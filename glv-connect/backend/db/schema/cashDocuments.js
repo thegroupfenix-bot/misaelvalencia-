@@ -197,6 +197,72 @@ module.exports = function cashDocumentsSchema(db, safeAlter) {
              WHERE active = 1`);
   } catch { /* ya existen */ }
 
+  // ─── La UVT, que cambia cada año ──────────────────────────────────────────
+  //
+  // POR QUÉ ES UNA TABLA Y NO UNA CONSTANTE
+  //
+  // Casi todo límite tributario colombiano se expresa en UVT, y la UVT la fija
+  // la DIAN por resolución cada diciembre. Un número en el código queda viejo el
+  // 1 de enero y nadie se entera hasta que un cálculo sale mal, porque sigue
+  // dando un resultado plausible.
+  //
+  // Se siembra SOLO el valor en firme. El de 2027 está propuesto en $55.673 y
+  // NO se siembra: a la fecha de escribir esto la DIAN publicó el proyecto pero
+  // no la resolución definitiva, y sembrar un proyecto como si fuera norma es
+  // exactamente la clase de dato que después nadie vuelve a revisar.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS cj_uvt (
+      year        INTEGER PRIMARY KEY,
+      value       REAL    NOT NULL,
+      source      TEXT,
+      confirmed   INTEGER NOT NULL DEFAULT 0,
+      note        TEXT
+    );
+  `);
+  db.prepare(`INSERT OR IGNORE INTO cj_uvt (year, value, source, confirmed, note)
+    VALUES (?,?,?,?,?)`).run(2026, 52374, "Resolución DIAN 000238 de 2025", 1,
+    "Valor en firme para 2026.");
+  db.prepare(`INSERT OR IGNORE INTO cj_uvt (year, value, source, confirmed, note)
+    VALUES (?,?,?,?,?)`).run(2027, 55673, "Proyecto de resolución DIAN, nov. 2026", 0,
+    "PROPUESTO, no en firme: la DIAN publicó el proyecto y el periodo de " +
+    "comentarios cerró el 4 de diciembre de 2026. Hay que confirmar contra la " +
+    "resolución definitiva antes de usarlo. Alza del 6,30 % certificada por DANE.");
+
+  // ─── De dónde sale cada regla de gasto ────────────────────────────────────
+  //
+  // LA DISTINCIÓN QUE ESTA COLUMNA EXISTE PARA MARCAR
+  //
+  // El dueño pidió «la caja estándar Colombia desde lo mínimo hasta lo máximo
+  // recomendado». Hay que decirle una cosa con claridad: NO EXISTE una norma
+  // colombiana que fije un mínimo ni un máximo de caja menor. Eso es política
+  // interna de cada empresa.
+  //
+  // Lo que la norma SÍ limita es otra cosa: la DEDUCIBILIDAD de los pagos en
+  // efectivo (artículo 771-5 del Estatuto Tributario). Son dos asuntos
+  // distintos y confundirlos haría creer que un tope de caja menor es
+  // obligatorio cuando es una recomendación, o que una recomendación mía tiene
+  // fuerza de norma.
+  //
+  // Así que cada regla dice de dónde viene: NORMA, RECOMENDACION o EMPRESA. Una
+  // regla sembrada por mí no puede parecer una que fijó el dueño ni una que
+  // exige la ley.
+  safeAlter("ALTER TABLE cj_expense_rules ADD COLUMN origin TEXT NOT NULL DEFAULT 'EMPRESA'");
+  safeAlter("ALTER TABLE cj_expense_rules ADD COLUMN max_uvt REAL");
+
+  // Quién debe un gasto que se rechazó por falta de autorización.
+  //
+  //   «Si no hay gastos autorizados, los paga quien gastó sin autorización
+  //    como define la norma.»
+  //
+  // Queda como una cuenta por cobrar a esa persona, NO como un descuento
+  // automático de nómina: en Colombia descontar de un salario exige
+  // autorización escrita del trabajador (Código Sustantivo del Trabajo). El
+  // sistema registra la deuda y dice que el descuento necesita ese permiso.
+  safeAlter("ALTER TABLE cj_documents ADD COLUMN owed_by_user_id INTEGER REFERENCES users(id)");
+  safeAlter("ALTER TABLE cj_documents ADD COLUMN owed_amount REAL");
+  safeAlter("ALTER TABLE cj_documents ADD COLUMN owed_settled_at TEXT");
+  safeAlter("ALTER TABLE cj_documents ADD COLUMN owed_settled_ref TEXT");
+
   // ─── El módulo, sus permisos y dos funciones distintas ────────────────────
   //
   // Son DOS funciones y no una, y la diferencia es el punto del eje aditivo:

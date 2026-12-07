@@ -91,6 +91,49 @@ router.get("/funds/:id/verify", requirePermOrLevel(M, "VER", 40), guard((req, re
   res.json(r);
 }));
 
+// ─── La UVT y los límites que dependen de ella ──────────────────────────────
+//
+// La pantalla la necesita para mostrar el umbral en pesos y no en UVT: «100 UVT»
+// no le dice nada a quien está pagando un ganado en una finca.
+//
+// Y dice si el valor está EN FIRME. El de 2027 está propuesto y no publicado: un
+// límite calculado con un proyecto de resolución es un límite inventado.
+router.get("/uvt", requirePermOrLevel(M, "VER", 40), guard((req, res) => {
+  const filas = db.prepare("SELECT * FROM cj_uvt ORDER BY year DESC").all();
+  const ano = Number(req.query.year) || new Date().getFullYear();
+  const vigente = cj.uvtDe(ano);
+  res.json({ ok: true, uvt: filas, vigente,
+    pago_individual_uvt: cj.UVT_PAGO_INDIVIDUAL,
+    pago_individual_pesos: vigente ? Number(vigente.value) * cj.UVT_PAGO_INDIVIDUAL : null,
+    nota: "El límite individual de 100 UVT del artículo 771-5 NO aplica al " +
+          "sector agropecuario: el Concepto DIAN 010383 de 2026 reconsideró la " +
+          "doctrina. Los topes agregados del artículo sí siguen aplicando y se " +
+          "revisan al cierre con el contador.",
+    ...(vigente && !vigente.confirmed ? {
+      aviso: `El valor de ${vigente.year} que se está usando NO está en firme: ` +
+             `${vigente.note || "pendiente de la resolución definitiva"}.`,
+    } : {}) });
+}));
+
+// Lo que se le debe a la empresa por gastos sin autorización.
+//
+// Existe como consulta porque una deuda que solo queda escrita en el documento
+// rechazado no la ve nadie: hay que poder preguntar «quién debe qué».
+router.get("/owed", requirePermOrLevel(M, "VER", 40), guard((req, res) => {
+  const a = conAlcance(req, res); if (!a) return;
+  res.json({ ok: true,
+    deudas: db.prepare(`SELECT d.id, d.doc_number, d.doc_type, d.concept, d.doc_date,
+          d.owed_amount, d.currency, d.owed_settled_at, u.name AS debe_name,
+          u.username AS debe_username
+        FROM cj_documents d LEFT JOIN users u ON u.id = d.owed_by_user_id
+       WHERE d.owed_by_user_id IS NOT NULL AND d.owed_settled_at IS NULL
+         AND (? = 1 OR d.organization_id IS ?)
+       ORDER BY d.doc_date DESC`).all(a.crossOrg ? 1 : 0, a.organizationId),
+    nota: "Estas son cuentas por cobrar a personas, NO descuentos de nómina. " +
+          "Descontar de un salario en Colombia exige autorización escrita del " +
+          "trabajador: sin ella el descuento sería ilegal." });
+}));
+
 // ─── Los documentos ─────────────────────────────────────────────────────────
 
 router.post("/", requirePermOrLevel(M, "CREAR", 40), guard((req, res) => {
@@ -170,6 +213,76 @@ router.get("/expense-rules", requirePermOrLevel(M, "VER", 40), guard((req, res) 
     } : {}) });
 }));
 
+// ─── La recomendación de topes que el dueño pidió ───────────────────────────
+//
+//   «La caja estándar Colombia desde lo mínimo hasta lo máximo recomendado.»
+//
+// LO PRIMERO ES UNA CORRECCIÓN: NO HAY NORMA QUE FIJE ESO
+//
+// No existe en Colombia una norma que establezca un mínimo ni un máximo de caja
+// menor para una empresa privada. Eso es política interna. Lo que la norma SÍ
+// limita es la deducibilidad de los pagos en efectivo —artículo 771-5— que es
+// otro asunto, y GOS ya avisa de él en cada gasto.
+//
+// Él pidió una recomendación, así que acá está, con el razonamiento y marcada
+// como RECOMENDACION. Lo que NO se hace es sembrarla sola al arrancar: queda
+// detrás de un endpoint que alguien tiene que llamar a propósito, porque una
+// recomendación que aparece sembrada se lee al mes siguiente como una decisión
+// que alguien tomó.
+//
+// EL ANCLA SON LAS UVT, NO LOS PESOS
+//
+// Un tope en pesos queda viejo cada enero. En UVT se actualiza solo, y la UVT es
+// como está escrito todo límite tributario colombiano.
+router.get("/expense-rules/recommended", requirePermOrLevel(M, "VER", 40),
+  guard((req, res) => {
+    const uvt = cj.uvtDe(new Date().getFullYear());
+    const enPesos = (u) => (uvt ? Math.round(Number(uvt.value) * u) : null);
+
+    res.json({ ok: true, origin: "RECOMENDACION",
+      uvt_usada: uvt,
+      advertencia:
+        "NO existe una norma colombiana que fije un mínimo ni un máximo de caja " +
+        "menor: eso es política interna de cada empresa. Lo que la norma limita " +
+        "es la deducibilidad de los pagos en efectivo (artículo 771-5 del " +
+        "Estatuto Tributario), que es otro asunto. Lo de abajo es una " +
+        "RECOMENDACIÓN con su razonamiento, no una obligación.",
+      recomendacion: {
+        fondo_por_area: {
+          minimo_uvt: 20, maximo_uvt: 100,
+          minimo_pesos: enPesos(20), maximo_pesos: enPesos(100),
+          razon:
+            "Un fondo debe cubrir más o menos un mes de gastos pequeños del " +
+            "área. Por debajo de 20 UVT se agota en una semana y alguien " +
+            "termina poniendo de su bolsillo —que es justo lo que un fondo " +
+            "existe para evitar—. Por encima de 100 UVT deja demasiado efectivo " +
+            "en manos de una persona, y el riesgo deja de ser contable.",
+        },
+        gasto_individual: {
+          maximo_uvt: 10, maximo_pesos: enPesos(10),
+          razon:
+            "Diez UVT deja el gasto individual MUY por debajo del umbral de 100 " +
+            "UVT del artículo 771-5, así que la pregunta de la deducibilidad del " +
+            "efectivo no se presenta nunca en caja menor. Un gasto más grande " +
+            "que eso debería ir por banco de todas formas: no es caja menor, es " +
+            "una compra.",
+        },
+        reposicion: {
+          cuando_quede_en_pct: 30,
+          razon:
+            "Reponer al 30 % y no al cero: un fondo en cero detiene la operación " +
+            "en campo, y reponerlo toma un día. GOS ya impide que el saldo quede " +
+            "negativo, así que el límite duro existe; esto es para no llegar a él.",
+        },
+      },
+      como_aplicarla:
+        "Estas cifras no se aplican solas. Si está de acuerdo, se registran como " +
+        "reglas con origin RECOMENDACION, y cualquiera puede ver que salieron de " +
+        "una recomendación y no de una decisión de la empresa. Si quiere otras " +
+        "cifras, se registran con origin EMPRESA y mandan sobre esto.",
+    });
+  }));
+
 router.post("/expense-rules", requirePermOrLevel(M, "APROBAR", 70), guard((req, res) => {
   const a = conAlcance(req, res); if (!a) return;
   const b = req.body || {};
@@ -178,13 +291,18 @@ router.post("/expense-rules", requirePermOrLevel(M, "APROBAR", 70), guard((req, 
   }
   try {
     const info = db.prepare(`INSERT INTO cj_expense_rules
-      (organization_id, expense_category, currency, max_amount, requires_auth_above,
-       requires_attachment, authorizer_role, note, created_by)
-      VALUES (?,?,?,?,?,?,?,?,?)`)
+      (organization_id, expense_category, currency, max_amount, max_uvt,
+       requires_auth_above, requires_attachment, authorizer_role, note, origin,
+       created_by)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
       .run(a.organizationId, b.expense_category, b.currency || "COP",
-           b.max_amount ?? null, b.requires_auth_above ?? null,
+           b.max_amount ?? null, b.max_uvt ?? null, b.requires_auth_above ?? null,
            b.requires_attachment === false ? 0 : 1, b.authorizer_role ?? null,
-           b.note ?? null, req.user?.id);
+           b.note ?? null,
+           // De dónde viene la regla. Una que yo sembré no puede parecer una que
+           // fijó la empresa, ni una recomendación tener fuerza de norma.
+           ["NORMA", "RECOMENDACION", "EMPRESA"].includes(b.origin) ? b.origin : "EMPRESA",
+           req.user?.id);
     audit(req, "CJ_REGLA_DE_GASTO", "cj_expense_rules", info.lastInsertRowid, b);
     res.status(201).json({ ok: true, id: info.lastInsertRowid });
   } catch (e) {
@@ -233,11 +351,18 @@ router.post("/:id/authorize", requirePermOrLevel(M, "APROBAR", 60), guard((req, 
 
 router.post("/:id/reject", requirePermOrLevel(M, "APROBAR", 60), guard((req, res) => {
   const a = conAlcance(req, res); if (!a) return;
+  // `sin_autorizacion` marca el caso que el dueño definió: «si no hay gastos
+  // autorizados, los paga quien gastó sin autorización». Es una casilla aparte y
+  // no se deduce del motivo escrito: un rechazo por falta de un recibo no es lo
+  // mismo que uno por haber gastado sin permiso, y confundirlos le cobraría a
+  // alguien por un papel que falta.
   const r = cj.rechazar({ documentId: Number(req.params.id), reason: req.body?.reason,
+                          sinAutorizacion: req.body?.sin_autorizacion === true,
                           alcance: a }, req.user?.id);
   if (!r.ok) return res.status(r.error === "NO_ENCONTRADO" ? 404 : 409).json(r);
   audit(req, "CJ_RECHAZADO", "cj_documents", req.params.id,
-        { motivo: req.body?.reason, devuelto: r.devuelto_al_fondo });
+        { motivo: req.body?.reason, devuelto: r.devuelto_al_fondo,
+          cobrado_a: r.deuda?.owed_by_user_id ?? null });
   res.json(r);
 }));
 

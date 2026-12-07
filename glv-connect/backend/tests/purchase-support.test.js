@@ -169,23 +169,59 @@ test("Brasil exige el estado y el CFOP, y Colombia no", async () => {
   assert.equal(co.status, 200, "Colombia no sabe qué es un CFOP");
 });
 
-test("Brasil AVISA de que sus reglas están sin confirmar", async () => {
-  // Esto es lo más importante de la parte brasileña y no es un detalle: el
-  // CFOP varía por estado y las fuentes que consulté son de Minas Gerais,
-  // Acre y São Paulo, que no dicen lo mismo.
-  //
-  // Escribir «1.101» en el código sería decidir por un contador brasileño que
-  // nadie ha consultado, y el número va en un documento fiscal. Así que la
-  // estructura está, el valor está sembrado, y el documento dice que está
-  // pendiente de confirmación.
+// LAS RESPUESTAS DEL DUEÑO DEL 2026-12-07, Y LO QUE CAMBIARON
+//
+//   «En Brasil compramos para exportar directamente. Entregan en zona de
+//    cuarentena y después exportar, entre 350 kilos en adelante. Todavía no
+//    tenemos contador, pero vamos a trabajar con sistema de facturación local de
+//    Brasil ya registrado allá, empresa local. Sede en São Paulo.»
+//
+// Tres de las cuatro preguntas quedaron contestadas. La cuarta —el CFOP— la
+// contestó de una forma que no esperaba: no la contesta él, la contesta el
+// sistema local de São Paulo, que es quien emite.
+//
+// Y eso DESCARTÓ los dos candidatos que yo había sembrado. Ni 1.101 —compra para
+// industrialización o producción rural— ni 1.102 —compra para comercialización
+// interna— corresponden a comprar para EXPORTAR. Haber dejado uno de los dos
+// como valor por omisión habría puesto en un documento fiscal un código que no
+// es el de esta operación.
+test("REPARADO: Brasil ya no avisa, porque sus reglas quedaron confirmadas", async () => {
   const r = await call("POST", "/purchase-support", ADMIN, compraBR());
-  assert.ok(r.body.aviso, "la emisión en Brasil tiene que avisar");
-  assert.match(r.body.aviso, /PENDIENTES de confirmación/);
-  assert.match(r.body.aviso, /var[íi]an por estado/i);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.aviso, undefined,
+    "con las reglas confirmadas ya no hay nada pendiente que advertir");
+});
 
-  // Y Colombia NO avisa: esas reglas sí se verificaron contra la norma.
-  const co = await call("POST", "/purchase-support", ADMIN, compraCO());
-  assert.equal(co.body.aviso, undefined);
+test("lo que el dueño confirmó quedó REGISTRADO, no en un comentario", async () => {
+  // Una respuesta del dueño que solo vive en un comentario se pierde cuando
+  // alguien reescribe el archivo. En la tabla, cualquiera la puede consultar y
+  // la pantalla la puede mostrar.
+  const r = await call("GET", "/purchase-support/rules?jurisdiction=BR", ADMIN);
+  const porCodigo = Object.fromEntries(r.body.reglas.map(x => [x.rule_code, x]));
+
+  assert.equal(porCodigo.UF_DE_OPERACION.rule_value, "SP");
+  assert.equal(porCodigo.UF_DE_OPERACION.confirmed, 1);
+  assert.equal(porCodigo.DESTINO_DE_LA_COMPRA.rule_value, "EXPORTACION");
+  assert.equal(porCodigo.PESO_MINIMO_KG.rule_value, "350");
+});
+
+test("los CFOP que yo había sembrado quedan como REFERENCIA, no como valor", async () => {
+  // La parte que importa de esta corrección. Siguen en la tabla porque sirven
+  // para preguntarle al sistema local «¿usan uno de estos o otro?», pero marcados
+  // sin confirmar y con el nombre cambiado: ya no se llaman CFOP_PRODUCCION, se
+  // llaman CFOP_REFERENCIA_PRODUCCION.
+  const r = await call("GET", "/purchase-support/rules?jurisdiction=BR", ADMIN);
+  const porCodigo = Object.fromEntries(r.body.reglas.map(x => [x.rule_code, x]));
+
+  assert.equal(porCodigo.CFOP_PRODUCCION, undefined,
+    "el nombre viejo sugería que era el valor a usar");
+  assert.equal(porCodigo.CFOP_REFERENCIA_PRODUCCION.confirmed, 0);
+  assert.match(porCodigo.CFOP_REFERENCIA_PRODUCCION.note, /NO VALOR A USAR/);
+  assert.match(porCodigo.CFOP_REFERENCIA_PRODUCCION.note, /NO corresponde/);
+
+  // Y queda dicho QUIÉN lo determina, que es la respuesta de verdad.
+  assert.equal(porCodigo.CFOP_LO_DETERMINA_EL_PROVEEDOR.confirmed, 1);
+  assert.match(porCodigo.CFOP_LO_DETERMINA_EL_PROVEEDOR.note, /sistema de facturación local/);
 });
 
 test("las reglas se consultan, no se adivinan en la pantalla", async () => {
@@ -194,8 +230,11 @@ test("las reglas se consultan, no se adivinan en la pantalla", async () => {
   const porCodigo = Object.fromEntries(r.body.reglas.map(x => [x.rule_code, x]));
 
   assert.match(porCodigo.NOMBRE_DEL_DOCUMENTO.rule_value, /contranota/i);
+  assert.equal(porCodigo.NOMBRE_DEL_DOCUMENTO.confirmed, 1,
+    "confirmado: lo emite el sistema local de São Paulo");
   assert.equal(porCodigo.IDENTIFICADOR_FISCAL.rule_value, "CHAVE_DE_ACESSO");
-  assert.equal(porCodigo.CFOP_PRODUCCION.confirmed, 0, "sin confirmar, y lo dice");
+  assert.equal(porCodigo.CFOP_REFERENCIA_PRODUCCION.confirmed, 0,
+    "sigue sin confirmar porque no es el valor a usar, y lo dice");
 
   // La GTA queda registrada como lo que es: un documento SANITARIO aparte.
   // Es obligatoria para mover bovinos en Brasil, pero no es el soporte de la

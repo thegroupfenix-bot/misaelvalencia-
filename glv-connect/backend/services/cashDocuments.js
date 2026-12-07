@@ -73,6 +73,71 @@ function huellaDe(doc) {
   })).digest("hex");
 }
 
+// ─── La UVT y el límite de pagos en efectivo ────────────────────────────────
+//
+// LO QUE EL DUEÑO PIDIÓ, Y LA CORRECCIÓN QUE LE DEBO
+//
+//   «La caja estándar Colombia desde lo mínimo hasta lo máximo recomendado.»
+//
+// NO EXISTE una norma colombiana que fije un mínimo ni un máximo de caja menor.
+// Eso es política interna de cada empresa. Lo que la norma SÍ limita es otra
+// cosa: la DEDUCIBILIDAD de los pagos en efectivo, artículo 771-5 del Estatuto
+// Tributario. Son dos asuntos distintos, y confundirlos haría creer que un tope
+// de caja menor es obligatorio cuando es una recomendación.
+//
+// Y HAY UN HALLAZGO QUE LE SIRVE MÁS QUE EL TOPE
+//
+// El límite individual de 100 UVT para pagos en efectivo —unos 5,2 millones con
+// la UVT de 2026— tiene una excepción que cubre justo a esta empresa: el
+// Concepto DIAN 010383 de 2026 reconsideró la doctrina y precisó que los
+// contribuyentes del parágrafo 5, entre ellos el SECTOR AGROPECUARIO, no están
+// sujetos a ese tope individual.
+//
+// Eso importa porque GLV paga ganado en efectivo en la finca. Bloquear los pagos
+// sobre 100 UVT habría trabado compras legítimas; ignorar el asunto habría
+// perdido deducciones. Así que se AVISA, con la excepción dicha, y no se bloquea.
+//
+// Los topes AGREGADOS del artículo siguen aplicando y las fuentes que consulté
+// discrepan en los porcentajes —35 %, 40 %, 45 %— así que ningún porcentaje se
+// escribe acá: eso se calcula al cierre del año con el contador, no en el
+// momento de cargar un gasto.
+const UVT_ANO_POR_OMISION = 2026;
+
+function uvtDe(ano) {
+  const fila = db.prepare("SELECT * FROM cj_uvt WHERE year = ?").get(ano);
+  if (fila) return fila;
+  // Sin UVT del año se usa la última EN FIRME, nunca una propuesta: un límite
+  // calculado con un proyecto de resolución es un límite inventado.
+  return db.prepare(
+    "SELECT * FROM cj_uvt WHERE confirmed = 1 ORDER BY year DESC LIMIT 1").get() || null;
+}
+
+// 100 UVT es el umbral del parágrafo 2 del artículo 771-5.
+const UVT_PAGO_INDIVIDUAL = 100;
+
+function avisoDeEfectivo({ amount, currency, paymentMethod, docDate }) {
+  if (currency !== "COP") return null;
+  if (!/efectivo|caja|cash/i.test(String(paymentMethod || ""))) return null;
+
+  const ano = Number(String(docDate || "").slice(0, 4)) || UVT_ANO_POR_OMISION;
+  const uvt = uvtDe(ano);
+  if (!uvt) return null;
+
+  const umbral = Number(uvt.value) * UVT_PAGO_INDIVIDUAL;
+  if (Number(amount) <= umbral) return null;
+
+  return `Este pago en efectivo (${amount}) pasa de 100 UVT ` +
+         `(${umbral} con la UVT de ${uvt.year}, ${uvt.source}). El artículo 771-5 ` +
+         `del Estatuto Tributario exige el sistema financiero para pagos ` +
+         `individuales sobre ese monto —pero el Concepto DIAN 010383 de 2026 ` +
+         `precisó que el SECTOR AGROPECUARIO no está sujeto a ese tope ` +
+         `individual—. Si esta compra es agropecuaria, está cubierta; si no, el ` +
+         `pago debería ir por banco o la deducción se pierde. Los topes agregados ` +
+         `del artículo siguen aplicando y se revisan al cierre con el contador.` +
+         (uvt.confirmed ? "" : ` ATENCIÓN: la UVT de ${uvt.year} usada todavía ` +
+          `no está en firme.`);
+}
+
 // ─── El alcance ─────────────────────────────────────────────────────────────
 //
 // Como en el documento soporte: la comprobación vive en el servicio, donde se
@@ -422,7 +487,13 @@ function crear({ docType, organizationId, area, fundId, counterpartyName,
     WHERE id = ? AND organization_id IS ?`).run(hash, id, organizationId ?? null);
 
   evento(id, "CREADO", null, "BORRADOR",
-         `${numero} por ${monto.value} ${currency}`, userId);
+         `${numero} por ${monto.value} ${currency}`, userId, organizationId ?? null);
+
+  const avisoEfectivo = tipo.direction === "SALIDA"
+    ? avisoDeEfectivo({ amount: monto.value, currency, paymentMethod, docDate })
+    : null;
+
+  const avisos = [avisoRegla, avisoEfectivo].filter(Boolean);
 
   return { ok: true, id, doc_number: numero, doc_type: docType,
            direction: tipo.direction, state: "BORRADOR", amount: monto.value,
@@ -432,14 +503,42 @@ function crear({ docType, organizationId, area, fundId, counterpartyName,
                    M.fromDecimal(fondo.balance, currency),
                    M.fromDecimal(monto.value, currency))) }
              : {}),
-           ...(avisoRegla ? { aviso: avisoRegla } : {}) };
+           // Los avisos van como lista: pueden salir dos a la vez —sin tope
+           // registrado Y pago en efectivo alto— y quedarse con uno solo
+           // ocultaría el otro. `aviso` se conserva para quien ya lo lee.
+           ...(avisos.length ? { aviso: avisos.join(" "), avisos } : {}) };
 }
 
-const evento = (docId, kind, from, to, detail, userId) => {
+// La bitácora del documento.
+//
+// POR QUÉ ES UN `INSERT ... SELECT` Y NO UN `INSERT ... VALUES`
+//
+// El detector de alcance marcó esta escritura: `cj_events` cuelga de
+// `cj_documents` y el `INSERT` no comprobaba nada. La salida fácil era subir el
+// trinquete con un motivo —ya lo hice una vez, por la suma de notas crédito— y
+// hacerlo dos veces por la misma clase de cosa deja de ser una excepción y pasa
+// a ser costumbre. Un trinquete que se sube cada vez que estorba no es un
+// trinquete.
+//
+// Así que la escritura se acota: solo escribe si el documento existe Y está en
+// la organización que se le pasa. Eso además arregla algo que el detector no
+// buscaba: un `INSERT ... VALUES` podía dejar un evento apuntando a un documento
+// de otra empresa, o a ninguno, y la bitácora es lo único que queda para
+// reconstruir qué pasó con la plata.
+const evento = (docId, kind, from, to, detail, userId, organizationId) => {
   try {
-    db.prepare(`INSERT INTO cj_events
-      (document_id, event_kind, from_state, to_state, detail, user_id)
-      VALUES (?,?,?,?,?,?)`).run(docId, kind, from, to, detail, userId ?? null);
+    const r = db.prepare(`INSERT INTO cj_events
+        (document_id, event_kind, from_state, to_state, detail, user_id)
+      SELECT d.id, ?, ?, ?, ?, ?
+        FROM cj_documents d
+       WHERE d.id = ? AND d.organization_id IS ?`)
+      .run(kind, from, to, detail, userId ?? null, docId, organizationId ?? null);
+    if (!r.changes) {
+      // No se calla: un evento que no se escribió deja un hueco en la historia
+      // del movimiento, y el hueco no se nota hasta que alguien va a buscarlo.
+      console.error(`[cashDocuments] evento ${kind} NO escrito: el documento ` +
+                    `${docId} no está en la organización ${organizationId}`);
+    }
   } catch (e) {
     console.error(`[cashDocuments] documento ${docId} sin evento ${kind}: ${e.message}`);
   }
@@ -474,11 +573,31 @@ function autorizar({ documentId, alcance }, userId = null, userRole = null) {
       authorized_by = ?, authorized_at = datetime('now'), updated_at = datetime('now')
     WHERE id = ? AND organization_id IS ?`)
     .run(userId ?? null, documentId, d.organization_id);
-  evento(documentId, "AUTORIZACION", "PRESENTADO", "AUTORIZADO", null, userId);
+  evento(documentId, "AUTORIZACION", "PRESENTADO", "AUTORIZADO", null, userId,
+         d.organization_id);
   return { ok: true, id: documentId, state: "AUTORIZADO" };
 }
 
-function rechazar({ documentId, reason, alcance }, userId = null) {
+// ─── Rechazar, y quién paga lo que se gastó sin autorización ────────────────
+//
+//   «Si no hay gastos autorizados, los paga quien gastó sin autorización, como
+//    define la norma.»
+//
+// Con `sinAutorizacion: true` el gasto rechazado queda como una CUENTA POR
+// COBRAR a quien lo cargó.
+//
+// LO QUE NO HACE, Y HAY QUE DECIRLO
+//
+// No descuenta de la nómina. En Colombia descontar de un salario exige
+// autorización ESCRITA del trabajador —Código Sustantivo del Trabajo— salvo los
+// descuentos de ley. Un sistema que descontara solo porque alguien marcó una
+// casilla crearía un descuento ilegal, y el papel que lo respalda sería este
+// documento.
+//
+// Así que registra la deuda, dice a nombre de quién, y avisa de que el descuento
+// necesita ese permiso. Cobrarla es un acto aparte.
+function rechazar({ documentId, reason, sinAutorizacion = false, alcance },
+                  userId = null) {
   if (!reason || !String(reason).trim()) {
     return { ok: false, error: "MOTIVO_REQUERIDO",
              detail: "Rechazar un gasto sin decir por qué deja a quien lo cargó " +
@@ -508,9 +627,33 @@ function rechazar({ documentId, reason, alcance }, userId = null) {
       .run(d.amount, d.fund_id, alcance?.crossOrg ? 1 : 0,
            alcance?.organizationId ?? null);
   }
-  evento(documentId, "RECHAZO", "PRESENTADO", "RECHAZADO", String(reason).trim(), userId);
+  let deuda = null;
+  if (sinAutorizacion && d.created_by) {
+    db.prepare(`UPDATE cj_documents SET owed_by_user_id = ?, owed_amount = ?
+      WHERE id = ? AND organization_id IS ?`)
+      .run(d.created_by, d.amount, documentId, d.organization_id);
+    const quien = db.prepare("SELECT name, username FROM users WHERE id = ?")
+                    .get(d.created_by);
+    deuda = {
+      owed_by_user_id: d.created_by,
+      owed_by: quien?.name || quien?.username || null,
+      owed_amount: Number(d.amount),
+      aviso: `El gasto se rechazó por falta de autorización, así que queda como ` +
+             `cuenta por cobrar a ${quien?.name || quien?.username || "quien lo cargó"} ` +
+             `por ${d.amount}. ATENCIÓN: esto NO es un descuento de nómina. ` +
+             `Descontar de un salario en Colombia exige autorización escrita del ` +
+             `trabajador; sin ella, el descuento sería ilegal y este documento ` +
+             `sería el papel que lo respalda. El cobro es un acto aparte.`,
+    };
+    evento(documentId, "COBRO_A_QUIEN_GASTO", null, null,
+           `Queda a cargo de quien lo cargó: ${d.amount}`, userId, d.organization_id);
+  }
+
+  evento(documentId, "RECHAZO", "PRESENTADO", "RECHAZADO", String(reason).trim(), userId,
+         d.organization_id);
   return { ok: true, id: documentId, state: "RECHAZADO",
-           ...(d.fund_id ? { devuelto_al_fondo: Number(d.amount) } : {}) };
+           ...(d.fund_id ? { devuelto_al_fondo: Number(d.amount) } : {}),
+           ...(deuda ? { deuda } : {}) };
 }
 
 function transicionar({ documentId, to, detail, alcance }, userId = null) {
@@ -533,7 +676,7 @@ function transicionar({ documentId, to, detail, alcance }, userId = null) {
 
   db.prepare(`UPDATE cj_documents SET state = ?, updated_at = datetime('now')
     WHERE id = ? AND organization_id IS ?`).run(to, documentId, d.organization_id);
-  evento(documentId, "TRANSICION", d.state, to, detail ?? null, userId);
+  evento(documentId, "TRANSICION", d.state, to, detail ?? null, userId, d.organization_id);
   return { ok: true, id: documentId, from: d.state, to };
 }
 
@@ -564,7 +707,8 @@ function anular({ documentId, reason, alcance }, userId = null) {
              alcance?.organizationId ?? null);
     }
   })();
-  evento(documentId, "ANULACION", d.state, "ANULADO", String(reason).trim(), userId);
+  evento(documentId, "ANULACION", d.state, "ANULADO", String(reason).trim(), userId,
+         d.organization_id);
   return { ok: true, id: documentId, from: d.state };
 }
 
@@ -600,6 +744,7 @@ function obtener(documentId, alcance) {
 module.exports = {
   TIPOS, TRANSICIONES, ESTADOS_FINALES, ESTADOS_VIVOS, ALGO_HUELLA,
   huellaDe, documentoEnAlcance, fondoEnAlcance, siguienteNumero,
+  uvtDe, avisoDeEfectivo, UVT_PAGO_INDIVIDUAL,
   abrirFondo, verificarFondo, crear, autorizar, rechazar, transicionar,
   anular, obtener,
 };

@@ -624,4 +624,197 @@ test("un ejecutable no se admite como recibo", async () => {
   assert.notEqual(a.status, 201);
 });
 
+// ─── 10 · Las respuestas del dueño del 2026-12-07 ───────────────────────────
+//
+//   «La caja estándar Colombia desde lo mínimo hasta lo máximo recomendado. Y si
+//    no hay gastos autorizados, los paga quien gastó sin autorización como
+//    define la norma.»
+
+test("NO hay norma que fije un tope de caja menor, y la respuesta lo dice",
+  async () => {
+    // La corrección que le debo. No existe en Colombia una norma que establezca
+    // un mínimo ni un máximo de caja menor para una empresa privada: eso es
+    // política interna. Lo que la norma limita es la deducibilidad de los pagos
+    // en efectivo, que es otro asunto.
+    //
+    // Él pidió una recomendación, así que está — marcada como RECOMENDACION, con
+    // su razonamiento, y con la advertencia primero.
+    const r = await call("GET", "/cash-documents/expense-rules/recommended", ADMIN);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.origin, "RECOMENDACION");
+    assert.match(r.body.advertencia, /NO existe una norma colombiana/);
+    assert.match(r.body.advertencia, /no una obligación/);
+
+    // Y las cifras vienen en UVT Y en pesos: «100 UVT» no le dice nada a quien
+    // está pagando un ganado en una finca.
+    assert.equal(r.body.recomendacion.gasto_individual.maximo_uvt, 10);
+    assert.ok(r.body.recomendacion.gasto_individual.maximo_pesos > 0);
+    assert.ok(r.body.recomendacion.fondo_por_area.minimo_pesos > 0);
+
+    // Cada cifra trae su razón. Un número sin razón no se puede discutir ni
+    // corregir: solo obedecer o ignorar.
+    for (const k of ["fondo_por_area", "gasto_individual", "reposicion"]) {
+      assert.ok(r.body.recomendacion[k].razon.length > 60, `${k} sin razón`);
+    }
+  });
+
+test("la recomendación NO se siembra sola: hay que pedirla", async () => {
+  // Una recomendación que aparece sembrada se lee al mes siguiente como una
+  // decisión que alguien tomó. Las reglas activas siguen vacías hasta que
+  // alguien las registre a propósito.
+  const r = await call("GET", "/cash-documents/expense-rules", ADMIN);
+  const sembradas = r.body.reglas.filter(x => x.origin === "RECOMENDACION");
+  assert.equal(sembradas.length, 0);
+});
+
+test("una regla registrada dice de dónde viene", async () => {
+  // Una regla que yo sembré no puede parecer una que fijó la empresa, ni una
+  // recomendación tener fuerza de norma.
+  const r = await call("POST", "/cash-documents/expense-rules", ADMIN, {
+    expense_category: "VIATICOS_DIA", currency: "COP", max_uvt: 10,
+    max_amount: 523740, origin: "RECOMENDACION", note: "Sugerido, 10 UVT." });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(db.prepare("SELECT origin FROM cj_expense_rules WHERE id = ?")
+    .get(r.body.id).origin, "RECOMENDACION");
+
+  // Un origen inventado no pasa: cae a EMPRESA, que es lo que es.
+  const otra = await call("POST", "/cash-documents/expense-rules", ADMIN, {
+    expense_category: "PAPELERIA", currency: "COP", max_amount: 100000,
+    origin: "LEY_INVENTADA" });
+  assert.equal(db.prepare("SELECT origin FROM cj_expense_rules WHERE id = ?")
+    .get(otra.body.id).origin, "EMPRESA");
+});
+
+// ─── El límite de pagos en efectivo, con su excepción ───────────────────────
+
+test("un pago en efectivo sobre 100 UVT avisa, y NO bloquea", async () => {
+  // GLV paga ganado en efectivo en la finca. Bloquear los pagos sobre 100 UVT
+  // habría trabado compras legítimas; ignorar el asunto habría perdido
+  // deducciones.
+  const e = await call("POST", "/cash-documents", JEFE, {
+    doc_type: "COMPROBANTE_EGRESO", counterparty_name: "Ganadero",
+    concept: "Compra de novillos", doc_date: "2026-12-07", currency: "COP",
+    amount: 8000000, payment_method: "efectivo" });
+
+  assert.equal(e.status, 200, JSON.stringify(e.body));
+  assert.ok(e.body.aviso, "tiene que avisar");
+  assert.match(e.body.aviso, /100 UVT/);
+  assert.match(e.body.aviso, /771-5/);
+
+  // LA PARTE QUE MÁS IMPORTA: el aviso nombra la excepción que cubre a esta
+  // empresa. El Concepto DIAN 010383 de 2026 precisó que el sector agropecuario
+  // no está sujeto al tope individual.
+  assert.match(e.body.aviso, /SECTOR AGROPECUARIO/);
+  assert.match(e.body.aviso, /010383/);
+});
+
+test("el aviso usa la UVT del AÑO del documento, no la de hoy", async () => {
+  // Un límite calculado con la UVT del año equivocado es un límite equivocado, y
+  // la UVT cambia cada enero por resolución de la DIAN.
+  const uvt = await call("GET", "/cash-documents/uvt?year=2026", ADMIN);
+  assert.equal(uvt.body.vigente.year, 2026);
+  assert.equal(uvt.body.vigente.value, 52374);
+  assert.equal(uvt.body.pago_individual_pesos, 5237400);
+  assert.match(uvt.body.nota, /NO aplica al sector agropecuario/);
+});
+
+test("la UVT de 2027 NO está en firme, y el sistema lo dice", async () => {
+  // Sembrar un proyecto de resolución como si fuera norma es la clase de dato
+  // que después nadie vuelve a revisar.
+  const r = await call("GET", "/cash-documents/uvt", ADMIN);
+  const dosmilveintisiete = r.body.uvt.find(x => x.year === 2027);
+  assert.equal(dosmilveintisiete.confirmed, 0);
+  assert.match(dosmilveintisiete.note, /PROPUESTO, no en firme/);
+
+  // Y para un año sin valor se usa la última EN FIRME, nunca la propuesta.
+  const futuro = await call("GET", "/cash-documents/uvt?year=2030", ADMIN);
+  assert.equal(futuro.body.vigente.year, 2026);
+  assert.equal(futuro.body.vigente.confirmed, 1);
+});
+
+test("un pago por transferencia no avisa de nada", async () => {
+  const e = await call("POST", "/cash-documents", JEFE, {
+    doc_type: "COMPROBANTE_EGRESO", counterparty_name: "Ganadero",
+    concept: "Compra", doc_date: "2026-12-07", currency: "COP",
+    amount: 8000000, payment_method: "transferencia" });
+  assert.equal(e.body.aviso, undefined);
+});
+
+test("y un recibo de caja tampoco: el límite es de PAGOS", async () => {
+  const r = await call("POST", "/cash-documents", ADMIN, {
+    doc_type: "RECIBO_CAJA", counterparty_name: "Cliente", concept: "Abono",
+    doc_date: "2026-12-07", currency: "COP", amount: 9000000,
+    payment_method: "efectivo" });
+  assert.equal(r.body.aviso, undefined, "recibir en efectivo no limita ninguna deducción");
+});
+
+// ─── Quien gastó sin autorización lo paga ───────────────────────────────────
+
+test("el gasto sin autorización queda a cargo de quien lo hizo", async () => {
+  //   «Si no hay gastos autorizados, los paga quien gastó sin autorización.»
+  const f = abrirFondo(2000000);
+  const g = await call("POST", "/cash-documents", AGENTE,
+                       gastoDeCampo(f.id, { amount: 700000 }));
+  await call("POST", `/cash-documents/${g.body.id}/present`, AGENTE);
+
+  const r = await call("POST", `/cash-documents/${g.body.id}/reject`, ADMIN,
+    { reason: "Gastó sin pedir autorización", sin_autorizacion: true });
+
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.deuda.owed_by_user_id, AGENTE.id);
+  assert.equal(r.body.deuda.owed_amount, 700000);
+
+  // Y la plata vuelve al fondo igual: el fondo no puede quedar descontado por un
+  // gasto que nadie aprobó.
+  assert.equal(db.prepare("SELECT balance FROM cj_funds WHERE id = ?").get(f.id).balance,
+               2000000);
+});
+
+test("NO es un descuento de nómina, y el sistema lo advierte", async () => {
+  // LA PARTE QUE NO SE PUEDE OMITIR. Descontar de un salario en Colombia exige
+  // autorización ESCRITA del trabajador (Código Sustantivo del Trabajo). Un
+  // sistema que descontara solo porque alguien marcó una casilla crearía un
+  // descuento ilegal, y el papel que lo respalda sería este documento.
+  const f = abrirFondo(1000000);
+  const g = await call("POST", "/cash-documents", AGENTE, gastoDeCampo(f.id, { amount: 100000 }));
+  await call("POST", `/cash-documents/${g.body.id}/present`, AGENTE);
+  const r = await call("POST", `/cash-documents/${g.body.id}/reject`, ADMIN,
+    { reason: "sin permiso", sin_autorizacion: true });
+
+  assert.match(r.body.deuda.aviso, /NO es un descuento de nómina/);
+  assert.match(r.body.deuda.aviso, /autorización escrita del/);
+  assert.match(r.body.deuda.aviso, /ilegal/);
+});
+
+test("un rechazo por otro motivo NO le cobra a nadie", async () => {
+  // Un rechazo por falta de un recibo no es lo mismo que uno por haber gastado
+  // sin permiso, y confundirlos le cobraría a alguien por un papel que falta.
+  // Por eso es una casilla aparte y no se deduce del motivo escrito.
+  const f = abrirFondo(1000000);
+  const g = await call("POST", "/cash-documents", AGENTE, gastoDeCampo(f.id, { amount: 100000 }));
+  await call("POST", `/cash-documents/${g.body.id}/present`, AGENTE);
+  const r = await call("POST", `/cash-documents/${g.body.id}/reject`, ADMIN,
+    { reason: "Falta el recibo" });
+
+  assert.equal(r.body.deuda, undefined);
+  assert.equal(db.prepare("SELECT owed_by_user_id FROM cj_documents WHERE id = ?")
+    .get(g.body.id).owed_by_user_id, null);
+});
+
+test("las deudas se pueden consultar: quién debe qué", async () => {
+  // Una deuda que solo queda escrita en el documento rechazado no la ve nadie.
+  const f = abrirFondo(1000000);
+  const g = await call("POST", "/cash-documents", AGENTE, gastoDeCampo(f.id, { amount: 250000 }));
+  await call("POST", `/cash-documents/${g.body.id}/present`, AGENTE);
+  await call("POST", `/cash-documents/${g.body.id}/reject`, ADMIN,
+    { reason: "sin permiso", sin_autorizacion: true });
+
+  const d = await call("GET", "/cash-documents/owed", ADMIN);
+  assert.equal(d.status, 200);
+  const mia = d.body.deudas.find(x => x.id === g.body.id);
+  assert.ok(mia, "la deuda aparece en la consulta");
+  assert.equal(mia.owed_amount, 250000);
+  assert.match(d.body.nota, /NO descuentos de nómina/);
+});
+
 });

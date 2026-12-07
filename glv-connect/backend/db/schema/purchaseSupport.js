@@ -266,27 +266,68 @@ module.exports = function purchaseSupportSchema(db, safeAlter) {
     "La razón de la exención se exige porque en una revisión la pregunta no es " +
     "si tiene el soporte, sino por qué usó un soporte en lugar de pedir factura.");
 
-  // Brasil. Marcados SIN confirmar: la regla varía por estado y las fuentes
-  // que consulté son de tres estados distintos.
+  // ─── Brasil, con lo que el dueño confirmó el 2026-12-07 ──────────────────
+  //
+  //   «En Brasil compramos para exportar directamente. Entregan en zona de
+  //    cuarentena y después exportar, entre 350 kilos en adelante. Todavía no
+  //    tenemos contador, pero vamos a trabajar con sistema de facturación local
+  //    de Brasil ya registrado allá, empresa local. Sede en São Paulo.»
+  //
+  // Eso contesta tres de las cuatro preguntas que estaban abiertas, y la cuarta
+  // —el CFOP— la contesta de una forma que NO esperaba: no la contesta él, la va
+  // a contestar el sistema local.
+  //
+  // POR QUÉ ESO MEJORA EL DISEÑO EN LUGAR DE DEJARLO A MEDIAS
+  //
+  // Yo había sembrado 1.101 y 1.102 como candidatos, marcados sin confirmar, y
+  // ninguno de los dos corresponde a comprar para EXPORTAR: 1.101 es compra para
+  // industrialización o producción rural y 1.102 para comercialización. Haber
+  // dejado uno de los dos como valor por omisión habría puesto en un documento
+  // fiscal un código que no es el de esta operación.
+  //
+  // Siendo el proveedor local de São Paulo quien emite, el CFOP es un dato que
+  // ÉL determina —como el CUDS en Colombia— y GOS lo registra. Así que los dos
+  // candidatos se marcan como lo que son: referencias para preguntarle, no
+  // valores a usar.
   regla.run("BR", "NOMBRE_DEL_DOCUMENTO", "Nota fiscal de entrada (contranota)",
-    null, 0,
+    null, 1,
     "La emite el adquirente cuando el produtor rural pessoa física no tiene " +
-    "inscrição estadual y no puede emitir su nota de saída. PENDIENTE: " +
-    "confirmar con contador brasileño.");
-  regla.run("BR", "IDENTIFICADOR_FISCAL", "CHAVE_DE_ACESSO", "br_access_key", 0,
-    "Clave de 44 dígitos de la NF-e. La asigna la SEFAZ a través del proveedor. " +
-    "PENDIENTE de confirmar el modelo exacto (55 para mercancías).");
-  regla.run("BR", "CFOP_PRODUCCION", "1.101", "br_cfop", 0,
-    "Compra para industrialización o producción rural —gado magro para engorde—. " +
-    "Fuente: consulta de contribuyente de São Paulo (RC 32890/2025) y de Minas " +
-    "Gerais (132/2018). PENDIENTE: VARÍA POR UF, confirmar con contador.");
-  regla.run("BR", "CFOP_REVENTA", "1.102", "br_cfop", 0,
-    "Compra para comercialización. PENDIENTE: varía por UF y por destino del " +
-    "animal; confirmar con contador.");
+    "inscrição estadual y no puede emitir su nota de saída. Confirmado por el " +
+    "dueño: la emite el sistema de facturación local ya registrado en São Paulo.");
+  regla.run("BR", "UF_DE_OPERACION", "SP", "br_uf", 1,
+    "São Paulo. Confirmado por el dueño: la empresa local tiene sede ahí. La " +
+    "regla del documento varía por estado, así que fijar el UF es lo que permite " +
+    "saber cuál aplica.");
+  regla.run("BR", "DESTINO_DE_LA_COMPRA", "EXPORTACION", null, 1,
+    "Se compra para EXPORTAR directamente, no para engorde ni para reventa " +
+    "interna. Entrega en zona de cuarentena y después exportación. Esto es lo " +
+    "que decide el CFOP, y por eso ni 1.101 ni 1.102 corresponden.");
+  regla.run("BR", "PESO_MINIMO_KG", "350", null, 1,
+    "De 350 kilos en adelante. Confirmado por el dueño. Sirve de referencia de " +
+    "verosimilitud: un lote con peso promedio muy por debajo es probablemente un " +
+    "error de captura, no una compra de esta operación.");
+  regla.run("BR", "IDENTIFICADOR_FISCAL", "CHAVE_DE_ACESSO", "br_access_key", 1,
+    "Clave de 44 dígitos de la NF-e. La asigna la SEFAZ a través del sistema " +
+    "local de São Paulo. GOS no la genera: la recibe y la guarda, igual que el " +
+    "CUDS colombiano.");
+  regla.run("BR", "CFOP_LO_DETERMINA_EL_PROVEEDOR", null, "br_cfop", 1,
+    "El CFOP lo determina el sistema de facturación local de São Paulo, que es " +
+    "quien emite. GOS lo EXIGE y lo guarda, no lo elige. Es la misma decisión " +
+    "que con el CUDS: no registramos un programa de facturación, contratamos uno " +
+    "licenciado.");
+  regla.run("BR", "CFOP_REFERENCIA_PRODUCCION", "1.101", null, 0,
+    "REFERENCIA, NO VALOR A USAR. Compra para industrialización o producción " +
+    "rural (gado magro para engorde). NO corresponde a esta operación, que es " +
+    "para exportar. Fuentes: consultas de São Paulo (RC 32890/2025) y Minas " +
+    "Gerais (132/2018).");
+  regla.run("BR", "CFOP_REFERENCIA_REVENTA", "1.102", null, 0,
+    "REFERENCIA, NO VALOR A USAR. Compra para comercialización interna. " +
+    "Tampoco corresponde: la salida es exportación (grupo 7.x). Preguntar al " +
+    "sistema local cuál usa para compra destinada a exportación.");
   regla.run("BR", "CAMPOS_OBLIGATORIOS",
-    "supplier_name,supplier_id,issue_date,total,br_uf,br_cfop", null, 0,
-    "El UF se exige porque la regla cambia de estado a estado: sin él no se " +
-    "sabe qué regla aplicar. PENDIENTE de confirmar la lista completa.");
+    "supplier_name,supplier_id,issue_date,total,br_uf,br_cfop", null, 1,
+    "El UF se exige porque la regla cambia de estado a estado; el CFOP porque lo " +
+    "determina el sistema local y tiene que quedar registrado cuál se usó.");
   regla.run("BR", "DOCUMENTO_SANITARIO_APARTE", "GTA", null, 1,
     "La Guia de Trânsito Animal es obligatoria para mover bovinos, pero es " +
     "SANITARIA y no fiscal: la emite el órgano de sanidad del estado y " +

@@ -923,3 +923,102 @@ como un comprobante de egreso normal a nombre del funcionario?
 
   Los **tipos** de adjunto sí son distintos por módulo: en un soporte de compra
   tiene sentido adjuntar una GTA; en un recibo de caja menor, no.
+
+---
+
+# Respuestas del dueño del 2026-12-07 (noche), aplicadas
+
+## Brasil — tres preguntas contestadas y la cuarta, mejor
+
+> «En Brasil compramos para exportar directamente. Entregan en zona de
+> cuarentena y después exportar, entre 350 kilos en adelante. Todavía no tenemos
+> contador, pero vamos a trabajar con sistema de facturación local de Brasil ya
+> registrado allá, empresa local. Sede en São Paulo.»
+
+Registrado en `dsc_jurisdiction_rules` como **confirmado**, no en un comentario:
+una respuesta que solo vive en un comentario se pierde cuando alguien reescribe
+el archivo.
+
+| Regla | Valor |
+|---|---|
+| `UF_DE_OPERACION` | SP (São Paulo) |
+| `DESTINO_DE_LA_COMPRA` | EXPORTACION |
+| `PESO_MINIMO_KG` | 350 |
+| `CFOP_LO_DETERMINA_EL_PROVEEDOR` | el sistema local de São Paulo |
+
+**Y descartó los dos CFOP que yo había sembrado.** Ni 1.101 —compra para
+industrialización o producción rural— ni 1.102 —compra para comercialización
+interna— corresponden a comprar para **exportar**. Haber dejado uno de los dos
+como valor por omisión habría puesto en un documento fiscal un código que no es
+el de esta operación.
+
+Siguen en la tabla, **renombrados** a `CFOP_REFERENCIA_*` y marcados sin
+confirmar, para poder preguntarle al sistema local «¿usan uno de estos o otro?».
+
+**Lo que queda abierto, y es corto:** preguntarle al sistema de facturación de
+São Paulo qué CFOP usa para compra de ganado destinada a exportación. Es una
+pregunta para ellos, no para el dueño.
+
+## Caja Colombia — la corrección que le debo
+
+> «La caja estándar Colombia desde lo mínimo hasta lo máximo recomendado.»
+
+**NO existe una norma colombiana que fije un mínimo ni un máximo de caja menor**
+para una empresa privada. Eso es política interna. Lo que la norma sí limita es
+otra cosa: la **deducibilidad de los pagos en efectivo**, artículo 771-5 del
+Estatuto Tributario.
+
+Él pidió una recomendación, así que está en
+`GET /cash-documents/expense-rules/recommended`, anclada a **UVT** —un tope en
+pesos queda viejo cada enero—, con el razonamiento de cada cifra y marcada
+`origin: RECOMENDACION`. **No se siembra sola:** una recomendación que aparece
+sembrada se lee al mes siguiente como una decisión que alguien tomó.
+
+| Qué | Recomendado | Por qué |
+|---|---|---|
+| Fondo por área | 20 a 100 UVT | Menos de 20 se agota en una semana y alguien pone de su bolsillo. Más de 100 deja demasiado efectivo en una sola persona. |
+| Gasto individual | hasta 10 UVT | Muy por debajo de las 100 UVT del 771-5, así que la pregunta de la deducibilidad no se presenta nunca en caja menor. |
+| Reponer | al quedar en 30 % | Un fondo en cero detiene la operación en campo y reponerlo toma un día. |
+
+## El hallazgo que le sirve más que el tope
+
+El límite individual de **100 UVT** para pagos en efectivo —$5.237.400 con la UVT
+de 2026— **no aplica al sector agropecuario**: el **Concepto DIAN 010383 de 2026**
+reconsideró la doctrina y precisó que los contribuyentes del parágrafo 5, entre
+ellos el sector agropecuario, no están sujetos a ese tope individual.
+
+Eso importa porque GLV paga ganado en efectivo en la finca. Bloquear esos pagos
+habría trabado compras legítimas; ignorar el asunto habría perdido deducciones.
+Así que el sistema **avisa y no bloquea**, y el aviso nombra la excepción.
+
+Los topes **agregados** del artículo sí siguen aplicando, y las fuentes que
+consulté discrepan en los porcentajes —35 %, 40 %, 45 %— así que **ningún
+porcentaje está escrito en el código**: eso se calcula al cierre del año con el
+contador, no al cargar un gasto.
+
+**La UVT es una tabla, no una constante.** 2026 = $52.374 (Resolución DIAN 000238
+de 2025), en firme. 2027 = $55.673 **propuesto y no en firme**: la DIAN publicó el
+proyecto y el periodo de comentarios cerró el 4 de diciembre de 2026. Sembrar un
+proyecto como si fuera norma es la clase de dato que después nadie revisa.
+**Pendiente: confirmar contra la resolución definitiva.**
+
+## El gasto sin autorización
+
+> «Si no hay gastos autorizados, los paga quien gastó sin autorización como
+> define la norma.»
+
+Implementado: el rechazo con `sin_autorizacion: true` deja el gasto como **cuenta
+por cobrar** a quien lo cargó, consultable en `GET /cash-documents/owed`. La plata
+vuelve al fondo igual, porque el fondo no puede quedar descontado por un gasto
+que nadie aprobó.
+
+**Lo que NO hace, y hay que decirlo:** no descuenta de la nómina. En Colombia
+descontar de un salario exige **autorización escrita del trabajador** (Código
+Sustantivo del Trabajo), salvo los descuentos de ley. Un sistema que descontara
+solo porque alguien marcó una casilla crearía un descuento ilegal, y el papel que
+lo respalda sería este documento. El sistema registra la deuda y avisa; cobrarla
+es un acto aparte.
+
+Y es una **casilla aparte**, no se deduce del motivo escrito: un rechazo por
+falta de un recibo no es lo mismo que uno por haber gastado sin permiso, y
+confundirlos le cobraría a alguien por un papel que falta.
