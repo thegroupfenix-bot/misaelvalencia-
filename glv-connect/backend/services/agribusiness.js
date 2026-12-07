@@ -160,6 +160,47 @@ function computeCosting({
   push("Empaque", "EMPAQUE", Number(packagingCopT) || 0);
 
   // La merma encarece la tonelada vendible: lo que se pierde lo pagan las que quedan.
+  // ─── DEFECTOS 40 y 41 · Un porcentaje fuera de rango costaba CERO ─────────
+  //
+  // La merma se aplicaba solo con `loss > 0 && loss < 100`, y el margen solo
+  // con `margin > 0 && margin < 100`. Fuera de ese rango las dos fórmulas
+  // devolvían el valor sin tocar, sin decir nada:
+  //
+  //   merma 120 %   ->  costo de merma CERO, y 120 guardado como si se
+  //                     hubiera aplicado
+  //   margen 150 %  ->  precio de venta IGUAL al costo —la cotización sale
+  //                     sin un peso de utilidad y parece correcta— y 150
+  //                     guardado como si se hubiera aplicado
+  //
+  // Quien quería 15 % escribe 150: es un dedo, no un caso raro. Y
+  // `Number(x) || 0` convierte cualquier texto en 0 %, así que un "quince por
+  // ciento" escrito en letras también pasaba como cero.
+  //
+  // Las dos guardas eran correctas en lo que protegen —las dos fórmulas
+  // dividen por (100 - p) y revientan en 100— pero el camino de salida
+  // estaba mal: devolver el valor sin aplicar nada es aceptar el error y
+  // guardar un número que miente sobre sí mismo.
+  //
+  // El rango NO se cambia, solo el camino de salida. La fórmula es margen
+  // sobre PRECIO, no sobre costo: con 20 % de margen el costo es el 80 % del
+  // precio. Un margen de 100 o más es aritméticamente imposible en esa
+  // fórmula, así que rechazarlo no es una regla de negocio nueva.
+  for (const [campo, valor] of [["shrinkagePct", shrinkagePct],
+                                ["marginPct", marginPct]]) {
+    if (valor === undefined || valor === null || valor === "") continue;
+    const n = Number(valor);
+    if (!Number.isFinite(n)) {
+      return { ok: false, error: "PORCENTAJE_ILEGIBLE", field: campo, value: valor,
+               detail: `"${valor}" no es un número. Escriba ${campo} como 15 o 15.5.` };
+    }
+    if (n < 0 || n >= 100) {
+      return { ok: false, error: "PORCENTAJE_FUERA_DE_RANGO", field: campo, value: n,
+               detail: `${campo} = ${n} está fuera de 0 a 99.99. ` +
+                       `El cálculo es sobre el precio, no sobre el costo: ` +
+                       `un ${n} % dividiría por ${100 - n}.` };
+    }
+  }
+
   const subtotalAntesMerma = cifCop + tariff + vat +
     (Number(portCostCopT) || 0) + (Number(storageCopT) || 0) + (Number(packagingCopT) || 0);
   const loss = Number(shrinkagePct) || 0;

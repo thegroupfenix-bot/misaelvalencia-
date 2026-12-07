@@ -445,3 +445,51 @@ mes— sin una sola fila `soloLegado`. Antes de eso, cerrarlo es adivinar.
 Las pruebas de no regresión están hechas para `customs`, `procurement` y
 `price-center`. Faltan para los quince módulos del segundo y tercer lote: la
 suite completa pasa, pero pasar no es lo mismo que estar fijado.
+
+
+---
+
+## GOS-26 · Tres campos que se guardan y nadie lee
+
+**Encontrado:** 2026-12-07, auditando dónde quedaba aritmética de dinero.
+**Estado:** medido y documentado. No tocado, porque la decisión es del dueño.
+
+Son campos que el sistema valida al crear, guarda en la base, y ningún código
+vuelve a consultar. Ni una ruta, ni un servicio, ni una pantalla del frontend.
+
+| Campo | Tabla | Qué se le hace hoy |
+|---|---|---|
+| `max_discount_pct` | `commercial_rules` | se valida entre 0 y 100 al crear y al actualizar, y no se lee |
+| `advance_pct` | `ct_advances` | se reconcilia contra el valor y el flete, y no se lee |
+| `target_margin` | `commercial_price_matrix` | **sí** se lee: deriva el precio de venta. No está en esta lista, se nombra para contraste |
+
+### Por qué importa y no es limpieza cosmética
+
+Un campo así significa una de dos cosas, y son opuestas:
+
+1. **Falta la funcionalidad.** Alguien diseñó el descuento máximo por regla
+   comercial y el flujo que lo aplicaría nunca se construyó. Entonces hoy un
+   agente puede dar cualquier descuento y la regla que lo limitaría está ahí,
+   llena, sin efecto. Eso es peor que no tener el campo: da la impresión de
+   que el límite existe.
+
+2. **El campo sobra.** Se pensó y se descartó, y quedó el rastro. Entonces
+   alguien lo va a ver en la pantalla de reglas, lo va a llenar creyendo que
+   hace algo, y no va a hacer nada.
+
+**La pregunta para el dueño, por cada uno:** ¿se aplica o se quita? No es una
+pregunta técnica: las dos respuestas son fáciles de implementar y tienen
+consecuencias comerciales distintas.
+
+### Lo que sí se hizo, que no necesitaba preguntar
+
+`advance_pct` podía contradecir a `advance_value`: un flete de 1.000.000 con
+un anticipo de 500.000 y un porcentaje de 5. Los dos campos describen lo mismo
+y nada obligaba a que concordaran.
+
+Se reconcilia: si llegan los dos tienen que concordar, si llega uno se deriva
+el otro. **No se elige cuál es el dato de entrada** —el acuerdo con la
+transportadora puede estar pactado en porcentaje o en valor, y cuál manda es
+regla del negocio— y la reconciliación funciona bajo las dos lecturas.
+
+Eso vale aunque el campo termine quitándose: mientras exista, no puede mentir.

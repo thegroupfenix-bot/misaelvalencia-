@@ -215,18 +215,39 @@ describe("números negativos, ceros y desbordes", () => {
     assert.equal(r.body.error, "TRM_REQUIRED");
   });
 
-  test("una merma del cien por ciento no produce un costo infinito", async () => {
-    const r = await call("POST", "/agro/costing", { token: ADMIN.token,
-      body: { fobUsdT: 420, trm: 4100, shrinkagePct: 100 } });
-    assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.ok(Number.isFinite(r.body.total_cost_cop_t));
-    assert.equal(r.body.shrinkage_cop_t, 0, "con el 100 % de merma no hay tonelada vendible");
-  });
+  // Las dos pruebas siguientes comprobaban que el 100 % no produjera Infinity,
+  // y lo comprobaban aceptando un 200 con el valor en cero. La intención era
+  // correcta y se conserva; lo que cambió es cómo se cumple.
+  //
+  // Las dos fórmulas dividen por (100 - p), así que en 100 no hay resultado
+  // posible. Devolver cero evitaba el infinito, pero convertía una división
+  // imposible en un costo de merma inexistente y en una venta al costo —los
+  // defectos 40 y 41—. Rechazar evita el infinito igual y además no miente.
+  test("una merma del cien por ciento no produce un costo infinito: se rechaza",
+    async () => {
+      const r = await call("POST", "/agro/costing", { token: ADMIN.token,
+        body: { fobUsdT: 420, trm: 4100, shrinkagePct: 100 } });
+      assert.equal(r.status, 400, JSON.stringify(r.body));
+      assert.equal(r.body.error, "PORCENTAJE_FUERA_DE_RANGO");
+      // Lo que importaba sigue siendo cierto: en ninguna parte sale Infinity.
+      assert.ok(!JSON.stringify(r.body).includes("Infinity"));
+    });
 
-  test("un margen del cien por ciento no produce un precio infinito", async () => {
+  test("un margen del cien por ciento no produce un precio infinito: se rechaza",
+    async () => {
+      const r = await call("POST", "/agro/costing", { token: ADMIN.token,
+        body: { fobUsdT: 420, trm: 4100, marginPct: 100 } });
+      assert.equal(r.status, 400, JSON.stringify(r.body));
+      assert.equal(r.body.error, "PORCENTAJE_FUERA_DE_RANGO");
+      assert.ok(!JSON.stringify(r.body).includes("Infinity"));
+    });
+
+  test("el borde legítimo justo por debajo del cien sigue calculándose", async () => {
+    // El límite es 100, no 99: si el rechazo se hubiera comido el borde,
+    // mermas y márgenes altos pero posibles dejarían de poder costearse.
     const r = await call("POST", "/agro/costing", { token: ADMIN.token,
-      body: { fobUsdT: 420, trm: 4100, marginPct: 100 } });
-    assert.equal(r.status, 200);
+      body: { fobUsdT: 420, trm: 4100, marginPct: 99.99 } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.ok(Number.isFinite(r.body.sale_price_cop_t));
   });
 

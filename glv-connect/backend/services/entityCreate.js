@@ -177,11 +177,63 @@ function createAdvance(b = {}, userId = null) {
                      `(${b.freight_value}). No habría contra qué legalizarlo.` };
   }
 
+  // ─── El porcentaje y el valor no pueden contradecirse ─────────────────────
+  //
+  // `advance_pct` se guardaba tal como llegaba, sin ninguna relación con
+  // `advance_value` y `freight_value`. Con eso se podía guardar un flete de
+  // 1.000.000, un anticipo de 500.000 y un porcentaje de 5: el valor dice la
+  // mitad y el porcentaje dice la veinteava parte. Los dos campos describen lo
+  // mismo y nada obligaba a que concordaran.
+  //
+  // NO SE ELIGE CUÁL ES EL DATO DE ENTRADA, y eso es a propósito: el acuerdo
+  // con la transportadora puede estar pactado en porcentaje ("50% de
+  // anticipo") o en valor ("dos millones por adelantado"), y cuál de los dos
+  // manda es una regla del negocio que nadie me ha dicho.
+  //
+  // Así que se RECONCILIA, que funciona bajo las dos lecturas: si llegan los
+  // dos, tienen que concordar; si llega uno solo, se deriva el otro. La
+  // incoherencia deja de ser posible sin decidir nada por el dueño.
+  //
+  // El cálculo va en enteros y no en coma flotante: 500000/1000000 en
+  // flotantes da 0.5 exacto, pero 333333/1000000 × 100 da 33.3333 con cola, y
+  // de ahí sale una comparación que falla por un error de representación.
+  const fleteN = Number(b.freight_value);
+  const antN   = Number(b.advance_value);
+  const pctCalculado = fleteN > 0
+    // Cuatro decimales de punto porcentual. No dos: un anticipo de un tercio
+    // del flete es 33,3333%, y guardar 33,33 perdería información que el
+    // valor sí tiene. La tolerancia de abajo absorbe la diferencia con lo que
+    // alguien escriba a mano como "33,33".
+    ? Math.round((antN * 1000000) / fleteN) / 10000
+    : null;
+
+  let advancePct = pctCalculado;
+  if (b.advance_pct !== undefined && b.advance_pct !== null && b.advance_pct !== "") {
+    const e = positivo(b, "advance_pct");
+    if (e) return e;
+    const pctDado = Number(b.advance_pct);
+    if (pctDado > 100) {
+      return { ok: false, error: "PORCENTAJE_IMPOSIBLE",
+               detail: `El anticipo no puede ser el ${pctDado}% del flete.` };
+    }
+    // Una centésima de punto porcentual de tolerancia: suficiente para que un
+    // "33,33" escrito a mano concuerde con el 33,3333 calculado, y no para
+    // esconder un 5 contra un 50.
+    if (pctCalculado !== null && Math.abs(pctDado - pctCalculado) > 0.01) {
+      return { ok: false, error: "PORCENTAJE_NO_CONCUERDA",
+               detail: `El porcentaje dice ${pctDado}% pero el anticipo de ` +
+                       `${antN} sobre un flete de ${fleteN} es ${pctCalculado}%. ` +
+                       `Corrija uno de los dos, o envíe solo uno y se calcula el otro.`,
+               porcentaje_enviado: pctDado, porcentaje_calculado: pctCalculado };
+    }
+    advancePct = pctDado;
+  }
+
   const code = nextCode("ct_advances", "advance_code", "ANT");
   const info = insertar("ct_advances", {
     advance_code: code, dispatch_id: b.dispatch_id, carrier_id: b.carrier_id,
     carrier_name: b.carrier_name, freight_value: b.freight_value,
-    advance_pct: b.advance_pct, advance_value: b.advance_value,
+    advance_pct: advancePct, advance_value: b.advance_value,
     concept: b.concept, payment_method: b.payment_method,
     beneficiary: b.beneficiary, requested_at: new Date().toISOString(),
     status: "SOLICITADO", created_by: userId });

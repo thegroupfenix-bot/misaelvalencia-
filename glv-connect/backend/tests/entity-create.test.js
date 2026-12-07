@@ -296,3 +296,94 @@ test("ninguna alta acepta undefined como cuerpo", () => {
     assert.equal(r.ok, false, `${fn.name} aceptó undefined`);
   }
 });
+
+// ─── El porcentaje del anticipo y su valor no pueden contradecirse ───────────
+//
+// `advance_pct` se guardaba tal como llegaba, sin ninguna relación con
+// `advance_value` y `freight_value`. Con eso se podía guardar un flete de
+// 1.000.000, un anticipo de 500.000 y un porcentaje de 5: el valor dice la
+// mitad y el porcentaje dice la veinteava parte, y nada obligaba a que
+// concordaran.
+//
+// NO SE ELIGE CUÁL ES EL DATO DE ENTRADA, y eso es deliberado: el acuerdo con
+// la transportadora puede estar pactado en porcentaje ("50% de anticipo") o en
+// valor ("dos millones por adelantado"), y cuál manda es una regla del negocio
+// que nadie me ha dicho. Se reconcilia, que funciona bajo las dos lecturas.
+
+function despachoParaAnticipo(codigo) {
+  return db.prepare(
+    "INSERT INTO ct_dispatches (dispatch_code,state,created_by) VALUES (?,?,1)")
+    .run(codigo, "CREADO").lastInsertRowid;
+}
+const anticipoBase = (dispatchId) => ({
+  dispatch_id: dispatchId, carrier_name: "Transportes de prueba", concept: "Flete",
+});
+
+test("un porcentaje que contradice al valor se rechaza", () => {
+  const d = despachoParaAnticipo("D-PCT-1");
+  const r = ec.createAdvance({ ...anticipoBase(d),
+    freight_value: 1000000, advance_value: 500000, advance_pct: 5 }, 1);
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "PORCENTAJE_NO_CONCUERDA");
+  // El mensaje tiene que traer los dos números: sin ellos, quien lo reciba no
+  // sabe si corregir el porcentaje o el valor.
+  assert.equal(r.porcentaje_enviado, 5);
+  assert.equal(r.porcentaje_calculado, 50);
+});
+
+test("sin porcentaje, se deriva del valor y el flete", () => {
+  const d = despachoParaAnticipo("D-PCT-2");
+  const r = ec.createAdvance({ ...anticipoBase(d),
+    freight_value: 1000000, advance_value: 500000 }, 1);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(db.prepare("SELECT advance_pct FROM ct_advances WHERE id=?").get(r.id).advance_pct, 50);
+});
+
+test("un porcentaje que concuerda se conserva tal como llegó", () => {
+  const d = despachoParaAnticipo("D-PCT-3");
+  const r = ec.createAdvance({ ...anticipoBase(d),
+    freight_value: 1000000, advance_value: 500000, advance_pct: 50 }, 1);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(db.prepare("SELECT advance_pct FROM ct_advances WHERE id=?").get(r.id).advance_pct, 50);
+});
+
+test("un anticipo del 150% del flete se rechaza por el porcentaje", () => {
+  // La regla del anticipo mayor que el flete ya existía y mira los valores.
+  // Ésta mira el porcentaje, que es otra puerta a la misma incoherencia.
+  const d = despachoParaAnticipo("D-PCT-4");
+  const r = ec.createAdvance({ ...anticipoBase(d),
+    freight_value: 1000000, advance_value: 500000, advance_pct: 150 }, 1);
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "PORCENTAJE_IMPOSIBLE");
+});
+
+test("un tercio del flete se deriva con cuatro decimales, no dos", () => {
+  // Guardar 33,33 perdería información que el valor sí tiene. Cuatro
+  // decimales de punto porcentual conservan el tercio.
+  const d = despachoParaAnticipo("D-PCT-5");
+  const r = ec.createAdvance({ ...anticipoBase(d),
+    freight_value: 1000000, advance_value: 333333 }, 1);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(db.prepare("SELECT advance_pct FROM ct_advances WHERE id=?").get(r.id).advance_pct,
+    33.3333);
+});
+
+test("un 33,33 escrito a mano concuerda con el 33,3333 calculado", () => {
+  // La tolerancia es una centésima de punto porcentual: suficiente para el
+  // redondeo de quien lo escribe, y no para esconder un 5 contra un 50. Sin
+  // ella, reconciliar habría convertido cada captura manual en un error.
+  const d = despachoParaAnticipo("D-PCT-6");
+  const r = ec.createAdvance({ ...anticipoBase(d),
+    freight_value: 1000000, advance_value: 333333, advance_pct: 33.33 }, 1);
+  assert.equal(r.ok, true, `rechazó un redondeo legítimo: ${JSON.stringify(r)}`);
+});
+
+test("la regla de anticipo mayor que flete sigue vigente", () => {
+  // No regresión: la comprobación que ya existía no puede haberse perdido al
+  // agregar la del porcentaje.
+  const d = despachoParaAnticipo("D-PCT-7");
+  const r = ec.createAdvance({ ...anticipoBase(d),
+    freight_value: 1000000, advance_value: 1500000 }, 1);
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "ANTICIPO_MAYOR_QUE_FLETE");
+});

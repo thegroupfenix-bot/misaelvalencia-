@@ -453,25 +453,41 @@ describe("la cantidad en la unidad equivocada", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("porcentajes fuera de escala", () => {
-  test("DEFECTO 40: un margen del 150 % vende AL COSTO, en silencio", async () => {
-    // Quien quería 15 % escribe 150. El despeje del precio sobre el margen
-    // solo se aplica con `margen > 0 && margen < 100`; fuera de ese rango la
-    // función devuelve el costo como precio de venta sin decir nada. La
-    // cotización sale sin un peso de utilidad y parece correcta.
-    const r = await call("POST", "/agro/costing", { token: ADMIN.token, body: {
-      fobUsdT: 420, freightUsdT: 55, incoterm: "FOB", trm: 4200, marginPct: 150 }});
-    assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.equal(r.body.sale_price_cop_t, r.body.total_cost_cop_t,
-      "precio de venta igual al costo: margen cero");
-    assert.equal(r.body.margin_pct, 150, "y el 150 queda guardado como si se hubiera aplicado");
-  });
-
-  test("un margen imposible debería rechazarse, no devolver el costo",
-    { skip: "defecto 40 de la segunda pasada" }, async () => {
+  // DEFECTO 40 — CERRADO el 2026-12-07.
+  //
+  // Quien quería 15 % escribe 150: es un dedo, no un caso raro. El despeje
+  // del precio sobre el margen solo se aplicaba con `margen > 0 && margen <
+  // 100`, y fuera de ese rango la función devolvía el COSTO como precio de
+  // venta sin decir nada, guardando el 150 como si se hubiera aplicado. La
+  // cotización salía sin un peso de utilidad y parecía correcta.
+  //
+  // La guarda del rango era correcta en lo que protege —la fórmula divide por
+  // (100 - margen) y revienta en 100— pero el camino de salida estaba mal.
+  // Ahora rechaza. El rango no cambió.
+  test("DEFECTO 40 cerrado: un margen del 150 % se rechaza, no vende al costo",
+    async () => {
       const r = await call("POST", "/agro/costing", { token: ADMIN.token, body: {
         fobUsdT: 420, freightUsdT: 55, incoterm: "FOB", trm: 4200, marginPct: 150 }});
-      assert.equal(r.status, 400);
+      assert.equal(r.status, 400, JSON.stringify(r.body));
+      assert.equal(r.body.error, "PORCENTAJE_FUERA_DE_RANGO");
+      assert.equal(r.body.field, "marginPct",
+        "el mensaje debe decir CUÁL de los dos porcentajes está mal");
     });
+
+  test("DEFECTO 40 cerrado: un margen en letras no pasa como cero", async () => {
+    // `Number("quince") || 0` daba 0 %, así que un margen escrito en letras
+    // cotizaba al costo con la misma cara de normalidad.
+    const r = await call("POST", "/agro/costing", { token: ADMIN.token, body: {
+      fobUsdT: 420, freightUsdT: 55, incoterm: "FOB", trm: 4200, marginPct: "quince" }});
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "PORCENTAJE_ILEGIBLE");
+  });
+
+  test("DEFECTO 40 cerrado: un margen negativo se rechaza", async () => {
+    const r = await call("POST", "/agro/costing", { token: ADMIN.token, body: {
+      fobUsdT: 420, freightUsdT: 55, incoterm: "FOB", trm: 4200, marginPct: -5 }});
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+  });
 
   test("un margen en escala correcta sí levanta el precio sobre el costo", async () => {
     const r = await call("POST", "/agro/costing", { token: ADMIN.token, body: {
@@ -480,11 +496,28 @@ describe("porcentajes fuera de escala", () => {
     assert.ok(r.body.sale_price_cop_t > r.body.total_cost_cop_t);
   });
 
-  test("DEFECTO 41: una merma del 120 % no cuesta nada, en silencio", async () => {
+  // DEFECTO 41 — CERRADO el 2026-12-07. Era el mismo defecto que el 40, en la
+  // otra fórmula del mismo archivo: la merma también divide por (100 - p) y
+  // fuera de rango devolvía CERO en lugar de rechazar. Una merma del 120 % no
+  // costaba nada, y el 120 quedaba guardado.
+  test("DEFECTO 41 cerrado: una merma del 120 % se rechaza, no cuesta cero",
+    async () => {
+      const r = await call("POST", "/agro/costing", { token: ADMIN.token, body: {
+        fobUsdT: 420, incoterm: "CIF", trm: 4200, shrinkagePct: 120 }});
+      assert.equal(r.status, 400, JSON.stringify(r.body));
+      assert.equal(r.body.error, "PORCENTAJE_FUERA_DE_RANGO");
+      assert.equal(r.body.field, "shrinkagePct");
+    });
+
+  test("DEFECTO 41 cerrado: una merma legítima sigue costando lo suyo", async () => {
+    // No regresión: el arreglo no puede haber desactivado la merma. El 3 % se
+    // reparte sobre la tonelada vendible, así que la merma tiene que costar
+    // algo mayor que cero.
     const r = await call("POST", "/agro/costing", { token: ADMIN.token, body: {
-      fobUsdT: 420, incoterm: "CIF", trm: 4200, shrinkagePct: 120 }});
+      fobUsdT: 420, incoterm: "CIF", trm: 4200, shrinkagePct: 3 }});
     assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.equal(r.body.shrinkage_cop_t, 0);
+    assert.ok(r.body.shrinkage_cop_t > 0,
+      `una merma del 3 % debe costar algo y costó ${r.body.shrinkage_cop_t}`);
   });
 
   test("REPARADO: un incoterm en minúscula ya no suma dos veces el flete", async () => {
@@ -602,20 +635,38 @@ describe("anticipo contra flete", () => {
     assert.equal(r.status, 200, JSON.stringify(r.body));
   });
 
-  test("DEFECTO 43: el porcentaje de anticipo no tiene que cuadrar con el valor",
+  // DEFECTO 43 — CERRADO el 2026-12-07.
+  //
+  // Esta prueba afirmaba que el defecto EXISTÍA: dos casillas que dicen lo
+  // mismo de dos formas y nadie las comparaba. El 30 % de 2.000.000 son
+  // 600.000, no 1.800.000, y la legalización posterior usaba una u otra según
+  // quién la mirara.
+  //
+  // Ahora los dos campos se reconcilian al crear el anticipo, así que la
+  // prueba pasa a fijar el arreglo. Se conserva el enunciado del defecto
+  // porque la razón por la que el arreglo es como es —reconciliar en lugar de
+  // elegir cuál manda— solo se entiende sabiendo qué estaba roto.
+  test("DEFECTO 43 cerrado: el porcentaje de anticipo tiene que cuadrar con el valor",
     async () => {
-      // Dos casillas que dicen lo mismo de dos formas y nadie las compara: el
-      // 30 % de 2 000 000 son 600 000, no 1 800 000. La legalización
-      // posterior usa una u otra según quién la mire.
       const r = await call("POST", "/control-tower/advances", { token: ADMIN.token, body: {
         carrier_name: "Transportes Cruzados", freight_value: 2000000,
         advance_value: 1800000, advance_pct: 30 }});
-      assert.equal(r.status, 200, JSON.stringify(r.body));
-      const a = db.prepare(`SELECT freight_value, advance_value, advance_pct
-                              FROM ct_advances WHERE id = ?`).get(r.body.id);
-      assert.equal(a.advance_value, 1800000);
-      assert.equal(a.advance_pct, 30);
-      assert.equal(a.freight_value * a.advance_pct / 100, 600000,
-        "el porcentaje dice 600 000 y el valor dice 1 800 000");
+      assert.equal(r.status, 400, JSON.stringify(r.body));
+      assert.equal(r.body.error, "PORCENTAJE_NO_CONCUERDA");
+      // El mensaje trae los dos números: sin ellos, quien lo reciba no sabe si
+      // corregir el porcentaje o el valor.
+      assert.equal(r.body.porcentaje_enviado, 30);
+      assert.equal(r.body.porcentaje_calculado, 90);
     });
+
+  test("DEFECTO 43 cerrado: enviar solo uno de los dos sigue funcionando", async () => {
+    // El arreglo no puede haber convertido en obligatorio un campo que antes
+    // era opcional: quien capture solo el valor tiene que poder seguir.
+    const r = await call("POST", "/control-tower/advances", { token: ADMIN.token, body: {
+      carrier_name: "Transportes Cruzados", freight_value: 2000000,
+      advance_value: 600000 }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const a = db.prepare("SELECT advance_pct FROM ct_advances WHERE id = ?").get(r.body.id);
+    assert.equal(a.advance_pct, 30, "el porcentaje se deriva en lugar de quedar vacío");
+  });
 });
