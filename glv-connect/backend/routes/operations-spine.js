@@ -1,0 +1,119 @@
+"use strict";
+// ARIADNA — Centro de Operación.
+//
+// La columna vertebral que une comercial, compras, inventario, logística,
+// aduana, entrega y cierre bajo un identificador común. Sin estas rutas el
+// módulo tenía esquema, lógica y pruebas pero nada que lo alcanzara desde la
+// aplicación.
+
+const express = require("express");
+const router  = express.Router();
+const db      = require("../db/database");
+const { authenticate } = require("../middleware/auth");
+const { requirePerm }  = require("../services/permissionAccess");
+const { bad, audit, send, guard } = require("./_helpers");
+const sp = require("../services/operationSpine");
+
+const M = "operations-spine";
+
+router.use(authenticate);
+
+// ─── Panorama ────────────────────────────────────────────────────────────────
+// Lo primero que mira el gerente desde el móvil: cuántas operaciones hay en
+// cada etapa y cuáles están trabadas.
+router.get("/overview", requirePerm(M, "VER"), guard((req, res) => {
+  res.json({ ok: true, ...sp.overview() });
+}));
+
+router.get("/stages", requirePerm(M, "VER"), guard((req, res) => {
+  res.json({ ok: true,
+    stages: db.prepare("SELECT * FROM operation_stage_catalog ORDER BY sequence").all() });
+}));
+
+// ─── Listado ─────────────────────────────────────────────────────────────────
+router.get("/", requirePerm(M, "VER"), guard((req, res) => {
+  const { stage, status, client, limit = 50, offset = 0 } = req.query;
+  const where = [];
+  const args  = [];
+  if (stage)  { where.push("stage = ?");  args.push(stage); }
+  if (status) { where.push("status = ?"); args.push(status); }
+  if (client) { where.push("client_name LIKE ?"); args.push(`%${client}%`); }
+
+  const sql = "SELECT * FROM operations_spine" +
+    (where.length ? ` WHERE ${where.join(" AND ")}` : "") +
+    " ORDER BY opened_at DESC LIMIT ? OFFSET ?";
+
+  const rows = db.prepare(sql).all(...args, Math.min(Number(limit) || 50, 200), Number(offset) || 0);
+  const total = db.prepare("SELECT COUNT(*) n FROM operations_spine" +
+    (where.length ? ` WHERE ${where.join(" AND ")}` : "")).get(...args).n;
+
+  res.json({ ok: true, operations: rows, total });
+}));
+
+// ─── Expediente completo ─────────────────────────────────────────────────────
+router.get("/:id/dossier", requirePerm(M, "VER"), guard((req, res) => {
+  const d = sp.dossier(Number(req.params.id));
+  if (!d) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+  res.json({ ok: true, ...d });
+}));
+
+router.get("/:id/readiness/:stage", requirePerm(M, "VER"), guard((req, res) => {
+  res.json({ ok: true, ...sp.stageReadiness(Number(req.params.id), req.params.stage) });
+}));
+
+// ─── Abrir ───────────────────────────────────────────────────────────────────
+router.post("/", requirePerm(M, "CREAR"), guard((req, res) => {
+  const r = sp.open({ ...req.body, userId: req.user?.id });
+  if (r.ok) audit(req, "OPERACION_ABIERTA", "operations_spine", r.id, { code: r.operation_code });
+  send(res, r);
+}));
+
+// ─── Avanzar etapa ───────────────────────────────────────────────────────────
+// No avanza si falta una aprobación o una evidencia obligatoria: el servicio
+// lo bloquea y aquí sale como 409, no como 400, porque la petición estaba
+// bien formada y lo que no se puede es ejecutarla en este estado.
+router.post("/:id/advance", requirePerm(M, "EDITAR"), guard((req, res) => {
+  const r = sp.advance({ operationId: Number(req.params.id), userId: req.user?.id });
+  if (r.ok) audit(req, "OPERACION_AVANZADA", "operations_spine", req.params.id,
+                  { from: r.from_stage, to: r.to_stage });
+  send(res, r);
+}));
+
+// ─── Evidencia ───────────────────────────────────────────────────────────────
+router.post("/:id/evidence", requirePerm(M, "EDITAR"), guard((req, res) => {
+  const r = sp.provideEvidence({ ...req.body, operationId: Number(req.params.id),
+                                 userId: req.user?.id });
+  if (r.ok) audit(req, "EVIDENCIA_APORTADA", "operation_evidence", r.id,
+                  { stage: req.body?.stageCode, kind: req.body?.evidenceKind });
+  send(res, r);
+}));
+
+// ─── Vínculo con lo que produce cada módulo ──────────────────────────────────
+router.post("/:id/link", requirePerm(M, "EDITAR"), guard((req, res) => {
+  const r = sp.link({ ...req.body, operationId: Number(req.params.id), userId: req.user?.id });
+  if (r.ok) audit(req, "OPERACION_VINCULADA", "operation_links", r.id,
+                  { entity: req.body?.entity, entity_id: req.body?.entityId });
+  send(res, r);
+}));
+
+// ─── Cerrar ──────────────────────────────────────────────────────────────────
+// Quien abre la operación no la cierra: el margen necesita revisión
+// independiente. El servicio lo impide y la ruta no lo puede sortear, porque
+// el rol sale del token y no del cuerpo de la petición.
+router.post("/:id/close", requirePerm(M, "APROBAR"), guard((req, res) => {
+  const r = sp.close({ operationId: Number(req.params.id),
+                       userId: req.user?.id, userRole: req.user?.role });
+  if (r.ok) audit(req, "OPERACION_CERRADA", "operations_spine", req.params.id, null);
+  send(res, r);
+}));
+
+// ─── Bitácora ────────────────────────────────────────────────────────────────
+router.get("/:id/log", requirePerm(M, "VER"), guard((req, res) => {
+  res.json({ ok: true, log: db.prepare(`
+    SELECT l.*, u.name AS user_name FROM operation_log l
+      LEFT JOIN users u ON u.id = l.user_id
+     WHERE l.operation_id = ? ORDER BY l.occurred_at DESC, l.id DESC`)
+    .all(Number(req.params.id)) });
+}));
+
+module.exports = router;

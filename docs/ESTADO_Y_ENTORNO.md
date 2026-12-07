@@ -743,3 +743,64 @@ dinero y operaciones desde el móvil, y hoy esos ocho módulos no se lo permiten
 
 Cada ruta debe usar `requirePerm(modulo, ACCION)` del eje de acciones, no
 `requireLevel(n)`, que es la convención para los módulos nuevos.
+
+### Resuelto el 2026-12-07: las ocho rutas
+
+| Ruta montada | Módulo |
+|---|---|
+| `/operations-spine` | ARIADNA |
+| `/meat-export` | HÉRCULES |
+| `/einvoicing` | HERMES |
+| `/control-tower` | ARGOS |
+| `/doc-support` | CLÍO |
+| `/management` | ATENEA |
+| `/agro` | DEMÉTER |
+| `/livestock` | PALES |
+
+`routes/_helpers.js` concentra el andamiaje que las ocho repetían: envoltura de
+respuesta, auditoría silenciosa, y la traducción de los `{ ok: false, error }`
+de los servicios a código HTTP. Repetirlo ocho veces no solo era ruido: hacía
+probable que una de las ocho acabara respondiendo distinto a las demás.
+
+**Un 409 no es un 400.** Cuando una regla de negocio bloquea —falta una
+evidencia obligatoria, el halal no lo acepta el destino, la planta no está
+registrada— la petición estaba bien formada y lo que no se puede es ejecutarla
+en el estado actual. El cliente reintenta un 400 corrigiendo datos; un 409 no.
+La lista de códigos que son conflicto está en `_helpers.js`.
+
+**Evaluar y liberar no son lo mismo.** `POST /meat-export/evaluate` devuelve 200
+con `ok: false` y **todos** los bloqueos: es una consulta, y quien pregunta
+necesita verlos todos, no el primero. `POST /meat-export/release` es una acción,
+exige `APROBAR` y devuelve 409 si hay cualquier bloqueo.
+
+### Dos cosas que conviene saber antes de tocar las rutas
+
+**1. La autenticación es solo por cookie, a propósito.** `middleware/auth.js`
+rechaza `Authorization: Bearer` deliberadamente: aceptarlo desde JavaScript
+reabriría la superficie de XSS que las cookies httpOnly cerraron. El token va
+en la cookie `glv_token`. Hay una prueba que falla si alguien cambia eso.
+
+**2. Sin configuración de funciones el sistema concede por nivel de rol.**
+Mientras `position_functions` y `user_functions` estén vacías,
+`permissionAccess` cae a `fallbackPermissions`, que da `VER` a cualquier módulo
+que el rol resuelva, más `CREAR`/`EDITAR` desde nivel 40 y `APROBAR`/`ANULAR`
+desde 70. Es compatibilidad hacia atrás deliberada: sin ella, activar el eje de
+acciones dejaría a todo el mundo fuera de golpe. **Pero significa que un 200 no
+prueba que el permiso esté bien concedido: puede ser que el sistema todavía no
+esté configurado.** Dos pruebas documentan ambos modos, y la segunda siembra una
+fila en `position_functions` para comprobar que con el eje activo quien no tiene
+la función recibe 403.
+
+### Un error encontrado al escribir las pruebas
+
+`GET /livestock/authorities` consultaba `animal_authorities`, que no existe: la
+tabla es `vet_authorities`. Devolvía 500. La prueba que recorre un endpoint de
+lectura por módulo lo detectó de inmediato; sin ella habría llegado a
+producción, porque el módulo cargaba sin error.
+
+`backend/tests/module-routes.test.js`: 22 pruebas de cableado. No repiten la
+lógica de negocio, que ya está probada en cada módulo; prueban que los
+endpoints existen, que no responden sin autenticación, que exigen el permiso
+correcto, que las reglas de negocio llegan intactas por HTTP, y que un
+identificador no numérico o un cuerpo vacío no tumban el servidor con los otros
+siete módulos dentro.

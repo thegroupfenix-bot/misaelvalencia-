@@ -69,6 +69,16 @@ const portOpsRouter       = require("./routes/portOps");
 const clientReportsRouter = require("./routes/clientReports");
 const sstRouter           = require("./routes/sst");
 const tariffsRouter       = require("./routes/tariffs");
+// Los ocho módulos que tenían esquema, lógica y pruebas pero ninguna ruta,
+// así que no se podían usar desde la aplicación.
+const spineRouter         = require("./routes/operations-spine");
+const meatExportRouter    = require("./routes/meat-export");
+const einvoicingRouter    = require("./routes/einvoicing");
+const controlTowerRouter  = require("./routes/control-tower");
+const docSupportRouter    = require("./routes/doc-support");
+const mgmtCoreRouter      = require("./routes/management-core");
+const agroRouter          = require("./routes/agro");
+const livestockRouter     = require("./routes/livestock");
 
 const app = express();
 
@@ -173,6 +183,14 @@ app.use("/port-ops",           portOpsRouter);
 app.use("/client-reports",     clientReportsRouter);
 app.use("/sst",                sstRouter);
 app.use("/tariffs",            tariffsRouter);
+app.use("/operations-spine",   spineRouter);
+app.use("/meat-export",        meatExportRouter);
+app.use("/einvoicing",         einvoicingRouter);
+app.use("/control-tower",      controlTowerRouter);
+app.use("/doc-support",        docSupportRouter);
+app.use("/management",         mgmtCoreRouter);
+app.use("/agro",               agroRouter);
+app.use("/livestock",          livestockRouter);
 
 // Serve React frontend
 const DIST = path.join(__dirname, "public");

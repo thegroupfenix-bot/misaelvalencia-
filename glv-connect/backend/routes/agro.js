@@ -1,0 +1,76 @@
+"use strict";
+// DEMÉTER — Agronegocios: fertilizantes, costeo CIF/FOB, ensacado y granel.
+
+const express = require("express");
+const router  = express.Router();
+const db      = require("../db/database");
+const { authenticate } = require("../middleware/auth");
+const { requirePerm }  = require("../services/permissionAccess");
+const { audit, send, guard } = require("./_helpers");
+const ag = require("../services/agribusiness");
+
+const M = "agro";
+
+router.use(authenticate);
+
+// ─── Productos ───────────────────────────────────────────────────────────────
+router.get("/products", requirePerm(M, "VER"), guard((req, res) => {
+  const { type } = req.query;
+  const w = type ? " AND product_type = ?" : "";
+  res.json({ ok: true, products: db.prepare(
+    `SELECT * FROM agro_products WHERE active = 1${w} ORDER BY commercial_name`)
+    .all(...(type ? [type] : [])) });
+}));
+
+router.get("/presentations", requirePerm(M, "VER"), guard((req, res) => {
+  res.json({ ok: true, presentations: db.prepare(
+    "SELECT * FROM agro_presentations ORDER BY id").all() });
+}));
+
+// ─── Valor en aduana ─────────────────────────────────────────────────────────
+// El incoterm dice qué trae ya incluido el precio del proveedor, y por eso
+// determina qué falta sumar. Sumar el seguro a un precio CIF lo cuenta dos
+// veces: el servicio lo deriva del incoterm en lugar de confiar en la
+// bandera que llegue.
+router.post("/cif", requirePerm(M, "VER"), guard((req, res) => {
+  send(res, ag.toCif(req.body || {}));
+}));
+
+// ─── Costeo completo ─────────────────────────────────────────────────────────
+// Del precio cotizado al precio de venta por tonelada, con tributos, puerto,
+// almacenaje, empaque, merma, transporte interno y financiero.
+router.post("/costing", requirePerm(M, "VER"), guard((req, res) => {
+  send(res, ag.computeCosting(req.body || {}));
+}));
+
+router.get("/costings", requirePerm(M, "VER"), guard((req, res) => {
+  res.json({ ok: true, costings: db.prepare(
+    "SELECT * FROM agro_costings ORDER BY id DESC LIMIT 100").all() });
+}));
+
+router.get("/costings/:id", requirePerm(M, "VER"), guard((req, res) => {
+  const c = db.prepare("SELECT * FROM agro_costings WHERE id = ?").get(Number(req.params.id));
+  if (!c) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+  res.json({ ok: true, costing: c, lines: db.prepare(
+    "SELECT * FROM agro_costing_lines WHERE costing_id = ? ORDER BY id").all(c.id) });
+}));
+
+// ─── Ensacado y granel ───────────────────────────────────────────────────────
+// Ensacar cuesta y el costo va sobre la tonelada, no sobre el bulto.
+router.post("/price-by-presentation", requirePerm(M, "VER"), guard((req, res) => {
+  send(res, ag.priceByPresentation(req.body || {}));
+}));
+
+// ─── Especificaciones ────────────────────────────────────────────────────────
+// Un análisis fuera de especificación es un rechazo en puerto, no una
+// observación.
+router.post("/check-specs", requirePerm(M, "VER"), guard((req, res) => {
+  send(res, ag.checkSpecs(req.body || {}));
+}));
+
+router.get("/price-index", requirePerm(M, "VER"), guard((req, res) => {
+  res.json({ ok: true, index: db.prepare(
+    "SELECT * FROM agro_price_index ORDER BY id DESC LIMIT 200").all() });
+}));
+
+module.exports = router;
