@@ -1,6 +1,14 @@
 const express = require("express");
 const db = require("../db/database");
 const { camposNumericos } = require("./_helpers");
+// Estos tres estaban requeridos a mitad del archivo, debajo de código que los
+// usa. Funcionaba mientras el uso estuviera dentro de una función, y reventó
+// en cuanto una guarda nueva se usó como argumento de `router.get`, que se
+// evalúa al cargar. Los imports van arriba: es la única posición en la que no
+// hay que razonar sobre el orden.
+const { authenticate } = require("../middleware/auth");
+const { ADMINS } = require("../middleware/rbac");
+const { requirePermOrLevel } = require("../services/permissionAccess");
 
 // GOS-25 · Los dos precios del catálogo, validados antes de guardarse en los
 // DOS caminos: crear y actualizar. Son los que alimentan toda cotización que
@@ -12,10 +20,90 @@ const { camposNumericos } = require("./_helpers");
 // tarde. Ese tipo de dependencia de orden ya rompió tres cosas en este
 // sistema, siempre en una instalación nueva y nunca en la de desarrollo.
 const PRECIOS_PRODUCTO = ["fob_price", "cif_price"];
-const { authenticate } = require("../middleware/auth");
-const { ADMINS } = require("../middleware/rbac");
-const { requirePermOrLevel } = require("../services/permissionAccess");
 
+// Declarada ACÁ ARRIBA y no junto a las demás guardas, porque esta se usa como
+// argumento de `router.get` y eso se evalúa al cargar el módulo: declararla
+// después de la ruta la deja en `undefined` y express revienta al arrancar.
+//
+// Es la tercera vez que una dependencia de orden muerde en este archivo. Las
+// otras dos funcionaban por casualidad —el uso estaba dentro de una función
+// que corre más tarde— y esta no, así que al menos falló de frente.
+const verHistorialPrecios = requirePermOrLevel("price-center", "VER", 40);
+
+// ─── GOS-28 · Quién ve precios, y de qué productos ──────────────────────────
+//
+// LA PREGUNTA Y LA RESPUESTA
+//
+// `GET /price-center/products` solo exigía estar autenticado, y la consulta es
+// `SELECT *` sobre una tabla que tiene `fob_price` y `cif_price`. Los roles
+// CLIENT y SUPPLIER son nivel 20 y pasaban.
+//
+// Le pregunté al dueño si el proveedor debe ver esos precios. Respondió que
+// no, y que el cliente solo lo que se le cotiza.
+//
+// POR QUÉ IMPORTABA MÁS DE LO QUE PARECÍA
+//
+// Que un CLIENTE vea la lista de precios es lo que se quiere: para eso existe
+// una lista de precios. Que un PROVEEDOR vea el FOB y el CIF de lo que él
+// mismo nos vende es otra cosa: con el precio al que le compramos —que él
+// conoce— tiene nuestro margen exacto. Es información de negociación entrando
+// en manos de la contraparte, por una pantalla de consulta que nadie pensó
+// como pública.
+//
+// CÓMO SE HACE
+//
+// Al proveedor se le quitan los precios del resultado, no el catálogo: puede
+// seguir viendo qué productos se manejan, sus especificaciones y sus puertos
+// —que es lo que necesita para ofrecer— sin ver a cuánto se revenden.
+//
+// Al cliente se le acotan los PRODUCTOS a los que aparecen en cotizaciones
+// suyas. El vínculo sale de `users.linked_client_id`, que `authenticate` relee
+// de la base en cada petición y no del token: un vínculo retirado surte
+// efecto de inmediato.
+//
+// Nadie más se toca. Quien trabaja adentro sigue viendo todo.
+const CAMPOS_DE_PRECIO = ["fob_price", "cif_price", "price_updated_at", "price_status"];
+
+function sinPrecios(producto) {
+  const limpio = { ...producto };
+  for (const c of CAMPOS_DE_PRECIO) delete limpio[c];
+  // Se dice que están ocultos en lugar de callarlo: si la pantalla no los
+  // encuentra y no sabe por qué, va a mostrar "undefined" o un cero, y un
+  // cero en un precio es peor que la ausencia.
+  limpio.prices_hidden = true;
+  limpio.prices_hidden_reason = "El rol no tiene visibilidad de precios de venta.";
+  return limpio;
+}
+
+// Los códigos y los id de producto que este cliente tiene cotizados. Se
+// consultan las dos columnas porque la cotización referencia al producto por
+// id o por código, según cómo se haya creado.
+function productosCotizadosA(clientId) {
+  if (!clientId) return { ids: [], codes: [] };
+  const filas = db.prepare(
+    `SELECT DISTINCT product_id, product_code FROM commercial_quotes WHERE client_id = ?`)
+    .all(clientId);
+  return {
+    ids:   filas.map(f => f.product_id).filter(v => v != null),
+    codes: filas.map(f => f.product_code).filter(v => v != null),
+  };
+}
+
+// Aplica las dos reglas a una lista de productos ya leída.
+function visiblesPara(user, productos) {
+  const rol = user?.role;
+  if (rol === "SUPPLIER") return productos.map(sinPrecios);
+  if (rol === "CLIENT") {
+    const { ids, codes } = productosCotizadosA(user?.linked_client_id);
+    if (!ids.length && !codes.length) return [];
+    const setIds = new Set(ids.map(Number));
+    const setCodes = new Set(codes.map(String));
+    return productos.filter(p => setIds.has(Number(p.id)) ||
+      (p.commercial_name && setCodes.has(String(p.commercial_name))) ||
+      setCodes.has(String(p.id)));
+  }
+  return productos;
+}
 const router = express.Router();
 router.use(authenticate);
 
@@ -73,18 +161,35 @@ router.get("/products", (req, res) => {
     params.push(`%${search}%`, `%${search}%`, `%${search}%`);
   }
   sql += " ORDER BY category_slug, name_es";
-  res.json(db.prepare(sql).all(...params).map(formatProduct));
+  res.json(visiblesPara(req.user, db.prepare(sql).all(...params).map(formatProduct)));
 });
 
 // GET /price-center/products/:id
 router.get("/products/:id", (req, res) => {
   const p = db.prepare("SELECT * FROM pc_products WHERE id = ?").get(req.params.id);
   if (!p) return res.status(404).json({ error: "Producto no encontrado" });
-  res.json(formatProduct(p));
+  // El acotamiento vale igual pedido de uno en uno: si solo se aplicara al
+  // listado, bastaría recorrer los id a mano para ver todo el catálogo.
+  const [visible] = visiblesPara(req.user, [formatProduct(p)]);
+  if (!visible) return res.status(404).json({ error: "Producto no encontrado" });
+  res.json(visible);
 });
 
 // GET /price-center/products/:id/price-history
-router.get("/products/:id/price-history", (req, res) => {
+// GOS-28 · El historial de precios es interno.
+//
+// Esto respondía a cualquiera autenticado, y devuelve `old_value` y
+// `new_value`: no el precio, sino CÓMO SE MOVIÓ. Un cliente que ve que el
+// precio bajó un 20 % el mes pasado tiene con qué pedir el mismo descuento, y
+// un proveedor que ve que subió sabe cuánto puede subirnos a nosotros.
+//
+// Es información distinta de la lista de precios y merece una puerta distinta:
+// la lista es para vender, el historial es para decidir cómo vender.
+//
+// El nivel 40 deja fuera a CLIENT y SUPPLIER, que son nivel 20, y deja dentro
+// a todo el que trabaja adentro. Verificado antes de cerrarlo: la única
+// pantalla que lo consume es PriceCenterView, que es interna.
+router.get("/products/:id/price-history", verHistorialPrecios, (req, res) => {
   const rows = db.prepare(
     "SELECT * FROM pc_price_history WHERE product_id = ? ORDER BY ts DESC LIMIT 100"
   ).all(req.params.id);
