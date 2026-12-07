@@ -1,0 +1,605 @@
+"use strict";
+// GOS-41 · Recibos de caja, egresos, caja menor y legalización de viáticos.
+//
+// LOS CUATRO SON EL MISMO OBJETO
+//
+//   RECIBO_CAJA            ENTRADA
+//   COMPROBANTE_EGRESO     SALIDA
+//   RECIBO_CAJA_MENOR      SALIDA, de un fondo de área
+//   LEGALIZACION_VIATICOS  SALIDA, contra un anticipo
+//
+// LA DIRECCIÓN SE DERIVA DEL TIPO Y NO SE CAPTURA
+//
+// Si fuera un campo, existiría un «recibo de caja» que saca dinero: el saldo
+// bajaría y el papel diría ingreso. Derivarla hace imposible esa clase de error,
+// igual que derivar los estados terminales del despacho de su máquina de estados
+// en lugar de escribirlos a mano —donde puse ENTREGADO y estaba mal—.
+//
+// LAS DOS PROPIEDADES QUE ESTE ARCHIVO DEFIENDE
+//
+//   1. El saldo de un fondo NUNCA queda negativo. Un fondo en rojo no es un
+//      fondo: es dinero que alguien puso de su bolsillo o que no está.
+//   2. El saldo guardado CUADRA con la suma de sus movimientos. Se mantienen las
+//      dos cosas por separado a propósito: un saldo que solo se calcula no se
+//      puede comparar con nada, y la diferencia entre lo guardado y lo sumado es
+//      justo lo que delata un movimiento perdido.
+
+const crypto = require("node:crypto");
+const db     = require("../db/database");
+const M      = require("./money");
+const cifras = require("../utils/cifras");
+const fecha  = require("../utils/fechaLocal");
+
+// El tipo decide la dirección. Un tipo que no esté acá no existe.
+const TIPOS = {
+  RECIBO_CAJA:           { direction: "ENTRADA", deFondo: false, requiereAuth: false },
+  COMPROBANTE_EGRESO:    { direction: "SALIDA",  deFondo: false, requiereAuth: true  },
+  RECIBO_CAJA_MENOR:     { direction: "SALIDA",  deFondo: true,  requiereAuth: false },
+  LEGALIZACION_VIATICOS: { direction: "SALIDA",  deFondo: false, requiereAuth: true  },
+};
+
+const PREFIJO = {
+  RECIBO_CAJA: "RC", COMPROBANTE_EGRESO: "CE",
+  RECIBO_CAJA_MENOR: "CM", LEGALIZACION_VIATICOS: "LV",
+};
+
+const TRANSICIONES = {
+  BORRADOR:   ["PRESENTADO", "ANULADO"],
+  PRESENTADO: ["AUTORIZADO", "RECHAZADO", "ANULADO"],
+  RECHAZADO:  ["BORRADOR", "ANULADO"],
+  AUTORIZADO: ["PAGADO", "ANULADO"],
+  PAGADO:     ["ANULADO"],
+  ANULADO:    [],
+};
+const ESTADOS_FINALES = new Set(
+  Object.entries(TRANSICIONES).filter(([, s]) => s.length === 0).map(([e]) => e));
+
+// Los estados en que el movimiento YA afecta el saldo del fondo. Un borrador no
+// sacó plata; un documento anulado o rechazado la devolvió.
+const ESTADOS_VIVOS = ["BORRADOR", "PRESENTADO", "AUTORIZADO", "PAGADO"];
+
+const ALGO_HUELLA = "v1";
+
+const numeroCanonico = (v) =>
+  v === null || v === undefined || v === "" ? null : Number(v);
+
+function huellaDe(doc) {
+  return crypto.createHash("sha256").update(JSON.stringify({
+    v: ALGO_HUELLA, t: doc.doc_type ?? null, n: doc.doc_number ?? null,
+    d: doc.direction ?? null, f: doc.doc_date ?? null,
+    c: doc.currency ?? null, a: numeroCanonico(doc.amount),
+    p: doc.counterparty_name ?? null, con: doc.concept ?? null,
+    fo: numeroCanonico(doc.fund_id), op: numeroCanonico(doc.operation_id),
+  })).digest("hex");
+}
+
+// ─── El alcance ─────────────────────────────────────────────────────────────
+//
+// Como en el documento soporte: la comprobación vive en el servicio, donde se
+// toca el dato, y no en la ruta. Puesta solo en las rutas, la que se escriba
+// mañana entra por el costado — ya pasó dos veces hoy.
+function documentoEnAlcance(documentId, alcance = {}) {
+  return db.prepare(`SELECT * FROM cj_documents
+    WHERE id = ? AND (? = 1 OR organization_id IS ?)`)
+    .get(documentId, alcance.crossOrg ? 1 : 0, alcance.organizationId ?? null);
+}
+
+function fondoEnAlcance(fundId, alcance = {}) {
+  return db.prepare(`SELECT * FROM cj_funds
+    WHERE id = ? AND (? = 1 OR organization_id IS ?)`)
+    .get(fundId, alcance.crossOrg ? 1 : 0, alcance.organizationId ?? null);
+}
+
+// ─── El consecutivo ─────────────────────────────────────────────────────────
+
+function siguienteNumero(docType, organizationId) {
+  const year = Number(fecha.hoy().slice(0, 4));
+  return db.transaction(() => {
+    db.prepare(`INSERT OR IGNORE INTO cj_sequences
+      (doc_type, organization_id, year, last_number) VALUES (?,?,?,0)`)
+      .run(docType, organizationId ?? null, year);
+    db.prepare(`UPDATE cj_sequences SET last_number = last_number + 1
+      WHERE doc_type = ? AND organization_id IS ? AND year = ?`)
+      .run(docType, organizationId ?? null, year);
+    const { last_number } = db.prepare(`SELECT last_number FROM cj_sequences
+      WHERE doc_type = ? AND organization_id IS ? AND year = ?`)
+      .get(docType, organizationId ?? null, year);
+    return `${PREFIJO[docType]}-${year}-${String(last_number).padStart(6, "0")}`;
+  })();
+}
+
+// ─── El fondo de caja menor ─────────────────────────────────────────────────
+
+function abrirFondo({ fundCode, name, area, holderId, currency = "COP",
+                      assignedAmount, organizationId, userId }) {
+  if (!fundCode || !name) {
+    return { ok: false, error: "CODIGO_Y_NOMBRE_REQUERIDOS" };
+  }
+  const monto = cifras.leerCifra(assignedAmount, "monto asignado", { requerido: true });
+  if (!monto.ok) return monto;
+
+  // El fondo arranca con su monto asignado como saldo: es la plata que se
+  // entregó. Arrancar en cero y esperar un «recibo de caja» para cargarlo
+  // sería más puro y menos cierto: la plata se entrega al abrirlo.
+  try {
+    const info = db.prepare(`INSERT INTO cj_funds
+      (fund_code, name, organization_id, area, holder_id, currency,
+       assigned_amount, balance, created_by)
+      VALUES (?,?,?,?,?,?,?,?,?)`)
+      .run(fundCode, name, organizationId ?? null, area ?? null, holderId ?? null,
+           currency, monto.value, monto.value, userId ?? null);
+    return { ok: true, id: info.lastInsertRowid, balance: monto.value };
+  } catch (e) {
+    if (/UNIQUE/i.test(e.message)) {
+      return { ok: false, error: "FONDO_YA_EXISTE", fund_code: fundCode };
+    }
+    throw e;
+  }
+}
+
+// ¿El saldo guardado cuadra con la suma de sus movimientos?
+//
+// Es la comprobación que hace útil tener el saldo guardado. Un saldo que solo se
+// calcula siempre «cuadra» consigo mismo y no delata nada; dos números que
+// deberían coincidir sí delatan un movimiento perdido o aplicado dos veces.
+function verificarFondo(fundId, alcance) {
+  const f = fondoEnAlcance(fundId, alcance);
+  if (!f) return { ok: false, error: "FONDO_NO_ENCONTRADO" };
+
+  // La suma lleva su propio filtro de organización, aunque el fondo ya se
+  // comprobó. Si faltara, el saldo «calculado» de un fondo podría incluir
+  // movimientos de otra empresa que apuntaran al mismo número de fondo, y
+  // entonces la comprobación que existe para detectar descuadres sería la que
+  // los crea.
+  const mov = db.prepare(`SELECT
+      COALESCE(SUM(CASE WHEN direction = 'SALIDA'  THEN amount ELSE 0 END), 0) salidas,
+      COALESCE(SUM(CASE WHEN direction = 'ENTRADA' THEN amount ELSE 0 END), 0) entradas
+    FROM cj_documents
+   WHERE fund_id = ? AND (? = 1 OR organization_id IS ?)
+     AND state IN (${ESTADOS_VIVOS.map(() => "?").join(",")})`)
+    .get(fundId, alcance?.crossOrg ? 1 : 0, alcance?.organizationId ?? null,
+         ...ESTADOS_VIVOS);
+
+  // Se resta con el motor de dinero: los montos salen de columnas REAL y
+  // restarlos en punto flotante arrastra el error de cada término. Un descuadre
+  // de un centavo de ruido binario haría sonar la alarma todos los días.
+  const esperado = M.toDecimal(M.sub(
+    M.sumRates([f.assigned_amount, mov.entradas], f.currency, 2) >= 0
+      ? M.fromDecimal(M.sumRates([f.assigned_amount, mov.entradas], f.currency, 2), f.currency)
+      : M.zero(f.currency),
+    M.fromDecimal(mov.salidas, f.currency)));
+
+  const cuadra = Math.abs(Number(f.balance) - esperado) < 0.005;
+  return { ok: true, fund_id: fundId, balance_guardado: Number(f.balance),
+           balance_calculado: esperado, asignado: Number(f.assigned_amount),
+           salidas: Number(mov.salidas), entradas: Number(mov.entradas), cuadra,
+           ...(cuadra ? {} : {
+             detail: "El saldo guardado no coincide con la suma de los movimientos. " +
+                     "Alguno se aplicó dos veces o se perdió: hay que revisar los " +
+                     "movimientos del fondo antes de seguir usándolo.",
+           }) };
+}
+
+// ─── Crear ──────────────────────────────────────────────────────────────────
+
+const porClaveDeFormulario = (clave, organizationId) => db.prepare(
+  `SELECT id, doc_number, state FROM cj_documents
+    WHERE idempotency_key = ? AND organization_id IS ?`)
+  .get(String(clave), organizationId ?? null);
+
+function crear({ docType, organizationId, area, fundId, counterpartyName,
+                 counterpartyId, concept, expenseCategory, docDate, currency,
+                 exchangeRate, amount, paymentMethod, bankAccount, reference,
+                 operationId, advanceId, idempotencyKey = null, userId = null,
+                 alcance = {} }) {
+
+  const tipo = TIPOS[docType];
+  if (!tipo) {
+    return { ok: false, error: "TIPO_INVALIDO", valid: Object.keys(TIPOS),
+             detail: `"${docType}" no es un tipo de documento de caja.` };
+  }
+
+  if (idempotencyKey) {
+    const previo = porClaveDeFormulario(idempotencyKey, organizationId ?? null);
+    if (previo) {
+      return { ok: true, id: previo.id, doc_number: previo.doc_number,
+               state: previo.state, deduplicado: true,
+               detail: "Este formulario ya se había enviado. Se devuelve el " +
+                       "documento que creó en lugar de registrar el gasto dos veces." };
+    }
+  }
+
+  if (!counterpartyName) {
+    return { ok: false, error: "CONTRAPARTE_REQUERIDA",
+             detail: "Sin saber a quién se le pagó o de quién se recibió, el " +
+                     "documento no soporta nada." };
+  }
+  if (!concept) {
+    return { ok: false, error: "CONCEPTO_REQUERIDO",
+             detail: "El concepto es lo que explica POR QUÉ se movió la plata. " +
+                     "Sin él, en una revisión el movimiento no se puede defender." };
+  }
+
+  const hoy = fecha.hoy();
+  docDate = docDate || hoy;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(docDate)) ||
+      Number.isNaN(Date.parse(`${docDate}T00:00:00Z`))) {
+    return { ok: false, error: "FECHA_INVALIDA",
+             detail: `La fecha debe ser AAAA-MM-DD, llegó "${docDate}".` };
+  }
+  // Un movimiento de dinero con fecha futura no ocurrió. A diferencia de la
+  // factura, acá no hay caso legítimo de adelanto.
+  if (fecha.diasEntre(hoy, String(docDate).slice(0, 10)) > 0) {
+    return { ok: false, error: "FECHA_FUTURA", doc_date: docDate, hoy,
+             detail: "Un movimiento de caja con fecha futura no ocurrió todavía. " +
+                     "La plata ya se movió o no hay nada que registrar." };
+  }
+
+  currency = currency || "COP";
+  const monto = cifras.leerCifra(amount, "monto", { requerido: true });
+  if (!monto.ok) return monto;
+
+  if (exchangeRate !== undefined && exchangeRate !== null && exchangeRate !== "") {
+    const t = M.parseRate(exchangeRate, { convention: currency });
+    if (!t.ok) return { ok: false, error: "TASA_INVALIDA", detail: t.detail };
+    exchangeRate = t.value;
+  } else {
+    exchangeRate = null;
+  }
+
+  // ─── El fondo, para la caja menor ─────────────────────────────────────────
+  let fondo = null;
+  if (tipo.deFondo) {
+    if (!fundId) {
+      return { ok: false, error: "FONDO_REQUERIDO",
+               detail: "Un recibo de caja menor sale de un fondo de área: sin " +
+                       "decir de cuál, el gasto no se le descuenta a nadie." };
+    }
+    fondo = fondoEnAlcance(fundId, alcance);
+    if (!fondo) return { ok: false, error: "FONDO_NO_ENCONTRADO" };
+    if (!fondo.active) {
+      return { ok: false, error: "FONDO_CERRADO", closed_at: fondo.closed_at,
+               detail: `El fondo ${fondo.fund_code} está cerrado: no se le puede ` +
+                       `cargar un gasto nuevo.` };
+    }
+    if (String(fondo.currency) !== String(currency)) {
+      return { ok: false, error: "MONEDA_DISTINTA_DEL_FONDO",
+               fondo: fondo.currency, documento: currency,
+               detail: `El fondo está en ${fondo.currency} y el gasto en ` +
+                       `${currency}. Descontarlo exigiría una tasa, y el saldo del ` +
+                       `fondo dependería de qué tasa usó cada quien.` };
+    }
+
+    // EL SALDO NO QUEDA NEGATIVO. Un fondo en rojo no es un fondo: es dinero
+    // que alguien puso de su bolsillo o que no está.
+    const resta = M.toDecimal(M.sub(M.fromDecimal(fondo.balance, currency),
+                                    M.fromDecimal(monto.value, currency)));
+    if (resta < 0) {
+      return { ok: false, error: "SALDO_INSUFICIENTE",
+               saldo: Number(fondo.balance), gasto: monto.value, quedaria: resta,
+               detail: `El fondo ${fondo.fund_code} tiene ${fondo.balance} y el ` +
+                       `gasto es de ${monto.value}: quedaría en ${resta}. Un fondo ` +
+                       `en rojo es plata que alguien puso de su bolsillo o que no ` +
+                       `está. Reponga el fondo con un recibo de caja antes.` };
+    }
+  }
+
+  // ─── La legalización, contra su anticipo ──────────────────────────────────
+  //
+  // Es la misma forma del tope de la nota crédito que cerré antes: no se puede
+  // legalizar más de lo que se anticipó, y las legalizaciones anteriores SE
+  // SUMAN. Comprobar una sola deja pasar tres legalizaciones parciales que entre
+  // todas pasan del anticipo.
+  if (docType === "LEGALIZACION_VIATICOS") {
+    if (!advanceId) {
+      return { ok: false, error: "ANTICIPO_REQUERIDO",
+               detail: "Una legalización de viáticos legaliza un anticipo: sin " +
+                       "decir cuál, no se sabe contra qué se está rindiendo." };
+    }
+    const anticipo = documentoEnAlcance(advanceId, alcance);
+    if (!anticipo) return { ok: false, error: "ANTICIPO_NO_ENCONTRADO" };
+    if (anticipo.direction !== "SALIDA") {
+      return { ok: false, error: "ANTICIPO_NO_ES_UNA_SALIDA",
+               detail: "Lo que se legaliza es plata que SALIÓ. Un recibo de caja " +
+                       "no es un anticipo." };
+    }
+    if (String(anticipo.currency) !== String(currency)) {
+      return { ok: false, error: "MONEDA_DISTINTA_DEL_ANTICIPO",
+               anticipo: anticipo.currency, legalizacion: currency };
+    }
+    if (String(docDate).slice(0, 10) < String(anticipo.doc_date).slice(0, 10)) {
+      return { ok: false, error: "LEGALIZACION_ANTES_DEL_ANTICIPO",
+               anticipo: anticipo.doc_date, legalizacion: docDate,
+               detail: "No se puede legalizar un anticipo antes de recibirlo." };
+    }
+
+    // La suma lleva el filtro de organización aunque el anticipo ya se
+    // comprobó: `cj_documents` SÍ tiene columna de organización —a diferencia de
+    // `fe_documents`, que la hereda— así que acá no hay excusa para dejarla
+    // fuera. Una consulta que se acota sola no depende de que la comprobación de
+    // arriba siga estando.
+    const previas = db.prepare(`SELECT COALESCE(SUM(amount), 0) acumulado
+        FROM cj_documents
+       WHERE advance_id = ? AND doc_type = 'LEGALIZACION_VIATICOS'
+         AND state NOT IN ('ANULADO', 'RECHAZADO')
+         AND (? = 1 OR organization_id IS ?)`)
+      .get(advanceId, alcance.crossOrg ? 1 : 0, alcance.organizationId ?? null);
+    const acumulado = M.toDecimal(
+      M.fromDecimal(M.sumRates([previas.acumulado, monto.value], currency, 2), currency));
+
+    if (acumulado > Number(anticipo.amount)) {
+      return { ok: false, error: "LEGALIZACION_EXCEDE_EL_ANTICIPO",
+               anticipo: Number(anticipo.amount),
+               legalizaciones_previas: Number(previas.acumulado),
+               esta: monto.value, acumulado,
+               detail: `El anticipo fue de ${anticipo.amount} y con esta ` +
+                       `legalización el acumulado queda en ${acumulado}` +
+                       (Number(previas.acumulado) > 0
+                         ? ` (ya había ${previas.acumulado} legalizado)` : "") +
+                       `. Lo que se gastó por encima del anticipo no se legaliza: ` +
+                       `se pide como reembolso aparte, que es otro documento y ` +
+                       `otra autorización.` };
+    }
+  }
+
+  // ─── La regla de gasto de la organización, si existe ──────────────────────
+  //
+  // Si no hay regla registrada, NO se inventa un tope. Una tabla vacía dice
+  // «falta decidir»; un valor por omisión diría «ya está decidido», y el día que
+  // alguien rechace un gasto citando un tope que yo me inventé, el sistema
+  // habría decidido una política de la empresa.
+  let avisoRegla = null;
+  if (expenseCategory) {
+    const regla = db.prepare(`SELECT * FROM cj_expense_rules
+      WHERE organization_id IS ? AND expense_category = ? AND currency = ? AND active = 1`)
+      .get(organizationId ?? null, expenseCategory, currency);
+
+    if (regla?.max_amount != null && monto.value > Number(regla.max_amount)) {
+      return { ok: false, error: "GASTO_SOBRE_EL_TOPE",
+               categoria: expenseCategory, tope: Number(regla.max_amount),
+               monto: monto.value,
+               detail: `El tope de ${expenseCategory} es ${regla.max_amount} y el ` +
+                       `gasto es de ${monto.value}.` +
+                       (regla.note ? ` ${regla.note}` : "") };
+    }
+    if (!regla) {
+      avisoRegla = `No hay tope registrado para la categoría "${expenseCategory}": ` +
+                   `el gasto entra sin comprobarse contra ninguno. Los topes por ` +
+                   `categoría se fijan desde la configuración y están pendientes ` +
+                   `de decidir.`;
+    }
+  }
+
+  const numero = siguienteNumero(docType, organizationId ?? null);
+
+  let id;
+  try {
+    id = db.transaction(() => {
+      const info = db.prepare(`INSERT INTO cj_documents
+        (doc_number, doc_type, direction, organization_id, area, fund_id,
+         counterparty_name, counterparty_id, concept, expense_category,
+         doc_date, currency, exchange_rate, amount, payment_method, bank_account,
+         reference, operation_id, advance_id, state, payload_hash_algo,
+         idempotency_key, created_by)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'BORRADOR',?,?,?)`)
+        .run(numero, docType, tipo.direction, organizationId ?? null, area ?? null,
+             tipo.deFondo ? fundId : null, counterpartyName, counterpartyId ?? null,
+             concept, expenseCategory ?? null, docDate, currency, exchangeRate,
+             monto.value, paymentMethod ?? null, bankAccount ?? null,
+             reference ?? null, operationId ?? null,
+             docType === "LEGALIZACION_VIATICOS" ? advanceId : null,
+             ALGO_HUELLA, idempotencyKey ? String(idempotencyKey) : null,
+             userId ?? null);
+
+      // El saldo del fondo se mueve DENTRO de la misma transacción que crea el
+      // documento. Fuera de ella, un fallo entre las dos dejaría un gasto que no
+      // se descontó o un descuento sin gasto.
+      if (tipo.deFondo) {
+        db.prepare(`UPDATE cj_funds SET balance = balance - ?
+          WHERE id = ? AND (? = 1 OR organization_id IS ?)`)
+          .run(monto.value, fundId, alcance.crossOrg ? 1 : 0,
+               alcance.organizationId ?? null);
+      }
+      return info.lastInsertRowid;
+    })();
+  } catch (e) {
+    const choque = /UNIQUE/i.test(e.message) && /idempotency_key/i.test(e.message);
+    const previo = choque && idempotencyKey &&
+                   porClaveDeFormulario(idempotencyKey, organizationId ?? null);
+    if (previo) {
+      return { ok: true, id: previo.id, doc_number: previo.doc_number,
+               state: previo.state, deduplicado: true, carrera: true,
+               detail: "Este formulario se envió dos veces a la vez. Se devuelve " +
+                       "el documento del primer envío." };
+    }
+    throw e;
+  }
+
+  const guardado = documentoEnAlcance(id, { organizationId: organizationId ?? null,
+                                            crossOrg: false });
+  const hash = huellaDe(guardado);
+  db.prepare(`UPDATE cj_documents SET payload_hash = ?
+    WHERE id = ? AND organization_id IS ?`).run(hash, id, organizationId ?? null);
+
+  evento(id, "CREADO", null, "BORRADOR",
+         `${numero} por ${monto.value} ${currency}`, userId);
+
+  return { ok: true, id, doc_number: numero, doc_type: docType,
+           direction: tipo.direction, state: "BORRADOR", amount: monto.value,
+           requiere_autorizacion: tipo.requiereAuth,
+           ...(tipo.deFondo && fondo
+             ? { saldo_del_fondo: M.toDecimal(M.sub(
+                   M.fromDecimal(fondo.balance, currency),
+                   M.fromDecimal(monto.value, currency))) }
+             : {}),
+           ...(avisoRegla ? { aviso: avisoRegla } : {}) };
+}
+
+const evento = (docId, kind, from, to, detail, userId) => {
+  try {
+    db.prepare(`INSERT INTO cj_events
+      (document_id, event_kind, from_state, to_state, detail, user_id)
+      VALUES (?,?,?,?,?,?)`).run(docId, kind, from, to, detail, userId ?? null);
+  } catch (e) {
+    console.error(`[cashDocuments] documento ${docId} sin evento ${kind}: ${e.message}`);
+  }
+};
+
+// ─── Autorizar ──────────────────────────────────────────────────────────────
+//
+// QUIEN CARGA UN GASTO NO LO AUTORIZA
+//
+// Es el control que un comprobante de egreso existe para dejar por escrito, y
+// se comprueba acá y no solo con permisos: alguien puede tener las dos
+// funciones concedidas por conveniencia, y aun así no debe firmar su propio
+// gasto. Es la misma regla que ya rige en el cierre de operación
+// —`SELF_CLOSE_FORBIDDEN`— y por el mismo motivo.
+function autorizar({ documentId, alcance }, userId = null, userRole = null) {
+  const d = documentoEnAlcance(documentId, alcance);
+  if (!d) return { ok: false, error: "NO_ENCONTRADO" };
+  if (d.state !== "PRESENTADO") {
+    return { ok: false, error: "NO_ESTA_PRESENTADO", state: d.state,
+             detail: `Solo se autoriza un documento PRESENTADO. ${d.doc_number} ` +
+                     `está ${d.state}.` };
+  }
+  if (Number(d.created_by) === Number(userId) && userRole !== "SUPER_ADMIN") {
+    return { ok: false, error: "NO_SE_AUTORIZA_A_SI_MISMO",
+             detail: "Quien carga un gasto no lo autoriza. Es el control que un " +
+                     "comprobante de egreso existe para dejar por escrito: si la " +
+                     "misma persona hace las dos cosas, el documento no prueba " +
+                     "nada que no sea su propia palabra." };
+  }
+
+  db.prepare(`UPDATE cj_documents SET state = 'AUTORIZADO',
+      authorized_by = ?, authorized_at = datetime('now'), updated_at = datetime('now')
+    WHERE id = ? AND organization_id IS ?`)
+    .run(userId ?? null, documentId, d.organization_id);
+  evento(documentId, "AUTORIZACION", "PRESENTADO", "AUTORIZADO", null, userId);
+  return { ok: true, id: documentId, state: "AUTORIZADO" };
+}
+
+function rechazar({ documentId, reason, alcance }, userId = null) {
+  if (!reason || !String(reason).trim()) {
+    return { ok: false, error: "MOTIVO_REQUERIDO",
+             detail: "Rechazar un gasto sin decir por qué deja a quien lo cargó " +
+                     "sin saber qué corregir, y vuelve a presentar lo mismo." };
+  }
+  const d = documentoEnAlcance(documentId, alcance);
+  if (!d) return { ok: false, error: "NO_ENCONTRADO" };
+  if (d.state !== "PRESENTADO") {
+    return { ok: false, error: "NO_ESTA_PRESENTADO", state: d.state };
+  }
+
+  db.prepare(`UPDATE cj_documents SET state = 'RECHAZADO', rejected_by = ?,
+      rejected_at = datetime('now'), rejection_reason = ?, updated_at = datetime('now')
+    WHERE id = ? AND organization_id IS ?`)
+    .run(userId ?? null, String(reason).trim(), documentId, d.organization_id);
+
+  // El gasto rechazado DEVUELVE la plata al fondo. Si no, el fondo quedaría
+  // descontado por un gasto que nadie aprobó, y la próxima compra en campo
+  // fallaría por saldo insuficiente sin que nadie entienda por qué.
+  //
+  // Qué pasa DESPUÉS con ese gasto —si se corrige y se vuelve a presentar, o si
+  // lo paga la persona— es decisión del negocio y está en la cola. Lo que no
+  // puede es quedarse descontado en el limbo.
+  if (d.fund_id) {
+    db.prepare(`UPDATE cj_funds SET balance = balance + ?
+      WHERE id = ? AND (? = 1 OR organization_id IS ?)`)
+      .run(d.amount, d.fund_id, alcance?.crossOrg ? 1 : 0,
+           alcance?.organizationId ?? null);
+  }
+  evento(documentId, "RECHAZO", "PRESENTADO", "RECHAZADO", String(reason).trim(), userId);
+  return { ok: true, id: documentId, state: "RECHAZADO",
+           ...(d.fund_id ? { devuelto_al_fondo: Number(d.amount) } : {}) };
+}
+
+function transicionar({ documentId, to, detail, alcance }, userId = null) {
+  const d = documentoEnAlcance(documentId, alcance);
+  if (!d) return { ok: false, error: "NO_ENCONTRADO" };
+  if (ESTADOS_FINALES.has(d.state)) {
+    return { ok: false, error: "ESTADO_FINAL", state: d.state };
+  }
+  if (!(TRANSICIONES[d.state] || []).includes(to)) {
+    return { ok: false, error: "TRANSICION_INVALIDA", from: d.state, to,
+             valid: TRANSICIONES[d.state] || [] };
+  }
+  // Un egreso no se paga sin autorización. Es el único paso que no se puede
+  // saltar: lo demás es orden administrativo, esto es plata saliendo.
+  if (to === "PAGADO" && TIPOS[d.doc_type]?.requiereAuth && !d.authorized_by) {
+    return { ok: false, error: "SIN_AUTORIZACION",
+             detail: `${d.doc_number} no tiene autorización registrada. Un egreso ` +
+                     `se paga después de autorizarse, no antes.` };
+  }
+
+  db.prepare(`UPDATE cj_documents SET state = ?, updated_at = datetime('now')
+    WHERE id = ? AND organization_id IS ?`).run(to, documentId, d.organization_id);
+  evento(documentId, "TRANSICION", d.state, to, detail ?? null, userId);
+  return { ok: true, id: documentId, from: d.state, to };
+}
+
+function anular({ documentId, reason, alcance }, userId = null) {
+  if (!reason || !String(reason).trim()) {
+    return { ok: false, error: "MOTIVO_REQUERIDO",
+             detail: "Un soporte de movimiento de dinero no se anula sin decir " +
+                     "por qué." };
+  }
+  const d = documentoEnAlcance(documentId, alcance);
+  if (!d) return { ok: false, error: "NO_ENCONTRADO" };
+  if (d.state === "ANULADO") {
+    return { ok: false, error: "YA_ANULADO", annulled_reason: d.annulled_reason };
+  }
+
+  db.transaction(() => {
+    db.prepare(`UPDATE cj_documents SET state = 'ANULADO', annulled_at = datetime('now'),
+        annulled_reason = ?, annulled_by = ?, updated_at = datetime('now')
+      WHERE id = ? AND organization_id IS ?`)
+      .run(String(reason).trim(), userId ?? null, documentId, d.organization_id);
+
+    // Devuelve al fondo lo que había sacado, si estaba vivo. Un documento ya
+    // rechazado no devuelve dos veces: eso infla el fondo.
+    if (d.fund_id && ESTADOS_VIVOS.includes(d.state)) {
+      db.prepare(`UPDATE cj_funds SET balance = balance + ?
+        WHERE id = ? AND (? = 1 OR organization_id IS ?)`)
+        .run(d.amount, d.fund_id, alcance?.crossOrg ? 1 : 0,
+             alcance?.organizationId ?? null);
+    }
+  })();
+  evento(documentId, "ANULACION", d.state, "ANULADO", String(reason).trim(), userId);
+  return { ok: true, id: documentId, from: d.state };
+}
+
+// ─── Leer ───────────────────────────────────────────────────────────────────
+
+function obtener(documentId, alcance) {
+  const doc = documentoEnAlcance(documentId, alcance);
+  if (!doc) return null;
+
+  const events = db.prepare(
+    "SELECT * FROM cj_events WHERE document_id = ? ORDER BY id DESC").all(documentId);
+  const attachments = db.prepare(
+    `SELECT id, kind, file_name, mime_type, size_bytes, sha256, uploaded_at
+       FROM cj_attachments WHERE document_id = ? ORDER BY id`).all(documentId);
+
+  const recalculada = huellaDe(doc);
+  const integridad = !doc.payload_hash
+    ? { estado: "SIN_HUELLA", cuadra: null,
+        detail: "No tiene huella guardada: no se puede verificar. Eso NO quiere " +
+                "decir que el contenido esté intacto." }
+    : (doc.payload_hash_algo || null) !== ALGO_HUELLA
+    ? { estado: "NO_VERIFICABLE", cuadra: null,
+        detail: "La huella es de otra versión del algoritmo: no se puede " +
+                "reproducir, y tampoco se le acusa de nada." }
+    : doc.payload_hash === recalculada
+    ? { estado: "CUADRA", cuadra: true }
+    : { estado: "ALTERADO", cuadra: false,
+        detail: "El monto, la fecha o el concepto cambiaron después de crearse." };
+
+  return { document: doc, events, attachments, integridad };
+}
+
+module.exports = {
+  TIPOS, TRANSICIONES, ESTADOS_FINALES, ESTADOS_VIVOS, ALGO_HUELLA,
+  huellaDe, documentoEnAlcance, fondoEnAlcance, siguienteNumero,
+  abrirFondo, verificarFondo, crear, autorizar, rechazar, transicionar,
+  anular, obtener,
+};

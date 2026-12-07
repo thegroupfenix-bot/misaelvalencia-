@@ -840,3 +840,76 @@ para compartir. No mutilar la prueba.
 
 Si usted prefiere otra cosa, dígalo y se cambia — pero sabiendo que el precio es
 el valor probatorio del adjunto.
+
+---
+
+# GOS-41 · Caja, egresos, caja menor y viáticos — preguntas para el dueño
+
+Construido y funcionando: recibos de caja, comprobantes de egreso, caja menor
+por área y legalización de viáticos. Los cuatro son el mismo objeto con dirección
+distinta, así que están en un módulo.
+
+Lo que falta son **decisiones de la empresa**, no código. La tabla de reglas está
+**vacía a propósito**: una tabla vacía dice «falta decidir», un valor por omisión
+diría «ya está decidido», y la diferencia importa el día que alguien rechace un
+gasto citando un tope que yo me inventé.
+
+## 1 · Los topes por categoría de gasto
+
+Hoy un gasto con categoría entra **sin comprobarse contra ningún tope**, y el
+sistema lo dice en la respuesta. Con una regla registrada, el gasto que la pasa
+se rechaza citando la nota de la regla.
+
+**Preguntas:**
+
+- ¿Qué categorías de gasto maneja? Alimentación, alojamiento, transporte local,
+  combustible, compras en finca, representación…
+- ¿Cuánto es el tope de cada una, y por día o por evento?
+- ¿Los topes son iguales para toda la empresa o cambian por área o por cargo?
+
+## 2 · Desde qué monto hace falta autorización, y de quién
+
+La estructura está (`requires_auth_above` y `authorizer_role`) y **no se usa
+todavía**: hoy el comprobante de egreso y la legalización siempre piden
+autorización, y la caja menor nunca.
+
+**Pregunta:** ¿un gasto de caja menor de cien mil pesos necesita que alguien lo
+firme, o solo desde cierto monto? Y si es desde cierto monto, ¿quién firma?
+
+## 3 · El valor del fondo de caja menor de cada área
+
+El fondo se abre con el monto que se entrega, y ese monto es el saldo inicial.
+Falta saber **cuánto** lleva cada área y **quién responde** por él.
+
+**Pregunta:** ¿qué áreas manejan caja menor, con cuánto, y quién es el
+responsable de cada fondo?
+
+## 4 · Qué pasa con un gasto rechazado
+
+Hoy: el gasto rechazado **devuelve la plata al fondo** —si no lo hiciera, el
+fondo quedaría descontado por un gasto que nadie aprobó y la próxima compra en
+campo fallaría sin motivo visible— y el motivo le llega a quien lo cargó, que
+puede corregirlo y volverlo a presentar.
+
+Lo que **no** decidí: si un gasto rechazado definitivamente **lo paga la
+persona**. Eso es un descuento de nómina o un cobro, y es otro documento con otra
+autorización.
+
+**Pregunta:** ¿un gasto que se rechaza y no se puede justificar lo asume la
+empresa o se le descuenta a quien lo hizo?
+
+## 5 · El reembolso: lo que se gastó por encima del anticipo
+
+Hoy una legalización **no puede exceder el anticipo** que legaliza, y el mensaje
+dice que el exceso se pide como reembolso aparte. Ese documento de reembolso
+**no existe todavía**.
+
+**Pregunta:** ¿quiere un tipo de documento de reembolso, o el exceso se maneja
+como un comprobante de egreso normal a nombre del funcionario?
+
+## 6 · Lo que el módulo todavía no tiene
+
+- **Pantalla.** Esta vez lo digo antes de que me lo señalen: el flujo existe por
+  API y no tiene dónde hacerse clic. Va enseguida.
+- **Carga de adjuntos.** La tabla existe con su huella; el endpoint se reusa del
+  que ya está escrito en soportes de compra, pero hay que conectarlo.

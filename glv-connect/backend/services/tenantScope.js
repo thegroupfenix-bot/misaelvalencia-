@@ -44,6 +44,13 @@ const ORG_SCOPED = new Set([
   // una deducción, y no debe cruzar de una empresa del grupo a otra— y es la
   // única forma de que no se sume a la deuda de las 238 tablas sin alcance.
   "dsc_documents",
+  // GOS-41 · `cj_documents` igual: nace con su columna de organización.
+  //
+  // Cada peso que entra y sale de una empresa del grupo es suyo, y el saldo de
+  // un fondo de caja menor no puede verse ni cargarse desde otra. Registrarla
+  // acá hace que el detector exija el filtro en cada consulta, que es lo que
+  // quiero: es más fácil olvidarlo en la consulta número doce que en la primera.
+  "cj_documents",
 ]);
 
 // Tablas que son catálogo compartido y NO llevan alcance, con el motivo.

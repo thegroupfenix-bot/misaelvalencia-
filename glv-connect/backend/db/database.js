@@ -3361,6 +3361,13 @@ require("./schema/dataScope")(db, safeAlter);
 // vendedor no puede— así que la jurisdicción es una columna y no un módulo. El
 // dueño avisó de las compras en Brasil antes de que se escribiera una línea.
 require("./schema/purchaseSupport")(db, safeAlter);
+
+// ─── GOS-41 · Soportes de movimiento de dinero ─────────────────────────────
+// Recibos de caja, comprobantes de egreso, caja menor por área y legalización
+// de viáticos. Los cuatro son el mismo objeto con dirección distinta, así que
+// van en un módulo: «crear módulos completos contables con todo por área»,
+// dijo el dueño, «evita que envíen documentos por mail todo el tiempo».
+require("./schema/cashDocuments")(db, safeAlter);
 db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description, mythic_name, mythic_meaning)
   VALUES ('authority','Autorizaciones','ti-gavel','CORE',16,40,
           'Autoridad por área, cadena de aprobación con escalamiento y solicitudes que nacen fuera del sistema',

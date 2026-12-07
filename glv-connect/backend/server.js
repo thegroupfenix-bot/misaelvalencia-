@@ -227,6 +227,10 @@ app.use("/firmas", require("./routes/firmas"));
 // puerta: son el mismo mecanismo.
 app.use("/purchase-support", require("./routes/purchase-support"));
 
+// GOS-41 · PLUTO — el soporte de cada peso que entra y sale: recibos de caja,
+// comprobantes de egreso, caja menor por área y legalización de viáticos.
+app.use("/cash-documents", require("./routes/cash-documents"));
+
 // Serve React frontend
 const DIST = path.join(__dirname, "public");
 const indexHtml = path.join(DIST, "index.html");
