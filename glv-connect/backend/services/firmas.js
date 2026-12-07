@@ -72,6 +72,19 @@ const FIRMABLES = {
   // hizo: es el documento con el que se defiende una deducción, y una compra en
   // campo la hace una persona que debe responder por ella.
   dsc_document: "dsc_documents",
+  // GOS-42 · Los soportes de CLÍO. Catorce plantillas declaran
+  // `requires_signature = 1` —acta de recibo, acta de descargue, remesa
+  // terrestre, planilla de despacho, tiquete de báscula, pase de salida— y
+  // NINGUNA se podía firmar: el tipo no estaba en esta lista.
+  //
+  // Era un hueco silencioso de los peores: la plantilla afirmaba que el
+  // documento necesita firma, el documento se emitía sin ella, y nada decía que
+  // faltaba. Un acta de recibo sin firma no prueba que el cliente recibió
+  // conforme, que es lo único para lo que existe.
+  doc_issuance: "doc_issuances",
+  // Y los movimientos de dinero: un comprobante de egreso es el papel con el
+  // que se defiende una salida de caja.
+  cj_document: "cj_documents",
 };
 
 // A qué módulo pertenece cada tipo firmable.
@@ -90,6 +103,8 @@ const MODULO_DE = {
   sst_incident: "sst",      sst_inspection: "sst",
   sst_medical_exam: "sst",  sst_self_assessment: "sst",
   dsc_document: "purchase-support",
+  doc_issuance: "doc-support",
+  cj_document: "cash-documents",
 };
 
 // Los nombres de tabla se comprueban AL ARRANCAR, no al firmar.

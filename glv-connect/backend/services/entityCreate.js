@@ -277,18 +277,89 @@ function createIssue(b = {}, userId = null) {
     if (e) return e;
   }
 
-  const d = db.prepare("SELECT id FROM ct_dispatches WHERE id = ?").get(b.dispatch_id);
+  const d = db.prepare(
+    "SELECT id, delivered_at, state FROM ct_dispatches WHERE id = ?").get(b.dispatch_id);
   if (!d) return { ok: false, error: "DESPACHO_NO_EXISTE", dispatch_id: b.dispatch_id };
+
+  // ─── GOS-42 · La fecha de entrega es un HECHO del sistema, no un campo ────
+  //
+  // La causa del defecto 34 no era que las fechas se pudieran invertir: era que
+  // la fecha de entrega SE VOLVÍA A TECLEAR en el formulario de la novedad,
+  // cuando el sistema ya la tiene.
+  //
+  // Cuando el despacho pasa a ENTREGADO, `STATE_STAMP` sella `delivered_at`.
+  // Esa es la fecha de verdad, puesta por la máquina de estados en el momento en
+  // que ocurrió. Pedirla otra vez en el formulario de la novedad es pedir que
+  // alguien la recuerde, y de ahí sale el error que el plazo del artículo 1028
+  // convierte en un derecho perdido.
+  //
+  // Así que si el despacho tiene fecha de entrega, MANDA ella, y se avisa si la
+  // tecleada era distinta. No se bloquea: avisar y corregir es mejor que
+  // rechazar el registro de una novedad, que es lo que hay que hacer rápido.
+  let deliveredAt = b.delivered_at ?? null;
+  let avisoEntrega = null;
+
+  if (d.delivered_at) {
+    const delSistema = String(d.delivered_at).slice(0, 10);
+    if (deliveredAt && String(deliveredAt).slice(0, 10) !== delSistema) {
+      avisoEntrega =
+        `La fecha de entrega que se escribió (${String(deliveredAt).slice(0, 10)}) ` +
+        `no es la que tiene el despacho (${delSistema}, sellada cuando pasó a ` +
+        `ENTREGADO). Se usa la del despacho: el plazo de protesta del artículo ` +
+        `1028 se cuenta desde la entrega real, y una fecha de más deja un reclamo ` +
+        `fuera de plazo con un papel que dice que estaba en plazo.`;
+    }
+    deliveredAt = d.delivered_at;
+  } else if (!deliveredAt) {
+    // Sin entrega en el despacho y sin fecha escrita no hay desde cuándo contar
+    // el plazo. No se inventa: se dice.
+    avisoEntrega =
+      `El despacho está en ${d.state} y no tiene fecha de entrega sellada, y no ` +
+      `se escribió ninguna. Sin fecha de entrega no se puede calcular el plazo ` +
+      `de protesta: la novedad queda registrada, pero habrá que completarla.`;
+  }
+
+  // ─── «Notoria» tiene consecuencia legal, así que no se deriva en silencio ─
+  //
+  // El artículo 1028 pide protesta EN EL ACTO de la entrega si el faltante o la
+  // avería es notoria, y dentro de los tres días siguientes en los demás casos.
+  // O sea que esta casilla decide qué plazo aplica.
+  //
+  // Se podría derivar: detectado el mismo día de la entrega es notoria. Pero
+  // «notoria» en la norma quiere decir APARENTE a la vista, no detectada ese
+  // día: un daño interno hallado el mismo día no es notorio. Derivarlo en
+  // silencio sería decidir una calificación jurídica por cuenta propia.
+  //
+  // Así que se compara y se avisa cuando la casilla contradice las fechas.
+  let avisoNotoria = null;
+  if (deliveredAt && b.detected_at) {
+    const mismoDia = String(b.detected_at).slice(0, 10) === String(deliveredAt).slice(0, 10);
+    if (b.notorious && !mismoDia) {
+      avisoNotoria =
+        `Se marcó como notoria, pero se detectó el ${String(b.detected_at).slice(0, 10)} ` +
+        `y la entrega fue el ${String(deliveredAt).slice(0, 10)}. Una novedad notoria ` +
+        `es la que se ve en el acto de la entrega: si se detectó después, el plazo ` +
+        `es de tres días y no inmediato. Revise la casilla o las fechas.`;
+    } else if (!b.notorious && mismoDia) {
+      avisoNotoria =
+        `Se detectó el mismo día de la entrega y no se marcó como notoria. Puede ` +
+        `ser correcto —un daño interno no es aparente aunque se halle ese día— ` +
+        `pero si era visible al recibir, la protesta debía formularse en el acto.`;
+    }
+  }
 
   const code = nextCode("ct_delivery_issues", "issue_code", "NOV");
   const info = insertar("ct_delivery_issues", {
     issue_code: code, dispatch_id: b.dispatch_id, issue_type: b.issue_type,
     notorious: b.notorious ? 1 : 0, detected_at: b.detected_at,
-    delivered_at: b.delivered_at, quantity_kg: b.quantity_kg,
+    delivered_at: deliveredAt, quantity_kg: b.quantity_kg,
     estimated_value: b.estimated_value, responsible: b.responsible,
     evidence: b.evidence, status: "ABIERTA", created_by: userId });
 
-  return { ok: true, id: info.lastInsertRowid, issue_code: code };
+  const avisos = [avisoEntrega, avisoNotoria].filter(Boolean);
+  return { ok: true, id: info.lastInsertRowid, issue_code: code,
+           delivered_at: deliveredAt,
+           ...(avisos.length ? { aviso: avisos.join(" "), avisos } : {}) };
 }
 
 // ─── Facturación ─────────────────────────────────────────────────────────────

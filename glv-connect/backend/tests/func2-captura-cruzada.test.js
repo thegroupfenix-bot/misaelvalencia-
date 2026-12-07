@@ -904,4 +904,115 @@ describe("anticipo contra flete", () => {
     const a = db.prepare("SELECT advance_pct FROM ct_advances WHERE id = ?").get(r.body.id);
     assert.equal(a.advance_pct, 30, "el porcentaje se deriva en lugar de quedar vacío");
   });
+// ─── GOS-42 · La fecha de entrega es un HECHO, no un campo ──────────────────
+//
+// LA CAUSA DEL DEFECTO 34, UN NIVEL MÁS ABAJO
+//
+// Cuando cerré el defecto 34 arreglé el síntoma: con las fechas invertidas el
+// sistema decía que el reclamo estaba en plazo, y ahora dice que no se puede
+// evaluar. Eso estaba bien y no era la causa.
+//
+// La causa es que la fecha de entrega SE VUELVE A TECLEAR en el formulario de la
+// novedad, cuando el sistema ya la tiene: `STATE_STAMP` la sella en el despacho
+// en el momento en que pasa a ENTREGADO. Pedirla otra vez es pedir que alguien
+// la recuerde, y de ahí sale el error que el plazo del artículo 1028 convierte
+// en un derecho perdido.
+//
+// Un campo que se puede teclear mal es un campo que no debería pedirse si el
+// dato ya existe.
+
+test("REPARADO: la fecha de entrega sale del despacho, no del formulario",
+  async () => {
+    const id = await despacho({ vehicle_plate: "ENT100" });
+    // Se sella la entrega como lo hace la máquina de estados.
+    db.prepare("UPDATE ct_dispatches SET state='ENTREGADO', delivered_at='2026-06-01' WHERE id=?")
+      .run(id);
+
+    // Y se escribe una fecha DISTINTA en el formulario, que es el error real.
+    const r = await call("POST", "/control-tower/issues", { token: ADMIN.token, body: {
+      dispatch_id: id, issue_type: "FALTANTE", detected_at: "2026-06-02",
+      delivered_at: "2020-01-01", quantity_kg: 500 }});
+
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.delivered_at, "2026-06-01", "manda la del despacho");
+    assert.ok(r.body.aviso, "y avisa de que la tecleada era otra");
+    assert.match(r.body.aviso, /no es la que tiene el despacho/);
+    assert.match(r.body.aviso, /1028/);
+
+    // En la base queda la del despacho, no la tecleada.
+    assert.equal(db.prepare("SELECT delivered_at FROM ct_delivery_issues WHERE id = ?")
+      .get(r.body.id).delivered_at, "2026-06-01");
+  });
+
+test("REPARADO: si coinciden no avisa de nada", async () => {
+  // La mitad que importa: un aviso que sale siempre se aprende a ignorar.
+  const id = await despacho({ vehicle_plate: "ENT200" });
+  db.prepare("UPDATE ct_dispatches SET state='ENTREGADO', delivered_at='2026-06-01' WHERE id=?")
+    .run(id);
+  const r = await call("POST", "/control-tower/issues", { token: ADMIN.token, body: {
+    dispatch_id: id, issue_type: "FALTANTE", detected_at: "2026-06-03",
+    delivered_at: "2026-06-01", quantity_kg: 500 }});
+  assert.equal(r.body.aviso, undefined);
+});
+
+test("REPARADO: un despacho sin entregar lo DICE en lugar de inventarla", async () => {
+  // Sin entrega sellada y sin fecha escrita no hay desde cuándo contar el plazo.
+  // La novedad se registra igual —hay que poder reportar rápido— pero queda
+  // dicho que está incompleta.
+  const id = await despacho({ vehicle_plate: "ENT300" });
+  const r = await call("POST", "/control-tower/issues", { token: ADMIN.token, body: {
+    dispatch_id: id, issue_type: "SAQUEO", detected_at: "2026-06-02",
+    quantity_kg: 100 }});
+
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.match(r.body.aviso, /no tiene fecha de entrega sellada/);
+  assert.match(r.body.aviso, /habrá que completarla/);
+});
+
+// ─── «Notoria» decide qué plazo aplica, así que no se deriva en silencio ────
+
+test("marcar notoria una novedad detectada días después AVISA", async () => {
+  // El artículo 1028 pide protesta EN EL ACTO si es notoria, y tres días en los
+  // demás casos. O sea que esta casilla decide qué plazo aplica.
+  const id = await despacho({ vehicle_plate: "NOT100" });
+  db.prepare("UPDATE ct_dispatches SET state='ENTREGADO', delivered_at='2026-06-01' WHERE id=?")
+    .run(id);
+  const r = await call("POST", "/control-tower/issues", { token: ADMIN.token, body: {
+    dispatch_id: id, issue_type: "AVERIA", detected_at: "2026-06-05",
+    notorious: true, quantity_kg: 100 }});
+
+  assert.match(r.body.aviso, /Se marcó como notoria/);
+  assert.match(r.body.aviso, /tres días y no inmediato/);
+});
+
+test("y NO marcarla cuando se detectó el mismo día también avisa", async () => {
+  const id = await despacho({ vehicle_plate: "NOT200" });
+  db.prepare("UPDATE ct_dispatches SET state='ENTREGADO', delivered_at='2026-06-01' WHERE id=?")
+    .run(id);
+  const r = await call("POST", "/control-tower/issues", { token: ADMIN.token, body: {
+    dispatch_id: id, issue_type: "FALTANTE", detected_at: "2026-06-01",
+    notorious: false, quantity_kg: 100 }});
+
+  assert.match(r.body.aviso, /no se marcó como notoria/);
+  // Y contempla el caso legítimo: un daño interno hallado ese día no es notorio.
+  assert.match(r.body.aviso, /daño interno no es aparente/);
+});
+
+test("la casilla NO se deriva de las fechas, y es a propósito", async () => {
+  // Se podría derivar: detectado el mismo día es notoria. Pero «notoria» en la
+  // norma quiere decir APARENTE a la vista, no detectada ese día. Derivarlo en
+  // silencio sería decidir una calificación jurídica por cuenta propia, y la
+  // consecuencia de equivocarse es perder el derecho a reclamar.
+  const id = await despacho({ vehicle_plate: "NOT300" });
+  db.prepare("UPDATE ct_dispatches SET state='ENTREGADO', delivered_at='2026-06-01' WHERE id=?")
+    .run(id);
+  const r = await call("POST", "/control-tower/issues", { token: ADMIN.token, body: {
+    dispatch_id: id, issue_type: "AVERIA", detected_at: "2026-06-01",
+    notorious: false, quantity_kg: 100 }});
+
+  // Avisó, pero guardó lo que la persona dijo: no la sobreescribió.
+  assert.equal(db.prepare("SELECT notorious FROM ct_delivery_issues WHERE id = ?")
+    .get(r.body.id).notorious, 0);
+});
+
 });

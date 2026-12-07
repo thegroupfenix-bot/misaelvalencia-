@@ -150,8 +150,8 @@ No van a la DIAN, pero son los que sostienen la contabilidad y una auditoría.
 | **Legalización de viáticos** | **gastos de representación** | no |
 | **Orden de compra** | compromiso de compra | sí, en el módulo de compras |
 | **Orden de servicio** | contratación de un servicio | no |
-| **Remisión / entrega** | **que la mercancía salió** | no |
-| **Acta de recibo o conformidad** | **que el cliente la recibió conforme** | no |
+| **Remisión / entrega** | **que la mercancía salió** | **sí, ya existía** |
+| **Acta de recibo o conformidad** | **que el cliente la recibió conforme** | **sí, ya existía — y no se podía firmar** |
 | **Nota de ajuste de inventario** | mermas, sobrantes, reclasificaciones | parcial: hay movimientos, no documento |
 | **Comprobante de diario** | asiento manual | no |
 | **Certificado de retención en la fuente** | **el cliente lo exige cada año** | no |
@@ -390,3 +390,51 @@ Marcadas por calidad, porque no todas valen lo mismo.
 tiene interés en vender: las guías de Highteck, Facele, Alegra, Syscafe y
 Siempre al Día. Sirvieron para orientar la búsqueda, no para fijar un
 requisito.
+
+---
+
+## Corrección al inventario de esta lista (2026-12-07)
+
+**La remisión y el acta de recibo YA EXISTÍAN**, y esta lista decía que no. Al
+ir a construirlas aparecieron como plantillas de CLÍO —el motor de soportes
+internos— junto con otras doce: acta de descargue, remesa terrestre, planilla de
+despacho, tiquete de báscula, pase de salida, orden de cargue.
+
+Haberlas construido de nuevo habría sido un módulo entero duplicado.
+
+### Pero el hueco de verdad era peor que faltar
+
+Las catorce plantillas declaran `requires_signature = 1`, y **ninguna se podía
+firmar**: el tipo `doc_issuance` no estaba en la lista blanca del motor de firmas.
+
+Es de los peores defectos que hay porque **no falla**. La plantilla afirma que el
+documento necesita firma, el documento se emite sin ella, y nada dice que falta.
+Un acta de recibo sin firma no prueba que el cliente recibió conforme, que es lo
+único para lo que existe: el día que haya un faltante, el papel que iba a
+soportar el reclamo no soporta nada.
+
+Y no se ve leyendo ninguno de los dos archivos: la plantilla está bien escrita y
+la lista blanca está bien escrita. **El hueco estaba entre las dos.** Por eso
+quedó una prueba permanente (`tests/soportes-firmables.test.js`) que compara las
+dos listas, y una consulta que dice qué soportes emitidos les falta la firma que
+exigen — porque poder firmar no sirve si nadie sabe cuáles están sin firmar.
+
+### Y la causa del defecto 34, un nivel más abajo
+
+Cuando cerré el defecto 34 arreglé el síntoma: con las fechas invertidas el
+sistema decía que el reclamo estaba en plazo, y pasó a decir que no se puede
+evaluar. Eso estaba bien y **no era la causa**.
+
+La causa es que la fecha de entrega **se volvía a teclear** en el formulario de
+la novedad, cuando el sistema ya la tiene: la máquina de estados la sella en el
+despacho en el momento en que pasa a ENTREGADO. Pedirla otra vez es pedir que
+alguien la recuerde.
+
+Ahora manda la del despacho y se avisa si la tecleada era otra. **Un campo que se
+puede teclear mal es un campo que no debería pedirse si el dato ya existe.**
+
+«Notoria» sí se sigue preguntando, y se avisa cuando contradice las fechas, pero
+**no se deriva**: en el artículo 1028 notoria quiere decir *aparente a la vista*,
+no *detectada ese día*. Un daño interno hallado el mismo día no es notorio.
+Derivarlo en silencio sería decidir una calificación jurídica por cuenta propia,
+y equivocarse cuesta el derecho a reclamar.
