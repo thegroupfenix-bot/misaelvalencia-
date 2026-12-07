@@ -234,8 +234,11 @@ describe("números negativos, ceros y desbordes", () => {
     // La aritmética de dinero es entera y se niega a pasar de 2^53 en lugar de
     // perder precisión en silencio. Eso es correcto; lo que estaba mal era que
     // la negativa saliera como 500 y el cliente no supiera qué número bajar.
+    // La TRM va dentro del rango verosímil a propósito: con 1e6 saltaría
+    // antes la validación de la tasa —otra defensa, añadida después— y esta
+    // prueba dejaría de medir el desborde, que es lo que quiere medir.
     const r = await call("POST", "/agro/costing", { token: ADMIN.token,
-      body: { fobUsdT: 1e9, freightUsdT: 1e9, trm: 1e6, tariffPct: 99, vatPct: 19 } });
+      body: { fobUsdT: 1e11, freightUsdT: 1e11, trm: 4800, tariffPct: 99, vatPct: 19 } });
     assert.equal(r.status, 400, JSON.stringify(r.body));
     assert.equal(r.body.error, "IMPORTE_DESBORDE");
   });
