@@ -1,0 +1,555 @@
+"use strict";
+// GOS-38 · Firmas: la identidad sale del usuario autenticado.
+//
+// EL DEFECTO QUE CIERRA
+//
+// `signDocument` de occupationalSafety recibía `signerName` y `signerRole` del
+// CUERPO de la petición, y `user_id` era opcional. Con eso cualquiera firmaba
+// un permiso de trabajo en alturas como «Juan Pérez, DIRECTOR» sin ser Juan
+// Pérez ni director.
+//
+// La tabla estaba bien pensada —cita la Ley 527 y el Decreto 2364: identidad,
+// vínculo con el documento, detección de alteración— y la identidad era un
+// campo de texto libre. Las tres garantías valían dos.
+//
+// LO QUE EL DUEÑO PIDIÓ, Y LO QUE RECOMENDÉ
+//
+// Él: «son documentos en línea, cada usuario tiene su identificador; que en la
+// celda de firma aparezca dónde ingresar el identificador o autenticarse ahí
+// mismo. Y que el funcionario generador pueda enviarlo al coordinador o jefe en
+// turno vía ERP interna; éste abre el mensaje, que es el formato, y lo firma, y
+// vuelve al funcionario firmado y autenticado. Esto debe aplicarse a todo lo
+// que necesite firma de soporte o autorización en el ERP.»
+//
+// Yo: la identidad del firmante sale del usuario autenticado, y si alguien
+// firma asistido quedan los dos nombres. Lo aprobó.
+//
+// LAS CUATRO REGLAS QUE ESTO HACE CUMPLIR
+//
+//   1. El nombre y el documento del firmante se LEEN de la base por su id de
+//      usuario. No se aceptan del cliente ni para mostrarlos.
+//   2. El cargo con el que firma se COMPRUEBA contra su cargo real y sus
+//      autoridades. Si no concuerda, se puede firmar igual —hay casos
+//      legítimos— pero queda marcado como no verificado, que es distinto.
+//   3. Firmar exige volver a autenticarse. Es lo que distingue una firma de un
+//      clic: una sesión abierta en un computador de patio la usa cualquiera
+//      que pase.
+//   4. Una firma no se borra. Se anula con motivo y queda.
+
+const crypto = require("crypto");
+const db = require("../db/database");
+const fecha = require("../utils/fechaLocal");
+const au = require("./authority");
+
+// Cuánto vale una reautenticación antes de tener que repetirla. Cinco minutos:
+// suficiente para firmar varios formatos de una misma visita, y poco para que
+// alguien se levante del puesto y otro siga firmando.
+const REAUTH_VIGENCIA_MS = 5 * 60 * 1000;
+
+const METODOS = ["EN_LINEA", "TRAZO_TABLET", "ASISTIDA", "DELEGADA"];
+
+// ─── Qué se puede firmar ────────────────────────────────────────────────────
+//
+// Antes `entity_type` era texto libre: se podía firmar "lo_que_sea" con id 999
+// y quedaba un registro de firma que no apunta a nada. Un documento firmado que
+// no existe no es un hueco inocente: en un listado de firmas aparece como una
+// más, y nadie va a ir a comprobar que la entidad exista.
+//
+// Era la primera de las tres recomendaciones de la auditoría de identidad, y
+// estaba abierta.
+//
+// La lista blanca es explícita y no derivada del esquema a propósito: que una
+// tabla exista no significa que sus filas se firmen. Agregar un tipo nuevo es
+// una línea, y tener que escribirla obliga a pensar si de verdad se firma.
+const FIRMABLES = {
+  sst_work_permit:   "sst_work_permits",
+  sst_ppe_delivery:  "sst_ppe_deliveries",
+  sst_incident:      "sst_incidents",
+  sst_inspection:    "sst_inspections",
+  sst_medical_exam:  "sst_medical_exams",
+  sst_self_assessment: "sst_self_assessments",
+};
+
+// Los nombres de tabla se comprueban AL ARRANCAR, no al firmar.
+//
+// La primera versión de esta lista tenía tres tablas que no existen
+// —`sst_findings`, `sst_trainings`, `sst_committee_minutes`— porque adiviné sus
+// nombres en lugar de mirarlos. Con eso, firmar uno de esos tipos habría
+// reventado con un error de SQL en el momento de firmar, en el patio, con el
+// andamio ya armado.
+//
+// Comprobarlo al cargar el módulo convierte un error de producción en un error
+// de arranque, que es el único momento en que un error de programación no le
+// cuesta el día a nadie. Avisa en lugar de lanzar porque una tabla que todavía
+// no existe —un módulo que se va a agregar— no debe impedir que el sistema
+// arranque; lo que no puede es descubrirse al firmar.
+{
+  const faltan = Object.entries(FIRMABLES)
+    .filter(([, tabla]) =>
+      !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?").get(tabla))
+    .map(([tipo, tabla]) => `${tipo} -> ${tabla}`);
+  if (faltan.length) {
+    console.error("[firmas] tipos firmables cuya tabla NO existe; firmarlos va a " +
+      `fallar en el momento de firmar:\n  ${faltan.join("\n  ")}`);
+  }
+}
+
+function entidadExiste(entityType, entityId) {
+  const tabla = FIRMABLES[entityType];
+  if (!tabla) return { ok: false, error: "TIPO_NO_FIRMABLE", valid: Object.keys(FIRMABLES) };
+  // El nombre de tabla sale de la lista blanca de arriba, nunca del cliente.
+  const existe = db.prepare(`SELECT 1 FROM ${tabla} WHERE id = ?`).get(entityId);
+  if (!existe) return { ok: false, error: "DOCUMENTO_NO_EXISTE", entityType, entityId };
+  return { ok: true };
+}
+
+// ─── El resumen del documento ───────────────────────────────────────────────
+//
+// Sin esto una firma no detecta alteración: se firma, se edita el documento, y
+// la firma sigue ahí pareciendo válida sobre un contenido distinto.
+//
+// Las claves se ordenan antes de serializar porque `JSON.stringify` respeta el
+// orden de inserción: el mismo documento leído por dos consultas con las
+// columnas en otro orden daría dos resúmenes distintos y toda firma se vería
+// alterada.
+function resumenDe(objeto) {
+  const ordenado = (v) => {
+    if (Array.isArray(v)) return v.map(ordenado);
+    if (v && typeof v === "object") {
+      return Object.keys(v).sort().reduce((acc, k) => {
+        acc[k] = ordenado(v[k]);
+        return acc;
+      }, {});
+    }
+    return v;
+  };
+  return crypto.createHash("sha256")
+    .update(JSON.stringify(ordenado(objeto)))
+    .digest("hex");
+}
+
+// ─── Comprobar el cargo contra lo que la persona es ─────────────────────────
+//
+// Devuelve si el cargo declarado concuerda con el cargo del usuario o con
+// alguna autoridad suya. NO bloquea: hay casos legítimos —un contratista que
+// firma como «contratista», alguien que firma como «testigo»— y rechazarlos
+// convertiría la verificación en un estorbo que alguien desactivaría.
+//
+// Lo que importa es que quede DICHO si se verificó o no. Un documento de hace
+// dos años tiene que poder distinguir «firmó el director, comprobado» de
+// «alguien escribió director».
+function verificarCargo(user, cargoDeclarado) {
+  if (!cargoDeclarado) return { verificado: false, motivo: "SIN_CARGO" };
+  const declarado = String(cargoDeclarado).trim().toUpperCase();
+
+  const fila = db.prepare(
+    "SELECT role, position, position_id FROM users WHERE id = ?").get(user.id);
+  if (!fila) return { verificado: false, motivo: "USUARIO_NO_ENCONTRADO" };
+
+  const candidatos = new Set();
+  if (fila.role) candidatos.add(String(fila.role).toUpperCase());
+  if (fila.position) candidatos.add(String(fila.position).toUpperCase());
+  if (fila.position_id) {
+    const p = db.prepare("SELECT code, name FROM positions WHERE id = ?").get(fila.position_id);
+    if (p) { candidatos.add(String(p.code).toUpperCase()); candidatos.add(String(p.name).toUpperCase()); }
+  }
+  // Las autoridades de TEMIS también valen: quien tiene la autoridad
+  // «autorizado para emitir certificado» firma en esa calidad aunque su cargo
+  // se llame de otra forma. Es justo el modelo que el dueño pidió.
+  for (const a of au.authoritiesOf(user.id)) {
+    candidatos.add(String(a.authority_code).toUpperCase());
+    if (a.name) candidatos.add(String(a.name).toUpperCase());
+  }
+
+  if (candidatos.has(declarado)) return { verificado: true, motivo: "COINCIDE" };
+  return { verificado: false, motivo: "NO_COINCIDE", declarado,
+           suyos: [...candidatos].filter(Boolean) };
+}
+
+// ─── Firmar ─────────────────────────────────────────────────────────────────
+
+function firmar({ entityType, entityId, cargo, documentHash, templateVersion,
+                  method = "EN_LINEA", strokeRef,
+                  onBehalfOfUserId = null, onBehalfOfName = null,
+                  onBehalfOfDocument = null,
+                  latitude, longitude, gpsAccuracy, deviceInfo, ip,
+                  reauthAt = null,
+                  // Un permiso de trabajo en alturas NO puede firmarse con un
+                  // cargo sin verificar: ahí la firma es lo único que separa a
+                  // alguien de subirse a un andamio. Lo decide el tipo de
+                  // documento y no esta función, porque un acta de reunión con
+                  // un testigo externo sí admite un cargo que el sistema no
+                  // conoce.
+                  exigirCargoVerificado = false },
+                user) {
+  if (!user?.id) {
+    return { ok: false, error: "FIRMANTE_NO_AUTENTICADO",
+             detail: "La identidad del firmante sale del usuario autenticado. " +
+                     "Antes venía del cuerpo de la petición y eso permitía " +
+                     "firmar con el nombre de otro." };
+  }
+  if (!entityType || !entityId) return { ok: false, error: "ENTIDAD_REQUERIDA" };
+
+  // El documento tiene que EXISTIR. Firmar algo inexistente deja un registro
+  // que parece una firma más en el listado y no apunta a nada.
+  const existe = entidadExiste(entityType, entityId);
+  if (!existe.ok) {
+    return { ...existe,
+             detail: existe.error === "TIPO_NO_FIRMABLE"
+               ? `"${entityType}" no es un tipo de documento firmable.`
+               : `No existe ${entityType} #${entityId}. No se firma lo que no existe.` };
+  }
+
+  if (!documentHash) {
+    return { ok: false, error: "RESUMEN_REQUERIDO",
+             detail: "Sin resumen del documento la firma no detecta alteración: " +
+                     "se podría firmar y editar después." };
+  }
+  if (!METODOS.includes(method)) {
+    return { ok: false, error: "METODO_INVALIDO", valid: METODOS };
+  }
+
+  // La reautenticación es obligatoria y reciente. Es lo que distingue una firma
+  // de un clic en una sesión que alguien dejó abierta.
+  if (!reauthAt) {
+    return { ok: false, error: "REAUTENTICACION_REQUERIDA",
+             detail: "Para firmar hay que volver a escribir la contraseña. Una " +
+                     "sesión abierta en un computador de patio la usa " +
+                     "cualquiera que pase." };
+  }
+  const edad = Date.now() - Date.parse(reauthAt);
+  if (!Number.isFinite(edad) || edad < 0 || edad > REAUTH_VIGENCIA_MS) {
+    return { ok: false, error: "REAUTENTICACION_VENCIDA",
+             vigencia_minutos: REAUTH_VIGENCIA_MS / 60000,
+             detail: "La confirmación de identidad caducó. Vuelva a escribir la " +
+                     "contraseña para firmar." };
+  }
+
+  // El nombre se LEE de la base. No se acepta del cliente ni para mostrarlo:
+  // ahí estaba el defecto.
+  const firmante = db.prepare(
+    "SELECT id, name, username, email FROM users WHERE id = ? AND active = 1").get(user.id);
+  if (!firmante) return { ok: false, error: "FIRMANTE_INACTIVO" };
+
+  const cargoChequeado = verificarCargo(user, cargo);
+  if (exigirCargoVerificado && !cargoChequeado.verificado) {
+    return { ok: false, error: "CARGO_NO_VERIFICADO",
+             cargo_declarado: cargo, motivo: cargoChequeado.motivo,
+             sus_cargos: cargoChequeado.suyos || [],
+             detail: `Este documento exige que el cargo esté verificado, y ` +
+                      `"${cargo}" no corresponde al cargo ni a las autoridades ` +
+                      `de quien firma. Pida la autoridad correspondiente o ` +
+                      `mande el documento a firmar a quien la tenga.` };
+  }
+
+  // ─── Firma asistida ───────────────────────────────────────────────────────
+  //
+  // El caso real: el soldador no tiene el teléfono en la mano y el supervisor
+  // opera el dispositivo mientras él firma. Quedan los DOS nombres.
+  //
+  // Si solo quedara el del firmante, una firma asistida sería indistinguible de
+  // una suplantación. Si solo quedara el del operador, el documento no diría de
+  // quién es la firma.
+  let aNombreDe = null;
+  if (method === "ASISTIDA") {
+    if (!onBehalfOfUserId && !onBehalfOfName) {
+      return { ok: false, error: "FALTA_A_NOMBRE_DE",
+               detail: "Una firma asistida tiene que decir de quién es la firma, " +
+                       "además de quién operó el dispositivo." };
+    }
+    if (onBehalfOfUserId) {
+      aNombreDe = db.prepare("SELECT id, name FROM users WHERE id = ?").get(onBehalfOfUserId);
+      if (!aNombreDe) return { ok: false, error: "A_NOMBRE_DE_NO_ENCONTRADO" };
+      if (Number(onBehalfOfUserId) === Number(user.id)) {
+        return { ok: false, error: "ASISTIDA_A_SI_MISMO",
+                 detail: "Si firma usted mismo, el método es EN_LINEA. Una firma " +
+                         "asistida a nombre propio no significa nada." };
+      }
+    }
+  }
+
+  const info = db.prepare(`INSERT INTO sig_signatures
+    (entity_type, entity_id, signer_role, signer_name, signer_document, signer_position,
+     user_id, method, stroke_ref, document_hash, template_version,
+     latitude, longitude, gps_accuracy, device_info, ip,
+     on_behalf_of_user_id, on_behalf_of_name, on_behalf_of_document,
+     reauth_at, role_verified)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    entityType, entityId,
+    cargo ? String(cargo).trim() : "SIN_CARGO",
+    firmante.name || firmante.username,
+    null,                            // el documento de identidad no está en users
+    cargoChequeado.verificado ? String(cargo).trim() : null,
+    user.id, method, strokeRef ?? null, documentHash, templateVersion ?? null,
+    latitude ?? null, longitude ?? null, gpsAccuracy ?? null,
+    deviceInfo ?? null, ip ?? null,
+    aNombreDe?.id ?? onBehalfOfUserId ?? null,
+    aNombreDe?.name ?? onBehalfOfName ?? null,
+    onBehalfOfDocument ?? null,
+    reauthAt, cargoChequeado.verificado ? 1 : 0);
+
+  return { ok: true, id: info.lastInsertRowid,
+           firmante: firmante.name || firmante.username,
+           cargo_verificado: cargoChequeado.verificado,
+           cargo_motivo: cargoChequeado.motivo,
+           // Se devuelve el aviso para que la pantalla lo pueda mostrar: firmar
+           // con un cargo que no es el suyo no se bloquea, pero quien firma
+           // tiene que saber que queda marcado.
+           aviso: cargoChequeado.verificado ? null
+             : `La firma quedó registrada SIN verificar el cargo "${cargo}": ` +
+               `no corresponde a su cargo ni a sus autoridades.` };
+}
+
+// ─── Anular ─────────────────────────────────────────────────────────────────
+
+function anular({ signatureId, reason }, user) {
+  if (!user?.id) return { ok: false, error: "NO_AUTENTICADO" };
+  if (!reason || !String(reason).trim()) {
+    return { ok: false, error: "MOTIVO_REQUERIDO",
+             detail: "Anular una firma sin motivo deja un hueco que nadie puede " +
+                     "explicar después." };
+  }
+  const f = db.prepare("SELECT * FROM sig_signatures WHERE id = ?").get(signatureId);
+  if (!f) return { ok: false, error: "NO_ENCONTRADA" };
+  if (f.revoked_at) return { ok: false, error: "YA_ANULADA", revoked_at: f.revoked_at };
+
+  db.prepare(`UPDATE sig_signatures SET revoked_at = datetime('now'),
+      revoked_reason = ?, revoked_by = ? WHERE id = ?`)
+    .run(String(reason).trim(), user.id, signatureId);
+  return { ok: true, id: signatureId };
+}
+
+// ─── Leer ───────────────────────────────────────────────────────────────────
+
+// Las firmas de un documento. Las anuladas vienen marcadas, no escondidas: en
+// una investigación, la ausencia de una firma y su anulación son cosas
+// distintas.
+function firmasDe(entityType, entityId, { incluirAnuladas = true } = {}) {
+  const filas = db.prepare(`
+    SELECT s.*, u.name AS user_name, r.name AS revoked_by_name
+      FROM sig_signatures s
+      LEFT JOIN users u ON u.id = s.user_id
+      LEFT JOIN users r ON r.id = s.revoked_by
+     WHERE s.entity_type = ? AND s.entity_id = ?
+     ORDER BY s.id`).all(entityType, entityId);
+  return incluirAnuladas ? filas : filas.filter(f => !f.revoked_at);
+}
+
+// ¿El documento cambió desde que se firmó?
+//
+// Esto es para lo que existe el resumen, y hasta ahora no había nada que lo
+// usara: guardar el hash sin compararlo nunca es guardar por guardar.
+function verificarIntegridad(entityType, entityId, documentoActual) {
+  const actual = typeof documentoActual === "string"
+    ? documentoActual : resumenDe(documentoActual);
+  const firmas = firmasDe(entityType, entityId, { incluirAnuladas: false });
+  if (!firmas.length) return { ok: true, firmas: 0, alterado: false };
+
+  const desajustadas = firmas.filter(f => f.document_hash !== actual);
+  return {
+    ok: true,
+    firmas: firmas.length,
+    alterado: desajustadas.length > 0,
+    hash_actual: actual,
+    desajustadas: desajustadas.map(f => ({
+      id: f.id, firmante: f.signer_name, cargo: f.signer_role,
+      firmado_el: f.signed_at, hash_firmado: f.document_hash,
+    })),
+    detail: desajustadas.length
+      ? `El documento cambió después de firmarse: ${desajustadas.length} de ` +
+        `${firmas.length} firma(s) corresponden a otro contenido.`
+      : null,
+  };
+}
+
+// ─── Envío a firma por el ERP interno ───────────────────────────────────────
+//
+// «el funcionario generador pueda enviarlo al coordinador o jefe en turno vía
+// ERP interna; éste abre el mensaje, que es el formato, y lo firma, el cual
+// vuelve al funcionario firmado y autenticado»
+//
+// El mensaje NO lleva una copia del documento: lleva a qué documento apunta,
+// más el resumen de cómo estaba al enviarlo. Dos razones:
+//
+//   · Si llevara copia, el jefe firmaría la copia y el original podría haber
+//     cambiado en el camino.
+//   · Y la copia sería un segundo lugar donde vive el mismo dato, que es como
+//     dos sitios empiezan a decir cosas distintas.
+//
+// Con el resumen congelado, si el documento cambió entre el envío y la firma se
+// detecta y se avisa, en lugar de firmar algo distinto de lo que se mandó.
+
+function pedirFirma({ entityType, entityId, requestedRole, requestedTo,
+                      documentHash, message = null, dueAt = null }, user) {
+  if (!user?.id) return { ok: false, error: "NO_AUTENTICADO" };
+  if (!entityType || !entityId) return { ok: false, error: "ENTIDAD_REQUERIDA" };
+  if (!requestedRole) {
+    return { ok: false, error: "CARGO_REQUERIDO",
+             detail: "Hay que decir EN QUÉ CALIDAD se pide firmar: jefe de " +
+                     "turno, responsable de SST. «Que firme» no dice qué firma." };
+  }
+  if (!documentHash) return { ok: false, error: "RESUMEN_REQUERIDO" };
+
+  // Pedir firma de un documento inexistente manda a alguien a firmar la nada.
+  const existe = entidadExiste(entityType, entityId);
+  if (!existe.ok) return existe;
+
+  const destino = db.prepare(
+    "SELECT id, name, username FROM users WHERE id = ? AND active = 1").get(requestedTo);
+  if (!destino) return { ok: false, error: "DESTINATARIO_NO_ENCONTRADO" };
+  if (Number(requestedTo) === Number(user.id)) {
+    return { ok: false, error: "NO_SE_PIDE_A_SI_MISMO",
+             detail: "Si va a firmar usted, firme. Mandarse a sí mismo una " +
+                     "solicitud de firma solo agrega un paso que nadie revisa." };
+  }
+
+  // Una solicitud repetida al mismo destinatario por el mismo documento y
+  // cargo no crea otra: devuelve la que ya está pendiente. Sin esto, el doble
+  // clic del generador llena la bandeja del jefe con el mismo formato.
+  const previa = db.prepare(`SELECT id, created_at FROM sig_requests
+     WHERE entity_type = ? AND entity_id = ? AND requested_to = ?
+       AND requested_role = ? AND state = 'PENDIENTE'`)
+    .get(entityType, entityId, requestedTo, requestedRole);
+  if (previa) {
+    return { ok: true, id: previa.id, duplicada: true,
+             detail: "Ya había una solicitud pendiente para esa persona y ese " +
+                     "cargo; se devuelve esa en lugar de crear otra." };
+  }
+
+  const info = db.prepare(`INSERT INTO sig_requests
+      (entity_type, entity_id, requested_role, requested_by, requested_to,
+       message, hash_at_request, due_at)
+    VALUES (?,?,?,?,?,?,?,?)`)
+    .run(entityType, entityId, requestedRole, user.id, requestedTo,
+         message, documentHash, dueAt);
+
+  // El aviso va por el canal que ya existe. Dos bandejas significan que alguien
+  // va a mirar la que no tiene nada.
+  try {
+    db.prepare(`INSERT INTO authority_notices (user_id, notice_kind, title, body)
+      VALUES (?,?,?,?)`).run(destino.id, "FIRMA_SOLICITADA",
+      `Le piden firmar como ${requestedRole}`,
+      `${user.name || user.username} le envió un documento para firmar ` +
+      `(${entityType} #${entityId})${message ? `: ${message}` : "."}`);
+  } catch (e) {
+    // El aviso no puede impedir la solicitud, pero tampoco se calla: una
+    // solicitud sin aviso se queda esperando a alguien que no sabe que existe.
+    console.error(`[firmas] solicitud ${info.lastInsertRowid} creada sin aviso: ${e.message}`);
+  }
+
+  return { ok: true, id: info.lastInsertRowid, para: destino.name || destino.username };
+}
+
+// Lo que a alguien le toca firmar. Sale del usuario autenticado, no de la URL.
+const pendientesDe = (userId) => db.prepare(`
+  SELECT r.*, u.name AS requested_by_name
+    FROM sig_requests r
+    LEFT JOIN users u ON u.id = r.requested_by
+   WHERE r.requested_to = ? AND r.state = 'PENDIENTE'
+   ORDER BY r.due_at IS NULL, r.due_at, r.id`).all(userId);
+
+// Firmar una solicitud. Es `firmar` más la comprobación de que el documento no
+// cambió desde el envío.
+function firmarSolicitud({ requestId, documentHash, ...resto }, user) {
+  const r = db.prepare("SELECT * FROM sig_requests WHERE id = ?").get(requestId);
+  if (!r) return { ok: false, error: "SOLICITUD_NO_ENCONTRADA" };
+  if (r.state !== "PENDIENTE") {
+    return { ok: false, error: "SOLICITUD_YA_RESUELTA", state: r.state };
+  }
+  if (Number(r.requested_to) !== Number(user?.id)) {
+    return { ok: false, error: "NO_ES_SU_SOLICITUD",
+             detail: "Una solicitud de firma la firma la persona a quien se le " +
+                     "pidió. Si hace falta que firme otro, se le manda a ese otro." };
+  }
+  if (documentHash && documentHash !== r.hash_at_request) {
+    return { ok: false, error: "DOCUMENTO_CAMBIO_DESDE_EL_ENVIO",
+             hash_al_enviar: r.hash_at_request, hash_ahora: documentHash,
+             detail: "El documento cambió después de que se le envió. Firmar " +
+                     "ahora sería firmar algo distinto de lo que se le mandó: " +
+                     "pida que se lo reenvíen." };
+  }
+
+  const firma = firmar({ ...resto, entityType: r.entity_type, entityId: r.entity_id,
+                         cargo: r.requested_role,
+                         documentHash: documentHash || r.hash_at_request }, user);
+  if (!firma.ok) return firma;
+
+  db.prepare(`UPDATE sig_requests SET state = 'FIRMADA', signature_id = ?,
+      decided_at = datetime('now') WHERE id = ?`).run(firma.id, requestId);
+
+  // Vuelve al generador, que es lo que el dueño pidió: «el cual vuelve al
+  // funcionario firmado y autenticado».
+  try {
+    db.prepare(`INSERT INTO authority_notices (user_id, notice_kind, title, body)
+      VALUES (?,?,?,?)`).run(r.requested_by, "FIRMA_RECIBIDA",
+      `${user.name || user.username} firmó el documento que le envió`,
+      `Firmado como ${r.requested_role} (${r.entity_type} #${r.entity_id}).`);
+  } catch (e) {
+    console.error(`[firmas] firma ${firma.id} sin aviso de vuelta: ${e.message}`);
+  }
+
+  return { ...firma, request_id: requestId };
+}
+
+function rechazarSolicitud({ requestId, note }, user) {
+  const r = db.prepare("SELECT * FROM sig_requests WHERE id = ?").get(requestId);
+  if (!r) return { ok: false, error: "SOLICITUD_NO_ENCONTRADA" };
+  if (r.state !== "PENDIENTE") return { ok: false, error: "SOLICITUD_YA_RESUELTA", state: r.state };
+  if (Number(r.requested_to) !== Number(user?.id)) {
+    return { ok: false, error: "NO_ES_SU_SOLICITUD" };
+  }
+  if (!note || !String(note).trim()) {
+    return { ok: false, error: "MOTIVO_REQUERIDO",
+             detail: "Negarse a firmar sin decir por qué deja al generador sin " +
+                     "saber qué corregir, y vuelve a mandar lo mismo." };
+  }
+
+  db.prepare(`UPDATE sig_requests SET state = 'RECHAZADA', decided_at = datetime('now'),
+      decided_note = ? WHERE id = ?`).run(String(note).trim(), requestId);
+
+  try {
+    db.prepare(`INSERT INTO authority_notices (user_id, notice_kind, title, body)
+      VALUES (?,?,?,?)`).run(r.requested_by, "FIRMA_RECHAZADA",
+      `${user.name || user.username} no firmó el documento que le envió`,
+      `Motivo: ${String(note).trim()}`);
+  } catch (e) {
+    console.error(`[firmas] rechazo de ${requestId} sin aviso: ${e.message}`);
+  }
+  return { ok: true, id: requestId };
+}
+
+// El silencio no firma. Las solicitudes vencidas se marcan y se avisa al
+// generador, en lugar de quedarse pendientes para siempre.
+//
+// Es la misma regla que ya rige en TEMIS para las autorizaciones, y por el mismo
+// motivo: una solicitud que nadie responde y nadie reclama es una tarea perdida
+// que alguien va a descubrir cuando el embarque ya salió.
+function barrerVencidas({ asOf = null } = {}) {
+  const hoy = asOf || fecha.hoy();
+  const vencidas = db.prepare(`SELECT * FROM sig_requests
+     WHERE state = 'PENDIENTE' AND due_at IS NOT NULL AND date(due_at) < ?`).all(hoy);
+  if (!vencidas.length) return { ok: true, vencidas: 0 };
+
+  const marcar = db.prepare("UPDATE sig_requests SET state = 'VENCIDA' WHERE id = ?");
+  const avisar = db.prepare(`INSERT INTO authority_notices (user_id, notice_kind, title, body)
+    VALUES (?,?,?,?)`);
+  db.transaction(() => {
+    for (const v of vencidas) {
+      marcar.run(v.id);
+      try {
+        avisar.run(v.requested_by, "FIRMA_VENCIDA",
+          `Venció la solicitud de firma de ${v.entity_type} #${v.entity_id}`,
+          `Se pidió firmar como ${v.requested_role} y no se respondió. ` +
+          `El silencio no firma: vuelva a enviarla o escale.`);
+      } catch (_) { /* el aviso no puede impedir el barrido */ }
+    }
+  })();
+  return { ok: true, vencidas: vencidas.length };
+}
+
+module.exports = {
+  METODOS, REAUTH_VIGENCIA_MS,
+  FIRMABLES, entidadExiste,
+  resumenDe, verificarCargo, firmar, anular, firmasDe, verificarIntegridad,
+  pedirFirma, pendientesDe, firmarSolicitud, rechazarSolicitud, barrerVencidas,
+};

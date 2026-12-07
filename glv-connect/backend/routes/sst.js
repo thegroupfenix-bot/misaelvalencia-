@@ -7,6 +7,7 @@ const db      = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const sst = require("../services/occupationalSafety");
+const fm = require("../services/firmas");
 const { topeLimite, audit, ipDeLaPeticion } = require("./_helpers");
 
 const M = "sst";
@@ -412,25 +413,63 @@ router.put("/assessments/:id/items", requirePerm(M, "EDITAR"), (req, res) => {
 // ─── Firma electrónica ───────────────────────────────────────────────────────
 router.post("/sign", requirePerm(M, "CREAR"), (req, res) => {
   const b = req.body || {};
-  const r = sst.signDocument({
-    entityType: b.entity_type, entityId: b.entity_id, signerRole: b.signer_role,
-    signerName: b.signer_name, signerDocument: b.signer_document,
-    signerPosition: b.signer_position, userId: req.user.id, method: b.method,
-    strokeRef: b.stroke_ref, documentHash: b.document_hash,
-    templateVersion: b.template_version, latitude: b.latitude, longitude: b.longitude,
-    gpsAccuracy: b.gps_accuracy, deviceInfo: b.device_info, ip: clientIp(req),
-  });
-  if (!r.ok) return bad(res, r.error, { detail: r.detail });
+  // ─── GOS-38 · La identidad del firmante sale del usuario autenticado ──────
+  //
+  // Antes esto pasaba `signerName` y `signerRole` TAL COMO VENÍAN DEL CUERPO, y
+  // `userId` era opcional en el servicio. Con eso cualquiera firmaba un permiso
+  // de trabajo en alturas como «Juan Pérez, DIRECTOR» sin ser Juan Pérez ni
+  // director. La tabla cita la Ley 527 y el Decreto 2364 —identidad, vínculo
+  // con el documento, detección de alteración— y la identidad era texto libre.
+  //
+  // `signer_name` del cuerpo YA NO SE USA. El nombre se lee de la base por el
+  // id del usuario autenticado. Si alguien sigue mandándolo, se ignora en
+  // silencio, y eso es a propósito: rechazar la petición rompería a los
+  // clientes que todavía lo manden sin ganar nada, porque el valor ya no entra
+  // a ninguna parte.
+  //
+  // EL PERMISO DE TRABAJO EXIGE CARGO VERIFICADO. En un permiso de alturas la
+  // firma es lo único que separa a alguien de subirse a un andamio. Los demás
+  // formatos admiten un cargo que el sistema no conoce —un contratista que
+  // firma como contratista, un testigo— y ahí queda marcado como no verificado
+  // en lugar de bloquear.
+  const exigeCargoVerificado = b.entity_type === "sst_work_permit";
+
+  const r = fm.firmar({
+    entityType: b.entity_type, entityId: b.entity_id,
+    cargo: b.signer_role,
+    method: b.method, strokeRef: b.stroke_ref, documentHash: b.document_hash,
+    templateVersion: b.template_version,
+    onBehalfOfUserId: b.on_behalf_of_user_id, onBehalfOfName: b.on_behalf_of_name,
+    onBehalfOfDocument: b.on_behalf_of_document,
+    latitude: b.latitude, longitude: b.longitude,
+    gpsAccuracy: b.gps_accuracy, deviceInfo: b.device_info, ip: ipDeLaPeticion(req),
+    reauthAt: b.reauth_at,
+    exigirCargoVerificado: exigeCargoVerificado,
+  }, req.user);
+  if (!r.ok) return bad(res, r.error, { detail: r.detail, ...r });
   // Marca el documento como firmado donde corresponda.
   if (b.entity_type === "sst_ppe_delivery") {
     db.prepare("UPDATE sst_ppe_deliveries SET signed = 1 WHERE id = ?").run(b.entity_id);
   }
-  audit(req, "SST_SIGN", b.entity_type, b.entity_id, { role: b.signer_role, name: b.signer_name });
+  // La auditoría guarda el nombre REAL del firmante, no el que vino en el
+  // cuerpo: si guardara el del cuerpo, el rastro repetiría la mentira que el
+  // arreglo vino a impedir.
+  audit(req, "SST_SIGN", b.entity_type, b.entity_id,
+        { cargo: b.signer_role, firmante: r.firmante,
+          cargo_verificado: r.cargo_verificado });
   return ok(res, r);
 });
 
 router.get("/signatures/:entityType/:entityId", requirePerm(M, "VER"), (req, res) => {
-  return ok(res, { signatures: sst.signaturesOf(req.params.entityType, Number(req.params.entityId)) });
+  // GOS-38 · Devuelve QUIÉN REGISTRÓ la firma, no solo el nombre firmado.
+  //
+  // Era la tercera recomendación de la auditoría de identidad y estaba
+  // abierta: `signaturesOf` ocultaba el `user_id`, así que por la API una
+  // firma fabricada era indistinguible de una legítima. Ahora vienen el
+  // usuario, si el cargo se verificó, a nombre de quién se firmó cuando es
+  // asistida, y si está anulada.
+  return ok(res, { signatures: fm.firmasDe(req.params.entityType,
+                                           Number(req.params.entityId)) });
 });
 
 // ─── Indicadores ─────────────────────────────────────────────────────────────

@@ -469,26 +469,76 @@ test("la firma exige nombre y rol del firmante", () => {
     documentHash: "h" }).error, "SIGNER_ROLE_REQUIRED");
 });
 
-test("la firma guarda identidad, hora y ubicación", async () => {
+// GOS-38 · Estas dos pruebas afirmaban que el NOMBRE DEL FIRMANTE venía del
+// cuerpo de la petición: mandaban `signer_name: "Rosa Díaz"` y comprobaban que
+// se guardara así. Eso ERA el defecto: cualquiera firmaba con el nombre de
+// otro, y en un permiso de alturas eso es la firma que separa a alguien de
+// subirse a un andamio.
+//
+// Ahora el nombre se lee de la base por el id del usuario autenticado, y
+// firmar exige volver a escribir la contraseña.
+const ahoraIso = () => new Date().toISOString();
+
+test("la firma guarda la identidad REAL, la hora y la ubicación", async () => {
   const d = await call("POST", "/sst/ppe", ADMIN, { person_name: "Rosa",
     person_document: "999", items: [{ tipo: "Guantes" }] });
   const r = await call("POST", "/sst/sign", ADMIN, { entity_type: "sst_ppe_delivery",
-    entity_id: d.body.id, signer_role: "TRABAJADOR", signer_name: "Rosa Díaz",
-    signer_document: "999", document_hash: "abc123", latitude: 10.96, longitude: -74.79 });
-  assert.equal(r.status, 200);
+    entity_id: d.body.id, signer_role: "TRABAJADOR",
+    // Se manda un nombre falso a propósito: tiene que ignorarse.
+    signer_name: "Rosa Díaz Falsa",
+    document_hash: "abc123", latitude: 10.96, longitude: -74.79,
+    reauth_at: ahoraIso() });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+
   const sigs = sst.signaturesOf("sst_ppe_delivery", d.body.id);
   assert.equal(sigs.length, 1);
-  assert.equal(sigs[0].signer_name, "Rosa Díaz");
+  assert.notEqual(sigs[0].signer_name, "Rosa Díaz Falsa",
+    "el nombre del cuerpo NO puede llegar a la firma");
   assert.ok(sigs[0].signed_at);
   assert.equal(sigs[0].latitude, 10.96);
+});
+
+test("sin volver a autenticarse no se firma", async () => {
+  // Es lo que distingue una firma de un clic: una sesión abierta en un
+  // computador de patio la usa cualquiera que pase.
+  const d = await call("POST", "/sst/ppe", ADMIN, { person_name: "Ana",
+    person_document: "777", items: [{ tipo: "Botas" }] });
+  const r = await call("POST", "/sst/sign", ADMIN, { entity_type: "sst_ppe_delivery",
+    entity_id: d.body.id, signer_role: "TRABAJADOR", document_hash: "h-sin-reauth" });
+  assert.equal(r.status, 400, JSON.stringify(r.body));
+  assert.equal(r.body.error, "REAUTENTICACION_REQUERIDA");
+});
+
+test("una reautenticación vieja no sirve", async () => {
+  const d = await call("POST", "/sst/ppe", ADMIN, { person_name: "Luis",
+    person_document: "666", items: [{ tipo: "Gafas" }] });
+  const r = await call("POST", "/sst/sign", ADMIN, { entity_type: "sst_ppe_delivery",
+    entity_id: d.body.id, signer_role: "TRABAJADOR", document_hash: "h-vieja",
+    reauth_at: new Date(Date.now() - 10 * 60 * 1000).toISOString() });
+  assert.equal(r.status, 400);
+  assert.equal(r.body.error, "REAUTENTICACION_VENCIDA");
+});
+
+test("un permiso de trabajo EXIGE que el cargo esté verificado", async () => {
+  // En un permiso de alturas la firma es lo único que separa a alguien de
+  // subirse a un andamio, así que ahí no basta con marcar el cargo como no
+  // verificado: se rechaza. Los demás formatos sí admiten un cargo que el
+  // sistema no conoce —un contratista, un testigo— y ahí queda marcado.
+  const r = await call("POST", "/sst/sign", ADMIN, { entity_type: "sst_work_permit",
+    entity_id: 1, signer_role: "INTERVENTOR_EXTERNO_QUE_NO_EXISTE",
+    document_hash: "h-permiso", reauth_at: ahoraIso() });
+  assert.equal(r.status, 400, JSON.stringify(r.body));
+  assert.equal(r.body.error, "CARGO_NO_VERIFICADO");
+  assert.ok(Array.isArray(r.body.sus_cargos),
+    "el error tiene que decir qué cargos SÍ tiene, o no se puede corregir");
 });
 
 test("firmar marca la entrega como firmada", async () => {
   const d = await call("POST", "/sst/ppe", ADMIN, { person_name: "Carlos",
     person_document: "888", items: [{ tipo: "Casco" }] });
   await call("POST", "/sst/sign", ADMIN, { entity_type: "sst_ppe_delivery",
-    entity_id: d.body.id, signer_role: "TRABAJADOR", signer_name: "Carlos Mena",
-    document_hash: "h2" });
+    entity_id: d.body.id, signer_role: "TRABAJADOR",
+    document_hash: "h2", reauth_at: ahoraIso() });
   assert.equal(db.prepare("SELECT signed FROM sst_ppe_deliveries WHERE id = ?").get(d.body.id).signed, 1);
 });
 

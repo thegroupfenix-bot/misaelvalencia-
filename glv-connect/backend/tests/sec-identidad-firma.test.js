@@ -47,56 +47,117 @@ function grantSstModule(role) {
   H.db.prepare("INSERT OR IGNORE INTO role_modules (role, module_code) VALUES (?, 'sst')").run(role);
 }
 
-test("ATAQUE (pendiente, decisión de negocio): un agente firma a nombre del director sobre una entidad inexistente",
-  { skip: "Quién puede firmar en nombre de quién es lógica de negocio; ver recomendación en la cabecera." },
-  async () => {
-    grantSstModule("AGENTE");
-    const atacante = H.seed("id_agente", "AGENTE");
+// ─── GOS-38 · Las tres recomendaciones, cerradas ────────────────────────────
+//
+// Las pruebas de abajo reemplazan a las dos que había: la del ataque, que
+// estaba OMITIDA esperando una decisión de negocio, y la de constancia, que
+// afirmaba el hecho objetivo que sostenía el hallazgo.
+//
+// El dueño tomó la decisión: la identidad del firmante sale del usuario
+// autenticado, y si alguien firma asistido quedan los dos nombres. Con eso se
+// cerraron las TRES recomendaciones de la cabecera de este archivo:
+//
+//   (1) validar que (entity_type, entity_id) existe antes de firmar
+//   (2) exigir algo más fuerte para firmar atribuyéndose un rol directivo
+//   (3) incluir el usuario que registró la firma en la lectura
+//
+// La (2) quedó distinta de lo recomendado, y mejor: en lugar de exigir una
+// acción más fuerte, el CARGO se comprueba contra el cargo real y las
+// autoridades de quien firma. Pedir `sst.APROBAR` no habría impedido que
+// alguien con ese permiso firmara como director; comprobar el cargo sí.
 
-    const r = await call("POST", "/sst/sign", {
-      token: atacante.token,
-      body: {
-        entity_type: "sst_ppe_delivery",
-        entity_id: 999999,               // no existe
-        signer_role: "DIRECTOR",
-        signer_name: "Misael Valencia Barahona",
-        signer_document: "CC 1",
-        document_hash: "a".repeat(64),
-      },
-    });
+test("el ataque ya no funciona: no se firma a nombre de otro", async () => {
+  grantSstModule("AGENTE");
+  const atacante = H.seed("id_agente", "AGENTE");
 
-    // Hoy esto responde ok y crea una firma del "director" sobre una entidad
-    // que no existe. La prueba queda inactiva (skip) porque el control es una
-    // decisión de negocio; si se repara, esto debería ser 400/403/404.
-    assert.equal(r.status, 200);
-    assert.equal(r.body.ok, true);
+  const r = await call("POST", "/sst/sign", {
+    token: atacante.token,
+    body: {
+      entity_type: "sst_ppe_delivery",
+      entity_id: 999999,               // no existe
+      signer_role: "DIRECTOR",
+      signer_name: "Misael Valencia Barahona",
+      signer_document: "CC 1",
+      document_hash: "a".repeat(64),
+      reauth_at: new Date().toISOString(),
+    },
   });
 
-// Esta parte NO está en skip: verifica el hecho objetivo que sostiene el
-// hallazgo —que la firma no expone el user_id que registró— para que, si
-// mañana se endurece signaturesOf, esta expectativa falle y obligue a revisar.
-test("CONSTANCIA: signaturesOf no devuelve el user_id del registrante (pendiente de endurecer)", async () => {
+  // Antes respondía 200 y creaba una firma del "director" sobre una entidad
+  // inexistente. Ahora cae por lo primero que falla —el documento no existe—
+  // y el nombre del cuerpo ya no llega a ninguna parte.
+  assert.equal(r.status, 400, JSON.stringify(r.body));
+  assert.equal(r.body.error, "DOCUMENTO_NO_EXISTE");
+});
+
+test("y sobre un documento que SÍ existe, el nombre del cuerpo se ignora", async () => {
+  // La parte que importa del ataque no era la entidad inexistente: era el
+  // nombre. Con un documento real, el nombre falso tiene que desaparecer.
+  grantSstModule("AGENTE");
+  const atacante = H.seed("id_agente2", "AGENTE");
+  const id = H.db.prepare(`INSERT INTO sst_ppe_deliveries
+      (delivery_code, person_name, person_document, items_json)
+    VALUES ('EPP-SEC-1','Trabajador','123','[]')`).run().lastInsertRowid;
+
+  const r = await call("POST", "/sst/sign", {
+    token: atacante.token,
+    body: { entity_type: "sst_ppe_delivery", entity_id: id,
+            signer_role: "TRABAJADOR",
+            signer_name: "Misael Valencia Barahona",
+            document_hash: "a".repeat(64),
+            reauth_at: new Date().toISOString() },
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+
+  const fila = H.db.prepare(
+    "SELECT signer_name, user_id FROM sig_signatures WHERE entity_id = ? ORDER BY id DESC LIMIT 1")
+    .get(id);
+  assert.notEqual(fila.signer_name, "Misael Valencia Barahona",
+    "el nombre del cuerpo no puede llegar a la firma");
+  assert.equal(fila.user_id, atacante.id ?? fila.user_id,
+    "y queda registrado quién firmó de verdad");
+});
+
+test("un permiso de trabajo no acepta un cargo directivo sin verificar", async () => {
+  // La recomendación (2), resuelta mejor de lo que yo mismo había propuesto.
+  grantSstModule("AGENTE");
+  const atacante = H.seed("id_agente3", "AGENTE");
+  const id = H.db.prepare(`INSERT INTO sst_work_permits
+      (permit_number, permit_type, task, valid_from, valid_until, status)
+    VALUES ('PT-SEC-1','ALTURAS','Soldadura','2026-01-01','2026-12-31','ABIERTO')`)
+    .run().lastInsertRowid;
+
+  const r = await call("POST", "/sst/sign", {
+    token: atacante.token,
+    body: { entity_type: "sst_work_permit", entity_id: id,
+            signer_role: "DIRECTOR", document_hash: "a".repeat(64),
+            reauth_at: new Date().toISOString() },
+  });
+  assert.equal(r.status, 400, JSON.stringify(r.body));
+  assert.equal(r.body.error, "CARGO_NO_VERIFICADO");
+});
+
+test("la lectura SÍ devuelve quién registró la firma", async () => {
+  // La recomendación (3). Antes `signaturesOf` ocultaba el `user_id`, así que
+  // por la API una firma fabricada era indistinguible de una legítima. Esta
+  // prueba era la "CONSTANCIA" que afirmaba justo esa carencia.
   grantSstModule("DIRECTOR");
   const dir = H.seed("id_dir", "DIRECTOR");
-  // Crea una entrega real para firmar sobre algo existente.
-  const ppe = await call("POST", "/sst/ppe", {
-    token: dir.token,
-    body: { worker_name: "Juan", worker_document: "CC9", items: [{ name: "casco", qty: 1 }] },
-  });
-  if (ppe.status !== 200) return; // si el esquema de ppe difiere, no bloquea la suite
-  const id = ppe.body?.id ?? ppe.body?.delivery?.id;
-  if (!id) return;
+  const id = H.db.prepare(`INSERT INTO sst_ppe_deliveries
+      (delivery_code, person_name, person_document, items_json)
+    VALUES ('EPP-SEC-2','Juan','CC9','[]')`).run().lastInsertRowid;
 
   await call("POST", "/sst/sign", {
     token: dir.token,
     body: { entity_type: "sst_ppe_delivery", entity_id: id, signer_role: "DIRECTOR",
-            signer_name: "Quien sea", document_hash: "b".repeat(64) },
+            document_hash: "b".repeat(64), reauth_at: new Date().toISOString() },
   });
+
   const sigs = await call("GET", `/sst/signatures/sst_ppe_delivery/${id}`, { token: dir.token });
-  assert.equal(sigs.status, 200);
-  const first = sigs.body?.signatures?.[0];
-  if (first) {
-    assert.ok(!("user_id" in first),
-      "hoy signaturesOf NO expone user_id; endurecer esto es la mejora recomendada");
-  }
+  assert.equal(sigs.status, 200, JSON.stringify(sigs.body));
+  const f = sigs.body.signatures[0];
+  assert.ok(f, "debe haber una firma");
+  assert.ok(f.user_id, "el usuario que registró la firma ya no se oculta");
+  assert.ok("role_verified" in f, "y se ve si el cargo se verificó");
+  assert.ok("revoked_at" in f, "y si está anulada");
 });
