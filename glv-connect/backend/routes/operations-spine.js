@@ -13,6 +13,7 @@ const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const { bad, audit, send, guard } = require("./_helpers");
 const sp = require("../services/operationSpine");
+const ts = require("../services/tenantScope");
 
 const M = "operations-spine";
 
@@ -22,7 +23,7 @@ router.use(authenticate);
 // Lo primero que mira el gerente desde el móvil: cuántas operaciones hay en
 // cada etapa y cuáles están trabadas.
 router.get("/overview", requirePerm(M, "VER"), guard((req, res) => {
-  res.json({ ok: true, ...sp.overview() });
+  res.json({ ok: true, operations: sp.overview(req.user?.id) });
 }));
 
 router.get("/stages", requirePerm(M, "VER"), guard((req, res) => {
@@ -39,20 +40,35 @@ router.get("/", requirePerm(M, "VER"), guard((req, res) => {
   if (status) { where.push("status = ?"); args.push(status); }
   if (client) { where.push("client_name LIKE ?"); args.push(`%${client}%`); }
 
-  const sql = "SELECT * FROM operations_spine" +
-    (where.length ? ` WHERE ${where.join(" AND ")}` : "") +
-    " ORDER BY opened_at DESC LIMIT ? OFFSET ?";
+  // El alcance de organización va primero y siempre. Se escribe literal para
+  // que el detector de fugas lo vea en el texto de la consulta: si se armara
+  // concatenando un fragmento, el detector no podría distinguir una consulta
+  // filtrada de una que no lo está.
+  const sc = ts.scope(req.user);
+  if (!sc.ok) return res.status(403).json({ ok: false, ...sc });
 
-  const rows = db.prepare(sql).all(...args, Math.min(Number(limit) || 50, 200), Number(offset) || 0);
-  const total = db.prepare("SELECT COUNT(*) n FROM operations_spine" +
-    (where.length ? ` WHERE ${where.join(" AND ")}` : "")).get(...args).n;
+  // El filtro obligatorio va LITERAL en la consulta y solo los filtros
+  // opcionales se concatenan. Así el alcance no se puede omitir por descuido,
+  // y el detector de fugas lo ve en el texto en lugar de tener que confiar en
+  // que una variable lo contiene.
+  const extra = where.length ? ` AND ${where.join(" AND ")}` : "";
+  const scopeArgs = [sc.crossOrg ? 1 : 0, sc.organizationId ?? null];
+
+  const rows = db.prepare(`SELECT * FROM operations_spine
+    WHERE (? = 1 OR organization_id = ?)${extra}
+    ORDER BY opened_at DESC LIMIT ? OFFSET ?`)
+    .all(...scopeArgs, ...args, Math.min(Number(limit) || 50, 200), Number(offset) || 0);
+
+  const total = db.prepare(`SELECT COUNT(*) n FROM operations_spine
+    WHERE (? = 1 OR organization_id = ?)${extra}`)
+    .get(...scopeArgs, ...args).n;
 
   res.json({ ok: true, operations: rows, total });
 }));
 
 // ─── Expediente completo ─────────────────────────────────────────────────────
 router.get("/:id/dossier", requirePerm(M, "VER"), guard((req, res) => {
-  const d = sp.dossier(Number(req.params.id));
+  const d = sp.dossier(Number(req.params.id), req.user?.id);
   if (!d) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
   res.json({ ok: true, ...d });
 }));
@@ -63,7 +79,14 @@ router.get("/:id/readiness/:stage", requirePerm(M, "VER"), guard((req, res) => {
 
 // ─── Abrir ───────────────────────────────────────────────────────────────────
 router.post("/", requirePerm(M, "CREAR"), guard((req, res) => {
-  const r = sp.open({ ...req.body, userId: req.user?.id });
+  // La organización sale del alcance de quien abre, NO del cuerpo de la
+  // petición. Si viniera del cuerpo, cualquiera podría crear una operación
+  // dentro de la organización de otro.
+  const sc = ts.scope(req.user);
+  if (!sc.ok) return res.status(403).json({ ok: false, ...sc });
+
+  const r = sp.open({ ...req.body, organizationId: sc.organizationId,
+                      userId: req.user?.id });
   if (r.ok) audit(req, "OPERACION_ABIERTA", "operations_spine", r.id, { code: r.operation_code });
   send(res, r);
 }));

@@ -2,10 +2,49 @@ const express = require("express");
 const bcrypt = require("bcryptjs");
 const db = require("../db/database");
 const { authenticate } = require("../middleware/auth");
-const { requireAdmin, ALL_ROLES } = require("../middleware/rbac");
+const { requireAdmin, ALL_ROLES, ROLE_LEVEL } = require("../middleware/rbac");
 
 const router = express.Router();
 router.use(authenticate, requireAdmin);
+
+// ─── Nadie concede un privilegio que no tiene ────────────────────────────────
+//
+// Hallazgo de la auditoría de seguridad del 2026-12-07, severidad ALTA.
+//
+// La única salvaguarda que había impedía MODIFICAR a un SUPER_ADMIN existente,
+// pero no impedía ASIGNAR ese rol. Un CORPORATE_ADMIN —que alcanza estas rutas
+// porque está en el conjunto ADMINS— se ascendía a sí mismo con una sola
+// petición:
+//
+//   PATCH /admin/users/<su propio id>   { "role": "SUPER_ADMIN" }
+//
+// Lo que eso rompía no es un permiso suelto. `resolveUserPermissions` concede
+// TODOS los permisos a un SUPER_ADMIN, así que la escalada anulaba de golpe el
+// eje de acciones completo y los veintiún riesgos de segregación de funciones.
+// Y una vez dentro, el atacante ya podía desactivar a los administradores
+// legítimos, porque la salvaguarda vieja se apoyaba en su rol.
+//
+// La regla ahora es general, no un parche para SUPER_ADMIN: un administrador
+// concede roles de su nivel o inferiores, nunca superiores. Eso cubre de paso
+// cualquier rol que se añada en el futuro por encima del suyo.
+function roleGrantDenied(req, role) {
+  if (!role) return null;
+  const actor  = ROLE_LEVEL[req.user?.role] || 0;
+  const target = ROLE_LEVEL[role] || 0;
+  if (target <= actor) return null;
+  return `No puede conceder el rol ${role}: está por encima del suyo.`;
+}
+
+// El intento deja rastro. Importa: una ráfaga de estas filas es la señal de
+// que alguien está probando el control de accesos, y sin registro no hay señal.
+function auditDeniedGrant(req, role, targetId) {
+  try {
+    db.prepare("INSERT INTO audit_log (username, action, ip) VALUES (?, ?, ?)").run(
+      req.user?.username ?? null,
+      `denied_role_grant:${role}:user_${targetId ?? "nuevo"}`,
+      req.ip);
+  } catch { /* la auditoría nunca bloquea la negación */ }
+}
 
 // GET /admin/users — list all users with profile data
 router.get("/users", (req, res) => {
@@ -34,6 +73,14 @@ router.post("/users", (req, res) => {
 
   if (!ALL_ROLES.includes(role)) {
     return res.status(400).json({ error: `Rol inválido. Roles válidos: ${ALL_ROLES.join(", ")}` });
+  }
+
+  // Crear un usuario con un rol superior al propio es la misma escalada por
+  // otra puerta: si no puedo ascender a nadie, creo uno nuevo y entro con él.
+  const negadoAlCrear = roleGrantDenied(req, role);
+  if (negadoAlCrear) {
+    auditDeniedGrant(req, role, null);
+    return res.status(403).json({ error: negadoAlCrear });
   }
 
   const existing = db.prepare("SELECT id FROM users WHERE username = ?").get(username.toLowerCase());
@@ -71,6 +118,14 @@ router.patch("/users/:id", (req, res) => {
 
   if (role && !ALL_ROLES.includes(role)) {
     return res.status(400).json({ error: "Rol inválido" });
+  }
+
+  // Un rol inválido es un 400 —error de quien pide— y una escalada es un 403.
+  // Distinguirlos importa: confundirlos esconde el segundo entre los primeros.
+  const negado = roleGrantDenied(req, role);
+  if (negado) {
+    auditDeniedGrant(req, role, user.id);
+    return res.status(403).json({ error: negado });
   }
 
   db.prepare(`

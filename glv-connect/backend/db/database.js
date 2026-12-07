@@ -3197,3 +3197,9 @@ db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_orde
   if(rid){const a=fid("CARNE_CERTIFICACION"),b=fid("CARNE_LIBERACION");
           if(a) insRF.run(rid,a,"A"); if(b) insRF.run(rid,b,"B");}
 }
+
+// ─── GOS-22 · Multi-organización ─────────────────────────────────────────────
+// La base para alquilar módulos a terceros. Va al final a propósito: necesita
+// que la tabla `modules` ya esté sembrada para poder conceder sus módulos a la
+// organización propia.
+require("./schema/tenancy")(db, safeAlter);

@@ -10,16 +10,25 @@ process.env.JWT_SECRET = "test-spine";
 const db = require("../db/database");
 const sp = require("../services/operationSpine");
 
-function mkUser(u, r) {
-  db.prepare(`INSERT OR IGNORE INTO users (username,password,role,name,email,active)
-              VALUES (?,'x',?,?,?,1)`).run(u, r, u, `${u}@t.local`);
+// Los usuarios llevan organización. No es decoración de la prueba: desde que
+// operations_spine tiene alcance por organización, un usuario sin ella no ve
+// nada —falla cerrado a propósito—, así que una prueba cuyo usuario no tenga
+// organización no probaría la lógica de etapas, probaría el alcance.
+const ORG = db.prepare("SELECT id FROM organizations WHERE code = 'GLV'").get().id;
+
+function mkUser(u, r, orgId = ORG) {
+  db.prepare(`INSERT OR IGNORE INTO users
+    (username,password,role,name,email,active,organization_id)
+    VALUES (?,'x',?,?,?,1,?)`).run(u, r, u, `${u}@t.local`, orgId);
+  db.prepare("UPDATE users SET organization_id = ? WHERE username = ?").run(orgId, u);
   return db.prepare("SELECT id FROM users WHERE username = ?").get(u).id;
 }
 const ANA  = mkUser("sp_ana",  "LOGISTICS");
 const JEFE = mkUser("sp_jefe", "CFO");
 
 const abrir = (over = {}) => sp.open({ clientName: "Agro Caribe SAS",
-  product: "Urea granular", quantity: 15000, userId: ANA, ...over });
+  product: "Urea granular", quantity: 15000, organizationId: ORG,
+  userId: ANA, ...over });
 
 // Completa toda la evidencia obligatoria de una etapa.
 function completarEtapa(opId, stage) {
@@ -47,16 +56,42 @@ test("un tipo de operación inventado se rechaza", () => {
 
 test("abrir crea las ocho etapas con su evidencia", () => {
   const o = abrir();
-  const d = sp.dossier(o.id);
+  const d = sp.dossier(o.id, ANA);
   assert.equal(d.stages.length, 8);
   assert.ok(d.mandatory_total >= 15);
   assert.equal(d.progress_pct, 0);
 });
 
-test("el consecutivo lleva prefijo según el tipo", () => {
-  assert.match(abrir({ operationKind: "IMPORTACION" }).operation_code, /^IMP-\d{4}-\d{5}$/);
-  assert.match(abrir({ operationKind: "EXPORTACION" }).operation_code, /^EXP-\d{4}-\d{5}$/);
-  assert.match(abrir({ operationKind: "GANADO_EN_PIE" }).operation_code, /^GAN-\d{4}-\d{5}$/);
+test("el consecutivo lleva la organización y el tipo en el prefijo", () => {
+  // El código cambió de IMP-2026-00001 a GLV-IMP-2026-00001 cuando la
+  // operación pasó a tener alcance por organización, y por dos razones:
+  //
+  //   1. operation_code es único global. Dos portuarias que abrieran una
+  //      importación el mismo año calcularían las dos IMP-2026-00001 y la
+  //      segunda fallaría al insertar.
+  //   2. Una secuencia global filtra información entre inquilinos: por los
+  //      huecos en su propia numeración, una portuaria deduce cuántas
+  //      operaciones abrió la otra.
+  assert.match(abrir({ operationKind: "IMPORTACION" }).operation_code,
+               /^GLV-IMP-\d{4}-\d{5}$/);
+  assert.match(abrir({ operationKind: "EXPORTACION" }).operation_code,
+               /^GLV-EXP-\d{4}-\d{5}$/);
+  assert.match(abrir({ operationKind: "GANADO_EN_PIE" }).operation_code,
+               /^GLV-GAN-\d{4}-\d{5}$/);
+});
+
+test("cada organización tiene su propia serie, empezando en uno", () => {
+  // Es la consecuencia que importa: la numeración de una no revela la de otra.
+  const otra = db.prepare(
+    "INSERT INTO organizations (code, name, kind) VALUES ('SERIE_X','Portuaria X','OPERADOR_PORTUARIO')").run();
+  const orgX = otra.lastInsertRowid;
+  const userX = mkUser("sp_x", "LOGISTICS", orgX);
+
+  const a = sp.open({ clientName: "Cliente de X", product: "Urea",
+    organizationId: orgX, userId: userX, operationKind: "IMPORTACION" });
+
+  assert.match(a.operation_code, /^SERIE_X-IMP-\d{4}-00001$/,
+    `la serie de una organización nueva empieza en uno: ${a.operation_code}`);
 });
 
 test("la operación nace en la primera etapa y abierta", () => {
@@ -162,7 +197,7 @@ test("los módulos se vinculan a la operación", () => {
     entityId: 1, reference: "TQ-1", userId: ANA });
   sp.link({ operationId: o.id, moduleCode: "control-tower", entity: "dispatch",
     entityId: 1, reference: "DSP-1", userId: ANA });
-  assert.equal(sp.dossier(o.id).links.length, 2);
+  assert.equal(sp.dossier(o.id, ANA).links.length, 2);
 });
 
 test("vincular dos veces la misma pieza no duplica", () => {
@@ -170,12 +205,35 @@ test("vincular dos veces la misma pieza no duplica", () => {
   sp.link({ operationId: o.id, moduleCode: "port-ops", entity: "ticket", entityId: 9, userId: ANA });
   const r = sp.link({ operationId: o.id, moduleCode: "port-ops", entity: "ticket", entityId: 9, userId: ANA });
   assert.equal(r.already_linked, true);
-  assert.equal(sp.dossier(o.id).links.length, 1);
+  assert.equal(sp.dossier(o.id, ANA).links.length, 1);
 });
 
 test("vincular a una operación inexistente se rechaza", () => {
-  assert.equal(sp.link({ operationId: 999999, moduleCode: "x", entity: "y", entityId: 1 }).error,
+  assert.equal(sp.link({ operationId: 999999, moduleCode: "x", entity: "y",
+                         entityId: 1, userId: ANA }).error,
     "OPERATION_NOT_FOUND");
+});
+
+test("vincular sin indicar el usuario falla con un error claro", () => {
+  // Olvidarse del usuario no es "no tiene permiso": es un error de quien
+  // llama. Si devolviera OPERATION_NOT_FOUND el defecto quedaría escondido
+  // entre los casos legítimos de operación inexistente.
+  assert.throws(
+    () => sp.link({ operationId: 1, moduleCode: "x", entity: "y", entityId: 1 }),
+    (e) => e.code === "USER_ID_REQUERIDO");
+});
+
+test("vincular a la operación de otra organización se rechaza igual que si no existiera", () => {
+  // No se responde "existe pero no es tuya": eso ya revelaría que existe.
+  const otra = db.prepare(
+    "INSERT INTO organizations (code, name, kind) VALUES ('VINC_Y','Portuaria Y','OPERADOR_PORTUARIO')").run();
+  const userY = mkUser("sp_y", "LOGISTICS", otra.lastInsertRowid);
+
+  const mia = abrir();
+  const r = sp.link({ operationId: mia.id, moduleCode: "port-ops",
+                      entity: "weight_ticket", entityId: 77, userId: userY });
+
+  assert.equal(r.error, "OPERATION_NOT_FOUND");
 });
 
 test("todos los módulos operativos pueden vincularse", () => {
@@ -184,7 +242,7 @@ test("todos los módulos operativos pueden vincularse", () => {
                    "einvoicing", "client-reports", "doc-support"];
   modulos.forEach((m, i) => sp.link({ operationId: o.id, moduleCode: m,
     entity: `e_${m}`, entityId: i + 1, userId: ANA }));
-  assert.equal(sp.dossier(o.id).links.length, modulos.length);
+  assert.equal(sp.dossier(o.id, ANA).links.length, modulos.length);
 });
 
 // ─── Cierre ──────────────────────────────────────────────────────────────────
@@ -241,25 +299,25 @@ test("una operación cerrada no avanza", () => {
 test("el expediente calcula el avance sobre lo obligatorio", () => {
   const o = abrir();
   completarEtapa(o.id, "CLIENTE_KYC");
-  const d = sp.dossier(o.id);
+  const d = sp.dossier(o.id, ANA);
   assert.ok(d.progress_pct > 0 && d.progress_pct < 100);
   assert.equal(d.mandatory_provided, 2);
 });
 
 test("el expediente dice si la etapa actual puede avanzar", () => {
   const o = abrir();
-  assert.equal(sp.dossier(o.id).current_stage_ready, false);
+  assert.equal(sp.dossier(o.id, ANA).current_stage_ready, false);
   completarEtapa(o.id, "CLIENTE_KYC");
-  assert.equal(sp.dossier(o.id).current_stage_ready, true);
+  assert.equal(sp.dossier(o.id, ANA).current_stage_ready, true);
 });
 
 test("el expediente de una operación inexistente es nulo", () => {
-  assert.equal(sp.dossier(999999), null);
+  assert.equal(sp.dossier(999999, ANA), null);
 });
 
 test("el panorama muestra qué operación está bloqueada y por qué", () => {
   const o = abrir({ clientName: "Bloqueada SA" });
-  const v = sp.overview().find(x => x.id === o.id);
+  const v = sp.overview(ANA).find(x => x.id === o.id);
   assert.equal(v.blocked, true);
   assert.ok(v.missing.length >= 1);
 });
@@ -267,14 +325,14 @@ test("el panorama muestra qué operación está bloqueada y por qué", () => {
 test("el panorama cuenta los días abiertos", () => {
   const o = abrir();
   db.prepare("UPDATE operations_spine SET opened_at = datetime('now','-20 days') WHERE id = ?").run(o.id);
-  const v = sp.overview().find(x => x.id === o.id);
+  const v = sp.overview(ANA).find(x => x.id === o.id);
   assert.ok(v.days_open >= 19);
 });
 
 test("una operación cerrada no aparece en el panorama", () => {
   const o = abrir();
   db.prepare("UPDATE operations_spine SET status = 'CERRADA' WHERE id = ?").run(o.id);
-  assert.ok(!sp.overview().some(x => x.id === o.id));
+  assert.ok(!sp.overview(ANA).some(x => x.id === o.id));
 });
 
 // ─── Vínculo de los módulos en la base ───────────────────────────────────────

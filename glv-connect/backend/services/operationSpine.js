@@ -8,6 +8,7 @@
 // y nadie podía responder "qué falta para cerrar" sin abrir ocho pantallas.
 
 const db = require("../db/database");
+const ts = require("./tenantScope");
 
 const STAGES = ["CLIENTE_KYC", "COTIZACION", "CONTRATO", "COMPRA",
                 "LOGISTICA", "ENTREGA", "COSTOS", "CIERRE"];
@@ -15,15 +16,67 @@ const STAGES = ["CLIENTE_KYC", "COTIZACION", "CONTRATO", "COMPRA",
 const OPERATION_KINDS = ["IMPORTACION", "EXPORTACION", "VENTA_NACIONAL",
                          "ARMADOR", "TRANSITO", "GANADO_EN_PIE"];
 
-function nextCode(kind = "IMPORTACION") {
+// El consecutivo es POR ORGANIZACIÓN y el código la lleva en el prefijo.
+//
+// Dos cosas obligaban a esto, y las dos las sacó a la luz el detector:
+//
+//   1. `operation_code` es único global. Dos portuarias que abrieran una
+//      importación el mismo año calcularían las dos IMP-2026-00001 y la
+//      segunda fallaría al insertar.
+//   2. Una secuencia global filtra información entre inquilinos: por los
+//      huecos en su propia numeración, una portuaria deduce cuántas
+//      operaciones abrió la otra.
+//
+// Con el código de la organización en el prefijo cada una tiene su serie
+// independiente y la unicidad global se conserva sin rehacer la tabla.
+function nextCode(kind = "IMPORTACION", organizationId = null) {
   const year = new Date().getFullYear();
   const prefix = { IMPORTACION: "IMP", EXPORTACION: "EXP", VENTA_NACIONAL: "VTA",
                    ARMADOR: "ARM", TRANSITO: "TRA", GANADO_EN_PIE: "GAN" }[kind] || "OPE";
+
+  const org = organizationId == null ? null
+    : db.prepare("SELECT code FROM organizations WHERE id = ?").get(organizationId);
+  const orgCode = org ? org.code : "SIN_ORG";
+
+  const serie = `${orgCode}-${prefix}-${year}-`;
   const last = db.prepare(
-    "SELECT operation_code FROM operations_spine WHERE operation_code LIKE ? ORDER BY operation_code DESC LIMIT 1")
-    .get(`${prefix}-${year}-%`);
+    `SELECT operation_code FROM operations_spine
+      WHERE operation_code LIKE ? AND (? = 1 OR organization_id = ?)
+      ORDER BY operation_code DESC LIMIT 1`)
+    .get(`${serie}%`, 0, organizationId);
+
   const n = last ? Number(String(last.operation_code).split("-").pop()) + 1 : 1;
-  return `${prefix}-${year}-${String(n).padStart(5, "0")}`;
+  return `${serie}${String(n).padStart(5, "0")}`;
+}
+
+// ─── Alcance de organización ─────────────────────────────────────────────────
+//
+// Toda consulta sobre operations_spine lo lleva. La columna existía desde que
+// se creó la columna vertebral y NINGUNA consulta la filtraba: diez sitios. Es
+// exactamente la ilusión de aislamiento que el detector de fugas encontró, y
+// estaba en código recién escrito.
+//
+// El filtro se escribe LITERAL en el SQL, con esta forma:
+//
+//   AND (? = 1 OR organization_id = ?)
+//
+// El primer parámetro es la marca de operador de plataforma. Podría resolverse
+// concatenando el fragmento, pero entonces `organization_id` no aparecería en
+// el literal y el detector de fugas no vería el filtro. Que el filtro sea
+// visible en el texto de la consulta es lo que mantiene honesto al detector.
+function scopeOf(userId) {
+  // Falta el usuario: eso NO es una decisión de acceso, es que quien llama se
+  // olvidó de pasarlo. Devolver "sin alcance" lo volvería indistinguible de
+  // "no tiene permiso", y en `dossier` indistinguible de "no existe": el
+  // llamador recibiría null y lo leería como un 404. Mejor ruidoso.
+  if (userId == null) {
+    throw new ts.TenantError("USER_ID_REQUERIDO",
+      "Las funciones con alcance de organización necesitan el id del usuario. " +
+      "Sin él no se puede resolver qué puede ver, y devolver vacío escondería el error.");
+  }
+  const s = ts.scope({ id: userId });
+  if (!s.ok) return s;
+  return { ok: true, cross: s.crossOrg ? 1 : 0, orgId: s.organizationId ?? null };
 }
 
 // Abrir una operación crea sus ocho etapas con la evidencia que cada una exige.
@@ -36,7 +89,7 @@ function open({ operationKind = "IMPORTACION", clientName, product, quantity, uo
   }
   if (!clientName) return { ok: false, error: "CLIENT_NAME_REQUIRED" };
 
-  const code = nextCode(operationKind);
+  const code = nextCode(operationKind, organizationId ?? null);
   const id = db.transaction(() => {
     const info = db.prepare(`INSERT INTO operations_spine
       (operation_code, organization_id, operation_kind, business_line, client_name,
@@ -88,7 +141,12 @@ function stageReadiness(operationId, stageCode) {
 
 // Avanzar exige que la etapa actual tenga toda su evidencia obligatoria.
 function advance({ operationId, userId }) {
-  const op = db.prepare("SELECT * FROM operations_spine WHERE id = ?").get(operationId);
+  const sc = scopeOf(userId);
+  if (!sc.ok) return { ok: false, ...sc };
+
+  const op = db.prepare(
+    "SELECT * FROM operations_spine WHERE id = ? AND (? = 1 OR organization_id = ?)")
+    .get(operationId, sc.cross, sc.orgId);
   if (!op) return { ok: false, error: "OPERATION_NOT_FOUND" };
   if (op.status !== "ABIERTA") return { ok: false, error: "OPERATION_NOT_OPEN", status: op.status };
 
@@ -113,8 +171,9 @@ function advance({ operationId, userId }) {
                 WHERE operation_id = ? AND stage_code = ?`).run(operationId, op.stage);
     db.prepare(`UPDATE operation_stages SET status = 'EN_CURSO', started_at = datetime('now')
                 WHERE operation_id = ? AND stage_code = ?`).run(operationId, next);
-    db.prepare("UPDATE operations_spine SET stage = ?, updated_at = datetime('now') WHERE id = ?")
-      .run(next, operationId);
+    db.prepare(`UPDATE operations_spine SET stage = ?, updated_at = datetime('now')
+                WHERE id = ? AND (? = 1 OR organization_id = ?)`)
+      .run(next, operationId, sc.cross, sc.orgId);
     db.prepare(`INSERT INTO operation_log (operation_id, event_kind, stage_code, detail, user_id)
                 VALUES (?,'AVANCE',?,?,?)`).run(operationId, next,
       `De ${op.stage} a ${next}`, userId ?? null);
@@ -145,7 +204,12 @@ function provideEvidence({ operationId, stageCode, evidenceKind, sourceModule,
 
 // Vincula lo que produce un módulo con la operación.
 function link({ operationId, moduleCode, entity, entityId, reference, userId }) {
-  const op = db.prepare("SELECT id FROM operations_spine WHERE id = ?").get(operationId);
+  const sc = scopeOf(userId);
+  if (!sc.ok) return { ok: false, ...sc };
+
+  const op = db.prepare(
+    "SELECT id FROM operations_spine WHERE id = ? AND (? = 1 OR organization_id = ?)")
+    .get(operationId, sc.cross, sc.orgId);
   if (!op) return { ok: false, error: "OPERATION_NOT_FOUND" };
   try {
     db.prepare(`INSERT INTO operation_links
@@ -160,8 +224,13 @@ function link({ operationId, moduleCode, entity, entityId, reference, userId }) 
 }
 
 // El expediente: todo lo que la operación produjo, de todos los módulos.
-function dossier(operationId) {
-  const op = db.prepare("SELECT * FROM operations_spine WHERE id = ?").get(operationId);
+function dossier(operationId, userId) {
+  const sc = scopeOf(userId);
+  if (!sc.ok) return null;  // sin alcance no hay expediente
+
+  const op = db.prepare(
+    "SELECT * FROM operations_spine WHERE id = ? AND (? = 1 OR organization_id = ?)")
+    .get(operationId, sc.cross, sc.orgId);
   if (!op) return null;
 
   const stages = db.prepare(
@@ -196,7 +265,12 @@ function dossier(operationId) {
 
 // Cerrar exige que TODAS las etapas tengan su evidencia obligatoria.
 function close({ operationId, userId, userRole }) {
-  const op = db.prepare("SELECT * FROM operations_spine WHERE id = ?").get(operationId);
+  const sc = scopeOf(userId);
+  if (!sc.ok) return { ok: false, ...sc };
+
+  const op = db.prepare(
+    "SELECT * FROM operations_spine WHERE id = ? AND (? = 1 OR organization_id = ?)")
+    .get(operationId, sc.cross, sc.orgId);
   if (!op) return { ok: false, error: "OPERATION_NOT_FOUND" };
   if (op.status === "CERRADA") return { ok: false, error: "ALREADY_CLOSED" };
   if (op.stage !== "CIERRE") return { ok: false, error: "NOT_IN_FINAL_STAGE", stage: op.stage };
@@ -216,7 +290,9 @@ function close({ operationId, userId, userRole }) {
 
   db.transaction(() => {
     db.prepare(`UPDATE operations_spine SET status = 'CERRADA', closed_at = datetime('now'),
-      updated_at = datetime('now') WHERE id = ?`).run(operationId);
+      updated_at = datetime('now')
+      WHERE id = ? AND (? = 1 OR organization_id = ?)`)
+      .run(operationId, sc.cross, sc.orgId);
     db.prepare(`UPDATE operation_stages SET status = 'COMPLETADA', completed_at = datetime('now')
       WHERE operation_id = ? AND stage_code = 'CIERRE'`).run(operationId);
     db.prepare(`INSERT INTO operation_log (operation_id, event_kind, detail, user_id)
@@ -227,8 +303,14 @@ function close({ operationId, userId, userRole }) {
 }
 
 // Panorama: dónde está atascada cada operación.
-function overview() {
-  const ops = db.prepare("SELECT * FROM operations_spine WHERE status = 'ABIERTA'").all();
+function overview(userId) {
+  const sc = scopeOf(userId);
+  if (!sc.ok) return [];  // sin alcance no se devuelve nada, nunca todo
+
+  const ops = db.prepare(
+    `SELECT * FROM operations_spine
+      WHERE status = 'ABIERTA' AND (? = 1 OR organization_id = ?)`)
+    .all(sc.cross, sc.orgId);
   return ops.map(o => {
     const r = stageReadiness(o.id, o.stage);
     return {

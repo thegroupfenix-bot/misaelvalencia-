@@ -1,0 +1,501 @@
+"use strict";
+// Aislamiento entre organizaciones.
+//
+// El propietario va a alquilar módulos a empresas portuarias. Cada una es una
+// organización que no puede ver los datos de otra. Estas pruebas existen para
+// que esa frase sea verificable y no una intención.
+//
+// La prueba más importante del archivo no comprueba datos: es el DETECTOR DE
+// FUGAS, que lee el código y encuentra consultas sobre tablas con alcance que
+// no filtran por organización. Importa más que las demás porque una columna
+// sin filtro que la respete crea la ilusión de aislamiento, y nadie verifica
+// lo que cree resuelto.
+
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+process.env.DB_PATH = ":memory:";
+process.env.JWT_SECRET = "test-tenancy";
+
+const db = require("../db/database");
+const ts = require("../services/tenantScope");
+
+// ─────────────────────────────────────────────────────────────────────────────
+// EL DETECTOR DE FUGAS
+// ─────────────────────────────────────────────────────────────────────────────
+
+const RAIZ = path.join(__dirname, "..");
+
+// Archivos que legítimamente consultan sin filtrar, con el motivo. Cada
+// entrada es una excepción razonada, no una forma de silenciar el detector.
+const EXENTOS = {
+  "services/tenantScope.js":
+    "Es el módulo que implementa el alcance: resuelve la organización de una fila.",
+  "db/database.js":
+    "Esquema y siembra. Corre antes de que exista un usuario que preguntar.",
+  "services/backup.js":
+    "Respaldo de la base completa: por definición abarca todas las organizaciones.",
+};
+
+function archivosJs(dir) {
+  const out = [];
+  for (const e of fs.readdirSync(path.join(RAIZ, dir), { withFileTypes: true })) {
+    if (e.isDirectory()) out.push(...archivosJs(path.join(dir, e.name)));
+    else if (e.name.endsWith(".js")) out.push(path.join(dir, e.name));
+  }
+  return out;
+}
+
+// Extrae las sentencias SQL de un archivo JavaScript. No es un analizador de
+// SQL: busca literales que contengan las palabras clave y basta.
+function sqlDe(fuente) {
+  const out = [];
+  // Literales de plantilla y cadenas con comillas simples o dobles.
+  const re = /`([^`]*)`|"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'/g;
+  let m;
+  while ((m = re.exec(fuente)) !== null) {
+    const txt = m[1] ?? m[2] ?? m[3] ?? "";
+    if (/\b(SELECT|UPDATE|DELETE\s+FROM|INSERT\s+INTO)\b/i.test(txt)) {
+      // La posición sirve para reportar la línea.
+      out.push({ sql: txt, index: m.index });
+    }
+  }
+  return out;
+}
+
+function lineaDe(fuente, index) {
+  return fuente.slice(0, index).split("\n").length;
+}
+
+// Tablas que una sentencia toca en FROM, JOIN, UPDATE o DELETE FROM.
+function tablasDe(sql) {
+  const out = new Set();
+  const re = /\b(?:FROM|JOIN|UPDATE|INTO)\s+([a-zA-Z_][a-zA-Z0-9_]*)/gi;
+  let m;
+  while ((m = re.exec(sql)) !== null) out.add(m[1].toLowerCase());
+  return out;
+}
+
+function detectarFugas() {
+  const fugas = [];
+  const dirs = ["routes", "services", "db"];
+
+  for (const dir of dirs) {
+    for (const rel of archivosJs(dir)) {
+      const norm = rel.split(path.sep).join("/");
+      if (EXENTOS[norm]) continue;
+
+      const fuente = fs.readFileSync(path.join(RAIZ, rel), "utf8");
+
+      for (const { sql, index } of sqlDe(fuente)) {
+        const tablas = [...tablasDe(sql)].filter(t => ts.ORG_SCOPED.has(t));
+        if (!tablas.length) continue;
+
+        // Un INSERT no necesita WHERE, pero sí necesita poner la columna.
+        const esInsert = /^\s*INSERT\s+(OR\s+\w+\s+)?INTO/i.test(sql);
+        const mencionaAlcance = /organization_id/i.test(sql);
+
+        if (!mencionaAlcance) {
+          fugas.push({
+            archivo: norm,
+            linea: lineaDe(fuente, index),
+            tablas,
+            tipo: esInsert ? "INSERT sin organization_id" : "consulta sin filtro de organización",
+            sql: sql.replace(/\s+/g, " ").trim().slice(0, 120),
+          });
+        }
+      }
+    }
+  }
+  return fugas;
+}
+
+test("DETECTOR DE FUGAS: ninguna consulta toca una tabla con alcance sin filtrarla", () => {
+  // Esta es la prueba que hace seguro agregar organization_id tabla por tabla.
+  // Mientras pase, cada tabla en ORG_SCOPED está filtrada en todas sus
+  // consultas. Cuando falle, dirá exactamente dónde.
+  //
+  // El analizador es estático y por tanto imperfecto: no sigue SQL construido
+  // en trozos ni consultas armadas en tiempo de ejecución. No sustituye a las
+  // pruebas de aislamiento de más abajo; las complementa encontrando lo que
+  // esas no pueden, que es el sitio olvidado.
+  const fugas = detectarFugas();
+
+  const detalle = fugas.map(f =>
+    `  ${f.archivo}:${f.linea}  [${f.tablas.join(", ")}]  ${f.tipo}\n    ${f.sql}`
+  ).join("\n");
+
+  assert.equal(fugas.length, 0,
+    `${fugas.length} consulta(s) sin filtro de organización:\n${detalle}`);
+});
+
+test("el detector encuentra una fuga de verdad cuando la hay", () => {
+  // Un detector que nunca encuentra nada no prueba que no haya fugas: prueba
+  // que no sabe buscar. Se verifica con una consulta deliberadamente mala.
+  const malo = 'db.prepare("SELECT * FROM operations_spine WHERE stage = ?")';
+  const sqls = sqlDe(malo);
+  assert.equal(sqls.length, 1);
+
+  const tablas = [...tablasDe(sqls[0].sql)];
+  assert.ok(tablas.includes("operations_spine"));
+  assert.ok(!/organization_id/i.test(sqls[0].sql),
+    "esta consulta no filtra, y el detector debe notarlo");
+});
+
+test("el detector reconoce el filtro cuando sí está", () => {
+  const bueno = 'db.prepare("SELECT * FROM operations_spine WHERE organization_id = ?")';
+  const sqls = sqlDe(bueno);
+  assert.ok(/organization_id/i.test(sqls[0].sql));
+});
+
+test("cada tabla con alcance tiene de verdad la columna", () => {
+  // Registrar una tabla en ORG_SCOPED sin que tenga la columna haría que el
+  // detector la declare cubierta y que assertOwned falle en ejecución.
+  for (const t of ts.ORG_SCOPED) {
+    const cols = db.prepare(`PRAGMA table_info(${t})`).all().map(c => c.name);
+    assert.ok(cols.includes("organization_id"),
+      `${t} está en ORG_SCOPED y no tiene la columna organization_id`);
+  }
+});
+
+test("las tablas declaradas globales existen y no están también con alcance", () => {
+  for (const t of Object.keys(ts.GLOBAL_TABLES)) {
+    const existe = db.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?").get(t);
+    assert.ok(existe, `${t} se declara global y no existe`);
+    assert.ok(!ts.ORG_SCOPED.has(t), `${t} está declarada global y con alcance a la vez`);
+  }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// AISLAMIENTO CON DATOS
+// ─────────────────────────────────────────────────────────────────────────────
+
+let ORG_A, ORG_B, GLV;
+let userA, userB, userSinOrg, userPlataforma;
+let opA, opB;
+
+function seedUser(username, role, orgId, platform = 0) {
+  db.prepare(`INSERT OR IGNORE INTO users
+    (username, password, role, name, email, active, organization_id, platform_operator)
+    VALUES (?,'x',?,?,?,1,?,?)`)
+    .run(username, role, username, `${username}@test.local`, orgId, platform);
+  const u = db.prepare("SELECT id, username, role FROM users WHERE username = ?").get(username);
+  db.prepare("UPDATE users SET organization_id = ?, platform_operator = ? WHERE id = ?")
+    .run(orgId, platform, u.id);
+  return u;
+}
+
+before(() => {
+  GLV = db.prepare("SELECT id FROM organizations WHERE code = 'GLV'").get().id;
+
+  const a = ts.createOrganization({ code: "PUERTO_A", name: "Sociedad Portuaria A",
+    country: "CO", kind: "OPERADOR_PORTUARIO" });
+  const b = ts.createOrganization({ code: "PUERTO_B", name: "Sociedad Portuaria B",
+    country: "CO", kind: "OPERADOR_PORTUARIO" });
+  ORG_A = a.id; ORG_B = b.id;
+
+  userA = seedUser("t_a", "SUPER_ADMIN", ORG_A);
+  userB = seedUser("t_b", "SUPER_ADMIN", ORG_B);
+  userSinOrg = seedUser("t_sin", "SUPER_ADMIN", null);
+  userPlataforma = seedUser("t_plat", "DIRECTOR", GLV, 1);
+
+  const ins = db.prepare(`INSERT INTO operations_spine
+    (operation_code, organization_id, client_name, product, created_by)
+    VALUES (?,?,?,?,?)`);
+  opA = ins.run("OP-A-1", ORG_A, "Cliente de A", "Fertilizante", userA.id).lastInsertRowid;
+  opB = ins.run("OP-B-1", ORG_B, "Cliente de B", "Cordero", userB.id).lastInsertRowid;
+});
+
+test("cada organización ve su propia operación", () => {
+  const a = ts.assertOwned(userA, "operations_spine", opA);
+  assert.equal(a.ok, true, JSON.stringify(a));
+  const b = ts.assertOwned(userB, "operations_spine", opB);
+  assert.equal(b.ok, true);
+});
+
+test("una organización NO ve la operación de otra", () => {
+  const r = ts.assertOwned(userA, "operations_spine", opB);
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "NOT_FOUND");
+});
+
+test("el cruce responde NOT_FOUND y no FORBIDDEN, a propósito", () => {
+  // Un 403 confirma que el registro existe, y eso ya es información que no
+  // corresponde: un competidor podría recorrer identificadores y saber cuántas
+  // operaciones tiene el otro.
+  const r = ts.assertOwned(userB, "operations_spine", opA);
+  assert.equal(r.error, "NOT_FOUND");
+  assert.notEqual(r.error, "FORBIDDEN");
+});
+
+test("SUPER_ADMIN de una portuaria NO cruza organizaciones", () => {
+  // Es la confusión más probable y la más caras de este modelo: el eje de
+  // permisos dice QUÉ puede hacer; el eje de inquilino, SOBRE QUÉ DATOS. El
+  // administrador de una portuaria que alquila módulos es administrador de su
+  // organización, no de la plataforma.
+  assert.equal(userA.role, "SUPER_ADMIN");
+  const s = ts.scope(userA);
+  assert.equal(s.ok, true);
+  assert.equal(s.crossOrg, false, "un SUPER_ADMIN de inquilino no debe cruzar");
+  assert.equal(ts.assertOwned(userA, "operations_spine", opB).ok, false);
+});
+
+test("el operador de plataforma sí cruza, y queda marcado", () => {
+  const s = ts.scope(userPlataforma);
+  assert.equal(s.ok, true);
+  assert.equal(s.crossOrg, true);
+  // Marcado en el resultado para que quien audite sepa que la consulta no
+  // estuvo acotada.
+  assert.equal(ts.assertOwned(userPlataforma, "operations_spine", opA).crossOrg, true);
+  assert.equal(ts.assertOwned(userPlataforma, "operations_spine", opB).ok, true);
+});
+
+test("el operador de plataforma es una columna aparte, no un rol", () => {
+  // Si fuera un rol, cualquier portuaria que crease un usuario con ese rol
+  // cruzaría la frontera.
+  const cols = db.prepare("PRAGMA table_info(users)").all().map(c => c.name);
+  assert.ok(cols.includes("platform_operator"));
+  assert.ok(cols.includes("organization_id"));
+  // Y empieza apagada para todos menos para quien se marque explícitamente.
+  const n = db.prepare("SELECT COUNT(*) n FROM users WHERE platform_operator = 1").get().n;
+  assert.equal(n, 1, "solo el usuario de prueba debería estar marcado");
+});
+
+// ─── Fallar cerrado ──────────────────────────────────────────────────────────
+
+test("un usuario sin organización no ve nada, no ve todo", () => {
+  // La alternativa —devolver todo cuando el alcance es dudoso— convierte un
+  // error de configuración en una fuga entre clientes.
+  const s = ts.scope(userSinOrg);
+  assert.equal(s.ok, false);
+  assert.equal(s.error, "USUARIO_SIN_ORGANIZACION");
+  assert.match(s.detail, /no es un administrador/);
+
+  assert.equal(ts.assertOwned(userSinOrg, "operations_spine", opA).ok, false);
+  assert.equal(ts.assertOwned(userSinOrg, "operations_spine", opB).ok, false);
+});
+
+test("la base impide asignar una organización que no existe", () => {
+  // Se intentó probar la rama ORGANIZACION_INEXISTENTE de scope() y resultó
+  // inalcanzable: la clave externa de users.organization_id lo impide antes.
+  //
+  // Eso es una garantía más fuerte que la comprobación en código, así que se
+  // prueba la garantía. La rama defensiva se conserva porque la clave externa
+  // podría estar desactivada en otro despliegue, pero mientras esté activa es
+  // la base la que sostiene el invariante.
+  assert.equal(db.prepare("PRAGMA foreign_keys").get().foreign_keys, 1,
+    "las claves externas deben estar activas: sostienen este invariante");
+
+  assert.throws(() => {
+    db.prepare(`INSERT INTO users
+      (username, password, role, name, email, active, organization_id)
+      VALUES ('t_fantasma','x','SUPER_ADMIN','f','f@test.local',1,99999)`).run();
+  }, /FOREIGN KEY/);
+});
+
+test("tampoco se puede borrar una organización con usuarios dentro", () => {
+  // El otro lado del mismo invariante: si se pudiera borrar, sus usuarios
+  // quedarían apuntando al vacío.
+  assert.throws(() => {
+    db.prepare("DELETE FROM organizations WHERE id = ?").run(ORG_A);
+  }, /FOREIGN KEY/);
+});
+
+test("una organización suspendida no ve nada", () => {
+  db.prepare("UPDATE organizations SET status = 'SUSPENDIDA' WHERE id = ?").run(ORG_B);
+  try {
+    const s = ts.scope(userB);
+    assert.equal(s.ok, false);
+    assert.equal(s.error, "ORGANIZACION_NO_ACTIVA");
+    assert.equal(s.status, "SUSPENDIDA");
+    // Y tampoco ve lo suyo: suspendida es suspendida.
+    assert.equal(ts.assertOwned(userB, "operations_spine", opB).ok, false);
+  } finally {
+    db.prepare("UPDATE organizations SET status = 'ACTIVA' WHERE id = ?").run(ORG_B);
+  }
+});
+
+test("un usuario inactivo no tiene alcance", () => {
+  db.prepare("UPDATE users SET active = 0 WHERE id = ?").run(userA.id);
+  try {
+    const s = ts.scope(userA);
+    assert.equal(s.ok, false);
+    assert.equal(s.error, "USUARIO_SIN_ALCANCE");
+  } finally {
+    db.prepare("UPDATE users SET active = 1 WHERE id = ?").run(userA.id);
+  }
+});
+
+test("sin usuario no hay alcance", () => {
+  for (const u of [null, undefined, {}, { id: null }]) {
+    assert.equal(ts.scope(u).ok, false, `falló con ${JSON.stringify(u)}`);
+  }
+});
+
+test("la organización se lee de la base, no del token", () => {
+  // Igual que linked_client_id en middleware/auth.js, y por la misma razón: si
+  // a un usuario se le retira la organización, debe surtir efecto de inmediato
+  // y no cuando expire su sesión.
+  const tokenMentiroso = { id: userA.id, username: "t_a", role: "SUPER_ADMIN",
+                           organization_id: ORG_B, platform_operator: 1 };
+  const s = ts.scope(tokenMentiroso);
+  assert.equal(s.organizationId, ORG_A, "debe ganar la base, no el token");
+  assert.equal(s.crossOrg, false, "platform_operator del token no debe surtir efecto");
+});
+
+// ─── Filtro para consultas ───────────────────────────────────────────────────
+
+test("filterFor devuelve el fragmento de WHERE y su argumento", () => {
+  const f = ts.filterFor(userA);
+  assert.equal(f.ok, true);
+  assert.equal(f.sql, "organization_id = ?");
+  assert.deepEqual(f.args, [ORG_A]);
+
+  const con = ts.filterFor(userA, { alias: "o" });
+  assert.equal(con.sql, "o.organization_id = ?");
+});
+
+test("el filtro aplicado de verdad separa los datos", () => {
+  const f = ts.filterFor(userA);
+  const filas = db.prepare(
+    `SELECT operation_code FROM operations_spine WHERE ${f.sql}`).all(...f.args);
+  const codes = filas.map(r => r.operation_code);
+  assert.ok(codes.includes("OP-A-1"));
+  assert.ok(!codes.includes("OP-B-1"), "A no debería ver la operación de B");
+});
+
+test("el operador de plataforma recibe un filtro vacío, y eso es correcto", () => {
+  const f = ts.filterFor(userPlataforma);
+  assert.equal(f.ok, true);
+  assert.equal(f.sql, "");
+  assert.equal(f.crossOrg, true);
+});
+
+test("sin alcance no hay filtro que aplicar", () => {
+  const f = ts.filterFor(userSinOrg);
+  assert.equal(f.ok, false);
+});
+
+// ─── Registro de intentos ────────────────────────────────────────────────────
+
+test("el intento de cruzar queda registrado", () => {
+  const antes = ts.recentDenials({ limit: 500 }).length;
+  ts.assertOwned(userA, "operations_spine", opB, { ip: "203.0.113.9" });
+  const despues = ts.recentDenials({ limit: 500 });
+
+  assert.ok(despues.length > antes);
+  const d = despues[0];
+  assert.equal(d.reason, "OTRA_ORGANIZACION");
+  assert.equal(d.user_org_id, ORG_A);
+  assert.equal(d.target_org_id, ORG_B);
+  assert.equal(d.entity, "operations_spine");
+  assert.equal(d.ip, "203.0.113.9");
+});
+
+test("registrar una tabla que no está en ORG_SCOPED falla en lugar de pasar", () => {
+  // Si assertOwned aceptara cualquier tabla, filtraría por una columna que no
+  // existe y la consulta reventaría en ejecución. Mejor fallar claro.
+  assert.throws(() => ts.assertOwned(userA, "clients", 1),
+    (e) => e.code === "TABLA_SIN_ALCANCE");
+});
+
+// ─── Suscripción de módulos: lo que se cobra ─────────────────────────────────
+
+test("un módulo no contratado no se abre", () => {
+  const r = ts.moduleActive({ organizationId: ORG_A, moduleCode: "meat-export" });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "MODULO_NO_CONTRATADO");
+});
+
+test("un módulo contratado y vigente se abre", () => {
+  assert.equal(ts.grantModule({ organizationId: ORG_A, moduleCode: "port-ops",
+    validFrom: "2026-01-01", validUntil: "2027-12-31" }).ok, true);
+
+  const r = ts.moduleActive({ organizationId: ORG_A, moduleCode: "port-ops",
+                              asOf: "2026-12-07" });
+  assert.equal(r.ok, true);
+});
+
+test("una suscripción vencida no abre el módulo", () => {
+  ts.grantModule({ organizationId: ORG_A, moduleCode: "tariffs",
+    validUntil: "2026-01-31" });
+  const r = ts.moduleActive({ organizationId: ORG_A, moduleCode: "tariffs",
+                              asOf: "2026-12-07" });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "SUSCRIPCION_VENCIDA");
+  assert.equal(r.valid_until, "2026-01-31");
+});
+
+test("una suscripción que aún no empieza no abre el módulo", () => {
+  ts.grantModule({ organizationId: ORG_A, moduleCode: "agro",
+    validFrom: "2027-06-01" });
+  const r = ts.moduleActive({ organizationId: ORG_A, moduleCode: "agro",
+                              asOf: "2026-12-07" });
+  assert.equal(r.error, "SUSCRIPCION_NO_INICIADA");
+});
+
+test("un módulo suspendido no se abre aunque la fecha sirva", () => {
+  ts.grantModule({ organizationId: ORG_A, moduleCode: "finance",
+    validUntil: "2030-01-01" });
+  db.prepare(`UPDATE organization_modules SET status = 'SUSPENDIDO'
+    WHERE organization_id = ? AND module_code = 'finance'`).run(ORG_A);
+
+  const r = ts.moduleActive({ organizationId: ORG_A, moduleCode: "finance",
+                              asOf: "2026-12-07" });
+  assert.equal(r.error, "MODULO_SUSPENDIDO");
+});
+
+test("conceder un módulo dos veces actualiza, no duplica", () => {
+  ts.grantModule({ organizationId: ORG_B, moduleCode: "port-ops", validUntil: "2027-01-01" });
+  ts.grantModule({ organizationId: ORG_B, moduleCode: "port-ops", validUntil: "2028-01-01" });
+
+  const filas = db.prepare(`SELECT * FROM organization_modules
+    WHERE organization_id = ? AND module_code = 'port-ops'`).all(ORG_B);
+  assert.equal(filas.length, 1);
+  assert.equal(filas[0].valid_until, "2028-01-01");
+});
+
+test("no se concede un módulo que no existe", () => {
+  const r = ts.grantModule({ organizationId: ORG_A, moduleCode: "modulo-inventado" });
+  assert.equal(r.error, "MODULO_DESCONOCIDO");
+});
+
+test("la organización propia tiene todos los módulos", () => {
+  const mods = ts.modulesOf(GLV);
+  const total = db.prepare("SELECT COUNT(*) n FROM modules").get().n;
+  assert.equal(mods.length, total, "GLV debería tener los módulos de la plataforma");
+});
+
+// ─── Altas ───────────────────────────────────────────────────────────────────
+
+test("no se crean dos organizaciones con el mismo código", () => {
+  const r = ts.createOrganization({ code: "PUERTO_A", name: "Otra" });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "CODIGO_EN_USO");
+});
+
+test("el código de organización se normaliza a mayúsculas", () => {
+  const r = ts.createOrganization({ code: "puerto_c", name: "Sociedad Portuaria C" });
+  assert.equal(r.ok, true);
+  assert.equal(db.prepare("SELECT code FROM organizations WHERE id = ?").get(r.id).code,
+               "PUERTO_C");
+});
+
+test("una organización necesita código y nombre", () => {
+  assert.equal(ts.createOrganization({ name: "Sin código" }).error,
+               "CODIGO_Y_NOMBRE_REQUERIDOS");
+  assert.equal(ts.createOrganization({ code: "SIN_NOMBRE" }).error,
+               "CODIGO_Y_NOMBRE_REQUERIDOS");
+});
+
+test("GLV es una organización como las demás, no un caso especial", () => {
+  // Si GLV viviera fuera del modelo, el modelo no estaría probado por quien
+  // más lo usa.
+  const glv = db.prepare("SELECT * FROM organizations WHERE code = 'GLV'").get();
+  assert.ok(glv);
+  assert.equal(glv.kind, "PROPIA");
+  assert.equal(glv.status, "ACTIVA");
+});

@@ -1,0 +1,281 @@
+"use strict";
+// Alcance por organización. Falla cerrado.
+//
+// Este módulo existe para que una empresa portuaria que alquila módulos nunca
+// vea la carga de otra. Su regla central cabe en una frase: **si no se puede
+// determinar con certeza a qué organización pertenece quien pregunta, no se
+// devuelve nada.**
+//
+// La alternativa —devolver todo cuando el alcance es dudoso— es la que
+// convierte un error de configuración en una fuga de datos entre clientes. Un
+// usuario sin organización asignada no es un administrador: es un usuario mal
+// configurado.
+//
+// ─── Dos cosas que conviene no confundir ─────────────────────────────────────
+//
+// 1. SUPER_ADMIN NO cruza organizaciones. El administrador de una portuaria
+//    que alquila módulos es administrador DE SU organización. Confundir el eje
+//    de permisos (qué puede hacer) con el eje de inquilino (sobre qué datos)
+//    es la forma más probable de que este modelo falle. Cruzar la frontera lo
+//    permite `users.platform_operator`, que es otra columna y empieza apagada
+//    para todos.
+//
+// 2. La organización se lee de la base, no del token. Igual que
+//    `linked_client_id` en middleware/auth.js, y por la misma razón: si a un
+//    usuario se le cambia o se le retira la organización, debe surtir efecto
+//    de inmediato y no cuando expire su sesión.
+
+const db = require("../db/database");
+
+// ─── Registro de tablas con alcance ──────────────────────────────────────────
+//
+// Esta lista es la fuente de verdad de qué está bajo alcance de organización,
+// y el detector de fugas la usa. Una tabla se agrega aquí cuando recibe la
+// columna Y sus consultas la filtran, nunca antes: agregarla antes haría que
+// el detector la declare cubierta sin estarlo.
+const ORG_SCOPED = new Set([
+  "operations_spine",
+]);
+
+// Tablas que son catálogo compartido y NO llevan alcance, con el motivo.
+// Está escrito para que nadie tenga que adivinar si falta la columna o si
+// sobra la pregunta.
+const GLOBAL_TABLES = {
+  country_catalog:    "Catálogo de países: el mismo para todos.",
+  product_catalog:    "Catálogo maestro de productos.",
+  meat_products:      "Catálogo de cortes y subpartidas.",
+  animal_species:     "Catálogo de especies.",
+  modules:            "Catálogo de módulos de la plataforma.",
+  permissions:        "Catálogo de permisos.",
+  functions:          "Catálogo de funciones.",
+  sod_risks:          "Catálogo de riesgos de segregación.",
+  export_cert_schemes: "Esquemas de certificación: norma externa.",
+  cert_bodies:        "Certificadoras: entidades externas.",
+  organizations:      "La tabla de inquilinos no se filtra por inquilino.",
+  vet_authorities:    "Autoridades sanitarias: entidades externas.",
+  operation_stage_catalog: "Catálogo de etapas de la cadena.",
+};
+
+class TenantError extends Error {
+  constructor(code, detail) {
+    super(detail);
+    this.name = "TenantError";
+    this.code = code;
+    this.detail = detail;
+  }
+}
+
+// ─── Resolución ──────────────────────────────────────────────────────────────
+
+function organizationOf(user) {
+  if (!user?.id) return null;
+  const row = db.prepare(
+    "SELECT organization_id, platform_operator FROM users WHERE id = ? AND active = 1")
+    .get(user.id);
+  if (!row) return null;
+  return { organizationId: row.organization_id ?? null,
+           platformOperator: !!row.platform_operator };
+}
+
+// El alcance de quien pregunta. `ok: false` significa "no se devuelve nada",
+// nunca "se devuelve todo".
+function scope(user) {
+  const o = organizationOf(user);
+
+  if (!o) {
+    return { ok: false, error: "USUARIO_SIN_ALCANCE",
+             detail: "No se pudo determinar la organización del usuario. " +
+                     "Sin alcance no se devuelven datos." };
+  }
+
+  if (o.platformOperator) {
+    // Puede cruzar la frontera. No es un permiso que se herede de un rol: es
+    // una marca explícita en el usuario, y queda en el resultado para que
+    // quien audite sepa que esta consulta no estuvo acotada.
+    return { ok: true, organizationId: o.organizationId, crossOrg: true };
+  }
+
+  if (o.organizationId == null) {
+    return { ok: false, error: "USUARIO_SIN_ORGANIZACION",
+             detail: "El usuario no tiene organización asignada. Un usuario sin " +
+                     "organización no es un administrador: está mal configurado." };
+  }
+
+  const org = db.prepare("SELECT id, code, status FROM organizations WHERE id = ?")
+                .get(o.organizationId);
+  if (!org) {
+    return { ok: false, error: "ORGANIZACION_INEXISTENTE",
+             detail: `La organización ${o.organizationId} del usuario no existe.` };
+  }
+  if (org.status !== "ACTIVA") {
+    return { ok: false, error: "ORGANIZACION_NO_ACTIVA", status: org.status,
+             detail: `La organización ${org.code} está ${org.status}.` };
+  }
+
+  return { ok: true, organizationId: org.id, organizationCode: org.code, crossOrg: false };
+}
+
+// ─── Filtro para una consulta ────────────────────────────────────────────────
+
+// Devuelve el fragmento de WHERE y sus argumentos. Para un operador de
+// plataforma devuelve un filtro vacío, lo que es correcto y deliberado.
+function filterFor(user, { alias = "" } = {}) {
+  const s = scope(user);
+  if (!s.ok) return { ok: false, ...s };
+
+  if (s.crossOrg) return { ok: true, sql: "", args: [], crossOrg: true };
+
+  const col = alias ? `${alias}.organization_id` : "organization_id";
+  return { ok: true, sql: `${col} = ?`, args: [s.organizationId], crossOrg: false };
+}
+
+// ─── Pertenencia de un registro concreto ─────────────────────────────────────
+
+// Comprueba que una fila es de la organización de quien pregunta, y deja
+// constancia cuando no lo es. El registro importa: en una plataforma
+// multi-inquilino el primer indicio de un problema de alcance es una ráfaga de
+// estas filas, y sin registro no hay primer indicio.
+function assertOwned(user, table, id, { ip = null } = {}) {
+  if (!ORG_SCOPED.has(table)) {
+    throw new TenantError("TABLA_SIN_ALCANCE",
+      `${table} no está registrada como tabla con alcance de organización. ` +
+      "Agregarla a ORG_SCOPED solo cuando tenga la columna y sus consultas la filtren.");
+  }
+
+  const s = scope(user);
+  if (!s.ok) {
+    logDenial({ user, targetOrgId: null, entity: table, entityId: id,
+                reason: s.error, ip });
+    return { ok: false, ...s };
+  }
+
+  const row = db.prepare(`SELECT organization_id FROM ${table} WHERE id = ?`).get(id);
+  if (!row) return { ok: false, error: "NOT_FOUND" };
+
+  if (s.crossOrg) return { ok: true, crossOrg: true };
+
+  if (row.organization_id !== s.organizationId) {
+    logDenial({ user, targetOrgId: row.organization_id, entity: table,
+                entityId: id, reason: "OTRA_ORGANIZACION", ip });
+    // Se responde NOT_FOUND, no FORBIDDEN. Un 403 confirma que el registro
+    // existe, y eso ya es información que no corresponde: un competidor puede
+    // enumerar identificadores y saber cuántas operaciones tiene el otro.
+    return { ok: false, error: "NOT_FOUND" };
+  }
+
+  return { ok: true, crossOrg: false };
+}
+
+function logDenial({ user, targetOrgId, entity, entityId, reason, ip }) {
+  try {
+    const o = organizationOf(user);
+    db.prepare(`INSERT INTO tenant_access_denials
+      (user_id, user_org_id, target_org_id, entity, entity_id, reason, ip)
+      VALUES (?,?,?,?,?,?,?)`)
+      .run(user?.id ?? null, o?.organizationId ?? null, targetOrgId ?? null,
+           entity ?? null, entityId == null ? null : String(entityId), reason, ip);
+  } catch { /* el registro nunca bloquea la negación */ }
+}
+
+function recentDenials({ limit = 100 } = {}) {
+  return db.prepare(`SELECT d.*, u.username
+    FROM tenant_access_denials d LEFT JOIN users u ON u.id = d.user_id
+    ORDER BY d.id DESC LIMIT ?`).all(Math.min(Number(limit) || 100, 500));
+}
+
+// ─── Suscripción de módulos ──────────────────────────────────────────────────
+//
+// Lo que convierte GOS en un producto que se cobra: un módulo con la
+// suscripción vencida no se abre, igual que una habilitación sanitaria vencida
+// no deja embarcar.
+function moduleActive({ organizationId, moduleCode, asOf = null }) {
+  const today = asOf || new Date().toISOString().slice(0, 10);
+  const row = db.prepare(`SELECT * FROM organization_modules
+    WHERE organization_id = ? AND module_code = ?`).get(organizationId, moduleCode);
+
+  if (!row) {
+    return { ok: false, error: "MODULO_NO_CONTRATADO",
+             detail: `La organización no tiene contratado el módulo ${moduleCode}.` };
+  }
+  if (row.status !== "ACTIVO") {
+    return { ok: false, error: "MODULO_SUSPENDIDO", status: row.status,
+             detail: `El módulo ${moduleCode} está ${row.status}.` };
+  }
+  if (row.valid_until && row.valid_until < today) {
+    return { ok: false, error: "SUSCRIPCION_VENCIDA", valid_until: row.valid_until,
+             detail: `La suscripción al módulo ${moduleCode} venció el ${row.valid_until}.` };
+  }
+  if (row.valid_from && row.valid_from > today) {
+    return { ok: false, error: "SUSCRIPCION_NO_INICIADA", valid_from: row.valid_from,
+             detail: `La suscripción al módulo ${moduleCode} rige desde el ${row.valid_from}.` };
+  }
+  return { ok: true, subscription: row };
+}
+
+// Middleware: exige que la organización de quien pide tenga el módulo.
+function requireModule(moduleCode) {
+  return (req, res, next) => {
+    const s = scope(req.user);
+    if (!s.ok) return res.status(403).json({ ok: false, ...s });
+    if (s.crossOrg) return next();
+
+    const m = moduleActive({ organizationId: s.organizationId, moduleCode });
+    if (!m.ok) return res.status(402).json({ ok: false, ...m });
+    next();
+  };
+}
+
+// ─── Altas ───────────────────────────────────────────────────────────────────
+
+function createOrganization({ code, name, legalName = null, taxId = null,
+                              country = null, kind = "CLIENTE",
+                              timezone = null, baseCurrency = "COP" }) {
+  if (!code || !name) return { ok: false, error: "CODIGO_Y_NOMBRE_REQUERIDOS" };
+
+  const existing = db.prepare("SELECT id FROM organizations WHERE code = ?")
+                     .get(String(code).toUpperCase());
+  if (existing) return { ok: false, error: "CODIGO_EN_USO", id: existing.id };
+
+  const info = db.prepare(`INSERT INTO organizations
+    (code, name, legal_name, tax_id, country, kind, timezone, base_currency)
+    VALUES (?,?,?,?,?,?,?,?)`)
+    .run(String(code).toUpperCase(), name, legalName, taxId, country,
+         kind, timezone, baseCurrency);
+
+  return { ok: true, id: info.lastInsertRowid };
+}
+
+function grantModule({ organizationId, moduleCode, validFrom = null,
+                       validUntil = null, seats = null, notes = null }) {
+  const org = db.prepare("SELECT id FROM organizations WHERE id = ?").get(organizationId);
+  if (!org) return { ok: false, error: "ORGANIZACION_INEXISTENTE" };
+
+  const mod = db.prepare("SELECT code FROM modules WHERE code = ?").get(moduleCode);
+  if (!mod) return { ok: false, error: "MODULO_DESCONOCIDO", moduleCode };
+
+  db.prepare(`INSERT INTO organization_modules
+    (organization_id, module_code, status, valid_from, valid_until, seats, notes)
+    VALUES (?,?,'ACTIVO',?,?,?,?)
+    ON CONFLICT(organization_id, module_code) DO UPDATE SET
+      status = 'ACTIVO', valid_from = excluded.valid_from,
+      valid_until = excluded.valid_until, seats = excluded.seats,
+      notes = excluded.notes`)
+    .run(organizationId, moduleCode, validFrom, validUntil, seats, notes);
+
+  return { ok: true };
+}
+
+function modulesOf(organizationId) {
+  return db.prepare(`SELECT om.*, m.name, m.mythic_name
+    FROM organization_modules om
+    LEFT JOIN modules m ON m.code = om.module_code
+    WHERE om.organization_id = ? ORDER BY om.module_code`).all(organizationId);
+}
+
+module.exports = {
+  ORG_SCOPED, GLOBAL_TABLES, TenantError,
+  organizationOf, scope, filterFor, assertOwned,
+  logDenial, recentDenials,
+  moduleActive, requireModule,
+  createOrganization, grantModule, modulesOf,
+};

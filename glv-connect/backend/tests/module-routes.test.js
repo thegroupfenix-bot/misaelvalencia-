@@ -33,9 +33,18 @@ const ROUTERS = {
   "/livestock":        require("../routes/livestock"),
 };
 
-function seedUser(username, role) {
-  db.prepare(`INSERT OR IGNORE INTO users (username, password, role, name, email, active)
-              VALUES (?,'x',?,?,?,1)`).run(username, role, username, `${username}@test.local`);
+// Los usuarios de prueba llevan organización. Desde que las tablas con
+// alcance la exigen, un usuario sin organización no ve nada —falla cerrado a
+// propósito—, así que sin esto la prueba de cableado estaría midiendo el
+// alcance en lugar de las rutas.
+const ORG = db.prepare("SELECT id FROM organizations WHERE code = 'GLV'").get().id;
+
+function seedUser(username, role, orgId = ORG) {
+  db.prepare(`INSERT OR IGNORE INTO users
+    (username, password, role, name, email, active, organization_id)
+    VALUES (?,'x',?,?,?,1,?)`)
+    .run(username, role, username, `${username}@test.local`, orgId);
+  db.prepare("UPDATE users SET organization_id = ? WHERE username = ?").run(orgId, username);
   return db.prepare("SELECT id FROM users WHERE username = ?").get(username).id;
 }
 const tok = (id, username, role) =>
