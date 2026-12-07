@@ -1,6 +1,9 @@
 "use strict";
 // Sanidad animal y autoridades veterinarias.
 //
+// GLV moviliza bovinos y ovinos en pie. No comercializa aves vivas: el pollo
+// se maneja congelado, que es carga refrigerada y no animal vivo.
+//
 // GOS opera con orígenes y destinos en varios países, así que la autoridad
 // sanitaria, el documento que emite y los requisitos no se pueden fijar a
 // Colombia. Cada país trae su autoridad y cada ruta origen-destino su propio
@@ -407,9 +410,6 @@ module.exports = function animalHealthSchema(db, safeAlter) {
     ["OVI_ENGORDE",  "Ovino de engorde",    "Ovis aries",      "OVINO",   40, 0.25],
     ["OVI_CRIA",     "Ovino de cría",       "Ovis aries",      "OVINO",   55, 0.32],
     ["CAP_ENGORDE",  "Caprino de engorde",  "Capra hircus",    "CAPRINO", 35, 0.24],
-    ["AVE_PONEDORA", "Ave ponedora",        "Gallus gallus",   "AVE",       2, 0.025],
-    ["AVE_ENGORDE",  "Pollo de engorde",    "Gallus gallus",   "AVE",     2.5, 0.030],
-    ["AVE_PADRE",    "Reproductora",        "Gallus gallus",   "AVE",       3, 0.040],
     ["POR_ENGORDE",  "Porcino de engorde",  "Sus scrofa",      "PORCINO", 100, 0.42],
     ["EQU_CABALLO",  "Equino",              "Equus caballus",  "EQUINO",  450, 2.50],
   ].forEach(r => insS.run(...r)))();
