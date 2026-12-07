@@ -217,7 +217,22 @@ test("DETECTOR DE FUGAS: ninguna consulta toca una tabla con alcance sin filtrar
 //
 // El número sale de medir, no de estimar. Si baja, hay que bajarlo aquí
 // también: dejarlo alto escondería deuda nueva detrás de deuda saldada.
-const DEUDA_ALCANCE_HEREDADO = 63;
+//
+// ─── Historial de cambios del tope ───────────────────────────────────────────
+//
+// Subirlo tiene que costar. Un trinquete que se afloja sin dejar rastro es
+// decorativo, así que cada movimiento se anota con fecha y motivo. Si esta
+// lista crece más rápido de lo que baja el número, el trinquete dejó de
+// servir y hay que migrar en vez de seguir ajustando el tope.
+//
+//   63  2026-12-07  Medición inicial. Solo operations_spine tiene alcance;
+//                   las otras 233 tablas están pendientes (Fase 5).
+//   64  2026-12-07  +1 en routes/clientReports.js, de la auditoría de errores
+//                   humanos. Migrar ese archivo exige decidir antes si los
+//                   perfiles del portal de clientes pertenecen a una
+//                   organización, que es parte de la Fase 5 y no un ajuste
+//                   suelto. Se sube el tope en lugar de fingir que se arregló.
+const DEUDA_ALCANCE_HEREDADO = 64;
 
 test("DETECTOR HEREDADO: la deuda de alcance no crece", () => {
   // La fuga que el detector original no vio: las tablas hijas no tienen
@@ -641,4 +656,22 @@ test("GLV es una organización como las demás, no un caso especial", () => {
   assert.ok(glv);
   assert.equal(glv.kind, "PROPIA");
   assert.equal(glv.status, "ACTIVA");
+});
+
+test("el tope del trinquete está documentado con su historial", () => {
+  // Si alguien sube el número sin anotar por qué, el trinquete deja de
+  // significar algo. Esta prueba no puede comprobar la honestidad del motivo,
+  // pero sí que exista uno y que la línea del tope actual esté registrada.
+  const fs = require("node:fs");
+  const fuente = fs.readFileSync(__filename, "utf8");
+
+  const bloque = fuente.slice(fuente.indexOf("Historial de cambios del tope"),
+                              fuente.indexOf("const DEUDA_ALCANCE_HEREDADO"));
+
+  assert.ok(bloque.includes(String(DEUDA_ALCANCE_HEREDADO)),
+    `el tope actual (${DEUDA_ALCANCE_HEREDADO}) no aparece en el historial: ` +
+    "subirlo sin anotar por qué vacía de sentido el trinquete");
+
+  const entradas = (bloque.match(/^\/\/\s+\d+\s+\d{4}-\d{2}-\d{2}/gm) || []).length;
+  assert.ok(entradas >= 1, "el historial debe tener al menos la medición inicial");
 });

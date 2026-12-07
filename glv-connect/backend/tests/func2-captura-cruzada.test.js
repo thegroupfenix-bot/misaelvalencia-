@@ -183,34 +183,50 @@ describe("neto y bruto cruzados en el documento comercial", () => {
       assert.equal(r.status, 400);
     });
 
-  test("DEFECTO 33: el total de la línea lo pone el cliente y nadie lo recalcula",
+  // DEFECTO 33, REPARADO. Esta prueba afirmaba la conducta rota —que el
+  // documento se emitía con el centavo— y ahora fija la reparación.
+  //
+  // El total lo calcula el servidor con el motor de dinero. Una discrepancia
+  // se RECHAZA en lugar de sobrescribirse en silencio: es un defecto del
+  // cliente o un intento de manipulación, y las dos merecen enterarse.
+  test("un total de línea que no es precio por cantidad se rechaza",
     async () => {
-      // `validateLines` exige que el total sea un entero no negativo y lo
-      // guarda tal cual. Precio por cantidad no se comprueba, así que un
-      // formulario con el total viejo en pantalla —el que quedó antes de
-      // corregir la cantidad— emite el documento con el importe anterior.
       const { entidad, cliente } = entidadYCliente();
       const r = await call("POST", "/finance/commercial-documents", { token: ADMIN.token, body: {
         document_type: "PROFORMA", legal_entity_id: entidad, client_id: cliente,
         currency_code: "USD", issue_date: "2026-03-02",
         lines: [{ description: "Urea granular", quantity: "25", unit: "TM",
                   unit_price_minor: 42000, line_total_minor: 1 }] }});
-      assert.equal(r.status, 201, JSON.stringify(r.body));
-      // 25 × 420,00 son 10 500,00 y el documento dice un centavo.
-      assert.equal(r.body.total_minor, 1);
+
+      assert.equal(r.status, 400, JSON.stringify(r.body));
+      // El mensaje dice las dos cifras, para que quien captura vea qué
+      // corregir en lugar de un "datos inválidos".
+      assert.match(r.body.error, /1050000/);
+      assert.match(r.body.error, /lo calcula el servidor/);
     });
 
-  test("el total de la línea debería salir del precio por la cantidad",
-    { skip: "defecto 33 de la segunda pasada" }, async () => {
+  test("el total correcto sí se acepta y queda guardado", async () => {
       const { entidad, cliente } = entidadYCliente();
       const r = await call("POST", "/finance/commercial-documents", { token: ADMIN.token, body: {
         document_type: "PROFORMA", legal_entity_id: entidad, client_id: cliente,
         currency_code: "USD", issue_date: "2026-03-02",
         lines: [{ description: "Urea granular", quantity: "25", unit: "TM",
-                  unit_price_minor: 42000, line_total_minor: 1 }] }});
-      // O se recalcula y el total es 1 050 000, o se rechaza la discrepancia.
-      assert.ok(r.status === 400 || r.body.total_minor === 1050000,
-        JSON.stringify(r.body));
+                  unit_price_minor: 42000, line_total_minor: 1050000 }] }});
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      assert.equal(r.body.total_minor, 1050000);
+    });
+
+  test("sin total, el servidor lo calcula igual", async () => {
+      // Lo deseable: que el cliente ni lo mande. El servidor es la única
+      // fuente del importe.
+      const { entidad, cliente } = entidadYCliente();
+      const r = await call("POST", "/finance/commercial-documents", { token: ADMIN.token, body: {
+        document_type: "PROFORMA", legal_entity_id: entidad, client_id: cliente,
+        currency_code: "USD", issue_date: "2026-03-02",
+        lines: [{ description: "Urea granular", quantity: "25", unit: "TM",
+                  unit_price_minor: 42000 }] }});
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      assert.equal(r.body.total_minor, 1050000);
     });
 });
 
