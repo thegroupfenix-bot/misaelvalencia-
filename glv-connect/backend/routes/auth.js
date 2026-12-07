@@ -10,6 +10,12 @@ const router = express.Router();
 
 const MAX_ATTEMPTS  = 5;
 const LOCKOUT_MS    = 15 * 60 * 1000;
+// Hash señuelo para igualar el tiempo de respuesta cuando el usuario NO existe.
+// Sin él, bcrypt solo se ejecuta cuando la cuenta existe, de modo que un
+// usuario inexistente responde en ~2 ms y uno existente con contraseña errónea
+// en ~45 ms: esa diferencia es un oráculo de enumeración de usuarios
+// (verificado en vivo en la segunda pasada de seguridad, 2026-12-07).
+const DUMMY_HASH = bcrypt.hashSync("tiempo-constante-no-usar", 10);
 const RESET_TTL_MS  = 60 * 60 * 1000;
 const MIN_PW_LENGTH = 12;
 const IS_PROD       = (process.env.NODE_ENV || "").toLowerCase() === "production";
@@ -106,7 +112,15 @@ router.post("/login", (req, res) => {
 
   const user = db.prepare("SELECT * FROM users WHERE username = ? AND active = 1").get(username.toLowerCase());
 
-  if (!user || !bcrypt.compareSync(password, user.password)) {
+  // Se compara SIEMPRE, exista o no el usuario: contra su hash real si existe,
+  // contra el hash señuelo si no, para que el tiempo de respuesta no delate
+  // qué cuentas existen. No cortocircuitar con `!user ||` es la parte que
+  // cierra el oráculo de temporización.
+  const passwordOk = user
+    ? bcrypt.compareSync(password, user.password)
+    : (bcrypt.compareSync(password, DUMMY_HASH), false);
+
+  if (!passwordOk) {
     recordFailedAttempt(identifier);
     return res.status(401).json({ error: "Credenciales incorrectas" });
   }

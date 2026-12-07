@@ -40,6 +40,41 @@ const permAudit = (req, targetType, targetId, objectType, objectRef, action, old
   } catch { /* la auditoría nunca bloquea */ }
 };
 
+// ─── Nadie concede un rol por encima del propio ──────────────────────────────
+//
+// Segunda pasada de seguridad (ataque al sistema corriendo), 2026-12-07.
+//
+// `routes/admin.js` cerró la escalada CORPORATE_ADMIN → SUPER_ADMIN por
+// `PATCH /admin/users/:id`, pero la MISMA escalada seguía abierta por este
+// router: un CORPORATE_ADMIN (nivel 90, que alcanza `requireLevel(90)`) podía
+//   1) `POST /access/positions { default_role: "SUPER_ADMIN" }`  — `default_role`
+//      solo se validaba contra ALL_ROLES, que incluye SUPER_ADMIN, y
+//   2) `PATCH /access/users/<él mismo>/position { apply_default_role: true }`,
+// con lo que `UPDATE users SET role = pos.default_role` lo ascendía a nivel 100.
+// `middleware/auth.js` relee el rol de la BD en cada petición, así que el
+// ascenso surtía efecto en la petición siguiente.
+//
+// La regla es la misma que en admin.js: un administrador concede roles de su
+// nivel o inferiores, nunca superiores. Se aplica tanto al PLANTAR el cargo
+// (crear/editar un cargo con un default_role por encima del propio) como al
+// APLICARLO (asignarse o asignar un cargo que arrastra ese rol).
+function roleGrantDenied(req, role) {
+  if (!role) return null;
+  const actor  = ROLE_LEVEL[req.user?.role] || 0;
+  const target = ROLE_LEVEL[role] || 0;
+  if (target <= actor) return null;
+  return `No puede conceder el rol ${role}: está por encima del suyo.`;
+}
+
+function auditDeniedGrant(req, role, detail) {
+  try {
+    db.prepare(`INSERT INTO audit_log (username, action, ip) VALUES (?, ?, ?)`).run(
+      req.user?.username ?? null,
+      `denied_role_grant:${role}:${detail}`,
+      (req.headers["x-forwarded-for"] || req.ip || "").split(",")[0].trim());
+  } catch { /* la auditoría nunca bloquea la negación */ }
+}
+
 router.use(authenticate);
 
 // ─── Módulos del usuario en sesión ───────────────────────────────────────────
@@ -96,6 +131,11 @@ router.post("/positions", requireLevel(90), (req, res) => {
     if (default_role && !ALL_ROLES.includes(default_role)) {
       return res.status(400).json({ ok: false, error: "INVALID_ROLE" });
     }
+    const negado = roleGrantDenied(req, default_role);
+    if (negado) {
+      auditDeniedGrant(req, default_role, "position_create");
+      return res.status(403).json({ ok: false, error: negado });
+    }
     const normalized = String(code).trim().toUpperCase().replace(/[^A-Z0-9_]/g, "_");
     if (db.prepare("SELECT id FROM positions WHERE code = ?").get(normalized)) {
       return res.status(409).json({ ok: false, error: "CODE_EXISTS" });
@@ -125,6 +165,11 @@ router.patch("/positions/:id", requireLevel(90), (req, res) => {
     const { name, description, default_role, area, active } = req.body || {};
     if (default_role && !ALL_ROLES.includes(default_role)) {
       return res.status(400).json({ ok: false, error: "INVALID_ROLE" });
+    }
+    const negado = roleGrantDenied(req, default_role);
+    if (negado) {
+      auditDeniedGrant(req, default_role, `position_${req.params.id}`);
+      return res.status(403).json({ ok: false, error: negado });
     }
     const sets = [], vals = [];
     if (name        !== undefined) { sets.push("name = ?");         vals.push(String(name).trim()); }
@@ -259,6 +304,17 @@ router.patch("/users/:id/position", requireLevel(90), (req, res) => {
     if (position_id !== null && position_id !== undefined) {
       pos = db.prepare("SELECT id, code, default_role FROM positions WHERE id = ? AND active = 1").get(position_id);
       if (!pos) return res.status(404).json({ ok: false, error: "POSITION_NOT_FOUND" });
+    }
+    // Guarda de aplicación: aunque el cargo ya exista con un default_role alto
+    // (sembrado, o creado antes de esta guarda), aplicarlo no puede ascender a
+    // nadie por encima del nivel de quien lo aplica. Sin esto, la guarda de
+    // creación se sorteaba asignando un cargo preexistente.
+    if (pos && apply_default_role && pos.default_role) {
+      const negado = roleGrantDenied(req, pos.default_role);
+      if (negado) {
+        auditDeniedGrant(req, pos.default_role, `apply_to_user_${u.id}`);
+        return res.status(403).json({ ok: false, error: negado });
+      }
     }
     db.transaction(() => {
       db.prepare("UPDATE users SET position_id = ? WHERE id = ?").run(pos ? pos.id : null, u.id);

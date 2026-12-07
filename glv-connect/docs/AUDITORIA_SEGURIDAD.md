@@ -445,3 +445,191 @@ sesión**. No es un control permanente. Lo que falta construir es un auditor
 dentro del repositorio, que corra en cada despliegue y de forma programada,
 escriba hallazgos con severidad y alerte, sin depender de que alguien esté
 conectado. Eso funcionaría igual en Railway y en el servidor propio.
+
+---
+
+# Segunda pasada: ataque al sistema corriendo
+
+Anotado el 2026-12-07. A diferencia de la primera auditoría —lectura de
+código—, esta pasada **monta la aplicación completa y la ataca por HTTP** con
+el andamiaje `tests/helpers/func-harness.js`, que levanta todas las rutas de
+`server.js` y siembra un usuario por rol. La regla de trabajo fue: **un
+hallazgo que no se puede reproducir con una petición concreta no es un
+hallazgo.** Cada punto de esta sección se verificó ejecutándolo antes de
+tocar nada, y lo reparable quedó con una prueba que impide la regresión.
+
+Quedan fuera por indicación previa: autenticación solo por cookie, las 80
+columnas de dinero en REAL, y los archivos `services/permissionAccess.js` y
+`middleware/auth.js`, que se estaban editando en otra sesión en paralelo.
+
+## Resumen de la segunda pasada
+
+| Severidad | Hallazgos nuevos | Estado |
+|-----------|------------------|--------|
+| ALTO      | 1 | Reparado y con prueba |
+| MEDIO     | 3 | 2 reparados y con prueba; 1 verificado (ya era el hallazgo 4) |
+| **Total nuevos** | **3** (+ 1 re-verificado) | |
+
+**Los tres ataques que funcionaban al empezar esta pasada** (reproducidos en
+vivo con una petición concreta):
+
+1. **Escalada a SUPER_ADMIN por el eje de cargos.** Un `CORPORATE_ADMIN`
+   (nivel 90) se ascendía a `SUPER_ADMIN` (nivel 100) con dos peticiones a
+   `routes/access.js`. — **ALTO. Reparado.**
+2. **Cruce entre organizaciones en `operations_spine`.** Un usuario de otra
+   organización leía la bitácora completa y la preparación de etapa de una
+   operación ajena pidiéndola por id. — **MEDIO. Reparado.**
+3. **Enumeración de usuarios por temporización en `/auth/login`.** Una cuenta
+   inexistente respondía en ~2 ms y una existente con contraseña errónea en
+   ~45 ms, porque bcrypt solo corría si la cuenta existía. — **MEDIO.
+   Reparado.**
+
+## Hallazgos
+
+### S1. Escalada `CORPORATE_ADMIN` → `SUPER_ADMIN` por el eje de cargos — ALTO · REPARADO
+
+- **Dónde:** `backend/routes/access.js` — `POST /access/positions`,
+  `PATCH /access/positions/:id` y `PATCH /access/users/:id/position`.
+- **Qué pasa:** la primera auditoría cerró la escalada por `PATCH /admin/users/:id`
+  en `routes/admin.js` con la regla *nadie concede un rol por encima del propio*.
+  Esa regla **no se había replicado en `routes/access.js`**, que gestiona el
+  mismo universo de usuarios con `requireLevel(90)` —alcanzable por
+  `CORPORATE_ADMIN`—. El `default_role` de un cargo solo se validaba contra
+  `ALL_ROLES`, que incluye `SUPER_ADMIN`.
+- **Cómo se explota (verificado en vivo):** con sesión de `CORPORATE_ADMIN`:
+  1. `POST /access/positions` con `{ "code":"PWN", "name":"x", "default_role":"SUPER_ADMIN" }` → `200 {ok:true, id:N}`.
+  2. `PATCH /access/users/<su_id>/position` con `{ "position_id":N, "apply_default_role":true }` → `200`.
+  3. `SELECT role FROM users WHERE id=<su_id>` → **`SUPER_ADMIN`**.
+  Como `middleware/auth.js` relee el rol de la base en cada petición, el ascenso
+  es efectivo en la petición siguiente. Variante: aplicar un cargo preexistente
+  (sembrado) cuyo `default_role` ya fuera alto, sin pasar por el paso 1.
+- **Impacto:** `SUPER_ADMIN` cortocircuita todo el eje de permisos
+  (`userCan` devuelve `true` sin más) y anula los 21 riesgos de segregación.
+  Es compromiso total del sistema desde una cuenta administrativa acotada.
+- **Reparación:** se añadió en `routes/access.js` el mismo `roleGrantDenied`
+  de `admin.js`, aplicado en **tres puntos**: al crear un cargo, al editarlo y
+  —la guarda esencial— al **aplicarlo** a un usuario con `apply_default_role`.
+  Un rol inexistente sigue siendo `400`; un intento de escalada es `403` y
+  queda en `audit_log` como `denied_role_grant:<rol>:<detalle>`.
+- **Prueba:** `backend/tests/sec-escalada-cargo.test.js` (5 pruebas: tres
+  reproducen las vías de ataque y dos verifican que la administración legítima
+  no queda rota).
+
+### S2. Cruce entre organizaciones en `operations_spine` por rutas por id — MEDIO · REPARADO
+
+- **Dónde:** `backend/routes/operations-spine.js` —
+  `GET /operations-spine/:id/log` y `GET /operations-spine/:id/readiness/:stage`.
+- **Qué pasa:** `operations_spine` es hoy la única tabla con alcance de
+  organización (`ORG_SCOPED` en `services/tenantScope.js`). El listado y el
+  expediente (`/:id/dossier`) filtran por organización en el servicio, pero
+  estas dos rutas leían sus tablas hijas (`operation_log`, `operation_evidence`)
+  **directamente, sin verificar que la operación padre fuera de la organización
+  de quien pregunta**.
+- **Cómo se explota (verificado en vivo):** se abrió una operación en la
+  organización `GLV` y, con un usuario de una segunda organización `SEC_ORGB`:
+  - `GET /operations-spine/<id>/dossier` → `404` (bien, ya filtraba).
+  - `GET /operations-spine/<id>/log` → `200` con la bitácora completa:
+    `operation_code`, `detail` ("Operación GLV-IMP-… abierta") y `user_name`
+    del operario de la otra organización.
+  - `GET /operations-spine/<id>/readiness/COMERCIAL` → `200` con la evidencia
+    de etapa de la otra organización.
+- **Impacto:** fuga de datos operativos entre inquilinos. Hoy hay un solo
+  inquilino real, pero esto rompe la única garantía de alcance que el sistema
+  afirma tener, y la rompe justo en la tabla que la publicita.
+- **Reparación:** se añadió `operationInScope(req, id)` en la ruta, que verifica
+  contra `operations_spine` filtrado por `ts.scope(req.user)` antes de leer la
+  bitácora o la preparación; si la operación no es del alcance responde `404`
+  (no `403`, para no confirmar que existe).
+- **Prueba:** `backend/tests/sec-cruce-organizacion.test.js` (4 pruebas:
+  dossier ya correcto, los dos ataques bloqueados, y el acceso legítimo de la
+  misma organización intacto).
+
+### S3. Enumeración de usuarios por temporización en `/auth/login` — MEDIO · REPARADO
+
+- **Dónde:** `backend/routes/auth.js`, `POST /auth/login`.
+- **Qué pasa:** el manejador hacía `if (!user || !bcrypt.compareSync(...))`. Por
+  el cortocircuito de `||`, cuando el usuario **no existe** bcrypt no se ejecuta
+  (respuesta ~2 ms); cuando **existe** con contraseña errónea, bcrypt corre
+  (~45 ms). El texto del error es idéntico, pero el tiempo no: es un oráculo de
+  enumeración de cuentas, explotable incluso de forma remota con medianas.
+- **Cómo se explota (verificado en vivo):** 8 intentos contra cuentas
+  inexistentes promediaron **2.2 ms**; 8 intentos contra una cuenta existente
+  con contraseña errónea promediaron **47.2 ms** — una diferencia de >20x,
+  estable y medible.
+- **Reparación:** se compara **siempre**, exista o no el usuario: contra el hash
+  real si existe, contra un `DUMMY_HASH` (un bcrypt válido calculado al cargar
+  el módulo) si no. Así el camino criptográfico se ejecuta en ambos casos y el
+  tiempo deja de depender de si la cuenta existe.
+- **Prueba:** `backend/tests/sec-autenticacion.test.js`. La verificación es
+  **determinista, no por reloj** (hay otra sesión cargando la CPU en paralelo y
+  una aserción de milisegundos sería frágil): se espía `bcrypt.compareSync` y se
+  exige que el login de un usuario inexistente lo ejecute al menos una vez.
+
+### S4. Firma electrónica SST atribuible a un tercero — MEDIO · PENDIENTE (decisión de negocio)
+
+- **Dónde:** `backend/routes/sst.js` (`POST /sst/sign`),
+  `backend/services/occupationalSafety.js` (`signDocument`, `signaturesOf`).
+- **Estado:** es el **hallazgo 3** de la primera auditoría, aquí **re-verificado
+  sobre el sistema corriendo**: un usuario con `sst.CREAR` registra una firma con
+  `signer_name`/`signer_role` arbitrarios ("Misael Valencia Barahona",
+  "DIRECTOR") sobre una `entity_id` que ni siquiera existe, y queda asentada.
+- **Por qué no se repara aquí:** *quién puede firmar en nombre de quién* es
+  lógica de negocio. El módulo está pensado para que un responsable registre en
+  una tablet la firma de un trabajador (`method: "TRAZO_TABLET"`); forzar
+  `signer == usuario autenticado` rompería el flujo previsto.
+- **Recomendación:** (1) validar que `(entity_type, entity_id)` existe antes de
+  firmar; (2) exigir una acción más fuerte (p. ej. `sst.APROBAR`) para firmar
+  atribuyéndose un rol directivo; (3) devolver `user_id` y el nombre del usuario
+  que registró la firma en `signaturesOf`, para que una firma fabricada sea
+  distinguible de una legítima.
+- **Prueba:** `backend/tests/sec-identidad-firma.test.js`, con el ataque marcado
+  `{ skip: "…decisión de negocio…" }` y una aserción de constancia de que
+  `signaturesOf` aún no expone el `user_id` del registrante.
+
+### S5. Bloqueo de login eludible rotando IP de origen — MEDIO · PENDIENTE (decisión de negocio)
+
+- **Dónde:** `backend/routes/auth.js` (clave de bloqueo `<ip>:<username>`).
+- **Estado:** es el **hallazgo 4** de la primera auditoría, re-verificado: el
+  bloqueo tras 5 fallos funciona **por par IP-usuario**, no por cuenta, y
+  `POST /auth/login` no lleva `authLimiter`. Desde N orígenes, 4 intentos por IP
+  nunca alcanzan los 5 que bloquean, de modo que el relleno de credenciales
+  distribuido no se frena ni se registra.
+- **Por qué no se repara aquí:** la mitigación natural —bloqueo por cuenta—
+  abre un vector de denegación de servicio (un atacante bloquea a voluntad la
+  cuenta de una víctima). Es una decisión de negocio.
+- **Recomendación:** límite progresivo por cuenta combinado con CAPTCHA tras N
+  fallos, `authLimiter` también en `/login`, y registrar cada fallo con IP en
+  `audit_log` para que el intento distribuido sea visible.
+- **Prueba:** `backend/tests/sec-autenticacion.test.js` incluye la verificación
+  de que el bloqueo por misma IP sí funciona, y el ataque distribuido marcado
+  `{ skip }`.
+
+## Intentos que NO prosperaron (verificados en vivo, sin hallazgo)
+
+- **Auto-asignación de `organization_id` o `platform_operator`.** Se recorrieron
+  todas las rutas que escriben en `users`. Ninguna toma `organization_id` ni
+  `platform_operator` del cuerpo; `PUT /profile/me` solo escribe campos de
+  perfil + `email`/`preferred_lang`; `routes/users.js` solo conmuta `active`. No
+  hay vía para cruzar la frontera de inquilino marcándose operador de plataforma.
+- **Cruce de organización en el expediente, el avance y el cierre de
+  operaciones.** `dossier`, `advance`, `close`, `link` y `provideEvidence`
+  resuelven el alcance en `services/operationSpine.js` con
+  `(? = 1 OR organization_id = ?)` y devuelven `NOT_FOUND` a otra organización.
+  Confirmado: un usuario de `SEC_ORGB` recibe `404` en `/:id/dossier` de una
+  operación de `GLV`. (El agujero estaba solo en `log` y `readiness` — ver S2.)
+- **Agotar la numeración de una resolución DIAN en ráfaga.** `reserveNumber`
+  (`services/einvoicing.js`) valida `active`, vigencia (`valid_from`/`valid_until`)
+  y tope de rango (`next > number_to` → `RANGE_EXHAUSTED`) dentro de la
+  transacción, y `POST /:id/number` exige `einvoicing.APROBAR` y un documento por
+  número. No hay forma de numerar fuera del rango ni de saltarse la vigencia.
+- **Inyección en los filtros opcionales de los listados.** `GET /operations-spine`
+  y `GET /einvoicing` arman el `WHERE` concatenando fragmentos literales y pasan
+  los valores por `?` (incluido el comodín de `LIKE`). Probado con cargas del
+  tipo `'; DROP`/`%`/comillas en `client`, `status`, `stage`: se tratan como
+  texto, sin efecto.
+
+## Estado de `npm test`
+
+La suite completa pasa: **1884 pruebas, 1857 ok, 0 fallos, 27 omitidas**
+(las 27 incluyen las 2 nuevas con `{ skip }` de esta pasada). Las cuatro
+pruebas nuevas viven en `backend/tests/sec-*.test.js`.

@@ -73,7 +73,25 @@ router.get("/:id/dossier", requirePerm(M, "VER"), guard((req, res) => {
   res.json({ ok: true, ...d });
 }));
 
+// El alcance de organización se verifica ANTES de leer la preparación de la
+// etapa. `stageReadiness` lee `operation_evidence` por operation_id sin filtro
+// de organización: sin esta guarda, un usuario de otra organización leía la
+// evidencia de una operación ajena pidiéndola por id (verificado en vivo en la
+// segunda pasada de seguridad, 2026-12-07).
+function operationInScope(req, operationId) {
+  const sc = ts.scope(req.user);
+  if (!sc.ok) return { ok: false, status: 403, body: { ok: false, ...sc } };
+  const op = db.prepare(
+    "SELECT id FROM operations_spine WHERE id = ? AND (? = 1 OR organization_id = ?)")
+    .get(operationId, sc.crossOrg ? 1 : 0, sc.organizationId ?? null);
+  // NOT_FOUND, no FORBIDDEN: un 403 confirmaría que la operación existe.
+  if (!op) return { ok: false, status: 404, body: { ok: false, error: "NOT_FOUND" } };
+  return { ok: true };
+}
+
 router.get("/:id/readiness/:stage", requirePerm(M, "VER"), guard((req, res) => {
+  const scoped = operationInScope(req, Number(req.params.id));
+  if (!scoped.ok) return res.status(scoped.status).json(scoped.body);
   res.json({ ok: true, ...sp.stageReadiness(Number(req.params.id), req.params.stage) });
 }));
 
@@ -132,6 +150,10 @@ router.post("/:id/close", requirePerm(M, "APROBAR"), guard((req, res) => {
 
 // ─── Bitácora ────────────────────────────────────────────────────────────────
 router.get("/:id/log", requirePerm(M, "VER"), guard((req, res) => {
+  // La bitácora se lee por operation_id sin filtro de organización en su
+  // propia consulta: el alcance se verifica aquí contra la operación padre.
+  const scoped = operationInScope(req, Number(req.params.id));
+  if (!scoped.ok) return res.status(scoped.status).json(scoped.body);
   res.json({ ok: true, log: db.prepare(`
     SELECT l.*, u.name AS user_name FROM operation_log l
       LEFT JOIN users u ON u.id = l.user_id
