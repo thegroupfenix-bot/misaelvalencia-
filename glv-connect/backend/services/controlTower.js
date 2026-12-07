@@ -197,7 +197,36 @@ function evaluateIssue({ deliveredAt, detectedAt, notorious, quantityKg,
                          tolerancePct, plannedKg }) {
   const deadline = protestDeadline({ deliveredAt, notorious });
   const detected = detectedAt ? String(detectedAt).slice(0, 10) : null;
-  const within = (deadline && detected) ? detected <= deadline : null;
+  const delivered = deliveredAt ? String(deliveredAt).slice(0, 10) : null;
+
+  // Defecto 34 · Con las fechas al revés, el reclamo salía SIEMPRE en plazo.
+  //
+  // Las dos fechas —cuándo se entregó y cuándo se detectó el faltante— están
+  // juntas en el formulario y se intercambian. El plazo del artículo 1028 se
+  // cuenta desde la entrega, así que con `detected_at` anterior a
+  // `delivered_at` la comparación `detected <= deadline` se cumple de sobra y
+  // `within_deadline` sale verdadero pase lo que pase.
+  //
+  // Un reclamo presentado fuera de plazo con un papel que dice que estaba en
+  // plazo es peor que no presentarlo: se pierde el derecho Y se pierde el
+  // tiempo de quien lo tramitó creyendo lo que decía el sistema.
+  //
+  // LO QUE NO DECIDO
+  //
+  // La auditoría recomienda bloquear para los tipos de novedad que solo se
+  // detectan en la entrega y avisar en el resto —un robo en tránsito sí se
+  // detecta antes de entregar—, y dice que «quién va en cada grupo es decisión
+  // de la operación». No invento esa lista.
+  //
+  // Lo que sí hago es dejar de MENTIR. Con las fechas incoherentes no se puede
+  // decir que esté en plazo ni que esté fuera: `within_deadline` queda en
+  // `null` —no sé— y no en `true`. Confundir «no sé» con «sí» es lo que hacía
+  // que el reclamo saliera reclamable.
+  const fechasIncoherentes = !!(detected && delivered && detected < delivered);
+
+  const within = fechasIncoherentes ? null
+               : (deadline && detected) ? detected <= deadline
+               : null;
 
   // La merma pactada no se reclama: solo el exceso sobre la tolerancia.
   let toleranceKg = null, excessKg = null;
@@ -211,8 +240,19 @@ function evaluateIssue({ deliveredAt, detectedAt, notorious, quantityKg,
     within_deadline: within,
     tolerance_kg: toleranceKg,
     excess_kg: excessKg,
+    // `within === true` y no `within` a secas: con `null` —fechas incoherentes
+    // o faltantes— la novedad NO sale reclamable. Es la diferencia entre decir
+    // «no se puede evaluar» y decir «sí, reclame».
     claimable: within === true && (excessKg == null || excessKg > 0),
-    warning: within === false
+    fechas_incoherentes: fechasIncoherentes || undefined,
+    warning: fechasIncoherentes
+      ? `La novedad se detectó el ${detected}, ANTES de la entrega del ` +
+        `${delivered}. El plazo del artículo 1028 se cuenta desde la entrega, ` +
+        `así que con estas fechas no se puede evaluar si el reclamo está en ` +
+        `plazo. Revise si se intercambiaron: están juntas en el formulario. ` +
+        `Si de verdad se detectó antes —un robo en tránsito—, la fecha de ` +
+        `entrega es la que hay que corregir.`
+      : within === false
       ? "Fuera del plazo de protesta: el reclamo al transportador se pierde."
       : null,
   };

@@ -701,3 +701,26 @@ variables de entorno del servidor final. Así que el envío queda escrito y
 desactivado hasta que esas variables existan, o se usa la cuenta de Google que
 ya está conectada —y eso es decisión del dueño, porque implica que el ERP mande
 correo en nombre de esa cuenta.
+
+---
+
+## Defecto 34 · ¿Qué novedades solo se detectan en la entrega?
+
+Pregunta pendiente. Hoy, con la fecha de detección anterior a la de entrega, el
+sistema dice «no se puede evaluar el plazo» y la novedad no sale reclamable.
+Antes decía que estaba en plazo, siempre.
+
+Lo que falta decidir: para qué tipos de novedad esas fechas invertidas son
+imposibles y por tanto deben **bloquearse**. Un FALTANTE o una AVERIA se
+detectan al recibir; un SAQUEO o una DEMORA en tránsito, antes. Los tipos que
+hay son FALTANTE, SOBRANTE, AVERIA, RECHAZO_CLIENTE, DEMORA y SAQUEO.
+
+## Defecto 36 · ¿Cuántos días de adelanto admite una fecha de factura?
+
+Hoy: **uno**, en `FE_DIAS_FUTURO_MAX`. Es el único adelanto que la auditoría
+documenta como real —«facturación con fecha del último día del mes emitida el día
+anterior»—. Más allá se bloquea, porque la DIAN la rechaza y para entonces el
+consecutivo ya se gastó.
+
+Si la operación factura con más adelanto —un contrato anticipado, un cierre de
+mes distinto— el número se sube en esa variable. ¿Cuántos días hacen falta?

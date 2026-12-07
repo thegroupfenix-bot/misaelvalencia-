@@ -19,6 +19,7 @@
 //   3. El autor sale del token. Nunca del cuerpo.
 
 const db = require("../db/database");
+const fecha = require("../utils/fechaLocal");
 
 // ─── Consecutivos ────────────────────────────────────────────────────────────
 
@@ -480,7 +481,34 @@ function createFinding(b = {}, userId = null) {
     objective_evidence: b.objective_evidence, responsible_id: b.responsible_id,
     due_date: b.due_date, status: "ABIERTO", created_by: userId });
 
-  return { ok: true, id: info.lastInsertRowid, finding_code: code };
+  // Defecto 35 · Un hallazgo nacía ABIERTO y ya incumplido.
+  //
+  // `due_date: "2019-01-01"` entraba sin una palabra, y el hallazgo contaminaba
+  // todo indicador de cumplimiento del plan de acción desde el primer día: un
+  // compromiso que nació vencido no lo incumplió nadie.
+  //
+  // AVISA Y NO BLOQUEA, como recomendó la auditoría: cargar un hallazgo viejo
+  // —una auditoría del año pasado que se está digitalizando— con su fecha real
+  // es legítimo, y bloquearlo obligaría a inventar una fecha falsa, que es peor.
+  //
+  // La fecha se compara contra el día de la OPERACIÓN y no contra `new Date()`:
+  // el servidor corre en UTC y la operación está en UTC−5, así que durante las
+  // cinco primeras horas del día UTC un plazo «para hoy» en Colombia aparecería
+  // como vencido.
+  let aviso = null;
+  if (b.due_date) {
+    const hoy = fecha.hoy();
+    const vence = String(b.due_date).slice(0, 10);
+    if (vence < hoy) {
+      aviso = `El hallazgo nace con fecha de cierre ya vencida (${vence}, hoy ` +
+              `es ${hoy}). Si es un hallazgo viejo que se está cargando, está ` +
+              `bien; si no, el plazo de acción es el que hay que corregir, ` +
+              `porque va a contar como incumplido desde el primer día.`;
+    }
+  }
+
+  return { ok: true, id: info.lastInsertRowid, finding_code: code,
+           ...(aviso ? { aviso } : {}) };
 }
 
 // ─── Agronegocios ────────────────────────────────────────────────────────────

@@ -21,6 +21,13 @@ const db = require("../db/database");
 const fecha = require("../utils/fechaLocal");
 const cifras = require("../utils/cifras");
 
+// Defecto 36 · Cuántos días hacia adelante se admite una fecha de emisión.
+// Uno por omisión: es el único adelanto que la auditoría documenta como real
+// —«facturación con fecha del último día del mes emitida el día anterior»—.
+// Más allá se bloquea, porque la DIAN la rechaza y el consecutivo ya se gastó.
+// El número es decisión del negocio y está preguntado en la cola de trabajo.
+const DIAS_FUTURO_MAX = Number(process.env.FE_DIAS_FUTURO_MAX) || 1;
+
 // ─── GOS-35 · QUIÉN ASIGNA EL NÚMERO DE LA FACTURA ──────────────────────────
 //
 // LO QUE EL DUEÑO ACLARÓ
@@ -347,6 +354,48 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
     return { ok: false, error: "ISSUE_DATE_INVALID",
              detail: `La fecha de emisión debe ser AAAA-MM-DD, llegó "${issueDate}".` };
   }
+
+  // Defecto 36 · Una factura con fecha futura se guardaba sin una palabra.
+  //
+  // `issueDate: "2031-01-01"` entraba. La DIAN la rechaza, pero para entonces el
+  // consecutivo ya se consumió, y un consecutivo gastado solo se devuelve con
+  // una nota crédito.
+  //
+  // AVISA CERCA Y BLOQUEA LEJOS, y el límite entre las dos cosas es lo único
+  // que no decido yo.
+  //
+  // La auditoría nombra el caso legítimo: «hay facturación con fecha del último
+  // día del mes emitida el día anterior». Eso es un día de adelanto. Un año no
+  // es un adelanto, es un dedo o una fecha copiada de otra parte, y numerarla
+  // cuesta un consecutivo.
+  //
+  // El margen queda en `FE_DIAS_FUTURO_MAX`, con UNO por omisión, que es el
+  // único adelanto que la auditoría documenta como real. Si la operación
+  // necesita más —facturación anticipada de un contrato, cierres de mes
+  // distintos— se sube ahí y queda dicho. Está preguntado en
+  // docs/COLA_DE_TRABAJO.md.
+  //
+  // El día se compara con el de la OPERACIÓN y no con `new Date()`: el servidor
+  // corre en UTC y la operación está en UTC−5, así que durante las cinco
+  // primeras horas del día UTC una factura emitida «hoy» en Colombia parecería
+  // del futuro.
+  const diasFuturo = fecha.diasEntre(fecha.hoy(), String(issueDate).slice(0, 10));
+  let avisoFecha = null;
+  if (diasFuturo > 0) {
+    if (diasFuturo > DIAS_FUTURO_MAX) {
+      return { ok: false, error: "ISSUE_DATE_TOO_FAR_AHEAD",
+               issue_date: issueDate, hoy: fecha.hoy(), dias: diasFuturo,
+               max_dias: DIAS_FUTURO_MAX,
+               detail: `La fecha de emisión está ${diasFuturo} días en el futuro ` +
+                       `(máximo ${DIAS_FUTURO_MAX}). La DIAN la rechaza, y para ` +
+                       `entonces el consecutivo ya se gastó: devolverlo exige una ` +
+                       `nota crédito. Revise la fecha.` };
+    }
+    avisoFecha =
+      `La factura queda con fecha futura (${issueDate}, ${diasFuturo} día(s) ` +
+      `adelante). Es válido para un cierre de mes, pero no se puede transmitir ` +
+      `antes de esa fecha.`;
+  }
   // La retención era el único importe del documento que NO pasaba por la
   // aritmética de dinero: `Number(withholdings) || 0`. Una retención tecleada
   // "1.234,56" da NaN y el `|| 0` la convierte en cero sin decir nada, así
@@ -518,7 +567,10 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
     .run(hash, ALGO_HUELLA, id);
 
   logEvent(id, "CREADO", null, `Documento ${docType} creado`);
-  return { ok: true, id, ...t, total, payload_hash: hash };
+  // El aviso de fecha futura viaja con la respuesta. Un aviso que no sale del
+  // servicio es un aviso que nadie lee.
+  return { ok: true, id, ...t, total, payload_hash: hash,
+           ...(avisoFecha ? { aviso: avisoFecha } : {}) };
 }
 
 // Numerar es un paso aparte: separa preparar de comprometer un consecutivo.

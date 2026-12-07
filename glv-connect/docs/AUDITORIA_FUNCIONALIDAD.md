@@ -928,10 +928,19 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   `within_deadline` sale **siempre** verdadero y la novedad sale reclamable.
   Un reclamo presentado fuera de plazo con un papel que dice que estaba en
   plazo es peor que no presentarlo.
-- **Recomendación:** bloquear cuando `detected_at` sea anterior a
-  `delivered_at` para los tipos de novedad que solo se detectan en la entrega,
-  y avisar en el resto —un robo en tránsito sí se detecta antes de entregar—.
-  Quién va en cada grupo es decisión de la operación.
+- **Estado: CERRADO (2026-12-07) SIN DECIDIR LA REGLA DE NEGOCIO.** La lista de
+  «qué tipos de novedad solo se detectan en la entrega» es decisión de la
+  operación y no se inventó.
+- **Lo que se arregló es dejar de MENTIR.** Con `detected_at` anterior a
+  `delivered_at`, `within_deadline` queda en `null` —no se puede evaluar— en
+  lugar de `true`, y `claimable` sale `false`. Confundir «no sé» con «sí» es lo
+  que hacía que el reclamo saliera reclamable con un papel que decía que estaba
+  en plazo.
+- El aviso nombra el caso legítimo —un robo en tránsito sí se detecta antes de
+  entregar— y dice qué revisar: si de verdad se detectó antes, la fecha de
+  entrega es la que hay que corregir.
+- **Recomendación pendiente:** bloquear por tipo de novedad. Queda en
+  `docs/COLA_DE_TRABAJO.md`.
 
 ### 37. Una cantidad tres órdenes de magnitud fuera de lo normal no produce ningún aviso — GRAVE
 
@@ -1207,12 +1216,24 @@ hallazgo nace ABIERTO y ya incumplido, contaminando todo indicador de
 cumplimiento del plan de acción. **Debe AVISARSE:** una fecha pasada puede ser
 legítima al cargar un hallazgo viejo.
 
+**CERRADO (2026-12-07).** Avisa y no bloquea, como recomendaba. Bloquear
+obligaría a inventar una fecha falsa al digitalizar una auditoría vieja, que es
+peor que el defecto. El aviso nombra ese caso para que no se lea como un error
+del sistema. La fecha se compara contra el día de la OPERACIÓN y no contra
+`new Date()`: el servidor corre en UTC y la operación en UTC−5.
+
 ### 36. Una factura se emite con fecha futura sin aviso — MENOR
 
 `services/einvoicing.js`: `issueDate: "2031-01-01"` se guarda. La DIAN lo
 rechaza, pero el consecutivo ya se consumió. **Debe AVISARSE** —hay facturación
 con fecha del último día del mes emitida el día anterior— y bloquearse más allá
 de un margen de días.
+
+**CERRADO (2026-12-07).** Avisa cerca y bloquea lejos. El margen es
+`FE_DIAS_FUTURO_MAX`, con **uno** por omisión: es el único adelanto que esta
+auditoría documenta como real. Un año no es un adelanto, es un dedo, y numerarlo
+cuesta un consecutivo que solo se devuelve con nota crédito. El número es
+decisión del negocio y está preguntado en `docs/COLA_DE_TRABAJO.md`.
 
 ### 41. Una merma del 120 % no cuesta nada, en silencio — MENOR
 

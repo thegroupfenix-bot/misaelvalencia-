@@ -314,52 +314,145 @@ describe("fechas invertidas entre dos casillas", () => {
     assert.equal(r.status, 200, JSON.stringify(r.body));
   });
 
-  test("DEFECTO 34: la novedad se detecta años antes de la entrega y pasa", async () => {
-    // Quien captura la novedad tiene dos fechas delante —cuándo se entregó y
-    // cuándo se detectó el faltante— y las intercambia. El plazo de protesta
-    // del artículo 1028 se calcula desde la entrega, así que con las fechas al
-    // revés el reclamo sale SIEMPRE dentro de plazo y reclamable.
-    const id = await despacho({ vehicle_plate: "CRZ900" });
-    const r = await call("POST", "/control-tower/issues", { token: ADMIN.token, body: {
-      dispatch_id: id, issue_type: "FALTANTE",
-      detected_at: "2020-01-01", delivered_at: "2026-06-01", quantity_kg: 500 }});
-    assert.equal(r.status, 200, JSON.stringify(r.body));
-
+  // DEFECTO 34, REPARADO SIN DECIDIR LA REGLA DE NEGOCIO.
+  //
+  // Quien captura la novedad tiene dos fechas delante —cuándo se entregó y
+  // cuándo se detectó el faltante— y las intercambia. El plazo de protesta del
+  // artículo 1028 se cuenta desde la entrega, así que con las fechas al revés
+  // la comparación se cumple de sobra y el reclamo salía SIEMPRE en plazo y
+  // reclamable.
+  //
+  // Un reclamo presentado fuera de plazo con un papel que dice que estaba en
+  // plazo es peor que no presentarlo: se pierde el derecho Y el tiempo de quien
+  // lo tramitó creyendo lo que decía el sistema.
+  //
+  // La auditoría recomendaba bloquear para los tipos de novedad que solo se
+  // detectan en la entrega y avisar en el resto, y decía que «quién va en cada
+  // grupo es decisión de la operación». Esa lista no la invento. Lo que sí se
+  // arregla es dejar de MENTIR: con las fechas incoherentes, `within_deadline`
+  // queda en `null` —no sé— en lugar de `true`.
+  test("REPARADO: con las fechas al revés no dice que esté en plazo", async () => {
     const ev = await call("POST", "/control-tower/issues/evaluate", { token: ADMIN.token,
       body: { deliveredAt: "2026-06-01", detectedAt: "2020-01-01",
               quantityKg: 500, tolerancePct: 0.5, plannedKg: 34000 } });
-    assert.equal(ev.body.within_deadline, true,
-      "detectado seis años antes de entregar y el plazo se considera cumplido");
-    assert.equal(ev.body.claimable, true);
+
+    assert.equal(ev.body.within_deadline, null,
+      "ni true ni false: con estas fechas no se puede evaluar");
+    assert.equal(ev.body.claimable, false,
+      "y no sale reclamable, que era lo que costaba el derecho");
+    assert.equal(ev.body.fechas_incoherentes, true);
+    assert.match(ev.body.warning, /ANTES de la entrega/);
+    assert.match(ev.body.warning, /se intercambiaron/,
+      "el aviso dice qué revisar, no solo que algo está mal");
   });
 
-  test("una novedad detectada antes de la entrega debería avisarse",
-    { skip: "defecto 34 de la segunda pasada" }, async () => {
-      const id = await despacho({ vehicle_plate: "CRZ901" });
-      const r = await call("POST", "/control-tower/issues", { token: ADMIN.token, body: {
-        dispatch_id: id, issue_type: "FALTANTE",
-        detected_at: "2020-01-01", delivered_at: "2026-06-01", quantity_kg: 500 }});
-      assert.equal(r.status, 400);
-    });
+  test("REPARADO: y el aviso contempla el caso legítimo", async () => {
+    // Un robo en tránsito SÍ se detecta antes de entregar. Por eso no se
+    // bloquea: el aviso dice que si de verdad se detectó antes, la fecha de
+    // entrega es la que hay que corregir.
+    const ev = await call("POST", "/control-tower/issues/evaluate", { token: ADMIN.token,
+      body: { deliveredAt: "2026-06-01", detectedAt: "2026-05-20" } });
+    assert.match(ev.body.warning, /robo en tránsito/);
+  });
 
-  test("DEFECTO 35: un hallazgo se abre con la fecha de cierre ya vencida", async () => {
+  test("una novedad con las fechas en orden se evalúa normalmente", async () => {
+    // La mitad que importa: la guarda nueva no puede haber roto el caso normal.
+    const ev = await call("POST", "/control-tower/issues/evaluate", { token: ADMIN.token,
+      body: { deliveredAt: "2026-06-01", detectedAt: "2026-06-02",
+              quantityKg: 500, tolerancePct: 0.5, plannedKg: 34000 } });
+    assert.equal(ev.body.within_deadline, true);
+    assert.equal(ev.body.fechas_incoherentes, undefined);
+    assert.equal(ev.body.warning, null);
+  });
+
+  test("y una detectada tarde sigue saliendo fuera de plazo", async () => {
+    const ev = await call("POST", "/control-tower/issues/evaluate", { token: ADMIN.token,
+      body: { deliveredAt: "2026-06-01", detectedAt: "2026-07-15" } });
+    assert.equal(ev.body.within_deadline, false);
+    assert.match(ev.body.warning, /se pierde/);
+  });
+
+  // DEFECTO 35, REPARADO CON AVISO Y NO CON BLOQUEO.
+  //
+  // Un hallazgo con fecha de cierre pasada nace ABIERTO y ya incumplido, y
+  // contamina todo indicador del plan de acción desde el primer día: un
+  // compromiso que nació vencido no lo incumplió nadie.
+  //
+  // No se bloquea porque cargar un hallazgo viejo —una auditoría del año pasado
+  // que se está digitalizando— con su fecha real es legítimo, y bloquearlo
+  // obligaría a inventar una fecha falsa, que es peor que el defecto.
+  test("REPARADO: un hallazgo con fecha de cierre vencida entra, pero avisa", async () => {
     const r = await call("POST", "/management/findings", { token: ADMIN.token, body: {
       description: "Falta el registro de calibración de la báscula 3",
       finding_type: "NO_CONFORMIDAD", due_date: "2019-01-01" }});
+
     assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.ok(r.body.aviso, "tiene que avisar");
+    assert.match(r.body.aviso, /ya vencida/);
+    assert.match(r.body.aviso, /hallazgo viejo/,
+      "y contemplar el caso legítimo, o se lee como un error del sistema");
+
     const f = db.prepare("SELECT due_date, status FROM mg_findings WHERE id = ?").get(r.body.id);
-    assert.equal(f.due_date, "2019-01-01");
-    assert.equal(f.status, "ABIERTO", "nace abierto y ya incumplido");
+    assert.equal(f.due_date, "2019-01-01", "la fecha real se conserva");
+    assert.equal(f.status, "ABIERTO");
   });
 
-  test("DEFECTO 36: la factura se emite con una fecha futura sin aviso", async () => {
+  test("un hallazgo con plazo futuro no avisa de nada", async () => {
+    const r = await call("POST", "/management/findings", { token: ADMIN.token, body: {
+      description: "Calibrar la báscula 4", finding_type: "OBSERVACION",
+      due_date: "2027-06-30" }});
+    assert.equal(r.status, 200);
+    assert.equal(r.body.aviso, undefined);
+  });
+
+  // DEFECTO 36, REPARADO: AVISA CERCA Y BLOQUEA LEJOS.
+  //
+  // `issueDate: "2031-01-01"` se guardaba sin una palabra. La DIAN la rechaza,
+  // pero para entonces el consecutivo ya se consumió, y un consecutivo gastado
+  // solo se devuelve con una nota crédito.
+  //
+  // El límite entre avisar y bloquear es lo único que no decidí: la auditoría
+  // nombra el caso legítimo —«facturación con fecha del último día del mes
+  // emitida el día anterior»—, que es UN día. Un año no es un adelanto, es un
+  // dedo. El margen está en FE_DIAS_FUTURO_MAX y preguntado en la cola.
+  test("REPARADO: una factura con fecha de dentro de años se rechaza", async () => {
     const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
       resolutionId: resolucion(), clientName: "Futuro SAS", currency: "COP",
       issueDate: "2031-01-01",
       lines: [{ description: "Servicio", quantity: 1, unit_price: 100000, tax_rate: 19 }] }});
+
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "ISSUE_DATE_TOO_FAR_AHEAD");
+    assert.ok(r.body.dias > 1000);
+    assert.match(r.body.detail, /consecutivo ya se gastó/,
+      "el mensaje tiene que decir qué cuesta, o parece una traba de formato");
+
+    assert.equal(db.prepare(`SELECT COUNT(*) n FROM fe_documents
+      WHERE client_name = 'Futuro SAS'`).get().n, 0, "y no se creó el documento");
+  });
+
+  test("REPARADO: la factura de mañana entra, con aviso", async () => {
+    // El caso del cierre de mes. Bloquear un día de adelanto habría trabado
+    // facturación real.
+    const manana = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+      resolutionId: resolucion(), clientName: "Cierre de Mes SAS", currency: "COP",
+      issueDate: manana,
+      lines: [{ description: "Servicio", quantity: 1, unit_price: 100000, tax_rate: 19 }] }});
+
     assert.equal(r.status, 200, JSON.stringify(r.body));
-    const d = db.prepare("SELECT issue_date FROM fe_documents WHERE id = ?").get(r.body.id);
-    assert.equal(d.issue_date, "2031-01-01");
+    assert.ok(r.body.aviso, "entra, pero no en silencio");
+    assert.match(r.body.aviso, /no se puede transmitir antes/);
+  });
+
+  test("una factura de hoy no avisa de nada", async () => {
+    const hoy = require("../utils/fechaLocal").hoy();
+    const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+      resolutionId: resolucion(), clientName: "Hoy SAS", currency: "COP",
+      issueDate: hoy,
+      lines: [{ description: "Servicio", quantity: 1, unit_price: 100000, tax_rate: 19 }] }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.aviso, undefined, "el aviso es para la fecha futura, no para toda factura");
   });
 
   test("REPARADO: una fecha de emisión en formato de hoja de cálculo se rechaza", async () => {
