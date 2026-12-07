@@ -2,6 +2,28 @@
 // Lógica de la operación portuaria: consecutivos, ciclo del camión y pesaje.
 
 const db = require("../db/database");
+const cifras = require("../utils/cifras");
+
+// Defecto 47 · El pesaje del tiquete leía con `!(weightKg > 0)`, y `"2.500" > 0`
+// es verdadero porque JavaScript lo convierte a 2,5. La cifra entraba y la
+// columna REAL la guardaba como 2,5: una tara de dos mil quinientos kilos
+// registrada como dos y medio, y el neto del tiquete dos toneladas más alto.
+//
+// El mínimo creíble es MÁS BAJO que el de la torre de control (500 kg) y no es
+// un descuido: una báscula de puerto pesa camiones y también sacos y lotes
+// sueltos, así que un pesaje de veinte kilos puede ser legítimo. Treinta kilos
+// es el piso de lo que vale la pena registrar en un tiquete. Rechazar la cifra
+// AMBIGUA es lo que de verdad cierra el defecto; el mínimo es la segunda red.
+const MINIMO_TIQUETE_KG = 30;
+
+// Lee un peso de tiquete. Conserva INVALID_WEIGHT, que es el código que ya
+// consumen la ruta y sus pruebas, y agrega el detalle de por qué.
+function leerPeso(weightKg) {
+  const r = cifras.leerCifra(weightKg, "peso",
+    { requerido: true, minimo: MINIMO_TIQUETE_KG });
+  return r.ok ? r : { ok: false, error: "INVALID_WEIGHT",
+                      causa: r.error, detail: r.detail };
+}
 
 // ─── Consecutivos ────────────────────────────────────────────────────────────
 const PREFIX = {
@@ -107,7 +129,9 @@ function scaleCertValid(scaleId) {
 
 function openTicket({ visitId, scaleId, operationKind, weighType, weightKg, operatorId,
                       product, lotRef, clientName, tolerancePct, siteCode }) {
-  if (!(weightKg > 0)) return { ok: false, error: "INVALID_WEIGHT" };
+  const p = leerPeso(weightKg);
+  if (!p.ok) return p;
+  weightKg = p.value;
   if (!["TARA", "BRUTO"].includes(weighType)) return { ok: false, error: "INVALID_WEIGH_TYPE" };
 
   const number = nextNumber("TIQUETE", siteCode);
@@ -125,7 +149,9 @@ function closeTicket({ ticketId, weightKg, operatorId, driverSigned }) {
   const t = db.prepare("SELECT * FROM weight_tickets WHERE id = ?").get(ticketId);
   if (!t) return { ok: false, error: "TICKET_NOT_FOUND" };
   if (t.status !== "ABIERTO") return { ok: false, error: "TICKET_NOT_OPEN", status: t.status };
-  if (!(weightKg > 0)) return { ok: false, error: "INVALID_WEIGHT" };
+  const p = leerPeso(weightKg);
+  if (!p.ok) return p;
+  weightKg = p.value;
 
   const net = computeNet({ first_weigh_type: t.first_weigh_type,
                            first_weight_kg: t.first_weight_kg, second_weight_kg: weightKg });

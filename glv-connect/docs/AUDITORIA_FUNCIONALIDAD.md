@@ -1041,8 +1041,27 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   tara de 2,5 kg para una tractomula no es creíble y nada la detiene, porque la
   única comprobación es que el bruto supere a la tara —que con 2,5 se cumple de
   sobra—. El neto sale 33 997,5 kg y el tiquete queda firmado.
-- **Recomendación:** mover `numeroAmbiguo()` a un sitio compartido y usarlo en
-  los dos servicios de pesaje. Es la misma reparación, en dos sitios más.
+- **Estado: CERRADO (2026-12-07).** `numeroAmbiguo` se mudó a `utils/cifras.js`
+  —junto con un `leerCifra` que devuelve el error en lugar de lanzarlo— y lo usan
+  los tres sitios: `entityCreate`, `controlTower.recordWeights` y
+  `portOperations.openTicket/closeTicket`. Era exactamente la recomendación.
+- **El puerto era PEOR de lo descrito.** `openTicket` leía con
+  `!(weightKg > 0)`, y `"2.500" > 0` es verdadero porque JavaScript lo convierte
+  a 2,5: la cifra pasaba la guarda y la columna REAL la guardaba como 2,5.
+- **Y el sitio real estaba en la RUTA, no en el servicio.**
+  `routes/portOps.js` hacía `weightKg: Number(b.weight_kg)` antes de llamar, así
+  que la guarda de cifra ambigua nunca llegaba a ver el texto: la ruta ya había
+  adivinado por ella. Se quitó la conversión; quien lee la cifra es
+  `utils/cifras.js`, una sola vez.
+- **Segunda red: mínimo creíble.** «Mayor que cero» no alcanza para un peso.
+  `recordWeights` exige 500 kg —ningún vehículo de carga pesa menos vacío— y el
+  tiquete de puerto 30 kg, **más bajo a propósito**: una báscula de puerto pesa
+  camiones y también sacos y lotes sueltos, así que copiarle el mínimo a la torre
+  habría trabado el pesaje de un lote de cien kilos, que es trabajo normal.
+- **Y la ruta reenvía el detalle.** `bad(res, r.error)` devolvía
+  `INVALID_WEIGHT` pelado, que deja a quien capturó «2.500» sin saber cómo
+  escribirlo —y vuelve a escribir lo mismo—. Un rechazo correcto con un mensaje
+  inútil es medio arreglo.
 
 ### 49. Volver atrás y reenviar abre dos expedientes completos — GRAVE
 

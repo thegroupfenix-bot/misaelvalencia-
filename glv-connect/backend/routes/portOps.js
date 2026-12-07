@@ -230,18 +230,25 @@ router.post("/tickets", requirePerm(M, "CREAR"), (req, res) => {
   const b = req.body || {};
   const r = ops.openTicket({
     visitId: b.visit_id, scaleId: b.scale_id, operationKind: b.operation_kind,
-    weighType: b.weigh_type, weightKg: Number(b.weight_kg), operatorId: req.user.id,
+    // El peso va SIN convertir. `Number(b.weight_kg)` acá convertía "2.500" en
+    // 2,5 antes de que el servicio pudiera verlo, así que la guarda de cifra
+    // ambigua nunca llegaba a mirar el texto: la ruta ya había adivinado por
+    // ella. Quien lee la cifra es `utils/cifras.js`, una sola vez.
+    weighType: b.weigh_type, weightKg: b.weight_kg, operatorId: req.user.id,
     product: b.product, lotRef: b.lot_ref, clientName: b.client_name,
     tolerancePct: b.tolerance_pct, siteCode: b.site_code,
   });
-  if (!r.ok) return bad(res, r.error);
+  // Se reenvía el detalle y la causa, no solo el código. Un INVALID_WEIGHT
+  // pelado deja a quien capturó "2.500" sin saber cómo escribirlo, y vuelve a
+  // escribir lo mismo.
+  if (!r.ok) return res.status(400).json({ ...r, ok: false });
   audit(req, "WEIGHT_TICKET_OPEN", "weight_ticket", r.id, { number: r.ticket_number });
   return ok(res, r);
 });
 
 router.post("/tickets/:id/close", requirePerm(M, "EDITAR"), (req, res) => {
   const b = req.body || {};
-  const r = ops.closeTicket({ ticketId: Number(req.params.id), weightKg: Number(b.weight_kg),
+  const r = ops.closeTicket({ ticketId: Number(req.params.id), weightKg: b.weight_kg,
     operatorId: req.user.id, driverSigned: b.driver_signed });
   if (!r.ok) return res.status(r.error === "TICKET_NOT_FOUND" ? 404 : 400).json({ ok: false, ...r });
   audit(req, "WEIGHT_TICKET_CLOSE", "weight_ticket", req.params.id, r);

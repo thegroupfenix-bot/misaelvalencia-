@@ -3,6 +3,7 @@
 
 const crypto = require("node:crypto");
 const db = require("../db/database");
+const cifras = require("../utils/cifras");
 
 // Recorrido del despacho. Los estados bloqueantes impiden avanzar sin cumplir
 // su condición: sin estudio de seguridad aprobado no se carga, y sin remesas
@@ -122,12 +123,45 @@ function transition(dispatchId, toState, { userId, source = "GLV", actorName,
 }
 
 // Registra el peso y calcula el neto. Es lo que alimenta la remesa.
+// Mínimo creíble de un pesaje de vehículo de carga, en kilos.
+//
+// Defecto 47 · «Mayor que cero» no alcanza para un peso. Una tara de 2,5 kg
+// para una tractomula no es creíble, y era lo único que se comprobaba: el bruto
+// superaba la tara de sobra, el neto salía 33.997,5 kg en lugar de 32.000, y el
+// tiquete quedaba firmado. Dos toneladas de más facturadas, con papel.
+//
+// Quinientos kilos es el piso de lo defendible: ningún vehículo de carga pesa
+// menos vacío, y una cifra por debajo de eso es el separador de miles leído
+// como decimal. Si alguna vez hay que pesar algo más liviano en esta misma
+// báscula, el número se sube acá y queda dicho por qué.
+const MINIMO_PESAJE_KG = 500;
+
 function recordWeights({ dispatchId, tareKg, grossKg }) {
   const d = db.prepare("SELECT id, planned_kg FROM ct_dispatches WHERE id = ?").get(dispatchId);
   if (!d) return { ok: false, error: "DISPATCH_NOT_FOUND" };
-  const tare = Number(tareKg), gross = Number(grossKg);
-  if (!(tare > 0))  return { ok: false, error: "TARE_REQUIRED" };
-  if (!(gross > 0)) return { ok: false, error: "GROSS_REQUIRED" };
+
+  // Se lee con `cifras.leerCifra` y no con `Number()`. Quien teclea en Colombia
+  // escribe «2.500» para dos mil quinientos y `Number("2.500")` es 2,5. Acá no
+  // hay moneda con la que resolver la ambigüedad —son kilos—, así que la salida
+  // correcta es negarse, no adivinar.
+  // Los códigos TARE_REQUIRED y GROSS_REQUIRED se conservan: son los que ya
+  // consumen la ruta y sus pruebas, y cambiarlos rompería a quien los lee sin
+  // arreglar nada.
+  const leer = (valor, nombre, faltante, columna) => {
+    const r = cifras.leerCifra(valor, nombre,
+      { requerido: true, minimo: MINIMO_PESAJE_KG });
+    if (r.ok) return r;
+    return { ok: false, campo: columna, detail: r.detail,
+             error: r.error === "CAMPO_REQUERIDO" || r.error === "DEBE_SER_POSITIVO"
+               ? faltante : r.error };
+  };
+
+  const t = leer(tareKg,  "tara",  "TARE_REQUIRED",  "tare_kg");
+  if (!t.ok) return t;
+  const g = leer(grossKg, "bruto", "GROSS_REQUIRED", "gross_kg");
+  if (!g.ok) return g;
+
+  const tare = t.value, gross = g.value;
   if (gross <= tare) {
     return { ok: false, error: "GROSS_BELOW_TARE",
              detail: "El peso bruto debe superar la tara." };

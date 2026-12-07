@@ -66,30 +66,10 @@ function faltantes(body, campos) {
     : null;
 }
 
-// ¿El texto es un número escrito de forma ambigua?
-//
-// Esto NO es una sutileza de formato: es el error de captura más caro del
-// sistema. Quien teclea cifras en Colombia escribe "2.500" para dos mil
-// quinientos, y `Number("2.500")` es 2,5. El dato entraba sin una sola queja
-// y quedaba guardado tres órdenes de magnitud por debajo: un flete de dos
-// millones y medio registrado como 2,5 pesos, una tonelada declarada como
-// 1,5 kg.
-//
-// La salida correcta no es adivinar cuál de las dos lecturas quiso: es
-// negarse. `services/money.js` sí puede resolverlo porque conoce la moneda y
-// por tanto la convención del separador; aquí no hay moneda —son kilos,
-// cabezas de ganado y toneladas—, así que no hay nada con lo que decidir.
-// Entre guardar una cifra mil veces menor y pedir que la reescriban, se pide.
-function numeroAmbiguo(v) {
-  if (typeof v !== "string") return false;
-  const s = v.trim();
-  if (!s) return false;
-  // Una coma en una cifra sin moneda: puede ser el decimal europeo o el
-  // separador de miles anglosajón, y las dos lecturas son plausibles.
-  if (s.includes(",")) return true;
-  // Agrupación de miles con punto: "2.500", "2.500.000".
-  return /^\d{1,3}(\.\d{3})+$/.test(s);
-}
+// `numeroAmbiguo` se mudó a `utils/cifras.js` al cerrar el defecto 47: vivía
+// acá y el pesaje, que no pasa por estas altas, leía con `Number()` directo.
+// Se sigue reexportando porque nueve altas y sus pruebas lo nombran desde acá.
+const { numeroAmbiguo } = require("../utils/cifras");
 
 // Un número que debe ser positivo. Devuelve el error, no el valor, para que
 // quien llama decida.

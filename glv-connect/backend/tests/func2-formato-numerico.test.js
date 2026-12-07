@@ -406,40 +406,93 @@ describe("cifras sin moneda: el sistema se niega a adivinar", () => {
     assert.equal(r.body.error, "NO_ES_NUMERO");
   });
 
-  test("DEFECTO 47: el pesaje de la torre de control sigue leyendo 2.500 como 2,5",
+  // DEFECTO 47, REPARADO. La reparación del defecto 30 cubrió las nueve altas de
+  // `entityCreate`, donde vivía `numeroAmbiguo`. El pesaje no pasa por ahí y
+  // leía con `Number(tareKg)` directo —y en el puerto con `!(weightKg > 0)`,
+  // que es peor: `"2.500" > 0` es verdadero porque JavaScript lo convierte a
+  // 2,5, así que la cifra pasaba la guarda y la columna REAL la guardaba como
+  // 2,5—.
+  //
+  // El resultado no se notaba: la única comprobación era que el bruto superara
+  // la tara, que con 2,5 se cumple de sobra. El neto salía 33.997,5 kg en lugar
+  // de 32.000 y el tiquete quedaba firmado. Dos toneladas de más facturadas,
+  // con papel.
+  //
+  // `numeroAmbiguo` se mudó a `utils/cifras.js` y lo usan los tres sitios, que
+  // es lo que recomendaba la auditoría: una regla copiada en tres se arregla en
+  // uno.
+  test("REPARADO: el pesaje de la torre de control se niega a adivinar",
     async () => {
-      // La reparación cubrió las nueve altas de `entityCreate`. El pesaje no
-      // pasa por ahí: `recordWeights` usa `Number(tareKg)` directo. Una tara
-      // de 2,5 kg para una tractomula no es creíble y nada la detiene, porque
-      // la única comprobación es que el bruto supere a la tara.
       const d = await call("POST", "/control-tower/dispatches", { token: ADMIN.token,
         body: { ...dispatchBase, vehicle_plate: "FMT321", planned_kg: 20000 } });
       assert.equal(d.status, 200, JSON.stringify(d.body));
       const r = await call("POST", `/control-tower/dispatches/${d.body.id}/weights`,
         { token: ADMIN.token, body: { tareKg: "2.500", grossKg: 34000 } });
-      assert.equal(r.status, 200, JSON.stringify(r.body));
-      assert.equal(r.body.net_kg, 33997.5, "neto calculado sobre una tara de 2,5 kg");
+
+      assert.equal(r.status, 400, JSON.stringify(r.body));
+      assert.equal(r.body.error, "NUMERO_AMBIGUO");
+      assert.match(r.body.detail, /sin separador de miles/,
+        "el mensaje tiene que decir CÓMO escribirlo, o la persona reintenta igual");
+
+      // Y no quedó el pesaje a medias en la fila del despacho.
+      const fila = db.prepare("SELECT tare_kg, gross_kg, net_kg FROM ct_dispatches WHERE id = ?")
+                     .get(d.body.id);
+      assert.equal(fila.tare_kg, null);
+      assert.equal(fila.net_kg, null);
     });
 
-  test("el pesaje debería negarse a adivinar igual que las altas",
-    { skip: "defecto 47 de la segunda pasada" }, async () => {
+  test("REPARADO: y una tara por debajo de lo creíble también se rechaza",
+    async () => {
+      // La segunda red. «2500» sin separadores no es ambiguo, así que pasa el
+      // primer filtro; «2.5» tampoco es ambiguo y es absurdo. Ningún vehículo
+      // de carga pesa 2,5 kg vacío.
       const d = await call("POST", "/control-tower/dispatches", { token: ADMIN.token,
         body: { ...dispatchBase, vehicle_plate: "FMT322", planned_kg: 20000 } });
       const r = await call("POST", `/control-tower/dispatches/${d.body.id}/weights`,
-        { token: ADMIN.token, body: { tareKg: "2.500", grossKg: 34000 } });
-      assert.equal(r.status, 400);
+        { token: ADMIN.token, body: { tareKg: 2.5, grossKg: 34000 } });
+
+      assert.equal(r.status, 400, JSON.stringify(r.body));
+      assert.equal(r.body.error, "POR_DEBAJO_DEL_MINIMO");
+      assert.match(r.body.detail, /2500/,
+        "sugiere la cifra que probablemente quiso escribir");
     });
 
-  test("DEFECTO 47: el tiquete de báscula del puerto, igual", async () => {
+  test("REPARADO: un pesaje normal sigue pasando", async () => {
+    // La mitad que importa de cualquier guarda nueva: no puede haber trabado el
+    // caso legítimo, que es casi todos.
+    const d = await call("POST", "/control-tower/dispatches", { token: ADMIN.token,
+      body: { ...dispatchBase, vehicle_plate: "FMT323", planned_kg: 20000 } });
+    const r = await call("POST", `/control-tower/dispatches/${d.body.id}/weights`,
+      { token: ADMIN.token, body: { tareKg: 14000, grossKg: 34000 } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.net_kg, 20000);
+  });
+
+  test("REPARADO: el tiquete de báscula del puerto, igual", async () => {
     const v = db.prepare("INSERT INTO port_vehicles (plate) VALUES ('FMT999')")
                 .run().lastInsertRowid;
     const visita = await call("POST", "/port-ops/visits", { token: ADMIN.token,
       body: { vehicle_id: v, driver_name: "Formato" } });
     const t = await call("POST", "/port-ops/tickets", { token: ADMIN.token, body: {
       visit_id: visita.body.id, weigh_type: "TARA", weight_kg: "2.500" }});
-    assert.equal(t.status, 200, JSON.stringify(t.body));
-    const fila = db.prepare("SELECT first_weight_kg FROM weight_tickets WHERE id = ?")
-                   .get(t.body.id);
-    assert.equal(Number(fila.first_weight_kg), 2.5);
+
+    assert.equal(t.status, 400, JSON.stringify(t.body));
+    // El código INVALID_WEIGHT se conserva porque es el que ya consume la ruta;
+    // la causa viaja aparte para que se sepa QUÉ estuvo mal.
+    assert.equal(t.body.error, "INVALID_WEIGHT");
+    assert.equal(t.body.causa, "NUMERO_AMBIGUO");
+
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM weight_tickets WHERE visit_id = ?")
+      .get(visita.body.id).n, 0, "y no se abrió el tiquete");
+  });
+
+  test("REPARADO: el puerto admite pesajes pequeños, que el camión no", () => {
+    // El mínimo del puerto (30 kg) es MÁS BAJO que el de la torre de control
+    // (500 kg) a propósito: una báscula de puerto pesa camiones y también sacos
+    // y lotes sueltos. Un mínimo copiado de la torre habría trabado el pesaje
+    // de un lote de cien kilos, que es trabajo normal.
+    const { leerCifra } = require("../utils/cifras");
+    assert.equal(leerCifra(100, "peso", { minimo: 30 }).ok, true);
+    assert.equal(leerCifra(100, "peso", { minimo: 500 }).ok, false);
   });
 });
