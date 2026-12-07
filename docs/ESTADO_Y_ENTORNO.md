@@ -536,3 +536,79 @@ entorno Railway llamado `GOS normativa Colombia` creado para habilitarlos.
 - Un módulo nuevo se registra en la tabla `modules` con sus permisos; mientras
   no se asigne a un cargo, nadie lo ve.
 - Comentarios solo donde el porqué no es obvio.
+
+---
+
+## 6. Precisión monetaria (nuevo: `backend/services/money.js`)
+
+El plan maestro prohíbe el punto flotante en cálculos financieros. El módulo
+`money.js` es la respuesta: el dinero es un entero de unidades menores más su
+moneda, no un decimal.
+
+### Por qué hacía falta
+
+El ejemplo correcto de la falla es este, y conviene citarlo bien porque en un
+informe anterior se citó uno equivocado:
+
+```js
+4.35 * 100              // 434.99999999999994
+Math.floor(4.35 * 100)  // 434  <- se perdió un peso
+1234.56 * 1000          // 1234560  <- este sí es exacto
+```
+
+Que algunos productos salgan exactos es precisamente lo que hace el problema
+difícil de detectar probando a mano.
+
+### Qué hace y qué no
+
+- **Sí:** suma, resta, multiplicación por cantidad, porcentajes, reparto
+  exacto por el método del resto mayor, conversión con tasa explícita,
+  impuesto hacia adelante y hacia atrás, margen.
+- **No:** cambiar cómo se guardan las columnas. Hoy las 80 columnas de dinero
+  son `REAL` y guardan decimales. Cambiar su significado a unidades menores
+  rompería los datos de producción, así que esa migración está anotada como
+  tarea aparte en `docs/COLA_DE_TRABAJO.md`.
+
+La conversión ocurre en la frontera: `fromDecimal` al leer de la base,
+`toDecimal` al escribir, y en medio todo el cálculo es entero. La prueba
+"la ida y vuelta por la columna REAL no pierde nada" fija esa garantía.
+
+### Decisiones que conviene conocer antes de usarlo
+
+1. **Las monedas no tienen todas dos decimales.** El dinar kuwaití, el
+   bareiní, el omaní y el jordano tienen tres; el yen y el won, cero. Están
+   registrados para que nadie asuma centavos. Son destinos MENA reales.
+2. **El peso colombiano calcula con dos decimales y se muestra con cero.** Un
+   precio por kilo necesita centavos; una factura no los lleva porque no
+   circulan.
+3. **Los porcentajes son puntos, no fracción.** `percent(base, 19)` es el IVA
+   del 19 %, no del 1.900 %.
+4. **No hay conversión implícita entre monedas.** Sumar USD y COP falla con
+   `MONEDAS_DISTINTAS`, y el mensaje dice que hay que usar `convert()` con la
+   tasa. Una liquidación en COP de una factura en USD se audita contra la TRM
+   del día, no contra la de hoy.
+5. **El separador decimal se resuelve por convención de moneda, no por
+   conjetura.** `"1.500"` es mil quinientos en COP y uno con cinco en USD. Con
+   los dos separadores presentes el último gana, que es inequívoco.
+6. **El reparto nunca pierde ni inventa una unidad menor.** `allocate` reparte
+   el piso y entrega los restos de a uno a los mayores: la suma del resultado
+   es siempre el total. Es lo que hace cuadrar un flete repartido por peso
+   entre líneas.
+7. **Un importe sobre 2^53 unidades menores falla con `DESBORDE`** en lugar de
+   devolver un número silenciosamente incorrecto.
+
+### Dos defectos que el parser tenía y ya no
+
+Se encontraron al escribir las pruebas, no en producción:
+
+- `"1e5"` se leía como **15,00**. El parser borraba los caracteres
+  desconocidos, así que la `e` desaparecía. Un precio de cien mil quedaba en
+  quince. Ahora una letra en un importe falla con `FORMATO_INVALIDO`.
+- `"1.2.3.4,5,6"` se leía como **1234,56**. Ahora los separadores tienen que
+  agrupar de a tres o la lectura falla.
+
+### Pruebas
+
+`backend/tests/money.test.js`: 100 pruebas, sin base de datos. Incluye seis
+pruebas de propiedad sobre mil casos aleatorios cada una (la suma no depende
+del orden, todo reparto suma el total, base + impuesto = total, `a+b-b=a`).
