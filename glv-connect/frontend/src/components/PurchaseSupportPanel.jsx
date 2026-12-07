@@ -109,7 +109,27 @@ function Emitir({ reglas, onEmitido, onCancelar }) {
     return new Set((r?.rule_value || "").split(",").map(s => s.trim()).filter(Boolean));
   }, [reglas, jur]);
 
-  const sinConfirmar = useMemo(() =>
+  // Las reglas de esta jurisdicción, separadas en dos grupos que NO son lo
+  // mismo y mezclarlos engaña:
+  //
+  //   confirmadas   lo que el dueño o la norma ya fijaron. Son contexto útil:
+  //                 «esto se compra para exportar, en São Paulo, de 350 kg en
+  //                 adelante». Quien llena el formulario necesita verlo.
+  //   referencias   valores que están registrados y NO son los que se usan: los
+  //                 CFOP candidatos que quedaron descartados cuando el dueño
+  //                 dijo que compran para exportar. Sirven para preguntarle al
+  //                 sistema local, no para escribirlos.
+  //
+  // Antes mostraba un solo aviso que decía «las reglas están pendientes de
+  // confirmación: el CFOP y los campos obligatorios varían por estado». Eso
+  // dejó de ser cierto cuando los campos quedaron confirmados, y un aviso que
+  // dice algo falso enseña a ignorar los avisos.
+  const confirmadas = useMemo(() =>
+    (reglas || []).filter(x => x.jurisdiction === jur && x.confirmed &&
+      ["UF_DE_OPERACION", "DESTINO_DE_LA_COMPRA", "PESO_MINIMO_KG",
+       "CFOP_LO_DETERMINA_EL_PROVEEDOR"].includes(x.rule_code)), [reglas, jur]);
+
+  const referencias = useMemo(() =>
     (reglas || []).filter(x => x.jurisdiction === jur && !x.confirmed), [reglas, jur]);
 
   const set = (k, v) => setCampos(c => ({ ...c, [k]: v }));
@@ -153,23 +173,40 @@ function Emitir({ reglas, onEmitido, onCancelar }) {
             "produtor rural sin inscrição estadual no puede emitir su nota de saída."}
       </p>
 
-      {/* Las reglas sin confirmar se MUESTRAN. Un formulario que pide un CFOP
-          sin decir que el valor está pendiente de revisión hace que quien lo
-          llena lo tome por verificado. */}
-      {sinConfirmar.length > 0 && (
+      {/* Lo confirmado se muestra como lo que es: contexto de la operación. */}
+      {confirmadas.length > 0 && (
+        <Card tone="ok" compact style={{ marginTop: 10 }}>
+          <strong style={{ fontSize: 13 }}>Cómo opera GLV en {jur}</strong>
+          <ul style={{ margin: "6px 0 0", paddingLeft: 18, fontSize: 12 }}>
+            {confirmadas.map(r => (
+              <li key={r.rule_code} style={{ marginBottom: 3 }}>
+                {r.rule_value
+                  ? <><strong>{r.rule_value}</strong> — </>
+                  : null}
+                {r.note}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      {/* Y las referencias se muestran como referencias: valores registrados que
+          NO son los que se usan. Un formulario que ofrece un CFOP sin decir que
+          está descartado hace que quien lo llena lo escriba. */}
+      {referencias.length > 0 && (
         <Card tone="warn" compact style={{ marginTop: 10 }}>
-          <strong style={{ fontSize: 13 }}>Reglas pendientes de confirmación</strong>
+          <strong style={{ fontSize: 13 }}>Referencias, no valores a usar</strong>
           <p style={{ margin: "5px 0 0", fontSize: 12 }}>
-            Las reglas de {jur} para este documento están registradas pero no
-            confirmadas con un contador local: el CFOP y los campos obligatorios
-            varían por estado. El documento se emite con lo que hay registrado.
+            Estos códigos están registrados para poder preguntarle al sistema de
+            facturación local cuál corresponde. <strong>No los escriba sin
+            confirmarlos:</strong> el CFOP lo determina quien emite.
           </p>
           <ul style={{ margin: "6px 0 0", paddingLeft: 18, fontSize: 11.5,
                        color: "var(--muted)" }}>
-            {sinConfirmar.map(r => (
-              <li key={r.rule_code}>
-                <span style={mono}>{r.rule_code}</span>
-                {r.rule_value ? ` = ${r.rule_value}` : ""}
+            {referencias.map(r => (
+              <li key={r.rule_code} style={{ marginBottom: 3 }}>
+                <span style={mono}>{r.rule_value || r.rule_code}</span>
+                {r.note ? ` — ${r.note}` : ""}
               </li>
             ))}
           </ul>
@@ -236,10 +273,15 @@ function Emitir({ reglas, onEmitido, onCancelar }) {
                      onChange={e => set("br_uf", e.target.value.toUpperCase().slice(0, 2))}
                      placeholder="MT" />
             </Field>
+            {/* El placeholder NO sugiere un código. Decía «1.101» y ese es uno
+                de los dos que quedaron descartados: sugerirlo en el campo es la
+                forma más eficaz de que alguien lo escriba. Lo determina el
+                sistema de facturación local de São Paulo, que es quien emite. */}
             <Field label="CFOP *"
-                   hint="1.101 producción o engorde · 1.102 reventa. PENDIENTE de confirmar con contador.">
+                   hint="Lo determina el sistema de facturación local. Pídaselo y escríbalo tal cual.">
               <input style={inp} value={campos.br_cfop} disabled={enviando}
-                     onChange={e => set("br_cfop", e.target.value)} placeholder="1.101" />
+                     onChange={e => set("br_cfop", e.target.value)}
+                     placeholder="el que indique el proveedor" />
             </Field>
             <Field label="Inscrição estadual (si la tiene)"
                    hint="Si NO la tiene, es justamente lo que impide al productor emitir su nota.">

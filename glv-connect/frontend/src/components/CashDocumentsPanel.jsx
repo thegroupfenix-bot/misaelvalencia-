@@ -147,6 +147,78 @@ function Fondos({ fondos, onRecargar }) {
   );
 }
 
+// ─── La recomendación de topes ──────────────────────────────────────────────
+//
+// El dueño pidió «la caja estándar Colombia desde lo mínimo hasta lo máximo
+// recomendado».
+//
+// LA ADVERTENCIA VA PRIMERO, Y NO ES FORMALIDAD
+//
+// No existe una norma colombiana que fije un mínimo ni un máximo de caja menor:
+// eso es política interna de cada empresa. Si la pantalla mostrara las cifras
+// sin decirlo, en dos semanas alguien estaría rechazando un gasto «porque la
+// norma dice», citando un número que yo recomendé.
+//
+// Y cada cifra trae su razón. Un número sin razón no se puede discutir ni
+// corregir: solo obedecer o ignorar, y las dos son malas.
+function Recomendacion() {
+  const r = useDatos("/cash-documents/expense-rules/recommended");
+  if (r.cargando) return <p style={{ fontSize: 13, opacity: .6 }}>Cargando…</p>;
+  if (!r.datos?.recomendacion) return null;
+
+  const rec = r.datos.recomendacion;
+  const filas = [
+    ["Fondo por área", rec.fondo_por_area,
+      `${rec.fondo_por_area.minimo_uvt} a ${rec.fondo_por_area.maximo_uvt} UVT`,
+      `${plata(rec.fondo_por_area.minimo_pesos)} a ${plata(rec.fondo_por_area.maximo_pesos)}`],
+    ["Gasto individual", rec.gasto_individual,
+      `hasta ${rec.gasto_individual.maximo_uvt} UVT`,
+      `hasta ${plata(rec.gasto_individual.maximo_pesos)}`],
+    ["Reponer el fondo", rec.reposicion,
+      `al quedar en ${rec.reposicion.cuando_quede_en_pct} %`, "—"],
+  ];
+
+  return (
+    <div style={{ marginTop: 14 }}>
+      <Card tone="warn" compact>
+        <strong style={{ fontSize: 13 }}>Antes de las cifras</strong>
+        <p style={{ margin: "5px 0 0", fontSize: 12.5 }}>{r.datos.advertencia}</p>
+      </Card>
+
+      <div style={{ marginTop: 12, display: "grid", gap: 10 }}>
+        {filas.map(([nombre, obj, enUvt, enPesos]) => (
+          <div key={nombre} style={{ border: "1px solid var(--line)", borderRadius: 8,
+                                     padding: "10px 12px" }}>
+            <div style={{ display: "flex", gap: 10, alignItems: "baseline",
+                          flexWrap: "wrap" }}>
+              <strong style={{ fontSize: 13.5 }}>{nombre}</strong>
+              <Chip tone="info" mono>{enUvt}</Chip>
+              {enPesos !== "—" && (
+                <span style={{ fontSize: 12.5, color: "var(--muted)" }}>{enPesos}</span>
+              )}
+            </div>
+            <p style={{ margin: "6px 0 0", fontSize: 12.5 }}>{obj.razon}</p>
+          </div>
+        ))}
+      </div>
+
+      <p style={{ margin: "12px 0 0", fontSize: 12.5, color: "var(--muted)" }}>
+        {r.datos.como_aplicarla}
+      </p>
+
+      {/* En UVT y no en pesos, porque un tope en pesos queda viejo cada enero y
+          la UVT se actualiza por resolución de la DIAN. */}
+      {r.datos.uvt_usada && (
+        <p style={{ margin: "8px 0 0", fontSize: 11.5, color: "var(--muted)" }}>
+          Calculado con la UVT de {r.datos.uvt_usada.year}
+          {r.datos.uvt_usada.confirmed ? "" : " (NO en firme)"}:{" "}
+          {plata(r.datos.uvt_usada.value)} · {r.datos.uvt_usada.source}
+        </p>
+      )}
+    </div>
+  );
+}
+
 // ─── Cargar un movimiento ───────────────────────────────────────────────────
 
 function Cargar({ tipos, fondos, onCargado, onCancelar }) {
@@ -331,6 +403,7 @@ function Detalle({ id, onCambio, onCerrar }) {
   const [obrando, setObrando] = useState(false);
   const [aviso, setAviso] = useState(null);
   const [motivo, setMotivo] = useState("");
+  const [sinAuth, setSinAuth] = useState(false);
 
   const doc = d.datos?.document;
 
@@ -386,6 +459,8 @@ function Detalle({ id, onCambio, onCerrar }) {
           ["Área", doc.area], ["Categoría", doc.expense_category],
           ["Cómo se pagó", doc.payment_method],
           ["Motivo del rechazo", doc.rejection_reason],
+          ["Queda a cargo de", doc.owed_by_user_id ? `usuario ${doc.owed_by_user_id}` : null],
+          ["Monto a cobrar", doc.owed_amount ? plata(doc.owed_amount, doc.currency) : null],
           ["Motivo de la anulación", doc.annulled_reason]]
           .filter(([, v]) => v !== null && v !== undefined && v !== "")
           .map(([k, v]) => (
@@ -440,12 +515,35 @@ function Detalle({ id, onCambio, onCerrar }) {
             <input style={inp} value={motivo} disabled={obrando}
                    onChange={e => setMotivo(e.target.value)} />
           </Field>
+          {/* LA CASILLA ES APARTE Y NO SE DEDUCE DEL MOTIVO ESCRITO.
+              «Si no hay gastos autorizados, los paga quien gastó sin
+              autorización», dijo el dueño. Pero un rechazo por falta de un
+              recibo no es lo mismo que uno por haber gastado sin permiso, y
+              confundirlos le cobraría a alguien por un papel que falta. */}
+          {doc.state === "PRESENTADO" && (
+            <label style={{ display: "flex", gap: 8, alignItems: "flex-start",
+                            fontSize: 12.5, cursor: "pointer" }}>
+              <input type="checkbox" checked={sinAuth} disabled={obrando}
+                     onChange={e => setSinAuth(e.target.checked)}
+                     style={{ marginTop: 2 }} />
+              <span>
+                Gastó <strong>sin autorización</strong>: queda a su cargo.
+                <span style={{ display: "block", color: "var(--muted)", fontSize: 11.5 }}>
+                  Deja una cuenta por cobrar a quien lo cargó. No es un descuento
+                  de nómina: eso exige su autorización escrita.
+                </span>
+              </span>
+            </label>
+          )}
+
           <div style={{ display: "flex", gap: 8 }}>
             {doc.state === "PRESENTADO" && (
               <Btn variant="danger" disabled={obrando || !motivo.trim()}
                    onClick={() => accion(`/cash-documents/${id}/reject`,
-                     { reason: motivo.trim() },
-                     "No autorizado. El motivo le llegó a quien lo cargó.")}>
+                     { reason: motivo.trim(), sin_autorizacion: sinAuth },
+                     sinAuth
+                       ? "No autorizado, y queda a cargo de quien lo gastó."
+                       : "No autorizado. El motivo le llegó a quien lo cargó.")}>
                 No autorizar
               </Btn>
             )}
@@ -484,6 +582,9 @@ export function CashDocumentsPanel() {
   const fondosD = useDatos("/cash-documents/funds");
   const tiposD = useDatos("/cash-documents/types");
   const reglasD = useDatos("/cash-documents/expense-rules");
+  const deudasD = useDatos("/cash-documents/owed");
+  const uvtD = useDatos("/cash-documents/uvt");
+  const [verRecomendacion, setVerRecomendacion] = useState(false);
 
   const [cargando, setCargando] = useState(false);
   const [abierto, setAbierto] = useState(null);
@@ -509,7 +610,7 @@ export function CashDocumentsPanel() {
         </Btn>
       )}
       onRecargar={() => { lista.recargar(); fondosD.recargar(); reglasD.recargar();
-                          setAbierto(null); }}
+                          deudasD.recargar(); uvtD.recargar(); setAbierto(null); }}
     >
       {aviso && <Card tone={aviso.t === "ok" ? "ok" : "warn"}>{aviso.m}</Card>}
 
@@ -547,10 +648,108 @@ export function CashDocumentsPanel() {
 
       {abierto && (
         <Detalle id={abierto} onCerrar={() => setAbierto(null)}
-                 onCambio={() => { lista.recargar(); fondosD.recargar(); }} />
+                 onCambio={() => { lista.recargar(); fondosD.recargar();
+                                   deudasD.recargar(); }} />
+      )}
+
+      {/* ─── Lo que se le debe a la empresa ─────────────────────────────────
+          «Si no hay gastos autorizados, los paga quien gastó sin autorización.»
+
+          Va ARRIBA de los movimientos y no en una pestaña aparte: una deuda que
+          hay que ir a buscar no la cobra nadie. */}
+      {(deudasD.datos?.deudas ?? []).length > 0 && (
+        <Card tone="warn">
+          <strong>Gastos sin autorización pendientes de cobro</strong>
+          <p style={{ margin: "6px 0 10px", fontSize: 12.5 }}>
+            {deudasD.datos.nota}
+          </p>
+          <Table head={["Documento", "Quién debe", "Concepto", "Fecha", "Monto"]}>
+            {deudasD.datos.deudas.map(d => (
+              <tr key={d.id}>
+                <td style={{ padding: "8px 13px", ...mono }}>{d.doc_number}</td>
+                <td style={{ padding: "8px 13px" }}>
+                  {d.debe_name || d.debe_username || "—"}
+                </td>
+                <td style={{ padding: "8px 13px" }}>{d.concept}</td>
+                <td style={{ padding: "8px 13px" }}>{fmtFecha(d.doc_date)}</td>
+                <td style={{ padding: "8px 13px" }}>
+                  {plata(d.owed_amount, d.currency)}
+                </td>
+              </tr>
+            ))}
+          </Table>
+        </Card>
       )}
 
       <Fondos fondos={fondos} onRecargar={() => fondosD.recargar()} />
+
+      {/* ─── La recomendación de topes ───────────────────────────────────────
+          Se pide, no aparece sola. Una recomendación que aparece sembrada se lee
+          al mes siguiente como una decisión que alguien tomó. */}
+      <Card>
+        <div style={{ display: "flex", justifyContent: "space-between",
+                      alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
+          <div>
+            <strong>Topes de gasto</strong>
+            <p style={{ margin: "5px 0 0", fontSize: 12.5, color: "var(--muted)" }}>
+              {(reglasD.datos?.reglas ?? []).length === 0
+                ? "Ninguno registrado: los gastos entran sin comprobarse contra un tope."
+                : `${reglasD.datos.reglas.length} tope(s) registrado(s).`}
+            </p>
+          </div>
+          <Btn onClick={() => setVerRecomendacion(v => !v)}>
+            {verRecomendacion ? "Ocultar" : "Ver la recomendación"}
+          </Btn>
+        </div>
+
+        {(reglasD.datos?.reglas ?? []).length > 0 && (
+          <div style={{ marginTop: 12 }}>
+            <Table head={["Categoría", "Tope", "De dónde viene", "Nota"]}>
+              {reglasD.datos.reglas.map(r => (
+                <tr key={r.id}>
+                  <td style={{ padding: "8px 13px" }}>{r.expense_category}</td>
+                  <td style={{ padding: "8px 13px" }}>
+                    {plata(r.max_amount, r.currency)}
+                    {r.max_uvt ? ` (${r.max_uvt} UVT)` : ""}
+                  </td>
+                  <td style={{ padding: "8px 13px" }}>
+                    {/* De dónde viene la regla se MUESTRA. Una que yo sugerí no
+                        puede parecer una que fijó la empresa, ni una
+                        recomendación tener aire de norma. */}
+                    <Chip tone={r.origin === "NORMA" ? "danger"
+                              : r.origin === "RECOMENDACION" ? "info" : "neutral"}>
+                      {r.origin === "RECOMENDACION" ? "sugerido"
+                        : r.origin === "NORMA" ? "norma" : "la empresa"}
+                    </Chip>
+                  </td>
+                  <td style={{ padding: "8px 13px", fontSize: 12 }}>{r.note || "—"}</td>
+                </tr>
+              ))}
+            </Table>
+          </div>
+        )}
+
+        {verRecomendacion && <Recomendacion />}
+      </Card>
+
+      {/* La UVT y el umbral de pagos en efectivo, en pesos. «100 UVT» no le dice
+          nada a quien está pagando un ganado en una finca. */}
+      {uvtD.datos?.vigente && (
+        <Card tone={uvtD.datos.aviso ? "warn" : "surface"} compact>
+          <div style={{ fontSize: 12.5 }}>
+            <strong>UVT {uvtD.datos.vigente.year}: </strong>
+            {plata(uvtD.datos.vigente.value)} · pago individual en efectivo
+            sobre {uvtD.datos.pago_individual_uvt} UVT ={" "}
+            {plata(uvtD.datos.pago_individual_pesos)}.
+            <div style={{ marginTop: 5, color: "var(--muted)" }}>
+              {uvtD.datos.nota}
+            </div>
+            {uvtD.datos.aviso && (
+              <div style={{ marginTop: 5 }}><strong>{uvtD.datos.aviso}</strong></div>
+            )}
+          </div>
+        </Card>
+      )}
 
       <Card>
         <strong>Movimientos</strong>
