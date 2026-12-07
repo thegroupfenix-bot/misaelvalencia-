@@ -1008,8 +1008,24 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   convención del dólar. O se lee con la misma convención que el precio, o se
   rechaza la cifra ambigua como en el defecto 30, que es lo coherente: una
   cantidad no tiene moneda con la que resolver la ambigüedad.
-- **Estado:** anotado porque toca `services/money.js`, que es el módulo del que
-  depende toda la aritmética de la primera pasada.
+- **Estado: CERRADO (2026-12-07), en dos mitades.**
+- **Primera mitad:** `lineTotal` lee la cantidad con la misma convención que el
+  precio. No pierde nada —«1.500» da 1500 porque el punto con tres dígitos
+  detrás agrupa miles, y «1.5» sigue dando 1,5 porque con un dígito detrás no
+  agrupa—, pero **no cierra el defecto por sí sola.**
+- **Segunda mitad, y no era obvia:** la cantidad ambigua se **rechaza** en
+  `computeTotals`. La razón la dio el dueño: «trabajamos en pesos pero vendemos
+  en dólares». La moneda del documento NO es la convención de quien teclea. Un
+  funcionario colombiano llena una factura en dólares y escribe «1.500»
+  toneladas queriendo decir mil quinientas; con la convención del dólar eso es
+  1,5, la factura sale por la milésima parte **y cuadra consigo misma**.
+- **El precio sigue admitiendo el formato local, y esa asimetría ahora es
+  deliberada.** Es la distinción que trazó la auditoría: el precio es dinero y
+  tiene moneda con la que resolver la ambigüedad; la cantidad no tiene ninguna.
+  Rechazar el precio también habría sido coherente y peor: obligaría a reescribir
+  cifras que el sistema sabe leer bien.
+- Es la misma regla que ya rige en las nueve altas de `entityCreate` y en los dos
+  servicios de pesaje (defecto 47). Cuarto sitio, un solo `utils/cifras.js`.
 
 ### 45. La tasa de cambio del documento no se valida como número — GRAVE
 

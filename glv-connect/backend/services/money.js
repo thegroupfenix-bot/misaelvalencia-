@@ -505,7 +505,28 @@ function percent(a, pct, opts = {}) {
 function lineTotal({ unitPrice, quantity, currency = DEFAULT_CURRENCY, mode = ROUND.HALF_UP, scale = RATE_SCALE }) {
   const info = currencyInfo(currency);
   const price = decimalToMinorBig(unitPrice, info.exponent + scale, mode, info.code);
-  const qty = decimalToMinorBig(quantity, scale, mode);
+
+  // Defecto 44 · Las dos casillas de la misma línea hablaban idiomas distintos.
+  //
+  // El precio se leía con la convención de la MONEDA del documento y la cantidad
+  // con la convención por omisión del módulo, que es la del dólar. En una
+  // factura en pesos, «1.500» en el precio eran mil quinientos y «1.500» en la
+  // cantidad era uno con cinco. Quien captura no tenía forma de saberlo.
+  //
+  // Leer las dos con la misma convención no pierde nada: con la del peso,
+  // «1.500» da 1500 (punto con tres dígitos detrás, agrupado: son miles) y
+  // «1.5» sigue dando 1,5 (un dígito detrás, no agrupa: es el decimal). Las dos
+  // lecturas legítimas se conservan.
+  //
+  // ESTO NO CIERRA EL DEFECTO POR SÍ SOLO, y la razón la dio el dueño:
+  // «trabajamos en pesos pero vendemos en dólares». Un funcionario colombiano
+  // que llena una factura en dólares y escribe «1.500» toneladas quiere decir
+  // mil quinientas, y la convención del dólar lee 1,5. La moneda del documento
+  // no es la convención de quien teclea. Por eso la cifra ambigua se RECHAZA en
+  // el borde donde llega el texto —`computeTotals`—, que es donde se puede
+  // pedir que la reescriban. Acá solo se deja de usar dos reglas para la misma
+  // línea.
+  const qty = decimalToMinorBig(quantity, scale, mode, info.code);
   const product = price * qty; // escala: exponent + 2*scale
   return make(divRound(product, pow10(scale * 2), mode), info.code);
 }

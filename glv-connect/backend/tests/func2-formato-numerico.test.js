@@ -110,33 +110,69 @@ describe("money.js lee las dos convenciones según la moneda", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("el precio y la cantidad no se leen con la misma convención", () => {
-  test("DEFECTO 44: el MISMO texto en dos casillas de la misma línea difiere mil veces",
-    async () => {
-      // `money.lineTotal` lee el precio con la convención de la MONEDA del
-      // documento y la cantidad con la convención por omisión del módulo, que
-      // es la del dólar. En una factura en pesos, "1.500" en el precio son
-      // mil quinientos y "1.500" en la cantidad es uno con cinco.
-      const precio = await call("POST", "/einvoicing/preview", { token: ADMIN.token,
-        body: { lines: [{ description: "X", quantity: 1, unit_price: "1.500" }] } });
-      const cantidad = await call("POST", "/einvoicing/preview", { token: ADMIN.token,
-        body: { lines: [{ description: "X", quantity: "1.500", unit_price: 1 }] } });
-      assert.equal(precio.status, 200, JSON.stringify(precio.body));
-      assert.equal(cantidad.status, 200, JSON.stringify(cantidad.body));
-      assert.equal(precio.body.subtotal, 1500);
-      assert.equal(cantidad.body.subtotal, 1.5);
-      // Quien captura no tiene forma de saber que las dos casillas de la misma
-      // línea hablan idiomas distintos.
-    });
+  // DEFECTO 44, REPARADO EN DOS MITADES, Y LA SEGUNDA NO ERA OBVIA.
+  //
+  // `money.lineTotal` leía el precio con la convención de la MONEDA del
+  // documento y la cantidad con la convención por omisión del módulo, que es la
+  // del dólar. En una factura en pesos, «1.500» en el precio eran mil
+  // quinientos y «1.500» en la cantidad era uno con cinco. Quien captura no
+  // tenía forma de saber que las dos casillas de la misma línea hablan idiomas
+  // distintos.
+  //
+  // PRIMERA MITAD: `lineTotal` lee las dos con la misma convención. No pierde
+  // nada —«1.500» da 1500 y «1.5» sigue dando 1,5—, pero NO cierra el defecto.
+  //
+  // SEGUNDA MITAD: la cantidad ambigua se rechaza. La razón la dio el dueño:
+  // «trabajamos en pesos pero vendemos en dólares». La moneda del documento NO
+  // es la convención de quien teclea: un funcionario colombiano llena una
+  // factura en dólares y escribe «1.500» toneladas queriendo decir mil
+  // quinientas, y la convención del dólar lee 1,5. La factura sale por la
+  // milésima parte y cuadra consigo misma.
+  //
+  // El PRECIO sigue admitiendo el formato local, y esa asimetría es ahora
+  // deliberada: el precio es dinero y tiene moneda con la que resolver la
+  // ambigüedad; la cantidad no tiene ninguna.
+  test("REPARADO: la cantidad ambigua se rechaza en lugar de adivinarse", async () => {
+    const r = await call("POST", "/einvoicing/preview", { token: ADMIN.token,
+      body: { lines: [{ description: "X", quantity: "1.500", unit_price: 1 }] } });
 
-  test("las dos casillas deberían leer el mismo texto igual",
-    { skip: "defecto 44 de la segunda pasada" }, async () => {
-      const precio = await call("POST", "/einvoicing/preview", { token: ADMIN.token,
-        body: { lines: [{ description: "X", quantity: 1, unit_price: "1.500" }] } });
-      const cantidad = await call("POST", "/einvoicing/preview", { token: ADMIN.token,
-        body: { lines: [{ description: "X", quantity: "1.500", unit_price: 1 }] } });
-      assert.equal(precio.body.subtotal, cantidad.body.subtotal * 1000 / 1000);
-      assert.equal(precio.body.subtotal, cantidad.body.subtotal);
-    });
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "QUANTITY_AMBIGUOUS");
+    assert.equal(r.body.line, 1, "dice QUÉ línea, que en una factura de veinte importa");
+    assert.match(r.body.detail, /sin separador de miles/);
+  });
+
+  test("REPARADO: el precio SÍ admite el formato local, y es a propósito", async () => {
+    // El precio es dinero: la moneda del documento resuelve la ambigüedad
+    // legítimamente. Rechazarlo también habría sido coherente y peor: obligaría
+    // a reescribir cifras que el sistema sabe leer bien.
+    const r = await call("POST", "/einvoicing/preview", { token: ADMIN.token,
+      body: { lines: [{ description: "X", quantity: 1, unit_price: "1.500" }] } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.subtotal, 1500);
+  });
+
+  test("REPARADO: y una cantidad decimal legítima sigue pasando", async () => {
+    // La mitad que importa de la guarda: 1,5 toneladas es una cantidad normal y
+    // «1.5» no es ambiguo —un dígito detrás del punto no agrupa miles—.
+    const r = await call("POST", "/einvoicing/preview", { token: ADMIN.token,
+      body: { lines: [{ description: "X", quantity: "1.5", unit_price: 1000 }] } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.subtotal, 1500);
+  });
+
+  test("REPARADO: el precio y la cantidad ya no usan dos reglas distintas", () => {
+    // La primera mitad, medida directamente sobre la aritmética. En una factura
+    // en pesos el mismo texto en las dos casillas tiene que dar lo mismo.
+    const M = require("../services/money");
+    const porPrecio   = M.toDecimal(M.lineTotal({ unitPrice: "1.500", quantity: 1, currency: "COP" }));
+    const porCantidad = M.toDecimal(M.lineTotal({ unitPrice: 1, quantity: "1.500", currency: "COP" }));
+    assert.equal(porPrecio, 1500);
+    assert.equal(porCantidad, 1500, "antes daba 1,5: mil veces menos");
+
+    // Y la lectura decimal legítima se conserva en las dos.
+    assert.equal(M.toDecimal(M.lineTotal({ unitPrice: 1000, quantity: "1.5", currency: "COP" })), 1500);
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -19,6 +19,7 @@
 const crypto = require("node:crypto");
 const db = require("../db/database");
 const fecha = require("../utils/fechaLocal");
+const cifras = require("../utils/cifras");
 
 // ─── GOS-35 · QUIÉN ASIGNA EL NÚMERO DE LA FACTURA ──────────────────────────
 //
@@ -185,6 +186,35 @@ function computeTotals(lines, currency = "COP") {
     return { ok: false, error: "LINES_MUST_BE_ARRAY",
              detail: "Las líneas del documento deben venir como una lista." };
   }
+  // Defecto 44 · La cantidad ambigua se rechaza; el precio NO.
+  //
+  // La distinción es la que trazó la auditoría: «una cantidad no tiene moneda
+  // con la que resolver la ambigüedad». El precio sí la tiene —es dinero— y
+  // `money.js` lo resuelve legítimamente con la convención de la moneda del
+  // documento.
+  //
+  // La cantidad no. Y no alcanza con leerla con la convención del documento,
+  // porque la moneda del documento no es la convención de quien teclea: el
+  // dueño lo dijo —«trabajamos en pesos pero vendemos en dólares»—, así que un
+  // funcionario colombiano llena facturas en dólares y escribe «1.500»
+  // toneladas queriendo decir mil quinientas. Con la convención del dólar eso
+  // es 1,5: la factura sale por la milésima parte y cuadra consigo misma.
+  //
+  // Entre adivinar y pedir que la reescriban, se pide. Es la misma regla que ya
+  // rige en las nueve altas de `entityCreate` y en el pesaje, y ahora en la
+  // cuarta.
+  for (const [i, l] of lines.entries()) {
+    if (cifras.numeroAmbiguo(l?.quantity)) {
+      return { ok: false, error: "QUANTITY_AMBIGUOUS", line: i + 1,
+               raw: String(l.quantity),
+               detail: `La cantidad "${l.quantity}" de la línea ${i + 1} se puede ` +
+                       `leer de dos maneras y no hay moneda con la que decidir: ` +
+                       `escríbala sin separador de miles y con punto decimal ` +
+                       `(1500 o 1500.75). El precio sí admite el formato local, ` +
+                       `porque la moneda del documento lo resuelve.` };
+    }
+  }
+
   let subtotal = M.zero(currency);
   let taxes    = M.zero(currency);
 
