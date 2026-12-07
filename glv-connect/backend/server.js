@@ -79,6 +79,7 @@ const docSupportRouter    = require("./routes/doc-support");
 const mgmtCoreRouter      = require("./routes/management-core");
 const agroRouter          = require("./routes/agro");
 const livestockRouter     = require("./routes/livestock");
+const authorityRouter     = require("./routes/authority");
 
 const app = express();
 
@@ -210,6 +211,7 @@ app.use("/doc-support",        docSupportRouter);
 app.use("/management",         mgmtCoreRouter);
 app.use("/agro",               agroRouter);
 app.use("/livestock",          livestockRouter);
+app.use("/authority",          authorityRouter);
 
 // Serve React frontend
 const DIST = path.join(__dirname, "public");

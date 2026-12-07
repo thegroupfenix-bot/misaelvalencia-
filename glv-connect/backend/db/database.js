@@ -3282,3 +3282,46 @@ db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_orde
       .forEach(m => insM.run(propia.id, m.code)))();
   }
 }
+
+// ─── La ruta HTTP que sirve a cada módulo ────────────────────────────────────
+//
+// El código del módulo y la ruta que lo atiende no siempre coinciden, y eso
+// hacía imposible saber por inspección si un módulo estaba conectado:
+// `admin-users` se sirve desde `/admin`, `media-center` desde `/media`, y
+// `sco`, `fco` y `spa` comparten `/documents`. Un informe de estado los
+// contaba como "sin ruta" cuando funcionan perfectamente.
+//
+// Se DECLARA la ruta en lugar de renombrar los códigos. Renombrarlos sería
+// más limpio de leer y rompería `permissions`, `position_modules`,
+// `role_modules` y `user_modules`, que los referencian por texto: el precio
+// de la limpieza sería que alguien perdiera sus accesos.
+//
+// `route_path` en NULL significa que el módulo no tiene API propia —el
+// tablero inicial, por ejemplo—, que es distinto de que le falte.
+safeAlter("ALTER TABLE modules ADD COLUMN route_path TEXT");
+{
+  const set = db.prepare("UPDATE modules SET route_path = ? WHERE code = ?");
+  const RUTAS = {
+    // Sirven desde una ruta con otro nombre.
+    "admin-users":   "/admin",
+    "admin-access":  "/access",
+    "admin-security":"/access",
+    "admin-images":  "/images",
+    "media-center":  "/media",
+    "usuarios":      "/users",
+    "gos-leads":     "/clients",
+    "quote-leads":   "/quotes",
+    // Los tres documentos comerciales comparten router.
+    "sco":           "/documents",
+    "fco":           "/documents",
+    "spa":           "/documents",
+    // Sin API propia: se arma con lo que exponen los demás.
+    "dashboard":     null,
+  };
+
+  db.transaction(() => {
+    // Por omisión, la ruta tiene el nombre del módulo.
+    db.prepare("UPDATE modules SET route_path = '/' || code WHERE route_path IS NULL").run();
+    for (const [code, ruta] of Object.entries(RUTAS)) set.run(ruta, code);
+  })();
+}
