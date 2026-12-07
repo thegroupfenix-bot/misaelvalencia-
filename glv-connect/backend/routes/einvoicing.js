@@ -15,6 +15,7 @@ const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const { audit, send, guard } = require("./_helpers");
 const fe = require("../services/einvoicing");
+const ec = require("../services/entityCreate");
 
 const M = "einvoicing";
 
@@ -29,6 +30,14 @@ router.get("/resolutions", requirePerm(M, "VER"), guard((req, res) => {
     const h = fe.resolutionHealth(r.id);
     return { ...r, health: h.ok === false ? null : h };
   })});
+}));
+
+// Alta de resolución. Faltaba, y sin resolución no se puede numerar nada.
+router.post("/resolutions", requirePerm(M, "CREAR"), guard((req, res) => {
+  const r = ec.createResolution(req.body, req.user?.id);
+  if (r.ok) audit(req, "FE_RESOLUCION_CREADA", "fe_resolutions", r.id,
+                  { resolucion: req.body?.resolution_no, prefijo: req.body?.prefix });
+  send(res, r);
 }));
 
 router.get("/resolutions/:id/health", requirePerm(M, "VER"), guard((req, res) => {

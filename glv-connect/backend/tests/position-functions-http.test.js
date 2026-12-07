@@ -124,19 +124,45 @@ test("y ese cargo NO concede lo que el otro sí tenía", async () => {
   assert.match(r.body.error, /meat-export\.CREAR/);
 });
 
-test("quitarle el cargo a alguien surte efecto de inmediato", async () => {
-  // Sale de la base y no del token a propósito: si viniera del token habría
-  // que esperar a que expire la sesión, y una retirada de accesos que tarda
-  // ocho horas no es una retirada de accesos.
+test("cambiar el cargo surte efecto de inmediato, sin esperar a la sesión", async () => {
+  // position_id sale de la base y no del token a propósito: si viniera del
+  // token habría que esperar a que expire la sesión, y una retirada de
+  // accesos que tarda ocho horas no es una retirada de accesos.
   assert.equal((await call("GET", "/meat-export/catalog", { user: catalogador })).status, 200);
 
+  const vacio = db.prepare(
+    "INSERT INTO positions (code,name,active) VALUES ('P_SIN_FN','Sin funciones',1)")
+    .run().lastInsertRowid;
+  const original = db.prepare("SELECT position_id FROM users WHERE id = ?")
+                     .get(catalogador.id).position_id;
+
+  db.prepare("UPDATE users SET position_id = ? WHERE id = ?").run(vacio, catalogador.id);
+  try {
+    const r = await call("GET", "/meat-export/catalog", { user: catalogador });
+    assert.equal(r.status, 403, "el cargo nuevo no tiene la función");
+  } finally {
+    db.prepare("UPDATE users SET position_id = ? WHERE id = ?").run(original, catalogador.id);
+  }
+});
+
+test("quitarle el CARGO devuelve al usuario al nivel de rol, no lo deja sin nada", async () => {
+  // Distinción deliberada, y conviene conocerla antes de usar la pantalla de
+  // accesos:
+  //
+  //   Sin cargo ni funciones  ->  "todavía sin configurar"  ->  nivel de rol
+  //   Con cargo vacío         ->  "restringido a propósito" ->  sin accesos
+  //
+  // Si quitar el cargo dejara sin nada, no habría forma de distinguir a quien
+  // falta por migrar de quien se restringió a propósito, y migrar al eje
+  // volvería a tumbar a todo el que faltara.
+  const original = db.prepare("SELECT position_id FROM users WHERE id = ?")
+                     .get(catalogador.id).position_id;
   db.prepare("UPDATE users SET position_id = NULL WHERE id = ?").run(catalogador.id);
   try {
     const r = await call("GET", "/meat-export/catalog", { user: catalogador });
-    assert.equal(r.status, 403, "sin cargo no debería ver el módulo");
+    assert.equal(r.status, 200, "sin cargo vuelve al nivel de rol: AGENTE ve el catálogo");
   } finally {
-    const pos = db.prepare("SELECT id FROM positions WHERE code='P_CATALOGO'").get().id;
-    db.prepare("UPDATE users SET position_id = ? WHERE id = ?").run(pos, catalogador.id);
+    db.prepare("UPDATE users SET position_id = ? WHERE id = ?").run(original, catalogador.id);
   }
 });
 
@@ -164,4 +190,70 @@ test("una revocación al usuario gana sobre la del cargo", async () => {
   } finally {
     db.prepare("DELETE FROM user_functions WHERE user_id = ?").run(catalogador.id);
   }
+});
+
+// ─── Migrar al eje no puede tumbar a quien todavía no está migrado ──────────
+//
+// Defecto bloqueante de la auditoría de funcionalidad.
+//
+// `systemHasFunctionConfig()` era una pregunta GLOBAL: bastaba una fila en
+// position_functions o user_functions, de cualquier usuario, para que TODO el
+// mundo pasara al eje nuevo. Quien todavía no tuviera funciones se quedaba sin
+// nada.
+//
+// El efecto era catastrófico y silencioso: asignarle una función a un agente
+// de prueba le quitaba el acceso a finanzas al CFO y al director en el mismo
+// instante. No había forma de empezar a configurar el eje sin tumbar a la
+// empresa entera, que es justo lo que se recomendó hacer antes de encontrarlo.
+
+test("configurar a un usuario no le quita el acceso a los demás", () => {
+  const pa = require("../services/permissionAccess");
+  const org = db.prepare("SELECT id FROM organizations WHERE code='GLV'").get().id;
+
+  const mk = (u, role) => {
+    db.prepare(`INSERT INTO users (username,password,role,name,email,active,organization_id)
+      VALUES (?,'x',?,?,?,1,?)`).run(u, role, u, `${u}@t.local`, org);
+    return db.prepare("SELECT id,username,role,position_id FROM users WHERE username=?").get(u);
+  };
+
+  const cfo = mk("mig_cfo", "CFO");
+  const dir = mk("mig_dir", "DIRECTOR");
+
+  // Ninguno tiene cargo ni funciones: se rigen por el nivel de rol.
+  assert.equal(pa.userCan(cfo, "finance", "VER"), true);
+  assert.equal(pa.userCan(dir, "finance", "VER"), true);
+
+  // Se configura a un tercero. Antes, esto los tumbaba a los dos.
+  const otro = mk("mig_otro", "AGENTE");
+  const fn = db.prepare("SELECT id FROM functions WHERE code='CARNE_CATALOGO'").get().id;
+  db.prepare("INSERT INTO user_functions (user_id,function_id,granted) VALUES (?,?,1)")
+    .run(otro.id, fn);
+
+  assert.equal(pa.userCan(cfo, "finance", "VER"), true,
+    "configurar a otro no puede quitarle el acceso al CFO");
+  assert.equal(pa.userCan(dir, "finance", "VER"), true,
+    "configurar a otro no puede quitarle el acceso al director");
+
+  // Y el tercero sí queda bajo el eje: solo lo que su función concede.
+  assert.equal(pa.userCan(otro, "meat-export", "VER"), true);
+  assert.equal(pa.userCan(otro, "finance", "VER"), false,
+    "quien está bajo el eje solo tiene lo que su función concede");
+});
+
+test("un cargo vacío es la forma explícita de dejar a alguien sin accesos", () => {
+  // Tener CARGO cuenta aunque el cargo no tenga funciones. Si no contara, un
+  // cargo vacío caería al nivel de rol y no habría manera de distinguir
+  // "restringido a propósito" de "todavía sin configurar".
+  const pa = require("../services/permissionAccess");
+  const org = db.prepare("SELECT id FROM organizations WHERE code='GLV'").get().id;
+  const vacio = db.prepare(
+    "INSERT INTO positions (code,name,active) VALUES ('P_VACIO','Cargo sin funciones',1)")
+    .run().lastInsertRowid;
+
+  db.prepare(`INSERT INTO users (username,password,role,name,email,active,organization_id,position_id)
+    VALUES ('mig_restringido','x','CFO','R','r@t.local',1,?,?)`).run(org, vacio);
+  const u = db.prepare("SELECT id,username,role,position_id FROM users WHERE username='mig_restringido'").get();
+
+  assert.equal(pa.userCan(u, "finance", "VER"), false,
+    "un CFO con cargo vacío no debe heredar accesos por su nivel de rol");
 });

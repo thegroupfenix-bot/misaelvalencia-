@@ -8,6 +8,7 @@ const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const { audit, send, guard } = require("./_helpers");
 const mc = require("../services/managementCore");
+const ec = require("../services/entityCreate");
 
 const M = "management";
 
@@ -17,6 +18,12 @@ router.use(authenticate);
 router.get("/documents", requirePerm(M, "VER"), guard((req, res) => {
   res.json({ ok: true, documents: db.prepare(
     "SELECT * FROM mg_documents ORDER BY code").all() });
+}));
+
+router.post("/documents", requirePerm(M, "CREAR"), guard((req, res) => {
+  const r = ec.createMgDocument(req.body, req.user?.id);
+  if (r.ok) audit(req, "MG_DOCUMENTO_CREADO", "mg_documents", r.id, { code: req.body?.code });
+  send(res, r);
 }));
 
 router.get("/documents/:id/current", requirePerm(M, "VER"), guard((req, res) => {
@@ -38,6 +45,12 @@ router.get("/audits", requirePerm(M, "VER"), guard((req, res) => {
   res.json({ ok: true, audits: db.prepare("SELECT * FROM mg_audits ORDER BY id DESC").all() });
 }));
 
+router.post("/audits", requirePerm(M, "CREAR"), guard((req, res) => {
+  const r = ec.createAudit(req.body, req.user?.id);
+  if (r.ok) audit(req, "MG_AUDITORIA_CREADA", "mg_audits", r.id, { code: r.audit_code });
+  send(res, r);
+}));
+
 router.get("/audits/:id/summary", requirePerm(M, "VER"), guard((req, res) => {
   send(res, mc.auditSummary(Number(req.params.id)));
 }));
@@ -51,6 +64,13 @@ router.post("/audits/:id/checklist", requirePerm(M, "CREAR"), guard((req, res) =
 // ─── Hallazgos ───────────────────────────────────────────────────────────────
 router.get("/findings/overview", requirePerm(M, "VER"), guard((req, res) => {
   res.json({ ok: true, ...mc.findingsOverview() });
+}));
+
+router.post("/findings", requirePerm(M, "CREAR"), guard((req, res) => {
+  const r = ec.createFinding(req.body, req.user?.id);
+  if (r.ok) audit(req, "MG_HALLAZGO_ABIERTO", "mg_findings", r.id,
+                  { code: r.finding_code, tipo: req.body?.finding_type });
+  send(res, r);
 }));
 
 // Un hallazgo no se cierra sin verificación de eficacia: cerrarlo con la

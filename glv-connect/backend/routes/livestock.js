@@ -14,6 +14,7 @@ const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const { audit, send, guard } = require("./_helpers");
 const ah = require("../services/animalHealth");
+const ec = require("../services/entityCreate");
 
 const M = "livestock";
 
@@ -86,6 +87,16 @@ router.post("/readiness", requirePerm(M, "VER"), guard((req, res) => {
 router.get("/lots", requirePerm(M, "VER"), guard((req, res) => {
   res.json({ ok: true, lots: db.prepare(
     "SELECT * FROM animal_lots ORDER BY id DESC LIMIT 100").all() });
+}));
+
+// Alta de lote. Faltaba: se podía consultar la mortalidad de un lote que no
+// había forma de crear.
+router.post("/lots", requirePerm(M, "CREAR"), guard((req, res) => {
+  const r = ec.createLot(req.body, req.user?.id);
+  if (r.ok) audit(req, "LOTE_CREADO", "animal_lots", r.id,
+                  { code: r.lot_code, especie: req.body?.species_code,
+                    cabezas: req.body?.head_count });
+  send(res, r);
 }));
 
 router.get("/lots/:id/mortality", requirePerm(M, "VER"), guard((req, res) => {

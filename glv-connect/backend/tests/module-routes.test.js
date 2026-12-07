@@ -200,27 +200,38 @@ test("sin configuración de funciones el sistema cae al nivel del rol, a propós
 });
 
 test("con el eje de acciones activo, quien no tiene la función recibe 403", async () => {
-  // Basta una fila en position_functions para que el sistema pase a resolver
-  // por funciones, y entonces nadie ve un módulo que su cargo no tenga.
+  // El usuario tiene que estar BAJO el eje para que el eje lo gobierne. Se le
+  // asigna un cargo sin la función que se pide.
+  //
+  // No basta con que exista una fila de funciones en otro usuario: esa era
+  // justamente la conducta defectuosa, donde configurar a uno dejaba sin
+  // accesos a todos los demás.
   const pos = db.prepare(
     "INSERT INTO positions (code, name, active) VALUES ('P_PRUEBA','Cargo de prueba',1)").run();
   const fn = db.prepare("SELECT id FROM functions WHERE code = 'CARNE_CATALOGO'").get().id;
   db.prepare("INSERT INTO position_functions (position_id, function_id) VALUES (?,?)")
     .run(pos.lastInsertRowid, fn);
 
+  const otroCargo = db.prepare(
+    "INSERT INTO positions (code, name, active) VALUES ('P_OTRO','Otro cargo',1)")
+    .run().lastInsertRowid;
+  const antes = db.prepare("SELECT position_id FROM users WHERE id = ?").get(
+    db.prepare("SELECT id FROM users WHERE username='r_nadie'").get().id).position_id;
+  const nadieId = db.prepare("SELECT id FROM users WHERE username='r_nadie'").get().id;
+  db.prepare("UPDATE users SET position_id = ? WHERE id = ?").run(otroCargo, nadieId);
+
   try {
     const r = await call("GET", "/meat-export/catalog", { token: NADIE });
     assert.equal(r.status, 403);
     assert.match(r.body.error, /meat-export\.VER/);
 
-    // Y liberar exige APROBAR, que esa función no concede.
     const l = await call("POST", "/meat-export/release", { token: NADIE, body: {} });
     assert.equal(l.status, 403);
     assert.match(l.body.error, /meat-export\.APROBAR/);
   } finally {
-    // Se deja la base como estaba para no alterar las pruebas siguientes.
+    db.prepare("UPDATE users SET position_id = ? WHERE id = ?").run(antes, nadieId);
     db.prepare("DELETE FROM position_functions WHERE position_id = ?").run(pos.lastInsertRowid);
-    db.prepare("DELETE FROM positions WHERE id = ?").run(pos.lastInsertRowid);
+    db.prepare("DELETE FROM positions WHERE id IN (?,?)").run(pos.lastInsertRowid, otroCargo);
   }
 });
 

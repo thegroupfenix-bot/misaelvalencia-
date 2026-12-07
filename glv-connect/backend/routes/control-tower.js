@@ -11,10 +11,37 @@ const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const { audit, send, guard } = require("./_helpers");
 const ct = require("../services/controlTower");
+const ec = require("../services/entityCreate");
 
 const M = "control-tower";
 
 router.use(authenticate);
+
+// ─── Alta de despacho ────────────────────────────────────────────────────────
+//
+// Faltaba. El tablero listaba despachos y no había forma de crear uno: un
+// panel que muestra cosas que no pueden existir hace pensar que el sistema
+// está roto, no que falta una pantalla.
+router.post("/dispatches", requirePerm(M, "CREAR"), guard((req, res) => {
+  const r = ec.createDispatch(req.body, req.user?.id);
+  if (r.ok) audit(req, "CT_DESPACHO_CREADO", "ct_dispatches", r.id,
+                  { code: r.dispatch_code, placa: req.body?.vehicle_plate });
+  send(res, r);
+}));
+
+router.post("/advances", requirePerm(M, "CREAR"), guard((req, res) => {
+  const r = ec.createAdvance(req.body, req.user?.id);
+  if (r.ok) audit(req, "CT_ANTICIPO_CREADO", "ct_advances", r.id,
+                  { code: r.advance_code, valor: req.body?.advance_value });
+  send(res, r);
+}));
+
+router.post("/issues", requirePerm(M, "CREAR"), guard((req, res) => {
+  const r = ec.createIssue(req.body, req.user?.id);
+  if (r.ok) audit(req, "CT_NOVEDAD_CREADA", "ct_delivery_issues", r.id,
+                  { code: r.issue_code, tipo: req.body?.issue_type });
+  send(res, r);
+}));
 
 // ─── Despachos ───────────────────────────────────────────────────────────────
 router.get("/dispatches", requirePerm(M, "VER"), guard((req, res) => {

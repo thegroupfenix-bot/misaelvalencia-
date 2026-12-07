@@ -8,6 +8,7 @@ const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const { audit, send, guard } = require("./_helpers");
 const ag = require("../services/agribusiness");
+const ec = require("../services/entityCreate");
 
 const M = "agro";
 
@@ -41,6 +42,20 @@ router.post("/cif", requirePerm(M, "VER"), guard((req, res) => {
 // almacenaje, empaque, merma, transporte interno y financiero.
 router.post("/costing", requirePerm(M, "VER"), guard((req, res) => {
   send(res, ag.computeCosting(req.body || {}));
+}));
+
+// Guardar un costeo. Faltaba: se podía calcular y el resultado se perdía, así
+// que la etapa COSTOS de la cadena no tenía de dónde sacar el dato.
+router.post("/costings", requirePerm(M, "CREAR"), guard((req, res) => {
+  // Se recalcula aquí en lugar de confiar en lo que mande el cliente: un
+  // costeo guardado con cifras que no salen del motor no se puede auditar.
+  const calculo = ag.computeCosting(req.body || {});
+  if (calculo.ok === false) return send(res, calculo);
+
+  const r = ec.saveCosting(req.body, req.user?.id, calculo);
+  if (r.ok) audit(req, "AGRO_COSTEO_GUARDADO", "agro_costings", r.id,
+                  { code: r.costing_code });
+  send(res, r.ok ? { ...r, costing: calculo } : r);
 }));
 
 router.get("/costings", requirePerm(M, "VER"), guard((req, res) => {

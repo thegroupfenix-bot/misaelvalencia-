@@ -1,0 +1,298 @@
+"use strict";
+// Altas de las entidades base.
+//
+// Defecto 3 de la auditoría de funcionalidad: ocho entidades no tenían forma
+// de crearse por HTTP. Las rutas exponían lecturas y transiciones sobre
+// registros existentes, pero nada creaba el registro.
+//
+// El efecto es peor que una funcionalidad ausente: los paneles listan cosas
+// que no pueden existir. Quien abre un tablero de despachos sin forma de
+// crear un despacho concluye que el sistema está roto, no que falta una
+// pantalla.
+//
+// Estas pruebas cubren el alta y, sobre todo, lo que el alta debe RECHAZAR.
+// Un endpoint de creación sin validación traslada el error a una restricción
+// de la base, que sale como 500 y no dice qué campo corregir.
+
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+
+process.env.DB_PATH = ":memory:";
+process.env.JWT_SECRET = "test-create";
+
+const db = require("../db/database");
+const ec = require("../services/entityCreate");
+
+const USER = db.prepare(`INSERT INTO users (username,password,role,name,email,active)
+  VALUES ('ec_u','x','LOGISTICS','EC','ec@t.local',1)`).run().lastInsertRowid;
+
+// ─── Despachos ───────────────────────────────────────────────────────────────
+
+test("se crea un despacho y recibe consecutivo del sistema", () => {
+  const r = ec.createDispatch({ carrier_name: "Transportes del Caribe",
+    vehicle_plate: "ABC123", origin: "Barranquilla", destination: "Bogotá",
+    planned_kg: 34000, freight_value: 4200000 }, USER);
+
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.match(r.dispatch_code, /^DSP-\d{4}-\d{5}$/);
+});
+
+test("el consecutivo lo genera el sistema, no el cliente", () => {
+  // Un código que viene del cuerpo de la petición lo puede repetir cualquiera.
+  const a = ec.createDispatch({ carrier_name: "T", vehicle_plate: "X1",
+    origin: "A", destination: "B" }, USER);
+  const b = ec.createDispatch({ carrier_name: "T", vehicle_plate: "X2",
+    origin: "A", destination: "B" }, USER);
+  assert.notEqual(a.dispatch_code, b.dispatch_code);
+
+  const na = Number(a.dispatch_code.split("-").pop());
+  const nb = Number(b.dispatch_code.split("-").pop());
+  assert.equal(nb, na + 1, "la serie avanza de uno en uno");
+});
+
+test("faltan campos y se dice CUÁLES, no un error genérico", () => {
+  const r = ec.createDispatch({ carrier_name: "T" }, USER);
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "CAMPOS_REQUERIDOS");
+  assert.deepEqual(r.fields.sort(), ["destination", "origin", "vehicle_plate"]);
+});
+
+test("un peso negativo se rechaza con el nombre del campo", () => {
+  const r = ec.createDispatch({ carrier_name: "T", vehicle_plate: "X",
+    origin: "A", destination: "B", planned_kg: -500 }, USER);
+  assert.equal(r.error, "NO_PUEDE_SER_NEGATIVO");
+  assert.equal(r.field, "planned_kg");
+});
+
+test("un número que no es número se rechaza antes de llegar a la base", () => {
+  const r = ec.createDispatch({ carrier_name: "T", vehicle_plate: "X",
+    origin: "A", destination: "B", freight_value: "mucho" }, USER);
+  assert.equal(r.error, "NO_ES_NUMERO");
+  assert.equal(r.field, "freight_value");
+});
+
+// ─── Anticipos ───────────────────────────────────────────────────────────────
+
+test("se crea un anticipo", () => {
+  const r = ec.createAdvance({ carrier_name: "Transportes del Caribe",
+    freight_value: 4200000, advance_value: 2100000, advance_pct: 50 }, USER);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.match(r.advance_code, /^ANT-\d{4}-\d{5}$/);
+});
+
+test("un anticipo mayor que el flete se rechaza", () => {
+  // No es un anticipo: es un préstamo sin respaldo en la operación, y quien lo
+  // legalice nunca va a cuadrar.
+  const r = ec.createAdvance({ carrier_name: "T",
+    freight_value: 1000000, advance_value: 1500000 }, USER);
+  assert.equal(r.error, "ANTICIPO_MAYOR_QUE_FLETE");
+  assert.match(r.detail, /contra qué legalizarlo/);
+});
+
+test("un anticipo igual al flete sí se permite", () => {
+  const r = ec.createAdvance({ carrier_name: "T",
+    freight_value: 1000000, advance_value: 1000000 }, USER);
+  assert.equal(r.ok, true);
+});
+
+// ─── Novedades ───────────────────────────────────────────────────────────────
+
+test("una novedad se ata a un despacho que existe", () => {
+  const d = ec.createDispatch({ carrier_name: "T", vehicle_plate: "N1",
+    origin: "A", destination: "B" }, USER);
+  const r = ec.createIssue({ dispatch_id: d.id, issue_type: "FALTANTE",
+    detected_at: "2026-12-07", quantity_kg: 120 }, USER);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.match(r.issue_code, /^NOV-\d{4}-\d{5}$/);
+});
+
+test("una novedad sobre un despacho inexistente se rechaza", () => {
+  const r = ec.createIssue({ dispatch_id: 999999, issue_type: "FALTANTE",
+    detected_at: "2026-12-07" }, USER);
+  assert.equal(r.error, "DESPACHO_NO_EXISTE");
+});
+
+test("una fecha que no es fecha se rechaza como fecha", () => {
+  // Si pasa, acaba comparándose como texto y produce un resultado sin sentido:
+  // un plazo de protesta calculado sobre "ayer" no es un plazo.
+  for (const mala of ["ayer", "07/12/2026", "2026-13-45", ""]) {
+    const r = ec.createIssue({ dispatch_id: 1, issue_type: "FALTANTE",
+      detected_at: mala }, USER);
+    assert.ok(r.error === "FECHA_INVALIDA" || r.error === "CAMPOS_REQUERIDOS",
+      `"${mala}" debió rechazarse, dio ${r.error}`);
+  }
+});
+
+// ─── Resoluciones de facturación ─────────────────────────────────────────────
+
+test("se crea una resolución", () => {
+  const r = ec.createResolution({ resolution_no: "18764001", prefix: "FE",
+    number_from: 1, number_to: 5000,
+    valid_from: "2026-01-01", valid_until: "2027-12-31" }, USER);
+  assert.equal(r.ok, true, JSON.stringify(r));
+
+  // El consecutivo actual arranca justo antes del inicio del rango, para que
+  // el primero que se emita sea number_from.
+  const row = db.prepare("SELECT * FROM fe_resolutions WHERE id = ?").get(r.id);
+  assert.equal(row.current_number, 0);
+});
+
+test("dos resoluciones del mismo prefijo con rangos solapados se rechazan", () => {
+  // Un número repetido ante la DIAN no se arregla con una corrección: hay que
+  // anular y volver a emitir.
+  const r = ec.createResolution({ resolution_no: "18764002", prefix: "FE",
+    number_from: 4000, number_to: 9000,
+    valid_from: "2026-01-01", valid_until: "2027-12-31" }, USER);
+  assert.equal(r.error, "RANGO_SOLAPADO");
+  assert.equal(r.with, "18764001");
+});
+
+test("un rango que no se solapa sí se acepta", () => {
+  const r = ec.createResolution({ resolution_no: "18764003", prefix: "FE",
+    number_from: 5001, number_to: 9000,
+    valid_from: "2026-01-01", valid_until: "2027-12-31" }, USER);
+  assert.equal(r.ok, true, JSON.stringify(r));
+});
+
+test("un rango invertido se rechaza", () => {
+  const r = ec.createResolution({ resolution_no: "X1", prefix: "ZZ",
+    number_from: 900, number_to: 100,
+    valid_from: "2026-01-01", valid_until: "2027-01-01" }, USER);
+  assert.equal(r.error, "RANGO_INVERTIDO");
+});
+
+test("una vigencia invertida se rechaza", () => {
+  const r = ec.createResolution({ resolution_no: "X2", prefix: "YY",
+    number_from: 1, number_to: 100,
+    valid_from: "2027-01-01", valid_until: "2026-01-01" }, USER);
+  assert.equal(r.error, "VIGENCIA_INVERTIDA");
+});
+
+test("una resolución duplicada se rechaza", () => {
+  const r = ec.createResolution({ resolution_no: "18764001", prefix: "QQ",
+    number_from: 1, number_to: 10,
+    valid_from: "2026-01-01", valid_until: "2027-01-01" }, USER);
+  assert.equal(r.error, "RESOLUCION_DUPLICADA");
+});
+
+// ─── Lotes de animales ───────────────────────────────────────────────────────
+
+test("se crea un lote y el peso total se calcula solo", () => {
+  const r = ec.createLot({ species_code: "BOV_NOVILLO", head_count: 400,
+    avg_weight_kg: 420, origin_country: "CO", destination_country: "SA" }, USER);
+  assert.equal(r.ok, true, JSON.stringify(r));
+
+  const row = db.prepare("SELECT * FROM animal_lots WHERE id = ?").get(r.id);
+  assert.equal(row.total_weight_kg, 400 * 420);
+});
+
+test("un lote de una especie fuera del alcance se rechaza", () => {
+  // POR_ENGORDE está desactivada: el cerdo se exporta como canal y cortes.
+  const r = ec.createLot({ species_code: "POR_ENGORDE", head_count: 10 }, USER);
+  assert.equal(r.error, "ESPECIE_FUERA_DE_ALCANCE");
+});
+
+test("un lote de una especie que no existe se rechaza", () => {
+  const r = ec.createLot({ species_code: "DRAGON", head_count: 10 }, USER);
+  assert.equal(r.error, "ESPECIE_DESCONOCIDA");
+});
+
+test("un lote de cero o media cabeza se rechaza", () => {
+  for (const n of [0, -5, 2.5, "muchas"]) {
+    const r = ec.createLot({ species_code: "BOV_NOVILLO", head_count: n }, USER);
+    assert.ok(r.error === "CABEZAS_INVALIDAS" || r.error === "CAMPOS_REQUERIDOS",
+      `${n} cabezas debió rechazarse, dio ${r.error}`);
+  }
+});
+
+// ─── Sistema de gestión ──────────────────────────────────────────────────────
+
+test("se crean documento, auditoría y hallazgo", () => {
+  const d = ec.createMgDocument({ code: "PR-001", title: "Procedimiento de compras" }, USER);
+  assert.equal(d.ok, true, JSON.stringify(d));
+
+  const a = ec.createAudit({ audit_type: "INTERNA", scope: "Proceso de compras",
+    planned_from: "2027-02-01", planned_to: "2027-02-05" }, USER);
+  assert.equal(a.ok, true, JSON.stringify(a));
+  assert.match(a.audit_code, /^AUD-\d{4}-\d{5}$/);
+
+  const h = ec.createFinding({ description: "No se evidencia evaluación de proveedores",
+    finding_type: "NO_CONFORMIDAD", audit_id: a.id, due_date: "2027-03-01" }, USER);
+  assert.equal(h.ok, true, JSON.stringify(h));
+  assert.match(h.finding_code, /^HAL-\d{4}-\d{5}$/);
+});
+
+test("un código de documento repetido se rechaza", () => {
+  const r = ec.createMgDocument({ code: "PR-001", title: "Otro" }, USER);
+  assert.equal(r.error, "CODIGO_EN_USO");
+});
+
+test("una auditoría que termina antes de empezar se rechaza", () => {
+  const r = ec.createAudit({ scope: "Compras",
+    planned_from: "2027-05-01", planned_to: "2027-04-01" }, USER);
+  assert.equal(r.error, "FECHAS_INVERTIDAS");
+});
+
+test("una auditoría sin alcance se rechaza", () => {
+  // La norma exige definir criterios y alcance antes de ejecutarla. Un
+  // registro sin ellos solo sirve para que el programa anual parezca cumplido.
+  const r = ec.createAudit({ audit_type: "INTERNA" }, USER);
+  assert.equal(r.error, "CAMPOS_REQUERIDOS");
+  assert.deepEqual(r.fields, ["scope"]);
+});
+
+test("un hallazgo sin descripción se rechaza", () => {
+  const r = ec.createFinding({ finding_type: "OBSERVACION" }, USER);
+  assert.equal(r.error, "CAMPOS_REQUERIDOS");
+  assert.deepEqual(r.fields, ["description"]);
+});
+
+// ─── Costeo de agronegocios ──────────────────────────────────────────────────
+
+test("se guarda un costeo con sus líneas", () => {
+  // Sin líneas el costeo es un número sin explicación, y un número sin
+  // explicación no se audita.
+  const r = ec.saveCosting({ quantity_t: 15000, incoterm: "CFR" }, USER,
+    { cif: 452.5, total_cost_cop_t: 2100000, sale_price_cop_t: 2625000,
+      lines: [
+        { concept: "Valor en aduana", category: "ORIGEN", amount_cop_t: 1900000 },
+        { concept: "Puerto", category: "PUERTO", amount_cop_t: 200000 },
+      ] });
+
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.match(r.costing_code, /^COST-\d{4}-\d{5}$/);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM agro_costing_lines WHERE costing_id = ?")
+                 .get(r.id).n, 2);
+});
+
+test("un costeo de cero toneladas se rechaza", () => {
+  const r = ec.saveCosting({ quantity_t: 0 }, USER);
+  assert.equal(r.error, "CANTIDAD_CERO");
+});
+
+test("un costeo sin cantidad se rechaza", () => {
+  assert.equal(ec.saveCosting({}, USER).error, "CAMPO_REQUERIDO");
+});
+
+// ─── Ninguna alta revienta con un cuerpo vacío ───────────────────────────────
+
+test("un cuerpo vacío devuelve un error de validación, nunca una excepción", () => {
+  const altas = [ec.createDispatch, ec.createAdvance, ec.createIssue,
+                 ec.createResolution, ec.createLot, ec.createMgDocument,
+                 ec.createAudit, ec.createFinding, ec.saveCosting];
+  for (const fn of altas) {
+    const r = fn({}, USER);
+    assert.equal(r.ok, false, `${fn.name} aceptó un cuerpo vacío`);
+    assert.ok(r.error, `${fn.name} no dijo qué falta`);
+  }
+});
+
+test("ninguna alta acepta undefined como cuerpo", () => {
+  const altas = [ec.createDispatch, ec.createAdvance, ec.createIssue,
+                 ec.createResolution, ec.createLot, ec.createMgDocument,
+                 ec.createAudit, ec.createFinding, ec.saveCosting];
+  for (const fn of altas) {
+    const r = fn(undefined, USER);
+    assert.equal(r.ok, false, `${fn.name} aceptó undefined`);
+  }
+});

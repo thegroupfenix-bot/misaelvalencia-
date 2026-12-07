@@ -1,0 +1,402 @@
+"use strict";
+// Altas de las entidades base.
+//
+// Defecto encontrado por la auditoría de funcionalidad: ocho entidades no
+// tenían forma de crearse por HTTP. Las rutas exponían lecturas y
+// transiciones sobre registros existentes, pero nada creaba el registro.
+//
+// El efecto es peor que una funcionalidad ausente: los paneles listan cosas
+// que no pueden existir. Un tablero de despachos sin forma de crear un
+// despacho, un panorama de hallazgos sin forma de abrir un hallazgo. Quien lo
+// abre concluye que el sistema está roto, no que falta una pantalla.
+//
+// Todas las altas comparten tres reglas:
+//
+//   1. El consecutivo lo genera el sistema, no el cliente. Un código que
+//      viene del cuerpo de la petición lo puede repetir cualquiera.
+//   2. Los campos obligatorios se validan aquí y se responde 400 con el
+//      nombre del campo, no 500 por una restricción de la base.
+//   3. El autor sale del token. Nunca del cuerpo.
+
+const db = require("../db/database");
+
+// ─── Consecutivos ────────────────────────────────────────────────────────────
+
+function nextCode(tabla, columna, prefijo) {
+  const year = new Date().getFullYear();
+  const serie = `${prefijo}-${year}-`;
+  const last = db.prepare(
+    `SELECT ${columna} AS c FROM ${tabla} WHERE ${columna} LIKE ?
+      ORDER BY ${columna} DESC LIMIT 1`).get(`${serie}%`);
+  const n = last ? Number(String(last.c).split("-").pop()) + 1 : 1;
+  return `${serie}${String(n).padStart(5, "0")}`;
+}
+
+// ─── Inserción que respeta los valores por omisión ───────────────────────────
+//
+// Pasar NULL explícito a una columna NOT NULL DEFAULT 'X' NO usa el valor por
+// omisión: viola la restricción y revienta. Omitir la columna sí lo usa.
+//
+// Es una diferencia sutil y costó cuatro altas: ct_advances.concept,
+// animal_lots.operation_kind, mg_documents.doc_type y agro_costings.tariff_pct
+// son todas NOT NULL con valor por omisión, y la inserción las mandaba en NULL.
+//
+// Construir la sentencia solo con los campos que traen valor elimina la clase
+// entera de error, en lugar de arreglar los cuatro casos conocidos.
+function insertar(tabla, datos) {
+  const campos = Object.keys(datos).filter(k => datos[k] !== undefined && datos[k] !== null);
+  if (!campos.length) {
+    throw new Error(`insertar(${tabla}) sin un solo campo con valor`);
+  }
+  const sql = `INSERT INTO ${tabla} (${campos.join(", ")}) ` +
+              `VALUES (${campos.map(() => "?").join(", ")})`;
+  return db.prepare(sql).run(...campos.map(k => datos[k]));
+}
+
+// ─── Validación ──────────────────────────────────────────────────────────────
+
+function faltantes(body, campos) {
+  const falta = campos.filter(c => {
+    const v = body?.[c];
+    return v === undefined || v === null || v === "";
+  });
+  return falta.length
+    ? { ok: false, error: "CAMPOS_REQUERIDOS", fields: falta,
+        detail: `Faltan: ${falta.join(", ")}.` }
+    : null;
+}
+
+// Un número que debe ser positivo. Devuelve el error, no el valor, para que
+// quien llama decida.
+function positivo(body, campo, { requerido = false } = {}) {
+  const v = body?.[campo];
+  if (v === undefined || v === null || v === "") {
+    return requerido
+      ? { ok: false, error: "CAMPO_REQUERIDO", field: campo }
+      : null;
+  }
+  const n = Number(v);
+  if (!Number.isFinite(n)) {
+    return { ok: false, error: "NO_ES_NUMERO", field: campo,
+             detail: `${campo} debe ser un número, llegó "${v}".` };
+  }
+  if (n < 0) {
+    return { ok: false, error: "NO_PUEDE_SER_NEGATIVO", field: campo,
+             detail: `${campo} no puede ser negativo (${n}).` };
+  }
+  return null;
+}
+
+function fechaValida(body, campo, { requerido = false } = {}) {
+  const v = body?.[campo];
+  if (!v) return requerido ? { ok: false, error: "CAMPO_REQUERIDO", field: campo } : null;
+  // Una fecha que no es fecha debe rechazarse como fecha, no acabar
+  // comparándose como texto y dando un resultado sin sentido.
+  if (!/^\d{4}-\d{2}-\d{2}/.test(String(v)) || Number.isNaN(Date.parse(String(v).slice(0, 10)))) {
+    return { ok: false, error: "FECHA_INVALIDA", field: campo,
+             detail: `${campo} debe tener formato AAAA-MM-DD, llegó "${v}".` };
+  }
+  return null;
+}
+
+// ─── Torre de control ────────────────────────────────────────────────────────
+
+function createDispatch(b = {}, userId = null) {
+  const falta = faltantes(b, ["carrier_name", "vehicle_plate", "origin", "destination"]);
+  if (falta) return falta;
+
+  for (const c of ["planned_kg", "freight_value", "sicetac_minimum"]) {
+    const e = positivo(b, c);
+    if (e) return e;
+  }
+
+  const code = b.dispatch_code || nextCode("ct_dispatches", "dispatch_code", "DSP");
+  if (db.prepare("SELECT 1 FROM ct_dispatches WHERE dispatch_code = ?").get(code)) {
+    return { ok: false, error: "CODIGO_EN_USO", code };
+  }
+
+  const info = insertar("ct_dispatches", {
+    dispatch_code: code, carrier_name: b.carrier_name, carrier_id: b.carrier_id,
+    vehicle_plate: b.vehicle_plate, trailer_plate: b.trailer_plate,
+    driver_name: b.driver_name, driver_document: b.driver_document,
+    driver_phone: b.driver_phone, origin: b.origin, destination: b.destination,
+    client_name: b.client_name, product: b.product, lot_ref: b.lot_ref,
+    planned_kg: b.planned_kg, freight_value: b.freight_value,
+    freight_currency: b.freight_currency || "COP",
+    sicetac_minimum: b.sicetac_minimum, operation_id: b.operation_id,
+    created_by: userId });
+
+  return { ok: true, id: info.lastInsertRowid, dispatch_code: code };
+}
+
+function createAdvance(b = {}, userId = null) {
+  const falta = faltantes(b, ["carrier_name", "freight_value", "advance_value"]);
+  if (falta) return falta;
+
+  for (const c of ["freight_value", "advance_value"]) {
+    const e = positivo(b, c, { requerido: true });
+    if (e) return e;
+  }
+
+  // Un anticipo mayor que el flete no es un anticipo: es un préstamo sin
+  // respaldo en la operación, y quien lo legalice nunca va a cuadrar.
+  if (Number(b.advance_value) > Number(b.freight_value)) {
+    return { ok: false, error: "ANTICIPO_MAYOR_QUE_FLETE",
+             detail: `El anticipo (${b.advance_value}) supera el flete ` +
+                     `(${b.freight_value}). No habría contra qué legalizarlo.` };
+  }
+
+  const code = nextCode("ct_advances", "advance_code", "ANT");
+  const info = insertar("ct_advances", {
+    advance_code: code, dispatch_id: b.dispatch_id, carrier_id: b.carrier_id,
+    carrier_name: b.carrier_name, freight_value: b.freight_value,
+    advance_pct: b.advance_pct, advance_value: b.advance_value,
+    concept: b.concept, payment_method: b.payment_method,
+    beneficiary: b.beneficiary, requested_at: new Date().toISOString(),
+    status: "SOLICITADO", created_by: userId });
+
+  return { ok: true, id: info.lastInsertRowid, advance_code: code };
+}
+
+function createIssue(b = {}, userId = null) {
+  const falta = faltantes(b, ["dispatch_id", "issue_type", "detected_at"]);
+  if (falta) return falta;
+
+  for (const c of ["detected_at", "delivered_at"]) {
+    const e = fechaValida(b, c);
+    if (e) return e;
+  }
+  for (const c of ["quantity_kg", "estimated_value"]) {
+    const e = positivo(b, c);
+    if (e) return e;
+  }
+
+  const d = db.prepare("SELECT id FROM ct_dispatches WHERE id = ?").get(b.dispatch_id);
+  if (!d) return { ok: false, error: "DESPACHO_NO_EXISTE", dispatch_id: b.dispatch_id };
+
+  const code = nextCode("ct_delivery_issues", "issue_code", "NOV");
+  const info = insertar("ct_delivery_issues", {
+    issue_code: code, dispatch_id: b.dispatch_id, issue_type: b.issue_type,
+    notorious: b.notorious ? 1 : 0, detected_at: b.detected_at,
+    delivered_at: b.delivered_at, quantity_kg: b.quantity_kg,
+    estimated_value: b.estimated_value, responsible: b.responsible,
+    evidence: b.evidence, status: "ABIERTA", created_by: userId });
+
+  return { ok: true, id: info.lastInsertRowid, issue_code: code };
+}
+
+// ─── Facturación ─────────────────────────────────────────────────────────────
+
+function createResolution(b = {}, userId = null) {
+  const falta = faltantes(b, ["resolution_no", "prefix", "number_from",
+                              "number_to", "valid_from", "valid_until"]);
+  if (falta) return falta;
+
+  for (const c of ["valid_from", "valid_until"]) {
+    const e = fechaValida(b, c, { requerido: true });
+    if (e) return e;
+  }
+  if (String(b.valid_until) < String(b.valid_from)) {
+    return { ok: false, error: "VIGENCIA_INVERTIDA",
+             detail: "La resolución no puede vencer antes de empezar." };
+  }
+
+  const from = Number(b.number_from), to = Number(b.number_to);
+  if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1) {
+    return { ok: false, error: "RANGO_INVALIDO",
+             detail: "El rango de numeración debe ser de enteros positivos." };
+  }
+  if (to < from) {
+    return { ok: false, error: "RANGO_INVERTIDO",
+             detail: `El rango va de ${from} a ${to}: el final es menor que el inicio.` };
+  }
+
+  if (db.prepare("SELECT 1 FROM fe_resolutions WHERE resolution_no = ?").get(b.resolution_no)) {
+    return { ok: false, error: "RESOLUCION_DUPLICADA", resolution_no: b.resolution_no };
+  }
+
+  // Dos resoluciones vigentes del mismo prefijo con rangos que se solapan
+  // producen números repetidos, y un número repetido ante la DIAN no se
+  // arregla con una corrección: hay que anular y volver a emitir.
+  const solape = db.prepare(`SELECT resolution_no FROM fe_resolutions
+    WHERE prefix = ? AND active = 1 AND number_from <= ? AND number_to >= ?`)
+    .get(b.prefix, to, from);
+  if (solape) {
+    return { ok: false, error: "RANGO_SOLAPADO", with: solape.resolution_no,
+             detail: `El rango se solapa con la resolución ${solape.resolution_no} ` +
+                     `del mismo prefijo. Dos rangos solapados producen números repetidos.` };
+  }
+
+  const info = insertar("fe_resolutions", {
+    resolution_no: b.resolution_no, doc_type: b.doc_type || "FACTURA_VENTA",
+    prefix: b.prefix, number_from: from, number_to: to, current_number: from - 1,
+    valid_from: b.valid_from, valid_until: b.valid_until,
+    technical_key: b.technical_key, active: 1, created_by: userId });
+
+  return { ok: true, id: info.lastInsertRowid };
+}
+
+// ─── Animales vivos ──────────────────────────────────────────────────────────
+
+function createLot(b = {}, userId = null) {
+  const falta = faltantes(b, ["species_code", "head_count"]);
+  if (falta) return falta;
+
+  const head = Number(b.head_count);
+  if (!Number.isInteger(head) || head < 1) {
+    return { ok: false, error: "CABEZAS_INVALIDAS",
+             detail: `El lote debe tener al menos una cabeza, llegó "${b.head_count}".` };
+  }
+  const e = positivo(b, "avg_weight_kg");
+  if (e) return e;
+
+  const sp = db.prepare("SELECT code, active FROM animal_species WHERE code = ?")
+               .get(b.species_code);
+  if (!sp) return { ok: false, error: "ESPECIE_DESCONOCIDA", species_code: b.species_code };
+  if (!sp.active) {
+    return { ok: false, error: "ESPECIE_FUERA_DE_ALCANCE", species_code: b.species_code,
+             detail: `${b.species_code} no está activa en el catálogo.` };
+  }
+
+  for (const c of ["quarantine_start", "quarantine_end"]) {
+    const f = fechaValida(b, c);
+    if (f) return f;
+  }
+
+  const code = b.lot_code || nextCode("animal_lots", "lot_code", "LOT");
+  if (db.prepare("SELECT 1 FROM animal_lots WHERE lot_code = ?").get(code)) {
+    return { ok: false, error: "CODIGO_EN_USO", code };
+  }
+
+  const total = b.total_weight_kg ?? (b.avg_weight_kg ? Number(b.avg_weight_kg) * head : null);
+  const info = insertar("animal_lots", {
+    lot_code: code, species_code: b.species_code, head_count: head,
+    avg_weight_kg: b.avg_weight_kg, total_weight_kg: total,
+    origin_country: b.origin_country, origin_farm: b.origin_farm,
+    destination_country: b.destination_country, destination: b.destination,
+    client_name: b.client_name, operation_kind: b.operation_kind,
+    status: "ABIERTO", quarantine_start: b.quarantine_start,
+    quarantine_end: b.quarantine_end, operation_id: b.operation_id,
+    created_by: userId });
+
+  return { ok: true, id: info.lastInsertRowid, lot_code: code };
+}
+
+// ─── Sistema de gestión ──────────────────────────────────────────────────────
+
+function createMgDocument(b = {}, userId = null) {
+  const falta = faltantes(b, ["code", "title"]);
+  if (falta) return falta;
+  if (db.prepare("SELECT 1 FROM mg_documents WHERE code = ?").get(b.code)) {
+    return { ok: false, error: "CODIGO_EN_USO", code: b.code };
+  }
+  const info = insertar("mg_documents", {
+    code: b.code, title: b.title, doc_type: b.doc_type, process_id: b.process_id,
+    norms: b.norms, retention_years: b.retention_years, active: 1,
+    created_by: userId });
+  return { ok: true, id: info.lastInsertRowid };
+}
+
+function createAudit(b = {}, userId = null) {
+  // Una auditoría interna sin alcance no es auditable: la norma exige definir
+  // criterios y alcance antes de ejecutarla, y un registro sin ellos solo
+  // sirve para que el programa anual parezca cumplido.
+  const falta = faltantes(b, ["scope"]);
+  if (falta) return falta;
+
+  for (const c of ["planned_from", "planned_to"]) {
+    const e = fechaValida(b, c);
+    if (e) return e;
+  }
+  if (b.planned_from && b.planned_to && String(b.planned_to) < String(b.planned_from)) {
+    return { ok: false, error: "FECHAS_INVERTIDAS",
+             detail: "La auditoría no puede terminar antes de empezar." };
+  }
+
+  // Un auditor no audita su propio proceso. Es la independencia que la norma
+  // exige, y sin ella el informe no vale: se deja anotar el motivo cuando no
+  // hay más remedio, pero no se omite en silencio.
+  if (b.lead_auditor_id && b.process_id && !b.independence_note) {
+    const propio = db.prepare(`SELECT 1 FROM mg_processes
+      WHERE id = ? AND owner_id = ?`).get(b.process_id, b.lead_auditor_id);
+    if (propio) {
+      return { ok: false, error: "AUDITOR_NO_INDEPENDIENTE",
+               detail: "El auditor líder es dueño del proceso que auditaría. " +
+                       "Si no hay alternativa, hay que declararlo en independence_note." };
+    }
+  }
+
+  const code = nextCode("mg_audits", "audit_code", "AUD");
+  const info = insertar("mg_audits", {
+    audit_code: code, program_id: b.program_id, audit_type: b.audit_type,
+    norms: b.norms, scope: b.scope, lead_auditor_id: b.lead_auditor_id,
+    team: b.team ? JSON.stringify(b.team) : undefined,
+    independence_note: b.independence_note, planned_from: b.planned_from,
+    planned_to: b.planned_to, status: "PLANIFICADA", created_by: userId });
+
+  return { ok: true, id: info.lastInsertRowid, audit_code: code };
+}
+
+function createFinding(b = {}, userId = null) {
+  const falta = faltantes(b, ["description"]);
+  if (falta) return falta;
+  const e = fechaValida(b, "due_date");
+  if (e) return e;
+
+  const code = nextCode("mg_findings", "finding_code", "HAL");
+  const info = insertar("mg_findings", {
+    finding_code: code, source: b.source ?? "AUDITORIA", audit_id: b.audit_id,
+    process_id: b.process_id, requirement_id: b.requirement_id, norms: b.norms,
+    finding_type: b.finding_type, description: b.description,
+    objective_evidence: b.objective_evidence, responsible_id: b.responsible_id,
+    due_date: b.due_date, status: "ABIERTO", created_by: userId });
+
+  return { ok: true, id: info.lastInsertRowid, finding_code: code };
+}
+
+// ─── Agronegocios ────────────────────────────────────────────────────────────
+
+function saveCosting(b = {}, userId = null, resultado = null) {
+  const e = positivo(b, "quantity_t", { requerido: true });
+  if (e) return e;
+  if (Number(b.quantity_t) === 0) {
+    return { ok: false, error: "CANTIDAD_CERO",
+             detail: "Un costeo de cero toneladas no cuesta nada: revise la cantidad." };
+  }
+
+  const code = nextCode("agro_costings", "costing_code", "COST");
+  const r = resultado || {};
+
+  const info = insertar("agro_costings", {
+    costing_code: code, product_id: b.product_id, presentation_id: b.presentation_id,
+    incoterm: b.incoterm, quantity_t: b.quantity_t,
+    fob_usd_t: b.fobUsdT ?? b.fob_usd_t, freight_usd_t: b.freightUsdT ?? b.freight_usd_t,
+    insurance_pct: b.insurancePct ?? b.insurance_pct, cif_usd_t: r.cif ?? b.cif_usd_t,
+    trm: b.trm, trm_date: b.trm_date, tariff_pct: b.tariffPct ?? b.tariff_pct,
+    vat_pct: b.vatPct ?? b.vat_pct, margin_pct: b.marginPct ?? b.margin_pct,
+    total_cost_cop_t: r.total_cost_cop_t, sale_price_cop_t: r.sale_price_cop_t,
+    status: "BORRADOR", created_by: userId });
+
+  const id = info.lastInsertRowid;
+
+  // Las líneas del costeo, si el cálculo las produjo. Sin ellas el costeo es
+  // un número sin explicación, y un número sin explicación no se audita.
+  if (Array.isArray(r.lines) && r.lines.length) {
+    const ins = db.prepare(`INSERT INTO agro_costing_lines
+      (costing_id, sequence, concept, category, amount_cop_t, is_tax, note)
+      VALUES (?,?,?,?,?,?,?)`);
+    db.transaction(() => r.lines.forEach((l, i) =>
+      ins.run(id, i + 1, l.concept, l.category, l.amount_cop_t,
+              l.is_tax ? 1 : 0, l.note ?? null)))();
+  }
+
+  return { ok: true, id, costing_code: code };
+}
+
+module.exports = {
+  nextCode, faltantes, positivo, fechaValida,
+  createDispatch, createAdvance, createIssue,
+  createResolution, createLot,
+  createMgDocument, createAudit, createFinding,
+  saveCosting,
+};

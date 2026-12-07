@@ -380,15 +380,19 @@ describe("eje de funciones: concesión por usuario", () => {
     assert.equal(r.status, 403, "una vigencia pasada no concede");
   });
 
-  test("un director sin funciones pierde el acceso en cuanto alguien configura funciones", async () => {
-    // Este es el efecto lateral que importa: basta UNA fila de funciones en
-    // todo el sistema para que `systemHasFunctionConfig` sea cierto y el
-    // sistema deje de conceder por nivel a TODOS los demás.
+  test("configurar a un usuario NO le quita el acceso a quien todavía no se ha configurado", async () => {
+    // Antes bastaba UNA fila de funciones en todo el sistema para que
+    // `systemHasFunctionConfig` fuera cierto y el sistema dejara de conceder
+    // por nivel a TODOS los demás. Empezar a configurar el eje tumbaba a la
+    // empresa entera en el mismo instante, CFO incluido.
+    //
+    // La pregunta es ahora por usuario, y eso es lo que permite migrar de a
+    // uno en lugar de todos a la vez.
     const otro = H.seed("fn_tercero", "CFO");
     H.grantFunction(H.seed("fn_cualquiera", "AGENTE").id, "OPERACION_GESTION");
     const r = await call("GET", "/operations-spine/", { token: otro.token });
-    assert.equal(r.status, 403,
-      "un CFO sin funciones asignadas queda sin acceso: está documentado como defecto 2");
+    assert.equal(r.status, 200,
+      "un CFO sin funciones conserva su acceso: configurar a otro no lo puede tumbar");
   });
 });
 
@@ -425,6 +429,21 @@ describe("pasos que un rol técnico debería poder ejecutar y no puede", () => {
   }
 });
 
+// ─── El nivel declarado y el nivel aplicado ──────────────────────────────────
+describe("el nivel que declara el middleware es el que la ruta aplica", () => {
+  test("/vessel-charter/voyages declara nivel 20 y aplica 40", async () => {
+    // El resultado final es correcto —el cliente recibe 403—, pero quien lea la
+    // lista de rutas para saber quién puede qué va a leer 20 donde la regla es
+    // 40, y /voyages/:id ejecuta cuatro consultas antes de negar. Defecto 27.
+    const cliente = USERS.CLIENT;           // nivel 20: pasa el middleware
+    const r = await call("GET", "/vessel-charter/voyages", { token: cliente.token });
+    assert.equal(r.status, 403);
+    const zoo = USERS.ZOOTECNISTA;          // nivel 45: pasa las dos puertas
+    const ok = await call("GET", "/vessel-charter/voyages", { token: zoo.token });
+    assert.equal(ok.status, 200);
+  });
+});
+
 describe("eje de funciones por cargo", () => {
   after(() => H.clearFunctionConfig());
 
@@ -436,17 +455,22 @@ describe("eje de funciones por cargo", () => {
     const u = H.seed("fn_cargo", "AGENTE", { positionCode: "COORDINADOR_LOGISTICO" });
     const r = await call("GET", "/operations-spine/", { token: u.token });
     assert.equal(r.status, 200,
-      "el cargo concede operations-spine.VER, pero el token no lleva position_id");
+      "el cargo concede operations-spine.VER y el token ya lleva position_id");
   });
 
-  test("la misma función resuelta en el servicio sí concede: el fallo está en la frontera HTTP", () => {
+  test("el cargo concede igual en el servicio y por HTTP", () => {
+    // Antes no: `authenticate` no ponía position_id en req.user, así que el
+    // servicio concedía y la petición no. La diferencia entre las dos capas
+    // era el defecto, y esta prueba existe para que no vuelva.
     H.grantPositionFunction(pos.id, "OPERACION_GESTION");
     const u = H.seed("fn_cargo2", "AGENTE", { positionCode: "COORDINADOR_LOGISTICO" });
     const { userCan } = require("../services/permissionAccess");
-    // Con position_id —como lo tiene la fila de la base— el permiso existe.
+
     assert.equal(userCan({ id: u.id, role: "AGENTE", position_id: pos.id },
                          "operations-spine", "VER"), true);
-    // Sin position_id —como llega en cada petición HTTP— no existe.
-    assert.equal(userCan({ id: u.id, role: "AGENTE" }, "operations-spine", "VER"), false);
+
+    return call("GET", "/operations-spine/", { token: u.token })
+      .then(r => assert.equal(r.status, 200,
+        "lo que concede el servicio tiene que concederlo también la petición"));
   });
 });
