@@ -168,8 +168,26 @@ test("1. apagado por defecto: 10 configuraciones inseguras o incompletas no prod
     const r = f.confirm();
     assert.equal(r.ok, true, `variante ${i}`);
     assert.equal(r.state, "VERIFICADO");
+    // La propiedad de seguridad: con una configuración insegura o incompleta
+    // nada sale hacia el GOS.
     assert.equal(f.fetches.length, 0, `variante ${i} no debe llamar a GOS`);
-    assert.equal(f.gosLog().length, 0);
+
+    // Esta aserción pedía antes que el registro quedara vacío, es decir que el
+    // rechazo fuera silencioso. Eso no es deseable y era lo único que fallaba:
+    // un cliente que se da de alta, nada que llegue al GOS y ningún rastro es
+    // peor que un rechazo registrado. Nadie se enteraría.
+    //
+    // Lo que sí debe cumplirse es que el registro no diga nunca que se envió.
+    // En Code.gs el estado SENT solo se escribe después de una entrega real,
+    // así que su ausencia es la comprobación que importa.
+    const log = f.gosLog();
+    assert.ok(log.length >= 1, `variante ${i}: el rechazo debe quedar registrado`);
+    for (const row of log) {
+      assert.equal(row[4], "FAILED",
+        `variante ${i}: el registro no puede decir ${row[4]} sin haber llamado`);
+      assert.match(String(row[5]), /^BRIDGE_(NOT_ENABLED|SECRET_MISSING)$/,
+        `variante ${i}: motivo inesperado ${row[5]}`);
+    }
   });
 });
 

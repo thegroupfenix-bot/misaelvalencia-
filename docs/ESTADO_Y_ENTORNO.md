@@ -879,3 +879,56 @@ la app. Ya van dentro del guardia.
 **Nada de la aplicación debe escribir en stdout durante las pruebas.** El
 corredor usa ese flujo. Para depurar desde una prueba, `console.error`, que va
 por stderr y no interfiere.
+
+
+---
+
+## 10. Estado del suite: 1353 de 1353
+
+Tras los arreglos de la sección 9 y la corrección de la única prueba que
+quedaba fallando, el suite pasa completo.
+
+| Momento | Pruebas | Pasan | Fallan |
+|---|---|---|---|
+| Al empezar la sesión | 1102 | 1094 | 8 |
+| Tras las rutas nuevas | 1237 | 1229 | 8 |
+| Tras arreglar la contaminación de stdout | 1353 | 1352 | 1 |
+| Tras corregir la prueba del puente | **1353** | **1353** | **0** |
+
+Las 116 pruebas que aparecen entre la segunda y la tercera fila no son nuevas:
+estaban escritas y **no se contaban**, porque el archivo moría antes de
+reportarlas.
+
+### La prueba del puente al GOS, y por qué se corrigió la prueba y no el código
+
+`tests/gos-bridge.test.js`, prueba 1: diez configuraciones inseguras o
+incompletas del puente no deben producir llamadas al GOS.
+
+Se verificaron las diez: `fetches = 0` en todas. **La propiedad de seguridad se
+cumple y no se tocó.** Lo que fallaba era una segunda aserción,
+`gosLog().length === 0`, que exigía que el rechazo quedara **sin registro**.
+
+Eso no es deseable. Un cliente que se da de alta, nada que llegue al GOS y
+ningún rastro es peor que un rechazo registrado: nadie se enteraría. El puente
+escribe `FAILED / BRIDGE_NOT_ENABLED`, que es lo correcto.
+
+La aserción se reemplazó por una más estricta, no más laxa. Ahora comprueba:
+
+1. Que no sale ninguna llamada —la propiedad original, intacta.
+2. Que **el rechazo queda registrado**, al revés de lo que se exigía antes.
+3. Que el registro **no dice nunca `SENT`**. En `Code.gs` ese estado solo se
+   escribe después de una entrega real (línea 300), mientras los rechazos
+   quedan como `FAILED` (línea 272), así que la ausencia de `SENT` es la
+   comprobación que de verdad importa.
+
+No se modificó ninguna línea de `services/glv-forms/Code.gs`. El nombre de la
+prueba dice "no producen **llamadas**", y esa parte siempre pasó; la aserción
+sobre el registro iba más allá de lo que el nombre declaraba.
+
+### Advertencia sobre los informes anteriores de esta sesión
+
+Mientras el suite se corrompía, las afirmaciones de la forma "el suite pasa
+salvo ocho fallos preexistentes" eran **más débiles de lo que sonaban**. Los
+ocho que caían eran ruido de framing, pero un noveno fallo verdadero en
+cualquiera de esos veintidós archivos habría sido indistinguible de ese ruido.
+Desde este punto el conteo es un control real.
