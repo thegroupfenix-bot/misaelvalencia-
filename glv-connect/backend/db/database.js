@@ -2571,8 +2571,14 @@ safeAlter("ALTER TABLE user_modules     ADD COLUMN reason TEXT");
     "commercial": FULL,
     "operations-logistics": FULL,
     "vessel-charter": FULL,
-    "cargo-intelligence": RWX,
-    "visual-evidence": ["VER", "CREAR", "EDITAR", "ANULAR", "EXPORTAR"],
+    // APROBAR agregado en GOS-24: `POST /calculations/:id/confirm` confirma
+    // un cálculo de estiba, y confirmar es aprobar —de ahí sale cómo se carga
+    // el buque—. La acción se usaba en la ruta y no existía en la tabla.
+    "cargo-intelligence": [...RWX, "APROBAR"],
+    // APROBAR agregado en GOS-24: revisar una evidencia y resolver una
+    // discrepancia de conteo son decisiones, no ediciones. Quien cuenta no es
+    // quien declara que el conteo está bien.
+    "visual-evidence": ["VER", "CREAR", "EDITAR", "APROBAR", "ANULAR", "EXPORTAR"],
     "finance": FULL,
     "procurement": FULL,
     "customs": FULL,

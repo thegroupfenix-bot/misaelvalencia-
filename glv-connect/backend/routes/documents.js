@@ -2,6 +2,7 @@ const express = require("express");
 const db = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL, DIRECTORS } = require("../middleware/rbac");
+const { requirePermOrLevel } = require("../services/permissionAccess");
 const { sendDocumentEmail } = require("../utils/email");
 const pii = require("../utils/piiCrypto");
 const { genId } = require("../utils/docId");
@@ -166,7 +167,21 @@ router.get("/:id", (req, res) => {
 });
 
 // POST /documents
-router.post("/", requireLevel(40), async (req, res) => {
+// GOS-24 · Eje aditivo con los niveles conservados tal cual estaban.
+// El motivo de la union, en db/schema/permissionAxis.js.
+//
+// Este router sirve SCO, FCO y SPA —los tres declaran /documents— y el
+// permiso se declara bajo `sco`, que es donde ya estaba. No se renombro
+// ningun codigo de modulo: estan referenciados por texto en permissions,
+// position_modules, role_modules y user_modules.
+// 
+// Cambiar el estado de un documento comercial quedo en APROBAR: el nivel
+// 75 que ya pedia dice que es una decision, no una edicion.
+const crearDoc = requirePermOrLevel("sco", "CREAR", 40);
+const cambiarEstado = requirePermOrLevel("sco", "APROBAR", 75);
+const anularDoc = requirePermOrLevel("sco", "ANULAR", 40);
+
+router.post("/", crearDoc, async (req, res) => {
   const {
     type, client, clientCountry, clientRepresentative,
     clientEmail, clientPhone, destination, product,
@@ -279,7 +294,7 @@ router.post("/", requireLevel(40), async (req, res) => {
 });
 
 // PATCH /documents/:id/status — DIRECTOR+ (level 75) only
-router.patch("/:id/status", requireLevel(75), (req, res) => {
+router.patch("/:id/status", cambiarEstado, (req, res) => {
   const { status } = req.body;
   if (!status || typeof status !== "string") {
     return res.status(400).json({ error: "status requerido" });
@@ -310,7 +325,7 @@ router.patch("/:id/status", requireLevel(75), (req, res) => {
 });
 
 // DELETE /documents/:id — soft delete
-router.delete("/:id", requireLevel(40), (req, res) => {
+router.delete("/:id", anularDoc, (req, res) => {
   const doc = db.prepare("SELECT * FROM documents WHERE id = ?").get(req.params.id);
   if (!doc) return res.status(404).json({ error: "Documento no encontrado" });
   if (doc.deleted) return res.status(410).json({ error: "Documento ya eliminado" });

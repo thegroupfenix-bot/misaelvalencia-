@@ -6,6 +6,7 @@ const path    = require("path");
 const db      = require("../db/database");
 const { authenticate }         = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
+const { requirePermOrLevel } = require("../services/permissionAccess");
 const r2      = require("../storage/r2");
 const { generateGlvCode }      = require("../utils/glvCode");
 const { sendPasswordResetEmail } = require("../utils/email");
@@ -254,7 +255,53 @@ router.get("/", (req, res) => {
 });
 
 // ─── GET /clients/leads — KYC leads list (COMPLIANCE 65+) ────────────────────
-router.get("/leads", requireLevel(65), (req, res) => {
+// GOS-24 · Eje aditivo con los niveles conservados tal cual estaban.
+// El motivo de la union, en db/schema/permissionAxis.js.
+//
+// TRES GUARDAS DE ESTE ARCHIVO NO SE MIGRAN, Y ES UNA DECISION, NO OLVIDO.
+// 
+// El eje de funciones tiene SEIS verbos por modulo —VER, CREAR, EDITAR,
+// APROBAR, ANULAR, EXPORTAR— y este modulo usaba CINCO niveles distintos:
+// 40, 65, 75, 90 y 100. Los seis verbos ya quedan ocupados por los niveles
+// 40 y 65, que son el trabajo diario.
+// 
+// Si `PATCH /:id/archive` (75) tomara APROBAR, quien reciba la funcion para
+// aprobar un KYC —que es nivel 65— podria de paso archivar clientes. Y si
+// `POST /catalog/document-types` (90) tomara CREAR, quien pueda crear un
+// cliente podria agregar tipos de documento que afectan a TODOS los
+// clientes. Eso no es conceder lo justo: es conceder de mas con otro
+// nombre.
+// 
+// Asi que se quedan en el eje de nivel, y con su motivo:
+// 
+//   PATCH /:id/archive                75   archivar saca al cliente de la
+//                                          operacion; es decision de direccion
+//   POST /:id/relationships           75   vincular empresas entre si cambia
+//   DELETE /:id/relationships/:relId  75   como se consolida el riesgo
+//   POST /catalog/document-types      90   afecta a todos los clientes a la vez
+//   DELETE /:id                      100   borrado permanente; ver
+//                                          docs/ADR-001-client-permanent-delete.md
+// 
+// LA CAUSA DE FONDO, que no se arregla aqui: la tabla `permissions` tiene una
+// columna `resource` que SIEMPRE vale '*'. Esta puesta y nadie la usa. Con
+// ella un permiso podria ser `clients.CREAR` sobre el recurso `cliente` y
+// otro `clients.CREAR` sobre `catalogo`, y esta limitacion desapareceria.
+// Queda en docs/COLA_DE_TRABAJO.md.
+// 
+// Las comprobaciones de nivel que quedan DENTRO de los handlers tampoco se
+// migran: la del archivado por ciclo de vida (75) es la misma decision de
+// direccion de arriba, la de subida de documentos distingue al cliente que
+// sube lo suyo, y las de notas distinguen al AUTOR de la nota. Autoria no
+// es permiso.
+const verCli = requirePermOrLevel("clients", "VER", 65);
+const crearCli = requirePermOrLevel("clients", "CREAR", 40);
+const crearVinculo = requirePermOrLevel("clients", "CREAR", 65);
+const editarCli = requirePermOrLevel("clients", "EDITAR", 40);
+const editarNota = requirePermOrLevel("clients", "EDITAR", 65);
+const anularCli = requirePermOrLevel("clients", "ANULAR", 65);
+const aprobarKyc = requirePermOrLevel("clients", "APROBAR", 65);
+
+router.get("/leads", verCli, (req, res) => {
   try {
     const { kyc_status, lead_status, assigned_agent } = req.query;
     let q = `
@@ -296,7 +343,7 @@ router.get("/:id", (req, res) => {
 });
 
 // ─── GET /clients/:id/kyc-data — full KYC expediente (COMPLIANCE 65+) ────────
-router.get("/:id/kyc-data", requireLevel(65), (req, res) => {
+router.get("/:id/kyc-data", verCli, (req, res) => {
   try {
     const client = db.prepare("SELECT * FROM clients WHERE id = ?").get(req.params.id);
     if (!client) return res.status(404).json({ error: "Cliente no encontrado" });
@@ -337,7 +384,7 @@ router.get("/:id/kyc-data", requireLevel(65), (req, res) => {
 });
 
 // ─── PATCH /clients/:id/kyc-status (COMPLIANCE 65+) ─────────────────────────
-router.patch("/:id/kyc-status", requireLevel(65), async (req, res) => {
+router.patch("/:id/kyc-status", aprobarKyc, async (req, res) => {
   try {
     const { kyc_status, lead_status, assigned_agent, onboarding_notes } = req.body;
 
@@ -495,7 +542,7 @@ router.patch("/:id/kyc-status", requireLevel(65), async (req, res) => {
 });
 
 // ─── POST /clients — create client (ERP internal) ────────────────────────────
-router.post("/", requireLevel(40), (req, res) => {
+router.post("/", crearCli, (req, res) => {
   const { type, name, company, country, representative, email, phone, whatsapp, address, tax_id, preferred_lang } = req.body;
   if (!name) return res.status(400).json({ error: "Nombre requerido" });
 
@@ -513,7 +560,7 @@ router.post("/", requireLevel(40), (req, res) => {
 });
 
 // ─── PUT /clients/:id — update client ────────────────────────────────────────
-router.put("/:id", requireLevel(40), (req, res) => {
+router.put("/:id", editarCli, (req, res) => {
   const c = db.prepare("SELECT id FROM clients WHERE id = ?").get(req.params.id);
   if (!c) return res.status(404).json({ error: "Cliente no encontrado" });
 
@@ -559,7 +606,7 @@ const LIFECYCLE_ACTIONS  = ["ARCHIVE", "ON_HOLD", "DUPLICATE", "REACTIVATE"];
 const LIFECYCLE_STATUSES = { ARCHIVE: "ARCHIVED", ON_HOLD: "ON_HOLD", DUPLICATE: "DUPLICATE", REACTIVATE: "ACTIVE" };
 const LIFECYCLE_AUDITS   = { ARCHIVE: "LIFECYCLE_ARCHIVED", ON_HOLD: "LIFECYCLE_ON_HOLD", DUPLICATE: "LIFECYCLE_DUPLICATE", REACTIVATE: "LIFECYCLE_REACTIVATED" };
 
-router.patch("/:id/lifecycle", requireLevel(65), (req, res) => {
+router.patch("/:id/lifecycle", editarCli, (req, res) => {
   try {
     const { action, reason, duplicate_of } = req.body;
 
@@ -611,7 +658,7 @@ router.patch("/:id/lifecycle", requireLevel(65), (req, res) => {
 });
 
 // ─── GET /clients/:id/lifecycle-history (COMPLIANCE 65+) ─────────────────────
-router.get("/:id/lifecycle-history", requireLevel(65), (req, res) => {
+router.get("/:id/lifecycle-history", verCli, (req, res) => {
   try {
     const client = db.prepare(
       "SELECT id, glv_code, lifecycle_status, lifecycle_reason, lifecycle_updated_at, duplicate_of FROM clients WHERE id = ?"
@@ -719,7 +766,7 @@ const docUpload = multer({
 });
 
 // ─── GET /clients/:id/documents (COMPLIANCE 65+) ─────────────────────────────
-router.get("/:id/documents", requireLevel(65), (req, res) => {
+router.get("/:id/documents", verCli, (req, res) => {
   try {
     const docs = db.prepare(`
       SELECT d.*, u.name AS uploaded_by_name
@@ -782,7 +829,7 @@ router.post("/:id/documents/upload", (req, res, next) => {
 });
 
 // ─── DELETE /clients/:id/documents/:docId (COMPLIANCE 65+) ───────────────────
-router.delete("/:id/documents/:docId", requireLevel(65), async (req, res) => {
+router.delete("/:id/documents/:docId", anularCli, async (req, res) => {
   try {
     const doc = db.prepare(
       "SELECT * FROM client_documents WHERE id = ? AND client_id = ? AND status = 'ACTIVE'"
@@ -807,7 +854,7 @@ router.delete("/:id/documents/:docId", requireLevel(65), async (req, res) => {
 });
 
 // ─── GET /clients/:id/documents/:docId/url (COMPLIANCE 65+) ──────────────────
-router.get("/:id/documents/:docId/url", requireLevel(65), async (req, res) => {
+router.get("/:id/documents/:docId/url", verCli, async (req, res) => {
   try {
     const doc = db.prepare(
       "SELECT * FROM client_documents WHERE id = ? AND client_id = ? AND status = 'ACTIVE'"
@@ -839,27 +886,27 @@ function getClientOrFail(id, res) {
 // ─── CATALOG ROUTES (no client prefix) ────────────────────────────────────────
 
 // GET /clients/catalog/countries — country_catalog
-router.get("/catalog/countries", requireLevel(65), (_req, res) => {
+router.get("/catalog/countries", verCli, (_req, res) => {
   res.json(db.prepare("SELECT * FROM country_catalog WHERE active=1 ORDER BY name").all());
 });
 
 // GET /clients/catalog/entity-types
-router.get("/catalog/entity-types", requireLevel(65), (_req, res) => {
+router.get("/catalog/entity-types", verCli, (_req, res) => {
   res.json(db.prepare("SELECT * FROM entity_types WHERE active=1 ORDER BY category,name").all());
 });
 
 // GET /clients/catalog/products
-router.get("/catalog/products", requireLevel(65), (_req, res) => {
+router.get("/catalog/products", verCli, (_req, res) => {
   res.json(db.prepare("SELECT * FROM product_catalog WHERE active=1 ORDER BY category,name").all());
 });
 
 // GET /clients/catalog/document-categories
-router.get("/catalog/document-categories", requireLevel(65), (_req, res) => {
+router.get("/catalog/document-categories", verCli, (_req, res) => {
   res.json(db.prepare("SELECT * FROM document_categories WHERE active=1 ORDER BY name").all());
 });
 
 // GET /clients/catalog/document-types
-router.get("/catalog/document-types", requireLevel(65), (req, res) => {
+router.get("/catalog/document-types", verCli, (req, res) => {
   const { category_id } = req.query;
   let q = "SELECT dt.*, dc.code AS category_code, dc.name AS category_name FROM document_type_catalog dt JOIN document_categories dc ON dc.id=dt.category_id WHERE dt.active=1";
   const params = [];
@@ -886,7 +933,7 @@ router.post("/catalog/document-types", requireLevel(90), (req, res) => {
 // ─── COUNTRY INTELLIGENCE (:id/countries) ─────────────────────────────────────
 
 // GET /clients/:id/countries
-router.get("/:id/countries", requireLevel(65), (req, res) => {
+router.get("/:id/countries", verCli, (req, res) => {
   if (!getClientOrFail(req.params.id, res)) return;
   const rows = db.prepare(`
     SELECT cc.*, cat.name AS country_name, cat.name_es, cat.region, cat.subregion
@@ -899,7 +946,7 @@ router.get("/:id/countries", requireLevel(65), (req, res) => {
 });
 
 // POST /clients/:id/countries
-router.post("/:id/countries", requireLevel(65), (req, res) => {
+router.post("/:id/countries", crearVinculo, (req, res) => {
   if (!getClientOrFail(req.params.id, res)) return;
   const { country_code, relationship_type, notes } = req.body;
   const VALID_TYPES = ["CONSTITUTION","OPERATES","BUYS","SELLS","INTEREST"];
@@ -919,7 +966,7 @@ router.post("/:id/countries", requireLevel(65), (req, res) => {
 });
 
 // DELETE /clients/:id/countries/:countryRelId
-router.delete("/:id/countries/:countryRelId", requireLevel(65), (req, res) => {
+router.delete("/:id/countries/:countryRelId", anularCli, (req, res) => {
   const row = db.prepare("SELECT id FROM client_countries WHERE id=? AND client_id=?").get(req.params.countryRelId, req.params.id);
   if (!row) return res.status(404).json({ error: "Relación no encontrada" });
   db.prepare("DELETE FROM client_countries WHERE id=?").run(req.params.countryRelId);
@@ -929,7 +976,7 @@ router.delete("/:id/countries/:countryRelId", requireLevel(65), (req, res) => {
 // ─── ENTITY CLASSIFICATION (:id/entity-types) ─────────────────────────────────
 
 // GET /clients/:id/entity-types
-router.get("/:id/entity-types", requireLevel(65), (req, res) => {
+router.get("/:id/entity-types", verCli, (req, res) => {
   if (!getClientOrFail(req.params.id, res)) return;
   res.json(db.prepare(`
     SELECT cet.id, et.id AS entity_type_id, et.code, et.name, et.category, cet.created_at
@@ -941,7 +988,7 @@ router.get("/:id/entity-types", requireLevel(65), (req, res) => {
 });
 
 // POST /clients/:id/entity-types
-router.post("/:id/entity-types", requireLevel(65), (req, res) => {
+router.post("/:id/entity-types", crearVinculo, (req, res) => {
   if (!getClientOrFail(req.params.id, res)) return;
   const { entity_type_id } = req.body;
   if (!entity_type_id) return res.status(400).json({ error: "entity_type_id es requerido" });
@@ -957,7 +1004,7 @@ router.post("/:id/entity-types", requireLevel(65), (req, res) => {
 });
 
 // DELETE /clients/:id/entity-types/:relId
-router.delete("/:id/entity-types/:relId", requireLevel(65), (req, res) => {
+router.delete("/:id/entity-types/:relId", anularCli, (req, res) => {
   const row = db.prepare("SELECT id FROM client_entity_types WHERE id=? AND client_id=?").get(req.params.relId, req.params.id);
   if (!row) return res.status(404).json({ error: "Relación no encontrada" });
   db.prepare("DELETE FROM client_entity_types WHERE id=?").run(req.params.relId);
@@ -967,7 +1014,7 @@ router.delete("/:id/entity-types/:relId", requireLevel(65), (req, res) => {
 // ─── PRODUCT INTELLIGENCE (:id/products) ──────────────────────────────────────
 
 // GET /clients/:id/products
-router.get("/:id/products", requireLevel(65), (req, res) => {
+router.get("/:id/products", verCli, (req, res) => {
   if (!getClientOrFail(req.params.id, res)) return;
   res.json(db.prepare(`
     SELECT cp.id, cp.relationship_type, cp.priority, cp.notes, cp.created_at,
@@ -980,7 +1027,7 @@ router.get("/:id/products", requireLevel(65), (req, res) => {
 });
 
 // POST /clients/:id/products
-router.post("/:id/products", requireLevel(65), (req, res) => {
+router.post("/:id/products", crearVinculo, (req, res) => {
   if (!getClientOrFail(req.params.id, res)) return;
   const { product_id, relationship_type, priority, notes } = req.body;
   const VALID_RT = ["INTEREST","BUY","SELL","IMPORT","EXPORT"];
@@ -1002,7 +1049,7 @@ router.post("/:id/products", requireLevel(65), (req, res) => {
 });
 
 // DELETE /clients/:id/products/:relId
-router.delete("/:id/products/:relId", requireLevel(65), (req, res) => {
+router.delete("/:id/products/:relId", anularCli, (req, res) => {
   const row = db.prepare("SELECT id FROM client_products WHERE id=? AND client_id=?").get(req.params.relId, req.params.id);
   if (!row) return res.status(404).json({ error: "Relación no encontrada" });
   db.prepare("DELETE FROM client_products WHERE id=?").run(req.params.relId);
@@ -1012,7 +1059,7 @@ router.delete("/:id/products/:relId", requireLevel(65), (req, res) => {
 // ─── CLIENT TIMELINE (:id/timeline) ───────────────────────────────────────────
 
 // GET /clients/:id/timeline
-router.get("/:id/timeline", requireLevel(65), (req, res) => {
+router.get("/:id/timeline", verCli, (req, res) => {
   if (!getClientOrFail(req.params.id, res)) return;
   const { severity, event_type, limit = 100 } = req.query;
   let q = "SELECT ct.*, u.name AS created_by_name FROM client_timeline ct LEFT JOIN users u ON u.id=ct.created_by WHERE ct.client_id=?";
@@ -1024,7 +1071,7 @@ router.get("/:id/timeline", requireLevel(65), (req, res) => {
 });
 
 // POST /clients/:id/timeline (manual note-type events)
-router.post("/:id/timeline", requireLevel(65), (req, res) => {
+router.post("/:id/timeline", crearVinculo, (req, res) => {
   if (!getClientOrFail(req.params.id, res)) return;
   const { event_type, event_description, severity, metadata } = req.body;
   const VALID_SEV = ["INFO","WARNING","CRITICAL"];
@@ -1041,7 +1088,7 @@ router.post("/:id/timeline", requireLevel(65), (req, res) => {
 const REL_TYPES = ["SUPPLIER_OF","BUYER_OF","BROKER_FOR","MANDATE_FOR","BANK_OF","LOGISTICS_PROVIDER_FOR","INSPECTION_PROVIDER_FOR","CERTIFICATION_PROVIDER_FOR"];
 
 // GET /clients/:id/relationships
-router.get("/:id/relationships", requireLevel(65), (req, res) => {
+router.get("/:id/relationships", verCli, (req, res) => {
   if (!getClientOrFail(req.params.id, res)) return;
   const rows = db.prepare(`
     SELECT cr.id, cr.relationship_type, cr.notes, cr.created_at,
@@ -1087,7 +1134,7 @@ router.delete("/:id/relationships/:relId", requireLevel(75), (req, res) => {
 // ─── CLIENT NOTES (:id/notes) ─────────────────────────────────────────────────
 
 // GET /clients/:id/notes
-router.get("/:id/notes", requireLevel(65), (req, res) => {
+router.get("/:id/notes", verCli, (req, res) => {
   if (!getClientOrFail(req.params.id, res)) return;
   res.json(db.prepare(`
     SELECT cn.*, u.name AS created_by_name
@@ -1099,7 +1146,7 @@ router.get("/:id/notes", requireLevel(65), (req, res) => {
 });
 
 // POST /clients/:id/notes
-router.post("/:id/notes", requireLevel(65), (req, res) => {
+router.post("/:id/notes", crearVinculo, (req, res) => {
   if (!getClientOrFail(req.params.id, res)) return;
   const { body, pinned } = req.body;
   if (!body?.trim()) return res.status(400).json({ error: "body es requerido" });
@@ -1110,7 +1157,7 @@ router.post("/:id/notes", requireLevel(65), (req, res) => {
 });
 
 // PATCH /clients/:id/notes/:noteId
-router.patch("/:id/notes/:noteId", requireLevel(65), (req, res) => {
+router.patch("/:id/notes/:noteId", editarNota, (req, res) => {
   const row = db.prepare("SELECT id, created_by FROM client_notes WHERE id=? AND client_id=?").get(req.params.noteId, req.params.id);
   if (!row) return res.status(404).json({ error: "Nota no encontrada" });
   const userLevel = ROLE_LEVEL[req.user?.role] || 0;
@@ -1128,7 +1175,7 @@ router.patch("/:id/notes/:noteId", requireLevel(65), (req, res) => {
 });
 
 // DELETE /clients/:id/notes/:noteId
-router.delete("/:id/notes/:noteId", requireLevel(65), (req, res) => {
+router.delete("/:id/notes/:noteId", anularCli, (req, res) => {
   const row = db.prepare("SELECT id, created_by FROM client_notes WHERE id=? AND client_id=?").get(req.params.noteId, req.params.id);
   if (!row) return res.status(404).json({ error: "Nota no encontrada" });
   const userLevel = ROLE_LEVEL[req.user?.role] || 0;

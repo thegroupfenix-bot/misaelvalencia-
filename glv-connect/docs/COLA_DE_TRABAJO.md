@@ -343,69 +343,72 @@ de rol**. Migrados: `customs` (7 endpoints), `procurement` (16),
 `price-center` (9 de escritura) — los tres que además no tenían una sola
 prueba HTTP.
 
-### Migrados (once archivos, 95 endpoints)
+### Migrados — dieciocho archivos, 180 endpoints
 
 `customs` 7 · `procurement` 16 · `price-center` 9 · `finance` 10 ·
 `operations-logistics` 18 · `commercial` 14 · `quotes` 5 · `quotation` 2 ·
-`suppliers` 1 · `reports` 1 · `tasks` 3
+`suppliers` 1 · `reports` 1 · `tasks` 3 · `cargo-intelligence` 10 ·
+`visual-evidence` 10 · `vessel-charter` 28 · `documents` 3 · `operations` 2 ·
+`audit` 1 · `clients` 31
 
-En todos se conservó el nivel exacto que ya exigían. Donde el módulo tenía
-dos niveles distintos para la misma acción —`finance` pide 42 para listar
-entidades legales y 60 para el resumen— se conservaron los dos: la regla
-heredada es parte de la clave de medición, así que no se confunden.
+En todos se conservó el nivel exacto que ya exigían. **La migración está
+completa:** lo que queda sin migrar es solo lo que no debe migrarse.
 
-**Un defecto encontrado por una prueba de la propia migración.**
-`DELETE /price-center/products/:id` quedó guardado con `price-center.ANULAR`,
-y esa acción no existía en `permissions`. El efecto es el peor posible porque
-no se ve: la guarda funciona, nadie recibe error, y el eje de funciones
-**nunca** puede conceder ese permiso, así que el borrado de productos queda
-reservado a los dos administradores para siempre mientras el código dice que
-es concedible. Agregada la acción, y agregada una prueba que recorre todas las
-guardas y exige que el par módulo.acción exista.
+### Lo que se queda en el eje de nivel, a propósito
 
-**Una cosa que NO se migró a propósito dentro de `finance`.**
-`financeManager` no decide si se entra a un endpoint: decide si alguien ve los
-documentos comerciales de OTROS o solo los propios. Eso es alcance de datos.
-Si usara la unión, conceder `finance.VER` para que alguien abra la pantalla le
-daría de paso las facturas de todo el mundo. **Pregunta pendiente para el
-dueño:** ¿existe un "ve todas las facturas" aparte de "trabaja en finanzas"?
-Si existe necesita su propio nombre asignable, y no se deduce del nivel 60.
-
-### Lo que falta, con su regla heredada
-
-| Archivo | Endpoints | Niveles que usa |
+| Archivo | Endpoints | Por qué |
 |---|---|---|
-| clients | 40 | 40, 65, 75, 90, 100 + inline 65 |
-| vessel-charter | 28 | 20, 40, 42, 45, 60, 70 |
-| visual-evidence | 16 | 40, 55, 80 |
-| cargo-intelligence | 10 | 20, 40, 45 |
-| admin | 6 | listas de rol |
-| documents | 5 | 40, 75 + inline 75 |
-| operations | 4 | 40 + inline 70 + lista de roles |
-| users | 2 | 75 |
-| audit | 1 | 55 |
+| `access` | 24 | gobierno de los permisos mismos: si conceder permisos fuera concedible por función, quien reciba esa función podría concederse el resto |
+| `governance` | 5 | igual que el anterior |
+| `auth` | 7 | no pertenece a ningún módulo; darle permiso de módulo obliga a tener permiso para poder autenticarse |
+| `backup` | 5 | restaurar reemplaza la base entera, incluida la tabla de permisos: concedible por función es conceder todo con un paso intermedio |
+| `admin` | 6 | crea usuarios y reinicia contraseñas; ya se cerraron cuatro vías de escalada por ahí |
+| `users` | 2 | `PATCH /:id/active` corta el acceso de una persona, y el módulo `usuarios` solo declara VER y EXPORTAR — **pregunta pendiente** |
 
-**153 endpoints pendientes**, de los cuales **41** son los que se quedan en el
-eje de nivel a propósito (`auth` 7, `backup` 5, `access` 24, `governance` 5):
-**112 por migrar**.
+Y cinco guardas dentro de `clients`, por una razón distinta: archivar (75),
+vincular empresas entre sí (75), agregar tipos de documento del catálogo (90)
+y el borrado permanente (100, con ADR propio).
 
-### Tres que NO deben migrarse, y por qué
+### Tres preguntas pendientes para el dueño
 
-No es pereza: migrarlos empeora la seguridad.
+Ninguna la decidí yo. Las tres salieron de mirar código y las tres cambian
+quién puede qué.
 
-- **`auth`** (7 endpoints) no pertenece a ningún módulo. Iniciar sesión,
-  cerrarla y recuperar contraseña no son acciones de un módulo del ERP, y
-  darles un permiso de módulo obliga a tener permiso para poder autenticarse.
-- **`backup`** (5) es infraestructura. Quien restaura una copia reemplaza la
-  base entera, incluida la tabla de permisos. Hacer eso concedible por función
-  es conceder todo con un paso intermedio.
-- **`access`** y **`governance`** (29) son el gobierno de los permisos mismos,
-  a nivel 75 y 90. Si conceder permisos fuera concedible por función, quien
-  reciba esa función podría concederse el resto. Ya se cerraron cuatro vías de
-  escalada a SUPER_ADMIN por ahí; esta sería la quinta, y por diseño.
+1. **¿Existe "ve todas las facturas" aparte de "trabaja en finanzas"?**
+   `financeManager` decide si alguien ve los documentos comerciales de otros o
+   solo los propios. Si se une al eje, conceder `finance.VER` para abrir la
+   pantalla da de paso las facturas de todo el mundo.
+2. **¿Desactivar a un compañero es una función que se concede o un acto de
+   administración?** Un coordinador de área podría dar de baja a su gente, o
+   podría ser reservado. Las dos son defendibles y cambian qué pasa el día que
+   alguien se va.
+3. **¿Quién puede ver las operaciones de otros, y quién puede saltarse la
+   máquina de estados?** Hoy las dos cosas son el nivel 70, y son preguntas
+   distintas.
 
-Quedan **112 endpoints** para migrar y **41** que se quedan donde están a
-propósito. La diferencia debe estar dicha en el código, no solo aquí.
+### La causa de fondo de la limitación de granularidad
+
+La tabla `permissions` tiene tres columnas: `module_code`, `resource` y
+`action`. **`resource` vale `'*'` en todas las filas, sin excepción.** Está
+puesta y nadie la usa.
+
+Con ella, `clients.CREAR` sobre el recurso `cliente` y `clients.CREAR` sobre
+`catalogo` serían permisos distintos, y las cinco guardas que hoy se quedan en
+el eje de nivel dentro de `clients` podrían migrarse sin conceder de más. Lo
+mismo en `vessel-charter`, donde registrar un buque y fijar un fletamento
+comparten el verbo CREAR y tuvieron que separarse usando APROBAR para el
+segundo —que funciona, pero es un nombre prestado.
+
+Es la diferencia entre seis verbos por módulo y seis verbos por recurso. El
+esquema ya lo soporta; el resolvedor de permisos, no.
+
+| Parte | Horas |
+|---|---|
+| `resolveUserPermissions` y `userCan` con recurso, compatibles con `'*'` | 10 |
+| Declarar los recursos de los módulos que hoy no alcanzan | 6 |
+| Pantalla de Cargos y Accesos mostrando recurso | 8 |
+| Pruebas: que `'*'` siga valiendo para todo y que lo acotado no se desborde | 12 |
+| **Total** | **36** |
 
 ### Cómo decidir cuándo cerrar la puerta del nivel
 
@@ -426,11 +429,12 @@ mes— sin una sola fila `soloLegado`. Antes de eso, cerrarlo es adivinar.
 
 | Parte | Horas |
 |---|---|
-| Migrar los 112 endpoints restantes, por archivo | 10 |
-| Pruebas HTTP de no regresión por archivo (el nivel conserva, la función abre) | 20 |
+| Migración de endpoints | hecho |
+| Pruebas HTTP de no regresión de los módulos migrados | 14 |
 | Pantalla que lea `permissionAxisReport()` para que el dueño vea la discrepancia | 6 |
 | Cierre de la puerta del nivel, endpoint por endpoint, con datos | 12 |
-| **Total** | **48** |
+| **Total restante** | **32** |
 
-Las 20 horas de pruebas son el grueso porque son lo único que distingue migrar
-de romper.
+Las pruebas de no regresión están hechas para `customs`, `procurement` y
+`price-center`. Faltan para los quince módulos del segundo y tercer lote: la
+suite completa pasa, pero pasar no es lo mismo que estar fijado.

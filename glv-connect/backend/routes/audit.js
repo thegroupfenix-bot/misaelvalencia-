@@ -3,10 +3,20 @@ const express = require("express");
 const db = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
+const { requirePermOrLevel } = require("../services/permissionAccess");
 
 const router = express.Router();
 // Minimum level: AUDIT (55). Covers AUDIT, COMPLIANCE, ACCOUNTING, TREASURY, CFO, directors, admins.
-router.use(authenticate, requireLevel(55));
+// GOS-24 · Eje aditivo con los niveles conservados tal cual estaban.
+// El motivo de la union, en db/schema/permissionAxis.js.
+//
+// La guarda es de router, no de endpoint: vale para todo lo que cuelgue de
+// /audit. Conceder la funcion de auditoria ahora abre el registro sin tener
+// que subirle el nivel de rol a un auditor, que es lo que habia que hacer
+// antes y arrastraba consigo todo lo demas que el nivel 55 concede.
+const verAuditoria = requirePermOrLevel("audit", "VER", 55);
+
+router.use(authenticate, verAuditoria);
 
 const MAX_LIMIT = 500;
 

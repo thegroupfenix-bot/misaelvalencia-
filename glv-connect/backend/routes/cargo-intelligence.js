@@ -4,6 +4,7 @@ const router  = express.Router();
 const db      = require("../db/database");
 const { authenticate }          = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
+const { requirePermOrLevel } = require("../services/permissionAccess");
 
 function roleLevel(role) { return ROLE_LEVEL[role] || 0; }
 router.use(authenticate);
@@ -28,7 +29,18 @@ function requireCalculationAccess(req, res, next) {
 }
 
 // ── Equipment Profiles ────────────────────────────────────────────────────────
-router.get("/equipment-profiles", requireLevel(20), (req, res) => {
+// GOS-24 · Eje aditivo con los niveles conservados tal cual estaban.
+// El motivo de la union, en db/schema/permissionAxis.js.
+//
+// El nivel 20 de consulta se conserva: `requireCalculationAccess` ya acota
+// por fila cual calculo ve cada quien, y subir el nivel aqui no agregaria
+// seguridad, solo quitaria el acceso a quien si debe consultar el suyo.
+const verCalc = requirePermOrLevel("cargo-intelligence", "VER", 20);
+const crearCalc = requirePermOrLevel("cargo-intelligence", "CREAR", 40);
+const editarCalc = requirePermOrLevel("cargo-intelligence", "EDITAR", 40);
+const confirmar = requirePermOrLevel("cargo-intelligence", "APROBAR", 45);
+
+router.get("/equipment-profiles", verCalc, (req, res) => {
   const rows = db.prepare(
     "SELECT * FROM cargo_equipment_profiles WHERE active=1 ORDER BY type, code"
   ).all();
@@ -36,7 +48,7 @@ router.get("/equipment-profiles", requireLevel(20), (req, res) => {
 });
 
 // ── Cargo Types ───────────────────────────────────────────────────────────────
-router.get("/cargo-types", requireLevel(20), (req, res) => {
+router.get("/cargo-types", verCalc, (req, res) => {
   const rows = db.prepare(
     "SELECT * FROM cargo_types WHERE active=1 ORDER BY category, code"
   ).all();
@@ -44,7 +56,7 @@ router.get("/cargo-types", requireLevel(20), (req, res) => {
 });
 
 // ── Calculations ──────────────────────────────────────────────────────────────
-router.get("/calculations", requireLevel(20), (req, res) => {
+router.get("/calculations", verCalc, (req, res) => {
   const user = req.user;
   const lvl  = roleLevel(user.role);
   let rows;
@@ -68,7 +80,7 @@ router.get("/calculations", requireLevel(20), (req, res) => {
   res.json(rows);
 });
 
-router.get("/calculations/:id", requireLevel(20), requireCalculationAccess, (req, res) => {
+router.get("/calculations/:id", verCalc, requireCalculationAccess, (req, res) => {
   const calc = req.cargoCalculation;
   const lvl = roleLevel(req.user.role);
 
@@ -84,7 +96,7 @@ router.get("/calculations/:id", requireLevel(20), requireCalculationAccess, (req
   res.json({ ...calc, lines, placements, show_cost: showCost });
 });
 
-router.post("/calculations", requireLevel(40), (req, res) => {
+router.post("/calculations", crearCalc, (req, res) => {
   const { reference, logistics_op_id, charter_fixture_id, mode, notes, client_id, lines = [] } = req.body;
   if (!reference || !mode) return res.status(400).json({ error: "reference and mode are required" });
   if (!["container","bulk"].includes(mode)) return res.status(400).json({ error: "Invalid mode" });
@@ -114,7 +126,7 @@ router.post("/calculations", requireLevel(40), (req, res) => {
   res.status(201).json({ id: calcId });
 });
 
-router.put("/calculations/:id", requireLevel(40), requireCalculationAccess, (req, res) => {
+router.put("/calculations/:id", editarCalc, requireCalculationAccess, (req, res) => {
   const calc = req.cargoCalculation;
   if (calc.status !== "DRAFT") return res.status(409).json({ error: "Only DRAFT calculations can be edited" });
 
@@ -139,7 +151,7 @@ router.put("/calculations/:id", requireLevel(40), requireCalculationAccess, (req
 });
 
 // ── Compute (backend bin-packing) ─────────────────────────────────────────────
-router.post("/calculations/:id/compute", requireLevel(40), requireCalculationAccess, (req, res) => {
+router.post("/calculations/:id/compute", editarCalc, requireCalculationAccess, (req, res) => {
   const calc = req.cargoCalculation;
   if (calc.status !== "DRAFT") return res.status(409).json({ error: "Only DRAFT calculations can be computed" });
 
@@ -178,7 +190,7 @@ router.post("/calculations/:id/compute", requireLevel(40), requireCalculationAcc
 });
 
 // ── Confirm ────────────────────────────────────────────────────────────────────
-router.post("/calculations/:id/confirm", requireLevel(45), requireCalculationAccess, (req, res) => {
+router.post("/calculations/:id/confirm", confirmar, requireCalculationAccess, (req, res) => {
   const calc = req.cargoCalculation;
   if (calc.status !== "DRAFT") return res.status(409).json({ error: "Only DRAFT calculations can be confirmed" });
   if (!calc.total_cbm) return res.status(400).json({ error: "Run compute before confirming" });
@@ -192,7 +204,7 @@ router.post("/calculations/:id/confirm", requireLevel(45), requireCalculationAcc
 });
 
 // ── New Version ────────────────────────────────────────────────────────────────
-router.post("/calculations/:id/new-version", requireLevel(40), requireCalculationAccess, (req, res) => {
+router.post("/calculations/:id/new-version", crearCalc, requireCalculationAccess, (req, res) => {
   const calc = req.cargoCalculation;
   if (calc.status !== "CONFIRMED") return res.status(409).json({ error: "Only CONFIRMED calculations can be versioned" });
 
@@ -221,7 +233,7 @@ router.post("/calculations/:id/new-version", requireLevel(40), requireCalculatio
 });
 
 // ── Placements (for viz) ──────────────────────────────────────────────────────
-router.get("/calculations/:id/placements", requireLevel(20), requireCalculationAccess, (req, res) => {
+router.get("/calculations/:id/placements", verCalc, requireCalculationAccess, (req, res) => {
   const calc = req.cargoCalculation;
 
   const placements = db.prepare(

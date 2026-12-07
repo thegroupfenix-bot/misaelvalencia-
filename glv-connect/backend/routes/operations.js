@@ -3,6 +3,7 @@ const express = require("express");
 const db = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, DIRECTORS, ROLE_LEVEL } = require("../middleware/rbac");
+const { requirePermOrLevel } = require("../services/permissionAccess");
 
 const router = express.Router();
 router.use(authenticate);
@@ -35,6 +36,24 @@ function genOperationId(category, origin) {
 
 // Helper: returns true if user can access this operation
 // Directors+ see all; agents see only their own (assigned or created)
+//
+// GOS-24 · Las tres comprobaciones de nivel que quedan en este archivo NO se
+// migraron al eje aditivo, y no es olvido. Ninguna decide si se entra a un
+// endpoint; las tres son otra cosa:
+//
+//   1. Esta funcion y el filtro del listado deciden si alguien ve las
+//      operaciones de OTROS o solo las propias. Es alcance de datos.
+//   2. La comprobacion al actualizar decide si puede modificar una operacion
+//      que no es suya. Tambien alcance.
+//   3. La ultima permite a direccion saltarse la maquina de estados para
+//      corregir. Esa es una regla de negocio —quien puede deshacer un estado
+//      terminal— y no un permiso de modulo.
+//
+// Si usaran la union, conceder `operations.VER` para que alguien abra la
+// pantalla le daria de paso las operaciones de toda la empresa, y conceder
+// EDITAR le permitiria saltarse la maquina de estados. Son cosas distintas
+// y unirlas seria decidir reglas que nadie me ha dicho. Quedan como pregunta
+// en docs/COLA_DE_TRABAJO.md.
 function canViewOperation(op, user) {
   if (DIRECTORS.has(user.role)) return true;
   if ((ROLE_LEVEL[user.role] || 0) >= 70) return true;
@@ -96,7 +115,12 @@ router.get("/:id", (req, res) => {
 });
 
 // POST /operations
-router.post("/", requireLevel(40), (req, res) => {
+// GOS-24 · Eje aditivo con los niveles conservados tal cual estaban.
+// El motivo de la union, en db/schema/permissionAxis.js.
+const crearOp = requirePermOrLevel("operations", "CREAR", 40);
+const cambiarEstadoOp = requirePermOrLevel("operations", "EDITAR", 40);
+
+router.post("/", crearOp, (req, res) => {
   const {
     product_category, product_detail, commercial_data,
     origin_country, destination_country, counterpart_country, incoterm, currency,
@@ -156,7 +180,7 @@ router.post("/", requireLevel(40), (req, res) => {
 });
 
 // PATCH /operations/:id/status
-router.patch("/:id/status", requireLevel(40), (req, res) => {
+router.patch("/:id/status", cambiarEstadoOp, (req, res) => {
   const { status } = req.body;
   if (!status || typeof status !== "string") {
     return res.status(400).json({ error: "status requerido" });

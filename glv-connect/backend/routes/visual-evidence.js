@@ -4,6 +4,7 @@ const router  = express.Router();
 const db      = require("../db/database");
 const { authenticate }         = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL: _RL } = require("../middleware/rbac");
+const { requirePermOrLevel } = require("../services/permissionAccess");
 
 router.use(authenticate);
 
@@ -100,7 +101,19 @@ router.get("/zones", (req, res) => {
   res.json({ zones });
 });
 
-router.post("/zones", requireLevel(40), (req, res) => {
+// GOS-24 · Eje aditivo con los niveles conservados tal cual estaban.
+// El motivo de la union, en db/schema/permissionAxis.js.
+//
+// Las consultas sin guarda se dejan como estaban: el portal del cliente las
+// usa y ya filtran por fila (ver las pruebas de aislamiento de CLIENT).
+// Ponerles una guarda ahora dejaria clientes sin ver su propia evidencia.
+const verVe = requirePermOrLevel("visual-evidence", "VER", 40);
+const crearVe = requirePermOrLevel("visual-evidence", "CREAR", 40);
+const editarVe = requirePermOrLevel("visual-evidence", "EDITAR", 40);
+const revisar = requirePermOrLevel("visual-evidence", "APROBAR", 55);
+const verIA = requirePermOrLevel("visual-evidence", "VER", 80);
+
+router.post("/zones", crearVe, (req, res) => {
   const user = req.user;
   if (user.role === "CLIENT" || user.role === "SUPPLIER") return res.status(403).json({ error: "Forbidden" });
   const { name, description, location, operation_id, zone_type } = req.body;
@@ -112,7 +125,7 @@ router.post("/zones", requireLevel(40), (req, res) => {
   res.status(201).json({ zone });
 });
 
-router.patch("/zones/:id", requireLevel(40), (req, res) => {
+router.patch("/zones/:id", editarVe, (req, res) => {
   const user = req.user;
   if (user.role === "CLIENT" || user.role === "SUPPLIER") return res.status(403).json({ error: "Forbidden" });
   const zone = db.prepare(`SELECT * FROM observation_zones WHERE id=?`).get(req.params.id);
@@ -151,7 +164,7 @@ router.get("/", (req, res) => {
   res.json({ evidence: db.prepare(q).all(...params) });
 });
 
-router.post("/", requireLevel(40), (req, res) => {
+router.post("/", crearVe, (req, res) => {
   const user = req.user;
   if (user.role === "CLIENT" || user.role === "SUPPLIER") return res.status(403).json({ error: "Forbidden" });
   const { zone_id, operation_id, client_id, source, visibility, description, file_url, file_type, metadata_json } = req.body;
@@ -169,7 +182,7 @@ router.post("/", requireLevel(40), (req, res) => {
   res.status(201).json({ evidence: ev });
 });
 
-router.patch("/:id/review", requireLevel(55), (req, res) => {
+router.patch("/:id/review", revisar, (req, res) => {
   const user  = req.user;
   const level = rl(user.role);
   const ev    = db.prepare(`SELECT * FROM visual_evidence WHERE id=?`).get(req.params.id);
@@ -215,7 +228,7 @@ router.get("/count-events", (req, res) => {
   res.json({ count_events: db.prepare(q).all(...params) });
 });
 
-router.post("/count-events", requireLevel(40), (req, res) => {
+router.post("/count-events", crearVe, (req, res) => {
   const user = req.user;
   if (user.role === "CLIENT" || user.role === "SUPPLIER") return res.status(403).json({ error: "Forbidden" });
   const { zone_id, operation_id, client_id, count_type, expected_count, actual_count, responsible_username, notes } = req.body;
@@ -265,7 +278,7 @@ router.get("/count-events/:id", (req, res) => {
   res.json({ count_event: evt, linked_evidence: links, discrepancies });
 });
 
-router.post("/count-events/:id/review", requireLevel(55), (req, res) => {
+router.post("/count-events/:id/review", revisar, (req, res) => {
   const user  = req.user;
   const level = rl(user.role);
   const evt   = db.prepare(`SELECT * FROM count_events WHERE id=?`).get(req.params.id);
@@ -292,7 +305,7 @@ router.post("/count-events/:id/review", requireLevel(55), (req, res) => {
   res.json({ count_event: db.prepare(`SELECT * FROM count_events WHERE id=?`).get(evt.id) });
 });
 
-router.post("/count-events/:id/link-evidence", requireLevel(40), (req, res) => {
+router.post("/count-events/:id/link-evidence", editarVe, (req, res) => {
   const user = req.user;
   if (user.role === "CLIENT" || user.role === "SUPPLIER") return res.status(403).json({ error: "Forbidden" });
   const evt = db.prepare(`SELECT * FROM count_events WHERE id=?`).get(req.params.id);
@@ -314,7 +327,7 @@ router.post("/count-events/:id/link-evidence", requireLevel(40), (req, res) => {
 
 // ─── Discrepancies ────────────────────────────────────────────────────────────
 
-router.get("/discrepancies", requireLevel(40), (req, res) => {
+router.get("/discrepancies", verVe, (req, res) => {
   const user = req.user;
   if (user.role === "CLIENT" || user.role === "SUPPLIER") return res.status(403).json({ error: "Forbidden" });
   const { status, operation_id } = req.query;
@@ -326,7 +339,7 @@ router.get("/discrepancies", requireLevel(40), (req, res) => {
   res.json({ discrepancies: db.prepare(q).all(...params) });
 });
 
-router.patch("/discrepancies/:id/resolve", requireLevel(55), (req, res) => {
+router.patch("/discrepancies/:id/resolve", revisar, (req, res) => {
   const user = req.user;
   if (user.role === "CLIENT" || user.role === "SUPPLIER") return res.status(403).json({ error: "Forbidden" });
   const disc = db.prepare(`SELECT * FROM count_discrepancies WHERE id=?`).get(req.params.id);
@@ -342,7 +355,7 @@ router.patch("/discrepancies/:id/resolve", requireLevel(55), (req, res) => {
 
 // ─── AI Providers ─────────────────────────────────────────────────────────────
 
-router.get("/ai-providers", requireLevel(80), (req, res) => {
+router.get("/ai-providers", verIA, (req, res) => {
   const providers = db.prepare(`SELECT * FROM ve_ai_providers ORDER BY id ASC`).all();
   res.json({ providers });
 });

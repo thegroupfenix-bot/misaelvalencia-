@@ -4,6 +4,7 @@ const router  = express.Router();
 const db      = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
+const { requirePermOrLevel } = require("../services/permissionAccess");
 
 function roleLevel(role) { return ROLE_LEVEL[role] || 0; }
 
@@ -151,7 +152,34 @@ function calculateLaytime(voyageId) {
 
 // ── Vessels ───────────────────────────────────────────────────────────────────
 
-router.get("/vessels", requireLevel(20), (req, res) => {
+// GOS-24 · Eje aditivo con los niveles conservados tal cual estaban.
+// El motivo de la union, en db/schema/permissionAxis.js.
+//
+// UNA LIMITACION QUE HAY QUE SABER. El eje de funciones tiene UNA sola
+// accion CREAR por modulo, y este modulo pedia niveles distintos para
+// crear cosas distintas: 45 para registrar un buque y 70 para fijar un
+// fletamento. Conceder CREAR concederia las dos, y fijar un fletamento es
+// el acto que compromete a la empresa con un armador.
+// 
+// Por eso `POST /fixtures` quedo en APROBAR y no en CREAR: es la unica
+// forma de que se pueda conceder registrar buques sin conceder de paso
+// comprometer plata. El nivel 70 se conserva igual, asi que nadie pierde
+// nada; lo que cambia es que ahora se puede separar.
+const ver20 = requirePermOrLevel("vessel-charter", "VER", 20);
+const ver40 = requirePermOrLevel("vessel-charter", "VER", 40);
+const ver42 = requirePermOrLevel("vessel-charter", "VER", 42);
+const ver45 = requirePermOrLevel("vessel-charter", "VER", 45);
+const ver60 = requirePermOrLevel("vessel-charter", "VER", 60);
+const crear42 = requirePermOrLevel("vessel-charter", "CREAR", 42);
+const crear45 = requirePermOrLevel("vessel-charter", "CREAR", 45);
+const crear60 = requirePermOrLevel("vessel-charter", "CREAR", 60);
+const editar40 = requirePermOrLevel("vessel-charter", "EDITAR", 40);
+const editar42 = requirePermOrLevel("vessel-charter", "EDITAR", 42);
+const editar45 = requirePermOrLevel("vessel-charter", "EDITAR", 45);
+const editar60 = requirePermOrLevel("vessel-charter", "EDITAR", 60);
+const fijar = requirePermOrLevel("vessel-charter", "APROBAR", 70);
+
+router.get("/vessels", ver20, (req, res) => {
   const { type, status } = req.query;
   let q = `SELECT * FROM vessels WHERE 1=1`;
   const p = [];
@@ -161,13 +189,13 @@ router.get("/vessels", requireLevel(20), (req, res) => {
   res.json(db.prepare(q).all(...p));
 });
 
-router.get("/vessels/:id", requireLevel(20), (req, res) => {
+router.get("/vessels/:id", ver20, (req, res) => {
   const v = db.prepare(`SELECT * FROM vessels WHERE id=?`).get(req.params.id);
   if (!v) return res.status(404).json({ error: "Buque no encontrado" });
   res.json(v);
 });
 
-router.post("/vessels", requireLevel(45), (req, res) => {
+router.post("/vessels", crear45, (req, res) => {
   const u = req.user;
   if (roleLevel(u.role) < 45) return res.status(403).json({ error: "Acceso denegado" });
   const { imo_number, vessel_name, vessel_type, flag, year_built, dwt, grt, nrt, loa, beam,
@@ -200,7 +228,7 @@ router.post("/vessels", requireLevel(45), (req, res) => {
   }
 });
 
-router.patch("/vessels/:id", requireLevel(45), (req, res) => {
+router.patch("/vessels/:id", editar45, (req, res) => {
   const allowed = ["vessel_name","flag","year_built","dwt","grt","classification_society",
     "class_expiry","p_and_i_club","p_and_i_expiry","notes","status"];
   const fields = []; const vals = [];
@@ -213,11 +241,11 @@ router.patch("/vessels/:id", requireLevel(45), (req, res) => {
   res.json({ ok: true });
 });
 
-router.get("/vessels/:id/documents", requireLevel(45), (req, res) => {
+router.get("/vessels/:id/documents", ver45, (req, res) => {
   res.json(db.prepare(`SELECT * FROM vessel_documents WHERE vessel_id=? ORDER BY id DESC`).all(req.params.id));
 });
 
-router.post("/vessels/:id/documents", requireLevel(45), (req, res) => {
+router.post("/vessels/:id/documents", crear45, (req, res) => {
   const { doc_type, doc_number, issued_date, expiry_date, issuing_authority, file_ref } = req.body;
   if (!doc_type) return res.status(400).json({ error: "doc_type es obligatorio" });
   const r = db.prepare(
@@ -229,7 +257,7 @@ router.post("/vessels/:id/documents", requireLevel(45), (req, res) => {
 
 // ── Charter Parties ───────────────────────────────────────────────────────────
 
-router.get("/charter-parties", requireLevel(40), (req, res) => {
+router.get("/charter-parties", ver40, (req, res) => {
   const { type } = req.query;
   let q = `SELECT * FROM charter_parties WHERE 1=1`;
   const p = [];
@@ -238,7 +266,7 @@ router.get("/charter-parties", requireLevel(40), (req, res) => {
   res.json(db.prepare(q).all(...p));
 });
 
-router.post("/charter-parties", requireLevel(45), (req, res) => {
+router.post("/charter-parties", crear45, (req, res) => {
   const { name, type, country, contact_name, contact_email, contact_phone, address } = req.body;
   if (!name || !type) return res.status(400).json({ error: "name y type son obligatorios" });
   const r = db.prepare(
@@ -248,7 +276,7 @@ router.post("/charter-parties", requireLevel(45), (req, res) => {
   res.status(201).json({ id: r.lastInsertRowid });
 });
 
-router.patch("/charter-parties/:id", requireLevel(45), (req, res) => {
+router.patch("/charter-parties/:id", editar45, (req, res) => {
   const allowed = ["name","status","contact_name","contact_email","contact_phone","address"];
   const fields = []; const vals = [];
   for (const k of allowed) {
@@ -262,7 +290,7 @@ router.patch("/charter-parties/:id", requireLevel(45), (req, res) => {
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
 
-router.get("/fixtures", requireLevel(40), (req, res) => {
+router.get("/fixtures", ver40, (req, res) => {
   const u   = req.user;
   const lvl = roleLevel(u.role);
   if (lvl < 40) return res.status(403).json({ error: "Acceso denegado" });
@@ -276,7 +304,7 @@ router.get("/fixtures", requireLevel(40), (req, res) => {
   res.json(rows.map(f => sanitizeFixture(f, lvl)));
 });
 
-router.get("/fixtures/:id", requireLevel(40), (req, res) => {
+router.get("/fixtures/:id", ver40, (req, res) => {
   const u   = req.user;
   const lvl = roleLevel(u.role);
   if (lvl < 40) return res.status(403).json({ error: "Acceso denegado" });
@@ -289,7 +317,7 @@ router.get("/fixtures/:id", requireLevel(40), (req, res) => {
   res.json({ ...sanitizeFixture(f, lvl), versions });
 });
 
-router.post("/fixtures", requireLevel(70), (req, res) => {
+router.post("/fixtures", fijar, (req, res) => {
   const u = req.user;
   const {
     vessel_id, shipowner_id, operator_id, broker_id, operation_id,
@@ -351,7 +379,7 @@ router.post("/fixtures", requireLevel(70), (req, res) => {
   res.status(201).json({ id: fixId, fixture_number: fixNum });
 });
 
-router.patch("/fixtures/:id", requireLevel(60), (req, res) => {
+router.patch("/fixtures/:id", editar60, (req, res) => {
   const u = req.user;
   const f = db.prepare(`SELECT * FROM charter_fixtures WHERE id=?`).get(req.params.id);
   if (!f) return res.status(404).json({ error: "Fixture no encontrado" });
@@ -369,7 +397,7 @@ router.patch("/fixtures/:id", requireLevel(60), (req, res) => {
   res.json({ ok: true });
 });
 
-router.post("/fixtures/:id/versions", requireLevel(60), (req, res) => {
+router.post("/fixtures/:id/versions", crear60, (req, res) => {
   const u = req.user;
   const f = db.prepare(`SELECT * FROM charter_fixtures WHERE id=?`).get(req.params.id);
   if (!f) return res.status(404).json({ error: "Fixture no encontrado" });
@@ -387,7 +415,7 @@ router.post("/fixtures/:id/versions", requireLevel(60), (req, res) => {
 
 // ── Financials ────────────────────────────────────────────────────────────────
 
-router.get("/fixtures/:id/financials", requireLevel(60), (req, res) => {
+router.get("/fixtures/:id/financials", ver60, (req, res) => {
   res.json(db.prepare(
     `SELECT vf.*, cp.name as counterparty_name FROM voyage_financials vf
      LEFT JOIN charter_parties cp ON cp.id=vf.counterparty_id
@@ -395,7 +423,7 @@ router.get("/fixtures/:id/financials", requireLevel(60), (req, res) => {
   ).all(req.params.id));
 });
 
-router.post("/fixtures/:id/financials", requireLevel(60), (req, res) => {
+router.post("/fixtures/:id/financials", crear60, (req, res) => {
   const u = req.user;
   const { item_type, description, amount, currency, direction, due_date, voyage_id, counterparty_id, status } = req.body;
   if (!item_type) return res.status(400).json({ error: "item_type es obligatorio" });
@@ -408,7 +436,7 @@ router.post("/fixtures/:id/financials", requireLevel(60), (req, res) => {
 
 // ── Voyages ───────────────────────────────────────────────────────────────────
 
-router.get("/voyages", requireLevel(20), (req, res) => {
+router.get("/voyages", ver20, (req, res) => {
   const u   = req.user;
   const lvl = roleLevel(u.role);
   const { status, fixture_id } = req.query;
@@ -427,7 +455,7 @@ router.get("/voyages", requireLevel(20), (req, res) => {
   res.json(db.prepare(q).all(...p));
 });
 
-router.get("/voyages/:id", requireLevel(20), (req, res) => {
+router.get("/voyages/:id", ver20, (req, res) => {
   const u   = req.user;
   const lvl = roleLevel(u.role);
   const vv = db.prepare(
@@ -452,7 +480,7 @@ router.get("/voyages/:id", requireLevel(20), (req, res) => {
   res.json({ ...vv, sof, laytime_events: events, laytime_calculations: calcs, audit });
 });
 
-router.post("/voyages", requireLevel(45), (req, res) => {
+router.post("/voyages", crear45, (req, res) => {
   const u = req.user;
   const { fixture_id, operation_id, vessel_id, pol_port, pod_port, pol_etd, pod_eta } = req.body;
   if (!fixture_id || !vessel_id)
@@ -466,7 +494,7 @@ router.post("/voyages", requireLevel(45), (req, res) => {
   res.status(201).json({ id: voyId });
 });
 
-router.patch("/voyages/:id", requireLevel(42), (req, res) => {
+router.patch("/voyages/:id", editar42, (req, res) => {
   const u = req.user;
   const vv = db.prepare(`SELECT * FROM vessel_voyages WHERE id=?`).get(req.params.id);
   if (!vv) return res.status(404).json({ error: "Viaje no encontrado" });
@@ -499,7 +527,7 @@ router.patch("/voyages/:id", requireLevel(42), (req, res) => {
 
 // ── SOF ───────────────────────────────────────────────────────────────────────
 
-router.post("/voyages/:id/sof", requireLevel(42), (req, res) => {
+router.post("/voyages/:id/sof", crear42, (req, res) => {
   const u = req.user;
   const { port_type, sof_text, agent_name, signed_by, signed_date } = req.body;
   if (!port_type) return res.status(400).json({ error: "port_type es obligatorio" });
@@ -510,13 +538,13 @@ router.post("/voyages/:id/sof", requireLevel(42), (req, res) => {
   res.status(201).json({ id: r.lastInsertRowid });
 });
 
-router.get("/voyages/:id/sof", requireLevel(20), (req, res) => {
+router.get("/voyages/:id/sof", ver20, (req, res) => {
   res.json(db.prepare(`SELECT * FROM statements_of_facts WHERE voyage_id=? ORDER BY id`).all(req.params.id));
 });
 
 // ── Laytime ───────────────────────────────────────────────────────────────────
 
-router.post("/voyages/:id/laytime-events", requireLevel(42), (req, res) => {
+router.post("/voyages/:id/laytime-events", crear42, (req, res) => {
   const u = req.user;
   const { port_type, event_type, event_time, duration_hours, is_excluded, exclusion_reason, notes } = req.body;
   if (!port_type || !event_type || !event_time)
@@ -528,11 +556,11 @@ router.post("/voyages/:id/laytime-events", requireLevel(42), (req, res) => {
   res.status(201).json({ id: r.lastInsertRowid });
 });
 
-router.get("/voyages/:id/laytime-events", requireLevel(42), (req, res) => {
+router.get("/voyages/:id/laytime-events", ver42, (req, res) => {
   res.json(db.prepare(`SELECT * FROM laytime_events WHERE voyage_id=? ORDER BY event_time`).all(req.params.id));
 });
 
-router.post("/voyages/:id/calculate-laytime", requireLevel(42), (req, res) => {
+router.post("/voyages/:id/calculate-laytime", editar42, (req, res) => {
   const u = req.user;
   const vv = db.prepare(`SELECT * FROM vessel_voyages WHERE id=?`).get(req.params.id);
   if (!vv) return res.status(404).json({ error: "Viaje no encontrado" });
@@ -545,7 +573,7 @@ router.post("/voyages/:id/calculate-laytime", requireLevel(42), (req, res) => {
 
 // ── Alerts ────────────────────────────────────────────────────────────────────
 
-router.get("/alerts", requireLevel(40), (req, res) => {
+router.get("/alerts", ver40, (req, res) => {
   const { acknowledged } = req.query;
   let q = `SELECT ca.*, cf.fixture_number FROM charter_alerts ca
     LEFT JOIN charter_fixtures cf ON cf.id=ca.fixture_id WHERE 1=1`;
@@ -555,7 +583,7 @@ router.get("/alerts", requireLevel(40), (req, res) => {
   res.json(db.prepare(q).all(...p));
 });
 
-router.patch("/alerts/:id/acknowledge", requireLevel(40), (req, res) => {
+router.patch("/alerts/:id/acknowledge", editar40, (req, res) => {
   const u = req.user;
   db.prepare(
     `UPDATE charter_alerts SET acknowledged=1,acknowledged_by=?,acknowledged_at=datetime('now') WHERE id=?`
@@ -565,7 +593,7 @@ router.patch("/alerts/:id/acknowledge", requireLevel(40), (req, res) => {
 
 // ── Dashboard ─────────────────────────────────────────────────────────────────
 
-router.get("/dashboard/summary", requireLevel(40), (req, res) => {
+router.get("/dashboard/summary", ver40, (req, res) => {
   const u   = req.user;
   const lvl = roleLevel(u.role);
   if (u.role === "CLIENT" || u.role === "SUPPLIER")
