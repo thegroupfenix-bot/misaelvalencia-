@@ -385,6 +385,13 @@ quién puede qué.
 3. **¿Quién puede ver las operaciones de otros, y quién puede saltarse la
    máquina de estados?** Hoy las dos cosas son el nivel 70, y son preguntas
    distintas.
+4. **¿En qué moneda se valoriza el inventario?** `inventory_movements` no
+   guarda moneda: la hereda de la orden de compra que originó el movimiento, y
+   las órdenes sí tienen. Si se compra en pesos y en dólares, la valorización
+   está sumando las dos y el número no significa nada. Hoy el tablero ya
+   **avisa** cuando detecta mezcla (`inventory_mixed_currencies`), pero decidir
+   qué mostrar —convertir a una moneda de presentación con qué TRM, o separar
+   por moneda— es suyo. Yo no inventé una conversión.
 
 ### La causa de fondo de la limitación de granularidad
 

@@ -352,7 +352,11 @@ router.get("/by-country", verFin, (req, res) => {
       GROUP BY destination_country, currency
       ORDER BY total_value DESC
     `).all();
-    res.json(rows);
+    // Este agregado ya agrupa POR MONEDA, que es lo correcto: nunca suma
+    // dolares con pesos. Lo que le faltaba era el redondeo, porque
+    // `contract_value` es REAL y el SUM acumula el error de cada operacion.
+    // Cada fila se redondea con SU moneda, no con una de referencia.
+    res.json(rows.map(r => ({ ...r, total_value: M.roundAggregate(r.total_value, r.currency) })));
   } catch (e) {
     res.status(500).json({ error: e.message });
   }

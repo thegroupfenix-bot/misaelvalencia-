@@ -5,6 +5,7 @@ const db = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
+const M = require("../services/money");
 
 const router = express.Router();
 router.use(authenticate);
@@ -266,7 +267,12 @@ router.post("/requests/:id/approve", aprobar, (req, res) => {
 router.get("/orders", verCompra, (_req, res) => {
   res.json(db.prepare(`SELECT o.*,u.name created_name,a.name approved_name,
     (SELECT COALESCE(SUM(quantity*unit_cost),0) FROM purchase_order_items i WHERE i.purchase_order_id=o.id) total
-    FROM purchase_orders o JOIN users u ON u.id=o.created_by LEFT JOIN users a ON a.id=o.approved_by ORDER BY o.created_at DESC LIMIT 200`).all());
+    FROM purchase_orders o JOIN users u ON u.id=o.created_by LEFT JOIN users a ON a.id=o.approved_by ORDER BY o.created_at DESC LIMIT 200`).all()
+    // El total viene de un SUM() sobre columnas REAL y acumula el error de
+    // cada linea: cien items de 0,07 daban 7.000000000000001. Se redondea con
+    // el exponente de la moneda de la orden, no "a dos decimales", porque un
+    // dinar kuwaiti tiene tres y un yen no tiene ninguno.
+    .map(o => ({ ...o, total: M.roundAggregate(o.total, o.currency) })));
 });
 router.post("/orders", crearInv, (req, res) => {
   const { request_id = null, supplier_name, supplier_tax_id = null, currency = "USD", cost_center = null, operation_id = null, expected_date = null, items } = req.body || {};

@@ -5,6 +5,7 @@ const db      = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
+const M = require("../services/money");
 
 function roleLevel(role) { return ROLE_LEVEL[role] || 0; }
 
@@ -615,6 +616,10 @@ router.get("/dashboard/summary", ver40, (req, res) => {
      JOIN vessel_voyages vv ON vv.id=lc.voyage_id
      WHERE vv.status IN (${placeholders})`
   ).get(...ACTIVE);
+  // La suma viene de columnas REAL y acumula el error de cada calculo de
+  // plancha. Las demoras se liquidan en dolares por construccion —la tarifa
+  // se llama `demurrage_rate_usd_day`— asi que el exponente es el del dolar.
+  totalDemurrage.total = M.roundAggregate(totalDemurrage.total, "USD");
   const upcomingLaycan = db.prepare(
     `SELECT fixture_number,laycan_start,laycan_end,loading_port FROM charter_fixtures
      WHERE laycan_start BETWEEN ? AND date(?,'+14 days') AND status NOT IN ('CANCELLED','COMPLETED')

@@ -669,8 +669,54 @@ function marginPct(revenue, cost) {
   return Number(divRound(profit * 10000n, BigInt(r.minor), ROUND.HALF_UP)) / 100;
 }
 
+// ─── Agregados que vienen de SQL ────────────────────────────────────────────
+//
+// EL PROBLEMA QUE RESUELVE
+//
+// Ochenta columnas de dinero de este sistema son REAL, en unidades mayores
+// con decimales. Un viaje de ida y vuelta por una de ellas es seguro: 1234.56
+// se guarda como 1234.5599999999999 y se lee de vuelta como 1234.56.
+//
+// Lo que no es seguro es `SUM()` en SQL, porque acumula el error de cada
+// término. Medido en esta base:
+//
+//   SELECT SUM(v) de cien filas con 0.07  →  7.000000000000001
+//
+// Eso es lo que hoy sale por HTTP hacia el navegador como el total de una
+// orden de compra, como el valor del inventario y como el total de demoras.
+// No es un error de centavos: es un número que se ve roto en pantalla, y un
+// total que no vuelve a dar igual si alguien lo compara con `===`.
+//
+// POR QUÉ NO SE ARREGLA MIGRANDO LAS COLUMNAS
+//
+// Se arreglará —está en la cola— pero migrar ochenta columnas a enteros toca
+// cada lectura y cada escritura de cada módulo. Mientras eso pasa, el error
+// ya está saliendo por la API. Esto lo corta en el borde, que es donde se ve,
+// con una línea por consulta en lugar de una migración por tabla.
+//
+// POR QUÉ FALLA EN VOZ ALTA
+//
+// Si el agregado no es un número finito, significa que algo guardado está
+// corrupto. Devolver 0 lo esconde, y este sistema ya tiene demasiados sitios
+// donde el dato malo pasa por bueno. Así que lanza, y el `guard` de la ruta
+// lo convierte en un error visible. Un tablero que se cae se arregla; un
+// tablero que miente, no se nota.
+function roundAggregate(value, currency = DEFAULT_CURRENCY) {
+  if (value === null || value === undefined) return 0;
+  const n = Number(value);
+  if (!Number.isFinite(n)) {
+    fail("AGREGADO_NO_FINITO",
+      `La suma dio ${value}, que no es un número: hay un valor corrupto en la columna`);
+  }
+  // El viaje por unidades menores enteras aplica el exponente de la moneda:
+  // dos decimales para USD, tres para KWD, cero para JPY. Redondear "a dos"
+  // en todas partes sería inventar centavos donde no existen.
+  return toDecimal(fromDecimal(n, currency));
+}
+
 module.exports = {
   CURRENCIES, DEFAULT_CURRENCY, RATE_SCALE, ROUND, MoneyError,
+  roundAggregate,
   currencyInfo, isMoney,
   fromDecimal, fromMinor, zero, coerce,
   toDecimal, toMinor, toString, format,
