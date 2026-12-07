@@ -18,6 +18,7 @@
 
 const crypto = require("node:crypto");
 const db = require("../db/database");
+const M  = require("./money");
 
 const DOC_TYPES = ["FACTURA_VENTA", "NOTA_CREDITO", "NOTA_DEBITO",
                    "DOCUMENTO_SOPORTE", "NOMINA_ELECTRONICA"];
@@ -101,20 +102,44 @@ function resolutionHealth(resolutionId) {
 
 // ─── Documentos ──────────────────────────────────────────────────────────────
 
-function computeTotals(lines) {
-  let subtotal = 0, taxes = 0;
+// Totales de un documento, en aritmética entera.
+//
+// El plan maestro prohíbe el punto flotante en cálculos financieros, y este es
+// el sitio donde más dolía: `subtotal += base` acumulaba decimales línea a
+// línea, y el resultado es el total de una factura que va a la DIAN. Con mil
+// líneas el error deja de ser teórico.
+//
+// La forma de la respuesta no cambia: siguen saliendo decimales, porque las
+// columnas de la base todavía guardan decimales. La conversión ocurre en la
+// frontera y el cálculo intermedio es entero.
+function computeTotals(lines, currency = "COP") {
+  let subtotal = M.zero(currency);
+  let taxes    = M.zero(currency);
+
   const computed = lines.map((l, i) => {
-    const qty = Number(l.quantity), price = Number(l.unit_price);
-    const disc = Number(l.discount) || 0;
-    const base = round(qty * price - disc);
+    // Precio por cantidad en una sola operación: el precio unitario lleva más
+    // decimales que el importe, y redondear antes de multiplicar los pierde.
+    const gross = M.lineTotal({ unitPrice: l.unit_price, quantity: l.quantity, currency });
+    const disc  = M.fromDecimal(l.discount || 0, currency);
+    const base  = M.sub(gross, disc);
+
     const rate = Number(l.tax_rate) || 0;
-    const tax = round(base * rate / 100);
-    subtotal += base; taxes += tax;
-    return { ...l, sequence: l.sequence ?? i + 1, discount: disc,
-             tax_rate: rate, tax_amount: tax, line_total: round(base + tax) };
+    const tax  = M.percent(base, rate);
+
+    subtotal = M.add(subtotal, base);
+    taxes    = M.add(taxes, tax);
+
+    return { ...l, sequence: l.sequence ?? i + 1,
+             discount: M.toDecimal(disc),
+             tax_rate: rate,
+             tax_amount: M.toDecimal(tax),
+             line_total: M.toDecimal(M.add(base, tax)) };
   });
-  return { lines: computed, subtotal: round(subtotal), taxes: round(taxes),
-           total: round(subtotal + taxes) };
+
+  return { lines: computed,
+           subtotal: M.toDecimal(subtotal),
+           taxes:    M.toDecimal(taxes),
+           total:    M.toDecimal(M.add(subtotal, taxes)) };
 }
 
 function payloadHash(doc) {
@@ -152,7 +177,7 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
     if (!referenceReason) return { ok: false, error: "REFERENCE_REASON_REQUIRED" };
   }
 
-  const t = computeTotals(lines);
+  const t = computeTotals(lines, currency);
   const total = round(t.total - (Number(withholdings) || 0));
 
   const id = db.transaction(() => {

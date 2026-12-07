@@ -13,6 +13,7 @@
 // debe cambiar lo ya facturado.
 
 const db = require("../db/database");
+const M  = require("./money");
 
 const RATE_TYPES  = ["POR_TONELADA", "POR_EVENTO", "ESCALONADO", "PCT_CIF", "POR_DIA", "FIJO"];
 const BASIS_TYPES = ["PESO_DESCARGADO", "VALOR_CIF", "SALDO_MAYOR", "EVENTO"];
@@ -72,26 +73,32 @@ function splitBrackets({ storageDays, freeDays = 0, periodDays = 10, brackets, p
 }
 
 // Liquida un concepto escalonado sobre el valor en aduana.
-function settleStorage({ storageDays, freeDays, periodDays, brackets, cifValue, prorate }) {
+function settleStorage({ storageDays, freeDays, periodDays, brackets, cifValue, prorate,
+                         currency = "USD" }) {
   const value = Number(cifValue);
   if (!Number.isFinite(value) || value <= 0) {
     return { ok: false, error: "CIF_VALUE_REQUIRED",
              detail: "El almacenaje por décadas se calcula sobre el valor en aduana." };
   }
   const slices = splitBrackets({ storageDays, freeDays, periodDays, brackets, prorate });
+
+  // El importe de cada escalón, en aritmética entera. Antes se calculaba en
+  // flotante y se sumaba en flotante: una liquidación portuaria de veinte
+  // escalones acumulaba el error y luego no cuadraba contra la factura del
+  // operador, sin que se supiera de dónde salía la diferencia.
   const lines = slices.map(s => {
     const amount = s.rate_type === "PCT_CIF"
-      ? round(value * s.rate_value / 100 * s.periods)
-      : round(s.rate_value * s.periods);
-    return { ...s, base_value: value, amount };
+      ? M.mul(M.percent(M.fromDecimal(value, currency), s.rate_value), s.periods)
+      : M.mul(M.fromDecimal(s.rate_value, currency), s.periods);
+    return { ...s, base_value: value, amount: M.toDecimal(amount), _m: amount };
   });
   return {
     ok: true,
     storage_days: Number(storageDays),
     free_days: Number(freeDays) || 0,
     billable_days: Math.max(0, Number(storageDays) - (Number(freeDays) || 0)),
-    lines,
-    total: round(lines.reduce((s, l) => s + l.amount, 0)),
+    lines: lines.map(({ _m, ...l }) => l),
+    total: M.toDecimal(M.sum(lines.map(l => l._m), currency)),
   };
 }
 
@@ -150,7 +157,8 @@ function settle({ tariffId, quantityT, cifValue, entryDate, exitDate, events = {
         "SELECT * FROM tariff_brackets WHERE item_id = ? ORDER BY sequence").all(it.id);
       if (!brackets.length) continue;
       const r = settleStorage({ storageDays, freeDays: it.free_days,
-        periodDays: it.period_days || 10, brackets, cifValue, prorate: it.prorate });
+        periodDays: it.period_days || 10, brackets, cifValue, prorate: it.prorate,
+        currency: it.currency || tariff.currency || "USD" });
       if (!r.ok) return r;
       for (const l of r.lines) {
         lines.push({ sequence: ++seq, service_code: it.service_code,
@@ -162,6 +170,24 @@ function settle({ tariffId, quantityT, cifValue, entryDate, exitDate, events = {
     }
   }
 
+  // Suma exacta y por moneda.
+  //
+  // Antes se sumaba `amount` de todas las líneas en un solo número flotante, y
+  // cada renglón lleva su propia moneda (`it.currency || tariff.currency`). Un
+  // total que mezcla dólares y pesos no es un total: es un número sin
+  // significado que luego no cuadra contra ninguna factura. Se suma por moneda
+  // y, si hay más de una, se dice.
+  const base = tariff.currency || "USD";
+  const porMoneda = new Map();
+  for (const l of lines) {
+    const c = l.currency || base;
+    porMoneda.set(c, M.add(porMoneda.get(c) || M.zero(c), M.fromDecimal(l.amount, c)));
+  }
+
+  const monedas = [...porMoneda.keys()];
+  const totals_by_currency = Object.fromEntries(
+    monedas.map(c => [c, M.toDecimal(porMoneda.get(c))]));
+
   return {
     ok: true,
     tariff: { id: tariff.id, code: tariff.code, name: tariff.name,
@@ -170,8 +196,13 @@ function settle({ tariffId, quantityT, cifValue, entryDate, exitDate, events = {
     cif_value: cifValue ?? null,
     storage_days: storageDays,
     lines,
-    total: round(lines.reduce((s, l) => s + l.amount, 0)),
-    currency: tariff.currency,
+    total: M.toDecimal(porMoneda.get(base) || M.zero(base)),
+    totals_by_currency,
+    currency: base,
+    // Mezclar monedas en una liquidación no es ilegal, pero `total` solo
+    // responde por la moneda de la tarifa. Quien reciba esto tiene que mirar
+    // totals_by_currency.
+    mixed_currency: monedas.length > 1 ? monedas : null,
   };
 }
 

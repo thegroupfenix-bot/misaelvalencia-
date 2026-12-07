@@ -12,6 +12,7 @@
 //   servicios no es descontable y entra como costo, no como crédito.
 
 const db = require("../db/database");
+const M  = require("./money");
 
 const INCOTERMS = ["FOB", "CFR", "CIF", "DAP", "DDP", "EXW", "FCA", "CPT", "CIP"];
 const PRODUCT_TYPES = ["NITROGENADO", "FOSFATADO", "POTASICO", "COMPUESTO",
@@ -109,7 +110,11 @@ function computeCosting({
   push("Costo financiero", "FINANCIERO", Number(financialCopT) || 0);
   push("Gastos de administración", "OTRO", Number(overheadCopT) || 0);
 
-  const totalCost = round(lines.reduce((s, l) => s + l.amount_cop_t, 0));
+  // Suma exacta de las líneas del costeo. Antes se acumulaba en flotante, y
+  // el resultado es el costo por tonelada del que sale el precio de venta: un
+  // error de centavos aquí se multiplica por treinta mil toneladas.
+  const totalCost = M.toDecimal(
+    M.sum(lines.map(l => M.fromDecimal(l.amount_cop_t, "COP")), "COP"));
 
   // El IVA excluido vuelve no descontable el IVA de los servicios: queda como costo.
   const note = vatExcluded
@@ -117,8 +122,11 @@ function computeCosting({
     : null;
 
   const margin = Number(marginPct) || 0;
+  // El precio de venta se despeja del margen sobre el precio, no sobre el
+  // costo: vender con 20 % de margen significa que el costo es el 80 % del
+  // precio, no que se suma el 20 % al costo.
   const salePrice = margin > 0 && margin < 100
-    ? round(totalCost / (1 - margin / 100))
+    ? M.toDecimal(M.div(M.fromDecimal(totalCost, "COP"), (100 - margin) / 100))
     : totalCost;
 
   return {

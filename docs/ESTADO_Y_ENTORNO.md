@@ -932,3 +932,83 @@ salvo ocho fallos preexistentes" eran **más débiles de lo que sonaban**. Los
 ocho que caían eran ruido de framing, pero un noveno fallo verdadero en
 cualquiera de esos veintidós archivos habría sido indistinguible de ese ruido.
 Desde este punto el conteo es un control real.
+
+---
+
+## 11. El IVA se cobraba un centavo de menos
+
+Al enrutar los cálculos financieros por `money.js` apareció un defecto real en
+producción, no teórico.
+
+### El caso
+
+Una línea de factura de **1,50 al 19 % de IVA**. El impuesto exacto es
+**0,285**, que redondeado hacia arriba —la convención comercial y la que espera
+la DIAN— son **0,29**.
+
+```js
+1.5 * 19 / 100            // 0.28499999999999998
+(1.5 * 19 / 100).toFixed(2)  // "0.28"   <- se cobraba esto
+```
+
+El doble queda justo por debajo de 0,285, así que `toFixed` redondea hacia
+abajo. Obsérvese que `console.log` **imprime** `0.285`, porque muestra la
+representación más corta que vuelve al mismo doble: mirar el valor por consola
+no revela el problema.
+
+Ocurría en cualquier línea cuya base por tasa cayera en medio centavo, es
+decir **en cualquier importe terminado en ,50 al 19 %**. No es un caso de
+borde; es de los más comunes que hay.
+
+### Cuánto pasaba
+
+Comparando la versión anterior en flotante con la aritmética entera sobre
+**20.000 facturas generadas al azar** de entre 1 y 40 líneas, con cantidades y
+precios del rango real del negocio:
+
+> **4.258 de 20.000 difieren: el 21,29 %.**
+
+Una de cada cinco facturas tenía un centavo mal en el impuesto, en el total, o
+en los dos. Son documentos que van a la DIAN.
+
+### Qué se cambió
+
+Cuatro sitios donde se acumulaba en flotante:
+
+| Sitio | Qué calculaba |
+|---|---|
+| `einvoicing.computeTotals` | `subtotal += base` línea a línea: el total de la factura |
+| `portTariffs.settleStorage` | Importe de cada escalón de almacenaje y su suma |
+| `portTariffs.settle` | Total de la liquidación |
+| `agribusiness.computeCosting` | Costo por tonelada y precio de venta |
+
+La forma de las respuestas no cambió: siguen saliendo decimales, porque las
+columnas de la base todavía guardan decimales. La conversión ocurre en la
+frontera y el cálculo intermedio es entero.
+
+### Un segundo defecto, en la liquidación portuaria
+
+`settle` sumaba el `amount` de todas las líneas en un solo número, y **cada
+renglón lleva su propia moneda** (`it.currency || tariff.currency`). Un total
+que mezcla dólares y pesos no es un total: es un número sin significado que
+después no cuadra contra ninguna factura.
+
+Ahora se suma por moneda. `total` responde solo por la moneda de la tarifa, se
+añade `totals_by_currency`, y `mixed_currency` lista las monedas cuando hay más
+de una. Una liquidación de moneda única se comporta igual que antes.
+
+### Lo que NO se cambió, y por qué
+
+**Las 80 columnas de dinero siguen siendo `REAL` con decimales.** Convertirlas
+a unidades menores cambia el significado de los datos que ya están cargados en
+Railway, que desde el entorno de desarrollo no se ven. Un despliegue que
+reinterprete una columna existente multiplica o divide por cien los importes
+históricos sin aviso.
+
+Esa migración está en `docs/COLA_DE_TRABAJO.md` y necesita: visibilidad de los
+datos de producción, un marcador durable que garantice que corre exactamente
+una vez, y un corte coordinado de todos los sitios de lectura y escritura a la
+vez. Un sitio olvidado muestra importes cien veces mal, en silencio.
+
+El beneficio real —que la aritmética sea exacta— ya está conseguido sin esa
+migración.

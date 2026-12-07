@@ -434,3 +434,68 @@ test("se registra el protocolo de cada proveedor", () => {
   const p = db.prepare("SELECT protocol FROM fe_providers WHERE code = 'HKA'").get();
   assert.equal(p.protocol, "SOAP");
 });
+
+// ─── Precisión: el IVA se cobraba un centavo de menos ────────────────────────
+//
+// El plan maestro prohíbe el punto flotante en cálculos financieros. Estas
+// pruebas fijan por qué, con el caso concreto que estaba mal en producción.
+
+test("el IVA de una base que cae en medio centavo se redondea hacia arriba", () => {
+  // 19 % de 1,50 es 0,285 exactos. Hacia arriba son 0,29.
+  //
+  // En punto flotante 1.5 * 19 / 100 da 0.28499999999999998, y toFixed(2)
+  // devuelve "0.28". La factura cobraba un centavo menos de IVA en cualquier
+  // línea cuya base por tasa caiga en medio centavo: es decir, en cualquier
+  // importe terminado en ,50 al 19 %. No es un caso de borde.
+  assert.equal(1.5 * 19 / 100, 0.28499999999999998);
+  assert.equal((1.5 * 19 / 100).toFixed(2), "0.28");
+
+  const t = fe.computeTotals([{ quantity: 1, unit_price: 1.5, tax_rate: 19 }], "COP");
+  assert.equal(t.subtotal, 1.5);
+  assert.equal(t.taxes, 0.29);
+  assert.equal(t.total, 1.79);
+});
+
+test("lo mismo con los demás importes terminados en medio centavo", () => {
+  for (const [precio, iva, total] of [
+    [2.5, 0.48, 2.98], [4.5, 0.86, 5.36], [5.5, 1.05, 6.55],
+    [8.5, 1.62, 10.12], [9.5, 1.81, 11.31],
+  ]) {
+    const t = fe.computeTotals([{ quantity: 1, unit_price: precio, tax_rate: 19 }], "COP");
+    assert.equal(t.taxes, iva, `IVA de ${precio}`);
+    assert.equal(t.total, total, `total de ${precio}`);
+  }
+});
+
+test("mil líneas de un centavo suman exactamente diez pesos", () => {
+  const lines = new Array(1000).fill({ quantity: 1, unit_price: 0.01, tax_rate: 0 });
+  const t = fe.computeTotals(lines, "COP");
+  assert.equal(t.subtotal, 10);
+  assert.equal(t.total, 10);
+});
+
+test("base más impuesto es siempre exactamente el total", () => {
+  // Con acumulación en flotante esto se descuadraba un centavo en cerca de una
+  // de cada cinco facturas de varias líneas.
+  for (let caso = 0; caso < 400; caso++) {
+    const n = 1 + Math.floor(Math.random() * 40);
+    const lines = [];
+    for (let i = 0; i < n; i++) {
+      lines.push({
+        quantity: Number((0.5 + Math.random() * 500).toFixed(3)),
+        unit_price: Number((0.05 + Math.random() * 5000).toFixed(2)),
+        tax_rate: [0, 5, 19][Math.floor(Math.random() * 3)],
+      });
+    }
+    const t = fe.computeTotals(lines, "COP");
+    assert.equal(
+      Math.round(t.total * 100),
+      Math.round(t.subtotal * 100) + Math.round(t.taxes * 100),
+      `descuadró con ${n} líneas`);
+
+    // Y la suma de las líneas es el total, sin centavos huérfanos.
+    const sumaLineas = t.lines.reduce((s, l) => s + Math.round(l.line_total * 100), 0);
+    assert.equal(sumaLineas, Math.round(t.total * 100),
+      `las líneas no suman el total con ${n} líneas`);
+  }
+});
