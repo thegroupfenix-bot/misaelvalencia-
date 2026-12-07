@@ -3108,3 +3108,32 @@ db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_orde
    ["ENCARGADO_BIENESTAR","Encargado de Bienestar Animal","Vela por el trato y las condiciones de los animales","ZOOTECNISTA","SANIDAD"],
   ].forEach(r => insPos.run(...r));
 }
+
+// ─── GOS-20: Columna vertebral de la operación ───────────────────────────────
+require("./schema/operationSpine")(db, safeAlter);
+db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description, mythic_name, mythic_meaning)
+  VALUES ('operations-spine','Centro de Operación','ti-sitemap','CORE',15,40,
+          'Une comercial, compras, logística, aduana, entrega y cierre bajo un identificador común',
+          'ARIADNA','La del hilo que guía por el laberinto')`).run();
+{
+  const p = db.prepare("INSERT OR IGNORE INTO permissions (module_code,resource,action,description) VALUES ('operations-spine','*',?,?)");
+  [["VER","Consultar"],["CREAR","Abrir operaciones"],["EDITAR","Avanzar etapas"],
+   ["APROBAR","Aprobar etapas y cerrar"],["ANULAR","Anular"],["EXPORTAR","Exportar expediente"]]
+    .forEach(([a,d]) => p.run(a,d));
+  const insFn = db.prepare("INSERT OR IGNORE INTO functions (code,name,description,area) VALUES (?,?,?,?)");
+  [["OPERACION_GESTION","Gestión de operación","Abrir y avanzar operaciones","OPERACIONES"],
+   ["OPERACION_CIERRE","Cierre de operación","Aprobar etapas y cerrar el expediente","DIRECCION"],
+  ].forEach(r => insFn.run(...r));
+  const fid=c=>db.prepare("SELECT id FROM functions WHERE code=?").get(c)?.id;
+  const pid=a=>db.prepare("SELECT id FROM permissions WHERE module_code='operations-spine' AND action=?").get(a)?.id;
+  const ins=db.prepare("INSERT OR IGNORE INTO function_permissions (function_id,permission_id) VALUES (?,?)");
+  Object.entries({OPERACION_GESTION:["VER","CREAR","EDITAR"],OPERACION_CIERRE:["VER","APROBAR","ANULAR","EXPORTAR"]})
+    .forEach(([f,acts])=>{const f_=fid(f); if(!f_)return; acts.forEach(a=>{const p_=pid(a); if(p_) ins.run(f_,p_);});});
+  db.prepare(`INSERT OR IGNORE INTO sod_risks (code,name,description,level,risk_type)
+    VALUES ('SOD_GESTIONA_CIERRA_OPERACION','Gestionar y cerrar la propia operación',
+            'Permite avanzar etapas y cerrar el expediente sin revisión del margen.','ALTO','SOD')`).run();
+  const rid=db.prepare("SELECT id FROM sod_risks WHERE code='SOD_GESTIONA_CIERRA_OPERACION'").get()?.id;
+  const insRF=db.prepare("INSERT OR IGNORE INTO sod_risk_functions (risk_id,function_id,side) VALUES (?,?,?)");
+  if(rid){const a=fid("OPERACION_GESTION"),b=fid("OPERACION_CIERRE");
+          if(a) insRF.run(rid,a,"A"); if(b) insRF.run(rid,b,"B");}
+}

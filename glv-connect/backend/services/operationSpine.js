@@ -1,0 +1,248 @@
+"use strict";
+// Centro de Operación — el hilo que une los módulos.
+//
+// El plan maestro lo exige así: "No se debe permitir avanzar cuando falte una
+// aprobación o una evidencia marcada como obligatoria."
+//
+// Antes cada módulo era una isla. Un despacho no sabía de qué operación era,
+// y nadie podía responder "qué falta para cerrar" sin abrir ocho pantallas.
+
+const db = require("../db/database");
+
+const STAGES = ["CLIENTE_KYC", "COTIZACION", "CONTRATO", "COMPRA",
+                "LOGISTICA", "ENTREGA", "COSTOS", "CIERRE"];
+
+const OPERATION_KINDS = ["IMPORTACION", "EXPORTACION", "VENTA_NACIONAL",
+                         "ARMADOR", "TRANSITO", "GANADO_EN_PIE"];
+
+function nextCode(kind = "IMPORTACION") {
+  const year = new Date().getFullYear();
+  const prefix = { IMPORTACION: "IMP", EXPORTACION: "EXP", VENTA_NACIONAL: "VTA",
+                   ARMADOR: "ARM", TRANSITO: "TRA", GANADO_EN_PIE: "GAN" }[kind] || "OPE";
+  const last = db.prepare(
+    "SELECT operation_code FROM operations_spine WHERE operation_code LIKE ? ORDER BY operation_code DESC LIMIT 1")
+    .get(`${prefix}-${year}-%`);
+  const n = last ? Number(String(last.operation_code).split("-").pop()) + 1 : 1;
+  return `${prefix}-${year}-${String(n).padStart(5, "0")}`;
+}
+
+// Abrir una operación crea sus ocho etapas con la evidencia que cada una exige.
+function open({ operationKind = "IMPORTACION", clientName, product, quantity, uom,
+                originCountry, destinationCountry, portCode, terminalId, vesselName,
+                blReference, incoterm, currency, businessLine, supplierName,
+                organizationId, ownerId, userId }) {
+  if (!OPERATION_KINDS.includes(operationKind)) {
+    return { ok: false, error: "INVALID_OPERATION_KIND", valid: OPERATION_KINDS };
+  }
+  if (!clientName) return { ok: false, error: "CLIENT_NAME_REQUIRED" };
+
+  const code = nextCode(operationKind);
+  const id = db.transaction(() => {
+    const info = db.prepare(`INSERT INTO operations_spine
+      (operation_code, organization_id, operation_kind, business_line, client_name,
+       supplier_name, product, quantity, uom, origin_country, destination_country,
+       port_code, terminal_id, vessel_name, bl_reference, incoterm, currency,
+       owner_id, created_by)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, organizationId ?? null,
+      operationKind, businessLine ?? null, clientName, supplierName ?? null,
+      product ?? null, quantity ?? null, uom || "TM", originCountry ?? null,
+      destinationCountry ?? null, portCode ?? null, terminalId ?? null,
+      vesselName ?? null, blReference ?? null, incoterm ?? null, currency || "USD",
+      ownerId ?? null, userId ?? null);
+
+    const opId = info.lastInsertRowid;
+    const cat = db.prepare("SELECT * FROM operation_stage_catalog ORDER BY sequence").all();
+    const insStage = db.prepare(`INSERT INTO operation_stages
+      (operation_id, stage_code, sequence, name) VALUES (?,?,?,?)`);
+    const insEv = db.prepare(`INSERT INTO operation_evidence
+      (operation_id, stage_code, evidence_kind, name, mandatory) VALUES (?,?,?,?,?)`);
+
+    for (const s of cat) {
+      insStage.run(opId, s.stage_code, s.sequence, s.name);
+      for (const e of JSON.parse(s.evidence_json || "[]")) {
+        insEv.run(opId, s.stage_code, e.kind, e.name, e.mandatory ? 1 : 0);
+      }
+    }
+    db.prepare(`INSERT INTO operation_log (operation_id, event_kind, detail, user_id)
+                VALUES (?,'APERTURA',?,?)`).run(opId, `Operación ${code} abierta`, userId ?? null);
+    return opId;
+  })();
+
+  return { ok: true, id, operation_code: code };
+}
+
+// Qué falta para cerrar una etapa.
+function stageReadiness(operationId, stageCode) {
+  const ev = db.prepare(`SELECT * FROM operation_evidence
+    WHERE operation_id = ? AND stage_code = ? ORDER BY mandatory DESC, name`)
+    .all(operationId, stageCode);
+  const missing = ev.filter(e => e.mandatory && !e.provided);
+  return {
+    evidence: ev,
+    total: ev.length,
+    provided: ev.filter(e => e.provided).length,
+    missing_mandatory: missing,
+    can_advance: missing.length === 0,
+  };
+}
+
+// Avanzar exige que la etapa actual tenga toda su evidencia obligatoria.
+function advance({ operationId, userId }) {
+  const op = db.prepare("SELECT * FROM operations_spine WHERE id = ?").get(operationId);
+  if (!op) return { ok: false, error: "OPERATION_NOT_FOUND" };
+  if (op.status !== "ABIERTA") return { ok: false, error: "OPERATION_NOT_OPEN", status: op.status };
+
+  const idx = STAGES.indexOf(op.stage);
+  if (idx === -1) return { ok: false, error: "UNKNOWN_STAGE", stage: op.stage };
+  if (idx === STAGES.length - 1) {
+    return { ok: false, error: "LAST_STAGE",
+             detail: "La operación está en la última etapa: use el cierre." };
+  }
+
+  const ready = stageReadiness(operationId, op.stage);
+  if (!ready.can_advance) {
+    return { ok: false, error: "EVIDENCE_MISSING",
+             stage: op.stage,
+             missing: ready.missing_mandatory.map(m => m.name),
+             detail: "No se avanza sin la evidencia obligatoria de la etapa." };
+  }
+
+  const next = STAGES[idx + 1];
+  db.transaction(() => {
+    db.prepare(`UPDATE operation_stages SET status = 'COMPLETADA', completed_at = datetime('now')
+                WHERE operation_id = ? AND stage_code = ?`).run(operationId, op.stage);
+    db.prepare(`UPDATE operation_stages SET status = 'EN_CURSO', started_at = datetime('now')
+                WHERE operation_id = ? AND stage_code = ?`).run(operationId, next);
+    db.prepare("UPDATE operations_spine SET stage = ?, updated_at = datetime('now') WHERE id = ?")
+      .run(next, operationId);
+    db.prepare(`INSERT INTO operation_log (operation_id, event_kind, stage_code, detail, user_id)
+                VALUES (?,'AVANCE',?,?,?)`).run(operationId, next,
+      `De ${op.stage} a ${next}`, userId ?? null);
+  })();
+
+  return { ok: true, from: op.stage, to: next };
+}
+
+// Registrar evidencia. Puede venir de otro módulo o de un soporte emitido.
+function provideEvidence({ operationId, stageCode, evidenceKind, sourceModule,
+                           sourceEntity, sourceId, issuanceId, userId, notes }) {
+  const e = db.prepare(`SELECT * FROM operation_evidence
+    WHERE operation_id = ? AND stage_code = ? AND evidence_kind = ?`)
+    .get(operationId, stageCode, evidenceKind);
+  if (!e) return { ok: false, error: "EVIDENCE_NOT_EXPECTED",
+    detail: `La etapa ${stageCode} no espera evidencia de tipo ${evidenceKind}.` };
+  if (e.provided) return { ok: false, error: "ALREADY_PROVIDED" };
+
+  db.prepare(`UPDATE operation_evidence SET provided = 1, provided_at = datetime('now'),
+    provided_by = ?, source_module = ?, source_entity = ?, source_id = ?,
+    issuance_id = ?, notes = ? WHERE id = ?`).run(userId ?? null, sourceModule ?? null,
+    sourceEntity ?? null, sourceId ?? null, issuanceId ?? null, notes ?? null, e.id);
+
+  const ready = stageReadiness(operationId, stageCode);
+  return { ok: true, can_advance: ready.can_advance,
+           still_missing: ready.missing_mandatory.map(m => m.name) };
+}
+
+// Vincula lo que produce un módulo con la operación.
+function link({ operationId, moduleCode, entity, entityId, reference, userId }) {
+  const op = db.prepare("SELECT id FROM operations_spine WHERE id = ?").get(operationId);
+  if (!op) return { ok: false, error: "OPERATION_NOT_FOUND" };
+  try {
+    db.prepare(`INSERT INTO operation_links
+      (operation_id, module_code, entity, entity_id, reference, linked_by)
+      VALUES (?,?,?,?,?,?)`).run(operationId, moduleCode, entity, entityId,
+      reference ?? null, userId ?? null);
+  } catch (e) {
+    if (String(e.message).includes("UNIQUE")) return { ok: true, already_linked: true };
+    throw e;
+  }
+  return { ok: true, already_linked: false };
+}
+
+// El expediente: todo lo que la operación produjo, de todos los módulos.
+function dossier(operationId) {
+  const op = db.prepare("SELECT * FROM operations_spine WHERE id = ?").get(operationId);
+  if (!op) return null;
+
+  const stages = db.prepare(
+    "SELECT * FROM operation_stages WHERE operation_id = ? ORDER BY sequence").all(operationId);
+  const evidence = db.prepare(
+    "SELECT * FROM operation_evidence WHERE operation_id = ? ORDER BY stage_code").all(operationId);
+
+  const byStage = stages.map(s => {
+    const ev = evidence.filter(e => e.stage_code === s.stage_code);
+    const missing = ev.filter(e => e.mandatory && !e.provided);
+    return { ...s, evidence: ev, missing_mandatory: missing.length,
+             complete: missing.length === 0 };
+  });
+
+  const totalMandatory = evidence.filter(e => e.mandatory).length;
+  const providedMandatory = evidence.filter(e => e.mandatory && e.provided).length;
+
+  return {
+    operation: op,
+    stages: byStage,
+    links: db.prepare(
+      "SELECT * FROM operation_links WHERE operation_id = ? ORDER BY linked_at").all(operationId),
+    log: db.prepare(
+      "SELECT * FROM operation_log WHERE operation_id = ? ORDER BY id DESC LIMIT 50").all(operationId),
+    progress_pct: totalMandatory > 0
+      ? Number((providedMandatory / totalMandatory * 100).toFixed(1)) : null,
+    mandatory_total: totalMandatory,
+    mandatory_provided: providedMandatory,
+    current_stage_ready: stageReadiness(operationId, op.stage).can_advance,
+  };
+}
+
+// Cerrar exige que TODAS las etapas tengan su evidencia obligatoria.
+function close({ operationId, userId, userRole }) {
+  const op = db.prepare("SELECT * FROM operations_spine WHERE id = ?").get(operationId);
+  if (!op) return { ok: false, error: "OPERATION_NOT_FOUND" };
+  if (op.status === "CERRADA") return { ok: false, error: "ALREADY_CLOSED" };
+  if (op.stage !== "CIERRE") return { ok: false, error: "NOT_IN_FINAL_STAGE", stage: op.stage };
+
+  const pending = db.prepare(`SELECT stage_code, name FROM operation_evidence
+    WHERE operation_id = ? AND mandatory = 1 AND provided = 0`).all(operationId);
+  if (pending.length) {
+    return { ok: false, error: "EVIDENCE_MISSING",
+             missing: pending.map(p => `${p.stage_code}: ${p.name}`),
+             detail: "El expediente no se cierra incompleto." };
+  }
+
+  if (op.created_by === userId && userRole !== "SUPER_ADMIN") {
+    return { ok: false, error: "SELF_CLOSE_FORBIDDEN",
+             detail: "Quien abre la operación no la cierra: el margen necesita revisión independiente." };
+  }
+
+  db.transaction(() => {
+    db.prepare(`UPDATE operations_spine SET status = 'CERRADA', closed_at = datetime('now'),
+      updated_at = datetime('now') WHERE id = ?`).run(operationId);
+    db.prepare(`UPDATE operation_stages SET status = 'COMPLETADA', completed_at = datetime('now')
+      WHERE operation_id = ? AND stage_code = 'CIERRE'`).run(operationId);
+    db.prepare(`INSERT INTO operation_log (operation_id, event_kind, detail, user_id)
+      VALUES (?,'CIERRE','Expediente cerrado',?)`).run(operationId, userId ?? null);
+  })();
+
+  return { ok: true, operation_code: op.operation_code };
+}
+
+// Panorama: dónde está atascada cada operación.
+function overview() {
+  const ops = db.prepare("SELECT * FROM operations_spine WHERE status = 'ABIERTA'").all();
+  return ops.map(o => {
+    const r = stageReadiness(o.id, o.stage);
+    return {
+      id: o.id, operation_code: o.operation_code, client_name: o.client_name,
+      product: o.product, stage: o.stage, opened_at: o.opened_at,
+      blocked: !r.can_advance,
+      missing: r.missing_mandatory.map(m => m.name),
+      days_open: Math.floor(
+        (Date.now() - new Date(`${String(o.opened_at).slice(0, 10)}T00:00:00Z`)) / 86400000),
+    };
+  }).sort((a, b) => b.days_open - a.days_open);
+}
+
+module.exports = {
+  STAGES, OPERATION_KINDS, nextCode, open, stageReadiness, advance,
+  provideEvidence, link, dossier, close, overview,
+};

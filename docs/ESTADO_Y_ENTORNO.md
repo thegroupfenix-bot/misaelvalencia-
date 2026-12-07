@@ -398,6 +398,47 @@ ejemplares en un solo documento.
 **Archivos:** `db/schema/documentSupport.js`, `services/documentSupport.js`,
 `frontend/src/components/ui/printDoc.js`
 
+### Centro de Operación — ARIADNA
+
+**Commit:** `feat(spine): columna vertebral que une los módulos`
+
+Responde a lo que el plan maestro exige: unir comercial, compras,
+inventario, logística, aduana, entrega y cierre bajo un identificador
+común, y no permitir avanzar cuando falte una aprobación o evidencia
+obligatoria.
+
+Antes cada módulo era una isla. Un despacho no sabía de qué operación era,
+y nadie podía responder qué falta para cerrar sin abrir ocho pantallas.
+
+**Las ocho etapas de la cadena**, cada una con responsable y evidencia:
+
+1. Cliente, verificación y evaluación comercial
+2. Cotización, proforma y aprobación
+3. Contrato, presupuesto y apertura
+4. Compra, reserva de inventario y proveedores
+5. Logística, documentos, transporte, aduana y evidencia
+6. Entrega, factura y cuentas por cobrar
+7. Costos, cuentas por pagar y conciliación
+8. Expediente auditable y cierre
+
+**Controles:**
+
+- No se avanza de etapa sin la evidencia obligatoria. El sistema dice cuál
+  falta por su nombre.
+- La evidencia opcional no bloquea.
+- El expediente no se cierra incompleto.
+- Quien abre la operación no la cierra: el margen necesita revisión
+  independiente.
+
+Nueve tablas de módulos que eran islas ahora llevan `operation_id`:
+despachos, órdenes de cargue, visitas de camión, lotes de animales,
+tiquetes de báscula, liquidaciones, documentos electrónicos, movimientos
+de bodega y operaciones de cliente.
+
+**Pruebas:** 34
+
+**Archivos:** `db/schema/operationSpine.js`, `services/operationSpine.js`
+
 ### Sistema de diseño
 
 **Commit:** `feat(ui): sistema de diseño compartido y pantalla de Seguridad`
