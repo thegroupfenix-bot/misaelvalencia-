@@ -17,12 +17,55 @@ const INITIAL_CLIENT_SEQUENCE = 2356;
 
 const resendInFlight = new Set();
 
+const IS_PROD = (process.env.NODE_ENV || "").toLowerCase() === "production";
+
 const requestLimiter = rateLimit(15 * 60 * 1000, 8);
 const verifyLimiter  = rateLimit(15 * 60 * 1000, 15);
 const resendLimiter  = rateLimit(15 * 60 * 1000, 4);
 
+// ─── GOS-31 · El secreto del código de verificación falla CERRADO ───────────
+//
+// Esto devolvía un literal escrito en el fuente cuando faltaba
+// `REGISTRATION_CODE_SECRET`, y nada comprobaba que se hubiera cambiado —al
+// contrario de los tres puentes de KYC, cotizaciones y proveedores, que exigen
+// 32 caracteres y niegan el acceso si no los hay.
+//
+// POR QUÉ ES GRAVE: esa clave es el HMAC del código de verificación del
+// REGISTRO PÚBLICO DE CLIENTES, y el código es de seis dígitos. Con la clave
+// conocida —y está en el repositorio—, una sola fila leída de
+// `registration_codes` se rompe por fuerza bruta fuera de línea al instante, y
+// eso permite registrarse a nombre del correo de otra persona. El límite de
+// cinco intentos protege el ataque en línea, no el otro.
+//
+// En producción, sin secreto propio de al menos 32 caracteres, no se emite ni
+// se verifica ningún código. Es preferible que el registro público no funcione
+// a que funcione mal: lo primero se nota en un minuto, lo segundo no se nota.
+//
+// En desarrollo sigue el literal, para que el sistema arranque sin
+// configuración. Pero el literal ya no puede llegar a producción.
+const SECRETO_MINIMO = 32;
+
 function codeSecret() {
-  return process.env.REGISTRATION_CODE_SECRET || "glv-reg-default-dev-secret-change-in-production";
+  const s = process.env.REGISTRATION_CODE_SECRET || "";
+  if (s.length >= SECRETO_MINIMO) return s;
+  if (IS_PROD) return null;
+  return "glv-reg-default-dev-secret-change-in-production";
+}
+
+// Guarda para las rutas: devuelve true si ya respondió 503.
+//
+// Se escribe así, y no lanzando, porque las tres rutas que usan el secreto
+// tienen su propio try/catch y un throw saldría como un 500 genérico. Un 503
+// con motivo le dice a quien administre el sistema qué configurar.
+function bloqueaSinSecreto(res) {
+  if (codeSecret() !== null) return false;
+  console.error("[registro] REGISTRATION_CODE_SECRET ausente o menor de " +
+    `${SECRETO_MINIMO} caracteres en producción — registro público deshabilitado`);
+  res.status(503).json({
+    error: "El registro en línea no está disponible en este momento. " +
+           "Escríbanos y lo registramos nosotros.",
+  });
+  return true;
 }
 
 function hashCode(code, email) {
@@ -63,6 +106,11 @@ function generateGlvCode() {
 
 // ─── POST /registration/request-code ─────────────────────────────────────────
 router.post("/request-code", requestLimiter, async (req, res) => {
+  // GOS-31 · Sin secreto propio no se emite ningún código: ver `codeSecret`.
+  if (bloqueaSinSecreto(res)) return;
+  // Y sin clave de cifrado no se guarda el formulario público en claro. Este
+  // es el camino que cualquiera alcanza desde internet.
+  if (pii.bloqueaSinCifrado(res, "el formulario de registro")) return;
   try {
     const body = req.body || {};
     const { email, empresa } = body;
@@ -147,6 +195,11 @@ router.post("/request-code", requestLimiter, async (req, res) => {
 
 // ─── POST /registration/verify-code ──────────────────────────────────────────
 router.post("/verify-code", verifyLimiter, (req, res) => {
+  if (pii.bloqueaSinCifrado(res, "el KYC del cliente nuevo")) return;
+  // Verificar también se bloquea: con el secreto cambiado, los hash viejos no
+  // van a coincidir de todos modos, y decir "código incorrecto" a quien tiene
+  // el código correcto es peor que decir que el servicio no está disponible.
+  if (bloqueaSinSecreto(res)) return;
   try {
     const { email, code } = req.body || {};
 
@@ -290,6 +343,7 @@ router.post("/verify-code", verifyLimiter, (req, res) => {
 
 // ─── POST /registration/resend-code ──────────────────────────────────────────
 router.post("/resend-code", resendLimiter, async (req, res) => {
+  if (bloqueaSinSecreto(res)) return;
   try {
     const { email } = req.body || {};
     if (!email || !EMAIL_REGEX.test(email)) {

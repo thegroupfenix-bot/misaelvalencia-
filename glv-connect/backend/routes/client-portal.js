@@ -58,6 +58,9 @@ router.get("/me", (req, res) => {
 router.patch("/contact", (req, res) => {
   const client = requireClient(req, res);
   if (!client) return;
+  // GOS-31 · El propio cliente edita su KYC acá. Sin clave de cifrado no se
+  // guarda en claro: tres rutas ya se protegían así y ésta no.
+  if (pii.bloqueaSinCifrado(res, "el KYC que edita el cliente")) return;
   const { email, phone, whatsapp, address } = req.body || {};
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email))) {
     return res.status(400).json({ error: "Ingrese un correo válido." });
@@ -134,6 +137,7 @@ router.get("/admin/name-change-requests", (req, res) => {
 
 // PATCH /client-portal/admin/name-change-requests/:id/review
 router.patch("/admin/name-change-requests/:id/review", (req, res) => {
+  if (pii.bloqueaSinCifrado(res, "el KYC del cliente")) return;
   const allowed = new Set(["SUPER_ADMIN", "CORPORATE_ADMIN", "DIRECTOR", "DIRECTIVO", "COMPLIANCE"]);
   if (!allowed.has(req.user.role)) return res.status(403).json({ error: "Acceso denegado." });
   const { status, review_notes } = req.body || {};

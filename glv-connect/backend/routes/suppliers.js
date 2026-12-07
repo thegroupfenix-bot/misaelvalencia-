@@ -53,7 +53,11 @@ router.post("/intake", limiter, bridgeAuth, (req, res) => {
     const b = req.body || {};
     const raw = JSON.stringify(b);
     if (raw.length > MAX_BODY) return res.status(413).json({ error: "Payload excede el tamaño máximo permitido." });
-    if (IS_PROD && !pii.isConfigured()) return res.status(503).json({ error: "Servicio temporalmente no disponible." });
+    // GOS-31 · La misma guarda, ahora en un solo sitio. Tres rutas la tenían
+    // escrita a mano y otras tres no la tenían —entre ellas la del formulario
+    // público y la de la cédula escaneada—: tres copias de la misma regla es
+    // exactamente cómo apareció esa diferencia.
+    if (pii.bloqueaSinCifrado(res, "la postulación de proveedor")) return;
     const { glv_code, retry_id, kind, empresa, email } = b;
     const pais = typeof b.pais === "string" ? b.pais : "";
     if (!/^GLV-PRV-\d{4}-\d{6}$/.test(glv_code || "") || !/^[a-f0-9-]{36}$/.test(retry_id || "") || !KINDS.includes(kind)

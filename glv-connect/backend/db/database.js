@@ -1151,7 +1151,20 @@ function seedUsers() {
   const count = db.prepare("SELECT COUNT(*) AS c FROM users").get().c;
   if (count > 0) return;
 
-  const isProduction = process.env.NODE_ENV === "production";
+  // GOS-31 · `NODE_ENV` se compara NORMALIZADO, como en los otros siete sitios.
+  //
+  // Esta línea era la única del sistema que comparaba sin pasar a minúsculas.
+  // Con `NODE_ENV=Production` —que es como lo escribe medio mundo— el servidor
+  // arrancaba en modo producción y esta siembra creía que NO lo era:
+  //
+  //   · no exigía SEED_ADMIN_PASSWORD
+  //   · generaba la contraseña del super administrador al azar
+  //   · y no la imprimía nunca, solo avisaba de que la había generado
+  //
+  // Instalación nueva sin acceso de administrador, reparable solo a mano en la
+  // base. Y la mayúscula no es un error raro: es la diferencia entre que el
+  // sistema arranque seguro o inservible, decidida por una letra.
+  const isProduction = (process.env.NODE_ENV || "").toLowerCase() === "production";
   if (isProduction && !process.env.SEED_ADMIN_PASSWORD) {
     throw new Error("SEED_ADMIN_PASSWORD is required for an empty production database");
   }

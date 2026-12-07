@@ -55,4 +55,44 @@ function isConfigured() {
   return !!(hex && HEX_64_RE.test(hex));
 }
 
-module.exports = { encrypt, decrypt, isConfigured };
+// ─── GOS-31 · La guarda, en UN solo sitio ───────────────────────────────────
+//
+// EL DEFECTO
+//
+// El cifrado es condicional por todo el sistema:
+// `pii.isConfigured() ? pii.encrypt(x) : x`. Tres rutas se protegían con un
+// 503 en producción —clients.js, quotes.js, suppliers.js— y tres NO:
+//
+//   registration.js   el formulario público completo y el kyc_data del
+//                     cliente nuevo
+//   client-portal.js  el kyc_data que edita el propio cliente
+//   documents.js      client_id_doc_b64, el DOCUMENTO DE IDENTIDAD escaneado
+//
+// Sin `PII_ENCRYPTION_KEY`, todo eso se escribía en texto plano y no pasaba
+// nada. Y el camino de `registration.js` es justamente el público: cualquiera
+// que llene el formulario desde internet.
+//
+// La guarda no faltaba en el sistema: faltaba en tres de seis caminos. Es el
+// mismo patrón que ya apareció tres veces hoy con las validaciones de PATCH, y
+// por eso va acá y no copiada una cuarta vez.
+//
+// POR QUÉ 503 Y NO SEGUIR EN CLARO
+//
+// Guardar la cédula escaneada de una persona en texto plano no es un problema
+// del sistema: es un problema de esa persona, y no se puede deshacer. Que el
+// formulario no funcione se arregla con una variable de entorno; que los
+// documentos de identidad de medio año estén en claro, no.
+//
+// Devuelve true si ya respondió, para que la ruta haga `if (...) return;`.
+function bloqueaSinCifrado(res, queDato = "datos personales") {
+  const esProd = (process.env.NODE_ENV || "").toLowerCase() === "production";
+  if (!esProd || isConfigured()) return false;
+  console.error(`[pii] PII_ENCRYPTION_KEY no configurada en producción — ` +
+                `se rechaza guardar ${queDato} en texto plano`);
+  res.status(503).json({
+    error: "Servicio temporalmente no disponible. Contacte a soporte.",
+  });
+  return true;
+}
+
+module.exports = { encrypt, decrypt, isConfigured, bloqueaSinCifrado };

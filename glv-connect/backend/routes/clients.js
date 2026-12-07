@@ -61,11 +61,13 @@ router.post("/kyc", kycLimiter, kycBridgeAuth, (req, res) => {
       return res.status(413).json({ error: "Payload excede el tamaño máximo permitido." });
     }
 
-    // Reject in production when PII encryption key is missing — never store plaintext KYC data in prod
-    if (IS_PROD && !pii.isConfigured()) {
-      console.error("[POST /clients/kyc] PII_ENCRYPTION_KEY no configurada en producción — registro rechazado");
-      return res.status(503).json({ error: "Servicio temporalmente no disponible. Contacte a soporte." });
-    }
+    // GOS-31 · La misma guarda, ahora en un solo sitio. Estas tres rutas la
+
+    // tenían escrita a mano y otras tres no la tenían: tres copias de la
+
+    // misma regla es exactamente cómo apareció esa diferencia.
+
+    if (pii.bloqueaSinCifrado(res, "el KYC del cliente")) return;
 
     const { glv_code, empresa, email, submission_type } = body;
 

@@ -254,6 +254,17 @@ router.post("/", crearDoc, async (req, res) => {
   const status = type === "SPA" ? "Activo" : "Emitido";
   const date   = new Date().toISOString().split("T")[0];
 
+  // GOS-31 · Si viene la cédula escaneada y no hay clave de cifrado en
+
+  // producción, no se guarda. Guardar el documento de identidad de una
+
+  // persona en claro no se puede deshacer; que el formulario no funcione
+
+  // se arregla con una variable de entorno.
+
+  if (client_id_doc_b64 && pii.bloqueaSinCifrado(res, "la cédula escaneada")) return;
+
+
   db.prepare(`
     INSERT INTO documents
       (id, type, status, client, client_id, client_country, client_representative, client_email, client_phone,
@@ -276,6 +287,12 @@ router.post("/", crearDoc, async (req, res) => {
     parseInt(validity_days) || 15,
     custom_product_name || null, custom_product_desc || null, custom_unit || null,
     fco_confirmed ? 1 : 0,
+    // GOS-31 · `client_id_doc_b64` es la CÉDULA ESCANEADA del representante.
+    // Sin clave de cifrado se guardaba en texto plano, y la guarda que las
+    // otras rutas tienen faltaba acá. El bloqueo está arriba, antes de
+    // insertar, y solo se activa si de verdad viene un documento: negar la
+    // creación de todo documento comercial por una variable de entorno sería
+    // peor que el defecto.
     (client_id_doc_b64 && pii.isConfigured()) ? pii.encrypt(client_id_doc_b64) : (client_id_doc_b64 || null),
     commercial_data ? JSON.stringify(commercial_data) : null
   );
