@@ -19,7 +19,7 @@
 
 const db = require("../db/database");
 
-const SPECIES = ["BOVINO", "OVINO", "CAPRINO", "PORCINO", "POLLO"];
+const SPECIES = ["BOVINO", "BUFALINO", "OVINO", "CAPRINO", "PORCINO", "POLLO"];
 const THERMAL = ["CONGELADO", "REFRIGERADO"];
 
 // ─── Catálogo ────────────────────────────────────────────────────────────────
@@ -187,6 +187,7 @@ function plantStatus({ plantCode, scheme, destination = null, species = null, as
 function recordCertificate({ lotCode, scheme, bodyCode = null, certificateNumber = null,
                              issuedAt = null, validUntil = null, plantCode = null,
                              species = null, productCode = null, quantityKg = null,
+                             marblingScale = null, marblingGrade = null,
                              operationId = null, operationCode = null, userId = null }) {
   if (!lotCode) return { ok: false, error: "LOTE_REQUERIDO" };
 
@@ -213,11 +214,12 @@ function recordCertificate({ lotCode, scheme, bodyCode = null, certificateNumber
   const info = db.prepare(`
     INSERT INTO lot_certificates
       (operation_id, operation_code, lot_code, scheme_code, body_code, certificate_number,
-       issued_at, valid_until, plant_code, species, product_code, quantity_kg, created_by)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+       issued_at, valid_until, plant_code, species, product_code, quantity_kg,
+       marbling_scale, marbling_grade, created_by)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
     .run(operationId, operationCode, lotCode, sch.scheme_code, bodyCode, certificateNumber,
          issuedAt, validUntil, plantCode, species ? String(species).toUpperCase() : null,
-         productCode, quantityKg, userId);
+         productCode, quantityKg, marblingScale, marblingGrade, userId);
 
   return { ok: true, id: info.lastInsertRowid };
 }
@@ -238,7 +240,7 @@ function certificatesFor(lotCode) {
 
 function evaluateShipment({ destination, species, productCode = null,
                             thermal = "CONGELADO", plantCode = null, lotCode = null,
-                            transitDays = null, asOf = null }) {
+                            transitDays = null, marbling = null, asOf = null }) {
   const blocking = [];
   const warnings = [];
   const today = asOf || new Date().toISOString().slice(0, 10);
@@ -278,6 +280,29 @@ function evaluateShipment({ destination, species, productCode = null,
         detail: `La subpartida de ${prod.name_es} (${th === "CONGELADO" ? prod.hs_frozen : prod.hs_chilled}) ` +
                 "proviene del Sistema Armonizado y no se ha confrontado con el arancel vigente. " +
                 "Sirve para cotizar, no para declarar." });
+    }
+
+    // Wagyu sin grado de marmoleo declarado.
+    //
+    // En el wagyu el grado es el precio: el mismo corte con dos grados de
+    // diferencia vale un múltiplo. Embarcar wagyu sin declarar el grado deja
+    // al comprador definiéndolo en destino, que es exactamente donde no
+    // conviene discutirlo. Se bloquea en lugar de advertir.
+    if (prod.breed_line === "WAGYU") {
+      const grade = marbling == null ? null : Number(marbling);
+      if (grade == null || !Number.isFinite(grade)) {
+        blocking.push({ code: "MARMOLEO_SIN_DECLARAR",
+          detail: `${prod.name_es} es wagyu y no se declaró el grado de marmoleo ` +
+                  `(escala ${prod.marbling_scale}). En el wagyu el grado es el precio.` });
+      } else if (prod.marbling_min != null && grade < prod.marbling_min) {
+        blocking.push({ code: "MARMOLEO_INSUFICIENTE",
+          detail: `${prod.name_es} garantiza ${prod.marbling_scale} ${prod.marbling_min} ` +
+                  `como mínimo y el lote declara ${grade}. No se puede vender como esta línea.` });
+      }
+    } else if (marbling != null) {
+      warnings.push({ code: "MARMOLEO_EN_LINEA_COMERCIAL",
+        detail: `Se declaró marmoleo para ${prod.name_es}, que es línea comercial, ` +
+                "no wagyu. El dato se ignora en el precio." });
     }
 
     // Refrigerado con tránsito más largo que la vida útil: el contenedor
@@ -408,8 +433,10 @@ function evaluateShipment({ destination, species, productCode = null,
 
 // Vista previa para la etapa de cotización: qué haría falta para poder
 // cotizar este destino, sin lote todavía.
-function quotePrecheck({ destination, species, plantCode = null }) {
-  const r = evaluateShipment({ destination, species, plantCode, lotCode: null });
+function quotePrecheck({ destination, species, plantCode = null,
+                         productCode = null, marbling = null }) {
+  const r = evaluateShipment({ destination, species, plantCode, productCode, marbling,
+                               lotCode: null });
   if (r.error) return r;
 
   // En la cotización todavía no hay lote, así que lo que falta por lote no es

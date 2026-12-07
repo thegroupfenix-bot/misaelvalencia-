@@ -84,8 +84,15 @@ router.post("/certificates", requirePerm(M, "CREAR"), guard((req, res) => {
 // GACC se verifica aquí: el registro de una planta tarda meses y no se
 // consigue mientras el barco espera.
 router.get("/precheck", requirePerm(M, "VER"), guard((req, res) => {
-  const { destination, species, plantCode } = req.query;
-  send(res, me.quotePrecheck({ destination, species, plantCode: plantCode || null }));
+  const { destination, species, plantCode, productCode, marbling } = req.query;
+  send(res, me.quotePrecheck({
+    destination, species,
+    plantCode: plantCode || null,
+    productCode: productCode || null,
+    // El grado de marmoleo se verifica ya en la cotización: cotizar wagyu sin
+    // grado es cotizar un precio que no corresponde a ningún producto.
+    marbling: marbling == null || marbling === "" ? null : Number(marbling),
+  }));
 }));
 
 // ─── Verificación del embarque ───────────────────────────────────────────────

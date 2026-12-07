@@ -2234,12 +2234,15 @@ function seedGos06Catalogs() {
   // conservaba pero un despliegue en una base nueva volvía a habilitarlas.
   // Un dato de alcance pertenece al código, no a una base concreta.
   //
-  // En pie se comercializan bovinos y ovinos; los caprinos quedan cargados
-  // para una operación futura. Búfalo y camello no están en el negocio, y el
+  // En pie se comercializan bovinos, bufalinos y ovinos; los caprinos quedan
+  // cargados para una operación futura. El camello no está en el negocio, y el
   // pollo y el cerdo se exportan como carne, no vivos.
   db.transaction(() => {
     const off = db.prepare("UPDATE product_catalog SET active = 0 WHERE code = ?");
-    ["POULTRY_LIVE", "BUFFALO", "CAMEL"].forEach(c => off.run(c));
+    ["POULTRY_LIVE", "CAMEL"].forEach(c => off.run(c));
+
+    // El bufalino sí está en el negocio, en pie y en carne.
+    db.prepare("UPDATE product_catalog SET active = 1 WHERE code = 'BUFFALO'").run();
   })();
 
   // Product Master seed — product-level codes used by the Media Resolver.

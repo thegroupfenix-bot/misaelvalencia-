@@ -430,6 +430,15 @@ module.exports = function animalHealthSchema(db, safeAlter) {
       ["BOV_VACA_GENETICA", "Vaca de genética (reproductora)", "Bos taurus", "BOVINO", 550, 1.64],
       ["OVI_OVEJA",         "Oveja adulta",                  "Ovis aries", "OVINO",   55, 0.32],
       ["OVI_CORDERO",       "Cordero",                       "Ovis aries", "OVINO",   40, 0.25],
+
+      // Bufalinos. Son otra especie, no una variedad de bovino: en vivo
+      // llevan subpartida propia (0102.31 y 0102.39 frente a 0102.21 y
+      // 0102.29 del ganado vacuno), aunque su carne va con la de los bovinos
+      // en el capítulo 2. El espacio sigue el mismo modelo alométrico, porque
+      // el reglamento europeo los trata dentro del ganado vacuno.
+      ["BUF_NOVILLO",       "Novillo bufalino",              "Bubalus bubalis", "BUFALINO", 450, 1.44],
+      ["BUF_ADULTO",        "Bufalino adulto",               "Bubalus bubalis", "BUFALINO", 600, 1.74],
+      ["BUF_HEMBRA",        "Búfala",                        "Bubalus bubalis", "BUFALINO", 550, 1.64],
     ].forEach(r => insS.run(...r));
 
     // Se desactiva, no se borra: si alguno vuelve al alcance basta reactivarlo

@@ -22,10 +22,23 @@ const FUTURO = "2027-12-31";
 
 // ─── Alcance del ganado en pie ───────────────────────────────────────────────
 
-test("en pie solo hay bovinos, ovinos y caprinos activos", () => {
+test("en pie hay bovinos, bufalinos, ovinos y caprinos activos", () => {
   const activas = db.prepare("SELECT code, name FROM animal_species WHERE active = 1").all();
   const familias = new Set(activas.map(s => s.code.slice(0, 3)));
-  assert.deepEqual([...familias].sort(), ["BOV", "CAP", "OVI"]);
+  assert.deepEqual([...familias].sort(), ["BOV", "BUF", "CAP", "OVI"]);
+});
+
+test("los bufalinos son especie aparte, no una variedad de bovino", () => {
+  // En vivo el búfalo lleva subpartida propia (0102.31 y 0102.39, frente a
+  // 0102.21 y 0102.29 del vacuno), aunque su carne vaya con la de los bovinos
+  // en el capítulo 2. Clasificarlo como bovino perdería esa distinción.
+  const buf = db.prepare(
+    "SELECT * FROM animal_species WHERE family = 'BUFALINO' AND active = 1").all();
+  assert.ok(buf.length >= 3, `solo hay ${buf.length} especies bufalinas`);
+  for (const b of buf) {
+    assert.equal(b.scientific_name, "Bubalus bubalis");
+    assert.notEqual(b.family, "BOVINO");
+  }
 });
 
 test("están las especies que el propietario nombró", () => {
@@ -59,24 +72,27 @@ test("no hay dos códigos activos para el mismo animal", () => {
   }
 });
 
-test("las aves vivas y el búfalo y camello quedan fuera del catálogo comercial", () => {
+test("las aves vivas y el camello quedan fuera del catálogo comercial", () => {
   // Esto estaba hecho con un UPDATE directo sobre la base, así que un
   // despliegue en una base nueva volvía a habilitarlas. Ahora va en el código,
   // y esta prueba lo verifica sobre una base recién creada.
-  for (const c of ["POULTRY_LIVE", "BUFFALO", "CAMEL"]) {
+  for (const c of ["POULTRY_LIVE", "CAMEL"]) {
     const p = db.prepare("SELECT * FROM product_catalog WHERE code = ?").get(c);
     assert.ok(p, `${c} debe seguir en el catálogo`);
     assert.equal(p.active, 0, `${c} debe estar inactivo`);
   }
-  // Y el pollo congelado sí se comercializa.
-  assert.equal(db.prepare("SELECT active FROM product_catalog WHERE code='POULTRY_FROZEN'").get().active, 1);
+  // El pollo congelado y el bufalino sí se comercializan.
+  for (const c of ["POULTRY_FROZEN", "BUFFALO"]) {
+    assert.equal(db.prepare("SELECT active FROM product_catalog WHERE code=?").get(c).active, 1,
+      `${c} debería estar activo`);
+  }
 });
 
 // ─── Catálogo de carnes ──────────────────────────────────────────────────────
 
-test("están las cuatro especies cárnicas del alcance", () => {
+test("están las cinco especies cárnicas del alcance", () => {
   const sp = me.catalogSummary().map(s => s.species).sort();
-  assert.deepEqual(sp, ["BOVINO", "OVINO", "POLLO", "PORCINO"]);
+  assert.deepEqual(sp, ["BOVINO", "BUFALINO", "OVINO", "POLLO", "PORCINO"]);
 });
 
 test("el pollo tiene entero y todos los cortes", () => {
@@ -597,4 +613,124 @@ test("cada función por separado no produce conflicto", () => {
     assert.ok(!codes.includes("SOD_CERTIFICA_Y_LIBERA"),
       `${f} sola no debería disparar el riesgo`);
   }
+});
+
+// ─── Carne bufalina ──────────────────────────────────────────────────────────
+
+test("la carne bufalina tiene canal y cortes", () => {
+  const codes = me.catalog({ species: "BUFALINO" }).map(p => p.code);
+  assert.ok(codes.includes("BUF_CARCASA"));
+  for (const c of ["LOMO_FINO", "LOMO_ANCHO", "BIFE_ANGOSTO", "PUNTA_ANCA", "PECHO"]) {
+    assert.ok(codes.includes(`BUF_${c}`), `falta el corte ${c}`);
+  }
+  // Las menudencias bufalinas son renglón propio en MENA y Asia.
+  for (const c of ["HIGADO", "LENGUA", "RUMEN"]) {
+    assert.ok(codes.includes(`BUF_${c}`), `falta ${c}`);
+  }
+});
+
+test("la carne bufalina comparte subpartida con la bovina, y eso es correcto", () => {
+  // En el capítulo 2 del Sistema Armonizado la carne de búfalo va con la de
+  // los bovinos. La distinción existe en vivo, no en la carne.
+  const buf = me.product("BUF_LOMO_FINO");
+  const bov = me.product("BOV_LOMO_FINO");
+  assert.equal(buf.hs_frozen, bov.hs_frozen);
+  assert.equal(buf.hs_chilled, bov.hs_chilled);
+  // Pero son productos distintos, con especie distinta.
+  assert.equal(buf.species, "BUFALINO");
+  assert.equal(bov.species, "BOVINO");
+});
+
+test("un embarque bufalino a Arabia sigue exigiendo halal", () => {
+  const r = me.evaluateShipment({ destination: "SA", species: "BUFALINO",
+    productCode: "BUF_CARCASA", lotCode: "BUF-L1", asOf: HOY });
+  assert.equal(r.ok, false);
+  assert.ok(r.blocking.some(b => b.code === "CERTIFICADO_FALTANTE" && b.scheme === "HALAL"));
+});
+
+// ─── Wagyu: el grado es el precio ────────────────────────────────────────────
+
+test("el wagyu es línea genética de bovino, no una especie", () => {
+  const wag = db.prepare("SELECT * FROM meat_products WHERE breed_line = 'WAGYU'").all();
+  assert.ok(wag.length >= 8, `solo hay ${wag.length} cortes wagyu`);
+  for (const w of wag) {
+    assert.equal(w.species, "BOVINO", `${w.code} debería ser bovino`);
+    assert.equal(w.marbling_scale, "BMS");
+    assert.ok(w.marbling_min > 0, `${w.code} sin grado mínimo`);
+  }
+});
+
+test("solo los cortes que de verdad se comercian como wagyu están catalogados", () => {
+  // Catalogar los veintitrés cortes bovinos en versión wagyu sería inventar
+  // surtido: un muchacho redondo wagyu no es un renglón de exportación.
+  const codes = db.prepare("SELECT code FROM meat_products WHERE breed_line='WAGYU'")
+                  .all().map(p => p.code);
+  for (const c of ["WAG_LOMO_FINO", "WAG_LOMO_ANCHO", "WAG_BIFE_ANGOSTO", "WAG_PUNTA_ANCA"]) {
+    assert.ok(codes.includes(c), `falta ${c}`);
+  }
+  assert.ok(!codes.includes("WAG_MUCHACHO"));
+  assert.ok(!codes.includes("WAG_RINON"));
+});
+
+test("un embarque wagyu sin grado de marmoleo declarado se bloquea", () => {
+  // El grado es el precio: sin declararlo, el comprador lo define en destino,
+  // que es donde no conviene discutirlo.
+  const r = me.evaluateShipment({ destination: "AE", species: "BOVINO",
+    productCode: "WAG_LOMO_ANCHO", lotCode: "WAG-L1", asOf: HOY });
+
+  const b = r.blocking.find(x => x.code === "MARMOLEO_SIN_DECLARAR");
+  assert.ok(b, JSON.stringify(r.blocking));
+  assert.match(b.detail, /el grado es el precio/);
+});
+
+test("un grado por debajo del mínimo de la línea se bloquea", () => {
+  // El lomo ancho wagyu garantiza BMS 5. Un lote BMS 3 no se puede vender
+  // como esa línea, aunque sea wagyu de verdad.
+  const r = me.evaluateShipment({ destination: "AE", species: "BOVINO",
+    productCode: "WAG_LOMO_ANCHO", marbling: 3, lotCode: "WAG-L2", asOf: HOY });
+
+  const b = r.blocking.find(x => x.code === "MARMOLEO_INSUFICIENTE");
+  assert.ok(b, JSON.stringify(r.blocking));
+  assert.match(b.detail, /BMS 5/);
+});
+
+test("con el grado declarado y suficiente, el wagyu no se bloquea por marmoleo", () => {
+  const r = me.evaluateShipment({ destination: "AE", species: "BOVINO",
+    productCode: "WAG_LOMO_ANCHO", marbling: 8, lotCode: "WAG-L3", asOf: HOY });
+
+  assert.ok(!r.blocking.some(b => b.code.startsWith("MARMOLEO")));
+});
+
+test("el grado en el límite exacto del mínimo pasa", () => {
+  const r = me.evaluateShipment({ destination: "AE", species: "BOVINO",
+    productCode: "WAG_LOMO_ANCHO", marbling: 5, lotCode: "WAG-L4", asOf: HOY });
+  assert.ok(!r.blocking.some(b => b.code.startsWith("MARMOLEO")));
+});
+
+test("declarar marmoleo en un corte comercial avisa, no bloquea", () => {
+  const r = me.evaluateShipment({ destination: "AE", species: "BOVINO",
+    productCode: "BOV_LOMO_ANCHO", marbling: 8, lotCode: "WAG-L5", asOf: HOY });
+
+  assert.ok(!r.blocking.some(b => b.code.startsWith("MARMOLEO")));
+  assert.ok(r.warnings.some(w => w.code === "MARMOLEO_EN_LINEA_COMERCIAL"));
+});
+
+test("el wagyu a Arabia necesita halal igual que cualquier bovino", () => {
+  // El precio no exime de la certificación.
+  const r = me.evaluateShipment({ destination: "SA", species: "BOVINO",
+    productCode: "WAG_LOMO_FINO", marbling: 9, lotCode: "WAG-L6", asOf: HOY });
+  assert.equal(r.ok, false);
+  assert.ok(r.blocking.some(b => b.scheme === "HALAL"));
+});
+
+test("el grado del lote se guarda con su escala", () => {
+  // Un número sin su escala no dice nada: BMS 5 y AUS-MEAT 5 no son lo mismo.
+  const r = me.recordCertificate({ lotCode: "WAG-L7", scheme: "HALAL", bodyCode: "CIRA",
+    certificateNumber: "H-W7", validUntil: FUTURO, species: "BOVINO",
+    productCode: "WAG_LOMO_FINO", marblingScale: "BMS", marblingGrade: 9 });
+  assert.ok(r.ok);
+
+  const row = db.prepare("SELECT * FROM lot_certificates WHERE id = ?").get(r.id);
+  assert.equal(row.marbling_scale, "BMS");
+  assert.equal(row.marbling_grade, 9);
 });

@@ -705,12 +705,62 @@ volumen, pero **un despliegue en una base nueva volvía a habilitar aves
 vivas.** Ahora va en `db/database.js` y una prueba lo verifica sobre una base
 recién creada. Un dato de alcance pertenece al código, no a una base concreta.
 
+### Alcance ampliado el 2026-12-07
+
+El propietario resolvió el pendiente: **camello no, bufalino sí**, y además se
+comercializa **carne de wagyu**.
+
+**Bufalinos.** Son otra especie, no una variedad de bovino, y la distinción
+importa donde a veces se pierde: **en vivo el búfalo lleva subpartida propia**
+(0102.31 y 0102.39, frente a 0102.21 y 0102.29 del vacuno), **pero su carne va
+con la de los bovinos** en el capítulo 2 del Sistema Armonizado. De ahí que
+`BUF_LOMO_FINO` y `BOV_LOMO_FINO` compartan subpartida y sean productos
+distintos. Se cargaron tres especies en pie (`BUF_NOVILLO`, `BUF_ADULTO`,
+`BUF_HEMBRA`) y 17 productos cárnicos, menudencias incluidas, que son renglón
+propio en MENA y Asia.
+
+`BUFFALO` vuelve a estar activo en `product_catalog`. `CAMEL` queda inactivo.
+
+**Wagyu.** No es una especie: es una **línea genética de bovino**, y sus cortes
+son los mismos. Se modeló con tres columnas nuevas en `meat_products`:
+`breed_line`, `marbling_scale` y `marbling_min`.
+
+Lo que define el modelo es que **en el wagyu el grado de marmoleo es el
+precio**: el mismo corte con dos grados de diferencia vale un múltiplo. De ahí
+dos reglas que bloquean:
+
+1. Un embarque o una cotización de wagyu **sin grado declarado se bloquea**
+   (`MARMOLEO_SIN_DECLARAR`). Sin declararlo, el comprador lo define en destino,
+   que es donde no conviene discutirlo.
+2. Un grado **por debajo del mínimo de la línea se bloquea**
+   (`MARMOLEO_INSUFICIENTE`). El lomo ancho wagyu garantiza BMS 5; un lote BMS 3
+   no se puede vender como esa línea, aunque sea wagyu de verdad.
+
+La escala se guarda junto al número porque **un número sin su escala no dice
+nada**: la japonesa BMS va de 1 a 12 y la australiana de AUS-MEAT de 0 a 9 y
+más, así que BMS 5 y AUS-MEAT 5 no son lo mismo. El grado real de cada lote se
+guarda en `lot_certificates.marbling_scale` y `marbling_grade`.
+
+Solo se catalogaron los ocho cortes que de verdad se comercian como wagyu.
+Catalogar los veintitrés cortes bovinos en versión wagyu sería inventar
+surtido: un muchacho redondo wagyu no es un renglón de exportación.
+
+**El precio no exime de la certificación.** Un wagyu BMS 9 a Arabia sigue
+exigiendo halal de una certificadora que Arabia acepte, igual que cualquier
+bovino.
+
+**89 productos cárnicos** en total: bovino 30 (22 comerciales + 8 wagyu),
+bufalino 17, pollo 16, ovino 14, porcino 12.
+
 ### Pendiente de confirmar con el propietario
 
-- Si búfalo, camello y equino deben salir del catálogo del todo o quedar
-  cargados como los caprinos.
-- Los diez dígitos del arancel colombiano para los 64 productos.
+- Si el equino debe salir del catálogo del todo o quedar cargado como los
+  caprinos.
+- Los diez dígitos del arancel colombiano para los 89 productos.
 - Las cartas de aceptación de certificadoras por destino.
+- Si el wagyu se comercia también en escala AUS-MEAT además de BMS, y con qué
+  grados mínimos por corte. Los cargados son una referencia de mercado, no una
+  política comercial de GLV.
 
 ---
 

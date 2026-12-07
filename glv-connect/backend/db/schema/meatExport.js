@@ -348,6 +348,93 @@ module.exports = function meatExportSchema(db, safeAlter) {
     }
   })();
 
+  // ─── Línea genética y marmoleo ─────────────────────────────────────────
+  //
+  // El wagyu no es una especie: es una línea genética de bovino, y sus cortes
+  // son los mismos. Lo que lo distingue comercialmente es el marmoleo, y ahí
+  // está todo su valor: un lomo ancho wagyu grado alto vale un múltiplo del
+  // mismo corte comercial. Vender wagyu sin declarar el grado no es vender
+  // wagyu: el grado es el precio.
+  //
+  // Las escalas no son una sola. La japonesa BMS va de 1 a 12; la australiana
+  // de AUS-MEAT, de 0 a 9 y más. Un número sin su escala no dice nada, así
+  // que se guardan juntos.
+  safeAlter("ALTER TABLE meat_products ADD COLUMN breed_line TEXT NOT NULL DEFAULT 'COMERCIAL'");
+  safeAlter("ALTER TABLE meat_products ADD COLUMN marbling_scale TEXT");
+  safeAlter("ALTER TABLE meat_products ADD COLUMN marbling_min REAL");
+
+  const insP2 = db.prepare(`INSERT OR IGNORE INTO meat_products
+    (code, species, name_es, name_en, presentation, bone, thermal,
+     hs_frozen, hs_chilled, shelf_life_frozen_days, shelf_life_chilled_days,
+     typical_pack, notes, breed_line, marbling_scale, marbling_min)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+
+  db.transaction(() => {
+    // ── BUFALINO ─────────────────────────────────────────────────────────
+    // En el capítulo 2 del Sistema Armonizado la carne de búfalo va con la de
+    // los bovinos, así que comparte subpartida con ella. En vivo no: ahí el
+    // búfalo tiene la suya. Se cataloga como especie aparte porque el
+    // requisito sanitario del destino y el precio difieren, aunque el arancel
+    // de la carne coincida.
+    const BUF = [
+      ["CARCASA",       "Canal bufalina",          "Buffalo carcass",      "CARCASA",       "CON_HUESO", "0202.10", "0201.10"],
+      ["MEDIA_CARCASA", "Media canal bufalina",    "Buffalo half-carcass", "MEDIA_CARCASA", "CON_HUESO", "0202.10", "0201.10"],
+      ["LOMO_FINO",     "Lomo fino bufalino",      "Buffalo tenderloin",   "CORTE", "SIN_HUESO", "0202.30", "0201.30"],
+      ["LOMO_ANCHO",    "Lomo ancho bufalino",     "Buffalo ribeye",       "CORTE", "SIN_HUESO", "0202.30", "0201.30"],
+      ["BIFE_ANGOSTO",  "Bife angosto bufalino",   "Buffalo striploin",    "CORTE", "SIN_HUESO", "0202.30", "0201.30"],
+      ["PUNTA_ANCA",    "Punta de anca bufalina",  "Buffalo rump cap",     "CORTE", "SIN_HUESO", "0202.30", "0201.30"],
+      ["CENTRO_PIERNA", "Centro de pierna",        "Buffalo knuckle",      "CORTE", "SIN_HUESO", "0202.30", "0201.30"],
+      ["BOLA_PIERNA",   "Bola de pierna",          "Buffalo inside round", "CORTE", "SIN_HUESO", "0202.30", "0201.30"],
+      ["MUCHACHO",      "Muchacho redondo",        "Buffalo eye round",    "CORTE", "SIN_HUESO", "0202.30", "0201.30"],
+      ["CADERA",        "Cadera",                  "Buffalo outside round","CORTE", "SIN_HUESO", "0202.30", "0201.30"],
+      ["BRAZO",         "Brazo",                   "Buffalo chuck",        "CORTE", "SIN_HUESO", "0202.30", "0201.30"],
+      ["PECHO",         "Pecho",                   "Buffalo brisket",      "CORTE", "SIN_HUESO", "0202.30", "0201.30"],
+      ["COSTILLA",      "Costilla",                "Buffalo short ribs",   "CORTE", "CON_HUESO", "0202.20", "0201.20"],
+      ["RECORTES",      "Recortes",                "Buffalo trimmings",    "CORTE", "SIN_HUESO", "0202.30", "0201.30"],
+      ["HIGADO",        "Hígado bufalino",         "Buffalo liver",        "MENUDENCIA", "NA", "0206.22", "0206.10"],
+      ["LENGUA",        "Lengua bufalina",         "Buffalo tongue",       "MENUDENCIA", "NA", "0206.21", "0206.10"],
+      ["RUMEN",         "Rumen bufalino",          "Buffalo tripe",        "MENUDENCIA", "NA", "0206.29", "0206.10"],
+    ];
+    for (const [c, es, en, pres, bone, hsF, hsC] of BUF) {
+      insP2.run(`BUF_${c}`, "BUFALINO", es, en, pres, bone, "AMBAS", hsF, hsC,
+                730, 90, "Caja de cartón, bolsa al vacío", null,
+                "COMERCIAL", null, null);
+    }
+
+    // ── WAGYU ────────────────────────────────────────────────────────────
+    // Solo los cortes que de verdad se comercian como wagyu. Catalogar los
+    // veintidós cortes bovinos en versión wagyu sería inventar surtido: el
+    // valor del wagyu está en los cortes de marmoleo alto, y un muchacho
+    // redondo wagyu no es un renglón de exportación.
+    //
+    // La escala por omisión es la japonesa BMS, que es la referencia del
+    // comercio mundial de wagyu. marbling_min es el grado mínimo que la línea
+    // garantiza; el grado real de cada lote se declara al embarcar.
+    const WAGYU = [
+      ["LOMO_FINO",    "Lomo fino wagyu",      "Wagyu tenderloin",  5],
+      ["LOMO_ANCHO",   "Lomo ancho wagyu",     "Wagyu ribeye",      5],
+      ["BIFE_ANGOSTO", "Bife angosto wagyu",   "Wagyu striploin",   5],
+      ["PUNTA_ANCA",   "Punta de anca wagyu",  "Wagyu rump cap",    4],
+      ["PECHO",        "Pecho wagyu",          "Wagyu brisket",     4],
+      ["COSTILLA",     "Costilla wagyu",       "Wagyu short ribs",  4],
+      ["BRAZO",        "Brazo wagyu",          "Wagyu chuck roll",  4],
+      ["RECORTES",     "Recortes wagyu",       "Wagyu trimmings",   3],
+    ];
+    for (const [c, es, en, bms] of WAGYU) {
+      const hueso = c === "COSTILLA" ? "CON_HUESO" : "SIN_HUESO";
+      insP2.run(`WAG_${c}`, "BOVINO", es, en, "CORTE", hueso, "AMBAS",
+                hueso === "CON_HUESO" ? "0202.20" : "0202.30",
+                hueso === "CON_HUESO" ? "0201.20" : "0201.30",
+                730, 90, "Caja de cartón, bolsa al vacío individual",
+                "El grado de marmoleo es el precio: un lote sin grado declarado no se libera.",
+                "WAGYU", "BMS", bms);
+    }
+  })();
+
   // Enlace con la columna vertebral de la operación.
   safeAlter("ALTER TABLE lot_certificates ADD COLUMN operation_code TEXT");
+
+  // El grado real del lote embarcado, que puede superar el mínimo de la línea.
+  safeAlter("ALTER TABLE lot_certificates ADD COLUMN marbling_scale TEXT");
+  safeAlter("ALTER TABLE lot_certificates ADD COLUMN marbling_grade REAL");
 };

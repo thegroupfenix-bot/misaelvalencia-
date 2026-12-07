@@ -243,13 +243,27 @@ test("el catálogo de carnes llega completo por HTTP", async () => {
   assert.ok(r.body.products.length >= 60, `llegaron ${r.body.products.length}`);
 
   const especies = new Set(r.body.products.map(p => p.species));
-  assert.deepEqual([...especies].sort(), ["BOVINO", "OVINO", "POLLO", "PORCINO"]);
+  assert.deepEqual([...especies].sort(),
+    ["BOVINO", "BUFALINO", "OVINO", "POLLO", "PORCINO"]);
+});
+
+test("la precotización de wagyu exige el grado de marmoleo por HTTP", async () => {
+  const sin = await call("GET",
+    "/meat-export/precheck?destination=AE&species=BOVINO&productCode=WAG_LOMO_ANCHO",
+    { token: ADMIN });
+  assert.equal(sin.body.ok, false);
+  assert.ok(sin.body.blocking.some(b => b.code === "MARMOLEO_SIN_DECLARAR"));
+
+  const con = await call("GET",
+    "/meat-export/precheck?destination=AE&species=BOVINO&productCode=WAG_LOMO_ANCHO&marbling=8",
+    { token: ADMIN });
+  assert.ok(!con.body.blocking.some(b => b.code.startsWith("MARMOLEO")));
 });
 
 test("las especies en pie que llegan son las del alcance", async () => {
   const r = await call("GET", "/livestock/species", { token: ADMIN });
   const familias = new Set(r.body.species.map(s => s.code.slice(0, 3)));
-  assert.deepEqual([...familias].sort(), ["BOV", "CAP", "OVI"]);
+  assert.deepEqual([...familias].sort(), ["BOV", "BUF", "CAP", "OVI"]);
 });
 
 test("un embarque bloqueado devuelve 409 al liberarlo, no 200", async () => {
