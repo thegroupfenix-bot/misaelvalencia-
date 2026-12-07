@@ -94,7 +94,16 @@ test("crear una entrada válida sigue derivando el precio de venta", async () =>
   const r = await crear({ base_cost: 10, target_margin: 0.15 });
   assert.ok([200, 201].includes(r.status), JSON.stringify(r.body));
   assert.equal(r.body.sale_price, 11.764706);
-  assert.equal(r.body.min_authorized_price, 10.1, "el mínimo es el costo más 1%");
+  // GOS-27 · El mínimo ya NO es "el costo más 1 %". Sale del margen mínimo del
+  // tipo de operación: venta de producto exige el 12 %, y el despeje es sobre
+  // el precio, así que el mínimo es 10 / 0,88 = 11,363636.
+  //
+  // El 1 % era de otra cosa. Se lo pregunté al dueño y la respuesta fue que el
+  // mínimo es el MARGEN del negocio —del 8 al 12 % según qué se arme— no un
+  // colchón sobre el costo. Un mínimo del 1 % dejaba autorizar cotizaciones
+  // muy por debajo de lo que la empresa necesita para operar.
+  assert.equal(r.body.min_authorized_price, 11.363636,
+    "el mínimo sale del margen mínimo del tipo de operación");
 });
 
 test("el POST sigue rechazando lo que ya rechazaba", async () => {
@@ -179,7 +188,10 @@ test("un PATCH válido recalcula el precio desde el estado fusionado", async () 
   const r = await parchar(id, { target_margin: 0.20 });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.sale_price, 12.5, "10 / 0,80 = 12,50");
-  assert.equal(r.body.min_authorized_price, 10.1, "el mínimo no depende del margen");
+  // El mínimo no depende del margen OBJETIVO —que es el que acaba de
+  // cambiar— sino del margen MÍNIMO del tipo de operación, que no se tocó.
+  assert.equal(r.body.min_authorized_price, 11.363636,
+    "el mínimo depende del tipo de operación, no del margen objetivo");
 });
 
 test("un PATCH que solo cambia un costo recalcula bien", async () => {
@@ -187,7 +199,7 @@ test("un PATCH que solo cambia un costo recalcula bien", async () => {
   const r = await parchar(id, { freight_cost: 5 });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.sale_price, 17.647059, "15 / 0,85 = 17,647059");
-  assert.equal(r.body.min_authorized_price, 15.15);
+  assert.equal(r.body.min_authorized_price, 17.045455, "15 / 0,88 = 17,045455");
 });
 
 test("los cuatro costos se suman sin arrastrar el error de cada uno", async () => {

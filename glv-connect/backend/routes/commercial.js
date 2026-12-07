@@ -6,6 +6,7 @@ const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 const M = require("../services/money");
+const OT = require("../services/operationTerms");
 
 const router = express.Router();
 router.use(authenticate);
@@ -141,11 +142,29 @@ function validarMatriz(m) {
 // el exponente es el TOTAL de la línea, y de eso se encarga `lineTotal` al
 // cotizar.
 //
-// El 1,01 del mínimo autorizado es una REGLA DE NEGOCIO escrita en el código:
-// "el mínimo es el costo más 1%". No la cambio —no sé si ese 1% es lo que el
-// dueño quiere— pero queda nombrada en lugar de ser un número suelto.
-const RECARGO_MINIMO = 1.01;
-
+// GOS-27 · EL 1 % ERA DE OTRA COSA.
+//
+// Esto decía `RECARGO_MINIMO = 1.01` y el comentario decía que no cambiaba el
+// número porque no sabía si ese 1 % era el que el dueño quería. Pregunté, y la
+// respuesta cambió el planteamiento:
+//
+//   "venta de producto es el 12 % mínimo, en costo de armado de transporte
+//    mínimo el 8 %, en armado de descargue, ensacado y almacenado mínimo el
+//    12 %. En venta de productos agregamos el 12 al 15 %. Para protección o
+//    reserva mínimo del 3 al 5 %."
+//
+// El mínimo no es un colchón sobre el costo: es el MARGEN del negocio, va del
+// 8 al 12 % según qué se esté armando, y no hay UNO sino uno por tipo de
+// operación. Un mínimo del 1 % dejaba autorizar cotizaciones muy por debajo de
+// lo que la empresa necesita para operar, y lo dejaba pasar sin que nadie
+// firmara nada.
+//
+// Ahora sale de `operation_terms`, que un usuario autorizado configura. El
+// dueño fue explícito en que no quiere que el programador fije los
+// porcentajes.
+//
+// El despeje es el mismo de siempre —margen sobre PRECIO, no sobre costo— así
+// que un mínimo del 12 % da un precio mínimo de costo / 0,88.
 function derivarPrecios(m, moneda) {
   // `sumRates` y no `sum`: estos cuatro son PRECIOS UNITARIOS, no importes.
   // `sum` redondea al exponente de la moneda, y con eso un costo legítimo de
@@ -153,13 +172,31 @@ function derivarPrecios(m, moneda) {
   // ruta queda en cero. Me pasó al escribir esto, y lo detectó una prueba.
   const costoTotal = M.sumRates(CAMPOS_COSTO.map(c => m[c]), moneda);
   const venta = parseFloat((costoTotal / (1 - m.target_margin)).toFixed(6));
-  const minimo = parseFloat((costoTotal * RECARGO_MINIMO).toFixed(6));
+
+  // El mínimo autorizado se despeja del margen MÍNIMO del tipo de operación.
+  const codigoTipo = m.operation_terms_code || "VENTA_PRODUCTO";
+  const tipo = OT.porCodigo(codigoTipo);
+  if (!tipo) {
+    // No se inventa un mínimo. Sin condiciones comerciales para el tipo, la
+    // entrada de matriz no se puede autorizar: dejarla pasar con un mínimo
+    // supuesto es volver al 1 % con otro nombre.
+    throw new Error(
+      `No hay condiciones comerciales activas para el tipo de operación ` +
+      `"${codigoTipo}". Un usuario autorizado tiene que agregarlo en ` +
+      `Condiciones Comerciales antes de crear precios para él.`);
+  }
+  const margenMin = Number(tipo.margin_min_pct) || 0;
+  const minimo = parseFloat((costoTotal / (1 - margenMin / 100)).toFixed(6));
+
   if (!Number.isFinite(venta) || !Number.isFinite(minimo)) {
     // No debería ocurrir con la validación delante, pero si ocurre es mejor
     // que se caiga que guardar Infinity como el precio autorizado de una ruta.
     throw new Error(`Precio derivado no finito (venta ${venta}, mínimo ${minimo})`);
   }
-  return { costoTotal, venta, minimo };
+  return { costoTotal, venta, minimo,
+           tipo: tipo.code, margen_minimo_pct: margenMin,
+           objetivo: tipo.margin_target_min_pct == null ? null
+             : { desde: tipo.margin_target_min_pct, hasta: tipo.margin_target_max_pct } };
 }
 
 router.post("/price-matrix", crear70, (req, res) => {
@@ -169,6 +206,9 @@ router.post("/price-matrix", crear70, (req, res) => {
       incoterm = "CIF", currency = "USD", unit = "kg",
       base_cost, freight_cost = 0, insurance_cost = 0, operational_cost = 0,
       target_margin = 0.15, valid_from, valid_until,
+      // GOS-27 · De qué tipo de operación es esta entrada. De ahí sale el
+      // margen mínimo que la autoriza. Por omisión, venta de producto.
+      operation_terms_code = "VENTA_PRODUCTO",
     } = req.body;
 
     if (!origin_country || !destination_country || base_cost == null) {
@@ -177,9 +217,21 @@ router.post("/price-matrix", crear70, (req, res) => {
     if (!VALID_INCOTERMS.includes(incoterm)) {
       return res.status(400).json({ error: `Incoterm inválido. Válidos: ${VALID_INCOTERMS.join(", ")}` });
     }
-    const campos = { base_cost, freight_cost, insurance_cost, operational_cost, target_margin };
+    const campos = { base_cost, freight_cost, insurance_cost, operational_cost,
+                     target_margin, operation_terms_code };
     const malo = validarMatriz(campos);
     if (malo) return res.status(400).json({ error: malo });
+
+    // El tipo tiene que existir y estar activo ANTES de insertar: si no, la
+    // entrada queda sin margen mínimo que la autorice y `derivarPrecios`
+    // lanzaría después, desde otra pantalla.
+    if (!OT.porCodigo(operation_terms_code)) {
+      return res.status(400).json({
+        error: `No hay condiciones comerciales activas para "${operation_terms_code}".`,
+        code: "TIPO_OPERACION_DESCONOCIDO",
+        disponibles: OT.listar().map(t => t.code),
+      });
+    }
 
     // Backend calculates sale_price and min_authorized_price — never from client
     const { venta: sale_price, minimo: min_authorized_price } = derivarPrecios(campos, currency);
@@ -188,15 +240,17 @@ router.post("/price-matrix", crear70, (req, res) => {
       INSERT INTO commercial_price_matrix
         (product_id, product_code, origin_country, destination_country, incoterm,
          currency, unit, base_cost, freight_cost, insurance_cost, operational_cost,
-         target_margin, min_authorized_price, sale_price, valid_from, valid_until, created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         target_margin, min_authorized_price, sale_price, valid_from, valid_until, created_by,
+         operation_terms_code)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       product_id || null, product_code || null, origin_country, destination_country, incoterm,
       currency, unit, base_cost, freight_cost || 0, insurance_cost || 0, operational_cost || 0,
       target_margin, min_authorized_price, sale_price,
       valid_from || new Date().toISOString().slice(0, 10),
       valid_until || null,
-      req.user.username
+      req.user.username,
+      operation_terms_code
     );
 
     const matrix = db.prepare("SELECT * FROM commercial_price_matrix WHERE id = ?").get(result.lastInsertRowid);
@@ -218,7 +272,8 @@ router.patch("/price-matrix/:id", editar70, (req, res) => {
 
     const allowed = ["origin_country","destination_country","incoterm","currency","unit",
                      "base_cost","freight_cost","insurance_cost","operational_cost",
-                     "target_margin","valid_from","valid_until","status","product_id","product_code"];
+                     "target_margin","valid_from","valid_until","status","product_id","product_code",
+                     "operation_terms_code"];
     const sets = [], params = [];
     for (const key of allowed) {
       if (req.body[key] !== undefined) { sets.push(`${key} = ?`); params.push(req.body[key]); }
@@ -236,6 +291,16 @@ router.patch("/price-matrix/:id", editar70, (req, res) => {
     const merged = { ...existing, ...req.body };
     const malo = validarMatriz(merged);
     if (malo) return res.status(400).json({ error: malo });
+
+    if (req.body.operation_terms_code !== undefined &&
+        !OT.porCodigo(req.body.operation_terms_code)) {
+      return res.status(400).json({
+        error: `No hay condiciones comerciales activas para ` +
+               `"${req.body.operation_terms_code}".`,
+        code: "TIPO_OPERACION_DESCONOCIDO",
+        disponibles: OT.listar().map(t => t.code),
+      });
+    }
 
     const { venta: sale_price, minimo: min_authorized_price } =
       derivarPrecios(merged, merged.currency);

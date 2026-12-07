@@ -212,6 +212,9 @@ app.use("/management",         mgmtCoreRouter);
 app.use("/agro",               agroRouter);
 app.use("/livestock",          livestockRouter);
 app.use("/authority",          authorityRouter);
+// GOS-27 · Condiciones comerciales por tipo de operación: margen mínimo,
+// anticipos, reserva y tiempos de pago, configurables por el dueño.
+app.use("/operation-terms", require("./routes/operation-terms"));
 
 // Serve React frontend
 const DIST = path.join(__dirname, "public");

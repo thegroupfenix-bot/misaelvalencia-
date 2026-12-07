@@ -3313,6 +3313,13 @@ require("./schema/authority")(db, safeAlter);
 // tabla mide cuál de los dos ejes decide cada petición, porque cerrar la
 // puerta del nivel le quita el acceso a roles concretos y eso no se adivina.
 require("./schema/permissionAxis")(db, safeAlter);
+
+// ─── GOS-27 · Condiciones comerciales por tipo de operación ──────────────────
+// El mínimo autorizado estaba como "costo + 1 %" en el código. El dueño
+// corrigió: el mínimo es el MARGEN del negocio y va del 8 al 12 % según qué se
+// esté armando, más anticipos, reserva y tiempos de pago por tipo. Y pidió
+// poder agregar tipos nuevos sin que nadie toque código, así que es una tabla.
+require("./schema/operationTerms")(db, safeAlter);
 db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description, mythic_name, mythic_meaning)
   VALUES ('authority','Autorizaciones','ti-gavel','CORE',16,40,
           'Autoridad por área, cadena de aprobación con escalamiento y solicitudes que nacen fuera del sistema',
