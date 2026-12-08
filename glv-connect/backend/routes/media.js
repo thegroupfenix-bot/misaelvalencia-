@@ -70,11 +70,37 @@ function validateUploadSecurity(buffer, mimetype, originalname) {
   const ext = path.extname(originalname).toLowerCase();
 
   if (mimetype === "image/svg+xml" || ext === ".svg") {
-    // Scan first 4096 bytes for dangerous SVG patterns
-    const sample = buffer.slice(0, 4096).toString("utf8");
-    if (/<script/i.test(sample))     return { ok: false, reason: "SVG contains <script> tag" };
-    if (/javascript:/i.test(sample)) return { ok: false, reason: "SVG contains javascript: URI" };
-    if (/on\w+\s*=/i.test(sample))   return { ok: false, reason: "SVG contains inline event handler" };
+    // GOS-46 · Se escanea el ARCHIVO COMPLETO, no los primeros 4096 bytes.
+    //
+    // Miraba `buffer.slice(0, 4096)`. Comprobado contra el código tal como
+    // estaba: un comentario de relleno de 4200 caracteres y el guion detrás
+    // devolvía `{ok: true}`. Lo mismo con un `onload=`.
+    //
+    // ESTO ES EL CONTROL SECUNDARIO Y HAY QUE SABERLO
+    //
+    // Una lista negra sobre SVG no se puede ganar: entidades XML, CDATA,
+    // `<use href="data:...">`, `<foreignObject>`, atributos con saltos de
+    // línea en medio. Escanear todo el archivo cierra lo que se conoce, no la
+    // clase. La clase la cierra `aplicarCabecerasDeArchivo`, que le quita al
+    // archivo la capacidad de ejecutarse pase lo que pase con su contenido.
+    //
+    // Se mantiene igual porque rechazar en la puerta es mejor que servir algo
+    // neutralizado: lo segundo depende de que el navegador respete la CSP, y
+    // además un SVG con un guion adentro es casi siempre un ataque y vale
+    // avisarlo a quien lo subió.
+    const texto = buffer.toString("utf8");
+    if (/<script/i.test(texto))         return { ok: false, reason: "SVG contains <script> tag" };
+    if (/javascript:/i.test(texto))     return { ok: false, reason: "SVG contains javascript: URI" };
+    // `[\s/]` y no solo `\s`: los navegadores aceptan `<svg/onload=x>` con la
+    // barra como separador de atributo, así que exigir espacio dejaría pasar
+    // justo la variante que se usa para evadir filtros.
+    if (/[\s/]on\w+\s*=/i.test(texto))  return { ok: false, reason: "SVG contains inline event handler" };
+    // `<foreignObject>` mete HTML dentro del SVG, que es el camino corto para
+    // todo lo anterior sin usar ninguna de las tres palabras de arriba.
+    if (/<foreignObject/i.test(texto))  return { ok: false, reason: "SVG contains <foreignObject>" };
+    // Una entidad o una referencia externa: la puerta de XXE y de traer el
+    // guion de otro archivo.
+    if (/<!ENTITY|<!DOCTYPE[^>]*\[/i.test(texto)) return { ok: false, reason: "SVG declares XML entities" };
     return { ok: true, reason: null };
   }
 
@@ -98,8 +124,98 @@ function validateUploadSecurity(buffer, mimetype, originalname) {
   return { ok: true, reason: null };
 }
 
-// Blocked extensions (server-side executables and scripts)
-const BLOCKED_EXTENSIONS = new Set([".exe",".dll",".bat",".cmd",".scr",".vbs",".js",".msi",".com",".pif",".jar",".sh",".ps1"]);
+// ─── GOS-46 · Servir un archivo subido sin que pueda ejecutarse ─────────────
+//
+// Esto es el control PRINCIPAL del hallazgo bloqueante, y el escaneo del
+// contenido es el secundario. El orden importa y vale explicarlo:
+//
+// El escaneo buscaba `<script`, `javascript:` y `on\w+=` en los primeros 4096
+// bytes de un SVG. Dos problemas:
+//
+//   1. 4096 bytes. Un comentario de relleno y el guion detrás pasaba.
+//      Comprobado: `<svg><!-- 4200 caracteres --><script>...</script></svg>`
+//      devolvía `{ok: true}`.
+//   2. Aunque se escanee el archivo completo, una lista negra sobre SVG es una
+//      carrera que se pierde: entidades XML, CDATA, `<use href="data:...">`,
+//      `<foreignObject>`, atributos con espacios o saltos de línea en medio.
+//      Alargar la lista no cierra la clase.
+//
+// Lo que SÍ cierra la clase es quitarle al archivo la capacidad de ejecutarse,
+// pase lo que pase con su contenido:
+//
+//   nosniff      el navegador no adivina el tipo. Sin esto, un archivo servido
+//                como binario pero que PARECE HTML se interpreta como HTML.
+//   CSP sandbox  un documento servido con `default-src 'none'; sandbox` no
+//                ejecuta guion, no carga nada y no tiene origen propio. Un SVG
+//                así se sigue viendo como imagen y no corre código.
+//   frame-ancestors  nadie lo mete en un marco para engañar a un usuario.
+//   Disposition  lo que no es imagen ni PDF se descarga en vez de mostrarse.
+//
+// Con esas cuatro, un SVG o un HTML malicioso que se cuele por el filtro de
+// subida sigue siendo inofensivo. Es defensa en profundidad de verdad: no dos
+// listas negras, sino un control que no depende de adivinar el ataque.
+
+// Tipos que el navegador puede MOSTRAR sin peligro cuando además va con
+// nosniff y la CSP de sandbox. El SVG entra porque la CSP lo neutraliza; sin
+// la CSP no debería estar acá.
+const TIPOS_MOSTRABLES = new Set([
+  "image/jpeg", "image/png", "image/webp", "image/gif", "image/svg+xml",
+  "application/pdf",
+  "video/mp4", "video/quicktime",
+]);
+
+function aplicarCabecerasDeArchivo(res, tipoDeclarado, nombre = null) {
+  const limpio = String(tipoDeclarado || "").split(";")[0].trim().toLowerCase();
+  const mostrable = TIPOS_MOSTRABLES.has(limpio);
+
+  res.setHeader("Content-Type", mostrable ? limpio : "application/octet-stream");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Content-Security-Policy",
+    "default-src 'none'; style-src 'unsafe-inline'; img-src data:; " +
+    "sandbox; frame-ancestors 'none'");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "no-referrer");
+
+  // El nombre va entre comillas y sin saltos de línea: un nombre de archivo con
+  // CR o LF adentro partiría la cabecera en dos e inyectaría las que quisiera.
+  const seguro = nombre
+    ? String(nombre).replace(/[\r\n"\\]/g, "_").slice(0, 120)
+    : null;
+  const disp = mostrable ? "inline" : "attachment";
+  res.setHeader("Content-Disposition",
+    seguro ? `${disp}; filename="${seguro}"` : disp);
+}
+
+// GOS-46 · Lo que el negocio sube de verdad, y nada más.
+//
+// Salió de las categorías que el propio Media Center declara más abajo —fotos
+// de producto, certificados halal y sanitarios, documentos de operación,
+// logos y plantillas de marca, video de cargue— y de los tipos que el filtro
+// viejo ya aceptaba a propósito (.psd, .ai para diseño; .zip para entregas).
+//
+// Si falta uno, se agrega acá con su motivo. Es una línea de trabajo; un
+// archivo ejecutándose en el origen de la aplicación es robo de sesión.
+const EXTENSIONES_PERMITIDAS = new Set([
+  // Imagen
+  ".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg",
+  // Documento
+  ".pdf",
+  // Video de operación (cargue, inspección)
+  ".mp4", ".mov",
+  // Diseño y entregas
+  ".psd", ".ai", ".zip",
+]);
+
+// Se conserva la lista negra ADEMÁS de la blanca, y no es redundancia inútil:
+// si algún día alguien amplía la blanca sin pensarlo, estas siguen cerradas.
+// Cuesta una línea y cubre el error humano más probable.
+const BLOCKED_EXTENSIONS = new Set([
+  ".exe",".dll",".bat",".cmd",".scr",".vbs",".js",".mjs",".msi",".com",".pif",
+  ".jar",".sh",".ps1",
+  // Las que faltaban y por las que entraba el ataque:
+  ".html",".htm",".xhtml",".xht",".shtml",".svgz",".xml",".xsl",".xslt",
+  ".phtml",".php",".asp",".aspx",".jsp",".cgi",
+]);
 
 // Allowed mime types — GOS-07A: images, docs, video, design, archives
 const ALLOWED_MIMES = new Set([
@@ -116,12 +232,50 @@ const ALLOWED_MIMES = new Set([
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 50 * 1024 * 1024 },
+  // GOS-46 · El filtro pasa de lista negra a lista BLANCA de extensiones.
+  //
+  // EL DEFECTO
+  //
+  // Eran dos listas independientes: una negra de extensiones y una blanca de
+  // tipos MIME. Y la blanca contenía `application/octet-stream`, que es «un
+  // binario cualquiera»: un comodín. Como la lista negra no tenía `.html`, el
+  // resultado era que esto pasaba el filtro completo:
+  //
+  //   pagina.html   declarado application/octet-stream   -> PASA
+  //   x.xhtml       declarado application/octet-stream   -> PASA
+  //   logo.svgz     declarado application/octet-stream   -> PASA
+  //   x.mjs         declarado application/octet-stream   -> PASA
+  //
+  // Comprobado contra el código tal como estaba. Con el proxy reflejando el
+  // Content-Type del almacenamiento, un `.html` subido así se servía como HTML
+  // desde el origen de la aplicación. No hacía falta ningún truco con SVG.
+  //
+  // POR QUÉ LISTA BLANCA Y NO UNA LISTA NEGRA MÁS LARGA
+  //
+  // Agregar `.html`, `.htm`, `.xhtml`, `.svgz`, `.mjs` cerraría estos cinco y
+  // dejaría abiertos los que no se me ocurran hoy. Una lista negra tiene que
+  // acertar en todo; una blanca solo tiene que nombrar lo que el negocio sube.
+  // El que falta se nota al primer intento y se agrega; el que sobra en una
+  // lista negra no se nota nunca.
+  //
+  // El tipo MIME lo declara el navegador y no se puede creer, así que se exige
+  // que la EXTENSIÓN esté permitida. El contenido real lo comprueba
+  // `validateUploadSecurity` con los bytes, y las cabeceras de
+  // `aplicarCabecerasDeArchivo` lo neutralizan al servirlo.
   fileFilter(_req, file, cb) {
     const ext = path.extname(file.originalname).toLowerCase();
-    if (BLOCKED_EXTENSIONS.has(ext)) return cb(new Error(`Extensión bloqueada: ${ext}`), false);
-    if (ALLOWED_MIMES.has(file.mimetype)) return cb(null, true);
-    if ([".psd",".ai",".zip",".mp4",".mov"].includes(ext)) return cb(null, true);
-    cb(new Error(`Tipo de archivo no permitido: ${file.mimetype}`), false);
+    if (!ext) {
+      return cb(new Error("El archivo tiene que traer extensión"), false);
+    }
+    if (BLOCKED_EXTENSIONS.has(ext)) {
+      return cb(new Error(`Extensión bloqueada: ${ext}`), false);
+    }
+    if (!EXTENSIONES_PERMITIDAS.has(ext)) {
+      return cb(new Error(
+        `Extensión no permitida: ${ext}. Permitidas: ` +
+        [...EXTENSIONES_PERMITIDAS].join(" ")), false);
+    }
+    cb(null, true);
   },
 });
 
@@ -551,13 +705,31 @@ router.get("/proxy", requireMediaAccess, async (req, res) => {
   } catch {
     return res.status(400).json({ error: "Invalid url encoding" });
   }
-  let configuredHost = null;
-  try { configuredHost = process.env.R2_PUBLIC_URL ? new URL(process.env.R2_PUBLIC_URL).hostname : null; } catch {}
-  const isR2Host = target.hostname.endsWith(".r2.dev") || target.hostname.endsWith(".r2.cloudflarestorage.com");
-  const isAllowedHost = target.protocol === "https:" && (target.hostname === configuredHost || isR2Host);
-  if (!isAllowedHost) {
-    console.warn("[proxy] Blocked URL — host not allowlisted:", target.hostname);
-    return res.status(403).json({ error: "URL not from allowed domain" });
+  // GOS-46 · El permiso de host sale de `r2.hostsPublicos()`, que lo deriva de
+  // la misma configuración con la que el sistema ARMA sus URLs.
+  //
+  // Antes decía:
+  //
+  //   const isR2Host = target.hostname.endsWith(".r2.dev") ||
+  //                    target.hostname.endsWith(".r2.cloudflarestorage.com");
+  //
+  // Esos sufijos son de Cloudflare, no de GLV. Cualquiera abre un bucket ahí,
+  // sube `pagina.html` y pide `/media/proxy?url=https://suyo.r2.dev/pagina.html`:
+  // el servidor se lo traía y lo servía desde el origen de la aplicación con el
+  // Content-Type que el atacante pusiera. Robo de sesión sin subir nada a GLV.
+  const permitidos = r2.hostsPublicos();
+  if (permitidos.size === 0) {
+    // Falla cerrado. Sin almacenamiento configurado no hay nada legítimo que
+    // traer, y dejarlo abierto convierte el proxy en un traedor de lo que sea.
+    return res.status(503).json({ error: "STORAGE_NOT_CONFIGURED" });
+  }
+  const hostPermitido = target.protocol === "https:" && permitidos.has(target.hostname);
+  if (!hostPermitido) {
+    console.warn("[proxy] Host no permitido:", target.hostname);
+    return res.status(403).json({ error: "URL not from allowed domain",
+      detail: "El proxy solo trae archivos del almacenamiento configurado de " +
+              "este sistema. Un sufijo compartido como .r2.dev no basta: " +
+              "cualquiera puede tener un bucket ahí." });
   }
   console.log("[proxy] Fetching R2 asset:", target.hostname);
   try {
@@ -568,9 +740,23 @@ router.get("/proxy", requireMediaAccess, async (req, res) => {
         res.status(upstream.statusCode || 502).json({ error: "Upstream error" });
         return;
       }
-      const ct = upstream.headers["content-type"] || "application/octet-stream";
-      res.setHeader("Content-Type", ct);
-      res.setHeader("Cache-Control", "public, max-age=3600");
+      // GOS-46 · El Content-Type NO se refleja: se traduce contra una lista.
+      //
+      // EL DEFECTO
+      //
+      // Decía `upstream.headers["content-type"]` y lo pasaba tal cual. Quien
+      // controlara el archivo controlaba con qué tipo lo servía el ORIGEN DE LA
+      // APLICACIÓN, donde vive la cookie de sesión. `text/html` o
+      // `image/svg+xml` ahí es ejecución de guion con la sesión de quien abra:
+      // el atacante le lee la cartera de clientes, concede permisos, lo que el
+      // nivel de la víctima alcance.
+      //
+      // Un tipo que no esté en la lista no se bloquea: se sirve como binario
+      // para descargar. Bloquearlo rompería un archivo legítimo con un tipo
+      // raro, y lo que hay que quitar no es el archivo, es su capacidad de
+      // ejecutarse.
+      aplicarCabecerasDeArchivo(res, upstream.headers["content-type"]);
+      res.setHeader("Cache-Control", "private, max-age=3600");
       upstream.pipe(res);
     });
     upstreamRequest.on("timeout", () => upstreamRequest.destroy(new Error("Upstream timeout")));

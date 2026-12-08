@@ -155,6 +155,49 @@ app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 app.use(cookieParser());
 app.set("trust proxy", 1);
 
+// ─── GOS-46 · Cabeceras de seguridad ────────────────────────────────────────
+//
+// No había ninguna en todo el servidor: ni `nosniff`, ni CSP, ni protección de
+// marco. Lo encontró el auditor de seguridad y lo verifiqué.
+//
+// POR QUÉ A MANO Y NO CON `helmet`
+//
+// `helmet` es lo normal y haría esto en una línea. Son cinco cabeceras, y
+// escribirlas acá deja a la vista QUÉ se puso y por qué, que es lo que alguien
+// va a necesitar leer el día que una de ellas rompa una pantalla. Una
+// dependencia más también es una decisión que no me toca tomar sola; si el
+// dueño la prefiere, el cambio es de cinco líneas.
+//
+// POR QUÉ NO HAY CSP ESTRICTA PARA LA APLICACIÓN, Y HAY QUE DECIRLO
+//
+// Una CSP sobre la aplicación de una sola página es lo que de verdad cerraría
+// el XSS reflejado, pero una CSP mal puesta deja la pantalla en blanco sin
+// decir por qué, y este sistema ya tuvo cuatro defectos de pantalla en blanco.
+// Ponerla a ciegas sería romper lo que funciona.
+//
+// Lo que sí está cerrado es el camino por donde el ataque entraba de verdad:
+// el archivo subido, que se sirve con `default-src 'none'; sandbox` en
+// `routes/media.js`. Eso es específico, verificable y no rompe nada.
+//
+// La CSP de la aplicación queda como trabajo aparte: hay que inventariar de
+// dónde carga guion y estilo el frontend, montarla primero en modo de solo
+// reporte y leer lo que reporta. Es media jornada, no cinco líneas.
+app.use((_req, res, next) => {
+  // El navegador no adivina el tipo del contenido. Es la cabecera que impide
+  // que algo servido como binario se interprete como HTML.
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  // Nadie mete esta aplicación en un marco: ni para engañar a un usuario con
+  // clics encima de otra pantalla, ni para leerla desde otro sitio.
+  res.setHeader("X-Frame-Options", "DENY");
+  // La URL de esta aplicación lleva ids de cliente y de operación en la ruta.
+  // Sin esto se van en el `Referer` a cualquier sitio al que alguien haga clic.
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  // Ni cámara, ni micrófono, ni ubicación: esta aplicación no usa ninguno, y
+  // declararlo quita la vía por si un guion ajeno llega a correr.
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  next();
+});
+
 // Health check first — before all other routes
 app.get("/health", (_req, res) => {
   let dbInfo = {};

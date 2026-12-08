@@ -39,6 +39,39 @@ function buildPublicUrl(key) {
   return `https://${R2_BUCKET_NAME}.${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com/${key}`;
 }
 
+// GOS-46 · Los hostnames que ESTE sistema puede producir, derivados de la misma
+// configuración con la que `buildPublicUrl` los arma.
+//
+// EL DEFECTO QUE ESTO CIERRA
+//
+// `GET /media/proxy` tenía su propia lista, escrita a mano, y aceptaba
+// CUALQUIER host que terminara en `.r2.dev` o `.r2.cloudflarestorage.com`:
+//
+//   const isR2Host = target.hostname.endsWith(".r2.dev") || ...
+//
+// Esos sufijos no son de GLV: son de Cloudflare, y cualquiera abre un bucket
+// ahí en cinco minutos. Así que el proxy traía el archivo de un atacante y lo
+// servía desde el origen de la aplicación, con el Content-Type que el atacante
+// quisiera. No hacía falta subir nada a GLV.
+//
+// Se deriva de `buildPublicUrl` a propósito, en vez de poner otra lista: este
+// sistema ya se quemó hoy con siete copias de una condición y el arreglo
+// llegando a una. Si mañana cambia cómo se arman las URLs, el permiso del
+// proxy cambia con ellas y no se queda atrás.
+function hostsPublicos() {
+  const hosts = new Set();
+  // Se le pide una URL de ejemplo al mismo constructor y se le saca el host.
+  try { hosts.add(new URL(buildPublicUrl("x")).hostname); } catch {}
+  // Y las variantes que la configuración declara por separado.
+  if (R2_PUBLIC_DOMAIN) {
+    try { hosts.add(new URL(`https://${R2_PUBLIC_DOMAIN}`).hostname); } catch {}
+  }
+  if (process.env.R2_PUBLIC_URL) {
+    try { hosts.add(new URL(process.env.R2_PUBLIC_URL).hostname); } catch {}
+  }
+  return hosts;
+}
+
 // Cloudflare REST API endpoint for an R2 object
 function cfObjectUrl(key) {
   // key may contain slashes — encode only path segments, not slashes
@@ -277,4 +310,4 @@ async function listObjects(prefix = "", maxTotal = 20000) {
   return all;
 }
 
-module.exports = { uploadObject, deleteObject, getSignedDownloadUrl, isConfigured, authMode, ping, rewriteToPublicUrl, listObjects, buildPublicUrl, R2_BUCKET_NAME };
+module.exports = { uploadObject, deleteObject, getSignedDownloadUrl, isConfigured, authMode, ping, rewriteToPublicUrl, listObjects, buildPublicUrl, hostsPublicos, R2_BUCKET_NAME };
