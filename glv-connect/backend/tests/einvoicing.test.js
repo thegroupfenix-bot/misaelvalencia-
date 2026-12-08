@@ -932,3 +932,72 @@ test("registrar el número del proveedor lo guarda y deja evento", () => {
     "SELECT COUNT(*) n FROM fe_events WHERE document_id = ?").get(d.id).n;
   assert.ok(ev >= 1);
 });
+
+// ─── GOS-77 · El total del documento, con el motor de dinero ────────────────
+//
+// EL DEFECTO, MEDIDO
+//
+// El total era `round(t.total - (Number(withholdings) || 0))`, con `round`
+// fijo en DOS decimales. El subtotal, los impuestos y la retención ya pasaban
+// cada uno por el motor —eso lo arregló el defecto 60— y la ÚLTIMA operación,
+// la que produce el número que se transmite, volvía a coma flotante:
+//
+//   total 4,125 − retención 1,001  ->  crudo 3,12    correcto 3,124
+//
+// O sea el total de la factura pierde un dígito. Misma clase que el defecto 60
+// y que GOS-76 en la tarifa portuaria: el motor en todos los pasos menos el
+// último.
+
+test("una factura en moneda de TRES decimales no pierde un dígito en el total", () => {
+  // `money.js` maneja cuatro monedas de tres decimales —dinar kuwaití,
+  // bareiní, omaní y jordano— y son las de la expansión MENA que está en la
+  // cola. No hay lista blanca de monedas en este módulo, así que es alcanzable.
+  const r = mkDoc({
+    currency: "KWD", exchangeRate: 13500,
+    lines: [{ description: "Manejo", quantity: 3, unit_price: 1.375, tax_rate: 0 }],
+    withholdings: "1.001",
+  });
+  assert.ok(r.ok, JSON.stringify(r));
+
+  const doc = db.prepare("SELECT subtotal, withholdings, total FROM fe_documents WHERE id = ?")
+    .get(r.id);
+  assert.equal(doc.subtotal, 4.125);
+  assert.equal(doc.withholdings, 1.001);
+  assert.equal(doc.total, 3.124,
+    "redondeó a dos decimales el total de una moneda que tiene tres: " +
+    `guardó ${doc.total}`);
+});
+
+test("una factura SIN decimales no guarda medio yen en el total", () => {
+  const r = mkDoc({
+    currency: "JPY", exchangeRate: 28,
+    lines: [{ description: "Manejo", quantity: 7, unit_price: 120.5, tax_rate: 0 }],
+  });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(db.prepare("SELECT total FROM fe_documents WHERE id = ?").get(r.id).total, 844);
+});
+
+test("la factura en pesos sigue dando exactamente lo que daba", () => {
+  // Lo que protege a lo que ya funcionaba: el caso de todos los días no se
+  // mueve ni un centavo. Diez toneladas a 100.000 con IVA del 19 % son
+  // 1.190.000, menos 25.000 de retención son 1.165.000.
+  const r = mkDoc({
+    lines: [{ description: "Urea granular", quantity: 10, unit_price: 100000, tax_rate: 19 }],
+    withholdings: 25000,
+  });
+  assert.ok(r.ok, JSON.stringify(r));
+  const doc = db.prepare("SELECT subtotal, taxes, total FROM fe_documents WHERE id = ?")
+    .get(r.id);
+  assert.equal(doc.subtotal, 1000000);
+  assert.equal(doc.taxes, 190000);
+  assert.equal(doc.total, 1165000);
+});
+
+test("sin retención el total es el total, no el total menos cero mal redondeado", () => {
+  const r = mkDoc({
+    currency: "KWD", exchangeRate: 13500,
+    lines: [{ description: "Manejo", quantity: 3, unit_price: 1.375, tax_rate: 0 }],
+  });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(db.prepare("SELECT total FROM fe_documents WHERE id = ?").get(r.id).total, 4.125);
+});

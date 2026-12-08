@@ -556,7 +556,38 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
 
   const t = computeTotals(lines, currency);
   if (t.ok === false) return t;
-  const total = round(t.total - (Number(withholdings) || 0));
+  // ─── GOS-77 · El total del documento se resta con el motor de dinero ──────
+  //
+  // Era `round(t.total - (Number(withholdings) || 0))`, con `round` fijo en DOS
+  // decimales. El subtotal, los impuestos y la retención ya pasan cada uno por
+  // el motor —eso lo arregló el defecto 60— y la ÚLTIMA operación, la que
+  // produce el número que se transmite, volvía a coma flotante y a dos
+  // decimales.
+  //
+  // Medido, con una moneda de tres decimales:
+  //
+  //   total 4,125 − retención 1,001  ->  crudo 3,12    motor 3,124
+  //
+  // O sea el total de la factura pierde un dígito. `money.js` maneja cuatro
+  // monedas de tres decimales —dinar kuwaití, bareiní, omaní y jordano— y dos
+  // sin decimales, y son las de la expansión MENA que está en la cola.
+  //
+  // Y ERA MÁS ANCHO DE LO QUE PARECÍA: no hacía falta retención.
+  //
+  // `round(4.125 - 0)` también daba 4,13. Al comprobar las pruebas contra el
+  // código viejo, la que falló además de la de la retención fue la del
+  // documento SIN retención: el total de TODA factura en una moneda de tres
+  // decimales estaba mal, no solo el de las que llevan retención. Lo supe
+  // porque corrí las pruebas nuevas contra la línea anterior antes de darla
+  // por arreglada, y no por haberlo razonado.
+  //
+  // Es la misma clase del defecto 60 y la misma que GOS-76 cerró en la tarifa
+  // portuaria: el motor puesto en todos los pasos menos el último. Un total
+  // que no es reproducible es un problema con la autoridad tributaria, no de
+  // estética.
+  const total = M.toDecimal(M.sub(
+    M.fromDecimal(t.total, currency),
+    M.fromDecimal(Number(withholdings) || 0, currency)));
 
   // ─── GOS-40 · Una nota crédito no puede devolver más de lo facturado ──────
   //
