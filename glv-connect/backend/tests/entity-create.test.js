@@ -325,10 +325,19 @@ test("ninguna alta acepta undefined como cuerpo", () => {
 // valor ("dos millones por adelantado"), y cuál manda es una regla del negocio
 // que nadie me ha dicho. Se reconcilia, que funciona bajo las dos lecturas.
 
+// GOS-81 · El despacho nace con su EMPRESA, la del usuario 1 que estas
+// pruebas usan como autor.
+//
+// Sembraba `created_by = 1` y ninguna empresa, y pasaba porque `createAdvance`
+// no comprobaba el despacho. Al hacer que lo compruebe —como ya hacía
+// `createIssue`— cuatro pruebas de este archivo se pusieron rojas y mostraron
+// que sembraban una fila que el sistema no puede crear.
 function despachoParaAnticipo(codigo) {
+  const org = db.prepare("SELECT organization_id FROM users WHERE id = 1")
+    .get()?.organization_id ?? null;
   return db.prepare(
-    "INSERT INTO ct_dispatches (dispatch_code,state,created_by) VALUES (?,?,1)")
-    .run(codigo, "CREADO").lastInsertRowid;
+    "INSERT INTO ct_dispatches (dispatch_code,state,created_by,organization_id) VALUES (?,?,1,?)")
+    .run(codigo, "CREADO", org).lastInsertRowid;
 }
 const anticipoBase = (dispatchId) => ({
   dispatch_id: dispatchId, carrier_name: "Transportes de prueba", concept: "Flete",

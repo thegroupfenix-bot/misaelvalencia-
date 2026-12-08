@@ -360,9 +360,47 @@ function createAdvance(b = {}, userId = null) {
     advancePct = pctDado;
   }
 
+  // ─── GOS-81 · El despacho del anticipo se COMPRUEBA, como en la novedad ───
+  //
+  // EL DEFECTO, PROBADO, Y ESTABA EN EL MISMO ARCHIVO QUE SU CONTRAEJEMPLO
+  //
+  // `dispatch_id` entraba tal como lo mandaba el cliente. Medido:
+  //
+  //   anticipo de Ana sobre el despacho de Beto  ->  ok: true
+  //   novedad  de Ana sobre el MISMO despacho    ->  DESPACHO_NO_EXISTE
+  //
+  // `createIssue`, cincuenta líneas más abajo, comprueba el despacho con el
+  // filtro de empresa; `createAdvance` no. Dos funciones del mismo archivo,
+  // colgando de la misma tabla, con dos conductas distintas: es la misma
+  // clase que GOS-74 cerró con las cinco copias del filtro.
+  //
+  // QUÉ COSTABA
+  //
+  // El anticipo queda a nombre de la empresa de quien lo crea, así que la otra
+  // empresa no lo ve. El daño es que una empresa registra un anticipo de caja
+  // contra un flete que no es suyo: la reconciliación de «qué anticipos hay
+  // contra este despacho» queda falsa en las dos empresas, y la legalización
+  // se haría contra el viaje equivocado.
+  //
+  // SIGUE SIENDO OPCIONAL, QUE ES POR LO QUE LA COLUMNA ES NULA
+  //
+  // Un anticipo de combustible se pide antes de que exista el despacho. Lo que
+  // no puede es venir y apuntar al despacho de otra empresa.
+  let despachoVerificado = null;
+  if (b.dispatch_id !== undefined && b.dispatch_id !== null && b.dispatch_id !== "") {
+    const a = filtroDeUsuario(userId);
+    const d = db.prepare(
+      `SELECT id FROM ct_dispatches WHERE id = ? AND ${a.sql}`)
+      .get(b.dispatch_id, ...a.params);
+    // Mismo código que la novedad, para que quien lo reciba no tenga que
+    // aprender dos nombres para el mismo rechazo.
+    if (!d) return { ok: false, error: "DESPACHO_NO_EXISTE", dispatch_id: b.dispatch_id };
+    despachoVerificado = d.id;
+  }
+
   const code = nextCode("ct_advances", "advance_code", "ANT");
   const info = insertar("ct_advances", {
-    advance_code: code, dispatch_id: b.dispatch_id, carrier_id: b.carrier_id,
+    advance_code: code, dispatch_id: despachoVerificado, carrier_id: b.carrier_id,
     carrier_name: b.carrier_name, freight_value: b.freight_value,
     advance_pct: advancePct, advance_value: b.advance_value,
     concept: b.concept, payment_method: b.payment_method,

@@ -356,6 +356,30 @@ se quedan sin acceso.
 - **Estado:** anotado sin reparar. Escribirlo desde `/link` es tentador y de dos
   líneas, pero significa que una ruta de la columna vertebral empieza a
   actualizar tablas de otros ocho módulos, y eso hay que decidirlo.
+- **MEDIDO ADEMÁS (2026-12-08, GOS-81): nadie lo escribe Y NADIE LO LEE, y hay
+  cuatro altas que lo aceptan SIN COMPROBARLO.**
+
+  Buscando una clase de defecto —un hijo que apunta a un padre de otra empresa—
+  salió que `createDispatch`, `createLot`, `fxDeclarations.create` y
+  `serviceOrders.create` **sí aceptan `operation_id` del cuerpo** y lo guardan
+  tal cual, sin comprobar que esa operación sea de la empresa de quien crea.
+
+  Y el expediente —`dossier` en `services/operationSpine.js`— lee
+  `operation_stages`, `operation_evidence`, `operation_links` y `operation_log`,
+  pero **no lee `operation_id` de ninguna de las nueve tablas**. Así que hoy un
+  `operation_id` equivocado, o de otra empresa, no corrompe ninguna vista: está
+  inerte.
+
+  **Por eso no lo arreglé, y es una decisión deliberada:** comprobar una columna
+  que nadie lee es defender algo que no se usa, y el diseño de cómo se llena
+  —la pregunta de arriba— sigue abierto.
+
+  **PERO QUEDA DICHO PARA QUIEN CIERRE ESTE DEFECTO:** hay que comprobar el
+  alcance de `operation_id` EN EL MISMO COMMIT que empiece a escribirlo. Si no,
+  el vínculo nace con enlaces entre empresas desde el primer día, y entonces sí
+  corrompe el expediente. La forma correcta ya está escrita dos veces en
+  `services/entityCreate.js`: `createIssue` y `createAdvance` comprueban el
+  despacho con el filtro de empresa antes de colgarse de él.
 
 ### 18. El costeo de agro se calcula y se descarta — GRAVE
 

@@ -347,3 +347,57 @@ test("el cuerpo de la petición NO puede elegir con qué empresa se acota", asyn
     "el cuerpo eligió la empresa de Beto y el pesaje entró");
   assert.equal(r.body.error, "DISPATCH_NOT_FOUND");
 });
+
+// ─── GOS-81 · El anticipo no se cuelga del despacho de otra empresa ─────────
+
+test("un anticipo sobre el despacho de otra empresa se rechaza", () => {
+  // EL DEFECTO ESTABA EN EL MISMO ARCHIVO QUE SU CONTRAEJEMPLO
+  //
+  // `createIssue` comprobaba el despacho con el filtro de empresa;
+  // `createAdvance`, cincuenta líneas más arriba, lo tomaba tal como llegaba.
+  // Medido antes del arreglo:
+  //
+  //   anticipo de Ana sobre el despacho de Beto  ->  ok: true
+  //   novedad  de Ana sobre el MISMO despacho    ->  DESPACHO_NO_EXISTE
+  //
+  // El anticipo queda a nombre de quien lo crea, así que la otra empresa no lo
+  // ve. El daño es que una empresa registra un anticipo de caja contra un
+  // flete que no es suyo: la reconciliación de «qué anticipos hay contra este
+  // despacho» queda falsa en las dos, y la legalización se haría contra el
+  // viaje equivocado.
+  const dAjeno = despacho(BETO);
+
+  const r = ec.createAdvance({
+    dispatch_id: dAjeno, carrier_name: "Rápido Único",
+    freight_value: 2000000, advance_value: 600000, advance_pct: 30,
+    concept: "COMBUSTIBLE" }, ANA.id);
+
+  assert.equal(r.ok, false, JSON.stringify(r));
+  // El MISMO código que la novedad: quien lo recibe no tiene que aprender dos
+  // nombres para el mismo rechazo.
+  assert.equal(r.error, "DESPACHO_NO_EXISTE");
+
+  assert.equal(db.prepare("SELECT COUNT(*) c FROM ct_advances WHERE dispatch_id = ?")
+    .get(dAjeno).c, 0, "quedó un anticipo colgado del despacho ajeno");
+});
+
+test("y un anticipo SIN despacho sigue siendo válido", () => {
+  // Es por lo que la columna es nula: un anticipo de combustible se pide antes
+  // de que el despacho exista. Comprobar no puede volverse exigir.
+  const r = ec.createAdvance({
+    carrier_name: "Rápido Único", freight_value: 1000000,
+    advance_value: 300000, advance_pct: 30, concept: "COMBUSTIBLE" }, ANA.id);
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(db.prepare("SELECT dispatch_id FROM ct_advances WHERE id = ?")
+    .get(r.id).dispatch_id, null);
+});
+
+test("sobre su propio despacho sí se cuelga", () => {
+  const d = despacho(BETO);
+  const r = ec.createAdvance({
+    dispatch_id: d, carrier_name: "Rápido Único", freight_value: 2000000,
+    advance_value: 600000, advance_pct: 30, concept: "COMBUSTIBLE" }, BETO.id);
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(db.prepare("SELECT dispatch_id FROM ct_advances WHERE id = ?")
+    .get(r.id).dispatch_id, d);
+});
