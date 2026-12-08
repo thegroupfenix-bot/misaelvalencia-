@@ -559,3 +559,233 @@ cambia ahí sin tocar código.
    (Pregunta 13)
 6. **¿Confirma mi lectura** de que el cliente ve el estado del viaje y su
    propia factura, pero no lo que GLV le paga al transportador? (Pregunta 4)
+
+---
+
+# Segunda ronda · 2026-12-09
+
+El dueño contestó las dieciocho preguntas abiertas. Igual que arriba: **si el
+código y esto se contradicen, manda esto y el código está mal.**
+
+---
+
+## A1 · Qué separa un proveedor RECURRENTE de uno MENOR
+
+> «Valor y operaciones. Ejemplo recurrente: uno que tiene contrato por más de un
+> mes y su valor es superior a 500.000 pesos o equivalente en dólares. Menor:
+> compras menores a este valor, ejemplo papelería, cosas de uso que no superan
+> el valor, pero debemos activarlo por norma.»
+
+**Dos condiciones, no una:** contrato de **más de un mes** Y valor **superior a
+500.000** pesos o equivalente. El MENOR es compra puntual por debajo de ese
+valor.
+
+Y una frase que es la que más cambia el diseño: **«pero debemos activarlo por
+norma»**. El proveedor menor **sí pasa por el proceso de activación** —no se le
+puede comprar a un desconocido— lo que no tiene es portal. Eso ya estaba bien
+en el sistema y queda confirmado.
+
+## A2 · El tope de caja menor en dólares
+
+> «50 dólares.»
+
+El marcador que puse era el correcto. Deja de ser marcador.
+
+## A3 · ¿El tope cambia por tipo de gasto?
+
+> «Puede cambiar por tipo de gasto, buen punto y observación. Pero sería mejor
+> esos valores dejarlos a caja mayor.»
+
+**No se construyen topes por categoría.** Lo que supere el tope general **no se
+paga por caja menor: va a caja mayor**, que es el proceso normal de pago con su
+autorización y su comprobante de egreso.
+
+Es la decisión más simple de las dos y la más defendible: un tope por categoría
+multiplica las reglas y lo que se gana es poder pagar más por caja menor, que es
+justo el fondo que menos control tiene.
+
+## A4 · Quién es «el jefe del área»
+
+> «Habrá jefe de área y coordinador: el primero es uno solo, el segundo puede
+> haber uno por turno. Aplícalo como defines.»
+
+**Hay dos marcas distintas y una es única.** Jefe de área: **uno solo**.
+Coordinador: **varios**, uno por turno.
+
+Como me dejó definirlo, lo aplico así: el aviso va **al jefe del área**; si el
+área no tiene jefe marcado, va a **los coordinadores**, porque un aviso que no
+llega a nadie es peor que uno que llega a dos. Y la unicidad del jefe se hace
+cumplir en la base, no por costumbre.
+
+## B1 · La clase de riesgo de ARL
+
+> «Aquí deseo que haya forma de poder asignarlo manual, de acuerdo a cada
+> contrato, porque no deseo bloqueos. Entiendo la observación, solo deja que
+> para cargos logísticos, operativos solo pueda seleccionar desde 4 en adelante.
+> Para administrativos sin bloqueo, porque puede estar en oficina pero en zona
+> portuaria eso cambia. Por eso es mejor que el funcionario lo asigne. Deja un
+> desplegable y una casilla de observaciones obligatoria que diga «agregar
+> justificación del riesgo», eso nos daría el por qué se le asignó ese riesgo.»
+
+**Es la respuesta más fina de la ronda** y corrige mi planteamiento. Yo pedía
+una clase por grupo de cargos; él pide:
+
+- **manual, por contrato**, sin bloqueos;
+- en cargos **logísticos y operativos**, solo **IV o V** —mínimo 4—;
+- en **administrativos, sin tope**, y da el motivo: *puede estar en oficina pero
+  en zona portuaria, y eso cambia*;
+- **justificación escrita obligatoria** al asignar la clase.
+
+La justificación obligatoria es lo que vuelve esto auditable: la ARL puede
+preguntar por qué un auxiliar administrativo está en clase V, y la respuesta
+queda escrita el día que se asignó, no reconstruida después.
+
+## B2 · La exoneración del artículo 114-1
+
+> «No, actualmente no.»
+
+**Las tres sociedades NO están exoneradas.** Se pagan SENA, ICBF y la salud del
+empleador.
+
+**Esto sube el costo de cada empleado 13,5 puntos del salario** frente a lo que
+yo había dejado por omisión. Sobre dos millones son 270.000 pesos al mes por
+persona. Lo había dejado en «sí» y estaba mal.
+
+## B3 · El régimen tributario de Brasil
+
+> «Dentro.»
+
+**Dentro del Simples Nacional.** El INSS patronal, el RAT y los terceros van
+dentro del DAS y no se suman aparte. El FGTS sí se paga.
+
+Esto **baja** el costo brasileño: de 7.812 a 6.372 sobre un salario de 5.000
+reales.
+
+## B4 · El RAT de Brasil
+
+> «Máximo.»
+
+**3 %.** El marcador era el correcto. Dentro del Simples no se liquida aparte,
+pero queda registrado para el día que el régimen cambie.
+
+## B5 · El reemployment tax de Florida
+
+> «Sí.»
+
+**2,7 %** confirmado.
+
+## B6 · La tarea que no quedó clara, y es culpa mía
+
+> «No entiendo?»
+
+Tenía razón en no entender: lo escribí como si fuera obvio. Dicho de otra forma:
+
+El sistema tiene un **catálogo de cargos** —Jefe de Patio, Analista de
+Recursos Humanos, Director Comercial— y el salario se le pone **al cargo**. Para
+saber qué cuesta la nómina, el sistema necesita saber **qué cargo ocupa cada
+persona**.
+
+Hoy la ficha de cada persona tiene el cargo escrito **a mano, como texto
+libre**: dice «Jefe de Operación» pero no está *apuntando* al cargo del
+catálogo, igual que escribir el nombre de un cliente en un papel no es lo mismo
+que seleccionarlo de la lista de clientes.
+
+Resultado: el sistema no puede saber cuánta gente ocupa cada cargo, así que el
+total de la nómina sale en **cero**.
+
+Lo que hace falta es **entrar a cada persona y seleccionar su cargo de la
+lista**. No lo hice yo emparejando los textos por parecido porque así se le
+asigna el salario de un cargo a la persona equivocada. Son ocho personas: diez
+minutos. Y para que sea más fácil, la pantalla de nómina ahora lista por nombre
+quién está sin cargo.
+
+## C1 · Cómo se liquida el anticipo del cliente
+
+> «Se factura completo, se abona saldo en factura o anticipo y se deja saldo
+> pendiente, que se cobra con factura final con celdas donde dejan todo
+> explicado. Pero la factura es total, ajústalo bajo norma. Pero siempre
+> abonamos anticipo y se emite nota adjunta con el saldo pendiente y soportes de
+> anticipos.»
+
+**La factura se emite por el TOTAL.** El anticipo no la reduce: se **abona** y
+queda saldo pendiente. Más una **nota adjunta** con el saldo pendiente y los
+soportes del anticipo.
+
+Y coincide con la norma, que es lo que pidió: un anticipo recibido **no es una
+nota crédito**. Es un pago. Rebajar la factura por el anticipo sería declarar
+una venta menor que la real.
+
+## C2 · Dónde se redondea
+
+> «Sí, una sola vez al final.»
+
+Confirmado, y es lo que el motor de dinero ya hace.
+
+## C3 · La novedad más cara descontada de un flete
+
+> «Combustible flete 6 millones, costo viaje 300 millones, pérdida viaje. Eso es
+> un ejemplo.»
+
+**La respuesta cambia la pregunta.** Yo buscaba un porcentaje del flete para
+avisar, y el ejemplo dice que la pérdida puede ser **cincuenta veces el flete**:
+un flete de 6 millones moviendo carga por 300.
+
+O sea: **el saldo del flete nunca va a cubrir la novedad grande.** Ningún
+porcentaje del flete es una garantía real. Eso no invalida el aviso del 100 %
+—ahí el saldo es cero y no hay nada que descontar— pero sí dice que el aviso no
+debe prometer protección que no existe.
+
+## C4 · El plazo de pago más largo
+
+> «90 días máximo normal, pero hay casos de 120 días.»
+
+**90 días es el normal, 120 el excepcional.** No es un bloqueo: por encima de 90
+se avisa, y por encima de 120 se avisa más fuerte, porque sale incluso del caso
+excepcional.
+
+## C5 · Dos clientes con el mismo NIT
+
+> «Si aparecen, debe activar verificación de cliente, mantener el primero y
+> detener activación del nuevo informando NIT en uso y registrado. Verificar
+> información.»
+
+**Gana el primero.** El nuevo **no se activa** y el mensaje dice que el NIT está
+en uso y registrado. Y se **abre una verificación**: no se descarta en silencio,
+porque puede ser que el primero esté mal.
+
+## C6 · La contabilidad, y RADIAN
+
+> «Para nuestro nuevo programa contable, la integración técnica se centrará
+> únicamente en dos partes: primero, las ventas se manejarán a través de la API
+> estándar del proveedor de facturación para la emisión de facturas
+> electrónicas. Segundo, para las compras a crédito, el ERP solo almacenará los
+> estados de los eventos tributarios que se gestionen de forma manual en la
+> plataforma externa para asegurar la deducibilidad de impuestos, omitiendo
+> completamente cualquier desarrollo relacionado con RADIAN o negociación de
+> facturas.»
+
+**Contesta la C7 también, y cierra tres cosas de golpe:**
+
+- **GOS no lleva libro contable.** La integración es solo esas dos partes, así
+  que el **comprobante de diario** y la **conciliación bancaria** salen de la
+  lista: son del programa contable.
+- **Las ventas van por la API del proveedor**, que es lo que el módulo de
+  facturación electrónica ya hace.
+- **Las compras a crédito: GOS solo guarda el ESTADO de los eventos
+  tributarios** que alguien gestiona a mano en la plataforma externa. Eso es
+  para la deducibilidad, y es un registro de estados, no un libro.
+- **RADIAN queda FUERA**, expresamente, igual que cualquier negociación de
+  facturas.
+
+## D1 · Lo que el cliente ve del flete
+
+> «Correcto.»
+
+El cliente ve el estado del viaje y **no** ve lo que GLV le paga al
+transportador.
+
+## D2 · Los numerales de la declaración de cambio
+
+> «Sí, es lo práctico y seguro, hazlo.»
+
+Se valida la lista de numerales en vez de aceptar cualquiera.
