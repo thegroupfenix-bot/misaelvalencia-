@@ -89,7 +89,7 @@ Lo que usted nombró, más lo que la norma exige y usted no nombró. La columna
 |---|---|---|
 | **Factura electrónica de venta** | la venta | sí, con resoluciones y consecutivos |
 | **Nota crédito electrónica** | anular o rebajar una factura | parcial: el estado existe, el documento no |
-| **Nota débito electrónica** | **cobrar de más sobre una factura ya emitida** | **no** |
+| **Nota débito electrónica** | **cobrar de más sobre una factura ya emitida** | **sí**, con su integridad de cifras |
 | **Documento soporte en adquisiciones a no obligados a facturar** | **comprar a quien no factura** | **sí**: `services/purchaseSupport.js` |
 | **Documento soporte de pago de nómina electrónica** | deducir la nómina en renta | no |
 | **RADIAN** | registrar la factura como título valor | no |
@@ -151,10 +151,10 @@ No van a la DIAN, pero son los que sostienen la contabilidad y una auditoría.
 
 | Documento | Para qué | Hoy |
 |---|---|---|
-| **Recibo de caja** | ingreso de dinero | no |
-| **Comprobante de egreso** | **salida de dinero** | no |
-| **Recibo de caja menor** | **compras en campo y en viaje** | no |
-| **Legalización de viáticos** | **gastos de representación** | no |
+| **Recibo de caja** | ingreso de dinero | **sí**: `services/cashDocuments.js` |
+| **Comprobante de egreso** | **salida de dinero** | **sí**, con autorización obligatoria |
+| **Recibo de caja menor** | **compras en campo y en viaje** | **sí**, con sus soportes (GOS-92) |
+| **Legalización de viáticos** | **gastos de representación** | **sí**, con autorización obligatoria |
 | **Orden de compra** | compromiso de compra | sí, en el módulo de compras |
 | **Orden de servicio** | contratación de un servicio | **sí, desde GOS-67** |
 | **Remisión / entrega** | **que la mercancía salió** | **sí, ya existía** |
@@ -166,13 +166,39 @@ No van a la DIAN, pero son los que sostienen la contabilidad y una auditoría.
 | **Conciliación bancaria** | cuadrar el extracto | no |
 | **Legalización de anticipo** | cerrar un anticipo de flete | sí, en torre de control |
 
-Los que marqué en negrita son los que usted no nombró y que hacen falta de
+Los que marqué en negrita son los que usted no nombró y que hacían falta de
 verdad:
 
 - **El comprobante de egreso** es el par del recibo de caja. Sin él, el dinero
   entra documentado y sale sin documentar.
 - **La remisión y el acta de recibo** son los que defienden a GLV en un
   reclamo: sin acta, «llegó con menos peso» no tiene contra qué compararse.
+
+### CORRECCIÓN DE ESTA TABLA (2026-12-08, GOS-100) — y por qué lleva prueba
+
+Cinco filas de estas dos tablas decían **«no»** y el código SÍ lo tenía: los
+cuatro soportes de caja —recibo de caja, comprobante de egreso, recibo de caja
+menor y legalización de viáticos, todos en `services/cashDocuments.js` con su
+máquina de estados y su autorización— y la **nota débito electrónica**, que
+existe con su integridad de cifras desde el 2026-12-07.
+
+Lo descubrí yendo a construir el primero de ellos. Y fue la tercera vez en el
+mismo día: el **defecto 43** y el **defecto 41** de la auditoría también estaban
+cerrados y marcados como abiertos.
+
+El tiempo de ir a medir es lo de menos. Lo que de verdad cuesta es la otra
+mitad: **un documento que da por ausente algo que existe invita a construirlo de
+nuevo al lado.** Es exactamente el defecto que apareció esta mañana con las
+sedes de la proforma —dos nociones de «la empresa» en paralelo porque nadie supo
+que la otra ya estaba— y ahí costó que el generador de proformas fuera
+inservible desde el día uno.
+
+Así que esta tabla pasa a tener **prueba**:
+`backend/tests/documento-al-dia.test.js` lleva una sonda por fila y falla en los
+dos sentidos —si la tabla dice «no» y existe, y si dice «sí» y no existe—. No
+analiza prosa: la lista de sondas se mantiene a mano, igual que el registro de
+omisiones, porque deducir del texto qué módulo implementa «comprobante de
+egreso» sería adivinar.
 
 ### HECHO en GOS-66 · y el hueco no era el que parecía
 

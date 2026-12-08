@@ -1381,6 +1381,19 @@ decisión del negocio y está preguntado en `docs/COLA_DE_TRABAJO.md`.
 cero fuera de ese rango. No produce un infinito, que es lo que la primera pasada
 comprobó y está bien; lo que falta es decir que la cifra no se aplicó.
 
+**CERRADO antes de hoy, junto con el defecto 40, y el informe no lo decía.** Lo
+descubrí yendo a repararlo (2026-12-08). Un porcentaje fuera de 0 a 99,99 se
+rechaza con `PORCENTAJE_FUERA_DE_RANGO` y uno ilegible con
+`PORCENTAJE_ILEGIBLE`, así que ya no hay forma de guardar un 120 % como si se
+hubiera aplicado. El rango no se cambió —las dos fórmulas dividen por
+(100 − p)—: lo que se cambió fue el camino de salida, que devolvía el valor sin
+aplicar nada.
+
+Se anota porque es el segundo defecto que encuentro cerrado y marcado como
+abierto en el mismo día (el otro es el 43). Un informe que da por abiertos
+defectos ya cerrados cuesta el tiempo de ir a mirar, y la próxima vez puede
+costar que alguien «arregle» encima de lo que ya funciona.
+
 ### 42. Un anticipo del 100 % del flete pasa sin aviso — MENOR
 
 `services/entityCreate.js`, `createAdvance`: legítimo en un caso excepcional,
