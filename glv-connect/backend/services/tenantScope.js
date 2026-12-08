@@ -115,6 +115,16 @@ const ORG_SCOPED = new Set([
   // filtro en cada consulta que la toque, que es lo que faltaba: mientras no
   // estuvo registrada, NINGUNA de las tres detectoras la miraba.
   "authorization_requests",
+  // ─── GOS-85 · La factura electrónica ──────────────────────────────────────
+  //
+  // Era la última de la deuda de alcance, y la que esperaba una respuesta del
+  // dueño: una factura emitida no se reasigna de empresa sin más. Contestó que
+  // todas las que existen son de GLV Services SAS y no de la de Miami.
+  //
+  // Una factura es el documento con el que una empresa responde ante la DIAN.
+  // Verla, numerarla o transicionarla desde otra empresa del grupo es tocar su
+  // relación con la autoridad tributaria.
+  "fe_documents",
   // GOS-74 · El lote de animales.
   //
   // Un dictamen veterinario colgado del lote de otra empresa es el peor

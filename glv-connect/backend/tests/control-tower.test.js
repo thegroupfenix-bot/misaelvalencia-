@@ -18,9 +18,17 @@ const ec = require("../services/entityCreate");
 let seq = 0;
 
 // Una factura real para referenciar: el manifiesto la exige y hay llave foránea.
+//
+// GOS-85 · Con su EMPRESA. `fe_documents` entró en ORG_SCOPED al contestar el
+// dueño que las facturas existentes son de GLV Services SAS, y el detector de
+// arneses de GOS-82 señaló esta siembra al minuto. Se usa la empresa PROPIA
+// porque esta fila se siembra antes de que exista el usuario de prueba, que es
+// exactamente lo que hace el sistema cuando una factura se emite sin emisor
+// conocido.
 const FACTURA_ID = db.prepare(`INSERT INTO fe_documents
-  (doc_type, client_name, issue_date, total, status)
-  VALUES ('FACTURA_VENTA','Flete de prueba','2026-12-06',2800000,'ACEPTADA_DIAN')`)
+  (doc_type, client_name, issue_date, total, status, organization_id)
+  VALUES ('FACTURA_VENTA','Flete de prueba','2026-12-06',2800000,'ACEPTADA_DIAN',
+          (SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1))`)
   .run().lastInsertRowid;
 
 // GOS-51 · Un usuario de GLV, y los despachos quedan a su nombre.

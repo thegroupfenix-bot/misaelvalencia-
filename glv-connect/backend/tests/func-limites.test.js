@@ -709,10 +709,14 @@ describe("ninguna máquina de estados acepta un salto imposible", () => {
   });
 
   test("un estado final no admite más transiciones", async () => {
+    // GOS-85 · Con su empresa: `fe_documents` está acotada y una factura sin
+    // empresa es una fila que el sistema no puede crear.
     const doc = db.prepare(`INSERT INTO fe_documents
-      (doc_type, client_name, issue_date, status, subtotal, taxes, total)
-      VALUES ('FACTURA_VENTA','Final','2026-01-01','RECHAZADA_DIAN',0,0,0)`)
-      .run().lastInsertRowid;
+      (doc_type, client_name, issue_date, status, subtotal, taxes, total,
+       organization_id)
+      VALUES ('FACTURA_VENTA','Final','2026-01-01','RECHAZADA_DIAN',0,0,0,
+              (SELECT organization_id FROM users WHERE id = ?))`)
+      .run(ADMIN.id).lastInsertRowid;
     for (const to of ["NUMERADO", "ENVIANDO", "ACEPTADA_DIAN"]) {
       const r = await call("POST", `/einvoicing/${doc}/transition`, { token: ADMIN.token,
         body: { toStatus: to } });

@@ -620,7 +620,34 @@ test("DETECTOR DE FUGAS: ninguna consulta toca una tabla con alcance sin filtrar
 //                   `authorization_requests`, que la detectora estricta ahora
 //                   exige en cada una. El número heredado sube; la superficie
 //                   sin proteger baja.
-const DEUDA_ALCANCE_HEREDADO = 22;
+//   22 -> 10  (2026-12-08, GOS-85) La factura electrónica, y CIERRA la deuda
+//                   que esperaba al dueño.
+//
+//                   Diecisiete consultas de `fe_documents` entre
+//                   `services/einvoicing.js` y `routes/einvoicing.js`. Era la
+//                   última que necesitaba una respuesta que no me correspondía
+//                   dar —una factura emitida no se reasigna de empresa sin
+//                   más— y el dueño contestó: todas las que existen son de GLV
+//                   Services SAS, no de la de Miami.
+//
+//                   Y al aplicarlo resultó más seguro de lo que parecía: en el
+//                   sistema existe UNA sola empresa, así que no hay ninguna
+//                   factura que pudiera ser de otra.
+//
+//                   TRES CONSULTAS SE QUEDAN GLOBALES, CON EL MOTIVO ESCRITO
+//
+//                   La clave del formulario y el número completo de la factura
+//                   tienen UNIQUE de tabla: acotarlas haría que un valor ya
+//                   usado por otra empresa no se encontrara, y el choque
+//                   saldría como error de base de datos en vez de respuesta.
+//                   Y `stuckDocuments` vigila documentos atascados de TODAS
+//                   las empresas, porque un documento sin transmitir es una
+//                   obligación vencida.
+//
+//                   LO QUE QUEDA: las diez de la nota de GOS-83, todas
+//                   justificadas una por una. No hay ninguna consulta de
+//                   tabla acotada sin filtro en todo el sistema.
+const DEUDA_ALCANCE_HEREDADO = 10;
 
 test("DETECTOR HEREDADO: la deuda de alcance no crece", () => {
   // La fuga que el detector original no vio: las tablas hijas no tienen

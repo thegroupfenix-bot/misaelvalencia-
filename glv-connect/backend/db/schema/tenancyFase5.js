@@ -140,6 +140,22 @@ const TABLAS = [
   //
   // El relleno sale de QUIEN LA PIDIÓ, que acá se llama `requested_by`.
   { tabla: "authorization_requests", origen: t => [PORQUIEN(t, "requested_by")] },
+  // ─── GOS-85 · La factura electrónica, y el dueño lo contestó ──────────────
+  //
+  // Era la ÚLTIMA de la deuda de alcance, y esperaba una respuesta que no me
+  // correspondía dar: una factura emitida no se reasigna de empresa sin más.
+  //
+  // El dueño contestó el 2026-12-08: «si existen facturas son de GLV Services
+  // SAS, no de la empresa de Miami». Y al ir a aplicarlo resultó aún más
+  // seguro: en el sistema existe UNA sola empresa, así que no hay ninguna
+  // factura que pudiera ser de otra.
+  //
+  // El relleno sale de `created_by` y lo que quede sin autor cae en la PROPIA,
+  // que es el camino genérico. Hoy las dos rutas dan lo mismo —hay una sola
+  // empresa— pero `created_by` es la que seguirá siendo correcta cuando exista
+  // la segunda, que es GLV Global Food Services LLC y factura en Estados
+  // Unidos, o sea FUERA de la DIAN: otro régimen de emisión y no una fila más.
+  "fe_documents",
 ];
 
 // Las dos formas conviven: texto para el caso de siempre, objeto cuando la

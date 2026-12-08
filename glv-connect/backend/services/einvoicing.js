@@ -72,6 +72,20 @@ const DIAS_FUTURO_MAX = Number(process.env.FE_DIAS_FUTURO_MAX) || 1;
 const MODO_NUMERACION = (process.env.FE_NUMERACION || "PROVEEDOR").toUpperCase();
 const NUMERA_EL_PROVEEDOR = MODO_NUMERACION !== "PROPIA";
 const M  = require("./money");
+const tenant = require("./tenantScope");
+
+// GOS-85 · El alcance por empresa de la factura electrónica.
+const filtroDeUsuario = tenant.filtroDeUsuario;
+
+// La empresa del emisor. `organizationOf` devuelve un OBJETO: pasarlo tal cual
+// a un INSERT guardaría «[object Object]», que es el defecto que cometí en
+// GOS-70 y cazó una prueba.
+function organizacionDeEmisor(userId) {
+  const propia = () => db.prepare(
+    "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1").get()?.id ?? null;
+  if (!userId) return propia();
+  return tenant.organizationOf({ id: userId })?.organizationId ?? propia();
+}
 
 const DOC_TYPES = ["FACTURA_VENTA", "NOTA_CREDITO", "NOTA_DEBITO",
                    "DOCUMENTO_SOPORTE", "NOMINA_ELECTRONICA"];
@@ -332,6 +346,12 @@ function payloadHash(doc) {
 // de dónde sale la organización de un documento que todavía no existe —hoy el
 // vínculo con `operations_spine` se establece después—. Queda en
 // docs/COLA_DE_TRABAJO.md y no lo decido yo.
+// ALCANCE GLOBAL A PROPOSITO: `idempotency_key` tiene UNIQUE a nivel de tabla,
+// así que «¿ya se envió este formulario?» es una pregunta global por
+// construcción. Acotarla haría que una clave de otra empresa NO se encontrara
+// acá y el INSERT reventara contra el índice con un error de base de datos en
+// vez de devolver el documento del primer envío. Es la misma decisión que la
+// cola del RNDC (GOS-73), y como allá, la empresa se compara DESPUÉS.
 const porClaveDeFormulario = (clave) => db.prepare(
   "SELECT id, full_number, status FROM fe_documents WHERE idempotency_key = ?")
   .get(String(clave));
@@ -463,7 +483,14 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
     // moneda, el NIT y la fecha de la factura. Una consulta que trae todo lo que
     // hace falta en lugar de tres que traen un campo cada una — y el detector de
     // alcance heredado cuenta consultas, así que tres habrían sido tres deudas.
-    const ref = db.prepare("SELECT * FROM fe_documents WHERE id = ?").get(referencesId);
+    // GOS-85 · Acotado por empresa, y es la fuga que más importaba de las
+  // diecisiete: una nota crédito referida a la factura de OTRA empresa le
+  // bajaría el valor a un documento que ya está ante la DIAN a nombre de
+  // alguien más.
+  const fRef = filtroDeUsuario(userId);
+  const ref = db.prepare(
+    `SELECT * FROM fe_documents WHERE id = ? AND ${fRef.sql}`)
+    .get(referencesId, ...fRef.params);
     if (!ref) return { ok: false, error: "REFERENCED_DOC_NOT_FOUND" };
     facturaReferida = ref;
     if (!["ACEPTADA_DIAN", "NOTIFICADA", "ACUSADA", "ACEPTADA_TACITA",
@@ -632,10 +659,16 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
     // conviene que sea exacto antes de la comparación y no solo al mostrarlo.
     // Se leen los totales uno a uno y se suman en unidades menores: son las
     // notas de una factura, nunca son muchas filas.
+    // GOS-85 · Acotado por empresa. Hasta ahora estaba en la deuda heredada con
+    // el motivo escrito —se llega a la factura solo pasando las comprobaciones
+    // de referencia— y ya no hace falta ese razonamiento: la tabla tiene
+    // columna propia y la comprobación está junto a la consulta.
+    const fPrev = filtroDeUsuario(userId);
     const previasFilas = db.prepare(`SELECT total
         FROM fe_documents
        WHERE references_id = ? AND doc_type = 'NOTA_CREDITO'
-         AND status NOT IN ('ANULADA', 'RECHAZADA_DIAN')`).all(referencesId);
+         AND status NOT IN ('ANULADA', 'RECHAZADA_DIAN')
+         AND ${fPrev.sql}`).all(referencesId, ...fPrev.params);
     const previas = { acumulado: M.toDecimal(M.sumRates(
       previasFilas.map(f => f.total), ref.currency, 2)) };
 
@@ -676,15 +709,28 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
   let id;
   try {
     id = db.transaction(() => {
+    // GOS-85 · La empresa que EMITE, en su propia columna.
+    //
+    // No sale del cuerpo de la petición: sale de quién emite. Una factura
+    // pertenece a la empresa que la expide, y la empresa que expide es la de
+    // quien la firma en el sistema.
+    //
+    // Lo que queda sin usuario cae en la PROPIA con el motivo escrito: dejarlo
+    // en nulo volvería la factura INVISIBLE para `organization_id = ?`, y
+    // esconder una factura emitida es mucho peor que el defecto que esto
+    // cierra —es un documento ante la DIAN—.
+    const organizationId = organizacionDeEmisor(userId);
+
     const info = db.prepare(`INSERT INTO fe_documents
       (doc_type, resolution_id, client_name, client_nit, issue_date, currency,
        exchange_rate, subtotal, taxes, withholdings, total, references_id,
-       reference_reason, operation_ref, created_by, idempotency_key)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(docType, resolutionId ?? null,
+       reference_reason, operation_ref, created_by, idempotency_key,
+       organization_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(docType, resolutionId ?? null,
       clientName, clientNit ?? null, issueDate, currency, exchangeRate ?? null,
       t.subtotal, t.taxes, Number(withholdings) || 0, total,
       referencesId ?? null, referenceReason ?? null, operationRef ?? null, userId ?? null,
-      idempotencyKey ? String(idempotencyKey) : null);
+      idempotencyKey ? String(idempotencyKey) : null, organizationId);
 
     const ins = db.prepare(`INSERT INTO fe_document_lines
       (document_id, sequence, code, description, quantity, uom, unit_price,
@@ -715,13 +761,21 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
     throw e;
   }
 
-  const doc = db.prepare("SELECT * FROM fe_documents WHERE id = ?").get(id);
+  // GOS-85 · Acotado por empresa, aunque el documento se acabe de crear en
+  // esta misma función: el filtro se deriva JUNTO a la consulta y no se confía
+  // en una comprobación de cien líneas más arriba, que es lo que dice la
+  // propia detectora.
+  const fHash = filtroDeUsuario(userId);
+  const doc = db.prepare(
+    `SELECT * FROM fe_documents WHERE id = ? AND ${fHash.sql}`).get(id, ...fHash.params);
   const hash = payloadHash({ ...doc, lines: t.lines });
   // La huella sí va en un UPDATE: se calcula sobre la fila GUARDADA y no es una
   // garantía de unicidad, así que no hay carrera que proteger. La clave sí lo
   // era, y por eso se movió al INSERT.
-  db.prepare("UPDATE fe_documents SET payload_hash = ?, payload_hash_algo = ? WHERE id = ?")
-    .run(hash, ALGO_HUELLA, id);
+  const fHash2 = filtroDeUsuario(userId);
+  db.prepare(`UPDATE fe_documents SET payload_hash = ?, payload_hash_algo = ?
+    WHERE id = ? AND ${fHash2.sql}`)
+    .run(hash, ALGO_HUELLA, id, ...fHash2.params);
 
   logEvent(id, "CREADO", null, `Documento ${docType} creado`);
   // El aviso de fecha futura viaja con la respuesta. Un aviso que no sale del
@@ -759,7 +813,13 @@ function recordProviderNumber(documentId, { fullNumber, prefix = null,
   // una conciliación programada— y exigirlo las rompería. Cuando viene, se
   // comprueba; cuando no, queda el camino interno, que no está expuesto por
   // HTTP.
-  const d = db.prepare("SELECT * FROM fe_documents WHERE id = ?").get(documentId);
+  // GOS-85 · `recordProviderNumber` recibe el OBJETO del usuario, así que usa
+  // la variante de `tenantScope` que lo toma. Las dos comparten cuerpo desde
+  // GOS-74, que es la razón de haberlas unificado.
+  const fProv = tenant.filtroDeActor(user);
+  const d = db.prepare(
+    `SELECT * FROM fe_documents WHERE id = ? AND ${fProv.sql}`)
+    .get(documentId, ...fProv.params);
   if (!d) return { ok: false, error: "DOCUMENT_NOT_FOUND" };
 
   if (user && d.operation_id) {
@@ -784,6 +844,24 @@ function recordProviderNumber(documentId, { fullNumber, prefix = null,
   }
 
   const repetido = db.prepare(
+    // ALCANCE GLOBAL A PROPOSITO: la unicidad del número es de TODA la tabla.
+    //
+    // Y el motivo exacto importa, porque me lo equivoqué primero:
+    //
+    // Escribí que `full_number` tenía UNIQUE de tabla. NO LO TIENE —lo cazó
+    // una prueba que escribí para fijar ese índice y no lo encontró—. El
+    // UNIQUE está en el PAR `(prefix, consecutive)`, y `full_number` es su
+    // concatenación.
+    //
+    // Eso hace esta comprobación MÁS necesaria, no menos: es la única que
+    // habla en términos del número como lo ve una persona, y respalda a mano
+    // una restricción que la base aplica sobre otras dos columnas. Si se
+    // acotara por empresa dejaría pasar un número ya usado por otra, y el
+    // choque saldría como error de base de datos desde el par en vez de como
+    // una respuesta. La DIAN no admite dos documentos con el mismo prefijo y
+    // consecutivo, sea de la empresa que sea.
+    //
+    // Lo que la respuesta NO dice es de quién es el número.
     "SELECT id FROM fe_documents WHERE full_number = ? AND id != ?").get(numero, documentId);
   if (repetido) {
     return { ok: false, error: "PROVIDER_NUMBER_DUPLICATED",
@@ -793,9 +871,11 @@ function recordProviderNumber(documentId, { fullNumber, prefix = null,
                      `DIAN sin importar quién lo asignó.` };
   }
 
+  const fNum2 = tenant.filtroDeActor(user);
   db.prepare(`UPDATE fe_documents SET prefix = ?, consecutive = ?, full_number = ?,
       status = 'NUMERADO', cufe = COALESCE(?, cufe), updated_at = datetime('now')
-    WHERE id = ?`).run(prefix, consecutive, numero, cufe, documentId);
+    WHERE id = ? AND ${fNum2.sql}`)
+    .run(prefix, consecutive, numero, cufe, documentId, ...fNum2.params);
 
   logEvent(documentId, "NUMERADO", null, `Consecutivo ${numero} asignado por el proveedor`);
   return { ok: true, full_number: numero, prefix, consecutive,
@@ -803,7 +883,13 @@ function recordProviderNumber(documentId, { fullNumber, prefix = null,
 }
 
 function numberDocument(documentId, { user = null } = {}) {
-  const d = db.prepare("SELECT * FROM fe_documents WHERE id = ?").get(documentId);
+  // GOS-85 · Numerar es gastar un consecutivo de la resolución. Hacerlo sobre
+  // el documento de otra empresa le consume un número de SU rango, y un hueco
+  // en la numeración es sancionable.
+  const fNum = tenant.filtroDeActor(user);
+  const d = db.prepare(
+    `SELECT * FROM fe_documents WHERE id = ? AND ${fNum.sql}`)
+    .get(documentId, ...fNum.params);
   if (!d) return { ok: false, error: "DOCUMENT_NOT_FOUND" };
 
   // El mismo alcance de organización que en `recordProviderNumber`, y por la
@@ -866,9 +952,11 @@ function numberDocument(documentId, { user = null } = {}) {
   // tiene por qué tocarla. Y re-numerar ya estaba bloqueado dos líneas arriba
   // por `status !== "BORRADOR"`, así que la sobrescritura no protegía nada: solo
   // rompía la deduplicación.
+  const fNum3 = tenant.filtroDeActor(user);
   db.prepare(`UPDATE fe_documents SET prefix = ?, consecutive = ?, full_number = ?,
     status = 'NUMERADO', updated_at = datetime('now')
-    WHERE id = ?`).run(r.prefix, r.consecutive, r.full_number, documentId);
+    WHERE id = ? AND ${fNum3.sql}`)
+    .run(r.prefix, r.consecutive, r.full_number, documentId, ...fNum3.params);
 
   logEvent(documentId, "NUMERADO", null, `Consecutivo ${r.full_number}`);
   // Se devuelve la clave del documento tal como está, sin inventar otra: quien
@@ -877,8 +965,17 @@ function numberDocument(documentId, { user = null } = {}) {
   return { ok: true, ...r, idempotency_key: d.idempotency_key };
 }
 
-function transition(documentId, toStatus, { code, message, raw, cufe, providerDocId } = {}) {
-  const d = db.prepare("SELECT id, status, full_number FROM fe_documents WHERE id = ?").get(documentId);
+function transition(documentId, toStatus, { code, message, raw, cufe, providerDocId,
+                                            userId = null } = {}) {
+  // GOS-85 · Transicionar es mover el estado de un documento ante la DIAN.
+  //
+  // La función no recibía usuario, así que hubo que agregarlo. Sin él,
+  // `filtroDeUsuario` devuelve `1=1` —conducta documentada para las llamadas
+  // internas del propio motor, que son varias acá— y con él acota.
+  const fTr = filtroDeUsuario(userId);
+  const d = db.prepare(
+    `SELECT id, status, full_number FROM fe_documents WHERE id = ? AND ${fTr.sql}`)
+    .get(documentId, ...fTr.params);
   if (!d) return { ok: false, error: "DOCUMENT_NOT_FOUND" };
   if (!canTransition(d.status, toStatus)) {
     return { ok: false, error: "INVALID_TRANSITION", from: d.status, to: toStatus,
@@ -895,7 +992,9 @@ function transition(documentId, toStatus, { code, message, raw, cufe, providerDo
       sets.push("last_error = ?"); vals.push(message ?? code ?? "sin detalle");
     }
     vals.push(documentId);
-    db.prepare(`UPDATE fe_documents SET ${sets.join(", ")} WHERE id = ?`).run(...vals);
+    const fTr2 = filtroDeUsuario(userId);
+    db.prepare(`UPDATE fe_documents SET ${sets.join(", ")} WHERE id = ? AND ${fTr2.sql}`)
+      .run(...vals, ...fTr2.params);
   })();
 
   logEvent(documentId, toStatus, code, message, raw);
@@ -911,8 +1010,13 @@ function logEvent(documentId, eventType, code, message, raw) {
 }
 
 // El facturador conserva el XML firmado: la obligación es suya, no del proveedor.
-function storeFiles({ documentId, xmlSigned, pdfRef, appResponse }) {
-  const d = db.prepare("SELECT id FROM fe_documents WHERE id = ?").get(documentId);
+function storeFiles({ documentId, xmlSigned, pdfRef, appResponse, userId = null }) {
+  // GOS-85 · Guardar el XML firmado del documento de otra empresa es escribir
+  // en su archivo legal: la obligación de conservarlo cinco años es del
+  // facturador.
+  const fSf = filtroDeUsuario(userId);
+  const d = db.prepare(
+    `SELECT id FROM fe_documents WHERE id = ? AND ${fSf.sql}`).get(documentId, ...fSf.params);
   if (!d) return { ok: false, error: "DOCUMENT_NOT_FOUND" };
   if (!xmlSigned) return { ok: false, error: "XML_REQUIRED",
     detail: "Sin el XML firmado no se cumple la obligación de conservación." };
@@ -931,6 +1035,10 @@ function storeFiles({ documentId, xmlSigned, pdfRef, appResponse }) {
 // Documentos atascados: no llegaron a estado final y llevan tiempo quietos.
 function stuckDocuments(minutes = 15) {
   const marks = FINAL_STATUSES.map(() => "?").join(",");
+  // ALCANCE GLOBAL A PROPOSITO: `stuckDocuments` es la vigilancia de
+  // documentos atascados y tiene que ver los de TODAS las empresas: un
+  // documento trabado sin transmitir es una obligación vencida, y acotar esta
+  // consulta dejaría las de las demás empresas sin vigilar.
   return db.prepare(`SELECT id, full_number, doc_type, status, attempts, last_error, updated_at
     FROM fe_documents
     WHERE status NOT IN (${marks}) AND status != 'BORRADOR'

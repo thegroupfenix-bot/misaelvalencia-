@@ -1001,3 +1001,138 @@ test("sin retención el total es el total, no el total menos cero mal redondeado
   assert.ok(r.ok, JSON.stringify(r));
   assert.equal(db.prepare("SELECT total FROM fe_documents WHERE id = ?").get(r.id).total, 4.125);
 });
+
+// ─── GOS-85 · La factura es de UNA empresa ──────────────────────────────────
+//
+// Era la última de la deuda de alcance y la que esperaba al dueño: una factura
+// emitida no se reasigna de empresa sin más. Contestó el 2026-12-08 que todas
+// las que existen son de GLV Services SAS y no de la de Miami.
+//
+// Una factura es el documento con el que una empresa responde ante la DIAN.
+// Verla, numerarla o transicionarla desde otra empresa del grupo es tocar su
+// relación con la autoridad tributaria.
+
+const OTRA_EMPRESA = db.prepare(`INSERT INTO organizations
+  (code, name, legal_name, kind, base_currency)
+  VALUES ('FE85','Otra','Otra SAS','PROPIA','COP')`).run().lastInsertRowid;
+
+function usuarioDe(org, nombre) {
+  const u = `fe85_${nombre}`;
+  db.prepare(`INSERT INTO users (username,password,role,name,email,active,organization_id)
+    VALUES (?,'x','SUPER_ADMIN',?,?,1,?)`).run(u, nombre, `${u}@t.local`, org);
+  return db.prepare("SELECT id FROM users WHERE username = ?").get(u).id;
+}
+
+const PROPIA = db.prepare(
+  "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1").get().id;
+const EMISOR_AJENO = usuarioDe(OTRA_EMPRESA, "ajeno");
+const EMISOR_PROPIO = usuarioDe(PROPIA, "propio");
+
+test("la factura nace con la empresa de quien la emite", () => {
+  const r = mkDoc({ userId: EMISOR_AJENO });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(db.prepare("SELECT organization_id FROM fe_documents WHERE id = ?")
+    .get(r.id).organization_id, OTRA_EMPRESA);
+});
+
+test("una nota crédito NO puede referir la factura de otra empresa", () => {
+  // Es la fuga que más importaba de las diecisiete: una nota crédito referida
+  // a la factura de otra empresa le bajaría el valor a un documento que ya
+  // está ante la DIAN a nombre de alguien más.
+  const ajena = mkDoc({ userId: EMISOR_AJENO });
+  assert.ok(ajena.ok);
+  // Se lleva hasta aceptada por la DIAN, que es lo que una nota exige.
+  fe.numberDocument(ajena.id);
+  fe.transition(ajena.id, "ENVIANDO", { userId: EMISOR_AJENO });
+  fe.transition(ajena.id, "ACEPTADA_DIAN", { cufe: "CUFE-85", userId: EMISOR_AJENO });
+
+  const nota = fe.createDocument({ docType: "NOTA_CREDITO",
+    clientName: "Agro Caribe SAS", clientNit: "900123456",
+    issueDate: "2026-12-06", lines: [LINEA],
+    referencesId: ajena.id, referenceReason: "devolución",
+    userId: EMISOR_PROPIO });
+
+  assert.equal(nota.ok, false, JSON.stringify(nota));
+  // El mismo código que cuando la referencia no existe: distinguirlo diría que
+  // existe y a nombre de quién.
+  assert.match(String(nota.error), /REFERENCE/i);
+});
+
+test("no se le anota el número del proveedor a la factura de otra empresa", () => {
+  // ERROR MÍO, Y LO CAZÓ LA PRUEBA DE AL LADO
+  //
+  // Mi primera versión usaba `numberDocument`, y en modo PROVEEDOR —el que
+  // está por omisión, porque el dueño decidió contratar un facturador
+  // licenciado— esa función SIEMPRE se niega con `NUMBERING_IS_PROVIDERS`. O
+  // sea que la prueba pasaba para cualquier documento, propio o ajeno: no
+  // probaba nada del alcance.
+  //
+  // El camino real en modo PROVEEDOR es `recordProviderNumber`: GOS anota el
+  // número que devolvió la API del proveedor. Ahí sí se mide el alcance.
+  const ajena = mkDoc({ userId: EMISOR_AJENO });
+  const antes = db.prepare("SELECT full_number FROM fe_documents WHERE id = ?")
+    .get(ajena.id).full_number;
+
+  const r = fe.recordProviderNumber(ajena.id, {
+    fullNumber: "SETP-9001", prefix: "SETP", consecutive: 9001,
+    user: { id: EMISOR_PROPIO } });
+  assert.equal(r.ok, false, JSON.stringify(r));
+
+  assert.equal(db.prepare("SELECT full_number FROM fe_documents WHERE id = ?")
+    .get(ajena.id).full_number, antes,
+    "le anotaron el número a la factura de la otra empresa");
+});
+
+test("transicionar la factura de otra empresa no la mueve", () => {
+  const ajena = mkDoc({ userId: EMISOR_AJENO });
+  const r = fe.transition(ajena.id, "NUMERADO", { userId: EMISOR_PROPIO });
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.equal(r.error, "DOCUMENT_NOT_FOUND");
+  assert.equal(db.prepare("SELECT status FROM fe_documents WHERE id = ?")
+    .get(ajena.id).status, "BORRADOR");
+});
+
+test("y su propia empresa sí la emite, le anota el número y la mueve", () => {
+  // Acotar no es apagar: el camino de todos los días tiene que seguir entero,
+  // y en modo PROVEEDOR ese camino es `recordProviderNumber`.
+  const mia = mkDoc({ userId: EMISOR_PROPIO });
+  assert.ok(mia.ok, JSON.stringify(mia));
+
+  const n = fe.recordProviderNumber(mia.id, {
+    fullNumber: "SETP-9100", prefix: "SETP", consecutive: 9100,
+    user: { id: EMISOR_PROPIO } });
+  assert.ok(n.ok, JSON.stringify(n));
+
+  assert.ok(fe.transition(mia.id, "ENVIANDO", { userId: EMISOR_PROPIO }).ok);
+});
+
+test("la unicidad del número está en el PAR prefijo+consecutivo, no en full_number", () => {
+  // ERROR MÍO, Y ESTA PRUEBA LO ENCONTRÓ
+  //
+  // Al dejar global la comprobación del número completo escribí que
+  // `full_number` tenía UNIQUE de tabla. Escribí esta prueba para fijar ese
+  // índice y NO LO ENCONTRÓ: el UNIQUE está en el par `(prefix, consecutive)`,
+  // y `full_number` es su concatenación, sin índice propio.
+  //
+  // La conclusión no cambia —esa comprobación se queda global— pero el motivo
+  // sí, y quedó corregido en el servicio: la comprobación manual es la única
+  // que habla del número como lo ve una persona, y respalda a mano una
+  // restricción que la base aplica sobre otras dos columnas. Eso la hace más
+  // necesaria, no menos.
+  const indices = db.prepare("PRAGMA index_list(fe_documents)").all();
+  const columnasDe = (n) => db.prepare(`PRAGMA index_info(${n})`).all().map(c => c.name);
+
+  const porElPar = indices.some(i => i.unique === 1 &&
+    ["prefix", "consecutive"].every(c => columnasDe(i.name).includes(c)));
+  assert.ok(porElPar,
+    "se perdió el UNIQUE de (prefix, consecutive): dos empresas podrían emitir " +
+    "el mismo número y la DIAN no lo admite");
+
+  // Y queda dicho que `full_number` NO lo tiene, para que nadie vuelva a
+  // justificar la exención citando un índice que no existe.
+  const porElCompleto = indices.some(i => i.unique === 1 &&
+    columnasDe(i.name).includes("full_number"));
+  assert.equal(porElCompleto, false,
+    "ahora `full_number` sí tiene índice único: actualice el comentario de " +
+    "`numberDocument`, que dice que no lo tiene");
+});

@@ -16,6 +16,14 @@ const { requirePerm }  = require("../services/permissionAccess");
 const { audit, send, guard } = require("./_helpers");
 const fe = require("../services/einvoicing");
 const ec = require("../services/entityCreate");
+const tenant = require("../services/tenantScope");
+
+// GOS-85 · El alcance por empresa. Misma forma `{ sql, params }` que el resto
+// de las rutas.
+function filtro(req, alias = "") {
+  const f = tenant.filterFor(req.user, alias ? { alias } : {});
+  return { sql: f.sql || "1=1", params: f.args || [] };
+}
 
 const M = "einvoicing";
 
@@ -47,17 +55,22 @@ router.get("/resolutions/:id/health", requirePerm(M, "VER"), guard((req, res) =>
 // ─── Documentos ──────────────────────────────────────────────────────────────
 router.get("/", requirePerm(M, "VER"), guard((req, res) => {
   const { status, doc_type, client, limit = 50, offset = 0 } = req.query;
-  const where = [];
-  const args  = [];
+  // GOS-85 · El listado va acotado por empresa. Antes devolvía las facturas de
+  // todas: cliente, NIT, importe y estado de cada una.
+  const f = filtro(req);
+  const where = [f.sql];
+  const args  = [...f.params];
   if (status)   { where.push("status = ?");    args.push(status); }
   if (doc_type) { where.push("doc_type = ?");  args.push(doc_type); }
   if (client)   { where.push("client_name LIKE ?"); args.push(`%${client}%`); }
 
-  const w = where.length ? ` WHERE ${where.join(" AND ")}` : "";
+  // Se llama `whereSql` y no `w`: la detectora estricta exige que el SQL
+  // interpole un fragmento cuyo NOMBRE diga que es el filtro.
+  const whereSql = ` WHERE ${where.join(" AND ")}`;
   res.json({ ok: true,
-    documents: db.prepare(`SELECT * FROM fe_documents${w} ORDER BY id DESC LIMIT ? OFFSET ?`)
+    documents: db.prepare(`SELECT * FROM fe_documents${whereSql} ORDER BY id DESC LIMIT ? OFFSET ?`)
                  .all(...args, Math.min(Number(limit) || 50, 200), Number(offset) || 0),
-    total: db.prepare(`SELECT COUNT(*) n FROM fe_documents${w}`).get(...args).n });
+    total: db.prepare(`SELECT COUNT(*) n FROM fe_documents${whereSql}`).get(...args).n });
 }));
 
 // ─── La máquina de estados, para que la pantalla no la adivine ──────────────
@@ -75,7 +88,11 @@ router.get("/transitions", requirePerm(M, "VER"), guard((_req, res) => {
 }));
 
 router.get("/:id", requirePerm(M, "VER"), guard((req, res) => {
-  const doc = db.prepare("SELECT * FROM fe_documents WHERE id = ?").get(Number(req.params.id));
+  // GOS-85 · Una factura de otra empresa responde «no existe»: distinguirlo
+  // diría qué factura y por cuánto.
+  const f = filtro(req);
+  const doc = db.prepare(`SELECT * FROM fe_documents WHERE id = ? AND ${f.sql}`)
+                .get(Number(req.params.id), ...f.params);
   if (!doc) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
   const lines = db.prepare(
     "SELECT * FROM fe_document_lines WHERE document_id = ? ORDER BY sequence").all(doc.id);
@@ -181,13 +198,26 @@ router.post("/:id/provider-number", requirePerm(M, "APROBAR"), guard((req, res) 
 
 router.post("/:id/transition", requirePerm(M, "EDITAR"), guard((req, res) => {
   const { toStatus, ...rest } = req.body || {};
-  const r = fe.transition(Number(req.params.id), toStatus, rest);
+  // GOS-85 · El usuario va al final, para que no lo pueda sobrescribir el
+  // cuerpo: `rest` sale de `req.body`.
+  const r = fe.transition(Number(req.params.id), toStatus,
+                          { ...rest, userId: req.user?.id });
   if (r.ok) audit(req, "FE_TRANSICION", "fe_documents", req.params.id, { to: toStatus });
   send(res, r);
 }));
 
 router.post("/:id/files", requirePerm(M, "EDITAR"), guard((req, res) => {
-  send(res, fe.storeFiles({ ...req.body, documentId: Number(req.params.id) }));
+  // GOS-85 · Los campos se nombran y la identidad sale de la sesión. Esparcir
+  // `req.body` en un servicio que recibe identidad es cómo el cuerpo elegía la
+  // empresa con la que se acota, que es el defecto de GOS-80.
+  //
+  // Esta llamada la encontró la detectora de «filtro puesto y sin alimentar»
+  // que GOS-80 dejó: el servicio acotaba y la ruta no le pasaba el usuario.
+  const b = req.body || {};
+  send(res, fe.storeFiles({
+    documentId: Number(req.params.id),
+    xmlSigned: b.xmlSigned, pdfRef: b.pdfRef, appResponse: b.appResponse,
+    userId: req.user?.id }));
 }));
 
 // ─── Vigilancia ──────────────────────────────────────────────────────────────
