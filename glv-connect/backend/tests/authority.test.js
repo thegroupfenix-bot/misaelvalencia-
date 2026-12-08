@@ -708,3 +708,130 @@ test("someter la solicitud de otra empresa tampoco", () => {
   assert.equal(db.prepare("SELECT status FROM authorization_requests WHERE id = ?")
     .get(id).status, "BORRADOR");
 });
+
+// ─── GOS-84 · La frontera de empresa de la AUTORIDAD misma ──────────────────
+//
+// GOS-83 acotó la SOLICITUD de autorización. Esto acota quién tiene autoridad,
+// que es la capa de abajo y resultó estar igual de abierta.
+//
+// MEDIDO ANTES DEL ARREGLO
+//
+//   Ana (GLV) concedió APROBADOR_AREA con techo de 999.000.000 COP a un
+//   usuario de OTRA empresa  ->  { ok: true }
+//
+// O sea: crear un aprobador en la empresa de otro, con el tope de dinero que
+// uno elija. `grantAuthority` validaba el código, el alcance, el techo y las
+// fechas, y nunca de qué empresa era el destinatario.
+//
+// POR QUÉ ESTAS TABLAS NO LLEVAN COLUMNA DE EMPRESA
+//
+// `user_authorities` y `authority_delegations` se identifican POR USUARIO y la
+// empresa ya vive en `users.organization_id`. Agregarles la columna sería
+// escribir dos veces el mismo hecho, y podría contradecir a `users` si a
+// alguien lo trasladan. La frontera se deduce del usuario.
+
+const CODIGO_CON_TECHO = db.prepare(
+  "SELECT code FROM authorities WHERE active = 1 AND has_limit = 1 LIMIT 1").get()?.code
+  || db.prepare("SELECT code FROM authorities WHERE active = 1 LIMIT 1").get().code;
+
+test("no se concede autoridad a un usuario de otra empresa", () => {
+  const ana = mkEn("ana_g", ORG);
+  const beto = mkEn("beto_g", OTRA_ORG);
+
+  const r = au.grantAuthority({ userId: beto, authorityCode: CODIGO_CON_TECHO,
+    scope: "compras", limitMinor: 999000000, limitCurrency: "COP",
+    validFrom: "2020-01-01", validUntil: MAÑANA, grantedBy: ana, reason: "prueba" });
+
+  assert.equal(r.ok, false, JSON.stringify(r));
+  // «No existe» y no «es de otra empresa»: distinguirlos diría qué usuarios
+  // tienen las otras empresas del grupo.
+  assert.equal(r.error, "USUARIO_NO_EXISTE");
+
+  assert.equal(db.prepare(
+    "SELECT COUNT(*) n FROM user_authorities WHERE user_id = ?").get(beto).n, 0,
+    "quedó un aprobador creado en la empresa ajena");
+});
+
+test("dentro de la misma empresa se concede, se lee, se delega y se revoca", () => {
+  // Lo que protege a lo que ya funcionaba: la frontera no puede apagar el
+  // módulo. Son los cuatro caminos que GOS-84 toca.
+  const a1 = mkEn("a1", ORG);
+  const a2 = mkEn("a2", ORG);
+
+  assert.equal(au.grantAuthority({ userId: a1, authorityCode: CODIGO_CON_TECHO,
+    scope: "compras", limitMinor: 5000000, limitCurrency: "COP",
+    validFrom: "2020-01-01", validUntil: MAÑANA, grantedBy: a1,
+    reason: "prueba" }).ok, true);
+
+  assert.equal(au.authoritiesOf(a1, { requesterId: a1 }).length, 1);
+
+  assert.equal(au.delegate({ fromUserId: a1, toUserId: a2,
+    authorityCode: CODIGO_CON_TECHO, scope: "compras",
+    validFrom: "2020-01-01", validUntil: MAÑANA, createdBy: a1,
+    reason: "turno" }).ok, true);
+
+  assert.equal(au.revokeAuthority({ userId: a1, authorityCode: CODIGO_CON_TECHO,
+    scope: "compras", revokedBy: a1 }).ok, true);
+});
+
+test("no se lee la autoridad de otra empresa, ni su techo de dinero", () => {
+  const ana = mkEn("ana_r", ORG);
+  const beto = mkEn("beto_r", OTRA_ORG);
+  // Beto tiene su autoridad, concedida dentro de SU empresa.
+  assert.equal(au.grantAuthority({ userId: beto, authorityCode: CODIGO_CON_TECHO,
+    scope: "compras", limitMinor: 777000000, limitCurrency: "COP",
+    validFrom: "2020-01-01", validUntil: MAÑANA, grantedBy: beto,
+    reason: "suya" }).ok, true);
+
+  assert.deepEqual(au.authoritiesOf(beto, { requesterId: ana }), [],
+    "Ana leyó la autoridad y el techo de dinero de otra empresa");
+
+  // Y Beto sí ve la suya.
+  assert.equal(au.authoritiesOf(beto, { requesterId: beto })[0].limit_minor, 777000000);
+});
+
+test("no se delega autoridad a alguien de otra empresa", () => {
+  // El comentario de la ruta daba por imposible delegar lo ajeno —«nadie
+  // delega lo que no tiene»— y tenía razón en ESA dirección. La otra sí era
+  // posible: delegar lo PROPIO a un ajeno, que entrega autoridad de aprobación
+  // a otra empresa.
+  const a1 = mkEn("a1_d", ORG);
+  const b1 = mkEn("b1_d", OTRA_ORG);
+  assert.equal(au.grantAuthority({ userId: a1, authorityCode: CODIGO_CON_TECHO,
+    scope: "compras", limitMinor: 5000000, limitCurrency: "COP",
+    validFrom: "2020-01-01", validUntil: MAÑANA, grantedBy: a1,
+    reason: "prueba" }).ok, true);
+
+  const r = au.delegate({ fromUserId: a1, toUserId: b1,
+    authorityCode: CODIGO_CON_TECHO, scope: "compras",
+    validFrom: "2020-01-01", validUntil: MAÑANA, createdBy: a1, reason: "turno" });
+
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.equal(r.error, "USUARIO_NO_EXISTE");
+});
+
+test("no se revoca la autoridad de otra empresa", () => {
+  // El daño simétrico al de conceder: dejar sin aprobador un proceso ajeno.
+  const ana = mkEn("ana_rv", ORG);
+  const beto = mkEn("beto_rv", OTRA_ORG);
+  au.grantAuthority({ userId: beto, authorityCode: CODIGO_CON_TECHO,
+    scope: "compras", limitMinor: 100, limitCurrency: "COP",
+    validFrom: "2020-01-01", validUntil: MAÑANA, grantedBy: beto, reason: "suya" });
+
+  assert.equal(au.revokeAuthority({ userId: beto, authorityCode: CODIGO_CON_TECHO,
+    scope: "compras", revokedBy: ana }).error, "USUARIO_NO_EXISTE");
+
+  // Y sigue teniéndola.
+  assert.equal(au.authoritiesOf(beto, { requesterId: beto }).length, 1);
+});
+
+test("una llamada interna sin actor no se acota, y es a propósito", () => {
+  // El motor se llama a sí mismo —`candidatesFor`, `buildChain`— sin un actor
+  // humano. Devolver «no existe» ahí convertiría un defecto de llamada en
+  // datos desaparecidos, que es la misma convención del resto del sistema.
+  const b = mkEn("beto_int", OTRA_ORG);
+  au.grantAuthority({ userId: b, authorityCode: CODIGO_CON_TECHO, scope: "compras",
+    limitMinor: 100, limitCurrency: "COP", validFrom: "2020-01-01",
+    validUntil: MAÑANA, grantedBy: b, reason: "suya" });
+  assert.equal(au.authoritiesOf(b).length, 1);
+});

@@ -27,6 +27,56 @@ const tenant = require("./tenantScope");
 // que no hace nada sin decirlo.
 const filtroDeUsuario = tenant.filtroDeUsuario;
 
+// ─── GOS-84 · La frontera de empresa de la AUTORIDAD misma ──────────────────
+//
+// EL DEFECTO, PROBADO
+//
+// `grantAuthority` validaba el código, el alcance, el techo y las fechas, y no
+// comprobaba de qué empresa era el destinatario. Medido:
+//
+//   Ana (GLV) concedió APROBADOR_AREA con techo de 999.000.000 COP a un
+//   usuario de OTRA empresa  ->  { ok: true }
+//
+// O sea: crear un aprobador en la empresa de otro, con el tope de dinero que
+// uno elija. Y `authoritiesOf(userId)` leía la autoridad de cualquiera con su
+// techo, y el listado de delegaciones devolvía las de todas las empresas con
+// los nombres de quién cubre a quién.
+//
+// POR QUÉ NO LLEVA COLUMNA PROPIA, A DIFERENCIA DE LAS OTRAS ONCE TABLAS
+//
+// `user_authorities` y `authority_delegations` se identifican POR USUARIO, y
+// la empresa ya vive en `users.organization_id`. Agregarles la columna sería
+// escribir dos veces el mismo hecho —el defecto que este repositorio ya pagó
+// cuatro veces— y además podría contradecir a `users` si a alguien lo
+// trasladan. Así que la frontera se deduce del usuario, que es su única
+// verdad.
+//
+// Y ESTO NO ES UNA REGLA DE NEGOCIO NUEVA
+//
+// Es la misma frontera entre empresas que ya está decidida y aplicada en once
+// tablas del sistema. Lo que faltaba no era la decisión, era aplicarla acá.
+function empresaDe(userId) {
+  if (!userId) return null;
+  return db.prepare("SELECT organization_id FROM users WHERE id = ?")
+           .get(userId)?.organization_id ?? null;
+}
+
+// ¿Puede `actorId` tocar la autoridad de `sujetoId`?
+//
+// Un operador de plataforma sí: es la marca explícita que ya cruza la frontera
+// en todo el sistema, y queda dicho en el resultado para que una auditoría
+// sepa que esa comprobación no estuvo acotada.
+function puedeSobre(actorId, sujetoId) {
+  if (!actorId) return { ok: true, sinActor: true };   // llamada interna
+  const s = tenant.scope({ id: actorId });
+  if (s.ok && s.crossOrg) return { ok: true, crossOrg: true };
+  const a = empresaDe(actorId), b = empresaDe(sujetoId);
+  if (a != null && b != null && a === b) return { ok: true };
+  // «No existe» y no «es de otra empresa»: distinguirlos diría qué usuarios
+  // tienen las otras empresas del grupo.
+  return { ok: false, error: "USUARIO_NO_EXISTE", userId: sujetoId };
+}
+
 const ESTADOS = ["BORRADOR", "EN_CURSO", "AUTORIZADA", "RECHAZADA", "VENCIDA", "ANULADA"];
 const ORIGENES = ["INTERNA", "EXTERNA"];
 
@@ -43,7 +93,12 @@ const hoy = () => new Date().toISOString().slice(0, 19).replace("T", " ");
 // La autoridad propia más la recibida por delegación. La delegación se
 // registra con fechas y motivo, no se deduce del turno: si se dedujera, nadie
 // podría decir quién tenía la autoridad el martes pasado.
-function authoritiesOf(userId, { asOf = null } = {}) {
+function authoritiesOf(userId, { asOf = null, requesterId = null } = {}) {
+  // GOS-84 · Leer la autoridad ajena incluye leer su TECHO DE DINERO. Se pide
+  // quién pregunta; sin él —llamada interna del propio motor— no se acota, que
+  // es la misma convención del resto del sistema.
+  const verPuede = puedeSobre(requesterId, userId);
+  if (!verPuede.ok) return [];
   // GOS-34 · La fecha sale de la zona de la OPERACIÓN, no de UTC.
   //
   // Esto usaba `new Date().toISOString()`, que es UTC. Entre las 19:00 y la
@@ -127,6 +182,11 @@ function canAuthorize({ userId, authorityCode, scope = "*", amountMinor = null,
 function grantAuthority({ userId, authorityCode, scope = "*", limitMinor = null,
                           limitCurrency = null, validFrom = null, validUntil = null,
                           reason = null, grantedBy = null }) {
+  // GOS-84 · Conceder autoridad en la empresa de otro es crear un aprobador
+  // ajeno con el techo de dinero que uno elija.
+  const puede = puedeSobre(grantedBy, userId);
+  if (!puede.ok) return puede;
+
   const a = db.prepare("SELECT * FROM authorities WHERE code = ? AND active = 1")
               .get(authorityCode);
   if (!a) return { ok: false, error: "AUTORIDAD_DESCONOCIDA", authorityCode };
@@ -171,7 +231,11 @@ function grantAuthority({ userId, authorityCode, scope = "*", limitMinor = null,
   return { ok: true };
 }
 
-function revokeAuthority({ userId, authorityCode, scope = "*" }) {
+function revokeAuthority({ userId, authorityCode, scope = "*", revokedBy = null }) {
+  // GOS-84 · Revocar en la empresa de otro es dejar sin aprobador a un proceso
+  // ajeno, que es el daño simétrico al de conceder.
+  const puedeRev = puedeSobre(revokedBy, userId);
+  if (!puedeRev.ok) return puedeRev;
   const info = db.prepare(`UPDATE user_authorities SET active = 0
     WHERE user_id = ? AND authority_code = ? AND scope = ?`)
     .run(userId, authorityCode, scope);
@@ -197,6 +261,16 @@ function delegate({ fromUserId, toUserId, authorityCode, scope = "*",
   }
   if (Number(fromUserId) === Number(toUserId)) {
     return { ok: false, error: "DELEGACION_A_SI_MISMO" };
+  }
+
+  // GOS-84 · Las DOS puntas tienen que ser de la empresa de quien delega. Una
+  // delegación que cruza la frontera entrega autoridad de aprobación a alguien
+  // de otra empresa, que es el caso que el comentario de la ruta daba por
+  // imposible —«nadie delega lo que no tiene»— y que sí era posible en la otra
+  // dirección: delegar lo PROPIO a un ajeno.
+  for (const punta of [fromUserId, toUserId]) {
+    const p = puedeSobre(createdBy, punta);
+    if (!p.ok) return p;
   }
 
   // No se delega lo que no se tiene.

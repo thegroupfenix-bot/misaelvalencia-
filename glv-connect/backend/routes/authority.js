@@ -42,12 +42,17 @@ router.get("/mine", requirePerm(M, "VER"), guard((req, res) => {
 
 router.get("/of/:userId", requirePerm(M, "CREAR"), guard((req, res) => {
   // Ver la autoridad ajena es parte de administrarla, así que exige CREAR.
-  res.json({ ok: true, authorities: au.authoritiesOf(Number(req.params.userId)) });
+  res.json({ ok: true, authorities: au.authoritiesOf(Number(req.params.userId),
+    { requesterId: req.user?.id }) });
 }));
 
 // ─── Asignación ──────────────────────────────────────────────────────────────
 
 router.post("/grant", requirePerm(M, "CREAR"), guard((req, res) => {
+  // `grantedBy` va DESPUÉS del cuerpo: la identidad sale de la sesión y no se
+  // puede sobrescribir desde el cuerpo, que es lo que `userId` sí hace a
+  // propósito —se concede autoridad A alguien— y por eso el servicio comprueba
+  // que ese alguien sea de la misma empresa.
   const r = au.grantAuthority({ ...req.body, grantedBy: req.user?.id });
   if (r.ok) audit(req, "AUTORIDAD_CONCEDIDA", "user_authorities", req.body?.userId,
                   { autoridad: req.body?.authorityCode, alcance: req.body?.scope,
@@ -56,7 +61,9 @@ router.post("/grant", requirePerm(M, "CREAR"), guard((req, res) => {
 }));
 
 router.post("/revoke", requirePerm(M, "ANULAR"), guard((req, res) => {
-  const r = au.revokeAuthority(req.body || {});
+  // GOS-84 · Quién revoca, para que el servicio compruebe la empresa del
+  // destinatario. Va después del cuerpo por la misma razón que en `grant`.
+  const r = au.revokeAuthority({ ...(req.body || {}), revokedBy: req.user?.id });
   if (r.ok) audit(req, "AUTORIDAD_REVOCADA", "user_authorities", req.body?.userId,
                   { autoridad: req.body?.authorityCode, alcance: req.body?.scope });
   send(res, r);
@@ -65,13 +72,27 @@ router.post("/revoke", requirePerm(M, "ANULAR"), guard((req, res) => {
 // ─── Delegación por turno ────────────────────────────────────────────────────
 
 router.get("/delegations", requirePerm(M, "VER"), guard((req, res) => {
+  // ─── GOS-84 · Acotado por empresa ──────────────────────────────────────
+  //
+  // Devolvía TODAS las delegaciones vivas del sistema, con los nombres de
+  // quién cubre a quién y hasta cuándo. Eso es el organigrama de las otras
+  // empresas del grupo y quién está de turno en cada una.
+  //
+  // La frontera se deduce del usuario que delega —`authority_delegations` no
+  // tiene columna de empresa y no debe tenerla: la verdad vive en `users`—,
+  // así que el filtro va sobre el JOIN con `f`, que es quien cede la
+  // autoridad. El INNER JOIN sustituye al LEFT a propósito: una delegación
+  // cuyo autor ya no existe no se puede atribuir a ninguna empresa, y
+  // mostrarla sería mostrarla a todas.
+  const f = filtro(req, "f");
   res.json({ ok: true, delegations: db.prepare(`
     SELECT d.*, f.name AS from_name, t.name AS to_name
       FROM authority_delegations d
-      LEFT JOIN users f ON f.id = d.from_user_id
+      JOIN users f ON f.id = d.from_user_id
       LEFT JOIN users t ON t.id = d.to_user_id
-     WHERE d.revoked_at IS NULL
-     ORDER BY d.valid_until DESC LIMIT ?`).all(topeLimite(req.query.limit)) });
+     WHERE d.revoked_at IS NULL AND ${f.sql}
+     ORDER BY d.valid_until DESC LIMIT ?`)
+     .all(...f.params, topeLimite(req.query.limit)) });
 }));
 
 // Delegar lo PROPIO no necesita administrar autoridades: es el jefe que se va
