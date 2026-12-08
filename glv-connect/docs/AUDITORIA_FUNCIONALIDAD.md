@@ -1387,6 +1387,35 @@ comprobó y está bien; lo que falta es decir que la cifra no se aplicó.
 impagable como norma, porque si se anticipa todo no queda saldo contra el que
 descontar una novedad de entrega. **Debe AVISARSE.**
 
+**CERRADO (2026-12-08, GOS-99).** Avisa y no bloquea, como pedía: la auditoría
+dice «excepcional», no «prohibido», y bloquear frenaría un camión por una regla
+que nadie fijó. El aviso dice QUÉ CUESTA —«no queda saldo contra el que
+descontar una novedad: ni faltantes, ni averías, ni demoras»— y no solo que es
+el 100 %, que es un dato que quien lo capturó ya sabe.
+
+**Salta en el cero exacto y no en un umbral.** El daño también lo tiene un
+anticipo del 99 %, y avisar desde el 90 o el 95 sería más útil. Pero cuánto
+saldo hace falta depende de cuánto vale una novedad típica, que es un dato del
+negocio: preguntado en `docs/PREGUNTAS_ABIERTAS.md`, número 27. Lo que sí es un
+hecho y no un juicio es que con el 100 % el saldo es CERO.
+
+**Defecto de paso, encontrado por una prueba:** colgué el saldo del «hay algún
+aviso», así que salía también cuando el único aviso era el del concepto, que no
+tiene nada que ver con el saldo. Un dato que aparece junto a un aviso que no lo
+explica es ruido. Ahora acompaña solo a su propio aviso.
+
+### 43. El porcentaje de anticipo no cuadra con el valor — ESTABA CERRADO Y NO DECÍA
+
+**CERRADO antes de hoy, y el documento no lo decía.** Lo descubrí yendo a
+repararlo: `createAdvance` ya RECONCILIA el porcentaje con el valor —si llegan
+los dos tienen que concordar con una centésima de punto de tolerancia, y si
+llega uno solo se deriva el otro—, con el cálculo en enteros para que
+333.333/1.000.000 no falle por representación.
+
+Se anota acá porque un defecto cerrado que el informe sigue dando por abierto
+cuesta el tiempo de ir a mirar, y la próxima vez puede costar que alguien lo
+«arregle» de nuevo encima.
+
 ### 50. El mismo despacho se crea dos veces con la misma placa el mismo día — MENOR
 
 `routes/control-tower.js`: los dos despachos se reportan al RNDC y uno de los

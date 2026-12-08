@@ -411,3 +411,63 @@ test("la regla de anticipo mayor que flete sigue vigente", () => {
   assert.equal(r.ok, false);
   assert.equal(r.error, "ANTICIPO_MAYOR_QUE_FLETE");
 });
+
+// ─── GOS-99 · DEFECTO 42 · EL ANTICIPO DEL 100 % DEL FLETE ──────────────────
+
+test("DEFECTO 42: un anticipo del 100 % del flete avisa, y dice qué cuesta", () => {
+  // «Legítimo en un caso excepcional, impagable como norma, porque si se
+  // anticipa todo no queda saldo contra el que descontar una novedad de
+  // entrega.» Pasaba sin una palabra.
+  const d = despachoParaAnticipo("D-100-1");
+  const r = ec.createAdvance({ ...anticipoBase(d),
+    freight_value: 2000000, advance_value: 2000000 }, 1);
+
+  // AVISA Y NO BLOQUEA: la auditoría dice «excepcional», no «prohibido». Un
+  // transportador nuevo que no da crédito se paga así, y bloquearlo frenaría
+  // un camión por una regla que nadie fijó.
+  assert.equal(r.ok, true, `no debía bloquear: ${JSON.stringify(r)}`);
+  assert.equal(r.saldo_contra_novedades, 0);
+  assert.ok(r.aviso, "entra, pero no en silencio");
+  // El aviso tiene que decir QUÉ CUESTA y no solo que es el 100 %. «Anticipo
+  // del 100 %» es un dato que quien lo capturó ya sabe; lo que no sabe es que
+  // se quedó sin con qué descontar un faltante.
+  assert.match(r.aviso, /NO QUEDA SALDO/);
+  assert.match(r.aviso, /faltantes|averías|demoras/);
+});
+
+test("DEFECTO 42: con saldo, aunque sea poco, NO avisa", () => {
+  // La mitad que más importa de un aviso: que no salte donde no aplica. Un
+  // aviso en cada anticipo enseña a ignorarlo en una semana.
+  //
+  // Y marca el límite de lo que decidí: avisa en el CERO exacto, que es un
+  // hecho —no hay nada que descontar—, y no desde un 90 % o un 95 %, que sería
+  // un número mío. Cuánto saldo hace falta depende de cuánto vale una novedad
+  // típica, y ese dato es del negocio. Está preguntado.
+  const d = despachoParaAnticipo("D-100-2");
+  const r = ec.createAdvance({ ...anticipoBase(d),
+    freight_value: 2000000, advance_value: 1999000 }, 1);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.saldo_contra_novedades, undefined,
+    "sin aviso de saldo no hay saldo que explicar");
+  // NO se afirma que `aviso` sea undefined, y es una corrección a mi primera
+  // versión de esta prueba: el anticipo de este arnés usa el concepto «Flete»,
+  // que está fuera de la lista declarada y tiene su propio aviso desde GOS-50.
+  // Afirmar que no hay NINGÚN aviso medía el arnés, no la conducta. Lo que
+  // esta prueba sostiene es que el aviso del SALDO no sale.
+  assert.ok(!(r.aviso || "").includes("NO QUEDA SALDO"),
+    `el aviso del saldo no debía salir con saldo disponible: ${r.aviso}`);
+});
+
+test("DEFECTO 42: el aviso del 100 % y el del concepto conviven", () => {
+  // Un anticipo puede tener a la vez un concepto fuera de la lista y el 100 %
+  // del flete. Devolver solo uno dejaría el otro sin decir, que es como se
+  // pierden los avisos cuando se agregan de a uno.
+  const d = despachoParaAnticipo("D-100-3");
+  const r = ec.createAdvance({ ...anticipoBase(d), concept: "Flete",
+    freight_value: 2000000, advance_value: 2000000 }, 1);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.avisos.length, 2, `se esperaban los dos avisos: ${JSON.stringify(r.avisos)}`);
+  // `aviso` en singular se conserva porque ya hay pantallas y pruebas que lo
+  // leen: mejorar sin dañar lo que funciona.
+  assert.ok(r.aviso.includes(r.avisos[0]) && r.aviso.includes(r.avisos[1]));
+});

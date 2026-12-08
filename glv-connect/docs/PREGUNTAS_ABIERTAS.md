@@ -223,6 +223,24 @@ ellas, construirlo sería decidir por usted cómo se cruza la plata.
 
 ---
 
+## 27. ¿Desde qué anticipo de flete hay que avisar? (GOS-99)
+
+El sistema ya avisa cuando el anticipo es el **100 %** del flete, porque ahí el
+saldo es **cero**: no queda nada contra lo que descontar un faltante, una avería
+o una demora. Eso es un hecho, no un juicio, y por eso lo puse yo.
+
+Lo que no puse, porque sería un número mío: **el aviso desde más abajo.** Un
+anticipo del 95 % tiene casi el mismo problema —el saldo que queda no alcanza
+para absorber una novedad normal— pero cuánto saldo hace falta depende de
+cuánto vale una novedad típica en su operación.
+
+La pregunta concreta: **¿cuál es la novedad más cara que han tenido que
+descontar de un flete?** Con esa cifra el sistema puede avisar cuando el saldo
+no la cubra, que es la regla útil de verdad. El aviso ya está escrito; solo
+cambia desde dónde salta.
+
+---
+
 ## Lo que sigo haciendo sin esperar ninguna respuesta
 
 1. Que el cliente pueda **subir** documentos a su propio expediente. El

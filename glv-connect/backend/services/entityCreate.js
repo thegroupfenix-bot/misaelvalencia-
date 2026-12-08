@@ -360,6 +360,47 @@ function createAdvance(b = {}, userId = null) {
     advancePct = pctDado;
   }
 
+  // ─── GOS-99 · DEFECTO 42 · EL ANTICIPO DEL 100 % DEL FLETE ────────────────
+  //
+  // > «Legítimo en un caso excepcional, impagable como norma, porque si se
+  // >  anticipa todo no queda saldo contra el que descontar una novedad de
+  // >  entrega. Debe AVISARSE.»                      (auditoría, defecto 42)
+  //
+  // AVISA Y NO BLOQUEA, Y NO ES UNA CONCESIÓN
+  //
+  // La auditoría dice «excepcional», no «prohibido». Un anticipo del 100 % se
+  // pacta: un transportador nuevo que no da crédito, un viaje que se paga
+  // contra entrega del vehículo. Bloquearlo frenaría un camión por una regla
+  // que nadie fijó.
+  //
+  // SE AVISA EN EL CERO EXACTO, Y NO EN UN UMBRAL QUE YO ME INVENTE
+  //
+  // Es la parte que más conviene explicar. El daño que la auditoría describe
+  // —«no queda saldo contra el que descontar»— también lo tiene un anticipo del
+  // 99 %: el saldo que queda no alcanza para absorber una novedad normal.
+  // Avisar desde el 90 %, o el 95 %, sería más útil.
+  //
+  // Y sería un número mío. CUÁNTO saldo hace falta depende de cuánto vale una
+  // novedad típica en esta operación, que es un dato del negocio que no tengo.
+  // Lo que sí es un hecho y no un juicio es que con el 100 % el saldo es CERO:
+  // no hay nada que descontar, no es que haya poco. Eso se avisa.
+  //
+  // El umbral por debajo del 100 % queda preguntado en
+  // docs/PREGUNTAS_ABIERTAS.md. El día que llegue el número, esta comparación
+  // cambia de `=== 0` a `< umbral` y el aviso ya está escrito.
+  //
+  // La comparación va contra el SALDO y no contra el porcentaje: el porcentaje
+  // ya pasó por la reconciliación de arriba, pero el saldo es lo que de verdad
+  // dice la frase de la auditoría, y se calcula con los dos valores que el
+  // anticipo guarda.
+  const saldoContraNovedades = fleteN - antN;
+  const avisoSaldo = saldoContraNovedades === 0
+    ? `El anticipo es el 100 % del flete (${antN}), así que NO QUEDA SALDO ` +
+      `contra el que descontar una novedad de entrega: ni faltantes, ni ` +
+      `averías, ni demoras. Es legítimo si así se pactó; si no, deje un saldo ` +
+      `y confírmelo con quien negoció el flete.`
+    : null;
+
   // ─── GOS-81 · El despacho del anticipo se COMPRUEBA, como en la novedad ───
   //
   // EL DEFECTO, PROBADO, Y ESTABA EN EL MISMO ARCHIVO QUE SU CONTRAEJEMPLO
@@ -417,7 +458,23 @@ function createAdvance(b = {}, userId = null) {
   // calcula y no devuelve es un aviso que nadie ve, que es la clase de defecto
   // que este sistema ya cerró cuatro veces.
   return { ok: true, id: info.lastInsertRowid, advance_code: code,
-           ...(avisoConcepto ? { aviso: avisoConcepto } : {}) };
+           // Los dos avisos viajan juntos y en una lista: un anticipo puede
+           // tener a la vez un concepto fuera de la lista y el 100 % del
+           // flete, y devolver solo uno dejaría el otro sin decir. Se conserva
+           // `aviso` en singular porque ya hay pantallas y pruebas que lo
+           // leen —mejorar sin dañar lo que funciona—, y se agrega `avisos`
+           // con todos.
+           ...(avisoConcepto || avisoSaldo
+               ? { aviso: [avisoConcepto, avisoSaldo].filter(Boolean).join(" "),
+                   avisos: [avisoConcepto, avisoSaldo].filter(Boolean) }
+               : {}),
+           // El saldo acompaña a SU aviso y no a cualquiera. Lo tenía colgado
+           // del «hay algún aviso» y salía también cuando el único aviso era el
+           // del concepto, que no tiene nada que ver con el saldo. Un dato que
+           // aparece junto a un aviso que no lo explica es ruido, y lo encontró
+           // la prueba que afirma que sin aviso de saldo no hay saldo que
+           // explicar.
+           ...(avisoSaldo ? { saldo_contra_novedades: saldoContraNovedades } : {}) };
 }
 
 function createIssue(b = {}, userId = null) {
