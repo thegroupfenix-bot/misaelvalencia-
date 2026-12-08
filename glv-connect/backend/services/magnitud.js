@@ -152,11 +152,11 @@ function magnitudDeOperacion({ product, productCode, quantity, uom, organization
   const historia = productCode
     ? db.prepare(`SELECT quantity FROM operations_spine
                    WHERE organization_id IS ? AND product_code = ? AND uom = ?
-                     AND quantity IS NOT NULL AND date(created_at) >= ?`)
+                     AND quantity IS NOT NULL AND ${fecha.diaLocalSql('created_at')} >= ?`)
         .all(org, productCode, uom, desde())
     : db.prepare(`SELECT quantity FROM operations_spine
                    WHERE organization_id IS ? AND product = ? AND uom = ?
-                     AND quantity IS NOT NULL AND date(created_at) >= ?`)
+                     AND quantity IS NOT NULL AND ${fecha.diaLocalSql('created_at')} >= ?`)
         .all(org, product || "", uom, desde());
 
   const r = compararContraHistoria(quantity, historia.map(h => h.quantity));
@@ -170,7 +170,7 @@ function magnitudDeOperacion({ product, productCode, quantity, uom, organization
 function magnitudDeCosteo({ productId, quantityT }) {
   const historia = db.prepare(
     `SELECT quantity_t FROM agro_costings
-      WHERE product_id IS ? AND quantity_t IS NOT NULL AND date(created_at) >= ?`)
+      WHERE product_id IS ? AND quantity_t IS NOT NULL AND ${fecha.diaLocalSql('created_at')} >= ?`)
     .all(productId ?? null, desde());
 
   const r = compararContraHistoria(quantityT, historia.map(h => h.quantity_t));

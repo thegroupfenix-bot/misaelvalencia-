@@ -2540,7 +2540,28 @@ db.exec(`
     user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     function_id INTEGER NOT NULL REFERENCES functions(id) ON DELETE CASCADE,
     granted     INTEGER NOT NULL DEFAULT 1,
-    valid_from  TEXT    NOT NULL DEFAULT (datetime('now')),
+    -- GOS-45 · SIN el default de reloj que tenía, y a propósito.
+    --
+    -- Ese default era datetime now, o sea UTC. La columna hermana valid_until
+    -- la escribe quien concede como fecha del calendario de la operación, y
+    -- las dos se comparan contra el mismo día. Entre las 19:00 y la medianoche
+    -- de Bogotá el reloj del servidor ya decía mañana, así que una concesión
+    -- no servía y, peor, una REVOCACIÓN de acceso tardaba cinco horas en
+    -- morder. Nota: en este archivo el SQL va dentro de una plantilla de
+    -- JavaScript, así que estos comentarios no pueden llevar comillas
+    -- invertidas ni paréntesis de llamada.
+    --
+    -- SQLite no conoce zonas horarias, así que ningún default puede ser
+    -- correcto acá: la escribe quien concede, en routes/access.js. Queda
+    -- NOT NULL sin default para que omitirla falle fuerte y de una, en vez de
+    -- guardar en silencio una fecha del calendario equivocado.
+    --
+    -- En las bases que ya existen el default viejo sigue puesto, porque un
+    -- CREATE TABLE IF NOT EXISTS no lo cambia y reconstruir la tabla de
+    -- permisos para quitar un default arriesga las concesiones vivas. Por eso
+    -- la LECTURA también se defiende: fechaLocal.diaDeVigenciaSql corre al
+    -- día de la operación cualquier valor que traiga hora.
+    valid_from  TEXT    NOT NULL,
     valid_until TEXT,
     reason      TEXT,
     granted_by  INTEGER REFERENCES users(id),

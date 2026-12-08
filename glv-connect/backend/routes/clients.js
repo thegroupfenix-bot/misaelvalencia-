@@ -234,8 +234,65 @@ router.post("/kyc", kycLimiter, kycBridgeAuth, (req, res) => {
 // ─── All remaining routes require authentication ──────────────────────────────
 router.use(authenticate);
 
+// ─── GOS-45 · Las dos lecturas de clientes NO tenían ninguna guarda ─────────
+//
+// Solo `authenticate`. Devolvían `SELECT c.*` de `clients`, que incluye correo,
+// teléfono, whatsapp, dirección, NIT y representante — exactamente los datos que
+// `/clients/leads` protege con nivel 65 doce líneas más abajo.
+//
+// LO QUE SE PODÍA HACER
+//
+// Un MEDIA_MANAGER —nivel 35, el rol interno de menor confianza— pedía
+// `GET /clients` y recibía la cartera completa con el contacto de cada cliente.
+// Pedía `/clients/leads` y recibía 403 por los mismos datos. La puerta de al
+// lado estaba abierta. Lo encontró el auditor de seguridad y lo verifiqué.
+//
+// LA GUARDA ES DE NIVEL PURO, Y NO DEL EJE DE FUNCIONES
+//
+// Lo obvio era `requirePermOrLevel("clients", "VER", 40)`. Sería un defecto
+// nuevo: `verCli` ya usa `clients.VER` con nivel 65, así que habría DOS puertas
+// compartiendo el mismo verbo con niveles distintos — y `canByEither` concede si
+// la función existe, sin mirar cuál de las dos se está cruzando. Conceder la
+// función para listar clientes abriría de paso la lista de leads de KYC.
+//
+// Es el patrón exacto que el comentario de este archivo describe veinte líneas
+// más abajo y que el auditor encontró activo en ocho archivos de rutas. Así que
+// nivel y nada más, que es la disciplina que este archivo ya tenía escrita.
+//
+// POR QUÉ 40 Y NO 65
+//
+// Crear un cliente es nivel 40: es trabajo diario de un agente comercial. Quien
+// puede crear un cliente tiene que poder listarlos, o el módulo no se puede
+// usar. Lo que se cierra es el acceso por debajo de eso.
+//
+// LO QUE ESTO NO ARREGLA, Y HAY QUE DECIRLO: `clients` no tiene columna de
+// organización, así que un nivel 40 de una empresa del grupo sigue viendo la
+// cartera de otra. Eso es la Fase 5 del alcance y está en la cola de trabajo.
+// EL USUARIO DEL PORTAL PASA, Y NO ES UNA EXCEPCIÓN AL CIERRE
+//
+// Mi primera versión fue `requireLevel(40)` pelado, y rompió el portal del
+// cliente: un rol CLIENT está por debajo de 40 y leía su PROPIA ficha por
+// estas dos mismas rutas. Lo cazó `tests/validation-preprod.test.js`, que es
+// justo para lo que está.
+//
+// Los dos manejadores ya acotan al usuario de portal a su registro vinculado
+// —uno devuelve solo esa fila, el otro compara `linked_client_id`—, así que lo
+// que hay que cerrar es la lectura de la CARTERA COMPLETA por debajo de nivel
+// 40, no la lectura de la ficha propia. Son dos cosas distintas que pasaban por
+// la misma puerta, y el guardián tiene que distinguirlas.
+//
+// Se deja pasar al portal acá y el acote queda en el manejador, donde ya
+// estaba, en vez de duplicar la regla de vinculación en dos sitios: este
+// sistema ya se quemó con siete copias de una condición y el arreglo llegando
+// a una.
+const soloNivel40 = requireLevel(40);
+function verListaCli(req, res, next) {
+  if (isClientUser(req.user)) return next();
+  return soloNivel40(req, res, next);
+}
+
 // ─── GET /clients — list active clients (excludes WEB_KYC leads not yet activated) ──
-router.get("/", (req, res) => {
+router.get("/", verListaCli, (req, res) => {
   // CLIENT/SUPPLIER roles can only see their own linked client
   if (isClientUser(req.user)) {
     if (!req.user.linked_client_id) return res.json([]);
@@ -335,13 +392,20 @@ router.get("/leads", verCli, (req, res) => {
 });
 
 // ─── GET /clients/:id — single client ────────────────────────────────────────
-router.get("/:id", (req, res) => {
-  const c = db.prepare("SELECT * FROM clients WHERE id = ?").get(req.params.id);
-  if (!c) return res.status(404).json({ error: "Cliente no encontrado" });
-  // CLIENT/SUPPLIER roles can only see their own linked client
-  if (isClientUser(req.user) && req.user.linked_client_id !== c.id) {
+router.get("/:id", verListaCli, (req, res) => {
+  // El acote del portal va ANTES de la consulta, y no después.
+  //
+  // Estaba después, así que un usuario de portal que pedía ids ajenos recibía
+  // 404 para los que no existen y 403 para los que sí: eso le dice cuántos
+  // clientes hay y qué ids están ocupados, que es dato de la competencia. Es
+  // la misma disciplina que ya se aplicó al aportar evidencia, donde la guarda
+  // se subió por encima de la búsqueda para que el código de error no filtrara
+  // en qué etapa estaba el expediente.
+  if (isClientUser(req.user) && Number(req.user.linked_client_id) !== Number(req.params.id)) {
     return res.status(403).json({ error: "Acceso denegado" });
   }
+  const c = db.prepare("SELECT * FROM clients WHERE id = ?").get(req.params.id);
+  if (!c) return res.status(404).json({ error: "Cliente no encontrado" });
   res.json(c);
 });
 

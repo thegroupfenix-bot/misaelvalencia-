@@ -155,7 +155,15 @@ function createDispatch(b = {}, userId = null) {
       FROM ct_dispatches d
       JOIN users u ON u.id = d.created_by
      WHERE d.vehicle_plate = ?
-       AND date(d.created_at) = ?
+       -- GOS-45 · created_at lo estampa SQLite en UTC y fecha.hoy es el día de
+       -- la operación. Compararlos con un date pelado hacía que este aviso se
+       -- callara entre las 19:00 y la medianoche de Bogotá: el segundo
+       -- despacho de la misma placa en esas horas no avisaba de nada, y son
+       -- horas de trabajo en un puerto. diaLocalSql corre el instante de UTC
+       -- al día de la operación antes de comparar. Ojo: este SQL va dentro de
+       -- una plantilla de JavaScript, así que el comentario no puede llevar
+       -- comillas invertidas.
+       AND ${fecha.diaLocalSql("d.created_at")} = ?
        AND d.state NOT IN ('CERRADO','ANULADO')
        AND u.organization_id IS (SELECT organization_id FROM users WHERE id = ?)
      ORDER BY d.id DESC LIMIT 5`).all(b.vehicle_plate, fecha.hoy(), userId);

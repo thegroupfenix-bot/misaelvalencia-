@@ -170,7 +170,11 @@ function open({ operationKind = "IMPORTACION", clientName, product, quantity, uo
        AND client_name = ?
        AND product IS ?
        AND (quantity IS ? OR (quantity IS NOT NULL AND ? IS NOT NULL AND quantity = ?))
-       AND date(opened_at) = ?
+       -- GOS-45 · Lo mismo que en entityCreate: opened_at va en UTC y el día
+       -- de la operación es UTC−5. El aviso de «hay una operación idéntica
+       -- abierta hoy» se callaba de 19:00 a medianoche. Sin comillas
+       -- invertidas: el SQL va dentro de una plantilla de JavaScript.
+       AND ${fecha.diaLocalSql("opened_at")} = ?
      ORDER BY id DESC LIMIT 5`)
     .all(organizationId ?? null, clientName, product ?? null,
          quantity ?? null, quantity ?? null, quantity ?? null, fecha.hoy());

@@ -315,7 +315,14 @@ test("una solicitud vencida se marca y se avisa al generador", async () => {
     requested_role: "Jefe de Turno", requested_to: jefe.id,
     document_hash: "h-vence", due_at: "2020-01-01" });
 
-  const r = await call("POST", "/firmas/barrer-vencidas", gen, {});
+  // El barrido lo dispara quien tiene nivel para un cambio de estado masivo, no
+  // cualquier autenticado: antes lo podía hacer el propio generador —y cualquier
+  // usuario CLIENTE—. Lo encontró el auditor de seguridad.
+  const sinNivel = await call("POST", "/firmas/barrer-vencidas", gen, {});
+  assert.equal(sinNivel.status, 403, "un AGENTE no dispara un barrido masivo");
+
+  const dir = usuario("DIRECTOR", "Director de Operaciones");
+  const r = await call("POST", "/firmas/barrer-vencidas", dir, {});
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.ok(r.body.vencidas >= 1);
 

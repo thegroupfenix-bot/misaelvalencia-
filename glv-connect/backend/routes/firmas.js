@@ -36,6 +36,7 @@ const db      = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { guard, audit, ipDeLaPeticion } = require("./_helpers");
 const { userCan } = require("../services/permissionAccess");
+const { requireLevel } = require("../middleware/rbac");
 const { ROLE_LEVEL } = require("../middleware/rbac");
 const fm = require("../services/firmas");
 
@@ -168,7 +169,43 @@ router.post("/:id/anular", guard((req, res) => {
 
 // ─── Leer ───────────────────────────────────────────────────────────────────
 
+// GOS-45 · Esta ruta NO tenía guarda de módulo, y es mía de ayer.
+//
+// Sesenta y nueve líneas más arriba escribí ocho renglones explicando que sin
+// comprobar `userCan(user, modulo, "VER")` la ruta `/resumen` sería «una puerta
+// lateral: el módulo cuida sus rutas y la pantalla de firmas las dejaría de
+// lado». Y dejé esta sin la comprobación.
+//
+// LO QUE ENTREGABA
+//
+// `sig_signatures` tiene `signer_name`, `signer_document`, `signer_position`,
+// `latitude`, `longitude`, `gps_accuracy`, `device_info` e `ip`. O sea: nombre,
+// CÉDULA y COORDENADAS del puesto de trabajo de un empleado. Un usuario CLIENTE
+// —una contraparte externa con cuenta en el portal— pedía
+// `/firmas/de/sst_work_permit/1` y los recibía, mientras `/sst/permits` y
+// `/firmas/resumen` le respondían 403 en la misma sesión.
+//
+// Lo encontró el auditor de seguridad, no yo. Yo escribí el comentario que
+// explica exactamente el defecto y no lo apliqué al endpoint de al lado.
+function exigirModulo(req, res, entityType) {
+  const modulo = fm.MODULO_DE[entityType];
+  if (!modulo) {
+    res.status(400).json({ ok: false, error: "TIPO_NO_FIRMABLE",
+      valid: Object.keys(fm.FIRMABLES) });
+    return null;
+  }
+  if (!userCan(req.user, modulo, "VER")) {
+    res.status(403).json({ ok: false, error: "SIN_ACCESO_AL_MODULO", modulo,
+      detail: `Las firmas de ${entityType} llevan nombre, documento y ubicación ` +
+              `de quien firmó. Para verlas hay que poder ver el documento en el ` +
+              `módulo «${modulo}».` });
+    return null;
+  }
+  return modulo;
+}
+
 router.get("/de/:entityType/:entityId", guard((req, res) => {
+  if (!exigirModulo(req, res, req.params.entityType)) return;
   res.json({ ok: true,
     signatures: fm.firmasDe(req.params.entityType, Number(req.params.entityId)) });
 }));
@@ -178,6 +215,9 @@ router.get("/de/:entityType/:entityId", guard((req, res) => {
 // Recibe el documento como lo ve quien pregunta y lo compara contra el resumen
 // de cada firma. Es para lo que existe el resumen, y hasta ahora nada lo usaba.
 router.post("/integridad/:entityType/:entityId", guard((req, res) => {
+  // La misma guarda: la respuesta trae el nombre y el cargo de cada firmante
+  // desajustado, más los resúmenes firmados.
+  if (!exigirModulo(req, res, req.params.entityType)) return;
   res.json(fm.verificarIntegridad(req.params.entityType,
                                   Number(req.params.entityId),
                                   req.body?.document));
@@ -330,7 +370,21 @@ router.post("/solicitudes/:id/rechazar", guard((req, res) => {
 
 // El silencio no firma. Se expone para poder dispararlo desde una tarea
 // programada y para poder probarlo, igual que el barrido de TEMIS.
-router.post("/barrer-vencidas", guard((req, res) => {
+// El barrido cambia el estado de muchas solicitudes a la vez. Que lo disparara
+// cualquier usuario autenticado era un cambio masivo sin permiso.
+//
+// LA GUARDA ES DE NIVEL PURO, Y NO DEL EJE DE FUNCIONES, A PROPÓSITO
+//
+// Mi primer intento fue `requirePermOrLevel("sst", "EDITAR", 55)` y estaba mal
+// por dos razones. Una: el barrido cubre TODOS los tipos firmables, no solo SST,
+// así que pedir un permiso de SST es pedir la llave equivocada. Dos: meterlo en
+// el eje de funciones significa que quien reciba `sst.EDITAR` para registrar una
+// inspección puede de paso disparar un cambio de estado masivo sobre firmas de
+// contabilidad — que es exactamente el patrón de escalada que el auditor
+// encontró en ocho archivos de rutas.
+//
+// Es una tarea de mantenimiento, no una acción de módulo. Nivel y nada más.
+router.post("/barrer-vencidas", requireLevel(55), guard((req, res) => {
   const r = fm.barrerVencidas({ asOf: req.body?.asOf });
   if (r.vencidas) audit(req, "FIRMAS_VENCIDAS_BARRIDAS", "sig_requests", null, r);
   res.json(r);

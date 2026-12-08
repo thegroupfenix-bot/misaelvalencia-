@@ -12,6 +12,7 @@
 //   oficial, porque las versiones consolidadas difieren entre sí.
 
 const db = require("../db/database");
+const fecha = require("../utils/fechaLocal");
 
 const UNFIT_REASONS = [
   "PRENEZ_AVANZADA", "PARTO_RECIENTE", "CRIA_OMBLIGO_NO_CICATRIZADO", "COJERA",
@@ -58,7 +59,7 @@ function densityRule({ speciesFamily, weightKg, scope = "BASE", mode = "TERRESTR
   const w = Number(weightKg);
   const rows = db.prepare(`SELECT * FROM reg_density_rules
     WHERE profile_scope = ? AND species_family = ? AND transport_mode = ?
-      AND (effective_to IS NULL OR effective_to >= date('now'))
+      AND (effective_to IS NULL OR ${fecha.diaDeVigenciaSql('effective_to')} >= '${fecha.hoy()}')
     ORDER BY weight_from_kg`).all(scope, speciesFamily, mode);
   if (!rows.length) return null;
   return rows.find(r =>
@@ -131,7 +132,7 @@ function checkStocking({ headCount, usableAreaM2, speciesFamily, weightKg,
 function journeyLimit({ speciesFamily, weaned = true, scope = "BASE" }) {
   return db.prepare(`SELECT * FROM reg_journey_limits
     WHERE profile_scope = ? AND species_family = ? AND weaned = ?
-      AND (effective_to IS NULL OR effective_to >= date('now'))
+      AND (effective_to IS NULL OR ${fecha.diaDeVigenciaSql('effective_to')} >= '${fecha.hoy()}')
     ORDER BY effective_from DESC LIMIT 1`).get(scope, speciesFamily, weaned ? 1 : 0);
 }
 

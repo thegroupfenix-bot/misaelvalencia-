@@ -178,20 +178,60 @@ test("y una que vence mañana sí", () => {
   assert.equal(pa.userCan(u, "meat-export", "APROBAR"), true);
 });
 
-test("el día se calcula en la zona de la operación, no en UTC", () => {
-  // Con el `now` de SQLite, que es UTC, un permiso que vence hoy se apagaría a
-  // las 19:00 de Bogotá: cinco horas antes. Es el mismo defecto de la
-  // resolución DIAN con otra cara.
-  const texto = fs.readFileSync(
-    path.join(RAIZ, "services", "permissionAccess.js"), "utf8");
-  assert.match(texto, /fechaLocal/,
-    "la vigencia tiene que usar la fecha de la operación");
-  // Se descartan las líneas de comentario, igual que en la prueba del
-  // encabezado: el archivo CITA el patrón viejo para explicar el defecto, y
-  // esa cita no es código. Caí en mi propia trampa escribiendo esta prueba.
-  const codigo = texto.split("\n").filter(l => !/^\s*(\/\/|\*)/.test(l)).join("\n");
-  assert.ok(!/valid_until >= datetime\('now'\)/.test(codigo),
-    "la comparación contra el instante de UTC no puede volver");
+// ─── 2 bis · GOS-45: el lado de la ESCRITURA de la vigencia ─────────────────
+//
+// La prueba que había acá hacía `grep` de la palabra `fechaLocal` en el
+// servicio. Pasaba con el defecto presente —pasó durante semanas mientras las
+// dos pruebas de conducta de arriba fallaban todas las tardes— porque medía
+// que una palabra estuviera escrita y no que el sistema se portara bien.
+//
+// La reemplazan tres pruebas de conducta. Ninguna depende de la hora a la que
+// se corra la suite, que es lo que escondía el defecto: se afirma la propiedad
+// que tiene que valer siempre, no el síntoma que solo aparece cinco horas al
+// día.
+
+test("lo que se guarda en valid_from es un día del calendario de la operación", () => {
+  // La propiedad de fondo: `valid_from` y `valid_until` se comparan contra el
+  // mismo día, así que tienen que estar en el mismo calendario. Con el reloj
+  // del servidor quedaban en calendarios distintos cinco horas al día.
+  const u = usuarioConFuncion(diaRelativo(30));
+  const fila = db.prepare(
+    "SELECT valid_from FROM user_functions WHERE user_id = ?").get(u.id);
+  assert.match(fila.valid_from, /^\d{4}-\d{2}-\d{2}$/,
+    "valid_from tiene que ser una fecha, no un instante con hora");
+  assert.equal(fila.valid_from, fecha.hoy(),
+    "y tiene que ser el día de la operación, no el del reloj del servidor");
+});
+
+test("una concesión guardada con el reloj de UTC igual vale hoy", () => {
+  // Las filas que YA se guardaron mal siguen vivas: son concesiones y
+  // revocaciones de acceso de verdad. Arreglar solo al que escribe las dejaría
+  // apagadas hasta la medianoche, así que la LECTURA también se defiende.
+  //
+  // Esto reproduce exactamente lo que dejaba el default viejo: el instante de
+  // UTC. A las 19:00 de Bogotá `date()` de ese instante ya da mañana.
+  const u = usuarioConFuncion(diaRelativo(30));
+  db.prepare("UPDATE user_functions SET valid_from = datetime('now') WHERE user_id = ?")
+    .run(u.id);
+  const guardado = db.prepare(
+    "SELECT valid_from FROM user_functions WHERE user_id = ?").get(u.id).valid_from;
+  assert.ok(guardado.length > 10, "el montaje tiene que dejar un instante, no una fecha");
+  assert.equal(pa.userCan(u, "meat-export", "APROBAR"), true,
+    `valid_from='${guardado}' (UTC) con hoy='${fecha.hoy()}': ` +
+    "una concesión viva no puede apagarse por el reloj del servidor");
+});
+
+test("una revocación surte efecto el mismo día, no a la medianoche", () => {
+  // La dirección que de verdad importa. Una concesión que no sirve hasta
+  // mañana es un estorbo; una revocación que no muerde hasta mañana es que
+  // alguien a quien se le quitó el acceso lo conserva cinco horas más.
+  const u = usuarioConFuncion(diaRelativo(30));
+  assert.equal(pa.userCan(u, "meat-export", "APROBAR"), true, "montaje");
+
+  db.prepare(`UPDATE user_functions SET granted = 0, valid_from = datetime('now')
+              WHERE user_id = ?`).run(u.id);
+  assert.equal(pa.userCan(u, "meat-export", "APROBAR"), false,
+    "la revocación tiene que valer ya, aunque se haya estampado en UTC");
 });
 
 test("la vigencia se recalcula cada día, no al arrancar el proceso", () => {
@@ -221,8 +261,12 @@ function usuarioConFuncion(validUntil) {
     .run(fn, pid);
   db.prepare("INSERT OR IGNORE INTO user_modules (user_id,module_code) VALUES (?,'meat-export')")
     .run(id);
-  db.prepare("INSERT INTO user_functions (user_id,function_id,granted,valid_until) VALUES (?,?,1,?)")
-    .run(id, fn, validUntil);
+  // GOS-45 · `valid_from` se escribe acá, como lo hace la ruta real. Antes se
+  // dejaba al `DEFAULT (datetime('now'))` de la tabla, que es UTC, y por eso
+  // estas pruebas se ponían rojas todos los días a las 19:00 de Bogotá.
+  db.prepare(`INSERT INTO user_functions
+    (user_id,function_id,granted,valid_from,valid_until) VALUES (?,?,1,?,?)`)
+    .run(id, fn, fecha.hoy(), validUntil);
   return { id, role: "AGENTE", position_id: null };
 }
 

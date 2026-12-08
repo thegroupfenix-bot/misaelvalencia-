@@ -53,14 +53,12 @@ const { resolveUserModules } = require("./moduleAccess");
 // fecha, falla acá y no con una consulta rara.
 const fecha = require("../utils/fechaLocal");
 
-function vigenteSql() {
-  const hoy = fecha.hoy();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(hoy)) {
-    throw new Error(`fechaLocal.hoy() devolvió "${hoy}", que no es una fecha`);
-  }
-  return `(valid_from IS NULL OR date(valid_from) <= '${hoy}')
-      AND (valid_until IS NULL OR date(valid_until) >= '${hoy}')`;
-}
+// GOS-45 · El fragmento se mudó a `fechaLocal.vigenteSql`, que es el único del
+// sistema. Estaba escrito a mano acá y en seis sitios más, y los dos defectos
+// que esta función cerró —la fecha contra el instante y el reloj de UTC—
+// seguían vivos en los otros seis. El porqué de las dos ramas y el historial
+// completo están en `utils/fechaLocal.js`.
+const vigenteSql = () => fecha.vigenteSql();
 
 // Se conserva el nombre `VIGENTE` para no tocar las siete consultas, pero
 // ahora es una función: el día cambia mientras el proceso vive, y una

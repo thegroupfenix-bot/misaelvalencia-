@@ -6,6 +6,7 @@
 // acción sirvió, son observaciones seguras en cualquiera de las tres normas.
 
 const db = require("../db/database");
+const fecha = require("../utils/fechaLocal");
 
 const NORMS = ["SGSST", "ISO9001", "BASC"];
 const NORM_LABEL = {
@@ -51,12 +52,22 @@ function approveVersion({ versionId, userId, userRole, validFrom, validUntil }) 
   }
 
   db.transaction(() => {
-    db.prepare(`UPDATE mg_document_versions SET status = 'OBSOLETA', valid_until = date('now')
-                WHERE document_id = ? AND status = 'VIGENTE'`).run(v.document_id);
+    // GOS-45 · Las dos fechas de vigencia salen del día de la OPERACIÓN y no
+    // del reloj del servidor, que es UTC. Entre las 19:00 y la medianoche de
+    // Bogotá la versión nueva de un procedimiento quedaba vigente «desde
+    // mañana» y por lo tanto no regía, y la anterior quedaba obsoleta con
+    // fecha de mañana: cinco horas con dos versiones del mismo documento sin
+    // ninguna en pie. En un sistema de gestión documental eso es un hallazgo
+    // de auditoría.
+    //
+    // `approved_at` sí se queda con el reloj en UTC: es un sello de auditoría,
+    // como todos los `*_at` del sistema, y lo que importa de él es el orden.
+    const dia = fecha.hoy();
+    db.prepare(`UPDATE mg_document_versions SET status = 'OBSOLETA', valid_until = ?
+                WHERE document_id = ? AND status = 'VIGENTE'`).run(dia, v.document_id);
     db.prepare(`UPDATE mg_document_versions SET status = 'VIGENTE', approved_by = ?,
                 approved_at = datetime('now'), valid_from = ?, valid_until = ?
-                WHERE id = ?`).run(userId, validFrom || new Date().toISOString().slice(0, 10),
-                                   validUntil || null, versionId);
+                WHERE id = ?`).run(userId, validFrom || dia, validUntil || null, versionId);
   })();
   return { ok: true, document_code: v.doc_code, version: v.version };
 }

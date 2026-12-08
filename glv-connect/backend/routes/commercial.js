@@ -7,6 +7,19 @@ const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 const M = require("../services/money");
 const OT = require("../services/operationTerms");
+// GOS-45 · Las cuatro consultas de este archivo que buscan la tarifa o la
+// regla vigente usaban `date('now')`, que es UTC, y las dos que crean una
+// matriz de precios estampaban `new Date().toISOString()`, que también.
+//
+// Entre las 19:00 y la medianoche de Bogotá eso hacía dos cosas a la vez: una
+// tarifa creada en ese rato quedaba con fecha de mañana y por tanto NO se
+// aplicaba al cotizar, y una que vencía hoy ya no se encontraba. Las dos
+// mueven el precio que se le ofrece a un cliente.
+//
+// Ahora llaman al fragmento único, `fechaLocal.vigenteSql`, que además arregla
+// el otro defecto que arrastraban: comparar la fecha '2026-12-07' contra el
+// instante '2026-12-07 00:14:49' le quitaba un día a toda vigencia.
+const fecha = require("../utils/fechaLocal");
 
 const router = express.Router();
 router.use(authenticate);
@@ -247,7 +260,7 @@ router.post("/price-matrix", crear70, (req, res) => {
       product_id || null, product_code || null, origin_country, destination_country, incoterm,
       currency, unit, base_cost, freight_cost || 0, insurance_cost || 0, operational_cost || 0,
       target_margin, min_authorized_price, sale_price,
-      valid_from || new Date().toISOString().slice(0, 10),
+      valid_from || fecha.hoy(),
       valid_until || null,
       req.user.username,
       operation_terms_code
@@ -416,7 +429,7 @@ router.post("/rules", crear70, (req, res) => {
       product_id || null, product_code || null, origin_country || null, destination_country || null, incoterm || null,
       min_volume || null, min_volume_unit, currency,
       min_price_floor || null, max_discount_pct,
-      valid_from || new Date().toISOString().slice(0, 10),
+      valid_from || fecha.hoy(),
       valid_until || null, notes || null,
       req.user.username
     );
@@ -609,8 +622,7 @@ router.post("/quotes/:id/calculate", crear40, (req, res) => {
         WHERE status = 'ACTIVE'
           AND origin_country = ? AND destination_country = ? AND incoterm = ?
           AND product_id = ?
-          AND valid_from <= date('now')
-          AND (valid_until IS NULL OR valid_until >= date('now'))
+          AND ${fecha.vigenteSql()}
         ORDER BY id DESC LIMIT 1
       `).get(...routeParams, quote.product_id);
     }
@@ -621,8 +633,7 @@ router.post("/quotes/:id/calculate", crear40, (req, res) => {
         WHERE status = 'ACTIVE'
           AND origin_country = ? AND destination_country = ? AND incoterm = ?
           AND product_code = ?
-          AND valid_from <= date('now')
-          AND (valid_until IS NULL OR valid_until >= date('now'))
+          AND ${fecha.vigenteSql()}
         ORDER BY id DESC LIMIT 1
       `).get(...routeParams, quote.product_code);
     }
@@ -634,8 +645,7 @@ router.post("/quotes/:id/calculate", crear40, (req, res) => {
         WHERE status = 'ACTIVE'
           AND origin_country = ? AND destination_country = ? AND incoterm = ?
           AND product_id IS NULL AND product_code IS NULL
-          AND valid_from <= date('now')
-          AND (valid_until IS NULL OR valid_until >= date('now'))
+          AND ${fecha.vigenteSql()}
         ORDER BY id DESC LIMIT 1
       `).get(...routeParams);
     }
@@ -658,8 +668,7 @@ router.post("/quotes/:id/calculate", crear40, (req, res) => {
         AND (origin_country = ? OR origin_country IS NULL)
         AND (destination_country = ? OR destination_country IS NULL)
         AND (incoterm = ? OR incoterm IS NULL)
-        AND valid_from <= date('now')
-        AND (valid_until IS NULL OR valid_until >= date('now'))
+        AND ${fecha.vigenteSql()}
         AND (min_volume IS NULL OR min_volume <= ?)
       ORDER BY
         CASE WHEN product_id IS NOT NULL THEN 1 ELSE 0 END DESC,

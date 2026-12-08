@@ -434,7 +434,15 @@ describe("fechas invertidas entre dos casillas", () => {
   test("REPARADO: la factura de mañana entra, con aviso", async () => {
     // El caso del cierre de mes. Bloquear un día de adelanto habría trabado
     // facturación real.
-    const manana = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    // GOS-45 · «Mañana» se cuenta desde el día de la OPERACIÓN y no desde el
+    // reloj del servidor, que es UTC. De 19:00 a medianoche de Bogotá el
+    // servidor ya cree que es mañana, así que esto pedía DOS días de adelanto
+    // y la ruta lo rechazaba con razón: la prueba fallaba por un defecto suyo
+    // y acusaba a la ruta. Es el mismo defecto que esta prueba vigila, dentro
+    // de la prueba.
+    const fl = require("../utils/fechaLocal");
+    const manana = fl.diaLocalDe(
+      new Date(Date.parse(`${fl.hoy()}T12:00:00Z`) + 86400000).toISOString());
     const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
       resolutionId: resolucion(), clientName: "Cierre de Mes SAS", currency: "COP",
       issueDate: manana,

@@ -11,8 +11,21 @@
 
 const db = require("../db/database");
 
-const VIGENTE = `(valid_from IS NULL OR valid_from <= datetime('now'))
-             AND (valid_until IS NULL OR valid_until >= datetime('now'))`;
+// GOS-45 · Esto era una copia a mano del fragmento de vigencia, con los DOS
+// defectos que `permissionAccess` ya había cerrado todavía vivos: comparaba la
+// fecha '2026-12-07' contra el instante '2026-12-07 14:03' (así que toda
+// vigencia duraba un día menos) y usaba el reloj de UTC (así que de 19:00 a
+// medianoche en Bogotá ya era mañana).
+//
+// Pesa más acá que en otras copias: este motor decide la SEGREGACIÓN DE
+// FUNCIONES. Una revocación que no se ve deja a alguien con dos funciones
+// incompatibles —quien aprueba y quien paga— y el conflicto no se reporta.
+//
+// Ahora es el fragmento único. Es una función y no una constante porque el día
+// cambia mientras el proceso vive: una constante calculada al cargar el módulo
+// deja el servidor pensando que sigue siendo el día en que arrancó.
+const fecha = require("../utils/fechaLocal");
+const VIGENTE = { toString: () => fecha.vigenteSql() };
 
 function effectiveFunctionIds(user) {
   if (!user?.id) return [];

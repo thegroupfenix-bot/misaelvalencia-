@@ -131,8 +131,9 @@ const fnId = (code) => db.prepare("SELECT id FROM functions WHERE code = ?").get
 function grantFunction(userId, code, { granted = 1, validUntil = null } = {}) {
   const id = fnId(code);
   if (!id) throw new Error(`función desconocida: ${code}`);
-  db.prepare(`INSERT INTO user_functions (user_id, function_id, granted, valid_until, reason)
-    VALUES (?,?,?,?, 'prueba de funcionalidad')
+  db.prepare(`INSERT INTO user_functions
+    (user_id, function_id, granted, valid_from, valid_until, reason)
+    VALUES (?,?,?,'2000-01-01',?, 'prueba de funcionalidad')
     ON CONFLICT(user_id, function_id) DO UPDATE SET granted = excluded.granted,
       valid_until = excluded.valid_until`).run(userId, id, granted ? 1 : 0, validUntil);
   return id;

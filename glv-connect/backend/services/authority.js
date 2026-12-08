@@ -20,8 +20,11 @@ const ORIGENES = ["INTERNA", "EXTERNA"];
 
 const hoy = () => new Date().toISOString().slice(0, 19).replace("T", " ");
 
-const VIGENTE = `(valid_from IS NULL OR valid_from <= date('now'))
-             AND (valid_until IS NULL OR valid_until >= date('now'))`;
+// GOS-45 · Acá había un `VIGENTE` con el reloj de UTC, declarado y usado en
+// ninguna parte: quedó cuando GOS-34 pasó las consultas a `fechaLocal.hoy()`.
+// Se borra en vez de dejarlo, porque un fragmento muerto con el defecto adentro
+// es lo que el próximo copia y pega. El fragmento vivo, único para todo el
+// sistema, es `fechaLocal.vigenteSql`.
 
 // ─── Quién tiene qué autoridad ──────────────────────────────────────────────
 
@@ -44,8 +47,7 @@ function authoritiesOf(userId, { asOf = null } = {}) {
       FROM user_authorities ua
       JOIN authorities a ON a.code = ua.authority_code
      WHERE ua.user_id = ? AND ua.active = 1 AND a.active = 1
-       AND (ua.valid_from IS NULL OR ua.valid_from <= ?)
-       AND (ua.valid_until IS NULL OR ua.valid_until >= ?)`).all(userId, fecha, fecha);
+       AND ${fechaLocal.vigenteSql('ua.', fecha)}`).all(userId);
 
   const delegadas = db.prepare(`
     SELECT d.authority_code, d.scope, d.to_user_id AS user_id,
@@ -229,9 +231,8 @@ function candidatesFor({ authorityCode, scope, amountMinor, currency, excludeUse
       JOIN users u ON u.id = ua.user_id
      WHERE ua.authority_code = ? AND ua.active = 1 AND u.active = 1
        AND (ua.scope = ? OR ua.scope = '*')
-       AND (ua.valid_from IS NULL OR ua.valid_from <= ?)
-       AND (ua.valid_until IS NULL OR ua.valid_until >= ?)`)
-    .all(authorityCode, scope, fecha, fecha);
+       AND ${fechaLocal.vigenteSql('ua.', fecha)}`)
+    .all(authorityCode, scope);
 
   return filas.filter(f => {
     if (excludeUserId != null && Number(f.user_id) === Number(excludeUserId)) return false;
@@ -320,13 +321,42 @@ function createRequest({ subject, requestKind, scope = "*", description,
            requestedBy, dueAt, entity, entityId);
 
     const rid = info.lastInsertRowid;
+    // GOS-45 · `due_at` se escribe acá, y antes no se escribía en ninguna parte.
+    //
+    // EL DEFECTO
+    //
+    // `createRequest` guardaba el plazo en la tabla PADRE
+    // (`authorization_requests.due_at`) y el INSERT de los pasos no lo llevaba.
+    // `sweepOverdue` filtra por `s.due_at IS NOT NULL`, así que no encontraba
+    // nunca nada: los estados VENCIDO y ESCALADO del paso, y VENCIDA de la
+    // solicitud, eran inalcanzables en producción. Comprobado por el auditor:
+    // una solicitud con plazo el 1-ene-2020 seguía EN_CURSO y el barrido
+    // devolvía `{escalados:0, caducados:0, revisados:0}`.
+    //
+    // El comentario de `sweepOverdue` dice «el silencio NO aprueba». Era peor
+    // que aprobar: la solicitud no se cerraba ni escalaba, se quedaba pendiente
+    // para siempre y nadie recibía el aviso.
+    //
+    // POR QUÉ EL PLAZO DE LA SOLICITUD Y NO UNO POR PASO
+    //
+    // Un plazo propio por paso —«dos días hábiles cada firma»— es una regla de
+    // negocio que no me dijeron, y no la invento. Lo que sí existe ya es el
+    // plazo de la solicitud: si la autorización completa vence el día X, cada
+    // paso que falte tiene que haber actuado antes del día X. Eso no agrega
+    // ninguna regla, solo aplica la que ya estaba.
+    //
+    // CONSECUENCIA QUE HAY QUE SABER: si la cadena tiene tres pasos, los tres
+    // comparten el vencimiento. El primer barrido después del plazo escala al
+    // segundo y el siguiente caduca la solicitud, porque el segundo también
+    // está vencido. Es la conducta correcta con un plazo único; si el dueño
+    // quiere un plazo por paso, es un campo más y una pregunta pendiente.
     const insP = db.prepare(`INSERT INTO authorization_steps
-      (request_id, sequence, authority_code, scope, candidates_json, status)
-      VALUES (?,?,?,?,?,?)`);
+      (request_id, sequence, authority_code, scope, candidates_json, status, due_at)
+      VALUES (?,?,?,?,?,?,?)`);
 
     pasos.forEach((p, i) => insP.run(rid, i + 1, p.authority_code, p.scope,
       JSON.stringify(p.candidates.map(c => ({ id: c.user_id, name: c.name }))),
-      p.candidates.length ? "PENDIENTE" : "OMITIDO"));
+      p.candidates.length ? "PENDIENTE" : "OMITIDO", dueAt ?? null));
 
     return rid;
   })();
@@ -499,13 +529,29 @@ function decide({ requestId, userId, approve, note = null }) {
 // ─── Vencimiento: el silencio NO aprueba ────────────────────────────────────
 
 function sweepOverdue({ asOf = null } = {}) {
-  const ahora = asOf || hoy();
+  // GOS-45 · Dos valores distintos a propósito, y antes era uno solo.
+  //
+  // `limite` es el DÍA de la operación, y es contra lo que se compara el plazo.
+  // Con `hoy()` —que en este archivo es el instante en UTC— pasaban las dos
+  // cosas que este sistema ya cerró en otras tablas: se comparaba una fecha
+  // ('2026-12-07') contra un instante ('2026-12-07 00:14:49'), que por ser
+  // prefijo resulta menor y caducaba la solicitud el mismo día de su plazo; y
+  // el día venía del reloj del servidor, cinco horas adelantado.
+  //
+  // «Vence el 7» quiere decir que el 7 todavía se puede firmar: vencido es
+  // estrictamente ANTES del día de hoy.
+  //
+  // `ahora` es el sello de auditoría de cuándo se escaló o caducó. Ese sí va en
+  // UTC, como todos los `*_at` del sistema, y no se toca.
+  const limite = asOf || fechaLocal.hoy();
+  const ahora  = hoy();
 
   const vencidos = db.prepare(`
     SELECT s.*, r.request_code FROM authorization_steps s
       JOIN authorization_requests r ON r.id = s.request_id
-     WHERE s.status = 'PENDIENTE' AND s.due_at IS NOT NULL AND s.due_at < ?
-       AND r.status = 'EN_CURSO'`).all(ahora);
+     WHERE s.status = 'PENDIENTE' AND s.due_at IS NOT NULL
+       AND ${fechaLocal.diaDeVigenciaSql("s.due_at")} < ?
+       AND r.status = 'EN_CURSO'`).all(limite);
 
   let escalados = 0, caducados = 0;
 

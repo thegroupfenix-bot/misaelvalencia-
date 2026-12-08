@@ -26,6 +26,7 @@ const { evaluateFunctionSet, simulate, scanAll, openViolations, loadRisks } = re
 // lo tragaba. Cinco copias del mismo error es lo que pasa cuando se duplica
 // una función en lugar de importarla.
 const { audit, ipDeLaPeticion } = require("./_helpers");
+const fecha   = require("../utils/fechaLocal");
 
 // Toda modificación de permisos deja rastro con motivo. Nunca bloquea la operación.
 const permAudit = (req, targetType, targetId, objectType, objectRef, action, oldVal, newVal, reason, sodNote) => {
@@ -409,10 +410,23 @@ router.put("/users/:id/functions", requireLevel(90), (req, res) => {
 
     db.transaction(() => {
       db.prepare("DELETE FROM user_functions WHERE user_id = ?").run(u.id);
+      // GOS-45 · `valid_from` se escribe acá y NO se deja al `DEFAULT` de la
+      // tabla, que era `datetime('now')` y por lo tanto UTC. `valid_until` lo
+      // escribe quien concede, como fecha del calendario de la operación, y
+      // las dos columnas se comparan contra el mismo día: tienen que estar en
+      // el mismo calendario. Con el reloj del servidor, toda concesión o
+      // revocación hecha entre las 19:00 y la medianoche de Bogotá quedaba sin
+      // efecto hasta el día siguiente.
+      //
+      // Es la misma lección del consecutivo de idempotencia: el valor va DENTRO
+      // del INSERT, no en un arreglo posterior ni en un default que no conoce
+      // la zona de la operación.
+      const desde = fecha.hoy();
       const ins = db.prepare(`INSERT OR IGNORE INTO user_functions
-        (user_id, function_id, granted, valid_until, reason, granted_by) VALUES (?,?,?,?,?,?)`);
-      grant.forEach(f  => ins.run(u.id, Number(f), 1, valid_until, reason, req.user.id));
-      revoke.forEach(f => ins.run(u.id, Number(f), 0, valid_until || null, reason || null, req.user.id));
+        (user_id, function_id, granted, valid_from, valid_until, reason, granted_by)
+        VALUES (?,?,?,?,?,?,?)`);
+      grant.forEach(f  => ins.run(u.id, Number(f), 1, desde, valid_until, reason, req.user.id));
+      revoke.forEach(f => ins.run(u.id, Number(f), 0, desde, valid_until || null, reason || null, req.user.id));
     })();
 
     permAudit(req, "user", u.id, "function", u.username, "SET",

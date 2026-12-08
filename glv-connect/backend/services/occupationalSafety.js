@@ -6,6 +6,7 @@
 // rehacer el cálculo.
 
 const db = require("../db/database");
+const fecha = require("../utils/fechaLocal");
 
 const PERMIT_TYPES = ["ALTURAS", "ESPACIO_CONFINADO", "TRABAJO_CALIENTE", "ENERGIA_PELIGROSA"];
 const EXAM_TYPES   = ["INGRESO", "PERIODICO", "EGRESO", "POST_INCAPACIDAD", "CAMBIO_OCUPACION"];
@@ -176,17 +177,31 @@ function assessmentScore(assessmentId) {
 
 // Lo que vence y hay que avisar: exámenes médicos y permisos abiertos.
 function upcomingExpirations(days = 30) {
-  const today = new Date();
-    const limit = new Date(today.getTime() + days * 86400000).toISOString().slice(0, 10);
-  const todayStr = today.toISOString().slice(0, 10);
+  // GOS-45 · Los tres valores de este tablero salían del reloj del servidor,
+  // que es UTC, y la operación está en Bogotá (UTC−5) y en Brasil (UTC−3).
+  //
+  // Lo que eso hacía, de 19:00 a medianoche de Bogotá:
+  //
+  //   - un examen médico que vencía hoy aparecía como VENCIDO un día antes;
+  //   - un permiso de trabajo en altura que vencía a las 14:00 seguía saliendo
+  //     como VIGENTE hasta las 19:00, y de ese dato depende que alguien suba;
+  //   - la ventana de «qué vence en 30 días» se corría un día.
+  //
+  // Los permisos se comparan contra el INSTANTE y los exámenes contra el DÍA,
+  // porque un permiso de altura se da por horas y un examen médico vence el
+  // día que dice: «vence el 7» quiere decir que el 7 todavía vale. Esa
+  // distinción la hace `fecha.vencido`, no cada llamador.
+  const limite = new Date(Date.now() + days * 86400000);
+  const limit = fecha.diaLocalDe(limite.toISOString());
 
   return {
     examenes: db.prepare(`SELECT exam_code, person_name, exam_type, valid_until
       FROM sst_medical_exams WHERE valid_until IS NOT NULL AND valid_until <= ?
-      ORDER BY valid_until`).all(limit).map(e => ({ ...e, vencido: e.valid_until < todayStr })),
+      ORDER BY valid_until`).all(limit)
+      .map(e => ({ ...e, vencido: fecha.vencido(e.valid_until) })),
     permisos_abiertos: db.prepare(`SELECT permit_number, permit_type, task, valid_until
       FROM sst_work_permits WHERE status = 'ABIERTO' ORDER BY valid_until`).all()
-      .map(p => ({ ...p, vencido: p.valid_until < new Date().toISOString().slice(0, 19).replace("T", " ") })),
+      .map(p => ({ ...p, vencido: fecha.vencido(p.valid_until) })),
   };
 }
 

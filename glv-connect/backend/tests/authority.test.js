@@ -514,3 +514,81 @@ test("si NINGÚN eslabón tiene candidatos, la solicitud no se queda esperando s
   assert.equal(au.pendingFor(soloCierre).length, 1,
     "a quien sí puede decidir le tiene que llegar el aviso");
 });
+
+// ─── GOS-45 · El vencimiento, que era inalcanzable ──────────────────────────
+//
+// `sweepOverdue` filtra por `authorization_steps.due_at`, y esa columna no la
+// escribía nadie: `createRequest` guardaba el plazo solo en la tabla padre.
+// El barrido no encontraba nunca nada, así que los estados VENCIDO y ESCALADO
+// del paso y VENCIDA de la solicitud eran inalcanzables en producción.
+//
+// El comentario del servicio dice «el silencio NO aprueba». Era peor que
+// aprobar: la solicitud se quedaba EN_CURSO para siempre, sin cerrarse ni
+// escalar, y nadie recibía aviso de nada.
+//
+// Estas pruebas van por la conducta y no por la columna: lo que importa es que
+// una solicitud con el plazo pasado termine VENCIDA.
+
+test("una solicitud con el plazo pasado caduca, y el silencio no la aprueba", () => {
+  const sol = mk("pide_venc", "AGENTE");
+  const apr = mk("aprueba_venc", "DIRECTOR");
+  au.grantAuthority({ userId: apr, authorityCode: "APROBADOR_AREA",
+    scope: "procurement", limitMinor: 10000000, limitCurrency: "COP",
+    validUntil: MAÑANA });
+
+  const r = au.createRequest({ subject: "Compra con plazo vencido",
+    requestKind: "GASTO", scope: "procurement", description: "x",
+    amountMinor: 500000, currency: "COP", requestedBy: sol, dueAt: AYER });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(au.submit({ requestId: r.id, userId: sol }).ok, true);
+
+  const barrido = au.sweepOverdue();
+  assert.ok(barrido.caducados >= 1,
+    `el barrido tiene que ver el plazo vencido: ${JSON.stringify(barrido)}`);
+
+  const d = au.dossier(r.id);
+  assert.equal(d.request.status, "VENCIDA",
+    "el silencio no aprueba, pero tampoco puede dejarla EN_CURSO para siempre");
+  assert.equal(d.steps[0].status, "VENCIDO");
+});
+
+test("una solicitud cuyo plazo es HOY no se caduca todavía", () => {
+  // «Vence el 7» quiere decir que el 7 todavía se puede firmar. Es el mismo
+  // defecto del último día que este sistema ya cerró en las vigencias de
+  // permisos, y acá la dirección de riesgo es peor: caducar la autorización de
+  // alguien el mismo día de su plazo le quita la firma que sí podía dar.
+  const sol = mk("pide_hoy", "AGENTE");
+  const apr = mk("aprueba_hoy", "DIRECTOR");
+  au.grantAuthority({ userId: apr, authorityCode: "APROBADOR_AREA",
+    scope: "procurement", limitMinor: 10000000, limitCurrency: "COP",
+    validUntil: MAÑANA });
+
+  const r = au.createRequest({ subject: "Compra con plazo de hoy",
+    requestKind: "GASTO", scope: "procurement", description: "x",
+    amountMinor: 500000, currency: "COP", requestedBy: sol,
+    dueAt: require("../utils/fechaLocal").hoy() });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(au.submit({ requestId: r.id, userId: sol }).ok, true);
+
+  au.sweepOverdue();
+  assert.equal(au.dossier(r.id).request.status, "EN_CURSO",
+    "el último día del plazo todavía vale");
+});
+
+test("una solicitud sin plazo no la caduca el barrido", () => {
+  // `dueAt` es opcional. Una solicitud sin plazo no vence sola: lo contrario
+  // sería inventar un plazo que nadie fijó.
+  const sol = mk("pide_sin", "AGENTE");
+  const apr = mk("aprueba_sin", "DIRECTOR");
+  au.grantAuthority({ userId: apr, authorityCode: "APROBADOR_AREA",
+    scope: "procurement", limitMinor: 10000000, limitCurrency: "COP",
+    validUntil: MAÑANA });
+
+  const r = au.createRequest({ subject: "Compra sin plazo",
+    requestKind: "GASTO", scope: "procurement", description: "x",
+    amountMinor: 500000, currency: "COP", requestedBy: sol });
+  assert.equal(au.submit({ requestId: r.id, userId: sol }).ok, true);
+
+  au.sweepOverdue();
+  assert.equal(au.dossier(r.id).request.status, "EN_CURSO");
+});
