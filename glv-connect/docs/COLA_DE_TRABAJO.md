@@ -1079,3 +1079,63 @@ la empresa B tienen cada una su documento número 1.
    registrar.
 
 Los dos quedaron con prueba de regresión.
+
+---
+
+# ENCARGO DEL DUEÑO — Portales de cliente y de proveedor
+
+Recibido el 2026-12-08. **Orden explícita: hacerlo DESPUÉS de terminar todas las
+tareas en curso** (defectos de seguridad pendientes y módulos contables).
+
+Se registra acá y no solo en la conversación porque un encargo que vive en un
+hilo de chat se pierde con el contexto, y este tiene varias partes.
+
+## Lo que pidió, en sus palabras
+
+> Portal clientes y proveedores: investiga qué tiene el portal actual y qué
+> debemos agregar a cada portal, qué documentos normalmente se cargan, qué deben
+> ver ellos, y qué comunicación deben tener con nosotros a través del portal de
+> cada uno. Revísalos, corrígelos, complementa que tenga suficientes ítems cada
+> uno. Proveedores que nos puedan cargar facturas y otros. Clientes poder
+> compartirles información de su operación, sea exportación, importación,
+> transporte, armado de puerto, etc. Que el número asignado —código cliente y
+> proveedor— sea su usuario. Mejora todo, investiga y mejora esto.
+
+## Las cinco piezas del encargo
+
+1. **Inventario de lo que YA tiene cada portal.** No suponer: leer
+   `routes/client-portal.js`, el frontend del portal y las pruebas de
+   aislamiento, y escribir qué hay hoy.
+2. **Carga de documentos por el proveedor**, facturas incluidas. Conecta con el
+   documento soporte en adquisiciones y con el módulo de proveedores de
+   contabilidad que el dueño pidió aparte.
+3. **Información de la operación visible para el cliente**, en los cuatro tipos:
+   exportación, importación, transporte y armado de puerto.
+4. **Comunicación en los dos sentidos** por el portal, no por correo suelto.
+5. **El código asignado como nombre de usuario.** Hoy el portal del cliente ya
+   usa el código GLV como usuario (`routes/clients.js`, al activar el KYC
+   vincula una cuenta CLIENT). Hay que comprobar si el de proveedor hace lo
+   mismo, y unificarlo.
+
+## Lo que NO se puede decidir sin preguntarle
+
+Se anota para preguntar en bloque cuando toque el encargo, no antes:
+
+- **Qué documentos exige GLV a un proveedor** y cuáles son obligatorios para
+  poder facturar. Es una regla de negocio y de cumplimiento, no se inventa.
+- **Qué puede ver un cliente de su operación y qué no.** Un expediente lleva
+  costos, márgenes y datos de terceros; «información de su operación» no dice
+  dónde está la línea.
+- **Si un mensaje del portal obliga a respuesta**, con qué plazo y a quién
+  escala si nadie contesta.
+- **Si el proveedor puede corregir una factura ya cargada**, o si eso exige
+  nota crédito como en el resto del sistema.
+
+## Restricción técnica que ya está decidida
+
+El envío de correo a `serviciosglvsas@gmail.com` y
+`contabilidad@glvservicesexp.com` que el dueño pidió **necesita credenciales
+SMTP**, y esas van en variables de entorno del servidor, nunca en el código.
+Hasta que existan, el sistema registra el envío pendiente y no afirma que
+entregó: la misma disciplina que ya tiene `notifyAgent`, que distingue
+«el servidor SMTP aceptó» de «llegó al buzón».
