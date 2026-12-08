@@ -225,3 +225,96 @@ test("el fragmento de vigencia vive en un solo sitio", () => {
     "vivos en las otras seis durante semanas.\n\nCopias:\n  " +
     copias.join("\n  "));
 });
+
+// ─── GOS-61 · La otra mitad de la misma clase ───────────────────────────────
+//
+// Las pruebas de arriba cazan el reloj del servidor dentro del SQL. Este cierra
+// el lado de JavaScript, que es por donde se me escapó:
+//
+//   new Date("2026-12-08 14:30:00")
+//
+// Ese es el formato que devuelve `datetime('now')` de SQLite: UTC y sin la Z.
+// JavaScript lo interpreta como hora LOCAL del servidor, así que el mismo dato
+// vale distinto según dónde corra el proceso:
+//
+//   en Bogotá (UTC−5) queda cinco horas en el FUTURO;
+//   en Tokio (UTC+9), nueve horas en el PASADO.
+//
+// Lo encontré corriendo la suite entera en `Asia/Tokyo` para verificar el
+// calendario de festivos: tres pruebas de alta de clientes fallaban, y fallaban
+// porque el código de verificación nacía vencido. En Bogotá el efecto era el
+// contrario y peor: un código de alta válido CINCO HORAS de más.
+//
+// Dos sitios en `routes/registration.js`: el vencimiento del código y el
+// momento a partir del cual se puede reenviar. Los dos usan ya
+// `fecha.vencido` y `fecha.instanteDe`.
+//
+// Y no es un defecto que se vea en un servidor UTC, que es donde corre esto
+// hoy. Eso es justo lo que lo hace peligroso: está dormido hasta que alguien
+// cambie la zona del contenedor.
+
+// Un instante guardado leído como hora local. Se exige la Z o el paso por
+// `fecha`, que es donde vive la conversión.
+const INSTANTE_LEIDO_COMO_LOCAL =
+  /new Date\(\s*[A-Za-z_$][\w$.]*\.(?:\w*_at|\w*_until|\w*_from|deadline\w*)\s*\)/;
+
+test("el detector caza el instante leído como hora local, y no acusa a los correctos", () => {
+  // Primero contra los dos defectos REALES, copiados de cómo estaban escritos.
+  const DEFECTOS_REALES = [
+    "if (new Date(record.expires_at) < new Date()) {",
+    "const resendAt = new Date(new Date(pending.created_at).getTime() + 60_000);",
+  ];
+  const CORRECTOS = [
+    // Las tres formas correctas: la Z puesta a mano, y las dos puertas de
+    // `fecha`. La primera la tiene `occupationalSafety.js` y estaba bien.
+    'new Date(permit.valid_until.replace(" ", "T") + "Z")',
+    "fecha.vencido(record.expires_at)",
+    "new Date(fecha.instanteDe(pending.created_at) + 60_000)",
+    // Y un `new Date()` pelado, que es el instante de ahora y es correcto.
+    "const ahora = new Date();",
+  ];
+
+  for (const linea of DEFECTOS_REALES) {
+    assert.ok(INSTANTE_LEIDO_COMO_LOCAL.test(linea),
+      `el detector dejaría pasar un defecto real: ${linea}`);
+  }
+  for (const linea of CORRECTOS) {
+    assert.ok(!INSTANTE_LEIDO_COMO_LOCAL.test(linea),
+      `el detector acusa a una línea correcta: ${linea}`);
+  }
+});
+
+test("ningún instante guardado se lee como hora local del servidor", () => {
+  const culpables = [];
+  for (const carpeta of CARPETAS) {
+    const dir = path.join(RAIZ, carpeta);
+    if (!fs.existsSync(dir)) continue;
+    for (const archivo of archivosJs(dir)) {
+      sinComentarios(fs.readFileSync(archivo, "utf8")).forEach((linea, i) => {
+        if (INSTANTE_LEIDO_COMO_LOCAL.test(linea)) {
+          culpables.push(`${path.relative(RAIZ, archivo)}:${i + 1}  ${linea.trim()}`);
+        }
+      });
+    }
+  }
+
+  assert.deepEqual(culpables, [],
+    "Acá se lee un instante guardado con `new Date(fila.columna)`. El formato " +
+    "de SQLite —«2026-12-08 14:30:00»— se interpreta como hora LOCAL del " +
+    "servidor, así que el valor se corre el desfase de la zona: en Bogotá " +
+    "cinco horas al futuro, en Tokio nueve al pasado.\n\n" +
+    "Use fecha.vencido(valor) para comparar contra ahora, o " +
+    "fecha.instanteDe(valor) para obtener los milisegundos.\n\nSitios:\n  " +
+    culpables.join("\n  "));
+});
+
+test("este archivo no perdió ninguna prueba por el camino", () => {
+  // Borrar una prueba de más es silencioso: nada se pone rojo. Ya pasó en
+  // `tests/endpoints-sin-pantalla.test.js`, donde un corte se llevó el
+  // trinquete y solo se notó porque dejó de aparecer en la salida.
+  const texto = fs.readFileSync(__filename, "utf8");
+  const pruebas = (texto.match(/^test\(/gm) || []).length;
+  assert.equal(pruebas, 7,
+    `este archivo tiene que tener 7 pruebas y tiene ${pruebas}. Si agregó una, ` +
+    `suba el número; si falta una, alguien la borró sin querer.`);
+});

@@ -311,12 +311,22 @@ test("lo que falta por reportar se puede consultar, del más viejo primero", asy
   const delViejo = r.body.pendientes.find(p => p.id === viejo);
   assert.ok(delViejo.dias_corridos > 0);
 
-  // Y DICE que son corridos y no hábiles. El plazo legal son dos días HÁBILES,
-  // y este sistema no tiene calendario de festivos: afirmar una fecha de
-  // vencimiento sería afirmar un plazo que no se puede calcular, y hacia el
-  // lado peligroso —diría que venció cuando todavía quedaba—.
-  assert.match(delViejo.nota, /HÁBILES/);
-  assert.match(delViejo.nota, /calendario de festivos/);
+  // GOS-61 · Y AHORA TRAE LA FECHA DE VENCIMIENTO, NO UNA NOTA QUE SE DISCULPA
+  //
+  // Acá se exigía una `nota` que decía que los días eran CORRIDOS y que los
+  // hábiles necesitaban un calendario de festivos que el sistema no tenía. Ese
+  // era el marcador honesto de GOS-52; el calendario existe desde GOS-61, así
+  // que lo que hay que exigir es la fecha.
+  //
+  // El 1 de octubre de 2026 es jueves: dos días hábiles son el viernes 2 y el
+  // lunes 5. Contado en días corridos habría dado el sábado 3, que no es un
+  // plazo: es una fecha legal inventada.
+  assert.equal(delViejo.vence_el, "2026-10-05");
+  assert.equal(delViejo.vencido, true, "un accidente de octubre ya venció");
+  assert.ok(delViejo.habiles_restantes < 0,
+    "el retraso se dice en días hábiles negativos, no en null");
+  assert.equal(delViejo.nota, undefined,
+    "la nota que avisaba de su propia imprecisión ya no hace falta");
 
   // Un reportado sale de la lista.
   await call("POST", `/sst/incidents/${viejo}/furat`, { reference: "ARL-YA" });

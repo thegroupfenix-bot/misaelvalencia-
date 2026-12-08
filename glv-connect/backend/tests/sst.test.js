@@ -358,11 +358,18 @@ test("un tipo de evento inventado se rechaza", async () => {
   assert.equal(r.body.error, "INVALID_INCIDENT_TYPE");
 });
 
-test("el reporte avisa del plazo ante la aseguradora", async () => {
+test("el reporte avisa del plazo ante la aseguradora, con la fecha", async () => {
   const r = await call("POST", "/sst/incidents", ADMIN, { occurred_at: "2026-12-01 10:00",
     description: "Golpe en bodega", incident_type: "ACCIDENTE" });
   assert.equal(r.status, 200);
-  assert.match(r.body.aviso, /2 días hábiles/);
+  // GOS-61 · Antes acá bastaba con que el aviso dijera «2 días hábiles» y
+  // dejaba la cuenta al lector, que es justo la cuenta que se hace mal cuando
+  // hay un festivo en medio. Ahora tiene que decir la FECHA.
+  //
+  // El 1 de diciembre de 2026 es martes: dos hábiles son el 2 y el 3.
+  assert.equal(r.body.vence_el, "2026-12-03");
+  assert.match(r.body.aviso, /vence el 2026-12-03/);
+  assert.match(r.body.aviso, /dos días hábiles/);
 });
 
 test("la investigación exige causas inmediatas, básicas y acciones", async () => {

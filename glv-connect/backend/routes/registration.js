@@ -7,6 +7,9 @@ const { ipDeLaPeticion, bitacora, organizacionPropia } = require("./_helpers");
 const { rateLimit } = require("../middleware/rateLimiter");
 const pii     = require("../utils/piiCrypto");
 const mailer  = require("../utils/email");
+// GOS-61 · Para comparar un INSTANTE guardado en UTC contra ahora sin que la
+// zona del servidor lo corra. Ver el comentario en la comprobación de vencimiento.
+const fecha   = require("../utils/fechaLocal");
 
 const router = express.Router();
 
@@ -148,7 +151,15 @@ router.post("/request-code", requestLimiter, async (req, res) => {
       ORDER BY id DESC LIMIT 1
     `).get(em);
     if (pending) {
-      const resendAt = new Date(new Date(pending.created_at).getTime() + 60_000).toISOString();
+      // GOS-61 · El mismo defecto que abajo: `created_at` viene de
+      // `datetime('now')` de SQLite, que es UTC y sin la Z, y
+      // `new Date("2026-12-08 14:30:00")` lo lee como hora LOCAL. El momento a
+      // partir del cual se puede reenviar salía corrido el desfase del
+      // servidor: en Bogotá, cinco horas en el futuro.
+      //
+      // `fecha.instanteDe` le pone la Z que le falta en un solo lugar.
+      const resendAt = new Date(
+        fecha.instanteDe(pending.created_at) + 60_000).toISOString();
       return res.json({
         ok: true,
         state: "PENDING",
@@ -228,7 +239,22 @@ router.post("/verify-code", verifyLimiter, (req, res) => {
       });
     }
 
-    if (new Date(record.expires_at) < new Date()) {
+    // GOS-61 · `expires_at` se guarda en UTC y SIN marca de zona
+    // —«2026-12-08 14:30:00»—, y `new Date("2026-12-08 14:30:00")` lo
+    // interpreta como hora LOCAL del servidor. No es un detalle:
+    //
+    //   en Bogotá (UTC−5) el código vivía CINCO HORAS MÁS de lo previsto;
+    //   en Tokio (UTC+9) nacía vencido.
+    //
+    // La dirección peligrosa es la primera: un código de verificación de alta
+    // de cliente válido cinco horas de más. Lo encontré corriendo la suite en
+    // Asia/Tokyo al verificar otro trabajo, y es la misma clase de defecto que
+    // GOS-45 cerró en la vigencia de permisos.
+    //
+    // `fecha.vencido` ya distingue un DÍA escrito por una persona de un
+    // INSTANTE de máquina, y a este le pone la Z que le falta. Esto es un
+    // instante: el código vence a una hora, no un día.
+    if (fecha.vencido(record.expires_at)) {
       db.prepare("UPDATE registration_codes SET invalidated=1 WHERE id=?").run(record.id);
       return res.status(410).json({ error: "Código expirado. Solicite uno nuevo.", expired: true });
     }

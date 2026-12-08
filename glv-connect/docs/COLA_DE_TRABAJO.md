@@ -1249,6 +1249,52 @@ Cargar el calendario de festivos de Colombia completo. Y cuando una fecha o un
 plazo cae en festivo, **que salga como ALERTA** y no como una etiqueta pasiva de
 «festivo»: el punto es que la persona lo note.
 
+### HECHO en GOS-61
+
+**No se cargó: se calcula.** Una tabla de fechas por año envejece —alguien tiene
+que cargarla cada diciembre, y el año que se olvide el sistema dirá que no hay
+festivos y calculará mal todos los plazos, en silencio—. La regla colombiana es
+determinista: Ley 51 de 1983 (Emiliani) traslada doce festivos al lunes
+siguiente, y cinco se derivan de la Pascua, que se calcula con el algoritmo
+gregoriano anónimo. `backend/utils/festivos.js`.
+
+Lo que el cálculo no puede saber —un decreto que declara un festivo nuevo, o un
+día que deja de serlo— se carga en `cal_holiday_exceptions` **con su fuente
+obligatoria**: un día festivo sin fuente es un plazo legal movido por nadie sabe
+quién.
+
+Resaltado como alerta, tal cual se pidió: `CalendarioFestivos.jsx`, en el panel
+de gestión, con borde y fondo de aviso y no de celebración, y los días ya
+pasados apagados para que el aviso siga significando algo.
+
+**Lo que esto desbloqueó, que es el motivo real:** el plazo del reporte de un
+accidente a la ARL son dos días HÁBILES. El sistema decía «vence en 2 días
+hábiles» y dejaba la cuenta al lector. Un accidente el miércoles 1 de abril de
+2026 vence el **martes 7**, no el viernes 3: contado en días corridos el sistema
+habría marcado como vencido un reporte hecho el lunes, que estaba en plazo.
+
+**Tres cosas que encontré y no esperaba:**
+
+1. **San Pedro y San Pablo y el Sagrado Corazón caen el mismo lunes algunos
+   años** —el 30 de junio de 2025, o sea el año pasado—. Esos años tienen 18
+   celebraciones en 17 días, un festivo menos. Pasa 18 veces en 97 años, siempre
+   el mismo par. Mi primera versión del servicio armaba un Map por fecha y
+   **perdía uno de los dos nombres en silencio**.
+2. **Tenía el traslado de los tres festivos de Pascua aplicado a mano** (+43,
+   +64, +71 en vez de los nominales +39, +60, +68). Las fechas salían bien por
+   casualidad del calendario, no por la regla, y el sistema no podía decir que
+   el Sagrado Corazón se celebra un viernes. Corregido y comprobado: no movió
+   ninguna fecha en 117 años.
+3. **Un defecto de zona horaria DORMIDO en el alta de clientes.** Corriendo la
+   suite entera en `Asia/Tokyo` para verificar el calendario, tres pruebas de
+   alta fallaban. La causa: `expires_at` se guarda en UTC sin la marca de zona
+   —«2026-12-08 14:30:00»— y `new Date(...)` lo lee como hora LOCAL del
+   servidor. En Tokio el código de verificación nacía vencido; **en Bogotá vivía
+   cinco horas de más**, que es la dirección peligrosa. Dos sitios en
+   `routes/registration.js`. No se ve en un servidor UTC, que es donde corre
+   esto hoy: está dormido hasta que alguien cambie la zona del contenedor.
+   Cerrado con `fecha.instanteDe` y un detector permanente para la clase.
+
 ## 6 · Faltantes: quién responde, y la tolerancia CERO en unidades
 
 > «Si es en bodega cliente, si es transporte transportadora, para reclamos e

@@ -12,6 +12,8 @@ const pii = require("../utils/piiCrypto");
 // existe desde antes para esto. No se escribe la condición acá: es la lección
 // de las siete copias de la condición de vigencia.
 const tenant = require("./tenantScope");
+// GOS-61 · El calendario de festivos, en un solo lugar.
+const cal = require("./calendario");
 
 const PERMIT_TYPES = ["ALTURAS", "ESPACIO_CONFINADO", "TRABAJO_CALIENTE", "ENERGIA_PELIGROSA"];
 const EXAM_TYPES   = ["INGRESO", "PERIODICO", "EGRESO", "POST_INCAPACIDAD", "CAMBIO_OCUPACION"];
@@ -230,21 +232,20 @@ function assessmentScore(assessmentId, user = null) {
 // cumplió. El aviso salía y no servía para nada, porque al día siguiente nadie
 // podía saber cuáles ya se habían reportado.
 //
-// POR QUÉ NO CALCULO LA FECHA DE VENCIMIENTO
+// LA FECHA DE VENCIMIENTO, QUE YA SE PUEDE CALCULAR (GOS-61)
 //
-// El plazo son DOS DÍAS HÁBILES, y los días hábiles en Colombia dependen del
-// calendario de festivos, que este sistema no tiene. Calcularlo con días
-// corridos daría una fecha legal equivocada —y hacia el lado peligroso: diría
-// que el plazo venció cuando todavía quedaba—.
+// El plazo son DOS DÍAS HÁBILES. GOS-52 dejó acá una pregunta para el dueño
+// —«¿se carga el calendario de festivos?»— porque sin él solo se podían contar
+// días CORRIDOS, y afirmar un vencimiento legal con días corridos se equivoca
+// hacia el lado peligroso: diría que el plazo venció cuando todavía quedaba.
 //
-// Este repositorio ya tiene anotado un defecto por escribir un número legal sin
-// fuente. Inventar una fecha de vencimiento legal sería el mismo error con
-// consecuencias mayores. Así que se informan los DÍAS CORRIDOS transcurridos y
-// se dice que los hábiles necesitan el calendario.
+// El dueño contestó: «Si, cárgalo completo para tener fechas claras». El
+// calendario existe ahora, calculado con la Ley 51 de 1983 y la Pascua, así que
+// el plazo se calcula exacto por `services/calendario.js`.
 //
-// PREGUNTA PARA EL DUEÑO: ¿se carga el calendario de festivos de Colombia? Con
-// él, el plazo se calcula exacto. Sin él, lo que hay es el conteo de días
-// corridos, que sirve para ordenar por urgencia y no para afirmar un plazo.
+// Se siguen informando los días corridos AL LADO del vencimiento, porque es lo
+// que ordena por urgencia y porque es comprobable a ojo: si un día el
+// calendario se rompiera, un vencimiento anterior al accidente se vería.
 
 // Los tipos que sí se reportan en FURAT. El FURAT es el Formato Único de
 // Reporte de ACCIDENTE de Trabajo: un «incidente» sin lesión no se reporta ahí.
@@ -253,6 +254,11 @@ function assessmentScore(assessmentId, user = null) {
 // norma a la vista para afirmarlo. Si alguien reporta un incidente, se registra
 // y se le dice que revise si correspondía; bloquear por una regla que no puedo
 // citar sería peor.
+// El plazo legal del FURAT: dos días HÁBILES desde el accidente (Decreto 1072
+// de 2015). Está acá como constante y no escrito en cada cuenta, porque un
+// plazo legal repetido a mano es un plazo que se corrige en un solo lugar.
+const PLAZO_FURAT_HABILES = 2;
+
 const TIPOS_REPORTABLES_FURAT = ["ACCIDENTE", "ACCIDENTE_MORTAL", "ENFERMEDAD_LABORAL"];
 
 function registrarFurat({ incidentId, reference, sentAt = null }, userId = null, user = null) {
@@ -289,9 +295,26 @@ function registrarFurat({ incidentId, reference, sentAt = null }, userId = null,
    WHERE id = ? AND ${f.sql || "1=1"}`)
     .run(cuando, String(reference).trim(), incidentId, ...(f.args || []));
 
+  // GOS-61 · Si el envío entró en plazo o no. Es el dato que pide un inspector
+  // y el que decide si hay que explicar un retraso, y se GUARDA calculado en la
+  // respuesta en vez de dejar que cada pantalla lo reste a su manera.
+  const diaDelHecho = fecha.diaLocalDe(inc.occurred_at);
+  const venceEl = cal.sumarHabiles(diaDelHecho, PLAZO_FURAT_HABILES);
   const salida = { ok: true, id: incidentId, furat_reference: String(reference).trim(),
                    furat_sent_at: cuando,
-                   dias_corridos: fecha.diasEntre(inc.occurred_at, cuando) };
+                   dias_corridos: fecha.diasEntre(inc.occurred_at, cuando),
+                   vence_el: venceEl,
+                   en_plazo: venceEl ? cuando <= venceEl : null };
+
+  if (salida.en_plazo === false) {
+    // No se bloquea: el reporte tardío hay que registrarlo igual —peor es no
+    // tenerlo—. Pero se dice, porque un reporte fuera de plazo que nadie
+    // señaló es el que aparece en una inspección sin explicación preparada.
+    salida.aviso_plazo =
+      `El plazo legal eran dos días hábiles y vencía el ${venceEl}. Este ` +
+      `reporte se registra con fecha ${cuando}, fuera de plazo. Queda ` +
+      `registrado así: si la ARL lo recibió antes, corrija la fecha de envío.`;
+  }
 
   if (!TIPOS_REPORTABLES_FURAT.includes(inc.incident_type)) {
     salida.aviso = `Este hecho está registrado como ${inc.incident_type}, y el ` +
@@ -315,15 +338,27 @@ function furatPendientes(user = null) {
       TIPOS_REPORTABLES_FURAT.map(() => "?").join(",")})
       AND ${f.sql || "1=1"}
     ORDER BY occurred_at`).all(...TIPOS_REPORTABLES_FURAT, ...(f.args || []))
-    .map(i => ({
-      ...i,
-      dias_corridos: fecha.diasEntre(i.occurred_at, hoy),
-      // Días CORRIDOS, no hábiles, y se dice. El plazo legal son dos días
-      // hábiles y este sistema no tiene calendario de festivos: afirmar una
-      // fecha de vencimiento sería afirmar un plazo que no se puede calcular.
-      nota: "Días corridos desde el accidente. El plazo legal son dos días " +
-            "HÁBILES: para calcularlo exacto hace falta el calendario de festivos.",
-    }));
+    .map(i => {
+      // GOS-61 · Dos días HÁBILES desde el accidente, con el calendario de
+      // festivos de Colombia. Ya no son días corridos con una nota que avisaba
+      // de su propia imprecisión.
+      const dia = fecha.diaLocalDe(i.occurred_at);
+      const vence = cal.sumarHabiles(dia, PLAZO_FURAT_HABILES);
+      return {
+        ...i,
+        dias_corridos: fecha.diasEntre(i.occurred_at, hoy),
+        vence_el: vence,
+        // Negativo = se pasó el plazo. Se dice en días hábiles, que es la
+        // unidad del plazo: «lleva 6 días» no significa nada si cuatro fueron
+        // festivos de Semana Santa.
+        // `habilesEntre` solo cuenta hacia adelante, así que si el plazo ya
+        // pasó se cuenta al revés y se devuelve en negativo.
+        habiles_restantes: !vence ? null
+          : vence >= hoy ? cal.habilesEntre(hoy, vence)
+          : -cal.habilesEntre(vence, hoy),
+        vencido: vence ? vence < hoy : null,
+      };
+    });
 }
 
 function upcomingExpirations(days = 30, user = null) {

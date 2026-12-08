@@ -463,6 +463,34 @@ module.exports = function occupationalSafetySchema(db, safeAlter) {
   `);
 
 
+  // ─── GOS-61 · Excepciones al calendario de festivos ──────────────────────
+  //
+  // El calendario lo CALCULA `utils/festivos.js` con la regla de la Ley 51 de
+  // 1983 y la Pascua, así que no hay que cargar una tabla cada diciembre —y el
+  // año que alguien se olvidara, el sistema diría que no hay festivos y
+  // calcularía mal todos los plazos, en silencio—.
+  //
+  // Lo que el cálculo NO puede saber: un decreto puede declarar un festivo que
+  // no está en la regla, y un día puede dejar de serlo. Eso se carga acá.
+  //
+  // `source` es obligatorio y dice de dónde salió la excepción. Una fecha
+  // festiva sin fuente es un plazo legal movido por nadie sabe quién.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS cal_holiday_exceptions (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      holiday_date TEXT   NOT NULL,
+      name        TEXT    NOT NULL,
+      -- DECRETO agrega un festivo; EXCLUIDO quita uno que el cálculo puso.
+      kind        TEXT    NOT NULL DEFAULT 'DECRETO'
+                  CHECK(kind IN ('DECRETO','EXCLUIDO')),
+      source      TEXT    NOT NULL,
+      country     TEXT    NOT NULL DEFAULT 'CO',
+      created_by  INTEGER REFERENCES users(id),
+      created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(holiday_date, country)
+    );
+  `);
+
   // GOS-56 · En las bases que ya existen, el CREATE TABLE IF NOT EXISTS no
   // agrega la columna nueva.
   safeAlter("ALTER TABLE sst_hazards ADD COLUMN organization_id INTEGER");

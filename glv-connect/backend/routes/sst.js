@@ -11,6 +11,10 @@ const fm = require("../services/firmas");
 const { topeLimite, audit, ipDeLaPeticion } = require("./_helpers");
 const pii = require("../utils/piiCrypto");
 const tenant = require("../services/tenantScope");
+// GOS-61 · El calendario de festivos, para decir la FECHA del plazo legal y no
+// dejar la cuenta de días hábiles al lector.
+const cal = require("../services/calendario");
+const fechaLocal = require("../utils/fechaLocal");
 
 // ─── GOS-56 · El alcance de organización, en un solo sitio ──────────────────
 //
@@ -478,8 +482,17 @@ router.post("/incidents", requirePerm(M, "CREAR"), (req, res) => {
       req.user.id, alc.organizationId ?? null);
     audit(req, "SST_INCIDENT_REPORT", "sst_incident", info.lastInsertRowid,
       { code, type: b.incident_type });
+    // GOS-61 · El aviso decía «vence en 2 días hábiles» y dejaba la cuenta al
+    // lector, que es justo lo que se cuenta mal en Semana Santa. Ahora dice la
+    // FECHA, calculada con el calendario de festivos.
+    const vence = cal.sumarHabiles(
+      fechaLocal.diaLocalDe(b.occurred_at), 2);
     return ok(res, { id: info.lastInsertRowid, incident_code: code,
-      aviso: "El reporte a la aseguradora de riesgos laborales vence en 2 días hábiles." });
+      vence_el: vence,
+      aviso: vence
+        ? `El reporte a la aseguradora de riesgos laborales vence el ${vence} ` +
+          `(dos días hábiles desde el accidente).`
+        : "El reporte a la aseguradora de riesgos laborales vence en 2 días hábiles." });
   } catch (e) {
     console.error("[POST /sst/incidents]", e.message);
     return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });

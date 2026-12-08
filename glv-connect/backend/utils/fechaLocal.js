@@ -265,11 +265,27 @@ function vigenteSql(prefijo = "", dia = null) {
 // `sst_work_permits` comparaba el suyo contra `new Date().toISOString()`, que
 // es UTC. Un permiso que vencía a las 14:00 de Bogotá salía como vigente hasta
 // las 19:00, y de eso depende que alguien suba o no a trabajar en altura.
+// El instante, en milisegundos, de un valor guardado por la base o por el
+// sistema. Existe porque `new Date("2026-12-08 14:30:00")` —el formato que
+// devuelve `datetime('now')` de SQLite— se interpreta como hora LOCAL del
+// servidor, y entonces el mismo dato vale distinto según dónde corra:
+//
+//   en Bogotá (UTC−5) queda cinco horas en el futuro;
+//   en Tokio (UTC+9), nueve horas en el pasado.
+//
+// Devuelve NaN si no se entiende, para que quien llame decida: declarar algo
+// vencido por un dato ilegible es peor que dejarlo y que alguien lo revise.
+function instanteDe(valor) {
+  if (valor === null || valor === undefined || valor === "") return NaN;
+  const s = String(valor).trim();
+  return Date.parse(/^\d{4}-\d{2}-\d{2} /.test(s) ? s.replace(" ", "T") + "Z" : s);
+}
+
 function vencido(valor, ahoraMs = Date.now()) {
   if (valor === null || valor === undefined || valor === "") return false;
   const s = String(valor).trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s < hoy();
-  const t = Date.parse(/^\d{4}-\d{2}-\d{2} /.test(s) ? s.replace(" ", "T") + "Z" : s);
+  const t = instanteDe(s);
   // Un valor que no se entiende NO se declara vencido: cerrar un permiso de
   // trabajo por un dato ilegible es peor que dejarlo abierto y que alguien lo
   // revise. Se avisa en el dato, no en el silencio.
@@ -280,4 +296,5 @@ function vencido(valor, ahoraMs = Date.now()) {
 module.exports = {
   hoy, ahora, diasEntre, zonaDeOperacion, ZONA_POR_OMISION,
   diaLocalDe, desfaseSqlite, diaLocalSql, diaDeVigenciaSql, vigenteSql, vencido,
+  instanteDe,
 };

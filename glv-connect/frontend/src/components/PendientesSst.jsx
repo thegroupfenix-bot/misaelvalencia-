@@ -105,23 +105,43 @@ export function PendientesSst() {
 function FilaFurat({ item, obrando, correr }) {
   const [ref, setRef] = useState("");
 
-  // El plazo legal son días HÁBILES y el sistema no tiene calendario de
-  // festivos, así que lo que se muestra son días CORRIDOS y se dice. Afirmar un
-  // vencimiento sin el calendario daría una fecha legal equivocada, y hacia el
-  // lado peligroso: diría que venció cuando todavía quedaba.
+  // GOS-61 · AHORA SÍ SE MUESTRA LA FECHA DE VENCIMIENTO
+  //
+  // Acá decía que el plazo son días HÁBILES, que el sistema no tenía calendario
+  // de festivos y que por eso se mostraban días CORRIDOS. El calendario existe
+  // desde GOS-61, así que el servidor manda `vence_el` calculado con la Ley 51
+  // de 1983 y los días hábiles que faltan.
+  //
+  // El tono sale de los días HÁBILES restantes, no de los corridos: un
+  // accidente del jueves de Semana Santa lleva seis días corridos y cero
+  // hábiles, y pintarlo en rojo sería mentir sobre un plazo que no ha corrido.
   const dias = item.dias_corridos;
-  const tono = dias >= 2 ? "danger" : dias >= 1 ? "warn" : "neutral";
+  const habiles = item.habiles_restantes;
+  const tono = item.vencido ? "danger"
+             : habiles === null ? "neutral"
+             : habiles <= 0 ? "danger" : habiles === 1 ? "warn" : "neutral";
 
   return (
     <div style={{ border: "1px solid var(--line)", borderRadius: 8, padding: "10px 12px" }}>
       <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
         <strong style={{ fontSize: 13.5 }}>{item.incident_code}</strong>
         <Chip tone="info">{item.incident_type}</Chip>
-        <Chip tone={tono} mono>{dias} día{dias === 1 ? "" : "s"} corridos</Chip>
+        {item.vence_el
+          ? <Chip tone={tono} mono>
+              {item.vencido
+                ? `venció el ${item.vence_el}`
+                : habiles === 0 ? `vence HOY (${item.vence_el})`
+                : `vence el ${item.vence_el}`}
+            </Chip>
+          : <Chip tone={tono} mono>{dias} día{dias === 1 ? "" : "s"} corridos</Chip>}
+        {item.vencido && habiles !== null && (
+          <Chip tone="danger">{Math.abs(habiles)} días hábiles de retraso</Chip>
+        )}
       </div>
       <div style={{ marginTop: 4, fontSize: 11.5, color: "var(--muted)" }}>
-        ocurrió el {fmtFecha(item.occurred_at)} · el plazo son dos días hábiles,
-        y los hábiles necesitan el calendario de festivos que el sistema no tiene
+        ocurrió el {fmtFecha(item.occurred_at)} · {dias} día{dias === 1 ? "" : "s"}{" "}
+        corridos · el plazo son dos días hábiles contados con el calendario de
+        festivos de Colombia
       </div>
 
       <div style={{ marginTop: 10, display: "flex", gap: 8, alignItems: "flex-end",

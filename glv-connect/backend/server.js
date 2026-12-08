@@ -278,6 +278,9 @@ app.use("/cash-documents", require("./routes/cash-documents"));
 // que el vendedor usa en su declaración. Un monto único no produce un
 // certificado, y no permite ver la retención que se olvidó.
 app.use("/withholdings", require("./routes/withholdings"));
+// GOS-61 · Calendario de festivos de Colombia: la lista para resaltarlos en
+// pantalla y el cálculo de plazos en días hábiles.
+app.use("/calendario", require("./routes/calendario"));
 
 // Serve React frontend
 const DIST = path.join(__dirname, "public");

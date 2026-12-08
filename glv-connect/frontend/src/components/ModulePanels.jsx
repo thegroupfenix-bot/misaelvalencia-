@@ -21,6 +21,7 @@ import { PendientesSst } from "./PendientesSst.jsx";
 // GOS-58 · Las auditorías aparecían solo como un número en la tira de cifras,
 // sin forma de abrir ninguna ni de responder su lista de verificación.
 import { ListaDeVerificacion } from "./ListaDeVerificacion.jsx";
+import { CalendarioFestivos } from "./CalendarioFestivos.jsx";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ARIADNA — Centro de Operación
@@ -1209,6 +1210,14 @@ export function ManagementPanel() {
           —que es el número que este módulo existe para producir— era nulo
           invariablemente porque nadie podía escribir el resultado. */}
       <ListaDeVerificacion auditorias={auditorias.datos?.audits ?? []} />
+
+      {/* GOS-61 · El calendario de festivos, resaltados como AVISO.
+          El dueño lo pidió así: «Si, cárgalo completo para tener fechas claras.
+          Resalta los festivos como alerta no de festivo». Va en gestión porque
+          de acá salen los plazos de los hallazgos y las auditorías, y porque es
+          el único panel que no es de un módulo operativo concreto: el
+          calendario lo necesitan todos. */}
+      <CalendarioFestivos />
 
       <Card>
         <strong>Documentos del sistema</strong>
