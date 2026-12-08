@@ -1,4 +1,9 @@
 "use strict";
+// GOS-73 · La base en memoria, antes del primer `require`. Ver la nota de
+// `tests/visual-evidence.test.js`: escribir en la base de desarrollo deja
+// filas que ponen en rojo a pruebas ajenas en la corrida siguiente.
+process.env.DB_PATH = ":memory:";
+
 const { describe, it, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const request = require("supertest");

@@ -87,6 +87,22 @@ const ORG_SCOPED = new Set([
   // consultas ya estaban filtradas; faltaba registrarla, y mientras no lo
   // estuvo el detector la contaba como deuda heredada de `ct_dispatches`.
   "ct_receptions",
+  // ─── GOS-73 · Las dos hijas del despacho que el padre no puede responder ──
+  //
+  // El anticipo de flete es plata que sale: verlo o legalizarlo desde otra
+  // empresa del grupo es mover caja ajena, y el consolidado por transportadora
+  // —`advancesByCarrier`— sumaba las cuatro empresas en una sola cifra que
+  // alguien usa para cobrarle a un transportador.
+  //
+  // La cola del RNDC lleva el radicado del manifiesto, que es con lo que el
+  // conductor responde en un puesto de control.
+  //
+  // Las dos tienen `dispatch_id` NULLABLE y de verdad llega nulo, así que no
+  // se pueden acotar por el padre: columna propia. `ct_events` y
+  // `ct_delivery_issues`, con `dispatch_id` NOT NULL, NO entran acá —se acotan
+  // por el despacho y la detectora heredada las vigila por ese camino—.
+  "ct_advances",
+  "ct_rndc_queue",
   // ─── GOS-56 · Las ocho tablas padre de SST ────────────────────────────────
   //
   // Se registran para que la detectora estricta exija `organization_id` en cada

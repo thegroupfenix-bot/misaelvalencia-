@@ -1,4 +1,12 @@
 "use strict";
+// GOS-73 · La base en memoria, antes del primer `require`.
+//
+// Sin esto el archivo escribía en la base de desarrollo del disco, compartida
+// y persistente. Las evidencias que sembraba se quedaban ahí: cuando lo
+// encontré había 216 filas `EVD-%` acumuladas, y eran las que ponían en rojo a
+// `anio-de-la-serie` por un UNIQUE, una prueba que nadie había tocado.
+process.env.DB_PATH = ":memory:";
+
 const { test, before, after, describe } = require("node:test");
 const assert   = require("node:assert/strict");
 const request  = require("supertest");

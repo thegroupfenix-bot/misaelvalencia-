@@ -156,6 +156,31 @@ const SENALES_DE_ALCANCE = [
   // es lo contrario de lo que hay que hacer.
   /\bfilterFor\s*\(/,
   /\bfiltro\s*\(\s*req\b/,
+  // GOS-73 · El mismo ayudante, en los servicios que reciben el ID y no la
+  // petición.
+  //
+  // `filtro(req, …)` estaba y `filtroDeUsuario(userId, …)` no, y son la misma
+  // comprobación escrita para los dos llamadores que existen: la detectora
+  // ESTRICTA ya aceptaba las dos y la HEREDADA solo una. Un servicio que
+  // comprueba el alcance de verdad aparecía como fuga, y eso enseña a
+  // desconfiar del número, que es como un trinquete deja de servir.
+  //
+  // El riesgo de agregar una señal es que excuse a las consultas VECINAS, no
+  // solo a la comprobada, así que se midió una por una. Bajan TRES, y las tres
+  // están acotadas de verdad:
+  //
+  //   `ct_events` en `transition` — el evento se inserta después de un UPDATE
+  //   al despacho filtrado por empresa, y desde GOS-73 ese UPDATE en cero
+  //   filas lanza y deshace la transacción en vez de dejar el evento suelto.
+  //
+  //   `ct_advance_settlements` en `advanceBalance` — el anticipo se leyó con
+  //   el filtro y la consulta cuelga de su id.
+  //
+  //   `ct_advance_settlements` en `advancesByCarrier` — las legalizaciones se
+  //   traen con `advance_id IN (…)` sobre los anticipos YA filtrados.
+  //
+  // Ninguna otra consulta del sistema cambió de lado.
+  /\bfiltroDeUsuario\s*\(/,
 ];
 
 // Cuántas líneas alrededor de la consulta se consideran "cerca". Veinticinco
@@ -485,7 +510,47 @@ test("DETECTOR DE FUGAS: ninguna consulta toca una tabla con alcance sin filtrar
 //                   —`ct_delivery_issues`, `ct_rndc_queue`— pasan a contar como
 //                   deuda heredada. No es deuda nueva: es deuda que antes
 //                   estaba invisible porque el padre tampoco tenía alcance.
-const DEUDA_ALCANCE_HEREDADO = 27;
+//   27 -> 17  (2026-12-08, GOS-73) Las cuatro hijas del despacho terrestre.
+//
+//                   Diez fugas: el anticipo de flete (plata que sale), la cola
+//                   del RNDC (el radicado con el que el conductor responde en
+//                   un puesto de control), la novedad de entrega y el evento.
+//
+//                   DOS TÉCNICAS DISTINTAS, Y LA DIFERENCIA ES LA COLUMNA
+//
+//                   `ct_events` y `ct_delivery_issues` tienen `dispatch_id`
+//                   NOT NULL: la empresa de un evento ES la de su despacho,
+//                   siempre. Se acotan POR EL PADRE y no reciben columna
+//                   propia, porque escribir el mismo hecho dos veces es cómo
+//                   uno de los dos se queda viejo.
+//
+//                   `ct_advances` y `ct_rndc_queue` lo tienen NULLABLE y de
+//                   verdad llega nulo —un anticipo de combustible se pide
+//                   antes de que exista el despacho—. Una fila sin padre no
+//                   tiene a quién preguntarle de qué empresa es: un JOIN la
+//                   volvería invisible y un LEFT JOIN la dejaría visible para
+//                   todos. Columna propia.
+//
+//                   LO QUE ENCONTRÉ DE PASO, Y ERA MÁS GRAVE QUE LA FUGA
+//
+//                   `enqueueRndc` no recibía el usuario, así que NUNCA
+//                   comprobaba que el despacho fuera de quien encola. Con el
+//                   número de un despacho ajeno se encolaba contra él, y el
+//                   radicado que devolviera el RNDC se iba a escribir en el
+//                   manifiesto de otra empresa.
+//
+//                   `advancesByCarrier` sumaba los anticipos de las cuatro
+//                   empresas en una sola cifra por transportadora. Esa cifra
+//                   es con la que se le cobra a un transportador lo que no ha
+//                   legalizado: mezclarlas no es una fuga de lectura, es un
+//                   cobro equivocado.
+//
+//                   Parte de la bajada es de la señal `filtroDeUsuario` que se
+//                   agregó arriba, y está medida y explicada allí: tres
+//                   consultas que SÍ comprobaban el alcance contaban como
+//                   fuga porque la detectora heredada solo reconocía la forma
+//                   de las rutas.
+const DEUDA_ALCANCE_HEREDADO = 17;
 
 test("DETECTOR HEREDADO: la deuda de alcance no crece", () => {
   // La fuga que el detector original no vio: las tablas hijas no tienen

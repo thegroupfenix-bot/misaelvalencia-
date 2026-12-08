@@ -185,17 +185,30 @@ router.post("/issues/evaluate", requirePerm(M, "VER"), guard((req, res) => {
 }));
 
 router.get("/issues", requirePerm(M, "VER"), guard((req, res) => {
+  // ─── GOS-73 · Acotada POR EL DESPACHO, y no con columna propia ───────────
+  //
+  // `ct_delivery_issues.dispatch_id` es NOT NULL: la empresa de una novedad es
+  // la empresa de su despacho, siempre. Darle columna propia escribiría dos
+  // veces el mismo hecho, y dos lugares para un hecho es cómo uno de los dos
+  // se queda viejo —es el defecto que este repositorio ya pagó tres veces—.
+  //
+  // Una novedad dice que llegó carga de menos o dañada: es el papel con el que
+  // se le reclama a un transportador, y el plazo para protestar corre.
+  const f = filtro(req, "d");
   res.json({ ok: true, issues: db.prepare(
-    "SELECT * FROM ct_delivery_issues ORDER BY id DESC LIMIT 200").all() });
+    `SELECT i.* FROM ct_delivery_issues i
+       JOIN ct_dispatches d ON d.id = i.dispatch_id
+      WHERE ${f.sql}
+      ORDER BY i.id DESC LIMIT 200`).all(...f.params) });
 }));
 
 // ─── Anticipos ───────────────────────────────────────────────────────────────
 router.get("/advances", requirePerm(M, "VER"), guard((req, res) => {
-  res.json({ ok: true, by_carrier: ct.advancesByCarrier() });
+  res.json({ ok: true, by_carrier: ct.advancesByCarrier(req.user.id) });
 }));
 
 router.get("/advances/:id", requirePerm(M, "VER"), guard((req, res) => {
-  send(res, ct.advanceBalance(Number(req.params.id)));
+  send(res, ct.advanceBalance(Number(req.params.id), req.user.id));
 }));
 
 // ─── Piso de flete ───────────────────────────────────────────────────────────
@@ -209,12 +222,16 @@ router.post("/freight/check-floor", requirePerm(M, "VER"), guard((req, res) => {
 // Guardar y reenviar con idempotencia: si el RNDC no responde, el despacho
 // no se detiene y el reporte se reintenta.
 router.get("/rndc/queue", requirePerm(M, "VER"), guard((req, res) => {
+  // GOS-73 · La cola es de una empresa: lleva el radicado del manifiesto, que
+  // es con lo que el conductor responde en un puesto de control.
+  const f = filtro(req);
   res.json({ ok: true, queue: db.prepare(
-    "SELECT * FROM ct_rndc_queue ORDER BY id DESC LIMIT 200").all() });
+    `SELECT * FROM ct_rndc_queue WHERE ${f.sql}
+      ORDER BY id DESC LIMIT 200`).all(...f.params) });
 }));
 
 router.post("/rndc/enqueue", requirePerm(M, "CREAR"), guard((req, res) => {
-  const r = ct.enqueueRndc(req.body || {});
+  const r = ct.enqueueRndc({ ...(req.body || {}), userId: req.user.id });
   if (r.ok && !r.duplicate) {
     audit(req, "CT_RNDC_ENCOLADO", "ct_rndc_queue", r.id,
       { process_id: req.body?.processId, document_kind: req.body?.documentKind ?? null });

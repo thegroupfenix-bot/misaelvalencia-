@@ -701,9 +701,25 @@ test("un ítem de cola que no existe no revienta", () => {
 });
 
 test("el radicado no se escribe en el despacho de otra empresa", () => {
-  // `ct_dispatches` no tiene columna de organización —deuda de la Fase 5— así
-  // que la empresa se deduce de quién creó el despacho. El UPDATE va acotado
-  // por eso.
+  // ─── LO QUE GOS-73 CAMBIÓ EN ESTA PRUEBA, Y POR QUÉ ──────────────────────
+  //
+  // Cuando se escribió, `ct_rndc_queue` no tenía dueño: cualquiera podía
+  // marcar el resultado de cualquier envío y lo único acotado era la ESCRITURA
+  // en el despacho. Esta prueba fijaba eso —«la cola sí se marca: el resultado
+  // del RNDC es un hecho»— y era lo correcto con lo que había.
+  //
+  // Desde GOS-73 la cola tiene su propia empresa, y el envío hereda la del
+  // despacho contra el que se encola. Así que un usuario de GLV ya no llega a
+  // marcar el envío de otra empresa: se detiene ANTES, al leer el envío, en
+  // lugar de detenerse después, al escribir en el despacho.
+  //
+  // La protección no se relajó, se adelantó. Lo que se pierde es la respuesta
+  // `en_el_despacho: false`, que solo tenía sentido cuando el envío ajeno se
+  // podía marcar. Lo que NO cambia es el caso del conector automático: sin
+  // usuario no hay filtro, y las tareas del sistema siguen marcando.
+  //
+  // `ct_dispatches` ya tiene columna de organización desde GOS-72, así que el
+  // UPDATE usa el filtro genérico y no la deducción por `created_by`.
   //
   // Sin el acote, un `dispatch_id` en la cola apuntando al despacho de otra
   // empresa —un dato mal copiado, una fila heredada— escribiría el radicado
@@ -725,21 +741,30 @@ test("el radicado no se escribe en el despacho de otra empresa", () => {
   const q = ct.enqueueRndc({ dispatchId: id, processId: "3",
     documentKind: "REMESA", payload: { placa: "AJENO1" } });
 
+  // El envío quedó con la empresa de SU despacho, no con la de quien encoló.
+  assert.equal(db.prepare("SELECT organization_id FROM ct_rndc_queue WHERE id = ?")
+                 .get(q.id).organization_id, otraOrg);
+
   // Y quien registra el resultado es de GLV.
   const r = ct.markRndcResult({ queueId: q.id, success: true,
     radicationNo: "RAD-NO-DEBE-ENTRAR", userId: USUARIO_PRUEBA });
 
-  assert.equal(r.ok, true, "la cola sí se marca: el resultado del RNDC es un hecho");
-  assert.equal(r.en_el_despacho, false, "pero el despacho ajeno no se toca");
+  assert.equal(r.ok, false, "un envío de otra empresa no se marca");
+  assert.equal(r.error, "QUEUE_ITEM_NOT_FOUND");
+  // Lo que esta prueba defiende desde el primer día: el despacho ajeno sigue
+  // sin radicado. Un número del RNDC en el despacho equivocado es PEOR que
+  // ninguno —el conductor daría en un puesto de control un número que no
+  // corresponde a su carga—.
   assert.equal(db.prepare("SELECT rndc_remesa FROM ct_dispatches WHERE id = ?")
                  .get(id).rndc_remesa, null);
 
-  // Y el usuario de la otra empresa sí puede escribirlo en el suyo.
+  // Y el usuario de la otra empresa, que es la dueña, sí lo escribe en el suyo.
   const propio = ct.markRndcResult({ queueId: q.id, success: true,
     radicationNo: "RAD-SI-ENTRA", userId: ajeno });
-  // Ya quedó ACEPTADO arriba, así que esta segunda llamada se rechaza por
-  // idempotencia, que es la otra guarda y está bien que gane.
-  assert.equal(propio.error, "YA_RADICADO");
+  assert.equal(propio.ok, true, JSON.stringify(propio));
+  assert.equal(propio.en_el_despacho, true);
+  assert.equal(db.prepare("SELECT rndc_remesa FROM ct_dispatches WHERE id = ?")
+                 .get(id).rndc_remesa, "RAD-SI-ENTRA");
 });
 
 test("sin saber quién registra el resultado, no se escribe en el despacho", () => {

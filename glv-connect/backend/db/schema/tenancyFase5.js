@@ -67,6 +67,21 @@
 // consultas: eso va en `services/tenantScope.js` y en el módulo, y tiene que
 // ser una decisión consciente porque a partir de ahí el detector estricto
 // exige el filtro en cada consulta.
+// DE DÓNDE SALE LA EMPRESA AL RELLENAR
+//
+// Hasta GOS-72 todas las tablas migradas tenían `created_by`, así que el
+// relleno era uno solo y no hacía falta decirlo. `ct_rndc_queue` no lo tiene
+// —ninguna columna dice quién encoló— y el relleno genérico habría reventado
+// con «no such column: created_by» al arrancar la base.
+//
+// Así que cada tabla puede declarar DE DÓNDE sale su empresa. El valor por
+// omisión sigue siendo quien creó la fila, que es el caso de siete de las
+// nueve, y por eso esas siguen siendo una línea de texto.
+const PORQUIEN = tabla =>
+  `(SELECT u.organization_id FROM users u WHERE u.id = ${tabla}.created_by)`;
+const PORPADRE = (tabla, padre, fk) =>
+  `(SELECT p.organization_id FROM ${padre} p WHERE p.id = ${tabla}.${fk})`;
+
 const TABLAS = [
   // GOS-70 · Operación portuaria. La orden de cargue, la visita del camión, el
   // tiquete de báscula y el movimiento de bodega.
@@ -86,10 +101,34 @@ const TABLAS = [
   // mundos —una protección que depende de un campo que a veces se llena—.
   "ct_dispatches",
   "tariff_settlements",
+  // ─── GOS-73 · Las dos hijas del despacho que el padre NO puede responder ──
+  //
+  // `ct_events` y `ct_delivery_issues` NO están acá a propósito: su
+  // `dispatch_id` es NOT NULL, así que la empresa de un evento es la empresa
+  // de su despacho, siempre, y darles columna propia sería escribir dos veces
+  // el mismo hecho. Esas se acotan por el padre.
+  //
+  // Estas dos no pueden: su `dispatch_id` es NULLABLE y de verdad llega nulo
+  // —`enqueueRndc` inserta `dispatchId ?? null` y el anticipo admite no
+  // llevar despacho—. Una fila sin padre no tiene a quién preguntarle de qué
+  // empresa es: acotarla por el padre con un JOIN la volvería invisible, y con
+  // un LEFT JOIN la dejaría visible para todos. Las dos salidas son peores que
+  // el defecto.
+  { tabla: "ct_advances", origen: t => [PORQUIEN(t), PORPADRE(t, "ct_dispatches", "dispatch_id")] },
+  // La cola del RNDC no tiene `created_by`: el despacho es su único origen, y
+  // lo que quede sin despacho cae en la empresa propia como todo lo demás.
+  { tabla: "ct_rndc_queue", origen: t => [PORPADRE(t, "ct_dispatches", "dispatch_id")] },
 ];
 
+// Las dos formas conviven: texto para el caso de siempre, objeto cuando la
+// tabla tiene algo que declarar.
+const nombreDe = t => (typeof t === "string" ? t : t.tabla);
+const origenesDe = t =>
+  (typeof t === "string" ? [PORQUIEN(t)] : t.origen(t.tabla));
+
 module.exports = function tenancyFase5Schema(db, safeAlter) {
-  for (const tabla of TABLAS) {
+  for (const entrada of TABLAS) {
+    const tabla = nombreDe(entrada);
     safeAlter(`ALTER TABLE ${tabla} ADD COLUMN organization_id INTEGER ` +
               `REFERENCES organizations(id)`);
     db.exec(`CREATE INDEX IF NOT EXISTS idx_${tabla}_org ` +
@@ -102,11 +141,24 @@ module.exports = function tenancyFase5Schema(db, safeAlter) {
   const propia = db.prepare(
     "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1").get();
 
-  for (const tabla of TABLAS) {
-    db.prepare(`UPDATE ${tabla}
-       SET organization_id = (SELECT u.organization_id FROM users u
-                               WHERE u.id = ${tabla}.created_by)
-     WHERE organization_id IS NULL AND created_by IS NOT NULL`).run();
+  // EL ORDEN DE LA LISTA IMPORTA, Y ES LA ÚNICA PARTE QUE LO HACE
+  //
+  // Una tabla que se rellena DESDE SU PADRE necesita que el padre ya esté
+  // relleno. `ct_dispatches` está antes que `ct_advances` y `ct_rndc_queue`, y
+  // cada tabla se termina entera —orígenes y relleno a la propia— antes de
+  // pasar a la siguiente, así que el padre está completo cuando le toca a la
+  // hija. Mover una hija por encima de su padre la dejaría toda en la empresa
+  // propia sin que nada fallara, que es la peor clase de error. La prueba
+  // `tenancy-fase5` lo fija.
+  for (const entrada of TABLAS) {
+    const tabla = nombreDe(entrada);
+    // Los orígenes se prueban EN ORDEN y cada uno solo toca lo que sigue en
+    // nulo: el primero que sabe responder gana. Para las siete de siempre hay
+    // uno solo y esto es el mismo UPDATE de antes.
+    for (const origen of origenesDe(entrada)) {
+      db.prepare(`UPDATE ${tabla} SET organization_id = ${origen}
+         WHERE organization_id IS NULL`).run();
+    }
 
     // Y LO QUE QUEDA SIN DUEÑO SE ASIGNA A LA EMPRESA PROPIA, CON MOTIVO
     //

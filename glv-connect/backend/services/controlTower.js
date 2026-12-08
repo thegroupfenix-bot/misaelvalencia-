@@ -19,6 +19,26 @@ function filtroDeUsuario(userId, alias = "") {
   const f = tenant.filterFor({ id: userId }, alias ? { alias } : {});
   return { sql: f.ok ? (f.sql || "1=1") : "1=1", params: f.ok ? (f.args || []) : [] };
 }
+
+// GOS-73 · Y la empresa como ID, para escribirla en las altas.
+//
+// `organizationOf` devuelve un OBJETO: pasarlo tal cual a un INSERT guardaría
+// «[object Object]», que es el defecto que cometí en GOS-70.
+function organizacionDeUsuario(userId) {
+  if (!userId) return null;
+  return tenant.organizationOf({ id: userId })?.organizationId ?? null;
+}
+
+// GOS-73 · La empresa propia, para lo que se crea sin usuario y sin padre.
+//
+// Es la misma suposición que hace la migración en `db/schema/tenancyFase5.js`,
+// y queda escrita en los dos sitios: toda fila que existe se creó operando
+// como GLV. Se consulta cada vez y no se guarda en una constante: el módulo se
+// carga antes de que las pruebas siembren sus organizaciones.
+function organizacionPropia() {
+  return db.prepare(
+    "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1").get()?.id ?? null;
+}
 const consecutivo = require("./consecutivo");
 const cifras = require("../utils/cifras");
 const listas = require("../utils/listas");
@@ -149,8 +169,30 @@ function transition(dispatchId, toState, { userId, source = "GLV", actorName,
     // de verdad protege está escrita junto a lo que protege, no cincuenta
     // líneas más arriba. Es lo que dice el propio detector.
     const u = filtroDeUsuario(userId);
-    db.prepare(`UPDATE ct_dispatches SET ${sets.join(", ")}
+    const hecho = db.prepare(`UPDATE ct_dispatches SET ${sets.join(", ")}
        WHERE id = ? AND ${u.sql}`).run(...vals, ...u.params);
+
+    // ─── GOS-73 · Si el despacho no cambió, el evento NO se escribe ─────────
+    //
+    // `ct_events.dispatch_id` es NOT NULL, así que su empresa es la del
+    // despacho y no necesita columna propia. Lo que sí necesitaba es que el
+    // INSERT no confiara en el UPDATE de la línea de arriba: si el filtro deja
+    // el UPDATE en cero filas, el evento se insertaba igual y quedaba un
+    // movimiento registrado sobre un despacho que no se movió.
+    //
+    // Hoy no es alcanzable —el SELECT del principio ya comprobó el alcance y
+    // esto corre síncrono dentro de una transacción—, y por eso lo encontré
+    // leyendo y no por una prueba en rojo. Se vuelve alcanzable en cuanto el
+    // usuario pueda cambiar de empresa entre las dos consultas, que es lo que
+    // pasa con PostgreSQL y dos peticiones a la vez.
+    //
+    // Lanzar deshace la transacción entera: es lo correcto. Un despacho sin
+    // mover con un evento que dice que se movió es peor que un error.
+    if (hecho.changes === 0) {
+      throw new Error("DESPACHO_NO_ACTUALIZADO: el avance no tocó ninguna fila, " +
+        "así que el evento no se registra.");
+    }
+
     db.prepare(`INSERT INTO ct_events
       (dispatch_id, event_type, from_state, to_state, source, actor_name, user_id,
        occurred_at, latitude, longitude, payload_json, note)
@@ -413,8 +455,16 @@ function checkFreightFloor({ freightValue, sicetacMinimum }) {
 
 // ─── Anticipos ───────────────────────────────────────────────────────────────
 
-function advanceBalance(advanceId) {
-  const a = db.prepare("SELECT * FROM ct_advances WHERE id = ?").get(advanceId);
+function advanceBalance(advanceId, userId = null) {
+  // GOS-73 · El saldo de un anticipo es plata de UNA empresa.
+  //
+  // Se leía por id a secas: con el número del anticipo de otra empresa del
+  // grupo se veía su flete, su valor y cuánto le falta por legalizar. Un
+  // anticipo ajeno responde «no existe», como el despacho ajeno, porque
+  // distinguir los dos casos ya diría que existe.
+  const f = filtroDeUsuario(userId);
+  const a = db.prepare(
+    `SELECT * FROM ct_advances WHERE id = ? AND ${f.sql}`).get(advanceId, ...f.params);
   if (!a) return null;
   // GOS-65 · La suma, en unidades menores y no en SQL. Lo que se decide con
   // este número es `fully_settled`, o sea si un anticipo de flete quedó
@@ -446,15 +496,29 @@ function advanceBalance(advanceId) {
 }
 
 // Consolidado por transportadora con la antigüedad de lo no legalizado.
-function advancesByCarrier() {
+function advancesByCarrier(userId = null) {
   // GOS-65 · Igual que arriba: no se suma en SQL. Acá además alimenta el
   // consolidado por transportadora, o sea una cifra que alguien usa para
   // cobrar.
+  //
+  // GOS-73 · Y ACOTADO POR EMPRESA, que es lo que le faltaba.
+  //
+  // Este consolidado sumaba los anticipos de TODAS las empresas del grupo en
+  // una sola cifra por transportadora. Es la cifra con la que alguien le cobra
+  // a un transportador lo que no ha legalizado: mezclar cuatro empresas ahí no
+  // es una fuga de lectura, es un cobro equivocado.
+  const f = filtroDeUsuario(userId, "a");
   const rows = db.prepare(`SELECT a.carrier_name, a.id, a.advance_value, a.status,
       a.disbursed_at
-    FROM ct_advances a WHERE a.status != 'ANULADO'`).all();
-  const porAnticipo = db.prepare(
-    "SELECT advance_id, value FROM ct_advance_settlements").all();
+    FROM ct_advances a WHERE a.status != 'ANULADO' AND ${f.sql}`).all(...f.params);
+
+  // Las legalizaciones se traen SOLO de los anticipos que ya pasaron el
+  // filtro, y no todas para después cruzarlas: una legalización ajena no tiene
+  // por qué viajar hasta acá para que luego nadie la use.
+  const porAnticipo = rows.length
+    ? db.prepare(`SELECT advance_id, value FROM ct_advance_settlements
+        WHERE advance_id IN (${rows.map(() => "?").join(",")})`).all(...rows.map(r => r.id))
+    : [];
   const liquidadoDe = new Map();
   for (const l of porAnticipo) {
     if (!liquidadoDe.has(l.advance_id)) liquidadoDe.set(l.advance_id, []);
@@ -515,8 +579,45 @@ const CARGO_MEASURES = ["PESO", "UNIDADES"];
 // A qué columna del despacho va el radicado de cada documento.
 const COLUMNA_DE_RADICADO = { REMESA: "rndc_remesa", MANIFIESTO: "rndc_manifiesto" };
 
-function enqueueRndc({ dispatchId, processId, processName, payload, documentKind }) {
+function enqueueRndc({ dispatchId, processId, processName, payload, documentKind,
+                       userId = null }) {
   if (!processId) return { ok: false, error: "PROCESS_REQUIRED" };
+
+  // ─── GOS-73 · De qué empresa es este envío ────────────────────────────────
+  //
+  // La cola no tenía columna de organización NI `created_by`: nada decía quién
+  // encoló. Y `enqueueRndc` ni siquiera recibía el usuario, así que tampoco
+  // comprobaba que el despacho fuera de quien encola.
+  //
+  // Eso es más que una fuga de lectura: encolar contra el despacho de otra
+  // empresa hace que el radicado que devuelva el RNDC se escriba —o se intente
+  // escribir— en el manifiesto ajeno. El número con el que un conductor
+  // responde en un puesto de control no puede venir del despacho de otro.
+  //
+  // La empresa sale del DESPACHO cuando lo hay, porque un envío al RNDC es
+  // sobre una carga concreta; y de quien encola cuando no lo hay.
+  //
+  // Y SI NO HAY NI DESPACHO NI USUARIO, NO SE DEJA EN NULO
+  //
+  // Defecto mío, encontrado por una prueba de GOS-72 que se puso roja: una
+  // tarea del sistema encola sin usuario, y la primera versión de esto
+  // guardaba `organization_id` nulo. El filtro es `organization_id = ?` y nada
+  // es igual a nulo, así que esa fila quedaba INVISIBLE para todas las
+  // empresas —incluida la que la encoló—: un envío al RNDC que nadie puede
+  // volver a ver ni marcar. Esconder datos es peor que el defecto que esto
+  // viene a cerrar, y es la misma regla que la migración ya tenía escrita.
+  const fd = filtroDeUsuario(userId, "d");
+  let organizationId = organizacionDeUsuario(userId);
+  if (dispatchId) {
+    const d = db.prepare(
+      `SELECT d.id, d.organization_id FROM ct_dispatches d
+        WHERE d.id = ? AND ${fd.sql}`).get(dispatchId, ...fd.params);
+    // «No existe» y no «no es suyo»: distinguirlos diría qué despachos tienen
+    // las otras empresas del grupo.
+    if (!d) return { ok: false, error: "DISPATCH_NOT_FOUND" };
+    organizationId = d.organization_id ?? organizationId;
+  }
+  if (organizationId == null) organizationId = organizacionPropia();
 
   // No es requerido: la cola ya existía sin este dato y hay filas sin él. Lo
   // que SÍ se hace es rechazar un valor que no sea de la lista, porque un
@@ -528,13 +629,35 @@ function enqueueRndc({ dispatchId, processId, processName, payload, documentKind
   const body = typeof payload === "string" ? payload : JSON.stringify(payload ?? {});
   const key = crypto.createHash("sha256")
     .update(`${dispatchId ?? "s"}:${processId}:${body}`).digest("hex");
-  const existing = db.prepare("SELECT id, status FROM ct_rndc_queue WHERE idempotency_key = ?").get(key);
-  if (existing) return { ok: true, id: existing.id, duplicate: true, status: existing.status };
+  // ALCANCE GLOBAL A PROPOSITO: `idempotency_key` tiene UNIQUE a nivel de
+  // tabla, así que la pregunta «¿ya existe esta clave?» es global por
+  // construcción. Acotarla por empresa haría que una clave de otra empresa NO
+  // se encontrara acá y el INSERT de abajo reventara contra el UNIQUE con un
+  // error de base de datos en vez de una respuesta. Se busca global y se
+  // compara la empresa DESPUÉS, que es lo que protege sin romper el índice.
+  const existing = db.prepare(
+    "SELECT id, status, organization_id FROM ct_rndc_queue WHERE idempotency_key = ?").get(key);
+  if (existing) {
+    // La clave sale de despacho + proceso + cuerpo. Con despacho ya está
+    // comprobado que es nuestro; sin despacho, dos empresas pueden generar la
+    // misma clave con el mismo proceso y el mismo cuerpo. En ese caso NO se
+    // devuelve el id ajeno: con él se podría marcar el resultado de una
+    // radicación que no es suya.
+    if (existing.organization_id != null && organizationId != null
+        && existing.organization_id !== organizationId) {
+      return { ok: false, error: "CLAVE_EN_USO",
+               detail: "Otro envío con el mismo proceso y el mismo cuerpo ya está " +
+                       "en la cola. Si es un envío distinto, encólelo con su despacho " +
+                       "para que no comparta clave." };
+    }
+    return { ok: true, id: existing.id, duplicate: true, status: existing.status };
+  }
 
   const info = db.prepare(`INSERT INTO ct_rndc_queue
-    (dispatch_id, process_id, process_name, payload, idempotency_key, document_kind)
-    VALUES (?,?,?,?,?,?)`).run(dispatchId ?? null, processId, processName ?? null,
-                               body, key, doc.value);
+    (dispatch_id, process_id, process_name, payload, idempotency_key, document_kind,
+     organization_id)
+    VALUES (?,?,?,?,?,?,?)`).run(dispatchId ?? null, processId, processName ?? null,
+                               body, key, doc.value, organizationId);
   return { ok: true, id: info.lastInsertRowid, duplicate: false,
     // Sin el documento declarado, el radicado no va a poder llegar al
     // despacho. Se avisa al encolar y no al radicar, que es cuando ya no se
@@ -549,7 +672,12 @@ const TRANSIENT_ERRORS = ["TIMEOUT", "CONEXION", "SERVICIO_NO_DISPONIBLE", "HTTP
 
 function markRndcResult({ queueId, success, radicationNo, errorCode, errorMessage,
                           userId = null }) {
-  const q = db.prepare("SELECT * FROM ct_rndc_queue WHERE id = ?").get(queueId);
+  // GOS-73 · El envío se lee acotado por empresa. Marcar el resultado de una
+  // radicación ajena escribiría el radicado del RNDC en la cola de otra
+  // empresa y subiría sus intentos.
+  const fq = filtroDeUsuario(userId);
+  const q = db.prepare(
+    `SELECT * FROM ct_rndc_queue WHERE id = ? AND ${fq.sql}`).get(queueId, ...fq.params);
   if (!q) return { ok: false, error: "QUEUE_ITEM_NOT_FOUND" };
 
   // GOS-51 · Una radicación aceptada no se vuelve a marcar.
@@ -568,9 +696,13 @@ function markRndcResult({ queueId, success, radicationNo, errorCode, errorMessag
   }
 
   if (success) {
+    // El filtro se deriva ACÁ y no se reusa el de la lectura: una comprobación
+    // que de verdad protege está escrita junto a lo que protege.
+    const fu = filtroDeUsuario(userId);
     db.prepare(`UPDATE ct_rndc_queue SET status = 'ACEPTADO', radication_no = ?,
-      attempts = attempts + 1, last_attempt_at = datetime('now') WHERE id = ?`)
-      .run(radicationNo ?? null, queueId);
+      attempts = attempts + 1, last_attempt_at = datetime('now')
+      WHERE id = ? AND ${fu.sql}`)
+      .run(radicationNo ?? null, queueId, ...fu.params);
 
     // ─── El radicado llega al DESPACHO, que es donde se consulta ──────────
     //
@@ -587,9 +719,10 @@ function markRndcResult({ queueId, success, radicationNo, errorCode, errorMessag
     // carretera, que es justo el momento en que se necesitan.
     // EL UPDATE VA ACOTADO POR ORGANIZACIÓN, Y NO ES CEREMONIA
     //
-    // `ct_dispatches` no tiene columna de organización —deuda de la Fase 5— así
-    // que la empresa se deduce de quién creó el despacho, igual que en
-    // `entityCreate` para el aviso de placa duplicada.
+    // GOS-73 · Esto deducía la empresa de quién creó el despacho, porque
+    // `ct_dispatches` no tenía columna propia. Desde GOS-72 la tiene, así que
+    // usa el filtro genérico: la deducción dependía de que el creador siguiera
+    // en la misma empresa, y si lo trasladaban el despacho se mudaba con él.
     //
     // Sin esto, un `dispatch_id` en la cola apuntando al despacho de otra
     // empresa —un dato mal copiado, una fila heredada de antes del alcance—
@@ -607,13 +740,11 @@ function markRndcResult({ queueId, success, radicationNo, errorCode, errorMessag
     const columna = COLUMNA_DE_RADICADO[q.document_kind];
     let enElDespacho = false;
     if (columna && q.dispatch_id && radicationNo && userId) {
+      const fdd = filtroDeUsuario(userId);
       const hecho = db.prepare(
         `UPDATE ct_dispatches SET ${columna} = ?
-          WHERE id = ?
-            AND created_by IN (
-              SELECT id FROM users
-               WHERE organization_id IS (SELECT organization_id FROM users WHERE id = ?))`)
-        .run(radicationNo, q.dispatch_id, userId);
+          WHERE id = ? AND ${fdd.sql}`)
+        .run(radicationNo, q.dispatch_id, ...fdd.params);
       enElDespacho = hecho.changes > 0;
     }
 
@@ -642,9 +773,11 @@ function markRndcResult({ queueId, success, radicationNo, errorCode, errorMessag
   const kind = TRANSIENT_ERRORS.includes(String(errorCode || "").toUpperCase())
     ? "TRANSITORIO" : "VALIDACION";
   const status = kind === "TRANSITORIO" ? "PENDIENTE" : "RECHAZADO";
+  const fe = filtroDeUsuario(userId);
   db.prepare(`UPDATE ct_rndc_queue SET status = ?, error_code = ?, error_message = ?,
     error_kind = ?, attempts = attempts + 1, last_attempt_at = datetime('now')
-    WHERE id = ?`).run(status, errorCode ?? null, errorMessage ?? null, kind, queueId);
+    WHERE id = ? AND ${fe.sql}`)
+    .run(status, errorCode ?? null, errorMessage ?? null, kind, queueId, ...fe.params);
 
   return { ok: true, status, error_kind: kind,
     detail: kind === "TRANSITORIO"

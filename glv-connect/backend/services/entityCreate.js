@@ -371,7 +371,13 @@ function createAdvance(b = {}, userId = null) {
     advance_pct: advancePct, advance_value: b.advance_value,
     concept: b.concept, payment_method: b.payment_method,
     beneficiary: b.beneficiary, requested_at: new Date().toISOString(),
-    status: "SOLICITADO", created_by: userId });
+    status: "SOLICITADO", created_by: userId,
+    // GOS-73 · La empresa del anticipo, en su propia columna.
+    //
+    // No se hereda del despacho porque `dispatch_id` es opcional: un anticipo
+    // de combustible se puede pedir antes de que el despacho exista. Una fila
+    // sin padre no tiene a quién preguntarle de qué empresa es.
+    organization_id: organizacionDeUsuario(userId) });
 
   // El aviso del concepto viaja en la respuesta. Un aviso que el servicio
   // calcula y no devuelve es un aviso que nadie ve, que es la clase de defecto

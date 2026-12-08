@@ -90,7 +90,7 @@ Lo que usted nombró, más lo que la norma exige y usted no nombró. La columna
 | **Factura electrónica de venta** | la venta | sí, con resoluciones y consecutivos |
 | **Nota crédito electrónica** | anular o rebajar una factura | parcial: el estado existe, el documento no |
 | **Nota débito electrónica** | **cobrar de más sobre una factura ya emitida** | **no** |
-| **Documento soporte en adquisiciones a no obligados a facturar** | **comprar a quien no factura** | **no** |
+| **Documento soporte en adquisiciones a no obligados a facturar** | **comprar a quien no factura** | **sí**: `services/purchaseSupport.js` |
 | **Documento soporte de pago de nómina electrónica** | deducir la nómina en renta | no |
 | **RADIAN** | registrar la factura como título valor | no |
 | **Documento equivalente / tiquete POS** | venta al detal | no, y probablemente no aplica |
@@ -108,6 +108,13 @@ Requisitos que encontré: debe llamarse expresamente así, generarse en **XML**,
 llevar **firma digital** y el **CUDS** (Código Único de Documento Soporte). O
 sea: no es un PDF que se arma en una plantilla. Va por el mismo proveedor
 tecnológico que las facturas.
+
+**ESTADO: HECHO.** Vive en `services/purchaseSupport.js`, con sus reglas por
+país en `db/schema/purchaseSupport.js` y su pantalla. GOS **no genera** el CUDS
+ni firma el XML —eso es del proveedor licenciado, igual que con la factura— pero
+**sí impide aceptar el documento sin él**, y comprueba que el identificador
+corresponda al país: un CUDS colombiano no prueba nada en Brasil, donde el
+equivalente es la chave de acesso de la nota fiscal de entrada.
 
 **La nota débito** la nombró solo como nota crédito, y son opuestas: la crédito
 baja el valor de una factura ya emitida, la débito lo sube. Sin la débito, un
@@ -471,7 +478,7 @@ El orden es por lo que cuesta no tenerlo, no por lo que cuesta hacerlo.
 
 | # | Qué | Por qué primero | Horas |
 |---|---|---|---|
-| 1 | **Documento soporte en adquisiciones a no obligados** | sin él la compra de ganado no es deducible; es el costo más grande | 24 |
+| 1 | ~~**Documento soporte en adquisiciones a no obligados**~~ **HECHO** | sin él la compra de ganado no es deducible; es el costo más grande | 24 |
 | 2 | **Nota crédito y nota débito electrónicas** | sin ellas una factura emitida no se corrige | 20 |
 | 3 | **Motor de documentos con plantillas por entidad y zona** | es la base de todo lo demás; hacerlo después obliga a rehacer | 32 |
 | 4 | **Adjuntos con huella, tipo verificado y auditoría** | lo pidió explícitamente y es independiente del resto | 16 |

@@ -850,8 +850,16 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   recibe, se compara y se rechaza la discrepancia. Es el mismo principio que
   `POST /agro/costings` ya aplica bien: «se recalcula aquí en lugar de confiar
   en lo que mande el cliente».
-- **Estado:** anotado. Cambiarlo rompe a quien ya envía el total, así que hay
-  que decidir si se recalcula en silencio o se rechaza la diferencia.
+- **Estado: CERRADO.** El total de la línea lo calcula `services/money.js` con
+  `lineTotal`, en aritmética entera, y si el cliente manda otra cifra se
+  rechaza con 400 nombrando las dos —lo recibido y lo calculado— en vez de
+  sobrescribir en silencio. Una diferencia ahí es un defecto del cliente o un
+  intento de manipulación, y las dos merecen enterarse. El caso legítimo sigue
+  pasando: una línea que no manda total se calcula sola.
+- **Al día (2026-12-08):** este estado decía «anotado» mucho después de estar
+  cerrado, y lo encontré revisando la lista de pendientes del dueño. Un defecto
+  BLOQUEANTE que figura abierto y está arreglado hace perder la mañana a quien
+  lo vaya a atacar, y hace dudar del resto de la lista.
 - **Recomendación:** recalcular con `money.lineTotal` y rechazar con 400 si lo
   recibido no coincide, durante una transición anunciada.
 
@@ -961,9 +969,12 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
 - **Dónde:** `services/operationSpine.js`, `open`.
 - **Qué falla:** `open` no mira `quantity`: `quantity ?? null`. Una cantidad
   negativa no tiene lectura legítima en ninguna unidad. **Debe BLOQUEARSE.**
-- **Estado:** anotado y no reparado solo porque `open` es la puerta de la
-  columna vertebral y la primera pasada la recorrió cuatro veces de punta a
-  punta; añadir una validación ahí merece su propia revisión. Es de una línea.
+- **Estado: CERRADO.** `open` rechaza `QUANTITY_NOT_POSITIVE` y, de paso,
+  `QUANTITY_NOT_A_NUMBER`: una cantidad ilegible tampoco tenía queja. Cero
+  también se rechaza —una operación de cero toneladas no es una operación, es
+  un borrador que va a gastar un consecutivo y a aparecer en los tableros como
+  carga real—. Y la cantidad AUSENTE se conserva: una operación se puede abrir
+  antes de saber el tonelaje definitivo.
 
 ### 39. El peso total del lote puede contradecir al promedio por cabeza — GRAVE
 
@@ -975,6 +986,13 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
 - **Recomendación:** avisar cuando el total declarado se aparte más de un
   margen del que sale de cabezas × promedio. No bloquear: los pesos reales de
   un lote no son el promedio exacto.
+- **Estado: CERRADO.** Si llegan los dos tienen que concordar, con tolerancia
+  del uno por ciento —el promedio por cabeza viene redondeado de la balanza, así
+  que un total pesado de verdad nunca cuadra al gramo—; si llega uno, se deriva
+  el otro. No se elige cuál manda, a propósito: un lote se pesa en bruto en la
+  balanza del camión o se estima por cabeza, según dónde se cargue, y declarar
+  ganador a uno de los dos sería inventar la regla. El peso declarado va al
+  certificado zoosanitario, al manifiesto y al cálculo de bodega del buque.
 
 ### 40. Un margen del 150 % vende AL COSTO, en silencio — GRAVE
 
@@ -984,7 +1002,17 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   como precio de venta y guarda el 150 en `margin_pct` como si se hubiera
   aplicado. Quien quería 15 % y escribió 150 cotiza sin un peso de utilidad y
   la respuesta parece correcta.
-- **Estado:** anotado, y aquí hay un conflicto que conviene saber: la primera
+- **Estado: CERRADO**, y se cerró junto con el 41, que era el mismo defecto en
+  la merma: las dos fórmulas dividen por `(100 − p)` y las dos devolvían el
+  valor sin tocar fuera de rango, guardando el porcentaje como si se hubiera
+  aplicado. El rango NO se cambió —sigue siendo `0 ≤ p < 100`— porque es
+  correcto: la fórmula es margen sobre PRECIO, así que 100 o más es
+  aritméticamente imposible y rechazarlo no inventa ninguna regla de negocio.
+  Lo que cambió es el camino de salida: `PORCENTAJE_FUERA_DE_RANGO` en vez de
+  seguir en silencio. Y de paso cayó un tercer caso que nadie había nombrado:
+  `Number(x) || 0` convertía «quince por ciento» escrito en letras en un 0 %,
+  que ahora es `PORCENTAJE_ILEGIBLE`.
+- **El conflicto que esto tenía, resuelto:** la primera
   pasada dejó fijada una prueba —`func-limites`, «un margen del cien por ciento
   no produce un precio infinito»— que exige `200` y un precio finito para
   `marginPct: 100`. Rechazar el margen imposible la rompe. Hay que decidir las

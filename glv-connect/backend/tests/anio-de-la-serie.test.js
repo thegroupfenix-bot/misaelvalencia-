@@ -1,4 +1,23 @@
 "use strict";
+// GOS-73 · ESTE ARCHIVO ES EL ÚNICO QUE NO FIJABA SU BASE DE DATOS
+//
+// Lo encontré con la suite en rojo por una prueba que yo no había tocado:
+// «UNIQUE constraint failed: visual_evidence.evidence_number».
+//
+// Todos los demás archivos de prueba ponen `DB_PATH = ":memory:"`. Este no, así
+// que usaba la base de desarrollo del disco, compartida y persistente, y
+// sembraba `EVD-<año>-0007` en ella. La prueba limpia al final, pero si una
+// corrida anterior murió antes de llegar a esa línea, la fila se queda: cuando
+// la encontré había 216 acumuladas.
+//
+// O sea una prueba que pasa o falla según lo que dejaron las corridas
+// anteriores, que es lo contrario de una prueba. En un clon limpio pasa, y por
+// eso no se había notado.
+//
+// Se fija la base en memoria, como el resto: `node --test` corre cada archivo
+// en su propio proceso, así que basta con ponerlo antes del primer `require`.
+process.env.DB_PATH = ":memory:";
+
 // GOS-64 · Detector de CLASE: el año de un consecutivo no sale del reloj del
 // proceso.
 //
