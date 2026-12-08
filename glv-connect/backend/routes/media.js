@@ -30,18 +30,65 @@ function requireAdmin(req, res, next) {
 }
 
 // Media access: MEDIA_MANAGER or level >= 40 (AGENTE+)
+// ─── GOS-53 · La función MEDIA_GESTION por fin abre algo ────────────────────
+//
+// EL DEFECTO
+//
+// `MEDIA_GESTION` —«Gestión de contenido: administrar activos digitales»—
+// concede los cinco verbos de `media-center`, y NINGUNA ruta exigía ninguno:
+// estas dos guardas miran el rol y el nivel. El super usuario la concedía, la
+// pantalla decía «concedida», y no abría nada. Comprobado por el auditor:
+//
+//   userCan(media-center, VER)   = true
+//   GET /media/  ->  HTTP 403 {"error":"Acceso al Media Center denegado"}
+//
+// El servicio concedía y la petición negaba.
+//
+// POR QUÉ NO SE PUEDE TRADUCIR A UN NIVEL, QUE ES LA TRAMPA DE ESTE CASO
+//
+// `MEDIA_MANAGER` es nivel 35, o sea POR DEBAJO del 40 que la propia guarda
+// admite. La regla de verdad es «el rol MEDIA_MANAGER, O nivel 40 o más», y son
+// dos condiciones que ningún nivel solo expresa:
+//
+//   con nivel 40  -> MEDIA_MANAGER (35) PIERDE el Media Center, que es
+//                    literalmente el rol que existe para administrarlo
+//   con nivel 35  -> entran todos los roles de 35 a 40 que hoy no entran
+//
+// Las dos son daños. `canByEither` acepta una lista de roles o un nivel, pero no
+// las dos a la vez, así que la unión se compone acá: pasa quien tenga la función
+// O quien pasaba antes, con la regla heredada intacta.
+//
+// Se conserva el mensaje de error de cada guarda tal como estaba: hay clientes
+// y pruebas que lo leen.
+const { canByEither } = require("../services/permissionAccess");
+
+// El rol va primero y aparte; el resto lo resuelve `canByEither` con el NIVEL
+// REAL de cada guarda. Así la medición del eje —`permission_axis_usage`, que el
+// esquema llama «el insumo para decidir qué se rompe al cerrar la puerta del
+// nivel»— registra la regla verdadera y no un número inventado. Mi primera
+// versión pasaba un nivel 999 para neutralizar la rama heredada: funcionaba y
+// dejaba la medición diciendo «nivel>=999», que no es la regla de nadie.
 function requireMediaAccess(req, res, next) {
-  const role = req.user?.role;
-  if (role === "MEDIA_MANAGER") return next();
-  if ((ROLE_LEVEL[role] || 0) >= 40) return next();
+  if (!req.user) return res.status(401).json({ error: "No autenticado" });
+  // MEDIA_MANAGER es nivel 35, por debajo del 40: no lo cubre ningún nivel.
+  if (req.user.role === "MEDIA_MANAGER") return next();
+  if (canByEither(req.user, "media-center", "VER", 40).ok) return next();
   return res.status(403).json({ error: "Acceso al Media Center denegado" });
 }
 
 // Media write: MEDIA_MANAGER or level >= 65 (COMPLIANCE+) or SUPER_ADMIN
+//
+// UN SOLO VERBO PARA TODA ESCRITURA, Y HAY QUE DECIRLO
+//
+// Esta guarda cubre altas, ediciones, anulaciones y exportaciones con un solo
+// `EDITAR`. Es el olor que GOS-48 cerró en quince verbos: un verbo que gobierna
+// escrituras de distinto peso. Acá no lo separo porque `requireMediaWrite` está
+// montada en muchos endpoints y partirla es una migración aparte, no un efecto
+// colateral de arreglar la función. Queda anotado como trabajo pendiente.
 function requireMediaWrite(req, res, next) {
-  const role = req.user?.role;
-  if (role === "SUPER_ADMIN" || role === "MEDIA_MANAGER") return next();
-  if ((ROLE_LEVEL[role] || 0) >= 65) return next();
+  if (!req.user) return res.status(401).json({ error: "No autenticado" });
+  if (req.user.role === "SUPER_ADMIN" || req.user.role === "MEDIA_MANAGER") return next();
+  if (canByEither(req.user, "media-center", "EDITAR", 65).ok) return next();
   return res.status(403).json({ error: "Se requiere permiso de Media Manager o Compliance+" });
 }
 

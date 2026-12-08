@@ -54,11 +54,31 @@ function puertasDelSistema() {
     const lineas = fs.readFileSync(path.join(RAIZ, "routes", f), "utf8").split("\n");
     lineas.forEach((l, i) => {
       if (/^\s*(\/\/|\*|\/\*)/.test(l)) return;
-      const m = l.match(/requirePermOrLevel\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*(\d+)/);
+      // GOS-53 · Se leen las dos formas de rama heredada: un NIVEL y una LISTA
+      // DE ROLES.
+      //
+      // La primera versión de este barrido solo reconocía el nivel
+      // —`,\s*(\d+)`— y eso dejaba un hueco que descubrí al crear puertas con
+      // lista de roles en `admin.js` y `images.js`: dos puertas podían
+      // compartir un verbo, una por rol y otra por nivel, y el detector no veía
+      // nada. La escalada sería la misma.
+      //
+      // Es la cuarta vez en este proyecto que un detector mío tiene un punto
+      // ciego en la forma del código que no estaba cuando lo escribí. Por eso
+      // la regla de abajo compara la rama heredada COMPLETA, como texto, y no
+      // solo el número.
+      const m = l.match(
+        /requirePermOrLevel\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*(\d+|\[[^\]]*\])/);
       if (!m) return;
+      const esNivel = /^\d+$/.test(m[3]);
       puertas.push({
         archivo: `routes/${f}`, linea: i + 1,
-        modulo: m[1], accion: m[2], nivel: Number(m[3]),
+        modulo: m[1], accion: m[2],
+        nivel: esNivel ? Number(m[3]) : null,
+        // La rama heredada tal como está escrita. Dos puertas con la misma
+        // rama son la misma capacidad montada dos veces, que es legítimo; dos
+        // puertas con ramas DISTINTAS sobre el mismo verbo son una escalada.
+        heredado: esNivel ? `nivel:${m[3]}` : `roles:${m[3].replace(/\s+/g, "")}`,
         nombre: (l.match(/const\s+(\w+)\s*=/) || [, "(en línea)"])[1],
       });
     });
@@ -75,11 +95,14 @@ function verbosCompartidos(puertas) {
   }
   const malos = [];
   for (const [verbo, lista] of [...porVerbo].sort()) {
-    const niveles = [...new Set(lista.map(p => p.nivel))].sort((a, b) => a - b);
-    if (niveles.length < 2) continue;
-    malos.push(`${verbo}  niveles ${niveles.join(", ")}\n      ` +
-      lista.sort((a, b) => a.nivel - b.nivel)
-        .map(p => `${p.nivel}  ${p.archivo}:${p.linea}  ${p.nombre}`).join("\n      "));
+    // Se comparan las ramas heredadas COMPLETAS y no solo los niveles: una
+    // puerta por rol y otra por nivel sobre el mismo verbo es la misma
+    // escalada, y el detector no la veía hasta GOS-53.
+    const ramas = [...new Set(lista.map(p => p.heredado))].sort();
+    if (ramas.length < 2) continue;
+    malos.push(`${verbo}  ramas distintas: ${ramas.join(" | ")}\n      ` +
+      lista.map(p => `${p.heredado}  ${p.archivo}:${p.linea}  ${p.nombre}`)
+        .sort().join("\n      "));
   }
   return malos;
 }
@@ -94,21 +117,45 @@ test("el detector encuentra un verbo compartido cuando lo hay", () => {
   // defecto, y tiene que cazarlas.
   const defectoReal = [
     { archivo: "routes/x.js", linea: 1, modulo: "visual-evidence", accion: "VER",
-      nivel: 40, nombre: "verVe" },
+      heredado: "nivel:40", nombre: "verVe" },
     { archivo: "routes/x.js", linea: 2, modulo: "visual-evidence", accion: "VER",
-      nivel: 80, nombre: "verIA" },
+      heredado: "nivel:80", nombre: "verIA" },
   ];
   assert.equal(verbosCompartidos(defectoReal).length, 1,
     "tiene que cazar dos puertas con el mismo verbo a niveles distintos");
 
-  // Y no puede acusar al caso legítimo: el MISMO verbo al MISMO nivel en dos
-  // archivos es correcto —es la misma capacidad, montada dos veces—.
+  // GOS-53 · El hueco que descubrí al crear puertas con lista de roles: una
+  // puerta por ROL y otra por NIVEL sobre el mismo verbo es la misma escalada,
+  // y el detector no la veía porque solo leía niveles.
+  const rolContraNivel = [
+    { archivo: "routes/a.js", linea: 1, modulo: "admin-users", accion: "VER",
+      heredado: "roles:[...ADMINS]", nombre: "verUsuarios" },
+    { archivo: "routes/b.js", linea: 1, modulo: "admin-users", accion: "VER",
+      heredado: "nivel:40", nombre: "otraPuerta" },
+  ];
+  assert.equal(verbosCompartidos(rolContraNivel).length, 1,
+    "una puerta por rol y otra por nivel sobre el mismo verbo es escalada igual");
+
+  // Y no puede acusar al caso legítimo: el MISMO verbo con la MISMA rama
+  // heredada en dos archivos es correcto —es la misma capacidad, montada dos
+  // veces—.
   const legitimo = [
-    { archivo: "routes/a.js", linea: 1, modulo: "clients", accion: "VER", nivel: 65, nombre: "verCli" },
-    { archivo: "routes/b.js", linea: 1, modulo: "clients", accion: "VER", nivel: 65, nombre: "verProv" },
+    { archivo: "routes/a.js", linea: 1, modulo: "clients", accion: "VER",
+      heredado: "nivel:65", nombre: "verCli" },
+    { archivo: "routes/b.js", linea: 1, modulo: "clients", accion: "VER",
+      heredado: "nivel:65", nombre: "verProv" },
   ];
   assert.deepEqual(verbosCompartidos(legitimo), [],
-    "el mismo verbo al mismo nivel no es escalada: es la misma capacidad");
+    "el mismo verbo con la misma rama no es escalada: es la misma capacidad");
+
+  // Lo mismo con dos puertas que comparten la misma lista de roles.
+  const mismosRoles = [
+    { archivo: "routes/a.js", linea: 1, modulo: "admin-users", accion: "CREAR",
+      heredado: "roles:[...ADMINS]", nombre: "crearA" },
+    { archivo: "routes/b.js", linea: 1, modulo: "admin-users", accion: "CREAR",
+      heredado: "roles:[...ADMINS]", nombre: "crearB" },
+  ];
+  assert.deepEqual(verbosCompartidos(mismosRoles), []);
 });
 
 test("ningún verbo guarda dos puertas de niveles distintos", () => {

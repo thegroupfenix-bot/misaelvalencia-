@@ -3,6 +3,7 @@ const db = require("../db/database");
 const { bitacora } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
 const au = require("../services/authority");
 const { authenticate } = require("../middleware/auth");
+const { requirePermOrLevel } = require("../services/permissionAccess");
 const { requireLevel } = require("../middleware/rbac");
 
 const router = express.Router();
@@ -19,16 +20,27 @@ const router = express.Router();
 // distintas el dia que alguien se vaya de la empresa.
 //
 // Queda como pregunta en docs/COLA_DE_TRABAJO.md.
-router.use(authenticate, requireLevel(75));
+// GOS-53 · El listado usa el eje aditivo; la desactivación sigue en nivel puro.
+//
+// `ADMIN_USUARIOS` concede `usuarios.VER`, y ninguna ruta lo exigía: la función
+// se concedía y no abría nada.
+//
+// La DESACTIVACIÓN se queda en nivel 75 a propósito, y es la decisión que el
+// comentario de arriba dejó pendiente: si dar de baja a un compañero es una
+// función que se concede o un acto reservado a administración. Las dos
+// respuestas son defendibles y no la decido yo. Mientras no haya respuesta,
+// queda donde estaba.
+const verListaUsuarios = requirePermOrLevel("usuarios", "VER", 75);
+router.use(authenticate);
 
-router.get("/", (req, res) => {
+router.get("/", verListaUsuarios, (req, res) => {
   const rows = db
     .prepare("SELECT id, username, role, name, email, active, created_at FROM users ORDER BY role, username")
     .all();
   res.json(rows);
 });
 
-router.patch("/:id/active", (req, res) => {
+router.patch("/:id/active", requireLevel(75), (req, res) => {
   const { active } = req.body;
   if (active === undefined) return res.status(400).json({ error: "active requerido" });
 

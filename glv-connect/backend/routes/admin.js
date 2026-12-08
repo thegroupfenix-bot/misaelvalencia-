@@ -3,10 +3,47 @@ const bcrypt = require("bcryptjs");
 const db = require("../db/database");
 const { bitacora } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
 const { authenticate } = require("../middleware/auth");
-const { requireAdmin, ALL_ROLES, ROLE_LEVEL } = require("../middleware/rbac");
+const { requireAdmin, ADMINS, ALL_ROLES, ROLE_LEVEL } = require("../middleware/rbac");
+const { requirePermOrLevel } = require("../services/permissionAccess");
 
 const router = express.Router();
-router.use(authenticate, requireAdmin);
+
+// ─── GOS-53 · La función ADMIN_USUARIOS por fin abre algo ────────────────────
+//
+// EL DEFECTO
+//
+// `ADMIN_USUARIOS` —«Administración de usuarios: crear funcionarios y
+// asignarles cargo»— concede `admin-users.VER`, `CREAR`, `EDITAR` y
+// `usuarios.VER`. Y NINGUNA ruta del sistema exigía ninguno de los cuatro:
+// este router estaba cerrado con `requireAdmin`, que mira el rol.
+//
+// O sea que el super usuario concedía la función, la pantalla decía
+// «concedida», y no abría nada. Eran cuatro funciones así de 63; esta es la
+// primera.
+//
+// POR QUÉ LA RAMA HEREDADA ES UNA LISTA DE ROLES Y NO UN NIVEL
+//
+// `requireAdmin` admite exactamente {SUPER_ADMIN, CORPORATE_ADMIN}. Traducirlo
+// a un nivel admitiría a TODO rol de ese nivel o más, que es una ampliación
+// silenciosa: el nivel de CORPORATE_ADMIN lo tienen otros roles que hoy no
+// administran usuarios.
+//
+// `canByEither` ya acepta una lista de roles como rama heredada —está escrito y
+// documentado en `services/permissionAccess.js`— así que se preserva EXACTAMENTE
+// quién pasa hoy y se suma el eje de funciones. Nadie gana acceso por este
+// cambio salvo quien tenga la función concedida a propósito.
+//
+// POR QUÉ LA PUERTA DEL ROUTER ES `VER` Y CADA ESCRITURA PIDE LO SUYO
+//
+// Si la puerta del router fuera la única, quien tenga solo `admin-users.VER`
+// llegaría a `POST` y a `PATCH`. Eso es la escalada que GOS-48 cerró en quince
+// verbos y no la voy a reintroducir acá. El router deja entrar, y cada escritura
+// exige su propio verbo.
+const verUsuarios    = requirePermOrLevel("admin-users", "VER", [...ADMINS]);
+const crearUsuario   = requirePermOrLevel("admin-users", "CREAR", [...ADMINS]);
+const editarUsuario  = requirePermOrLevel("admin-users", "EDITAR", [...ADMINS]);
+
+router.use(authenticate, verUsuarios);
 
 // ─── Nadie concede un privilegio que no tiene ────────────────────────────────
 //
@@ -63,7 +100,7 @@ router.get("/users", (req, res) => {
 });
 
 // POST /admin/users — create new user
-router.post("/users", (req, res) => {
+router.post("/users", crearUsuario, (req, res) => {
   const {
     username, name, email, role, department, position, country,
     preferred_lang, temporary_password,
@@ -106,7 +143,7 @@ router.post("/users", (req, res) => {
 });
 
 // PATCH /admin/users/:id — update user (role, active, department, etc.)
-router.patch("/users/:id", (req, res) => {
+router.patch("/users/:id", editarUsuario, (req, res) => {
   const { role, active, department, position, country, preferred_lang, name, email } = req.body;
   const user = db.prepare("SELECT * FROM users WHERE id = ?").get(req.params.id);
   if (!user) return res.status(404).json({ error: "Usuario no encontrado" });
@@ -150,7 +187,7 @@ router.patch("/users/:id", (req, res) => {
 });
 
 // POST /admin/users/:id/reset-password — reset to temp password
-router.post("/users/:id/reset-password", (req, res) => {
+router.post("/users/:id/reset-password", requireAdmin, (req, res) => {
   const { temporary_password } = req.body;
   if (!temporary_password || temporary_password.length < 12) {
     return res.status(400).json({ error: "La contraseña temporal debe tener al menos 12 caracteres" });
@@ -180,7 +217,7 @@ router.get("/roles", (req, res) => {
 });
 
 // DELETE /admin/users/:id — permanently delete user
-router.delete("/users/:id", (req, res) => {
+router.delete("/users/:id", requireAdmin, (req, res) => {
   const user = db.prepare("SELECT * FROM users WHERE id = ?").get(req.params.id);
   if (!user) return res.status(404).json({ error: "Usuario no encontrado" });
 
