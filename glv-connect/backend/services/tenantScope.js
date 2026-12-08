@@ -291,6 +291,55 @@ function filtroDeUsuario(userId, alias = "") {
   return filtroDeActor({ id: userId }, alias);
 }
 
+// ─── GOS-87 · LA EMPRESA FUNDADORA, y por qué tiene nombre propio ───────────
+//
+// Siete sitios del sistema hacían, copiada a mano, esta consulta:
+//
+//   SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1
+//
+// Y la llamaban «la organización propia», en singular, porque hasta hoy había
+// UNA. El dueño acaba de nombrar TRES —Colombia, Miami y Brasil, las tres del
+// grupo— así que `PROPIA` dejó de querer decir «la única».
+//
+// QUÉ SIGNIFICA DE VERDAD ESTE VALOR
+//
+// Es el destinatario de las filas SIN AUTOR: lo que se creó antes de que
+// existiera el alcance, lo que carga una tarea del sistema, lo que llega por
+// un puente sin usuario. No es «la empresa por omisión para operar»: es
+// «a quién pertenece lo que no sabemos de quién es».
+//
+// Y la respuesta correcta a eso es la empresa FUNDADORA —el id más bajo, que
+// es Colombia— porque toda fila que existe se creó operando como GLV Services
+// SAS. Eso lo confirmó el dueño al contestar que las facturas que ya existen
+// son de Colombia y no de Miami.
+//
+// POR QUÉ UN NOMBRE Y NO SIETE COPIAS
+//
+// Porque siete copias de una regla es el defecto que este repositorio ya pagó
+// cinco veces, y porque ahora que hay tres empresas una copia sin `ORDER BY`
+// elige una distinta: eso ya pasó en la siembra de módulos de `db/database.js`
+// y habría dejado a Miami y Brasil sin un solo módulo.
+function organizacionFundadora() {
+  return db.prepare(
+    "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1")
+    .get()?.id ?? null;
+}
+
+// NO HAY `organizacionesPropias()`, Y ES A PROPÓSITO
+//
+// La escribí junto con la de arriba, como su pareja natural: «la fundadora» y
+// «todas las del grupo». El detector de «probado e inalcanzable» la encontró
+// con cuatro usos en pruebas y CERO en el sistema.
+//
+// El único sitio que de verdad necesita recorrer las tres es la siembra de
+// módulos de `db/database.js`, y ese no puede requerir este archivo —sería un
+// ciclo, porque este requiere `db/database`—. Así que escribe su propia
+// consulta, con su motivo anotado.
+//
+// Exportar una función «por si acaso» es cómo se crea código inalcanzable, que
+// es el defecto que este repositorio más veces ha encontrado. Si algún día
+// hace falta de verdad, se agrega con su llamador.
+
 // ─── Pertenencia de un registro concreto ─────────────────────────────────────
 
 // Comprueba que una fila es de la organización de quien pregunta, y deja
@@ -454,6 +503,7 @@ function modulesOf(organizationId) {
 module.exports = {
   ORG_SCOPED, GLOBAL_TABLES, TenantError,
   organizationOf, scope, filterFor, filtroDeActor, filtroDeUsuario, assertOwned,
+  organizacionFundadora,
   logDenial, recentDenials,
   moduleActive, requireModule,
   createOrganization, grantModule, modulesOf,

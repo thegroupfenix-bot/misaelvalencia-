@@ -100,13 +100,30 @@ function usuarioDeLaFila(req, campos) {
 // público, ese formulario tendrá que decir a qué organización entra. Entonces
 // este ayudante deja de servir para ese caso, y es mejor que falle visible a
 // que atribuya en silencio.
+// ─── GOS-87 · Y AHORA HAY TRES EMPRESAS PROPIAS ────────────────────────────
+//
+// La nota de arriba anticipaba este momento: «si algún día una portuaria
+// alquila módulos y tiene su propio formulario público, ese formulario tendrá
+// que decir a qué organización entra». Ya no es hipotético y no hace falta una
+// portuaria: el dueño nombró Colombia, Miami y Brasil, y las tres son PROPIAS.
+//
+// Lo que esto devuelve pasó a ser explícitamente la FUNDADORA —Colombia—, con
+// su cuerpo en `services/tenantScope.js`. Sigue siendo la respuesta correcta
+// para lo que hoy lo usa: la bitácora de lo que entra por un puente público
+// sin usuario, y esos formularios son los de Colombia.
+//
+// LO QUE HAY QUE HACER CUANDO MIAMI O BRASIL TENGAN SU FORMULARIO: que el
+// formulario diga a qué empresa entra, y que este ayudante deje de atribuir.
+// Es mejor que falle visible a que atribuya en silencio, igual que decía antes.
+//
+// La memoria se conserva: se consulta en cada línea de bitácora y el valor no
+// cambia en caliente.
+const tenantHelper = require("../services/tenantScope");
 let propiaEnCache;
 function organizacionPropia() {
   if (propiaEnCache !== undefined) return propiaEnCache;
   try {
-    propiaEnCache = db.prepare(
-      "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1")
-      .get()?.id ?? null;
+    propiaEnCache = tenantHelper.organizacionFundadora();
   } catch { propiaEnCache = null; }
   return propiaEnCache;
 }

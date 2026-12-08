@@ -176,6 +176,16 @@ module.exports = function tenancyFase5Schema(db, safeAlter) {
   // ─── El relleno de lo que ya está ──────────────────────────────────────────
   //
   // Primero por quien creó la fila, que es el dato más cercano a la verdad.
+  // GOS-87 · Esta consulta se queda escrita a mano, y NO es un descuido.
+  //
+  // `services/tenantScope.js` tiene ahora `organizacionFundadora()` y los
+  // otros seis sitios pasaron a usarla. Este no puede: `tenantScope` requiere
+  // `db/database`, y este archivo corre DENTRO de la inicialización de
+  // `db/database`. Requerirlo acá sería un ciclo.
+  //
+  // El `ORDER BY id LIMIT 1` es lo que la vuelve determinista ahora que hay
+  // tres empresas propias: la fundadora es Colombia, y es a quien pertenece lo
+  // que no tiene autor conocido.
   const propia = db.prepare(
     "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1").get();
 

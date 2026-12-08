@@ -390,10 +390,12 @@ function createRequest({ subject, requestKind, scope = "*", description,
   // tiene empresa, cae en la PROPIA con el motivo escrito: dejarla en nulo la
   // volvería invisible para `organization_id = ?`, y esconder una solicitud de
   // autorización es peor que el defecto que esto cierra.
+  // GOS-87 · La fundadora como destinatario de lo que no tiene autor; el
+  // cuerpo vive en `tenantScope`. Con tres empresas del grupo, «la propia»
+  // dejó de querer decir «la única».
   const organizationId = db.prepare(
     "SELECT organization_id FROM users WHERE id = ?").get(requestedBy)?.organization_id
-    ?? db.prepare("SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1")
-         .get()?.id ?? null;
+    ?? tenant.organizacionFundadora();
 
   if (!ORIGENES.includes(origin)) {
     return { ok: false, error: "ORIGEN_INVALIDO", valid: ORIGENES };

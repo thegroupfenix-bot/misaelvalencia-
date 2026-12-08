@@ -33,10 +33,11 @@ function organizacionDeUsuario(userId) {
 // y queda escrita en los dos sitios: toda fila que existe se creó operando
 // como GLV. Se consulta cada vez y no se guarda en una constante: el módulo se
 // carga antes de que las pruebas siembren sus organizaciones.
-function organizacionPropia() {
-  return db.prepare(
-    "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1").get()?.id ?? null;
-}
+// GOS-87 · Renombrada y movida: el cuerpo está en `tenantScope`. Se llamaba
+// `organizacionPropia` y ese nombre ya engaña, porque hay tres empresas
+// propias. Lo que esto devuelve es la FUNDADORA, que es a quien pertenece lo
+// que no tiene autor conocido.
+const organizacionPropia = () => tenant.organizacionFundadora();
 const consecutivo = require("./consecutivo");
 const cifras = require("../utils/cifras");
 const listas = require("../utils/listas");

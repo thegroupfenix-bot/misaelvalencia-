@@ -75,10 +75,12 @@ function siguienteCodigo() {
 // tal cual a un INSERT guardaría «[object Object]», que es el defecto que
 // cometí en GOS-70.
 function organizacionDe(userId) {
-  const propia = () => db.prepare(
-    "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1").get()?.id ?? null;
-  if (!userId) return propia();
-  return tenant.organizationOf({ id: userId })?.organizationId ?? propia();
+  // GOS-87 · La fundadora como destinatario de lo que no tiene autor. El
+  // cuerpo vive en `tenantScope`: estaba copiado acá y en seis sitios más, y
+  // con tres empresas del grupo «la propia» dejó de querer decir «la única».
+  if (!userId) return tenant.organizacionFundadora();
+  return tenant.organizationOf({ id: userId })?.organizationId
+      ?? tenant.organizacionFundadora();
 }
 
 function registrar(b = {}, userId = null) {

@@ -81,10 +81,14 @@ const filtroDeUsuario = tenant.filtroDeUsuario;
 // a un INSERT guardaría «[object Object]», que es el defecto que cometí en
 // GOS-70 y cazó una prueba.
 function organizacionDeEmisor(userId) {
-  const propia = () => db.prepare(
-    "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1").get()?.id ?? null;
-  if (!userId) return propia();
-  return tenant.organizationOf({ id: userId })?.organizationId ?? propia();
+  // GOS-87 · Igual que en el resto: el cuerpo está en `tenantScope`.
+  //
+  // Y acá importa más que en otros sitios, porque las TRES empresas facturan
+  // distinto: Colombia por la DIAN, Miami fuera de ella y Brasil con NF-e.
+  // Una factura que cae en la empresa equivocada cae en el régimen equivocado.
+  if (!userId) return tenant.organizacionFundadora();
+  return tenant.organizationOf({ id: userId })?.organizationId
+      ?? tenant.organizacionFundadora();
 }
 
 const DOC_TYPES = ["FACTURA_VENTA", "NOTA_CREDITO", "NOTA_DEBITO",

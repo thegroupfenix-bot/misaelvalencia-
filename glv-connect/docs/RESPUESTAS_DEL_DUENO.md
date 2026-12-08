@@ -427,10 +427,21 @@ confirma su recepción**, que es un tercer hecho que hoy no se registra.
 
 ## Lo que queda abierto, y es poco
 
-1. **¿«GLV Services SAS» o «GLV Services Export SAS»?** Va impresa en la
-   factura. (Pregunta 1)
-2. **¿Se crea GLV Global Food Services LLC** como empresa en el sistema? Es
-   otro régimen: facturar en Estados Unidos no pasa por la DIAN. (Pregunta 1)
+1. ~~¿«GLV Services SAS» o «GLV Services Export SAS»?~~ **CONTESTADO
+   (2026-12-08):** las tres empresas del grupo son **GLV Services SAS**
+   (Colombia), **GLV Global Food Services LLC** (Miami) y **GLV Global Food
+   Services Brasil Ltda** (Brasil). Aplicado en GOS-87: la razón social de
+   Colombia estaba mal —decía «GLV Services Export SAS»— y las tres existen
+   ahora con su país, su moneda y su zona horaria.
+
+   **Lo que crear las tres destapó:** ocho sitios decían «la organización
+   propia» en singular. Uno concedía los módulos **sin `ORDER BY`**, así que
+   habría dejado a Miami y Brasil sin un solo módulo. El síntoma habría sido
+   «el sistema no funciona para Brasil».
+
+   **Y lo que NO quedó hecho:** crear la empresa no crea su facturación. Cada
+   una factura distinto —Colombia por la DIAN, Miami fuera de ella, Brasil con
+   NF-e— y `services/einvoicing.js` solo sabe el régimen colombiano.
 3. **Los cuatro numerales** de la declaración de cambio, contra la circular
    vigente. (Pregunta 8)
 4. **¿Qué separa a un proveedor «recurrente» de uno «menor»** en el sistema:

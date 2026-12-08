@@ -3869,12 +3869,28 @@ db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_orde
 // la siembra vuelve a correr. Fallaba en una instalación nueva y funcionaba en
 // la de desarrollo, que ya había arrancado decenas de veces.
 {
-  const propia = db.prepare("SELECT id FROM organizations WHERE kind = 'PROPIA'").get();
-  if (propia) {
+  // ─── GOS-87 · A TODAS las empresas del grupo, no a una ─────────────────────
+  //
+  // Esto decía `WHERE kind = 'PROPIA'` con un `.get()` y SIN `ORDER BY`: con
+  // una sola empresa daba igual, y con tres habría concedido los módulos a la
+  // que SQLite devolviera primero, dejando a las otras dos sin un solo módulo.
+  //
+  // El síntoma habría sido «el sistema no funciona para Brasil», que es
+  // exactamente la clase de defecto que cuesta un día encontrar: los usuarios
+  // existen, el permiso existe, y el módulo está apagado para su empresa.
+  //
+  // Lo encontré midiendo ANTES de crear las empresas, buscando cuántos sitios
+  // asumían que había una sola. Eran ocho; siete ya traían `ORDER BY` y por
+  // eso eran deterministas aunque incompletos. Este no.
+  const propias = db.prepare(
+    "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id").all();
+  if (propias.length) {
     const insM = db.prepare(`INSERT OR IGNORE INTO organization_modules
       (organization_id, module_code, status) VALUES (?,?,'ACTIVO')`);
-    db.transaction(() => db.prepare("SELECT code FROM modules").all()
-      .forEach(m => insM.run(propia.id, m.code)))();
+    const modulos = db.prepare("SELECT code FROM modules").all();
+    db.transaction(() => {
+      for (const o of propias) for (const m of modulos) insM.run(o.id, m.code);
+    })();
   }
 }
 

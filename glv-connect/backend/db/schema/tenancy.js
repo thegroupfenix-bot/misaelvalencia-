@@ -105,10 +105,56 @@ module.exports = function tenancySchema(db, safeAlter) {
   // apagada para todos.
   safeAlter("ALTER TABLE users ADD COLUMN platform_operator INTEGER NOT NULL DEFAULT 0");
 
-  // ─── La organización propia ─────────────────────────────────────────────
-  db.prepare(`INSERT OR IGNORE INTO organizations
-    (code, name, legal_name, country, kind, base_currency)
-    VALUES ('GLV', 'GLV Services', 'GLV Services Export SAS', 'CO', 'PROPIA', 'COP')`).run();
+  // ─── GOS-87 · LAS TRES EMPRESAS DEL GRUPO, dichas por el dueño ──────────
+  //
+  // > «Colombia: GLV Services SAS. Miami: GLV Global Food Services LLC.
+  // >  Brasil: GLV Global Food Services Brasil Ltda.»
+  //
+  // Antes había UNA, y su razón social estaba mal: decía «GLV Services Export
+  // SAS». Él la escribió dos veces como «GLV Services SAS» y la razón social
+  // va impresa en la factura, así que se corrige.
+  //
+  // LAS TRES SON PROPIAS, Y ESO TIENE CONSECUENCIAS QUE CONVIENE SABER
+  //
+  // `PROPIA` significa «empresa del grupo», no «la nuestra única». Varias
+  // cosas del sistema usaban «la organización propia» como si fuera una sola,
+  // y eso se corrigió en este mismo commit: ver `organizacionFundadora` en
+  // `services/tenantScope.js` y la siembra de módulos más abajo.
+  //
+  // CADA UNA FACTURA DISTINTO, Y ESO NO ESTÁ CONSTRUIDO
+  //
+  //   Colombia  COP · DIAN: resolución, CUFE, estados de validación. Es lo
+  //             único que `services/einvoicing.js` sabe hacer hoy.
+  //   Miami     USD · NO pasa por la DIAN. Otro régimen entero, no una
+  //             variante: ni resolución, ni CUFE, ni validación previa.
+  //   Brasil    BRL · NF-e modelo 55 con CFOP, que el dueño confirmó que
+  //             todavía no se emite por ningún sistema (respuesta 7).
+  //
+  // Crear las empresas NO crea su facturación. Queda anotado en la cola para
+  // que nadie lea «la empresa existe» como «la empresa puede facturar».
+  //
+  // El `INSERT OR IGNORE` es por el código, que es único: en una base que ya
+  // tiene GLV no se duplica, y la razón social se corrige en el UPDATE de
+  // abajo porque OR IGNORE no actualiza nada.
+  const EMPRESAS = [
+    ["GLV",    "GLV Services",            "GLV Services SAS",                      "CO", "COP", "America/Bogota"],
+    ["GLVUS",  "GLV Global Food Services", "GLV Global Food Services LLC",          "US", "USD", "America/New_York"],
+    ["GLVBR",  "GLV Global Food Brasil",  "GLV Global Food Services Brasil Ltda",  "BR", "BRL", "America/Sao_Paulo"],
+  ];
+
+  const insEmpresa = db.prepare(`INSERT OR IGNORE INTO organizations
+    (code, name, legal_name, country, kind, base_currency, timezone)
+    VALUES (?,?,?,?,'PROPIA',?,?)`);
+  for (const e of EMPRESAS) insEmpresa.run(...e);
+
+  // La razón social se corrige aunque la fila ya exista: «GLV Services Export
+  // SAS» era incorrecta y va impresa en documentos. El resto de las columnas
+  // NO se sobrescribe —alguien pudo ajustar el NIT o la zona a mano— así que
+  // solo se toca lo que el dueño dijo.
+  const corregir = db.prepare(
+    "UPDATE organizations SET legal_name = ?, updated_at = datetime('now') " +
+    " WHERE code = ? AND legal_name IS NOT ?");
+  for (const [code, , legal] of EMPRESAS) corregir.run(legal, code, legal);
 
   const glv = db.prepare("SELECT id FROM organizations WHERE code = 'GLV'").get();
 
