@@ -174,12 +174,36 @@ function createDispatch(b = {}, userId = null) {
        AND u.organization_id IS (SELECT organization_id FROM users WHERE id = ?)
      ORDER BY d.id DESC LIMIT 5`).all(b.vehicle_plate, fecha.hoy(), userId);
 
+  // ─── GOS-59 · Cómo se mide esta carga ──────────────────────────────────────
+  //
+  // 'PESO' por omisión, que es la conducta de hoy: ningún despacho ya
+  // registrado ni ningún cliente del API cambia de comportamiento por existir
+  // este campo.
+  //
+  // Se valida contra la lista porque el valor DECIDE si la tolerancia de merma
+  // aplica, y un valor inventado haría que no aplicara ninguna de las dos
+  // reglas: ni la del peso ni la de la cuenta.
+  const medida = listas.valorDeLista(b.cargo_measure, CT.CARGO_MEASURES,
+    "cargo_measure", { porOmision: "PESO" });
+  if (!medida.ok) return medida;
+
+  // Una carga contada sin cuántas unidades son no se puede verificar al
+  // entregar, que es la única razón por la que se cuenta.
+  if (medida.value === "UNIDADES" && !(Number(b.planned_units) > 0)) {
+    return { ok: false, error: "UNIDADES_REQUERIDAS",
+             detail: "Una carga que se cuenta por unidades necesita cuántas se " +
+                     "despachan. Sin ese número no hay contra qué comparar lo " +
+                     "que llegó, que es para lo que se cuenta." };
+  }
+
   const info = insertar("ct_dispatches", {
     dispatch_code: code, carrier_name: b.carrier_name, carrier_id: b.carrier_id,
     vehicle_plate: b.vehicle_plate, trailer_plate: b.trailer_plate,
     driver_name: b.driver_name, driver_document: b.driver_document,
     driver_phone: b.driver_phone, origin: b.origin, destination: b.destination,
     client_name: b.client_name, product: b.product, lot_ref: b.lot_ref,
+    cargo_measure: medida.value, planned_units: b.planned_units ?? null,
+    cargo_unit_name: b.cargo_unit_name ?? null,
     planned_kg: b.planned_kg, freight_value: b.freight_value,
     freight_currency: b.freight_currency || "COP",
     sicetac_minimum: b.sicetac_minimum, operation_id: b.operation_id,
@@ -351,7 +375,9 @@ function createIssue(b = {}, userId = null) {
   // a la base. El trinquete me hizo escribir mejor código, que es para lo que
   // está.
   const d = db.prepare(
-    "SELECT id, delivered_at, state, planned_kg FROM ct_dispatches WHERE id = ?")
+    `SELECT id, delivered_at, state, planned_kg,
+             cargo_measure, planned_units, cargo_unit_name
+        FROM ct_dispatches WHERE id = ?`)
     .get(b.dispatch_id);
   if (!d) return { ok: false, error: "DESPACHO_NO_EXISTE", dispatch_id: b.dispatch_id };
 
@@ -471,6 +497,18 @@ function createIssue(b = {}, userId = null) {
     quantityKg: b.quantity_kg,
     tolerancePct: tolPct,
     plannedKg: d?.planned_kg ?? null,
+    // GOS-59 · La medida sale del DESPACHO y no del formulario de la novedad.
+    //
+    // Es un hecho de la carga, no una opinión de quien reporta: el despacho ya
+    // dijo si va en sacos o a granel cuando se creó. Dejarlo al formulario
+    // permitiría que una novedad declarara «peso» sobre un despacho de sacos y
+    // recuperara la tolerancia que no le corresponde.
+    //
+    // Es la misma disciplina del defecto 34, donde la fecha de entrega dejó de
+    // teclearse porque el sistema ya la tenía.
+    cargoMeasure: d?.cargo_measure ?? "PESO",
+    quantityUnits: b.quantity_units,
+    detectedPlace: b.detected_place,
   });
 
   const code = nextCode("ct_delivery_issues", "issue_code", "NOV");
@@ -478,7 +516,7 @@ function createIssue(b = {}, userId = null) {
     issue_code: code, dispatch_id: b.dispatch_id, issue_type: b.issue_type,
     notorious: b.notorious ? 1 : 0, detected_at: b.detected_at,
     delivered_at: deliveredAt, quantity_kg: b.quantity_kg,
-    estimated_value: b.estimated_value, responsible: b.responsible,
+    estimated_value: b.estimated_value,
     evidence: b.evidence, status: "ABIERTA", created_by: userId,
     protest_deadline: evaluacion.protest_deadline,
     // `within_deadline` puede ser `null` a propósito: con las fechas
@@ -487,7 +525,13 @@ function createIssue(b = {}, userId = null) {
     within_deadline: evaluacion.within_deadline === null
       ? null : (evaluacion.within_deadline ? 1 : 0),
     tolerance_kg: evaluacion.tolerance_kg,
-    excess_kg: evaluacion.excess_kg });
+    excess_kg: evaluacion.excess_kg,
+    quantity_units: b.quantity_units ?? null,
+    detected_place: b.detected_place ?? null,
+    // El responsable sugerido NO sobreescribe lo que escribió una persona: si
+    // vino en el cuerpo, manda el cuerpo. El sistema deduce y propone; no
+    // decide a quién se le cobra.
+    responsible: b.responsible ?? evaluacion.responsable_sugerido });
 
   // POR QUÉ NO HAY AVISO CUANDO FALTA LA TOLERANCIA, Y ME LO ENSEÑÓ UNA PRUEBA
   //
@@ -515,6 +559,9 @@ function createIssue(b = {}, userId = null) {
            protest_deadline: evaluacion.protest_deadline,
            within_deadline: evaluacion.within_deadline,
            claimable: evaluacion.claimable,
+           cargo_measure: evaluacion.cargo_measure,
+           excess_units: evaluacion.excess_units,
+           responsable_sugerido: evaluacion.responsable_sugerido,
            tolerancia_pactada: tolPct,
            ...(avisos.length ? { aviso: avisos.join(" "), avisos } : {}) };
 }

@@ -48,15 +48,19 @@ const USUARIO_PRUEBA = (() => {
 
 function mkDispatch(over = {}) {
   const code = `DSP-TEST-${++seq}`;
+  // GOS-59 · El ayudante lleva la medida de la carga, como la ruta real.
   const info = db.prepare(`INSERT INTO ct_dispatches
     (dispatch_code, state, carrier_name, vehicle_plate, driver_name, client_name,
-     product, planned_kg, freight_value, security_cleared, created_by)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(code, over.state || "CREADO",
+     product, planned_kg, freight_value, security_cleared, created_by,
+     cargo_measure, planned_units, cargo_unit_name)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, over.state || "CREADO",
     over.carrier_name || "Transportes del Caribe", over.vehicle_plate || "WGY123",
     over.driver_name || "Pedro Ruiz", over.client_name || "Agro Caribe",
     over.product || "Urea granular", over.planned_kg ?? 34000,
     over.freight_value ?? 2800000, over.security_cleared ?? 0,
-    over.created_by ?? USUARIO_PRUEBA);
+    over.created_by ?? USUARIO_PRUEBA,
+    over.cargo_measure ?? "PESO", over.planned_units ?? null,
+    over.cargo_unit_name ?? null);
   return info.lastInsertRowid;
 }
 
@@ -865,4 +869,177 @@ test("las novedades se pueden ordenar por lo que se vence primero", () => {
      ORDER BY protest_deadline`).all(tarde.id, pronto.id).map(r => r.id);
   assert.deepEqual(orden, [pronto.id, tarde.id],
     "el que vence primero va primero, que es el que hay que reclamar ya");
+});
+
+// ─── GOS-59 · La carga contada por unidades no tiene tolerancia ─────────────
+//
+// EL DEFECTO, CON EL CASO QUE DIO EL DUEÑO
+//
+// «Hay despachos que son 680 sacos y deben llegar 680, si no llegan este
+// faltante responde la transportadora.»
+//
+// `evaluateIssue` aplicaba una tolerancia PORCENTUAL a toda carga. Con 680
+// sacos y un 1% pactado, calculaba una tolerancia de 6,8 unidades y declaraba
+// NO RECLAMABLE un faltante de seis sacos. En cada despacho. El reclamo se
+// perdía por el cálculo del propio sistema.
+//
+// POR QUÉ NO ES UN AJUSTE DE FÓRMULA SINO DOS FÍSICAS
+//
+// La merma por peso existe y es la razón por la que la tolerancia se pactó: el
+// granel se humedece, se asienta, se derrama, y nadie entrega exactamente los
+// kilos que cargó. Un saco no se evapora. Aplicarle un porcentaje a una cuenta
+// es confundir una pérdida inevitable con una unidad que o está o no está.
+
+test("GOS-59: seis sacos faltantes de 680 son reclamables, con 1% pactado", () => {
+  // El caso textual del dueño, y el que el sistema declaraba no reclamable.
+  const id = mkDispatch({ state: "ENTREGADO", cargo_measure: "UNIDADES",
+                          planned_units: 680, cargo_unit_name: "sacos" });
+  db.prepare("UPDATE ct_dispatches SET delivered_at = '2026-06-01' WHERE id = ?").run(id);
+
+  const r = ec.createIssue({ dispatch_id: id, issue_type: "FALTANTE",
+    detected_at: "2026-06-02", quantity_units: 6, tolerance_pct: 1,
+    detected_place: "TRANSPORTE" }, USUARIO_PRUEBA);
+  assert.equal(r.ok, true, JSON.stringify(r));
+
+  assert.equal(r.cargo_measure, "UNIDADES");
+  assert.equal(r.excess_units, 6, "los seis sacos faltan completos");
+  assert.equal(r.claimable, true,
+    "con la tolerancia del 1% el sistema declaraba esto NO reclamable: " +
+    "6,8 de tolerancia sobre 680 sacos");
+
+  const fila = db.prepare("SELECT * FROM ct_delivery_issues WHERE id = ?").get(r.id);
+  assert.equal(fila.quantity_units, 6);
+  assert.equal(fila.tolerance_kg, null, "no se calcula tolerancia de peso");
+  assert.equal(fila.excess_kg, null);
+});
+
+test("y se AVISA de que la tolerancia tecleada no se aplicó", () => {
+  // Quien registra la novedad probablemente tecleó el porcentaje del contrato.
+  // Tiene que saber que acá no aplica, o va a creer que el sistema se lo comió.
+  const id = mkDispatch({ state: "ENTREGADO", cargo_measure: "UNIDADES",
+                          planned_units: 400, cargo_unit_name: "bultos" });
+  db.prepare("UPDATE ct_dispatches SET delivered_at = '2026-06-01' WHERE id = ?").run(id);
+
+  const r = ec.createIssue({ dispatch_id: id, issue_type: "FALTANTE",
+    detected_at: "2026-06-02", quantity_units: 3, tolerance_pct: 2 }, USUARIO_PRUEBA);
+  assert.match(r.aviso, /NO se aplicó/);
+  assert.match(r.aviso, /no se evapora/);
+
+  // Y sin tolerancia tecleada no avisa de nada: un aviso que sale siempre se
+  // aprende a ignorar.
+  const id2 = mkDispatch({ state: "ENTREGADO", cargo_measure: "UNIDADES",
+                           planned_units: 400 });
+  db.prepare("UPDATE ct_dispatches SET delivered_at = '2026-06-01' WHERE id = ?").run(id2);
+  const r2 = ec.createIssue({ dispatch_id: id2, issue_type: "FALTANTE",
+    detected_at: "2026-06-02", quantity_units: 3 }, USUARIO_PRUEBA);
+  assert.ok(!r2.aviso || !/NO se aplicó/.test(r2.aviso));
+});
+
+test("la carga a granel SÍ conserva su tolerancia de merma", () => {
+  // La mitad que importa: el granel se humedece, se asienta y se derrama, y la
+  // tolerancia existe por eso. Quitarla habría cambiado un defecto por otro.
+  const id = mkDispatch({ state: "ENTREGADO", planned_kg: 34000 });
+  db.prepare("UPDATE ct_dispatches SET delivered_at = '2026-06-01' WHERE id = ?").run(id);
+
+  const r = ec.createIssue({ dispatch_id: id, issue_type: "FALTANTE",
+    detected_at: "2026-06-02", quantity_kg: 500, tolerance_pct: 1 }, USUARIO_PRUEBA);
+  assert.equal(r.cargo_measure, "PESO");
+
+  const fila = db.prepare("SELECT * FROM ct_delivery_issues WHERE id = ?").get(r.id);
+  assert.equal(fila.tolerance_kg, 340, "1% de 34.000 kg");
+  assert.equal(fila.excess_kg, 160, "y solo el exceso se reclama");
+
+  // Y la merma DENTRO de la tolerancia sigue sin ser reclamable.
+  const r2 = ec.createIssue({ dispatch_id: id, issue_type: "FALTANTE",
+    detected_at: "2026-06-03", quantity_kg: 300, tolerance_pct: 1 }, USUARIO_PRUEBA);
+  assert.equal(r2.claimable, false,
+    "reclamarle al transportador la merma pactada es reclamar lo que el " +
+    "contrato ya concedió");
+});
+
+test("la medida la manda el DESPACHO, no el formulario de la novedad", () => {
+  // Si la medida viniera del formulario, una novedad podría declarar «peso»
+  // sobre un despacho de sacos y recuperar la tolerancia que no le toca.
+  //
+  // Es la misma disciplina del defecto 34, donde la fecha de entrega dejó de
+  // teclearse porque el sistema ya la tenía.
+  const id = mkDispatch({ state: "ENTREGADO", cargo_measure: "UNIDADES",
+                          planned_units: 680, planned_kg: 34000 });
+  db.prepare("UPDATE ct_dispatches SET delivered_at = '2026-06-01' WHERE id = ?").run(id);
+
+  const r = ec.createIssue({ dispatch_id: id, issue_type: "FALTANTE",
+    detected_at: "2026-06-02", quantity_units: 6, quantity_kg: 300,
+    tolerance_pct: 1,
+    cargo_measure: "PESO" }, USUARIO_PRUEBA);   // ← se intenta mentir
+  assert.equal(r.cargo_measure, "UNIDADES",
+    "el despacho dijo que va en sacos: el formulario no lo cambia");
+  assert.equal(r.claimable, true);
+});
+
+test("quién responde se deduce de DÓNDE se detectó", () => {
+  // El dueño: «si es en bodega cliente, si es transporte transportadora, para
+  // reclamos e informes». La regla de fondo es la custodia: una vez la carga
+  // entró a la bodega del cliente, el riesgo pasó.
+  const id = mkDispatch({ state: "ENTREGADO", cargo_measure: "UNIDADES",
+                          planned_units: 500 });
+  db.prepare("UPDATE ct_dispatches SET delivered_at = '2026-06-01' WHERE id = ?").run(id);
+
+  const enTransporte = ec.createIssue({ dispatch_id: id, issue_type: "FALTANTE",
+    detected_at: "2026-06-02", quantity_units: 4,
+    detected_place: "TRANSPORTE" }, USUARIO_PRUEBA);
+  assert.equal(enTransporte.responsable_sugerido, "TRANSPORTADORA");
+  assert.equal(db.prepare("SELECT responsible, detected_place FROM ct_delivery_issues WHERE id = ?")
+                 .get(enTransporte.id).responsible, "TRANSPORTADORA");
+
+  const enBodega = ec.createIssue({ dispatch_id: id, issue_type: "FALTANTE",
+    detected_at: "2026-06-03", quantity_units: 2,
+    detected_place: "BODEGA_CLIENTE" }, USUARIO_PRUEBA);
+  assert.equal(enBodega.responsable_sugerido, "CLIENTE");
+});
+
+test("el responsable que escribe una persona gana sobre el deducido", () => {
+  // El sistema deduce y propone; no decide a quién se le cobra. Si alguien
+  // sabe algo que el lugar no dice —un tercero que manipuló la carga— manda
+  // lo que escribió.
+  const id = mkDispatch({ state: "ENTREGADO", planned_kg: 1000 });
+  db.prepare("UPDATE ct_dispatches SET delivered_at = '2026-06-01' WHERE id = ?").run(id);
+
+  const r = ec.createIssue({ dispatch_id: id, issue_type: "FALTANTE",
+    detected_at: "2026-06-02", quantity_kg: 50,
+    detected_place: "TRANSPORTE",
+    responsible: "OPERADOR PORTUARIO" }, USUARIO_PRUEBA);
+  assert.equal(db.prepare("SELECT responsible FROM ct_delivery_issues WHERE id = ?")
+                 .get(r.id).responsible, "OPERADOR PORTUARIO");
+});
+
+test("una carga contada sin decir cuántas unidades no se despacha", () => {
+  // Es la única razón por la que se cuenta: tener contra qué comparar lo que
+  // llegó. Sin el número, la carga «contada» no se puede verificar.
+  const r = ec.createDispatch({ carrier_name: "Transportes X", vehicle_plate: "CNT001",
+    origin: "Barranquilla", destination: "Bogotá",
+    client_name: "Cliente", product: "Urea en sacos",
+    cargo_measure: "UNIDADES" }, USUARIO_PRUEBA);
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "UNIDADES_REQUERIDAS");
+});
+
+test("una medida que no está en la lista no entra", () => {
+  const r = ec.createDispatch({ carrier_name: "Transportes X", vehicle_plate: "CNT002",
+    origin: "Barranquilla", destination: "Bogotá",
+    client_name: "Cliente", product: "Algo",
+    cargo_measure: "A_OJO" }, USUARIO_PRUEBA);
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "CARGO_MEASURE_NO_VALIDO");
+  assert.deepEqual(r.valid, ct.CARGO_MEASURES);
+});
+
+test("por omisión es PESO, así que nada de lo que ya existe cambia", () => {
+  // La mitad que importa de cualquier campo nuevo: lo que ya funcionaba sigue
+  // igual. Un despacho creado sin decir la medida se comporta como antes.
+  const r = ec.createDispatch({ carrier_name: "Transportes X", vehicle_plate: "CNT003",
+    origin: "Barranquilla", destination: "Bogotá",
+    client_name: "Cliente", product: "Urea granel", planned_kg: 34000 }, USUARIO_PRUEBA);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(db.prepare("SELECT cargo_measure FROM ct_dispatches WHERE id = ?")
+                 .get(r.id).cargo_measure, "PESO");
 });

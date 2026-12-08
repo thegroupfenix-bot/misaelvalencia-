@@ -77,6 +77,26 @@ module.exports = function controlTowerSchema(db, safeAlter) {
       client_name     TEXT,
       product         TEXT,
       lot_ref         TEXT,
+      -- GOS-59 · CÓMO SE MIDE LA CARGA, y por qué el sistema necesita saberlo.
+      --
+      -- El dueño lo dijo así: «hay despachos que son 680 sacos y deben llegar
+      -- 680, si no llegan este faltante responde la transportadora».
+      --
+      -- Hasta ahora el modelo solo tenía kilos, y la evaluación de una novedad
+      -- aplicaba una tolerancia PORCENTUAL a todo. Con 680 sacos y un 1% eso le
+      -- regala SEIS SACOS por despacho a la transportadora, en cada despacho, y
+      -- el sistema declararía el reclamo no reclamable.
+      --
+      -- La merma por peso existe —granel que se humedece, se asienta, se
+      -- derrama— y es la razón por la que la tolerancia se pactó. Pero un saco
+      -- no se evapora: la carga CONTADA no tiene merma, y aplicarle un
+      -- porcentaje es confundir dos físicas distintas.
+      --
+      -- 'PESO' por omisión: es la conducta de hoy, así que ningún despacho ya
+      -- registrado cambia de evaluación por este campo.
+      cargo_measure   TEXT    NOT NULL DEFAULT 'PESO',
+      planned_units   INTEGER,
+      cargo_unit_name TEXT,
       planned_kg      REAL,
       tare_kg         REAL,
       gross_kg        REAL,
@@ -175,6 +195,18 @@ module.exports = function controlTowerSchema(db, safeAlter) {
       protest_deadline TEXT,
       within_deadline  INTEGER,
       quantity_kg      REAL,
+      -- GOS-59 · El faltante CONTADO, en unidades. No es lo mismo que el peso:
+      -- seis sacos faltantes son seis sacos, no «el 1% del peso».
+      quantity_units   INTEGER,
+      -- Y DÓNDE se detectó, que es lo que decide quién responde.
+      --
+      -- El dueño: «si es en bodega cliente, si es transporte transportadora,
+      -- para reclamos e informes».
+      --
+      -- La regla de fondo es la custodia: una vez la carga entró a la bodega del
+      -- cliente, el riesgo pasó. Un faltante detectado en transporte lo responde
+      -- quien tenía la carga.
+      detected_place   TEXT,
       estimated_value  REAL,
       tolerance_kg     REAL,
       excess_kg        REAL,
@@ -303,4 +335,11 @@ module.exports = function controlTowerSchema(db, safeAlter) {
   // GOS-51 · En las bases que ya existen, el CREATE TABLE IF NOT EXISTS no
   // agrega la columna nueva.
   safeAlter("ALTER TABLE ct_rndc_queue ADD COLUMN document_kind TEXT");
+
+  // GOS-59 · La medida de la carga y el faltante contado.
+  safeAlter("ALTER TABLE ct_dispatches ADD COLUMN cargo_measure TEXT NOT NULL DEFAULT 'PESO'");
+  safeAlter("ALTER TABLE ct_dispatches ADD COLUMN planned_units INTEGER");
+  safeAlter("ALTER TABLE ct_dispatches ADD COLUMN cargo_unit_name TEXT");
+  safeAlter("ALTER TABLE ct_delivery_issues ADD COLUMN quantity_units INTEGER");
+  safeAlter("ALTER TABLE ct_delivery_issues ADD COLUMN detected_place TEXT");
 };

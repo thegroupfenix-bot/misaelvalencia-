@@ -208,7 +208,10 @@ function protestDeadline({ deliveredAt, notorious }) {
 }
 
 function evaluateIssue({ deliveredAt, detectedAt, notorious, quantityKg,
-                         tolerancePct, plannedKg }) {
+                         tolerancePct, plannedKg,
+                         // GOS-59 · Cómo se mide la carga y cuánto falta contado.
+                         cargoMeasure = "PESO", quantityUnits = null,
+                         detectedPlace = null }) {
   const deadline = protestDeadline({ deliveredAt, notorious });
   const detected = detectedAt ? String(detectedAt).slice(0, 10) : null;
   const delivered = deliveredAt ? String(deliveredAt).slice(0, 10) : null;
@@ -242,24 +245,93 @@ function evaluateIssue({ deliveredAt, detectedAt, notorious, quantityKg,
                : (deadline && detected) ? detected <= deadline
                : null;
 
-  // La merma pactada no se reclama: solo el exceso sobre la tolerancia.
+  // ─── GOS-59 · La carga CONTADA no tiene tolerancia de merma ──────────────
+  //
+  // EL DEFECTO, Y CUÁNTO COSTABA
+  //
+  // Esta función aplicaba una tolerancia PORCENTUAL a toda carga. El dueño lo
+  // describió con el caso exacto: «hay despachos que son 680 sacos y deben
+  // llegar 680, si no llegan este faltante responde la transportadora».
+  //
+  // Con 680 sacos y un 1% pactado, el sistema calculaba una tolerancia de 6,8
+  // «unidades» y declaraba NO RECLAMABLE un faltante de seis sacos. En cada
+  // despacho. El reclamo se perdía por el cálculo del propio sistema.
+  //
+  // POR QUÉ NO ES UN AJUSTE DE FÓRMULA SINO DOS FÍSICAS
+  //
+  // La merma por peso existe y es la razón por la que la tolerancia se pactó:
+  // el granel se humedece, se asienta, se derrama, y nadie puede entregar
+  // exactamente los kilos que cargó. Un saco no se evapora. Aplicarle un
+  // porcentaje a una cuenta es confundir una pérdida física inevitable con una
+  // unidad que o está o no está.
+  //
+  // Así que con carga contada la tolerancia es CERO y el faltante completo es
+  // reclamable. Y se DICE en la respuesta, porque quien registra la novedad
+  // probablemente tecleó el porcentaje del contrato y tiene que saber que acá
+  // no aplica.
+  const contada = String(cargoMeasure || "PESO").toUpperCase() === "UNIDADES";
+
   let toleranceKg = null, excessKg = null;
-  if (tolerancePct != null && plannedKg) {
+  let toleranceUnits = null, excessUnits = null;
+  let avisoTolerancia = null;
+
+  if (contada) {
+    toleranceUnits = 0;
+    excessUnits = quantityUnits != null
+      ? Math.max(0, Math.round(Number(quantityUnits))) : null;
+    if (tolerancePct != null && Number(tolerancePct) > 0) {
+      avisoTolerancia =
+        `Se aportó una tolerancia del ${tolerancePct}% y NO se aplicó: esta carga ` +
+        `se cuenta por unidades, y una unidad no se evapora. Lo despachado debe ` +
+        `llegar completo y el faltante es reclamable en su totalidad. La ` +
+        `tolerancia de merma es para carga a granel, que se mide por peso.`;
+    }
+  } else if (tolerancePct != null && plannedKg) {
     toleranceKg = round(Number(plannedKg) * Number(tolerancePct) / 100);
     excessKg = quantityKg != null ? round(Math.max(0, Number(quantityKg) - toleranceKg)) : null;
   }
+
+  // ─── Quién responde, según DÓNDE se detectó ──────────────────────────────
+  //
+  // El dueño: «si es en bodega cliente, si es transporte transportadora, para
+  // reclamos e informes».
+  //
+  // La regla de fondo es la CUSTODIA: una vez la carga entró a la bodega del
+  // cliente, el riesgo pasó. Un faltante detectado en transporte lo responde
+  // quien tenía la carga en ese momento.
+  //
+  // Es una SUGERENCIA y no una imposición: el campo `responsible` existe y lo
+  // llena una persona. Lo que hace el sistema es decir qué se deduce del lugar,
+  // para que quien difiera lo haga a propósito y no por descuido.
+  const RESPONSABLE_POR_LUGAR = {
+    TRANSPORTE: "TRANSPORTADORA",
+    BODEGA_CLIENTE: "CLIENTE",
+  };
+  const lugar = detectedPlace ? String(detectedPlace).toUpperCase() : null;
+  const responsableSugerido = lugar ? (RESPONSABLE_POR_LUGAR[lugar] ?? null) : null;
 
   return {
     protest_deadline: deadline,
     within_deadline: within,
     tolerance_kg: toleranceKg,
     excess_kg: excessKg,
+    cargo_measure: contada ? "UNIDADES" : "PESO",
+    tolerance_units: toleranceUnits,
+    excess_units: excessUnits,
+    responsable_sugerido: responsableSugerido,
     // `within === true` y no `within` a secas: con `null` —fechas incoherentes
     // o faltantes— la novedad NO sale reclamable. Es la diferencia entre decir
     // «no se puede evaluar» y decir «sí, reclame».
-    claimable: within === true && (excessKg == null || excessKg > 0),
+    // `claimable` mira el exceso de la medida QUE CORRESPONDA. Antes miraba
+    // solo el de peso, así que un faltante de seis sacos con `excess_kg` nulo
+    // salía reclamable por casualidad y no por la regla.
+    claimable: within === true && (contada
+      ? (excessUnits == null || excessUnits > 0)
+      : (excessKg == null || excessKg > 0)),
     fechas_incoherentes: fechasIncoherentes || undefined,
-    warning: fechasIncoherentes
+    warning: avisoTolerancia
+      ? avisoTolerancia
+      : fechasIncoherentes
       ? `La novedad se detectó el ${detected}, ANTES de la entrega del ` +
         `${delivered}. El plazo del artículo 1028 se cuenta desde la entrega, ` +
         `así que con estas fechas no se puede evaluar si el reclamo está en ` +
@@ -366,6 +438,14 @@ function advancesByCarrier() {
 // despacho —cumplimientos, novedades, terceros—: el radicado queda en la cola,
 // que es donde corresponde, y nada se inventa.
 const RNDC_DOCUMENTS = ["REMESA", "MANIFIESTO", "OTRO"];
+
+// GOS-59 · Cómo se mide una carga, y es una lista cerrada porque el valor
+// DECIDE si la tolerancia de merma aplica.
+//
+//   PESO      granel: se pesa, y la merma existe. La tolerancia pactada aplica.
+//   UNIDADES  contada —sacos, bultos, cajas, animales—: lo despachado debe
+//             llegar completo. La tolerancia NO aplica.
+const CARGO_MEASURES = ["PESO", "UNIDADES"];
 
 // A qué columna del despacho va el radicado de cada documento.
 const COLUMNA_DE_RADICADO = { REMESA: "rndc_remesa", MANIFIESTO: "rndc_manifiesto" };
@@ -519,7 +599,7 @@ function nextCode(prefix, table, column) {
 module.exports = {
   ESTADOS_TERMINALES,
   TRANSITIONS, STATE_STAMP, ISSUE_TYPES, ALERT_TYPES, EVENT_SOURCES,
-  ADVANCE_CONCEPTS, MAX_LOADING_HOURS, TRANSIENT_ERRORS, RNDC_DOCUMENTS,
+  ADVANCE_CONCEPTS, MAX_LOADING_HOURS, TRANSIENT_ERRORS, RNDC_DOCUMENTS, CARGO_MEASURES,
   canTransition, transition, recordWeights, hoursBetween,
   protestDeadline, evaluateIssue, operationTimes, checkFreightFloor,
   advanceBalance, advancesByCarrier, enqueueRndc, markRndcResult,
