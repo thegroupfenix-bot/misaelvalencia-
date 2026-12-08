@@ -3,6 +3,9 @@
 
 const crypto = require("node:crypto");
 const db = require("../db/database");
+// GOS-65 · El motor de dinero: las sumas de valores monetarios van en unidades
+// menores, no en punto flotante ni en SQL.
+const M = require("./money");
 const consecutivo = require("./consecutivo");
 const cifras = require("../utils/cifras");
 const listas = require("../utils/listas");
@@ -385,8 +388,27 @@ function checkFreightFloor({ freightValue, sicetacMinimum }) {
 function advanceBalance(advanceId) {
   const a = db.prepare("SELECT * FROM ct_advances WHERE id = ?").get(advanceId);
   if (!a) return null;
-  const settled = db.prepare(
-    "SELECT COALESCE(SUM(value),0) v FROM ct_advance_settlements WHERE advance_id = ?").get(advanceId).v;
+  // GOS-65 · La suma, en unidades menores y no en SQL. Lo que se decide con
+  // este número es `fully_settled`, o sea si un anticipo de flete quedó
+  // legalizado: una deriva por debajo deja un anticipo eternamente pendiente
+  // por un centavo de ruido binario, y una por encima lo da por legalizado
+  // faltando plata.
+  //
+  // LA MONEDA: `ct_advances` NO TIENE COLUMNA DE MONEDA
+  //
+  // Un valor de flete y un valor de anticipo sin moneda, en un sistema que
+  // maneja COP, USD y BRL. Se asume el peso porque el anticipo de ruta del
+  // transporte terrestre colombiano se da en efectivo y en pesos, y porque el
+  // exponente del peso es el que menos daño hace si me equivoco: COP tiene dos
+  // decimales de cálculo, igual que el dólar.
+  //
+  // Pero es una suposición y queda dicha. Anotado en docs/COLA_DE_TRABAJO.md:
+  // una columna de dinero sin columna de moneda es un defecto de integridad
+  // financiera, y agregarla es una decisión sobre datos existentes.
+  const liquidaciones = db.prepare(
+    "SELECT value FROM ct_advance_settlements WHERE advance_id = ?").all(advanceId);
+  const settled = M.toDecimal(M.sumRates(
+    liquidaciones.map(l => l.value ?? 0), "COP", 2));
   return {
     advance_value: a.advance_value,
     settled_value: round(settled),
@@ -397,9 +419,23 @@ function advanceBalance(advanceId) {
 
 // Consolidado por transportadora con la antigüedad de lo no legalizado.
 function advancesByCarrier() {
-  const rows = db.prepare(`SELECT a.carrier_name, a.id, a.advance_value, a.status, a.disbursed_at,
-      COALESCE((SELECT SUM(value) FROM ct_advance_settlements s WHERE s.advance_id = a.id),0) AS settled
+  // GOS-65 · Igual que arriba: no se suma en SQL. Acá además alimenta el
+  // consolidado por transportadora, o sea una cifra que alguien usa para
+  // cobrar.
+  const rows = db.prepare(`SELECT a.carrier_name, a.id, a.advance_value, a.status,
+      a.disbursed_at
     FROM ct_advances a WHERE a.status != 'ANULADO'`).all();
+  const porAnticipo = db.prepare(
+    "SELECT advance_id, value FROM ct_advance_settlements").all();
+  const liquidadoDe = new Map();
+  for (const l of porAnticipo) {
+    if (!liquidadoDe.has(l.advance_id)) liquidadoDe.set(l.advance_id, []);
+    liquidadoDe.get(l.advance_id).push(l.value ?? 0);
+  }
+  for (const r of rows) {
+    // Pesos: `ct_advances` no tiene columna de moneda. Ver la nota de arriba.
+    r.settled = M.toDecimal(M.sumRates(liquidadoDe.get(r.id) || [], "COP", 2));
+  }
 
   const today = new Date();
   const byCarrier = new Map();

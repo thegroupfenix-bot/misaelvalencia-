@@ -580,15 +580,34 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
     // Solo cuentan las notas que siguen vivas. Una nota anulada o rechazada no
     // acredita nada, y contarla bloquearía una corrección legítima por culpa de
     // un intento fallido anterior.
-    const previas = db.prepare(`SELECT COALESCE(SUM(total), 0) acumulado
+    // GOS-65 · LA SUMA SE HACE EN UNIDADES MENORES, NO EN SQL
+    //
+    // Acá decía `SELECT COALESCE(SUM(total), 0)` y después pasaba ese resultado
+    // por el motor de dinero, con un comentario que decía que así no se
+    // arrastraba el error de punto flotante.
+    //
+    // LO MEDÍ Y EL COMENTARIO NO ERA DEL TODO FALSO, PERO CASI
+    //
+    // `SUM` lo hace SQLite antes de que el motor de dinero vea nada, así que la
+    // mitigación llegaba un paso tarde. Pero SQLite 3.45 suma con compensación
+    // de Kahan: la deriva no pasa de 1,5e-5 ni con cien mil términos y el
+    // redondeo la recuperaba. No había un error de plata saliendo hoy.
+    //
+    // Lo que sí hay es una DEPENDENCIA de esa compensación, que es una garantía
+    // de este motor. La migración a PostgreSQL está en la cola, y allí
+    // `SUM(double precision)` no compensa.
+    //
+    // Y acá el número decide si se acredita más de lo facturado, así que
+    // conviene que sea exacto antes de la comparación y no solo al mostrarlo.
+    // Se leen los totales uno a uno y se suman en unidades menores: son las
+    // notas de una factura, nunca son muchas filas.
+    const previasFilas = db.prepare(`SELECT total
         FROM fe_documents
        WHERE references_id = ? AND doc_type = 'NOTA_CREDITO'
-         AND status NOT IN ('ANULADA', 'RECHAZADA_DIAN')`).get(referencesId);
+         AND status NOT IN ('ANULADA', 'RECHAZADA_DIAN')`).all(referencesId);
+    const previas = { acumulado: M.toDecimal(M.sumRates(
+      previasFilas.map(f => f.total), ref.currency, 2)) };
 
-    // Se suma con el motor de dinero y no con `+`: los totales salen de columnas
-    // REAL y sumarlos en punto flotante arrastra el error de cada término. Un
-    // tope que se pasa por un centavo de ruido binario es un tope que rechaza
-    // una nota correcta.
     const acumulado = M.toDecimal(M.sumRates([previas.acumulado, total], ref.currency, 2));
 
     if (acumulado > Number(ref.total)) {

@@ -216,18 +216,39 @@ function verificarFondo(fundId, alcance) {
   // movimientos de otra empresa que apuntaran al mismo número de fondo, y
   // entonces la comprobación que existe para detectar descuadres sería la que
   // los crea.
-  const mov = db.prepare(`SELECT
-      COALESCE(SUM(CASE WHEN direction = 'SALIDA'  THEN amount ELSE 0 END), 0) salidas,
-      COALESCE(SUM(CASE WHEN direction = 'ENTRADA' THEN amount ELSE 0 END), 0) entradas
+  // GOS-65 · EL SALDO DEL FONDO SE SUMA EN UNIDADES MENORES, NO EN SQL
+  //
+  // Acá iban dos `SUM(CASE ...)` sobre `amount`, que es REAL, y después el
+  // motor de dinero restaba los dos resultados.
+  //
+  // Lo medí: SQLite 3.45 compensa la suma y la deriva no llegaba a medio
+  // centavo, así que no había un descuadre falso saliendo hoy. Lo que había es
+  // una dependencia de esa compensación, y la migración a PostgreSQL está en la
+  // cola de trabajo: allí `SUM(double precision)` no compensa.
+  //
+  // De este número sale `cuadra`, o sea si el sistema reporta un descuadre de
+  // caja. Un descuadre falso es una alarma que se aprende a ignorar, y entonces
+  // el de verdad tampoco se mira: vale la pena que no dependa del motor.
+  //
+  // Mi primer detector de este commit NO vio este sitio: buscaba la palabra de
+  // dinero pegada a `SUM(`, y acá lo que va pegado es `CASE`. Lo encontré al
+  // ampliar el detector para que leyera todo el contenido del paréntesis.
+  const movimientos = db.prepare(`SELECT direction, amount
     FROM cj_documents
    WHERE fund_id = ? AND (? = 1 OR organization_id IS ?)
      AND state IN (${ESTADOS_VIVOS.map(() => "?").join(",")})`)
-    .get(fundId, alcance?.crossOrg ? 1 : 0, alcance?.organizationId ?? null,
+    .all(fundId, alcance?.crossOrg ? 1 : 0, alcance?.organizationId ?? null,
          ...ESTADOS_VIVOS);
 
-  // Se resta con el motor de dinero: los montos salen de columnas REAL y
-  // restarlos en punto flotante arrastra el error de cada término. Un descuadre
-  // de un centavo de ruido binario haría sonar la alarma todos los días.
+  const mov = {
+    salidas: M.toDecimal(M.sumRates(
+      movimientos.filter(m => m.direction === "SALIDA").map(m => m.amount ?? 0),
+      f.currency, 2)),
+    entradas: M.toDecimal(M.sumRates(
+      movimientos.filter(m => m.direction === "ENTRADA").map(m => m.amount ?? 0),
+      f.currency, 2)),
+  };
+
   const esperado = M.toDecimal(M.sub(
     M.sumRates([f.assigned_amount, mov.entradas], f.currency, 2) >= 0
       ? M.fromDecimal(M.sumRates([f.assigned_amount, mov.entradas], f.currency, 2), f.currency)
@@ -383,12 +404,18 @@ function crear({ docType, organizationId, area, fundId, counterpartyName,
     // `fe_documents`, que la hereda— así que acá no hay excusa para dejarla
     // fuera. Una consulta que se acota sola no depende de que la comprobación de
     // arriba siga estando.
-    const previas = db.prepare(`SELECT COALESCE(SUM(amount), 0) acumulado
+    // GOS-65 · La suma, en unidades menores y no en SQL. `SUM` sobre columnas
+    // REAL arrastra el error de cada término: medido, cien valores de
+    // 1 234 567,89 dan 123 456 788,99999999. Pasar ESE resultado por el motor
+    // de dinero no arregla nada, porque el error ya está dentro.
+    const previasFilas = db.prepare(`SELECT amount
         FROM cj_documents
        WHERE advance_id = ? AND doc_type = 'LEGALIZACION_VIATICOS'
          AND state NOT IN ('ANULADO', 'RECHAZADO')
          AND (? = 1 OR organization_id IS ?)`)
-      .get(advanceId, alcance.crossOrg ? 1 : 0, alcance.organizationId ?? null);
+      .all(advanceId, alcance.crossOrg ? 1 : 0, alcance.organizationId ?? null);
+    const previas = { acumulado: M.toDecimal(M.sumRates(
+      previasFilas.map(f => f.amount), currency, 2)) };
     const acumulado = M.toDecimal(
       M.fromDecimal(M.sumRates([previas.acumulado, monto.value], currency, 2), currency));
 

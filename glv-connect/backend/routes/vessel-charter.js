@@ -631,15 +631,38 @@ router.get("/dashboard/summary", ver40, (req, res) => {
   const etaOverdue       = db.prepare(`SELECT COUNT(*) AS n FROM vessel_voyages WHERE pod_eta < ? AND status NOT IN ('COMPLETED','CANCELLED')`).get(today);
   const activeFixtures   = db.prepare(`SELECT COUNT(*) AS n FROM charter_fixtures WHERE status='FIXED'`).get();
   const openAlerts       = db.prepare(`SELECT COUNT(*) AS n FROM charter_alerts WHERE acknowledged=0`).get();
-  const totalDemurrage   = db.prepare(
-    `SELECT COALESCE(SUM(lc.demurrage_amount),0) AS total FROM laytime_calculations lc
+  // GOS-65 · La suma se hace en unidades menores, no en SQL.
+  //
+  // LA RAZÓN REAL, Y NO ES LA QUE CREÍ AL EMPEZAR
+  //
+  // Primero escribí que el paliativo —redondear el resultado de `SUM()`— no
+  // servía. Lo medí y era FALSO: SQLite 3.45 suma con compensación de Kahan, la
+  // deriva no pasa de 1,5e-5 ni con cien mil términos de siete cifras, y el
+  // redondeo la recupera en todos los casos que probé. El paliativo aguantaba.
+  //
+  // Lo que sí justifica sacar la suma de SQL son dos cosas concretas:
+  //
+  //   1. DEPENDE DE LA COMPENSACIÓN DE SQLITE, que es una garantía de ESTE
+  //      motor y de esta versión. La migración a PostgreSQL está en la cola de
+  //      trabajo, y allí `SUM(double precision)` NO compensa: la deriva crece
+  //      con el número de términos y puede pasar del medio centavo.
+  //
+  //   2. El valor queda EXACTO antes de cualquier comparación, no solo al
+  //      mostrarlo. Un tope que decide si se acredita más de lo facturado no
+  //      debería depender de que alguien se acuerde de redondear antes.
+  //
+  // O sea: no arreglé un error de plata que estuviera saliendo hoy. Quité una
+  // dependencia de una garantía del motor de base de datos antes de cambiarlo.
+  //
+  // Las demoras se liquidan en dólares por construcción —la tarifa se llama
+  // `demurrage_rate_usd_day`— así que el exponente es el del dólar.
+  const demoras = db.prepare(
+    `SELECT lc.demurrage_amount AS v FROM laytime_calculations lc
      JOIN vessel_voyages vv ON vv.id=lc.voyage_id
      WHERE vv.status IN (${placeholders})`
-  ).get(...ACTIVE);
-  // La suma viene de columnas REAL y acumula el error de cada calculo de
-  // plancha. Las demoras se liquidan en dolares por construccion —la tarifa
-  // se llama `demurrage_rate_usd_day`— asi que el exponente es el del dolar.
-  totalDemurrage.total = M.roundAggregate(totalDemurrage.total, "USD");
+  ).all(...ACTIVE);
+  const totalDemurrage = { total: M.toDecimal(
+    M.sumRates(demoras.map(d => d.v ?? 0), "USD", 2)) };
   const upcomingLaycan = db.prepare(
     `SELECT fixture_number,laycan_start,laycan_end,loading_port FROM charter_fixtures
      WHERE laycan_start BETWEEN ? AND date(?,'+14 days') AND status NOT IN ('CANCELLED','COMPLETED')

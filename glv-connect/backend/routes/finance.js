@@ -432,21 +432,62 @@ router.post("/commercial-documents/:id/cancel", anular, (req, res) => {
 // ─── GET /finance/by-country — agrupado por país destino ─────────────────────
 router.get("/by-country", verFin, (req, res) => {
   try {
-    const rows = db.prepare(`
-      SELECT destination_country AS country,
-             COUNT(*) AS operations,
-             SUM(contract_value) AS total_value,
-             currency
+    // GOS-65 · LA SUMA SE HACE EN UNIDADES MENORES, NO EN SQL
+    //
+    // Acá había un `SUM(contract_value)` con `roundAggregate` aplicado después,
+    // y un comentario que decía que eso le ponía el redondeo que le faltaba.
+    //
+    // LA RAZÓN REAL, Y NO ES LA QUE CREÍ AL EMPEZAR
+    //
+    // Primero escribí que el paliativo —redondear el resultado de `SUM()`— no
+    // servía. Lo medí y era FALSO: SQLite 3.45 suma con compensación de Kahan, la
+    // deriva no pasa de 1,5e-5 ni con cien mil términos de siete cifras, y el
+    // redondeo la recupera en todos los casos que probé. El paliativo aguantaba.
+    //
+    // Lo que sí justifica sacar la suma de SQL son dos cosas concretas:
+    //
+    //   1. DEPENDE DE LA COMPENSACIÓN DE SQLITE, que es una garantía de ESTE
+    //      motor y de esta versión. La migración a PostgreSQL está en la cola de
+    //      trabajo, y allí `SUM(double precision)` NO compensa: la deriva crece
+    //      con el número de términos y puede pasar del medio centavo.
+    //
+    //   2. El valor queda EXACTO antes de cualquier comparación, no solo al
+    //      mostrarlo. Un tope que decide si se acredita más de lo facturado no
+    //      debería depender de que alguien se acuerde de redondear antes.
+    //
+    // O sea: no arreglé un error de plata que estuviera saliendo hoy. Quité una
+    // dependencia de una garantía del motor de base de datos antes de cambiarlo.
+    //
+    // Lo que SÍ estaba bien y se conserva: agrupa POR MONEDA, así que nunca
+    // suma dólares con pesos. Eso es lo que hace que la suma por grupo tenga
+    // sentido, y es más importante que el redondeo.
+    const filas = db.prepare(`
+      SELECT destination_country AS country, currency, contract_value
       FROM operations
       WHERE contract_value IS NOT NULL
-      GROUP BY destination_country, currency
-      ORDER BY total_value DESC
     `).all();
-    // Este agregado ya agrupa POR MONEDA, que es lo correcto: nunca suma
-    // dolares con pesos. Lo que le faltaba era el redondeo, porque
-    // `contract_value` es REAL y el SUM acumula el error de cada operacion.
-    // Cada fila se redondea con SU moneda, no con una de referencia.
-    res.json(rows.map(r => ({ ...r, total_value: M.roundAggregate(r.total_value, r.currency) })));
+
+    const porGrupo = new Map();
+    for (const f of filas) {
+      const clave = `${f.country ?? ""}|${f.currency ?? ""}`;
+      if (!porGrupo.has(clave)) {
+        porGrupo.set(clave, { country: f.country, currency: f.currency,
+                              operations: 0, valores: [] });
+      }
+      const g = porGrupo.get(clave);
+      g.operations++;
+      g.valores.push(f.contract_value);
+    }
+
+    const salida = [...porGrupo.values()].map(g => ({
+      country: g.country, currency: g.currency, operations: g.operations,
+      // Cada grupo se suma con SU moneda. Una moneda desconocida no se
+      // adivina: `sumRates` decide con el exponente que corresponda y, si no
+      // la conoce, lo dice en vez de inventar dos decimales.
+      total_value: M.toDecimal(M.sumRates(g.valores, g.currency || "USD", 2)),
+    })).sort((a, b) => b.total_value - a.total_value);
+
+    res.json(salida);
   } catch (e) {
     res.status(500).json({ error: e.message });
   }

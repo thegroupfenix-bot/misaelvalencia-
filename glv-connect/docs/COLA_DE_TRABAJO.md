@@ -218,6 +218,57 @@ Renumerar cambia una referencia que puede estar en correos y documentos.
 Lo que sí quedó cerrado ahí: el **año** de ese código ya sale del día de la
 operación y no del reloj UTC.
 
+## GOS-65b · Tres preguntas de integridad financiera que no decidí
+
+Salieron de sacar las sumas de dinero de SQL (GOS-65). Las tres son decisiones
+suyas o de su contador, no técnicas.
+
+### 1 · ¿El redondeo va por línea o al final?
+
+Medido con cuatro líneas: **33,35 redondeando al final, 33,37 redondeando por
+línea.** Dos centavos.
+
+El sistema venía redondeando **al final** y así se conservó. Pero una factura
+normalmente redondea **por línea** —es lo que hace la factura electrónica— y un
+informe de valor de inventario normalmente no.
+
+Si su contador lo quiere por línea, el cambio es de una línea de código. Lo digo
+porque **mueve totales ya calculados**, y eso no se cambia sin avisar.
+
+### 2 · Dos columnas de dinero SIN columna de moneda
+
+- `ct_advances.freight_value` y `.advance_value` — el anticipo de flete
+- `inventory_movements.unit_cost` — el costo de cada entrada de bodega
+
+En un sistema que maneja COP, USD y BRL, un monto sin moneda es un número que no
+se sabe qué vale. Hoy se asume el peso en el anticipo —el anticipo de ruta del
+transporte terrestre colombiano se da en efectivo— y dos decimales en el
+inventario, **y la respuesta del inventario lo dice** en vez de callarlo.
+
+`routes/reports.js` sí deduce la moneda del inventario, por la orden de compra
+que originó el movimiento. Agregarle la columna a los movimientos es una
+decisión sobre datos que ya existen: **¿qué moneda tienen los movimientos que ya
+están cargados?**
+
+### 3 · Las 106 columnas de dinero en REAL: NO hay que migrarlas con urgencia
+
+Esto lo escribo porque la deuda estaba anotada como grave y **medí que no lo
+es** por donde se creía:
+
+- **guardar y leer** un decimal en una columna REAL es seguro: 1 234 567,89 sale
+  igual que entró, comprobado con cuatro valores;
+- **sumar** en SQLite 3.45 tampoco deriva de forma peligrosa, porque compensa
+  la suma (Kahan): cien mil términos de siete cifras derivan 1,5e-5 y el
+  redondeo lo recupera.
+
+Lo que sí importa es que esa garantía **es de SQLite**. La migración a
+PostgreSQL está en esta cola, y allí `SUM(double precision)` no compensa. Por eso
+GOS-65 sacó las nueve sumas de dinero de SQL: no para arreglar un error que
+estuviera saliendo, sino para que el cambio de motor no lo cause.
+
+**La migración de las 106 columnas sigue valiendo la pena, pero por orden y no
+por urgencia**, y después de PostgreSQL, no antes.
+
 ## Cómo se agrega algo a esta cola
 
 Al final, con su informe, sin mover el resto. El informe tiene que contestar

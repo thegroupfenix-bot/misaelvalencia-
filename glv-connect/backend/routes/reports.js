@@ -5,6 +5,24 @@ const {authenticate}=require("../middleware/auth");
 const {requireLevel}=require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 const M = require("../services/money");
+
+// GOS-65 · POR QUÉ NO SE REDONDEA POR LÍNEA
+//
+// Mi primera versión de este arreglo usaba `M.lineTotal` por línea y sumaba los
+// totales redondeados. Medido, eso CAMBIA el total: cuatro líneas que al final
+// dan 33,35 pasan a dar 33,37.
+//
+// Redondear por línea o al final es una política CONTABLE, no una decisión
+// técnica, y el dueño pidió no asumir reglas de negocio sin preguntar. El
+// sistema venía redondeando al final, así que se conserva: los productos se
+// suman a escala 6 —exacto, sin punto flotante— y se redondea una sola vez con
+// el exponente de la moneda.
+//
+// Queda como pregunta en docs/COLA_DE_TRABAJO.md: una factura normalmente
+// redondea por línea, y si su contador lo quiere así, el cambio es de una
+// línea y hay que decirlo porque mueve totales.
+const ESCALA_PRODUCTO = 6;
+
 const router=express.Router();
 router.use(authenticate);
 
@@ -22,7 +40,18 @@ router.get("/executive",verEjec,(_req,res)=>{
     FROM inventory_items i CROSS JOIN warehouses w LEFT JOIN inventory_movements m ON m.item_id=i.id AND m.warehouse_id=w.id
     WHERE i.active=1 AND w.active=1 GROUP BY i.id,w.id HAVING physical < i.minimum_stock
   )`);
-  const inventoryValueCrudo=scalar(`SELECT COALESCE(SUM(CASE WHEN movement_type IN ('receipt','transfer_in','adjustment_in') THEN quantity*unit_cost WHEN movement_type IN ('issue','transfer_out','adjustment_out') THEN -quantity*unit_cost ELSE 0 END),0) value FROM inventory_movements`);
+  // GOS-65 · El valor del inventario se calcula en unidades menores.
+  //
+  // Acá iba un `SUM(CASE ... quantity*unit_cost ...)` con `roundAggregate`
+  // aplicado después. Eso es un producto en punto flotante por movimiento,
+  // sumado también en punto flotante, y redondear al final NO recupera lo
+  // perdido: el error ya está dentro del número que devolvió SQLite. Medido:
+  // cien valores de 1 234 567,89 dan 123 456 788,99999999.
+  //
+  // Los movimientos se leen y se calculan abajo, cuando ya se sabe la moneda.
+  const movimientosInv = db.prepare(
+    `SELECT warehouse_id, movement_type, quantity, unit_cost
+       FROM inventory_movements`).all();
 
   // DOS COSAS DISTINTAS, Y LA SEGUNDA ES LA GRAVE.
   //
@@ -46,15 +75,44 @@ router.get("/executive",verEjec,(_req,res)=>{
     WHERE o.currency IS NOT NULL`).all().map(r => r.c);
   const monedaInventario = monedasInventario.length === 1
     ? monedasInventario[0] : M.DEFAULT_CURRENCY;
-  const inventoryValue = M.roundAggregate(inventoryValueCrudo, monedaInventario);
+  // El signo por tipo de movimiento, en un solo lugar: estaba escrito dos
+  // veces en el mismo CASE de SQL y una tercera en la consulta por bodega.
+  const ENTRADA_INV = ["receipt", "transfer_in", "adjustment_in"];
+  const SALIDA_INV  = ["issue", "transfer_out", "adjustment_out"];
+  const signoInv = (tipo) => ENTRADA_INV.includes(tipo) ? 1
+                           : SALIDA_INV.includes(tipo) ? -1 : 0;
+  // Los productos NO se redondean por línea: eso cambiaría el total, y
+  // redondear por línea o al final es una política contable que no me toca
+  // decidir. Se suman a escala 6 —exacto, sin punto flotante— y se redondea
+  // una sola vez, que es lo que el sistema ya hacía. Ver ESCALA_PRODUCTO.
+  const valorDeMovimiento = (m) => {
+    const s = signoInv(m.movement_type);
+    if (!s) return 0;
+    return s * Number(m.quantity ?? 0) * Number(m.unit_cost ?? 0);
+  };
+
+  const inventoryValue = M.roundAggregate(M.toDecimal(M.sumRates(
+    movimientosInv.map(valorDeMovimiento), monedaInventario, ESCALA_PRODUCTO)),
+    monedaInventario);
   const overdueOrders=db.prepare(`SELECT o.id,o.code,o.supplier_name,o.expected_date,o.status,
     CAST(julianday('now')-julianday(o.expected_date) AS INTEGER) late_days
     FROM purchase_orders o WHERE o.expected_date IS NOT NULL AND date(o.expected_date)<date('now')
     AND o.status IN ('issued','partially_received') ORDER BY o.expected_date LIMIT 50`).all();
-  const inventoryByWarehouse=db.prepare(`SELECT w.id,w.code,w.name,
-    COALESCE(SUM(CASE WHEN m.movement_type IN ('receipt','transfer_in','adjustment_in') THEN m.quantity*m.unit_cost WHEN m.movement_type IN ('issue','transfer_out','adjustment_out') THEN -m.quantity*m.unit_cost ELSE 0 END),0) value
-    FROM warehouses w LEFT JOIN inventory_movements m ON m.warehouse_id=w.id WHERE w.active=1 GROUP BY w.id ORDER BY value DESC`).all()
-    .map(w => ({ ...w, value: M.roundAggregate(w.value, monedaInventario) }));
+  // Igual por bodega: la agrupación pasa a memoria porque la SUMA tenía que
+  // salir de SQL. Reusa los movimientos ya leídos y la misma función de signo,
+  // en vez de repetir el CASE por tercera vez.
+  const bodegas = db.prepare(
+    "SELECT id, code, name FROM warehouses WHERE active=1").all();
+  const porBodega = new Map();
+  for (const m of movimientosInv) {
+    if (!porBodega.has(m.warehouse_id)) porBodega.set(m.warehouse_id, []);
+    porBodega.get(m.warehouse_id).push(valorDeMovimiento(m));
+  }
+  const inventoryByWarehouse = bodegas
+    .map(w => ({ ...w, value: M.roundAggregate(M.toDecimal(M.sumRates(
+      porBodega.get(w.id) || [], monedaInventario, ESCALA_PRODUCTO)),
+      monedaInventario) }))
+    .sort((a, b) => b.value - a.value);
   const openTasks=db.prepare(`SELECT t.id,t.title,t.module,t.department,t.deadline,t.priority,u.name assigned_name
     FROM tasks t LEFT JOIN users u ON u.id=t.assigned_to
     WHERE t.status NOT IN ('completed','approved','rejected') ORDER BY CASE WHEN t.deadline<datetime('now') THEN 0 ELSE 1 END,t.deadline LIMIT 25`).all();

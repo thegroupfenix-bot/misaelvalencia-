@@ -7,6 +7,24 @@ const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 const M = require("../services/money");
 
+// GOS-65 · POR QUÉ NO SE REDONDEA POR LÍNEA
+//
+// Mi primera versión de este arreglo usaba `M.lineTotal` por línea y sumaba los
+// totales redondeados. Medido, eso CAMBIA el total: cuatro líneas que al final
+// dan 33,35 pasan a dar 33,37.
+//
+// Redondear por línea o al final es una política CONTABLE, no una decisión
+// técnica, y el dueño pidió no asumir reglas de negocio sin preguntar. El
+// sistema venía redondeando al final, así que se conserva: los productos se
+// suman a escala 6 —exacto, sin punto flotante— y se redondea una sola vez con
+// el exponente de la moneda.
+//
+// Queda como pregunta en docs/COLA_DE_TRABAJO.md: una factura normalmente
+// redondea por línea, y si su contador lo quiere así, el cambio es de una
+// línea y hay que decirlo porque mueve totales.
+const ESCALA_PRODUCTO = 6;
+
+
 const router = express.Router();
 router.use(authenticate);
 
@@ -184,17 +202,42 @@ function availableStock(itemId, warehouseId) {
     .get(itemId, warehouseId).quantity;
   return { physical: received, available: received - reserved, reserved };
 }
+// GOS-65 · EL COSTO PROMEDIO: LOS PRODUCTOS Y LA SUMA, EN UNIDADES MENORES
+//
+// Acá iba un `SUM(CASE ... quantity * unit_cost ...)` sobre columnas REAL y el
+// resultado se dividía por la cantidad. Son tres operaciones en punto flotante
+// encadenadas —producto, suma, división— y el resultado es el costo con el que
+// se valora CADA salida de inventario desde ese momento.
+//
+// O sea: el error no se queda en una pantalla, entra como dato en el siguiente
+// movimiento y se arrastra.
+//
+// Ahora los productos se suman a escala 6 —exacto— y se redondea una sola vez
+// antes de dividir. La cantidad se suma aparte porque son UNIDADES, no dinero.
 function currentUnitCost(itemId, warehouseId) {
-  const balance = db.prepare(`SELECT
-      COALESCE(SUM(CASE
-        WHEN movement_type IN ('receipt','transfer_in','adjustment_in') THEN quantity * unit_cost
-        WHEN movement_type IN ('issue','transfer_out','adjustment_out') THEN -quantity * unit_cost
-        ELSE 0 END), 0) AS value,
-      COALESCE(SUM(CASE
-        WHEN movement_type IN ('receipt','transfer_in','adjustment_in') THEN quantity
-        WHEN movement_type IN ('issue','transfer_out','adjustment_out') THEN -quantity
-        ELSE 0 END), 0) AS quantity
-    FROM inventory_movements WHERE item_id=? AND warehouse_id=?`).get(itemId, warehouseId);
+  const ENTRADA = ["receipt", "transfer_in", "adjustment_in"];
+  const SALIDA  = ["issue", "transfer_out", "adjustment_out"];
+  const movs = db.prepare(
+    `SELECT movement_type, quantity, unit_cost FROM inventory_movements
+      WHERE item_id=? AND warehouse_id=?`).all(itemId, warehouseId);
+
+  const valores = [];
+  let cantidad = 0;
+  for (const m of movs) {
+    const signo = ENTRADA.includes(m.movement_type) ? 1
+                : SALIDA.includes(m.movement_type) ? -1 : 0;
+    if (!signo) continue;
+    valores.push(signo * Number(m.quantity ?? 0) * Number(m.unit_cost ?? 0));
+    cantidad += signo * Number(m.quantity ?? 0);
+  }
+  const balance = {
+    // `inventory_movements` no tiene columna de moneda; ver la nota de
+    // `/stock`. Dos decimales, y queda anotado como deuda.
+    value: M.roundAggregate(
+      M.toDecimal(M.sumRates(valores, "USD", ESCALA_PRODUCTO)), "USD"),
+    quantity: cantidad,
+  };
+
   if (Number(balance.quantity) > 0 && Number(balance.value) >= 0) return Number(balance.value) / Number(balance.quantity);
   const item = db.prepare("SELECT standard_cost FROM inventory_items WHERE id=?").get(itemId);
   return Math.max(0, Number(item?.standard_cost) || 0);
@@ -264,15 +307,39 @@ router.post("/requests/:id/approve", aprobar, (req, res) => {
   res.json(db.prepare("SELECT * FROM purchase_requests WHERE id=?").get(request.id));
 });
 
+// GOS-65 · EL TOTAL DE LA ORDEN SE CALCULA EN UNIDADES MENORES
+//
+// Acá había `SUM(quantity*unit_cost)` con `roundAggregate` aplicado después. Y
+// esto es PEOR que una suma: es un PRODUCTO por línea, hecho en punto flotante,
+// y después sumado también en punto flotante. El redondeo del final no
+// recupera lo perdido —el error ya está dentro del número que devolvió SQLite—.
+//
+// Mi propio barrido de GOS-65 NO vio este sitio: buscaba `SUM(` seguido de una
+// palabra de dinero, y acá la primera palabra es `quantity`. Lo encontré
+// cruzando la lista de una prueba anterior. Un detector que solo mira el
+// nombre que va pegado a `SUM(` deja pasar los productos, que son justo los
+// que acumulan dos errores en vez de uno.
+//
+// Ahora los productos se suman a escala 6 —exacto, sin punto flotante— y se
+// redondea UNA sola vez al final, que es la política que el sistema ya tenía.
+// Ver ESCALA_PRODUCTO.
 router.get("/orders", verCompra, (_req, res) => {
-  res.json(db.prepare(`SELECT o.*,u.name created_name,a.name approved_name,
-    (SELECT COALESCE(SUM(quantity*unit_cost),0) FROM purchase_order_items i WHERE i.purchase_order_id=o.id) total
-    FROM purchase_orders o JOIN users u ON u.id=o.created_by LEFT JOIN users a ON a.id=o.approved_by ORDER BY o.created_at DESC LIMIT 200`).all()
-    // El total viene de un SUM() sobre columnas REAL y acumula el error de
-    // cada linea: cien items de 0,07 daban 7.000000000000001. Se redondea con
-    // el exponente de la moneda de la orden, no "a dos decimales", porque un
-    // dinar kuwaiti tiene tres y un yen no tiene ninguno.
-    .map(o => ({ ...o, total: M.roundAggregate(o.total, o.currency) })));
+  const ordenes = db.prepare(`SELECT o.*,u.name created_name,a.name approved_name
+    FROM purchase_orders o JOIN users u ON u.id=o.created_by
+    LEFT JOIN users a ON a.id=o.approved_by
+    ORDER BY o.created_at DESC LIMIT 200`).all();
+
+  const lineasDe = db.prepare(
+    `SELECT purchase_order_id, quantity, unit_cost FROM purchase_order_items
+      WHERE purchase_order_id = ?`);
+
+  res.json(ordenes.map(o => {
+    const moneda = o.currency || "USD";
+    const productos = lineasDe.all(o.id)
+      .map(l => Number(l.quantity ?? 0) * Number(l.unit_cost ?? 0));
+    return { ...o, total: M.roundAggregate(
+      M.toDecimal(M.sumRates(productos, moneda, ESCALA_PRODUCTO)), moneda) };
+  }));
 });
 router.post("/orders", crearInv, (req, res) => {
   const { request_id = null, supplier_name, supplier_tax_id = null, currency = "USD", cost_center = null, operation_id = null, expected_date = null, items } = req.body || {};
@@ -389,10 +456,59 @@ router.get("/stock", verInv, (_req, res) => {
     COALESCE((SELECT SUM(r.quantity) FROM inventory_reservations r WHERE r.item_id=i.id AND r.warehouse_id=w.id AND r.status='active'),0) reserved,
     COALESCE(SUM(CASE WHEN m.movement_type IN ('receipt','transfer_in','adjustment_in') THEN m.quantity WHEN m.movement_type IN ('issue','transfer_out','adjustment_out') THEN -m.quantity ELSE 0 END),0)
      - COALESCE((SELECT SUM(r.quantity) FROM inventory_reservations r WHERE r.item_id=i.id AND r.warehouse_id=w.id AND r.status='active'),0) available,
-    COALESCE(SUM(CASE WHEN m.movement_type IN ('receipt','transfer_in','adjustment_in') THEN m.quantity*m.unit_cost ELSE 0 END),0) inventory_value
+    0 AS inventory_value
     FROM inventory_items i CROSS JOIN warehouses w LEFT JOIN inventory_movements m ON m.item_id=i.id AND m.warehouse_id=w.id
     WHERE i.active=1 AND w.active=1 GROUP BY i.id,w.id HAVING physical != 0 OR reserved != 0 OR i.minimum_stock > 0 ORDER BY i.name,w.name`).all();
-  res.json(rows);
+
+  // GOS-65 · EL VALOR DEL INVENTARIO, EN UNIDADES MENORES
+  //
+  // Acá iba `SUM(m.quantity*m.unit_cost)`: un producto en punto flotante por
+  // cada movimiento, sumado también en punto flotante, con un redondeo al
+  // final que no recupera lo perdido. La consulta devuelve ahora 0 en esa
+  // columna y el valor se calcula abajo, movimiento por movimiento, con el
+  // motor de dinero.
+  //
+  // LAS CANTIDADES SE SIGUEN SUMANDO EN SQL, Y ESO ESTÁ BIEN
+  //
+  // `physical`, `reserved` y `available` son UNIDADES, no dinero. Sumar sacos
+  // en SQL no tiene el problema del dinero: no hay centavos que perder y la
+  // cifra no va a un documento legal. Tocarlas sería cambiar lo que funciona
+  // por simetría.
+  //
+  // LA MONEDA: `inventory_movements` NO TIENE COLUMNA DE MONEDA
+  //
+  // Un `unit_cost` sin moneda, en un sistema que maneja COP, USD y BRL. La
+  // orden de compra sí la tiene, pero el movimiento no la guarda ni apunta a la
+  // orden de forma obligatoria, así que desde acá no se puede saber.
+  //
+  // Se calcula con dos decimales y SE DICE en la respuesta que el valor no
+  // está cualificado por moneda. Lo que NO se hace es inventar la moneda ni
+  // dejar un aviso de «hay dos monedas» que no podría detectarlas: un aviso
+  // que no puede dispararse es peor que ninguno, porque hace creer que algo se
+  // está comprobando.
+  //
+  // Anotado en docs/COLA_DE_TRABAJO.md: una columna de dinero sin columna de
+  // moneda es un defecto de integridad financiera, y agregarla es una decisión
+  // sobre datos que ya existen.
+  const entradas = db.prepare(
+    `SELECT item_id, warehouse_id, quantity, unit_cost
+       FROM inventory_movements
+      WHERE movement_type IN ('receipt','transfer_in','adjustment_in')`).all();
+
+  const valorDe = new Map();
+  for (const e of entradas) {
+    const clave = `${e.item_id}|${e.warehouse_id}`;
+    if (!valorDe.has(clave)) valorDe.set(clave, []);
+    valorDe.get(clave).push(Number(e.quantity ?? 0) * Number(e.unit_cost ?? 0));
+  }
+
+  res.json(rows.map(r => ({ ...r,
+    inventory_value: M.roundAggregate(M.toDecimal(M.sumRates(
+      valorDe.get(`${r.item_id}|${r.warehouse_id}`) || [], "USD", ESCALA_PRODUCTO)), "USD"),
+    // Dicho en la respuesta: la cifra no está cualificada por moneda porque el
+    // movimiento no la guarda.
+    inventory_value_sin_moneda: true,
+  })));
 });
 router.get("/events/:type/:id", verEventos, (req,res) => res.json(db.prepare("SELECT e.*,u.name actor_name FROM entity_events e LEFT JOIN users u ON u.id=e.actor_id WHERE e.entity_type=? AND e.entity_id=? ORDER BY e.created_at DESC").all(req.params.type,req.params.id)));
 

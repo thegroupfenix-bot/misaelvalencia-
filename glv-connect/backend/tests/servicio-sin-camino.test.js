@@ -74,6 +74,38 @@ const SIN_CAMINO_A_PROPOSITO = new Map([
   ["money.negate", "Primitiva de aritmética de dinero: vocabulario para los servicios."],
   ["money.withTax", "Cálculo de impuesto sobre una base: lo usan los servicios que facturan, no las rutas."],
   ["money.withoutTax", "Inverso de withTax: desagregar una base con impuesto incluido."],
+
+  // GOS-65 · `roundAggregate` se quedó SIN NINGÚN LLAMADOR, y el motivo
+  // importa más que la excepción.
+  //
+  // Era el paliativo de su commit: redondear en el borde el resultado de un
+  // `SUM()` sobre columnas REAL, mientras las ochenta columnas de dinero se
+  // migraran a enteros. Se aplicaba en cuatro consultas y había una prueba que
+  // exigía que siguiera ahí.
+  //
+  // GOS-65 lo midió: el paliativo SÍ servía con este motor. SQLite 3.45 suma
+  // con compensación de Kahan y el redondeo recuperaba el valor exacto en todos
+  // los casos probados, hasta cien mil términos de siete cifras.
+  //
+  // Lo que se quitó es la DEPENDENCIA de esa compensación, que es una garantía
+  // de este motor y de esta versión: la migración a PostgreSQL está en la cola
+  // de trabajo, y allí `SUM(double precision)` no compensa. Las nueve consultas
+  // que lo usaban leen ahora los valores y los suman con `sumRates`, en
+  // unidades menores. Por eso no le queda llamador.
+  //
+  // NO SE BORRA, y tampoco es ceremonia: la función en sí es correcta
+  // —redondea un valor con el exponente de SU moneda, dos decimales para el
+  // dólar, tres para el dinar, ninguno para el yen— y eso hace falta cuando un
+  // número llega ya sumado desde fuera del sistema. Lo que está prohibido es
+  // usarla para «arreglar» una suma de SQL, y de eso se encarga
+  // `tests/sumas-dinero-sql.test.js`, que barre todos los archivos.
+  ["money.roundAggregate",
+   "Redondea un valor con el exponente de su moneda. Quedó sin llamador en " +
+   "GOS-65 al sacar las sumas de dinero de SQL. Sigue siendo correcta para un " +
+   "número que llega ya sumado desde fuera; lo que no debe hacerse es sumar " +
+   "dinero en SQL y redondear después, porque eso depende de la compensación " +
+   "de Kahan de SQLite y PostgreSQL no la tiene. Lo vigila " +
+   "tests/sumas-dinero-sql.test.js."],
   ["money.marginPct", "Cálculo de margen: lo usan los servicios comerciales, no las rutas."],
 
   // Validadores que otros validan por ellos.
