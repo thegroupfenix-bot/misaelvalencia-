@@ -7,6 +7,7 @@
 
 const db = require("../db/database");
 const fecha = require("../utils/fechaLocal");
+const pii = require("../utils/piiCrypto");
 
 const PERMIT_TYPES = ["ALTURAS", "ESPACIO_CONFINADO", "TRABAJO_CALIENTE", "ENERGIA_PELIGROSA"];
 const EXAM_TYPES   = ["INGRESO", "PERIODICO", "EGRESO", "POST_INCAPACIDAD", "CAMBIO_OCUPACION"];
@@ -195,10 +196,16 @@ function upcomingExpirations(days = 30) {
   const limit = fecha.diaLocalDe(limite.toISOString());
 
   return {
+    // GOS-49 · `person_name` viene cifrado de la tabla y se descifra acá.
+    //
+    // `pii.decrypt` devuelve el valor tal cual si no tiene forma de texto
+    // cifrado, así que las filas que ya estaban en claro siguen leyéndose.
+    // Es lo que permite poner el cifrado sin migrar la base.
     examenes: db.prepare(`SELECT exam_code, person_name, exam_type, valid_until
       FROM sst_medical_exams WHERE valid_until IS NOT NULL AND valid_until <= ?
       ORDER BY valid_until`).all(limit)
-      .map(e => ({ ...e, vencido: fecha.vencido(e.valid_until) })),
+      .map(e => ({ ...e, person_name: pii.decrypt(e.person_name),
+                   vencido: fecha.vencido(e.valid_until) })),
     permisos_abiertos: db.prepare(`SELECT permit_number, permit_type, task, valid_until
       FROM sst_work_permits WHERE status = 'ABIERTO' ORDER BY valid_until`).all()
       .map(p => ({ ...p, vencido: fecha.vencido(p.valid_until) })),

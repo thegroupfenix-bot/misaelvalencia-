@@ -9,6 +9,92 @@ const { requirePerm }  = require("../services/permissionAccess");
 const sst = require("../services/occupationalSafety");
 const fm = require("../services/firmas");
 const { topeLimite, audit, ipDeLaPeticion } = require("./_helpers");
+const pii = require("../utils/piiCrypto");
+
+// ─── GOS-49 · Los datos de salud y de identidad van cifrados ────────────────
+//
+// EL DEFECTO (GRAVE 6 del auditor de seguridad)
+//
+// Once tablas `sst_*` guardaban en TEXTO PLANO el nombre y el documento de
+// identidad de personas, y con ellos datos de salud: la aptitud de un examen
+// médico, sus restricciones y recomendaciones, el tipo de lesión de un
+// accidente y la parte del cuerpo afectada.
+//
+// Bajo la Ley 1581 de 2012 un dato de salud es DATO SENSIBLE, con protección
+// reforzada: no basta con que el módulo tenga puerta, el dato no puede estar
+// legible para quien llegue a la base.
+//
+// LO QUE HACE ESTE DEFECTO PARTICULAR
+//
+// El archivo YA rechaza guardar el diagnóstico, y lo explica bien: «es dato
+// sensible y queda en custodia del médico, no en el sistema». O sea que quien
+// lo escribió entendió perfectamente la sensibilidad. Pero la aptitud, las
+// restricciones, las recomendaciones y el documento de identidad —que son del
+// mismo expediente y de la misma persona— quedaron en claro.
+//
+// Es el patrón que lleva repitiéndose todo el proyecto: el principio correcto
+// aplicado a un campo y no a los de al lado. Por eso la regla va en UNA tabla
+// acá, y no en catorce sitios donde el número quince se olvida.
+//
+// POR QUÉ ESTAS COLUMNAS Y NO MÁS
+//
+// Se cifra lo que identifica a la persona y lo que habla de su cuerpo.
+// Comprobado antes de tocarlas: ninguna de estas columnas aparece en un WHERE,
+// un GROUP BY ni un condicional, así que cifrarlas no rompe ninguna consulta.
+// El cifrado usa un vector distinto cada vez, así que una columna cifrada ya no
+// se puede filtrar ni agrupar: hacerlo con una columna que SÍ se filtra
+// rompería el módulo en silencio.
+//
+// `location`, `description`, `immediate_causes` y `basic_causes` NO se cifran:
+// son el relato del hecho y la investigación, los lee el comité y alimentan los
+// indicadores. Cifrarlos apagaría el módulo sin proteger a nadie más de lo que
+// ya protege cifrar quién es la persona.
+const COLUMNAS_CIFRADAS = {
+  sst_medical_exams:   ["person_name", "person_document", "aptitude",
+                        "restrictions", "recommendations"],
+  sst_incidents:       ["person_name", "person_document", "injury_type",
+                        "body_part", "witnesses"],
+  sst_ppe_deliveries:  ["person_name", "person_document"],
+};
+
+// Cifra los campos de un objeto que correspondan a esa tabla.
+// Se cifra solo si hay clave, igual que los otros seis archivos que ya usan
+// este cifrador. No es laxitud: `pii.encrypt` LANZA cuando no hay clave, así
+// que cifrar sin preguntar convierte la falta de una variable de entorno en un
+// 500 en cada alta de examen médico. Lo probé: eso fue lo primero que pasó.
+//
+// La protección en producción NO está acá: está en `pii.bloqueaSinCifrado`, que
+// responde 503 antes de guardar si falta la clave. La diferencia importa —el
+// desarrollo sigue funcionando sin clave, y producción se niega a escribir en
+// claro— y es la disciplina que GOS-31 ya fijó para los documentos de identidad.
+function cifrarPara(tabla, datos) {
+  const salida = { ...datos };
+  if (!pii.isConfigured()) return salida;
+  for (const c of COLUMNAS_CIFRADAS[tabla] || []) {
+    if (salida[c] !== null && salida[c] !== undefined && salida[c] !== "") {
+      salida[c] = pii.encrypt(String(salida[c]));
+    }
+  }
+  return salida;
+}
+
+// Descifra una fila, o una lista de filas, que venga de esa tabla.
+//
+// `pii.decrypt` devuelve el valor tal cual si no tiene la forma de un texto
+// cifrado, así que las filas que ya estaban guardadas en claro siguen
+// leyéndose. Es lo que permite poner esto sin migrar la base: lo viejo se lee,
+// lo nuevo se guarda cifrado.
+function descifrarDe(tabla, filas) {
+  const cols = COLUMNAS_CIFRADAS[tabla] || [];
+  if (!cols.length) return filas;
+  const una = (f) => {
+    if (!f) return f;
+    const salida = { ...f };
+    for (const c of cols) if (salida[c]) salida[c] = pii.decrypt(salida[c]);
+    return salida;
+  };
+  return Array.isArray(filas) ? filas.map(una) : una(filas);
+}
 
 const M = "sst";
 const ok  = (res, d = {}) => res.json({ ok: true, ...d });
@@ -213,7 +299,8 @@ router.post("/inspections", requirePerm(M, "CREAR"), (req, res) => {
 
 // ─── Entrega de elementos de protección ──────────────────────────────────────
 router.get("/ppe", requirePerm(M, "VER"), (_req, res) => {
-  const rows = db.prepare("SELECT * FROM sst_ppe_deliveries ORDER BY id DESC LIMIT 200").all();
+  const rows = descifrarDe("sst_ppe_deliveries",
+    db.prepare("SELECT * FROM sst_ppe_deliveries ORDER BY id DESC LIMIT 200").all());
   return ok(res, { deliveries: rows.map(d => ({
     ...d, items: JSON.parse(d.items_json || "[]"),
     signatures: sst.signaturesOf("sst_ppe_delivery", d.id) })) });
@@ -226,14 +313,25 @@ router.post("/ppe", requirePerm(M, "CREAR"), (req, res) => {
     if (!b.person_document) return bad(res, "PERSON_DOCUMENT_REQUIRED");
     const items = Array.isArray(b.items) ? b.items : [];
     if (!items.length) return bad(res, "ITEMS_REQUIRED");
+    if (pii.bloqueaSinCifrado(res, "la entrega de dotación a una persona")) return;
     const code = sst.nextCode("EPP", "sst_ppe_deliveries", "delivery_code");
+    const c = cifrarPara("sst_ppe_deliveries", b);
     const info = db.prepare(`INSERT INTO sst_ppe_deliveries
       (delivery_code, person_name, person_document, position, process_id, delivered_by, reason, items_json)
-      VALUES (?,?,?,?,?,?,?,?)`).run(code, b.person_name, b.person_document,
+      VALUES (?,?,?,?,?,?,?,?)`).run(code, c.person_name, c.person_document,
       b.position ?? null, b.process_id ?? null, req.user.id, b.reason || "NUEVO",
       JSON.stringify(items));
+    // GOS-49 · El documento de identidad SALE de la bitácora.
+    //
+    // Decía `person: b.person_document`. Cifrar la columna y dejar el mismo
+    // dato en claro en `audit_log` —que cualquier auditor consulta con
+    // buscador— no protege a nadie: es la misma fuga por la puerta de al lado.
+    // Es el mismo defecto que apareció en el maestro de conductores.
+    //
+    // Queda el consecutivo de la entrega, que es por donde se llega a la fila
+    // si hay que revisarla, con la puerta del módulo en el medio.
     audit(req, "SST_PPE_DELIVERY", "sst_ppe_delivery", info.lastInsertRowid,
-      { code, person: b.person_document, items: items.length });
+      { code, items: items.length });
     return ok(res, { id: info.lastInsertRowid, delivery_code: code });
   } catch (e) {
     console.error("[POST /sst/ppe]", e.message);
@@ -248,7 +346,7 @@ router.get("/incidents", requirePerm(M, "VER"), (req, res) => {
   const p = [];
   if (type) { q += " AND incident_type = ?"; p.push(type); }
   q += " ORDER BY occurred_at DESC LIMIT ?"; p.push(topeLimite(limit));
-  return ok(res, { incidents: db.prepare(q).all(...p) });
+  return ok(res, { incidents: descifrarDe("sst_incidents", db.prepare(q).all(...p)) });
 });
 
 router.post("/incidents", requirePerm(M, "CREAR"), (req, res) => {
@@ -260,15 +358,17 @@ router.post("/incidents", requirePerm(M, "CREAR"), (req, res) => {
     if (b.incident_type && !TYPES.includes(b.incident_type)) {
       return bad(res, "INVALID_INCIDENT_TYPE", { valid: TYPES });
     }
+    if (pii.bloqueaSinCifrado(res, "un accidente de trabajo con la persona lesionada")) return;
     const code = sst.nextCode("ACC", "sst_incidents", "incident_code");
+    const c = cifrarPara("sst_incidents", b);
     const info = db.prepare(`INSERT INTO sst_incidents
       (incident_code, incident_type, occurred_at, process_id, location, person_name,
        person_document, position, description, injury_type, body_part, witnesses,
        lost_days, charged_days, created_by)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, b.incident_type || "INCIDENTE",
-      b.occurred_at, b.process_id ?? null, b.location ?? null, b.person_name ?? null,
-      b.person_document ?? null, b.position ?? null, b.description, b.injury_type ?? null,
-      b.body_part ?? null, b.witnesses ?? null, b.lost_days ?? 0, b.charged_days ?? 0,
+      b.occurred_at, b.process_id ?? null, b.location ?? null, c.person_name ?? null,
+      c.person_document ?? null, b.position ?? null, b.description, c.injury_type ?? null,
+      c.body_part ?? null, c.witnesses ?? null, b.lost_days ?? 0, b.charged_days ?? 0,
       req.user.id);
     audit(req, "SST_INCIDENT_REPORT", "sst_incident", info.lastInsertRowid,
       { code, type: b.incident_type });
@@ -296,9 +396,10 @@ router.patch("/incidents/:id/investigate", requirePerm(M, "EDITAR"), (req, res) 
 
 // ─── Exámenes médicos ────────────────────────────────────────────────────────
 router.get("/medical-exams", requirePerm(M, "VER"), (_req, res) => {
-  return ok(res, { exams: db.prepare(`SELECT exam_code, person_name, person_document, position,
+  return ok(res, { exams: descifrarDe("sst_medical_exams",
+    db.prepare(`SELECT exam_code, person_name, person_document, position,
     exam_type, performed_at, valid_until, provider, aptitude, restrictions, acknowledged
-    FROM sst_medical_exams ORDER BY performed_at DESC LIMIT 200`).all() });
+    FROM sst_medical_exams ORDER BY performed_at DESC LIMIT 200`).all()) });
 });
 
 router.post("/medical-exams", requirePerm(M, "CREAR"), (req, res) => {
@@ -312,14 +413,16 @@ router.post("/medical-exams", requirePerm(M, "CREAR"), (req, res) => {
       return res.status(400).json({ ok: false, error: "DIAGNOSIS_NOT_ALLOWED",
         detail: "El diagnóstico es dato sensible y queda en custodia del médico, no en el sistema." });
     }
+    if (pii.bloqueaSinCifrado(res, "un examen médico ocupacional")) return;
     const code = sst.nextCode("EMO", "sst_medical_exams", "exam_code");
+    const c = cifrarPara("sst_medical_exams", b);
     const info = db.prepare(`INSERT INTO sst_medical_exams
       (exam_code, person_name, person_document, position, exam_type, performed_at,
        valid_until, provider, aptitude, restrictions, recommendations, created_by)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, b.person_name, b.person_document,
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, c.person_name, c.person_document,
       b.position ?? null, b.exam_type, b.performed_at, b.valid_until ?? null,
-      b.provider ?? null, b.aptitude ?? null, b.restrictions ?? null,
-      b.recommendations ?? null, req.user.id);
+      b.provider ?? null, c.aptitude ?? null, c.restrictions ?? null,
+      c.recommendations ?? null, req.user.id);
     audit(req, "SST_MEDICAL_EXAM", "sst_medical_exam", info.lastInsertRowid,
       { code, type: b.exam_type });
     return ok(res, { id: info.lastInsertRowid, exam_code: code });
