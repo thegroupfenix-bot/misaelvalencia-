@@ -367,7 +367,161 @@ function proponer(cual, { code, label, habilita = 0 }, user) {
                   `a ser una categoría oficial del sistema.` };
 }
 
+// ─── GOS-104 · EL BLOQUEO POR CREDENCIAL VENCIDA · respuesta 18 ─────────────
+//
+// > «Sí, debe bloquear el dictamen de ese veterinario. Enviar alertas antes de
+// >  vencimiento, bloquear al veterinario el día de vencimiento, así no podrá
+// >  cargar nada en sistema hasta que actualice credencial.»
+//
+// ESTO CAMBIA LO QUE EL SISTEMA HACE, Y LO QUE YO HABÍA ESCRITO
+//
+// En `services/animalHealth.js` dejé escrito, de mi puño: «Lo que NO se hace es
+// bloquear. Si una credencial vencida debe impedir firmar un dictamen es una
+// regla del negocio y no la tengo; está anotada como pregunta.» La respuesta 18
+// la contesta, y contesta más de lo que pregunté: no es solo el dictamen.
+//
+// ─── BLOQUEA LA VENCIDA, NO LA QUE FALTA ───────────────────────────────────
+//
+// Es la distinción que decide si esto sirve o paraliza el sistema. El dueño
+// dijo «bloquear al veterinario EL DÍA DE VENCIMIENTO»: habla de una credencial
+// que existía y caducó.
+//
+// Quien NO tiene credencial registrada no entra acá, y no es una concesión: si
+// bastara con no tener credencial para quedar bloqueado, el primer día se
+// bloquearía todo el mundo —nadie tiene una registrada todavía— y lo primero
+// que alguien haría es desactivar el control. La credencial que FALTA ya la
+// reporta `habilitanteDe` donde se firma, con su aviso.
+//
+// Tampoco bloquea un certificado de curso vencido. Solo las credenciales que
+// HABILITAN —las que permiten firmar algo con validez ante un tercero, marcadas
+// `habilita = 1`—, que es de lo que habla la respuesta: la tarjeta profesional
+// del veterinario. Un diploma de un curso de alturas caducado es otra
+// conversación y tiene su propio aviso en SST.
+function bloqueoPorVencimiento(userId) {
+  if (!userId) return { bloqueado: false };
+  const h = habilitanteDe(userId);
+  // `habilitanteDe` devuelve ok si ALGUNA credencial habilitante sirve. Así
+  // que basta con mirar su motivo: VENCIDA quiere decir que tiene habilitantes
+  // y que ninguna sirve porque caducó.
+  if (h.ok || h.motivo !== "VENCIDA") return { bloqueado: false, motivo: h.motivo };
+  return {
+    bloqueado: true,
+    credencial: h.credencial,
+    detalle: `Su ${h.credencial.kind_label.toLowerCase()} N° ${h.credencial.number} ` +
+             `está VENCIDA desde el ${h.credencial.valid_until}. Mientras esté ` +
+             `vencida no puede registrar nada en el sistema: actualícela y el ` +
+             `bloqueo se levanta solo. Consultar sigue abierto.`,
+  };
+}
+
+// ─── Las alertas ANTES del vencimiento ──────────────────────────────────────
+//
+// «Enviar alertas antes de vencimiento.» `porVencer` ya listaba lo que caduca
+// para el tablero, y un tablero es algo que alguien tiene que ir a mirar. Una
+// alerta es algo que llega.
+//
+// Se avisa A LA PERSONA y a los jefes de RECURSOS HUMANOS, que es el área que
+// el dueño creó para esto. A la persona porque es quien renueva; a recursos
+// humanos porque es quien responde de que el equipo pueda trabajar, y porque
+// el día del vencimiento esa persona queda bloqueada y alguien tiene que
+// haberlo visto venir.
+//
+// LOS HITOS SON TRES Y NO UNO, y tiene motivo: una sola alerta a treinta días
+// se lee, se posterga y se olvida. Sesenta días es para empezar el trámite
+// —renovar una tarjeta profesional no es inmediato—, treinta para insistir y
+// siete para el aviso que ya nombra el bloqueo.
+//
+// NO REPITE: cada hito avisa UNA vez por credencial. Un aviso diario de lo
+// mismo es cómo se enseña a ignorar la bandeja, y esa bandeja es la misma donde
+// llegan las autorizaciones de plata.
+const HITOS_DE_AVISO = [60, 30, 7];
+
+function avisarVencimientos({ hoy = null } = {}) {
+  const avisos = require("./avisos");
+  const dia = String(hoy || fecha.hoy()).slice(0, 10);
+
+  // ─── POR QUÉ ESTE BARRIDO NO USA `porVencer` ──────────────────────────────
+  //
+  // Lo usaba, y una prueba lo encontró: `porVencer` acota por el usuario que
+  // pregunta —`filterFor(user)` con usuario nulo devuelve «sin alcance»— así
+  // que el barrido, que corre SIN usuario porque es un proceso del sistema,
+  // recibía una lista VACÍA y no avisaba nunca. Un avisador que no avisa es el
+  // peor defecto posible de un avisador: parece puesto.
+  //
+  // Esa conducta de `porVencer` es CORRECTA para lo que hace —alimentar el
+  // tablero de alguien, que solo debe ver lo suyo— así que no se toca. Lo que
+  // cambia es que el barrido tiene su propia consulta.
+  //
+  // ALCANCE GLOBAL A PROPOSITO: avisar de una credencial por vencer es
+  // vigilancia, y tiene que ver las de TODAS las empresas del grupo. Acotarla
+  // dejaría a los veterinarios de las otras empresas sin aviso y bloqueados de
+  // golpe el día del vencimiento, que es exactamente lo que el dueño pidió
+  // evitar. Es la misma decisión que `stuckDocuments` en facturación
+  // electrónica, y por el mismo motivo.
+  const limite = fecha.diaLocalDe(
+    new Date(Date.parse(`${dia}T12:00:00Z`) + Math.max(...HITOS_DE_AVISO) * 86400000)
+      .toISOString());
+  const porVencerLista = db.prepare(`SELECT c.id, c.user_id, c.kind, c.title,
+            c.number, c.valid_until, u.name, u.username
+     FROM prof_credentials c
+     JOIN prof_credential_kinds k ON k.code = c.kind
+     JOIN users u ON u.id = c.user_id
+    WHERE c.active = 1 AND u.active = 1 AND k.habilita = 1
+      AND c.valid_until IS NOT NULL AND c.valid_until <= ?
+    ORDER BY c.valid_until`).all(limite);
+
+  const enviados = [];
+  for (const c of porVencerLista) {
+    const dias = fecha.diasEntre(dia, c.valid_until);
+    // Ya vencida: eso no es una alerta previa, es el bloqueo, y lo dice el
+    // bloqueo. Avisar «va a vencer» de algo vencido sería mentir.
+    if (dias < 0) continue;
+    // El hito que corresponde: el más pequeño que todavía la cubre.
+    const hito = HITOS_DE_AVISO.filter(h => dias <= h).sort((a, b) => a - b)[0];
+    if (hito === undefined) continue;
+
+    const kind = `CREDENCIAL_POR_VENCER_${hito}`;
+    // Una vez por credencial y por hito. La clave del aviso lleva el id de la
+    // credencial, así que renovarla y que la nueva se acerque a su vencimiento
+    // vuelve a avisar, que es lo correcto.
+    const ya = db.prepare(`SELECT id FROM authority_notices
+      WHERE notice_kind = ? AND title LIKE ?`).get(kind, `%#${c.id}%`);
+    if (ya) continue;
+
+    const titulo = dias === 0
+      ? `Su credencial VENCE HOY (#${c.id})`
+      : `Su credencial vence en ${dias} día(s) (#${c.id})`;
+    const cuerpo =
+      `${c.title}${c.number ? ` N° ${c.number}` : ""} vence el ${c.valid_until}. ` +
+      (hito === 7
+        ? `El día del vencimiento NO podrá registrar nada en el sistema hasta ` +
+          `actualizarla. Renuévela antes.`
+        : `Empiece el trámite de renovación: el día del vencimiento queda ` +
+          `bloqueado para registrar en el sistema.`);
+
+    const aPersona = avisos.avisarAPersona({ userId: c.user_id,
+      kind, title: titulo, body: cuerpo });
+
+    // Y a recursos humanos, que es quien responde de que el equipo pueda
+    // trabajar. Si el área no existe o no tiene jefe, `avisarAlArea` lo dice y
+    // acá se devuelve: un aviso que no llegó a nadie no se cuenta como enviado.
+    const org = db.prepare("SELECT organization_id FROM users WHERE id = ?")
+      .get(c.user_id)?.organization_id ?? null;
+    const aRh = avisos.avisarAlArea({ areaCode: "RECURSOS_HUMANOS",
+      organizationId: org, kind,
+      title: `${c.name || c.username}: credencial por vencer (#${c.id})`,
+      body: cuerpo });
+
+    enviados.push({ credential_id: c.id, user_id: c.user_id, dias, hito,
+                    a_la_persona: aPersona.ok === true,
+                    a_recursos_humanos: aRh.notificados.length,
+                    ...(aRh.motivo ? { rh_motivo: aRh.motivo } : {}) });
+  }
+  return { ok: true, dia, hitos: HITOS_DE_AVISO, avisados: enviados };
+}
+
 module.exports = {
   catalogos, tiposActivos, disciplinasActivas,
   registrar, verificar, darDeBaja, dePersona, porVencer, habilitanteDe, proponer,
+  bloqueoPorVencimiento, avisarVencimientos, HITOS_DE_AVISO,
 };

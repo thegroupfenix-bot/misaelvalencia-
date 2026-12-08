@@ -198,6 +198,31 @@ function planJourney({ speciesFamily, weaned = true, totalHours, scope = "BASE" 
 function assessFitness({ lotId, assessments = [], userId = null,
                         inspectionKind = null, licenseNumber = null,
                         location = null }) {
+  // ─── GOS-104 · EL BLOQUEO VA PRIMERO, ANTES DE VALIDAR EL FORMULARIO ─────
+  //
+  // Mi primera versión lo puso después de validar las evaluaciones, y una
+  // prueba lo encontró: el veterinario con la tarjeta vencida recibía
+  // «faltan las evaluaciones» y solo al corregirlas se enteraba de que estaba
+  // bloqueado.
+  //
+  // Eso es el mismo defecto que cerré en los soportes de caja menor: un aviso
+  // que llega después de llenar el formulario hace trabajar para nada. Y acá
+  // además es una comprobación de AUTORIZACIÓN: quien no puede firmar no tiene
+  // por qué aprender primero qué campos pide el dictamen.
+  if (userId) {
+    const hab104 = credenciales.habilitanteDe(userId, "MEDICINA_VETERINARIA");
+    if (!hab104.ok && hab104.motivo === "VENCIDA") {
+      return { ok: false, error: "CREDENCIAL_VETERINARIA_VENCIDA",
+               credential_id: hab104.credencial?.id,
+               valid_until: hab104.credencial?.valid_until,
+               detail: `${hab104.detalle} Un dictamen firmado con tarjeta vencida ` +
+                       `no vale ante la autoridad sanitaria del país de destino: el ` +
+                       `embarque parecería tener dictamen y no lo tendría. ` +
+                       `Actualice la credencial, o que firme otro veterinario con ` +
+                       `la suya vigente.` };
+    }
+  }
+
   if (!Array.isArray(assessments) || !assessments.length) {
     return { ok: false, error: "ASSESSMENTS_REQUIRED" };
   }
@@ -263,10 +288,29 @@ function assessFitness({ lotId, assessments = [], userId = null,
   //   por eso— pero el aviso dice exactamente qué falta: sin registrar, sin
   //   verificar o vencida.
   //
-  // Lo que NO se hace es bloquear. Si una credencial vencida debe impedir
-  // firmar un dictamen es una regla del negocio y no la tengo; está anotada
-  // como pregunta. Bloquear por una regla que no puedo citar dejaría un
-  // embarque sin dictamen.
+  // ─── GOS-104 · AHORA SÍ BLOQUEA, Y LA REGLA LA DIO EL DUEÑO ──────────────
+  //
+  // Acá decía, de mi puño: «Lo que NO se hace es bloquear. Si una credencial
+  // vencida debe impedir firmar un dictamen es una regla del negocio y no la
+  // tengo; está anotada como pregunta. Bloquear por una regla que no puedo
+  // citar dejaría un embarque sin dictamen.»
+  //
+  // La respuesta 18 la dio: «Sí, debe bloquear el dictamen de ese
+  // veterinario». Así que bloquea, y la frase de arriba queda acá como
+  // constancia de qué se cambió y por qué.
+  //
+  // MI OBJECIÓN ERA REAL Y SIGUE SIENDO REAL: bloquear deja un embarque sin
+  // dictamen. Lo que cambió es QUIÉN carga con eso. Un dictamen firmado con
+  // tarjeta vencida no vale ante la autoridad sanitaria del país de destino:
+  // el embarque que parecía tener dictamen no lo tiene, y eso se descubre en el
+  // puerto de llegada. Entre un embarque detenido acá y uno rechazado allá, el
+  // dueño eligió —con razón— el primero.
+  //
+  // Solo bloquea la VENCIDA. Sin credencial registrada o sin verificar sigue
+  // pasando con su aviso, por lo mismo que el bloqueo general: si bastara con
+  // no tener credencial, no se podría firmar ningún dictamen hasta que alguien
+  // cargue y verifique todas las tarjetas, y el primer embarque urgente se
+  // resolvería desactivando el control.
   if (lotId && userId) {
     const quien = db.prepare("SELECT name, username FROM users WHERE id = ?").get(userId);
 

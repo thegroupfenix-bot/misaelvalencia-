@@ -122,7 +122,25 @@ function funcionesSinCamino() {
   const medio = leerCarpeta("middleware");
   const pruebas = leerCarpeta("tests");
 
-  const codigoAlcanzable = [...Object.values(rutas), ...Object.values(medio)]
+  // ─── GOS-104 · `server.js` TAMBIÉN ES CÓDIGO ALCANZABLE ──────────────────
+  //
+  // Esta detectora miraba `routes/` y `middleware/`, y dejaba fuera
+  // `server.js`. Ahí vive el barrido horario de tareas vencidas —y desde hoy
+  // el de credenciales por vencer— así que una función llamada SOLO desde el
+  // arranque del servidor figuraba como inalcanzable teniendo camino.
+  //
+  // Es un punto ciego de la detectora, no un defecto del código: una función
+  // que el servidor llama cada hora es tan alcanzable como una que llama una
+  // ruta. Lo medí antes de ensanchar: con `server.js` incluido la lista de
+  // hallazgos NO pierde ninguna entrada que estuviera de verdad sin camino.
+  // Ensanchar un detector para que una prueba pase es lo que lo vuelve un sello
+  // de goma, así que la medición es la condición de este cambio.
+  const arranque = (() => {
+    try { return fs.readFileSync(path.join(RAIZ, "server.js"), "utf8"); }
+    catch { return ""; }
+  })();
+
+  const codigoAlcanzable = [...Object.values(rutas), ...Object.values(medio), arranque]
     .map(sinComentarios).join("\n");
   const codigoPruebas = Object.values(pruebas).map(sinComentarios).join("\n");
 

@@ -34,6 +34,7 @@
 // va a buscar.
 
 const db = require("../db/database");
+const { filtroDeUsuario } = require("./tenantScope");
 
 function jefesDelArea(areaCode, organizationId) {
   if (!areaCode) return [];
@@ -92,4 +93,49 @@ function avisarAlArea({ areaCode, organizationId, kind, title, body }) {
   };
 }
 
-module.exports = { jefesDelArea, areaExiste, avisarAlArea };
+// ─── GOS-104 · Avisar a UNA persona ─────────────────────────────────────────
+//
+// `avisarAlArea` escribe en `authority_notices` y resuelve a quién. Esto es la
+// mitad simple: avisarle a alguien concreto. Va en el mismo archivo y usando la
+// misma tabla a propósito —una segunda forma de avisar es una bandeja que nadie
+// mira—, y devuelve si escribió, para que quien llame pueda decirlo en vez de
+// suponerlo.
+function avisarAPersona({ userId, kind, title, body, actorId = null }) {
+  if (!userId) return { ok: false, motivo: "SIN_DESTINATARIO" };
+
+  // ─── EL ALCANCE, QUE LA DETECTORA ME HIZO PONER ──────────────────────────
+  //
+  // Mi primera versión leía al destinatario por id a secas. La detectora de
+  // alcance heredado lo marcó y tenía razón, por un motivo que no había
+  // pensado: un aviso lleva TÍTULO Y CUERPO, y el cuerpo dice cosas de la
+  // operación. Escribirle a alguien de otra empresa del grupo no es solo
+  // molestarlo: es ponerle en su bandeja el nombre de un cliente, una
+  // credencial o una cifra de otra empresa.
+  //
+  // Con `actorId` el destinatario se busca DENTRO del alcance de quien avisa, y
+  // si está fuera no se escribe. Sin `actorId` —las llamadas internas del
+  // propio motor, como el barrido de vencimientos— `filtroDeUsuario` devuelve
+  // `1=1`, que es su conducta documentada: un proceso del sistema sí puede
+  // avisarle a cualquiera, y quien decide a quién es la consulta que ya trajo
+  // la lista acotada.
+  const f = filtroDeUsuario(actorId, "u");
+  const u = db.prepare(
+    `SELECT u.id FROM users u WHERE u.id = ? AND u.active = 1 AND ${f.sql}`)
+    .get(userId, ...f.params);
+
+  // Una persona inactiva no recibe avisos: la bandeja de alguien que ya no
+  // trabaja acá es un aviso que nadie va a leer, y contarlo como enviado haría
+  // creer que se avisó. Fuera de alcance, lo mismo y por otro motivo.
+  if (!u) {
+    const existe = db.prepare("SELECT id, active FROM users WHERE id = ?").get(userId);
+    return { ok: false,
+             motivo: !existe ? "DESTINATARIO_NO_EXISTE"
+                   : !existe.active ? "DESTINATARIO_INACTIVO"
+                   : "DESTINATARIO_FUERA_DE_ALCANCE" };
+  }
+  db.prepare(`INSERT INTO authority_notices (user_id, notice_kind, title, body)
+    VALUES (?,?,?,?)`).run(userId, kind, title, body ?? null);
+  return { ok: true, user_id: userId };
+}
+
+module.exports = { jefesDelArea, areaExiste, avisarAlArea, avisarAPersona };

@@ -52,6 +52,7 @@ const MOUNTS = {
   "/quotes":               "quotes",
   "/suppliers":            "suppliers",
   "/payroll":              "payroll",
+  "/credentials":          "credentials",
 };
 
 function makeApp() {

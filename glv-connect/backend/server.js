@@ -410,6 +410,39 @@ if (require.main === module) {
     console.log(`BUILD_TS: ${BUILD_TS}`);
     try { governanceRouter.sweepOverdueTasks(); } catch (e) { console.error("[governance] initial sweep error:", e.message); }
     setInterval(() => { try { governanceRouter.sweepOverdueTasks(); } catch (e) { console.error("[governance] sweep error:", e.message); } }, 60 * 60 * 1000);
+
+    // ─── GOS-104 · Las alertas de credencial por vencer · respuesta 18 ──────
+    //
+    // > «Enviar alertas antes de vencimiento, bloquear al veterinario el día
+    // >  de vencimiento.»
+    //
+    // VA ACÁ PORQUE LA DETECTORA ME LO EXIGIÓ, Y CON RAZÓN.
+    //
+    // Escribí el barrido, lo probé en verde con cinco pruebas, y
+    // `tests/servicio-sin-camino.test.js` lo marcó: «exportada y probada, y
+    // NADA en la aplicación la llama». Era la SEGUNDA vez en esta misma función
+    // que caía en que el avisador no avisaba —la primera fue que la consulta
+    // devolvía vacío sin usuario— y las dos las encontró la suite, no yo.
+    //
+    // Sin esto, el bloqueo del día del vencimiento habría llegado sin una sola
+    // alerta previa: justo la mitad de la respuesta 18 que el dueño pidió para
+    // que nadie se quedara bloqueado de golpe.
+    //
+    // Cada hito avisa una sola vez por credencial, así que correrlo cada hora
+    // no llena la bandeja: el barrido es idempotente por construcción. Y corre
+    // UNA VEZ AL ARRANCAR, además del intervalo, porque un reinicio a las
+    // 00:05 no debe esperar una hora para avisar de lo que vence hoy.
+    const credencialesSvc = require("./services/credentials");
+    const barrerCredenciales = () => {
+      try {
+        const r = credencialesSvc.avisarVencimientos({});
+        if (r.avisados.length) {
+          console.log(`[credenciales] ${r.avisados.length} aviso(s) de vencimiento`);
+        }
+      } catch (e) { console.error("[credenciales] sweep error:", e.message); }
+    };
+    barrerCredenciales();
+    setInterval(barrerCredenciales, 60 * 60 * 1000);
   });
 }
 

@@ -397,6 +397,35 @@ se comprobó—. Y es más ancho de lo que pregunté: **no es solo el dictamen**
 que no puede cargar **nada** hasta actualizar. Más alertas previas al
 vencimiento.
 
+**Estado: hecho en GOS-104**, con tres decisiones que conviene que usted sepa.
+
+**Bloquea la VENCIDA, no la que falta.** Usted dijo «bloquear al veterinario el
+día de vencimiento»: habla de una credencial que existía y caducó. Si bastara
+con *no tener* credencial, el primer día quedaría bloqueado todo el mundo
+—nadie tiene una registrada todavía— y lo primero que alguien haría es
+desactivar el control. Tampoco bloquea un diploma de curso caducado: solo las
+credenciales que **habilitan a firmar**.
+
+**Tres exenciones, y son parte de la regla, no concesiones:** leer sigue
+abierto —usted dijo «no podrá *cargar* nada»—; **su propia credencial** sigue
+abierta, porque «hasta que actualice credencial» exige que actualizarla sea
+posible, y sin esa exención el bloqueo se cierra sobre sí mismo; y salir del
+sistema o cambiar su clave, porque bloquear eso no es un control, es una
+trampa.
+
+**Sobre el dictamen, mi objeción anterior sigue siendo real** y la dejo escrita:
+bloquear deja un embarque sin dictamen. Lo que cambió es quién carga con eso. Un
+dictamen firmado con tarjeta vencida **no vale ante la autoridad sanitaria del
+país de destino**, así que el embarque parecería tener dictamen y no lo tendría,
+y eso se descubre en el puerto de llegada. Entre un embarque detenido acá y uno
+rechazado allá, usted eligió el primero.
+
+**Las alertas van en tres hitos** —60, 30 y 7 días— y cada uno avisa una sola
+vez por credencial: un aviso diario de lo mismo es cómo se enseña a ignorar la
+bandeja, y esa bandeja es la misma donde llegan las autorizaciones de plata. A
+los 7 días el texto ya nombra el bloqueo. Llegan a la persona y a **recursos
+humanos**.
+
 ---
 
 ## 19 · Merma: 2 %, del cliente, y cero en transporte interno
