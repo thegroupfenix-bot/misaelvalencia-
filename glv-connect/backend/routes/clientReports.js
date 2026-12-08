@@ -8,6 +8,27 @@ const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const cr = require("../services/clientReports");
 const { topeLimite, audit } = require("./_helpers");
+// GOS-71 · Fase 5 del alcance en `client_operations`.
+//
+// Ocho consultas tocaban la operación que se le reporta al cliente sin
+// comprobar de qué empresa era. De ella cuelgan los documentos que el cliente
+// VE y las entregas que se le hacen, así que acotarla acota las dos.
+//
+// No se acota por el padre: `client_operations.operation_id` ni siquiera entra
+// en el INSERT —defecto 17 de la auditoría, abierto— así que está en nulo.
+const tenant = require("../services/tenantScope");
+
+// La misma forma que `routes/sst.js` y `routes/portOps.js`. Una tercera forma
+// propia del mismo fragmento es cómo se desincronizan.
+function filtro(req, alias = "") {
+  const f = tenant.filterFor(req.user, alias ? { alias } : {});
+  return { sql: f.sql || "1=1", params: f.args || [] };
+}
+
+function organizacionDe(req) {
+  const s = tenant.scope(req.user);
+  return s.ok ? (s.organizationId ?? null) : null;
+}
 
 const M = "client-reports";
 const ok  = (res, d = {}) => res.json({ ok: true, ...d });
@@ -33,10 +54,14 @@ router.get("/catalog", requirePerm(M, "VER"), (req, res) => {
 });
 
 // ─── Perfiles de cliente ─────────────────────────────────────────────────────
-router.get("/profiles", requirePerm(M, "VER"), (_req, res) => {
+router.get("/profiles", requirePerm(M, "VER"), (req, res) => {
   const profiles = db.prepare("SELECT * FROM client_op_profiles WHERE active = 1 ORDER BY client_name").all();
+  // El conteo por perfil, acotado: sin esto el tablero de un cliente decía
+  // cuántas operaciones tiene en TODAS las empresas del grupo.
+  const a = filtro(req);
   const counts = db.prepare(
-    "SELECT profile_id, COUNT(*) n FROM client_operations GROUP BY profile_id").all();
+    `SELECT profile_id, COUNT(*) n FROM client_operations
+      WHERE ${a.sql} GROUP BY profile_id`).all(...a.params);
   const byProfile = new Map(counts.map(c => [c.profile_id, c.n]));
   return ok(res, { profiles: profiles.map(p => ({
     ...p,
@@ -110,17 +135,18 @@ router.put("/profiles/:id/reports", requirePerm(M, "APROBAR"), (req, res) => {
 // ─── Operaciones ─────────────────────────────────────────────────────────────
 router.get("/operations", requirePerm(M, "VER"), (req, res) => {
   const { status, profile_id, limit = 100 } = req.query;
-  let q = "SELECT * FROM client_operations WHERE 1=1";
-  const p = [];
+  const a = filtro(req);
+  let q = `SELECT * FROM client_operations WHERE ${a.sql}`;
+  const p = [...a.params];
   if (status)     { q += " AND status = ?";     p.push(status); }
   if (profile_id) { q += " AND profile_id = ?"; p.push(profile_id); }
   q += " ORDER BY id DESC LIMIT ?"; p.push(topeLimite(limit));
-  const rows = db.prepare(q).all(...p).map(o => cr.operationSummary(o.id));
+  const rows = db.prepare(q).all(...p).map(o => cr.operationSummary(o.id, req.user?.id));
   return ok(res, { operations: rows });
 });
 
 router.get("/operations/:id", requirePerm(M, "VER"), (req, res) => {
-  const summary = cr.operationSummary(Number(req.params.id));
+  const summary = cr.operationSummary(Number(req.params.id), req.user?.id);
   if (!summary) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
   const docs = db.prepare(
     "SELECT * FROM operation_documents WHERE operation_id = ? ORDER BY media_kind, id DESC").all(summary.id);
@@ -140,12 +166,13 @@ router.post("/operations", requirePerm(M, "CREAR"), (req, res) => {
     const info = db.prepare(`INSERT INTO client_operations
       (operation_code, profile_id, client_name, cargo_type, operation_type, vessel_name,
        voyage_ref, bl_reference, product, declared_kg, received_kg, delivered_kg,
-       port_code, started_at, finished_at, created_by)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, b.profile_id ?? null, b.client_name,
+       port_code, started_at, finished_at, created_by, organization_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, b.profile_id ?? null, b.client_name,
       b.cargo_type || "CARGA_SUELTA", b.operation_type || "VENTA", b.vessel_name ?? null,
       b.voyage_ref ?? null, b.bl_reference ?? null, b.product ?? null,
       b.declared_kg ?? null, b.received_kg ?? null, b.delivered_kg ?? null,
-      b.port_code ?? null, b.started_at ?? null, b.finished_at ?? null, req.user.id);
+      b.port_code ?? null, b.started_at ?? null, b.finished_at ?? null, req.user.id,
+      organizacionDe(req));
     audit(req, "CLIENT_OPERATION_CREATE", "client_operation", info.lastInsertRowid, { code });
     return ok(res, { id: info.lastInsertRowid, operation_code: code });
   } catch (e) {
@@ -156,17 +183,42 @@ router.post("/operations", requirePerm(M, "CREAR"), (req, res) => {
 
 router.patch("/operations/:id", requirePerm(M, "EDITAR"), (req, res) => {
   try {
-    const o = db.prepare("SELECT id FROM client_operations WHERE id = ?").get(req.params.id);
+    const a = filtro(req);
+    const o = db.prepare(
+      `SELECT id FROM client_operations WHERE id = ? AND ${a.sql}`)
+      .get(req.params.id, ...a.params);
+    // Una operación de otra empresa responde «no existe»: un 403 diría qué ids
+    // existen en las otras empresas del grupo.
     if (!o) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
     const b = req.body || {};
     const cols = ["vessel_name","voyage_ref","bl_reference","product","declared_kg","received_kg",
                   "delivered_kg","port_code","started_at","finished_at","status"]
       .filter(c => b[c] !== undefined);
     if (!cols.length) return bad(res, "NO_FIELDS");
-    db.prepare(`UPDATE client_operations SET ${cols.map(c => `${c} = ?`).join(", ")} WHERE id = ?`)
-      .run(...cols.map(c => b[c]), o.id);
+    // El UPDATE acotado igual, aunque la fila ya vino acotada.
+    //
+    // El filtro se vuelve a derivar ACÁ y no se reusa el de quince líneas
+    // arriba. No es redundancia: este mismo archivo de pruebas dice que «una
+    // comprobación que de verdad protege a una consulta está escrita junto a
+    // ella, y no cincuenta líneas más arriba», y tiene razón —un filtro lejano
+    // es un filtro que alguien borra sin notar qué protegía—.
+    const u = filtro(req);
+    // La cláusula SET se arma AFUERA, y no es estilo.
+    //
+    // Estaba como `${cols.map(c => `${c} = ?`).join(", ")}` —una plantilla
+    // anidada dentro de la plantilla del SQL— y eso rompe la extracción del
+    // detector de fugas: el analizador corta el SQL en la comilla interior, así
+    // que no llegaba a ver el `${u.sql}` del final y marcaba la consulta como
+    // sin filtro aunque lo tuviera.
+    //
+    // Se podría haber ensanchado el analizador. Preferí quitar el anidamiento:
+    // un SQL que una herramienta no puede leer tampoco lo lee bien una persona.
+    const asignaciones = cols.map(c => `${c} = ?`).join(", ");
+    db.prepare(`UPDATE client_operations SET ${asignaciones}
+       WHERE id = ? AND ${u.sql}`)
+      .run(...cols.map(c => b[c]), o.id, ...u.params);
     audit(req, "CLIENT_OPERATION_UPDATE", "client_operation", o.id, b);
-    return ok(res, { summary: cr.operationSummary(o.id) });
+    return ok(res, { summary: cr.operationSummary(o.id, req.user?.id) });
   } catch (e) {
     console.error("[PATCH /client-reports/operations]", e.message);
     return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
@@ -176,7 +228,10 @@ router.patch("/operations/:id", requirePerm(M, "EDITAR"), (req, res) => {
 // ─── Documentos y evidencia ──────────────────────────────────────────────────
 router.post("/operations/:id/documents", requirePerm(M, "CREAR"), (req, res) => {
   try {
-    const o = db.prepare("SELECT id FROM client_operations WHERE id = ?").get(req.params.id);
+    const a = filtro(req);
+    const o = db.prepare(
+      `SELECT id FROM client_operations WHERE id = ? AND ${a.sql}`)
+      .get(req.params.id, ...a.params);
     if (!o) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
     const b = req.body || {};
     if (!b.doc_type) return bad(res, "DOC_TYPE_REQUIRED");
@@ -213,7 +268,10 @@ router.patch("/documents/:id/visibility", requirePerm(M, "APROBAR"), (req, res) 
 // ─── Entregas ────────────────────────────────────────────────────────────────
 router.post("/operations/:id/deliveries", requirePerm(M, "EXPORTAR"), (req, res) => {
   try {
-    const o = db.prepare("SELECT id, client_name FROM client_operations WHERE id = ?").get(req.params.id);
+    const a = filtro(req);
+    const o = db.prepare(
+      `SELECT id, client_name FROM client_operations WHERE id = ? AND ${a.sql}`)
+      .get(req.params.id, ...a.params);
     if (!o) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
     const b = req.body || {};
     const docs = Array.isArray(b.document_ids) ? b.document_ids : [];
@@ -244,7 +302,7 @@ router.post("/operations/:id/deliveries", requirePerm(M, "EXPORTAR"), (req, res)
 
 // Lo que vería el cliente: solo documentos visibles y reportes habilitados.
 router.get("/operations/:id/client-view", requirePerm(M, "VER"), (req, res) => {
-  const summary = cr.operationSummary(Number(req.params.id));
+  const summary = cr.operationSummary(Number(req.params.id), req.user?.id);
   if (!summary) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
   const enabled = summary.profile_id ? cr.clientReports(summary.profile_id) : null;
   return ok(res, {

@@ -1109,7 +1109,21 @@ router.get("/reconcile/status", requireAdmin, async (_req, res) => {
 });
 
 // POST /media/reconcile — scan ALL R2 objects (full cursor pagination), restore missing DB records
-router.post("/reconcile", requireAdmin, async (_req, res) => {
+// GOS-71 · `_req` PASÓ A `req`, Y NO ERA COSMÉTICO
+//
+// Este manejador se declaraba `(_req, res)` y su cuerpo llama
+// `bitacora(req, { ... username: req.user.username, ip: req.ip })`. `req` no
+// existía ahí: lanzaba `ReferenceError`.
+//
+// Y el efecto no era un 500, que se habría notado. La llamada está dentro de un
+// `try { } catch { /* audit failures must not break reconcile */ }`, así que el
+// error se lo tragaba el catch: `/media/reconcile` RESTAURA registros de medios
+// —una acción administrativa que toca el inventario de archivos— y NUNCA dejaba
+// rastro en la bitácora. En silencio.
+//
+// Lo encontró el detector de `_req` que escribí en este mismo commit después de
+// que ese defecto me mordiera seis veces a mí. No era mío.
+router.post("/reconcile", requireAdmin, async (req, res) => {
   if (!r2.isConfigured()) return res.status(503).json({ error: "R2 not configured" });
 
   const MIME_MAP = {

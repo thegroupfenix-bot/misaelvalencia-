@@ -295,3 +295,122 @@ test("ninguna fila de las cuatro tablas quedó sin empresa", () => {
       `${tabla} tiene ${sinDueno} filas sin empresa: son invisibles para todos`);
   }
 });
+
+// ─── GOS-71 · La operación que se le reporta al cliente ─────────────────────
+//
+// `client_operations` tenía ocho consultas sin alcance. De ella cuelgan los
+// documentos que el cliente VE y las entregas que se le hacen: si una empresa
+// del grupo puede abrir la operación de otra, puede ver los documentos que esa
+// otra le muestra a SU cliente.
+//
+// Se prueba acá y no en un archivo nuevo porque es el mismo arnés —dos
+// empresas, dos usuarios— y duplicarlo sería la tercera copia.
+
+const appCR = express();
+appCR.use(cookieParser());
+appCR.use(express.json());
+appCR.use("/client-reports", require("../routes/clientReports"));
+
+let serverCR, baseCR;
+before(() => new Promise((listo) => {
+  serverCR = http.createServer(appCR);
+  serverCR.listen(0, "127.0.0.1", () => {
+    baseCR = `http://127.0.0.1:${serverCR.address().port}`;
+    listo();
+  });
+}));
+after(() => serverCR.close());
+
+async function callCR(metodo, ruta, quien, cuerpo) {
+  const res = await fetch(`${baseCR}${ruta}`, {
+    method: metodo,
+    headers: { "Content-Type": "application/json", Cookie: `glv_token=${quien.token}` },
+    body: cuerpo !== undefined ? JSON.stringify(cuerpo) : undefined,
+  });
+  let json = null; try { json = await res.json(); } catch {}
+  return { status: res.status, body: json };
+}
+
+// `GRANEL` no es un tipo de carga válido acá: la lista cerrada es
+// CARGA_SUELTA, CONTENEDOR y BARCO_COMPLETO. Mi primera versión lo inventó y la
+// lista me corrigió, que es justo para lo que está.
+const OPERACION_CLIENTE = { client_name: "Molinos SAS", cargo_type: "CARGA_SUELTA",
+                            operation_type: "VENTA", product: "Maíz",
+                            declared_kg: 34000 };
+
+test("la operación del cliente nace con la empresa de quien la crea", async () => {
+  const r = await callCR("POST", "/client-reports/operations", DE_GLV,
+                         OPERACION_CLIENTE);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(db.prepare(
+    "SELECT organization_id FROM client_operations WHERE id = ?").get(r.body.id)
+    .organization_id, GLV);
+});
+
+test("una empresa NO ve la operación de cliente de otra", async () => {
+  const mia = await callCR("POST", "/client-reports/operations", DE_GLV,
+    { ...OPERACION_CLIENTE, client_name: "Cliente exclusivo de GLV" });
+  assert.equal(mia.status, 200, JSON.stringify(mia.body));
+
+  const lista = await callCR("GET", "/client-reports/operations", DE_OTRA);
+  assert.equal(lista.status, 200, JSON.stringify(lista.body));
+  assert.ok(!lista.body.operations.some(o => o && o.id === mia.body.id),
+    "la otra empresa no puede ver qué clientes tiene GLV ni qué les reporta");
+});
+
+test("el resumen de una operación ajena responde NO EXISTE", async () => {
+  const mia = await callCR("POST", "/client-reports/operations", DE_GLV,
+                           OPERACION_CLIENTE);
+  const r = await callCR("GET", `/client-reports/operations/${mia.body.id}`,
+                         DE_OTRA);
+  assert.equal(r.status, 404, JSON.stringify(r.body));
+});
+
+test("no se le cuelga un documento a la operación de otra empresa", async () => {
+  // Es el caso que de verdad importa: `operation_documents` es lo que el
+  // cliente VE. Colgarle un documento a la operación de otra empresa se lo
+  // mostraría a SU cliente.
+  const mia = await callCR("POST", "/client-reports/operations", DE_GLV,
+                           OPERACION_CLIENTE);
+  const r = await callCR("POST",
+    `/client-reports/operations/${mia.body.id}/documents`, DE_OTRA,
+    { doc_type: "INFORME", title: "Documento intruso" });
+  assert.equal(r.status, 404, JSON.stringify(r.body));
+
+  const cuantos = db.prepare(
+    "SELECT COUNT(*) n FROM operation_documents WHERE operation_id = ?")
+    .get(mia.body.id).n;
+  assert.equal(cuantos, 0, "y no quedó ningún documento colgado");
+});
+
+test("el conteo por perfil no suma operaciones de otras empresas", async () => {
+  // El tablero decía cuántas operaciones tiene un cliente en TODAS las empresas
+  // del grupo.
+  const antes = await callCR("GET", "/client-reports/profiles", DE_OTRA);
+  assert.equal(antes.status, 200, JSON.stringify(antes.body));
+  const totalOtra = (antes.body.profiles || [])
+    .reduce((s, p) => s + (p.operations_count ?? 0), 0);
+
+  await callCR("POST", "/client-reports/operations", DE_GLV, OPERACION_CLIENTE);
+
+  const despues = await callCR("GET", "/client-reports/profiles", DE_OTRA);
+  const totalDespues = (despues.body.profiles || [])
+    .reduce((s, p) => s + (p.operations_count ?? 0), 0);
+  assert.equal(totalDespues, totalOtra,
+    "crear una operación en GLV no puede mover el conteo que ve la otra empresa");
+});
+
+test("el resumen acota aunque se le llame con un id suelto", () => {
+  // `operationSummary(id, userId)` es la puerta por la que se abrió este
+  // agujero en otros módulos: una función que recibe un id y lo cree.
+  const cr = require("../services/clientReports");
+  const mia = db.prepare(`INSERT INTO client_operations
+    (operation_code, client_name, cargo_type, operation_type, status,
+     created_by, organization_id)
+    VALUES ('CO-X','C','GRANEL','VENTA','ABIERTA',?,?)`)
+    .run(DE_GLV.id, GLV).lastInsertRowid;
+
+  assert.ok(cr.operationSummary(mia, DE_GLV.id), "el dueño sí lo ve");
+  assert.equal(cr.operationSummary(mia, DE_OTRA.id), null,
+    "y la otra empresa no, aunque llame directo al servicio");
+});

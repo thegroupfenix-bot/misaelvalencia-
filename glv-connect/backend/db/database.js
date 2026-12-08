@@ -3764,10 +3764,14 @@ require("./schema/receptions")(db, safeAlter);
 require("./schema/serviceOrders")(db, safeAlter);
 // GOS-68 · Declaración de cambio por exportación. Después de `tenancy`.
 require("./schema/fxDeclarations")(db, safeAlter);
-// GOS-70 · Fase 5 del alcance en las cuatro tablas de operación portuaria. Va
-// acá y no en `schema/portOperations.js` porque su llave foránea apunta a
-// `organizations`, que se crea en `schema/tenancy.js` más arriba.
-require("./schema/portTenancy")(db, safeAlter);
+// GOS-70/71 · Fase 5 del alcance: le pone columna propia a las tablas que lo
+// heredaban. Va acá y no en el esquema de cada módulo porque su llave foránea
+// apunta a `organizations`, que se crea en `schema/tenancy.js` más arriba.
+//
+// Es UNA lista y no un archivo por módulo: la migración es idéntica para toda
+// tabla que hereda el alcance, y copiarla por módulo es el defecto que este
+// repositorio ya pagó tres veces.
+require("./schema/tenancyFase5")(db, safeAlter);
 db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description, mythic_name, mythic_meaning)
   VALUES ('authority','Autorizaciones','ti-gavel','CORE',16,40,
           'Autoridad por área, cadena de aprobación con escalamiento y solicitudes que nacen fuera del sistema',

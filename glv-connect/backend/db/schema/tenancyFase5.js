@@ -1,5 +1,18 @@
 "use strict";
-// GOS-70 · Fase 5 del alcance: las cuatro tablas de operación portuaria.
+// GOS-70/71 · Fase 5 del alcance: darle columna propia a las tablas que la
+// heredaban.
+//
+// POR QUÉ ESTO ES UNA LISTA Y NO UN ARCHIVO POR MÓDULO
+//
+// GOS-70 migró las cuatro tablas del puerto en un archivo llamado
+// `portTenancy.js`. GOS-71 tenía que migrar `client_operations` y el camino
+// cómodo era otro archivo igual, con el mismo relleno y la misma trampa de
+// orden de carga copiados.
+//
+// Ese es el defecto que este repositorio ya pagó tres veces: siete copias de la
+// condición de vigencia, veintitrés del año del consecutivo, dos del saldo de
+// caja. La migración es la MISMA para toda tabla que hereda el alcance, así que
+// es una lista y la siguiente tanda es una línea.
 //
 // EL DEFECTO, MEDIDO
 //
@@ -47,9 +60,28 @@
 // `db/schema/portOperations.js` se carga antes, así que declararla allí falla.
 // Es la trampa que SST ya enseñó, y por eso esto va aparte.
 
-module.exports = function portTenancySchema(db, safeAlter) {
-  for (const tabla of ["loading_orders", "truck_visits", "weight_tickets",
-                       "warehouse_movements"]) {
+// LAS TABLAS MIGRADAS, CON EL COMMIT QUE LAS TRAJO
+//
+// Agregar una acá hace tres cosas: le pone la columna, rellena lo que ya está y
+// crea el índice. Lo que NO hace es registrarla en `ORG_SCOPED` ni filtrar sus
+// consultas: eso va en `services/tenantScope.js` y en el módulo, y tiene que
+// ser una decisión consciente porque a partir de ahí el detector estricto
+// exige el filtro en cada consulta.
+const TABLAS = [
+  // GOS-70 · Operación portuaria. La orden de cargue, la visita del camión, el
+  // tiquete de báscula y el movimiento de bodega.
+  "loading_orders",
+  "truck_visits",
+  "weight_tickets",
+  "warehouse_movements",
+  // GOS-71 · La operación que se le reporta al cliente. De ella cuelgan los
+  // documentos que el cliente ve y las entregas que se le hacen, así que
+  // acotarla acota las dos.
+  "client_operations",
+];
+
+module.exports = function tenancyFase5Schema(db, safeAlter) {
+  for (const tabla of TABLAS) {
     safeAlter(`ALTER TABLE ${tabla} ADD COLUMN organization_id INTEGER ` +
               `REFERENCES organizations(id)`);
     db.exec(`CREATE INDEX IF NOT EXISTS idx_${tabla}_org ` +
@@ -62,8 +94,7 @@ module.exports = function portTenancySchema(db, safeAlter) {
   const propia = db.prepare(
     "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1").get();
 
-  for (const tabla of ["loading_orders", "truck_visits", "weight_tickets",
-                       "warehouse_movements"]) {
+  for (const tabla of TABLAS) {
     db.prepare(`UPDATE ${tabla}
        SET organization_id = (SELECT u.organization_id FROM users u
                                WHERE u.id = ${tabla}.created_by)

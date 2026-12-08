@@ -271,13 +271,14 @@ por urgencia**, y después de PostgreSQL, no antes.
 
 ## GOS-70b · Lo que queda de la Fase 5 del alcance, medido
 
-Después de GOS-70 la deuda de alcance heredado está en **38** (venía de 63). Los
-archivos que faltan, en orden de tamaño:
+Después de GOS-70 la deuda estaba en **38** (venía de 63); GOS-71 la dejó en
+**30** al cerrar `client_operations`. Los archivos que faltan, en orden de
+tamaño:
 
 | Archivo | Fugas | Tablas |
 |---|---|---|
 | `services/einvoicing.js` | 10 | `fe_documents`, `fe_document_lines` |
-| `routes/clientReports.js` | 7 | informes al cliente |
+| ~~`routes/clientReports.js`~~ | ~~7~~ | **cerrado en GOS-71** |
 | `routes/tariffs.js` | 4 | liquidaciones portuarias |
 | `services/controlTower.js` | 4 | despachos y anticipos |
 | `routes/control-tower.js` | 3 | ídem |

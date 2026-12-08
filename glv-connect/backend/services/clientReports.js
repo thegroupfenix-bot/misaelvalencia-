@@ -8,6 +8,8 @@
 // uno por uno: lo aplicable es el punto de partida, no la última palabra.
 
 const db = require("../db/database");
+// GOS-71 · El alcance por empresa de `client_operations`.
+const tenant = require("./tenantScope");
 const consecutivo = require("./consecutivo");
 
 const CARGO_TYPES     = ["CARGA_SUELTA", "CONTENEDOR", "BARCO_COMPLETO"];
@@ -93,8 +95,27 @@ function clientVisibleDocuments(operationId) {
 }
 
 // Resumen de pesos de una operación, con la merma calculada por etapa.
-function operationSummary(operationId) {
-  const op = db.prepare("SELECT * FROM client_operations WHERE id = ?").get(operationId);
+// GOS-71 · El resumen acotado por empresa.
+//
+// `userId` es OPCIONAL y eso es deliberado. Las cuatro rutas que lo llaman ya
+// traen la operación acotada —la leyeron con el filtro antes— así que el
+// resumen no es la primera barrera. Pero pasarlo cierra el caso de que alguien
+// llame a esta función con un id suelto desde otro sitio, que es exactamente
+// cómo se abrió este agujero en los otros módulos.
+//
+// Sin `userId` no acota, en vez de devolver nada: un resumen vacío ante una
+// llamada sin usuario convertiría un defecto de llamada en datos
+// desaparecidos, que es mucho más difícil de diagnosticar que un 404.
+function operationSummary(operationId, userId = null) {
+  const a = userId
+    ? (() => {
+        const f = tenant.filterFor({ id: userId });
+        return { sql: f.ok ? (f.sql || "1=1") : "1=1", params: f.ok ? (f.args || []) : [] };
+      })()
+    : { sql: "1=1", params: [] };
+  const op = db.prepare(
+    `SELECT * FROM client_operations WHERE id = ? AND ${a.sql}`)
+    .get(operationId, ...a.params);
   if (!op) return null;
 
   const pct = (from, to) =>

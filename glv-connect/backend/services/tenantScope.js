@@ -68,6 +68,13 @@ const ORG_SCOPED = new Set([
   "truck_visits",
   "weight_tickets",
   "warehouse_movements",
+  // GOS-71 · La operación que se le reporta al cliente.
+  //
+  // Ocho consultas la tocaban sin comprobar de qué empresa era. De ella cuelgan
+  // los documentos que el cliente VE —`operation_documents`— y las entregas que
+  // se le hacen, así que acotarla acota las dos: las dos hijas se alcanzan solo
+  // a través de ella.
+  "client_operations",
   // ─── GOS-56 · Las ocho tablas padre de SST ────────────────────────────────
   //
   // Se registran para que la detectora estricta exija `organization_id` en cada

@@ -140,3 +140,98 @@ test("ninguna plantilla de SQL tiene comillas invertidas en sus comentarios", ()
     "por qué.\n\nQuítelas: dentro de un db.exec no se pueden usar para nombrar " +
     "archivos ni columnas.\n\nSitios:\n  " + malos.join("\n  "));
 });
+
+// ─── GOS-71 · El `_req` que sí se usa, por SEXTA vez ────────────────────────
+//
+// Un manejador declarado `(_req, res)` promete que no usa la petición. Cuando
+// alguien —yo, seis veces en esta sesión— le agrega algo que SÍ la usa y no le
+// quita el guion bajo, el resultado es:
+//
+//   const counts = db.prepare(`... WHERE ${filtro(req).sql}`)   // req no existe
+//
+// Y lo peor es CUÁNDO falla. El módulo carga perfectamente: el cuerpo del
+// manejador no se evalúa hasta que llega una petición. Así que la prueba de
+// carga pasa, el arranque pasa, y revienta con `ReferenceError: req is not
+// defined` en la primera llamada real a esa ruta.
+//
+// Las seis veces lo encontró una prueba de conducta o un 500 en una corrida
+// manual. Esta prueba lo encuentra en el acto y dice dónde.
+//
+// NO se exige quitar el guion bajo de los manejadores que de verdad no usan la
+// petición: ese guion es información útil y quitarlo sería ruido. Lo que se
+// prohíbe es la contradicción.
+test("ningún manejador declara `_req` y usa `req` en su cuerpo", () => {
+  const malos = [];
+  for (const carpeta of CARPETAS) {
+    const dir = path.join(RAIZ, carpeta);
+    if (!fs.existsSync(dir)) continue;
+    for (const archivo of archivosJs(dir)) {
+      const texto = fs.readFileSync(archivo, "utf8");
+      const rel = path.relative(RAIZ, archivo);
+
+      // Cada manejador que empieza con `(_req, res)` y su cuerpo hasta el
+      // cierre de la llamada a `router.<verbo>(`. Se cuentan paréntesis para no
+      // cortar en el primero que aparezca dentro.
+      for (const m of texto.matchAll(/\(\s*_req\s*,\s*res\s*\)\s*=>\s*\{/g)) {
+        // EL CUERPO TERMINA EN EL SIGUIENTE `router.`, Y NO CONTANDO LLAVES
+        //
+        // Mi primera versión contaba llaves. Las llaves dentro de cadenas, de
+        // plantillas y de expresiones regulares la engañaron: en
+        // `routes/media.js` se comió el final del manejador, siguió leyendo los
+        // siguientes —que sí usan `req` legítimamente— y acusó a uno que no
+        // tenía el defecto.
+        //
+        // Contar llaves bien exige un analizador de verdad. La frontera del
+        // siguiente `router.<verbo>(` es tosca pero NO produce falsos
+        // positivos, que es lo que importa en un detector: uno que acusa de más
+        // se aprende a ignorar, y entonces deja de servir para el caso real.
+        const desde = m.index + m[0].length;
+        const siguiente = texto.slice(desde).search(/\n\s*router\.\w+\s*\(/);
+        const hasta = siguiente === -1 ? texto.length : desde + siguiente;
+        const cuerpo = texto.slice(desde, hasta)
+          // Los comentarios no cuentan: este mismo archivo de pruebas y varios
+          // módulos MENCIONAN `req` al explicar el defecto. Es la trampa que me
+          // ha pillado cinco veces con otros detectores.
+          .split("\n").filter(l => !/^\s*(\/\/|\*)/.test(l)).join("\n");
+
+        if (/\breq\b(?!uire)/.test(cuerpo)) {
+          const linea = texto.slice(0, m.index).split("\n").length;
+          malos.push(`${rel}:${linea}`);
+        }
+      }
+    }
+  }
+
+  assert.deepEqual(malos, [],
+    "Acá un manejador se declara `(_req, res)` —el guion bajo promete que no " +
+    "usa la petición— y su cuerpo usa `req`. El módulo CARGA igual, porque el " +
+    "cuerpo no se evalúa hasta que llega una petición: revienta con " +
+    "`ReferenceError: req is not defined` en la primera llamada real.\n\n" +
+    "Quítele el guion bajo al parámetro.\n\nSitios:\n  " + malos.join("\n  "));
+});
+
+test("el detector de `_req` reconoce el defecto y no acusa al caso legítimo", () => {
+  // Una lista vacía es también lo que devuelve un detector roto.
+  const conDefecto = `router.get("/x", g, (_req, res) => {\n  const a = filtro(req);\n});`;
+  const legitimo  = `router.get("/y", g, (_req, res) => {\n  return res.json({ ok: true });\n});`;
+  const soloComentario = `router.get("/z", g, (_req, res) => {\n  // antes usaba req\n  return res.json({});\n});`;
+  // Y `require` NO cuenta como uso de `req`: comparte las tres primeras letras.
+  const conRequire = `router.get("/w", g, (_req, res) => {\n  const x = require("./x");\n  return res.json({});\n});`;
+
+  const mide = (fuente) => {
+    const m = /\(\s*_req\s*,\s*res\s*\)\s*=>\s*\{/.exec(fuente);
+    if (!m) return false;
+    const desde = m.index + m[0].length;
+    const siguiente = fuente.slice(desde).search(/\n\s*router\.\w+\s*\(/);
+    const hasta = siguiente === -1 ? fuente.length : desde + siguiente;
+    const cuerpo = fuente.slice(desde, hasta)
+      .split("\n").filter(l => !/^\s*(\/\/|\*)/.test(l)).join("\n");
+    return /\breq\b(?!uire)/.test(cuerpo);
+  };
+
+  assert.equal(mide(conDefecto), true, "tiene que cazar el defecto");
+  assert.equal(mide(legitimo), false, "y no acusar al que de verdad no usa req");
+  assert.equal(mide(soloComentario), false, "ni a una mención en un comentario");
+  assert.equal(mide(conRequire), false,
+    "`require` no es `req`: si lo contara, acusaría a medio sistema");
+});

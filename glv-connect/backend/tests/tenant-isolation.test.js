@@ -435,7 +435,18 @@ test("DETECTOR DE FUGAS: ninguna consulta toca una tabla con alcance sin filtrar
 //
 // Si no se baja, la deuda puede volver a crecer hasta el viejo tope sin que
 // nada falle. Es la misma disciplina del trinquete de endpoints sin pantalla.
-const DEUDA_ALCANCE_HEREDADO = 38;
+//   38 -> 30  (2026-12-08, GOS-71) `client_operations`.
+//
+//                   Ocho consultas tocaban la operación que se le reporta al
+//                   cliente sin comprobar de qué empresa era. De ella cuelgan
+//                   los documentos que el cliente VE y las entregas que se le
+//                   hacen, así que acotarla acota las dos: las hijas se
+//                   alcanzan solo a través de ella.
+//
+//                   Mismo caso que el puerto: `client_operations.operation_id`
+//                   ni siquiera entra en el INSERT, así que acotar por el padre
+//                   no habría protegido nada. Columna propia.
+const DEUDA_ALCANCE_HEREDADO = 30;
 
 test("DETECTOR HEREDADO: la deuda de alcance no crece", () => {
   // La fuga que el detector original no vio: las tablas hijas no tienen
