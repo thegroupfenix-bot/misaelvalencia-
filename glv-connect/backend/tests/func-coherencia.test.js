@@ -112,7 +112,7 @@ describe("el importe que pasa de costeo a factura cuadra", () => {
   });
 
   test("una nota crédito no puede corregir por más de lo facturado sin que nadie lo note",
-       { skip: "defecto 14 del informe" }, async () => {
+       async () => {
     const base = await call("POST", "/einvoicing", { token: CFO.token, body: {
       resolutionId: resolucion(), clientName: "Nota SAS", issueDate: "2026-02-13",
       lines: [{ description: "Servicio", quantity: 1, unit_price: 1_000_000, tax_rate: 19 }] }});
@@ -469,19 +469,75 @@ describe("cada módulo con ruta HTTP puede crear su entidad principal", () => {
     });
   }
 
-  test("hoy nueve tablas principales no las escribe ninguna ruta", () => {
+  // ─── GOS-54 · Esta prueba pasaba afirmando una falsedad ──────────────────
+  //
+  // Decía «hoy nueve tablas principales no las escribe ninguna ruta» y lo
+  // comprobaba buscando la cadena literal `INSERT INTO <tabla>` en `routes/` y
+  // `services/`.
+  //
+  // El código NO contiene esa cadena nunca, porque `services/entityCreate.js`
+  // arma la sentencia interpolando el nombre de la tabla:
+  //
+  //   function insertar(tabla, datos) { ... `INSERT INTO ${tabla} (...)` ... }
+  //
+  // Así que la búsqueda no podía encontrar nada JAMÁS. La prueba pasaba con
+  // nueve tablas que sí tienen escritor desde GOS-43 —las nueve, por
+  // `insertar("<tabla>", ...)`— y habría seguido pasando pase lo que pase: ni
+  // detectaba una regresión ni celebraba la reparación.
+  //
+  // Es la segunda prueba vacua que aparece en este proyecto. La primera hacía
+  // `grep` de la palabra «fechaLocal» en un archivo y pasaba con el defecto de
+  // zona horaria presente, mientras dos pruebas de conducta veinte líneas más
+  // arriba fallaban todas las tardes.
+  //
+  // LO QUE MIDE AHORA
+  //
+  // La afirmación se INVIERTE: las nueve tienen escritor y tienen que seguir
+  // teniéndolo. Y se mide como el código escribe de verdad, contando las dos
+  // formas: el INSERT literal y el ayudante que interpola.
+  //
+  // Los títulos de los `INERTES` de arriba quedaron mintiendo por lo mismo
+  // —«no hay POST /control-tower/dispatches» cuando `routes/control-tower.js`
+  // lo monta— y por eso sus pruebas siguen omitidas: la omisión es lo que hay
+  // que levantar, y eso va en el lote de omisiones, no acá.
+  test("GOS-54: las nueve tablas principales SÍ tienen escritor, y lo conservan", () => {
     const fs = require("node:fs");
     const fuentes = ["routes", "services"].flatMap(d =>
       fs.readdirSync(`${__dirname}/../${d}`).filter(f => f.endsWith(".js"))
-        .map(f => fs.readFileSync(`${__dirname}/../${d}/${f}`, "utf8")));
-    const sinEscritor = INERTES
-      .map(([, tabla]) => tabla)
-      .filter(t => !fuentes.some(s => s.includes(`INSERT INTO ${t}`)
-                                   || s.includes(`INSERT OR IGNORE INTO ${t}`)));
-    assert.deepEqual(sinEscritor.sort(), [
-      "agro_costings", "animal_lots", "ct_advances", "ct_delivery_issues",
-      "ct_dispatches", "fe_resolutions", "mg_audits", "mg_documents", "mg_findings",
-    ]);
+        .map(f => fs.readFileSync(`${__dirname}/../${d}/${f}`, "utf8")))
+      .join("\n");
+
+    // Las dos formas en que este sistema escribe una fila.
+    const tieneEscritor = (t) =>
+      fuentes.includes(`INSERT INTO ${t}`) ||
+      fuentes.includes(`INSERT OR IGNORE INTO ${t}`) ||
+      // El ayudante de `entityCreate`, que es como escriben las nueve.
+      new RegExp(`insertar\\(\\s*["'\`]${t}["'\`]`).test(fuentes);
+
+    const sinEscritor = INERTES.map(([, tabla]) => tabla).filter(t => !tieneEscritor(t));
+
+    assert.deepEqual(sinEscritor, [],
+      "Estas tablas volvieron a quedarse sin forma de escribirlas. Eran nueve " +
+      "tablas principales sin escritor hasta GOS-43, y perder uno significa que " +
+      "el módulo deja de poder registrar su entidad principal:\n  " +
+      sinEscritor.join("\n  "));
+  });
+
+  test("el detector de escritores reconoce las dos formas de escribir", () => {
+    // Una lista vacía es también lo que devuelve un detector roto, y la versión
+    // anterior de la prueba de arriba era precisamente eso. Así que se le dan
+    // las dos formas y una tabla inventada.
+    const forma = (fuentes, t) =>
+      fuentes.includes(`INSERT INTO ${t}`) ||
+      new RegExp(`insertar\\(\\s*["'\`]${t}["'\`]`).test(fuentes);
+
+    assert.equal(forma('db.prepare("INSERT INTO ct_dispatches (a) VALUES (?)")',
+                       "ct_dispatches"), true, "la forma literal");
+    assert.equal(forma('const info = insertar("ct_dispatches", { x: 1 });',
+                       "ct_dispatches"), true,
+      "la forma con el ayudante, que es la que la versión vieja no veía");
+    assert.equal(forma("nada que ver", "ct_dispatches"), false,
+      "y no puede dar positivo sin motivo");
   });
 
   test("y además esas tablas llegan vacías a un despliegue nuevo", () => {

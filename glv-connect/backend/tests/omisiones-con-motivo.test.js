@@ -1,0 +1,207 @@
+"use strict";
+// GOS-54 · Una prueba omitida que ya pasa es protección apagada.
+//
+// EL DEFECTO (§5 del auditor divergente)
+//
+// Había veinte pruebas marcadas `{ skip: "defecto N del informe" }`. Son
+// pruebas escritas a propósito para que FALLEN mientras el defecto está abierto,
+// y se omiten para que la suite no esté roja de forma permanente.
+//
+// El problema: cuando el defecto se cierra, nadie vuelve a levantar la omisión.
+// La prueba queda escrita, correcta, afirmando la conducta buena, y APAGADA. Si
+// el defecto reaparece, no avisa nadie.
+//
+// Lo midió el auditor y lo volví a medir sobre el árbol de hoy, corriendo las
+// dieciocho una por una con `--test-name-pattern`: CUATRO ya pasaban.
+//
+//   defecto 14  una nota crédito no puede corregir por más de lo facturado
+//   defecto 1   la función del CARGO no se resuelve por HTTP
+//   defecto 32  el neto no debería poder superar al bruto
+//   defecto 57  aportar evidencia debería dejar línea en la bitácora
+//
+// Las cuatro estaban cerradas desde hacía commits, con su prueba apagada al
+// lado. La del defecto 32 tenía, inmediatamente antes, otra prueba llamada
+// «DEFECTO 32 cerrado»: la prueba que celebra el arreglo encendida y la que lo
+// vigila apagada.
+//
+// POR QUÉ UN TRINQUETE Y NO UNA COMPROBACIÓN AUTOMÁTICA
+//
+// Lo ideal sería que esta prueba corriera las omitidas y fallara si alguna pasa.
+// Se puede —es lo que hice a mano— pero cuesta un proceso de node por prueba,
+// unos treinta segundos en cada corrida de la suite, para una revisión que hace
+// falta cuando se cierra un defecto y no cada vez que alguien corre las pruebas.
+//
+// Así que es un trinquete sobre la LISTA, que cuesta milisegundos: la lista está
+// escrita acá, y cambiarla obliga a decir qué cambió. Es la misma técnica que el
+// trinquete de deuda de alcance heredado, que ya me hizo escribir mejor código
+// cuatro veces.
+//
+// CÓMO SE REVISA, CUANDO SE CIERRA UN DEFECTO
+//
+//   node --test --test-name-pattern="<el nombre de la prueba>" tests/<archivo>
+//
+// con el `{ skip: ... }` quitado. Si pasa, el defecto está cerrado: se levanta
+// la omisión y se quita de la lista de abajo.
+
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const RAIZ = path.join(__dirname, "..");
+
+// Las omisiones que siguen fallando CON RAZÓN, comprobadas una por una el
+// 2026-12-08. Cada una es un defecto abierto del informe de funcionalidad.
+//
+// El número entre paréntesis es cuántas veces aparece ese motivo en ese archivo:
+// el defecto 10 tiene dos pruebas, una por cada cara.
+const OMISIONES_VIGENTES = {
+  "func-coherencia.test.js": [
+    ["defecto 3 del informe",  1, "nueve tablas sin POST propio por módulo"],
+    ["defecto 15 del informe", 1, "el neto terrestre y el del tiquete no se cruzan"],
+    ["defecto 16 del informe", 1, "una liquidación en dos monedas no guarda las dos"],
+    ["defecto 17 del informe", 1, "un despacho no se encuentra por su operación"],
+    ["defecto 18 del informe", 1, "el costeo de agro no se puede referenciar"],
+    ["defecto 19 del informe", 1, "el mismo concepto se nombra distinto en dos módulos"],
+  ],
+  "func-limites.test.js": [
+    ["defecto 10 del informe", 2, "precio unitario negativo y retención mayor que el total"],
+    ["defecto 11 del informe", 1, "una fecha que no es fecha se rechaza como tarifa vencida"],
+  ],
+  "func-roles-matriz.test.js": [
+    ["defecto 8 del informe", 1, "pasos que un rol técnico debería poder ejecutar y no puede"],
+    ["defecto 9 del informe", 1, "una función cuyo permiso no se exige no concede nada"],
+  ],
+  "func-sod.test.js": [
+    ["defecto 5 del informe", 1, "asignar funciones por HTTP respeta la segregación"],
+    ["defecto 6 del informe", 1, "las reglas que deben bloquear, bloquean"],
+  ],
+  "func2-despues-de-aprobar.test.js": [
+    ["defecto 55 de la segunda pasada", 1, "corregir una factura después de numerarla"],
+  ],
+  "func2-doble-envio.test.js": [
+    ["defecto 48 de la segunda pasada", 1, "doble clic al emitir una factura electrónica"],
+    ["defecto 51 de la segunda pasada", 1, "el mismo NIT en dos clientes distintos"],
+  ],
+};
+
+// Este archivo se excluye de su propio barrido, y las líneas de comentario se
+// descartan antes de buscar.
+//
+// LA TRAMPA, POR QUINTA VEZ EN ESTE PROYECTO
+//
+// La primera versión de esta función leía el archivo completo, comentarios
+// incluidos, y se acusó A SÍ MISMA: el encabezado de acá arriba CITA la forma
+// del marcador para explicar el defecto, y esa cita no es código.
+//
+// Es exactamente la trampa que ya me mordió en el detector de vigencias, en el
+// de la bitácora, en el de listas cerradas y en el de funciones sin camino. Y
+// esta vez dentro del detector escrito para cazar protecciones apagadas, que
+// tiene su gracia.
+//
+// Un detector que acusa al que documentó bien se desactiva, y un detector
+// desactivado es peor que ninguno, porque parece que vigila.
+const ESTE_ARCHIVO = path.basename(__filename);
+const sinComentarios = (t) =>
+  t.split("\n").filter(l => !/^\s*(\/\/|\*|\/\*)/.test(l)).join("\n");
+
+function omisionesReales() {
+  const porArchivo = {};
+  for (const f of fs.readdirSync(path.join(RAIZ, "tests")).filter(x => x.endsWith(".test.js"))) {
+    if (f === ESTE_ARCHIVO) continue;
+    const t = sinComentarios(fs.readFileSync(path.join(RAIZ, "tests", f), "utf8"));
+    const re = /skip:\s*"(defecto[^"]*)"/g;
+    let m;
+    while ((m = re.exec(t))) {
+      porArchivo[f] = porArchivo[f] || {};
+      porArchivo[f][m[1]] = (porArchivo[f][m[1]] || 0) + 1;
+    }
+  }
+  return porArchivo;
+}
+
+test("la lista de omisiones vigentes coincide con el código", () => {
+  const reales = omisionesReales();
+  const esperadas = {};
+  for (const [f, lista] of Object.entries(OMISIONES_VIGENTES)) {
+    esperadas[f] = {};
+    for (const [motivo, n] of lista) esperadas[f][motivo] = n;
+  }
+
+  const sobran = [], faltan = [];
+  for (const [f, motivos] of Object.entries(reales)) {
+    for (const [motivo, n] of Object.entries(motivos)) {
+      const esp = esperadas[f]?.[motivo] ?? 0;
+      if (n > esp) sobran.push(`${f}  ${motivo}  (${n} en el código, ${esp} en la lista)`);
+    }
+  }
+  for (const [f, motivos] of Object.entries(esperadas)) {
+    for (const [motivo, n] of Object.entries(motivos)) {
+      const real = reales[f]?.[motivo] ?? 0;
+      if (real < n) faltan.push(`${f}  ${motivo}  (${real} en el código, ${n} en la lista)`);
+    }
+  }
+
+  assert.deepEqual(sobran, [],
+    "Hay omisiones en el código que no están en la lista de este archivo. Una " +
+    "prueba omitida sin registrar es una protección que se apaga sin que nadie " +
+    "lo note.\n\nSi acaba de agregar una omisión porque encontró un defecto " +
+    "nuevo, agréguela a OMISIONES_VIGENTES con su motivo en una frase.\n\n  " +
+    sobran.join("\n  "));
+
+  assert.deepEqual(faltan, [],
+    "La lista dice que estas omisiones existen y en el código ya no están. Si " +
+    "las levantó porque el defecto se cerró —bien hecho— quítelas de la lista " +
+    "de este archivo.\n\n  " + faltan.join("\n  "));
+});
+
+test("ninguna omisión se queda sin decir qué defecto espera", () => {
+  // El marcador tiene que nombrar el defecto. `{ skip: true }` a secas o
+  // `{ skip: "pendiente" }` es una prueba apagada sin forma de saber cuándo
+  // volver a encenderla.
+  const culpables = [];
+  for (const f of fs.readdirSync(path.join(RAIZ, "tests")).filter(x => x.endsWith(".test.js"))) {
+    if (f === ESTE_ARCHIVO) continue;
+    fs.readFileSync(path.join(RAIZ, "tests", f), "utf8").split("\n").forEach((l, i) => {
+      if (/^\s*(\/\/|\*)/.test(l)) return;
+      if (!/\bskip\s*:/.test(l)) return;
+      if (/skip:\s*"defecto/.test(l)) return;
+      // Otros motivos valen, siempre que sean una frase y no `true`.
+      const m = l.match(/skip:\s*(true|"([^"]*)")/);
+      if (!m) return;
+      if (m[1] === "true" || (m[2] || "").length < 15) {
+        culpables.push(`tests/${f}:${i + 1}  ${l.trim().slice(0, 80)}`);
+      }
+    });
+  }
+  assert.deepEqual(culpables, [],
+    "Una omisión sin motivo es una prueba apagada sin forma de saber cuándo " +
+    "volver a encenderla. Escriba qué defecto espera o por qué no corre.\n\n  " +
+    culpables.join("\n  "));
+});
+
+test("las cuatro omisiones que se levantaron siguen levantadas", () => {
+  // Las cuatro que ya pasaban. Si alguien les vuelve a poner el marcador, la
+  // protección se apaga otra vez y esta prueba lo dice.
+  const esperado = [
+    ["func-coherencia.test.js",
+     "una nota crédito no puede corregir por más de lo facturado"],
+    ["func-roles-matriz.test.js",
+     "la función del CARGO no se resuelve por HTTP"],
+    ["func2-captura-cruzada.test.js",
+     "el neto no debería poder superar al bruto"],
+    ["func2-despues-de-aprobar.test.js",
+     "aportar evidencia debería dejar línea en la bitácora"],
+  ];
+
+  for (const [archivo, nombre] of esperado) {
+    const t = fs.readFileSync(path.join(RAIZ, "tests", archivo), "utf8");
+    const i = t.indexOf(nombre);
+    assert.ok(i > 0, `no se encontró la prueba «${nombre}» en ${archivo}`);
+    // Los 200 caracteres siguientes al nombre no pueden traer el marcador.
+    const trozo = t.slice(i, i + 200);
+    assert.ok(!/skip\s*:/.test(trozo),
+      `«${nombre}» volvió a quedar omitida en ${archivo}. Ya pasaba: apagarla ` +
+      `es dejar el defecto sin vigilancia.`);
+  }
+});

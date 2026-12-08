@@ -485,7 +485,7 @@ describe("eje de funciones por cargo", () => {
   // Un cargo con la función de gestión operativa, y un usuario con ese cargo.
   const pos = db.prepare("SELECT id FROM positions WHERE code = 'COORDINADOR_LOGISTICO'").get();
 
-  test("la función del CARGO no se resuelve por HTTP", { skip: "defecto 1 del informe" }, async () => {
+  test("la función del CARGO no se resuelve por HTTP", async () => {
     H.grantPositionFunction(pos.id, "OPERACION_GESTION");
     const u = H.seed("fn_cargo", "AGENTE", { positionCode: "COORDINADOR_LOGISTICO" });
     const r = await call("GET", "/operations-spine/", { token: u.token });

@@ -51,9 +51,39 @@ const SOLO_LECTURA_A_PROPOSITO = {
   ClientReportsPanel:
     "Arma y descarga reportes para el cliente. No modifica ningún dato de la " +
     "operación: solo lee y compone.",
+  // GOS-54 · El motivo que había acá ERA FALSO, y eso es lo que impedía que
+  // esta prueba notara el hueco.
+  //
+  // Decía: «Los documentos comerciales se crean y se emiten desde el motor
+  // comercial, que es otro panel». No es cierto. `grep` de
+  // `commercial-document` sobre todo el frontend da CERO, y el «motor
+  // comercial» es otro módulo —`/commercial/quotes`, `/commercial/price-matrix`—
+  // que no tiene nada que ver con `/finance/commercial-documents`.
+  //
+  // `FinanceView` llama a `/finance/summary`, `/finance/invoices` y
+  // `/finance/by-country`: solo lectura, de verdad. Pero los cuatro endpoints
+  // de escritura de ese módulo NO LOS LLAMA NINGUNA PANTALLA:
+  //
+  //   POST /finance/legal-entities
+  //   POST /finance/commercial-documents
+  //   POST /finance/commercial-documents/:id/issue
+  //   POST /finance/commercial-documents/:id/cancel
+  //
+  // Es un motor de dinero completo —validación de línea, pesos, monedas,
+  // emisión, anulación— que `tests/func2-captura-cruzada.test.js` ejercita a
+  // fondo y al que no se puede llegar desde la aplicación.
+  //
+  // El propio encabezado de este archivo advierte que «una lista de excepciones
+  // sin motivo es una lista que crece sola». El riesgo real resultó ser otro: el
+  // motivo EQUIVOCADO. Una excepción con un motivo falso no crece, miente, y
+  // nadie la revisa porque parece justificada.
   FinanceView:
-    "Tablero financiero de consulta. Los documentos comerciales se crean y se " +
-    "emiten desde el motor comercial, que es otro panel.",
+    "Tablero financiero de SOLO LECTURA: llama a /finance/summary, " +
+    "/finance/invoices y /finance/by-country. Los cuatro endpoints de " +
+    "escritura de este módulo —entes jurídicos y documentos comerciales— NO " +
+    "tienen ninguna pantalla todavía, y están en el trinquete de " +
+    "tests/endpoints-sin-pantalla.test.js. La excepción vale para este panel; " +
+    "el hueco está registrado allá.",
   PriceCenterView:
     "El centro de precios se edita en PriceCenterModal, que es otro componente " +
     "del mismo módulo y sí escribe.",

@@ -211,7 +211,7 @@ describe("neto y bruto cruzados en el documento comercial", () => {
   });
 
   test("el neto no debería poder superar al bruto",
-    { skip: "defecto 32 de la segunda pasada" }, async () => {
+    async () => {
       const { entidad, cliente } = entidadYCliente();
       const r = await call("POST", "/finance/commercial-documents", { token: ADMIN.token, body: {
         document_type: "PROFORMA", legal_entity_id: entidad, client_id: cliente,

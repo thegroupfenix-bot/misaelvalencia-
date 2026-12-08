@@ -1,0 +1,183 @@
+"use strict";
+// GOS-54 · Trinquete: los endpoints de escritura sin pantalla no aumentan.
+//
+// EL DEFECTO QUE ESTO MIDE (§9 y §12 del auditor divergente)
+//
+// 61 de los 297 endpoints de ESCRITURA del sistema no los llama ninguna
+// pantalla. O sea: hay lógica construida, guardada y probada a la que un
+// usuario no puede llegar.
+//
+// No todos son defectos iguales. Un `POST /backup/...` lo puede llamar una
+// tarea y no una pantalla. Pero varios sí lo son, y el peor es el motor de
+// documentos comerciales:
+//
+//   POST /finance/legal-entities
+//   POST /finance/commercial-documents
+//   POST /finance/commercial-documents/:id/issue
+//   POST /finance/commercial-documents/:id/cancel
+//
+// Validación de línea, pesos, monedas, emisión y anulación, ejercitado a fondo
+// por `tests/func2-captura-cruzada.test.js`, y no se puede llegar desde la
+// aplicación. La excepción de `FinanceView` en
+// `tests/paneles-con-acciones.test.js` decía que «los documentos comerciales se
+// crean desde el motor comercial, que es otro panel», y eso ERA FALSO: `grep`
+// de `commercial-document` sobre todo el frontend da cero.
+//
+// Un motivo equivocado en una lista de excepciones no la hace crecer: la hace
+// MENTIR, y nadie la revisa porque parece justificada.
+//
+// CINCO DE LOS 61 LOS AGREGUÉ YO, Y HAY QUE DECIRLO
+//
+// En los commits de hoy construí rutas que cierran defectos reales del lado del
+// servidor y que todavía no tienen pantalla:
+//
+//   POST /access/organizaciones              crear una empresa del grupo
+//   POST /access/organizaciones/:id/modulos  asignarle módulos
+//   POST /management/audit-items/:id/evaluate  responder la lista de verificación
+//   POST /sst/incidents/:id/furat            registrar el reporte a la ARL
+//
+// Están probadas y funcionan por HTTP, y el dueño no las puede usar desde la
+// aplicación hasta que alguien les haga la pantalla. Absorberlas en un
+// trinquete sin nombrarlas sería esconder una limitación de mi propio trabajo.
+//
+// POR QUÉ UN TRINQUETE Y NO UNA PROHIBICIÓN
+//
+// Prohibir endpoints sin pantalla rompería el trabajo normal: el backend se
+// construye antes que el frontend, y exigir las dos mitades en el mismo commit
+// obliga a commits enormes. Lo que sí se puede exigir es que el número NO SUBA
+// sin que alguien lo diga, que es la disciplina que el trinquete de deuda de
+// alcance heredado ya demostró: me hizo escribir mejor código cuatro veces.
+
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const RAIZ = path.join(__dirname, "..");
+const FRONT = path.join(RAIZ, "..", "frontend", "src");
+
+// Medido el 2026-12-08. Si baja, se actualiza el número —y la bajada queda
+// protegida—. Si sube, alguien agregó lógica a la que no se puede llegar.
+const DEUDA_SIN_PANTALLA = 61;
+
+function textoDelFrontend() {
+  let t = "";
+  (function rec(d) {
+    if (!fs.existsSync(d)) return;
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      if (e.name === "node_modules") continue;
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) rec(p);
+      else if (/\.(js|jsx|ts|tsx)$/.test(e.name)) t += fs.readFileSync(p, "utf8") + "\n";
+    }
+  })(FRONT);
+  return t;
+}
+
+// El prefijo con el que `server.js` monta cada archivo de rutas. Se deriva del
+// servidor y no de una lista a mano: una lista a mano se desincroniza, y este
+// sistema ya pagó eso con siete copias de otra condición.
+function prefijos() {
+  const s = fs.readFileSync(path.join(RAIZ, "server.js"), "utf8");
+  const deVar = {};
+  for (const m of s.matchAll(/const\s+(\w+)\s*=\s*require\("\.\/routes\/([\w-]+)"\)/g)) {
+    deVar[m[1]] = m[2];
+  }
+  const base = {};
+  for (const m of s.matchAll(/app\.use\(\s*"(\/[^"]*)"\s*,\s*(?:[\w]+\s*,\s*)?([\w]+)\s*\)/g)) {
+    if (deVar[m[2]]) base[deVar[m[2]]] = m[1];
+  }
+  for (const m of s.matchAll(
+    /app\.use\(\s*"(\/[^"]*)"\s*,\s*require\("\.\/routes\/([\w-]+)"\)\s*\)/g)) {
+    base[m[2]] = m[1];
+  }
+  return base;
+}
+
+function escriturasSinPantalla() {
+  const front = textoDelFrontend();
+  const base = prefijos();
+  const sin = [];
+  let total = 0;
+
+  for (const f of fs.readdirSync(path.join(RAIZ, "routes")).filter(x => x.endsWith(".js"))) {
+    const nombre = f.replace(/\.js$/, "");
+    if (!base[nombre]) continue;
+    const t = fs.readFileSync(path.join(RAIZ, "routes", f), "utf8");
+    for (const m of t.matchAll(/^router\.(post|patch|put|delete)\(\s*"([^"]*)"/gm)) {
+      total++;
+      const ruta = (base[nombre] + m[2]).replace(/\/+$/, "") || base[nombre];
+      // El frontend arma las URL con plantilla, así que se busca el trozo
+      // estático de la ruta: todo lo que va antes del primer parámetro.
+      if (!front.includes(ruta.split("/:")[0])) {
+        sin.push(`${m[1].toUpperCase()} ${ruta}`);
+      }
+    }
+  }
+  return { sin: sin.sort(), total };
+}
+
+test("hay endpoints de escritura que medir, o el trinquete no mide nada", () => {
+  // Una lista vacía es también lo que devuelve un detector roto, y en este
+  // repositorio ya hubo dos de esos. La primera versión de este barrido daba
+  // «0 de 0» porque no resolvía el prefijo del servidor.
+  const { total } = escriturasSinPantalla();
+  assert.ok(total > 250,
+    `solo ${total} endpoints de escritura: el barrido dejó de resolver los ` +
+    `prefijos de server.js y pasaría sin medir nada`);
+});
+
+test("el detector reconoce una ruta sin pantalla y una con pantalla", () => {
+  const front = textoDelFrontend();
+  // Una que el frontend SÍ llama: si esto falla, el barrido no está leyendo el
+  // frontend y todo saldría como sin pantalla.
+  assert.ok(front.includes("/finance/summary"),
+    "el frontend llama a /finance/summary: el barrido tiene que verlo");
+  // Y una que no existe en ninguna parte.
+  assert.ok(!front.includes("/modulo/inventado/que/no/existe"));
+});
+
+test("la deuda de endpoints sin pantalla no crece", () => {
+  const { sin, total } = escriturasSinPantalla();
+
+  // Agrupado por módulo, que es como se planifica el trabajo de pantallas.
+  const porModulo = new Map();
+  for (const e of sin) {
+    const k = "/" + e.split(" ")[1].split("/")[1];
+    porModulo.set(k, (porModulo.get(k) || 0) + 1);
+  }
+  const detalle = [...porModulo.entries()].sort((a, b) => b[1] - a[1])
+    .map(([k, n]) => `${k} (${n})`).join(", ");
+
+  assert.ok(sin.length <= DEUDA_SIN_PANTALLA,
+    `la deuda de endpoints sin pantalla subió de ${DEUDA_SIN_PANTALLA} a ` +
+    `${sin.length} de ${total}. Alguien agregó lógica de escritura a la que un ` +
+    `usuario no puede llegar.\n\n` +
+    `Si es a propósito —el backend antes del frontend— suba el número de ` +
+    `DEUDA_SIN_PANTALLA en este archivo y diga en el commit qué pantalla falta. ` +
+    `Lo que no se puede es que crezca en silencio.\n\n` +
+    `Por módulo: ${detalle}\n\nTodos:\n  ${sin.join("\n  ")}`);
+
+  if (sin.length < DEUDA_SIN_PANTALLA) {
+    console.error(`[sin pantalla] la deuda bajó a ${sin.length}. Actualizar ` +
+      `DEUDA_SIN_PANTALLA en este archivo, o la bajada deja de protegerse.`);
+  }
+});
+
+test("el motor de documentos comerciales sigue sin pantalla, y queda dicho", () => {
+  // Esta prueba existe para que el hueco no se olvide. Es el peor de los 61:
+  // un motor de dinero completo, probado a fondo, inalcanzable desde la
+  // aplicación.
+  //
+  // Cuando se le haga la pantalla, esta prueba falla, y eso es la señal de que
+  // hay que quitarla y bajar el trinquete. Una prueba que celebra un hueco
+  // tiene que morir cuando el hueco se cierra.
+  const { sin } = escriturasSinPantalla();
+  const delMotor = sin.filter(e => e.includes("/finance/commercial-documents") ||
+                                   e.includes("/finance/legal-entities"));
+  assert.equal(delMotor.length, 4,
+    "Si este número cambió, o se construyó la pantalla del motor de documentos " +
+    "comerciales —entonces borre esta prueba y baje DEUDA_SIN_PANTALLA— o se " +
+    "agregaron endpoints nuevos igual de inalcanzables.\n\nHoy: " +
+    JSON.stringify(delMotor));
+});

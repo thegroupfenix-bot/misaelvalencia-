@@ -608,7 +608,7 @@ describe("una operación de varios pasos interrumpida a la mitad", () => {
   });
 
   test("aportar evidencia debería dejar línea en la bitácora del expediente",
-    { skip: "defecto 57 de la segunda pasada" }, async () => {
+    async () => {
       const op = await call("POST", "/operations-spine", { token: DIR.token, body: {
         operationKind: "IMPORTACION", clientName: "Rastro Completo SAS", product: "Urea" }});
       const e = db.prepare(`SELECT stage_code, evidence_kind FROM operation_evidence
