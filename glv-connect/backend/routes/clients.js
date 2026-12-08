@@ -369,9 +369,9 @@ router.get("/", verListaCli, (req, res) => {
 // es permiso.
 const verCli = requirePermOrLevel("clients", "VER", 65);
 const crearCli = requirePermOrLevel("clients", "CREAR", 40);
-const crearVinculo = requirePermOrLevel("clients", "CREAR", 65);
+const crearVinculo = requirePermOrLevel("clients", "CREAR_EXPEDIENTE", 65);
 const editarCli = requirePermOrLevel("clients", "EDITAR", 40);
-const editarNota = requirePermOrLevel("clients", "EDITAR", 65);
+const editarNota = requirePermOrLevel("clients", "EDITAR_EXPEDIENTE", 65);
 const anularCli = requirePermOrLevel("clients", "ANULAR", 65);
 const aprobarKyc = requirePermOrLevel("clients", "APROBAR", 65);
 

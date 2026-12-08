@@ -138,9 +138,9 @@ router.use(authenticate);
 //
 // POST /intake no se migra: entra por bridgeAuth, sin usuario del sistema.
 // Es la puerta publica del formulario y no hay a quien preguntarle funciones.
-const verLeads = requirePermOrLevel("quote-leads", "VER", 65);
-const verDetalle = requirePermOrLevel("quote-leads", "VER", 70);
-const editarLead = requirePermOrLevel("quote-leads", "EDITAR", 70);
+const verLeads = requirePermOrLevel("quote-leads", "VER_LEADS", 65);
+const verDetalle = requirePermOrLevel("quote-leads", "VER_DETALLE", 70);
+const editarLead = requirePermOrLevel("quote-leads", "EDITAR_ASIGNACION", 70);
 const notificar = requirePermOrLevel("quote-leads", "CREAR", 70);
 
 router.get("/leads", verLeads, (req, res) => {

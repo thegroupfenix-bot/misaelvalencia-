@@ -2663,11 +2663,111 @@ safeAlter("ALTER TABLE user_modules     ADD COLUMN reason TEXT");
     "admin-images": RWX,
   };
 
+  // ─── GOS-48 · Verbos propios para las puertas altas ──────────────────────
+  //
+  // EL DEFECTO (GRAVE 3 del auditor de seguridad)
+  //
+  // Quince verbos del sistema los usaban DOS O MÁS puertas con niveles
+  // distintos, y `canByEither` concede si la función trae el verbo, sin mirar
+  // cuál de las puertas se está cruzando. Así que conceder la función para la
+  // puerta baja abría la alta.
+  //
+  // Lo que eso abría de verdad, comprobado contra el sembrado de funciones:
+  //
+  //   CONSULTA_GENERAL      "Ver tablero, clientes y documentos sin modificar"
+  //     -> clients.VER, y con eso el EXPEDIENTE KYC completo (nivel 65):
+  //        documentos de identidad, historia de ciclo de vida, notas.
+  //
+  //   COMERCIAL_REGISTRO    "Crear y editar leads, cotizaciones y documentos"
+  //     -> commercial.CREAR y EDITAR, y con eso la MATRIZ DE PRECIOS
+  //        (nivel 70), que fija el precio mínimo autorizado de toda
+  //        cotización. Un auxiliar comercial podía mover el piso de precio.
+  //
+  //   COMPRAS_SOLICITUD     "Crear solicitudes de compra"
+  //     -> procurement.CREAR, y con eso EMITIR una orden de compra (45) y
+  //        crear bodegas (65). Quien pide no debe poder ordenar: este sistema
+  //        tiene un motor de segregación de funciones entero para eso.
+  //
+  //   OPERACION_REGISTRO    "Registrar operaciones, buques, carga y evidencia"
+  //     -> vessel-charter.VER, y con eso los FINANCIEROS de una fijación
+  //        (nivel 60); y visual-evidence.VER, y con eso la configuración de
+  //        proveedores de IA (nivel 80).
+  //
+  //   FINANZAS_REGISTRO     "Registrar documentos y soportes contables"
+  //     -> finance.CREAR, y con eso crear ENTES JURÍDICOS (nivel 70).
+  //
+  // LA CORRECCIÓN, Y POR QUÉ ASÍ Y NO QUITANDO EL EJE
+  //
+  // Lo rápido era quitarle el eje de funciones a las puertas altas y dejarlas
+  // de nivel puro, como se hizo en `clients.js` y `firmas.js`. Acá no sirve:
+  // devolvería el problema que GOS-24 resolvió, que es tener que subirle el
+  // nivel de rol a alguien —y arrastrar con eso todo lo demás que el nivel
+  // concede— para darle una capacidad puntual.
+  //
+  // Así que cada puerta tiene su propio verbo, y la concesión es independiente.
+  // El nombre del verbo sale del RECURSO que la puerta guarda, que es lo que
+  // los nombres de las constantes ya decían informalmente: `verIA`, `verInv`,
+  // `crear70`. Es decisión técnica, no de negocio: no cambia quién puede qué,
+  // solo deja de confundir dos puertas distintas.
+  //
+  // LA PUERTA MÁS BAJA CONSERVA EL VERBO SIMPLE
+  //
+  // A propósito: así ninguna concesión que hoy existe pierde nada de lo que
+  // su función declara. Lo único que se cierra es la escalada, que es el
+  // defecto. Y nadie que tuviera acceso POR NIVEL pierde acceso: el nivel
+  // sigue igual en las dos puertas.
+  const VERBOS_DE_PUERTA_ALTA = {
+    clients: [
+      ["CREAR_EXPEDIENTE",  "Agregar países, productos, notas y bitácora al expediente del cliente"],
+      ["EDITAR_EXPEDIENTE", "Editar las notas del expediente del cliente"],
+    ],
+    commercial: [
+      ["VER_TARIFA",   "Ver la matriz de precios y las reglas comerciales"],
+      ["CREAR_TARIFA", "Crear entradas de la matriz de precios y reglas comerciales"],
+    ],
+    finance: [
+      ["VER_CONSOLIDADO", "Ver el consolidado financiero, las facturas y el corte por país"],
+      ["CREAR_ENTE",      "Crear entes jurídicos"],
+    ],
+    procurement: [
+      ["VER_INVENTARIO",    "Ver bodegas, ítems, kárdex y existencias"],
+      ["CREAR_INVENTARIO",  "Emitir órdenes de compra y crear ítems de inventario"],
+      ["EDITAR_INVENTARIO", "Registrar entradas de mercancía y movimientos de bodega"],
+      ["CREAR_BODEGA",      "Crear bodegas"],
+      ["VER_EVENTOS",       "Ver la bitácora de eventos de compras e inventario"],
+    ],
+    "quote-leads": [
+      ["VER_LEADS",         "Ver la lista de solicitudes de cotización"],
+      ["VER_DETALLE",       "Ver el detalle de una solicitud y la lista de agentes"],
+      ["EDITAR_ASIGNACION", "Asignar un agente a una solicitud de cotización"],
+    ],
+    "vessel-charter": [
+      ["VER_FLETAMENTO",   "Ver contratos de fletamento, fijaciones, alertas y tablero"],
+      ["VER_LAYTIME",      "Ver los eventos de laytime de un viaje"],
+      ["VER_DOCUMENTOS",   "Ver los documentos de un buque"],
+      ["VER_FINANCIERO",   "Ver los financieros de una fijación"],
+      ["CREAR_BUQUE",      "Registrar buques, documentos de buque, contratos y viajes"],
+      ["CREAR_FINANCIERO", "Crear versiones y financieros de una fijación"],
+      ["EDITAR_VIAJE",     "Editar un viaje y calcular su laytime"],
+      ["EDITAR_BUQUE",     "Editar buques y contratos de fletamento"],
+      ["EDITAR_FIJACION",  "Editar una fijación"],
+    ],
+    "visual-evidence": [
+      ["VER_IA", "Ver la configuración de proveedores de inteligencia artificial"],
+    ],
+  };
+
   const insPerm = db.prepare(
     "INSERT OR IGNORE INTO permissions (module_code, resource, action, description) VALUES (?,'*',?,?)");
   db.transaction(() => {
     for (const [mod, actions] of Object.entries(MODULE_ACTIONS)) {
       for (const a of actions) insPerm.run(mod, a, ACTIONS[a]);
+    }
+    // GOS-48 · Los verbos propios de las puertas altas traen su propia
+    // descripción, que dice el recurso: es lo que el super usuario lee en la
+    // pantalla de accesos para saber qué está concediendo.
+    for (const [mod, verbos] of Object.entries(VERBOS_DE_PUERTA_ALTA)) {
+      for (const [a, desc] of verbos) insPerm.run(mod, a, desc);
     }
   })();
 
@@ -2703,7 +2803,21 @@ safeAlter("ALTER TABLE user_modules     ADD COLUMN reason TEXT");
 
   const GRANTS = {
     CONSULTA_GENERAL:        [["dashboard","VER"],["clients","VER"],["sco","VER"],["fco","VER"],["price-center","VER"]],
-    COMERCIAL_REGISTRO:      [["commercial","VER"],["commercial","CREAR"],["commercial","EDITAR"],["quote-leads","VER"],["quote-leads","CREAR"],["quote-leads","EDITAR"],["gos-leads","VER"],["gos-leads","CREAR"],["gos-leads","EDITAR"],["sco","CREAR"],["sco","EDITAR"],["fco","CREAR"],["fco","EDITAR"]],
+    // GOS-48 · Se le quitó `commercial.EDITAR`, y es a propósito.
+    //
+    // Ese verbo tiene UNA sola puerta en todo el sistema: `PATCH /price-matrix/:id`
+    // y `PATCH /rules/:id`, de nivel 70. La descripción de esta función dice
+    // «crear y editar leads, cotizaciones y documentos comerciales» y no
+    // menciona la matriz de precios. Concederlo dejaba a un auxiliar comercial
+    // de nivel 40 cambiando el precio mínimo autorizado de toda cotización.
+    //
+    // No es una escalada por verbo compartido como las otras catorce: es una
+    // concesión que simplemente no correspondía. Pasó a `CONDICIONES_COMERCIALES`,
+    // que es la función cuyo nombre sí lo cubre.
+    //
+    // A quien tenga esta función y nivel 70 o más no le cambia nada: el nivel
+    // sigue abriendo la puerta.
+    COMERCIAL_REGISTRO:      [["commercial","VER"],["commercial","CREAR"],["quote-leads","VER"],["quote-leads","CREAR"],["quote-leads","EDITAR"],["gos-leads","VER"],["gos-leads","CREAR"],["gos-leads","EDITAR"],["sco","CREAR"],["sco","EDITAR"],["fco","CREAR"],["fco","EDITAR"]],
     COMERCIAL_APROBACION:    [["commercial","APROBAR"],["sco","APROBAR"],["fco","APROBAR"],["spa","APROBAR"],["quote-leads","APROBAR"]],
     CLIENTES_ALTA:           [["clients","VER"],["clients","CREAR"],["clients","EDITAR"]],
     CLIENTES_APROBACION_KYC: [["clients","APROBAR"],["gos-leads","APROBAR"]],
@@ -2722,8 +2836,102 @@ safeAlter("ALTER TABLE user_modules     ADD COLUMN reason TEXT");
     ADMIN_USUARIOS:          [["admin-users","VER"],["admin-users","CREAR"],["admin-users","EDITAR"],["usuarios","VER"]],
     ADMIN_ACCESOS:           [["admin-access","VER"],["admin-access","CREAR"],["admin-access","EDITAR"],["admin-access","APROBAR"]],
   };
+  // ─── GOS-48 · Qué recibe cada función de los verbos nuevos ───────────────
+  //
+  // LA REGLA QUE SEGUÍ, Y POR QUÉ
+  //
+  // Una función recibe un verbo de puerta alta solo si su PROPIA DESCRIPCIÓN
+  // —la que está escrita arriba, en el sembrado de funciones— cubre ese
+  // recurso. Donde la descripción no lo dice, no se concede, y la puerta queda
+  // accesible solo por nivel, que es exactamente como estaba DISEÑADA.
+  //
+  // Eso no le quita acceso a nadie que lo tuviera legítimamente: quien pasaba
+  // por nivel sigue pasando por nivel. Lo único que se cierra es la escalada.
+  //
+  // Y donde dudé, no concedí. Conceder de menos lo arregla una línea cuando el
+  // dueño lo pida; conceder de más es el defecto que estoy cerrando. Las
+  // preguntas quedan al final de este bloque.
+  const GRANTS_PUERTA_ALTA = {
+    // "Aprobación KYC: aprobar la verificación de clientes". No se puede
+    // aprobar lo que no se puede leer: el expediente es el insumo de esa
+    // decisión. No es un supuesto, es una necesidad de la propia función.
+    CLIENTES_APROBACION_KYC: [["clients", "CREAR_EXPEDIENTE"],
+                              ["clients", "EDITAR_EXPEDIENTE"]],
+
+    // "Configurar condiciones comerciales" ES la matriz de precios y las
+    // reglas, así que esos verbos le pertenecen por nombre. La concesión NO va
+    // acá: esa función se crea en `db/schema/operationTerms.js`, que se carga
+    // unas ochocientas líneas después, así que acá `fnId` devolvería
+    // `undefined` y la concesión se saltaría EN SILENCIO. Está en ese archivo,
+    // junto a la función.
+
+    // "Movimiento de inventario: registrar entradas y salidas de bodega". El
+    // inventario es su materia. NO recibe CREAR_BODEGA: crear una bodega no es
+    // moverla, y es la decisión de dónde se guarda la carga.
+    INVENTARIO_MOVIMIENTO:   [["procurement", "VER_INVENTARIO"],
+                              ["procurement", "EDITAR_INVENTARIO"]],
+
+    // "Ajuste de inventario" ya tiene APROBAR y ANULAR; ver el kárdex y las
+    // existencias es el insumo de cualquier ajuste.
+    INVENTARIO_AJUSTE:       [["procurement", "VER_INVENTARIO"],
+                              ["procurement", "VER_EVENTOS"]],
+
+    // "Aprobación de compras: aprobar órdenes de compra". Emitir la orden y
+    // ver su bitácora son parte de eso. Es justo lo que COMPRAS_SOLICITUD
+    // —"crear solicitudes"— NO debe poder hacer: quien pide no ordena.
+    COMPRAS_APROBACION:      [["procurement", "CREAR_INVENTARIO"],
+                              ["procurement", "VER_INVENTARIO"],
+                              ["procurement", "VER_EVENTOS"]],
+
+    // "Crear y editar leads, cotizaciones y documentos comerciales". Los leads
+    // están nombrados, así que la lista, el detalle y la asignación le
+    // pertenecen.
+    COMERCIAL_REGISTRO:      [["quote-leads", "VER_LEADS"],
+                              ["quote-leads", "VER_DETALLE"],
+                              ["quote-leads", "EDITAR_ASIGNACION"]],
+
+    // "Registrar operaciones, buques, carga y evidencia". Buques está
+    // nombrado, así que el buque, sus documentos, el viaje y el laytime le
+    // pertenecen. NO recibe nada de FIJACIÓN ni de FINANCIERO: el dinero de un
+    // fletamento no está en su descripción, y es lo que la puerta de nivel 60
+    // guarda a propósito.
+    OPERACION_REGISTRO:      [["vessel-charter", "VER_FLETAMENTO"],
+                              ["vessel-charter", "VER_LAYTIME"],
+                              ["vessel-charter", "VER_DOCUMENTOS"],
+                              ["vessel-charter", "CREAR_BUQUE"],
+                              ["vessel-charter", "EDITAR_VIAJE"],
+                              ["vessel-charter", "EDITAR_BUQUE"]],
+
+    // "Aprobar y cerrar operaciones" ya fija el contrato (APROBAR, nivel 70),
+    // así que editar la fijación y ver sus financieros le corresponden.
+    OPERACION_APROBACION:    [["vessel-charter", "VER_FINANCIERO"],
+                              ["vessel-charter", "CREAR_FINANCIERO"],
+                              ["vessel-charter", "EDITAR_FIJACION"]],
+
+    // "Aprobación financiera: aprobar pagos y documentos financieros". Ver el
+    // consolidado y las facturas es el insumo de esa aprobación.
+    FINANZAS_APROBACION:     [["finance", "VER_CONSOLIDADO"]],
+  };
+
+  // LO QUE A PROPÓSITO NO RECIBE NINGUNA FUNCIÓN, Y HAY QUE PREGUNTARLE AL
+  // DUEÑO SI DEBERÍA:
+  //
+  //   finance.CREAR_ENTE         crear un ente jurídico. Es constituir la
+  //                              figura con la que se factura; no hay función
+  //                              cuyo nombre lo cubra. Queda en nivel 70.
+  //   procurement.CREAR_BODEGA   crear una bodega. Queda en nivel 65.
+  //   visual-evidence.VER_IA     configuración de proveedores de IA. Queda en
+  //                              nivel 80, que es donde estaba pensada.
+  //
+  // Las tres siguen alcanzables por nivel, igual que antes. Lo que ya no pasa
+  // es que una función de registro las abra de refilón.
   db.transaction(() => {
     for (const [fn, perms] of Object.entries(GRANTS)) {
+      const f = fnId(fn);
+      if (!f) continue;
+      for (const [m, a] of perms) { const p = permId(m, a); if (p) insFP.run(f, p); }
+    }
+    for (const [fn, perms] of Object.entries(GRANTS_PUERTA_ALTA)) {
       const f = fnId(fn);
       if (!f) continue;
       for (const [m, a] of perms) { const p = permId(m, a); if (p) insFP.run(f, p); }

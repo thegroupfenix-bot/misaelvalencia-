@@ -72,10 +72,10 @@ function nextQuoteNumber() {
 // Aprobar y rechazar comparten la accion APROBAR: decidir es una sola
 // responsabilidad, y el sentido de la decision no cambia quien puede
 // tomarla.
-const verCom = requirePermOrLevel("commercial", "VER", 40);
+const verCom = requirePermOrLevel("commercial", "VER_TARIFA", 40);
 const ver20 = requirePermOrLevel("commercial", "VER", 20);
 const crear40 = requirePermOrLevel("commercial", "CREAR", 40);
-const crear70 = requirePermOrLevel("commercial", "CREAR", 70);
+const crear70 = requirePermOrLevel("commercial", "CREAR_TARIFA", 70);
 const editar70 = requirePermOrLevel("commercial", "EDITAR", 70);
 const aprobar = requirePermOrLevel("commercial", "APROBAR", 70);
 

@@ -25,10 +25,10 @@ const INCOTERMS = new Set(["EXW", "FCA", "FAS", "FOB", "CFR", "CIF", "CPT", "CIP
 
 // GOS-24 · Las guardas de endpoint pasan al eje aditivo, con sus niveles
 // conservados. Ver la tabla y el motivo en db/schema/permissionAxis.js.
-const verFin    = requirePermOrLevel("finance", "VER",     60);
+const verFin    = requirePermOrLevel("finance", "VER_CONSOLIDADO",     60);
 const verBasico = requirePermOrLevel("finance", "VER",     42);
 const crearDoc  = requirePermOrLevel("finance", "CREAR",   42);
-const crearEnte = requirePermOrLevel("finance", "CREAR",   70);
+const crearEnte = requirePermOrLevel("finance", "CREAR_ENTE",   70);
 const emitir    = requirePermOrLevel("finance", "APROBAR", 60);
 const anular    = requirePermOrLevel("finance", "ANULAR",  60);
 

@@ -212,12 +212,12 @@ function currentUnitCost(itemId, warehouseId) {
 const verCompra    = requirePermOrLevel("procurement", "VER",     40);
 const crearCompra  = requirePermOrLevel("procurement", "CREAR",   40);
 const editarCompra = requirePermOrLevel("procurement", "EDITAR",  40);
-const verInv       = requirePermOrLevel("procurement", "VER",     45);
-const crearInv     = requirePermOrLevel("procurement", "CREAR",   45);
-const editarInv    = requirePermOrLevel("procurement", "EDITAR",  45);
+const verInv       = requirePermOrLevel("procurement", "VER_INVENTARIO",     45);
+const crearInv     = requirePermOrLevel("procurement", "CREAR_INVENTARIO",   45);
+const editarInv    = requirePermOrLevel("procurement", "EDITAR_INVENTARIO",  45);
 const aprobar      = requirePermOrLevel("procurement", "APROBAR", 65);
-const crear65      = requirePermOrLevel("procurement", "CREAR",   65);
-const verEventos   = requirePermOrLevel("procurement", "VER",     55);
+const crear65      = requirePermOrLevel("procurement", "CREAR_BODEGA",   65);
+const verEventos   = requirePermOrLevel("procurement", "VER_EVENTOS",     55);
 
 router.get("/requests", verCompra, (_req, res) => {
   const rows = db.prepare(`SELECT r.*,u.name requested_name,a.name approved_name,

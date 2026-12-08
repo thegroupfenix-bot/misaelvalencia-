@@ -168,17 +168,17 @@ function calculateLaytime(voyageId) {
 // comprometer plata. El nivel 70 se conserva igual, asi que nadie pierde
 // nada; lo que cambia es que ahora se puede separar.
 const ver20 = requirePermOrLevel("vessel-charter", "VER", 20);
-const ver40 = requirePermOrLevel("vessel-charter", "VER", 40);
-const ver42 = requirePermOrLevel("vessel-charter", "VER", 42);
-const ver45 = requirePermOrLevel("vessel-charter", "VER", 45);
-const ver60 = requirePermOrLevel("vessel-charter", "VER", 60);
+const ver40 = requirePermOrLevel("vessel-charter", "VER_FLETAMENTO", 40);
+const ver42 = requirePermOrLevel("vessel-charter", "VER_LAYTIME", 42);
+const ver45 = requirePermOrLevel("vessel-charter", "VER_DOCUMENTOS", 45);
+const ver60 = requirePermOrLevel("vessel-charter", "VER_FINANCIERO", 60);
 const crear42 = requirePermOrLevel("vessel-charter", "CREAR", 42);
-const crear45 = requirePermOrLevel("vessel-charter", "CREAR", 45);
-const crear60 = requirePermOrLevel("vessel-charter", "CREAR", 60);
+const crear45 = requirePermOrLevel("vessel-charter", "CREAR_BUQUE", 45);
+const crear60 = requirePermOrLevel("vessel-charter", "CREAR_FINANCIERO", 60);
 const editar40 = requirePermOrLevel("vessel-charter", "EDITAR", 40);
-const editar42 = requirePermOrLevel("vessel-charter", "EDITAR", 42);
-const editar45 = requirePermOrLevel("vessel-charter", "EDITAR", 45);
-const editar60 = requirePermOrLevel("vessel-charter", "EDITAR", 60);
+const editar42 = requirePermOrLevel("vessel-charter", "EDITAR_VIAJE", 42);
+const editar45 = requirePermOrLevel("vessel-charter", "EDITAR_BUQUE", 45);
+const editar60 = requirePermOrLevel("vessel-charter", "EDITAR_FIJACION", 60);
 const fijar = requirePermOrLevel("vessel-charter", "APROBAR", 70);
 
 router.get("/vessels", ver20, (req, res) => {

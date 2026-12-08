@@ -146,7 +146,22 @@ module.exports = function operationTermsSchema(db, safeAlter) {
     const insFp = db.prepare(
       "INSERT OR IGNORE INTO function_permissions (function_id,permission_id) VALUES (?,?)");
     if (f) {
-      for (const accion of ["VER", "APROBAR"]) {
+      // GOS-48 · Se agregan los verbos de la MATRIZ DE PRECIOS.
+      //
+      // «Configurar condiciones comerciales» es exactamente eso: la matriz y
+      // las reglas. Antes esos endpoints —nivel 70— los abría de refilón
+      // `COMERCIAL_REGISTRO`, cuya descripción dice «crear y editar leads,
+      // cotizaciones y documentos comerciales» y no menciona la matriz. Un
+      // auxiliar comercial podía mover el precio mínimo autorizado de toda
+      // cotización del sistema.
+      //
+      // La concesión va ACÁ y no en el bloque de GRANTS de `db/database.js`
+      // porque esta función se crea en este archivo, que se carga unas
+      // ochocientas líneas después: allá `fnId` habría devuelto `undefined` y
+      // la concesión se habría saltado EN SILENCIO, que es el peor resultado
+      // posible —parecería concedida y no lo estaría—.
+      for (const accion of ["VER", "APROBAR", "EDITAR",
+                            "VER_TARIFA", "CREAR_TARIFA"]) {
         const pid = db.prepare(
           "SELECT id FROM permissions WHERE module_code='commercial' AND action=?").get(accion)?.id;
         if (pid) insFp.run(f, pid);

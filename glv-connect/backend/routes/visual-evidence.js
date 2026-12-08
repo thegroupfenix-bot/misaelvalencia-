@@ -122,7 +122,7 @@ const verVe = requirePermOrLevel("visual-evidence", "VER", 40);
 const crearVe = requirePermOrLevel("visual-evidence", "CREAR", 40);
 const editarVe = requirePermOrLevel("visual-evidence", "EDITAR", 40);
 const revisar = requirePermOrLevel("visual-evidence", "APROBAR", 55);
-const verIA = requirePermOrLevel("visual-evidence", "VER", 80);
+const verIA = requirePermOrLevel("visual-evidence", "VER_IA", 80);
 
 router.post("/zones", crearVe, (req, res) => {
   const user = req.user;
