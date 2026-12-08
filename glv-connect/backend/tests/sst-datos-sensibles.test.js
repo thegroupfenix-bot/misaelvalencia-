@@ -356,3 +356,141 @@ test("la bitácora del FURAT guarda la referencia y NO los datos de la persona",
       `la bitácora guardó un dato personal de la persona lesionada: ${dato}`);
   }
 });
+
+// ─── GOS-55 · La acción correctiva tiene que tener dueño ────────────────────
+//
+// EL DEFECTO
+//
+// `sst_incidents.finding_id` y `sst_inspection_items.finding_id` existen, con
+// su clave externa a `mg_findings`, y NADIE las escribía: `grep "finding_id"`
+// sobre routes/ y services/ daba cero.
+//
+// La investigación de un accidente guarda causas y acciones como TEXTO LIBRE y
+// pone el estado en INVESTIGADO. Y ahí se acaba: esa acción no tiene
+// responsable, no tiene plazo y nadie verifica que sirvió.
+//
+// `mg_findings` existe precisamente para eso, y `closeFinding` se niega a
+// cerrar un hallazgo sin causa raíz, acción y verificación de eficacia. La
+// columna que une las dos cosas estaba puesta y vacía.
+//
+// La cadena era: accidente -> investigación -> prosa. Lo que la norma pide es
+// accidente -> investigación -> acción con dueño y plazo -> verificación.
+
+function hallazgo(codigo) {
+  return db.prepare(`INSERT INTO mg_findings
+    (finding_code, source, finding_type, description, status)
+    VALUES (?, 'SST', 'NC_MENOR', 'Acción correctiva del accidente', 'ABIERTO')`)
+    .run(codigo).lastInsertRowid;
+}
+
+test("GOS-55: investigar sin hallazgo avisa de que la acción no tiene dueño", async () => {
+  const id = await accidente("2026-11-28");
+  const r = await call("PATCH", `/sst/incidents/${id}/investigate`, {
+    immediate_causes: "Piso mojado sin señalizar",
+    basic_causes: "No hay inspección de orden y aseo en el turno de la noche",
+    actions: "Implementar ronda de aseo nocturna",
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.match(r.body.aviso, /no tiene responsable ni plazo/i,
+    "sin hallazgo la acción correctiva es texto: nadie la debe ni la vence");
+
+  // La investigación SÍ queda registrada: no se bloquea por el aviso.
+  const fila = db.prepare("SELECT status, actions FROM sst_incidents WHERE id = ?").get(id);
+  assert.equal(fila.status, "INVESTIGADO");
+  assert.equal(fila.actions, "Implementar ronda de aseo nocturna");
+});
+
+test("ligar el hallazgo le da dueño y plazo a la acción, y el aviso desaparece", async () => {
+  const id = await accidente("2026-11-27");
+  const h = hallazgo("HAL-SST-001");
+
+  const lig = await call("PATCH", `/sst/incidents/${id}/finding`, { finding_id: h });
+  assert.equal(lig.status, 200, JSON.stringify(lig.body));
+  assert.equal(lig.body.finding_code, "HAL-SST-001");
+  assert.equal(db.prepare("SELECT finding_id FROM sst_incidents WHERE id = ?").get(id)
+                 .finding_id, h);
+
+  // Y ahora investigar no avisa: la acción ya tiene dónde vivir.
+  const r = await call("PATCH", `/sst/incidents/${id}/investigate`, {
+    immediate_causes: "c", basic_causes: "b", actions: "a" });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.aviso, undefined,
+    "un aviso que sale siempre se aprende a ignorar: con el hallazgo ligado no hay nada que avisar");
+});
+
+test("un hallazgo que no existe no se liga", async () => {
+  const id = await accidente("2026-11-26");
+  const r = await call("PATCH", `/sst/incidents/${id}/finding`, { finding_id: 999999 });
+  assert.equal(r.status, 400);
+  assert.equal(r.body.error, "HALLAZGO_NO_EXISTE");
+  assert.equal(db.prepare("SELECT finding_id FROM sst_incidents WHERE id = ?").get(id)
+                 .finding_id, null);
+
+  // Y sin decir cuál, tampoco.
+  const sin = await call("PATCH", `/sst/incidents/${id}/finding`, {});
+  assert.equal(sin.body.error, "FINDING_ID_REQUERIDO");
+});
+
+test("un accidente ya ligado no se repunta a otro hallazgo", async () => {
+  // Cambiarlo dejaría al primer hallazgo sin el hecho que lo originó. Si la
+  // acción correctiva cambió, eso se registra EN el hallazgo, que para eso
+  // tiene causa raíz y verificación de eficacia.
+  const id = await accidente("2026-11-24");
+  const a = hallazgo("HAL-SST-A");
+  const b = hallazgo("HAL-SST-B");
+  await call("PATCH", `/sst/incidents/${id}/finding`, { finding_id: a });
+
+  const r = await call("PATCH", `/sst/incidents/${id}/finding`, { finding_id: b });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.error, "YA_TIENE_HALLAZGO");
+  assert.equal(r.body.finding_code, "HAL-SST-A");
+  assert.equal(db.prepare("SELECT finding_id FROM sst_incidents WHERE id = ?").get(id)
+                 .finding_id, a, "conserva el primero");
+
+  // Ligarlo al MISMO no es un error: es idempotente.
+  assert.equal((await call("PATCH", `/sst/incidents/${id}/finding`,
+    { finding_id: a })).status, 200);
+});
+
+test("los accidentes investigados sin hallazgo se pueden listar", async () => {
+  // La pregunta que hace quien responde por el sistema de gestión ante una
+  // auditoría, y que no se podía hacer.
+  const huerfano = await accidente("2026-11-23");
+  await call("PATCH", `/sst/incidents/${huerfano}/investigate`, {
+    immediate_causes: "c", basic_causes: "b", actions: "queda en prosa" });
+
+  const conDueno = await accidente("2026-11-22");
+  await call("PATCH", `/sst/incidents/${conDueno}/finding`,
+    { finding_id: hallazgo("HAL-SST-C") });
+  await call("PATCH", `/sst/incidents/${conDueno}/investigate`, {
+    immediate_causes: "c", basic_causes: "b", actions: "con dueño" });
+
+  const r = await call("GET", "/sst/incidents/sin-hallazgo");
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const ids = r.body.pendientes.map(p => p.id);
+  assert.ok(ids.includes(huerfano), "el que no tiene dueño tiene que salir");
+  assert.ok(!ids.includes(conDueno), "y el que sí lo tiene, no");
+
+  // Y trae qué hacer, con la ruta exacta: el aviso sirve si dice el siguiente paso.
+  const p = r.body.pendientes.find(x => x.id === huerfano);
+  assert.match(p.nota, /responsable ni plazo/i);
+  assert.match(p.nota, new RegExp(`/sst/incidents/${huerfano}/finding`));
+});
+
+test("un ítem de inspección también puede ligar su hallazgo", async () => {
+  // La misma columna vacía estaba en sst_inspection_items, y se arregla con el
+  // mismo ayudante: una inspección que encuentra algo y no genera hallazgo deja
+  // el hallazgo en el papel de la inspección y en ninguna parte más.
+  const insp = db.prepare(`INSERT INTO sst_inspections
+    (inspection_code, inspection_type, performed_at)
+    VALUES ('INS-SST-1', 'LOCATIVA', '2026-11-20')`).run().lastInsertRowid;
+  const item = db.prepare(`INSERT INTO sst_inspection_items
+    (inspection_id, item, result) VALUES (?, 'Extintores vigentes', 'NO_CONFORME')`)
+    .run(insp).lastInsertRowid;
+
+  const h = hallazgo("HAL-SST-INSP");
+  const r = await call("PATCH", `/sst/inspection-items/${item}/finding`, { finding_id: h });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(db.prepare("SELECT finding_id FROM sst_inspection_items WHERE id = ?")
+                 .get(item).finding_id, h);
+});

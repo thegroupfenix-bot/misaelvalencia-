@@ -58,7 +58,19 @@ const FRONT = path.join(RAIZ, "..", "frontend", "src");
 
 // Medido el 2026-12-08. Si baja, se actualiza el número —y la bajada queda
 // protegida—. Si sube, alguien agregó lógica a la que no se puede llegar.
-const DEUDA_SIN_PANTALLA = 61;
+//
+// 61 -> 63 en GOS-55, y el trinquete me cazó a MÍ un commit después de
+// construirlo. Las dos nuevas son:
+//
+//   PATCH /sst/incidents/:id/finding          ligar el accidente a su hallazgo
+//   PATCH /sst/inspection-items/:id/finding   lo mismo para un ítem de inspección
+//
+// Cierran un defecto real —la acción correctiva de un accidente no tenía
+// responsable ni plazo porque `finding_id` no lo escribía nadie— y no tienen
+// pantalla. Subir el número es el procedimiento que este archivo manda, y
+// decir cuáles son es la mitad que importa: un trinquete que se sube en
+// silencio es un trinquete que no sirve.
+const DEUDA_SIN_PANTALLA = 63;
 
 function textoDelFrontend() {
   let t = "";

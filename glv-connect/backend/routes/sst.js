@@ -380,8 +380,95 @@ router.post("/incidents", requirePerm(M, "CREAR"), (req, res) => {
   }
 });
 
+// ─── GOS-55 · La acción correctiva tiene que tener dueño ────────────────────
+//
+// EL DEFECTO
+//
+// `sst_incidents.finding_id` y `sst_inspection_items.finding_id` existen, con
+// su clave externa a `mg_findings`, y NADIE las escribía: `grep "finding_id"`
+// sobre `routes/` y `services/` daba cero.
+//
+// La investigación de un accidente guarda las causas y las acciones como TEXTO
+// LIBRE y pone el estado en INVESTIGADO. Y ahí se acaba: esa acción no tiene
+// responsable, no tiene plazo y nadie verifica que sirvió.
+//
+// `mg_findings` existe precisamente para eso —responsable, plazo, causa raíz y
+// verificación de eficacia, y `closeFinding` se niega a cerrar sin las tres—
+// y la columna que une las dos cosas estaba puesta y vacía.
+//
+// Así que la cadena era: accidente -> investigación -> prosa. Lo que la norma
+// pide es accidente -> investigación -> acción correctiva con dueño y plazo ->
+// verificación. El eslabón que faltaba es el que convierte una promesa en una
+// obligación de alguien.
+//
+// POR QUÉ NO CREO EL HALLAZGO SOLO
+//
+// Lo mismo que con la no conformidad de auditoría: quién queda responsable y
+// con qué plazo es una decisión que nadie me dio, y un hallazgo creado por la
+// máquina sin responsable es un hallazgo que nadie cierra. Se avisa, se deja
+// con qué prellenar la pantalla, y la persona lo levanta.
+function ligarHallazgo(tabla, idColumna) {
+  return (req, res) => {
+    const fila = db.prepare(`SELECT id, finding_id FROM ${tabla} WHERE id = ?`)
+      .get(req.params[idColumna]);
+    if (!fila) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+
+    const findingId = Number(req.body?.finding_id ?? req.body?.findingId);
+    if (!findingId) {
+      return bad(res, "FINDING_ID_REQUERIDO",
+        { detail: "Hay que decir qué hallazgo recoge la acción correctiva. " +
+                  "Sin hallazgo la acción no tiene responsable ni plazo." });
+    }
+
+    const h = db.prepare("SELECT id, finding_code, status FROM mg_findings WHERE id = ?")
+      .get(findingId);
+    if (!h) {
+      return bad(res, "HALLAZGO_NO_EXISTE",
+        { detail: `No existe el hallazgo ${findingId}. Levántelo primero en ` +
+                  `gestión, con responsable y plazo.` });
+    }
+
+    if (fila.finding_id && fila.finding_id !== findingId) {
+      const previo = db.prepare("SELECT finding_code FROM mg_findings WHERE id = ?")
+        .get(fila.finding_id);
+      return res.status(409).json({ ok: false, error: "YA_TIENE_HALLAZGO",
+        finding_id: fila.finding_id, finding_code: previo?.finding_code ?? null,
+        detail: `Ya está ligado al hallazgo ${previo?.finding_code ?? fila.finding_id}. ` +
+                `Cambiarlo dejaría al primero sin el hecho que lo originó: si la ` +
+                `acción correctiva cambió, eso se registra EN el hallazgo.` });
+    }
+
+    db.prepare(`UPDATE ${tabla} SET finding_id = ? WHERE id = ?`).run(findingId, fila.id);
+    audit(req, "SST_HALLAZGO_LIGADO", tabla, fila.id,
+      { finding_id: findingId, finding_code: h.finding_code });
+    return ok(res, { id: fila.id, finding_id: findingId, finding_code: h.finding_code });
+  };
+}
+
+router.patch("/incidents/:id/finding", requirePerm(M, "EDITAR"),
+             ligarHallazgo("sst_incidents", "id"));
+router.patch("/inspection-items/:id/finding", requirePerm(M, "EDITAR"),
+             ligarHallazgo("sst_inspection_items", "id"));
+
+// Los accidentes investigados cuya acción correctiva no tiene dueño. Es la
+// pregunta que hace quien responde por el sistema de gestión ante una
+// auditoría, y no se podía hacer.
+router.get("/incidents/sin-hallazgo", requirePerm(M, "VER"), (_req, res) => {
+  const filas = db.prepare(`SELECT id, incident_code, incident_type, occurred_at,
+      investigated_at, actions
+     FROM sst_incidents
+    WHERE investigated_at IS NOT NULL AND finding_id IS NULL
+    ORDER BY occurred_at`).all();
+  return ok(res, { pendientes: filas.map(f => ({
+    ...f,
+    nota: "La acción correctiva está escrita y no tiene responsable ni plazo. " +
+          "Levante el hallazgo en gestión y lígelo con " +
+          "PATCH /sst/incidents/" + f.id + "/finding.",
+  })) });
+});
+
 router.patch("/incidents/:id/investigate", requirePerm(M, "EDITAR"), (req, res) => {
-  const i = db.prepare("SELECT id FROM sst_incidents WHERE id = ?").get(req.params.id);
+  const i = db.prepare("SELECT id, finding_id FROM sst_incidents WHERE id = ?").get(req.params.id);
   if (!i) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
   const b = req.body || {};
   if (!b.immediate_causes) return bad(res, "IMMEDIATE_CAUSES_REQUIRED");
@@ -391,6 +478,20 @@ router.patch("/incidents/:id/investigate", requirePerm(M, "EDITAR"), (req, res) 
     immediate_causes = ?, basic_causes = ?, method = ?, actions = ?, status = 'INVESTIGADO'
     WHERE id = ?`).run(b.immediate_causes, b.basic_causes, b.method ?? null, b.actions, i.id);
   audit(req, "SST_INCIDENT_INVESTIGATE", "sst_incident", i.id, {});
+
+  // GOS-55 · Si la acción no está ligada a un hallazgo, se dice.
+  //
+  // Sin esto, la investigación queda "completa" con una acción que es prosa:
+  // nadie la debe, nadie la vence y nadie verifica que sirvió. La norma pide
+  // acción correctiva con responsable, plazo y verificación de eficacia, y eso
+  // vive en `mg_findings`.
+  if (!i.finding_id) {
+    return ok(res, { aviso:
+      "La investigación quedó registrada, pero la acción correctiva NO tiene " +
+      "responsable ni plazo: es texto. Levante el hallazgo en gestión y lígelo " +
+      `con PATCH /sst/incidents/${i.id}/finding, o ante una auditoría la acción ` +
+      "no se puede demostrar." });
+  }
   return ok(res);
 });
 
