@@ -59,6 +59,9 @@ export function DocumentosComerciales() {
 
   // El formulario.
   const [tipo, setTipo] = useState("PROFORMA");
+  // GOS-96 · «Así no emitimos factura final para los anticipos: emitimos
+  // proforma» (respuesta 17).
+  const [proposito, setProposito] = useState("VENTA");
   const [idioma, setIdioma] = useState("es");
   const [moneda, setMoneda] = useState("USD");
   const [entidad, setEntidad] = useState("");
@@ -66,6 +69,12 @@ export function DocumentosComerciales() {
   const [incoterm, setIncoterm] = useState("");
   const [flete, setFlete] = useState("");
   const [lineas, setLineas] = useState([linaNueva()]);
+  // GOS-95 · «Debe permitir agregar información del proyecto: textos, cifras,
+  // valores» (respuesta 17). La lista arranca VACÍA y no con un campo en
+  // blanco: la mayoría de las proformas son de una venta normal y no tienen
+  // proyecto, y un campo vacío en pantalla parece algo que hay que llenar.
+  const [proyecto, setProyecto] = useState("");
+  const [campos, setCampos] = useState([]);
 
   const { obrando, correr, Aviso } = useAccion({ onHecho: () => cargar() });
 
@@ -124,18 +133,55 @@ export function DocumentosComerciales() {
         `El neto no puede superar al bruto: la aduana de destino lo compara.`);
     }
   });
+  // Los campos de proyecto se revisan acá por lo mismo que las líneas: que lo
+  // que falta se vea antes de pulsar guardar y no en el error del servidor.
+  campos.forEach((c, i) => {
+    if (!String(c.label).trim()) {
+      problemas.push(`El campo ${i + 1} del proyecto necesita etiqueta: un número ` +
+                     `suelto en la proforma no dice de qué es.`);
+    }
+    if (!String(c.value).trim()) {
+      problemas.push(`El campo ${i + 1} del proyecto («${c.label || "sin etiqueta"}») está vacío.`);
+    } else if (c.kind === "VALOR" && dinero.aMenores(c.value, moneda) === null) {
+      problemas.push(`El valor del campo ${i + 1} («${c.label}») no se puede leer como importe.`);
+    }
+  });
+  // El anticipo se cobra con proforma: es la respuesta 17, y se avisa acá en
+  // lugar de dejar que el servidor lo rechace después de llenar el formulario.
+  if (proposito === "ANTICIPO" && tipo !== "PROFORMA") {
+    problemas.push(
+      "Un anticipo se cobra con proforma, no con factura comercial: para los " +
+      "anticipos no se emite factura final. Cambie el tipo a proforma, o el " +
+      "propósito a venta si esto no es un anticipo.");
+  }
   if (!entidad) problemas.push("Falta la entidad legal que emite.");
   if (!cliente) problemas.push("Falta el cliente.");
 
   async function guardar() {
     await correr(() => api.createCommercialDoc({
       document_type: tipo,
+      purpose: proposito,
       language: idioma,
       currency_code: moneda,
       legal_entity_id: Number(entidad),
       client_id: Number(cliente),
       incoterm: incoterm || undefined,
       freight_minor: fleteMenores,
+      project_name: proyecto.trim() || undefined,
+      // El importe de un VALOR se manda en unidades menores ENTERAS, igual que
+      // el precio de cada línea y que el flete. No es un detalle de forma: si
+      // se mandara el texto, el servidor lo leería con SU lector y la pantalla
+      // con el suyo, y los dos no coinciden —«12.500» en dólares es 12.500,00
+      // acá y 12,50 allá—. Un lector, una cifra.
+      //
+      // Una CIFRA sí va como texto: no es dinero, no tiene exponente, y es lo
+      // mismo que ya hace la cantidad de cada línea.
+      project_fields: campos.length
+        ? campos.map(c => c.kind === "VALOR"
+            ? { label: c.label.trim(), kind: c.kind,
+                amount_minor: dinero.aMenores(c.value, moneda), currency_code: moneda }
+            : { label: c.label.trim(), kind: c.kind, value: c.value })
+        : undefined,
       // El total de línea NO se manda: lo calcula el servidor. Mandarlo solo
       // abre la posibilidad de que difiera por redondeo.
       lines: lineasConTotal.map(l => ({
@@ -149,16 +195,38 @@ export function DocumentosComerciales() {
     }), "Documento creado en borrador.");
     setAbriendo(false);
     setLineas([linaNueva()]);
+    setProyecto(""); setCampos([]); setProposito("VENTA");
   }
 
   const cols = [
     ["document_number", "Número", (v) => v || <Chip tone="neutral" mono>sin numerar</Chip>],
     ["document_type", "Tipo", (v) => (TIPOS.find(t => t[0] === v) || [, v])[1]],
+    // Solo se marca lo que NO es una venta normal: una columna que dice
+    // «venta» en todas las filas no informa, estorba.
+    ["purpose", "", (v) => v && v !== "VENTA"
+      ? <Chip tone="info">{v === "ANTICIPO" ? "anticipo" : "saldo"}</Chip> : null],
     ["client_name", "Cliente"],
     ["legal_name", "Emite"],
     ["currency_code", "Moneda"],
     ["total_minor", "Total", (v, f) => dinero.formatear(v, f.currency_code)],
-    ["status", "Estado", (v) => (
+    // ─── GOS-96 · ENCONTRADO DE PASO: LA PANTALLA LEÍA UN CAMPO QUE NO EXISTE ──
+    //
+    // Se llamaba `status`, y la API nunca devuelve ese nombre: la columna es
+    // `lifecycle_status`. Las consecuencias no eran cosméticas:
+    //
+    //   · Esta columna mostraba una etiqueta VACÍA en todas las filas.
+    //   · En el detalle, la comparación con "DRAFT" nunca era cierta, así que
+    //     EL BOTÓN DE EMITIR NO APARECÍA NUNCA. Un documento comercial no se
+    //     podía emitir desde la pantalla.
+    //   · Y la comparación con "CANCELLED" era siempre cierta, así que ofrecía
+    //     anular un documento ya anulado.
+    //
+    // Lo encontré porque mi propia prueba del anticipo afirma
+    // `lifecycle_status` sobre la respuesta de la API, y al venir a la pantalla
+    // vi que acá se leía otro nombre. Un campo mal nombrado en JavaScript no
+    // falla: da `undefined`, y la pantalla se comporta como si el dato no
+    // aplicara.
+    ["lifecycle_status", "Estado", (v) => (
       <Chip tone={v === "ISSUED" ? "ok" : v === "CANCELLED" ? "danger" : "neutral"}>
         {v === "DRAFT" ? "borrador" : v === "ISSUED" ? "emitido" : v === "CANCELLED" ? "anulado" : v}
       </Chip>)],
@@ -191,6 +259,18 @@ export function DocumentosComerciales() {
               <select style={inputEstilo} value={tipo} disabled={obrando}
                       onChange={e => setTipo(e.target.value)}>
                 {TIPOS.map(([v, n]) => <option key={v} value={v}>{n}</option>)}
+              </select>
+            </Field>
+            <Field label="Para qué se emite">
+              {/* El propósito es lo que distingue un anticipo de una venta, y
+                  antes no existía: nada impedía cobrar el anticipo con una
+                  factura comercial. El servidor lo rechaza; la pantalla lo
+                  avisa antes para que nadie llegue al error. */}
+              <select style={inputEstilo} value={proposito} disabled={obrando}
+                      onChange={e => setProposito(e.target.value)}>
+                <option value="VENTA">Venta</option>
+                <option value="ANTICIPO">Anticipo</option>
+                <option value="SALDO">Saldo</option>
               </select>
             </Field>
             <Field label="Idioma">
@@ -292,6 +372,65 @@ export function DocumentosComerciales() {
             Agregar línea
           </Btn>
 
+          {/* ─── GOS-95 · Información del proyecto ──────────────────────────
+              > «Adicional debe permitir agregar información del proyecto:
+              >  textos, cifras, valores.» (respuesta 17)
+
+              Tres CLASES y no tres casillas fijas: el dueño dijo «agregar», y
+              con casillas fijas el día que hagan falta cuatro datos alguien
+              mete dos en el mismo campo separados por una barra.
+
+              La diferencia entre CIFRA y VALOR no es decorativa: un VALOR es
+              dinero y el servidor lo guarda en unidades menores con su moneda;
+              una CIFRA —toneladas, contenedores, días— no pasa por el
+              exponente de ninguna moneda, que la redondearía. */}
+          <h4 style={{ margin: "16px 0 8px", fontSize: 14 }}>Información del proyecto</h4>
+          <Field label="Nombre del proyecto" style={{ maxWidth: 420 }}>
+            <input style={inputEstilo} value={proyecto} disabled={obrando}
+                   placeholder="Planta de alimentos Barranquilla"
+                   onChange={e => setProyecto(e.target.value)} />
+          </Field>
+
+          {campos.map((c, i) => (
+            <Card key={i} compact style={{ marginTop: 8 }}>
+              <div style={{ display: "grid", gap: 8,
+                            gridTemplateColumns: "minmax(140px, 1fr) minmax(130px, 170px) minmax(140px, 1fr) auto",
+                            alignItems: "end" }}>
+                <Field label="Etiqueta">
+                  <input style={inputEstilo} value={c.label} disabled={obrando}
+                         placeholder="Alcance"
+                         onChange={e => cambiarCampo(i, "label", e.target.value)} />
+                </Field>
+                <Field label="Clase">
+                  <select style={inputEstilo} value={c.kind} disabled={obrando}
+                          onChange={e => cambiarCampo(i, "kind", e.target.value)}>
+                    <option value="TEXTO">Texto</option>
+                    <option value="CIFRA">Cifra</option>
+                    <option value="VALOR">Valor ({moneda})</option>
+                  </select>
+                </Field>
+                <Field label={c.kind === "VALOR" ? `Importe (${moneda})`
+                            : c.kind === "CIFRA" ? "Cifra" : "Texto"}>
+                  <input style={inputEstilo} value={c.value} disabled={obrando}
+                         placeholder={c.kind === "VALOR" ? "1.250,50"
+                                    : c.kind === "CIFRA" ? "12500,75" : "Suministro FOB Cartagena"}
+                         onChange={e => cambiarCampo(i, "value", e.target.value)} />
+                </Field>
+                <Btn disabled={obrando}
+                     onClick={() => setCampos(cs => cs.filter((_, j) => j !== i))}>
+                  Quitar
+                </Btn>
+              </div>
+            </Card>
+          ))}
+
+          <div style={{ marginTop: 8 }}>
+            <Btn disabled={obrando}
+                 onClick={() => setCampos(cs => [...cs, { label: "", kind: "TEXTO", value: "" }])}>
+              Agregar dato del proyecto
+            </Btn>
+          </div>
+
           <div style={{ marginTop: 14, display: "flex", gap: 10, alignItems: "center",
                         flexWrap: "wrap" }}>
             <Chip tone="info" mono>subtotal {dinero.formatear(subtotal, moneda)}</Chip>
@@ -348,10 +487,37 @@ export function DocumentosComerciales() {
             <Chip tone="info" mono>
               total {dinero.formatear(detalle.total_minor, detalle.currency_code)}
             </Chip>
-            <Chip tone="neutral" mono>estado {detalle.status}</Chip>
+            <Chip tone="neutral" mono>estado {detalle.lifecycle_status}</Chip>
           </div>
 
-          {detalle.status === "DRAFT" && (
+          {/* GOS-95 · La información del proyecto se MUESTRA, y no solo se
+              guarda. Un dato que se captura y no se vuelve a ver es un dato que
+              nadie va a volver a escribir: el valor de pedirlo está en que
+              salga en la proforma que el cliente recibe. */}
+          {(detalle.project_name || (detalle.project_fields ?? []).length > 0) && (
+            <Card compact style={{ marginTop: 12 }}>
+              <strong style={{ fontSize: 13.5 }}>
+                {detalle.project_name || "Información del proyecto"}
+              </strong>
+              <div style={{ marginTop: 8, display: "grid", gap: 4, fontSize: 13 }}>
+                {(detalle.project_fields ?? []).map(f => (
+                  <div key={f.field_no} style={{ display: "flex", gap: 10,
+                        borderBottom: "1px solid var(--line)", padding: "4px 0" }}>
+                    <span style={{ minWidth: 180, color: "var(--muted)", fontSize: 12 }}>
+                      {f.label}
+                    </span>
+                    <span style={{ wordBreak: "break-word" }}>
+                      {f.kind === "VALOR"
+                        ? dinero.formatear(f.amount_minor, f.currency_code)
+                        : f.kind === "CIFRA" ? f.number_value : f.text_value}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
+
+          {detalle.lifecycle_status === "DRAFT" && (
             <div style={{ marginTop: 14, display: "flex", gap: 10, flexWrap: "wrap" }}>
               <Btn variant="primary" disabled={obrando}
                    onClick={() => correr(() => api.issueCommercialDoc(detalle.id),
@@ -362,7 +528,7 @@ export function DocumentosComerciales() {
             </div>
           )}
 
-          {detalle.status !== "CANCELLED" && (
+          {detalle.lifecycle_status !== "CANCELLED" && (
             // Anular exige motivo, y se pide ANTES de intentar.
             <div style={{ marginTop: 12 }}>
               <AccionConMotivo
@@ -381,6 +547,10 @@ export function DocumentosComerciales() {
       )}
     </PanelShell>
   );
+
+  function cambiarCampo(i, campo, valor) {
+    setCampos(cs => cs.map((c, j) => (j === i ? { ...c, [campo]: valor } : c)));
+  }
 
   function cambiar(i, campo, valor) {
     setLineas(ls => ls.map((l, j) => (j === i ? { ...l, [campo]: valor } : l)));

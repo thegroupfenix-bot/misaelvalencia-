@@ -753,23 +753,63 @@ function sumRates(values, currency = DEFAULT_CURRENCY, scale = RATE_SCALE) {
 // Así que se usa la CONVENCIÓN de la moneda para desambiguar, y la escala de
 // tasas para no perder precisión. Son dos cosas distintas que `fromDecimal`
 // junta porque para un importe coinciden.
-function parseRate(input, { convention = "COP", scale = RATE_SCALE } = {}) {
+// ─── GOS-96 · Leer una CIFRA que no es dinero ni tasa ───────────────────────
+//
+// POR QUÉ EXISTE, Y ES UN DEFECTO MÍO DE HACE QUINCE MINUTOS
+//
+// Escribí los campos de proyecto de la proforma —«textos, cifras, valores»— y
+// para la CIFRA tomé prestado `parseRate`, porque ya leía «12.500,75» con la
+// convención correcta y no quería duplicar la lectura del texto.
+//
+// Estaba mal, y lo vi al probar el lector con valores de borde antes de
+// empujar. `parseRate` lee una TASA DE CAMBIO y por eso rechaza el cero y los
+// negativos: una tasa en cero es una división por cero esperando a ocurrir.
+// Una cifra de proyecto no tiene esa regla. «Días de demora: 0» es un dato
+// legítimo, y «variación: -3» también. Y el mensaje habría sido absurdo: «una
+// tasa de cambio debe ser mayor que cero» en un campo que dice «Toneladas».
+//
+// Tomar prestada una función por lo que SABE HACER y heredarle de paso sus
+// REGLAS es la clase de defecto que este repositorio paga una y otra vez. La
+// corrección no es agregar un segundo lector de texto: es separar lo que de
+// verdad se comparte —leer «12.500,75» sin convertirlo en 12,5— de lo que es
+// propio de una tasa. Así que `parseRate` se expresa ahora SOBRE este lector y
+// le añade lo suyo, y no hay dos lecturas del mismo texto que puedan
+// separarse.
+function parseDecimal(input, { convention = "COP", scale = RATE_SCALE } = {}) {
   if (input === null || input === undefined || input === "") {
-    return { ok: false, error: "TASA_REQUERIDA" };
+    return { ok: false, error: "CIFRA_REQUERIDA" };
   }
   let valor;
   try {
-    // `convention` solo aporta la convención de separadores. La escala es la de
-    // tasas y no la del exponente de esa moneda.
     const minor = decimalToMinorBig(input, scale, ROUND.HALF_UP, convention);
     valor = Number(minor) / Number(pow10(scale));
-  } catch (e) {
-    return { ok: false, error: "TASA_INVALIDA",
-             detail: `No se puede leer ${JSON.stringify(String(input))} como tasa.` };
+  } catch {
+    return { ok: false, error: "CIFRA_INVALIDA",
+             detail: `No se puede leer ${JSON.stringify(String(input))} como cifra.` };
   }
   if (!Number.isFinite(valor)) {
-    return { ok: false, error: "TASA_INVALIDA", detail: "La tasa no es un número finito." };
+    return { ok: false, error: "CIFRA_INVALIDA", detail: "La cifra no es un número finito." };
   }
+  return { ok: true, value: valor };
+}
+
+function parseRate(input, { convention = "COP", scale = RATE_SCALE } = {}) {
+  // GOS-96 · La lectura del texto es la de `parseDecimal` —`convention` solo
+  // aporta la convención de separadores, y la escala es la de tasas y no el
+  // exponente de esa moneda—. Lo que esta función agrega es lo que es PROPIO
+  // de una tasa, y está abajo. Los nombres de error se conservan: son parte
+  // del contrato de quien ya la llama.
+  const leida = parseDecimal(input, { convention, scale });
+  if (!leida.ok) {
+    return leida.error === "CIFRA_REQUERIDA"
+      ? { ok: false, error: "TASA_REQUERIDA" }
+      : { ok: false, error: "TASA_INVALIDA",
+          detail: leida.detail
+            ? leida.detail.replace("como cifra", "como tasa")
+                          .replace("La cifra no es", "La tasa no es")
+            : undefined };
+  }
+  const valor = leida.value;
   // Cero o negativo no es una tasa de cambio plausible: es una división por
   // cero esperando a ocurrir, o un signo invertido que da importes negativos.
   //
@@ -834,7 +874,7 @@ function roundAggregate(value, currency = DEFAULT_CURRENCY) {
 
 module.exports = {
   CURRENCIES, DEFAULT_CURRENCY, RATE_SCALE, ROUND, MoneyError,
-  roundAggregate, sumRates, parseRate,
+  roundAggregate, sumRates, parseRate, parseDecimal,
   currencyInfo, isMoney,
   fromDecimal, fromMinor, zero, coerce,
   toDecimal, toMinor, toString, format,

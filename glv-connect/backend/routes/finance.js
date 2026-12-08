@@ -7,6 +7,7 @@ const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 const { ensureFinanceSchema } = require("../utils/financeSchema");
 const M = require("../services/money");
+const cifras = require("../utils/cifras");
 const ds = require("../services/dataScope");
 
 const router = express.Router();
@@ -22,6 +23,8 @@ function totalsByCurrency(rows, field) {
 }
 
 const DOCUMENT_TYPES = new Set(["PROFORMA", "COMMERCIAL_INVOICE"]);
+// GOS-96 · Para qué se emite el documento (respuesta 17).
+const PURPOSES = new Set(["VENTA", "ANTICIPO", "SALDO"]);
 const INCOTERMS = new Set(["EXW", "FCA", "FAS", "FOB", "CFR", "CIF", "CPT", "CIP", "DAP", "DPU", "DDP"]);
 
 // GOS-24 · Las guardas de endpoint pasan al eje aditivo, con sus niveles
@@ -60,7 +63,15 @@ function rowWithLines(document) {
            hs_code, country_of_origin, packages, gross_weight_kg, net_weight_kg
     FROM commercial_document_lines WHERE commercial_document_id = ? ORDER BY line_no
   `).all(document.id);
-  return { ...document, fiscal_notice: "Documento comercial no fiscal. No reemplaza una factura electrónica ni tributaria.", lines };
+  // GOS-95 · Los campos de proyecto viajan CON el documento y no por una
+  // consulta aparte: una ruta que hay que acordarse de llamar es una ruta que
+  // la pantalla de impresión va a olvidar, y entonces la proforma del cliente
+  // sale sin los datos del proyecto que el dueño pidió que llevara.
+  const project_fields = db.prepare(`
+    SELECT field_no, label, kind, text_value, number_value, amount_minor, currency_code
+    FROM commercial_document_project_fields
+    WHERE commercial_document_id = ? ORDER BY field_no`).all(document.id);
+  return { ...document, fiscal_notice: "Documento comercial no fiscal. No reemplaza una factura electrónica ni tributaria.", lines, project_fields };
 }
 
 function nextDocumentNumber(type) {
@@ -73,6 +84,142 @@ function nextDocumentNumber(type) {
   // Es el consecutivo de los documentos comerciales: el 31 de diciembre después
   // de las 19:00 de Bogotá salía con el año entrante.
   return `${prefix}-${consecutivo.anioDeLaSerie()}-${String(sequence.last_seq).padStart(6, "0")}`;
+}
+
+// ─── GOS-95 · «Agregar información del proyecto: textos, cifras, valores» ────
+//
+// Valida la lista abierta de campos de proyecto de la respuesta 17. Cada campo
+// trae su ETIQUETA y su CLASE, y se guarda en el tipo que le corresponde.
+//
+// POR QUÉ UN VALOR NO SE GUARDA COMO TEXTO
+//
+// Sería lo fácil: una columna de texto y adentro «1.250,50». Y entonces la
+// cifra que el cliente ve en la proforma no es sumable, no se puede comparar
+// con el anticipo que respalda, y el día que alguien la lea con `Number()` dará
+// 1,25 o NaN según cómo se escribió. Es el defecto que el motor de dinero
+// existe para no repetir, así que un VALOR pasa por él y se guarda en unidades
+// menores con su moneda, igual que el resto de este módulo.
+//
+// Una CIFRA no es dinero —toneladas, contenedores, días— así que NO pasa por el
+// exponente de ninguna moneda: se guarda como texto decimal exacto, que es la
+// misma decisión que ya tomaron las cantidades de las líneas.
+function validateProjectFields(fields, currency = "USD") {
+  if (fields === undefined || fields === null) return [];
+  if (!Array.isArray(fields)) throw new Error("project_fields debe ser una lista.");
+  const CLASES = new Set(["TEXTO", "CIFRA", "VALOR"]);
+  return fields.map((f, i) => {
+    const n = i + 1;
+    if (!f || typeof f !== "object") throw new Error(`El campo ${n} del proyecto no es un objeto.`);
+    const label = String(f.label ?? "").trim();
+    // Una etiqueta vacía deja un dato que nadie puede interpretar: un número
+    // suelto en la proforma del cliente sin decir de qué es.
+    if (!label) throw new Error(`El campo ${n} del proyecto requiere etiqueta.`);
+    const kind = String(f.kind ?? "").toUpperCase();
+    if (!CLASES.has(kind)) {
+      throw new Error(`El campo ${n} del proyecto («${label}») debe ser TEXTO, CIFRA o VALOR.`);
+    }
+    if (kind === "TEXTO") {
+      const v = String(f.value ?? "").trim();
+      if (!v) throw new Error(`El campo ${n} del proyecto («${label}») está vacío.`);
+      return { field_no: n, label, kind, text_value: v,
+               number_value: null, amount_minor: null, currency_code: null };
+    }
+    if (kind === "CIFRA") {
+      // Se lee con el motor para rechazar lo ilegible, y se GUARDA el texto
+      // decimal: una cifra de proyecto puede tener más decimales que una
+      // moneda y redondearla al exponente del dólar la cambiaría.
+      //
+      // ES `parseDecimal` Y NO `parseRate`, Y ESO FUE UN DEFECTO MÍO.
+      //
+      // La primera versión de esto usaba `parseRate` porque ya leía
+      // «12.500,75» con la convención correcta. Pero `parseRate` lee una TASA
+      // DE CAMBIO y por eso rechaza el cero y los negativos: una tasa en cero
+      // es una división por cero esperando a ocurrir. Una cifra de proyecto no
+      // tiene esa regla —«días de demora: 0» es un dato legítimo, «variación:
+      // -3» también— y el mensaje habría sido absurdo: «una tasa de cambio
+      // debe ser mayor que cero» en un campo que dice «Toneladas».
+      //
+      // Lo vi probando el lector con valores de borde antes de empujar. La
+      // corrección fue separar en el motor lo que de verdad se comparte —leer
+      // el texto— de lo que es propio de una tasa.
+      // ─── LA CIFRA AMBIGUA SE RECHAZA, COMO LA CANTIDAD DE LA LÍNEA ──────
+      //
+      // Defecto 44, y la misma razón: «una cantidad no tiene moneda con la que
+      // resolver la ambigüedad». «12.500» puede ser doce mil quinientos o doce
+      // con cinco, y un funcionario colombiano que llena una proforma en
+      // dólares escribe «12.500» toneladas queriendo decir doce mil
+      // quinientas. Leído con la convención del dólar sería 12,5: la proforma
+      // sale por la milésima parte y cuadra consigo misma.
+      //
+      // Entre adivinar y pedir que la reescriban, se pide. Un VALOR sí admite
+      // el formato local, porque es dinero y su moneda resuelve la ambigüedad.
+      if (cifras.numeroAmbiguo(f.value)) {
+        throw new Error(`La cifra "${f.value}" del campo ${n} del proyecto ` +
+          `(«${label}») se puede leer de dos maneras y no hay moneda con la que ` +
+          `decidir: escríbala sin separador de miles y con punto decimal ` +
+          `(12500 o 12500.75). Un campo de VALOR sí admite el formato local, ` +
+          `porque la moneda lo resuelve.`);
+      }
+      let leida;
+      try { leida = M.parseDecimal(f.value, { convention: "USD" }); }
+      catch { leida = { ok: false }; }
+      if (!leida?.ok) {
+        throw new Error(`El campo ${n} del proyecto («${label}») no se puede leer ` +
+                        `como cifra: llegó "${f.value}".`);
+      }
+      return { field_no: n, label, kind, text_value: null,
+               number_value: String(leida.value), amount_minor: null, currency_code: null };
+    }
+    // ─── VALOR: DINERO, Y LLEGA EN UNIDADES MENORES ENTERAS ───────────────
+    //
+    // ESTO CORRIGE UN DEFECTO QUE INTRODUJE YO, Y LO MEDÍ ANTES DE EMPUJAR.
+    //
+    // Mi primera versión aceptaba el importe como TEXTO —«1.250,50»— y lo leía
+    // acá con el motor de dinero. Parecía una comodidad. Lo que hacía era
+    // poner un SEGUNDO LECTOR del mismo texto, porque la pantalla ya lo lee
+    // con `frontend/src/money.js` para avisar antes de guardar. Y los dos
+    // lectores NO coinciden:
+    //
+    //   «12.500» en un documento en dólares
+    //       pantalla  → 12.500,00   (tres dígitos no caben en los decimales
+    //                                del dólar, así que el punto agrupa miles)
+    //       servidor  → 12,50       (con la convención del dólar el punto es
+    //                                el separador decimal)
+    //
+    // Mil veces de diferencia, en silencio, con la pantalla mostrando una
+    // cifra y el documento guardando otra. Y yo había escrito en el código de
+    // la pantalla, de mi puño, que «dos lectores del mismo texto son dos
+    // resultados el día que uno cambie». El día era el mismo.
+    //
+    // LA CORRECCIÓN NO ES ARREGLAR UNO DE LOS DOS LECTORES: ES NO TENER DOS.
+    //
+    // Y este módulo ya había tomado esa decisión en todas partes:
+    // `unit_price_minor`, `freight_minor` e `insurance_minor` llegan en
+    // unidades menores ENTERAS, convertidas por quien captura. El importe de
+    // un campo de proyecto es dinero igual que esos, así que llega igual. Una
+    // excepción «por comodidad» en el campo nuevo es lo que vuelve dos
+    // convenciones un sistema.
+    //
+    // Una CIFRA sí sigue llegando como texto, y es coherente: no es dinero, no
+    // tiene exponente, y es exactamente lo que ya hace `quantity` en las
+    // líneas de este mismo documento —con el mismo rechazo de la cifra
+    // ambigua—.
+    const moneda = String(f.currency_code ?? currency).toUpperCase();
+    if (!/^[A-Z]{3}$/.test(moneda)) {
+      throw new Error(`El campo ${n} del proyecto («${label}») tiene una moneda ` +
+                      `inválida: "${f.currency_code}".`);
+    }
+    const menores = f.amount_minor ?? f.value;
+    if (!Number.isSafeInteger(Number(menores)) || String(menores).trim() === "") {
+      throw new Error(`El importe del campo ${n} del proyecto («${label}») debe ` +
+        `llegar en unidades menores enteras —centavos— como el resto de los ` +
+        `importes de este documento, y llegó "${f.amount_minor ?? f.value}". ` +
+        `Quien captura hace la conversión, para que no haya dos lecturas del ` +
+        `mismo texto.`);
+    }
+    return { field_no: n, label, kind, text_value: null, number_value: null,
+             amount_minor: Number(menores), currency_code: moneda };
+  });
 }
 
 function validateLines(lines, currency = "USD") {
@@ -319,6 +466,25 @@ router.post("/commercial-documents", crearDoc, (req, res) => {
     const currency = String(body.currency_code || "").toUpperCase();
     if (!DOCUMENT_TYPES.has(type)) return res.status(400).json({ error: "document_type debe ser PROFORMA o COMMERCIAL_INVOICE." });
     if (!["es", "en"].includes(language)) return res.status(400).json({ error: "language debe ser es o en." });
+    // ─── GOS-96 · El anticipo NO se cobra con factura comercial ─────────────
+    //
+    // > «Así no emitimos factura final para los anticipos: emitimos proforma.»
+    //
+    // Es la frase que explica para qué pidió el generador, y la única parte de
+    // ella que se puede volver una comprobación. Sin esto nada impedía emitir
+    // una FACTURA COMERCIAL por el anticipo, que es exactamente lo que él no
+    // quiere, y el documento ni distinguía un caso del otro.
+    const purpose = String(body.purpose || "VENTA").toUpperCase();
+    if (!PURPOSES.has(purpose)) {
+      return res.status(400).json({
+        error: `purpose debe ser VENTA, ANTICIPO o SALDO. Llegó "${body.purpose}".` });
+    }
+    if (purpose === "ANTICIPO" && type !== "PROFORMA") {
+      return res.status(400).json({
+        error: "Un anticipo se cobra con PROFORMA, no con factura comercial: para " +
+               "los anticipos no se emite factura final. Cambie el tipo a PROFORMA, " +
+               "o el propósito a VENTA si esto no es un anticipo." });
+    }
     if (!/^[A-Z]{3}$/.test(currency)) return res.status(400).json({ error: "currency_code debe ser ISO 4217 de tres letras." });
     if (!Number.isInteger(body.legal_entity_id) || !Number.isInteger(body.client_id)) {
       return res.status(400).json({ error: "legal_entity_id y client_id son obligatorios." });
@@ -336,6 +502,9 @@ router.post("/commercial-documents", crearDoc, (req, res) => {
       }
     }
     const lines = validateLines(body.lines, body.currency_code || "USD");
+    // GOS-95 · Se valida ANTES de abrir la transacción, como las líneas: un
+    // campo de proyecto ilegible no debe gastar un consecutivo de documento.
+    const projectFields = validateProjectFields(body.project_fields, currency);
     const freight = Number.isSafeInteger(body.freight_minor) && body.freight_minor >= 0 ? body.freight_minor : 0;
     const insurance = Number.isSafeInteger(body.insurance_minor) && body.insurance_minor >= 0 ? body.insurance_minor : 0;
     // Suma exacta: son enteros, pero el motor comprueba además el desborde
@@ -350,12 +519,14 @@ router.post("/commercial-documents", crearDoc, (req, res) => {
         INSERT INTO commercial_documents
         (document_number, document_type, legal_entity_id, client_id, operation_id, language, currency_code,
          incoterm, origin_country, destination_country, payment_terms, issue_date, due_date,
-         subtotal_minor, freight_minor, insurance_minor, total_minor, created_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         subtotal_minor, freight_minor, insurance_minor, total_minor, project_name,
+         purpose, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(documentNumber, type, body.legal_entity_id, body.client_id, body.operation_id || null, language, currency,
         body.incoterm ? String(body.incoterm).toUpperCase() : null, body.origin_country || null,
         body.destination_country || null, body.payment_terms || null, body.issue_date || new Date().toISOString().slice(0, 10),
-        body.due_date || null, subtotal, freight, insurance, subtotal + freight + insurance, req.user.id);
+        body.due_date || null, subtotal, freight, insurance, subtotal + freight + insurance,
+        body.project_name ? String(body.project_name).trim() : null, purpose, req.user.id);
       const insertLine = db.prepare(`
         INSERT INTO commercial_document_lines
         (commercial_document_id, line_no, description, quantity, unit, unit_price_minor, line_total_minor,
@@ -366,6 +537,14 @@ router.post("/commercial-documents", crearDoc, (req, res) => {
         line.unit, line.unit_price_minor, line.line_total_minor, line.hs_code || null, line.country_of_origin || null,
         Number.isInteger(line.packages) ? line.packages : null, line.gross_weight_kg == null ? null : String(line.gross_weight_kg),
         line.net_weight_kg == null ? null : String(line.net_weight_kg)));
+      if (projectFields.length) {
+        const insField = db.prepare(`INSERT INTO commercial_document_project_fields
+          (commercial_document_id, field_no, label, kind, text_value, number_value,
+           amount_minor, currency_code)
+          VALUES (?,?,?,?,?,?,?,?)`);
+        projectFields.forEach(f => insField.run(result.lastInsertRowid, f.field_no,
+          f.label, f.kind, f.text_value, f.number_value, f.amount_minor, f.currency_code));
+      }
       bitacora(req, {
         action: 'COMMERCIAL_DOCUMENT_CREATED_NON_FISCAL',
         username: req.user.username,

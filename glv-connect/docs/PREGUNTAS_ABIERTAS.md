@@ -200,6 +200,29 @@ verdad?* Con eso el sistema puede avisar sin bloquear por encima de él.
 
 ---
 
+## 26. ¿Cómo se liquida un anticipo contra el cobro final? (GOS-96)
+
+Su respuesta 17 dice que para los anticipos se emite **proforma** y no factura
+final. Eso quedó hecho: un anticipo solo puede cobrarse con proforma, y el
+sistema lo rechaza si alguien intenta una factura comercial.
+
+Lo que **no** quedó, porque usted no lo dijo y no me lo invento: **no existe en
+GOS ningún registro del anticipo que el cliente paga.** Hoy la única huella del
+anticipo es la proforma con la que se le pidió.
+
+Lo que haría falta decidir, cuando le sirva:
+
+- ¿El saldo se cobra por el total menos el anticipo, o el documento del saldo
+  se emite por el valor completo y el anticipo se descuenta en la cuenta?
+- Si un cliente paga el anticipo y la operación no se hace, ¿ese anticipo se
+  devuelve, se abona a otra operación, o se retiene?
+- ¿Quiere ver en la ficha del cliente cuánto tiene anticipado y sin aplicar?
+
+Con esas tres respuestas se puede construir el registro del anticipo. Sin
+ellas, construirlo sería decidir por usted cómo se cruza la plata.
+
+---
+
 ## Lo que sigo haciendo sin esperar ninguna respuesta
 
 1. Que el cliente pueda **subir** documentos a su propio expediente. El

@@ -1031,6 +1031,107 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_commercial_documents_operation ON commercial_documents(operation_id, created_at DESC);
 `);
 
+// ─── GOS-95 · LA PROFORMA DEL DUEÑO: SEDE, Y DATOS DEL PROYECTO ──────────────
+//
+// > «Necesitamos un generador de factura proforma para cada sede, es
+// >  obligatorio el generador de facturas proforma en español, inglés, así no
+// >  emitimos factura final para los anticipos: emitimos proforma. Adicional
+// >  debe permitir agregar información del proyecto: textos, cifras, valores.»
+//                                                            (respuesta 17)
+//
+// LO QUE MEDÍ ANTES DE ESCRIBIR UNA LÍNEA
+//
+// El módulo ya existía: `commercial_documents` tiene PROFORMA, tiene `language`
+// con 'es' y 'en', y tiene `legal_entity_id` para la sede. Tres cuartas partes
+// de la respuesta estaban hechas antes de que él la escribiera.
+//
+// Y estaba INSERVIBLE. `legal_entities` arranca VACÍA y `legal_entity_id` es
+// NOT NULL: en una instalación nueva no se puede emitir NINGUNA proforma hasta
+// que alguien cree una sede llamando a la API a mano. «Obligatorio el generador
+// para cada sede» y no había ni una sede.
+//
+// Peor que eso: las tres empresas del grupo YA existen, en `organizations`
+// —GLV Services SAS, GLV Global Food Services LLC, GLV Global Food Services
+// Brasil Ltda—. Había dos nociones de «la empresa» viviendo en paralelo, y la
+// que la proforma usaba era la que estaba vacía. Dos listas de lo mismo que
+// nadie sincroniza acaban distintas, y entonces la proforma sale con una razón
+// social que no es la de la empresa que factura.
+//
+// Así que la sede deja de ser una lista aparte: se enlaza con la empresa del
+// grupo y se siembra desde ella. Más abajo, después de `schema/tenancy`, que es
+// donde `organizations` existe.
+safeAlter("ALTER TABLE legal_entities ADD COLUMN organization_id INTEGER REFERENCES organizations(id)");
+// Distingue lo sembrado de lo que alguien creó a mano. No lo protege: lo hace
+// legible. Es la misma convención de `operation_terms`.
+safeAlter("ALTER TABLE legal_entities ADD COLUMN seeded INTEGER NOT NULL DEFAULT 0");
+
+// El nombre del proyecto, que es el «textos» más usado: va en la cabecera
+// porque encabeza el documento, no es una fila más de una lista.
+safeAlter("ALTER TABLE commercial_documents ADD COLUMN project_name TEXT");
+
+// ─── GOS-96 · «ASÍ NO EMITIMOS FACTURA FINAL PARA LOS ANTICIPOS» ─────────────
+//
+// Es la frase de la respuesta 17 que explica PARA QUÉ pidió el generador, y la
+// que faltaba: el documento no distinguía un anticipo de una venta, así que
+// nada impedía emitir una FACTURA COMERCIAL por el anticipo, que es justo lo
+// que él no quiere.
+//
+// LO QUE MEDÍ, Y LO QUE NO ME INVENTO
+//
+// No existe en el sistema ningún registro del anticipo que el CLIENTE paga.
+// `operation_terms.advance_pct` es el porcentaje NEGOCIADO —un parámetro del
+// tipo de negocio— y `ct_advances` es dinero que GLV le adelanta al
+// transportador: lo contrario. Así que el anticipo del cliente no tiene hoy
+// más huella que el documento con que se le pide, y ese documento es esto.
+//
+// Por eso la columna es el PROPÓSITO del documento y no un vínculo con una
+// tabla de anticipos que no existe. Inventar la tabla sería decidir yo cómo se
+// liquida un anticipo contra la factura final, y eso no lo dijo nadie: queda
+// preguntado en docs/PREGUNTAS_ABIERTAS.md.
+//
+//   VENTA     el documento normal. Es el valor por omisión, para que ningún
+//             documento ya emitido cambie de significado con esta migración.
+//   ANTICIPO  se pide un anticipo. SOLO puede ser PROFORMA, y eso lo hace
+//             cumplir el servicio.
+//   SALDO     el saldo después de un anticipo. Existe porque sin él un
+//             anticipo partiría la venta en dos documentos que nadie puede
+//             distinguir, y el cobro del saldo parecería una venta nueva.
+safeAlter("ALTER TABLE commercial_documents ADD COLUMN purpose TEXT NOT NULL DEFAULT 'VENTA'");
+
+// ─── «Textos, cifras, valores»: una lista abierta y no tres columnas ─────────
+//
+// La respuesta dice «debe permitir AGREGAR información del proyecto». Agregar
+// es la palabra: tres columnas fijas —un texto, una cifra, un valor— serían
+// tres y el día que hagan falta cuatro habría que migrar la tabla, y mientras
+// tanto alguien mete dos datos en el mismo campo separados por una barra.
+//
+// Las tres CLASES sí son las tres que él nombró, y cada una se guarda en su
+// tipo en vez de todo como texto:
+//
+//   TEXTO   descripción, alcance, observaciones del proyecto.
+//   CIFRA   una cantidad que no es dinero: toneladas, contenedores, días.
+//   VALOR   dinero, en unidades menores y con su moneda, como el resto de este
+//           módulo. Guardarlo como texto sería el defecto que el motor de
+//           dinero existe para evitar.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS commercial_document_project_fields (
+    id                     INTEGER PRIMARY KEY AUTOINCREMENT,
+    commercial_document_id INTEGER NOT NULL
+                           REFERENCES commercial_documents(id) ON DELETE CASCADE,
+    field_no               INTEGER NOT NULL,
+    label                  TEXT    NOT NULL,
+    kind                   TEXT    NOT NULL
+                           CHECK (kind IN ('TEXTO','CIFRA','VALOR')),
+    text_value             TEXT,
+    number_value           TEXT,
+    amount_minor           INTEGER,
+    currency_code          TEXT,
+    UNIQUE(commercial_document_id, field_no)
+  );
+  CREATE INDEX IF NOT EXISTS idx_cdpf_doc
+    ON commercial_document_project_fields(commercial_document_id, field_no);
+`);
+
 // ─── Phase 0: login rate-limiting + password reset + GLV code sequences ───────
 db.exec(`
   CREATE TABLE IF NOT EXISTS login_attempts (
@@ -3869,6 +3970,43 @@ require("./schema/fxDeclarations")(db, safeAlter);
 // tabla que hereda el alcance, y copiarla por módulo es el defecto que este
 // repositorio ya pagó tres veces.
 require("./schema/tenancyFase5")(db, safeAlter);
+
+// ─── GOS-95 · Las sedes de la proforma SON las empresas del grupo ────────────
+//
+// Va acá y no junto a la tabla porque `organizations` se crea en
+// `schema/tenancy.js`, más arriba. El orden importa y por eso queda dicho.
+//
+// Sin esta siembra el generador de proformas es inservible en una instalación
+// nueva: `legal_entity_id` es NOT NULL y la lista de sedes está vacía.
+//
+// `created_by` es NOT NULL y una sede sembrada NO TIENE AUTOR HUMANO. Se
+// atribuye al SUPER_ADMIN de menor id —que es la cuenta que instala el
+// sistema—, y la fila queda marcada `seeded = 1` para que nadie la confunda
+// con una que alguien escribió. Si todavía no hay ningún SUPER_ADMIN no se
+// siembra nada: inventar un autor sería peor que esperar al siguiente arranque.
+(() => {
+  const dueno = db.prepare(
+    "SELECT id FROM users WHERE role = 'SUPER_ADMIN' ORDER BY id LIMIT 1").get();
+  if (!dueno) return;
+  const empresas = db.prepare(`SELECT id, legal_name, country, tax_id
+    FROM organizations WHERE kind = 'PROPIA' AND status = 'ACTIVA' ORDER BY id`).all();
+
+  const ins = db.prepare(`INSERT OR IGNORE INTO legal_entities
+    (legal_name, country_code, tax_id, organization_id, seeded, created_by)
+    VALUES (?,?,?,?,1,?)`);
+  // Si la fila ya existía —creada a mano antes de este cambio con el mismo
+  // nombre y país— se ENLAZA en lugar de duplicarse. Duplicar dejaría dos
+  // sedes idénticas en el desplegable y nadie sabría cuál usar.
+  const enlazar = db.prepare(`UPDATE legal_entities SET organization_id = ?
+    WHERE legal_name = ? AND country_code = ? AND organization_id IS NULL`);
+
+  for (const e of empresas) {
+    if (!e.legal_name || !e.country) continue;
+    const pais = String(e.country).toUpperCase();
+    ins.run(e.legal_name, pais, e.tax_id ?? null, e.id, dueno.id);
+    enlazar.run(e.id, e.legal_name, pais);
+  }
+})();
 
 // ─── GOS-86 · El proveedor como ente aparte ──────────────────────────────────
 //

@@ -1000,6 +1000,25 @@ Cerrado en GOS-93, junto con la otra mitad de la respuesta: el plazo acordado
 
 ---
 
+## GOS-96 · Generalizar la detectora de «la pantalla lee un campo que no existe»
+
+`tests/pantalla-lee-campos-reales.test.js` compara los campos que
+`DocumentosComerciales.jsx` lee del documento contra los que la API devuelve de
+verdad. Nació de un defecto real: la pantalla leía `status` y la columna se
+llama `lifecycle_status`, así que **el botón de emitir no aparecía nunca** y
+nadie podía emitir un documento comercial. No fallaba nada: en JavaScript un
+campo que no existe da `undefined`, y la pantalla se comporta como si el dato
+no aplicara.
+
+Cubre **una** pantalla. La versión que de verdad hace falta es toda pantalla
+contra la respuesta de su propia ruta, y el trabajo está en resolver qué ruta
+alimenta cada panel: varios reciben datos de tres distintas, y algunos arman el
+objeto que muestran a partir de dos respuestas. Mientras eso no se resuelva,
+generalizarla a medias daría una falsa sensación de cobertura, que es peor que
+no tenerla.
+
+---
+
 ## Defecto 52 · El frontend todavía no manda la versión de la ficha
 
 `PUT /clients/:id` ya acepta `expected_updated_at` y responde 409 si otro guardó

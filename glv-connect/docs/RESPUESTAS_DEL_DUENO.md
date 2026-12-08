@@ -340,7 +340,27 @@ Y abre dos cosas nuevas:
 casilla en pantalla—. La **contingencia** quedó en **GOS-94**: tabla propia con
 la falla comprobada obligatoria, el reloj de 48 horas arrancando en el
 restablecimiento, dictamen al transmitir y pantalla para declararla y para ver
-lo pendiente. Falta el **generador de proforma**.
+lo pendiente. El **generador de proforma** quedó en **GOS-95**.
+
+Y ahí hay un hallazgo que conviene que usted sepa: el generador **ya existía**
+—proforma, sede e idioma español/inglés— y estaba **inservible**. La lista de
+sedes arrancaba vacía y la sede es obligatoria, así que en una instalación
+nueva no se podía emitir ninguna proforma hasta que alguien creara una sede
+llamando a la API a mano. Y sus tres empresas ya existían en otra tabla: había
+dos nociones de «la empresa» en paralelo, y la que la proforma usaba era la
+vacía. Ahora la sede ES la empresa del grupo, y las tres están sembradas.
+
+El vínculo con los **anticipos** —«así no emitimos factura final para los
+anticipos»— quedó en el mismo cambio: el documento ya distingue para qué se
+emite (venta, anticipo, saldo) y un anticipo **solo** puede cobrarse con
+proforma. Antes nada lo impedía.
+
+Lo que NO construí, y es a propósito: **el registro del anticipo que el cliente
+paga no existe en GOS.** Construirlo exige decidir cómo se cruza esa plata
+contra el cobro final, y eso usted no lo dijo. Son tres preguntas, en
+`docs/PREGUNTAS_ABIERTAS.md` número 26.
+
+Con eso la respuesta 17 queda **completa**.
 
 Una decisión técnica de GOS-94 que conviene que usted sepa, porque se aparta de
 la lectura literal: **el sistema no se niega a transmitir una factura tarde.**
