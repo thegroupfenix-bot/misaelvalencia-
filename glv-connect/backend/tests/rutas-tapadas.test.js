@@ -1,112 +1,149 @@
 "use strict";
-// Ninguna ruta literal queda tapada por una paramétrica declarada antes.
+// GOS-63 · Detector de CLASE: ninguna ruta queda tapada por un comodín.
 //
-// EL DEFECTO QUE ESTO IMPIDE, Y ERA MÍO
+// EL DEFECTO, QUE ACABO DE COMETER
 //
-// Al escribir el módulo de caja puse `GET /expense-rules` DESPUÉS de
-// `GET /:id`. Express compara en el orden en que se declaran, así que `/:id`
-// capturaba `/expense-rules` primero, `Number("expense-rules")` daba NaN, y la
-// respuesta era 404: la consulta de topes de gasto no existía para nadie.
+// Declaré `GET /clients/nit-duplicados` DESPUÉS de `GET /clients/:id`. Express
+// resuelve en orden, así que la petición se resolvió como «el cliente cuyo id
+// es "nit-duplicados"» y respondió 404.
 //
-// POR QUÉ MERECE UNA PRUEBA Y NO SOLO EL ARREGLO
+// La ruta existía, estaba escrita, estaba probada, y era INALCANZABLE. Lo vi
+// porque la prueba de la ruta falló con 404; si no la hubiera escrito, el
+// endpoint se habría quedado muerto y nadie se habría enterado hasta que
+// alguien reportara que la pantalla no carga.
 //
-// Es una clase de defecto, no un caso. No se ve leyendo el archivo —las dos
-// rutas están bien escritas por separado— y no revienta: devuelve 404, que es
-// una respuesta plausible. En producción habría sido una pantalla que no carga
-// sin motivo visible, porque un 404 no distingue «no hay esa ruta» de «no existe
-// ese documento».
+// POR QUÉ ES UNA CLASE Y NO UN DESCUIDO
 //
-// Y el orden se rompe solo: la forma natural de agregar un endpoint es
-// escribirlo al final del archivo.
+// Porque unas funcionan y otras no, sin un patrón evidente a la vista:
 //
-// LO QUE ESTA PRUEBA NO HACE
+//   GET /clients/por-nit/:taxId     funciona  (dos segmentos, no coincide con /:id)
+//   GET /clients/catalog/countries  funciona  (no coincide con /:id/kyc-data)
+//   GET /clients/nit-duplicados     MUERTA    (un segmento: /:id la captura)
 //
-// No monta los routers ni hace peticiones: lee el texto de los archivos. Un
-// análisis de verdad seguiría los `router.use` anidados y los parámetros con
-// expresión regular. Esto cubre la forma que este código usa —rutas planas
-// declaradas en el mismo archivo— y eso es lo que falló.
+// Quien agrega la siguiente ruta ve que `/catalog/...` está al final del
+// archivo y funciona, y concluye que el orden no importa. Y en el caso de un
+// solo segmento, importa.
+//
+// Este repositorio ya tiene el detector hermano de este —
+// `tests/servicio-sin-camino.test.js`, funciones probadas que ninguna ruta
+// llama—. Este cierra el mismo hueco un nivel más arriba: rutas probadas que
+// ninguna petición alcanza.
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const DIR = path.join(__dirname, "..", "routes");
-const RE = /router\.(get|post|patch|put|delete)\(\s*"(\/[^"]*)"/g;
+const RUTAS = path.join(__dirname, "..", "routes");
 
-// ¿`candidata` queda tapada por `previa`, declarada antes?
+// ¿El patrón —que puede traer :params— captura la ruta literal?
 //
-// Tapada significa: mismo método, mismo número de segmentos, y en cada segmento
-// la previa acepta lo que la candidata exige — o porque es el mismo texto, o
-// porque la previa es un parámetro y la candidata una palabra concreta.
-function tapaA(previa, candidata) {
-  if (previa.length !== candidata.length) return false;
-  let hayParametroQueTapa = false;
-  for (let i = 0; i < previa.length; i++) {
-    const p = previa[i], c = candidata[i];
-    if (p.startsWith(":")) {
-      // Un parámetro acepta cualquier segmento. Si la candidata tiene una
-      // palabra concreta ahí, nunca va a llegar.
-      if (!c.startsWith(":")) hayParametroQueTapa = true;
-    } else if (p !== c) {
-      return false;   // textos distintos: no se tapan
-    }
-  }
-  return hayParametroQueTapa;
+// La comparación es por SEGMENTO y no por número de segmentos: un comodín de
+// dos segmentos cuyo segundo es literal, como `/:id/kyc-data`, NO captura
+// `/catalog/countries`. Mi primera versión del barrido solo contaba segmentos y
+// acusó a cinco rutas que funcionan perfectamente.
+function captura(patron, literal) {
+  const p = patron.split("/").filter(Boolean);
+  const l = literal.split("/").filter(Boolean);
+  if (p.length !== l.length) return false;
+  return p.every((s, i) => s.startsWith(":") || s === l[i]);
 }
 
-function rutasDe(fuente) {
-  const out = [];
-  let m;
-  RE.lastIndex = 0;
-  while ((m = RE.exec(fuente)) !== null) {
-    out.push({
-      metodo: m[1].toUpperCase(),
-      ruta: m[2],
-      segmentos: m[2].split("/").filter(Boolean),
-      linea: fuente.slice(0, m.index).split("\n").length,
-    });
-  }
-  return out;
+function declaraciones(texto) {
+  const salida = [];
+  texto.split("\n").forEach((linea, i) => {
+    const m = linea.match(/^router\.(get|post|put|patch|delete)\(\s*"(\/[^"]*)"/);
+    if (m) salida.push({ metodo: m[1], ruta: m[2], linea: i + 1 });
+  });
+  return salida;
 }
 
-test("ninguna ruta literal queda tapada por una paramétrica anterior", () => {
-  const tapadas = [];
-
-  for (const archivo of fs.readdirSync(DIR).filter(f => f.endsWith(".js"))) {
-    const fuente = fs.readFileSync(path.join(DIR, archivo), "utf8");
-    const rutas = rutasDe(fuente);
-
-    for (let i = 0; i < rutas.length; i++) {
-      for (let j = 0; j < i; j++) {
-        if (rutas[j].metodo !== rutas[i].metodo) continue;
-        if (tapaA(rutas[j].segmentos, rutas[i].segmentos)) {
-          tapadas.push(`${archivo}:${rutas[i].linea}  ${rutas[i].metodo} ` +
-                       `${rutas[i].ruta}  nunca se alcanza: la tapa ` +
-                       `${rutas[j].ruta} (línea ${rutas[j].linea})`);
-        }
-      }
+function tapadas(decls) {
+  const previas = [];
+  const malas = [];
+  for (const d of decls) {
+    // Solo las rutas totalmente literales pueden quedar tapadas por completo.
+    // Una ruta con parámetro propio puede quedar parcialmente solapada, y eso
+    // es otro problema —y no siempre un defecto—: no se juzga acá para no
+    // convertir el detector en un aviso que sale siempre.
+    if (!d.ruta.includes("/:")) {
+      const tapa = previas.find(p => p.metodo === d.metodo && captura(p.ruta, d.ruta));
+      if (tapa) malas.push({ ...d, por: tapa });
     }
+    previas.push(d);
   }
+  return malas;
+}
 
-  assert.deepEqual(tapadas, [],
-    `${tapadas.length} ruta(s) inalcanzable(s). Express compara en el orden en ` +
-    `que se declaran, así que la paramétrica captura la petición primero y la ` +
-    `literal nunca corre. Mueva la literal ANTES de la paramétrica:\n  ` +
-    tapadas.join("\n  "));
+test("el barrido ve las rutas de los archivos de rutas", () => {
+  // Una lista vacía es también lo que devuelve un detector roto, y en este
+  // repositorio ya hubo dos de esos.
+  let n = 0;
+  for (const f of fs.readdirSync(RUTAS).filter(x => x.endsWith(".js"))) {
+    n += declaraciones(fs.readFileSync(path.join(RUTAS, f), "utf8")).length;
+  }
+  assert.ok(n > 300, `el barrido solo vio ${n} rutas: dejó de leer los archivos`);
 });
 
-test("el detector reconoce el caso que lo originó", () => {
-  // Sin esto, la prueba de arriba podría pasar porque el detector no detecta
-  // nada. Es el caso exacto del módulo de caja: `/expense-rules` escrita después
-  // de `/:id`.
-  assert.equal(tapaA([":id"], ["expense-rules"]), true);
-  assert.equal(tapaA(["funds", ":id"], ["funds", "verify"]), true);
+test("el detector reconoce MI defecto y no acusa a las rutas que funcionan", () => {
+  // EL DEFECTO REAL, copiado del orden que tenía `routes/clients.js` hace un
+  // rato. Si el detector no lo reconoce, no sirve para nada.
+  const comoEstaba = [
+    { metodo: "get", ruta: "/", linea: 1 },
+    { metodo: "get", ruta: "/leads", linea: 2 },
+    { metodo: "get", ruta: "/:id", linea: 3 },
+    { metodo: "get", ruta: "/:id/kyc-data", linea: 4 },
+    { metodo: "get", ruta: "/por-nit/:taxId", linea: 5 },
+    { metodo: "get", ruta: "/nit-duplicados", linea: 6 },
+    { metodo: "get", ruta: "/catalog/countries", linea: 7 },
+  ];
+  const malas = tapadas(comoEstaba);
+  assert.equal(malas.length, 1,
+    `tenía que encontrar exactamente una ruta tapada y encontró ${malas.length}: ` +
+    malas.map(m => m.ruta).join(", "));
+  assert.equal(malas[0].ruta, "/nit-duplicados");
+  assert.equal(malas[0].por.ruta, "/:id");
 
-  // Y no marca lo que sí es alcanzable.
-  assert.equal(tapaA([":id"], [":id", "annul"]), false, "distinto número de segmentos");
-  assert.equal(tapaA(["funds"], ["types"]), false, "dos literales distintas");
-  assert.equal(tapaA(["funds", ":id"], ["types", "x"]), false, "prefijo distinto");
-  assert.equal(tapaA([":id", "annul"], [":id", "annul"]), false,
-    "la misma ruta dos veces es otro problema, no éste");
+  // Y las dos que funcionan tienen que quedar fuera. `/catalog/countries` es la
+  // que mi primer barrido acusó por contar solo segmentos.
+  assert.ok(!malas.some(m => m.ruta === "/catalog/countries"),
+    "una ruta de dos segmentos cuyo comodín tiene el segundo literal NO está tapada");
+});
+
+test("el detector ve que el orden corregido ya no tiene tapadas", () => {
+  // El mismo conjunto, con la literal antes del comodín: cero.
+  const corregido = [
+    { metodo: "get", ruta: "/", linea: 1 },
+    { metodo: "get", ruta: "/leads", linea: 2 },
+    { metodo: "get", ruta: "/nit-duplicados", linea: 3 },
+    { metodo: "get", ruta: "/:id", linea: 4 },
+  ];
+  assert.deepEqual(tapadas(corregido), []);
+});
+
+test("el método importa: un POST no tapa un GET", () => {
+  // Si el detector ignorara el método, acusaría a medio sistema.
+  const mezcla = [
+    { metodo: "post", ruta: "/:id", linea: 1 },
+    { metodo: "get", ruta: "/resumen", linea: 2 },
+  ];
+  assert.deepEqual(tapadas(mezcla), []);
+});
+
+test("ninguna ruta del sistema queda tapada por un comodín anterior", () => {
+  const malas = [];
+  for (const f of fs.readdirSync(RUTAS).filter(x => x.endsWith(".js"))) {
+    const decls = declaraciones(fs.readFileSync(path.join(RUTAS, f), "utf8"));
+    for (const m of tapadas(decls)) {
+      malas.push(`${f}:${m.linea}  ${m.metodo.toUpperCase()} ${m.ruta}  ` +
+                 `<- la captura ${m.por.ruta} de la línea ${m.por.linea}`);
+    }
+  }
+
+  assert.deepEqual(malas, [],
+    "Estas rutas están declaradas DESPUÉS de un comodín que las captura, así " +
+    "que ninguna petición las alcanza: Express resuelve en orden y la primera " +
+    "que coincide gana. Responden 404, o peor, lo que devuelva el comodín.\n\n" +
+    "Mueva la ruta literal ARRIBA del comodín.\n\nTapadas:\n  " +
+    malas.join("\n  "));
 });

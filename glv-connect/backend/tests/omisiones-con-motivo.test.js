@@ -81,7 +81,16 @@ const OMISIONES_VIGENTES = {
   ],
   "func2-doble-envio.test.js": [
     ["defecto 48 de la segunda pasada", 1, "doble clic al emitir una factura electrónica"],
-    ["defecto 51 de la segunda pasada", 1, "el mismo NIT en dos clientes distintos"],
+    // GOS-63 · El salto del defecto 51 se quitó: la prueba corre.
+    //
+    // Decía «un segundo cliente con el mismo NIT debería bloquearse» y estaba
+    // saltada porque no se bloqueaba. Ahora se bloquea —índice único sobre el
+    // NIT normalizado más validación de aplicación— así que la prueba dejó de
+    // ser una aspiración y pasó a ser una afirmación.
+    //
+    // Quitarlo de esta lista es obligatorio: este archivo exige que cada
+    // omisión declarada EXISTA en el código, para que la lista no se vuelva un
+    // inventario de saltos que ya nadie tiene.
   ],
 };
 

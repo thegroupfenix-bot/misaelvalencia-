@@ -10,6 +10,8 @@ const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 const r2      = require("../storage/r2");
 const { generateGlvCode }      = require("../utils/glvCode");
+// GOS-63 · Defecto 51: el NIT en una sola forma comparable.
+const nit = require("../utils/nit");
 const { sendPasswordResetEmail } = require("../utils/email");
 
 function isClientUser(user) {
@@ -406,6 +408,86 @@ router.get("/leads", verCli, (req, res) => {
 });
 
 // ─── GET /clients/:id — single client ────────────────────────────────────────
+// LAS RUTAS LITERALES VAN ANTES DE `/:id`, Y NO ES ESTILO
+//
+// `GET /:id` se come cualquier ruta de UN segmento declarada después: pedí
+// `/clients/nit-duplicados` y Express la resolvió como «el cliente cuyo id es
+// "nit-duplicados"», que responde 404. La ruta existía, estaba probada y era
+// inalcanzable.
+//
+// Las de DOS segmentos se salvan por casualidad —`/por-nit/:taxId` y
+// `/catalog/...` no coinciden con `/:id`—, y eso es lo que hace al defecto
+// difícil de ver: unas funcionan y otras no, sin un patrón evidente.
+// ─── GOS-63 · Defecto 51: el mismo NIT en dos clientes distintos ────────────
+//
+// El cliente YA REGISTRADO con ese NIT, si lo hay. Separado en una función
+// porque lo consultan tres sitios —el alta, la edición y la búsqueda previa de
+// la pantalla— y escribir la misma consulta tres veces es cómo se desincroniza:
+// este repositorio ya pagó eso con siete copias de otra condición.
+//
+// Los marcados como DUPLICATE no cuentan: ya se resolvieron a favor de otro
+// registro, y volver a tropezar con ellos impediría registrar al bueno.
+function clienteConNit(canonico, exceptoId = null) {
+  if (!canonico) return null;
+  return db.prepare(`
+    SELECT id, glv_code, glv_code_permanent, name, company, tax_id,
+           lifecycle_status, kyc_status, active
+      FROM clients
+     WHERE tax_id_norm = ?
+       AND (lifecycle_status IS NULL OR lifecycle_status != 'DUPLICATE')
+       AND (? IS NULL OR id != ?)
+     ORDER BY id LIMIT 1`).get(canonico, exceptoId, exceptoId);
+}
+
+// La búsqueda por NIT que la auditoría pidió para la pantalla: «en la pantalla,
+// búsqueda por NIT antes de dejar crear».
+//
+// Responde 200 con `encontrado: false` y no 404: no encontrarlo es una
+// respuesta legítima a la pregunta, no un error, y un 404 haría que el
+// formulario mostrara un fallo donde lo que hay es vía libre.
+router.get("/por-nit/:taxId", verCli, (req, res) => {
+  const r = nit.revisar(req.params.taxId);
+  if (!r.canonico) {
+    return res.status(400).json({ ok: false, error: "NIT_VACIO",
+      detail: "Escriba el NIT o identificación tributaria." });
+  }
+  const ya = clienteConNit(r.canonico);
+  res.json({ ok: true, encontrado: !!ya, cliente: ya || null,
+             nit_normalizado: r.canonico,
+             digito_ok: r.digitoOk ?? null, aviso: r.aviso || null });
+});
+
+// Los NITs repetidos que YA están en la base. Es lo que hace falta para
+// resolverlos con la acción DUPLICATE que este mismo módulo ya tiene, y lo que
+// el arranque pide cuando el índice único no se pudo crear.
+router.get("/nit-duplicados", verCli, (req, res) => {
+  const grupos = db.prepare(`
+    SELECT tax_id_norm, COUNT(*) AS cuantos
+      FROM clients
+     WHERE tax_id_norm IS NOT NULL
+       AND (lifecycle_status IS NULL OR lifecycle_status != 'DUPLICATE')
+     GROUP BY tax_id_norm HAVING COUNT(*) > 1
+     ORDER BY COUNT(*) DESC`).all();
+
+  const detalle = grupos.map(g => ({
+    nit: g.tax_id_norm, cuantos: g.cuantos,
+    clientes: db.prepare(`
+      SELECT id, glv_code, glv_code_permanent, name, company, tax_id,
+             kyc_status, created_at
+        FROM clients
+       WHERE tax_id_norm = ?
+         AND (lifecycle_status IS NULL OR lifecycle_status != 'DUPLICATE')
+       ORDER BY id`).all(g.tax_id_norm),
+  }));
+
+  res.json({ ok: true, grupos: detalle.length, duplicados: detalle,
+    nota: detalle.length
+      ? "Resuélvalos con la acción DUPLICATE sobre el registro que sobra, " +
+        "apuntando al canónico. Mientras haya repetidos, el índice único de la " +
+        "base no se puede crear."
+      : "No hay NITs repetidos. El índice único de la base protege el maestro." });
+});
+
 router.get("/:id", verListaCli, (req, res) => {
   // El acote del portal va ANTES de la consulta, y no después.
   //
@@ -651,17 +733,46 @@ router.post("/", crearCli, (req, res) => {
   const { type, name, company, country, representative, email, phone, whatsapp, address, tax_id, preferred_lang } = req.body;
   if (!name) return res.status(400).json({ error: "Nombre requerido" });
 
+  // EL NIT, ANTES DE INSERTAR
+  //
+  // Se RECHAZA y no se avisa. Dos expedientes del mismo contribuyente es el
+  // defecto que parte la cartera y el historial en dos, y el KYC se acaba
+  // haciendo sobre uno de los dos sin que nadie sepa cuál. No hay lectura
+  // legítima de dos clientes con el mismo NIT: el que ya está es el cliente.
+  //
+  // La respuesta trae el id y el código del que ya existe, que es lo que la
+  // persona necesita: no estaba intentando crear un duplicado, estaba
+  // intentando encontrar a su cliente.
+  const revision = nit.revisar(tax_id, { pais: country });
+  if (revision.canonico) {
+    const ya = clienteConNit(revision.canonico);
+    if (ya) {
+      return res.status(409).json({ ok: false, error: "NIT_YA_REGISTRADO",
+        cliente: ya,
+        detail: `El NIT ${tax_id} ya está registrado como ${ya.name}` +
+                `${ya.company ? ` (${ya.company})` : ""}, código ` +
+                `${ya.glv_code_permanent || ya.glv_code || ya.id}. Es el mismo ` +
+                `contribuyente: use ese expediente en vez de abrir otro. Si de ` +
+                `verdad son dos entidades distintas, revise el NIT.` });
+    }
+  }
+
   const r = db.prepare(`
     INSERT INTO clients
-      (type, name, company, country, representative, email, phone, whatsapp, address, tax_id, preferred_lang, created_by, registration_source)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'MANUAL')
+      (type, name, company, country, representative, email, phone, whatsapp, address, tax_id, tax_id_norm, preferred_lang, created_by, registration_source)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'MANUAL')
   `).run(
     type || "buyer", name, company || null, country || null, representative || null,
     email || null, phone || null, whatsapp || null, address || null,
-    tax_id || null, preferred_lang || "en", req.user.id
+    tax_id || null, revision.canonico, preferred_lang || "en", req.user.id
   );
 
-  res.status(201).json(db.prepare("SELECT * FROM clients WHERE id = ?").get(r.lastInsertRowid));
+  const creado = db.prepare("SELECT * FROM clients WHERE id = ?").get(r.lastInsertRowid);
+  // El aviso del dígito de verificación va APARTE del rechazo, y no bloquea:
+  // el sistema también registra compradores del exterior, cuyo identificador
+  // no es un NIT y no lleva ese dígito. Bloquear por él dejaría sin poder
+  // registrar a un comprador de Medio Oriente, que es el negocio que esto hace.
+  res.status(201).json(revision.aviso ? { ...creado, aviso: revision.aviso } : creado);
 });
 
 // ─── PUT /clients/:id — update client ────────────────────────────────────────
@@ -719,6 +830,29 @@ router.put("/:id", editarCli, (req, res) => {
     });
   }
 
+  // GOS-63 · EL NIT TAMBIÉN SE DEFIENDE AL EDITAR
+  //
+  // Sin esto el defecto 51 entra por la puerta de atrás: se crea el cliente sin
+  // NIT —que el alta permite, porque un comprador del exterior puede no
+  // tenerlo— y después se le pone el NIT de otro. El resultado es el mismo que
+  // el defecto describe: dos expedientes del mismo contribuyente.
+  //
+  // Se excluye el propio id: guardar la ficha sin cambiar el NIT no puede
+  // chocar consigo misma.
+  const revEdit = nit.revisar(tax_id, { pais: country ?? antes.country });
+  if (revEdit.canonico && revEdit.canonico !== antes.tax_id_norm) {
+    const ya = clienteConNit(revEdit.canonico, Number(req.params.id));
+    if (ya) {
+      return res.status(409).json({ ok: false, error: "NIT_YA_REGISTRADO",
+        cliente: ya,
+        detail: `Ese NIT ya está registrado como ${ya.name}, código ` +
+                `${ya.glv_code_permanent || ya.glv_code || ya.id}. Dos ` +
+                `expedientes del mismo contribuyente parten la cartera y el ` +
+                `historial en dos. Si este registro es el duplicado, márquelo ` +
+                `con la acción DUPLICATE apuntando al ${ya.id}.` });
+    }
+  }
+
   const ahora = new Date().toISOString();
   db.prepare(`
     UPDATE clients SET
@@ -726,12 +860,20 @@ router.put("/:id", editarCli, (req, res) => {
       country = COALESCE(?, country), representative = COALESCE(?, representative),
       email = COALESCE(?, email), phone = COALESCE(?, phone), whatsapp = COALESCE(?, whatsapp),
       address = COALESCE(?, address), tax_id = COALESCE(?, tax_id),
+      -- La forma canónica se recalcula con el NIT nuevo. Si no se tocó el NIT,
+      -- el valor llega nulo y COALESCE conserva la que había: sin esto, guardar
+      -- la ficha sin tocar el NIT dejaría la columna de comparación vacía y el
+      -- índice único dejaría de proteger esa fila.
+      -- (Sin comillas invertidas en este comentario: van dentro de una
+      --  plantilla de JavaScript y la cierran. Es la cuarta vez que me pasa.)
+      tax_id_norm = COALESCE(?, tax_id_norm),
       preferred_lang = COALESCE(?, preferred_lang), active = COALESCE(?, active),
       updated_at = ?
     WHERE id = ?
   `).run(
     type||null, name||null, company||null, country||null, representative||null,
     email||null, phone||null, whatsapp||null, address||null, tax_id||null,
+    revEdit.canonico || null,
     preferred_lang||null, active !== undefined ? (active ? 1 : 0) : null,
     ahora, req.params.id
   );

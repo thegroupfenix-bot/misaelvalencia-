@@ -1946,8 +1946,48 @@ function ClientDetailModal({ client, user, onClose, onSaved, onDeleted, showNoti
           </div>
           <div>
             <label style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>NIT / Tax ID</label>
-            <input value={form.tax_id} onChange={e => set("tax_id", e.target.value)} placeholder="Identificación fiscal" style={inputSt} />
+            <input value={form.tax_id}
+              onChange={e => { set("tax_id", e.target.value); setYaExiste(null); setAvisoNit(""); }}
+              onBlur={buscarPorNit}
+              placeholder="Identificación fiscal" style={inputSt} />
+            {buscandoNit && <div style={{ fontSize: 11, color: "var(--color-text-secondary)", marginTop: 4 }}>buscando…</div>}
           </div>
+
+          {/* El expediente que YA existe con ese NIT. Va en la rejilla completa
+              y antes del botón, porque es la respuesta a lo que la persona
+              venía a hacer: encontrar a su cliente, no crear otro. */}
+          {yaExiste && (
+            <div style={{ gridColumn: "1 / -1", background: "#fffbeb",
+                          border: "1px solid #fcd34d", borderRadius: 8,
+                          padding: "12px 14px", fontSize: 13 }}>
+              <strong style={{ display: "block", marginBottom: 4, color: "#92400e" }}>
+                Ese NIT ya está registrado
+              </strong>
+              <div style={{ color: "#78350f" }}>
+                <strong>{yaExiste.name}</strong>
+                {yaExiste.company ? ` · ${yaExiste.company}` : ""}
+                {" · código "}
+                <strong>{yaExiste.glv_code_permanent || yaExiste.glv_code || yaExiste.id}</strong>
+                {yaExiste.kyc_status ? ` · KYC ${yaExiste.kyc_status}` : ""}
+              </div>
+              <div style={{ marginTop: 6, color: "#78350f", fontSize: 12 }}>
+                Es el mismo contribuyente. Use ese expediente en vez de abrir
+                otro: dos expedientes parten la cartera y el historial en dos, y
+                el KYC se acaba haciendo sobre uno de los dos. Si de verdad son
+                dos entidades distintas, revise el NIT.
+              </div>
+            </div>
+          )}
+
+          {avisoNit && !yaExiste && (
+            <div style={{ gridColumn: "1 / -1", background: "#f8fafc",
+                          border: "1px solid var(--color-border-secondary)",
+                          borderRadius: 8, padding: "10px 13px", fontSize: 12,
+                          color: "var(--color-text-secondary)" }}>
+              {avisoNit}
+            </div>
+          )}
+
           <div style={{ gridColumn: "1 / -1" }}>
             <label style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>Notas</label>
             <textarea value={form.notes} onChange={e => set("notes", e.target.value)} rows={3} placeholder="Notas adicionales..."
@@ -2215,6 +2255,39 @@ function CreateClientModal({ onClose, onCreated }) {
   const [form, setForm] = useState({ company: "", name: "", type: "CLIENT", country: "", representative: "", email: "", phone: "", tax_id: "", notes: "" });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  // GOS-63 · Defecto 51 de la auditoría: «el mismo NIT en dos clientes
+  // distintos». El comercial no encuentra al cliente buscando por NOMBRE
+  // —está escrito «S.A.S.» y él busca «SAS»— y lo crea de nuevo. Desde ahí hay
+  // dos expedientes, dos carteras y dos historiales del mismo contribuyente, y
+  // el KYC se hace sobre uno de los dos.
+  //
+  // La auditoría pidió esto literalmente: «en la pantalla, búsqueda por NIT
+  // antes de dejar crear». El servidor rechaza el duplicado de todos modos,
+  // pero rechazar al final del formulario es tarde: la persona ya escribió
+  // todo. Buscar al salir del campo del NIT le ahorra el trabajo y, sobre
+  // todo, le da lo que venía a buscar: el expediente que ya existe.
+  const [yaExiste, setYaExiste] = useState(null);
+  const [avisoNit, setAvisoNit] = useState("");
+  const [buscandoNit, setBuscandoNit] = useState(false);
+
+  const buscarPorNit = async () => {
+    const v = (form.tax_id || "").trim();
+    setYaExiste(null); setAvisoNit("");
+    if (v.length < 5) return;
+    setBuscandoNit(true);
+    try {
+      const r = await api.clientePorNit(v);
+      if (r.encontrado) setYaExiste(r.cliente);
+      // El aviso del dígito de verificación no bloquea: el sistema registra
+      // compradores del exterior, cuyo identificador no es un NIT.
+      if (r.aviso) setAvisoNit(r.aviso);
+    } catch {
+      // Si la consulta falla no se estorba el alta: el servidor rechaza el
+      // duplicado igual. Callar un error de red acá es mejor que impedir
+      // registrar a un cliente por no poder comprobar algo.
+    } finally { setBuscandoNit(false); }
+  };
 
   const set = (k, v) => setForm(p => ({ ...p, [k]: v }));
   const inputSt = { width: "100%", padding: "8px 11px", borderRadius: 7, border: "0.5px solid var(--color-border-secondary)", fontSize: 13, background: "var(--color-background-primary)", color: "var(--color-text-primary)", boxSizing: "border-box" };

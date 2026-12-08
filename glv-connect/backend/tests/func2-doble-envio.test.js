@@ -368,46 +368,70 @@ describe("volver atrás y reenviar el mismo formulario", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("el mismo NIT en dos clientes distintos", () => {
-  test("DEFECTO 51: el NIT no es único y el mismo cliente entra dos veces", async () => {
-    // El caso real: el comercial no encuentra al cliente buscando por nombre
-    // —está escrito «S.A.S.» y él busca «SAS»— y lo crea de nuevo. A partir
-    // de ahí hay dos expedientes, dos carteras y dos historiales del mismo
-    // contribuyente.
+  // DEFECTO 51 · CERRADO EN GOS-63.
+  //
+  // Acá vivían dos pruebas que AFIRMABAN el defecto —«el NIT no es único y el
+  // mismo cliente entra dos veces», «el doble clic deja dos clientes
+  // idénticos»— y una tercera saltada que exigía el bloqueo:
+  //
+  //   test("un segundo cliente con el mismo NIT debería bloquearse",
+  //     { skip: "defecto 51 de la segunda pasada" }, ...)
+  //
+  // Las dos primeras fallaron al cerrarse el defecto, que es la señal de que
+  // tenían que morir, y la saltada es la que ahora corre. Una prueba que
+  // celebra un hueco tiene que morir cuando el hueco se cierra; dejarla
+  // convertiría el arreglo en un fallo permanente y alguien acabaría
+  // revirtiendo el arreglo para poner la suite verde.
+  //
+  // El detalle de la forma canónica —que es lo que de verdad cierra el
+  // defecto, porque «890.903.938-8» y «8909039388» son el mismo
+  // contribuyente— está en `tests/nit-unico.test.js`.
+
+  test("un segundo cliente con el mismo NIT se bloquea", async () => {
+    await call("POST", "/clients", { token: ADMIN.token, body: {
+      type: "buyer", name: "Único SAS", country: "CO", tax_id: "903333333-1" }});
+    const b = await call("POST", "/clients", { token: ADMIN.token, body: {
+      type: "buyer", name: "Único Repetido SAS", country: "CO", tax_id: "903333333-1" }});
+    assert.equal(b.status, 409, JSON.stringify(b.body));
+    assert.equal(b.body.error, "NIT_YA_REGISTRADO");
+    // Y devuelve el expediente que ya existe, que es lo que la persona venía a
+    // buscar: no quería crear un duplicado, quería encontrar a su cliente.
+    assert.equal(b.body.cliente.name, "Único SAS");
+  });
+
+  test("el mismo NIT escrito de otra forma también se bloquea", async () => {
+    // EL CASO REAL DE LA AUDITORÍA: el comercial no encuentra al cliente
+    // buscando por nombre —está escrito «S.A.S.» y él busca «SAS»— y lo crea
+    // de nuevo, con el NIT tecleado de otra manera.
     const a = await call("POST", "/clients", { token: ADMIN.token, body: {
       type: "buyer", name: "Agroinsumos del Caribe S.A.S.", country: "CO",
       tax_id: "901234567-8" }});
+    assert.equal(a.status, 201, JSON.stringify(a.body));
+
     const b = await call("POST", "/clients", { token: ADMIN.token, body: {
       type: "buyer", name: "Agroinsumos del Caribe SAS", country: "CO",
-      tax_id: "901234567-8" }});
-    assert.equal(a.status, 201, JSON.stringify(a.body));
-    assert.equal(b.status, 201, JSON.stringify(b.body));
-    assert.notEqual(a.body.id, b.body.id);
+      tax_id: "9012345678" }});
+    assert.equal(b.status, 409,
+      "un índice único sobre el TEXTO habría dejado pasar esta: es el mismo " +
+      "NIT sin el guión");
+    assert.equal(b.body.cliente.id, a.body.id);
 
-    const n = db.prepare("SELECT COUNT(*) n FROM clients WHERE tax_id = ?")
-                .get("901234567-8").n;
-    assert.equal(n, 2, "dos clientes con el mismo documento de identidad");
+    const n = db.prepare("SELECT COUNT(*) n FROM clients WHERE tax_id_norm = ?")
+                .get("9012345678").n;
+    assert.equal(n, 1, "un solo expediente para un solo contribuyente");
   });
 
-  test("DEFECTO 51: el doble clic en «crear cliente» deja dos clientes idénticos",
+  test("el doble clic en «crear cliente» no deja dos clientes idénticos",
     async () => {
       const cuerpo = { type: "buyer", name: "Doble Clic Comercial SAS",
                        country: "CO", tax_id: "902222222-1", email: "a@b.co" };
       const a = await call("POST", "/clients", { token: ADMIN.token, body: cuerpo });
       const b = await call("POST", "/clients", { token: ADMIN.token, body: cuerpo });
       assert.equal(a.status, 201);
-      assert.equal(b.status, 201);
+      assert.equal(b.status, 409);
       const n = db.prepare("SELECT COUNT(*) n FROM clients WHERE name = ?")
                   .get("Doble Clic Comercial SAS").n;
-      assert.equal(n, 2);
-    });
-
-  test("un segundo cliente con el mismo NIT debería bloquearse",
-    { skip: "defecto 51 de la segunda pasada" }, async () => {
-      await call("POST", "/clients", { token: ADMIN.token, body: {
-        type: "buyer", name: "Único SAS", country: "CO", tax_id: "903333333-1" }});
-      const b = await call("POST", "/clients", { token: ADMIN.token, body: {
-        type: "buyer", name: "Único Repetido SAS", country: "CO", tax_id: "903333333-1" }});
-      assert.equal(b.status, 409);
+      assert.equal(n, 1);
     });
 
   test("lo que SÍ se defiende: la entidad legal no se repite por nombre y país",

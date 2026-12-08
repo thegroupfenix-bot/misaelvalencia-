@@ -1121,6 +1121,37 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   pantalla, búsqueda por NIT antes de dejar crear. Antes de ponerlo hay que
   limpiar los duplicados que ya existan, y de ahí que se anote en lugar de
   repararse.
+- **CERRADO (2026-12-08, GOS-63), con una diferencia técnica frente a la
+  recomendación.** El índice único sobre `tax_id` NO habría servido, y por la
+  misma razón por la que el defecto existe: el mismo dato se escribe de formas
+  distintas. `890480181-1`, `890.480.181-1`, `8904801811` y `890480181 - 1` son
+  el mismo contribuyente, y un índice sobre el texto las deja pasar todas. La
+  comparación va sobre una forma canónica —solo los dígitos— en una columna
+  aparte, `tax_id_norm`, y el texto tecleado se conserva porque es lo que
+  aparece en los documentos.
+  - El índice es **parcial**: solo donde hay NIT y el registro no está marcado
+    como `DUPLICATE`. Un comprador del exterior puede no tener identificador
+    tributario, y dos nulos no son un duplicado; un registro ya resuelto a
+    favor de otro tiene que liberar su NIT para el canónico.
+  - **El arranque no se puede tumbar**, que era el motivo de anotarlo en vez de
+    repararlo. La creación del índice va en un `try`: si la base trae
+    duplicados, el índice no se crea, el sistema arranca igual y el aviso nombra
+    los NITs y los ids. La validación de aplicación funciona de todos modos y no
+    depende del índice. `GET /clients/nit-duplicados` los lista para resolverlos
+    con la acción `DUPLICATE` que este módulo ya tenía.
+  - **También al editar**, que era la puerta de atrás: se crea el cliente sin
+    NIT —el alta lo permite— y después se le pone el NIT de otro.
+  - **El dígito de verificación** se calcula y **avisa, no bloquea**. El
+    algoritmo se comprobó contra el ejemplo publicado de la DIAN y cinco NITs de
+    entidades públicas. No bloquea porque el sistema registra compradores del
+    exterior, cuyo identificador no es un NIT: bloquear dejaría sin poder
+    registrar a un comprador de Medio Oriente, que es el negocio que esto hace.
+  - **Hallazgo colateral:** declaré `GET /clients/nit-duplicados` después de
+    `GET /clients/:id` y Express la resolvió como «el cliente cuyo id es
+    nit-duplicados»: la ruta existía, estaba probada y era **inalcanzable**. Lo
+    vi porque su prueba falló con 404. Es una clase entera —las rutas de dos
+    segmentos se salvan por casualidad y las de uno mueren— y queda
+    `tests/rutas-tapadas.test.js` barriendo todos los archivos de rutas.
 
 ### 52. El último que guarda gana, sin versión y sin auditoría — GRAVE
 

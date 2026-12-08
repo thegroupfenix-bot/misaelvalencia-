@@ -336,6 +336,72 @@ safeAlter("ALTER TABLE clients ADD COLUMN lifecycle_updated_by INTEGER");
 safeAlter("ALTER TABLE clients ADD COLUMN lifecycle_updated_at TEXT");
 safeAlter("ALTER TABLE clients ADD COLUMN duplicate_of INTEGER");
 
+// ─── GOS-63 · Defecto 51: el mismo NIT en dos clientes distintos ─────────────
+//
+// El comercial no encuentra al cliente buscando por nombre —está escrito
+// «S.A.S.» y él busca «SAS»— y lo crea de nuevo. Desde ahí hay dos expedientes,
+// dos carteras y dos historiales del mismo contribuyente, y el KYC se hace
+// sobre uno de los dos.
+//
+// POR QUÉ UNA COLUMNA NORMALIZADA Y NO UN ÍNDICE SOBRE `tax_id`
+//
+// La auditoría recomendó «índice único sobre `tax_id` cuando no es nulo». Eso
+// no habría servido, por la misma razón por la que el defecto existe: el mismo
+// dato se escribe de formas distintas.
+//
+//   890480181-1   890.480.181-1   8904801811   890480181 - 1
+//
+// Son el mismo contribuyente y un índice sobre el texto las deja pasar todas.
+// El índice va sobre la forma canónica —solo los dígitos— en una columna
+// aparte. Lo que la persona escribió se conserva tal cual, porque es lo que
+// aparece en los documentos.
+safeAlter("ALTER TABLE clients ADD COLUMN tax_id_norm TEXT");
+
+// Rellenar lo que ya está. `replace` anidado quita puntos, guiones y espacios:
+// SQLite no tiene expresiones regulares, y son los tres separadores con que se
+// escribe un NIT.
+db.exec(`
+  UPDATE clients
+     SET tax_id_norm = NULLIF(
+           replace(replace(replace(replace(tax_id, '.', ''), '-', ''), ' ', ''), '/', ''), '')
+   WHERE tax_id IS NOT NULL AND tax_id_norm IS NULL;
+`);
+
+// EL ÍNDICE ÚNICO, PERO SIN TUMBAR EL ARRANQUE
+//
+// La auditoría anotó el defecto en vez de repararlo justamente por esto:
+// «antes de ponerlo hay que limpiar los duplicados que ya existan». Si la base
+// trae dos clientes con el mismo NIT, `CREATE UNIQUE INDEX` falla, y un
+// esquema que falla al arrancar deja el sistema entero sin levantar.
+//
+// Así que se INTENTA. Si hay duplicados, el índice no se crea, el sistema
+// arranca igual y queda el aviso con los NITs repetidos, que es lo que alguien
+// necesita para resolverlos con la acción DUPLICATE que ya existe. La
+// protección de aplicación —en `routes/clients.js`— funciona de todos modos y
+// no depende del índice.
+//
+// El índice es PARCIAL: solo donde hay NIT. Un cliente del exterior puede no
+// tener identificador tributario, y dos nulos no son un duplicado.
+try {
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_clients_tax_id_norm
+             ON clients(tax_id_norm)
+           WHERE tax_id_norm IS NOT NULL AND lifecycle_status != 'DUPLICATE';`);
+} catch (e) {
+  const repetidos = db.prepare(`
+    SELECT tax_id_norm, COUNT(*) n, GROUP_CONCAT(id) ids
+      FROM clients
+     WHERE tax_id_norm IS NOT NULL
+       AND (lifecycle_status IS NULL OR lifecycle_status != 'DUPLICATE')
+     GROUP BY tax_id_norm HAVING COUNT(*) > 1`).all();
+  console.error(
+    `[DB] El índice único de NIT de clientes NO se creó: hay ${repetidos.length} ` +
+    `NIT repetidos en la base. El sistema arranca igual y la validación de ` +
+    `aplicación sigue impidiendo nuevos duplicados, pero los que ya están hay ` +
+    `que resolverlos con la acción DUPLICATE (GET /clients/nit-duplicados los ` +
+    `lista). Repetidos: ` +
+    repetidos.map(r => `${r.tax_id_norm} (ids ${r.ids})`).join("; "));
+}
+
 // ─── Email verification codes for public registration ────────────────────────
 db.exec(`
   CREATE TABLE IF NOT EXISTS registration_codes (

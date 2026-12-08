@@ -85,6 +85,10 @@ export const api = {
   getClients:   (type)   => request("GET",  `/clients${type ? `?type=${type}` : ""}`),
   getClient:    (id)     => request("GET",  `/clients/${id}`),
   createClient: (data)   => request("POST", "/clients", data),
+  // GOS-63 · Defecto 51: buscar por NIT ANTES de dejar crear otro expediente.
+  // No encontrarlo responde 200 con encontrado:false, no 404: es una respuesta
+  // a la pregunta, no un error.
+  clientePorNit: (taxId) => request("GET", `/clients/por-nit/${encodeURIComponent(taxId)}`),
   updateClient: (id, data) => request("PUT", `/clients/${id}`, data),
 
   // GOS Leads (KYC pipeline — Sprint 1.5)
