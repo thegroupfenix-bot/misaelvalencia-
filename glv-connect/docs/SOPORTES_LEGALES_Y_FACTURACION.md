@@ -321,12 +321,68 @@ porque un embarque no sale sin ellos:
 | Certificación halal, kósher o GACC | parcial, en carnes |
 | Póliza de seguro de la carga | no |
 | Declaración de exportación (DEX) | no |
-| **Declaración de cambio por exportación de bienes** | **no** |
+| **Declaración de cambio por exportación de bienes** | **sí, desde GOS-68** |
 
 **La declaración de cambio no la nombró y es obligatoria.** Toda exportación de
 bienes desde Colombia obliga a reintegrar las divisas por el mercado cambiario
 y a declararlo ante el Banco de la República. No es un documento de la DIAN y
 se olvida justamente por eso.
+
+### HECHO en GOS-68 — y lo que NO pude establecer
+
+**Lo que el módulo hace, y no es un formulario.** El formulario lo diligencia el
+banco con los datos. Lo que no existía en ninguna parte era **la lista de
+exportaciones cuyo reintegro nadie declaró**, y es por eso que esto se olvida.
+`GET /fx-declarations/pendientes` es esa lista, ordenada por la fecha de la
+declaración de exportación, que es desde donde corre el plazo.
+
+**Lo que investigué.** El régimen NO fue eliminado: la **Resolución Externa 1 de
+2018** de la Junta Directiva del Banco de la República sigue siendo la base, y la
+**Circular Reglamentaria Externa DCIP-83** la desarrolla exigiendo suministrar
+«la información veraz y completa de los **datos mínimos** de cada operación de
+cambio, a través de la declaración de cambio».
+
+Numerales que encontré para exportación de bienes: **1044** (pago en divisas),
+**1060** (pago en moneda legal colombiana), **1061** (tarjeta de crédito
+internacional) y **1043** (reintegro a más de doce meses, financiado por el
+exportador).
+
+### Lo que NO pude establecer, y por eso el sistema no lo afirma
+
+1. **Cuál versión de la DCIP-83 rige hoy.** Encontré un compendio «vigente hasta
+   octubre 31 de 2023» y otra versión fechada el 12 de septiembre de 2023, así
+   que hubo una actualización a finales de ese año y las fuentes no dicen cuál
+   está en vigor.
+2. **El plazo de reintegro.** Una fuente da seis meses desde la recepción de las
+   divisas citando la Resolución Externa 8 de 2000 —que pudo ser reemplazada— y
+   un documento de 2016 habla de un plazo corto para presentar el formulario.
+   Son cosas distintas y no pude establecer ninguna.
+
+**Cómo se resolvió eso, y es la parte que importa:**
+
+- **Los cuatro numerales entran con su fuente y `confirmed = 0`.** Es el mismo
+  patrón de las tarifas de retención: una referencia que yo busqué no puede
+  parecer una norma que alguien verificó. La pantalla dice «4 de 4 sin
+  confirmar» y ofrece confirmarlos, exigiendo **contra qué** se confirmó.
+- **El plazo es configurable y empieza VACÍO.** Sin plazo cargado, el sistema
+  ordena por antigüedad y **no muestra ningún vencimiento**. Cargarlo exige
+  fuente obligatoria. Es la misma disciplina que GOS-52 aplicó al plazo del
+  FURAT: un vencimiento inventado es peor que ninguno, porque se cumple a
+  destiempo creyendo que se cumplió a tiempo.
+- **El conteo es en días CORRIDOS**, que es el más conservador: contarlos de
+  otra forma movería el vencimiento **a favor del exportador**, que es el lado
+  peligroso. Es la decisión inversa a GOS-61, donde el plazo del FURAT sí se
+  cuenta en días hábiles porque la norma lo dice y el calendario existe.
+- **«No aplica» exige motivo**, porque sin motivo no se distingue de «se
+  olvidó» y la lista de pendientes dejaría de servir en cuanto alguien la
+  limpiara marcando todo.
+
+### PREGUNTA PARA EL DUEÑO Y SU CONTADOR
+
+**¿Cuál es el plazo de reintegro vigente y desde cuándo se cuenta?** Es el único
+dato que el módulo necesita para calcular vencimientos, y es el que no pude
+establecer. Cárguelo en la pantalla con su fuente y los vencimientos aparecen
+solos. Confirme también los cuatro numerales contra la circular vigente.
 
 ### 2.4 · Brasil, que es de donde exportan la mayor parte
 

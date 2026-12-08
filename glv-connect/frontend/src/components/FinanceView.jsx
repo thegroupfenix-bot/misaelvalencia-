@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { DocumentosComerciales } from "./DocumentosComerciales.jsx";
+import { DeclaracionDeCambio } from "./DeclaracionDeCambio.jsx";
 import { api } from "../api.js";
 
 const safeCurrency = (currency) => {
@@ -64,6 +65,11 @@ export function FinanceView({ showNotif }) {
     // donde un usuario lo buscaría, y porque registrar un módulo sin panel es
     // el defecto de pantalla en blanco que este sistema ya tuvo cuatro veces.
     { id: "docs",     label: "Documentos comerciales" },
+    // GOS-68 · La declaración de cambio va en finanzas y no en exportaciones a
+    // propósito: no es un documento de la DIAN —por eso se olvida— sino una
+    // obligación cambiaria ante el Banco de la República, y la lleva quien
+    // maneja el dinero.
+    { id: "cambio",   label: "Declaración de cambio" },
   ];
 
   return (
@@ -103,6 +109,7 @@ export function FinanceView({ showNotif }) {
           {tab === "invoices" && <InvoicesTab invoices={invoices} />}
           {tab === "country"  && <CountryTab byCountry={byCountry} />}
           {tab === "docs"     && <DocumentosComerciales />}
+          {tab === "cambio"   && <DeclaracionDeCambio />}
         </>
       )}
     </div>

@@ -3722,6 +3722,8 @@ require("./schema/receptions")(db, safeAlter);
 // GOS-67 · Órdenes de servicio. Después de `tenancy` por su columna de
 // organización.
 require("./schema/serviceOrders")(db, safeAlter);
+// GOS-68 · Declaración de cambio por exportación. Después de `tenancy`.
+require("./schema/fxDeclarations")(db, safeAlter);
 db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description, mythic_name, mythic_meaning)
   VALUES ('authority','Autorizaciones','ti-gavel','CORE',16,40,
           'Autoridad por área, cadena de aprobación con escalamiento y solicitudes que nacen fuera del sistema',

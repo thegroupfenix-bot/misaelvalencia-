@@ -290,6 +290,10 @@ app.use("/receptions", require("./routes/receptions"));
 // GOS-67 · Órdenes de servicio: el compromiso de contratar un servicio, con su
 // base de precio, su autorización por monto y su conformidad antes del pago.
 app.use("/service-orders", require("./routes/service-orders"));
+// GOS-68 · Declaración de cambio por exportación. El valor del módulo es la
+// lista de exportaciones cuyo reintegro nadie declaró: «es obligatoria y se
+// olvida».
+app.use("/fx-declarations", require("./routes/fx-declarations"));
 
 // Serve React frontend
 const DIST = path.join(__dirname, "public");
