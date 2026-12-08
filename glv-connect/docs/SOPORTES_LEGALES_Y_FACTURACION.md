@@ -149,7 +149,7 @@ No van a la DIAN, pero son los que sostienen la contabilidad y una auditoría.
 | **Recibo de caja menor** | **compras en campo y en viaje** | no |
 | **Legalización de viáticos** | **gastos de representación** | no |
 | **Orden de compra** | compromiso de compra | sí, en el módulo de compras |
-| **Orden de servicio** | contratación de un servicio | no |
+| **Orden de servicio** | contratación de un servicio | **sí, desde GOS-67** |
 | **Remisión / entrega** | **que la mercancía salió** | **sí, ya existía** |
 | **Acta de recibo o conformidad** | **que el cliente la recibió conforme** | **sí, y desde GOS-66 se REGISTRA y emite** |
 | **Nota de ajuste de inventario** | mermas, sobrantes, reclasificaciones | parcial: hay movimientos, no documento |
@@ -268,6 +268,43 @@ Lo que el dueño no nombró y hace falta para que esto funcione de verdad:
 - **Qué pasa con un gasto rechazado.** Alguien ya gastó la plata: rechazarlo no
   la devuelve. Hace falta un estado de «no reembolsable» con responsable, o el
   rechazo no significa nada.
+
+### HECHO en GOS-67 · la orden de servicio
+
+**Por qué no es una orden de compra con otro nombre.** Una orden de compra se
+cierra cuando llega la mercancía: hay cantidades que contar y una entrada a
+bodega. Una orden de servicio se cierra cuando **alguien acepta que el servicio
+se prestó**. Meter un servicio en las líneas de una orden de compra obligaría a
+inventarle «1 servicio» de cantidad y a que el flujo de recepción no aplicara
+nunca, que es lo que convierte un módulo en algo que nadie usa.
+
+**La base de precio es el dato que se pierde y el que más cuesta.** Un servicio
+se contrata por hora, tonelada, turno, viaje, unidad o a precio fijo. «$50 000»
+no significa nada sin «por tonelada»: la misma cifra puede ser quinientos mil o
+cinco millones, y es la discusión que se tiene con el proveedor el día de la
+factura. Así que la base es obligatoria, la cantidad también salvo en FIJO, y
+**el total lo calcula el servidor** —nunca se guarda un total que venga del
+formulario—.
+
+**La autorización NO la inventé.** Va por el motor de autoridad que ya existe,
+con la cadena de GASTO, que compara el monto contra el techo de cada autoridad y
+dice «falta a quién pedírselo» cuando nadie puede responder. Poner acá un umbral
+—«más de un millón va a dirección»— habría sido inventar una regla suya y además
+una copia de algo ya resuelto. El alcance de la solicitud es el **centro de
+costo**, porque es el área que paga y es como se conceden las autoridades.
+
+**La conformidad es lo que habilita el pago**, y **quien creó la orden no puede
+aceptarla**: si la misma persona contrata y acepta, el servicio puede no haberse
+prestado y nadie lo sabría.
+
+**Lo realmente prestado no reescribe lo autorizado.** Un servicio por turnos
+contratado por 3 que tomó 5 se paga por 5, pero reescribir el total aprobado
+dejaría una orden autorizada por una cifra y pagada por otra sin rastro. La
+diferencia queda aparte, con su aviso: pagar por encima de lo autorizado sin un
+alcance de la autorización es un pago sin soporte.
+
+Una orden **aprobada no se edita** —la clase de los defectos 53, 54 y 56— y el
+menú de servicios se puede ampliar desde la pantalla, entrando como `PROPUESTO`.
 
 ### 2.3 · Documentos de la exportación
 

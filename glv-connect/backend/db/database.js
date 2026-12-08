@@ -2805,6 +2805,10 @@ safeAlter("ALTER TABLE user_modules     ADD COLUMN reason TEXT");
       ["EDITAR_CALENDARIO", "Cargar excepciones al calendario de festivos, que mueven todos los plazos legales en días hábiles"],
     ],
     procurement: [
+      // GOS-67 · Aceptar un servicio es lo que habilita su pago, así que no
+      // comparte puerta con editar un borrador. No puede ser `EDITAR` con otro
+      // nivel: el mismo verbo con dos niveles es una escalada.
+      ["ACEPTAR_SERVICIO",  "Dar conformidad a un servicio prestado, que es lo que habilita su pago"],
       ["VER_INVENTARIO",    "Ver bodegas, ítems, kárdex y existencias"],
       ["CREAR_INVENTARIO",  "Emitir órdenes de compra y crear ítems de inventario"],
       ["EDITAR_INVENTARIO", "Registrar entradas de mercancía y movimientos de bodega"],
@@ -3715,6 +3719,9 @@ require("./schema/credentials")(db, safeAlter);
 // GOS-66 · El acta de recibo. Va DESPUÉS de `tenancy` por su columna de
 // organización, y después de `controlTower` por la llave a `ct_dispatches`.
 require("./schema/receptions")(db, safeAlter);
+// GOS-67 · Órdenes de servicio. Después de `tenancy` por su columna de
+// organización.
+require("./schema/serviceOrders")(db, safeAlter);
 db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description, mythic_name, mythic_meaning)
   VALUES ('authority','Autorizaciones','ti-gavel','CORE',16,40,
           'Autoridad por área, cadena de aprobación con escalamiento y solicitudes que nacen fuera del sistema',

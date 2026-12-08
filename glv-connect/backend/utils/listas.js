@@ -94,9 +94,28 @@ function valorDeLista(valor, permitidos, campo, opciones = {}) {
                     `regla de ninguno de esos conceptos. Revise si corresponde.` };
   }
 
+  // GOS-67 · EL CÓDIGO DE ERROR SE HACE UN SLUG DEL CAMPO
+  //
+  // `campo` se usa para dos cosas a la vez: el código de error que lee una
+  // máquina y el texto que lee una persona. Y los dos quieren cosas distintas:
+  // el detalle se lee mejor con prosa —«no es una base de precio válida»— y el
+  // código no puede llevar espacios ni tildes.
+  //
+  // Con `campo = "base de precio"` el código salía `BASE DE PRECIO_NO_VALIDO`:
+  // un código con espacios, que ningún cliente puede comparar. Lo vi al
+  // probar mi propio módulo de órdenes de servicio, y venía también de dos
+  // llamadas que escribí en GOS-62.
+  //
+  // Arreglarlo acá lo arregla para los dieciséis llamadores en vez de para los
+  // tres míos, y los que ya pasan el nombre de la columna no cambian: el slug
+  // de «issue_type» es «ISSUE_TYPE».
+  const CODIGO = String(campo)
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")   // quita tildes
+    .toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_|_$/g, "");
+
   if (valor === null || valor === undefined || valor === "") {
     if (requerido) {
-      return { ok: false, error: `${campo.toUpperCase()}_REQUERIDO`, campo,
+      return { ok: false, error: `${CODIGO}_REQUERIDO`, campo,
                valid: permitidos,
                detail: `Falta ${campo}. Valores válidos: ${permitidos.join(", ")}.` };
     }
@@ -111,7 +130,7 @@ function valorDeLista(valor, permitidos, campo, opciones = {}) {
   // queda uniforme y los conteos que agrupan por ella no parten un tipo en dos.
   const canonico = permitidos.find(p => p.toUpperCase() === texto.toUpperCase());
   if (!canonico) {
-    return { ok: false, error: `${campo.toUpperCase()}_NO_VALIDO`, campo,
+    return { ok: false, error: `${CODIGO}_NO_VALIDO`, campo,
              valid: permitidos,
              detail: `"${texto}" no es un ${campo} válido. Los valores que el ` +
                      `sistema reconoce son: ${permitidos.join(", ")}. Un valor ` +

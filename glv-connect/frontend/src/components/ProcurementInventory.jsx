@@ -13,6 +13,8 @@ function Table({ columns, rows, empty = "Sin registros" }) {
   return <div style={{ overflowX: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}><thead><tr>{columns.map(c => <th key={c.label} style={{ textAlign: "left", padding: "9px 8px", color: "var(--color-text-secondary)", borderBottom: "1px solid var(--color-border-tertiary)", fontWeight: 600 }}>{c.label}</th>)}</tr></thead><tbody>{rows.map((row, i) => <tr key={row.id || i}>{columns.map(c => <td key={c.label} style={{ padding: "10px 8px", borderBottom: "1px solid var(--color-border-tertiary)" }}>{c.render ? c.render(row) : row[c.key]}</td>)}</tr>)}</tbody></table></div>;
 }
 
+import { OrdenesDeServicio } from "./OrdenesDeServicio.jsx";
+
 export default function ProcurementInventory({ user, showNotif }) {
   const [tab, setTab] = useState("overview");
   const [data, setData] = useState({ requests: [], orders: [], items: [], warehouses: [], stock: [], report: null });
@@ -41,7 +43,12 @@ export default function ProcurementInventory({ user, showNotif }) {
     try { await api(path, { method: "POST", body: JSON.stringify(payload) }); showNotif?.(message, "success"); await load(); }
     catch (e) { showNotif?.(e.message, "error"); }
   };
-  const nav = [["overview","Resumen"],["catalog","Catálogo"],["requests","Solicitudes"],["orders","Órdenes"],["stock","Inventario"]];
+  // GOS-67 · La pestaña de SERVICIOS.
+  //
+  // «Órdenes» son órdenes de COMPRA: se cierran cuando llega la mercancía. Un
+  // servicio no trae mercancía, se cierra cuando alguien acepta que se prestó,
+  // y por eso es una pestaña aparte y no una fila más en la de compras.
+  const nav = [["overview","Resumen"],["catalog","Catálogo"],["requests","Solicitudes"],["orders","Órdenes"],["services","Servicios"],["stock","Inventario"]];
   if (loading) return <div style={{ padding: "2rem" }}>Cargando compras e inventario...</div>;
   return <div style={{ maxWidth: 1400 }}>
     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
@@ -52,6 +59,7 @@ export default function ProcurementInventory({ user, showNotif }) {
     <div style={{ display: "flex", gap: 7, flexWrap: "wrap", marginBottom: 16 }}>{nav.map(([id,label]) => <button key={id} onClick={() => setTab(id)} style={{ ...button, background: tab === id ? "#1B2A4A" : "#fff", color: tab === id ? "#fff" : "#1B2A4A", border: "1px solid #1B2A4A" }}>{label}</button>)}</div>
 
     {tab === "overview" && <Overview report={data.report} />}
+    {tab === "services" && <OrdenesDeServicio />}
     {tab === "catalog" && <div style={{ display: "grid", gridTemplateColumns: "minmax(280px, 0.9fr) minmax(0, 1.5fr)", gap: 16 }}>
       <div style={card}><h3 style={{ marginTop: 0 }}>Nuevo artículo</h3><form onSubmit={e => submit(e, "/procurement/items", Object.fromEntries(new FormData(e.currentTarget)), "Artículo creado.")}>
         <Field label="SKU"><input required name="sku" style={input}/></Field><Field label="Nombre"><input required name="name" style={input}/></Field><Field label="Unidad"><input required name="unit" defaultValue="und" style={input}/></Field><Field label="Stock mínimo"><input name="minimum_stock" type="number" min="0" defaultValue="0" style={input}/></Field><Field label="Costo estándar"><input name="standard_cost" type="number" min="0" step="0.01" defaultValue="0" style={input}/></Field><Field label="Moneda"><input name="currency" defaultValue="USD" style={input}/></Field><button style={button}>Crear artículo</button></form>

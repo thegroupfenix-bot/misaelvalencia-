@@ -287,6 +287,9 @@ app.use("/credentials", require("./routes/credentials"));
 // GOS-66 · El acta de recibo: cuánto llegó, quién lo recibió y dónde. De la
 // diferencia contra lo despachado sale la novedad, por la vía que ya existe.
 app.use("/receptions", require("./routes/receptions"));
+// GOS-67 · Órdenes de servicio: el compromiso de contratar un servicio, con su
+// base de precio, su autorización por monto y su conformidad antes del pago.
+app.use("/service-orders", require("./routes/service-orders"));
 
 // Serve React frontend
 const DIST = path.join(__dirname, "public");
