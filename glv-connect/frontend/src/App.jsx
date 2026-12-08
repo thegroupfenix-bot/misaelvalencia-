@@ -19,6 +19,8 @@ import {
 import { ModuloSinPanel } from "./components/ui/Panel.jsx";
 import { ClientReportsPanel } from "./components/ClientReportsPanel.jsx";
 import { FirmasPanel } from "./components/Firmas.jsx";
+// GOS-102 · Nómina y costo de personal.
+import { Nomina } from "./components/Nomina.jsx";
 import { PurchaseSupportPanel } from "./components/PurchaseSupportPanel.jsx";
 import { CashDocumentsPanel } from "./components/CashDocumentsPanel.jsx";
 import { WithholdingsPanel } from "./components/WithholdingsPanel.jsx";
@@ -57,7 +59,7 @@ const VISTAS_CON_PANEL = new Set([
   "authority", "admin-access", "admin-images", "admin-security", "admin-users", "agro",
   "audit", "cargo-intelligence", "client-reports", "clients", "commercial",
   "control-tower", "customs", "dashboard", "doc-support", "einvoicing", "firmas",
-  "purchase-support", "cash-documents", "withholdings",
+  "purchase-support", "cash-documents", "withholdings", "payroll",
   "fco", "finance", "gos-leads", "livestock", "management", "meat-export",
   "media-center", "new-fco", "new-sco", "new-spa", "operations",
   "operations-logistics", "operations-spine", "port-ops", "price-center",
@@ -330,6 +332,7 @@ function Portal() {
         {view === "operations-spine" && <OperationSpinePanel />}
         {view === "meat-export"      && <MeatExportPanel />}
         {view === "einvoicing"       && <EinvoicingPanel />}
+        {view === "payroll"          && <Nomina />}
         {view === "control-tower"    && <ControlTowerPanel />}
         {view === "doc-support"      && <DocSupportPanel />}
         {view === "management"       && <ManagementPanel />}

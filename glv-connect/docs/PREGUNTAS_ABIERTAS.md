@@ -249,3 +249,77 @@ cambia desde dónde salta.
 2. Seguir buscando defectos de clase: los últimos cuatro commits salieron de
    medir dónde más vivía un defecto que ya había encontrado, y en los cuatro
    el hallazgo fue más ancho que el caso original.
+
+---
+
+## 28 a 32 · Nómina (GOS-102) — cinco datos que no me invento
+
+El módulo ya calcula qué cuesta un cargo al mes en los tres países, con las
+tarifas de ley vigentes y su fuente. Cinco cosas quedaron con un valor por
+omisión **visible y editable en pantalla**, porque son decisiones de la empresa
+y no normas:
+
+### 28. ¿GLV Services SAS está exonerada del artículo 114-1?
+
+Una sociedad declarante de renta no paga SENA (2 %), ICBF (3 %) ni la salud del
+empleador (8,5 %) por quien gane menos de 10 salarios mínimos. **Son 13,5 puntos
+del salario**: con un salario de 2.000.000 son 270.000 pesos al mes por persona.
+
+Lo dejé en **sí** para las tres sociedades, porque las tres son sociedades
+declarantes, y lo dejé marcado en pantalla para que se vea bajo qué supuesto
+está calculado el costo. Si el contador dice otra cosa, se cambia con un clic y
+el costo sube.
+
+Y una duda que no resolví: las fuentes se contradicen sobre si la **caja de
+compensación** (4 %) también se exonera. Tomé la lectura estricta —que **no** se
+exonera—, que es la que no subestima el costo.
+
+### 29. ¿En qué régimen tributario está la empresa de Brasil?
+
+Dentro del **Simples Nacional** el INSS patronal (20 %), el RAT y los terceros
+(5,8 %) van dentro del DAS y no se pagan aparte. Fuera del Simples se pagan
+todos. La diferencia en un salario de 5.000 reales es de **6.372 a 7.812**: un
+22 % del costo.
+
+Lo dejé **fuera del Simples**, que es el más caro, por una razón: equivocarse
+hacia arriba avisa de un costo que no existe, y equivocarse hacia abajo esconde
+uno que sí.
+
+### 30. ¿Qué RAT tiene asignado la empresa de Brasil?
+
+Va de 1 % a 3 % según el CNAE, multiplicado por el FAP. Lo sembré en **3**, el
+máximo, porque transporte y manipulación de carga son actividades de riesgo
+alto. Es el dato que su contador brasileño tiene a mano.
+
+### 31. ¿Qué clase de riesgo de ARL tiene cada cargo en Colombia?
+
+**Esta es la más importante de las cinco**, y la única que el sistema no puede
+rellenar con un valor por omisión razonable: la ARL va de **0,522 % a 6,96 %**
+del salario, y un cargo sin clase sale con el costo **incompleto** y lo dice.
+Un operario de patio no está en la misma clase que un analista.
+
+Es un dato por cargo, no por empresa, así que se fija al fijar el salario.
+
+### 32. ¿Qué tarifa de reemployment tax tiene la empresa de Miami?
+
+Sembré **2,7 %**, que es la tarifa del empleador nuevo en Florida y rige hasta
+haber reportado 10 trimestres. Con experiencia va de 0,1 % a 5,4 %. El estado le
+asigna una tarifa cada año y es la que hay que cargar.
+
+---
+
+## 33. Lo que BLOQUEA el total de la nómina, y es un dato, no una decisión
+
+Medido al construir el módulo: **ningún usuario del sistema tiene cargo del
+catálogo asignado.** Seis de ocho tienen el cargo escrito como texto libre, que
+no apunta a ningún cargo costeable.
+
+Consecuencia: el total de la nómina de la empresa sale en **cero**, como si no
+hubiera costo de personal. El sistema lo dice en voz alta —marca el total como
+«piso, no nómina» y cuenta cuánta gente quedó fuera— pero el total no va a ser
+real hasta que cada persona quede asociada a su cargo.
+
+**No lo arreglé adivinando**: emparejar «Jefe de Operación» con el cargo
+`JEFE_OPERACION_TIERRA` por parecido de texto es como se le asigna el salario de
+un cargo a la persona equivocada. Es una tarea de media hora en la pantalla de
+usuarios, y después el total es de verdad.

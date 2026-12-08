@@ -3517,6 +3517,38 @@ db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_orde
 
 // ─── GOS-13: Seguridad y Salud en el Trabajo ─────────────────────────────────
 require("./schema/occupationalSafety")(db, safeAlter);
+// ─── GOS-102 · Nómina y costo de personal ────────────────────────────────────
+//
+// `min_level` 60 y no 40: el salario de los cargos de una empresa es de los
+// datos más sensibles que hay, y la pantalla de nómina los muestra todos
+// juntos. Un nivel bajo acá no abre una pantalla, abre la tabla de salarios.
+db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description)
+  VALUES ('payroll','Nómina y costo de personal','ti-users-group','FINANZAS',198,60,
+          'Salario por cargo, parafiscales y prestaciones de Colombia, Brasil y Estados Unidos, y costo de personal por empresa y por operación')`).run();
+{
+  const p = db.prepare("INSERT OR IGNORE INTO permissions (module_code,resource,action,description) VALUES ('payroll','*',?,?)");
+  [["VER","Consultar costos y tarifas"],["EDITAR","Registrar dedicación a operaciones"],
+   ["APROBAR","Fijar salarios y corregir tarifas legales"],["EXPORTAR","Exportar costos"]]
+    .forEach(([a,d]) => p.run(a,d));
+  const insFn = db.prepare("INSERT OR IGNORE INTO functions (code,name,description,area) VALUES (?,?,?,?)");
+  // Dos funciones y no una, y es la separación que importa: CONSULTAR el costo
+  // de personal lo necesita quien costea una operación; FIJAR un salario es
+  // una decisión de la empresa. Juntarlas en una sola función le daría a quien
+  // costea la llave para cambiar salarios.
+  [["NOMINA_CONSULTA","Consulta de costo de personal",
+    "Ver el costo de un cargo, de la empresa y de una operación","FINANZAS"],
+   ["NOMINA_SALARIOS","Salarios y tarifas legales",
+    "Fijar el salario de cada cargo y corregir las tarifas de ley","FINANZAS"],
+  ].forEach(r => insFn.run(...r));
+  const fid=c=>db.prepare("SELECT id FROM functions WHERE code=?").get(c)?.id;
+  const pid=a=>db.prepare("SELECT id FROM permissions WHERE module_code='payroll' AND action=?").get(a)?.id;
+  const ins=db.prepare("INSERT OR IGNORE INTO function_permissions (function_id,permission_id) VALUES (?,?)");
+  Object.entries({
+    NOMINA_CONSULTA: ["VER","EDITAR","EXPORTAR"],
+    NOMINA_SALARIOS: ["VER","APROBAR","EXPORTAR"],
+  }).forEach(([f,acts])=>{const f_=fid(f); if(!f_)return; acts.forEach(a=>{const p_=pid(a); if(p_) ins.run(f_,p_);});});
+}
+
 db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description)
   VALUES ('sst','Seguridad y Salud','ti-shield-heart','GOBIERNO',197,40,
           'Matriz de peligros, permisos de trabajo, inspecciones, accidentes y plan anual')`).run();
@@ -4007,6 +4039,14 @@ require("./schema/tenancyFase5")(db, safeAlter);
     enlazar.run(e.id, e.legal_name, pais);
   }
 })();
+
+// ─── GOS-102 · Nómina y costo de un empleado ─────────────────────────────────
+//
+// Va DESPUÉS de `tenancy` y de la siembra de cargos: sus llaves foráneas
+// apuntan a `organizations`, a `positions` y a `operations_spine`, y una
+// siembra que corre antes de que exista la tabla padre no falla: inserta nada y
+// nadie se entera.
+require("./schema/payroll")(db, safeAlter);
 
 // ─── GOS-86 · El proveedor como ente aparte ──────────────────────────────────
 //

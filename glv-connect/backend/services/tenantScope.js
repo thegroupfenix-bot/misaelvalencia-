@@ -130,6 +130,18 @@ const ORG_SCOPED = new Set([
   // que responde ante otra autoridad. Si esta consulta cruzara de empresa, una
   // factura transmitida tarde quedaría amparada en la contingencia de otra.
   "fe_contingencies",
+  // ─── GOS-102 · Nómina ─────────────────────────────────────────────────────
+  //
+  // El salario de un cargo y la dedicación de personal a una operación son
+  // dinero de UNA empresa, y de los más sensibles que hay: el salario de los
+  // cargos de GLV Services SAS no se ve desde Miami ni al revés.
+  //
+  // `pr_legal_rates` NO entra, y es a propósito: son las tarifas legales de un
+  // PAÍS —el salario mínimo colombiano, el FGTS brasileño— y no pertenecen a
+  // ninguna empresa. Acotarlas por empresa obligaría a cargar tres veces el
+  // mismo decreto y a que las tres copias se desfasaran.
+  "pr_position_salaries",
+  "pr_operation_dedications",
   // ─── GOS-86 · El proveedor ────────────────────────────────────────────────
   //
   // Nace registrada, no migrada. Es la lección de las trece tablas que hubo
