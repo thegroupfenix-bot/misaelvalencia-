@@ -750,6 +750,75 @@ function rechazar({ documentId, reason, sinAutorizacion = false, alcance },
            } : {}) };
 }
 
+// ─── GOS-92 · Qué soportes le faltan a un gasto para poder pagarse ──────────
+//
+// Devuelve una LISTA y no un booleano: quien va a pagar necesita saber qué
+// anexar, no solo que algo falta. Un «soportes incompletos» sin decir cuál
+// obliga a adivinar, y adivinar con plata saliendo es cómo se paga sin soporte
+// «porque el sistema no decía qué quería».
+//
+// LAS DOS CLASES NUEVAS DE ADJUNTO SON LAS QUE EL DUEÑO NOMBRÓ:
+//
+//   AUTORIZACION_JEFE_AREA   «autorización escrita o mail soporte del jefe de
+//                            área». El correo cuenta: por eso la clase no se
+//                            llama «carta».
+//   AUTORIZACION_FINANCIERA  «SIEMPRE anexar el documento de autorización
+//                            financiera que dice que se puede pagar con caja
+//                            menor». El «siempre» es literal y por eso esta no
+//                            depende de ninguna regla ni de ningún monto.
+function soportesFaltantes(d) {
+  const faltan = [];
+  const kinds = new Set(db.prepare(
+    "SELECT kind FROM cj_attachments WHERE document_id = ?").all(d.id).map(a => a.kind));
+
+  const regla = db.prepare(`SELECT * FROM cj_expense_rules
+     WHERE organization_id IS ? AND currency = ? AND active = 1
+       AND expense_category IN (?, '*')
+     ORDER BY CASE WHEN expense_category = '*' THEN 1 ELSE 0 END LIMIT 1`)
+    .get(d.organization_id ?? null, d.currency, d.expense_category ?? "");
+
+  // 1 · El soporte del gasto, si la regla lo exige. `requires_attachment` está
+  //     en 1 por omisión en el esquema, así que exigir es la conducta que la
+  //     tabla ya declaraba y que nadie aplicaba.
+  const SOPORTES_DEL_GASTO = ["RECIBO", "FACTURA_TERCERO", "TIQUETE", "FOTO"];
+  if (regla?.requires_attachment && !SOPORTES_DEL_GASTO.some(k => kinds.has(k))) {
+    faltan.push({ kind: "RECIBO",
+      detalle: `Falta el soporte del gasto (recibo, factura, tiquete o foto): ` +
+               `la regla de ${d.expense_category || "este gasto"} lo exige.` });
+  }
+
+  // 2 · La autorización del jefe de área, por encima del umbral configurado.
+  //     `requires_auth_above` y `authorizer_role` son las otras dos columnas
+  //     que se guardaban sin leerse.
+  const umbral = regla?.requires_auth_above;
+  if (umbral != null && Number(d.amount) > Number(umbral)
+      && !kinds.has("AUTORIZACION_JEFE_AREA")) {
+    faltan.push({ kind: "AUTORIZACION_JEFE_AREA",
+      detalle: `Falta la autorización escrita o el correo del ` +
+               `${regla.authorizer_role || "jefe de área"}: el gasto es de ` +
+               `${d.amount} y desde ${umbral} se exige.` });
+  }
+
+  // 3 · La autorización financiera, SIEMPRE. No depende de la regla ni del
+  //     monto: el dueño dijo «siempre», y es el documento que dice que ESE
+  //     motivo se puede pagar con caja menor.
+  if (!kinds.has("AUTORIZACION_FINANCIERA")) {
+    faltan.push({ kind: "AUTORIZACION_FINANCIERA",
+      detalle: `Falta el documento de autorización financiera que permite pagar ` +
+               `este motivo por caja menor. Si el motivo NO está cubierto, hace ` +
+               `falta una autorización mayor: un director o el representante ` +
+               `legal, y se anexa como AUTORIZACION_SUPERIOR.` });
+  }
+
+  // La autorización mayor REEMPLAZA a la financiera cuando el motivo no está
+  // cubierto: es el camino que el dueño describió para ese caso, y si se exige
+  // además la financiera el gasto queda trabado sin salida.
+  if (kinds.has("AUTORIZACION_SUPERIOR")) {
+    return faltan.filter(f => f.kind !== "AUTORIZACION_FINANCIERA");
+  }
+  return faltan;
+}
+
 function transicionar({ documentId, to, detail, alcance }, userId = null) {
   const d = documentoEnAlcance(documentId, alcance);
   if (!d) return { ok: false, error: "NO_ENCONTRADO" };
@@ -766,6 +835,37 @@ function transicionar({ documentId, to, detail, alcance }, userId = null) {
     return { ok: false, error: "SIN_AUTORIZACION",
              detail: `${d.doc_number} no tiene autorización registrada. Un egreso ` +
                      `se paga después de autorizarse, no antes.` };
+  }
+
+  // ─── GOS-92 · LOS SOPORTES DE CAJA MENOR, ANTES DE PAGAR ──────────────────
+  //
+  // > «Responsable quien paga por caja menor debe cumplir los soportes y
+  // >  anexar autorización escrita o mail soporte del jefe de área, y SIEMPRE
+  // >  anexar el documento de autorización financiera que dice que se puede
+  // >  pagar con caja menor. Si el motivo no está cubierto debe haber una
+  // >  autorización mayor: un director o el mismo representante legal debe
+  // >  autorizarlo.»                                           (respuesta 3)
+  //
+  // TRES COLUMNAS DE `cj_expense_rules` SE ESCRIBÍAN Y NADIE LAS LEÍA
+  //
+  // Medido: de las cuatro palancas de esa tabla —`max_amount`,
+  // `requires_attachment`, `requires_auth_above` y `authorizer_role`— solo la
+  // primera se consultaba. Las otras tres se configuran desde la pantalla, se
+  // guardan, y ninguna comprobación las mira.
+  //
+  // Es la clase del defecto 26 de la auditoría, «tres campos que se guardan y
+  // nadie lee», y acá es peor que cosmético: la pantalla deja fijar que un
+  // gasto exige soporte, quien lo fija cree que queda exigido, y no lo queda.
+  //
+  // Se conectan las tres, y van EN EL PAGO y no en el alta: cargar el gasto es
+  // registrar lo que pasó —el almuerzo ya se compró— y lo que no puede pasar
+  // sin soportes es que SALGA LA PLATA.
+  if (to === "PAGADO") {
+    const falta = soportesFaltantes(d);
+    if (falta.length) {
+      return { ok: false, error: "SOPORTES_INCOMPLETOS", faltan: falta.map(f => f.kind),
+               detail: falta.map(f => f.detalle).join(" ") };
+    }
   }
 
   db.prepare(`UPDATE cj_documents SET state = ?, updated_at = datetime('now')
@@ -835,7 +935,7 @@ function obtener(documentId, alcance) {
   return { document: doc, events, attachments, integridad };
 }
 
-module.exports = {
+module.exports = { soportesFaltantes,
   TIPOS, TRANSICIONES, ESTADOS_FINALES, ESTADOS_VIVOS, ALGO_HUELLA,
   huellaDe, documentoEnAlcance, fondoEnAlcance, siguienteNumero,
   uvtDe, avisoDeEfectivo, UVT_PAGO_INDIVIDUAL,

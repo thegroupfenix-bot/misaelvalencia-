@@ -418,7 +418,20 @@ router.post("/:id/annul", requirePermOrLevel(M, "ANULAR", 60), guard((req, res) 
 // parte de cargar el gasto, no de autorizarlo.
 montarAdjuntos(router, {
   tabla: "cj_attachments", tablaPadre: "cj_documents",
-  kinds: ["RECIBO", "FACTURA_TERCERO", "TIQUETE", "FOTO", "OTRO"],
+  // GOS-92 · Las tres clases que el dueño nombró en la respuesta 3:
+  //
+  //   AUTORIZACION_JEFE_AREA   «autorización escrita o mail soporte del jefe
+  //                            de área» — el correo cuenta, por eso no se
+  //                            llama «carta».
+  //   AUTORIZACION_FINANCIERA  «siempre anexar el documento de autorización
+  //                            financiera que dice que se puede pagar con
+  //                            caja menor».
+  //   AUTORIZACION_SUPERIOR    «si el motivo no está cubierto debe haber una
+  //                            autorización mayor: un director o el mismo
+  //                            representante legal».
+  kinds: ["RECIBO", "FACTURA_TERCERO", "TIQUETE", "FOTO",
+          "AUTORIZACION_JEFE_AREA", "AUTORIZACION_FINANCIERA",
+          "AUTORIZACION_SUPERIOR", "OTRO"],
   buscar: (id, alcance) => cj.documentoEnAlcance(id, alcance),
   prefijo: "cash-documents",
   alcanceDe: conAlcance,
