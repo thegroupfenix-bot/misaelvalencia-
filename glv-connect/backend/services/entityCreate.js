@@ -35,11 +35,7 @@ function organizacionDeUsuario(userId) {
 
 // Y el filtro, para las lecturas. Misma forma que `services/controlTower.js` y
 // `services/portOperations.js`: estos servicios reciben el ID y no la petición.
-function filtroDeUsuario(userId, alias = "") {
-  if (!userId) return { sql: "1=1", params: [] };
-  const f = tenant.filterFor({ id: userId }, alias ? { alias } : {});
-  return { sql: f.ok ? (f.sql || "1=1") : "1=1", params: f.ok ? (f.args || []) : [] };
-}
+const filtroDeUsuario = tenant.filtroDeUsuario;
 const consecutivo = require("./consecutivo");
 const fecha = require("../utils/fechaLocal");
 
@@ -720,6 +716,12 @@ function createLot(b = {}, userId = null) {
   }
 
   const code = b.lot_code || nextCode("animal_lots", "lot_code", "LOT");
+  // ALCANCE GLOBAL A PROPOSITO: `lot_code` tiene UNIQUE a nivel de tabla, así
+  // que «¿ya existe este código?» es una pregunta global por construcción.
+  // Acotarla por empresa haría que un código de otra empresa no se encontrara
+  // acá y el INSERT reventara contra el UNIQUE con un error de base de datos
+  // en vez de un `CODIGO_EN_USO`. Lo que la respuesta NO dice es de quién es:
+  // solo que ese código ya está tomado.
   if (db.prepare("SELECT 1 FROM animal_lots WHERE lot_code = ?").get(code)) {
     return { ok: false, error: "CODIGO_EN_USO", code };
   }
@@ -784,7 +786,10 @@ function createLot(b = {}, userId = null) {
     client_name: b.client_name, operation_kind: b.operation_kind,
     status: "ABIERTO", quarantine_start: b.quarantine_start,
     quarantine_end: b.quarantine_end, operation_id: b.operation_id,
-    created_by: userId });
+    created_by: userId,
+    // GOS-74 · La empresa del lote, en su propia columna. De ella cuelgan el
+    // dictamen veterinario y la mortalidad.
+    organization_id: organizacionDeUsuario(userId) });
 
   return { ok: true, id: info.lastInsertRowid, lot_code: code };
 }

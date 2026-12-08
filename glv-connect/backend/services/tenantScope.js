@@ -103,6 +103,13 @@ const ORG_SCOPED = new Set([
   // por el despacho y la detectora heredada las vigila por ese camino—.
   "ct_advances",
   "ct_rndc_queue",
+  // GOS-74 · El lote de animales.
+  //
+  // Un dictamen veterinario colgado del lote de otra empresa es el peor
+  // resultado posible: ese lote embarcaría con un dictamen que su veterinario
+  // nunca emitió. Y la mortalidad del lote es la cifra con la que una
+  // autoridad sanitaria decide si vuelve a autorizar una ruta.
+  "animal_lots",
   // ─── GOS-56 · Las ocho tablas padre de SST ────────────────────────────────
   //
   // Se registran para que la detectora estricta exija `organization_id` en cada
@@ -219,6 +226,38 @@ function filterFor(user, { alias = "" } = {}) {
 
   const col = alias ? `${alias}.organization_id` : "organization_id";
   return { ok: true, sql: `${col} = ?`, args: [s.organizationId], crossOrg: false };
+}
+
+// ─── GOS-74 · El filtro LISTO PARA PEGAR, en un solo sitio ───────────────────
+//
+// `filterFor` devuelve `{ ok, sql, args }`, y `sql` viene VACÍO para un
+// operador de plataforma. Pegar eso directo en un WHERE produce `WHERE ` y un
+// error de sintaxis, así que cada llamador tenía que traducirlo a `1=1`.
+//
+// Y lo hacían: CINCO servicios con la misma función copiada, bajo DOS nombres
+// —`filtroDe` y `filtroDeUsuario`— con el mismo cuerpo. Es el defecto que este
+// repositorio ya pagó cuatro veces: siete copias de la condición de vigencia,
+// veintitrés del año del consecutivo, seis sembradores de despacho.
+//
+// Y esta vez cobró: la detectora de alcance heredado reconocía `filtroDeUsuario`
+// y no `filtroDe`, así que `services/portOperations.js` aparecía como fuga
+// teniendo el filtro puesto. Dos nombres para una cosa es una cosa que se
+// vigila a medias.
+//
+// Hay dos formas porque hay dos llamadores: las rutas tienen el OBJETO del
+// usuario y los servicios reciben su ID. Las dos llaman al mismo cuerpo.
+function filtroDeActor(user, alias = "") {
+  const f = filterFor(user, alias ? { alias } : {});
+  // El `1=1` cuando no se puede resolver el alcance NO es un descuido, y es la
+  // decisión que más merece estar escrita acá: devolver «no hay nada» ante una
+  // llamada sin usuario convertiría un defecto de llamada en datos
+  // desaparecidos, que es mucho más difícil de diagnosticar que un error.
+  return { sql: f.ok ? (f.sql || "1=1") : "1=1", params: f.ok ? (f.args || []) : [] };
+}
+
+function filtroDeUsuario(userId, alias = "") {
+  if (!userId) return { sql: "1=1", params: [] };
+  return filtroDeActor({ id: userId }, alias);
 }
 
 // ─── Pertenencia de un registro concreto ─────────────────────────────────────
@@ -383,7 +422,7 @@ function modulesOf(organizationId) {
 
 module.exports = {
   ORG_SCOPED, GLOBAL_TABLES, TenantError,
-  organizationOf, scope, filterFor, assertOwned,
+  organizationOf, scope, filterFor, filtroDeActor, filtroDeUsuario, assertOwned,
   logDenial, recentDenials,
   moduleActive, requireModule,
   createOrganization, grantModule, modulesOf,

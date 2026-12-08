@@ -17,6 +17,14 @@ const fecha = require("../utils/fechaLocal");
 // GOS-62 · La tarjeta profesional registrada y verificada, en vez de un número
 // tecleado en cada dictamen.
 const credenciales = require("./credentials");
+const tenant = require("./tenantScope");
+
+// GOS-74 · El alcance por empresa del lote. Este servicio recibe el ID del
+// usuario y no la petición, igual que `controlTower` y `portOperations`: misma
+// forma `{ sql, params }` y mismo `1=1` cuando no hay id, porque devolver «no
+// hay nada» ante una llamada sin usuario convertiría un defecto de llamada en
+// datos desaparecidos.
+const filtroDeUsuario = tenant.filtroDeUsuario;
 
 const UNFIT_REASONS = [
   "PRENEZ_AVANZADA", "PARTO_RECIENTE", "CRIA_OMBLIGO_NO_CICATRIZADO", "COJERA",
@@ -269,9 +277,10 @@ function assessFitness({ lotId, assessments = [], userId = null,
     const code = nextCode("INS", "vet_inspections", "inspection_code");
     // EL INSERT VA ACOTADO POR ORGANIZACIÓN, CON `INSERT ... SELECT`
     //
-    // `animal_lots` no tiene columna de organización —deuda de la Fase 5 del
-    // alcance— así que la empresa del lote se deduce de quién lo creó, igual
-    // que en `entityCreate` para el aviso de placa duplicada.
+    // GOS-74 · Esto deducía la empresa de quién creó el lote, porque
+    // `animal_lots` no tenía columna propia. Ya la tiene, así que usa el
+    // filtro genérico: la deducción dependía de que el creador siguiera en la
+    // misma empresa, y si lo trasladaban el lote se mudaba con él.
     //
     // Si el lote no es de la empresa de quien inspecciona, el SELECT no
     // devuelve fila y no se inserta nada. Sin esto, un `lotId` de otra empresa
@@ -279,20 +288,22 @@ function assessFitness({ lotId, assessments = [], userId = null,
     // ajeno: el peor resultado posible, porque ese lote embarcaría con un
     // dictamen que su veterinario nunca emitió.
     //
-    // Es la misma técnica que GOS-41 usó para el evento de caja y GOS-51 para
-    // el radicado del RNDC, y por la misma razón: me negué a subir el trinquete
-    // de deuda heredada. Un trinquete que cede cada vez que estorba no protege
-    // nada, y es la tercera vez que prefiero acotar la escritura.
+    // La forma `INSERT ... SELECT` se conserva: hace que la comprobación y la
+    // escritura sean UNA sola sentencia, así que no hay ventana entre leer el
+    // lote y colgarle el dictamen.
+    //
+    // Se pierde la rama `l.created_by IS NULL`, que existía porque un lote sin
+    // autor no tenía de dónde deducir la empresa. Con columna propia no hay
+    // lotes sin empresa: la migración rellena, y lo que no tiene origen cae en
+    // la empresa propia con el motivo escrito.
+    const fl = filtroDeUsuario(userId, "l");
     const info = db.prepare(`INSERT INTO vet_inspections
       (inspection_code, lot_id, inspection_kind, performed_at, veterinarian,
        license_number, location, head_inspected, head_fit, head_unfit,
        findings, verdict, created_by)
       SELECT ?, l.id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         FROM animal_lots l
-       WHERE l.id = ?
-         AND (l.created_by IS NULL OR l.created_by IN (
-               SELECT id FROM users
-                WHERE organization_id IS (SELECT organization_id FROM users WHERE id = ?)))`)
+       WHERE l.id = ? AND ${fl.sql}`)
       .run(
       code, inspectionKind || "PRE_EMBARQUE", fecha.ahora(),
       quien?.name || quien?.username || null,
@@ -302,7 +313,7 @@ function assessFitness({ lotId, assessments = [], userId = null,
       // veredicto es un número sin explicación, y un número sin explicación no
       // se audita.
       detalle.length ? JSON.stringify(detalle) : null,
-      verdict, userId, lotId, userId);
+      verdict, userId, lotId, ...fl.params);
 
     if (!info.changes) {
       // El lote no existe o no es de esta empresa. NO se dice cuál de las dos:
@@ -401,8 +412,14 @@ function routeRequirements({ originCountry, destinationCountry, speciesCode }) {
 
 // ─── Mortalidad ──────────────────────────────────────────────────────────────
 
-function mortalityRate(lotId) {
-  const lot = db.prepare("SELECT head_count FROM animal_lots WHERE id = ?").get(lotId);
+function mortalityRate(lotId, userId = null) {
+  // GOS-74 · La mortalidad de un lote ajeno responde que no existe. Es la
+  // cifra con la que se mide a un exportador y con la que una autoridad
+  // sanitaria decide si vuelve a autorizar una ruta.
+  const f = filtroDeUsuario(userId);
+  const lot = db.prepare(
+    `SELECT head_count FROM animal_lots WHERE id = ? AND ${f.sql}`)
+    .get(lotId, ...f.params);
   if (!lot) return null;
 
   const rows = db.prepare(`SELECT stage, COALESCE(SUM(head_count),0) n

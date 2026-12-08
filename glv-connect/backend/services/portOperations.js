@@ -24,11 +24,10 @@ const tenant = require("./tenantScope");
 // diagnosticar.
 //
 // La misma forma que `routes/sst.js` y `routes/portOps.js`: `{ sql, params }`.
-function filtroDe(userId, alias = "") {
-  if (!userId) return { sql: "1=1", params: [] };
-  const f = tenant.filterFor({ id: userId }, alias ? { alias } : {});
-  return { sql: f.ok ? (f.sql || "1=1") : "1=1", params: f.ok ? (f.args || []) : [] };
-}
+// GOS-74 · El cuerpo vive en `services/tenantScope.js`. Estaba copiado en
+// cinco servicios bajo dos nombres, y la detectora reconocía solo uno: este
+// archivo aparecía como fuga teniendo el filtro puesto.
+const filtroDe = tenant.filtroDeUsuario;
 
 // Defecto 47 · El pesaje del tiquete leía con `!(weightKg > 0)`, y `"2.500" > 0`
 // es verdadero porque JavaScript lo convierte a 2,5. La cifra entraba y la
@@ -172,14 +171,29 @@ function transition(visitId, toState, userId, note) {
              allowed: TRANSITIONS[v.state] || [] };
   }
   db.transaction(() => {
+    // GOS-74 · El filtro se deriva ACÁ y no se reusa el de la lectura, igual
+    // que en `controlTower.transition`: una comprobación que de verdad protege
+    // está escrita junto a lo que protege y no veinte líneas más arriba. Es lo
+    // que dice la propia detectora, y mientras estuvo lejos esta escritura
+    // figuraba como fuga.
+    const u = filtroDe(userId);
     const stamp = STATE_STAMP[toState];
-    if (stamp) {
-      db.prepare(`UPDATE truck_visits SET state = ?, ${stamp} = datetime('now')
-         WHERE id = ? AND ${a.sql}`).run(toState, visitId, ...a.params);
-    } else {
-      db.prepare(`UPDATE truck_visits SET state = ? WHERE id = ? AND ${a.sql}`)
-        .run(toState, visitId, ...a.params);
+    const hecho = stamp
+      ? db.prepare(`UPDATE truck_visits SET state = ?, ${stamp} = datetime('now')
+           WHERE id = ? AND ${u.sql}`).run(toState, visitId, ...u.params)
+      : db.prepare(`UPDATE truck_visits SET state = ? WHERE id = ? AND ${u.sql}`)
+          .run(toState, visitId, ...u.params);
+
+    // GOS-74 · Si la visita no cambió, el evento NO se escribe. El INSERT de
+    // abajo confiaba en este UPDATE: con el filtro dejándolo en cero filas, el
+    // evento se insertaba igual. Mismo defecto que `ct_events` en torre de
+    // control (GOS-73): la segunda copia la encontré porque fui a buscarla.
+    // Lanzar deshace la transacción, que es lo correcto.
+    if (hecho.changes === 0) {
+      throw new Error("VISITA_NO_ACTUALIZADA: el avance no tocó ninguna fila, " +
+        "así que el evento no se registra.");
     }
+
     db.prepare(`INSERT INTO truck_visit_events (visit_id, from_state, to_state, user_id, note)
                 VALUES (?,?,?,?,?)`).run(visitId, v.state, toState, userId ?? null, note ?? null);
   })();

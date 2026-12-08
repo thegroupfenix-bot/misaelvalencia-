@@ -327,8 +327,10 @@ test("el dictamen toma la licencia de la credencial verificada, no del cuerpo", 
   assert.equal(h.credencial.number, "MV-REAL");
 
   const lot = db.prepare(`INSERT INTO animal_lots
-    (lot_code, species_code, head_count, created_by)
-    VALUES ('LOT-CRED','BOV',10,?)`).run(vet.id).lastInsertRowid;
+    (lot_code, species_code, head_count, created_by, organization_id)
+    VALUES ('LOT-CRED','BOV',10,?,
+            (SELECT organization_id FROM users WHERE id = ?))`)
+    .run(vet.id, vet.id).lastInsertRowid;
 
   const ah = require("../services/animalHealth");
   const r = ah.assessFitness({
@@ -357,8 +359,10 @@ test("sin credencial, el dictamen se registra igual pero DICE que no se comprob√
   // embarque sin dictamen, que es peor que un dictamen con un aviso.
   const vet = usuario("cred_sin", "VETERINARIO");
   const lot = db.prepare(`INSERT INTO animal_lots
-    (lot_code, species_code, head_count, created_by)
-    VALUES ('LOT-SIN','BOV',5,?)`).run(vet.id).lastInsertRowid;
+    (lot_code, species_code, head_count, created_by, organization_id)
+    VALUES ('LOT-SIN','BOV',5,?,
+            (SELECT organization_id FROM users WHERE id = ?))`)
+    .run(vet.id, vet.id).lastInsertRowid;
 
   const ah = require("../services/animalHealth");
   const r = ah.assessFitness({

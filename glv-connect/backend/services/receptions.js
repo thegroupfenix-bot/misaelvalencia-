@@ -42,10 +42,10 @@ const consecutivo = require("./consecutivo");
 // borra sin notar qué protegía, y el detector lo marca por eso mismo.
 //
 // Misma forma que el resto del sistema: `{ sql, params }`.
-function filtroDe(user, alias = "") {
-  const f = tenant.filterFor(user, alias ? { alias } : {});
-  return { sql: f.ok ? (f.sql || "1=1") : "1=1", params: f.ok ? (f.args || []) : [] };
-}
+// GOS-74 · El cuerpo vive en `services/tenantScope.js`. Esta es la variante
+// que recibe el OBJETO del usuario y no su ID, que es la otra forma de llamar
+// que existe de verdad; las dos comparten cuerpo.
+const filtroDe = tenant.filtroDeActor;
 const ec = require("./entityCreate");
 const ds = require("./documentSupport");
 

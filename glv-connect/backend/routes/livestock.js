@@ -15,6 +15,15 @@ const { requirePerm }  = require("../services/permissionAccess");
 const { audit, send, guard } = require("./_helpers");
 const ah = require("../services/animalHealth");
 const ec = require("../services/entityCreate");
+const tenant = require("../services/tenantScope");
+
+// GOS-74 · El alcance por empresa del lote. Misma forma que en torre de
+// control y en puerto: `{ sql, params }`, para que una tercera forma no sea
+// por donde los filtros se desincronizan.
+function filtro(req, alias = "") {
+  const f = tenant.filterFor(req.user, alias ? { alias } : {});
+  return { sql: f.sql || "1=1", params: f.args || [] };
+}
 
 const M = "livestock";
 
@@ -126,8 +135,10 @@ router.post("/readiness", requirePerm(M, "VER"), guard((req, res) => {
 
 // ─── Lotes ───────────────────────────────────────────────────────────────────
 router.get("/lots", requirePerm(M, "VER"), guard((req, res) => {
+  const f = filtro(req);
   res.json({ ok: true, lots: db.prepare(
-    "SELECT * FROM animal_lots ORDER BY id DESC LIMIT 100").all() });
+    `SELECT * FROM animal_lots WHERE ${f.sql}
+      ORDER BY id DESC LIMIT 100`).all(...f.params) });
 }));
 
 // Alta de lote. Faltaba: se podía consultar la mortalidad de un lote que no
@@ -141,7 +152,7 @@ router.post("/lots", requirePerm(M, "CREAR"), guard((req, res) => {
 }));
 
 router.get("/lots/:id/mortality", requirePerm(M, "VER"), guard((req, res) => {
-  send(res, ah.mortalityRate(Number(req.params.id)));
+  send(res, ah.mortalityRate(Number(req.params.id), req.user?.id));
 }));
 
 module.exports = router;

@@ -14,11 +14,9 @@ const tenant = require("./tenantScope");
 // `services/portOperations.js`. Misma forma y mismo motivo para el `1=1`
 // cuando no hay id: devolver «no hay nada» ante una llamada sin usuario
 // convertiría un defecto de llamada en datos desaparecidos.
-function filtroDeUsuario(userId, alias = "") {
-  if (!userId) return { sql: "1=1", params: [] };
-  const f = tenant.filterFor({ id: userId }, alias ? { alias } : {});
-  return { sql: f.ok ? (f.sql || "1=1") : "1=1", params: f.ok ? (f.args || []) : [] };
-}
+// GOS-74 · El cuerpo vive en `services/tenantScope.js`: estaba copiado acá y
+// en otros cuatro servicios.
+const filtroDeUsuario = tenant.filtroDeUsuario;
 
 // GOS-73 · Y la empresa como ID, para escribirla en las altas.
 //

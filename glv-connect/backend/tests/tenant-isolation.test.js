@@ -180,7 +180,14 @@ const SENALES_DE_ALCANCE = [
   //   traen con `advance_id IN (…)` sobre los anticipos YA filtrados.
   //
   // Ninguna otra consulta del sistema cambió de lado.
-  /\bfiltroDeUsuario\s*\(/,
+  // Y en GOS-74 pasó a `\bfiltroDe\w*\(`, que cubre las DOS formas:
+  // `filtroDeUsuario(userId)` y `filtroDeActor(user)`. No es que la señal se
+  // haya aflojado: las dos salen ahora del mismo cuerpo en
+  // `services/tenantScope.js`. Antes eran cinco copias bajo dos nombres y esta
+  // lista reconocía uno, así que `services/portOperations.js` figuraba como
+  // fuga teniendo el filtro puesto. La señal se arregló arreglando lo que
+  // señalaba, no ensanchando la expresión.
+  /\bfiltroDe\w*\s*\(/,
 ];
 
 // Cuántas líneas alrededor de la consulta se consideran "cerca". Veinticinco
@@ -550,7 +557,33 @@ test("DETECTOR DE FUGAS: ninguna consulta toca una tabla con alcance sin filtrar
 //                   consultas que SÍ comprobaban el alcance contaban como
 //                   fuga porque la detectora heredada solo reconocía la forma
 //                   de las rutas.
-const DEUDA_ALCANCE_HEREDADO = 17;
+//   17 -> 13  (2026-12-08, GOS-74) El lote de animales, y la visita del
+//                   camión. CON ESTO SOLO QUEDA LA FACTURACIÓN ELECTRÓNICA,
+//                   que espera una respuesta del dueño: si todas las facturas
+//                   que ya existen son de GLV. Una factura emitida no se
+//                   reasigna de empresa sin más.
+//
+//                   `animal_lots` recibió columna propia. La detectora la
+//                   contaba como hija de `operations_spine` aunque la tabla NI
+//                   SIQUIERA TIENE `operation_id`: no había padre al que
+//                   preguntarle. Un dictamen veterinario colgado del lote de
+//                   otra empresa haría embarcar a ese lote con un dictamen que
+//                   su veterinario nunca emitió.
+//
+//                   `truck_visit_events` se acota por su visita, que es NOT
+//                   NULL, y se le cerró el mismo descuido que a `ct_events`:
+//                   el evento se escribía aunque el UPDATE filtrado no tocara
+//                   ninguna fila.
+//
+//                   Y LA CAUSA DE QUE ESTA ÚLTIMA FIGURARA COMO FUGA
+//
+//                   Tenía el filtro puesto. Lo que pasaba es que el ayudante
+//                   estaba COPIADO en cinco servicios bajo dos nombres
+//                   —`filtroDe` y `filtroDeUsuario`, mismo cuerpo— y esta
+//                   lista de señales reconocía uno solo. Dos nombres para una
+//                   cosa es una cosa que se vigila a medias. El cuerpo pasó a
+//                   `services/tenantScope.js` y la señal cubre los dos.
+const DEUDA_ALCANCE_HEREDADO = 13;
 
 test("DETECTOR HEREDADO: la deuda de alcance no crece", () => {
   // La fuga que el detector original no vio: las tablas hijas no tienen

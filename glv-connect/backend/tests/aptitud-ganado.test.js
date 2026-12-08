@@ -59,10 +59,23 @@ function usuario(nombre, rol) {
 const VETERINARIO = usuario("Dora Milena Vélez", "SUPER_ADMIN");
 const AGENTE = usuario("apt_agente", "AGENTE");
 
-function lote() {
+// GOS-74 · El lote nace con su EMPRESA.
+//
+// `animal_lots` tiene columna de organización desde GOS-74 y el dictamen la
+// exige. Un arnés que siembra lotes sin empresa crea filas que el código no
+// puede ver: es la décima vez en esta sesión que una prueba resulta menos
+// realista que el sistema, y la décima que el sistema tiene razón.
+//
+// Antes pasaba porque `assessFitness` tenía una rama `created_by IS NULL` que
+// dejaba entrar al lote sin autor. Esa rama existía por la falta de columna, y
+// se fue con ella.
+function lote(quien = VETERINARIO) {
   const code = `LOT-APT-${++seq}`;
-  return db.prepare(`INSERT INTO animal_lots (lot_code, species_code, head_count)
-    VALUES (?, 'BOV', 40)`).run(code).lastInsertRowid;
+  const org = db.prepare("SELECT organization_id FROM users WHERE id = ?")
+    .get(quien.id)?.organization_id ?? null;
+  return db.prepare(`INSERT INTO animal_lots
+    (lot_code, species_code, head_count, created_by, organization_id)
+    VALUES (?, 'BOV', 40, ?, ?)`).run(code, quien.id, org).lastInsertRowid;
 }
 
 const app = express();

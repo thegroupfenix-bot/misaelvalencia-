@@ -118,6 +118,12 @@ const TABLAS = [
   // La cola del RNDC no tiene `created_by`: el despacho es su único origen, y
   // lo que quede sin despacho cae en la empresa propia como todo lo demás.
   { tabla: "ct_rndc_queue", origen: t => [PORPADRE(t, "ct_dispatches", "dispatch_id")] },
+  // GOS-74 · El lote de animales. De él cuelgan el dictamen veterinario y la
+  // mortalidad, y la detectora lo contaba como hijo de `operations_spine`
+  // aunque `animal_lots` NI SIQUIERA TIENE `operation_id`: la herencia venía
+  // por otro camino y no había padre al que preguntarle. Tiene `created_by`,
+  // así que es el caso de siempre y es una línea.
+  "animal_lots",
 ];
 
 // Las dos formas conviven: texto para el caso de siempre, objeto cuando la
