@@ -15,9 +15,29 @@ const db = require("../db/database");
 const sst = require("../services/occupationalSafety");
 const router = require("../routes/sst");
 
+// GOS-56 · Los usuarios de prueba llevan organización, como los de verdad.
+//
+// POR QUÉ HIZO FALTA
+//
+// Al acotar las tablas de SST por empresa, `tenant.scope` empezó a fallar
+// cerrado para estos usuarios: no tenían `organization_id`. Y fallar cerrado es
+// lo correcto —un usuario sin organización no es un administrador, está mal
+// configurado, y el servicio lo dice con esas palabras—.
+//
+// El arnés era menos realista que el código: el alta real de un usuario pasa
+// por `routes/admin.js`, que sí asigna la organización, y la migración de
+// `db/schema/tenancy.js` le pone la propia a todo usuario que no la tenga. Un
+// usuario sin empresa no existe en producción.
+//
+// Es la segunda vez que me pasa lo mismo en esta sesión: `mkDispatch` creaba
+// despachos sin dueño, algo que `entityCreate` nunca produce.
 function mkUser(u, r) {
-  db.prepare(`INSERT OR IGNORE INTO users (username,password,role,name,email,active)
-              VALUES (?,'x',?,?,?,1)`).run(u, r, u, `${u}@t.local`);
+  const org = db.prepare("SELECT id FROM organizations WHERE code = 'GLV'").get().id;
+  db.prepare(`INSERT OR IGNORE INTO users
+                (username,password,role,name,email,active,organization_id)
+              VALUES (?,'x',?,?,?,1,?)`).run(u, r, u, `${u}@t.local`, org);
+  db.prepare("UPDATE users SET organization_id = ? WHERE username = ? AND organization_id IS NULL")
+    .run(org, u);
   return db.prepare("SELECT id FROM users WHERE username = ?").get(u).id;
 }
 const ADMIN_ID = mkUser("sst_admin", "SUPER_ADMIN");

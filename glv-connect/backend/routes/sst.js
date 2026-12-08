@@ -10,6 +10,59 @@ const sst = require("../services/occupationalSafety");
 const fm = require("../services/firmas");
 const { topeLimite, audit, ipDeLaPeticion } = require("./_helpers");
 const pii = require("../utils/piiCrypto");
+const tenant = require("../services/tenantScope");
+
+// ─── GOS-56 · El alcance de organización, en un solo sitio ──────────────────
+//
+// EL DEFECTO
+//
+// Once tablas `sst_*` no tenían columna de organización, así que ninguna
+// consulta la filtraba. Y eran INVISIBLES para las dos detectoras de fuga: la
+// estricta exige `organization_id` en el SQL de las tablas con alcance, y una
+// tabla SIN la columna nunca entra a su lista. El punto ciego era la ausencia
+// de la columna, no la consulta.
+//
+// POR QUÉ PESA MÁS ACÁ QUE EN OTROS MÓDULOS
+//
+// Un permiso de trabajo en altura, un examen médico ocupacional y un accidente
+// son de UNA empresa. Si el grupo opera dos, el responsable de SST de una no
+// tiene por qué ver los accidentes de la otra, y menos los exámenes médicos de
+// su gente —que además son dato sensible de salud, cifrado desde GOS-49—.
+//
+// POR QUÉ UN AYUDANTE Y NO LA CONDICIÓN ESCRITA EN CADA CONSULTA
+//
+// Son treinta consultas. Escribir la condición treinta veces es cómo nació el
+// problema de las siete copias de la condición de vigencia, que costó quince
+// pruebas rojas cinco horas al día durante semanas. Acá la regla vive en dos
+// funciones y las treinta las llaman.
+function alcance(req, res) {
+  const a = tenant.scope(req.user);
+  if (!a.ok) {
+    res.status(403).json({ ok: false, error: a.error, detail: a.detail });
+    return null;
+  }
+  return a;
+}
+
+// El fragmento de filtro y sus parámetros. `crossOrg` es el operador de
+// plataforma, que es el único que puede cruzar la frontera: la marca está en el
+// usuario y no se hereda de un rol.
+// El parámetro se llama `alc` y no `a` a propósito.
+//
+// Un renombrado global de `a.organizationId` a `alc.organizationId` —que hice
+// para quitar una colisión de nombres en los manejadores— alcanzó el INTERIOR de
+// esta función, cuyo parámetro se llamaba `a`. Quedó leyendo una variable que
+// acá no existe y toda consulta acotada reventaba con ReferenceError.
+//
+// Dos lecciones, y las dos me costaron una vuelta: una variable de una letra en
+// código ajeno colisiona, y un renombrado global tiene radio de acción. Con el
+// parámetro llamado igual que el argumento, las dos cosas dejan de poder pasar.
+function filtro(alc, alias = "") {
+  return alc.crossOrg
+    ? { sql: "1=1", params: [] }
+    : { sql: `${alias}organization_id IS ?`, params: [alc.organizationId ?? null] };
+}
+
 
 // ─── GOS-49 · Los datos de salud y de identidad van cifrados ────────────────
 //
@@ -152,17 +205,19 @@ router.post("/hazards", requirePerm(M, "CREAR"), (req, res) => {
     const calc = (b.nd != null && b.ne != null && b.nc != null)
       ? sst.gtc45({ nd: b.nd, ne: b.ne, nc: b.nc }) : null;
     const code = b.code || sst.nextCode("PEL", "sst_hazards", "code");
+    const alc = alcance(req, res);
+    if (!alc) return;
     const info = db.prepare(`INSERT INTO sst_hazards
       (code, process_id, activity, routine, hazard_class, hazard_desc, effects,
        existing_source, existing_medium, existing_person, nd, ne, np, nc, nr,
-       risk_level, acceptability, exposed_count, proposed_controls, prepared_by, valid_from)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+       risk_level, acceptability, exposed_count, proposed_controls, prepared_by, valid_from, organization_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
       code, b.process_id ?? null, b.activity, b.routine === false ? 0 : 1,
       b.hazard_class || "OTRO", b.hazard_desc, b.effects ?? null,
       b.existing_source ?? null, b.existing_medium ?? null, b.existing_person ?? null,
       b.nd ?? null, b.ne ?? null, calc?.np ?? null, b.nc ?? null, calc?.nr ?? null,
       calc?.risk_level ?? null, calc?.acceptability ?? null, b.exposed_count ?? null,
-      b.proposed_controls ?? null, req.user.id, b.valid_from ?? null);
+      b.proposed_controls ?? null, req.user.id, b.valid_from ?? null, alc.organizationId ?? null);
     audit(req, "SST_HAZARD_CREATE", "sst_hazard", info.lastInsertRowid, { code, nr: calc?.nr });
     return ok(res, { id: info.lastInsertRowid, code, ...(calc || {}) });
   } catch (e) {
@@ -175,8 +230,14 @@ router.post("/hazards", requirePerm(M, "CREAR"), (req, res) => {
 // ─── Permisos de trabajo ─────────────────────────────────────────────────────
 router.get("/permits", requirePerm(M, "VER"), (req, res) => {
   const { status, limit = 100 } = req.query;
-  let q = "SELECT * FROM sst_work_permits WHERE 1=1";
-  const p = [];
+  const alc = alcance(req, res);
+  if (!alc) return;
+  const f = filtro(alc);
+  let q = `SELECT * FROM sst_work_permits WHERE ${f.sql}`;
+  // Los parámetros del filtro de organización van PRIMERO: su condición es la
+  // primera del WHERE, y SQLite ata por posición. Arrancar con [] dejaría el
+  // estado atado al organization_id y la consulta devolvería cualquier cosa.
+  const p = [...f.params];
   if (status) { q += " AND status = ?"; p.push(status); }
   q += " ORDER BY id DESC LIMIT ?"; p.push(topeLimite(limit));
   const permits = db.prepare(q).all(...p).map(x => ({
@@ -194,17 +255,19 @@ router.post("/permits", requirePerm(M, "APROBAR"), (req, res) => {
     const errors = sst.validatePermit(b);
     if (errors.length) return bad(res, "PERMIT_INVALID", { errors });
     const number = sst.nextCode("PT", "sst_work_permits", "permit_number");
+    const alc = alcance(req, res);
+    if (!alc) return;
     const info = db.prepare(`INSERT INTO sst_work_permits
       (permit_number, permit_type, task, location, height_meters, atmosphere_o2,
        atmosphere_lel, atmosphere_h2s, atmosphere_co, atmosphere_at, hot_work_guard,
-       rescue_plan, weather_note, checklist_json, valid_from, valid_until, issued_by)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+       rescue_plan, weather_note, checklist_json, valid_from, valid_until, issued_by, organization_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
       number, b.permit_type, b.task, b.location ?? null, b.height_meters ?? null,
       b.atmosphere_o2 ?? null, b.atmosphere_lel ?? null, b.atmosphere_h2s ?? null,
       b.atmosphere_co ?? null, b.atmosphere_at ?? null, b.hot_work_guard ?? null,
       b.rescue_plan ?? null, b.weather_note ?? null,
       b.checklist ? JSON.stringify(b.checklist) : null,
-      b.valid_from, b.valid_until, req.user.id);
+      b.valid_from, b.valid_until, req.user.id, alc.organizationId ?? null);
     audit(req, "SST_PERMIT_ISSUE", "sst_work_permit", info.lastInsertRowid,
       { number, type: b.permit_type });
     return ok(res, { id: info.lastInsertRowid, permit_number: number });
@@ -260,8 +323,12 @@ router.post("/permits/:id/cancel", requirePerm(M, "ANULAR"), (req, res) => {
 });
 
 // ─── Inspecciones ────────────────────────────────────────────────────────────
-router.get("/inspections", requirePerm(M, "VER"), (_req, res) => {
-  const list = db.prepare("SELECT * FROM sst_inspections ORDER BY id DESC LIMIT 100").all();
+router.get("/inspections", requirePerm(M, "VER"), (req, res) => {
+  const alc = alcance(req, res);
+  if (!alc) return;
+  const f = filtro(alc);
+  const list = db.prepare(
+    `SELECT * FROM sst_inspections WHERE ${f.sql} ORDER BY id DESC LIMIT 100`).all(...f.params);
   const items = db.prepare("SELECT * FROM sst_inspection_items").all();
   return ok(res, { inspections: list.map(i => {
     const own = items.filter(x => x.inspection_id === i.id);
@@ -277,10 +344,12 @@ router.post("/inspections", requirePerm(M, "CREAR"), (req, res) => {
     const code = sst.nextCode("INS", "sst_inspections", "inspection_code");
     const items = Array.isArray(b.items) ? b.items : [];
     const id = db.transaction(() => {
+      const alc = alcance(req, res);
+      if (!alc) return;
       const r = db.prepare(`INSERT INTO sst_inspections
-        (inspection_code, inspection_type, process_id, location, inspector_id, summary)
-        VALUES (?,?,?,?,?,?)`).run(code, b.inspection_type || "GENERAL", b.process_id ?? null,
-        b.location ?? null, req.user.id, b.summary ?? null);
+        (inspection_code, inspection_type, process_id, location, inspector_id, summary, organization_id)
+        VALUES (?,?,?,?,?,?,?)`).run(code, b.inspection_type || "GENERAL", b.process_id ?? null,
+        b.location ?? null, req.user.id, b.summary ?? null, alc.organizationId ?? null);
       const ins = db.prepare(`INSERT INTO sst_inspection_items
         (inspection_id, item, result, severity, observation, photo_ref, responsible_id, due_date)
         VALUES (?,?,?,?,?,?,?,?)`);
@@ -298,9 +367,13 @@ router.post("/inspections", requirePerm(M, "CREAR"), (req, res) => {
 });
 
 // ─── Entrega de elementos de protección ──────────────────────────────────────
-router.get("/ppe", requirePerm(M, "VER"), (_req, res) => {
+router.get("/ppe", requirePerm(M, "VER"), (req, res) => {
+  const alc = alcance(req, res);
+  if (!alc) return;
+  const f = filtro(alc);
   const rows = descifrarDe("sst_ppe_deliveries",
-    db.prepare("SELECT * FROM sst_ppe_deliveries ORDER BY id DESC LIMIT 200").all());
+    db.prepare(`SELECT * FROM sst_ppe_deliveries WHERE ${f.sql}
+                ORDER BY id DESC LIMIT 200`).all(...f.params));
   return ok(res, { deliveries: rows.map(d => ({
     ...d, items: JSON.parse(d.items_json || "[]"),
     signatures: sst.signaturesOf("sst_ppe_delivery", d.id) })) });
@@ -316,11 +389,13 @@ router.post("/ppe", requirePerm(M, "CREAR"), (req, res) => {
     if (pii.bloqueaSinCifrado(res, "la entrega de dotación a una persona")) return;
     const code = sst.nextCode("EPP", "sst_ppe_deliveries", "delivery_code");
     const c = cifrarPara("sst_ppe_deliveries", b);
+    const alc = alcance(req, res);
+    if (!alc) return;
     const info = db.prepare(`INSERT INTO sst_ppe_deliveries
-      (delivery_code, person_name, person_document, position, process_id, delivered_by, reason, items_json)
-      VALUES (?,?,?,?,?,?,?,?)`).run(code, c.person_name, c.person_document,
+      (delivery_code, person_name, person_document, position, process_id, delivered_by, reason, items_json, organization_id)
+      VALUES (?,?,?,?,?,?,?,?,?)`).run(code, c.person_name, c.person_document,
       b.position ?? null, b.process_id ?? null, req.user.id, b.reason || "NUEVO",
-      JSON.stringify(items));
+      JSON.stringify(items), alc.organizationId ?? null);
     // GOS-49 · El documento de identidad SALE de la bitácora.
     //
     // Decía `person: b.person_document`. Cifrar la columna y dejar el mismo
@@ -342,8 +417,11 @@ router.post("/ppe", requirePerm(M, "CREAR"), (req, res) => {
 // ─── Accidentes e incidentes ─────────────────────────────────────────────────
 router.get("/incidents", requirePerm(M, "VER"), (req, res) => {
   const { type, limit = 100 } = req.query;
-  let q = "SELECT * FROM sst_incidents WHERE 1=1";
-  const p = [];
+  const alc = alcance(req, res);
+  if (!alc) return;
+  const f = filtro(alc);
+  let q = `SELECT * FROM sst_incidents WHERE ${f.sql}`;
+  const p = [...f.params];
   if (type) { q += " AND incident_type = ?"; p.push(type); }
   q += " ORDER BY occurred_at DESC LIMIT ?"; p.push(topeLimite(limit));
   return ok(res, { incidents: descifrarDe("sst_incidents", db.prepare(q).all(...p)) });
@@ -361,15 +439,17 @@ router.post("/incidents", requirePerm(M, "CREAR"), (req, res) => {
     if (pii.bloqueaSinCifrado(res, "un accidente de trabajo con la persona lesionada")) return;
     const code = sst.nextCode("ACC", "sst_incidents", "incident_code");
     const c = cifrarPara("sst_incidents", b);
+    const alc = alcance(req, res);
+    if (!alc) return;
     const info = db.prepare(`INSERT INTO sst_incidents
       (incident_code, incident_type, occurred_at, process_id, location, person_name,
        person_document, position, description, injury_type, body_part, witnesses,
-       lost_days, charged_days, created_by)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, b.incident_type || "INCIDENTE",
+       lost_days, charged_days, created_by, organization_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, b.incident_type || "INCIDENTE",
       b.occurred_at, b.process_id ?? null, b.location ?? null, c.person_name ?? null,
       c.person_document ?? null, b.position ?? null, b.description, c.injury_type ?? null,
       c.body_part ?? null, c.witnesses ?? null, b.lost_days ?? 0, b.charged_days ?? 0,
-      req.user.id);
+      req.user.id, alc.organizationId ?? null);
     audit(req, "SST_INCIDENT_REPORT", "sst_incident", info.lastInsertRowid,
       { code, type: b.incident_type });
     return ok(res, { id: info.lastInsertRowid, incident_code: code,
@@ -517,13 +597,15 @@ router.post("/medical-exams", requirePerm(M, "CREAR"), (req, res) => {
     if (pii.bloqueaSinCifrado(res, "un examen médico ocupacional")) return;
     const code = sst.nextCode("EMO", "sst_medical_exams", "exam_code");
     const c = cifrarPara("sst_medical_exams", b);
+    const alc = alcance(req, res);
+    if (!alc) return;
     const info = db.prepare(`INSERT INTO sst_medical_exams
       (exam_code, person_name, person_document, position, exam_type, performed_at,
-       valid_until, provider, aptitude, restrictions, recommendations, created_by)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, c.person_name, c.person_document,
+       valid_until, provider, aptitude, restrictions, recommendations, created_by, organization_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, c.person_name, c.person_document,
       b.position ?? null, b.exam_type, b.performed_at, b.valid_until ?? null,
       b.provider ?? null, c.aptitude ?? null, c.restrictions ?? null,
-      c.recommendations ?? null, req.user.id);
+      c.recommendations ?? null, req.user.id, alc.organizationId ?? null);
     audit(req, "SST_MEDICAL_EXAM", "sst_medical_exam", info.lastInsertRowid,
       { code, type: b.exam_type });
     return ok(res, { id: info.lastInsertRowid, exam_code: code });
@@ -534,8 +616,12 @@ router.post("/medical-exams", requirePerm(M, "CREAR"), (req, res) => {
 });
 
 // ─── Plan anual ──────────────────────────────────────────────────────────────
-router.get("/plans", requirePerm(M, "VER"), (_req, res) => {
-  const plans = db.prepare("SELECT * FROM sst_annual_plans ORDER BY year DESC").all();
+router.get("/plans", requirePerm(M, "VER"), (req, res) => {
+  const alc = alcance(req, res);
+  if (!alc) return;
+  const f = filtro(alc);
+  const plans = db.prepare(
+    `SELECT * FROM sst_annual_plans WHERE ${f.sql} ORDER BY year DESC`).all(...f.params);
   return ok(res, { plans: plans.map(p => ({ ...p, progress: sst.planProgress(p.id) })) });
 });
 
@@ -551,8 +637,10 @@ router.get("/plans/:id/activities", requirePerm(M, "VER"), (req, res) => {
 router.post("/plans", requirePerm(M, "CREAR"), (req, res) => {
   try {
     const year = Number(req.body?.year) || new Date().getFullYear();
-    const info = db.prepare("INSERT INTO sst_annual_plans (year, budget) VALUES (?,?)")
-      .run(year, req.body?.budget ?? null);
+    const alc = alcance(req, res);
+    if (!alc) return;
+    const info = db.prepare("INSERT INTO sst_annual_plans (year, budget, organization_id) VALUES (?,?,?)")
+      .run(year, req.body?.budget ?? null, alc.organizationId ?? null);
     audit(req, "SST_PLAN_CREATE", "sst_annual_plan", info.lastInsertRowid, { year });
     return ok(res, { id: info.lastInsertRowid, year });
   } catch (e) {
@@ -568,6 +656,8 @@ router.post("/plans/:id/activities", requirePerm(M, "CREAR"), (req, res) => {
   if (b.phva && !sst.PHVA.includes(b.phva)) return bad(res, "INVALID_PHVA", { valid: sst.PHVA });
   const p = db.prepare("SELECT id FROM sst_annual_plans WHERE id = ?").get(req.params.id);
   if (!p) return res.status(404).json({ ok: false, error: "PLAN_NOT_FOUND" });
+  const alc = alcance(req, res);
+  if (!alc) return;
   const info = db.prepare(`INSERT INTO sst_plan_activities
     (plan_id, phva, requirement_id, description, responsible_id, financial_resource,
      human_resource, technical_resource, planned_date, weight)
@@ -596,16 +686,22 @@ router.post("/activities/:id/execute", requirePerm(M, "EDITAR"), (req, res) => {
 });
 
 // ─── Autoevaluación ──────────────────────────────────────────────────────────
-router.get("/assessments", requirePerm(M, "VER"), (_req, res) => {
-  const list = db.prepare("SELECT * FROM sst_self_assessments ORDER BY year DESC").all();
+router.get("/assessments", requirePerm(M, "VER"), (req, res) => {
+  const alc = alcance(req, res);
+  if (!alc) return;
+  const f = filtro(alc);
+  const list = db.prepare(
+    `SELECT * FROM sst_self_assessments WHERE ${f.sql} ORDER BY year DESC`).all(...f.params);
   return ok(res, { assessments: list.map(a => ({ ...a, score: sst.assessmentScore(a.id) })) });
 });
 
 router.post("/assessments", requirePerm(M, "CREAR"), (req, res) => {
   try {
     const year = Number(req.body?.year) || new Date().getFullYear();
-    const info = db.prepare(`INSERT INTO sst_self_assessments (year, standard_set, performed_by)
-      VALUES (?,?,?)`).run(year, req.body?.standard_set || "60", req.user.id);
+    const alc = alcance(req, res);
+    if (!alc) return;
+    const info = db.prepare(`INSERT INTO sst_self_assessments (year, standard_set, performed_by, organization_id)
+      VALUES (?,?,?,?)`).run(year, req.body?.standard_set || "60", req.user.id, alc.organizationId ?? null);
     audit(req, "SST_ASSESSMENT_CREATE", "sst_self_assessment", info.lastInsertRowid, { year });
     return ok(res, { id: info.lastInsertRowid, year });
   } catch (e) {
@@ -621,6 +717,8 @@ router.put("/assessments/:id/items", requirePerm(M, "EDITAR"), (req, res) => {
   const items = Array.isArray(req.body?.items) ? req.body.items : null;
   if (!items) return bad(res, "ITEMS_REQUIRED");
   db.transaction(() => {
+    const alc = alcance(req, res);
+    if (!alc) return;
     const ins = db.prepare(`INSERT INTO sst_self_assessment_items
       (assessment_id, standard_code, standard_name, cycle, max_score, obtained, complies, justification, evidence_ref)
       VALUES (?,?,?,?,?,?,?,?,?)

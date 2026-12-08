@@ -80,10 +80,25 @@ let admin;
 
 before(async () => {
   const bcrypt = require("bcryptjs");
+  // GOS-56 · El usuario lleva organización, como los de verdad.
+  //
+  // Al acotar las tablas de SST por empresa, `tenant.scope` empezó a fallar
+  // cerrado acá: este usuario no tenía `organization_id` y el servicio responde
+  // «un usuario sin organización no es un administrador: está mal configurado».
+  // Tiene razón: el alta real pasa por `routes/admin.js`, que asigna la
+  // organización, y la migración de tenancy le pone la propia a todo usuario
+  // que no la tenga. Un usuario sin empresa no existe en producción.
+  //
+  // Es la tercera vez en esta sesión que un arnés de pruebas resulta menos
+  // realista que el código: antes fueron los despachos sin dueño y los usuarios
+  // de SST.
+  const orgPropia = db.prepare("SELECT id FROM organizations WHERE code = 'GLV'").get().id;
   db.prepare(`INSERT OR IGNORE INTO users
-    (username,password,role,name,email,active,first_login,profile_completed)
-    VALUES ('rv_adm',?,'SUPER_ADMIN','RV','rv@test.glv',1,0,1)`)
-    .run(bcrypt.hashSync("Admin1234!", 10));
+    (username,password,role,name,email,active,first_login,profile_completed,organization_id)
+    VALUES ('rv_adm',?,'SUPER_ADMIN','RV','rv@test.glv',1,0,1,?)`)
+    .run(bcrypt.hashSync("Admin1234!", 10), orgPropia);
+  db.prepare("UPDATE users SET organization_id = ? WHERE username = 'rv_adm'")
+    .run(orgPropia);
   const r = await request(app).post("/auth/login")
     .send({ username: "rv_adm", password: "Admin1234!" });
   assert.equal(r.status, 200, JSON.stringify(r.body));
