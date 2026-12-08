@@ -76,10 +76,11 @@ const FRONT = path.join(RAIZ, "..", "frontend", "src");
 //   63  GOS-55  dos rutas nuevas sin pantalla, nombradas en el commit
 //   59  GOS-57  pantalla del motor de documentos comerciales (4)
 //   54  GOS-58  pendientes de SST y lista de verificación de auditoría (5)
+//   52  GOS-60  empresas del grupo y asignación de módulos (2)
 //
 // Bajar el número es lo que protege la bajada: si no se baja, la deuda puede
 // volver a crecer hasta el viejo tope sin que nada falle.
-const DEUDA_SIN_PANTALLA = 54;
+const DEUDA_SIN_PANTALLA = 52;
 
 function textoDelFrontend() {
   let t = "";

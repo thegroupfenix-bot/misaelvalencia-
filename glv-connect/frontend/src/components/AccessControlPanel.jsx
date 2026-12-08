@@ -1,4 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
+// GOS-60 · Las empresas del grupo por fin se pueden crear desde la aplicación.
+import { EmpresasDelGrupo } from "./EmpresasDelGrupo.jsx";
 import { api } from "../api.js";
 
 // Cargos y Accesos — define cargos y asigna módulos por cargo, rol o usuario.
@@ -128,7 +130,12 @@ export function AccessControlPanel({ user, showNotif }) {
       {!canWrite && <p style={{ color: "#b45309", fontSize: 13 }}>Solo lectura — se requiere nivel administrador para modificar.</p>}
 
       <div style={{ display: "flex", gap: 6, margin: "12px 0", borderBottom: "1px solid #e2e8f0" }}>
-        {[["positions", "Cargos"], ["roles", "Roles"], ["modules", "Catálogo de módulos"]].map(([k, label]) => (
+        {[["positions", "Cargos"], ["roles", "Roles"], ["modules", "Catálogo de módulos"],
+          // GOS-60 · Crear una empresa del grupo y asignarle módulos. Hasta
+          // ahora solo se podía con SQL directo sobre la base, y eso le quitaba
+          // el sentido a cuatro commits de aislamiento por empresa: protegían
+          // una frontera que no se podía crear.
+          ["empresas", "Empresas del grupo"]].map(([k, label]) => (
           <button key={k} onClick={() => { setTab(k); setEditing(null); }}
             style={{
               padding: "6px 14px", border: "none", cursor: "pointer", fontSize: 13,
@@ -138,6 +145,9 @@ export function AccessControlPanel({ user, showNotif }) {
             }}>{label}</button>
         ))}
       </div>
+
+      {/* ── Empresas del grupo ─────────────────────────────────────────────── */}
+      {tab === "empresas" && <EmpresasDelGrupo />}
 
       {/* ── Cargos ─────────────────────────────────────────────────────────── */}
       {tab === "positions" && (
