@@ -1266,6 +1266,24 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
 - **Recomendación:** permitirlo con línea de bitácora y marca de «aportado
   después del cierre». Bloquear sin más obliga a reabrir el expediente para
   archivar un papel que llegó tarde, y eso lleva a no archivarlo.
+- **CERRADO DEL TODO (2026-12-08, GOS-97), y mi recomendación de arriba quedó
+  derogada.** El dueño, respuesta 16: «no debe permitirse agregar información o
+  borrar después de cerrado; solo un superusuario podrá hacerlo». Aportar
+  evidencia o vincular una pieza a un expediente CERRADO devuelve 409
+  `EXPEDIENTE_CERRADO`, y no escribe ni la fila ni una línea de bitácora: un
+  intento rechazado no es un hecho del expediente. Un superusuario sí puede, y
+  entonces la marca sigue intacta —`EVIDENCIA_TRAS_CIERRE`,
+  `VINCULO_TRAS_CIERRE`— con su nombre en el detalle.
+  Su salida es mejor que mi recomendación por una razón concreta: mi objeción
+  era que bloquear pierde el papel tardío, y con la puerta del superusuario el
+  papel no se pierde. La diferencia no es si se archiva, es **quién responde**
+  de haberlo archivado después del cierre.
+  El rol se lee de la base y no se recibe por parámetro, al contrario que en
+  `cashDocuments` o `meatExport`: ésta es la única llave que abre un expediente
+  cerrado, y una llave que se abre pasando el texto "SUPER_ADMIN" la puede
+  abrir cualquier llamador interno sin pasar por ninguna autenticación. Se
+  exige además `active = 1`, con prueba: un superusuario dado de baja no es la
+  llave de todos los expedientes cerrados del sistema.
 
 ### 55. La huella del documento no se recalcula ni hay forma de verificarla — GRAVE
 

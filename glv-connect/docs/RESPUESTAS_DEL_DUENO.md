@@ -313,6 +313,21 @@ rango».
 **se registra** con su marca. La decisión es: **leer sí, escribir no**, y la
 excepción es el superusuario.
 
+**Estado: hecho en GOS-97**, sobre el expediente de operación —aportar
+evidencia y vincular piezas, que eran los defectos 53 y 54 de la auditoría—.
+
+Y conviene que sepa que **su respuesta corrigió una decisión mía.** Yo había
+dejado esos dos defectos «cerrados a medias, a propósito»: la evidencia tardía
+se registraba marcada, y mi argumento escrito era que «bloquear obliga a
+reabrir el expediente para archivar un papel que llegó tarde, y eso lleva a no
+archivarlo».
+
+Su salida es mejor que mi recomendación, y por una razón concreta: con la
+puerta del superusuario el papel tardío **no se pierde** —pasa por alguien con
+autoridad para responder por él—, así que mi objeción deja de aplicar. La
+diferencia entre las dos no es si el documento se archiva: es **quién responde**
+de haberlo archivado después del cierre.
+
 ---
 
 ## 17 · La factura se emite el mismo día. Y hacen falta proformas

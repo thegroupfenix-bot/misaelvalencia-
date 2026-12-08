@@ -849,31 +849,31 @@ poca garantía que tuvieran—. No se hace sin que alguien lo pida por escrito.
 
 ---
 
-## Defectos 53 y 54 · ¿Se bloquea tocar un expediente CERRADO? (2026-12-07)
+## Defectos 53 y 54 · ¿Se bloquea tocar un expediente CERRADO? — RESPONDIDO
 
-**Pregunta para el dueño.** Hoy se permite y queda marcado.
+**Sí, y con una puerta.** El dueño, respuesta 16: «no debe permitirse agregar
+información o borrar después de cerrado; solo un superusuario podrá hacerlo».
 
-Se cierra el expediente de una operación y al día siguiente llega el certificado
-que faltaba, o la factura del servicio que se prestó. Quien lo recibe lo carga
-«para que quede completo».
+Yo había dejado las tres salidas posibles y elegido la primera —aceptarlo
+marcado— con este argumento: bloquear detendría un caso legítimo que hoy
+funciona. El dueño eligió la segunda **más una excepción nombrada**, que es
+cerca de la tercera que yo llamaba «defendible» pero más simple: no hace falta
+un eje de autorización, basta el rol que ya existe.
 
-Lo que hace el sistema hoy: lo acepta, y deja en la bitácora del expediente una
-línea `EVIDENCIA_TRAS_CIERRE` o `VINCULO_TRAS_CIERRE` con quién y cuándo, más un
-aviso en la respuesta. Ya no cambia en silencio.
+Y su salida resuelve mi objeción en lugar de ignorarla: el papel que llega
+tarde no se pierde, pasa por alguien con autoridad para responder por él.
 
-Lo que no decidí: **si debe aceptarse del todo.** El margen de esa operación ya
-se liquidó contra lo que había, así que agregarle un costo después cambia un
-número que alguien ya reportó. Las tres salidas posibles:
+Cerrado en **GOS-97**, con el bloqueo en 409, la marca intacta cuando lo hace
+el superusuario, y el rol leído de la base para que no se pueda conceder
+pasando un texto.
 
-1. Como está: se acepta y queda marcado. No pierde el dato y no detiene a nadie.
-2. Se bloquea: el cierre es el cierre, y lo que llega tarde va a una operación
-   nueva o a un ajuste contable aparte.
-3. Se acepta solo con autorización —TEMIS ya tiene el eje para esto— y queda
-   marcado igual.
-
-No elegí la 2 porque detendría un caso legítimo que hoy funciona, y porque
-«mejorar no dañar lo que funciona». Pero la 3 es defendible y es un cambio
-pequeño sobre lo que ya está.
+**Lo que esto NO alcanzó todavía,** y queda acá: la misma regla de la respuesta
+16 vale para cualquier otro registro que tenga estado de cierre. Hecho sobre el
+expediente de operación. Falta revisar, uno por uno y midiendo primero, los
+demás módulos con un estado CERRADO o final que admitan escrituras después:
+caja menor, despachos, auditorías, permisos de trabajo —éste ya lo cerró el
+defecto 56— y las novedades. No es una búsqueda y reemplazo: cada uno tiene su
+propio cierre y su propio caso legítimo tardío.
 
 ## Rango de verosimilitud de las tasas de cambio
 

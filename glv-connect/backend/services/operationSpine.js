@@ -120,6 +120,72 @@ function scopeOf(userId) {
   return { ok: true, cross: s.crossOrg ? 1 : 0, orgId: s.organizationId ?? null };
 }
 
+// ─── GOS-97 · CERRADO SE CONSULTA, NO SE ESCRIBE —SALVO UN SUPERUSUARIO ─────
+//
+// > «Se permite con marca, podemos volver a necesitar información. Cuando se
+// >  cierra igual podemos necesitar información. NO DEBE PERMITIRSE AGREGAR
+// >  INFORMACIÓN O BORRAR DESPUÉS DE CERRADO; SOLO UN SUPERUSUARIO PODRÁ
+// >  HACERLO.»                                               (respuesta 16)
+//
+// ESTO CAMBIA UNA DECISIÓN QUE LA AUDITORÍA HABÍA RECOMENDADO AL CONTRARIO
+//
+// Los defectos 53 y 54 quedaron «cerrados a medias, a propósito»: la evidencia
+// y los vínculos posteriores al cierre SE REGISTRABAN, marcados con su propia
+// clase de evento. El argumento para no bloquear era bueno y lo escribí yo:
+// «bloquear sin más obliga a reabrir el expediente para archivar un papel que
+// llegó tarde, y eso lleva a no archivarlo».
+//
+// La respuesta 16 resuelve el empate, y lo resuelve mejor que mi recomendación:
+// bloquea, Y deja una puerta con nombre. El caso legítimo —el certificado que
+// llega al día siguiente— no se pierde: pasa por una persona con autoridad para
+// responder por él, en lugar de entrar en silencio marcado por el sistema. La
+// diferencia entre las dos salidas no es si el papel se archiva, es QUIÉN
+// responde de que se archivó después del cierre.
+//
+// EL ROL SE LEE DE LA BASE Y NO SE RECIBE POR PARÁMETRO
+//
+// En otros servicios de este sistema —`cashDocuments`, `managementCore`,
+// `meatExport`— la excepción del superusuario llega como argumento `userRole`.
+// Acá no, y es deliberado: esta es la ÚNICA llave que abre un expediente
+// cerrado, y una llave que se abre pasando un texto la puede abrir cualquier
+// llamador interno que escriba "SUPER_ADMIN", hoy o dentro de un año, sin
+// pasar por ninguna autenticación.
+//
+// Leerla de la base cuesta una consulta y no se puede falsificar desde el
+// código que llama. Y no hace falta tocar ninguna ruta: `userId` ya era
+// obligatorio acá —`scopeOf` revienta sin él— así que no hay un argumento nuevo
+// que alguien pueda olvidar de pasar, que es la otra forma en que estas
+// excepciones se rompen.
+//
+// Se exige `active = 1`: un superusuario desactivado es alguien que ya no
+// trabaja acá.
+function esSuperusuario(userId) {
+  if (userId == null) return false;
+  const u = db.prepare("SELECT role FROM users WHERE id = ? AND active = 1").get(userId);
+  return u?.role === "SUPER_ADMIN";
+}
+
+// El dictamen sobre escribir en un expediente cerrado. Devuelve `null` cuando
+// no hay nada que impedir, y el error ya armado cuando sí.
+//
+// Es UNA función y no la misma comprobación escrita en `provideEvidence` y en
+// `link`: una regla escrita dos veces es una regla que alguien va a arreglar
+// una sola vez, y esta es la que protege el cierre de todos los expedientes.
+function cierreImpideEscribir(op, userId, { que }) {
+  const cerrada = op.status === "CERRADA" || !!op.closed_at;
+  if (!cerrada) return { trasCierre: false, error: null };
+  if (esSuperusuario(userId)) return { trasCierre: true, error: null };
+  return { trasCierre: true, error: {
+    ok: false, error: "EXPEDIENTE_CERRADO",
+    status: op.status, closed_at: op.closed_at,
+    detail: `El expediente está CERRADO${op.closed_at ? ` desde ${op.closed_at}` : ""} ` +
+            `y ${que} después del cierre solo lo puede hacer un superusuario. ` +
+            `El margen de esta operación ya se liquidó contra lo que había. Si ` +
+            `el documento pertenece de verdad a esta operación, pídale a un ` +
+            `superusuario que lo cargue: queda marcado como posterior al cierre ` +
+            `y con su nombre.` } };
+}
+
 // Abrir una operación crea sus ocho etapas con la evidencia que cada una exige.
 function open({ operationKind = "IMPORTACION", clientName, product, quantity, uom,
                 originCountry, destinationCountry, portCode, terminalId, vesselName,
@@ -328,12 +394,11 @@ function provideEvidence({ operationId, stageCode, evidenceKind, sourceModule,
     detail: `La etapa ${stageCode} no espera evidencia de tipo ${evidenceKind}.` };
   if (e.provided) return { ok: false, error: "ALREADY_PROVIDED" };
 
-  // Defectos 53 y 57. Aportar evidencia no dejaba línea en la bitácora del
-  // expediente —solo en `provided_by`, que se sobreescribe— y menos aún si el
-  // expediente ya estaba cerrado. Bloquear el aporte posterior al cierre es
-  // decisión del negocio y queda en docs/COLA_DE_TRABAJO.md; lo que no puede es
-  // cambiar en silencio, así que lleva su propia clase de evento.
-  const trasCierre = op.status === "CERRADA" || !!op.closed_at;
+  // Defectos 53 y 57, y ahora la respuesta 16: después del cierre solo escribe
+  // un superusuario, y cuando lo hace queda marcado. Ver `cierreImpideEscribir`.
+  const cierre = cierreImpideEscribir(op, userId, { que: "aportar evidencia" });
+  if (cierre.error) return cierre.error;
+  const trasCierre = cierre.trasCierre;
 
   db.transaction(() => {
     db.prepare(`UPDATE operation_evidence SET provided = 1, provided_at = datetime('now'),
@@ -347,7 +412,7 @@ function provideEvidence({ operationId, stageCode, evidenceKind, sourceModule,
       trasCierre ? "EVIDENCIA_TRAS_CIERRE" : "EVIDENCIA",
       stageCode,
       `${evidenceKind} aportada en ${stageCode}` +
-        (trasCierre ? ` DESPUÉS del cierre del expediente` : "") +
+        (trasCierre ? ` DESPUÉS del cierre del expediente, por un superusuario` : "") +
         (sourceModule ? ` desde ${sourceModule}` : "") +
         (notes ? `: ${notes}` : ""),
       userId ?? null);
@@ -357,9 +422,10 @@ function provideEvidence({ operationId, stageCode, evidenceKind, sourceModule,
   return { ok: true, can_advance: ready.can_advance,
            tras_cierre: trasCierre || undefined,
            aviso: trasCierre
-             ? "El expediente estaba CERRADO. La evidencia se registró y quedó " +
-               "marcada como posterior al cierre: el margen de esta operación ya " +
-               "se liquidó contra lo que había."
+             ? "El expediente estaba CERRADO y esto lo autorizó su condición de " +
+               "superusuario. La evidencia quedó marcada como posterior al cierre " +
+               "y con su nombre: el margen de esta operación ya se liquidó contra " +
+               "lo que había."
              : undefined,
            still_missing: ready.missing_mandatory.map(m => m.name) };
 }
@@ -390,11 +456,15 @@ function link({ operationId, moduleCode, entity, entityId, reference, userId }) 
     .get(operationId, sc.cross, sc.orgId);
   if (!op) return { ok: false, error: "OPERATION_NOT_FOUND" };
 
-  // Defecto 54 · lo mismo que el 53, en `link`. Acá bloquear sería aún menos
-  // defendible: vincular no cambia las cifras, y la factura de un servicio que
-  // llegó tarde pertenece a la operación aunque esté cerrada. Lo que no puede
-  // es pasar sin rastro.
-  const trasCierre = op.status === "CERRADA" || !!op.closed_at;
+  // Defecto 54 · lo mismo que el 53, en `link`, y con la misma regla de la
+  // respuesta 16. Yo había escrito que acá bloquear sería «aún menos
+  // defendible» porque vincular no cambia las cifras. El dueño no hizo esa
+  // distinción, y tiene razón en no hacerla: un vínculo nuevo cambia QUÉ
+  // CONTIENE el expediente cerrado, y el expediente es lo que se presenta. La
+  // puerta del superusuario atiende igual el caso legítimo.
+  const cierre = cierreImpideEscribir(op, userId, { que: "vincular una pieza" });
+  if (cierre.error) return cierre.error;
+  const trasCierre = cierre.trasCierre;
 
   let yaEstaba = false;
   try {
@@ -408,7 +478,8 @@ function link({ operationId, moduleCode, entity, entityId, reference, userId }) 
         db.prepare(`INSERT INTO operation_log
             (operation_id, event_kind, detail, user_id)
           VALUES (?,'VINCULO_TRAS_CIERRE',?,?)`).run(operationId,
-          `${moduleCode}/${entity} #${entityId} vinculado DESPUÉS del cierre` +
+          `${moduleCode}/${entity} #${entityId} vinculado DESPUÉS del cierre ` +
+          `por un superusuario` +
             (reference ? ` (${reference})` : ""),
           userId ?? null);
       }

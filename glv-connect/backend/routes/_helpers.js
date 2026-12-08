@@ -179,6 +179,12 @@ const CONFLICT = new Set([
   "CERTIFICADORA_NO_ACEPTADA", "ACEPTACION_NO_CARGADA", "ACEPTACION_VENCIDA",
   "INVALID_TRANSITION", "TRANSICION_INVALIDA", "ALREADY_NUMBERED",
   "RESOLUTION_EXHAUSTED", "OPERACION_CERRADA", "NOT_FOUND",
+  // GOS-97 · Escribir en un expediente cerrado (respuesta 16). Va acá y no en
+  // 400 por el mismo motivo que `OPERACION_CERRADA`, que ya estaba: el
+  // expediente existe y la petición está bien formada; lo que impide la acción
+  // es el ESTADO en que está, y eso es un conflicto, no un cuerpo mal escrito.
+  // Es la misma decisión que se tomó y se explicó en el defecto 56.
+  "EXPEDIENTE_CERRADO",
 ]);
 
 // Envuelve un resultado de servicio en una respuesta HTTP.
