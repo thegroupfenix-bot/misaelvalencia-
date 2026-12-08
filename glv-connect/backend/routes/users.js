@@ -1,5 +1,6 @@
 const express = require("express");
 const db = require("../db/database");
+const { bitacora } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
 const au = require("../services/authority");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel } = require("../middleware/rbac");
@@ -38,7 +39,7 @@ router.patch("/:id/active", (req, res) => {
   db.prepare("UPDATE users SET active = ? WHERE id = ?").run(active ? 1 : 0, req.params.id);
 
   const action = active ? `user_activated:${target.username}` : `user_deactivated:${target.username}`;
-  db.prepare("INSERT INTO audit_log (username, action, ip) VALUES (?, ?, ?)").run(req.user.username, action, req.ip);
+  bitacora(req, { action: action, username: req.user.username, ip: req.ip });
 
   // ─── GOS-34 · Al coordinador del área le llega la alerta ──────────────────
   //

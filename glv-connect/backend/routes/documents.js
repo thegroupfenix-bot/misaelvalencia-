@@ -1,5 +1,6 @@
 const express = require("express");
 const db = require("../db/database");
+const { bitacora } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL, DIRECTORS } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
@@ -297,9 +298,7 @@ router.post("/", crearDoc, async (req, res) => {
     commercial_data ? JSON.stringify(commercial_data) : null
   );
 
-  db.prepare(
-    "INSERT INTO audit_log (username, action, doc_id, ip) VALUES (?, ?, ?, ?)"
-  ).run(req.user.username, `${type} generado`, id, req.ip);
+  bitacora(req, { action: `${type} generado`, username: req.user.username, docId: id, ip: req.ip });
 
   const newDoc = toRow(db.prepare("SELECT * FROM documents WHERE id = ?").get(id));
 
@@ -335,8 +334,12 @@ router.patch("/:id/status", cambiarEstado, (req, res) => {
   }
 
   db.prepare("UPDATE documents SET status = ? WHERE id = ?").run(status, req.params.id);
-  db.prepare("INSERT INTO audit_log (username, action, doc_id, ip) VALUES (?, ?, ?, ?)")
-    .run(req.user.username, `doc_status: ${current} → ${status}`, req.params.id, req.ip);
+  bitacora(req, {
+    action: `doc_status: ${current} → ${status}`,
+    username: req.user.username,
+    docId: req.params.id,
+    ip: req.ip
+  });
 
   res.json(toRow(db.prepare("SELECT * FROM documents WHERE id = ?").get(req.params.id)));
 });
@@ -359,8 +362,12 @@ router.delete("/:id", anularDoc, (req, res) => {
 
   db.prepare("UPDATE documents SET deleted = 1, deleted_at = datetime('now'), deleted_by = ? WHERE id = ?")
     .run(req.user.username, req.params.id);
-  db.prepare("INSERT INTO audit_log (username, action, doc_id, ip) VALUES (?, ?, ?, ?)")
-    .run(req.user.username, `eliminado (soft delete)`, req.params.id, req.ip);
+  bitacora(req, {
+    action: `eliminado (soft delete)`,
+    username: req.user.username,
+    docId: req.params.id,
+    ip: req.ip
+  });
 
   res.json({ ok: true, id: req.params.id });
 });

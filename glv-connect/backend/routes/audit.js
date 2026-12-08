@@ -4,6 +4,7 @@ const db = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
+const tenant = require("../services/tenantScope");
 
 const router = express.Router();
 // Minimum level: AUDIT (55). Covers AUDIT, COMPLIANCE, ACCOUNTING, TREASURY, CFO, directors, admins.
@@ -27,8 +28,51 @@ router.get("/", (req, res) => {
     const limit  = (!rawLimit  || rawLimit  < 1) ? 100 : Math.min(rawLimit,  MAX_LIMIT);
     const offset = (!rawOffset || rawOffset < 0) ? 0   : rawOffset;
 
+    // ─── GOS-47 · La bitácora también tiene dueño ───────────────────────────
+    //
+    // EL DEFECTO
+    //
+    // Esto era `SELECT * FROM audit_log` sin ninguna condición de
+    // organización, y la puerta de este router es nivel 55. Cualquier auditor
+    // de una empresa del grupo leía y FILTRABA el rastro de las otras: quién
+    // creó qué cliente, a quién se le concedió qué permiso, qué documento se
+    // anuló y cuándo. Es el inventario de la operación ajena, con buscador.
+    //
+    // La detectora de aislamiento no podía verlo: su regla es «las tablas con
+    // alcance llevan organization_id en el SQL», y `audit_log` no tenía la
+    // columna, así que nunca entró a la lista. El punto ciego era la ausencia
+    // de la columna, no la consulta.
+    //
+    // FALLA CERRADO
+    //
+    // `scope` devuelve `ok: false` cuando no puede determinar la organización,
+    // y eso quiere decir «no se devuelve nada», nunca «se devuelve todo». Es
+    // la misma disciplina del resto del sistema.
+    const alcance = tenant.scope(req.user);
+    if (!alcance.ok) {
+      return res.status(403).json({ error: alcance.error, detail: alcance.detail });
+    }
+
     const conditions = [];
     const params     = [];
+
+    if (!alcance.platformOperator) {
+      // LAS FILAS VIEJAS QUEDAN FUERA, Y ES A PROPÓSITO
+      //
+      // Lo escrito antes de que existiera la columna tiene `organization_id`
+      // en NULL, y no se puede atribuir hacia atrás sin inventar: el
+      // `username` no dice de qué empresa era la operación, y un usuario pudo
+      // haber cambiado de organización. Rellenarlas adivinando sería falsear
+      // una bitácora, que es justo lo que una bitácora no puede permitirse.
+      //
+      // Así que las ve solo quien está marcado como operador de plataforma,
+      // que es el único que ya podía cruzar la frontera. No se pierden, no se
+      // falsean y no se filtran. Lo mismo vale para las acciones del portal
+      // público y del sistema, que no tienen usuario y por tanto no tienen
+      // organización a la que pertenecer.
+      conditions.push("organization_id IS ?");
+      params.push(alcance.organizationId ?? null);
+    }
 
     // Optional filters — only COMPLIANCE+ (65) may filter by user/action to prevent
     // lower-level auditors from fishing through other users' activity.

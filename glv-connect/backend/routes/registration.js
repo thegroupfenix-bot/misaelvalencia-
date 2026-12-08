@@ -3,7 +3,7 @@
 const express = require("express");
 const crypto  = require("crypto");
 const db      = require("../db/database");
-const { ipDeLaPeticion } = require("./_helpers");
+const { ipDeLaPeticion, bitacora, organizacionPropia } = require("./_helpers");
 const { rateLimit } = require("../middleware/rateLimiter");
 const pii     = require("../utils/piiCrypto");
 const mailer  = require("../utils/email");
@@ -298,10 +298,15 @@ router.post("/verify-code", verifyLimiter, (req, res) => {
         "UPDATE kyc_submissions SET mapped_to_id=?, processed_at=datetime('now') WHERE id=?"
       ).run(clientId, sub.lastInsertRowid);
 
-      db.prepare(`
-        INSERT INTO audit_log (username, action, doc_id, client_id, ip)
-        VALUES ('WEB_PORTAL', 'CLIENT_REGISTERED', ?, ?, ?)
-      `).run(glvCode, clientId, ip);
+      bitacora(req, {
+        action: 'CLIENT_REGISTERED',
+        username: 'WEB_PORTAL',
+        docId: glvCode,
+        clientId: clientId,
+        ip: ip,
+        // GOS-47 · Entró por el sitio público de GLV, así que es de GLV.
+        organizationId: organizacionPropia()
+      });
 
       const compUser = db.prepare(
         "SELECT id FROM users WHERE role='COMPLIANCE' AND active=1 ORDER BY id LIMIT 1"

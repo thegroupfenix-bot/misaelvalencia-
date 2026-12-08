@@ -301,6 +301,34 @@ safeAlter("ALTER TABLE audit_log ADD COLUMN entity_id TEXT");
 safeAlter("ALTER TABLE audit_log ADD COLUMN user_id INTEGER");
 safeAlter("ALTER TABLE audit_log ADD COLUMN details TEXT");
 
+// GOS-47 · La bitácora de auditoría también tiene dueño.
+//
+// EL DEFECTO
+//
+// `GET /audit` devolvía `SELECT * FROM audit_log` sin ninguna condición de
+// organización, así que un usuario de nivel 65 de una empresa del grupo leía
+// y FILTRABA el rastro de las otras: quién creó qué cliente, a quién se le
+// concedió qué permiso, qué documento se anuló y cuándo. Es el inventario de
+// la operación ajena, y venía con buscador.
+//
+// La tabla no tenía la columna, así que la detectora de aislamiento no podía
+// verla: su regla es «las tablas con alcance llevan organization_id en el
+// SQL», y una tabla sin la columna nunca entra a la lista. El punto ciego es
+// la ausencia de la columna, no la consulta.
+//
+// POR QUÉ LAS FILAS VIEJAS QUEDAN EN NULL Y SOLO LAS VE EL OPERADOR
+//
+// Lo que ya está escrito no se puede atribuir hacia atrás sin inventar: el
+// `username` no dice de qué empresa era la operación, y un usuario puede
+// haber cambiado de organización. Rellenarlas adivinando sería falsear una
+// bitácora, que es justo lo que una bitácora no puede permitirse.
+//
+// Así que quedan en NULL y las ve solo quien está marcado como operador de
+// plataforma, que es el único que ya podía cruzar la frontera. Es la opción
+// honesta: no se pierden, no se falsean y no se filtran.
+safeAlter("ALTER TABLE audit_log ADD COLUMN organization_id INTEGER");
+safeAlter("CREATE INDEX IF NOT EXISTS idx_audit_org ON audit_log(organization_id, ts DESC)");
+
 // ─── clients lifecycle (GOS-03) ───────────────────────────────────────────────
 safeAlter("ALTER TABLE clients ADD COLUMN lifecycle_status TEXT DEFAULT 'ACTIVE'");
 safeAlter("ALTER TABLE clients ADD COLUMN lifecycle_reason TEXT");

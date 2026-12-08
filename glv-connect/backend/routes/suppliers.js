@@ -9,7 +9,7 @@
 const express = require("express");
 const crypto = require("crypto");
 const db = require("../db/database");
-const { ipDeLaPeticion } = require("./_helpers");
+const { ipDeLaPeticion, bitacora, organizacionPropia } = require("./_helpers");
 const pii = require("../utils/piiCrypto");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel } = require("../middleware/rbac");
@@ -80,7 +80,14 @@ router.post("/intake", limiter, bridgeAuth, (req, res) => {
       const data = pii.isConfigured() ? pii.encrypt(raw) : raw;
       const id = db.prepare(`INSERT INTO supplier_applications (glv_code, retry_id, kind, company, email, country, payload_hash, data)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(glv_code, retry_id, kind, empresa.trim().slice(0, 200), email.toLowerCase(), pais.slice(0, 100), hash, data).lastInsertRowid;
-      db.prepare("INSERT INTO audit_log (username, action, doc_id, ip) VALUES ('WEB_PORTAL', 'SUPPLIER_APPLICATION_RECEIVED', ?, ?)").run(glv_code, ip);
+      bitacora(req, {
+        action: 'SUPPLIER_APPLICATION_RECEIVED',
+        username: 'WEB_PORTAL',
+        docId: glv_code,
+        ip: ip,
+        // GOS-47 · Entró por el sitio público de GLV, así que es de GLV.
+        organizationId: organizacionPropia()
+      });
       const user = db.prepare("SELECT id FROM users WHERE role = 'COMPLIANCE' AND active = 1 ORDER BY id LIMIT 1").get();
       db.prepare("INSERT INTO tasks (title, description, priority, assigned_to, created_by, status) VALUES (?, ?, 'medium', ?, ?, 'pending')")
         .run(`SUPPLIER REVIEW REQUIRED — ${glv_code}`, `Solicitud de proveedor recibida (${kind}). Pendiente de revisión; no implica aprobación.`, user ? user.id : null, user ? user.id : null);

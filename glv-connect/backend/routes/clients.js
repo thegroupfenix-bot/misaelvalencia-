@@ -4,7 +4,7 @@ const crypto  = require("crypto");
 const bcrypt  = require("bcryptjs");
 const path    = require("path");
 const db      = require("../db/database");
-const { ipDeLaPeticion } = require("./_helpers");
+const { ipDeLaPeticion, bitacora, organizacionPropia } = require("./_helpers");
 const { authenticate }         = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
@@ -171,10 +171,15 @@ router.post("/kyc", kycLimiter, kycBridgeAuth, (req, res) => {
       `).run(clientId, submissionId);
 
       // 4. Audit log
-      db.prepare(`
-        INSERT INTO audit_log (username, action, doc_id, client_id, ip)
-        VALUES ('WEB_PORTAL', 'KYC_SUBMITTED', ?, ?, ?)
-      `).run(glv_code, clientId, clientIp);
+      bitacora(req, {
+        action: 'KYC_SUBMITTED',
+        username: 'WEB_PORTAL',
+        docId: glv_code,
+        clientId: clientId,
+        ip: clientIp,
+        // GOS-47 · Entró por el sitio público de GLV, así que es de GLV.
+        organizationId: organizacionPropia()
+      });
     }).immediate();
 
     // 5. Tarea de Compliance — post-commit, no revierte el KYC si falla.
@@ -204,9 +209,18 @@ router.post("/kyc", kycLimiter, kycBridgeAuth, (req, res) => {
       // Non-fatal: log server-side, record technical audit event (sin PII), and alert via timeline.
       console.error("[POST /clients/kyc] compliance task creation failed (non-fatal):", taskErr.message);
       try {
-        db.prepare(
-          "INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)"
-        ).run("SYSTEM", "TASK_CREATION_FAILED", glv_code, clientId, clientIp);
+        bitacora(req, {
+          action: "TASK_CREATION_FAILED",
+          username: "SYSTEM",
+          docId: glv_code,
+          clientId: clientId,
+          ip: clientIp,
+          // GOS-47 · Es la secuela de un KYC que entró por el sitio público de
+          // GLV, así que es de GLV. Y esta fila importa más que la mayoría: es
+          // el aviso de que la tarea de Compliance NO se creó. Si quedara sin
+          // dueño, Compliance no vería el único rastro de lo que le faltó.
+          organizationId: organizacionPropia()
+        });
         db.prepare(`
           INSERT INTO client_timeline (client_id, event_type, event_description, severity)
           VALUES (?, 'COMPLIANCE_TASK_FAILED', 'Fallo al crear tarea de Compliance tras KYC. Revisar manualmente.', 'WARNING')
@@ -518,9 +532,13 @@ router.patch("/:id/kyc-status", aprobarKyc, async (req, res) => {
         ACTIVE_CLIENT:       "CLIENT_ACTIVATED",
       };
       const action = actionMap[kyc_status] || "KYC_REVIEWED";
-      db.prepare(
-        "INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)"
-      ).run(req.user.username, action, client.glv_code, client.id, req.ip);
+      bitacora(req, {
+        action: action,
+        username: req.user.username,
+        docId: client.glv_code,
+        clientId: client.id,
+        ip: req.ip
+      });
 
       // Auto-task on activation — dentro de la misma transacción
       if (kyc_status === "ACTIVE_CLIENT") {
@@ -555,12 +573,22 @@ router.patch("/:id/kyc-status", aprobarKyc, async (req, res) => {
               VALUES (?, ?, 'CLIENT', ?, ?, 1, 1, ?, 1)`)
               .run(username, temporaryHash, fullClient.glv_code || username, portalEmail.toLowerCase(), client.id);
           }
-          db.prepare("INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)")
-            .run(req.user.username, "CLIENT_PORTAL_PROVISIONED", fullClient.glv_code, client.id, req.ip);
+          bitacora(req, {
+            action: "CLIENT_PORTAL_PROVISIONED",
+            username: req.user.username,
+            docId: fullClient.glv_code,
+            clientId: client.id,
+            ip: req.ip
+          });
         } else {
           // No bloquea la aprobación KYC heredada sin correo. Compliance conserva evidencia para completar el dato.
-          db.prepare("INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)")
-            .run(req.user.username, "CLIENT_PORTAL_PENDING_EMAIL", fullClient.glv_code, client.id, req.ip);
+          bitacora(req, {
+            action: "CLIENT_PORTAL_PENDING_EMAIL",
+            username: req.user.username,
+            docId: fullClient.glv_code,
+            clientId: client.id,
+            ip: req.ip
+          });
         }
       }
     })();
@@ -585,8 +613,13 @@ router.patch("/:id/kyc-status", aprobarKyc, async (req, res) => {
           if (!origin) throw new Error("CLIENT_ORIGIN_NOT_CONFIGURED");
           await sendPasswordResetEmail(account, `${origin}/reset-password?token=${rawToken}`);
           portalInvitation = { sent: true, username: account.username };
-          db.prepare("INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)")
-            .run(req.user.username, "CLIENT_PORTAL_INVITATION_SENT", activated.glv_code, activated.id, req.ip);
+          bitacora(req, {
+            action: "CLIENT_PORTAL_INVITATION_SENT",
+            username: req.user.username,
+            docId: activated.glv_code,
+            clientId: activated.id,
+            ip: req.ip
+          });
         }
       } catch (inviteError) {
         console.error("[CLIENT_PORTAL_INVITATION]", inviteError.message);
@@ -595,8 +628,13 @@ router.patch("/:id/kyc-status", aprobarKyc, async (req, res) => {
         try {
           // El enlace nunca llegó al cliente: se invalida para no dejar un token vivo sin entregar.
           if (inviteTokenHash) db.prepare("DELETE FROM password_reset_tokens WHERE token_hash=?").run(inviteTokenHash);
-          db.prepare("INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)")
-            .run(req.user.username, "CLIENT_PORTAL_INVITATION_PENDING", client.glv_code, client.id, req.ip);
+          bitacora(req, {
+            action: "CLIENT_PORTAL_INVITATION_PENDING",
+            username: req.user.username,
+            docId: client.glv_code,
+            clientId: client.id,
+            ip: req.ip
+          });
         } catch (_) {}
       }
     }
@@ -719,10 +757,14 @@ router.put("/:id", editarCli, (req, res) => {
 
   if (Object.keys(diff).length) {
     try {
-      db.prepare(`INSERT INTO audit_log (username, action, doc_id, client_id, ip, details)
-        VALUES (?,?,?,?,?,?)`).run(req.user.username, "CLIENT_UPDATED",
-        antes.glv_code || null, antes.id, ipDeLaPeticion(req),
-        JSON.stringify({ campos: Object.keys(diff), diff }));
+      bitacora(req, {
+        action: "CLIENT_UPDATED",
+        username: req.user.username,
+        docId: antes.glv_code || null,
+        clientId: antes.id,
+        details: { campos: Object.keys(diff), diff },
+        ip: ipDeLaPeticion(req)
+      });
     } catch (e) {
       // La bitácora no puede tumbar el guardado, pero tampoco callarse: once
       // módulos pasaron meses sin escribir una línea por un catch silencioso.
@@ -741,9 +783,13 @@ router.patch("/:id/archive", requireLevel(75), (req, res) => {
 
     db.prepare("UPDATE clients SET active = 0, lead_status = 'ARCHIVED' WHERE id = ?").run(req.params.id);
 
-    db.prepare(
-      "INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)"
-    ).run(req.user.username, "CLIENT_ARCHIVED", client.glv_code, client.id, req.ip);
+    bitacora(req, {
+      action: "CLIENT_ARCHIVED",
+      username: req.user.username,
+      docId: client.glv_code,
+      clientId: client.id,
+      ip: req.ip
+    });
 
     res.json(db.prepare("SELECT * FROM clients WHERE id = ?").get(req.params.id));
   } catch (e) {
@@ -797,9 +843,13 @@ router.patch("/:id/lifecycle", editarCli, (req, res) => {
 
     db.prepare(`UPDATE clients SET ${updates.join(", ")} WHERE id = ?`).run(...vals, req.params.id);
 
-    db.prepare(
-      "INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)"
-    ).run(req.user.username, LIFECYCLE_AUDITS[action], client.glv_code, client.id, req.ip);
+    bitacora(req, {
+      action: LIFECYCLE_AUDITS[action],
+      username: req.user.username,
+      docId: client.glv_code,
+      clientId: client.id,
+      ip: req.ip
+    });
 
     res.json(db.prepare("SELECT * FROM clients WHERE id = ?").get(req.params.id));
   } catch (e) {
@@ -880,17 +930,25 @@ router.delete("/:id", requireLevel(100), (req, res) => {
     ).run(req.params.id).changes;
 
     if (kycUnlinked > 0) {
-      db.prepare(
-        "INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)"
-      ).run(req.user.username, "CLIENT_UNLINK_KYC", client.glv_code, client.id, req.ip);
+      bitacora(req, {
+        action: "CLIENT_UNLINK_KYC",
+        username: req.user.username,
+        docId: client.glv_code,
+        clientId: client.id,
+        ip: req.ip
+      });
     }
 
     db.prepare("DELETE FROM clients WHERE id = ?").run(req.params.id);
 
     const auditAction = isForce ? "CLIENT_FORCE_DELETE" : "CLIENT_PERMANENT_DELETE";
-    db.prepare(
-      "INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)"
-    ).run(req.user.username, auditAction, client.glv_code, client.id, req.ip);
+    bitacora(req, {
+      action: auditAction,
+      username: req.user.username,
+      docId: client.glv_code,
+      clientId: client.id,
+      ip: req.ip
+    });
 
     res.json({ ok: true, deleted_id: Number(req.params.id), glv_code: client.glv_code, force: isForce, kyc_unlinked: kycUnlinked });
   } catch (e) {
@@ -966,9 +1024,13 @@ router.post("/:id/documents/upload", (req, res, next) => {
       key, url, req.user.id, notes || null
     );
 
-    db.prepare(
-      "INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)"
-    ).run(req.user.username, "DOCUMENT_UPLOADED", `${document_type || "OTHER"}:${req.file.originalname}`, client.id, req.ip);
+    bitacora(req, {
+      action: "DOCUMENT_UPLOADED",
+      username: req.user.username,
+      docId: `${document_type || "OTHER"}:${req.file.originalname}`,
+      clientId: client.id,
+      ip: req.ip
+    });
 
     res.status(201).json(db.prepare(
       "SELECT d.*, u.name AS uploaded_by_name FROM client_documents d LEFT JOIN users u ON u.id = d.uploaded_by WHERE d.id = ?"
@@ -993,9 +1055,13 @@ router.delete("/:id/documents/:docId", anularCli, async (req, res) => {
       try { await r2.deleteObject(doc.r2_key); } catch (e) { console.warn("[doc-delete] R2 delete failed:", e.message); }
     }
 
-    db.prepare(
-      "INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)"
-    ).run(req.user.username, "DOCUMENT_DELETED", doc.file_name, parseInt(req.params.id), req.ip);
+    bitacora(req, {
+      action: "DOCUMENT_DELETED",
+      username: req.user.username,
+      docId: doc.file_name,
+      clientId: parseInt(req.params.id),
+      ip: req.ip
+    });
 
     res.json({ ok: true, deleted_id: Number(req.params.docId) });
   } catch (e) {

@@ -1,5 +1,6 @@
 const express = require("express");
 const db = require("../db/database");
+const { bitacora } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
@@ -227,8 +228,12 @@ router.post("/legal-entities", crearEnte, (req, res) => {
     const result = db.prepare(`INSERT INTO legal_entities (legal_name, country_code, tax_id, address, created_by) VALUES (?, ?, ?, ?, ?)`)
       .run(legal_name.trim(), country_code.toUpperCase(), tax_id || null, address || null, req.user.id);
     const entity = db.prepare("SELECT * FROM legal_entities WHERE id=?").get(result.lastInsertRowid);
-    db.prepare("INSERT INTO audit_log (username, action, doc_id, ip) VALUES (?, 'LEGAL_ENTITY_CREATED', ?, ?)")
-      .run(req.user.username, String(entity.id), req.ip || "");
+    bitacora(req, {
+      action: 'LEGAL_ENTITY_CREATED',
+      username: req.user.username,
+      docId: String(entity.id),
+      ip: req.ip || ""
+    });
     res.status(201).json(entity);
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -322,8 +327,12 @@ router.post("/commercial-documents", crearDoc, (req, res) => {
         line.unit, line.unit_price_minor, line.line_total_minor, line.hs_code || null, line.country_of_origin || null,
         Number.isInteger(line.packages) ? line.packages : null, line.gross_weight_kg == null ? null : String(line.gross_weight_kg),
         line.net_weight_kg == null ? null : String(line.net_weight_kg)));
-      db.prepare("INSERT INTO audit_log (username, action, doc_id, ip) VALUES (?, 'COMMERCIAL_DOCUMENT_CREATED_NON_FISCAL', ?, ?)")
-        .run(req.user.username, documentNumber, req.ip || "");
+      bitacora(req, {
+        action: 'COMMERCIAL_DOCUMENT_CREATED_NON_FISCAL',
+        username: req.user.username,
+        docId: documentNumber,
+        ip: req.ip || ""
+      });
       return result.lastInsertRowid;
     });
     const id = create();
@@ -345,8 +354,12 @@ router.post("/commercial-documents/:id/issue", emitir, (req, res) => {
       if (!lineCount) throw new Error("El documento requiere líneas antes de emitirse.");
       db.prepare(`UPDATE commercial_documents SET lifecycle_status='ISSUED', issued_by=?, issued_at=datetime('now'), updated_at=datetime('now') WHERE id=?`)
         .run(req.user.id, document.id);
-      db.prepare("INSERT INTO audit_log (username, action, doc_id, ip) VALUES (?, 'COMMERCIAL_DOCUMENT_ISSUED_NON_FISCAL', ?, ?)")
-        .run(req.user.username, document.document_number, req.ip || "");
+      bitacora(req, {
+        action: 'COMMERCIAL_DOCUMENT_ISSUED_NON_FISCAL',
+        username: req.user.username,
+        docId: document.document_number,
+        ip: req.ip || ""
+      });
       return document.id;
     });
     const id = issue();
@@ -365,8 +378,12 @@ router.post("/commercial-documents/:id/cancel", anular, (req, res) => {
     if (document.lifecycle_status === "CANCELLED") return res.status(409).json({ error: "Documento ya cancelado." });
     db.prepare(`UPDATE commercial_documents SET lifecycle_status='CANCELLED', cancelled_by=?, cancelled_at=datetime('now'), cancel_reason=?, updated_at=datetime('now') WHERE id=?`)
       .run(req.user.id, reason, document.id);
-    db.prepare("INSERT INTO audit_log (username, action, doc_id, ip) VALUES (?, 'COMMERCIAL_DOCUMENT_CANCELLED_NON_FISCAL', ?, ?)")
-      .run(req.user.username, document.document_number, req.ip || "");
+    bitacora(req, {
+      action: 'COMMERCIAL_DOCUMENT_CANCELLED_NON_FISCAL',
+      username: req.user.username,
+      docId: document.document_number,
+      ip: req.ip || ""
+    });
     return res.json(rowWithLines(db.prepare("SELECT * FROM commercial_documents WHERE id=?").get(document.id)));
   } catch (e) {
     return res.status(500).json({ error: e.message });

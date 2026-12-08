@@ -444,3 +444,60 @@ test("todos los listados responden a un usuario con acceso", async () => {
     assert.equal(status, 200, `falló ${r}`);
   }
 });
+
+// ─── GOS-47 · Dos defectos del auditor de seguridad ─────────────────────────
+
+test("un nombre de maestro heredado de Object no revienta la consulta", async () => {
+  // Era `MASTERS[req.params.kind]`. Con `kind = "constructor"` eso devuelve el
+  // constructor de Object, que es un valor VERDADERO, así que la guarda
+  // `if (!m)` no disparaba y la línea siguiente armaba `SELECT * FROM
+  // undefined`: error de SQL y 500 con el rastro en los registros.
+  //
+  // Un 500 donde correspondía un 404 no es cosmético: le dice a quien prueba
+  // que encontró algo, y llena los registros de errores que esconden los de
+  // verdad.
+  for (const kind of ["constructor", "__proto__", "toString", "hasOwnProperty",
+                      "valueOf", "prototype"]) {
+    const { status } = await call("GET", `/port-ops/masters/${kind}`, ADMIN);
+    assert.equal(status, 404,
+      `GET /port-ops/masters/${kind} tiene que ser 404, no ${status}`);
+
+    const post = await call("POST", `/port-ops/masters/${kind}`, ADMIN, { name: "x" });
+    assert.equal(post.status, 404,
+      `POST /port-ops/masters/${kind} tiene que ser 404, no ${post.status}`);
+  }
+});
+
+test("la bitácora de un maestro guarda qué campos se tocaron, no los datos del conductor", async () => {
+  // `audit(req, ..., req.body)` guardaba el cuerpo COMPLETO. Para el maestro
+  // de conductores eso es documento de identidad, nombre, número de licencia y
+  // teléfono, en claro, en una tabla que cualquier auditor consulta con
+  // buscador.
+  //
+  // Un conductor no es cliente ni empleado de GLV: es un tercero, y sus datos
+  // no viven en la bitácora. Lo que la auditoría necesita es QUÉ se tocó; el
+  // valor está en la tabla del maestro, que tiene su propia puerta.
+  const r = await call("POST", "/port-ops/masters/drivers", ADMIN, {
+    document_id: "CC-99887766",
+    name: "Conductor De Prueba",
+    license_number: "LIC-SECRETA-123",
+    phone: "+57 300 1112233",
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+
+  const fila = db.prepare(`SELECT details FROM audit_log
+    WHERE action = 'PORT_MASTER_CREATE' ORDER BY id DESC LIMIT 1`).get();
+  assert.ok(fila, "la creación tiene que dejar rastro");
+
+  const texto = String(fila.details || "");
+  for (const dato of ["CC-99887766", "LIC-SECRETA-123", "300 1112233",
+                      "Conductor De Prueba"]) {
+    assert.ok(!texto.includes(dato),
+      `la bitácora guardó un dato personal del conductor: ${dato}`);
+  }
+
+  const guardado = JSON.parse(texto);
+  assert.deepEqual(guardado.campos.sort(),
+    ["document_id", "license_number", "name", "phone"],
+    "sí tiene que quedar QUÉ campos se tocaron");
+});

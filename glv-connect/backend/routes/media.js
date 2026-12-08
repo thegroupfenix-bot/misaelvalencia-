@@ -16,7 +16,7 @@ function getSharp() {
 }
 
 const { ROLE_LEVEL, requirePermission } = require("../middleware/rbac");
-const { topeLimite, corrimiento } = require("./_helpers");
+const { topeLimite, corrimiento, bitacora } = require("./_helpers");
 
 const router = express.Router();
 router.use(authenticate);
@@ -48,8 +48,13 @@ function requireMediaWrite(req, res, next) {
 // Audit helper
 function mediaAudit(req, action, entityId) {
   try {
-    db.prepare("INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?,?,?,?,?)")
-      .run(req.user?.username, action, String(entityId ?? ""), null, req.ip);
+    bitacora(req, {
+      action: action,
+      username: req.user?.username,
+      docId: String(entityId ?? ""),
+      clientId: null,
+      ip: req.ip
+    });
   } catch { /* audit never breaks the main operation */ }
 }
 
@@ -1139,8 +1144,12 @@ router.post("/reconcile", requireAdmin, async (_req, res) => {
     console.log(`[reconcile] Done. scanned=${mainAssets.length} restored=${toInsert.length} skipped=${skippedDuplicate} totalInDb=${totalInDb}`);
     // D) Audit log for reconcile
     try {
-      db.prepare("INSERT INTO audit_log (username, action, doc_id, ip) VALUES (?, ?, ?, ?)")
-        .run(req.user.username, `media_reconcile:restored=${toInsert.length}`, null, req.ip);
+      bitacora(req, {
+        action: `media_reconcile:restored=${toInsert.length}`,
+        username: req.user.username,
+        docId: null,
+        ip: req.ip
+      });
     } catch { /* audit failures must not break reconcile */ }
     res.json({
       ok: true,

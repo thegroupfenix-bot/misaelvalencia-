@@ -3,6 +3,7 @@ const bcrypt  = require("bcryptjs");
 const jwt     = require("jsonwebtoken");
 const crypto  = require("crypto");
 const db      = require("../db/database");
+const { bitacora } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
 const { authenticate, COOKIE_NAME } = require("../middleware/auth");
 const { authLimiter } = require("../middleware/rateLimiter");
 
@@ -239,8 +240,11 @@ router.post("/login", async (req, res) => {
       // intentos llenaría la auditoría de mil líneas iguales y taparía todo lo
       // demás. No bloquea, avisa.
       try {
-        db.prepare("INSERT INTO audit_log (username, action, ip) VALUES (?, ?, ?)")
-          .run(identifier, `LOGIN_FALLOS_REPETIDOS:${fallos}`, req.ip || "");
+        bitacora(req, {
+          action: `LOGIN_FALLOS_REPETIDOS:${fallos}`,
+          username: identifier,
+          ip: req.ip || ""
+        });
       } catch (_) { /* la auditoría nunca bloquea el login */ }
     }
 
@@ -255,7 +259,11 @@ router.post("/login", async (req, res) => {
   });
 
   setCookie(res, token);
-  db.prepare("INSERT INTO audit_log (username, action, ip) VALUES (?, ?, ?)").run(user.username, "login", req.ip);
+  // GOS-47 · `organizationId` explícito: el middleware de autenticación no ha
+  // corrido todavía, así que `req.user` es undefined y la fila quedaría sin
+  // dueño. Un inicio de sesión es justo lo que el auditor tiene que ver.
+  bitacora(req, { action: "login", username: user.username, ip: req.ip,
+                  organizationId: user.organization_id ?? null });
 
   // Return user payload only — token is in httpOnly cookie, never in response body
   res.json({ user: payload });
@@ -265,7 +273,7 @@ router.post("/login", async (req, res) => {
 
 router.post("/logout", authenticate, (req, res) => {
   res.clearCookie(COOKIE_NAME, { path: "/" });
-  db.prepare("INSERT INTO audit_log (username, action, ip) VALUES (?, ?, ?)").run(req.user.username, "logout", req.ip);
+  bitacora(req, { action: "logout", username: req.user.username, ip: req.ip });
   res.json({ ok: true });
 });
 
@@ -300,7 +308,8 @@ router.post("/change-password", authenticate, (req, res) => {
   db.prepare(
     "UPDATE users SET password = ?, first_login = 0, password_changed = 1, profile_completed = ? WHERE id = ?"
   ).run(hash, needsProfile, user.id);
-  db.prepare("INSERT INTO audit_log (username, action, ip) VALUES (?, ?, ?)").run(user.username, "password_changed", req.ip);
+  bitacora(req, { action: "password_changed", username: user.username, ip: req.ip,
+                  organizationId: user.organization_id ?? null });
 
   // Refresh cookie with new token
   const newPayload = buildPayload({ ...user, first_login: 0, profile_completed: needsProfile });
@@ -321,7 +330,7 @@ router.post("/forgot-password", authLimiter, (req, res) => {
 
   if (!email) return;
   try {
-    const user = db.prepare("SELECT id, email, username, active FROM users WHERE email = ? AND active = 1").get(email);
+    const user = db.prepare("SELECT id, email, username, active, organization_id FROM users WHERE email = ? AND active = 1").get(email);
     if (!user) return;
 
     const rawToken   = crypto.randomBytes(32).toString("hex");
@@ -340,7 +349,8 @@ router.post("/forgot-password", authLimiter, (req, res) => {
       sendPasswordResetEmail(user, resetUrl).catch(() => {});
     } catch (_) {}
 
-    db.prepare("INSERT INTO audit_log (username, action, ip) VALUES (?, ?, ?)").run(user.username, "forgot_password_requested", req.ip);
+    bitacora(req, { action: "forgot_password_requested", username: user.username,
+                    ip: req.ip, organizationId: user.organization_id ?? null });
   } catch (e) {
     console.error("[forgot-password] error:", e.message);
   }
@@ -379,7 +389,8 @@ router.post("/reset-password", (req, res) => {
     db.prepare("UPDATE password_reset_tokens SET used_at = ? WHERE id = ?").run(now, row.id);
   })();
 
-  db.prepare("INSERT INTO audit_log (username, action, ip) VALUES (?, ?, ?)").run(user.username, "password_reset", req.ip);
+  bitacora(req, { action: "password_reset", username: user.username, ip: req.ip,
+                  organizationId: user.organization_id ?? null });
   res.json({ ok: true, message: "Contraseña restablecida exitosamente" });
 });
 

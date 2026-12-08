@@ -14,7 +14,7 @@
 const express = require("express");
 const crypto = require("crypto");
 const db = require("../db/database");
-const { ipDeLaPeticion } = require("./_helpers");
+const { ipDeLaPeticion, bitacora, organizacionPropia } = require("./_helpers");
 const pii = require("../utils/piiCrypto");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel } = require("../middleware/rbac");
@@ -118,7 +118,7 @@ router.post("/intake", limiter, bridgeAuth, (req, res) => {
         glv_code, retry_id, kind, empresa, text(b.contacto, 200), email, text(b.tel, 80), text(b.destino, 200),
         text(b.producto, 300), text(b.cantidad, 120), text(b.source, 200), Object.keys(utm).length ? JSON.stringify(utm) : null, hash, data
       ).lastInsertRowid;
-      db.prepare("INSERT INTO audit_log (username, action, doc_id, ip) VALUES ('WEB_PORTAL', 'QUOTE_LEAD_RECEIVED', ?, ?)").run(glv_code, ip);
+      bitacora(req, { action: 'QUOTE_LEAD_RECEIVED', username: 'WEB_PORTAL', docId: glv_code, ip: ip, organizationId: organizacionPropia() });
       const mgr = db.prepare("SELECT id FROM users WHERE role IN ('COMMERCIAL_MANAGER','COMMERCIAL_DIRECTOR') AND active = 1 ORDER BY id LIMIT 1").get();
       db.prepare("INSERT INTO tasks (title, description, priority, assigned_to, created_by, status) VALUES (?, ?, 'medium', ?, ?, 'pending')")
         .run(`QUOTE LEAD — ASIGNAR AGENTE — ${glv_code}`, "Solicitud de cotización recibida sin agente. Asignación manual pendiente; sin datos personales en esta tarea.", mgr ? mgr.id : null, mgr ? mgr.id : null);
@@ -204,7 +204,14 @@ async function notifyAgent(leadId) {
   // El servidor SMTP aceptó el mensaje (ACCEPTED). No se afirma entrega en el buzón.
   db.prepare("UPDATE quote_leads SET agent_notify_state = 'ACCEPTED', agent_notify_error = NULL, agent_notified_at = datetime('now') WHERE id = ? AND agent_notify_for IS ?")
     .run(leadId, lead.agent_notify_for);
-  db.prepare("INSERT INTO audit_log (username, action, doc_id) VALUES ('SYSTEM', 'QUOTE_AGENT_NOTICE_ACCEPTED', ?)").run(lead.glv_code);
+  // GOS-47 · `null` y no `req`: esta función no recibe petición, la llama el
+  // aviso al agente. Pasar `req` acá lanzaría ReferenceError al EVALUAR el
+  // argumento, o sea antes de entrar al try/catch de la bitácora, y tumbaría
+  // la asignación del lead por una línea de registro.
+  //
+  // Sin usuario no hay organización: la fila queda en NULL y la ve solo el
+  // operador de plataforma. Es correcto, es una acción del sistema.
+  bitacora(null, { action: 'QUOTE_AGENT_NOTICE_ACCEPTED', username: 'SYSTEM', docId: lead.glv_code, organizationId: organizacionPropia() });
   return { sent: true, state: "ACCEPTED" };
 }
 
@@ -223,7 +230,12 @@ router.patch("/leads/:id/assign", editarLead, async (req, res) => {
       db.prepare(`UPDATE quote_leads SET assigned_agent = ?, lead_status = 'ASSIGNED', assigned_at = datetime('now'),
         agent_notify_state = 'PENDING', agent_notify_for = ?, agent_notify_attempts = 0, agent_notify_error = NULL, agent_notified_at = NULL WHERE id = ?`)
         .run(agentId, agentId, lead.id);
-      db.prepare("INSERT INTO audit_log (username, action, doc_id, ip) VALUES (?, 'QUOTE_LEAD_ASSIGNED', ?, ?)").run(req.user.username, lead.glv_code, req.ip);
+      bitacora(req, {
+        action: 'QUOTE_LEAD_ASSIGNED',
+        username: req.user.username,
+        docId: lead.glv_code,
+        ip: req.ip
+      });
     }).immediate();
     if (!found) return res.status(404).json({ error: "Lead no encontrado." });
     const notice = await notifyAgent(Number(req.params.id));

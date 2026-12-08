@@ -35,8 +35,46 @@ const MASTERS = {
   equipment:{ table: "port_equipment",fields: ["code","name","equipment_type","serial","hourly_rate","rate_currency"], required: ["code","name","equipment_type"] },
 };
 
+// ─── GOS-47 · Dos defectos de este archivo, del auditor de seguridad ────────
+//
+// 1 · CONTAMINACIÓN DE PROTOTIPO
+//
+// Era `MASTERS[req.params.kind]`. Con `kind = "constructor"` eso devuelve el
+// constructor de Object, que es un valor verdadero, así que la guarda
+// `if (!m)` no disparaba y la línea siguiente armaba
+// `SELECT * FROM undefined`: error de SQL y 500 con el rastro en los registros.
+// Lo mismo con `__proto__` y `toString`.
+//
+// `Object.hasOwn` pregunta si la CLAVE es propia del objeto y no heredada, que
+// es lo que de verdad se quiere saber acá.
+//
+// 2 · DATOS PERSONALES DEL CONDUCTOR EN LA BITÁCORA
+//
+// `audit(req, ..., req.body)` guardaba el cuerpo COMPLETO de la petición. Para
+// el maestro de conductores eso es documento de identidad, nombre, número de
+// licencia y teléfono, en claro, en una tabla que cualquier auditor consulta
+// con buscador. Un maestro de conductores es dato personal de un tercero que
+// no es cliente ni empleado de GLV, y la bitácora no es el sitio donde vive.
+//
+// Lo que la auditoría necesita saber es QUÉ CAMPOS se tocaron y sobre qué
+// registro, no sus valores: el valor está en la tabla del maestro, que tiene
+// su propia puerta. Así que se guardan los nombres de los campos.
+function maestro(kind) {
+  return Object.hasOwn(MASTERS, kind) ? MASTERS[kind] : null;
+}
+
+// Los nombres de los campos que venían en el cuerpo, sin sus valores.
+//
+// Se filtran contra los campos DECLARADOS del maestro: si alguien manda
+// `{"password": "..."}` en el cuerpo, ni se guarda el valor ni se guarda que
+// lo intentó con ese nombre, que también sería contar de más.
+function camposTocados(m, body) {
+  if (!body || typeof body !== "object") return [];
+  return [...m.fields, "active"].filter(f => Object.hasOwn(body, f));
+}
+
 router.get("/masters/:kind", requirePerm(M, "VER"), (req, res) => {
-  const m = MASTERS[req.params.kind];
+  const m = maestro(req.params.kind);
   if (!m) return res.status(404).json({ ok: false, error: "UNKNOWN_MASTER" });
   const rows = db.prepare(`SELECT * FROM ${m.table} WHERE active = 1 ORDER BY id DESC`).all();
   return ok(res, { items: rows });
@@ -44,7 +82,7 @@ router.get("/masters/:kind", requirePerm(M, "VER"), (req, res) => {
 
 router.post("/masters/:kind", requirePerm(M, "CREAR"), (req, res) => {
   try {
-    const m = MASTERS[req.params.kind];
+    const m = maestro(req.params.kind);
     if (!m) return res.status(404).json({ ok: false, error: "UNKNOWN_MASTER" });
     const missing = m.required.filter(f => !req.body?.[f]);
     if (missing.length) return bad(res, "REQUIRED_FIELDS", { fields: missing });
@@ -52,7 +90,8 @@ router.post("/masters/:kind", requirePerm(M, "CREAR"), (req, res) => {
     const info = db.prepare(
       `INSERT INTO ${m.table} (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`)
       .run(...cols.map(c => req.body[c]));
-    audit(req, "PORT_MASTER_CREATE", req.params.kind, info.lastInsertRowid, req.body);
+    audit(req, "PORT_MASTER_CREATE", req.params.kind, info.lastInsertRowid,
+      { campos: camposTocados(m, req.body) });
     return ok(res, { id: info.lastInsertRowid });
   } catch (e) {
     if (String(e.message).includes("UNIQUE")) return res.status(409).json({ ok: false, error: "DUPLICATE" });
@@ -63,13 +102,14 @@ router.post("/masters/:kind", requirePerm(M, "CREAR"), (req, res) => {
 
 router.patch("/masters/:kind/:id", requirePerm(M, "EDITAR"), (req, res) => {
   try {
-    const m = MASTERS[req.params.kind];
+    const m = maestro(req.params.kind);
     if (!m) return res.status(404).json({ ok: false, error: "UNKNOWN_MASTER" });
     const cols = [...m.fields, "active"].filter(f => req.body?.[f] !== undefined);
     if (!cols.length) return bad(res, "NO_FIELDS");
     db.prepare(`UPDATE ${m.table} SET ${cols.map(c => `${c} = ?`).join(", ")} WHERE id = ?`)
       .run(...cols.map(c => req.body[c]), req.params.id);
-    audit(req, "PORT_MASTER_UPDATE", req.params.kind, req.params.id, req.body);
+    audit(req, "PORT_MASTER_UPDATE", req.params.kind, req.params.id,
+      { campos: camposTocados(m, req.body) });
     return ok(res, {});
   } catch (e) {
     console.error("[PATCH /port-ops/masters]", e.message);

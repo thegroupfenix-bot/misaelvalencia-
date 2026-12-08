@@ -1,6 +1,7 @@
 const express = require("express");
 const bcrypt = require("bcryptjs");
 const db = require("../db/database");
+const { bitacora } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
 const { authenticate } = require("../middleware/auth");
 const { requireAdmin, ALL_ROLES, ROLE_LEVEL } = require("../middleware/rbac");
 
@@ -39,10 +40,11 @@ function roleGrantDenied(req, role) {
 // que alguien está probando el control de accesos, y sin registro no hay señal.
 function auditDeniedGrant(req, role, targetId) {
   try {
-    db.prepare("INSERT INTO audit_log (username, action, ip) VALUES (?, ?, ?)").run(
-      req.user?.username ?? null,
-      `denied_role_grant:${role}:user_${targetId ?? "nuevo"}`,
-      req.ip);
+    bitacora(req, {
+      action: `denied_role_grant:${role}:user_${targetId ?? "nuevo"}`,
+      username: req.user?.username ?? null,
+      ip: req.ip
+    });
   } catch { /* la auditoría nunca bloquea la negación */ }
 }
 
@@ -97,9 +99,7 @@ router.post("/users", (req, res) => {
     preferred_lang || "es", req.user.id
   );
 
-  db.prepare("INSERT INTO audit_log (username, action, ip) VALUES (?, ?, ?)").run(
-    req.user.username, `created_user:${username}`, req.ip
-  );
+  bitacora(req, { action: `created_user:${username}`, username: req.user.username, ip: req.ip });
 
   const created = db.prepare("SELECT id, username, role, name, email, department, position, preferred_lang, first_login, active, created_at FROM users WHERE id = ?").get(result.lastInsertRowid);
   res.status(201).json(created);
@@ -143,9 +143,7 @@ router.patch("/users/:id", (req, res) => {
          department || null, position || null, country || null,
          preferred_lang || null, name || null, email || null, req.params.id);
 
-  db.prepare("INSERT INTO audit_log (username, action, ip) VALUES (?, ?, ?)").run(
-    req.user.username, `updated_user:${user.username}`, req.ip
-  );
+  bitacora(req, { action: `updated_user:${user.username}`, username: req.user.username, ip: req.ip });
 
   const updated = db.prepare("SELECT id, username, role, name, email, department, position, preferred_lang, first_login, active FROM users WHERE id = ?").get(req.params.id);
   res.json(updated);
@@ -167,9 +165,11 @@ router.post("/users/:id/reset-password", (req, res) => {
   db.prepare("UPDATE users SET password = ?, first_login = 1, profile_completed = ? WHERE id = ?")
     .run(hash, resetProfile, req.params.id);
 
-  db.prepare("INSERT INTO audit_log (username, action, ip) VALUES (?, ?, ?)").run(
-    req.user.username, `reset_password:${user.username}`, req.ip
-  );
+  bitacora(req, {
+    action: `reset_password:${user.username}`,
+    username: req.user.username,
+    ip: req.ip
+  });
 
   res.json({ ok: true, message: "Contraseña restablecida. El usuario deberá cambiarla en su próximo inicio de sesión." });
 });
@@ -193,9 +193,7 @@ router.delete("/users/:id", (req, res) => {
   }
 
   db.prepare("DELETE FROM users WHERE id = ?").run(req.params.id);
-  db.prepare("INSERT INTO audit_log (username, action, ip) VALUES (?, ?, ?)").run(
-    req.user.username, `deleted_user:${user.username}`, req.ip
-  );
+  bitacora(req, { action: `deleted_user:${user.username}`, username: req.user.username, ip: req.ip });
 
   res.json({ ok: true });
 });

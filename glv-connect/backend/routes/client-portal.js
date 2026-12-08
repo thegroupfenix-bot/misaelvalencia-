@@ -2,6 +2,7 @@
 
 const express = require("express");
 const db = require("../db/database");
+const { bitacora } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
 const pii = require("../utils/piiCrypto");
 const { authenticate } = require("../middleware/auth");
 
@@ -80,8 +81,13 @@ router.patch("/contact", (req, res) => {
     db.prepare("UPDATE clients SET email=?, phone=?, whatsapp=?, address=?, kyc_data=? WHERE id=?")
       .run(emailNorm, phone ? String(phone).trim() : null, whatsapp ? String(whatsapp).trim() : null, address ? String(address).trim() : null, encrypted, client.id);
     db.prepare("UPDATE users SET email=? WHERE id=?").run(emailNorm, req.user.id);
-    db.prepare("INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)")
-      .run(req.user.username, "CLIENT_CONTACT_UPDATED", client.glv_code, client.id, req.ip);
+    bitacora(req, {
+      action: "CLIENT_CONTACT_UPDATED",
+      username: req.user.username,
+      docId: client.glv_code,
+      clientId: client.id,
+      ip: req.ip
+    });
   })();
 
   const updated = db.prepare("SELECT * FROM clients WHERE id=?").get(client.id);
@@ -117,8 +123,13 @@ router.post("/name-change-requests", (req, res) => {
     (client_id, requested_name, reason, evidence_document_id, status)
     VALUES (?, ?, ?, ?, 'PENDING')`).run(client.id, name, String(reason || "").trim() || null, evidence_document_id);
 
-  db.prepare("INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)")
-    .run(req.user.username, "CLIENT_NAME_CHANGE_REQUESTED", client.glv_code, client.id, req.ip);
+  bitacora(req, {
+    action: "CLIENT_NAME_CHANGE_REQUESTED",
+    username: req.user.username,
+    docId: client.glv_code,
+    clientId: client.id,
+    ip: req.ip
+  });
   res.status(201).json(db.prepare("SELECT * FROM client_name_change_requests WHERE id=?").get(ins.lastInsertRowid));
 });
 
@@ -155,8 +166,13 @@ router.patch("/admin/name-change-requests/:id/review", (req, res) => {
       const encrypted = pii.isConfigured() ? pii.encrypt(JSON.stringify(kyc)) : JSON.stringify(kyc);
       db.prepare("UPDATE clients SET company=?, kyc_data=? WHERE id=?").run(request.requested_name, encrypted, client.id);
     }
-    db.prepare("INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)")
-      .run(req.user.username, status === "APPROVED" ? "CLIENT_NAME_CHANGE_APPROVED" : "CLIENT_NAME_CHANGE_REJECTED", String(request.id), request.client_id, req.ip);
+    bitacora(req, {
+      action: status === "APPROVED" ? "CLIENT_NAME_CHANGE_APPROVED" : "CLIENT_NAME_CHANGE_REJECTED",
+      username: req.user.username,
+      docId: String(request.id),
+      clientId: request.client_id,
+      ip: req.ip
+    });
   })();
   res.json(db.prepare("SELECT * FROM client_name_change_requests WHERE id=?").get(request.id));
 });

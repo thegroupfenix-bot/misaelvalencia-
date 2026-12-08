@@ -1,6 +1,7 @@
 "use strict";
 const express = require("express");
 const db = require("../db/database");
+const { bitacora } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, DIRECTORS, ROLE_LEVEL } = require("../middleware/rbac");
 const ds = require("../services/dataScope");
@@ -180,9 +181,7 @@ router.post("/", crearOp, (req, res) => {
       .run(counterpart_name || null, product_name || null, notes || null, id);
   } catch (_) {}
 
-  db.prepare("INSERT INTO audit_log (username, action, doc_id, ip) VALUES (?, ?, ?, ?)").run(
-    req.user.username, "operation_created", id, req.ip
-  );
+  bitacora(req, { action: "operation_created", username: req.user.username, docId: id, ip: req.ip });
 
   res.status(201).json(db.prepare("SELECT * FROM operations WHERE id = ?").get(id));
 });
@@ -244,9 +243,12 @@ router.patch("/:id/status", cambiarEstadoOp, (req, res) => {
   db.prepare("UPDATE operations SET status = ?, updated_at = datetime('now') WHERE id = ?")
     .run(normalized, req.params.id);
 
-  db.prepare("INSERT INTO audit_log (username, action, doc_id, ip) VALUES (?, ?, ?, ?)").run(
-    req.user.username, `operation_status: ${currentStatus} → ${normalized}`, req.params.id, req.ip
-  );
+  bitacora(req, {
+    action: `operation_status: ${currentStatus} → ${normalized}`,
+    username: req.user.username,
+    docId: req.params.id,
+    ip: req.ip
+  });
 
   res.json({ ok: true, id: req.params.id, status: normalized });
 });

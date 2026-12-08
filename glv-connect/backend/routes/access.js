@@ -25,7 +25,7 @@ const { evaluateFunctionSet, simulate, scanAll, openViolations, loadRisks } = re
 // NOT NULL, así que la inserción fallaba siempre y el try/catch silencioso se
 // lo tragaba. Cinco copias del mismo error es lo que pasa cuando se duplica
 // una función en lugar de importarla.
-const { audit, ipDeLaPeticion } = require("./_helpers");
+const { audit, ipDeLaPeticion, bitacora } = require("./_helpers");
 const fecha   = require("../utils/fechaLocal");
 
 // Toda modificación de permisos deja rastro con motivo. Nunca bloquea la operación.
@@ -68,10 +68,11 @@ function roleGrantDenied(req, role) {
 
 function auditDeniedGrant(req, role, detail) {
   try {
-    db.prepare(`INSERT INTO audit_log (username, action, ip) VALUES (?, ?, ?)`).run(
-      req.user?.username ?? null,
-      `denied_role_grant:${role}:${detail}`,
-      ipDeLaPeticion(req));
+    bitacora(req, {
+      action: `denied_role_grant:${role}:${detail}`,
+      username: req.user?.username ?? null,
+      ip: ipDeLaPeticion(req)
+    });
   } catch { /* la auditoría nunca bloquea la negación */ }
 }
 

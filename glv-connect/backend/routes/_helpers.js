@@ -23,17 +23,132 @@ const bad = (res, code, extra = {}) => res.status(400).json({ ok: false, error: 
 // campos que la tabla ya exigía y que el visor de auditoría usa para filtrar:
 // `username`, que es obligatorio, y `doc_id`, que es por donde se busca una
 // entidad concreta en `GET /audit?doc_id=`.
-function audit(req, action, entity, id, details) {
+// ─── GOS-47 · Un solo camino de escritura a la bitácora ─────────────────────
+//
+// EL DEFECTO
+//
+// `GET /audit` devolvía `SELECT * FROM audit_log` sin condición de
+// organización, y la puerta es nivel 55: cualquier auditor de una empresa del
+// grupo leía y FILTRABA el rastro de las otras. Quién creó qué cliente, a
+// quién se le concedió qué permiso, qué documento se anuló. El inventario de
+// la operación ajena, con buscador.
+//
+// POR QUÉ NO BASTABA CON ARREGLAR LA CONSULTA
+//
+// La tabla no tenía `organization_id`. Y había 53 INSERT escritos a mano en 15
+// archivos de rutas, cada uno con su propio juego de columnas. Agregar la
+// columna a 53 sitios a mano es exactamente lo que este sistema ya pagó caro
+// hoy: siete copias de una condición y el arreglo llegando a una.
+//
+// Así que la escritura pasa por acá, y una prueba de clase
+// (`tests/bitacora-un-solo-camino.test.js`) afirma que NINGUNA ruta escribe en
+// `audit_log` por su cuenta. Si mañana alguien agrega el insert número 54, la
+// prueba lo nombra con archivo y línea. El detector es lo que hace verificable
+// la migración: sin él, «las migré todas» es una afirmación de fe.
+//
+// POR QUÉ LA ORGANIZACIÓN SE LEE DE LA BASE Y NO DEL TOKEN
+//
+// Lo mismo que hace `tenantScope`, y por la misma razón: si a alguien se le
+// cambia la organización, la bitácora tiene que registrar la que tiene ahora y
+// no la que tenía cuando entró. Una fila mal atribuida en una bitácora es peor
+// que no tener la fila.
+function organizacionDe(user) {
+  if (!user?.id) return null;
   try {
-    const ref = String(id ?? "");
+    const row = db.prepare("SELECT organization_id FROM users WHERE id = ?").get(user.id);
+    return row?.organization_id ?? null;
+  } catch { return null; }
+}
+
+// El escritor único. Acepta los campos que usaban los 53 sitios y rellena el
+// resto. `campos` lleva: action (obligatorio), docId, clientId, entity,
+// entityId, details, username, ip, organizationId.
+//
+// POR QUÉ `organizationId` SE PUEDE PASAR A MANO
+//
+// Normalmente sale de `req.user`, que es lo correcto. Pero hay un momento en
+// que el usuario existe y `req.user` todavía no: el INICIO DE SESIÓN. En
+// `routes/auth.js` el usuario se acaba de buscar en la base y el middleware de
+// autenticación no ha corrido, así que `req.user` es `undefined`.
+//
+// Lo descubrí porque `tests/audit-shape.test.js` falló: pedía el visor y no
+// veía el registro de su propio login. Sin esta vía, los eventos de entrada,
+// salida y cambio de contraseña quedaban sin dueño y desaparecían del visor
+// del auditor, que es justo lo que más necesita ver.
+function usuarioDeLaFila(req, campos) {
+  if (campos.organizationId !== undefined) return campos.organizationId;
+  return organizacionDe(req?.user);
+}
+
+// La organización PROPIA: la que está marcada `kind = 'PROPIA'` en el esquema.
+//
+// GOS-47 · Para qué sirve, y por qué no es adivinar.
+//
+// Las acciones del portal público —un KYC enviado, una cotización pedida, una
+// solicitud de proveedor— no tienen usuario, así que no tienen organización de
+// la que leerla. Dejarlas en NULL es honesto pero le quita a Compliance la
+// visibilidad de justo lo que tiene que revisar, y hoy GLV es una sola
+// empresa: todo quedaría invisible.
+//
+// La respuesta no es adivinar: un formulario que llega al SITIO PÚBLICO DE GLV
+// es de GLV. Eso no se deduce de los datos del formulario, se sabe por dónde
+// entró. Y el esquema ya tiene el precedente: `db/schema/tenancy.js` atribuye
+// las filas anteriores a la organización propia, con el motivo escrito —«la
+// base en producción se creó para operar GLV».
+//
+// Si algún día una portuaria alquila módulos y tiene su propio formulario
+// público, ese formulario tendrá que decir a qué organización entra. Entonces
+// este ayudante deja de servir para ese caso, y es mejor que falle visible a
+// que atribuya en silencio.
+let propiaEnCache;
+function organizacionPropia() {
+  if (propiaEnCache !== undefined) return propiaEnCache;
+  try {
+    propiaEnCache = db.prepare(
+      "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1")
+      .get()?.id ?? null;
+  } catch { propiaEnCache = null; }
+  return propiaEnCache;
+}
+function bitacora(req, campos = {}) {
+  try {
+    const { action } = campos;
+    if (!action) return;
+    const ref = campos.docId !== undefined && campos.docId !== null
+      ? String(campos.docId) : null;
     db.prepare(`INSERT INTO audit_log
-                  (username, action, entity, entity_id, doc_id, user_id, details, ip)
-                VALUES (?,?,?,?,?,?,?,?)`)
-      .run(req.user?.username ?? "sistema", action, entity, ref, ref,
-           req.user?.id ?? null,
-           details ? JSON.stringify(details) : null,
-           ipDeLaPeticion(req));
-  } catch { /* la auditoría nunca bloquea */ }
+                  (username, action, entity, entity_id, doc_id, client_id,
+                   user_id, organization_id, details, ip)
+                VALUES (?,?,?,?,?,?,?,?,?,?)`)
+      .run(
+        campos.username ?? req?.user?.username ?? "sistema",
+        action,
+        campos.entity ?? null,
+        campos.entityId !== undefined && campos.entityId !== null
+          ? String(campos.entityId) : ref,
+        ref,
+        campos.clientId ?? null,
+        req?.user?.id ?? null,
+        // Las acciones del portal público y del sistema no tienen usuario, así
+        // que no tienen organización. Quedan en NULL y las ve solo el operador
+        // de plataforma: es lo correcto, no hay a quién atribuirlas.
+        usuarioDeLaFila(req, campos),
+        campos.details ? (typeof campos.details === "string"
+          ? campos.details : JSON.stringify(campos.details)) : null,
+        campos.ip ?? ipDeLaPeticion(req));
+  } catch { /* la auditoría nunca bloquea una operación */ }
+}
+
+// La forma que ya usaban los módulos nuevos. Se conserva la firma para no
+// tocar sus llamadas, y ahora delega en el escritor único.
+//
+// El try/catch silencioso es correcto —no se detiene un despacho porque falle
+// la bitácora— pero estuvo tapando que la inserción fallaba en TODAS las
+// llamadas: `entity`, `entity_id`, `user_id` y `details` no existían en la
+// tabla, y `username` es NOT NULL y no se enviaba. Once módulos creían estar
+// dejando rastro y no dejaban ninguno.
+function audit(req, action, entity, id, details) {
+  bitacora(req, { action, entity, entityId: id, docId: id, details });
 }
 
 // Los servicios devuelven `{ ok: false, error, detail }` cuando una regla de
@@ -181,5 +296,5 @@ function camposNumericos(body, campos, { permitirNegativo = false } = {}) {
   return null;
 }
 
-module.exports = { ok, bad, audit, send, guard, CONFLICT, topeLimite, corrimiento,
-                   camposNumericos, ipDeLaPeticion };
+module.exports = { ok, bad, audit, bitacora, organizacionPropia, send, guard, CONFLICT, topeLimite,
+                   corrimiento, camposNumericos, ipDeLaPeticion };

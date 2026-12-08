@@ -2,6 +2,7 @@
 
 const express = require("express");
 const db      = require("../db/database");
+const { bitacora } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
@@ -267,9 +268,12 @@ router.post("/price-matrix", crear70, (req, res) => {
     );
 
     const matrix = db.prepare("SELECT * FROM commercial_price_matrix WHERE id = ?").get(result.lastInsertRowid);
-    db.prepare(
-      "INSERT INTO audit_log (username, action, doc_id, ip) VALUES (?, 'PRICE_MATRIX_CREATED', ?, ?)"
-    ).run(req.user.username, String(matrix.id), req.ip || "");
+    bitacora(req, {
+      action: 'PRICE_MATRIX_CREATED',
+      username: req.user.username,
+      docId: String(matrix.id),
+      ip: req.ip || ""
+    });
     return res.status(201).json(matrix);
   } catch (e) {
     console.error("[POST /commercial/price-matrix]", e.message);
@@ -321,9 +325,12 @@ router.patch("/price-matrix/:id", editar70, (req, res) => {
     params.push(sale_price, min_authorized_price, req.params.id);
 
     db.prepare(`UPDATE commercial_price_matrix SET ${sets.join(", ")} WHERE id = ?`).run(...params);
-    db.prepare(
-      "INSERT INTO audit_log (username, action, doc_id, ip) VALUES (?, 'PRICE_MATRIX_UPDATED', ?, ?)"
-    ).run(req.user.username, String(req.params.id), req.ip || "");
+    bitacora(req, {
+      action: 'PRICE_MATRIX_UPDATED',
+      username: req.user.username,
+      docId: String(req.params.id),
+      ip: req.ip || ""
+    });
 
     return res.json(db.prepare("SELECT * FROM commercial_price_matrix WHERE id = ?").get(req.params.id));
   } catch (e) {
@@ -435,9 +442,12 @@ router.post("/rules", crear70, (req, res) => {
     );
 
     const rule = db.prepare("SELECT * FROM commercial_rules WHERE id = ?").get(result.lastInsertRowid);
-    db.prepare(
-      "INSERT INTO audit_log (username, action, doc_id, ip) VALUES (?, 'COMMERCIAL_RULE_CREATED', ?, ?)"
-    ).run(req.user.username, String(rule.id), req.ip || "");
+    bitacora(req, {
+      action: 'COMMERCIAL_RULE_CREATED',
+      username: req.user.username,
+      docId: String(rule.id),
+      ip: req.ip || ""
+    });
     return res.status(201).json(rule);
   } catch (e) {
     console.error("[POST /commercial/rules]", e.message);
@@ -473,9 +483,12 @@ router.patch("/rules/:id", editar70, (req, res) => {
     params.push(req.params.id);
 
     db.prepare(`UPDATE commercial_rules SET ${sets.join(", ")} WHERE id = ?`).run(...params);
-    db.prepare(
-      "INSERT INTO audit_log (username, action, doc_id, ip) VALUES (?, 'COMMERCIAL_RULE_UPDATED', ?, ?)"
-    ).run(req.user.username, String(req.params.id), req.ip || "");
+    bitacora(req, {
+      action: 'COMMERCIAL_RULE_UPDATED',
+      username: req.user.username,
+      docId: String(req.params.id),
+      ip: req.ip || ""
+    });
     return res.json(db.prepare("SELECT * FROM commercial_rules WHERE id = ?").get(req.params.id));
   } catch (e) {
     console.error("[PATCH /commercial/rules/:id]", e.message);
@@ -912,9 +925,12 @@ router.post("/quotes/:id/approve", aprobar, (req, res) => {
       { status: "APPROVED", approved_by: req.user.username, price_locked: 1 },
       "OK");
 
-    db.prepare(
-      "INSERT INTO audit_log (username, action, doc_id, ip) VALUES (?, 'COMMERCIAL_QUOTE_APPROVED', ?, ?)"
-    ).run(req.user.username, quote.quote_number, req.ip || "");
+    bitacora(req, {
+      action: 'COMMERCIAL_QUOTE_APPROVED',
+      username: req.user.username,
+      docId: quote.quote_number,
+      ip: req.ip || ""
+    });
 
     return res.json(updated);
   } catch (e) {
@@ -945,9 +961,12 @@ router.post("/quotes/:id/reject", aprobar, (req, res) => {
     quoteAudit(quote.id, "REJECTED", req.user.username, req.user.role,
       { status: quote.status }, { status: "REJECTED", rejection_reason: reason }, "OK");
 
-    db.prepare(
-      "INSERT INTO audit_log (username, action, doc_id, ip) VALUES (?, 'COMMERCIAL_QUOTE_REJECTED', ?, ?)"
-    ).run(req.user.username, quote.quote_number, req.ip || "");
+    bitacora(req, {
+      action: 'COMMERCIAL_QUOTE_REJECTED',
+      username: req.user.username,
+      docId: quote.quote_number,
+      ip: req.ip || ""
+    });
 
     return res.json(updated);
   } catch (e) {
