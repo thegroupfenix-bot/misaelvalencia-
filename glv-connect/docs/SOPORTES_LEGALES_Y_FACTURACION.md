@@ -159,7 +159,7 @@ No van a la DIAN, pero son los que sostienen la contabilidad y una auditoría.
 | **Orden de servicio** | contratación de un servicio | **sí, desde GOS-67** |
 | **Remisión / entrega** | **que la mercancía salió** | **sí, ya existía** |
 | **Acta de recibo o conformidad** | **que el cliente la recibió conforme** | **sí, y desde GOS-66 se REGISTRA y emite** |
-| **Nota de ajuste de inventario** | mermas, sobrantes, reclasificaciones | parcial: hay movimientos, no documento |
+| **Nota de ajuste de inventario** | mermas, sobrantes, reclasificaciones | **sí** desde GOS-101: causa y motivo obligatorios en los DOS inventarios |
 | **Comprobante de diario** | asiento manual | no |
 | **Certificado de retención en la fuente** | **el cliente lo exige cada año** | no |
 | **Certificados de reteIVA y reteICA** | igual | no |

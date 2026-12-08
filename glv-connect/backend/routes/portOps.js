@@ -490,21 +490,93 @@ router.post("/warehouse-movements", requirePerm(M, "CREAR"), (req, res) => {
       return bad(res, "INVALID_MOVEMENT_TYPE");
     }
     if (!(Math.abs(Number(b.qty_kg)) > 0)) return bad(res, "QTY_REQUIRED");
+
+    // ─── GOS-101 · UN AJUSTE DE INVENTARIO TIENE QUE DECIR POR QUÉ ──────────
+    //
+    // El AJUSTE era el único movimiento que podía cambiar el inventario sin
+    // explicarse: mismo formulario que un ingreso, con las notas opcionales.
+    //
+    // Un ajuste sin causa escrita es como se cuadra un inventario que no
+    // cuadra, y no hace falta mala fe: al cierre faltan 800 kg, alguien
+    // registra un AJUSTE y el saldo vuelve a cuadrar. El faltante desaparece
+    // sin que nadie lo haya decidido, y la merma que el cliente asume —el 2 %
+    // de la respuesta 19— deja de poderse medir contra nada.
+    //
+    // Solo aplica al AJUSTE. Un ingreso se explica solo —llegó el camión— y
+    // exigirle la misma justificación sería estorbar donde no hay riesgo.
+    const CAUSAS = ["MERMA", "SOBRANTE", "RECLASIFICACION", "OTRO"];
+    let causa = null;
+    if (b.movement_type === "AJUSTE") {
+      causa = String(b.adjustment_cause || "").toUpperCase();
+      if (!CAUSAS.includes(causa)) {
+        return res.status(400).json({ ok: false, error: "CAUSA_DE_AJUSTE_REQUERIDA",
+          validas: CAUSAS,
+          detail: "Un ajuste de inventario tiene que decir su causa: MERMA, " +
+                  "SOBRANTE, RECLASIFICACION u OTRO. Sin causa, un ajuste es " +
+                  "un cambio de saldo que nadie puede explicar después." });
+      }
+      if (!String(b.notes || "").trim()) {
+        return res.status(400).json({ ok: false, error: "MOTIVO_DE_AJUSTE_REQUERIDO",
+          detail: "Escriba en las notas qué pasó: de dónde salió el sobrante, " +
+                  "dónde se perdió el peso, de qué clase a qué clase se " +
+                  "reclasificó. La causa clasifica; el motivo es lo que alguien " +
+                  "va a leer en seis meses." });
+      }
+
+      // ─── LA CAUSA Y EL SIGNO NO PUEDEN CONTRADECIRSE ─────────────────────
+      //
+      // Esto NO es una regla de negocio: es lo que significan las palabras. Una
+      // MERMA es peso que se perdió, así que baja el saldo; un SOBRANTE es peso
+      // que apareció, así que lo sube. Nada lo comprobaba, y el signo del
+      // AJUSTE es lo único que decide en qué dirección se mueve el inventario
+      // —`/stock` suma el AJUSTE tal como venga—.
+      //
+      // Así que una merma registrada como +800 AUMENTABA el inventario mientras
+      // la causa decía que se había perdido peso. Es la misma clase que el
+      // defecto 43: dos casillas que describen lo mismo y nada obliga a que
+      // concuerden.
+      //
+      // RECLASIFICACION admite los dos signos a propósito: pasar mil kilos de
+      // primera a segunda son dos movimientos, uno que resta y otro que suma.
+      const qty = Number(b.qty_kg);
+      if (causa === "MERMA" && qty > 0) {
+        return res.status(400).json({ ok: false, error: "MERMA_NO_SUMA",
+          detail: `Una merma es peso que se perdió: el ajuste tiene que ser ` +
+                  `negativo y llegó ${qty}. Si el peso APARECIÓ, la causa es ` +
+                  `SOBRANTE.` });
+      }
+      if (causa === "SOBRANTE" && qty < 0) {
+        return res.status(400).json({ ok: false, error: "SOBRANTE_NO_RESTA",
+          detail: `Un sobrante es peso que apareció: el ajuste tiene que ser ` +
+                  `positivo y llegó ${qty}. Si el peso se PERDIÓ, la causa es ` +
+                  `MERMA.` });
+      }
+    } else if (b.adjustment_cause) {
+      // Una causa de ajuste en un movimiento que no es ajuste es un formulario
+      // mal llenado, y guardarla dejaría un INGRESO con causa «MERMA» que
+      // después nadie sabe leer.
+      return res.status(400).json({ ok: false, error: "CAUSA_SOLO_EN_AJUSTE",
+        detail: `La causa de ajuste solo aplica a un movimiento de tipo AJUSTE, ` +
+                `y este es ${b.movement_type}.` });
+    }
     const num = ops.nextNumber("MOVIMIENTO", b.site_code);
     if (num.ok === false) return res.status(400).json(num);
     const number = num;
     const info = db.prepare(`INSERT INTO warehouse_movements
-      (movement_number, movement_type, location_id, lot_ref, product, qty_kg, packages_count,
+      (movement_number, movement_type, adjustment_cause, location_id, lot_ref, product,
+       qty_kg, packages_count,
        packaging_state, source_doc_type, source_doc_ref, visit_id, weight_ticket_id,
        keeper_id, inspector_id, notes, created_by, organization_id)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(number, b.movement_type, b.location_id ?? null,
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(number, b.movement_type, causa,
+      b.location_id ?? null,
       b.lot_ref ?? null, b.product ?? null, Number(b.qty_kg), b.packages_count ?? null,
       b.packaging_state ?? null, b.source_doc_type ?? null, b.source_doc_ref ?? null,
       b.visit_id ?? null, b.weight_ticket_id ?? null, req.user.id, b.inspector_id ?? null,
       b.notes ?? null, req.user.id, organizacionDe(req));
     audit(req, "WAREHOUSE_MOVEMENT", "warehouse_movement", info.lastInsertRowid,
-      { number, type: b.movement_type, qty: b.qty_kg });
-    return ok(res, { id: info.lastInsertRowid, movement_number: number });
+      { number, type: b.movement_type, qty: b.qty_kg, cause: causa });
+    return ok(res, { id: info.lastInsertRowid, movement_number: number,
+                     ...(causa ? { adjustment_cause: causa } : {}) });
   } catch (e) {
     console.error("[POST /port-ops/warehouse-movements]", e.message);
     return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });

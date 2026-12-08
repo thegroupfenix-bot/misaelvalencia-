@@ -185,6 +185,17 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_events_entity ON entity_events(entity_type, entity_id, created_at);
 `);
 
+// GOS-101 · La causa del ajuste de inventario. Va por ALTER y no en el CREATE
+// de arriba porque la tabla ya existe en las instalaciones desplegadas, y un
+// CREATE TABLE IF NOT EXISTS con una columna más no la agrega: la salta en
+// silencio y el INSERT revienta en producción con «no such column».
+//
+// Es el mismo cuidado que `safeAlter` da en db/database.js. Acá no está
+// disponible, así que el try/catch dice lo mismo: si la columna ya existe,
+// SQLite lanza y no hay nada que hacer.
+try { db.exec("ALTER TABLE inventory_movements ADD COLUMN adjustment_cause TEXT"); }
+catch { /* la columna ya existe */ }
+
 function code(prefix) {
   return prefix + "-" + new Date().toISOString().slice(0, 10).replace(/-/g, "") + "-" + Math.random().toString(36).slice(2, 7).toUpperCase();
 }
@@ -427,6 +438,57 @@ router.post("/items", crearInv, (req, res) => {
 router.post("/movements", editarInv, (req, res) => {
   const { item_id, warehouse_id, movement_type, quantity, unit_cost = 0, operation_id = null, notes = null } = req.body || {};
   if (!item_id || !warehouse_id || !MOVEMENT_TYPES.has(movement_type) || !(Number(quantity) > 0)) return res.status(400).json({ error: "Datos de movimiento inválidos." });
+
+  // ─── GOS-101 · UN AJUSTE DE INVENTARIO TIENE QUE DECIR POR QUÉ ────────────
+  //
+  // La misma regla que acabo de poner en los movimientos de bodega portuaria, y
+  // la pongo ACÁ TAMBIÉN A PROPÓSITO: este sistema tiene DOS inventarios —el
+  // portuario, en kilos y por lote, y éste, por SKU— y dejar la regla en uno
+  // solo deja abierto el camino fácil. Quien necesite cuadrar un saldo que no
+  // cuadra usa el módulo que no pregunta.
+  //
+  // Que sean dos inventarios distintos no lo discuto: uno guarda carga de
+  // clientes y el otro insumos de GLV, y fundirlos sería una decisión del
+  // negocio. Lo que no puede ser distinto es la exigencia de explicar un ajuste.
+  //
+  // LA DIFERENCIA DE FORMA, Y POR QUÉ LA COMPROBACIÓN NO ES IDÉNTICA
+  //
+  // Allá el AJUSTE es un tipo y el SIGNO de la cantidad dice la dirección, así
+  // que causa y signo podían contradecirse —una MERMA que sumaba—. Acá la
+  // dirección está en el TIPO (`adjustment_in` / `adjustment_out`) y la
+  // cantidad es siempre positiva, así que esa contradicción no existe: lo que
+  // se comprueba es que la causa concuerde con el tipo.
+  const CAUSAS_AJUSTE = ["MERMA", "SOBRANTE", "RECLASIFICACION", "OTRO"];
+  const esAjuste = movement_type === "adjustment_in" || movement_type === "adjustment_out";
+  let causaAjuste = null;
+  if (esAjuste) {
+    causaAjuste = String(req.body?.adjustment_cause || "").toUpperCase();
+    if (!CAUSAS_AJUSTE.includes(causaAjuste)) {
+      return res.status(400).json({ error: "Un ajuste de inventario tiene que decir su " +
+        "causa: MERMA, SOBRANTE, RECLASIFICACION u OTRO. Sin causa, un ajuste es un " +
+        "cambio de saldo que nadie puede explicar después.",
+        code: "CAUSA_DE_AJUSTE_REQUERIDA", validas: CAUSAS_AJUSTE });
+    }
+    if (!String(notes || "").trim()) {
+      return res.status(400).json({ error: "Escriba en la nota qué pasó. La causa " +
+        "clasifica; la nota es lo que alguien va a leer en seis meses.",
+        code: "MOTIVO_DE_AJUSTE_REQUERIDO" });
+    }
+    if (causaAjuste === "MERMA" && movement_type === "adjustment_in") {
+      return res.status(400).json({ error: "Una merma es stock que se perdió: va como " +
+        "ajuste de SALIDA. Si el stock apareció, la causa es SOBRANTE.",
+        code: "MERMA_NO_SUMA" });
+    }
+    if (causaAjuste === "SOBRANTE" && movement_type === "adjustment_out") {
+      return res.status(400).json({ error: "Un sobrante es stock que apareció: va como " +
+        "ajuste de ENTRADA. Si el stock se perdió, la causa es MERMA.",
+        code: "SOBRANTE_NO_RESTA" });
+    }
+  } else if (req.body?.adjustment_cause) {
+    return res.status(400).json({ error: `La causa de ajuste solo aplica a un ajuste, ` +
+      `y este movimiento es ${movement_type}.`, code: "CAUSA_SOLO_EN_AJUSTE" });
+  }
+
   const reducing = ["issue", "transfer_out", "adjustment_out"].includes(movement_type);
   const receiving = ["receipt", "transfer_in", "adjustment_in"].includes(movement_type);
   if (reducing && availableStock(item_id, warehouse_id).available < Number(quantity)) return res.status(409).json({ error: "Stock disponible insuficiente." });
@@ -434,8 +496,8 @@ router.post("/movements", editarInv, (req, res) => {
   if (receiving && (!Number.isFinite(requestedCost) || requestedCost < 0)) return res.status(400).json({ error: "El costo unitario de ingreso es inválido." });
   // Salidas toman el costo vigente del kardex. El cliente no puede alterar la valoración.
   const appliedCost = reducing ? currentUnitCost(item_id, warehouse_id) : (receiving ? requestedCost : 0);
-  const result = db.prepare(`INSERT INTO inventory_movements (item_id,warehouse_id,movement_type,quantity,unit_cost,operation_id,notes,created_by)
-    VALUES (?,?,?,?,?,?,?,?)`).run(item_id, warehouse_id, movement_type, Number(quantity), appliedCost, operation_id, notes, req.user.id);
+  const result = db.prepare(`INSERT INTO inventory_movements (item_id,warehouse_id,movement_type,quantity,unit_cost,operation_id,notes,adjustment_cause,created_by)
+    VALUES (?,?,?,?,?,?,?,?,?)`).run(item_id, warehouse_id, movement_type, Number(quantity), appliedCost, operation_id, notes, causaAjuste, req.user.id);
   event("inventory_movement", result.lastInsertRowid, movement_type, req.user.id, { item_id, warehouse_id, quantity: Number(quantity) });
   res.status(201).json(db.prepare("SELECT * FROM inventory_movements WHERE id=?").get(result.lastInsertRowid));
 });
