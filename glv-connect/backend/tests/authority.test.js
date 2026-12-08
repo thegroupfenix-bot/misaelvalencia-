@@ -592,3 +592,119 @@ test("una solicitud sin plazo no la caduca el barrido", () => {
   au.sweepOverdue();
   assert.equal(au.dossier(r.id).request.status, "EN_CURSO");
 });
+
+// ─── GOS-83 · La solicitud de autorización es de UNA empresa ────────────────
+//
+// EL DEFECTO, PROBADO
+//
+// `dossier(requestId)` recibía UN solo parámetro: el id. No había con qué
+// acotar, así que cualquiera con `authority.VER` leía la solicitud de
+// autorización de otra empresa —asunto, importe, descripción, quién la pidió—
+// y la cadena completa de aprobadores con sus nombres.
+//
+// Es el módulo que gobierna las aprobaciones, incluidos los topes de dinero.
+//
+// Y LA COLUMNA DE ALCANCE EXISTÍA, ESCRITA POR EL CLIENTE
+//
+// `authorization_requests.organization_id` estaba en la tabla desde antes,
+// `createRequest` la recibía como parámetro, la ruta esparce `...req.body`, y
+// nada la comprobaba: el cliente elegía a qué empresa se atribuía la
+// solicitud. Y no se leía en NINGUNA parte, ni para acotar ni para mostrar,
+// así que el valor elegido estaba inerte —y habría dejado de estarlo en el
+// momento en que alguien la usara, que es lo que hace este commit—.
+//
+// Mientras la tabla no estuvo registrada en ORG_SCOPED, NINGUNA de las tres
+// detectoras la miraba.
+
+const OTRA_ORG = db.prepare(`INSERT INTO organizations
+  (code, name, legal_name, kind, base_currency)
+  VALUES ('AU83','Otra','Otra SAS','PROPIA','COP')`).run().lastInsertRowid;
+
+function mkEn(nombre, org, role = "SUPER_ADMIN") {
+  const u = `au83_${nombre}_${++seq}`;
+  db.prepare(`INSERT INTO users (username,password,role,name,email,active,organization_id)
+    VALUES (?,'x',?,?,?,1,?)`).run(u, role, nombre, `${u}@t.local`, org);
+  return db.prepare("SELECT id FROM users WHERE username = ?").get(u).id;
+}
+
+// Una solicitud sembrada directo: la cadena de aprobadores es otra guarda y no
+// es lo que se mide acá.
+function solicitudDe(userId, org) {
+  return db.prepare(`INSERT INTO authorization_requests
+    (request_code, organization_id, subject, request_kind, scope, description,
+     amount_minor, currency, origin, requested_by, status)
+    VALUES (?,?,'Pago a proveedor confidencial','PAGO','*',
+            'Anticipo del contrato con el cliente estrella',
+            450000000,'COP','INTERNA',?,'EN_CURSO')`)
+    .run(`AUT-83-${++seq}`, org, userId).lastInsertRowid;
+}
+
+test("el expediente de una solicitud de otra empresa no se lee", () => {
+  const beto = mkEn("beto", OTRA_ORG);
+  const ana = mkEn("ana", ORG);
+  const id = solicitudDe(beto, OTRA_ORG);
+
+  assert.equal(au.dossier(id, ana), null,
+    "Ana leyó el expediente de autorización de otra empresa");
+
+  // Y su dueño sí lo lee: acotar no es apagar.
+  const suyo = au.dossier(id, beto);
+  assert.ok(suyo, "el dueño perdió acceso a su propio expediente");
+  assert.equal(suyo.request.amount_minor, 450000000);
+});
+
+test("la empresa de la solicitud sale de quien pide, no del cuerpo", () => {
+  // `createRequest` ya no recibe `organizationId`: lo deduce del solicitante.
+  // Antes la ruta esparcía el cuerpo y el cliente lo elegía.
+  const beto = mkEn("beto_crea", OTRA_ORG);
+  au.grantAuthority({ userId: beto, authorityCode: "APROBAR_PAGO", scope: "*",
+                      limitMinor: 999999999, limitCurrency: "COP",
+                      validFrom: "2020-01-01", validUntil: MAÑANA,
+                      grantedBy: beto, reason: "prueba" });
+
+  const r = au.createRequest({ subject: "Pago", requestKind: "PAGO",
+    description: "Pago de prueba", amountMinor: 1000, currency: "COP",
+    requestedBy: beto,
+    // Lo que un cliente malicioso habría mandado:
+    organizationId: ORG });
+
+  if (r.ok) {
+    assert.equal(db.prepare("SELECT organization_id FROM authorization_requests WHERE id = ?")
+      .get(r.id).organization_id, OTRA_ORG,
+      "el cuerpo eligió la empresa de la solicitud");
+  } else {
+    // Si la cadena de aprobadores no se puede armar, el motor se niega antes.
+    // Eso también es correcto y no invalida lo que esta prueba defiende.
+    assert.equal(r.error, "SIN_QUIEN_AUTORICE", JSON.stringify(r));
+  }
+});
+
+test("decidir sobre la solicitud de otra empresa no se puede", () => {
+  // Es la mitad que importa más: decidir es aprobar o rechazar un movimiento
+  // de dinero ajeno.
+  const beto = mkEn("beto_dec", OTRA_ORG);
+  const ana = mkEn("ana_dec", ORG);
+  const id = solicitudDe(beto, OTRA_ORG);
+
+  const r = au.decide({ requestId: id, userId: ana, approve: true });
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.equal(r.error, "NOT_FOUND");
+
+  // Y la solicitud ajena no cambió de estado.
+  assert.equal(db.prepare("SELECT status FROM authorization_requests WHERE id = ?")
+    .get(id).status, "EN_CURSO");
+});
+
+test("someter la solicitud de otra empresa tampoco", () => {
+  const beto = mkEn("beto_sub", OTRA_ORG);
+  const ana = mkEn("ana_sub", ORG);
+  const id = db.prepare(`INSERT INTO authorization_requests
+    (request_code, organization_id, subject, request_kind, scope, description,
+     origin, requested_by, status)
+    VALUES (?,?,'X','PAGO','*','Y','INTERNA',?,'BORRADOR')`)
+    .run(`AUT-83-SUB-${++seq}`, OTRA_ORG, beto).lastInsertRowid;
+
+  assert.equal(au.submit({ requestId: id, userId: ana }).error, "NOT_FOUND");
+  assert.equal(db.prepare("SELECT status FROM authorization_requests WHERE id = ?")
+    .get(id).status, "BORRADOR");
+});

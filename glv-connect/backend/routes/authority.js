@@ -13,6 +13,15 @@ const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const { audit, send, guard, topeLimite, corrimiento } = require("./_helpers");
 const au = require("../services/authority");
+const tenant = require("../services/tenantScope");
+
+// GOS-83 · El alcance por empresa. Misma forma `{ sql, params }` que el resto
+// de las rutas, para que una tercera forma no sea por donde los filtros se
+// desincronizan.
+function filtro(req, alias = "") {
+  const f = tenant.filterFor(req.user, alias ? { alias } : {});
+  return { sql: f.sql || "1=1", params: f.args || [] };
+}
 
 const M = "authority";
 
@@ -81,17 +90,24 @@ router.post("/delegate", requirePerm(M, "CREAR"), guard((req, res) => {
 
 router.get("/requests", requirePerm(M, "VER"), guard((req, res) => {
   const { status, kind } = req.query;
-  const where = [];
-  const args = [];
+  // GOS-83 · El listado va acotado por empresa. Antes devolvía las solicitudes
+  // de autorización de todas: asunto, importe y estado de cada una.
+  const f = filtro(req);
+  const where = [f.sql];
+  const args = [...f.params];
   if (status) { where.push("status = ?"); args.push(status); }
   if (kind)   { where.push("request_kind = ?"); args.push(kind); }
-  const w = where.length ? ` WHERE ${where.join(" AND ")}` : "";
+  // Se llama `whereSql` y no `w`: la detectora estricta exige que el SQL
+  // interpole un fragmento cuyo nombre diga que ES el filtro. Un `${w}`
+  // cualquiera podría ser cualquier cosa, y este repositorio ya pagó esa
+  // lección con variables llamadas `w`, `propia` y `donde`.
+  const whereSql = ` WHERE ${where.join(" AND ")}`;
 
   res.json({ ok: true,
-    requests: db.prepare(`SELECT * FROM authorization_requests${w}
+    requests: db.prepare(`SELECT * FROM authorization_requests${whereSql}
       ORDER BY id DESC LIMIT ? OFFSET ?`)
       .all(...args, topeLimite(req.query.limit), corrimiento(req.query.offset)),
-    total: db.prepare(`SELECT COUNT(*) n FROM authorization_requests${w}`).get(...args).n });
+    total: db.prepare(`SELECT COUNT(*) n FROM authorization_requests${whereSql}`).get(...args).n });
 }));
 
 // Lo que a quien pregunta le toca decidir. Es el "reporte obligado" que llega
@@ -101,7 +117,7 @@ router.get("/pending", requirePerm(M, "VER"), guard((req, res) => {
 }));
 
 router.get("/requests/:id", requirePerm(M, "VER"), guard((req, res) => {
-  const d = au.dossier(Number(req.params.id));
+  const d = au.dossier(Number(req.params.id), req.user?.id);
   if (!d) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
   res.json({ ok: true, ...d });
 }));
@@ -160,7 +176,8 @@ router.post("/sweep", requirePerm(M, "APROBAR"), guard((req, res) => {
 
 router.post("/requests/:id/verify", requirePerm(M, "VER"), guard((req, res) => {
   send(res, au.verifyPayload({ requestId: Number(req.params.id),
-                               payload: req.body?.payload }));
+                               payload: req.body?.payload,
+                               userId: req.user?.id }));
 }));
 
 module.exports = router;

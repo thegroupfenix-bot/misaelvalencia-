@@ -77,8 +77,11 @@
 // Así que cada tabla puede declarar DE DÓNDE sale su empresa. El valor por
 // omisión sigue siendo quien creó la fila, que es el caso de siete de las
 // nueve, y por eso esas siguen siendo una línea de texto.
-const PORQUIEN = tabla =>
-  `(SELECT u.organization_id FROM users u WHERE u.id = ${tabla}.created_by)`;
+// GOS-83 · La columna del autor no siempre se llama `created_by`:
+// `authorization_requests` la llama `requested_by`. Se pasa como parámetro en
+// vez de agregar un segundo ayudante casi igual.
+const PORQUIEN = (tabla, columna = "created_by") =>
+  `(SELECT u.organization_id FROM users u WHERE u.id = ${tabla}.${columna})`;
 const PORPADRE = (tabla, padre, fk) =>
   `(SELECT p.organization_id FROM ${padre} p WHERE p.id = ${tabla}.${fk})`;
 
@@ -124,6 +127,19 @@ const TABLAS = [
   // por otro camino y no había padre al que preguntarle. Tiene `created_by`,
   // así que es el caso de siempre y es una línea.
   "animal_lots",
+  // ─── GOS-83 · La solicitud de autorización ────────────────────────────────
+  //
+  // Esta tabla YA TENÍA `organization_id` y la columna se escribía desde el
+  // CUERPO de la petición y no se leía NUNCA: ni para acotar, ni para mostrar.
+  // Una columna de alcance escrita por el cliente y nunca consultada.
+  //
+  // Lo que había detrás: `dossier(requestId)` no recibe usuario, así que
+  // cualquiera con `authority.VER` leía la solicitud de autorización de otra
+  // empresa —asunto, importe, descripción y quién la pidió—. Es el módulo que
+  // gobierna las aprobaciones de dinero.
+  //
+  // El relleno sale de QUIEN LA PIDIÓ, que acá se llama `requested_by`.
+  { tabla: "authorization_requests", origen: t => [PORQUIEN(t, "requested_by")] },
 ];
 
 // Las dos formas conviven: texto para el caso de siempre, objeto cuando la

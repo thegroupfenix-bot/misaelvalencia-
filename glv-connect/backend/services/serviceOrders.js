@@ -308,9 +308,16 @@ function registrarAprobacion(id, user) {
              detail: "Esta orden no tiene solicitud de autorización ligada." };
   }
 
+  // GOS-83 · Acotada por empresa. La orden ya pasó por `propia(id, user)`, así
+  // que el vínculo es de esta empresa; el filtro acá defiende del vínculo
+  // TORCIDO —una fila heredada, un dato copiado— en lugar de confiar en una
+  // comprobación hecha veinte líneas más arriba, que es lo que dice la propia
+  // detectora.
+  const fSol = tenant.filterFor(user);
+  const solSql = fSol.ok ? (fSol.sql || "1=1") : "1=1";
   const sol = db.prepare(
-    "SELECT id, status FROM authorization_requests WHERE id = ?")
-    .get(orden.authorization_request_id);
+    `SELECT id, status FROM authorization_requests WHERE id = ? AND ${solSql}`)
+    .get(orden.authorization_request_id, ...(fSol.ok ? (fSol.args || []) : []));
   if (!sol) {
     return { ok: false, error: "SOLICITUD_NO_EXISTE",
              detail: "La solicitud de autorización ligada no está." };

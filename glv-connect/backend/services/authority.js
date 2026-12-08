@@ -15,6 +15,17 @@ const db = require("../db/database");
 const consecutivo = require("./consecutivo");
 const fechaLocal = require("../utils/fechaLocal");
 const M = require("./money");
+const tenant = require("./tenantScope");
+
+// GOS-83 · El alcance por empresa. El cuerpo vive en `tenantScope`, y acá se
+// usa la forma que recibe el ID porque este servicio recibe el usuario y no la
+// petición, igual que torre de control y puerto.
+//
+// Devuelve `1=1` sin usuario, a propósito: `sweepOverdue` es una tarea del
+// sistema que recorre TODAS las empresas por diseño —vence solicitudes por
+// fecha— y devolverle «no hay nada» convertiría una tarea programada en una
+// que no hace nada sin decirlo.
+const filtroDeUsuario = tenant.filtroDeUsuario;
 
 const ESTADOS = ["BORRADOR", "EN_CURSO", "AUTORIZADA", "RECHAZADA", "VENCIDA", "ANULADA"];
 const ORIGENES = ["INTERNA", "EXTERNA"];
@@ -282,15 +293,34 @@ function buildChain({ requestKind, scope, amountMinor, currency, requestedBy }) 
   return pasos;
 }
 
+// ─── GOS-83 · La empresa sale de QUIEN PIDE, no del cuerpo ──────────────────
+//
+// `organizationId` era un parámetro, la ruta esparce `...req.body`, y nada lo
+// comprobaba: el cliente elegía a qué empresa se atribuía la solicitud. Y la
+// columna no se leía en ninguna parte, así que el valor elegido no hacía daño
+// todavía —y lo habría hecho en cuanto alguien la usara para acotar o para
+// agrupar, que es justo lo que este commit hace—.
+//
+// Se deja de recibir y se deduce del solicitante, que ya es obligatorio.
 function createRequest({ subject, requestKind, scope = "*", description,
                          amountMinor = null, currency = null, payload = null,
                          origin = "INTERNA", externalRef = null,
-                         organizationId = null, entity = null, entityId = null,
+                         entity = null, entityId = null,
                          dueAt = null, requestedBy }) {
   if (!subject || !description) {
     return { ok: false, error: "CAMPOS_REQUERIDOS", fields: ["subject", "description"] };
   }
   if (!requestedBy) return { ok: false, error: "SOLICITANTE_REQUERIDO" };
+
+  // La empresa de la solicitud es la de quien la pide. Y si el solicitante no
+  // tiene empresa, cae en la PROPIA con el motivo escrito: dejarla en nulo la
+  // volvería invisible para `organization_id = ?`, y esconder una solicitud de
+  // autorización es peor que el defecto que esto cierra.
+  const organizationId = db.prepare(
+    "SELECT organization_id FROM users WHERE id = ?").get(requestedBy)?.organization_id
+    ?? db.prepare("SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1")
+         .get()?.id ?? null;
+
   if (!ORIGENES.includes(origin)) {
     return { ok: false, error: "ORIGEN_INVALIDO", valid: ORIGENES };
   }
@@ -378,7 +408,12 @@ function createRequest({ subject, requestKind, scope = "*", description,
 // original no existe en ninguna parte, y no habría contra qué contrastar lo
 // autorizado.
 function submit({ requestId, userId }) {
-  const r = db.prepare("SELECT * FROM authorization_requests WHERE id = ?").get(requestId);
+  // GOS-83 · Acotado por empresa. Una solicitud de otra empresa responde
+  // «no existe»: distinguirlo ya diría que existe y cuánto vale.
+  const fs_ = filtroDeUsuario(userId);
+  const r = db.prepare(
+    `SELECT * FROM authorization_requests WHERE id = ? AND ${fs_.sql}`)
+    .get(requestId, ...fs_.params);
   if (!r) return { ok: false, error: "NOT_FOUND" };
   if (r.status !== "BORRADOR") {
     return { ok: false, error: "YA_ENVIADA", status: r.status };
@@ -395,8 +430,10 @@ function submit({ requestId, userId }) {
     }
   }
 
-  db.prepare("UPDATE authorization_requests SET status = 'EN_CURSO' WHERE id = ?")
-    .run(requestId);
+  const fu = filtroDeUsuario(userId);
+  db.prepare(
+    `UPDATE authorization_requests SET status = 'EN_CURSO' WHERE id = ? AND ${fu.sql}`)
+    .run(requestId, ...fu.params);
 
   // Se avisa al primer paso PENDIENTE, no al paso 1.
   //
@@ -409,8 +446,9 @@ function submit({ requestId, userId }) {
 
   if (!primero) {
     // Todos omitidos: no hay nadie en ningún eslabón. No se deja en curso.
+    const fv = filtroDeUsuario(userId);
     db.prepare(`UPDATE authorization_requests SET status = 'VENCIDA', closed_at = ?
-      WHERE id = ?`).run(hoy(), requestId);
+      WHERE id = ? AND ${fv.sql}`).run(hoy(), requestId, ...fv.params);
     return { ok: false, error: "SIN_QUIEN_AUTORICE",
              detail: "Ningún eslabón de la cadena tiene a quién pedírselo. " +
                      "Hay que asignar la autoridad antes de volver a enviarla." };
@@ -422,7 +460,11 @@ function submit({ requestId, userId }) {
 
 function addEvidence({ requestId, kind, reference = null, filename = null,
                        url = null, note = null, userId = null }) {
-  const r = db.prepare("SELECT id FROM authorization_requests WHERE id = ?").get(requestId);
+  // GOS-83 · No se aporta soporte a la solicitud de otra empresa.
+  const fe_ = filtroDeUsuario(userId);
+  const r = db.prepare(
+    `SELECT id FROM authorization_requests WHERE id = ? AND ${fe_.sql}`)
+    .get(requestId, ...fe_.params);
   if (!r) return { ok: false, error: "NOT_FOUND" };
   if (!kind) return { ok: false, error: "TIPO_REQUERIDO" };
 
@@ -440,6 +482,11 @@ function notifyStep(requestId, sequence) {
     WHERE request_id = ? AND sequence = ?`).get(requestId, sequence);
   if (!paso || paso.status !== "PENDIENTE") return;
 
+  // ALCANCE GLOBAL A PROPOSITO: `notifyStep` es interno y se llama SIEMPRE
+  // después de que `submit` o `decide` leyeron la solicitud con el filtro de
+  // empresa puesto, dentro de la misma transacción. No recibe usuario porque
+  // no decide nada: solo escribe los avisos del paso que acaba de abrirse.
+  // Acotarla acá exigiría pasarle un usuario que no usa para nada más.
   const r = db.prepare("SELECT * FROM authorization_requests WHERE id = ?").get(requestId);
   let cand = [];
   try { cand = JSON.parse(paso.candidates_json || "[]"); } catch { cand = []; }
@@ -462,6 +509,16 @@ function notifyStep(requestId, sequence) {
 }
 
 function pendingFor(userId) {
+  // ALCANCE GLOBAL A PROPOSITO: esta consulta ya está acotada por algo más
+  // estrecho que la empresa. Un aviso de autoridad va dirigido a UNA persona
+  // —`authority_notices.user_id`— y el WHERE exige `n.user_id = ?` con el
+  // usuario del token. Nadie ve la bandeja de otro, y menos la de otra
+  // empresa: para que un aviso llegara a alguien de otra empresa, el motor
+  // habría tenido que elegirlo como aprobador, que es lo que `candidatesFor`
+  // decide y no esta consulta.
+  //
+  // Agregarle `organization_id = ?` no cerraría nada y haría creer que el
+  // alcance de la bandeja es por empresa cuando es por PERSONA.
   return db.prepare(`
     SELECT n.*, r.request_code, r.subject, r.request_kind, r.amount_minor,
            r.currency, r.status AS request_status, s.sequence, s.authority_code
@@ -476,7 +533,12 @@ function pendingFor(userId) {
 // ─── Decidir ────────────────────────────────────────────────────────────────
 
 function decide({ requestId, userId, approve, note = null }) {
-  const r = db.prepare("SELECT * FROM authorization_requests WHERE id = ?").get(requestId);
+  // GOS-83 · Acotado por empresa. Decidir sobre la solicitud de otra empresa
+  // es aprobar o rechazar un movimiento de dinero ajeno.
+  const fd_ = filtroDeUsuario(userId);
+  const r = db.prepare(
+    `SELECT * FROM authorization_requests WHERE id = ? AND ${fd_.sql}`)
+    .get(requestId, ...fd_.params);
   if (!r) return { ok: false, error: "NOT_FOUND" };
   if (r.status !== "EN_CURSO") {
     return { ok: false, error: "NO_ESTA_EN_CURSO", status: r.status };
@@ -510,8 +572,9 @@ function decide({ requestId, userId, approve, note = null }) {
     if (!approve) {
       // Un rechazo corta la cadena. Seguir preguntando hacia arriba después
       // de un "no" convierte el rechazo en una opinión.
+      const fr = filtroDeUsuario(userId);
       db.prepare(`UPDATE authorization_requests SET status = 'RECHAZADA', closed_at = ?
-        WHERE id = ?`).run(hoy(), requestId);
+        WHERE id = ? AND ${fr.sql}`).run(hoy(), requestId, ...fr.params);
       db.prepare(`UPDATE authorization_steps SET status = 'OMITIDO'
         WHERE request_id = ? AND status = 'PENDIENTE'`).run(requestId);
     }
@@ -528,8 +591,9 @@ function decide({ requestId, userId, approve, note = null }) {
              next_step: siguiente.sequence, next_authority: siguiente.authority_code };
   }
 
-  db.prepare("UPDATE authorization_requests SET status = 'AUTORIZADA', closed_at = ? WHERE id = ?")
-    .run(hoy(), requestId);
+  const fa = filtroDeUsuario(userId);
+  db.prepare(`UPDATE authorization_requests SET status = 'AUTORIZADA', closed_at = ?
+    WHERE id = ? AND ${fa.sql}`).run(hoy(), requestId, ...fa.params);
   return { ok: true, decision, request_status: "AUTORIZADA" };
 }
 
@@ -553,6 +617,10 @@ function sweepOverdue({ asOf = null } = {}) {
   const limite = asOf || fechaLocal.hoy();
   const ahora  = hoy();
 
+  // ALCANCE GLOBAL A PROPOSITO: `sweepOverdue` vence por FECHA las solicitudes
+  // de todas las empresas, y eso es lo que tiene que hacer. Es una tarea del
+  // sistema, no la acción de una persona: acotarla por empresa dejaría las
+  // solicitudes de las demás abiertas para siempre.
   const vencidos = db.prepare(`
     SELECT s.*, r.request_code FROM authorization_steps s
       JOIN authorization_requests r ON r.id = s.request_id
@@ -576,6 +644,8 @@ function sweepOverdue({ asOf = null } = {}) {
       } else {
         // No hay a quién escalar: caduca. Tampoco se aprueba.
         db.prepare(`UPDATE authorization_steps SET status = 'VENCIDO' WHERE id = ?`).run(s.id);
+        // ALCANCE GLOBAL A PROPOSITO: misma razón que la consulta de arriba;
+        // es el barrido por fecha de la tarea del sistema.
         db.prepare(`UPDATE authorization_requests SET status = 'VENCIDA', closed_at = ?
           WHERE id = ?`).run(ahora, s.request_id);
         caducados++;
@@ -592,9 +662,13 @@ function sweepOverdue({ asOf = null } = {}) {
 //
 // La disputa clásica es "yo autoricé otra cosa". Se resuelve comparando el
 // hash de lo que se aprobó contra lo que se fue a ejecutar.
-function verifyPayload({ requestId, payload }) {
-  const r = db.prepare("SELECT payload_hash, status FROM authorization_requests WHERE id = ?")
-              .get(requestId);
+function verifyPayload({ requestId, payload, userId = null }) {
+  // GOS-83 · Acotado por empresa: la huella del contenido de una solicitud
+  // ajena no se comprueba desde fuera.
+  const fp = filtroDeUsuario(userId);
+  const r = db.prepare(
+    `SELECT payload_hash, status FROM authorization_requests
+      WHERE id = ? AND ${fp.sql}`).get(requestId, ...fp.params);
   if (!r) return { ok: false, error: "NOT_FOUND" };
   if (r.status !== "AUTORIZADA") {
     return { ok: false, error: "NO_AUTORIZADA", status: r.status };
@@ -615,8 +689,18 @@ function verifyPayload({ requestId, payload }) {
   return { ok: true };
 }
 
-function dossier(requestId) {
-  const r = db.prepare("SELECT * FROM authorization_requests WHERE id = ?").get(requestId);
+// GOS-83 · EL EXPEDIENTE, QUE ERA LA FUGA PRINCIPAL
+//
+// Esta función recibía UN solo parámetro: el id. No había con qué acotar, así
+// que cualquiera con `authority.VER` leía la solicitud de autorización de otra
+// empresa —asunto, importe, descripción, quién la pidió— y la cadena completa
+// de aprobadores con sus nombres. Es el módulo que gobierna las aprobaciones
+// de dinero.
+function dossier(requestId, userId = null) {
+  const fo = filtroDeUsuario(userId);
+  const r = db.prepare(
+    `SELECT * FROM authorization_requests WHERE id = ? AND ${fo.sql}`)
+    .get(requestId, ...fo.params);
   if (!r) return null;
   return {
     request: r,

@@ -103,6 +103,18 @@ const ORG_SCOPED = new Set([
   // por el despacho y la detectora heredada las vigila por ese camino—.
   "ct_advances",
   "ct_rndc_queue",
+  // ─── GOS-83 · La solicitud de autorización ────────────────────────────────
+  //
+  // Es el módulo que gobierna las aprobaciones, incluidos los topes de dinero.
+  // `dossier(requestId)` no recibía usuario, así que cualquiera con
+  // `authority.VER` leía la solicitud de otra empresa: asunto, importe,
+  // descripción, quién la pidió y la cadena de aprobadores con nombres.
+  //
+  // La tabla YA tenía la columna, escrita desde el cuerpo de la petición y
+  // nunca leída. Registrarla acá hace que la detectora estricta exija el
+  // filtro en cada consulta que la toque, que es lo que faltaba: mientras no
+  // estuvo registrada, NINGUNA de las tres detectoras la miraba.
+  "authorization_requests",
   // GOS-74 · El lote de animales.
   //
   // Un dictamen veterinario colgado del lote de otra empresa es el peor

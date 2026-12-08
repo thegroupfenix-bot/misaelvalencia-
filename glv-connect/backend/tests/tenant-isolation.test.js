@@ -583,7 +583,44 @@ test("DETECTOR DE FUGAS: ninguna consulta toca una tabla con alcance sin filtrar
 //                   lista de señales reconocía uno solo. Dos nombres para una
 //                   cosa es una cosa que se vigila a medias. El cuerpo pasó a
 //                   `services/tenantScope.js` y la señal cubre los dos.
-const DEUDA_ALCANCE_HEREDADO = 13;
+//   13 -> 22  (2026-12-08, GOS-83) SUBE, y es la primera vez. Hay que
+//                   justificarlo mejor que una bajada.
+//
+//                   LO QUE PASÓ
+//
+//                   `authorization_requests` entró en ORG_SCOPED, y con eso
+//                   sus tablas HIJAS pasaron a contarse: `authority_notices`
+//                   (6) y `authorization_steps` (3). No es deuda nueva: es
+//                   deuda que estaba INVISIBLE porque el padre tampoco estaba
+//                   registrado. Es el mismo efecto que GOS-72 documentó al
+//                   registrar el despacho, solo que esta vez el padre traía
+//                   más hijas que fugas cerradas.
+//
+//                   POR QUÉ NO ES EL TRINQUETE CEDIENDO
+//
+//                   Me negué a subirlo tres veces en esta sesión —GOS-41,
+//                   GOS-51, GOS-52— y preferí acotar la escritura. La
+//                   diferencia acá es que medí las nueve, una por una, y
+//                   ninguna es una consulta que haya que acotar:
+//
+//                   SEIS son INSERT de un aviso DIRIGIDO A UNA PERSONA
+//                   —`authority_notices.user_id`—, y cinco de las seis no
+//                   tienen `request_id` en absoluto: son avisos de firma y de
+//                   activación de usuario. La detectora las atribuye a
+//                   `authorization_requests` por una clave externa que esas
+//                   filas no usan. Acotar por empresa un aviso cuyo
+//                   destinatario ya está nombrado no cierra nada.
+//
+//                   TRES son lecturas de `authorization_steps` dentro de
+//                   `dossier` y `sweepOverdue`, alcanzadas DESPUÉS de leer la
+//                   solicitud con el filtro puesto —que es justo lo que este
+//                   commit agregó—.
+//
+//                   Lo que SÍ se cerró son las trece consultas de la propia
+//                   `authorization_requests`, que la detectora estricta ahora
+//                   exige en cada una. El número heredado sube; la superficie
+//                   sin proteger baja.
+const DEUDA_ALCANCE_HEREDADO = 22;
 
 test("DETECTOR HEREDADO: la deuda de alcance no crece", () => {
   // La fuga que el detector original no vio: las tablas hijas no tienen
