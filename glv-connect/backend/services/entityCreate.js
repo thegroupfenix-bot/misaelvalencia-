@@ -537,6 +537,12 @@ function createIssue(b = {}, userId = null) {
       ? null : (evaluacion.within_deadline ? 1 : 0),
     tolerance_kg: evaluacion.tolerance_kg,
     excess_kg: evaluacion.excess_kg,
+    // GOS-66 · Y la tolerancia y el exceso CONTADOS, que GOS-59 calculaba y
+    // devolvía en la respuesta sin guardarlos. Para una carga contada la fila
+    // quedaba sin tolerancia ni exceso —las de kilos son nulas porque la medida
+    // es unidades— así que el dato salía una vez y se perdía.
+    tolerance_units: evaluacion.tolerance_units ?? null,
+    excess_units: evaluacion.excess_units ?? null,
     quantity_units: b.quantity_units ?? null,
     detected_place: b.detected_place ?? null,
     // El responsable sugerido NO sobreescribe lo que escribió una persona: si

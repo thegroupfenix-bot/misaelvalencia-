@@ -284,6 +284,9 @@ app.use("/calendario", require("./routes/calendario"));
 // GOS-62 · Credenciales profesionales: la tarjeta con la que alguien firma un
 // dictamen, y los certificados que acreditan por qué es la persona indicada.
 app.use("/credentials", require("./routes/credentials"));
+// GOS-66 · El acta de recibo: cuánto llegó, quién lo recibió y dónde. De la
+// diferencia contra lo despachado sale la novedad, por la vía que ya existe.
+app.use("/receptions", require("./routes/receptions"));
 
 // Serve React frontend
 const DIST = path.join(__dirname, "public");

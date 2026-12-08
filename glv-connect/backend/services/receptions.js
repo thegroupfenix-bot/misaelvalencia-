@@ -1,0 +1,454 @@
+"use strict";
+// GOS-66 · Registrar lo que llegó, y que de ahí salga el reclamo.
+//
+// El motivo largo está en `db/schema/receptions.js`. Lo que importa acá es la
+// decisión de diseño, que es una sola:
+//
+//   LA NOVEDAD NO SE CREA DE NUEVO: SE CREA POR LA VÍA QUE YA EXISTE.
+//
+// `entityCreate.createIssue` ya valida el tipo contra la lista cerrada,
+// comprueba las fechas, evalúa el plazo del artículo 1028, aplica la tolerancia
+// según la medida de la carga y sugiere el responsable por el lugar. Escribir
+// una segunda ruta a `ct_delivery_issues` desde acá sería la octava copia de una
+// regla, y este repositorio ya sabe cómo acaba eso.
+//
+// Lo que esta capa aporta es el DATO que faltaba: cuánto llegó. La diferencia
+// se calcula, no se teclea.
+//
+// LO QUE NO DECIDO, Y POR QUÉ
+//
+// Un faltante NO bloquea el registro del acta ni el cierre del despacho. Si
+// debería es una regla del negocio: puede haber un acuerdo con la
+// transportadora, una tolerancia pactada por cliente, o una instrucción de
+// recibir bajo protesta. Bloquear por una regla que no puedo citar dejaría una
+// entrega sin acta, que es peor que una entrega con acta y novedad.
+//
+// Y un SOBRANTE —llegó más de lo despachado— se registra igual. Puede ser un
+// error de conteo al cargar, carga de otro cliente, o un despacho mal digitado.
+// Las tres hay que verlas; cuál de ellas obliga a devolver mercancía es decisión
+// del dueño.
+
+const db = require("../db/database");
+const fecha = require("../utils/fechaLocal");
+const cifras = require("../utils/cifras");
+const listas = require("../utils/listas");
+const tenant = require("./tenantScope");
+const consecutivo = require("./consecutivo");
+const ec = require("./entityCreate");
+const ds = require("./documentSupport");
+
+// Los lugares donde se revisa una carga, y qué se deduce de cada uno. La
+// deducción del responsable la hace `controlTower.evaluateIssue`: acá solo se
+// valida que el lugar sea uno de los que esa regla conoce, para que no entre un
+// lugar que no dispare nada.
+const LUGARES = ["TRANSPORTE", "BODEGA_CLIENTE", "PUERTO", "BODEGA_PROPIA"];
+
+// Lo que llegó, leído con cuidado.
+//
+// Defecto 44/47 de la auditoría: «2.500» se leía como 2,5. Una cantidad de
+// carga NO tiene moneda con la que desambiguar, así que no se adivina: se
+// rechaza y se pide el número sin separadores. Con 680 sacos da igual, pero con
+// 2.500 sacos la diferencia entre 2500 y 2,5 es el reclamo entero.
+function cantidad(valor, campo, { entero = false } = {}) {
+  if (valor === null || valor === undefined || valor === "") {
+    return { ok: true, value: null };
+  }
+  if (cifras.numeroAmbiguo(String(valor))) {
+    return { ok: false, error: "CANTIDAD_AMBIGUA", campo,
+             detail: `«${valor}» se puede leer de dos formas y en una cantidad ` +
+                     `de carga no hay moneda con la que decidir: «2.500» puede ` +
+                     `ser dos mil quinientos o dos y medio. Escríbalo sin ` +
+                     `puntos ni comas de miles.` };
+  }
+  const n = Number(valor);
+  if (!Number.isFinite(n) || n < 0) {
+    return { ok: false, error: "CANTIDAD_INVALIDA", campo,
+             detail: `${campo} tiene que ser un número de cero en adelante.` };
+  }
+  if (entero && !Number.isInteger(n)) {
+    return { ok: false, error: "CANTIDAD_NO_ENTERA", campo,
+             detail: `${campo} se cuenta en unidades enteras: no hay medio saco.` };
+  }
+  return { ok: true, value: n };
+}
+
+// ─── Registrar el acta ──────────────────────────────────────────────────────
+
+function registrar(datos, user) {
+  const b = datos || {};
+  const alc = tenant.scope(user);
+  if (!alc.ok) return { ok: false, error: alc.error, detail: alc.detail };
+
+  const f = tenant.filterFor(user, { alias: "d" });
+  if (!f.ok) return { ok: false, error: f.error, detail: f.detail };
+
+  // El despacho, acotado por organización. `ct_dispatches` no tiene columna de
+  // organización —deuda de la Fase 5— así que la empresa se deduce de quién lo
+  // creó, igual que en `entityCreate` para el aviso de placa duplicada.
+  const d = db.prepare(`SELECT d.* FROM ct_dispatches d
+     WHERE d.id = ?
+       AND (d.created_by IS NULL OR d.created_by IN (
+             SELECT id FROM users
+              WHERE organization_id IS (SELECT organization_id FROM users WHERE id = ?)))`)
+    .get(b.dispatch_id, user?.id ?? null);
+  if (!d) {
+    // No se distingue «no existe» de «es de otra empresa»: distinguirlas diría
+    // qué ids de despacho existen en las otras empresas del grupo.
+    return { ok: false, error: "DESPACHO_NO_DISPONIBLE",
+             detail: "Ese despacho no existe o no es de su organización." };
+  }
+
+  const ya = db.prepare(
+    "SELECT id, reception_code, received_at FROM ct_receptions WHERE dispatch_id = ?")
+    .get(d.id);
+  if (ya) {
+    return { ok: false, error: "YA_RECIBIDO", reception_id: ya.id,
+             reception_code: ya.reception_code, received_at: ya.received_at,
+             detail: `Este despacho ya tiene acta (${ya.reception_code}, del ` +
+                     `${String(ya.received_at).slice(0, 10)}). Un despacho se ` +
+                     `recibe una vez: si el conteo estaba mal, corrija el acta ` +
+                     `con su motivo. Dos actas del mismo descargue con cifras ` +
+                     `distintas es lo que un transportador usaría para discutir ` +
+                     `el reclamo.` };
+  }
+
+  const lugar = listas.valorDeLista(b.place, LUGARES, "lugar de recibo",
+                                    { requerido: true });
+  if (!lugar.ok) return lugar;
+
+  const cuando = b.received_at ? String(b.received_at) : fecha.ahora();
+  if (Number.isNaN(fecha.instanteDe(cuando))) {
+    return { ok: false, error: "FECHA_INVALIDA",
+             detail: "La fecha y hora de recibo no se entiende." };
+  }
+
+  const unidades = cantidad(b.received_units, "unidades recibidas", { entero: true });
+  if (!unidades.ok) return unidades;
+  const kilos = cantidad(b.received_kg, "kilos recibidos");
+  if (!kilos.ok) return kilos;
+
+  // LA MEDIDA DE LA CARGA DECIDE QUÉ SE EXIGE
+  //
+  // Es la lección de GOS-59: una carga contada por unidades no tiene tolerancia
+  // de merma —680 sacos despachados son 680 entregados— y una a granel sí. Si
+  // la carga se cuenta y el acta no trae el conteo, el acta no sirve para lo
+  // único que sirve.
+  const contada = d.cargo_measure === "UNIDADES";
+  if (contada && unidades.value === null) {
+    return { ok: false, error: "CONTEO_REQUERIDO",
+             detail: `Este despacho se cuenta por unidades (${d.planned_units ?? "?"} ` +
+                     `${d.cargo_unit_name || "unidades"} despachadas). El acta ` +
+                     `necesita cuántas llegaron: sin ese número no hay contra ` +
+                     `qué comparar, que es para lo que se cuenta.` };
+  }
+  if (!contada && kilos.value === null) {
+    return { ok: false, error: "PESO_REQUERIDO",
+             detail: `Este despacho se mide por peso (${d.planned_kg ?? "?"} kg ` +
+                     `despachados). El acta necesita el peso recibido.` };
+  }
+
+  // ─── La diferencia, calculada y no tecleada ───────────────────────────────
+  const dif = diferencia(d, unidades.value, kilos.value);
+
+  const code = consecutivo.porPrefijoYAnio(
+    "ACT", "ct_receptions", "reception_code", 5);
+
+  const info = db.prepare(`INSERT INTO ct_receptions
+    (reception_code, dispatch_id, received_at, place, received_units, received_kg,
+     receiver_name, receiver_document, observations, organization_id, created_by)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(
+    code, d.id, cuando, lugar.value, unidades.value, kilos.value,
+    b.receiver_name ? String(b.receiver_name).trim() : null,
+    b.receiver_document ? String(b.receiver_document).trim() : null,
+    b.observations ? String(b.observations).trim() : null,
+    alc.organizationId ?? null, user?.id ?? null);
+
+  const salida = { ok: true, id: info.lastInsertRowid, reception_code: code,
+                   dispatch_code: d.dispatch_code, place: lugar.value,
+                   ...dif };
+  const avisos = [];
+  if (!b.receiver_name || !b.receiver_document) {
+    avisos.push("El acta queda SIN el nombre y documento de quien recibió. Así " +
+      "no prueba que alguien recibió: prueba que alguien escribió que recibió, " +
+      "y eso se descubre el día del reclamo.");
+  }
+
+  // ─── La novedad, por la vía que ya existe ─────────────────────────────────
+  if (dif.hay_diferencia) {
+    const tipo = dif.falta ? "FALTANTE" : "SOBRANTE";
+    const novedad = ec.createIssue({
+      dispatch_id: d.id,
+      issue_type: tipo,
+      detected_at: cuando,
+      // La fecha de entrega sale del despacho, no del formulario: es de donde
+      // se cuenta el plazo del artículo 1028, y tecleada a mano es la que se
+      // intercambia con la de detección —defecto 34 de la auditoría—.
+      delivered_at: d.delivered_at || d.arrived_at || cuando,
+      detected_place: lugar.value,
+      quantity_kg: dif.diferencia_kg ?? undefined,
+      quantity_units: dif.diferencia_unidades ?? undefined,
+      // LA TOLERANCIA DE MERMA, SI SE CONOCE
+      //
+      // Solo aplica a la carga a granel: una carga contada no tiene tolerancia
+      // —680 sacos despachados son 680 entregados—, y el evaluador ya lo sabe.
+      //
+      // Hoy el porcentaje SOLO puede llegar por el cuerpo de la petición: el
+      // sistema no tiene de dónde deducirlo. El tiquete de báscula tiene su
+      // propia columna `tolerance_pct` y las condiciones comerciales por tipo de
+      // operación existen, pero ninguna está conectada acá.
+      //
+      // NO se pone un aviso cuando falta, a propósito: un faltante a granel sin
+      // tolerancia configurada sería un aviso en cada acta de granel, y un aviso
+      // que sale siempre se aprende a ignorar. La pregunta —¿de dónde sale la
+      // tolerancia de merma, por producto o por cliente?— está en
+      // docs/COLA_DE_TRABAJO.md.
+      tolerance_pct: b.tolerance_pct ?? undefined,
+      evidence: `Acta ${code}. Despachado: ` +
+        `${contada ? `${d.planned_units} ${d.cargo_unit_name || "unidades"}`
+                   : `${d.planned_kg} kg`}. Recibido: ` +
+        `${contada ? `${unidades.value} ${d.cargo_unit_name || "unidades"}`
+                   : `${kilos.value} kg`}. Revisado en ${lugar.value}.`,
+    }, user?.id ?? null);
+
+    if (novedad.ok) {
+      db.prepare("UPDATE ct_receptions SET issue_id = ? WHERE id = ?")
+        .run(novedad.id, info.lastInsertRowid);
+      salida.issue_id = novedad.id;
+      salida.issue_code = novedad.issue_code;
+      salida.responsable_sugerido = novedad.responsable_sugerido;
+      salida.en_plazo = novedad.within_deadline;
+      if (novedad.aviso) avisos.push(novedad.aviso);
+      if (novedad.warning) avisos.push(novedad.warning);
+    } else {
+      // La novedad falló y el acta ya está. NO se calla: un acta con diferencia
+      // y sin novedad es una diferencia que nadie va a reclamar, y es el peor
+      // resultado posible de esta función.
+      salida.novedad_no_creada = novedad.error;
+      avisos.push(`HAY DIFERENCIA Y LA NOVEDAD NO SE PUDO CREAR ` +
+        `(${novedad.error}). El acta quedó registrada, pero sin novedad nadie ` +
+        `va a reclamar este faltante. Créela a mano desde torre de control: ` +
+        `${novedad.detail || ""}`);
+    }
+  }
+
+  // ─── El acta, por la vía que ya existe ────────────────────────────────────
+  //
+  // La plantilla `ACTA_DESCARGUE` ya trae su diseño de copias, sus áreas y la
+  // firma obligatoria. No se reimplementa nada: se emite.
+  const emision = ds.issue({
+    docKind: "ACTA_DESCARGUE",
+    docNumber: code,
+    sourceModule: "control-tower",
+    sourceEntity: "ct_reception",
+    sourceId: info.lastInsertRowid,
+    title: `Acta de descargue ${code} · despacho ${d.dispatch_code}`,
+    content: JSON.stringify({
+      acta: code, despacho: d.dispatch_code, lugar: lugar.value,
+      recibido_el: cuando,
+      medida: d.cargo_measure,
+      despachado: contada ? d.planned_units : d.planned_kg,
+      recibido: contada ? unidades.value : kilos.value,
+      diferencia: contada ? dif.diferencia_unidades : dif.diferencia_kg,
+      recibe: b.receiver_name ?? null,
+      documento: b.receiver_document ?? null,
+      observaciones: b.observations ?? null,
+    }),
+    userId: user?.id ?? null,
+  });
+
+  if (emision.ok) {
+    db.prepare("UPDATE ct_receptions SET issuance_id = ? WHERE id = ?")
+      .run(emision.id, info.lastInsertRowid);
+    salida.issuance_id = emision.id;
+    salida.issuance_code = emision.issuance_code;
+    // La plantilla exige firma y el acta nace sin ella. Decirlo acá es lo que
+    // da la oportunidad de conseguirla EN EL DESTINO, que es el único momento
+    // en que se puede.
+    avisos.push(`El acta ${emision.issuance_code} está emitida y SIN FIRMAR. ` +
+      `Un acta de recibo sin firma no prueba que el cliente recibió conforme, ` +
+      `y la firma solo se consigue en el destino, no después.`);
+  } else {
+    salida.acta_no_emitida = emision.error;
+    avisos.push(`El registro quedó, pero el ACTA no se pudo emitir ` +
+      `(${emision.error}). Sin acta no hay papel con el que reclamar.`);
+  }
+
+  if (avisos.length) salida.aviso = avisos.join(" ");
+  return salida;
+}
+
+// ─── La diferencia ──────────────────────────────────────────────────────────
+//
+// Se calcula sobre la medida que corresponda, y las dos se informan cuando las
+// dos existen: el peso sirve de contraste de un conteo y al revés. Lo que
+// decide si hay novedad es la medida de la carga.
+function diferencia(d, recibidasUnidades, recibidosKg) {
+  const contada = d.cargo_measure === "UNIDADES";
+
+  const difUnidades = (d.planned_units != null && recibidasUnidades != null)
+    ? Number(d.planned_units) - Number(recibidasUnidades) : null;
+  // El peso se resta con cuidado de decimales: `planned_kg` y lo recibido son
+  // columnas REAL, y 1000.1 - 999.9 en punto flotante no da 0.2 exacto. Se
+  // redondea a tres decimales, que es el gramo.
+  const difKg = (d.planned_kg != null && recibidosKg != null)
+    ? Number((Number(d.planned_kg) - Number(recibidosKg)).toFixed(3)) : null;
+
+  const laQueManda = contada ? difUnidades : difKg;
+  const hay = laQueManda != null && laQueManda !== 0;
+
+  return {
+    medida: d.cargo_measure,
+    despachado_unidades: d.planned_units ?? null,
+    recibido_unidades: recibidasUnidades,
+    diferencia_unidades: difUnidades,
+    despachado_kg: d.planned_kg ?? null,
+    recibido_kg: recibidosKg,
+    diferencia_kg: difKg,
+    hay_diferencia: hay,
+    // `falta` solo tiene sentido si hay diferencia. Con cero, ni falta ni sobra.
+    falta: hay ? laQueManda > 0 : false,
+    sobra: hay ? laQueManda < 0 : false,
+  };
+}
+
+// ─── Corregir un conteo ─────────────────────────────────────────────────────
+
+function corregir(id, datos, user) {
+  const b = datos || {};
+  const f = tenant.filterFor(user);
+  if (!f.ok) return { ok: false, error: f.error, detail: f.detail };
+
+  const r = db.prepare(
+    `SELECT * FROM ct_receptions WHERE id = ? AND ${f.sql || "1=1"}`)
+    .get(id, ...(f.args || []));
+  if (!r) {
+    return { ok: false, error: "NO_DISPONIBLE",
+             detail: "Esa acta no existe o no es de su organización." };
+  }
+
+  const motivo = String(b.reason || "").trim();
+  if (motivo.length < 10) {
+    return { ok: false, error: "MOTIVO_REQUERIDO",
+             detail: "Diga por qué cambia el conteo: «se recontó con el cliente " +
+                     "presente y había 680», «el primer conteo omitió un pallet». " +
+                     "Dos cifras distintas del mismo descargue sin explicación es " +
+                     "lo que un transportador usaría para discutir el reclamo." };
+  }
+  if (r.corrected_at) {
+    return { ok: false, error: "YA_CORREGIDA", corrected_at: r.corrected_at,
+             detail: `Esta acta ya se corrigió el ${r.corrected_at}. Una tercera ` +
+                     `cifra del mismo descargue no se puede defender ante nadie: ` +
+                     `si el conteo sigue en duda, hace falta un recuento con la ` +
+                     `transportadora presente y un acta nueva del hecho.` };
+  }
+
+  const unidades = cantidad(b.received_units, "unidades recibidas", { entero: true });
+  if (!unidades.ok) return unidades;
+  const kilos = cantidad(b.received_kg, "kilos recibidos");
+  if (!kilos.ok) return kilos;
+  if (unidades.value === null && kilos.value === null) {
+    return { ok: false, error: "SIN_CAMBIO",
+             detail: "Para corregir hay que traer el conteo nuevo." };
+  }
+
+  db.prepare(`UPDATE ct_receptions
+     SET previous_units = received_units, previous_kg = received_kg,
+         received_units = COALESCE(?, received_units),
+         received_kg = COALESCE(?, received_kg),
+         corrected_at = ?, corrected_by = ?, correction_reason = ?
+   WHERE id = ?`).run(unidades.value, kilos.value, fecha.ahora(),
+                      user?.id ?? null, motivo, id);
+
+  const despues = db.prepare("SELECT * FROM ct_receptions WHERE id = ?").get(id);
+  const d = db.prepare("SELECT * FROM ct_dispatches WHERE id = ?").get(r.dispatch_id);
+  const dif = diferencia(d, despues.received_units, despues.received_kg);
+
+  return { ok: true, id, reception_code: r.reception_code, ...dif,
+    // LA NOVEDAD NO SE REESCRIBE SOLA, Y ESO ES A PROPÓSITO
+    //
+    // `ct_delivery_issues` puede tener ya un valor cobrado, una nota débito
+    // ligada o un reclamo radicado ante la transportadora. Cambiarle la
+    // cantidad por detrás dejaría un reclamo cuyo soporte dice otra cosa.
+    //
+    // Se dice qué quedó desalineado y quién tiene que decidir. Si debe
+    // reescribirse, anularse o quedar como está es una regla del negocio.
+    aviso: r.issue_id
+      ? `El conteo quedó corregido. La novedad ${r.issue_id} SIGUE con la ` +
+        `cantidad anterior: puede tener un valor cobrado, una nota débito o un ` +
+        `reclamo ya radicado, así que no se reescribe sola. Revísela en torre ` +
+        `de control.`
+      : "El conteo quedó corregido. No había novedad ligada." };
+}
+
+// ─── Consultar ──────────────────────────────────────────────────────────────
+
+function deDespacho(dispatchId, user) {
+  const f = tenant.filterFor(user);
+  if (!f.ok) return null;
+  const r = db.prepare(
+    `SELECT * FROM ct_receptions WHERE dispatch_id = ? AND ${f.sql || "1=1"}`)
+    .get(dispatchId, ...(f.args || []));
+  if (!r) return null;
+  const d = db.prepare("SELECT * FROM ct_dispatches WHERE id = ?").get(dispatchId);
+  return { ...r, ...diferencia(d, r.received_units, r.received_kg) };
+}
+
+// Los despachos ENTREGADOS que no tienen acta. Es la pregunta de quien tiene que
+// ponerse al día, y la que no se podía hacer: una entrega sin acta es una
+// entrega que no se puede defender.
+function sinActa(user) {
+  const alc = tenant.scope(user);
+  if (!alc.ok) return [];
+
+  // `ct_dispatches` NO TIENE COLUMNA DE ORGANIZACIÓN
+  //
+  // Es deuda de la Fase 5 del alcance. Mi primera versión de esta consulta usó
+  // `tenant.filterFor(user, { alias: "d" })`, que produce
+  // `d.organization_id = ?`, y la ruta respondía 500 con «no such column». Lo
+  // cazó su propia prueba.
+  //
+  // La empresa del despacho se deduce de quién lo creó, igual que en
+  // `registrar` de este mismo archivo y que en `entityCreate` para el aviso de
+  // placa duplicada. El operador de plataforma ve todas.
+  const propia = alc.crossOrg ? "1=1" : `(d.created_by IS NULL OR d.created_by IN (
+        SELECT id FROM users
+         WHERE organization_id IS (SELECT organization_id FROM users WHERE id = ?)))`;
+  const args = alc.crossOrg ? [] : [user?.id ?? null];
+
+  return db.prepare(`SELECT d.id, d.dispatch_code, d.client_name, d.destination,
+        d.cargo_measure, d.planned_units, d.cargo_unit_name, d.planned_kg,
+        d.delivered_at, d.arrived_at, d.state
+     FROM ct_dispatches d
+    WHERE d.state NOT IN ('ANULADO')
+      AND (d.delivered_at IS NOT NULL OR d.arrived_at IS NOT NULL)
+      AND NOT EXISTS (SELECT 1 FROM ct_receptions r WHERE r.dispatch_id = d.id)
+      AND ${propia}
+    ORDER BY COALESCE(d.delivered_at, d.arrived_at)`)
+    .all(...args)
+    .map(d => ({ ...d,
+      dias_sin_acta: fecha.diasEntre(
+        fecha.diaLocalDe(d.delivered_at || d.arrived_at), fecha.hoy()) }));
+}
+
+function listar({ desde = null, hasta = null, place = null, limit = 100 } = {}, user) {
+  const f = tenant.filterFor(user, { alias: "r" });
+  if (!f.ok) return [];
+  const extra = [];
+  const args = [];
+  if (desde) { extra.push("date(r.received_at) >= ?"); args.push(String(desde).slice(0, 10)); }
+  if (hasta) { extra.push("date(r.received_at) <= ?"); args.push(String(hasta).slice(0, 10)); }
+  if (place) { extra.push("r.place = ?"); args.push(String(place).toUpperCase()); }
+  const y = extra.length ? ` AND ${extra.join(" AND ")}` : "";
+  const tope = Math.min(Math.max(Number(limit) || 100, 1), 500);
+
+  return db.prepare(`SELECT r.*, d.dispatch_code, d.client_name, d.cargo_measure,
+        d.planned_units, d.cargo_unit_name, d.planned_kg, d.carrier_name
+     FROM ct_receptions r JOIN ct_dispatches d ON d.id = r.dispatch_id
+    WHERE ${f.sql || "1=1"}${y}
+    ORDER BY r.received_at DESC LIMIT ${tope}`)
+    .all(...(f.args || []), ...args)
+    .map(r => ({ ...r, ...diferencia(r, r.received_units, r.received_kg) }));
+}
+
+module.exports = { LUGARES, registrar, corregir, deDespacho, sinActa, listar,
+                   diferencia };

@@ -3712,6 +3712,9 @@ require("./schema/withholdings")(db, safeAlter);
 // un archivo de esquema que se carga antes no puede declarar la llave foránea.
 // Es la trampa que SST ya me enseñó.
 require("./schema/credentials")(db, safeAlter);
+// GOS-66 · El acta de recibo. Va DESPUÉS de `tenancy` por su columna de
+// organización, y después de `controlTower` por la llave a `ct_dispatches`.
+require("./schema/receptions")(db, safeAlter);
 db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description, mythic_name, mythic_meaning)
   VALUES ('authority','Autorizaciones','ti-gavel','CORE',16,40,
           'Autoridad por área, cadena de aprobación con escalamiento y solicitudes que nacen fuera del sistema',

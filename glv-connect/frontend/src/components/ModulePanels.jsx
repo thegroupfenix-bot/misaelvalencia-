@@ -23,6 +23,7 @@ import { Credenciales } from "./Credenciales.jsx";
 // sin forma de abrir ninguna ni de responder su lista de verificación.
 import { ListaDeVerificacion } from "./ListaDeVerificacion.jsx";
 import { CalendarioFestivos } from "./CalendarioFestivos.jsx";
+import { ActaDeRecibo } from "./ActaDeRecibo.jsx";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ARIADNA — Centro de Operación
@@ -789,6 +790,13 @@ export function ControlTowerPanel() {
       onRecargar={() => { desp.recargar(); anticipos.recargar(); novedades.recargar();
                           rndc.recargar(); maquina.recargar(); setAbierto(null); }}
     >
+      {/* GOS-66 · El acta de recibo va PRIMERO en este panel.
+          Es la pieza que faltaba: la plantilla del acta existía y la evaluación
+          del faltante existía, pero no había dónde registrar CUÁNTO LLEGÓ, así
+          que el número que decide quién paga lo restaba una persona de cabeza.
+          Y una entrega sin acta es una entrega que no se puede defender. */}
+      <ActaDeRecibo />
+
       <Cifras items={[
         { label: "Despachos", value: desp.datos?.total ?? lista.length },
         { label: "Quietos 3 días o más", value: quietos.length,

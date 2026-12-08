@@ -87,3 +87,56 @@ test("todo módulo de services, routes, middleware, utils y db se carga", () => 
     `solo se cargaron ${cargados} módulos: la prueba dejó de encontrar los ` +
     "archivos y estaría pasando sin medir nada");
 });
+
+// ─── GOS-66 · La trampa concreta, por quinta vez ────────────────────────────
+//
+// La prueba de arriba caza CUALQUIER módulo que no cargue, y por eso ya atrapó
+// esto cinco veces. Pero el mensaje que da es un `SyntaxError: missing ) after
+// argument list` apuntando a la línea del `db.exec(`, que no dice cuál es el
+// problema.
+//
+// El problema siempre es el mismo: una comilla invertida dentro de un comentario
+// SQL que vive en una plantilla de JavaScript. La comilla CIERRA la plantilla.
+//
+//   db.exec(`
+//     -- La lista la valida `utils/listas.js`, no un CHECK.   <-- la rompe
+//     CREATE TABLE ...
+//   `);
+//
+// Pasa porque el estilo de comentar de este proyecto usa comillas invertidas
+// para nombrar archivos y columnas, y dentro de un `db.exec` eso no se puede.
+//
+// Esta prueba lo dice por su nombre y señala el archivo y la línea, para que la
+// sexta vez cueste un minuto y no diez.
+test("ninguna plantilla de SQL tiene comillas invertidas en sus comentarios", () => {
+  const malos = [];
+  for (const carpeta of CARPETAS) {
+   const dir = path.join(RAIZ, carpeta);
+   if (!fs.existsSync(dir)) continue;
+   for (const archivo of archivosJs(dir)) {
+    const rel = path.relative(RAIZ, archivo);
+    const texto = fs.readFileSync(archivo, "utf8");
+    // Cada `db.exec(\`` ... hasta su cierre. Se buscan las comillas invertidas
+    // en las líneas de comentario SQL de dentro.
+    const lineas = texto.split("\n");
+    let dentro = false;
+    lineas.forEach((l, i) => {
+      if (!dentro && /db\.(exec|prepare)\(`/.test(l)) { dentro = true; return; }
+      if (dentro && /^\s*`\)/.test(l)) { dentro = false; return; }
+      if (!dentro) return;
+      // Solo los comentarios SQL: una comilla invertida en SQL de verdad
+      // —un identificador citado— es otra cosa y no se juzga acá.
+      if (/^\s*--/.test(l) && l.includes("`")) {
+        malos.push(`${rel}:${i + 1}  ${l.trim().slice(0, 80)}`);
+      }
+    });
+   }
+  }
+
+  assert.deepEqual(malos, [],
+    "Acá hay una comilla invertida dentro de un comentario SQL que está dentro " +
+    "de una plantilla de JavaScript. La comilla CIERRA la plantilla y el módulo " +
+    "no carga, con un `SyntaxError: missing ) after argument list` que no dice " +
+    "por qué.\n\nQuítelas: dentro de un db.exec no se pueden usar para nombrar " +
+    "archivos ni columnas.\n\nSitios:\n  " + malos.join("\n  "));
+});

@@ -151,7 +151,7 @@ No van a la DIAN, pero son los que sostienen la contabilidad y una auditoría.
 | **Orden de compra** | compromiso de compra | sí, en el módulo de compras |
 | **Orden de servicio** | contratación de un servicio | no |
 | **Remisión / entrega** | **que la mercancía salió** | **sí, ya existía** |
-| **Acta de recibo o conformidad** | **que el cliente la recibió conforme** | **sí, ya existía — y no se podía firmar** |
+| **Acta de recibo o conformidad** | **que el cliente la recibió conforme** | **sí, y desde GOS-66 se REGISTRA y emite** |
 | **Nota de ajuste de inventario** | mermas, sobrantes, reclasificaciones | parcial: hay movimientos, no documento |
 | **Comprobante de diario** | asiento manual | no |
 | **Certificado de retención en la fuente** | **el cliente lo exige cada año** | no |
@@ -166,6 +166,61 @@ verdad:
   entra documentado y sale sin documentar.
 - **La remisión y el acta de recibo** son los que defienden a GLV en un
   reclamo: sin acta, «llegó con menos peso» no tiene contra qué compararse.
+
+### HECHO en GOS-66 · y el hueco no era el que parecía
+
+La plantilla del acta existía con firma obligatoria y su diseño de copias. La
+evaluación del faltante existía: plazo del artículo 1028, tolerancia por medida
+de carga y responsable sugerido según el lugar.
+
+**Lo que no había era el punto donde se registra CUÁNTO LLEGÓ.** Así que la
+novedad se tecleaba: alguien restaba 680 menos lo que contó y escribía el
+resultado. Tres consecuencias:
+
+- el número que decide quién paga lo escribía una persona de memoria;
+- nada emitía el acta, que es el papel con el que se reclama;
+- lo despachado y lo recibido nunca quedaban en la misma fila, así que «llegó
+  con menos» no tenía contra qué compararse.
+
+`ct_receptions` es esa fila. De ella sale la novedad —**por la vía que ya
+existía**, `createIssue`, no por una nueva— y de ella sale el acta, por la vía
+que ya existía también. La pantalla muestra la diferencia **mientras se escribe
+el conteo**, y el campo del lugar dice a quién le va a quedar la novedad antes
+de guardar.
+
+**La regla del dueño, aplicada:** una carga contada tiene tolerancia **cero**.
+Si alguien manda un porcentaje de merma en un despacho contado, no se aplica
+—sería regalarle sacos a la transportadora— y el sistema lo dice.
+
+**Un hallazgo de paso:** GOS-59 enseñó al evaluador a calcular la tolerancia y
+el exceso **contados**, y `createIssue` no los guardaba porque la tabla no tenía
+columnas. Para una carga contada la fila quedaba sin tolerancia ni exceso —las
+de kilos son nulas porque la medida es unidades—, así que el dato salía una vez
+por pantalla y se perdía. Un informe de «qué faltantes pasaron la tolerancia»
+solo podía responder por la carga a granel, que es justo la que sí la tiene.
+Corregido.
+
+### PREGUNTAS que no contesté por mi cuenta
+
+**1 · ¿De dónde sale la tolerancia de merma a granel?** Hoy el porcentaje solo
+puede llegar en la petición: el sistema no tiene de dónde deducirlo. El tiquete
+de báscula tiene su propia columna y las condiciones comerciales por tipo de
+operación existen, pero ninguna está conectada. ¿Es por producto, por cliente, o
+por contrato?
+
+No puse un aviso cuando falta, a propósito: sería un aviso en cada acta de
+granel, y un aviso que sale siempre se aprende a ignorar.
+
+**2 · ¿Un faltante debe impedir cerrar el despacho?** Hoy no bloquea. Puede
+haber un acuerdo con la transportadora o una instrucción de recibir bajo
+protesta, y bloquear por una regla que no puedo citar dejaría una entrega sin
+acta.
+
+**3 · Al corregir un conteo, ¿qué pasa con la novedad ya creada?** Hoy **no se
+reescribe sola** y el sistema dice que quedó desalineada. La novedad puede tener
+un valor cobrado, una nota débito ligada o un reclamo ya radicado ante la
+transportadora: cambiarle la cantidad por detrás dejaría un reclamo cuyo soporte
+dice otra cosa. ¿Se reescribe, se anula y se crea otra, o queda como está?
 - **Los certificados de retención** los pide cada cliente en febrero o marzo.
   Hacerlos a mano para cien clientes es una semana de trabajo al año.
 

@@ -210,6 +210,24 @@ module.exports = function controlTowerSchema(db, safeAlter) {
       estimated_value  REAL,
       tolerance_kg     REAL,
       excess_kg        REAL,
+      -- GOS-66 · La tolerancia y el exceso CONTADOS.
+      --
+      -- GOS-59 enseñó al evaluador a calcularlos —una carga contada no tiene
+      -- tolerancia de merma: 680 sacos despachados son 680 entregados— y los
+      -- devolvía en la respuesta. Pero no se guardaban y la tabla no tenía
+      -- columnas, así que para una carga contada la fila quedaba sin tolerancia
+      -- NI exceso: tolerance_kg y excess_kg son nulos porque la medida es
+      -- unidades.
+      --
+      -- El dato salía una vez por pantalla y se perdía. Un informe de
+      -- «qué faltantes pasaron la tolerancia» solo podía responder por la carga
+      -- a granel, que es justo la que SÍ tiene tolerancia.
+      --
+      -- Se guarda lo aplicado EN SU MOMENTO y no se recalcula al leer: si la
+      -- regla de tolerancia cambia, un reclamo viejo tiene que seguir diciendo
+      -- con qué tolerancia se evaluó. Es la lección de GOS-52.
+      tolerance_units  INTEGER,
+      excess_units     INTEGER,
       responsible      TEXT,
       evidence         TEXT,
       status           TEXT    NOT NULL DEFAULT 'ABIERTA',
@@ -342,4 +360,9 @@ module.exports = function controlTowerSchema(db, safeAlter) {
   safeAlter("ALTER TABLE ct_dispatches ADD COLUMN cargo_unit_name TEXT");
   safeAlter("ALTER TABLE ct_delivery_issues ADD COLUMN quantity_units INTEGER");
   safeAlter("ALTER TABLE ct_delivery_issues ADD COLUMN detected_place TEXT");
+
+  // GOS-66 · La tolerancia y el exceso contados, que GOS-59 calculaba y no
+  // guardaba. Ver el motivo en el CREATE TABLE de arriba.
+  safeAlter("ALTER TABLE ct_delivery_issues ADD COLUMN tolerance_units INTEGER");
+  safeAlter("ALTER TABLE ct_delivery_issues ADD COLUMN excess_units INTEGER");
 };
