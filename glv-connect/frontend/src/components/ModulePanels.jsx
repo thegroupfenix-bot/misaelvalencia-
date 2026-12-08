@@ -18,6 +18,7 @@ import { AccionesDeEstado, AccionConMotivo, useAccion, inputEstilo } from "./ui/
 import { CeldaDeFirma } from "./Firmas.jsx";
 // GOS-58 · Los dos pendientes de SST que tenían aviso y no tenían pantalla.
 import { PendientesSst } from "./PendientesSst.jsx";
+import { Credenciales } from "./Credenciales.jsx";
 // GOS-58 · Las auditorías aparecían solo como un número en la tira de cifras,
 // sin forma de abrir ninguna ni de responder su lista de verificación.
 import { ListaDeVerificacion } from "./ListaDeVerificacion.jsx";
@@ -1614,6 +1615,14 @@ export function TariffsPanel() {
 }
 
 export function SstPanel() {
+  // GOS-62 · Quién es quien mira, para que la pantalla de credenciales no
+  // ofrezca verificar la propia —el servidor lo niega, y ofrecer lo que va a
+  // ser rechazado es peor que no ofrecerlo—.
+  //
+  // Declarado ACÁ y no dentro del JSX: un hook enterrado en el árbol funciona
+  // hasta el día en que alguien lo mete en una rama condicional, y entonces
+  // rompe el orden de los hooks de todo el panel.
+  const yo = useDatos("/auth/me");
   const planes = useDatos("/sst/plans");   // GOS-32: era "/sst/annual-plans", que no existe
   const permisos = useDatos("/sst/permits?limit=50");
   const [abierto, setAbierto] = useState(null);
@@ -1634,6 +1643,14 @@ export function SstPanel() {
           pendientes de acá tienen consecuencia: un plazo legal con la ARL y una
           acción correctiva que nadie debe. */}
       <PendientesSst />
+
+      {/* GOS-62 · Las credenciales profesionales.
+          Van en SST porque es el panel de la gente y de lo que la habilita:
+          acá están los exámenes médicos y los permisos de trabajo, que son lo
+          mismo —papeles con vencimiento que deciden qué puede hacer alguien—.
+          El dueño las pidió para zootecnistas, expertos en auditoría «y otros
+          relevantes». */}
+      <Credenciales user={yo.datos} />
 
       {/* GOS-38 · Los permisos de trabajo son el primer formato con celda de
           firma, y no por casualidad: en un permiso de alturas la firma es lo

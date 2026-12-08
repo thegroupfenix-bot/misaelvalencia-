@@ -13,6 +13,9 @@
 
 const db = require("../db/database");
 const fecha = require("../utils/fechaLocal");
+// GOS-62 · La tarjeta profesional registrada y verificada, en vez de un número
+// tecleado en cada dictamen.
+const credenciales = require("./credentials");
 
 const UNFIT_REASONS = [
   "PRENEZ_AVANZADA", "PARTO_RECIENTE", "CRIA_OMBLIGO_NO_CICATRIZADO", "COJERA",
@@ -234,16 +237,34 @@ function assessFitness({ lotId, assessments = [], userId = null,
   // firmara un permiso de alturas con el nombre de otro. Un dictamen veterinario
   // tiene el mismo peso: es el papel con el que un lote embarca.
   //
-  // LA LICENCIA PROFESIONAL SÍ VIENE DEL CUERPO, Y HAY QUE DECIRLO
+  // LA LICENCIA SALE DE LA CREDENCIAL REGISTRADA, NO DEL CUERPO (GOS-62)
   //
-  // `users` no tiene columna de tarjeta profesional, así que el número lo
-  // escribe quien inspecciona y el sistema NO lo verifica. Queda guardado tal
-  // como se declaró, y el aviso lo dice: una licencia que el sistema no
-  // comprueba no es una licencia comprobada. Es una pregunta pendiente para el
-  // dueño —¿se registra la tarjeta profesional en el perfil del veterinario?—
-  // y hasta entonces decirlo es más honesto que callarlo.
+  // Acá decía que `users` no tenía columna de tarjeta profesional, que el
+  // número lo escribía quien inspecciona y que el sistema NO lo verificaba, con
+  // una pregunta pendiente para el dueño: «¿se registra la tarjeta profesional
+  // en el perfil del veterinario?».
+  //
+  // Contestó que sí, y además pidió espacio para otras tarjetas de experto y
+  // certificados. Así que la licencia se busca en `prof_credentials`:
+  //
+  //   si hay una credencial que habilite, está verificada por OTRA persona y no
+  //   está vencida, el número sale de ahí y el dictamen lo dice;
+  //
+  //   si no la hay, se usa lo que venga en el cuerpo —no se pierde el dictamen
+  //   por eso— pero el aviso dice exactamente qué falta: sin registrar, sin
+  //   verificar o vencida.
+  //
+  // Lo que NO se hace es bloquear. Si una credencial vencida debe impedir
+  // firmar un dictamen es una regla del negocio y no la tengo; está anotada
+  // como pregunta. Bloquear por una regla que no puedo citar dejaría un
+  // embarque sin dictamen.
   if (lotId && userId) {
     const quien = db.prepare("SELECT name, username FROM users WHERE id = ?").get(userId);
+
+    // GOS-62 · La credencial que habilita, si la hay.
+    const hab = credenciales.habilitanteDe(userId, "MEDICINA_VETERINARIA");
+    const licencia = hab.ok ? hab.credencial.number : (licenseNumber ?? null);
+    const avisoLicencia = hab.ok ? null : hab.detalle;
     const code = nextCode("INS", "vet_inspections", "inspection_code");
     // EL INSERT VA ACOTADO POR ORGANIZACIÓN, CON `INSERT ... SELECT`
     //
@@ -274,7 +295,7 @@ function assessFitness({ lotId, assessments = [], userId = null,
       .run(
       code, inspectionKind || "PRE_EMBARQUE", fecha.ahora(),
       quien?.name || quien?.username || null,
-      licenseNumber ?? null, location ?? null,
+      licencia, location ?? null,
       assessments.length, fit, unfit.length,
       // Los no aptos, con etiqueta y causa. Es el hallazgo: sin esto el
       // veredicto es un número sin explicación, y un número sin explicación no
@@ -294,10 +315,25 @@ function assessFitness({ lotId, assessments = [], userId = null,
 
     salida.inspection_id = info.lastInsertRowid;
     salida.inspection_code = code;
-    if (!licenseNumber) {
+    // GOS-62 · Tres casos distintos, y decirlos separados importa: «falta el
+    // número» y «el número está sin verificar» se arreglan de formas distintas,
+    // y un aviso que los junta no le dice a nadie qué hacer.
+    if (hab.ok) {
+      salida.licencia = licencia;
+      salida.licencia_verificada = true;
+      salida.licencia_verificada_el = hab.credencial.verified_at;
+    } else if (licencia) {
+      salida.licencia = licencia;
+      salida.licencia_verificada = false;
+      salida.aviso = `El número de licencia (${licencia}) se guardó TAL COMO SE ` +
+        `DECLARÓ: el sistema no lo comprobó. ${avisoLicencia} Registre la ` +
+        `credencial en su perfil y pídale a otra persona que la verifique: así ` +
+        `el dictamen sale con una licencia comprobable.`;
+    } else {
+      salida.licencia_verificada = false;
       salida.aviso = "El dictamen queda registrado SIN número de tarjeta " +
         "profesional. Un dictamen veterinario sin la licencia de quien lo " +
-        "emite no sirve ante una autoridad sanitaria.";
+        `emite no sirve ante una autoridad sanitaria. ${avisoLicencia}`;
     }
   } else if (lotId && !userId) {
     salida.aviso = "El dictamen NO quedó registrado: no se sabe quién lo emite. " +

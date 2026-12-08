@@ -281,6 +281,9 @@ app.use("/withholdings", require("./routes/withholdings"));
 // GOS-61 · Calendario de festivos de Colombia: la lista para resaltarlos en
 // pantalla y el cálculo de plazos en días hábiles.
 app.use("/calendario", require("./routes/calendario"));
+// GOS-62 · Credenciales profesionales: la tarjeta con la que alguien firma un
+// dictamen, y los certificados que acreditan por qué es la persona indicada.
+app.use("/credentials", require("./routes/credentials"));
 
 // Serve React frontend
 const DIST = path.join(__dirname, "public");

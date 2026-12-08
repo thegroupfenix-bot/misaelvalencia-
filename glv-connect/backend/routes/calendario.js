@@ -38,7 +38,19 @@ const fecha = require("../utils/fechaLocal");
 
 router.use(authenticate);
 
-const escribir = requirePermOrLevel("management", "APROBAR", 75);
+// EL VERBO ES PROPIO Y NO `APROBAR`, Y ESO NO ES COSMÉTICA
+//
+// `management.APROBAR` guarda también la verificación de credenciales, que es
+// nivel 65. Dos puertas con el mismo verbo y niveles distintos son una
+// escalada: `canByEither` concede si la función trae el verbo y NO sabe cuál
+// puerta se está cruzando, así que conceder la función para la de 65 abriría
+// esta. Lo cazó `tests/un-verbo-una-puerta.test.js` en la misma tanda en que
+// escribí las dos.
+//
+// El verbo se llama por el RECURSO que guarda, no por la acción: lo que está
+// detrás de esta puerta es el calendario, y mover un festivo mueve todos los
+// plazos legales que el sistema calcula.
+const escribir = requirePermOrLevel("management", "EDITAR_CALENDARIO", 75);
 
 // ─── Lectura ────────────────────────────────────────────────────────────────
 

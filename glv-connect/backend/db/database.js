@@ -2729,6 +2729,15 @@ safeAlter("ALTER TABLE user_modules     ADD COLUMN reason TEXT");
       ["VER_CONSOLIDADO", "Ver el consolidado financiero, las facturas y el corte por país"],
       ["CREAR_ENTE",      "Crear entes jurídicos"],
     ],
+    // GOS-61/62 · Dos puertas altas que compartían el verbo `management.APROBAR`
+    // con otra de nivel 65. Dos puertas con el mismo verbo y niveles distintos
+    // son una escalada: `canByEither` concede si la función trae el verbo y no
+    // sabe cuál puerta se está cruzando, así que conceder la función para la
+    // baja abre la alta. Lo cazó `tests/un-verbo-una-puerta.test.js`, que es la
+    // tercera vez que ese trinquete me corrige.
+    management: [
+      ["EDITAR_CALENDARIO", "Cargar excepciones al calendario de festivos, que mueven todos los plazos legales en días hábiles"],
+    ],
     procurement: [
       ["VER_INVENTARIO",    "Ver bodegas, ítems, kárdex y existencias"],
       ["CREAR_INVENTARIO",  "Emitir órdenes de compra y crear ítems de inventario"],
@@ -3632,6 +3641,11 @@ require("./schema/cashDocuments")(db, safeAlter);
 // el sistema no distingue «no había que retener» de «se olvidó» — y si GLV es
 // agente retenedor y no retiene, GLV responde por esa plata.
 require("./schema/withholdings")(db, safeAlter);
+// GOS-62 · Credenciales profesionales. Va DESPUÉS de `tenancy` porque su
+// columna de organización referencia `organizations`, y esa tabla se crea allí:
+// un archivo de esquema que se carga antes no puede declarar la llave foránea.
+// Es la trampa que SST ya me enseñó.
+require("./schema/credentials")(db, safeAlter);
 db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description, mythic_name, mythic_meaning)
   VALUES ('authority','Autorizaciones','ti-gavel','CORE',16,40,
           'Autoridad por área, cadena de aprobación con escalamiento y solicitudes que nacen fuera del sistema',

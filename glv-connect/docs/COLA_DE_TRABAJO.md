@@ -1330,6 +1330,43 @@ En el perfil del profesional:
 Aplica a veterinarios, zootecnistas, auditores y cualquier perfil cuya firma o
 dictamen tenga peso.
 
+### HECHO en GOS-62
+
+`prof_credentials` en el perfil de cada persona, con las tres cosas separadas:
+la **tarjeta profesional** y la **tarjeta de experto**, que habilitan a firmar, y
+los **certificados** y **acreditaciones**, que acreditan sin habilitar. Las
+listas de tipos y disciplinas son tablas, no código, y se les puede agregar desde
+la pantalla —lo nuevo entra marcado como `PROPUESTO`, usable desde ya, y
+dirección decide después si se vuelve oficial: es la misma forma que pidió para
+los gastos—.
+
+**El defecto que cerró, que era el motivo:** el dictamen veterinario pedía el
+número de tarjeta en el cuerpo de la petición y lo guardaba sin comprobar nada.
+Un dígito mal copiado viajaba al documento con el que un lote embarca. Ahora el
+número sale de la credencial registrada **y verificada**, y aunque quien llame
+mande otro, gana el registrado.
+
+**La pieza que hace que esto sirva es la verificación por OTRA persona.** Una
+credencial registrada dice «esta persona afirma tener esto»; una verificada dice
+«otra la cotejó contra el registro del gremio». Solo la segunda habilita a
+firmar, la verificación exige decir **contra qué** se verificó, y nadie puede
+verificar la suya propia —lo encontré probándolo: el veterinario podía
+verificarse a sí mismo, y eso habría hecho que el dictamen presentara como
+comprobada una licencia que nadie miró—.
+
+### PREGUNTA PENDIENTE que no contesté por mi cuenta
+
+**¿Una credencial vencida, o sin verificar, debe IMPEDIR firmar un dictamen?**
+
+Hoy **avisa y no bloquea**, y el aviso dice exactamente qué falta —sin
+registrar, sin número, sin verificar o vencida—, que son cuatro arreglos
+distintos. No bloqueo porque es una regla del negocio y usted dijo «no asumas
+reglas sin antes preguntar»: bloquear por una regla que no puedo citar dejaría un
+embarque sin dictamen, que es peor que un dictamen con un aviso.
+
+Si la respuesta es que sí debe bloquear, hace falta saber **qué pasa con el
+embarque mientras la credencial se renueva**: ¿lo firma otro?, ¿espera?
+
 ## 8 · Desactivar un usuario — NO ENTENDIÓ LA PREGUNTA
 
 > «No comprendo esta pregunta a qué hace referencia.»
