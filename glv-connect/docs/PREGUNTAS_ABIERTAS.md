@@ -1,0 +1,194 @@
+# Preguntas abiertas, en orden para responder
+
+Fecha: 2026-12-08
+
+Estaban repartidas en `COLA_DE_TRABAJO.md`, `SOPORTES_LEGALES_Y_FACTURACION.md`,
+`AUDITORIA_FUNCIONALIDAD.md` y `PORTALES_CLIENTE_Y_PROVEEDOR.md`. Acá están
+todas, numeradas, para contestar por número. **Se puede contestar suelto: con
+cada respuesta avanza lo que depende de ella.**
+
+El orden es por **cuánto desbloquea**, no por importancia del tema.
+
+---
+
+## Grupo 1 · Paran trabajo que ya está listo para hacerse
+
+### 1. ¿Todas las facturas electrónicas que ya existen son de GLV?
+
+**Sí / No, hay de otra empresa.**
+
+Es lo ÚNICO que falta para cerrar la deuda de alcance por empresa: trece
+consultas de facturación electrónica. Todo el resto del sistema ya está
+acotado. Si la respuesta es sí, la columna se rellena con GLV y queda cerrado
+el mismo día. Si no, hace falta saber cuáles son de quién: **una factura
+emitida no se reasigna de empresa sin más**, y por eso no lo decido yo.
+
+### 2. ¿Un proveedor es una fila en la tabla de clientes, o una tabla propia?
+
+Hoy el KYC de un proveedor se guarda como cliente `'buyer'`: el tipo se valida,
+se archiva y se descarta. Las dos salidas son defendibles y la diferencia no es
+técnica: **un proveedor tiene cuentas por pagar y un cliente por cobrar**, y si
+comparten tabla comparten expediente, historial y cartera.
+
+De esta respuesta depende todo el portal de proveedor, que hoy **no existe**.
+
+### 3. Una factura que sube un proveedor, ¿qué dispara?
+
+Es la que más cambia el diseño:
+
+- ¿Queda en un buzón para que contabilidad la capture a mano, o entra al
+  documento soporte y a cuentas por pagar?
+- ¿La tiene que **aprobar** alguien antes de contabilizarse?
+- ¿Contra qué se **valida**: una orden de compra, una orden de servicio, un
+  despacho, o nada?
+
+### 4. ¿El cliente ve el flete de su despacho, o solo el estado del viaje?
+
+El flete es lo que GLV le cobra al cliente y también lo que le paga al
+transportador. **Mostrar el estado no es lo mismo que mostrar el costo.**
+
+Hoy el cliente no ve ni puerto ni despacho terrestre. Con la respuesta le abro
+el estado; el costo solo si usted lo dice.
+
+### 5. ¿Cuál es el proveedor tecnológico de facturación electrónica?
+
+Ya está decidido que GOS no se registra como software facturador y que se
+contrata uno licenciado. Falta **cuál**, porque su API define el formato de
+salida. Sin eso el módulo prepara los datos y no los transmite.
+
+---
+
+## Grupo 2 · Una respuesta corta y se abre un módulo
+
+### 6. ¿Descuentan facturas en banco, o lo han pensado?
+
+**Sí / No.** Decide si hace falta RADIAN. Sin RADIAN una factura no es
+negociable: no se puede cobrar hoy una factura a 90 días.
+
+### 7. ¿La operación de Brasil ya factura por algún sistema, y cuál?
+
+Brasil exige **NF-e modelo 55** con CFOP, que no se parece a Colombia en nada.
+Si ya facturan con algo, GOS se conecta; si no, es un módulo nuevo.
+
+### 8. Declaración de cambio: ¿cuál es el plazo de reintegro vigente y desde cuándo se cuenta?
+
+Es el único dato que falta para que los vencimientos se calculen solos.
+**Confirme también los cuatro numerales** contra la circular vigente. Lo cargo
+con su fuente y su fecha de vigencia, no quemado en el código.
+
+### 9. El código del proveedor, ¿sigue la misma serie que el del cliente?
+
+La del cliente es `GLV-CO-CLI-<año>-<n>`. Lo coherente sería
+`GLV-CO-PRO-<año>-<n>` con su propia secuencia, pero **el prefijo queda impreso
+en documentos**, así que lo decide usted.
+
+Su regla de que el código asignado sea el usuario ya está implementada para el
+cliente; para el proveedor hace falta esto.
+
+### 10. ¿Un proveedor ve las operaciones en las que participó?
+
+Un transportador podría querer ver sus despachos y sus anticipos. Eso es
+**abrirle la torre de control a un tercero** y necesita decidirse explícito.
+
+### 11. ¿Qué documentos sube un proveedor, además de la factura?
+
+Usted nombró la factura. Normalmente van también certificado bancario, RUT o su
+equivalente, cámara de comercio, póliza y hoja de vida del proveedor. **No los
+doy por supuestos.**
+
+---
+
+## Grupo 3 · Cifras y políticas, una línea cada una
+
+### 12. ¿Qué moneda tienen los anticipos de flete y los movimientos de inventario YA cargados?
+
+Dos columnas de dinero sin columna de moneda, en un sistema que maneja COP, USD
+y BRL. Hoy se asume el peso y **la respuesta lo dice** en vez de callarlo.
+Agregar la columna es una decisión sobre datos que ya existen.
+
+### 13. ¿El redondeo va por línea o al final?
+
+Medido con cuatro líneas: **33,35 al final, 33,37 por línea. Dos centavos.**
+
+Hoy va al final. Una factura normalmente redondea por línea; un informe de
+inventario normalmente no. El cambio es de una línea de código, pero **mueve
+totales ya calculados** y eso no se cambia sin avisar. Es pregunta para su
+contador.
+
+### 14. Los códigos de operación ya emitidos, ¿se conservan o se renumeran?
+
+Hoy se conservan y la serie nueva arranca donde quedó. **Renumerar cambia una
+referencia que puede estar en correos y documentos**, así que no lo hice.
+
+### 15. ¿Qué cantidades son verosímiles por producto y unidad?
+
+Es el defecto 37, el último de la auditoría de funcionalidad. Quince mil
+toneladas de urea no caben en el buque que las trae, pero **el rango lo conoce
+usted**. Sin eso no puedo avisar, y avisar con un umbral inventado es ruido que
+se acaba apagando.
+
+### 16. ¿Se bloquea tocar un expediente CERRADO, o se permite con marca?
+
+Hoy **se permite y queda marcado** con su propia clase de evento, y quien lo
+aporta recibe el aviso. Bloquear detendría un caso legítimo que hoy funciona
+—el certificado que llega al día siguiente— pero el margen de esa operación ya
+se liquidó contra el contenido anterior.
+
+### 17. ¿Cuántos días de adelanto admite una fecha de factura?
+
+Hoy **uno**, que es el único adelanto que la auditoría documenta como real
+—facturar el último día del mes el día anterior—. Si su operación necesita más,
+es un número configurable.
+
+### 18. ¿Una credencial profesional vencida o sin verificar bloquea un dictamen veterinario?
+
+Hoy **no bloquea**: el dictamen se registra y dice que la licencia no se
+comprobó. Bloquear es defendible —el dictamen es el papel con el que embarca el
+lote— pero dejaría un embarque parado por un trámite.
+
+### 19. La tolerancia de merma a granel, ¿cuál es y de dónde sale?
+
+Hoy aplica a carga pesada y **no** a carga contada —680 sacos deben llegar
+680—. Falta el porcentaje y su fuente: si es un pacto con el cliente va por
+contrato, y si es norma va con su cita.
+
+### 20. ¿Un faltante bloquea el cierre del despacho?
+
+Hoy no. Avisa, deja la novedad y deduce el responsable por el lugar.
+
+### 21. Cuando se corrige un conteo, ¿qué pasa con la novedad ya abierta?
+
+Se contaron 674 de 680, se abrió la novedad, y después aparecen los seis sacos.
+¿La novedad se anula, se cierra con motivo, o queda con su historia?
+
+### 22. ¿Qué novedades solo se detectan EN la entrega?
+
+El plazo para protestar depende de eso. Hoy una novedad detectada antes de la
+entrega hace que el reclamo salga siempre en plazo, porque no hay forma de
+distinguirlas.
+
+### 23. Caja menor — cuatro de una vez
+
+- ¿Desde qué monto un gasto necesita que alguien lo apruebe?
+- ¿Qué áreas manejan caja menor, con cuánto, y quién responde por cada fondo?
+- ¿Un gasto rechazado que no se puede justificar lo asume la persona?
+- ¿Quiere un tipo de documento de reembolso, o el exceso se maneja por nómina?
+
+### 24. ¿Quién puede firmar QUÉ?
+
+Hoy la pantalla ordena una lista y comprueba la identidad de quien firma —que
+la calidad declarada sea una que la persona tenga—. Lo que **no** hay es una
+regla de autorización: si un permiso de trabajo en alturas lo puede firmar
+cualquiera cuyo cargo el sistema reconozca, o si hay cargos concretos por tipo
+de documento.
+
+---
+
+## Lo que sigo haciendo sin esperar ninguna respuesta
+
+1. Que el cliente pueda **subir** documentos a su propio expediente. El
+   catálogo de tipos ya existe y el patrón «el cliente aporta, alguien
+   aprueba» ya funciona en el cambio de razón social. No necesita nada.
+2. Seguir buscando defectos de clase: los últimos cuatro commits salieron de
+   medir dónde más vivía un defecto que ya había encontrado, y en los cuatro
+   el hallazgo fue más ancho que el caso original.
