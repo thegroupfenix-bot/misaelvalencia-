@@ -70,11 +70,16 @@ const FRONT = path.join(RAIZ, "..", "frontend", "src");
 // pantalla. Subir el número es el procedimiento que este archivo manda, y
 // decir cuáles son es la mitad que importa: un trinquete que se sube en
 // silencio es un trinquete que no sirve.
-// 63 -> 59 en GOS-57: la pantalla del motor de documentos comerciales cerró
-// cuatro -entes jurídicos, crear documento, emitir y anular-. Bajar el número
-// es lo que protege la bajada: si no se baja, la deuda puede volver a crecer
-// hasta 63 sin que nada falle.
-const DEUDA_SIN_PANTALLA = 59;
+// El recorrido del número, que es el registro de qué pantallas se hicieron:
+//
+//   61  GOS-54  se mide por primera vez
+//   63  GOS-55  dos rutas nuevas sin pantalla, nombradas en el commit
+//   59  GOS-57  pantalla del motor de documentos comerciales (4)
+//   54  GOS-58  pendientes de SST y lista de verificación de auditoría (5)
+//
+// Bajar el número es lo que protege la bajada: si no se baja, la deuda puede
+// volver a crecer hasta el viejo tope sin que nada falle.
+const DEUDA_SIN_PANTALLA = 54;
 
 function textoDelFrontend() {
   let t = "";

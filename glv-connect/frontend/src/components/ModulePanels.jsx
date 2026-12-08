@@ -16,6 +16,11 @@ import {
 import { apiFetch } from "../api.js";
 import { AccionesDeEstado, AccionConMotivo, useAccion, inputEstilo } from "./ui/Acciones.jsx";
 import { CeldaDeFirma } from "./Firmas.jsx";
+// GOS-58 · Los dos pendientes de SST que tenían aviso y no tenían pantalla.
+import { PendientesSst } from "./PendientesSst.jsx";
+// GOS-58 · Las auditorías aparecían solo como un número en la tira de cifras,
+// sin forma de abrir ninguna ni de responder su lista de verificación.
+import { ListaDeVerificacion } from "./ListaDeVerificacion.jsx";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ARIADNA — Centro de Operación
@@ -1198,6 +1203,13 @@ export function ManagementPanel() {
         </div>
       </Card>
 
+      {/* GOS-58 · La lista de verificación por fin se puede responder.
+          Antes las auditorías solo aparecían como «Auditorías: 3» en la tira de
+          cifras, sin forma de abrir ninguna, y el porcentaje de cumplimiento
+          —que es el número que este módulo existe para producir— era nulo
+          invariablemente porque nadie podía escribir el resultado. */}
+      <ListaDeVerificacion auditorias={auditorias.datos?.audits ?? []} />
+
       <Card>
         <strong>Documentos del sistema</strong>
         <div style={{ marginTop: 10 }}>
@@ -1607,6 +1619,13 @@ export function SstPanel() {
       error={planes.error || permisos.error}
       onRecargar={() => { planes.recargar(); permisos.recargar(); }}
     >
+      {/* GOS-58 · Lo PENDIENTE va primero, antes del inventario.
+          Quien abre esta pantalla por la mañana necesita saber qué tiene
+          atrasado, no recorrer la lista completa de permisos. Y los dos
+          pendientes de acá tienen consecuencia: un plazo legal con la ARL y una
+          acción correctiva que nadie debe. */}
+      <PendientesSst />
+
       {/* GOS-38 · Los permisos de trabajo son el primer formato con celda de
           firma, y no por casualidad: en un permiso de alturas la firma es lo
           único que separa a alguien de subirse a un andamio. Hasta ahora el
