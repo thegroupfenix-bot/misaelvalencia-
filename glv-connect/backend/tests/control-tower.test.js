@@ -20,16 +20,40 @@ const FACTURA_ID = db.prepare(`INSERT INTO fe_documents
   VALUES ('FACTURA_VENTA','Flete de prueba','2026-12-06',2800000,'ACEPTADA_DIAN')`)
   .run().lastInsertRowid;
 
+// GOS-51 · Un usuario de GLV, y los despachos quedan a su nombre.
+//
+// POR QUÉ HIZO FALTA
+//
+// `ct_dispatches` no tiene columna de organización —deuda de la Fase 5 del
+// alcance— así que la empresa de un despacho se deduce de QUIÉN LO CREÓ, y las
+// escrituras acotadas lo exigen.
+//
+// Este ayudante no ponía `created_by`, o sea que creaba despachos sin dueño,
+// que es algo que el camino real nunca produce: `entityCreate.createDispatch`
+// siempre lo sella. El montaje era menos realista que el código, y por eso mis
+// pruebas del RNDC fallaron al acotar el UPDATE: pedían escribir en un despacho
+// que no pertenecía a nadie.
+const USUARIO_PRUEBA = (() => {
+  const org = db.prepare("SELECT id FROM organizations WHERE code='GLV'").get().id;
+  const existente = db.prepare("SELECT id FROM users WHERE username='ct_prueba'").get();
+  if (existente) return existente.id;
+  return db.prepare(`INSERT INTO users
+    (username, password, role, name, email, active, organization_id)
+    VALUES ('ct_prueba','x','LOGISTICS','ct_prueba','ct_prueba@t.glv',1,?)`)
+    .run(org).lastInsertRowid;
+})();
+
 function mkDispatch(over = {}) {
   const code = `DSP-TEST-${++seq}`;
   const info = db.prepare(`INSERT INTO ct_dispatches
     (dispatch_code, state, carrier_name, vehicle_plate, driver_name, client_name,
-     product, planned_kg, freight_value, security_cleared)
-    VALUES (?,?,?,?,?,?,?,?,?,?)`).run(code, over.state || "CREADO",
+     product, planned_kg, freight_value, security_cleared, created_by)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(code, over.state || "CREADO",
     over.carrier_name || "Transportes del Caribe", over.vehicle_plate || "WGY123",
     over.driver_name || "Pedro Ruiz", over.client_name || "Agro Caribe",
     over.product || "Urea granular", over.planned_kg ?? 34000,
-    over.freight_value ?? 2800000, over.security_cleared ?? 0);
+    over.freight_value ?? 2800000, over.security_cleared ?? 0,
+    over.created_by ?? USUARIO_PRUEBA);
   return info.lastInsertRowid;
 }
 
@@ -500,4 +524,215 @@ test("hay geocercas de origen, parada y zona de riesgo", () => {
   assert.ok(kinds.includes("ORIGEN"));
   assert.ok(kinds.includes("PARADA_AUTORIZADA"));
   assert.ok(kinds.includes("ZONA_RIESGO"));
+});
+
+// ─── GOS-51 · La cola del RNDC dejó de ser de solo escritura ────────────────
+//
+// EL DEFECTO
+//
+// `markRndcResult` estaba definida y exportada, con la lógica completa: separa
+// un error TRANSITORIO —que se reintenta— de uno de VALIDACIÓN —que necesita
+// que alguien corrija—, sube los intentos y guarda el radicado.
+//
+// Y NINGUNA RUTA LA LLAMABA. Siete referencias en estas pruebas, cero en
+// `routes/`. O sea que la lógica estaba probada y era inalcanzable desde la
+// aplicación:
+//
+//   - todo ítem quedaba PENDIENTE para siempre;
+//   - `attempts` nunca subía ni `error_kind` se llenaba, así que la distinción
+//     transitorio/validación —el corazón del diseño— no se podía alcanzar;
+//   - `ct_dispatches.rndc_remesa` y `rndc_manifiesto` no las escribía NADIE, y
+//     la pantalla SÍ las muestra en la ficha del despacho.
+//
+// Y eso último no es cosmético: el número de la remesa y el del manifiesto son
+// con lo que el conductor responde en un puesto de control. Si el sistema no
+// los tiene, nadie se los puede leer cuando llama desde la carretera.
+
+test("GOS-51: el radicado llega al despacho, que es donde se consulta", () => {
+  const id = mkDispatch();
+  const q = ct.enqueueRndc({ dispatchId: id, processId: "3",
+    processName: "Expedir remesa", documentKind: "REMESA",
+    payload: { placa: "RND001" } });
+  assert.equal(q.ok, true, JSON.stringify(q));
+
+  // Antes: siempre null, para siempre.
+  assert.equal(db.prepare("SELECT rndc_remesa FROM ct_dispatches WHERE id = ?")
+                 .get(id).rndc_remesa, null);
+
+  const r = ct.markRndcResult({ queueId: q.id, success: true,
+    radicationNo: "RAD-2026-77001", userId: USUARIO_PRUEBA });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.en_el_despacho, true);
+
+  assert.equal(db.prepare("SELECT rndc_remesa FROM ct_dispatches WHERE id = ?")
+                 .get(id).rndc_remesa, "RAD-2026-77001",
+    "el radicado tiene que quedar en el despacho: es lo que el conductor " +
+    "necesita que alguien le lea en un puesto de control");
+
+  const fila = db.prepare("SELECT * FROM ct_rndc_queue WHERE id = ?").get(q.id);
+  assert.equal(fila.status, "ACEPTADO");
+  assert.equal(fila.attempts, 1, "los intentos tienen que subir");
+  assert.ok(fila.last_attempt_at);
+});
+
+test("un manifiesto radicado va a su propia columna, no a la de la remesa", () => {
+  const id = mkDispatch();
+  const q = ct.enqueueRndc({ dispatchId: id, processId: "4",
+    processName: "Expedir manifiesto", documentKind: "MANIFIESTO",
+    payload: { placa: "RND002" } });
+  ct.markRndcResult({ queueId: q.id, success: true, radicationNo: "MAN-2026-88002",
+    userId: USUARIO_PRUEBA });
+
+  const d = db.prepare("SELECT rndc_remesa, rndc_manifiesto FROM ct_dispatches WHERE id = ?")
+    .get(id);
+  assert.equal(d.rndc_manifiesto, "MAN-2026-88002");
+  assert.equal(d.rndc_remesa, null,
+    "un manifiesto anotado como remesa es peor que no anotarlo: el conductor " +
+    "daría el número equivocado");
+});
+
+test("un error de transporte se reintenta; uno de validación no", () => {
+  // El corazón del diseño, que era inalcanzable porque nada llamaba a la
+  // función que lo decide.
+  const id = mkDispatch();
+
+  const t = ct.enqueueRndc({ dispatchId: id, processId: "3",
+    documentKind: "REMESA", payload: { placa: "RND003" } });
+  const rt = ct.markRndcResult({ queueId: t.id, success: false,
+    errorCode: "TIMEOUT", errorMessage: "sin respuesta del RNDC" });
+  assert.equal(rt.status, "PENDIENTE", "un timeout vuelve a la cola");
+  assert.equal(rt.error_kind, "TRANSITORIO");
+
+  const v = ct.enqueueRndc({ dispatchId: id, processId: "3",
+    documentKind: "REMESA", payload: { placa: "RND004" } });
+  const rv = ct.markRndcResult({ queueId: v.id, success: false,
+    errorCode: "PLACA_NO_REGISTRADA", errorMessage: "el vehículo no está habilitado" });
+  assert.equal(rv.status, "RECHAZADO",
+    "un error de validación no se reintenta solo: alguien tiene que corregir");
+  assert.equal(rv.error_kind, "VALIDACION");
+
+  // Y los dos quedan separados para quien tiene que ponerse al día.
+  const fila = db.prepare("SELECT error_kind, error_code, attempts FROM ct_rndc_queue WHERE id = ?")
+    .get(v.id);
+  assert.equal(fila.error_kind, "VALIDACION");
+  assert.equal(fila.error_code, "PLACA_NO_REGISTRADA");
+  assert.equal(fila.attempts, 1);
+});
+
+test("un envío ya radicado no se vuelve a radicar con otro número", () => {
+  // Un reintento del operador o un conector que no vio la primera respuesta
+  // sobreescribía el radicado. El radicado del RNDC es el número con el que el
+  // transportador responde ante una autoridad: el primero que llegó es el bueno.
+  const id = mkDispatch();
+  const q = ct.enqueueRndc({ dispatchId: id, processId: "3",
+    documentKind: "REMESA", payload: { placa: "RND005" } });
+  assert.equal(ct.markRndcResult({ queueId: q.id, success: true,
+    radicationNo: "RAD-PRIMERO", userId: USUARIO_PRUEBA }).ok, true);
+
+  const otra = ct.markRndcResult({ queueId: q.id, success: true,
+    radicationNo: "RAD-SEGUNDO", userId: USUARIO_PRUEBA });
+  assert.equal(otra.ok, false);
+  assert.equal(otra.error, "YA_RADICADO");
+  assert.equal(otra.radication_no, "RAD-PRIMERO");
+
+  assert.equal(db.prepare("SELECT rndc_remesa FROM ct_dispatches WHERE id = ?")
+                 .get(id).rndc_remesa, "RAD-PRIMERO",
+    "el despacho conserva el primero");
+  assert.equal(db.prepare("SELECT attempts FROM ct_rndc_queue WHERE id = ?")
+                 .get(q.id).attempts, 1, "y el segundo intento no cuenta");
+});
+
+test("una radicación aceptada sin número avisa, porque no está confirmada", () => {
+  const id = mkDispatch();
+  const q = ct.enqueueRndc({ dispatchId: id, processId: "3",
+    documentKind: "REMESA", payload: { placa: "RND006" } });
+  const r = ct.markRndcResult({ queueId: q.id, success: true });
+  assert.equal(r.ok, true);
+  assert.equal(r.en_el_despacho, false);
+  assert.match(r.aviso, /SIN número/,
+    "el RNDC siempre devuelve uno; si no llegó, la radicación no está confirmada");
+});
+
+test("un envío sin documento declarado avisa al encolar, no al radicar", () => {
+  // Avisar al radicar sería tarde: ya no se puede corregir sin rehacer el envío.
+  const id = mkDispatch();
+  const q = ct.enqueueRndc({ dispatchId: id, processId: "9",
+    payload: { placa: "RND007" } });
+  assert.equal(q.ok, true);
+  assert.match(q.aviso, /document_kind/,
+    "tiene que avisar cuando todavía se puede corregir");
+
+  // Y si se radica así, el número queda en la cola y se dice por qué.
+  const r = ct.markRndcResult({ queueId: q.id, success: true, radicationNo: "RAD-X" });
+  assert.equal(r.en_el_despacho, false);
+  assert.match(r.aviso, /cola/);
+});
+
+test("un documento que no está en la lista no entra", () => {
+  const id = mkDispatch();
+  const r = ct.enqueueRndc({ dispatchId: id, processId: "3",
+    documentKind: "REMESITA", payload: { placa: "RND008" } });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "DOCUMENT_KIND_NO_VALIDO");
+  assert.deepEqual(r.valid, ct.RNDC_DOCUMENTS);
+});
+
+test("un ítem de cola que no existe no revienta", () => {
+  const r = ct.markRndcResult({ queueId: 999999, success: true, radicationNo: "X" });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "QUEUE_ITEM_NOT_FOUND");
+});
+
+test("el radicado no se escribe en el despacho de otra empresa", () => {
+  // `ct_dispatches` no tiene columna de organización —deuda de la Fase 5— así
+  // que la empresa se deduce de quién creó el despacho. El UPDATE va acotado
+  // por eso.
+  //
+  // Sin el acote, un `dispatch_id` en la cola apuntando al despacho de otra
+  // empresa —un dato mal copiado, una fila heredada— escribiría el radicado
+  // ahí. Y un radicado del RNDC en el despacho equivocado es PEOR que ninguno:
+  // el conductor daría un número que no corresponde a su carga en un puesto de
+  // control.
+  const otraOrg = db.prepare(
+    "INSERT OR IGNORE INTO organizations (code, name) VALUES ('CTOTRA','Otra empresa CT')")
+    .run().lastInsertRowid
+    || db.prepare("SELECT id FROM organizations WHERE code='CTOTRA'").get().id;
+
+  const ajeno = db.prepare(`INSERT INTO users
+    (username, password, role, name, email, active, organization_id)
+    VALUES ('ct_ajeno','x','LOGISTICS','ct_ajeno','ct_ajeno@t.glv',1,?)`)
+    .run(otraOrg).lastInsertRowid;
+
+  // El despacho es de la OTRA empresa.
+  const id = mkDispatch({ created_by: ajeno });
+  const q = ct.enqueueRndc({ dispatchId: id, processId: "3",
+    documentKind: "REMESA", payload: { placa: "AJENO1" } });
+
+  // Y quien registra el resultado es de GLV.
+  const r = ct.markRndcResult({ queueId: q.id, success: true,
+    radicationNo: "RAD-NO-DEBE-ENTRAR", userId: USUARIO_PRUEBA });
+
+  assert.equal(r.ok, true, "la cola sí se marca: el resultado del RNDC es un hecho");
+  assert.equal(r.en_el_despacho, false, "pero el despacho ajeno no se toca");
+  assert.equal(db.prepare("SELECT rndc_remesa FROM ct_dispatches WHERE id = ?")
+                 .get(id).rndc_remesa, null);
+
+  // Y el usuario de la otra empresa sí puede escribirlo en el suyo.
+  const propio = ct.markRndcResult({ queueId: q.id, success: true,
+    radicationNo: "RAD-SI-ENTRA", userId: ajeno });
+  // Ya quedó ACEPTADO arriba, así que esta segunda llamada se rechaza por
+  // idempotencia, que es la otra guarda y está bien que gane.
+  assert.equal(propio.error, "YA_RADICADO");
+});
+
+test("sin saber quién registra el resultado, no se escribe en el despacho", () => {
+  // Una tarea del sistema o un conector sin usuario: no se escribe sin
+  // comprobar de qué empresa es el despacho, y se dice por qué en vez de
+  // quedarse callado.
+  const id = mkDispatch();
+  const q = ct.enqueueRndc({ dispatchId: id, processId: "3",
+    documentKind: "REMESA", payload: { placa: "SINUSER" } });
+  const r = ct.markRndcResult({ queueId: q.id, success: true, radicationNo: "RAD-SU" });
+  assert.equal(r.en_el_despacho, false);
+  assert.match(r.aviso, /quién registra/);
 });

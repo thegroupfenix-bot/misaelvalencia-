@@ -236,6 +236,21 @@ module.exports = function controlTowerSchema(db, safeAlter) {
       attempts      INTEGER NOT NULL DEFAULT 0,
       last_attempt_at TEXT,
       idempotency_key TEXT UNIQUE,
+      -- GOS-51 · Qué documento del RNDC es este envío: REMESA, MANIFIESTO u
+      -- OTRO. Lo declara quien encola, porque quien encola lo sabe.
+      --
+      -- POR QUÉ NO SE DEDUCE DEL process_id
+      --
+      -- El RNDC numera sus procesos, y yo sé de memoria qué número es cada
+      -- uno. Pero este repositorio ya tiene un defecto anotado por escribir un
+      -- número legal sin fuente ni fecha de vigencia -las ocho horas de cargue
+      -- en controlTower.js-, y la numeración del Ministerio de Transporte
+      -- cambia. Un número que yo recuerde no es una fuente.
+      --
+      -- Declararlo es además más honesto: el operador que reporta sabe si está
+      -- radicando una remesa o un manifiesto, y el sistema no tiene que
+      -- adivinarlo para decidir en qué columna del despacho va el radicado.
+      document_kind TEXT,
       created_at    TEXT    NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -284,4 +299,8 @@ module.exports = function controlTowerSchema(db, safeAlter) {
     ["BAQ-VPR", "Barranquilla a Valledupar", "Barranquilla", "Valledupar",  300,  7, "MEDIO"],
     ["BAQ-STM", "Barranquilla a Santa Marta","Barranquilla", "Santa Marta",  95,  2, "BAJO"],
   ].forEach(r => insR.run(...r)))();
+
+  // GOS-51 · En las bases que ya existen, el CREATE TABLE IF NOT EXISTS no
+  // agrega la columna nueva.
+  safeAlter("ALTER TABLE ct_rndc_queue ADD COLUMN document_kind TEXT");
 };

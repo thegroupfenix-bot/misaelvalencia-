@@ -16,7 +16,7 @@ const db      = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL, ALL_ROLES } = require("../middleware/rbac");
 const { listModules, resolveUserModules } = require("../services/moduleAccess");
-const { listFunctions } = require("../services/permissionAccess");
+const { listFunctions, permissionAxisReport } = require("../services/permissionAccess");
 const { evaluateFunctionSet, simulate, scanAll, openViolations, loadRisks } = require("../services/sodEngine");
 
 // La bitácora la escribe el andamiaje común. Esta ruta tenía su propia copia
@@ -27,6 +27,7 @@ const { evaluateFunctionSet, simulate, scanAll, openViolations, loadRisks } = re
 // una función en lugar de importarla.
 const { audit, ipDeLaPeticion, bitacora } = require("./_helpers");
 const fecha   = require("../utils/fechaLocal");
+const tenant  = require("../services/tenantScope");
 
 // Toda modificación de permisos deja rastro con motivo. Nunca bloquea la operación.
 const permAudit = (req, targetType, targetId, objectType, objectRef, action, oldVal, newVal, reason, sodNote) => {
@@ -537,6 +538,169 @@ router.get("/audit", requireLevel(75), (req, res) => {
       ORDER BY a.created_at DESC LIMIT ?`).all(limit) });
   } catch (e) {
     console.error("[GET /access/audit]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+// ─── GOS-51 · Administrar el modelo multiempresa ────────────────────────────
+//
+// EL HALLAZGO, QUE NO ESTABA EN NINGÚN INFORME
+//
+// `createOrganization`, `grantModule`, `modulesOf` y `recentDenials` estaban
+// escritas, exportadas y probadas —veintiún usos entre las pruebas— y NINGUNA
+// ruta las llamaba. O sea:
+//
+//   UNA SEGUNDA EMPRESA DEL GRUPO NO SE PODÍA CREAR DESDE LA APLICACIÓN.
+//
+// La organización propia se siembra en código (`db/schema/tenancy.js`), y
+// cualquier otra solo se podía crear con SQL directo sobre la base. Lo mismo
+// con darle módulos: `organization_modules` decide qué puede usar cada empresa,
+// y no había forma de escribirla.
+//
+// Y eso le quita el sentido a tres commits de trabajo: GOS-45 arregló la
+// vigencia de los permisos por empresa, GOS-47 le puso dueño a la bitácora y
+// GOS-48 cerró la escalada de verbos. Las tres protegen una frontera entre
+// empresas que no se podía crear.
+//
+// Lo encontró `tests/servicio-sin-camino.test.js`, el detector de funciones
+// probadas e inalcanzables. No lo vio ninguna de las dos auditorías.
+//
+// POR QUÉ `platform_operator` Y NO NIVEL 75
+//
+// No lo decidí yo: lo dice el esquema. `db/schema/tenancy.js` explica que
+// `platform_operator` es otra columna, distinta del rol, que empieza apagada
+// para todos, y que «un SUPER_ADMIN de una portuaria que alquila módulos es
+// administrador DE SU organización, y no tiene por qué ver la carga de otra».
+//
+// Crear una empresa está FUERA de toda frontera existente, así que es
+// exactamente el acto que esa marca gobierna. Un nivel de rol no sirve: el
+// nivel más alto de una empresa sigue siendo de esa empresa.
+//
+// LO QUE NO DECIDO Y QUEDA PARA EL DUEÑO
+//
+// Qué módulos recibe una empresa nueva por omisión: ninguno. `grantModule` es
+// explícito, uno por uno, y así queda. Decidir un paquete por omisión es una
+// decisión comercial —qué se vende junto y a qué precio— y no me la dieron.
+function exigeOperadorDePlataforma(req, res, next) {
+  const alcance = tenant.scope(req.user);
+  if (!alcance.ok) {
+    return res.status(403).json({ ok: false, error: alcance.error, detail: alcance.detail });
+  }
+  // `crossOrg` es la clave que `scope` devuelve; `platformOperator` la devuelve
+  // `organizationOf`, que es otra función. Lo confundí y el guardián rechazaba
+  // justo a quien debía dejar pasar.
+  if (!alcance.crossOrg) {
+    return res.status(403).json({ ok: false, error: "SOLO_OPERADOR_DE_PLATAFORMA",
+      detail: "Crear empresas y asignarles módulos cruza la frontera entre " +
+              "organizaciones. Lo habilita la marca de operador de plataforma " +
+              "en el usuario, que es otra cosa que el nivel del rol: el nivel " +
+              "más alto de una empresa sigue siendo de esa empresa." });
+  }
+  return next();
+}
+
+router.get("/organizaciones", exigeOperadorDePlataforma, (_req, res) => {
+  try {
+    const filas = db.prepare(`SELECT id, code, name, legal_name, tax_id, country,
+      kind, timezone, base_currency FROM organizations ORDER BY id`).all();
+    return res.json({ ok: true, organizaciones: filas.map(o => ({
+      ...o, modulos: tenant.modulesOf(o.id).length })) });
+  } catch (e) {
+    console.error("[GET /access/organizaciones]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+router.post("/organizaciones", exigeOperadorDePlataforma, (req, res) => {
+  try {
+    const b = req.body || {};
+    const r = tenant.createOrganization({
+      code: b.code, name: b.name, legalName: b.legal_name ?? b.legalName ?? null,
+      taxId: b.tax_id ?? b.taxId ?? null, country: b.country ?? null,
+      kind: b.kind ?? "CLIENTE", timezone: b.timezone ?? null,
+      baseCurrency: b.base_currency ?? b.baseCurrency ?? "COP",
+    });
+    if (!r.ok) return res.status(r.error === "CODIGO_EN_USO" ? 409 : 400).json(r);
+
+    permAudit(req, "organization", r.id, "organization", b.code, "CREATE",
+      null, JSON.stringify({ code: b.code, name: b.name, kind: b.kind ?? "CLIENTE" }),
+      b.reason ?? null, null);
+    return res.status(201).json({ ...r,
+      aviso: "La empresa queda creada SIN módulos. Asígneselos uno por uno: " +
+             "un paquete por omisión sería decidir qué se vende junto." });
+  } catch (e) {
+    console.error("[POST /access/organizaciones]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+router.get("/organizaciones/:id/modulos", exigeOperadorDePlataforma, (req, res) => {
+  try {
+    return res.json({ ok: true, modulos: tenant.modulesOf(Number(req.params.id)) });
+  } catch (e) {
+    console.error("[GET /access/organizaciones/:id/modulos]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+router.post("/organizaciones/:id/modulos", exigeOperadorDePlataforma, (req, res) => {
+  try {
+    const b = req.body || {};
+    const r = tenant.grantModule({
+      organizationId: Number(req.params.id),
+      moduleCode: b.module_code ?? b.moduleCode,
+      // Las vigencias salen del calendario de la operación cuando no las
+      // manda quien concede. GOS-45: el reloj del servidor es UTC y la
+      // operación está en Bogotá o en Brasil.
+      validFrom: b.valid_from ?? b.validFrom ?? fecha.hoy(),
+      validUntil: b.valid_until ?? b.validUntil ?? null,
+      seats: b.seats ?? null, notes: b.notes ?? null,
+    });
+    if (!r.ok) return res.status(400).json(r);
+
+    permAudit(req, "organization", Number(req.params.id), "module",
+      b.module_code ?? b.moduleCode, "GRANT", null,
+      JSON.stringify({ module: b.module_code ?? b.moduleCode, seats: b.seats ?? null }),
+      b.reason ?? null, null);
+    return res.json(r);
+  } catch (e) {
+    console.error("[POST /access/organizaciones/:id/modulos]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+// Los intentos de cruzar la frontera entre empresas. `recentDenials` también
+// estaba escrita y sin ruta: el registro de quién intentó leer datos de otra
+// organización se acumulaba y no se podía consultar, que es lo mismo que no
+// tenerlo.
+router.get("/negaciones-de-alcance", exigeOperadorDePlataforma, (req, res) => {
+  try {
+    return res.json({ ok: true,
+      negaciones: tenant.recentDenials({ limit: Number(req.query.limit) || 100 }) });
+  } catch (e) {
+    console.error("[GET /access/negaciones-de-alcance]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+// ─── GOS-51 · El informe del eje de permisos ────────────────────────────────
+//
+// `permissionAxisReport` estaba escrita, probada y sin ruta. `registrarEje`
+// escribe en `permission_axis_usage` en CADA decisión de `requirePermOrLevel`,
+// en veinticuatro archivos de ruta, y el esquema dice de esa tabla: «es la
+// única forma de saber qué se rompe al cerrar la puerta del nivel» y «esta
+// tabla es el insumo para tomar la decisión».
+//
+// El insumo se acumulaba y no se podía leer sin abrir la base a mano. Que es
+// lo mismo que no recogerlo.
+//
+// Nivel 75 y no operador de plataforma: esto es del eje de permisos de ESTA
+// instalación, no de la frontera entre empresas.
+router.get("/eje-permisos", requireLevel(75), (_req, res) => {
+  try {
+    return res.json({ ok: true, ...permissionAxisReport() });
+  } catch (e) {
+    console.error("[GET /access/eje-permisos]", e.message);
     return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
   }
 });

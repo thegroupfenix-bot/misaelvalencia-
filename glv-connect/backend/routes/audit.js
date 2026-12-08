@@ -56,7 +56,18 @@ router.get("/", (req, res) => {
     const conditions = [];
     const params     = [];
 
-    if (!alcance.platformOperator) {
+    // `crossOrg` y no `platformOperator`: es la clave que `scope` devuelve de
+    // verdad. Lo escribí mal en GOS-47 y el efecto era silencioso y al revés de
+    // lo que se ve a simple vista: el operador de plataforma —el único que SÍ
+    // puede cruzar la frontera— quedaba acotado a su propia empresa, y por
+    // tanto era el único que no podía auditar el grupo completo.
+    //
+    // No lo cazó ninguna de mis pruebas de GOS-47 porque todas ejercitaban el
+    // filtro por empresa, que es el defecto que estaba cerrando, y ninguna
+    // ejercitaba el camino del operador. Lo encontró una prueba de las rutas de
+    // organizaciones, donde el mismo error hizo que el operador no pudiera
+    // crear una empresa.
+    if (!alcance.crossOrg) {
       // LAS FILAS VIEJAS QUEDAN FUERA, Y ES A PROPÓSITO
       //
       // Lo escrito antes de que existiera la columna tiene `organization_id`

@@ -513,18 +513,59 @@ test("el tipo de examen se valida", async () => {
 
 // ─── Firma electrónica ───────────────────────────────────────────────────────
 
-test("la firma exige resumen del documento", () => {
-  const r = sst.signDocument({ entityType: "sst_ppe_delivery", entityId: 1,
-    signerRole: "TRABAJADOR", signerName: "Ana" });
-  assert.equal(r.ok, false);
-  assert.equal(r.error, "DOCUMENT_HASH_REQUIRED");
+// ─── GOS-51 · Estas dos pruebas ejercitaban el firmante MUERTO ──────────────
+//
+// Llamaban a `sst.signDocument`, que era el firmante viejo: recibía
+// `signerName` y `signerRole` tal como venían del cuerpo de la petición. Ese
+// era el defecto que GOS-38 cerró —cualquiera firmaba un permiso de alturas con
+// el nombre de otro— y la función se quedó exportada, sin ruta, y con estas dos
+// pruebas manteniéndola «viva».
+//
+// Código muerto con el defecto adentro y probado en verde: la peor combinación,
+// porque parece sano. Lo encontró `tests/servicio-sin-camino.test.js`.
+//
+// Se borró la función. Lo que estas dos pruebas afirmaban se afirma ahora sobre
+// el firmante REAL, que es el que la ruta usa, y de paso se comprueba lo que la
+// versión vieja NO podía comprobar: que el nombre no se pueda mandar.
+
+test("el firmante real exige el resumen del documento", async () => {
+  // Sin resumen la firma no detecta alteración: se podría firmar y editar
+  // después. La tabla cita la Ley 527 y el Decreto 2364 justamente por esto.
+  const d = await call("POST", "/sst/ppe", ADMIN, {
+    person_name: "Para firmar", person_document: "CC-firma-1",
+    items: [{ item: "Casco", quantity: 1 }] });
+  assert.equal(d.status, 200, JSON.stringify(d.body));
+
+  const r = await call("POST", "/sst/sign", ADMIN, {
+    entity_type: "sst_ppe_delivery", entity_id: d.body.id, signer_role: "TRABAJADOR" });
+  assert.equal(r.status, 400);
+  assert.equal(r.body.error, "RESUMEN_REQUERIDO");
 });
 
-test("la firma exige nombre y rol del firmante", () => {
-  assert.equal(sst.signDocument({ entityType: "x", entityId: 1, signerRole: "A",
-    documentHash: "h" }).error, "SIGNER_NAME_REQUIRED");
-  assert.equal(sst.signDocument({ entityType: "x", entityId: 1, signerName: "Ana",
-    documentHash: "h" }).error, "SIGNER_ROLE_REQUIRED");
+test("el nombre del firmante NO se puede mandar en la petición", async () => {
+  // Esto es lo que la prueba vieja no podía afirmar, porque el firmante viejo
+  // tomaba el nombre del cuerpo. Mandarlo ahora se ignora y lo que queda
+  // guardado es la identidad del usuario autenticado.
+  const d = await call("POST", "/sst/ppe", ADMIN, {
+    person_name: "Para firmar 2", person_document: "CC-firma-2",
+    items: [{ item: "Botas", quantity: 1 }] });
+
+  const r = await call("POST", "/sst/sign", ADMIN, {
+    entity_type: "sst_ppe_delivery", entity_id: d.body.id,
+    signer_role: "TRABAJADOR", document_hash: "h-nombre-ajeno",
+    signer_name: "Rosa Díaz", signerName: "Rosa Díaz" });
+
+  // Puede fallar por falta de reautenticación —que es otra guarda, con su
+  // propia prueba más abajo— pero en ningún caso puede guardar «Rosa Díaz».
+  const guardado = db.prepare(
+    `SELECT signer_name FROM sig_signatures
+      WHERE entity_type = 'sst_ppe_delivery' AND entity_id = ?`).get(d.body.id);
+  if (guardado) {
+    assert.notEqual(guardado.signer_name, "Rosa Díaz",
+      "el nombre del firmante sale de la base por el id del usuario autenticado");
+  } else {
+    assert.equal(r.status, 400, "o no firmó, pero no con el nombre de otra persona");
+  }
 });
 
 // GOS-38 · Estas dos pruebas afirmaban que el NOMBRE DEL FIRMANTE venía del

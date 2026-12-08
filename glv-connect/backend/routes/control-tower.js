@@ -7,6 +7,7 @@
 const express = require("express");
 const router  = express.Router();
 const db      = require("../db/database");
+const tenant  = require("../services/tenantScope");
 const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const { audit, send, guard } = require("./_helpers");
@@ -185,7 +186,104 @@ router.get("/rndc/queue", requirePerm(M, "VER"), guard((req, res) => {
 }));
 
 router.post("/rndc/enqueue", requirePerm(M, "CREAR"), guard((req, res) => {
-  send(res, ct.enqueueRndc(req.body || {}));
+  const r = ct.enqueueRndc(req.body || {});
+  if (r.ok && !r.duplicate) {
+    audit(req, "CT_RNDC_ENCOLADO", "ct_rndc_queue", r.id,
+      { process_id: req.body?.processId, document_kind: req.body?.documentKind ?? null });
+  }
+  send(res, r);
+}));
+
+// ─── GOS-51 · Registrar el resultado de una radicación ──────────────────────
+//
+// EL DEFECTO
+//
+// `markRndcResult` estaba definida y exportada, con la lógica completa:
+// distingue un error TRANSITORIO —que se reintenta— de uno de VALIDACIÓN —que
+// necesita que alguien corrija—, incrementa los intentos y guarda el radicado.
+//
+// Y NINGUNA RUTA LA LLAMABA. Siete referencias en las pruebas, cero en rutas.
+// La cola del RNDC era de SOLO ESCRITURA:
+//
+//   - todo ítem quedaba PENDIENTE para siempre;
+//   - `attempts` nunca subía y `error_kind` nunca se llenaba, así que la
+//     distinción entre transitorio y validación —el corazón del diseño— era
+//     inalcanzable;
+//   - `ct_dispatches.rndc_remesa` y `rndc_manifiesto` no las escribía nadie, y
+//     la pantalla SÍ las muestra en la ficha del despacho. Dos campos que nunca
+//     podían tener valor.
+//
+// POR QUÉ IMPORTA EN LA OPERACIÓN
+//
+// El RNDC es obligatorio para el transporte terrestre de carga en Colombia, y
+// el número de la remesa y el del manifiesto son con lo que el conductor
+// responde en un puesto de control. Si el sistema no los tiene, nadie los puede
+// consultar cuando el conductor llama desde la carretera, que es exactamente
+// cuando se necesitan.
+//
+// POR QUÉ `EDITAR` Y NO `CREAR`
+//
+// El ítem de la cola ya existe; esto registra qué le respondió el RNDC. Es la
+// misma distinción que en la evaluación de un ítem de auditoría.
+router.post("/rndc/:id/result", requirePerm(M, "EDITAR"), guard((req, res) => {
+  const b = req.body || {};
+  const r = ct.markRndcResult({
+    queueId: Number(req.params.id),
+    success: b.success === true || b.success === "true",
+    radicationNo: b.radication_no ?? b.radicationNo ?? null,
+    errorCode: b.error_code ?? b.errorCode ?? null,
+    errorMessage: b.error_message ?? b.errorMessage ?? null,
+    // El id del usuario acota el UPDATE sobre el despacho a su organización.
+    userId: req.user.id,
+  });
+  if (r.ok) {
+    audit(req, "CT_RNDC_RESULTADO", "ct_rndc_queue", req.params.id,
+      { status: r.status, error_kind: r.error_kind ?? null,
+        radicado: r.radication_no ?? null });
+  }
+  send(res, r);
+}));
+
+// Lo que falta por radicar y lo que quedó rechazado, que es la pregunta que
+// hace quien tiene que ponerse al día con el RNDC. Sin esto la pantalla solo
+// podía mostrar los últimos 200 de todo revueltos.
+router.get("/rndc/pendientes", requirePerm(M, "VER"), guard((req, res) => {
+  // ─── EL ALCANCE SE ACOTA POR QUIEN CREÓ EL DESPACHO ────────────────────────
+  //
+  // `ct_dispatches` no tiene columna de organización —es deuda de la Fase 5 del
+  // alcance— así que la empresa se deduce de quién lo creó, que es la misma
+  // técnica que `services/entityCreate.js` ya usa para el aviso de placa
+  // duplicada, con su motivo escrito allá.
+  //
+  // POR QUÉ ME TOMÉ EL TRABAJO EN VEZ DE SUBIR EL TRINQUETE
+  //
+  // Mi primera versión hacía `LEFT JOIN ct_dispatches` sin mirar el alcance, y
+  // el detector de deuda heredada la cazó: la deuda subía de 63 a 65. Subir ese
+  // número es la salida fácil y es la que vuelve inútil al detector: un
+  // trinquete que cede cada vez que estorba no protege nada.
+  //
+  // Y acá importa de verdad: la cola del RNDC trae la placa, el conductor y el
+  // flete de cada despacho. Es la operación de una empresa del grupo, y la
+  // pantalla que va a consumir esto es «qué me falta por radicar».
+  const alcance = tenant.scope(req.user);
+  if (!alcance.ok) {
+    return res.status(403).json({ ok: false, error: alcance.error, detail: alcance.detail });
+  }
+
+  const porEstado = (estado) => db.prepare(
+    `SELECT q.*, d.dispatch_code FROM ct_rndc_queue q
+       LEFT JOIN ct_dispatches d ON d.id = q.dispatch_id
+       LEFT JOIN users u ON u.id = d.created_by
+      WHERE q.status = ?
+        AND (${alcance.crossOrg ? "1=1" : "u.organization_id IS ?"})
+      ORDER BY q.id`)
+    .all(...(alcance.crossOrg ? [estado] : [estado, alcance.organizationId ?? null]));
+  res.json({ ok: true,
+    pendientes: porEstado("PENDIENTE"),
+    // Un RECHAZADO no se reintenta solo: es un error de validación y alguien
+    // tiene que corregir el dato. Van aparte justamente para que no se
+    // confundan con los que sí se van a reintentar.
+    rechazados: porEstado("RECHAZADO") });
 }));
 
 module.exports = router;

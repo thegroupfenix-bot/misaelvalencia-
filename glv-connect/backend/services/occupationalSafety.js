@@ -223,27 +223,28 @@ function nextCode(prefix, table, column) {
 
 // ─── Firma electrónica ───────────────────────────────────────────────────────
 
-function signDocument({ entityType, entityId, signerRole, signerName, signerDocument,
-                        signerPosition, userId, method, strokeRef, documentHash,
-                        templateVersion, latitude, longitude, gpsAccuracy, deviceInfo, ip }) {
-  if (!entityType || !entityId) return { ok: false, error: "ENTITY_REQUIRED" };
-  if (!signerName)     return { ok: false, error: "SIGNER_NAME_REQUIRED" };
-  if (!signerRole)     return { ok: false, error: "SIGNER_ROLE_REQUIRED" };
-  if (!documentHash)   return { ok: false, error: "DOCUMENT_HASH_REQUIRED",
-                                detail: "Sin resumen del documento la firma no detecta alteración." };
-
-  const info = db.prepare(`INSERT INTO sig_signatures
-    (entity_type, entity_id, signer_role, signer_name, signer_document, signer_position,
-     user_id, method, stroke_ref, document_hash, template_version,
-     latitude, longitude, gps_accuracy, device_info, ip)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-    entityType, entityId, signerRole, signerName, signerDocument ?? null,
-    signerPosition ?? null, userId ?? null, method || "TRAZO_TABLET", strokeRef ?? null,
-    documentHash, templateVersion ?? null, latitude ?? null, longitude ?? null,
-    gpsAccuracy ?? null, deviceInfo ?? null, ip ?? null);
-  return { ok: true, id: info.lastInsertRowid };
-}
-
+// ─── GOS-51 · Acá vivía `signDocument`, y se borró ──────────────────────────
+//
+// Era el firmante VIEJO, con el defecto que GOS-38 cerró adentro: recibía
+// `signerName` y `signerRole` TAL COMO VENÍAN del cuerpo de la petición, y
+// `userId` era opcional. Con eso cualquiera firmaba un permiso de trabajo en
+// alturas como «Juan Pérez, DIRECTOR» sin ser Juan Pérez ni director, y en un
+// permiso de alturas la firma es lo único que separa a alguien de subirse a un
+// andamio.
+//
+// GOS-38 arregló el camino REAL —`routes/sst.js` llama a `firmas.firmar`, que
+// lee la identidad de la base por el id del usuario autenticado y exige volver
+// a escribir la contraseña— y dejó esta función exportada, sin ruta, y con dos
+// pruebas que la ejercitaban. O sea: código muerto con el defecto dentro, y
+// «probado», que es lo que lo hacía parecer vivo.
+//
+// Lo encontró `tests/servicio-sin-camino.test.js`, que busca funciones
+// exportadas que solo las pruebas alcanzan. Es la misma forma del `VIGENTE`
+// muerto que se borró en `services/authority.js`: un fragmento sin usar con el
+// defecto adentro es lo que el próximo copia y pega.
+//
+// Se borra en vez de dejarse: mientras esté exportada, montarle una ruta
+// reintroduce el agujero en una línea.
 function signaturesOf(entityType, entityId) {
   return db.prepare(`SELECT id, signer_role, signer_name, signer_document, signer_position,
     method, signed_at, latitude, longitude FROM sig_signatures
@@ -254,5 +255,5 @@ module.exports = {
   PERMIT_TYPES, EXAM_TYPES, PHVA,
   gtc45, permitStatus, validatePermit,
   computeIndicators, planProgress, assessmentScore, upcomingExpirations,
-  nextCode, signDocument, signaturesOf,
+  nextCode, signaturesOf,
 };

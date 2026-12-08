@@ -209,3 +209,58 @@ test("lo que entra por el sitio público queda atribuido a la organización prop
     "tiene que revisar. Pase organizationId: organizacionPropia().\n\n  " +
     sinAtribuir.join("\n  "));
 });
+
+test("el operador de plataforma SÍ ve la bitácora de todo el grupo", () => {
+  // GOS-51 · Un defecto MÍO, de GOS-47, encontrado dos commits después.
+  //
+  // El filtro preguntaba por `alcance.platformOperator`, y `scope` no devuelve
+  // esa clave: devuelve `crossOrg`. `platformOperator` la devuelve
+  // `organizationOf`, que es otra función del mismo archivo.
+  //
+  // El efecto era silencioso y al revés de lo que se ve a simple vista: el
+  // operador de plataforma —el único que SÍ puede cruzar la frontera— quedaba
+  // acotado a su propia empresa, y por tanto era el único que NO podía auditar
+  // el grupo completo. Que es exactamente su trabajo.
+  //
+  // Ninguna de las pruebas de GOS-47 lo cazó, porque todas ejercitaban el
+  // filtro por empresa —el defecto que estaba cerrando— y ninguna el camino del
+  // operador. Lo encontré cuando el mismo error hizo que un operador de
+  // plataforma no pudiera crear una empresa en otro archivo.
+  //
+  // La lección: cuando una guarda tiene dos ramas, probar una sola deja la otra
+  // sin medir, y la que se olvida suele ser la del caso excepcional.
+  const db = require("../db/database");
+  const tenant = require("../services/tenantScope");
+  const { bitacora } = require("../routes/_helpers");
+
+  const orgA = db.prepare("SELECT id FROM organizations WHERE code = 'GLV'").get().id;
+  let orgB = db.prepare("SELECT id FROM organizations WHERE id != ? LIMIT 1").get(orgA)?.id;
+  if (!orgB) {
+    orgB = db.prepare(
+      "INSERT INTO organizations (code, name) VALUES ('OPPL', 'Empresa B operador')")
+      .run().lastInsertRowid;
+  }
+
+  const operador = db.prepare(`INSERT INTO users
+    (username, password, role, name, email, active, organization_id, platform_operator)
+    VALUES ('bit_operador','x','SUPER_ADMIN','bit_operador','bit_op@t.glv',1,?,1)`)
+    .run(orgA).lastInsertRowid;
+  const quien = { id: operador, username: "bit_operador", role: "SUPER_ADMIN" };
+
+  const deB = db.prepare(`INSERT INTO users
+    (username, password, role, name, email, active, organization_id)
+    VALUES ('bit_de_b','x','AUDIT','bit_de_b','bit_de_b@t.glv',1,?)`)
+    .run(orgB).lastInsertRowid;
+
+  bitacora({ user: { id: deB } }, { action: "SOLO_DE_B_OPERADOR", docId: "B-1" });
+
+  const alcance = tenant.scope(quien);
+  assert.equal(alcance.ok, true, JSON.stringify(alcance));
+  assert.equal(alcance.crossOrg, true,
+    "scope devuelve crossOrg, NO platformOperator: confundirlas fue el defecto");
+
+  // Con `crossOrg` el visor no pone condición de organización, así que ve todo.
+  const visibles = db.prepare("SELECT action FROM audit_log").all().map(r => r.action);
+  assert.ok(visibles.includes("SOLO_DE_B_OPERADOR"),
+    "el operador de plataforma tiene que poder auditar el grupo completo: es su trabajo");
+});

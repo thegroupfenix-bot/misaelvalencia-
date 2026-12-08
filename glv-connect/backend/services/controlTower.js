@@ -4,6 +4,7 @@
 const crypto = require("node:crypto");
 const db = require("../db/database");
 const cifras = require("../utils/cifras");
+const listas = require("../utils/listas");
 
 // Recorrido del despacho. Los estados bloqueantes impiden avanzar sin cumplir
 // su condición: sin estudio de seguridad aprobado no se carga, y sin remesas
@@ -354,8 +355,31 @@ function advancesByCarrier() {
 
 // Se persiste antes de enviar y se reintenta. Un error de red se reintenta;
 // uno de validación necesita que alguien corrija.
-function enqueueRndc({ dispatchId, processId, processName, payload }) {
+// GOS-51 · Qué documento del RNDC es un envío.
+//
+// La columna del despacho donde va el radicado depende de esto, y no se deduce
+// del número de proceso: la numeración la fija el Ministerio de Transporte y
+// cambia, y un número que yo recuerde no es una fuente. Este repositorio ya
+// tiene anotado un defecto por escribir un número legal sin citarlo.
+//
+// OTRO existe para los procesos que no llenan ninguna de las dos columnas del
+// despacho —cumplimientos, novedades, terceros—: el radicado queda en la cola,
+// que es donde corresponde, y nada se inventa.
+const RNDC_DOCUMENTS = ["REMESA", "MANIFIESTO", "OTRO"];
+
+// A qué columna del despacho va el radicado de cada documento.
+const COLUMNA_DE_RADICADO = { REMESA: "rndc_remesa", MANIFIESTO: "rndc_manifiesto" };
+
+function enqueueRndc({ dispatchId, processId, processName, payload, documentKind }) {
   if (!processId) return { ok: false, error: "PROCESS_REQUIRED" };
+
+  // No es requerido: la cola ya existía sin este dato y hay filas sin él. Lo
+  // que SÍ se hace es rechazar un valor que no sea de la lista, porque un
+  // documento mal declarado escribiría el radicado en la columna equivocada,
+  // y un manifiesto radicado anotado como remesa es peor que no anotarlo.
+  const doc = listas.valorDeLista(documentKind, RNDC_DOCUMENTS, "document_kind");
+  if (!doc.ok) return doc;
+
   const body = typeof payload === "string" ? payload : JSON.stringify(payload ?? {});
   const key = crypto.createHash("sha256")
     .update(`${dispatchId ?? "s"}:${processId}:${body}`).digest("hex");
@@ -363,22 +387,111 @@ function enqueueRndc({ dispatchId, processId, processName, payload }) {
   if (existing) return { ok: true, id: existing.id, duplicate: true, status: existing.status };
 
   const info = db.prepare(`INSERT INTO ct_rndc_queue
-    (dispatch_id, process_id, process_name, payload, idempotency_key)
-    VALUES (?,?,?,?,?)`).run(dispatchId ?? null, processId, processName ?? null, body, key);
-  return { ok: true, id: info.lastInsertRowid, duplicate: false };
+    (dispatch_id, process_id, process_name, payload, idempotency_key, document_kind)
+    VALUES (?,?,?,?,?,?)`).run(dispatchId ?? null, processId, processName ?? null,
+                               body, key, doc.value);
+  return { ok: true, id: info.lastInsertRowid, duplicate: false,
+    // Sin el documento declarado, el radicado no va a poder llegar al
+    // despacho. Se avisa al encolar y no al radicar, que es cuando ya no se
+    // puede corregir sin rehacer el envío.
+    ...(doc.value ? {} : { aviso:
+      "Este envío no dice qué documento del RNDC es, así que cuando se radique " +
+      "el número va a quedar solo en la cola y no en el despacho. Declare " +
+      `document_kind: ${RNDC_DOCUMENTS.join(", ")}.` }) };
 }
 
 const TRANSIENT_ERRORS = ["TIMEOUT", "CONEXION", "SERVICIO_NO_DISPONIBLE", "HTTP_5XX"];
 
-function markRndcResult({ queueId, success, radicationNo, errorCode, errorMessage }) {
+function markRndcResult({ queueId, success, radicationNo, errorCode, errorMessage,
+                          userId = null }) {
   const q = db.prepare("SELECT * FROM ct_rndc_queue WHERE id = ?").get(queueId);
   if (!q) return { ok: false, error: "QUEUE_ITEM_NOT_FOUND" };
+
+  // GOS-51 · Una radicación aceptada no se vuelve a marcar.
+  //
+  // Sin esto, llamar dos veces con éxito —un reintento del operador, un
+  // conector que no vio la primera respuesta— sobreescribiría el radicado con
+  // otro número y subiría `attempts`. El radicado del RNDC es el número con el
+  // que el transportador responde ante una autoridad en carretera: el primero
+  // que llegó es el bueno.
+  if (q.status === "ACEPTADO" && q.radication_no) {
+    return { ok: false, error: "YA_RADICADO", status: "ACEPTADO",
+             radication_no: q.radication_no,
+             detail: `Este envío ya quedó radicado con el número ` +
+                     `${q.radication_no}. Si el RNDC devolvió otro, es un envío ` +
+                     `distinto y hay que encolarlo aparte.` };
+  }
 
   if (success) {
     db.prepare(`UPDATE ct_rndc_queue SET status = 'ACEPTADO', radication_no = ?,
       attempts = attempts + 1, last_attempt_at = datetime('now') WHERE id = ?`)
       .run(radicationNo ?? null, queueId);
-    return { ok: true, status: "ACEPTADO", radication_no: radicationNo };
+
+    // ─── El radicado llega al DESPACHO, que es donde se consulta ──────────
+    //
+    // EL DEFECTO QUE ESTO CIERRA
+    //
+    // `ct_dispatches.rndc_remesa` y `rndc_manifiesto` no las escribía nadie, y
+    // la pantalla SÍ las muestra: `ModulePanels.jsx` imprime «Remesa RNDC» y
+    // «Manifiesto RNDC» en la ficha del despacho. Dos campos que nunca podían
+    // tener valor.
+    //
+    // Y no es cosmético: el número de la remesa y el del manifiesto son con lo
+    // que el conductor responde en un puesto de control. Si el sistema no los
+    // tiene, nadie los puede consultar cuando el conductor llama desde la
+    // carretera, que es justo el momento en que se necesitan.
+    // EL UPDATE VA ACOTADO POR ORGANIZACIÓN, Y NO ES CEREMONIA
+    //
+    // `ct_dispatches` no tiene columna de organización —deuda de la Fase 5— así
+    // que la empresa se deduce de quién creó el despacho, igual que en
+    // `entityCreate` para el aviso de placa duplicada.
+    //
+    // Sin esto, un `dispatch_id` en la cola apuntando al despacho de otra
+    // empresa —un dato mal copiado, una fila heredada de antes del alcance—
+    // escribiría el radicado en el despacho ajeno. Y un radicado del RNDC en el
+    // despacho equivocado es peor que ninguno: el conductor daría un número que
+    // no corresponde a su carga en un puesto de control.
+    //
+    // Es la misma técnica que GOS-41 usó para el evento de caja, y por la misma
+    // razón: me negué a subir el trinquete de deuda heredada y preferí acotar la
+    // escritura. Un trinquete que cede cada vez que estorba no protege nada.
+    //
+    // `userId` opcional: cuando no se sabe quién actúa —una tarea del sistema—
+    // no se escribe en el despacho y se dice por qué, en vez de escribir sin
+    // comprobar.
+    const columna = COLUMNA_DE_RADICADO[q.document_kind];
+    let enElDespacho = false;
+    if (columna && q.dispatch_id && radicationNo && userId) {
+      const hecho = db.prepare(
+        `UPDATE ct_dispatches SET ${columna} = ?
+          WHERE id = ?
+            AND created_by IN (
+              SELECT id FROM users
+               WHERE organization_id IS (SELECT organization_id FROM users WHERE id = ?))`)
+        .run(radicationNo, q.dispatch_id, userId);
+      enElDespacho = hecho.changes > 0;
+    }
+
+    const salida = { ok: true, status: "ACEPTADO", radication_no: radicationNo,
+                     en_el_despacho: enElDespacho };
+    if (!enElDespacho) {
+      // Se dice POR QUÉ no llegó, que son tres razones distintas y cada una se
+      // arregla de forma distinta.
+      salida.aviso = !radicationNo
+        ? "Radicación aceptada SIN número. El RNDC siempre devuelve uno: si no " +
+          "llegó, la radicación no está confirmada y el despacho queda sin con " +
+          "qué responder en un puesto de control."
+        : !q.dispatch_id
+        ? "Radicado guardado en la cola. Este envío no está ligado a ningún " +
+          "despacho, así que no hay dónde anotarlo."
+        : !userId
+        ? "Radicado guardado en la cola. No se sabe quién registra el resultado, " +
+          "así que no se escribe en el despacho sin comprobar de qué empresa es."
+        : `Radicado guardado en la cola. Este envío está declarado como ` +
+          `${q.document_kind || "sin documento"}, y solo REMESA y MANIFIESTO ` +
+          `tienen columna en el despacho.`;
+    }
+    return salida;
   }
 
   const kind = TRANSIENT_ERRORS.includes(String(errorCode || "").toUpperCase())
@@ -406,7 +519,7 @@ function nextCode(prefix, table, column) {
 module.exports = {
   ESTADOS_TERMINALES,
   TRANSITIONS, STATE_STAMP, ISSUE_TYPES, ALERT_TYPES, EVENT_SOURCES,
-  ADVANCE_CONCEPTS, MAX_LOADING_HOURS, TRANSIENT_ERRORS,
+  ADVANCE_CONCEPTS, MAX_LOADING_HOURS, TRANSIENT_ERRORS, RNDC_DOCUMENTS,
   canTransition, transition, recordWeights, hoursBetween,
   protestDeadline, evaluateIssue, operationTimes, checkFreightFloor,
   advanceBalance, advancesByCarrier, enqueueRndc, markRndcResult,
