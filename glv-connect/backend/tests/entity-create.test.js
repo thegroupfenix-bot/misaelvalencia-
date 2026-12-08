@@ -216,8 +216,23 @@ test("se crean documento, auditoría y hallazgo", () => {
   assert.equal(a.ok, true, JSON.stringify(a));
   assert.match(a.audit_code, /^AUD-\d{4}-\d{5}$/);
 
+  // GOS-50 · Decía `finding_type: "NO_CONFORMIDAD"`, que NO está en
+  // `FINDING_TYPES` —NC_MAYOR, NC_MENOR, OBSERVACION, OPORTUNIDAD, FORTALEZA—.
+  //
+  // Pasaba porque nadie validaba contra esa lista: estaba declarada, exportada
+  // y sin un solo `.includes` en todo el sistema, y la columna no tiene CHECK.
+  //
+  // Acá el tipo no es una etiqueta, es la GRAVEDAD, y es la escala de ISO
+  // 19011: una NC_MAYOR obliga a acción correctiva con plazo y verificación de
+  // eficacia; una OBSERVACION no. «NO_CONFORMIDAD» sin grado no existe en esa
+  // escala, así que el hallazgo quedaba sin gravedad y por tanto sin la
+  // obligación que le correspondía, en un módulo cuya razón de ser es
+  // demostrarle a un auditor externo que los hallazgos se cierran.
+  //
+  // Se usa NC_MENOR, que es el grado más bajo de no conformidad: ante la duda,
+  // el sistema no sube la gravedad de algo que nadie graduó.
   const h = ec.createFinding({ description: "No se evidencia evaluación de proveedores",
-    finding_type: "NO_CONFORMIDAD", audit_id: a.id, due_date: "2027-03-01" }, USER);
+    finding_type: "NC_MENOR", audit_id: a.id, due_date: "2027-03-01" }, USER);
   assert.equal(h.ok, true, JSON.stringify(h));
   assert.match(h.finding_code, /^HAL-\d{4}-\d{5}$/);
 });

@@ -7,6 +7,7 @@
 
 const db = require("../db/database");
 const fecha = require("../utils/fechaLocal");
+const listas = require("../utils/listas");
 
 const NORMS = ["SGSST", "ISO9001", "BASC"];
 const NORM_LABEL = {
@@ -150,6 +151,95 @@ function auditSummary(auditId) {
   };
 }
 
+// ─── GOS-50 · Responder la lista de verificación ─────────────────────────────
+//
+// EL DEFECTO
+//
+// `buildChecklist` generaba los ítems y `auditSummary` está escrito completo
+// para reportar CONFORME, NO_CONFORME, OBSERVACION, NO_APLICA, los pendientes y
+// un porcentaje de cumplimiento por norma. Pero NADIE escribía
+// `mg_audit_items.result`: `grep` sobre rutas y servicios no daba un solo
+// UPDATE de esa tabla.
+//
+// Así que todo ítem quedaba `pendiente` para siempre y `cumplimiento_pct` era
+// `null` invariablemente. Seis columnas sin escritor: `result`,
+// `evidence_found`, `note`, `evaluated_at`, `evaluated_by` y `evidence_asked`.
+//
+// En otras palabras: el módulo generaba la lista de verificación de una
+// auditoría y no había forma de RESPONDERLA. La razón de ser de este módulo es
+// demostrarle a un auditor externo que los requisitos se cumplen, y el
+// cumplimiento no se podía registrar.
+//
+// Es la clase que se repitió todo el proyecto: el lector completo y bien
+// escrito, el escritor inexistente. La misma forma que `evaluateIssue`
+// calculando un plazo de reclamo que no se guardaba, que `markRndcResult` sin
+// ruta, y que los catorce soportes que exigían firma sin tipo firmable.
+//
+// POR QUÉ `NO_CONFORME` AVISA Y NO CREA EL HALLAZGO SOLO
+//
+// Una no conformidad de auditoría tiene que quedar como hallazgo con acción
+// correctiva: eso lo pide la norma. Pero crear el hallazgo automáticamente es
+// una decisión de diseño que nadie me pidió —quién queda responsable, con qué
+// plazo, con qué descripción— y un hallazgo creado por la máquina sin
+// responsable es un hallazgo que nadie cierra.
+//
+// Así que se devuelve el aviso con el `audit_id` para que la pantalla lo
+// prellene, y la persona lo levanta. Es la misma disciplina del resto del
+// sistema: el aviso obliga a decidir, no decide.
+function evaluarItem({ itemId, result, evidenceFound = null, note = null }, userId = null) {
+  const item = db.prepare("SELECT * FROM mg_audit_items WHERE id = ?").get(itemId);
+  if (!item) return { ok: false, error: "ITEM_NO_EXISTE", item_id: itemId };
+
+  const r = listas.valorDeLista(result, RESULTS, "result", { requerido: true });
+  if (!r.ok) return r;
+
+  const auditoria = db.prepare("SELECT id, status FROM mg_audits WHERE id = ?")
+    .get(item.audit_id);
+  if (auditoria?.status === "CERRADA") {
+    return { ok: false, error: "AUDITORIA_CERRADA",
+             detail: "La auditoría ya está cerrada. Un resultado que cambia " +
+                     "después del cierre deja el informe firmado diciendo otra " +
+                     "cosa que el sistema." };
+  }
+
+  // NO_CONFORME exige decir qué se buscó y no se encontró. Una no conformidad
+  // sin evidencia de qué falló no se puede corregir ni discutir.
+  if (r.value === "NO_CONFORME" && !evidenceFound && !note) {
+    return { ok: false, error: "EVIDENCIA_REQUERIDA",
+             detail: "Una no conformidad tiene que decir qué se buscó y qué se " +
+                     "encontró, o queda sin con qué sustentarla ante el auditado." };
+  }
+
+  db.prepare(`UPDATE mg_audit_items
+     SET result = ?, evidence_found = ?, note = ?,
+         evaluated_at = ?, evaluated_by = ?
+   WHERE id = ?`)
+    .run(r.value, evidenceFound, note, fecha.ahora(), userId, itemId);
+
+  const salida = { ok: true, id: itemId, result: r.value, audit_id: item.audit_id };
+
+  if (r.value === "NO_CONFORME") {
+    salida.aviso = "No conformidad registrada. Tiene que quedar como hallazgo " +
+                   "con responsable, plazo y verificación de eficacia; el " +
+                   "resultado del ítem por sí solo no obliga a nadie a nada.";
+    salida.levantar_hallazgo = { audit_id: item.audit_id,
+                                 requirement_id: item.requirement_id,
+                                 finding_type: "NC_MENOR" };
+  }
+  return salida;
+}
+
+// Lo que falta por responder de una auditoría, para que la pantalla lo muestre
+// y quien la cierre sepa qué queda. No bloquea el cierre: eso es una regla que
+// no me dieron, y avisar es lo que deja decidir.
+function itemsPendientes(auditId) {
+  return db.prepare(`SELECT i.id, i.question, r.norm, r.clause
+     FROM mg_audit_items i
+     LEFT JOIN mg_requirements r ON r.id = i.requirement_id
+    WHERE i.audit_id = ? AND i.result IS NULL
+    ORDER BY r.norm, r.clause`).all(auditId);
+}
+
 // ─── Hallazgos ───────────────────────────────────────────────────────────────
 
 // Un hallazgo no se cierra sin causa raíz, acción y verificación de eficacia.
@@ -250,4 +340,5 @@ module.exports = {
   buildChecklist, auditSummary,
   closeFinding, findingsOverview,
   recordIndicator, trainingCoverage,
+  evaluarItem, itemsPendientes,
 };

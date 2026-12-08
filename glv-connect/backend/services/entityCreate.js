@@ -71,6 +71,12 @@ function faltantes(body, campos) {
 // acá y el pesaje, que no pasa por estas altas, leía con `Number()` directo.
 // Se sigue reexportando porque nueve altas y sus pruebas lo nombran desde acá.
 const { numeroAmbiguo } = require("../utils/cifras");
+// GOS-50 · Las listas de valores permitidos viven en los servicios que las
+// declaran; acá se usan para validar. No hay ciclo: controlTower y
+// managementCore no importan este archivo.
+const listas = require("../utils/listas");
+const CT = require("./controlTower");
+const MG = require("./managementCore");
 
 // Un número que debe ser positivo. Devuelve el error, no el valor, para que
 // quien llama decida.
@@ -195,6 +201,36 @@ function createAdvance(b = {}, userId = null) {
   const falta = faltantes(b, ["carrier_name", "freight_value", "advance_value"]);
   if (falta) return falta;
 
+  // GOS-50 · El concepto se comprueba contra `ADVANCE_CONCEPTS`, que también
+  // estaba declarada y sin usar.
+  //
+  // COMBUSTIBLE, PEAJES y VIATICOS se legalizan con soportes distintos, y
+  // «OTROS» existe justamente para lo que no cabe en los tres. Un concepto
+  // inventado se saltaba esa decisión: el anticipo quedaba sin saber con qué
+  // papel se legaliza, y la legalización es lo que cierra el anticipo.
+  //
+  // AVISA EN VEZ DE RECHAZAR, Y ESO LO DECIDIÓ UNA PRUEBA QUE SE PUSO ROJA
+  //
+  // Mi primera versión rechazaba, y rompió siete pruebas que crean un anticipo
+  // con `concept: "Flete"`. Las pruebas no estaban mal: esta tabla tiene
+  // `freight_value`, `advance_value` y un porcentaje, o sea que su estructura
+  // entera describe un anticipo MEDIDO CONTRA EL FLETE, que es la forma más
+  // común del anticipo al transportador en Colombia. La lista declarada
+  // —COMBUSTIBLE, PEAJES, VIATICOS— son gastos del conductor, que es otra cosa.
+  //
+  // La lista y la estructura de la tabla se contradicen, y cuál tiene razón es
+  // una decisión contable: determina con qué soporte se legaliza cada concepto.
+  // No me la dieron, así que no la invento.
+  //
+  // Rechazar habría frenado un camión por un dato de clasificación. Avisar
+  // deja pasar la operación y pone el dato frente a quien lo tiene que revisar.
+  // Cuando el dueño confirme la lista, `avisa` se cambia por `requerido`.
+  const concepto = listas.valorDeLista(b.concept, CT.ADVANCE_CONCEPTS, "concept",
+    { avisa: true, porOmision: "OTROS" });
+  if (!concepto.ok) return concepto;
+  b = { ...b, concept: concepto.value ?? "OTROS" };
+  const avisoConcepto = concepto.aviso || null;
+
   for (const c of ["freight_value", "advance_value"]) {
     const e = positivo(b, c, { requerido: true });
     if (e) return e;
@@ -269,12 +305,31 @@ function createAdvance(b = {}, userId = null) {
     beneficiary: b.beneficiary, requested_at: new Date().toISOString(),
     status: "SOLICITADO", created_by: userId });
 
-  return { ok: true, id: info.lastInsertRowid, advance_code: code };
+  // El aviso del concepto viaja en la respuesta. Un aviso que el servicio
+  // calcula y no devuelve es un aviso que nadie ve, que es la clase de defecto
+  // que este sistema ya cerró cuatro veces.
+  return { ok: true, id: info.lastInsertRowid, advance_code: code,
+           ...(avisoConcepto ? { aviso: avisoConcepto } : {}) };
 }
 
 function createIssue(b = {}, userId = null) {
   const falta = faltantes(b, ["dispatch_id", "issue_type", "detected_at"]);
   if (falta) return falta;
+
+  // GOS-50 · El tipo se comprueba contra `ISSUE_TYPES`, que estaba declarada,
+  // exportada y sin usar: `grep "ISSUE_TYPES.includes("` daba cero en todo el
+  // sistema, y la columna tampoco tiene CHECK. Esta función validaba con esmero
+  // las fechas, los positivos y la existencia del despacho, y no miraba el tipo.
+  //
+  // El tipo es lo que DECIDE la regla: FALTANTE se compara contra la tolerancia
+  // de merma, AVERIA va contra el seguro, SAQUEO es un hecho punible. Un tipo
+  // inventado se guardaba, no disparaba nada, y no aparecía en ningún conteo
+  // del tablero porque los conteos agrupan por los tipos conocidos: la novedad
+  // existía y era invisible.
+  const tipo = listas.valorDeLista(b.issue_type, CT.ISSUE_TYPES, "issue_type",
+    { requerido: true });
+  if (!tipo.ok) return tipo;
+  b = { ...b, issue_type: tipo.value };
 
   for (const c of ["detected_at", "delivered_at"]) {
     const e = fechaValida(b, c);
@@ -593,6 +648,22 @@ function createFinding(b = {}, userId = null) {
   if (falta) return falta;
   const e = fechaValida(b, "due_date");
   if (e) return e;
+
+  // GOS-50 · El tipo de hallazgo se comprueba contra `FINDING_TYPES`, que
+  // estaba declarada y sin usar.
+  //
+  // Acá el tipo no es una etiqueta: es la GRAVEDAD. Una NC_MAYOR obliga a
+  // acción correctiva con plazo y verificación de eficacia; una OBSERVACION no.
+  // Un tipo inventado dejaba el hallazgo sin gravedad, y por tanto sin la
+  // obligación que le correspondía, en un módulo cuya razón de ser es demostrar
+  // ante un auditor externo que los hallazgos se cierran.
+  //
+  // Por omisión OBSERVACION, que es el grado más bajo: si alguien no declara la
+  // gravedad, el sistema no se la inventa hacia arriba ni la deja en blanco.
+  const tipo = listas.valorDeLista(b.finding_type, MG.FINDING_TYPES, "finding_type",
+    { porOmision: "OBSERVACION" });
+  if (!tipo.ok) return tipo;
+  b = { ...b, finding_type: tipo.value };
 
   const code = nextCode("mg_findings", "finding_code", "HAL");
   const info = insertar("mg_findings", {

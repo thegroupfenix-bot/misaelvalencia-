@@ -384,7 +384,7 @@ describe("fechas invertidas entre dos casillas", () => {
   test("REPARADO: un hallazgo con fecha de cierre vencida entra, pero avisa", async () => {
     const r = await call("POST", "/management/findings", { token: ADMIN.token, body: {
       description: "Falta el registro de calibración de la báscula 3",
-      finding_type: "NO_CONFORMIDAD", due_date: "2019-01-01" }});
+      finding_type: "NC_MENOR" /* GOS-50: NO_CONFORMIDAD no está en FINDING_TYPES; es la escala de ISO 19011 */, due_date: "2019-01-01" }});
 
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.ok(r.body.aviso, "tiene que avisar");

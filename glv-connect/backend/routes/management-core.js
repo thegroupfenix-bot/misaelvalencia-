@@ -62,6 +62,96 @@ router.post("/audits/:id/checklist", requirePerm(M, "CREAR"), guard((req, res) =
   send(res, r);
 }));
 
+// ─── GOS-50 · Las listas cerradas las sirve el servidor ─────────────────────
+//
+// EL DEFECTO, QUE ES EL PEOR DE ESTE LOTE
+//
+// El desplegable de «Tipo» del formulario de hallazgos estaba escrito a mano en
+// `frontend/src/components/ModulePanels.jsx`:
+//
+//   ["NO_CONFORMIDAD", "OBSERVACION", "OPORTUNIDAD_MEJORA"]
+//
+// Y la lista del servidor es:
+//
+//   ["NC_MAYOR", "NC_MENOR", "OBSERVACION", "OPORTUNIDAD", "FORTALEZA"]
+//
+// DOS DE LAS TRES OPCIONES DE LA PANTALLA NO EXISTEN EN EL SERVIDOR. Y como
+// nadie validaba contra la lista —estaba declarada, exportada, sin un solo
+// `.includes` en el sistema, y la columna sin CHECK— se guardaban en silencio.
+//
+// O sea que dos tercios de los hallazgos creados desde la pantalla quedaban sin
+// gravedad reconocida: no disparaban la obligación de acción correctiva que una
+// NC_MAYOR tiene, y no entraban en ningún conteo de `findingsOverview`, que
+// agrupa por esta columna. El hallazgo existía y era invisible para el informe.
+//
+// Lo descubrí porque mi validación rompió una prueba, busqué el valor en el
+// repositorio y apareció en el frontend.
+//
+// POR QUÉ SE SIRVE Y NO SE CORRIGE LA COPIA
+//
+// Corregir las tres cadenas del frontend arregla HOY y deja la divergencia
+// posible mañana: son dos listas, y dos listas se separan. Es el mismo problema
+// que las siete copias de la condición de vigencia.
+//
+// Sirviéndola, la pantalla no puede ofrecer un valor que el servidor rechace,
+// porque no tiene de dónde inventarlo. Y sigue el patrón que este sistema ya
+// usa en `routes/clients.js` con `/catalog/countries`.
+router.get("/catalogs", requirePerm(M, "VER"), guard((_req, res) => {
+  res.json({ ok: true,
+    finding_types: mc.FINDING_TYPES,
+    results: mc.RESULTS,
+    norms: mc.NORMS,
+    norm_labels: mc.NORM_LABEL });
+}));
+
+// ─── GOS-50 · Responder la lista de verificación ─────────────────────────────
+//
+// Estas tres rutas no existían, y sin ellas el módulo generaba la lista de
+// verificación de una auditoría y NO HABÍA FORMA DE RESPONDERLA.
+//
+// `auditSummary` está escrito completo para reportar conformidad, no
+// conformidad, observaciones y un porcentaje de cumplimiento por norma. Como
+// nadie escribía `mg_audit_items.result`, todo salía siempre «pendiente» y el
+// porcentaje siempre `null`. El lector construido, el escritor inexistente: la
+// misma clase que los catorce soportes que exigían firma sin tipo firmable y
+// que `markRndcResult` sin ruta.
+//
+// LAS RUTAS VAN ANTES DE `/audits/:id/...`? NO, Y HAY QUE DECIR POR QUÉ
+//
+// `/audit-items/...` no choca con `/audits/:id` porque el primer segmento es
+// distinto, así que el orden no importa acá. Lo anoto porque en este archivo YA
+// pasó dos veces que una ruta literal quedara tapada por una con parámetro, y
+// `tests/rutas-tapadas.test.js` existe por eso.
+
+// La lista con lo que falta por responder. Es lo que la pantalla necesita para
+// mostrar la lista de verificación, y no existía ninguna forma de leerla.
+router.get("/audits/:id/items", requirePerm(M, "VER"), guard((req, res) => {
+  const auditId = Number(req.params.id);
+  res.json({ ok: true,
+    pendientes: mc.itemsPendientes(auditId),
+    total: db.prepare("SELECT COUNT(*) c FROM mg_audit_items WHERE audit_id = ?")
+             .get(auditId).c });
+}));
+
+// EDITAR y no CREAR: el ítem ya existe, lo creó el generador de la lista. Lo
+// que esto hace es responderlo.
+router.post("/audit-items/:id/evaluate", requirePerm(M, "EDITAR"), guard((req, res) => {
+  const r = mc.evaluarItem({
+    itemId: Number(req.params.id),
+    result: req.body?.result,
+    evidenceFound: req.body?.evidence_found ?? null,
+    note: req.body?.note ?? null,
+  }, req.user.id);
+  if (r.ok) {
+    // El resultado SÍ entra en la bitácora: es el dictamen de cumplimiento de
+    // un requisito, y es lo que un auditor externo va a querer rastrear. No
+    // entra la evidencia, que puede nombrar a personas.
+    audit(req, "MG_ITEM_EVALUADO", "mg_audit_items", req.params.id,
+      { result: r.result, audit_id: r.audit_id });
+  }
+  send(res, r);
+}));
+
 // ─── Hallazgos ───────────────────────────────────────────────────────────────
 // GOS-43 · El LISTADO de hallazgos no existía: solo el resumen con los conteos.
 //

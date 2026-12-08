@@ -1045,7 +1045,31 @@ export function ManagementPanel() {
 
   const [abriendo, setAbriendo] = useState(false);
   const [desc, setDesc] = useState("");
-  const [tipo, setTipo] = useState("NO_CONFORMIDAD");
+  // GOS-50 · El tipo arranca vacío y las opciones las sirve el servidor.
+  //
+  // EL DEFECTO
+  //
+  // Esto decía `useState("NO_CONFORMIDAD")` y el desplegable de abajo tenía
+  // escrita a mano la lista ["NO_CONFORMIDAD", "OBSERVACION",
+  // "OPORTUNIDAD_MEJORA"].
+  //
+  // La lista del servidor es ["NC_MAYOR", "NC_MENOR", "OBSERVACION",
+  // "OPORTUNIDAD", "FORTALEZA"]: DOS DE LAS TRES OPCIONES DE ESTA PANTALLA NO
+  // EXISTÍAN ALLÁ. Y como el servidor no validaba contra su propia lista, se
+  // guardaban en silencio.
+  //
+  // O sea que dos tercios de los hallazgos creados desde acá quedaban sin
+  // gravedad reconocida: no disparaban la obligación de acción correctiva que
+  // una no conformidad mayor tiene, y no entraban en ningún conteo del informe,
+  // que agrupa por esta columna. El hallazgo existía y era invisible.
+  //
+  // Corregir las tres cadenas arreglaba hoy y dejaba la divergencia posible
+  // mañana: son dos listas, y dos listas se separan. Ahora la pantalla no puede
+  // ofrecer un valor que el servidor rechace, porque no tiene de dónde
+  // inventarlo.
+  const catalogos = useDatos("/management/catalogs");
+  const tiposDeHallazgo = catalogos.datos?.finding_types ?? [];
+  const [tipo, setTipo] = useState("");
   const [plazo, setPlazo] = useState("");
 
   const h = hallazgos.datos ?? {};
@@ -1088,7 +1112,11 @@ export function ManagementPanel() {
               <Field label="Tipo">
                 <select style={inputEstilo} value={tipo} disabled={obrando}
                         onChange={e => setTipo(e.target.value)}>
-                  {["NO_CONFORMIDAD", "OBSERVACION", "OPORTUNIDAD_MEJORA"].map(t => (
+                  {/* Hasta que llegue el catálogo no hay nada que elegir, y es
+                      mejor así: una opción escrita a mano acá es la que el
+                      servidor rechaza. */}
+                  <option value="">{tiposDeHallazgo.length ? "Elija la gravedad…" : "Cargando…"}</option>
+                  {tiposDeHallazgo.map(t => (
                     <option key={t} value={t}>{t.replace(/_/g, " ").toLowerCase()}</option>
                   ))}
                 </select>

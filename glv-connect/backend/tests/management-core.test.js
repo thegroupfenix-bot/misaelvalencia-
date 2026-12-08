@@ -410,3 +410,170 @@ test("los consecutivos de gestión avanzan por año", () => {
   const a = mg.nextCode("TST", "mg_findings", "finding_code");
   assert.match(a, /^TST-\d{4}-\d{4}$/);
 });
+
+// ─── GOS-50 · Responder la lista de verificación ────────────────────────────
+//
+// EL DEFECTO
+//
+// `buildChecklist` generaba los ítems y `auditSummary` está escrito completo
+// para reportar CONFORME, NO_CONFORME, OBSERVACION, NO_APLICA, los pendientes y
+// un porcentaje de cumplimiento por norma. Pero NADIE escribía
+// `mg_audit_items.result`: ni una ruta, ni un servicio, ni un UPDATE.
+//
+// Así que el módulo generaba la lista de verificación de una auditoría y NO
+// HABÍA FORMA DE RESPONDERLA. Todo ítem quedaba `pendiente` para siempre y
+// `cumplimiento_pct` era `null` invariablemente. Seis columnas sin escritor.
+//
+// Y la razón de ser de este módulo es demostrarle a un auditor externo que los
+// requisitos se cumplen. El cumplimiento no se podía registrar.
+//
+// Es la clase que se repitió todo el proyecto —el lector completo y bien
+// escrito, el escritor inexistente— y la que esta prueba cierra.
+
+test("GOS-50: el porcentaje de cumplimiento deja de ser siempre nulo", () => {
+  const a = mkAudit("BASC");
+  mg.buildChecklist({ auditId: a });
+
+  // Antes de responder nada: todo pendiente y el porcentaje nulo. Ese era el
+  // estado PERMANENTE del módulo.
+  const antes = mg.auditSummary(a);
+  assert.equal(antes.by_norm.BASC.cumplimiento_pct, null,
+    "sin responder, el porcentaje tiene que ser nulo y no cero: no es que se " +
+    "cumpla el 0%, es que no se ha medido");
+  assert.ok(antes.by_norm.BASC.pendiente > 0);
+
+  const items = db.prepare(
+    "SELECT id FROM mg_audit_items WHERE audit_id = ? ORDER BY id").all(a);
+  assert.ok(items.length >= 4, "el montaje necesita al menos cuatro ítems");
+
+  // Se responden cuatro: tres conformes y uno no conforme.
+  for (const it of items.slice(0, 3)) {
+    const r = mg.evaluarItem({ itemId: it.id, result: "CONFORME" }, JEFE);
+    assert.equal(r.ok, true, JSON.stringify(r));
+  }
+  const nc = mg.evaluarItem({ itemId: items[3].id, result: "NO_CONFORME",
+    evidenceFound: "No existe el registro de capacitación del último trimestre" }, JEFE);
+  assert.equal(nc.ok, true, JSON.stringify(nc));
+
+  const despues = mg.auditSummary(a);
+  assert.equal(despues.by_norm.BASC.CONFORME, 3);
+  assert.equal(despues.by_norm.BASC.NO_CONFORME, 1);
+  assert.equal(despues.by_norm.BASC.cumplimiento_pct, 75,
+    "tres de cuatro evaluados conformes es 75%");
+  assert.equal(despues.by_norm.BASC.pendiente, items.length - 4);
+});
+
+test("una no conformidad avisa que hay que levantar el hallazgo, y no lo inventa", () => {
+  // Una no conformidad de auditoría tiene que quedar como hallazgo con acción
+  // correctiva: eso lo pide la norma. Pero crearlo automáticamente sería
+  // decidir quién queda responsable y con qué plazo, y un hallazgo creado por
+  // la máquina sin responsable es un hallazgo que nadie cierra.
+  const a = mkAudit("ISO9001");
+  mg.buildChecklist({ auditId: a });
+  const it = db.prepare("SELECT id FROM mg_audit_items WHERE audit_id = ? LIMIT 1").get(a);
+
+  const r = mg.evaluarItem({ itemId: it.id, result: "NO_CONFORME",
+    note: "El procedimiento está vigente pero no se aplica en el patio" }, JEFE);
+  assert.equal(r.ok, true);
+  assert.match(r.aviso, /hallazgo/i, "tiene que avisar");
+  assert.equal(r.levantar_hallazgo.audit_id, a,
+    "y traer con qué prellenar la pantalla, para que la persona lo levante");
+
+  // Y NO lo creó solo.
+  assert.equal(
+    db.prepare("SELECT COUNT(*) c FROM mg_findings WHERE audit_id = ?").get(a).c, 0,
+    "el aviso obliga a decidir; no decide");
+});
+
+test("una no conformidad sin decir qué se encontró no se acepta", () => {
+  const a = mkAudit("ISO9001");
+  mg.buildChecklist({ auditId: a });
+  const it = db.prepare("SELECT id FROM mg_audit_items WHERE audit_id = ? LIMIT 1").get(a);
+
+  const r = mg.evaluarItem({ itemId: it.id, result: "NO_CONFORME" }, JEFE);
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "EVIDENCIA_REQUERIDA",
+    "una no conformidad sin evidencia no se puede corregir ni discutir con el auditado");
+
+  // Y un CONFORME sí puede ir sin nota: no hay nada que sustentar.
+  assert.equal(mg.evaluarItem({ itemId: it.id, result: "CONFORME" }, JEFE).ok, true);
+});
+
+test("un resultado que no está en la lista no entra", () => {
+  // `RESULTS` estaba declarada, exportada y sin usar: `grep "RESULTS.includes("`
+  // daba cero, y la columna no tiene CHECK en la base. El camino completo
+  // aceptaba cualquier texto, y `auditSummary` agrupa por esta columna: un
+  // resultado inventado no habría entrado en ningún conteo.
+  const a = mkAudit("BASC");
+  mg.buildChecklist({ auditId: a });
+  const it = db.prepare("SELECT id FROM mg_audit_items WHERE audit_id = ? LIMIT 1").get(a);
+
+  const r = mg.evaluarItem({ itemId: it.id, result: "MAS_O_MENOS" }, JEFE);
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "RESULT_NO_VALIDO");
+  assert.deepEqual(r.valid, mg.RESULTS, "el error tiene que decir qué sí vale");
+
+  // Sin resultado tampoco: responder sin responder no es responder.
+  assert.equal(mg.evaluarItem({ itemId: it.id }, JEFE).error, "RESULT_REQUERIDO");
+
+  // En minúsculas sí, y se guarda el valor canónico: quien llena el formulario
+  // no tiene por qué saber que el sistema usa mayúsculas, y si se guardara tal
+  // como llegó, `auditSummary` partiría el mismo resultado en dos conteos.
+  const ok = mg.evaluarItem({ itemId: it.id, result: "conforme" }, JEFE);
+  assert.equal(ok.ok, true);
+  assert.equal(db.prepare("SELECT result FROM mg_audit_items WHERE id = ?")
+                 .get(it.id).result, "CONFORME");
+});
+
+test("responder deja quién y cuándo, y sobrevive a regenerar la lista", () => {
+  const a = mkAudit("BASC");
+  mg.buildChecklist({ auditId: a });
+  const it = db.prepare("SELECT id FROM mg_audit_items WHERE audit_id = ? LIMIT 1").get(a);
+  mg.evaluarItem({ itemId: it.id, result: "CONFORME", note: "Evidencia en acta 12" }, JEFE);
+
+  const fila = db.prepare("SELECT * FROM mg_audit_items WHERE id = ?").get(it.id);
+  assert.equal(fila.evaluated_by, JEFE, "tiene que quedar quién respondió");
+  assert.ok(fila.evaluated_at, "y cuándo");
+  assert.equal(fila.note, "Evidencia en acta 12");
+
+  // `buildChecklist` borra los ítems sin responder y conserva los respondidos.
+  // Eso ya estaba escrito en el servicio —el DELETE filtra por
+  // `evaluated_at IS NULL`— y no se podía ejercitar, porque nada ponía esa
+  // columna. Ahora sí.
+  mg.buildChecklist({ auditId: a });
+  assert.ok(db.prepare("SELECT 1 FROM mg_audit_items WHERE id = ?").get(it.id),
+    "un ítem respondido no se puede perder al regenerar la lista: es trabajo " +
+    "de auditoría ya hecho");
+});
+
+test("un ítem de una auditoría cerrada no se puede responder", () => {
+  const a = mkAudit("BASC");
+  mg.buildChecklist({ auditId: a });
+  const it = db.prepare("SELECT id FROM mg_audit_items WHERE audit_id = ? LIMIT 1").get(a);
+  db.prepare("UPDATE mg_audits SET status = 'CERRADA' WHERE id = ?").run(a);
+
+  const r = mg.evaluarItem({ itemId: it.id, result: "CONFORME" }, JEFE);
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "AUDITORIA_CERRADA",
+    "un resultado que cambia después del cierre deja el informe firmado " +
+    "diciendo otra cosa que el sistema");
+});
+
+test("lo que falta por responder se puede consultar", () => {
+  // Sin esto la pantalla no puede mostrar la lista de verificación, que es
+  // justamente el instrumento de trabajo del auditor.
+  const a = mkAudit("BASC");
+  mg.buildChecklist({ auditId: a });
+  const total = db.prepare("SELECT COUNT(*) c FROM mg_audit_items WHERE audit_id = ?").get(a).c;
+
+  assert.equal(mg.itemsPendientes(a).length, total);
+  const it = db.prepare("SELECT id FROM mg_audit_items WHERE audit_id = ? LIMIT 1").get(a);
+  mg.evaluarItem({ itemId: it.id, result: "NO_APLICA" }, JEFE);
+  assert.equal(mg.itemsPendientes(a).length, total - 1);
+
+  // Y trae con qué identificarlo: la norma y el numeral, que es como el auditor
+  // los nombra.
+  const uno = mg.itemsPendientes(a)[0];
+  assert.ok(uno.norm, "tiene que traer la norma");
+  assert.ok("clause" in uno, "y el numeral");
+});
