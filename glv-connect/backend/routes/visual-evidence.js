@@ -2,6 +2,7 @@
 const express = require("express");
 const router  = express.Router();
 const db      = require("../db/database");
+const consecutivo = require("../services/consecutivo");
 const { authenticate }         = require("../middleware/auth");
 // GOS-30 · La tabla de niveles se IMPORTA, no se copia.
 //
@@ -27,24 +28,28 @@ router.use(authenticate);
 
 const rl = (role) => ROLE_LEVEL[role] || 0;
 
+// GOS-64 · El consecutivo pasa por `services/consecutivo.js`.
+//
+// Dos cambios, y el segundo es una corrección:
+//
+//   el AÑO sale del día de la operación y no del reloj del proceso, que en UTC
+//   adelanta el año el 31 de diciembre a las 19:00 de Bogotá; y
+//
+//   el último número se busca por el CÓDIGO más alto y no por el `id` más
+//   reciente. Ordenar por `id` devuelve la última fila insertada, que no es la
+//   del número mayor si alguna entró fuera de orden: ahí el consecutivo se
+//   repite y choca contra la restricción UNIQUE, o peor, no choca.
+//
+// La serie y el ancho de cuatro dígitos se conservan: cambiarlos cambiaría
+// códigos que ya están impresos en documentos.
 function nextEvdNumber() {
-  const year = new Date().getFullYear();
-  const last = db.prepare(
-    `SELECT evidence_number FROM visual_evidence WHERE evidence_number LIKE 'EVD-${year}-%' ORDER BY id DESC LIMIT 1`
-  ).get();
-  if (!last) return `EVD-${year}-0001`;
-  const seq = parseInt(last.evidence_number.split("-")[2]) + 1;
-  return `EVD-${year}-${String(seq).padStart(4, "0")}`;
+  return consecutivo.porPrefijoYAnio("EVD", "visual_evidence", "evidence_number", 4);
 }
 
+// GOS-64 · Igual que el de arriba: el año del día de la operación y el último
+// número por el CÓDIGO más alto y no por el `id` más reciente.
 function nextCntNumber() {
-  const year = new Date().getFullYear();
-  const last = db.prepare(
-    `SELECT event_number FROM count_events WHERE event_number LIKE 'CNT-${year}-%' ORDER BY id DESC LIMIT 1`
-  ).get();
-  if (!last) return `CNT-${year}-0001`;
-  const seq = parseInt(last.event_number.split("-")[2]) + 1;
-  return `CNT-${year}-${String(seq).padStart(4, "0")}`;
+  return consecutivo.porPrefijoYAnio("CNT", "count_events", "event_number", 4);
 }
 
 function handleDiscrepancy(countEventId, operationId, difference, responsibleUsername, actorUsername) {

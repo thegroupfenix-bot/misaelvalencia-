@@ -12,6 +12,7 @@
 // irregular sería pedirlo un viernes a las seis de la tarde.
 
 const db = require("../db/database");
+const consecutivo = require("./consecutivo");
 const fechaLocal = require("../utils/fechaLocal");
 const M = require("./money");
 
@@ -207,13 +208,19 @@ function delegate({ fromUserId, toUserId, authorityCode, scope = "*",
 
 // ─── Solicitudes ────────────────────────────────────────────────────────────
 
+// GOS-64 · El año de la serie sale de `services/consecutivo.js`.
+//
+// Esta función estaba escrita a mano en once módulos y sacaba el año de
+// `new Date().getFullYear()`, que es el reloj del proceso —UTC en producción—.
+// El 31 de diciembre despues de las 19:00 de Bogotá eso da el año siguiente, y
+// el consecutivo sale en la serie entrante: el primer documento real de enero
+// queda 00002 y la serie del año que cierra termina con un hueco.
+//
+// GOS-52 lo arregló en `animalHealth` y el arreglo llegó a una de once copias.
+// El ancho y la serie se conservan tal cual: cambiarlos cambiaría códigos que
+// ya están impresos en documentos.
 function nextCode() {
-  const year = new Date().getFullYear();
-  const last = db.prepare(
-    `SELECT request_code c FROM authorization_requests
-      WHERE request_code LIKE ? ORDER BY request_code DESC LIMIT 1`).get(`AUT-${year}-%`);
-  const n = last ? Number(String(last.c).split("-").pop()) + 1 : 1;
-  return `AUT-${year}-${String(n).padStart(5, "0")}`;
+  return consecutivo.porPrefijoYAnio("AUT", "authorization_requests", "request_code", 5);
 }
 
 // Quiénes pueden responder un paso: los que tienen la autoridad con alcance

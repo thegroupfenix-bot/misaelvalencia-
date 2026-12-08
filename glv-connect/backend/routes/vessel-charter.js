@@ -2,6 +2,7 @@
 const express = require("express");
 const router  = express.Router();
 const db      = require("../db/database");
+const consecutivo = require("../services/consecutivo");
 const { camposNumericos } = require("./_helpers");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
@@ -38,14 +39,22 @@ function charterAudit(fixtureId, voyageId, action, actor, role, before, after, d
   );
 }
 
+// GOS-64 · El consecutivo pasa por `services/consecutivo.js`.
+//
+// Dos cambios, y el segundo es una corrección:
+//
+//   el AÑO sale del día de la operación y no del reloj del proceso, que en UTC
+//   adelanta el año el 31 de diciembre a las 19:00 de Bogotá; y
+//
+//   el último número se busca por el CÓDIGO más alto y no por el `id` más
+//   reciente. Ordenar por `id` devuelve la última fila insertada, que no es la
+//   del número mayor si alguna entró fuera de orden: ahí el consecutivo se
+//   repite y choca contra la restricción UNIQUE, o peor, no choca.
+//
+// La serie y el ancho de cuatro dígitos se conservan: cambiarlos cambiaría
+// códigos que ya están impresos en documentos.
 function nextFixtureNumber() {
-  const year = new Date().getFullYear();
-  const last = db.prepare(
-    `SELECT fixture_number FROM charter_fixtures WHERE fixture_number LIKE ? ORDER BY id DESC LIMIT 1`
-  ).get(`FIX-${year}-%`);
-  if (!last) return `FIX-${year}-0001`;
-  const seq = parseInt(last.fixture_number.split("-")[2], 10) + 1;
-  return `FIX-${year}-${String(seq).padStart(4, "0")}`;
+  return consecutivo.porPrefijoYAnio("FIX", "charter_fixtures", "fixture_number", 4);
 }
 
 function sanitizeFixture(f, level) {

@@ -12,6 +12,7 @@
 //   oficial, porque las versiones consolidadas difieren entre sí.
 
 const db = require("../db/database");
+const consecutivo = require("./consecutivo");
 const fecha = require("../utils/fechaLocal");
 // GOS-62 · La tarjeta profesional registrada y verificada, en vez de un número
 // tecleado en cada dictamen.
@@ -420,20 +421,12 @@ function mortalityRate(lotId) {
   };
 }
 
+// GOS-64 · Esta era la ÚNICA de las doce copias que sacaba el año del día de
+// la operación: GOS-52 lo arregló acá y el arreglo no llegó a las otras once.
+// Ahora todas pasan por `services/consecutivo.js`, así que el próximo arreglo
+// llega a todas por construcción.
 function nextCode(prefix, table, column) {
-  // GOS-52 · El año sale del día de la OPERACIÓN y no del reloj del servidor.
-  //
-  // Era `new Date().getFullYear()`, que es UTC. El 31 de diciembre a las 19:00
-  // de Bogotá el servidor ya cree que es el año siguiente, así que un
-  // consecutivo expedido esa tarde saldría numerado con el año entrante. Es la
-  // misma clase que GOS-45 cerró en las vigencias, y acá el consecutivo es la
-  // referencia con la que se busca un dictamen después.
-  const year = Number(fecha.hoy().slice(0, 4));
-  const last = db.prepare(
-    `SELECT ${column} AS code FROM ${table} WHERE ${column} LIKE ? ORDER BY ${column} DESC LIMIT 1`)
-    .get(`${prefix}-${year}-%`);
-  const n = last ? Number(String(last.code).split("-").pop()) + 1 : 1;
-  return `${prefix}-${year}-${String(n).padStart(5, "0")}`;
+  return consecutivo.porPrefijoYAnio(prefix, table, column, 5);
 }
 
 module.exports = {

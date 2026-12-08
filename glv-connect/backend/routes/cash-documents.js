@@ -20,6 +20,11 @@
 const express = require("express");
 const router  = express.Router();
 const db      = require("../db/database");
+// GOS-64 · «Este año» es el año del día de la OPERACIÓN, no del reloj del
+// proceso: en Bogotá el 31 de diciembre a las 19:00 el reloj UTC ya dice el
+// año entrante, y quien pidiera «el plan de este año» recibiría el del
+// siguiente, vacío.
+const consecutivo = require("../services/consecutivo");
 const { authenticate } = require("../middleware/auth");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 const { audit, send, guard, topeLimite } = require("./_helpers");
@@ -100,7 +105,7 @@ router.get("/funds/:id/verify", requirePermOrLevel(M, "VER", 40), guard((req, re
 // límite calculado con un proyecto de resolución es un límite inventado.
 router.get("/uvt", requirePermOrLevel(M, "VER", 40), guard((req, res) => {
   const filas = db.prepare("SELECT * FROM cj_uvt ORDER BY year DESC").all();
-  const ano = Number(req.query.year) || new Date().getFullYear();
+  const ano = Number(req.query.year) || consecutivo.anioDeLaSerie();
   const vigente = cj.uvtDe(ano);
   res.json({ ok: true, uvt: filas, vigente,
     pago_individual_uvt: cj.UVT_PAGO_INDIVIDUAL,
@@ -236,7 +241,7 @@ router.get("/expense-rules", requirePermOrLevel(M, "VER", 40), guard((req, res) 
 // como está escrito todo límite tributario colombiano.
 router.get("/expense-rules/recommended", requirePermOrLevel(M, "VER", 40),
   guard((req, res) => {
-    const uvt = cj.uvtDe(new Date().getFullYear());
+    const uvt = cj.uvtDe(consecutivo.anioDeLaSerie());
     const enPesos = (u) => (uvt ? Math.round(Number(uvt.value) * u) : null);
 
     res.json({ ok: true, origin: "RECOMENDACION",

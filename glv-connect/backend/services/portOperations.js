@@ -2,6 +2,7 @@
 // Lógica de la operación portuaria: consecutivos, ciclo del camión y pesaje.
 
 const db = require("../db/database");
+const consecutivo = require("./consecutivo");
 const cifras = require("../utils/cifras");
 
 // Defecto 47 · El pesaje del tiquete leía con `!(weightKg > 0)`, y `"2.500" > 0`
@@ -85,7 +86,12 @@ function nextNumber(docType, siteCode) {
   }
   siteCode = sitio;
 
-  const year = new Date().getFullYear();
+  // GOS-64 · El año de la serie, del día de la OPERACIÓN y no del reloj del
+  // proceso. Era `new Date().getFullYear()`, que en UTC adelanta el año el 31
+  // de diciembre a las 19:00 de Bogotá: el consecutivo saldría en la serie
+  // entrante y la que cierra quedaría con un hueco. El resto de esta función
+  // —su acotamiento por organización o por sitio— se conserva tal cual.
+  const year = consecutivo.anioDeLaSerie();
   const prefix = PREFIX[docType] || docType.slice(0, 3).toUpperCase();
   return db.transaction(() => {
     db.prepare(`INSERT OR IGNORE INTO port_doc_sequences (doc_type, site_code, year, last_number)

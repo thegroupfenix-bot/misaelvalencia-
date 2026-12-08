@@ -8,6 +8,7 @@
 // y nadie podía responder "qué falta para cerrar" sin abrir ocho pantallas.
 
 const db = require("../db/database");
+const consecutivo = require("./consecutivo");
 const ts = require("./tenantScope");
 const fecha = require("../utils/fechaLocal");
 
@@ -31,7 +32,12 @@ const OPERATION_KINDS = ["IMPORTACION", "EXPORTACION", "VENTA_NACIONAL",
 // Con el código de la organización en el prefijo cada una tiene su serie
 // independiente y la unicidad global se conserva sin rehacer la tabla.
 function nextCode(kind = "IMPORTACION", organizationId = null) {
-  const year = new Date().getFullYear();
+  // GOS-64 · El año de la serie, del día de la OPERACIÓN y no del reloj del
+  // proceso. Era `new Date().getFullYear()`, que en UTC adelanta el año el 31
+  // de diciembre a las 19:00 de Bogotá: el consecutivo saldría en la serie
+  // entrante y la que cierra quedaría con un hueco. El resto de esta función
+  // —su acotamiento por organización o por sitio— se conserva tal cual.
+  const year = consecutivo.anioDeLaSerie();
   const prefix = { IMPORTACION: "IMP", EXPORTACION: "EXP", VENTA_NACIONAL: "VTA",
                    ARMADOR: "ARM", TRANSITO: "TRA", GANADO_EN_PIE: "GAN" }[kind] || "OPE";
 

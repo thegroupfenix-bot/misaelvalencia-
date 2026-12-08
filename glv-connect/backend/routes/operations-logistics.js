@@ -2,6 +2,7 @@
 const express = require("express");
 const router  = express.Router();
 const db      = require("../db/database");
+const consecutivo = require("../services/consecutivo");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
@@ -51,14 +52,22 @@ const STATUS_TRANSITIONS = {
   CANCELADA: [],
 };
 
+// GOS-64 · El consecutivo pasa por `services/consecutivo.js`.
+//
+// Dos cambios, y el segundo es una corrección:
+//
+//   el AÑO sale del día de la operación y no del reloj del proceso, que en UTC
+//   adelanta el año el 31 de diciembre a las 19:00 de Bogotá; y
+//
+//   el último número se busca por el CÓDIGO más alto y no por el `id` más
+//   reciente. Ordenar por `id` devuelve la última fila insertada, que no es la
+//   del número mayor si alguna entró fuera de orden: ahí el consecutivo se
+//   repite y choca contra la restricción UNIQUE, o peor, no choca.
+//
+// La serie y el ancho de cuatro dígitos se conservan: cambiarlos cambiaría
+// códigos que ya están impresos en documentos.
 function nextOpNumber() {
-  const year = new Date().getFullYear();
-  const last = db.prepare(
-    `SELECT operation_number FROM logistics_ops WHERE operation_number LIKE ? ORDER BY id DESC LIMIT 1`
-  ).get(`OPS-${year}-%`);
-  if (!last) return `OPS-${year}-0001`;
-  const seq = parseInt(last.operation_number.split("-")[2], 10) + 1;
-  return `OPS-${year}-${String(seq).padStart(4, "0")}`;
+  return consecutivo.porPrefijoYAnio("OPS", "logistics_ops", "operation_number", 4);
 }
 
 function autoCreateTasks(opId, newStatus, userId) {

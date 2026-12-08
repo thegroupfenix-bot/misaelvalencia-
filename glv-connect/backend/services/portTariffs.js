@@ -13,6 +13,7 @@
 // debe cambiar lo ya facturado.
 
 const db = require("../db/database");
+const consecutivo = require("./consecutivo");
 const M  = require("./money");
 
 const RATE_TYPES  = ["POR_TONELADA", "POR_EVENTO", "ESCALONADO", "PCT_CIF", "POR_DIA", "FIJO"];
@@ -284,13 +285,13 @@ function compareTerminals({ portCode, needed = null }) {
   return terms.map(t => coverageGaps({ terminalId: t.id, needed })).filter(r => r.ok);
 }
 
+// GOS-64 · El año de la serie sale del día de la OPERACIÓN.
+//
+// Era el reloj del proceso, que en producción es UTC: el 31 de diciembre
+// después de las 19:00 de Bogotá da el año siguiente, el consecutivo sale en la
+// serie entrante y la serie que cierra queda con un hueco.
 function nextCode(prefix, table, column) {
-  const year = new Date().getFullYear();
-  const last = db.prepare(
-    `SELECT ${column} AS code FROM ${table} WHERE ${column} LIKE ? ORDER BY ${column} DESC LIMIT 1`)
-    .get(`${prefix}-${year}-%`);
-  const n = last ? Number(String(last.code).split("-").pop()) + 1 : 1;
-  return `${prefix}-${year}-${String(n).padStart(4, "0")}`;
+  return consecutivo.porPrefijoYAnio(prefix, table, column, 4);
 }
 
 module.exports = {

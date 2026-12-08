@@ -3,16 +3,23 @@
 
 const crypto = require("node:crypto");
 const db = require("../db/database");
+const consecutivo = require("./consecutivo");
 
 const CHANNELS = ["SISTEMA", "CORREO", "IMPRESO"];
 
+// GOS-64 · El año de la serie sale de `services/consecutivo.js`.
+//
+// Esta función estaba escrita a mano en once módulos y sacaba el año de
+// `new Date().getFullYear()`, que es el reloj del proceso —UTC en producción—.
+// El 31 de diciembre despues de las 19:00 de Bogotá eso da el año siguiente, y
+// el consecutivo sale en la serie entrante: el primer documento real de enero
+// queda 00002 y la serie del año que cierra termina con un hueco.
+//
+// GOS-52 lo arregló en `animalHealth` y el arreglo llegó a una de once copias.
+// El ancho y la serie se conservan tal cual: cambiarlos cambiaría códigos que
+// ya están impresos en documentos.
 function nextCode() {
-  const year = new Date().getFullYear();
-  const last = db.prepare(
-    "SELECT issuance_code FROM doc_issuances WHERE issuance_code LIKE ? ORDER BY issuance_code DESC LIMIT 1")
-    .get(`SOP-${year}-%`);
-  const n = last ? Number(String(last.issuance_code).split("-").pop()) + 1 : 1;
-  return `SOP-${year}-${String(n).padStart(6, "0")}`;
+  return consecutivo.porPrefijoYAnio("SOP", "doc_issuances", "issuance_code", 6);
 }
 
 function template(docKind) {

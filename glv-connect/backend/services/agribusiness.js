@@ -12,6 +12,7 @@
 //   servicios no es descontable y entra como costo, no como crédito.
 
 const db = require("../db/database");
+const consecutivo = require("./consecutivo");
 const M  = require("./money");
 
 // Los once incoterms de la regla 2020. Antes faltaban FAS y DPU, que sí
@@ -301,13 +302,19 @@ function checkSpecs({ productId, analysis = {} }) {
   };
 }
 
+// GOS-64 · El año de la serie sale de `services/consecutivo.js`.
+//
+// Esta función estaba escrita a mano en once módulos y sacaba el año de
+// `new Date().getFullYear()`, que es el reloj del proceso —UTC en producción—.
+// El 31 de diciembre despues de las 19:00 de Bogotá eso da el año siguiente, y
+// el consecutivo sale en la serie entrante: el primer documento real de enero
+// queda 00002 y la serie del año que cierra termina con un hueco.
+//
+// GOS-52 lo arregló en `animalHealth` y el arreglo llegó a una de once copias.
+// El ancho y la serie se conservan tal cual: cambiarlos cambiaría códigos que
+// ya están impresos en documentos.
 function nextCode(prefix, table, column) {
-  const year = new Date().getFullYear();
-  const last = db.prepare(
-    `SELECT ${column} AS code FROM ${table} WHERE ${column} LIKE ? ORDER BY ${column} DESC LIMIT 1`)
-    .get(`${prefix}-${year}-%`);
-  const n = last ? Number(String(last.code).split("-").pop()) + 1 : 1;
-  return `${prefix}-${year}-${String(n).padStart(4, "0")}`;
+  return consecutivo.porPrefijoYAnio(prefix, table, column, 4);
 }
 
 module.exports = {

@@ -1,6 +1,7 @@
 "use strict";
 const express = require("express");
 const db = require("../db/database");
+const consecutivo = require("../services/consecutivo");
 const { bitacora } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, DIRECTORS, ROLE_LEVEL } = require("../middleware/rbac");
@@ -32,7 +33,14 @@ function genOperationId(category, origin) {
   const originCodes = { Brazil: "BR", Uruguay: "UY", Colombia: "CO", Argentina: "AR", Chile: "CL", USA: "US" };
   const cat  = codes[category] || "OP";
   const orig = originCodes[origin] || "XX";
-  const year  = new Date().getFullYear();
+  // GOS-64 · El año, del día de la operación y no del reloj del proceso.
+  //
+  // OJO, DEFECTO APARTE QUE NO TOCO ACÁ: el consecutivo de abajo sale de
+  // `COUNT(*) FROM operations`, así que no es un consecutivo sino un conteo. Si
+  // se borra una operación, el siguiente código repite uno ya usado. Queda
+  // anotado en docs/COLA_DE_TRABAJO.md; arreglarlo cambia el formato de los
+  // códigos y merece su propio commit.
+  const year  = consecutivo.anioDeLaSerie();
   const count = db.prepare("SELECT COUNT(*) AS c FROM operations").get().c + 1;
   return `${orig}-${cat}-${year}-${String(count).padStart(3, "0")}`;
 }

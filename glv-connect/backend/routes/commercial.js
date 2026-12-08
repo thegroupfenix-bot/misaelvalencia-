@@ -2,6 +2,7 @@
 
 const express = require("express");
 const db      = require("../db/database");
+const consecutivo = require("../services/consecutivo");
 const { bitacora } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
@@ -54,7 +55,11 @@ function sanitizeForClient(quote) {
 }
 
 function nextQuoteNumber() {
-  const year = new Date().getFullYear();
+  // GOS-64 · El año de la serie, del día de la OPERACIÓN y no del reloj del
+  // proceso. En UTC, el 31 de diciembre después de las 19:00 de Bogotá el
+  // reloj ya dice el año entrante: el consecutivo saldría en la serie del año
+  // que viene y la que cierra quedaría con un hueco que nadie puede explicar.
+  const year = consecutivo.anioDeLaSerie();
   const seq = db.prepare(
     "UPDATE doc_id_sequences SET last_seq = last_seq + 1 WHERE type = 'QUOTE' RETURNING last_seq"
   ).get();

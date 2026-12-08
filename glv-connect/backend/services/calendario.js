@@ -15,6 +15,7 @@
 
 const db = require("../db/database");
 const f = require("../utils/festivos");
+const consecutivo = require("./consecutivo");
 
 // El conjunto de fechas es caro de rearmar en cada petición —cinco años son
 // noventa festivos calculados— y cambia solo cuando alguien carga una
@@ -40,7 +41,10 @@ function excepciones() {
 // La ventana: el año pasado y los cuatro siguientes. Un plazo se cuenta hacia
 // adelante desde un hecho reciente, y un informe mira hacia atrás un año.
 function ventana() {
-  const y = new Date().getUTCFullYear();
+  // GOS-64 · El año del día de la operación. Acá el efecto sería menor —la
+  // ventana abarca cinco años— pero dejarlo en el reloj del proceso mantendría
+  // viva la forma que costó este commit, y un detector permanente la señalaría.
+  const y = consecutivo.anioDeLaSerie();
   return [y - 1, y + 4];
 }
 

@@ -3,6 +3,7 @@
 
 const crypto = require("node:crypto");
 const db = require("../db/database");
+const consecutivo = require("./consecutivo");
 const cifras = require("../utils/cifras");
 const listas = require("../utils/listas");
 
@@ -587,13 +588,15 @@ function markRndcResult({ queueId, success, radicationNo, errorCode, errorMessag
       : "Error de validación: requiere corrección manual." };
 }
 
+// GOS-64 · El año de la serie sale de `services/consecutivo.js`.
+//
+// Era `new Date().getFullYear()`, el reloj del proceso —UTC en producción—. El
+// 31 de diciembre después de las 19:00 de Bogotá eso da el año siguiente, y el
+// consecutivo sale en la serie entrante: el primer documento real de enero
+// queda 00002 y la serie que cierra termina con un hueco. GOS-52 lo arregló en
+// `animalHealth` y el arreglo llegó a una de doce copias.
 function nextCode(prefix, table, column) {
-  const year = new Date().getFullYear();
-  const last = db.prepare(
-    `SELECT ${column} AS code FROM ${table} WHERE ${column} LIKE ? ORDER BY ${column} DESC LIMIT 1`)
-    .get(`${prefix}-${year}-%`);
-  const n = last ? Number(String(last.code).split("-").pop()) + 1 : 1;
-  return `${prefix}-${year}-${String(n).padStart(5, "0")}`;
+  return consecutivo.porPrefijoYAnio(prefix, table, column, 5);
 }
 
 module.exports = {

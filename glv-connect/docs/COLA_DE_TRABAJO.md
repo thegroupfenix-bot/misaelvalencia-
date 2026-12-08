@@ -185,6 +185,39 @@ parejas en `EN_TRAMITE` mientras llegan.
 
 ---
 
+## GOS-64b · El código de operación se numera CONTANDO filas, no con un consecutivo
+
+**Encontrado de paso** al unificar el año de las series (GOS-64), en
+`routes/operations.js`:
+
+```js
+const count = db.prepare("SELECT COUNT(*) AS c FROM operations").get().c + 1;
+return `${orig}-${cat}-${year}-${String(count).padStart(3, "0")}`;
+```
+
+Eso no es un consecutivo, es un **conteo de filas**. Tres consecuencias, de
+menor a mayor:
+
+1. **Si se borra una operación, el siguiente código repite uno ya usado.** El
+   conteo baja; la serie no.
+2. **El conteo es global**, así que el número no tiene relación con la serie del
+   prefijo que lleva: la operación `BR-EXP-2026-004` puede ser la primera
+   exportación de Brasil del año.
+3. **Tres dígitos.** A la operación 1000 el código deja de tener el ancho que
+   anuncia.
+
+No lo arreglé en GOS-64 porque **cambia el formato de los códigos ya emitidos** y
+porque la numeración correcta —por serie, acotada por organización— es una
+decisión sobre cómo se identifican las operaciones, no un cambio mecánico.
+Merece su propio commit y conviene preguntar antes:
+
+**PREGUNTA PARA EL DUEÑO:** ¿los códigos de operación ya emitidos se conservan
+tal como están —y la serie nueva arranca de donde vaya— o prefiere renumerar?
+Renumerar cambia una referencia que puede estar en correos y documentos.
+
+Lo que sí quedó cerrado ahí: el **año** de ese código ya sale del día de la
+operación y no del reloj UTC.
+
 ## Cómo se agrega algo a esta cola
 
 Al final, con su informe, sin mover el resto. El informe tiene que contestar

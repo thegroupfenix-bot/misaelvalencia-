@@ -2,6 +2,7 @@
 const express = require("express");
 const router  = express.Router();
 const db      = require("../db/database");
+const consecutivo = require("../services/consecutivo");
 const { ipDeLaPeticion } = require("./_helpers");
 const { sendQuoteNotification } = require("../utils/email");
 const { authenticate }  = require("../middleware/auth");
@@ -24,7 +25,11 @@ function pick(fields, ...keys) {
 }
 
 function generateCode(prefix) {
-  const year = new Date().getFullYear();
+  // GOS-64 · El año de la serie, del día de la OPERACIÓN y no del reloj del
+  // proceso. En UTC, el 31 de diciembre después de las 19:00 de Bogotá el
+  // reloj ya dice el año entrante: el consecutivo saldría en la serie del año
+  // que viene y la que cierra quedaría con un hueco que nadie puede explicar.
+  const year = consecutivo.anioDeLaSerie();
   const base = `GLV-${prefix}-${year}-`;
   const last = db.prepare(
     "SELECT glv_code FROM cotizacion_leads WHERE glv_code LIKE ? ORDER BY glv_code DESC LIMIT 1"

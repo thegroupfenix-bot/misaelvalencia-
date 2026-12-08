@@ -1,5 +1,6 @@
 const express = require("express");
 const db = require("../db/database");
+const consecutivo = require("../services/consecutivo");
 const { bitacora } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
@@ -68,7 +69,10 @@ function nextDocumentNumber(type) {
   ).get(type);
   if (!sequence) throw new Error(`Secuencia no disponible para ${type}`);
   const prefix = type === "PROFORMA" ? "GOS-PI" : "GOS-CI";
-  return `${prefix}-${new Date().getUTCFullYear()}-${String(sequence.last_seq).padStart(6, "0")}`;
+  // GOS-64 · El año de la serie, del día de la OPERACIÓN y no de `getUTCFullYear`.
+  // Es el consecutivo de los documentos comerciales: el 31 de diciembre después
+  // de las 19:00 de Bogotá salía con el año entrante.
+  return `${prefix}-${consecutivo.anioDeLaSerie()}-${String(sequence.last_seq).padStart(6, "0")}`;
 }
 
 function validateLines(lines, currency = "USD") {

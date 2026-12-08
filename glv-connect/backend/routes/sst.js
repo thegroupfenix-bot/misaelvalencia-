@@ -4,6 +4,11 @@
 const express = require("express");
 const router  = express.Router();
 const db      = require("../db/database");
+// GOS-64 · «Este año» es el año del día de la OPERACIÓN, no del reloj del
+// proceso: en Bogotá el 31 de diciembre a las 19:00 el reloj UTC ya dice el
+// año entrante, y quien pidiera «el plan de este año» recibiría el del
+// siguiente, vacío.
+const consecutivo = require("../services/consecutivo");
 const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const sst = require("../services/occupationalSafety");
@@ -682,7 +687,7 @@ router.get("/plans/:id/activities", requirePerm(M, "VER"), (req, res) => {
 
 router.post("/plans", requirePerm(M, "CREAR"), (req, res) => {
   try {
-    const year = Number(req.body?.year) || new Date().getFullYear();
+    const year = Number(req.body?.year) || consecutivo.anioDeLaSerie();
     const alc = alcance(req, res);
     if (!alc) return;
     const info = db.prepare("INSERT INTO sst_annual_plans (year, budget, organization_id) VALUES (?,?,?)")
@@ -746,7 +751,7 @@ router.get("/assessments", requirePerm(M, "VER"), (req, res) => {
 
 router.post("/assessments", requirePerm(M, "CREAR"), (req, res) => {
   try {
-    const year = Number(req.body?.year) || new Date().getFullYear();
+    const year = Number(req.body?.year) || consecutivo.anioDeLaSerie();
     const alc = alcance(req, res);
     if (!alc) return;
     const info = db.prepare(`INSERT INTO sst_self_assessments (year, standard_set, performed_by, organization_id)

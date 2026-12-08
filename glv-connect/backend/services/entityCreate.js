@@ -19,18 +19,29 @@
 //   3. El autor sale del token. Nunca del cuerpo.
 
 const db = require("../db/database");
+const consecutivo = require("./consecutivo");
 const fecha = require("../utils/fechaLocal");
 
 // ─── Consecutivos ────────────────────────────────────────────────────────────
 
+// GOS-64 · El año de la serie sale de `services/consecutivo.js`.
+//
+// Esta función estaba escrita a mano en once módulos y sacaba el año de
+// `new Date().getFullYear()`, que es el reloj del proceso —UTC en producción—.
+// El 31 de diciembre despues de las 19:00 de Bogotá eso da el año siguiente, y
+// el consecutivo sale en la serie entrante: el primer documento real de enero
+// queda 00002 y la serie del año que cierra termina con un hueco.
+//
+// GOS-52 lo arregló en `animalHealth` y el arreglo llegó a una de once copias.
+// El ancho y la serie se conservan tal cual: cambiarlos cambiaría códigos que
+// ya están impresos en documentos.
+//
+// El orden de los argumentos de ESTA copia es distinto —(tabla, columna,
+// prefijo)— y se conserva: cambiarlo tocaría todos sus llamadores por un
+// beneficio nulo, y un cambio así es cómo se cuela un defecto en un commit que
+// solo pretendía ordenar.
 function nextCode(tabla, columna, prefijo) {
-  const year = new Date().getFullYear();
-  const serie = `${prefijo}-${year}-`;
-  const last = db.prepare(
-    `SELECT ${columna} AS c FROM ${tabla} WHERE ${columna} LIKE ?
-      ORDER BY ${columna} DESC LIMIT 1`).get(`${serie}%`);
-  const n = last ? Number(String(last.c).split("-").pop()) + 1 : 1;
-  return `${serie}${String(n).padStart(5, "0")}`;
+  return consecutivo.porPrefijoYAnio(prefijo, tabla, columna, 5);
 }
 
 // ─── Inserción que respeta los valores por omisión ───────────────────────────

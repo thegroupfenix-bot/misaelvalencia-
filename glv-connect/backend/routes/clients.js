@@ -4,6 +4,7 @@ const crypto  = require("crypto");
 const bcrypt  = require("bcryptjs");
 const path    = require("path");
 const db      = require("../db/database");
+const consecutivo = require("../services/consecutivo");
 const { ipDeLaPeticion, bitacora, organizacionPropia } = require("./_helpers");
 const { authenticate }         = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
@@ -594,7 +595,11 @@ router.patch("/:id/kyc-status", aprobarKyc, async (req, res) => {
         // si hay colisión UNIQUE en glv_code_permanent, el outer transaction revierte
         // tanto el incremento de secuencia como el UPDATE del cliente.
         const nowStr = new Date().toISOString().slice(0, 19).replace("T", " ");
-        const year   = new Date().getFullYear();
+        // GOS-64 · El año de la serie, del día de la OPERACIÓN y no del reloj del
+  // proceso. En UTC, el 31 de diciembre después de las 19:00 de Bogotá el
+  // reloj ya dice el año entrante: el consecutivo saldría en la serie del año
+  // que viene y la que cierra quedaría con un hueco que nadie puede explicar.
+  const year   = consecutivo.anioDeLaSerie();
         const seqRow = db.prepare(
           "UPDATE glv_code_sequences SET last_seq = last_seq + 1, updated_at = ? WHERE entity_code = 'GLV-CO' RETURNING last_seq"
         ).get(nowStr);
