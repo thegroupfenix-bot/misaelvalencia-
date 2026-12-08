@@ -678,9 +678,76 @@ function rechazar({ documentId, reason, sinAutorizacion = false, alcance },
 
   evento(documentId, "RECHAZO", "PRESENTADO", "RECHAZADO", String(reason).trim(), userId,
          d.organization_id);
+
+  // ─── GOS-90 · EL INFORME A RECURSOS HUMANOS Y A SEGURIDAD ─────────────────
+  //
+  // > «Las dos opciones, documento o nómina, pero debe generar informe a
+  // >  recursos humanos y seguridad hasta pasar a descargos, y agregar
+  // >  justificación en novedad si no fue autorizada.»         (respuesta 23)
+  //
+  // Un gasto sin autorización que queda a cargo de una persona no es solo una
+  // cuenta por cobrar: es el inicio de un proceso disciplinario, y el dueño
+  // pidió que esas dos áreas se enteren. Va por el buzón por persona que ya
+  // existe, con el ayudante compartido de `services/avisos.js`.
+  //
+  // LAS DOS ÁREAS NO EXISTEN EN EL CATÁLOGO, Y NO LAS INVENTO
+  //
+  // Medido: el catálogo de cargos tiene DIRECCION, COMERCIAL, OPERACIONES,
+  // FINANZAS, CUMPLIMIENTO, MEDIA y SANIDAD. No hay recursos humanos ni
+  // seguridad.
+  //
+  // Crear un área es crear estructura de la empresa, no configuración, así que
+  // es decisión del dueño. Lo que SÍ hago es dejar el informe construido y
+  // DECIR que no llegó a nadie, con el motivo distinguido: el área no existe,
+  // o existe y nadie ocupa el cargo. Son dos problemas que se arreglan
+  // distinto.
+  //
+  // Un aviso que el sistema creyó enviar y no envió es peor que ninguno: nadie
+  // lo va a buscar. Está en la respuesta para que quien rechaza el gasto lo
+  // vea en el momento.
+  let informe = null;
+  if (sinAutorizacion && d.created_by) {
+    const avisos = require("./avisos");
+    const quienGasto = db.prepare("SELECT name, username FROM users WHERE id = ?")
+                         .get(d.created_by);
+    const nombre = quienGasto?.name || quienGasto?.username || "quien lo cargó";
+    const cuerpo =
+      `El gasto ${d.doc_number} de ${d.amount} ${d.currency} se rechazó por ` +
+      `FALTA DE AUTORIZACIÓN y quedó a cargo de ${nombre}. ` +
+      `Motivo del rechazo: ${String(reason).trim()}. ` +
+      `Requiere justificación en novedad. Descontar de nómina exige ` +
+      `autorización escrita del trabajador: el cobro es un acto aparte.`;
+
+    informe = {};
+    for (const area of ["RECURSOS_HUMANOS", "SEGURIDAD"]) {
+      informe[area] = avisos.avisarAlArea({
+        areaCode: area, organizationId: d.organization_id,
+        kind: "CAJA_GASTO_SIN_AUTORIZACION",
+        title: `Gasto sin autorización a cargo de ${nombre}`,
+        body: cuerpo,
+      });
+    }
+    evento(documentId, "INFORME_RH_SEGURIDAD", null, null,
+           "Informe por gasto sin autorización", userId, d.organization_id);
+  }
+
+  const areasSinNadie = informe
+    ? Object.entries(informe).filter(([, r]) => !r.notificados.length)
+    : [];
+
   return { ok: true, id: documentId, state: "RECHAZADO",
            ...(d.fund_id ? { devuelto_al_fondo: Number(d.amount) } : {}),
-           ...(deuda ? { deuda } : {}) };
+           ...(deuda ? { deuda } : {}),
+           ...(informe ? { informe } : {}),
+           ...(areasSinNadie.length ? { aviso_informe:
+             `El informe por gasto sin autorización NO llegó a: ` +
+             areasSinNadie.map(([a, r]) => `${a} (${
+               r.motivo === "AREA_NO_EXISTE"
+                 ? "el área no existe en el catálogo de cargos"
+                 : "el área existe pero nadie ocupa el cargo"})`).join(", ") +
+             `. El dueño pidió informe a recursos humanos y seguridad: hay que ` +
+             `crear esas áreas y asignar sus cargos, o el informe no llega a nadie.`
+           } : {}) };
 }
 
 function transicionar({ documentId, to, detail, alcance }, userId = null) {

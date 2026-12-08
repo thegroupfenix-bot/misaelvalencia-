@@ -306,46 +306,21 @@ function cambiarEstado({ invoiceId, hasta, nota = null, userId = null }) {
 // Tres destinatarios, y cada uno por un canal distinto:
 //
 //   quien paga        lo sabe: es quien hizo la acción.
-//   el jefe del ÁREA  por el buzón por persona —`authority_notices`—, que ya
-//                     existe y que seis sitios del sistema usan así, algunos
-//                     sin relación con autorizaciones.
+//   el jefe del ÁREA  por el buzón por persona, que ya existe.
 //   el proveedor      por su expediente, con `visible_to_supplier = 1`, que es
 //                     el canal que GOS-86 construyó para él.
 //
 // Y el jefe decide si lo reparte a su gente: el sistema NO lo hace por él.
 // Eso está dicho en la respuesta y es una decisión, no un olvido.
 //
-// ─── CÓMO SE RESUELVE «EL JEFE DEL ÁREA», Y LO QUE AHÍ FALTA ────────────────
+// GOS-90 · EL CUERPO DE «QUIÉNES SON LOS JEFES DEL ÁREA» SE MUDÓ
 //
-// El sistema sabe ÁREAS —`positions.area`— y sabe el rol de cada cargo, pero
-// NADA marca quién es el jefe. Así que se deriva: los usuarios de esa área con
-// el NIVEL DE ROL MÁS ALTO, que es el dato que existe.
-//
-// La respuesta 24 del dueño es lo que hace defendible esa derivación, porque
-// agrupa a los dos: «autorizaciones, los jefes o coordinadores según
-// asignación en el sistema de usuarios». Un jefe y un coordinador de la misma
-// área comparten nivel en varios casos —`JEFE_OPERACIONES_PORTUARIAS` y
-// `COORDINADOR_LOGISTICO` son los dos LOGISTICS— y por eso notificar a los del
-// nivel más alto no elige entre ellos: los incluye.
-//
-// LO QUE NO HAGO: inventar un «es jefe». Si el área no resuelve a nadie, la
-// respuesta lo DICE en vez de notificar al vacío, y queda la pregunta abierta:
-// ¿quiere una marca explícita de jefatura en el cargo, o el nivel alcanza?
-function jefesDelArea(areaCode, organizationId) {
-  if (!areaCode) return [];
-  const { ROLE_LEVEL } = require("../middleware/rbac");
-
-  const candidatos = db.prepare(`SELECT u.id, u.name, u.username, u.role
-      FROM users u
-      JOIN positions p ON p.id = u.position_id
-     WHERE p.area = ? AND u.active = 1 AND u.organization_id IS ?`)
-    .all(areaCode, organizationId ?? null);
-  if (!candidatos.length) return [];
-
-  const nivel = (u) => ROLE_LEVEL[u.role] || 0;
-  const tope = Math.max(...candidatos.map(nivel));
-  return candidatos.filter(u => nivel(u) === tope);
-}
+// Estaba acá, escrito para este caso. La caja menor necesita exactamente lo
+// mismo —la respuesta 23 pide informe a recursos humanos y seguridad— así que
+// se movió a `services/avisos.js` ANTES de que hubiera dos copias, que es la
+// duplicación que este repositorio ya pagó cinco veces.
+const avisos = require("./avisos");
+const jefesDelArea = avisos.jefesDelArea;
 
 // ─── Registrar el pago, y avisar ────────────────────────────────────────────
 //

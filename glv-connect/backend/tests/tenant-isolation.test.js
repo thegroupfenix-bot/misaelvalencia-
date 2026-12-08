@@ -699,7 +699,35 @@ test("DETECTOR DE FUGAS: ninguna consulta toca una tabla con alcance sin filtrar
 //                   Ninguna es una consulta que haya que acotar, y las diez
 //                   están nombradas para que nadie tenga que volver a
 //                   averiguarlo.
-const DEUDA_ALCANCE_HEREDADO = 10;
+//   10 -> 11  (2026-12-08, GOS-90) UNA más, y es de la categoría que la nota
+//                   de GOS-83 ya dejó medida y nombrada.
+//
+//                   `services/avisos.js` inserta un aviso en
+//                   `authority_notices`, que la detectora atribuye a
+//                   `authorization_requests` por una clave externa que esa fila
+//                   NO USA: es un aviso de un gasto de caja menor rechazado, sin
+//                   `request_id`. Son ya SIETE de esa forma, y las seis
+//                   anteriores están nombradas una por una más arriba.
+//
+//                   POR QUÉ NO SE ACOTA, Y NO ES PEREZA
+//
+//                   El destinatario está nombrado: `authority_notices.user_id`.
+//                   Y la lista de destinatarios se resuelve filtrando `users`
+//                   POR EMPRESA antes de insertar —hay prueba de que el jefe de
+//                   otra empresa no recibe el aviso—. O sea que el alcance está
+//                   aplicado donde importa, en quién lo recibe, y la tabla de
+//                   avisos no tiene ni necesita columna de empresa.
+//
+//                   Agregarle `organization_id = ?` al INSERT de un aviso cuyo
+//                   destinatario ya está nombrado no cerraría nada, y haría
+//                   creer que la bandeja se acota por empresa cuando se acota
+//                   por PERSONA.
+//
+//                   Lo que la detectora no ve es que el filtro está en
+//                   `users`, no en `authority_notices`. Su heurística mira la
+//                   consulta y la ventana de líneas, y acá la verdad está una
+//                   consulta más atrás. Queda dicho en vez de disimulado.
+const DEUDA_ALCANCE_HEREDADO = 11;
 
 test("DETECTOR HEREDADO: la deuda de alcance no crece", () => {
   // La fuga que el detector original no vio: las tablas hijas no tienen
