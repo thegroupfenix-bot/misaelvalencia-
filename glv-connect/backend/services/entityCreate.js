@@ -19,6 +19,27 @@
 //   3. El autor sale del token. Nunca del cuerpo.
 
 const db = require("../db/database");
+// GOS-72 · El alcance por empresa de `ct_dispatches`.
+const tenant = require("./tenantScope");
+
+// GOS-72 · La empresa de un usuario, como ID.
+//
+// Este servicio recibe `userId` y no el objeto del usuario, así que `scope()`
+// —que es lo que usan las rutas— no aplica directo. `organizationOf` sí, y
+// devuelve un OBJETO: pasarlo tal cual a un INSERT guardaría «[object Object]»,
+// que es el defecto que cometí en GOS-70 y cazó una prueba.
+function organizacionDeUsuario(userId) {
+  if (!userId) return null;
+  return tenant.organizationOf({ id: userId })?.organizationId ?? null;
+}
+
+// Y el filtro, para las lecturas. Misma forma que `services/controlTower.js` y
+// `services/portOperations.js`: estos servicios reciben el ID y no la petición.
+function filtroDeUsuario(userId, alias = "") {
+  if (!userId) return { sql: "1=1", params: [] };
+  const f = tenant.filterFor({ id: userId }, alias ? { alias } : {});
+  return { sql: f.ok ? (f.sql || "1=1") : "1=1", params: f.ok ? (f.args || []) : [] };
+}
 const consecutivo = require("./consecutivo");
 const fecha = require("../utils/fechaLocal");
 
@@ -140,6 +161,11 @@ function createDispatch(b = {}, userId = null) {
   }
 
   const code = b.dispatch_code || nextCode("ct_dispatches", "dispatch_code", "DSP");
+  // ALCANCE GLOBAL A PROPOSITO: el consecutivo de un despacho es único en todo
+  // el sistema, no por empresa. Acotar esta comprobación permitiría que dos
+  // empresas del grupo tuvieran el MISMO dispatch_code, y ese código es el
+  // número con el que se reporta un manifiesto al RNDC: dos manifiestos con el
+  // mismo número es un problema ante la autoridad, no una comodidad interna.
   if (db.prepare("SELECT 1 FROM ct_dispatches WHERE dispatch_code = ?").get(code)) {
     return { ok: false, error: "CODIGO_EN_USO", code };
   }
@@ -218,7 +244,14 @@ function createDispatch(b = {}, userId = null) {
     planned_kg: b.planned_kg, freight_value: b.freight_value,
     freight_currency: b.freight_currency || "COP",
     sicetac_minimum: b.sicetac_minimum, operation_id: b.operation_id,
-    created_by: userId });
+    created_by: userId,
+    // GOS-72 · La empresa del despacho, en su propia columna.
+    //
+    // Hasta ahora se deducía de `created_by` en cada consulta que lo
+    // necesitaba —GOS-66 lo hizo así en el acta de recibo—. Deducirlo funciona
+    // pero depende de que el usuario siga existiendo y en la misma empresa: si
+    // lo trasladan, el despacho se muda con él.
+    organization_id: organizacionDeUsuario(userId) });
 
   return { ok: true, id: info.lastInsertRowid, dispatch_code: code,
     ...(mismaPlacaHoy.length ? {
@@ -385,11 +418,15 @@ function createIssue(b = {}, userId = null) {
   // Una columna más en la consulta que ya se hace no agrega deuda ni un viaje
   // a la base. El trinquete me hizo escribir mejor código, que es para lo que
   // está.
+  // GOS-72 · Acotado por empresa. La novedad se cuelga de un despacho, y
+  // colgarla del despacho de otra empresa le crearía un reclamo a nombre de su
+  // transportadora con un conteo que su gente nunca hizo.
+  const a = filtroDeUsuario(userId);
   const d = db.prepare(
     `SELECT id, delivered_at, state, planned_kg,
              cargo_measure, planned_units, cargo_unit_name
-        FROM ct_dispatches WHERE id = ?`)
-    .get(b.dispatch_id);
+        FROM ct_dispatches WHERE id = ? AND ${a.sql}`)
+    .get(b.dispatch_id, ...a.params);
   if (!d) return { ok: false, error: "DESPACHO_NO_EXISTE", dispatch_id: b.dispatch_id };
 
   // ─── GOS-42 · La fecha de entrega es un HECHO del sistema, no un campo ────

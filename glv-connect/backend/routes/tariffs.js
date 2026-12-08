@@ -19,6 +19,24 @@ const bad = (res, code, extra = {}) => res.status(400).json({ ok: false, error: 
 // lo tragaba. Cinco copias del mismo error es lo que pasa cuando se duplica
 // una función en lugar de importarla.
 const { audit } = require("./_helpers");
+// GOS-72 · Fase 5 del alcance en `tariff_settlements`.
+//
+// Cuatro consultas tocaban la liquidación de tarifa portuaria sin comprobar de
+// qué empresa era. Una liquidación es lo que se le cobra a un cliente: verla o
+// aprobarla desde otra empresa del grupo es ver y mover plata ajena.
+const tenant = require("../services/tenantScope");
+
+// La misma forma que el resto del sistema. Una tercera propia es cómo se
+// desincronizan.
+function filtro(req, alias = "") {
+  const f = tenant.filterFor(req.user, alias ? { alias } : {});
+  return { sql: f.sql || "1=1", params: f.args || [] };
+}
+
+function organizacionDe(req) {
+  const s = tenant.scope(req.user);
+  return s.ok ? (s.organizationId ?? null) : null;
+}
 
 router.use(authenticate);
 
@@ -200,8 +218,13 @@ router.post("/simulate", requirePerm(M, "VER"), (req, res) => {
   return ok(res, r);
 });
 
-router.get("/settlements/list", requirePerm(M, "VER"), (_req, res) => {
-  const rows = db.prepare("SELECT * FROM tariff_settlements ORDER BY id DESC LIMIT 100").all();
+// `req` y no `_req`: esta ruta ahora usa la petición para acotar. Es la misma
+// contradicción que el detector de GOS-71 encontró siete veces.
+router.get("/settlements/list", requirePerm(M, "VER"), (req, res) => {
+  const a = filtro(req);
+  const rows = db.prepare(
+    `SELECT * FROM tariff_settlements WHERE ${a.sql}
+      ORDER BY id DESC LIMIT 100`).all(...a.params);
   return ok(res, { settlements: rows.map(s => ({
     ...s, lines: db.prepare(
       "SELECT * FROM tariff_settlement_lines WHERE settlement_id = ? ORDER BY sequence").all(s.id),
@@ -222,12 +245,13 @@ router.post("/settlements", requirePerm(M, "CREAR"), (req, res) => {
       const ins = db.prepare(`INSERT INTO tariff_settlements
         (settlement_code, tariff_id, client_name, operation_ref, product, lot_ref,
          quantity_t, cif_value, cif_currency, trm, entry_date, exit_date, storage_days,
-         total_amount, currency, rate_snapshot, created_by)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, b.tariff_id,
+         total_amount, currency, rate_snapshot, created_by, organization_id)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, b.tariff_id,
         b.client_name ?? null, b.operation_ref ?? null, b.product ?? null, b.lot_ref ?? null,
         r.quantity_t, b.cif_value ?? null, b.cif_currency || "USD", b.trm ?? null,
         b.entry_date ?? null, b.exit_date ?? null, r.storage_days,
-        r.total, r.currency, pt.snapshot(Number(b.tariff_id)), req.user.id);
+        r.total, r.currency, pt.snapshot(Number(b.tariff_id)), req.user.id,
+        organizacionDe(req));
       const insL = db.prepare(`INSERT INTO tariff_settlement_lines
         (settlement_id, sequence, service_code, concept, detail, quantity, uom,
          rate_value, rate_type, amount, currency) VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
@@ -244,16 +268,22 @@ router.post("/settlements", requirePerm(M, "CREAR"), (req, res) => {
 });
 
 router.post("/settlements/:id/approve", requirePerm(M, "APROBAR"), (req, res) => {
+  const a = filtro(req);
   const s = db.prepare(
-    "SELECT id, settlement_code, status, created_by FROM tariff_settlements WHERE id = ?").get(req.params.id);
+    `SELECT id, settlement_code, status, created_by FROM tariff_settlements
+      WHERE id = ? AND ${a.sql}`).get(req.params.id, ...a.params);
+  // Una liquidación de otra empresa responde «no existe»: un 403 diría qué
+  // liquidaciones tienen las otras empresas del grupo.
   if (!s) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
   if (s.status === "APROBADA") return bad(res, "ALREADY_APPROVED");
   if (s.created_by === req.user.id && req.user.role !== "SUPER_ADMIN") {
     return res.status(403).json({ ok: false, error: "SELF_APPROVAL_FORBIDDEN",
       detail: "Quien liquida no aprueba su propia liquidación." });
   }
+  const u = filtro(req);
   db.prepare(`UPDATE tariff_settlements SET status = 'APROBADA', approved_by = ?,
-    approved_at = datetime('now') WHERE id = ?`).run(req.user.id, s.id);
+    approved_at = datetime('now') WHERE id = ? AND ${u.sql}`)
+    .run(req.user.id, s.id, ...u.params);
   audit(req, "TARIFF_SETTLEMENT_APPROVE", "tariff_settlement", s.id, { code: s.settlement_code });
   return ok(res);
 });

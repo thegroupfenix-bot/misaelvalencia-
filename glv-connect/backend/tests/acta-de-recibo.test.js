@@ -49,24 +49,35 @@ const PATIO = usuario("acta_patio", "SUPER_ADMIN");
 function despachoContado({ unidades = 680, entregado = "2026-12-05 14:00",
                            creadoPor = PATIO.id } = {}) {
   const code = `DSP-ACTA-${++seq}`;
+  // GOS-72 · El despacho nace con su EMPRESA.
+  //
+  // `ct_dispatches` tiene columna de organización desde GOS-72 y sus consultas
+  // la exigen. Un arnés que siembra despachos sin empresa crea filas que el
+  // código no puede ver: es la octava vez en esta sesión que una prueba resulta
+  // menos realista que el sistema, y la octava que el sistema tiene razón.
+  const org = db.prepare("SELECT organization_id FROM users WHERE id = ?")
+    .get(creadoPor)?.organization_id ?? null;
   return db.prepare(`INSERT INTO ct_dispatches
     (dispatch_code, state, carrier_name, vehicle_plate, origin, destination,
      client_name, product, cargo_measure, planned_units, cargo_unit_name,
-     planned_kg, delivered_at, created_by)
+     planned_kg, delivered_at, created_by, organization_id)
     VALUES (?,'ENTREGADO','Transportes del Caribe','ABC123','Cartagena','Bogotá',
-            'Molinos SAS','Maíz','UNIDADES',?,'sacos',?,?,?)`)
-    .run(code, unidades, unidades * 50, entregado, creadoPor).lastInsertRowid;
+            'Molinos SAS','Maíz','UNIDADES',?,'sacos',?,?,?,?)`)
+    .run(code, unidades, unidades * 50, entregado, creadoPor, org).lastInsertRowid;
 }
 
 // Un despacho a GRANEL, que sí tiene tolerancia de merma.
 function despachoGranel({ kg = 30000, entregado = "2026-12-05 14:00" } = {}) {
   const code = `DSP-GRAN-${++seq}`;
+  const org = db.prepare("SELECT organization_id FROM users WHERE id = ?")
+    .get(PATIO.id)?.organization_id ?? null;
   return db.prepare(`INSERT INTO ct_dispatches
     (dispatch_code, state, carrier_name, vehicle_plate, origin, destination,
-     client_name, product, cargo_measure, planned_kg, delivered_at, created_by)
+     client_name, product, cargo_measure, planned_kg, delivered_at, created_by,
+     organization_id)
     VALUES (?,'ENTREGADO','Transportes del Caribe','ABC123','Cartagena','Bogotá',
-            'Molinos SAS','Maíz a granel','PESO',?,?,?)`)
-    .run(code, kg, entregado, PATIO.id).lastInsertRowid;
+            'Molinos SAS','Maíz a granel','PESO',?,?,?,?)`)
+    .run(code, kg, entregado, PATIO.id, org).lastInsertRowid;
 }
 
 const app = express();

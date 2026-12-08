@@ -78,6 +78,14 @@ const TABLAS = [
   // documentos que el cliente ve y las entregas que se le hacen, así que
   // acotarla acota las dos.
   "client_operations",
+  // GOS-72 · El despacho terrestre y la liquidación de tarifa portuaria.
+  //
+  // `ct_dispatches` sí recibe `operation_id` en el alta, pero es OPCIONAL: el
+  // llamador puede no mandarlo y entonces queda nulo. Acotar por el padre
+  // protegería solo a los despachos que lo traen, que es lo peor de los dos
+  // mundos —una protección que depende de un campo que a veces se llena—.
+  "ct_dispatches",
+  "tariff_settlements",
 ];
 
 module.exports = function tenancyFase5Schema(db, safeAlter) {

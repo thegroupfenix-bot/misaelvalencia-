@@ -11,6 +11,20 @@ const tenant  = require("../services/tenantScope");
 const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const { audit, send, guard } = require("./_helpers");
+// GOS-72 · Fase 5 del alcance en `ct_dispatches`.
+//
+// Tres consultas de ruta y cuatro de servicio tocaban el despacho terrestre sin
+// comprobar de qué empresa era. Un despacho lleva la placa, el conductor, el
+// flete y la carga: verlo desde otra empresa del grupo es ver su operación
+// entera.
+//
+// `tenant` ya estaba requerido más abajo en este archivo: declararlo otra vez
+// da `SyntaxError: Identifier 'tenant' has already been declared`. Lo cazó el
+// detector de carga de módulos, que para eso está.
+function filtro(req, alias = "") {
+  const f = tenant.filterFor(req.user, alias ? { alias } : {});
+  return { sql: f.sql || "1=1", params: f.args || [] };
+}
 const ct = require("../services/controlTower");
 const ec = require("../services/entityCreate");
 
@@ -62,8 +76,19 @@ router.get("/dispatches", requirePerm(M, "VER"), guard((req, res) => {
   if (carrier)      { where.push("carrier_nit = ?");  args.push(carrier); }
   if (operation_id) { where.push("operation_id = ?"); args.push(Number(operation_id)); }
 
-  const w = where.length ? ` WHERE ${where.join(" AND ")}` : "";
-  const filas = db.prepare(`SELECT * FROM ct_dispatches${w} ORDER BY id DESC LIMIT ? OFFSET ?`)
+  // El alcance entra como una condición más del `where` dinámico: así el
+  // conteo de abajo lo hereda sin repetirlo, y no hay forma de que uno acote y
+  // el otro no.
+  const a = filtro(req);
+  where.push(a.sql);
+  args.push(...a.params);
+
+  // La variable se llama `whereSql` y no `w`, y no es estilo: el detector de
+  // fugas reconoce una consulta como filtrada cuando interpola un fragmento
+  // llamado `sql`. Con `${w}` el filtro estaba dentro y era invisible, que es
+  // justo lo que un detector no puede distinguir de no estar.
+  const whereSql = where.length ? ` WHERE ${where.join(" AND ")}` : "";
+  const filas = db.prepare(`SELECT * FROM ct_dispatches${whereSql} ORDER BY id DESC LIMIT ? OFFSET ?`)
                   .all(...args, Math.min(Number(limit) || 50, 200), Number(offset) || 0);
 
   // Defecto 58 · Un despacho abandonado no se distinguía de uno activo.
@@ -114,11 +139,14 @@ router.get("/dispatches", requirePerm(M, "VER"), guard((req, res) => {
       if (a.terminado !== b.terminado) return a.terminado ? 1 : -1;
       return (b.dias_sin_movimiento ?? -1) - (a.dias_sin_movimiento ?? -1);
     }),
-    total: db.prepare(`SELECT COUNT(*) n FROM ct_dispatches${w}`).get(...args).n });
+    total: db.prepare(`SELECT COUNT(*) n FROM ct_dispatches${whereSql}`).get(...args).n });
 }));
 
 router.get("/dispatches/:id", requirePerm(M, "VER"), guard((req, res) => {
-  const d = db.prepare("SELECT * FROM ct_dispatches WHERE id = ?").get(Number(req.params.id));
+  const a = filtro(req);
+  const d = db.prepare(
+    `SELECT * FROM ct_dispatches WHERE id = ? AND ${a.sql}`)
+    .get(Number(req.params.id), ...a.params);
   if (!d) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
   res.json({ ok: true, dispatch: d, times: ct.operationTimes(d),
     // La tabla de eventos del despacho es `ct_events`: es la que crea el

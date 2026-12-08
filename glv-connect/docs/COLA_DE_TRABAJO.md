@@ -271,17 +271,23 @@ por urgencia**, y después de PostgreSQL, no antes.
 
 ## GOS-70b · Lo que queda de la Fase 5 del alcance, medido
 
-Después de GOS-70 la deuda estaba en **38** (venía de 63); GOS-71 la dejó en
-**30** al cerrar `client_operations`. Los archivos que faltan, en orden de
-tamaño:
+Deuda de alcance heredado: 63 → 38 (GOS-70) → 30 (GOS-71) → **27** (GOS-72).
+
+**Por qué 27 y no menos:** GOS-72 cerró once fugas, pero al registrar
+`ct_dispatches` sus tablas HIJAS —`ct_delivery_issues`, `ct_rndc_queue`— pasaron
+a contar como deuda heredada. No es deuda nueva: es deuda que estaba invisible
+porque el padre tampoco tenía alcance. El número baja menos de lo que se cierra,
+y eso es correcto.
+
+Los archivos que faltan, en orden de tamaño:
 
 | Archivo | Fugas | Tablas |
 |---|---|---|
 | `services/einvoicing.js` | 10 | `fe_documents`, `fe_document_lines` |
 | ~~`routes/clientReports.js`~~ | ~~7~~ | **cerrado en GOS-71** |
-| `routes/tariffs.js` | 4 | liquidaciones portuarias |
-| `services/controlTower.js` | 4 | despachos y anticipos |
-| `routes/control-tower.js` | 3 | ídem |
+| ~~`routes/tariffs.js`~~ | ~~4~~ | **cerrado en GOS-72** |
+| ~~`services/controlTower.js`~~ | ~~4~~ | **cerrado en GOS-72** |
+| ~~`routes/control-tower.js`~~ | ~~3~~ | **cerrado en GOS-72** |
 | `routes/einvoicing.js` | 3 | facturación electrónica |
 | `services/entityCreate.js` | 3 | varias |
 | resto | 4 | livestock, animalHealth, clientReports |

@@ -6,6 +6,19 @@ const db = require("../db/database");
 // GOS-65 · El motor de dinero: las sumas de valores monetarios van en unidades
 // menores, no en punto flotante ni en SQL.
 const M = require("./money");
+const tenant = require("./tenantScope");
+
+// GOS-72 · El alcance por empresa, derivado de quién actúa.
+//
+// Este servicio recibe el ID del usuario y no la petición, igual que
+// `services/portOperations.js`. Misma forma y mismo motivo para el `1=1`
+// cuando no hay id: devolver «no hay nada» ante una llamada sin usuario
+// convertiría un defecto de llamada en datos desaparecidos.
+function filtroDeUsuario(userId, alias = "") {
+  if (!userId) return { sql: "1=1", params: [] };
+  const f = tenant.filterFor({ id: userId }, alias ? { alias } : {});
+  return { sql: f.ok ? (f.sql || "1=1") : "1=1", params: f.ok ? (f.args || []) : [] };
+}
 const consecutivo = require("./consecutivo");
 const cifras = require("../utils/cifras");
 const listas = require("../utils/listas");
@@ -86,7 +99,12 @@ function hoursBetween(a, b) {
 
 function transition(dispatchId, toState, { userId, source = "GLV", actorName,
                                             lat, lon, payload, note, occurredAt } = {}) {
-  const d = db.prepare("SELECT * FROM ct_dispatches WHERE id = ?").get(dispatchId);
+  const a = filtroDeUsuario(userId);
+  const d = db.prepare(
+    `SELECT * FROM ct_dispatches WHERE id = ? AND ${a.sql}`)
+    .get(dispatchId, ...a.params);
+  // Un despacho de otra empresa responde «no existe»: distinguirlo diría qué
+  // despachos tienen las otras empresas del grupo.
   if (!d) return { ok: false, error: "DISPATCH_NOT_FOUND" };
   if (!canTransition(d.state, toState)) {
     return { ok: false, error: "INVALID_TRANSITION", from: d.state, to: toState,
@@ -127,7 +145,12 @@ function transition(dispatchId, toState, { userId, source = "GLV", actorName,
     const vals = [toState];
     if (stamp) { sets.push(`${stamp} = ?`); vals.push(occurredAt || new Date().toISOString().slice(0, 19).replace("T", " ")); }
     vals.push(dispatchId);
-    db.prepare(`UPDATE ct_dispatches SET ${sets.join(", ")} WHERE id = ?`).run(...vals);
+    // El filtro se deriva ACÁ y no se reusa el de arriba: una comprobación que
+    // de verdad protege está escrita junto a lo que protege, no cincuenta
+    // líneas más arriba. Es lo que dice el propio detector.
+    const u = filtroDeUsuario(userId);
+    db.prepare(`UPDATE ct_dispatches SET ${sets.join(", ")}
+       WHERE id = ? AND ${u.sql}`).run(...vals, ...u.params);
     db.prepare(`INSERT INTO ct_events
       (dispatch_id, event_type, from_state, to_state, source, actor_name, user_id,
        occurred_at, latitude, longitude, payload_json, note)
@@ -154,8 +177,11 @@ function transition(dispatchId, toState, { userId, source = "GLV", actorName,
 // báscula, el número se sube acá y queda dicho por qué.
 const MINIMO_PESAJE_KG = 500;
 
-function recordWeights({ dispatchId, tareKg, grossKg }) {
-  const d = db.prepare("SELECT id, planned_kg FROM ct_dispatches WHERE id = ?").get(dispatchId);
+function recordWeights({ dispatchId, tareKg, grossKg, userId = null }) {
+  const a = filtroDeUsuario(userId);
+  const d = db.prepare(
+    `SELECT id, planned_kg FROM ct_dispatches WHERE id = ? AND ${a.sql}`)
+    .get(dispatchId, ...a.params);
   if (!d) return { ok: false, error: "DISPATCH_NOT_FOUND" };
 
   // Se lee con `cifras.leerCifra` y no con `Number()`. Quien teclea en Colombia
@@ -185,8 +211,10 @@ function recordWeights({ dispatchId, tareKg, grossKg }) {
              detail: "El peso bruto debe superar la tara." };
   }
   const net = round(gross - tare);
-  db.prepare("UPDATE ct_dispatches SET tare_kg = ?, gross_kg = ?, net_kg = ?, updated_at = datetime('now') WHERE id = ?")
-    .run(tare, gross, net, dispatchId);
+  const u = filtroDeUsuario(userId);
+  db.prepare(`UPDATE ct_dispatches SET tare_kg = ?, gross_kg = ?, net_kg = ?,
+     updated_at = datetime('now') WHERE id = ? AND ${u.sql}`)
+    .run(tare, gross, net, dispatchId, ...u.params);
 
   const diff = d.planned_kg ? round(Math.abs(net - d.planned_kg) / d.planned_kg * 100, 3) : null;
   return { ok: true, net_kg: net, planned_kg: d.planned_kg, deviation_pct: diff };

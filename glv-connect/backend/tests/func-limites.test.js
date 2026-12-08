@@ -38,6 +38,25 @@ after(() => srv.close());
 
 const ADMIN = H.seed("lim_admin", "SUPER_ADMIN");
 
+// GOS-72 · Sembrar un despacho CON su empresa, en un solo lugar.
+//
+// `ct_dispatches` tiene columna de organización desde GOS-72 y sus consultas la
+// exigen. Un arnés que siembra sin empresa crea filas que el código no puede
+// ver, y las pruebas salen rojas por una razón que no es la que miden.
+//
+// Estaba escrito a mano en seis sitios de este archivo: el ayudante es para que
+// el séptimo no se olvide, que es exactamente el defecto que estas pruebas
+// vigilan en el código de producción.
+function sembrarDespacho(columnas, valores = []) {
+  const org = db.prepare("SELECT organization_id FROM users WHERE id = ?")
+    .get(ADMIN.id)?.organization_id ?? null;
+  const cols = `${columnas}, organization_id`;
+  const marcas = [...valores, org].map(() => "?").join(",");
+  return db.prepare(`INSERT INTO ct_dispatches (${cols}) VALUES (${marcas})`)
+    .run(...valores, org).lastInsertRowid;
+}
+
+
 // Un vehículo del maestro portuario, o uno sembrado si la base no trae ninguno.
 // La visita del camión lo exige y sin él la prueba mediría otra cosa.
 function vehiculo() {
@@ -328,8 +347,11 @@ describe("números negativos, ceros y desbordes", () => {
   });
 
   test("un peso de despacho con bruto menor que la tara se rechaza", async () => {
-    const id = db.prepare(`INSERT INTO ct_dispatches (dispatch_code, planned_kg)
-      VALUES ('DSP-LIM-1', 32000)`).run().lastInsertRowid;
+    // GOS-72 · El despacho se siembra CON su empresa: `ct_dispatches` tiene
+    // columna de organización y sus consultas la exigen. Sin ella la fila
+    // existe y el código no la ve, y la prueba sale roja por una razón que no
+    // es la que mide.
+    const id = sembrarDespacho("dispatch_code, planned_kg", ["DSP-LIM-1", 32000]);
     const r = await call("POST", `/control-tower/dispatches/${id}/weights`, { token: ADMIN.token,
       body: { tareKg: 15000, grossKg: 14000 } });
     assert.equal(r.status, 400);
@@ -548,15 +570,18 @@ describe("importes que no deberían poder emitirse", () => {
 
 describe("defectos concretos que el barrido saca a la luz", () => {
   test("un despacho existente se puede consultar (defecto 4, reparado)", async () => {
-    const id = db.prepare(`INSERT INTO ct_dispatches (dispatch_code) VALUES ('DSP-LIM-GET')`)
-                 .run().lastInsertRowid;
+    // GOS-72 · El despacho se siembra CON su empresa: `ct_dispatches` tiene
+    // columna de organización y sus consultas la exigen. Sin ella la fila
+    // existe y el código no la ve, y la prueba sale roja por una razón que no
+    // es la que mide.
+    const id = sembrarDespacho("dispatch_code", ["DSP-LIM-GET"]);
     const r = await call("GET", `/control-tower/dispatches/${id}`, { token: ADMIN.token });
     assert.equal(r.status, 200, JSON.stringify(r.body));
   });
 
   test("el despacho consultado trae sus eventos de la tabla correcta", async () => {
-    const id = db.prepare(`INSERT INTO ct_dispatches (dispatch_code, state, security_cleared)
-      VALUES ('DSP-LIM-GET2','ENTURNADO',1)`).run().lastInsertRowid;
+    const id = sembrarDespacho("dispatch_code, state, security_cleared",
+      ["DSP-LIM-GET2", "ENTURNADO", 1]);
     await call("POST", `/control-tower/dispatches/${id}/transition`, { token: ADMIN.token,
       body: { toState: "SEGURIDAD_APROBADA" } });
     const r = await call("GET", `/control-tower/dispatches/${id}`, { token: ADMIN.token });
@@ -636,8 +661,8 @@ describe("ninguna máquina de estados acepta un salto imposible", () => {
   });
 
   test("el despacho no carga sin estudio de seguridad aprobado", async () => {
-    const id = db.prepare(`INSERT INTO ct_dispatches (dispatch_code, state)
-      VALUES ('DSP-LIM-SEG','ENTURNADO')`).run().lastInsertRowid;
+    const id = sembrarDespacho("dispatch_code, state",
+      ["DSP-LIM-SEG", "ENTURNADO"]);
     const r = await call("POST", `/control-tower/dispatches/${id}/transition`,
       { token: ADMIN.token, body: { toState: "SEGURIDAD_APROBADA" } });
     assert.equal(r.status, 400);
@@ -645,16 +670,16 @@ describe("ninguna máquina de estados acepta un salto imposible", () => {
   });
 
   test("el despacho no emite documentos sin peso neto", async () => {
-    const id = db.prepare(`INSERT INTO ct_dispatches (dispatch_code, state, security_cleared)
-      VALUES ('DSP-LIM-NETO','DESTARADO',1)`).run().lastInsertRowid;
+    const id = sembrarDespacho("dispatch_code, state, security_cleared",
+      ["DSP-LIM-NETO", "DESTARADO", 1]);
     const r = await call("POST", `/control-tower/dispatches/${id}/transition`,
       { token: ADMIN.token, body: { toState: "DOCUMENTOS_EMITIDOS" } });
     assert.equal(r.body.error, "NET_WEIGHT_REQUIRED");
   });
 
   test("el manifiesto no se cumple antes de la remesa", async () => {
-    const id = db.prepare(`INSERT INTO ct_dispatches (dispatch_code, state, net_kg)
-      VALUES ('DSP-LIM-MAN','ENTREGADO', 32000)`).run().lastInsertRowid;
+    const id = sembrarDespacho("dispatch_code, state, net_kg",
+      ["DSP-LIM-MAN", "ENTREGADO", 32000]);
     await call("POST", `/control-tower/dispatches/${id}/transition`,
       { token: ADMIN.token, body: { toState: "CUMPLIDO_REMESA" } });
     db.prepare("UPDATE ct_dispatches SET remesa_fulfilled_at = NULL WHERE id = ?").run(id);

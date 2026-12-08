@@ -283,8 +283,27 @@ function detectarFugas() {
           /\bfiltro\w*\s*\(/.test(ventanaDe(fuente, index)) ||
           /\bfilterFor\s*\(/.test(ventanaDe(fuente, index));
 
+        // GOS-72 · LA EXENCIÓN POR CONSULTA, CON MOTIVO OBLIGATORIO
+        //
+        // `EXENTOS` es por ARCHIVO y eso es demasiado grueso:
+        // `services/entityCreate.js` tiene veintitantas consultas que SÍ deben
+        // acotarse y una que no puede.
+        //
+        // La que no puede es la comprobación de que un código de despacho no se
+        // repita. Acotarla permitiría que dos empresas del grupo tuvieran el
+        // MISMO `dispatch_code`, y ese código es el consecutivo con el que se
+        // reporta un manifiesto al RNDC: dos manifiestos con el mismo número
+        // es un problema ante la autoridad, no una comodidad interna.
+        //
+        // Así que se marca la consulta, no el archivo, y la marca EXIGE motivo:
+        // una exención sin explicación es la que nadie revisa. Es la misma
+        // forma que `SIN_CAMINO_A_PROPOSITO` usa para las funciones sin ruta.
+        const marcaGlobal = /ALCANCE GLOBAL A PROPOSITO:\s*\S+/
+          .test(ventanaDe(fuente, index));
+
         const mencionaAlcance = /organization_id/i.test(sql) ||
-                                (interpolaFiltro && constructorCerca);
+                                (interpolaFiltro && constructorCerca) ||
+                                marcaGlobal;
 
         if (!mencionaAlcance) {
           fugas.push({
@@ -446,7 +465,27 @@ test("DETECTOR DE FUGAS: ninguna consulta toca una tabla con alcance sin filtrar
 //                   Mismo caso que el puerto: `client_operations.operation_id`
 //                   ni siquiera entra en el INSERT, así que acotar por el padre
 //                   no habría protegido nada. Columna propia.
-const DEUDA_ALCANCE_HEREDADO = 30;
+//   30 -> 27  (2026-12-08, GOS-72) `ct_dispatches`, `tariff_settlements` y
+//                   `ct_receptions`.
+//
+//                   Once fugas entre `routes/control-tower.js`,
+//                   `services/controlTower.js`, `routes/tariffs.js` y
+//                   `services/entityCreate.js`. Un despacho lleva la placa, el
+//                   conductor, el flete y la carga: verlo desde otra empresa
+//                   del grupo es ver su operación entera. Una liquidación de
+//                   tarifa es lo que se le cobra a un cliente.
+//
+//                   `ct_receptions` ya tenía columna propia desde GOS-66 y sus
+//                   consultas ya estaban filtradas: faltaba registrarla, y
+//                   mientras no lo estuvo el detector la contaba como deuda
+//                   heredada de `ct_dispatches`.
+//
+//                   LA BAJADA ES MENOR QUE LAS FUGAS CERRADAS, Y ESO ES
+//                   CORRECTO: al registrar `ct_dispatches` sus tablas HIJAS
+//                   —`ct_delivery_issues`, `ct_rndc_queue`— pasan a contar como
+//                   deuda heredada. No es deuda nueva: es deuda que antes
+//                   estaba invisible porque el padre tampoco tenía alcance.
+const DEUDA_ALCANCE_HEREDADO = 27;
 
 test("DETECTOR HEREDADO: la deuda de alcance no crece", () => {
   // La fuga que el detector original no vio: las tablas hijas no tienen

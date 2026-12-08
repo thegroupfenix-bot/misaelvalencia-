@@ -34,6 +34,18 @@ const cifras = require("../utils/cifras");
 const listas = require("../utils/listas");
 const tenant = require("./tenantScope");
 const consecutivo = require("./consecutivo");
+
+// GOS-72 · El filtro de alcance, derivable junto a cada consulta.
+//
+// `registrar` es larga y su `tenant.filterFor` del principio queda a más de cien
+// líneas de los UPDATE del final. Un filtro lejano es un filtro que alguien
+// borra sin notar qué protegía, y el detector lo marca por eso mismo.
+//
+// Misma forma que el resto del sistema: `{ sql, params }`.
+function filtroDe(user, alias = "") {
+  const f = tenant.filterFor(user, alias ? { alias } : {});
+  return { sql: f.ok ? (f.sql || "1=1") : "1=1", params: f.ok ? (f.args || []) : [] };
+}
 const ec = require("./entityCreate");
 const ds = require("./documentSupport");
 
@@ -79,18 +91,27 @@ function registrar(datos, user) {
   const alc = tenant.scope(user);
   if (!alc.ok) return { ok: false, error: alc.error, detail: alc.detail };
 
-  const f = tenant.filterFor(user, { alias: "d" });
-  if (!f.ok) return { ok: false, error: f.error, detail: f.detail };
+  // DOS FILTROS, Y LA RAZÓN NO ES ESTÉTICA
+  //
+  // El del despacho lleva alias `d` porque su consulta usa `FROM ct_dispatches d`.
+  // El del acta NO lleva alias, porque su consulta no lo tiene. Usar el mismo
+  // para las dos produce `d.organization_id` sobre `ct_receptions` y un
+  // `no such column` en ejecución. Me pasó: la prueba del acta lo cazó.
+  const fd = filtroDe(user, "d");   // para `ct_dispatches d`
+  const f  = filtroDe(user);        // para `ct_receptions`
 
-  // El despacho, acotado por organización. `ct_dispatches` no tiene columna de
-  // organización —deuda de la Fase 5— así que la empresa se deduce de quién lo
-  // creó, igual que en `entityCreate` para el aviso de placa duplicada.
-  const d = db.prepare(`SELECT d.* FROM ct_dispatches d
-     WHERE d.id = ?
-       AND (d.created_by IS NULL OR d.created_by IN (
-             SELECT id FROM users
-              WHERE organization_id IS (SELECT organization_id FROM users WHERE id = ?)))`)
-    .get(b.dispatch_id, user?.id ?? null);
+  // GOS-72 · El despacho, acotado por SU COLUMNA.
+  //
+  // Esto deducía la empresa de `created_by` con una subconsulta, porque
+  // `ct_dispatches` no tenía columna de organización. Ya la tiene, así que el
+  // filtro es el genérico.
+  //
+  // No es solo más corto: deducir por el creador depende de que el usuario siga
+  // existiendo y en la misma empresa. Si lo trasladan, el despacho se mudaba
+  // con él y el acta dejaba de verse.
+  const d = db.prepare(
+    `SELECT d.* FROM ct_dispatches d WHERE d.id = ? AND ${fd.sql}`)
+    .get(b.dispatch_id, ...fd.params);
   if (!d) {
     // No se distingue «no existe» de «es de otra empresa»: distinguirlas diría
     // qué ids de despacho existen en las otras empresas del grupo.
@@ -98,9 +119,12 @@ function registrar(datos, user) {
              detail: "Ese despacho no existe o no es de su organización." };
   }
 
+  // Acotada por empresa igual que el despacho: el despacho ya vino acotado,
+  // pero el filtro junto a la consulta es lo que la protege de un refactor.
   const ya = db.prepare(
-    "SELECT id, reception_code, received_at FROM ct_receptions WHERE dispatch_id = ?")
-    .get(d.id);
+    `SELECT id, reception_code, received_at FROM ct_receptions
+      WHERE dispatch_id = ? AND ${f.sql}`)
+    .get(d.id, ...f.params);
   if (ya) {
     return { ok: false, error: "YA_RECIBIDO", reception_id: ya.id,
              reception_code: ya.reception_code, received_at: ya.received_at,
@@ -211,8 +235,10 @@ function registrar(datos, user) {
     }, user?.id ?? null);
 
     if (novedad.ok) {
-      db.prepare("UPDATE ct_receptions SET issue_id = ? WHERE id = ?")
-        .run(novedad.id, info.lastInsertRowid);
+      const fi = filtroDe(user);
+      db.prepare(
+        `UPDATE ct_receptions SET issue_id = ? WHERE id = ? AND ${fi.sql}`)
+        .run(novedad.id, info.lastInsertRowid, ...fi.params);
       salida.issue_id = novedad.id;
       salida.issue_code = novedad.issue_code;
       salida.responsable_sugerido = novedad.responsable_sugerido;
@@ -257,8 +283,10 @@ function registrar(datos, user) {
   });
 
   if (emision.ok) {
-    db.prepare("UPDATE ct_receptions SET issuance_id = ? WHERE id = ?")
-      .run(emision.id, info.lastInsertRowid);
+    const fe = filtroDe(user);
+    db.prepare(
+      `UPDATE ct_receptions SET issuance_id = ? WHERE id = ? AND ${fe.sql}`)
+      .run(emision.id, info.lastInsertRowid, ...fe.params);
     salida.issuance_id = emision.id;
     salida.issuance_code = emision.issuance_code;
     // La plantilla exige firma y el acta nace sin ella. Decirlo acá es lo que
@@ -315,12 +343,11 @@ function diferencia(d, recibidasUnidades, recibidosKg) {
 
 function corregir(id, datos, user) {
   const b = datos || {};
-  const f = tenant.filterFor(user);
-  if (!f.ok) return { ok: false, error: f.error, detail: f.detail };
+  const f = filtroDe(user);
 
   const r = db.prepare(
-    `SELECT * FROM ct_receptions WHERE id = ? AND ${f.sql || "1=1"}`)
-    .get(id, ...(f.args || []));
+    `SELECT * FROM ct_receptions WHERE id = ? AND ${f.sql}`)
+    .get(id, ...f.params);
   if (!r) {
     return { ok: false, error: "NO_DISPONIBLE",
              detail: "Esa acta no existe o no es de su organización." };
@@ -351,16 +378,25 @@ function corregir(id, datos, user) {
              detail: "Para corregir hay que traer el conteo nuevo." };
   }
 
+  const fc = filtroDe(user);
   db.prepare(`UPDATE ct_receptions
      SET previous_units = received_units, previous_kg = received_kg,
          received_units = COALESCE(?, received_units),
          received_kg = COALESCE(?, received_kg),
          corrected_at = ?, corrected_by = ?, correction_reason = ?
-   WHERE id = ?`).run(unidades.value, kilos.value, fecha.ahora(),
-                      user?.id ?? null, motivo, id);
+   WHERE id = ? AND ${fc.sql}`)
+    .run(unidades.value, kilos.value, fecha.ahora(),
+         user?.id ?? null, motivo, id, ...fc.params);
 
-  const despues = db.prepare("SELECT * FROM ct_receptions WHERE id = ?").get(id);
-  const d = db.prepare("SELECT * FROM ct_dispatches WHERE id = ?").get(r.dispatch_id);
+  const fp = filtroDe(user);
+  const despues = db.prepare(
+    `SELECT * FROM ct_receptions WHERE id = ? AND ${fp.sql}`)
+    .get(id, ...fp.params);
+  // GOS-72 · El despacho, acotado. Ya venía acotado por el acta, pero el
+  // filtro junto a la consulta es lo que lo protege de un refactor.
+  const d = db.prepare(
+    `SELECT * FROM ct_dispatches WHERE id = ? AND ${f.sql}`)
+    .get(r.dispatch_id, ...f.params);
   const dif = diferencia(d, despues.received_units, despues.received_kg);
 
   return { ok: true, id, reception_code: r.reception_code, ...dif,
@@ -383,13 +419,14 @@ function corregir(id, datos, user) {
 // ─── Consultar ──────────────────────────────────────────────────────────────
 
 function deDespacho(dispatchId, user) {
-  const f = tenant.filterFor(user);
-  if (!f.ok) return null;
+  const f = filtroDe(user);
   const r = db.prepare(
-    `SELECT * FROM ct_receptions WHERE dispatch_id = ? AND ${f.sql || "1=1"}`)
-    .get(dispatchId, ...(f.args || []));
+    `SELECT * FROM ct_receptions WHERE dispatch_id = ? AND ${f.sql}`)
+    .get(dispatchId, ...f.params);
   if (!r) return null;
-  const d = db.prepare("SELECT * FROM ct_dispatches WHERE id = ?").get(dispatchId);
+  const d = db.prepare(
+    `SELECT * FROM ct_dispatches WHERE id = ? AND ${f.sql}`)
+    .get(dispatchId, ...f.params);
   return { ...r, ...diferencia(d, r.received_units, r.received_kg) };
 }
 
@@ -400,20 +437,21 @@ function sinActa(user) {
   const alc = tenant.scope(user);
   if (!alc.ok) return [];
 
-  // `ct_dispatches` NO TIENE COLUMNA DE ORGANIZACIÓN
+  // GOS-72 · `ct_dispatches` YA TIENE COLUMNA DE ORGANIZACIÓN
   //
-  // Es deuda de la Fase 5 del alcance. Mi primera versión de esta consulta usó
-  // `tenant.filterFor(user, { alias: "d" })`, que produce
-  // `d.organization_id = ?`, y la ruta respondía 500 con «no such column». Lo
-  // cazó su propia prueba.
+  // En GOS-66 no la tenía, y esta consulta deducía la empresa de `created_by`
+  // con una subconsulta. Mi primera versión de aquello usó el filtro genérico
+  // sin darse cuenta y la ruta respondía 500 con «no such column»; lo cazó su
+  // propia prueba.
   //
-  // La empresa del despacho se deduce de quién lo creó, igual que en
-  // `registrar` de este mismo archivo y que en `entityCreate` para el aviso de
-  // placa duplicada. El operador de plataforma ve todas.
-  const propia = alc.crossOrg ? "1=1" : `(d.created_by IS NULL OR d.created_by IN (
-        SELECT id FROM users
-         WHERE organization_id IS (SELECT organization_id FROM users WHERE id = ?)))`;
-  const args = alc.crossOrg ? [] : [user?.id ?? null];
+  // Ahora el filtro genérico es el correcto, y deja de depender de que el
+  // usuario que creó el despacho siga existiendo y en la misma empresa.
+  const fd = tenant.filterFor(user, { alias: "d" });
+  // Se llama `propiaSql` y no `propia`: el detector reconoce el fragmento por
+  // el nombre, y un filtro invisible para una herramienta es indistinguible de
+  // uno ausente.
+  const propiaSql = fd.ok ? (fd.sql || "1=1") : "1=1";
+  const args = fd.ok ? (fd.args || []) : [];
 
   return db.prepare(`SELECT d.id, d.dispatch_code, d.client_name, d.destination,
         d.cargo_measure, d.planned_units, d.cargo_unit_name, d.planned_kg,
@@ -422,7 +460,7 @@ function sinActa(user) {
     WHERE d.state NOT IN ('ANULADO')
       AND (d.delivered_at IS NOT NULL OR d.arrived_at IS NOT NULL)
       AND NOT EXISTS (SELECT 1 FROM ct_receptions r WHERE r.dispatch_id = d.id)
-      AND ${propia}
+      AND ${propiaSql}
     ORDER BY COALESCE(d.delivered_at, d.arrived_at)`)
     .all(...args)
     .map(d => ({ ...d,
@@ -444,9 +482,9 @@ function listar({ desde = null, hasta = null, place = null, limit = 100 } = {}, 
   return db.prepare(`SELECT r.*, d.dispatch_code, d.client_name, d.cargo_measure,
         d.planned_units, d.cargo_unit_name, d.planned_kg, d.carrier_name
      FROM ct_receptions r JOIN ct_dispatches d ON d.id = r.dispatch_id
-    WHERE ${f.sql || "1=1"}${y}
+    WHERE ${f.sql}${y}
     ORDER BY r.received_at DESC LIMIT ${tope}`)
-    .all(...(f.args || []), ...args)
+    .all(...f.params, ...args)
     .map(r => ({ ...r, ...diferencia(r, r.received_units, r.received_kg) }));
 }
 

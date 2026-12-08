@@ -75,6 +75,18 @@ const ORG_SCOPED = new Set([
   // se le hacen, así que acotarla acota las dos: las dos hijas se alcanzan solo
   // a través de ella.
   "client_operations",
+  // GOS-72 · El despacho terrestre y la liquidación de tarifa portuaria.
+  //
+  // Un despacho lleva la placa, el conductor, el flete y la carga: verlo desde
+  // otra empresa del grupo es ver su operación entera. Una liquidación es lo
+  // que se le cobra a un cliente: aprobarla desde otra empresa es mover plata
+  // ajena.
+  "ct_dispatches",
+  "tariff_settlements",
+  // GOS-72 · El acta de recibo. Nació con columna propia en GOS-66 y sus
+  // consultas ya estaban filtradas; faltaba registrarla, y mientras no lo
+  // estuvo el detector la contaba como deuda heredada de `ct_dispatches`.
+  "ct_receptions",
   // ─── GOS-56 · Las ocho tablas padre de SST ────────────────────────────────
   //
   // Se registran para que la detectora estricta exija `organization_id` en cada

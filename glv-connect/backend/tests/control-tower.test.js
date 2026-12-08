@@ -49,18 +49,28 @@ const USUARIO_PRUEBA = (() => {
 function mkDispatch(over = {}) {
   const code = `DSP-TEST-${++seq}`;
   // GOS-59 · El ayudante lleva la medida de la carga, como la ruta real.
+  // GOS-72 · Y la EMPRESA, como la ruta real.
+  //
+  // `ct_dispatches` tiene columna de organización desde GOS-72 y sus consultas
+  // la exigen. Un arnés que siembra despachos sin empresa crea filas que el
+  // código no puede ver, y las pruebas salen rojas por una razón que no es el
+  // defecto que miden. Es la octava vez en esta sesión que un arnés resulta
+  // menos realista que el sistema.
+  const orgDelCreador = db.prepare(
+    "SELECT organization_id FROM users WHERE id = ?")
+    .get(over.created_by ?? USUARIO_PRUEBA)?.organization_id ?? null;
   const info = db.prepare(`INSERT INTO ct_dispatches
     (dispatch_code, state, carrier_name, vehicle_plate, driver_name, client_name,
      product, planned_kg, freight_value, security_cleared, created_by,
-     cargo_measure, planned_units, cargo_unit_name)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, over.state || "CREADO",
+     cargo_measure, planned_units, cargo_unit_name, organization_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, over.state || "CREADO",
     over.carrier_name || "Transportes del Caribe", over.vehicle_plate || "WGY123",
     over.driver_name || "Pedro Ruiz", over.client_name || "Agro Caribe",
     over.product || "Urea granular", over.planned_kg ?? 34000,
     over.freight_value ?? 2800000, over.security_cleared ?? 0,
     over.created_by ?? USUARIO_PRUEBA,
     over.cargo_measure ?? "PESO", over.planned_units ?? null,
-    over.cargo_unit_name ?? null);
+    over.cargo_unit_name ?? null, orgDelCreador);
   return info.lastInsertRowid;
 }
 
