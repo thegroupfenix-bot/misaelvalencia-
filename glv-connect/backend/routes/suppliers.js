@@ -22,23 +22,15 @@ const IS_PROD = (process.env.NODE_ENV || "").toLowerCase() === "production";
 const KINDS = ["supplier", "service", "other"];
 const MAX_BODY = 50 * 1024;
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS supplier_applications (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    glv_code     TEXT NOT NULL UNIQUE,
-    retry_id     TEXT NOT NULL UNIQUE,
-    kind         TEXT NOT NULL,
-    company      TEXT NOT NULL,
-    email        TEXT NOT NULL,
-    country      TEXT,
-    payload_hash TEXT NOT NULL,
-    data         TEXT NOT NULL,
-    status       TEXT NOT NULL DEFAULT 'PENDING_REVIEW',
-    received_at  TEXT NOT NULL DEFAULT (datetime('now')),
-    last_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
-    receipts     INTEGER NOT NULL DEFAULT 1
-  );
-`);
+// GOS-86 · La tabla `supplier_applications` se creaba acá, con un `db.exec` al
+// requerir este archivo. Pasó a `db/schema/suppliers.js`, con la definición
+// idéntica, por una razón que se midió y no por orden:
+//
+// Un DDL en un archivo de ruta solo corre si la ruta se monta, así que el
+// esquema dependía del enrutamiento. La llave foránea de
+// `suppliers.application_id` apuntaba entonces a una tabla inexistente —con
+// `foreign_keys` en 1— y toda alta que la llevara reventaba con «no such
+// table», un error que no dice nada de su causa.
 
 const sha = (v) => crypto.createHash("sha256").update(String(v)).digest();
 function bridgeAuth(req, res, next) {
@@ -116,5 +108,129 @@ router.get("/applications", authenticate, verPostul, (req, res) => {
     res.status(500).json({ error: "Error recuperando solicitudes." });
   }
 });
+
+// ═══════════════════════════════════════════════════════════════════════════
+// GOS-86 · EL PROVEEDOR COMO ENTE APARTE
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// Estas rutas existen porque el detector de «probado e inalcanzable» me cazó:
+// construí el servicio y veinte pruebas, y NADA en la aplicación lo llamaba.
+// Es la clase de defecto que más veces apareció en este proyecto —la cola del
+// RNDC era de solo escritura por esto— y estaba a punto de cometerla yo.
+//
+// POR QUÉ VAN BAJO EL PERMISO DE `procurement` Y NO DE `clients`
+//
+// Las postulaciones de arriba viven bajo `clients`, con la nota de que no se
+// renombró nada. Para el proveedor como ENTE eso ya no sirve: significaría que
+// quien ve clientes ve proveedores, y el dueño los separó justamente porque
+// uno tiene cuentas por cobrar y el otro por pagar.
+//
+// `procurement` es quien trata con proveedores, y su respuesta 11 lo dice:
+// «debe auditarse por compras o el área que emitió la orden de servicio».
+const sp = require("../services/suppliers");
+const tenant = require("../services/tenantScope");
+const { send, guard } = require("./_helpers");
+
+const verProv    = requirePermOrLevel("procurement", "VER",     40);
+const crearProv  = requirePermOrLevel("procurement", "CREAR",   40);
+// Activar, suspender y rechazar NO es editar: decide si un tercero puede
+// facturarnos y cobrarnos. Va con el verbo de aprobación, que es nivel 65.
+const activarProv = requirePermOrLevel("procurement", "APROBAR", 65);
+
+// El alcance por empresa. Se llama `filtro` y no `filtroProv`: todas las
+// rutas del sistema usan ese nombre, y la detectora de alcance heredado lo
+// reconoce como señal. Mi primera versión lo llamó distinto y las dos consultas
+// del expediente —documentos y eventos— aparecieron como deuda teniendo el
+// filtro del padre puesto. Un tercer nombre para lo mismo es el defecto que
+// GOS-74 cerró unificando `filtroDe` y `filtroDeUsuario`.
+function filtro(req, alias = "") {
+  const f = tenant.filterFor(req.user, alias ? { alias } : {});
+  return { sql: f.sql || "1=1", params: f.args || [] };
+}
+
+// ─── GET /suppliers — el listado, acotado por empresa ──────────────────────
+router.get("/", authenticate, verProv, guard((req, res) => {
+  const f = filtro(req);
+  const where = [f.sql];
+  const args = [...f.params];
+  if (req.query.kind)       { where.push("supplier_kind = ?"); args.push(req.query.kind); }
+  if (req.query.activation) { where.push("activation = ?");    args.push(req.query.activation); }
+  const whereSql = ` WHERE ${where.join(" AND ")}`;
+
+  res.json({ ok: true,
+    suppliers: db.prepare(`SELECT id, supplier_code, supplier_kind, activation,
+        legal_name, trade_name, tax_id, country, email, phone, ciiu_codes,
+        activated_at, created_at
+      FROM suppliers${whereSql} ORDER BY id DESC LIMIT 200`).all(...args),
+    tipos: sp.TIPOS, estados: Object.keys(sp.ACTIVACION) });
+}));
+
+// ─── GET /suppliers/:id — el expediente ────────────────────────────────────
+router.get("/:id(\\d+)", authenticate, verProv, guard((req, res) => {
+  const f = filtro(req);
+  const prov = db.prepare(`SELECT * FROM suppliers WHERE id = ? AND ${f.sql}`)
+    .get(Number(req.params.id), ...f.params);
+  // Un proveedor de otra empresa responde «no existe»: distinguirlo diría con
+  // quién trabaja la otra empresa del grupo.
+  if (!prov) return res.status(404).json({ ok: false, error: "PROVEEDOR_NO_EXISTE" });
+
+  res.json({ ok: true, proveedor: prov,
+    acceso_portal: sp.accesoAlPortal(prov),
+    documentos: db.prepare(`SELECT id, document_type, file_name, valid_until, status,
+        uploaded_at FROM supplier_documents
+      WHERE supplier_id = ? AND status = 'ACTIVE' ORDER BY uploaded_at DESC`).all(prov.id),
+    // La historia del expediente: es lo que sostiene un cruce de cuentas, que
+    // el dueño pidió explícitamente.
+    eventos: db.prepare(`SELECT event_kind, detail, visible_to_supplier, occurred_at
+      FROM supplier_events WHERE supplier_id = ? ORDER BY id DESC LIMIT 100`).all(prov.id) });
+}));
+
+// ─── POST /suppliers — registrar ───────────────────────────────────────────
+router.post("/", authenticate, crearProv, guard((req, res) => {
+  const r = sp.registrar(req.body || {}, req.user?.id);
+  if (r.ok) {
+    bitacora(req, { action: "PROVEEDOR_REGISTRADO", username: req.user.username,
+      docId: r.supplier_code, ip: req.ip || "" });
+  }
+  send(res, r);
+}));
+
+// ─── PATCH /suppliers/:id/activacion — mover el estado ─────────────────────
+//
+// El estado decide si un tercero puede facturarnos, así que va con el verbo de
+// aprobación y no con el de editar.
+router.patch("/:id(\\d+)/activacion", authenticate, activarProv, guard((req, res) => {
+  const b = req.body || {};
+  const r = sp.cambiarActivacion({
+    supplierId: Number(req.params.id),
+    hasta: b.activation,
+    nota: b.nota ?? b.note ?? null,
+    // La identidad sale de la sesión y va al final, para que el cuerpo no la
+    // pueda sobrescribir: es la lección de GOS-80.
+    userId: req.user?.id,
+  });
+  if (r.ok) {
+    bitacora(req, { action: `PROVEEDOR_${r.to}`, username: req.user.username,
+      docId: r.supplier_code, ip: req.ip || "" });
+  }
+  send(res, r);
+}));
+
+// ─── POST /suppliers/:id/portal — habilitar el acceso ──────────────────────
+//
+// El usuario ES su código, que es regla permanente del dueño. La contraseña la
+// define el proveedor con un enlace de un solo uso: nunca se envía una
+// temporal.
+router.post("/:id(\\d+)/portal", authenticate, activarProv, guard((req, res) => {
+  const r = sp.provisionarPortal({
+    supplierId: Number(req.params.id),
+    userId: req.user?.id,
+  });
+  if (r.ok) {
+    bitacora(req, { action: "PROVEEDOR_PORTAL_HABILITADO", username: req.user.username,
+      docId: r.supplier_code, ip: req.ip || "" });
+  }
+  send(res, r);
+}));
 
 module.exports = router;

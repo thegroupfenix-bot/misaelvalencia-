@@ -3812,6 +3812,17 @@ require("./schema/fxDeclarations")(db, safeAlter);
 // tabla que hereda el alcance, y copiarla por módulo es el defecto que este
 // repositorio ya pagó tres veces.
 require("./schema/tenancyFase5")(db, safeAlter);
+
+// ─── GOS-86 · El proveedor como ente aparte ──────────────────────────────────
+//
+// Va DESPUÉS de `tenancyFase5` y no por orden de módulo: su llave foránea
+// apunta a `organizations` —nace con la columna de empresa, no la hereda— y
+// también a `supplier_applications`, que hoy se crea dentro de
+// `routes/suppliers.js`. Cargarlo antes de que esa tabla exista haría que la
+// llave foránea apunte a nada.
+//
+// Lo mismo con `glv_code_sequences`, de donde sale su consecutivo.
+require("./schema/suppliers")(db, safeAlter);
 db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description, mythic_name, mythic_meaning)
   VALUES ('authority','Autorizaciones','ti-gavel','CORE',16,40,
           'Autoridad por área, cadena de aprobación con escalamiento y solicitudes que nacen fuera del sistema',

@@ -125,6 +125,15 @@ const ORG_SCOPED = new Set([
   // Verla, numerarla o transicionarla desde otra empresa del grupo es tocar su
   // relación con la autoridad tributaria.
   "fe_documents",
+  // ─── GOS-86 · El proveedor ────────────────────────────────────────────────
+  //
+  // Nace registrada, no migrada. Es la lección de las trece tablas que hubo
+  // que acotar después —de GOS-70 a GOS-85— y sobre todo de la factura
+  // electrónica, cuyas diecisiete consultas esperaron una respuesta del dueño
+  // porque la columna no existía desde el principio.
+  //
+  // Con quién trabaja una empresa del grupo, qué le paga y qué le debe es suyo.
+  "suppliers",
   // GOS-74 · El lote de animales.
   //
   // Un dictamen veterinario colgado del lote de otra empresa es el peor

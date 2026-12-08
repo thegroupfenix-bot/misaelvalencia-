@@ -360,6 +360,53 @@ ya emitida no se puede reasignar de empresa sin más: **¿todas las facturas que
 existen son de GLV?** Si hay alguna emitida a nombre de otra empresa del grupo,
 el relleno tiene que distinguirlas y no lo puedo adivinar.
 
+## GOS-86b · El defecto 51 tiene un hueco: el dígito de verificación
+
+**Encontrado de paso** (2026-12-08) al escribir las pruebas del proveedor como
+ente aparte, y es **más ancho que ese módulo**.
+
+`utils/nit.js` normaliza quitando todo lo que no sea dígito, así que el dígito
+de verificación queda **pegado** al número:
+
+```
+nit.revisar("900123456-1").canonico  ->  "9001234561"
+nit.revisar("900123456").canonico    ->  "900123456"
+```
+
+El mismo contribuyente, escrito con y sin su dígito de verificación, da dos
+canónicos distintos. Y `tax_id_norm` es la columna con índice único, así que:
+
+**MEDIDO CONTRA `clients`, no supuesto:** dos filas, mismo contribuyente. O sea
+que el defecto 51 —«el mismo NIT en dos clientes distintos»— sigue abierto por
+este camino, y acá el daño se duplica porque en el proveedor lo que se parte en
+dos es la **cuenta por pagar** y el cruce de cuentas que el dueño pidió.
+
+### Por qué no se arregló en el mismo commit
+
+El arreglo es de una línea en `normalizar` —quitar el último dígito cuando
+viene tras un separador, que es la única forma de saber que es el de
+verificación— pero **cambia `tax_id_norm` de las filas que ya existen**. Eso
+obliga a:
+
+1. recalcular la columna en clientes y proveedores;
+2. **hacerlo sin que un choque tumbe el arranque**, porque los duplicados que
+   este defecto ya permitió van a colisionar contra el índice único. Es la
+   misma lección del índice condicionado de GOS-78: dejar el sistema caído es
+   peor que el defecto.
+3. y decidir qué se hace con los duplicados que aparezcan, que es una decisión
+   sobre datos reales y no un cambio mecánico.
+
+**Queda fijado en prueba**, en `tests/proveedor-ente-aparte.test.js`, con la
+medición exacta y una instrucción: cuando esa prueba falle, el hueco se cerró y
+hay que borrarla junto con esta nota.
+
+### Pregunta que probablemente haya que hacerle al dueño
+
+Si al recalcular aparecen dos expedientes del mismo contribuyente, **¿se fusionan
+o se marca uno como duplicado?** `clients` ya tiene `duplicate_of` y
+`lifecycle_status = 'DUPLICATE'`, así que la maquinaria existe; cuál de los dos
+sobrevive no lo decido yo.
+
 ## Cómo se agrega algo a esta cola
 
 Al final, con su informe, sin mover el resto. El informe tiene que contestar

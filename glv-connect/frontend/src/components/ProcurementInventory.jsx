@@ -14,6 +14,10 @@ function Table({ columns, rows, empty = "Sin registros" }) {
 }
 
 import { OrdenesDeServicio } from "./OrdenesDeServicio.jsx";
+// GOS-86 · El proveedor como ente aparte. Va bajo Compras y no bajo Clientes
+// porque es quien trata con proveedores, y porque el dueño los separó: uno
+// tiene cuentas por cobrar y el otro por pagar.
+import { Proveedores } from "./Proveedores.jsx";
 
 export default function ProcurementInventory({ user, showNotif }) {
   const [tab, setTab] = useState("overview");
@@ -48,7 +52,12 @@ export default function ProcurementInventory({ user, showNotif }) {
   // «Órdenes» son órdenes de COMPRA: se cierran cuando llega la mercancía. Un
   // servicio no trae mercancía, se cierra cuando alguien acepta que se prestó,
   // y por eso es una pestaña aparte y no una fila más en la de compras.
-  const nav = [["overview","Resumen"],["catalog","Catálogo"],["requests","Solicitudes"],["orders","Órdenes"],["services","Servicios"],["stock","Inventario"]];
+  // GOS-86 · La pestaña de PROVEEDORES.
+  //
+  // Va acá y no en Clientes porque un proveedor no es un cliente: a él se le
+  // paga y con él se cruzan cuentas. Compartir pantalla sería compartir
+  // expediente, que es justo lo que el dueño decidió separar.
+  const nav = [["overview","Resumen"],["suppliers","Proveedores"],["catalog","Catálogo"],["requests","Solicitudes"],["orders","Órdenes"],["services","Servicios"],["stock","Inventario"]];
   if (loading) return <div style={{ padding: "2rem" }}>Cargando compras e inventario...</div>;
   return <div style={{ maxWidth: 1400 }}>
     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
@@ -60,6 +69,7 @@ export default function ProcurementInventory({ user, showNotif }) {
 
     {tab === "overview" && <Overview report={data.report} />}
     {tab === "services" && <OrdenesDeServicio />}
+    {tab === "suppliers" && <Proveedores />}
     {tab === "catalog" && <div style={{ display: "grid", gridTemplateColumns: "minmax(280px, 0.9fr) minmax(0, 1.5fr)", gap: 16 }}>
       <div style={card}><h3 style={{ marginTop: 0 }}>Nuevo artículo</h3><form onSubmit={e => submit(e, "/procurement/items", Object.fromEntries(new FormData(e.currentTarget)), "Artículo creado.")}>
         <Field label="SKU"><input required name="sku" style={input}/></Field><Field label="Nombre"><input required name="name" style={input}/></Field><Field label="Unidad"><input required name="unit" defaultValue="und" style={input}/></Field><Field label="Stock mínimo"><input name="minimum_stock" type="number" min="0" defaultValue="0" style={input}/></Field><Field label="Costo estándar"><input name="standard_cost" type="number" min="0" step="0.01" defaultValue="0" style={input}/></Field><Field label="Moneda"><input name="currency" defaultValue="USD" style={input}/></Field><button style={button}>Crear artículo</button></form>

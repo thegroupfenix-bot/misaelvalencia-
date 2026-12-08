@@ -128,8 +128,31 @@ function tablasHijas() {
     "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
     .all().map(t => t.name);
 
+  // ─── GOS-86 · UNA TABLA CON SU PROPIA COLUMNA NO HEREDA DE NADIE ─────────
+  //
+  // La heurística era «toda tabla con llave foránea a una tabla acotada hereda
+  // su alcance». Eso es cierto para una hija de verdad —un evento de despacho,
+  // una línea de factura— y FALSO para una tabla que tiene su propia
+  // `organization_id`: esa no hereda nada, su empresa es la suya.
+  //
+  // CÓMO SE NOTÓ, Y FUE A LO BRUTO
+  //
+  // GOS-86 agregó `users.linked_supplier_id` para vincular una cuenta de
+  // portal con su proveedor. Con eso el detector declaró a `users` «hija de
+  // suppliers» y la deuda heredada saltó de 10 a 101: `users` se consulta en
+  // casi todo el sistema.
+  //
+  // Ciento uno no es una medición, es un detector roto. Y la dirección de la
+  // llave lo dice: un usuario REFERENCIA a su proveedor, no pertenece a él.
+  //
+  // Esto además limpia falsas atribuciones anteriores, que ya estaban anotadas
+  // una por una en la nota del trinquete de GOS-83.
+  const tieneColumnaPropia = (t) =>
+    db.prepare(`PRAGMA table_info(${t})`).all().some(c => c.name === "organization_id");
+
   for (const t of tablas) {
     if (ts.ORG_SCOPED.has(t)) continue;
+    if (tieneColumnaPropia(t)) continue;
     const padres = db.prepare(`PRAGMA foreign_key_list(${t})`).all()
       .filter(f => ts.ORG_SCOPED.has(f.table))
       .map(f => f.table);
@@ -647,6 +670,35 @@ test("DETECTOR DE FUGAS: ninguna consulta toca una tabla con alcance sin filtrar
 //                   LO QUE QUEDA: las diez de la nota de GOS-83, todas
 //                   justificadas una por una. No hay ninguna consulta de
 //                   tabla acotada sin filtro en todo el sistema.
+//   10 -> 10  (2026-12-08, GOS-86) El número no se mueve, pero la REGLA sí, y
+//                   eso hay que decirlo porque un trinquete que no se mueve
+//                   suele significar que nadie lo miró.
+//
+//                   Al registrar `suppliers` y agregar
+//                   `users.linked_supplier_id`, la detectora declaró a `users`
+//                   «hija de suppliers» y la deuda saltó a CIENTO UNO: `users`
+//                   se consulta en casi todo el sistema.
+//
+//                   Ciento uno no es una medición, es un detector roto. La
+//                   regla pasó a ser: una tabla que tiene su PROPIA
+//                   `organization_id` no hereda el alcance de nadie. `users`
+//                   la tiene. La dirección de la llave lo dice: un usuario
+//                   REFERENCIA a su proveedor, no pertenece a él.
+//
+//                   LA COMPOSICIÓN DE LAS DIEZ, HOY, TODAS MEDIDAS:
+//
+//                   `fe_events` (1) — la bitácora de la factura, escrita
+//                   después de leerla con el filtro puesto.
+//
+//                   `authority_notices` (6) — INSERT de un aviso dirigido a
+//                   UNA persona; cinco no tienen `request_id` en absoluto.
+//
+//                   `authorization_steps` (3) — lecturas alcanzadas después de
+//                   leer la solicitud con el filtro puesto.
+//
+//                   Ninguna es una consulta que haya que acotar, y las diez
+//                   están nombradas para que nadie tenga que volver a
+//                   averiguarlo.
 const DEUDA_ALCANCE_HEREDADO = 10;
 
 test("DETECTOR HEREDADO: la deuda de alcance no crece", () => {
