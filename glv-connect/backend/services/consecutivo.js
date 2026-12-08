@@ -70,12 +70,61 @@ function siguienteDeSerie({ serie, tabla, columna, ancho = 5,
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(tabla) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(columna)) {
     throw new Error(`siguienteDeSerie: "${tabla}"."${columna}" no es un identificador`);
   }
+  // ─── GOS-75 · SE ORDENA POR EL NÚMERO, NO POR EL TEXTO ────────────────────
+  //
+  // EL DEFECTO, MEDIDO, Y AFECTABA A LOS ONCE MÓDULOS
+  //
+  // Era `ORDER BY ${columna} DESC`, o sea orden alfabético. Mientras todos los
+  // códigos de la serie tienen el mismo ancho da lo mismo. En cuanto uno lo
+  // pasa, no:
+  //
+  //   serie con 999   ->  siguiente CO-GR-2026-1000   correcto
+  //   serie con 1000  ->  siguiente CO-GR-2026-1000   REPITE, y para siempre
+  //
+  // Porque "999" es alfabéticamente MAYOR que "1000" —compara "9" contra "1"—
+  // así que el máximo se queda clavado en 999 y la serie nunca avanza. Con el
+  // código como llave primaria, como en `operations`, el alta revienta; sin
+  // llave, quedan dos documentos con el mismo consecutivo.
+  //
+  // No es teórico para los anchos pequeños: el código de operación usa TRES
+  // dígitos, y mil operaciones es un año de trabajo.
+  //
+  // El `substr` arranca después del prefijo, cuya longitud ya conocemos, y el
+  // LIKE de arriba garantiza que todas las filas lo llevan.
   const extra = filtroSql ? ` AND ${filtroSql}` : "";
   const last = db.prepare(
     `SELECT ${columna} AS code FROM ${tabla}
       WHERE ${columna} LIKE ?${extra}
-      ORDER BY ${columna} DESC LIMIT 1`).get(`${serie}%`, ...filtroArgs);
-  const n = last ? Number(String(last.code).split("-").pop()) + 1 : 1;
+      ORDER BY CAST(substr(${columna}, ?) AS INTEGER) DESC LIMIT 1`)
+    // EL ORDEN DE LOS PARÁMETROS, QUE ME COSTÓ UN DEFECTO
+    //
+    // Los `?` se enlazan por POSICIÓN EN EL SQL: primero el del LIKE, después
+    // los de `filtroSql`, y de último el del `substr` del ORDER BY. Mi primera
+    // versión pasaba el desplazamiento del substr ANTES de `filtroArgs`, así
+    // que con un filtro puesto el número del substr se enlazaba al filtro.
+    //
+    // No lo cazó ninguna prueba porque `filtroSql` no tenía un solo llamador:
+    // una opción sin usar es una opción sin comprobar. Ahora la usa
+    // `operationSpine`, que era la última copia escrita a mano.
+    .get(`${serie}%`, ...filtroArgs, serie.length + 1);
+
+  // Y UN CÓDIGO ILEGIBLE SE DENUNCIA EN VEZ DE PROPAGARSE
+  //
+  // `Number("abc") + 1` es NaN, y `String(NaN).padStart(5,"0")` da "00NaN": el
+  // sistema emitía un consecutivo con la palabra NaN dentro y lo guardaba. Si
+  // una fila de esta serie tiene el sufijo corrompido, lo que corresponde es
+  // detenerse y decir cuál, no inventar el siguiente número encima.
+  let n = 1;
+  if (last) {
+    const ultimo = Number(String(last.code).slice(serie.length));
+    if (!Number.isFinite(ultimo)) {
+      throw new Error(
+        `siguienteDeSerie: el código "${last.code}" de ${tabla}.${columna} no ` +
+        `termina en un número, así que no se puede continuar la serie "${serie}". ` +
+        `Corrija esa fila antes de emitir el siguiente.`);
+    }
+    n = ultimo + 1;
+  }
   return `${serie}${String(n).padStart(ancho, "0")}`;
 }
 

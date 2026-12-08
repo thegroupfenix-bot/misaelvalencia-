@@ -196,21 +196,25 @@ test("el fragmento del consecutivo vive en un solo sitio", () => {
     }
   }
 
-  // UNO conserva su propio incremento, y está nombrado a propósito:
+  // GOS-75 · CERO. No queda ninguna copia escrita a mano.
   //
-  //   services/operationSpine.js  acota la serie por organización con `IS` en
-  //                               vez de `=`, porque `organization_id = NULL`
-  //                               nunca es verdadero y eso le devolvía el
-  //                               código 00001 a toda operación sin empresa.
-  //                               Su cuerpo no es el de los demás.
+  // Hasta GOS-75 quedaba una, `services/operationSpine.js`, y la excepción
+  // estaba justificada: acota la serie por organización con `IS` en vez de
+  // `=`, porque `organization_id = NULL` nunca es verdadero y eso le devolvía
+  // el código 00001 a toda operación sin empresa.
   //
-  // Los otros que numeran con tabla de secuencia —portOperations,
-  // purchaseSupport, cashDocuments— no aparecen acá porque no leen el último
-  // código: incrementan un contador, que es la forma correcta y la que aguanta
-  // dos peticiones a la vez.
+  // `siguienteDeSerie` ya tenía `filtroSql` para exactamente eso, y no tenía
+  // un solo llamador: la excepción se mantenía por costumbre, no por falta de
+  // dónde ponerla. Y mantenerla costó, porque esa copia también ordenaba por
+  // texto y el arreglo del ancho no la habría alcanzado.
+  //
+  // Los que numeran con tabla de secuencia —portOperations, purchaseSupport,
+  // cashDocuments— no aparecen acá porque no leen el último código:
+  // incrementan un contador, que es la forma correcta y la que aguanta dos
+  // peticiones a la vez.
   //
   // Que la lista esté escrita es lo que impide que crezca en silencio.
-  assert.deepEqual(copias.sort(), ["services/operationSpine.js"],
+  assert.deepEqual(copias.sort(), [],
     "La forma del incremento de un consecutivo está escrita a mano acá. Si " +
     "agregó una copia, pásela por services/consecutivo.js; si quitó una, baje " +
     "la lista de esta prueba.\n\nCopias: " + copias.join(", "));
@@ -280,4 +284,146 @@ test("un nombre de tabla que no es identificador se rechaza, no se interpola", (
   assert.throws(() => consecutivo.siguienteDeSerie({
     serie: "X-", tabla: "clients", columna: "1=1 OR x" }),
     /no es un identificador/);
+});
+
+// ─── GOS-75 · La serie que pasa su ancho ────────────────────────────────────
+
+test("al pasar de 999 la serie sigue avanzando, no se queda repitiendo", () => {
+  // EL DEFECTO, MEDIDO, Y ERA DE LOS ONCE MÓDULOS
+  //
+  // `siguienteDeSerie` ordenaba por el código COMO TEXTO. Mientras todos los
+  // códigos de la serie tienen el mismo ancho da igual. En cuanto uno lo pasa,
+  // "999" es alfabéticamente MAYOR que "1000" —compara "9" contra "1"— así que
+  // el máximo se queda clavado en 999:
+  //
+  //   serie con 999   ->  siguiente 1000   correcto
+  //   serie con 1000  ->  siguiente 1000   REPITE, y para siempre
+  //
+  // Con el código como llave primaria —`operations.id`— el alta siguiente
+  // revienta contra la restricción. Sin llave, quedan dos documentos con el
+  // mismo consecutivo, que es lo que una autoridad busca al revisar
+  // continuidad.
+  //
+  // No es teórico: el código de operación usa TRES dígitos.
+  const anio = consecutivo.anioDeLaSerie();
+  const ins = db.prepare(
+    "INSERT INTO operations (id, product_category) VALUES (?, 'COMMODITIES')");
+
+  ins.run(`ZQ-GR-${anio}-999`);
+  assert.equal(consecutivo.porPrefijoYAnio("ZQ-GR", "operations", "id", 3),
+    `ZQ-GR-${anio}-1000`, "de 999 pasa a 1000");
+
+  ins.run(`ZQ-GR-${anio}-1000`);
+  assert.equal(consecutivo.porPrefijoYAnio("ZQ-GR", "operations", "id", 3),
+    `ZQ-GR-${anio}-1001`,
+    "con 1000 ya emitido tiene que dar 1001. Si da 1000 otra vez, está " +
+    "ordenando por texto y la serie no vuelve a avanzar nunca.");
+
+  ins.run(`ZQ-GR-${anio}-1001`);
+  assert.equal(consecutivo.porPrefijoYAnio("ZQ-GR", "operations", "id", 3),
+    `ZQ-GR-${anio}-1002`);
+
+  db.prepare("DELETE FROM operations WHERE id LIKE ?").run(`ZQ-GR-${anio}-%`);
+});
+
+test("el ancho normal no cambia de conducta: mismo ancho, mismo resultado", () => {
+  // Lo que protege a lo que ya funcionaba. Mientras la serie no pasa su ancho,
+  // ordenar por número y ordenar por texto dan lo mismo, y tiene que seguir
+  // siendo así.
+  const anio = consecutivo.anioDeLaSerie();
+  const ins = db.prepare(
+    "INSERT INTO operations (id, product_category) VALUES (?, 'COMMODITIES')");
+  ins.run(`ZW-GR-${anio}-007`);
+  ins.run(`ZW-GR-${anio}-003`);
+  assert.equal(consecutivo.porPrefijoYAnio("ZW-GR", "operations", "id", 3),
+    `ZW-GR-${anio}-008`);
+  db.prepare("DELETE FROM operations WHERE id LIKE ?").run(`ZW-GR-${anio}-%`);
+});
+
+test("un código con el sufijo corrompido se denuncia en vez de emitir 00NaN", () => {
+  // `Number("abc") + 1` es NaN, y `String(NaN).padStart(5,"0")` da "00NaN": el
+  // sistema emitía un consecutivo con la palabra NaN dentro y lo guardaba.
+  // Detenerse y decir CUÁL fila está mal es lo único que se puede hacer sin
+  // inventar un número encima de una serie que ya no se entiende.
+  const anio = consecutivo.anioDeLaSerie();
+  db.prepare("INSERT INTO operations (id, product_category) VALUES (?, 'COMMODITIES')")
+    .run(`ZX-GR-${anio}-ABC`);
+
+  assert.throws(
+    () => consecutivo.porPrefijoYAnio("ZX-GR", "operations", "id", 3),
+    /no termina en un número/);
+
+  db.prepare("DELETE FROM operations WHERE id LIKE ?").run(`ZX-GR-${anio}-%`);
+});
+
+test("con filtroSql los parámetros se enlazan en el orden del SQL", () => {
+  // DEFECTO MÍO, DE GOS-75, Y POR QUÉ NO LO CAZÓ NADA
+  //
+  // Al ordenar por el número en vez de por el texto, el ORDER BY ganó un `?`
+  // —el desplazamiento del `substr`—. Mi primera versión lo pasaba ANTES de
+  // `filtroArgs`, y los `?` se enlazan por POSICIÓN EN EL SQL: LIKE, después
+  // el filtro, y de último el ORDER BY. Así que con un filtro puesto el número
+  // del substr se enlazaba al filtro y el filtro al substr.
+  //
+  // No lo cazó ninguna prueba porque `filtroSql` NO TENÍA UN SOLO LLAMADOR en
+  // todo el sistema: una opción sin usar es una opción sin comprobar. Hoy la
+  // usa `operationSpine`, y esta prueba la fija aparte.
+  const anio = consecutivo.anioDeLaSerie();
+  const ins = db.prepare(
+    "INSERT INTO operations (id, product_category, origin_country) VALUES (?, 'COMMODITIES', ?)");
+
+  // Dos series con el mismo prefijo que se distinguen SOLO por el filtro.
+  ins.run(`ZF-GR-${anio}-004`, "Colombia");
+  ins.run(`ZF-GR-${anio}-009`, "Brazil");
+
+  const soloCo = consecutivo.siguienteDeSerie({
+    serie: `ZF-GR-${anio}-`, tabla: "operations", columna: "id", ancho: 3,
+    filtroSql: "origin_country = ?", filtroArgs: ["Colombia"] });
+  assert.equal(soloCo, `ZF-GR-${anio}-005`,
+    "el filtro tiene que acotar la serie: con Colombia el máximo es 004");
+
+  const soloBr = consecutivo.siguienteDeSerie({
+    serie: `ZF-GR-${anio}-`, tabla: "operations", columna: "id", ancho: 3,
+    filtroSql: "origin_country = ?", filtroArgs: ["Brazil"] });
+  assert.equal(soloBr, `ZF-GR-${anio}-010`);
+
+  // Y el filtro sigue funcionando cuando la serie pasa su ancho, que es donde
+  // los dos parámetros podrían cruzarse sin que se note.
+  ins.run(`ZF-GR-${anio}-1000`, "Colombia");
+  assert.equal(consecutivo.siguienteDeSerie({
+    serie: `ZF-GR-${anio}-`, tabla: "operations", columna: "id", ancho: 3,
+    filtroSql: "origin_country = ?", filtroArgs: ["Colombia"] }),
+    `ZF-GR-${anio}-1001`);
+
+  db.prepare("DELETE FROM operations WHERE id LIKE ?").run(`ZF-GR-${anio}-%`);
+});
+
+test("el consecutivo de la columna vertebral acota por empresa, incluida la nula", () => {
+  // Lo que la copia escrita a mano protegía, y que tiene que seguir cierto
+  // ahora que pasó al ayudante común: `organization_id = NULL` nunca es
+  // verdadero, así que sin `IS` toda operación sin empresa recibía el código
+  // 00001 y la segunda chocaba contra el UNIQUE con un 500.
+  // Mi primera versión de esta prueba se saltaba sola si la función no estaba
+  // exportada —un `return` temprano— y habría pasado sin comprobar nada. Está
+  // exportada como `nextCode(kind, organizationId)`.
+  const spine = require("../services/operationSpine");
+  const anio = consecutivo.anioDeLaSerie();
+
+  // Sin empresa: la serie `SIN_ORG` arranca en 00001 y AVANZA.
+  assert.equal(spine.nextCode("EXPORTACION", null), `SIN_ORG-EXP-${anio}-00001`);
+  db.prepare(`INSERT INTO operations_spine
+    (operation_code, operation_kind, client_name, status, organization_id)
+    VALUES (?, 'EXPORTACION', 'Cliente', 'ABIERTA', NULL)`)
+    .run(`SIN_ORG-EXP-${anio}-00001`);
+
+  assert.equal(spine.nextCode("EXPORTACION", null), `SIN_ORG-EXP-${anio}-00002`,
+    "sin `IS` esto vuelve a dar 00001 y la segunda operación sin empresa " +
+    "choca contra el UNIQUE con un 500");
+
+  // Y la serie de una empresa no la mueve la de otra.
+  const glv = db.prepare("SELECT id, code FROM organizations WHERE code='GLV'").get();
+  assert.equal(spine.nextCode("EXPORTACION", glv.id), `${glv.code}-EXP-${anio}-00001`);
+
+  db.prepare("DELETE FROM operations_spine WHERE operation_code LIKE ?")
+    .run(`SIN_ORG-EXP-${anio}-%`);
 });

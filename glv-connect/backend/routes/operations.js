@@ -33,16 +33,35 @@ function genOperationId(category, origin) {
   const originCodes = { Brazil: "BR", Uruguay: "UY", Colombia: "CO", Argentina: "AR", Chile: "CL", USA: "US" };
   const cat  = codes[category] || "OP";
   const orig = originCodes[origin] || "XX";
-  // GOS-64 · El año, del día de la operación y no del reloj del proceso.
+  // ─── GOS-75 · Un consecutivo de verdad, no un conteo de filas ─────────────
   //
-  // OJO, DEFECTO APARTE QUE NO TOCO ACÁ: el consecutivo de abajo sale de
-  // `COUNT(*) FROM operations`, así que no es un consecutivo sino un conteo. Si
-  // se borra una operación, el siguiente código repite uno ya usado. Queda
-  // anotado en docs/COLA_DE_TRABAJO.md; arreglarlo cambia el formato de los
-  // códigos y merece su propio commit.
-  const year  = consecutivo.anioDeLaSerie();
-  const count = db.prepare("SELECT COUNT(*) AS c FROM operations").get().c + 1;
-  return `${orig}-${cat}-${year}-${String(count).padStart(3, "0")}`;
+  // Era `COUNT(*) FROM operations` + 1. Eso no es un consecutivo, y tenía dos
+  // consecuencias:
+  //
+  //   SI SE BORRA UNA OPERACIÓN, el siguiente código REPITE uno ya usado. El
+  //   conteo baja y la serie no. Y `operations.id` es la llave primaria, así
+  //   que el alta siguiente revienta contra la restricción con un error de
+  //   base de datos en vez de emitir el código que sigue.
+  //
+  //   EL CONTEO ERA GLOBAL, así que el número no tenía relación con la serie
+  //   del prefijo que lleva: la operación `BR-AV-2026-004` podía ser la
+  //   primera exportación de animales vivos de Brasil del año.
+  //
+  // Ahora sale de `services/consecutivo.js`, que toma el MÁXIMO de la serie
+  // —el prefijo y el año— en vez de contar filas. El formato no cambia:
+  // mismo `ORIG-CAT-AÑO-NNN` con tres dígitos.
+  //
+  // LO QUE ESTO NO HACE, A PROPÓSITO
+  //
+  // No renumera nada. Los códigos ya emitidos se quedan como están y la serie
+  // de cada prefijo arranca donde haya quedado, porque un código de operación
+  // puede estar citado en correos y documentos. Renumerar es una decisión del
+  // dueño y sigue preguntada en docs/COLA_DE_TRABAJO.md.
+  //
+  // Un prefijo que nunca se usó arranca en 001, que es lo correcto aunque se
+  // vea «más bajo» que lo que daba el conteo global: no choca con nada, porque
+  // el máximo se busca DENTRO de la serie.
+  return consecutivo.porPrefijoYAnio(`${orig}-${cat}`, "operations", "id", 3);
 }
 
 // Helper: returns true if user can access this operation

@@ -215,6 +215,42 @@ Merece su propio commit y conviene preguntar antes:
 tal como están —y la serie nueva arranca de donde vaya— o prefiere renumerar?
 Renumerar cambia una referencia que puede estar en correos y documentos.
 
+### ESTADO (2026-12-08, GOS-75): los puntos 1 y 2 están CERRADOS. El 3 no era lo que decía.
+
+La pregunta de arriba **sigue abierta y no hacía falta contestarla** para cerrar
+los dos defectos de integridad, porque ninguno de los dos exigía renumerar:
+
+**El punto 1 era el grave y no era una decisión.** Un código de operación
+repetido está mal bajo cualquier política, y `operations.id` es la llave
+primaria: el alta siguiente reventaba contra la restricción con un error de
+base de datos. Ahora el número sale de `services/consecutivo.js`, que toma el
+MÁXIMO de la serie en vez de contar filas. Formato idéntico, nada renumerado, y
+una serie que nunca se usó arranca en 001 —que es correcto aunque se vea «más
+bajo» que lo que daba el conteo global: no choca con nada, porque el máximo se
+busca DENTRO de la serie—.
+
+**El punto 2 se cerró con el mismo cambio:** cada prefijo lleva su serie.
+
+**El punto 3 —«tres dígitos»— era PEOR de lo escrito, y no por el ancho.** Al
+medirlo salió que `siguienteDeSerie` ordenaba por el código **como texto**, y
+eso afectaba a los ONCE módulos, no solo a este. Medido:
+
+| estado de la serie | siguiente que daba |
+|---|---|
+| con 999 | 1000 — correcto |
+| con 1000 | **1000 otra vez, y para siempre** |
+
+Porque `"999"` es alfabéticamente mayor que `"1000"` —compara `9` contra `1`—
+así que el máximo se quedaba clavado en 999 y la serie no volvía a avanzar. Con
+el código como llave primaria el alta revienta; sin llave, quedan dos documentos
+con el mismo consecutivo, que es justo lo que una autoridad busca al revisar
+continuidad. **Y tres dígitos son mil operaciones: un año de trabajo, no un
+caso remoto.** Ya ordena por el número.
+
+**Lo que NO se tocó:** el ancho sigue en tres dígitos. Ensancharlo cambiaría
+cómo se ven los códigos nuevos, y a partir de 1000 el código simplemente lleva
+cuatro cifras sin romper nada.
+
 Lo que sí quedó cerrado ahí: el **año** de ese código ya sale del día de la
 operación y no del reloj UTC.
 
@@ -271,7 +307,14 @@ por urgencia**, y después de PostgreSQL, no antes.
 
 ## GOS-70b · Lo que queda de la Fase 5 del alcance, medido
 
-Deuda de alcance heredado: 63 → 38 (GOS-70) → 30 (GOS-71) → **27** (GOS-72).
+Deuda de alcance heredado: 63 → 38 (GOS-70) → 30 (GOS-71) → 27 (GOS-72) →
+17 (GOS-73) → **13** (GOS-74).
+
+**Las trece que quedan son TODAS de facturación electrónica** —diez en
+`services/einvoicing.js` y tres en `routes/einvoicing.js`— y esperan una
+respuesta del dueño: **¿todas las facturas que ya existen son de GLV?** Una
+factura emitida no se reasigna de empresa sin más, así que el relleno de esa
+columna no lo decido yo. Todo el resto del sistema ya está acotado.
 
 **Por qué 27 y no menos:** GOS-72 cerró once fugas, pero al registrar
 `ct_dispatches` sus tablas HIJAS —`ct_delivery_issues`, `ct_rndc_queue`— pasaron

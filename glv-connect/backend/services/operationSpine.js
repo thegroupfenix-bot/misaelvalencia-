@@ -70,14 +70,24 @@ function nextCode(kind = "IMPORTACION", organizationId = null) {
   // `IS` en SQLite compara con NULL de verdad, a diferencia de `=`. Es la
   // misma trampa que obligó a usar el centinela '*' en las claves UNIQUE de
   // este sistema.
-  const last = db.prepare(
-    `SELECT operation_code FROM operations_spine
-      WHERE operation_code LIKE ? AND organization_id IS ?
-      ORDER BY operation_code DESC LIMIT 1`)
-    .get(`${serie}%`, organizationId ?? null);
-
-  const n = last ? Number(String(last.operation_code).split("-").pop()) + 1 : 1;
-  return `${serie}${String(n).padStart(5, "0")}`;
+  // ─── GOS-75 · La última copia escrita a mano, al ayudante común ───────────
+  //
+  // Esta era la única de las once que conservaba su propio incremento, y la
+  // razón estaba escrita arriba: necesita `IS` en vez de `=` para comparar con
+  // nulo. `siguienteDeSerie` ya tenía `filtroSql` justo para eso y no tenía un
+  // solo llamador, así que la excepción se mantenía por costumbre.
+  //
+  // Mantenerla costaba: esta copia también ordenaba por el código COMO TEXTO,
+  // así que al pasar de 99999 la serie se quedaba repitiendo el mismo código
+  // para siempre. El arreglo del ayudante no la habría alcanzado.
+  //
+  // Y al darle su primer llamador salió un defecto MÍO en el ayudante: pasaba
+  // el parámetro del ORDER BY antes que los del filtro, así que se enlazaban
+  // cruzados. Una opción sin usar es una opción sin comprobar.
+  return consecutivo.siguienteDeSerie({
+    serie, tabla: "operations_spine", columna: "operation_code", ancho: 5,
+    filtroSql: "organization_id IS ?", filtroArgs: [organizationId ?? null],
+  });
 }
 
 // ─── Alcance de organización ─────────────────────────────────────────────────
