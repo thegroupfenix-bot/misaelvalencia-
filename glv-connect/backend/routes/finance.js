@@ -211,6 +211,41 @@ router.get("/invoices", verFin, (req, res) => {
 });
 
 // ─── Legal entities for commercial documents. These are not tax registrations.
+// ─── GOS-57 · La tabla de monedas, servida ──────────────────────────────────
+//
+// EL DEFECTO QUE ESTO CIERRA
+//
+// `services/money.js` tiene la tabla de monedas con DOS exponentes por moneda,
+// y el comentario explica bien por qué son dos:
+//
+//   `exponent` es cuántos decimales tiene la unidad menor para el cálculo y el
+//   almacenamiento. `displayExponent` es cuántos se MUESTRAN, que no siempre
+//   es lo mismo: el peso colombiano se calcula con dos decimales porque un
+//   precio por kilo los necesita, pero se factura y se muestra sin centavos,
+//   porque en Colombia no circulan.
+//
+// El frontend no conocía esa tabla, así que mostraba el dinero dividiendo por
+// 100 a mano -`p.amount_minor / 100` en `ModulePanels.jsx`-. Eso asume dos
+// decimales para TODA moneda. Con una moneda de cero decimales mostraría la
+// centésima parte del importe, y GLV cotiza en varias monedas.
+//
+// POR QUÉ SE SIRVE Y NO SE COPIA
+//
+// Copiar la tabla al frontend es la salida obvia y es el problema de las siete
+// copias de la condición de vigencia otra vez: dos tablas de monedas se
+// separan, y la que se queda atrás es la que redondea mal una factura.
+//
+// Sirviéndola, la pantalla no puede tener una idea distinta del exponente que
+// el motor que calcula. Es la misma decisión que GOS-50 con las listas
+// cerradas de hallazgos.
+router.get("/currencies", verBasico, (_req, res) => {
+  try {
+    res.json({ ok: true, default: M.DEFAULT_CURRENCY, currencies: M.CURRENCIES });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 router.get("/legal-entities", verBasico, (_req, res) => {
   try {
     res.json(db.prepare(`SELECT id, legal_name, country_code, tax_id, address, active FROM legal_entities WHERE active=1 ORDER BY legal_name`).all());

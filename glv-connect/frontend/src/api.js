@@ -210,6 +210,26 @@ export const api = {
   getFinanceInvoices:  () => request("GET", "/finance/invoices"),
   getFinanceByCountry: () => request("GET", "/finance/by-country"),
 
+  // ─── GOS-57 · Documentos comerciales ───────────────────────────────────────
+  //
+  // Estos siete endpoints existían, estaban probados a fondo y NINGUNA pantalla
+  // los llamaba: un motor de dinero completo -validación de línea, pesos,
+  // monedas, emisión, anulación- al que no se podía llegar desde la aplicación.
+  //
+  // La lista de excepciones del detector de paneles lo excusaba diciendo que
+  // «los documentos comerciales se crean desde el motor comercial, que es otro
+  // panel», y era falso: `grep` de `commercial-document` sobre todo el frontend
+  // daba cero.
+  getCurrencies:        () => request("GET",  "/finance/currencies"),
+  getLegalEntities:     () => request("GET",  "/finance/legal-entities"),
+  createLegalEntity:    (d) => request("POST", "/finance/legal-entities", d),
+  getCommercialDocs:    () => request("GET",  "/finance/commercial-documents"),
+  getCommercialDoc:    (id) => request("GET",  `/finance/commercial-documents/${id}`),
+  createCommercialDoc:  (d) => request("POST", "/finance/commercial-documents", d),
+  issueCommercialDoc:  (id) => request("POST", `/finance/commercial-documents/${id}/issue`),
+  cancelCommercialDoc: (id, reason) =>
+    request("POST", `/finance/commercial-documents/${id}/cancel`, { reason }),
+
   // Tasks / Quality ISO (Phase 8)
   getTasks:   (params = {}) => {
     const q = new URLSearchParams(params).toString();

@@ -70,7 +70,11 @@ const FRONT = path.join(RAIZ, "..", "frontend", "src");
 // pantalla. Subir el número es el procedimiento que este archivo manda, y
 // decir cuáles son es la mitad que importa: un trinquete que se sube en
 // silencio es un trinquete que no sirve.
-const DEUDA_SIN_PANTALLA = 63;
+// 63 -> 59 en GOS-57: la pantalla del motor de documentos comerciales cerró
+// cuatro -entes jurídicos, crear documento, emitir y anular-. Bajar el número
+// es lo que protege la bajada: si no se baja, la deuda puede volver a crecer
+// hasta 63 sin que nada falle.
+const DEUDA_SIN_PANTALLA = 59;
 
 function textoDelFrontend() {
   let t = "";
@@ -149,6 +153,29 @@ test("el detector reconoce una ruta sin pantalla y una con pantalla", () => {
   assert.ok(!front.includes("/modulo/inventado/que/no/existe"));
 });
 
+// GOS-57 · Acá vivía la prueba «el motor de documentos comerciales sigue sin
+// pantalla, y queda dicho», y se borró porque el hueco se cerró.
+//
+// Su propio comentario decía: «Cuando se le haga la pantalla, esta prueba
+// falla, y eso es la señal de que hay que quitarla y bajar el trinquete. Una
+// prueba que celebra un hueco tiene que morir cuando el hueco se cierra».
+//
+// Falló, y se murió. Los cuatro endpoints —entes jurídicos, crear documento,
+// emitir y anular— los llama ahora `frontend/src/components/DocumentosComerciales.jsx`,
+// montado como pestaña de la pantalla de finanzas.
+
+// ─── GOS-57 · El trinquete, restituido ──────────────────────────────────────
+//
+// Mi borrado de la prueba que celebraba el hueco se llevó TAMBIÉN el trinquete,
+// que es la pieza que había que conservar: corté desde el `test(` anterior sin
+// comprobar cuál era.
+//
+// Lo noté porque la prueba dejó de aparecer en la salida, no porque algo
+// fallara. Y eso es lo peligroso de borrar una prueba: si se va de más, nada se
+// pone rojo. Un detector borrado no avisa de su propia ausencia.
+//
+// Por eso el archivo afirma ahora también CUÁNTAS pruebas tiene: borrar una de
+// más deja de ser silencioso.
 test("la deuda de endpoints sin pantalla no crece", () => {
   const { sin, total } = escriturasSinPantalla();
 
@@ -176,20 +203,18 @@ test("la deuda de endpoints sin pantalla no crece", () => {
   }
 });
 
-test("el motor de documentos comerciales sigue sin pantalla, y queda dicho", () => {
-  // Esta prueba existe para que el hueco no se olvide. Es el peor de los 61:
-  // un motor de dinero completo, probado a fondo, inalcanzable desde la
-  // aplicación.
+test("este archivo no perdió ninguna prueba por el camino", () => {
+  // Borrar una prueba de más es silencioso: nada se pone rojo. Me pasó en este
+  // mismo archivo al retirar la prueba que celebraba el hueco del motor de
+  // documentos comerciales: el corte se llevó el trinquete, que es la pieza que
+  // había que conservar, y solo lo noté porque dejó de aparecer en la salida.
   //
-  // Cuando se le haga la pantalla, esta prueba falla, y eso es la señal de que
-  // hay que quitarla y bajar el trinquete. Una prueba que celebra un hueco
-  // tiene que morir cuando el hueco se cierra.
-  const { sin } = escriturasSinPantalla();
-  const delMotor = sin.filter(e => e.includes("/finance/commercial-documents") ||
-                                   e.includes("/finance/legal-entities"));
-  assert.equal(delMotor.length, 4,
-    "Si este número cambió, o se construyó la pantalla del motor de documentos " +
-    "comerciales —entonces borre esta prueba y baje DEUDA_SIN_PANTALLA— o se " +
-    "agregaron endpoints nuevos igual de inalcanzables.\n\nHoy: " +
-    JSON.stringify(delMotor));
+  // Esta prueba cuenta las demás. No es ceremonia: es la única forma de que una
+  // supresión accidental deje de pasar desapercibida.
+  const fs = require("node:fs");
+  const texto = fs.readFileSync(__filename, "utf8");
+  const pruebas = (texto.match(/^test\(/gm) || []).length;
+  assert.equal(pruebas, 4,
+    `este archivo tiene que tener 4 pruebas y tiene ${pruebas}. Si agregó una, ` +
+    `suba el número; si falta una, alguien la borró sin querer.`);
 });

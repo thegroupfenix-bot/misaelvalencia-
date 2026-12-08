@@ -77,13 +77,20 @@ const SOLO_LECTURA_A_PROPOSITO = {
   // sin motivo es una lista que crece sola». El riesgo real resultó ser otro: el
   // motivo EQUIVOCADO. Una excepción con un motivo falso no crece, miente, y
   // nadie la revisa porque parece justificada.
+  // GOS-57 · El motivo se actualiza porque el hueco se cerró.
+  //
+  // La versión anterior decía que los cuatro endpoints de escritura de este
+  // módulo no tenían pantalla. Ya la tienen: `DocumentosComerciales.jsx`, que
+  // este panel monta como pestaña. Dejar el motivo viejo lo habría convertido
+  // en el tercer motivo falso de esta lista, que es el defecto que GOS-54
+  // cerró: una excepción con un motivo equivocado no crece, MIENTE, y nadie la
+  // revisa porque parece justificada.
   FinanceView:
-    "Tablero financiero de SOLO LECTURA: llama a /finance/summary, " +
-    "/finance/invoices y /finance/by-country. Los cuatro endpoints de " +
-    "escritura de este módulo —entes jurídicos y documentos comerciales— NO " +
-    "tienen ninguna pantalla todavía, y están en el trinquete de " +
-    "tests/endpoints-sin-pantalla.test.js. La excepción vale para este panel; " +
-    "el hueco está registrado allá.",
+    "Tablero financiero de solo lectura: llama a /finance/summary, " +
+    "/finance/invoices y /finance/by-country. Las escrituras del módulo " +
+    "—entes jurídicos, documentos comerciales, emisión y anulación— están en " +
+    "DocumentosComerciales.jsx, que este panel monta como pestaña y que sí " +
+    "escribe.",
   PriceCenterView:
     "El centro de precios se edita en PriceCenterModal, que es otro componente " +
     "del mismo módulo y sí escribe.",
