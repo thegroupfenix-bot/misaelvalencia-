@@ -3823,6 +3823,9 @@ require("./schema/tenancyFase5")(db, safeAlter);
 //
 // Lo mismo con `glv_code_sequences`, de donde sale su consecutivo.
 require("./schema/suppliers")(db, safeAlter);
+
+// GOS-88 · La factura del proveedor. Después de `suppliers`, que referencia.
+require("./schema/supplierInvoices")(db, safeAlter);
 db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description, mythic_name, mythic_meaning)
   VALUES ('authority','Autorizaciones','ti-gavel','CORE',16,40,
           'Autoridad por área, cadena de aprobación con escalamiento y solicitudes que nacen fuera del sistema',

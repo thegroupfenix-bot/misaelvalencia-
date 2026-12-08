@@ -134,6 +134,9 @@ const ORG_SCOPED = new Set([
   //
   // Con quién trabaja una empresa del grupo, qué le paga y qué le debe es suyo.
   "suppliers",
+  // GOS-88 · La factura del proveedor. Es una cuenta por PAGAR: verla o
+  // aprobarla desde otra empresa del grupo es mover su caja.
+  "supplier_invoices",
   // GOS-74 · El lote de animales.
   //
   // Un dictamen veterinario colgado del lote de otra empresa es el peor

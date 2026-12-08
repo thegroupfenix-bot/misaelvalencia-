@@ -233,4 +233,55 @@ router.post("/:id(\\d+)/portal", authenticate, activarProv, guard((req, res) => 
   send(res, r);
 }));
 
+// ═══════════════════════════════════════════════════════════════════════════
+// GOS-88 · LA FACTURA DEL PROVEEDOR
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// Las dos reglas con dientes de la respuesta 3: sin orden no hay pago, y el
+// umbral de 200.000 decide si va a revisión de contabilidad o a caja menor.
+const si = require("../services/supplierInvoices");
+
+// Recibir una factura no es aprobarla: entra en RECIBIDA. Por eso basta el
+// verbo de crear y no el de aprobar.
+router.post("/:id(\\d+)/invoices", authenticate, crearProv, guard((req, res) => {
+  const r = si.recibir({ ...(req.body || {}), supplier_id: Number(req.params.id) },
+                       req.user?.id);
+  if (r.ok) {
+    bitacora(req, { action: "PROVEEDOR_FACTURA_RECIBIDA", username: req.user.username,
+      docId: String(r.id), ip: req.ip || "" });
+  }
+  send(res, r);
+}));
+
+router.get("/:id(\\d+)/invoices", authenticate, verProv, guard((req, res) => {
+  const f = filtro(req);
+  res.json({ ok: true, invoices: db.prepare(
+    `SELECT id, supplier_number, issue_date, currency, total_minor, route,
+            state, order_kind, order_id, order_valid_until, created_at
+       FROM supplier_invoices
+      WHERE supplier_id = ? AND ${f.sql}
+      ORDER BY id DESC LIMIT 200`).all(Number(req.params.id), ...f.params),
+    estados: Object.keys(si.ESTADOS) });
+}));
+
+// Aprobar o rechazar una factura mueve plata, así que va con el verbo de
+// aprobación —nivel 65— y no con el de editar.
+router.patch("/invoices/:invoiceId(\\d+)/estado", authenticate, activarProv,
+  guard((req, res) => {
+    const b = req.body || {};
+    const r = si.cambiarEstado({
+      invoiceId: Number(req.params.invoiceId),
+      hasta: b.state,
+      nota: b.nota ?? b.note ?? null,
+      // La identidad sale de la sesión y va al final: el cuerpo no la
+      // sobrescribe. Es la lección de GOS-80.
+      userId: req.user?.id,
+    });
+    if (r.ok) {
+      bitacora(req, { action: `PROVEEDOR_FACTURA_${r.to}`, username: req.user.username,
+        docId: String(req.params.invoiceId), ip: req.ip || "" });
+    }
+    send(res, r);
+  }));
+
 module.exports = router;

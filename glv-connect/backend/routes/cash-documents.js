@@ -209,12 +209,29 @@ router.get("/expense-rules", requirePermOrLevel(M, "VER", 40), guard((req, res) 
   const reglas = db.prepare(`SELECT * FROM cj_expense_rules
       WHERE (? = 1 OR organization_id IS ?) AND active = 1
       ORDER BY expense_category`).all(a.crossOrg ? 1 : 0, a.organizationId);
+  // ─── GOS-88 · El aviso distingue el techo GENERAL de los de CATEGORÍA ─────
+  //
+  // Hasta hoy la tabla estaba vacía y el aviso decía «están pendientes de
+  // fijar», que era cierto y correcto. El dueño fijó el techo GENERAL el
+  // 2026-12-08 —200.000 COP, que es la misma frontera de la factura del
+  // proveedor— así que la tabla ya no está vacía.
+  //
+  // Pero los topes POR CATEGORÍA siguen sin decidir, y eso no se puede
+  // silenciar porque la tabla tenga una fila: un gasto de alojamiento o de
+  // combustible entra sin comprobarse contra nada propio. El aviso se vuelve
+  // preciso en lugar de desaparecer.
+  const porCategoria = reglas.filter(r => r.expense_category !== "*");
   res.json({ ok: true, reglas,
-    ...(reglas.length === 0 ? {
-      aviso: "No hay topes de gasto registrados. Los gastos entran sin " +
-             "comprobarse contra ninguno: los topes por categoría, desde qué " +
-             "monto hace falta autorización y de quién son decisiones de la " +
-             "empresa y están pendientes de fijar.",
+    ...(porCategoria.length === 0 ? {
+      aviso: reglas.length === 0
+        ? "No hay topes de gasto registrados. Los gastos entran sin " +
+          "comprobarse contra ninguno: los topes por categoría, desde qué " +
+          "monto hace falta autorización y de quién son decisiones de la " +
+          "empresa y están pendientes de fijar."
+        : "El techo GENERAL está fijado, pero no hay topes POR CATEGORÍA. Un " +
+          "gasto de alojamiento, combustible o viáticos entra comprobándose " +
+          "solo contra el techo general: sus topes propios siguen siendo " +
+          "decisiones de la empresa y están pendientes de fijar.",
     } : {}) });
 }));
 

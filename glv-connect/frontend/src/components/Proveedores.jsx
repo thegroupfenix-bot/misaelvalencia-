@@ -245,6 +245,9 @@ function Expediente({ datos, estados, obrando, correr }) {
         ))}
       </div>
 
+      {/* ─── GOS-88 · Las facturas, con su camino y su orden ───────────── */}
+      <Facturas proveedorId={p.id} obrando={obrando} correr={correr} />
+
       {/* La historia del expediente: es lo que sostiene un cruce de cuentas. */}
       <div style={{ fontSize: 13 }}>
         <strong>Historia</strong>
@@ -256,6 +259,109 @@ function Expediente({ datos, estados, obrando, correr }) {
             {e.visible_to_supplier ? <Chip tono="info">lo ve el proveedor</Chip> : null}
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+// ─── GOS-88 · Las facturas del proveedor ────────────────────────────────────
+//
+// POR QUÉ ESTA PANTALLA MUESTRA LA ORDEN Y SU VIGENCIA EN CADA FILA
+//
+// Porque son las dos cosas que deciden si la factura se puede pagar, y son las
+// dos que el dueño nombró:
+//
+//   «Toda factura debe tener una orden de compra o servicio emitida. Sin esta
+//    no se hacen pagos.»
+//
+//   «Cuenta de cobro con orden de servicio vencida debe solicitar orden
+//    actualizada, así evitamos que nos envíen facturas dobles por el mismo
+//    servicio.»
+//
+// Y muestra el CAMINO —revisión de contabilidad o caja menor— porque es lo que
+// le dice a quien mira qué tiene que hacer con ella. El camino lo decidió el
+// servidor contra el techo de caja menor, y la pantalla no lo recalcula: un
+// número calculado dos veces es un número que algún día va a diferir.
+function Facturas({ proveedorId, obrando, correr }) {
+  const lista = useDatos(`/suppliers/${proveedorId}/invoices`);
+  const facturas = lista.datos?.invoices || [];
+  const [abierta, setAbierta] = useState(null);
+  const [nota, setNota] = useState("");
+
+  const hoy = new Date().toISOString().slice(0, 10);
+
+  return (
+    <div style={{ fontSize: 13 }}>
+      <strong>Facturas ({facturas.length})</strong>
+      {!facturas.length && <Empty>Sin facturas recibidas.</Empty>}
+
+      <div style={{ display: "grid", gap: 6, marginTop: 6 }}>
+        {facturas.map((f) => {
+          // La orden VENCIDA se marca en la fila: es lo que impide pagar, y
+          // verlo acá evita que alguien lo descubra al intentar aprobar.
+          const vencida = f.order_valid_until && f.order_valid_until < hoy;
+          return (
+            <div key={f.id} style={{ display: "grid", gap: 4, padding: 8,
+                  borderRadius: 6, border: "1px solid var(--color-border-tertiary)" }}>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <code>{f.supplier_number}</code>
+                <span>{f.issue_date}</span>
+                <Chip tono={f.route === "CAJA_MENOR" ? "neutral" : "info"}>
+                  {f.route === "CAJA_MENOR" ? "caja menor" : "revisión contabilidad"}
+                </Chip>
+                <Chip tono={f.state === "PAGADA" ? "ok"
+                          : f.state === "RECHAZADA" ? "danger"
+                          : f.state === "APROBADA" ? "info" : "warn"}>
+                  {f.state}
+                </Chip>
+                <span style={{ marginLeft: "auto" }}>
+                  <Btn chico onClick={() => setAbierta(abierta === f.id ? null : f.id)}>
+                    {abierta === f.id ? "Cerrar" : "Estado"}
+                  </Btn>
+                </span>
+              </div>
+
+              <div style={{ fontSize: 12, opacity: .8, display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <span>
+                  orden de {f.order_kind === "COMPRA" ? "compra" : "servicio"} #{f.order_id}
+                </span>
+                {f.order_valid_until && (
+                  <span style={{ color: vencida ? "var(--color-danger)" : undefined }}>
+                    vigente hasta {f.order_valid_until}
+                    {vencida && " — VENCIDA: pida orden actualizada"}
+                  </span>
+                )}
+              </div>
+
+              {abierta === f.id && (
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end",
+                              paddingTop: 6, borderTop: "1px dashed var(--color-border-tertiary)" }}>
+                  {/* Rechazar exige motivo: es lo que se le explica al
+                      proveedor, y la pantalla lo pide en vez de dejar que el
+                      servidor lo rechace. */}
+                  <Field label="Motivo (si rechaza)">
+                    <input value={nota} onChange={(e) => setNota(e.target.value)}
+                           style={inputEstilo} placeholder="sin cumplido" />
+                  </Field>
+                  {(lista.datos?.estados || []).filter(e => e !== f.state).map((e) => (
+                    <Btn
+                      key={e}
+                      chico
+                      disabled={obrando || (e === "RECHAZADA" && !nota.trim())}
+                      onClick={() =>
+                        correr(`/suppliers/invoices/${f.id}/estado`,
+                          { method: "PATCH", body: JSON.stringify({ state: e, nota }) },
+                          `Factura ${e}.`)
+                      }
+                    >
+                      {e}
+                    </Btn>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
     </div>
   );

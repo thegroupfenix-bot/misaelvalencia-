@@ -103,7 +103,18 @@ test("ningún sitio del sistema vuelve a escribir la consulta a mano", () => {
   const fs = require("node:fs");
   const path = require("node:path");
   const raiz = path.join(__dirname, "..");
+  // Los permitidos son TODOS módulos de esquema o el propio ayudante, y cada
+  // uno tiene su motivo escrito en el archivo:
+  //
+  //   db/schema/tenancyFase5.js   corre DENTRO de la inicialización de
+  //   db/schema/cashDocuments.js  `db/database`, así que requerir
+  //                               `tenantScope` —que requiere `db/database`—
+  //                               sería un ciclo.
+  //   db/database.js              la siembra de módulos, que recorre TODAS las
+  //                               empresas y por eso no usa la de una sola.
+  //   services/tenantScope.js     es donde vive el cuerpo.
   const permitidos = new Set(["db/schema/tenancyFase5.js", "db/database.js",
+                              "db/schema/cashDocuments.js",
                               "services/tenantScope.js"]);
   const copias = [];
 

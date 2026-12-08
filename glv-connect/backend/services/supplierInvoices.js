@@ -1,0 +1,274 @@
+"use strict";
+// GOS-88 · La factura del proveedor: sin orden no hay pago, y el umbral decide
+// el camino.
+//
+// LAS DOS REGLAS SON DEL DUEÑO (respuesta 3), y las dos tienen dientes:
+//
+// > «Toda factura debe tener una orden de compra o servicio emitida. Sin esta
+// >  no se hacen pagos, despacho, soportes de la norma.»
+//
+// > «Las facturas deben revisarse antes de pagar saldos, esto con facturas
+// >  mayores a 200.000 pesos colombianos o equivalente en dólares. Para saldos
+// >  menores deben cargarse y se manejan por caja menor.»
+//
+// Y la respuesta 11 explica POR QUÉ la vigencia de la orden importa: «cuenta de
+// cobro con orden de servicio vencida debe solicitar orden actualizada, así
+// evitamos que nos envíen facturas dobles por el mismo servicio».
+
+const db = require("../db/database");
+const tenant = require("./tenantScope");
+const M = require("./money");
+const fecha = require("../utils/fechaLocal");
+
+const filtroDeUsuario = tenant.filtroDeUsuario;
+
+const TIPOS_ORDEN = ["COMPRA", "SERVICIO"];
+
+const ESTADOS = {
+  RECIBIDA:    ["EN_REVISION", "RECHAZADA"],
+  EN_REVISION: ["APROBADA", "RECHAZADA"],
+  APROBADA:    ["PAGADA", "RECHAZADA"],
+  PAGADA:      [],
+  RECHAZADA:   [],
+};
+
+// ─── De dónde sale la orden de cada tipo ────────────────────────────────────
+//
+// Son dos tablas distintas porque son dos cosas distintas: la orden de COMPRA
+// trae mercancía y se cierra cuando llega; la de SERVICIO no trae mercancía y
+// se cierra cuando alguien acepta que se prestó.
+//
+// `purchase_orders` SE CREA DENTRO DE `routes/procurement.js`, con un `db.exec`
+// al requerir el archivo de ruta. Por eso esta tabla no tiene llave foránea a
+// la orden: al cargar el esquema esa tabla todavía no existe, y una llave a
+// algo inexistente hace que toda alta reviente con «no such table» —lo medí
+// hoy con `supplier_applications`, que estaba igual—.
+//
+// Son DIECINUEVE tablas en esa situación, en cuatro archivos de ruta. Está
+// anotado en docs/COLA_DE_TRABAJO.md con su trinquete: no es algo que se
+// arregle dentro del commit de otra cosa.
+//
+// Mientras eso siga así, la comprobación de que la orden existe vive ACÁ, con
+// prueba. Una comprobación en el servicio es más débil que una llave foránea
+// —una carga de datos la salta— y queda dicho en lugar de disimulado.
+const ORDENES = {
+  COMPRA:   { tabla: "purchase_orders", vigencia: null,
+              estado: "status", vivos: ["approved", "partially_received", "received"] },
+  SERVICIO: { tabla: "svc_orders", vigencia: "service_to",
+              estado: "status", vivos: ["APROBADA", "PRESTADA"] },
+};
+
+function existeTabla(nombre) {
+  return !!db.prepare(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name = ?").get(nombre);
+}
+
+// ─── El techo, leído de donde ya vive ───────────────────────────────────────
+//
+// `cj_expense_rules` es la frontera de la caja menor, y el dueño la puso como
+// el MISMO umbral de esta factura: por encima revisión, por debajo caja menor.
+// Leerla de ahí es lo que impide que haya dos verdades del mismo número.
+//
+// Si no hay regla para esa moneda, NO se adivina un techo: se devuelve nulo y
+// quien llama decide qué hacer con eso. Un techo inventado haría que el sistema
+// rechace un pago citando una política que nadie fijó, y es el motivo que
+// `services/cashDocuments.js` ya tenía escrito para dejar la tabla vacía.
+function techoDeCajaMenor(organizationId, currency) {
+  const r = db.prepare(`SELECT max_amount, note FROM cj_expense_rules
+     WHERE organization_id IS ? AND expense_category = '*' AND currency = ?
+       AND active = 1`).get(organizationId ?? null, currency);
+  if (r?.max_amount == null) return null;
+  return { minor: M.toMinor(M.fromDecimal(String(r.max_amount), currency)),
+           nota: r.note || null };
+}
+
+function organizacionDe(userId) {
+  if (!userId) return tenant.organizacionFundadora();
+  return tenant.organizationOf({ id: userId })?.organizationId
+      ?? tenant.organizacionFundadora();
+}
+
+// ─── Recibir una factura ────────────────────────────────────────────────────
+
+function recibir(b = {}, userId = null) {
+  const falta = ["supplier_id", "supplier_number", "issue_date", "currency",
+                 "order_kind", "order_id"].filter(c => !b[c]);
+  if (falta.length) {
+    return { ok: false, error: "CAMPOS_REQUERIDOS", fields: falta,
+             detail: "La orden —de compra o de servicio— es obligatoria: sin " +
+                     "ella no se hacen pagos ni despacho." };
+  }
+  if (!TIPOS_ORDEN.includes(b.order_kind)) {
+    return { ok: false, error: "TIPO_DE_ORDEN_INVALIDO", valid: TIPOS_ORDEN };
+  }
+
+  const org = organizacionDe(userId);
+  const f = filtroDeUsuario(userId);
+
+  // El proveedor tiene que ser de la empresa de quien recibe. Recibir una
+  // factura contra el proveedor de otra empresa del grupo le crea una cuenta
+  // por pagar que su gente nunca aceptó.
+  const prov = db.prepare(
+    `SELECT id, supplier_code, activation FROM suppliers
+      WHERE id = ? AND ${f.sql}`).get(b.supplier_id, ...f.params);
+  if (!prov) return { ok: false, error: "PROVEEDOR_NO_EXISTE" };
+
+  // ─── REGLA 1 · SIN ORDEN NO HAY PAGO ──────────────────────────────────────
+  const cfg = ORDENES[b.order_kind];
+  if (!existeTabla(cfg.tabla)) {
+    // Se dice, no se disimula: la tabla de órdenes de compra se crea dentro de
+    // un archivo de ruta, así que puede no existir según qué se haya montado.
+    return { ok: false, error: "ORDENES_NO_DISPONIBLES", tabla: cfg.tabla,
+             detail: `La tabla ${cfg.tabla} no existe en esta base. No se ` +
+                     `puede comprobar la orden, y sin comprobarla no se recibe ` +
+                     `la factura.` };
+  }
+
+  const cols = ["id", cfg.estado, ...(cfg.vigencia ? [cfg.vigencia] : [])].join(", ");
+  const orden = db.prepare(`SELECT ${cols} FROM ${cfg.tabla} WHERE id = ?`)
+    .get(b.order_id);
+  if (!orden) {
+    return { ok: false, error: "ORDEN_NO_EXISTE",
+             order_kind: b.order_kind, order_id: b.order_id,
+             detail: "Toda factura debe tener una orden emitida. Sin orden no " +
+                     "se hacen pagos, despacho ni soportes." };
+  }
+
+  // ─── REGLA 2 · LA ORDEN VENCIDA NO SE PROCESA ─────────────────────────────
+  //
+  // «Si está vencida no la procesarán. Cuenta de cobro con orden de servicio
+  //  vencida debe solicitar orden actualizada, así evitamos que nos envíen
+  //  facturas dobles por el mismo servicio.»
+  //
+  // La fecha se compara contra el día de la OPERACIÓN y no contra `new Date()`:
+  // el servidor corre en UTC y la operación en UTC−5, así que entre las 19:00 y
+  // la medianoche de Bogotá una orden que vence hoy se apagaría cinco horas
+  // antes. Es el defecto que este repositorio cerró en diez sitios.
+  let vigenciaOrden = null;
+  if (cfg.vigencia && orden[cfg.vigencia]) {
+    vigenciaOrden = String(orden[cfg.vigencia]).slice(0, 10);
+    if (vigenciaOrden < fecha.hoy()) {
+      return { ok: false, error: "ORDEN_VENCIDA",
+               order_id: b.order_id, valid_until: vigenciaOrden,
+               detail: `La orden venció el ${vigenciaOrden}. Solicite una orden ` +
+                       `actualizada: procesar contra una orden vencida es como ` +
+                       `se cobra dos veces el mismo servicio.` };
+    }
+  }
+
+  // ─── El dinero, por el motor ──────────────────────────────────────────────
+  const leer = (v, nombre) => {
+    if (v === undefined || v === null || v === "") return 0;
+    try { return M.toMinor(M.fromDecimal(String(v), b.currency)); }
+    catch { return null; }
+  };
+  const subtotal = leer(b.subtotal, "subtotal");
+  const taxes = leer(b.taxes, "taxes");
+  const deducciones = leer(b.deductions, "deductions");
+  if ([subtotal, taxes, deducciones].some(v => v === null)) {
+    return { ok: false, error: "IMPORTE_ILEGIBLE",
+             detail: "Los importes se leen con la convención de la moneda. " +
+                     `"1.500" en pesos son mil quinientos, no uno y medio.` };
+  }
+  // El total se CALCULA, no se recibe: es el defecto 33 de la auditoría, donde
+  // el navegador ponía el total de un documento comercial.
+  const total = subtotal + taxes - deducciones;
+  if (total < 0) {
+    return { ok: false, error: "TOTAL_NEGATIVO", total_minor: total,
+             detail: "Las deducciones no pueden superar al subtotal más los " +
+                     "impuestos: una factura de proveedor con total negativo es " +
+                     "una nota crédito, y se registra como tal." };
+  }
+
+  // ─── El camino lo decide el umbral ────────────────────────────────────────
+  const techo = techoDeCajaMenor(org, b.currency);
+  if (!techo) {
+    return { ok: false, error: "SIN_UMBRAL_CONFIGURADO", currency: b.currency,
+             detail: `No hay techo de caja menor registrado para ${b.currency} ` +
+                     `en esta empresa. Sin él no se puede decidir si la factura ` +
+                     `va a revisión de contabilidad o a caja menor, y adivinarlo ` +
+                     `sería fijar una política que nadie decidió.` };
+  }
+  const route = total > techo.minor ? "REVISION_CONTABILIDAD" : "CAJA_MENOR";
+
+  let info;
+  try {
+    info = db.prepare(`INSERT INTO supplier_invoices
+      (supplier_id, supplier_number, issue_date, currency,
+       subtotal_minor, taxes_minor, deductions_minor, total_minor,
+       order_kind, order_id, order_valid_until,
+       route, route_threshold_minor, state, area_code,
+       organization_id, created_by)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'RECIBIDA', ?,?,?)`)
+      .run(prov.id, String(b.supplier_number), String(b.issue_date).slice(0, 10),
+           b.currency, subtotal, taxes, deducciones, total,
+           b.order_kind, b.order_id, vigenciaOrden,
+           route, techo.minor, b.area_code ?? null, org, userId);
+  } catch (e) {
+    if (/UNIQUE/i.test(e.message)) {
+      // Acotada de verdad y no exceptuada: el índice único es
+      // (supplier_id, supplier_number) y el proveedor ya pasó el filtro de
+      // empresa arriba, así que sus facturas son de esta empresa por
+      // construcción. Poner el filtro no cuesta nada y no hace falta marcar
+      // una exención, que es lo que haría falta si el choque pudiera venir de
+      // otra empresa.
+      const fy = filtroDeUsuario(userId);
+      const ya = db.prepare(
+        `SELECT id, state FROM supplier_invoices
+          WHERE supplier_id = ? AND supplier_number = ? AND ${fy.sql}`)
+        .get(prov.id, String(b.supplier_number), ...fy.params);
+      return { ok: false, error: "FACTURA_YA_RECIBIDA", id: ya?.id, state: ya?.state,
+               detail: `La factura ${b.supplier_number} de este proveedor ya está ` +
+                       `registrada. El mismo número del mismo proveedor es la misma ` +
+                       `factura: es la primera defensa contra el cobro doble.` };
+    }
+    throw e;
+  }
+
+  return { ok: true, id: info.lastInsertRowid, route,
+           total_minor: total, total: M.toDecimal(M.fromMinor(total, b.currency)),
+           umbral_minor: techo.minor,
+           ...(route === "CAJA_MENOR" ? { aviso:
+             "Va por CAJA MENOR. Quien pague debe anexar los soportes, la " +
+             "autorización escrita o el correo del jefe de área, y el documento " +
+             "de autorización financiera que permite pagar por caja menor. Si el " +
+             "motivo no está cubierto, hace falta un director o el representante " +
+             "legal." } : { aviso:
+             "Va a REVISIÓN DE CONTABILIDAD antes de pagar saldos." }) };
+}
+
+// ─── Mover el estado ────────────────────────────────────────────────────────
+
+function cambiarEstado({ invoiceId, hasta, nota = null, userId = null }) {
+  const f = filtroDeUsuario(userId);
+  const fac = db.prepare(
+    `SELECT id, state, route FROM supplier_invoices WHERE id = ? AND ${f.sql}`)
+    .get(invoiceId, ...f.params);
+  if (!fac) return { ok: false, error: "FACTURA_NO_EXISTE" };
+
+  if (!ESTADOS[hasta]) {
+    return { ok: false, error: "ESTADO_INVALIDO", valid: Object.keys(ESTADOS) };
+  }
+  if (!(ESTADOS[fac.state] || []).includes(hasta)) {
+    return { ok: false, error: "TRANSICION_INVALIDA", from: fac.state, to: hasta,
+             allowed: ESTADOS[fac.state] || [] };
+  }
+  // Rechazar exige motivo: es lo que se le explica al proveedor, y sin eso
+  // nadie puede decir después por qué no se le pagó.
+  if (hasta === "RECHAZADA" && !nota) {
+    return { ok: false, error: "MOTIVO_REQUERIDO",
+             detail: "Rechazar una factura exige motivo: es lo que se le " +
+                     "explica al proveedor." };
+  }
+  // Una factura que va a revisión no se paga sin pasar por ella. La máquina ya
+  // lo impide —RECIBIDA no va a PAGADA— y queda dicho por qué existe ese paso.
+  const fu = filtroDeUsuario(userId);
+  db.prepare(`UPDATE supplier_invoices SET state = ?, state_note = ?,
+      updated_at = ? WHERE id = ? AND ${fu.sql}`)
+    .run(hasta, nota ?? null, fecha.ahora(), invoiceId, ...fu.params);
+
+  return { ok: true, from: fac.state, to: hasta, route: fac.route };
+}
+
+module.exports = { TIPOS_ORDEN, ESTADOS, ORDENES, recibir, cambiarEstado,
+                   techoDeCajaMenor };

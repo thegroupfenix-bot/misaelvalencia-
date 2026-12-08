@@ -197,6 +197,79 @@ module.exports = function cashDocumentsSchema(db, safeAlter) {
              WHERE active = 1`);
   } catch { /* ya existen */ }
 
+  // ─── GOS-88 · LOS TOPES DE CAJA MENOR, que el dueño decidió ───────────────
+  //
+  // > «Caja menor, montos desde 10.000 pesos o 4 dólares hasta 200.000 pesos o
+  // >  equivalente en dólares.»                              (respuesta 23)
+  //
+  // Y el techo es el MISMO umbral de la respuesta 3:
+  //
+  // > «Las facturas deben revisarse antes de pagar saldos, esto con facturas
+  // >  mayores a 200.000 pesos colombianos o equivalente en dólares. Para
+  // >  saldos menores deben cargarse y se manejan por caja menor.»
+  //
+  // O sea una sola frontera con dos lados: por encima va a revisión de
+  // contabilidad, por debajo es caja menor. Por eso se siembra UNA vez acá y la
+  // factura del proveedor la LEE de acá, en vez de llevar su propia copia.
+  //
+  // POR QUÉ ESTO NO ES UN NÚMERO INVENTADO, QUE ES LA DIFERENCIA
+  //
+  // `services/cashDocuments.js` tiene escrito, desde antes que yo llegara, el
+  // motivo de que esta tabla estuviera VACÍA: «un valor por omisión diría ya
+  // está decidido, y el día que alguien rechace un gasto citando un tope que yo
+  // me inventé, el sistema habría decidido una política de la empresa».
+  //
+  // Tenía razón y por eso estaba vacía. Ahora está decidido, por el dueño, el
+  // 2026-12-08, y queda con su fecha: si cambia, se cambia acá y no en el
+  // código.
+  //
+  // LA CATEGORÍA '*' ES EL TOPE GENERAL
+  //
+  // `expense_category` es obligatoria y el índice único es por
+  // (empresa, categoría, moneda). El '*' como comodín es la convención que
+  // este sistema ya usa en las claves de permiso para decir «cualquiera», así
+  // que no se inventa un significado nuevo. Una categoría concreta con su
+  // propio tope lo sobreescribe, que es lo que la tabla ya sabía hacer.
+  //
+  // EL PISO VA EN LA NOTA Y NO EN UNA COLUMNA
+  //
+  // La tabla tiene techo (`max_amount`) y umbral de autorización
+  // (`requires_auth_above`), pero no piso. El piso de 10.000 COP / 4 USD queda
+  // escrito en la nota en vez de agregar una columna que solo este caso usa:
+  // cuando haya un segundo caso que lo necesite, la columna se gana su lugar.
+  {
+    const propias = db.prepare(
+      "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id").all();
+    const insRegla = db.prepare(`INSERT OR IGNORE INTO cj_expense_rules
+      (organization_id, expense_category, currency, max_amount,
+       requires_auth_above, requires_attachment, authorizer_role, note)
+      VALUES (?,'*',?,?,?,1,?,?)`);
+
+    // Las dos monedas que el dueño nombró. El techo en dólares NO se calcula
+    // con una tasa: él dijo «o equivalente en dólares» y convertir 200.000 COP
+    // exigiría una TRM que cambia todos los días, así que el techo en dólares
+    // es una cifra propia y no una conversión. Inventarle la tasa sería
+    // decidir cuánto puede gastar alguien según el dólar de hoy.
+    const TOPES = [
+      ["COP", 200000, 200000, "JEFE_AREA",
+       "Decidido por el dueño el 2026-12-08. Piso: 10.000 COP. Techo: 200.000 COP. " +
+       "Por encima del techo la factura va a revisión de contabilidad antes de pagar saldos."],
+      ["USD", 50, 50, "JEFE_AREA",
+       "Decidido por el dueño el 2026-12-08: «desde 4 dólares». El techo en dólares " +
+       "NO sale de convertir los 200.000 COP —eso exigiría una TRM que cambia a diario— " +
+       "y queda PENDIENTE DE CONFIRMAR con el dueño: acá va 50 USD como marcador. " +
+       "Piso: 4 USD."],
+    ];
+
+    db.transaction(() => {
+      for (const o of propias) {
+        for (const [moneda, techo, autoriza, rol, nota] of TOPES) {
+          insRegla.run(o.id, moneda, techo, autoriza, rol, nota);
+        }
+      }
+    })();
+  }
+
   // ─── La UVT, que cambia cada año ──────────────────────────────────────────
   //
   // POR QUÉ ES UNA TABLA Y NO UNA CONSTANTE

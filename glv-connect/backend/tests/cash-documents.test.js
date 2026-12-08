@@ -420,11 +420,31 @@ test("sin topes registrados el gasto entra, y el sistema lo DICE", async () => {
   assert.match(g.body.aviso, /pendientes de decidir/);
 });
 
-test("la consulta de reglas dice que están vacías y por qué", async () => {
+test("el techo general está fijado y los de categoría siguen pendientes", async () => {
+  // GOS-88 · Esta prueba afirmaba que la tabla estaba VACÍA, y era correcto:
+  // estaba vacía porque el dueño no había decidido, y `cashDocuments` tenía
+  // escrito el motivo —«un valor por omisión diría ya está decidido»—.
+  //
+  // El 2026-12-08 el dueño fijó el techo GENERAL: 200.000 COP, que es la misma
+  // frontera de la factura del proveedor. Así que la premisa cambió a medias y
+  // la prueba se actualiza en consecuencia, no se borra:
+  //
+  //   el techo general SÍ está, con su fecha en la nota;
+  //   los topes POR CATEGORÍA siguen sin decidir, y el aviso lo dice.
   const r = await call("GET", "/cash-documents/expense-rules", ADMIN);
   assert.equal(r.status, 200);
-  assert.equal(r.body.reglas.length, 0);
-  assert.match(r.body.aviso, /decisiones de la empresa/);
+
+  const general = r.body.reglas.filter(x => x.expense_category === "*");
+  assert.ok(general.length > 0, "el techo general tiene que estar sembrado");
+  assert.ok(general.some(x => /2026-12-08/.test(x.note || "")),
+    "la nota del techo dice cuándo lo decidió el dueño");
+
+  const porCategoria = r.body.reglas.filter(x => x.expense_category !== "*");
+  assert.equal(porCategoria.length, 0,
+    "los topes por categoría siguen sin decidir");
+  assert.match(r.body.aviso, /POR CATEGORÍA/,
+    "el aviso tiene que seguir diciendo qué falta, no desaparecer porque la " +
+    "tabla ya tenga una fila");
 });
 
 test("con un tope registrado, el gasto que lo pasa se rechaza", async () => {
