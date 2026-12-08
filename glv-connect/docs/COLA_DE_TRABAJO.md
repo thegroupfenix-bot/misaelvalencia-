@@ -985,15 +985,18 @@ imposibles y por tanto deben **bloquearse**. Un FALTANTE o una AVERIA se
 detectan al recibir; un SAQUEO o una DEMORA en tránsito, antes. Los tipos que
 hay son FALTANTE, SOBRANTE, AVERIA, RECHAZO_CLIENTE, DEMORA y SAQUEO.
 
-## Defecto 36 · ¿Cuántos días de adelanto admite una fecha de factura?
+## Defecto 36 · ¿Cuántos días de adelanto admite una fecha de factura? — RESPONDIDO
 
-Hoy: **uno**, en `FE_DIAS_FUTURO_MAX`. Es el único adelanto que la auditoría
-documenta como real —«facturación con fecha del último día del mes emitida el día
-anterior»—. Más allá se bloquea, porque la DIAN la rechaza y para entonces el
-consecutivo ya se gastó.
+**Cero.** El dueño, respuesta 17: «generación y transmisión inmediata, el mismo
+día en que ocurre la venta o la prestación».
 
-Si la operación factura con más adelanto —un contrato anticipado, un cierre de
-mes distinto— el número se sube en esa variable. ¿Cuántos días hacen falta?
+Yo lo tenía en **uno**, y el único argumento de ese uno era una frase de la
+auditoría: «hay facturación con fecha del último día del mes emitida el día
+anterior». Esa frase describía lo que la operación **hacía**, no lo que debía
+hacer, y la tomé por regla. La respuesta 17 la descarta.
+
+Cerrado en GOS-93, junto con la otra mitad de la respuesta: el plazo acordado
+—que sí vive en el futuro— pasa a tener su propia columna, `due_date`.
 
 ---
 

@@ -21,12 +21,37 @@ const db = require("../db/database");
 const fecha = require("../utils/fechaLocal");
 const cifras = require("../utils/cifras");
 
-// Defecto 36 · Cuántos días hacia adelante se admite una fecha de emisión.
-// Uno por omisión: es el único adelanto que la auditoría documenta como real
-// —«facturación con fecha del último día del mes emitida el día anterior»—.
-// Más allá se bloquea, porque la DIAN la rechaza y el consecutivo ya se gastó.
-// El número es decisión del negocio y está preguntado en la cola de trabajo.
-const DIAS_FUTURO_MAX = Number(process.env.FE_DIAS_FUTURO_MAX) || 1;
+// ─── GOS-93 · CUÁNTOS DÍAS HACIA ADELANTE SE ADMITE UNA FECHA DE EMISIÓN ────
+//
+// CERO. Y el cero lo decidió el dueño, no yo:
+//
+// > «Generación y transmisión inmediata: el mismo día en que ocurre la venta o
+// >  la prestación.»                                           (respuesta 17)
+//
+// ESTO CORRIGE UN VALOR QUE YO HABÍA PUESTO EN UNO
+//
+// El defecto 36 de la auditoría dejó el margen en un día, y el único argumento
+// para ese uno era una frase de la propia auditoría: «hay facturación con fecha
+// del último día del mes emitida el día anterior». Eso describía lo que la
+// operación HACÍA, no lo que debía hacer, y yo lo tomé por regla. La respuesta
+// 17 lo descarta expresamente, así que el caso que sostenía el uno ya no
+// sostiene nada y el margen baja a cero.
+//
+// Lo escribo así, nombrando mi propio valor anterior, porque el cambio no se
+// entiende leyendo solo el número nuevo.
+//
+// SE LEE EN CADA LLAMADA Y NO UNA VEZ AL CARGAR EL MÓDULO
+//
+// Antes era una constante resuelta al arrancar. Con el margen en cero eso
+// habría vuelto INALCANZABLE el aviso de fecha futura —el camino de avisar sin
+// bloquear— y el código muerto es el defecto que más veces hemos pagado acá:
+// nadie puede comprobar si una rama sigue funcionando. Leyéndolo en cada
+// llamada, la palanca es de verdad una palanca: si la operación necesita
+// adelanto, se sube y el aviso vuelve a existir. Y tiene prueba.
+const diasFuturoMax = () => {
+  const v = Number(process.env.FE_DIAS_FUTURO_MAX);
+  return Number.isFinite(v) && v >= 0 ? v : 0;
+};
 
 // ─── GOS-35 · QUIÉN ASIGNA EL NÚMERO DE LA FACTURA ──────────────────────────
 //
@@ -289,7 +314,7 @@ function computeTotals(lines, currency = "COP") {
 // Ahora se resume una PROYECCIÓN CANÓNICA: campos fijos, en orden fijo, con los
 // números normalizados. Da lo mismo si las líneas vienen del cálculo o de la
 // base.
-const ALGO_HUELLA = "v2";
+const ALGO_HUELLA = "v3";
 
 const numeroCanonico = (v) =>
   v === null || v === undefined || v === "" ? null : Number(v);
@@ -325,6 +350,12 @@ function payloadHash(doc) {
       t: doc.doc_type ?? null,
       c: doc.client_nit ?? null,
       d: doc.issue_date ?? null,
+      // GOS-93 · El vencimiento entra en la huella porque es contenido del
+      // documento: cambiarlo cambia lo que el cliente debe y cuándo. Por eso
+      // la versión sube a v3, que es para lo que existe `payload_hash_algo`:
+      // los documentos anteriores quedan «no verificables» —la verdad— en vez
+      // de ser acusados de alterados por un cambio que nadie hizo sobre ellos.
+      venc: doc.due_date ?? null,
       cur: doc.currency ?? null,
       tot: numeroCanonico(doc.total),
       sub: numeroCanonico(doc.subtotal),
@@ -361,7 +392,7 @@ const porClaveDeFormulario = (clave) => db.prepare(
   .get(String(clave));
 
 function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, clientNit,
-                          issueDate, currency = "COP", exchangeRate, lines = [],
+                          issueDate, dueDate = null, currency = "COP", exchangeRate, lines = [],
                           withholdings = 0, referencesId, referenceReason,
                           operationRef, userId, idempotencyKey = null }) {
   if (!DOC_TYPES.includes(docType)) return { ok: false, error: "INVALID_DOC_TYPE", valid: DOC_TYPES };
@@ -393,32 +424,79 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
   // es un adelanto, es un dedo o una fecha copiada de otra parte, y numerarla
   // cuesta un consecutivo.
   //
-  // El margen queda en `FE_DIAS_FUTURO_MAX`, con UNO por omisión, que es el
-  // único adelanto que la auditoría documenta como real. Si la operación
-  // necesita más —facturación anticipada de un contrato, cierres de mes
-  // distintos— se sube ahí y queda dicho. Está preguntado en
-  // docs/COLA_DE_TRABAJO.md.
+  // GOS-93 · EL MARGEN YA NO ES UNO: ES CERO, Y LO DECIDIÓ EL DUEÑO.
+  //
+  // «Generación y transmisión inmediata: el mismo día en que ocurre la venta o
+  // la prestación» (respuesta 17). El caso del cierre de mes que yo había
+  // tomado de la auditoría para justificar un día de adelanto queda descartado
+  // por esa respuesta. El plazo acordado va ahora en `due_date`, que es su
+  // sitio: ver el bloque de la fecha de vencimiento, más abajo.
+  //
+  // El margen sigue en `FE_DIAS_FUTURO_MAX` por si la operación algún día lo
+  // necesita, y se lee en cada llamada para que el camino del aviso siga vivo
+  // y comprobable en vez de quedar como código muerto.
   //
   // El día se compara con el de la OPERACIÓN y no con `new Date()`: el servidor
   // corre en UTC y la operación está en UTC−5, así que durante las cinco
   // primeras horas del día UTC una factura emitida «hoy» en Colombia parecería
   // del futuro.
+  const maxFuturo = diasFuturoMax();
   const diasFuturo = fecha.diasEntre(fecha.hoy(), String(issueDate).slice(0, 10));
   let avisoFecha = null;
   if (diasFuturo > 0) {
-    if (diasFuturo > DIAS_FUTURO_MAX) {
+    if (diasFuturo > maxFuturo) {
       return { ok: false, error: "ISSUE_DATE_TOO_FAR_AHEAD",
                issue_date: issueDate, hoy: fecha.hoy(), dias: diasFuturo,
-               max_dias: DIAS_FUTURO_MAX,
-               detail: `La fecha de emisión está ${diasFuturo} días en el futuro ` +
-                       `(máximo ${DIAS_FUTURO_MAX}). La DIAN la rechaza, y para ` +
-                       `entonces el consecutivo ya se gastó: devolverlo exige una ` +
-                       `nota crédito. Revise la fecha.` };
+               max_dias: maxFuturo,
+               detail: `La fecha de emisión está ${diasFuturo} día(s) en el futuro ` +
+                       `y el máximo es ${maxFuturo}: la factura se emite el mismo ` +
+                       `día en que ocurre la venta o la prestación. La DIAN la ` +
+                       `rechaza, y para entonces el consecutivo ya se gastó: ` +
+                       `devolverlo exige una nota crédito. Si lo que quiere ` +
+                       `registrar es el PLAZO acordado, va en la fecha de ` +
+                       `vencimiento (dueDate), que sí puede ser futura.` };
     }
     avisoFecha =
       `La factura queda con fecha futura (${issueDate}, ${diasFuturo} día(s) ` +
-      `adelante). Es válido para un cierre de mes, pero no se puede transmitir ` +
-      `antes de esa fecha.`;
+      `adelante). No se puede transmitir antes de esa fecha.`;
+  }
+
+  // ─── GOS-93 · LA FECHA DE VENCIMIENTO ─────────────────────────────────────
+  //
+  // > «Fecha de vencimiento sí puede ser futura según lo acordado.»
+  //
+  // Es la otra mitad de la respuesta 17 y la razón de que el bloqueo de arriba
+  // no trabe facturación real: la fecha que de verdad vive en el futuro tiene
+  // ahora su propia columna.
+  //
+  // LO QUE SÍ SE COMPROBA, Y LO QUE NO
+  //
+  // Se comprueba el formato —por lo mismo que la de emisión: «15/03/2026»
+  // pegado de una hoja de cálculo entra como texto y después no aparece en
+  // ningún rango— y que no sea ANTERIOR a la emisión, que no es un plazo sino
+  // una factura nacida vencida.
+  //
+  // NO se le pone techo. Un vencimiento a diez años es casi seguro un dedo,
+  // pero «según lo acordado» no fija ningún máximo y el techo sería una regla
+  // de negocio que yo me inventaría. Queda preguntado en
+  // docs/PREGUNTAS_ABIERTAS.md.
+  if (dueDate !== undefined && dueDate !== null && String(dueDate) !== "") {
+    const dv = String(dueDate).slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dueDate)) ||
+        Number.isNaN(Date.parse(`${dv}T00:00:00Z`))) {
+      return { ok: false, error: "DUE_DATE_INVALID",
+               detail: `La fecha de vencimiento debe ser AAAA-MM-DD, llegó "${dueDate}".` };
+    }
+    if (dv < String(issueDate).slice(0, 10)) {
+      return { ok: false, error: "DUE_DATE_BEFORE_ISSUE",
+               due_date: dv, issue_date: String(issueDate).slice(0, 10),
+               detail: `El vencimiento (${dv}) es anterior a la emisión ` +
+                       `(${String(issueDate).slice(0, 10)}): eso no es un plazo, ` +
+                       `es una factura que nace vencida.` };
+    }
+    dueDate = dv;
+  } else {
+    dueDate = null;
   }
   // La retención era el único importe del documento que NO pasaba por la
   // aritmética de dinero: `Number(withholdings) || 0`. Una retención tecleada
@@ -726,12 +804,12 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
     const organizationId = organizacionDeEmisor(userId);
 
     const info = db.prepare(`INSERT INTO fe_documents
-      (doc_type, resolution_id, client_name, client_nit, issue_date, currency,
+      (doc_type, resolution_id, client_name, client_nit, issue_date, due_date, currency,
        exchange_rate, subtotal, taxes, withholdings, total, references_id,
        reference_reason, operation_ref, created_by, idempotency_key,
        organization_id)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(docType, resolutionId ?? null,
-      clientName, clientNit ?? null, issueDate, currency, exchangeRate ?? null,
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(docType, resolutionId ?? null,
+      clientName, clientNit ?? null, issueDate, dueDate, currency, exchangeRate ?? null,
       t.subtotal, t.taxes, Number(withholdings) || 0, total,
       referencesId ?? null, referenceReason ?? null, operationRef ?? null, userId ?? null,
       idempotencyKey ? String(idempotencyKey) : null, organizationId);
@@ -1055,5 +1133,5 @@ module.exports = {
   canTransition, reserveNumber, resolutionHealth, computeTotals,
   createDocument, numberDocument, recordProviderNumber, transition, logEvent, storeFiles,
   MODO_NUMERACION, NUMERA_EL_PROVEEDOR,
-  stuckDocuments, payloadHash, ALGO_HUELLA, round,
+  stuckDocuments, payloadHash, ALGO_HUELLA, round, diasFuturoMax,
 };

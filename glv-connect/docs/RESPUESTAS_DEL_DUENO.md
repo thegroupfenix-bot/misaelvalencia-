@@ -335,6 +335,11 @@ Y abre dos cosas nuevas:
   que los **anticipos** no emitan factura final. Con campos de proyecto: textos,
   cifras, valores.
 
+**Estado:** la fecha de emisión y la de vencimiento quedaron hechas en
+**GOS-93** —cero días de adelanto, y `due_date` como columna propia con su
+casilla en pantalla—. La **contingencia** y el **generador de proforma** siguen
+pendientes.
+
 ---
 
 ## 18 · Credencial vencida bloquea, y avisa antes

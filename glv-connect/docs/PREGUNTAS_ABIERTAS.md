@@ -184,6 +184,22 @@ de documento.
 
 ---
 
+## 25. ¿Hasta cuándo puede estirarse una fecha de vencimiento? (GOS-93)
+
+La respuesta 17 dice que el vencimiento «sí puede ser futuro **según lo
+acordado**». Eso no fija ningún máximo, y por eso la columna `due_date` no
+tiene techo: ponerle uno sería inventarme una regla de negocio.
+
+Lo que queda sin red es el **dedo**: un vencimiento tecleado a 2099 entra igual
+que uno a treinta días, y nadie lo nota hasta que alguien pregunta por qué esa
+factura no figura en la cartera vencida.
+
+No es urgente —una factura con vencimiento imposible se descubre al cobrarla—
+pero bastaría un número: *¿cuál es el plazo más largo que GLV ha acordado de
+verdad?* Con eso el sistema puede avisar sin bloquear por encima de él.
+
+---
+
 ## Lo que sigo haciendo sin esperar ninguna respuesta
 
 1. Que el cliente pueda **subir** documentos a su propio expediente. El

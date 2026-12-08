@@ -465,7 +465,18 @@ function FeDocumento({ id, maquina, onCambio, onCerrar }) {
 
       <div style={{ marginTop: 12, display: "grid", gap: 4, fontSize: 13.5 }}>
         {[["Cliente", doc.client_name], ["NIT", doc.client_nit],
-          ["Fecha", fmtFecha(doc.issue_date)], ["Moneda", doc.currency],
+          ["Fecha de emisión", fmtFecha(doc.issue_date)],
+          // GOS-93 · Las dos fechas se muestran con su nombre completo y por
+          // separado. Antes había una sola, llamada «Fecha», y ahora son dos
+          // con reglas opuestas: la de emisión es siempre el día de la venta,
+          // la de vencimiento es el plazo acordado y vive en el futuro. Una
+          // etiqueta que dice «Fecha» a secas es la que hace que alguien
+          // escriba el plazo en la casilla equivocada.
+          //
+          // No se marca «vencida» cuando la fecha ya pasó: GOS no sabe si la
+          // factura se pagó, y llamar vencida a una factura pagada es afirmar
+          // algo que no se midió.
+          ["Vence", fmtFecha(doc.due_date)], ["Moneda", doc.currency],
           ["Tasa", doc.exchange_rate], ["Base", fmtMoneda(doc.subtotal)],
           ["Impuestos", fmtMoneda(doc.taxes)],
           ["Retenciones", fmtMoneda(doc.withholdings)],
@@ -640,7 +651,8 @@ export function EinvoicingPanel() {
               ["full_number", "Número", (v, f) => v || `(sin numerar) ${f.id}`],
               ["doc_type", "Tipo"],
               ["client_name", "Cliente"],
-              ["issue_date", "Fecha", fmtFecha],
+              ["issue_date", "Emitida", fmtFecha],
+              ["due_date", "Vence", (v) => v ? fmtFecha(v) : "—"],
               ["total", "Total", fmtMoneda],
               ["status", "Estado", fmtEstado],
               ["id", "", (v) => <Btn onClick={() => setAbierto(v)}>Abrir</Btn>],

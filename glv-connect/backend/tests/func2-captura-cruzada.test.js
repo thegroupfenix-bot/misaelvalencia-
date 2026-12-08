@@ -411,10 +411,10 @@ describe("fechas invertidas entre dos casillas", () => {
   // pero para entonces el consecutivo ya se consumió, y un consecutivo gastado
   // solo se devuelve con una nota crédito.
   //
-  // El límite entre avisar y bloquear es lo único que no decidí: la auditoría
-  // nombra el caso legítimo —«facturación con fecha del último día del mes
-  // emitida el día anterior»—, que es UN día. Un año no es un adelanto, es un
-  // dedo. El margen está en FE_DIAS_FUTURO_MAX y preguntado en la cola.
+  // GOS-93 · El margen YA NO ES UN DÍA, es cero, y lo decidió el dueño: «el
+  // mismo día en que ocurre la venta o la prestación» (respuesta 17). Lo que
+  // sigue valiendo de esta prueba es lo que cuesta el error, que es lo que el
+  // mensaje tiene que decir.
   test("REPARADO: una factura con fecha de dentro de años se rechaza", async () => {
     const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
       resolutionId: resolucion(), clientName: "Futuro SAS", currency: "COP",
@@ -431,26 +431,115 @@ describe("fechas invertidas entre dos casillas", () => {
       WHERE client_name = 'Futuro SAS'`).get().n, 0, "y no se creó el documento");
   });
 
-  test("REPARADO: la factura de mañana entra, con aviso", async () => {
-    // El caso del cierre de mes. Bloquear un día de adelanto habría trabado
-    // facturación real.
-    // GOS-45 · «Mañana» se cuenta desde el día de la OPERACIÓN y no desde el
-    // reloj del servidor, que es UTC. De 19:00 a medianoche de Bogotá el
-    // servidor ya cree que es mañana, así que esto pedía DOS días de adelanto
-    // y la ruta lo rechazaba con razón: la prueba fallaba por un defecto suyo
-    // y acusaba a la ruta. Es el mismo defecto que esta prueba vigila, dentro
-    // de la prueba.
+  // GOS-93 · ESTA PRUEBA SE DIO VUELTA, Y DIGO POR QUÉ.
+  //
+  // Hasta ayer afirmaba lo contrario: que la factura de MAÑANA entraba con un
+  // aviso. No era un descuido, era mi lectura de la auditoría —«hay
+  // facturación con fecha del último día del mes emitida el día anterior»— y
+  // sobre esa frase puse el margen en un día.
+  //
+  // Esa frase describía lo que la operación HACÍA. La respuesta 17 dice lo que
+  // debe hacer: «generación y transmisión inmediata, el mismo día en que
+  // ocurre la venta o la prestación». Así que el único argumento del uno se
+  // cayó, y con él la prueba que lo defendía.
+  //
+  // El caso del cierre de mes no se queda sin lugar: lo que ahí se quería
+  // registrar era un PLAZO, y el plazo va en la fecha de vencimiento.
+  const manana = () => {
+    // «Mañana» se cuenta desde el día de la OPERACIÓN y no desde el reloj del
+    // servidor, que es UTC. De 19:00 a medianoche de Bogotá el servidor ya cree
+    // que es mañana, así que esto pediría DOS días de adelanto. Es el mismo
+    // defecto que estas pruebas vigilan, dentro de las pruebas (GOS-45).
     const fl = require("../utils/fechaLocal");
-    const manana = fl.diaLocalDe(
+    return fl.diaLocalDe(
       new Date(Date.parse(`${fl.hoy()}T12:00:00Z`) + 86400000).toISOString());
+  };
+
+  test("GOS-93: la factura de mañana ya NO entra, ni con aviso", async () => {
     const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
       resolutionId: resolucion(), clientName: "Cierre de Mes SAS", currency: "COP",
-      issueDate: manana,
+      issueDate: manana(),
+      lines: [{ description: "Servicio", quantity: 1, unit_price: 100000, tax_rate: 19 }] }});
+
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "ISSUE_DATE_TOO_FAR_AHEAD");
+    assert.equal(r.body.dias, 1);
+    assert.equal(r.body.max_dias, 0);
+    // Y el mensaje tiene que decir a dónde va el plazo. Un bloqueo que no dice
+    // cuál es el campo correcto se resuelve poniendo cualquier fecha hasta que
+    // el sistema deje de quejarse.
+    assert.match(r.body.detail, /vencimiento/,
+      "si se cierra la fecha de emisión hay que decir dónde va el plazo");
+    assert.equal(db.prepare(`SELECT COUNT(*) n FROM fe_documents
+      WHERE client_name = 'Cierre de Mes SAS'`).get().n, 0);
+  });
+
+  test("GOS-93: la palanca sigue siendo una palanca, y el aviso sigue vivo", async () => {
+    // El margen bajó a cero, y un cero convertiría en INALCANZABLE el camino
+    // de «avisar sin bloquear». Código muerto que nadie puede comprobar es el
+    // defecto que más veces hemos pagado en este repositorio, así que el
+    // máximo se lee en cada llamada y esta prueba lo demuestra subiéndolo.
+    const antes = process.env.FE_DIAS_FUTURO_MAX;
+    process.env.FE_DIAS_FUTURO_MAX = "1";
+    try {
+      const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+        resolutionId: resolucion(), clientName: "Palanca SAS", currency: "COP",
+        issueDate: manana(),
+        lines: [{ description: "Servicio", quantity: 1, unit_price: 100000, tax_rate: 19 }] }});
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.ok(r.body.aviso, "con la palanca arriba entra, pero no en silencio");
+      assert.match(r.body.aviso, /[Nn]o se puede transmitir antes/);
+    } finally {
+      if (antes === undefined) delete process.env.FE_DIAS_FUTURO_MAX;
+      else process.env.FE_DIAS_FUTURO_MAX = antes;
+    }
+  });
+
+  test("GOS-93: el plazo acordado SÍ puede ser futuro, y va en el vencimiento", async () => {
+    // Es la otra mitad de la respuesta 17: «fecha de vencimiento sí puede ser
+    // futura según lo acordado». Sin esta columna, cerrar la fecha de emisión
+    // habría dejado el plazo sin ningún lugar donde escribirse, y habría
+    // acabado metido en la fecha de emisión: el error que el bloqueo impide.
+    const fl = require("../utils/fechaLocal");
+    const en30 = fl.diaLocalDe(
+      new Date(Date.parse(`${fl.hoy()}T12:00:00Z`) + 30 * 86400000).toISOString());
+    const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+      resolutionId: resolucion(), clientName: "Plazo SAS", currency: "COP",
+      issueDate: fl.hoy(), dueDate: en30,
       lines: [{ description: "Servicio", quantity: 1, unit_price: 100000, tax_rate: 19 }] }});
 
     assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.ok(r.body.aviso, "entra, pero no en silencio");
-    assert.match(r.body.aviso, /no se puede transmitir antes/);
+    assert.equal(r.body.aviso, undefined, "un plazo normal no es una anomalía");
+    const d = db.prepare(`SELECT issue_date, due_date FROM fe_documents
+      WHERE client_name = 'Plazo SAS'`).get();
+    assert.equal(d.due_date, en30, "el plazo tiene que QUEDAR guardado, no solo pasar");
+    assert.equal(d.issue_date, fl.hoy());
+  });
+
+  test("GOS-93: un vencimiento anterior a la emisión no es un plazo", async () => {
+    const fl = require("../utils/fechaLocal");
+    const ayer = fl.diaLocalDe(
+      new Date(Date.parse(`${fl.hoy()}T12:00:00Z`) - 86400000).toISOString());
+    const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+      resolutionId: resolucion(), clientName: "Nace Vencida SAS", currency: "COP",
+      issueDate: fl.hoy(), dueDate: ayer,
+      lines: [{ description: "Servicio", quantity: 1, unit_price: 100000, tax_rate: 19 }] }});
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "DUE_DATE_BEFORE_ISSUE");
+    assert.equal(db.prepare(`SELECT COUNT(*) n FROM fe_documents
+      WHERE client_name = 'Nace Vencida SAS'`).get().n, 0);
+  });
+
+  test("GOS-93: un vencimiento pegado de una hoja de cálculo se rechaza", async () => {
+    // Por lo mismo que la fecha de emisión: "15/03/2026" entra como texto y
+    // después el documento no aparece en ningún rango de fechas.
+    const fl = require("../utils/fechaLocal");
+    const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+      resolutionId: resolucion(), clientName: "Pegado Venc SAS", currency: "COP",
+      issueDate: fl.hoy(), dueDate: "15/03/2027",
+      lines: [{ description: "Servicio", quantity: 1, unit_price: 100000, tax_rate: 19 }] }});
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "DUE_DATE_INVALID");
   });
 
   test("una factura de hoy no avisa de nada", async () => {

@@ -177,4 +177,29 @@ module.exports = function einvoicingSchema(db, safeAlter) {
   // columna, un documento con huella vieja dice «no verificable» —que es la
   // verdad— en lugar de acusarlo o absolverlo.
   safeAlter("ALTER TABLE fe_documents ADD COLUMN payload_hash_algo TEXT");
+
+  // ─── GOS-93 · LA FECHA DE VENCIMIENTO, QUE SÍ PUEDE SER FUTURA ─────────────
+  //
+  // > «Generación y transmisión inmediata: el mismo día en que ocurre la venta
+  // >  o la prestación. FECHA DE VENCIMIENTO SÍ PUEDE SER FUTURA según lo
+  // >  acordado.»                                              (respuesta 17)
+  //
+  // La tabla tenía UNA sola fecha, `issue_date`, y el dueño acaba de decir que
+  // son dos cosas distintas con reglas opuestas: la de emisión no se adelanta
+  // ni un día, la de vencimiento se acuerda y vive en el futuro.
+  //
+  // POR QUÉ LA COLUMNA VA EN EL MISMO CAMBIO QUE EL BLOQUEO
+  //
+  // Si solo se cerrara la fecha de emisión a HOY, quien acordó «pago el 30»
+  // se queda sin ningún lugar donde escribirlo —y el único campo de fecha que
+  // vería en pantalla sería el de emisión—. Cerrar la puerta sin abrir la que
+  // corresponde es cómo se enseña a la gente a usar mal un campo: el plazo
+  // acabaría metido en la fecha de emisión, que es justo el error que esto
+  // bloquea. Las dos mitades de la respuesta 17 son una sola.
+  //
+  // `payment_term_days` de `operation_terms` NO sirve para esto: ese es el
+  // plazo pactado del tipo de negocio —«30 días contra descargue»—, un
+  // parámetro de la negociación. Esto es la fecha concreta que lleva impresa
+  // ESTA factura, y la DIAN la pide en el documento.
+  safeAlter("ALTER TABLE fe_documents ADD COLUMN due_date TEXT");
 };

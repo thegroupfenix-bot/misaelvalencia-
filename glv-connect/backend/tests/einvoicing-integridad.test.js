@@ -165,6 +165,39 @@ test("una huella de la versión anterior dice NO VERIFICABLE, no ALTERADO", asyn
   assert.match(r.body.integridad.detail, /tampoco se le acusa/);
 });
 
+test("GOS-93: la huella v2 tampoco se acusa, y el vencimiento sí entra en la v3", async () => {
+  // La versión del algoritmo subió a v3 porque la fecha de vencimiento entró
+  // en el contenido resumido. Esta prueba vigila las DOS mitades de ese cambio.
+  //
+  // UNA · El documento emitido antes del cambio dice «no verificable». Es el
+  // mismo cuidado que la prueba de arriba, pero sobre la versión concreta que
+  // ESTE cambio deja atrás: aquella pinta el caso general con `NULL`, y un
+  // documento real de ayer tiene "v2" escrito, no nulo. Si alguien subiera la
+  // versión sin mirar, acusaría de alterados a todos los documentos ya
+  // emitidos, que es lo contrario de lo que un control de integridad debe
+  // hacer.
+  const viejo = mkDoc();
+  db.prepare("UPDATE fe_documents SET payload_hash_algo = 'v2' WHERE id = ?").run(viejo.id);
+  const rv = await get(`/einvoicing/${viejo.id}`);
+  assert.equal(rv.body.integridad.estado, "NO_VERIFICABLE");
+  assert.equal(rv.body.integridad.cuadra, null);
+  assert.equal(rv.body.integridad.algoritmo_guardado, "v2");
+
+  // DOS · Y la huella nueva VIGILA el vencimiento de verdad. Sin esto la
+  // versión habría subido por nada: alguien podría cambiar por SQL el plazo de
+  // una factura emitida —lo que el cliente debe y cuándo— y la integridad
+  // seguiría diciendo que cuadra.
+  const d = mkDoc();
+  const antes = await get(`/einvoicing/${d.id}`);
+  assert.equal(antes.body.integridad.estado, "CUADRA",
+    "recién creado tiene que cuadrar, o la prueba de abajo no mide nada");
+
+  db.prepare("UPDATE fe_documents SET due_date = '2099-01-01' WHERE id = ?").run(d.id);
+  const despues = await get(`/einvoicing/${d.id}`);
+  assert.equal(despues.body.integridad.estado, "ALTERADO");
+  assert.equal(despues.body.integridad.cuadra, false);
+});
+
 test("la huella se reproduce igual desde el cálculo y desde la base", async () => {
   // La prueba de la causa, no del síntoma. Si esto se rompiera, volvería el
   // defecto: el documento intacto acusado de alterado.
