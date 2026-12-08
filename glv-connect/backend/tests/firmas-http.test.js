@@ -61,8 +61,8 @@ function usuario(rol, cargo = null) {
 
 let permisoSeq = 0;
 const permiso = () => db.prepare(`INSERT INTO sst_work_permits
-    (permit_number, permit_type, task, valid_from, valid_until, status)
-  VALUES (?, 'ALTURAS', 'Soldadura', '2026-01-01', '2026-12-31', 'ABIERTO')`)
+    (permit_number, permit_type, task, valid_from, valid_until, status, organization_id)
+  VALUES (?, 'ALTURAS', 'Soldadura', '2026-01-01', '2026-12-31', 'ABIERTO', (SELECT id FROM organizations WHERE code = 'GLV'))`)
   .run(`PTH-${++permisoSeq}`).lastInsertRowid;
 
 before(() => new Promise(r => {

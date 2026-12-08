@@ -45,6 +45,13 @@ const OPER_ID  = mkUser("sst_oper",  "LOGISTICS");
 const tok = (id, u, r) => jwt.sign({ id, username: u, role: r }, process.env.JWT_SECRET, { expiresIn: "1h" });
 const ADMIN = tok(ADMIN_ID, "sst_admin", "SUPER_ADMIN");
 const OPER  = tok(OPER_ID,  "sst_oper",  "LOGISTICS");
+// GOS-56 · Estas pruebas llaman al servicio directamente, así que tienen que
+// pasar el usuario igual que lo hace la ruta: desde que las tablas de SST se
+// acotan por empresa, un cálculo sin usuario devuelve vacío —falla cerrado— y
+// eso es correcto. Lo que estas pruebas miden es la ARITMÉTICA del indicador,
+// no el alcance, así que el usuario va como dato del montaje.
+const QUIEN = { id: ADMIN_ID, username: "sst_admin", role: "SUPER_ADMIN" };
+
 
 const app = express();
 app.use(express.json()); app.use(cookieParser());
@@ -382,31 +389,31 @@ test("la investigación completa cambia el estado", async () => {
 
 test("la frecuencia es accidentes sobre trabajadores por cien", () => {
   const code = `IND-${Date.now()}`;
-  db.prepare(`INSERT INTO sst_incidents (incident_code, incident_type, occurred_at, description)
-              VALUES (?,'ACCIDENTE','2026-07-15 09:00','prueba')`).run(code);
-  const r = sst.computeIndicators({ period: "2026-07", workers: 100 });
+  db.prepare(`INSERT INTO sst_incidents (incident_code, incident_type, occurred_at, description, organization_id)
+              VALUES (?,'ACCIDENTE','2026-07-15 09:00','prueba', (SELECT id FROM organizations WHERE code = 'GLV'))`).run(code);
+  const r = sst.computeIndicators({ period: "2026-07", workers: 100 }, QUIEN);
   assert.equal(r.ok, true);
   assert.equal(r.frecuencia.denominator, 100);
   assert.ok(r.frecuencia.result > 0);
 });
 
 test("la severidad suma días perdidos y días cargados", () => {
-  db.prepare(`INSERT INTO sst_incidents (incident_code, incident_type, occurred_at, description, lost_days, charged_days)
-              VALUES (?,'ACCIDENTE','2026-08-10 09:00','prueba',10,5)`).run(`SEV-${Date.now()}`);
-  const r = sst.computeIndicators({ period: "2026-08", workers: 50 });
+  db.prepare(`INSERT INTO sst_incidents (incident_code, incident_type, occurred_at, description, lost_days, charged_days, organization_id)
+              VALUES (?,'ACCIDENTE','2026-08-10 09:00','prueba',10,5, (SELECT id FROM organizations WHERE code = 'GLV'))`).run(`SEV-${Date.now()}`);
+  const r = sst.computeIndicators({ period: "2026-08", workers: 50 }, QUIEN);
   assert.equal(r.severidad.numerator, 15);
   assert.equal(r.severidad.result, 30);
 });
 
 test("un incidente no cuenta como accidente en los indicadores", () => {
-  db.prepare(`INSERT INTO sst_incidents (incident_code, incident_type, occurred_at, description)
-              VALUES (?,'INCIDENTE','2026-09-10 09:00','casi accidente')`).run(`INC-${Date.now()}`);
-  assert.equal(sst.computeIndicators({ period: "2026-09", workers: 50 }).accidentes, 0);
+  db.prepare(`INSERT INTO sst_incidents (incident_code, incident_type, occurred_at, description, organization_id)
+              VALUES (?,'INCIDENTE','2026-09-10 09:00','casi accidente', (SELECT id FROM organizations WHERE code = 'GLV'))`).run(`INC-${Date.now()}`);
+  assert.equal(sst.computeIndicators({ period: "2026-09", workers: 50 }, QUIEN).accidentes, 0);
 });
 
 test("los indicadores exigen período válido y trabajadores", () => {
-  assert.equal(sst.computeIndicators({ period: "jul", workers: 10 }).error, "INVALID_PERIOD");
-  assert.equal(sst.computeIndicators({ period: "2026-07", workers: 0 }).error, "WORKERS_REQUIRED");
+  assert.equal(sst.computeIndicators({ period: "jul", workers: 10 }, QUIEN).error, "INVALID_PERIOD");
+  assert.equal(sst.computeIndicators({ period: "2026-07", workers: 0 }, QUIEN).error, "WORKERS_REQUIRED");
 });
 
 test("la ruta de indicadores exige el número de trabajadores", async () => {
@@ -425,7 +432,7 @@ test("una actividad sin evidencia no cuenta para el avance", async () => {
     { description: "Simulacro", planned_date: "2031-01-01", weight: 1 });
   // Marcar ejecutada sin evidencia directamente en la base, saltando la ruta.
   db.prepare("UPDATE sst_plan_activities SET status='EJECUTADA' WHERE id = ?").run(r.body.id);
-  const prog = sst.planProgress(p.body.id, "2031-06-01");
+  const prog = sst.planProgress(p.body.id, "2031-06-01", QUIEN);
   assert.equal(prog.ejecutadas, 0);
   assert.equal(prog.sin_evidencia, 1);
 });
@@ -447,7 +454,7 @@ test("el avance pondera por peso", async () => {
     { description: "Liviana", planned_date: "2033-01-01", weight: 1 });
   await call("POST", `/sst/activities/${a1.body.id}/execute`, ADMIN, { evidence_ref: "acta.pdf" });
   // 3 de 4 unidades de peso = 75 %
-  assert.equal(sst.planProgress(p.body.id, "2033-06-01").avance_pct, 75);
+  assert.equal(sst.planProgress(p.body.id, "2033-06-01", QUIEN).avance_pct, 75);
 });
 
 test("una fase de mejora inválida se rechaza", async () => {
@@ -470,7 +477,7 @@ test("una calificación de 85 o menos obliga plan de mejoramiento", async () => 
     { standard_code: "1.1.1", standard_name: "Responsable del sistema", max_score: 50, obtained: 40, complies: "SI" },
     { standard_code: "1.1.2", standard_name: "Responsabilidades", max_score: 50, obtained: 40, complies: "SI" },
   ]});
-  const s = sst.assessmentScore(a.body.id);
+  const s = sst.assessmentScore(a.body.id, QUIEN);
   assert.equal(s.total, 80);
   assert.equal(s.rating, "MODERADAMENTE_ACEPTABLE");
   assert.equal(s.requires_improvement_plan, true);
@@ -481,7 +488,7 @@ test("una calificación de 86 o más es aceptable", async () => {
   await call("PUT", `/sst/assessments/${a.body.id}/items`, ADMIN, { items: [
     { standard_code: "1.1.1", standard_name: "x", max_score: 100, obtained: 90, complies: "SI" },
   ]});
-  const s = sst.assessmentScore(a.body.id);
+  const s = sst.assessmentScore(a.body.id, QUIEN);
   assert.equal(s.rating, "ACEPTABLE");
   assert.equal(s.requires_improvement_plan, false);
 });
@@ -491,7 +498,7 @@ test("menos de 61 es calificación crítica", async () => {
   await call("PUT", `/sst/assessments/${a.body.id}/items`, ADMIN, { items: [
     { standard_code: "1.1.1", standard_name: "x", max_score: 100, obtained: 45, complies: "NO" },
   ]});
-  assert.equal(sst.assessmentScore(a.body.id).rating, "CRITICO");
+  assert.equal(sst.assessmentScore(a.body.id, QUIEN).rating, "CRITICO");
 });
 
 test("reenviar los ítems actualiza sin duplicar", async () => {
@@ -503,7 +510,7 @@ test("reenviar los ítems actualiza sin duplicar", async () => {
   const rows = db.prepare(
     "SELECT COUNT(*) c FROM sst_self_assessment_items WHERE assessment_id = ?").get(a.body.id).c;
   assert.equal(rows, 1);
-  assert.equal(sst.assessmentScore(a.body.id).total, 90);
+  assert.equal(sst.assessmentScore(a.body.id, QUIEN).total, 90);
 });
 
 // ─── Dato sensible ───────────────────────────────────────────────────────────

@@ -98,8 +98,8 @@ test("y sobre un documento que SÍ existe, el nombre del cuerpo se ignora", asyn
   grantSstModule("AGENTE");
   const atacante = H.seed("id_agente2", "AGENTE");
   const id = H.db.prepare(`INSERT INTO sst_ppe_deliveries
-      (delivery_code, person_name, person_document, items_json)
-    VALUES ('EPP-SEC-1','Trabajador','123','[]')`).run().lastInsertRowid;
+      (delivery_code, person_name, person_document, items_json, organization_id)
+    VALUES ('EPP-SEC-1','Trabajador','123','[]', (SELECT id FROM organizations WHERE code = 'GLV'))`).run().lastInsertRowid;
 
   fm.registrarReauth(atacante.id);
   const r = await call("POST", "/sst/sign", {
@@ -125,8 +125,8 @@ test("un permiso de trabajo no acepta un cargo directivo sin verificar", async (
   grantSstModule("AGENTE");
   const atacante = H.seed("id_agente3", "AGENTE");
   const id = H.db.prepare(`INSERT INTO sst_work_permits
-      (permit_number, permit_type, task, valid_from, valid_until, status)
-    VALUES ('PT-SEC-1','ALTURAS','Soldadura','2026-01-01','2026-12-31','ABIERTO')`)
+      (permit_number, permit_type, task, valid_from, valid_until, status, organization_id)
+    VALUES ('PT-SEC-1','ALTURAS','Soldadura','2026-01-01','2026-12-31','ABIERTO', (SELECT id FROM organizations WHERE code = 'GLV'))`)
     .run().lastInsertRowid;
 
   fm.registrarReauth(atacante.id);
@@ -146,8 +146,8 @@ test("la lectura SÍ devuelve quién registró la firma", async () => {
   grantSstModule("DIRECTOR");
   const dir = H.seed("id_dir", "DIRECTOR");
   const id = H.db.prepare(`INSERT INTO sst_ppe_deliveries
-      (delivery_code, person_name, person_document, items_json)
-    VALUES ('EPP-SEC-2','Juan','CC9','[]')`).run().lastInsertRowid;
+      (delivery_code, person_name, person_document, items_json, organization_id)
+    VALUES ('EPP-SEC-2','Juan','CC9','[]', (SELECT id FROM organizations WHERE code = 'GLV'))`).run().lastInsertRowid;
 
   fm.registrarReauth(dir.id);
   await call("POST", "/sst/sign", {

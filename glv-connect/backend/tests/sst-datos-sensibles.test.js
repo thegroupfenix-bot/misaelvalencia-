@@ -224,7 +224,8 @@ test("el tablero de vencimientos muestra el nombre descifrado", async () => {
   // archivo. Si no se descifra acá, el tablero de SST muestra texto cifrado
   // donde va un nombre y nadie entiende por qué.
   const sst = require("../services/occupationalSafety");
-  const r = sst.upcomingExpirations(400);
+  // El usuario va igual que en la ruta: sin él el alcance falla cerrado.
+  const r = sst.upcomingExpirations(400, { id: ADMIN_ID, username: "sens_admin", role: "SUPER_ADMIN" });
   const mio = r.examenes.find(e => e.person_name === NOMBRE);
   assert.ok(mio,
     "el nombre tiene que llegar descifrado al tablero: " +
@@ -482,8 +483,8 @@ test("un ítem de inspección también puede ligar su hallazgo", async () => {
   // mismo ayudante: una inspección que encuentra algo y no genera hallazgo deja
   // el hallazgo en el papel de la inspección y en ninguna parte más.
   const insp = db.prepare(`INSERT INTO sst_inspections
-    (inspection_code, inspection_type, performed_at)
-    VALUES ('INS-SST-1', 'LOCATIVA', '2026-11-20')`).run().lastInsertRowid;
+    (inspection_code, inspection_type, performed_at, organization_id)
+    VALUES ('INS-SST-1', 'LOCATIVA', '2026-11-20', (SELECT id FROM organizations WHERE code = 'GLV'))`).run().lastInsertRowid;
   const item = db.prepare(`INSERT INTO sst_inspection_items
     (inspection_id, item, result) VALUES (?, 'Extintores vigentes', 'NO_CONFORME')`)
     .run(insp).lastInsertRowid;

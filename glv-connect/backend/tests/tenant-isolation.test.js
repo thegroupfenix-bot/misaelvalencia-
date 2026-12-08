@@ -149,19 +149,32 @@ const SENALES_DE_ALCANCE = [
   /tenantScope/,
   /\bts\.scope\b/,
   /scopeOf\s*\(/,
+  // GOS-56 · El ayudante de filtro del propio sistema. `filterFor` vive en
+  // tenantScope y `filtro(req)` es su envoltorio en las rutas: un archivo que
+  // los usa SÍ está comprobando el alcance, y exigirle además la cadena
+  // literal `organization_id` lo obligaría a escribir la condición a mano, que
+  // es lo contrario de lo que hay que hacer.
+  /\bfilterFor\s*\(/,
+  /\bfiltro\s*\(\s*req\b/,
 ];
 
 // Cuántas líneas alrededor de la consulta se consideran "cerca". Veinticinco
 // cubre el cuerpo de una función normal de este código y no llega al vecino.
 const VENTANA_DE_ALCANCE = 25;
 
-function alcanceCerca(fuente, index) {
+// El trozo de código alrededor de una consulta. Se extrae aparte porque lo usan
+// los dos detectores: el heredado busca señales de alcance y el estricto busca
+// de dónde salió el fragmento de filtro que la consulta interpola.
+function ventanaDe(fuente, index) {
   const lineas = fuente.split("\n");
   const linea = fuente.slice(0, index).split("\n").length - 1;
   const desde = Math.max(0, linea - VENTANA_DE_ALCANCE);
   const hasta = Math.min(lineas.length, linea + VENTANA_DE_ALCANCE + 1);
-  const trozo = lineas.slice(desde, hasta).join("\n");
-  return SENALES_DE_ALCANCE.some(re => re.test(trozo));
+  return lineas.slice(desde, hasta).join("\n");
+}
+
+function alcanceCerca(fuente, index) {
+  return SENALES_DE_ALCANCE.some(re => re.test(ventanaDe(fuente, index)));
 }
 
 function detectarFugasHeredadas() {
@@ -227,7 +240,37 @@ function detectarFugas() {
 
         // Un INSERT no necesita WHERE, pero sí necesita poner la columna.
         const esInsert = /^\s*INSERT\s+(OR\s+\w+\s+)?INTO/i.test(sql);
-        const mencionaAlcance = /organization_id/i.test(sql);
+
+        // ─── GOS-56 · El filtro armado por el servicio también cuenta ───────
+        //
+        // El detector buscaba la cadena `organization_id` DENTRO del SQL. Eso
+        // obliga a escribir la condición a mano en cada consulta, y es
+        // justamente lo que no hay que hacer: `services/tenantScope.js` tiene
+        // `filterFor` desde antes para armarla en un solo sitio, y escribirla
+        // treinta veces es el problema de las siete copias de la condición de
+        // vigencia con otro nombre.
+        //
+        // Así que una consulta que interpola el fragmento del servicio cuenta
+        // como filtrada. Para que esto no se pueda fingir sin querer, se exige
+        // LAS DOS cosas: que el SQL interpole `${...sql}` y que CERCA de la
+        // consulta se vea de dónde salió ese fragmento —`filtro(req)` o
+        // `filterFor(`—. Un `${x.sql}` cualquiera, sin el constructor al lado,
+        // sigue contando como fuga.
+        //
+        // Lo descubrí al registrar las ocho tablas de SST: treinta y una
+        // consultas legítimas salieron marcadas, y el patrón que marcaban era
+        // el correcto.
+        // Sin frontera de palabra y sin distinguir mayúsculas: el fragmento se
+        // llama `f.sql` en unos sitios y `condSql` en otros, y `\bsql\b` no
+        // casaba con el segundo. Lo descubrí porque dos consultas acotadas
+        // seguían saliendo marcadas.
+        const interpolaFiltro = /\$\{[^}]*sql[^}]*\}/i.test(sql);
+        const constructorCerca =
+          /\bfiltro\s*\(\s*req\b/.test(ventanaDe(fuente, index)) ||
+          /\bfilterFor\s*\(/.test(ventanaDe(fuente, index));
+
+        const mencionaAlcance = /organization_id/i.test(sql) ||
+                                (interpolaFiltro && constructorCerca);
 
         if (!mencionaAlcance) {
           fugas.push({

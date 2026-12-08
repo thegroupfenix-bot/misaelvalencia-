@@ -51,6 +51,30 @@ const ORG_SCOPED = new Set([
   // acá hace que el detector exija el filtro en cada consulta, que es lo que
   // quiero: es más fácil olvidarlo en la consulta número doce que en la primera.
   "cj_documents",
+  // ─── GOS-56 · Las ocho tablas padre de SST ────────────────────────────────
+  //
+  // Se registran para que la detectora estricta exija `organization_id` en cada
+  // consulta que las toque. Es lo que quiero, y es lo que hace falta: estas
+  // once tablas estuvieron INVISIBLES para las dos detectoras durante todo el
+  // proyecto, porque la estricta solo mira las tablas de esta lista y una tabla
+  // sin la columna nunca entraba.
+  //
+  // El punto ciego era la ausencia de la columna, no la consulta. Registrarlas
+  // acá es lo que cierra el punto ciego, no el filtro de cada consulta: sin
+  // esto, la consulta número treinta y uno se olvida y nada falla.
+  //
+  // Las cuatro hijas —sst_inspection_items, sst_plan_activities,
+  // sst_self_assessment_items y los adjuntos— NO van: su alcance viene del
+  // padre por la clave externa, y la detectora de deuda heredada ya las vigila
+  // por ese camino.
+  "sst_hazards",
+  "sst_work_permits",
+  "sst_inspections",
+  "sst_ppe_deliveries",
+  "sst_incidents",
+  "sst_medical_exams",
+  "sst_annual_plans",
+  "sst_self_assessments",
 ]);
 
 // Tablas que son catálogo compartido y NO llevan alcance, con el motivo.

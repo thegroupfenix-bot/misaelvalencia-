@@ -8,6 +8,10 @@
 const db = require("../db/database");
 const fecha = require("../utils/fechaLocal");
 const pii = require("../utils/piiCrypto");
+// GOS-56 · El filtro de organización lo arma `tenantScope.filterFor`, que
+// existe desde antes para esto. No se escribe la condición acá: es la lección
+// de las siete copias de la condición de vigencia.
+const tenant = require("./tenantScope");
 
 const PERMIT_TYPES = ["ALTURAS", "ESPACIO_CONFINADO", "TRABAJO_CALIENTE", "ENERGIA_PELIGROSA"];
 const EXAM_TYPES   = ["INGRESO", "PERIODICO", "EGRESO", "POST_INCAPACIDAD", "CAMBIO_OCUPACION"];
@@ -90,14 +94,20 @@ function monthRange(period) {
   return { from: `${period}-01`, to: `${period}-31` };
 }
 
-function computeIndicators({ period, workers }) {
+function computeIndicators({ period, workers }, user = null) {
   if (!/^\d{4}-\d{2}$/.test(String(period || ""))) return { ok: false, error: "INVALID_PERIOD" };
   const n = Number(workers);
   if (!(n > 0)) return { ok: false, error: "WORKERS_REQUIRED" };
 
   const { from, to } = monthRange(period);
+  // GOS-56 · Los accidentes del período son de UNA empresa. Sin el filtro, la
+  // tasa de accidentalidad de una mezclaría los accidentes de la otra, y ese
+  // indicador se reporta a la ARL y al Ministerio.
+  const f = tenant.filterFor(user);
+  if (!f.ok) return { ok: false, error: f.error, detail: f.detail };
   const rows = db.prepare(`SELECT incident_type, lost_days, charged_days FROM sst_incidents
-    WHERE date(occurred_at) BETWEEN ? AND ?`).all(from, to);
+    WHERE date(occurred_at) BETWEEN ? AND ? AND ${f.sql || "1=1"}`)
+    .all(from, to, ...(f.args || []));
 
   const accidents = rows.filter(r => r.incident_type === "ACCIDENTE");
   const lostDays = accidents.reduce((s, r) => s + (r.lost_days || 0), 0);
@@ -120,8 +130,27 @@ function computeIndicators({ period, workers }) {
 
 // El avance pondera por peso y solo cuenta lo ejecutado con evidencia.
 // Sin evidencia, la actividad no suma: es lo que revisa la inspección.
-function planProgress(planId, asOf = new Date().toISOString().slice(0, 10)) {
-  const acts = db.prepare("SELECT * FROM sst_plan_activities WHERE plan_id = ?").all(planId);
+// GOS-56 · El alcance de una tabla HIJA entra por el padre.
+//
+// `sst_plan_activities` no tiene columna de organización —su alcance viene de
+// `sst_annual_plans` por la clave externa— así que la condición va como EXISTS
+// sobre el padre.
+//
+// El llamador YA trae el plan con el filtro puesto, así que esto no cambia
+// ningún resultado hoy. Lo que hace es que deje de depender de que el llamador
+// se acuerde: si mañana alguien llama a esta función con un `planId` de otra
+// empresa, no devuelve nada en vez de devolver su avance.
+//
+// Preferí esto a subir el trinquete de deuda heredada. Es la cuarta vez que me
+// niego a subirlo, y la cuarta vez el arreglo salió más corto que el argumento.
+function planProgress(planId, asOf = new Date().toISOString().slice(0, 10), user = null) {
+  const f = tenant.filterFor(user, { alias: "p" });
+  if (!f.ok) return { total: 0, programadas: 0, ejecutadas: 0, avance_pct: null, sin_evidencia: 0 };
+  const acts = db.prepare(`SELECT a.* FROM sst_plan_activities a
+     WHERE a.plan_id = ?
+       AND EXISTS (SELECT 1 FROM sst_annual_plans p
+                    WHERE p.id = a.plan_id AND ${f.sql || "1=1"})`)
+    .all(planId, ...(f.args || []));
   if (!acts.length) return { total: 0, programadas: 0, ejecutadas: 0, avance_pct: null, sin_evidencia: 0 };
 
   const due = acts.filter(a => !a.planned_date || a.planned_date <= asOf);
@@ -152,10 +181,18 @@ function planProgress(planId, asOf = new Date().toISOString().slice(0, 10)) {
 
 // La calificación es la suma de lo obtenido sobre 100. Igual o menor a 85
 // obliga plan de mejoramiento; menor a 60 es calificación crítica.
-function assessmentScore(assessmentId) {
+// La misma mecánica para los ítems de la autoevaluación, que son hijos de
+// `sst_self_assessments`.
+function assessmentScore(assessmentId, user = null) {
+  const f = tenant.filterFor(user, { alias: "s" });
+  if (!f.ok) return { total: null, rating: null, items: 0 };
   const items = db.prepare(
-    "SELECT max_score, obtained, complies FROM sst_self_assessment_items WHERE assessment_id = ?")
-    .all(assessmentId);
+    `SELECT i.max_score, i.obtained, i.complies
+       FROM sst_self_assessment_items i
+      WHERE i.assessment_id = ?
+        AND EXISTS (SELECT 1 FROM sst_self_assessments s
+                     WHERE s.id = i.assessment_id AND ${f.sql || "1=1"})`)
+    .all(assessmentId, ...(f.args || []));
   if (!items.length) return { total: null, rating: null, items: 0 };
 
   const max = items.reduce((s, i) => s + i.max_score, 0);
@@ -218,8 +255,15 @@ function assessmentScore(assessmentId) {
 // citar sería peor.
 const TIPOS_REPORTABLES_FURAT = ["ACCIDENTE", "ACCIDENTE_MORTAL", "ENFERMEDAD_LABORAL"];
 
-function registrarFurat({ incidentId, reference, sentAt = null }, userId = null) {
-  const inc = db.prepare("SELECT * FROM sst_incidents WHERE id = ?").get(incidentId);
+function registrarFurat({ incidentId, reference, sentAt = null }, userId = null, user = null) {
+  // GOS-56 · El accidente tiene que ser de la empresa de quien reporta. Sin
+  // esto, reportar el accidente de otra empresa a la ARL con la referencia de
+  // uno deja a las dos sin poder demostrar su propio reporte.
+  const f = tenant.filterFor(user || (userId ? { id: userId } : null));
+  if (!f.ok) return { ok: false, error: f.error, detail: f.detail };
+  const inc = db.prepare(
+    `SELECT * FROM sst_incidents WHERE id = ? AND ${f.sql || "1=1"}`)
+    .get(incidentId, ...(f.args || []));
   if (!inc) return { ok: false, error: "INCIDENTE_NO_EXISTE", incident_id: incidentId };
 
   if (!reference) {
@@ -238,9 +282,12 @@ function registrarFurat({ incidentId, reference, sentAt = null }, userId = null)
   }
 
   const cuando = sentAt || fecha.hoy();
+  // La fila ya se trajo con el filtro de organización, pero el UPDATE se acota
+  // igual: es barato y protege de que alguien quite el SELECT de arriba.
   db.prepare(`UPDATE sst_incidents
      SET furat_sent = 1, furat_sent_at = ?, furat_reference = ?
-   WHERE id = ?`).run(cuando, String(reference).trim(), incidentId);
+   WHERE id = ? AND ${f.sql || "1=1"}`)
+    .run(cuando, String(reference).trim(), incidentId, ...(f.args || []));
 
   const salida = { ok: true, id: incidentId, furat_reference: String(reference).trim(),
                    furat_sent_at: cuando,
@@ -258,13 +305,16 @@ function registrarFurat({ incidentId, reference, sentAt = null }, userId = null)
 // Los accidentes que todavía no se han reportado a la ARL, del más viejo al más
 // nuevo. Es la pregunta que hace quien tiene que ponerse al día, y no se podía
 // hacer.
-function furatPendientes() {
+function furatPendientes(user = null) {
   const hoy = fecha.hoy();
+  const f = tenant.filterFor(user);
+  if (!f.ok) return [];
   return db.prepare(`SELECT id, incident_code, incident_type, occurred_at, reported_at
      FROM sst_incidents
     WHERE furat_sent = 0 AND incident_type IN (${
       TIPOS_REPORTABLES_FURAT.map(() => "?").join(",")})
-    ORDER BY occurred_at`).all(...TIPOS_REPORTABLES_FURAT)
+      AND ${f.sql || "1=1"}
+    ORDER BY occurred_at`).all(...TIPOS_REPORTABLES_FURAT, ...(f.args || []))
     .map(i => ({
       ...i,
       dias_corridos: fecha.diasEntre(i.occurred_at, hoy),
@@ -276,7 +326,7 @@ function furatPendientes() {
     }));
 }
 
-function upcomingExpirations(days = 30) {
+function upcomingExpirations(days = 30, user = null) {
   // GOS-45 · Los tres valores de este tablero salían del reloj del servidor,
   // que es UTC, y la operación está en Bogotá (UTC−5) y en Brasil (UTC−3).
   //
@@ -294,6 +344,12 @@ function upcomingExpirations(days = 30) {
   const limite = new Date(Date.now() + days * 86400000);
   const limit = fecha.diaLocalDe(limite.toISOString());
 
+  // GOS-56 · Un examen médico y un permiso de trabajo son de UNA empresa.
+  const f = tenant.filterFor(user);
+  if (!f.ok) return { examenes: [], permisos_abiertos: [] };
+  const condSql = f.sql || "1=1";
+  const args = f.args || [];
+
   return {
     // GOS-49 · `person_name` viene cifrado de la tabla y se descifra acá.
     //
@@ -301,12 +357,14 @@ function upcomingExpirations(days = 30) {
     // cifrado, así que las filas que ya estaban en claro siguen leyéndose.
     // Es lo que permite poner el cifrado sin migrar la base.
     examenes: db.prepare(`SELECT exam_code, person_name, exam_type, valid_until
-      FROM sst_medical_exams WHERE valid_until IS NOT NULL AND valid_until <= ?
-      ORDER BY valid_until`).all(limit)
+      FROM sst_medical_exams
+      WHERE valid_until IS NOT NULL AND valid_until <= ? AND ${condSql}
+      ORDER BY valid_until`).all(limit, ...args)
       .map(e => ({ ...e, person_name: pii.decrypt(e.person_name),
                    vencido: fecha.vencido(e.valid_until) })),
     permisos_abiertos: db.prepare(`SELECT permit_number, permit_type, task, valid_until
-      FROM sst_work_permits WHERE status = 'ABIERTO' ORDER BY valid_until`).all()
+      FROM sst_work_permits WHERE status = 'ABIERTO' AND ${condSql}
+      ORDER BY valid_until`).all(...args)
       .map(p => ({ ...p, vencido: fecha.vencido(p.valid_until) })),
   };
 }

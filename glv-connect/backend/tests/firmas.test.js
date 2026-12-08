@@ -63,16 +63,16 @@ const autenticar = (u, scopeType = null, scopeId = null) =>
 let permisoSeq = 0;
 function permiso() {
   return db.prepare(`INSERT INTO sst_work_permits
-      (permit_number, permit_type, task, valid_from, valid_until, status)
-    VALUES (?, 'ALTURAS', 'Soldadura en andamio', '2026-01-01', '2026-12-31', 'ABIERTO')`)
+      (permit_number, permit_type, task, valid_from, valid_until, status, organization_id)
+    VALUES (?, 'ALTURAS', 'Soldadura en andamio', '2026-01-01', '2026-12-31', 'ABIERTO', (SELECT id FROM organizations WHERE code = 'GLV'))`)
     .run(`PT-${++permisoSeq}`).lastInsertRowid;
 }
 
 let entregaSeq = 0;
 function entregaEpp() {
   return db.prepare(`INSERT INTO sst_ppe_deliveries
-      (delivery_code, person_name, person_document, items_json)
-    VALUES (?, 'Trabajador', '123', '[]')`)
+      (delivery_code, person_name, person_document, items_json, organization_id)
+    VALUES (?, 'Trabajador', '123', '[]', (SELECT id FROM organizations WHERE code = 'GLV'))`)
     .run(`EPP-${++entregaSeq}`).lastInsertRowid;
 }
 

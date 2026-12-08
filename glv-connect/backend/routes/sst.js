@@ -57,10 +57,24 @@ function alcance(req, res) {
 // Dos lecciones, y las dos me costaron una vuelta: una variable de una letra en
 // código ajeno colisiona, y un renombrado global tiene radio de acción. Con el
 // parámetro llamado igual que el argumento, las dos cosas dejan de poder pasar.
-function filtro(alc, alias = "") {
-  return alc.crossOrg
-    ? { sql: "1=1", params: [] }
-    : { sql: `${alias}organization_id IS ?`, params: [alc.organizationId ?? null] };
+// DELEGA EN `tenant.filterFor`, QUE YA EXISTÍA PARA ESTO
+//
+// Mi primera versión armaba la condición acá. Era un duplicado:
+// `services/tenantScope.js` tiene `filterFor(user, {alias})` desde antes,
+// documentado como «arma el filtro de organización para una consulta», y estaba
+// en mi propia lista de funciones que no necesitan ruta porque son mecánica.
+//
+// Escribirla dos veces es exactamente el problema de las siete copias de la
+// condición de vigencia, que costó quince pruebas rojas cinco horas al día. Que
+// la segunda copia fuera mía y escrita el mismo día en que arreglé la primera
+// no la hace menos copia.
+//
+// Lo único que se adapta es la forma: `filterFor` devuelve `sql: ""` cuando el
+// operador de plataforma cruza la frontera, y acá conviene `1=1` para que las
+// plantillas de SQL no tengan que decidir si poner WHERE.
+function filtro(req, alias = "") {
+  const f = tenant.filterFor(req.user, alias ? { alias } : {});
+  return { sql: f.sql || "1=1", params: f.args || [] };
 }
 
 
@@ -168,21 +182,26 @@ router.get("/dashboard", requirePerm(M, "VER"), (req, res) => {
   try {
     const period = req.query.period || new Date().toISOString().slice(0, 7);
     const workers = Number(req.query.workers) || null;
-    const exp = sst.upcomingExpirations(Number(req.query.days) || 30);
-    const plan = db.prepare("SELECT id, year FROM sst_annual_plans ORDER BY year DESC LIMIT 1").get();
+    const exp = sst.upcomingExpirations(Number(req.query.days) || 30, req.user);
+    const f = filtro(req);
+    const plan = db.prepare(
+      `SELECT id, year FROM sst_annual_plans WHERE ${f.sql}
+        ORDER BY year DESC LIMIT 1`).get(...f.params);
     return ok(res, {
       period,
-      indicadores: workers ? sst.computeIndicators({ period, workers }) : null,
+      indicadores: workers ? sst.computeIndicators({ period, workers }, req.user) : null,
       vencimientos: exp,
       permisos_abiertos: exp.permisos_abiertos.length,
       permisos_vencidos: exp.permisos_abiertos.filter(p => p.vencido).length,
       examenes_vencidos: exp.examenes.filter(e => e.vencido).length,
-      plan: plan ? { ...plan, ...sst.planProgress(plan.id) } : null,
+      plan: plan ? { ...plan, ...sst.planProgress(plan.id, undefined, req.user) } : null,
       peligros_no_aceptables: db.prepare(
-        "SELECT COUNT(*) c FROM sst_hazards WHERE active = 1 AND risk_level IN ('I','II')").get().c,
+        `SELECT COUNT(*) c FROM sst_hazards
+          WHERE active = 1 AND risk_level IN ('I','II') AND ${f.sql}`).get(...f.params).c,
       accidentes_mes: db.prepare(
         `SELECT COUNT(*) c FROM sst_incidents WHERE incident_type = 'ACCIDENTE'
-         AND strftime('%Y-%m', occurred_at) = ?`).get(period).c,
+         AND strftime('%Y-%m', occurred_at) = ? AND ${f.sql}`)
+        .get(period, ...f.params).c,
     });
   } catch (e) {
     console.error("[GET /sst/dashboard]", e.message);
@@ -191,10 +210,12 @@ router.get("/dashboard", requirePerm(M, "VER"), (req, res) => {
 });
 
 // ─── Matriz de peligros ──────────────────────────────────────────────────────
-router.get("/hazards", requirePerm(M, "VER"), (_req, res) => {
+router.get("/hazards", requirePerm(M, "VER"), (req, res) => {
+  const f = filtro(req, "h");
   return ok(res, { hazards: db.prepare(`SELECT h.*, p.name AS process_name
     FROM sst_hazards h LEFT JOIN mg_processes p ON p.id = h.process_id
-    WHERE h.active = 1 ORDER BY h.nr DESC NULLS LAST, h.code`).all() });
+    WHERE h.active = 1 AND ${f.sql}
+    ORDER BY h.nr DESC NULLS LAST, h.code`).all(...f.params) });
 });
 
 router.post("/hazards", requirePerm(M, "CREAR"), (req, res) => {
@@ -232,7 +253,7 @@ router.get("/permits", requirePerm(M, "VER"), (req, res) => {
   const { status, limit = 100 } = req.query;
   const alc = alcance(req, res);
   if (!alc) return;
-  const f = filtro(alc);
+  const f = filtro(req);
   let q = `SELECT * FROM sst_work_permits WHERE ${f.sql}`;
   // Los parámetros del filtro de organización van PRIMERO: su condición es la
   // primera del WHERE, y SQLite ata por posición. Arrancar con [] dejaría el
@@ -278,11 +299,14 @@ router.post("/permits", requirePerm(M, "APROBAR"), (req, res) => {
 });
 
 router.post("/permits/:id/close", requirePerm(M, "APROBAR"), (req, res) => {
-  const p = db.prepare("SELECT * FROM sst_work_permits WHERE id = ?").get(req.params.id);
+  const f = filtro(req);
+  const p = db.prepare(
+    `SELECT * FROM sst_work_permits WHERE id = ? AND ${f.sql}`)
+    .get(req.params.id, ...f.params);
   if (!p) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
   if (p.status !== "ABIERTO") return bad(res, "NOT_OPEN", { status: p.status });
   db.prepare(`UPDATE sst_work_permits SET status = 'CERRADO', closed_at = datetime('now'),
-    closed_by = ? WHERE id = ?`).run(req.user.id, p.id);
+    closed_by = ? WHERE id = ? AND ${f.sql}`).run(req.user.id, p.id, ...f.params);
   audit(req, "SST_PERMIT_CLOSE", "sst_work_permit", p.id, { number: p.permit_number });
   return ok(res);
 });
@@ -290,9 +314,11 @@ router.post("/permits/:id/close", requirePerm(M, "APROBAR"), (req, res) => {
 router.post("/permits/:id/cancel", requirePerm(M, "ANULAR"), (req, res) => {
   const { reason } = req.body || {};
   if (!reason) return bad(res, "REASON_REQUIRED");
+  const fAnular = filtro(req);
   const p = db.prepare(
-    "SELECT id, status, closed_at, permit_number FROM sst_work_permits WHERE id = ?")
-    .get(req.params.id);
+    `SELECT id, status, closed_at, permit_number FROM sst_work_permits
+      WHERE id = ? AND ${fAnular.sql}`)
+    .get(req.params.id, ...fAnular.params);
   if (!p) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
 
   // Defecto 56 · Un permiso CERRADO no se anula.
@@ -316,8 +342,8 @@ router.post("/permits/:id/cancel", requirePerm(M, "ANULAR"), (req, res) => {
     return res.status(409).json({ ok: false, error: "YA_ANULADO", status: p.status });
   }
 
-  db.prepare("UPDATE sst_work_permits SET status = 'ANULADO', cancel_reason = ? WHERE id = ?")
-    .run(reason, p.id);
+  db.prepare(`UPDATE sst_work_permits SET status = 'ANULADO', cancel_reason = ?
+               WHERE id = ? AND ${fAnular.sql}`).run(reason, p.id, ...fAnular.params);
   audit(req, "SST_PERMIT_CANCEL", "sst_work_permit", p.id, { reason });
   return ok(res);
 });
@@ -326,7 +352,7 @@ router.post("/permits/:id/cancel", requirePerm(M, "ANULAR"), (req, res) => {
 router.get("/inspections", requirePerm(M, "VER"), (req, res) => {
   const alc = alcance(req, res);
   if (!alc) return;
-  const f = filtro(alc);
+  const f = filtro(req);
   const list = db.prepare(
     `SELECT * FROM sst_inspections WHERE ${f.sql} ORDER BY id DESC LIMIT 100`).all(...f.params);
   const items = db.prepare("SELECT * FROM sst_inspection_items").all();
@@ -370,7 +396,7 @@ router.post("/inspections", requirePerm(M, "CREAR"), (req, res) => {
 router.get("/ppe", requirePerm(M, "VER"), (req, res) => {
   const alc = alcance(req, res);
   if (!alc) return;
-  const f = filtro(alc);
+  const f = filtro(req);
   const rows = descifrarDe("sst_ppe_deliveries",
     db.prepare(`SELECT * FROM sst_ppe_deliveries WHERE ${f.sql}
                 ORDER BY id DESC LIMIT 200`).all(...f.params));
@@ -419,7 +445,7 @@ router.get("/incidents", requirePerm(M, "VER"), (req, res) => {
   const { type, limit = 100 } = req.query;
   const alc = alcance(req, res);
   if (!alc) return;
-  const f = filtro(alc);
+  const f = filtro(req);
   let q = `SELECT * FROM sst_incidents WHERE ${f.sql}`;
   const p = [...f.params];
   if (type) { q += " AND incident_type = ?"; p.push(type); }
@@ -533,12 +559,13 @@ router.patch("/inspection-items/:id/finding", requirePerm(M, "EDITAR"),
 // Los accidentes investigados cuya acción correctiva no tiene dueño. Es la
 // pregunta que hace quien responde por el sistema de gestión ante una
 // auditoría, y no se podía hacer.
-router.get("/incidents/sin-hallazgo", requirePerm(M, "VER"), (_req, res) => {
+router.get("/incidents/sin-hallazgo", requirePerm(M, "VER"), (req, res) => {
+  const f = filtro(req);
   const filas = db.prepare(`SELECT id, incident_code, incident_type, occurred_at,
       investigated_at, actions
      FROM sst_incidents
-    WHERE investigated_at IS NOT NULL AND finding_id IS NULL
-    ORDER BY occurred_at`).all();
+    WHERE investigated_at IS NOT NULL AND finding_id IS NULL AND ${f.sql}
+    ORDER BY occurred_at`).all(...f.params);
   return ok(res, { pendientes: filas.map(f => ({
     ...f,
     nota: "La acción correctiva está escrita y no tiene responsable ni plazo. " +
@@ -548,7 +575,10 @@ router.get("/incidents/sin-hallazgo", requirePerm(M, "VER"), (_req, res) => {
 });
 
 router.patch("/incidents/:id/investigate", requirePerm(M, "EDITAR"), (req, res) => {
-  const i = db.prepare("SELECT id, finding_id FROM sst_incidents WHERE id = ?").get(req.params.id);
+  const f = filtro(req);
+  const i = db.prepare(
+    `SELECT id, finding_id FROM sst_incidents WHERE id = ? AND ${f.sql}`)
+    .get(req.params.id, ...f.params);
   if (!i) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
   const b = req.body || {};
   if (!b.immediate_causes) return bad(res, "IMMEDIATE_CAUSES_REQUIRED");
@@ -556,7 +586,8 @@ router.patch("/incidents/:id/investigate", requirePerm(M, "EDITAR"), (req, res) 
   if (!b.actions)          return bad(res, "ACTIONS_REQUIRED");
   db.prepare(`UPDATE sst_incidents SET investigated_at = datetime('now'),
     immediate_causes = ?, basic_causes = ?, method = ?, actions = ?, status = 'INVESTIGADO'
-    WHERE id = ?`).run(b.immediate_causes, b.basic_causes, b.method ?? null, b.actions, i.id);
+    WHERE id = ? AND ${f.sql}`)
+    .run(b.immediate_causes, b.basic_causes, b.method ?? null, b.actions, i.id, ...f.params);
   audit(req, "SST_INCIDENT_INVESTIGATE", "sst_incident", i.id, {});
 
   // GOS-55 · Si la acción no está ligada a un hallazgo, se dice.
@@ -576,11 +607,13 @@ router.patch("/incidents/:id/investigate", requirePerm(M, "EDITAR"), (req, res) 
 });
 
 // ─── Exámenes médicos ────────────────────────────────────────────────────────
-router.get("/medical-exams", requirePerm(M, "VER"), (_req, res) => {
+router.get("/medical-exams", requirePerm(M, "VER"), (req, res) => {
+  const f = filtro(req);
   return ok(res, { exams: descifrarDe("sst_medical_exams",
     db.prepare(`SELECT exam_code, person_name, person_document, position,
     exam_type, performed_at, valid_until, provider, aptitude, restrictions, acknowledged
-    FROM sst_medical_exams ORDER BY performed_at DESC LIMIT 200`).all()) });
+    FROM sst_medical_exams WHERE ${f.sql}
+    ORDER BY performed_at DESC LIMIT 200`).all(...f.params)) });
 });
 
 router.post("/medical-exams", requirePerm(M, "CREAR"), (req, res) => {
@@ -619,10 +652,10 @@ router.post("/medical-exams", requirePerm(M, "CREAR"), (req, res) => {
 router.get("/plans", requirePerm(M, "VER"), (req, res) => {
   const alc = alcance(req, res);
   if (!alc) return;
-  const f = filtro(alc);
+  const f = filtro(req);
   const plans = db.prepare(
     `SELECT * FROM sst_annual_plans WHERE ${f.sql} ORDER BY year DESC`).all(...f.params);
-  return ok(res, { plans: plans.map(p => ({ ...p, progress: sst.planProgress(p.id) })) });
+  return ok(res, { plans: plans.map(p => ({ ...p, progress: sst.planProgress(p.id, undefined, req.user) })) });
 });
 
 router.get("/plans/:id/activities", requirePerm(M, "VER"), (req, res) => {
@@ -630,7 +663,7 @@ router.get("/plans/:id/activities", requirePerm(M, "VER"), (req, res) => {
     activities: db.prepare(`SELECT a.*, u.name AS responsible_name
       FROM sst_plan_activities a LEFT JOIN users u ON u.id = a.responsible_id
       WHERE a.plan_id = ? ORDER BY a.planned_date, a.id`).all(req.params.id),
-    progress: sst.planProgress(Number(req.params.id)),
+    progress: sst.planProgress(Number(req.params.id), undefined, req.user),
   });
 });
 
@@ -654,7 +687,9 @@ router.post("/plans/:id/activities", requirePerm(M, "CREAR"), (req, res) => {
   const b = req.body || {};
   if (!b.description) return bad(res, "DESCRIPTION_REQUIRED");
   if (b.phva && !sst.PHVA.includes(b.phva)) return bad(res, "INVALID_PHVA", { valid: sst.PHVA });
-  const p = db.prepare("SELECT id FROM sst_annual_plans WHERE id = ?").get(req.params.id);
+  const f = filtro(req);
+  const p = db.prepare(`SELECT id FROM sst_annual_plans WHERE id = ? AND ${f.sql}`)
+    .get(req.params.id, ...f.params);
   if (!p) return res.status(404).json({ ok: false, error: "PLAN_NOT_FOUND" });
   const alc = alcance(req, res);
   if (!alc) return;
@@ -682,17 +717,18 @@ router.post("/activities/:id/execute", requirePerm(M, "EDITAR"), (req, res) => {
     executed_date || new Date().toISOString().slice(0, 10), note ?? null, a.id);
   audit(req, "SST_ACTIVITY_EXECUTE", "sst_plan_activity", a.id, { evidence_ref });
   return ok(res, { progress: sst.planProgress(
-    db.prepare("SELECT plan_id FROM sst_plan_activities WHERE id = ?").get(a.id).plan_id) });
+    db.prepare("SELECT plan_id FROM sst_plan_activities WHERE id = ?").get(a.id).plan_id,
+    undefined, req.user) });
 });
 
 // ─── Autoevaluación ──────────────────────────────────────────────────────────
 router.get("/assessments", requirePerm(M, "VER"), (req, res) => {
   const alc = alcance(req, res);
   if (!alc) return;
-  const f = filtro(alc);
+  const f = filtro(req);
   const list = db.prepare(
     `SELECT * FROM sst_self_assessments WHERE ${f.sql} ORDER BY year DESC`).all(...f.params);
-  return ok(res, { assessments: list.map(a => ({ ...a, score: sst.assessmentScore(a.id) })) });
+  return ok(res, { assessments: list.map(a => ({ ...a, score: sst.assessmentScore(a.id, req.user) })) });
 });
 
 router.post("/assessments", requirePerm(M, "CREAR"), (req, res) => {
@@ -712,7 +748,9 @@ router.post("/assessments", requirePerm(M, "CREAR"), (req, res) => {
 });
 
 router.put("/assessments/:id/items", requirePerm(M, "EDITAR"), (req, res) => {
-  const a = db.prepare("SELECT id FROM sst_self_assessments WHERE id = ?").get(req.params.id);
+  const f = filtro(req);
+  const a = db.prepare(`SELECT id FROM sst_self_assessments WHERE id = ? AND ${f.sql}`)
+    .get(req.params.id, ...f.params);
   if (!a) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
   const items = Array.isArray(req.body?.items) ? req.body.items : null;
   if (!items) return bad(res, "ITEMS_REQUIRED");
@@ -729,9 +767,9 @@ router.put("/assessments/:id/items", requirePerm(M, "EDITAR"), (req, res) => {
       i.cycle ?? null, Number(i.max_score) || 0, Number(i.obtained) || 0,
       i.complies || "NO", i.justification ?? null, i.evidence_ref ?? null));
   })();
-  const score = sst.assessmentScore(a.id);
-  db.prepare("UPDATE sst_self_assessments SET total_score = ?, rating = ? WHERE id = ?")
-    .run(score.total, score.rating, a.id);
+  const score = sst.assessmentScore(a.id, req.user);
+  db.prepare(`UPDATE sst_self_assessments SET total_score = ?, rating = ?
+               WHERE id = ? AND ${f.sql}`).run(score.total, score.rating, a.id, ...f.params);
   audit(req, "SST_ASSESSMENT_SCORE", "sst_self_assessment", a.id, score);
   return ok(res, { score });
 });
@@ -779,7 +817,14 @@ router.post("/sign", requirePerm(M, "CREAR"), (req, res) => {
   if (!r.ok) return bad(res, r.error, { detail: r.detail, ...r });
   // Marca el documento como firmado donde corresponda.
   if (b.entity_type === "sst_ppe_delivery") {
-    db.prepare("UPDATE sst_ppe_deliveries SET signed = 1 WHERE id = ?").run(b.entity_id);
+    // GOS-56 · El id viene del CUERPO de la petición, así que el UPDATE va
+    // acotado: sin esto, firmar marcaba como firmada la entrega de dotación de
+    // otra empresa. Es el único de los UPDATE de este archivo que no opera
+    // sobre una fila ya traída con el filtro.
+    const fFirma = filtro(req);
+    db.prepare(`UPDATE sst_ppe_deliveries SET signed = 1
+                 WHERE id = ? AND ${fFirma.sql}`)
+      .run(b.entity_id, ...fFirma.params);
   }
   // La auditoría guarda el nombre REAL del firmante, no el que vino en el
   // cuerpo: si guardara el del cuerpo, el rastro repetiría la mentira que el
@@ -808,7 +853,7 @@ router.get("/indicators", requirePerm(M, "VER"), (req, res) => {
   const workers = Number(req.query.workers);
   if (!(workers > 0)) return bad(res, "WORKERS_REQUIRED",
     { detail: "Indique el número de trabajadores del período." });
-  return ok(res, sst.computeIndicators({ period, workers }));
+  return ok(res, sst.computeIndicators({ period, workers }, req.user));
 });
 
 // ─── GOS-52 · Registrar el reporte del accidente a la ARL ───────────────────
@@ -828,7 +873,7 @@ router.post("/incidents/:id/furat", requirePerm(M, "EDITAR"), (req, res) => {
     incidentId: Number(req.params.id),
     reference: req.body?.reference ?? req.body?.furat_reference,
     sentAt: req.body?.sent_at ?? req.body?.sentAt ?? null,
-  }, req.user.id);
+  }, req.user.id, req.user);
   if (!r.ok) {
     return res.status(r.error === "YA_REPORTADO" ? 409 : 400).json(r);
   }
@@ -842,8 +887,8 @@ router.post("/incidents/:id/furat", requirePerm(M, "EDITAR"), (req, res) => {
 
 // Lo que falta por reportar, del más viejo al más nuevo. Es la pregunta de quien
 // tiene que ponerse al día, y no se podía hacer.
-router.get("/furat/pendientes", requirePerm(M, "VER"), (_req, res) => {
-  return ok(res, { pendientes: sst.furatPendientes() });
+router.get("/furat/pendientes", requirePerm(M, "VER"), (req, res) => {
+  return ok(res, { pendientes: sst.furatPendientes(req.user) });
 });
 
 module.exports = router;

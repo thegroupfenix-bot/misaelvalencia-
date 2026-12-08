@@ -122,6 +122,41 @@ module.exports = function tenancySchema(db, safeAlter) {
     db.prepare("UPDATE operations_spine SET organization_id = ? WHERE organization_id IS NULL")
       .run(glv.id);
 
+    // ─── GOS-56 · Y los registros de SST ────────────────────────────────────
+    //
+    // Las ocho tablas padre de SST recibieron `organization_id` en GOS-56, así
+    // que todo lo que ya estaba escrito —y la siembra de peligros típicos de
+    // descargue de granel bajo GTC 45— quedó en NULL. Con el filtro puesto, eso
+    // los volvía invisibles para todos.
+    //
+    // POR QUÉ SE ATRIBUYEN A LA ORGANIZACIÓN PROPIA
+    //
+    // Es el mismo supuesto que el de arriba y el único seguro: la base en
+    // producción se creó para operar GLV. Y los peligros sembrados son de la
+    // operación de GLV, no un catálogo compartido: hablan de urea en el muelle
+    // y de trimado en bodega de buque.
+    //
+    // POR QUÉ ACÁ Y NO EN LA SIEMBRA
+    //
+    // `db/schema/occupationalSafety.js` se carga ANTES que este archivo, así
+    // que cuando siembra los peligros la tabla `organizations` todavía no
+    // existe. Este es el primer momento del arranque en que se puede atribuir.
+    //
+    // POR QUÉ NO SE TRATA EL NULL COMO «CATÁLOGO COMPARTIDO»
+    //
+    // Sería la salida fácil: que una fila sin organización la vea todo el
+    // mundo. Y sería un hueco permanente: cualquier INSERT que olvide la
+    // columna quedaría visible para todas las empresas, que es exactamente el
+    // defecto que esto cierra.
+    for (const tabla of ["sst_hazards", "sst_work_permits", "sst_inspections",
+                         "sst_ppe_deliveries", "sst_incidents", "sst_medical_exams",
+                         "sst_annual_plans", "sst_self_assessments"]) {
+      try {
+        db.prepare(`UPDATE ${tabla} SET organization_id = ? WHERE organization_id IS NULL`)
+          .run(glv.id);
+      } catch { /* la tabla puede no existir todavía en una base a medio migrar */ }
+    }
+
     // La siembra de módulos para la organización propia NO se hace aquí.
     //
     // Se hacía, y concedía los módulos registrados hasta este punto del
