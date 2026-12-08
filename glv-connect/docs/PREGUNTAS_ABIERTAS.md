@@ -157,6 +157,43 @@ RADIAN sale de la lista y no se construye.
 
 ---
 
+## Grupo C-bis · La que decide si GOS lleva contabilidad o no
+
+### C7. ¿La contabilidad vive en Siigo, o GOS debe llevar libro propio?
+
+**Es la pregunta más grande que queda, y la encontré midiendo.**
+
+Iba a construir los dos módulos contables que faltaban —el **comprobante de
+diario** y la **conciliación bancaria**— y los dos están bloqueados por lo
+mismo: **GOS no tiene libro contable.** No hay plan de cuentas, ni asientos, ni
+cuentas bancarias, ni extractos.
+
+Un comprobante de diario sin libro mayor es la carátula de algo que no existe
+—el mismo error que habría sido el soporte de nómina sin módulo de nómina—. Y lo
+mismo la conciliación: sin extractos bancarios no hay nada que conciliar.
+
+Su respuesta 1 dice que la facturación en Colombia se trabaja **con Siigo**, que
+es un sistema contable completo. Así que hay dos caminos y la diferencia es de
+meses de trabajo:
+
+- **A · La contabilidad es de Siigo.** GOS produce los datos y Siigo los
+  contabiliza. Entonces el comprobante de diario y la conciliación **salen de la
+  lista** y lo que hay que construir es la **salida hacia Siigo**: qué
+  movimientos exporta GOS, en qué formato y con qué periodicidad.
+- **B · GOS lleva libro propio.** Entonces hay que construir plan de cuentas,
+  asientos, cuentas bancarias y extractos **antes** de cualquiera de los dos
+  módulos, y hay que decidir qué pasa con Siigo: o se deja de usar, o los dos
+  llevan la misma contabilidad y alguien cuadra las dos todos los meses.
+
+**Mi recomendación es A**, y la razón es la que vengo repitiendo todo el día:
+dos sistemas que llevan lo mismo acaban distintos, y el que nadie mira es el que
+miente. Si Siigo ya es el libro, GOS no debería tener otro.
+
+Lo que **no** le pregunto es si construir la exportación: eso lo puedo medir y
+proponer solo. Lo que no decido es si GOS pasa a ser un sistema contable.
+
+---
+
 ## Grupo D · Confirmaciones de una línea
 
 ### D1. El cliente ve el estado del viaje, ¿y el costo del flete que GLV paga?

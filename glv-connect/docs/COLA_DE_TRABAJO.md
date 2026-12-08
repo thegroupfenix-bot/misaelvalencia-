@@ -607,13 +607,29 @@ quién puede qué.
 3. **¿Quién puede ver las operaciones de otros, y quién puede saltarse la
    máquina de estados?** Hoy las dos cosas son el nivel 70, y son preguntas
    distintas.
-4. **¿En qué moneda se valoriza el inventario?** `inventory_movements` no
-   guarda moneda: la hereda de la orden de compra que originó el movimiento, y
-   las órdenes sí tienen. Si se compra en pesos y en dólares, la valorización
-   está sumando las dos y el número no significa nada. Hoy el tablero ya
-   **avisa** cuando detecta mezcla (`inventory_mixed_currencies`), pero decidir
-   qué mostrar —convertir a una moneda de presentación con qué TRM, o separar
-   por moneda— es suyo. Yo no inventé una conversión.
+4. **¿En qué moneda se valoriza el inventario? — CERRADO (2026-12-08, GOS-103).**
+   `inventory_movements` no guardaba moneda, así que la valorización sumaba
+   pesos con dólares y el número no significaba nada.
+
+   Lo cerró la **respuesta 12** del dueño: «inventarios en dólares; en Colombia
+   debemos tener una sección de inventario en pesos». Las dos cosas a la vez, y
+   eso no es una contradicción: es que **la moneda es de la BODEGA**. La bodega
+   la declara, el movimiento la hereda y la valorización se agrupa por moneda.
+   `inventory_value` solo trae cifra cuando hay UNA moneda; con dos trae las dos
+   por separado y lo dice.
+
+   De las dos salidas que quedaban anotadas —convertir con una TRM, o separar
+   por moneda— se tomó **separar**: convertir habría exigido inventarme de dónde
+   sale la tasa y con qué fecha, y el número convertido entra en el valor del
+   inventario, que es patrimonio.
+
+   **Lo que NO se hizo, a propósito:** deducir la moneda del país de la bodega
+   —CO daría COP— porque la respuesta dice las dos cosas sobre Colombia y
+   deducirlo elegiría una lectura y la escribiría en la base como si el dueño la
+   hubiera dicho. Y declarar la moneda de una bodega **no reescribe** sus
+   movimientos viejos: un costo capturado en dólares no se vuelve pesos porque
+   alguien declare después la moneda, y reescribirlo cambiaría una valorización
+   que ya se reportó. Los viejos se cuentan aparte y se dicen.
 
 ### La causa de fondo de la limitación de granularidad
 

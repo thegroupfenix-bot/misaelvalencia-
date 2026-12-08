@@ -196,6 +196,43 @@ db.exec(`
 try { db.exec("ALTER TABLE inventory_movements ADD COLUMN adjustment_cause TEXT"); }
 catch { /* la columna ya existe */ }
 
+// ─── GOS-103 · LA MONEDA DEL INVENTARIO · respuesta 12 del dueño ────────────
+//
+// > «Colombia: fletes en pesos para transporte terrestre, marítimos en dólares,
+// >  inventarios en dólares. En Colombia debemos tener una sección de
+// >  inventario en pesos.»                                     (respuesta 12)
+//
+// EL DEFECTO QUE ESTO CIERRA, Y LO HABÍA ESCRITO YO MISMO
+//
+// `inventory_movements.unit_cost` es una columna de DINERO SIN COLUMNA DE
+// MONEDA, en un sistema que maneja COP, USD y BRL. La valorización de
+// existencias sumaba costos de monedas desconocidas en un solo número y
+// devolvía `inventory_value_sin_moneda: true` para decir que la cifra no
+// significaba nada. Está anotado en docs/COLA_DE_TRABAJO.md como defecto de
+// integridad financiera desde antes de hoy.
+//
+// Lo que faltaba para cerrarlo era la respuesta 12, y ya está: el inventario se
+// valora en dólares Y Colombia necesita el suyo en pesos. Las dos cosas a la
+// vez. Eso no es una contradicción: es que LA MONEDA ES DE LA BODEGA, no del
+// sistema.
+//
+// POR QUÉ LA MONEDA NO SE DEDUCE DEL PAÍS DE LA BODEGA
+//
+// Era tentador: la bodega tiene país, así que CO daría COP y US daría USD. Pero
+// la respuesta 12 dice las dos cosas sobre Colombia —inventarios en dólares, y
+// una sección en pesos— así que una bodega colombiana puede ser de las dos
+// clases. Deducirlo del país elegiría una de las dos lecturas y la escribiría
+// en la base como si el dueño la hubiera dicho.
+//
+// Se declara por bodega, y hasta que se declare el movimiento se guarda SIN
+// moneda, igual que hoy. Eso es deliberado: exigirla rompería el registro de
+// movimientos en una instalación donde ninguna bodega la tiene declarada
+// todavía, y mejorar no es dañar lo que funciona.
+try { db.exec("ALTER TABLE warehouses ADD COLUMN currency TEXT"); }
+catch { /* la columna ya existe */ }
+try { db.exec("ALTER TABLE inventory_movements ADD COLUMN currency TEXT"); }
+catch { /* la columna ya existe */ }
+
 function code(prefix) {
   return prefix + "-" + new Date().toISOString().slice(0, 10).replace(/-/g, "") + "-" + Math.random().toString(36).slice(2, 7).toUpperCase();
 }
@@ -420,11 +457,56 @@ router.post("/orders/:id/receipts", editarInv, (req, res) => {
 
 router.get("/warehouses", verInv, (_req, res) => res.json(db.prepare("SELECT * FROM warehouses WHERE active=1 ORDER BY name").all()));
 router.post("/warehouses", crear65, (req, res) => {
-  const { code: warehouseCode, name, country = null, address = null } = req.body || {};
+  const { code: warehouseCode, name, country = null, address = null, currency = null } = req.body || {};
   if (!warehouseCode || !name) return res.status(400).json({ error: "Código y nombre son obligatorios." });
-  try { const result = db.prepare("INSERT INTO warehouses (code,name,country,address) VALUES (?,?,?,?)").run(warehouseCode.trim().toUpperCase(), name.trim(), country, address);
+  // GOS-103 · La moneda en que esta bodega valora su inventario. Se valida
+  // contra el motor de dinero y no contra una lista propia: una segunda lista
+  // de monedas es cómo se separa de la que calcula.
+  if (currency) {
+    try { M.currencyInfo(currency); }
+    catch { return res.status(400).json({ error: `La moneda "${currency}" no está registrada en el sistema.` }); }
+  }
+  try { const result = db.prepare("INSERT INTO warehouses (code,name,country,address,currency) VALUES (?,?,?,?,?)").run(warehouseCode.trim().toUpperCase(), name.trim(), country, address, currency ? String(currency).toUpperCase() : null);
     event("warehouse", result.lastInsertRowid, "created", req.user.id); res.status(201).json(db.prepare("SELECT * FROM warehouses WHERE id=?").get(result.lastInsertRowid)); }
   catch (_) { res.status(409).json({ error: "El código de bodega ya existe." }); }
+});
+
+// ─── GOS-103 · Declarar la moneda de una bodega que ya existe ────────────────
+//
+// Hace falta porque las bodegas se crearon antes de que la columna existiera, y
+// sin esto la única forma de declararla sería crear la bodega de nuevo.
+//
+// Lo que NO hace: tocar los movimientos ya registrados. Un costo capturado en
+// dólares no se vuelve pesos porque alguien declare después que la bodega es
+// colombiana, y reescribirlos cambiaría una valorización que ya se reportó. Los
+// movimientos viejos siguen sin moneda y la consulta de existencias los dice
+// aparte; los nuevos heredan la de la bodega.
+router.patch("/warehouses/:id/currency", crear65, (req, res) => {
+  const { currency } = req.body || {};
+  if (!currency) return res.status(400).json({ error: "Falta la moneda." });
+  try { M.currencyInfo(currency); }
+  catch { return res.status(400).json({ error: `La moneda "${currency}" no está registrada en el sistema.` }); }
+
+  const w = db.prepare("SELECT id, code, currency FROM warehouses WHERE id = ?").get(req.params.id);
+  if (!w) return res.status(404).json({ error: "Bodega no encontrada." });
+
+  const nueva = String(currency).toUpperCase();
+  const sinMoneda = db.prepare(`SELECT COUNT(*) n FROM inventory_movements
+    WHERE warehouse_id = ? AND currency IS NULL`).get(w.id).n;
+
+  db.prepare("UPDATE warehouses SET currency = ? WHERE id = ?").run(nueva, w.id);
+  event("warehouse", w.id, "currency_declared", req.user.id,
+        { from: w.currency, to: nueva, movimientos_sin_moneda: sinMoneda });
+
+  res.json({ ok: true, id: w.id, code: w.code, currency: nueva,
+    movimientos_sin_moneda: sinMoneda,
+    ...(sinMoneda > 0
+      ? { aviso: `Esta bodega tiene ${sinMoneda} movimiento(s) registrados ANTES ` +
+            `de declarar la moneda, y NO se les asigna ${nueva}: un costo ` +
+            `capturado en otra moneda no cambia porque ahora se declare ésta. ` +
+            `Siguen contándose aparte en la valorización. Los nuevos movimientos ` +
+            `sí la heredan.` }
+      : {}) });
 });
 router.get("/items", verInv, (_req, res) => res.json(db.prepare("SELECT * FROM inventory_items WHERE active=1 ORDER BY name LIMIT 500").all()));
 router.post("/items", crearInv, (req, res) => {
@@ -496,8 +578,18 @@ router.post("/movements", editarInv, (req, res) => {
   if (receiving && (!Number.isFinite(requestedCost) || requestedCost < 0)) return res.status(400).json({ error: "El costo unitario de ingreso es inválido." });
   // Salidas toman el costo vigente del kardex. El cliente no puede alterar la valoración.
   const appliedCost = reducing ? currentUnitCost(item_id, warehouse_id) : (receiving ? requestedCost : 0);
-  const result = db.prepare(`INSERT INTO inventory_movements (item_id,warehouse_id,movement_type,quantity,unit_cost,operation_id,notes,adjustment_cause,created_by)
-    VALUES (?,?,?,?,?,?,?,?,?)`).run(item_id, warehouse_id, movement_type, Number(quantity), appliedCost, operation_id, notes, causaAjuste, req.user.id);
+  // GOS-103 · La moneda del movimiento la pone la BODEGA y no el cliente: el
+  // costo de un movimiento está en la moneda en que esa bodega valora su
+  // inventario, y dejar que lo mande quien captura permitiría meter pesos y
+  // dólares en la misma bodega, que es el defecto que esto cierra.
+  //
+  // Si la bodega no tiene moneda declarada, queda en nulo: igual que hoy, sin
+  // romper el registro.
+  const monedaBodega = db.prepare("SELECT currency FROM warehouses WHERE id = ?")
+    .get(warehouse_id)?.currency ?? null;
+
+  const result = db.prepare(`INSERT INTO inventory_movements (item_id,warehouse_id,movement_type,quantity,unit_cost,currency,operation_id,notes,adjustment_cause,created_by)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`).run(item_id, warehouse_id, movement_type, Number(quantity), appliedCost, monedaBodega, operation_id, notes, causaAjuste, req.user.id);
   event("inventory_movement", result.lastInsertRowid, movement_type, req.user.id, { item_id, warehouse_id, quantity: Number(quantity) });
   res.status(201).json(db.prepare("SELECT * FROM inventory_movements WHERE id=?").get(result.lastInsertRowid));
 });
@@ -518,6 +610,7 @@ router.get("/stock", verInv, (_req, res) => {
     COALESCE((SELECT SUM(r.quantity) FROM inventory_reservations r WHERE r.item_id=i.id AND r.warehouse_id=w.id AND r.status='active'),0) reserved,
     COALESCE(SUM(CASE WHEN m.movement_type IN ('receipt','transfer_in','adjustment_in') THEN m.quantity WHEN m.movement_type IN ('issue','transfer_out','adjustment_out') THEN -m.quantity ELSE 0 END),0)
      - COALESCE((SELECT SUM(r.quantity) FROM inventory_reservations r WHERE r.item_id=i.id AND r.warehouse_id=w.id AND r.status='active'),0) available,
+    w.currency AS warehouse_currency,
     0 AS inventory_value
     FROM inventory_items i CROSS JOIN warehouses w LEFT JOIN inventory_movements m ON m.item_id=i.id AND m.warehouse_id=w.id
     WHERE i.active=1 AND w.active=1 GROUP BY i.id,w.id HAVING physical != 0 OR reserved != 0 OR i.minimum_stock > 0 ORDER BY i.name,w.name`).all();
@@ -553,24 +646,71 @@ router.get("/stock", verInv, (_req, res) => {
   // moneda es un defecto de integridad financiera, y agregarla es una decisión
   // sobre datos que ya existen.
   const entradas = db.prepare(
-    `SELECT item_id, warehouse_id, quantity, unit_cost
+    `SELECT item_id, warehouse_id, quantity, unit_cost, currency
        FROM inventory_movements
       WHERE movement_type IN ('receipt','transfer_in','adjustment_in')`).all();
 
+  // ─── GOS-103 · SE AGRUPA POR MONEDA, Y LO SIN MONEDA SE DICE APARTE ──────
+  //
+  // Antes esto sumaba todos los costos en un solo número y devolvía
+  // `inventory_value_sin_moneda: true` para avisar de que la cifra no
+  // significaba nada. Ahora la bodega declara su moneda, el movimiento la
+  // hereda, y la valorización se agrupa por moneda: una cifra de pesos y una
+  // de dólares, cada una con su nombre, que es la «sección de inventario en
+  // Colombia en pesos» de la respuesta 12.
+  //
+  // Los movimientos viejos no tienen moneda y NO se les inventa una. Un
+  // movimiento de 2025 en una bodega colombiana pudo haberse capturado en
+  // dólares, y rellenarlo desde el país de la bodega escribiría en la base una
+  // suposición mía. Se cuentan aparte y se dicen.
   const valorDe = new Map();
   for (const e of entradas) {
     const clave = `${e.item_id}|${e.warehouse_id}`;
-    if (!valorDe.has(clave)) valorDe.set(clave, []);
-    valorDe.get(clave).push(Number(e.quantity ?? 0) * Number(e.unit_cost ?? 0));
+    if (!valorDe.has(clave)) valorDe.set(clave, new Map());
+    const porMoneda = valorDe.get(clave);
+    const moneda = e.currency || "SIN_MONEDA";
+    if (!porMoneda.has(moneda)) porMoneda.set(moneda, []);
+    porMoneda.get(moneda).push(Number(e.quantity ?? 0) * Number(e.unit_cost ?? 0));
   }
 
-  res.json(rows.map(r => ({ ...r,
-    inventory_value: M.roundAggregate(M.toDecimal(M.sumRates(
-      valorDe.get(`${r.item_id}|${r.warehouse_id}`) || [], "USD", ESCALA_PRODUCTO)), "USD"),
-    // Dicho en la respuesta: la cifra no está cualificada por moneda porque el
-    // movimiento no la guarda.
-    inventory_value_sin_moneda: true,
-  })));
+  res.json(rows.map(r => {
+    const porMoneda = valorDe.get(`${r.item_id}|${r.warehouse_id}`) || new Map();
+    const valores = {};
+    for (const [moneda, lista] of porMoneda) {
+      // La escala de producto se mantiene: el costo unitario lleva más
+      // decimales que el importe, y redondear antes de sumar los pierde.
+      const cod = moneda === "SIN_MONEDA" ? "USD" : moneda;
+      valores[moneda] = M.roundAggregate(
+        M.toDecimal(M.sumRates(lista, cod, ESCALA_PRODUCTO)), cod);
+    }
+    const monedas = Object.keys(valores).filter(m => m !== "SIN_MONEDA");
+    return { ...r,
+      // La moneda en que esa bodega valora su inventario.
+      warehouse_currency: r.warehouse_currency ?? null,
+      // Un valor por moneda. Es lo que permite leer el inventario colombiano en
+      // pesos y el resto en dólares sin sumarlos.
+      inventory_value_by_currency: valores,
+      // `inventory_value` se conserva para no romper la pantalla y los informes
+      // que ya lo leen, y solo trae cifra cuando hay UNA sola moneda: un número
+      // suelto que mezcle pesos y dólares es el defecto que esto cierra.
+      inventory_value: monedas.length === 1 ? valores[monedas[0]] : null,
+      inventory_value_currency: monedas.length === 1 ? monedas[0] : null,
+      // Y se dice qué falta, en vez de una bandera que solo decía «no se sabe».
+      ...(valores.SIN_MONEDA !== undefined
+        ? { valor_sin_moneda: valores.SIN_MONEDA,
+            aviso: "Hay movimientos SIN moneda declarada, de antes de que la " +
+                   "bodega la tuviera. No se les asigna una: un costo capturado " +
+                   "en dólares no se vuelve pesos por estar en una bodega " +
+                   "colombiana. Declare la moneda de la bodega y los nuevos " +
+                   "movimientos la heredan." }
+        : {}),
+      ...(monedas.length > 1
+        ? { aviso_mezcla: `Esta bodega tiene existencias valoradas en ` +
+              `${monedas.join(" y ")}. No se suman: un total que mezcla pesos y ` +
+              `dólares no es un total.` }
+        : {}),
+    };
+  }));
 });
 router.get("/events/:type/:id", verEventos, (req,res) => res.json(db.prepare("SELECT e.*,u.name actor_name FROM entity_events e LEFT JOIN users u ON u.id=e.actor_id WHERE e.entity_type=? AND e.entity_id=? ORDER BY e.created_at DESC").all(req.params.type,req.params.id)));
 

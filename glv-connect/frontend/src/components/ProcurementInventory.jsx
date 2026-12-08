@@ -95,7 +95,21 @@ export default function ProcurementInventory({ user, showNotif }) {
             falla y la persona no sabe qué le falta. Un control nuevo en el
             servidor sin su casilla en pantalla es un módulo roto, no un módulo
             protegido. */}
-        <Field label="Causa del ajuste"><select name="adjustment_cause" style={input}><option value="">— solo para ajustes —</option><option value="MERMA">Merma (sale stock)</option><option value="SOBRANTE">Sobrante (entra stock)</option><option value="RECLASIFICACION">Reclasificación</option><option value="OTRO">Otro</option></select></Field><Field label="Nota" hint="Obligatoria en un ajuste: qué pasó, no solo la causa."><input name="notes" style={input}/></Field><button style={button}>Registrar movimiento</button></form></div><div style={card}><h3 style={{marginTop:0}}>Existencias y valorización</h3><Table rows={data.stock} columns={[{label:"Artículo",render:r=>r.sku+" · "+r.name},{label:"Bodega",render:r=>r.warehouse_code+" · "+r.warehouse_name},{label:"Físico",key:"physical"},{label:"Reservado",key:"reserved"},{label:"Disponible",key:"available"},{label:"Mínimo",key:"minimum_stock"},{label:"Valor",render:r=>Number(r.inventory_value||0).toLocaleString()}]}/></div></div>}
+        <Field label="Causa del ajuste"><select name="adjustment_cause" style={input}><option value="">— solo para ajustes —</option><option value="MERMA">Merma (sale stock)</option><option value="SOBRANTE">Sobrante (entra stock)</option><option value="RECLASIFICACION">Reclasificación</option><option value="OTRO">Otro</option></select></Field><Field label="Nota" hint="Obligatoria en un ajuste: qué pasó, no solo la causa."><input name="notes" style={input}/></Field><button style={button}>Registrar movimiento</button></form></div><div style={card}><h3 style={{marginTop:0}}>Existencias y valorización</h3><Table rows={data.stock} columns={[{label:"Artículo",render:r=>r.sku+" · "+r.name},{label:"Bodega",render:r=>r.warehouse_code+" · "+r.warehouse_name},{label:"Físico",key:"physical"},{label:"Reservado",key:"reserved"},{label:"Disponible",key:"available"},{label:"Mínimo",key:"minimum_stock"},{label:"Moneda",render:r=>r.warehouse_currency||"— sin declarar —"},{label:"Valor",render:r=>{
+      // GOS-103 · El valor va CON su moneda, o no va.
+      //
+      // Antes era `Number(r.inventory_value||0).toLocaleString()`: un número
+      // suelto, sin moneda, que sumaba costos de monedas distintas. Ahora el
+      // servidor devuelve un valor POR MONEDA y aquí se muestran todos; si hay
+      // dos, se ven las dos en vez de una suma que no significa nada.
+      const porMoneda = r.inventory_value_by_currency || {};
+      const claves = Object.keys(porMoneda).filter(k => k !== "SIN_MONEDA");
+      const partes = claves.map(k => `${Number(porMoneda[k]).toLocaleString()} ${k}`);
+      if (porMoneda.SIN_MONEDA !== undefined) {
+        partes.push(`${Number(porMoneda.SIN_MONEDA).toLocaleString()} sin moneda`);
+      }
+      return partes.length ? partes.join(" · ") : "—";
+    }}]}/></div></div>}
   </div>;
 }
 function Overview({ report }) {
