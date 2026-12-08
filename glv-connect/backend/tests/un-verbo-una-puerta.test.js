@@ -71,9 +71,30 @@ function puertasDelSistema() {
         /requirePermOrLevel\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*(\d+|\[[^\]]*\])/);
       if (!m) return;
       const esNivel = /^\d+$/.test(m[3]);
+      // GOS-69 · EL RECURSO, QUE ES LO QUE DISTINGUE DOS PUERTAS DEL MISMO VERBO
+      //
+      // `permissions.resource` existía con '*' en todas las filas y nadie la
+      // leía, así que `clients.CREAR` era UN permiso y dos puertas con niveles
+      // distintos sobre él eran, con razón, una escalada.
+      //
+      // Ahora el resolvedor usa el recurso: `clients.CREAR` sobre `catalogo` y
+      // `clients.CREAR` sobre `vinculo` son permisos DISTINTOS, con claves
+      // distintas, y conceder uno no concede el otro. Dos puertas así no son
+      // una escalada: son la razón por la que la columna existe.
+      //
+      // Lo que sigue siendo escalada —y es lo que este detector tiene que
+      // seguir cazando— es el mismo verbo y el MISMO recurso con ramas
+      // heredadas distintas. Incluido el caso de los dos sin recurso, que es
+      // el que cerró GOS-48.
+      //
+      // El recurso puede estar en la misma línea o en la siguiente: la llamada
+      // se parte cuando es larga. Se mira un poco hacia adelante.
+      const colaDeLaLlamada = l + " " + (lineas[i + 1] || "");
+      const mr = colaDeLaLlamada.match(/resource\s*:\s*"([^"]+)"/);
       puertas.push({
         archivo: `routes/${f}`, linea: i + 1,
         modulo: m[1], accion: m[2],
+        recurso: mr ? mr[1] : null,
         nivel: esNivel ? Number(m[3]) : null,
         // La rama heredada tal como está escrita. Dos puertas con la misma
         // rama son la misma capacidad montada dos veces, que es legítimo; dos
@@ -89,7 +110,11 @@ function puertasDelSistema() {
 function verbosCompartidos(puertas) {
   const porVerbo = new Map();
   for (const p of puertas) {
-    const k = `${p.modulo}.${p.accion}`;
+    // La clave de agrupación lleva el recurso: es la misma forma que la clave
+    // del permiso en `services/permissionAccess.js`. Si no lo llevara, este
+    // detector volvería a juntar dos permisos distintos en una sola fila.
+    const k = `${p.modulo}.${p.accion}` +
+              (p.recurso && p.recurso !== "*" ? ` sobre ${p.recurso}` : "");
     if (!porVerbo.has(k)) porVerbo.set(k, []);
     porVerbo.get(k).push(p);
   }
@@ -135,6 +160,48 @@ test("el detector encuentra un verbo compartido cuando lo hay", () => {
   ];
   assert.equal(verbosCompartidos(rolContraNivel).length, 1,
     "una puerta por rol y otra por nivel sobre el mismo verbo es escalada igual");
+
+  // GOS-69 · LA EXCEPCIÓN QUE APRENDIÓ, Y LO QUE NO PUEDE DEJAR DE CAZAR
+  //
+  // Un detector que aprende una excepción puede quedarse ciego a lo que venía a
+  // cazar. Así que se comprueban las dos mitades.
+  //
+  // Mitad uno: el mismo verbo con RECURSOS DISTINTOS no es escalada. Son
+  // permisos distintos —`clients.CREAR.catalogo` y `clients.CREAR.vinculo`— y
+  // conceder uno no concede el otro. Es la razón por la que la columna existe.
+  const recursosDistintos = [
+    { archivo: "routes/clients.js", linea: 1, modulo: "clients", accion: "CREAR",
+      recurso: "catalogo", heredado: "nivel:90", nombre: "crearCatalogo" },
+    { archivo: "routes/clients.js", linea: 2, modulo: "clients", accion: "CREAR",
+      recurso: "vinculo", heredado: "nivel:75", nombre: "crearVinculo" },
+  ];
+  assert.deepEqual(verbosCompartidos(recursosDistintos), [],
+    "dos puertas del mismo verbo sobre recursos distintos son permisos " +
+    "distintos: acusarlas haría imposible usar la columna `resource`");
+
+  // Mitad dos, que es la que importa: el mismo verbo y el MISMO recurso con
+  // niveles distintos SIGUE siendo escalada. Si esto no se cazara, la excepción
+  // de arriba habría abierto un hueco del tamaño del defecto original.
+  const mismoRecurso = [
+    { archivo: "routes/clients.js", linea: 1, modulo: "clients", accion: "CREAR",
+      recurso: "catalogo", heredado: "nivel:90", nombre: "crearCatalogo" },
+    { archivo: "routes/otro.js", linea: 1, modulo: "clients", accion: "CREAR",
+      recurso: "catalogo", heredado: "nivel:40", nombre: "crearCatalogoFacil" },
+  ];
+  assert.equal(verbosCompartidos(mismoRecurso).length, 1,
+    "el mismo verbo sobre el MISMO recurso a niveles distintos sigue siendo " +
+    "una escalada: conceder el permiso para la puerta baja abre la alta");
+
+  // Y el caso de los dos SIN recurso, que es el defecto que cerró GOS-48 y que
+  // no puede dejar de verse por haber agregado la columna.
+  const ambosSinRecurso = [
+    { archivo: "routes/a.js", linea: 1, modulo: "management", accion: "APROBAR",
+      recurso: null, heredado: "nivel:65", nombre: "atesta" },
+    { archivo: "routes/b.js", linea: 1, modulo: "management", accion: "APROBAR",
+      recurso: null, heredado: "nivel:75", nombre: "escribir" },
+  ];
+  assert.equal(verbosCompartidos(ambosSinRecurso).length, 1,
+    "dos puertas sin recurso con niveles distintos es el defecto original");
 
   // Y no puede acusar al caso legítimo: el MISMO verbo con la MISMA rama
   // heredada en dos archivos es correcto —es la misma capacidad, montada dos

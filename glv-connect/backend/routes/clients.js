@@ -371,6 +371,42 @@ router.get("/", verListaCli, (req, res) => {
 // sube lo suyo, y las de notas distinguen al AUTOR de la nota. Autoria no
 // es permiso.
 const verCli = requirePermOrLevel("clients", "VER", 65);
+
+// ─── GOS-69 · Las cinco guardas que esperaban la columna `resource` ─────────
+//
+// La cola de trabajo las anotó como «se quedan en el eje de nivel» por una
+// razón concreta: dentro de `clients`, archivar un expediente, vincular
+// empresas, agregar tipos de documento al catálogo y el borrado permanente
+// comparten el verbo con el alta de un cliente cualquiera. Migrarlas al eje de
+// funciones habría concedido de más, porque `clients.CREAR` es uno solo.
+//
+// Ahora `permissions.resource` se usa de verdad, así que son permisos
+// distintos y se pueden conceder uno por uno.
+//
+// EL NIVEL SE CONSERVA EXACTO, Y ESO ES LO QUE HACE SEGURA LA MIGRACIÓN
+//
+// 75 para archivar y vincular, 90 para el catálogo, 100 para borrar. Nadie que
+// hoy pase por nivel deja de pasar. Y nadie gana nada hoy: las filas de permiso
+// existen pero ninguna está concedida, y una puerta por recurso NO la satisface
+// un permiso con recurso '*'. Lo que se gana es que a partir de ahora el super
+// usuario PUEDE concederlas, que era el pedido original.
+const archivarExp  = requirePermOrLevel("clients", "ARCHIVAR", 75,
+                                        { resource: "expediente" });
+const borrarExp    = requirePermOrLevel("clients", "BORRAR", 100,
+                                        { resource: "expediente" });
+const crearCatalogo = requirePermOrLevel("clients", "CREAR", 90,
+                                         { resource: "catalogo" });
+// NOMBRES: `crearRelacion` y no `crearVinculo`.
+//
+// `crearVinculo` ya existe en este archivo, para `clients.CREAR_EXPEDIENTE`:
+// agregar países al expediente de un cliente. Es otra cosa, y reusar el nombre
+// daba un `SyntaxError` que me lo dijo de inmediato. La ruta que estas dos
+// guardan se llama `/relationships`, así que ese es el nombre.
+const crearRelacion = requirePermOrLevel("clients", "CREAR", 75,
+                                         { resource: "vinculo" });
+const borrarRelacion = requirePermOrLevel("clients", "BORRAR", 75,
+                                          { resource: "vinculo" });
+
 const crearCli = requirePermOrLevel("clients", "CREAR", 40);
 const crearVinculo = requirePermOrLevel("clients", "CREAR_EXPEDIENTE", 65);
 const editarCli = requirePermOrLevel("clients", "EDITAR", 40);
@@ -923,7 +959,7 @@ router.put("/:id", editarCli, (req, res) => {
 });
 
 // ─── PATCH /clients/:id/archive — archive client (DIRECTOR 75+) ──────────────
-router.patch("/:id/archive", requireLevel(75), (req, res) => {
+router.patch("/:id/archive", archivarExp, (req, res) => {
   try {
     const client = db.prepare("SELECT id, glv_code, kyc_status FROM clients WHERE id = ?").get(req.params.id);
     if (!client) return res.status(404).json({ error: "Cliente no encontrado" });
@@ -1043,7 +1079,7 @@ function canDeleteClient(clientId) {
 }
 
 // ─── DELETE /clients/:id — PERMANENT DELETE (SUPER_ADMIN 100 only) ───────────
-router.delete("/:id", requireLevel(100), (req, res) => {
+router.delete("/:id", borrarExp, (req, res) => {
   try {
     const client = db.prepare("SELECT id, glv_code, active, lead_status FROM clients WHERE id = ?").get(req.params.id);
     if (!client) return res.status(404).json({ error: "Cliente no encontrado" });
@@ -1280,7 +1316,7 @@ router.get("/catalog/document-types", verCli, (req, res) => {
 });
 
 // POST /clients/catalog/document-types (CORPORATE_ADMIN 90+)
-router.post("/catalog/document-types", requireLevel(90), (req, res) => {
+router.post("/catalog/document-types", crearCatalogo, (req, res) => {
   const { code, name, category_id, applicable_countries, requires_expiry, description } = req.body;
   if (!code || !name || !category_id) return res.status(400).json({ error: "code, name y category_id son requeridos" });
   try {
@@ -1468,7 +1504,7 @@ router.get("/:id/relationships", verCli, (req, res) => {
 });
 
 // POST /clients/:id/relationships
-router.post("/:id/relationships", requireLevel(75), (req, res) => {
+router.post("/:id/relationships", crearRelacion, (req, res) => {
   if (!getClientOrFail(req.params.id, res)) return;
   const { target_client_id, relationship_type, notes } = req.body;
   if (!target_client_id || !relationship_type) return res.status(400).json({ error: "target_client_id y relationship_type son requeridos" });
@@ -1488,7 +1524,7 @@ router.post("/:id/relationships", requireLevel(75), (req, res) => {
 });
 
 // DELETE /clients/:id/relationships/:relId
-router.delete("/:id/relationships/:relId", requireLevel(75), (req, res) => {
+router.delete("/:id/relationships/:relId", borrarRelacion, (req, res) => {
   const row = db.prepare("SELECT id FROM client_relationships WHERE id=? AND (source_client_id=? OR target_client_id=?)").get(req.params.relId, req.params.id, req.params.id);
   if (!row) return res.status(404).json({ error: "Relación no encontrada" });
   db.prepare("DELETE FROM client_relationships WHERE id=?").run(req.params.relId);

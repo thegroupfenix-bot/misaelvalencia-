@@ -2848,6 +2848,46 @@ safeAlter("ALTER TABLE user_modules     ADD COLUMN reason TEXT");
     for (const [mod, verbos] of Object.entries(VERBOS_DE_PUERTA_ALTA)) {
       for (const [a, desc] of verbos) insPerm.run(mod, a, desc);
     }
+
+    // ─── GOS-69 · Los permisos POR RECURSO ────────────────────────────────
+    //
+    // La columna `resource` existía con '*' en las 245 filas y nadie la leía.
+    // Ahora el resolvedor la usa, y estas son las primeras filas que la
+    // estrenan.
+    //
+    // POR QUÉ ESTAS CINCO Y NO OTRAS
+    //
+    // Son exactamente las guardas que la cola de trabajo anotó como «se quedan
+    // en el eje de nivel» porque migrarlas habría concedido de más: dentro de
+    // `clients`, archivar un expediente, vincular empresas entre sí, agregar
+    // tipos de documento al catálogo y el borrado permanente comparten el verbo
+    // con el alta de un cliente cualquiera.
+    //
+    // Con recurso son permisos distintos, así que se pueden conceder uno por
+    // uno sin abrir el resto.
+    //
+    // ESTO NO CAMBIA QUIÉN PUEDE QUÉ HOY
+    //
+    // Las filas se crean pero NADIE las tiene concedidas, y una puerta por
+    // recurso no la satisface un permiso '*' —ver `clave()` en
+    // services/permissionAccess.js—. Así que esas cinco guardas siguen
+    // decidiendo por el nivel exactamente como decidían. Lo que se gana es que
+    // ahora SE PUEDEN conceder.
+    const insRecurso = db.prepare(
+      `INSERT OR IGNORE INTO permissions (module_code, resource, action, description)
+       VALUES (?,?,?,?)`);
+    for (const [mod, recurso, accion, desc] of [
+      ["clients", "expediente", "ARCHIVAR",
+       "Archivar o poner en espera el expediente de un cliente"],
+      ["clients", "expediente", "BORRAR",
+       "Borrado permanente del expediente de un cliente (tiene ADR propio)"],
+      ["clients", "catalogo", "CREAR",
+       "Agregar tipos de documento al catálogo de clientes, que afecta a todos"],
+      ["clients", "vinculo", "CREAR",
+       "Vincular dos empresas entre sí en el maestro de clientes"],
+      ["clients", "vinculo", "BORRAR",
+       "Deshacer el vínculo entre dos empresas"],
+    ]) insRecurso.run(mod, recurso, accion, desc);
   })();
 
   // Funciones base — agrupadores reutilizables que se asignan a los cargos.

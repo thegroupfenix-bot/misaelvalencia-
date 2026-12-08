@@ -493,6 +493,54 @@ segundo —que funciona, pero es un nombre prestado.
 Es la diferencia entre seis verbos por módulo y seis verbos por recurso. El
 esquema ya lo soporta; el resolvedor de permisos, no.
 
+### HECHO en GOS-69 — el resolvedor ya lo soporta
+
+La clave de un permiso lleva el recurso cuando el recurso **no** es `'*'`:
+
+```
+resource = '*'         ->  "clients.CREAR"            (como siempre)
+resource = 'catalogo'  ->  "clients.CREAR.catalogo"
+```
+
+Las 245 filas que había son todas `'*'`, así que **ninguna clave existente
+cambió**. Es aditivo por construcción, y hay una prueba que lo afirma: si una
+clave hubiera cambiado de forma, cada permiso concedido en producción se habría
+vuelto otro.
+
+**La decisión fina, y es la que hace esto seguro:** un permiso con recurso `'*'`
+**NO** satisface una puerta por recurso. Sería lo cómodo y es exactamente la
+escalada que esto viene a evitar: si `clients.CREAR` sobre `'*'` abriera la
+puerta del catálogo de tipos de documento —nivel 90—, cualquiera que ya tenga
+`clients.CREAR` ganaría esa puerta el día de la migración sin que nadie se lo
+concediera. Un permiso otorgado **antes** de que los recursos existieran no se
+puede presumir otorgado sobre un recurso que nadie había declarado.
+
+La consecuencia práctica es la que importa: **hoy nadie tiene ninguna clave con
+recurso**, así que las cinco guardas de `clients` deciden por el nivel
+exactamente como decidían. Lo que se gana es que ahora **se pueden conceder**,
+que era el pedido original del dueño.
+
+**Las cinco migradas, con su nivel exacto conservado:**
+
+| Guarda | Nivel | Permiso por recurso |
+|---|---|---|
+| archivar expediente | 75 | `clients.ARCHIVAR` sobre `expediente` |
+| vincular empresas | 75 | `clients.CREAR` sobre `vinculo` |
+| deshacer vínculo | 75 | `clients.BORRAR` sobre `vinculo` |
+| catálogo de tipos de documento | 90 | `clients.CREAR` sobre `catalogo` |
+| borrado permanente | 100 | `clients.BORRAR` sobre `expediente` |
+
+**El detector tuvo que aprender la distinción.** `un-verbo-una-puerta` marcaba
+`clients.CREAR` con tres niveles como una escalada, y con razón bajo su regla
+vieja. Ahora agrupa por verbo **y recurso**, y hay dos pruebas que comprueban las
+dos mitades: que recursos distintos no son escalada, y que el mismo verbo con el
+**mismo** recurso a niveles distintos **sigue** siéndolo.
+
+**Lo que NO se hizo:** `vessel-charter` sigue usando `APROBAR` como nombre
+prestado para fijar un fletamento. Migrarlo a `CREAR` sobre el recurso `fijacion`
+es posible ahora, pero **cambiaría qué permiso hay que tener** para algo que hoy
+alguien ya tiene concedido, y eso no es un cambio mecánico. Queda anotado.
+
 | Parte | Horas |
 |---|---|
 | `resolveUserPermissions` y `userCan` con recurso, compatibles con `'*'` | 10 |
