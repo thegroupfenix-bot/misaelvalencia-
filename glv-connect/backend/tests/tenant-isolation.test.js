@@ -265,8 +265,22 @@ function detectarFugas() {
         // casaba con el segundo. Lo descubrí porque dos consultas acotadas
         // seguían saliendo marcadas.
         const interpolaFiltro = /\$\{[^}]*sql[^}]*\}/i.test(sql);
+        // GOS-70 · Se acepta también un constructor que recibe un ID y no la
+        // petición.
+        //
+        // Las dos formas de arriba eran las que existían cuando esto se
+        // escribió: `filtro(req)` en las rutas y `filterFor(` directo. Pero
+        // `services/portOperations.js` NO recibe el objeto del usuario —solo
+        // `userId` en las transiciones y `operatorId` en la báscula— así que su
+        // constructor es `filtroDe(userId)` y no puede llamarse `filtro(req`.
+        //
+        // Es un límite del detector y no un hueco: lo que la regla pide es que
+        // CERCA de la consulta se vea de dónde salió el fragmento, y
+        // `filtroDe(operatorId)` lo muestra tan bien como `filtro(req)`. Lo que
+        // sigue sin contar es un `${x.sql}` suelto sin constructor al lado, y
+        // hay una prueba de eso más abajo.
         const constructorCerca =
-          /\bfiltro\s*\(\s*req\b/.test(ventanaDe(fuente, index)) ||
+          /\bfiltro\w*\s*\(/.test(ventanaDe(fuente, index)) ||
           /\bfilterFor\s*\(/.test(ventanaDe(fuente, index));
 
         const mencionaAlcance = /organization_id/i.test(sql) ||
@@ -394,7 +408,34 @@ test("DETECTOR DE FUGAS: ninguna consulta toca una tabla con alcance sin filtrar
 //                   consulta es segura en particular. Lo subo con el motivo
 //                   escrito en lugar de inventarle una comprobación de alcance
 //                   que no protegería nada.
-const DEUDA_ALCANCE_HEREDADO = 63;
+//   63 -> 38  (2026-12-08, GOS-70) Las cuatro tablas de operación portuaria.
+//
+//                   `loading_orders`, `truck_visits`, `weight_tickets` y
+//                   `warehouse_movements` pasaron a tener columna propia y
+//                   entraron en ORG_SCOPED, así que salen de la deuda heredada
+//                   en lugar de administrarla: ahora las vigila el detector
+//                   ESTRICTO, que exige el filtro en cada consulta.
+//
+//                   Eran VEINTICINCO fugas —diecisiete en `routes/portOps.js`,
+//                   el archivo con más de todo el sistema, y ocho en
+//                   `services/portOperations.js`—. La orden de cargue, la visita
+//                   del camión, el tiquete de báscula y el movimiento de bodega:
+//                   el centro del negocio.
+//
+//                   POR QUÉ NO SE ACOTARON POR EL PADRE
+//
+//                   Las cuatro tienen `operation_id` y `operations_spine` sí
+//                   tiene organización. Pero el defecto 17 de la auditoría
+//                   —nadie escribe `operation_id`— sigue abierto y están todas
+//                   en nulo: acotar por el padre no habría protegido nada si el
+//                   nulo se deja pasar, y habría apagado el módulo si se
+//                   deniega. Lo comprobé antes de construir.
+//
+// BAJAR EL NÚMERO ES LO QUE PROTEGE LA BAJADA
+//
+// Si no se baja, la deuda puede volver a crecer hasta el viejo tope sin que
+// nada falle. Es la misma disciplina del trinquete de endpoints sin pantalla.
+const DEUDA_ALCANCE_HEREDADO = 38;
 
 test("DETECTOR HEREDADO: la deuda de alcance no crece", () => {
   // La fuga que el detector original no vio: las tablas hijas no tienen
@@ -468,6 +509,39 @@ test("el detector reconoce el filtro cuando sí está", () => {
   const bueno = 'db.prepare("SELECT * FROM operations_spine WHERE organization_id = ?")';
   const sqls = sqlDe(bueno);
   assert.ok(/organization_id/i.test(sqls[0].sql));
+});
+
+test("GOS-70 · el constructor ensanchado no abrió un hueco", () => {
+  // AL ACEPTAR `filtroDe(userId)` HAY QUE COMPROBAR QUE NO SE ACEPTA TODO
+  //
+  // El detector reconoce una consulta como filtrada cuando interpola un
+  // fragmento llamado `sql` Y ve cerca de dónde salió. GOS-70 ensanchó la
+  // segunda mitad de `filtro(req` a `filtro\w*(` porque
+  // `services/portOperations.js` recibe un id y no la petición.
+  //
+  // Un detector que aprende una excepción puede quedarse ciego, así que se
+  // comprueban las dos mitades con el mismo barrido real del archivo.
+  const RE_CONSTRUCTOR = /\bfiltro\w*\s*\(/;
+  const RE_INTERPOLA = /\$\{[^}]*sql[^}]*\}/i;
+
+  // Las formas que SÍ cuentan: las tres que el sistema usa de verdad.
+  for (const forma of ['filtro(req, "lo")', "filtro(req)", "filtroDe(operatorId)",
+                       "filtroDe(userId, \"tv\")"]) {
+    assert.ok(RE_CONSTRUCTOR.test(forma), `tendría que aceptar: ${forma}`);
+  }
+
+  // Y lo que NO cuenta: un fragmento interpolado SIN constructor al lado. Es el
+  // caso que haría pasar por filtrada una consulta que no lo está.
+  const sueltoSinConstructor = 'db.prepare(`SELECT * FROM truck_visits WHERE ${x.sql}`)';
+  assert.ok(RE_INTERPOLA.test(sueltoSinConstructor),
+    "interpola un fragmento, eso sí");
+  assert.ok(!RE_CONSTRUCTOR.test(sueltoSinConstructor),
+    "pero sin constructor al lado NO puede contar como filtrada: si contara, " +
+    "cualquier `${x.sql}` fingiría un alcance que nadie construyó");
+
+  // Y una consulta sin nada de eso sigue siendo una fuga evidente.
+  const crudo = 'db.prepare("SELECT * FROM truck_visits WHERE id = ?")';
+  assert.ok(!RE_INTERPOLA.test(crudo) && !/organization_id/i.test(crudo));
 });
 
 test("cada tabla con alcance tiene de verdad la columna", () => {

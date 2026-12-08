@@ -51,6 +51,23 @@ const ORG_SCOPED = new Set([
   // acá hace que el detector exija el filtro en cada consulta, que es lo que
   // quiero: es más fácil olvidarlo en la consulta número doce que en la primera.
   "cj_documents",
+  // ─── GOS-70 · Las cuatro tablas de operación portuaria ────────────────────
+  //
+  // `routes/portOps.js` tenía DIECISIETE de las 63 fugas de alcance heredado,
+  // el archivo con más de todo el sistema, y eran la orden de cargue, la visita
+  // del camión, el tiquete de báscula y el movimiento de bodega: el centro del
+  // negocio. Un usuario de una empresa del grupo podía leer y modificar la
+  // orden de cargue de otra.
+  //
+  // Tienen ahora columna propia —no se acotan por el padre, porque
+  // `operation_id` no la escribe nadie: defecto 17 de la auditoría, abierto—
+  // así que se registran acá y el detector ESTRICTO exige el filtro en cada
+  // consulta que las toque. Es lo que las saca de la deuda heredada en vez de
+  // administrarla.
+  "loading_orders",
+  "truck_visits",
+  "weight_tickets",
+  "warehouse_movements",
   // ─── GOS-56 · Las ocho tablas padre de SST ────────────────────────────────
   //
   // Se registran para que la detectora estricta exija `organization_id` en cada

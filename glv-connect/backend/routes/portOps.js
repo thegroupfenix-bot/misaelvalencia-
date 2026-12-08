@@ -11,6 +11,19 @@ const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const ops = require("../services/portOperations");
 const { topeLimite, audit } = require("./_helpers");
+// GOS-70 · Fase 5 del alcance en las cuatro tablas de operación portuaria.
+//
+// Hasta ahora `routes/portOps.js` tenía DIECISIETE de las 63 fugas de alcance
+// heredado —el archivo con más de todo el sistema— y eran la orden de cargue,
+// la visita del camión, el tiquete de báscula y el movimiento de bodega: el
+// centro del negocio. Un usuario de una empresa del grupo podía leer y
+// modificar la orden de cargue de otra.
+//
+// Las cuatro tienen ahora columna propia (ver `db/schema/portTenancy.js`), así
+// que el filtro es el genérico y no una subconsulta por el padre: acotar por
+// `operation_id` no habría protegido nada, porque esa columna no la escribe
+// nadie —defecto 17 de la auditoría, abierto—.
+const tenant = require("../services/tenantScope");
 
 const M = "port-ops";
 const ok  = (res, data) => res.json({ ok: true, ...data });
@@ -24,6 +37,42 @@ const bad = (res, code, extra = {}) => res.status(400).json({ ok: false, error: 
 // una función en lugar de importarla.
 
 router.use(authenticate);
+
+// La empresa de quien escribe, como ID.
+//
+// `tenant.organizationOf` devuelve un OBJETO —{organizationId,
+// platformOperator}— y mi primera versión se lo pasó directo al INSERT, que
+// habría guardado «[object Object]». `scope()` es el que da el id, y además es
+// el que usan los módulos nuevos de esta sesión.
+//
+// Ojo con el nombre de la otra clave: `scope()` devuelve `crossOrg`, no
+// `platformOperator`. Confundirlas me costó un defecto en GOS-47, donde el
+// operador de plataforma resultó ser el único que NO podía auditar al grupo.
+function organizacionDe(req) {
+  const s = tenant.scope(req.user);
+  return s.ok ? (s.organizationId ?? null) : null;
+}
+
+// El filtro de organización de este módulo, en un solo lugar.
+//
+// MISMA FORMA QUE `routes/sst.js`, Y NO UNA TERCERA
+//
+// Mi primera versión devolvía `{y, donde, args}` con nombres propios. El
+// detector estricto de fugas la marcó: reconoce una consulta como filtrada
+// cuando interpola un fragmento llamado `sql` Y ve `filtro(req` o `filterFor(`
+// cerca. Con nombres propios el filtro estaba puesto y era invisible.
+//
+// Podría haber ensanchado el detector, y habría sido el camino equivocado: la
+// forma `filtro(req, alias) -> { sql, params }` ya existe en SST desde GOS-56, y
+// una tercera forma del mismo fragmento es exactamente cómo se desincronizan
+// —este repositorio ya pagó siete copias de otra condición—.
+function filtro(req, alias = "") {
+  const f = tenant.filterFor(req.user, alias ? { alias } : {});
+  return { sql: f.sql || "1=1", params: f.args || [],
+           // El fragmento listo para concatenar a un `WHERE 1=1`. Vacío cuando
+           // quien pregunta es operador de plataforma y ve todo.
+           y: f.sql ? ` AND ${f.sql}` : "" };
+}
 
 // ─── Maestros ────────────────────────────────────────────────────────────────
 const MASTERS = {
@@ -120,13 +169,22 @@ router.patch("/masters/:kind/:id", requirePerm(M, "EDITAR"), (req, res) => {
 // ─── Órdenes de cargue ───────────────────────────────────────────────────────
 router.get("/loading-orders", requirePerm(M, "VER"), (req, res) => {
   const { status, limit = 100 } = req.query;
+  // GOS-70 · El alcance va DENTRO de la plantilla y no concatenado después.
+  //
+  // Mi primera versión hacía `WHERE 1=1` y le sumaba el fragmento con `q += `.
+  // El filtro estaba puesto y funcionaba, pero el detector estricto no podía
+  // verlo: reconoce la interpolación del fragmento en el SQL. Y tenía razón en
+  // exigirlo —un filtro concatenado tres líneas abajo es un filtro que alguien
+  // borra sin notar que era el del alcance—.
+  const a = filtro(req, "lo");
   let q = `SELECT lo.*, c.name AS carrier_name, v.plate, d.name AS driver_name, l.name AS location_name
            FROM loading_orders lo
            LEFT JOIN port_carriers c  ON c.id = lo.carrier_id
            LEFT JOIN port_vehicles v  ON v.id = lo.vehicle_id
            LEFT JOIN port_drivers d   ON d.id = lo.driver_id
-           LEFT JOIN port_locations l ON l.id = lo.location_id WHERE 1=1`;
-  const p = [];
+           LEFT JOIN port_locations l ON l.id = lo.location_id
+           WHERE ${a.sql}`;
+  const p = [...a.params];
   if (status) { q += " AND lo.status = ?"; p.push(status); }
   q += " ORDER BY lo.id DESC LIMIT ?"; p.push(topeLimite(limit));
   return ok(res, { orders: db.prepare(q).all(...p) });
@@ -143,13 +201,17 @@ router.post("/loading-orders", requirePerm(M, "CREAR"), (req, res) => {
     const info = db.prepare(`INSERT INTO loading_orders
       (order_number, order_type, client_id, client_name, product, presentation, authorized_kg,
        location_id, lot_ref, destination, carrier_id, vehicle_id, driver_id, bl_reference,
-       vessel_name, valid_from, valid_until, created_by)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+       vessel_name, valid_from, valid_until, created_by, organization_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
       number, b.order_type || "CARGUE", b.client_id ?? null, b.client_name ?? null,
       b.product, b.presentation || "GRANEL", b.authorized_kg, b.location_id ?? null,
       b.lot_ref ?? null, b.destination ?? null, b.carrier_id ?? null, b.vehicle_id ?? null,
       b.driver_id ?? null, b.bl_reference ?? null, b.vessel_name ?? null,
-      b.valid_from ?? null, b.valid_until ?? null, req.user.id);
+      b.valid_from ?? null, b.valid_until ?? null, req.user.id,
+      // La empresa de quien crea. Se escribe en el INSERT y no en un UPDATE
+      // posterior: es la lección del defecto 48, donde la clave de idempotencia
+      // iba en un UPDATE y dejaba una ventana entre el SELECT y el guardado.
+      organizacionDe(req));
     audit(req, "LOADING_ORDER_CREATE", "loading_order", info.lastInsertRowid, { number });
     return ok(res, { id: info.lastInsertRowid, order_number: number });
   } catch (e) {
@@ -161,15 +223,24 @@ router.post("/loading-orders", requirePerm(M, "CREAR"), (req, res) => {
 // Autorizar es un permiso distinto de crear: ahí está la separación de funciones.
 router.post("/loading-orders/:id/authorize", requirePerm(M, "APROBAR"), (req, res) => {
   try {
-    const o = db.prepare("SELECT id, status, order_number, created_by FROM loading_orders WHERE id = ?").get(req.params.id);
+    // El alcance va EN la consulta y no en una comprobación posterior: así una
+    // orden de otra empresa responde «no existe» en vez de 403, y un 403
+    // revelaría qué ids existen en las otras empresas del grupo.
+    const a = filtro(req);
+    const o = db.prepare(
+      `SELECT id, status, order_number, created_by FROM loading_orders
+        WHERE id = ? AND ${a.sql}`).get(req.params.id, ...a.params);
     if (!o) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
     if (o.status !== "BORRADOR") return bad(res, "NOT_IN_DRAFT", { status: o.status });
     if (o.created_by === req.user.id && req.user.role !== "SUPER_ADMIN") {
       return res.status(403).json({ ok: false, error: "SELF_APPROVAL_FORBIDDEN",
         detail: "Quien crea la orden no puede autorizarla." });
     }
+    // El UPDATE acotado igual que el SELECT de arriba: es barato y protege de
+    // que alguien quite la lectura acotada en un refactor.
     db.prepare(`UPDATE loading_orders SET status = 'AUTORIZADA', authorized_by = ?,
-      authorized_at = datetime('now') WHERE id = ?`).run(req.user.id, o.id);
+      authorized_at = datetime('now') WHERE id = ? AND ${a.sql}`)
+      .run(req.user.id, o.id, ...a.params);
     audit(req, "LOADING_ORDER_AUTHORIZE", "loading_order", o.id, { number: o.order_number });
     return ok(res, {});
   } catch (e) {
@@ -181,11 +252,17 @@ router.post("/loading-orders/:id/authorize", requirePerm(M, "APROBAR"), (req, re
 router.post("/loading-orders/:id/annul", requirePerm(M, "ANULAR"), (req, res) => {
   const { reason } = req.body || {};
   if (!reason) return bad(res, "REASON_REQUIRED");
-  const o = db.prepare("SELECT id, status FROM loading_orders WHERE id = ?").get(req.params.id);
+  const a = filtro(req);
+  const o = db.prepare(
+    `SELECT id, status FROM loading_orders WHERE id = ? AND ${a.sql}`)
+    .get(req.params.id, ...a.params);
   if (!o) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
   if (o.status === "CUMPLIDA") return bad(res, "ALREADY_FULFILLED");
+  // El UPDATE se acota igual, aunque la fila ya se trajo acotada: es barato y
+  // protege de que alguien quite el SELECT de arriba.
   db.prepare(`UPDATE loading_orders SET status = 'ANULADA', annulled_reason = ?,
-    annulled_by = ?, annulled_at = datetime('now') WHERE id = ?`).run(reason, req.user.id, o.id);
+    annulled_by = ?, annulled_at = datetime('now')
+    WHERE id = ? AND ${a.sql}`).run(reason, req.user.id, o.id, ...a.params);
   audit(req, "LOADING_ORDER_ANNUL", "loading_order", o.id, { reason });
   return ok(res, {});
 });
@@ -193,14 +270,16 @@ router.post("/loading-orders/:id/annul", requirePerm(M, "ANULAR"), (req, res) =>
 // ─── Ciclo del camión ────────────────────────────────────────────────────────
 router.get("/visits", requirePerm(M, "VER"), (req, res) => {
   const { state, limit = 100 } = req.query;
+  const a = filtro(req, "tv");
   let q = `SELECT tv.*, v.plate, d.name AS driver_name, c.name AS carrier_name,
                   lo.order_number, lo.product, lo.authorized_kg
            FROM truck_visits tv
            LEFT JOIN port_vehicles v   ON v.id = tv.vehicle_id
            LEFT JOIN port_drivers d    ON d.id = tv.driver_id
            LEFT JOIN port_carriers c   ON c.id = tv.carrier_id
-           LEFT JOIN loading_orders lo ON lo.id = tv.loading_order_id WHERE 1=1`;
-  const p = [];
+           LEFT JOIN loading_orders lo ON lo.id = tv.loading_order_id
+           WHERE ${a.sql}`;
+  const p = [...a.params];
   if (state) { q += " AND tv.state = ?"; p.push(state); }
   q += " ORDER BY tv.id DESC LIMIT ?"; p.push(topeLimite(limit));
   const visits = db.prepare(q).all(...p).map(v => ({ ...v, timings: ops.visitTimings(v) }));
@@ -208,13 +287,21 @@ router.get("/visits", requirePerm(M, "VER"), (req, res) => {
 });
 
 router.get("/visits/:id", requirePerm(M, "VER"), (req, res) => {
-  const v = db.prepare("SELECT * FROM truck_visits WHERE id = ?").get(req.params.id);
+  const a = filtro(req);
+  const v = db.prepare(
+    `SELECT * FROM truck_visits WHERE id = ? AND ${a.sql}`)
+    .get(req.params.id, ...a.params);
   if (!v) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
   return ok(res, {
     visit: { ...v, timings: ops.visitTimings(v), allowed_next: ops.TRANSITIONS[v.state] || [] },
     events: db.prepare(`SELECT e.*, u.username FROM truck_visit_events e
       LEFT JOIN users u ON u.id = e.user_id WHERE e.visit_id = ? ORDER BY e.id`).all(v.id),
-    tickets: db.prepare("SELECT * FROM weight_tickets WHERE visit_id = ? ORDER BY id").all(v.id),
+    // Los tiquetes de la visita, acotados también: la visita ya vino acotada,
+    // pero un tiquete podría apuntar a ella desde otra empresa si alguna vez
+    // se cargan datos a mano.
+    tickets: db.prepare(
+      `SELECT * FROM weight_tickets WHERE visit_id = ? AND ${a.sql} ORDER BY id`)
+      .all(v.id, ...a.params),
   });
 });
 
@@ -223,7 +310,10 @@ router.post("/visits", requirePerm(M, "CREAR"), (req, res) => {
     const b = req.body || {};
     if (!b.vehicle_id) return bad(res, "VEHICLE_REQUIRED");
     if (b.loading_order_id) {
-      const o = db.prepare("SELECT status FROM loading_orders WHERE id = ?").get(b.loading_order_id);
+      const a = filtro(req);
+      const o = db.prepare(
+        `SELECT status FROM loading_orders WHERE id = ? AND ${a.sql}`)
+        .get(b.loading_order_id, ...a.params);
       if (!o) return res.status(404).json({ ok: false, error: "ORDER_NOT_FOUND" });
       if (o.status !== "AUTORIZADA") {
         return bad(res, "ORDER_NOT_AUTHORIZED", { status: o.status,
@@ -234,9 +324,11 @@ router.post("/visits", requirePerm(M, "CREAR"), (req, res) => {
     if (num.ok === false) return res.status(400).json(num);
     const number = num;
     const info = db.prepare(`INSERT INTO truck_visits
-      (visit_number, loading_order_id, vehicle_id, driver_id, carrier_id, appointment_at, created_by)
-      VALUES (?,?,?,?,?,?,?)`).run(number, b.loading_order_id ?? null, b.vehicle_id,
-      b.driver_id ?? null, b.carrier_id ?? null, b.appointment_at ?? null, req.user.id);
+      (visit_number, loading_order_id, vehicle_id, driver_id, carrier_id, appointment_at,
+       created_by, organization_id)
+      VALUES (?,?,?,?,?,?,?,?)`).run(number, b.loading_order_id ?? null, b.vehicle_id,
+      b.driver_id ?? null, b.carrier_id ?? null, b.appointment_at ?? null, req.user.id,
+      organizacionDe(req));
     db.prepare(`INSERT INTO truck_visit_events (visit_id, from_state, to_state, user_id, note)
                 VALUES (?,NULL,'CITADO',?,?)`).run(info.lastInsertRowid, req.user.id, "Visita creada");
     audit(req, "TRUCK_VISIT_CREATE", "truck_visit", info.lastInsertRowid, { number });
@@ -259,12 +351,14 @@ router.post("/visits/:id/transition", requirePerm(M, "EDITAR"), (req, res) => {
 // ─── Tiquetes de báscula ─────────────────────────────────────────────────────
 router.get("/tickets", requirePerm(M, "VER"), (req, res) => {
   const { status, limit = 100 } = req.query;
+  const a = filtro(req, "t");
   let q = `SELECT t.*, s.name AS scale_name, v.plate
            FROM weight_tickets t
            LEFT JOIN port_scales s  ON s.id = t.scale_id
            LEFT JOIN truck_visits tv ON tv.id = t.visit_id
-           LEFT JOIN port_vehicles v ON v.id = tv.vehicle_id WHERE 1=1`;
-  const p = [];
+           LEFT JOIN port_vehicles v ON v.id = tv.vehicle_id
+           WHERE ${a.sql}`;
+  const p = [...a.params];
   if (status) { q += " AND t.status = ?"; p.push(status); }
   q += " ORDER BY t.id DESC LIMIT ?"; p.push(topeLimite(limit));
   return ok(res, { tickets: db.prepare(q).all(...p) });
@@ -313,7 +407,12 @@ router.post("/dispatch-sheets", requirePerm(M, "CREAR"), (req, res) => {
     const b = req.body || {};
     if (!b.visit_id) return bad(res, "VISIT_REQUIRED");
     const t = b.weight_ticket_id
-      ? db.prepare("SELECT net_kg, status FROM weight_tickets WHERE id = ?").get(b.weight_ticket_id)
+      ? (() => {
+          const a = filtro(req);
+          return db.prepare(
+            `SELECT net_kg, status FROM weight_tickets WHERE id = ? AND ${a.sql}`)
+            .get(b.weight_ticket_id, ...a.params);
+        })()
       : null;
     if (b.weight_ticket_id && (!t || t.status !== "CERRADO")) {
       return bad(res, "TICKET_NOT_CLOSED", { detail: "La planilla exige un tiquete cerrado." });
@@ -346,7 +445,10 @@ router.post("/exit-passes", requirePerm(M, "CREAR"), (req, res) => {
   try {
     const b = req.body || {};
     if (!b.visit_id) return bad(res, "VISIT_REQUIRED");
-    const v = db.prepare("SELECT state FROM truck_visits WHERE id = ?").get(b.visit_id);
+    const a = filtro(req);
+    const v = db.prepare(
+      `SELECT state FROM truck_visits WHERE id = ? AND ${a.sql}`)
+      .get(b.visit_id, ...a.params);
     if (!v) return res.status(404).json({ ok: false, error: "VISIT_NOT_FOUND" });
     if (v.state !== "DOCUMENTADO") {
       return bad(res, "VISIT_NOT_DOCUMENTED", { state: v.state,
@@ -370,9 +472,11 @@ router.post("/exit-passes", requirePerm(M, "CREAR"), (req, res) => {
 // ─── Movimientos de bodega ───────────────────────────────────────────────────
 router.get("/warehouse-movements", requirePerm(M, "VER"), (req, res) => {
   const { location_id, lot_ref, limit = 200 } = req.query;
+  const a = filtro(req, "m");
   let q = `SELECT m.*, l.name AS location_name FROM warehouse_movements m
-           LEFT JOIN port_locations l ON l.id = m.location_id WHERE 1=1`;
-  const p = [];
+           LEFT JOIN port_locations l ON l.id = m.location_id
+           WHERE ${a.sql}`;
+  const p = [...a.params];
   if (location_id) { q += " AND m.location_id = ?"; p.push(location_id); }
   if (lot_ref)     { q += " AND m.lot_ref = ?";     p.push(lot_ref); }
   q += " ORDER BY m.id DESC LIMIT ?"; p.push(topeLimite(limit));
@@ -392,12 +496,12 @@ router.post("/warehouse-movements", requirePerm(M, "CREAR"), (req, res) => {
     const info = db.prepare(`INSERT INTO warehouse_movements
       (movement_number, movement_type, location_id, lot_ref, product, qty_kg, packages_count,
        packaging_state, source_doc_type, source_doc_ref, visit_id, weight_ticket_id,
-       keeper_id, inspector_id, notes, created_by)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(number, b.movement_type, b.location_id ?? null,
+       keeper_id, inspector_id, notes, created_by, organization_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(number, b.movement_type, b.location_id ?? null,
       b.lot_ref ?? null, b.product ?? null, Number(b.qty_kg), b.packages_count ?? null,
       b.packaging_state ?? null, b.source_doc_type ?? null, b.source_doc_ref ?? null,
       b.visit_id ?? null, b.weight_ticket_id ?? null, req.user.id, b.inspector_id ?? null,
-      b.notes ?? null, req.user.id);
+      b.notes ?? null, req.user.id, organizacionDe(req));
     audit(req, "WAREHOUSE_MOVEMENT", "warehouse_movement", info.lastInsertRowid,
       { number, type: b.movement_type, qty: b.qty_kg });
     return ok(res, { id: info.lastInsertRowid, movement_number: number });
@@ -408,16 +512,30 @@ router.post("/warehouse-movements", requirePerm(M, "CREAR"), (req, res) => {
 });
 
 // Saldo por ubicación y lote, calculado desde los movimientos.
-router.get("/stock", requirePerm(M, "VER"), (_req, res) => {
+// GOS-70 · `_req` PASÓ A `req`, Y ESO NO ES ESTILO
+//
+// Esta ruta recibía `_req` —el guion bajo dice «no se usa»— y mi primera versión
+// le metió `${a.sql}` en el SQL sin crear el alcance. Cargó igual, porque la
+// plantilla se evalúa al LLAMAR y no al requerir: habría reventado con un
+// ReferenceError en la primera petición de inventario.
+//
+// Es la quinta vez en esta sesión que un `_req` con `req` en el cuerpo me pasa
+// algo. El guion bajo es una promesa de que el parámetro no se usa, y romperla
+// sin quitarlo deja el defecto invisible para el que lee.
+router.get("/stock", requirePerm(M, "VER"), (req, res) => {
+  const a = filtro(req, "m");
+  // El saldo de bodega POR EMPRESA. Sin el filtro, el inventario de una empresa
+  // del grupo sumaba los movimientos de otra y el número no era de nadie.
   return ok(res, { stock: db.prepare(`
     SELECT l.code AS location_code, l.name AS location_name, l.regime, m.product, m.lot_ref,
            SUM(CASE WHEN m.movement_type IN ('INGRESO','AJUSTE') THEN m.qty_kg
                     ELSE -m.qty_kg END) AS balance_kg
     FROM warehouse_movements m
     LEFT JOIN port_locations l ON l.id = m.location_id
+    WHERE ${a.sql}
     GROUP BY m.location_id, m.product, m.lot_ref
     HAVING balance_kg != 0
-    ORDER BY l.code, m.product`).all() });
+    ORDER BY l.code, m.product`).all(...a.params) });
 });
 
 // ─── Equipos y cuadrillas ────────────────────────────────────────────────────

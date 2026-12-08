@@ -4,6 +4,31 @@
 const db = require("../db/database");
 const consecutivo = require("./consecutivo");
 const cifras = require("../utils/cifras");
+// GOS-70 · El alcance por empresa. Las cuatro tablas de operación portuaria
+// tienen columna propia desde `db/schema/portTenancy.js`.
+const tenant = require("./tenantScope");
+
+// EL FILTRO, DERIVADO DE QUIÉN ACTÚA
+//
+// Este servicio no recibe el objeto del usuario, solo su id —`userId` en las
+// transiciones, `operatorId` en la báscula—. Con el id alcanza:
+// `tenant.filterFor` resuelve la empresa consultando la tabla de usuarios.
+//
+// POR QUÉ `1=1` CUANDO NO HAY QUIÉN
+//
+// Si no viene id, el filtro no acota. Suena peligroso y es lo correcto acá: las
+// cuatro funciones que lo usan ya exigen el actor por otras razones —una
+// transición sin usuario no se puede auditar, un tiquete sin operador no sirve
+// ante nadie— y devolver «no hay nada» ante un id ausente convertiría un
+// defecto de llamada en datos desaparecidos, que es mucho más difícil de
+// diagnosticar.
+//
+// La misma forma que `routes/sst.js` y `routes/portOps.js`: `{ sql, params }`.
+function filtroDe(userId, alias = "") {
+  if (!userId) return { sql: "1=1", params: [] };
+  const f = tenant.filterFor({ id: userId }, alias ? { alias } : {});
+  return { sql: f.ok ? (f.sql || "1=1") : "1=1", params: f.ok ? (f.args || []) : [] };
+}
 
 // Defecto 47 · El pesaje del tiquete leía con `!(weightKg > 0)`, y `"2.500" > 0`
 // es verdadero porque JavaScript lo convierte a 2,5. La cifra entraba y la
@@ -135,7 +160,12 @@ function canTransition(from, to) {
 }
 
 function transition(visitId, toState, userId, note) {
-  const v = db.prepare("SELECT id, state FROM truck_visits WHERE id = ?").get(visitId);
+  const a = filtroDe(userId);
+  const v = db.prepare(
+    `SELECT id, state FROM truck_visits WHERE id = ? AND ${a.sql}`)
+    .get(visitId, ...a.params);
+  // Una visita de otra empresa responde «no existe»: distinguirla con un 403
+  // diría qué ids de visita existen en las otras empresas del grupo.
   if (!v) return { ok: false, error: "VISIT_NOT_FOUND" };
   if (!canTransition(v.state, toState)) {
     return { ok: false, error: "INVALID_TRANSITION", from: v.state, to: toState,
@@ -144,10 +174,11 @@ function transition(visitId, toState, userId, note) {
   db.transaction(() => {
     const stamp = STATE_STAMP[toState];
     if (stamp) {
-      db.prepare(`UPDATE truck_visits SET state = ?, ${stamp} = datetime('now') WHERE id = ?`)
-        .run(toState, visitId);
+      db.prepare(`UPDATE truck_visits SET state = ?, ${stamp} = datetime('now')
+         WHERE id = ? AND ${a.sql}`).run(toState, visitId, ...a.params);
     } else {
-      db.prepare("UPDATE truck_visits SET state = ? WHERE id = ?").run(toState, visitId);
+      db.prepare(`UPDATE truck_visits SET state = ? WHERE id = ? AND ${a.sql}`)
+        .run(toState, visitId, ...a.params);
     }
     db.prepare(`INSERT INTO truck_visit_events (visit_id, from_state, to_state, user_id, note)
                 VALUES (?,?,?,?,?)`).run(visitId, v.state, toState, userId ?? null, note ?? null);
@@ -200,16 +231,33 @@ function openTicket({ visitId, scaleId, operationKind, weighType, weightKg, oper
   if (number.ok === false) return number;
   const info = db.prepare(`INSERT INTO weight_tickets
     (ticket_number, visit_id, scale_id, operation_kind, first_weigh_type, first_weight_kg,
-     first_operator_id, product, lot_ref, client_name, tolerance_pct, scale_cert_valid, created_by)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+     first_operator_id, product, lot_ref, client_name, tolerance_pct, scale_cert_valid,
+     created_by, organization_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
     number, visitId ?? null, scaleId ?? null, operationKind || "CARGUE", weighType, weightKg,
     operatorId ?? null, product ?? null, lotRef ?? null, clientName ?? null,
-    tolerancePct ?? null, scaleCertValid(scaleId), operatorId ?? null);
+    tolerancePct ?? null, scaleCertValid(scaleId), operatorId ?? null,
+    // GOS-70 · La empresa del tiquete.
+    //
+    // Este servicio NO recibe el usuario, solo `operatorId`. Así que la empresa
+    // se deduce del operador de báscula, que es quien pesa: es el dato que hay.
+    //
+    // Si el operador no viene, queda en nulo y la fila sería invisible al
+    // filtro. Eso NO se deja pasar en silencio: `openTicket` ya exige báscula y
+    // peso, y acá se exige el operador por la misma razón —un tiquete de
+    // báscula sin quién pesó no sirve ante nadie—.
+    operatorId
+      ? db.prepare("SELECT organization_id FROM users WHERE id = ?")
+          .get(operatorId)?.organization_id ?? null
+      : null);
   return { ok: true, id: info.lastInsertRowid, ticket_number: number };
 }
 
 function closeTicket({ ticketId, weightKg, operatorId, driverSigned }) {
-  const t = db.prepare("SELECT * FROM weight_tickets WHERE id = ?").get(ticketId);
+  const a = filtroDe(operatorId);
+  const t = db.prepare(
+    `SELECT * FROM weight_tickets WHERE id = ? AND ${a.sql}`)
+    .get(ticketId, ...a.params);
   if (!t) return { ok: false, error: "TICKET_NOT_FOUND" };
   if (t.status !== "ABIERTO") return { ok: false, error: "TICKET_NOT_OPEN", status: t.status };
   const p = leerPeso(weightKg);
@@ -225,8 +273,13 @@ function closeTicket({ ticketId, weightKg, operatorId, driverSigned }) {
   // Si la visita viene de una orden de cargue, se compara contra lo autorizado.
   let within = null;
   if (t.visit_id && t.tolerance_pct != null) {
+    // La orden autorizada, acotada por empresa igual que el tiquete: lo que se
+    // compara contra el peso decide si el despacho está dentro de tolerancia, y
+    // tomarlo de otra empresa daría una comparación sin sentido.
+    const b = filtroDe(operatorId, "tv");
     const ord = db.prepare(`SELECT lo.authorized_kg FROM truck_visits tv
-      JOIN loading_orders lo ON lo.id = tv.loading_order_id WHERE tv.id = ?`).get(t.visit_id);
+      JOIN loading_orders lo ON lo.id = tv.loading_order_id
+      WHERE tv.id = ? AND ${b.sql}`).get(t.visit_id, ...b.params);
     if (ord?.authorized_kg) {
       const diff = Math.abs(net - ord.authorized_kg) / ord.authorized_kg * 100;
       within = diff <= t.tolerance_pct ? 1 : 0;
@@ -235,18 +288,24 @@ function closeTicket({ ticketId, weightKg, operatorId, driverSigned }) {
 
   db.prepare(`UPDATE weight_tickets SET second_weight_kg = ?, second_weigh_at = datetime('now'),
     second_operator_id = ?, net_kg = ?, within_tolerance = ?, driver_signed = ?, status = 'CERRADO'
-    WHERE id = ?`).run(weightKg, operatorId ?? null, net, within, driverSigned ? 1 : 0, ticketId);
+    WHERE id = ? AND ${a.sql}`)
+    .run(weightKg, operatorId ?? null, net, within, driverSigned ? 1 : 0, ticketId,
+         ...a.params);
 
   return { ok: true, net_kg: net, within_tolerance: within };
 }
 
 function annulTicket({ ticketId, reason, userId }) {
   if (!reason) return { ok: false, error: "REASON_REQUIRED" };
-  const t = db.prepare("SELECT id, status FROM weight_tickets WHERE id = ?").get(ticketId);
+  const a = filtroDe(userId);
+  const t = db.prepare(
+    `SELECT id, status FROM weight_tickets WHERE id = ? AND ${a.sql}`)
+    .get(ticketId, ...a.params);
   if (!t) return { ok: false, error: "TICKET_NOT_FOUND" };
   if (t.status === "ANULADO") return { ok: false, error: "ALREADY_ANNULLED" };
   db.prepare(`UPDATE weight_tickets SET status = 'ANULADO', annulled_reason = ?,
-    annulled_by = ?, annulled_at = datetime('now') WHERE id = ?`).run(reason, userId ?? null, ticketId);
+    annulled_by = ?, annulled_at = datetime('now') WHERE id = ? AND ${a.sql}`)
+    .run(reason, userId ?? null, ticketId, ...a.params);
   return { ok: true };
 }
 

@@ -1,0 +1,297 @@
+"use strict";
+// GOS-70 · Fase 5 del alcance en las cuatro tablas de operación portuaria.
+//
+// EL DEFECTO, MEDIDO
+//
+// `routes/portOps.js` tenía DIECISIETE de las 63 fugas de alcance heredado: el
+// archivo con más de todo el sistema. Las tablas son `loading_orders`,
+// `truck_visits`, `weight_tickets` y `warehouse_movements`: la orden de cargue,
+// la visita del camión, el tiquete de báscula y el movimiento de bodega. O sea
+// el centro del negocio.
+//
+// Sin alcance, un usuario de una empresa del grupo podía leer y modificar la
+// orden de cargue de otra. En un patio compartido eso no es teórico: es la
+// autorización con la que un camión carga.
+//
+// POR QUÉ NO SE ACOTÓ POR EL PADRE, QUE ERA LO OBVIO
+//
+// Las cuatro tienen `operation_id` y `operations_spine` sí tiene
+// `organization_id`. Pero el defecto 17 de la auditoría —«las columnas
+// `operation_id` que unen cada módulo con la operación no las escribe nadie»—
+// sigue abierto, y `routes/portOps.js` no mencionaba `operation_id` en ninguna
+// parte: están todas en nulo.
+//
+// Así que acotar por el padre no habría protegido NADA si el nulo se deja
+// pasar, y habría apagado el módulo entero si el nulo se deniega. Lo comprobé
+// antes de construir. De ahí la columna propia.
+//
+// LO QUE ESTE ARCHIVO PRUEBA, Y ES CONDUCTA Y NO FORMA
+//
+// El detector estático de fugas ya exige el filtro en cada consulta. Esto
+// comprueba que el filtro FUNCIONA: que una empresa no ve ni toca lo de otra.
+// Un detector de forma no puede probar eso.
+
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const express = require("express");
+const http = require("node:http");
+const jwt = require("jsonwebtoken");
+const cookieParser = require("cookie-parser");
+
+process.env.DB_PATH = process.env.DB_PATH || ":memory:";
+process.env.JWT_SECRET = process.env.JWT_SECRET || "prueba-puerto";
+
+const db = require("../db/database");
+const ops = require("../services/portOperations");
+
+let seq = 0;
+function organizacion(code, name) {
+  const ya = db.prepare("SELECT id FROM organizations WHERE code = ?").get(code);
+  if (ya) return ya.id;
+  return db.prepare(`INSERT INTO organizations
+    (code, name, legal_name, kind, base_currency) VALUES (?,?,?,'CLIENTE','COP')`)
+    .run(code, name, `${name} SAS`).lastInsertRowid;
+}
+
+function usuario(nombre, org) {
+  const id = db.prepare(`INSERT INTO users
+    (username, password, role, name, email, active, organization_id)
+    VALUES (?,'x','SUPER_ADMIN',?,?,1,?)`)
+    .run(`${nombre}_${++seq}`, nombre, `${nombre}${seq}@t.glv`, org)
+    .lastInsertRowid;
+  const u = { id, username: `${nombre}_${seq}`, role: "SUPER_ADMIN" };
+  return { ...u, token: jwt.sign(u, process.env.JWT_SECRET, { expiresIn: "1h" }) };
+}
+
+const GLV   = db.prepare("SELECT id FROM organizations WHERE code='GLV'").get().id;
+const OTRA  = organizacion("PTOX", "Portuaria Otra");
+const DE_GLV  = usuario("pt_glv", GLV);
+const DE_OTRA = usuario("pt_otra", OTRA);
+
+const app = express();
+app.use(cookieParser());
+app.use(express.json());
+app.use("/port-ops", require("../routes/portOps"));
+
+let server, base;
+before(() => new Promise((listo) => {
+  server = http.createServer(app);
+  server.listen(0, "127.0.0.1", () => {
+    base = `http://127.0.0.1:${server.address().port}`;
+    listo();
+  });
+}));
+after(() => server.close());
+
+async function call(metodo, ruta, quien, cuerpo) {
+  const res = await fetch(`${base}${ruta}`, {
+    method: metodo,
+    headers: { "Content-Type": "application/json", Cookie: `glv_token=${quien.token}` },
+    body: cuerpo !== undefined ? JSON.stringify(cuerpo) : undefined,
+  });
+  let json = null; try { json = await res.json(); } catch {}
+  return { status: res.status, body: json };
+}
+
+const ORDEN = { order_type: "CARGUE", client_name: "Molinos SAS", product: "Maíz",
+                authorized_kg: 34000, site_code: "SPRB" };
+
+// ─── La orden de cargue ─────────────────────────────────────────────────────
+
+test("la orden de cargue nace con la empresa de quien la crea", async () => {
+  const r = await call("POST", "/port-ops/loading-orders", DE_GLV, ORDEN);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const fila = db.prepare(
+    "SELECT organization_id FROM loading_orders WHERE id = ?").get(r.body.id);
+  assert.equal(fila.organization_id, GLV,
+    "sin esto la fila nace sin dueño y el filtro la vuelve invisible");
+});
+
+test("una empresa NO ve la orden de cargue de otra", async () => {
+  const mia = await call("POST", "/port-ops/loading-orders", DE_GLV,
+    { ...ORDEN, client_name: "Cliente de GLV" });
+  assert.equal(mia.status, 200, JSON.stringify(mia.body));
+
+  const lista = await call("GET", "/port-ops/loading-orders", DE_OTRA);
+  assert.equal(lista.status, 200, JSON.stringify(lista.body));
+  assert.ok(!lista.body.orders.some(o => o.id === mia.body.id),
+    "la otra empresa no puede ver la orden de cargue de GLV: es la " +
+    "autorización con la que un camión carga");
+});
+
+test("autorizar la orden de OTRA empresa responde NO EXISTE, no 403", async () => {
+  // A propósito: un 403 diría «existe pero no es tuya», y eso revela qué ids de
+  // orden existen en las otras empresas del grupo. Es la misma disciplina que
+  // el resto del sistema.
+  const mia = await call("POST", "/port-ops/loading-orders", DE_GLV, ORDEN);
+  const r = await call("POST", `/port-ops/loading-orders/${mia.body.id}/authorize`,
+    DE_OTRA);
+  assert.equal(r.status, 404, JSON.stringify(r.body));
+  assert.equal(r.body.error, "NOT_FOUND");
+
+  // Y la orden sigue en borrador: no se autorizó.
+  const fila = db.prepare("SELECT status FROM loading_orders WHERE id = ?")
+    .get(mia.body.id);
+  assert.equal(fila.status, "BORRADOR");
+});
+
+test("anular la orden de otra empresa tampoco se puede", async () => {
+  const mia = await call("POST", "/port-ops/loading-orders", DE_GLV, ORDEN);
+  const r = await call("POST", `/port-ops/loading-orders/${mia.body.id}/annul`,
+    DE_OTRA, { reason: "me parece que no" });
+  assert.equal(r.status, 404);
+  const fila = db.prepare("SELECT status FROM loading_orders WHERE id = ?")
+    .get(mia.body.id);
+  assert.notEqual(fila.status, "ANULADA",
+    "si el UPDATE no estuviera acotado, la orden quedaría anulada aunque el " +
+    "SELECT hubiera dicho que no existe");
+});
+
+// ─── La visita del camión ───────────────────────────────────────────────────
+
+test("la visita nace con su empresa y no se ve desde otra", async () => {
+  const veh = db.prepare(
+    `INSERT INTO port_vehicles (plate, carrier_id) VALUES ('XYZ999', NULL)`)
+    .run().lastInsertRowid;
+  const v = await call("POST", "/port-ops/visits", DE_GLV, { vehicle_id: veh });
+  assert.equal(v.status, 200, JSON.stringify(v.body));
+
+  const fila = db.prepare("SELECT organization_id FROM truck_visits WHERE id = ?")
+    .get(v.body.id);
+  assert.equal(fila.organization_id, GLV);
+
+  const ajena = await call("GET", `/port-ops/visits/${v.body.id}`, DE_OTRA);
+  assert.equal(ajena.status, 404);
+
+  const propia = await call("GET", `/port-ops/visits/${v.body.id}`, DE_GLV);
+  assert.equal(propia.status, 200, JSON.stringify(propia.body));
+});
+
+// ─── El servicio, que no recibe la petición ─────────────────────────────────
+
+test("el servicio acota por el ID de quien actúa, no por la petición", async () => {
+  // `services/portOperations.js` no recibe el objeto del usuario: solo `userId`
+  // en las transiciones y `operatorId` en la báscula. Con el id alcanza, y es la
+  // razón de que su constructor se llame `filtroDe(userId)` y no
+  // `filtro(req)`.
+  const veh = db.prepare(
+    `INSERT INTO port_vehicles (plate, carrier_id) VALUES ('AAA111', NULL)`)
+    .run().lastInsertRowid;
+  const v = await call("POST", "/port-ops/visits", DE_GLV, { vehicle_id: veh });
+  assert.equal(v.status, 200, JSON.stringify(v.body));
+
+  // Quien es de la otra empresa no puede mover el estado de esta visita.
+  const ajena = ops.transition(v.body.id, "EN_FILA", DE_OTRA.id, "intento");
+  assert.equal(ajena.ok, false);
+  assert.equal(ajena.error, "VISIT_NOT_FOUND",
+    "una visita de otra empresa responde «no existe»: distinguirla diría qué " +
+    "ids existen en las otras empresas");
+
+  // Y el estado no se movió.
+  assert.equal(db.prepare("SELECT state FROM truck_visits WHERE id = ?")
+    .get(v.body.id).state, "CITADO");
+
+  // Quien sí es de la empresa, sí.
+  const propia = ops.transition(v.body.id, "EN_FILA", DE_GLV.id, "entra");
+  assert.equal(propia.ok, true, JSON.stringify(propia));
+});
+
+test("el tiquete de báscula nace con la empresa del operador que pesa", () => {
+  // Este servicio recibe `operatorId` y de ahí sale la empresa: es el dato que
+  // hay, y es el correcto —quien pesa es quien responde por el tiquete—.
+  // `port_scales` no tiene `site_code`: mi primera versión se lo inventó y el
+  // esquema me corrigió. Es la séptima vez en esta sesión que un arnés de
+  // prueba resulta menos realista que el código.
+  const escala = db.prepare(
+    `INSERT INTO port_scales (code, name, location) VALUES ('B1','Báscula 1','Patio 1')`)
+    .run().lastInsertRowid;
+  const t = ops.openTicket({ scaleId: escala, weighType: "TARA", weightKg: 15000,
+    operatorId: DE_GLV.id, siteCode: "SPRB" });
+  assert.equal(t.ok, true, JSON.stringify(t));
+  assert.equal(db.prepare("SELECT organization_id FROM weight_tickets WHERE id = ?")
+    .get(t.id).organization_id, GLV);
+
+  // Y no se puede cerrar desde la otra empresa.
+  const ajeno = ops.closeTicket({ ticketId: t.id, weightKg: 48000,
+    operatorId: DE_OTRA.id, driverSigned: 1 });
+  assert.equal(ajeno.ok, false);
+  assert.equal(ajeno.error, "TICKET_NOT_FOUND");
+  assert.equal(db.prepare("SELECT status FROM weight_tickets WHERE id = ?")
+    .get(t.id).status, "ABIERTO", "y el tiquete sigue abierto");
+
+  // Desde la propia, sí.
+  const propio = ops.closeTicket({ ticketId: t.id, weightKg: 48000,
+    operatorId: DE_GLV.id, driverSigned: 1 });
+  assert.equal(propio.ok, true, JSON.stringify(propio));
+  assert.equal(propio.net_kg, 33000);
+});
+
+test("anular un tiquete de otra empresa no se puede", () => {
+  const escala = db.prepare("SELECT id FROM port_scales LIMIT 1").get().id;
+  const t = ops.openTicket({ scaleId: escala, weighType: "TARA", weightKg: 14000,
+    operatorId: DE_GLV.id, siteCode: "SPRB" });
+  const ajeno = ops.annulTicket({ ticketId: t.id, reason: "no me gusta",
+                                  userId: DE_OTRA.id });
+  assert.equal(ajeno.ok, false);
+  assert.equal(ajeno.error, "TICKET_NOT_FOUND");
+  assert.equal(db.prepare("SELECT status FROM weight_tickets WHERE id = ?")
+    .get(t.id).status, "ABIERTO");
+});
+
+// ─── El inventario de bodega ────────────────────────────────────────────────
+
+test("el saldo de bodega es POR EMPRESA", async () => {
+  // Esta ruta recibía `_req` y mi primera versión le metió el filtro sin crear
+  // el alcance: habría reventado con un ReferenceError en la primera petición.
+  // Acá se comprueba que responde y que suma solo lo propio.
+  const ubi = db.prepare(
+    `INSERT INTO port_locations (code, name, regime) VALUES ('B-1','Bodega 1','LIBRE')`)
+    .run().lastInsertRowid;
+
+  const mio = await call("POST", "/port-ops/warehouse-movements", DE_GLV, {
+    movement_type: "INGRESO", location_id: ubi, product: "Maíz", qty_kg: 10000,
+    lot_ref: "L-1" });
+  assert.equal(mio.status, 200, JSON.stringify(mio.body));
+
+  const suyo = await call("POST", "/port-ops/warehouse-movements", DE_OTRA, {
+    movement_type: "INGRESO", location_id: ubi, product: "Maíz", qty_kg: 7000,
+    lot_ref: "L-1" });
+  assert.equal(suyo.status, 200, JSON.stringify(suyo.body));
+
+  // Mismo producto, misma ubicación, mismo lote: si el saldo no estuviera
+  // acotado, las dos empresas verían 17 000 y el número no sería de ninguna.
+  const deGlv = await call("GET", "/port-ops/stock", DE_GLV);
+  assert.equal(deGlv.status, 200, JSON.stringify(deGlv.body));
+  const filaGlv = deGlv.body.stock.find(s => s.lot_ref === "L-1");
+  assert.equal(filaGlv.balance_kg, 10000, "GLV ve lo suyo");
+
+  const deOtra = await call("GET", "/port-ops/stock", DE_OTRA);
+  const filaOtra = deOtra.body.stock.find(s => s.lot_ref === "L-1");
+  assert.equal(filaOtra.balance_kg, 7000, "la otra ve lo suyo");
+});
+
+test("los movimientos de bodega no se cruzan en el listado", async () => {
+  const lista = await call("GET", "/port-ops/warehouse-movements", DE_OTRA);
+  assert.equal(lista.status, 200);
+  for (const m of lista.body.movements) {
+    assert.equal(m.organization_id, OTRA,
+      `el movimiento ${m.id} es de la empresa ${m.organization_id} y lo está ` +
+      `viendo la ${OTRA}`);
+  }
+});
+
+// ─── Lo que no debe haber pasado ────────────────────────────────────────────
+
+test("ninguna fila de las cuatro tablas quedó sin empresa", () => {
+  // El relleno de `db/schema/portTenancy.js` asigna la empresa propia a las
+  // filas sin autor, porque dejarlas en nulo las volvería INVISIBLES al filtro
+  // —`organization_id = ?` y nada es igual a nulo— y esconder datos que hoy se
+  // ven es un daño peor que el que esto viene a evitar.
+  for (const tabla of ["loading_orders", "truck_visits", "weight_tickets",
+                       "warehouse_movements"]) {
+    const sinDueno = db.prepare(
+      `SELECT COUNT(*) n FROM ${tabla} WHERE organization_id IS NULL`).get().n;
+    assert.equal(sinDueno, 0,
+      `${tabla} tiene ${sinDueno} filas sin empresa: son invisibles para todos`);
+  }
+});

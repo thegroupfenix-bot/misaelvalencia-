@@ -269,6 +269,47 @@ estuviera saliendo, sino para que el cambio de motor no lo cause.
 **La migración de las 106 columnas sigue valiendo la pena, pero por orden y no
 por urgencia**, y después de PostgreSQL, no antes.
 
+## GOS-70b · Lo que queda de la Fase 5 del alcance, medido
+
+Después de GOS-70 la deuda de alcance heredado está en **38** (venía de 63). Los
+archivos que faltan, en orden de tamaño:
+
+| Archivo | Fugas | Tablas |
+|---|---|---|
+| `services/einvoicing.js` | 10 | `fe_documents`, `fe_document_lines` |
+| `routes/clientReports.js` | 7 | informes al cliente |
+| `routes/tariffs.js` | 4 | liquidaciones portuarias |
+| `services/controlTower.js` | 4 | despachos y anticipos |
+| `routes/control-tower.js` | 3 | ídem |
+| `routes/einvoicing.js` | 3 | facturación electrónica |
+| `services/entityCreate.js` | 3 | varias |
+| resto | 4 | livestock, animalHealth, clientReports |
+
+**El patrón que funcionó en GOS-70 y que sirve para los demás:**
+
+1. **Comprobar primero si el padre sirve.** Las cuatro tablas del puerto tienen
+   `operation_id` y parecía que bastaba acotar por `operations_spine`. No
+   servía: el defecto 17 —nadie escribe `operation_id`— sigue abierto y están
+   todas en nulo. Medirlo antes de construir evitó un arreglo que no habría
+   protegido nada.
+2. **Columna propia + registro en `ORG_SCOPED`.** Eso las saca de la deuda
+   heredada en lugar de administrarla, porque pasa a vigilarlas el detector
+   estricto.
+3. **Rellenar lo que ya está, y no dejar nulos.** Primero por `created_by`;
+   lo que queda sin autor se asigna a la empresa propia **con el motivo
+   escrito**. Una fila en nulo es invisible al filtro, y esconder datos que hoy
+   se ven es peor que el problema original.
+4. **Una sola forma del filtro.** `filtro(req, alias) -> { sql, params }` en las
+   rutas; `filtroDe(userId, alias)` en los servicios que reciben un id y no la
+   petición. Una tercera forma propia es cómo se desincronizan.
+
+**El caso de `einvoicing`, que es el que más fugas tiene, necesita decisión:**
+`fe_documents` hereda la organización de `operations_spine` y `createDocument`
+**no recibe el usuario**. Darle columna propia es lo correcto, pero una factura
+ya emitida no se puede reasignar de empresa sin más: **¿todas las facturas que ya
+existen son de GLV?** Si hay alguna emitida a nombre de otra empresa del grupo,
+el relleno tiene que distinguirlas y no lo puedo adivinar.
+
 ## Cómo se agrega algo a esta cola
 
 Al final, con su informe, sin mover el resto. El informe tiene que contestar
