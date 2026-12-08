@@ -1,15 +1,180 @@
 # Preguntas abiertas, en orden para responder
 
-Fecha: 2026-12-08
+**Actualizado: 2026-12-08, 22:40 UTC**
 
-Estaban repartidas en `COLA_DE_TRABAJO.md`, `SOPORTES_LEGALES_Y_FACTURACION.md`,
-`AUDITORIA_FUNCIONALIDAD.md` y `PORTALES_CLIENTE_Y_PROVEEDOR.md`. Acá están
-todas, numeradas, para contestar por número. **Se puede contestar suelto: con
-cada respuesta avanza lo que depende de ella.**
+**Las 24 primeras preguntas de este documento YA LAS CONTESTÓ el dueño**, en un
+solo mensaje el 2026-12-08. Sus respuestas están en
+`docs/RESPUESTAS_DEL_DUENO.md`, que es el documento que manda: si el código y
+ese documento se contradicen, manda el documento y el código está mal.
 
-El orden es por **cuánto desbloquea**, no por importancia del tema.
+Lo que sigue son las que quedan **abiertas de verdad**, renumeradas y ordenadas
+por **cuánto desbloquean**. Se puede contestar suelto: con cada respuesta avanza
+lo que depende de ella.
+
+Las preguntas 1 a 24 del final se conservan tal como se escribieron, por
+historia: muestran qué se preguntó y en qué orden.
 
 ---
+
+## Grupo A · Paran trabajo que ya está escrito y esperando
+
+### A1. ¿Qué separa un proveedor RECURRENTE de uno MENOR?
+
+El sistema ya distingue los dos y el acceso al portal depende de eso: el
+RECURRENTE entra, el MENOR no. Lo escribí según su respuesta 10 —«recurrentes
+contratistas de servicios continuos de bajo valor»; «menores de un solo día o
+una semana»— pero **eso es una descripción, no un criterio**, y quien registre
+un proveedor tiene que poder decidir en el momento.
+
+**Mi propuesta, para que solo diga sí o corrija:** es RECURRENTE si tiene
+contrato u orden de servicio vigente, o si lleva más de X operaciones en los
+últimos 12 meses. ¿Cuál es ese X?
+
+### A2. ¿Cuál es el tope de caja menor en dólares?
+
+En pesos quedó en **200.000**, que es su respuesta 3. En dólares puse **50**
+como marcador y está marcado en el código como pendiente de confirmar. Si la
+sede de Miami maneja caja menor, hace falta el número real.
+
+### A3. ¿El tope de caja menor es uno solo, o cambia por tipo de gasto?
+
+Hoy hay un tope general por moneda. La tabla admite topes por categoría de
+gasto —combustible, papelería, transporte— y nadie los ha fijado. ¿Van todos
+contra el mismo tope, o hay gastos con tope propio?
+
+### A4. ¿Quién es «el jefe del área» para las notificaciones?
+
+Su respuesta 3 pide avisarle al jefe del área cuando contabilidad paga a un
+proveedor. Hoy el sistema elige **al de mayor nivel de rol dentro del área**, que
+funciona pero es una deducción.
+
+**La pregunta concreta:** ¿quiere una marca explícita de «este cargo es el jefe
+del área» en el catálogo de cargos? Con dos directores en la misma área, hoy el
+aviso le llega a los dos.
+
+---
+
+## Grupo B · Nómina · cinco datos y una tarea
+
+Son los que dejé con valor por omisión **visible y editable**. Donde no sabía
+tomé el que **no subestima el costo**: equivocarse hacia arriba avisa de un costo
+que no existe, hacia abajo esconde uno que sí.
+
+### B1. ¿Qué clase de riesgo de ARL tiene cada cargo? — LA MÁS IMPORTANTE
+
+Va de **0,522 % a 6,96 %** del salario y es la única que el sistema no puede
+rellenar sola. Un cargo sin clase sale con el costo **incompleto** y lo dice.
+
+No hace falta cargo por cargo de una vez: con decirme la clase de los grupos
+—administrativo, bodega y transporte, operación portuaria— quedan casi todos.
+
+### B2. ¿Las tres sociedades están exoneradas del artículo 114-1?
+
+Si son declarantes de renta, no pagan SENA, ICBF ni la salud del empleador por
+quien gane menos de 10 salarios mínimos. **Son 13,5 puntos del salario**: sobre
+dos millones, 270.000 pesos al mes por persona.
+
+**Lo dejé en SÍ.** Solo necesito que lo confirme con su contador. Y una duda que
+no resolví: las fuentes se contradicen sobre si la **caja de compensación** (4 %)
+también se exonera; tomé la lectura estricta —que no— para no subestimar.
+
+### B3. ¿En qué régimen tributario está GLV Global Food Services Brasil Ltda?
+
+Dentro del **Simples Nacional** el INSS patronal, el RAT y los terceros van
+dentro del DAS. Sobre 5.000 reales la diferencia es **6.372 contra 7.812**: un
+22 %. Lo dejé FUERA del Simples, que es el más caro.
+
+### B4. ¿Qué RAT tiene asignado la empresa de Brasil?
+
+De 1 % a 3 % según el CNAE, por el FAP. Lo puse en **3**, el máximo, porque
+transporte y manipulación de carga son de riesgo alto. Su contador brasileño lo
+tiene a mano.
+
+### B5. ¿Qué tarifa de reemployment tax tiene la empresa de Miami?
+
+Puse **2,7 %**, que es la del empleador nuevo en Florida. Con experiencia va de
+0,1 % a 5,4 % y el estado la asigna cada año.
+
+### B6. No es pregunta, es una tarea de media hora suya
+
+**Ningún usuario tiene cargo del catálogo asignado**: seis de ocho lo tienen
+escrito como texto libre. Por eso el total de la nómina sale en cero y el
+sistema lo marca como «piso, no nómina». No lo empareja por parecido de texto
+—así se le asigna el salario de un cargo a la persona equivocada—. Es asignarle
+el cargo a cada persona en la pantalla de usuarios.
+
+---
+
+## Grupo C · Plata que ya se mueve y queda a medio cerrar
+
+### C1. ¿Cómo se liquida un anticipo de cliente contra el cobro final?
+
+Lo que su respuesta 17 pedía está hecho: un anticipo solo se cobra con proforma.
+Lo que **no** existe es el registro del anticipo que el cliente paga. Tres
+preguntas:
+
+- ¿el saldo se cobra por el total **menos** el anticipo, o el documento del saldo
+  se emite por el total completo y el anticipo se descuenta en la cuenta?
+- si el cliente paga el anticipo y la operación no se hace, ¿se devuelve, se
+  abona a otra, o se retiene?
+- ¿quiere ver en la ficha del cliente cuánto tiene anticipado y sin aplicar?
+
+### C2. ¿El redondeo va por línea o al final?
+
+Su respuesta 13 fijó **dos decimales siempre**, y eso ya está aplicado. Lo que
+queda es dónde se redondea: si cada línea de la factura se redondea a dos
+decimales y después se suman, o se suma con toda la precisión y se redondea una
+sola vez. En una factura de treinta líneas la diferencia son centavos; en treinta
+mil toneladas, no.
+
+**Mi propuesta:** redondear una sola vez al final, que es lo que hace hoy el
+motor de dinero.
+
+### C3. ¿Cuál es la novedad más cara que han tenido que descontar de un flete?
+
+El sistema avisa cuando el anticipo es el **100 %** del flete, porque ahí el
+saldo es cero. Avisar desde el 90 % o el 95 % sería más útil, pero ese número
+depende de cuánto vale una novedad típica y sería un número mío.
+
+### C4. ¿Hasta cuándo puede estirarse una fecha de vencimiento?
+
+Su respuesta 17 dice «según lo acordado», y por eso no le puse techo. Un
+vencimiento tecleado a 2099 entra igual que uno a treinta días. **¿Cuál es el
+plazo más largo que han acordado de verdad?** Con eso el sistema avisa sin
+bloquear.
+
+### C5. Cuando aparezcan dos clientes con el mismo NIT, ¿qué hace el sistema?
+
+Ya no se pueden crear duplicados. Lo que falta es qué hacer con los que **ya
+existan**: ¿los fusiona —y entonces hay que decidir qué expediente gana— o marca
+uno como duplicado y lo deja de solo lectura?
+
+### C6. ¿Descuentan facturas en un banco, o lo han pensado?
+
+Es lo único que decide si hace falta **RADIAN**. Sin RADIAN una factura no es
+negociable: no se puede llevar a factoring. Si nunca van a descontar facturas,
+RADIAN sale de la lista y no se construye.
+
+---
+
+## Grupo D · Confirmaciones de una línea
+
+### D1. El cliente ve el estado del viaje, ¿y el costo del flete que GLV paga?
+
+Su respuesta 4 dice que el cliente ve el estado del viaje y que el flete se
+factura aparte con el 10 % encima. Entiendo que **el cliente NO ve lo que GLV le
+paga al transportador**. Solo confírmelo: es lo que decide qué campos viajan al
+portal del cliente.
+
+### D2. Los cuatro numerales de la declaración de cambio
+
+La declaración de cambio por exportación tiene numerales cambiarios y el sistema
+hoy acepta los que le manden. ¿Usan siempre los mismos cuatro? Con la lista, el
+sistema valida en vez de aceptar cualquier cosa.
+
+---
+
+## Historia · las 24 preguntas originales, ya contestadas
 
 ## Grupo 1 · Paran trabajo que ya está listo para hacerse
 
