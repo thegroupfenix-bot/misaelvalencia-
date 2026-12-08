@@ -1139,3 +1139,169 @@ SMTP**, y esas van en variables de entorno del servidor, nunca en el código.
 Hasta que existan, el sistema registra el envío pendiente y no afirma que
 entregó: la misma disciplina que ya tiene `notifyAgent`, que distingue
 «el servidor SMTP aceptó» de «llegó al buzón».
+
+---
+
+# RESPUESTAS DEL DUEÑO — 2026-12-08
+
+Nueve respuestas a las nueve preguntas abiertas. Se registran literalmente
+porque varias traen regla de negocio nueva, y una regla que vive en un hilo de
+chat se pierde con el contexto.
+
+**Orden que dio: primero el alcance de organización en SST, después las
+pantallas.** Eso invierte lo que yo había propuesto; manda él.
+
+## 1 · Retención en la fuente: SÍ somos agentes de retención
+
+> «Si hacemos retenciones en la fuente y otros. Retenemos desde el 1% hasta el
+> 14% depende del asunto y categoría del proveedor o cliente o servicio. Según
+> la regla.»
+
+**Queda confirmado que GLV es agente retenedor.** El rango es 1% a 14% según
+concepto y categoría del sujeto.
+
+**Lo que NO queda resuelto:** la tabla concepto→tarifa→base. El dueño no la
+tiene a mano. Hay que investigarla y presentarla **para que su contador la
+confirme**, y sembrarla con `confirmed = 0` —la columna ya existe en
+`rt_concepts` justamente para esto—. Un certificado de retención lo usa el
+VENDEDOR en su declaración de renta: una tarifa que yo investigue y nadie
+confirme no puede salir impresa como confirmada.
+
+## 2 · Caja: categorías por investigar, y un mecanismo para lo que falte
+
+> «Es muy amplia no la tengo toda, investiga que en internet encuentras todas
+> las categorías y agrégalas, manejamos todas y no podemos dejar por fuera
+> ninguno. Agrega un menú desplegable por categoría y un menú desplegable por
+> motivo, adicional un menú para asignar rango del gasto —ejecutivo, operativo,
+> logístico—, tipo de gasto, y agregar otro si este no aparece en el menú que se
+> pueda agregar, así el sistema va tomando esos nuevos datos para una
+> actualización.»
+
+Lo que pide, en cuatro ejes desplegables:
+
+1. **categoría** del gasto
+2. **motivo**
+3. **rango**: ejecutivo / operativo / logístico
+4. **tipo de gasto**
+
+Más un **«otro»** que permita agregar un valor nuevo, y que el sistema lo
+acumule para revisarlo después.
+
+**Lo que hay que decirle, y no es una objeción al encargo:** «no podemos dejar
+por fuera ninguno» no se puede garantizar investigando. Ninguna lista de
+categorías de gasto está completa, y una que lo parezca envejece. El mecanismo
+de «agregar otro» que él mismo pide ES la respuesta correcta a eso: la lista
+arranca con lo que se investigue y crece con lo que la operación encuentre.
+
+Lo que sí hay que cuidar: un «otro» libre degenera en cincuenta formas de
+escribir «combustible». Los valores nuevos tienen que entrar como PROPUESTOS y
+que alguien los apruebe para que pasen al menú, o el menú deja de servir para
+agrupar.
+
+## 3 · Anticipos y FLOTA GLV — dos modelos distintos
+
+> «Esta bien la descripción, eso es para vehículos propios, debe quedar como
+> flota GLV. Asignar un código a cada vehículo de la flota, sea cual sea el tipo
+> de carro. Para terceros si solo es anticipo valor flete total incluye todo y se
+> da un anticipo de ruta con excedente después de cumplido, esto funciona de esta
+> forma. Así que debes complementar para flota propia o alquilada: debemos darles
+> combustible, peajes, mantenimiento, pagar conductor, y si es alquilado pagar el
+> alquiler. Si es propio debemos tener claro que sea propio sin deuda o se paga
+> cuota mensual del carro.»
+
+Esto resuelve la contradicción que yo había encontrado entre la lista
+`COMBUSTIBLE/PEAJES/VIATICOS` y la estructura de la tabla. **Son dos modelos y
+el sistema tenía uno solo:**
+
+**A · Transportador TERCERO**
+- valor del flete total, que **incluye todo**
+- anticipo de ruta
+- excedente se paga **después de cumplido**
+- la lista de conceptos de gasto NO aplica acá
+
+**B · FLOTA GLV (propia o alquilada)**
+- GLV entrega: combustible, peajes, mantenimiento, pago del conductor
+- si es **alquilada**: además el alquiler
+- si es **propia**: hay que saber si está libre de deuda o si paga **cuota
+  mensual del vehículo**
+- acá sí aplican los conceptos de gasto
+
+**Y un requisito nuevo:** cada vehículo de la flota lleva un **código**, sea cual
+sea el tipo de carro.
+
+## 4 · Expediente cerrado — NO ENTENDIÓ LA PREGUNTA
+
+> «No tengo esa información porque no tengo operaciones actuales, vamos a
+> empezar y no comprendo a qué hace referencia.»
+
+La pregunta estaba mal formulada por mí. Hay que reexplicarla en términos de
+operación, no de sistema. Mientras tanto, el valor por omisión seguro es
+**bloquear la escritura sobre un expediente cerrado y permitir reapertura
+registrada por alguien autorizado**: es el que no permite reescribir la historia
+y el que se puede revertir si él prefiere otro.
+
+## 5 · Calendario de festivos: SÍ, completo
+
+> «Si, cárgalo completo para tener fechas claras. Resalta los festivos como
+> alerta no de festivo.»
+
+Cargar el calendario de festivos de Colombia completo. Y cuando una fecha o un
+plazo cae en festivo, **que salga como ALERTA** y no como una etiqueta pasiva de
+«festivo»: el punto es que la persona lo note.
+
+## 6 · Faltantes: quién responde, y la tolerancia CERO en unidades
+
+> «Si es en bodega cliente, si es transporte transportadora, para reclamos e
+> informes. Recuerda que hay despachos que son 680 sacos y deben llegar 680, si
+> no llegan este faltante responde la transportadora.»
+
+Dos reglas:
+
+**A · Quién responde depende de DÓNDE se detectó**
+- en bodega del cliente → el cliente
+- en transporte → la transportadora
+
+**B · La carga contada por UNIDADES no tiene tolerancia de merma**
+680 sacos despachados son 680 sacos entregados. El faltante lo responde la
+transportadora, completo, sin tolerancia.
+
+Eso es distinto de la carga a granel, donde la merma por peso sí existe. **El
+sistema tiene que distinguir las dos**, y hoy no lo hace: aplica una tolerancia
+porcentual a todo. Aplicarle 1% a 680 sacos sería regalarle 6 sacos a la
+transportadora en cada despacho.
+
+## 7 · Tarjeta profesional: SÍ, y además certificados adicionales
+
+> «Si hay que hacerlo, como también tener espacio para registrar otra tarjeta de
+> experto, certificados adicionales que le den relevancia a lo que hace. Esto con
+> los profesionales zootecnistas, experto en auditoría y otros relevantes.»
+
+En el perfil del profesional:
+- tarjeta profesional
+- **otras** tarjetas o credenciales de experto
+- certificados adicionales que acrediten lo que hace
+
+Aplica a veterinarios, zootecnistas, auditores y cualquier perfil cuya firma o
+dictamen tenga peso.
+
+## 8 · Desactivar un usuario — NO ENTENDIÓ LA PREGUNTA
+
+> «No comprendo esta pregunta a qué hace referencia.»
+
+También mal formulada por mí. Hay que reexplicarla sin vocabulario de permisos.
+
+## 9 · Galería de imágenes: acceso restringido
+
+> «Aquí haz lo mejor posible, pero esta galería solo algunos perfiles deben tener
+> acceso. El resto solo recibir las imágenes en los documentos que emiten, pero
+> la galería solo quien la carga y el super usuario. Determina lo mejor.»
+
+Decisión del dueño:
+- **la galería** la ve quien la carga y el super usuario
+- **todos los demás** no ven la galería; reciben las imágenes **dentro de los
+  documentos que emiten**
+
+Eso convierte el hueco en un cierre: hoy `GET /images` está abierta a todo
+usuario autenticado. Hay que cerrarla **sin romper el renderizado de documentos**,
+que es el uso legítimo del resto de la gente. Cuidado: cerrarla de golpe deja
+pantallas en blanco si algún panel la consulta para mostrar logos.
