@@ -253,6 +253,32 @@ function cambiarEstado({ invoiceId, hasta, nota = null, userId = null }) {
     return { ok: false, error: "TRANSICION_INVALIDA", from: fac.state, to: hasta,
              allowed: ESTADOS[fac.state] || [] };
   }
+
+  // ─── GOS-89 · PAGAR NO ES UN ESTADO MÁS, Y ESTE ERA UN DEFECTO MÍO ────────
+  //
+  // Agregué `registrarPago` —que exige el soporte y notifica al jefe del área
+  // y al proveedor— y dejé que esta función siguiera admitiendo
+  // APROBADA → PAGADA. O sea DOS caminos al mismo estado, y el segundo se
+  // saltaba el soporte y no avisaba a nadie. Medido antes de arreglarlo:
+  //
+  //   cambiarEstado -> PAGADA   { ok: true }
+  //   avisos al jefe            0
+  //   avisos al proveedor       0
+  //
+  // Dos puertas al mismo hecho es cómo una de las dos se queda sin las
+  // comprobaciones de la otra, y es el defecto que este repositorio persigue
+  // con el detector de «un verbo, una puerta». Lo cometí en el mismo commit
+  // que las notificaciones y lo encontré probando a mano si existía la segunda
+  // puerta, no porque la suite se pusiera roja: la suite estaba verde.
+  //
+  // `ESTADOS` conserva PAGADA porque es la verdad de la máquina —la arista
+  // existe— y lo que se cierra es ESTA entrada.
+  if (hasta === "PAGADA") {
+    return { ok: false, error: "USE_REGISTRAR_PAGO",
+             detail: "Pagar no es solo mover el estado: exige la referencia del " +
+                     "soporte y notifica al jefe del área y al proveedor. Use " +
+                     "POST /suppliers/invoices/:id/pago." };
+  }
   // Rechazar exige motivo: es lo que se le explica al proveedor, y sin eso
   // nadie puede decir después por qué no se le pagó.
   if (hasta === "RECHAZADA" && !nota) {
@@ -270,5 +296,128 @@ function cambiarEstado({ invoiceId, hasta, nota = null, userId = null }) {
   return { ok: true, from: fac.state, to: hasta, route: fac.route };
 }
 
+// ─── GOS-89 · A QUIÉN SE LE AVISA CUANDO SE PAGA ────────────────────────────
+//
+// > «Contabilidad procesa, paga y envía confirmación de que ya pagó a ese
+// >  proveedor al jefe del área logística; este a su vez determina si comparte
+// >  con su personal. Lógico, al proveedor se le notifica del pago en la
+// >  plataforma con soportes anexos.»                          (respuesta 3)
+//
+// Tres destinatarios, y cada uno por un canal distinto:
+//
+//   quien paga        lo sabe: es quien hizo la acción.
+//   el jefe del ÁREA  por el buzón por persona —`authority_notices`—, que ya
+//                     existe y que seis sitios del sistema usan así, algunos
+//                     sin relación con autorizaciones.
+//   el proveedor      por su expediente, con `visible_to_supplier = 1`, que es
+//                     el canal que GOS-86 construyó para él.
+//
+// Y el jefe decide si lo reparte a su gente: el sistema NO lo hace por él.
+// Eso está dicho en la respuesta y es una decisión, no un olvido.
+//
+// ─── CÓMO SE RESUELVE «EL JEFE DEL ÁREA», Y LO QUE AHÍ FALTA ────────────────
+//
+// El sistema sabe ÁREAS —`positions.area`— y sabe el rol de cada cargo, pero
+// NADA marca quién es el jefe. Así que se deriva: los usuarios de esa área con
+// el NIVEL DE ROL MÁS ALTO, que es el dato que existe.
+//
+// La respuesta 24 del dueño es lo que hace defendible esa derivación, porque
+// agrupa a los dos: «autorizaciones, los jefes o coordinadores según
+// asignación en el sistema de usuarios». Un jefe y un coordinador de la misma
+// área comparten nivel en varios casos —`JEFE_OPERACIONES_PORTUARIAS` y
+// `COORDINADOR_LOGISTICO` son los dos LOGISTICS— y por eso notificar a los del
+// nivel más alto no elige entre ellos: los incluye.
+//
+// LO QUE NO HAGO: inventar un «es jefe». Si el área no resuelve a nadie, la
+// respuesta lo DICE en vez de notificar al vacío, y queda la pregunta abierta:
+// ¿quiere una marca explícita de jefatura en el cargo, o el nivel alcanza?
+function jefesDelArea(areaCode, organizationId) {
+  if (!areaCode) return [];
+  const { ROLE_LEVEL } = require("../middleware/rbac");
+
+  const candidatos = db.prepare(`SELECT u.id, u.name, u.username, u.role
+      FROM users u
+      JOIN positions p ON p.id = u.position_id
+     WHERE p.area = ? AND u.active = 1 AND u.organization_id IS ?`)
+    .all(areaCode, organizationId ?? null);
+  if (!candidatos.length) return [];
+
+  const nivel = (u) => ROLE_LEVEL[u.role] || 0;
+  const tope = Math.max(...candidatos.map(nivel));
+  return candidatos.filter(u => nivel(u) === tope);
+}
+
+// ─── Registrar el pago, y avisar ────────────────────────────────────────────
+//
+// Es un paso aparte de `cambiarEstado` porque el pago no es solo un estado: es
+// el momento en que se avisa, y avisar tiene destinatarios que hay que
+// resolver. Mezclarlo con la máquina de estados escondería que puede fallar en
+// resolver a quién avisar.
+function registrarPago({ invoiceId, soporte = null, userId = null }) {
+  // El filtro va con ALIAS: esta consulta une dos tablas que las DOS tienen
+  // `organization_id`, así que un filtro sin alias es ambiguo y SQLite lo
+  // rechaza con «ambiguous column name». Para eso el ayudante recibe el alias.
+  const f = filtroDeUsuario(userId, "i");
+  const fac = db.prepare(
+    `SELECT i.*, s.supplier_code FROM supplier_invoices i
+       JOIN suppliers s ON s.id = i.supplier_id
+      WHERE i.id = ? AND ${f.sql}`).get(invoiceId, ...f.params);
+  if (!fac) return { ok: false, error: "FACTURA_NO_EXISTE" };
+
+  if (fac.state !== "APROBADA") {
+    return { ok: false, error: "NO_ESTA_APROBADA", state: fac.state,
+             detail: `Solo se paga una factura APROBADA, y esta está en ` +
+                     `${fac.state}. Una factura que va a revisión no se paga ` +
+                     `sin pasar por ella.` };
+  }
+
+  // El soporte del pago no es opcional: es lo que se le anexa al proveedor.
+  if (!soporte) {
+    return { ok: false, error: "SOPORTE_REQUERIDO",
+             detail: "El pago se le notifica al proveedor CON SOPORTES ANEXOS. " +
+                     "Sin la referencia del soporte no hay qué anexarle." };
+  }
+
+  const jefes = jefesDelArea(fac.area_code, fac.organization_id);
+
+  db.transaction(() => {
+    const fu = filtroDeUsuario(userId);
+    db.prepare(`UPDATE supplier_invoices SET state = 'PAGADA', state_note = ?,
+        updated_at = ? WHERE id = ? AND ${fu.sql}`)
+      .run(`Pago con soporte ${soporte}`, fecha.ahora(), invoiceId, ...fu.params);
+
+    // Al jefe del área, por el buzón que ya existe.
+    const avisa = db.prepare(`INSERT INTO authority_notices
+      (user_id, notice_kind, title, body) VALUES (?,?,?,?)`);
+    for (const j of jefes) {
+      avisa.run(j.id, "PROVEEDOR_FACTURA_PAGADA",
+        `Pagada la factura ${fac.supplier_number} de ${fac.supplier_code}`,
+        `Contabilidad pagó la factura ${fac.supplier_number}. Soporte: ` +
+        `${soporte}. Usted decide si lo comparte con su personal.`);
+    }
+
+    // Y al proveedor, en su expediente, que es su canal.
+    db.prepare(`INSERT INTO supplier_events
+      (supplier_id, event_kind, detail, visible_to_supplier, user_id)
+      VALUES (?,?,?,1,?)`).run(fac.supplier_id, "PAGO_NOTIFICADO",
+      `Factura ${fac.supplier_number} pagada. Soporte: ${soporte}.`, userId);
+  })();
+
+  return { ok: true, state: "PAGADA",
+           notificados: jefes.map(j => ({ id: j.id, name: j.name || j.username })),
+           proveedor_notificado: true,
+           // Si el área no resuelve a nadie, se DICE. Un aviso que el sistema
+           // creyó enviar y no envió es peor que ninguno: nadie lo va a buscar.
+           ...(jefes.length ? {} : { aviso:
+             fac.area_code
+               ? `El pago quedó registrado y el proveedor fue notificado, pero ` +
+                 `el área "${fac.area_code}" no resuelve a ningún jefe activo ` +
+                 `en esta empresa: NADIE del área recibió la confirmación. ` +
+                 `Asigne el cargo en el sistema de usuarios.`
+               : `El pago quedó registrado y el proveedor fue notificado, pero ` +
+                 `esta factura no dice de qué ÁREA es, así que no hay jefe a ` +
+                 `quien confirmarle. Regístrela con su área.` }) };
+}
+
 module.exports = { TIPOS_ORDEN, ESTADOS, ORDENES, recibir, cambiarEstado,
-                   techoDeCajaMenor };
+                   techoDeCajaMenor, jefesDelArea, registrarPago };

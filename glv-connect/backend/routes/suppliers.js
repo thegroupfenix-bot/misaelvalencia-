@@ -284,4 +284,25 @@ router.patch("/invoices/:invoiceId(\\d+)/estado", authenticate, activarProv,
     send(res, r);
   }));
 
+// ─── GOS-89 · Registrar el pago, que es lo que dispara los avisos ──────────
+//
+// Es un endpoint aparte y no un estado más en el PATCH de arriba, porque pagar
+// no es solo mover un estado: resuelve destinatarios y puede fallar en
+// resolverlos. Mezclarlo escondería que el aviso al jefe del área pudo no
+// llegar a nadie.
+router.post("/invoices/:invoiceId(\\d+)/pago", authenticate, activarProv,
+  guard((req, res) => {
+    const b = req.body || {};
+    const r = si.registrarPago({
+      invoiceId: Number(req.params.invoiceId),
+      soporte: b.soporte ?? b.support ?? null,
+      userId: req.user?.id,
+    });
+    if (r.ok) {
+      bitacora(req, { action: "PROVEEDOR_FACTURA_PAGADA", username: req.user.username,
+        docId: String(req.params.invoiceId), ip: req.ip || "" });
+    }
+    send(res, r);
+  }));
+
 module.exports = router;

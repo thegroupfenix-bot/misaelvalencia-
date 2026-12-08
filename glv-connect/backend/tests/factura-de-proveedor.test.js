@@ -271,3 +271,168 @@ test("ni se mueve el estado de la factura de otra empresa", () => {
   assert.equal(db.prepare("SELECT state FROM supplier_invoices WHERE id = ?")
     .get(r.id).state, "RECIBIDA");
 });
+
+// ─── GOS-89 · A quién se le avisa cuando se paga ────────────────────────────
+//
+// > «Contabilidad procesa, paga y envía confirmación de que ya pagó a ese
+// >  proveedor al jefe del área logística; este a su vez determina si comparte
+// >  con su personal. Lógico, al proveedor se le notifica del pago en la
+// >  plataforma con soportes anexos.»                          (respuesta 3)
+
+function cargoEnArea(area, code, rol) {
+  const ya = db.prepare("SELECT id FROM positions WHERE code = ?").get(code);
+  if (ya) return ya.id;
+  return db.prepare(`INSERT INTO positions (code, name, area, default_role, active)
+    VALUES (?,?,?,?,1)`).run(code, code, area, rol).lastInsertRowid;
+}
+
+function usuarioConCargo(nombre, org, cargoId, rol) {
+  const u = `fp_${nombre}_${++seq}`;
+  db.prepare(`INSERT INTO users
+    (username,password,role,name,email,active,organization_id,position_id)
+    VALUES (?,'x',?,?,?,1,?,?)`)
+    .run(u, rol, nombre, `${u}@t.local`, org, cargoId);
+  return db.prepare("SELECT id FROM users WHERE username = ?").get(u).id;
+}
+
+function facturaAprobada({ area = "OPERACIONES", userId = ANA } = {}) {
+  const p = proveedor(userId);
+  const r = si.recibir({ ...base({ subtotal: "250000" }), supplier_id: p,
+                         order_id: ordenServicio(), area_code: area }, userId);
+  assert.ok(r.ok, JSON.stringify(r));
+  si.cambiarEstado({ invoiceId: r.id, hasta: "EN_REVISION", userId });
+  si.cambiarEstado({ invoiceId: r.id, hasta: "APROBADA", userId });
+  return { ...r, supplier_id: p };
+}
+
+test("al pagar, el jefe del área recibe la confirmación", () => {
+  const cargo = cargoEnArea("OPERACIONES", "JEFE_OPS_PRUEBA", "DIRECTOR");
+  const jefe = usuarioConCargo("jefe_ops", ORG_A, cargo, "DIRECTOR");
+
+  const f = facturaAprobada({ area: "OPERACIONES" });
+  const r = si.registrarPago({ invoiceId: f.id, soporte: "TRANSF-9001", userId: ANA });
+
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(r.state, "PAGADA");
+  assert.ok(r.notificados.some(n => n.id === jefe),
+    `el jefe del área no recibió la confirmación: ${JSON.stringify(r.notificados)}`);
+
+  const aviso = db.prepare(
+    `SELECT title, body FROM authority_notices
+      WHERE user_id = ? AND notice_kind = 'PROVEEDOR_FACTURA_PAGADA'`).get(jefe);
+  assert.ok(aviso, "no quedó el aviso en el buzón del jefe");
+  assert.match(aviso.body, /TRANSF-9001/, "el aviso lleva el soporte");
+  // «Este a su vez determina si comparte con su personal»: el sistema NO lo
+  // reparte por él, y el aviso lo dice.
+  assert.match(aviso.body, /Usted decide si lo comparte/);
+});
+
+test("y el proveedor se entera en su expediente, con el soporte", () => {
+  const f = facturaAprobada();
+  si.registrarPago({ invoiceId: f.id, soporte: "TRANSF-9002", userId: ANA });
+
+  const suyo = db.prepare(
+    `SELECT detail FROM supplier_events
+      WHERE supplier_id = ? AND event_kind = 'PAGO_NOTIFICADO'
+        AND visible_to_supplier = 1`).get(f.supplier_id);
+  assert.ok(suyo, "el proveedor no fue notificado en su expediente");
+  assert.match(suyo.detail, /TRANSF-9002/);
+});
+
+test("sin soporte no se paga: es lo que se le anexa al proveedor", () => {
+  const f = facturaAprobada();
+  const r = si.registrarPago({ invoiceId: f.id, userId: ANA });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "SOPORTE_REQUERIDO");
+  assert.equal(db.prepare("SELECT state FROM supplier_invoices WHERE id = ?")
+    .get(f.id).state, "APROBADA");
+});
+
+test("una factura sin aprobar no se paga", () => {
+  const p = proveedor();
+  const r = si.recibir({ ...base({ subtotal: "250000" }), supplier_id: p,
+                         order_id: ordenServicio(), area_code: "OPERACIONES" }, ANA);
+  const x = si.registrarPago({ invoiceId: r.id, soporte: "X", userId: ANA });
+  assert.equal(x.ok, false);
+  assert.equal(x.error, "NO_ESTA_APROBADA");
+  assert.match(x.detail, /no se paga sin pasar por ella/);
+});
+
+test("si el área no resuelve a ningún jefe, el pago lo DICE", () => {
+  // Un aviso que el sistema creyó enviar y no envió es peor que ninguno: nadie
+  // lo va a buscar. Y queda la pregunta abierta para el dueño: ¿quiere una
+  // marca explícita de jefatura, o el nivel del cargo alcanza?
+  const f = facturaAprobada({ area: "AREA_SIN_CARGOS" });
+  const r = si.registrarPago({ invoiceId: f.id, soporte: "TRANSF-9003", userId: ANA });
+
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.deepEqual(r.notificados, []);
+  assert.match(r.aviso, /NADIE del área recibió la confirmación/);
+  // Y el proveedor sí se enteró: lo uno no depende de lo otro.
+  assert.equal(r.proveedor_notificado, true);
+});
+
+test("una factura sin área lo dice también, y no calla", () => {
+  const f = facturaAprobada({ area: null });
+  const r = si.registrarPago({ invoiceId: f.id, soporte: "TRANSF-9004", userId: ANA });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.match(r.aviso, /no dice de qué ÁREA es/);
+});
+
+test("el jefe se deriva del nivel del cargo, e incluye al coordinador del mismo nivel", () => {
+  // La respuesta 24 agrupa a los dos: «autorizaciones, los jefes o
+  // coordinadores según asignación en el sistema de usuarios». Un jefe y un
+  // coordinador de la misma área comparten nivel en varios casos del catálogo
+  // real —JEFE_OPERACIONES_PORTUARIAS y COORDINADOR_LOGISTICO son los dos
+  // LOGISTICS— así que notificar al nivel más alto no elige entre ellos.
+  const a1 = cargoEnArea("AREA_EMPATE", "JEFE_EMPATE", "LOGISTICS");
+  const a2 = cargoEnArea("AREA_EMPATE", "COORD_EMPATE", "LOGISTICS");
+  const jefe = usuarioConCargo("jefe_emp", ORG_A, a1, "LOGISTICS");
+  const coord = usuarioConCargo("coord_emp", ORG_A, a2, "LOGISTICS");
+  // Y alguien de nivel MENOR en la misma área, que no debe recibirlo.
+  const a3 = cargoEnArea("AREA_EMPATE", "AUX_EMPATE", "AGENTE");
+  const aux = usuarioConCargo("aux_emp", ORG_A, a3, "AGENTE");
+
+  const ids = si.jefesDelArea("AREA_EMPATE", ORG_A).map(u => u.id);
+  assert.ok(ids.includes(jefe) && ids.includes(coord),
+    "el jefe y el coordinador del mismo nivel tienen que recibirlo los dos");
+  assert.ok(!ids.includes(aux), "el auxiliar no es jefe del área");
+});
+
+test("el jefe de OTRA empresa no recibe la confirmación", () => {
+  // La frontera también aplica al aviso: el jefe de operaciones de Brasil no
+  // tiene por qué enterarse de lo que Colombia le pagó a su proveedor.
+  const cargo = cargoEnArea("AREA_FRONTERA", "JEFE_FRONTERA", "DIRECTOR");
+  const deBeto = usuarioConCargo("jefe_br", ORG_B, cargo, "DIRECTOR");
+
+  const ids = si.jefesDelArea("AREA_FRONTERA", ORG_A).map(u => u.id);
+  assert.ok(!ids.includes(deBeto));
+});
+
+test("NO hay segunda puerta al pago: el estado solo no alcanza", () => {
+  // DEFECTO MÍO, DEL MISMO COMMIT QUE LAS NOTIFICACIONES
+  //
+  // Agregué `registrarPago` —que exige el soporte y notifica— y dejé que
+  // `cambiarEstado` siguiera admitiendo APROBADA → PAGADA. Dos caminos al
+  // mismo estado, y el segundo se saltaba el soporte y no avisaba a nadie.
+  // Medido antes de arreglarlo: ok true, cero avisos al jefe, cero al
+  // proveedor.
+  //
+  // Lo encontré probando A MANO si existía la segunda puerta, no porque la
+  // suite se pusiera roja: la suite estaba verde. Es la lección del detector
+  // de «un verbo, una puerta».
+  const f = facturaAprobada();
+  const x = si.cambiarEstado({ invoiceId: f.id, hasta: "PAGADA", userId: ANA });
+
+  assert.equal(x.ok, false, JSON.stringify(x));
+  assert.equal(x.error, "USE_REGISTRAR_PAGO");
+  assert.match(x.detail, /soporte/);
+
+  // Y sigue APROBADA, sin un solo aviso emitido.
+  assert.equal(db.prepare("SELECT state FROM supplier_invoices WHERE id = ?")
+    .get(f.id).state, "APROBADA");
+  assert.equal(db.prepare(
+    `SELECT COUNT(*) n FROM supplier_events
+      WHERE supplier_id = ? AND event_kind = 'PAGO_NOTIFICADO'`)
+    .get(f.supplier_id).n, 0);
+});

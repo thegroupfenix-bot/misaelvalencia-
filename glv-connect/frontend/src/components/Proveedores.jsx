@@ -287,6 +287,7 @@ function Facturas({ proveedorId, obrando, correr }) {
   const facturas = lista.datos?.invoices || [];
   const [abierta, setAbierta] = useState(null);
   const [nota, setNota] = useState("");
+  const [soporte, setSoporte] = useState("");
 
   const hoy = new Date().toISOString().slice(0, 10);
 
@@ -343,7 +344,12 @@ function Facturas({ proveedorId, obrando, correr }) {
                     <input value={nota} onChange={(e) => setNota(e.target.value)}
                            style={inputEstilo} placeholder="sin cumplido" />
                   </Field>
-                  {(lista.datos?.estados || []).filter(e => e !== f.state).map((e) => (
+                  {/* PAGADA no se ofrece acá: pagar exige el soporte y
+                      dispara los avisos, así que tiene su propio botón. Ofrecer
+                      los dos caminos al mismo estado es cómo uno de los dos se
+                      queda sin las comprobaciones del otro. */}
+                  {(lista.datos?.estados || [])
+                    .filter(e => e !== f.state && e !== "PAGADA").map((e) => (
                     <Btn
                       key={e}
                       chico
@@ -357,6 +363,27 @@ function Facturas({ proveedorId, obrando, correr }) {
                       {e}
                     </Btn>
                   ))}
+
+                  {/* El pago, con su soporte. Solo desde APROBADA. */}
+                  {f.state === "APROBADA" && (
+                    <>
+                      <Field label="Soporte del pago (obligatorio)">
+                        <input value={soporte} onChange={(e) => setSoporte(e.target.value)}
+                               style={inputEstilo} placeholder="TRANSF-9001" />
+                      </Field>
+                      <Btn
+                        chico
+                        disabled={obrando || !soporte.trim()}
+                        onClick={() =>
+                          correr(`/suppliers/invoices/${f.id}/pago`,
+                            { method: "POST", body: JSON.stringify({ soporte }) },
+                            "Pago registrado. Se notificó al jefe del área y al proveedor.")
+                        }
+                      >
+                        Registrar pago
+                      </Btn>
+                    </>
+                  )}
                 </div>
               )}
             </div>
