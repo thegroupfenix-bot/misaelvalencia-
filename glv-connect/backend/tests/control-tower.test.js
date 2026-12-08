@@ -11,6 +11,9 @@ process.env.JWT_SECRET = "test-ct";
 
 const db = require("../db/database");
 const ct = require("../services/controlTower");
+// GOS-52 · Las novedades de entrega las crea `entityCreate`, que es donde se
+// guarda la evaluación del plazo de reclamo del artículo 1028.
+const ec = require("../services/entityCreate");
 
 let seq = 0;
 
@@ -735,4 +738,131 @@ test("sin saber quién registra el resultado, no se escribe en el despacho", () 
   const r = ct.markRndcResult({ queueId: q.id, success: true, radicationNo: "RAD-SU" });
   assert.equal(r.en_el_despacho, false);
   assert.match(r.aviso, /quién registra/);
+});
+
+// ─── GOS-52 · El plazo del reclamo queda en el expediente ───────────────────
+//
+// EL DEFECTO
+//
+// `ct_delivery_issues` tiene `protest_deadline`, `within_deadline`,
+// `tolerance_kg` y `excess_kg`: los cuatro campos exactos que `evaluateIssue`
+// calcula. Y `createIssue` insertaba doce columnas, sin ninguna de esas cuatro.
+//
+// `GET /control-tower/issues` devolvía siempre plazo y «en plazo» en `null`, y
+// la única puerta al cálculo —`POST /issues/evaluate`— no la llamaba ningún
+// panel. El arreglo del defecto 34 calculaba la respuesta correcta y la
+// respuesta no se guardaba nunca en el expediente al que pertenece.
+//
+// POR QUÉ IMPORTA
+//
+// El plazo del artículo 1028 del Código de Comercio son tres días desde la
+// entrega, el mismo día si la avería es notoria. Pasado eso el reclamo al
+// transportador se pierde. Sin el plazo escrito en la novedad, nadie puede
+// ordenar la lista por «lo que se vence primero», que es exactamente la
+// pregunta que hace quien tiene que reclamar.
+
+test("GOS-52: la novedad guarda el plazo de protesta que se calculó", () => {
+  const id = mkDispatch({ state: "ENTREGADO" });
+  db.prepare("UPDATE ct_dispatches SET delivered_at = '2026-06-01' WHERE id = ?").run(id);
+
+  const r = ec.createIssue({ dispatch_id: id, issue_type: "FALTANTE",
+    detected_at: "2026-06-02", quantity_kg: 500 }, USUARIO_PRUEBA);
+  assert.equal(r.ok, true, JSON.stringify(r));
+
+  const fila = db.prepare("SELECT * FROM ct_delivery_issues WHERE id = ?").get(r.id);
+  assert.equal(fila.protest_deadline, "2026-06-04",
+    "tres días desde la entrega, artículo 1028");
+  assert.equal(fila.within_deadline, 1, "detectada el 2, el plazo vence el 4");
+});
+
+test("una avería notoria vence el MISMO día de la entrega, y queda escrito", () => {
+  const id = mkDispatch({ state: "ENTREGADO" });
+  db.prepare("UPDATE ct_dispatches SET delivered_at = '2026-06-01' WHERE id = ?").run(id);
+
+  const r = ec.createIssue({ dispatch_id: id, issue_type: "AVERIA",
+    detected_at: "2026-06-02", notorious: true, quantity_kg: 100 }, USUARIO_PRUEBA);
+  const fila = db.prepare("SELECT * FROM ct_delivery_issues WHERE id = ?").get(r.id);
+  assert.equal(fila.protest_deadline, "2026-06-01",
+    "una avería notoria se protesta el mismo día: el plazo no son tres días");
+  assert.equal(fila.within_deadline, 0,
+    "detectada el 2 con plazo el 1: fuera de plazo, y así tiene que quedar");
+  assert.equal(r.claimable, false);
+});
+
+test("con fechas incoherentes el «en plazo» queda en NULO, no en falso", () => {
+  // La diferencia entre «no sé» y «no». Guardar 0 diría «fuera de plazo», que
+  // es otra afirmación: haría perder un reclamo que podía estar en plazo.
+  //
+  // Es la misma disciplina del defecto 34, que se cerró para que el sistema
+  // dejara de decir que un reclamo estaba en plazo cuando no lo sabía.
+  const id = mkDispatch({ state: "ENTREGADO" });
+  db.prepare("UPDATE ct_dispatches SET delivered_at = '2026-06-10' WHERE id = ?").run(id);
+
+  const r = ec.createIssue({ dispatch_id: id, issue_type: "FALTANTE",
+    detected_at: "2026-06-05", quantity_kg: 500 }, USUARIO_PRUEBA);
+  assert.equal(r.ok, true);
+
+  const fila = db.prepare("SELECT within_deadline FROM ct_delivery_issues WHERE id = ?")
+    .get(r.id);
+  assert.equal(fila.within_deadline, null,
+    "detectada ANTES de la entrega: no se puede evaluar, y el nulo lo dice");
+  assert.equal(r.claimable, false, "y no sale reclamable");
+  assert.match(r.aviso, /1028/);
+});
+
+test("la tolerancia se guarda cuando se aporta, y queda nula cuando no", () => {
+  // `tolerance_kg` y `excess_kg` necesitan el porcentaje pactado, que NO está
+  // guardado en el despacho: vive en el tiquete de báscula y en el contrato.
+  // Inventar una tolerancia sería inventar una cláusula contractual.
+  const id = mkDispatch({ state: "ENTREGADO", planned_kg: 34000 });
+  db.prepare("UPDATE ct_dispatches SET delivered_at = '2026-06-01' WHERE id = ?").run(id);
+
+  const con = ec.createIssue({ dispatch_id: id, issue_type: "FALTANTE",
+    detected_at: "2026-06-02", quantity_kg: 500, tolerance_pct: 1 }, USUARIO_PRUEBA);
+  const fc = db.prepare("SELECT tolerance_kg, excess_kg FROM ct_delivery_issues WHERE id = ?")
+    .get(con.id);
+  assert.equal(fc.tolerance_kg, 340, "1% de 34.000 kg es la merma aceptada");
+  assert.equal(fc.excess_kg, 160, "y solo los 160 kg de exceso se reclaman");
+
+  const sin = ec.createIssue({ dispatch_id: id, issue_type: "FALTANTE",
+    detected_at: "2026-06-03", quantity_kg: 500 }, USUARIO_PRUEBA);
+  const fs_ = db.prepare("SELECT tolerance_kg, excess_kg FROM ct_delivery_issues WHERE id = ?")
+    .get(sin.id);
+  assert.equal(fs_.tolerance_kg, null);
+  assert.equal(fs_.excess_kg, null);
+  assert.equal(sin.tolerancia_pactada, null,
+    "se dice en la respuesta, no con un aviso que saldría en toda novedad");
+});
+
+test("la merma dentro de la tolerancia NO es reclamable", () => {
+  // Reclamarle al transportador la merma pactada es reclamar algo que el
+  // contrato ya concedió: el reclamo se cae y se pierde el tiempo.
+  const id = mkDispatch({ state: "ENTREGADO", planned_kg: 34000 });
+  db.prepare("UPDATE ct_dispatches SET delivered_at = '2026-06-01' WHERE id = ?").run(id);
+
+  const r = ec.createIssue({ dispatch_id: id, issue_type: "FALTANTE",
+    detected_at: "2026-06-02", quantity_kg: 300, tolerance_pct: 1 }, USUARIO_PRUEBA);
+  const fila = db.prepare("SELECT excess_kg FROM ct_delivery_issues WHERE id = ?").get(r.id);
+  assert.equal(fila.excess_kg, 0, "300 kg está por debajo de los 340 de tolerancia");
+  assert.equal(r.claimable, false);
+});
+
+test("las novedades se pueden ordenar por lo que se vence primero", () => {
+  // La pregunta real de quien tiene que reclamar, y que antes no se podía
+  // hacer: con el plazo en `null` para todas, no había por qué ordenar.
+  const id = mkDispatch({ state: "ENTREGADO" });
+  db.prepare("UPDATE ct_dispatches SET delivered_at = '2026-07-20' WHERE id = ?").run(id);
+  const tarde = ec.createIssue({ dispatch_id: id, issue_type: "FALTANTE",
+    detected_at: "2026-07-21", quantity_kg: 10 }, USUARIO_PRUEBA);
+
+  const id2 = mkDispatch({ state: "ENTREGADO" });
+  db.prepare("UPDATE ct_dispatches SET delivered_at = '2026-07-10' WHERE id = ?").run(id2);
+  const pronto = ec.createIssue({ dispatch_id: id2, issue_type: "FALTANTE",
+    detected_at: "2026-07-11", quantity_kg: 10 }, USUARIO_PRUEBA);
+
+  const orden = db.prepare(`SELECT id FROM ct_delivery_issues
+     WHERE id IN (?,?) AND protest_deadline IS NOT NULL
+     ORDER BY protest_deadline`).all(tarde.id, pronto.id).map(r => r.id);
+  assert.deepEqual(orden, [pronto.id, tarde.id],
+    "el que vence primero va primero, que es el que hay que reclamar ya");
 });

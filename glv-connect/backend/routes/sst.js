@@ -612,4 +612,39 @@ router.get("/indicators", requirePerm(M, "VER"), (req, res) => {
   return ok(res, sst.computeIndicators({ period, workers }));
 });
 
+// ─── GOS-52 · Registrar el reporte del accidente a la ARL ───────────────────
+//
+// `POST /sst/incidents` avisaba «el reporte a la aseguradora de riesgos
+// laborales vence en 2 días hábiles», y las tres columnas para cerrar ese ciclo
+// —furat_sent, furat_sent_at, furat_reference— aparecían UNA sola vez en todo el
+// repositorio: en el CREATE TABLE.
+//
+// O sea: el sistema avisaba de un plazo legal y no tenía dónde registrar que se
+// cumplió. Al día siguiente nadie podía saber cuáles ya se habían reportado, así
+// que el aviso no servía para nada.
+//
+// EDITAR y no CREAR: el accidente ya existe; esto registra que se reportó.
+router.post("/incidents/:id/furat", requirePerm(M, "EDITAR"), (req, res) => {
+  const r = sst.registrarFurat({
+    incidentId: Number(req.params.id),
+    reference: req.body?.reference ?? req.body?.furat_reference,
+    sentAt: req.body?.sent_at ?? req.body?.sentAt ?? null,
+  }, req.user.id);
+  if (!r.ok) {
+    return res.status(r.error === "YA_REPORTADO" ? 409 : 400).json(r);
+  }
+  // La referencia SÍ entra en la bitácora: es el número con el que se demuestra
+  // ante un inspector que el reporte se hizo. No entran los datos de la persona
+  // lesionada, que van cifrados en su tabla.
+  audit(req, "SST_FURAT_REPORTADO", "sst_incidents", req.params.id,
+    { referencia: r.furat_reference, dias_corridos: r.dias_corridos });
+  return ok(res, r);
+});
+
+// Lo que falta por reportar, del más viejo al más nuevo. Es la pregunta de quien
+// tiene que ponerse al día, y no se podía hacer.
+router.get("/furat/pendientes", requirePerm(M, "VER"), (_req, res) => {
+  return ok(res, { pendientes: sst.furatPendientes() });
+});
+
 module.exports = router;

@@ -177,6 +177,105 @@ function assessmentScore(assessmentId) {
 // ─── Vencimientos ────────────────────────────────────────────────────────────
 
 // Lo que vence y hay que avisar: exámenes médicos y permisos abiertos.
+// ─── GOS-52 · El reporte del accidente a la ARL ──────────────────────────────
+//
+// EL DEFECTO
+//
+// `POST /sst/incidents` responde con «El reporte a la aseguradora de riesgos
+// laborales vence en 2 días hábiles», y `sst_incidents` tiene las tres columnas
+// para cerrar ese ciclo: `furat_sent`, `furat_sent_at` y `furat_reference`.
+//
+// Las tres aparecían UNA sola vez en todo el repositorio: en el CREATE TABLE.
+// No había forma de decir «ya lo envié», ni de listar los que faltan, y
+// `furat_sent` quedaba en 0 para siempre.
+//
+// O sea: el sistema avisaba de un plazo legal y no tenía dónde registrar que se
+// cumplió. El aviso salía y no servía para nada, porque al día siguiente nadie
+// podía saber cuáles ya se habían reportado.
+//
+// POR QUÉ NO CALCULO LA FECHA DE VENCIMIENTO
+//
+// El plazo son DOS DÍAS HÁBILES, y los días hábiles en Colombia dependen del
+// calendario de festivos, que este sistema no tiene. Calcularlo con días
+// corridos daría una fecha legal equivocada —y hacia el lado peligroso: diría
+// que el plazo venció cuando todavía quedaba—.
+//
+// Este repositorio ya tiene anotado un defecto por escribir un número legal sin
+// fuente. Inventar una fecha de vencimiento legal sería el mismo error con
+// consecuencias mayores. Así que se informan los DÍAS CORRIDOS transcurridos y
+// se dice que los hábiles necesitan el calendario.
+//
+// PREGUNTA PARA EL DUEÑO: ¿se carga el calendario de festivos de Colombia? Con
+// él, el plazo se calcula exacto. Sin él, lo que hay es el conteo de días
+// corridos, que sirve para ordenar por urgencia y no para afirmar un plazo.
+
+// Los tipos que sí se reportan en FURAT. El FURAT es el Formato Único de
+// Reporte de ACCIDENTE de Trabajo: un «incidente» sin lesión no se reporta ahí.
+//
+// Se AVISA en vez de bloquear: el alcance exacto es regulatorio y no tengo la
+// norma a la vista para afirmarlo. Si alguien reporta un incidente, se registra
+// y se le dice que revise si correspondía; bloquear por una regla que no puedo
+// citar sería peor.
+const TIPOS_REPORTABLES_FURAT = ["ACCIDENTE", "ACCIDENTE_MORTAL", "ENFERMEDAD_LABORAL"];
+
+function registrarFurat({ incidentId, reference, sentAt = null }, userId = null) {
+  const inc = db.prepare("SELECT * FROM sst_incidents WHERE id = ?").get(incidentId);
+  if (!inc) return { ok: false, error: "INCIDENTE_NO_EXISTE", incident_id: incidentId };
+
+  if (!reference) {
+    return { ok: false, error: "REFERENCIA_REQUERIDA",
+             detail: "Sin el número con el que la ARL recibió el reporte, decir " +
+                     "que se envió no se puede demostrar ante nadie. Es el dato " +
+                     "que pide un inspector." };
+  }
+
+  if (inc.furat_sent) {
+    return { ok: false, error: "YA_REPORTADO", furat_reference: inc.furat_reference,
+             furat_sent_at: inc.furat_sent_at,
+             detail: `Este accidente ya se reportó con la referencia ` +
+                     `${inc.furat_reference}. Un segundo reporte del mismo hecho ` +
+                     `no reemplaza al primero: si hubo corrección, va con la ARL.` };
+  }
+
+  const cuando = sentAt || fecha.hoy();
+  db.prepare(`UPDATE sst_incidents
+     SET furat_sent = 1, furat_sent_at = ?, furat_reference = ?
+   WHERE id = ?`).run(cuando, String(reference).trim(), incidentId);
+
+  const salida = { ok: true, id: incidentId, furat_reference: String(reference).trim(),
+                   furat_sent_at: cuando,
+                   dias_corridos: fecha.diasEntre(inc.occurred_at, cuando) };
+
+  if (!TIPOS_REPORTABLES_FURAT.includes(inc.incident_type)) {
+    salida.aviso = `Este hecho está registrado como ${inc.incident_type}, y el ` +
+      `FURAT es el reporte de un ACCIDENTE de trabajo. Se deja registrado el ` +
+      `envío, pero revise si correspondía reportarlo o si el tipo del hecho ` +
+      `está mal clasificado.`;
+  }
+  return salida;
+}
+
+// Los accidentes que todavía no se han reportado a la ARL, del más viejo al más
+// nuevo. Es la pregunta que hace quien tiene que ponerse al día, y no se podía
+// hacer.
+function furatPendientes() {
+  const hoy = fecha.hoy();
+  return db.prepare(`SELECT id, incident_code, incident_type, occurred_at, reported_at
+     FROM sst_incidents
+    WHERE furat_sent = 0 AND incident_type IN (${
+      TIPOS_REPORTABLES_FURAT.map(() => "?").join(",")})
+    ORDER BY occurred_at`).all(...TIPOS_REPORTABLES_FURAT)
+    .map(i => ({
+      ...i,
+      dias_corridos: fecha.diasEntre(i.occurred_at, hoy),
+      // Días CORRIDOS, no hábiles, y se dice. El plazo legal son dos días
+      // hábiles y este sistema no tiene calendario de festivos: afirmar una
+      // fecha de vencimiento sería afirmar un plazo que no se puede calcular.
+      nota: "Días corridos desde el accidente. El plazo legal son dos días " +
+            "HÁBILES: para calcularlo exacto hace falta el calendario de festivos.",
+    }));
+}
+
 function upcomingExpirations(days = 30) {
   // GOS-45 · Los tres valores de este tablero salían del reloj del servidor,
   // que es UTC, y la operación está en Bogotá (UTC−5) y en Brasil (UTC−3).
@@ -256,4 +355,5 @@ module.exports = {
   gtc45, permitStatus, validatePermit,
   computeIndicators, planProgress, assessmentScore, upcomingExpirations,
   nextCode, signaturesOf,
+  registrarFurat, furatPendientes, TIPOS_REPORTABLES_FURAT,
 };

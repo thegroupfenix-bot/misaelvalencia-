@@ -183,7 +183,9 @@ function planJourney({ speciesFamily, weaned = true, totalHours, scope = "BASE" 
 
 // ─── Aptitud para el transporte ──────────────────────────────────────────────
 
-function assessFitness({ lotId, assessments = [] }) {
+function assessFitness({ lotId, assessments = [], userId = null,
+                        inspectionKind = null, licenseNumber = null,
+                        location = null }) {
   if (!Array.isArray(assessments) || !assessments.length) {
     return { ok: false, error: "ASSESSMENTS_REQUIRED" };
   }
@@ -196,15 +198,116 @@ function assessFitness({ lotId, assessments = [] }) {
   const condition = assessments.filter(a => a.decision === "APTO_CONDICIONADO").length;
   const unfit     = assessments.filter(a => a.decision === "NO_APTO");
 
-  return {
+  const verdict = unfit.length === 0 ? "LOTE_APTO"
+                : unfit.length === assessments.length ? "LOTE_RECHAZADO" : "APTO_PARCIAL";
+  const detalle = unfit.map(u => ({ tag: u.tag_number, reason: u.reason_code, note: u.note }));
+
+  const salida = {
     ok: true,
     inspected: assessments.length,
     fit, conditional: condition, unfit: unfit.length,
-    unfit_detail: unfit.map(u => ({ tag: u.tag_number, reason: u.reason_code, note: u.note })),
+    unfit_detail: detalle,
     fit_pct: round(fit / assessments.length * 100, 1),
-    verdict: unfit.length === 0 ? "LOTE_APTO"
-           : unfit.length === assessments.length ? "LOTE_RECHAZADO" : "APTO_PARCIAL",
+    verdict,
   };
+
+  // ─── GOS-52 · El dictamen SE GUARDA ────────────────────────────────────────
+  //
+  // EL DEFECTO
+  //
+  // `vet_inspections` existe con `head_inspected`, `head_fit`, `head_unfit`,
+  // `findings`, `verdict`, `veterinarian` y `license_number`: el molde exacto de
+  // lo que esta función calcula. Y esta función no persistía nada.
+  //
+  // O sea: EL DICTAMEN QUE DECIDE SI UN LOTE EMBARCA SE CALCULABA, SE DEVOLVÍA
+  // Y SE OLVIDABA. No era auditable ni reconstruible. Si mañana un animal llega
+  // enfermo al destino, no hay forma de mostrar qué dijo el veterinario antes de
+  // embarcar, ni quién lo dijo.
+  //
+  // De quince tablas de sanidad animal, siete no las tocaba ninguna consulta
+  // —ni las pruebas—. Esta era una.
+  //
+  // LA IDENTIDAD DEL VETERINARIO SALE DEL USUARIO AUTENTICADO
+  //
+  // No del cuerpo de la petición. Es la lección de GOS-38, que se aprendió con
+  // las firmas de SST: pasar `signerName` desde el cuerpo dejaba que cualquiera
+  // firmara un permiso de alturas con el nombre de otro. Un dictamen veterinario
+  // tiene el mismo peso: es el papel con el que un lote embarca.
+  //
+  // LA LICENCIA PROFESIONAL SÍ VIENE DEL CUERPO, Y HAY QUE DECIRLO
+  //
+  // `users` no tiene columna de tarjeta profesional, así que el número lo
+  // escribe quien inspecciona y el sistema NO lo verifica. Queda guardado tal
+  // como se declaró, y el aviso lo dice: una licencia que el sistema no
+  // comprueba no es una licencia comprobada. Es una pregunta pendiente para el
+  // dueño —¿se registra la tarjeta profesional en el perfil del veterinario?—
+  // y hasta entonces decirlo es más honesto que callarlo.
+  if (lotId && userId) {
+    const quien = db.prepare("SELECT name, username FROM users WHERE id = ?").get(userId);
+    const code = nextCode("INS", "vet_inspections", "inspection_code");
+    // EL INSERT VA ACOTADO POR ORGANIZACIÓN, CON `INSERT ... SELECT`
+    //
+    // `animal_lots` no tiene columna de organización —deuda de la Fase 5 del
+    // alcance— así que la empresa del lote se deduce de quién lo creó, igual
+    // que en `entityCreate` para el aviso de placa duplicada.
+    //
+    // Si el lote no es de la empresa de quien inspecciona, el SELECT no
+    // devuelve fila y no se inserta nada. Sin esto, un `lotId` de otra empresa
+    // —un dato mal copiado— dejaría un dictamen veterinario colgado del lote
+    // ajeno: el peor resultado posible, porque ese lote embarcaría con un
+    // dictamen que su veterinario nunca emitió.
+    //
+    // Es la misma técnica que GOS-41 usó para el evento de caja y GOS-51 para
+    // el radicado del RNDC, y por la misma razón: me negué a subir el trinquete
+    // de deuda heredada. Un trinquete que cede cada vez que estorba no protege
+    // nada, y es la tercera vez que prefiero acotar la escritura.
+    const info = db.prepare(`INSERT INTO vet_inspections
+      (inspection_code, lot_id, inspection_kind, performed_at, veterinarian,
+       license_number, location, head_inspected, head_fit, head_unfit,
+       findings, verdict, created_by)
+      SELECT ?, l.id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        FROM animal_lots l
+       WHERE l.id = ?
+         AND (l.created_by IS NULL OR l.created_by IN (
+               SELECT id FROM users
+                WHERE organization_id IS (SELECT organization_id FROM users WHERE id = ?)))`)
+      .run(
+      code, inspectionKind || "PRE_EMBARQUE", fecha.ahora(),
+      quien?.name || quien?.username || null,
+      licenseNumber ?? null, location ?? null,
+      assessments.length, fit, unfit.length,
+      // Los no aptos, con etiqueta y causa. Es el hallazgo: sin esto el
+      // veredicto es un número sin explicación, y un número sin explicación no
+      // se audita.
+      detalle.length ? JSON.stringify(detalle) : null,
+      verdict, userId, lotId, userId);
+
+    if (!info.changes) {
+      // El lote no existe o no es de esta empresa. NO se dice cuál de las dos:
+      // distinguirlas le diría a quien pregunta qué ids de lote existen en las
+      // otras empresas del grupo. Es la misma disciplina que se aplicó al
+      // acotar la ficha de un cliente por encima de la consulta.
+      return { ok: false, error: "LOTE_NO_DISPONIBLE", lot_id: lotId,
+               detail: "El lote no existe o no es de su organización. El " +
+                       "dictamen no se registró." };
+    }
+
+    salida.inspection_id = info.lastInsertRowid;
+    salida.inspection_code = code;
+    if (!licenseNumber) {
+      salida.aviso = "El dictamen queda registrado SIN número de tarjeta " +
+        "profesional. Un dictamen veterinario sin la licencia de quien lo " +
+        "emite no sirve ante una autoridad sanitaria.";
+    }
+  } else if (lotId && !userId) {
+    salida.aviso = "El dictamen NO quedó registrado: no se sabe quién lo emite. " +
+      "Un dictamen veterinario sin veterinario no es un dictamen.";
+  } else if (!lotId) {
+    salida.aviso = "El dictamen NO quedó registrado: no se dijo de qué lote es. " +
+      "El cálculo sirve para consultar, pero no queda en ningún expediente.";
+  }
+
+  return salida;
 }
 
 // ─── Alistamiento del vehículo ───────────────────────────────────────────────
@@ -282,7 +385,14 @@ function mortalityRate(lotId) {
 }
 
 function nextCode(prefix, table, column) {
-  const year = new Date().getFullYear();
+  // GOS-52 · El año sale del día de la OPERACIÓN y no del reloj del servidor.
+  //
+  // Era `new Date().getFullYear()`, que es UTC. El 31 de diciembre a las 19:00
+  // de Bogotá el servidor ya cree que es el año siguiente, así que un
+  // consecutivo expedido esa tarde saldría numerado con el año entrante. Es la
+  // misma clase que GOS-45 cerró en las vigencias, y acá el consecutivo es la
+  // referencia con la que se busca un dictamen después.
+  const year = Number(fecha.hoy().slice(0, 4));
   const last = db.prepare(
     `SELECT ${column} AS code FROM ${table} WHERE ${column} LIKE ? ORDER BY ${column} DESC LIMIT 1`)
     .get(`${prefix}-${year}-%`);

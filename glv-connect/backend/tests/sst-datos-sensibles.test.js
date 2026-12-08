@@ -230,3 +230,129 @@ test("el tablero de vencimientos muestra el nombre descifrado", async () => {
     "el nombre tiene que llegar descifrado al tablero: " +
     JSON.stringify(r.examenes.slice(0, 3)));
 });
+
+// ─── GOS-52 · El reporte del accidente a la ARL ─────────────────────────────
+//
+// `POST /sst/incidents` avisaba «el reporte a la aseguradora de riesgos
+// laborales vence en 2 días hábiles», y las tres columnas para cerrar ese ciclo
+// —furat_sent, furat_sent_at, furat_reference— aparecían UNA sola vez en todo el
+// repositorio: en el CREATE TABLE.
+//
+// El sistema avisaba de un plazo legal y no tenía dónde registrar que se
+// cumplió. Al día siguiente nadie podía saber cuáles ya se habían reportado.
+
+async function accidente(cuando, tipo = "ACCIDENTE") {
+  const r = await call("POST", "/sst/incidents", {
+    incident_type: tipo, occurred_at: cuando,
+    location: "Patio", description: "Golpe durante el estibado",
+    person_name: NOMBRE, person_document: DOCUMENTO,
+    injury_type: "Contusión", body_part: "Pie izquierdo", lost_days: 3,
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  return r.body.id;
+}
+
+test("GOS-52: registrar el FURAT deja la referencia con la que se demuestra", async () => {
+  const id = await accidente("2026-11-25");
+
+  // Antes: 0 para siempre, sin forma de cambiarlo.
+  assert.equal(db.prepare("SELECT furat_sent FROM sst_incidents WHERE id = ?")
+                 .get(id).furat_sent, 0);
+
+  const r = await call("POST", `/sst/incidents/${id}/furat`,
+    { reference: "ARL-FURAT-2026-55123", sent_at: "2026-11-26" });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+
+  const fila = db.prepare("SELECT * FROM sst_incidents WHERE id = ?").get(id);
+  assert.equal(fila.furat_sent, 1);
+  assert.equal(fila.furat_reference, "ARL-FURAT-2026-55123");
+  assert.equal(fila.furat_sent_at, "2026-11-26");
+  assert.equal(r.body.dias_corridos, 1);
+});
+
+test("sin la referencia de la ARL no se puede decir que se envió", async () => {
+  // Es el dato que pide un inspector. Decir «ya lo mandé» sin número no se
+  // puede demostrar ante nadie.
+  const id = await accidente("2026-11-20");
+  const r = await call("POST", `/sst/incidents/${id}/furat`, {});
+  assert.equal(r.status, 400);
+  assert.equal(r.body.error, "REFERENCIA_REQUERIDA");
+  assert.equal(db.prepare("SELECT furat_sent FROM sst_incidents WHERE id = ?")
+                 .get(id).furat_sent, 0);
+});
+
+test("un accidente ya reportado no se vuelve a reportar encima", async () => {
+  // Un segundo reporte del mismo hecho no reemplaza al primero: si hubo
+  // corrección, va con la ARL. Sobreescribir la referencia borraría el número
+  // con el que se demuestra el reporte que sí se hizo en plazo.
+  const id = await accidente("2026-11-18");
+  await call("POST", `/sst/incidents/${id}/furat`, { reference: "ARL-PRIMERO" });
+  const otra = await call("POST", `/sst/incidents/${id}/furat`, { reference: "ARL-SEGUNDO" });
+  assert.equal(otra.status, 409);
+  assert.equal(otra.body.error, "YA_REPORTADO");
+  assert.equal(db.prepare("SELECT furat_reference FROM sst_incidents WHERE id = ?")
+                 .get(id).furat_reference, "ARL-PRIMERO");
+});
+
+test("lo que falta por reportar se puede consultar, del más viejo primero", async () => {
+  // La pregunta de quien tiene que ponerse al día, que no se podía hacer.
+  const viejo = await accidente("2026-10-01");
+  const nuevo = await accidente("2026-12-01");
+
+  const r = await call("GET", "/sst/furat/pendientes");
+  assert.equal(r.status, 200);
+  const ids = r.body.pendientes.map(p => p.id);
+  assert.ok(ids.includes(viejo) && ids.includes(nuevo));
+  assert.ok(ids.indexOf(viejo) < ids.indexOf(nuevo),
+    "el más viejo va primero: es el que más urge");
+
+  // Y trae los días corridos para ordenar por urgencia.
+  const delViejo = r.body.pendientes.find(p => p.id === viejo);
+  assert.ok(delViejo.dias_corridos > 0);
+
+  // Y DICE que son corridos y no hábiles. El plazo legal son dos días HÁBILES,
+  // y este sistema no tiene calendario de festivos: afirmar una fecha de
+  // vencimiento sería afirmar un plazo que no se puede calcular, y hacia el
+  // lado peligroso —diría que venció cuando todavía quedaba—.
+  assert.match(delViejo.nota, /HÁBILES/);
+  assert.match(delViejo.nota, /calendario de festivos/);
+
+  // Un reportado sale de la lista.
+  await call("POST", `/sst/incidents/${viejo}/furat`, { reference: "ARL-YA" });
+  const r2 = await call("GET", "/sst/furat/pendientes");
+  assert.ok(!r2.body.pendientes.map(p => p.id).includes(viejo));
+});
+
+test("reportar un «incidente» en FURAT se registra, pero avisa", async () => {
+  // El FURAT es el Formato Único de Reporte de ACCIDENTE de trabajo: un
+  // incidente sin lesión no se reporta ahí. Se avisa en vez de bloquear porque
+  // el alcance exacto es regulatorio y no tengo la norma a la vista; bloquear
+  // por una regla que no puedo citar sería peor.
+  const id = await accidente("2026-11-10", "INCIDENTE");
+  const r = await call("POST", `/sst/incidents/${id}/furat`, { reference: "ARL-INC" });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.match(r.body.aviso, /ACCIDENTE de trabajo/);
+  assert.equal(db.prepare("SELECT furat_sent FROM sst_incidents WHERE id = ?")
+                 .get(id).furat_sent, 1, "se registra igual: el envío ocurrió");
+
+  // Y un incidente no aparece en los pendientes, porque no es reportable.
+  const otro = await accidente("2026-11-11", "INCIDENTE");
+  const p = await call("GET", "/sst/furat/pendientes");
+  assert.ok(!p.body.pendientes.map(x => x.id).includes(otro));
+});
+
+test("la bitácora del FURAT guarda la referencia y NO los datos de la persona", async () => {
+  const id = await accidente("2026-11-05");
+  await call("POST", `/sst/incidents/${id}/furat`, { reference: "ARL-BITACORA-1" });
+
+  const fila = db.prepare(`SELECT details FROM audit_log
+    WHERE action = 'SST_FURAT_REPORTADO' ORDER BY id DESC LIMIT 1`).get();
+  assert.ok(fila);
+  const texto = String(fila.details || "");
+  assert.match(texto, /ARL-BITACORA-1/,
+    "la referencia sí: es con lo que se demuestra ante un inspector");
+  for (const dato of [DOCUMENTO, "1098765432", "Restrepo"]) {
+    assert.ok(!texto.includes(dato),
+      `la bitácora guardó un dato personal de la persona lesionada: ${dato}`);
+  }
+});

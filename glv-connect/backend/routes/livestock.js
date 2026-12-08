@@ -66,9 +66,50 @@ router.get("/route-requirements", requirePerm(M, "VER"), guard((req, res) => {
 // ─── Aptitud y alistamiento ──────────────────────────────────────────────────
 // Trece puntos de alistamiento, siete de ellos bloqueantes. No embarca el
 // lote al que le falte uno de esos siete.
-router.post("/fitness", requirePerm(M, "VER"), guard((req, res) => {
-  const r = ah.assessFitness({ ...req.body, userId: req.user?.id });
-  if (r.ok) audit(req, "LOTE_APTITUD", "animal_lots", req.body?.lotId, null);
+// ─── GOS-52 · La aptitud pasa de VER a APROBAR, y queda registrada ──────────
+//
+// DOS DEFECTOS, Y EL SEGUNDO SOLO IMPORTA POR EL PRIMERO
+//
+// 1. El dictamen no se guardaba. `vet_inspections` existe con las columnas
+//    exactas que `assessFitness` calcula, y la función no persistía nada: el
+//    dictamen que decide si un lote embarca se calculaba, se devolvía y se
+//    olvidaba. Si mañana un animal llega enfermo al destino, no hay forma de
+//    mostrar qué dijo el veterinario antes de embarcar ni quién lo dijo.
+//
+// 2. La puerta era `VER`. Para un acto que decide si un lote embarca. Cualquier
+//    usuario con lectura del módulo producía un dictamen veterinario.
+//
+// Mientras nada se guardaba, el segundo defecto no dejaba rastro. Al persistir,
+// pasa a ser una vulnerabilidad de verdad: un dictamen firmado por quien no
+// podía dictaminar, en la base, con nombre y apellido. Así que los dos se
+// arreglan juntos; persistir primero y guardar después habría CREADO el agujero.
+//
+// `APROBAR` no lo elegí yo: `GANADO_VETERINARIA` —«un veterinario puede
+// certificar si el super usuario le da la función», como dice la prueba del eje
+// aditivo— es la única función del sistema que concede `livestock.APROBAR`. El
+// verbo ya estaba declarado para esto.
+//
+// Es la misma observación que GOS-24 hizo en evidencia visual: «revisar una
+// evidencia y resolver una discrepancia de conteo son decisiones, no ediciones.
+// Quien cuenta no es quien declara que el conteo está bien».
+router.post("/fitness", requirePerm(M, "APROBAR"), guard((req, res) => {
+  const b = req.body || {};
+  const r = ah.assessFitness({
+    lotId: b.lotId ?? b.lot_id,
+    assessments: b.assessments,
+    // La identidad del veterinario sale del usuario autenticado, NO del cuerpo.
+    // Es la lección de GOS-38 con las firmas de SST: pasar el nombre desde el
+    // cuerpo dejaba que cualquiera firmara con el nombre de otro.
+    userId: req.user?.id,
+    inspectionKind: b.inspection_kind ?? b.inspectionKind ?? null,
+    licenseNumber: b.license_number ?? b.licenseNumber ?? null,
+    location: b.location ?? null,
+  });
+  if (r.ok) {
+    audit(req, "LOTE_APTITUD", "vet_inspections", r.inspection_id ?? null,
+      { lot_id: b.lotId ?? b.lot_id, verdict: r.verdict,
+        inspeccionados: r.inspected, no_aptos: r.unfit });
+  }
   send(res, r);
 }));
 

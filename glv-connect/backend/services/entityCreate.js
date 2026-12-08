@@ -340,8 +340,19 @@ function createIssue(b = {}, userId = null) {
     if (e) return e;
   }
 
+  // GOS-52 · `planned_kg` se pide ACÁ, en la consulta que ya existía.
+  //
+  // Mi primera versión agregaba una segunda consulta al mismo despacho más
+  // abajo, y el detector de deuda de alcance heredado la contó como una fuga
+  // nueva: subía de 63 a 64. Tenía razón —es una consulta más sobre una tabla
+  // hija— y además era redundante: la fila ya estaba leída.
+  //
+  // Una columna más en la consulta que ya se hace no agrega deuda ni un viaje
+  // a la base. El trinquete me hizo escribir mejor código, que es para lo que
+  // está.
   const d = db.prepare(
-    "SELECT id, delivered_at, state FROM ct_dispatches WHERE id = ?").get(b.dispatch_id);
+    "SELECT id, delivered_at, state, planned_kg FROM ct_dispatches WHERE id = ?")
+    .get(b.dispatch_id);
   if (!d) return { ok: false, error: "DESPACHO_NO_EXISTE", dispatch_id: b.dispatch_id };
 
   // ─── GOS-42 · La fecha de entrega es un HECHO del sistema, no un campo ────
@@ -411,17 +422,100 @@ function createIssue(b = {}, userId = null) {
     }
   }
 
+  // ─── GOS-52 · La evaluación del reclamo SE GUARDA ──────────────────────────
+  //
+  // EL DEFECTO
+  //
+  // `ct_delivery_issues` tiene `protest_deadline`, `within_deadline`,
+  // `tolerance_kg` y `excess_kg`: los cuatro campos exactos que
+  // `controlTower.evaluateIssue` calcula. Y este INSERT ponía doce columnas, sin
+  // ninguna de esas cuatro.
+  //
+  // O sea que `GET /control-tower/issues` devolvía siempre `protest_deadline`
+  // y `within_deadline` en `null`, y la única puerta al cálculo
+  // —`POST /issues/evaluate`— no la llamaba ningún panel del frontend.
+  //
+  // El arreglo del defecto 34 calculaba la respuesta correcta y la respuesta no
+  // se guardaba nunca en el expediente al que pertenece.
+  //
+  // POR QUÉ IMPORTA
+  //
+  // El plazo del artículo 1028 del Código de Comercio son tres días desde la
+  // entrega —el mismo día si la avería es notoria—. Pasado eso, el reclamo al
+  // transportador se pierde. Si el plazo no queda escrito en la novedad, nadie
+  // puede ordenar la lista por «lo que se vence primero», que es justamente la
+  // pregunta que hace quien tiene que reclamar.
+  //
+  // POR QUÉ SE GUARDA EL CÁLCULO Y NO SOLO LOS INSUMOS
+  //
+  // Guardar solo las fechas y recalcular al leer parece más limpio, y acá no
+  // sirve: el plazo depende de la ley vigente el día de la entrega. Si mañana
+  // cambia el artículo 1028, recalcular reescribiría la historia de los
+  // reclamos viejos. El plazo que se guarda es el que regía cuando se evaluó.
+  // Es la misma razón por la que los documentos de este sistema guardan su
+  // `payload_hash_algo`.
+  //
+  // LO QUE PUEDE QUEDAR EN NULL, Y NO ES UN OLVIDO
+  //
+  // `tolerance_kg` y `excess_kg` necesitan el porcentaje de tolerancia pactado,
+  // que NO está guardado en el despacho: vive en el tiquete de báscula, que es
+  // otro módulo, y en el contrato. Si quien registra la novedad no lo aporta,
+  // los dos quedan en null y se avisa. Inventar una tolerancia sería inventar
+  // una cláusula contractual.
+  const tolPct = b.tolerance_pct ?? b.tolerancePct ?? null;
+
+  const evaluacion = CT.evaluateIssue({
+    deliveredAt: deliveredAt,
+    detectedAt: b.detected_at,
+    notorious: !!b.notorious,
+    quantityKg: b.quantity_kg,
+    tolerancePct: tolPct,
+    plannedKg: d?.planned_kg ?? null,
+  });
+
   const code = nextCode("ct_delivery_issues", "issue_code", "NOV");
   const info = insertar("ct_delivery_issues", {
     issue_code: code, dispatch_id: b.dispatch_id, issue_type: b.issue_type,
     notorious: b.notorious ? 1 : 0, detected_at: b.detected_at,
     delivered_at: deliveredAt, quantity_kg: b.quantity_kg,
     estimated_value: b.estimated_value, responsible: b.responsible,
-    evidence: b.evidence, status: "ABIERTA", created_by: userId });
+    evidence: b.evidence, status: "ABIERTA", created_by: userId,
+    protest_deadline: evaluacion.protest_deadline,
+    // `within_deadline` puede ser `null` a propósito: con las fechas
+    // incoherentes no se sabe, y guardar `0` diría «fuera de plazo», que es
+    // otra afirmación. En SQLite el booleano va como 1/0.
+    within_deadline: evaluacion.within_deadline === null
+      ? null : (evaluacion.within_deadline ? 1 : 0),
+    tolerance_kg: evaluacion.tolerance_kg,
+    excess_kg: evaluacion.excess_kg });
 
-  const avisos = [avisoEntrega, avisoNotoria].filter(Boolean);
+  // POR QUÉ NO HAY AVISO CUANDO FALTA LA TOLERANCIA, Y ME LO ENSEÑÓ UNA PRUEBA
+  //
+  // Mi primera versión avisaba «no se aportó el porcentaje de tolerancia» en
+  // toda novedad con peso. Rompió la prueba «REPARADO: si coinciden no avisa de
+  // nada», cuyo comentario dice: «La mitad que importa: un aviso que sale
+  // siempre se aprende a ignorar».
+  //
+  // Y tenía razón, por una razón que no había visto: la tolerancia pactada NO
+  // se guarda en ninguna parte del sistema —vive en el tiquete de báscula, que
+  // es otro módulo, y en el contrato—, así que ese aviso saldría SIEMPRE.
+  // Siempre. Y el canal de avisos de esta misma respuesta lleva el de fechas
+  // incoherentes, que es el que hace perder un reclamo. Llenarlo de ruido es
+  // apagar el que importa.
+  //
+  // El dato se devuelve como campo —`tolerancia_pactada`— para que la pantalla
+  // lo muestre donde corresponde, y el hueco de fondo queda como PREGUNTA PARA
+  // EL DUEÑO: ¿dónde se registra la tolerancia de merma pactada con cada
+  // cliente o transportador? Mientras no haya respuesta, `tolerance_kg` y
+  // `excess_kg` quedan en null, que es la verdad, y no en un número inventado.
+  const avisos = [avisoEntrega, avisoNotoria, evaluacion.warning].filter(Boolean);
+
   return { ok: true, id: info.lastInsertRowid, issue_code: code,
            delivered_at: deliveredAt,
+           protest_deadline: evaluacion.protest_deadline,
+           within_deadline: evaluacion.within_deadline,
+           claimable: evaluacion.claimable,
+           tolerancia_pactada: tolPct,
            ...(avisos.length ? { aviso: avisos.join(" "), avisos } : {}) };
 }
 
