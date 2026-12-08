@@ -292,3 +292,58 @@ test("el evento y el avance del despacho viven o mueren juntos", () => {
   assert.equal(db.prepare("SELECT state FROM ct_dispatches WHERE id = ?").get(d).state,
     "ASIGNADO");
 });
+
+// ─── GOS-80 · El pesaje de un despacho ajeno ────────────────────────────────
+
+test("no se registra tara ni destara sobre el despacho de otra empresa", async () => {
+  // EL DEFECTO, QUE NO ERA DE LA CONSULTA SINO DEL LLAMADOR
+  //
+  // `recordWeights` SÍ acota —`WHERE id = ? AND ${a.sql}`— pero la ruta la
+  // llamaba sin `userId`, y `filtroDeUsuario(undefined)` devuelve `1=1` a
+  // propósito. El filtro estaba escrito y sin alimentar.
+  //
+  // Medido antes del arreglo, contra un despacho de otra empresa:
+  //   sin userId          -> { ok: true, net_kg: 36000 }   escribió el pesaje
+  //   con el userId real  -> { ok: false, DISPATCH_NOT_FOUND }
+  //
+  // El peso neto es lo que va a la remesa y lo que decide el faltante que se
+  // le reclama a un transportador.
+  const dAjeno = despacho(BETO);
+
+  const r = await call("POST", `/control-tower/dispatches/${dAjeno}/weights`, ANA,
+    { tareKg: 15000, grossKg: 51000 });
+
+  assert.notEqual(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.error, "DISPATCH_NOT_FOUND");
+
+  // Y el despacho ajeno quedó sin pesos: ni tara, ni bruto, ni neto.
+  const fila = db.prepare(
+    "SELECT tare_kg, gross_kg, net_kg FROM ct_dispatches WHERE id = ?").get(dAjeno);
+  assert.equal(fila.tare_kg, null);
+  assert.equal(fila.gross_kg, null);
+  assert.equal(fila.net_kg, null);
+});
+
+test("y su dueña sí lo pesa", async () => {
+  // Acotar no es apagar: el caso legítimo tiene que seguir funcionando.
+  const d = despacho(BETO);
+  const r = await call("POST", `/control-tower/dispatches/${d}/weights`, BETO,
+    { tareKg: 15000, grossKg: 51000 });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.net_kg, 36000);
+});
+
+test("el cuerpo de la petición NO puede elegir con qué empresa se acota", async () => {
+  // La segunda mitad del defecto: la ruta esparcía `...req.body` en un
+  // servicio que recibe identidad, así que un `userId` en el cuerpo entraba
+  // como la identidad con la que se acota. Hoy los campos se nombran y la
+  // identidad sale de la sesión.
+  const dAjeno = despacho(BETO);
+
+  const r = await call("POST", `/control-tower/dispatches/${dAjeno}/weights`, ANA,
+    { tareKg: 15000, grossKg: 51000, userId: BETO.id });
+
+  assert.notEqual(r.status, 200,
+    "el cuerpo eligió la empresa de Beto y el pesaje entró");
+  assert.equal(r.body.error, "DISPATCH_NOT_FOUND");
+});

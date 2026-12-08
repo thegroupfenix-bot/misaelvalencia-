@@ -171,7 +171,52 @@ router.post("/dispatches/:id/transition", requirePerm(M, "EDITAR"), guard((req, 
 // ─── Tara y destara ──────────────────────────────────────────────────────────
 // El neto siempre es bruto menos tara, sin importar en qué orden se pesó.
 router.post("/dispatches/:id/weights", requirePerm(M, "EDITAR"), guard((req, res) => {
-  const r = ct.recordWeights({ ...req.body, dispatchId: Number(req.params.id) });
+  // ─── GOS-80 · El filtro de empresa estaba PUESTO Y SIN ALIMENTAR ──────────
+  //
+  // EL DEFECTO, PROBADO
+  //
+  // Esta línea era `ct.recordWeights({ ...req.body, dispatchId })`, sin
+  // `userId`. `recordWeights` SÍ acota —`WHERE id = ? AND ${a.sql}`— pero su
+  // filtro sale de `filtroDeUsuario(userId)`, y sin `userId` ese ayudante
+  // devuelve `1=1` a propósito, para que una llamada interna sin usuario no se
+  // quede sin datos.
+  //
+  // O sea: el filtro estaba escrito, se leía bien, y no filtraba nada. Medido
+  // con un despacho de otra empresa:
+  //
+  //   sin userId          -> { ok: true, net_kg: 36000 }   escribió el pesaje
+  //   con el userId real  -> { ok: false, DISPATCH_NOT_FOUND }
+  //
+  // Cualquiera con `control-tower.EDITAR` podía registrar tara y destara sobre
+  // el despacho de otra empresa del grupo. El peso neto es lo que va a la
+  // remesa y lo que decide el faltante que se le reclama a un transportador.
+  //
+  // Y POR QUÉ NO SE ESPARCE EL CUERPO
+  //
+  // `{ ...req.body }` metía en el servicio cualquier campo que mandara el
+  // cliente, `userId` incluido: con el cuerpo se podía ELEGIR la empresa con
+  // la que se acota. Los campos se nombran, y la identidad sale de la sesión y
+  // nunca del cuerpo. Es la lección de GOS-38 con las firmas.
+  //
+  // La detectora de fugas no podía ver esto: la consulta menciona su filtro.
+  // Lo que faltaba estaba en el llamador, y por eso GOS-80 agrega una
+  // detectora que mira los llamadores.
+  // Los nombres se dejan EXACTAMENTE como estaban: `tareKg` y `grossKg`, sin
+  // aceptar además la forma con guion bajo.
+  //
+  // Mi primera versión agregó `b.tareKg ?? b.tare_kg` «de paso», y una prueba
+  // la rechazó: hay una que FIJA la inconsistencia de las dos convenciones de
+  // cuerpo entre módulos —el defecto 19 de la auditoría— y aceptar las dos acá
+  // la habría cambiado de un lado solo, que es empeorar la inconsistencia en
+  // vez de resolverla. Esa convención se decide para todo el sistema a la vez,
+  // y no en el commit de otra cosa.
+  const b = req.body || {};
+  const r = ct.recordWeights({
+    dispatchId: Number(req.params.id),
+    tareKg: b.tareKg,
+    grossKg: b.grossKg,
+    userId: req.user.id,
+  });
   if (r.ok) audit(req, "CT_PESAJE", "ct_dispatches", req.params.id,
                   { tare: req.body?.tareKg, gross: req.body?.grossKg, net: r.net_kg });
   send(res, r);

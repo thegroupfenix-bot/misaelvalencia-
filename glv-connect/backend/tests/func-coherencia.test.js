@@ -40,6 +40,22 @@ const ADMIN = H.seed("coh_admin", "SUPER_ADMIN");
 const DIR   = H.seed("coh_dir",   "DIRECTOR");
 const CFO   = H.seed("coh_cfo",   "CFO");
 
+// GOS-80 · El despacho nace con su EMPRESA, como el del sistema.
+//
+// Cuatro pruebas de este archivo sembraban despachos con SQL crudo sin
+// `organization_id`. Pasaban porque la ruta del pesaje no pasaba el usuario al
+// servicio, así que el filtro de empresa quedaba inerte: el arnés y el defecto
+// se tapaban el uno al otro. Al alimentar el filtro, estas pruebas mostraron
+// que sembraban filas que el sistema no puede crear.
+function sembrarDespacho(columnas, valores = []) {
+  const org = db.prepare("SELECT organization_id FROM users WHERE id = ?")
+    .get(ADMIN.id)?.organization_id ?? null;
+  const cols = `${columnas}, organization_id`;
+  const marcas = [...valores, org].map(() => "?").join(",");
+  return db.prepare(`INSERT INTO ct_dispatches (${cols}) VALUES (${marcas})`)
+    .run(...valores, org).lastInsertRowid;
+}
+
 function resolucion() {
   const ex = db.prepare("SELECT id FROM fe_resolutions WHERE prefix = 'COH'").get();
   if (ex) return ex.id;
@@ -208,8 +224,7 @@ describe("el peso neto de la báscula es el mismo en todas partes", () => {
     await call("POST", `/port-ops/tickets/${tq.body.id}/close`,
       { token: ADMIN.token, body: { weight_kg: 47_000 } });    // neto 32 000
 
-    const despacho = db.prepare(`INSERT INTO ct_dispatches (dispatch_code, planned_kg)
-      VALUES ('DSP-COH-1', 32000)`).run().lastInsertRowid;
+    const despacho = sembrarDespacho("dispatch_code, planned_kg", ["DSP-COH-1", 32000]);
     const pesos = await call("POST", `/control-tower/dispatches/${despacho}/weights`,
       { token: ADMIN.token, body: { tareKg: 15_000, grossKg: 51_000 } });  // neto 36 000
     assert.notEqual(pesos.status, 200,
@@ -217,8 +232,7 @@ describe("el peso neto de la báscula es el mismo en todas partes", () => {
   });
 
   test("hoy los dos netos conviven sin que nada los compare", async () => {
-    const despacho = db.prepare(`INSERT INTO ct_dispatches (dispatch_code, planned_kg)
-      VALUES ('DSP-COH-2', 32000)`).run().lastInsertRowid;
+    const despacho = sembrarDespacho("dispatch_code, planned_kg", ["DSP-COH-2", 32000]);
     const pesos = await call("POST", `/control-tower/dispatches/${despacho}/weights`,
       { token: ADMIN.token, body: { tareKg: 15_000, grossKg: 51_000 } });
     assert.equal(pesos.status, 200);
@@ -372,8 +386,8 @@ describe("lo que produce cada módulo aparece en el expediente", () => {
     // El esquema de la columna vertebral añadió `ct_dispatches.operation_id`
     // justamente para esto, y el listado lo filtra. Pero NINGÚN endpoint
     // escribe esa columna, así que el filtro no devuelve nunca nada.
-    const despacho = db.prepare(`INSERT INTO ct_dispatches (dispatch_code, client_name)
-      VALUES ('DSP-COH-EXP', 'Expediente SAS')`).run().lastInsertRowid;
+    const despacho = sembrarDespacho("dispatch_code, client_name",
+                                     ["DSP-COH-EXP", "Expediente SAS"]);
     await call("POST", `/operations-spine/${opId}/link`, { token: DIR.token,
       body: { moduleCode: "control-tower", entity: "ct_dispatches", entityId: despacho } });
 
@@ -576,8 +590,7 @@ describe("la convención del cuerpo de la petición es la misma en todos los mó
     assert.equal(enTarifas.status, 400);
     assert.equal(enTarifas.body.error, "TARIFF_REQUIRED");
 
-    const despacho = db.prepare(`INSERT INTO ct_dispatches (dispatch_code)
-      VALUES ('DSP-COH-CONV')`).run().lastInsertRowid;
+    const despacho = sembrarDespacho("dispatch_code", ["DSP-COH-CONV"]);
     const enTorre = await call("POST", `/control-tower/dispatches/${despacho}/weights`,
       { token: ADMIN.token, body: { tareKg: 15_000, grossKg: 47_000 } });
     assert.equal(enTorre.status, 200, "la torre de control sí usa camelCase");
