@@ -372,6 +372,41 @@ router.get("/", verListaCli, (req, res) => {
 // es permiso.
 const verCli = requirePermOrLevel("clients", "VER", 65);
 
+// ─── GOS-79 · El cliente que mira SU PROPIO expediente ──────────────────────
+//
+// EL DEFECTO: PODÍA SUBIR Y NO PODÍA VER
+//
+// `POST /:id/documents/upload` tenía escrita a mano la excepción del cliente
+// propio, así que un cliente SÍ podía subir documentos a su expediente. Pero
+// `GET /:id/documents` y `GET /:id/documents/:docId/url` estaban guardadas con
+// `verCli` —permiso interno, nivel 65—, que ningún cliente alcanza.
+//
+// O sea: subía un documento y no lo volvía a ver nunca. Y peor, el portal
+// EXIGE el identificador de un documento para pedir el cambio de razón social
+// —`POST /client-portal/name-change-requests` lo valida contra
+// `client_documents`—, y la única forma de conocer ese identificador era la
+// respuesta de la subida. Recargar la página dejaba el trámite imposible.
+//
+// Un permiso asimétrico —escribir sí, leer no— no es una política: es un
+// descuido. Que un cliente lea el documento que él mismo subió a su propio
+// expediente no es una decisión de negocio, y por eso no hay que preguntarla.
+//
+// POR QUÉ ES UNA FUNCIÓN CON NOMBRE Y NO UNA TERCERA COPIA
+//
+// La excepción estaba escrita a mano en un sitio y hacían falta en tres. Tres
+// copias de la misma regla es exactamente cómo apareció la asimetría que esto
+// cierra: alguien puso la excepción donde la necesitaba y no donde faltaba.
+function esSuPropioExpediente(req) {
+  return (req.user.role === "CLIENT" || req.user.role === "SUPPLIER") &&
+         Number(req.user.linked_client_id) === Number(req.params.id);
+}
+
+// El cliente propio pasa; cualquier otro necesita el permiso interno.
+function verCliOPropio(req, res, next) {
+  if (esSuPropioExpediente(req)) return next();
+  return verCli(req, res, next);
+}
+
 // ─── GOS-69 · Las cinco guardas que esperaban la columna `resource` ─────────
 //
 // La cola de trabajo las anotó como «se quedan en el eje de nivel» por una
@@ -1240,7 +1275,7 @@ const docUpload = multer({
 });
 
 // ─── GET /clients/:id/documents (COMPLIANCE 65+) ─────────────────────────────
-router.get("/:id/documents", verCli, (req, res) => {
+router.get("/:id/documents", verCliOPropio, (req, res) => {
   try {
     const docs = db.prepare(`
       SELECT d.*, u.name AS uploaded_by_name
@@ -1258,8 +1293,10 @@ router.get("/:id/documents", verCli, (req, res) => {
 
 // ─── POST /clients/:id/documents/upload (COMPLIANCE 65+) ─────────────────────
 router.post("/:id/documents/upload", (req, res, next) => {
-  const ownClient = (req.user.role === "CLIENT" || req.user.role === "SUPPLIER") && Number(req.user.linked_client_id) === Number(req.params.id);
-  if (!ownClient && (ROLE_LEVEL[req.user.role] || 0) < 65) return res.status(403).json({ error: "Acceso denegado" });
+  // GOS-79 · La misma excepción que el listado y la descarga, con su nombre.
+  // Estaba escrita a mano solo acá, y por eso el cliente podía subir y no ver.
+  if (esSuPropioExpediente(req)) return next();
+  if ((ROLE_LEVEL[req.user.role] || 0) < 65) return res.status(403).json({ error: "Acceso denegado" });
   next();
 }, docUpload.single("file"), async (req, res) => {
   try {
@@ -1336,7 +1373,7 @@ router.delete("/:id/documents/:docId", anularCli, async (req, res) => {
 });
 
 // ─── GET /clients/:id/documents/:docId/url (COMPLIANCE 65+) ──────────────────
-router.get("/:id/documents/:docId/url", verCli, async (req, res) => {
+router.get("/:id/documents/:docId/url", verCliOPropio, async (req, res) => {
   try {
     const doc = db.prepare(
       "SELECT * FROM client_documents WHERE id = ? AND client_id = ? AND status = 'ACTIVE'"

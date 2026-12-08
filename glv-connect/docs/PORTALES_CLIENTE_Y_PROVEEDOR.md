@@ -69,14 +69,41 @@ No hay canal general de mensajes ni notificaciones hacia el cliente.
 
 ---
 
-## 3 · Documentos: el cliente los VE, no los SUBE
+## 3 · Documentos — CORREGIDO el 2026-12-08 (GOS-79)
 
-`clients.js` tiene el expediente documental completo —`GET /:id/documents`,
-`POST /:id/documents/upload`, borrado, URL firmada, catálogo de tipos y
-categorías— pero **esas rutas son internas**, con permisos de personal
-(`verCli`, `anularCli`). El cliente no tiene por dónde subir nada.
+**Lo que escribí acá primero era falso en las dos direcciones**, y lo dejo
+escrito porque equivocarse al auditar es peor que no auditar: dije que «el
+cliente los VE, no los SUBE», y era al revés.
 
-`documents.js` sí lo deja **ver** lo suyo.
+Medido en el código:
+
+| Ruta | ¿Podía el cliente? |
+|---|---|
+| `POST /clients/:id/documents/upload` | **SÍ**: la excepción del cliente propio estaba escrita a mano ahí |
+| `GET /clients/:id/documents` | **NO**: guardada con `verCli`, nivel 65 |
+| `GET /clients/:id/documents/:docId/url` | **NO**: igual |
+
+O sea: **subía un documento y no lo volvía a ver nunca.** Un permiso asimétrico
+—escribir sí, leer no— no es una política, es un descuido.
+
+**Y tenía una consecuencia peor.** El portal EXIGE el identificador de un
+documento para pedir el cambio de razón social: `POST
+/client-portal/name-change-requests` valida `evidence_document_id` contra
+`client_documents`. La única forma de conocer ese identificador era la
+respuesta de la subida, así que **recargar la página dejaba el trámite
+imposible**. El único canal de dos vías que existía estaba roto por esto.
+
+**Cerrado en GOS-79.** La excepción pasó a una función con nombre
+—`esSuPropioExpediente`— y se aplica a las tres rutas. Estaba escrita a mano en
+una y hacían falta en tres, que es exactamente cómo apareció la asimetría:
+alguien la puso donde la necesitaba y no donde faltaba.
+
+La frontera se conserva y está fijada en pruebas: un cliente **no** ve el
+expediente de otro, y un usuario sin vínculo no ve ninguno.
+
+`documents.js` ya lo dejaba ver los documentos de operación cuyo `client_id` es
+el suyo, que es otra cosa: esos son los documentos de la operación, no su
+expediente.
 
 ---
 
@@ -212,10 +239,9 @@ En orden, y todo sobre lo que ya existe:
 1. **Que el proveedor tenga cuenta y que su código sea su usuario**, con el
    mismo patrón del cliente: contraseña aleatoria, enlace de un solo uso,
    nunca una contraseña temporal. Necesita la pregunta 2 y la 5.
-2. **Que el cliente pueda SUBIR documentos a su propio expediente**, reusando
-   el catálogo de tipos que ya existe, con el mismo patrón de «el cliente
-   aporta, alguien aprueba» que ya usa el cambio de razón social. Esto no
-   necesita ninguna respuesta: el canal y el catálogo ya están.
+2. ~~Que el cliente pueda SUBIR documentos a su propio expediente.~~
+   **HECHO en GOS-79, y no era lo que yo creía:** ya podía subir; lo que no
+   podía era VER lo subido. Ver §3.
 3. **Que el cliente vea el ESTADO de su despacho y de su visita al puerto**,
    sin cifras de flete hasta que la pregunta 1 se conteste. El estado es un
    hecho suyo; el costo es una decisión.
