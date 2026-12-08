@@ -837,4 +837,75 @@ test("las deudas se pueden consultar: quién debe qué", async () => {
   assert.match(d.body.nota, /NO descuentos de nómina/);
 });
 
+
+// ─── GOS-90/91 · El informe a recursos humanos y a seguridad ───────────────
+//
+// > «Debe generar informe a recursos humanos y seguridad hasta pasar a
+// >  descargos, y agregar justificación en novedad si no fue autorizada.»
+//
+// GOS-90 dejó el informe construido y DICIENDO que no llegaba, porque las dos
+// áreas no existían en el catálogo de cargos. El dueño contestó «sí, crea las
+// áreas», y GOS-91 las creó. Esta prueba mide el camino COMPLETO: rechazar por
+// HTTP y ver el aviso en el buzón de cada jefe, no la función aislada.
+
+test("rechazar sin autorización informa al jefe de RH y al de seguridad", async () => {
+  // Alguien tiene que ocupar los cargos: el área existe, pero un cargo vacío
+  // no recibe nada. Esa diferencia la distingue el servicio y queda probada.
+  const org = db.prepare("SELECT organization_id FROM users WHERE id = ?")
+    .get(ADMIN.id)?.organization_id ?? null;
+  const cargoDe = (code) => db.prepare(
+    "SELECT id FROM positions WHERE code = ?").get(code).id;
+  const ocupar = (nombre, code, rol) => {
+    const u = `cj_${nombre}`;
+    db.prepare(`INSERT OR IGNORE INTO users
+      (username,password,role,name,email,active,organization_id,position_id)
+      VALUES (?,'x',?,?,?,1,?,?)`)
+      .run(u, rol, nombre, `${u}@t.local`, org, cargoDe(code));
+    return db.prepare("SELECT id FROM users WHERE username = ?").get(u).id;
+  };
+  const dirRh = ocupar("dir_rh_e2e", "DIRECTOR_RECURSOS_HUMANOS", "DIRECTIVO");
+  const jefeSeg = ocupar("jefe_seg_e2e", "JEFE_SEGURIDAD", "AGENTE");
+
+  const f = abrirFondo(1000000);
+  const g = await call("POST", "/cash-documents", AGENTE,
+                       gastoDeCampo(f.id, { amount: 180000 }));
+  await call("POST", `/cash-documents/${g.body.id}/present`, AGENTE);
+
+  const r = await call("POST", `/cash-documents/${g.body.id}/reject`, ADMIN,
+    { reason: "No pidió autorización al jefe de área", sin_autorizacion: true });
+
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  // Ya NO debe venir el aviso de que el informe no llegó.
+  assert.equal(r.body.aviso_informe, undefined,
+    `el informe sigue sin llegar: ${r.body.aviso_informe}`);
+  assert.ok(r.body.informe, "la respuesta no dice a quién se informó");
+
+  for (const [area, quien] of [["RECURSOS_HUMANOS", dirRh], ["SEGURIDAD", jefeSeg]]) {
+    assert.ok(r.body.informe[area].notificados.some(n => n.id === quien),
+      `el jefe de ${area} no fue informado: ${JSON.stringify(r.body.informe[area])}`);
+
+    const buzon = db.prepare(
+      `SELECT title, body FROM authority_notices
+        WHERE user_id = ? AND notice_kind = 'CAJA_GASTO_SIN_AUTORIZACION'`).get(quien);
+    assert.ok(buzon, `no quedó el aviso en el buzón del jefe de ${area}`);
+    // El cuerpo lleva lo que hace falta para actuar: monto, motivo, y que el
+    // cobro es un acto aparte del descuento de nómina.
+    assert.match(buzon.body, /180000/);
+    assert.match(buzon.body, /No pidió autorización/);
+    assert.match(buzon.body, /autorización escrita del trabajador/);
+  }
+});
+
+test("si el cargo existe pero nadie lo ocupa, el rechazo lo DICE", async () => {
+  // El área existe —GOS-91 la creó— pero un cargo vacío no recibe nada. Son
+  // dos problemas distintos y se arreglan distinto: uno es crear el área, el
+  // otro asignar a alguien. El servicio los distingue.
+  const av = require("../services/avisos");
+  const r = av.avisarAlArea({ areaCode: "SEGURIDAD", organizationId: 999999,
+    kind: "X", title: "t", body: "b" });
+  assert.deepEqual(r.notificados, []);
+  assert.equal(r.motivo, "AREA_SIN_JEFE",
+    "el área existe, así que el motivo no puede ser que no exista");
+});
+
 });

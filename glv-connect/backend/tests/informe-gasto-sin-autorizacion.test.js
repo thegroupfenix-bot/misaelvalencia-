@@ -43,12 +43,60 @@ function usuario(nombre, cargoId, rol, org = ORG) {
 
 // ─── Lo que el catálogo NO tiene, medido ───────────────────────────────────
 
-test("el catálogo de cargos no trae recursos humanos ni seguridad", () => {
-  // Es la medición que sostiene la decisión de no inventarlas. Si algún día
-  // existen, esta prueba falla y hay que quitar el aviso de «no llegó».
-  assert.equal(avisos.areaExiste("RECURSOS_HUMANOS"), false,
-    "si ya existe el área, quite el aviso de que el informe no llega");
-  assert.equal(avisos.areaExiste("SEGURIDAD"), false);
+test("el catálogo trae recursos humanos y seguridad, y el informe llega", () => {
+  // GOS-91 · ESTA PRUEBA SE DIO VUELTA, Y ES COMO TENÍA QUE PASAR.
+  //
+  // Ayer afirmaba lo contrario: que las dos áreas NO existían. Era una
+  // medición honesta —el catálogo tenía siete áreas y ninguna era esta— y
+  // llevaba escrita su propia instrucción: «si algún día existen, esta prueba
+  // falla y hay que quitar el aviso de que no llegó».
+  //
+  // El dueño contestó «sí, crea las áreas», se crearon, y la prueba falló
+  // exactamente como estaba previsto. No se borró: se invirtió, que es lo que
+  // deja constancia de que la decisión se tomó y cuándo.
+  assert.equal(avisos.areaExiste("RECURSOS_HUMANOS"), true);
+  assert.equal(avisos.areaExiste("SEGURIDAD"), true);
+});
+
+test("el jefe de cada área nueva recibe el informe del gasto sin autorización", () => {
+  // Es lo que la respuesta 23 pedía y lo que ayer no llegaba a nadie.
+  //
+  // Y no hace falta nivel alto para recibirlo: `jefesDelArea` elige el nivel
+  // MÁS ALTO DENTRO DEL ÁREA, así que el jefe de seguridad lo recibe aunque su
+  // rol sea AGENTE —es el más alto de su área porque es el único—. Por eso el
+  // cargo se creó conservador: el nivel del rol es una concesión de acceso, y
+  // otorgar de más por comodidad es un defecto.
+  const cargoRh = db.prepare(
+    "SELECT id FROM positions WHERE code = 'DIRECTOR_RECURSOS_HUMANOS'").get().id;
+  const cargoSeg = db.prepare(
+    "SELECT id FROM positions WHERE code = 'JEFE_SEGURIDAD'").get().id;
+
+  const dirRh = usuario("dir_rh", cargoRh, "DIRECTIVO");
+  const jefeSeg = usuario("jefe_seg", cargoSeg, "AGENTE");
+
+  for (const [area, esperado] of [["RECURSOS_HUMANOS", dirRh],
+                                  ["SEGURIDAD", jefeSeg]]) {
+    const r = avisos.avisarAlArea({ areaCode: area, organizationId: ORG,
+      kind: "CAJA_GASTO_SIN_AUTORIZACION",
+      title: "Gasto sin autorización", body: "cuerpo" });
+    assert.ok(r.notificados.some(n => n.id === esperado),
+      `el informe no llegó al jefe de ${area}: ${JSON.stringify(r)}`);
+    assert.equal(r.motivo, undefined, "ya no debería haber motivo de fallo");
+  }
+});
+
+test("el analista de recursos humanos NO recibe el informe: lo recibe su jefe", () => {
+  // El área tiene dos cargos de niveles distintos, y el informe disciplinario
+  // va al jefe. Es la misma regla de la respuesta 3: contabilidad le confirma
+  // al JEFE del área, y este decide si lo comparte con su personal.
+  const cargoAnalista = db.prepare(
+    "SELECT id FROM positions WHERE code = 'ANALISTA_RECURSOS_HUMANOS'").get().id;
+  const analista = usuario("analista_rh", cargoAnalista, "AGENTE");
+
+  const ids = avisos.jefesDelArea("RECURSOS_HUMANOS", ORG).map(u => u.id);
+  assert.ok(!ids.includes(analista),
+    "el analista no es jefe del área: el informe va a su jefe, que decide si " +
+    "lo comparte");
 });
 
 // ─── El ayudante compartido ────────────────────────────────────────────────

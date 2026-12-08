@@ -2627,6 +2627,63 @@ safeAlter("ALTER TABLE users ADD COLUMN last_login TEXT");
     ["OFICIAL_CUMPLIMIENTO","Oficial de Cumplimiento","Verificación KYC y debida diligencia","COMPLIANCE","CUMPLIMIENTO"],
     ["AUDITOR_INTERNO","Auditor Interno","Auditoría de procesos y controles","AUDIT","CUMPLIMIENTO"],
     ["GESTOR_CONTENIDO","Gestor de Contenido","Administración de activos digitales","MEDIA_MANAGER","MEDIA"],
+    // ─── GOS-91 · RECURSOS HUMANOS Y SEGURIDAD ──────────────────────────────
+    //
+    // El dueño: «Sí, crea las áreas de recursos humanos y seguridad.»
+    //
+    // POR QUÉ HACÍAN FALTA
+    //
+    // Su respuesta 23 pide informe a esas dos áreas cuando un gasto de caja
+    // menor se rechaza por falta de autorización. GOS-90 dejó el informe
+    // construido y DICIENDO que no llegaba a nadie, porque el catálogo tenía
+    // DIRECCION, COMERCIAL, OPERACIONES, FINANZAS, CUMPLIMIENTO, MEDIA y
+    // SANIDAD, y ninguna de las dos.
+    //
+    // Un área existe en este sistema cuando algún CARGO la declara: `area` es
+    // una columna de `positions`, no una tabla. Así que crear el área es crear
+    // su cargo.
+    //
+    // ─── EL NIVEL DEL ROL ES UNA CONCESIÓN, Y POR ESO VA CONSERVADOR ────────
+    //
+    // `default_role` decide qué puede hacer quien ocupe el cargo, porque
+    // `requirePermOrLevel(módulo, acción, N)` deja pasar por nivel. Poner
+    // DIRECTOR —75— le abriría de entrada casi todas las puertas del sistema a
+    // dos funciones que todavía no tienen módulos propios, y otorgar de más es
+    // un defecto, no una comodidad.
+    //
+    // Y hay un detalle que lo vuelve innecesario: `jefesDelArea` elige el nivel
+    // MÁS ALTO DENTRO DE SU ÁREA, no un nivel absoluto. Así que el informe le
+    // llega al jefe de recursos humanos aunque su nivel sea bajo: es el más
+    // alto de su área porque es el único.
+    //
+    // Entonces el nivel se elige por lo que cada uno NECESITA HOY:
+    //
+    //   Recursos Humanos  DIRECTIVO (75). Es el único de los dos que sí
+    //                     necesita nivel: el directorio de usuarios —el módulo
+    //                     `usuarios`— está en 75, y administrar a la gente es
+    //                     su trabajo. Sin eso el cargo no podría hacer lo
+    //                     único que ya tiene módulo.
+    //
+    //   Seguridad         AGENTE (40). Su trabajo en este sistema es verificar
+    //                     —estudio de seguridad del despacho, control BASC— y
+    //                     recibir el informe disciplinario. Nada de eso exige
+    //                     nivel alto, y lo que haga falta se concede por el eje
+    //                     de FUNCIONES, que es para lo que existe: así queda
+    //                     escrito qué se le dio y por qué, en vez de venir
+    //                     regalado con el cargo.
+    //
+    // Los dos son cargos BASE y el propio comentario de esta siembra lo dice:
+    // «editables desde la interfaz». Si el dueño quiere otro nivel, se cambia
+    // ahí sin tocar código.
+    ["DIRECTOR_RECURSOS_HUMANOS","Director de Recursos Humanos",
+     "Administración del personal, descargos y novedades laborales",
+     "DIRECTIVO","RECURSOS_HUMANOS"],
+    ["ANALISTA_RECURSOS_HUMANOS","Analista de Recursos Humanos",
+     "Hojas de vida, contratos y soportes del personal",
+     "AGENTE","RECURSOS_HUMANOS"],
+    ["JEFE_SEGURIDAD","Jefe de Seguridad",
+     "Estudio de seguridad, control de acceso y BASC",
+     "AGENTE","SEGURIDAD"],
   ].forEach(r => insPos.run(...r)))();
 }
 

@@ -425,6 +425,36 @@ confirma su recepción**, que es un tercer hecho que hoy no se registra.
 
 ---
 
+## 23b · Las áreas de recursos humanos y seguridad — CONTESTADO
+
+> «Sí, crea las áreas de recursos humanos y seguridad.»   (2026-12-08)
+
+**Aplicado en GOS-91.** Un área existe en este sistema cuando algún CARGO la
+declara —`area` es una columna de `positions`, no una tabla— así que crear el
+área fue crear su cargo:
+
+| Cargo | Área | Rol |
+|---|---|---|
+| Director de Recursos Humanos | `RECURSOS_HUMANOS` | `DIRECTIVO` (75) |
+| Analista de Recursos Humanos | `RECURSOS_HUMANOS` | `AGENTE` (40) |
+| Jefe de Seguridad | `SEGURIDAD` | `AGENTE` (40) |
+
+**Por qué los niveles van conservadores, y es una decisión técnica que difiere
+de lo cómodo:** el rol del cargo es una **concesión de acceso** —el sistema deja
+pasar por nivel— así que poner director a las dos les abriría de entrada casi
+todas las puertas a dos funciones que todavía no tienen módulos propios.
+
+Y hay un detalle que lo vuelve innecesario: el jefe del área se deriva del
+**nivel más alto dentro de su área**, no de un nivel absoluto. El informe le
+llega al jefe de seguridad aunque su rol sea el más bajo del sistema, porque es
+el más alto de su área: es el único.
+
+Recursos humanos sí recibió nivel 75, y por una razón concreta: el **directorio
+de usuarios** está en 75 y administrar a la gente es su trabajo.
+
+Los tres son cargos **base y editables desde la interfaz**, así que el nivel se
+cambia ahí sin tocar código.
+
 ## Lo que queda abierto, y es poco
 
 1. ~~¿«GLV Services SAS» o «GLV Services Export SAS»?~~ **CONTESTADO
