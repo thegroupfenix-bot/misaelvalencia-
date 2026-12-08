@@ -289,9 +289,18 @@ describe("volver atrás y reenviar el mismo formulario", () => {
       .run(otra).lastInsertRowid;
 
     // La otra organización ya tiene un despacho abierto con esta placa hoy.
+    //
+    // GOS-82 · El despacho ajeno lleva SU EMPRESA, y sin eso esta prueba no
+    // probaba nada. Sembrado con `organization_id` nulo, ese despacho no
+    // coincide con NINGÚN filtro de empresa —ni con el de su propia
+    // organización—, así que el aviso de placa duplicada no aparecía por una
+    // razón que no es la que la prueba afirma. Habría pasado igual con el
+    // acote roto.
     db.prepare(`INSERT INTO ct_dispatches
-      (dispatch_code, carrier_name, vehicle_plate, origin, destination, state, created_by)
-      VALUES ('DSP-AJENO-1','Transportes Ajenos','CRUZ01','A','B','CREADO',?)`).run(ajeno);
+      (dispatch_code, carrier_name, vehicle_plate, origin, destination, state,
+       created_by, organization_id)
+      VALUES ('DSP-AJENO-1','Transportes Ajenos','CRUZ01','A','B','CREADO',?,?)`)
+      .run(ajeno, otra);
 
     const mio = await call("POST", "/control-tower/dispatches", { token: ADMIN.token, body: {
       carrier_name: "Transportes Mios", vehicle_plate: "CRUZ01",

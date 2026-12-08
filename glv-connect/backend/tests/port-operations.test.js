@@ -183,11 +183,40 @@ test("cerrar un tiquete inexistente devuelve error claro", () => {
 
 // ─── Transición sobre datos reales ───────────────────────────────────────────
 
+// ─── GOS-82 · La visita nace con su EMPRESA, y se transiciona CON usuario ───
+//
+// Estas pruebas sembraban la visita sin `organization_id` y llamaban
+// `ops.transition(id, estado, null)`, o sea con el usuario en nulo. Eso deja
+// el filtro de empresa en `1=1` —conducta documentada para las llamadas
+// internas— así que pasaban, y medían bien la máquina de estados, pero por un
+// camino que producción NO recorre: `routes/portOps.js` pasa `req.user.id`.
+//
+// Una prueba que ejercita un camino que el sistema no usa no protege ese
+// camino. Y acá importa doble, porque GOS-74 hizo que el evento se deshaga si
+// el UPDATE filtrado no toca ninguna fila: sin usuario, esa guarda nunca se
+// ejercitaba.
+const OPERARIO = (() => {
+  const org = db.prepare("SELECT id FROM organizations WHERE code='GLV'").get().id;
+  const ya = db.prepare("SELECT id FROM users WHERE username='po_operario'").get();
+  if (ya) return ya.id;
+  return db.prepare(`INSERT INTO users
+    (username, password, role, name, email, active, organization_id)
+    VALUES ('po_operario','x','SUPER_ADMIN','po_operario','po@t.glv',1,?)`)
+    .run(org).lastInsertRowid;
+})();
+
+function visitaDe(columnas, valores = []) {
+  const org = db.prepare("SELECT organization_id FROM users WHERE id = ?")
+    .get(OPERARIO)?.organization_id ?? null;
+  return db.prepare(`INSERT INTO truck_visits (${columnas}, organization_id)
+    VALUES (${[...valores, org].map(() => "?").join(",")})`)
+    .run(...valores, org).lastInsertRowid;
+}
+
 test("la transición registra el evento y marca la hora", () => {
-  const v = db.prepare(`INSERT INTO truck_visits (visit_number, vehicle_id, state)
-                        VALUES (?, NULL, 'CITADO')`).run(ops.nextNumber("VISITA", "SPRB"));
-  const id = v.lastInsertRowid;
-  const r = ops.transition(id, "EN_FILA", null, "llegó a fila");
+  const id = visitaDe("visit_number, vehicle_id, state",
+                      [ops.nextNumber("VISITA", "SPRB"), null, "CITADO"]);
+  const r = ops.transition(id, "EN_FILA", OPERARIO, "llegó a fila");
   assert.equal(r.ok, true);
   const row = db.prepare("SELECT state, arrival_at FROM truck_visits WHERE id = ?").get(id);
   assert.equal(row.state, "EN_FILA");
@@ -198,17 +227,16 @@ test("la transición registra el evento y marca la hora", () => {
 });
 
 test("una transición inválida no cambia el estado", () => {
-  const v = db.prepare(`INSERT INTO truck_visits (visit_number, state) VALUES (?, 'CITADO')`)
-    .run(ops.nextNumber("VISITA", "SPRB"));
-  const id = v.lastInsertRowid;
-  const r = ops.transition(id, "SALIDO", null);
+  const id = visitaDe("visit_number, state",
+                      [ops.nextNumber("VISITA", "SPRB"), "CITADO"]);
+  const r = ops.transition(id, "SALIDO", OPERARIO);
   assert.equal(r.ok, false);
   assert.equal(r.error, "INVALID_TRANSITION");
   assert.equal(db.prepare("SELECT state FROM truck_visits WHERE id = ?").get(id).state, "CITADO");
 });
 
 test("transicionar una visita inexistente devuelve error", () => {
-  assert.equal(ops.transition(999999, "EN_FILA", null).error, "VISIT_NOT_FOUND");
+  assert.equal(ops.transition(999999, "EN_FILA", OPERARIO).error, "VISIT_NOT_FOUND");
 });
 
 // ─── Tiempos del ciclo ───────────────────────────────────────────────────────

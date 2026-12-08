@@ -399,11 +399,27 @@ test("un flete en cero se rechaza", () => {
 
 // ─── Anticipos ───────────────────────────────────────────────────────────────
 
+// GOS-82 · El anticipo nace con su EMPRESA, y las pruebas lo consultan CON
+// usuario, que es como lo hace la ruta.
+//
+// Sembraba sin `organization_id` y las pruebas llamaban
+// `ct.advanceBalance(id)` sin usuario, así que el filtro quedaba en `1=1`.
+// Pasaban, y medían la aritmética correctamente, pero por un camino que
+// producción no recorre: desde GOS-73 la ruta pasa `req.user.id`.
+//
+// Una prueba que ejercita un camino que el sistema no usa no protege ese
+// camino. Es la misma lección que los cuatro arneses de GOS-80 y GOS-81, y la
+// diferencia es que acá no había un defecto detrás: solo una prueba midiendo
+// menos de lo que creía.
 function mkAdvance(value, settled = []) {
+  const org = db.prepare("SELECT organization_id FROM users WHERE id = ?")
+    .get(USUARIO_PRUEBA)?.organization_id ?? null;
   const id = db.prepare(`INSERT INTO ct_advances
-    (advance_code, carrier_name, freight_value, advance_value, status, disbursed_at)
-    VALUES (?,?,?,?,'DESEMBOLSADO',datetime('now'))`)
-    .run(`ANT-${++seq}`, "Transportes del Caribe", value * 2, value).lastInsertRowid;
+    (advance_code, carrier_name, freight_value, advance_value, status, disbursed_at,
+     created_by, organization_id)
+    VALUES (?,?,?,?,'DESEMBOLSADO',datetime('now'),?,?)`)
+    .run(`ANT-${++seq}`, "Transportes del Caribe", value * 2, value,
+         USUARIO_PRUEBA, org).lastInsertRowid;
   const ins = db.prepare(`INSERT INTO ct_advance_settlements (advance_id, evidence_ref, value)
     VALUES (?,?,?)`);
   settled.forEach((v, i) => ins.run(id, `soporte-${i}.pdf`, v));
@@ -411,31 +427,31 @@ function mkAdvance(value, settled = []) {
 }
 
 test("el saldo del anticipo resta lo legalizado", () => {
-  const b = ct.advanceBalance(mkAdvance(1000000, [400000, 300000]));
+  const b = ct.advanceBalance(mkAdvance(1000000, [400000, 300000]), USUARIO_PRUEBA);
   assert.equal(b.settled_value, 700000);
   assert.equal(b.pending, 300000);
   assert.equal(b.fully_settled, false);
 });
 
 test("un anticipo totalmente legalizado se marca como tal", () => {
-  const b = ct.advanceBalance(mkAdvance(500000, [500000]));
+  const b = ct.advanceBalance(mkAdvance(500000, [500000]), USUARIO_PRUEBA);
   assert.equal(b.pending, 0);
   assert.equal(b.fully_settled, true);
 });
 
 test("un anticipo sin legalizar queda entero pendiente", () => {
-  const b = ct.advanceBalance(mkAdvance(800000));
+  const b = ct.advanceBalance(mkAdvance(800000), USUARIO_PRUEBA);
   assert.equal(b.settled_value, 0);
   assert.equal(b.pending, 800000);
 });
 
 test("un anticipo inexistente no tiene saldo", () => {
-  assert.equal(ct.advanceBalance(999999), null);
+  assert.equal(ct.advanceBalance(999999, USUARIO_PRUEBA), null);
 });
 
 test("el consolidado agrupa por transportadora", () => {
   mkAdvance(1000000, [200000]);
-  const r = ct.advancesByCarrier();
+  const r = ct.advancesByCarrier(USUARIO_PRUEBA);
   const c = r.find(x => x.carrier === "Transportes del Caribe");
   assert.ok(c);
   assert.ok(c.advances >= 1);
@@ -443,14 +459,14 @@ test("el consolidado agrupa por transportadora", () => {
 });
 
 test("el consolidado ordena por saldo pendiente", () => {
-  const r = ct.advancesByCarrier();
+  const r = ct.advancesByCarrier(USUARIO_PRUEBA);
   for (let i = 1; i < r.length; i++) assert.ok(r[i - 1].pending >= r[i].pending);
 });
 
 test("un anticipo viejo sin legalizar se reporta como vencido", () => {
   const id = mkAdvance(900000);
   db.prepare("UPDATE ct_advances SET disbursed_at = datetime('now','-70 days') WHERE id = ?").run(id);
-  const c = ct.advancesByCarrier().find(x => x.carrier === "Transportes del Caribe");
+  const c = ct.advancesByCarrier(USUARIO_PRUEBA).find(x => x.carrier === "Transportes del Caribe");
   assert.ok(c.overdue_60 >= 900000);
 });
 
