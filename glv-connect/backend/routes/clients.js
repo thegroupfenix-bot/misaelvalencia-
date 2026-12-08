@@ -685,7 +685,58 @@ router.patch("/:id/kyc-status", aprobarKyc, async (req, res) => {
         if (portalEmail) {
           const username = String(fullClient.glv_code || fullClient.glv_code_permanent || "").toLowerCase();
           if (!username) throw new Error("CLIENT_PORTAL_USERNAME_MISSING");
-          const existingUser = db.prepare("SELECT id FROM users WHERE username=?").get(username);
+          // ─── GOS-78 · Una cuenta que ya existe NO se re-apunta en silencio ──
+          //
+          // EL DEFECTO
+          //
+          // Era `SELECT id FROM users WHERE username=?` y, si había fila,
+          // `UPDATE users SET linked_client_id=?, role='CLIENT', email=?`. O
+          // sea: si el nombre de usuario ya existía, se le cambiaba el cliente
+          // vinculado y el CORREO, sin mirar de quién era esa cuenta.
+          //
+          // CÓMO SE LLEGA A QUE EXISTA
+          //
+          // El nombre de usuario sale de `glv_code || glv_code_permanent`, y
+          // esos son DOS espacios de nombres distintos sin garantía de
+          // unicidad entre ellos:
+          //
+          //   `glv_code`           lo manda el formulario web en el cuerpo de
+          //                        `POST /clients/kyc`, y NO tiene índice único.
+          //   `glv_code_permanent` lo acuña esta misma transacción con la
+          //                        secuencia, y SÍ tiene índice único.
+          //
+          // Un `glv_code` del formulario igual a un `glv_code_permanent` ya
+          // acuñado —y el formato es predecible— produce el mismo nombre de
+          // usuario. Entonces el cliente legítimo PERDÍA su portal y su correo
+          // quedaba reemplazado por el del otro expediente: con ese correo se
+          // pide el enlace de contraseña, así que es la cuenta entera.
+          //
+          // No es alcanzable desde fuera: `POST /clients/kyc` exige el secreto
+          // del puente, de 32 caracteres o más. Es alcanzable por COLISIÓN
+          // entre los dos espacios de nombres, y el daño no lo hace la
+          // colisión sino cómo se atendía.
+          //
+          // LO QUE SE CONSERVA
+          //
+          // El caso legítimo de esta rama es reactivar al MISMO cliente: su
+          // cuenta ya existe y hay que volver a habilitarla. Eso sigue igual.
+          // Lo que se detiene es tomar la cuenta de OTRO expediente.
+          const existingUser = db.prepare(
+            "SELECT id, role, linked_client_id FROM users WHERE username=?").get(username);
+          if (existingUser && existingUser.linked_client_id !== client.id) {
+            // Se lanza para que la transacción entera se revierta: el cliente
+            // conserva su estado anterior en lugar de quedar activado con una
+            // cuenta de portal que no es suya. El mensaje dice qué hacer,
+            // porque quien lo recibe es cumplimiento y no un programador.
+            throw new Error(
+              `CLIENT_PORTAL_USERNAME_EN_USO: el usuario de portal "${username}" ` +
+              `ya pertenece a ${existingUser.linked_client_id == null
+                ? `una cuenta interna con rol ${existingUser.role}`
+                : `el cliente ${existingUser.linked_client_id}`}. ` +
+              `El código de este expediente colisiona con uno ya asignado: ` +
+              `corrija el código antes de activarlo. No se reasigna la cuenta ` +
+              `existente, porque eso le quitaría el portal y el correo a su dueño.`);
+          }
           if (existingUser) {
             db.prepare("UPDATE users SET linked_client_id=?, role='CLIENT', email=?, active=1 WHERE id=?")
               .run(client.id, portalEmail.toLowerCase(), existingUser.id);
@@ -765,6 +816,37 @@ router.patch("/:id/kyc-status", aprobarKyc, async (req, res) => {
     res.json({ ...db.prepare("SELECT * FROM clients WHERE id = ?").get(req.params.id), portal_invitation: portalInvitation });
   } catch (e) {
     console.error("[PATCH /clients/:id/kyc-status]", e.message);
+
+    // ─── GOS-78 · Un choque de estado no es un fallo del servidor ────────────
+    //
+    // El 500 genérico dice «inténtelo de nuevo o contacte a soporte», y para
+    // estos dos casos eso es justo lo contrario de lo que hay que hacer:
+    // reintentar NO va a funcionar nunca, porque lo que falla es el código del
+    // expediente y no el servidor.
+    //
+    // Es 409 y no 400 por la misma razón que el defecto 56: la petición es
+    // válida y el documento existe; lo que impide la acción es el estado en
+    // que están los datos. Y el detalle viaja, porque quien lo lee es
+    // cumplimiento y necesita saber qué corregir.
+    // `CLIENT_PORTAL_USERNAME_MISSING` está mapeado pero HOY ES CÓDIGO MUERTO:
+    // la activación acuña el código permanente cuando falta, así que después
+    // de ese paso el usuario nunca está vacío. Lo descubrí escribiendo la
+    // prueba, que esperaba un 409 y recibió un 200. Se conserva el mapeo
+    // porque no cuesta nada y queda correcto si la acuñación cambia, pero no
+    // es un camino vivo y no hay que leerlo como tal.
+    const choques = {
+      CLIENT_PORTAL_USERNAME_EN_USO: "CLIENT_PORTAL_USERNAME_EN_USO",
+      CLIENT_PORTAL_USERNAME_MISSING: "CLIENT_PORTAL_USERNAME_MISSING",
+    };
+    const codigo = Object.keys(choques).find(c => e.message.startsWith(c));
+    if (codigo) {
+      return res.status(409).json({ ok: false, error: codigo,
+        detail: codigo === "CLIENT_PORTAL_USERNAME_MISSING"
+          ? "Este expediente no tiene código GLV, y el código es el usuario del " +
+            "portal. No se puede activar sin él: asígnele el código antes de activarlo."
+          : e.message.slice(codigo.length + 2) });
+    }
+
     res.status(500).json({ error: "Error actualizando el estado KYC. Inténtelo de nuevo o contacte a soporte." });
   }
 });

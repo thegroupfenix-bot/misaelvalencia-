@@ -266,6 +266,46 @@ try { db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_clients_glv_code_perm ON cl
 
 // ─── clients GOS / KYC extension (Sprint 1) ──────────────────────────────────
 safeAlter("ALTER TABLE clients ADD COLUMN glv_code TEXT");
+
+// ─── GOS-78 · `glv_code` no tenía índice único, y es el usuario del portal ───
+//
+// `glv_code_permanent` lo tiene desde la Phase 0 de arriba. `glv_code` no, y de
+// los dos es el que llega del FORMULARIO WEB en el cuerpo de
+// `POST /clients/kyc`. El usuario del portal del cliente sale de
+// `glv_code || glv_code_permanent`, así que dos expedientes con el mismo
+// `glv_code` producen el mismo usuario de portal.
+//
+// POR QUÉ SE CREA CONDICIONADO Y NO A SECAS
+//
+// Si una base que ya está en uso tuviera códigos repetidos, un
+// `CREATE UNIQUE INDEX` a secas haría que la aplicación NO ARRANQUE, y dejar
+// el sistema caído es peor que el defecto que esto cierra. Así que primero se
+// mide: si hay repetidos no se crea el índice y se dice cuáles, para que
+// alguien los corrija y el índice entre en el arranque siguiente.
+//
+// El `WHERE ... IS NOT NULL` es necesario: un cliente creado desde la pantalla
+// interna —`POST /clients`— no recibe `glv_code`, así que hay y habrá muchos
+// nulos legítimos, y en SQLite varios nulos no violan un índice único de todas
+// formas. Se escribe explícito para que se lea la intención.
+try {
+  const repetidos = db.prepare(`
+    SELECT glv_code, COUNT(*) n FROM clients
+     WHERE glv_code IS NOT NULL AND glv_code != ''
+     GROUP BY glv_code HAVING n > 1`).all();
+  if (repetidos.length) {
+    console.error(
+      `[DB] AVISO: ${repetidos.length} código(s) glv_code repetido(s) en clients, ` +
+      `así que NO se creó el índice único. Dos expedientes con el mismo código ` +
+      `producen el mismo usuario de portal. Códigos: ` +
+      repetidos.map(r => `${r.glv_code} (${r.n})`).join(", "));
+  } else {
+    db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_clients_glv_code " +
+            "ON clients(glv_code) WHERE glv_code IS NOT NULL AND glv_code != ''");
+  }
+} catch (e) {
+  console.error(`[DB] AVISO: no se pudo crear idx_clients_glv_code: ${e.message}`);
+}
+
 safeAlter("ALTER TABLE clients ADD COLUMN lead_status TEXT DEFAULT 'UNASSIGNED'");
 safeAlter("ALTER TABLE clients ADD COLUMN kyc_status TEXT DEFAULT 'PRE_REGISTRATION'");
 safeAlter("ALTER TABLE clients ADD COLUMN registration_source TEXT DEFAULT 'MANUAL'");
