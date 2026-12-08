@@ -225,10 +225,34 @@ router.get("/settlements/list", requirePerm(M, "VER"), (req, res) => {
   const rows = db.prepare(
     `SELECT * FROM tariff_settlements WHERE ${a.sql}
       ORDER BY id DESC LIMIT 100`).all(...a.params);
-  return ok(res, { settlements: rows.map(s => ({
-    ...s, lines: db.prepare(
-      "SELECT * FROM tariff_settlement_lines WHERE settlement_id = ? ORDER BY sequence").all(s.id),
-  })) });
+  return ok(res, { settlements: rows.map(s => {
+    // GOS-98 · Los totales por moneda viajan CON la liquidación. Antes esta
+    // consulta repetía `total_amount` —el de la moneda de la tarifa— y no
+    // mencionaba los renglones en otra moneda, así que el informe heredaba la
+    // misma pérdida que el registro.
+    // El filtro de empresa va EN ESTA consulta y no se hereda de la de arriba,
+    // aunque la fila ya venga de una consulta acotada. Lo pidió la detectora de
+    // alcance heredado y tiene razón: un razonamiento que vive cien líneas más
+    // arriba se podrá romper el día que alguien mueva este bloque a una función
+    // propia, y entonces los totales de la liquidación de otra empresa saldrían
+    // sin que nada avise. El filtro se deriva junto a la consulta.
+    const t = filtro(req, "ts");
+    const totals = db.prepare(`SELECT tst.currency, tst.amount, tst.is_base
+      FROM tariff_settlement_totals tst
+      JOIN tariff_settlements ts ON ts.id = tst.settlement_id
+      WHERE tst.settlement_id = ? AND ${t.sql}
+      ORDER BY tst.is_base DESC, tst.currency`).all(s.id, ...t.params);
+    return {
+      ...s,
+      totals_by_currency: Object.fromEntries(totals.map(t => [t.currency, t.amount])),
+      // Se deriva de lo GUARDADO y no se vuelve a calcular: si alguna vez el
+      // cálculo cambia, esta consulta tiene que seguir contando lo que se
+      // liquidó ese día.
+      mixed_currency: totals.length > 1 ? totals.map(t => t.currency) : null,
+      lines: db.prepare(
+        "SELECT * FROM tariff_settlement_lines WHERE settlement_id = ? ORDER BY sequence").all(s.id),
+    };
+  }) });
 });
 
 router.post("/settlements", requirePerm(M, "CREAR"), (req, res) => {
@@ -252,15 +276,62 @@ router.post("/settlements", requirePerm(M, "CREAR"), (req, res) => {
         b.entry_date ?? null, b.exit_date ?? null, r.storage_days,
         r.total, r.currency, pt.snapshot(Number(b.tariff_id)), req.user.id,
         organizacionDe(req));
+      // GOS-98 · Defecto 16 · El total de cada moneda, pegado al INSERT del
+      // padre: estas filas son de la liquidación que se acaba de crear tres
+      // líneas arriba con `organizacionDe(req)`, y su id sale de
+      // `lastInsertRowid`, no del cliente. El motivo largo —por qué esta tabla
+      // existe y qué se perdía sin ella— está en su esquema, y por qué el
+      // comentario es corto, en db/schema/portTariffs.js.
+      const insT = db.prepare(`INSERT INTO tariff_settlement_totals
+        (settlement_id, currency, amount, is_base) VALUES (?,?,?,?)`);
+      for (const [moneda, importe] of Object.entries(r.totals_by_currency || {})) {
+        insT.run(ins.lastInsertRowid, moneda, importe, moneda === r.currency ? 1 : 0);
+      }
+
       const insL = db.prepare(`INSERT INTO tariff_settlement_lines
         (settlement_id, sequence, service_code, concept, detail, quantity, uom,
          rate_value, rate_type, amount, currency) VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
       r.lines.forEach(l => insL.run(ins.lastInsertRowid, l.sequence, l.service_code,
         l.concept, l.detail, l.quantity, l.uom, l.rate_value, l.rate_type, l.amount, l.currency));
+
+      // ─── GOS-98 · DEFECTO 16 · EL TOTAL DE CADA MONEDA SE GUARDA ─────────
+      //
+      // El servicio ya hacía bien lo difícil: sumaba por moneda, devolvía
+      // `totals_by_currency` y marcaba `mixed_currency`, con su comentario
+      // escrito —«un total que mezcla dólares y pesos no es un total»—. Esta
+      // ruta DESCARTABA las dos cosas y guardaba solo `r.total`, que es el
+      // total de la moneda de la tarifa.
+      //
+      // Lo que eso costaba, medido por la auditoría: una tarifa en USD con un
+      // renglón de porteo en COP deja la fila diciendo 1.840 USD, y el millón
+      // doscientos mil pesos del porteo DESAPARECE del registro. La consulta
+      // de liquidaciones repetía ese total sin mencionar el renglón en pesos.
+      //
+      // Es el defecto 26 de la auditoría en su forma más cara: un cálculo
+      // correcto que nadie guarda. Y acá lo que no se guarda es plata.
+      //
+      // Se guardan TODAS las monedas, la de la tarifa incluida. Incluirla
+      // cuesta una fila y hace que la tabla responda sola la pregunta «cuánto
+      // se liquidó en cada moneda» sin que nadie tenga que acordarse de sumar
+      // `total_amount` por aparte.
       return ins.lastInsertRowid;
     })();
-    audit(req, "TARIFF_SETTLEMENT", "tariff_settlement", id, { code, total: r.total });
-    return ok(res, { id, settlement_code: code, total: r.total, currency: r.currency, lines: r.lines });
+    audit(req, "TARIFF_SETTLEMENT", "tariff_settlement", id, { code, total: r.total,
+      totals_by_currency: r.totals_by_currency, mixed_currency: r.mixed_currency });
+    // `totals_by_currency` y `mixed_currency` viajan en la respuesta, no solo a
+    // la base: quien liquida tiene que ver en el momento que esta liquidación
+    // tiene renglones en otra moneda, porque `total` no responde por ellos.
+    return ok(res, { id, settlement_code: code, total: r.total, currency: r.currency,
+      totals_by_currency: r.totals_by_currency,
+      mixed_currency: r.mixed_currency,
+      aviso: r.mixed_currency
+        ? `Esta liquidación tiene renglones en ${r.mixed_currency.join(" y ")}. ` +
+          `El total de cabecera (${r.total} ${r.currency}) responde SOLO por ` +
+          `${r.currency}: los totales de cada moneda quedaron guardados aparte y ` +
+          `vienen en totals_by_currency. Para cobrarla hace falta decidir si se ` +
+          `factura en cada moneda o se convierte con una tasa.`
+        : undefined,
+      lines: r.lines });
   } catch (e) {
     console.error("[POST /tariffs/settlements]", e.message);
     return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });

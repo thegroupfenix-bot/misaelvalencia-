@@ -289,8 +289,11 @@ describe("la liquidación portuaria guarda lo que calculó", () => {
     }
   });
 
-  test("una liquidación con renglones en dos monedas debería guardar las dos",
-       { skip: "defecto 16 del informe" }, async () => {
+  // GOS-98 · ESTA PRUEBA DEJA DE ESTAR SALTADA.
+  //
+  // Estaba marcada `skip: "defecto 16 del informe"` y describía el
+  // comportamiento deseado. El defecto está cerrado, así que la prueba corre.
+  test("una liquidación con renglones en dos monedas guarda LOS DOS totales", async () => {
     const t = db.prepare("SELECT id, currency FROM tariffs WHERE status = 'VIGENTE' LIMIT 1").get();
     db.prepare(`INSERT INTO tariff_items
       (tariff_id, service_code, name, rate_type, rate_value, uom, currency)
@@ -300,17 +303,56 @@ describe("la liquidación portuaria guarda lo que calculó", () => {
       const r = await call("POST", "/tariffs/settlements", { token: CFO.token, body: {
         tariff_id: t.id, quantity_t: 100, cif_value: 500_000,
         entry_date: "2026-04-01", exit_date: "2026-04-03" }});
-      const fila = db.prepare("SELECT * FROM tariff_settlements WHERE id = ?").get(r.body.id);
-      // La liquidación tiene renglones en pesos y en dólares; el registro
-      // debería dejar constancia de los dos totales.
-      assert.ok(fila.totals_by_currency || fila.total_cop,
-        "la liquidación guardada no deja rastro del total en la otra moneda");
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+
+      // Los totales quedan en una tabla hija y no en una columna JSON: un total
+      // por moneda es un dato que se consulta y se suma, y en JSON habría que
+      // parsearlo en SQL.
+      const totales = db.prepare(`SELECT currency, amount, is_base
+        FROM tariff_settlement_totals WHERE settlement_id = ?
+        ORDER BY currency`).all(r.body.id);
+      assert.equal(totales.length, 2,
+        `la liquidación tiene renglones en dos monedas y guardó ${totales.length} total(es): ` +
+        JSON.stringify(totales));
+
+      const cop = totales.find(x => x.currency === "COP");
+      assert.ok(cop, "el total en pesos tiene que estar guardado");
+      // 100 t × 12.000 = 1.200.000. Es la cifra exacta que antes desaparecía.
+      assert.equal(cop.amount, 1_200_000);
+      assert.equal(cop.is_base, 0, "el peso no es la moneda de esta tarifa");
+
+      const base = totales.find(x => x.is_base === 1);
+      assert.ok(base, "la moneda de la tarifa también se guarda, y marcada");
+      assert.equal(base.currency, t.currency);
+
+      // La cabecera no cambió: `total_amount` sigue siendo el total de la
+      // moneda de la tarifa, que es lo que ya usan la pantalla y los informes.
+      // Lo que cambió es que ya no es lo ÚNICO que se guarda.
+      const fila = db.prepare("SELECT total_amount, currency FROM tariff_settlements WHERE id = ?")
+                     .get(r.body.id);
+      assert.equal(fila.currency, t.currency);
+      assert.equal(fila.total_amount, base.amount);
+
+      // Y quien liquida se entera EN EL MOMENTO, no al revisar el informe.
+      assert.deepEqual([...(r.body.mixed_currency || [])].sort(), ["COP", t.currency].sort());
+      assert.match(r.body.aviso, /responde SOLO por/);
+
+      // El listado tampoco lo esconde ya.
+      const lista = await call("GET", "/tariffs/settlements/list", { token: CFO.token });
+      const vista = lista.body.settlements.find(x => x.id === r.body.id);
+      assert.equal(vista.totals_by_currency.COP, 1_200_000);
+      assert.ok(vista.mixed_currency.includes("COP"));
     } finally {
       db.prepare("DELETE FROM tariff_items WHERE service_code = 'PORTEO_MIXTO'").run();
     }
   });
 
-  test("hoy el total guardado ignora en silencio los renglones de la otra moneda", async () => {
+  test("GOS-98: el total de cabecera sigue siendo el de la tarifa, pero ya no en silencio", async () => {
+    // Esta prueba fijaba el comportamiento de ENTONCES: «hoy el total guardado
+    // ignora en silencio los renglones de la otra moneda». La mitad del
+    // enunciado que sigue viva es que el total de cabecera responde solo por la
+    // moneda de la tarifa —eso no cambió y no debía cambiar—. La que murió es
+    // «en silencio».
     const t = db.prepare("SELECT id, currency FROM tariffs WHERE status = 'VIGENTE' LIMIT 1").get();
     db.prepare(`INSERT INTO tariff_items
       (tariff_id, service_code, name, rate_type, rate_value, uom, currency)
@@ -336,7 +378,11 @@ describe("la liquidación portuaria guarda lo que calculó", () => {
       const lista = await call("GET", "/tariffs/settlements/list", { token: CFO.token });
       const s = lista.body.settlements.find(x => x.id === r.body.id);
       assert.equal(s.total_amount, fila.total_amount);
-      assert.equal(s.totals_by_currency, undefined);
+      // ANTES: `assert.equal(s.totals_by_currency, undefined)` — la pérdida
+      // fijada como comportamiento. Ahora el listado SÍ trae los dos totales,
+      // y el renglón de pesos que desaparecía está ahí.
+      assert.equal(s.totals_by_currency.COP, 1_200_000);
+      assert.ok(s.mixed_currency.includes("COP"));
     } finally {
       db.prepare("DELETE FROM tariff_items WHERE service_code = 'PORTEO_MIXTO2'").run();
     }

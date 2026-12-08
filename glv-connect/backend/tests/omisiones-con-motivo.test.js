@@ -59,7 +59,11 @@ const OMISIONES_VIGENTES = {
   "func-coherencia.test.js": [
     ["defecto 3 del informe",  1, "nueve tablas sin POST propio por módulo"],
     ["defecto 15 del informe", 1, "el neto terrestre y el del tiquete no se cruzan"],
-    ["defecto 16 del informe", 1, "una liquidación en dos monedas no guarda las dos"],
+    // GOS-98 · El defecto 16 se cerró y su prueba dejó de estar saltada, así que
+    // sale de esta lista. Este registro falló al quitar el `skip` y eso es
+    // justo su trabajo: la lista y el código tienen que decir lo mismo, o la
+    // lista pasa a ser una colección de omisiones que ya nadie sabe si siguen
+    // vigentes.
     ["defecto 17 del informe", 1, "un despacho no se encuentra por su operación"],
     ["defecto 18 del informe", 1, "el costeo de agro no se puede referenciar"],
     ["defecto 19 del informe", 1, "el mismo concepto se nombra distinto en dos módulos"],

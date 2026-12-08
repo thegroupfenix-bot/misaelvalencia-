@@ -334,6 +334,27 @@ se quedan sin acceso.
   a una moneda con una TRM es una decisión contable, y añadir columnas a
   `tariff_settlements` toca el histórico.
 
+
+- **CERRADO (2026-12-08, GOS-98).** Se guardan los totales por moneda, que era
+  la primera de las dos salidas: convertir habría exigido inventarme una tasa, y
+  rechazar la liquidación mixta habría trabado un caso que la respuesta 12 del
+  dueño describe como normal —«Colombia fletes pesos, marítimos dólares»—.
+  Van en una tabla hija, `tariff_settlement_totals`, y no en una columna JSON:
+  un total por moneda se consulta y se suma, y en JSON habría que parsearlo en
+  SQL. `total_amount` y `currency` se quedan como la cifra de cabecera que ya
+  usan la pantalla y los informes; lo que cambia es que ya no son lo único que
+  se guarda. El listado los devuelve y quien liquida recibe el aviso en el
+  momento, diciendo que el total de cabecera responde solo por su moneda.
+  Lo que queda abierto, y es de contabilidad: si una liquidación mixta se
+  factura en cada moneda o se convierte. El registro ya no pierde nada mientras
+  eso se decide.
+- **Hallazgo colateral sobre las detectoras, y vale para todo el repositorio:**
+  la de alcance heredado busca la prueba de que una consulta está acotada en una
+  ventana de veinticinco líneas. Al poner el INSERT nuevo con un comentario de
+  veintidós líneas, marcó DOS fugas: la nueva y la del INSERT vecino, que
+  llevaba meses acotado y al que mi comentario había empujado fuera de la
+  ventana. Junto a una consulta acotada, un comentario largo rompe la prueba de
+  que está acotada. Queda escrito en `db/schema/portTariffs.js`.
 ### 17. Las columnas `operation_id` que unen cada módulo con la operación no las escribe nadie — GRAVE
 
 - **Dónde:** `db/schema/operationSpine.js:113-122` (los nueve `safeAlter`) y
