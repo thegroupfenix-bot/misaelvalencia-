@@ -21,6 +21,7 @@ import { ClientReportsPanel } from "./components/ClientReportsPanel.jsx";
 import { FirmasPanel } from "./components/Firmas.jsx";
 import { PurchaseSupportPanel } from "./components/PurchaseSupportPanel.jsx";
 import { CashDocumentsPanel } from "./components/CashDocumentsPanel.jsx";
+import { WithholdingsPanel } from "./components/WithholdingsPanel.jsx";
 import { CommercialEngine } from "./components/CommercialEngine.jsx";
 import { PriceCenterView, PriceCenterModal } from "./components/PriceCenterView.jsx";
 import MediaCenter from "./components/MediaCenter.jsx";
@@ -56,7 +57,7 @@ const VISTAS_CON_PANEL = new Set([
   "authority", "admin-access", "admin-images", "admin-security", "admin-users", "agro",
   "audit", "cargo-intelligence", "client-reports", "clients", "commercial",
   "control-tower", "customs", "dashboard", "doc-support", "einvoicing", "firmas",
-  "purchase-support", "cash-documents",
+  "purchase-support", "cash-documents", "withholdings",
   "fco", "finance", "gos-leads", "livestock", "management", "meat-export",
   "media-center", "new-fco", "new-sco", "new-spa", "operations",
   "operations-logistics", "operations-spine", "port-ops", "price-center",
@@ -340,6 +341,7 @@ function Portal() {
         {view === "firmas"           && <FirmasPanel />}
         {view === "purchase-support" && <PurchaseSupportPanel />}
         {view === "cash-documents"   && <CashDocumentsPanel />}
+        {view === "withholdings"     && <WithholdingsPanel />}
 
         {/* Respaldo.
 

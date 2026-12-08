@@ -3368,6 +3368,13 @@ require("./schema/purchaseSupport")(db, safeAlter);
 // van en un módulo: «crear módulos completos contables con todo por área»,
 // dijo el dueño, «evita que envíen documentos por mail todo el tiempo».
 require("./schema/cashDocuments")(db, safeAlter);
+
+// ─── GOS-44 · Retenciones y sus certificados ────────────────────────────────
+// Un monto único de retención no puede producir un certificado: el certificado
+// necesita QUÉ retención, sobre QUÉ BASE y a QUÉ TARIFA. Y con un monto único
+// el sistema no distingue «no había que retener» de «se olvidó» — y si GLV es
+// agente retenedor y no retiene, GLV responde por esa plata.
+require("./schema/withholdings")(db, safeAlter);
 db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description, mythic_name, mythic_meaning)
   VALUES ('authority','Autorizaciones','ti-gavel','CORE',16,40,
           'Autoridad por área, cadena de aprobación con escalamiento y solicitudes que nacen fuera del sistema',

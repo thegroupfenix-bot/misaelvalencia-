@@ -231,6 +231,11 @@ app.use("/purchase-support", require("./routes/purchase-support"));
 // comprobantes de egreso, caja menor por área y legalización de viáticos.
 app.use("/cash-documents", require("./routes/cash-documents"));
 
+// GOS-44 · NÉMESIS — retenciones con su base y su tarifa, y los certificados
+// que el vendedor usa en su declaración. Un monto único no produce un
+// certificado, y no permite ver la retención que se olvidó.
+app.use("/withholdings", require("./routes/withholdings"));
+
 // Serve React frontend
 const DIST = path.join(__dirname, "public");
 const indexHtml = path.join(DIST, "index.html");

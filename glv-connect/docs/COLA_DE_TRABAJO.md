@@ -1022,3 +1022,60 @@ es un acto aparte.
 Y es una **casilla aparte**, no se deduce del motivo escrito: un rechazo por
 falta de un recibo no es lo mismo que uno por haber gastado sin permiso, y
 confundirlos le cobraría a alguien por un papel que falta.
+
+---
+
+# GOS-44 · Retenciones — la decisión que le toca al dueño
+
+## La tarifa está EN DISPUTA y no la fijé
+
+El concepto que cubre la compra de ganado en pie está sembrado **inactivo y sin
+confirmar**. Mientras siga así, el sistema no calcula ninguna retención y la
+consulta de «retenciones que faltan» **dice que no se puede saber** en lugar de
+decir que todo está bien.
+
+Lo que encontré:
+
+- La tarifa aparece como **1,5 %** sobre productos agropecuarios sin
+  procesamiento industrial, con base mínima de **70 UVT** ($3.666.180 con la UVT
+  de 2026). A opción del agente retenedor, no es obligatorio retener cuando el
+  pago no supera 70 UVT.
+- **Pero el régimen está en litigio.** El comunicado de prensa 070 de la DIAN
+  describe la suspensión provisional del Decreto 572 de 2025 y dice que las bases
+  y tarifas anteriores siguen aplicando desde el 8 de mayo de 2026 «hasta nuevo
+  aviso». Otra fuente afirma que el Consejo de Estado revocó esa suspensión el 2
+  de junio de 2026 con vigencia desde el 1 de julio. **Las fuentes no coinciden.**
+
+Sembrar una tarifa en ese estado habría puesto en un certificado tributario un
+número en litigio — y el certificado es el papel que el **vendedor** usa en su
+declaración de renta.
+
+**Preguntas:**
+
+1. ¿GLV actúa como **agente retenedor** en las compras de ganado? Si sí, el
+   módulo hay que activarlo; si no, el concepto se queda inactivo y ya.
+2. ¿Qué tarifa y qué base confirma su contador, con el régimen como está hoy?
+3. ¿Practican otras retenciones — reteICA, reteIVA — y en qué municipios?
+
+Mientras eso no se confirme, lo que el módulo SÍ hace: registrar retenciones con
+tarifa explícita, comprobar que base × tarifa dé el monto, impedir la misma
+retención dos veces sobre el mismo documento, emitir certificados que agrupan por
+sujeto y año, y avisar cuando una retención certificada se anula —porque el
+certificado deja de corresponder y el vendedor lo está usando—.
+
+## Dos defectos de alcance que encontró su propia prueba
+
+Los dos salieron de que los números internos de documento de dos empresas se
+pisaran. `source_id` es un autoincremento **por empresa**, así que la empresa A y
+la empresa B tienen cada una su documento número 1.
+
+1. **El `NOT EXISTS` de «faltantes» no comparaba la organización.** Una retención
+   de la empresa A sobre su documento 1 hacía desaparecer de la lista el documento
+   1 de la empresa B. Era el peor efecto posible: la empresa B **nunca** vería que
+   le falta una retención, y esa consulta existe precisamente para que una
+   retención olvidada no pase desapercibida.
+2. **El índice único tampoco**, y eso era peor: no solo ocultaba el olvido,
+   **impedía** que la segunda empresa registrara la retención que legalmente debe
+   registrar.
+
+Los dos quedaron con prueba de regresión.
