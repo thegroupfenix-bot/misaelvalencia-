@@ -567,6 +567,129 @@ function FeDocumento({ id, maquina, onCambio, onCerrar }) {
   );
 }
 
+// ─── GOS-94 · La contingencia de facturación ─────────────────────────────────
+//
+// > «Excepción por contingencia: solo con falla tecnológica comprobada, 48
+// >  horas calendario después de restablecido el servicio.» (respuesta 17)
+//
+// POR QUÉ ESTO TIENE PANTALLA Y NO SOLO API
+//
+// Una contingencia se declara CUANDO LA FALLA ESTÁ PASANDO: la API del
+// proveedor devuelve 503 y hay facturas del día esperando. Ese es el peor
+// momento para pedirle a alguien que arme una llamada a un endpoint, y si no
+// se declara en ese momento, después hay que reconstruirla de memoria, que es
+// justo lo que la palabra «comprobada» impide.
+//
+// Y la mitad que de verdad hace falta ver es la de abajo: QUÉ QUEDÓ SIN
+// TRANSMITIR y cuántas horas faltan. Pasado el plazo ya no hay nada que hacer
+// salvo responder por ello, así que una contingencia sin esta lista sería un
+// registro que nadie lee.
+function FeContingencias({ onCambio }) {
+  const abiertas = useDatos("/einvoicing/contingencies?open=1");
+  const pend = useDatos("/einvoicing/contingencies/pending");
+  const { obrando, correr, Aviso } = useAccion({
+    onHecho: () => { abiertas.recargar(); pend.recargar(); onCambio?.(); } });
+  const [clase, setClase] = useState("PROVEEDOR");
+  const [evidencia, setEvidencia] = useState("");
+
+  const vivas = abiertas.datos?.contingencies ?? [];
+  const pendientes = pend.datos?.pendientes ?? [];
+
+  return (
+    <Card>
+      <strong>Contingencia de facturación</strong>
+      <p style={{ margin: "6px 0 10px", fontSize: 12.5, color: "var(--muted)" }}>
+        La factura se transmite el mismo día en que ocurre la venta. La única
+        excepción es una falla tecnológica comprobada, y da 48 horas calendario
+        contadas <strong>desde que el servicio se restablece</strong>, no desde que
+        se cae.
+      </p>
+
+      <Aviso />
+
+      {/* Lo pendiente va ARRIBA del formulario: es lo que hay que ver sin
+          buscarlo. Declarar es una acción puntual; esto es lo que corre. */}
+      {pendientes.map(p => (
+        <Card key={p.contingencia_id} tone={p.vencido ? "danger" : "warn"} compact
+              style={{ marginBottom: 8 }}>
+          <strong>{p.vencido ? "Plazo vencido" : `Quedan ${p.horas_restantes} h`}</strong>
+          <p style={{ margin: "4px 0 6px", fontSize: 12.5 }}>{p.detail}</p>
+          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5 }}>
+            {p.documentos.map(d => (
+              <li key={d.id}>
+                {d.full_number || `(sin numerar) ${d.id}`} — emitida {fmtFecha(d.issue_date)}
+                {" — "}{fmtEstado(d.status)}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      ))}
+
+      {vivas.length > 0 && (
+        <div style={{ marginBottom: 10 }}>
+          <Lista filas={vivas}
+            cols={[
+              ["kind", "Clase"],
+              ["started_at", "Desde"],
+              ["evidence", "Falla comprobada"],
+              ["id", "", (id) => (
+                <Btn disabled={obrando}
+                  onClick={() => {
+                    // El restablecimiento arranca el reloj de las 48 horas de
+                    // TODAS las facturas amparadas en esta contingencia, y
+                    // después no se puede mover. Por eso se confirma, igual que
+                    // se confirma borrar un usuario.
+                    if (!window.confirm(
+                      "¿El servicio ya responde?\n\nEsto arranca el plazo de 48 horas " +
+                      "calendario para transmitir lo pendiente, y no se puede cambiar " +
+                      "después.")) return;
+                    correr(
+                      () => apiFetch(`/einvoicing/contingencies/${id}/restore`,
+                                     { method: "POST", body: {} }),
+                      "Servicio restablecido. Corren las 48 horas.");
+                  }}>
+                  Servicio restablecido
+                </Btn>
+              )],
+            ]} />
+        </div>
+      )}
+
+      {/* Declarar. Una sola casilla obligatoria, y es la evidencia: es la
+          palabra de la respuesta que separa una excepción de una afirmación. */}
+      <div style={{ display: "grid", gap: 8,
+                    gridTemplateColumns: "minmax(140px, 180px) 1fr auto",
+                    alignItems: "end" }}>
+        <Field label="Qué falló">
+          <select value={clase} onChange={e => setClase(e.target.value)} style={inputEstilo}>
+            {(abiertas.datos?.clases ?? ["PROVEEDOR", "DIAN", "PROPIA"]).map(c =>
+              <option key={c} value={c}>{c}</option>)}
+          </select>
+        </Field>
+        <Field label="Falla comprobada"
+               hint="El caso que abrió el proveedor, el aviso de la DIAN, el correo. Sin esto no se declara.">
+          <input value={evidencia} onChange={e => setEvidencia(e.target.value)}
+                 style={inputEstilo}
+                 placeholder="Caso 4421 del proveedor: la API responde 503 desde las 08:00" />
+        </Field>
+        <Btn disabled={obrando || !evidencia.trim()}
+          onClick={async () => {
+            const r = await correr(
+              () => apiFetch("/einvoicing/contingencies",
+                             { method: "POST", body: { kind: clase, evidence: evidencia } }),
+              "Contingencia declarada. El plazo empieza cuando registre el " +
+              "restablecimiento del servicio.");
+            // La casilla se limpia solo si de verdad se declaró: si falló, lo
+            // escrito sigue ahí para corregirlo en vez de volver a teclearlo.
+            if (r?.ok) setEvidencia("");
+          }}>
+          Declarar
+        </Btn>
+      </div>
+    </Card>
+  );
+}
+
 export function EinvoicingPanel() {
   const docs = useDatos("/einvoicing/?limit=100");
   const res = useDatos("/einvoicing/resolutions");
@@ -627,6 +750,8 @@ export function EinvoicingPanel() {
                      onCerrar={() => setAbierto(null)}
                      onCambio={() => { docs.recargar(); res.recargar(); }} />
       )}
+
+      <FeContingencias onCambio={() => docs.recargar()} />
 
       <Card>
         <strong>Resoluciones</strong>

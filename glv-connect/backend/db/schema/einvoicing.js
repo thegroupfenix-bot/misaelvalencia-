@@ -202,4 +202,67 @@ module.exports = function einvoicingSchema(db, safeAlter) {
   // parámetro de la negociación. Esto es la fecha concreta que lleva impresa
   // ESTA factura, y la DIAN la pide en el documento.
   safeAlter("ALTER TABLE fe_documents ADD COLUMN due_date TEXT");
+
+  // ─── GOS-94 · LA CONTINGENCIA POR FALLA TECNOLÓGICA ────────────────────────
+  //
+  // > «Excepción por contingencia: SOLO CON FALLA TECNOLÓGICA COMPROBADA, 48
+  // >  horas calendario después de restablecido el servicio.»  (respuesta 17)
+  //
+  // Dos palabras de esa frase son el diseño entero.
+  //
+  // «COMPROBADA» — por eso `evidence` es NOT NULL y el servicio rechaza una
+  // declaración sin ella. Una contingencia es la única excusa válida para no
+  // haber transmitido el mismo día, así que una contingencia que se declara
+  // sola, con un clic y sin papel, no es una excepción: es un botón para
+  // borrar el incumplimiento. Lo que hace la diferencia entre las dos cosas es
+  // exigir la prueba EN EL MOMENTO de declararla, cuando existe, y no después,
+  // cuando hay que justificar.
+  //
+  // «DESPUÉS DE RESTABLECIDO» — por eso `restored_at` es una columna aparte y
+  // admite nulo. Mientras la falla sigue, el plazo NO ha empezado: no se puede
+  // exigir transmitir contra un servicio que no responde. El reloj de las 48
+  // horas arranca cuando el servicio vuelve, y ese instante es un dato que
+  // alguien registra, no una deducción.
+  //
+  // POR QUÉ NO ES UNA BANDERA EN `fe_documents`
+  //
+  // Una falla del proveedor no afecta a UNA factura: afecta a todas las de esa
+  // ventana. Con una bandera por documento habría que marcarlas una por una
+  // —y las que entren mañana, también—, y la pregunta «¿por qué estas treinta
+  // facturas salieron tarde?» no tendría una sola respuesta que leer. Es un
+  // hecho de la empresa con fechas propias, así que es una fila propia.
+  //
+  // CON COLUMNA DE EMPRESA, Y NO HEREDADA
+  //
+  // Una falla en el proveedor de GLV Services SAS no excusa a GLV Global Food
+  // Services LLC: son obligaciones ante autoridades distintas. Nace con
+  // `organization_id` NOT NULL, así que es alcance de primera clase —no hija
+  // de nadie— y queda registrada en ORG_SCOPED para que la detectora exija el
+  // filtro en cada consulta que la toque.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS fe_contingencies (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      organization_id INTEGER NOT NULL REFERENCES organizations(id),
+      -- Qué falló. No es decorativo: la contingencia del proveedor
+      -- tecnológico, la de los servicios de la DIAN y la propia se resuelven
+      -- con gente distinta, y el informe de cada una va a otro sitio.
+      kind            TEXT    NOT NULL
+                      CHECK (kind IN ('PROVEEDOR','DIAN','PROPIA')),
+      provider_id     INTEGER REFERENCES fe_providers(id),
+      started_at      TEXT    NOT NULL,
+      restored_at     TEXT,
+      -- «Comprobada». Sin esto no hay contingencia, hay una afirmación.
+      evidence        TEXT    NOT NULL,
+      evidence_ref    TEXT,
+      declared_by     INTEGER REFERENCES users(id),
+      restored_by     INTEGER REFERENCES users(id),
+      notes           TEXT,
+      created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_fecont_abierta
+      ON fe_contingencies(organization_id, restored_at);
+    CREATE INDEX IF NOT EXISTS idx_fecont_ventana
+      ON fe_contingencies(organization_id, started_at);
+  `);
 };

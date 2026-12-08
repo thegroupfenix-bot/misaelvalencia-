@@ -337,8 +337,17 @@ Y abre dos cosas nuevas:
 
 **Estado:** la fecha de emisión y la de vencimiento quedaron hechas en
 **GOS-93** —cero días de adelanto, y `due_date` como columna propia con su
-casilla en pantalla—. La **contingencia** y el **generador de proforma** siguen
-pendientes.
+casilla en pantalla—. La **contingencia** quedó en **GOS-94**: tabla propia con
+la falla comprobada obligatoria, el reloj de 48 horas arrancando en el
+restablecimiento, dictamen al transmitir y pantalla para declararla y para ver
+lo pendiente. Falta el **generador de proforma**.
+
+Una decisión técnica de GOS-94 que conviene que usted sepa, porque se aparta de
+la lectura literal: **el sistema no se niega a transmitir una factura tarde.**
+Negarse dejaría la obligación incumplida para siempre y sin rastro de que
+alguien lo intentó. Lo que hace es transmitirla y dejar escrito cuántos días
+tarde va y si había contingencia que lo ampare. Si prefiere que bloquee, se
+cambia en un sitio.
 
 ---
 

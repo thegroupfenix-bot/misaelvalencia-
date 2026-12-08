@@ -17,6 +17,7 @@ const { audit, send, guard } = require("./_helpers");
 const fe = require("../services/einvoicing");
 const ec = require("../services/entityCreate");
 const tenant = require("../services/tenantScope");
+const cont = require("../services/feContingencia");
 
 // GOS-85 · El alcance por empresa. Misma forma `{ sql, params }` que el resto
 // de las rutas.
@@ -86,6 +87,54 @@ router.get("/transitions", requirePerm(M, "VER"), guard((_req, res) => {
   res.json({ ok: true, transiciones: fe.STATUS, finales: [...fe.FINAL_STATUSES],
     doc_types: fe.DOC_TYPES, modo_numeracion: fe.MODO_NUMERACION });
 }));
+
+// ─── GOS-94 · Contingencia por falla tecnológica (respuesta 17) ──────────────
+//
+// VAN ANTES DE `GET /:id`, Y NO ES ESTÉTICA.
+//
+// Las escribí al final del archivo, después de `/monitor/stuck`, y `GET
+// /contingencies` devolvía 404: Express prueba las rutas en orden y
+// `GET /:id` —declarado arriba— casa con UN segmento cualquiera, así que
+// atrapaba «contingencies» como si fuera el número de un documento y
+// respondía que no existe tal documento.
+//
+// `/monitor/stuck` no lo sufre porque tiene dos segmentos, y por eso el error
+// no era evidente leyendo el archivo: la ruta vecina funcionaba. Lo encontró
+// la prueba de la API al primer intento.
+//
+// Declarar exige APROBAR y no CREAR a propósito. Una contingencia es la única
+// excusa válida para no haber transmitido el mismo día: quien captura facturas
+// no debería poder extender su propio plazo. Es la misma lógica con la que la
+// autorización de un gasto no la firma quien lo gastó.
+router.get("/contingencies", requirePerm(M, "VER"), guard((req, res) => {
+  res.json({ ok: true,
+    contingencies: cont.listar(req.user?.id,
+      { soloAbiertas: String(req.query.open || "") === "1" }),
+    clases: cont.CLASES, horas_de_plazo: cont.HORAS_DE_PLAZO });
+}));
+
+// Lo pendiente con el plazo corriendo. Es la razón de que la contingencia no
+// sea un registro que nadie lee: hay que verlo ANTES de que las 48 horas se
+// acaben, porque después ya no hay nada que hacer salvo responder por ello.
+router.get("/contingencies/pending", requirePerm(M, "VER"), guard((req, res) => {
+  res.json({ ok: true, pendientes: cont.pendientesDelPlazo(req.user?.id) });
+}));
+
+router.post("/contingencies", requirePerm(M, "APROBAR"), guard((req, res) => {
+  const r = cont.declarar({ ...req.body, userId: req.user?.id });
+  if (r.ok) audit(req, "FE_CONTINGENCIA_DECLARADA", "fe_contingencies", r.id,
+                  { kind: r.kind, started_at: r.started_at });
+  send(res, r);
+}));
+
+router.post("/contingencies/:id/restore", requirePerm(M, "APROBAR"), guard((req, res) => {
+  const r = cont.restablecer(Number(req.params.id),
+    { ...req.body, userId: req.user?.id });
+  if (r.ok) audit(req, "FE_CONTINGENCIA_RESTABLECIDA", "fe_contingencies",
+                  req.params.id, { restored_at: r.restored_at, vence: r.vence });
+  send(res, r);
+}));
+
 
 router.get("/:id", requirePerm(M, "VER"), guard((req, res) => {
   // GOS-85 · Una factura de otra empresa responde «no existe»: distinguirlo

@@ -125,6 +125,11 @@ const ORG_SCOPED = new Set([
   // Verla, numerarla o transicionarla desde otra empresa del grupo es tocar su
   // relación con la autoridad tributaria.
   "fe_documents",
+  // GOS-94 · La contingencia de facturación nace con columna propia: una falla
+  // tecnológica en el proveedor de GLV Services SAS no excusa a la de Miami,
+  // que responde ante otra autoridad. Si esta consulta cruzara de empresa, una
+  // factura transmitida tarde quedaría amparada en la contingencia de otra.
+  "fe_contingencies",
   // ─── GOS-86 · El proveedor ────────────────────────────────────────────────
   //
   // Nace registrada, no migrada. Es la lección de las trece tablas que hubo

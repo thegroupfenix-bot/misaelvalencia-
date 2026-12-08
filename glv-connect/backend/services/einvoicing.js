@@ -20,6 +20,7 @@ const crypto = require("node:crypto");
 const db = require("../db/database");
 const fecha = require("../utils/fechaLocal");
 const cifras = require("../utils/cifras");
+const contingencia = require("./feContingencia");
 
 // ─── GOS-93 · CUÁNTOS DÍAS HACIA ADELANTE SE ADMITE UNA FECHA DE EMISIÓN ────
 //
@@ -1056,12 +1057,44 @@ function transition(documentId, toStatus, { code, message, raw, cufe, providerDo
   // internas del propio motor, que son varias acá— y con él acota.
   const fTr = filtroDeUsuario(userId);
   const d = db.prepare(
-    `SELECT id, status, full_number FROM fe_documents WHERE id = ? AND ${fTr.sql}`)
+    `SELECT id, status, full_number, issue_date, organization_id
+       FROM fe_documents WHERE id = ? AND ${fTr.sql}`)
     .get(documentId, ...fTr.params);
   if (!d) return { ok: false, error: "DOCUMENT_NOT_FOUND" };
   if (!canTransition(d.status, toStatus)) {
     return { ok: false, error: "INVALID_TRANSITION", from: d.status, to: toStatus,
              allowed: STATUS[d.status] || [] };
+  }
+
+  // ─── GOS-94 · AL TRANSMITIR SE DICTAMINA LA OPORTUNIDAD ───────────────────
+  //
+  // > «Generación y transmisión inmediata: el mismo día en que ocurre la venta
+  // >  o la prestación. Excepción por contingencia: solo con falla tecnológica
+  // >  comprobada, 48 horas calendario después de restablecido el servicio.»
+  //
+  // ENVIANDO es el momento exacto en que la factura sale hacia el proveedor, y
+  // es el único sitio del sistema donde se puede saber si salió el mismo día.
+  //
+  // NO BLOQUEA, Y ES LA DECISIÓN QUE MÁS CONVIENE EXPLICAR
+  //
+  // Negarse a transmitir una factura por llegar tarde no cumple la norma: la
+  // deja incumplida PARA SIEMPRE, y sin rastro de que alguien lo intentara.
+  // Transmitir tarde es una falta; no transmitir nunca es la misma falta más la
+  // imposibilidad de corregirla. Así que se transmite y queda escrito: qué día
+  // se emitió, cuántos días tarde va, y si había contingencia comprobada que lo
+  // ampare. El motivo largo está en services/feContingencia.js.
+  //
+  // El evento se escribe SIEMPRE que no esté a tiempo, incluso si el envío
+  // fracasa después: lo que se registra es que se transmitió tarde, y eso ya
+  // pasó cuando se intentó.
+  let oportunidad = null;
+  if (toStatus === "ENVIANDO" && d.issue_date) {
+    oportunidad = contingencia.dictamen({ issueDate: d.issue_date,
+                                          organizationId: d.organization_id });
+    if (!oportunidad.a_tiempo) {
+      logEvent(documentId, "TRANSMISION_TARDIA", oportunidad.estado, oportunidad.detail,
+               oportunidad);
+    }
   }
 
   db.transaction(() => {
@@ -1080,7 +1113,8 @@ function transition(documentId, toStatus, { code, message, raw, cufe, providerDo
   })();
 
   logEvent(documentId, toStatus, code, message, raw);
-  return { ok: true, from: d.status, to: toStatus, full_number: d.full_number };
+  return { ok: true, from: d.status, to: toStatus, full_number: d.full_number,
+           ...(oportunidad && !oportunidad.a_tiempo ? { oportunidad } : {}) };
 }
 
 function logEvent(documentId, eventType, code, message, raw) {
