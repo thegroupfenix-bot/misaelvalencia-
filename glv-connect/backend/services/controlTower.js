@@ -958,9 +958,18 @@ function markRndcResult({ queueId, success, radicationNo, errorCode, errorMessag
 // consecutivo sale en la serie entrante: el primer documento real de enero
 // queda 00002 y la serie que cierra termina con un hueco. GOS-52 lo arregló en
 // `animalHealth` y el arreglo llegó a una de doce copias.
-function nextCode(prefix, table, column) {
-  return consecutivo.porPrefijoYAnio(prefix, table, column, 5);
-}
+// ─── GOS-130 · ACÁ HABÍA UN `nextCode` Y NADIE LO LLAMABA ───────────────────
+//
+// Lo medí al migrar las series a numeración por empresa: este ayudante estaba
+// exportado y NINGÚN módulo, ruta ni prueba lo invocaba. Los consecutivos del
+// despacho terrestre los emite `services/entityCreate.js`, que tiene el suyo.
+//
+// POR QUÉ SE BORRA EN VEZ DE MIGRARSE
+//
+// Migrarlo habría sacado este archivo de la lista de series pendientes sin que
+// un solo documento cambiara de numeración: la lista habría dicho «migrado»
+// sobre una función que no numera nada. Un trinquete que cuenta código muerto
+// mide menos de lo que parece, y el que cuenta mal es peor que el que falta.
 
 module.exports = {
   ESTADOS_TERMINALES,
@@ -969,5 +978,5 @@ module.exports = {
   canTransition, transition, recordWeights, hoursBetween, cruceDePesos,
   protestDeadline, evaluateIssue, operationTimes, checkFreightFloor,
   advanceBalance, advancesByCarrier, enqueueRndc, markRndcResult,
-  nextCode, round,
+  round,
 };

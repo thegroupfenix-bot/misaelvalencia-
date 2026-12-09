@@ -969,13 +969,19 @@ function createAudit(b = {}, userId = null) {
     }
   }
 
-  const code = nextCode("mg_audits", "audit_code", "AUD");
+  // GOS-130 · La empresa se ESCRIBE y se cuenta. Contar por una columna que
+  // nadie llena es contar filas en nulo: el código diría la empresa y la
+  // serie seguiría siendo una sola. Es el defecto de GOS-128, que tenía
+  // mejor cara que el original.
+  const empresa = organizacionDeUsuario(userId);
+  const code = nextCode("mg_audits", "audit_code", "AUD", { organizationId: empresa });
   const info = insertar("mg_audits", {
     audit_code: code, program_id: b.program_id, audit_type: b.audit_type,
     norms: b.norms, scope: b.scope, lead_auditor_id: b.lead_auditor_id,
     team: b.team ? JSON.stringify(b.team) : undefined,
     independence_note: b.independence_note, planned_from: b.planned_from,
-    planned_to: b.planned_to, status: "PLANIFICADA", created_by: userId });
+    planned_to: b.planned_to, status: "PLANIFICADA", created_by: userId,
+    organization_id: empresa });
 
   return { ok: true, id: info.lastInsertRowid, audit_code: code };
 }
@@ -1002,13 +1008,19 @@ function createFinding(b = {}, userId = null) {
   if (!tipo.ok) return tipo;
   b = { ...b, finding_type: tipo.value };
 
-  const code = nextCode("mg_findings", "finding_code", "HAL");
+  // GOS-130 · La empresa se ESCRIBE y se cuenta. Contar por una columna que
+  // nadie llena es contar filas en nulo: el código diría la empresa y la
+  // serie seguiría siendo una sola. Es el defecto de GOS-128, que tenía
+  // mejor cara que el original.
+  const empresa = organizacionDeUsuario(userId);
+  const code = nextCode("mg_findings", "finding_code", "HAL", { organizationId: empresa });
   const info = insertar("mg_findings", {
     finding_code: code, source: b.source ?? "AUDITORIA", audit_id: b.audit_id,
     process_id: b.process_id, requirement_id: b.requirement_id, norms: b.norms,
     finding_type: b.finding_type, description: b.description,
     objective_evidence: b.objective_evidence, responsible_id: b.responsible_id,
-    due_date: b.due_date, status: "ABIERTO", created_by: userId });
+    due_date: b.due_date, status: "ABIERTO", created_by: userId,
+    organization_id: empresa });
 
   // Defecto 35 · Un hallazgo nacía ABIERTO y ya incumplido.
   //
@@ -1050,7 +1062,12 @@ function saveCosting(b = {}, userId = null, resultado = null) {
              detail: "Un costeo de cero toneladas no cuesta nada: revise la cantidad." };
   }
 
-  const code = nextCode("agro_costings", "costing_code", "COST");
+  // GOS-130 · La empresa se ESCRIBE y se cuenta. Contar por una columna que
+  // nadie llena es contar filas en nulo: el código diría la empresa y la
+  // serie seguiría siendo una sola. Es el defecto de GOS-128, que tenía
+  // mejor cara que el original.
+  const empresa = organizacionDeUsuario(userId);
+  const code = nextCode("agro_costings", "costing_code", "COST", { organizationId: empresa });
   const r = resultado || {};
 
   const info = insertar("agro_costings", {
@@ -1061,7 +1078,7 @@ function saveCosting(b = {}, userId = null, resultado = null) {
     trm: b.trm, trm_date: b.trm_date, tariff_pct: b.tariffPct ?? b.tariff_pct,
     vat_pct: b.vatPct ?? b.vat_pct, margin_pct: b.marginPct ?? b.margin_pct,
     total_cost_cop_t: r.total_cost_cop_t, sale_price_cop_t: r.sale_price_cop_t,
-    status: "BORRADOR", created_by: userId });
+    status: "BORRADOR", created_by: userId, organization_id: empresa });
 
   const id = info.lastInsertRowid;
 

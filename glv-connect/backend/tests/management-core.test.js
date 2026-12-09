@@ -404,13 +404,6 @@ test("no se repite una persona en la misma capacitación", () => {
   assert.equal(mg.trainingCoverage(t).convocados, 1);
 });
 
-// ─── Consecutivos ────────────────────────────────────────────────────────────
-
-test("los consecutivos de gestión avanzan por año", () => {
-  const a = mg.nextCode("TST", "mg_findings", "finding_code");
-  assert.match(a, /^TST-\d{4}-\d{4}$/);
-});
-
 // ─── GOS-50 · Responder la lista de verificación ────────────────────────────
 //
 // EL DEFECTO

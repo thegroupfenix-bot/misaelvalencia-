@@ -388,8 +388,17 @@ function delegate({ fromUserId, toUserId, authorityCode, scope = "*",
 // GOS-52 lo arregló en `animalHealth` y el arreglo llegó a una de once copias.
 // El ancho y la serie se conservan tal cual: cambiarlos cambiaría códigos que
 // ya están impresos en documentos.
-function nextCode() {
-  return consecutivo.porPrefijoYAnio("AUT", "authorization_requests", "request_code", 5);
+//
+// GOS-130 · La empresa va DENTRO del código —`AUT-GLV-2026-00001`— porque dos
+// empresas del grupo no comparten numeración. Acá pesa más que en otros
+// módulos: la solicitud de autorización es con lo que se aprueba plata, y una
+// serie compartida deja la continuidad de las aprobaciones de una empresa con
+// huecos que los explica la actividad de otra.
+//
+// La tabla ya tenía `organization_id` desde GOS-83, y el alta ya la escribe.
+function nextCode(organizationId = null) {
+  return consecutivo.porPrefijoYAnio("AUT", "authorization_requests", "request_code", 5,
+    { organizationId });
 }
 
 // Quiénes pueden responder un paso: los que tienen la autoridad con alcance
@@ -501,7 +510,7 @@ function createRequest({ subject, requestKind, scope = "*", description,
                      "con techo suficiente. Hay que asignar la autoridad antes de solicitar." };
   }
 
-  const code = nextCode();
+  const code = nextCode(organizationId);
   const payloadStr = payload ? JSON.stringify(payload) : null;
   const hash = payloadStr
     ? require("crypto").createHash("sha256").update(payloadStr).digest("hex")

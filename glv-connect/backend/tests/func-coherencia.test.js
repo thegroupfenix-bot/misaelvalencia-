@@ -636,7 +636,10 @@ describe("lo que produce cada módulo aparece en el expediente", () => {
               incoterm: "CIF" } });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.ok(r.body.id, "el guardado devuelve identificador");
-    assert.match(r.body.costing_code, /^COST-\d{4}-\d{5}$/,
+    // GOS-130 · El código lleva ahora la EMPRESA —`COST-GLV-2026-00001`—. Lo
+    // que esta prueba defiende no cambia: que el costeo guardado se pueda
+    // CITAR en otro documento, y para eso el consecutivo tiene que existir.
+    assert.match(r.body.costing_code, /^COST-[A-Z]+-\d{4}-\d{5}$/,
       "y un consecutivo, que es con lo que se lo cita en otro documento");
 
     const lista = await call("GET", "/agro/costings", { token: CFO.token });

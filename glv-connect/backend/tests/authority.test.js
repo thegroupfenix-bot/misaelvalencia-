@@ -198,7 +198,12 @@ test("una solicitud arma su cadena y avisa al primer eslabón", () => {
     requestKind: "GASTO", scope: "procurement", description: "Repuestos",
     amountMinor: 500000, currency: "COP", requestedBy: sol });
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.match(r.request_code, /^AUT-\d{4}-\d{5}$/);
+  // GOS-130 · El código lleva la EMPRESA —`AUT-GLV-2026-00001`—: la solicitud
+  // de autorización es con lo que se aprueba plata, y una serie compartida
+  // deja la continuidad de las aprobaciones de una empresa con huecos que los
+  // explica la actividad de otra.
+  assert.match(r.request_code, /^AUT-[A-Z]+-\d{4}-\d{5}$/,
+    `el consecutivo tiene que llevar la empresa: ${r.request_code}`);
 
   assert.equal(au.submit({ requestId: r.id, userId: sol }).ok, true);
   const pend = au.pendingFor(apr);

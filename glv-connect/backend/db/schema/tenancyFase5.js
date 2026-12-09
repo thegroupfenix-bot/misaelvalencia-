@@ -194,6 +194,19 @@ const TABLAS = [
   // es de la empresa dueña del lote que embarca—, y de quien lo firmó después.
   { tabla: "vet_inspections",
     origen: t => [PORPADRE(t, "animal_lots", "lot_id"), PORQUIEN(t)] },
+  // ─── GOS-130 · La auditoría interna, el hallazgo y el costeo de agro ───────
+  //
+  // Las tres son el caso de siempre —tienen `created_by`— y entran por una
+  // línea. Hacían falta por lo mismo que las anteriores: contar por empresa es
+  // contar filas de esa empresa, y sin columna `AUD-…`, `HAL-…` y `COST-…` son
+  // una sola serie para las tres empresas del grupo.
+  //
+  // El hallazgo es además el que peor lleva una serie compartida: se le hace
+  // seguimiento por código ante una certificación, y un hallazgo 7 que en el
+  // expediente de una empresa no existe porque es de otra no se puede explicar.
+  "mg_audits",
+  "mg_findings",
+  "agro_costings",
 ];
 
 // Las dos formas conviven: texto para el caso de siempre, objeto cuando la

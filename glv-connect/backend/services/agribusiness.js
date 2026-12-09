@@ -313,11 +313,15 @@ function checkSpecs({ productId, analysis = {} }) {
 // GOS-52 lo arregló en `animalHealth` y el arreglo llegó a una de once copias.
 // El ancho y la serie se conservan tal cual: cambiarlos cambiaría códigos que
 // ya están impresos en documentos.
-function nextCode(prefix, table, column) {
-  return consecutivo.porPrefijoYAnio(prefix, table, column, 4);
-}
+// ─── GOS-130 · Y un tercero igual ───────────────────────────────────────────
+//
+// Sin llamador: el código del costeo de agro (`COST-…`) lo emite
+// `services/entityCreate.js`, con ancho 5; este usaba 4. Tres ayudantes
+// muertos con la misma forma es lo que queda cuando una función se copia a
+// once módulos: el arreglo llega a todos, y la copia que ya nadie usaba
+// también lo recibe y sigue pareciendo viva.
 
 module.exports = {
   INCOTERMS, PRODUCT_TYPES, LINE_CATEGORIES,
-  toCif, computeCosting, priceByPresentation, checkSpecs, nextCode, round,
+  toCif, computeCosting, priceByPresentation, checkSpecs, round,
 };

@@ -297,6 +297,39 @@ test("GOS-129 · un padre con nombre que no es identificador se rechaza", () => 
     /no es un identificador/);
 });
 
+test("GOS-130 · la autorización, la auditoría, el hallazgo y el costeo", () => {
+  // Las cuatro de este ciclo. `authorization_requests` ya tenía columna desde
+  // GOS-83; las otras tres la reciben acá, y las cuatro se cuentan por ella.
+  const co = ORG("GLV"), us = ORG("GLVUS");
+  const series = [
+    ["AUT", "authorization_requests", "request_code", 5],
+    ["AUD", "mg_audits", "audit_code", 5],
+    ["HAL", "mg_findings", "finding_code", 5],
+    ["COST", "agro_costings", "costing_code", 5],
+  ];
+  for (const [prefijo, tabla, columna, ancho] of series) {
+    const siguiente = (org) => consecutivo.porPrefijoYAnio(
+      prefijo, tabla, columna, ancho, { organizationId: org });
+    assert.equal(siguiente(co), `${prefijo}-GLV-2026-00001`, `${tabla} en Colombia`);
+    assert.equal(siguiente(us), `${prefijo}-GLVUS-2026-00001`,
+      `${tabla}: Miami NO continúa la serie de Colombia`);
+  }
+});
+
+test("GOS-130 · las tres tablas nuevas tienen de verdad la columna", () => {
+  // La prueba de arriba pasaría igual si la columna no existiera... no: la
+  // consulta reventaría con «no such column», que es exactamente cómo se
+  // descubrió el defecto de `client_deliveries` en GOS-128. Esto lo dice
+  // directo, para que el motivo quede nombrado y no haya que deducirlo de un
+  // error de SQLite.
+  for (const t of ["mg_audits", "mg_findings", "agro_costings", "vet_inspections",
+                   "client_deliveries"]) {
+    const tiene = db.prepare(`PRAGMA table_info(${t})`).all()
+      .some(c => c.name === "organization_id");
+    assert.equal(tiene, true, `${t} necesita organization_id para numerar por empresa`);
+  }
+});
+
 // ─── 4 · EL TRINQUETE DE LO QUE FALTA ───────────────────────────────────────
 
 test("las series que todavía no numeran por empresa están nombradas", () => {
@@ -327,12 +360,7 @@ test("las series que todavía no numeran por empresa están nombradas", () => {
     "routes/operations.js",
     "routes/vessel-charter.js",
     "routes/visual-evidence.js",
-    "services/agribusiness.js",
-    "services/authority.js",
-    "services/controlTower.js",
     "services/documentSupport.js",
-    "services/entityCreate.js",
-    "services/managementCore.js",
   ];
 
   // ─── GOS-129 · LA DETECTORA MIRA LOS LLAMADORES, NO SOLO EL AYUDANTE ──────
@@ -366,13 +394,22 @@ test("las series que todavía no numeran por empresa están nombradas", () => {
   for (const dir of ["services", "routes"]) {
     for (const f of fs.readdirSync(path.join(RAIZ, dir)).filter(x => x.endsWith(".js"))) {
       const rel = `${dir}/${f}`;
-      if (rel === "services/consecutivo.js") continue;
       // Los comentarios se blanquean: este archivo y `consecutivo.js` CITAN la
       // llamada al explicar el defecto. Es la trampa que este repositorio ya
       // pagó seis veces.
       const src = fs.readFileSync(path.join(RAIZ, rel), "utf8")
         .split("\n").map(l => (/^\s*(\/\/|\*|\/\*)/.test(l) ? "" : l)).join("\n");
       for (const m of src.matchAll(/porPrefijoYAnio\(([\s\S]{0,300}?)\)\s*;/g)) {
+        // GOS-130 · Una llamada SIN literal de texto no numera ningún
+        // documento: reenvía lo que le pasaron —`porPrefijoYAnio(prefijo,
+        // tabla, columna, 5)`— y es la rama «sin empresa» del ayudante del
+        // módulo, que es comportamiento documentado y no un sitio sin migrar.
+        //
+        // La serie de un documento SIEMPRE nombra su tabla y su prefijo con
+        // texto literal, así que esa es la marca que distingue a las dos. Sin
+        // esto, el trinquete acusaba a `entityCreate` y a `consecutivo` por su
+        // propio ayudante y la lista dejaba de significar «series compartidas».
+        if (!/['"`]/.test(m[1])) continue;
         if (!m[1].includes("organizationId")) sinEmpresa.push(rel);
       }
       for (const m of src.matchAll(/(?<!function )\bnext(?:Code|Codigo)\(([\s\S]{0,300}?)\)\s*;/g)) {
@@ -396,6 +433,19 @@ test("la detectora reconoce una llamada sin empresa", () => {
   assert.equal([...sinEmpresa.matchAll(re)][0][1].includes("organizationId"), false);
   re.lastIndex = 0;
   assert.equal([...conEmpresa.matchAll(re)][0][1].includes("organizationId"), true);
+});
+
+test("GOS-130 · la detectora distingue un reenvío de una serie de documento", () => {
+  // La regla que acabo de agregar, fijada: la serie de un documento nombra su
+  // tabla con texto literal; un reenvío solo pasa variables. Sin esta prueba,
+  // ensanchar el «continue» para que una lista quedara verde no costaría nada,
+  // y así es como un trinquete se vuelve un adorno.
+  const reenvio = 'return consecutivo.porPrefijoYAnio(prefijo, tabla, columna, 5);';
+  const serie   = 'const c = consecutivo.porPrefijoYAnio("COST", "agro_costings", "costing_code", 5);';
+  const re = /porPrefijoYAnio\(([\s\S]{0,300}?)\)\s*;/g;
+  assert.equal(/['"`]/.test([...reenvio.matchAll(re)][0][1]), false, "reenvío: sin literal");
+  re.lastIndex = 0;
+  assert.equal(/['"`]/.test([...serie.matchAll(re)][0][1]), true, "serie: con literal");
 });
 
 test("GOS-129 · la detectora reconoce un AYUDANTE llamado sin empresa", () => {

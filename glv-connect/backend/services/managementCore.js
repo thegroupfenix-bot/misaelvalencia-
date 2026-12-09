@@ -40,9 +40,13 @@ function validNorms(value) {
 // GOS-52 lo arregló en `animalHealth` y el arreglo llegó a una de once copias.
 // El ancho y la serie se conservan tal cual: cambiarlos cambiaría códigos que
 // ya están impresos en documentos.
-function nextCode(prefix, table, column) {
-  return consecutivo.porPrefijoYAnio(prefix, table, column, 4);
-}
+// ─── GOS-130 · Y acá había otro, con el mismo problema ──────────────────────
+//
+// Sin llamador de producción: los códigos de auditoría interna (`AUD-…`) y de
+// hallazgo (`HAL-…`) los emite `services/entityCreate.js`, con ancho 5. Este
+// ayudante usaba ancho 4, así que ni el formato coincidía con el de los
+// documentos reales. Lo único que lo invocaba era una prueba suya, que se va
+// con él: una prueba de código que nadie usa no defiende nada.
 
 // ─── Documentos ──────────────────────────────────────────────────────────────
 
@@ -342,7 +346,7 @@ function trainingCoverage(trainingId) {
 
 module.exports = {
   NORMS, NORM_LABEL, FINDING_TYPES, RESULTS,
-  parseNorms, validNorms, nextCode,
+  parseNorms, validNorms,
   approveVersion, currentVersion,
   buildChecklist, auditSummary,
   closeFinding, findingsOverview,
