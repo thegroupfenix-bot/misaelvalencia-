@@ -88,7 +88,13 @@ test("el aviso del dígito NO sale donde no corresponde", () => {
   assert.match(malCopiado.aviso, /debería ser 8/);
 
   // Nunca bloquea: devuelve la forma canónica igual.
-  assert.equal(malCopiado.canonico, "8909039387");
+  //
+  // GOS-136 · El canónico YA NO lleva el dígito de verificación cuando venía
+  // tras un separador: es el arreglo del hueco que GOS-86b midió —el mismo
+  // contribuyente escrito con y sin su dígito daba dos canónicos y entraba dos
+  // veces—. El dígito se sigue JUZGANDO sobre los dígitos completos, que es de
+  // donde sale el aviso de arriba.
+  assert.equal(malCopiado.canonico, "890903938");
 });
 
 test("un NIT correcto no trae aviso", () => {
@@ -177,7 +183,10 @@ test("el texto tecleado se conserva tal cual, y la comparación es aparte", asyn
   const fila = db.prepare(
     "SELECT tax_id, tax_id_norm FROM clients WHERE name = 'Exportadora del Caribe S.A.S.'").get();
   assert.equal(fila.tax_id, "890.903.938-8");
-  assert.equal(fila.tax_id_norm, "8909039388");
+  // GOS-136 · La columna de comparación guarda el CUERPO, sin el dígito de
+  // verificación, porque el valor lo traía separado. Lo tecleado no cambia, que
+  // es lo que esta prueba defiende.
+  assert.equal(fila.tax_id_norm, "890903938");
 });
 
 test("dos clientes SIN NIT se pueden crear: dos nulos no son un duplicado", async () => {
@@ -196,11 +205,20 @@ test("un NIT con el dígito mal copiado se registra, pero avisa", async () => {
   // No bloquea: podría ser una cédula o un identificador de otro país. Pero lo
   // dice, porque un dígito mal copiado es lo que hace que el mismo cliente
   // entre dos veces con dos NITs distintos.
+  //
+  // GOS-136 · EL NIT DE ESTA PRUEBA CAMBIÓ, Y EL MOTIVO IMPORTA
+  //
+  // Usaba «890903938-7», que es el CUERPO del cliente que la prueba de arriba
+  // ya registró con su dígito correcto. Desde este commit las dos formas se
+  // reconocen como el mismo contribuyente —es justo el arreglo—, así que el
+  // alta se rechaza con NIT_YA_REGISTRADO y la prueba medía otra cosa.
+  //
+  // Lo correcto es un contribuyente que no esté registrado: así lo que se mide
+  // vuelve a ser el AVISO del dígito, que es lo que esta prueba defiende.
   const r = await call("POST", "/clients", COMERCIAL, {
-    name: "Dígito Dudoso SAS", country: "CO", tax_id: "890903938-7" });
+    name: "Dígito Dudoso SAS", country: "CO", tax_id: "811004530-7" });
   assert.equal(r.status, 201, JSON.stringify(r.body));
   assert.match(r.body.aviso, /dígito de verificación/);
-  assert.match(r.body.aviso, /debería ser 8/);
 });
 
 test("la búsqueda por NIT encuentra al cliente antes de dejar crear otro", async () => {
@@ -297,4 +315,75 @@ test("el índice único de la base existe y es parcial", () => {
   assert.equal(idx.unique, 1);
   assert.equal(idx.partial, 1,
     "tiene que ser parcial: dos clientes sin NIT no son un duplicado");
+});
+
+// ─── GOS-136 · EL HUECO DEL DÍGITO DE VERIFICACIÓN, CERRADO ─────────────────
+
+test("GOS-136: el mismo contribuyente, en sus tres formas, choca", async () => {
+  // Lo que GOS-86b midió y dejó anotado: «900123456-1» y «900123456» no
+  // chocaban porque el canónico se llevaba el dígito pegado, así que entraban
+  // dos expedientes del mismo contribuyente.
+  //
+  // Lo que desbloqueó el arreglo fue la respuesta C5 del dueño —«mantener el
+  // primero y detener la activación del nuevo informando NIT en uso»—: lo que
+  // faltaba no era la técnica, era saber cuál de los dos sobrevive.
+  const a = await call("POST", "/clients", COMERCIAL, {
+    name: "Tres Formas SAS", country: "CO", tax_id: "900373913-4" });
+  assert.equal(a.status, 201, JSON.stringify(a.body));
+
+  for (const forma of ["900373913", "9003739134", "900.373.913-4"]) {
+    const r = await call("POST", "/clients", COMERCIAL, {
+      name: `Tres Formas otra vez ${forma}`, country: "CO", tax_id: forma });
+    assert.equal(r.status, 409, `«${forma}» es el mismo contribuyente: ${JSON.stringify(r.body)}`);
+    assert.equal(r.body.error, "NIT_YA_REGISTRADO");
+    assert.equal(r.body.cliente.id, a.body.id,
+      "y la respuesta trae el expediente que YA existe, que es lo que la " +
+      "persona venía a buscar");
+  }
+});
+
+test("GOS-136: la búsqueda por NIT encuentra las tres formas", async () => {
+  // La mitad de pantalla: «búsqueda por NIT antes de dejar crear». Si la
+  // búsqueda no encuentra lo que el alta va a rechazar, la persona teclea el
+  // expediente completo para que se lo nieguen al final.
+  for (const forma of ["900373913", "9003739134", "900.373.913-4"]) {
+    const r = await call("GET", `/clients/por-nit/${encodeURIComponent(forma)}`, COMERCIAL);
+    assert.equal(r.status, 200);
+    assert.equal(r.body.encontrado, true, `la búsqueda no encontró «${forma}»`);
+    assert.equal(r.body.cliente.name, "Tres Formas SAS");
+  }
+});
+
+test("GOS-136: dos contribuyentes DISTINTOS siguen entrando", () => {
+  // El piso, y la mitad que me preocupaba: ampliar la comparación no puede
+  // fusionar a dos que no son el mismo.
+  const n = require("../utils/nit");
+  const formasA = n.formasComparables("900111111-1");
+  const formasB = n.formasComparables("900222222-2");
+  assert.equal(formasA.some(f => formasB.includes(f)), false,
+    "dos NITs distintos no pueden compartir una forma comparable");
+});
+
+test("GOS-136: el informe de duplicados agrupa por contribuyente", async () => {
+  // EL DEFECTO: agrupaba por `tax_id_norm` exacto, así que el mismo
+  // contribuyente escrito con y sin dígito aparecía como dos grupos de uno
+  // —o sea, como ningún duplicado— y el informe decía «no hay repetidos» con
+  // los repetidos adentro.
+  //
+  // Se siembran dos filas a mano porque el alta ya NO deja crear la segunda:
+  // son las que el hueco dejó entrar antes de cerrarse, que es exactamente a
+  // quienes este informe tiene que encontrar.
+  db.prepare(`INSERT INTO clients (type, name, country, tax_id, tax_id_norm)
+              VALUES ('buyer','Vieja Con DV','CO','830074848-7','8300748487')`).run();
+  db.prepare(`INSERT INTO clients (type, name, country, tax_id, tax_id_norm)
+              VALUES ('buyer','Vieja Sin DV','CO','830074848','830074848')`).run();
+
+  const r = await call("GET", "/clients/nit-duplicados", COMERCIAL);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const grupo = r.body.duplicados.find(g => g.clientes.some(c => c.name === "Vieja Con DV"));
+  assert.ok(grupo, `el informe no encontró la pareja: ${JSON.stringify(r.body.duplicados)}`);
+  assert.equal(grupo.cuantos, 2);
+  assert.deepEqual(grupo.escrito_como.sort(), ["830074848", "830074848-7"],
+    "el informe dice CÓMO está escrito cada uno, que es lo que explica por qué " +
+    "son el mismo");
 });

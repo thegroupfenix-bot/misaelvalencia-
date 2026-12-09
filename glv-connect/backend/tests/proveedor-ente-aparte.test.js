@@ -99,46 +99,48 @@ test("dos proveedores con el mismo NIT se rechazan, no se avisan", () => {
   assert.equal(dos.proveedor.supplier_code, uno.supplier_code);
 });
 
-test("HUECO MEDIDO: el mismo NIT con y sin dígito de verificación NO choca", () => {
-  // ESTO NO ES LO QUE DEBE PASAR, y queda fijado para que el arreglo lo
-  // voltee en lugar de que alguien lo descubra otra vez.
+test("GOS-136: el mismo NIT con y sin dígito de verificación SÍ choca", () => {
+  // ESTA PRUEBA ERA LO CONTRARIO, Y ESTABA PUESTA PARA QUE SE VOLTEARA
   //
-  // CÓMO APARECIÓ
+  // Decía «HUECO MEDIDO: ... NO choca», con la instrucción de borrarla cuando
+  // el arreglo llegara. Llegó: el canónico ya no se lleva el dígito de
+  // verificación pegado, y además la comprobación pregunta por TODAS las formas
+  // que ese NIT podría tener.
   //
-  // Mi primera versión de la prueba de arriba usaba «900123456-1» y
-  // «900123456» —el mismo contribuyente escrito con y sin su dígito de
-  // verificación— esperando que la segunda se rechazara. No se rechazó.
-  //
-  // LA CAUSA, MEDIDA
-  //
-  //   nit.revisar("900123456-1").canonico  ->  "9001234561"
-  //   nit.revisar("900123456").canonico    ->  "900123456"
-  //
-  // `utils/nit.js` normaliza quitando todo lo que no sea dígito, así que el
-  // dígito de verificación queda PEGADO al número y las dos formas dan
-  // canónicos distintos.
-  //
-  // Y ES MÁS ANCHO QUE ESTE MÓDULO: `clients` usa el mismo `revisar`, así que
-  // el defecto 51 —«el mismo NIT en dos clientes distintos»— tiene este hueco.
-  // Lo comprobé contra `clients` directamente: dos filas, mismo contribuyente.
-  //
-  // No lo arreglo en este commit a propósito: cambiar la normalización cambia
-  // `tax_id_norm` de las filas que YA existen, así que hay que recalcularlas,
-  // y hay que hacerlo sin que un choque tumbe el arranque de la aplicación
-  // —la lección del índice condicionado de GOS-78—. Eso merece su propio
-  // commit y está anotado en docs/COLA_DE_TRABAJO.md.
-  const conDV = sp.registrar(base({ legal_name: "Con DV SAS", tax_id: "902222222-9" }), ANA);
-  const sinDV = sp.registrar(base({ legal_name: "Sin DV SAS", tax_id: "902222222" }), ANA);
-
+  // Lo que desbloqueó el arreglo fue la respuesta C5 del dueño —«mantener el
+  // primero y detener la activación del nuevo informando NIT en uso»—: lo que
+  // faltaba no era la técnica, era saber cuál de los dos expedientes sobrevive.
+  const conDV = sp.registrar(base({ legal_name: "Con DV SAS", tax_id: "902222222-3" }), ANA);
   assert.ok(conDV.ok, JSON.stringify(conDV));
-  assert.ok(sinDV.ok,
-    "si esto ya falla, el hueco se cerró: borre esta prueba y quite la nota de " +
-    "la cola de trabajo");
 
-  // La medición exacta, para que el arreglo sepa qué tiene que cambiar.
-  const nit = require("../utils/nit");
-  assert.equal(nit.revisar("902222222-9", { pais: "CO" }).canonico, "9022222229");
-  assert.equal(nit.revisar("902222222",   { pais: "CO" }).canonico, "902222222");
+  const sinDV = sp.registrar(base({ legal_name: "Sin DV SAS", tax_id: "902222222" }), ANA);
+  assert.equal(sinDV.ok, false,
+    "el mismo contribuyente escrito sin su dígito tiene que detenerse");
+  assert.equal(sinDV.error, "NIT_YA_REGISTRADO");
+  assert.equal(sinDV.proveedor.legal_name, "Con DV SAS",
+    "y la respuesta trae el expediente que YA está, que es lo que el dueño " +
+    "pidió: informar el NIT en uso y quién lo tiene");
+
+  // Y al revés: registrado sin dígito, se escribe con dígito.
+  const pelado = sp.registrar(base({ legal_name: "Pelado SA", tax_id: "811004530" }), ANA);
+  assert.ok(pelado.ok, JSON.stringify(pelado));
+  const vestido = sp.registrar(base({ legal_name: "Vestido SA", tax_id: "811004530-2" }), ANA);
+  assert.equal(vestido.ok, false, "la forma inversa también tiene que detenerse");
+  assert.equal(vestido.error, "NIT_YA_REGISTRADO");
+
+  // Y el de corrido, que es la otra mitad del defecto 51.
+  const corrido = sp.registrar(base({ legal_name: "Corrido SA", tax_id: "8110045302" }), ANA);
+  assert.equal(corrido.ok, false, "«8110045302» es el mismo contribuyente");
+});
+
+test("GOS-136: dos contribuyentes DISTINTOS siguen pudiendo registrarse", () => {
+  // El piso de la prueba de arriba, y la mitad que de verdad me preocupaba:
+  // ampliar la comparación no puede fusionar a dos que no son el mismo. Con la
+  // salida que descarté —quitarle el último dígito a todo número de diez
+  // cifras cuyo dígito cuadre— una cédula de diez dígitos se habría comido el
+  // expediente de un NIT una de cada once veces.
+  assert.ok(sp.registrar(base({ legal_name: "Distinto Uno SA", tax_id: "900111111-1" }), ANA).ok);
+  assert.ok(sp.registrar(base({ legal_name: "Distinto Dos SA", tax_id: "900222222-2" }), ANA).ok);
 });
 
 test("el NIT tiene índice único de TABLA, que es lo que justifica la consulta global", () => {

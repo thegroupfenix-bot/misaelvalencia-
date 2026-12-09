@@ -499,16 +499,25 @@ router.get("/leads", verCli, (req, res) => {
 //
 // Los marcados como DUPLICATE no cuentan: ya se resolvieron a favor de otro
 // registro, y volver a tropezar con ellos impediría registrar al bueno.
-function clienteConNit(canonico, exceptoId = null) {
-  if (!canonico) return null;
+// GOS-136 · Se compara contra TODAS las formas que ese NIT podría tener, no
+// solo contra su canónico. El mismo contribuyente se escribe «890.903.938-8»,
+// «8909039388» y «890903938», y las tres tienen que encontrarse entre sí.
+//
+// Recibe el VALOR TECLEADO y no el canónico: las formas se derivan del texto,
+// porque el guión es la señal de dónde está el dígito de verificación y el
+// canónico ya la perdió.
+function clienteConNit(valor, exceptoId = null) {
+  const formas = nit.formasComparables(valor);
+  if (!formas.length) return null;
+  const marcas = formas.map(() => "?").join(",");
   return db.prepare(`
     SELECT id, glv_code, glv_code_permanent, name, company, tax_id,
            lifecycle_status, kyc_status, active
       FROM clients
-     WHERE tax_id_norm = ?
+     WHERE tax_id_norm IN (${marcas})
        AND (lifecycle_status IS NULL OR lifecycle_status != 'DUPLICATE')
        AND (? IS NULL OR id != ?)
-     ORDER BY id LIMIT 1`).get(canonico, exceptoId, exceptoId);
+     ORDER BY id LIMIT 1`).get(...formas, exceptoId, exceptoId);
 }
 
 // La búsqueda por NIT que la auditoría pidió para la pantalla: «en la pantalla,
@@ -523,7 +532,9 @@ router.get("/por-nit/:taxId", verCli, (req, res) => {
     return res.status(400).json({ ok: false, error: "NIT_VACIO",
       detail: "Escriba el NIT o identificación tributaria." });
   }
-  const ya = clienteConNit(r.canonico);
+  // GOS-136 · El VALOR tecleado, no el canónico: las formas comparables se
+  // derivan del texto, donde el guión dice dónde está el dígito.
+  const ya = clienteConNit(req.params.taxId);
   res.json({ ok: true, encontrado: !!ya, cliente: ya || null,
              nit_normalizado: r.canonico,
              digito_ok: r.digitoOk ?? null, aviso: r.aviso || null });
@@ -533,24 +544,52 @@ router.get("/por-nit/:taxId", verCli, (req, res) => {
 // resolverlos con la acción DUPLICATE que este mismo módulo ya tiene, y lo que
 // el arranque pide cuando el índice único no se pudo crear.
 router.get("/nit-duplicados", verCli, (req, res) => {
-  const grupos = db.prepare(`
-    SELECT tax_id_norm, COUNT(*) AS cuantos
+  // ─── GOS-136 · AGRUPA POR CONTRIBUYENTE, NO POR TEXTO DE LA COLUMNA ───────
+  //
+  // Agrupaba por `tax_id_norm` exacto, así que no veía al mismo contribuyente
+  // escrito con y sin su dígito de verificación —«890903938» y «8909039388»—,
+  // que es justo la pareja que el hueco de GOS-86b dejó entrar antes de que se
+  // cerrara. El informe decía «no hay repetidos» con los repetidos adentro.
+  //
+  // Ahora se agrupa por la forma SIN dígito, que es la que los dos comparten.
+  // Se hace en JavaScript y no en SQL a propósito: la regla de qué formas son
+  // el mismo contribuyente vive en `utils/nit.js` y no se reescribe en SQL. Es
+  // la misma disciplina de «una sola copia de cada regla» que este repositorio
+  // ya pagó siete veces.
+  const filas = db.prepare(`
+    SELECT id, glv_code, glv_code_permanent, name, company, tax_id, tax_id_norm,
+           kyc_status, created_at
       FROM clients
      WHERE tax_id_norm IS NOT NULL
        AND (lifecycle_status IS NULL OR lifecycle_status != 'DUPLICATE')
-     GROUP BY tax_id_norm HAVING COUNT(*) > 1
-     ORDER BY COUNT(*) DESC`).all();
+     ORDER BY id`).all();
 
-  const detalle = grupos.map(g => ({
-    nit: g.tax_id_norm, cuantos: g.cuantos,
-    clientes: db.prepare(`
-      SELECT id, glv_code, glv_code_permanent, name, company, tax_id,
-             kyc_status, created_at
-        FROM clients
-       WHERE tax_id_norm = ?
-         AND (lifecycle_status IS NULL OR lifecycle_status != 'DUPLICATE')
-       ORDER BY id`).all(g.tax_id_norm),
-  }));
+  // La clave de agrupación: el cuerpo sin dígito de verificación cuando la fila
+  // lo lleva pegado. `formasComparables` ya sabe cuál es, y la más corta es
+  // siempre el cuerpo.
+  const claveDe = (fila) => {
+    const formas = nit.formasComparables(fila.tax_id ?? fila.tax_id_norm);
+    if (!formas.length) return fila.tax_id_norm;
+    return formas.reduce((a, b) => (b.length < a.length ? b : a));
+  };
+
+  const porClave = new Map();
+  for (const f of filas) {
+    const k = claveDe(f);
+    if (!porClave.has(k)) porClave.set(k, []);
+    porClave.get(k).push(f);
+  }
+
+  const detalle = [...porClave.entries()]
+    .filter(([, cs]) => cs.length > 1)
+    .sort((a, b) => b[1].length - a[1].length)
+    .map(([nitClave, clientes]) => ({
+      nit: nitClave, cuantos: clientes.length,
+      // Las formas en que está escrito, que es lo que la persona necesita ver
+      // para entender por qué dos filas son el mismo contribuyente.
+      escrito_como: [...new Set(clientes.map(c => c.tax_id))],
+      clientes: clientes.map(({ tax_id_norm, ...resto }) => resto),
+    }));
 
   res.json({ ok: true, grupos: detalle.length, duplicados: detalle,
     nota: detalle.length
@@ -903,7 +942,7 @@ router.post("/", crearCli, (req, res) => {
   // intentando encontrar a su cliente.
   const revision = nit.revisar(tax_id, { pais: country });
   if (revision.canonico) {
-    const ya = clienteConNit(revision.canonico);
+    const ya = clienteConNit(tax_id);
     if (ya) {
       return res.status(409).json({ ok: false, error: "NIT_YA_REGISTRADO",
         cliente: ya,
@@ -999,7 +1038,7 @@ router.put("/:id", editarCli, (req, res) => {
   // chocar consigo misma.
   const revEdit = nit.revisar(tax_id, { pais: country ?? antes.country });
   if (revEdit.canonico && revEdit.canonico !== antes.tax_id_norm) {
-    const ya = clienteConNit(revEdit.canonico, Number(req.params.id));
+    const ya = clienteConNit(tax_id, Number(req.params.id));
     if (ya) {
       return res.status(409).json({ ok: false, error: "NIT_YA_REGISTRADO",
         cliente: ya,

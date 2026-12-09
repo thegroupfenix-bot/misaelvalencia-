@@ -117,9 +117,15 @@ function registrar(b = {}, userId = null) {
     // La respuesta devuelve el código y la razón social del que ya está,
     // porque es lo que necesita quien captura: no estaba intentando duplicar,
     // estaba intentando encontrarlo.
+    // GOS-136 · Contra TODAS las formas que ese NIT podría tener, no solo
+    // contra su canónico: el mismo contribuyente se escribe «890.903.938-8»,
+    // «8909039388» y «890903938». Acá el daño de no encontrarlo es la cuenta
+    // por PAGAR partida en dos.
+    const formas = nit.formasComparables(b.tax_id);
     const ya = db.prepare(
-      `SELECT id, supplier_code, legal_name FROM suppliers WHERE tax_id_norm = ?`)
-      .get(revision.canonico);
+      `SELECT id, supplier_code, legal_name FROM suppliers
+        WHERE tax_id_norm IN (${formas.map(() => "?").join(",")})
+        ORDER BY id LIMIT 1`).get(...formas);
     if (ya) {
       return { ok: false, error: "NIT_YA_REGISTRADO", proveedor: ya,
                detail: `El NIT ${b.tax_id} ya está registrado como ` +

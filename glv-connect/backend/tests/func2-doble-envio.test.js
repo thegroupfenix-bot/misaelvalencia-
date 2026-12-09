@@ -457,8 +457,17 @@ describe("el mismo NIT en dos clientes distintos", () => {
       "NIT sin el guión");
     assert.equal(b.body.cliente.id, a.body.id);
 
-    const n = db.prepare("SELECT COUNT(*) n FROM clients WHERE tax_id_norm = ?")
-                .get("9012345678").n;
+    // GOS-136 · Se cuenta por el CUERPO, que es la forma de comparación desde
+    // que el dígito de verificación dejó de pegarse: el primer alta llegó como
+    // «901234567-8», así que su `tax_id_norm` es «901234567».
+    //
+    // Lo que la prueba defiende no cambia —un solo expediente por
+    // contribuyente— y para que siga defendiéndolo se cuenta además por la
+    // otra forma, que es la que el segundo alta habría dejado si hubiera
+    // entrado.
+    const n = db.prepare(
+      "SELECT COUNT(*) n FROM clients WHERE tax_id_norm IN ('901234567','9012345678')")
+                .get().n;
     assert.equal(n, 1, "un solo expediente para un solo contribuyente");
   });
 

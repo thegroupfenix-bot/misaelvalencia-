@@ -48,6 +48,112 @@ function normalizar(valor) {
   return solo.length ? solo : null;
 }
 
+// ─── GOS-136 · EL DÍGITO DE VERIFICACIÓN NO VA EN LA FORMA CANÓNICA ─────────
+//
+// EL DEFECTO, MEDIDO EN GOS-86b Y CERRADO ACÁ
+//
+// `normalizar` quita todo lo que no sea dígito, así que el dígito de
+// verificación quedaba PEGADO:
+//
+//   "900123456-1"  ->  "9001234561"
+//   "900123456"    ->  "900123456"
+//
+// El mismo contribuyente, escrito con y sin su dígito, daba dos canónicos
+// distintos. Y `tax_id_norm` es la columna del índice único, así que entraban
+// dos expedientes: dos carteras, dos historiales y el KYC hecho sobre uno de
+// los dos. En el proveedor lo que se parte en dos es la CUENTA POR PAGAR.
+//
+// LA REGLA, Y POR QUÉ NO ES MÁS ANCHA
+//
+// Se quita el último dígito SOLO cuando venía tras un separador —guión, punto
+// o espacio—, que es la única señal de que ese dígito es el de verificación.
+//
+// `"9001234561"` escrito de corrido SIGUE siendo distinto de `"900123456"`, y
+// eso es a propósito. Para unificarlo habría que suponer que el último dígito
+// de todo número de diez cifras es un dígito de verificación, y una cédula
+// colombiana de diez dígitos cuadra por casualidad una de cada once veces. Ese
+// 9 % fusionaría dos contribuyentes DISTINTOS en un solo expediente, que es
+// peor que partir uno en dos: partirlo se ve y se arregla; fusionarlos mezcla
+// dos carteras y no se nota.
+//
+// Así que se cierra el caso humano —el que de verdad ocurre, porque la gente
+// escribe el guión— y el otro se queda nombrado en vez de adivinado.
+const SEPARADOR_ANTES_DEL_ULTIMO = /[-.\s]\s*\d\s*$/;
+
+// ─── Y LAS FORMAS CON LAS QUE HAY QUE COMPARAR ──────────────────────────────
+//
+// MI PRIMERA VERSIÓN DE ESTE ARREGLO ROMPIÓ EL DEFECTO 51 QUE YA ESTABA CERRADO
+//
+// Con solo cambiar el canónico, `"890.903.938-8"` pasó a valer `"890903938"` y
+// `"8909039388"` —el mismo NIT escrito de corrido, que es la otra mitad del
+// defecto 51— se quedó en `"8909039388"`. Dejaron de chocar: dos expedientes
+// del mismo contribuyente otra vez. Lo cazó la prueba «EL DEFECTO 51, TAL COMO
+// PASABA», que esperaba 409 y recibió 201.
+//
+// POR QUÉ NO LO ARREGLÉ ADIVINANDO
+//
+// Lo cómodo era quitar el último dígito de todo número de diez cifras cuyo
+// dígito cuadre. Eso FUSIONA dos contribuyentes distintos cuando una cédula de
+// diez dígitos cuadra por casualidad —una de cada once—, y fusionar es peor que
+// partir: partir se ve y se arregla, fusionar mezcla dos carteras y no se nota.
+//
+// LA SALIDA: NO SE ADIVINA EL DATO, SE AMPLÍA LA PREGUNTA
+//
+// El canónico que se GUARDA no cambia de criterio. Lo que cambia es con qué se
+// COMPARA al registrar: las dos formas que ese mismo valor podría tener. Así
+// el duplicado se detiene igual —que es lo que el dueño pidió en su respuesta
+// C5, «mantener el primero y detener la activación del nuevo informando NIT en
+// uso»— y ninguna fila se reescribe por una suposición.
+function formasComparables(valor) {
+  const digitos = normalizar(valor);
+  if (!digitos) return [];
+  const formas = new Set([digitos]);
+
+  const canonico = canonicoDe(valor);
+  if (canonico) formas.add(canonico);
+
+  // ─── EL CUERPO DE UN VALOR DE DIEZ DÍGITOS, Y CAMBIÉ DE OPINIÓN ───────────
+  //
+  // Mi primera versión solo lo agregaba cuando el dígito CUADRABA, para no
+  // "adivinar". Lo corrigió una prueba: `"901234567-8"` y `"9012345678"` —el
+  // mismo NIT con un dígito mal copiado, escrito con y sin guión— dejaron de
+  // chocar, y antes de este commit chocaban. Es decir: por no adivinar, perdí
+  // un duplicado que el sistema YA detenía.
+  //
+  // POR QUÉ AHORA SÍ, Y POR QUÉ NO ES LA MISMA DECISIÓN QUE RECHACÉ
+  //
+  // Lo que rechacé fue adivinar para GUARDAR: reescribir `tax_id_norm`
+  // quitándole el último dígito a todo número de diez cifras habría FUSIONADO
+  // dos contribuyentes distintos, y una fusión mezcla dos carteras y no se nota.
+  //
+  // Esto es otra cosa: estas formas solo se usan para PREGUNTAR «¿ya está este
+  // NIT?». La respuesta no reescribe ninguna fila: detiene el alta y nombra el
+  // expediente que ya existe, que es exactamente lo que el dueño pidió —«NIT en
+  // uso y registrado. Verificar informacion»—. El peor caso de un falso
+  // positivo es que una persona lea un mensaje y confirme en segundos; el peor
+  // caso de un falso negativo es una cartera partida en dos que nadie ve.
+  //
+  // Entre esos dos costos, el que se elige es el recuperable.
+  if (digitos.length === 10) formas.add(digitos.slice(0, -1));
+  // Y el cuerpo MÁS su dígito, para el caso inverso: se registró con el dígito
+  // pegado y ahora se escribe sin él.
+  if (digitos.length === 9) {
+    const dv = digitoDeVerificacion(digitos);
+    if (dv !== null) formas.add(`${digitos}${dv}`);
+  }
+  return [...formas];
+}
+
+function canonicoDe(valor) {
+  const digitos = normalizar(valor);
+  if (!digitos) return null;
+  if (!SEPARADOR_ANTES_DEL_ULTIMO.test(String(valor))) return digitos;
+  // Un valor que es solo el dígito tras un separador no tiene cuerpo que
+  // quedarse: se devuelve tal cual en vez de dejar la cadena vacía.
+  const cuerpo = digitos.slice(0, -1);
+  return cuerpo.length ? cuerpo : digitos;
+}
+
 // Los factores del Estatuto Tributario, de derecha a izquierda sobre el número
 // SIN el dígito de verificación.
 const FACTORES = [3, 7, 13, 17, 19, 23, 29, 37, 41, 43, 47, 53, 59, 67, 71];
@@ -70,7 +176,11 @@ function digitoDeVerificacion(nitSinDigito) {
 // cuando el valor TIENE la forma de un NIT colombiano con dígito de
 // verificación, dice si ese dígito cuadra.
 function revisar(valor, { pais = null } = {}) {
-  const canonico = normalizar(valor);
+  // GOS-136 · El canónico YA NO lleva el dígito de verificación cuando venía
+  // separado. Los dígitos completos se siguen necesitando acá abajo para poder
+  // juzgar ese dígito.
+  const digitos = normalizar(valor);
+  const canonico = canonicoDe(valor);
   if (!canonico) return { canonico: null };
 
   // Solo se juzga el dígito cuando hay razón para esperarlo: el texto traía un
@@ -79,10 +189,14 @@ function revisar(valor, { pais = null } = {}) {
   // falso, y un aviso falso se aprende a ignorar.
   const conGuion = /-\s*\d\s*$/.test(String(valor));
   const esperaDigito = conGuion || (pais && String(pais).toUpperCase().startsWith("CO"));
-  if (!esperaDigito || canonico.length < 6) return { canonico };
+  if (!esperaDigito || digitos.length < 6) return { canonico };
 
-  const cuerpo = canonico.slice(0, -1);
-  const declarado = Number(canonico.slice(-1));
+  // El juicio del dígito se hace sobre los DÍGITOS, no sobre el canónico: el
+  // canónico ya no lo lleva cuando venía separado, y compararlo contra sí
+  // mismo daría un aviso falso en todos los NIT bien escritos. Lo vi al correr
+  // las pruebas del módulo: 24 avisos falsos de golpe.
+  const cuerpo = digitos.slice(0, -1);
+  const declarado = Number(digitos.slice(-1));
   const calculado = digitoDeVerificacion(cuerpo);
   if (calculado === null) return { canonico };
   if (calculado === declarado) return { canonico, digitoOk: true };
@@ -95,4 +209,4 @@ function revisar(valor, { pais = null } = {}) {
                   `país o una cédula, este aviso no aplica.` };
 }
 
-module.exports = { normalizar, digitoDeVerificacion, revisar };
+module.exports = { normalizar, canonicoDe, formasComparables, digitoDeVerificacion, revisar };

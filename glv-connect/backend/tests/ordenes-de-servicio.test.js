@@ -163,7 +163,10 @@ test("el NIT del proveedor se guarda normalizado", async () => {
     "SELECT supplier_tax_id, supplier_tax_id_norm FROM svc_orders WHERE id = ?")
     .get(r.body.id);
   assert.equal(fila.supplier_tax_id, "890.903.938-8", "se conserva lo tecleado");
-  assert.equal(fila.supplier_tax_id_norm, "8909039388", "y se compara normalizado");
+  // GOS-136 · La forma de comparación es el CUERPO, sin el dígito de
+  // verificación, porque el valor lo traía separado: es el arreglo del hueco
+  // que partía en dos al mismo contribuyente escrito con y sin su dígito.
+  assert.equal(fila.supplier_tax_id_norm, "890903938", "y se compara normalizado");
 });
 
 test("un borrador se edita y el total se RECALCULA completo", async () => {
