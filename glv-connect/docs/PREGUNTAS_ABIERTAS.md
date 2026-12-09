@@ -35,9 +35,23 @@ comportamiento razonado, así que ninguno me bloquea.
 | 8 | **¿Un costeo de agro debe aprobarse antes de cotizar?** | E6 | la función existe y no separa nada |
 | 9 | **¿Una factura de total cero debe declararse como muestra?** | E3 | entra y lo dice en el documento |
 | 10 | **Los cuatro numerales de la declaración de cambio** | D2 | valida los que usted ya confirmó |
+| 11 | **En una firma asistida de un permiso de alturas, ¿quién debe tener el cargo verificado?** | nueva, GOS-158 | se exige al que opera el dispositivo |
 
 Las que llevan «reexplicada» son las dos que usted dijo no entender. La culpa
 era del enunciado, no suya: estaban escritas con vocabulario de permisos.
+
+### Sobre la 11, que es nueva y chica pero conviene que la vea
+
+Un permiso de trabajo en alturas **exige que el cargo del firmante esté
+verificado**: es la única guarda que separa a alguien de subirse a un andamio, y
+hoy funciona.
+
+Lo que no está decidido es el caso de la **firma asistida**: el supervisor
+sostiene el teléfono y firma el soldador. Hoy el sistema verifica el cargo
+**del que opera el dispositivo**, y la norma lo que pide calificado es al
+soldador. No lo cambié porque es su decisión y porque la conducta de hoy es la
+que el sistema ya tenía; está nombrada con prueba, así que se cambia en una
+línea el día que usted diga.
 
 ---
 

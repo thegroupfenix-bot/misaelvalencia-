@@ -163,4 +163,49 @@ test("GOS-142: un archivo truncado LO DICE en su última fila", async () => {
     "el aviso de truncado tiene que decir que el archivo NO está completo");
 });
 
+// ─── GOS-158 · Buscar dos nombres de acción en una sola consulta ────────────
+//
+// POR QUÉ. La misma acción quedó anotada con dos nombres históricos: firmar es
+// `FIRMA_REGISTRADA` por una ruta y `SST_SIGN` por la otra. El filtro usaba
+// `action LIKE %x%`, así que NINGUNA búsqueda traía las dos: «FIRMA» no
+// encuentra `SST_SIGN` y «SIGN» no encuentra `FIRMA_REGISTRADA`. Quien auditaba
+// las firmas veía la mitad del rastro y no tenía forma de saberlo.
+//
+// Los nombres viejos no se renombran: hay registros con los dos, y reescribirlos
+// dejaría la bitácora diciendo que esas firmas no ocurrieron.
+//
+// Lo encontré porque ESCRIBÍ EN LA COLA DE TRABAJO que buscar los dos era
+// trabajo de la pantalla de auditoría, y fui a comprobar la afirmación antes de
+// dejarla publicada. Era falsa: no había con qué.
+
+test("GOS-158: una búsqueda con dos acciones separadas por coma trae las dos", async () => {
+  fila("FIRMA_REGISTRADA", { username: "firmante_a" });
+  fila("SST_SIGN",         { username: "firmante_b" });
+  fila("CLIENTE_CREADO",   { username: "otro" });
+
+  const r = await call("GET", "/audit?action=FIRMA_REGISTRADA,SST_SIGN&limit=200",
+                       { token: AUDITOR.token });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+
+  const acciones = (r.body.entries || r.body.logs || r.body.rows || [])
+    .map(x => x.action);
+  assert.ok(acciones.includes("FIRMA_REGISTRADA"), JSON.stringify(r.body).slice(0, 300));
+  assert.ok(acciones.includes("SST_SIGN"));
+  assert.ok(!acciones.includes("CLIENTE_CREADO"),
+    "y no trae lo que no se pidió: el filtro sigue filtrando");
+});
+
+test("GOS-158: una sola acción se comporta exactamente como antes", async () => {
+  // El borde que importa para no romper a nadie: ningún cliente que ya consulte
+  // con un valor sin coma puede cambiar de respuesta.
+  fila("PAGO_REGISTRADO", { username: "pagador" });
+  const r = await call("GET", "/audit?action=PAGO_REGISTRADO&limit=200",
+                       { token: AUDITOR.token });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const acciones = (r.body.entries || r.body.logs || r.body.rows || [])
+    .map(x => x.action);
+  assert.ok(acciones.length > 0, JSON.stringify(r.body).slice(0, 300));
+  assert.ok(acciones.every(a => a.includes("PAGO_REGISTRADO")));
+});
+
 });

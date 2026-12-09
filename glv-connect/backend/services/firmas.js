@@ -178,6 +178,39 @@ function filtroDeFirma(actor) {
   return { sql: f.sql || "1=1", params: f.args || [] };
 }
 
+// ─── GOS-158 · La disciplina de cargo verificado es del TIPO, no de la ruta ──
+//
+// Estaba en `POST /sst/sign` —`b.entity_type === "sst_work_permit"`— y la otra
+// ruta que firma, `POST /firmas/firmar`, la recibía del CUERPO con omisión
+// FALSA. Las dos llaman a esta función, así que había dos reglas para la misma
+// acción, y la que SÍ exigía el cargo verificado era la que NO tiene pantalla:
+// en la práctica la guarda de GOS-38 no se aplicaba nunca.
+//
+// Acá vale para quien entre por donde entre. El indicador del cuerpo se
+// conserva y solo puede APRETAR: una pantalla puede pedir más rigor del que el
+// tipo exige, y ninguna puede pedir menos. Un indicador que afloja una regla
+// es la regla que no existe.
+//
+// El motivo por tipo: en un permiso de alturas la firma es lo único que separa
+// a una persona de subirse a un andamio. Los demás formatos admiten un cargo
+// que el sistema no conoce —un contratista que firma como contratista, un
+// testigo— y ahí queda MARCADO como no verificado en lugar de bloquear.
+const EXIGE_CARGO_VERIFICADO = new Set(["sst_work_permit"]);
+
+// Lo que hay que hacerle al documento cuando queda firmado. `/sst/sign` ponía
+// `signed = 1` en la entrega de dotación y `/firmas/firmar` no, así que una
+// entrega firmada por la pantalla real se quedaba diciendo que nadie la firmó.
+// Va acotado por organización porque el id llega del cuerpo de la petición.
+const MARCA_DE_FIRMADO = { sst_ppe_delivery: "sst_ppe_deliveries" };
+
+function marcarFirmado(entityType, entityId, actor = null) {
+  const tabla = MARCA_DE_FIRMADO[entityType];
+  if (!tabla) return;
+  const a = filtroDeFirma(actor);
+  db.prepare(`UPDATE ${tabla} SET signed = 1 WHERE id = ? AND ${a.sql}`)
+    .run(entityId, ...a.params);
+}
+
 function entidadExiste(entityType, entityId, actor = null) {
   const tabla = FIRMABLES[entityType];
   if (!tabla) return { ok: false, error: "TIPO_NO_FIRMABLE", valid: Object.keys(FIRMABLES) };
@@ -442,7 +475,9 @@ function firmar({ entityType, entityId, cargo, documentHash, templateVersion,
   if (!firmante) return { ok: false, error: "FIRMANTE_INACTIVO" };
 
   const cargoChequeado = verificarCargo(user, cargo);
-  if (exigirCargoVerificado && !cargoChequeado.verificado) {
+  // GOS-158 · La disciplina del TIPO manda; el indicador del cuerpo solo aprieta.
+  const exigeCargo = EXIGE_CARGO_VERIFICADO.has(entityType) || exigirCargoVerificado;
+  if (exigeCargo && !cargoChequeado.verificado) {
     return { ok: false, error: "CARGO_NO_VERIFICADO",
              cargo_declarado: cargo, motivo: cargoChequeado.motivo,
              sus_cargos: cargoChequeado.suyos || [],
@@ -497,6 +532,10 @@ function firmar({ entityType, entityId, cargo, documentHash, templateVersion,
     aNombreDe?.name ?? onBehalfOfName ?? null,
     onBehalfOfDocument ?? null,
     reauthAt, cargoChequeado.verificado ? 1 : 0);
+
+  // GOS-158 · La marca en el documento, acá y no en una de las dos rutas. Era
+  // el segundo sitio en que los dos caminos de firma diferían.
+  marcarFirmado(entityType, entityId, user);
 
   return { ok: true, id: info.lastInsertRowid,
            firmante: firmante.name || firmante.username,

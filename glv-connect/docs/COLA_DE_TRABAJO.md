@@ -1818,3 +1818,54 @@ no una simplificación.
 
 Mientras tanto, la detectora `tests/vista-nunca-en-blanco.test.js` impide que
 vuelva a aparecer una vista que niega sin explicar.
+
+---
+
+## GOS-158 · Dos caminos para firmar, y la regla seria vivía en el que no tiene pantalla
+
+### Cómo apareció
+
+Iba a construir la pantalla de `POST /sst/sign`, que estaba en la lista de
+endpoints de escritura sin pantalla. **Antes de escribirla fui a ver si la firma
+ya tenía pantalla por otro lado**, y sí: `frontend/src/components/Firmas.jsx`
+usa `POST /firmas/firmar`. Los dos llaman a `fm.firmar`.
+
+Si hubiera escrito la pantalla sin mirar, hoy habría **dos pantallas para
+firmar**, cada una con su propio juego de reglas. La deuda de pantallas mide
+endpoints sin pantalla, y no sabe distinguir un hueco de un duplicado.
+
+### Las tres diferencias que tenían
+
+| | `/sst/sign` | `/firmas/firmar` (la que tiene pantalla) |
+|---|---|---|
+| Cargo verificado en permiso de alturas | lo IMPONE por tipo | lo recibe **del cuerpo**, omisión **falsa** |
+| `signed = 1` en entrega de dotación | sí | **no** |
+| Nombre en la bitácora | `SST_SIGN` | `FIRMA_REGISTRADA` |
+
+La primera es la grave: la guarda que GOS-38 construyó —«en un permiso de
+alturas la firma es lo único que separa a alguien de subirse a un andamio»—
+**no se aplicaba nunca en la práctica**, porque la única ruta que la aplicaba es
+la que nadie puede usar.
+
+### El arreglo
+
+Las dos reglas se mudaron a `fm.firmar`, que es por donde pasan las dos rutas.
+El indicador del cuerpo se conserva y **solo puede apretar**: una pantalla puede
+pedir más rigor del que el tipo exige, ninguna puede pedir menos. Un indicador
+que afloja una regla es la regla que no existe.
+
+### Lo que queda como DECISIÓN del dueño, no como deuda técnica
+
+**`POST /sst/sign` se conserva.** Lo único que no puedo saber es quién la está
+llamando, y retirarla rompería a ese cliente sin avisar. Ahora que no tiene
+regla propia no hay nada que se pueda desincronizar, así que el costo de dejarla
+es un camino de más y no una regla de menos.
+
+Si el dueño quiere una sola puerta, se retira en dos líneas.
+
+### Y la tercera diferencia sigue abierta a propósito
+
+Los dos nombres de bitácora —`SST_SIGN` y `FIRMA_REGISTRADA`— **no los unifiqué**:
+hay registros históricos con los dos, y renombrar uno dejaría la bitácora
+diciendo que esas firmas no ocurrieron. Lo que hace falta es que quien consulte
+busque los dos, y eso es trabajo de la pantalla de auditoría, no del registro.

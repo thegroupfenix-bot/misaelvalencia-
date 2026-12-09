@@ -73,7 +73,29 @@ function condicionesDe(req, alcance) {
   // lower-level auditors from fishing through other users' activity.
   if ((ROLE_LEVEL[req.user.role] || 0) >= 65) {
     if (req.query.username) { conditions.push("username = ?");       params.push(req.query.username); }
-    if (req.query.action)   { conditions.push("action LIKE ?");      params.push(`%${req.query.action}%`); }
+    // GOS-158 · Varias acciones separadas por coma, en UNA búsqueda.
+    //
+    // POR QUÉ HACÍA FALTA. La misma acción puede estar anotada con dos nombres
+    // históricos: firmar quedó como `FIRMA_REGISTRADA` por una ruta y como
+    // `SST_SIGN` por la otra. Con `LIKE %x%` ninguna búsqueda traía las dos
+    // —«FIRMA» no encuentra `SST_SIGN` y «SIGN» no encuentra
+    // `FIRMA_REGISTRADA`—, así que quien auditaba las firmas veía la mitad y
+    // no tenía forma de saberlo.
+    //
+    // Los nombres viejos NO se renombran: hay registros con los dos, y
+    // reescribirlos dejaría la bitácora diciendo que esas firmas no ocurrieron.
+    // Lo que se arregla es poder preguntar por los dos a la vez.
+    //
+    // Un valor sin coma se comporta EXACTAMENTE como antes, así que ningún
+    // cliente que ya consulte cambia de respuesta.
+    if (req.query.action) {
+      const acciones = String(req.query.action).split(",")
+        .map(a => a.trim()).filter(Boolean);
+      if (acciones.length) {
+        conditions.push(`(${acciones.map(() => "action LIKE ?").join(" OR ")})`);
+        acciones.forEach(a => params.push(`%${a}%`));
+      }
+    }
     if (req.query.doc_id)   { conditions.push("doc_id = ?");         params.push(req.query.doc_id); }
     if (req.query.from)     { conditions.push("ts >= ?");            params.push(req.query.from); }
     if (req.query.to)       { conditions.push("ts <= ?");            params.push(req.query.to); }

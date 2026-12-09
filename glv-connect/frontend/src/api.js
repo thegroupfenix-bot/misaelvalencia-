@@ -110,7 +110,13 @@ export const api = {
   deleteDoc:    (id) => request("DELETE", `/documents/${id}`),
 
   // Audit
-  getAudit: (limit = 200) => request("GET", `/audit?limit=${limit}`),
+  // GOS-158 · `accion` admite VARIAS separadas por coma, y el servidor las
+  // busca todas en una consulta. Hace falta porque la misma acción quedó
+  // anotada con dos nombres históricos —firmar es `FIRMA_REGISTRADA` por una
+  // ruta y `SST_SIGN` por la otra—, y con un solo término ninguna búsqueda
+  // traía las dos: quien auditaba las firmas veía la mitad del rastro.
+  getAudit: (limit = 200, accion = "") => request("GET",
+    `/audit?limit=${limit}${accion ? `&action=${encodeURIComponent(accion)}` : ""}`),
 
   // Users (legacy list)
   getUsers: () => request("GET", "/users"),

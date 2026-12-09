@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, createContext, useContext } from "react";
+import { useState, useEffect, useRef, createContext, useContext, Fragment } from "react";
 import { Routes, Route, Navigate, useNavigate, useLocation } from "react-router-dom";
 import { api } from "./api.js";
 import { applySeo } from "./utils/seo.js";
@@ -2424,28 +2424,114 @@ function CreateClientModal({ onClose, onCreated }) {
 }
 
 // ─── Audit Log ────────────────────────────────────────────────────────────────
+// GOS-158 · El buscador por acción, con el atajo de las firmas.
+//
+// El servidor acepta varias acciones separadas por coma desde GOS-158, y la
+// pantalla no tenía ni una casilla para filtrar: la capacidad quedaba sin
+// camino, que es exactamente el hueco que vengo cerrando en otros módulos.
+//
+// El atajo existe porque el caso que destapó todo esto no es adivinable: la
+// misma acción está anotada con DOS nombres históricos —`FIRMA_REGISTRADA` por
+// una ruta y `SST_SIGN` por la otra—, y nadie puede saber que hay que escribir
+// los dos. Con un solo término se ve la mitad del rastro y nada lo dice.
+//
+// No se renombran los registros viejos: reescribirlos dejaría la bitácora
+// diciendo que esas firmas no ocurrieron.
+const ATAJOS_DE_AUDITORIA = [
+  { etiqueta: "Firmas", accion: "FIRMA_REGISTRADA,SST_SIGN",
+    nota: "los dos nombres con que quedó anotado firmar" },
+  { etiqueta: "Dinero", accion: "PAGO_REGISTRADO,CJ_,ANTICIPO" },
+  { etiqueta: "Accesos", accion: "LOGIN,PERMISO,AUTORIDAD" },
+];
+
 function AuditLog() {
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [total, setTotal] = useState(0);
+  const [accion, setAccion] = useState("");
+  const [buscado, setBuscado] = useState("");
 
-  const loadAudit = async () => {
+  const loadAudit = async (filtro = accion) => {
     setLoading(true);
     setError("");
-    const state = await loadAuditState(() => api.getAudit());
+    const state = await loadAuditState(() => api.getAudit(200, filtro));
     if (state.cause) console.error("[audit]", state.cause);
     setLogs(state.logs);
     setTotal(state.total);
     setError(state.error);
+    setBuscado(filtro);
     setLoading(false);
   };
 
-  useEffect(() => { loadAudit(); }, []);
+  const buscar = (filtro) => { setAccion(filtro); loadAudit(filtro); };
+
+  useEffect(() => { loadAudit(""); }, []);
 
   return (
     <div>
       <h1 style={{ fontSize: 22, fontWeight: 600, color: "var(--color-text-primary)", marginBottom: "1.5rem" }}>Registro de Auditoría</h1>
+
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap",
+                    marginBottom: "1rem" }}>
+        <input value={accion} onChange={e => setAccion(e.target.value)}
+               onKeyDown={e => { if (e.key === "Enter") buscar(accion); }}
+               placeholder="Acción, o varias separadas por coma"
+               aria-label="Filtrar por acción"
+               style={{ flex: "1 1 280px", minWidth: 180, padding: "8px 11px",
+                        borderRadius: 8, fontSize: 13,
+                        border: "0.5px solid var(--color-border-tertiary)",
+                        background: "var(--color-background-primary)",
+                        color: "var(--color-text-primary)" }} />
+        <button onClick={() => buscar(accion)} disabled={loading}
+                style={{ border: "none", borderRadius: 8, padding: "8px 14px",
+                         background: "#2563eb", color: "#fff", fontWeight: 600,
+                         fontSize: 13, cursor: loading ? "default" : "pointer" }}>
+          Buscar
+        </button>
+        {buscado && (
+          <button onClick={() => buscar("")} disabled={loading}
+                  style={{ border: "0.5px solid var(--color-border-tertiary)",
+                           borderRadius: 8, padding: "8px 12px", fontSize: 13,
+                           background: "transparent",
+                           color: "var(--color-text-secondary)",
+                           cursor: loading ? "default" : "pointer" }}>
+            Ver todo
+          </button>
+        )}
+        {ATAJOS_DE_AUDITORIA.map(a => (
+          <button key={a.etiqueta} onClick={() => buscar(a.accion)} disabled={loading}
+                  title={a.nota ? `${a.accion} — ${a.nota}` : a.accion}
+                  style={{ border: "0.5px solid var(--color-border-tertiary)",
+                           borderRadius: 999, padding: "6px 12px", fontSize: 12.5,
+                           background: buscado === a.accion
+                             ? "var(--color-background-secondary)" : "transparent",
+                           color: "var(--color-text-secondary)",
+                           cursor: loading ? "default" : "pointer" }}>
+            {a.etiqueta}
+          </button>
+        ))}
+      </div>
+
+      {/* Qué se está mirando, dicho. Una tabla filtrada que parece completa es
+          peor que no filtrar: quien la lee concluye que no hay más. */}
+      {buscado && !loading && !error && (
+        <p style={{ margin: "0 0 .75rem", fontSize: 12.5,
+                    color: "var(--color-text-secondary)" }}>
+          {/* Las etiquetas NO van dentro de la cadena: JSX escapa el texto, así
+              que `join("</strong>")` pintaría `</strong>` literal en pantalla.
+              Lo vi releyendo lo que acababa de escribir, no al compilar: el
+              build pasa igual, porque para JSX es texto válido. */}
+          Filtrado por{" "}
+          {buscado.split(",").map((a, i) => (
+            <Fragment key={a}>
+              {i > 0 && ", "}<strong>{a.trim()}</strong>
+            </Fragment>
+          ))}
+          . Esto <strong>no</strong> es el rastro completo.
+        </p>
+      )}
+
       {loading ? <LoadingSpinner /> : error ? (
         <div role="alert" style={{ background: "#fef2f2", border: "1px solid #fca5a5", borderRadius: 12, padding: "1rem", color: "#991b1b", maxWidth: 700 }}>
           <p style={{ margin: "0 0 .75rem" }}>{error}</p>

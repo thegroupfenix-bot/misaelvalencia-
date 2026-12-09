@@ -904,7 +904,23 @@ router.post("/sign", requirePerm(M, "CREAR"), (req, res) => {
   // formatos admiten un cargo que el sistema no conoce —un contratista que
   // firma como contratista, un testigo— y ahí queda marcado como no verificado
   // en lugar de bloquear.
-  const exigeCargoVerificado = b.entity_type === "sst_work_permit";
+  // ─── GOS-158 · La disciplina se MUDÓ al servicio ────────────────────────
+  //
+  // Acá estaba `const exigeCargoVerificado = b.entity_type === "sst_work_permit"`,
+  // y `POST /firmas/firmar` —la otra ruta que firma, LA QUE TIENE PANTALLA— lo
+  // recibía del cuerpo con omisión FALSA. Dos reglas para la misma acción, y la
+  // que exigía el cargo verificado era la que nadie puede usar.
+  //
+  // Ahora `fm.firmar` la deriva del tipo de documento, así que las dos rutas
+  // dan el mismo veredicto y este archivo no puede volver a separarse de la
+  // otra. Lo mismo la marca `signed = 1` de la entrega de dotación, que estaba
+  // acá y no allá.
+  //
+  // ESTA RUTA SE CONSERVA, y no es indecisión: lo único que no puedo saber es
+  // quién la está llamando. Retirarla rompería a ese cliente sin avisar, y
+  // ahora que no tiene regla propia no hay nada que se pueda desincronizar.
+  // Queda nombrada en `docs/COLA_DE_TRABAJO.md` para que sea una decisión del
+  // dueño y no un accidente.
 
   const r = fm.firmar({
     entityType: b.entity_type, entityId: b.entity_id,
@@ -915,20 +931,11 @@ router.post("/sign", requirePerm(M, "CREAR"), (req, res) => {
     onBehalfOfDocument: b.on_behalf_of_document,
     latitude: b.latitude, longitude: b.longitude,
     gpsAccuracy: b.gps_accuracy, deviceInfo: b.device_info, ip: ipDeLaPeticion(req),
-    exigirCargoVerificado: exigeCargoVerificado,
+    // La disciplina la pone el servicio por tipo de documento (GOS-158).
+    // Esta ruta no manda el indicador: si lo mandara, volvería a tener regla
+    // propia, que es el defecto que se acabó de cerrar.
   }, req.user);
   if (!r.ok) return bad(res, r.error, { detail: r.detail, ...r });
-  // Marca el documento como firmado donde corresponda.
-  if (b.entity_type === "sst_ppe_delivery") {
-    // GOS-56 · El id viene del CUERPO de la petición, así que el UPDATE va
-    // acotado: sin esto, firmar marcaba como firmada la entrega de dotación de
-    // otra empresa. Es el único de los UPDATE de este archivo que no opera
-    // sobre una fila ya traída con el filtro.
-    const fFirma = filtro(req);
-    db.prepare(`UPDATE sst_ppe_deliveries SET signed = 1
-                 WHERE id = ? AND ${fFirma.sql}`)
-      .run(b.entity_id, ...fFirma.params);
-  }
   // La auditoría guarda el nombre REAL del firmante, no el que vino en el
   // cuerpo: si guardara el del cuerpo, el rastro repetiría la mentira que el
   // arreglo vino a impedir.

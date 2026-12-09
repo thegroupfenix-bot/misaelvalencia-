@@ -248,10 +248,20 @@ test("una firma asistida guarda los DOS nombres", () => {
   assert.equal(f.method, "ASISTIDA");
 });
 
+// GOS-158 · Estas dos miden la MECÁNICA de la firma asistida, y usaban un
+// permiso de alturas con `cargo: "X"`. Al mudar la disciplina de cargo
+// verificado al servicio —antes solo la aplicaba la ruta que no tiene
+// pantalla—, la guarda del cargo salta primero y las dos quedaban midiendo esa
+// guarda en vez de lo que dicen medir.
+//
+// Van con una entrega de dotación, que es un tipo sin disciplina de cargo: así
+// lo único que puede fallar es lo que la prueba afirma. Cambiar el documento
+// de la prueba es lo correcto; aflojar la guarda para que la prueba pase sería
+// quitarle la regla al permiso de alturas para no tocar dos líneas de prueba.
 test("una asistida sin decir a nombre de quién se rechaza", () => {
   const sup = usuario("JEFE_OPERACION_TIERRA");
   autenticar(sup);
-  const r = fm.firmar({ entityType: "sst_work_permit", entityId: permiso(),
+  const r = fm.firmar({ entityType: "sst_ppe_delivery", entityId: entregaEpp(),
     cargo: "X", documentHash: "h", method: "ASISTIDA" }, sup);
   assert.equal(r.error, "FALTA_A_NOMBRE_DE");
 });
@@ -261,10 +271,32 @@ test("una asistida a nombre propio se rechaza", () => {
   // dejaría una firma que dice ser asistida por sí misma.
   const u = usuario("AGENTE");
   autenticar(u);
-  const r = fm.firmar({ entityType: "sst_work_permit", entityId: permiso(),
+  const r = fm.firmar({ entityType: "sst_ppe_delivery", entityId: entregaEpp(),
     cargo: "X", documentHash: "h", method: "ASISTIDA",
     onBehalfOfUserId: u.id }, u);
   assert.equal(r.error, "ASISTIDA_A_SI_MISMO");
+});
+
+test("en un permiso de alturas la guarda del cargo salta ANTES que todo lo demás",
+     () => {
+  // Fija el orden a propósito, que es lo que las dos pruebas de arriba
+  // destaparon al quedar rojas: en un permiso de alturas no se llega a discutir
+  // el método de firma si el cargo no está verificado.
+  //
+  // Y DEJA NOMBRADA UNA PREGUNTA QUE NO VOY A DECIDIR: en una firma ASISTIDA
+  // de un permiso de alturas, el cargo que hoy se verifica es el DE QUIEN OPERA
+  // EL DISPOSITIVO, no el de quien firma. El caso real es el supervisor
+  // sosteniendo el teléfono mientras firma el soldador, y lo que la norma pide
+  // calificado es al soldador. Hoy el sistema exige al supervisor, que es lo
+  // que hacía antes por la otra ruta, así que no cambio la conducta: queda en
+  // `docs/PREGUNTAS_ABIERTAS.md` para que la decida el dueño.
+  const sup = usuario("JEFE_OPERACION_TIERRA");
+  const soldador = usuario("AGENTE");
+  autenticar(sup);
+  const r = fm.firmar({ entityType: "sst_work_permit", entityId: permiso(),
+    cargo: "SUPERVISOR DE ALTURAS", documentHash: "h", method: "ASISTIDA",
+    onBehalfOfUserId: soldador.id }, sup);
+  assert.equal(r.error, "CARGO_NO_VERIFICADO", JSON.stringify(r));
 });
 
 // ─── 4 · No se firma lo que no existe ───────────────────────────────────────
