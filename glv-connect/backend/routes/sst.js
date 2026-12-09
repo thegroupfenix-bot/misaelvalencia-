@@ -787,6 +787,30 @@ router.post("/assessments", requirePerm(M, "CREAR"), (req, res) => {
 });
 
 router.put("/assessments/:id/items", requirePerm(M, "EDITAR"), (req, res) => {
+  // GOS-156 · El alcance se resuelve ARRIBA, no dentro de la transacción.
+  //
+  // Estaba dentro del `db.transaction`, y `alcance` contesta un 403 y devuelve
+  // null. El `if (!alc) return` salía del ARROW, no del manejador: la
+  // transacción confirmaba VACÍA —ningún ítem guardado— y el resto del
+  // manejador seguía corriendo hasta mandar una segunda respuesta, que
+  // revienta con ERR_HTTP_HEADERS_SENT.
+  //
+  // Quien llenaba sus sesenta estándares recibía «no tiene permiso», que no
+  // era la causa, y perdía los sesenta en silencio.
+  //
+  // Es el MISMO defecto que GOS-126 cerró en `POST /inspections` y en
+  // `POST /ppe`, en este archivo, con el comentario de que una transacción
+  // abierta es el sitio equivocado para contestar un 403. Este manejador no
+  // heredó el arreglo: la regla quedó aplicada en dos copias de tres.
+  //
+  // No lo BORRÉ, que fue lo primero que pensé al ver que `alc` no se usaba
+  // para nada: `sst_self_assessment_items` no tiene columna de organización
+  // —se acota por su padre, y la consulta del padre ya lleva el filtro—.
+  // Borrarlo habría dejado al usuario sin organización escribiendo las filas
+  // sin organización, que es lo que el 403 impedía por accidente. El orden
+  // correcto es el de los vecinos: rechazar antes de tocar nada.
+  const alc = alcance(req, res);
+  if (!alc) return;
   const f = filtro(req);
   const a = db.prepare(`SELECT id FROM sst_self_assessments WHERE id = ? AND ${f.sql}`)
     .get(req.params.id, ...f.params);
@@ -794,8 +818,6 @@ router.put("/assessments/:id/items", requirePerm(M, "EDITAR"), (req, res) => {
   const items = Array.isArray(req.body?.items) ? req.body.items : null;
   if (!items) return bad(res, "ITEMS_REQUIRED");
   db.transaction(() => {
-    const alc = alcance(req, res);
-    if (!alc) return;
     const ins = db.prepare(`INSERT INTO sst_self_assessment_items
       (assessment_id, standard_code, standard_name, cycle, max_score, obtained, complies, justification, evidence_ref)
       VALUES (?,?,?,?,?,?,?,?,?)
