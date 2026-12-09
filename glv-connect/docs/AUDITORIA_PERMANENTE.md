@@ -217,3 +217,33 @@ cubierto.
 Lo que ninguno de los cuatro hace: arreglar. Entregan hallazgos; el arreglo pasa
 por la misma medición, las mismas pruebas y las tres zonas horarias que todo lo
 demás.
+
+---
+
+## Hallazgos cerrados, con la prueba que los fija
+
+Esta tabla existe por la regla de arriba: un hallazgo se cierra cuando queda
+una prueba que **falla si el arreglo se deshace**. El agente no corre en cada
+empuje; la prueba sí.
+
+| # | Auditor | Hallazgo | Prueba que lo fija | Commit |
+|---|---------|----------|--------------------|--------|
+| G1 | Seguridad | Un AGENTE de nivel 40 se concedía rango 90 y tope de 99.999.999.999 COP | `tests/autoridad-no-se-autoconcede.test.js` | GOS-106 |
+| G2 | Adversario | Renovar la credencial no levantaba el bloqueo; el usuario quedaba encerrado | `tests/credencial-vencida-bloquea.test.js` | GOS-107 |
+| G3 | Adversario | El administrador de una empresa veía, ajustaba a cero y re-monedaba el inventario de otra | `tests/inventario-de-una-empresa.test.js` | GOS-108 |
+
+### La lección de G3, que vale más que el arreglo
+
+Las tres tablas del inventario **no tenían** `organization_id`. Una tabla sin
+la columna no está en `ORG_SCOPED` ni en `GLOBAL_TABLES`, así que es invisible
+para las tres detectoras de alcance a la vez: la estricta solo mira las
+registradas, y la de deuda heredada busca el filtro cerca de consultas que
+tocan registradas.
+
+Es el mismo punto ciego que ya había cobrado en las once tablas de SST, donde
+quedó escrito: *«el punto ciego era la ausencia de la columna, no la
+consulta.»* Volvió a cobrar en el inventario, que es donde está la mercancía.
+
+**Lo que esto cambia para el auditor de seguridad:** su primer barrido de cada
+módulo nuevo no es «¿las consultas filtran?», es **«¿la tabla tiene la
+columna?»**. Una tabla sin columna no tiene fugas que encontrar: tiene todas.

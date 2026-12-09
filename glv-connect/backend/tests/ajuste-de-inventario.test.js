@@ -50,10 +50,17 @@ describe("El ajuste del inventario de insumos dice por qué", () => {
 let server, base, TOKEN, ITEM, BODEGA;
 
 before(() => new Promise(r => {
+  // GOS-108 · El autor TIENE empresa, y la bodega, el artículo y el
+  // movimiento se siembran con la misma. Desde que el inventario tiene
+  // alcance, una fila sembrada sin empresa es invisible para toda consulta
+  // acotada: el arnés quedaría probando que no hay stock, no la regla de la
+  // causa del ajuste. Lo marcó la detectora de arneses irreales.
+  const EMPRESA = db.prepare(
+    "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1").get().id;
   const id = db.prepare(`INSERT INTO users
-    (username,password,role,name,email,active,first_login,profile_completed)
-    VALUES ('aj_inv',?,'SUPER_ADMIN','Ajuste','aj_inv@t.glv',1,0,1)`)
-    .run(bcrypt.hashSync("x", 10)).lastInsertRowid;
+    (username,password,role,name,email,active,first_login,profile_completed,organization_id)
+    VALUES ('aj_inv',?,'SUPER_ADMIN','Ajuste','aj_inv@t.glv',1,0,1,?)`)
+    .run(bcrypt.hashSync("x", 10), EMPRESA).lastInsertRowid;
   TOKEN = jwt.sign({ id, username: "aj_inv", role: "SUPER_ADMIN" },
                    process.env.JWT_SECRET, { expiresIn: "1h" });
 
@@ -62,15 +69,15 @@ before(() => new Promise(r => {
   // tiene— y `uom` a `inventory_items` —que se llama `unit`—. Es la enésima
   // vez en esta sesión que un arnés inventado me hace perder una corrida, y el
   // esquema siempre tenía razón.
-  BODEGA = db.prepare(`INSERT INTO warehouses (code, name)
-    VALUES ('BOD-AJ','Bodega de la prueba')`).run().lastInsertRowid;
-  ITEM = db.prepare(`INSERT INTO inventory_items (sku, name, unit, created_by)
-    VALUES ('SKU-AJ','Sacos de polipropileno','UN',?)`).run(id).lastInsertRowid;
+  BODEGA = db.prepare(`INSERT INTO warehouses (code, name, organization_id)
+    VALUES ('BOD-AJ','Bodega de la prueba',?)`).run(EMPRESA).lastInsertRowid;
+  ITEM = db.prepare(`INSERT INTO inventory_items (sku, name, unit, created_by, organization_id)
+    VALUES ('SKU-AJ','Sacos de polipropileno','UN',?,?)`).run(id, EMPRESA).lastInsertRowid;
 
   // Existencia inicial, para que una salida tenga de dónde salir.
   db.prepare(`INSERT INTO inventory_movements
-    (item_id, warehouse_id, movement_type, quantity, unit_cost, created_by)
-    VALUES (?,?,'receipt',10000,1200,?)`).run(ITEM, BODEGA, id);
+    (item_id, warehouse_id, movement_type, quantity, unit_cost, created_by, organization_id)
+    VALUES (?,?,'receipt',10000,1200,?,?)`).run(ITEM, BODEGA, id, EMPRESA);
 
   server = http.createServer(app);
   server.listen(0, "127.0.0.1", () => { base = `http://127.0.0.1:${server.address().port}`; r(); });

@@ -4,7 +4,23 @@ const db=require("../db/database");
 const {authenticate}=require("../middleware/auth");
 const {requireLevel}=require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
+const tenant = require("../services/tenantScope");
 const M = require("../services/money");
+
+// ─── GOS-108 · El tablero ejecutivo también es de UNA empresa ───────────────
+//
+// Al acotar el inventario, la detectora marcó cuatro consultas de este
+// archivo, y tenía razón: el valor del inventario, el conteo de stock bajo y
+// el valor POR BODEGA sumaban las empresas del grupo en una sola cifra. Un
+// gerente de Miami veía la mercancía de Colombia dentro de su propio KPI.
+//
+// Falla cerrado, igual que en compras: un usuario cuya empresa no se puede
+// resolver no ve el tablero, en vez de verlo entero.
+function filtro(req, alias = "") {
+  const f = tenant.filterFor(req.user, alias ? { alias } : {});
+  if (!f.ok) return { ok: false, error: f.error, detail: f.detail };
+  return { ok: true, sql: f.sql || "1=1", params: f.args || [] };
+}
 
 // GOS-65 · POR QUÉ NO SE REDONDEA POR LÍNEA
 //
@@ -30,16 +46,19 @@ router.use(authenticate);
 // El motivo de la union, en db/schema/permissionAxis.js.
 const verEjec = requirePermOrLevel("management", "VER", 65);
 
-router.get("/executive",verEjec,(_req,res)=>{
+router.get("/executive",verEjec,(req,res)=>{
+  const f = filtro(req);
+  if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
+  const fi = filtro(req, "i"), fw = filtro(req, "w"), fm = filtro(req, "m");
   const scalar=(sql,...args)=>db.prepare(sql).get(...args)?.value || 0;
   const openAlerts=scalar("SELECT COUNT(*) value FROM operational_alerts WHERE status='open'");
   const pendingRequests=scalar("SELECT COUNT(*) value FROM purchase_requests WHERE status IN ('draft','submitted')");
   const pendingOrders=scalar("SELECT COUNT(*) value FROM purchase_orders WHERE status IN ('issued','partially_received')");
   const lowStock=scalar(`SELECT COUNT(*) value FROM (
     SELECT i.id,w.id,COALESCE(SUM(CASE WHEN m.movement_type IN ('receipt','transfer_in','adjustment_in') THEN m.quantity WHEN m.movement_type IN ('issue','transfer_out','adjustment_out') THEN -m.quantity ELSE 0 END),0) physical
-    FROM inventory_items i CROSS JOIN warehouses w LEFT JOIN inventory_movements m ON m.item_id=i.id AND m.warehouse_id=w.id
-    WHERE i.active=1 AND w.active=1 GROUP BY i.id,w.id HAVING physical < i.minimum_stock
-  )`);
+    FROM inventory_items i CROSS JOIN warehouses w LEFT JOIN inventory_movements m ON m.item_id=i.id AND m.warehouse_id=w.id AND ${fm.sql}
+    WHERE i.active=1 AND w.active=1 AND ${fi.sql} AND ${fw.sql} GROUP BY i.id,w.id HAVING physical < i.minimum_stock
+  )`, ...fm.params, ...fi.params, ...fw.params);
   // GOS-65 · El valor del inventario se calcula en unidades menores.
   //
   // Acá iba un `SUM(CASE ... quantity*unit_cost ...)` con `roundAggregate`
@@ -51,7 +70,7 @@ router.get("/executive",verEjec,(_req,res)=>{
   // Los movimientos se leen y se calculan abajo, cuando ya se sabe la moneda.
   const movimientosInv = db.prepare(
     `SELECT warehouse_id, movement_type, quantity, unit_cost
-       FROM inventory_movements`).all();
+       FROM inventory_movements WHERE ${f.sql}`).all(...f.params);
 
   // DOS COSAS DISTINTAS, Y LA SEGUNDA ES LA GRAVE.
   //
@@ -68,11 +87,12 @@ router.get("/executive",verEjec,(_req,res)=>{
   // hacer con eso —convertir a una moneda de presentacion con que TRM, o
   // mostrar el valor separado por moneda— es decision del propietario, y esta
   // como pregunta en docs/COLA_DE_TRABAJO.md.
+  const fmc = filtro(req, "m");
   const monedasInventario = db.prepare(`SELECT DISTINCT o.currency AS c
     FROM inventory_movements m
     JOIN goods_receipts g ON g.id = m.reference_id AND m.reference_type = 'goods_receipt'
     JOIN purchase_orders o ON o.id = g.purchase_order_id
-    WHERE o.currency IS NOT NULL`).all().map(r => r.c);
+    WHERE o.currency IS NOT NULL AND ${fmc.sql}`).all(...fmc.params).map(r => r.c);
   const monedaInventario = monedasInventario.length === 1
     ? monedasInventario[0] : M.DEFAULT_CURRENCY;
   // El signo por tipo de movimiento, en un solo lugar: estaba escrito dos
@@ -101,8 +121,10 @@ router.get("/executive",verEjec,(_req,res)=>{
   // Igual por bodega: la agrupación pasa a memoria porque la SUMA tenía que
   // salir de SQL. Reusa los movimientos ya leídos y la misma función de signo,
   // en vez de repetir el CASE por tercera vez.
+  const fb = filtro(req);
   const bodegas = db.prepare(
-    "SELECT id, code, name FROM warehouses WHERE active=1").all();
+    `SELECT id, code, name FROM warehouses WHERE active=1 AND ${fb.sql}`)
+    .all(...fb.params);
   const porBodega = new Map();
   for (const m of movimientosInv) {
     if (!porBodega.has(m.warehouse_id)) porBodega.set(m.warehouse_id, []);

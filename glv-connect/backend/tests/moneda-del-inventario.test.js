@@ -45,20 +45,25 @@ app.use("/procurement", require("../routes/procurement"));
 
 describe("La moneda del inventario", () => {
 
-let server, base, TOKEN, UID, ITEM;
+let server, base, TOKEN, UID, ITEM, EMPRESA;
 
 before(() => new Promise(r => {
+  // GOS-108 · El autor tiene empresa, y la bodega y el artículo se siembran
+  // con la misma: desde que el inventario tiene alcance, una fila sin empresa
+  // no la ve ninguna consulta acotada.
+  EMPRESA = db.prepare(
+    "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1").get().id;
   UID = db.prepare(`INSERT INTO users
-    (username,password,role,name,email,active,first_login,profile_completed)
-    VALUES ('mon_inv',?,'SUPER_ADMIN','Moneda','mon_inv@t.glv',1,0,1)`)
-    .run(bcrypt.hashSync("x", 10)).lastInsertRowid;
+    (username,password,role,name,email,active,first_login,profile_completed,organization_id)
+    VALUES ('mon_inv',?,'SUPER_ADMIN','Moneda','mon_inv@t.glv',1,0,1,?)`)
+    .run(bcrypt.hashSync("x", 10), EMPRESA).lastInsertRowid;
   TOKEN = jwt.sign({ id: UID, username: "mon_inv", role: "SUPER_ADMIN" },
                    process.env.JWT_SECRET, { expiresIn: "1h" });
   // Las columnas se leyeron del esquema y no de memoria: `inventory_items` usa
   // `unit`, no `uom`, y `warehouses` no tiene `created_by`. Ya me costó una
   // corrida hoy escribirlo al revés.
-  ITEM = db.prepare(`INSERT INTO inventory_items (sku, name, unit, created_by)
-    VALUES ('SKU-MON','Sacos','UN',?)`).run(UID).lastInsertRowid;
+  ITEM = db.prepare(`INSERT INTO inventory_items (sku, name, unit, created_by, organization_id)
+    VALUES ('SKU-MON','Sacos','UN',?,?)`).run(UID, EMPRESA).lastInsertRowid;
   server = http.createServer(app);
   server.listen(0, "127.0.0.1", () => { base = `http://127.0.0.1:${server.address().port}`; r(); });
 }));
@@ -74,8 +79,8 @@ async function api(method, path, body) {
 }
 
 const bodega = (code, pais, moneda = null) =>
-  db.prepare("INSERT INTO warehouses (code,name,country,currency) VALUES (?,?,?,?)")
-    .run(code, `Bodega ${code}`, pais, moneda).lastInsertRowid;
+  db.prepare("INSERT INTO warehouses (code,name,country,currency,organization_id) VALUES (?,?,?,?,?)")
+    .run(code, `Bodega ${code}`, pais, moneda, EMPRESA).lastInsertRowid;
 
 const entrada = (wid, cantidad, costo) =>
   api("POST", "/procurement/movements", { item_id: ITEM, warehouse_id: wid,

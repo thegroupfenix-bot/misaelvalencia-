@@ -4003,6 +4003,13 @@ require("./schema/fxDeclarations")(db, safeAlter);
 // repositorio ya pagó tres veces.
 require("./schema/tenancyFase5")(db, safeAlter);
 
+// ─── GOS-108 · El inventario de insumos y las compras ───────────────────────
+// Su esquema vivía dentro de `routes/procurement.js`, así que las tablas no
+// existían hasta que alguien cargaba la ruta. Va DESPUÉS de `tenancy` porque
+// la bodega, el artículo y el movimiento llevan ahora columna de organización
+// que referencia `organizations`.
+require("./schema/procurementInventory")(db, safeAlter);
+
 // ─── GOS-95 · Las sedes de la proforma SON las empresas del grupo ────────────
 //
 // Va acá y no junto a la tabla porque `organizations` se crea en

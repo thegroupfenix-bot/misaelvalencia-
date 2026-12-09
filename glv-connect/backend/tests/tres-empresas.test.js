@@ -113,8 +113,13 @@ test("ningún sitio del sistema vuelve a escribir la consulta a mano", () => {
   //   db/database.js              la siembra de módulos, que recorre TODAS las
   //                               empresas y por eso no usa la de una sola.
   //   services/tenantScope.js     es donde vive el cuerpo.
+  //   db/schema/procurementInventory.js  igual: es un módulo de esquema, corre
+  //                               dentro de la inicialización de `db/database`
+  //                               y siembra la empresa de las filas de
+  //                               inventario que ya existían.
   const permitidos = new Set(["db/schema/tenancyFase5.js", "db/database.js",
                               "db/schema/cashDocuments.js",
+                              "db/schema/procurementInventory.js",
                               "services/tenantScope.js"]);
   const copias = [];
 

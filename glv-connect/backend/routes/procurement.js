@@ -5,6 +5,7 @@ const db = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
+const tenant = require("../services/tenantScope");
 const M = require("../services/money");
 
 // GOS-65 · POR QUÉ NO SE REDONDEA POR LÍNEA
@@ -32,206 +33,45 @@ const REQUEST_STATUSES = new Set(["draft", "submitted", "approved", "rejected", 
 const ORDER_STATUSES = new Set(["draft", "issued", "partially_received", "received", "cancelled"]);
 const MOVEMENT_TYPES = new Set(["receipt", "issue", "reservation", "release", "transfer_in", "transfer_out", "adjustment_in", "adjustment_out"]);
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS warehouses (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    code TEXT NOT NULL UNIQUE,
-    name TEXT NOT NULL,
-    country TEXT,
-    address TEXT,
-    active INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-  CREATE TABLE IF NOT EXISTS warehouse_locations (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    warehouse_id INTEGER NOT NULL REFERENCES warehouses(id),
-    code TEXT NOT NULL,
-    name TEXT,
-    active INTEGER NOT NULL DEFAULT 1,
-    UNIQUE(warehouse_id, code)
-  );
-  CREATE TABLE IF NOT EXISTS inventory_items (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    sku TEXT NOT NULL UNIQUE,
-    name TEXT NOT NULL,
-    description TEXT,
-    unit TEXT NOT NULL,
-    minimum_stock REAL NOT NULL DEFAULT 0,
-    standard_cost REAL NOT NULL DEFAULT 0,
-    currency TEXT NOT NULL DEFAULT 'USD',
-    active INTEGER NOT NULL DEFAULT 1,
-    created_by INTEGER REFERENCES users(id),
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-  CREATE TABLE IF NOT EXISTS inventory_lots (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    item_id INTEGER NOT NULL REFERENCES inventory_items(id),
-    lot_code TEXT NOT NULL,
-    supplier_name TEXT,
-    expiry_date TEXT,
-    operation_id TEXT REFERENCES operations(id),
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    UNIQUE(item_id, lot_code)
-  );
-  CREATE TABLE IF NOT EXISTS purchase_requests (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    code TEXT NOT NULL UNIQUE,
-    title TEXT NOT NULL,
-    description TEXT,
-    status TEXT NOT NULL DEFAULT 'draft',
-    priority TEXT NOT NULL DEFAULT 'medium',
-    department TEXT,
-    cost_center TEXT,
-    operation_id TEXT REFERENCES operations(id),
-    requested_by INTEGER NOT NULL REFERENCES users(id),
-    approved_by INTEGER REFERENCES users(id),
-    approved_at TEXT,
-    rejection_reason TEXT,
-    needed_by TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-  CREATE TABLE IF NOT EXISTS purchase_request_items (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    request_id INTEGER NOT NULL REFERENCES purchase_requests(id) ON DELETE CASCADE,
-    item_id INTEGER REFERENCES inventory_items(id),
-    description TEXT NOT NULL,
-    quantity REAL NOT NULL CHECK(quantity > 0),
-    unit TEXT NOT NULL,
-    estimated_cost REAL,
-    currency TEXT NOT NULL DEFAULT 'USD'
-  );
-  CREATE TABLE IF NOT EXISTS purchase_orders (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    code TEXT NOT NULL UNIQUE,
-    request_id INTEGER REFERENCES purchase_requests(id),
-    supplier_name TEXT NOT NULL,
-    supplier_tax_id TEXT,
-    status TEXT NOT NULL DEFAULT 'draft',
-    currency TEXT NOT NULL DEFAULT 'USD',
-    cost_center TEXT,
-    operation_id TEXT REFERENCES operations(id),
-    expected_date TEXT,
-    created_by INTEGER NOT NULL REFERENCES users(id),
-    approved_by INTEGER REFERENCES users(id),
-    approved_at TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-  CREATE TABLE IF NOT EXISTS purchase_order_items (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    purchase_order_id INTEGER NOT NULL REFERENCES purchase_orders(id) ON DELETE CASCADE,
-    item_id INTEGER REFERENCES inventory_items(id),
-    description TEXT NOT NULL,
-    quantity REAL NOT NULL CHECK(quantity > 0),
-    unit TEXT NOT NULL,
-    unit_cost REAL NOT NULL CHECK(unit_cost >= 0),
-    received_quantity REAL NOT NULL DEFAULT 0
-  );
-  CREATE TABLE IF NOT EXISTS goods_receipts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    code TEXT NOT NULL UNIQUE,
-    purchase_order_id INTEGER NOT NULL REFERENCES purchase_orders(id),
-    warehouse_id INTEGER NOT NULL REFERENCES warehouses(id),
-    received_by INTEGER NOT NULL REFERENCES users(id),
-    received_at TEXT NOT NULL DEFAULT (datetime('now')),
-    document_ref TEXT,
-    notes TEXT
-  );
-  CREATE TABLE IF NOT EXISTS goods_receipt_items (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    receipt_id INTEGER NOT NULL REFERENCES goods_receipts(id) ON DELETE CASCADE,
-    purchase_order_item_id INTEGER NOT NULL REFERENCES purchase_order_items(id),
-    quantity REAL NOT NULL CHECK(quantity > 0),
-    lot_code TEXT,
-    expiry_date TEXT
-  );
-  CREATE TABLE IF NOT EXISTS inventory_movements (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    item_id INTEGER NOT NULL REFERENCES inventory_items(id),
-    lot_id INTEGER REFERENCES inventory_lots(id),
-    warehouse_id INTEGER NOT NULL REFERENCES warehouses(id),
-    location_id INTEGER REFERENCES warehouse_locations(id),
-    movement_type TEXT NOT NULL,
-    quantity REAL NOT NULL CHECK(quantity > 0),
-    unit_cost REAL NOT NULL DEFAULT 0,
-    operation_id TEXT REFERENCES operations(id),
-    reference_type TEXT,
-    reference_id INTEGER,
-    notes TEXT,
-    created_by INTEGER NOT NULL REFERENCES users(id),
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-  CREATE TABLE IF NOT EXISTS inventory_reservations (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    item_id INTEGER NOT NULL REFERENCES inventory_items(id),
-    warehouse_id INTEGER NOT NULL REFERENCES warehouses(id),
-    operation_id TEXT REFERENCES operations(id),
-    quantity REAL NOT NULL CHECK(quantity > 0),
-    status TEXT NOT NULL DEFAULT 'active',
-    created_by INTEGER NOT NULL REFERENCES users(id),
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-  CREATE TABLE IF NOT EXISTS entity_events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    entity_type TEXT NOT NULL,
-    entity_id TEXT NOT NULL,
-    action TEXT NOT NULL,
-    actor_id INTEGER REFERENCES users(id),
-    details_json TEXT NOT NULL DEFAULT '{}',
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-  CREATE INDEX IF NOT EXISTS idx_movements_item_warehouse ON inventory_movements(item_id, warehouse_id, created_at);
-  CREATE INDEX IF NOT EXISTS idx_events_entity ON entity_events(entity_type, entity_id, created_at);
-`);
 
-// GOS-101 · La causa del ajuste de inventario. Va por ALTER y no en el CREATE
-// de arriba porque la tabla ya existe en las instalaciones desplegadas, y un
-// CREATE TABLE IF NOT EXISTS con una columna más no la agrega: la salta en
-// silencio y el INSERT revienta en producción con «no such column».
+// ─── GOS-108 · El filtro de empresa, y por qué este FALLA CERRADO ───────────
 //
-// Es el mismo cuidado que `safeAlter` da en db/database.js. Acá no está
-// disponible, así que el try/catch dice lo mismo: si la columna ya existe,
-// SQLite lanza y no hay nada que hacer.
-try { db.exec("ALTER TABLE inventory_movements ADD COLUMN adjustment_cause TEXT"); }
-catch { /* la columna ya existe */ }
+// La forma que usan las otras rutas —`routes/portOps.js`— traduce un alcance
+// irresoluble a `1=1`, que en una ruta significa VER TODO. En un servicio eso
+// está razonado y escrito (`filtroDeActor`: una llamada interna sin usuario no
+// debe hacer desaparecer datos), pero en una ruta NO hay llamada interna: hay
+// una petición con su usuario, y un usuario cuya empresa no se puede resolver
+// está mal configurado, no es un administrador del grupo.
+//
+// Así que acá devuelve `ok: false` y la ruta responde 403. Es la regla que
+// `services/tenantScope.js` escribió en su primera línea —«falla cerrado»— y
+// que la traducción a `1=1` deshace sin querer.
+function filtro(req, alias = "") {
+  const f = tenant.filterFor(req.user, alias ? { alias } : {});
+  if (!f.ok) return { ok: false, error: f.error, detail: f.detail };
+  return { ok: true, sql: f.sql || "1=1", params: f.args || [],
+           y: f.sql ? ` AND ${f.sql}` : "",
+           organizationId: f.crossOrg ? null : f.args[0] };
+}
 
-// ─── GOS-103 · LA MONEDA DEL INVENTARIO · respuesta 12 del dueño ────────────
-//
-// > «Colombia: fletes en pesos para transporte terrestre, marítimos en dólares,
-// >  inventarios en dólares. En Colombia debemos tener una sección de
-// >  inventario en pesos.»                                     (respuesta 12)
-//
-// EL DEFECTO QUE ESTO CIERRA, Y LO HABÍA ESCRITO YO MISMO
-//
-// `inventory_movements.unit_cost` es una columna de DINERO SIN COLUMNA DE
-// MONEDA, en un sistema que maneja COP, USD y BRL. La valorización de
-// existencias sumaba costos de monedas desconocidas en un solo número y
-// devolvía `inventory_value_sin_moneda: true` para decir que la cifra no
-// significaba nada. Está anotado en docs/COLA_DE_TRABAJO.md como defecto de
-// integridad financiera desde antes de hoy.
-//
-// Lo que faltaba para cerrarlo era la respuesta 12, y ya está: el inventario se
-// valora en dólares Y Colombia necesita el suyo en pesos. Las dos cosas a la
-// vez. Eso no es una contradicción: es que LA MONEDA ES DE LA BODEGA, no del
-// sistema.
-//
-// POR QUÉ LA MONEDA NO SE DEDUCE DEL PAÍS DE LA BODEGA
-//
-// Era tentador: la bodega tiene país, así que CO daría COP y US daría USD. Pero
-// la respuesta 12 dice las dos cosas sobre Colombia —inventarios en dólares, y
-// una sección en pesos— así que una bodega colombiana puede ser de las dos
-// clases. Deducirlo del país elegiría una de las dos lecturas y la escribiría
-// en la base como si el dueño la hubiera dicho.
-//
-// Se declara por bodega, y hasta que se declare el movimiento se guarda SIN
-// moneda, igual que hoy. Eso es deliberado: exigirla rompería el registro de
-// movimientos en una instalación donde ninguna bodega la tiene declarada
-// todavía, y mejorar no es dañar lo que funciona.
-try { db.exec("ALTER TABLE warehouses ADD COLUMN currency TEXT"); }
-catch { /* la columna ya existe */ }
-try { db.exec("ALTER TABLE inventory_movements ADD COLUMN currency TEXT"); }
-catch { /* la columna ya existe */ }
+// La empresa a la que se escribe una fila nueva. Para un operador de
+// plataforma —que cruza la frontera— no hay una sola, así que se le exige
+// decirlo: escribirle la fundadora por omisión metería inventario de GLV
+// Colombia en una empresa que él estaba mirando de paso.
+function empresaDestino(req) {
+  const s = tenant.scope(req.user);
+  if (!s.ok) return { ok: false, error: s.error, detail: s.detail };
+  if (s.crossOrg) {
+    const pedida = Number(req.body?.organization_id);
+    if (!Number.isInteger(pedida) || pedida <= 0) {
+      return { ok: false, error: "ORGANIZACION_DESTINO_REQUERIDA",
+        detail: "Un operador de plataforma cruza empresas, así que tiene que " +
+                "decir en cuál se crea esto: mande organization_id." };
+    }
+    return { ok: true, organizationId: pedida };
+  }
+  return { ok: true, organizationId: s.organizationId };
+}
 
 function code(prefix) {
   return prefix + "-" + new Date().toISOString().slice(0, 10).replace(/-/g, "") + "-" + Math.random().toString(36).slice(2, 7).toUpperCase();
@@ -240,12 +80,18 @@ function event(entityType, entityId, action, userId, details = {}) {
   db.prepare("INSERT INTO entity_events (entity_type,entity_id,action,actor_id,details_json) VALUES (?,?,?,?,?)")
     .run(entityType, String(entityId), action, userId, JSON.stringify(details));
 }
-function availableStock(itemId, warehouseId) {
+// GOS-108 · Los dos ayudantes reciben la empresa y la filtran. El artículo y
+// la bodega ya vienen comprobados por la ruta, así que un movimiento de otra
+// empresa para ese par no puede existir; se filtra igual porque la condición
+// que solo es cierta «por construcción» es la que se rompe cuando alguien
+// agrega el siguiente llamador.
+function availableStock(itemId, warehouseId, organizationId) {
   const received = db.prepare(`SELECT COALESCE(SUM(CASE
       WHEN movement_type IN ('receipt','transfer_in','adjustment_in') THEN quantity
       WHEN movement_type IN ('issue','transfer_out','adjustment_out') THEN -quantity
       ELSE 0 END),0) quantity
-    FROM inventory_movements WHERE item_id=? AND warehouse_id=?`).get(itemId, warehouseId).quantity;
+    FROM inventory_movements WHERE item_id=? AND warehouse_id=?
+      AND organization_id=?`).get(itemId, warehouseId, organizationId).quantity;
   const reserved = db.prepare("SELECT COALESCE(SUM(quantity),0) quantity FROM inventory_reservations WHERE item_id=? AND warehouse_id=? AND status='active'")
     .get(itemId, warehouseId).quantity;
   return { physical: received, available: received - reserved, reserved };
@@ -262,12 +108,13 @@ function availableStock(itemId, warehouseId) {
 //
 // Ahora los productos se suman a escala 6 —exacto— y se redondea una sola vez
 // antes de dividir. La cantidad se suma aparte porque son UNIDADES, no dinero.
-function currentUnitCost(itemId, warehouseId) {
+function currentUnitCost(itemId, warehouseId, organizationId) {
   const ENTRADA = ["receipt", "transfer_in", "adjustment_in"];
   const SALIDA  = ["issue", "transfer_out", "adjustment_out"];
   const movs = db.prepare(
     `SELECT movement_type, quantity, unit_cost FROM inventory_movements
-      WHERE item_id=? AND warehouse_id=?`).all(itemId, warehouseId);
+      WHERE item_id=? AND warehouse_id=? AND organization_id=?`)
+    .all(itemId, warehouseId, organizationId);
 
   const valores = [];
   let cantidad = 0;
@@ -287,7 +134,9 @@ function currentUnitCost(itemId, warehouseId) {
   };
 
   if (Number(balance.quantity) > 0 && Number(balance.value) >= 0) return Number(balance.value) / Number(balance.quantity);
-  const item = db.prepare("SELECT standard_cost FROM inventory_items WHERE id=?").get(itemId);
+  const item = db.prepare(
+    "SELECT standard_cost FROM inventory_items WHERE id=? AND organization_id=?")
+    .get(itemId, organizationId);
   return Math.max(0, Number(item?.standard_cost) || 0);
 }
 // GOS-24 · El eje aditivo, con los niveles conservados como puerta heredada.
@@ -310,20 +159,25 @@ const aprobar      = requirePermOrLevel("procurement", "APROBAR", 65);
 const crear65      = requirePermOrLevel("procurement", "CREAR_BODEGA",   65);
 const verEventos   = requirePermOrLevel("procurement", "VER_EVENTOS",     55);
 
-router.get("/requests", verCompra, (_req, res) => {
+router.get("/requests", verCompra, (req, res) => {
+  const f = filtro(req, "r");
+  if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
   const rows = db.prepare(`SELECT r.*,u.name requested_name,a.name approved_name,
     (SELECT COUNT(*) FROM purchase_request_items i WHERE i.request_id=r.id) item_count
     FROM purchase_requests r JOIN users u ON u.id=r.requested_by LEFT JOIN users a ON a.id=r.approved_by
-    ORDER BY r.created_at DESC LIMIT 200`).all();
+    WHERE ${f.sql}
+    ORDER BY r.created_at DESC LIMIT 200`).all(...f.params);
   res.json(rows);
 });
 router.post("/requests", crearCompra, (req, res) => {
   const { title, description = null, priority = "medium", department = null, cost_center = null, operation_id = null, needed_by = null, items } = req.body || {};
   if (!title || !Array.isArray(items) || items.length === 0) return res.status(400).json({ error: "Título e ítems son obligatorios." });
   if (items.some(i => !i.description || !(Number(i.quantity) > 0) || !i.unit)) return res.status(400).json({ error: "Cada ítem requiere descripción, cantidad y unidad." });
+  const destino = empresaDestino(req);
+  if (!destino.ok) return res.status(403).json({ error: destino.detail, code: destino.error });
   const create = db.transaction(() => {
-    const result = db.prepare(`INSERT INTO purchase_requests (code,title,description,priority,department,cost_center,operation_id,requested_by,needed_by)
-      VALUES (?,?,?,?,?,?,?,?,?)`).run(code("SC"), title.trim(), description, priority, department, cost_center, operation_id, req.user.id, needed_by);
+    const result = db.prepare(`INSERT INTO purchase_requests (code,title,description,priority,department,cost_center,operation_id,requested_by,needed_by,organization_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(code("SC"), title.trim(), description, priority, department, cost_center, operation_id, req.user.id, needed_by, destino.organizationId);
     const add = db.prepare(`INSERT INTO purchase_request_items (request_id,item_id,description,quantity,unit,estimated_cost,currency)
       VALUES (?,?,?,?,?,?,?)`);
     for (const item of items) add.run(result.lastInsertRowid, item.item_id || null, item.description.trim(), Number(item.quantity), item.unit, item.estimated_cost || null, item.currency || "USD");
@@ -331,28 +185,32 @@ router.post("/requests", crearCompra, (req, res) => {
     return result.lastInsertRowid;
   });
   const id = create();
-  res.status(201).json(db.prepare("SELECT * FROM purchase_requests WHERE id=?").get(id));
+  res.status(201).json(db.prepare("SELECT * FROM purchase_requests WHERE id=? AND organization_id=?").get(id, destino.organizationId));
 });
 router.post("/requests/:id/submit", editarCompra, (req, res) => {
-  const request = db.prepare("SELECT * FROM purchase_requests WHERE id=?").get(req.params.id);
+  const f = filtro(req);
+  if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
+  const request = db.prepare(`SELECT * FROM purchase_requests WHERE id=? AND ${f.sql}`).get(req.params.id, ...f.params);
   if (!request) return res.status(404).json({ error: "Solicitud no encontrada." });
   if (request.requested_by !== req.user.id && (ROLE_LEVEL[req.user.role] || 0) < 65) return res.status(403).json({ error: "Solo el solicitante o supervisión puede enviar la solicitud." });
   if (request.status !== "draft") return res.status(409).json({ error: "La solicitud ya fue procesada." });
-  db.prepare("UPDATE purchase_requests SET status='submitted',updated_at=datetime('now') WHERE id=?").run(request.id);
+  db.prepare(`UPDATE purchase_requests SET status='submitted',updated_at=datetime('now') WHERE id=? AND ${f.sql}`).run(request.id, ...f.params);
   event("purchase_request", request.id, "submitted", req.user.id);
-  res.json(db.prepare("SELECT * FROM purchase_requests WHERE id=?").get(request.id));
+  res.json(db.prepare(`SELECT * FROM purchase_requests WHERE id=? AND ${f.sql}`).get(request.id, ...f.params));
 });
 router.post("/requests/:id/approve", aprobar, (req, res) => {
-  const request = db.prepare("SELECT * FROM purchase_requests WHERE id=?").get(req.params.id);
+  const f = filtro(req);
+  if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
+  const request = db.prepare(`SELECT * FROM purchase_requests WHERE id=? AND ${f.sql}`).get(req.params.id, ...f.params);
   if (!request) return res.status(404).json({ error: "Solicitud no encontrada." });
   if (request.requested_by === req.user.id) return res.status(403).json({ error: "El solicitante no puede aprobar su propia solicitud." });
   if (request.status !== "submitted") return res.status(409).json({ error: "La solicitud debe estar enviada para aprobación." });
   const decision = req.body?.decision;
   if (!["approved", "rejected"].includes(decision)) return res.status(400).json({ error: "Decisión inválida." });
-  db.prepare(`UPDATE purchase_requests SET status=?,approved_by=?,approved_at=datetime('now'),rejection_reason=?,updated_at=datetime('now') WHERE id=?`)
-    .run(decision, req.user.id, decision === "rejected" ? (req.body.reason || null) : null, request.id);
+  db.prepare(`UPDATE purchase_requests SET status=?,approved_by=?,approved_at=datetime('now'),rejection_reason=?,updated_at=datetime('now') WHERE id=? AND ${f.sql}`)
+    .run(decision, req.user.id, decision === "rejected" ? (req.body.reason || null) : null, request.id, ...f.params);
   event("purchase_request", request.id, decision, req.user.id, { reason: req.body?.reason || null });
-  res.json(db.prepare("SELECT * FROM purchase_requests WHERE id=?").get(request.id));
+  res.json(db.prepare(`SELECT * FROM purchase_requests WHERE id=? AND ${f.sql}`).get(request.id, ...f.params));
 });
 
 // GOS-65 · EL TOTAL DE LA ORDEN SE CALCULA EN UNIDADES MENORES
@@ -371,12 +229,17 @@ router.post("/requests/:id/approve", aprobar, (req, res) => {
 // Ahora los productos se suman a escala 6 —exacto, sin punto flotante— y se
 // redondea UNA sola vez al final, que es la política que el sistema ya tenía.
 // Ver ESCALA_PRODUCTO.
-router.get("/orders", verCompra, (_req, res) => {
+router.get("/orders", verCompra, (req, res) => {
+  const f = filtro(req, "o");
+  if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
   const ordenes = db.prepare(`SELECT o.*,u.name created_name,a.name approved_name
     FROM purchase_orders o JOIN users u ON u.id=o.created_by
     LEFT JOIN users a ON a.id=o.approved_by
-    ORDER BY o.created_at DESC LIMIT 200`).all();
+    WHERE ${f.sql}
+    ORDER BY o.created_at DESC LIMIT 200`).all(...f.params);
 
+  // Las líneas se alcanzan solo a través de su orden, que ya viene acotada:
+  // `lineasDe` se llama con los ids de `ordenes` y con ningún otro.
   const lineasDe = db.prepare(
     `SELECT purchase_order_id, quantity, unit_cost FROM purchase_order_items
       WHERE purchase_order_id = ?`);
@@ -393,69 +256,114 @@ router.post("/orders", crearInv, (req, res) => {
   const { request_id = null, supplier_name, supplier_tax_id = null, currency = "USD", cost_center = null, operation_id = null, expected_date = null, items } = req.body || {};
   if (!supplier_name || !Array.isArray(items) || !items.length) return res.status(400).json({ error: "Proveedor e ítems son obligatorios." });
   if (items.some(i => !i.description || !(Number(i.quantity) > 0) || !(Number(i.unit_cost) >= 0) || !i.unit)) return res.status(400).json({ error: "Cada ítem requiere descripción, cantidad, unidad y costo." });
+  const destino = empresaDestino(req);
+  if (!destino.ok) return res.status(403).json({ error: destino.detail, code: destino.error });
   if (request_id) {
-    const request = db.prepare("SELECT status FROM purchase_requests WHERE id=?").get(request_id);
+    // La solicitud que respalda la orden tiene que ser de la misma empresa:
+    // sin esto, una empresa emite su orden amparada en la solicitud aprobada
+    // de otra, y la aprobación deja de significar algo.
+    const request = db.prepare(
+      "SELECT status FROM purchase_requests WHERE id=? AND organization_id=?")
+      .get(request_id, destino.organizationId);
     if (!request || request.status !== "approved") return res.status(409).json({ error: "La orden requiere una solicitud aprobada." });
   }
   const create = db.transaction(() => {
-    const result = db.prepare(`INSERT INTO purchase_orders (code,request_id,supplier_name,supplier_tax_id,currency,cost_center,operation_id,expected_date,created_by)
-      VALUES (?,?,?,?,?,?,?,?,?)`).run(code("OC"), request_id, supplier_name.trim(), supplier_tax_id, currency, cost_center, operation_id, expected_date, req.user.id);
+    const result = db.prepare(`INSERT INTO purchase_orders (code,request_id,supplier_name,supplier_tax_id,currency,cost_center,operation_id,expected_date,created_by,organization_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(code("OC"), request_id, supplier_name.trim(), supplier_tax_id, currency, cost_center, operation_id, expected_date, req.user.id, destino.organizationId);
     const add = db.prepare(`INSERT INTO purchase_order_items (purchase_order_id,item_id,description,quantity,unit,unit_cost) VALUES (?,?,?,?,?,?)`);
     for (const item of items) add.run(result.lastInsertRowid, item.item_id || null, item.description.trim(), Number(item.quantity), item.unit, Number(item.unit_cost));
     event("purchase_order", result.lastInsertRowid, "created", req.user.id, { items: items.length, request_id });
     return result.lastInsertRowid;
   });
   const id = create();
-  res.status(201).json(db.prepare("SELECT * FROM purchase_orders WHERE id=?").get(id));
+  res.status(201).json(db.prepare("SELECT * FROM purchase_orders WHERE id=? AND organization_id=?").get(id, destino.organizationId));
 });
 router.post("/orders/:id/issue", aprobar, (req, res) => {
-  const order = db.prepare("SELECT * FROM purchase_orders WHERE id=?").get(req.params.id);
+  const f = filtro(req);
+  if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
+  const order = db.prepare(`SELECT * FROM purchase_orders WHERE id=? AND ${f.sql}`).get(req.params.id, ...f.params);
   if (!order) return res.status(404).json({ error: "Orden no encontrada." });
   if (order.status !== "draft") return res.status(409).json({ error: "La orden ya fue emitida." });
   if (order.created_by === req.user.id) return res.status(403).json({ error: "El creador no puede emitir su propia orden." });
-  db.prepare("UPDATE purchase_orders SET status='issued',approved_by=?,approved_at=datetime('now'),updated_at=datetime('now') WHERE id=?").run(req.user.id, order.id);
+  db.prepare(`UPDATE purchase_orders SET status='issued',approved_by=?,approved_at=datetime('now'),updated_at=datetime('now') WHERE id=? AND ${f.sql}`).run(req.user.id, order.id, ...f.params);
   event("purchase_order", order.id, "issued", req.user.id);
-  res.json(db.prepare("SELECT * FROM purchase_orders WHERE id=?").get(order.id));
+  res.json(db.prepare(`SELECT * FROM purchase_orders WHERE id=? AND ${f.sql}`).get(order.id, ...f.params));
 });
 router.post("/orders/:id/receipts", editarInv, (req, res) => {
   const { warehouse_id, document_ref = null, notes = null, items } = req.body || {};
   if (!warehouse_id || !Array.isArray(items) || !items.length) return res.status(400).json({ error: "Bodega e ítems recibidos son obligatorios." });
-  const order = db.prepare("SELECT * FROM purchase_orders WHERE id=?").get(req.params.id);
+  const f = filtro(req);
+  if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
+  const order = db.prepare(`SELECT * FROM purchase_orders WHERE id=? AND ${f.sql}`).get(req.params.id, ...f.params);
   if (!order) return res.status(404).json({ error: "Orden no encontrada." });
   if (!["issued", "partially_received"].includes(order.status)) return res.status(409).json({ error: "La orden debe estar emitida para recibir mercancía." });
+
+  // GOS-108 · La bodega donde se recibe tiene que ser de quien recibe. Es la
+  // otra vía de entrada al inventario: sin esto, recibir una orden «en» la
+  // bodega de otra empresa le mete mercancía que nunca compró.
+  //
+  // La orden, la bodega y el movimiento que se escribe: los tres acotados.
+  const empresa = db.prepare(
+    `SELECT organization_id FROM warehouses WHERE id=? AND ${f.sql}`)
+    .get(warehouse_id, ...f.params)?.organization_id;
+  if (empresa == null) return res.status(404).json({ error: "Bodega no encontrada." });
+  // La orden y la bodega tienen que ser de la misma empresa. Las dos están
+  // acotadas por separado, y sin esta comprobación un operador de plataforma
+  // —el único que cruza— podría recibir la orden de una en la bodega de otra.
+  if (order.organization_id !== empresa) {
+    return res.status(409).json({ error: "La orden y la bodega son de empresas distintas.",
+      code: "ORDEN_Y_BODEGA_DE_EMPRESAS_DISTINTAS" });
+  }
   const receipt = db.transaction(() => {
-    const result = db.prepare(`INSERT INTO goods_receipts (code,purchase_order_id,warehouse_id,received_by,document_ref,notes) VALUES (?,?,?,?,?,?)`)
-      .run(code("REC"), order.id, warehouse_id, req.user.id, document_ref, notes);
+    const result = db.prepare(`INSERT INTO goods_receipts (code,purchase_order_id,warehouse_id,received_by,document_ref,notes,organization_id) VALUES (?,?,?,?,?,?,?)`)
+      .run(code("REC"), order.id, warehouse_id, req.user.id, document_ref, notes, empresa);
     const addLine = db.prepare("INSERT INTO goods_receipt_items (receipt_id,purchase_order_item_id,quantity,lot_code,expiry_date) VALUES (?,?,?,?,?)");
     const orderLine = db.prepare("SELECT * FROM purchase_order_items WHERE id=? AND purchase_order_id=?");
     const receiveLine = db.prepare("UPDATE purchase_order_items SET received_quantity=received_quantity+? WHERE id=?");
     const findLot = db.prepare("SELECT id FROM inventory_lots WHERE item_id=? AND lot_code=?");
     const createLot = db.prepare("INSERT INTO inventory_lots (item_id,lot_code,supplier_name,expiry_date,operation_id) VALUES (?,?,?,?,?)");
-    const movement = db.prepare(`INSERT INTO inventory_movements (item_id,lot_id,warehouse_id,movement_type,quantity,unit_cost,operation_id,reference_type,reference_id,notes,created_by)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
+    const movement = db.prepare(`INSERT INTO inventory_movements (item_id,lot_id,warehouse_id,movement_type,quantity,unit_cost,operation_id,reference_type,reference_id,notes,created_by,organization_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`);
     for (const line of items) {
       const source = orderLine.get(line.purchase_order_item_id, order.id);
       const qty = Number(line.quantity);
       if (!source || !(qty > 0) || source.received_quantity + qty > source.quantity + 0.000001) throw new Error("Cantidad de recepción inválida.");
       addLine.run(result.lastInsertRowid, source.id, qty, line.lot_code || null, line.expiry_date || null);
       receiveLine.run(qty, source.id);
+      // GOS-108 · El artículo de la línea tiene que ser de la misma empresa que
+      // la bodega. La orden de compra todavía no tiene alcance, así que esta
+      // es la comprobación que impide que una línea apunte al artículo de otra
+      // empresa y el movimiento quede contado dos veces.
+      if (source.item_id) {
+        const duenoDelArticulo = db.prepare(
+          "SELECT organization_id FROM inventory_items WHERE id=?")
+          .get(source.item_id)?.organization_id;
+        if (duenoDelArticulo !== empresa) {
+          throw new Error("El artículo de la línea es de otra empresa que la bodega.");
+        }
+      }
       let lotId = null;
       if (source.item_id && line.lot_code) {
         const existing = findLot.get(source.item_id, line.lot_code);
         lotId = existing?.id || createLot.run(source.item_id, line.lot_code, order.supplier_name, line.expiry_date || null, order.operation_id).lastInsertRowid;
       }
-      if (source.item_id) movement.run(source.item_id, lotId, warehouse_id, "receipt", qty, source.unit_cost, order.operation_id, "goods_receipt", result.lastInsertRowid, notes, req.user.id);
+      if (source.item_id) movement.run(source.item_id, lotId, warehouse_id, "receipt", qty, source.unit_cost, order.operation_id, "goods_receipt", result.lastInsertRowid, notes, req.user.id, empresa);
     }
     const remaining = db.prepare("SELECT COUNT(*) c FROM purchase_order_items WHERE purchase_order_id=? AND received_quantity < quantity").get(order.id).c;
-    db.prepare("UPDATE purchase_orders SET status=?,updated_at=datetime('now') WHERE id=?").run(remaining ? "partially_received" : "received", order.id);
+    db.prepare("UPDATE purchase_orders SET status=?,updated_at=datetime('now') WHERE id=? AND organization_id=?").run(remaining ? "partially_received" : "received", order.id, empresa);
     event("goods_receipt", result.lastInsertRowid, "received", req.user.id, { order_id: order.id, items: items.length });
     return result.lastInsertRowid;
   });
-  try { const id = receipt(); res.status(201).json(db.prepare("SELECT * FROM goods_receipts WHERE id=?").get(id)); }
+  try { const id = receipt(); res.status(201).json(db.prepare("SELECT * FROM goods_receipts WHERE id=? AND organization_id=?").get(id, empresa)); }
   catch (e) { res.status(400).json({ error: e.message }); }
 });
 
-router.get("/warehouses", verInv, (_req, res) => res.json(db.prepare("SELECT * FROM warehouses WHERE active=1 ORDER BY name").all()));
+router.get("/warehouses", verInv, (req, res) => {
+  const f = filtro(req);
+  if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
+  res.json(db.prepare(`SELECT * FROM warehouses WHERE active=1 AND ${f.sql}
+    ORDER BY name`).all(...f.params));
+});
 router.post("/warehouses", crear65, (req, res) => {
   const { code: warehouseCode, name, country = null, address = null, currency = null } = req.body || {};
   if (!warehouseCode || !name) return res.status(400).json({ error: "Código y nombre son obligatorios." });
@@ -466,8 +374,10 @@ router.post("/warehouses", crear65, (req, res) => {
     try { M.currencyInfo(currency); }
     catch { return res.status(400).json({ error: `La moneda "${currency}" no está registrada en el sistema.` }); }
   }
-  try { const result = db.prepare("INSERT INTO warehouses (code,name,country,address,currency) VALUES (?,?,?,?,?)").run(warehouseCode.trim().toUpperCase(), name.trim(), country, address, currency ? String(currency).toUpperCase() : null);
-    event("warehouse", result.lastInsertRowid, "created", req.user.id); res.status(201).json(db.prepare("SELECT * FROM warehouses WHERE id=?").get(result.lastInsertRowid)); }
+  const destino = empresaDestino(req);
+  if (!destino.ok) return res.status(403).json({ error: destino.detail, code: destino.error });
+  try { const result = db.prepare("INSERT INTO warehouses (code,name,country,address,currency,organization_id) VALUES (?,?,?,?,?,?)").run(warehouseCode.trim().toUpperCase(), name.trim(), country, address, currency ? String(currency).toUpperCase() : null, destino.organizationId);
+    event("warehouse", result.lastInsertRowid, "created", req.user.id); res.status(201).json(db.prepare("SELECT * FROM warehouses WHERE id=? AND organization_id=?").get(result.lastInsertRowid, destino.organizationId)); }
   catch (_) { res.status(409).json({ error: "El código de bodega ya existe." }); }
 });
 
@@ -487,14 +397,21 @@ router.patch("/warehouses/:id/currency", crear65, (req, res) => {
   try { M.currencyInfo(currency); }
   catch { return res.status(400).json({ error: `La moneda "${currency}" no está registrada en el sistema.` }); }
 
-  const w = db.prepare("SELECT id, code, currency FROM warehouses WHERE id = ?").get(req.params.id);
+  const f = filtro(req);
+  if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
+  // GOS-108 · La bodega de otra empresa responde 404, no 403: un 403 confirma
+  // que existe, y cuántas bodegas tiene la otra empresa ya es información que
+  // no corresponde. Es el mismo criterio de `assertOwned`.
+  const w = db.prepare(`SELECT id, code, currency FROM warehouses
+    WHERE id = ? AND ${f.sql}`).get(req.params.id, ...f.params);
   if (!w) return res.status(404).json({ error: "Bodega no encontrada." });
 
   const nueva = String(currency).toUpperCase();
   const sinMoneda = db.prepare(`SELECT COUNT(*) n FROM inventory_movements
-    WHERE warehouse_id = ? AND currency IS NULL`).get(w.id).n;
+    WHERE warehouse_id = ? AND currency IS NULL AND ${f.sql}`).get(w.id, ...f.params).n;
 
-  db.prepare("UPDATE warehouses SET currency = ? WHERE id = ?").run(nueva, w.id);
+  db.prepare(`UPDATE warehouses SET currency = ? WHERE id = ? AND ${f.sql}`)
+    .run(nueva, w.id, ...f.params);
   event("warehouse", w.id, "currency_declared", req.user.id,
         { from: w.currency, to: nueva, movimientos_sin_moneda: sinMoneda });
 
@@ -508,18 +425,60 @@ router.patch("/warehouses/:id/currency", crear65, (req, res) => {
             `sí la heredan.` }
       : {}) });
 });
-router.get("/items", verInv, (_req, res) => res.json(db.prepare("SELECT * FROM inventory_items WHERE active=1 ORDER BY name LIMIT 500").all()));
+router.get("/items", verInv, (req, res) => {
+  const f = filtro(req);
+  if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
+  res.json(db.prepare(`SELECT * FROM inventory_items WHERE active=1 AND ${f.sql}
+    ORDER BY name LIMIT 500`).all(...f.params));
+});
 router.post("/items", crearInv, (req, res) => {
   const { sku, name, description = null, unit, minimum_stock = 0, standard_cost = 0, currency = "USD" } = req.body || {};
   if (!sku || !name || !unit || Number(minimum_stock) < 0 || Number(standard_cost) < 0) return res.status(400).json({ error: "SKU, nombre, unidad y valores válidos son obligatorios." });
-  try { const result = db.prepare(`INSERT INTO inventory_items (sku,name,description,unit,minimum_stock,standard_cost,currency,created_by) VALUES (?,?,?,?,?,?,?,?)`)
-    .run(sku.trim().toUpperCase(), name.trim(), description, unit, Number(minimum_stock), Number(standard_cost), currency, req.user.id);
-    event("inventory_item", result.lastInsertRowid, "created", req.user.id); res.status(201).json(db.prepare("SELECT * FROM inventory_items WHERE id=?").get(result.lastInsertRowid)); }
+  const destino = empresaDestino(req);
+  if (!destino.ok) return res.status(403).json({ error: destino.detail, code: destino.error });
+  try { const result = db.prepare(`INSERT INTO inventory_items (sku,name,description,unit,minimum_stock,standard_cost,currency,created_by,organization_id) VALUES (?,?,?,?,?,?,?,?,?)`)
+    .run(sku.trim().toUpperCase(), name.trim(), description, unit, Number(minimum_stock), Number(standard_cost), currency, req.user.id, destino.organizationId);
+    event("inventory_item", result.lastInsertRowid, "created", req.user.id); res.status(201).json(db.prepare("SELECT * FROM inventory_items WHERE id=? AND organization_id=?").get(result.lastInsertRowid, destino.organizationId)); }
   catch (_) { res.status(409).json({ error: "El SKU ya existe." }); }
 });
 router.post("/movements", editarInv, (req, res) => {
   const { item_id, warehouse_id, movement_type, quantity, unit_cost = 0, operation_id = null, notes = null } = req.body || {};
   if (!item_id || !warehouse_id || !MOVEMENT_TYPES.has(movement_type) || !(Number(quantity) > 0)) return res.status(400).json({ error: "Datos de movimiento inválidos." });
+
+  // ─── GOS-108 · El artículo y la bodega tienen que ser de quien registra ───
+  //
+  // Es la puerta que el auditor cruzó: mandaba el `warehouse_id` de otra
+  // empresa en el cuerpo de la petición y el movimiento entraba. Un ajuste de
+  // salida con causa MERMA sobre una bodega ajena deja el inventario de otra
+  // empresa en cero, y con 200.
+  //
+  // Se comprueba ACÁ ARRIBA, antes de las reglas de causa y de la
+  // disponibilidad, por lo mismo que el dictamen veterinario: quien no tiene
+  // derecho a tocar esto no debe enterarse por el último mensaje, y las
+  // comprobaciones de abajo leen el stock de la bodega que todavía no se ha
+  // verificado que sea suya.
+  const f = filtro(req);
+  if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
+  const duenoDelMovimiento = db.prepare(
+    `SELECT organization_id FROM inventory_items WHERE id=? AND ${f.sql}`)
+    .get(item_id, ...f.params)?.organization_id;
+  const duenoDeLaBodega = db.prepare(
+    `SELECT organization_id FROM warehouses WHERE id=? AND ${f.sql}`)
+    .get(warehouse_id, ...f.params)?.organization_id;
+  if (duenoDelMovimiento == null || duenoDeLaBodega == null) {
+    return res.status(404).json({ error: "El artículo o la bodega no existen.",
+      code: "ARTICULO_O_BODEGA_INEXISTENTE" });
+  }
+  // Y las dos tienen que ser de la MISMA empresa. Sin esto, un operador de
+  // plataforma —el único que cruza la frontera— podría meter el artículo de
+  // una empresa en la bodega de otra, y el movimiento quedaría contado dos
+  // veces según por dónde se lo mire.
+  if (duenoDelMovimiento !== duenoDeLaBodega) {
+    return res.status(409).json({ error: "El artículo y la bodega son de empresas " +
+      "distintas. Un movimiento pertenece a una sola.",
+      code: "ARTICULO_Y_BODEGA_DE_EMPRESAS_DISTINTAS" });
+  }
+  const empresa = duenoDeLaBodega;
 
   // ─── GOS-101 · UN AJUSTE DE INVENTARIO TIENE QUE DECIR POR QUÉ ────────────
   //
@@ -573,11 +532,11 @@ router.post("/movements", editarInv, (req, res) => {
 
   const reducing = ["issue", "transfer_out", "adjustment_out"].includes(movement_type);
   const receiving = ["receipt", "transfer_in", "adjustment_in"].includes(movement_type);
-  if (reducing && availableStock(item_id, warehouse_id).available < Number(quantity)) return res.status(409).json({ error: "Stock disponible insuficiente." });
+  if (reducing && availableStock(item_id, warehouse_id, empresa).available < Number(quantity)) return res.status(409).json({ error: "Stock disponible insuficiente." });
   const requestedCost = Number(unit_cost);
   if (receiving && (!Number.isFinite(requestedCost) || requestedCost < 0)) return res.status(400).json({ error: "El costo unitario de ingreso es inválido." });
   // Salidas toman el costo vigente del kardex. El cliente no puede alterar la valoración.
-  const appliedCost = reducing ? currentUnitCost(item_id, warehouse_id) : (receiving ? requestedCost : 0);
+  const appliedCost = reducing ? currentUnitCost(item_id, warehouse_id, empresa) : (receiving ? requestedCost : 0);
   // GOS-103 · La moneda del movimiento la pone la BODEGA y no el cliente: el
   // costo de un movimiento está en la moneda en que esa bodega valora su
   // inventario, y dejar que lo mande quien captura permitiría meter pesos y
@@ -585,26 +544,43 @@ router.post("/movements", editarInv, (req, res) => {
   //
   // Si la bodega no tiene moneda declarada, queda en nulo: igual que hoy, sin
   // romper el registro.
-  const monedaBodega = db.prepare("SELECT currency FROM warehouses WHERE id = ?")
-    .get(warehouse_id)?.currency ?? null;
+  const monedaBodega = db.prepare(
+    "SELECT currency FROM warehouses WHERE id = ? AND organization_id = ?")
+    .get(warehouse_id, empresa)?.currency ?? null;
 
-  const result = db.prepare(`INSERT INTO inventory_movements (item_id,warehouse_id,movement_type,quantity,unit_cost,currency,operation_id,notes,adjustment_cause,created_by)
-    VALUES (?,?,?,?,?,?,?,?,?,?)`).run(item_id, warehouse_id, movement_type, Number(quantity), appliedCost, monedaBodega, operation_id, notes, causaAjuste, req.user.id);
+  const result = db.prepare(`INSERT INTO inventory_movements (item_id,warehouse_id,movement_type,quantity,unit_cost,currency,operation_id,notes,adjustment_cause,created_by,organization_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(item_id, warehouse_id, movement_type, Number(quantity), appliedCost, monedaBodega, operation_id, notes, causaAjuste, req.user.id, empresa);
   event("inventory_movement", result.lastInsertRowid, movement_type, req.user.id, { item_id, warehouse_id, quantity: Number(quantity) });
-  res.status(201).json(db.prepare("SELECT * FROM inventory_movements WHERE id=?").get(result.lastInsertRowid));
+  res.status(201).json(db.prepare("SELECT * FROM inventory_movements WHERE id=? AND organization_id=?").get(result.lastInsertRowid, empresa));
 });
 router.get("/kardex", verInv, (req, res) => {
   const { item_id, warehouse_id } = req.query;
-  let sql = `SELECT m.*,i.sku,i.name,w.code warehouse_code,w.name warehouse_name,l.lot_code
+  const f = filtro(req, "m");
+  if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
+  const values=[...f.params];
+  let extra = "";
+  if (item_id) { extra += " AND m.item_id=?"; values.push(item_id); }
+  if (warehouse_id) { extra += " AND m.warehouse_id=?"; values.push(warehouse_id); }
+  // El filtro va DENTRO de la plantilla y no concatenado después, y no es
+  // cosmética: la detectora de fugas lee el literal de plantilla, así que un
+  // `WHERE` pegado con `+` la deja sin nada que mirar. Lo descubrí acá: la
+  // consulta estaba acotada de verdad y salió marcada igual, con razón —una
+  // consulta cuyo alcance no se puede leer en el sitio es una que el próximo
+  // cambio deja abierta sin que nada avise—.
+  const sql = `SELECT m.*,i.sku,i.name,w.code warehouse_code,w.name warehouse_name,l.lot_code
     FROM inventory_movements m JOIN inventory_items i ON i.id=m.item_id JOIN warehouses w ON w.id=m.warehouse_id
-    LEFT JOIN inventory_lots l ON l.id=m.lot_id`;
-  const parts=[], values=[];
-  if (item_id) { parts.push("m.item_id=?"); values.push(item_id); }
-  if (warehouse_id) { parts.push("m.warehouse_id=?"); values.push(warehouse_id); }
-  if (parts.length) sql += " WHERE " + parts.join(" AND ");
-  res.json(db.prepare(sql + " ORDER BY m.created_at DESC LIMIT 1000").all(...values));
+    LEFT JOIN inventory_lots l ON l.id=m.lot_id
+    WHERE ${f.sql}${extra}
+    ORDER BY m.created_at DESC LIMIT 1000`;
+  res.json(db.prepare(sql).all(...values));
 });
-router.get("/stock", verInv, (_req, res) => {
+router.get("/stock", verInv, (req, res) => {
+  // GOS-108 · Se acotan las TRES: el artículo, la bodega y el movimiento. Con
+  // el CROSS JOIN de abajo, acotar solo una de las dos primeras dejaría la
+  // grilla de los artículos de una empresa contra las bodegas de la otra.
+  const f = filtro(req);
+  if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
+  const fi = filtro(req, "i"), fw = filtro(req, "w"), fm = filtro(req, "m");
   const rows=db.prepare(`SELECT i.id item_id,i.sku,i.name,i.unit,i.minimum_stock,w.id warehouse_id,w.code warehouse_code,w.name warehouse_name,
     COALESCE(SUM(CASE WHEN m.movement_type IN ('receipt','transfer_in','adjustment_in') THEN m.quantity WHEN m.movement_type IN ('issue','transfer_out','adjustment_out') THEN -m.quantity ELSE 0 END),0) physical,
     COALESCE((SELECT SUM(r.quantity) FROM inventory_reservations r WHERE r.item_id=i.id AND r.warehouse_id=w.id AND r.status='active'),0) reserved,
@@ -612,8 +588,10 @@ router.get("/stock", verInv, (_req, res) => {
      - COALESCE((SELECT SUM(r.quantity) FROM inventory_reservations r WHERE r.item_id=i.id AND r.warehouse_id=w.id AND r.status='active'),0) available,
     w.currency AS warehouse_currency,
     0 AS inventory_value
-    FROM inventory_items i CROSS JOIN warehouses w LEFT JOIN inventory_movements m ON m.item_id=i.id AND m.warehouse_id=w.id
-    WHERE i.active=1 AND w.active=1 GROUP BY i.id,w.id HAVING physical != 0 OR reserved != 0 OR i.minimum_stock > 0 ORDER BY i.name,w.name`).all();
+    FROM inventory_items i CROSS JOIN warehouses w LEFT JOIN inventory_movements m ON m.item_id=i.id AND m.warehouse_id=w.id AND ${fm.sql}
+    WHERE i.active=1 AND w.active=1 AND ${fi.sql} AND ${fw.sql}
+    GROUP BY i.id,w.id HAVING physical != 0 OR reserved != 0 OR i.minimum_stock > 0 ORDER BY i.name,w.name`)
+    .all(...fm.params, ...fi.params, ...fw.params);
 
   // GOS-65 · EL VALOR DEL INVENTARIO, EN UNIDADES MENORES
   //
@@ -645,10 +623,16 @@ router.get("/stock", verInv, (_req, res) => {
   // Anotado en docs/COLA_DE_TRABAJO.md: una columna de dinero sin columna de
   // moneda es un defecto de integridad financiera, y agregarla es una decisión
   // sobre datos que ya existen.
+  // El filtro se vuelve a pedir ACÁ, al lado de su consulta, aunque `f` ya
+  // existe arriba: la detectora comprueba que el constructor esté CERCA, y
+  // tiene razón en exigirlo. Un filtro declarado sesenta líneas más arriba se
+  // lee igual de bien hoy y se pierde en la próxima edición.
+  const fe = filtro(req);
   const entradas = db.prepare(
     `SELECT item_id, warehouse_id, quantity, unit_cost, currency
        FROM inventory_movements
-      WHERE movement_type IN ('receipt','transfer_in','adjustment_in')`).all();
+      WHERE movement_type IN ('receipt','transfer_in','adjustment_in')
+        AND ${fe.sql}`).all(...fe.params);
 
   // ─── GOS-103 · SE AGRUPA POR MONEDA, Y LO SIN MONEDA SE DICE APARTE ──────
   //

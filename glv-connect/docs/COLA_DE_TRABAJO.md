@@ -1696,3 +1696,42 @@ Eso convierte el hueco en un cierre: hoy `GET /images` está abierta a todo
 usuario autenticado. Hay que cerrarla **sin romper el renderizado de documentos**,
 que es el uso legítimo del resto de la gente. Cuidado: cerrarla de golpe deja
 pantallas en blanco si algún panel la consulta para mostrar logos.
+
+---
+
+## GOS-108 · Lo que el alcance del inventario dejó abierto
+
+Cerrado en GOS-108: la bodega, el artículo, el movimiento, la solicitud de
+compra, la orden y la recepción tienen `organization_id` y todas sus consultas
+lo filtran. Queda esto, dicho y no disimulado:
+
+### a. `warehouses.code` e `inventory_items.sku` son UNIQUE GLOBALES
+
+No por empresa. Dos empresas del grupo no pueden tener cada una su bodega
+«BOD01», y el 409 revela que el código ya existe en otra. Cambiar un `UNIQUE`
+en SQLite obliga a **reconstruir la tabla con los datos dentro**, así que es una
+migración propia y no entra dentro del commit de otra cosa.
+
+Lo mismo aplica a `purchase_requests.code`, `purchase_orders.code` y
+`goods_receipts.code`, aunque ahí el consecutivo global molesta menos: un
+número de orden que no se repita en todo el grupo es defendible.
+
+### b. Las tablas cuyo esquema vive dentro de un archivo de ruta
+
+GOS-108 sacó el esquema del inventario de `routes/procurement.js` a
+`db/schema/procurementInventory.js`, y eso **cerró de paso** la deuda anotada en
+`services/supplierInvoices.js`: `purchase_orders` ya existe cuando se carga el
+esquema, así que la factura de proveedor puede tener por fin llave foránea a la
+orden en vez de una comprobación en el servicio.
+
+Agregar esa llave sigue siendo una migración —otra reconstrucción de tabla— y
+quedan **las demás tablas en la misma situación**, en los otros archivos de
+ruta. El inventario de las diecinueve está arriba, en su propia entrada.
+
+### c. El resto del tablero ejecutivo
+
+`GET /reports/executive` ya acota el inventario y las compras. **No acota**
+`operational_alerts`, `tasks` ni los conteos que cuelgan de ellas: esas tablas
+no tienen columna de organización todavía, así que las alertas y las tareas
+abiertas de todo el grupo se siguen viendo en un solo tablero. Es la misma
+clase de fuga, en tablas que aún no entraron.

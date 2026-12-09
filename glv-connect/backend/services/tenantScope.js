@@ -142,6 +142,23 @@ const ORG_SCOPED = new Set([
   // mismo decreto y a que las tres copias se desfasaran.
   "pr_position_salaries",
   "pr_operation_dedications",
+  // ─── GOS-108 · El inventario de insumos ───────────────────────────────────
+  //
+  // Las tres raíces: la bodega, el artículo y el movimiento. Lo encontró el
+  // auditor adversario y lo midió: el administrador de una empresa del grupo
+  // veía el inventario valorizado de otra, lo ajustaba a cero con causa MERMA
+  // y le cambiaba la moneda de valorización.
+  //
+  // Lo que hay que recordar de este caso es POR QUÉ ninguna detectora lo vio:
+  // las tres tablas no tenían la columna, y una tabla sin columna no está en
+  // esta lista ni en GLOBAL_TABLES, así que es invisible para las tres a la
+  // vez. Mismo punto ciego que las once de SST.
+  //
+  // Las hijas —warehouse_locations, inventory_lots, inventory_reservations— NO
+  // van: se alcanzan solo por su padre.
+  "warehouses",
+  "inventory_items",
+  "inventory_movements",
   // ─── GOS-86 · El proveedor ────────────────────────────────────────────────
   //
   // Nace registrada, no migrada. Es la lección de las trece tablas que hubo
