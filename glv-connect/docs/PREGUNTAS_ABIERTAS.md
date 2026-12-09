@@ -16,6 +16,31 @@ historia: muestran qué se preguntó y en qué orden.
 
 ---
 
+## LAS QUE QUEDAN ABIERTAS HOY, EN ORDEN DE IMPORTANCIA
+
+**Actualizado: 2026-12-09.** Los grupos A, B, C y D de más abajo **ya están
+contestados** (segunda ronda, 2026-12-08). Esta es la lista viva: diez puntos,
+ordenados por lo que cuesta no responderlos. Cada uno tiene hoy un
+comportamiento razonado, así que ninguno me bloquea.
+
+| # | Qué decide | Dónde está | Qué hace el sistema mientras |
+|---|-----------|------------|------------------------------|
+| 1 | **Asignar a cada persona su cargo del catálogo** — no es pregunta, es media hora suya | B6, reexplicada | el total de la nómina sale en CERO y lo dice |
+| 2 | **¿La contabilidad vive afuera o GOS lleva libro propio?** | C7 | no construyo comprobante de diario ni conciliación |
+| 3 | **¿Cuál de los dos pesajes manda?** báscula del puerto o despacho | E4 | avisa la diferencia, no bloquea |
+| 4 | **¿A qué cargos se les concede la aprobación técnica?** | E5 | por omisión no aprueban; concedido, sí |
+| 5 | **¿Desde qué monto un ajuste de inventario pide segunda firma?** | E1 | exige causa y motivo, sin tope |
+| 6 | **¿Qué pasa con lo que quedó a nombre de quien se va?** | nueva, reexplicada | la sesión muere; sus tareas siguen asignadas |
+| 7 | **¿Una sola persona factura por las tres empresas?** | E2 | hoy no: la sede es la empresa |
+| 8 | **¿Un costeo de agro debe aprobarse antes de cotizar?** | E6 | la función existe y no separa nada |
+| 9 | **¿Una factura de total cero debe declararse como muestra?** | E3 | entra y lo dice en el documento |
+| 10 | **Los cuatro numerales de la declaración de cambio** | D2 | valida los que usted ya confirmó |
+
+Las que llevan «reexplicada» son las dos que usted dijo no entender. La culpa
+era del enunciado, no suya: estaban escritas con vocabulario de permisos.
+
+---
+
 ## Grupo A · Paran trabajo que ya está escrito y esperando
 
 ### A1. ¿Qué separa un proveedor RECURRENTE de uno MENOR?
@@ -96,6 +121,27 @@ Puse **2,7 %**, que es la del empleador nuevo en Florida. Con experiencia va de
 0,1 % a 5,4 % y el estado la asigna cada año.
 
 ### B6. No es pregunta, es una tarea de media hora suya
+
+> **2026-12-09 · REEXPLICADA.** Usted contestó «no entiendo?», y la culpa era
+> del enunciado: estaba escrito con palabras del sistema y no de su operación.
+> Dicho de nuevo, sin vocabulario técnico:
+>
+> En GOS hay dos sitios donde aparece el cargo de una persona. Uno es un
+> **texto libre** que alguien escribió al crearla —«Coordinador», «Jefe de
+> patio»— y el otro es el **cargo del catálogo**, que es el que tiene salario,
+> clase de riesgo y módulos asignados.
+>
+> Hoy **seis de ocho personas solo tienen el texto libre**. Para el sistema eso
+> no es un cargo: es una nota. Así que cuando suma lo que cuesta la nómina, no
+> encuentra a nadie con cargo costeado y el total sale en **cero**.
+>
+> Lo que hace falta es abrir la pantalla de usuarios y, en cada persona, elegir
+> su cargo de la lista. Nada más.
+>
+> **No lo hice yo emparejando por parecido de texto**, y es a propósito: «Jefe
+> de patio» se parece a dos cargos distintos del catálogo, y acertar al 90 %
+> significa pagarle a alguien el salario de otro cargo. Ese error no se ve en
+> ninguna pantalla hasta que alguien reclama.
 
 **Ningún usuario tiene cargo del catálogo asignado**: seis de ocho lo tienen
 escrito como texto libre. Por eso el total de la nómina sale en cero y el
@@ -616,3 +662,36 @@ esa función no abre nada y la separación es una línea en una tabla.
 Si un costeo tiene que aprobarse antes de que un comercial cotice con él, el
 paso se construye y la función empieza a separar de verdad. Si no, la función
 sobra y la quito del catálogo, que es mejor que dejarla pareciendo un control.
+
+### E7. ¿Qué pasa con lo que quedó a nombre de quien se va? — REEXPLICADA
+
+Usted contestó «no comprendo esta pregunta a qué hace referencia» a una versión
+anterior, y tenía razón: estaba escrita con vocabulario de permisos. Dicho con
+lo que pasa de verdad en la operación:
+
+Cuando alguien **deja de trabajar en GLV**, se le desactiva en el sistema. Eso
+ya funciona bien y lo medí: su sesión deja de valer **de inmediato**, no cuando
+expire, y no vuelve a entrar.
+
+Lo que **nadie ha decidido** es qué pasa con lo que estaba en sus manos:
+
+- las **tareas asignadas** a esa persona siguen asignadas a ella y siguen
+  contando como pendientes, así que el panel de tareas abiertas incluye trabajo
+  que nadie va a hacer;
+- los **documentos en borrador** que creó quedan a su nombre y nadie más los ve
+  como suyos para terminarlos.
+
+Las aprobaciones **no** tienen ese problema, y lo comprobé: una aprobación se le
+pide a una **autoridad** —no a una persona— así que otro que tenga esa autoridad
+puede firmar. Eso ya está bien.
+
+Las tres salidas posibles, y la diferencia es suya de decidir:
+
+- **pasan al jefe del área** de quien se fue;
+- **pasan a una bandeja del área** y quien pueda las toma;
+- **se quedan como están** y solo se marcan «de una persona inactiva», para que
+  quien lea el panel sepa que ese trabajo no tiene dueño.
+
+Mi recomendación es la **primera**: alguien tiene que responder por ese trabajo,
+y una bandeja sin dueño es donde las cosas se quedan. Pero no la aplico sin que
+usted lo diga, porque significa cargarle trabajo a una persona concreta.
