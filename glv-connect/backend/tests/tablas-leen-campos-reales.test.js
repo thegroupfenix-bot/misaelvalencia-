@@ -209,3 +209,142 @@ test("cada campo que una tabla lee existe en la respuesta de SU ruta", async () 
 });
 
 });
+
+// ─── GOS-140 · Y LAS VISTAS DE DETALLE, QUE ES DONDE VIVIÓ EL DEFECTO ───────
+//
+// GOS-96 encontró el defecto en una vista de DETALLE: `DocumentosComerciales`
+// leía `status` donde la API devuelve `lifecycle_status`, y el botón de emitir
+// no aparecía NUNCA. Dejó una prueba para esa pantalla.
+//
+// Las tablas ya están cubiertas —cinco columnas en blanco encontradas—, y
+// faltaban las dos vistas de detalle del panel. Son solo dos, así que se
+// enumeran en vez de inventar una extracción general: enumerar dos cosas que
+// existen es más honesto que una maquinaria que parece cubrir todo.
+//
+// LOS CAMPOS SE EXTRAEN DEL ARCHIVO, NO SE COPIAN ACÁ. Una lista a mano se
+// desfasa el día que alguien agrega un campo a la pantalla, y entonces la
+// prueba defiende la lista y no la pantalla. Es la lección del detector que
+// comparaba el código contra una copia del código.
+const DETALLES = [
+  { componente: "FeDocumento", objeto: "doc", clave: "document",
+    ruta: (id) => `/einvoicing/${id}`,
+    // Lo que la pantalla construye o recibe por otra vía.
+    propios: new Set([]) },
+  { componente: "CtDespacho", objeto: "x", clave: "dispatch",
+    ruta: (id) => `/control-tower/dispatches/${id}`,
+    propios: new Set([]) },
+];
+
+// ─── UN ANCLA DE UNA LETRA NO ES UN ANCLA, Y ME COSTÓ TRES HALLAZGOS FALSOS ──
+//
+// La primera versión de esta comprobación acusó a `CtDespacho` de leer tres
+// campos que la ruta no devuelve: `terminado`, `dias_sin_movimiento` y
+// `port_code`.
+//
+// LOS TRES ERAN FALSOS. El objeto del detalle se llama `x`, y `x` es también el
+// parámetro de `lista.filter(x => ...)` y `lista.map(x => ...)` en el mismo
+// componente: los tres campos salen del LISTADO, que sí los devuelve —lo
+// comprobé en `routes/control-tower.js`—. Mi expresión no distinguía dos
+// variables con el mismo nombre.
+//
+// Un detector que acusa en falso se desactiva en una semana, así que la regla
+// se estrecha en vez de ensancharse: si el nombre del objeto se usa TAMBIÉN
+// como parámetro de una función flecha en ese componente, el ancla es ambigua y
+// la vista se SALTA, contada y con el motivo. Saltar y decirlo es honesto;
+// acusar en falso no.
+//
+// Lo que queda sin comprobar queda dicho: `CtDespacho` lee su detalle con una
+// variable de una letra, así que su vista no está cubierta. Cubrirla pide
+// renombrar esa variable en la pantalla, y tocar la pantalla para que una
+// prueba sea más fácil es al revés de como debe ser.
+function anclaAmbigua(componente, objeto) {
+  const fuente = sinComentarios(fs.readFileSync(PANEL, "utf8"));
+  const i = fuente.indexOf(`function ${componente}`);
+  if (i === -1) return false;
+  const j = fuente.indexOf("\nfunction ", i + 10);
+  const cuerpo = fuente.slice(i, j === -1 ? undefined : j);
+  return new RegExp(`\\(?\\s*${objeto}\\s*(?:,[^)]*)?\\)?\\s*=>`).test(cuerpo);
+}
+
+function camposDeDetalle(componente, objeto) {
+  const fuente = sinComentarios(fs.readFileSync(PANEL, "utf8"));
+  const i = fuente.indexOf(`function ${componente}`);
+  assert.notEqual(i, -1, `no se encontró el componente ${componente} en el panel`);
+  const j = fuente.indexOf("\nfunction ", i + 10);
+  const cuerpo = fuente.slice(i, j === -1 ? undefined : j);
+  const re = new RegExp(`\\b${objeto}\\.([a-z_][a-z0-9_]*)`, "g");
+  return [...new Set([...cuerpo.matchAll(re)].map(m => m[1]))];
+}
+
+describe("Las vistas de detalle leen campos que la API devuelve", () => {
+
+test("GOS-140: la extracción encuentra campos en las dos vistas", () => {
+  // El piso: si el panel cambia de forma y la extracción deja de encontrar
+  // campos, la comprobación de abajo pasaría vacía.
+  for (const d of DETALLES) {
+    if (anclaAmbigua(d.componente, d.objeto)) continue;
+    const campos = camposDeDetalle(d.componente, d.objeto);
+    assert.ok(campos.length >= 10,
+      `${d.componente}: solo se extrajeron ${campos.length} campos (${campos}). ` +
+      `Si la forma del archivo cambió, arregle la extracción antes de creerle.`);
+  }
+});
+
+test("GOS-140: cada campo del detalle existe en la respuesta de su ruta", async () => {
+  const faltantes = [];
+
+  // La factura electrónica: se crea una de verdad por el servicio, para que la
+  // respuesta tenga la forma que tiene en producción.
+  const fe = require("../services/einvoicing");
+  const factura = fe.createDocument({ clientName: "Detalle SAS", clientNit: "900123456",
+    issueDate: "2026-12-09", currency: "COP",
+    lines: [{ description: "Urea", quantity: 10, unit_price: 100000, tax_rate: 19 }] });
+  assert.equal(factura.ok, true, JSON.stringify(factura));
+
+  // El despacho terrestre, por el mismo camino que lo crea el sistema.
+  const ec = require("../services/entityCreate");
+  const despacho = ec.createDispatch({
+    carrier_name: "Transportes Detalle", vehicle_plate: "DET100",
+    driver_name: "Luis Díaz", client_name: "Cliente", product: "Urea",
+    cargo_measure: "PESO", planned_kg: 32000, origin: "Cartagena",
+    destination: "Bogotá" }, ADMIN.id);
+  assert.equal(despacho.ok, true, JSON.stringify(despacho));
+
+  const ids = { FeDocumento: factura.id, CtDespacho: despacho.id };
+
+  const saltadas = [];
+  for (const d of DETALLES) {
+    if (anclaAmbigua(d.componente, d.objeto)) {
+      saltadas.push(`${d.componente} (el objeto se llama «${d.objeto}» y ese ` +
+                    `nombre también es parámetro de una función flecha)`);
+      continue;
+    }
+    const r = await call("GET", d.ruta(ids[d.componente]), { token: ADMIN.token });
+    assert.equal(r.status, 200, `${d.ruta(ids[d.componente])} -> ${r.status}`);
+    const obj = r.body?.[d.clave];
+    assert.ok(obj && typeof obj === "object",
+      `la respuesta de ${d.componente} no trae «${d.clave}»`);
+
+    for (const campo of camposDeDetalle(d.componente, d.objeto)) {
+      if (d.propios.has(campo)) continue;
+      if (!Object.prototype.hasOwnProperty.call(obj, campo)) {
+        faltantes.push(`${d.componente} lee «${d.objeto}.${campo}» y ` +
+                       `${d.ruta(":id")} no lo trae`);
+      }
+    }
+  }
+
+  if (saltadas.length) console.log(`[detalle saltado] ${saltadas.join(" | ")}`);
+  assert.ok(saltadas.length < DETALLES.length,
+    `se saltaron las ${DETALLES.length} vistas de detalle, así que esta prueba ` +
+    `no está comprobando ninguna`);
+
+  assert.deepEqual(faltantes, [],
+    "Estas vistas de detalle leen campos que su API no devuelve:\n  " +
+    faltantes.join("\n  ") +
+    "\n\nEs el defecto de GOS-96: en JavaScript un campo que no existe da " +
+    "`undefined`, así que el dato sale vacío, una comparación con un estado " +
+    "nunca es cierta y el botón que depende de ella NO APARECE NUNCA.");
+});
+
+});
