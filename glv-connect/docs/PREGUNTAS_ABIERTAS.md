@@ -41,6 +41,33 @@ era del enunciado, no suya: estaban escritas con vocabulario de permisos.
 
 ---
 
+## AVISO URGENTE, NO PREGUNTA · El respaldo estaba roto y el volumen sigue sin montar
+
+**2026-12-09, GOS-143.** Encontré y cerré un defecto en el **respaldo** que
+conviene que sepa, porque hoy el respaldo es la **única** red: el arranque avisa
+que el volumen de datos no está montado y **la base es efímera**.
+
+**Qué estaba mal.** El respaldo copiaba los bytes del archivo de la base
+**mientras la aplicación escribía en él**. El archivo de SQLite solo es
+consistente en los límites de una transacción, así que esa copia puede capturar
+una página a medio escribir: **un archivo que no se puede restaurar**. Y la
+pantalla de restauración le dice a quien lo use que reemplace la base con ese
+archivo. Nadie lo comprobaba, y el día que hiciera falta era el día en que se
+descubría.
+
+**Qué quedó.** La copia se toma con la función de respaldo de SQLite —una
+instantánea consistente de una base viva— y **se abre y se comprueba antes de
+subirla**. Si no pasa, **no se sube** y se dice por qué: una copia corrupta en la
+lista es peor que una copia que falta, porque la lista muestra una fila más y
+alguien duerme tranquilo. También se rechaza una base **íntegra y vacía**, que es
+el caso que una comprobación perezosa deja pasar.
+
+**Lo que no puedo hacer yo, y es lo que le pido:** montar el volumen de datos.
+Mientras no esté, cada despliegue empieza con la base en blanco y lo único que
+queda del trabajo anterior es el respaldo — que ahora al menos se sabe que abre.
+
+---
+
 ## PREGUNTA NUEVA, Y ES LA MÁS GRANDE DE LA LISTA · ¿Cómo factura Miami?
 
 **2026-12-09.** Medido: las empresas de **Miami** y **Brasil** pueden emitir
