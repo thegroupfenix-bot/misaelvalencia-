@@ -362,40 +362,74 @@ describe("números negativos, ceros y desbordes", () => {
 // ─── Fechas invertidas ───────────────────────────────────────────────────────
 
 describe("fechas invertidas e imposibles", () => {
-  test("una liquidación con la salida antes de la entrada no cobra almacenaje", async () => {
+  // ─── GOS-119 · DEFECTO 11 · UNA FECHA QUE NO ES FECHA ────────────────────
+  //
+  // La comparación de vigencia es de TEXTO, y en JavaScript
+  // `"tampoco" > "2027-12-31"` es CIERTO: una fecha mal escrita producía
+  // TARIFF_EXPIRED sobre una tarifa perfectamente vigente.
+  //
+  // El error apuntaba al sitio equivocado, y eso es PEOR que no avisar: quien
+  // lo recibe busca el problema en la tarifa, que es donde no está, y la salida
+  // obvia —renovarla— no arregla nada.
+  test("una fecha que no es fecha se rechaza como fecha, no como tarifa vencida", async () => {
+    const tar = db.prepare("SELECT id FROM tariffs WHERE status = 'VIGENTE' LIMIT 1").get();
+    const r = await call("POST", "/tariffs/simulate", { token: ADMIN.token,
+      body: { tariff_id: tar.id, quantity_t: 100, cif_value: 500000,
+              entry_date: "no-es-fecha", exit_date: "tampoco" } });
+    assert.equal(r.body.error, "FECHA_INVALIDA", JSON.stringify(r.body));
+    assert.equal(r.body.campo, "entry_date",
+      "señala CUÁL de las dos fechas, que es lo que hace falta para corregirla");
+    assert.match(r.body.detail, /AAAA-MM-DD/);
+  });
+
+  test("un día que no existe en el calendario también se rechaza", async () => {
+    // `Date.parse("2026-02-31")` NO falla: da el 3 de marzo. Comparar contra lo
+    // que se leyó es lo que distingue un día real de uno que el motor acomodó
+    // en silencio, y 31 de febrero es exactamente lo que alguien teclea.
+    const tar = db.prepare("SELECT id FROM tariffs WHERE status = 'VIGENTE' LIMIT 1").get();
+    const r = await call("POST", "/tariffs/simulate", { token: ADMIN.token,
+      body: { tariff_id: tar.id, quantity_t: 100, cif_value: 500000,
+              entry_date: "2026-02-31" } });
+    assert.equal(r.body.error, "FECHA_INVALIDA", JSON.stringify(r.body));
+    assert.match(r.body.detail, /no existe en el calendario/);
+  });
+
+  test("la tarifa DE VERDAD vencida sigue dando TARIFF_EXPIRED", async () => {
+    // La mitad que impide que el arreglo tape el control: con fechas legibles y
+    // posteriores a la vigencia, el error tiene que seguir siendo el de la
+    // tarifa.
+    const tar = db.prepare(
+      "SELECT id, valid_until FROM tariffs WHERE status = 'VIGENTE' AND valid_until IS NOT NULL LIMIT 1").get();
+    if (!tar) return;   // sin tarifa con vigencia no hay nada que medir
+    const r = await call("POST", "/tariffs/simulate", { token: ADMIN.token,
+      body: { tariff_id: tar.id, quantity_t: 100, cif_value: 500000,
+              entry_date: "2099-01-01", exit_date: "2099-01-05" } });
+    assert.equal(r.body.error, "TARIFF_EXPIRED", JSON.stringify(r.body));
+  });
+
+  test("la salida anterior a la entrada se rechaza", async () => {
+    // Antes salía con 200: los días de almacenaje quedaban NEGATIVOS, no se
+    // cobraba ningún escalón, y una estadía que sí existió se liquidaba en
+    // cero sin que nada lo señalara. No es una regla de negocio: es lo que
+    // significan las palabras, igual que un neto no puede superar al bruto.
     const tar = db.prepare("SELECT id FROM tariffs WHERE status = 'VIGENTE' LIMIT 1").get();
     const r = await call("POST", "/tariffs/settlements", { token: ADMIN.token,
       body: { tariff_id: tar.id, quantity_t: 100, cif_value: 500000,
               entry_date: "2026-03-30", exit_date: "2026-03-01" } });
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "SALIDA_ANTES_DE_LA_ENTRADA");
+    assert.match(r.body.detail, /se cobra\s+en cero|cobra ninguno/);
+  });
+
+  test("la estadía normal sigue liquidando sus días", async () => {
+    // La otra mitad: con las fechas en orden, el almacenaje se cobra.
+    const tar = db.prepare("SELECT id FROM tariffs WHERE status = 'VIGENTE' LIMIT 1").get();
+    const r = await call("POST", "/tariffs/settlements", { token: ADMIN.token,
+      body: { tariff_id: tar.id, quantity_t: 100, cif_value: 500000,
+              entry_date: "2026-03-01", exit_date: "2026-03-30" } });
     assert.equal(r.status, 200, JSON.stringify(r.body));
-    // Los días salen negativos y no se cobra ningún escalón. No se inventa un
-    // cargo, pero tampoco se avisa de que las fechas están al revés: queda
-    // anotado como defecto 11.
-    const almacenaje = r.body.lines.filter(l => l.uom === "DIA");
-    assert.deepEqual(almacenaje, []);
   });
 
-  test("una fecha que no es fecha debería rechazarse como fecha, no como tarifa vencida",
-       { skip: "defecto 11 del informe" }, async () => {
-    const tar = db.prepare("SELECT id FROM tariffs WHERE status = 'VIGENTE' LIMIT 1").get();
-    const r = await call("POST", "/tariffs/simulate", { token: ADMIN.token,
-      body: { tariff_id: tar.id, quantity_t: 100, cif_value: 500000,
-              entry_date: "no-es-fecha", exit_date: "tampoco" } });
-    assert.equal(r.body.error, "INVALID_DATE");
-  });
-
-  test("hoy una fecha ilegible hace parecer vencida una tarifa vigente", async () => {
-    // La comparación es de TEXTO: "tampoco" > "2027-12-31" es cierto, así que
-    // una fecha mal escrita produce TARIFF_EXPIRED sobre una tarifa que está
-    // perfectamente vigente. El error apunta al sitio equivocado.
-    const tar = db.prepare("SELECT id FROM tariffs WHERE status = 'VIGENTE' LIMIT 1").get();
-    const r = await call("POST", "/tariffs/simulate", { token: ADMIN.token,
-      body: { tariff_id: tar.id, quantity_t: 100, cif_value: 500000,
-              entry_date: "no-es-fecha", exit_date: "tampoco" } });
-    assert.equal(r.status, 400);
-    assert.equal(r.body.error, "TARIFF_EXPIRED");
-    assert.equal(r.body.operation_date, "tampoco");
-  });
 
   test("el plazo de protesta de una entrega sin fecha es nulo, no hoy", async () => {
     const r = await call("POST", "/control-tower/issues/evaluate", { token: ADMIN.token,

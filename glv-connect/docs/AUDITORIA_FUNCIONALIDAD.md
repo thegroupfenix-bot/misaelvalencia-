@@ -1817,3 +1817,46 @@ comprueba donde la resta ya está hecha.
 La comparación se hace **después** de la resta del motor de dinero y no entre los
 dos números crudos: comparar con `>` volvería a meter coma flotante en la
 decisión, que es el defecto que GOS-77 cerró en esa misma línea.
+
+---
+
+## GOS-119 · Defecto 11 cerrado, y dos puertas más del mismo tipo
+
+### El defecto, y por qué apuntaba al sitio equivocado
+
+La comparación de vigencia de una tarifa es de **texto**, y en JavaScript:
+
+```
+"tampoco" > "2027-12-31"   →  true
+```
+
+Así que una fecha mal escrita producía **`TARIFF_EXPIRED` sobre una tarifa
+perfectamente vigente**. Eso es peor que no avisar: quien recibe el error busca
+el problema en la tarifa, que es donde no está, y la salida obvia —renovarla—
+no arregla nada.
+
+### El lector de días, en un solo sitio
+
+`services/entityCreate.js` ya tenía esta comprobación, escrita para la forma
+`(body, campo)` de las nueve altas. Copiarla a la tarifa habría sido la **sexta
+copia de una regla** en este repositorio: ya se pagaron cinco —siete copias de
+la condición de vigencia, veintitrés del año del consecutivo, dos nombres del
+filtro de alcance, dos del superusuario, y la huella del documento—.
+
+El cuerpo se mudó a `utils/fechaLocal.leerDia`, que es donde vive la lógica de
+fechas, y `fechaValida` se expresa **sobre** él, igual que `parseRate` sobre
+`parseDecimal`.
+
+### Dos puertas que la omisión no nombraba
+
+- **El día que no existe.** `Date.parse("2026-02-31")` **no falla**: da el 3 de
+  marzo. Comparar contra lo que se leyó es lo que distingue un día real de uno
+  que el motor acomodó en silencio, y «31 de febrero» es exactamente lo que
+  alguien teclea.
+- **La salida anterior a la entrada.** Liquidaba con **200** y cero días de
+  almacenaje: una estadía que sí existió se cobraba en cero, sin que nada lo
+  señalara. No es una regla de negocio, es lo que significan las palabras.
+
+Y de paso, el día de referencia pasó a ser el de la **operación** y no el del
+servidor: con el reloj en UTC, toda liquidación hecha después de las 19:00 de
+Bogotá se comparaba contra el día siguiente.

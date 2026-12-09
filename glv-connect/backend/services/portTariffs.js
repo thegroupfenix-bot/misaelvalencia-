@@ -15,6 +15,7 @@
 const db = require("../db/database");
 const consecutivo = require("./consecutivo");
 const M  = require("./money");
+const fecha = require("../utils/fechaLocal");
 
 const RATE_TYPES  = ["POR_TONELADA", "POR_EVENTO", "ESCALONADO", "PCT_CIF", "POR_DIA", "FIJO"];
 const BASIS_TYPES = ["PESO_DESCARGADO", "VALOR_CIF", "SALDO_MAYOR", "EVENTO"];
@@ -114,8 +115,48 @@ function settle({ tariffId, quantityT, cifValue, entryDate, exitDate, events = {
   const qty = Number(quantityT);
   if (!Number.isFinite(qty) || qty <= 0) return { ok: false, error: "QUANTITY_REQUIRED" };
 
+  // ─── GOS-119 · UNA FECHA QUE NO ES FECHA SE RECHAZA COMO FECHA ────────────
+  //
+  // Defecto 11 del informe. La comparación de abajo es de TEXTO, y en
+  // JavaScript `"tampoco" > "2027-12-31"` es CIERTO: una fecha mal escrita
+  // producía `TARIFF_EXPIRED` sobre una tarifa perfectamente vigente.
+  //
+  // El error apuntaba al sitio equivocado, y eso es peor que no avisar: quien
+  // lo recibe busca el problema en la tarifa, que es donde no está, y la salida
+  // obvia —renovarla— no arregla nada.
+  //
+  // Se lee con `fecha.leerDia`, que es el mismo lector de las nueve altas: una
+  // segunda forma de leer un día acabaría aceptando en un módulo lo que el otro
+  // rechaza.
+  for (const [campo, valor] of [["entry_date", entryDate], ["exit_date", exitDate]]) {
+    if (valor === null || valor === undefined || valor === "") continue;
+    const leida = fecha.leerDia(valor, { campo });
+    if (!leida.ok) return { ok: false, error: "FECHA_INVALIDA", campo, valor: String(valor),
+                            detail: leida.detail };
+  }
+
+  // GOS-119 · La salida no puede ser anterior a la entrada. No es una regla de
+  // negocio: es lo que significan las palabras, igual que un neto no puede
+  // superar al bruto. Hoy los días salían NEGATIVOS, no se cobraba ningún
+  // escalón de almacenaje, y la liquidación salía con 200: un cobro de cero
+  // días sobre una estadía que sí existió, sin que nada lo señale.
+  if (entryDate && exitDate && String(exitDate).slice(0, 10) < String(entryDate).slice(0, 10)) {
+    return { ok: false, error: "SALIDA_ANTES_DE_LA_ENTRADA",
+             entry_date: String(entryDate).slice(0, 10),
+             exit_date: String(exitDate).slice(0, 10),
+             detail: `La salida (${String(exitDate).slice(0, 10)}) es anterior a la ` +
+                     `entrada (${String(entryDate).slice(0, 10)}). Con las fechas al ` +
+                     `revés los días de almacenaje salen negativos y la liquidación ` +
+                     `no cobra ninguno, así que una estadía que sí existió se cobra ` +
+                     `en cero.` };
+  }
+
   // Una tarifa vencida no debe usarse para una operación posterior a su vigencia.
-  const refDate = (exitDate || entryDate || new Date().toISOString().slice(0, 10)).slice(0, 10);
+  //
+  // `fecha.hoy()` y no `new Date().toISOString()`: el día de la OPERACIÓN, no
+  // el del servidor. Con el reloj en UTC, toda liquidación hecha después de las
+  // 19:00 de Bogotá se comparaba contra el día siguiente.
+  const refDate = (exitDate || entryDate || fecha.hoy()).slice(0, 10);
   if (tariff.valid_until && refDate > tariff.valid_until) {
     return { ok: false, error: "TARIFF_EXPIRED",
              valid_until: tariff.valid_until, operation_date: refDate };

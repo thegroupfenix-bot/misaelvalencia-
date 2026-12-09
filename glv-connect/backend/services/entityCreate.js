@@ -133,16 +133,21 @@ function positivo(body, campo, { requerido = false } = {}) {
   return null;
 }
 
+// GOS-119 · El cuerpo de esta comprobación se mudó a `utils/fechaLocal.leerDia`
+// y acá queda solo la FORMA que las altas usan: `(body, campo)` y `null` cuando
+// está bien. El motivo de la mudanza está escrito allá: la tarifa portuaria
+// necesitaba la misma regla, y copiarla habría sido la sexta copia de una regla
+// en este repositorio.
+//
+// El código de error y el nombre del campo se conservan: son el contrato de las
+// nueve altas y de sus pruebas, y cambiarlos rompería a quien los lee sin
+// arreglar nada.
 function fechaValida(body, campo, { requerido = false } = {}) {
   const v = body?.[campo];
   if (!v) return requerido ? { ok: false, error: "CAMPO_REQUERIDO", field: campo } : null;
-  // Una fecha que no es fecha debe rechazarse como fecha, no acabar
-  // comparándose como texto y dando un resultado sin sentido.
-  if (!/^\d{4}-\d{2}-\d{2}/.test(String(v)) || Number.isNaN(Date.parse(String(v).slice(0, 10)))) {
-    return { ok: false, error: "FECHA_INVALIDA", field: campo,
-             detail: `${campo} debe tener formato AAAA-MM-DD, llegó "${v}".` };
-  }
-  return null;
+  const leida = fecha.leerDia(v, { campo });
+  if (leida.ok) return null;
+  return { ok: false, error: "FECHA_INVALIDA", field: campo, detail: leida.detail };
 }
 
 // ─── Torre de control ────────────────────────────────────────────────────────

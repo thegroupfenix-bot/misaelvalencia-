@@ -293,8 +293,64 @@ function vencido(valor, ahoraMs = Date.now()) {
   return t < ahoraMs;
 }
 
+// ─── GOS-119 · LEER UN DÍA, EN UN SOLO SITIO ────────────────────────────────
+//
+// Defecto 11 del informe: una fecha que no es fecha se comparaba como TEXTO.
+//
+//   "tampoco" > "2027-12-31"   es CIERTO en JavaScript
+//
+// Así que una fecha mal escrita producía `TARIFF_EXPIRED` sobre una tarifa
+// perfectamente vigente. El error apuntaba al sitio equivocado, y eso es peor
+// que no avisar: quien lo recibe va a buscar el problema en la tarifa, que es
+// donde no está, y la salida obvia —renovar la tarifa— no arregla nada.
+//
+// POR QUÉ VIVE ACÁ Y NO DONDE LA ENCONTRÉ
+//
+// `services/entityCreate.js` ya tenía esta comprobación, escrita para la forma
+// `(body, campo)` de las altas. Copiarla a la tarifa sería la sexta copia de
+// una regla en este repositorio, y ya pagué cinco: siete copias de la condición
+// de vigencia, veintitrés del año del consecutivo, dos nombres del filtro de
+// alcance, dos del superusuario, y la huella del documento.
+//
+// Así que el cuerpo queda acá —en el módulo de fechas, que es de donde es— y
+// `fechaValida` se expresa SOBRE él, igual que `parseRate` se expresa sobre
+// `parseDecimal` en el motor de dinero.
+//
+// Lo que comprueba: la FORMA —AAAA-MM-DD— y que el día EXISTA. Las dos hacen
+// falta y por separado no alcanzan: "2026-13-45" tiene la forma correcta y no
+// es un día, y `Date.parse` solo acepta de todo —"Dec 9 2026" pasa— así que sin
+// la forma entraría texto que después no se puede comparar con otra fecha.
+function leerDia(valor, { campo = "fecha" } = {}) {
+  if (valor === null || valor === undefined || valor === "") {
+    return { ok: false, error: "FECHA_REQUERIDA", campo,
+             detail: `Falta ${campo}.` };
+  }
+  const texto = String(valor);
+  if (!/^\d{4}-\d{2}-\d{2}/.test(texto)) {
+    return { ok: false, error: "FECHA_INVALIDA", campo, valor: texto,
+             detail: `${campo} debe tener formato AAAA-MM-DD, llegó "${texto}".` };
+  }
+  const dia = texto.slice(0, 10);
+  // `Date.parse` de un día en formato ISO lo lee como UTC, que es lo correcto
+  // acá: lo único que se comprueba es que el día exista en el calendario, no a
+  // qué instante corresponde en la zona de la operación.
+  const t = Date.parse(dia);
+  if (Number.isNaN(t)) {
+    return { ok: false, error: "FECHA_INVALIDA", campo, valor: texto,
+             detail: `${campo} no es un día del calendario: "${texto}".` };
+  }
+  // Y que no se haya CORRIDO al normalizar: `Date.parse("2026-02-31")` no
+  // falla, da el 3 de marzo. Comparar contra lo que se leyó es lo que
+  // distingue un día que existe de uno que el motor acomodó en silencio.
+  if (new Date(t).toISOString().slice(0, 10) !== dia) {
+    return { ok: false, error: "FECHA_INVALIDA", campo, valor: texto,
+             detail: `${campo} no existe en el calendario: "${texto}".` };
+  }
+  return { ok: true, dia };
+}
+
 module.exports = {
   hoy, ahora, diasEntre, zonaDeOperacion, ZONA_POR_OMISION,
   diaLocalDe, desfaseSqlite, diaLocalSql, diaDeVigenciaSql, vigenteSql, vencido,
-  instanteDe,
+  instanteDe, leerDia,
 };

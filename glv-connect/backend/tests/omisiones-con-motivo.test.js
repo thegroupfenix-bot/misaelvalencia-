@@ -102,7 +102,21 @@ const OMISIONES_VIGENTES = {
     // nombró: precio y descuento los dos positivos, con el descuento mayor que
     // la línea. Y los dos bordes quedan fijados: retención igual al total entra
     // —cero no es negativo— y una retención normal sigue restando.
-    ["defecto 11 del informe", 1, "una fecha que no es fecha se rechaza como tarifa vencida"],
+    // GOS-119 · El salto del defecto 11 se quitó: ERA UN DEFECTO REAL y está
+    // arreglado. La comparación de vigencia es de TEXTO, y `"tampoco" >
+    // "2027-12-31"` es cierto en JavaScript: una fecha mal escrita producía
+    // TARIFF_EXPIRED sobre una tarifa perfectamente vigente, o sea que el
+    // error apuntaba al sitio equivocado.
+    //
+    // El lector de días se mudó a `utils/fechaLocal.leerDia` —donde vive la
+    // lógica de fechas— y `fechaValida` de las nueve altas se expresa SOBRE él,
+    // igual que `parseRate` sobre `parseDecimal`. Copiarlo habría sido la sexta
+    // copia de una regla en este repositorio.
+    //
+    // De paso quedaron cerradas dos cosas que la omisión no nombraba: el día
+    // que no existe —`Date.parse("2026-02-31")` da el 3 de marzo, no falla— y
+    // la salida anterior a la entrada, que liquidaba con 200 y cero días de
+    // almacenaje sobre una estadía que sí existió.
   ],
   // ─── GOS-116 · LAS DOS OMISIONES DE LA MATRIZ DE ROLES, LEVANTADAS ───────
   //
