@@ -368,4 +368,86 @@ test("una firma anulada no sostiene la integridad del documento", () => {
   assert.equal(v.firmas, 0, "una firma anulada no cuenta como firma del documento");
 });
 
+
+// ─── GOS-149 · LA PREGUNTA QUE NO SE PODÍA HACER ────────────────────────────
+//
+// `verificarIntegridad` recibía el documento de QUIEN PREGUNTA. Para una
+// pantalla que lo tiene a la vista eso es correcto. Pero la pregunta de una
+// auditoría es otra —«¿el documento GUARDADO sigue correspondiendo a su
+// firma?»— y no se podía hacer: quien entrega el documento decide la
+// respuesta, porque basta mandar el contenido que coincide con la firma.
+
+test("GOS-149: sin documento, la integridad se verifica contra LA BASE", () => {
+  const id = permiso();
+  const doc = fm.resumenDeDocumento("sst_work_permit", id);
+  assert.equal(doc.ok, true, JSON.stringify(doc));
+  // Se firma el resumen de LA FILA, que es lo que el sistema hace de verdad.
+  const dir = usuario("DIRECTOR");
+  autenticar(dir);
+  fm.firmar({ entityType: "sst_work_permit", entityId: id, cargo: "DIRECTOR",
+    documentHash: doc.hash }, dir);
+
+  // Sin segundo argumento: lo lee de la base.
+  const v = fm.verificarIntegridad("sst_work_permit", id);
+  assert.equal(v.fuente, "BASE_DE_DATOS",
+    "la respuesta tiene que decir contra qué se comparó");
+  assert.equal(v.alterado, false);
+  assert.equal(v.firmas, 1);
+});
+
+test("GOS-149: si la fila CAMBIA en la base, se detecta sin que nadie entregue nada", () => {
+  // Es la mitad que de verdad importa: el documento se altera en la base —por
+  // SQL, por una corrección a mano, por un endpoint futuro— y la verificación
+  // lo dice sin depender de lo que mande quien pregunta.
+  const id = permiso();
+  const dir = usuario("DIRECTOR");
+  autenticar(dir);
+  fm.firmar({ entityType: "sst_work_permit", entityId: id, cargo: "DIRECTOR",
+    documentHash: fm.resumenDeDocumento("sst_work_permit", id).hash }, dir);
+
+  db.prepare("UPDATE sst_work_permits SET task = ? WHERE id = ?")
+    .run("OTRO trabajo, cambiado después de firmar", id);
+
+  const v = fm.verificarIntegridad("sst_work_permit", id);
+  assert.equal(v.alterado, true, "el cambio en la base no se detectó");
+  assert.equal(v.fuente, "BASE_DE_DATOS");
+  assert.match(v.detail, /contra lo GUARDADO/,
+    "y el detalle tiene que decir que se comparó contra lo guardado");
+  assert.equal(v.desajustadas.length, 1);
+  assert.ok(v.desajustadas[0].firmante, "con el nombre de quien firmó");
+});
+
+test("GOS-149: con documento entregado, la respuesta ADVIERTE de dónde salió", () => {
+  // La conducta anterior se conserva —la pantalla la necesita— pero deja de ser
+  // indistinguible de la verificación contra la base.
+  const id = permiso();
+  const dir = usuario("DIRECTOR");
+  autenticar(dir);
+  fm.firmar({ entityType: "sst_work_permit", entityId: id, cargo: "DIRECTOR",
+    documentHash: fm.resumenDeDocumento("sst_work_permit", id).hash }, dir);
+
+  const v = fm.verificarIntegridad("sst_work_permit", id, { inventado: true });
+  assert.equal(v.fuente, "RECIBIDO");
+  assert.equal(v.alterado, true, "un documento inventado no coincide con la firma");
+  assert.match(v.detail, /entregó quien/,
+    "tiene que advertir que NO se comparó contra lo guardado: si no, «alterado» " +
+    "y «me mandaron otra cosa» se ven igual");
+});
+
+test("GOS-149: un documento que no existe NO responde «intacto»", () => {
+  const v = fm.verificarIntegridad("sst_work_permit", 999999);
+  assert.equal(v.ok, false, "decir «intacto» de algo que no está es la peor respuesta");
+  assert.equal(v.error, "DOCUMENTO_NO_EXISTE");
+});
+
+test("GOS-149: un tipo no firmable se rechaza en vez de dar por bueno", () => {
+  const v = fm.verificarIntegridad("tabla_inventada", 1);
+  assert.equal(v.ok, false);
+  assert.equal(v.error, "TIPO_NO_FIRMABLE");
+});
+
+// GOS-149 · Las pruebas de arriba van DENTRO del `describe`: sus ayudantes
+// —`permiso()`, `usuario()`, `autenticar()`— están declarados ahí adentro.
+// Las pegué al final del archivo y fallaron con «permiso is not defined»:
+// quedaron fuera del alcance, no fuera de la lógica.
 });

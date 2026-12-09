@@ -212,8 +212,13 @@ router.get("/de/:entityType/:entityId", guard((req, res) => {
 
 // ¿El documento cambió desde que se firmó?
 //
-// Recibe el documento como lo ve quien pregunta y lo compara contra el resumen
-// de cada firma. Es para lo que existe el resumen, y hasta ahora nada lo usaba.
+// Con `document` en el cuerpo, compara contra el documento que entrega quien
+// pregunta: es lo que necesita una pantalla que lo tiene a la vista.
+//
+// GOS-149 · SIN `document`, LO LEE DE LA BASE, y eso es lo que faltaba. La
+// pregunta de una auditoría —«¿el documento GUARDADO sigue correspondiendo a su
+// firma?»— no se podía hacer: quien entregaba el documento decidía la
+// respuesta. La respuesta dice ahora de dónde salió lo comparado.
 router.post("/integridad/:entityType/:entityId", guard((req, res) => {
   // La misma guarda: la respuesta trae el nombre y el cargo de cada firmante
   // desajustado, más los resúmenes firmados.

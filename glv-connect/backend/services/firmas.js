@@ -503,17 +503,58 @@ function firmasDe(entityType, entityId, { incluirAnuladas = true } = {}) {
 //
 // Esto es para lo que existe el resumen, y hasta ahora no había nada que lo
 // usara: guardar el hash sin compararlo nunca es guardar por guardar.
+// ─── GOS-149 · LA PREGUNTA QUE NO SE PODÍA HACER ────────────────────────────
+//
+// EL DEFECTO, MEDIDO EN LA RUTA
+//
+// `POST /firmas/integridad/...` pasaba `req.body.document`: EL CLIENTE entrega
+// el documento que se va a verificar. Para una pantalla que tiene el documento
+// a la vista y pregunta «¿lo que estoy mostrando es lo que se firmó?», eso es
+// correcto y es para lo que se construyó.
+//
+// Pero la pregunta que importa en una auditoría es otra: «¿el documento
+// GUARDADO sigue correspondiendo a su firma?». Y esa no se podía hacer. Quien
+// entrega el documento decide la respuesta: basta mandar el contenido que
+// coincide con la firma para que el sistema diga «intacto».
+//
+// Y la maquinaria para responderla ya estaba acá: `documentoDe` lee la fila de
+// la base por la lista blanca de tablas. Es el defecto 55 otra vez —«la huella
+// existía y NADIE la comparaba»— un nivel más arriba: existía la comparación y
+// nadie podía pedirla contra la fuente confiable.
+//
+// SIN DOCUMENTO, SE LEE DE LA BASE. Y la respuesta DICE de dónde salió, porque
+// «intacto» significa cosas distintas en los dos casos y confundirlas haría
+// creer que un documento se verificó contra la base cuando se verificó contra
+// lo que mandó quien preguntaba.
 function verificarIntegridad(entityType, entityId, documentoActual) {
-  const actual = typeof documentoActual === "string"
-    ? documentoActual : resumenDe(documentoActual);
+  let fuente = "RECIBIDO";
+  let doc = documentoActual;
+
+  if (doc === undefined || doc === null || doc === "") {
+    const d = documentoDe(entityType, entityId);
+    // Un tipo no firmable o un documento que no existe se devuelven tal cual:
+    // decir «intacto» de algo que no está sería la peor respuesta posible.
+    if (!d.ok) return d;
+    doc = d.documento;
+    fuente = "BASE_DE_DATOS";
+  }
+
+  const actual = typeof doc === "string" ? doc : resumenDe(doc);
   const firmas = firmasDe(entityType, entityId, { incluirAnuladas: false });
-  if (!firmas.length) return { ok: true, firmas: 0, alterado: false };
+  if (!firmas.length) {
+    return { ok: true, firmas: 0, alterado: false, fuente,
+             detail: "El documento no tiene firmas vivas, así que no hay nada " +
+                     "contra lo que comparar." };
+  }
 
   const desajustadas = firmas.filter(f => f.document_hash !== actual);
   return {
     ok: true,
     firmas: firmas.length,
     alterado: desajustadas.length > 0,
+    // De dónde salió el documento con el que se comparó. Sin este campo,
+    // «intacto» no se puede interpretar.
+    fuente,
     hash_actual: actual,
     desajustadas: desajustadas.map(f => ({
       id: f.id, firmante: f.signer_name, cargo: f.signer_role,
@@ -521,7 +562,11 @@ function verificarIntegridad(entityType, entityId, documentoActual) {
     })),
     detail: desajustadas.length
       ? `El documento cambió después de firmarse: ${desajustadas.length} de ` +
-        `${firmas.length} firma(s) corresponden a otro contenido.`
+        `${firmas.length} firma(s) corresponden a otro contenido. ` +
+        (fuente === "BASE_DE_DATOS"
+          ? "La comparación se hizo contra lo GUARDADO en la base."
+          : "La comparación se hizo contra el documento que entregó quien " +
+            "preguntó, no contra lo guardado.")
       : null,
   };
 }
