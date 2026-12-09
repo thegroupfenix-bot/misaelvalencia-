@@ -10,6 +10,10 @@ import { ChangePasswordModal } from "./components/ChangePasswordModal.jsx";
 import { AdminUsers } from "./components/AdminUsers.jsx";
 import { AccessControlPanel } from "./components/AccessControlPanel.jsx";
 import { SecurityPanel } from "./components/SecurityPanel.jsx";
+// GOS-144 · La pantalla de respaldos. El módulo tenía cinco endpoints y ninguna
+// pantalla: un respaldo que solo se comprueba con `curl` es uno que nadie
+// comprueba, y hoy es la única red porque la base es efímera.
+import { Respaldos } from "./components/Respaldos.jsx";
 import { PortOpsPanel } from "./components/PortOpsPanel.jsx";
 import {
   OperationSpinePanel, MeatExportPanel, EinvoicingPanel, ControlTowerPanel,
@@ -56,7 +60,7 @@ import { LANGUAGES, t } from "./i18n.js";
 // nada: el módulo mostrará "en construcción" aunque su panel exista, lo que es
 // visible de inmediato y fácil de corregir.
 const VISTAS_CON_PANEL = new Set([
-  "authority", "admin-access", "admin-images", "admin-security", "admin-users", "agro",
+  "authority", "admin-access", "admin-backups", "admin-images", "admin-security", "admin-users", "agro",
   "audit", "cargo-intelligence", "client-reports", "clients", "commercial",
   "control-tower", "customs", "dashboard", "doc-support", "einvoicing", "firmas",
   "purchase-support", "cash-documents", "withholdings", "payroll",
@@ -356,6 +360,10 @@ function Portal() {
                         pide="un rol de administración" />)}
         {view === "port-ops"               && <PortOpsPanel user={user} showNotif={showNotif} />}
         {view === "client-reports"         && <ClientReportsPanel user={user} showNotif={showNotif} />}
+        {view === "admin-backups" && (isAdmin
+          ? <Respaldos />
+          : <SinAcceso code="admin-backups" rol={user?.role}
+                        pide="un rol de administración" />)}
         {view === "admin-images" && (isAdmin
           ? <ImageAdmin showNotif={showNotif} />
           : <SinAcceso code="admin-images" rol={user?.role}
@@ -634,6 +642,7 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
       { id: "admin-users",  icon: "ti-user-cog", label: "Gestión Usuarios" },
       { id: "admin-access", icon: "ti-lock-cog", label: "Cargos y Accesos" },
       { id: "admin-security", icon: "ti-shield-lock", label: "Seguridad" },
+      { id: "admin-backups", icon: "ti-database-export", label: "Respaldos" },
       { id: "admin-images", icon: "ti-photo",    label: "Imágenes Drive" },
     ] : []),
   ];

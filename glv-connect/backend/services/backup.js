@@ -6,6 +6,8 @@ const zlib = require("zlib");
 const { promisify } = require("util");
 
 const gzip = promisify(zlib.gzip);
+// GOS-144 · Para el ensayo de restauración: lo que se sube hay que poder bajarlo.
+const gunzip = promisify(zlib.gunzip);
 
 const os = require("os");
 const r2 = require("../storage/r2");
@@ -66,11 +68,19 @@ async function runBackup() {
     throw err;
   }
 
-  if (!fs.existsSync(DB_PATH)) {
-    const err = new Error(`DB file not found at ${DB_PATH}`);
-    lastBackupResult = { ts: new Date().toISOString(), key: null, size_bytes: 0, ok: false, error: err.message };
-    throw err;
-  }
+  // ─── GOS-144 · ACÁ HABÍA UN `existsSync(DB_PATH)` Y SOBRABA ───────────────
+  //
+  // Esa comprobación era de la técnica anterior: cuando el respaldo LEÍA el
+  // archivo, tenía sentido mirar que el archivo estuviera. Desde GOS-143 la
+  // instantánea la produce SQLite desde la conexión viva, así que la base no
+  // necesita ser un archivo en disco para poder respaldarla.
+  //
+  // Quitarla no afloja nada: si la base no sirve, `db.backup()` falla, y si
+  // produjera una copia vacía o dañada la rechaza el verificador antes de
+  // subirla. Lo que la comprobación sí hacía era IMPEDIR QUE ESTO SE PROBARA:
+  // con `DB_PATH=":memory:"` —como corren todas las pruebas— el respaldo se
+  // negaba a empezar, y por eso este servicio no tenía una sola prueba de punta
+  // a punta en todo el proyecto.
 
   const now = new Date();
   const yyyy = now.getFullYear();
@@ -154,6 +164,70 @@ async function runBackup() {
               `integridad verificada) en ${duration_ms}ms`);
   return { ok: true, key, size_bytes: tamano, duration_ms,
            verificada: true, tablas };
+}
+
+// ─── GOS-144 · EL ENSAYO DE RESTAURACIÓN ────────────────────────────────────
+//
+// LA PREGUNTA QUE UN RESPALDO TIENE QUE PODER RESPONDER
+//
+// GOS-143 cerró que la copia se tome bien y se compruebe ANTES de subirla. Lo
+// que seguía sin respuesta es la de después: ¿el archivo que está guardado
+// RESTAURA? Entre las dos hay una red —subir, guardar, comprimir, el
+// almacenamiento remoto— y cada tramo puede dañar un archivo sin que nadie se
+// entere hasta el día que haga falta.
+//
+// POR QUÉ ES UN ENSAYO Y NO UNA RESTAURACIÓN
+//
+// NO TOCA LA BASE EN USO. Baja el respaldo, lo descomprime en un archivo
+// temporal, lo abre en modo LECTURA y le pide a SQLite su comprobación de
+// integridad, igual que antes de subirlo. Después borra el temporal.
+//
+// Restaurar de verdad —reemplazar la base viva por una copia— destruye todo lo
+// hecho desde ese respaldo. Es la operación más destructiva del sistema y no la
+// construyo sin que el dueño lo pida: la ruta de restauración sigue
+// respondiendo 501 con las instrucciones manuales, que es honesto. Lo que este
+// ensayo da es lo que falta para confiar en ellas.
+async function ensayarRestauracion(key = null) {
+  if (!r2.isConfigured()) {
+    return { ok: false, error: "R2 no está configurado: no hay dónde buscar el respaldo." };
+  }
+
+  // Sin clave, el MÁS RECIENTE: es el que se usaría si hiciera falta hoy, así
+  // que es el que hay que poder restaurar.
+  let objetivo = key;
+  if (!objetivo) {
+    const lista = await listBackups();
+    if (!lista.length) {
+      return { ok: false, error: "No hay ningún respaldo guardado: no hay nada que ensayar." };
+    }
+    objetivo = lista[0].key;
+  }
+
+  const tmp = path.join(os.tmpdir(), `glv-ensayo-${process.pid}-${Date.now()}.sqlite`);
+  const inicio = Date.now();
+  try {
+    const comprimido = await r2.getObject(objetivo);
+    const crudo = await gunzip(comprimido);
+    fs.writeFileSync(tmp, crudo);
+
+    const verif = verificarCopia(tmp);
+    const duration_ms = Date.now() - inicio;
+    if (!verif.ok) {
+      return { ok: false, key: objetivo, duration_ms,
+        error: `El respaldo guardado NO restaura: ${verif.detalle}. Es el que se ` +
+               `usaría si hiciera falta hoy.` };
+    }
+    return { ok: true, key: objetivo, duration_ms,
+      tablas: verif.tablas, usuarios: verif.usuarios,
+      bytes_comprimido: comprimido.length, bytes_base: crudo.length,
+      detalle: "El respaldo baja, descomprime, abre y pasa la comprobación de " +
+               "integridad de SQLite. NO se tocó la base en uso." };
+  } catch (e) {
+    return { ok: false, key: objetivo, duration_ms: Date.now() - inicio,
+             error: e.message };
+  } finally {
+    try { fs.unlinkSync(tmp); } catch { /* ya no está */ }
+  }
 }
 
 /**
@@ -249,6 +323,7 @@ function scheduleDailyBackup() {
 
 module.exports = {
   runBackup, listBackups, pruneOldBackups, getBackupStats, scheduleDailyBackup,
+  ensayarRestauracion,
   get lastBackupResult() { return lastBackupResult; },
   // GOS-143 · Expuesto para poder MEDIRLO: una prueba que reimplementa el
   // verificador no mide el verificador.

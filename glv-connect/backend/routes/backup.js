@@ -5,6 +5,8 @@ const { authenticate } = require("../middleware/auth");
 const { requireAdmin } = require("../middleware/rbac");
 const backup   = require("../services/backup");
 const r2       = require("../storage/r2");
+// GOS-144 · El escritor único de la bitácora: el ensayo deja rastro.
+const { bitacora } = require("./_helpers");
 
 const router = express.Router();
 router.use(authenticate);
@@ -55,6 +57,41 @@ router.get("/stats", async (_req, res) => {
   } catch (err) {
     console.error("[backup/stats] Error:", err.message);
     res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── GOS-144 · EL ENSAYO DE RESTAURACIÓN ────────────────────────────────────
+//
+// «Tenemos respaldos» y «tenemos respaldos que restauran» son dos afirmaciones
+// distintas, y hasta hoy el sistema solo podía sostener la primera.
+//
+// Este ensayo baja el respaldo —el más reciente si no se dice cuál, que es el
+// que se usaría si hiciera falta hoy—, lo descomprime, lo abre en modo LECTURA
+// y le pide a SQLite su comprobación de integridad. NO TOCA LA BASE EN USO.
+//
+// Es un POST aunque no modifique nada del negocio, y no es descuido: baja un
+// archivo del almacenamiento remoto y escribe un temporal, así que tiene costo
+// y no debe dispararse desde una recarga de pantalla.
+router.post("/rehearse", async (req, res) => {
+  const clave = typeof req.body?.key === "string" && req.body.key ? req.body.key : null;
+  if (clave && !clave.startsWith("backups/")) {
+    return res.status(400).json({ ok: false,
+      error: "La clave tiene que empezar por backups/: este ensayo no abre " +
+             "cualquier objeto del almacenamiento." });
+  }
+  try {
+    const r = await backup.ensayarRestauracion(clave);
+    // El ensayo queda en la bitácora, con su veredicto. Un ensayo que no deja
+    // rastro no sirve para demostrar que se ensayó, que es la mitad de para qué
+    // existe: ante una auditoría, «comprobamos los respaldos» hay que poder
+    // mostrarlo.
+    bitacora(req, { action: "RESPALDO_ENSAYADO", entity: "backup",
+      details: { key: r.key ?? clave, ok: r.ok, error: r.error ?? null,
+                 tablas: r.tablas ?? null } });
+    return res.status(r.ok ? 200 : 503).json(r);
+  } catch (err) {
+    console.error("[backup/rehearse] Error:", err.message);
+    return res.status(500).json({ ok: false, error: err.message });
   }
 });
 

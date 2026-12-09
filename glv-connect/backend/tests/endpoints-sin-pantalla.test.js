@@ -77,10 +77,25 @@ const FRONT = path.join(RAIZ, "..", "frontend", "src");
 //   59  GOS-57  pantalla del motor de documentos comerciales (4)
 //   54  GOS-58  pendientes de SST y lista de verificación de auditoría (5)
 //   52  GOS-60  empresas del grupo y asignación de módulos (2)
+//   50  GOS-144 pantalla de respaldos (5 endpoints, y uno recién agregado)
 //
 // Bajar el número es lo que protege la bajada: si no se baja, la deuda puede
 // volver a crecer hasta el viejo tope sin que nada falle.
-const DEUDA_SIN_PANTALLA = 52;
+//
+// GOS-144 · ESTE TRINQUETE ME CORRIGIÓ UNA SALIDA CÓMODA
+//
+// Agregué `POST /backup/rehearse` y la deuda subió a 53. La salida cómoda era
+// subirle el tope y escribir «falta la pantalla» en el commit, que es
+// exactamente lo que este archivo permite y para lo que NO debería usarse
+// cuando la pantalla se puede hacer.
+//
+// El módulo de respaldos tenía CINCO endpoints y ninguna pantalla: correr,
+// listar, estadísticas, borrar y ensayar. Todo solo con `curl`. Y un respaldo
+// que solo se comprueba desde una terminal es un respaldo que nadie comprueba,
+// justo ahora que es la única red porque la base es efímera.
+//
+// Construir la pantalla bajó la deuda de 52 a 50 en vez de subirla a 53.
+const DEUDA_SIN_PANTALLA = 50;
 
 function textoDelFrontend() {
   let t = "";

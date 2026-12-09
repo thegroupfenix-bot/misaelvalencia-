@@ -127,6 +127,26 @@ async function uploadObject(key, buffer, contentType) {
   return buildPublicUrl(key);
 }
 
+// ─── GOS-144 · TRAER UN OBJETO, PARA PODER ENSAYAR UNA RESTAURACIÓN ─────────
+//
+// Faltaba. Se podía SUBIR un respaldo, listarlo, borrarlo y pedir una URL
+// firmada para que una persona lo bajara a mano, pero el sistema no podía
+// traerlo. Sin eso no hay forma de comprobar que un respaldo RESTAURA, que es
+// la única pregunta que importa de un respaldo.
+async function getObject(key) {
+  const mode = authMode();
+  if (!mode) throw new Error("R2 no está configurado");
+  const { GetObjectCommand } = require("@aws-sdk/client-s3");
+  const r = await getS3Client().send(new GetObjectCommand({
+    Bucket: R2_BUCKET_NAME, Key: key }));
+  // El cuerpo llega como flujo. Se junta en memoria a propósito: un respaldo de
+  // esta base comprimido son unos megas, y escribirlo a disco para volver a
+  // leerlo no agrega nada.
+  const trozos = [];
+  for await (const t of r.Body) trozos.push(t);
+  return Buffer.concat(trozos);
+}
+
 async function deleteObject(key) {
   const mode = authMode();
   if (!mode) return;
@@ -310,4 +330,4 @@ async function listObjects(prefix = "", maxTotal = 20000) {
   return all;
 }
 
-module.exports = { uploadObject, deleteObject, getSignedDownloadUrl, isConfigured, authMode, ping, rewriteToPublicUrl, listObjects, buildPublicUrl, hostsPublicos, R2_BUCKET_NAME };
+module.exports = { uploadObject, getObject, deleteObject, getSignedDownloadUrl, isConfigured, authMode, ping, rewriteToPublicUrl, listObjects, buildPublicUrl, hostsPublicos, R2_BUCKET_NAME };
