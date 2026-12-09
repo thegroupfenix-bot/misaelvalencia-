@@ -1651,3 +1651,38 @@ distinguirlos:
 
 La segunda es la más traicionera: un salto que nombra un camino que nadie va a
 tomar no se levanta nunca, y se queda ahí pareciendo deuda.
+
+---
+
+## GOS-115 · Defecto 3 cerrado, y la omisión que no podía levantarse nunca
+
+El defecto 3 preguntaba si el registro principal de cada módulo se puede crear
+por la API. Sus **nueve pruebas omitidas** buscaban la cadena literal
+`INSERT INTO <tabla>` en `routes/`, y el código **no la contiene jamás**: las
+nueve tablas se escriben con `insertar("<tabla>", …)` de
+`services/entityCreate.js`, que interpola el nombre.
+
+Así que la comprobación no podía dar positivo pase lo que pase, y la omisión
+estaba condenada a quedarse puesta para siempre. Es la misma trampa que GOS-54
+documentó para su gemela —la prueba que pasaba afirmando una falsedad— y quedó
+la mitad sin arreglar: la que pasaba se invirtió, y estas nueve se dejaron
+omitidas.
+
+### Lo que miden ahora
+
+Las nueve **crean** el registro por HTTP, con el cuerpo que cada ruta exige, y
+comprueban que la fila quedó. Las nueve rutas existen y las nueve responden:
+despacho, anticipo y novedad de la torre de control, resolución de la DIAN,
+lote de animales, documento, auditoría y hallazgo de gestión, y costeo de agro.
+
+Una prueba de cadenas no habría visto un 403 por permisos, ni un 400 por un
+campo obligatorio nuevo, ni una ruta tapada por otra —que es un defecto que
+este proyecto ya pagó dos veces—.
+
+### Y una prueba vecina que medía el estado, no lo que afirma
+
+«Esas tablas llegan vacías a un despliegue nuevo» contaba las filas **en el
+momento de correr**, así que se puso roja en cuanto las nueve pruebas de arriba
+empezaron a crear de verdad. El conteo se toma ahora **al cargar el archivo**
+—después de la siembra y antes de cualquier prueba—, que es lo que la frase
+afirma e inmune al orden.

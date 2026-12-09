@@ -57,7 +57,17 @@ const RAIZ = path.join(__dirname, "..");
 // el defecto 10 tiene dos pruebas, una por cada cara.
 const OMISIONES_VIGENTES = {
   "func-coherencia.test.js": [
-    ["defecto 3 del informe",  1, "nueve tablas sin POST propio por módulo"],
+    // GOS-115 · El salto del defecto 3 se quitó, y NO podía levantarse nunca
+    // como estaba escrito: las nueve pruebas buscaban la cadena literal
+    // `INSERT INTO <tabla>` en `routes/`, y el código no la contiene jamás
+    // porque las nueve se escriben con `insertar("<tabla>", …)`, que interpola
+    // el nombre. La comprobación no podía dar positivo pase lo que pase.
+    //
+    // Las nueve pruebas CREAN ahora el registro por HTTP, con el cuerpo que
+    // cada ruta exige, y comprueban que la fila quedó. Al escribirlas salieron
+    // tres campos que yo había escrito de memoria —`number_from` y no
+    // `range_from`, `BOV_NOVILLO` y no «BOVINO», y los nombres del costeo— que
+    // una prueba de cadenas no habría visto nunca.
     // GOS-114 · El salto del defecto 15 se quitó. Los dos netos del mismo
     // camión ya se cruzan —por la visita, que es el vínculo que ya existía— y
     // la diferencia se dice en la respuesta, en la bitácora del despacho y en

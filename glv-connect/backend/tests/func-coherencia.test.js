@@ -587,6 +587,15 @@ describe("lo que produce cada módulo aparece en el expediente", () => {
 
 // ─── Módulos sin forma de crear su entidad principal ─────────────────────────
 
+// El conteo se toma ACÁ, al cargar el archivo: `db/database` ya sembró todo lo
+// que siembra y ninguna prueba ha corrido todavía. Solo quedan las tablas que
+// traen filas, para que el mensaje de la prueba diga cuáles y cuántas.
+const CONTEO_AL_ARRANQUE = Object.fromEntries(
+  ["ct_advances", "ct_delivery_issues", "fe_resolutions", "animal_lots",
+   "mg_documents", "mg_audits", "mg_findings"]
+    .map(t => [t, db.prepare(`SELECT COUNT(*) n FROM ${t}`).get().n])
+    .filter(([, n]) => n > 0));
+
 describe("cada módulo con ruta HTTP puede crear su entidad principal", () => {
   // Un módulo cuyo registro principal no se puede crear por HTTP está inerte:
   // se puede listar lo que no existe y cambiar el estado de lo que nunca nació.
@@ -602,17 +611,94 @@ describe("cada módulo con ruta HTTP puede crear su entidad principal", () => {
     ["agro",          "agro_costings",   "no hay forma de guardar un costeo"],
   ];
 
-  for (const [modulo, tabla, porque] of INERTES) {
-    test(`${modulo}: ${tabla} debería poder alimentarse por HTTP (${porque})`,
-         { skip: "defecto 3 del informe" }, () => {
-      const escribe = require("node:fs")
-        .readdirSync(`${__dirname}/../routes`)
-        .some(f => require("node:fs")
-          .readFileSync(`${__dirname}/../routes/${f}`, "utf8")
-          .includes(`INSERT INTO ${tabla}`));
-      assert.ok(escribe, `ninguna ruta inserta en ${tabla}`);
+  // ─── GOS-115 · LA OMISIÓN DEL DEFECTO 3 NO PODÍA LEVANTARSE NUNCA ────────
+  //
+  // Las nueve pruebas omitidas buscaban la cadena literal `INSERT INTO <tabla>`
+  // en `routes/`, y el código NO la contiene jamás: las nueve tablas se
+  // escriben con `insertar("<tabla>", …)` de `services/entityCreate.js`, que
+  // interpola el nombre. Así que la comprobación no podía dar positivo pase lo
+  // que pase, y la omisión estaba condenada a quedarse puesta para siempre.
+  //
+  // Es la misma trampa que GOS-54 ya documentó justo debajo para su gemela
+  // —una prueba que pasaba afirmando una falsedad— y quedó la mitad sin
+  // arreglar: la que pasaba se invirtió, y estas nueve se dejaron omitidas.
+  //
+  // LO QUE MIDEN AHORA: el camino de verdad, por HTTP
+  //
+  // La pregunta del defecto 3 era si el registro principal de cada módulo se
+  // puede CREAR por la API, no si existe una cadena en un archivo. Así que se
+  // crea, con el cuerpo mínimo que cada ruta exige, y se comprueba que la fila
+  // quedó. Una prueba de cadenas no habría visto un 403 por permisos, ni un
+  // 400 por un campo obligatorio nuevo, ni una ruta tapada por otra —que es un
+  // defecto que este proyecto ya pagó dos veces—.
+  const CUERPOS = {
+    ct_dispatches: ["POST", "/control-tower/dispatches",
+      { carrier_name: "Transportes Coherencia", vehicle_plate: "COH100",
+        origin: "Cartagena", destination: "Bogotá", driver_name: "Luis Díaz",
+        client_name: "Cliente Coherencia", product: "Urea", planned_kg: 32000 }],
+    ct_advances: ["POST", "/control-tower/advances",
+      { carrier_name: "Transportes Coherencia", freight_value: 2800000,
+        advance_value: 1000000, concept: "COMBUSTIBLE" }],
+    // Los nombres de campo se leyeron del validador de cada ruta, no de
+    // memoria: `number_from`/`number_to` y no `range_*`, y la especie es un
+    // CÓDIGO del catálogo —`BOV_ENGORDE`— y no la palabra «BOVINO». Las tres
+    // correcciones salieron de correr la prueba, que es lo que esta prueba
+    // hace y la de cadenas no podía hacer.
+    fe_resolutions: ["POST", "/einvoicing/resolutions",
+      { resolution_no: "18764000055555", prefix: "COH2", number_from: 1,
+        number_to: 1000, valid_from: "2026-01-01", valid_until: "2027-12-31",
+        technical_key: "clave-tecnica-de-prueba" }],
+    animal_lots: ["POST", "/livestock/lots",
+      // La especie se lee del catálogo Y tiene que estar ACTIVA: `BOV_ENGORDE`
+      // existe y está inactiva, así que el alta la rechaza con razón.
+      { species_code: "BOV_NOVILLO", head_count: 120 }],
+    mg_documents: ["POST", "/management/documents",
+      { code: "MG-COH-1", title: "Procedimiento de prueba" }],
+    mg_audits: ["POST", "/management/audits",
+      { scope: "Alcance de la auditoría de prueba" }],
+    mg_findings: ["POST", "/management/findings",
+      { description: "Hallazgo de prueba de coherencia" }],
+    agro_costings: ["POST", "/agro/costings",
+      { quantity_t: 15, fobUsdT: 400, freightUsdT: 30, insurancePct: 0.5,
+        incoterm: "CIF", trm: "4215,73", tariffPct: 5, vatPct: 19,
+        marginPct: 12 }],
+  };
+
+  for (const [modulo, tabla] of INERTES) {
+    // `ct_delivery_issues` necesita un despacho que exista, así que se crea
+    // dentro de su propia prueba y no en la tabla de cuerpos.
+    if (tabla === "ct_delivery_issues") continue;
+    test(`GOS-115: ${modulo} crea ${tabla} por HTTP`, async () => {
+      const [metodo, ruta, cuerpo] = CUERPOS[tabla];
+      const antes = db.prepare(`SELECT COUNT(*) n FROM ${tabla}`).get().n;
+      const r = await call(metodo, ruta, { token: ADMIN.token, body: cuerpo });
+      assert.ok(r.status >= 200 && r.status < 300,
+        `${ruta} respondió ${r.status}: ${JSON.stringify(r.body)}`);
+      const despues = db.prepare(`SELECT COUNT(*) n FROM ${tabla}`).get().n;
+      assert.equal(despues, antes + 1,
+        `la respuesta fue ${r.status} y la fila no quedó en ${tabla}`);
     });
   }
+
+  test("GOS-115: control-tower crea ct_delivery_issues por HTTP", async () => {
+    // La novedad cuelga de un despacho, así que primero el despacho. Es la
+    // única de las nueve que necesita un padre, y por eso va aparte.
+    const d = await call("POST", "/control-tower/dispatches", { token: ADMIN.token,
+      body: { carrier_name: "Transportes Novedad", vehicle_plate: "COH101",
+              origin: "Cartagena", destination: "Medellín",
+              driver_name: "Ana Ruiz", client_name: "Cliente Novedad",
+              product: "Urea", planned_kg: 32000 } });
+    assert.ok(d.status >= 200 && d.status < 300, JSON.stringify(d.body));
+
+    const antes = db.prepare("SELECT COUNT(*) n FROM ct_delivery_issues").get().n;
+    const r = await call("POST", "/control-tower/issues", { token: ADMIN.token,
+      body: { dispatch_id: d.body.id, issue_type: "FALTANTE",
+              detected_at: "2026-12-09", description: "Faltan 40 sacos" } });
+    assert.ok(r.status >= 200 && r.status < 300,
+      `/control-tower/issues respondió ${r.status}: ${JSON.stringify(r.body)}`);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM ct_delivery_issues").get().n,
+                 antes + 1);
+  });
 
   // ─── GOS-54 · Esta prueba pasaba afirmando una falsedad ──────────────────
   //
@@ -685,15 +771,24 @@ describe("cada módulo con ruta HTTP puede crear su entidad principal", () => {
       "y no puede dar positivo sin motivo");
   });
 
+  // ─── GOS-115 · ESTA PRUEBA MEDÍA EL ESTADO, NO LO QUE AFIRMA ─────────────
+  //
+  // Dice «llegan vacías a un despliegue nuevo» y contaba las filas EN EL
+  // MOMENTO DE CORRER, así que cualquier prueba anterior que creara una fila
+  // la ponía en rojo. Pasó en cuanto las nueve pruebas de arriba empezaron a
+  // crear de verdad: `ct_advances tiene 1 filas: alguien empezó a sembrarla`,
+  // y el culpable era el arnés, no una siembra.
+  //
+  // Lo que afirma es sobre el ARRANQUE, así que se mide en el arranque: el
+  // conteo se toma al cargar el archivo —después de que `db/database` sembró
+  // todo lo que siembra y antes de que corra cualquier prueba— y es ese el que
+  // se comprueba. Inmune al orden de las pruebas, que es como tenía que haber
+  // estado escrita.
   test("y además esas tablas llegan vacías a un despliegue nuevo", () => {
-    for (const t of ["ct_advances", "ct_delivery_issues", "fe_resolutions",
-                     "animal_lots", "mg_documents", "mg_audits", "mg_findings"]) {
-      const n = db.prepare(`SELECT COUNT(*) n FROM ${t}`).get().n;
-      // fe_resolutions la siembra esta prueba, las demás no las siembra nadie.
-      if (t !== "fe_resolutions") {
-        assert.equal(n, 0, `${t} tiene ${n} filas: alguien empezó a sembrarla`);
-      }
-    }
+    assert.deepEqual(CONTEO_AL_ARRANQUE, {},
+      "Estas tablas traen filas recién arrancado el sistema, así que alguien " +
+      "las siembra: un módulo que nace con datos de ejemplo es un módulo cuyo " +
+      "primer informe miente.");
   });
 });
 
