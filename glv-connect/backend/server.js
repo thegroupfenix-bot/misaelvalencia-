@@ -152,6 +152,11 @@ app.use(cors({
   credentials: true,
 }));
 app.use(express.json({ limit: "10mb" }));
+// GOS-121 · Las dos convenciones del cuerpo, aceptadas las dos. Va JUSTO
+// despues de `express.json` —antes no hay cuerpo que normalizar— y antes de
+// cualquier router, para que ningun modulo quede fuera. El motivo completo,
+// en middleware/cuerpoFlexible.js.
+app.use(require("./middleware/cuerpoFlexible").cuerpoFlexible);
 app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 app.use(cookieParser());
 app.set("trust proxy", 1);

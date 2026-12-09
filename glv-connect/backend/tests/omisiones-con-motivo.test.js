@@ -50,6 +50,29 @@ const path = require("node:path");
 
 const RAIZ = path.join(__dirname, "..");
 
+// ─── GOS-121 · LA LISTA QUEDÓ VACÍA, Y ESO LA VUELVE MÁS ESTRICTA ───────────
+//
+// El 2026-12-09 se levantó la última omisión. De las dieciocho que llegó a
+// haber, ninguna se levantó bajando el estándar: cada una se cerró de una de
+// estas cuatro formas, y la distinción es lo que vale la pena conservar.
+//
+//   ERA UN DEFECTO REAL y se arregló —5, 10, 11, 17, 19—.
+//
+//   LA PROTECCIÓN YA EXISTÍA CON OTRO NOMBRE y la prueba buscaba un campo que
+//   nunca existió —55 de la segunda pasada—. Al encenderla destapó un defecto
+//   de verdad.
+//
+//   EL ARNÉS ERA IRREAL y lo escondía: nombres de campo que el servicio no lee
+//   —6—, o una ruta en singular cuando la que guarda es la plural —18—.
+//
+//   ERA UNA ASPIRACIÓN DESCARTADA con motivo, y la prueba se reescribió para
+//   afirmar la decisión real —48 de la segunda pasada—.
+//
+// Con la lista vacía, CUALQUIER `skip: "defecto …"` que alguien agregue hace
+// fallar esta prueba. Es el estado más estricto que este archivo puede tener, y
+// es a propósito: una omisión nueva ahora tiene que declararse y explicarse,
+// que es justo lo que no pasó con las dieciocho anteriores.
+
 // Las omisiones que siguen fallando CON RAZÓN, comprobadas una por una el
 // 2026-12-08. Cada una es un defecto abierto del informe de funcionalidad.
 //
@@ -97,8 +120,31 @@ const OMISIONES_VIGENTES = {
     // que la pieza existiera —quedaba un vínculo a un id inventado y el
     // expediente lo listaba— y una pieza ya vinculada a otra operación se
     // habría movido de expediente en silencio.
-    ["defecto 18 del informe", 1, "el costeo de agro no se puede referenciar"],
-    ["defecto 19 del informe", 1, "el mismo concepto se nombra distinto en dos módulos"],
+    // GOS-121 · El salto del defecto 18 se quitó: YA ESTABA CERRADO y el
+    // NOMBRE DE LA RUTA lo escondía. La omisión medía `POST /agro/costing`
+    // —SINGULAR—, que es la vista previa: calcula y no guarda, igual que
+    // `/einvoicing/preview`. El que guarda es `POST /agro/costings` —PLURAL—,
+    // devuelve identificador y consecutivo `COST-AAAA-NNNNN`, y
+    // `GET /agro/costings` lo lista.
+    //
+    // El defecto era UNA LETRA de diferencia en el nombre de la ruta. Las dos
+    // pruebas afirman ahora las dos conductas nombrando cuál es cuál, para que
+    // nadie vuelva a medir la previa creyendo que mide el guardado.
+    // GOS-121 · El salto del defecto 19 se quitó: ERA UN DEFECTO REAL y está
+    // arreglado. Dos convenciones para nombrar los campos del cuerpo convivían
+    // —camelCase en cuatro módulos, minúscula_con_guión en otros cuatro— y el
+    // MISMO concepto con el mismo valor se aceptaba en uno y se rechazaba en el
+    // otro. Peor: el error no decía que el problema fuera el nombre, decía que
+    // faltaba el campo.
+    //
+    // Se aceptan LAS DOS, en un middleware que corre antes de todos los
+    // routers. Elegir una y migrar la otra mitad habría roto a todo cliente de
+    // la convención abandonada, la aplicación de GLV incluida, que llama a los
+    // dos grupos.
+    //
+    // Solo el primer nivel, a propósito: varios módulos guardan un campo del
+    // cuerpo TAL CUAL como JSON, y meter alias dentro ensuciaría lo guardado
+    // con claves que nadie mandó.
   ],
   "func-limites.test.js": [
     // GOS-118 · Las dos omisiones del defecto 10 se quitaron: ERA UN DEFECTO

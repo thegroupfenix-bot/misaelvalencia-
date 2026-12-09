@@ -79,6 +79,11 @@ const MOUNTS = {
 function makeApp() {
   const app = express();
   app.use(express.json({ limit: "2mb" }));
+// GOS-121 · Las dos convenciones del cuerpo, aceptadas las dos. Va JUSTO
+// despues de `express.json` —antes no hay cuerpo que normalizar— y antes de
+// cualquier router, para que ningun modulo quede fuera. El motivo completo,
+// en middleware/cuerpoFlexible.js.
+app.use(require("../../middleware/cuerpoFlexible").cuerpoFlexible);
   app.use(cookieParser());
   for (const [path, file] of Object.entries(MOUNTS)) {
     app.use(path, require(`../../routes/${file}`));

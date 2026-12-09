@@ -605,23 +605,43 @@ describe("lo que produce cada módulo aparece en el expediente", () => {
     assert.equal(porEtapa, d.body.mandatory_total);
   });
 
-  test("el costeo de agro no se puede referenciar porque no se guarda",
-       { skip: "defecto 18 del informe" }, async () => {
-    const costeo = await call("POST", "/agro/costing", { token: CFO.token,
+  // ─── GOS-121 · DEFECTO 18 YA ESTABA CERRADO, Y EL NOMBRE LO ESCONDÍA ─────
+  //
+  // La omisión decía «el costeo de agro no se puede referenciar porque no se
+  // guarda», y medía `POST /agro/costing` —SINGULAR—, que es la VISTA PREVIA:
+  // calcula y no guarda, igual que `/einvoicing/preview`.
+  //
+  // El que guarda es `POST /agro/costings` —PLURAL—, y existe: devuelve un
+  // identificador y un consecutivo `COST-AAAA-NNNNN`, y `GET /agro/costings` lo
+  // lista. Lo verifiqué en GOS-115 al escribir las nueve pruebas de creación por
+  // HTTP, y por eso vine a mirar esta omisión.
+  //
+  // Así que el defecto era una LETRA de diferencia en el nombre de la ruta. Las
+  // dos pruebas afirman ahora las dos conductas, nombrando cuál es cuál, que es
+  // lo que impide que la próxima persona mida la previa creyendo que mide el
+  // guardado.
+  test("GOS-121: la vista previa del costeo calcula y NO guarda", async () => {
+    const antes = db.prepare("SELECT COUNT(*) n FROM agro_costings").get().n;
+    const r = await call("POST", "/agro/costing", { token: CFO.token,
       body: { fobUsdT: 420, trm: 4100, marginPct: 10 } });
-    assert.equal(costeo.status, 200);
-    assert.ok(costeo.body.id, "el costeo debería quedar guardado con un identificador");
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.ok(r.body.cif_usd_t > 0, "la previa devuelve el cálculo");
+    assert.equal(r.body.id, undefined, "y NO un identificador: no guardó nada");
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM agro_costings").get().n, antes);
   });
 
-  test("hoy el costeo se calcula y se descarta: la tabla queda vacía", async () => {
-    const antes = db.prepare("SELECT COUNT(*) n FROM agro_costings").get().n;
-    await call("POST", "/agro/costing", { token: CFO.token,
-      body: { fobUsdT: 420, trm: 4100, marginPct: 10 } });
-    const despues = db.prepare("SELECT COUNT(*) n FROM agro_costings").get().n;
-    assert.equal(despues, antes);
-    assert.equal(antes, 0, "nadie escribe agro_costings, y GET /agro/costings la lee");
+  test("GOS-121: el costeo guardado SÍ se puede referenciar", async () => {
+    const r = await call("POST", "/agro/costings", { token: CFO.token,
+      body: { quantity_t: 15, fobUsdT: 420, trm: "4100", marginPct: 10,
+              incoterm: "CIF" } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.ok(r.body.id, "el guardado devuelve identificador");
+    assert.match(r.body.costing_code, /^COST-\d{4}-\d{5}$/,
+      "y un consecutivo, que es con lo que se lo cita en otro documento");
+
     const lista = await call("GET", "/agro/costings", { token: CFO.token });
-    assert.deepEqual(lista.body.costings, []);
+    assert.ok(lista.body.costings.some(c => c.id === r.body.id),
+      "y aparece en la lista, que es lo que la omisión decía que no pasaba");
   });
 });
 
@@ -836,29 +856,87 @@ describe("cada módulo con ruta HTTP puede crear su entidad principal", () => {
 
 describe("la convención del cuerpo de la petición es la misma en todos los módulos",
          () => {
-  // Dos convenciones conviven: /operations-spine, /control-tower, /agro y
-  // /livestock reciben camelCase; /port-ops, /tariffs, /sst y /client-reports
-  // reciben minúscula_con_guiones. Quien integra la aplicación tiene que
-  // saberse de memoria cuál usa cada módulo.
-  test("el mismo concepto se nombra igual en los dos módulos que lo usan",
-       { skip: "defecto 19 del informe" }, async () => {
+  // ─── GOS-121 · DEFECTO 19 · LAS DOS CONVENCIONES, ACEPTADAS LAS DOS ──────
+  //
+  // Conviven dos formas de nombrar los campos del cuerpo: camelCase en
+  // /operations-spine, /control-tower, /agro y /livestock; minúscula_con_guión
+  // en /port-ops, /tariffs, /sst y /client-reports.
+  //
+  // Medido: el MISMO concepto, con el mismo valor, se aceptaba en un módulo y
+  // se rechazaba en el otro. Y el error que llegaba no decía que el problema
+  // fuera el NOMBRE: decía que faltaba el campo, así que quien integra buscaba
+  // en el sitio equivocado.
+  //
+  // POR QUÉ SE ACEPTAN LAS DOS Y NO SE ELIGIÓ UNA
+  //
+  // Elegir una y migrar la otra mitad es la decisión «limpia», y es la que daña
+  // lo que funciona: rompería a todo cliente que ya llama a los ocho módulos de
+  // la convención abandonada, la aplicación de GLV incluida, que llama a los dos
+  // grupos.
+  test("GOS-121: camelCase funciona donde la convención es con guión", async () => {
     const t = db.prepare("SELECT id FROM tariffs WHERE status = 'VIGENTE' LIMIT 1").get();
     const r = await call("POST", "/tariffs/settlements", { token: CFO.token,
       body: { tariffId: t.id, quantityT: 100 } });
-    assert.equal(r.status, 200, "camelCase debería funcionar donde funciona en otros módulos");
+    assert.equal(r.status, 200, JSON.stringify(r.body));
   });
 
-  test("hoy el mismo cuerpo en camelCase se rechaza en /tariffs y se acepta en /control-tower",
-       async () => {
-    const t = db.prepare("SELECT id FROM tariffs WHERE status = 'VIGENTE' LIMIT 1").get();
-    const enTarifas = await call("POST", "/tariffs/settlements", { token: CFO.token,
-      body: { tariffId: t.id, quantityT: 100 } });
-    assert.equal(enTarifas.status, 400);
-    assert.equal(enTarifas.body.error, "TARIFF_REQUIRED");
-
+  test("GOS-121: y con guión funciona donde la convención es camelCase", async () => {
+    // La otra dirección, que es la que importa para no haber roto nada: la
+    // torre de control lee camelCase y tiene que seguir aceptando el suyo Y el
+    // otro.
     const despacho = sembrarDespacho("dispatch_code", ["DSP-COH-CONV"]);
-    const enTorre = await call("POST", `/control-tower/dispatches/${despacho}/weights`,
+    const conGuion = await call("POST", `/control-tower/dispatches/${despacho}/weights`,
+      { token: ADMIN.token, body: { tare_kg: 15_000, gross_kg: 47_000 } });
+    assert.equal(conGuion.status, 200, JSON.stringify(conGuion.body));
+    assert.equal(conGuion.body.net_kg, 32_000);
+
+    const otro = sembrarDespacho("dispatch_code", ["DSP-COH-CONV2"]);
+    const camel = await call("POST", `/control-tower/dispatches/${otro}/weights`,
       { token: ADMIN.token, body: { tareKg: 15_000, grossKg: 47_000 } });
-    assert.equal(enTorre.status, 200, "la torre de control sí usa camelCase");
+    assert.equal(camel.status, 200, JSON.stringify(camel.body));
+    assert.equal(camel.body.net_kg, 32_000);
+  });
+
+  test("GOS-121: si llegan las dos formas, ninguna se sobreescribe", () => {
+    // Decidir yo cuál gana sería elegir en silencio. El manejador lee la que su
+    // código nombra, que es exactamente lo que habría pasado sin el middleware.
+    const { cuerpoFlexible } = require("../middleware/cuerpoFlexible");
+    const body = { tariff_id: 1, tariffId: 2 };
+    cuerpoFlexible({ body }, null, () => {});
+    assert.equal(body.tariff_id, 1);
+    assert.equal(body.tariffId, 2);
+  });
+
+  test("GOS-121: el sufijo de unidad de una letra se convierte bien", () => {
+    // `quantityT` tiene que dar `quantity_t`, que es como este sistema nombra
+    // las cantidades y los pesos. Una conversión ingenua da `quantity_t_` o
+    // `quantityT` sin cambio, y entonces el alias no sirve para nada.
+    const { aGuion, aCamel } = require("../middleware/cuerpoFlexible");
+    assert.equal(aGuion("quantityT"), "quantity_t");
+    assert.equal(aCamel("quantity_t"), "quantityT");
+    assert.equal(aGuion("grossKg"), "gross_kg");
+    assert.equal(aCamel("cif_value"), "cifValue");
+  });
+
+  test("GOS-121: no se toca lo que no es un objeto de campos", () => {
+    // Un arreglo en la raíz, un texto o nulo no son un cuerpo con campos
+    // nombrados, y varios módulos guardan un campo TAL CUAL como JSON: meter
+    // alias dentro ensuciaría lo guardado con claves que nadie mandó.
+    for (const body of [null, undefined, "texto", [1, 2, 3]]) {
+      const req = { body };
+      cuerpoFlexibleSinRomper(req);
+      assert.deepEqual(req.body, body);
+    }
+    // Y el primer nivel se normaliza sin bajar al objeto anidado.
+    const req = { body: { payload: { lot_ref: "L-1" }, lot_ref: "L-2" } };
+    cuerpoFlexibleSinRomper(req);
+    assert.equal(req.body.lotRef, "L-2", "el primer nivel sí");
+    assert.deepEqual(Object.keys(req.body.payload), ["lot_ref"],
+      "y el objeto anidado queda como llegó");
   });
 });
+
+function cuerpoFlexibleSinRomper(req) {
+  require("../middleware/cuerpoFlexible").cuerpoFlexible(req, null, () => {});
+}
+

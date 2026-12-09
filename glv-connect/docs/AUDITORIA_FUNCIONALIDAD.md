@@ -1897,3 +1897,56 @@ sin lista sería inyección directa. Se busca en una lista derivada de
 `sqlite_master` + `PRAGMA table_info`: si el nombre no está, no hay consulta. Y
 derivarla en vez de escribirla a mano hace que una tabla nueva con la columna
 entre sola.
+
+---
+
+## GOS-121 · La lista de defectos abiertos quedó en CERO
+
+Las dos últimas omisiones, y con ellas las dieciocho que llegó a haber.
+
+### Defecto 19 · las dos convenciones del cuerpo, aceptadas las dos
+
+El **mismo concepto** con el mismo valor se aceptaba en un módulo y se
+rechazaba en el otro: `{ tariffId, quantityT }` en `/tariffs` devolvía
+`TARIFF_REQUIRED` —como si no se hubiera mandado la tarifa— y
+`{ tareKg, grossKg }` en `/control-tower` funcionaba.
+
+Y el error **no decía que el problema fuera el nombre**: decía que faltaba el
+campo. Media hora buscando en el sitio equivocado, cada vez.
+
+**Por qué se aceptan las dos y no se eligió una:** elegir una y migrar la otra
+mitad es la decisión «limpia», y es la que daña lo que funciona — rompería a
+todo cliente de la convención abandonada, la aplicación de GLV incluida, que
+llama a los dos grupos.
+
+Solo el **primer nivel**, a propósito: varios módulos guardan un campo del
+cuerpo tal cual como JSON, y meter alias dentro ensuciaría lo guardado con
+claves que nadie mandó.
+
+### Defecto 18 · ya estaba cerrado, y el nombre de la ruta lo escondía
+
+La omisión medía `POST /agro/costing` —**singular**—, que es la vista previa:
+calcula y no guarda, igual que `/einvoicing/preview`. El que guarda es
+`POST /agro/costings` —**plural**—, devuelve identificador y consecutivo
+`COST-AAAA-NNNNN`, y `GET /agro/costings` lo lista.
+
+El defecto era **una letra** en el nombre de la ruta.
+
+### Las cuatro formas en que se cerraron las dieciocho
+
+Ninguna se levantó bajando el estándar, y la distinción es lo que vale la pena
+conservar:
+
+| Forma | Defectos |
+|---|---|
+| **Era un defecto real** y se arregló | 5, 10, 11, 17, 19 |
+| **La protección existía con otro nombre** y la prueba buscaba un campo inexistente | 55 (2.ª pasada) — al encenderla destapó un defecto de verdad |
+| **El arnés era irreal** y lo escondía | 6 (nombres de campo), 18 (ruta en singular) |
+| **Era una aspiración descartada** con motivo | 48 (2.ª pasada) |
+
+### Lo que esto cambia de aquí en adelante
+
+Con la lista vacía, **cualquier** `skip: "defecto …"` que alguien agregue hace
+fallar la suite. Es el estado más estricto que ese archivo puede tener: una
+omisión nueva tiene que declararse y explicarse, que es justo lo que no pasó con
+las dieciocho anteriores.
