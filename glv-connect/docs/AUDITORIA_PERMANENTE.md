@@ -334,3 +334,42 @@ visible: el visible se reporta, éste se interpreta mal.**
 - Las **diez** rutas que `server.js` montaba y el arnés compartido no, están
   montadas. Una ruta que no está en ningún arnés es una ruta que solo prueba el
   usuario.
+
+---
+
+## GOS-112 · Dos hallazgos más, y los dos son «el sistema parece roto»
+
+| # | Auditor | Hallazgo | Prueba que lo fija | Commit |
+|---|---------|----------|--------------------|--------|
+| G9 | Adversario | Factura comercial con total NEGATIVO: 201 y −480.000 en unidades menores | `tests/factura-con-total-real.test.js` | GOS-112 |
+| G10 | Uso real | Trece vistas no pintaban NADA cuando la guarda de rol negaba | `tests/vista-nunca-en-blanco.test.js` | GOS-112 |
+
+### G9 · Lo medido fue peor que lo reportado
+
+El informe hablaba de total cero. Medido antes de tocar nada: `quantity: "-10"`
+entraba con **201** y total **negativo**, y dos líneas que se anulaban entre sí
+daban una factura de total cero con cada línea normal por separado.
+
+Una factura negativa es una **nota crédito**: otro documento, otra numeración,
+otro tratamiento ante la DIAN. Y en aduana el valor de la factura es la base
+del arancel, así que un valor negativo no significa nada.
+
+Esto no es una regla de negocio fijada por mí: una cantidad embarcada es una
+**magnitud**, igual que un neto no puede superar al bruto.
+
+**Lo que NO se bloqueó, y por qué:** el total cero. Con la cantidad ya exigida
+positiva, la única vía a cero es un precio unitario de cero, y eso tiene un
+caso legítimo —la muestra sin valor comercial—. El documento lo lleva escrito y
+la pregunta quedó en `docs/PREGUNTAS_ABIERTAS.md` (E3).
+
+### G10 · El mismo defecto de siempre, por el otro camino
+
+`ModuloSinPanel` ya cubría el módulo registrado **sin** pantalla. Lo que no
+cubría: una vista **con** pantalla y con guarda de rol. Cargo con el módulo,
+rol fuera del conjunto, y la vista no pintaba ni el panel ni una explicación.
+
+Para el usuario es idéntico a un sistema roto, y lo reporta como tal.
+
+**Qué agrega al barrido del auditor de uso real:** un respaldo que cubre «no
+hay pantalla» no cubre «hay pantalla y no te dejo entrar». Hay que probar cada
+vista con un rol que NO la tenga, no solo con uno que sí.

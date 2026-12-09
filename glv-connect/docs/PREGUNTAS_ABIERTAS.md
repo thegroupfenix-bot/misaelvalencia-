@@ -525,3 +525,44 @@ real hasta que cada persona quede asociada a su cargo.
 `JEFE_OPERACION_TIERRA` por parecido de texto es como se le asigna el salario de
 un cargo a la persona equivocada. Es una tarea de media hora en la pantalla de
 usuarios, y después el total es de verdad.
+
+---
+
+## Grupo E · Las que salieron de los auditores · con valor por omisión ya puesto
+
+Ninguna de estas me bloquea. Todas tienen hoy un comportamiento razonado, y lo
+digo para que usted cambie el que no le sirva, no para esperar.
+
+### E1. ¿Desde qué monto un ajuste de inventario necesita segunda firma?
+
+Hoy un ajuste exige **causa** y **motivo escrito**, no deja el saldo en
+negativo, y una reclasificación no puede cambiar el total. Lo que NO tiene es
+tope: un ajuste de diez kilos y uno de diez mil pasan por el mismo camino.
+
+Un tope me lo inventaría yo, y en inventario un tope mal puesto estorba todos
+los días. Con la cifra, el sistema pide una segunda firma por encima de ella.
+
+### E2. ¿Una sola persona debe poder facturar por las tres empresas?
+
+Hoy no puede, y es consecuencia del arreglo de la fuga entre empresas: la sede
+de la proforma **es** la empresa del grupo, así que emitir con la de Miami es
+actuar como Miami.
+
+Las dos salidas limpias:
+
+- **un usuario por empresa** para esa persona, o
+- marcarla como **operador de plataforma**, que es la columna que cruza la
+  frontera a propósito y queda registrada en cada consulta que cruza.
+
+La segunda es más cómoda y deja menos rastro de en nombre de quién se emitió
+cada documento. Por eso no la elegí yo.
+
+### E3. ¿Una factura comercial de total CERO debe declararse como muestra?
+
+Hoy entra y lo **dice**: el documento lleva un aviso que viaja a la pantalla y
+a la impresión. Lo que ya NO entra es un total **negativo** ni una cantidad
+cero o negativa: eso no es una factura, es una nota crédito.
+
+El total cero sí tiene caso legítimo —la muestra sin valor comercial— así que
+no lo bloqueé. Si usted quiere que una muestra tenga que declararse como tal
+para poder emitirse con valor cero, el sistema lo exige el día que lo diga.

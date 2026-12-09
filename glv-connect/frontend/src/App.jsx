@@ -16,7 +16,7 @@ import {
   DocSupportPanel, ManagementPanel, AgroPanel, LivestockPanel,
   TariffsPanel, SstPanel, AuthorityPanel,
 } from "./components/ModulePanels.jsx";
-import { ModuloSinPanel } from "./components/ui/Panel.jsx";
+import { ModuloSinPanel, SinAcceso } from "./components/ui/Panel.jsx";
 import { ClientReportsPanel } from "./components/ClientReportsPanel.jsx";
 import { FirmasPanel } from "./components/Firmas.jsx";
 // GOS-102 · Nómina y costo de personal.
@@ -297,16 +297,34 @@ function Portal() {
         {view === "dashboard"    && <Dashboard user={user} setView={safeSetView} setModal={setModal} />}
         {view === "sco"          && <DocList type="SCO" user={user} setModal={setModal} setView={safeSetView} showNotif={showNotif} />}
         {view === "fco"          && <DocList type="FCO" user={user} setModal={setModal} setView={safeSetView} showNotif={showNotif} />}
-        {view === "spa"          && isDirector && <DocList type="SPA" user={user} setModal={setModal} setView={safeSetView} showNotif={showNotif} />}
+        {view === "spa" && (isDirector
+          ? <DocList type="SPA" user={user} setModal={setModal} setView={safeSetView} showNotif={showNotif} />
+          : <SinAcceso code="spa" rol={user?.role}
+                        pide="un rol de dirección (director, directivo, CFO, director comercial o administrador)" />)}
         {view === "operations"         && <OperationsView user={user} setView={safeSetView} showNotif={showNotif} />}
         {view?.startsWith?.("op-detail:") && <OperationDetail opId={view.split(":")[1]} user={user} setView={safeSetView} showNotif={showNotif} />}
         {view === "clients"      && <ClientsView user={user} showNotif={showNotif} setView={safeSetView} />}
         {view?.startsWith?.("client-detail:") && <ClientDetailPage clientId={Number(view.split(":")[1])} user={user} setView={safeSetView} showNotif={showNotif} />}
-        {view === "gos-leads"    && GOS_ROLES.has(user?.role) && <GosLeadsPanel user={user} showNotif={showNotif} />}
-        {view === "quote-leads"  && GOS_ROLES.has(user?.role) && <QuoteLeadsPanel user={user} showNotif={showNotif} />}
-        {view === "finance"      && hasFinanceAccess && <FinanceView showNotif={showNotif} />}
-        {view === "procurement"  && hasSupplyAccess && <ProcurementInventory user={user} showNotif={showNotif} />}
-        {view === "customs"      && hasSupplyAccess && <CustomsDesk showNotif={showNotif} />}
+        {view === "gos-leads" && (GOS_ROLES.has(user?.role)
+          ? <GosLeadsPanel user={user} showNotif={showNotif} />
+          : <SinAcceso code="gos-leads" rol={user?.role}
+                        pide="un rol de dirección o de cumplimiento" />)}
+        {view === "quote-leads" && (GOS_ROLES.has(user?.role)
+          ? <QuoteLeadsPanel user={user} showNotif={showNotif} />
+          : <SinAcceso code="quote-leads" rol={user?.role}
+                        pide="un rol de dirección o de cumplimiento" />)}
+        {view === "finance" && (hasFinanceAccess
+          ? <FinanceView showNotif={showNotif} />
+          : <SinAcceso code="finance" rol={user?.role}
+                        pide="un rol de dirección, contabilidad o tesorería" />)}
+        {view === "procurement" && (hasSupplyAccess
+          ? <ProcurementInventory user={user} showNotif={showNotif} />
+          : <SinAcceso code="procurement" rol={user?.role}
+                        pide="un rol de dirección, logística, contabilidad, tesorería o cumplimiento" />)}
+        {view === "customs" && (hasSupplyAccess
+          ? <CustomsDesk showNotif={showNotif} />
+          : <SinAcceso code="customs" rol={user?.role}
+                        pide="un rol de dirección, logística, contabilidad, tesorería o cumplimiento" />)}
         {view === "price-center"  && <PriceCenterView user={user} />}
         {view === "media-center"  && <MediaCenter user={user} />}
         {view === "tasks"        && <TasksView user={user} showNotif={showNotif} />}
@@ -316,17 +334,38 @@ function Portal() {
         {view === "cargo-intelligence"  && <CargoIntelligence user={user} setView={safeSetView} showNotif={showNotif} />}
         {view === "visual-evidence"     && <VisualEvidence user={user} setView={safeSetView} showNotif={showNotif} />}
         {view?.startsWith?.("commercial-quote:") && <CommercialWorkspace user={user} setView={safeSetView} showNotif={showNotif} initialQuoteId={view.split(":")[1]} />}
-        {view === "audit"        && hasAuditAccess && <AuditLog />}
-        {view === "usuarios"     && isDirector && <UsersPanel />}
-        {view === "admin-users"  && isAdmin    && <AdminUsers showNotif={showNotif} />}
-        {view === "admin-access" && isAdmin    && <AccessControlPanel user={user} showNotif={showNotif} />}
-        {view === "admin-security" && isAdmin  && <SecurityPanel user={user} showNotif={showNotif} />}
+        {view === "audit" && (hasAuditAccess
+          ? <AuditLog />
+          : <SinAcceso code="audit" rol={user?.role}
+                        pide="un rol de dirección, auditoría o cumplimiento" />)}
+        {view === "usuarios" && (isDirector
+          ? <UsersPanel />
+          : <SinAcceso code="usuarios" rol={user?.role}
+                        pide="un rol de dirección" />)}
+        {view === "admin-users" && (isAdmin
+          ? <AdminUsers showNotif={showNotif} />
+          : <SinAcceso code="admin-users" rol={user?.role}
+                        pide="un rol de administración (administrador corporativo o superusuario)" />)}
+        {view === "admin-access" && (isAdmin
+          ? <AccessControlPanel user={user} showNotif={showNotif} />
+          : <SinAcceso code="admin-access" rol={user?.role}
+                        pide="un rol de administración" />)}
+        {view === "admin-security" && (isAdmin
+          ? <SecurityPanel user={user} showNotif={showNotif} />
+          : <SinAcceso code="admin-security" rol={user?.role}
+                        pide="un rol de administración" />)}
         {view === "port-ops"               && <PortOpsPanel user={user} showNotif={showNotif} />}
         {view === "client-reports"         && <ClientReportsPanel user={user} showNotif={showNotif} />}
-        {view === "admin-images" && isAdmin    && <ImageAdmin showNotif={showNotif} />}
+        {view === "admin-images" && (isAdmin
+          ? <ImageAdmin showNotif={showNotif} />
+          : <SinAcceso code="admin-images" rol={user?.role}
+                        pide="un rol de administración" />)}
         {view === "new-sco"      && <NewDocForm key={newDocKey} type="SCO" user={user} setView={safeSetView} showNotif={showNotif} />}
         {view === "new-fco"      && <NewDocForm key={newDocKey} type="FCO" user={user} setView={safeSetView} showNotif={showNotif} />}
-        {view === "new-spa"      && isDirector && <NewDocForm key={newDocKey} type="SPA" user={user} setView={safeSetView} showNotif={showNotif} />}
+        {view === "new-spa" && (isDirector
+          ? <NewDocForm key={newDocKey} type="SPA" user={user} setView={safeSetView} showNotif={showNotif} />
+          : <SinAcceso code="new-spa" rol={user?.role}
+                        pide="un rol de dirección" />)}
 
         {/* Los diez módulos que tenían backend y no tenían pantalla. */}
         {view === "operations-spine" && <OperationSpinePanel />}

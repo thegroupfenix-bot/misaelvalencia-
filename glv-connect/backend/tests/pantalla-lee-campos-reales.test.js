@@ -108,7 +108,26 @@ test("cada campo del documento que la pantalla lee existe en la respuesta", asyn
     .find(d => d.id === creado.body.id);
   assert.ok(fila, "el documento recién creado no apareció en la lista");
 
-  const disponibles = new Set([...Object.keys(fila), ...Object.keys(creado.body)]);
+  // ─── GOS-112 · UN CAMPO CONDICIONAL TAMBIÉN TIENE QUE EXISTIR ────────────
+  //
+  // `aviso_total_cero` solo viaja cuando el total ES cero, así que con un solo
+  // documento de la prueba el campo no aparecía y la detectora lo marcó como
+  // inexistente. Tenía razón a medias: existe, pero solo en un caso.
+  //
+  // La salida NO es exonerar el campo —eso apagaría la detectora justo para
+  // los campos que menos se prueban— sino crear también el documento que lo
+  // produce. Un campo condicional que ninguna prueba produce es un campo que
+  // nadie ha visto funcionar.
+  const cero = await call("POST", "/finance/commercial-documents", { token: ADMIN.token, body: {
+    document_type: "PROFORMA", legal_entity_id: sede.id, client_id: cliente.id,
+    currency_code: "USD", issue_date: "2026-12-08",
+    lines: [{ description: "Muestra sin valor comercial", quantity: "1",
+              unit: "KG", unit_price_minor: 0 }] }});
+  assert.equal(cero.status, 201, JSON.stringify(cero.body));
+  assert.ok(cero.body.aviso_total_cero, "el documento de total cero trae su aviso");
+
+  const disponibles = new Set([...Object.keys(fila), ...Object.keys(creado.body),
+                               ...Object.keys(cero.body)]);
 
   const faltantes = [...leidos].filter(c => !disponibles.has(c) && !PROPIOS.has(c));
   assert.deepEqual(faltantes, [],

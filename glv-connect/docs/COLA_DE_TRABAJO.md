@@ -1761,3 +1761,27 @@ que cruce sin que nadie lo haya decidido, que es como estaba.
 A diferencia del código de bodega, acá es defendible: un número de documento
 que no se repita en todo el grupo evita que dos empresas emitan la misma
 referencia. Queda anotado para que sea una decisión y no un accidente.
+
+---
+
+## GOS-112 · Los dos ejes de acceso del navegador, sin unificar
+
+`App.jsx` decide qué pantalla pinta con un conjunto de ROLES —`isDirector`,
+`isAdmin`, `hasFinanceAccess`, `hasAuditAccess`, `hasSupplyAccess`,
+`GOS_ROLES`— y el servidor decide con el eje ADITIVO: módulo más acción, más
+el cargo. Son dos verdades sobre el mismo acceso.
+
+Hoy, cuando el cargo concede el módulo y el rol no está en el conjunto, la
+pantalla **dice por qué** y qué pedir, en vez de quedarse en blanco —que era el
+defecto, y está cerrado con prueba—. Pero el acceso sigue decidiéndose dos
+veces.
+
+**Lo que falta, y por qué no lo hice dentro de este commit:** quitar las
+guardas del navegador y dejar que cada pantalla muestre lo que el servidor
+responda. No se puede hacer a ciegas: hay que comprobar, pantalla por pantalla,
+que su ruta está acotada con el mismo criterio que la guarda que se quita. Una
+guarda de navegador retirada sobre una ruta que no comprueba nada es una fuga,
+no una simplificación.
+
+Mientras tanto, la detectora `tests/vista-nunca-en-blanco.test.js` impide que
+vuelva a aparecer una vista que niega sin explicar.

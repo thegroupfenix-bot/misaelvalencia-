@@ -108,7 +108,30 @@ function rowWithLines(document) {
     SELECT field_no, label, kind, text_value, number_value, amount_minor, currency_code
     FROM commercial_document_project_fields
     WHERE commercial_document_id = ? ORDER BY field_no`).all(document.id);
-  return { ...document, fiscal_notice: "Documento comercial no fiscal. No reemplaza una factura electrónica ni tributaria.", lines, project_fields };
+  // ─── GOS-112 · UN DOCUMENTO DE TOTAL CERO SE DICE, NO SE BLOQUEA ──────────
+  //
+  // Con la cantidad ya exigida positiva, la única forma de llegar a total cero
+  // es un precio unitario de cero, y eso TIENE un caso legítimo en exportación:
+  // la muestra sin valor comercial, que viaja con factura comercial a valor
+  // cero o a valor estadístico.
+  //
+  // Bloquearlo sería fijar una regla de negocio que el dueño no ha dicho, y él
+  // pidió expresamente que no se asuman. Dejarlo pasar en silencio tampoco
+  // sirve: un total cero por un precio mal capturado es una factura que el
+  // cliente no paga y que en aduana no declara valor.
+  //
+  // Así que el documento lo LLEVA ESCRITO, en la respuesta y por tanto en la
+  // pantalla y en la impresión. Y la pregunta está en
+  // docs/PREGUNTAS_ABIERTAS.md: si una muestra sin valor comercial debe
+  // declararse como tal, el sistema lo exige el día que él lo diga.
+  const totalCero = Number(document.total_minor) === 0;
+  return { ...document,
+    fiscal_notice: "Documento comercial no fiscal. No reemplaza una factura electrónica ni tributaria.",
+    ...(totalCero ? { aviso_total_cero:
+      "Este documento tiene total CERO. Es legítimo para una muestra sin valor " +
+      "comercial; si no es ese el caso, el precio unitario quedó mal capturado " +
+      "y el cliente no va a pagar nada." } : {}),
+    lines, project_fields };
 }
 
 function nextDocumentNumber(type) {
@@ -271,6 +294,45 @@ function validateLines(lines, currency = "USD") {
     if (!line.unit || !Number.isSafeInteger(line.unit_price_minor) || line.unit_price_minor < 0) {
       throw new Error(`La línea ${index + 1} requiere unidad y precio entero en unidades menores.`);
     }
+    // ─── GOS-112 · UNA CANTIDAD ES UNA MAGNITUD ─────────────────────────────
+    //
+    // Lo midió el auditor adversario y era peor de lo que decía su informe: con
+    // `quantity: "-10"` el documento entraba con 201 y **total negativo**
+    // —medido: −480.000 unidades menores— y con `quantity: "0"` entraba con
+    // total cero. También pasaba una factura de dos líneas que se anulaban
+    // entre sí.
+    //
+    // UNA FACTURA NEGATIVA NO ES UNA FACTURA
+    //
+    // Es una nota crédito, que es OTRO documento con otra numeración y otro
+    // tratamiento ante la DIAN. Y una factura comercial negativa presentada en
+    // aduana no significa nada: el valor en aduana es la base del arancel.
+    //
+    // Esto NO es una regla de negocio que yo esté fijando: una cantidad
+    // embarcada es una magnitud física, y «menos diez toneladas» no es un
+    // embarque. Lo mismo que el neto mayor que el bruto de más abajo.
+    //
+    // El precio unitario ya se exigía no negativo desde antes; faltaba la
+    // cantidad, que es el otro factor del producto.
+    // Se lee con la convención de la MONEDA del documento, que es la misma con
+    // la que `M.lineTotal` lee esta misma casilla unas líneas más abajo. Dos
+    // lecturas distintas de la misma casilla es el defecto 44, ya cerrado, y no
+    // se vuelve a abrir acá: lo que se comprueba es el SIGNO, y el signo no
+    // depende de la convención de separadores.
+    const cant = M.parseDecimal(line.quantity, { convention: currency });
+    if (!cant.ok) {
+      throw new Error(`La línea ${index + 1} tiene una cantidad ilegible: ` +
+        `${cant.detail || cant.error}`);
+    }
+    if (!(Number(cant.value) > 0)) {
+      throw new Error(
+        `La línea ${index + 1} declara una cantidad de ${line.quantity}. Una ` +
+        `cantidad embarcada es una magnitud: no puede ser cero ni negativa. ` +
+        `Si lo que quiere es descontar, eso es una NOTA CRÉDITO y es otro ` +
+        `documento; una factura comercial con total negativo no significa nada ` +
+        `en aduana, donde el valor es la base del arancel.`);
+    }
+
     // El total de la línea lo CALCULA el servidor, no lo acepta del cliente.
     //
     // Antes llegaba del navegador y solo se comprobaba que fuera un entero no

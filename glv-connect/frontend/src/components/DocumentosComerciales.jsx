@@ -490,6 +490,19 @@ export function DocumentosComerciales() {
             <Chip tone="neutral" mono>estado {detalle.lifecycle_status}</Chip>
           </div>
 
+          {/* GOS-112 · El aviso de total cero, donde se ve antes de emitir.
+              Un total cero es legítimo para una muestra sin valor comercial y
+              es un precio mal capturado en cualquier otro caso, así que la
+              pantalla lo dice en vez de decidirlo. */}
+          {detalle.aviso_total_cero && (
+            <Card compact tone="warn" style={{ marginTop: 12 }}>
+              <strong style={{ fontSize: 13.5 }}>Total cero</strong>
+              <p style={{ margin: "4px 0 0", fontSize: 12.5, lineHeight: 1.55 }}>
+                {detalle.aviso_total_cero}
+              </p>
+            </Card>
+          )}
+
           {/* GOS-95 · La información del proyecto se MUESTRA, y no solo se
               guarda. Un dato que se captura y no se vuelve a ver es un dato que
               nadie va a volver a escribir: el valor de pedirlo está en que
