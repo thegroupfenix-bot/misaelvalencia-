@@ -73,6 +73,68 @@ function empresaDestino(req) {
   return { ok: true, organizationId: s.organizationId };
 }
 
+// ─── GOS-110 · Las dos patas de una reclasificación de insumos ──────────────
+//
+// Dos INSERT que entran o no entran JUNTOS. Si entrara solo el que mete, el
+// total subiría, que es el defecto que esto cierra.
+//
+// El costo de la pata que entra NO lo manda el cliente: es el costo vigente de
+// lo que sale. Reclasificar no revalúa —el saco es el mismo— y dejar que lo
+// mande quien captura permitiría subir el valor del inventario con un cambio
+// de referencia.
+function reclasificarInsumo(req, res, p) {
+  const duenoDestino = db.prepare(
+    `SELECT organization_id FROM inventory_items WHERE id=? AND ${p.filtro.sql}`)
+    .get(p.haciaItem, ...p.filtro.params)?.organization_id;
+  const bodegaDestino = db.prepare(
+    `SELECT organization_id, currency FROM warehouses WHERE id=? AND ${p.filtro.sql}`)
+    .get(p.haciaBodega, ...p.filtro.params);
+  if (duenoDestino == null || bodegaDestino == null) {
+    return res.status(404).json({ error: "El artículo o la bodega de destino no existen.",
+      code: "DESTINO_INEXISTENTE" });
+  }
+  if (duenoDestino !== p.empresa || bodegaDestino.organization_id !== p.empresa) {
+    return res.status(409).json({ error: "El destino de la reclasificación es de otra " +
+      "empresa. Reclasificar no mueve stock entre empresas.",
+      code: "DESTINO_DE_OTRA_EMPRESA" });
+  }
+  const disponible = availableStock(p.itemId, p.warehouseId, p.empresa).available;
+  if (disponible < p.cantidad) {
+    return res.status(409).json({ error: "Stock disponible insuficiente para reclasificar.",
+      code: "STOCK_INSUFICIENTE", disponible });
+  }
+
+  const costo = currentUnitCost(p.itemId, p.warehouseId, p.empresa);
+  const monedaOrigen = db.prepare(
+    "SELECT currency FROM warehouses WHERE id = ? AND organization_id = ?")
+    .get(p.warehouseId, p.empresa)?.currency ?? null;
+  const ins = db.prepare(`INSERT INTO inventory_movements
+    (item_id,warehouse_id,movement_type,quantity,unit_cost,currency,operation_id,notes,
+     adjustment_cause,created_by,organization_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
+
+  const escribir = db.transaction(() => {
+    const sale = ins.run(p.itemId, p.warehouseId, "adjustment_out", p.cantidad, costo,
+      monedaOrigen, p.operationId, p.notes, p.causa, req.user.id, p.empresa);
+    const entra = ins.run(p.haciaItem, p.haciaBodega, "adjustment_in", p.cantidad, costo,
+      bodegaDestino.currency ?? monedaOrigen, p.operationId, p.notes, p.causa,
+      req.user.id, p.empresa);
+    return { sale: sale.lastInsertRowid, entra: entra.lastInsertRowid };
+  });
+
+  const ids = escribir();
+  event("inventory_movement", ids.sale, "reclassification", req.user.id,
+    { from: { item_id: p.itemId, warehouse_id: p.warehouseId },
+      to: { item_id: p.haciaItem, warehouse_id: p.haciaBodega },
+      quantity: p.cantidad, unit_cost: costo });
+  return res.status(201).json({ adjustment_cause: p.causa, total_sin_cambio: true,
+    unit_cost: costo,
+    out: db.prepare("SELECT * FROM inventory_movements WHERE id=? AND organization_id=?")
+      .get(ids.sale, p.empresa),
+    in: db.prepare("SELECT * FROM inventory_movements WHERE id=? AND organization_id=?")
+      .get(ids.entra, p.empresa) });
+}
+
 function code(prefix) {
   return prefix + "-" + new Date().toISOString().slice(0, 10).replace(/-/g, "") + "-" + Math.random().toString(36).slice(2, 7).toUpperCase();
 }
@@ -524,6 +586,40 @@ router.post("/movements", editarInv, (req, res) => {
       return res.status(400).json({ error: "Un sobrante es stock que apareció: va como " +
         "ajuste de ENTRADA. Si el stock se perdió, la causa es MERMA.",
         code: "SOBRANTE_NO_RESTA" });
+    }
+
+    // ─── GOS-110 · LA RECLASIFICACIÓN TIENE DOS PATAS, ACÁ TAMBIÉN ─────────
+    //
+    // La pongo en los DOS inventarios por lo mismo que la causa del ajuste:
+    // dejar la regla en uno solo deja abierto el camino fácil. Quien quiera
+    // cuadrar un saldo que no cuadra usa el módulo que no pregunta.
+    //
+    // Acá la dirección está en el TIPO, no en el signo, así que una pata sola
+    // no «suma» nada por sí misma: lo que falta es la otra mitad. Un
+    // `adjustment_in` de 500 con causa RECLASIFICACION mete 500 sacos que
+    // nadie sacó de ninguna parte.
+    if (causaAjuste === "RECLASIFICACION") {
+      const destino = req.body?.reclass_to || {};
+      const haciaItem = destino.item_id ?? null;
+      const haciaBodega = destino.warehouse_id ?? null;
+      if (haciaItem == null && haciaBodega == null) {
+        return res.status(400).json({ error: "Una reclasificación es el mismo stock " +
+          "cambiando de referencia o de bodega, así que tiene DOS patas y el total " +
+          "no se mueve. Mande reclass_to con item_id o warehouse_id de destino. Si " +
+          "lo que quiere es que el saldo cambie, la causa es MERMA, SOBRANTE u OTRO.",
+          code: "RECLASIFICACION_SIN_DESTINO" });
+      }
+      if (String(haciaItem ?? item_id) === String(item_id) &&
+          String(haciaBodega ?? warehouse_id) === String(warehouse_id)) {
+        return res.status(400).json({ error: "El destino es el mismo artículo y la " +
+          "misma bodega que el origen: eso no reclasifica nada.",
+          code: "RECLASIFICACION_AL_MISMO_SITIO" });
+      }
+      return reclasificarInsumo(req, res, {
+        itemId: item_id, warehouseId: warehouse_id, empresa,
+        cantidad: Number(quantity), causa: causaAjuste, notes,
+        haciaItem: haciaItem ?? item_id, haciaBodega: haciaBodega ?? warehouse_id,
+        operationId: operation_id, filtro: f });
     }
   } else if (req.body?.adjustment_cause) {
     return res.status(400).json({ error: `La causa de ajuste solo aplica a un ajuste, ` +

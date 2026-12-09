@@ -7,6 +7,7 @@ const db = require("../db/database");
 // menores, no en punto flotante ni en SQL.
 const M = require("./money");
 const tenant = require("./tenantScope");
+const { esSuperusuario } = require("./superusuario");
 
 // GOS-72 · El alcance por empresa, derivado de quién actúa.
 //
@@ -218,12 +219,40 @@ function transition(dispatchId, toState, { userId, source = "GLV", actorName,
 // báscula, el número se sube acá y queda dicho por qué.
 const MINIMO_PESAJE_KG = 500;
 
+// ─── GOS-110 · LOS ESTADOS EN QUE EL PESO YA NO SE REESCRIBE ────────────────
+//
+// Lo midió el auditor adversario: con permiso de editar reescribió el peso neto
+// de un despacho ya ENTREGADO —de 32.000 a 25.000— y de uno CERRADO —de 32.000
+// a 45.000—. Las dos veces 200, aceptado, y sin dejar evento en la bitácora del
+// despacho.
+//
+// El peso neto es la base de la remesa, del flete y del faltante que se le
+// reclama al transportador. Reescribirlo después de entregado cambia lo que ya
+// se cobró y lo que ya se reclamó.
+//
+// Y contradecía el principio de la respuesta 16 del dueño, que yo mismo
+// implementé en el expediente de operación: cerrado no se modifica salvo
+// superusuario. El despacho no heredó la regla, así que acá está, usando la
+// MISMA función de superusuario y no una copia.
+const ESTADOS_SIN_REPESAJE = ["ENTREGADO", "LIQUIDADO", "CERRADO"];
+
 function recordWeights({ dispatchId, tareKg, grossKg, userId = null }) {
   const a = filtroDeUsuario(userId);
   const d = db.prepare(
-    `SELECT id, planned_kg FROM ct_dispatches WHERE id = ? AND ${a.sql}`)
+    `SELECT id, planned_kg, state, tare_kg, gross_kg, net_kg
+       FROM ct_dispatches WHERE id = ? AND ${a.sql}`)
     .get(dispatchId, ...a.params);
   if (!d) return { ok: false, error: "DISPATCH_NOT_FOUND" };
+
+  const terminal = ESTADOS_SIN_REPESAJE.includes(d.state);
+  if (terminal && !esSuperusuario(userId)) {
+    return { ok: false, error: "DESPACHO_EN_ESTADO_TERMINAL", state: d.state,
+      detail: `El despacho está ${d.state} y su peso neto es ${d.net_kg ?? "sin registrar"} ` +
+              `kg. Repesarlo después de entregado cambia la base de la remesa, del ` +
+              `flete y del faltante que ya se le reclamó al transportador, así que ` +
+              `solo lo puede hacer un superusuario y queda marcado con su nombre. ` +
+              `Si el peso de verdad estaba mal, pídaselo.` };
+  }
 
   // Se lee con `cifras.leerCifra` y no con `Number()`. Quien teclea en Colombia
   // escribe «2.500» para dos mil quinientos y `Number("2.500")` es 2,5. Acá no
@@ -253,9 +282,34 @@ function recordWeights({ dispatchId, tareKg, grossKg, userId = null }) {
   }
   const net = round(gross - tare);
   const u = filtroDeUsuario(userId);
-  db.prepare(`UPDATE ct_dispatches SET tare_kg = ?, gross_kg = ?, net_kg = ?,
-     updated_at = datetime('now') WHERE id = ? AND ${u.sql}`)
-    .run(tare, gross, net, dispatchId, ...u.params);
+
+  // ─── GOS-110 · EL PESAJE DEJA EVENTO EN LA BITÁCORA DEL DESPACHO ─────────
+  //
+  // El auditor adversario anotó que el repesaje solo quedaba en la bitácora de
+  // auditoría, y no en `ct_events`, que es la que alguien abre cuando quiere
+  // saber qué le pasó a ESTE despacho. Un cambio de peso que no aparece en la
+  // historia del despacho es un cambio que hay que ir a buscar a otra parte,
+  // y nadie lo busca.
+  //
+  // Se escribe con el peso ANTERIOR dentro, porque la pregunta que alguien va
+  // a hacer en seis meses es «de cuánto a cuánto», no «cuánto quedó».
+  const reescribe = d.net_kg != null;
+  const escribir = db.transaction(() => {
+    db.prepare(`UPDATE ct_dispatches SET tare_kg = ?, gross_kg = ?, net_kg = ?,
+       updated_at = datetime('now') WHERE id = ? AND ${u.sql}`)
+      .run(tare, gross, net, dispatchId, ...u.params);
+    db.prepare(`INSERT INTO ct_events
+      (dispatch_id, event_type, from_state, to_state, source, user_id, occurred_at,
+       payload_json, note)
+      VALUES (?,?,?,?,?,?,?,?,?)`).run(dispatchId,
+      reescribe ? "REPESAJE" : "PESAJE", d.state, d.state, "SISTEMA", userId ?? null,
+      new Date().toISOString().slice(0, 19).replace("T", " "),
+      JSON.stringify({ antes: { tare_kg: d.tare_kg, gross_kg: d.gross_kg, net_kg: d.net_kg },
+                       ahora: { tare_kg: tare, gross_kg: gross, net_kg: net },
+                       tras_estado_terminal: terminal || undefined }),
+      terminal ? "Repesaje en estado terminal, autorizado por superusuario." : null);
+  });
+  escribir();
 
   const diff = d.planned_kg ? round(Math.abs(net - d.planned_kg) / d.planned_kg * 100, 3) : null;
   return { ok: true, net_kg: net, planned_kg: d.planned_kg, deviation_pct: diff };

@@ -343,6 +343,23 @@ module.exports = function portOperationsSchema(db, safeAlter) {
   // mismo: una lista cerrada sin salida se llena de la opción más parecida.
   safeAlter("ALTER TABLE warehouse_movements ADD COLUMN adjustment_cause TEXT");
 
+  // ─── GOS-110 · LAS DOS PATAS DE UNA RECLASIFICACIÓN, ATADAS ───────────────
+  //
+  // Lo encontró el auditor adversario. GOS-101 dejó escrito que una
+  // reclasificación «son DOS movimientos, uno que resta de una clase y otro que
+  // suma a la otra»… y nada obligaba al que resta. Un `+800` con causa
+  // RECLASIFICACION entraba solo, y el saldo total subía 800 kilos de carga que
+  // nadie recibió.
+  //
+  // Reclasificar significa cambiar de clase LO MISMO: el saldo total no se
+  // mueve. Eso no es una regla de negocio que yo pueda fijar, es lo que
+  // significa la palabra, igual que «una merma no suma».
+  //
+  // Esta columna ata las dos patas: se escriben en la misma transacción y
+  // llevan el mismo grupo, así que el que lee el kardex ve la pareja y no dos
+  // ajustes sueltos que podrían no tener nada que ver.
+  safeAlter("ALTER TABLE warehouse_movements ADD COLUMN reclass_group TEXT");
+
   const insEq = db.prepare(
     "INSERT OR IGNORE INTO port_equipment (code, name, equipment_type, hourly_rate) VALUES (?,?,?,?)");
   db.transaction(() => [

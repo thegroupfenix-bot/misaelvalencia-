@@ -254,6 +254,86 @@ for (const tare of [8000, 14500, 18500]) {
   }
 }
 
+// ─── GOS-110 · El peso no se reescribe después de entregado ─────────────────
+//
+// Lo midió el auditor adversario: reescribió el peso neto de un despacho ya
+// ENTREGADO —de 32.000 a 25.000— y de uno CERRADO —de 32.000 a 45.000—, las
+// dos veces aceptado. El peso neto es la base de la remesa, del flete y del
+// faltante que se le reclama al transportador.
+
+const SUPERUSUARIO = (() => {
+  const org = db.prepare("SELECT id FROM organizations WHERE code='GLV'").get().id;
+  const existente = db.prepare("SELECT id FROM users WHERE username='ct_super'").get();
+  if (existente) return existente.id;
+  return db.prepare(`INSERT INTO users
+    (username, password, role, name, email, active, organization_id)
+    VALUES ('ct_super','x','SUPER_ADMIN','ct_super','ct_super@t.glv',1,?)`)
+    .run(org).lastInsertRowid;
+})();
+
+const netoDe = (id) => db.prepare("SELECT net_kg FROM ct_dispatches WHERE id = ?").get(id).net_kg;
+
+for (const estado of ["ENTREGADO", "LIQUIDADO", "CERRADO"]) {
+  test(`GOS-110: el peso de un despacho ${estado} no se reescribe`, () => {
+    const id = mkDispatch();
+    const camino = avanzarHasta(id, estado);
+    assert.equal(camino.ok, true, JSON.stringify(camino));
+    // El neto con el que el despacho llegó a su estado terminal: es el que ya
+    // se usó para la remesa y el flete.
+    const antes = netoDe(id);
+    assert.ok(antes > 0, "el despacho entregado tiene un neto registrado");
+
+    const r = ct.recordWeights({ dispatchId: id, tareKg: 14000, grossKg: 39000,
+                                 userId: USUARIO_PRUEBA });
+    assert.equal(r.ok, false);
+    assert.equal(r.error, "DESPACHO_EN_ESTADO_TERMINAL");
+    assert.equal(r.state, estado);
+    assert.equal(netoDe(id), antes, "el neto que ya se facturó no se movió");
+  });
+}
+
+test("GOS-110: un superusuario SÍ puede repesar, y queda marcado", () => {
+  // La excepción de la respuesta 16 del dueño: cerrado no se modifica SALVO
+  // superusuario. Sin ella, un peso mal capturado quedaría mal para siempre.
+  const id = mkDispatch();
+  assert.equal(avanzarHasta(id, "CERRADO").ok, true);
+  const antes = netoDe(id);
+
+  const r = ct.recordWeights({ dispatchId: id, tareKg: 14000, grossKg: 48500,
+                               userId: SUPERUSUARIO });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.net_kg, 34500);
+
+  const ev = db.prepare(`SELECT event_type, user_id, payload_json, note FROM ct_events
+    WHERE dispatch_id = ? AND event_type = 'REPESAJE' ORDER BY id DESC LIMIT 1`).get(id);
+  assert.ok(ev, "el repesaje deja evento en la bitácora DEL DESPACHO, no solo en auditoría");
+  assert.equal(ev.user_id, SUPERUSUARIO);
+  const p = JSON.parse(ev.payload_json);
+  assert.equal(p.antes.net_kg, antes, "el evento dice de cuánto a cuánto");
+  assert.equal(p.ahora.net_kg, 34500);
+  assert.match(ev.note, /superusuario/);
+});
+
+test("GOS-110: el primer pesaje deja evento PESAJE, no REPESAJE", () => {
+  const id = mkDispatch();
+  ct.recordWeights({ dispatchId: id, tareKg: 14000, grossKg: 46000, userId: USUARIO_PRUEBA });
+  const ev = db.prepare(`SELECT event_type FROM ct_events
+    WHERE dispatch_id = ? ORDER BY id DESC LIMIT 1`).get(id);
+  assert.equal(ev.event_type, "PESAJE");
+});
+
+test("GOS-110: antes de entregar el peso se corrige sin pedir permiso", () => {
+  // La mitad que impide que el candado estorbe: un error de báscula se corrige
+  // en el momento, y es el caso frecuente.
+  const id = mkDispatch();
+  ct.recordWeights({ dispatchId: id, tareKg: 14000, grossKg: 46000, userId: USUARIO_PRUEBA });
+  assert.equal(avanzarHasta(id, "EN_RUTA").ok, true);
+  const r = ct.recordWeights({ dispatchId: id, tareKg: 14500, grossKg: 46000,
+                               userId: USUARIO_PRUEBA });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.net_kg, 31500);
+});
+
 // ─── Plazo de protesta ───────────────────────────────────────────────────────
 
 test("un faltante notorio se protesta el mismo día de la entrega", () => {

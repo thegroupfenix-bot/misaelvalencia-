@@ -273,3 +273,29 @@ mundo.
 la tabla tiene la columna. Hay que preguntar si alguna consulta la LEE. Una
 tabla registrada en `ORG_SCOPED` sí lo garantiza, porque la detectora estricta
 lo exige; una que tiene la columna y no está registrada no garantiza nada.
+
+---
+
+## Más hallazgos cerrados
+
+| # | Auditor | Hallazgo | Prueba que lo fija | Commit |
+|---|---------|----------|--------------------|--------|
+| G5 | Adversario | Una RECLASIFICACION de una sola pata subía el saldo: carga que nadie recibió | `tests/port-operations-api.test.js`, `tests/ajuste-de-inventario.test.js` | GOS-110 |
+| G6 | Adversario | 1e308 kg entraban y convertían el saldo de la bodega en infinito | `tests/port-operations-api.test.js` | GOS-110 |
+| G7 | Adversario | El peso neto se reescribía en un despacho ENTREGADO y en uno CERRADO, sin evento | `tests/control-tower.test.js` | GOS-110 |
+
+### La lección de G5: una descripción correcta no es un control
+
+GOS-101 dejó escrito, con todas las palabras, que una reclasificación «son DOS
+movimientos, uno que resta de una clase y otro que suma a la otra». La frase
+era correcta. **Nada obligaba al que resta.**
+
+Un comentario que describe la pareja y un sistema que acepta una sola pata es
+peor que ningún comentario, porque quien lo lee concluye que la pareja está
+garantizada. Ahora es UNA petición con dos patas en la misma transacción,
+atadas por `reclass_group`, y las dos pruebas que antes comprobaban que cada
+pata entra por separado comprueban hoy que el total no se mueve.
+
+**Qué agrega esto al barrido del auditor adversario:** donde un comentario diga
+«son dos movimientos», «va en pareja» o «después alguien registra la otra
+mitad», hay que intentar la mitad sola.

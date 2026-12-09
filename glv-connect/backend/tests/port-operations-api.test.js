@@ -415,20 +415,77 @@ test("GOS-101: un SOBRANTE que RESTA se rechaza igual", async () => {
   assert.match(body.detail, /MERMA/);
 });
 
-test("GOS-101: la RECLASIFICACION admite los dos signos, a propósito", async () => {
-  // Pasar mil kilos de primera a segunda son DOS movimientos: uno que resta de
-  // una clase y otro que suma a la otra. Exigirle un signo haría imposible la
-  // mitad de la operación.
+// ─── GOS-110 · ESTA PRUEBA CAMBIÓ, Y EL MOTIVO IMPORTA ─────────────────────
+//
+// Decía «la RECLASIFICACION admite los dos signos, a propósito» y comprobaba
+// que las dos patas entran por separado. La descripción era correcta y el
+// control estaba a medias: nada obligaba a que la segunda pata existiera.
+//
+// El auditor adversario registró un `+800` solo, con causa y nota, y el saldo
+// total subió 800 kilos de carga que nadie recibió. Reclasificar es el mismo
+// peso cambiando de clase: el saldo total no se mueve.
+//
+// Ahora es UNA petición con dos patas atadas por `reclass_group`.
+test("GOS-110: una reclasificación escribe las DOS patas y el saldo total no cambia", async () => {
   const loc = db.prepare("SELECT id FROM port_locations WHERE code = 'BOD-01'").get().id;
-  const base = { movement_type: "AJUSTE", location_id: loc, lot_ref: "L-RECLA",
-                 adjustment_cause: "RECLASIFICACION",
-                 notes: "De primera a segunda por humedad" };
-  const resta = await call("POST", "/port-ops/warehouse-movements", ADMIN,
-    { ...base, product: "Urea primera", qty_kg: -1000 });
-  const suma = await call("POST", "/port-ops/warehouse-movements", ADMIN,
-    { ...base, product: "Urea segunda", qty_kg: 1000 });
-  assert.equal(resta.status, 200, JSON.stringify(resta.body));
-  assert.equal(suma.status, 200, JSON.stringify(suma.body));
+  const antes = db.prepare(`SELECT COALESCE(SUM(CASE
+      WHEN movement_type IN ('INGRESO','AJUSTE') THEN qty_kg ELSE -qty_kg END),0) s
+    FROM warehouse_movements WHERE location_id = ?`).get(loc).s;
+
+  const r = await call("POST", "/port-ops/warehouse-movements", ADMIN,
+    { movement_type: "AJUSTE", location_id: loc, lot_ref: "L-RECLA",
+      product: "Urea primera", qty_kg: 1000,
+      adjustment_cause: "RECLASIFICACION",
+      reclass_to: { product: "Urea segunda" },
+      notes: "De primera a segunda por humedad" });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.out.qty_kg, -1000, "la pata que resta es la que nadie escribía");
+  assert.equal(r.body.in.qty_kg, 1000);
+  assert.ok(r.body.reclass_group, "las dos patas quedan atadas por su grupo");
+
+  const despues = db.prepare(`SELECT COALESCE(SUM(CASE
+      WHEN movement_type IN ('INGRESO','AJUSTE') THEN qty_kg ELSE -qty_kg END),0) s
+    FROM warehouse_movements WHERE location_id = ?`).get(loc).s;
+  assert.equal(despues, antes, "el saldo total de la bodega no se movió");
+
+  // Y las dos patas están de verdad en la base, con el mismo grupo.
+  const patas = db.prepare(
+    "SELECT qty_kg, product FROM warehouse_movements WHERE reclass_group = ? ORDER BY qty_kg")
+    .all(r.body.reclass_group);
+  assert.equal(patas.length, 2);
+  assert.equal(patas[0].product, "Urea primera");
+  assert.equal(patas[1].product, "Urea segunda");
+});
+
+test("GOS-110: una reclasificación de una sola pata se rechaza", async () => {
+  // El hallazgo del auditor, tal como lo ejecutó.
+  const loc = db.prepare("SELECT id FROM port_locations WHERE code = 'BOD-01'").get().id;
+  const { status, body } = await call("POST", "/port-ops/warehouse-movements", ADMIN,
+    { movement_type: "AJUSTE", location_id: loc, product: "Urea primera", qty_kg: 800,
+      adjustment_cause: "RECLASIFICACION", notes: "Cuadrar el saldo" });
+  assert.equal(status, 400, JSON.stringify(body));
+  assert.equal(body.error, "RECLASIFICACION_SIN_DESTINO");
+  assert.match(body.detail, /MERMA/, "dice cuál es la causa correcta si el saldo SÍ cambia");
+});
+
+test("GOS-110: un peso que no se puede sumar sin perder precisión se rechaza", async () => {
+  // 1e308 kilos entraban. No es un tope de negocio: `/stock` suma estos
+  // valores y un sumando así convierte el saldo en infinito.
+  const loc = db.prepare("SELECT id FROM port_locations WHERE code = 'BOD-01'").get().id;
+  const { status, body } = await call("POST", "/port-ops/warehouse-movements", ADMIN,
+    { movement_type: "INGRESO", location_id: loc, product: "Urea", qty_kg: 1e308 });
+  assert.equal(status, 400, JSON.stringify(body));
+  assert.equal(body.error, "PESO_FUERA_DE_RANGO");
+});
+
+test("GOS-110: un ingreso normal de miles de toneladas sigue entrando", async () => {
+  // La mitad que impide que el guardia de arriba estorbe: un buque de 30.000
+  // toneladas es un ingreso legítimo y tiene que entrar.
+  const loc = db.prepare("SELECT id FROM port_locations WHERE code = 'BOD-01'").get().id;
+  const { status, body } = await call("POST", "/port-ops/warehouse-movements", ADMIN,
+    { movement_type: "INGRESO", location_id: loc, product: "Urea granel",
+      qty_kg: 30000000 });
+  assert.equal(status, 200, JSON.stringify(body));
 });
 
 test("GOS-101: el ajuste completo entra, con su causa guardada", async () => {

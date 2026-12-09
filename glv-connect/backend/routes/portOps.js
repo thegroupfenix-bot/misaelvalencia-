@@ -483,6 +483,56 @@ router.get("/warehouse-movements", requirePerm(M, "VER"), (req, res) => {
   return ok(res, { movements: db.prepare(q).all(...p) });
 });
 
+// ─── GOS-110 · Las dos patas de una reclasificación, en una transacción ─────
+//
+// Va en una función aparte y no dentro de la ruta porque son dos INSERT que
+// tienen que entrar o no entrar JUNTOS: si entrara solo el que suma, el saldo
+// total subiría, que es exactamente el defecto que esto cierra.
+function reclasificar(req, res, b, causa, destino) {
+  const numOrigen = ops.nextNumber("MOVIMIENTO", b.site_code);
+  if (numOrigen.ok === false) return res.status(400).json(numOrigen);
+  const numDestino = ops.nextNumber("MOVIMIENTO", b.site_code);
+  if (numDestino.ok === false) return res.status(400).json(numDestino);
+
+  const grupo = `RECLA-${numOrigen}`;
+  const ins = db.prepare(`INSERT INTO warehouse_movements
+    (movement_number, movement_type, adjustment_cause, reclass_group, location_id,
+     lot_ref, product, qty_kg, packages_count, packaging_state, source_doc_type,
+     source_doc_ref, visit_id, weight_ticket_id, keeper_id, inspector_id, notes,
+     created_by, organization_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+
+  const escribir = db.transaction(() => {
+    const comun = [b.packages_count ?? null, b.packaging_state ?? null,
+      b.source_doc_type ?? null, b.source_doc_ref ?? null, b.visit_id ?? null,
+      b.weight_ticket_id ?? null, req.user.id, b.inspector_id ?? null,
+      b.notes ?? null, req.user.id, organizacionDe(req)];
+    // La pata que RESTA del origen. Es la que nadie escribía.
+    const sale = ins.run(numOrigen, "AJUSTE", causa, grupo, b.location_id ?? null,
+      b.lot_ref ?? null, b.product ?? null, -Math.abs(Number(b.qty_kg)), ...comun);
+    // La pata que SUMA al destino. Lo que el destino no diga, lo hereda del
+    // origen: reclasificar de producto no cambia la ubicación.
+    const entra = ins.run(numDestino, "AJUSTE", causa, grupo,
+      destino.location_id ?? b.location_id ?? null,
+      destino.lot_ref ?? b.lot_ref ?? null,
+      destino.product ?? b.product ?? null, Math.abs(Number(b.qty_kg)), ...comun);
+    return { sale: sale.lastInsertRowid, entra: entra.lastInsertRowid };
+  });
+
+  const ids = escribir();
+  audit(req, "WAREHOUSE_RECLASS", "warehouse_movement", ids.sale,
+    { group: grupo, qty: Math.abs(Number(b.qty_kg)), cause: causa,
+      from: { product: b.product ?? null, location_id: b.location_id ?? null,
+              lot_ref: b.lot_ref ?? null },
+      to: { product: destino.product ?? b.product ?? null,
+            location_id: destino.location_id ?? b.location_id ?? null,
+            lot_ref: destino.lot_ref ?? b.lot_ref ?? null } });
+  return ok(res, { reclass_group: grupo, adjustment_cause: causa,
+    saldo_total_sin_cambio: true,
+    out: { id: ids.sale, movement_number: numOrigen, qty_kg: -Math.abs(Number(b.qty_kg)) },
+    in:  { id: ids.entra, movement_number: numDestino, qty_kg: Math.abs(Number(b.qty_kg)) } });
+}
+
 router.post("/warehouse-movements", requirePerm(M, "CREAR"), (req, res) => {
   try {
     const b = req.body || {};
@@ -490,6 +540,28 @@ router.post("/warehouse-movements", requirePerm(M, "CREAR"), (req, res) => {
       return bad(res, "INVALID_MOVEMENT_TYPE");
     }
     if (!(Math.abs(Number(b.qty_kg)) > 0)) return bad(res, "QTY_REQUIRED");
+
+    // ─── GOS-110 · UN PESO TIENE QUE SER UN NÚMERO QUE SE PUEDA SUMAR ───────
+    //
+    // El auditor adversario registró 1e308 kilos y entró. No es un tope de
+    // negocio —cuánta carga cabe en una bodega no lo decido yo— es aritmética:
+    // `/stock` SUMA estos valores, y un sumando de ese tamaño convierte el
+    // saldo en `Infinity`. Con eso el inventario de esa bodega deja de tener
+    // saldo, no queda con un saldo grande.
+    //
+    // El límite es el del entero seguro expresado en GRAMOS, que es la
+    // precisión con la que el peso se captura: por encima de 2^53 gramos
+    // —unas nueve mil millones de toneladas— las sumas empiezan a perder
+    // gramos en silencio, y un inventario que pierde en silencio es peor que
+    // uno que rechaza.
+    const gramos = Number(b.qty_kg) * 1000;
+    if (!Number.isFinite(gramos) || Math.abs(gramos) > Number.MAX_SAFE_INTEGER) {
+      return res.status(400).json({ ok: false, error: "PESO_FUERA_DE_RANGO",
+        detail: `El peso ${b.qty_kg} kg no se puede sumar sin perder precisión. ` +
+                `El saldo de la bodega es una suma de estos valores, y un ` +
+                `sumando así la convierte en infinito o le quita gramos en ` +
+                `silencio.` });
+    }
 
     // ─── GOS-101 · UN AJUSTE DE INVENTARIO TIENE QUE DECIR POR QUÉ ──────────
     //
@@ -536,8 +608,53 @@ router.post("/warehouse-movements", requirePerm(M, "CREAR"), (req, res) => {
       // defecto 43: dos casillas que describen lo mismo y nada obliga a que
       // concuerden.
       //
-      // RECLASIFICACION admite los dos signos a propósito: pasar mil kilos de
-      // primera a segunda son dos movimientos, uno que resta y otro que suma.
+      // ─── GOS-110 · LA RECLASIFICACIÓN YA NO ES UN AJUSTE SUELTO ──────────
+      //
+      // Acá decía que RECLASIFICACION admite los dos signos «a propósito:
+      // pasar mil kilos de primera a segunda son dos movimientos, uno que
+      // resta y otro que suma». La descripción era correcta y el control
+      // estaba a medias: NADA OBLIGABA AL QUE RESTA.
+      //
+      // El auditor adversario registró un `+800` con causa RECLASIFICACION, y
+      // el saldo total subió 800 kilos de carga que nadie recibió. Con causa
+      // escrita, con nota, y pasando todas las comprobaciones.
+      //
+      // Ahora es UNA petición con DOS patas que se escriben en la misma
+      // transacción: `qty_kg` positivo es cuánto se mueve, y `reclass_to` dice
+      // a dónde. El saldo total no cambia, que es lo que significa la palabra.
+      if (causa === "RECLASIFICACION") {
+        const destino = b.reclass_to || {};
+        const hayDestino = destino.product != null || destino.location_id != null ||
+                           destino.lot_ref != null;
+        if (!hayDestino) {
+          return res.status(400).json({ ok: false, error: "RECLASIFICACION_SIN_DESTINO",
+            detail: "Una reclasificación no es un ajuste suelto: es el mismo peso " +
+                    "cambiando de clase, así que tiene DOS patas y el saldo total " +
+                    "no se mueve. Mande reclass_to con el producto, la ubicación " +
+                    "o el lote de destino, y qty_kg POSITIVO con cuánto se pasa. " +
+                    "Si lo que quiere es que el saldo cambie, la causa es MERMA, " +
+                    "SOBRANTE u OTRO." });
+        }
+        if (Number(b.qty_kg) <= 0) {
+          return res.status(400).json({ ok: false, error: "RECLASIFICACION_CON_PESO_POSITIVO",
+            detail: `En una reclasificación qty_kg es cuánto se pasa al destino, ` +
+                    `así que va positivo y llegó ${b.qty_kg}. El sistema escribe ` +
+                    `la pata que resta.` });
+        }
+        const mismoProducto = destino.product == null ||
+          String(destino.product) === String(b.product ?? "");
+        const mismaUbicacion = destino.location_id == null ||
+          String(destino.location_id) === String(b.location_id ?? "");
+        const mismoLote = destino.lot_ref == null ||
+          String(destino.lot_ref) === String(b.lot_ref ?? "");
+        if (mismoProducto && mismaUbicacion && mismoLote) {
+          return res.status(400).json({ ok: false, error: "RECLASIFICACION_AL_MISMO_SITIO",
+            detail: "El destino es el mismo producto, ubicación y lote que el " +
+                    "origen: eso no reclasifica nada, solo escribe dos " +
+                    "movimientos que se anulan." });
+        }
+        return reclasificar(req, res, b, causa, destino);
+      }
       const qty = Number(b.qty_kg);
       if (causa === "MERMA" && qty > 0) {
         return res.status(400).json({ ok: false, error: "MERMA_NO_SUMA",

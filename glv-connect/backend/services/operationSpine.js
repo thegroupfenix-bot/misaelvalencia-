@@ -8,6 +8,7 @@
 // y nadie podía responder "qué falta para cerrar" sin abrir ocho pantallas.
 
 const db = require("../db/database");
+const { esSuperusuario } = require("./superusuario");
 const consecutivo = require("./consecutivo");
 const ts = require("./tenantScope");
 const fecha = require("../utils/fechaLocal");
@@ -147,23 +148,9 @@ function scopeOf(userId) {
 // En otros servicios de este sistema —`cashDocuments`, `managementCore`,
 // `meatExport`— la excepción del superusuario llega como argumento `userRole`.
 // Acá no, y es deliberado: esta es la ÚNICA llave que abre un expediente
-// cerrado, y una llave que se abre pasando un texto la puede abrir cualquier
-// llamador interno que escriba "SUPER_ADMIN", hoy o dentro de un año, sin
-// pasar por ninguna autenticación.
-//
-// Leerla de la base cuesta una consulta y no se puede falsificar desde el
-// código que llama. Y no hace falta tocar ninguna ruta: `userId` ya era
-// obligatorio acá —`scopeOf` revienta sin él— así que no hay un argumento nuevo
-// que alguien pueda olvidar de pasar, que es la otra forma en que estas
-// excepciones se rompen.
-//
-// Se exige `active = 1`: un superusuario desactivado es alguien que ya no
-// trabaja acá.
-function esSuperusuario(userId) {
-  if (userId == null) return false;
-  const u = db.prepare("SELECT role FROM users WHERE id = ? AND active = 1").get(userId);
-  return u?.role === "SUPER_ADMIN";
-}
+// cerrado, y el motivo completo quedó escrito en `services/superusuario.js`,
+// que es donde vive ahora esta función: hizo falta también en el pesaje de un
+// despacho, y la llave que abre lo cerrado no puede estar escrita dos veces.
 
 // El dictamen sobre escribir en un expediente cerrado. Devuelve `null` cuando
 // no hay nada que impedir, y el error ya armado cuando sí.

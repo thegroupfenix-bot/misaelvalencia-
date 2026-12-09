@@ -47,7 +47,7 @@ app.use("/procurement", require("../routes/procurement"));
 
 describe("El ajuste del inventario de insumos dice por qué", () => {
 
-let server, base, TOKEN, ITEM, BODEGA;
+let server, base, TOKEN, ITEM, BODEGA, EMPRESA, UID;
 
 before(() => new Promise(r => {
   // GOS-108 · El autor TIENE empresa, y la bodega, el artículo y el
@@ -55,12 +55,13 @@ before(() => new Promise(r => {
   // alcance, una fila sembrada sin empresa es invisible para toda consulta
   // acotada: el arnés quedaría probando que no hay stock, no la regla de la
   // causa del ajuste. Lo marcó la detectora de arneses irreales.
-  const EMPRESA = db.prepare(
+  EMPRESA = db.prepare(
     "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1").get().id;
   const id = db.prepare(`INSERT INTO users
     (username,password,role,name,email,active,first_login,profile_completed,organization_id)
     VALUES ('aj_inv',?,'SUPER_ADMIN','Ajuste','aj_inv@t.glv',1,0,1,?)`)
     .run(bcrypt.hashSync("x", 10), EMPRESA).lastInsertRowid;
+  UID = id;
   TOKEN = jwt.sign({ id, username: "aj_inv", role: "SUPER_ADMIN" },
                    process.env.JWT_SECRET, { expiresIn: "1h" });
 
@@ -150,15 +151,54 @@ test("el ajuste completo entra y la causa QUEDA guardada", async () => {
   assert.match(fila.notes, /Conteo físico/);
 });
 
-test("la RECLASIFICACION vale en las dos direcciones", async () => {
-  // Pasar sacos de una referencia a otra son dos movimientos: uno que saca y
-  // otro que mete. Exigirle una dirección haría imposible la mitad.
-  const sale = await mover({ movement_type: "adjustment_out", quantity: 500,
-    adjustment_cause: "RECLASIFICACION", notes: "de referencia A a referencia B" });
-  const entra = await mover({ movement_type: "adjustment_in", quantity: 500, unit_cost: 1200,
-    adjustment_cause: "RECLASIFICACION", notes: "de referencia A a referencia B" });
-  assert.equal(sale.status, 201, JSON.stringify(sale.body));
-  assert.equal(entra.status, 201, JSON.stringify(entra.body));
+// ─── GOS-110 · ESTA PRUEBA CAMBIÓ, Y EL MOTIVO IMPORTA ─────────────────────
+//
+// Decía «la RECLASIFICACION vale en las dos direcciones» y comprobaba que las
+// dos patas entran por separado. La descripción era correcta y el control
+// estaba a medias: nada obligaba a que la segunda pata existiera, así que un
+// `adjustment_in` de 500 con causa RECLASIFICACION metía 500 sacos que nadie
+// sacó de ninguna parte.
+test("GOS-110: la reclasificación escribe las dos patas y el total no cambia", async () => {
+  const OTRO = db.prepare(`INSERT INTO inventory_items
+    (sku, name, unit, created_by, organization_id)
+    VALUES ('SKU-AJ-B','Sacos de segunda','UN',?,?)`)
+    .run(UID, EMPRESA).lastInsertRowid;
+
+  const total = () => db.prepare(`SELECT COALESCE(SUM(CASE
+      WHEN movement_type IN ('receipt','transfer_in','adjustment_in') THEN quantity
+      ELSE -quantity END),0) q
+    FROM inventory_movements WHERE warehouse_id = ?`).get(BODEGA).q;
+  const antes = total();
+
+  const r = await mover({ movement_type: "adjustment_out", quantity: 500,
+    adjustment_cause: "RECLASIFICACION", reclass_to: { item_id: OTRO },
+    notes: "de referencia A a referencia B" });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.out.quantity, 500);
+  assert.equal(r.body.in.quantity, 500);
+  assert.equal(r.body.in.item_id, OTRO);
+  assert.equal(total(), antes, "el total de la bodega no se movió");
+
+  // El costo de la pata que entra es el vigente de lo que sale, no uno que
+  // mande el cliente: reclasificar no revalúa el inventario.
+  assert.equal(r.body.in.unit_cost, r.body.out.unit_cost);
+});
+
+test("GOS-110: una reclasificación de una sola pata se rechaza", async () => {
+  const r = await mover({ movement_type: "adjustment_in", quantity: 500, unit_cost: 1200,
+    adjustment_cause: "RECLASIFICACION", notes: "cuadrar el saldo" });
+  assert.equal(r.status, 400, JSON.stringify(r.body));
+  assert.equal(r.body.code, "RECLASIFICACION_SIN_DESTINO");
+  assert.match(r.body.error, /MERMA/);
+});
+
+test("GOS-110: no se reclasifica más de lo que hay", async () => {
+  const OTRO = db.prepare("SELECT id FROM inventory_items WHERE sku='SKU-AJ-B'").get().id;
+  const r = await mover({ movement_type: "adjustment_out", quantity: 99999999,
+    adjustment_cause: "RECLASIFICACION", reclass_to: { item_id: OTRO },
+    notes: "pasar todo a segunda" });
+  assert.equal(r.status, 409, JSON.stringify(r.body));
+  assert.equal(r.body.code, "STOCK_INSUFICIENTE");
 });
 
 test("una causa de ajuste en un movimiento que NO es ajuste se rechaza", async () => {
