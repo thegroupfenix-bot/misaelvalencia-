@@ -299,3 +299,38 @@ pata entra por separado comprueban hoy que el total no se mueve.
 **Qué agrega esto al barrido del auditor adversario:** donde un comentario diga
 «son dos movimientos», «va en pareja» o «después alguien registra la otra
 mitad», hay que intentar la mitad sola.
+
+---
+
+## GOS-111 · El hallazgo que más enseña de todos, y es del auditor de uso real
+
+| # | Auditor | Hallazgo | Prueba que lo fija | Commit |
+|---|---------|----------|--------------------|--------|
+| G8 | Uso real | `GET /receptions` fallaba el 100 % de las veces y la pantalla lo mostraba como «Sin actas todavía» | `tests/fallo-no-es-lista-vacia.test.js` | GOS-111 |
+
+### Tres fallos encadenados, y ninguno de los tres hacía ruido
+
+1. **El servicio** leía `f.params` de un resultado de `tenant.filterFor`, que
+   devuelve `args`. El spread de `undefined` reventaba en TODA llamada.
+2. **La pantalla** no leía el estado de error que el hook ya le daba, así que
+   mostraba su lista vacía: «Sin actas todavía».
+3. **El arnés compartido** no montaba esa ruta, así que ninguna prueba de
+   funcionalidad podía verla.
+
+Quien registraba un acta de recibo —el documento con el que se mide el faltante
+que responde la transportadora— abría la lista, veía que no había nada, y la
+conclusión razonable era que el acta se había perdido.
+
+**Un error que la pantalla traduce a «no hay datos» es peor que un error
+visible: el visible se reporta, éste se interpreta mal.**
+
+### Lo que quedó cerrado de clase, no de caso
+
+- Una detectora prohíbe leer `.params` de un `filterFor` en todo el sistema.
+- Una detectora exige que **toda** pantalla que carga datos lea su error. Siete
+  no lo leían; ahora las siete lo dicen con el componente `Fallo`, que explica
+  en la propia pantalla que un fallo **no significa que no haya datos** y que
+  no hay que volver a registrar lo ya registrado.
+- Las **diez** rutas que `server.js` montaba y el arnés compartido no, están
+  montadas. Una ruta que no está en ningún arnés es una ruta que solo prueba el
+  usuario.

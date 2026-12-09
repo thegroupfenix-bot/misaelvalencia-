@@ -468,9 +468,44 @@ function sinActa(user) {
         fecha.diaLocalDe(d.delivered_at || d.arrived_at), fecha.hoy()) }));
 }
 
+// ─── GOS-111 · ESTA CONSULTA FALLABA SIEMPRE, Y LA PANTALLA LO TAPABA ───────
+//
+// Lo encontró el auditor de uso real. `tenant.filterFor` devuelve
+// `{ ok, sql, args }` y acá se leía `f.params`, que no existe: el `...f.params`
+// del final reventaba con «undefined is not iterable» en TODA llamada, así que
+// `GET /receptions` respondía 500 el 100 % de las veces, para todo el mundo,
+// desde que se escribió.
+//
+// Y LO PEOR NO ERA EL 500
+//
+// `ActaDeRecibo.jsx` mostraba el fallo como «Sin actas todavía». Así que quien
+// acababa de registrar un acta de recibo —el documento con el que se cierra una
+// entrega y se mide el faltante— abría la lista y veía que no había nada. La
+// conclusión razonable es que el acta se perdió, y la siguiente acción es
+// volver a registrarla.
+//
+// Un error que la pantalla traduce a «no hay datos» es peor que un error
+// visible: el visible se reporta, éste se interpreta mal.
+//
+// LAS DOS COSAS QUE SE ARREGLAN ACÁ
+//
+// El nombre del campo, y el `sql` VACÍO que `filterFor` devuelve para un
+// operador de plataforma: pegado en un `WHERE` produce `WHERE ` y un error de
+// sintaxis. Se traduce a `1=1`, que es lo que hace `filtroDeActor`.
+//
+// No se usa `filtroDeActor` directamente a propósito: esa función traduce
+// también el alcance IRRESOLUBLE a `1=1` —razonado para las llamadas internas
+// sin usuario— y acá eso significaría mostrar las actas de todas las empresas
+// a un usuario mal configurado. El `return []` de abajo se conserva.
 function listar({ desde = null, hasta = null, place = null, limit = 100 } = {}, user) {
   const f = tenant.filterFor(user, { alias: "r" });
   if (!f.ok) return [];
+  // El nombre lleva `sql` a propósito: la detectora de fugas comprueba que la
+  // consulta interpole un fragmento de alcance, y lo reconoce por el nombre.
+  // Mi primera versión lo llamó `alcance` y la consulta salió marcada teniendo
+  // el filtro puesto, que es lo mismo que me pasó hoy con el kardex.
+  const sqlAlcance = f.sql || "1=1";
+  const argsAlcance = f.args || [];
   const extra = [];
   const args = [];
   if (desde) { extra.push("date(r.received_at) >= ?"); args.push(String(desde).slice(0, 10)); }
@@ -482,9 +517,9 @@ function listar({ desde = null, hasta = null, place = null, limit = 100 } = {}, 
   return db.prepare(`SELECT r.*, d.dispatch_code, d.client_name, d.cargo_measure,
         d.planned_units, d.cargo_unit_name, d.planned_kg, d.carrier_name
      FROM ct_receptions r JOIN ct_dispatches d ON d.id = r.dispatch_id
-    WHERE ${f.sql}${y}
+    WHERE ${sqlAlcance}${y}
     ORDER BY r.received_at DESC LIMIT ${tope}`)
-    .all(...f.params, ...args)
+    .all(...argsAlcance, ...args)
     .map(r => ({ ...r, ...diferencia(r, r.received_units, r.received_kg) }));
 }
 

@@ -23,7 +23,7 @@
 // cierra.
 
 import React, { useState } from "react";
-import { Card, Btn, Chip, Field, Empty } from "./ui/Kit.jsx";
+import { Card, Btn, Chip, Field, Empty, Fallo } from "./ui/Kit.jsx";
 import { useDatos } from "./ui/Panel.jsx";
 import { useAccion, inputEstilo } from "./ui/Acciones.jsx";
 import { apiFetch } from "../api.js";
@@ -98,6 +98,12 @@ function Verificacion({ auditId, cerrada }) {
   return (
     <div style={{ marginTop: 12 }}>
       <Aviso />
+      {/* GOS-111 · Un fallo de carga se DICE. Antes se mostraba como «no hay
+          nada», y acá eso significaría que una auditoría con requisitos
+          pendientes se viera como respondida. */}
+      <Fallo error={resumen.error || items.error || catalogos.error}
+             que="la lista de verificación"
+             onRecargar={() => { resumen.recargar(); items.recargar(); catalogos.recargar(); }} />
 
       {/* El porcentaje de cumplimiento, que fue nulo todo el proyecto. */}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>

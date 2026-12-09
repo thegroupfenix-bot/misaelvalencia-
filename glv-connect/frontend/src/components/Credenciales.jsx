@@ -25,7 +25,7 @@
 // no ofrece el botón donde no corresponde para no prometer lo que va a negar.
 
 import React, { useState } from "react";
-import { Card, Btn, Chip, Field, Empty } from "./ui/Kit.jsx";
+import { Card, Btn, Chip, Field, Empty, Fallo } from "./ui/Kit.jsx";
 import { useDatos } from "./ui/Panel.jsx";
 import { useAccion, inputEstilo, AccionConMotivo } from "./ui/Acciones.jsx";
 import { apiFetch } from "../api.js";
@@ -40,6 +40,11 @@ export function Credenciales({ user }) {
 
   return (
     <div style={{ display: "grid", gap: 12 }}>
+      {/* GOS-111 · Un fallo de carga se DICE. Antes se mostraba como
+          «no hay nada», y eso hace que alguien registre otra vez lo que
+          ya había registrado. */}
+      <Fallo error={mias.error || cat.error || porVencer.error} que="sus credenciales"
+             onRecargar={() => { mias.recargar(); cat.recargar(); porVencer.recargar(); }} />
       <Card>
         <strong>Mis credenciales profesionales</strong>
         <p style={{ margin: "6px 0 0", fontSize: 13, opacity: .75 }}>

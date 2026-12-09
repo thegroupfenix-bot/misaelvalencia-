@@ -20,7 +20,7 @@
 // vez de una transcripción.
 
 import React, { useState } from "react";
-import { Card, Btn, Chip, Field, Empty } from "./ui/Kit.jsx";
+import { Card, Btn, Chip, Field, Empty, Fallo } from "./ui/Kit.jsx";
 import { useDatos } from "./ui/Panel.jsx";
 import { useAccion, inputEstilo } from "./ui/Acciones.jsx";
 import { apiFetch } from "../api.js";
@@ -72,7 +72,11 @@ export function ActaDeRecibo() {
           {sinActa.length > 0 && <Chip tone="warn">{sinActa.length}</Chip>}
         </div>
         <div style={{ display: "grid", gap: 8, marginTop: 12 }}>
-          {sinActa.length === 0
+          {/* GOS-111 · El fallo se dice antes de concluir que no hay nada. */}
+          {pendientes.error
+            ? <Fallo error={pendientes.error} que="las entregas sin acta"
+                     onRecargar={pendientes.recargar} />
+            : sinActa.length === 0
             ? <Empty icon="○" title="Todo con acta"
                      hint="Cada entrega registrada tiene su acta. Es lo que defiende a GLV en un reclamo." />
             : sinActa.map(d => <Pendiente key={d.id} d={d} obrando={obrando} correr={correr} />)}
@@ -82,7 +86,10 @@ export function ActaDeRecibo() {
       <Card>
         <strong>Actas registradas</strong>
         <div style={{ display: "grid", gap: 6, marginTop: 12 }}>
-          {(actas.datos?.actas ?? []).length === 0
+          {actas.error
+            ? <Fallo error={actas.error} que="las actas registradas"
+                     onRecargar={actas.recargar} />
+            : (actas.datos?.actas ?? []).length === 0
             ? <Empty icon="○" title="Sin actas todavía" />
             : actas.datos.actas.map(a => (
                 <Registrada key={a.id} a={a} obrando={obrando} correr={correr} />

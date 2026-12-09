@@ -23,7 +23,7 @@
 // pantalla donde hay que volver a buscar el registro.
 
 import React, { useState } from "react";
-import { Card, Btn, Chip, Field, Empty } from "./ui/Kit.jsx";
+import { Card, Btn, Chip, Field, Empty, Fallo } from "./ui/Kit.jsx";
 import { useDatos, fmtFecha } from "./ui/Panel.jsx";
 import { useAccion, inputEstilo } from "./ui/Acciones.jsx";
 import { apiFetch } from "../api.js";
@@ -44,6 +44,12 @@ export function PendientesSst() {
   return (
     <>
       <Aviso />
+
+      {/* GOS-111 · Un fallo de carga se DICE. Antes se mostraba como
+          «no hay nada», y eso hace que alguien registre otra vez lo que
+          ya había registrado. */}
+      <Fallo error={furat.error || sinHallazgo.error || hallazgos.error} que="los pendientes de SST"
+             onRecargar={() => { furat.recargar(); sinHallazgo.recargar(); hallazgos.recargar(); }} />
 
       {/* ─── FURAT ──────────────────────────────────────────────────────── */}
       <Card>

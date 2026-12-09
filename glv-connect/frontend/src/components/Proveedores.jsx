@@ -20,7 +20,7 @@
 // rechaza, y un botón que falla enseña que el sistema falla.
 
 import React, { useState } from "react";
-import { Card, Btn, Chip, Field, Empty } from "./ui/Kit.jsx";
+import { Card, Btn, Chip, Field, Empty, Fallo } from "./ui/Kit.jsx";
 import { useDatos } from "./ui/Panel.jsx";
 import { useAccion, inputEstilo } from "./ui/Acciones.jsx";
 
@@ -48,6 +48,11 @@ export function Proveedores() {
 
   return (
     <div style={{ display: "grid", gap: 12 }}>
+      {/* GOS-111 · Un fallo de carga se DICE. Antes se mostraba como
+          «no hay nada», y eso hace que alguien registre otra vez lo que
+          ya había registrado. */}
+      <Fallo error={lista.error} que="los proveedores"
+             onRecargar={() => { lista.recargar(); }} />
       <Card>
         <strong>Proveedores</strong>
         <p style={{ margin: "6px 0 0", fontSize: 13, opacity: .75 }}>

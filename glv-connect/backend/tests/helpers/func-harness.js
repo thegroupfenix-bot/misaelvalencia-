@@ -53,6 +53,27 @@ const MOUNTS = {
   "/suppliers":            "suppliers",
   "/payroll":              "payroll",
   "/credentials":          "credentials",
+  // ─── GOS-111 · Las diez rutas que el arnés compartido no montaba ─────────
+  //
+  // `GET /receptions` respondía 500 el 100 % de las veces y NINGUNA prueba lo
+  // vio, porque este arnés —el que usan las pruebas de funcionalidad— no
+  // montaba esa ruta. Una ruta que no está montada en ningún arnés es una ruta
+  // que solo prueba el usuario.
+  //
+  // Se agregan las diez que estaban en `server.js` y no acá. No es trabajo
+  // perdido aunque todavía no haya pruebas para cada una: desde ahora,
+  // cualquier prueba nueva las alcanza sin tener que montar su propia
+  // aplicación, que es como se escriben arneses que divergen del sistema.
+  "/calendario":           "calendario",
+  "/cash-documents":       "cash-documents",
+  "/data-scope":           "data-scope",
+  "/firmas":               "firmas",
+  "/fx-declarations":      "fx-declarations",
+  "/operation-terms":      "operation-terms",
+  "/purchase-support":     "purchase-support",
+  "/receptions":           "receptions",
+  "/service-orders":       "service-orders",
+  "/withholdings":         "withholdings",
 };
 
 function makeApp() {

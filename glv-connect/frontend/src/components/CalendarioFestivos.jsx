@@ -20,7 +20,7 @@
 // acá para que nadie la haga de memoria.
 
 import React, { useState } from "react";
-import { Card, Btn, Chip, Field, Empty } from "./ui/Kit.jsx";
+import { Card, Btn, Chip, Field, Empty, Fallo } from "./ui/Kit.jsx";
 import { useDatos } from "./ui/Panel.jsx";
 import { useAccion, inputEstilo } from "./ui/Acciones.jsx";
 import { apiFetch } from "../api.js";
@@ -62,6 +62,11 @@ export function CalendarioFestivos() {
 
   return (
     <div style={{ display: "grid", gap: 12 }}>
+      {/* GOS-111 · Un fallo de carga se DICE. Antes se mostraba como
+          «no hay nada», y eso hace que alguien registre otra vez lo que
+          ya había registrado. */}
+      <Fallo error={cal.error || excepciones.error} que="el calendario"
+             onRecargar={() => { cal.recargar(); excepciones.recargar(); }} />
       <Card>
         <div style={{ display: "flex", justifyContent: "space-between",
                       alignItems: "center", gap: 10, flexWrap: "wrap" }}>

@@ -22,7 +22,7 @@
 // verificado y no lo está es peor que uno que se ve incierto.
 
 import React, { useState } from "react";
-import { Card, Btn, Chip, Field, Empty } from "./ui/Kit.jsx";
+import { Card, Btn, Chip, Field, Empty, Fallo } from "./ui/Kit.jsx";
 import { useDatos } from "./ui/Panel.jsx";
 import { useAccion, inputEstilo } from "./ui/Acciones.jsx";
 import { apiFetch } from "../api.js";
@@ -42,6 +42,11 @@ export function DeclaracionDeCambio() {
 
   return (
     <div style={{ display: "grid", gap: 12 }}>
+      {/* GOS-111 · Un fallo de carga se DICE. Antes se mostraba como
+          «no hay nada», y eso hace que alguien registre otra vez lo que
+          ya había registrado. */}
+      <Fallo error={cat.error || pend.error || todas.error} que="las declaraciones de cambio"
+             onRecargar={() => { cat.recargar(); pend.recargar(); todas.recargar(); }} />
       <Card>
         <strong>Declaración de cambio por exportación</strong>
         <p style={{ margin: "6px 0 0", fontSize: 13, opacity: .75 }}>
