@@ -147,6 +147,63 @@ test("un código viejo sin empresa no estorba a la serie nueva", () => {
     "la serie nueva arranca en 1 y el código viejo se queda como está");
 });
 
+// ─── 3bis · GOS-128 · LAS TRES SERIES DE ESTE CICLO ─────────────────────────
+//
+// POR QUÉ ESTAS TRES SE MIDEN SOBRE EL CONTADOR Y NO SOBRE LA RUTA
+//
+// La ruta ya está medida en `sst.test.js` y `client-reports.test.js`, que
+// comprueban el FORMATO del código que devuelve. Lo que esas pruebas no pueden
+// ver es si la serie de una empresa AVANZA con lo que emitió la otra: para eso
+// hace falta emitir en dos empresas, y cada uno de esos arneses tiene una sola.
+//
+// Acá se mide lo que de verdad decide la regla: que contar por empresa cuente.
+
+test("GOS-128 · la entrega al cliente separa la serie por empresa", () => {
+  // `client_deliveries` no tenía `organization_id`: la consulta reventaba con
+  // «no such column». Agregar la columna sin escribirla habría sido peor que no
+  // tenerla —el código diría `ENT-GLV-…` contando filas en nulo, o sea una
+  // serie compartida con cara de separada—, así que esto mide las dos mitades.
+  const co = ORG("GLV"), us = ORG("GLVUS");
+  const opCo = db.prepare(`INSERT INTO client_operations
+    (operation_code, client_name, organization_id) VALUES ('OPC-CONS-CO', 'Cliente CO', ?)`)
+    .run(co).lastInsertRowid;
+  const opUs = db.prepare(`INSERT INTO client_operations
+    (operation_code, client_name, organization_id) VALUES ('OPC-CONS-US', 'Cliente US', ?)`)
+    .run(us).lastInsertRowid;
+
+  const entrega = (codigo, op, org) => db.prepare(`INSERT INTO client_deliveries
+    (delivery_code, operation_id, organization_id) VALUES (?,?,?)`).run(codigo, op, org);
+
+  const siguiente = (org) => consecutivo.porPrefijoYAnio(
+    "ENT", "client_deliveries", "delivery_code", 5, { organizationId: org });
+
+  assert.equal(siguiente(co), "ENT-GLV-2026-00001");
+  entrega(siguiente(co), opCo, co);
+  entrega(siguiente(co), opCo, co);
+
+  assert.equal(siguiente(us), "ENT-GLVUS-2026-00001",
+    "Miami NO continúa la serie de Colombia");
+  entrega(siguiente(us), opUs, us);
+
+  assert.equal(siguiente(co), "ENT-GLV-2026-00003",
+    "la serie de Colombia no la movió lo que emitió Miami");
+});
+
+test("GOS-128 · el permiso de trabajo y la liquidación también", () => {
+  // Las otras dos del ciclo. Sus tablas YA tenían la columna, así que acá lo
+  // que se mide es el paso del parámetro, que es donde se olvida.
+  const co = ORG("GLV"), us = ORG("GLVUS");
+  const permiso = (org) => consecutivo.porPrefijoYAnio(
+    "PT", "sst_work_permits", "permit_number", 4, { organizationId: org });
+  const liquidacion = (org) => consecutivo.porPrefijoYAnio(
+    "LIQ", "tariff_settlements", "settlement_code", 4, { organizationId: org });
+
+  assert.equal(permiso(co), "PT-GLV-2026-0001");
+  assert.equal(permiso(us), "PT-GLVUS-2026-0001");
+  assert.equal(liquidacion(co), "LIQ-GLV-2026-0001");
+  assert.equal(liquidacion(us), "LIQ-GLVUS-2026-0001");
+});
+
 // ─── 4 · EL TRINQUETE DE LO QUE FALTA ───────────────────────────────────────
 
 test("las series que todavía no numeran por empresa están nombradas", () => {
@@ -180,13 +237,10 @@ test("las series que todavía no numeran por empresa están nombradas", () => {
     "services/agribusiness.js",
     "services/animalHealth.js",
     "services/authority.js",
-    "services/clientReports.js",
     "services/controlTower.js",
     "services/documentSupport.js",
     "services/entityCreate.js",
     "services/managementCore.js",
-    "services/occupationalSafety.js",
-    "services/portTariffs.js",
   ];
 
   const sinEmpresa = [];

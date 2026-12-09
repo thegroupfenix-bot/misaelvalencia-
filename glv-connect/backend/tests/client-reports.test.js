@@ -15,9 +15,17 @@ const db = require("../db/database");
 const cr = require("../services/clientReports");
 const router = require("../routes/clientReports");
 
+// GOS-128 · El usuario de prueba nace CON empresa, como nace en producción.
+// Sin `organization_id` el alcance falla cerrado y el consecutivo sale sin
+// empresa: el arnés era menos realista que el sistema, y por eso la prueba
+// del consecutivo no estaba midiendo el camino que la gente recorre.
 function seedUser(username, role) {
-  db.prepare(`INSERT OR IGNORE INTO users (username,password,role,name,email,active)
-              VALUES (?,'x',?,?,?,1)`).run(username, role, username, `${username}@t.local`);
+  const org = db.prepare("SELECT id FROM organizations WHERE code = 'GLV'").get().id;
+  db.prepare(`INSERT OR IGNORE INTO users
+                (username,password,role,name,email,active,organization_id)
+              VALUES (?,'x',?,?,?,1,?)`).run(username, role, username, `${username}@t.local`, org);
+  db.prepare("UPDATE users SET organization_id = ? WHERE username = ? AND organization_id IS NULL")
+    .run(org, username);
   return db.prepare("SELECT id FROM users WHERE username = ?").get(username).id;
 }
 const ADMIN_ID = seedUser("cr_admin", "SUPER_ADMIN");
@@ -242,7 +250,11 @@ test("sin pesos no se inventa una merma", async () => {
 
 test("la operación nace con consecutivo del año", async () => {
   const o = await call("POST", "/client-reports/operations", ADMIN, { client_name: "Consecutivo SA" });
-  assert.match(o.body.operation_code, /^OPC-\d{4}-\d{5}$/);
+  // GOS-126 · El código lleva la EMPRESA —`PT-GLV-2026-0001`— porque dos
+  // empresas del grupo no comparten numeración, y el código dice cuál lo
+  // emitió sin tener que ir a buscar la fila.
+  assert.match(o.body.operation_code, /^OPC-[A-Z]+-\d{4}-\d{5}$/,
+    `el consecutivo tiene que llevar la empresa: ${o.body.operation_code}`);
 });
 
 test("la operación trae los reportes que le corresponden", async () => {
@@ -325,7 +337,8 @@ test("se entrega lo que sí es visible y queda registrado", async () => {
   const r = await call("POST", `/client-reports/operations/${o.body.id}/deliveries`, ADMIN,
     { document_ids: [d.body.id], channel: "CORREO", recipient: "cliente@ejemplo.com" });
   assert.equal(r.status, 200);
-  assert.match(r.body.delivery_code, /^ENT-\d{4}-\d{5}$/);
+  assert.match(r.body.delivery_code, /^ENT-[A-Z]+-\d{4}-\d{5}$/,
+    `el consecutivo tiene que llevar la empresa: ${r.body.delivery_code}`);
   const row = db.prepare("SELECT status, channel FROM client_deliveries WHERE id = ?").get(r.body.id);
   assert.equal(row.status, "ENVIADA");
   assert.equal(row.channel, "CORREO");

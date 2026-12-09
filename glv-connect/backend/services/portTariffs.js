@@ -373,8 +373,10 @@ function compareTerminals({ portCode, needed = null }) {
 // Era el reloj del proceso, que en producción es UTC: el 31 de diciembre
 // después de las 19:00 de Bogotá da el año siguiente, el consecutivo sale en la
 // serie entrante y la serie que cierra queda con un hueco.
-function nextCode(prefix, table, column) {
-  return consecutivo.porPrefijoYAnio(prefix, table, column, 4);
+// GOS-126 · `organizationId` opcional: dos empresas del grupo no comparten
+// numeración. Lo pasa el llamador, que es quien sabe de quién es la petición.
+function nextCode(prefix, table, column, organizationId = null) {
+  return consecutivo.porPrefijoYAnio(prefix, table, column, 4, { organizationId });
 }
 
 module.exports = {

@@ -234,9 +234,12 @@ router.post("/hazards", requirePerm(M, "CREAR"), (req, res) => {
     if (!b.hazard_desc) return bad(res, "HAZARD_DESC_REQUIRED");
     const calc = (b.nd != null && b.ne != null && b.nc != null)
       ? sst.gtc45({ nd: b.nd, ne: b.ne, nc: b.nc }) : null;
-    const code = b.code || sst.nextCode("PEL", "sst_hazards", "code");
     const alc = alcance(req, res);
     if (!alc) return;
+    // GOS-126 · El consecutivo se pide DESPUÉS de resolver el alcance: la
+    // serie es por empresa, así que necesita saber de cuál. Mi primera
+    // versión lo pedía antes y usaba una variable que no existía todavía.
+    const code = b.code || sst.nextCode("PEL", "sst_hazards", "code", alc.organizationId ?? null);
     const info = db.prepare(`INSERT INTO sst_hazards
       (code, process_id, activity, routine, hazard_class, hazard_desc, effects,
        existing_source, existing_medium, existing_person, nd, ne, np, nc, nr,
@@ -284,9 +287,12 @@ router.post("/permits", requirePerm(M, "APROBAR"), (req, res) => {
     const b = req.body || {};
     const errors = sst.validatePermit(b);
     if (errors.length) return bad(res, "PERMIT_INVALID", { errors });
-    const number = sst.nextCode("PT", "sst_work_permits", "permit_number");
     const alc = alcance(req, res);
     if (!alc) return;
+    // GOS-126 · El consecutivo se pide DESPUÉS de resolver el alcance: la
+    // serie es por empresa, así que necesita saber de cuál. Mi primera
+    // versión lo pedía antes y usaba una variable que no existía todavía.
+    const number = sst.nextCode("PT", "sst_work_permits", "permit_number", alc.organizationId ?? null);
     const info = db.prepare(`INSERT INTO sst_work_permits
       (permit_number, permit_type, task, location, height_meters, atmosphere_o2,
        atmosphere_lel, atmosphere_h2s, atmosphere_co, atmosphere_at, hot_work_guard,
@@ -376,11 +382,17 @@ router.get("/inspections", requirePerm(M, "VER"), (req, res) => {
 router.post("/inspections", requirePerm(M, "CREAR"), (req, res) => {
   try {
     const b = req.body || {};
-    const code = sst.nextCode("INS", "sst_inspections", "inspection_code");
+    // GOS-126 · El alcance se resuelve FUERA de la transacción y antes de pedir
+    // el consecutivo: la serie es por empresa, así que necesita saber de cuál.
+    // Estaba dentro del `db.transaction`, que además es el sitio equivocado
+    // para responder un 403 —la respuesta se manda desde dentro de una
+    // transacción abierta—.
+    const alc = alcance(req, res);
+    if (!alc) return;
+    const code = sst.nextCode("INS", "sst_inspections", "inspection_code",
+                              alc.organizationId ?? null);
     const items = Array.isArray(b.items) ? b.items : [];
     const id = db.transaction(() => {
-      const alc = alcance(req, res);
-      if (!alc) return;
       const r = db.prepare(`INSERT INTO sst_inspections
         (inspection_code, inspection_type, process_id, location, inspector_id, summary, organization_id)
         VALUES (?,?,?,?,?,?,?)`).run(code, b.inspection_type || "GENERAL", b.process_id ?? null,
@@ -422,10 +434,13 @@ router.post("/ppe", requirePerm(M, "CREAR"), (req, res) => {
     const items = Array.isArray(b.items) ? b.items : [];
     if (!items.length) return bad(res, "ITEMS_REQUIRED");
     if (pii.bloqueaSinCifrado(res, "la entrega de dotación a una persona")) return;
-    const code = sst.nextCode("EPP", "sst_ppe_deliveries", "delivery_code");
     const c = cifrarPara("sst_ppe_deliveries", b);
     const alc = alcance(req, res);
     if (!alc) return;
+    // GOS-126 · El consecutivo se pide DESPUÉS de resolver el alcance: la
+    // serie es por empresa, así que necesita saber de cuál. Mi primera
+    // versión lo pedía antes y usaba una variable que no existía todavía.
+    const code = sst.nextCode("EPP", "sst_ppe_deliveries", "delivery_code", alc.organizationId ?? null);
     const info = db.prepare(`INSERT INTO sst_ppe_deliveries
       (delivery_code, person_name, person_document, position, process_id, delivered_by, reason, items_json, organization_id)
       VALUES (?,?,?,?,?,?,?,?,?)`).run(code, c.person_name, c.person_document,
@@ -472,10 +487,13 @@ router.post("/incidents", requirePerm(M, "CREAR"), (req, res) => {
       return bad(res, "INVALID_INCIDENT_TYPE", { valid: TYPES });
     }
     if (pii.bloqueaSinCifrado(res, "un accidente de trabajo con la persona lesionada")) return;
-    const code = sst.nextCode("ACC", "sst_incidents", "incident_code");
     const c = cifrarPara("sst_incidents", b);
     const alc = alcance(req, res);
     if (!alc) return;
+    // GOS-126 · El consecutivo se pide DESPUÉS de resolver el alcance: la
+    // serie es por empresa, así que necesita saber de cuál. Mi primera
+    // versión lo pedía antes y usaba una variable que no existía todavía.
+    const code = sst.nextCode("ACC", "sst_incidents", "incident_code", alc.organizationId ?? null);
     const info = db.prepare(`INSERT INTO sst_incidents
       (incident_code, incident_type, occurred_at, process_id, location, person_name,
        person_document, position, description, injury_type, body_part, witnesses,
@@ -646,10 +664,13 @@ router.post("/medical-exams", requirePerm(M, "CREAR"), (req, res) => {
         detail: "El diagnóstico es dato sensible y queda en custodia del médico, no en el sistema." });
     }
     if (pii.bloqueaSinCifrado(res, "un examen médico ocupacional")) return;
-    const code = sst.nextCode("EMO", "sst_medical_exams", "exam_code");
     const c = cifrarPara("sst_medical_exams", b);
     const alc = alcance(req, res);
     if (!alc) return;
+    // GOS-126 · El consecutivo se pide DESPUÉS de resolver el alcance: la
+    // serie es por empresa, así que necesita saber de cuál. Mi primera
+    // versión lo pedía antes y usaba una variable que no existía todavía.
+    const code = sst.nextCode("EMO", "sst_medical_exams", "exam_code", alc.organizationId ?? null);
     const info = db.prepare(`INSERT INTO sst_medical_exams
       (exam_code, person_name, person_document, position, exam_type, performed_at,
        valid_until, provider, aptitude, restrictions, recommendations, created_by, organization_id)

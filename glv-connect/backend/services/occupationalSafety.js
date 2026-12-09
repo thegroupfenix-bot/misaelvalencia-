@@ -416,8 +416,12 @@ function upcomingExpirations(days = 30, user = null) {
 // GOS-52 lo arregló en `animalHealth` y el arreglo llegó a una de once copias.
 // El ancho y la serie se conservan tal cual: cambiarlos cambiaría códigos que
 // ya están impresos en documentos.
-function nextCode(prefix, table, column) {
-  return consecutivo.porPrefijoYAnio(prefix, table, column, 4);
+// GOS-126 · `organizationId` opcional: dos empresas del grupo no comparten
+// numeración. El llamador lo pasa porque es quien sabe de quién es la petición;
+// este módulo no sabe quién pregunta, y adivinarlo sería magia que después
+// nadie puede explicar. Sin empresa, la serie queda como estaba.
+function nextCode(prefix, table, column, organizationId = null) {
+  return consecutivo.porPrefijoYAnio(prefix, table, column, 4, { organizationId });
 }
 
 // ─── Firma electrónica ───────────────────────────────────────────────────────

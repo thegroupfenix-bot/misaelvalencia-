@@ -96,6 +96,29 @@ const TABLAS = [
   // documentos que el cliente ve y las entregas que se le hacen, así que
   // acotarla acota las dos.
   "client_operations",
+  // ─── GOS-128 · La entrega al cliente ──────────────────────────────────────
+  //
+  // El comentario de GOS-71 decía que acotar la operación acotaba también sus
+  // entregas, y para LEER es cierto: la entrega se busca siempre por su
+  // operación, que sí está acotada.
+  //
+  // Lo que ese razonamiento no cubría es el CONSECUTIVO. `ENT-…` se numera por
+  // empresa desde GOS-126, y numerar por empresa es contar las filas de esa
+  // empresa: sin columna no hay nada que contar y la consulta reventaba con
+  // «no such column: organization_id». Dos empresas del grupo compartirían la
+  // numeración de sus entregas, que es justo lo que GOS-126 existe para evitar.
+  //
+  // El relleno sale del PADRE, que es NOT NULL acá —toda entrega pertenece a
+  // una operación—, con quien la envió como segundo origen por si alguna fila
+  // vieja quedó apuntando a una operación sin empresa.
+  //
+  // NO se registra en `ORG_SCOPED`, y no es un olvido: para leer, una entrega
+  // se alcanza SIEMPRE a través de su operación, que ya está acotada, así que
+  // exigir el filtro otra vez sería escribir dos veces el mismo hecho. La
+  // columna no queda escrita y sin leer —el defecto de GOS-83—: la lee el
+  // contador del consecutivo, que es para lo que existe.
+  { tabla: "client_deliveries",
+    origen: t => [PORPADRE(t, "client_operations", "operation_id"), PORQUIEN(t, "sent_by")] },
   // GOS-72 · El despacho terrestre y la liquidación de tarifa portuaria.
   //
   // `ct_dispatches` sí recibe `operation_id` en el alta, pero es OPCIONAL: el

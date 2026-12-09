@@ -220,7 +220,11 @@ test("un permiso válido se emite con consecutivo", async () => {
     task: "Inspección de arrume", height_meters: 4, rescue_plan: "Brigada",
     valid_from: "2026-12-06 08:00", valid_until: "2026-12-06 17:00" });
   assert.equal(r.status, 200);
-  assert.match(r.body.permit_number, /^PT-\d{4}-\d{4}$/);
+  // GOS-126 · El código lleva la EMPRESA —`PT-GLV-2026-0001`— porque dos
+  // empresas del grupo no comparten numeración, y el código dice cuál lo
+  // emitió sin tener que ir a buscar la fila.
+  assert.match(r.body.permit_number, /^PT-[A-Z]+-\d{4}-\d{4}$/,
+    `el consecutivo tiene que llevar la empresa: ${r.body.permit_number}`);
 });
 
 test("un permiso cerrado no se cierra dos veces", async () => {

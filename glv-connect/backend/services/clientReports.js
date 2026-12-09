@@ -147,8 +147,10 @@ function operationSummary(operationId, userId = null) {
 // GOS-52 lo arregló en `animalHealth` y el arreglo llegó a una de once copias.
 // El ancho y la serie se conservan tal cual: cambiarlos cambiaría códigos que
 // ya están impresos en documentos.
-function nextCode(prefix, table, column) {
-  return consecutivo.porPrefijoYAnio(prefix, table, column, 5);
+// GOS-126 · `organizationId` opcional: dos empresas del grupo no comparten
+// numeración. Lo pasa el llamador, que es quien sabe de quién es la petición.
+function nextCode(prefix, table, column, organizationId = null) {
+  return consecutivo.porPrefijoYAnio(prefix, table, column, 5, { organizationId });
 }
 
 module.exports = {

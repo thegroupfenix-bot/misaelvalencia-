@@ -264,7 +264,7 @@ router.post("/settlements", requirePerm(M, "CREAR"), (req, res) => {
       events: b.events || {}, services: b.services || null });
     if (!r.ok) return res.status(r.error === "TARIFF_NOT_FOUND" ? 404 : 400).json({ ok: false, ...r });
 
-    const code = pt.nextCode("LIQ", "tariff_settlements", "settlement_code");
+    const code = pt.nextCode("LIQ", "tariff_settlements", "settlement_code", organizacionDe(req));
     const id = db.transaction(() => {
       const ins = db.prepare(`INSERT INTO tariff_settlements
         (settlement_code, tariff_id, client_name, operation_ref, product, lot_ref,

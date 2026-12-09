@@ -162,7 +162,7 @@ router.post("/operations", requirePerm(M, "CREAR"), (req, res) => {
     if (!b.client_name) return bad(res, "CLIENT_NAME_REQUIRED");
     if (b.cargo_type && !cr.CARGO_TYPES.includes(b.cargo_type)) return bad(res, "INVALID_CARGO_TYPE");
     if (b.operation_type && !cr.OPERATION_TYPES.includes(b.operation_type)) return bad(res, "INVALID_OPERATION_TYPE");
-    const code = cr.nextCode("OPC", "client_operations", "operation_code");
+    const code = cr.nextCode("OPC", "client_operations", "operation_code", organizacionDe(req));
     const info = db.prepare(`INSERT INTO client_operations
       (operation_code, profile_id, client_name, cargo_type, operation_type, vessel_name,
        voyage_ref, bl_reference, product, declared_kg, received_kg, delivered_kg,
@@ -285,12 +285,18 @@ router.post("/operations/:id/deliveries", requirePerm(M, "EXPORTAR"), (req, res)
       return res.status(409).json({ ok: false, error: "DOCUMENTS_NOT_VISIBLE", documents: hidden,
         detail: "Hay documentos marcados como internos." });
     }
-    const code = cr.nextCode("ENT", "client_deliveries", "delivery_code");
+    // GOS-128 · La empresa se escribe Y se cuenta. Contar por una columna que
+    // nadie llena sería contar filas en nulo: el código diría `ENT-GLV-…` y la
+    // serie seguiría siendo una sola para las tres empresas, o sea el defecto
+    // con mejor apariencia.
+    const empresa = organizacionDe(req);
+    const code = cr.nextCode("ENT", "client_deliveries", "delivery_code", empresa);
     const info = db.prepare(`INSERT INTO client_deliveries
       (delivery_code, operation_id, report_code, channel, recipient, document_ids,
-       sent_at, sent_by, status) VALUES (?,?,?,?,?,?,datetime('now'),?,'ENVIADA')`).run(
+       sent_at, sent_by, status, organization_id)
+      VALUES (?,?,?,?,?,?,datetime('now'),?,'ENVIADA',?)`).run(
       code, o.id, b.report_code ?? null, b.channel || "PORTAL", b.recipient ?? null,
-      JSON.stringify(docs), req.user.id);
+      JSON.stringify(docs), req.user.id, empresa);
     audit(req, "CLIENT_DELIVERY", "client_delivery", info.lastInsertRowid,
       { code, client: o.client_name, documents: docs.length });
     return ok(res, { id: info.lastInsertRowid, delivery_code: code });
