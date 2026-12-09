@@ -516,7 +516,7 @@ sedes de la proforma.
 | 3 | Motor de documentos con plantillas por entidad y zona | es la base de todo lo demás | **parcial** · `doc_templates` existe con 14 plantillas, copias, áreas, retención y firmantes; lo que NO hay es diseño corporativo por empresa —`legal_entities` no tiene logo ni colores— ni variante por zona | 32 |
 | 4 | Adjuntos con huella, tipo verificado y auditoría | lo pidió explícitamente | **parcial** · `dsc_attachments` y `cj_attachments` guardan `sha256`, tipo y tamaño; los otros módulos no tienen adjuntos | 16 |
 | 5 | Recibo de caja y comprobante de egreso | el dinero entra y sale documentado | **hecho** · `services/cashDocuments.js`, 17 rutas, los cuatro soportes | 14 |
-| 6 | Remisión y acta de recibo | es la defensa en un reclamo de peso o calidad | **mitad** · el ACTA está hecha (`services/receptions.js`, 6 rutas); la REMISIÓN no existe: ninguna tabla ni ruta la nombra | 12 |
+| 6 | Remisión y acta de recibo | es la defensa en un reclamo de peso o calidad | **hecho** · acta (`services/receptions.js`) y remisión (`services/remissions.js`, GOS-123), con el acta comparando contra la remisión | 12 |
 | 7 | Orden de servicio | compras tiene orden de compra; los servicios no | **hecho** · `services/serviceOrders.js`, 11 rutas | 10 |
 | 8 | Certificados de retención | una semana de trabajo manual al año | **hecho** · `rt_withholdings`, 10 rutas | 12 |
 | 9 | Transmisión al proveedor tecnológico por API | sin contrato no se puede cerrar | **bloqueado** · falta saber QUÉ proveedor | 24 |
@@ -526,9 +526,11 @@ sedes de la proforma.
 
 ### Lo que queda de verdad, en orden
 
-1. **La remisión** (mitad del 6). Es el documento que viaja CON la carga, y hoy
-   el acta de recibo se compara contra el despacho porque no hay remisión que
-   comparar. Es la pieza más pequeña de las que faltan y la que más se usa.
+1. ~~La remisión~~ **HECHA en GOS-123.** Y era más que un documento que faltaba:
+   el acta de recibo comparaba lo recibido contra lo **planeado**, así que el
+   faltante que se le reclamaba al transportador se medía contra una cifra que
+   nadie le entregó. Ahora el acta compara contra la remisión, y cuando no hay
+   remisión lo **dice**.
 2. **El diseño corporativo por empresa y zona** (resto del 3). La respuesta del
    dueño sobre papelería por sede depende de esto.
 3. **Los adjuntos en los demás módulos** (resto del 4).

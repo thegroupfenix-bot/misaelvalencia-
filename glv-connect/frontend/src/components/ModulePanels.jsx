@@ -24,6 +24,8 @@ import { Credenciales } from "./Credenciales.jsx";
 import { ListaDeVerificacion } from "./ListaDeVerificacion.jsx";
 import { CalendarioFestivos } from "./CalendarioFestivos.jsx";
 import { ActaDeRecibo } from "./ActaDeRecibo.jsx";
+// GOS-123 · La remisión: el documento que viaja CON la carga.
+import { Remision } from "./Remision.jsx";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ARIADNA — Centro de Operación
@@ -932,6 +934,12 @@ export function ControlTowerPanel() {
           del faltante existía, pero no había dónde registrar CUÁNTO LLEGÓ, así
           que el número que decide quién paga lo restaba una persona de cabeza.
           Y una entrega sin acta es una entrega que no se puede defender. */}
+      {/* GOS-123 · La remisión va JUNTO al acta y antes de la lista de
+          despachos, porque son las dos mitades de la misma pregunta: qué salió
+          y qué llegó. El acta se compara contra la remisión; sin remisión se
+          compara contra lo PLANEADO, que no es lo que se entregó. */}
+      <Remision />
+
       <ActaDeRecibo />
 
       <Cifras items={[

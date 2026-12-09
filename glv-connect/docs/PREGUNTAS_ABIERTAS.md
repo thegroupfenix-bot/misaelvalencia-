@@ -695,3 +695,23 @@ Las tres salidas posibles, y la diferencia es suya de decidir:
 Mi recomendación es la **primera**: alguien tiene que responder por ese trabajo,
 y una bandeja sin dueño es donde las cosas se quedan. Pero no la aplico sin que
 usted lo diga, porque significa cargarle trabajo a una persona concreta.
+
+### E8. ¿Emitir la remisión es obligatorio antes de que salga el camión?
+
+La remisión ya existe (GOS-123) y arregló algo que costaba plata: el acta de
+recibo comparaba lo recibido contra lo **planeado**, así que un despacho
+planeado en 32.000 kg que cargó 31.400 y entregó 31.400 producía un faltante de
+600 kg reclamado a un transportador que entregó todo lo que recibió. Y al revés:
+un faltante real de 600 podía aparecer como un sobrante de 1.400.
+
+Ahora el acta compara contra la remisión. **Lo que no decidí:** si emitirla es
+obligatorio antes de despachar.
+
+Hoy **no bloquea**: si el despacho sale sin remisión, el acta se compara contra
+el plan y lo **dice** —en la respuesta y en la pantalla— nombrando que un
+faltante medido contra un plan es más débil. No lo bloqueé porque hay cargas que
+salen con la remisión del cliente y no de GLV, y eso es su operación, no una
+decisión técnica.
+
+Si la respuesta es que siempre debe haber remisión de GLV, el sistema impide
+registrar el acta sin ella.

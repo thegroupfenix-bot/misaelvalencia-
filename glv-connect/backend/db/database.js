@@ -3989,6 +3989,12 @@ require("./schema/credentials")(db, safeAlter);
 // GOS-66 · El acta de recibo. Va DESPUÉS de `tenancy` por su columna de
 // organización, y después de `controlTower` por la llave a `ct_dispatches`.
 require("./schema/receptions")(db, safeAlter);
+// ─── GOS-123 · La remisión: el documento que viaja CON la carga ─────────────
+// Va DESPUÉS de `receptions` porque le agrega dos columnas a `ct_receptions`, y
+// después de `controlTower` por la llave a `ct_dispatches`. El motivo de que la
+// remisión exista —el acta comparaba contra lo PLANEADO y no contra lo
+// entregado— está en el propio archivo de esquema.
+require("./schema/remissions")(db, safeAlter);
 // GOS-67 · Órdenes de servicio. Después de `tenancy` por su columna de
 // organización.
 require("./schema/serviceOrders")(db, safeAlter);

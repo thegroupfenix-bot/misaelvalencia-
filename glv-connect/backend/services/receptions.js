@@ -172,20 +172,29 @@ function registrar(datos, user) {
   }
 
   // ─── La diferencia, calculada y no tecleada ───────────────────────────────
-  const dif = diferencia(d, unidades.value, kilos.value);
+  //
+  // GOS-123 · Contra la REMISIÓN si el despacho tiene una viva, que es el papel
+  // que dice qué se entregó. Sin remisión, contra el plan, y el acta lo dice.
+  const remision = require("./remissions").vivaDeDespacho(d.id, user);
+  const dif = diferencia(d, unidades.value, kilos.value, remision);
 
   const code = consecutivo.porPrefijoYAnio(
     "ACT", "ct_receptions", "reception_code", 5);
 
   const info = db.prepare(`INSERT INTO ct_receptions
     (reception_code, dispatch_id, received_at, place, received_units, received_kg,
-     receiver_name, receiver_document, observations, organization_id, created_by)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(
+     receiver_name, receiver_document, observations, organization_id, created_by,
+     remission_id, compared_against)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
     code, d.id, cuando, lugar.value, unidades.value, kilos.value,
     b.receiver_name ? String(b.receiver_name).trim() : null,
     b.receiver_document ? String(b.receiver_document).trim() : null,
     b.observations ? String(b.observations).trim() : null,
-    alc.organizationId ?? null, user?.id ?? null);
+    alc.organizationId ?? null, user?.id ?? null,
+    // Se GUARDA contra qué se comparó, no se vuelve a deducir al leer: si la
+    // remisión se anula mañana, el acta tiene que seguir diciendo la cifra
+    // contra la que se levantó.
+    remision ? remision.id : null, dif.comparado_contra);
 
   const salida = { ok: true, id: info.lastInsertRowid, reception_code: code,
                    dispatch_code: d.dispatch_code, place: lugar.value,
@@ -310,26 +319,86 @@ function registrar(datos, user) {
 // Se calcula sobre la medida que corresponda, y las dos se informan cuando las
 // dos existen: el peso sirve de contraste de un conteo y al revés. Lo que
 // decide si hay novedad es la medida de la carga.
-function diferencia(d, recibidasUnidades, recibidosKg) {
-  const contada = d.cargo_measure === "UNIDADES";
+// ─── GOS-123 · CONTRA QUÉ SE COMPARA LO RECIBIDO ───────────────────────────
+//
+// Esto comparaba contra `planned_kg` / `planned_units`: lo PLANEADO. Y lo
+// planeado no es lo que salió.
+//
+// Un despacho se planea con 32.000 kg, la báscula da 31.400 —el camión no cargó
+// más— y llegan 31.400. Contra el plan eso es un faltante de 600 kg que se le
+// reclama al transportador, y el transportador entregó exactamente lo que
+// recibió. Al revés también: se planean 30.000, se cargan 32.000 y llegan
+// 31.400; contra el plan SOBRAN 1.400 y lo que hay es un faltante de 600 que
+// nadie ve.
+//
+// Así que cuando el despacho tiene REMISIÓN viva se compara contra ella, que es
+// el papel que dice qué se entregó. Sin remisión se sigue comparando contra el
+// plan —no hay otra cosa— y el acta lo DICE en `compared_against`, porque un
+// reclamo contra un plan es un reclamo más débil y quien lo presente tiene que
+// saberlo.
+//
+// `rem` es la remisión o nulo. No se le pide al llamador que elija: la función
+// usa la remisión si la hay, que es la única respuesta correcta.
+function baseDeComparacion(d, rem) {
+  if (rem) {
+    return { contra: "REMISION", remission_id: rem.id,
+             remission_code: rem.remission_code,
+             units: rem.units, kg: rem.net_kg,
+             fuente_cantidad: rem.quantity_source };
+  }
+  return { contra: "PLAN", remission_id: null, remission_code: null,
+           units: d.planned_units ?? null, kg: d.planned_kg ?? null,
+           fuente_cantidad: "PLAN" };
+}
 
-  const difUnidades = (d.planned_units != null && recibidasUnidades != null)
-    ? Number(d.planned_units) - Number(recibidasUnidades) : null;
+// La remisión CONTRA LA QUE SE COMPARÓ el acta, leída de la propia acta y no
+// de la remisión viva de hoy.
+//
+// La diferencia importa: si la remisión se anuló y se emitió otra después, el
+// acta tiene que seguir diciendo la cifra contra la que se levantó. Un acta que
+// cambia de número porque alguien reemitió el papel no sirve en un reclamo.
+function remisionDelActa(acta, user) {
+  if (!acta?.remission_id) return null;
+  const f = filtroDe(user);
+  return db.prepare(
+    `SELECT * FROM ct_remissions WHERE id = ? AND ${f.sql}`)
+    .get(acta.remission_id, ...f.params) || null;
+}
+
+function diferencia(d, recibidasUnidades, recibidosKg, rem = null) {
+  const contada = d.cargo_measure === "UNIDADES";
+  const base = baseDeComparacion(d, rem);
+
+  const difUnidades = (base.units != null && recibidasUnidades != null)
+    ? Number(base.units) - Number(recibidasUnidades) : null;
   // El peso se resta con cuidado de decimales: `planned_kg` y lo recibido son
   // columnas REAL, y 1000.1 - 999.9 en punto flotante no da 0.2 exacto. Se
   // redondea a tres decimales, que es el gramo.
-  const difKg = (d.planned_kg != null && recibidosKg != null)
-    ? Number((Number(d.planned_kg) - Number(recibidosKg)).toFixed(3)) : null;
+  const difKg = (base.kg != null && recibidosKg != null)
+    ? Number((Number(base.kg) - Number(recibidosKg)).toFixed(3)) : null;
 
   const laQueManda = contada ? difUnidades : difKg;
   const hay = laQueManda != null && laQueManda !== 0;
 
   return {
     medida: d.cargo_measure,
-    despachado_unidades: d.planned_units ?? null,
+    // Contra qué se comparó, y de dónde salió esa cantidad. Las dos cosas
+    // viajan con el acta: son lo que decide si el reclamo se sostiene.
+    comparado_contra: base.contra,
+    remission_id: base.remission_id,
+    remission_code: base.remission_code,
+    fuente_de_la_cantidad: base.fuente_cantidad,
+    ...(base.contra === "PLAN"
+      ? { aviso_comparacion:
+            "No hay remisión de este despacho, así que lo recibido se comparó " +
+            "contra lo PLANEADO. Un faltante medido contra un plan no prueba " +
+            "que el transportador haya entregado menos de lo que se le dio: " +
+            "emita la remisión antes de que salga el camión." }
+      : {}),
+    despachado_unidades: base.units,
     recibido_unidades: recibidasUnidades,
     diferencia_unidades: difUnidades,
-    despachado_kg: d.planned_kg ?? null,
+    despachado_kg: base.kg,
     recibido_kg: recibidosKg,
     diferencia_kg: difKg,
     hay_diferencia: hay,
@@ -397,7 +466,8 @@ function corregir(id, datos, user) {
   const d = db.prepare(
     `SELECT * FROM ct_dispatches WHERE id = ? AND ${f.sql}`)
     .get(r.dispatch_id, ...f.params);
-  const dif = diferencia(d, despues.received_units, despues.received_kg);
+  const dif = diferencia(d, despues.received_units, despues.received_kg,
+                         remisionDelActa(r, user));
 
   return { ok: true, id, reception_code: r.reception_code, ...dif,
     // LA NOVEDAD NO SE REESCRIBE SOLA, Y ESO ES A PROPÓSITO
@@ -427,7 +497,8 @@ function deDespacho(dispatchId, user) {
   const d = db.prepare(
     `SELECT * FROM ct_dispatches WHERE id = ? AND ${f.sql}`)
     .get(dispatchId, ...f.params);
-  return { ...r, ...diferencia(d, r.received_units, r.received_kg) };
+  return { ...r, ...diferencia(d, r.received_units, r.received_kg,
+                              remisionDelActa(r, user)) };
 }
 
 // Los despachos ENTREGADOS que no tienen acta. Es la pregunta de quien tiene que
@@ -520,7 +591,8 @@ function listar({ desde = null, hasta = null, place = null, limit = 100 } = {}, 
     WHERE ${sqlAlcance}${y}
     ORDER BY r.received_at DESC LIMIT ${tope}`)
     .all(...argsAlcance, ...args)
-    .map(r => ({ ...r, ...diferencia(r, r.received_units, r.received_kg) }));
+    .map(r => ({ ...r, ...diferencia(r, r.received_units, r.received_kg,
+                                     remisionDelActa(r, user)) }));
 }
 
 module.exports = { LUGARES, registrar, corregir, deDespacho, sinActa, listar,

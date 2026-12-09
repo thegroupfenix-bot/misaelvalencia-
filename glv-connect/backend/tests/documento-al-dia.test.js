@@ -102,14 +102,21 @@ const SONDAS_ORDEN = [
     existe: () => fs.existsSync(path.join(RAIZ, "services", "withholdings.js")) },
   { fila: "Declaración de cambio por exportación", hecho: true,
     existe: () => fs.existsSync(path.join(RAIZ, "services", "fxDeclarations.js")) },
-  // Y la que de verdad falta. Si alguien la construye y no actualiza la tabla,
-  // esta prueba lo dice: es la única fila de las que faltan que se puede medir
-  // con una sonda, porque las otras tres son «parcial» y eso no lo comprueba
-  // una expresión regular.
-  { fila: "Remisión y acta de recibo", hecho: false,
-    existe: () => /remision|REMISION/.test(
-      fs.readdirSync(path.join(RAIZ, "services"))
-        .map(f => f).join(",")) },
+  // GOS-123 · Esta fila pasó de «mitad» a «hecho» cuando se construyó la
+  // remisión, y la sonda se corrigió con ella. ERA UNA SONDA VACUA: buscaba
+  // «remision» en los NOMBRES de los archivos de `services/`, y el archivo se
+  // llama `remissions.js` —plural en inglés— así que no casaba nunca.
+  //
+  // Lo descubrí midiendo: borré el servicio a propósito y la prueba siguió
+  // pasando. Con `hecho: false` y una sonda que nunca encuentra nada, las dos
+  // mitades de la comprobación se anulaban entre sí.
+  //
+  // Es la tercera prueba vacua de este proyecto, y las tres se vieron igual:
+  // deshaciendo el arreglo y comprobando que la prueba vuelve a fallar. Una
+  // prueba que no se mide al revés no se sabe si mide.
+  { fila: "Remisión y acta de recibo", hecho: true,
+    existe: () => fs.existsSync(path.join(RAIZ, "services", "remissions.js")) &&
+                  fs.existsSync(path.join(RAIZ, "services", "receptions.js")) },
 ];
 
 // La celda de estado de la tabla del orden: la cuarta columna.
