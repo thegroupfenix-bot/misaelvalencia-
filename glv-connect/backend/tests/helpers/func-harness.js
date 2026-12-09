@@ -286,9 +286,29 @@ function client(base) {
       ...(body !== undefined && !["GET", "HEAD"].includes(method)
             ? { body: raw ? body : JSON.stringify(body) } : {}),
     });
+    // GOS-142 · El TEXTO se lee primero y de ahí se intenta el JSON.
+    //
+    // Antes era `await res.json()` directo, y una respuesta que no es JSON
+    // —un CSV, por ejemplo— devolvía `body: null`: la prueba no podía ver el
+    // contenido y no había forma de comprobar un archivo exportado. Leer el
+    // texto no cuesta nada y sirve para las dos cosas.
+    // Se leen los BYTES y de ahí el texto.
+    //
+    // GOS-142 · `res.text()` de fetch QUITA el BOM —lo hace el decodificador
+    // de texto del estándar— así que una prueba que lo busque en el texto no lo
+    // encuentra NUNCA, aunque esté en el cable. Lo medí: los bytes son
+    // `ef bb bf 69 64` y el texto empieza en «id».
+    //
+    // Mi primera prueba afirmaba que el BOM no estaba y acusaba al código de un
+    // defecto que no tenía. Por eso el cliente expone `bytes`: lo que se quiere
+    // comprobar es qué se envió, no qué sobrevivió al decodificador.
+    const bytes = Buffer.from(await res.arrayBuffer());
+    const texto = bytes.toString("utf8").replace(/^\uFEFF/, "");
     let json = null;
-    try { json = await res.json(); } catch { /* algunas respuestas no traen cuerpo */ }
-    return { status: res.status, body: json };
+    try { json = texto ? JSON.parse(texto) : null; } catch { /* no es JSON */ }
+    return { status: res.status, body: json, texto, bytes,
+             tipo: res.headers.get("content-type") || "",
+             disposicion: res.headers.get("content-disposition") || "" };
   };
 }
 

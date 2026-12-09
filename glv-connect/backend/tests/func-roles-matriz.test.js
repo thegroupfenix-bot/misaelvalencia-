@@ -349,27 +349,28 @@ describe("el catálogo de permisos y lo que las rutas exigen deben coincidir", (
   // endpoints: cada una necesita una decisión o un trabajo propio, y van
   // nombradas con lo que les falta.
   //
-  //   AUDITORIA_CONSULTA   concede `audit.EXPORTAR` y no hay ruta que exporte
-  //                        la bitácora. Falta la ruta; el permiso ya existe.
+  //   AUDITORIA_CONSULTA   CERRADA en GOS-142: `GET /audit/export.csv` exige
+  //                        `audit.EXPORTAR`, con el mismo alcance y los mismos
+  //                        filtros que el listado, tope que avisa cuando trunca
+  //                        y registro de la propia exportación. Construirla no
+  //                        inventó regla: el permiso ya declaraba la capacidad.
   //
   //   AGRO_APRUEBA_PRECIO  concede `agro.APROBAR` y `agro.ANULAR`, y NO HAY
   //                        endpoint que apruebe un precio. Si un costeo tiene
   //                        que aprobarse antes de cotizar con él es una regla
   //                        del negocio: está en PREGUNTAS_ABIERTAS (E6).
   //
-  //   IMAGENES_CONSULTA    concede `admin-images.VER`, y `/images` no lo
-  //                        exige: hoy la galería está abierta a todo usuario
-  //                        autenticado. Esto YA ESTÁ DECIDIDO por el dueño
-  //                        —«la galería solo quien la carga y el super
-  //                        usuario»— y es trabajo pendiente en la cola, con el
-  //                        cuidado que él mismo señaló: cerrarla de golpe deja
-  //                        pantallas en blanco donde un panel la consulta para
-  //                        mostrar logos.
+  //   IMAGENES_CONSULTA    La mitad de VER quedó cerrada en GOS-141 con la
+  //                        regla del dueño: la galería la ve quien la carga y
+  //                        el superusuario. Lo que SIGUE huérfano es EXPORTAR:
+  //                        no existe exportación de la biblioteca. Y mi aviso
+  //                        de que cerrarla «deja pantallas en blanco» RESULTÓ
+  //                        FALSO al medirlo: `GET /images` tiene un solo
+  //                        consumidor, la pantalla de la propia galería.
   //
   // El trinquete es una LISTA y no un número: un número deja cambiar una
   // huérfana por otra sin que nada avise.
-  const HUERFANAS_CONOCIDAS = ["AGRO_APRUEBA_PRECIO", "AUDITORIA_CONSULTA",
-                               "IMAGENES_CONSULTA"];
+  const HUERFANAS_CONOCIDAS = ["AGRO_APRUEBA_PRECIO", "IMAGENES_CONSULTA"];
 
   test("una función cuyo único permiso no se exige en ninguna ruta no concede nada", () => {
     const huerfanas = [];
