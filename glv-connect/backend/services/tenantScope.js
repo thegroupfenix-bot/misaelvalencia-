@@ -142,6 +142,24 @@ const ORG_SCOPED = new Set([
   // mismo decreto y a que las tres copias se desfasaran.
   "pr_position_salaries",
   "pr_operation_dedications",
+  // ─── GOS-109 · El documento comercial ─────────────────────────────────────
+  //
+  // La proforma y la factura comercial. El auditor de seguridad las leía,
+  // emitía y anulaba desde otra empresa del grupo, con 200 en las tres.
+  //
+  // El eje de alcance de datos —`financeManager`, que decide si alguien ve los
+  // documentos de los demás— devolvía verdadero porque era gerente financiero
+  // DE SU empresa. Son dos ejes distintos y hacían falta los dos.
+  //
+  // `legal_entities` entra con ella. Tenía la columna desde GOS-95 —las tres
+  // sedes sembradas apuntan a las tres empresas del grupo— y NADIE la leía: el
+  // desplegable de sedes mostraba las tres a todo el mundo, así que una
+  // empresa podía emitir su proforma con la razón social y el NIT de otra. Es
+  // el mismo patrón que la solicitud de autorización de GOS-83: columna
+  // escrita y nunca consultada, que es la peor de las tres situaciones, porque
+  // parece acotada.
+  "commercial_documents",
+  "legal_entities",
   // ─── GOS-108 · El inventario de insumos ───────────────────────────────────
   //
   // Las tres raíces: la bodega, el artículo y el movimiento. Lo encontró el

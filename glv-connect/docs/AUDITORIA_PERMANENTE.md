@@ -231,6 +231,7 @@ empuje; la prueba sí.
 | G1 | Seguridad | Un AGENTE de nivel 40 se concedía rango 90 y tope de 99.999.999.999 COP | `tests/autoridad-no-se-autoconcede.test.js` | GOS-106 |
 | G2 | Adversario | Renovar la credencial no levantaba el bloqueo; el usuario quedaba encerrado | `tests/credencial-vencida-bloquea.test.js` | GOS-107 |
 | G3 | Adversario | El administrador de una empresa veía, ajustaba a cero y re-monedaba el inventario de otra | `tests/inventario-de-una-empresa.test.js` | GOS-108 |
+| G4 | Seguridad | La otra empresa del grupo leía, emitía y anulaba su proforma y su factura comercial | `tests/documento-comercial-de-una-empresa.test.js` | GOS-109 |
 
 ### La lección de G3, que vale más que el arreglo
 
@@ -247,3 +248,28 @@ consulta.»* Volvió a cobrar en el inventario, que es donde está la mercancía
 **Lo que esto cambia para el auditor de seguridad:** su primer barrido de cada
 módulo nuevo no es «¿las consultas filtran?», es **«¿la tabla tiene la
 columna?»**. Una tabla sin columna no tiene fugas que encontrar: tiene todas.
+
+### La lección de G4: tres situaciones, y la del medio es la peor
+
+Las dos tablas de este hallazgo llegaron por caminos distintos:
+
+| | `commercial_documents` | `legal_entities` |
+|---|---|---|
+| Columna | **no existía** | existía desde GOS-95 |
+| Consultas | ninguna filtraba | ninguna filtraba |
+| Detectoras | invisible para las tres | invisible para las tres |
+
+Y hay una tercera situación: columna que existe, consultas que filtran, tabla
+registrada. Esa es la única que está cubierta.
+
+La del medio —**columna escrita y nunca leída**— es la peor, porque *parece*
+acotada. Quien abre el esquema ve `organization_id` y concluye que el módulo
+tiene alcance. Ya había pasado con la solicitud de autorización en GOS-83, y
+volvió a pasar con la sede de la proforma: las tres sedes sembradas apuntaban
+cada una a su empresa del grupo, y el desplegable las mostraba todas a todo el
+mundo.
+
+**Qué agrega esto al barrido del auditor de seguridad.** No basta preguntar si
+la tabla tiene la columna. Hay que preguntar si alguna consulta la LEE. Una
+tabla registrada en `ORG_SCOPED` sí lo garantiza, porque la detectora estricta
+lo exige; una que tiene la columna y no está registrada no garantiza nada.

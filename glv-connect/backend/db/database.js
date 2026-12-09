@@ -4010,6 +4010,38 @@ require("./schema/tenancyFase5")(db, safeAlter);
 // que referencia `organizations`.
 require("./schema/procurementInventory")(db, safeAlter);
 
+// ─── GOS-109 · El documento comercial es de una empresa ─────────────────────
+//
+// La segunda fuga que midió el auditor de seguridad, y con escritura: la OTRA
+// empresa del grupo LEÍA la proforma y la factura comercial, las EMITÍA y las
+// ANULABA. 200 en las tres.
+//
+// Mismo punto ciego que el inventario: `commercial_documents` no tenía la
+// columna, así que no estaba en `ORG_SCOPED` ni en `GLOBAL_TABLES` y ninguna
+// de las tres detectoras de alcance la miraba.
+//
+// Va acá —y no en el CREATE de más arriba— porque la tabla ya existe en las
+// instalaciones desplegadas y un CREATE TABLE IF NOT EXISTS con una columna
+// más no la agrega: la salta en silencio.
+safeAlter("ALTER TABLE commercial_documents ADD COLUMN organization_id INTEGER REFERENCES organizations(id)");
+// La siembra va a la empresa FUNDADORA, igual que el inventario y por el mismo
+// motivo: toda factura que existe se emitió operando como GLV Services SAS, y
+// el dueño lo confirmó al contestar que las facturas que ya existen son de
+// Colombia y no de la de Miami. Dejarlas en nulo las haría invisibles para
+// todos, que es perder la facturación en vez de acotarla.
+//
+// ALCANCE GLOBAL A PROPOSITO: es la siembra de la columna de alcance. Acotarla
+// sería circular —busca justamente las filas que no tienen empresa— y corre
+// una sola vez, sin usuario que pregunte.
+{
+  const fundadora = db.prepare(
+    "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1").get()?.id ?? null;
+  if (fundadora != null) {
+    db.prepare("UPDATE commercial_documents SET organization_id = ? WHERE organization_id IS NULL")
+      .run(fundadora);
+  }
+}
+
 // ─── GOS-95 · Las sedes de la proforma SON las empresas del grupo ────────────
 //
 // Va acá y no junto a la tabla porque `organizations` se crea en

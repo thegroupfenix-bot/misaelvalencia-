@@ -82,16 +82,29 @@ test("cada sede apunta a su empresa del grupo, y no a una lista aparte", () => {
   }
 });
 
-test("la sede sembrada queda marcada como sembrada", () => {
+test("la sede sembrada queda marcada como sembrada", async () => {
   // No la protege: la hace legible. Quien abra la lista tiene que poder
   // distinguir las tres que el sistema puso de una que alguien agregó.
-  const aMano = db.prepare(`INSERT INTO legal_entities
-    (legal_name, country_code, created_by) VALUES ('Tercero Ajeno SAS','PA',?)`)
-    .run(ADMIN.id).lastInsertRowid;
-  const f = db.prepare("SELECT seeded, organization_id FROM legal_entities WHERE id = ?").get(aMano);
-  assert.equal(f.seeded, 0);
-  assert.equal(f.organization_id, null,
-    "una sede que alguien crea a mano no pertenece a ninguna empresa del grupo hasta que se diga");
+  //
+  // GOS-109 · ESTA PRUEBA CAMBIÓ DE REGLA, Y CONVIENE QUE SE VEA
+  //
+  // Afirmaba que una sede creada a mano NO pertenece a ninguna empresa del
+  // grupo «hasta que se diga». Eso dejó de ser cierto, y a propósito: desde
+  // que `legal_entities` tiene alcance de empresa, una sede sin empresa no la
+  // ve NADIE —el filtro es `= ?` y nulo no iguala nada— así que crearla así
+  // sería crear una sede perdida.
+  //
+  // Se crea por la API, que es el camino real, y lleva la empresa de quien la
+  // crea. Lo que sigue distinguiéndola de las tres sembradas es `seeded`.
+  const r = await call("POST", "/finance/legal-entities", { token: ADMIN.token,
+    body: { legal_name: "Tercero Ajeno SAS", country_code: "PA" } });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  const f = db.prepare("SELECT seeded, organization_id FROM legal_entities WHERE id = ?")
+    .get(r.body.id);
+  assert.equal(f.seeded, 0, "no la puso el sistema: la agregó alguien");
+  assert.equal(f.organization_id,
+    db.prepare("SELECT organization_id FROM users WHERE id=?").get(ADMIN.id).organization_id,
+    "la sede nueva es de la empresa de quien la creó, no de ninguna");
 });
 
 test("se emite una proforma usando una sede sembrada, en inglés", async () => {
@@ -101,7 +114,14 @@ test("se emite una proforma usando una sede sembrada, en inglés", async () => {
     JOIN organizations o ON o.id = e.organization_id WHERE o.code = 'GLVUS'`).get();
   assert.ok(miami, "la sede de Miami tiene que existir sin que la prueba la cree");
 
-  const r = await call("POST", "/finance/commercial-documents", { token: ADMIN.token, body: {
+  // GOS-109 · Quien emite con la sede de Miami es un usuario DE Miami. Desde
+  // que la sede tiene alcance de empresa, el administrador colombiano no emite
+  // con la razón social y el NIT de la empresa de Miami: la sede ES la empresa
+  // del grupo, así que emitir con la suya es actuar como ella. La prueba de
+  // que se rechaza está en tests/documento-comercial-de-una-empresa.test.js.
+  const deMiami = H.seed("prof_admin_us", "SUPER_ADMIN",
+    { orgId: db.prepare("SELECT id FROM organizations WHERE code='GLVUS'").get().id });
+  const r = await call("POST", "/finance/commercial-documents", { token: deMiami.token, body: {
     document_type: "PROFORMA", legal_entity_id: miami.id, client_id: cliente(),
     currency_code: "USD", language: "en", issue_date: "2026-12-08",
     lines: [LINEA] }});

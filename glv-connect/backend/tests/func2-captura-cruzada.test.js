@@ -147,9 +147,17 @@ describe("el bruto y la tara en la casilla contraria", () => {
 
 describe("neto y bruto cruzados en el documento comercial", () => {
   function entidadYCliente() {
-    const e = db.prepare("SELECT id FROM legal_entities LIMIT 1").get()
-      ?? { id: db.prepare(`INSERT INTO legal_entities (legal_name, country_code, created_by)
-             VALUES ('GLV Global SAS','CO',?)`).run(ADMIN.id).lastInsertRowid };
+    // GOS-109 · La sede se busca —y si hace falta se crea— DE LA EMPRESA del
+    // autor. Desde que `legal_entities` tiene alcance, un `LIMIT 1` podía
+    // devolver la sede de otra empresa del grupo y la emisión responder 400
+    // «entidad legal no encontrada», que no es el defecto que esta prueba
+    // vigila. Lo marcó la detectora de arneses irreales.
+    const EMPRESA = db.prepare("SELECT organization_id FROM users WHERE id = ?")
+      .get(ADMIN.id).organization_id;
+    const e = db.prepare("SELECT id FROM legal_entities WHERE organization_id = ? LIMIT 1")
+      .get(EMPRESA)
+      ?? { id: db.prepare(`INSERT INTO legal_entities (legal_name, country_code, created_by, organization_id)
+             VALUES ('GLV Global SAS','CO',?,?)`).run(ADMIN.id, EMPRESA).lastInsertRowid };
     const c = db.prepare("SELECT id FROM clients WHERE active = 1 LIMIT 1").get()
       ?? { id: db.prepare(`INSERT INTO clients (type, name, created_by) VALUES ('buyer','Cruzado SA',?)`)
              .run(ADMIN.id).lastInsertRowid };

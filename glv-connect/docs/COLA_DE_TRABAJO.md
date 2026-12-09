@@ -1735,3 +1735,29 @@ ruta. El inventario de las diecinueve está arriba, en su propia entrada.
 no tienen columna de organización todavía, así que las alertas y las tareas
 abiertas de todo el grupo se siguen viendo en un solo tablero. Es la misma
 clase de fuga, en tablas que aún no entraron.
+
+---
+
+## GOS-109 · Lo que el alcance del documento comercial dejó abierto
+
+Cerrado: `commercial_documents` y `legal_entities` tienen alcance de empresa, y
+las dos están registradas, así que la detectora estricta exige el filtro en
+cada consulta nueva que las toque.
+
+### a. Una sola persona que facture por las tres empresas
+
+Hoy no se puede: la sede es la empresa del grupo, así que emitir con la sede de
+Miami es actuar como Miami, y para eso el usuario tiene que ser de Miami. Las
+dos salidas son un usuario por empresa, o marcar a esa persona como operador de
+plataforma, que es la columna que cruza la frontera a propósito y queda
+registrada en cada consulta que cruza.
+
+**No lo decidí yo**: si el dueño quiere que una sola persona facture por las
+tres, es una decisión suya y hay que preguntarla. Lo que no se puede dejar es
+que cruce sin que nadie lo haya decidido, que es como estaba.
+
+### b. `document_number` sigue siendo un consecutivo global del grupo
+
+A diferencia del código de bodega, acá es defendible: un número de documento
+que no se repita en todo el grupo evita que dos empresas emitan la misma
+referencia. Queda anotado para que sea una decisión y no un accidente.

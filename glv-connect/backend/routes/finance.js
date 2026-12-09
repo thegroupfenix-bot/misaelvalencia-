@@ -9,6 +9,7 @@ const { ensureFinanceSchema } = require("../utils/financeSchema");
 const M = require("../services/money");
 const cifras = require("../utils/cifras");
 const ds = require("../services/dataScope");
+const tenant = require("../services/tenantScope");
 
 const router = express.Router();
 ensureFinanceSchema(db);
@@ -54,6 +55,42 @@ function financeManager(user) {
 
 function canReadDocument(user, document) {
   return financeManager(user) || Number(document.created_by) === Number(user.id);
+}
+
+// ─── GOS-109 · El alcance de empresa, que es OTRO eje ───────────────────────
+//
+// `canReadDocument` decide si quien pregunta ve los documentos DE LOS DEMÁS, y
+// eso es el eje de alcance de datos dentro de una empresa. No dice nada sobre
+// de QUÉ empresa son, y por eso el auditor de seguridad pudo leer, emitir y
+// anular la factura de otra empresa del grupo: era gerente financiero de la
+// suya, y `financeManager` devolvía verdadero.
+//
+// Los dos ejes conviven y hacen falta los dos: el de empresa decide sobre qué
+// datos, el de alcance decide sobre cuáles de esos datos.
+//
+// Falla cerrado, igual que en compras: en una ruta no hay llamada interna sin
+// usuario, hay un usuario mal configurado, y traducirlo a `1=1` lo dejaría
+// viendo la facturación entera del grupo.
+function filtro(req, alias = "") {
+  const f = tenant.filterFor(req.user, alias ? { alias } : {});
+  if (!f.ok) return { ok: false, error: f.error, detail: f.detail };
+  return { ok: true, sql: f.sql || "1=1", params: f.args || [],
+           organizationId: f.crossOrg ? null : f.args[0] };
+}
+
+function empresaDestino(req) {
+  const s = tenant.scope(req.user);
+  if (!s.ok) return { ok: false, error: s.error, detail: s.detail };
+  if (s.crossOrg) {
+    const pedida = Number(req.body?.organization_id);
+    if (!Number.isInteger(pedida) || pedida <= 0) {
+      return { ok: false, error: "ORGANIZACION_DESTINO_REQUERIDA",
+        detail: "Un operador de plataforma cruza empresas, así que tiene que " +
+                "decir en cuál se emite esto: mande organization_id." };
+    }
+    return { ok: true, organizationId: pedida };
+  }
+  return { ok: true, organizationId: s.organizationId };
 }
 
 function rowWithLines(document) {
@@ -397,9 +434,17 @@ router.get("/currencies", verBasico, (_req, res) => {
   }
 });
 
-router.get("/legal-entities", verBasico, (_req, res) => {
+router.get("/legal-entities", verBasico, (req, res) => {
   try {
-    res.json(db.prepare(`SELECT id, legal_name, country_code, tax_id, address, active FROM legal_entities WHERE active=1 ORDER BY legal_name`).all());
+    // GOS-109 · La sede también se acota. Ya tenía columna de organización
+    // desde GOS-95 —las tres sedes sembradas apuntan a las tres empresas del
+    // grupo— y nadie la leía: el desplegable mostraba las tres a todo el
+    // mundo, así que una empresa podía emitir su proforma con la razón social
+    // y el NIT de otra.
+    const f = filtro(req);
+    if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
+    res.json(db.prepare(`SELECT id, legal_name, country_code, tax_id, address, active
+      FROM legal_entities WHERE active=1 AND ${f.sql} ORDER BY legal_name`).all(...f.params));
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -411,9 +456,12 @@ router.post("/legal-entities", crearEnte, (req, res) => {
     return res.status(400).json({ error: "legal_name y country_code ISO de dos letras son obligatorios." });
   }
   try {
-    const result = db.prepare(`INSERT INTO legal_entities (legal_name, country_code, tax_id, address, created_by) VALUES (?, ?, ?, ?, ?)`)
-      .run(legal_name.trim(), country_code.toUpperCase(), tax_id || null, address || null, req.user.id);
-    const entity = db.prepare("SELECT * FROM legal_entities WHERE id=?").get(result.lastInsertRowid);
+    const destino = empresaDestino(req);
+    if (!destino.ok) return res.status(403).json({ error: destino.detail, code: destino.error });
+    const result = db.prepare(`INSERT INTO legal_entities (legal_name, country_code, tax_id, address, created_by, organization_id) VALUES (?, ?, ?, ?, ?, ?)`)
+      .run(legal_name.trim(), country_code.toUpperCase(), tax_id || null, address || null, req.user.id, destino.organizationId);
+    const entity = db.prepare("SELECT * FROM legal_entities WHERE id=? AND organization_id=?")
+      .get(result.lastInsertRowid, destino.organizationId);
     bitacora(req, {
       action: 'LEGAL_ENTITY_CREATED',
       username: req.user.username,
@@ -429,14 +477,18 @@ router.post("/legal-entities", crearEnte, (req, res) => {
 // ─── Commercial documents. Values are stored as integer minor units, never REAL.
 router.get("/commercial-documents", verBasico, (req, res) => {
   try {
-    const where = financeManager(req.user) ? "" : "WHERE d.created_by = ?";
+    const f = filtro(req, "d");
+    if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
+    // El filtro de empresa va SIEMPRE; el de autor se suma cuando quien
+    // pregunta no es gerente financiero. Son dos ejes y los dos se aplican.
+    const mio = financeManager(req.user) ? "" : " AND d.created_by = ?";
     const docs = db.prepare(`
       SELECT d.*, e.legal_name, e.country_code AS legal_entity_country, c.name AS client_name
       FROM commercial_documents d
       JOIN legal_entities e ON e.id=d.legal_entity_id
       JOIN clients c ON c.id=d.client_id
-      ${where} ORDER BY d.created_at DESC
-    `).all(...(financeManager(req.user) ? [] : [req.user.id]));
+      WHERE ${f.sql}${mio} ORDER BY d.created_at DESC
+    `).all(...f.params, ...(financeManager(req.user) ? [] : [req.user.id]));
     res.json(docs.map(rowWithLines));
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -445,11 +497,13 @@ router.get("/commercial-documents", verBasico, (req, res) => {
 
 router.get("/commercial-documents/:id", verBasico, (req, res) => {
   try {
+    const f = filtro(req, "d");
+    if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
     const document = db.prepare(`
       SELECT d.*, e.legal_name, e.country_code AS legal_entity_country, c.name AS client_name
       FROM commercial_documents d JOIN legal_entities e ON e.id=d.legal_entity_id
-      JOIN clients c ON c.id=d.client_id WHERE d.id=?
-    `).get(req.params.id);
+      JOIN clients c ON c.id=d.client_id WHERE d.id=? AND ${f.sql}
+    `).get(req.params.id, ...f.params);
     if (!document) return res.status(404).json({ error: "Documento comercial no encontrado." });
     if (!canReadDocument(req.user, document)) return res.status(403).json({ error: "Acceso denegado." });
     return res.json(rowWithLines(document));
@@ -492,7 +546,20 @@ router.post("/commercial-documents", crearDoc, (req, res) => {
     if (body.incoterm && !INCOTERMS.has(String(body.incoterm).toUpperCase())) {
       return res.status(400).json({ error: "Incoterm inválido." });
     }
-    const entity = db.prepare("SELECT id FROM legal_entities WHERE id=? AND active=1").get(body.legal_entity_id);
+    // GOS-109 · La empresa que emite se resuelve ACÁ, antes de la primera
+    // comprobación que la necesita. Mi primera versión la declaraba más abajo
+    // —junto a la validación de líneas— y la sede ya la usaba: 400 con
+    // «Cannot access 'destino' before initialization» en toda emisión de
+    // proforma. Lo atraparon quince pruebas del generador de proforma al
+    // primer intento.
+    const destino = empresaDestino(req);
+    if (!destino.ok) return res.status(403).json({ error: destino.detail, code: destino.error });
+    // La sede tiene que ser de la empresa que emite: sin esto, la proforma de
+    // una empresa del grupo sale con la razón social y el NIT de otra, que es
+    // el documento con el que un cliente paga.
+    const entity = db.prepare(
+      "SELECT id FROM legal_entities WHERE id=? AND active=1 AND organization_id=?")
+      .get(body.legal_entity_id, destino.organizationId);
     const client = db.prepare("SELECT id FROM clients WHERE id=? AND active=1").get(body.client_id);
     if (!entity || !client) return res.status(400).json({ error: "Entidad legal o cliente activo no encontrado." });
     if (body.operation_id) {
@@ -520,13 +587,14 @@ router.post("/commercial-documents", crearDoc, (req, res) => {
         (document_number, document_type, legal_entity_id, client_id, operation_id, language, currency_code,
          incoterm, origin_country, destination_country, payment_terms, issue_date, due_date,
          subtotal_minor, freight_minor, insurance_minor, total_minor, project_name,
-         purpose, created_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         purpose, created_by, organization_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(documentNumber, type, body.legal_entity_id, body.client_id, body.operation_id || null, language, currency,
         body.incoterm ? String(body.incoterm).toUpperCase() : null, body.origin_country || null,
         body.destination_country || null, body.payment_terms || null, body.issue_date || new Date().toISOString().slice(0, 10),
         body.due_date || null, subtotal, freight, insurance, subtotal + freight + insurance,
-        body.project_name ? String(body.project_name).trim() : null, purpose, req.user.id);
+        body.project_name ? String(body.project_name).trim() : null, purpose, req.user.id,
+        destino.organizationId);
       const insertLine = db.prepare(`
         INSERT INTO commercial_document_lines
         (commercial_document_id, line_no, description, quantity, unit, unit_price_minor, line_total_minor,
@@ -554,7 +622,9 @@ router.post("/commercial-documents", crearDoc, (req, res) => {
       return result.lastInsertRowid;
     });
     const id = create();
-    const document = db.prepare("SELECT * FROM commercial_documents WHERE id=?").get(id);
+    const document = db.prepare(
+      "SELECT * FROM commercial_documents WHERE id=? AND organization_id=?")
+      .get(id, destino.organizationId);
     return res.status(201).json(rowWithLines(document));
   } catch (e) {
     return res.status(400).json({ error: e.message });
@@ -564,14 +634,18 @@ router.post("/commercial-documents", crearDoc, (req, res) => {
 // Issuing locks commercial content. A fiscal adapter is deliberately out of scope.
 router.post("/commercial-documents/:id/issue", emitir, (req, res) => {
   try {
+    const f = filtro(req);
+    if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
     const issue = db.transaction(() => {
-      const document = db.prepare("SELECT * FROM commercial_documents WHERE id=?").get(req.params.id);
+      const document = db.prepare(
+        `SELECT * FROM commercial_documents WHERE id=? AND ${f.sql}`)
+        .get(req.params.id, ...f.params);
       if (!document) throw new Error("Documento comercial no encontrado.");
       if (document.lifecycle_status !== "DRAFT") throw new Error("Solo un borrador puede emitirse.");
       const lineCount = db.prepare("SELECT COUNT(*) AS count FROM commercial_document_lines WHERE commercial_document_id=?").get(document.id).count;
       if (!lineCount) throw new Error("El documento requiere líneas antes de emitirse.");
-      db.prepare(`UPDATE commercial_documents SET lifecycle_status='ISSUED', issued_by=?, issued_at=datetime('now'), updated_at=datetime('now') WHERE id=?`)
-        .run(req.user.id, document.id);
+      db.prepare(`UPDATE commercial_documents SET lifecycle_status='ISSUED', issued_by=?, issued_at=datetime('now'), updated_at=datetime('now') WHERE id=? AND ${f.sql}`)
+        .run(req.user.id, document.id, ...f.params);
       bitacora(req, {
         action: 'COMMERCIAL_DOCUMENT_ISSUED_NON_FISCAL',
         username: req.user.username,
@@ -581,7 +655,8 @@ router.post("/commercial-documents/:id/issue", emitir, (req, res) => {
       return document.id;
     });
     const id = issue();
-    return res.json(rowWithLines(db.prepare("SELECT * FROM commercial_documents WHERE id=?").get(id)));
+    return res.json(rowWithLines(db.prepare(
+      `SELECT * FROM commercial_documents WHERE id=? AND ${f.sql}`).get(id, ...f.params)));
   } catch (e) {
     return res.status(400).json({ error: e.message });
   }
@@ -591,18 +666,23 @@ router.post("/commercial-documents/:id/cancel", anular, (req, res) => {
   const reason = String(req.body?.reason || "").trim();
   if (!reason) return res.status(400).json({ error: "reason es obligatorio para cancelar." });
   try {
-    const document = db.prepare("SELECT * FROM commercial_documents WHERE id=?").get(req.params.id);
+    const f = filtro(req);
+    if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
+    const document = db.prepare(
+      `SELECT * FROM commercial_documents WHERE id=? AND ${f.sql}`)
+      .get(req.params.id, ...f.params);
     if (!document) return res.status(404).json({ error: "Documento comercial no encontrado." });
     if (document.lifecycle_status === "CANCELLED") return res.status(409).json({ error: "Documento ya cancelado." });
-    db.prepare(`UPDATE commercial_documents SET lifecycle_status='CANCELLED', cancelled_by=?, cancelled_at=datetime('now'), cancel_reason=?, updated_at=datetime('now') WHERE id=?`)
-      .run(req.user.id, reason, document.id);
+    db.prepare(`UPDATE commercial_documents SET lifecycle_status='CANCELLED', cancelled_by=?, cancelled_at=datetime('now'), cancel_reason=?, updated_at=datetime('now') WHERE id=? AND ${f.sql}`)
+      .run(req.user.id, reason, document.id, ...f.params);
     bitacora(req, {
       action: 'COMMERCIAL_DOCUMENT_CANCELLED_NON_FISCAL',
       username: req.user.username,
       docId: document.document_number,
       ip: req.ip || ""
     });
-    return res.json(rowWithLines(db.prepare("SELECT * FROM commercial_documents WHERE id=?").get(document.id)));
+    return res.json(rowWithLines(db.prepare(
+      `SELECT * FROM commercial_documents WHERE id=? AND ${f.sql}`).get(document.id, ...f.params)));
   } catch (e) {
     return res.status(500).json({ error: e.message });
   }
