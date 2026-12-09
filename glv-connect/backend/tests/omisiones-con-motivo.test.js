@@ -108,10 +108,23 @@ const OMISIONES_VIGENTES = {
   //     después de que empezara a conceder. El mapa se DERIVA de los
   //     enrutadores, y con él quedan tres huérfanas de verdad, en un trinquete
   //     por NOMBRE —no por número— para que no se pueda cambiar una por otra.
-  "func-sod.test.js": [
-    ["defecto 5 del informe", 1, "asignar funciones por HTTP respeta la segregación"],
-    ["defecto 6 del informe", 1, "las reglas que deben bloquear, bloquean"],
-  ],
+  // ─── GOS-117 · LAS DOS OMISIONES DE SEGREGACIÓN, LEVANTADAS ──────────────
+  //
+  //   defecto 5 · ERA UN DEFECTO REAL y está arreglado. `PUT
+  //     /access/users/:id/functions` REEMPLAZA el conjunto de concesiones y la
+  //     simulación de segregación SUMABA al anterior, así que evaluaba un
+  //     estado que nunca iba a existir: un contador que deja de registrar y
+  //     pasa a aprobar se rechazaba por «registra y aprueba». Y la única
+  //     salida que el error ofrecía era `accept_risk` —registrar un riesgo
+  //     aceptado inexistente—, o sea que el control enseñaba a saltárselo.
+  //
+  //   defecto 6 · YA ESTABA CERRADO y el arnés lo escondía. `selfReleaseCheck`
+  //     existe y responde 409 CERTIFICA_Y_LIBERA nombrando el esquema. La
+  //     prueba fallaba porque mandaba `schemeCode`/`certBodyCode`/`issuedOn` y
+  //     el servicio lee `scheme`/`bodyCode`/`issuedAt`: nunca se creó el
+  //     certificado, y sin certificado la segregación no tiene a quién
+  //     comparar. Encima lo tapaba con un `assert.ok([200,400,409]...)`, que
+  //     acepta cualquier resultado.
   // ─── GOS-113 · LAS DOS ÚLTIMAS OMISIONES DE LA SEGUNDA PASADA, LEVANTADAS ─
   //
   // Las dos estaban de más, por motivos distintos, y las dos salen de esta

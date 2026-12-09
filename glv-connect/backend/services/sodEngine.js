@@ -42,6 +42,19 @@ function effectiveFunctionIds(user) {
   return [...new Set([...fromPos, ...granted])].filter(id => !revoked.includes(id));
 }
 
+// Las funciones que concede el CARGO, sin las concesiones por usuario. Hace
+// falta aparte porque el reemplazo borra las concesiones y conserva el cargo.
+function funcionesDelCargo(user) {
+  if (!user?.position_id) return [];
+  // La condición de vigencia va puesta, igual que en `effectiveFunctionIds`:
+  // sin ella una función del cargo ya vencida contaría en el conjunto final y
+  // el conflicto se reportaría sobre algo que no está concedido. Es el
+  // fragmento único de vigencia, no una copia.
+  return db.prepare(
+    `SELECT function_id FROM position_functions WHERE position_id = ? AND ${VIGENTE}`)
+    .all(user.position_id).map(r => r.function_id);
+}
+
 function loadRisks() {
   const risks = db.prepare(
     "SELECT id, code, name, description, level, risk_type FROM sod_risks WHERE active = 1").all();
@@ -74,12 +87,45 @@ function violationsForUser(user) {
 
 // Preventivo: qué conflictos aparecerían si al usuario se le asignara este cargo
 // o se le concedieran estas funciones. No modifica nada.
-function simulate({ userId, positionId, addFunctionIds = [] }) {
+//
+// ─── GOS-117 · SUMAR O REEMPLAZAR NO ES LO MISMO, Y HABÍA UNO SOLO ──────────
+//
+// Defecto 5 del informe. `simulate` solo sabía SUMAR: el conjunto resultante
+// era «lo que el usuario ya tiene» ∪ «lo que se le concede». Para la pregunta
+// «¿qué pasa si además le doy esto?» es correcto, y es lo que pide el endpoint
+// de simulación.
+//
+// Pero `PUT /access/users/:id/functions` NO suma: BORRA las concesiones del
+// usuario y escribe las nuevas. Así que la simulación evaluaba un estado que
+// nunca iba a existir, y el efecto era concreto:
+//
+//   un contador que REGISTRA y pasa a APROBAR —deja de registrar— se rechazaba
+//   por «registra y aprueba», un conflicto que el conjunto final no tiene.
+//
+// Y lo que esto cuesta de verdad no es la molestia: es que la única salida que
+// el error ofrece es `accept_risk`, o sea, REGISTRAR UN RIESGO ACEPTADO que no
+// existe. El control enseñaba a saltárselo, que es como un control deja de
+// servir.
+//
+// Ahora el llamador dice cuál de las dos cosas va a hacer. `addFunctionIds`
+// suma —el endpoint de simulación— y `replaceFunctionIds` reemplaza —el PUT—.
+// No es un parámetro «por si acaso»: son las dos operaciones que el sistema
+// tiene, y tenerlas separadas es lo que impide que la simulación y el guardado
+// hablen de estados distintos.
+//
+// Las funciones del CARGO no se tocan en ninguno de los dos casos: el PUT solo
+// borra `user_functions`, así que lo que el cargo concede sigue ahí y tiene que
+// entrar en el conjunto final.
+function simulate({ userId, positionId, addFunctionIds = [], replaceFunctionIds = null,
+                    revokeFunctionIds = [] }) {
   const user = db.prepare("SELECT id, role, position_id FROM users WHERE id = ?").get(userId);
   if (!user) return { ok: false, error: "USER_NOT_FOUND" };
 
   const probe = { ...user, position_id: positionId !== undefined ? positionId : user.position_id };
-  const resulting = [...new Set([...effectiveFunctionIds(probe), ...addFunctionIds])];
+  const resulting = replaceFunctionIds
+    ? [...new Set([...funcionesDelCargo(probe), ...replaceFunctionIds])]
+        .filter(id => !revokeFunctionIds.includes(id))
+    : [...new Set([...effectiveFunctionIds(probe), ...addFunctionIds])];
   const before = evaluateFunctionSet(effectiveFunctionIds(user)).map(r => r.code);
   const after  = evaluateFunctionSet(resulting);
 
@@ -129,6 +175,6 @@ function openViolations() {
 }
 
 module.exports = {
-  effectiveFunctionIds, evaluateFunctionSet, violationsForUser,
+  effectiveFunctionIds, funcionesDelCargo, evaluateFunctionSet, violationsForUser,
   simulate, scanAll, openViolations, loadRisks,
 };

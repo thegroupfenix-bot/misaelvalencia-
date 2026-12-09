@@ -403,7 +403,14 @@ router.put("/users/:id/functions", requireLevel(90), (req, res) => {
     if (grant.length && !reason) return res.status(400).json({ ok: false, error: "REASON_REQUIRED" });
     if (grant.length && !valid_until) return res.status(400).json({ ok: false, error: "EXPIRY_REQUIRED" });
 
-    const sim = simulate({ userId: u.id, addFunctionIds: grant.map(Number) });
+    // GOS-117 · Este endpoint REEMPLAZA el conjunto de concesiones del usuario
+    // —borra `user_functions` y escribe lo que llega— así que la simulación
+    // tiene que evaluar el conjunto RESULTANTE y no la suma con el anterior.
+    // Simular la suma rechazaba cambios legítimos citando un conflicto que el
+    // estado final no tiene, y la única salida que ofrecía era registrar un
+    // riesgo aceptado inexistente: el control enseñaba a saltárselo.
+    const sim = simulate({ userId: u.id, replaceFunctionIds: grant.map(Number),
+                           revokeFunctionIds: revoke.map(Number) });
     if (sim.blocking?.length && !req.body.accept_risk) {
       return res.status(409).json({ ok: false, error: "SOD_CONFLICT",
         conflicts: sim.newConflicts, blocking: sim.blocking,

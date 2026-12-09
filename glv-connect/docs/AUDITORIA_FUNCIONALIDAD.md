@@ -1735,3 +1735,49 @@ por otra:
 | `AUDITORIA_CONSULTA` | falta la ruta que exporta la bitácora; el permiso existe |
 | `AGRO_APRUEBA_PRECIO` | no hay paso de aprobar un costeo — decisión del dueño (E6) |
 | `IMAGENES_CONSULTA` | `/images` no exige `admin-images.VER`: **ya decidido** por el dueño (respuesta 9), pendiente en la cola |
+
+---
+
+## GOS-117 · Defectos 5 y 6: uno real, el otro escondido por su propio arnés
+
+### Defecto 5 · sumar o reemplazar no es lo mismo, y había uno solo — ARREGLADO
+
+`PUT /access/users/:id/functions` **borra** las concesiones del usuario y
+escribe las nuevas. La simulación de segregación evaluaba «lo que ya tiene» ∪
+«lo que se le concede»: **un estado que nunca iba a existir.**
+
+El efecto concreto: un contador que **registra** y pasa a **aprobar** —deja de
+registrar— se rechazaba por «registra y aprueba», un conflicto que el conjunto
+final no tiene.
+
+Y lo que esto costaba de verdad no era la molestia: la única salida que el
+error ofrecía era `accept_risk`, o sea **registrar un riesgo aceptado que no
+existe**. El control enseñaba a saltárselo, que es como un control deja de
+servir.
+
+Ahora el llamador dice cuál de las dos cosas va a hacer: `addFunctionIds` suma
+—el endpoint de simulación— y `replaceFunctionIds` reemplaza —el PUT—. Las
+funciones del **cargo** entran en el conjunto final en los dos casos, porque el
+PUT no las toca; sin eso se podría conceder por usuario la cara contraria a la
+que el cargo ya da y el conflicto no se vería.
+
+### Defecto 6 · ya estaba cerrado, y el arnés lo escondía
+
+La omisión decía que la liberación del embarque «no mira quién cargó el
+certificado». **La comprobación existe** —`selfReleaseCheck`, en la ruta, con el
+usuario del token— y lo medí:
+
+```
+mismo usuario → 409 CERTIFICA_Y_LIBERA, nombrando el esquema y el lote
+otro usuario  → pasa la segregación; se bloquea por requisitos si faltan
+```
+
+La prueba fallaba porque su arnés mandaba `schemeCode`, `certBodyCode` e
+`issuedOn`, y el servicio lee `scheme`, `bodyCode` e `issuedAt`. **Nunca se creó
+el certificado**, y sin certificado la segregación no tiene a quién comparar: el
+409 que llegaba era por requisitos faltantes y la prueba lo leía como que el
+control no existe.
+
+Encima lo tapaba a propósito con `assert.ok([200, 400, 409].includes(status))`,
+que acepta cualquier resultado. **Un arnés que acepta todo no mide nada**, y es
+la quinta vez en esta sesión que el arnés resulta menos realista que el sistema.
