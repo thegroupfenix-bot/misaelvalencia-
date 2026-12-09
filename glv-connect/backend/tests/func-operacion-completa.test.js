@@ -20,6 +20,7 @@ process.env.NODE_ENV = "test";
 
 const H = require("./helpers/func-harness");
 const db = H.db;
+const { sembrarResolucion } = require("./helpers/resolucion");
 
 let srv, call;
 before(async () => {
@@ -171,11 +172,12 @@ describe("importación de fertilizante de punta a punta", () => {
     const hoy = fl.hoy();
     const dentroDeUnAnio = fl.diaLocalDe(
       new Date(Date.parse(`${hoy}T12:00:00Z`) + 300 * 86400000).toISOString());
-    db.prepare(`INSERT OR IGNORE INTO fe_resolutions
-      (resolution_no, doc_type, prefix, number_from, number_to, current_number,
-       valid_from, valid_until, active)
-      VALUES ('18764000001','FACTURA_VENTA','FE', 1, 5000, 0, ?, ?, 1)`)
-      .run("2020-01-01", dentroDeUnAnio);
+    // GOS-133 · Con empresa titular, como en producción. Este archivo usaba
+    // `INSERT OR IGNORE`, que es la razón por la que mi primer barrido no lo
+    // encontró: busqué «INSERT INTO» y acá dice «INSERT OR IGNORE INTO». Lo
+    // encontró la detectora nueva, que es para lo que está.
+    sembrarResolucion(db, { prefijo: "FE", desde: 1, hasta: 5000,
+      vigenteDesde: "2020-01-01", vigenteHasta: dentroDeUnAnio });
     const res = db.prepare("SELECT id FROM fe_resolutions WHERE active = 1 LIMIT 1").get();
     assert.ok(res, "la resolución de facturación debe existir para numerar");
     assert.ok(hoy);

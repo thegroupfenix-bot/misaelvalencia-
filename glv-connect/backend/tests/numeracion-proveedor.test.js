@@ -39,6 +39,7 @@ process.env.JWT_SECRET = "test-fe-prov";
 process.env.FE_NUMERACION = "PROVEEDOR";
 
 const db = require("../db/database");
+const { sembrarResolucion } = require("./helpers/resolucion");
 const fe = require("../services/einvoicing");
 
 describe("Numeración asignada por el proveedor", () => {
@@ -47,11 +48,8 @@ let seq = 0;
 function resolucion() {
   // La resolución del PROVEEDOR, anotada para poder avisar cuando su rango se
   // agote o venza. GOS no la usa para asignar.
-  return db.prepare(`INSERT INTO fe_resolutions
-    (resolution_no, doc_type, prefix, number_from, number_to, current_number,
-     valid_from, valid_until, active)
-    VALUES (?,'FACTURA_VENTA',?,1,100,0,'2020-01-01','2099-12-31',1)`)
-    .run(`PROV-${++seq}`, `PV${seq}`).lastInsertRowid;
+  // GOS-133 · Con empresa titular, como en producción.
+  return sembrarResolucion(db, { prefijo: `PV${++seq}`, desde: 1, hasta: 100 });
 }
 const venta = (resolutionId, clave) => ({
   resolutionId, clientName: "Frigorífico de prueba", clientNit: "900123456-7",
@@ -202,11 +200,8 @@ test("los días que faltan para vencer no se corren por la hora del día", () =>
   const F = require("../utils/fechaLocal");
   const dentroDe10 = new Date(Date.parse(`${F.hoy()}T12:00:00Z`) + 10 * 86400000)
     .toISOString().slice(0, 10);
-  const res = db.prepare(`INSERT INTO fe_resolutions
-    (resolution_no, doc_type, prefix, number_from, number_to, current_number,
-     valid_from, valid_until, active)
-    VALUES ('DIAS','FACTURA_VENTA','DI',1,100,0,'2020-01-01',?,1)`)
-    .run(dentroDe10).lastInsertRowid;
+  const res = sembrarResolucion(db, { prefijo: "DI", desde: 1, hasta: 100,
+    vigenteHasta: dentroDe10 });
   assert.equal(fe.resolutionHealth(res).days_left, 10);
 });
 

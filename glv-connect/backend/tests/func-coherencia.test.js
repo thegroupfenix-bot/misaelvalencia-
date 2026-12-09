@@ -25,6 +25,7 @@ process.env.NODE_ENV = "test";
 process.env.FE_NUMERACION = "PROPIA";
 
 const H = require("./helpers/func-harness");
+const { sembrarResolucion } = require("./helpers/resolucion");
 const db = H.db;
 const M = require("../services/money");
 
@@ -59,10 +60,8 @@ function sembrarDespacho(columnas, valores = []) {
 function resolucion() {
   const ex = db.prepare("SELECT id FROM fe_resolutions WHERE prefix = 'COH'").get();
   if (ex) return ex.id;
-  return db.prepare(`INSERT INTO fe_resolutions
-    (resolution_no, prefix, number_from, number_to, current_number, valid_from, valid_until, active)
-    VALUES ('COH-1','COH', 1, 100000, 0, '2020-01-01', '2099-12-31', 1)`)
-    .run().lastInsertRowid;
+  // GOS-133 · Con empresa titular, como en producción.
+  return sembrarResolucion(db, { prefijo: "COH", desde: 1, hasta: 100000 });
 }
 
 // ─── El importe de punta a punta ─────────────────────────────────────────────

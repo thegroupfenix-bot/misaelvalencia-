@@ -778,6 +778,16 @@ function createResolution(b = {}, userId = null) {
              detail: `El rango va de ${from} a ${to}: el final es menor que el inicio.` };
   }
 
+  // ALCANCE GLOBAL A PROPOSITO: el número de resolución se comprueba contra
+  // TODO el grupo, no solo contra la empresa que la registra.
+  //
+  // No es descuido y no es pereza: el número de resolución identifica el acto
+  // administrativo de la DIAN. Dos filas con el mismo número en el sistema
+  // —de la misma empresa o de dos— significan que alguien registró la misma
+  // resolución dos veces, y el riesgo de eso es numerar dos facturas con el
+  // mismo consecutivo. Acotarlo por empresa dejaría pasar el duplicado en
+  // cuanto el usuario que registra sea de otra, que es exactamente el error
+  // que comete quien tiene acceso a dos empresas del grupo.
   if (db.prepare("SELECT 1 FROM fe_resolutions WHERE resolution_no = ?").get(b.resolution_no)) {
     return { ok: false, error: "RESOLUCION_DUPLICADA", resolution_no: b.resolution_no };
   }
@@ -785,20 +795,37 @@ function createResolution(b = {}, userId = null) {
   // Dos resoluciones vigentes del mismo prefijo con rangos que se solapan
   // producen números repetidos, y un número repetido ante la DIAN no se
   // arregla con una corrección: hay que anular y volver a emitir.
+  // GOS-133 · El solape se mira DENTRO de la empresa, al contrario que el
+  // número de arriba, y la diferencia tiene motivo.
+  //
+  // El rango lo autoriza la DIAN a UN NIT. Dos empresas del grupo pueden tener
+  // cada una su resolución con el mismo prefijo y el mismo rango, porque son
+  // dos autorizaciones distintas y el consecutivo de cada una vive en su propia
+  // numeración. Con la comprobación global, la segunda empresa no podía
+  // registrar su resolución legítima: el sistema le decía que se solapaba con
+  // una que no es suya.
+  //
+  // Lo que el solape de verdad impide —dos rangos de la MISMA empresa que
+  // producen el mismo número— se sigue impidiendo.
+  const empresaTitular = organizacionDeUsuario(userId);
   const solape = db.prepare(`SELECT resolution_no FROM fe_resolutions
-    WHERE prefix = ? AND active = 1 AND number_from <= ? AND number_to >= ?`)
-    .get(b.prefix, to, from);
+    WHERE prefix = ? AND active = 1 AND number_from <= ? AND number_to >= ?
+      AND organization_id IS ?`)
+    .get(b.prefix, to, from, empresaTitular);
   if (solape) {
     return { ok: false, error: "RANGO_SOLAPADO", with: solape.resolution_no,
              detail: `El rango se solapa con la resolución ${solape.resolution_no} ` +
                      `del mismo prefijo. Dos rangos solapados producen números repetidos.` };
   }
 
+  // GOS-133 · La resolución queda a nombre de UNA empresa: la DIAN la expide a
+  // un NIT, y hasta ahora era un pozo común del que cualquiera numeraba.
   const info = insertar("fe_resolutions", {
     resolution_no: b.resolution_no, doc_type: b.doc_type || "FACTURA_VENTA",
     prefix: b.prefix, number_from: from, number_to: to, current_number: from - 1,
     valid_from: b.valid_from, valid_until: b.valid_until,
-    technical_key: b.technical_key, active: 1, created_by: userId });
+    technical_key: b.technical_key, active: 1, created_by: userId,
+    organization_id: empresaTitular });
 
   return { ok: true, id: info.lastInsertRowid };
 }

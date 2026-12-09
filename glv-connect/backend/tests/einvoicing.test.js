@@ -20,16 +20,23 @@ process.env.FE_NUMERACION = "PROPIA";
 
 const db = require("../db/database");
 const fe = require("../services/einvoicing");
+const { sembrarResolucion } = require("./helpers/resolucion");
 
 let seq = 0;
 function mkResolution({ from = 1, to = 100, current = 0,
                         validFrom = "2020-01-01", validUntil = "2099-12-31",
                         active = 1, prefix } = {}) {
   const p = prefix || `T${++seq}`;
-  return db.prepare(`INSERT INTO fe_resolutions
-    (resolution_no, prefix, number_from, number_to, current_number, valid_from, valid_until, active)
-    VALUES (?,?,?,?,?,?,?,?)`)
-    .run(`RES-${p}`, p, from, to, current, validFrom, validUntil, active).lastInsertRowid;
+  // GOS-133 · La resolución nace CON empresa titular, como nace en producción:
+  // la DIAN la expide a un NIT. El arnés la insertaba sin titular, y un
+  // documento numerado contra una resolución sin dueño es justo el pozo común
+  // que GOS-133 cerró —la empresa de Brasil se llevaba el número de Colombia—.
+  //
+  // Es la séptima vez en esta sesión que el arnés era menos realista que el
+  // sistema. La empresa es la FUNDADORA porque es la de los documentos que
+  // `mkDoc` crea sin usuario, y porque la DIAN es la autoridad colombiana.
+  return sembrarResolucion(db, { prefijo: p, desde: from, hasta: to, actual: current,
+    vigenteDesde: validFrom, vigenteHasta: validUntil, activa: active });
 }
 
 const LINEA = { description: "Urea granular", quantity: 1000, uom: "TM",
@@ -1135,4 +1142,132 @@ test("la unicidad del número está en el PAR prefijo+consecutivo, no en full_nu
   assert.equal(porElCompleto, false,
     "ahora `full_number` sí tiene índice único: actualice el comentario de " +
     "`numberDocument`, que dice que no lo tiene");
+});
+
+// ─── GOS-133 · LA RESOLUCIÓN DE LA DIAN ES DE UN SOLO NIT ───────────────────
+
+test("GOS-133: otra empresa del grupo NO puede numerar con la resolución ajena", () => {
+  // EL DEFECTO, REPRODUCIDO ANTES DE ARREGLARLO
+  //
+  // `fe_resolutions` no tenía empresa: era un pozo común. La empresa de BRASIL
+  // numeraba su factura contra la resolución de la DIAN de COLOMBIA y se
+  // llevaba el número SETP1 del rango autorizado a Colombia. Sin un aviso.
+  //
+  // La DIAN expide la resolución a UN NIT. Un número de ese rango gastado por
+  // otra empresa deja en la numeración del titular un hueco que el titular no
+  // puede explicar, y los huecos en la numeración son sancionables.
+  const br = db.prepare("SELECT id FROM organizations WHERE code = 'GLVBR'").get().id;
+  db.prepare(`INSERT OR IGNORE INTO users
+      (username,password,role,name,email,active,organization_id)
+    VALUES ('fe_brasil','x','SUPER_ADMIN','fe_brasil','fe_brasil@t.local',1,?)`).run(br);
+  const uBR = db.prepare("SELECT id FROM users WHERE username = 'fe_brasil'").get().id;
+
+  const resCO = mkResolution({ prefix: "SETPCO" });       // titular: Colombia
+  const d = mkDoc({ resolutionId: resCO, userId: uBR });  // emisor: Brasil
+  assert.equal(d.ok, true, JSON.stringify(d));
+
+  const antes = db.prepare("SELECT current_number FROM fe_resolutions WHERE id = ?")
+                  .get(resCO).current_number;
+  const n = fe.numberDocument(d.id, { user: { id: uBR } });
+
+  assert.equal(n.ok, false, "Brasil numeró con la resolución de Colombia");
+  assert.equal(n.error, "RESOLUCION_DE_OTRA_EMPRESA");
+  assert.equal(db.prepare("SELECT current_number FROM fe_resolutions WHERE id = ?")
+                 .get(resCO).current_number, antes,
+    "y lo que de verdad importa: NO se gastó un número del rango de Colombia");
+});
+
+test("GOS-133: una resolución sin empresa titular no numera nada", () => {
+  // Tolerar el nulo dejaría abierta la misma puerta: el titular es lo único
+  // que impide que la resolución vuelva a ser un pozo común.
+  // `organizationId: null` es EXPLÍCITO: la resolución sin titular es el caso
+  // que esta prueba mide, y el ayudante lo admite a propósito para poder
+  // medirlo sin volver a escribir el INSERT a mano.
+  const id = sembrarResolucion(db, { prefijo: "HUER", desde: 1, hasta: 100,
+    organizationId: null });
+
+  const d = mkDoc({ resolutionId: id });
+  const n = fe.numberDocument(d.id);
+  assert.equal(n.ok, false);
+  assert.equal(n.error, "RESOLUCION_DE_OTRA_EMPRESA");
+  assert.match(n.detail, /no tiene empresa titular/);
+});
+
+test("GOS-133: el titular SÍ numera, que es el piso de las dos de arriba", () => {
+  // Sin esto, las dos pruebas anteriores pasarían con un `reserveNumber` que
+  // rechaza siempre, y el módulo entero quedaría sin poder facturar.
+  const id = mkResolution({ prefix: "SETPOK" });
+  const d = mkDoc({ resolutionId: id });
+  const n = fe.numberDocument(d.id);
+  assert.equal(n.ok, true, JSON.stringify(n));
+  assert.equal(db.prepare("SELECT current_number FROM fe_resolutions WHERE id = ?")
+                 .get(id).current_number, 1);
+});
+
+test("GOS-133: el estado de la resolución de otra empresa no se lee", () => {
+  // EL DEFECTO LO DESTAPÓ EL DETECTOR DE FUGAS al registrar la tabla:
+  // `GET /einvoicing/resolutions/:id/health` recibe CUALQUIER id, así que desde
+  // una empresa del grupo se leía el rango de la resolución de otra, cuánto
+  // lleva consumido y cuándo vence. Eso es su relación con la DIAN y su volumen
+  // de facturación.
+  const co = db.prepare(
+    "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1").get().id;
+  const us = db.prepare("SELECT id FROM organizations WHERE code = 'GLVUS'").get().id;
+  const id = mkResolution({ prefix: "SALUDCO" });
+
+  assert.ok(fe.resolutionHealth(id, { organizationId: co }),
+    "el titular SÍ ve el estado de su resolución");
+  assert.equal(fe.resolutionHealth(id, { organizationId: us }), null,
+    "y la otra empresa del grupo no ve nada, ni que existe");
+});
+
+test("GOS-133: el solape se mira dentro de la empresa, y el LÍMITE que queda", () => {
+  // ─── LO QUE ESTA PRUEBA AFIRMA, Y LO QUE NO ───────────────────────────────
+  //
+  // La comprobación de solape pasó a mirar DENTRO de la empresa: el rango lo
+  // autoriza la DIAN a UN NIT, así que dos resoluciones de empresas distintas
+  // con el mismo rango son dos autorizaciones separadas y no un solape.
+  //
+  // PERO HAY UN LÍMITE MÁS ABAJO Y LO DIGO EN VEZ DE TAPARLO: la tabla lleva
+  // `UNIQUE(prefix, number_from, number_to)` sin la empresa, así que la base
+  // rechaza la segunda igual. Lo medí al escribir esta prueba, que afirmaba lo
+  // contrario y falló.
+  //
+  // NO cambio ese índice en este commit, y el motivo no es pereza: hoy solo la
+  // empresa COLOMBIANA tiene resoluciones de la DIAN —es la autoridad
+  // colombiana—, así que el caso no puede ocurrirle al dueño todavía;
+  // reconstruir un índice UNIQUE es una migración con riesgo real y beneficio
+  // presente nulo; y si dos empresas del grupo llegaran a compartir prefijo es
+  // en parte decisión del negocio. Queda anotado en
+  // `docs/SOPORTES_LEGALES_Y_FACTURACION.md`.
+  const ec = require("../services/entityCreate");
+  const us = db.prepare("SELECT id FROM organizations WHERE code = 'GLVUS'").get().id;
+  db.prepare(`INSERT OR IGNORE INTO users
+      (username,password,role,name,email,active,organization_id)
+    VALUES ('res_us','x','SUPER_ADMIN','res_us','res_us@t.local',1,?)`).run(us);
+  const uUS = db.prepare("SELECT id FROM users WHERE username = 'res_us'").get().id;
+  const mk = (u, no, desde, hasta) => ec.createResolution({ resolution_no: no,
+    prefix: "COMPART", number_from: desde, number_to: hasta,
+    valid_from: "2020-01-01", valid_until: "2099-12-31" }, u);
+
+  const a = mk(null, "RES-COMPART-CO", 1, 500);   // sin usuario -> fundadora
+  assert.equal(a.ok, true, JSON.stringify(a));
+
+  // Lo que el solape SÍ impide, y es lo que de verdad protege: dos rangos de la
+  // MISMA empresa que producen el mismo número.
+  const c = mk(null, "RES-COMPART-CO-2", 1, 500);
+  assert.equal(c.ok, false);
+  assert.equal(c.error, "RANGO_SOLAPADO");
+
+  // Y la otra empresa ya NO es rechazada por el solape —su rango no se compara
+  // contra el de Colombia—, sino por el índice UNIQUE de la tabla, que es el
+  // límite que queda documentado arriba.
+  assert.throws(() => mk(uUS, "RES-COMPART-US", 1, 500), /UNIQUE/,
+    "si esto deja de lanzar, el índice ya lleva la empresa y hay que " +
+    "actualizar esta prueba y el documento");
+
+  // Con un rango DISTINTO, la segunda empresa sí registra su resolución: es la
+  // mitad que el cambio de alcance desbloquea hoy.
+  const d = mk(uUS, "RES-COMPART-US-2", 600, 900);
+  assert.equal(d.ok, true, JSON.stringify(d));
 });

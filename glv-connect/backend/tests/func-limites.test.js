@@ -26,6 +26,7 @@ process.env.NODE_ENV = "test";
 process.env.FE_NUMERACION = "PROPIA";
 
 const H = require("./helpers/func-harness");
+const { sembrarResolucion } = require("./helpers/resolucion");
 const db = H.db;
 
 let srv, call;
@@ -450,9 +451,8 @@ describe("fechas invertidas e imposibles", () => {
   });
 
   test("una resolución de facturación vencida no entrega consecutivo", async () => {
-    const res = db.prepare(`INSERT INTO fe_resolutions
-      (resolution_no, prefix, number_from, number_to, current_number, valid_from, valid_until, active)
-      VALUES ('VENCIDA','VZ', 1, 100, 0, '2019-01-01', '2019-12-31', 1)`).run().lastInsertRowid;
+    const res = sembrarResolucion(db, { prefijo: "VZ", desde: 1, hasta: 100,
+      vigenteDesde: "2019-01-01", vigenteHasta: "2019-12-31" });
     const doc = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
       resolutionId: res, clientName: "Cliente", issueDate: "2026-01-01",
       lines: [{ description: "x", quantity: 1, unit_price: 1000, tax_rate: 19 }] }});
@@ -463,9 +463,7 @@ describe("fechas invertidas e imposibles", () => {
   });
 
   test("un rango de numeración agotado se avisa en lugar de repetir el número", async () => {
-    const res = db.prepare(`INSERT INTO fe_resolutions
-      (resolution_no, prefix, number_from, number_to, current_number, valid_from, valid_until, active)
-      VALUES ('AGOTADA','AG', 1, 1, 1, '2020-01-01', '2099-12-31', 1)`).run().lastInsertRowid;
+    const res = sembrarResolucion(db, { prefijo: "AG", desde: 1, hasta: 1, actual: 1 });
     const doc = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
       resolutionId: res, clientName: "Cliente", issueDate: "2026-01-01",
       lines: [{ description: "x", quantity: 1, unit_price: 1000, tax_rate: 19 }] }});

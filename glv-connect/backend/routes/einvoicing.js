@@ -34,9 +34,18 @@ router.use(authenticate);
 // Alerta al 80 % del rango o a 30 días del vencimiento: quedarse sin
 // numeración detiene la facturación de toda la empresa.
 router.get("/resolutions", requirePerm(M, "VER"), guard((req, res) => {
-  const rows = db.prepare("SELECT * FROM fe_resolutions ORDER BY id DESC").all();
+  // GOS-133 · Acotado por empresa. La resolución es de un NIT, y verla desde
+  // otra empresa del grupo era el paso previo a numerar con ella: la pantalla
+  // ofrecía las tres y el motor las aceptaba todas.
+  //
+  // `filterFor` sabe de `fe_resolutions` porque está en `ORG_SCOPED`, y un
+  // operador de plataforma sigue viendo las tres, que es lo que su marca
+  // significa.
+  const fRes = filtro(req);
+  const rows = db.prepare(
+    `SELECT * FROM fe_resolutions WHERE ${fRes.sql} ORDER BY id DESC`).all(...fRes.params);
   res.json({ ok: true, resolutions: rows.map(r => {
-    const h = fe.resolutionHealth(r.id);
+    const h = fe.resolutionHealth(r.id, { organizationId: r.organization_id });
     return { ...r, health: h.ok === false ? null : h };
   })});
 }));
@@ -50,7 +59,16 @@ router.post("/resolutions", requirePerm(M, "CREAR"), guard((req, res) => {
 }));
 
 router.get("/resolutions/:id/health", requirePerm(M, "VER"), guard((req, res) => {
-  send(res, fe.resolutionHealth(Number(req.params.id)));
+  // GOS-133 · Acotado: esta ruta recibe CUALQUIER id, y sin acotar devolvía el
+  // estado de la resolución de otra empresa del grupo —su rango, lo consumido y
+  // su vencimiento—. La empresa sale del alcance de quien pregunta, no del
+  // cuerpo de la petición.
+  const alc = tenant.scope(req.user);
+  if (!alc.ok) return res.status(403).json({ ok: false, ...alc });
+  const salud = fe.resolutionHealth(Number(req.params.id),
+    { organizationId: alc.crossOrg ? null : alc.organizationId });
+  if (!salud) return res.status(404).json({ ok: false, error: "RESOLUTION_NOT_FOUND" });
+  send(res, salud);
 }));
 
 // ─── Documentos ──────────────────────────────────────────────────────────────

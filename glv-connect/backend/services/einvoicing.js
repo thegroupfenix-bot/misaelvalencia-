@@ -174,9 +174,45 @@ function canTransition(from, to) {
 // Reserva el siguiente consecutivo dentro de una transacción. Devuelve el
 // número reservado; si falla el envío, el número queda consumido igual, que es
 // el comportamiento correcto ante la DIAN.
-function reserveNumber(resolutionId) {
+// ─── GOS-133 · DE QUIÉN ES LA RESOLUCIÓN, Y POR QUÉ IMPORTA ACÁ ─────────────
+//
+// `organizationId` es OPCIONAL y el llamador la pasa. Cuando la pasa, se exige
+// que la resolución sea de esa empresa: la DIAN expide la resolución a UN NIT,
+// y un número de ese rango gastado por otra empresa es un hueco que el titular
+// no puede explicar. Los huecos en la numeración son sancionables.
+//
+// MEDIDO ANTES DE ESCRIBIR ESTO: con `FE_NUMERACION=PROPIA`, la empresa de
+// Brasil numeraba su factura contra la resolución de la DIAN de Colombia y se
+// llevaba el número SETP1 del rango colombiano. Sin una palabra de aviso.
+//
+// Sin `organizationId` se comporta como antes, porque `resolutionHealth` y los
+// avisos de rango solo LEEN y no gastan nada.
+function reserveNumber(resolutionId, { organizationId = null } = {}) {
+  // ALCANCE GLOBAL A PROPOSITO: se lee por id SIN filtro y el titular se
+  // compara en la línea siguiente. Filtrar acá daría RESOLUTION_NOT_FOUND
+  // —«no existe»— donde lo que pasa es «es de otra empresa», y quien factura
+  // se quedaría buscando una resolución que sí existe. La comparación explícita
+  // deniega igual y además dice por qué.
   const r = db.prepare("SELECT * FROM fe_resolutions WHERE id = ?").get(resolutionId);
   if (!r) return { ok: false, error: "RESOLUTION_NOT_FOUND" };
+  if (organizationId != null && Number(r.organization_id) !== Number(organizationId)) {
+    // Una resolución SIN titular tampoco se puede usar, y no es rigor por
+    // rigor: el titular es lo único que impide que vuelva a ser un pozo común,
+    // así que tolerar el nulo deja la puerta que acabo de cerrar. La migración
+    // le pone titular a todas las que ya existen, y `createResolution` se lo
+    // pone a las nuevas; una sin él viene de un INSERT a mano.
+    return { ok: false, error: "RESOLUCION_DE_OTRA_EMPRESA",
+             resolution_no: r.resolution_no,
+             titular: r.organization_id ?? null,
+             detail: r.organization_id == null
+               ? "Esa resolución no tiene empresa titular, así que no se sabe " +
+                 "a qué NIT la expidió la DIAN. Hay que asignarla antes de " +
+                 "numerar con ella."
+               : "Esa resolución la expidió la DIAN a otra empresa del grupo. " +
+                 "Numerar con ella le consume un número de SU rango autorizado, " +
+                 "y el hueco que queda en la numeración del titular es " +
+                 "sancionable." };
+  }
   if (!r.active) return { ok: false, error: "RESOLUTION_INACTIVE" };
 
   // ─── GOS-29 · La vigencia se evalúa donde está la DIAN, no donde está el
@@ -206,13 +242,49 @@ function reserveNumber(resolutionId) {
              detail: "Solicite una nueva resolución a la DIAN." };
   }
 
-  db.prepare("UPDATE fe_resolutions SET current_number = ? WHERE id = ?").run(next, resolutionId);
+  // GOS-133 · El UPDATE que GASTA el número va acotado, aunque la comprobación
+  // de titular esté treinta líneas arriba. Es la sentencia que consume el rango
+  // autorizado de una empresa: si algún día alguien mueve la comprobación o
+  // añade un camino nuevo a esta función, lo que no puede pasar es que el gasto
+  // quede sin acotar. Con `organizationId` nulo se comporta como antes.
+  const gasto = organizationId == null
+    // ALCANCE GLOBAL A PROPOSITO: la rama sin empresa es la del operador de
+    // plataforma, que cruza empresas por una marca explícita en su usuario, y
+    // la del llamador interno que no pasa empresa. Acotar acá con un nulo
+    // dejaría `organization_id IS NULL`, que no numeraría NINGUNA resolución
+    // real y apagaría la facturación entera.
+    ? db.prepare("UPDATE fe_resolutions SET current_number = ? WHERE id = ?")
+        .run(next, resolutionId)
+    : db.prepare(
+        "UPDATE fe_resolutions SET current_number = ? WHERE id = ? AND organization_id IS ?")
+        .run(next, resolutionId, organizationId);
+  if (!gasto.changes) {
+    return { ok: false, error: "RESOLUCION_DE_OTRA_EMPRESA",
+             resolution_no: r.resolution_no,
+             detail: "La resolución cambió de titular mientras se numeraba." };
+  }
   return { ok: true, prefix: r.prefix, consecutive: next, full_number: `${r.prefix}${next}` };
 }
 
 // Avisa antes de quedarse sin rango o sin vigencia.
-function resolutionHealth(resolutionId) {
-  const r = db.prepare("SELECT * FROM fe_resolutions WHERE id = ?").get(resolutionId);
+// GOS-133 · `organizationId` opcional, y acá sí filtra en la consulta.
+//
+// EL DEFECTO QUE DESTAPÓ EL DETECTOR: `GET /einvoicing/resolutions/:id/health`
+// recibe CUALQUIER id. Sin acotar, desde una empresa del grupo se leía el
+// estado de la resolución de otra: su rango, cuánto lleva consumido y cuándo
+// vence. Eso es su relación con la DIAN y su volumen de facturación.
+//
+// Acá sí se filtra en el SQL, al contrario que en `reserveNumber`: esto solo
+// LEE, así que «no existe» es la respuesta correcta —no hay nada que explicarle
+// a quien pregunta por una resolución que no es suya, y distinguir «no existe»
+// de «es de otra empresa» le diría qué resoluciones tienen las demás—.
+function resolutionHealth(resolutionId, { organizationId = null } = {}) {
+  const r = organizationId == null
+    // ALCANCE GLOBAL A PROPOSITO: igual que arriba, es la rama del operador de
+    // plataforma. Solo LEE el estado del rango y de la vigencia.
+    ? db.prepare("SELECT * FROM fe_resolutions WHERE id = ?").get(resolutionId)
+    : db.prepare("SELECT * FROM fe_resolutions WHERE id = ? AND organization_id IS ?")
+        .get(resolutionId, organizationId);
   if (!r) return null;
 
   const total = r.number_to - r.number_from + 1;
@@ -1142,7 +1214,11 @@ function numberDocument(documentId, { user = null } = {}) {
 
   if (!d.resolution_id) return { ok: false, error: "RESOLUTION_REQUIRED" };
 
-  const r = reserveNumber(d.resolution_id);
+  // GOS-133 · La empresa del DOCUMENTO es la que tiene que ser titular de la
+  // resolución. No se toma del usuario: un operador de plataforma cruza
+  // empresas a propósito, y entonces la comprobación dependería de quién
+  // teclea en vez de de quién factura.
+  const r = reserveNumber(d.resolution_id, { organizationId: d.organization_id });
   if (!r.ok) return r;
 
   // ─── NUMERAR NO TOCA LA CLAVE DE IDEMPOTENCIA ─────────────────────────────

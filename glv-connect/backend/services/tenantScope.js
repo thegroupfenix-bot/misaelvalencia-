@@ -125,6 +125,14 @@ const ORG_SCOPED = new Set([
   // Verla, numerarla o transicionarla desde otra empresa del grupo es tocar su
   // relación con la autoridad tributaria.
   "fe_documents",
+  // ─── GOS-133 · La resolución de la DIAN ───────────────────────────────────
+  //
+  // Se registra acá, así que el detector ESTRICTO exige el filtro en cada
+  // consulta que la toque. Es lo correcto y lo medí: sin alcance, la empresa
+  // de Brasil numeraba su factura contra la resolución de Colombia y se
+  // llevaba un número de SU rango autorizado. La DIAN expide la resolución a
+  // UN NIT, y el hueco que queda en la numeración del titular es sancionable.
+  "fe_resolutions",
   // GOS-94 · La contingencia de facturación nace con columna propia: una falla
   // tecnológica en el proveedor de GLV Services SAS no excusa a la de Miami,
   // que responde ante otra autoridad. Si esta consulta cruzara de empresa, una

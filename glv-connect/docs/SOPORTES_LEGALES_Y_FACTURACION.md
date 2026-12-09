@@ -785,3 +785,63 @@ La **plantilla por tipo de documento y por entidad**: «no una plantilla con el
 logo cambiado — un documento de Brasil lleva otros campos obligatorios que uno
 de Colombia». Eso ya no es membrete: es el motor de plantillas, y va junto con
 NF-e.
+
+---
+
+## GOS-133 · La resolución de la DIAN era un pozo común
+
+**2026-12-09.** Medido y reproducido antes de tocar nada: con
+`FE_NUMERACION=PROPIA`, la empresa de **Brasil** numeró su factura contra la
+resolución de la DIAN de **Colombia** y se llevó el número `SETP1` del rango
+autorizado a Colombia. Sin una palabra de aviso.
+
+`fe_resolutions` no tenía empresa. La DIAN expide la resolución a **un NIT**, y
+un número de ese rango gastado por otra empresa deja en la numeración del
+titular un hueco que el titular no puede explicar. Los huecos en la numeración
+son sancionables.
+
+El comentario de `numberDocument` ya decía exactamente esto —«hacerlo sobre el
+documento de otra empresa le consume un número de SU rango»— y protegía el
+alcance del **documento**, no el de la **resolución**, porque la resolución no
+tenía de qué empresa ser.
+
+### Lo que quedó cerrado
+
+- La resolución tiene empresa titular, y las existentes se rellenan a Colombia:
+  no es una suposición cómoda, la DIAN es la autoridad colombiana, así que una
+  resolución de la DIAN no puede ser de la sede de Miami ni de la de Brasil.
+- Numerar con la resolución de otra empresa se rechaza con motivo. Una
+  resolución **sin titular** tampoco numera: tolerar el nulo dejaría abierta la
+  misma puerta.
+- El listado de resoluciones va acotado, y **`GET /resolutions/:id/health`
+  también** — ese lo destapó el detector de fugas al registrar la tabla: recibía
+  cualquier id, así que desde una empresa se leía el rango de la resolución de
+  otra, lo consumido y el vencimiento.
+- El solape de rangos se mira **dentro** de la empresa. El número de resolución
+  se sigue comprobando contra todo el grupo, y la diferencia está razonada en el
+  código: el número identifica el acto administrativo, el rango lo autoriza la
+  DIAN a un NIT.
+
+### El límite que NO cerré, dicho sin adornos
+
+`fe_resolutions` lleva `UNIQUE(prefix, number_from, number_to)` **sin la
+empresa**, así que dos empresas del grupo no pueden registrar el mismo prefijo
+con el mismo rango aunque cada una tenga su propia autorización. Lo descubrí
+porque la prueba que afirmaba lo contrario falló.
+
+No cambié el índice, y el motivo no es pereza: hoy solo la empresa colombiana
+tiene resoluciones de la DIAN, así que el caso no puede ocurrir todavía;
+reconstruir un índice `UNIQUE` es una migración con riesgo real y beneficio
+presente nulo; y si dos empresas del grupo llegaran a compartir prefijo, eso es
+en parte una decisión del negocio. Con un rango distinto, la segunda empresa sí
+registra su resolución hoy. Hay prueba que falla el día que el índice cambie, y
+dice qué actualizar.
+
+### Y el arnés, por séptima vez, era menos realista que el sistema
+
+**Nueve archivos** de prueba sembraban resoluciones **sin empresa titular**, así
+que ninguno podía ver este defecto: sus resoluciones no eran de nadie. La
+siembra pasó a `backend/tests/helpers/resolucion.js`, en un solo sitio, y el
+detector de GOS-82 —que exige que una fila sembrada sea una fila que el sistema
+podría haber creado— ahora la cubre, porque la tabla quedó registrada en
+`ORG_SCOPED`.

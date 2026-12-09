@@ -56,16 +56,15 @@ process.env.FE_NUMERACION = "PROPIA";
 const db    = require("../db/database");
 const fe    = require("../services/einvoicing");
 const fecha = require("../utils/fechaLocal");
+const { sembrarResolucion } = require("./helpers/resolucion");
 
 describe("Facturación electrónica — idempotencia y zona horaria", () => {
 
 let seq = 0;
 function resolucion({ desde = "2020-01-01", hasta = "2099-12-31", hasta_num = 100 } = {}) {
-  return db.prepare(`INSERT INTO fe_resolutions
-    (resolution_no, doc_type, prefix, number_from, number_to, current_number,
-     valid_from, valid_until, active)
-    VALUES (?,'FACTURA_VENTA',?,1,?,0,?,?,1)`)
-    .run(`RES-${++seq}`, `SETP${seq}`, hasta_num, desde, hasta).lastInsertRowid;
+  // GOS-133 · Con empresa titular, como en producción.
+  return sembrarResolucion(db, { prefijo: `SETP${++seq}`, desde: 1, hasta: hasta_num,
+    vigenteDesde: desde, vigenteHasta: hasta });
 }
 const venta = (resolutionId, clave) => ({
   resolutionId, clientName: "Frigorífico de prueba", clientNit: "900123456-7",

@@ -35,6 +35,7 @@ process.env.NODE_ENV = "test";
 process.env.FE_NUMERACION = "PROPIA";
 
 const H = require("./helpers/func-harness");
+const { sembrarResolucion } = require("./helpers/resolucion");
 const db = H.db;
 
 let srv, call;
@@ -52,10 +53,11 @@ const CFO   = H.seed("apr_cfo",   "CFO");
 function resolucion(prefijo = "APR") {
   const ex = db.prepare("SELECT id FROM fe_resolutions WHERE prefix = ?").get(prefijo);
   if (ex) return ex.id;
-  return db.prepare(`INSERT INTO fe_resolutions
-    (resolution_no, prefix, number_from, number_to, current_number, valid_from, valid_until, active)
-    VALUES (?,?,1,100000,0,'2020-01-01','2099-12-31',1)`)
-    .run(`RES-${prefijo}`, prefijo).lastInsertRowid;
+  // GOS-133 · La resolución nace CON empresa titular, como en producción: la
+  // DIAN la expide a un NIT. La siembra vive en un solo sitio desde GOS-133,
+  // porque nueve archivos la insertaban sin titular y todos se equivocaban
+  // igual.
+  return sembrarResolucion(db, { prefijo, desde: 1, hasta: 100000 });
 }
 
 // Abre un expediente y lo lleva hasta el cierre, aportando toda la evidencia

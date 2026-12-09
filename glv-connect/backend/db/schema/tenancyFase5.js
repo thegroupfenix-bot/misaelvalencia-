@@ -243,6 +243,29 @@ const TABLAS = [
   // Y el documento soporte la llama `issued_by`: lo emite quien lo emite, y
   // ahí sí es el id.
   { tabla: "doc_issuances", origen: t => [PORQUIEN(t, "issued_by")] },
+  // ─── GOS-133 · LA RESOLUCIÓN DE LA DIAN, QUE ES DE UN SOLO NIT ─────────────
+  //
+  // MEDIDO, Y ES EL PEOR DE LOS QUE HE ENCONTRADO EN ESTA FILA
+  //
+  // `fe_resolutions` no tenía empresa, así que era un POZO COMÚN. Con
+  // `FE_NUMERACION=PROPIA` reproduje esto: la empresa de BRASIL numeró su
+  // factura contra la resolución de la DIAN de COLOMBIA y consumió el número
+  // SETP1 del rango autorizado a Colombia.
+  //
+  // La resolución la expide la DIAN a UN NIT. Un número de ese rango gastado
+  // por otra empresa es un hueco en la numeración de Colombia que Colombia no
+  // puede explicar, y un hueco en la numeración es sancionable. El comentario
+  // de `numberDocument` ya decía exactamente esto —«hacerlo sobre el documento
+  // de otra empresa le consume un número de SU rango»— y protegía el alcance
+  // del DOCUMENTO, no el de la RESOLUCIÓN, porque la resolución no tenía de
+  // qué empresa ser.
+  //
+  // El relleno: TODAS las resoluciones existentes son de Colombia, y no es una
+  // suposición cómoda —la DIAN es la autoridad colombiana, así que una
+  // resolución de la DIAN no puede ser de la sede de Miami ni de la de Brasil—.
+  // Por eso el origen es `created_by` con caída a la empresa fundadora, que es
+  // Colombia.
+  "fe_resolutions",
 ];
 
 // Las dos formas conviven: texto para el caso de siempre, objeto cuando la
