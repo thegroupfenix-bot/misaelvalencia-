@@ -1271,3 +1271,96 @@ test("GOS-133: el solape se mira dentro de la empresa, y el LÍMITE que queda", 
   const d = mk(uUS, "RES-COMPART-US-2", 600, 900);
   assert.equal(d.ok, true, JSON.stringify(d));
 });
+
+// ─── GOS-134 · EL EMISOR QUE NO ESTÁ BAJO LA DIAN ───────────────────────────
+
+test("GOS-134: la factura de una empresa fuera de Colombia lo AVISA", () => {
+  // MEDIDO ANTES DE ESCRIBIR NADA: las empresas de Miami y Brasil creaban una
+  // factura por esta vía —la de la DIAN: resolución, CUFE, estados
+  // ACEPTADA_DIAN— sin una palabra. Una factura de Miami con estados de la DIAN
+  // PARECE transmitida y no lo está.
+  //
+  // Avisa y no bloquea, a propósito: bloquear sería inventar una regla que el
+  // dueño no dio, y hoy la sede de Miami puede estar usando este módulo como
+  // factura comercial. Lo que sí está bloqueado desde GOS-133 es lo que cuesta
+  // plata: numerar con la resolución de otra empresa.
+  for (const code of ["GLVUS", "GLVBR"]) {
+    const o = db.prepare("SELECT id, country FROM organizations WHERE code = ?").get(code);
+    db.prepare(`INSERT OR IGNORE INTO users
+        (username,password,role,name,email,active,organization_id)
+      VALUES (?,'x','SUPER_ADMIN',?,?,1,?)`)
+      .run(`reg_${code}`, `reg_${code}`, `reg_${code}@t.local`, o.id);
+    const uid = db.prepare("SELECT id FROM users WHERE username = ?").get(`reg_${code}`).id;
+
+    const d = mkDoc({ userId: uid });
+    assert.equal(d.ok, true, JSON.stringify(d));
+    assert.ok(d.aviso, `${code} emitió por la vía de la DIAN sin un solo aviso`);
+    assert.match(d.aviso, /NO factura ante la DIAN/,
+      `el aviso de ${code} tiene que decir que no se transmite: ${d.aviso}`);
+    assert.match(d.aviso, new RegExp(o.country),
+      "y nombrar el país, que es de donde sale la conclusión");
+  }
+});
+
+test("GOS-134: la factura de la empresa colombiana NO lleva ese aviso", () => {
+  // El piso de la prueba de arriba: un aviso que sale siempre no dice nada, y
+  // además asustaría en el camino normal, que es el 100 % de la facturación de
+  // hoy.
+  const d = mkDoc();   // sin usuario -> empresa fundadora, que es Colombia
+  assert.equal(d.ok, true);
+  if (d.aviso) {
+    assert.doesNotMatch(d.aviso, /NO factura ante la DIAN/,
+      `la factura de Colombia no puede llevar el aviso de régimen: ${d.aviso}`);
+  }
+});
+
+test("GOS-134: dos avisos a la vez no se tapan entre sí", () => {
+  // Antes el aviso viajaba en un solo campo. Una factura de Miami con fecha
+  // futura tiene los DOS, y el segundo habría tapado al primero: el de la
+  // fecha es el que dice que el documento no se puede transmitir todavía.
+  const us = db.prepare("SELECT id FROM organizations WHERE code = 'GLVUS'").get().id;
+  db.prepare(`INSERT OR IGNORE INTO users
+      (username,password,role,name,email,active,organization_id)
+    VALUES ('reg_dos','x','SUPER_ADMIN','reg_dos','reg_dos@t.local',1,?)`).run(us);
+  const uid = db.prepare("SELECT id FROM users WHERE username = 'reg_dos'").get().id;
+
+  const fl = require("../utils/fechaLocal");
+  const manana = new Date(Date.parse(`${fl.hoy()}T12:00:00Z`) + 86400000)
+    .toISOString().slice(0, 10);
+
+  // El margen de fecha futura es CERO por omisión —la factura se emite el día
+  // de la venta—, así que el aviso solo existe si la operación lo sube. Se sube
+  // para esta prueba y se devuelve, que es la forma que ya usa
+  // `func2-captura-cruzada`.
+  const antes = process.env.FE_DIAS_FUTURO_MAX;
+  process.env.FE_DIAS_FUTURO_MAX = "1";
+  let d;
+  try {
+    d = mkDoc({ userId: uid, issueDate: manana });
+  } finally {
+    if (antes === undefined) delete process.env.FE_DIAS_FUTURO_MAX;
+    else process.env.FE_DIAS_FUTURO_MAX = antes;
+  }
+  assert.equal(d.ok, true, JSON.stringify(d));
+  assert.equal(d.avisos.length, 2, `se esperaban los dos avisos: ${JSON.stringify(d.avisos)}`);
+  assert.ok(d.avisos.some(a => /fecha futura/.test(a)), "falta el de la fecha");
+  assert.ok(d.avisos.some(a => /NO factura ante la DIAN/.test(a)), "falta el del régimen");
+});
+
+test("GOS-134: el aviso de régimen viaja también al CONSULTAR el documento", () => {
+  // Un aviso que solo sale en la respuesta del alta es un aviso que nadie
+  // vuelve a leer. Quien abre la factura de Miami tres días después tiene que
+  // ver que ese documento no se transmite.
+  //
+  // Se mide el SERVICIO, que es de donde la ruta lo saca: la ruta tiene su
+  // propia prueba de pantalla en `vista-nunca-en-blanco`.
+  const us = db.prepare("SELECT id FROM organizations WHERE code = 'GLVUS'").get().id;
+  const co = db.prepare(
+    "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1").get().id;
+
+  assert.ok(fe.avisoDeRegimen(us), "la empresa de Miami tiene que avisar");
+  assert.equal(fe.avisoDeRegimen(co), null, "y la colombiana no");
+  assert.equal(fe.avisoDeRegimen(null), null,
+    "sin empresa no se afirma nada: no se sabe el régimen, y decir que no " +
+    "factura ante la DIAN sería una afirmación que nadie puede respaldar");
+});

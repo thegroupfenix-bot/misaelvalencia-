@@ -106,6 +106,27 @@ const filtroDeUsuario = tenant.filtroDeUsuario;
 // La empresa del emisor. `organizationOf` devuelve un OBJETO: pasarlo tal cual
 // a un INSERT guardaría «[object Object]», que es el defecto que cometí en
 // GOS-70 y cazó una prueba.
+// ─── GOS-134 · El régimen de facturación de cada empresa del grupo ──────────
+//
+// No es una regla de negocio inventada: sale del PAÍS que cada empresa tiene
+// registrado en `organizations`, y de un hecho que no requiere decisión —la
+// DIAN es la autoridad tributaria colombiana, así que una empresa que no está
+// en Colombia no emite factura electrónica ante ella—.
+//
+// Lo que NO afirma es qué debería hacer esa empresa en su lugar: para Brasil
+// eso es NF-e y está preguntado; para Miami, pendiente de la respuesta del
+// dueño. Por eso el texto dice qué hay que confirmar, no qué hacer.
+function avisoDeRegimen(organizationId) {
+  if (organizationId == null) return null;
+  const o = db.prepare("SELECT code, name, country FROM organizations WHERE id = ?")
+              .get(organizationId);
+  if (!o || !o.country || String(o.country).toUpperCase() === "CO") return null;
+  return `${o.name} (${o.code}) está registrada en ${o.country}, así que NO ` +
+         `factura ante la DIAN: este documento usa la vía colombiana ` +
+         `—resolución, CUFE y estados de la DIAN— y no se va a transmitir. ` +
+         `Confirme el régimen de esa empresa antes de entregarlo al cliente.`;
+}
+
 function organizacionDeEmisor(userId) {
   // GOS-87 · Igual que en el resto: el cuerpo está en `tenantScope`.
   //
@@ -602,6 +623,7 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
   // corre en UTC y la operación está en UTC−5, así que durante las cinco
   // primeras horas del día UTC una factura emitida «hoy» en Colombia parecería
   // del futuro.
+  let organizacionDelDocumento = null;
   const maxFuturo = diasFuturoMax();
   const diasFuturo = fecha.diasEntre(fecha.hoy(), String(issueDate).slice(0, 10));
   let avisoFecha = null;
@@ -987,6 +1009,10 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
     // esconder una factura emitida es mucho peor que el defecto que esto
     // cierra —es un documento ante la DIAN—.
     const organizationId = organizacionDeEmisor(userId);
+    // Se guarda fuera de la transacción para poder avisar al final: la empresa
+    // del documento es la que decide el régimen, y el aviso se arma cuando ya
+    // está todo guardado.
+    organizacionDelDocumento = organizationId;
 
     const info = db.prepare(`INSERT INTO fe_documents
       (doc_type, resolution_id, client_name, client_nit, issue_date, due_date, currency,
@@ -1067,10 +1093,37 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
     .run(hash, ALGO_HUELLA, id, ...fHash2.params);
 
   logEvent(id, "CREADO", null, `Documento ${docType} creado`);
-  // El aviso de fecha futura viaja con la respuesta. Un aviso que no sale del
-  // servicio es un aviso que nadie lee.
+
+  // ─── GOS-134 · EL EMISOR QUE NO ESTÁ BAJO LA DIAN, AVISADO ────────────────
+  //
+  // MEDIDO: las empresas de MIAMI y de BRASIL crean una factura por esta vía
+  // —que es la de la DIAN: resoluciones, CUFE, estados ACEPTADA_DIAN— sin una
+  // palabra. El comentario de `organizacionDeEmisor` ya decía que «las TRES
+  // empresas facturan distinto: Colombia por la DIAN, Miami fuera de ella y
+  // Brasil con NF-e», y nada lo comprobaba.
+  //
+  // POR QUÉ AVISA Y NO BLOQUEA, Y NO ES TIBIEZA
+  //
+  // Bloquear sería inventar una regla de negocio que el dueño no dio. Hoy la
+  // sede de Miami puede estar usando este módulo a propósito como factura
+  // comercial —no toda factura es electrónica ante la DIAN—, y pararlo
+  // detendría trabajo que funciona. Lo que NO puede pasar es que nadie se
+  // entere: una factura de Miami con estados de la DIAN parece transmitida y
+  // no lo está.
+  //
+  // Lo que SÍ está bloqueado, desde GOS-133, es lo que de verdad cuesta plata:
+  // numerar con la resolución de otra empresa. El aviso cubre el resto.
+  //
+  // La pregunta queda en `docs/PREGUNTAS_ABIERTAS.md`.
+  const avisoRegimen = avisoDeRegimen(organizacionDelDocumento);
+
+  // Los avisos viajan con la respuesta. Un aviso que no sale del servicio es un
+  // aviso que nadie lee. Van en lista porque pueden coincidir —una factura de
+  // Miami con fecha futura tiene los dos— y antes el segundo habría tapado al
+  // primero.
+  const avisos = [avisoFecha, avisoRegimen].filter(Boolean);
   return { ok: true, id, ...t, total, payload_hash: hash,
-           ...(avisoFecha ? { aviso: avisoFecha } : {}) };
+           ...(avisos.length ? { aviso: avisos.join(" "), avisos } : {}) };
 }
 
 // Numerar es un paso aparte: separa preparar de comprometer un consecutivo.
@@ -1378,4 +1431,5 @@ module.exports = {
   createDocument, numberDocument, recordProviderNumber, transition, logEvent, storeFiles,
   MODO_NUMERACION, NUMERA_EL_PROVEEDOR,
   stuckDocuments, payloadHash, ALGO_HUELLA, round, diasFuturoMax,
+  avisoDeRegimen,
 };

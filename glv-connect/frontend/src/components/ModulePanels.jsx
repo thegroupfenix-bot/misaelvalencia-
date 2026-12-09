@@ -448,6 +448,17 @@ function FeDocumento({ id, maquina, onCambio, onCerrar }) {
         <Btn variant="ghost" onClick={onCerrar}>Cerrar</Btn>
       </div>
 
+      {/* GOS-134 · El régimen del emisor, cuando la empresa no está en Colombia.
+          Va ARRIBA de todo y no escondido: una factura de Miami lleva estados de
+          la DIAN, así que PARECE transmitida, y quien la entrega al cliente
+          tiene que verlo ANTES de entregarla. */}
+      {d.datos.aviso_regimen && (
+        <Card tone="warn" compact style={{ marginTop: 12 }}>
+          <strong>Esta empresa no factura ante la DIAN</strong>
+          <div style={{ marginTop: 4, fontSize: 13 }}>{d.datos.aviso_regimen}</div>
+        </Card>
+      )}
+
       <Aviso />
 
       {/* La integridad del contenido se muestra siempre. Existe para esto: un

@@ -41,6 +41,35 @@ era del enunciado, no suya: estaban escritas con vocabulario de permisos.
 
 ---
 
+## PREGUNTA NUEVA, Y ES LA MÁS GRANDE DE LA LISTA · ¿Cómo factura Miami?
+
+**2026-12-09.** Medido: las empresas de **Miami** y **Brasil** pueden emitir
+factura por la vía de la **DIAN** —con resolución, CUFE y estados «aceptada por
+la DIAN»— y hasta hoy el sistema no decía una palabra. Miami está **fuera** de la
+DIAN y Brasil usa **NF-e**: una factura de Miami con estados de la DIAN *parece
+transmitida* y no lo está.
+
+**Lo que hice, y por qué no bloqueé.** Ahora **avisa**, al crear y al abrir el
+documento: «esta empresa no factura ante la DIAN». No lo bloqueé porque hoy la
+sede de Miami podría estar usando ese módulo a propósito como factura comercial
+—no toda factura es electrónica— y pararlo detendría trabajo que funciona. Lo que
+**sí** está bloqueado, desde ayer, es lo que de verdad cuesta plata: numerar con
+la resolución de otra empresa.
+
+**Lo que necesito de usted, en una línea cada una:**
+
+1. **¿Miami emite factura, y con qué?** ¿Un sistema de allá, una plantilla, o
+   debería emitirla GOS como factura comercial sin transmitir nada?
+2. **¿Brasil ya factura con algún sistema y con cuál?** Es la pregunta 7
+   original y sigue sin respuesta. Construir NF-e contra un sistema que ya
+   existe allá, o desde cero, son dos trabajos distintos.
+
+Con la respuesta 1 decido si el aviso se convierte en bloqueo o en un camino
+propio para Miami. Sin ella, el aviso es lo más que puedo afirmar sin inventarle
+una regla.
+
+---
+
 ## AVISO, NO PREGUNTA · El código de operación cambió de forma
 
 **2026-12-09.** Desde hoy una operación nueva nace con un código así:

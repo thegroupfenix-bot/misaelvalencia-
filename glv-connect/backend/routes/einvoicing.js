@@ -202,7 +202,14 @@ router.get("/:id", requirePerm(M, "VER"), guard((req, res) => {
                   "calculó al crear el documento: cambió después. Si ya se " +
                   "envió, lo enviado y lo guardado no son lo mismo." };
 
+  // GOS-134 · El aviso de régimen viaja también al CONSULTAR, y no solo al
+  // crear. Un aviso que se muestra una vez, en la respuesta del alta, es un
+  // aviso que nadie vuelve a leer: quien abre la factura de Miami tres días
+  // después tiene que ver que ese documento no se transmite a la DIAN.
+  const avisoRegimen = fe.avisoDeRegimen(doc.organization_id);
+
   res.json({ ok: true, document: doc, lines, integridad,
+    ...(avisoRegimen ? { aviso_regimen: avisoRegimen } : {}),
     events: db.prepare("SELECT * FROM fe_events WHERE document_id = ? ORDER BY id DESC")
               .all(doc.id) });
 }));
