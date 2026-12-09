@@ -154,3 +154,63 @@ test("GOS-153: quien no puede exportar no baja el extracto", async () => {
 });
 
 });
+
+// ─── GOS-154 · LA PANTALLA, PORQUE AFIRMÉ QUE EXISTÍA Y NO EXISTÍA ──────────
+//
+// En GOS-153 escribí en `docs/PREGUNTAS_ABIERTAS.md` que el extracto era
+// «descargable desde la pantalla de facturación». NO LO ERA: no había una sola
+// línea de frontend que llamara a esas rutas. Lo encontré al ir a releer lo que
+// había afirmado.
+//
+// Es la tercera vez hoy que cazo esta clase en mi propio trabajo, y la segunda
+// en un documento que el dueño usa para decidir. Estas pruebas hacen que la
+// frase sea verdadera y que siga siéndolo.
+
+const fsPantalla = require("node:fs");
+const pathPantalla = require("node:path");
+const PANEL = pathPantalla.join(__dirname, "..", "..", "frontend", "src",
+                                "components", "ModulePanels.jsx");
+const API = pathPantalla.join(__dirname, "..", "..", "frontend", "src", "api.js");
+
+test("GOS-154: la pantalla de facturación llama a las dos rutas del extracto", () => {
+  const panel = fsPantalla.readFileSync(PANEL, "utf8");
+  for (const cual of ["ventas", "compras"]) {
+    assert.match(panel, new RegExp(`extracto-contable/\\\$\\{cual\\}\\.csv|extracto-contable/${cual}`),
+      `la pantalla no baja el extracto de ${cual}`);
+  }
+  assert.match(panel, /descargarArchivo/,
+    "y lo baja con el ayudante de archivos, no con `apiFetch`: un CSV no se " +
+    "puede leer con `res.json()`");
+});
+
+test("GOS-154: el periodo viaja como lo espera el servidor", () => {
+  // Si la pantalla mandara `from`/`to` y el servidor lee `desde`/`hasta`, el
+  // filtro se ignoraría EN SILENCIO y el contador bajaría todo el histórico
+  // creyendo que bajó un mes. Es el defecto de los campos con otro nombre, del
+  // lado de la escritura.
+  const panel = fsPantalla.readFileSync(PANEL, "utf8");
+  assert.match(panel, /q\.set\("desde"/);
+  assert.match(panel, /q\.set\("hasta"/);
+});
+
+test("GOS-154: el ayudante de descarga lee BLOB y toma el nombre del servidor", () => {
+  const api = fsPantalla.readFileSync(API, "utf8");
+  assert.match(api, /res\.blob\(\)/,
+    "un CSV se lee como blob: `res.json()` revienta con el archivo adentro");
+  assert.match(api, /content-disposition/i,
+    "el nombre lo pone el servidor, que ya lo nombra con su fecha: dos sitios " +
+    "nombrando el mismo archivo es como empiezan a llamarse distinto");
+  assert.match(api, /revokeObjectURL/,
+    "y el blob se libera: un extracto de cincuenta mil filas no es pequeño");
+});
+
+test("GOS-154: el error del servidor llega al usuario, no un archivo roto", () => {
+  // Cuando el servidor rechaza —rango invertido, sin permiso— responde JSON.
+  // Bajar un archivo llamado «error» sería la peor forma de avisar.
+  const api = fsPantalla.readFileSync(API, "utf8");
+  const i = api.indexOf("export async function descargarArchivo");
+  const cuerpo = api.slice(i, api.indexOf("export async function apiFetch", i));
+  assert.match(cuerpo, /if \(!res\.ok\)/);
+  assert.match(cuerpo, /res\.json\(\)/,
+    "el error sí se lee como JSON, que es como responde el servidor");
+});

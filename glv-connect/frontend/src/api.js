@@ -28,6 +28,56 @@ async function request(method, path, body, signal) {
   return res.json();
 }
 
+// ─── GOS-154 · DESCARGAR UN ARCHIVO, QUE NO ES LO MISMO QUE PEDIR JSON ──────
+//
+// `request` termina en `res.json()`: sirve para todo lo que el sistema pide,
+// y para un CSV no sirve —`json()` revienta con el archivo adentro—.
+//
+// Así que la descarga tiene su propia función, con las dos cosas que un archivo
+// necesita y una respuesta JSON no:
+//
+//   · lee el cuerpo como BLOB, no como texto ni como JSON;
+//   · y toma el NOMBRE del `Content-Disposition` que manda el servidor, en vez
+//     de inventarlo acá. El servidor ya lo nombra con su fecha, y dos sitios
+//     nombrando el mismo archivo es como empiezan a llamarse distinto.
+//
+// El error sí se lee como JSON: cuando el servidor rechaza, responde JSON, y
+// descargar un archivo llamado «error» sería la peor forma de avisar.
+export async function descargarArchivo(path, nombrePorOmision = "archivo.csv") {
+  let res;
+  try {
+    res = await fetch(`${BASE}${path}`, { method: "GET", credentials: "include" });
+  } catch {
+    throw new Error("Error de red");
+  }
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    const e = new Error(err.error || err.detail || "No se pudo descargar");
+    e.status = res.status;
+    throw e;
+  }
+
+  const disp = res.headers.get("content-disposition") || "";
+  const m = /filename="([^"]+)"/.exec(disp);
+  const nombre = m ? m[1] : nombrePorOmision;
+
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  try {
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = nombre;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } finally {
+    // Sin esto el blob se queda en memoria hasta que se recarga la pestaña, y
+    // un extracto de cincuenta mil filas no es pequeño.
+    URL.revokeObjectURL(url);
+  }
+  return { ok: true, nombre };
+}
+
 export async function apiFetch(path, options = {}) {
   const { method = "GET", body, signal } = options;
   let payload = body;

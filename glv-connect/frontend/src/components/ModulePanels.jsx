@@ -13,7 +13,9 @@ import {
   PanelShell, Cifras, Lista, Bloqueos, useDatos,
   fmtMoneda, fmtFecha, fmtNum, fmtEstado,
 } from "./ui/Panel.jsx";
-import { apiFetch } from "../api.js";
+// GOS-154 · `descargarArchivo` y no `apiFetch`: un CSV no se puede leer con
+// `res.json()`, que es donde termina `apiFetch`.
+import { apiFetch, descargarArchivo } from "../api.js";
 import { AccionesDeEstado, AccionConMotivo, useAccion, inputEstilo } from "./ui/Acciones.jsx";
 import { CeldaDeFirma } from "./Firmas.jsx";
 // GOS-58 · Los dos pendientes de SST que tenían aviso y no tenían pantalla.
@@ -709,6 +711,14 @@ export function EinvoicingPanel() {
   const atascados = useDatos("/einvoicing/monitor/stuck");
   const maquina = useDatos("/einvoicing/transitions");
   const [abierto, setAbierto] = useState(null);
+  // GOS-154 · El extracto contable. Nació en GOS-153 con sus rutas y yo escribí
+  // en docs/PREGUNTAS_ABIERTAS.md que era «descargable desde la pantalla de
+  // facturación». NO LO ERA: no había una línea de frontend que lo llamara.
+  // Esto hace verdadera esa frase.
+  const [desde, setDesde] = useState("");
+  const [hasta, setHasta] = useState("");
+  const [bajando, setBajando] = useState(null);
+  const [avisoExtracto, setAvisoExtracto] = useState(null);
 
   const lista = docs.datos?.documents ?? [];
   const alertas = (res.datos?.resolutions ?? [])
@@ -722,6 +732,62 @@ export function EinvoicingPanel() {
       onRecargar={() => { docs.recargar(); res.recargar(); atascados.recargar();
                           maquina.recargar(); setAbierto(null); }}
     >
+      {/* ─── GOS-154 · EL EXTRACTO PARA EL PROGRAMA CONTABLE ──────────────────
+          Su respuesta C6: GOS no lleva libro contable, la contabilidad vive en
+          el programa contable y GOS produce los datos. Esto los baja.
+
+          El periodo es OPCIONAL y vacío significa todo el histórico, que es lo
+          que el servidor hace: no se le pone un valor por omisión acá para que
+          la pantalla y el servidor no digan dos cosas distintas. */}
+      <Card>
+        <strong>Extracto para el programa contable</strong>
+        <div style={{ fontSize: 12, opacity: .75, margin: "4px 0 10px", maxWidth: "72ch" }}>
+          Cada fila es un documento con sus importes, no un asiento contable: GOS
+          no lleva libro ni plan de cuentas. El archivo lo dice en su última
+          línea, y los importes de compras van en centavos tal como los guarda
+          el sistema.
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
+          <Field label="Desde (opcional)">
+            <input type="date" value={desde} onChange={(e) => setDesde(e.target.value)}
+                   style={inputEstilo} />
+          </Field>
+          <Field label="Hasta (opcional)">
+            <input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)}
+                   style={inputEstilo} />
+          </Field>
+          {[["ventas", "Ventas"], ["compras", "Compras"]].map(([cual, rotulo]) => (
+            <Btn key={cual} disabled={!!bajando}
+                 onClick={async () => {
+                   setBajando(cual);
+                   setAvisoExtracto(null);
+                   const q = new URLSearchParams();
+                   if (desde) q.set("desde", desde);
+                   if (hasta) q.set("hasta", hasta);
+                   try {
+                     const r = await descargarArchivo(
+                       `/extracto-contable/${cual}.csv${q.toString() ? `?${q}` : ""}`,
+                       `${cual}.csv`);
+                     setAvisoExtracto({ tono: "ok", texto: `Descargado ${r.nombre}.` });
+                   } catch (e) {
+                     // El motivo del servidor, tal cual: «rango invertido» y
+                     // «no tiene permiso» se arreglan de formas distintas.
+                     setAvisoExtracto({ tono: "danger", texto: e.message });
+                   } finally {
+                     setBajando(null);
+                   }
+                 }}>
+              {bajando === cual ? "Bajando…" : rotulo}
+            </Btn>
+          ))}
+        </div>
+        {avisoExtracto && (
+          <div style={{ marginTop: 10 }}>
+            <Chip tone={avisoExtracto.tono}>{avisoExtracto.texto}</Chip>
+          </div>
+        )}
+      </Card>
+
       <Cifras items={[
         { label: "Documentos", value: docs.datos?.total ?? lista.length },
         { label: "Atascados", value: (atascados.datos?.stuck ?? []).length,
