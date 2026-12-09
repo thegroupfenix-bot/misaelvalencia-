@@ -26,7 +26,7 @@ comportamiento razonado, así que ninguno me bloquea.
 | # | Qué decide | Dónde está | Qué hace el sistema mientras |
 |---|-----------|------------|------------------------------|
 | 1 | **Asignar a cada persona su cargo del catálogo** — no es pregunta, es media hora suya | B6, reexplicada | el total de la nómina sale en CERO y lo dice |
-| 2 | **¿La contabilidad vive afuera o GOS lleva libro propio?** | C7 | no construyo comprobante de diario ni conciliación |
+| ~~2~~ | ~~¿La contabilidad vive afuera o GOS lleva libro propio?~~ **YA LA CONTESTÓ en C6** — ver el aviso de abajo | C7 | el comprobante de diario y la conciliación SALEN de la lista |
 | 3 | **¿Cuál de los dos pesajes manda?** báscula del puerto o despacho | E4 | avisa la diferencia, no bloquea |
 | 4 | **¿A qué cargos se les concede la aprobación técnica?** | E5 | por omisión no aprueban; concedido, sí |
 | 5 | **¿Desde qué monto un ajuste de inventario pide segunda firma?** | E1 | exige causa y motivo, sin tope |
@@ -287,7 +287,28 @@ RADIAN sale de la lista y no se construye.
 
 ### C7. ¿La contabilidad vive en Siigo, o GOS debe llevar libro propio?
 
-**Es la pregunta más grande que queda, y la encontré midiendo.**
+## ⚠ YA ESTÁ CONTESTADA, Y EL ERROR ES MÍO (2026-12-09, GOS-150)
+
+**Usted la contestó en su respuesta C6** —«el ERP solo almacenará los estados de
+los eventos tributarios… omitiendo completamente cualquier desarrollo
+relacionado con RADIAN»— y en `docs/RESPUESTAS_DEL_DUENO.md` yo mismo escribí la
+conclusión: **«GOS no lleva libro contable»**, o sea el **camino A** de los dos
+que están descritos aquí abajo.
+
+Y sin embargo la dejé en esta lista **como la pregunta número 2 en importancia**,
+y se la repetí en varios informes. Eso es lo mismo que llevo todo el día
+cerrando en el código —un documento que da por pendiente algo que ya está
+resuelto— y aquí lo cometí yo, en el documento que usted lee para decidir.
+
+**Lo que queda de esta entrada no es una pregunta, es trabajo:** la **salida
+hacia el programa contable** —qué movimientos exporta GOS, en qué formato y con
+qué periodicidad— y el **estado de los eventos tributarios** de las compras a
+crédito, que hoy no existe en el sistema. Ninguna de las dos necesita una
+decisión suya para empezar.
+
+---
+
+**Lo que esta entrada decía cuando creía que estaba abierta:**
 
 Iba a construir los dos módulos contables que faltaban —el **comprobante de
 diario** y la **conciliación bancaria**— y los dos están bloqueados por lo

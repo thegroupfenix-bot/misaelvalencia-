@@ -1364,3 +1364,54 @@ test("GOS-134: el aviso de régimen viaja también al CONSULTAR el documento", (
     "sin empresa no se afirma nada: no se sabe el régimen, y decir que no " +
     "factura ante la DIAN sería una afirmación que nadie puede respaldar");
 });
+
+// ─── GOS-150 · EL PLAZO DE PAGO QUE EL DUEÑO YA HABÍA CONTESTADO ────────────
+//
+// Su respuesta C4, textual: «90 días máximo normal, pero hay casos de 120
+// días». Estaba CONTESTADA Y NO APLICADA: lo escribí en el documento de
+// respuestas y en el código no quedó nada, así que un vencimiento tecleado a
+// 2099 entraba igual que uno a treinta días.
+
+test("GOS-150: un plazo normal no avisa nada", () => {
+  const d = mkDoc({ issueDate: "2026-12-06", dueDate: "2027-01-05" });  // 30 días
+  assert.equal(d.ok, true, JSON.stringify(d));
+  const avisos = d.avisos || [];
+  assert.equal(avisos.some(a => /plazo de pago/.test(a)), false,
+    `treinta días es un plazo normal y no debe avisar: ${JSON.stringify(avisos)}`);
+});
+
+test("GOS-150: por encima de 90 días avisa que es el caso excepcional", () => {
+  const d = mkDoc({ issueDate: "2026-12-06", dueDate: "2027-03-20" });  // 104 días
+  assert.equal(d.ok, true, JSON.stringify(d));
+  const aviso = (d.avisos || []).find(a => /plazo de pago/.test(a));
+  assert.ok(aviso, `no avisó: ${JSON.stringify(d.avisos)}`);
+  assert.match(aviso, /104 días/);
+  assert.match(aviso, /casos excepcionales/,
+    "el aviso tiene que decir que es excepcional, no que está mal: el dueño " +
+    "dijo que esos casos EXISTEN");
+});
+
+test("GOS-150: por encima de 120 días avisa más fuerte", () => {
+  const d = mkDoc({ issueDate: "2026-12-06", dueDate: "2099-12-31" });
+  assert.equal(d.ok, true, JSON.stringify(d));
+  const aviso = (d.avisos || []).find(a => /plazo de pago/.test(a));
+  assert.ok(aviso);
+  assert.match(aviso, /no corresponde a ningún acuerdo conocido/,
+    "un vencimiento a 2099 tiene que señalarse distinto de uno a 104 días");
+});
+
+test("GOS-150: NO bloquea, y eso es decisión del dueño, no mía", () => {
+  // Su respuesta no dice «rechace»: dice que 90 es el normal y 120 el
+  // excepcional. Un caso excepcional que el sistema rechaza es un caso que
+  // alguien resuelve por fuera del sistema.
+  const d = mkDoc({ issueDate: "2026-12-06", dueDate: "2099-12-31" });
+  assert.equal(d.ok, true, "el plazo largo avisa, no bloquea");
+  assert.ok(d.id, "y el documento se crea");
+});
+
+test("GOS-150: los plazos salen de la respuesta del dueño y están a la vista", () => {
+  // Si alguien los cambia, que sea una decisión y no un número escondido en
+  // una comparación.
+  assert.equal(fe.PLAZO_NORMAL, 90);
+  assert.equal(fe.PLAZO_EXCEPCIONAL, 120);
+});

@@ -160,10 +160,10 @@ No van a la DIAN, pero son los que sostienen la contabilidad y una auditoría.
 | **Remisión / entrega** | **que la mercancía salió** | **sí, ya existía** |
 | **Acta de recibo o conformidad** | **que el cliente la recibió conforme** | **sí, y desde GOS-66 se REGISTRA y emite** |
 | **Nota de ajuste de inventario** | mermas, sobrantes, reclasificaciones | **sí** desde GOS-101: causa y motivo obligatorios en los DOS inventarios |
-| **Comprobante de diario** | asiento manual | no — **depende de la pregunta C7**: si la contabilidad vive afuera, no se construye |
+| **Comprobante de diario** | asiento manual | no — **FUERA DE ALCANCE** por su respuesta C6: GOS no lleva libro contable |
 | **Certificado de retención en la fuente** | **el cliente lo exige cada año** | **sí**: `services/withholdings.js`, con su pantalla |
 | **Certificados de reteIVA y reteICA** | igual | **sí**, mismo módulo (`CRI` y `CRA`) |
-| **Conciliación bancaria** | cuadrar el extracto | no — **depende de la pregunta C7**, igual que el anterior |
+| **Conciliación bancaria** | cuadrar el extracto | no — **FUERA DE ALCANCE** por su respuesta C6, igual que el anterior |
 | **Legalización de anticipo** | cerrar un anticipo de flete | sí, en torre de control |
 
 Los que marqué en negrita son los que usted no nombró y que hacían falta de

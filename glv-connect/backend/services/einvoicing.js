@@ -95,6 +95,14 @@ const diasFuturoMax = () => {
 //      tener dónde anotarlos permite avisar antes de que rechace una factura.
 //   3. Arrancar código que funciona para cumplir una instrucción que se puede
 //      cumplir con una bandera es dañar lo que funciona.
+// ─── GOS-150 · El plazo de pago que el dueño acordó ─────────────────────────
+//
+// Su respuesta C4: «90 días máximo normal, pero hay casos de 120 días». Son
+// DATOS del negocio y no constantes inventadas: salen de lo que él dijo, y por
+// eso están acá con su cita y no escondidos en una comparación.
+const PLAZO_NORMAL = 90;
+const PLAZO_EXCEPCIONAL = 120;
+
 const MODO_NUMERACION = (process.env.FE_NUMERACION || "PROVEEDOR").toUpperCase();
 const NUMERA_EL_PROVEEDOR = MODO_NUMERACION !== "PROPIA";
 const M  = require("./money");
@@ -624,6 +632,7 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
   // primeras horas del día UTC una factura emitida «hoy» en Colombia parecería
   // del futuro.
   let organizacionDelDocumento = null;
+  let avisoPlazo = null;
   const maxFuturo = diasFuturoMax();
   const diasFuturo = fecha.diasEntre(fecha.hoy(), String(issueDate).slice(0, 10));
   let avisoFecha = null;
@@ -679,6 +688,33 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
                        `es una factura que nace vencida.` };
     }
     dueDate = dv;
+
+    // ─── GOS-150 · EL PLAZO DE PAGO, QUE EL DUEÑO YA HABÍA CONTESTADO ───────
+    //
+    // Su respuesta C4, textual: «90 días máximo normal, pero hay casos de 120
+    // días».
+    //
+    // ESTABA CONTESTADA Y NO APLICADA. Lo escribí en
+    // `docs/RESPUESTAS_DEL_DUENO.md` —«por encima de 90 se avisa, y por encima
+    // de 120 se avisa más fuerte»— y en el código no quedó nada: un vencimiento
+    // tecleado a 2099 entraba igual que uno a treinta días, que es exactamente
+    // lo que yo le había dicho que pasaría antes de que contestara.
+    //
+    // NO BLOQUEA, Y ESO ES DE ÉL, NO MÍO. Su respuesta no dice «rechace»: dice
+    // que 90 es el normal y 120 el excepcional. Un caso excepcional que el
+    // sistema rechaza es un caso que alguien resuelve por fuera del sistema.
+    const dias = fecha.diasEntre(String(issueDate).slice(0, 10), dv);
+    if (dias > PLAZO_EXCEPCIONAL) {
+      avisoPlazo =
+        `El plazo de pago es de ${dias} días, y el máximo que GLV ha acordado ` +
+        `—incluso en los casos excepcionales— es de ${PLAZO_EXCEPCIONAL}. ` +
+        `Revise la fecha de vencimiento: un plazo así no corresponde a ningún ` +
+        `acuerdo conocido.`;
+    } else if (dias > PLAZO_NORMAL) {
+      avisoPlazo =
+        `El plazo de pago es de ${dias} días. Lo normal son ${PLAZO_NORMAL}: ` +
+        `este es uno de los casos excepcionales, y queda registrado como tal.`;
+    }
   } else {
     dueDate = null;
   }
@@ -1121,7 +1157,7 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
   // aviso que nadie lee. Van en lista porque pueden coincidir —una factura de
   // Miami con fecha futura tiene los dos— y antes el segundo habría tapado al
   // primero.
-  const avisos = [avisoFecha, avisoRegimen].filter(Boolean);
+  const avisos = [avisoFecha, avisoRegimen, avisoPlazo].filter(Boolean);
   return { ok: true, id, ...t, total, payload_hash: hash,
            ...(avisos.length ? { aviso: avisos.join(" "), avisos } : {}) };
 }
@@ -1431,5 +1467,6 @@ module.exports = {
   createDocument, numberDocument, recordProviderNumber, transition, logEvent, storeFiles,
   MODO_NUMERACION, NUMERA_EL_PROVEEDOR,
   stuckDocuments, payloadHash, ALGO_HUELLA, round, diasFuturoMax,
+  PLAZO_NORMAL, PLAZO_EXCEPCIONAL,
   avisoDeRegimen,
 };
