@@ -305,4 +305,41 @@ router.post("/invoices/:invoiceId(\\d+)/pago", authenticate, activarProv,
     send(res, r);
   }));
 
+// ─── GOS-151 · LAS CONSTANCIAS DE EVENTOS TRIBUTARIOS ───────────────────────
+//
+// Lo que pidió el dueño en su C6: GOS guarda el ESTADO de los eventos que
+// alguien gestiona a mano en la plataforma externa, para sostener la
+// deducibilidad. No llama a ninguna plataforma, y RADIAN queda fuera.
+//
+// La ruta específica va ANTES de cualquier paramétrica del mismo prefijo: es la
+// trampa que este repositorio documenta y que ya dejó un endpoint inalcanzable.
+router.post("/invoices/:invoiceId(\\d+)/eventos-tributarios", authenticate, activarProv,
+  guard((req, res) => {
+    const b = req.body || {};
+    const r = si.registrarEventoTributario({
+      invoiceId: Number(req.params.invoiceId),
+      // Los dos nombres, por la convención doble del cuerpo que ya tiene el
+      // sistema: quien captura desde la pantalla manda uno y una integración
+      // podría mandar el otro.
+      eventType: b.event_type ?? b.eventType ?? null,
+      externalRef: b.external_ref ?? b.externalRef ?? null,
+      eventDate: b.event_date ?? b.eventDate ?? null,
+      note: b.note ?? b.nota ?? null,
+      userId: req.user?.id,
+    });
+    if (r.ok) {
+      bitacora(req, { action: "PROVEEDOR_EVENTO_TRIBUTARIO",
+        username: req.user.username, docId: String(req.params.invoiceId),
+        details: { tipo: r.event_type, referencia: r.external_ref,
+                   fecha: r.event_date },
+        ip: req.ip || "" });
+    }
+    send(res, r);
+  }));
+
+router.get("/invoices/:invoiceId(\\d+)/eventos-tributarios", authenticate, verProv,
+  guard((req, res) => {
+    send(res, si.eventosTributariosDe(Number(req.params.invoiceId), req.user?.id));
+  }));
+
 module.exports = router;

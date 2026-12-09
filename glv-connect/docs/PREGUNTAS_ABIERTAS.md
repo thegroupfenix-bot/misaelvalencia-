@@ -300,11 +300,24 @@ y se la repetí en varios informes. Eso es lo mismo que llevo todo el día
 cerrando en el código —un documento que da por pendiente algo que ya está
 resuelto— y aquí lo cometí yo, en el documento que usted lee para decidir.
 
-**Lo que queda de esta entrada no es una pregunta, es trabajo:** la **salida
-hacia el programa contable** —qué movimientos exporta GOS, en qué formato y con
-qué periodicidad— y el **estado de los eventos tributarios** de las compras a
-crédito, que hoy no existe en el sistema. Ninguna de las dos necesita una
-decisión suya para empezar.
+**Lo que queda de esta entrada no es una pregunta, es trabajo.** Eran dos:
+
+1. ~~El **estado de los eventos tributarios** de las compras a crédito~~
+   **HECHO (GOS-151).** Cada factura de proveedor admite constancias del trámite
+   que alguien hizo a mano en la plataforma externa: qué evento, con qué
+   referencia de la plataforma y cuándo. Sin la referencia no se registra, y la
+   factura sin constancias **lo dice**. **Nada de RADIAN**, que usted lo excluyó.
+
+   El tipo de evento lo **escribe quien registra**, y eso es a propósito:
+   inventarle yo el catálogo de eventos tributarios sería inventarle una
+   taxonomía fiscal al negocio, y cada nombre que yo pusiera parecería oficial.
+   Si quiere una lista cerrada, dígame los nombres y la cierro.
+
+2. La **salida hacia el programa contable** — y esta **sí necesita una cosa
+   suya**, aunque no sea una decisión: **qué programa es y qué formato acepta.**
+   Su respuesta 1 nombró Siigo. Construir un archivo de importación sin su
+   especificación es adivinar, y un archivo que el programa contable rechaza no
+   sirve de nada. Dígame el programa y, si lo tiene, un archivo de ejemplo.
 
 ---
 

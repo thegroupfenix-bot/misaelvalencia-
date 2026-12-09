@@ -394,5 +394,94 @@ function registrarPago({ invoiceId, soporte = null, userId = null }) {
                  `quien confirmarle. Regístrela con su área.` }) };
 }
 
+// ─── GOS-151 · EL ESTADO DE LOS EVENTOS TRIBUTARIOS ─────────────────────────
+//
+// La pieza que pidió el dueño en su C6: «el ERP solo almacenará los estados de
+// los eventos tributarios que se gestionen de forma manual en la plataforma
+// externa para asegurar la deducibilidad de impuestos».
+//
+// Es un REGISTRO DE CONSTANCIAS, no una integración: nadie llama a ninguna
+// plataforma desde acá. Y RADIAN queda fuera, que él lo excluyó expresamente.
+function registrarEventoTributario({ invoiceId, eventType, externalRef,
+                                     eventDate = null, note = null, userId = null }) {
+  // La factura primero, y ACOTADA: registrar un evento sobre la factura de otra
+  // empresa del grupo le pone constancia de deducibilidad a un gasto ajeno.
+  const f = filtroDeUsuario(userId, "i");
+  const fac = db.prepare(
+    `SELECT i.id, i.state, i.supplier_number, i.organization_id
+       FROM supplier_invoices i WHERE i.id = ? AND ${f.sql}`)
+    .get(invoiceId, ...f.params);
+  if (!fac) return { ok: false, error: "FACTURA_NO_EXISTE" };
+
+  const tipo = String(eventType ?? "").trim();
+  const ref = String(externalRef ?? "").trim();
+  if (!tipo) {
+    return { ok: false, error: "TIPO_DE_EVENTO_REQUERIDO",
+             detail: "Escriba qué evento tributario registró en la plataforma " +
+                     "externa. El sistema no propone una lista: el catálogo " +
+                     "oficial no lo define GOS." };
+  }
+  if (!ref) {
+    return { ok: false, error: "REFERENCIA_EXTERNA_REQUERIDA",
+             detail: "Sin el acuse o el número que devolvió la plataforma " +
+                     "externa, la constancia es una afirmación sin respaldo: es " +
+                     "justo lo que una revisión va a pedir." };
+  }
+
+  // La fecha, con el reloj de la OPERACIÓN y no con el del servidor.
+  const dia = eventDate ? String(eventDate).slice(0, 10) : fecha.hoy();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia)) {
+    return { ok: false, error: "FECHA_INVALIDA",
+             detail: `La fecha del evento debe ser AAAA-MM-DD, llegó "${eventDate}".` };
+  }
+  if (dia > fecha.hoy()) {
+    return { ok: false, error: "FECHA_FUTURA", fecha: dia, hoy: fecha.hoy(),
+             detail: "Un trámite que todavía no ocurrió no deja constancia: la " +
+                     "fecha del evento no puede ser futura." };
+  }
+
+  try {
+    const info = db.prepare(`INSERT INTO si_tax_events
+      (invoice_id, event_type, external_ref, event_date, note, registered_by,
+       organization_id) VALUES (?,?,?,?,?,?,?)`)
+      .run(fac.id, tipo, ref, dia, note ?? null, userId ?? null, fac.organization_id);
+    return { ok: true, id: info.lastInsertRowid, invoice_id: fac.id,
+             event_type: tipo, external_ref: ref, event_date: dia };
+  } catch (e) {
+    if (String(e.message).includes("UNIQUE")) {
+      return { ok: false, error: "EVENTO_YA_REGISTRADO",
+               detail: `Ese evento con la referencia ${ref} ya está registrado ` +
+                       `en esta factura. Dos constancias del mismo trámite hacen ` +
+                       `dudar de las dos.` };
+    }
+    throw e;
+  }
+}
+
+// Los eventos de una factura, y si la deducibilidad tiene respaldo.
+//
+// La respuesta NO dice «deducible»: dice si HAY constancia. Si GOS afirmara que
+// un gasto es deducible estaría dando una opinión fiscal que no le corresponde,
+// y el dueño fue explícito en que esto es un registro de estados.
+function eventosTributariosDe(invoiceId, userId = null) {
+  const f = filtroDeUsuario(userId, "i");
+  const fac = db.prepare(
+    `SELECT i.id FROM supplier_invoices i WHERE i.id = ? AND ${f.sql}`)
+    .get(invoiceId, ...f.params);
+  if (!fac) return { ok: false, error: "FACTURA_NO_EXISTE" };
+
+  const eventos = db.prepare(`SELECT e.*, u.name AS registrado_por
+      FROM si_tax_events e
+      LEFT JOIN users u ON u.id = e.registered_by
+     WHERE e.invoice_id = ? ORDER BY e.event_date, e.id`).all(fac.id);
+
+  return { ok: true, invoice_id: fac.id, eventos, con_constancia: eventos.length > 0,
+    ...(eventos.length ? {} : { aviso:
+      "Esta factura no tiene ninguna constancia de evento tributario. Si la " +
+      "compra es a crédito y la deducción se va a sostener con un trámite hecho " +
+      "en la plataforma externa, ese trámite todavía no está registrado acá." }) };
+}
+
 module.exports = { TIPOS_ORDEN, ESTADOS, ORDENES, recibir, cambiarEstado,
-                   techoDeCajaMenor, jefesDelArea, registrarPago };
+                   techoDeCajaMenor, jefesDelArea, registrarPago,
+                   registrarEventoTributario, eventosTributariosDe };

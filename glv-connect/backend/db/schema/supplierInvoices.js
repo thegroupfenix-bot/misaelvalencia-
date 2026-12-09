@@ -93,6 +93,52 @@ module.exports = function supplierInvoicesSchema(db) {
       updated_at      TEXT
     );
 
+    -- ─── GOS-151 · EL ESTADO DE LOS EVENTOS TRIBUTARIOS ────────────────────
+    --
+    -- Es la pieza que pidió el dueño en su respuesta C6, con sus palabras:
+    --
+    --   «para las compras a crédito, el ERP solo almacenará los estados de los
+    --    eventos tributarios que se gestionen de forma manual en la plataforma
+    --    externa para asegurar la deducibilidad de impuestos, omitiendo
+    --    completamente cualquier desarrollo relacionado con RADIAN o
+    --    negociación de facturas»
+    --
+    -- Así que esto es UN REGISTRO DE ESTADOS, no un libro y no una
+    -- integración. El evento lo gestiona una persona en la plataforma externa;
+    -- acá queda constancia de que lo hizo, con qué referencia y cuándo, que es
+    -- lo que sostiene la deducción si alguien la revisa.
+    --
+    -- NADA DE RADIAN. El dueño lo excluyó expresamente y no hay ni una columna
+    -- que apunte a eso.
+    --
+    -- POR QUÉ EL TIPO DE EVENTO ES TEXTO Y NO UNA LISTA MÍA
+    --
+    -- Inventar el catálogo de eventos tributarios sería inventarle una
+    -- taxonomía fiscal al negocio: cada nombre que yo pusiera parecería
+    -- oficial. El tipo lo escribe quien registra —es quien acaba de hacer el
+    -- trámite— y lo que SÍ se exige es la REFERENCIA EXTERNA, que es la prueba
+    -- de que el trámite existe. Es la misma forma que el dueño aprobó para la
+    -- clase de riesgo de la ARL: campo libre con justificación obligatoria.
+    CREATE TABLE IF NOT EXISTS si_tax_events (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      invoice_id      INTEGER NOT NULL REFERENCES supplier_invoices(id) ON DELETE CASCADE,
+      event_type      TEXT    NOT NULL,
+      -- El acuse, el número o el consecutivo que devolvió la plataforma
+      -- externa. Sin esto el registro es una afirmación sin respaldo.
+      external_ref    TEXT    NOT NULL,
+      event_date      TEXT    NOT NULL,
+      note            TEXT,
+      registered_by   INTEGER REFERENCES users(id),
+      organization_id INTEGER REFERENCES organizations(id),
+      created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+      -- El mismo evento con la misma referencia no se registra dos veces: dos
+      -- constancias del mismo trámite hacen dudar de las dos.
+      UNIQUE(invoice_id, event_type, external_ref)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_sitax_inv ON si_tax_events(invoice_id);
+    CREATE INDEX IF NOT EXISTS idx_sitax_org ON si_tax_events(organization_id);
+
     CREATE INDEX IF NOT EXISTS idx_sinv_org   ON supplier_invoices(organization_id);
     CREATE INDEX IF NOT EXISTS idx_sinv_prov  ON supplier_invoices(supplier_id, state);
     CREATE INDEX IF NOT EXISTS idx_sinv_orden ON supplier_invoices(order_kind, order_id);

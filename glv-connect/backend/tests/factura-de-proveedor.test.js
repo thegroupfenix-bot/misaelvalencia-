@@ -436,3 +436,115 @@ test("NO hay segunda puerta al pago: el estado solo no alcanza", () => {
       WHERE supplier_id = ? AND event_kind = 'PAGO_NOTIFICADO'`)
     .get(f.supplier_id).n, 0);
 });
+
+// ─── GOS-151 · EL ESTADO DE LOS EVENTOS TRIBUTARIOS ─────────────────────────
+//
+// La pieza que pidió el dueño en su respuesta C6, con sus palabras:
+//
+//   «para las compras a crédito, el ERP solo almacenará los estados de los
+//    eventos tributarios que se gestionen de forma manual en la plataforma
+//    externa para asegurar la deducibilidad de impuestos, omitiendo
+//    completamente cualquier desarrollo relacionado con RADIAN»
+//
+// Es un REGISTRO DE CONSTANCIAS, no una integración: nadie llama a ninguna
+// plataforma. Y RADIAN queda fuera, que él lo excluyó expresamente.
+
+function facturaRecibida(user = ANA) {
+  const p = proveedor(user);
+  const r = si.recibir({ ...base(), supplier_id: p, order_id: ordenServicio() }, user);
+  assert.ok(r.ok, JSON.stringify(r));
+  return r.id;
+}
+
+test("GOS-151: la constancia se registra con su referencia externa", () => {
+  const id = facturaRecibida();
+  const r = si.registrarEventoTributario({ invoiceId: id,
+    eventType: "Recepción de factura electrónica",
+    externalRef: "ACUSE-2026-55012", eventDate: "2026-12-01",
+    note: "Gestionado en la plataforma externa", userId: ANA });
+
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const v = si.eventosTributariosDe(id, ANA);
+  assert.equal(v.con_constancia, true);
+  assert.equal(v.eventos.length, 1);
+  assert.equal(v.eventos[0].external_ref, "ACUSE-2026-55012");
+  assert.equal(v.eventos[0].event_date, "2026-12-01");
+  assert.ok(v.eventos[0].registrado_por, "y queda QUIÉN la registró");
+});
+
+test("GOS-151: sin referencia externa no hay constancia", () => {
+  // Sin el acuse que devolvió la plataforma, el registro es una afirmación sin
+  // respaldo: es justo lo que una revisión va a pedir.
+  const id = facturaRecibida();
+  const r = si.registrarEventoTributario({ invoiceId: id,
+    eventType: "Aceptación expresa", externalRef: "   ", userId: ANA });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "REFERENCIA_EXTERNA_REQUERIDA");
+});
+
+test("GOS-151: sin tipo de evento tampoco, y el sistema NO propone una lista", () => {
+  // Inventar el catálogo de eventos tributarios sería inventarle una taxonomía
+  // fiscal al negocio: cada nombre que yo pusiera parecería oficial.
+  const id = facturaRecibida();
+  const r = si.registrarEventoTributario({ invoiceId: id,
+    eventType: "", externalRef: "X-1", userId: ANA });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "TIPO_DE_EVENTO_REQUERIDO");
+  assert.match(r.detail, /no propone una lista/);
+});
+
+test("GOS-151: la misma constancia no se registra dos veces", () => {
+  const id = facturaRecibida();
+  const uno = { invoiceId: id, eventType: "Acuse de recibo",
+                externalRef: "AC-9", userId: ANA };
+  assert.equal(si.registrarEventoTributario(uno).ok, true);
+  const dos = si.registrarEventoTributario(uno);
+  assert.equal(dos.ok, false);
+  assert.equal(dos.error, "EVENTO_YA_REGISTRADO",
+    "dos constancias del mismo trámite hacen dudar de las dos");
+});
+
+test("GOS-151: una fecha futura no deja constancia", () => {
+  const id = facturaRecibida();
+  const manana = new Date(Date.parse(`${fechaLocal.hoy()}T12:00:00Z`) + 86400000)
+    .toISOString().slice(0, 10);
+  const r = si.registrarEventoTributario({ invoiceId: id,
+    eventType: "Aceptación", externalRef: "F-1", eventDate: manana, userId: ANA });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "FECHA_FUTURA",
+    "un trámite que todavía no ocurrió no deja constancia");
+});
+
+test("GOS-151: NO se le pone constancia a la factura de otra empresa", () => {
+  // Registrar un evento sobre la factura de otra empresa del grupo le pone
+  // constancia de deducibilidad a un gasto ajeno.
+  const id = facturaRecibida(ANA);
+  const r = si.registrarEventoTributario({ invoiceId: id,
+    eventType: "Aceptación", externalRef: "AJENA-1", userId: BETO });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "FACTURA_NO_EXISTE",
+    "una factura ajena responde «no existe», como el resto del sistema");
+  assert.equal(si.eventosTributariosDe(id, BETO).ok, false, "y tampoco se lee");
+});
+
+test("GOS-151: sin constancias lo DICE, en vez de parecer que está todo bien", () => {
+  const id = facturaRecibida();
+  const v = si.eventosTributariosDe(id, ANA);
+  assert.equal(v.con_constancia, false);
+  assert.match(v.aviso, /no tiene ninguna constancia/);
+  // Y NO dice «deducible»: eso sería una opinión fiscal que no le corresponde
+  // a GOS, y el dueño fue explícito en que esto es un registro de estados.
+  assert.equal(/deducible/i.test(JSON.stringify(v).replace(/deducibilidad/gi, "")), false,
+    "el sistema dice si HAY constancia, no si el gasto es deducible");
+});
+
+test("GOS-151: no hay nada de RADIAN, que el dueño lo excluyó", () => {
+  const fs = require("node:fs");
+  for (const f of ["../services/supplierInvoices.js", "../db/schema/supplierInvoices.js"]) {
+    const src = fs.readFileSync(require.resolve(f), "utf8")
+      .split("\n").map(l => (/^\s*(\/\/|--|\*)/.test(l.trim()) ? "" : l)).join("\n");
+    assert.equal(/radian/i.test(src), false,
+      `${f} menciona RADIAN fuera de un comentario, y el dueño lo excluyó ` +
+      "expresamente de su respuesta C6");
+  }
+});
