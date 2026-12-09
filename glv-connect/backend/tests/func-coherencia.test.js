@@ -512,34 +512,74 @@ describe("lo que produce cada módulo aparece en el expediente", () => {
                      ["einvoicing", "port-ops", "tariffs"]);
   });
 
-  test("un despacho de la torre de control debería poder encontrarse por la operación",
-       { skip: "defecto 17 del informe" }, async () => {
-    // El esquema de la columna vertebral añadió `ct_dispatches.operation_id`
-    // justamente para esto, y el listado lo filtra. Pero NINGÚN endpoint
-    // escribe esa columna, así que el filtro no devuelve nunca nada.
+  // ─── GOS-120 · DEFECTO 17 · VINCULAR ESCRIBE LA COLUMNA DE LA OPERACIÓN ──
+  //
+  // Es el defecto que convertía ocho módulos en ocho islas. El esquema le
+  // agregó `operation_id` a las tablas de cada módulo para esto, y los listados
+  // la FILTRAN, pero ningún endpoint la escribía: el vínculo quedaba solo en
+  // `operation_links` y el filtro del módulo no devolvía nunca nada.
+  //
+  // El expediente encontraba la pieza y la pieza no encontraba el expediente:
+  // media relación.
+  test("GOS-120: un despacho vinculado se encuentra por su operación", async () => {
     const despacho = sembrarDespacho("dispatch_code, client_name",
                                      ["DSP-COH-EXP", "Expediente SAS"]);
-    await call("POST", `/operations-spine/${opId}/link`, { token: DIR.token,
+    const v = await call("POST", `/operations-spine/${opId}/link`, { token: DIR.token,
       body: { moduleCode: "control-tower", entity: "ct_dispatches", entityId: despacho } });
+    assert.equal(v.status, 200, JSON.stringify(v.body));
 
     const r = await call("GET", `/control-tower/dispatches?operation_id=${opId}`,
                          { token: ADMIN.token });
     assert.equal(r.body.total, 1,
-      "vincular el despacho debería dejarlo encontrable por la operación");
+      "vincular el despacho tiene que dejarlo encontrable por la operación");
+    assert.equal(r.body.dispatches[0].id, despacho);
   });
 
-  test("hoy las columnas operation_id de los otros módulos nunca se escriben", () => {
-    // Si algún día un endpoint empieza a escribirlas, esta prueba falla y el
-    // defecto 17 se puede cerrar.
-    const TABLAS = ["ct_dispatches", "loading_orders", "truck_visits", "weight_tickets",
-                    "tariff_settlements", "fe_documents", "warehouse_movements"];
-    const conValor = [];
-    for (const t of TABLAS) {
-      const n = db.prepare(`SELECT COUNT(*) n FROM ${t} WHERE operation_id IS NOT NULL`).get().n;
-      if (n > 0) conValor.push(`${t}: ${n}`);
-    }
-    assert.deepEqual(conValor, [],
-      "ninguna ruta escribe operation_id: el vínculo solo existe en operation_links");
+  test("GOS-120: la columna queda escrita en la pieza, no solo el vínculo", () => {
+    const d = db.prepare(
+      "SELECT operation_id FROM ct_dispatches WHERE dispatch_code = 'DSP-COH-EXP'").get();
+    assert.equal(Number(d.operation_id), Number(opId));
+  });
+
+  test("GOS-120: una pieza que ya es de OTRA operación no se mueve en silencio", async () => {
+    // Una pieza pertenece a UNA operación. Repuntarla sin decir nada la movería
+    // de expediente, y el anterior se quedaría citando algo que ya no es suyo.
+    const otra = await call("POST", "/operations-spine", { token: DIR.token, body: {
+      clientName: "Otro Expediente SAS", product: "Urea" }});
+    assert.equal(otra.status, 200, JSON.stringify(otra.body));
+    const despacho = sembrarDespacho("dispatch_code, client_name",
+                                     ["DSP-COH-DOS", "Dos Expedientes SAS"]);
+    const primero = await call("POST", `/operations-spine/${opId}/link`, { token: DIR.token,
+      body: { moduleCode: "control-tower", entity: "ct_dispatches", entityId: despacho } });
+    assert.equal(primero.status, 200, JSON.stringify(primero.body));
+
+    const segundo = await call("POST", `/operations-spine/${otra.body.id}/link`,
+      { token: DIR.token,
+        body: { moduleCode: "control-tower", entity: "ct_dispatches", entityId: despacho } });
+    assert.equal(segundo.body.error, "PIEZA_DE_OTRA_OPERACION", JSON.stringify(segundo.body));
+
+    // Y la pieza siguió donde estaba: el rechazo deshizo la transacción entera.
+    const d = db.prepare(
+      "SELECT operation_id FROM ct_dispatches WHERE dispatch_code = 'DSP-COH-DOS'").get();
+    assert.equal(Number(d.operation_id), Number(opId));
+  });
+
+  test("GOS-120: vincular una pieza que no existe se rechaza", async () => {
+    // Antes `link` no comprobaba que la pieza existiera: quedaba un vínculo a
+    // un identificador inventado y el expediente lo listaba.
+    const r = await call("POST", `/operations-spine/${opId}/link`, { token: DIR.token,
+      body: { moduleCode: "control-tower", entity: "ct_dispatches", entityId: 999999 } });
+    assert.equal(r.body.error, "PIEZA_INEXISTENTE", JSON.stringify(r.body));
+  });
+
+  test("GOS-120: una entidad que NO tiene la columna se vincula igual", async () => {
+    // La mitad que impide que el arreglo rompa lo que funcionaba: no todas las
+    // tablas vinculables tienen `operation_id`, y para esas el vínculo en
+    // `operation_links` sigue siendo toda la relación.
+    const r = await call("POST", `/operations-spine/${opId}/link`, { token: DIR.token,
+      body: { moduleCode: "clients", entity: "clients", entityId: 1,
+              reference: "sin columna de operación" } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
   });
 
   test("el expediente cuenta la evidencia obligatoria y no la opcional", async () => {

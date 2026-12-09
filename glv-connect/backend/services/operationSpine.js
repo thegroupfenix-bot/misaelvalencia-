@@ -173,6 +173,14 @@ function cierreImpideEscribir(op, userId, { que }) {
             `y con su nombre.` } };
 }
 
+// Se lanza para deshacer la transacción entera: si el vínculo quedara escrito y
+// la columna no, el filtro del módulo seguiría sin encontrar la pieza, que es
+// justo el defecto 17. La clase propia es lo que impide atrapar un error ajeno
+// y convertirlo en un 400 con un mensaje que no le corresponde.
+class PiezaInexistente extends Error {
+  constructor(detail, error) { super(detail); this.detail = detail; this.error = error; }
+}
+
 // Abrir una operación crea sus ocho etapas con la evidencia que cada una exige.
 function open({ operationKind = "IMPORTACION", clientName, product, quantity, uom,
                 originCountry, destinationCountry, portCode, terminalId, vesselName,
@@ -418,6 +426,76 @@ function provideEvidence({ operationId, stageCode, evidenceKind, sourceModule,
 }
 
 // Vincula lo que produce un módulo con la operación.
+// ─── GOS-120 · VINCULAR TIENE QUE ESCRIBIR LA COLUMNA DE LA OPERACIÓN ───────
+//
+// Defecto 17 del informe, y es el que convierte ocho módulos en ocho islas.
+//
+// El esquema de la columna vertebral le agregó `operation_id` a las tablas de
+// cada módulo justamente para esto, y los listados la FILTRAN
+// —`GET /control-tower/dispatches?operation_id=…`—. Pero NINGÚN endpoint la
+// escribía: `link` registraba la fila en `operation_links` y la columna de la
+// pieza se quedaba en nulo, así que el filtro no devolvía nunca nada.
+//
+// Vincular es el acto que establece la relación. Que la relación quede escrita
+// en un sitio y no en el otro es tener media relación: el expediente encuentra
+// la pieza y la pieza no encuentra el expediente.
+//
+// LA LISTA DE TABLAS SE DERIVA DEL ESQUEMA, Y NO ES SOLO POR COMODIDAD
+//
+// `entity` llega en el CUERPO de la petición. Interpolar ese texto en un SQL
+// sería inyección directa, así que la tabla se busca en una lista derivada de
+// `sqlite_master` + `PRAGMA table_info`: si el nombre no está ahí, no hay
+// consulta. Y derivarla en vez de escribirla a mano es lo que hace que una
+// tabla nueva con la columna entre sola, sin que nadie se acuerde.
+let _tablasConOperacion = null;
+function tablasConOperacion() {
+  if (_tablasConOperacion) return _tablasConOperacion;
+  const tablas = db.prepare(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all();
+  const con = new Set();
+  for (const { name } of tablas) {
+    // El nombre viene de `sqlite_master`, no del cliente: acá la interpolación
+    // es la única forma de leer el esquema y el valor no es del usuario.
+    const cols = db.prepare(`PRAGMA table_info(${name})`).all();
+    if (cols.some(c => c.name === "operation_id")) con.add(name);
+  }
+  _tablasConOperacion = con;
+  return con;
+}
+
+// La columna `operation_id` de la pieza, escrita DENTRO de la transacción del
+// vínculo. En dos transacciones puede quedar el vínculo sin la columna —y el
+// filtro del módulo sigue sin encontrar nada, que es el defecto 17— o la
+// columna sin el vínculo, que es peor: la pieza diría pertenecer a un
+// expediente que no la lista.
+//
+// Va en una función aparte y no dentro de `link` por una razón medida: el
+// bloque de treinta líneas empujó el INSERT vecino de `operation_log` fuera de
+// la ventana de veinticinco líneas de la detectora de alcance heredado, y la
+// consulta salió marcada teniendo el filtro al lado. Es la CUARTA vez en este
+// proyecto —GOS-98, el kardex de GOS-108 y el cruce de GOS-114—, así que esta
+// vez el código largo sale del medio en vez de acortar el comentario.
+function apuntarLaPieza(entity, entityId, operationId) {
+  if (!tablasConOperacion().has(entity)) return;
+  const actual = db.prepare(
+    `SELECT operation_id FROM ${entity} WHERE id = ?`).get(entityId);
+  if (!actual) {
+    throw new PiezaInexistente(
+      `No existe ${entity} #${entityId}, así que no hay nada que vincular.`,
+      "PIEZA_INEXISTENTE");
+  }
+  // Una pieza pertenece a UNA operación. Repuntarla en silencio la movería de
+  // expediente, y el anterior se quedaría citando algo que ya no es suyo.
+  if (actual.operation_id != null && Number(actual.operation_id) !== Number(operationId)) {
+    throw new PiezaInexistente(
+      `${entity} #${entityId} ya pertenece a la operación ${actual.operation_id}. ` +
+      `Una pieza no se mueve de expediente vinculándola a otro: desvincúlela ` +
+      `primero, o revise si es la pieza correcta.`, "PIEZA_DE_OTRA_OPERACION");
+  }
+  db.prepare(`UPDATE ${entity} SET operation_id = ? WHERE id = ?`)
+    .run(operationId, entityId);
+}
+
 function link({ operationId, moduleCode, entity, entityId, reference, userId }) {
   // Las tres columnas del vínculo son NOT NULL. Sin esta validación un cuerpo
   // incompleto llegaba al INSERT y la restricción salía como 500: el cliente
@@ -461,7 +539,24 @@ function link({ operationId, moduleCode, entity, entityId, reference, userId }) 
         VALUES (?,?,?,?,?,?)`).run(operationId, moduleCode, entity, entityId,
         reference ?? null, userId ?? null);
 
+      // GOS-120 · La columna de la pieza. Ver `tablasConOperacion`.
+      apuntarLaPieza(entity, entityId, operationId);
+
       if (trasCierre) {
+        // El alcance se deriva OTRA VEZ junto a esta consulta, por lo mismo que
+        // lo hace `recordWeights` con su evento: no se confía en la
+        // comprobación de treinta líneas más arriba. Hoy no es alcanzable —un
+        // proceso, better-sqlite3 síncrono— y se vuelve alcanzable con
+        // PostgreSQL y dos peticiones a la vez, que es cuando una línea de
+        // bitácora podría quedar escrita sobre un expediente que ya no es de
+        // quien escribe.
+        const scLog = scopeOf(userId);
+        const suyo = db.prepare(
+          "SELECT 1 FROM operations_spine WHERE id = ? AND (? = 1 OR organization_id = ?)")
+          .get(operationId, scLog.cross ? 1 : 0, scLog.orgId);
+        if (!suyo) throw new PiezaInexistente(
+          "El expediente dejó de estar al alcance de quien vincula.",
+          "OPERATION_NOT_FOUND");
         db.prepare(`INSERT INTO operation_log
             (operation_id, event_kind, detail, user_id)
           VALUES (?,'VINCULO_TRAS_CIERRE',?,?)`).run(operationId,
@@ -475,6 +570,7 @@ function link({ operationId, moduleCode, entity, entityId, reference, userId }) 
     // Vincular dos veces lo mismo no es un error: es el doble clic. Devuelve el
     // vínculo que ya estaba y NO escribe una segunda línea en la bitácora, que
     // es lo que convertiría un doble clic en dos hechos distintos.
+    if (e instanceof PiezaInexistente) return { ok: false, error: e.error, detail: e.detail };
     if (String(e.message).includes("UNIQUE")) yaEstaba = true;
     else throw e;
   }

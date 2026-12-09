@@ -82,7 +82,21 @@ const OMISIONES_VIGENTES = {
     // justo su trabajo: la lista y el código tienen que decir lo mismo, o la
     // lista pasa a ser una colección de omisiones que ya nadie sabe si siguen
     // vigentes.
-    ["defecto 17 del informe", 1, "un despacho no se encuentra por su operación"],
+    // GOS-120 · El salto del defecto 17 se quitó: ERA EL DEFECTO QUE CONVERTÍA
+    // OCHO MÓDULOS EN OCHO ISLAS, y está arreglado. El esquema le agregó
+    // `operation_id` a las tablas de cada módulo para esto, y los listados la
+    // FILTRAN, pero ningún endpoint la escribía: el vínculo quedaba solo en
+    // `operation_links` y el filtro del módulo no devolvía nunca nada. El
+    // expediente encontraba la pieza y la pieza no encontraba el expediente.
+    //
+    // Ahora `link` escribe la columna en la MISMA transacción que el vínculo, y
+    // la lista de tablas se deriva del esquema —`entity` llega en el cuerpo de
+    // la petición, así que interpolarlo sin lista sería inyección—.
+    //
+    // Y salieron dos cosas que la omisión no nombraba: vincular NO comprobaba
+    // que la pieza existiera —quedaba un vínculo a un id inventado y el
+    // expediente lo listaba— y una pieza ya vinculada a otra operación se
+    // habría movido de expediente en silencio.
     ["defecto 18 del informe", 1, "el costeo de agro no se puede referenciar"],
     ["defecto 19 del informe", 1, "el mismo concepto se nombra distinto en dos módulos"],
   ],

@@ -264,7 +264,23 @@ describe("corregir un expediente después de cerrarlo", () => {
     // reintento dejara su línea, la bitácora de un expediente cerrado se
     // llenaría de cambios que no ocurrieron.
     const id = await expedienteCerrado("Vínculo Doble SAS");
-    const cuerpo = { moduleCode: "einvoicing", entity: "fe_documents", entityId: 7777 };
+    // GOS-120 · El documento se CREA, en vez de inventar el id 7777.
+    //
+    // Desde que vincular escribe `operation_id` en la pieza, vincular una pieza
+    // que no existe se rechaza: antes quedaba un vínculo a un identificador
+    // inventado y el expediente lo listaba como si fuera un documento.
+    //
+    // Así que este arnés era irreal, y lo tapaba el hecho de que `link` no
+    // comprobaba nada. Lo que la prueba defiende —la puerta del superusuario y
+    // que el doble clic no son dos hechos— no cambia; lo que cambia es que
+    // ahora se ejercita sobre una pieza de verdad.
+    const doc = await call("POST", "/einvoicing", { token: CFO.token, body: {
+      resolutionId: resolucion(), clientName: "Vínculo Doble SAS", currency: "COP",
+      issueDate: "2026-06-04",
+      lines: [{ description: "Urea", quantity: 1, unit_price: 1000 }] }});
+    assert.equal(doc.status, 200, JSON.stringify(doc.body));
+    const cuerpo = { moduleCode: "einvoicing", entity: "fe_documents",
+                     entityId: doc.body.id };
     const primero = await call("POST", `/operations-spine/${id}/link`,
       { token: ADMIN.token, body: cuerpo });
     assert.equal(primero.status, 200, JSON.stringify(primero.body));
@@ -278,7 +294,7 @@ describe("corregir un expediente después de cerrarlo", () => {
     const linea = db.prepare(`SELECT event_kind, detail FROM operation_log
       WHERE operation_id = ? AND event_kind = 'VINCULO_TRAS_CIERRE'`).get(id);
     assert.ok(linea, "deja línea en la bitácora del expediente");
-    assert.match(linea.detail, /7777/);
+    assert.match(linea.detail, new RegExp(String(doc.body.id)));
     assert.match(linea.detail, /superusuario/);
     assert.equal(db.prepare(`SELECT COUNT(*) n FROM operation_log
       WHERE operation_id = ? AND event_kind = 'VINCULO_TRAS_CIERRE'`).get(id).n, 1);

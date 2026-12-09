@@ -1860,3 +1860,40 @@ fechas, y `fechaValida` se expresa **sobre** él, igual que `parseRate` sobre
 Y de paso, el día de referencia pasó a ser el de la **operación** y no el del
 servidor: con el reloj en UTC, toda liquidación hecha después de las 19:00 de
 Bogotá se comparaba contra el día siguiente.
+
+---
+
+## GOS-120 · Defecto 17 cerrado: ocho módulos dejaron de ser ocho islas
+
+### El defecto
+
+El esquema de la columna vertebral le agregó `operation_id` a las tablas de cada
+módulo **justamente para esto**, y los listados la **filtran**
+—`GET /control-tower/dispatches?operation_id=…`—. Pero **ningún endpoint la
+escribía**: `link` registraba la fila en `operation_links` y la columna de la
+pieza se quedaba en nulo, así que el filtro no devolvía nunca nada.
+
+El expediente encontraba la pieza y la pieza no encontraba el expediente: **media
+relación**.
+
+### El arreglo, y las dos cosas que la lista no nombraba
+
+Vincular escribe la columna **en la misma transacción** que el vínculo. En dos
+transacciones puede quedar el vínculo sin la columna —y el filtro sigue vacío— o
+la columna sin el vínculo, que es peor: la pieza diría pertenecer a un
+expediente que no la lista.
+
+Y al escribirlo salieron dos puertas más:
+
+- **vincular no comprobaba que la pieza existiera.** Quedaba un vínculo a un
+  identificador inventado y el expediente lo listaba como si fuera un documento.
+- **una pieza ya vinculada a otra operación se habría movido de expediente en
+  silencio**, y el anterior se quedaría citando algo que ya no es suyo.
+
+### La lista de tablas se deriva del esquema
+
+`entity` llega en el **cuerpo de la petición**, así que interpolarlo en un SQL
+sin lista sería inyección directa. Se busca en una lista derivada de
+`sqlite_master` + `PRAGMA table_info`: si el nombre no está, no hay consulta. Y
+derivarla en vez de escribirla a mano hace que una tabla nueva con la columna
+entre sola.
