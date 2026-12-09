@@ -117,8 +117,33 @@ function organizacionDeEmisor(userId) {
       ?? tenant.organizacionFundadora();
 }
 
+// ─── GOS-132 · `NOMINA_ELECTRONICA` SALE DE LA LISTA, Y POR QUÉ ─────────────
+//
+// Estaba aceptado como tipo válido y NADA más: la cadena aparecía UNA sola vez
+// en todo el repositorio, justo acá. Ni una ruta, ni una prueba, ni la
+// pantalla la usaban, y el módulo no tiene una línea de contenido de nómina
+// —empleado, periodo, devengados, deducciones—, que es de lo que ese documento
+// se compone ante la DIAN.
+//
+// Así que el sistema ACEPTABA crear un «soporte de pago de nómina electrónica»
+// que pasaba la validación, se numeraba, se le calculaba la huella de
+// integridad y quedaba guardado sin un solo dato de nómina. Quien lo emitiera
+// creería que cumplió, y lo que tendría es un documento vacío con número
+// propio consumido de la serie.
+//
+// Un tipo aceptado y no implementado es PEOR que uno ausente: el ausente se
+// rechaza con un error claro y se nota el mismo día. Este decía «sí».
+//
+// Se quita en vez de construirse porque la nómina electrónica es un documento
+// de la DIAN con su propio régimen —y el dueño todavía no dijo si la empresa
+// la transmite ni con qué proveedor—, así que construirla ahora sería inventar
+// reglas. Queda nombrada en la tabla de `docs/SOPORTES_LEGALES_Y_FACTURACION.md`
+// con el motivo, y el día que se construya vuelve a la lista con su contenido.
+//
+// Se midió que no rompe nada: la cadena no tiene un solo llamador en el
+// repositorio, frontend incluido.
 const DOC_TYPES = ["FACTURA_VENTA", "NOTA_CREDITO", "NOTA_DEBITO",
-                   "DOCUMENTO_SOPORTE", "NOMINA_ELECTRONICA"];
+                   "DOCUMENTO_SOPORTE"];
 
 // Estados finales: no admiten más transiciones.
 const STATUS = {

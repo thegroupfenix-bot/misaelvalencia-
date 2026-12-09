@@ -69,6 +69,58 @@ const SONDAS = [
     existe: () => fs.existsSync(path.join(RAIZ, "services", "purchaseSupport.js")) },
   { fila: "Orden de servicio",
     existe: () => fs.existsSync(path.join(RAIZ, "services", "serviceOrders.js")) },
+  // ─── GOS-132 · LAS TRECE FILAS QUE LA LISTA NO MIRABA ──────────────────────
+  //
+  // EL AGUJERO, Y LO QUE SE COLÓ POR ÉL
+  //
+  // De las VEINTIUNA filas de las dos tablas del catálogo, esta lista cubría
+  // ocho. Las otras trece no las miraba nadie, y por ahí se colaron TRES filas
+  // que decían «no» con el código hecho: el certificado de retención en la
+  // fuente y los de reteIVA y reteICA, que viven en `services/withholdings.js`
+  // con sus rutas, su pantalla y veintisiete pruebas.
+  //
+  // Es el MISMO daño que esta prueba se construyó para impedir, en GOS-100,
+  // después de que pasara tres veces en un día. La prueba funcionaba; lo que
+  // fallaba era su alcance: una lista a mano cubre lo que alguien se acordó de
+  // poner, y lo que no se acordó queda invisible y pareciendo vigilado.
+  //
+  // Por eso ahora, además, hay una comprobación de COBERTURA: toda fila de las
+  // dos tablas tiene que tener sonda. Sin eso, la próxima fila que se agregue
+  // al documento nace sin vigilancia y nadie se enterará.
+  { fila: "Factura electrónica de venta",
+    existe: () => /"FACTURA_VENTA"/.test(leer("services/einvoicing.js")) },
+  { fila: "Certificado de retención en la fuente",
+    existe: () => /RENTA:\s*"CRF"/.test(leer("services/withholdings.js")) },
+  { fila: "Certificados de reteIVA y reteICA",
+    existe: () => /IVA:\s*"CRI"/.test(leer("services/withholdings.js")) &&
+                  /ICA:\s*"CRA"/.test(leer("services/withholdings.js")) },
+  { fila: "Orden de compra",
+    existe: () => /INSERT INTO purchase_orders/.test(leer("routes/procurement.js")) },
+  { fila: "Remisión / entrega",
+    existe: () => fs.existsSync(path.join(RAIZ, "services", "remissions.js")) },
+  { fila: "Acta de recibo o conformidad",
+    existe: () => fs.existsSync(path.join(RAIZ, "services", "receptions.js")) },
+  { fila: "Nota de ajuste de inventario",
+    existe: () => /AJUSTE/.test(leer("routes/procurement.js")) },
+  { fila: "Legalización de anticipo",
+    existe: () => /ct_advances/.test(leer("services/controlTower.js")) ||
+                  /ct_advances/.test(leer("services/entityCreate.js")) },
+  // ─── Y las cinco que de verdad NO están ───────────────────────────────────
+  //
+  // Sus sondas buscan la AUSENCIA, igual que las otras: el día que alguna se
+  // construya, la prueba falla pidiendo que la tabla lo diga. Un «no» sin
+  // sonda es una afirmación que nadie comprueba, y las tres mentiras de arriba
+  // eran exactamente eso.
+  { fila: "Documento soporte de pago de nómina electrónica",
+    existe: () => /"NOMINA_ELECTRONICA"/.test(leer("services/einvoicing.js")) },
+  { fila: "RADIAN",
+    existe: () => fs.existsSync(path.join(RAIZ, "services", "radian.js")) },
+  { fila: "Documento equivalente / tiquete POS",
+    existe: () => /"TIQUETE_POS"|"DOCUMENTO_EQUIVALENTE"/.test(leer("services/einvoicing.js")) },
+  { fila: "Comprobante de diario",
+    existe: () => fs.existsSync(path.join(RAIZ, "services", "journalEntries.js")) },
+  { fila: "Conciliación bancaria",
+    existe: () => fs.existsSync(path.join(RAIZ, "services", "bankReconciliation.js")) },
 ];
 
 // ─── GOS-122 · LA TABLA DEL ORDEN DE CONSTRUCCIÓN, TAMBIÉN VIGILADA ────────
@@ -211,6 +263,50 @@ test("ninguna fila marcada «no» está en realidad implementada", () => {
     "\n\nUn documento que da por ausente algo que existe invita a construirlo " +
     "DE NUEVO al lado, y entonces el sistema tiene dos recibos de caja que no " +
     "se hablan.");
+});
+
+test("GOS-132: TODA fila de las dos tablas del catálogo tiene sonda", () => {
+  // ─── LA COMPROBACIÓN QUE FALTABA, Y ES LA QUE IMPORTA ──────────────────────
+  //
+  // La prueba de arriba compara cada sonda con su fila. Lo que NO podía ver es
+  // una fila SIN sonda: de veintiuna filas, trece no las miraba nadie, y por
+  // ahí se colaron tres que decían «no» con el módulo hecho y probado.
+  //
+  // Una lista a mano cubre lo que alguien se acordó de poner. Esto hace que
+  // acordarse no sea opcional: la fila nueva entra al documento y la prueba
+  // falla hasta que tenga sonda.
+  //
+  // Se leen las filas de las tablas de TRES columnas —`| documento | para qué |
+  // hoy |`—, que son las dos del catálogo. Las de cuatro son la del orden de
+  // construcción y las vigila `SONDAS_ORDEN`.
+  const doc = fs.readFileSync(DOC, "utf8");
+  const filas = [];
+  for (const linea of doc.split("\n")) {
+    if (!linea.trimStart().startsWith("|")) continue;
+    const celdas = linea.split("|").map(c => c.trim());
+    if (celdas.length < 5) continue;
+    if (celdas.length > 5 && celdas[4]) continue;   // tabla de 4+ columnas
+    const nombre = (celdas[1] || "").replace(/\*\*/g, "").trim();
+    if (!nombre || /^[-: ]+$/.test(nombre)) continue;
+    if (nombre.toLowerCase() === "documento") continue;   // encabezado
+    filas.push(nombre);
+  }
+
+  // El piso: si la extracción dejara de encontrar filas, la comprobación
+  // pasaría vacía y aprobaría todo. Es la lección de las tres pruebas vacuas.
+  assert.ok(filas.length >= 20,
+    `solo se extrajeron ${filas.length} filas del catálogo, y son 21. ` +
+    "Si el formato de las tablas cambió, hay que arreglar esta extracción " +
+    "antes de creerle a la prueba.");
+
+  const cubiertas = new Set(SONDAS.map(s => s.fila.toLowerCase()));
+  const sinSonda = filas.filter(f => !cubiertas.has(f.toLowerCase()));
+
+  assert.deepEqual(sinSonda, [],
+    "Estas filas del catálogo no tienen sonda, así que lo que dicen no lo " +
+    "comprueba nadie:\n  " + sinSonda.join("\n  ") +
+    "\n\nUn «no» sin sonda es una afirmación sin medir, y es como tres filas " +
+    "siguieron diciendo «no» con el módulo hecho, probado y con pantalla.");
 });
 
 test("las sondas miden algo: al menos una fila dice que sí y una existe", () => {
