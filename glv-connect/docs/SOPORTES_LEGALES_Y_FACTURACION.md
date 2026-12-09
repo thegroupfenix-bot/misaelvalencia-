@@ -502,21 +502,38 @@ Esto es lo más fácil de hacer mal, así que va con lo que hace falta de verdad
 
 El orden es por lo que cuesta no tenerlo, no por lo que cuesta hacerlo.
 
-| # | Qué | Por qué primero | Horas |
-|---|---|---|---|
-| 1 | ~~**Documento soporte en adquisiciones a no obligados**~~ **HECHO** | sin él la compra de ganado no es deducible; es el costo más grande | 24 |
-| 2 | **Nota crédito y nota débito electrónicas** | sin ellas una factura emitida no se corrige | 20 |
-| 3 | **Motor de documentos con plantillas por entidad y zona** | es la base de todo lo demás; hacerlo después obliga a rehacer | 32 |
-| 4 | **Adjuntos con huella, tipo verificado y auditoría** | lo pidió explícitamente y es independiente del resto | 16 |
-| 5 | **Recibo de caja y comprobante de egreso** | el dinero entra y sale documentado | 14 |
-| 6 | **Remisión y acta de recibo** | es la defensa en un reclamo de peso o calidad | 12 |
-| 7 | **Orden de servicio** | compras ya tiene orden de compra; los servicios no | 10 |
-| 8 | **Certificados de retención** | una semana de trabajo manual al año | 12 |
-| 9 | **Transmisión al proveedor tecnológico por API** | depende de qué proveedor; sin contrato no se puede cerrar | 24 |
-| 10 | **Jurisdicción Brasil: NF-e y NFS-e** | la mercancía no sale sin NF-e autorizada | 40 |
-| 11 | **Declaración de cambio por exportación** | obligatoria y se olvida | 12 |
-| 12 | **RADIAN** | solo si van a descontar facturas | 16 |
-| | **Total** | | **232** |
+**MEDIDO DE NUEVO EL 2026-12-09 (GOS-122), y la tabla estaba muy desfasada:**
+de los doce puntos, **siete ya están hechos** y uno lo descartó el dueño. La
+tabla decía «construir» sobre módulos que llevan semanas funcionando, y eso es
+peor que un documento incompleto: invita a construirlos OTRA VEZ al lado, y
+entonces el sistema tiene dos recibos de caja que no se hablan. Ya pasó con las
+sedes de la proforma.
+
+| # | Qué | Por qué primero | Estado medido | Horas |
+|---|---|---|---|---|
+| 1 | Documento soporte en adquisiciones a no obligados | sin él la compra de ganado no es deducible | **hecho** · `services/purchaseSupport.js`, 8 rutas | 24 |
+| 2 | Nota crédito y nota débito electrónicas | sin ellas una factura emitida no se corrige | **hecho** · las dos, con referencia obligatoria, motivo, exigencia de documento aceptado y tope acumulado en la crédito | 20 |
+| 3 | Motor de documentos con plantillas por entidad y zona | es la base de todo lo demás | **parcial** · `doc_templates` existe con 14 plantillas, copias, áreas, retención y firmantes; lo que NO hay es diseño corporativo por empresa —`legal_entities` no tiene logo ni colores— ni variante por zona | 32 |
+| 4 | Adjuntos con huella, tipo verificado y auditoría | lo pidió explícitamente | **parcial** · `dsc_attachments` y `cj_attachments` guardan `sha256`, tipo y tamaño; los otros módulos no tienen adjuntos | 16 |
+| 5 | Recibo de caja y comprobante de egreso | el dinero entra y sale documentado | **hecho** · `services/cashDocuments.js`, 17 rutas, los cuatro soportes | 14 |
+| 6 | Remisión y acta de recibo | es la defensa en un reclamo de peso o calidad | **mitad** · el ACTA está hecha (`services/receptions.js`, 6 rutas); la REMISIÓN no existe: ninguna tabla ni ruta la nombra | 12 |
+| 7 | Orden de servicio | compras tiene orden de compra; los servicios no | **hecho** · `services/serviceOrders.js`, 11 rutas | 10 |
+| 8 | Certificados de retención | una semana de trabajo manual al año | **hecho** · `rt_withholdings`, 10 rutas | 12 |
+| 9 | Transmisión al proveedor tecnológico por API | sin contrato no se puede cerrar | **bloqueado** · falta saber QUÉ proveedor | 24 |
+| 10 | Jurisdicción Brasil: NF-e y NFS-e | la mercancía no sale sin NF-e autorizada | **no** · ninguna tabla de NF-e | 40 |
+| 11 | Declaración de cambio por exportación | obligatoria y se olvida | **hecho** · `fx_declarations`, 9 rutas | 12 |
+| 12 | RADIAN | solo si van a descontar facturas | **descartado por el dueño** (respuesta C6: nada de RADIAN ni negociación de facturas) | 16 |
+
+### Lo que queda de verdad, en orden
+
+1. **La remisión** (mitad del 6). Es el documento que viaja CON la carga, y hoy
+   el acta de recibo se compara contra el despacho porque no hay remisión que
+   comparar. Es la pieza más pequeña de las que faltan y la que más se usa.
+2. **El diseño corporativo por empresa y zona** (resto del 3). La respuesta del
+   dueño sobre papelería por sede depende de esto.
+3. **Los adjuntos en los demás módulos** (resto del 4).
+4. **Brasil: NF-e y NFS-e** (10). Es la más grande y la que más depende de
+   decisiones que no son mías.
 
 El 9 es el único que no se puede empezar sin una decisión suya: **qué proveedor
 tecnológico.** Cada uno tiene su API y su propio juego de códigos de error, y

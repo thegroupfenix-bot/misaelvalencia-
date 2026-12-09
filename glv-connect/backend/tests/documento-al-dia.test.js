@@ -71,6 +71,60 @@ const SONDAS = [
     existe: () => fs.existsSync(path.join(RAIZ, "services", "serviceOrders.js")) },
 ];
 
+// ─── GOS-122 · LA TABLA DEL ORDEN DE CONSTRUCCIÓN, TAMBIÉN VIGILADA ────────
+//
+// La prueba de arriba cubría la tabla del CATÁLOGO de documentos (sección 2) y
+// la de la sección 4 —«lo que recomiendo construir, en orden»— se desfasó
+// entera: de doce puntos, SIETE ya estaban hechos y uno lo había descartado el
+// dueño. La tabla decía «construir» sobre módulos que llevan semanas
+// funcionando.
+//
+// Es el mismo daño, un nivel más arriba: un documento que da por ausente algo
+// que existe invita a construirlo OTRA VEZ al lado. Y era más peligroso que en
+// la sección 2, porque esa tabla es la que dice QUÉ HACER A CONTINUACIÓN: yo
+// mismo vine a construir la nota crédito y la encontré hecha, con sus
+// controles y sus pruebas.
+//
+// La celda de estado es la CUARTA de esa tabla —`| # | Qué | Por qué | Estado |
+// Horas |`— y por eso tiene su propio lector.
+const SONDAS_ORDEN = [
+  { fila: "Documento soporte en adquisiciones a no obligados", hecho: true,
+    existe: () => fs.existsSync(path.join(RAIZ, "services", "purchaseSupport.js")) },
+  { fila: "Nota crédito y nota débito electrónicas", hecho: true,
+    existe: () => /"NOTA_DEBITO"/.test(leer("services/einvoicing.js")) &&
+                  /"NOTA_CREDITO"/.test(leer("services/einvoicing.js")) },
+  { fila: "Recibo de caja y comprobante de egreso", hecho: true,
+    existe: () => /RECIBO_CAJA:\s*\{/.test(leer("services/cashDocuments.js")) &&
+                  /COMPROBANTE_EGRESO:\s*\{/.test(leer("services/cashDocuments.js")) },
+  { fila: "Orden de servicio", hecho: true,
+    existe: () => fs.existsSync(path.join(RAIZ, "services", "serviceOrders.js")) },
+  { fila: "Certificados de retención", hecho: true,
+    existe: () => fs.existsSync(path.join(RAIZ, "services", "withholdings.js")) },
+  { fila: "Declaración de cambio por exportación", hecho: true,
+    existe: () => fs.existsSync(path.join(RAIZ, "services", "fxDeclarations.js")) },
+  // Y la que de verdad falta. Si alguien la construye y no actualiza la tabla,
+  // esta prueba lo dice: es la única fila de las que faltan que se puede medir
+  // con una sonda, porque las otras tres son «parcial» y eso no lo comprueba
+  // una expresión regular.
+  { fila: "Remisión y acta de recibo", hecho: false,
+    existe: () => /remision|REMISION/.test(
+      fs.readdirSync(path.join(RAIZ, "services"))
+        .map(f => f).join(",")) },
+];
+
+// La celda de estado de la tabla del orden: la cuarta columna.
+function celdaDeOrden(doc, fila) {
+  for (const linea of doc.split("\n")) {
+    if (!linea.trimStart().startsWith("|")) continue;
+    const celdas = linea.split("|").map(c => c.trim());
+    const nombre = (celdas[2] || "").replace(/\*\*/g, "").trim();
+    if (nombre.toLowerCase() === fila.toLowerCase()) {
+      return (celdas[4] || "").replace(/\*\*/g, "").trim();
+    }
+  }
+  return null;
+}
+
 // Lee la celda «hoy» de una fila de tabla markdown: `| nombre | para qué | hoy |`
 function celdaDeEstado(doc, fila) {
   for (const linea of doc.split("\n")) {
@@ -93,6 +147,36 @@ function celdaDeEstado(doc, fila) {
 const diceQueNoExiste = (celda) => /^no\b/i.test(celda || "");
 
 describe("El documento de soportes dice la verdad sobre el código", () => {
+
+test("GOS-122: la tabla del orden de construcción dice la verdad", () => {
+  const doc = fs.readFileSync(DOC, "utf8");
+  const mentiras = [];
+
+  for (const s of SONDAS_ORDEN) {
+    const celda = celdaDeOrden(doc, s.fila);
+    assert.notEqual(celda, null,
+      `la fila «${s.fila}» ya no está en la tabla del orden: si se renombró, ` +
+      `hay que renombrarla acá; si se quitó, hay que quitar la sonda.`);
+
+    const diceHecho = /^(hecho|mitad|parcial)/i.test(celda);
+    const hay = s.existe();
+    if (s.hecho && !hay) {
+      mentiras.push(`«${s.fila}»: la sonda no lo encuentra en el código`);
+    }
+    if (s.hecho && !diceHecho) {
+      mentiras.push(`«${s.fila}»: está hecho y la tabla dice "${celda}"`);
+    }
+    if (!s.hecho && hay) {
+      mentiras.push(`«${s.fila}»: ya está construido y la tabla sigue diciendo "${celda}"`);
+    }
+  }
+
+  assert.deepEqual(mentiras, [],
+    "La tabla del ORDEN DE CONSTRUCCIÓN y el código no dicen lo mismo:\n  " +
+    mentiras.join("\n  ") +
+    "\n\nEsa tabla es la que dice qué hacer a continuación: si da por ausente " +
+    "algo que existe, lo siguiente que pase será construirlo otra vez al lado.");
+});
 
 test("ninguna fila marcada «no» está en realidad implementada", () => {
   const doc = fs.readFileSync(DOC, "utf8");
