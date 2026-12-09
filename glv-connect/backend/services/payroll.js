@@ -33,6 +33,28 @@ const { filtroDeUsuario, organizacionFundadora } = require("./tenantScope");
 
 // Clases de riesgo de la ARL colombiana.
 const CLASES_ARL = ["I", "II", "III", "IV", "V"];
+
+// ─── GOS-105 · EL PISO DE RIESGO EN CARGOS OPERATIVOS · respuesta B1 ────────
+//
+// > «Solo deja que para cargos logísticos, operativos solo pueda seleccionar
+// >  desde 4 en adelante. Para administrativos sin bloqueo, porque puede estar
+// >  en oficina pero en zona portuaria eso cambia.»
+//
+// El piso aplica a las áreas donde el trabajo es operativo por definición. Un
+// coordinador de patio no puede quedar en clase I ni por error de captura.
+//
+// NO HAY TECHO EN NINGUNA PARTE, y es deliberado: el dueño dio el motivo
+// —«puede estar en oficina pero en zona portuaria eso cambia»—, así que un
+// administrativo SÍ puede ir en clase V si así se pactó. Lo que se exige para
+// eso es la justificación escrita, no un permiso.
+//
+// La lista de áreas operativas es ésta y no una deducción del nombre del cargo:
+// deducirla de un texto es cómo un «Analista de Operaciones» queda con el piso
+// de un estibador. Si el catálogo gana áreas, ésta se amplía a mano, y queda
+// preguntado en docs/PREGUNTAS_ABIERTAS.md cuáles más cuentan.
+const AREAS_OPERATIVAS = new Set(["OPERACIONES"]);
+const PISO_ARL_OPERATIVO = "IV";
+const ORDEN_ARL = { I: 1, II: 2, III: 3, IV: 4, V: 5 };
 const REGIMENES_BR = ["SIMPLES_NACIONAL", "FUERA_DEL_SIMPLES"];
 
 // ─── Las tarifas vigentes en un día ─────────────────────────────────────────
@@ -538,7 +560,8 @@ function costoSinAsignar({ organizationId, period } = {}) {
 
 // ─── Fijar el salario de un cargo ───────────────────────────────────────────
 function fijarSalario({ organizationId, positionId, monthlyMinor, currency,
-                        riskClass = null, nonsalaryMinor = 0, validFrom = null,
+                        riskClass = null, riskJustification = null,
+                        nonsalaryMinor = 0, validFrom = null,
                         notes = null, userId = null } = {}) {
   const org = empresa(organizationId);
   if (!org) return { ok: false, error: "EMPRESA_NO_EXISTE" };
@@ -558,6 +581,40 @@ function fijarSalario({ organizationId, positionId, monthlyMinor, currency,
 
   if (riskClass && !CLASES_ARL.includes(String(riskClass).toUpperCase())) {
     return { ok: false, error: "CLASE_DE_RIESGO_INVALIDA", validas: CLASES_ARL };
+  }
+
+  // ─── GOS-105 · La justificación del riesgo, y el piso operativo ──────────
+  //
+  // > «Deja un desplegable y una casilla de observaciones obligatoria que diga
+  // >  agregar justificación del riesgo, eso nos daría el por qué se le asignó
+  // >  ese riesgo.»
+  //
+  // Obligatoria CUANDO SE ASIGNA CLASE, no siempre: un cargo sin clase ya
+  // avisa de que el costo sale incompleto, y exigirle además una justificación
+  // de lo que no asignó sería pedir que explique una ausencia.
+  const claseNorm = riskClass ? String(riskClass).toUpperCase() : null;
+  if (claseNorm && !String(riskJustification || "").trim()) {
+    return { ok: false, error: "JUSTIFICACION_DE_RIESGO_REQUERIDA",
+             detail: `Escriba por qué este cargo queda en clase ${claseNorm}. La ARL ` +
+                     `puede preguntar por qué un cargo administrativo está en clase V, ` +
+                     `y la respuesta tiene que quedar escrita el día que se asigna, no ` +
+                     `reconstruida después. Sin justificación, «manual» se vuelve ` +
+                     `«a dedo».` };
+  }
+
+  // El piso en las áreas operativas. Es lo ÚNICO que el dueño pidió bloquear.
+  if (claseNorm) {
+    const area = db.prepare("SELECT area FROM positions WHERE id = ?").get(positionId)?.area;
+    if (AREAS_OPERATIVAS.has(String(area || "").toUpperCase())
+        && ORDEN_ARL[claseNorm] < ORDEN_ARL[PISO_ARL_OPERATIVO]) {
+      return { ok: false, error: "CLASE_POR_DEBAJO_DEL_PISO_OPERATIVO",
+               area, clase: claseNorm, piso: PISO_ARL_OPERATIVO,
+               detail: `Un cargo del área ${area} no puede quedar en clase ` +
+                       `${claseNorm}: desde clase ${PISO_ARL_OPERATIVO} en adelante. ` +
+                       `El trabajo operativo tiene riesgo por definición, y una clase ` +
+                       `baja acá no es una decisión: es un error de captura que la ARL ` +
+                       `cobra el día del accidente.` };
+    }
   }
 
   const desde = String(validFrom || fecha.hoy()).slice(0, 10);
@@ -609,9 +666,10 @@ function fijarSalario({ organizationId, positionId, monthlyMinor, currency,
     }
     db.prepare(`INSERT INTO pr_position_salaries
       (organization_id, position_id, monthly_minor, currency, risk_class,
-       nonsalary_minor, valid_from, notes, set_by)
-      VALUES (?,?,?,?,?,?,?,?,?)`).run(organizationId, positionId,
-      Number(monthlyMinor), moneda, riskClass ? String(riskClass).toUpperCase() : null,
+       risk_justification, nonsalary_minor, valid_from, notes, set_by)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(organizationId, positionId,
+      Number(monthlyMinor), moneda, claseNorm,
+      claseNorm ? String(riskJustification).trim() : null,
       Number(nonsalaryMinor) || 0, desde, notes ?? null, userId ?? null);
   })();
 
@@ -669,7 +727,7 @@ function registrarDedicacion({ operationId, positionId, period, hours, userId = 
 }
 
 module.exports = {
-  CLASES_ARL, REGIMENES_BR,
+  CLASES_ARL, REGIMENES_BR, AREAS_OPERATIVAS, PISO_ARL_OPERATIVO,
   tarifas, salarioDeCargo, fijarSalario,
   costoMensualDeCargo, costoDeLaEmpresa,
   registrarDedicacion, costoDeOperacion, costoSinAsignar,

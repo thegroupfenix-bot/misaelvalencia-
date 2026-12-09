@@ -105,10 +105,33 @@ module.exports = function payrollSchema(db, safeAlter) {
       -- Unidades menores ENTERAS, como todo el dinero de este sistema.
       monthly_minor   INTEGER NOT NULL,
       currency        TEXT    NOT NULL,
-      -- La clase de riesgo de la ARL en Colombia (I a V). No se adivina: una
-      -- operación portuaria es clase IV o V y un puesto administrativo es I, y
-      -- la diferencia es de 0,522 % a 6,96 % del salario.
+      -- ─── GOS-105 · La clase de riesgo de la ARL · respuesta B1 ──────────
+      --
+      -- > «Deseo que haya forma de poder asignarlo manual, de acuerdo a cada
+      -- >  contrato, porque no deseo bloqueos. Solo deja que para cargos
+      -- >  logísticos, operativos solo pueda seleccionar desde 4 en adelante.
+      -- >  Para administrativos sin bloqueo, porque puede estar en oficina pero
+      -- >  en zona portuaria eso cambia. Deja un desplegable y una casilla de
+      -- >  observaciones obligatoria que diga agregar justificación del riesgo,
+      -- >  eso nos daría el por qué se le asignó ese riesgo.»
+      --
+      -- La respuesta corrige mi planteamiento. Yo pedía una clase por grupo de
+      -- cargos, y el dueño pide lo contrario: manual y por contrato, con un
+      -- piso donde el riesgo es seguro y sin techo en ninguna parte.
+      --
+      -- El motivo que da es el que no se me habia ocurrido: un administrativo
+      -- PUEDE ESTAR EN ZONA PORTUARIA, y entonces su riesgo no es el de una
+      -- oficina. Una tabla de clases por area habria metido a ese auxiliar en
+      -- clase I y la ARL habria cobrado lo que corresponde al dia del
+      -- accidente, no antes.
       risk_class      TEXT,
+      -- La justificacion, OBLIGATORIA al asignar la clase.
+      --
+      -- Es lo que vuelve esto auditable: la ARL puede preguntar por que un
+      -- auxiliar administrativo esta en clase V, y la respuesta queda escrita
+      -- EL DIA QUE SE ASIGNO y no reconstruida despues. Sin ella, «manual» se
+      -- vuelve «a dedo».
+      risk_justification TEXT,
       -- Lo que el dueño llamó «otros»: auxilios no salariales pactados, que
       -- entran en el costo de la empresa y NO son base de seguridad social.
       nonsalary_minor INTEGER NOT NULL DEFAULT 0,
@@ -184,21 +207,41 @@ module.exports = function payrollSchema(db, safeAlter) {
   //     salarios mínimos. Son TRECE Y MEDIO PUNTOS del salario: aplicarla o no
   //     cambia el costo de un empleado en más del 10 %.
   //
-  //     Queda en 1 para las sociedades del grupo, porque las tres son
-  //     sociedades declarantes de renta, y queda VISIBLE y editable: si el
-  //     contador dice otra cosa, se cambia en la pantalla. Lo que no se podía
-  //     era decidirlo en silencio.
+  //     QUEDA EN 0, Y ESO CORRIGE EL VALOR QUE YO HABÍA PUESTO.
+  //
+  //     Lo dejé en 1 razonando que las tres son sociedades declarantes de
+  //     renta. El dueño, preguntado, contestó: «No, actualmente no.» Así que
+  //     se pagan SENA, ICBF y la salud del empleador, y el costo de cada
+  //     empleado colombiano es 13,5 puntos del salario MÁS ALTO de lo que mi
+  //     valor por omisión decía: 270.000 pesos al mes sobre dos millones.
+  //
+  //     Es el ejemplo exacto de por qué esto no se decide en el código: yo
+  //     tenía un razonamiento defendible y el hecho era el contrario.
   //
   // 2 · BRASIL · El régimen tributario. Dentro del Simples Nacional los
   //     encargos patronales van dentro del DAS y el costo es mucho menor;
-  //     fuera, se pagan INSS patronal, RAT y terceros aparte. No sé en qué
-  //     régimen está GLV Global Food Services Brasil Ltda, así que NO lo
-  //     adivino: el valor por omisión es el que más cuesta —fuera del
-  //     Simples—, porque equivocarse hacia arriba avisa de un costo que no
-  //     existe y equivocarse hacia abajo esconde uno que sí.
+  //     fuera, se pagan INSS patronal, RAT y terceros aparte.
+  //
+  //     ES DENTRO DEL SIMPLES. Lo contestó el dueño: «dentro». Yo había tomado
+  //     el más caro —fuera— con el criterio de no esconder un costo, y el
+  //     costo real era el MENOR: baja de 7.812 a 6.372 sobre 5.000 reales.
+  //
+  //     El criterio que usé seguía siendo el correcto para no saber: de las
+  //     dos equivocaciones posibles, la que avisa de un costo que no existe se
+  //     descubre al revisar, y la que esconde uno que sí se descubre pagando.
   safeAlter("ALTER TABLE organizations ADD COLUMN payroll_exonerated INTEGER NOT NULL DEFAULT 0");
   safeAlter("ALTER TABLE organizations ADD COLUMN payroll_tax_regime TEXT");
   safeAlter("ALTER TABLE organizations ADD COLUMN payroll_rat_pct TEXT");
+
+  // Las respuestas del dueño, sembradas donde no haya una decisión ya tomada.
+  //
+  // `WHERE payroll_tax_regime IS NULL` y no a secas: si alguien ya lo cambió en
+  // la pantalla, su decisión gana. Una siembra que pisa lo que un humano
+  // configuró es cómo se pierde una corrección el día de un despliegue.
+  db.prepare(`UPDATE organizations SET payroll_tax_regime = 'SIMPLES_NACIONAL'
+    WHERE country = 'BR' AND payroll_tax_regime IS NULL`).run();
+  db.prepare(`UPDATE organizations SET payroll_rat_pct = '3'
+    WHERE country = 'BR' AND payroll_rat_pct IS NULL`).run();
 
   // ─── La siembra de las tarifas vigentes ───────────────────────────────────
   //

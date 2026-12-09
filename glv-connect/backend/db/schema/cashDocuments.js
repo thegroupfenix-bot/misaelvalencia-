@@ -255,10 +255,10 @@ module.exports = function cashDocumentsSchema(db, safeAlter) {
        "Decidido por el dueño el 2026-12-08. Piso: 10.000 COP. Techo: 200.000 COP. " +
        "Por encima del techo la factura va a revisión de contabilidad antes de pagar saldos."],
       ["USD", 50, 50, "JEFE_AREA",
-       "Decidido por el dueño el 2026-12-08: «desde 4 dólares». El techo en dólares " +
-       "NO sale de convertir los 200.000 COP —eso exigiría una TRM que cambia a diario— " +
-       "y queda PENDIENTE DE CONFIRMAR con el dueño: acá va 50 USD como marcador. " +
-       "Piso: 4 USD."],
+       "CONFIRMADO por el dueño el 2026-12-09: «50 dólares». Deja de ser marcador. " +
+       "El techo en dolares NO sale de convertir los 200.000 COP: eso exigiria una TRM " +
+       "que cambia a diario y haria que el mismo gasto pasara o no segun el dia. " +
+       "Piso: 4 USD, de su respuesta 23."],
     ];
 
     db.transaction(() => {

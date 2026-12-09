@@ -57,6 +57,8 @@ export function Nomina() {
   const [salario, setSalario] = useState("");
   const [moneda, setMoneda] = useState("COP");
   const [clase, setClase] = useState("");
+  // GOS-105 · La justificación del riesgo, obligatoria al asignar clase.
+  const [justifica, setJustifica] = useState("");
   const [desde, setDesde] = useState("");
   const [noSalarial, setNoSalarial] = useState("");
 
@@ -87,6 +89,11 @@ export function Nomina() {
   useEffect(() => { cargar(); }, []);
 
   const abiertoCargo = cargos.find(c => c.id === abierto);
+  // Las áreas operativas son las que llevan piso de clase IV. La lista vive en
+  // el servicio y acá se repite el nombre del área, que es lo que la pantalla
+  // tiene: si el servidor rechaza una clase que la pantalla ofreció, manda el
+  // servidor y el mensaje lo explica.
+  const esOperativo = String(abiertoCargo?.area || "").toUpperCase() === "OPERACIONES";
 
   async function guardarSalario() {
     const menores = dinero.aMenores(salario, moneda);
@@ -101,11 +108,12 @@ export function Nomina() {
         monthlyMinor: menores,
         currency: moneda,
         riskClass: clase || undefined,
+        riskJustification: clase ? justifica : undefined,
         nonsalaryMinor: dinero.aMenores(noSalarial, moneda) ?? 0,
         validFrom: desde || undefined,
       },
     }), "Salario fijado. La vigencia anterior quedó cerrada, no borrada.");
-    setSalario(""); setNoSalarial("");
+    setSalario(""); setNoSalarial(""); setJustifica("");
   }
 
   async function verOperacion() {
@@ -252,12 +260,38 @@ export function Nomina() {
               </select>
             </Field>
             <Field label="Clase de riesgo (ARL)"
-                   hint="Sin clase, el costo sale incompleto">
+                   hint={esOperativo
+                     ? "Cargo operativo: desde clase IV en adelante"
+                     : "Sin clase, el costo sale incompleto. Un administrativo en zona portuaria puede ir en clase alta."}>
               <select style={inputEstilo} value={clase} disabled={obrando}
                       onChange={e => setClase(e.target.value)}>
-                {CLASES_ARL.map(([v, n]) => <option key={v} value={v}>{n}</option>)}
+                {/* En un cargo operativo las clases I a III no se ofrecen: es
+                    lo único que el dueño pidió bloquear. En los demás se
+                    ofrecen todas, porque «puede estar en oficina pero en zona
+                    portuaria eso cambia». */}
+                {CLASES_ARL
+                  .filter(([v]) => !esOperativo || v === "" || ["IV", "V"].includes(v))
+                  .map(([v, n]) => <option key={v} value={v}>{n}</option>)}
               </select>
             </Field>
+            {/* ─── GOS-105 · La justificación del riesgo · respuesta B1 ──────
+                > «Deja un desplegable y una casilla de observaciones obligatoria
+                >  que diga agregar justificación del riesgo, eso nos daría el
+                >  por qué se le asignó ese riesgo.»
+
+                Solo aparece cuando hay clase seleccionada: pedirla sin clase
+                sería pedir que justifique una ausencia. Y el botón de guardar
+                se deshabilita sin ella, así que el aviso llega ANTES de
+                intentar y no después. */}
+            {clase && (
+              <Field label="Justificación del riesgo"
+                     hint="Obligatoria. Es lo que se le responde a la ARL si pregunta por qué este cargo quedó en esta clase."
+                     style={{ gridColumn: "1 / -1" }}>
+                <input style={inputEstilo} value={justifica} disabled={obrando}
+                       placeholder="Trabaja en la oficina de la zona portuaria: entra a muelle a diario"
+                       onChange={e => setJustifica(e.target.value)} />
+              </Field>
+            )}
             <Field label="No salarial" hint="Auxilios pactados, no base de aportes">
               <input style={inputEstilo} value={noSalarial} disabled={obrando}
                      placeholder="0" onChange={e => setNoSalarial(e.target.value)} />
@@ -266,7 +300,8 @@ export function Nomina() {
               <input style={inputEstilo} type="date" value={desde} disabled={obrando}
                      onChange={e => setDesde(e.target.value)} />
             </Field>
-            <Btn variant="primary" disabled={obrando || !salario.trim()}
+            <Btn variant="primary"
+                 disabled={obrando || !salario.trim() || (!!clase && !justifica.trim())}
                  onClick={guardarSalario}>
               Fijar salario
             </Btn>
@@ -433,6 +468,10 @@ export function Nomina() {
                 (v) => v ? fmtMoneda(v.monthly_minor, v.currency)
                          : <Chip tone="warn">sin fijar</Chip>],
               ["salary", "ARL", (v) => v?.risk_class || "—"],
+              // La justificación se MUESTRA en la lista: guardarla y no
+              // mostrarla la volvería un trámite, y es lo que se le responde a
+              // la ARL si pregunta.
+              ["salary", "Por qué esa clase", (v) => v?.risk_justification || ""],
               ["cost", "Costo al mes",
                 (v) => v?.ok ? fmtMoneda(v.total_minor, v.currency) : "—"],
               ["cost", "Factor", (v) => v?.ok ? v.factor : "—"],

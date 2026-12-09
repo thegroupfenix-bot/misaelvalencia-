@@ -93,6 +93,68 @@ test("una tarifa de otra fecha devuelve la que regía ESE día", () => {
   assert.equal(despues.get("SALARIO_MINIMO_FL").value, "15.00");
 });
 
+// ─── LAS DECISIONES DEL DUEÑO, FIJADAS ────────────────────────────────────
+//
+// Estas tres pruebas no miden aritmética: miden que lo SEMBRADO sea lo que el
+// dueño contestó. Son las que impiden que un valor por omisión mío vuelva a
+// colarse como si fuera un hecho, que es justo lo que pasó con la exoneración.
+
+test("DUEÑO: las tres sociedades NO están exoneradas del 114-1", () => {
+  // Yo lo había dejado en «sí» razonando que las tres son sociedades
+  // declarantes de renta. El dueño contestó «no, actualmente no».
+  //
+  // Importa más de lo que parece: son 13,5 puntos del salario —270.000 pesos al
+  // mes sobre dos millones— así que mi valor por omisión subestimaba el costo
+  // de CADA empleado colombiano. Es el ejemplo de por qué esto no se decide en
+  // el código: mi razonamiento era defendible y el hecho era el contrario.
+  const propias = db.prepare(
+    "SELECT code, payroll_exonerated FROM organizations WHERE kind = 'PROPIA'").all();
+  assert.ok(propias.length >= 3);
+  for (const o of propias) {
+    assert.equal(o.payroll_exonerated, 0,
+      `${o.code} quedó marcada como exonerada, y el dueño dijo que no lo está`);
+  }
+});
+
+test("DUEÑO: Brasil está DENTRO del Simples Nacional, y el RAT es el máximo", () => {
+  // Yo había tomado «fuera del Simples» —el más caro— con el criterio de no
+  // esconder un costo. El real era el menor. El criterio sigue siendo el
+  // correcto para cuando no se sabe: de las dos equivocaciones, la que avisa de
+  // un costo que no existe se descubre al revisar, y la que esconde uno que sí
+  // se descubre pagando.
+  const br = db.prepare(
+    `SELECT payroll_tax_regime, payroll_rat_pct FROM organizations
+      WHERE country = 'BR' AND kind = 'PROPIA'`).get();
+  assert.equal(br.payroll_tax_regime, "SIMPLES_NACIONAL");
+  assert.equal(br.payroll_rat_pct, "3");
+});
+
+test("DUEÑO: con las respuestas aplicadas, el costo colombiano SUBE", () => {
+  // La consecuencia medida de la respuesta B2, para que quede una cifra y no
+  // una afirmación. Con la empresa como el dueño la dejó —no exonerada— un
+  // salario de 2.000.000 con ARL clase I cuesta 270.000 más que con mi valor
+  // por omisión.
+  const org = orgDe("GLV");
+  const pos = cargoNuevo("Comparación con la respuesta del dueño");
+  pr.fijarSalario({ organizationId: org, positionId: pos, monthlyMinor: 200000000,
+    currency: "COP", riskClass: "I",
+    riskJustification: "Justificación de la prueba: la regla B1 la exige al asignar clase", validFrom: "2026-01-01" });
+
+  const comoQuedo = pr.costoMensualDeCargo({ organizationId: org, positionId: pos,
+                                             dia: "2026-12-08" });
+  assert.ok(comoQuedo.lines.some(l => l.code === "SALUD_EMPLEADOR"),
+    "sin exoneración, la salud del empleador SÍ se liquida");
+  assert.ok(comoQuedo.lines.some(l => l.code === "SENA"));
+  assert.ok(comoQuedo.lines.some(l => l.code === "ICBF"));
+
+  // 13,5 % de 2.000.000 = 270.000, que es lo que mi valor por omisión no
+  // contaba.
+  const salud = comoQuedo.lines.find(l => l.code === "SALUD_EMPLEADOR").amount;
+  const sena = comoQuedo.lines.find(l => l.code === "SENA").amount;
+  const icbf = comoQuedo.lines.find(l => l.code === "ICBF").amount;
+  assert.equal(Number(salud) + Number(sena) + Number(icbf), 270000);
+});
+
 // ─── COLOMBIA · LA ARITMÉTICA, CIFRA POR CIFRA ─────────────────────────────
 
 test("COLOMBIA: el costo de un cargo cuadra cifra por cifra", () => {
@@ -114,7 +176,8 @@ test("COLOMBIA: el costo de un cargo cuadra cifra por cifra", () => {
   db.prepare("UPDATE organizations SET payroll_exonerated = 1 WHERE id = ?").run(org);
   const pos = cargoNuevo("Operario de patio");
   const f = pr.fijarSalario({ organizationId: org, positionId: pos,
-    monthlyMinor: 200000000, currency: "COP", riskClass: "V", validFrom: "2026-01-01" });
+    monthlyMinor: 200000000, currency: "COP", riskClass: "V",
+    riskJustification: "Justificación de la prueba: la regla B1 la exige al asignar clase", validFrom: "2026-01-01" });
   assert.equal(f.ok, true, JSON.stringify(f));
 
   const c = pr.costoMensualDeCargo({ organizationId: org, positionId: pos,
@@ -149,7 +212,8 @@ test("COLOMBIA: el auxilio de transporte es base de prestaciones y NO de segurid
   const org = orgDe("GLV");
   const pos = cargoNuevo("Auxiliar con auxilio");
   pr.fijarSalario({ organizationId: org, positionId: pos, monthlyMinor: 200000000,
-    currency: "COP", riskClass: "I", validFrom: "2026-01-01" });
+    currency: "COP", riskClass: "I",
+    riskJustification: "Justificación de la prueba: la regla B1 la exige al asignar clase", validFrom: "2026-01-01" });
   const c = pr.costoMensualDeCargo({ organizationId: org, positionId: pos,
                                      dia: "2026-12-08" });
   const de = (code) => c.lines.find(l => l.code === code);
@@ -167,7 +231,8 @@ test("COLOMBIA: por encima de 2 salarios mínimos no hay auxilio, y lo dice", ()
   const org = orgDe("GLV");
   const pos = cargoNuevo("Director sin auxilio");
   pr.fijarSalario({ organizationId: org, positionId: pos, monthlyMinor: 1000000000,
-    currency: "COP", riskClass: "I", validFrom: "2026-01-01" });
+    currency: "COP", riskClass: "I",
+    riskJustification: "Justificación de la prueba: la regla B1 la exige al asignar clase", validFrom: "2026-01-01" });
   const c = pr.costoMensualDeCargo({ organizationId: org, positionId: pos,
                                      dia: "2026-12-08" });
   assert.equal(c.lines.find(l => l.code === "AUXILIO_TRANSPORTE"), undefined);
@@ -182,7 +247,8 @@ test("COLOMBIA: la exoneración del 114-1 vale TRECE PUNTOS Y MEDIO, y se ve", (
   const org = orgDe("GLV");
   const pos = cargoNuevo("Comparación de exoneración");
   pr.fijarSalario({ organizationId: org, positionId: pos, monthlyMinor: 200000000,
-    currency: "COP", riskClass: "I", validFrom: "2026-01-01" });
+    currency: "COP", riskClass: "I",
+    riskJustification: "Justificación de la prueba: la regla B1 la exige al asignar clase", validFrom: "2026-01-01" });
 
   db.prepare("UPDATE organizations SET payroll_exonerated = 1 WHERE id = ?").run(org);
   const con = pr.costoMensualDeCargo({ organizationId: org, positionId: pos,
@@ -210,7 +276,8 @@ test("COLOMBIA: la exoneración NO vale por encima de 10 salarios mínimos", () 
   const pos = cargoNuevo("Gerente por encima del tope");
   // 10 SMMLV son 17.509.050. Veinte millones lo superan.
   pr.fijarSalario({ organizationId: org, positionId: pos, monthlyMinor: 2000000000,
-    currency: "COP", riskClass: "I", validFrom: "2026-01-01" });
+    currency: "COP", riskClass: "I",
+    riskJustification: "Justificación de la prueba: la regla B1 la exige al asignar clase", validFrom: "2026-01-01" });
   const c = pr.costoMensualDeCargo({ organizationId: org, positionId: pos,
                                      dia: "2026-12-08" });
   assert.ok(c.lines.some(l => l.code === "SENA"),
@@ -340,9 +407,11 @@ test("fijar un salario nuevo CIERRA el anterior y no lo borra", () => {
   const org = orgDe("GLV");
   const pos = cargoNuevo("Cargo con aumento");
   pr.fijarSalario({ organizationId: org, positionId: pos, monthlyMinor: 200000000,
-    currency: "COP", riskClass: "I", validFrom: "2026-01-01" });
+    currency: "COP", riskClass: "I",
+    riskJustification: "Justificación de la prueba: la regla B1 la exige al asignar clase", validFrom: "2026-01-01" });
   const r = pr.fijarSalario({ organizationId: org, positionId: pos,
-    monthlyMinor: 250000000, currency: "COP", riskClass: "I", validFrom: "2026-07-01" });
+    monthlyMinor: 250000000, currency: "COP", riskClass: "I",
+    riskJustification: "Justificación de la prueba: la regla B1 la exige al asignar clase", validFrom: "2026-07-01" });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.ok(r.cerro_vigencia_anterior, "la vigencia anterior tiene que quedar cerrada");
 
@@ -363,7 +432,8 @@ test("un salario por debajo del mínimo AVISA y no bloquea", () => {
   const org = orgDe("GLV");
   const pos = cargoNuevo("Cargo bajo el mínimo");
   const r = pr.fijarSalario({ organizationId: org, positionId: pos,
-    monthlyMinor: 50000000, currency: "COP", riskClass: "I", validFrom: "2026-01-01" });
+    monthlyMinor: 50000000, currency: "COP", riskClass: "I",
+    riskJustification: "Justificación de la prueba: la regla B1 la exige al asignar clase", validFrom: "2026-01-01" });
   assert.equal(r.ok, true, "avisa, no bloquea");
   assert.ok(r.avisos.some(a => /POR DEBAJO del mínimo/.test(a)), JSON.stringify(r));
 });
@@ -389,7 +459,8 @@ test("el salario de un cargo en una empresa NO se ve desde otra", () => {
   const us = orgDe("GLVUS");
   const pos = cargoNuevo("Cargo de dos empresas");
   pr.fijarSalario({ organizationId: co, positionId: pos, monthlyMinor: 300000000,
-    currency: "COP", riskClass: "I", validFrom: "2026-01-01" });
+    currency: "COP", riskClass: "I",
+    riskJustification: "Justificación de la prueba: la regla B1 la exige al asignar clase", validFrom: "2026-01-01" });
   const desdeMiami = pr.costoMensualDeCargo({ organizationId: us, positionId: pos,
                                               dia: "2026-12-08" });
   assert.equal(desdeMiami.ok, false);
@@ -425,7 +496,8 @@ test("un cargo con salario y sin nadie es una VACANTE costeada, no un hueco", ()
   const org = orgDe("GLV");
   const pos = cargoNuevo("Vacante costeada");
   pr.fijarSalario({ organizationId: org, positionId: pos, monthlyMinor: 400000000,
-    currency: "COP", riskClass: "I", validFrom: "2026-01-01" });
+    currency: "COP", riskClass: "I",
+    riskJustification: "Justificación de la prueba: la regla B1 la exige al asignar clase", validFrom: "2026-01-01" });
   const r = pr.costoDeLaEmpresa({ organizationId: org, dia: "2026-12-08" });
   const v = r.vacancies.find(x => x.position_id === pos);
   assert.ok(v, "tiene que aparecer como vacante con su costo");
@@ -449,7 +521,8 @@ test("el costo por operación sale de la dedicación REGISTRADA, no de un repart
   const org = orgDe("GLV");
   const pos = cargoNuevo("Jefe de patio");
   pr.fijarSalario({ organizationId: org, positionId: pos, monthlyMinor: 210000000,
-    currency: "COP", riskClass: "IV", validFrom: "2026-01-01" });
+    currency: "COP", riskClass: "IV",
+    riskJustification: "Justificación de la prueba: la regla B1 la exige al asignar clase", validFrom: "2026-01-01" });
 
   const op = db.prepare(`INSERT INTO operations_spine
     (operation_code, operation_kind, client_name, product, quantity, uom,
@@ -490,7 +563,8 @@ test("lo no asignado a ninguna operación se dice en voz alta", () => {
   const org = orgDe("GLV");
   const pos = cargoNuevo("Estructura sin operación");
   pr.fijarSalario({ organizationId: org, positionId: pos, monthlyMinor: 300000000,
-    currency: "COP", riskClass: "I", validFrom: "2026-01-01" });
+    currency: "COP", riskClass: "I",
+    riskJustification: "Justificación de la prueba: la regla B1 la exige al asignar clase", validFrom: "2026-01-01" });
   db.prepare(`INSERT INTO users
     (username,password,role,name,email,active,position_id,organization_id,
      first_login,profile_completed)
@@ -538,7 +612,8 @@ test("más horas que las que tiene un mes avisa y no bloquea", () => {
   const org = orgDe("GLV");
   const pos = cargoNuevo("Jefe con extras");
   pr.fijarSalario({ organizationId: org, positionId: pos, monthlyMinor: 210000000,
-    currency: "COP", riskClass: "IV", validFrom: "2026-01-01" });
+    currency: "COP", riskClass: "IV",
+    riskJustification: "Justificación de la prueba: la regla B1 la exige al asignar clase", validFrom: "2026-01-01" });
   const op = db.prepare(`INSERT INTO operations_spine
     (operation_code, operation_kind, client_name, product, quantity, uom,
      organization_id, created_by)
@@ -564,7 +639,8 @@ test("la API fija un salario y devuelve el costo del cargo", async () => {
   const pos = cargoNuevo("Cargo por API");
   const set = await call("POST", `/payroll/positions/${pos}/salary`,
     { token: ADMIN.token, body: { monthlyMinor: 300000000, currency: "COP",
-                                  riskClass: "III", validFrom: "2026-01-01" } });
+                                  riskClass: "III",
+    riskJustification: "Justificación de la prueba: la regla B1 la exige al asignar clase", validFrom: "2026-01-01" } });
   assert.equal(set.status, 200, JSON.stringify(set.body));
 
   const lista = await call("GET", "/payroll/positions?day=2026-12-08",
@@ -610,6 +686,112 @@ test("una tarifa nueva CIERRA la anterior y la vieja sigue respondiendo", async 
 
   assert.equal(pr.tarifas("CO", "2026-12-08").get("SALARIO_MINIMO").value, "1750905");
   assert.equal(pr.tarifas("CO", "2027-02-01").get("SALARIO_MINIMO").value, "1900000");
+});
+
+});
+
+// ─── GOS-105 · LA CLASE DE ARL, MANUAL Y JUSTIFICADA · respuesta B1 ─────────
+//
+// > «Deseo que haya forma de poder asignarlo manual, de acuerdo a cada
+// >  contrato, porque no deseo bloqueos. Solo deja que para cargos logísticos,
+// >  operativos solo pueda seleccionar desde 4 en adelante. Para
+// >  administrativos sin bloqueo, porque puede estar en oficina pero en zona
+// >  portuaria eso cambia. Deja un desplegable y una casilla de observaciones
+// >  obligatoria que diga agregar justificación del riesgo.»
+//
+// La respuesta CORRIGE mi planteamiento: yo pedía una clase por grupo de
+// cargos, y él pide manual por contrato, con un piso donde el riesgo es seguro
+// y sin techo en ninguna parte. El motivo que dio es el que no se me había
+// ocurrido: un administrativo puede estar en zona portuaria.
+
+describe("La clase de riesgo de ARL, manual y justificada", () => {
+
+const orgCo = () => db.prepare("SELECT id FROM organizations WHERE code = 'GLV'").get().id;
+let m = 0;
+const cargoEn = (area, nombre) => db.prepare(
+  `INSERT INTO positions (code, name, description, default_role, area)
+   VALUES (?,?,?,'AGENTE',?)`).run(`PRU_ARL_${++m}`, nombre, nombre, area).lastInsertRowid;
+
+test("asignar clase SIN justificación se rechaza, y dice para qué sirve", () => {
+  const pos = cargoEn("FINANZAS", "Analista con clase sin justificar");
+  const r = pr.fijarSalario({ organizationId: orgCo(), positionId: pos,
+    monthlyMinor: 200000000, currency: "COP", riskClass: "V",
+    validFrom: "2026-01-01" });
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.equal(r.error, "JUSTIFICACION_DE_RIESGO_REQUERIDA");
+  // El mensaje tiene que decir PARA QUÉ sirve la justificación, no solo que
+  // falta: quien la escriba sabiendo que la ARL puede preguntar escribe otra
+  // cosa que quien la llena para pasar el formulario.
+  assert.match(r.detail, /ARL puede preguntar/);
+});
+
+test("un cargo SIN clase no necesita justificación", () => {
+  // Obligatoria cuando se ASIGNA clase, no siempre: un cargo sin clase ya avisa
+  // de que el costo sale incompleto, y pedirle además que justifique lo que no
+  // asignó sería pedir que explique una ausencia.
+  const pos = cargoEn("FINANZAS", "Analista sin clase");
+  const r = pr.fijarSalario({ organizationId: orgCo(), positionId: pos,
+    monthlyMinor: 200000000, currency: "COP", validFrom: "2026-01-01" });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.ok(r.avisos.some(a => /clase de riesgo/.test(a)));
+});
+
+test("un cargo de OPERACIONES no baja de clase IV", () => {
+  // Es lo ÚNICO que el dueño pidió bloquear: «para cargos logísticos,
+  // operativos solo pueda seleccionar desde 4 en adelante».
+  const pos = cargoEn("OPERACIONES", "Coordinador de patio");
+  const r = pr.fijarSalario({ organizationId: orgCo(), positionId: pos,
+    monthlyMinor: 200000000, currency: "COP", riskClass: "I",
+    riskJustification: "Está en oficina", validFrom: "2026-01-01" });
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.equal(r.error, "CLASE_POR_DEBAJO_DEL_PISO_OPERATIVO");
+  assert.equal(r.piso, "IV");
+  // El mensaje dice por qué no es una decisión sino un error: la ARL lo cobra
+  // el día del accidente.
+  assert.match(r.detail, /día del accidente/);
+});
+
+test("y SÍ acepta IV o V, que es el rango que el dueño dejó", () => {
+  for (const clase of ["IV", "V"]) {
+    const pos = cargoEn("OPERACIONES", `Operativo clase ${clase}`);
+    const r = pr.fijarSalario({ organizationId: orgCo(), positionId: pos,
+      monthlyMinor: 200000000, currency: "COP", riskClass: clase,
+      riskJustification: `Trabajo en muelle y bodega, clase ${clase} por contrato`,
+      validFrom: "2026-01-01" });
+    assert.equal(r.ok, true, JSON.stringify(r));
+  }
+});
+
+test("UN ADMINISTRATIVO SÍ PUEDE IR EN CLASE V, y es el punto de la respuesta", () => {
+  // «Para administrativos sin bloqueo, porque puede estar en oficina pero en
+  // zona portuaria eso cambia.»
+  //
+  // ES LA PRUEBA QUE MÁS IMPORTA DE ESTE BLOQUE. Una tabla de clases por área
+  // —que es lo que yo había propuesto— habría metido a este auxiliar en clase I
+  // y la ARL habría cobrado lo que corresponde el día del accidente, no antes.
+  // El sistema no sabe que trabaja en el puerto; la persona que lo contrata sí.
+  const pos = cargoEn("FINANZAS", "Auxiliar administrativo en puerto");
+  const r = pr.fijarSalario({ organizationId: orgCo(), positionId: pos,
+    monthlyMinor: 200000000, currency: "COP", riskClass: "V",
+    riskJustification: "Trabaja en la oficina de la zona portuaria: entra a muelle " +
+                       "a diario a verificar documentos de cargue",
+    validFrom: "2026-01-01" });
+  assert.equal(r.ok, true, JSON.stringify(r));
+
+  const fila = db.prepare(`SELECT risk_class, risk_justification
+    FROM pr_position_salaries WHERE position_id = ?`).get(pos);
+  assert.equal(fila.risk_class, "V");
+  // La justificación QUEDA GUARDADA, que es todo el punto: es lo que se le
+  // responde a la ARL cuando pregunte por qué un administrativo está en V.
+  assert.match(fila.risk_justification, /zona portuaria/);
+});
+
+test("la justificación en blanco no cuenta como justificación", () => {
+  const pos = cargoEn("FINANZAS", "Analista con justificación vacía");
+  const r = pr.fijarSalario({ organizationId: orgCo(), positionId: pos,
+    monthlyMinor: 200000000, currency: "COP", riskClass: "III",
+    riskJustification: "   ", validFrom: "2026-01-01" });
+  assert.equal(r.error, "JUSTIFICACION_DE_RIESGO_REQUERIDA");
 });
 
 });

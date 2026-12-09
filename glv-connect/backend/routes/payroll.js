@@ -132,7 +132,11 @@ router.get("/positions", requirePerm(M, "VER"), guard((req, res) => {
                                              positionId: c.id, dia });
       return { ...c,
         salary: sal ? { monthly_minor: sal.monthly_minor, currency: sal.currency,
-                        risk_class: sal.risk_class, valid_from: sal.valid_from,
+                        risk_class: sal.risk_class,
+                        // GOS-105 · La justificación viaja a la pantalla:
+                        // guardarla y no mostrarla la volvería un trámite.
+                        risk_justification: sal.risk_justification,
+                        valid_from: sal.valid_from,
                         nonsalary_minor: sal.nonsalary_minor } : null,
         cost: costo.ok ? costo : { ok: false, error: costo.error, detail: costo.detail } };
     }) });
