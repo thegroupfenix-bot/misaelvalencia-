@@ -588,3 +588,31 @@ Lo que no hice es **bloquear**, porque eso sí exige su decisión:
   que es lo que el sistema hace hoy a medias.
 
 Con su respuesta, lo que hoy avisa pasa a bloquear o a abrir novedad.
+
+### E5. ¿A qué cargos se les concede la aprobación técnica?
+
+El umbral de «aprobar» es el mismo para todos los módulos y es directivo. Eso
+funciona en finanzas y **no** en los módulos donde aprobar es un acto técnico:
+
+- el **jefe de operación en tierra** es quien autoriza un permiso de trabajo en
+  altura, y hoy espera la firma de un director que no estuvo allí;
+- **cumplimiento** es quien libera un embarque contra el certificado;
+- el **auditor interno** es quien cierra el hallazgo que él abrió.
+
+**Lo medí y el sistema ya lo permite:** concederle la función correspondiente a
+ese cargo abre la puerta, sin tocar el valor por omisión. Lo que falta no es
+código: es decidir a qué cargos se les concede, y eso es quién manda en su
+operación, no una decisión técnica.
+
+Dígame los cargos y lo configuro. Hay prueba de las dos mitades: sin la
+concesión no pasa, con la concesión pasa.
+
+### E6. ¿Un costeo de agro tiene que aprobarse antes de cotizar con él?
+
+El catálogo de funciones declara una separación —«aprobación de precio»— que
+**ninguna ruta aplica**: no hay un paso de aprobar un costeo, así que conceder
+esa función no abre nada y la separación es una línea en una tabla.
+
+Si un costeo tiene que aprobarse antes de que un comercial cotice con él, el
+paso se construye y la función empieza a separar de verdad. Si no, la función
+sobra y la quito del catálogo, que es mejor que dejarla pareciendo un control.

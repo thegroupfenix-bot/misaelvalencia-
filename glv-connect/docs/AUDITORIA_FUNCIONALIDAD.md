@@ -1686,3 +1686,52 @@ momento de correr**, así que se puso roja en cuanto las nueve pruebas de arriba
 empezaron a crear de verdad. El conteo se toma ahora **al cargar el archivo**
 —después de la siembra y antes de cualquier prueba—, que es lo que la frase
 afirma e inmune al orden.
+
+---
+
+## GOS-116 · Defectos 8 y 9: uno no era técnico, el otro medía una copia
+
+### Defecto 8 · «un rol técnico debería poder ejecutar su paso»
+
+**No era un defecto técnico, y lo medí antes de cambiar nada:**
+
+```
+sin conceder       → 403 «Permiso requerido: sst.APROBAR»
+con SST_PERMISOS   → pasa la puerta
+```
+
+El eje aditivo ya permite conceder la aprobación técnica, sin tocar el valor
+por omisión. Lo que falta no es código: es **a qué cargos se les concede**, y
+eso es quién manda en la operación. Está en `docs/PREGUNTAS_ABIERTAS.md` (E5).
+
+Las tres pruebas afirman ahora las **dos mitades** —por omisión no pasa, con la
+función concedida sí—, que es lo que hace que una concesión no se rompa en
+silencio: una prueba que solo comprobara el 403 se quedaría verde el día que la
+concesión deje de surtir efecto.
+
+### Defecto 9 · la prueba comparaba el código contra una copia a mano del código
+
+La tabla de «lo que cada módulo exige» estaba escrita a mano y **se desfasó**:
+decía que `/livestock` solo exige VER cuando `POST /livestock/fitness` exige
+APROBAR, y que `/agro` solo exige VER cuando `POST /agro/costings` exige CREAR.
+
+Con esa tabla vieja, la prueba habría seguido acusando a la función del
+veterinario de no conceder nada mucho después de que empezara a conceder. **Un
+detector que compara el código contra una copia del código mide lo
+desactualizada que está la copia.**
+
+El mapa se **deriva** de los enrutadores, contando las tres formas en que este
+sistema declara un permiso de endpoint, y con una prueba que comprueba que la
+derivación no está vacía —un mapa vacío haría pasar la de abajo siempre—.
+
+### Lo que queda, nombrado
+
+Con el mapa real quedan **tres** funciones cuya separación ninguna ruta aplica,
+en un trinquete **por nombre** y no por número, para que no se pueda cambiar una
+por otra:
+
+| Función | Qué le falta |
+|---|---|
+| `AUDITORIA_CONSULTA` | falta la ruta que exporta la bitácora; el permiso existe |
+| `AGRO_APRUEBA_PRECIO` | no hay paso de aprobar un costeo — decisión del dueño (E6) |
+| `IMAGENES_CONSULTA` | `/images` no exige `admin-images.VER`: **ya decidido** por el dueño (respuesta 9), pendiente en la cola |

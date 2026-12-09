@@ -284,24 +284,94 @@ describe("el alcance de organización falla cerrado", () => {
 // no concede nada y la segregación entre registrar y certificar el ganado es
 // una línea en una tabla, no un control.
 describe("el catálogo de permisos y lo que las rutas exigen deben coincidir", () => {
-  // Lo que cada módulo exige de verdad, leído de los enrutadores.
-  const EXIGIDO = {
-    "agro":             ["VER"],
-    "livestock":        ["VER"],
-    "client-reports":   ["VER", "CREAR", "EDITAR", "APROBAR", "EXPORTAR"],
-    "control-tower":    ["VER", "CREAR", "EDITAR"],
-    "doc-support":      ["VER", "CREAR", "EDITAR", "ANULAR"],
-    "einvoicing":       ["VER", "CREAR", "EDITAR", "APROBAR"],
-    "management":       ["VER", "CREAR", "APROBAR"],
-    "meat-export":      ["VER", "CREAR", "APROBAR"],
-    "operations-spine": ["VER", "CREAR", "EDITAR", "APROBAR"],
-    "port-ops":         ["VER", "CREAR", "EDITAR", "APROBAR", "ANULAR"],
-    "sst":              ["VER", "CREAR", "EDITAR", "APROBAR", "ANULAR"],
-    "tariffs":          ["VER", "CREAR", "APROBAR"],
-  };
+  // ─── GOS-116 · LO QUE LAS RUTAS EXIGEN SE DERIVA, NO SE COPIA ────────────
+  //
+  // Acá había una tabla escrita a mano con lo que cada módulo exige. Es una
+  // SEGUNDA VERDAD sobre el mismo hecho, y se desfasó: decía que `/livestock`
+  // solo exige VER —y hoy `POST /livestock/fitness` exige APROBAR y
+  // `POST /livestock/lots` exige CREAR— y que `/agro` solo exige VER, cuando
+  // `POST /agro/costings` exige CREAR.
+  //
+  // Con esa tabla vieja, la prueba del defecto 9 habría seguido acusando a la
+  // función del veterinario de no conceder nada mucho después de que empezara
+  // a conceder. Un detector que compara el código contra una copia a mano del
+  // código mide lo desactualizada que está la copia.
+  //
+  // Ahora se lee de los enrutadores, contando las TRES formas en que este
+  // sistema declara un permiso de endpoint.
+  const EXIGIDO = (() => {
+    const fs = require("node:fs");
+    const dir = `${__dirname}/../routes`;
+    const mapa = {};
+    const sumar = (mod, act) => {
+      if (!mod || !act) return;
+      mapa[mod] = mapa[mod] || new Set();
+      mapa[mod].add(act);
+    };
+    for (const f of fs.readdirSync(dir).filter(x => x.endsWith(".js"))) {
+      // Los comentarios se BLANQUEAN: varios archivos CITAN una guarda al
+      // explicar por qué la pusieron, y contar la cita como código haría que
+      // un módulo pareciera exigir lo que solo documenta. Es la trampa que
+      // este repositorio ya pagó cinco veces.
+      const src = fs.readFileSync(`${dir}/${f}`, "utf8")
+        .split("\n").map(l => (/^\s*(\/\/|\*|\/\*)/.test(l) ? "" : l)).join("\n");
+      const m = /^const M = "([^"]+)";/m.exec(src);
+      const modDelArchivo = m ? m[1] : null;
+      for (const a of src.matchAll(/requirePerm\(\s*M\s*,\s*"([A-Z_]+)"/g)) {
+        sumar(modDelArchivo, a[1]);
+      }
+      for (const a of src.matchAll(/requirePermOrLevel\(\s*"([a-z0-9-]+)"\s*,\s*"([A-Z_]+)"/g)) {
+        sumar(a[1], a[2]);
+      }
+      for (const a of src.matchAll(/requirePerm\(\s*"([a-z0-9-]+)"\s*,\s*"([A-Z_]+)"/g)) {
+        sumar(a[1], a[2]);
+      }
+    }
+    return Object.fromEntries(Object.entries(mapa).map(([k, v]) => [k, [...v].sort()]));
+  })();
 
-  test("una función cuyo único permiso no se exige en ninguna ruta no concede nada",
-       { skip: "defecto 9 del informe" }, () => {
+  test("la derivación encontró lo que las rutas exigen de verdad", () => {
+    // Un mapa vacío es también lo que devuelve una derivación rota, y con él
+    // la prueba de abajo pasaría siempre. Se fijan tres hechos comprobables
+    // leyendo los enrutadores.
+    assert.ok(Object.keys(EXIGIDO).length > 20,
+      `solo ${Object.keys(EXIGIDO).length} módulos: la derivación dejó de reconocer la forma`);
+    assert.ok(EXIGIDO.livestock?.includes("APROBAR"),
+      "POST /livestock/fitness exige APROBAR: si esto falla, la derivación no lee bien");
+    assert.ok(EXIGIDO.agro?.includes("CREAR"),
+      "POST /agro/costings exige CREAR");
+  });
+
+  // ─── GOS-116 · EL TRINQUETE DE SEPARACIONES DECLARADAS Y NO APLICADAS ────
+  //
+  // Con el mapa derivado de los enrutadores, el defecto 9 se puede medir de
+  // verdad, y quedan TRES funciones huérfanas. No las cierro inventando
+  // endpoints: cada una necesita una decisión o un trabajo propio, y van
+  // nombradas con lo que les falta.
+  //
+  //   AUDITORIA_CONSULTA   concede `audit.EXPORTAR` y no hay ruta que exporte
+  //                        la bitácora. Falta la ruta; el permiso ya existe.
+  //
+  //   AGRO_APRUEBA_PRECIO  concede `agro.APROBAR` y `agro.ANULAR`, y NO HAY
+  //                        endpoint que apruebe un precio. Si un costeo tiene
+  //                        que aprobarse antes de cotizar con él es una regla
+  //                        del negocio: está en PREGUNTAS_ABIERTAS (E6).
+  //
+  //   IMAGENES_CONSULTA    concede `admin-images.VER`, y `/images` no lo
+  //                        exige: hoy la galería está abierta a todo usuario
+  //                        autenticado. Esto YA ESTÁ DECIDIDO por el dueño
+  //                        —«la galería solo quien la carga y el super
+  //                        usuario»— y es trabajo pendiente en la cola, con el
+  //                        cuidado que él mismo señaló: cerrarla de golpe deja
+  //                        pantallas en blanco donde un panel la consulta para
+  //                        mostrar logos.
+  //
+  // El trinquete es una LISTA y no un número: un número deja cambiar una
+  // huérfana por otra sin que nada avise.
+  const HUERFANAS_CONOCIDAS = ["AGRO_APRUEBA_PRECIO", "AUDITORIA_CONSULTA",
+                               "IMAGENES_CONSULTA"];
+
+  test("una función cuyo único permiso no se exige en ninguna ruta no concede nada", () => {
     const huerfanas = [];
     const fns = db.prepare(`SELECT f.code,
         group_concat(p.module_code || '.' || p.action) perms
@@ -322,25 +392,26 @@ describe("el catálogo de permisos y lo que las rutas exigen deben coincidir", (
       const utiles = alcanzables.filter(p => !p.endsWith(".VER"));
       if (!utiles.length && perms.some(p => !p.endsWith(".VER"))) huerfanas.push(f.code);
     }
-    assert.deepEqual([...new Set(huerfanas)], []);
+    assert.deepEqual([...new Set(huerfanas)].sort(), HUERFANAS_CONOCIDAS,
+      "La lista de funciones cuya separación ninguna ruta aplica CAMBIÓ. " +
+      "Conceder una función así no abre nada, así que la segregación es una " +
+      "línea en una tabla y no un control.\n" +
+      "Si agregó una: la función declara algo que ninguna ruta exige.\n" +
+      "Si cerró una: quítela de HUERFANAS_CONOCIDAS, con el motivo.");
   });
 
-  test("hoy la función del veterinario no concede nada que una ruta exija", () => {
-    // GANADO_VETERINARIA concede livestock.APROBAR y livestock.EXPORTAR, y en
-    // /livestock TODOS los endpoints exigen solo VER. La separación entre
-    // registrar el lote y certificarlo no la aplica nadie.
+  test("la función del veterinario SÍ concede algo que una ruta exige", () => {
+    // Era el ejemplo del defecto 9 y dejó de ser cierto: `GANADO_VETERINARIA`
+    // concede `livestock.APROBAR`, y `POST /livestock/fitness` lo exige. La
+    // separación entre registrar el lote y certificarlo la aplica una ruta.
     const perms = db.prepare(`SELECT p.module_code || '.' || p.action AS perm
       FROM functions f JOIN function_permissions fp ON fp.function_id = f.id
       JOIN permissions p ON p.id = fp.permission_id
       WHERE f.code = 'GANADO_VETERINARIA'`).all().map(r => r.perm);
-    assert.deepEqual(perms.sort(), ["livestock.APROBAR", "livestock.EXPORTAR", "livestock.VER"]);
-    assert.deepEqual(EXIGIDO.livestock, ["VER"],
-      "mientras /livestock solo exija VER, APROBAR y EXPORTAR no separan nada");
-  });
-
-  test("lo mismo con la aprobación de precio de agro", () => {
-    assert.deepEqual(EXIGIDO.agro, ["VER"],
-      "SOD_COSTEA_APRUEBA_PRECIO no puede bloquear nada: no hay endpoint que apruebe un precio");
+    assert.ok(perms.includes("livestock.APROBAR"));
+    assert.ok(EXIGIDO.livestock.includes("APROBAR"),
+      "si /livestock dejara de exigir APROBAR, la función del veterinario " +
+      "volvería a no separar nada");
   });
 });
 
@@ -439,27 +510,57 @@ describe("eje de funciones: concesión por usuario", () => {
 // certifica el ganado, el jefe de operación en tierra es quien firma un
 // permiso de trabajo en altura, y ninguno de los dos llega a 70. Hoy la
 // operación se detiene hasta que firma un director que no estuvo allí.
-describe("pasos que un rol técnico debería poder ejecutar y no puede", () => {
+// ─── GOS-116 · DEFECTO 8: NO ERA UN DEFECTO TÉCNICO, Y LO MEDÍ ─────────────
+//
+// La omisión decía que estos tres roles técnicos «deberían poder» ejecutar su
+// paso y reciben 403. El umbral de APROBAR es el nivel 70 para todos los
+// módulos, y un jefe de operación en tierra no llega a 70.
+//
+// Pero QUIÉN PUEDE APROBAR QUÉ es una regla de negocio, y la pregunta correcta
+// no es «¿por qué no puede?» sino «¿puede el dueño CONCEDÉRSELO?». Lo medí:
+//
+//   sin conceder          → 403 «Permiso requerido: sst.APROBAR»
+//   con SST_PERMISOS      → pasa la puerta (400 de validación del formulario)
+//
+// Así que el eje aditivo funciona: la aprobación técnica es concedible hoy,
+// sin tocar el valor por omisión. Lo que falta no es código, es la decisión de
+// a qué cargos se les concede, y eso está preguntado en
+// docs/PREGUNTAS_ABIERTAS.md (E5) con el valor por omisión visible.
+//
+// Las tres pruebas afirman ahora las DOS mitades, que es lo que hace que la
+// concesión no se rompa en silencio: por omisión NO pasa, concedida SÍ pasa.
+describe("un rol técnico puede recibir su aprobación por el eje aditivo", () => {
   const BLOQUEOS = [
-    ["JEFE_OPERACION_TIERRA", "POST", "/sst/permits", "sst", "APROBAR",
+    ["JEFE_OPERACION_TIERRA", "POST", "/sst/permits", "SST_PERMISOS",
      "el jefe de operación en tierra autoriza el permiso de trabajo"],
-    ["COMPLIANCE", "POST", "/meat-export/release", "meat-export", "APROBAR",
+    ["COMPLIANCE", "POST", "/meat-export/release", "CARNE_LIBERACION",
      "cumplimiento libera el embarque contra el certificado"],
-    ["AUDIT", "POST", "/management/findings/1/close", "management", "APROBAR",
+    ["AUDIT", "POST", "/management/findings/1/close", "GESTION_APROBACION",
      "el auditor interno cierra el hallazgo que él abrió"],
   ];
 
-  for (const [rol, method, path, , , porque] of BLOQUEOS) {
-    test(`${rol} debería poder ${method} ${path}: ${porque}`,
-         { skip: "defecto 8 del informe" }, async () => {
-      const r = await call(method, path, { token: USERS[rol].token, body: {} });
-      assert.notEqual(r.status, 403);
+  for (const [rol, method, path, funcion, porque] of BLOQUEOS) {
+    // La mitad que conserva el valor por omisión: sin concesión explícita, el
+    // rol técnico NO aprueba. Quitar esto abriría la aprobación a todo el
+    // mundo sin que nadie lo haya decidido.
+    test(`por omisión ${rol} recibe 403 en ${method} ${path}`, async () => {
+      const u = H.seed(`om_${funcion.toLowerCase()}`, rol);
+      const r = await call(method, path, { token: u.token, body: {} });
+      assert.equal(r.status, 403, JSON.stringify(r.body));
     });
 
-    // Lo que hoy pasa, registrado para que el cambio se note cuando llegue.
-    test(`hoy ${rol} recibe 403 en ${method} ${path}`, async () => {
-      const r = await call(method, path, { token: USERS[rol].token, body: {} });
-      assert.equal(r.status, 403);
+    // Y la mitad que importa: la concesión SURTE EFECTO. Es lo que el dueño
+    // pidió del eje aditivo —«conceder una función debe abrir algo»— y lo que
+    // durante mucho tiempo no funcionaba.
+    test(`con ${funcion} concedida, ${rol} pasa la puerta: ${porque}`, async () => {
+      const u = H.seed(`cn_${funcion.toLowerCase()}`, rol);
+      H.grantFunction(u.id, funcion);
+      const r = await call(method, path, { token: u.token, body: {} });
+      assert.notEqual(r.status, 403,
+        `${funcion} tiene que abrir ${path}: ${JSON.stringify(r.body)}`);
+      // Un 401 querría decir que la sesión no se resolvió, no que el permiso
+      // alcanzó: se descarta a propósito.
+      assert.notEqual(r.status, 401);
     });
   }
 });

@@ -90,10 +90,24 @@ const OMISIONES_VIGENTES = {
     ["defecto 10 del informe", 2, "precio unitario negativo y retención mayor que el total"],
     ["defecto 11 del informe", 1, "una fecha que no es fecha se rechaza como tarifa vencida"],
   ],
-  "func-roles-matriz.test.js": [
-    ["defecto 8 del informe", 1, "pasos que un rol técnico debería poder ejecutar y no puede"],
-    ["defecto 9 del informe", 1, "una función cuyo permiso no se exige no concede nada"],
-  ],
+  // ─── GOS-116 · LAS DOS OMISIONES DE LA MATRIZ DE ROLES, LEVANTADAS ───────
+  //
+  //   defecto 8 · NO ERA UN DEFECTO TÉCNICO, y lo medí: el eje aditivo ya
+  //     permite conceder la aprobación técnica. Sin conceder, el jefe de
+  //     operación en tierra recibe 403; con `SST_PERMISOS` concedida, pasa la
+  //     puerta. Lo que falta no es código, es a qué cargos se les concede, y
+  //     eso es una regla de negocio: está en PREGUNTAS_ABIERTAS (E5). Las tres
+  //     pruebas afirman ahora las DOS mitades —por omisión no, concedida sí—,
+  //     que es lo que hace que la concesión no se rompa en silencio.
+  //
+  //   defecto 9 · La prueba comparaba el código contra una COPIA A MANO del
+  //     código —una tabla de lo que cada módulo exige— y la copia se desfasó:
+  //     decía que `/livestock` solo exige VER cuando hoy `POST
+  //     /livestock/fitness` exige APROBAR. Con esa tabla vieja habría seguido
+  //     acusando a la función del veterinario de no conceder nada mucho
+  //     después de que empezara a conceder. El mapa se DERIVA de los
+  //     enrutadores, y con él quedan tres huérfanas de verdad, en un trinquete
+  //     por NOMBRE —no por número— para que no se pueda cambiar una por otra.
   "func-sod.test.js": [
     ["defecto 5 del informe", 1, "asignar funciones por HTTP respeta la segregación"],
     ["defecto 6 del informe", 1, "las reglas que deben bloquear, bloquean"],
