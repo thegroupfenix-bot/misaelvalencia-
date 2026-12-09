@@ -80,11 +80,30 @@ const OMISIONES_VIGENTES = {
     ["defecto 5 del informe", 1, "asignar funciones por HTTP respeta la segregación"],
     ["defecto 6 del informe", 1, "las reglas que deben bloquear, bloquean"],
   ],
-  "func2-despues-de-aprobar.test.js": [
-    ["defecto 55 de la segunda pasada", 1, "corregir una factura después de numerarla"],
-  ],
+  // ─── GOS-113 · LAS DOS ÚLTIMAS OMISIONES DE LA SEGUNDA PASADA, LEVANTADAS ─
+  //
+  // Las dos estaban de más, por motivos distintos, y las dos salen de esta
+  // lista porque este archivo exige que cada omisión declarada EXISTA en el
+  // código:
+  //
+  //   defecto 55 · La protección YA ESTABA PUESTA desde el 2026-12-07: el
+  //     dictamen viaja en `integridad`, en la raíz de la respuesta y en
+  //     español, y la prueba apagada buscaba `payload_hash_valid` o
+  //     `integrity` dentro de `document`, nombres que nunca existieron.
+  //     Encenderla destapó un defecto REAL: la huella se resumía sobre las
+  //     líneas CALCULADAS mientras el INSERT aplica `uom || "TM"`, así que toda
+  //     factura creada por el camino real —el formulario no manda unidad—
+  //     nacía acusada de ALTERADO. Un mecanismo de integridad que acusa a
+  //     todos es un mecanismo apagado.
+  //
+  //   defecto 48 · Era una ASPIRACIÓN DESCARTADA. Exigía deduplicar por
+  //     CONTENIDO, y eso se midió y se descartó al cerrar el defecto 48: dos
+  //     ventas idénticas el mismo día son legítimas y fundirlas perdería una
+  //     factura. Un salto que nombra un camino que nadie va a tomar no se
+  //     levanta nunca, se queda pareciendo deuda. Las dos pruebas nuevas
+  //     afirman la decisión real: misma clave de formulario, mismo documento;
+  //     dos ventas iguales sin clave, dos documentos.
   "func2-doble-envio.test.js": [
-    ["defecto 48 de la segunda pasada", 1, "doble clic al emitir una factura electrónica"],
     // GOS-63 · El salto del defecto 51 se quitó: la prueba corre.
     //
     // Decía «un segundo cliente con el mismo NIT debería bloquearse» y estaba

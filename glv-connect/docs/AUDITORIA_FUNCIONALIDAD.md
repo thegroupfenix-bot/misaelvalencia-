@@ -1587,3 +1587,48 @@ dispara los veintiún riesgos» con la cifra escrita a mano. El catálogo creci�
 lo que esas pruebas querían medir —que el motor carga todos los riesgos y que
 no queda ninguna regla muerta—, y así un riesgo nuevo no las pone en rojo sin
 señalar ningún defecto.
+
+---
+
+## GOS-113 · Revisión de las omisiones, medida una por una
+
+El informe de arriba quedó desfasado: lo que la cola de trabajo nombraba como
+pendiente —los duplicados por doble clic (48 a 51), las escrituras en estado
+cerrado (53, 54, 56), los números ambiguos (44, 45, 47) y las fechas (34, 35,
+36)— está **cerrado**, cada uno con su prueba.
+
+La lista viva de defectos abiertos no es este documento: es
+`tests/omisiones-con-motivo.test.js`, porque ahí una omisión que ya pasa hace
+fallar la suite. Este documento explica; esa lista vigila.
+
+### Lo que se midió el 2026-12-09
+
+Las trece omisiones declaradas se corrieron **con el salto quitado**, las cuatro
+a la vez:
+
+| Omisión | Resultado |
+|---|---|
+| defectos 3, 15, 17, 18, 19 (coherencia) | siguen fallando, con razón |
+| defectos 10, 11 (límites) | siguen fallando, con razón |
+| defectos 8, 9 (matriz de roles) | siguen fallando, con razón |
+| defectos 5, 6 (segregación) | siguen fallando, con razón |
+| defecto 55 de la segunda pasada | **estaba de más**: la protección existía |
+| defecto 48 de la segunda pasada | **estaba de más**: aspiración descartada |
+
+Las once primeras son defectos abiertos de verdad. Las dos últimas se
+levantaron, y una de ellas destapó un defecto real al encenderse: la huella de
+integridad acusaba de ALTERADO a toda factura creada por el camino real.
+
+### Lo que esto dice del método
+
+Una omisión puede estar de más por dos motivos distintos, y conviene
+distinguirlos:
+
+- **la protección ya existe con otro nombre** (defecto 55): la prueba busca un
+  campo que nunca existió. Se enciende apuntando al nombre real.
+- **la aspiración se descartó con motivo** (defecto 48): la prueba exige un
+  comportamiento que se midió y se decidió no implementar. Se reescribe para
+  afirmar la decisión real, con sus dos mitades.
+
+La segunda es la más traicionera: un salto que nombra un camino que nadie va a
+tomar no se levanta nunca, y se queda ahí pareciendo deuda.

@@ -369,16 +369,32 @@ describe("corregir una factura después de numerarla", () => {
       assert.equal(ver.body.document.payload_hash, antes);
     });
 
-  test("debería existir forma de comprobar que la huella corresponde al contenido",
-    { skip: "defecto 55 de la segunda pasada" }, async () => {
+  // ─── GOS-113 · ESTA OMISIÓN ESTABA DE MÁS: LA PROTECCIÓN YA EXISTÍA ──────
+  //
+  // El salto decía «defecto 55 de la segunda pasada» y la comprobación buscaba
+  // `payload_hash_valid` o `integrity` DENTRO de `document`. El arreglo del
+  // defecto 55 existe desde el 2026-12-07 y devuelve el dictamen en la RAÍZ de
+  // la respuesta y en español: `integridad`, con cuatro estados.
+  //
+  // Así que la protección estaba puesta y su prueba apagada, buscando un
+  // nombre que nunca existió. Es exactamente la clase que
+  // `tests/omisiones-con-motivo.test.js` vigila —«una prueba omitida que ya
+  // pasa es protección apagada»— cometida en el mismo archivo que la declara.
+  //
+  // Encendida y apuntando al nombre real. Lo que afirma no es que el campo
+  // exista: es que un documento intacto da CUADRA, que es lo que hace falta
+  // para que el dictamen sirva de algo.
+  test("la consulta dice si la huella corresponde al contenido", async () => {
       const d = await call("POST", "/einvoicing", { token: CFO.token, body: {
         resolutionId: resolucion(), clientName: "Huella Verificada SAS", currency: "COP",
         issueDate: "2026-06-04",
         lines: [{ description: "Urea", quantity: 10, unit_price: 1800000 }] }});
       const ver = await call("GET", `/einvoicing/${d.body.id}`, { token: CFO.token });
-      assert.ok("payload_hash_valid" in ver.body.document ||
-                "integrity" in ver.body.document,
-        "la consulta debería decir si la huella cuadra con el contenido");
+      assert.equal(ver.status, 200, JSON.stringify(ver.body));
+      assert.ok(ver.body.integridad, "la consulta trae el dictamen de integridad");
+      assert.equal(ver.body.integridad.estado, "CUADRA",
+        "un documento que nadie tocó tiene que dar CUADRA, o el dictamen acusa en falso");
+      assert.equal(ver.body.integridad.cuadra, true);
     });
 });
 

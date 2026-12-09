@@ -115,15 +115,45 @@ describe("doble clic al emitir una factura electrónica", () => {
         "dos números de la DIAN por una sola venta");
     });
 
-  test("un segundo envío idéntico no debería crear otro documento",
-    { skip: "defecto 48 de la segunda pasada" }, async () => {
+  // ─── GOS-113 · ESTA OMISIÓN ERA UNA ASPIRACIÓN DESCARTADA ────────────────
+  //
+  // El salto decía «defecto 48 de la segunda pasada» y la comprobación exigía
+  // que dos envíos de CONTENIDO idéntico devolvieran el mismo documento.
+  //
+  // Eso se midió y se DESCARTÓ al cerrar el defecto 48, con motivo escrito:
+  // dos ventas idénticas el mismo día son legítimas —el mismo producto, al
+  // mismo cliente, por la misma cantidad— y deduplicar por contenido las
+  // fundiría en una. Veintiséis pruebas lo delataron entonces.
+  //
+  // La forma que SÍ se implementó es una clave que el formulario genera una
+  // vez y reenvía en cada intento. Así que el salto dejó de nombrar un defecto
+  // abierto y pasó a nombrar un camino que nadie va a tomar, y un salto así no
+  // se levanta nunca: se queda ahí pareciendo deuda.
+  //
+  // Encendida, afirmando la decisión real, con sus DOS mitades.
+  test("dos envíos del MISMO formulario devuelven el mismo documento", async () => {
+      const clave = "form-doble-clic-" + Date.now();
       const a = await call("POST", "/einvoicing", { token: CFO.token,
-        body: FACTURA({ clientName: "Idempotente SAS" }) });
+        body: FACTURA({ clientName: "Idempotente SAS", idempotencyKey: clave }) });
       const b = await call("POST", "/einvoicing", { token: CFO.token,
-        body: FACTURA({ clientName: "Idempotente SAS" }) });
-      // O responde con el mismo identificador —idempotencia— o avisa del
-      // posible duplicado. Lo que no puede es crear otro en silencio.
-      assert.ok(a.body.id === b.body.id || b.status === 409, JSON.stringify(b.body));
+        body: FACTURA({ clientName: "Idempotente SAS", idempotencyKey: clave }) });
+      assert.equal(a.status, 200, JSON.stringify(a.body));
+      assert.equal(b.body.id, a.body.id,
+        "el segundo envío del mismo formulario no crea otro documento");
+      assert.equal(b.body.deduplicated, true, "y lo dice, en vez de callarlo");
+    });
+
+  test("dos ventas IDÉNTICAS sin clave son dos documentos, y eso es correcto", async () => {
+      // La otra mitad, y la que explica por qué no se deduplica por contenido:
+      // el mismo producto, al mismo cliente, por la misma cantidad y el mismo
+      // día es una venta real que se repite. Fundirlas perdería una factura.
+      const a = await call("POST", "/einvoicing", { token: CFO.token,
+        body: FACTURA({ clientName: "Dos Ventas Iguales SAS" }) });
+      const b = await call("POST", "/einvoicing", { token: CFO.token,
+        body: FACTURA({ clientName: "Dos Ventas Iguales SAS" }) });
+      assert.equal(a.status, 200, JSON.stringify(a.body));
+      assert.equal(b.status, 200, JSON.stringify(b.body));
+      assert.notEqual(b.body.id, a.body.id);
     });
 
   test("lo que SÍ se defiende: el doble clic en NUMERAR no consume dos consecutivos",

@@ -83,6 +83,50 @@ test("un documento sin tocar dice que su huella CUADRA", async () => {
   assert.equal(r.body.integridad.cuadra, true);
 });
 
+// ─── GOS-113 · EL CAMINO REAL: UNA LÍNEA SIN UNIDAD ────────────────────────
+//
+// La prueba de arriba pasaba desde el primer día y la del defecto 55 seguía
+// saltada, así que nadie notó esto: la de arriba manda `uom: "TM"` escrito a
+// mano, y el formulario NO manda unidad.
+//
+// La huella se resumía sobre las líneas CALCULADAS y el INSERT aplicaba
+// `l.uom || "TM"`. Una línea sin unidad se resumía con `null` y se guardaba
+// con `"TM"`, así que TODA factura creada por el camino real nacía acusada de
+// ALTERADO. Un mecanismo de integridad que acusa a todos es un mecanismo
+// apagado.
+//
+// Ahora la huella se resume sobre las filas guardadas, que es lo mismo que se
+// verifica. Esta prueba defiende el camino que la otra no tocaba.
+test("un documento creado SIN unidad en la línea también CUADRA", async () => {
+  const d = fe.createDocument({
+    clientName: "Sin Unidad SAS", clientNit: "900123457",
+    issueDate: "2026-12-06",
+    // Sin `uom` y sin `tax_rate`: tal como llega del formulario.
+    lines: [{ description: "Urea granular", quantity: 10, unit_price: 1800000 }] });
+  const r = await get(`/einvoicing/${d.id}`);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.integridad.estado, "CUADRA",
+    `la unidad la pone el INSERT por omisión, y la huella tiene que resumir lo ` +
+    `GUARDADO: ${JSON.stringify(r.body.integridad)}`);
+  // Y la unidad quedó puesta de verdad, para que la prueba no pase porque el
+  // valor por omisión desapareció.
+  assert.equal(r.body.lines[0].uom, "TM");
+});
+
+test("la huella guardada es la de las filas de la base, no la del cálculo", () => {
+  // La mitad que fija el POR QUÉ: si alguien volviera a resumir el cálculo, la
+  // prueba de arriba podría seguir pasando por casualidad el día que el INSERT
+  // deje de poner un valor por omisión. Esto compara contra la base.
+  const d = fe.createDocument({
+    clientName: "Huella De La Base SAS", clientNit: "900123458",
+    issueDate: "2026-12-06",
+    lines: [{ description: "Urea", quantity: 3, unit_price: 1000000 }] });
+  const doc = db.prepare("SELECT * FROM fe_documents WHERE id = ?").get(d.id);
+  const lines = db.prepare(
+    "SELECT * FROM fe_document_lines WHERE document_id = ? ORDER BY sequence").all(d.id);
+  assert.equal(doc.payload_hash, fe.payloadHash({ ...doc, lines }));
+});
+
 // ─── El documento alterado ──────────────────────────────────────────────────
 
 test("cambiar el total por SQL hace que la huella NO cuadre", async () => {

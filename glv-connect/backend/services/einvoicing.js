@@ -851,7 +851,29 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
   const fHash = filtroDeUsuario(userId);
   const doc = db.prepare(
     `SELECT * FROM fe_documents WHERE id = ? AND ${fHash.sql}`).get(id, ...fHash.params);
-  const hash = payloadHash({ ...doc, lines: t.lines });
+  // ─── GOS-113 · LA HUELLA SE CALCULA SOBRE LAS FILAS GUARDADAS ─────────────
+  //
+  // Acá iba `payloadHash({ ...doc, lines: t.lines })`: las líneas CALCULADAS.
+  // La proyección canónica de `lineaCanonica` resolvió las diferencias de forma
+  // —`id`, `document_id`, el orden de las columnas— pero NO las diferencias de
+  // VALOR que introduce el propio INSERT, y hay una: `l.uom || "TM"`.
+  //
+  // Una línea capturada sin unidad se resumía con `uom: null` al crear y se
+  // guardaba con `"TM"`. Verificarla daba ALTERADO en un documento que nadie
+  // había tocado, y por el camino REAL —el formulario no manda `uom`—, así que
+  // toda factura creada por la API nacía acusada.
+  //
+  // La prueba que defendía esto llamaba al servicio con `uom: "TM"` escrito a
+  // mano, así que nunca vio el camino que importa. Es el arnés más realista que
+  // el sistema, otra vez al revés.
+  //
+  // Se resumen las filas GUARDADAS. Deja de depender de que el cálculo y el
+  // INSERT coincidan campo por campo —hoy difieren en uno y mañana en otro— y
+  // pasa a ser reproducible por construcción: lo que se verifica es lo mismo
+  // que se resumió.
+  const lineasGuardadas = db.prepare(
+    "SELECT * FROM fe_document_lines WHERE document_id = ? ORDER BY sequence").all(id);
+  const hash = payloadHash({ ...doc, lines: lineasGuardadas });
   // La huella sí va en un UPDATE: se calcula sobre la fila GUARDADA y no es una
   // garantía de unicidad, así que no hay carrera que proteger. La clave sí lo
   // era, y por eso se movió al INSERT.
