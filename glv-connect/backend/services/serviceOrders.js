@@ -192,7 +192,9 @@ function crear(datos, user) {
   }
 
   const revision = nit.revisar(b.supplier_tax_id, { pais: b.supplier_country });
-  const code = consecutivo.porPrefijoYAnio("OS", "svc_orders", "order_code", 5);
+  // GOS-126 · Serie por empresa. Ver `services/consecutivo.js`.
+  const code = consecutivo.porPrefijoYAnio("OS", "svc_orders", "order_code", 5,
+    { organizationId: alc.organizationId ?? null });
 
   const info = db.prepare(`INSERT INTO svc_orders
     (order_code, supplier_name, supplier_tax_id, supplier_tax_id_norm,

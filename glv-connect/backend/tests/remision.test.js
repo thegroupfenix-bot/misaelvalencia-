@@ -88,7 +88,11 @@ test("toma el peso de la BÁSCULA cuando el despacho ya se pesó", async () => {
   assert.equal(r.body.quantity_source, "PESAJE");
   assert.equal(r.body.net_kg, 31400,
     "lo que viaja es el neto de la báscula, no lo planeado");
-  assert.match(r.body.remission_code, /^REM-\d{4}-\d{5}$/);
+  // GOS-126 · El código lleva la EMPRESA: `REM-GLV-2026-00001`. Dos empresas
+  // del grupo no comparten numeración, y el código dice cuál lo emitió sin
+  // tener que ir a buscar la fila.
+  assert.match(r.body.remission_code, /^REM-[A-Z]+-\d{4}-\d{5}$/,
+    `el código tiene que llevar la empresa: ${r.body.remission_code}`);
 });
 
 test("copia la carga y el vehículo del despacho, sin pedirlos", async () => {

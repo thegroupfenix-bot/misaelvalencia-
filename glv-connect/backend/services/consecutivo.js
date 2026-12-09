@@ -128,10 +128,69 @@ function siguienteDeSerie({ serie, tabla, columna, ancho = 5,
   return `${serie}${String(n).padStart(ancho, "0")}`;
 }
 
-// La forma que usan ocho de los once módulos: PREFIJO-AÑO-NNNNN.
-function porPrefijoYAnio(prefijo, tabla, columna, ancho = 5, opciones = {}) {
-  return siguienteDeSerie({
-    serie: `${prefijo}-${anioDeLaSerie()}-`, tabla, columna, ancho, ...opciones });
+// ─── GOS-126 · DOS EMPRESAS DEL GRUPO NO COMPARTEN NUMERACIÓN ───────────────
+//
+// El dueño lo dijo con todas las palabras en el inventario de soportes:
+// «consecutivo independiente por entidad y por tipo. Dos empresas del grupo no
+// pueden compartir numeración».
+//
+// Medido: de los diecisiete sitios que piden un consecutivo, UNO numeraba por
+// empresa —el expediente de operación, que ya pasaba `filtroSql`— y los otros
+// dieciséis compartían la serie entre las tres empresas del grupo. Así que la
+// remisión número 5 de Colombia y la de Miami eran la misma serie, y el acta,
+// la orden de servicio, la declaración de cambio y el documento soporte igual.
+//
+// POR QUÉ LA EMPRESA VA EN EL CÓDIGO Y NO SOLO EN EL FILTRO
+//
+// Numerar por empresa con el mismo formato produce DOS documentos con el mismo
+// código —`REM-2026-00001` en Colombia y en Miami— y varias de esas columnas
+// son `UNIQUE` globales, así que el segundo no entraría. Las dos salidas eran:
+//
+//   quitar el UNIQUE global y hacerlo UNIQUE(organization_id, código), que
+//   obliga a reconstruir cada tabla con los datos dentro;
+//
+//   o meter la empresa EN la serie, que es lo que se hace acá.
+//
+// La segunda además resuelve algo que la primera no: el código DICE qué empresa
+// lo emitió. Un `REM-GLVUS-2026-00001` en un correo o en un reclamo se
+// identifica solo, sin ir a buscar la fila.
+//
+// LO YA EMITIDO NO SE TOCA
+//
+// Los códigos viejos siguen como están. El prefijo nuevo es otra serie, así que
+// cada empresa arranca en 00001 sin colisionar con nada: `LIKE 'REM-GLV-2026-%'`
+// no ve a `REM-2026-00001`. No hay renumeración, que es lo que el dueño pidió
+// conservar en la respuesta 14.
+//
+// Sin empresa —una tarea del sistema, un catálogo compartido— la serie queda
+// como estaba. No se inventa una empresa para completar el formato.
+function serieDeEmpresa(organizationId) {
+  if (organizationId == null) return "";
+  const o = db.prepare("SELECT code FROM organizations WHERE id = ?").get(organizationId);
+  // Si la empresa no existe, no se adivina: la serie queda sin segmento, que es
+  // el comportamiento anterior. Un código con el nombre de una empresa
+  // inventada sería peor que uno sin empresa.
+  return o?.code ? `${o.code}-` : "";
 }
 
-module.exports = { anioDeLaSerie, siguienteDeSerie, porPrefijoYAnio };
+// La forma que usan ocho de los once módulos: PREFIJO-[EMPRESA-]AÑO-NNNNN.
+//
+// `organizationId` es opcional para no romper a los llamadores que todavía no
+// lo pasan, y cada uno se migra con su prueba. Lo que NO se hace es derivarlo
+// acá dentro del usuario: este módulo no sabe quién pregunta, y adivinarlo
+// sería la clase de magia que después nadie puede explicar.
+function porPrefijoYAnio(prefijo, tabla, columna, ancho = 5, opciones = {}) {
+  const { organizationId, ...resto } = opciones;
+  const empresa = serieDeEmpresa(organizationId);
+  const filtro = organizationId != null
+    // El filtro va ADEMÁS del prefijo. Es redundante hoy —el prefijo ya separa
+    // las series— y es lo que impide que un cambio de formato futuro vuelva a
+    // mezclar las numeraciones sin que nada avise.
+    ? { filtroSql: "organization_id IS ?", filtroArgs: [organizationId] }
+    : {};
+  return siguienteDeSerie({
+    serie: `${prefijo}-${empresa}${anioDeLaSerie()}-`,
+    tabla, columna, ancho, ...filtro, ...resto });
+}
+
+module.exports = { anioDeLaSerie, siguienteDeSerie, porPrefijoYAnio, serieDeEmpresa };

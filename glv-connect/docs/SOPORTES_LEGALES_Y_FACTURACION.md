@@ -680,3 +680,54 @@ es un soporte.
 - **«Qué se hace cuando el soporte contradice el documento»**: depende de un
   umbral, y un umbral sin decidir es ruido. Es el mismo defecto 37, pendiente de
   decisión del dueño.
+
+---
+
+## GOS-126 · Dos empresas del grupo ya no comparten numeración
+
+Era la tercera viñeta de la sección 3.1, dicha por el dueño con estas palabras:
+
+> «Consecutivo independiente por entidad y por tipo. Dos empresas del grupo no
+> pueden compartir numeración, y la factura y el recibo de caja tampoco.»
+
+### Lo medido antes de tocar nada
+
+De los **diecisiete** sitios que piden un consecutivo, **uno** numeraba por
+empresa —el expediente de operación, que ya pasaba `filtroSql`— y los otros
+dieciséis **compartían la serie entre las tres empresas**. La remisión número 5
+de Colombia y la de Miami eran la misma serie, y lo mismo el acta, la orden de
+servicio, la declaración de cambio y el documento soporte.
+
+Y no es solo un número feo: con la serie compartida, emitir en Miami hace saltar
+el número de Colombia, y **una autoridad que revise continuidad de consecutivos
+ve un hueco que nadie puede explicar.**
+
+### Por qué la empresa va DENTRO del código
+
+Numerar por empresa con el mismo formato produce dos documentos con el mismo
+código, y varias de esas columnas son `UNIQUE` globales: el segundo no entraría.
+Las dos salidas eran
+
+- quitar el `UNIQUE` global y hacerlo `UNIQUE(organization_id, código)`, que
+  obliga a **reconstruir cada tabla con los datos dentro**; o
+- meter la empresa en la serie: `REM-GLVUS-2026-00001`.
+
+Se hizo la segunda, y resuelve además algo que la primera no: **el código dice
+qué empresa lo emitió**, así que en un correo o en un reclamo se identifica solo.
+
+### Lo ya emitido no se renumera
+
+El prefijo nuevo es otra serie: `LIKE 'REM-GLV-2026-%'` no ve a
+`REM-2026-00001`. Cada empresa arranca en 00001 sin colisionar, y ningún código
+impreso cambia — que es lo que el dueño pidió conservar en la respuesta 14.
+
+### Lo que queda, con su trinquete
+
+Cuatro migradas con prueba: **remisión, acta, orden de servicio y declaración de
+cambio**. Quedan **catorce** sitios, en `tests/consecutivo-por-empresa.test.js`
+como trinquete **por nombre**, y son de dos clases distintas:
+
+- la tabla **ya tiene** columna de empresa y solo falta pasarla;
+- la tabla **no la tiene** —`doc_issuances` del documento soporte, medido— así
+  que antes hay que dársela. Pasar un `organizationId` ahí produciría el
+  segmento vacío y la sensación de estar arreglado.

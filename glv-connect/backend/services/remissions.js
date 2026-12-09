@@ -87,8 +87,12 @@ function emitir(datos, user) {
                      "pesaje o la cantidad planeada primero." };
   }
 
+  // GOS-126 · La serie es POR EMPRESA: dos empresas del grupo no comparten
+  // numeración, y el código lleva la empresa dentro para que se identifique sin
+  // ir a buscar la fila.
   const code = consecutivo.porPrefijoYAnio(
-    "REM", "ct_remissions", "remission_code", 5);
+    "REM", "ct_remissions", "remission_code", 5,
+    { organizationId: alc.organizationId ?? null });
 
   const info = db.prepare(`INSERT INTO ct_remissions
     (remission_code, dispatch_id, organization_id, client_name, product, lot_ref,

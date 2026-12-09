@@ -178,8 +178,10 @@ function registrar(datos, user) {
   const remision = require("./remissions").vivaDeDespacho(d.id, user);
   const dif = diferencia(d, unidades.value, kilos.value, remision);
 
+  // GOS-126 · Serie por empresa. Ver `services/consecutivo.js`.
   const code = consecutivo.porPrefijoYAnio(
-    "ACT", "ct_receptions", "reception_code", 5);
+    "ACT", "ct_receptions", "reception_code", 5,
+    { organizationId: alc.organizationId ?? null });
 
   const info = db.prepare(`INSERT INTO ct_receptions
     (reception_code, dispatch_id, received_at, place, received_units, received_kg,

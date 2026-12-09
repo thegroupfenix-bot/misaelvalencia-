@@ -151,8 +151,10 @@ function abrir(datos, user) {
              detail: "La fecha de la declaración de exportación va en formato " +
                      "AAAA-MM-DD. Es desde donde se cuenta el plazo de reintegro." };
   }
+  // GOS-126 · Serie por empresa. Ver `services/consecutivo.js`.
   const code = consecutivo.porPrefijoYAnio(
-    "DC", "fx_declarations", "declaration_code", 5);
+    "DC", "fx_declarations", "declaration_code", 5,
+    { organizationId: alc.organizationId ?? null });
 
   const info = db.prepare(`INSERT INTO fx_declarations
     (declaration_code, operation_id, export_declaration, export_declaration_date,
