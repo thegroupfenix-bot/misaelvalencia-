@@ -210,8 +210,17 @@ function assessFitness({ lotId, assessments = [], userId = null,
   // además es una comprobación de AUTORIZACIÓN: quien no puede firmar no tiene
   // por qué aprender primero qué campos pide el dictamen.
   if (userId) {
+    // GOS-107 · La MISMA función que el bloqueo general, con la disciplina como
+    // parámetro. Antes esto repetía la comprobación con `habilitanteDe` y su
+    // motivo, y por eso no heredó el arreglo del callejón sin salida: un
+    // veterinario con renovación en trámite quedaba sin poder firmar Y el
+    // mensaje decía «vencida», que ya no era cierto.
+    //
+    // Una regla escrita dos veces es una regla que alguien va a arreglar una
+    // sola vez, y acá me pasó a mí en el mismo día.
+    const b107 = credenciales.bloqueoPorVencimiento(userId, "MEDICINA_VETERINARIA");
     const hab104 = credenciales.habilitanteDe(userId, "MEDICINA_VETERINARIA");
-    if (!hab104.ok && hab104.motivo === "VENCIDA") {
+    if (b107.bloqueado) {
       return { ok: false, error: "CREDENCIAL_VETERINARIA_VENCIDA",
                credential_id: hab104.credencial?.id,
                valid_until: hab104.credencial?.valid_until,

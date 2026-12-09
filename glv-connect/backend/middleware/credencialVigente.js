@@ -54,6 +54,18 @@ const EXENTAS = [
   // Autenticación: salir, renovar sesión, cambiar la clave obligatoria.
   "/auth",
   "/api/auth",
+  // ─── GOS-107 · El perfil, que era la segunda trampa ───────────────────────
+  //
+  // Lo encontró el auditor de uso real: un usuario con el perfil sin completar
+  // y la credencial vencida queda ENCERRADO. La pantalla de primer ingreso se
+  // monta sobre todo lo demás y en el primer ingreso NO TIENE BOTÓN DE CERRAR;
+  // guardar el perfil llamaba a una ruta bloqueada, así que no podía guardar,
+  // no podía cerrar y no podía llegar al menú para abrir sus credenciales. Lo
+  // único que le quedaba era cerrar sesión.
+  //
+  // Completar el propio perfil no es «cargar» nada del negocio: es poder entrar
+  // a trabajar. Va exenta por la misma razón que la credencial propia.
+  "/profile",
 ];
 
 function credencialVigente(req, res, next) {

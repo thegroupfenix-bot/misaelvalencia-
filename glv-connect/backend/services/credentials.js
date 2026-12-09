@@ -397,20 +397,73 @@ function proponer(cual, { code, label, habilita = 0 }, user) {
 // `habilita = 1`—, que es de lo que habla la respuesta: la tarjeta profesional
 // del veterinario. Un diploma de un curso de alturas caducado es otra
 // conversación y tiene su propio aviso en SST.
-function bloqueoPorVencimiento(userId) {
+function bloqueoPorVencimiento(userId, discipline = null) {
   if (!userId) return { bloqueado: false };
-  const h = habilitanteDe(userId);
-  // `habilitanteDe` devuelve ok si ALGUNA credencial habilitante sirve. Así
-  // que basta con mirar su motivo: VENCIDA quiere decir que tiene habilitantes
-  // y que ninguna sirve porque caducó.
+  // `discipline` existe para el DICTAMEN, que no pregunta lo mismo: un
+  // veterinario con la tarjeta de medicina veterinaria vencida y un certificado
+  // de SST vigente puede trabajar —no está bloqueado en general— y NO puede
+  // firmar un dictamen veterinario. La regla es una sola y la disciplina es el
+  // parámetro; tenerla escrita dos veces fue el defecto de GOS-104.
+  const h = habilitanteDe(userId, discipline);
   if (h.ok || h.motivo !== "VENCIDA") return { bloqueado: false, motivo: h.motivo };
+
+  // ─── GOS-107 · EL CALLEJÓN SIN SALIDA, QUE ERA MÍO ────────────────────────
+  //
+  // Mi primera versión se quedaba en el motivo de `habilitanteDe` y bloqueaba.
+  // El auditor de uso real lo probó paso a paso y encontró lo que yo no:
+  //
+  //   1. el veterinario queda bloqueado;
+  //   2. el mensaje le dice «registre la credencial actualizada, el bloqueo se
+  //      levanta solo»;
+  //   3. la registra… Y SIGUE BLOQUEADO.
+  //
+  // La causa: `habilitanteDe` exige que la credencial esté VERIFICADA POR OTRA
+  // PERSONA para habilitar —regla correcta y anterior a esto—, así que la nueva
+  // no contaba y la vieja seguía dictando el motivo. La persona no tenía NINGUNA
+  // acción propia que levantara el bloqueo: tenía que esperar a que alguien de
+  // nivel 65 se la verificara, y el mensaje no lo decía.
+  //
+  // Y MI PRUEBA NO LO ATRAPÓ, que es lo que más me importa de este arreglo.
+  // Afirmaba que `POST /credentials` devuelve 200 con el bloqueo puesto —o sea,
+  // que la exención existe— y daba por hecho que registrarla levantaba el
+  // bloqueo. Probé la puerta, no la salida.
+  //
+  // LA CORRECCIÓN: una credencial habilitante NO VENCIDA levanta el bloqueo
+  // aunque esté sin verificar. Y es coherente con lo que el sistema ya hacía:
+  // quien NUNCA tuvo credencial no está bloqueado, así que quien acaba de
+  // registrar la suya y espera verificación no puede estar peor que él.
+  //
+  // Lo que NO se afloja: el DICTAMEN sigue exigiendo la credencial verificada,
+  // porque `habilitanteDe` no cambió. O sea, el veterinario vuelve a trabajar y
+  // NO puede firmar dictámenes hasta que alguien se la verifique. Son las dos
+  // mitades de la respuesta 18 y cada una en su sitio.
+  const enTramite = db.prepare(`SELECT c.id, c.valid_until
+     FROM prof_credentials c
+     JOIN prof_credential_kinds k ON k.code = c.kind
+    WHERE c.user_id = ? AND c.active = 1 AND k.habilita = 1
+      AND (c.valid_until IS NULL OR substr(c.valid_until, 1, 10) >= ?)
+      ${discipline ? "AND c.discipline = ?" : ""}
+    ORDER BY c.id DESC LIMIT 1`)
+    .get(...(discipline ? [userId, fecha.hoy(), discipline] : [userId, fecha.hoy()]));
+
+  if (enTramite) {
+    return { bloqueado: false, motivo: "RENOVACION_EN_TRAMITE",
+             credencial_en_tramite: enTramite.id,
+             detalle: "Tiene una credencial habilitante vigente pendiente de " +
+                      "verificación. Puede trabajar; para FIRMAR DICTÁMENES hace " +
+                      "falta que otra persona la verifique." };
+  }
+
   return {
     bloqueado: true,
     credencial: h.credencial,
     detalle: `Su ${h.credencial.kind_label.toLowerCase()} N° ${h.credencial.number} ` +
              `está VENCIDA desde el ${h.credencial.valid_until}. Mientras esté ` +
-             `vencida no puede registrar nada en el sistema: actualícela y el ` +
-             `bloqueo se levanta solo. Consultar sigue abierto.`,
+             `vencida no puede registrar nada en el sistema. Registre la ` +
+             `credencial actualizada —el módulo de credenciales sigue abierto— y ` +
+             `el bloqueo se levanta al guardarla, sin esperar a que nadie la ` +
+             `verifique. Para FIRMAR DICTÁMENES sí hace falta que otra persona la ` +
+             `verifique. Consultar sigue abierto.`,
   };
 }
 

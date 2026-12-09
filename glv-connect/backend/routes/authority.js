@@ -48,7 +48,23 @@ router.get("/of/:userId", requirePerm(M, "CREAR"), guard((req, res) => {
 
 // ─── Asignación ──────────────────────────────────────────────────────────────
 
-router.post("/grant", requirePerm(M, "CREAR"), guard((req, res) => {
+// ─── GOS-106 · CONCEDER AUTORIDAD EXIGE APROBAR, NO CREAR ───────────────────
+//
+// Lo encontró el auditor de seguridad y lo verifiqué en vivo: con `CREAR`, el
+// respaldo por nivel de `permissionAccess` concede la acción a TODO nivel ≥ 40,
+// y el módulo `authority` está en nivel mínimo 40. Resultado medido: un AGENTE
+// se concedía a sí mismo la autoridad de DIRECCIÓN —rango 90— con techo de
+// 99.999 millones de pesos, y la fila quedaba con `granted_by` apuntándole a él
+// mismo.
+//
+// Eso volvía DECORATIVO todo el sistema de topes: cada control de monto de GOS
+// pregunta por la autoridad de quien aprueba, y si la autoridad se auto-concede
+// el techo lo elige quien lo va a usar.
+//
+// `APROBAR` sube el respaldo por nivel a 70. No alcanza solo —por eso el
+// servicio prohíbe además la auto-concesión y exige rango mayor— pero es la
+// primera de las tres puertas y la más barata.
+router.post("/grant", requirePerm(M, "APROBAR"), guard((req, res) => {
   // `grantedBy` va DESPUÉS del cuerpo: la identidad sale de la sesión y no se
   // puede sobrescribir desde el cuerpo, que es lo que `userId` sí hace a
   // propósito —se concede autoridad A alguien— y por eso el servicio comprueba
@@ -99,7 +115,30 @@ router.get("/delegations", requirePerm(M, "VER"), guard((req, res) => {
 // de turno. Delegar lo de otro sí, y el servicio lo impide igual porque nadie
 // delega lo que no tiene.
 router.post("/delegate", requirePerm(M, "CREAR"), guard((req, res) => {
-  const fromUserId = req.body?.fromUserId ?? req.user?.id;
+  // ─── GOS-106 · SE DELEGA LO PROPIO, Y LO DICE EL SERVIDOR ─────────────────
+  //
+  // Esto leía `fromUserId` DEL CUERPO con el usuario de la sesión solo como
+  // respaldo. El auditor de seguridad lo marcó: quien tenga la puerta puede
+  // escribir el id de otra persona y delegarse a sí mismo la autoridad de ésa.
+  // La fila queda marcada `delegated: 1`, igual que un turno legítimo, así que
+  // es más sigilosa que la auto-concesión.
+  //
+  // Delegar es prestar LO PROPIO, así que quien delega es siempre el de la
+  // sesión. Y si el cuerpo trae otro id, se RECHAZA en vez de ignorarlo: un
+  // intento de mover privilegio que el sistema atiende en silencio es un
+  // intento que nadie va a revisar.
+  //
+  // Delegar en nombre de otro —el jefe de vacaciones que deja a alguien al
+  // frente— es una operación distinta, con su propia autorización, y no la
+  // invento acá.
+  if (req.body?.fromUserId !== undefined
+      && Number(req.body.fromUserId) !== Number(req.user?.id)) {
+    return res.status(403).json({ ok: false, error: "SOLO_SE_DELEGA_LO_PROPIO",
+      detail: "Una delegación la hace quien tiene la autoridad, sobre su propia " +
+              "autoridad. Para delegar en nombre de otra persona hace falta una " +
+              "operación distinta, con su propia autorización." });
+  }
+  const fromUserId = req.user?.id;
   const r = au.delegate({ ...req.body, fromUserId, createdBy: req.user?.id });
   if (r.ok) audit(req, "AUTORIDAD_DELEGADA", "authority_delegations", r.id,
                   { de: fromUserId, a: req.body?.toUserId,

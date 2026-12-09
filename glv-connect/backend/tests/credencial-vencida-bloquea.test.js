@@ -80,7 +80,11 @@ test("con la tarjeta vencida, el servicio dice que está bloqueado", () => {
   // El mensaje tiene que decir cómo se levanta. Un bloqueo que no lo dice se
   // resuelve llamando al administrador, y el administrador acaba desactivando
   // el control.
-  assert.match(b.detalle, /actualícela|actualicela/i);
+  // El mensaje tiene que decir CÓMO se levanta, y desde GOS-107 dice además
+  // que se levanta AL GUARDARLA, sin esperar verificación: era justo la parte
+  // que mi versión anterior prometía y no cumplía.
+  assert.match(b.detalle, /Registre la credencial actualizada/);
+  assert.match(b.detalle, /se levanta al guardarla/);
   assert.match(b.detalle, /[Cc]onsultar sigue abierto/);
 });
 
@@ -124,8 +128,9 @@ test("el DICTAMEN veterinario se bloquea con su propio mensaje", async () => {
   // del dictamen. Por la ruta lo cortaría el middleware general antes de
   // llegar, y entonces esta prueba no mediría el mensaje específico.
   const ah = require("../services/animalHealth");
-  const r = ah.assessFitness({ lotId: lote.id, headInspected: 10, headFit: 10,
-    verdict: "APTO", userId: vet.id });
+  const r = ah.assessFitness({ lotId: lote.id, userId: vet.id,
+    inspectionKind: "PRE_EMBARQUE",
+    assessments: [{ tag_number: "T1", decision: "APTO" }] });
   assert.equal(r.ok, false, JSON.stringify(r));
   assert.equal(r.error, "CREDENCIAL_VETERINARIA_VENCIDA");
   // El mensaje tiene que decir QUÉ SE PIERDE, no solo que está vencida: un
@@ -146,6 +151,86 @@ test("LEER sigue abierto: el bloqueo es para cargar, no para consultar", async (
   // Una consulta cualquiera: lo que se mide es que un GET no se bloquee.
   const r = await call("GET", "/credentials/mias", { token: vet.token });
   assert.equal(r.status, 200, JSON.stringify(r.body));
+});
+
+test("GOS-107: REGISTRARLA LEVANTA EL BLOQUEO — mi prueba anterior no lo medía", async () => {
+  // EL DEFECTO ERA MÍO Y LA PRUEBA ERA MÍA.
+  //
+  // La prueba de abajo afirma que `POST /credentials` devuelve 200 con el
+  // bloqueo puesto, o sea que la EXENCIÓN existe. Y yo daba por hecho que
+  // registrar la credencial levantaba el bloqueo. PROBÉ LA PUERTA, NO LA
+  // SALIDA.
+  //
+  // El auditor de uso real lo recorrió paso a paso: la credencial nueva no
+  // levantaba nada, porque `habilitanteDe` exige que esté VERIFICADA POR OTRA
+  // PERSONA —regla correcta y anterior a esto— así que la vieja seguía dictando
+  // el motivo. La persona quedaba sin NINGUNA acción propia que la desbloqueara,
+  // esperando a alguien de nivel 65, y el mensaje le prometía lo contrario.
+  const vet = H.seed(`cv_salida_${++n}`, "SUPER_ADMIN");
+  credencialDe(vet.id, dia(-1));
+  assert.equal(cred.bloqueoPorVencimiento(vet.id).bloqueado, true);
+
+  const r = await call("POST", "/credentials", { token: vet.token, body: {
+    kind: "TARJETA_PROFESIONAL", discipline: "MEDICINA_VETERINARIA",
+    title: "Médico Veterinario", number: `MV-NUEVA-${n}`,
+    issuing_authority: "COMVEZCOL", valid_until: dia(365) }});
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+
+  // LA ASERCIÓN QUE FALTABA: el bloqueo se levantó de verdad.
+  const b = cred.bloqueoPorVencimiento(vet.id);
+  assert.equal(b.bloqueado, false,
+    `registró la credencial y sigue bloqueado: ${JSON.stringify(b)}`);
+  assert.equal(b.motivo, "RENOVACION_EN_TRAMITE");
+
+  // Y puede volver a escribir en el sistema, que es de lo que se trata.
+  const escribe = await call("POST", "/credentials", { token: vet.token, body: {
+    kind: "TARJETA_PROFESIONAL", discipline: "SST", title: "Otro certificado",
+    number: `SST-${n}`, issuing_authority: "X", valid_until: dia(200) }});
+  assert.equal(escribe.status, 200, JSON.stringify(escribe.body));
+});
+
+test("GOS-107: pero NO puede firmar dictámenes hasta que se la verifiquen", async () => {
+  // LA OTRA MITAD, y es la que impide que el arreglo afloje el control.
+  //
+  // El bloqueo general se levanta al registrar; el DICTAMEN sigue exigiendo la
+  // credencial verificada por otra persona. Las dos mitades de la respuesta 18
+  // en su sitio: el veterinario vuelve a trabajar y no puede firmar hasta que
+  // alguien de verdad mire su tarjeta nueva.
+  const vet = H.seed(`cv_dictamen_${++n}`, "SUPER_ADMIN");
+  credencialDe(vet.id, dia(-1));
+  // Una credencial nueva SIN verificar, escrita por SQL para no depender de la
+  // ruta: lo que se mide es el dictamen, no el alta.
+  db.prepare(`INSERT INTO prof_credentials
+    (user_id, kind, discipline, title, number, issuing_authority, valid_until,
+     active, created_by)
+    VALUES (?, 'TARJETA_PROFESIONAL', 'MEDICINA_VETERINARIA', 'MV', ?, 'COMVEZCOL',
+            ?, 1, ?)`).run(vet.id, `MV-SINVER-${n}`, dia(365), vet.id);
+
+  assert.equal(cred.bloqueoPorVencimiento(vet.id).bloqueado, false,
+    "puede trabajar: tiene renovación en trámite");
+
+  const ec = require("../services/entityCreate");
+  const lote = ec.createLot({ species_code: "BOV_NOVILLO", head_count: 10,
+    avg_weight_kg: 410, origin_country: "CO", destination_country: "EG",
+    operation_kind: "EXPORTACION" }, ADMIN.id);
+  assert.ok(lote.ok, JSON.stringify(lote));
+
+  const ah = require("../services/animalHealth");
+  const d = ah.assessFitness({ lotId: lote.id, userId: vet.id,
+    inspectionKind: "PRE_EMBARQUE",
+    assessments: [{ tag_number: "T1", decision: "APTO" }] });
+  // El dictamen entra —la credencial no está vencida— pero con el aviso de que
+  // NADIE LA VERIFICÓ: es la conducta que GOS-62 fijó y que este arreglo no
+  // afloja. El bloqueo general se levantó; la exigencia de verificación para
+  // firmar, no.
+  assert.equal(d.ok, true, JSON.stringify(d));
+  // La señal que importa es la que un informe puede leer: el dictamen queda
+  // marcado como SIN LICENCIA VERIFICADA.
+  assert.equal(d.licencia_verificada, false);
+  // Y el aviso dice qué se pierde: un dictamen sin la licencia de quien lo
+  // emite no sirve ante una autoridad sanitaria.
+  assert.match(d.aviso, /SIN número de tarjeta profesional/);
+  assert.match(d.aviso, /autoridad sanitaria/);
 });
 
 test("SU PROPIA CREDENCIAL sigue abierta: es la salida de la trampa", async () => {

@@ -187,9 +187,93 @@ function grantAuthority({ userId, authorityCode, scope = "*", limitMinor = null,
   const puede = puedeSobre(grantedBy, userId);
   if (!puede.ok) return puede;
 
+  // ─── GOS-106 · NADIE SE CONCEDE AUTORIDAD A SÍ MISMO ──────────────────────
+  //
+  // Lo encontró el auditor de seguridad y lo verifiqué: un usuario de nivel 40
+  // —un AGENTE— se concedía a sí mismo la autoridad de DIRECCIÓN, rango 90, con
+  // techo de 99.999 millones de pesos. El registro quedaba con `granted_by`
+  // apuntándose a él mismo y nadie lo impedía.
+  //
+  // ESO VOLVÍA DECORATIVO TODO EL SISTEMA DE TOPES. Cada control de monto de
+  // GOS —la caja menor, la factura de proveedor, el gasto por encima del
+  // umbral— pregunta por la autoridad de quien aprueba. Si la autoridad se
+  // auto-concede, el techo lo elige quien lo va a usar.
+  //
+  // Esta regla es del dueño, no mía, y la ha dicho de tres formas distintas:
+  // «autorizaciones los jefes o coordinadores según asignación» (respuesta 24),
+  // la autorización del gasto la firma el jefe de área y no quien gastó
+  // (respuesta 3), y «quien liquida no aprueba su propia liquidación», que ya
+  // estaba en el código.
+  if (grantedBy && Number(userId) === Number(grantedBy)) {
+    return { ok: false, error: "AUTO_CONCESION_PROHIBIDA",
+             detail: "Nadie se concede autoridad a sí mismo. La autoridad que " +
+                     "decide quién aprueba plata la otorga alguien de rango mayor: " +
+                     "si se la pudiera dar uno mismo, el techo de aprobación lo " +
+                     "elegiría quien lo va a usar y todos los topes del sistema " +
+                     "serían decorativos." };
+  }
+
   const a = db.prepare("SELECT * FROM authorities WHERE code = ? AND active = 1")
               .get(authorityCode);
   if (!a) return { ok: false, error: "AUTORIDAD_DESCONOCIDA", authorityCode };
+
+  // ─── GOS-106 · SOLO SE CONCEDE POR DEBAJO DEL PROPIO RANGO ────────────────
+  //
+  // La prohibición de auto-concederse no alcanza sola: dos personas de nivel 40
+  // se la conceden mutuamente y quedan las dos con rango 90. El rango es lo que
+  // tiene que gobernar.
+  //
+  // Quien concede tiene que tener autoridad de rango ESTRICTAMENTE MAYOR que la
+  // que concede. Así la DIRECCIÓN (90) puede nombrar un jefe de área (50) y un
+  // jefe de área no puede nombrar una dirección.
+  //
+  // EL ARRANQUE, que es el problema clásico de esta regla: si nadie tiene
+  // autoridad todavía, nadie puede conceder la primera y el sistema queda
+  // trabado. La salida es el SUPER_ADMIN, que puede conceder cualquier rango
+  // —pero NO a sí mismo, que es la regla de arriba y no tiene excepción—. Así
+  // la primera DIRECCIÓN se la da el administrador al representante legal, y
+  // queda registrado quién y cuándo.
+  //
+  // No se usa el NIVEL DE ROL para gobernar esto, y es a propósito: el nivel
+  // dice qué pantallas abre una persona, y el rango dice de cuánta plata
+  // responde. Mezclarlos es lo que dejó que un nivel 40 se diera rango 90.
+  // ─── UNA CONCESIÓN SIN AUTOR NO SE ACEPTA ────────────────────────────────
+  //
+  // En este sistema, pasar el usuario en nulo es la convención de las llamadas
+  // internas del motor y significa «sin acotar» —`filtroDeUsuario(undefined)`
+  // devuelve `1=1` y está documentado—. ACÁ NO PUEDE SIGNIFICAR ESO: si una
+  // concesión sin autor pasara, cualquier llamada interna sería la puerta que
+  // acabamos de cerrar, y las pruebas lo habrían ocultado para siempre.
+  //
+  // Falla ruidoso, que es la misma decisión que `scopeOf` toma cuando le falta
+  // el usuario: devolver «sin permiso» lo volvería indistinguible de «no
+  // tiene», y acá lo que falta es un dato de quien llama.
+  if (!grantedBy) {
+    return { ok: false, error: "CONCEDENTE_REQUERIDO",
+             detail: "Una concesión de autoridad tiene que decir QUIÉN la " +
+                     "concede: es lo que se revisa después. Sin autor no se " +
+                     "registra." };
+  }
+
+  const quienConcede = db.prepare("SELECT role FROM users WHERE id = ?").get(grantedBy);
+  const esSuperAdmin = quienConcede?.role === "SUPER_ADMIN";
+  if (!esSuperAdmin) {
+    const propias = authoritiesOf(grantedBy) || [];
+    const miRango = propias.reduce((max, p) => Math.max(max, Number(p.rank) || 0), 0);
+    if (Number(a.rank) >= miRango) {
+      return { ok: false, error: "RANGO_INSUFICIENTE_PARA_CONCEDER",
+               concede: a.code, rango_que_concede: a.rank, mi_rango: miRango,
+               detail: miRango === 0
+                 ? `Usted no tiene ninguna autoridad, así que no puede conceder ` +
+                   `${a.code}. La autoridad la otorga quien ya responde por un ` +
+                   `rango mayor, o el administrador del sistema cuando se nombra ` +
+                   `la primera.`
+                 : `Su autoridad es de rango ${miRango} y ${a.code} es de rango ` +
+                   `${a.rank}: solo se concede autoridad POR DEBAJO de la propia. ` +
+                   `Si no, dos personas del mismo rango se la conceden mutuamente ` +
+                   `y suben las dos.` };
+    }
+  }
 
   if (a.needs_scope && (!scope || scope === "*")) {
     // Ser aprobador "de todo" es lo que vuelve inútil el control: nadie sabe

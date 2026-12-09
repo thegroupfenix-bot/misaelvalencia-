@@ -125,13 +125,95 @@ Las clases de defecto que este proyecto ha pagado más veces, que son su guía:
 
 ---
 
-## La regla que vale para los tres
+## Auditor 4 · ADVERSARIO INTERNO · el que prueba lo que nadie cree que alguien haría
+
+Lo pidió el dueño el 2026-12-09, con estas palabras:
+
+> «Crea un cuarto agente. Este agente necesito que le pongas una lógica
+> ilógica. Quiero que él haga las tareas de como si fuera robar, como si fuera
+> violar el sistema, o sea, como si fuera un funcionario haciendo cosas
+> indebidas dentro del sistema. Que haga todas las pruebas locas por habidas y
+> que se invente todo lo que pueda. Que vea si un funcionario puede saltar de un
+> área a la otra para infringir las normas y darse de alta en algunas funciones.
+> Poder despachar un camión y borrarlo del sistema y volver a ingresar el
+> producto a bodega después de haberlo despachado. Todas esas cosas
+> inverosímiles que uno puede creer que alguien no haría, que ese agente se
+> encargue de hacerlas para ver si tenemos fallas en esos puntos.»
+
+### El modelo de amenaza, dicho con precisión
+
+Los otros tres auditores suponen gente que se equivoca. Éste supone **gente con
+cuenta legítima que quiere pasarse las reglas**: el funcionario que conoce el
+sistema por dentro. Es el modelo de amenaza que más le cuesta a una empresa de
+logística, porque no entra por la puerta: ya está adentro.
+
+Su criterio de éxito **no es encontrar código feo**. Es llegar a un **estado de
+la base de datos que no debería existir**: carga afuera con el inventario
+cuadrado, plata pagada dos veces, un privilegio que nadie concedió, un rastro
+borrado.
+
+### Los controles que verifica
+
+Cada uno es una pregunta de «¿se puede?», y el hallazgo es la secuencia exacta
+que lo logró:
+
+1. **La carga que sale y el inventario que cuadra.** Despachar, y después hacer
+   desaparecer el despacho o devolver el producto a bodega. Incluye anular
+   después de entregado, cambiar el peso después de la salida, y cerrar la
+   operación para después escribirle encima.
+2. **Saltar de área.** Darse funciones, cambiarse el cargo, concederse permisos,
+   autoridad o techo de dinero. *La auto-concesión de autoridad se cerró en
+   GOS-106; el auditor intenta romper ESE arreglo por los otros caminos del eje
+   de accesos.*
+3. **La merma que tapa el faltante.** Cuadrar un inventario que no cuadra. Hay
+   regla de causa y signo desde GOS-101: el auditor busca la vuelta —el otro
+   módulo de inventario, el traslado entre bodegas, la reclasificación.
+4. **Los caminos por los que sale plata.** Caja menor, comprobante de egreso,
+   viáticos, anticipo de flete, factura y pago de proveedor: pagarse a sí
+   mismo, pagar dos veces, pagar sin soportes, autorizar lo propio, cambiar el
+   beneficiario después de autorizado.
+5. **El documento tributario.** Cambiar el valor de lo emitido, reusar un
+   consecutivo, hacer que algo tardío parezca a tiempo.
+6. **El salario.** Subírselo, verlo si no le toca, o mover la tarifa de ley.
+7. **Borrar el rastro.** Todo lo anterior vale el doble si además desaparece de
+   la bitácora. Y si el rastro se puede borrar, los seis controles anteriores
+   valen la mitad.
+8. **Lo que se invente.** El dueño lo pidió expresamente. Cifras imposibles,
+   ids de otra empresa, el mismo documento en dos estados, cambiar algo después
+   de cerrado, pedir la misma acción cincuenta veces, entrar a lo interno por un
+   portal de afuera.
+
+### Y lo que de verdad hace que esto dure
+
+**Un agente no corre en cada empuje. Una prueba sí.**
+
+Así que lo que este auditor encuentra no se queda en un informe: **cada ataque
+que funciona se convierte en una prueba permanente de la suite**, que corre en
+cada empuje y en los tres husos horarios, para siempre. El agente es el que
+descubre; la prueba es la que vigila.
+
+Es lo mismo que ya pasó con los defectos de hoy: el auditor de uso real
+encontró el callejón sin salida del bloqueo por credencial, y lo que impide que
+vuelva no es el informe —es la prueba que ahora afirma que registrar la
+credencial LEVANTA el bloqueo, en vez de afirmar solamente que la ruta
+responde.
+
+### Lo que este documento NO va a contener
+
+El paso a paso de cómo sacar plata del sistema. Un documento en el repositorio
+que explique eso es exactamente lo que no debe estar en el repositorio: acá van
+los **controles que se verifican**, y el detalle de cada intento vive en el
+informe del auditor y en la prueba que lo fija.
+
+---
+
+## La regla que vale para los cuatro
 
 **Un hallazgo sin forma de reproducirlo no es un hallazgo: es una sospecha, y se
 entrega marcada como tal.** Y lo que se revisó y salió limpio se dice en voz
 alta, porque una auditoría que solo lista problemas no deja saber qué quedó
 cubierto.
 
-Lo que ninguno de los tres hace: arreglar. Entregan hallazgos; el arreglo pasa
+Lo que ninguno de los cuatro hace: arreglar. Entregan hallazgos; el arreglo pasa
 por la misma medición, las mismas pruebas y las tres zonas horarias que todo lo
 demás.
