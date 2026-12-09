@@ -17,8 +17,21 @@ router.use(authenticate);
 
 // ─── Documentos del sistema de gestión ───────────────────────────────────────
 router.get("/documents", requirePerm(M, "VER"), guard((req, res) => {
+  // GOS-139 · El CÓDIGO del proceso, no su id.
+  //
+  // La tabla de la pantalla muestra una columna «Proceso» y leía
+  // `process_code`, que esta ruta no devolvía: la columna salía EN BLANCO. Lo
+  // encontró la detectora de campos de tabla el primer día que la tabla de
+  // documentos tuvo una fila sembrada.
+  //
+  // Se arregla en la API y no en la pantalla porque lo que la pantalla pide es
+  // lo correcto: `process_id` es un número, y una columna «Proceso» con un 7
+  // adentro no le dice nada a nadie.
   res.json({ ok: true, documents: db.prepare(
-    "SELECT * FROM mg_documents ORDER BY code").all() });
+    `SELECT d.*, p.code AS process_code, p.name AS process_name
+       FROM mg_documents d
+       LEFT JOIN mg_processes p ON p.id = d.process_id
+      ORDER BY d.code`).all() });
 }));
 
 router.post("/documents", requirePerm(M, "CREAR"), guard((req, res) => {

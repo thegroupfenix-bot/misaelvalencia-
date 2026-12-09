@@ -1398,7 +1398,11 @@ export function ManagementPanel() {
         <strong>Documentos del sistema</strong>
         <div style={{ marginTop: 10 }}>
           <Lista filas={docs.datos?.documents ?? []}
-            cols={[["code", "Código"], ["name", "Documento"],
+            /* GOS-139 · `title` y no `name`: es el nombre de la columna, y
+               «Documento» salía EN BLANCO en toda la tabla. `process_code` sí
+               se conserva: lo que faltaba era que la API lo devolviera, porque
+               una columna «Proceso» con el id adentro no dice nada. */
+            cols={[["code", "Código"], ["title", "Documento"],
                    ["doc_type", "Tipo"], ["process_code", "Proceso"]]}
             vacio={{ title: "Sin documentos" }} />
         </div>
