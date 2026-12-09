@@ -2524,14 +2524,29 @@ function ImageAdmin({ showNotif }) {
   const [loading, setLoading] = useState(true);
   const [edits, setEdits] = useState({});
   const [saving, setSaving] = useState({});
+  const [aviso, setAviso] = useState(null);
 
+  // GOS-141 · La respuesta pasó de ser un arreglo a `{ ok, images, alcance,
+  // aviso }` cuando la galería se acotó a quien carga y al superusuario.
+  //
+  // Esta pantalla hacía `rows.forEach(...)` sobre la respuesta: con la forma
+  // nueva eso habría reventado en `forEach is not a function` y la galería
+  // quedaba en blanco. Lo cambié EN EL MISMO COMMIT que la ruta, porque el
+  // defecto que más veces ha aparecido en este proyecto es exactamente este
+  // —una pantalla que lee lo que la API ya no devuelve— y romperlo yo mismo
+  // mientras lo persigo habría sido difícil de explicar.
+  //
+  // Se admiten las DOS formas a propósito: durante un despliegue la pantalla
+  // nueva puede hablarle un rato a la versión anterior del servidor.
   useEffect(() => {
     api.getImages()
-      .then(rows => {
+      .then(r => {
+        const rows = Array.isArray(r) ? r : (r?.images ?? []);
         const map = {};
-        rows.forEach(r => { map[r.key] = r.file_id; });
+        rows.forEach(x => { map[x.key] = x.file_id; });
         setImages(map);
         setEdits(map);
+        setAviso(Array.isArray(r) ? null : (r?.aviso ?? null));
       })
       .catch(console.error)
       .finally(() => setLoading(false));
@@ -2553,6 +2568,16 @@ function ImageAdmin({ showNotif }) {
   return (
     <div>
       <h1 style={{ fontSize: 22, fontWeight: 600, color: "var(--color-text-primary)", marginBottom: "0.5rem" }}>Administración de Imágenes — Google Drive</h1>
+      {/* GOS-141 · El motivo de una galería vacía, dicho. Sin esto, «no cargué
+          ninguna imagen» y «la galería está rota» se ven exactamente igual, y
+          es el defecto que este proyecto ya pagó diez veces con las pantallas
+          sin endpoint. */}
+      {aviso && (
+        <div style={{ background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 10,
+                      padding: "12px 16px", marginBottom: "1rem", fontSize: 13, color: "#92400e" }}>
+          {aviso}
+        </div>
+      )}
       <div style={{ background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: 10, padding: "12px 16px", marginBottom: "1.5rem", fontSize: 13, color: "#1e40af" }}>
         <p style={{ margin: "0 0 6px", fontWeight: 600 }}>Instrucciones para subir imágenes:</p>
         <ol style={{ margin: 0, paddingLeft: 20 }}>

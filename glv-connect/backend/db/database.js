@@ -128,9 +128,13 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS image_library (
     key        TEXT PRIMARY KEY,
     file_id    TEXT NOT NULL DEFAULT '',
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    -- GOS-141 · Quién la cargó. Ver la nota completa junto al ALTER, más abajo:
+    -- acá va para las bases nuevas y el ALTER es para las que ya existen.
+    uploaded_by INTEGER REFERENCES users(id)
   );
 `);
+
 
 // ─── Clients / Counterparties ─────────────────────────────────────────────────
 db.exec(`
@@ -207,6 +211,29 @@ db.pragma("foreign_keys = ON");
 
 // ─── ALTER TABLE: add new columns safely ──────────────────────────────────────
 const safeAlter = (sql) => { try { db.exec(sql); } catch (_) {} };
+
+// ─── GOS-141 · QUIÉN SUBIÓ CADA IMAGEN ──────────────────────────────────────
+//
+// Este ALTER va ACÁ y no junto al CREATE: `safeAlter` se define en la línea de
+// arriba, y escribirlo antes revienta con «Cannot access 'safeAlter' before
+// initialization». Es la trampa de orden que este archivo documenta tres veces
+// y que volví a cometer hace un minuto.
+//
+// La decisión del dueño, en su respuesta 9: «esta galería solo algunos perfiles
+// deben tener acceso. El resto solo recibir las imágenes en los documentos que
+// emiten, pero la galería solo quien la carga y el super usuario».
+//
+// Para aplicarla hace falta saber QUIÉN la cargó, y la tabla no lo guardaba:
+// solo la clave, el id del archivo y cuándo se cambió. Sin esta columna la
+// regla no se puede escribir, y de ahí venía el «hay que determinar lo mejor».
+//
+// LO QUE PASA CON LAS FILAS QUE YA ESTÁN
+//
+// Quedan sin autor, y entonces las ve SOLO el superusuario. No se las atribuyo
+// a nadie: inventarle un dueño a una imagen para que alguien la siga viendo es
+// exactamente la clase de suposición que después nadie puede deshacer.
+safeAlter("ALTER TABLE image_library ADD COLUMN uploaded_by INTEGER REFERENCES users(id)");
+
 
 // documents extras
 safeAlter("ALTER TABLE documents ADD COLUMN custom_product_name TEXT");

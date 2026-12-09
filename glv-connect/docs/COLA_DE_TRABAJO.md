@@ -1709,10 +1709,26 @@ Decisión del dueño:
 - **todos los demás** no ven la galería; reciben las imágenes **dentro de los
   documentos que emiten**
 
-Eso convierte el hueco en un cierre: hoy `GET /images` está abierta a todo
-usuario autenticado. Hay que cerrarla **sin romper el renderizado de documentos**,
-que es el uso legítimo del resto de la gente. Cuidado: cerrarla de golpe deja
-pantallas en blanco si algún panel la consulta para mostrar logos.
+**HECHO (2026-12-09, GOS-141).** `GET /images` devuelve solo lo que cargó quien
+pregunta, y todo al superusuario. Hacía falta una columna que la tabla no tenía
+—quién cargó cada imagen— y de ahí venía el «determina lo mejor».
+
+**Y mi propia advertencia resultó falsa.** Acá yo había escrito: «cuidado,
+cerrarla de golpe deja pantallas en blanco si algún panel la consulta para
+mostrar logos». Fui a medirlo antes de frenarme: en todo el frontend hay **un
+solo consumidor** —la pantalla de la propia galería— y **ningún panel la usa para
+logos**. El membrete y el logo de los documentos salen de la sede
+(`legal_entities`), que es otro camino y sigue abierto, así que la otra mitad de
+su respuesta ya estaba cumplida.
+
+Las imágenes cargadas antes de que existiera la columna quedan **sin autor**, y
+entonces las ve solo el superusuario. No se las atribuí a nadie: inventarle un
+dueño a una imagen para que alguien la siga viendo es una suposición que después
+nadie puede deshacer.
+
+Queda **una** pregunta suya, más chica: la función `IMAGENES_CONSULTA` concede
+también **EXPORTAR**, y no existe ninguna exportación de la biblioteca. O se
+retira ese verbo del catálogo, o se construye lo que su nombre promete.
 
 ---
 

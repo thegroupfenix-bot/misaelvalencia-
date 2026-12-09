@@ -77,16 +77,17 @@ function permisosExigidos() {
 // Una lista de excepciones sin motivo es una lista que crece sola.
 const SIN_EFECTO_A_PROPOSITO = new Map([
   ["IMAGENES_CONSULTA",
-   "Concede admin-images.VER y EXPORTAR. VER no necesita puerta: la biblioteca " +
-   "de imágenes está abierta a todo usuario autenticado a propósito -el código " +
-   "lo dice, «todos pueden leer»- porque son las imágenes de marca que la " +
-   "aplicación muestra en cada pantalla. Y EXPORTAR no tiene endpoint: no " +
-   "existe exportación de la biblioteca. " +
-   "PREGUNTA PARA EL DUEÑO: esta función no hace falta como está. O se retira " +
-   "del catálogo, o se construye la exportación que su nombre promete. " +
-   "Inventarle una puerta a VER cerraría la biblioteca y rompería las " +
-   "pantallas; borrar una función que usted ve en la pantalla de accesos no me " +
-   "toca decidirlo."],
+   "GOS-141 · La mitad de VER ya quedó cerrada, y con la regla del dueño: la " +
+   "galería la ve quien la carga y el superusuario (su respuesta 9). Antes el " +
+   "código decía «todos pueden leer» y era literal. " +
+   "Lo que SIGUE sin abrir nada es EXPORTAR: no existe exportación de la " +
+   "biblioteca, así que ese verbo de la función no tiene endpoint. " +
+   "Y mi advertencia de la cola de trabajo -«cerrarla rompe las pantallas que " +
+   "muestran logos»- RESULTÓ FALSA al medirla: `GET /images` tiene un solo " +
+   "consumidor, la pantalla de la propia galería. " +
+   "PREGUNTA PARA EL DUEÑO, la que queda: o se retira EXPORTAR del catálogo, o " +
+   "se construye la exportación que su nombre promete. Borrar un verbo que " +
+   "usted ve en la pantalla de accesos no me toca decidirlo."],
 ]);
 
 test("toda excepción de esta lista trae un motivo con sustancia", () => {
