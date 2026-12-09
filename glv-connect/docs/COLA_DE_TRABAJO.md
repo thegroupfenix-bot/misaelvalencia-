@@ -271,7 +271,29 @@ informe de valor de inventario normalmente no.
 Si su contador lo quiere por línea, el cambio es de una línea de código. Lo digo
 porque **mueve totales ya calculados**, y eso no se cambia sin avisar.
 
-### 2 · Dos columnas de dinero SIN columna de moneda
+### 2 · Dos columnas de dinero SIN columna de moneda — **CERRADO (2026-12-09, GOS-137)**
+
+**La nota estaba a medias, y lo medí antes de tocar nada:**
+`inventory_movements` **ya tenía** `currency` y **ya se escribía**, desde la
+moneda de la bodega. Esa mitad estaba hecha y esta nota no lo sabía.
+
+La que de verdad faltaba era `ct_advances`. Ya tiene `currency`, y **sale del
+despacho**: el anticipo es contra ese flete, así que su moneda es la del flete
+—`ct_dispatches.freight_currency` ya existía y ya se escribía; lo que faltaba
+era no perderla al pasar al anticipo—. No es una regla nueva.
+
+Cuando no se sabe —un anticipo viejo, o uno pedido antes de que exista el
+despacho— la columna queda **nula** y la respuesta **lo dice**: nulo significa
+«no se sabe», que es la verdad; ponerle COP diría que alguien lo decidió.
+
+**Y apareció uno peor al abrirlo:** el consolidado por transportadora agrupaba
+solo por nombre, así que mil dólares y mil pesos daban **dos mil de algo que no
+existe** — y con esa cifra alguien le cobra a un transportador. Ahora hay una
+fila por transportadora **y moneda**. Antes de este commit no se podía ni
+detectar, porque el anticipo no tenía moneda.
+
+### Lo que decía esta nota, por historia
+
 
 - `ct_advances.freight_value` y `.advance_value` — el anticipo de flete
 - `inventory_movements.unit_cost` — el costo de cada entrada de bodega

@@ -365,4 +365,31 @@ module.exports = function controlTowerSchema(db, safeAlter) {
   // guardaba. Ver el motivo en el CREATE TABLE de arriba.
   safeAlter("ALTER TABLE ct_delivery_issues ADD COLUMN tolerance_units INTEGER");
   safeAlter("ALTER TABLE ct_delivery_issues ADD COLUMN excess_units INTEGER");
+
+  // ─── GOS-137 · LA MONEDA DEL ANTICIPO DE FLETE ─────────────────────────────
+  //
+  // `docs/COLA_DE_TRABAJO.md` lo tenía anotado como defecto de integridad
+  // financiera: tres columnas de dinero —`freight_value`, `advance_value` y
+  // `settled_value`— sin una columna que diga de qué moneda son. En un sistema
+  // que mueve COP, USD y BRL, un monto sin moneda es un número que no se sabe
+  // qué vale.
+  //
+  // LO QUE MEDÍ ANTES DE TOCAR NADA, Y LA NOTA ESTABA A MEDIAS
+  //
+  // La nota nombraba dos tablas. `inventory_movements` YA tiene `currency` y YA
+  // se escribe, desde la moneda de la bodega: esa mitad estaba hecha y la nota
+  // no lo sabía. La que de verdad faltaba es esta.
+  //
+  // DE DÓNDE SALE, Y POR QUÉ NO SE INVENTA
+  //
+  // `ct_dispatches.freight_currency` existe y se escribe —con COP por omisión,
+  // que es la moneda del anticipo de ruta del transporte terrestre colombiano—.
+  // El anticipo es contra ESE flete, así que su moneda es la del despacho: no es
+  // una regla nueva, es dejar de perder una que el sistema ya tenía.
+  //
+  // Queda NULA y no en COP para las filas que ya existen y para el anticipo que
+  // nace sin despacho. Nulo dice «no se sabe», que es la verdad; ponerle COP
+  // diría que alguien lo decidió. La respuesta lo informa en vez de callarlo,
+  // igual que hace el inventario.
+  safeAlter("ALTER TABLE ct_advances ADD COLUMN currency TEXT");
 };

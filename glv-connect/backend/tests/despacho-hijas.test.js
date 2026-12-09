@@ -134,9 +134,11 @@ test("el consolidado por transportadora no suma los anticipos de las dos empresa
 
   assert.ok(deAna && deBeto, "la transportadora no aparece en ninguno de los dos");
   // Cada una ve lo suyo, y ninguna ve la suma.
-  assert.equal(deAna.total, 400000);
-  assert.equal(deBeto.total, 700000);
-  assert.notEqual(deAna.total, 1100000);
+  // GOS-137 · `total` pasó a llamarse `advance_total`, que es el nombre que la
+  // pantalla ya leía. Lo que esta prueba defiende no cambia.
+  assert.equal(deAna.advance_total, 400000);
+  assert.equal(deBeto.advance_total, 700000);
+  assert.notEqual(deAna.advance_total, 1100000);
   // Y el conteo de anticipos tampoco se mezcla: era uno cada una.
   assert.equal(deAna.advances, 1);
   assert.equal(deBeto.advances, 1);

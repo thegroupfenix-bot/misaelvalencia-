@@ -455,16 +455,21 @@ function createAdvance(b = {}, userId = null) {
   //
   // Un anticipo de combustible se pide antes de que exista el despacho. Lo que
   // no puede es venir y apuntar al despacho de otra empresa.
+  // GOS-137 · La moneda del anticipo sale del DESPACHO, que es el flete contra
+  // el que se anticipa. No se inventa: `freight_currency` ya existe y ya se
+  // escribe, y lo que faltaba era no perderla al pasar al anticipo.
+  let monedaDelFlete = null;
   let despachoVerificado = null;
   if (b.dispatch_id !== undefined && b.dispatch_id !== null && b.dispatch_id !== "") {
     const a = filtroDeUsuario(userId);
     const d = db.prepare(
-      `SELECT id FROM ct_dispatches WHERE id = ? AND ${a.sql}`)
+      `SELECT id, freight_currency FROM ct_dispatches WHERE id = ? AND ${a.sql}`)
       .get(b.dispatch_id, ...a.params);
     // Mismo código que la novedad, para que quien lo reciba no tenga que
     // aprender dos nombres para el mismo rechazo.
     if (!d) return { ok: false, error: "DESPACHO_NO_EXISTE", dispatch_id: b.dispatch_id };
     despachoVerificado = d.id;
+    monedaDelFlete = d.freight_currency ?? null;
   }
 
   const code = nextCode("ct_advances", "advance_code", "ANT",
@@ -472,6 +477,10 @@ function createAdvance(b = {}, userId = null) {
   const info = insertar("ct_advances", {
     advance_code: code, dispatch_id: despachoVerificado, carrier_id: b.carrier_id,
     carrier_name: b.carrier_name, freight_value: b.freight_value,
+    // Sin despacho queda NULA y no en COP: nulo dice «no se sabe», que es la
+    // verdad —un anticipo de combustible se pide antes de que exista el
+    // despacho—. Ponerle COP diría que alguien lo decidió.
+    currency: monedaDelFlete,
     advance_pct: advancePct, advance_value: b.advance_value,
     concept: b.concept, payment_method: b.payment_method,
     beneficiary: b.beneficiary, requested_at: new Date().toISOString(),

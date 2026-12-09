@@ -638,26 +638,38 @@ function advanceBalance(advanceId, userId = null) {
   // por un centavo de ruido binario, y una por encima lo da por legalizado
   // faltando plata.
   //
-  // LA MONEDA: `ct_advances` NO TIENE COLUMNA DE MONEDA
+  // ─── GOS-137 · LA MONEDA, QUE ANTES SE SUPONÍA ────────────────────────────
   //
-  // Un valor de flete y un valor de anticipo sin moneda, en un sistema que
-  // maneja COP, USD y BRL. Se asume el peso porque el anticipo de ruta del
-  // transporte terrestre colombiano se da en efectivo y en pesos, y porque el
-  // exponente del peso es el que menos daño hace si me equivoco: COP tiene dos
-  // decimales de cálculo, igual que el dólar.
+  // Acá decía que `ct_advances` no tiene columna de moneda y que se asumía el
+  // peso «porque el anticipo de ruta del transporte terrestre colombiano se da
+  // en efectivo y en pesos». La suposición quedaba escrita, que era lo correcto
+  // mientras la columna no existiera.
   //
-  // Pero es una suposición y queda dicha. Anotado en docs/COLA_DE_TRABAJO.md:
-  // una columna de dinero sin columna de moneda es un defecto de integridad
-  // financiera, y agregarla es una decisión sobre datos existentes.
+  // Ya existe, y sale del DESPACHO: el anticipo es contra ese flete, así que su
+  // moneda es la del flete. No es una regla nueva —`freight_currency` ya se
+  // escribía— era una que se perdía al pasar al anticipo.
+  //
+  // CUANDO NO SE SABE, SE DICE. Un anticipo viejo, o uno pedido antes de que
+  // exista el despacho, tiene la columna nula. Ahí se calcula con el exponente
+  // del peso —dos decimales, igual que el dólar, así que el redondeo no cambia—
+  // y la respuesta lo INFORMA en `moneda_supuesta`. Un número sin moneda que no
+  // avisa es el defecto; con aviso es un dato incompleto que alguien puede
+  // completar.
+  const moneda = a.currency || "COP";
   const liquidaciones = db.prepare(
     "SELECT value FROM ct_advance_settlements WHERE advance_id = ?").all(advanceId);
   const settled = M.toDecimal(M.sumRates(
-    liquidaciones.map(l => l.value ?? 0), "COP", 2));
+    liquidaciones.map(l => l.value ?? 0), moneda, 2));
   return {
     advance_value: a.advance_value,
     settled_value: round(settled),
     pending: round(a.advance_value - settled),
     fully_settled: round(settled) >= a.advance_value,
+    currency: a.currency ?? null,
+    moneda_supuesta: a.currency ? null :
+      `Este anticipo no tiene moneda registrada y se calculó en ${moneda}. ` +
+      `Viene de antes de que la columna existiera, o se pidió sin despacho. ` +
+      `Registre el despacho del flete para que la moneda salga de él.`,
   };
 }
 
@@ -673,10 +685,30 @@ function advancesByCarrier(userId = null) {
   // una sola cifra por transportadora. Es la cifra con la que alguien le cobra
   // a un transportador lo que no ha legalizado: mezclar cuatro empresas ahí no
   // es una fuga de lectura, es un cobro equivocado.
+  // GOS-137 · El NIT de la transportadora viaja con el consolidado.
+  //
+  // LA PANTALLA LO PEDÍA Y LA API NO LO DABA: `ModulePanels.jsx` muestra la
+  // tabla «Anticipos por transportadora» con cuatro columnas —`carrier_nit`,
+  // `advance_total`, `settled_total` y `balance`— y esta función devolvía
+  // `carrier`, `total`, `settled` y `pending`. Las cuatro columnas salían EN
+  // BLANCO: el NIT, lo entregado, lo legalizado y el saldo.
+  //
+  // O sea que la cifra con la que alguien le cobra a un transportador no estaba
+  // en pantalla, y la tabla parecía funcionar porque la columna del CONTEO sí
+  // coincidía de nombre. Es la tercera vez en este proyecto que una pantalla
+  // lee campos con otro nombre; las dos anteriores fueron el botón de emitir
+  // que nunca aparecía y las diez pantallas sin endpoint.
+  //
+  // Los nombres que se conservan son los de la PANTALLA, por dos razones: son
+  // los más explícitos —«balance» dice qué es, «pending» no dice de qué— y
+  // cambiar la pantalla dejaría los nombres viejos en una API que nadie más
+  // consume. Las pruebas que usaban los viejos se actualizan con el motivo.
   const f = filtroDeUsuario(userId, "a");
   const rows = db.prepare(`SELECT a.carrier_name, a.id, a.advance_value, a.status,
-      a.disbursed_at
-    FROM ct_advances a WHERE a.status != 'ANULADO' AND ${f.sql}`).all(...f.params);
+      a.disbursed_at, a.currency, c.nit AS carrier_nit
+    FROM ct_advances a
+    LEFT JOIN port_carriers c ON c.id = a.carrier_id
+   WHERE a.status != 'ANULADO' AND ${f.sql}`).all(...f.params);
 
   // Las legalizaciones se traen SOLO de los anticipos que ya pasaron el
   // filtro, y no todas para después cruzarlas: una legalización ajena no tiene
@@ -691,31 +723,61 @@ function advancesByCarrier(userId = null) {
     liquidadoDe.get(l.advance_id).push(l.value ?? 0);
   }
   for (const r of rows) {
-    // Pesos: `ct_advances` no tiene columna de moneda. Ver la nota de arriba.
-    r.settled = M.toDecimal(M.sumRates(liquidadoDe.get(r.id) || [], "COP", 2));
+    // GOS-137 · Cada anticipo suma en SU moneda. El exponente del peso y el del
+    // dólar son los mismos, así que el redondeo no cambia; lo que cambia es que
+    // el consolidado de abajo ya puede decir si está mezclando monedas, y antes
+    // ni podía preguntarlo.
+    r.settled = M.toDecimal(M.sumRates(liquidadoDe.get(r.id) || [], r.currency || "COP", 2));
   }
 
+  // ─── GOS-137 · SE AGRUPA POR TRANSPORTADORA **Y MONEDA** ──────────────────
+  //
+  // Agrupaba solo por transportadora, así que un transportador con anticipos en
+  // pesos y en dólares quedaba con UNA cifra que sumaba las dos. Mil dólares y
+  // mil pesos daban dos mil de algo que no existe, y con esa cifra alguien
+  // cobra.
+  //
+  // Es la misma clase que GOS-98 cerró en la liquidación portuaria —«en dos
+  // monedas guarda solo el total de una»— y antes de este commit no se podía ni
+  // detectar, porque el anticipo no tenía moneda.
+  //
+  // Una fila por transportadora y moneda. La fila dice su moneda, así que quien
+  // cobra ve «USD 1.000» y «COP 1.000» en vez de «2.000».
   const today = new Date();
   const byCarrier = new Map();
   for (const r of rows) {
-    const key = r.carrier_name || "Sin transportadora";
+    const nombre = r.carrier_name || "Sin transportadora";
+    const moneda = r.currency || null;
+    const key = `${nombre}\u0000${moneda ?? ""}`;
     if (!byCarrier.has(key)) {
-      byCarrier.set(key, { carrier: key, advances: 0, total: 0, settled: 0,
-                           pending: 0, overdue_30: 0, overdue_60: 0 });
+      byCarrier.set(key, { carrier: nombre, carrier_nit: r.carrier_nit ?? null,
+                           currency: moneda, advances: 0, advance_total: 0,
+                           settled_total: 0, balance: 0,
+                           overdue_30: 0, overdue_60: 0,
+                           // Cuando el anticipo no trae moneda se calcula con el
+                           // exponente del peso y se DICE, en vez de presentar
+                           // una cifra sin unidad como si la tuviera.
+                           ...(moneda ? {} : { moneda_supuesta:
+                             "Estos anticipos no tienen moneda registrada y se " +
+                             "calcularon en COP. Vienen de antes de que la " +
+                             "columna existiera, o se pidieron sin despacho." }) });
     }
     const slot = byCarrier.get(key);
+    // El NIT se completa si alguna de las filas del grupo lo trae: el anticipo
+    // pedido sin `carrier_id` deja el nombre y no el NIT.
+    if (!slot.carrier_nit && r.carrier_nit) slot.carrier_nit = r.carrier_nit;
     const pending = round(r.advance_value - r.settled);
     slot.advances++;
-    slot.total = round(slot.total + r.advance_value);
-    slot.settled = round(slot.settled + r.settled);
-    slot.pending = round(slot.pending + pending);
+    slot.advance_total = round(slot.advance_total + r.advance_value);
+    slot.settled_total = round(slot.settled_total + r.settled);
+    slot.balance = round(slot.balance + pending);
     if (pending > 0 && r.disbursed_at) {
       const days = Math.floor((today - new Date(`${String(r.disbursed_at).slice(0, 10)}T00:00:00Z`)) / 86400000);
       if (days > 60)      slot.overdue_60 = round(slot.overdue_60 + pending);
       else if (days > 30) slot.overdue_30 = round(slot.overdue_30 + pending);
     }
   }
-  return [...byCarrier.values()].sort((a, b) => b.pending - a.pending);
+  return [...byCarrier.values()].sort((a, b) => b.balance - a.balance);
 }
 
 // ─── Cola del registro nacional ──────────────────────────────────────────────

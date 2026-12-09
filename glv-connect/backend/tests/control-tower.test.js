@@ -543,12 +543,16 @@ test("el consolidado agrupa por transportadora", () => {
   const c = r.find(x => x.carrier === "Transportes del Caribe");
   assert.ok(c);
   assert.ok(c.advances >= 1);
-  assert.ok(c.pending > 0);
+  // GOS-137 · Los campos se llaman como los lee la PANTALLA —`advance_total`,
+  // `settled_total`, `balance`— porque antes devolvía `total`, `settled` y
+  // `pending` y la tabla «Anticipos por transportadora» mostraba esas
+  // columnas EN BLANCO.
+  assert.ok(c.balance > 0);
 });
 
 test("el consolidado ordena por saldo pendiente", () => {
   const r = ct.advancesByCarrier(USUARIO_PRUEBA);
-  for (let i = 1; i < r.length; i++) assert.ok(r[i - 1].pending >= r[i].pending);
+  for (let i = 1; i < r.length; i++) assert.ok(r[i - 1].balance >= r[i].balance);
 });
 
 test("un anticipo viejo sin legalizar se reporta como vencido", () => {
@@ -1181,4 +1185,75 @@ test("por omisión es PESO, así que nada de lo que ya existe cambia", () => {
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(db.prepare("SELECT cargo_measure FROM ct_dispatches WHERE id = ?")
                  .get(r.id).cargo_measure, "PESO");
+});
+
+// ─── GOS-137 · LA MONEDA DEL ANTICIPO DE FLETE ──────────────────────────────
+
+test("GOS-137: la moneda del anticipo sale del despacho", () => {
+  // `docs/COLA_DE_TRABAJO.md` lo tenía como defecto de integridad financiera:
+  // tres columnas de dinero sin columna de moneda. No era una regla nueva
+  // —`ct_dispatches.freight_currency` ya se escribía— era una que se PERDÍA al
+  // pasar al anticipo.
+  const d = db.prepare(`INSERT INTO ct_dispatches
+    (dispatch_code, state, carrier_name, vehicle_plate, driver_name, client_name,
+     product, cargo_measure, planned_kg, net_kg, freight_currency, organization_id)
+    VALUES ('DSP-MON-1','CREADO','Transportes USD','USD100','Luis','Cliente',
+            'Urea','PESO',32000,31400,'USD',
+            (SELECT organization_id FROM users WHERE id = ?))`)
+    .run(USUARIO_PRUEBA).lastInsertRowid;
+
+  const a = ec.createAdvance({ dispatch_id: d, carrier_name: "Transportes USD",
+    freight_value: 2000, advance_value: 800, concept: "COMBUSTIBLE" }, USUARIO_PRUEBA);
+  assert.equal(a.ok, true, JSON.stringify(a));
+
+  const saldo = ct.advanceBalance(a.id, USUARIO_PRUEBA);
+  assert.equal(saldo.currency, "USD",
+    "el anticipo es contra ESE flete, así que su moneda es la del flete");
+  assert.equal(saldo.moneda_supuesta, null, "y no hay nada que suponer");
+});
+
+test("GOS-137: un anticipo sin moneda lo DICE en vez de callarlo", () => {
+  // Un anticipo de combustible se pide antes de que exista el despacho, así que
+  // la columna queda nula a propósito. Nulo dice «no se sabe», que es la
+  // verdad; ponerle COP diría que alguien lo decidió.
+  const a = ec.createAdvance({ carrier_name: "Sin Despacho SA",
+    freight_value: 1000000, advance_value: 400000, concept: "COMBUSTIBLE" },
+    USUARIO_PRUEBA);
+  assert.equal(a.ok, true, JSON.stringify(a));
+
+  const saldo = ct.advanceBalance(a.id, USUARIO_PRUEBA);
+  assert.equal(saldo.currency, null);
+  assert.match(saldo.moneda_supuesta, /no tiene moneda registrada/);
+  assert.match(saldo.moneda_supuesta, /COP/, "y dice con qué se calculó");
+});
+
+test("GOS-137: el consolidado NO suma pesos con dólares", () => {
+  // EL DEFECTO: agrupaba solo por transportadora, así que mil dólares y mil
+  // pesos daban «dos mil» de algo que no existe. Y con esa cifra alguien cobra.
+  //
+  // Es la misma clase que GOS-98 cerró en la liquidación portuaria, y antes de
+  // este commit no se podía ni detectar: el anticipo no tenía moneda.
+  const org = db.prepare("SELECT organization_id FROM users WHERE id = ?")
+                .get(USUARIO_PRUEBA).organization_id;
+  const despacho = (codigo, moneda) => db.prepare(`INSERT INTO ct_dispatches
+    (dispatch_code, state, carrier_name, vehicle_plate, driver_name, client_name,
+     product, cargo_measure, planned_kg, net_kg, freight_currency, organization_id)
+    VALUES (?,'CREADO','Mixta SA','MIX100','Luis','Cliente','Urea','PESO',
+            32000,31400,?,?)`).run(codigo, moneda, org).lastInsertRowid;
+
+  ec.createAdvance({ dispatch_id: despacho("DSP-MIX-COP", "COP"),
+    carrier_name: "Mixta SA", freight_value: 1000, advance_value: 1000 },
+    USUARIO_PRUEBA);
+  ec.createAdvance({ dispatch_id: despacho("DSP-MIX-USD", "USD"),
+    carrier_name: "Mixta SA", freight_value: 1000, advance_value: 1000 },
+    USUARIO_PRUEBA);
+
+  const filas = ct.advancesByCarrier(USUARIO_PRUEBA).filter(c => c.carrier === "Mixta SA");
+  assert.equal(filas.length, 2,
+    `una fila por moneda: ${JSON.stringify(filas)}`);
+  assert.deepEqual(filas.map(f => f.currency).sort(), ["COP", "USD"]);
+  for (const f of filas) {
+    assert.equal(f.advance_total, 1000,
+      "cada moneda lleva SU total, y ninguna suma la otra");
+  }
 });

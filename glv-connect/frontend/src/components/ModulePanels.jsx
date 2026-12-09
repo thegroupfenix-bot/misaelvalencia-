@@ -996,10 +996,16 @@ export function ControlTowerPanel() {
       <Card>
         <strong>Anticipos por transportadora</strong>
         <div style={{ marginTop: 10 }}>
+          {/* GOS-137 · `carrier` y no `carrier_name`: la API devuelve el
+              nombre en `carrier`, y esta columna salía EN BLANCO igual que las
+              otras cuatro. Y se agrega la MONEDA, porque desde GOS-137 hay una
+              fila por transportadora y moneda: sin esa columna, dos filas con
+              el mismo nombre y cifras distintas no se pueden leer. */}
           <Lista filas={anticipos.datos?.by_carrier ?? []}
             cols={[
               ["carrier_nit", "NIT"],
-              ["carrier_name", "Transportadora"],
+              ["carrier", "Transportadora"],
+              ["currency", "Moneda"],
               ["advances", "Anticipos"],
               ["advance_total", "Entregado", fmtMoneda],
               ["settled_total", "Legalizado", fmtMoneda],
@@ -1362,9 +1368,13 @@ export function ManagementPanel() {
         <strong>Indicadores</strong>
         <div style={{ marginTop: 10 }}>
           <Lista filas={indic.datos?.indicators ?? []}
+            /* GOS-137 · `periodicity` y no `frequency`: la columna de la base se
+               llama así, y «Frecuencia» salía EN BLANCO en todos los
+               indicadores. Lo encontró la detectora nueva de campos de tabla,
+               no una persona mirando la pantalla. */
             cols={[["code", "Código"], ["name", "Indicador"],
                    ["target", "Meta", fmtNum], ["unit", "Unidad"],
-                   ["frequency", "Frecuencia"]]}
+                   ["periodicity", "Frecuencia"]]}
             vacio={{ title: "Sin indicadores" }} />
         </div>
       </Card>
@@ -1592,9 +1602,12 @@ export function LivestockPanel() {
         <strong>Autoridades sanitarias por país</strong>
         <div style={{ marginTop: 10 }}>
           <Lista filas={autoridades.datos?.authorities ?? []}
+            /* GOS-137 · `role_kind` y no `scope`: es el nombre de la columna, y
+               «Alcance» salía EN BLANCO en toda la tabla de autoridades
+               sanitarias. Mismo hallazgo de la misma detectora. */
             cols={[["country_code", "País"], ["country_name", "Nombre"],
                    ["authority_name", "Autoridad"], ["acronym", "Sigla"],
-                   ["scope", "Alcance"]]} />
+                   ["role_kind", "Alcance"]]} />
         </div>
       </Card>
     </PanelShell>
