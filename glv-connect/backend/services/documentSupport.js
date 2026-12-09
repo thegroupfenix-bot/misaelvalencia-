@@ -40,12 +40,151 @@ function template(docKind) {
   return db.prepare("SELECT * FROM doc_templates WHERE doc_kind = ? AND active = 1").get(docKind);
 }
 
-function listTemplates() {
-  return db.prepare("SELECT * FROM doc_templates WHERE active = 1 ORDER BY name").all()
+// ─── GOS-135 · LA PLANTILLA DE UNA ENTIDAD ──────────────────────────────────
+//
+// El dueño: «no una plantilla con el logo cambiado: un documento de Brasil
+// lleva otros campos obligatorios que uno de Colombia».
+//
+// EN QUÉ ME SEPARO DE LA LECTURA LITERAL, Y POR QUÉ
+//
+// Lo obvio era darle empresa a `doc_templates`. No se puede sin reconstruir la
+// tabla —`doc_kind` es UNIQUE, dos filas del mismo tipo no entran— y recrear
+// una tabla con catorce filas y varios módulos encima, para llegar al mismo
+// resultado, es romper lo que funciona por gusto.
+//
+// Así que la general se queda y la entidad declara solo LO QUE CAMBIA. Lo que
+// no declara, lo hereda. Si no hay excepción, el sistema se comporta igual que
+// antes, que es lo que permite soltarlo sin tocar los catorce tipos.
+//
+// LO QUE NO HACE, Y NO ES UN OLVIDO
+//
+// No trae los campos obligatorios de Brasil ni los de Miami. No los sé, y
+// adivinar los campos obligatorios de un documento fiscal de otro país es peor
+// que no tenerlos: el documento saldría pareciendo completo. Lo que el sistema
+// hace es DECIRLO —`base_legal_aplica: false`— cuando la base legal de la
+// plantilla es de un país que no es el de la entidad que emite.
+function plantillaPara(docKind, organizationId = null) {
+  const general = template(docKind);
+  if (!general) return null;
+
+  const ex = organizationId == null ? null : db.prepare(
+    `SELECT * FROM doc_template_overrides
+      WHERE doc_kind = ? AND organization_id = ? AND active = 1`).get(docKind, organizationId);
+
+  // Las columnas de la excepción que están en NULO significan «lo que diga la
+  // general», que NO es lo mismo que «vacío». Por eso se descartan una por una
+  // en vez de hacer `{ ...general, ...ex }`: ese atajo pisaría con nulos todo
+  // lo que la excepción no declara, y una plantilla sin copias ni firmantes es
+  // un documento que no se puede emitir.
+  const t = { ...general };
+  if (ex) {
+    for (const c of ["name", "copies_json", "areas_json", "retention_years",
+                     "requires_signature", "signers_json", "legal_basis",
+                     "legal_basis_country"]) {
+      if (ex[c] != null) t[c] = ex[c];
+    }
+  }
+
+  const pais = paisDe(organizationId);
+  // `legal_basis_country` nulo significa que la base no es de ningún país en
+  // particular —«para qué sirve el papel», no «qué norma lo exige»—, así que
+  // aplica en todas partes. Solo se niega cuando la base ES de un país y la
+  // entidad está en otro.
+  const baseAplica = !t.legal_basis || !t.legal_basis_country || !pais
+    ? true
+    : String(t.legal_basis_country).toUpperCase() === String(pais).toUpperCase();
+
+  return { ...t,
+           plantilla_origen: ex ? "ENTIDAD" : "GENERAL",
+           override_id: ex ? ex.id : null,
+           pais_entidad: pais,
+           base_legal_aplica: baseAplica,
+           ...(baseAplica ? {} : { aviso_base_legal:
+             `La base legal de esta plantilla es de ${t.legal_basis_country} ` +
+             `—«${t.legal_basis}»— y la entidad que emite está en ${pais}, así ` +
+             `que NO le aplica. Registre la plantilla de esa entidad antes de ` +
+             `usar este soporte como respaldo legal.` }) };
+}
+
+function paisDe(organizationId) {
+  if (organizationId == null) return null;
+  return db.prepare("SELECT country FROM organizations WHERE id = ?")
+           .get(organizationId)?.country ?? null;
+}
+
+// GOS-135 · El listado se resuelve POR ENTIDAD, igual que la emisión: la
+// pantalla tiene que mostrar la plantilla que de verdad se va a usar, no la
+// general. Un listado que muestra una cosa y emite otra es peor que no tener
+// listado, porque nadie va a dudar de lo que vio.
+function listTemplates(organizationId = null) {
+  return db.prepare("SELECT doc_kind FROM doc_templates WHERE active = 1 ORDER BY name").all()
+    .map(({ doc_kind }) => plantillaPara(doc_kind, organizationId))
+    .filter(Boolean)
     .map(t => ({ ...t,
       copies: JSON.parse(t.copies_json || "[]"),
       areas: JSON.parse(t.areas_json || "[]"),
       signers: JSON.parse(t.signers_json || "[]") }));
+}
+
+// ─── GOS-135 · Registrar la plantilla de una entidad ────────────────────────
+//
+// Solo lo que CAMBIA. Un campo ausente se hereda de la general, y mandar `null`
+// explícito es lo mismo que no mandarlo: no hay forma de «vaciar» una columna
+// heredada, y es a propósito —una plantilla sin copias no se puede emitir, así
+// que vaciarlas no es una operación que tenga sentido ofrecer—.
+const CAMPOS_EXCEPCION = ["name", "copies_json", "areas_json", "retention_years",
+                          "requires_signature", "signers_json", "legal_basis",
+                          "legal_basis_country"];
+
+function registrarPlantillaDeEntidad({ docKind, organizationId, cambios = {}, userId = null }) {
+  if (typeof docKind !== "string" || !docKind) {
+    return { ok: false, error: "DOC_KIND_REQUERIDO" };
+  }
+  if (!template(docKind)) {
+    return { ok: false, error: "PLANTILLA_GENERAL_INEXISTENTE", doc_kind: docKind,
+             detail: "La excepción de una entidad se apoya en la plantilla " +
+                     "general: lo que no declara, lo hereda. Sin general no hay " +
+                     "de dónde heredar." };
+  }
+  const org = Number(organizationId);
+  if (!Number.isInteger(org) || org <= 0) {
+    return { ok: false, error: "ORGANIZACION_REQUERIDA",
+             detail: "Una excepción de plantilla es DE una entidad: sin entidad " +
+                     "sería otra plantilla general." };
+  }
+  if (!db.prepare("SELECT 1 FROM organizations WHERE id = ?").get(org)) {
+    return { ok: false, error: "ORGANIZACION_INEXISTENTE", organization_id: org };
+  }
+
+  const dados = CAMPOS_EXCEPCION.filter(c => cambios[c] != null);
+  if (!dados.length) {
+    return { ok: false, error: "SIN_CAMBIOS",
+             detail: "Una excepción que no cambia nada es una fila que hace " +
+                     "creer que la entidad tiene plantilla propia cuando no la " +
+                     "tiene. Declare al menos un campo.",
+             campos: CAMPOS_EXCEPCION };
+  }
+
+  // Las listas se guardan como texto JSON, igual que en la general. Si llegan
+  // como arreglo se serializan acá: obligar al llamador a mandar texto es cómo
+  // se cuela un `[object Object]` en una columna.
+  const valor = (c) => {
+    const v = cambios[c];
+    if (c.endsWith("_json") && typeof v !== "string") return JSON.stringify(v);
+    if (c === "requires_signature") return v ? 1 : 0;
+    return v;
+  };
+
+  const cols = ["doc_kind", "organization_id", ...dados, "created_by"];
+  const info = db.prepare(
+    `INSERT INTO doc_template_overrides (${cols.join(",")})
+     VALUES (${cols.map(() => "?").join(",")})
+     ON CONFLICT(doc_kind, organization_id) DO UPDATE SET
+       ${dados.map(c => `${c} = excluded.${c}`).join(", ")}, active = 1`)
+    .run(docKind, org, ...dados.map(valor), userId ?? null);
+
+  return { ok: true, id: info.lastInsertRowid || null,
+           plantilla: plantillaPara(docKind, org) };
 }
 
 // El resumen permite demostrar después que el soporte no se alteró.
@@ -67,7 +206,10 @@ function issue({ docKind, docNumber, sourceModule, sourceEntity, sourceId,
   if (!Array.isArray(extraAreas)) {
     return { ok: false, error: "EXTRA_AREAS_MUST_BE_ARRAY" };
   }
-  const t = template(docKind);
+  // GOS-135 · La plantilla se resuelve POR ENTIDAD. La empresa sale del usuario
+  // que emite, igual que el consecutivo: es quien sabe de quién es el documento.
+  const empresa = organizacionDeUsuario(userId);
+  const t = plantillaPara(docKind, empresa);
   if (!t) return { ok: false, error: "TEMPLATE_NOT_FOUND", doc_kind: docKind };
   if (typeof title !== "string" || !title) return { ok: false, error: "TITLE_REQUIRED" };
   if (docNumber != null && typeof docNumber !== "string" && typeof docNumber !== "number") {
@@ -78,7 +220,6 @@ function issue({ docKind, docNumber, sourceModule, sourceEntity, sourceId,
   const areas = [...new Set([...JSON.parse(t.areas_json || "[]"), ...extraAreas])];
   // Se ESCRIBE y se cuenta, por lo de GOS-128: contar por una columna en nulo
   // es una serie compartida con el nombre de la empresa encima.
-  const empresa = organizacionDeUsuario(userId);
   const code = nextCode(empresa);
   const hash = content ? contentHash(content) : null;
 
@@ -99,10 +240,17 @@ function issue({ docKind, docNumber, sourceModule, sourceEntity, sourceId,
     return info.lastInsertRowid;
   })();
 
+  // De qué plantilla salió el documento viaja con la respuesta, y el aviso de
+  // base legal con ella: un aviso que no sale del servicio es un aviso que
+  // nadie lee. Es la misma lección de GOS-134.
   return { ok: true, id, issuance_code: code, copies, areas,
            content_hash: hash, retention_years: t.retention_years,
            requires_signature: !!t.requires_signature,
-           signers: JSON.parse(t.signers_json || "[]") };
+           signers: JSON.parse(t.signers_json || "[]"),
+           plantilla_origen: t.plantilla_origen,
+           base_legal: t.legal_basis ?? null,
+           base_legal_aplica: t.base_legal_aplica,
+           ...(t.aviso_base_legal ? { aviso: t.aviso_base_legal } : {}) };
 }
 
 // Una reimpresión siempre lleva motivo: un tiquete reimpreso después de una
@@ -222,6 +370,7 @@ function suspiciousReprints(threshold = 3) {
 }
 
 module.exports = {
+  plantillaPara, registrarPlantillaDeEntidad,
   CHANNELS, nextCode, template, listTemplates, contentHash,
   issue, reprint, voidIssuance, acknowledge, getIssuance,
   issuancesOf, listIssuances, pendingForArea, suspiciousReprints,

@@ -15,13 +15,50 @@ const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const { audit, send, guard, ipDeLaPeticion } = require("./_helpers");
 const ds = require("../services/documentSupport");
+const tenant = require("../services/tenantScope");
 
 const M = "doc-support";
 
 router.use(authenticate);
 
+// GOS-135 · Las plantillas se listan POR ENTIDAD: la pantalla tiene que
+// mostrar la que de verdad se va a usar. Un listado que muestra una cosa y
+// emite otra es peor que no tener listado.
+function empresaDe(req) {
+  const s = tenant.scope(req.user);
+  return s.ok ? (s.organizationId ?? null) : null;
+}
+
 router.get("/templates", requirePerm(M, "VER"), guard((req, res) => {
-  res.json({ ok: true, templates: ds.listTemplates() });
+  res.json({ ok: true, templates: ds.listTemplates(empresaDe(req)) });
+}));
+
+// Registrar la plantilla de una entidad: solo lo que CAMBIA respecto de la
+// general. La entidad es la de quien lo registra, no la del cuerpo de la
+// petición: así nadie le cambia la plantilla a otra empresa del grupo.
+//
+// Un operador de plataforma SÍ puede decirla, porque cruza empresas por una
+// marca explícita en su usuario, y entonces tiene que decir en cuál.
+router.post("/templates/:docKind/entity", requirePerm(M, "CREAR"), guard((req, res) => {
+  const alc = tenant.scope(req.user);
+  if (!alc.ok) return res.status(403).json({ ok: false, ...alc });
+
+  let org = alc.organizationId ?? null;
+  if (alc.crossOrg) {
+    const pedida = Number(req.body?.organization_id);
+    if (!Number.isInteger(pedida) || pedida <= 0) {
+      return res.status(400).json({ ok: false, error: "ORGANIZACION_DESTINO_REQUERIDA",
+        detail: "Un operador de plataforma cruza empresas, así que tiene que " +
+                "decir para cuál es esta plantilla: mande organization_id." });
+    }
+    org = pedida;
+  }
+
+  const r = ds.registrarPlantillaDeEntidad({ docKind: req.params.docKind,
+    organizationId: org, cambios: req.body || {}, userId: req.user?.id });
+  if (r.ok) audit(req, "DOC_PLANTILLA_DE_ENTIDAD", "doc_template_overrides", r.id,
+                  { doc_kind: req.params.docKind, organization_id: org });
+  send(res, r);
 }));
 
 // GOS-43 · El listado NO EXISTÍA. Se podía abrir un soporte si ya se sabía su

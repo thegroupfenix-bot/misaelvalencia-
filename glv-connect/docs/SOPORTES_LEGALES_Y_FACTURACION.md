@@ -531,8 +531,8 @@ sedes de la proforma.
    faltante que se le reclamaba al transportador se medía contra una cifra que
    nadie le entregó. Ahora el acta compara contra la remisión, y cuando no hay
    remisión lo **dice**.
-2. **El diseño corporativo por empresa y zona** (resto del 3). La respuesta del
-   dueño sobre papelería por sede depende de esto.
+2. ~~El diseño corporativo por empresa y zona~~ **HECHO**: el membrete en
+   GOS-127 y la **plantilla por tipo de documento y por entidad** en GOS-135.
 3. ~~Los adjuntos en los demás módulos~~ **HECHOS en los cuatro documentos que
    se firman** (GOS-124): documento soporte, caja menor, remisión y acta. Y al
    escribir la prueba salió que el ayudante compartido devolvía **500** cuando
@@ -845,3 +845,59 @@ siembra pasó a `backend/tests/helpers/resolucion.js`, en un solo sitio, y el
 detector de GOS-82 —que exige que una fila sembrada sea una fila que el sistema
 podría haber creado— ahora la cubre, porque la tabla quedó registrada en
 `ORG_SCOPED`.
+
+---
+
+## GOS-135 · La plantilla por tipo de documento y por entidad
+
+**2026-12-09.** Lo último de la sección 3.1, y era su frase: «no una plantilla
+con el logo cambiado — un documento de Brasil lleva otros campos obligatorios
+que uno de Colombia».
+
+### En qué me separé de la lectura literal, y por qué
+
+Lo obvio era **darle empresa a `doc_templates`**. No se puede sin reconstruir la
+tabla: `doc_kind` es `UNIQUE`, así que dos filas del mismo tipo no entran, y
+quitar un `UNIQUE` en SQLite exige recrear la tabla con sus catorce filas y los
+módulos que ya la consultan. El resultado habría sido el mismo.
+
+Así que la plantilla general **se queda como está** y una entidad declara **solo
+lo que cambia**; lo que no declara, lo hereda. Es aditivo: sin excepción
+registrada, los catorce tipos de soporte se comportan exactamente como antes.
+
+La herencia es **campo por campo** y no un volcado: el atajo habría pisado con
+nulos todo lo que la excepción no declara, y una plantilla sin copias ni
+firmantes es un documento que no se puede emitir. Hay prueba que falla si
+alguien vuelve al atajo.
+
+### El defecto latente que apareció al medir
+
+Cuatro de las siete plantillas con base legal citan **normas o deberes
+colombianos**:
+
+| Plantilla | Base legal |
+|---|---|
+| Permiso de trabajo | Decreto 1072 de 2015 y Resolución 4272 de 2021 |
+| Remesa terrestre | Registro Nacional de Despachos de Carga (el RNDC) |
+| Reporte de accidente | Reporte a la aseguradora dentro de dos días hábiles |
+| Entrega de EPP | Conservación de veinte años desde el retiro |
+
+Un documento emitido por la empresa de **Brasil** o la de **Miami** heredaba la
+cita colombiana. **Hoy ninguna pantalla la imprime** —lo comprobé—, así que es
+un defecto **latente**, y lo digo así en vez de inflarlo: está en el dato y en lo
+que devuelve la ruta, y el día que se imprima sale una norma que no aplica.
+
+Ahora el sistema **dice que no aplica** en vez de darla por buena, y la entidad
+puede registrar la suya —`NR-33 e NR-35` para Brasil, por ejemplo— y entonces
+deja de avisar. **Lo que el sistema no hace es inventarla:** no sé la norma
+brasileña, y adivinar los campos obligatorios de un documento fiscal de otro país
+es peor que no tenerlos, porque el documento saldría pareciendo completo.
+
+Las otras tres bases —tiquete de báscula, acta de descargue, inspección BASC—
+dicen *para qué sirve el papel*, no *qué norma lo exige*, y eso vale en cualquier
+país. Marcarlas también habría ensanchado la marca hasta que no signifique nada.
+
+### Lo que queda de la sección 3
+
+Nada. Queda **NF-e y NFS-e de Brasil**, que es la fila 4 y depende de su
+respuesta: si la operación de Brasil ya factura con algún sistema y con cuál.
