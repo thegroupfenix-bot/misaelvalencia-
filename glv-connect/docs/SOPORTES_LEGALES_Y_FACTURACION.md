@@ -731,3 +731,57 @@ como trinquete **por nombre**, y son de dos clases distintas:
 - la tabla **no la tiene** —`doc_issuances` del documento soporte, medido— así
   que antes hay que dársela. Pasar un `organizationId` ahí produciría el
   segmento vacío y la sensación de estar arreglado.
+
+---
+
+## GOS-127 · El membrete de la empresa que emite, y que lo emitido no cambie
+
+Dos viñetas más del diseño corporativo (sección 3.1).
+
+### La identidad: de seis campos había tres
+
+El dueño pidió «razón social, NIT, dirección, teléfono, régimen tributario y
+resolución de la DIAN propia». `legal_entities` tenía **los tres primeros**.
+Faltaban justo los que hacen falta para que un documento salga completo ante la
+autoridad.
+
+Y la zona, que era la segunda viñeta: cada sede tiene ahora **zona, puerto y
+moneda de trabajo**.
+
+**Lo que se sembró y lo que no, que es la decisión que importa.** La moneda y la
+zona se **derivan** de la empresa del grupo —`base_currency` y `country`— porque
+ya están dichas ahí: duplicar el dato es cómo se consigue que las dos copias se
+desfasen.
+
+El **teléfono**, el **régimen tributario** y la **resolución de facturación**
+quedan en **nulo a propósito**. No los sé. Un membrete con un teléfono inventado
+o un régimen equivocado es peor que uno incompleto: el incompleto se nota y se
+corrige, el inventado **se imprime y se manda al cliente**. El documento nombra
+lo que falta y la sede se completa por `PATCH /finance/legal-entities/:id`.
+
+La razón social y el NIT **no** se cambian por ahí: vienen de `organizations`,
+que es donde el grupo define quién es cada empresa. Cambiarlos en la sede dejaría
+dos verdades del mismo hecho.
+
+### Lo emitido no cambia — y el defecto no era cosmético
+
+El documento guardaba solo `legal_entity_id` y el membrete **se leía de la sede
+al imprimir**. Así que corregir la dirección o el teléfono de una sede
+**reescribía el membrete de todas las facturas que esa sede había emitido**,
+incluidas las que el cliente ya tiene en PDF con otros datos.
+
+Y la dirección y la resolución del emisor son parte del documento ante la DIAN:
+si lo guardado no coincide con lo transmitido, el soporte de esa factura dice
+algo distinto de la factura.
+
+Al **emitir** se guarda la foto del membrete. En **borrador** no, porque un
+borrador todavía se va a emitir con lo que la sede diga ese día — y la respuesta
+dice de dónde salió el membrete (`EMISION` o `SEDE_HOY`), que es lo que permite
+explicar por qué dos facturas de la misma sede tienen direcciones distintas.
+
+### Lo que queda de la sección 3.1
+
+La **plantilla por tipo de documento y por entidad**: «no una plantilla con el
+logo cambiado — un documento de Brasil lleva otros campos obligatorios que uno
+de Colombia». Eso ya no es membrete: es el motor de plantillas, y va junto con
+NF-e.

@@ -124,9 +124,57 @@ function rowWithLines(document) {
   // pantalla y en la impresión. Y la pregunta está en
   // docs/PREGUNTAS_ABIERTAS.md: si una muestra sin valor comercial debe
   // declararse como tal, el sistema lo exige el día que él lo diga.
+  // ─── GOS-127 · El membrete que el documento lleva ─────────────────────────
+  //
+  // Si está EMITIDO, el de la foto: es el que salió impreso y el que el cliente
+  // tiene. Si es borrador, el de la sede hoy, porque es con el que se va a
+  // emitir. La respuesta DICE de dónde salió, que es lo que permite explicar
+  // por qué dos facturas de la misma sede tienen direcciones distintas.
+  const emitido = document.lifecycle_status !== "DRAFT";
+  // La sede se lee acotada por la EMPRESA DEL DOCUMENTO. `rowWithLines` no
+  // recibe usuario, así que el alcance sale del propio documento, que ya vino
+  // acotado: sin esto, un documento cuyo `legal_entity_id` apuntara a otra
+  // empresa mostraría el membrete ajeno. Lo marcó la detectora de fugas.
+  const sede = emitido ? null : db.prepare(
+    `SELECT legal_name, tax_id, address, city, phone, email, tax_regime,
+            billing_authorization, zone_code
+       FROM legal_entities WHERE id = ? AND organization_id = ?`)
+    .get(document.legal_entity_id, document.organization_id);
+  const membrete = emitido
+    ? { legal_name: document.issuer_legal_name, tax_id: document.issuer_tax_id,
+        address: document.issuer_address, city: document.issuer_city,
+        phone: document.issuer_phone, email: document.issuer_email,
+        tax_regime: document.issuer_tax_regime,
+        billing_authorization: document.issuer_billing_authorization,
+        zone_code: document.issuer_zone_code, origen: "EMISION" }
+    : { ...(sede || {}), origen: "SEDE_HOY" };
+
+  // Lo que falta del membrete se NOMBRA. El dueño pidió los seis campos
+  // —razón social, NIT, dirección, teléfono, régimen y resolución— y tres
+  // llegaron en nulo porque yo no los sé. Un membrete con un teléfono
+  // inventado es peor que uno incompleto: el incompleto se nota y se corrige,
+  // el inventado se imprime y se manda al cliente.
+  const ESPERADOS = {
+    legal_name: "la razón social", tax_id: "el NIT", address: "la dirección",
+    phone: "el teléfono", tax_regime: "el régimen tributario",
+    billing_authorization: "la resolución o autorización de facturación",
+  };
+  const faltan = Object.entries(ESPERADOS)
+    .filter(([k]) => !membrete[k]).map(([, texto]) => texto);
+
   const totalCero = Number(document.total_minor) === 0;
   return { ...document,
     fiscal_notice: "Documento comercial no fiscal. No reemplaza una factura electrónica ni tributaria.",
+    membrete,
+    ...(faltan.length
+      ? { membrete_incompleto: faltan,
+          aviso_membrete:
+            `El membrete de este documento no tiene ${faltan.join(", ")}. ` +
+            `No se rellena con datos inventados: complételo en la sede ` +
+            `(PATCH /finance/legal-entities/:id) antes de emitir, porque un ` +
+            `documento que sale sin la resolución de facturación o con una ` +
+            `dirección equivocada es el que el cliente archiva.` }
+      : {}),
     ...(totalCero ? { aviso_total_cero:
       "Este documento tiene total CERO. Es legítimo para una muestra sin valor " +
       "comercial; si no es ese el caso, el precio unitario quedó mal capturado " +
@@ -512,6 +560,101 @@ router.get("/legal-entities", verBasico, (req, res) => {
   }
 });
 
+// ─── GOS-127 · POR QUÉ EL MEMBRETE SE FOTOGRAFÍA AL EMITIR ──────────────────
+//
+// El documento guardaba solo `legal_entity_id` y el membrete se leía de la sede
+// al imprimir. Así que corregir la dirección o el teléfono de una sede
+// reescribía el membrete de TODAS las facturas que esa sede emitió, incluidas
+// las que el cliente ya tiene en PDF con otros datos.
+//
+// Es la regla que el dueño pidió —«lo emitido no cambia cuando cambia la
+// plantilla»— y la misma que ya rige en el tarifario portuario: toda
+// liquidación guarda copia de la tarifa con que se calculó.
+//
+// En BORRADOR no se copia: un borrador todavía se va a emitir con lo que la
+// sede diga ese día.
+//
+// La nota vive acá y en la emisión queda una línea, porque un comentario largo
+// dentro de la transacción empuja el UPDATE fuera de la ventana de la detectora
+// de alcance. Es la quinta vez en esta sesión que me pasa; esta vez salió el
+// texto en lugar de volver a derivar el filtro.
+
+// ─── GOS-127 · Completar la identidad de una sede ───────────────────────────
+//
+// Hace falta porque las tres sedes se siembran con lo que el sistema SABE —razón
+// social, NIT, país, moneda y zona, derivados de la empresa del grupo— y los
+// tres campos que yo no sé quedan en nulo: teléfono, régimen tributario y
+// resolución de facturación.
+//
+// Sin esta ruta, la única forma de completarlos sería crear la sede de nuevo, y
+// eso duplicaría la sede sembrada: exactamente el defecto de las dos nociones de
+// «la empresa» que ya costó un ciclo.
+//
+// NO se puede cambiar la razón social ni el NIT por acá, y es a propósito: los
+// dos vienen de `organizations`, que es donde el grupo define quién es cada
+// empresa. Cambiarlos en la sede dejaría dos verdades sobre el mismo hecho.
+router.patch("/legal-entities/:id(\\d+)", crearEnte, (req, res) => {
+  try {
+    const f = filtro(req);
+    if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
+    const sede = db.prepare(
+      `SELECT * FROM legal_entities WHERE id = ? AND ${f.sql}`)
+      .get(Number(req.params.id), ...f.params);
+    if (!sede) return res.status(404).json({ error: "Sede no encontrada." });
+
+    const CAMPOS = ["phone", "email", "city", "tax_regime",
+                    "billing_authorization", "zone_code", "port_code",
+                    "working_currency", "address"];
+    const cambios = [], valores = [];
+    for (const c of CAMPOS) {
+      if (!(c in (req.body || {}))) continue;
+      const v = req.body[c];
+      cambios.push(`${c} = ?`);
+      // Un texto vacío BORRA el campo en vez de guardar "". Una cadena vacía en
+      // el membrete imprime una línea en blanco donde debería ir el teléfono, y
+      // nadie nota que falta.
+      valores.push(v === null || String(v).trim() === "" ? null : String(v).trim());
+    }
+    if (!cambios.length) {
+      return res.status(400).json({ error: "No llegó ningún campo que cambiar.",
+        campos: CAMPOS });
+    }
+    if (req.body?.working_currency) {
+      // La moneda se valida contra el motor de dinero y no contra una lista
+      // propia: una segunda lista de monedas es cómo se separa de la que
+      // calcula.
+      try { M.currencyInfo(req.body.working_currency); }
+      catch { return res.status(400).json({
+        error: `La moneda "${req.body.working_currency}" no está registrada en el sistema.` }); }
+    }
+
+    // El alcance se deriva OTRA VEZ junto a la consulta que escribe. Entre la
+    // lectura de arriba y esta línea hay cuarenta líneas de validación, y la
+    // detectora de alcance pide que el filtro se vea en el sitio: tiene razón,
+    // y es la quinta vez que me lo dice en esta sesión. Acá el código largo no
+    // se puede sacar —es la validación de los campos— así que se vuelve a
+    // derivar, que es lo que hace `transition` con su evento.
+    const fw = filtro(req);
+    if (!fw.ok) return res.status(403).json({ error: fw.detail, code: fw.error });
+    db.prepare(`UPDATE legal_entities SET ${cambios.join(", ")}
+       WHERE id = ? AND ${fw.sql}`).run(...valores, sede.id, ...fw.params);
+
+    const actual = db.prepare(
+      `SELECT * FROM legal_entities WHERE id = ? AND ${f.sql}`)
+      .get(sede.id, ...f.params);
+    bitacora(req, { action: "LEGAL_ENTITY_UPDATED", username: req.user.username,
+                    docId: String(sede.id), ip: req.ip || "" });
+    return res.json({ ok: true, entity: actual,
+      // Lo ya emitido no cambia: la foto del membrete quedó en cada documento
+      // al emitirse. Se dice acá porque es la pregunta que alguien se hace
+      // justo después de corregir una dirección.
+      aviso: "Los documentos YA EMITIDOS conservan el membrete con el que " +
+             "salieron: esta corrección aplica a los que se emitan desde ahora." });
+  } catch (e) {
+    return res.status(400).json({ error: e.message });
+  }
+});
+
 router.post("/legal-entities", crearEnte, (req, res) => {
   const { legal_name, country_code, tax_id = null, address = null } = req.body || {};
   if (!legal_name || !/^[A-Za-z]{2}$/.test(String(country_code || ""))) {
@@ -706,8 +849,25 @@ router.post("/commercial-documents/:id/issue", emitir, (req, res) => {
       if (document.lifecycle_status !== "DRAFT") throw new Error("Solo un borrador puede emitirse.");
       const lineCount = db.prepare("SELECT COUNT(*) AS count FROM commercial_document_lines WHERE commercial_document_id=?").get(document.id).count;
       if (!lineCount) throw new Error("El documento requiere líneas antes de emitirse.");
-      db.prepare(`UPDATE commercial_documents SET lifecycle_status='ISSUED', issued_by=?, issued_at=datetime('now'), updated_at=datetime('now') WHERE id=? AND ${f.sql}`)
-        .run(req.user.id, document.id, ...f.params);
+      // GOS-127 · La foto del membrete al EMITIR. Ver `fotoDelMembrete`.
+      const sede = db.prepare(
+        `SELECT legal_name, tax_id, address, city, phone, email, tax_regime,
+                billing_authorization, zone_code
+           FROM legal_entities WHERE id = ? AND organization_id = ?`)
+        .get(document.legal_entity_id, document.organization_id);
+
+      db.prepare(`UPDATE commercial_documents SET lifecycle_status='ISSUED',
+          issued_by=?, issued_at=datetime('now'), updated_at=datetime('now'),
+          issuer_legal_name=?, issuer_tax_id=?, issuer_address=?, issuer_city=?,
+          issuer_phone=?, issuer_email=?, issuer_tax_regime=?,
+          issuer_billing_authorization=?, issuer_zone_code=?
+        WHERE id=? AND ${f.sql}`)
+        .run(req.user.id,
+          sede?.legal_name ?? null, sede?.tax_id ?? null, sede?.address ?? null,
+          sede?.city ?? null, sede?.phone ?? null, sede?.email ?? null,
+          sede?.tax_regime ?? null, sede?.billing_authorization ?? null,
+          sede?.zone_code ?? null,
+          document.id, ...f.params);
       bitacora(req, {
         action: 'COMMERCIAL_DOCUMENT_ISSUED_NON_FISCAL',
         username: req.user.username,

@@ -1065,9 +1065,90 @@ safeAlter("ALTER TABLE legal_entities ADD COLUMN organization_id INTEGER REFEREN
 // legible. Es la misma convención de `operation_terms`.
 safeAlter("ALTER TABLE legal_entities ADD COLUMN seeded INTEGER NOT NULL DEFAULT 0");
 
+// ─── GOS-127 · LA IDENTIDAD DE LA EMPRESA QUE EMITE ─────────────────────────
+//
+// Primera viñeta del diseño corporativo que pidió el dueño:
+//
+// > «Entidad emisora con razón social, NIT, dirección, teléfono, régimen
+// >  tributario y resolución de la DIAN propia.»
+//
+// De las seis, `legal_entities` tenía TRES: razón social, NIT y dirección.
+// Faltaban teléfono, régimen tributario y resolución, que son justo las que
+// hacen falta para que un documento salga completo ante la DIAN.
+//
+// Y la segunda viñeta, la ZONA: «cada zona puede tener su puerto, su moneda de
+// trabajo y su juego de plantillas».
+//
+// LO QUE SE SIEMBRA Y LO QUE NO, Y ES LA DECISIÓN QUE IMPORTA
+//
+// La moneda de trabajo y la ciudad se derivan de la empresa del grupo —
+// `organizations.base_currency` y `country`— porque ya están dichas ahí y
+// duplicar el dato es cómo se consigue que las dos copias se desfasen.
+//
+// El TELÉFONO, el RÉGIMEN TRIBUTARIO y la RESOLUCIÓN DE LA DIAN quedan en NULO
+// a propósito. No los sé, y un membrete con un teléfono inventado o un régimen
+// equivocado es peor que uno incompleto: el incompleto se nota y se corrige, el
+// inventado se imprime y se manda al cliente. El sistema DICE qué falta —ver
+// `services/finance` y la pantalla de sedes— en vez de rellenarlo.
+for (const ddl of [
+  "ALTER TABLE legal_entities ADD COLUMN phone TEXT",
+  "ALTER TABLE legal_entities ADD COLUMN email TEXT",
+  "ALTER TABLE legal_entities ADD COLUMN city TEXT",
+  // El régimen tributario del emisor. En Colombia decide qué leyendas lleva la
+  // factura; en Brasil, el régimen de la nota fiscal.
+  "ALTER TABLE legal_entities ADD COLUMN tax_regime TEXT",
+  // La resolución de facturación propia. Es un texto y no una llave a
+  // `fe_resolutions` a propósito: esa tabla es de las resoluciones de la DIAN
+  // para Colombia, y una sede de Miami o de Brasil tiene su propio documento
+  // habilitante con otra forma. Lo que el membrete necesita es la línea que se
+  // imprime.
+  "ALTER TABLE legal_entities ADD COLUMN billing_authorization TEXT",
+  // ─── La zona ──────────────────────────────────────────────────────────────
+  "ALTER TABLE legal_entities ADD COLUMN zone_code TEXT",
+  "ALTER TABLE legal_entities ADD COLUMN port_code TEXT",
+  "ALTER TABLE legal_entities ADD COLUMN working_currency TEXT",
+]) safeAlter(ddl);
+
+// La siembra de la zona y la moneda va MÁS ABAJO, después de que las sedes
+// existan. Ver la nota en su sitio.
+
+
 // El nombre del proyecto, que es el «textos» más usado: va en la cabecera
 // porque encabeza el documento, no es una fila más de una lista.
 safeAlter("ALTER TABLE commercial_documents ADD COLUMN project_name TEXT");
+
+// ─── GOS-127 · EL MEMBRETE DEL DOCUMENTO EMITIDO NO CAMBIA ──────────────────
+//
+// Cuarta viñeta del diseño corporativo, y la que el dueño escribió con más
+// precisión:
+//
+// > «Lo emitido no cambia cuando cambia la plantilla. Es la misma regla que ya
+// >  rige en el tarifario portuario: toda liquidación guarda copia de la tarifa
+// >  con que se calculó. Si se rediseña el membrete, los documentos de hace un
+// >  año tienen que seguir viéndose como salieron.»
+//
+// Hoy el documento guarda `legal_entity_id` y el membrete se LEE de la sede en
+// el momento de imprimir. Así que corregir la dirección o el teléfono de una
+// sede reescribe el membrete de todas las facturas que esa sede emitió, incluidas
+// las de hace un año que el cliente ya tiene en PDF con otros datos.
+//
+// Y no es cosmética: la dirección y la resolución de facturación del emisor son
+// parte del documento ante la DIAN. Si lo guardado no coincide con lo que se
+// transmitió, el soporte de esa factura dice algo distinto de la factura.
+//
+// Así que al EMITIR se guarda la foto del membrete. En borrador no: un borrador
+// todavía se va a emitir con lo que la sede diga ese día.
+for (const ddl of [
+  "ALTER TABLE commercial_documents ADD COLUMN issuer_legal_name TEXT",
+  "ALTER TABLE commercial_documents ADD COLUMN issuer_tax_id TEXT",
+  "ALTER TABLE commercial_documents ADD COLUMN issuer_address TEXT",
+  "ALTER TABLE commercial_documents ADD COLUMN issuer_city TEXT",
+  "ALTER TABLE commercial_documents ADD COLUMN issuer_phone TEXT",
+  "ALTER TABLE commercial_documents ADD COLUMN issuer_email TEXT",
+  "ALTER TABLE commercial_documents ADD COLUMN issuer_tax_regime TEXT",
+  "ALTER TABLE commercial_documents ADD COLUMN issuer_billing_authorization TEXT",
+  "ALTER TABLE commercial_documents ADD COLUMN issuer_zone_code TEXT",
+]) safeAlter(ddl);
 
 // ─── GOS-96 · «ASÍ NO EMITIMOS FACTURA FINAL PARA LOS ANTICIPOS» ─────────────
 //
@@ -4141,6 +4222,43 @@ db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_orde
   if(rid){const a=fid("AUTORIDAD_ADMIN"),b=fid("AUTORIZACION_DECIDE");
           if(a) insRF.run(rid,a,"A"); if(b) insRF.run(rid,b,"B");}
 }
+
+
+// ─── GOS-127 · La zona y la moneda de cada sede, DESPUÉS de sembrarlas ──────
+//
+// Este bloque estaba junto a los ALTER de `legal_entities`, mil líneas más
+// arriba, y la siembra de las tres sedes ocurre ACÁ. Así que corría sobre una
+// tabla vacía y las dos columnas quedaban en nulo: lo vi al consultar las tres
+// sedes y encontrarlas sin zona ni moneda.
+//
+// Es la trampa de orden que este archivo documenta tres veces —«un archivo de
+// esquema que se carga antes no puede declarar la llave foránea»— cometida por
+// mí con una siembra en vez de una llave.
+//
+// La moneda y la ciudad se derivan de la empresa del grupo —`base_currency` y
+// `country`— porque ya están dichas ahí y duplicar el dato es cómo se consigue
+// que las dos copias se desfasen. Solo donde están en nulo: si alguien las
+// corrigió a mano, su valor manda.
+//
+// ALCANCE GLOBAL A PROPOSITO: es la siembra de la identidad de las sedes.
+// Acotarla sería circular —recorre las empresas— y corre una sola vez, sin
+// usuario que pregunte.
+try {
+  const sedes = db.prepare(`SELECT e.id, o.base_currency, o.country
+    FROM legal_entities e JOIN organizations o ON o.id = e.organization_id
+    WHERE e.working_currency IS NULL OR e.zone_code IS NULL`).all();
+  const fijar = db.prepare(`UPDATE legal_entities
+    SET working_currency = COALESCE(working_currency, ?),
+        zone_code = COALESCE(zone_code, ?)
+    WHERE id = ?`);
+  for (const sede of sedes) {
+    // La zona por omisión es el PAÍS de la empresa: es la única agrupación que
+    // el sistema sabe hoy, y el dueño habló de «empresa de zona». Si una
+    // empresa opera dos zonas, se corrige por la API y esto no lo vuelve a
+    // tocar.
+    fijar.run(sede.base_currency ?? null, sede.country ?? null, sede.id);
+  }
+} catch (_) { /* si falla, el arranque sigue: la identidad se completa por la API */ }
 
 // ─── La organización propia recibe todos los módulos ─────────────────────────
 //
