@@ -32,6 +32,55 @@ function encrypt(plaintext) {
   return iv.toString("base64") + "." + encrypted.toString("base64") + "." + tag.toString("base64");
 }
 
+// ─── GOS-148 · UN DATO QUE NO SE PUEDE DESCIFRAR LO DICE ────────────────────
+//
+// LO QUE MEDÍ
+//
+// Con la clave equivocada, `decrypt` devolvía EL TEXTO CIFRADO tal cual:
+//
+//   decrypt("nxfTnuPCzGavzuB0.nx+PNbFDwTcH…")
+//     ->   "nxfTnuPCzGavzuB0.nx+PNbFDwTcH…"
+//
+// Así que la pantalla del cliente mostraría su KYC como
+// `base64.base64.base64`, y la cédula escaneada llegaría al documento como un
+// churro. Nadie sabría POR QUÉ: el sistema se vería roto en vez de decir qué
+// pasó. Pasa con una clave rotada, una mal copiada o una restauración hecha
+// con la clave de otro ambiente.
+//
+// LAS DOS SALIDAS QUE NO TOMÉ, Y POR QUÉ
+//
+// LANZAR no: una lectura que revienta tumba la pantalla entera por un campo, y
+// la lista de clientes dejaría de cargar por un solo KYC ilegible.
+//
+// DEVOLVER VACÍO tampoco: «no hay dato» y «hay un dato que no puedo leer» son
+// cosas distintas, y confundirlas hace que alguien vuelva a capturar un KYC
+// que ya existe.
+//
+// LO QUE SÍ: un marcador legible, y el hecho ANOTADO. El dato cifrado sigue
+// intacto en la base —esto no borra nada— así que con la clave correcta vuelve
+// a leerse.
+//
+// EL VALOR SIN PUNTOS SE SIGUE DEVOLVIENDO TAL CUAL, y eso no cambia: son los
+// datos guardados ANTES de que existiera el cifrado, y son texto legítimo.
+const ILEGIBLE = "[dato cifrado: no se puede leer con la clave actual]";
+
+function pareceCifrado(valor) {
+  const p = String(valor).split(".");
+  if (p.length !== 3) return false;
+  // Las tres partes tienen que ser base64 de los tamaños que produce `encrypt`:
+  // un nombre con dos puntos —«Ltda. S.A.S. Bogotá»— tiene tres partes y NO es
+  // un cifrado. Sin esta comprobación, un dato legítimo quedaría marcado como
+  // ilegible, que es peor que el defecto.
+  const b64 = /^[A-Za-z0-9+/]+={0,2}$/;
+  if (!p.every(x => b64.test(x))) return false;
+  try {
+    return Buffer.from(p[0], "base64").length === IV_LENGTH
+        && Buffer.from(p[2], "base64").length === TAG_LENGTH;
+  } catch {
+    return false;
+  }
+}
+
 function decrypt(ciphertext) {
   if (!ciphertext) return ciphertext;
   if (!ciphertext.includes(".")) return ciphertext;
@@ -45,9 +94,36 @@ function decrypt(ciphertext) {
     const decipher = crypto.createDecipheriv(ALGORITHM, key, iv);
     decipher.setAuthTag(tag);
     return decipher.update(encrypted) + decipher.final("utf8");
-  } catch {
-    return ciphertext;
+  } catch (e) {
+    // Si NO tiene forma de cifrado, es un dato legítimo con puntos y se
+    // devuelve como siempre: «Transportes Ltda. S.A.S. Bogotá» no es un fallo.
+    if (!pareceCifrado(ciphertext)) return ciphertext;
+    anotarIlegible(e?.message);
+    return ILEGIBLE;
   }
+}
+
+// El hecho queda escrito UNA VEZ CADA DIEZ MINUTOS, no por fila.
+//
+// Una lista de doscientos clientes con la clave equivocada produciría
+// doscientas filas de bitácora por cada carga de pantalla, y una bitácora
+// inundada es una bitácora que nadie lee. Lo que importa es que el hecho
+// conste, no cuántas veces.
+let ultimoAviso = 0;
+function anotarIlegible(detalle) {
+  const ahora = Date.now();
+  if (ahora - ultimoAviso < 600000) return;
+  ultimoAviso = ahora;
+  try {
+    // Dentro de la función: `routes/_helpers` requiere la base, y este archivo
+    // lo cargan módulos que corren durante el arranque.
+    const { bitacora } = require("../routes/_helpers");
+    bitacora(null, { action: "PII_ILEGIBLE", entity: "pii",
+      details: { motivo: "La clave actual no descifra un dato guardado",
+                 detalle: detalle ?? null,
+                 nota: "El dato sigue intacto en la base: con la clave correcta " +
+                       "vuelve a leerse. Revise PII_ENCRYPTION_KEY." } });
+  } catch { /* la bitácora nunca detiene una lectura */ }
 }
 
 function isConfigured() {
@@ -95,4 +171,5 @@ function bloqueaSinCifrado(res, queDato = "datos personales") {
   return true;
 }
 
-module.exports = { encrypt, decrypt, isConfigured, bloqueaSinCifrado };
+module.exports = { encrypt, decrypt, isConfigured, bloqueaSinCifrado,
+                   ILEGIBLE, pareceCifrado };
