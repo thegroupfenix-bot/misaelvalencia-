@@ -3,7 +3,7 @@ const express = require("express");
 const router  = express.Router();
 const db      = require("../db/database");
 const consecutivo = require("../services/consecutivo");
-const { ipDeLaPeticion } = require("./_helpers");
+const { ipDeLaPeticion, topeLimite, corrimiento } = require("./_helpers");
 const { sendQuoteNotification } = require("../utils/email");
 const { authenticate }  = require("../middleware/auth");
 const { requireLevel }  = require("../middleware/rbac");
@@ -123,7 +123,19 @@ router.get("/leads", authenticate, verCotiz, (req, res) => {
     if (estado)    { q += " AND estado = ?";    params.push(estado); }
     if (form_type) { q += " AND form_type = ?"; params.push(form_type); }
     q += " ORDER BY created_at DESC LIMIT ? OFFSET ?";
-    params.push(Number(limit), Number(offset));
+    // ─── GOS-138 · `?limit=abc` devolvía 500 ───────────────────────────────
+    //
+    // `Number("abc")` da NaN, y better-sqlite3 rechaza NaN como parámetro, así
+    // que la consulta reventaba y el try/catch lo devolvía como «error interno»
+    // de algo que es un dato mal escrito: eso es 400, no 500.
+    //
+    // Es el defecto 20 de la auditoría —cerrado en nueve endpoints— y este
+    // quedó fuera porque el arnés compartido NO MONTABA esta ruta. Lo encontró
+    // la prueba de límites el primer día que la montó, sin tocar la prueba.
+    //
+    // `topeLimite` y `corrimiento` ya existían en `routes/_helpers.js`: no hay
+    // regla nueva, había una ruta que no las usaba.
+    params.push(topeLimite(limit), corrimiento(offset));
     return res.json({ ok: true, leads: db.prepare(q).all(...params) });
   } catch (e) {
     console.error("[GET /cotizacion/leads]", e.message);
