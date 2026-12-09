@@ -313,11 +313,21 @@ resuelto— y aquí lo cometí yo, en el documento que usted lee para decidir.
    taxonomía fiscal al negocio, y cada nombre que yo pusiera parecería oficial.
    Si quiere una lista cerrada, dígame los nombres y la cierro.
 
-2. La **salida hacia el programa contable** — y esta **sí necesita una cosa
-   suya**, aunque no sea una decisión: **qué programa es y qué formato acepta.**
-   Su respuesta 1 nombró Siigo. Construir un archivo de importación sin su
-   especificación es adivinar, y un archivo que el programa contable rechaza no
-   sirve de nada. Dígame el programa y, si lo tiene, un archivo de ejemplo.
+2. La **salida hacia el programa contable**, y acá hay que separar dos cosas:
+
+   **HECHA la mitad que no depende de usted (GOS-153).** Hay un extracto en CSV
+   de **ventas** y de **compras**, por periodo, acotado a su empresa, con las
+   columnas nombradas en claro y descargable desde la pantalla de facturación.
+   Su contador lo puede abrir hoy. Cada fila es un **documento con sus
+   importes**, y el propio archivo dice que **no es un asiento contable**: GOS no
+   tiene plan de cuentas y no me corresponde inventarle uno.
+
+   **FALTA el mapeo, y necesita un dato suyo** —no una decisión—: **qué programa
+   es y qué formato acepta.** Su respuesta 1 nombró Siigo. Qué columna del
+   extracto corresponde a qué campo del programa no lo puedo adivinar, y un
+   archivo que el programa rechaza no sirve de nada. Con el formato, o con un
+   archivo de ejemplo de los que ese programa importa, el mapeo es trabajo de un
+   rato sobre el extracto que ya existe.
 
 ---
 

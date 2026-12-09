@@ -294,6 +294,8 @@ app.use("/credentials", require("./routes/credentials"));
 // GOS-66 · El acta de recibo: cuánto llegó, quién lo recibió y dónde. De la
 // diferencia contra lo despachado sale la novedad, por la vía que ya existe.
 app.use("/receptions", require("./routes/receptions"));
+// GOS-153 · El extracto para el programa contable (respuesta C6 del dueño).
+app.use("/extracto-contable", require("./routes/extracto-contable"));
 // GOS-123 · La remisión: el documento que viaja CON la carga.
 app.use("/remissions", require("./routes/remissions"));
 // GOS-67 · Órdenes de servicio: el compromiso de contratar un servicio, con su

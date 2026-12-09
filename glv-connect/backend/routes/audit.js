@@ -8,6 +8,7 @@ const tenant = require("../services/tenantScope");
 // GOS-142 · El escritor único de la bitácora y el reloj de la operación.
 const { bitacora } = require("./_helpers");
 const fecha = require("../utils/fechaLocal");
+const csv = require("../utils/csv");
 
 const router = express.Router();
 // Minimum level: AUDIT (55). Covers AUDIT, COMPLIANCE, ACCOUNTING, TREASURY, CFO, directors, admins.
@@ -153,23 +154,15 @@ router.get("/", (req, res) => {
 //     rastro completo, y sin esta línea sería la única que no deja rastro.
 const MAX_EXPORT = 50000;
 
-// ─── Las comillas, los saltos de línea y el riesgo de la hoja de cálculo ────
+// ─── GOS-153 · EL ESCAPE SE MUDÓ A `utils/csv.js` ───────────────────────────
 //
-// `details` guarda JSON, así que trae comas y comillas: sin escapar, el archivo
-// se desalinea y las columnas dejan de corresponder a sus encabezados.
+// Estaba acá, escrito para esta exportación. Al construir el extracto contable
+// hizo falta el mismo escape, y copiarlo habría dejado la segunda copia sin las
+// dos piezas que nadie recuerda: el entrecomillado que impide que un dato con
+// comas desalinee el archivo, y el apóstrofo que impide que Excel EJECUTE una
+// celda que empieza con `=`.
 //
-// Y una celda que empieza con `=`, `+`, `-` o `@` la EJECUTA Excel al abrir el
-// archivo. Un `action` o un `details` con esa forma convierte la bitácora en un
-// vector de ejecución en la máquina del auditor. Se le antepone un apóstrofo,
-// que es lo que la hoja de cálculo entiende como «esto es texto»; el dato no se
-// altera —el apóstrofo no es parte del valor— y queda dicho en el encabezado.
-function celdaCsv(valor) {
-  if (valor === null || valor === undefined) return "";
-  let t = String(valor);
-  if (/^[=+\-@\t\r]/.test(t)) t = `'${t}`;
-  return `"${t.replace(/"/g, '""')}"`;
-}
-
+// El motivo completo de cada una está en ese archivo.
 const COLUMNAS = ["id", "ts", "username", "user_id", "action", "entity", "entity_id",
                   "doc_id", "client_id", "ip", "organization_id", "details"];
 
@@ -192,14 +185,12 @@ router.get("/export.csv", exportarAuditoria, (req, res) => {
     const truncado = filas.length > MAX_EXPORT;
     const salida = truncado ? filas.slice(0, MAX_EXPORT) : filas;
 
-    const lineas = [COLUMNAS.join(",")];
-    for (const f of salida) lineas.push(COLUMNAS.map(c => celdaCsv(f[c])).join(","));
-    if (truncado) {
-      lineas.push(celdaCsv(
-        `AVISO: la exportación se detuvo en ${MAX_EXPORT} filas y HAY MÁS. ` +
-        `Acote el rango con los parámetros from y to y vuelva a exportar: este ` +
-        `archivo NO es el rastro completo.`));
-    }
+    const contenido = csv.archivo(COLUMNAS, salida, {
+      aviso: truncado
+        ? `AVISO: la exportación se detuvo en ${MAX_EXPORT} filas y HAY MÁS. ` +
+          `Acote el rango con los parámetros from y to y vuelva a exportar: ` +
+          `este archivo NO es el rastro completo.`
+        : null });
 
     // La exportación se audita. Queda ANTES de enviar el archivo: si el envío
     // falla a mitad, el intento ya está registrado, que es el lado correcto del
@@ -214,12 +205,8 @@ router.get("/export.csv", exportarAuditoria, (req, res) => {
         username: req.query.username ?? null, action: req.query.action ?? null,
         from: req.query.from ?? null, to: req.query.to ?? null } } });
 
-    const nombre = `auditoria-${fecha.hoy()}.csv`;
-    res.setHeader("Content-Type", "text/csv; charset=utf-8");
-    res.setHeader("Content-Disposition", `attachment; filename="${nombre}"`);
-    // El BOM para que Excel reconozca UTF-8: sin él, los nombres con tilde
-    // salen partidos y un auditor ve «Rodrï¿½guez» en el rastro.
-    res.send("\uFEFF" + lineas.join("\r\n") + "\r\n");
+    csv.cabeceras(res, `auditoria-${fecha.hoy()}.csv`);
+    res.send(contenido);
   } catch (e) {
     console.error("[audit/export] error:", e.message);
     res.status(500).json({ error: "Error interno" });

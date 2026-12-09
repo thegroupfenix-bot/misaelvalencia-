@@ -72,6 +72,7 @@ const MOUNTS = {
   "/operation-terms":      "operation-terms",
   "/purchase-support":     "purchase-support",
   "/receptions":           "receptions",
+  "/extracto-contable":    "extracto-contable",
   // GOS-123 · La remisión. Montada acá desde el primer día: una ruta que no
   // está en ningún arnés es una ruta que solo prueba el usuario.
   "/remissions":           "remissions",
