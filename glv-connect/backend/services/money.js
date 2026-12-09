@@ -35,6 +35,26 @@
 // siempre es lo mismo: el peso colombiano se calcula con dos decimales porque
 // un precio por kilo los necesita, pero se factura y se muestra sin centavos,
 // porque en Colombia no circulan.
+//
+// ─── GOS-155 · QUIÉN LEE `displayExponent`, PORQUE CASI LA BORRO ────────────
+//
+// La lee `format()` de este mismo archivo, como valor por omisión de su opción
+// `decimals`. De ahí la consumen los dos mensajes de `services/authority.js`
+// que nombran un techo de dinero.
+//
+// Lo escribo porque fui a quitarla creyéndola configuración muerta: busqué
+// `displayExponent` con grep y solo la vi en esta tabla y en dos comentarios.
+// La lectura real está DESESTRUCTURADA —`decimals = info.displayExponent`— y un
+// grep del nombre de la clave no la encuentra en esa forma.
+//
+// Me frenó la prueba «el peso colombiano calcula con dos decimales y se muestra
+// sin centavos», que existía justamente para esto. Sin ella habría borrado una
+// conducta viva con un commit que decía estar limpiando algo muerto.
+//
+// Y para que quede dicho: la PANTALLA no pasa por acá. `fmtMoneda` del frontend
+// pone dos decimales siempre —la respuesta 13 del dueño—, así que un importe en
+// pesos se ve con centavos en las tablas y sin centavos en esos dos mensajes de
+// autoridad. Las dos cosas son a propósito y ahora están escritas.
 
 const CURRENCIES = {
   USD: { exponent: 2, displayExponent: 2, symbol: "US$", name: "Dólar estadounidense" },

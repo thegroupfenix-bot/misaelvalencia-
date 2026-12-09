@@ -247,8 +247,23 @@ preguntas:
 
 ### C2. ¿El redondeo va por línea o al final?
 
-Su respuesta 13 fijó **dos decimales siempre**, y eso ya está aplicado. Lo que
-queda es dónde se redondea: si cada línea de la factura se redondea a dos
+Su respuesta 13 fijó **dos decimales siempre**. Lo verifiqué en vez de repetirlo
+—GOS-155— y conviene que lo lea con precisión, porque son tres cosas distintas:
+
+- **El cálculo** va con seis decimales internos y redondea **una sola vez al
+  final**, que es más preciso que guardar dos decimales extra y es lo que evita
+  la pérdida que a usted le preocupaba.
+- **El almacenamiento** usa la unidad menor de cada moneda: dos decimales para
+  el peso y el dólar.
+- **La pantalla** muestra **dos decimales siempre**, con el motivo escrito en el
+  código: un importe sin centavos invita a pensar que es redondo cuando no lo
+  es.
+
+La única excepción, y es deliberada: **dos mensajes** del módulo de autoridad
+—los que nombran un techo de dinero— muestran los pesos **sin centavos**, porque
+así se lee un tope en Colombia. Nada más en el sistema lo hace.
+
+Lo que queda es dónde se redondea: si cada línea de la factura se redondea a dos
 decimales y después se suman, o se suma con toda la precisión y se redondea una
 sola vez. En una factura de treinta líneas la diferencia son centavos; en treinta
 mil toneladas, no.
