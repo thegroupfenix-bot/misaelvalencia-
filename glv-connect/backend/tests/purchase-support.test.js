@@ -589,9 +589,18 @@ test("se puede calcular el total sin gastar un consecutivo", async () => {
 // «Poder tener la opción de cargar archivos en PDF o JPG de recibos de campo o
 // facturas de terceros.»
 
+// GOS-125 · El contenido es un JPEG DE VERDAD —firma FF D8 FF— y no el texto
+// «contenido-del-recibo». Desde que el tipo se verifica por CONTENIDO, un texto
+// enviado como `image/jpeg` se rechaza con 400, y esta prueba quiere llegar al
+// 503 del almacenamiento: estaba midiendo con un archivo que ningún celular
+// produce.
+const JPEG_DE_VERDAD = new Uint8Array([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10,
+  0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01,
+  0x00, 0x00, 0xFF, 0xD9]);
+
 async function adjuntar(docId, user, { nombre = "recibo.jpg", tipo = "image/jpeg",
                                        kind = "RECIBO_CAMPO",
-                                       contenido = "contenido-del-recibo" } = {}) {
+                                       contenido = JPEG_DE_VERDAD } = {}) {
   const fd = new FormData();
   fd.append("file", new Blob([contenido], { type: tipo }), nombre);
   fd.append("kind", kind);

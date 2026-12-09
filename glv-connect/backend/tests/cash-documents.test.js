@@ -580,8 +580,21 @@ test("la organización sale del usuario y no del cuerpo", async () => {
 // Copiarlo habría sido la octava regla duplicada de este sistema, y en las siete
 // anteriores siempre se quedó una copia sin el arreglo.
 
+// GOS-125 · El contenido es un JPEG DE VERDAD —su firma son los bytes
+// FF D8 FF— y no la palabra «foto». Desde que el tipo se verifica por
+// CONTENIDO y no por lo que declara el navegador, un texto enviado como
+// `image/jpeg` se rechaza con 400, y esta prueba quiere llegar al 503 del
+// almacenamiento: estaba midiendo con un archivo que ningún celular produce.
+//
+// Es la sexta vez en esta sesión que el arnés resulta menos realista que el
+// sistema, y la primera en que lo descubre un guardia nuevo en vez de una
+// prueba en rojo por otra causa.
+const JPEG_DE_VERDAD = new Uint8Array([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10,
+  0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01,
+  0x00, 0x00, 0xFF, 0xD9]);
 async function adjuntar(docId, user, { nombre = "recibo.jpg", tipo = "image/jpeg",
-                                       kind = "RECIBO", contenido = "foto" } = {}) {
+                                       kind = "RECIBO",
+                                       contenido = JPEG_DE_VERDAD } = {}) {
   const fd = new FormData();
   fd.append("file", new Blob([contenido], { type: tipo }), nombre);
   fd.append("kind", kind);

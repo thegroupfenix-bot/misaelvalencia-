@@ -100,6 +100,66 @@ function recibirArchivo(req, res, next) {
   });
 }
 
+// ─── GOS-125 · EL TIPO SE VERIFICA POR CONTENIDO, NO POR LO QUE DIGA NADIE ──
+//
+// Esto lo pedía el propio inventario de soportes —«tipo verificado por
+// contenido, no por extensión: un .pdf puede ser cualquier cosa; se comprueban
+// los bytes iniciales»— y NO estaba hecho. Yo marqué la fila como «tipo
+// verificado» en el informe del ciclo anterior, y era mi palabra contra el
+// código: el filtro comprobaba `file.mimetype`, que lo declara el NAVEGADOR, y
+// la extensión del nombre, que la escribe quien sube.
+//
+// Las dos son afirmaciones del cliente. Un ejecutable renombrado a `.pdf` y
+// enviado como `application/pdf` pasaba las dos y quedaba guardado como soporte
+// contable de un gasto.
+//
+// Los bytes iniciales no los declara nadie: son el archivo. Se comprueban DESPUÉS
+// del filtro de multer —ahí ya está el buffer completo en memoria— y no en
+// `fileFilter`, que corre antes de tener los bytes.
+//
+// POR QUÉ ESTA LISTA Y NO UNA LIBRERÍA
+//
+// Son cinco formatos y sus firmas son estables desde hace veinte años. Una
+// dependencia para esto trae su propia superficie de actualización y de
+// seguridad a cambio de ahorrar quince líneas que no van a cambiar.
+const FIRMAS = [
+  { mime: "application/pdf", prueba: (b) => b.subarray(0, 4).toString("latin1") === "%PDF" },
+  // JPEG: FF D8 FF. Cubre JFIF, Exif y los de cámara de celular.
+  { mime: "image/jpeg", prueba: (b) => b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF },
+  { mime: "image/png",
+    prueba: (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])) },
+  // WEBP es un contenedor RIFF: "RIFF" + 4 bytes de tamaño + "WEBP".
+  { mime: "image/webp",
+    prueba: (b) => b.subarray(0, 4).toString("latin1") === "RIFF" &&
+                   b.subarray(8, 12).toString("latin1") === "WEBP" },
+  // HEIC es ISO-BMFF: los bytes 4..8 son "ftyp" y la marca que sigue dice el
+  // sabor. Se aceptan los que produce un iPhone.
+  { mime: "image/heic",
+    prueba: (b) => b.subarray(4, 8).toString("latin1") === "ftyp" &&
+                   ["heic", "heix", "hevc", "mif1", "msf1"]
+                     .includes(b.subarray(8, 12).toString("latin1")) },
+];
+
+// Devuelve el tipo que el CONTENIDO dice ser, o null si no es ninguno de los
+// admitidos.
+function tipoPorContenido(buffer) {
+  if (!buffer || buffer.length < 12) return null;
+  for (const f of FIRMAS) {
+    try { if (f.prueba(buffer)) return f.mime; } catch { /* buffer corto */ }
+  }
+  return null;
+}
+
+// Cuántos adjuntos admite un documento. El inventario lo pedía —«tamaño máximo
+// y conteo máximo por documento, o un teléfono con la cámara en máxima
+// resolución llena el disco en una semana»— y faltaba el conteo.
+//
+// Veinte es el número con el que un soporte legítimo no se topa nunca: un gasto
+// con veinte fotos distintas no es un gasto, es un álbum. No es un tope de
+// negocio: es el que evita que un dedo pegado en el botón llene el
+// almacenamiento.
+const MAX_ADJUNTOS_POR_DOCUMENTO = 20;
+
 // Monta `POST <ruta>/:id/attachments` sobre un router.
 //
 //   tabla          la tabla de adjuntos: `dsc_attachments`, `cj_attachments`
@@ -134,6 +194,28 @@ function montarAdjuntos(router, {
       if (!KINDS.has(kind)) {
         return res.status(400).json({ ok: false, error: "TIPO_DE_ADJUNTO_INVALIDO",
           valid: [...KINDS] });
+      }
+
+      // ─── El tipo, por CONTENIDO ─────────────────────────────────────────
+      const tipoReal = tipoPorContenido(req.file.buffer);
+      if (!tipoReal) {
+        return res.status(400).json({ ok: false, error: "CONTENIDO_NO_ES_UN_SOPORTE",
+          declarado: req.file.mimetype,
+          detail: `El archivo dice ser ${req.file.mimetype}, y su contenido no ` +
+                  `es un PDF ni una foto. El tipo que declara el navegador y la ` +
+                  `extensión del nombre los escribe quien sube: lo que se ` +
+                  `comprueba son los bytes del archivo.` });
+      }
+
+      // Y el conteo por documento, antes de subir nada.
+      const cuantos = db.prepare(
+        `SELECT COUNT(*) n FROM ${tabla} WHERE document_id = ?`).get(d.id).n;
+      if (cuantos >= MAX_ADJUNTOS_POR_DOCUMENTO) {
+        return res.status(400).json({ ok: false, error: "DEMASIADOS_ADJUNTOS",
+          maximo: MAX_ADJUNTOS_POR_DOCUMENTO, actuales: cuantos,
+          detail: `Este documento ya tiene ${cuantos} adjuntos, que es el ` +
+                  `máximo. Un soporte con veinte archivos distintos no es un ` +
+                  `soporte: revise si está subiendo lo mismo varias veces.` });
       }
 
       // La huella del ARCHIVO, no del documento. Sirve para demostrar que el
@@ -173,7 +255,10 @@ function montarAdjuntos(router, {
 
       let ref;
       try {
-        const subida = await r2.uploadObject(clave, req.file.buffer, req.file.mimetype);
+        // Se sube con el tipo REAL y no con el declarado: si se guardara el
+        // declarado, el almacenamiento serviría el archivo como lo que dijo
+        // quien lo subió, que es justo lo que no se cree.
+        const subida = await r2.uploadObject(clave, req.file.buffer, tipoReal);
         ref = subida?.key || subida?.url || clave;
       } catch (e) {
         return res.status(502).json({ ok: false, error: "ALMACENAMIENTO_FALLO",
@@ -190,7 +275,7 @@ function montarAdjuntos(router, {
         SELECT doc.id, ?, ?, ?, ?, ?, ?, ?
           FROM ${tablaPadre} doc
          WHERE doc.id = ? AND (? = 1 OR doc.organization_id IS ?)`)
-        .run(kind, nombre, req.file.mimetype, req.file.size, ref, sha,
+        .run(kind, nombre, tipoReal, req.file.size, ref, sha,
              req.user?.id ?? null, d.id,
              alcance.crossOrg ? 1 : 0, alcance.organizationId ?? null);
 
@@ -205,4 +290,5 @@ function montarAdjuntos(router, {
     }));
 }
 
-module.exports = { montarAdjuntos, MIMES_ADJUNTO, EXT_BLOQUEADAS, subir };
+module.exports = { montarAdjuntos, MIMES_ADJUNTO, EXT_BLOQUEADAS, subir,
+                   tipoPorContenido, MAX_ADJUNTOS_POR_DOCUMENTO };

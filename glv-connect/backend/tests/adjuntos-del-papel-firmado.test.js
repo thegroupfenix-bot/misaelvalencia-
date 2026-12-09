@@ -159,6 +159,72 @@ for (const [que, ruta, kind] of [
   });
 }
 
+// ─── GOS-125 · EL TIPO, POR CONTENIDO Y NO POR LO QUE DIGA NADIE ───────────
+//
+// El inventario de soportes lo pedía —«tipo verificado por contenido, no por
+// extensión: un .pdf puede ser cualquier cosa»— y NO estaba hecho. Yo marqué la
+// fila como «tipo verificado» en el informe anterior, y era mi palabra contra
+// el código: el filtro comprobaba el tipo que declara el NAVEGADOR y la
+// extensión del nombre. Las dos las escribe quien sube.
+
+test("un ejecutable renombrado a .pdf y declarado PDF se rechaza", async () => {
+  // El caso completo: extensión correcta, tipo declarado correcto, contenido
+  // de ejecutable. Antes pasaba las dos comprobaciones y quedaba guardado como
+  // soporte contable de un gasto.
+  const r = await subir(`/remissions/${remisionId}/attachments`,
+    { token: ADMIN.token, kind: "REMISION_FIRMADA", nombre: "recibo.pdf",
+      tipo: "application/pdf", contenido: "MZ\u0090\u0000 ejecutable disfrazado" });
+  assert.equal(r.status, 400, JSON.stringify(r.body));
+  assert.equal(r.body.error, "CONTENIDO_NO_ES_UN_SOPORTE");
+  assert.match(r.body.detail, /bytes del archivo/);
+});
+
+test("el PDF de verdad pasa la comprobación de contenido", async () => {
+  // La otra mitad: si el guardia rechazara también lo legítimo, nadie podría
+  // adjuntar nada. Llega al 503 del almacenamiento, que es pasar el contenido.
+  const r = await subir(`/remissions/${remisionId}/attachments`,
+    { token: ADMIN.token, kind: "REMISION_FIRMADA", nombre: "firmado.pdf",
+      tipo: "application/pdf", contenido: "%PDF-1.4 esto sí es un pdf" });
+  assert.equal(r.status, 503, JSON.stringify(r.body));
+  assert.equal(r.body.error, "ALMACENAMIENTO_NO_CONFIGURADO");
+});
+
+test("las firmas de los cinco formatos admitidos se reconocen", () => {
+  // Se prueba la función directamente además del endpoint: por HTTP no se
+  // puede mandar un HEIC de verdad sin traer un archivo binario al repositorio,
+  // y las firmas son lo que decide.
+  const { tipoPorContenido } = require("../routes/_adjuntos");
+  const relleno = Buffer.alloc(16);
+  const casos = [
+    ["application/pdf", Buffer.concat([Buffer.from("%PDF-1.7"), relleno])],
+    ["image/jpeg", Buffer.concat([Buffer.from([0xFF, 0xD8, 0xFF, 0xE0]), relleno])],
+    ["image/png", Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), relleno])],
+    ["image/webp", Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4),
+                                  Buffer.from("WEBP"), relleno])],
+    ["image/heic", Buffer.concat([Buffer.alloc(4), Buffer.from("ftyp"),
+                                  Buffer.from("heic"), relleno])],
+  ];
+  for (const [esperado, buffer] of casos) {
+    assert.equal(tipoPorContenido(buffer), esperado);
+  }
+  // Y lo que no es ninguno de los cinco.
+  assert.equal(tipoPorContenido(Buffer.concat([Buffer.from("MZ"), relleno])), null);
+  assert.equal(tipoPorContenido(Buffer.from("corto")), null,
+    "un archivo más corto que la firma más larga no se puede identificar");
+});
+
+test("el conteo de adjuntos por documento tiene tope", () => {
+  // El inventario lo pedía —«tamaño máximo y conteo máximo por documento, o un
+  // teléfono con la cámara en máxima resolución llena el disco en una semana»—
+  // y faltaba el conteo. No se puede probar por HTTP sin almacenamiento, así
+  // que se comprueba que el tope exista y sea un número de verdad.
+  const { MAX_ADJUNTOS_POR_DOCUMENTO } = require("../routes/_adjuntos");
+  assert.ok(Number.isInteger(MAX_ADJUNTOS_POR_DOCUMENTO) &&
+            MAX_ADJUNTOS_POR_DOCUMENTO > 0 && MAX_ADJUNTOS_POR_DOCUMENTO <= 50,
+    `el tope es ${MAX_ADJUNTOS_POR_DOCUMENTO}: un tope enorme no es un tope`);
+});
+
 // ─── El documento tiene que existir Y ser de la empresa ─────────────────────
 
 test("no se adjunta a un documento que no existe", async () => {

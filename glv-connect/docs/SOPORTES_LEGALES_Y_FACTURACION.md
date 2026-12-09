@@ -514,7 +514,7 @@ sedes de la proforma.
 | 1 | Documento soporte en adquisiciones a no obligados | sin él la compra de ganado no es deducible | **hecho** · `services/purchaseSupport.js`, 8 rutas | 24 |
 | 2 | Nota crédito y nota débito electrónicas | sin ellas una factura emitida no se corrige | **hecho** · las dos, con referencia obligatoria, motivo, exigencia de documento aceptado y tope acumulado en la crédito | 20 |
 | 3 | Motor de documentos con plantillas por entidad y zona | es la base de todo lo demás | **parcial** · `doc_templates` existe con 14 plantillas, copias, áreas, retención y firmantes; lo que NO hay es diseño corporativo por empresa —`legal_entities` no tiene logo ni colores— ni variante por zona | 32 |
-| 4 | Adjuntos con huella, tipo verificado y auditoría | lo pidió explícitamente | **hecho en los cuatro documentos que se firman** (GOS-124) · documento soporte, caja menor, remisión y acta, con huella SHA-256, tipo verificado, rechazo de ejecutables, doble clic y alcance por empresa, todo en un ayudante compartido | 16 |
+| 4 | Adjuntos con huella, tipo verificado y auditoría | lo pidió explícitamente | **hecho** (GOS-124/125) · los cuatro documentos que se firman, con huella SHA-256, tipo verificado **por los bytes del archivo**, tope por documento, rechazo de ejecutables, doble clic y alcance por empresa, en un ayudante compartido | 16 |
 | 5 | Recibo de caja y comprobante de egreso | el dinero entra y sale documentado | **hecho** · `services/cashDocuments.js`, 17 rutas, los cuatro soportes | 14 |
 | 6 | Remisión y acta de recibo | es la defensa en un reclamo de peso o calidad | **hecho** · acta (`services/receptions.js`) y remisión (`services/remissions.js`, GOS-123), con el acta comparando contra la remisión | 12 |
 | 7 | Orden de servicio | compras tiene orden de compra; los servicios no | **hecho** · `services/serviceOrders.js`, 11 rutas | 10 |
@@ -643,3 +643,40 @@ puede teclear mal es un campo que no debería pedirse si el dato ya existe.**
 no *detectada ese día*. Un daño interno hallado el mismo día no es notorio.
 Derivarlo en silencio sería decidir una calificación jurídica por cuenta propia,
 y equivocarse cuesta el derecho a reclamar.
+
+---
+
+## GOS-125 · Corrección a mi propio informe del ciclo anterior
+
+En GOS-124 marqué la fila 4 como «tipo verificado» y **era mi palabra contra el
+código**. El filtro comprobaba dos cosas:
+
+- `file.mimetype`, que **lo declara el navegador**;
+- la extensión del nombre, que **la escribe quien sube**.
+
+Las dos son afirmaciones del cliente. Un ejecutable renombrado a `.pdf` y
+enviado como `application/pdf` pasaba las dos y quedaba guardado como soporte
+contable de un gasto. Lo medí y lo reproduje.
+
+El propio inventario lo pedía con esas palabras —«tipo verificado por contenido,
+no por extensión: un `.pdf` puede ser cualquier cosa; se comprueban los bytes
+iniciales»— y yo lo di por hecho sin comprobarlo.
+
+**Ahora el tipo lo dice el archivo**: la firma de los bytes iniciales de los
+cinco formatos admitidos (PDF, JPEG, PNG, WEBP, HEIC). Y lo que se guarda en la
+tabla y en el almacenamiento es el tipo **real**, no el declarado: guardar el
+declarado haría que el almacenamiento sirviera el archivo como lo que dijo quien
+lo subió, que es justo lo que no se cree.
+
+También faltaba el **conteo máximo por documento**, que el inventario pedía en
+la misma línea que el tamaño. Veinte: un soporte con veinte archivos distintos no
+es un soporte.
+
+### Lo que queda de la fila 4, dicho sin adornos
+
+- **«No se borra, se anula»**: hoy no hay ningún endpoint que borre un adjunto,
+  así que no hay nada que anular. Es un hueco pendiente, no una decisión: el día
+  que haga falta quitar un adjunto, el camino es marcarlo anulado con motivo.
+- **«Qué se hace cuando el soporte contradice el documento»**: depende de un
+  umbral, y un umbral sin decidir es ruido. Es el mismo defecto 37, pendiente de
+  decisión del dueño.
