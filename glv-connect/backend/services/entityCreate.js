@@ -57,8 +57,30 @@ const fecha = require("../utils/fechaLocal");
 // prefijo)— y se conserva: cambiarlo tocaría todos sus llamadores por un
 // beneficio nulo, y un cambio así es cómo se cuela un defecto en un commit que
 // solo pretendía ordenar.
-function nextCode(tabla, columna, prefijo) {
-  return consecutivo.porPrefijoYAnio(prefijo, tabla, columna, 5);
+//
+// GOS-129 · `empresa` es OPCIONAL y el llamador la pasa, porque es quien sabe
+// si SU tabla puede contar por empresa. Tres formas:
+//
+//   nextCode(t, c, p)                      -> serie compartida, como estaba
+//   nextCode(t, c, p, { organizationId })  -> la tabla tiene la columna
+//   nextCode(t, c, p, { organizationId, padre, fk })
+//                                          -> la empresa la responde el padre
+//
+// No se resuelve acá adentro con `organizacionDeUsuario(userId)` para todas:
+// de las siete tablas que usan esta función, tres tienen `organization_id`,
+// una la hereda de un padre NOT NULL y tres no tienen ninguna de las dos. Una
+// sola forma automática le pondría a esas tres un filtro sobre una columna que
+// no existe y el alta reventaría —es exactamente lo que pasó con
+// `client_deliveries` en GOS-128—.
+function nextCode(tabla, columna, prefijo, empresa = null) {
+  if (!empresa || empresa.organizationId == null) {
+    return consecutivo.porPrefijoYAnio(prefijo, tabla, columna, 5);
+  }
+  if (empresa.padre) {
+    return consecutivo.porEmpresaDelPadre(prefijo, tabla, columna, 5, empresa);
+  }
+  return consecutivo.porPrefijoYAnio(prefijo, tabla, columna, 5,
+    { organizationId: empresa.organizationId });
 }
 
 // ─── Inserción que respeta los valores por omisión ───────────────────────────
@@ -161,7 +183,8 @@ function createDispatch(b = {}, userId = null) {
     if (e) return e;
   }
 
-  const code = b.dispatch_code || nextCode("ct_dispatches", "dispatch_code", "DSP");
+  const code = b.dispatch_code || nextCode("ct_dispatches", "dispatch_code", "DSP",
+    { organizationId: organizacionDeUsuario(userId) });
   // ALCANCE GLOBAL A PROPOSITO: el consecutivo de un despacho es único en todo
   // el sistema, no por empresa. Acotar esta comprobación permitiría que dos
   // empresas del grupo tuvieran el MISMO dispatch_code, y ese código es el
@@ -444,7 +467,8 @@ function createAdvance(b = {}, userId = null) {
     despachoVerificado = d.id;
   }
 
-  const code = nextCode("ct_advances", "advance_code", "ANT");
+  const code = nextCode("ct_advances", "advance_code", "ANT",
+    { organizationId: organizacionDeUsuario(userId) });
   const info = insertar("ct_advances", {
     advance_code: code, dispatch_id: despachoVerificado, carrier_id: b.carrier_id,
     carrier_name: b.carrier_name, freight_value: b.freight_value,
@@ -661,7 +685,13 @@ function createIssue(b = {}, userId = null) {
     detectedPlace: b.detected_place,
   });
 
-  const code = nextCode("ct_delivery_issues", "issue_code", "NOV");
+  // `ct_delivery_issues` NO tiene `organization_id` a propósito —su
+  // `dispatch_id` es NOT NULL, así que la empresa de la novedad es la de su
+  // despacho y duplicarla serían dos copias del mismo hecho—, así que la
+  // serie se cuenta preguntándole al padre.
+  const code = nextCode("ct_delivery_issues", "issue_code", "NOV",
+    { organizationId: organizacionDeUsuario(userId),
+      padre: "ct_dispatches", fk: "dispatch_id" });
   const info = insertar("ct_delivery_issues", {
     issue_code: code, dispatch_id: b.dispatch_id, issue_type: b.issue_type,
     notorious: b.notorious ? 1 : 0, detected_at: b.detected_at,
@@ -815,7 +845,8 @@ function createLot(b = {}, userId = null) {
              detail: "La cuarentena no puede terminar antes de empezar." };
   }
 
-  const code = b.lot_code || nextCode("animal_lots", "lot_code", "LOT");
+  const code = b.lot_code || nextCode("animal_lots", "lot_code", "LOT",
+    { organizationId: organizacionDeUsuario(userId) });
   // ALCANCE GLOBAL A PROPOSITO: `lot_code` tiene UNIQUE a nivel de tabla, así
   // que «¿ya existe este código?» es una pregunta global por construcción.
   // Acotarla por empresa haría que un código de otra empresa no se encontrara

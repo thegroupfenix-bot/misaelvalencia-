@@ -204,6 +204,99 @@ test("GOS-128 · el permiso de trabajo y la liquidación también", () => {
   assert.equal(liquidacion(us), "LIQ-GLVUS-2026-0001");
 });
 
+test("GOS-129 · el dictamen veterinario separa la serie por empresa", () => {
+  const co = ORG("GLV"), us = ORG("GLVUS");
+  // Las columnas obligatorias se llenan de verdad: un arnés que inserta menos
+  // de lo que el esquema exige no prueba el camino que recorre el sistema. Es
+  // el defecto que este repositorio ya pagó seis veces.
+  const lote = (codigo, org) => db.prepare(`INSERT INTO animal_lots
+    (lot_code, species_code, head_count, organization_id, created_by)
+    VALUES (?,'BOV',120,?,?)`)
+    .run(codigo, org, CO.id).lastInsertRowid;
+  const loteCo = lote("LOT-CONS-CO", co), loteUs = lote("LOT-CONS-US", us);
+
+  const siguiente = (org) => consecutivo.porPrefijoYAnio(
+    "INS", "vet_inspections", "inspection_code", 5, { organizationId: org });
+  const dictamen = (codigo, lot, org) => db.prepare(`INSERT INTO vet_inspections
+    (inspection_code, lot_id, organization_id) VALUES (?,?,?)`).run(codigo, lot, org);
+
+  dictamen(siguiente(co), loteCo, co);
+  assert.equal(siguiente(us), "INS-GLVUS-2026-00001",
+    "Miami NO continúa la serie de Colombia");
+  dictamen(siguiente(us), loteUs, us);
+  assert.equal(siguiente(co), "INS-GLV-2026-00002",
+    "la serie de Colombia no la movió el dictamen de Miami");
+});
+
+test("GOS-129 · la novedad de entrega cuenta por la empresa de su despacho", () => {
+  // Esta tabla NO tiene `organization_id` a propósito, así que la serie se
+  // cuenta preguntándole al padre. Es la mitad que ninguna otra prueba cubre:
+  // si el filtro del padre estuviera mal, la serie volvería a ser una sola y el
+  // código seguiría diciendo `NOV-GLV-…`.
+  const co = ORG("GLV"), us = ORG("GLVUS");
+  const dCo = despacho(CO), dUs = despacho(US);
+
+  const siguiente = (org) => consecutivo.porEmpresaDelPadre(
+    "NOV", "ct_delivery_issues", "issue_code", 5,
+    { padre: "ct_dispatches", fk: "dispatch_id", organizationId: org });
+  const novedad = (codigo, disp) => db.prepare(`INSERT INTO ct_delivery_issues
+    (issue_code, dispatch_id, issue_type, detected_at)
+    VALUES (?,?,'FALTANTE','2026-03-01')`).run(codigo, disp);
+
+  novedad(siguiente(co), dCo);
+  novedad(siguiente(co), dCo);
+  assert.equal(siguiente(us), "NOV-GLVUS-2026-00001",
+    "la novedad de un despacho de Miami arranca su propia serie");
+  novedad(siguiente(us), dUs);
+  assert.equal(siguiente(co), "NOV-GLV-2026-00003",
+    "las dos de Colombia siguen contadas, y la de Miami no las movió");
+});
+
+test("GOS-129 · el filtro del padre NO cuenta una fila de la otra empresa", () => {
+  // ESTA ES LA PRUEBA QUE SÍ MIDE EL FILTRO, Y LA ANTERIOR NO LA MEDÍA
+  //
+  // Lo comprobé a la manera de siempre: dejé el filtro en `1=1` y la prueba de
+  // arriba siguió pasando. Y tenía que pasar —el prefijo `NOV-GLVUS-` ya
+  // separa las dos series, así que contar o no contar al vecino da lo mismo
+  // mientras cada código lleve su propio segmento—.
+  //
+  // El filtro existe para el caso en que un código NO coincide con su fila:
+  // una importación vieja, un dato corregido a mano, un cambio de formato.
+  // Acá hay una novedad con el código de Colombia colgada de un despacho de
+  // MIAMI. Sin filtro, el contador la cuenta como novedad 9 de Colombia y la
+  // siguiente sale 10, dejando un hueco de siete números que nadie puede
+  // explicar ante una revisión de continuidad.
+  const co = ORG("GLV");
+  const dUs = despacho(US);
+  db.prepare(`INSERT INTO ct_delivery_issues
+    (issue_code, dispatch_id, issue_type, detected_at)
+    VALUES ('NOV-GLV-2026-00009', ?, 'FALTANTE', '2026-03-01')`).run(dUs);
+
+  const siguiente = consecutivo.porEmpresaDelPadre(
+    "NOV", "ct_delivery_issues", "issue_code", 5,
+    { padre: "ct_dispatches", fk: "dispatch_id", organizationId: co });
+  assert.notEqual(siguiente, "NOV-GLV-2026-00010",
+    "contó una fila cuyo DESPACHO es de la otra empresa: el filtro del padre " +
+    "no está aplicando, y la serie de Colombia acaba de saltar siete números");
+});
+
+test("GOS-129 · sin empresa, la serie del padre queda como estaba", () => {
+  // No se acota por un padre que no se preguntó: con empresa nula el helper
+  // devuelve la serie compartida, sin segmento y sin filtro.
+  const c = consecutivo.porEmpresaDelPadre("NOV", "ct_delivery_issues", "issue_code", 5,
+    { padre: "ct_dispatches", fk: "dispatch_id", organizationId: null });
+  assert.match(c, /^NOV-2026-\d{5}$/, `sin empresa no se inventa segmento: ${c}`);
+});
+
+test("GOS-129 · un padre con nombre que no es identificador se rechaza", () => {
+  // El filtro se arma por interpolación de texto, así que el nombre del padre
+  // se valida igual que el de la tabla. Sin esto, un nombre con comillas sería
+  // inyección en el SQL del contador.
+  assert.throws(() => consecutivo.porEmpresaDelPadre("NOV", "t", "c", 5,
+    { padre: "ct_dispatches; DROP TABLE users", fk: "dispatch_id", organizationId: 1 }),
+    /no es un identificador/);
+});
+
 // ─── 4 · EL TRINQUETE DE LO QUE FALTA ───────────────────────────────────────
 
 test("las series que todavía no numeran por empresa están nombradas", () => {
@@ -235,7 +328,6 @@ test("las series que todavía no numeran por empresa están nombradas", () => {
     "routes/vessel-charter.js",
     "routes/visual-evidence.js",
     "services/agribusiness.js",
-    "services/animalHealth.js",
     "services/authority.js",
     "services/controlTower.js",
     "services/documentSupport.js",
@@ -243,10 +335,38 @@ test("las series que todavía no numeran por empresa están nombradas", () => {
     "services/managementCore.js",
   ];
 
+  // ─── GOS-129 · LA DETECTORA MIRA LOS LLAMADORES, NO SOLO EL AYUDANTE ──────
+  //
+  // MI DEFECTO, Y LO VI AL CORRER ESTO
+  //
+  // Nueve de los diecisiete sitios NO llaman a `porPrefijoYAnio` directo: lo
+  // llaman a través de un `nextCode(tabla, columna, prefijo)` propio del
+  // módulo. Al pasarle la empresa a ESE ayudante, el archivo entero desapareció
+  // de la lista —el ayudante ya menciona `organizationId`— aunque tres de sus
+  // siete llamadores siguen compartiendo la serie.
+  //
+  // O sea: la detectora se puso verde midiendo el ayudante en vez de los
+  // llamadores, que es la clase de detector que se vuelve un sello de goma.
+  //
+  // Ahora cuenta los ARGUMENTOS de cada llamada al ayudante: una llamada
+  // migrada pasa la empresa como cuarto argumento. `services/consecutivo.js`
+  // queda fuera del barrido porque es la IMPLEMENTACIÓN —su rama «sin empresa»
+  // es el comportamiento documentado, no un llamador sin migrar—.
+  const argumentos = (s) => {
+    let d = 0, n = s.trim() ? 1 : 0;
+    for (const ch of s) {
+      if ("([{".includes(ch)) d++;
+      else if (")]}".includes(ch)) d--;
+      else if (ch === "," && d === 0) n++;
+    }
+    return n;
+  };
+
   const sinEmpresa = [];
   for (const dir of ["services", "routes"]) {
     for (const f of fs.readdirSync(path.join(RAIZ, dir)).filter(x => x.endsWith(".js"))) {
       const rel = `${dir}/${f}`;
+      if (rel === "services/consecutivo.js") continue;
       // Los comentarios se blanquean: este archivo y `consecutivo.js` CITAN la
       // llamada al explicar el defecto. Es la trampa que este repositorio ya
       // pagó seis veces.
@@ -254,6 +374,9 @@ test("las series que todavía no numeran por empresa están nombradas", () => {
         .split("\n").map(l => (/^\s*(\/\/|\*|\/\*)/.test(l) ? "" : l)).join("\n");
       for (const m of src.matchAll(/porPrefijoYAnio\(([\s\S]{0,300}?)\)\s*;/g)) {
         if (!m[1].includes("organizationId")) sinEmpresa.push(rel);
+      }
+      for (const m of src.matchAll(/(?<!function )\bnext(?:Code|Codigo)\(([\s\S]{0,300}?)\)\s*;/g)) {
+        if (!m[1].includes("organizationId") && argumentos(m[1]) < 4) sinEmpresa.push(rel);
       }
     }
   }
@@ -273,6 +396,39 @@ test("la detectora reconoce una llamada sin empresa", () => {
   assert.equal([...sinEmpresa.matchAll(re)][0][1].includes("organizationId"), false);
   re.lastIndex = 0;
   assert.equal([...conEmpresa.matchAll(re)][0][1].includes("organizationId"), true);
+});
+
+test("GOS-129 · la detectora reconoce un AYUDANTE llamado sin empresa", () => {
+  // El defecto que acabo de cometer: pasarle la empresa al ayudante del módulo
+  // sacaba el archivo de la lista aunque sus llamadores no la pasaran. Esto fija
+  // la regla por la que ahora se mide: cuarto argumento o no está migrado.
+  const argumentos = (s) => {
+    let d = 0, n = s.trim() ? 1 : 0;
+    for (const ch of s) {
+      if ("([{".includes(ch)) d++;
+      else if (")]}".includes(ch)) d--;
+      else if (ch === "," && d === 0) n++;
+    }
+    return n;
+  };
+  const re = /(?<!function )\bnext(?:Code|Codigo)\(([\s\S]{0,300}?)\)\s*;/g;
+  const sin = 'const code = nextCode("mg_audits", "audit_code", "AUD");';
+  const con = 'const code = nextCode("ct_advances", "advance_code", "ANT", { organizationId: o });';
+  assert.equal(argumentos([...sin.matchAll(re)][0][1]), 3, "tres argumentos: sin empresa");
+  re.lastIndex = 0;
+  assert.equal(argumentos([...con.matchAll(re)][0][1]), 4, "cuatro argumentos: con empresa");
+
+  // Y una llamada con la empresa POSICIONAL, que es la forma de `sst`,
+  // `tariffs` y `clientReports`: también son cuatro.
+  re.lastIndex = 0;
+  const posicional = 'const code = nextCode("PT", "sst_work_permits", "permit_number", org);';
+  assert.equal(argumentos([...posicional.matchAll(re)][0][1]), 4);
+
+  // El paréntesis anidado no engaña al conteo: `organizacionDe(req)` es UN
+  // argumento, no dos. Era la trampa obvia de contar comas a lo bruto.
+  re.lastIndex = 0;
+  const anidado = 'const code = nextCode("LIQ", "t", "c", organizacionDe(req, { a: 1 }));';
+  assert.equal(argumentos([...anidado.matchAll(re)][0][1]), 4);
 });
 
 });

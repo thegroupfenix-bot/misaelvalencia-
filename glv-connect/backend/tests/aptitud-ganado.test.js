@@ -228,6 +228,10 @@ test("el consecutivo del dictamen usa el año de la operación, no el de UTC", (
   const r = ah.assessFitness({ lotId: id, userId: VETERINARIO.id,
     licenseNumber: "TP-ANIO", assessments: [APTO(1)] });
   assert.equal(r.ok, true);
-  assert.match(r.inspection_code, new RegExp(`^INS-${fecha.hoy().slice(0, 4)}-\\d{5}$`),
+  // GOS-129 · El código lleva ahora la EMPRESA entre el prefijo y el año
+  // —`INS-GLV-2026-00005`— porque dos empresas del grupo no comparten
+  // numeración. Lo que esta prueba defiende sigue siendo el AÑO, y el año
+  // sigue saliendo del día de la operación y no del reloj del servidor.
+  assert.match(r.inspection_code, new RegExp(`^INS-[A-Z]+-${fecha.hoy().slice(0, 4)}-\\d{5}$`),
     `el consecutivo tiene que llevar el año de la operación: ${r.inspection_code}`);
 });

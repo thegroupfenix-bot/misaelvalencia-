@@ -179,6 +179,43 @@ function serieDeEmpresa(organizationId) {
 // lo pasan, y cada uno se migra con su prueba. Lo que NO se hace es derivarlo
 // acá dentro del usuario: este módulo no sabe quién pregunta, y adivinarlo
 // sería la clase de magia que después nadie puede explicar.
+// ─── GOS-129 · LA EMPRESA DE UNA HIJA SIN COLUMNA PROPIA ────────────────────
+//
+// Hay tablas que NO tienen `organization_id` a propósito, y la decisión está
+// escrita en `db/schema/tenancyFase5.js`: cuando la llave al padre es NOT NULL,
+// la empresa de la hija es la empresa de su padre SIEMPRE, y darle columna
+// propia sería escribir dos veces el mismo hecho —con el riesgo de que las dos
+// copias dejen de coincidir, que es el defecto que este repositorio ya pagó
+// siete veces con la condición de vigencia—.
+//
+// Pero numerar por empresa es CONTAR las filas de esa empresa, y sin columna no
+// hay nada que contar: la serie se comparte entre las tres empresas. Las dos
+// salidas malas eran agregar la columna duplicada, o dejar la serie compartida.
+//
+// Esta es la tercera: se cuenta con un filtro que pregunta al padre. El `IS` en
+// vez de `=` es deliberado: compara bien contra nulo, así que una fila vieja
+// cuyo padre no tiene empresa no se cuela en la serie de nadie.
+//
+// REQUISITO, Y NO ES NEGOCIABLE: la llave al padre tiene que ser NOT NULL. Con
+// una llave nullable, la fila sin padre no tiene a quién preguntarle de qué
+// empresa es, y quedaría fuera de toda serie —numerada aparte y en silencio—.
+function porEmpresaDelPadre(prefijo, tabla, columna, ancho,
+                            { padre, fk, organizationId }) {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(padre) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(fk)) {
+    throw new Error(`porEmpresaDelPadre: "${padre}"."${fk}" no es un identificador`);
+  }
+  if (organizationId == null) {
+    // Sin empresa la serie queda como estaba: no se inventa un segmento ni se
+    // acota por un padre que no se preguntó.
+    return porPrefijoYAnio(prefijo, tabla, columna, ancho);
+  }
+  return porPrefijoYAnio(prefijo, tabla, columna, ancho, {
+    organizationId,
+    filtroSql: `${fk} IN (SELECT p.id FROM ${padre} p WHERE p.organization_id IS ?)`,
+    filtroArgs: [organizationId],
+  });
+}
+
 function porPrefijoYAnio(prefijo, tabla, columna, ancho = 5, opciones = {}) {
   const { organizationId, ...resto } = opciones;
   const empresa = serieDeEmpresa(organizationId);
@@ -193,4 +230,7 @@ function porPrefijoYAnio(prefijo, tabla, columna, ancho = 5, opciones = {}) {
     tabla, columna, ancho, ...filtro, ...resto });
 }
 
-module.exports = { anioDeLaSerie, siguienteDeSerie, porPrefijoYAnio, serieDeEmpresa };
+module.exports = {
+  anioDeLaSerie, siguienteDeSerie, porPrefijoYAnio, serieDeEmpresa,
+  porEmpresaDelPadre,
+};

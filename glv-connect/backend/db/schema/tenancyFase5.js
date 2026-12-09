@@ -179,6 +179,21 @@ const TABLAS = [
   // la segunda, que es GLV Global Food Services LLC y factura en Estados
   // Unidos, o sea FUERA de la DIAN: otro régimen de emisión y no una fila más.
   "fe_documents",
+  // ─── GOS-129 · El dictamen veterinario ────────────────────────────────────
+  //
+  // `vet_inspections.lot_id` es NULLABLE en el esquema, así que NO se puede
+  // acotar por el padre —una fila sin lote no tiene a quién preguntarle de qué
+  // empresa es, y es la misma razón por la que `ct_advances` tiene columna
+  // propia—. Que hoy el único escritor exija el lote no cambia el esquema:
+  // apoyarse en eso sería apoyarse en que nadie agregue el segundo escritor.
+  //
+  // Hace falta para numerar `INS-…` por empresa: contar por empresa es contar
+  // filas de esa empresa, y sin columna la serie es una sola para las tres.
+  //
+  // El relleno sale del LOTE primero, que es el dato del negocio —el dictamen
+  // es de la empresa dueña del lote que embarca—, y de quien lo firmó después.
+  { tabla: "vet_inspections",
+    origen: t => [PORPADRE(t, "animal_lots", "lot_id"), PORQUIEN(t)] },
 ];
 
 // Las dos formas conviven: texto para el caso de siempre, objeto cuando la

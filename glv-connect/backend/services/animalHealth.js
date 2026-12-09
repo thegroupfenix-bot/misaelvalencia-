@@ -327,7 +327,13 @@ function assessFitness({ lotId, assessments = [], userId = null,
     const hab = credenciales.habilitanteDe(userId, "MEDICINA_VETERINARIA");
     const licencia = hab.ok ? hab.credencial.number : (licenseNumber ?? null);
     const avisoLicencia = hab.ok ? null : hab.detalle;
-    const code = nextCode("INS", "vet_inspections", "inspection_code");
+    // La empresa del DICTAMEN es la del LOTE, no la de quien lo firma: el
+    // `INSERT ... SELECT` de abajo ya exige que el lote sea de la empresa de
+    // quien inspecciona, así que son la misma, y tomarla del lote es tomarla
+    // del dato del negocio.
+    const empresaDelLote = db.prepare(
+      "SELECT organization_id FROM animal_lots WHERE id = ?").get(lotId)?.organization_id ?? null;
+    const code = nextCode("INS", "vet_inspections", "inspection_code", empresaDelLote);
     // EL INSERT VA ACOTADO POR ORGANIZACIÓN, CON `INSERT ... SELECT`
     //
     // GOS-74 · Esto deducía la empresa de quién creó el lote, porque
@@ -353,8 +359,8 @@ function assessFitness({ lotId, assessments = [], userId = null,
     const info = db.prepare(`INSERT INTO vet_inspections
       (inspection_code, lot_id, inspection_kind, performed_at, veterinarian,
        license_number, location, head_inspected, head_fit, head_unfit,
-       findings, verdict, created_by)
-      SELECT ?, l.id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+       findings, verdict, created_by, organization_id)
+      SELECT ?, l.id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, l.organization_id
         FROM animal_lots l
        WHERE l.id = ? AND ${fl.sql}`)
       .run(
@@ -495,8 +501,10 @@ function mortalityRate(lotId, userId = null) {
 // la operación: GOS-52 lo arregló acá y el arreglo no llegó a las otras once.
 // Ahora todas pasan por `services/consecutivo.js`, así que el próximo arreglo
 // llega a todas por construcción.
-function nextCode(prefix, table, column) {
-  return consecutivo.porPrefijoYAnio(prefix, table, column, 5);
+// GOS-129 · `organizationId` opcional: dos empresas del grupo no comparten
+// numeración, y el llamador lo pasa porque es quien sabe de quién es el lote.
+function nextCode(prefix, table, column, organizationId = null) {
+  return consecutivo.porPrefijoYAnio(prefix, table, column, 5, { organizationId });
 }
 
 module.exports = {
