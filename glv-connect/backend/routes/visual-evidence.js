@@ -3,6 +3,7 @@ const express = require("express");
 const router  = express.Router();
 const db      = require("../db/database");
 const consecutivo = require("../services/consecutivo");
+const tenant  = require("../services/tenantScope");
 const { authenticate }         = require("../middleware/auth");
 // GOS-30 · La tabla de niveles se IMPORTA, no se copia.
 //
@@ -42,14 +43,18 @@ const rl = (role) => ROLE_LEVEL[role] || 0;
 //
 // La serie y el ancho de cuatro dígitos se conservan: cambiarlos cambiaría
 // códigos que ya están impresos en documentos.
-function nextEvdNumber() {
-  return consecutivo.porPrefijoYAnio("EVD", "visual_evidence", "evidence_number", 4);
+// GOS-131 · `organizationId` lo pasa el llamador: dos empresas del grupo no
+// comparten numeración, y esta ruta sí sabe de quién es la petición.
+function nextEvdNumber(organizationId) {
+  return consecutivo.porPrefijoYAnio("EVD", "visual_evidence", "evidence_number", 4,
+    { organizationId });
 }
 
 // GOS-64 · Igual que el de arriba: el año del día de la operación y el último
 // número por el CÓDIGO más alto y no por el `id` más reciente.
-function nextCntNumber() {
-  return consecutivo.porPrefijoYAnio("CNT", "count_events", "event_number", 4);
+function nextCntNumber(organizationId) {
+  return consecutivo.porPrefijoYAnio("CNT", "count_events", "event_number", 4,
+    { organizationId });
 }
 
 function handleDiscrepancy(countEventId, operationId, difference, responsibleUsername, actorUsername) {
@@ -184,14 +189,18 @@ router.post("/", crearVe, (req, res) => {
   const user = req.user;
   if (user.role === "CLIENT" || user.role === "SUPPLIER") return res.status(403).json({ error: "Forbidden" });
   const { zone_id, operation_id, client_id, source, visibility, description, file_url, file_type, metadata_json } = req.body;
-  const evdNumber = nextEvdNumber();
+  // La empresa se ESCRIBE y se cuenta: contar por una columna que nadie llena
+  // es contar filas en nulo, y el código diría la empresa con la serie
+  // compartida detrás. Es el defecto de GOS-128.
+  const empresa = tenant.organizacionParaNumerar(req);
+  const evdNumber = nextEvdNumber(empresa);
   const result = db.prepare(
-    `INSERT INTO visual_evidence (evidence_number,zone_id,operation_id,client_id,source,visibility,description,file_url,file_type,metadata_json,submitted_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)`
+    `INSERT INTO visual_evidence (evidence_number,zone_id,operation_id,client_id,source,visibility,description,file_url,file_type,metadata_json,submitted_by,organization_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
   ).run(
     evdNumber, zone_id || null, operation_id || null, client_id || null,
     source || "MANUAL", visibility || "INTERNAL",
     description || null, file_url || null, file_type || null,
-    metadata_json || "{}", user.username
+    metadata_json || "{}", user.username, empresa
   );
   const ev = db.prepare(`SELECT * FROM visual_evidence WHERE id=?`).get(result.lastInsertRowid);
   veAudit(ev.id, null, "CREATE", user.username, user.role, `Evidence ${evdNumber} created`);
@@ -250,15 +259,16 @@ router.post("/count-events", crearVe, (req, res) => {
   const { zone_id, operation_id, client_id, count_type, expected_count, actual_count, responsible_username, notes } = req.body;
   if (actual_count === undefined || actual_count === null) return res.status(400).json({ error: "actual_count required" });
 
-  const evtNumber = nextCntNumber();
+  const empresa = tenant.organizacionParaNumerar(req);
+  const evtNumber = nextCntNumber(empresa);
   const result = db.prepare(
-    `INSERT INTO count_events (event_number,zone_id,operation_id,client_id,count_type,expected_count,actual_count,responsible_username,notes,created_by) VALUES (?,?,?,?,?,?,?,?,?,?)`
+    `INSERT INTO count_events (event_number,zone_id,operation_id,client_id,count_type,expected_count,actual_count,responsible_username,notes,created_by,organization_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)`
   ).run(
     evtNumber, zone_id || null, operation_id || null, client_id || null,
     count_type || "MANUAL",
     expected_count !== undefined ? expected_count : null,
     actual_count,
-    responsible_username || null, notes || null, user.username
+    responsible_username || null, notes || null, user.username, empresa
   );
   const evt = db.prepare(`SELECT * FROM count_events WHERE id=?`).get(result.lastInsertRowid);
 

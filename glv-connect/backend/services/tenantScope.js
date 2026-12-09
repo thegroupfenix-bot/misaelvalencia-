@@ -555,7 +555,33 @@ function modulesOf(organizationId) {
     WHERE om.organization_id = ? ORDER BY om.module_code`).all(organizationId);
 }
 
+// ─── GOS-131 · LA EMPRESA DE UNA PETICIÓN, PARA NUMERAR ─────────────────────
+//
+// Esto estaba escrito a mano, idéntico, en `routes/tariffs.js` y
+// `routes/clientReports.js`:
+//
+//   const s = tenant.scope(req.user);
+//   return s.ok ? (s.organizationId ?? null) : null;
+//
+// y los cuatro archivos que faltaban por migrar iban a ser la tercera, cuarta,
+// quinta y sexta copia. Seis copias de tres líneas es como empieza cada una de
+// las duplicaciones que este repositorio ya pagó.
+//
+// DEVUELVE NULO Y NO FALLA, A PROPÓSITO, Y SOLO SIRVE PARA NUMERAR
+//
+// Con alcance fallido devuelve nulo, y entonces el consecutivo sale sin
+// segmento de empresa: la serie compartida, que es como estaba. Eso es
+// correcto para NUMERAR —no se inventa una empresa para completar un
+// formato— y sería un agujero para LEER o ESCRIBIR, donde fallar cerrado es
+// la regla. Para eso están `scope`, `filterFor` y `assertOwned`, que sí
+// deniegan.
+function organizacionParaNumerar(req) {
+  const s = scope(req?.user);
+  return s.ok ? (s.organizationId ?? null) : null;
+}
+
 module.exports = {
+  organizacionParaNumerar,
   ORG_SCOPED, GLOBAL_TABLES, TenantError,
   organizationOf, scope, filterFor, filtroDeActor, filtroDeUsuario, assertOwned,
   organizacionFundadora,

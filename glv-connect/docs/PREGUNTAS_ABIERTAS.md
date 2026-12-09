@@ -41,6 +41,30 @@ era del enunciado, no suya: estaban escritas con vocabulario de permisos.
 
 ---
 
+## AVISO, NO PREGUNTA · El código de operación cambió de forma
+
+**2026-12-09.** Desde hoy una operación nueva nace con un código así:
+
+    CO-GR-GLV-2026-004      antes era     CO-GR-2026-004
+
+La empresa entró entre la categoría y el año. **Lo ya emitido NO se renumeró**:
+los códigos viejos se quedan exactamente como están, y los que están citados en
+correos y documentos siguen siendo los mismos.
+
+**Por qué no pude dejarlo como estaba.** Ese código es la *llave primaria* de la
+tabla de operaciones. Con una sola serie para las tres empresas, la cuarta
+exportación de granos de Colombia de la **segunda** empresa pide
+`CO-GR-2026-004`, que la primera ya emitió, y **el alta revienta**: no es un
+código feo, es una operación que no se puede crear. Su propia regla
+—«dos empresas del grupo no pueden compartir numeración»— es la que lo resuelve.
+
+**Lo único que le pregunto, y no es urgente:** si prefiere la empresa en otro
+lugar del código —al principio, por ejemplo— o no quiere verla ahí, dígamelo y
+cambio el formato de los códigos nuevos. Hoy va donde va porque es el sitio que
+deja intacta la lectura del resto del código.
+
+---
+
 ## Grupo A · Paran trabajo que ya está escrito y esperando
 
 ### A1. ¿Qué separa un proveedor RECURRENTE de uno MENOR?

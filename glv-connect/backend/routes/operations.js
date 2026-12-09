@@ -2,6 +2,7 @@
 const express = require("express");
 const db = require("../db/database");
 const consecutivo = require("../services/consecutivo");
+const tenant = require("../services/tenantScope");
 const { bitacora } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, DIRECTORS, ROLE_LEVEL } = require("../middleware/rbac");
@@ -25,7 +26,16 @@ const OP_STATUS_TRANSITIONS = {
   CANCELLED:    [],  // terminal
 };
 
-function genOperationId(category, origin) {
+// GOS-131 · La empresa entra en la serie, y acá NO es cosmético: este código
+// es la LLAVE PRIMARIA de `operations`. Con la serie compartida, la cuarta
+// exportación de animales vivos de Brasil de la segunda empresa choca con la de
+// la primera y el alta REVIENTA. No es un código feo: es una operación que no
+// se puede crear.
+//
+// Los códigos ya emitidos se quedan como están: la serie nueva lleva otro
+// prefijo, así que el `LIKE` no los ve y ninguno se renumera. Es la misma
+// disciplina que el comentario de abajo ya defendía.
+function genOperationId(category, origin, organizationId) {
   const codes = {
     LIVE_ANIMALS: "AV", FROZEN_MEAT: "CM", COMMODITIES: "GR",
     OILS: "AC", FRUIT_PRODUCTS: "FR", EGGS: "HV",
@@ -61,7 +71,8 @@ function genOperationId(category, origin) {
   // Un prefijo que nunca se usó arranca en 001, que es lo correcto aunque se
   // vea «más bajo» que lo que daba el conteo global: no choca con nada, porque
   // el máximo se busca DENTRO de la serie.
-  return consecutivo.porPrefijoYAnio(`${orig}-${cat}`, "operations", "id", 3);
+  return consecutivo.porPrefijoYAnio(`${orig}-${cat}`, "operations", "id", 3,
+    { organizationId });
 }
 
 // Helper: returns true if user can access this operation
@@ -178,7 +189,9 @@ router.post("/", crearOp, (req, res) => {
   const mv   = monthly_value  || cd.summary?.monthlyValue  || null;
   const cv   = contract_value || cd.summary?.contractValue || null;
 
-  const id = genOperationId(cat, orig);
+  // Se ESCRIBE y se cuenta, por lo de GOS-128.
+  const empresa = tenant.organizacionParaNumerar(req);
+  const id = genOperationId(cat, orig, empresa);
 
   db.prepare(`
     INSERT INTO operations (
@@ -187,8 +200,8 @@ router.post("/", crearOp, (req, res) => {
       shipment_qty, unit_type, unit_price,
       shipment_value, monthly_value, contract_value,
       delivery_frequency, num_shipments, contract_duration,
-      client_id, assigned_agent, created_by
-    ) VALUES (?, 'ACTIVE', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      client_id, assigned_agent, created_by, organization_id
+    ) VALUES (?, 'ACTIVE', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id, cat,
     product_detail  ? JSON.stringify(product_detail)  : null,
@@ -200,7 +213,7 @@ router.post("/", crearOp, (req, res) => {
     delivery_frequency || cd.deliveryFrequency || null,
     num_shipments || cd.numShipments || null,
     contract_duration || cd.contractDuration || null,
-    client_id || null, assigned_agent || req.user.id, req.user.id
+    client_id || null, assigned_agent || req.user.id, req.user.id, empresa
   );
 
   try {

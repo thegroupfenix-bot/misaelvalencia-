@@ -82,6 +82,18 @@
 // vez de agregar un segundo ayudante casi igual.
 const PORQUIEN = (tabla, columna = "created_by") =>
   `(SELECT u.organization_id FROM users u WHERE u.id = ${tabla}.${columna})`;
+// GOS-131 · Y en cuatro tablas la columna del autor guarda el NOMBRE DE
+// USUARIO, no su id: `visual_evidence.submitted_by`, `count_events.created_by`,
+// `logistics_ops.created_by` y `charter_fixtures.created_by` son TEXT.
+//
+// Lo vi al mirar el tipo de cada columna antes de escribir el relleno, y por
+// poco no lo miro. `PORQUIEN` compara `u.id = tabla.columna`, o sea un entero
+// contra un nombre: no casa NUNCA, así que las cuatro habrían quedado en nulo
+// y habrían caído enteras en la empresa fundadora, en silencio y pareciendo
+// migradas. Es la peor clase de error de relleno, porque el resultado tiene
+// cara de correcto.
+const PORNOMBRE = (tabla, columna = "created_by") =>
+  `(SELECT u.organization_id FROM users u WHERE u.username = ${tabla}.${columna})`;
 const PORPADRE = (tabla, padre, fk) =>
   `(SELECT p.organization_id FROM ${padre} p WHERE p.id = ${tabla}.${fk})`;
 
@@ -207,6 +219,30 @@ const TABLAS = [
   "mg_audits",
   "mg_findings",
   "agro_costings",
+  // ─── GOS-131 · Las seis últimas series ────────────────────────────────────
+  //
+  // Con estas, toda serie del sistema numera por empresa. Cuatro salen de
+  // `created_by` y son una línea; dos tienen la columna del autor con otro
+  // nombre, que es la razón por la que `PORQUIEN` lo recibe como parámetro.
+  //
+  // `operations` es la que más pesa, y no por el formato: su código es la
+  // LLAVE PRIMARIA de la tabla, `BR-AV-2026-004`. Con la serie compartida, la
+  // cuarta exportación de animales vivos de Brasil de la segunda empresa
+  // choca con la de la primera y el alta REVIENTA —no es un código feo, es una
+  // operación que no se puede crear—. Por eso la empresa entra en la serie.
+  //
+  // `operations` y `doc_issuances` guardan el id del autor; las otras cuatro
+  // guardan su NOMBRE DE USUARIO, así que su relleno va por `PORNOMBRE`.
+  "operations",
+  { tabla: "logistics_ops",   origen: t => [PORNOMBRE(t)] },
+  { tabla: "charter_fixtures", origen: t => [PORNOMBRE(t)] },
+  { tabla: "count_events",    origen: t => [PORNOMBRE(t)] },
+  // La evidencia visual no tiene `created_by`: la columna del autor es
+  // `submitted_by`, porque la sube quien la toma, y guarda su nombre.
+  { tabla: "visual_evidence", origen: t => [PORNOMBRE(t, "submitted_by")] },
+  // Y el documento soporte la llama `issued_by`: lo emite quien lo emite, y
+  // ahí sí es el id.
+  { tabla: "doc_issuances", origen: t => [PORQUIEN(t, "issued_by")] },
 ];
 
 // Las dos formas conviven: texto para el caso de siempre, objeto cuando la

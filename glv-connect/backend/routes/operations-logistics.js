@@ -3,6 +3,7 @@ const express = require("express");
 const router  = express.Router();
 const db      = require("../db/database");
 const consecutivo = require("../services/consecutivo");
+const tenant  = require("../services/tenantScope");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
@@ -66,8 +67,11 @@ const STATUS_TRANSITIONS = {
 //
 // La serie y el ancho de cuatro dígitos se conservan: cambiarlos cambiaría
 // códigos que ya están impresos en documentos.
-function nextOpNumber() {
-  return consecutivo.porPrefijoYAnio("OPS", "logistics_ops", "operation_number", 4);
+// GOS-131 · La empresa la pasa el llamador: dos empresas del grupo no comparten
+// numeración, y esta ruta sabe de quién es la petición.
+function nextOpNumber(organizationId) {
+  return consecutivo.porPrefijoYAnio("OPS", "logistics_ops", "operation_number", 4,
+    { organizationId });
 }
 
 function autoCreateTasks(opId, newStatus, userId) {
@@ -310,18 +314,21 @@ router.post("/", crear40, (req, res) => {
   if (!source_type)                          return res.status(400).json({ error: "source_type es obligatorio" });
   if (!origin_country || !destination_country) return res.status(400).json({ error: "origen y destino son obligatorios" });
 
-  const opNumber = nextOpNumber();
+  // Se ESCRIBE y se cuenta: contar por una columna en nulo da una serie
+  // compartida con el nombre de la empresa encima. Defecto de GOS-128.
+  const empresa = tenant.organizacionParaNumerar(req);
+  const opNumber = nextOpNumber(empresa);
   const r = db.prepare(
     `INSERT INTO logistics_ops
      (operation_number,status,quote_id,doc_id,source_type,client_id,product_code,product_name,
       quantity,unit,incoterm,origin_country,destination_country,currency,responsible_username,
-      estimated_start_date,created_by)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+      estimated_start_date,created_by,organization_id)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
   ).run(
     opNumber,"PREPARACION",quote_id||null,doc_id||null,source_type,client_id||null,
     product_code||null,product_name||null,quantity||null,unit||null,incoterm||null,
     origin_country,destination_country,currency||"USD",
-    responsible_username||u.username,estimated_start_date||null,u.username
+    responsible_username||u.username,estimated_start_date||null,u.username,empresa
   );
 
   const opId = r.lastInsertRowid;

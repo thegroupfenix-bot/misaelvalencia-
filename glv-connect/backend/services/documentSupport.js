@@ -4,6 +4,7 @@
 const crypto = require("node:crypto");
 const db = require("../db/database");
 const consecutivo = require("./consecutivo");
+const tenant = require("./tenantScope");
 
 const CHANNELS = ["SISTEMA", "CORREO", "IMPRESO"];
 
@@ -18,8 +19,21 @@ const CHANNELS = ["SISTEMA", "CORREO", "IMPRESO"];
 // GOS-52 lo arregló en `animalHealth` y el arreglo llegó a una de once copias.
 // El ancho y la serie se conservan tal cual: cambiarlos cambiaría códigos que
 // ya están impresos en documentos.
-function nextCode() {
-  return consecutivo.porPrefijoYAnio("SOP", "doc_issuances", "issuance_code", 6);
+// GOS-131 · La empresa va dentro del código. El soporte documental es el papel
+// con el que una empresa defiende una deducción, y una serie compartida deja la
+// continuidad de los soportes de una empresa con huecos que los explica la
+// actividad de otra.
+//
+// Este servicio recibe `userId` y no la petición, así que la empresa sale del
+// usuario, igual que en `services/entityCreate.js`.
+function nextCode(organizationId) {
+  return consecutivo.porPrefijoYAnio("SOP", "doc_issuances", "issuance_code", 6,
+    { organizationId });
+}
+
+function organizacionDeUsuario(userId) {
+  if (!userId) return null;
+  return tenant.organizationOf({ id: userId })?.organizationId ?? null;
 }
 
 function template(docKind) {
@@ -62,16 +76,19 @@ function issue({ docKind, docNumber, sourceModule, sourceEntity, sourceId,
 
   const copies = JSON.parse(t.copies_json || "[]");
   const areas = [...new Set([...JSON.parse(t.areas_json || "[]"), ...extraAreas])];
-  const code = nextCode();
+  // Se ESCRIBE y se cuenta, por lo de GOS-128: contar por una columna en nulo
+  // es una serie compartida con el nombre de la empresa encima.
+  const empresa = organizacionDeUsuario(userId);
+  const code = nextCode(empresa);
   const hash = content ? contentHash(content) : null;
 
   const id = db.transaction(() => {
     const info = db.prepare(`INSERT INTO doc_issuances
       (issuance_code, doc_kind, doc_number, source_module, source_entity, source_id,
-       title, copies_json, content_hash, file_ref, issued_by)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(code, docKind, docNumber ?? null,
+       title, copies_json, content_hash, file_ref, issued_by, organization_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, docKind, docNumber ?? null,
       sourceModule || t.source_module, sourceEntity ?? null, sourceId ?? null,
-      title, JSON.stringify(copies), hash, fileRef ?? null, userId ?? null);
+      title, JSON.stringify(copies), hash, fileRef ?? null, userId ?? null, empresa);
 
     const ins = db.prepare(`INSERT OR IGNORE INTO doc_distributions
       (issuance_id, area_code, area_name, channel) VALUES (?,?,?,?)`);

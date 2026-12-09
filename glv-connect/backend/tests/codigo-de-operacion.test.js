@@ -18,6 +18,24 @@
 // No renumera nada: los códigos ya emitidos se quedan como están, porque un
 // código de operación puede estar citado en correos y documentos. Renumerar es
 // decisión del dueño y sigue preguntada en docs/COLA_DE_TRABAJO.md.
+//
+// ─── GOS-131 · EL FORMATO DE LOS CÓDIGOS NUEVOS SÍ CAMBIA, Y POR QUÉ ────────
+//
+// Las series del sistema pasaron a numerar por empresa, y acá no es cosmético:
+// `operations.id` es la LLAVE PRIMARIA. Con la serie compartida, la cuarta
+// exportación de granos de Colombia de la SEGUNDA empresa del grupo pide
+// `CO-GR-2026-004`, que la primera ya emitió, y el alta REVIENTA contra la
+// restricción. No es un código feo: es una operación que no se puede crear.
+//
+// Así que un código nuevo sale `CO-GR-GLV-2026-004`. La prueba de abajo se
+// llamaba «el formato no cambió» y ahora afirma lo contrario, con el motivo
+// adentro: lo que esa prueba protegía era que NO SE RENUMERARA lo ya emitido
+// —porque un código de operación está citado en correos—, y eso se conserva
+// intacto: la serie nueva lleva otro prefijo, así que el `LIKE` no ve a los
+// códigos viejos y ninguno se toca.
+//
+// Si el dueño prefiere la empresa en otro lugar del código, o no quiere verla
+// ahí, es un cambio de formato y está anotado en docs/PREGUNTAS_ABIERTAS.md.
 
 process.env.DB_PATH = ":memory:";
 process.env.JWT_SECRET = process.env.JWT_SECRET || "prueba-codop";
@@ -100,7 +118,7 @@ test("borrar una operación NO hace que el siguiente código repita uno usado", 
     `el código nuevo ${nuevo} repite uno ya emitido (${codigos}). El ` +
     `consecutivo está volviendo a contar filas.`);
   // Y sigue la serie: después de 003 va 004, no 003 otra vez.
-  assert.equal(nuevo, `CO-GR-${ANIO}-004`);
+  assert.equal(nuevo, `CO-GR-GLV-${ANIO}-004`);
 });
 
 test("cada prefijo lleva su propia serie, no un conteo global", async () => {
@@ -109,21 +127,23 @@ test("cada prefijo lleva su propia serie, no un conteo global", async () => {
   // como 004.
   const br = await crear({ ...GRANO_CO, origin_country: "Brazil" });
   assert.equal(br.status, 201, JSON.stringify(br.body));
-  assert.equal(br.body.operation?.id || br.body.id, `BR-GR-${ANIO}-001`,
+  assert.equal(br.body.operation?.id || br.body.id, `BR-GR-GLV-${ANIO}-001`,
     "una serie que nunca se usó arranca en 001");
 
   // Y la de Colombia sigue donde iba, sin que la de Brasil la mueva.
   const co = await crear(GRANO_CO);
-  assert.equal(co.body.operation?.id || co.body.id, `CO-GR-${ANIO}-005`);
+  assert.equal(co.body.operation?.id || co.body.id, `CO-GR-GLV-${ANIO}-005`);
 });
 
-test("el formato no cambió: ORIGEN-CATEGORÍA-AÑO-NNN con tres dígitos", async () => {
-  // Lo que protege a lo que ya funcionaba. Cambiar el ancho o el orden de los
-  // segmentos cambiaría códigos que ya están en correos y documentos.
+test("el formato: ORIGEN-CATEGORÍA-EMPRESA-AÑO-NNN con tres dígitos", async () => {
+  // GOS-131 · La EMPRESA entra entre la categoría y el año, y el ancho de tres
+  // dígitos se conserva. Lo que esta prueba protege sigue siendo el ancho y el
+  // orden de los segmentos: cambiarlos otra vez, sin un motivo como el choque
+  // de llave primaria, sería romper por gusto lo que ya funciona.
   const r = await crear({ ...GRANO_CO, product_category: "LIVE_ANIMALS",
                           origin_country: "Uruguay" });
   const id = r.body.operation?.id || r.body.id;
-  assert.match(id, new RegExp(`^UY-AV-${ANIO}-\\d{3}$`),
+  assert.match(id, new RegExp(`^UY-AV-[A-Z]+-${ANIO}-\\d{3}$`),
     `el formato cambió: ${id}`);
 });
 
@@ -132,5 +152,5 @@ test("una categoría o un origen que no están en la tabla dan OP y XX", async (
   // Un país nuevo no debe impedir abrir la operación.
   const r = await crear({ ...GRANO_CO, origin_country: "Senegal" });
   const id = r.body.operation?.id || r.body.id;
-  assert.match(id, new RegExp(`^XX-GR-${ANIO}-\\d{3}$`), id);
+  assert.match(id, new RegExp(`^XX-GR-[A-Z]+-${ANIO}-\\d{3}$`), id);
 });

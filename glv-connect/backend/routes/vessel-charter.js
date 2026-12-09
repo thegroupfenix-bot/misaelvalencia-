@@ -3,6 +3,7 @@ const express = require("express");
 const router  = express.Router();
 const db      = require("../db/database");
 const consecutivo = require("../services/consecutivo");
+const tenant  = require("../services/tenantScope");
 const { camposNumericos } = require("./_helpers");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
@@ -53,8 +54,12 @@ function charterAudit(fixtureId, voyageId, action, actor, role, before, after, d
 //
 // La serie y el ancho de cuatro dígitos se conservan: cambiarlos cambiaría
 // códigos que ya están impresos en documentos.
-function nextFixtureNumber() {
-  return consecutivo.porPrefijoYAnio("FIX", "charter_fixtures", "fixture_number", 4);
+// GOS-131 · La empresa la pasa el llamador: dos empresas del grupo no comparten
+// numeración, y el fletamento es un contrato —el número se cita en el recap y
+// en la póliza, así que tiene que decir de quién es—.
+function nextFixtureNumber(organizationId) {
+  return consecutivo.porPrefijoYAnio("FIX", "charter_fixtures", "fixture_number", 4,
+    { organizationId });
 }
 
 function sanitizeFixture(f, level) {
@@ -352,7 +357,9 @@ router.post("/fixtures", fijar, (req, res) => {
     }
   }
 
-  const fixNum = nextFixtureNumber();
+  // Se ESCRIBE y se cuenta, por lo de GOS-128.
+  const empresa = tenant.organizacionParaNumerar(req);
+  const fixNum = nextFixtureNumber(empresa);
   const r = db.prepare(
     `INSERT INTO charter_fixtures
      (fixture_number,operation_id,vessel_id,shipowner_id,operator_id,broker_id,
@@ -363,8 +370,8 @@ router.post("/fixtures", fijar, (req, res) => {
       loading_rate_mt_day,discharging_rate_mt_day,laytime_type,
       demurrage_rate_usd_day,despatch_rate_usd_day,despatch_on,
       recap_text,cp_form,cp_signed_date,voyage_cost_usd,expected_margin_usd,
-      created_by)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+      created_by,organization_id)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
   ).run(fixNum,operation_id||null,vessel_id||null,shipowner_id||null,operator_id||null,broker_id||null,
     cargo_description||null,cargo_quantity||null,cargo_unit||null,cargo_tolerance_pct||null,
     freight_type||null,freight_rate||null,freight_currency||"USD",lumpsum_amount||null,
@@ -373,7 +380,7 @@ router.post("/fixtures", fijar, (req, res) => {
     loading_rate_mt_day||null,discharging_rate_mt_day||null,laytime_type||null,
     demurrage_rate_usd_day||null,despatch_rate_usd_day||null,despatch_on||null,
     recap_text||null,cp_form||null,cp_signed_date||null,voyage_cost_usd||null,expected_margin_usd||null,
-    u.username);
+    u.username, empresa);
 
   const fixId = r.lastInsertRowid;
   charterAudit(fixId, null, "FIXTURE_CREATED", u.username, u.role, null, { fixture_number: fixNum }, null);

@@ -330,6 +330,44 @@ test("GOS-130 · las tres tablas nuevas tienen de verdad la columna", () => {
   }
 });
 
+test("GOS-131 · las seis últimas series separan por empresa", () => {
+  const co = ORG("GLV"), us = ORG("GLVUS");
+  const series = [
+    ["SOP", "doc_issuances", "issuance_code", 6],
+    ["OPS", "logistics_ops", "operation_number", 4],
+    ["FIX", "charter_fixtures", "fixture_number", 4],
+    ["EVD", "visual_evidence", "evidence_number", 4],
+    ["CNT", "count_events", "event_number", 4],
+  ];
+  for (const [prefijo, tabla, columna, ancho] of series) {
+    const siguiente = (org) => consecutivo.porPrefijoYAnio(
+      prefijo, tabla, columna, ancho, { organizationId: org });
+    assert.equal(siguiente(co), `${prefijo}-GLV-2026-${"1".padStart(ancho, "0")}`, tabla);
+    assert.equal(siguiente(us), `${prefijo}-GLVUS-2026-${"1".padStart(ancho, "0")}`,
+      `${tabla}: Miami NO continúa la serie de Colombia`);
+  }
+});
+
+test("GOS-131 · el código de operación, que es LLAVE PRIMARIA, ya no choca", () => {
+  // Acá la serie compartida no daba un código feo: daba un alta que REVIENTA.
+  // `operations.id` es la llave primaria, así que la cuarta exportación de
+  // granos de Colombia de la segunda empresa chocaba con la de la primera.
+  const co = ORG("GLV"), us = ORG("GLVUS");
+  const codigo = (org) => consecutivo.porPrefijoYAnio(
+    "CO-GR", "operations", "id", 3, { organizationId: org });
+  const alta = (id, org) => db.prepare(
+    "INSERT INTO operations (id, product_category, organization_id) VALUES (?,'COMMODITIES',?)")
+    .run(id, org);
+
+  const a = codigo(co); alta(a, co);
+  const b = codigo(us);
+  assert.notEqual(b, a, "las dos empresas pedían el MISMO id de operación");
+  alta(b, us);  // y por eso esto no revienta
+
+  assert.equal(codigo(co), "CO-GR-GLV-2026-002",
+    "la serie de Colombia sigue en su propio número");
+});
+
 // ─── 4 · EL TRINQUETE DE LO QUE FALTA ───────────────────────────────────────
 
 test("las series que todavía no numeran por empresa están nombradas", () => {
@@ -355,13 +393,16 @@ test("las series que todavía no numeran por empresa están nombradas", () => {
   //   `doc_issuances` del documento soporte es el caso, y medido: no la tiene.
   //   Pasar un `organizationId` ahí produciría el segmento vacío y la
   //   sensación de estar arreglado.
-  const PENDIENTES = [
-    "routes/operations-logistics.js",
-    "routes/operations.js",
-    "routes/vessel-charter.js",
-    "routes/visual-evidence.js",
-    "services/documentSupport.js",
-  ];
+  // ─── GOS-131 · LA LISTA QUEDÓ VACÍA, Y ESO NO LA JUBILA ───────────────────
+  //
+  // Las veintinueve series del sistema numeran por empresa. La lista se queda
+  // acá, vacía: ahora su trabajo es el inverso del que tenía. Antes decía qué
+  // faltaba; ahora cualquier serie nueva que nazca compartida aparece sola y
+  // la prueba falla con el archivo señalado.
+  //
+  // Es la misma forma que tiene `tests/omisiones-con-motivo.test.js` desde que
+  // su lista llegó a cero.
+  const PENDIENTES = [];
 
   // ─── GOS-129 · LA DETECTORA MIRA LOS LLAMADORES, NO SOLO EL AYUDANTE ──────
   //
@@ -391,6 +432,7 @@ test("las series que todavía no numeran por empresa están nombradas", () => {
   };
 
   const sinEmpresa = [];
+  const conEmpresa = [];
   for (const dir of ["services", "routes"]) {
     for (const f of fs.readdirSync(path.join(RAIZ, dir)).filter(x => x.endsWith(".js"))) {
       const rel = `${dir}/${f}`;
@@ -410,13 +452,34 @@ test("las series que todavía no numeran por empresa están nombradas", () => {
         // esto, el trinquete acusaba a `entityCreate` y a `consecutivo` por su
         // propio ayudante y la lista dejaba de significar «series compartidas».
         if (!/['"`]/.test(m[1])) continue;
-        if (!m[1].includes("organizationId")) sinEmpresa.push(rel);
+        if (m[1].includes("organizationId")) conEmpresa.push(rel);
+        else sinEmpresa.push(rel);
       }
       for (const m of src.matchAll(/(?<!function )\bnext(?:Code|Codigo)\(([\s\S]{0,300}?)\)\s*;/g)) {
-        if (!m[1].includes("organizationId") && argumentos(m[1]) < 4) sinEmpresa.push(rel);
+        if (!/['"`]/.test(m[1])) continue;
+        if (m[1].includes("organizationId") || argumentos(m[1]) >= 4) conEmpresa.push(rel);
+        else sinEmpresa.push(rel);
       }
     }
   }
+
+  // ─── GOS-131 · LA CUENTA, MEDIDA, PORQUE LA MÍA ESTABA MAL ────────────────
+  //
+  // En los mensajes de GOS-129 y GOS-130 escribí «van doce de dieciocho» y
+  // «dieciséis de dieciocho». El dieciocho era el conteo ORIGINAL de diecisiete
+  // sitios más uno, y el conteo real creció mientras trabajaba: la detectora se
+  // afinó dos veces y aparecieron llamadas que el patrón viejo no veía.
+  //
+  // Así que el denominador que le reporté al dueño no era el verdadero. Un
+  // número de avance sacado de mi cuenta y no de una medición es exactamente
+  // la clase de afirmación que este archivo existe para no hacer: ahora la
+  // cuenta sale de acá, y si alguien agrega una serie el número se mueve solo.
+  assert.equal(sinEmpresa.length, 0,
+    `series que todavía comparten numeración: ${sinEmpresa.length}. ` +
+    "Si subió, se agregó una serie compartida. Si bajó, actualice el número.");
+  assert.ok(conEmpresa.length >= 29,
+    `series que ya numeran por empresa: ${conEmpresa.length}, y eran 29. ` +
+    "Si bajó, una migrada se revirtió.");
 
   assert.deepEqual([...new Set(sinEmpresa)].sort(), PENDIENTES,
     "La lista de series que NO numeran por empresa cambió.\n" +
