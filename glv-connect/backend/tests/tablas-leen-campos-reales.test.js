@@ -60,6 +60,20 @@ after(() => srv && srv.close());
 const ADMIN = H.seed("tablas_admin", "SUPER_ADMIN");
 before(() => sembrarLoQueFalta());
 
+// ─── GOS-145 · SE BARREN TODAS LAS PANTALLAS, NO SOLO EL PANEL GRANDE ───────
+//
+// La primera versión miraba solo `ModulePanels.jsx`, que es donde vivía el
+// defecto del día. Lo medí entonces y las demás pantallas no tenían ninguna
+// tabla con ruta resoluble, así que ampliar no habría agregado nada.
+//
+// Ya no es cierto: la pantalla de respaldos de GOS-144 tiene una. Y la escribí
+// de forma que la detectora la alcance —`lista.datos?.backups`, que es la forma
+// de las otras doce— en vez de ensanchar la detectora para que la viera.
+const PANELES = (() => {
+  const dir = path.join(__dirname, "..", "..", "frontend", "src", "components");
+  return fs.readdirSync(dir).filter(f => f.endsWith(".jsx")).map(f => path.join(dir, f));
+})();
+
 const PANEL = path.join(__dirname, "..", "..", "frontend", "src",
                         "components", "ModulePanels.jsx");
 
@@ -128,8 +142,8 @@ function sinComentarios(fuente) {
   return fuente.replace(/\/\/[^\n]*/g, "").replace(/\/\*[\s\S]*?\*\//g, "");
 }
 
-function tablasDelPanel() {
-  const fuente = sinComentarios(fs.readFileSync(PANEL, "utf8"));
+function tablasDelPanel(archivo = PANEL) {
+  const fuente = sinComentarios(fs.readFileSync(archivo, "utf8"));
   const rutaDe = new Map();
   for (const m of fuente.matchAll(/const\s+(\w+)\s*=\s*useDatos\(\s*[`"']([^`"'),]+)/g)) {
     rutaDe.set(m[1], m[2]);
@@ -143,9 +157,15 @@ function tablasDelPanel() {
     if (!rutaDe.has(ident)) continue;
     const campos = [...m[2].matchAll(/\[\s*"([a-z_][a-z0-9_]*)"\s*,/g)].map(x => x[1]);
     if (!campos.length) continue;
-    tablas.push({ ruta: rutaDe.get(ident), clave, campos: [...new Set(campos)] });
+    tablas.push({ ruta: rutaDe.get(ident), clave, campos: [...new Set(campos)],
+                  archivo: path.basename(archivo) });
   }
   return tablas;
+}
+
+// Todas las pantallas, no solo el panel grande.
+function todasLasTablas() {
+  return PANELES.flatMap(a => tablasDelPanel(a));
 }
 
 describe("Las tablas del panel leen campos que la API devuelve", () => {
@@ -154,14 +174,14 @@ test("la extracción reconoce la forma del archivo", () => {
   // El piso de todo lo demás. Si el panel cambia de forma y la extracción deja
   // de encontrar tablas, la comprobación de abajo pasaría vacía y aprobaría
   // todo: es la tercera prueba vacua que este proyecto habría tenido.
-  const tablas = tablasDelPanel();
-  assert.ok(tablas.length >= 10,
+  const tablas = todasLasTablas();
+  assert.ok(tablas.length >= 13,
     `solo se resolvieron ${tablas.length} tablas del panel. Si la forma del ` +
     `archivo cambió, hay que arreglar la extracción antes de creerle a esta prueba.`);
 });
 
 test("cada campo que una tabla lee existe en la respuesta de SU ruta", async () => {
-  const tablas = tablasDelPanel();
+  const tablas = todasLasTablas();
   const faltantes = [];
   const saltadas = [];
   let comprobadas = 0;
@@ -180,8 +200,8 @@ test("cada campo que una tabla lee existe en la respuesta de SU ruta", async () 
       // `in` y no una comparación de valor: un campo presente con valor nulo SÍ
       // existe, y exigirle valor convertiría «este dato no aplica» en defecto.
       if (!filas.some(f => f && Object.prototype.hasOwnProperty.call(f, campo))) {
-        faltantes.push(`${t.ruta} -> ${t.clave}: la tabla lee «${campo}» y la ` +
-                       `respuesta no lo trae`);
+        faltantes.push(`${t.archivo}: ${t.ruta} -> ${t.clave}: la tabla lee ` +
+                       `«${campo}» y la respuesta no lo trae`);
       }
     }
   }
@@ -195,10 +215,33 @@ test("cada campo que una tabla lee existe en la respuesta de SU ruta", async () 
   // la tabla cuya ruta se arma con `${...}`. Dejarlo en 5 permitiría que la
   // siembra se rompiera y la prueba siguiera pasando con la mitad del panel sin
   // comprobar, que es el estado del que acabo de salir.
+  // ─── GOS-145 · LOS SALTOS SE NOMBRAN, NO SE CUENTAN ───────────────────────
+  //
+  // Un piso por CANTIDAD deja entrar un salto nuevo gratis: si mañana una tabla
+  // deja de comprobarse y otra empieza, el número no se mueve y nadie se
+  // entera. La lista por NOMBRE no: el salto nuevo aparece señalado.
+  //
+  // Es la misma razón por la que los demás trinquetes de este repositorio son
+  // listas y no números.
+  const SALTOS_CONOCIDOS = [
+    // La ruta se arma con un ternario, así que no se puede llamar sin inventarle
+    // un valor a la especie.
+    "/meat-export/catalog${especie ?  (ruta armada)",
+    // No hay respaldos en el entorno de pruebas: el almacenamiento remoto no
+    // está configurado, así que `listBackups()` devuelve vacío. Sembrar uno
+    // pediría sustituir el almacenamiento acá, y entonces esta detectora
+    // dependería de mi doble en lugar de del sistema.
+    "/backup/list -> backups (sin filas)",
+  ];
+  assert.deepEqual(saltadas.sort(), [...SALTOS_CONOCIDOS].sort(),
+    "La lista de tablas que esta prueba NO comprueba cambió.\n" +
+    "Si apareció una nueva: esa tabla dejó de estar vigilada y hay que ver por " +
+    "qué —lo más probable es que su ruta responda mal o su colección esté " +
+    "vacía—.\nSi desapareció una: quítela de SALTOS_CONOCIDOS.");
+
   assert.ok(comprobadas >= 12,
-    `solo se comprobaron ${comprobadas} tablas de ${tablas.length}; el resto se ` +
-    `saltó:\n  ${saltadas.join("\n  ")}\n\nCon tan pocas, esta prueba no está ` +
-    `midiendo lo que dice medir.`);
+    `solo se comprobaron ${comprobadas} tablas de ${tablas.length}, y el piso ` +
+    `es 12. Si bajó, la siembra se rompió.`);
 
   assert.deepEqual(faltantes, [],
     "Estas tablas del panel leen campos que su API no devuelve, así que esas " +

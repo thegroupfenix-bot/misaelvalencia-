@@ -46,7 +46,6 @@ export function Respaldos() {
   const [ensayo, setEnsayo] = React.useState(null);
 
   const s = stats.datos || {};
-  const filas = Array.isArray(lista.datos) ? lista.datos : (lista.datos?.rows ?? []);
   const ultimo = s.last_backup || null;
 
   return (
@@ -127,7 +126,12 @@ export function Respaldos() {
         <strong>Respaldos guardados</strong>
         <div style={{ marginTop: 10 }}>
           {lista.error ? <Fallo error={lista.error} que="la lista de respaldos" onRecargar={lista.recargar} /> : (
-            <Lista filas={filas}
+            /* GOS-145 · La forma `lista.datos?.backups` no es casual: es la que
+               reconoce `tests/tablas-leen-campos-reales.test.js`, así que esta
+               tabla queda vigilada como las otras doce. Escribir el código de
+               forma que la detectora lo alcance es mejor que ensanchar la
+               detectora. */
+            <Lista filas={lista.datos?.backups ?? []}
               cols={[["key", "Archivo"], ["size", "Tamaño", bytes],
                      ["uploaded", "Subido"]]}
               vacio={{ title: "Sin respaldos" }} />

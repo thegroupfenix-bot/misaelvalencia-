@@ -31,19 +31,30 @@ router.post("/run", async (_req, res) => {
 /**
  * GET /backup/list — list all backups stored in R2
  */
+// ─── GOS-145 · DEVUELVE UN OBJETO Y NO UN ARREGLO PELADO ────────────────────
+//
+// Esta ruta devolvía `[...]` directo. Todo el resto del sistema devuelve
+// `{ ok: true, <nombre>: [...] }`, y la diferencia no es estética:
+//
+//   · una respuesta en forma de objeto puede crecer —un aviso, un total, un
+//     alcance— sin romper a quien ya la lee. Un arreglo pelado no: agregarle
+//     algo obliga a cambiar la forma, que es el defecto que acabo de cometer
+//     con la galería de imágenes en GOS-141;
+//   · y la detectora de campos de tabla reconoce `X.datos?.clave`, que es la
+//     forma que usan las doce tablas del panel. Una ruta que devuelve un
+//     arreglo pelado queda FUERA de su alcance, así que mi propia pantalla
+//     nueva no estaba vigilada.
+//
+// Se cambia ahora porque el único consumidor es la pantalla de respaldos, que
+// nació en el commit anterior: medido, no supuesto.
 router.get("/list", async (_req, res) => {
   try {
-    const backups = await backup.listBackups();
-    // Normalize shape: key, size, uploaded
-    const list = backups.map(b => ({
-      key:      b.key,
-      size:     b.size,
-      uploaded: b.uploaded,
-    }));
-    res.json(list);
+    const backups = (await backup.listBackups())
+      .map(b => ({ key: b.key, size: b.size, uploaded: b.uploaded }));
+    res.json({ ok: true, backups });
   } catch (err) {
     console.error("[backup/list] Error:", err.message);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ ok: false, error: err.message });
   }
 });
 
