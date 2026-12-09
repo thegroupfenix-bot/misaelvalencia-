@@ -1781,3 +1781,39 @@ control no existe.
 Encima lo tapaba a propósito con `assert.ok([200, 400, 409].includes(status))`,
 que acepta cualquier resultado. **Un arnés que acepta todo no mide nada**, y es
 la quinta vez en esta sesión que el arnés resulta menos realista que el sistema.
+
+---
+
+## GOS-118 · Defecto 10 cerrado: un documento de venta no va en negativo
+
+Una factura electrónica con `unit_price: -50000` se emitía con **200** y quedaba
+un documento de venta con **total negativo**. Y una retención de 99.999.999
+sobre una factura de 119.000 lo dejaba negativo por el otro camino.
+
+### Por qué no es una regla de negocio que yo esté fijando
+
+Lo prueba el propio sistema: existe el tipo **`NOTA_CREDITO`**, con referencia
+obligatoria al documento que corrige y con el control de no exceder lo facturado
+(defecto 40). Una factura en negativo es **una nota crédito escrita en el
+formulario equivocado**: sin referencia, sin tope, y gastando un consecutivo de
+factura de venta.
+
+La retención es aritmética por el mismo razonamiento del defecto 40: se calcula
+sobre una base que es **parte de esta factura**, así que no puede superarla.
+
+### Una tercera puerta que la auditoría no nombró
+
+Precio y descuento los **dos positivos**, con el descuento mayor que la línea:
+la base sale negativa y el documento vuelve a tener un importe en negativo. Se
+comprueba donde la resta ya está hecha.
+
+### Los dos bordes, fijados a propósito
+
+- **retención igual al total → entra**, y deja el documento en cero. Cero no es
+  negativo, y una retención que se lleva todo el pago existe; bloquearla sería
+  fijar una regla que nadie dijo.
+- **retención normal → sigue restando**: 100.000 + 19 % − 2.500 = 116.500.
+
+La comparación se hace **después** de la resta del motor de dinero y no entre los
+dos números crudos: comparar con `>` volvería a meter coma flotante en la
+decisión, que es el defecto que GOS-77 cerró en esa misma línea.

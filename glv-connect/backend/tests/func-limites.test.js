@@ -506,28 +506,76 @@ describe("texto muy largo y caracteres unicode", () => {
 // ─── Importes negativos en una factura ───────────────────────────────────────
 
 describe("importes que no deberían poder emitirse", () => {
-  test("una factura con precio unitario negativo se emite sin aviso",
-       { skip: "defecto 10 del informe" }, async () => {
+  // ─── GOS-118 · DEFECTO 10 · UN DOCUMENTO DE VENTA NO VA EN NEGATIVO ──────
+  //
+  // Una factura electrónica con `unit_price: -50000` se emitía con 200 y
+  // quedaba un documento de venta con total negativo. Y una retención de
+  // 99.999.999 sobre una factura de 119.000 lo dejaba negativo por el otro
+  // camino.
+  //
+  // Que esto NO es una regla de negocio que yo fije lo prueba el propio
+  // sistema: existe el tipo NOTA_CREDITO, con referencia obligatoria al
+  // documento que corrige y con el control de no exceder lo facturado. Una
+  // factura en negativo es una nota crédito escrita en el formulario
+  // equivocado: sin referencia, sin tope y gastando un consecutivo de venta.
+  test("una factura con precio unitario negativo se rechaza", async () => {
     const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
       clientName: "Cliente negativo", issueDate: "2026-01-01",
       lines: [{ description: "Devolución", quantity: 10, unit_price: -50000, tax_rate: 19 }] }});
     assert.equal(r.status, 400, "un documento de venta no puede tener importe negativo");
+    assert.equal(r.body.error, "PRECIO_NEGATIVO");
+    assert.match(r.body.detail, /NOTA CRÉDITO/,
+      "dice cuál es el documento correcto, que es lo que la persona necesita");
   });
 
-  test("hoy una factura con importe negativo se acepta", async () => {
+  test("y no quedó ningún documento de venta con total negativo", () => {
+    // Lo que de verdad importa: la base. Un 400 que igual inserta no arregla
+    // nada, y es un defecto que este proyecto ya pagó en la numeración.
+    const n = db.prepare(
+      "SELECT COUNT(*) n FROM fe_documents WHERE total < 0").get().n;
+    assert.equal(n, 0);
+  });
+
+  test("un descuento mayor que la línea se rechaza", async () => {
+    // La otra puerta al mismo sitio: precio y descuento los dos positivos, y
+    // la base de la línea sale negativa.
     const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
-      clientName: "Cliente negativo 2", issueDate: "2026-01-01",
-      lines: [{ description: "Devolución", quantity: 10, unit_price: -50000, tax_rate: 19 }] }});
-    assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.ok(r.body.total < 0, "queda un documento de venta con total negativo");
+      clientName: "Descuento grande", issueDate: "2026-01-01",
+      lines: [{ description: "Servicio", quantity: 1, unit_price: 100000,
+                discount: 150000, tax_rate: 19 }] }});
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "BASE_DE_LINEA_NEGATIVA");
   });
 
-  test("una retención mayor que el total deja un total negativo",
-       { skip: "defecto 10 del informe" }, async () => {
+  test("una retención mayor que el total se rechaza", async () => {
     const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
       clientName: "Cliente retenido", issueDate: "2026-01-01", withholdings: 99999999,
       lines: [{ description: "Servicio", quantity: 1, unit_price: 100000, tax_rate: 19 }] }});
     assert.equal(r.status, 400);
+    assert.equal(r.body.error, "RETENCION_MAYOR_QUE_EL_TOTAL");
+    assert.match(r.body.detail, /no se puede retener lo que no se cobró/i);
+  });
+
+  test("una retención normal sigue entrando, y resta", async () => {
+    // La mitad que impide que el control estorbe donde está el caso real: una
+    // retención del 2,5 % sobre 100.000 son 2.500 y el total baja.
+    const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+      clientName: "Cliente con retención", issueDate: "2026-01-01", withholdings: 2500,
+      lines: [{ description: "Servicio", quantity: 1, unit_price: 100000, tax_rate: 19 }] }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    // 100.000 + 19 % = 119.000 − 2.500 = 116.500
+    assert.equal(r.body.total, 116500);
+  });
+
+  test("una retención IGUAL al total entra: deja el documento en cero", async () => {
+    // El borde. Cero no es negativo, y una retención que se lleva todo el pago
+    // existe —una autorretención del 100 % sobre un servicio exento— así que
+    // bloquearla sería fijar una regla que nadie dijo.
+    const r = await call("POST", "/einvoicing", { token: ADMIN.token, body: {
+      clientName: "Retención total", issueDate: "2026-01-01", withholdings: 119000,
+      lines: [{ description: "Servicio", quantity: 1, unit_price: 100000, tax_rate: 19 }] }});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.total, 0);
   });
 
   test("una cantidad cero produce una línea de valor cero, no un error", async () => {

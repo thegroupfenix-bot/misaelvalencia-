@@ -229,6 +229,14 @@ function resolutionHealth(resolutionId) {
 // La forma de la respuesta no cambia: siguen saliendo decimales, porque las
 // columnas de la base todavía guardan decimales. La conversión ocurre en la
 // frontera y el cálculo intermedio es entero.
+// Se lanza y se atrapa en `computeTotals` porque la comprobación vive dentro
+// del `map` que calcula cada línea, donde no se puede devolver el error del
+// resultado. Es el mismo recurso que usa el INSERT de la recepción de
+// mercancía, y la clase propia es lo que impide atrapar un error ajeno.
+class TotalNegativo extends Error {
+  constructor(detail, error) { super(detail); this.detail = detail; this.error = error; }
+}
+
 function computeTotals(lines, currency = "COP") {
   // `lines` tiene que ser una lista. Si llega un texto, `lines.length` es
   // verdadero y `lines.map` no existe: la vista previa de una factura salía
@@ -266,10 +274,50 @@ function computeTotals(lines, currency = "COP") {
     }
   }
 
+  // ─── GOS-118 · UN DOCUMENTO DE VENTA NO TIENE IMPORTES NEGATIVOS ─────────
+  //
+  // Defecto 10 del informe. Una factura electrónica con `unit_price: -50000`
+  // se emitía con 200 y quedaba un documento de venta con total NEGATIVO.
+  //
+  // Esto NO es una regla de negocio que yo esté fijando, y la prueba de que no
+  // lo es está en el propio sistema: existe el tipo `NOTA_CREDITO`, que es el
+  // documento con el que se corrige a la baja, con su referencia obligatoria al
+  // documento que corrige y su propio control de no exceder lo facturado
+  // (defecto 14). Una factura en negativo es una nota crédito escrita en el
+  // formulario equivocado: sin referencia, sin control del tope y gastando un
+  // consecutivo de factura de venta.
+  //
+  // Y la nota crédito TAMPOCO los necesita: sus líneas van en positivo y lo que
+  // resta es el tipo de documento. Así que la regla vale para los dos.
+  //
+  // El descuento se comprueba aparte abajo: un descuento mayor que el bruto de
+  // la línea deja la línea en negativo por otro camino.
+  for (const [i, l] of lines.entries()) {
+    const precio = Number(l?.unit_price);
+    if (Number.isFinite(precio) && precio < 0) {
+      return { ok: false, error: "PRECIO_NEGATIVO", line: i + 1,
+               detail: `La línea ${i + 1} tiene un precio unitario de ${l.unit_price}. ` +
+                       `Un documento de venta no lleva importes negativos: lo que ` +
+                       `corrige a la baja es una NOTA CRÉDITO, que referencia el ` +
+                       `documento que corrige y no puede exceder lo facturado. Una ` +
+                       `factura en negativo gasta un consecutivo de venta y se salta ` +
+                       `ese control.` };
+    }
+    const descuento = Number(l?.discount);
+    if (Number.isFinite(descuento) && descuento < 0) {
+      return { ok: false, error: "DESCUENTO_NEGATIVO", line: i + 1,
+               detail: `La línea ${i + 1} tiene un descuento de ${l.discount}. Un ` +
+                       `descuento negativo es un recargo escrito al revés: súbalo al ` +
+                       `precio o póngalo como otra línea.` };
+    }
+  }
+
   let subtotal = M.zero(currency);
   let taxes    = M.zero(currency);
 
-  const computed = lines.map((l, i) => {
+  let computed;
+  try {
+  computed = lines.map((l, i) => {
     // Precio por cantidad en una sola operación: el precio unitario lleva más
     // decimales que el importe, y redondear antes de multiplicar los pierde.
     const gross = M.lineTotal({ unitPrice: l.unit_price, quantity: l.quantity, currency });
@@ -282,12 +330,28 @@ function computeTotals(lines, currency = "COP") {
     subtotal = M.add(subtotal, base);
     taxes    = M.add(taxes, tax);
 
+    // GOS-118 · El descuento no puede superar el bruto de la línea: con
+    // precio y descuento los dos positivos, la base saldría negativa y el
+    // documento volvería a tener un importe en negativo por la puerta de al
+    // lado. Se comprueba acá, donde la resta ya está hecha.
+    if (M.compare(base, M.zero(currency)) < 0) {
+      throw new TotalNegativo(
+        `La línea ${i + 1} queda en ${M.toDecimal(base)} después del descuento: ` +
+        `el descuento no puede superar el valor de la línea.`, "BASE_DE_LINEA_NEGATIVA");
+    }
+
     return { ...l, sequence: l.sequence ?? i + 1,
              discount: M.toDecimal(disc),
              tax_rate: rate,
              tax_amount: M.toDecimal(tax),
              line_total: M.toDecimal(M.add(base, tax)) };
   });
+  } catch (e) {
+    // Solo la clase propia: un error de otro origen no se convierte en un 400
+    // con un mensaje de importes, que sería esconder un defecto distinto.
+    if (e instanceof TotalNegativo) return { ok: false, error: e.error, detail: e.detail };
+    throw e;
+  }
 
   return { lines: computed,
            subtotal: M.toDecimal(subtotal),
@@ -698,6 +762,29 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
   const total = M.toDecimal(M.sub(
     M.fromDecimal(t.total, currency),
     M.fromDecimal(Number(withholdings) || 0, currency)));
+
+  // ─── GOS-118 · LA RETENCIÓN NO PUEDE SUPERAR LO FACTURADO ─────────────────
+  //
+  // Defecto 10, la otra mitad. Una retención de 99.999.999 sobre una factura de
+  // 119.000 se aceptaba y el documento quedaba con total NEGATIVO.
+  //
+  // Es aritmética, no una regla de negocio, y es el mismo razonamiento que el
+  // defecto 40 ya fijó para la nota crédito: no se puede retener lo que no se
+  // cobró. La retención se calcula sobre una base que es PARTE de esta factura,
+  // así que no puede ser mayor que ella.
+  //
+  // Se comprueba DESPUÉS de la resta y no antes, a propósito: la resta pasa por
+  // el motor de dinero y es la que produce el número que se transmite. Comparar
+  // los dos crudos con `>` volvería a meter coma flotante en la decisión, que
+  // es el defecto que GOS-77 cerró dos líneas más arriba.
+  if (M.compare(M.fromDecimal(total, currency), M.zero(currency)) < 0) {
+    return { ok: false, error: "RETENCION_MAYOR_QUE_EL_TOTAL",
+             total_documento: t.total, retencion: Number(withholdings) || 0,
+             detail: `La retención de ${withholdings} supera el total facturado de ` +
+                     `${t.total}, así que el documento quedaría en ${total}. No se ` +
+                     `puede retener lo que no se cobró: revise la base y la tarifa, ` +
+                     `o si lo que quiere es devolver, eso es una NOTA CRÉDITO.` };
+  }
 
   // ─── GOS-40 · Una nota crédito no puede devolver más de lo facturado ──────
   //

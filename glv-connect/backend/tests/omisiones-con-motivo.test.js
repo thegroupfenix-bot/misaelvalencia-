@@ -87,7 +87,21 @@ const OMISIONES_VIGENTES = {
     ["defecto 19 del informe", 1, "el mismo concepto se nombra distinto en dos módulos"],
   ],
   "func-limites.test.js": [
-    ["defecto 10 del informe", 2, "precio unitario negativo y retención mayor que el total"],
+    // GOS-118 · Las dos omisiones del defecto 10 se quitaron: ERA UN DEFECTO
+    // REAL y está arreglado. Una factura electrónica con precio unitario
+    // negativo se emitía con 200 y quedaba un documento de venta con total
+    // negativo; una retención de 99.999.999 sobre una factura de 119.000 lo
+    // dejaba negativo por el otro camino.
+    //
+    // Que no es una regla de negocio que yo fije lo prueba el propio sistema:
+    // existe NOTA_CREDITO, con referencia obligatoria y con el control de no
+    // exceder lo facturado. Una factura en negativo es una nota crédito escrita
+    // en el formulario equivocado.
+    //
+    // Al escribirlo salió una TERCERA puerta al mismo sitio que la auditoría no
+    // nombró: precio y descuento los dos positivos, con el descuento mayor que
+    // la línea. Y los dos bordes quedan fijados: retención igual al total entra
+    // —cero no es negativo— y una retención normal sigue restando.
     ["defecto 11 del informe", 1, "una fecha que no es fecha se rechaza como tarifa vencida"],
   ],
   // ─── GOS-116 · LAS DOS OMISIONES DE LA MATRIZ DE ROLES, LEVANTADAS ───────
