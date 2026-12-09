@@ -49,13 +49,26 @@ function proveedor(userId = ANA) {
 // se discute el día de la factura. Es la onceava vez en esta sesión que un
 // arnés resulta menos realista que el sistema, y la onceava que el sistema
 // tiene razón.
-function ordenServicio({ hasta = "2030-12-31", estado = "APROBADA" } = {}) {
+// GOS-157 · La orden se siembra CON empresa.
+//
+// Sembraba `organization_id` en NULL, y así estuvo bien mientras la consulta
+// que la busca no mirara la empresa. Al acotarla —era una fuga: se recibía una
+// factura contra la orden de otra empresa— estas diez pruebas se habrían
+// puesto rojas por el arnés y no por el sistema.
+//
+// Es la octava vez en este proyecto que el arnés es MENOS REALISTA que el
+// sistema. El arreglo nunca es aflojar la consulta: es que la siembra se
+// parezca a lo que el sistema produce, porque ninguna orden real nace sin
+// empresa.
+function ordenServicio({ hasta = "2030-12-31", estado = "APROBADA",
+                         org = ORG_A } = {}) {
   return db.prepare(`INSERT INTO svc_orders
     (order_code, supplier_name, service_category, scope, price_basis, quantity,
-     unit_price_minor, currency, total_minor, service_from, service_to, status)
+     unit_price_minor, currency, total_minor, service_from, service_to, status,
+     organization_id)
     VALUES (?,?,'CARGUE','Cargue de 1 viaje Barranquilla-Bogotá','VIAJE',1,
-            100000,'COP',100000,'2026-01-01',?,?)`)
-    .run(`SVC-${++seq}`, "Proveedor", hasta, estado).lastInsertRowid;
+            100000,'COP',100000,'2026-01-01',?,?,?)`)
+    .run(`SVC-${++seq}`, "Proveedor", hasta, estado, org).lastInsertRowid;
 }
 
 const base = (over = {}) => ({
@@ -263,8 +276,12 @@ test("no se recibe una factura contra el proveedor de otra empresa", () => {
 
 test("ni se mueve el estado de la factura de otra empresa", () => {
   const ajeno = proveedor(BETO);
+  // GOS-157 · La orden va con la empresa DE BETO. Esta prueba sembraba la
+  // orden sin empresa y recibía con el usuario de B: pasaba porque la consulta
+  // de la orden no miraba la empresa, que era justamente la fuga. Al acotarla
+  // quedó roja, y lo que estaba mal era la siembra.
   const r = si.recibir({ ...base(), supplier_id: ajeno,
-                         order_id: ordenServicio() }, BETO);
+                         order_id: ordenServicio({ org: ORG_B }) }, BETO);
   assert.ok(r.ok, JSON.stringify(r));
   assert.equal(si.cambiarEstado({ invoiceId: r.id, hasta: "EN_REVISION", userId: ANA }).error,
     "FACTURA_NO_EXISTE");
@@ -587,4 +604,50 @@ test("GOS-152: la pantalla registra la constancia y NO propone un catálogo", ()
   assert.match(pantalla, /sin constancias/,
     "y la factura sin constancias tiene que decirlo: «sin constancias» y «no " +
     "sé» se ven igual si la pantalla no lo dice");
+});
+
+// ─── GOS-157 · La orden de otra empresa no sirve para recibir una factura ───
+//
+// EL DEFECTO
+//
+// `recibir` acotaba el PROVEEDOR —«recibir una factura contra el proveedor de
+// otra empresa le crea una cuenta por pagar que su gente nunca aceptó», dice
+// el comentario de al lado— y DOS LÍNEAS DESPUÉS buscaba la orden así:
+//
+//   SELECT ... FROM ${cfg.tabla} WHERE id = ?
+//
+// sin el filtro que ya tenía en la mano. La regla estaba escrita, razonada y
+// aplicada en la consulta de arriba, y no en la de abajo. Las dos tablas de
+// órdenes —`purchase_orders` y `svc_orders`— tienen la columna; lo comprobé
+// con `PRAGMA` antes de escribir esto.
+//
+// POR QUÉ IMPORTA
+//
+// La orden es lo que justifica la factura: es la REGLA 1 de este servicio, sin
+// orden no hay pago. Con la fuga, la empresa A pagaba contra una orden que
+// aprobó la empresa B, y la orden de B quedaba consumiendo su saldo en los
+// recibos de A. Las dos contabilidades quedan mal al mismo tiempo.
+//
+// Era invisible para las detectoras de fuga porque el nombre de la tabla es
+// una variable: `tablasDe(sql)` no extrae nada de `FROM ${cfg.tabla}`.
+
+test("no se recibe una factura contra la orden de servicio de otra empresa", () => {
+  const p = proveedor(ANA);
+  const ajena = ordenServicio({ org: ORG_B });
+
+  const r = si.recibir({ ...base(), supplier_id: p, order_id: ajena }, ANA);
+
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.equal(r.error, "ORDEN_NO_EXISTE",
+    "para quien recibe, esa orden no existe: un error distinto confirmaría " +
+    "que el número SÍ corresponde a una orden de la otra empresa");
+});
+
+test("y la orden propia sigue sirviendo", () => {
+  // El borde: una prueba que solo mirara el rechazo quedaría verde el día que
+  // la función deje de recibir facturas de nadie.
+  const p = proveedor(ANA);
+  const r = si.recibir({ ...base(), supplier_id: p,
+                         order_id: ordenServicio() }, ANA);
+  assert.equal(r.ok, true, JSON.stringify(r));
 });

@@ -549,10 +549,43 @@ router.post("/incidents", requirePerm(M, "CREAR"), (req, res) => {
 // con qué plazo es una decisión que nadie me dio, y un hallazgo creado por la
 // máquina sin responsable es un hallazgo que nadie cierra. Se avisa, se deja
 // con qué prellenar la pantalla, y la persona lo levanta.
+// ─── GOS-157 · Las dos consultas de esta fábrica van acotadas ───────────────
+//
+// Las dos buscaban `WHERE id = ?` y nada más, y las dos tablas tienen columna
+// de organización. Por el id, la empresa A ligaba el accidente de B —una
+// ESCRITURA en la fila de otra empresa, anotada a nombre del usuario de A—, o
+// colgaba su propio accidente de un hallazgo de B, que B iba a cerrar sin saber
+// qué más dependía de él. Y la respuesta devolvía el `finding_code` ajeno, así
+// que el id ajeno servía de buscador de códigos de la otra empresa.
+//
+// `sst_inspection_items` NO tiene la columna: se acota por su inspección. Ese
+// camino se escribe UNA vez acá, y no en cada consulta, porque una condición
+// copiada es la que este sistema ya pagó siete veces.
+const ALCANCE_DE = {
+  sst_incidents: (req) => filtro(req, "t"),
+  sst_inspection_items: (req) => {
+    const p = filtro(req, "p");
+    return { sql: `EXISTS (SELECT 1 FROM sst_inspections p
+                            WHERE p.id = t.inspection_id AND ${p.sql})`,
+             params: p.params };
+  },
+};
+
 function ligarHallazgo(tabla, idColumna) {
+  // Si alguien agrega una tercera tabla a esta fábrica sin decir cómo se acota,
+  // revienta acá y no en producción. Un objeto consultado con una llave que no
+  // existe devuelve `undefined` en silencio, y eso sería volver al defecto.
+  const alcanceDeLaTabla = ALCANCE_DE[tabla];
+  if (!alcanceDeLaTabla) {
+    throw new Error(`ligarHallazgo: falta el alcance de ${tabla} en ALCANCE_DE`);
+  }
   return (req, res) => {
-    const fila = db.prepare(`SELECT id, finding_id FROM ${tabla} WHERE id = ?`)
-      .get(req.params[idColumna]);
+    const fa = alcanceDeLaTabla(req);
+    const fila = db.prepare(
+      `SELECT t.id, t.finding_id FROM ${tabla} t WHERE t.id = ? AND ${fa.sql}`)
+      .get(req.params[idColumna], ...fa.params);
+    // 404 y no 403: un 403 sobre el id de otra empresa confirma que ese id
+    // existe, y eso ya es información que no le toca.
     if (!fila) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
 
     const findingId = Number(req.body?.finding_id ?? req.body?.findingId);
@@ -562,8 +595,10 @@ function ligarHallazgo(tabla, idColumna) {
                   "Sin hallazgo la acción no tiene responsable ni plazo." });
     }
 
-    const h = db.prepare("SELECT id, finding_code, status FROM mg_findings WHERE id = ?")
-      .get(findingId);
+    const fh = filtro(req);
+    const h = db.prepare(`SELECT id, finding_code, status FROM mg_findings
+                           WHERE id = ? AND ${fh.sql}`)
+      .get(findingId, ...fh.params);
     if (!h) {
       return bad(res, "HALLAZGO_NO_EXISTE",
         { detail: `No existe el hallazgo ${findingId}. Levántelo primero en ` +
@@ -571,8 +606,12 @@ function ligarHallazgo(tabla, idColumna) {
     }
 
     if (fila.finding_id && fila.finding_id !== findingId) {
-      const previo = db.prepare("SELECT finding_code FROM mg_findings WHERE id = ?")
-        .get(fila.finding_id);
+      // Acotada también: una fila ligada ANTES del arreglo puede apuntar al
+      // hallazgo de otra empresa, y este mensaje devolvería su código. Con el
+      // filtro queda `null`, y el mensaje cae al id, que el usuario ya tenía.
+      const previo = db.prepare(`SELECT finding_code FROM mg_findings
+                                  WHERE id = ? AND ${fh.sql}`)
+        .get(fila.finding_id, ...fh.params);
       return res.status(409).json({ ok: false, error: "YA_TIENE_HALLAZGO",
         finding_id: fila.finding_id, finding_code: previo?.finding_code ?? null,
         detail: `Ya está ligado al hallazgo ${previo?.finding_code ?? fila.finding_id}. ` +
@@ -580,6 +619,9 @@ function ligarHallazgo(tabla, idColumna) {
                 `acción correctiva cambió, eso se registra EN el hallazgo.` });
     }
 
+    // ALCANCE COMPROBADO ARRIBA: `fila.id` salió de la consulta acotada del
+    // comienzo de este manejador, con `ALCANCE_DE[tabla]`. Volver a filtrar acá
+    // sería filtrar un id que ya se demostró de la empresa.
     db.prepare(`UPDATE ${tabla} SET finding_id = ? WHERE id = ?`).run(findingId, fila.id);
     audit(req, "SST_HALLAZGO_LIGADO", tabla, fila.id,
       { finding_id: findingId, finding_code: h.finding_code });

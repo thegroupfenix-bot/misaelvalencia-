@@ -99,6 +99,11 @@ function insertar(tabla, datos) {
   if (!campos.length) {
     throw new Error(`insertar(${tabla}) sin un solo campo con valor`);
   }
+  // ALCANCE GLOBAL A PROPOSITO: es la MECÁNICA de insertar, no una consulta de
+  // negocio. Las columnas —`organization_id` incluida— las decide quien llama, y
+  // que la pongan es lo que miden las pruebas de cada entidad y la detectora de
+  // tablas sembradas. Poner el alcance acá sería adivinar la empresa dentro de
+  // una función que no sabe qué está creando.
   const sql = `INSERT INTO ${tabla} (${campos.join(", ")}) ` +
               `VALUES (${campos.map(() => "?").join(", ")})`;
   return db.prepare(sql).run(...campos.map(k => datos[k]));

@@ -93,6 +93,10 @@ function siguienteDeSerie({ serie, tabla, columna, ancho = 5,
   // LIKE de arriba garantiza que todas las filas lo llevan.
   const extra = filtroSql ? ` AND ${filtroSql}` : "";
   const last = db.prepare(
+    // ALCANCE COMPROBADO ARRIBA: `extra` lleva el `filtroSql` que esta función
+    // RECIBE de quien llama, porque la serie es por empresa y solo el llamador
+    // sabe de cuál. Que los veintinueve llamadores lo manden es lo que mide
+    // `tests/consecutivo-por-empresa.test.js`, contando sus argumentos.
     `SELECT ${columna} AS code FROM ${tabla}
       WHERE ${columna} LIKE ?${extra}
       ORDER BY CAST(substr(${columna}, ?) AS INTEGER) DESC LIMIT 1`)

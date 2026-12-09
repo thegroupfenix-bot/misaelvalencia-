@@ -236,3 +236,161 @@ test("un usuario sin organización no ve nada, y lo dice", async () => {
   assert.match(r.body.detail, /está mal configurado/,
     "el mensaje tiene que decir que es configuración y no permisos, o nadie sabe qué arreglar");
 });
+
+// ─── GOS-157 · Ligar un hallazgo cruzaba la frontera por el id ──────────────
+//
+// EL DEFECTO
+//
+// `ligarHallazgo(tabla, idColumna)` fabrica DOS rutas:
+//
+//   PATCH /sst/incidents/:id/finding
+//   PATCH /sst/inspection-items/:id/finding
+//
+// y las dos consultaban así:
+//
+//   SELECT id, finding_id FROM ${tabla} WHERE id = ?        ← sin alcance
+//   SELECT id, finding_code, status FROM mg_findings WHERE id = ?   ← sin alcance
+//
+// Las dos tablas tienen columna de organización y las dos están registradas en
+// `ORG_SCOPED`. Ninguna de las dos consultas la miraba, así que por el id:
+//
+//  1. La empresa A LIGA el accidente de B a un hallazgo. Es una ESCRITURA en
+//     la fila de otra empresa, y queda anotada a nombre del usuario de A.
+//  2. La empresa A liga su propio accidente a un hallazgo de B, así que la
+//     acción correctiva de A queda colgada de un hallazgo que A no puede ver y
+//     que B va a cerrar sin saber qué más estaba colgado de él.
+//  3. La respuesta DEVUELVE el `finding_code` de la otra empresa, y el 409 de
+//     «ya tiene hallazgo» devuelve el código del hallazgo ajeno. El id ajeno
+//     se vuelve un buscador de códigos de la otra empresa.
+//
+// POR QUÉ LAS DETECTORAS DE FUGA NO LO VIERON
+//
+// Escribí acá primero que la culpa era la ventana de 25 líneas de la detectora
+// estricta: que un `filtro(` cualquiera de este archivo, sin relación con esta
+// consulta, le servía de vecino. Lo medí —deshice el arreglo y corrí
+// `tests/tenant-isolation.test.js`, 42 de 42 en verde— y la razón es otra, y
+// peor.
+//
+// `tablasDe(sql)` saca el nombre de la tabla con
+// `\b(?:FROM|JOIN|UPDATE|INTO)\s+([a-zA-Z_][a-zA-Z0-9_]*)`. Acá la consulta
+// dice `FROM ${tabla}`, y `$` no entra en `[a-zA-Z_]`. La detectora no extrae
+// NINGUNA tabla, concluye que la consulta no toca nada acotado, y la salta
+// entera. No la excusó: no la vio.
+//
+// Una consulta cuyo NOMBRE DE TABLA es una variable era invisible para las dos
+// detectoras de fuga. Eso queda cerrado en `tests/tenant-isolation.test.js`
+// con su propia regla, medida en las dos direcciones.
+
+test("la empresa A no puede ligar el accidente de B a un hallazgo", async () => {
+  const b = await call("POST", "/sst/incidents", DE_B, {
+    incident_type: "ACCIDENTE", occurred_at: "2026-11-20",
+    description: "ACCIDENTE DE B QUE A NO DEBE TOCAR", location: "Muelle 9",
+    person_name: "Trabajador de B", person_document: "CC-B-999" });
+  assert.equal(b.status, 200, JSON.stringify(b.body));
+
+  // Un hallazgo de A, para que lo único ajeno sea el accidente.
+  const hallazgoA = db.prepare(`INSERT INTO mg_findings
+    (finding_code, source, finding_type, description, status, created_by, organization_id)
+    VALUES ('HAL-A-001','AUDITORIA','NO_CONFORMIDAD','Hallazgo de A','ABIERTO',?,?)`)
+    .run(DE_A.id, ORG_A).lastInsertRowid;
+
+  const r = await call("PATCH", `/sst/incidents/${b.body.id}/finding`, DE_A,
+    { finding_id: hallazgoA });
+
+  assert.equal(r.status, 404, JSON.stringify(r.body));
+  assert.equal(db.prepare("SELECT finding_id FROM sst_incidents WHERE id = ?")
+    .get(b.body.id).finding_id, null,
+    "el accidente de B sigue sin hallazgo: A no escribió en su fila");
+});
+
+test("un hallazgo de otra empresa no sirve para ligar, y su código no se filtra",
+     async () => {
+  const a = await call("POST", "/sst/incidents", DE_A, {
+    incident_type: "ACCIDENTE", occurred_at: "2026-11-21",
+    description: "ACCIDENTE DE A", location: "Muelle 3",
+    person_name: "Trabajador de A", person_document: "CC-A-333" });
+  assert.equal(a.status, 200, JSON.stringify(a.body));
+
+  const hallazgoB = db.prepare(`INSERT INTO mg_findings
+    (finding_code, source, finding_type, description, status, created_by, organization_id)
+    VALUES ('HAL-B-SECRETO','AUDITORIA','NO_CONFORMIDAD','Hallazgo de B','ABIERTO',?,?)`)
+    .run(DE_B.id, ORG_B).lastInsertRowid;
+
+  const r = await call("PATCH", `/sst/incidents/${a.body.id}/finding`, DE_A,
+    { finding_id: hallazgoB });
+
+  assert.equal(r.status, 400, JSON.stringify(r.body));
+  assert.equal(r.body.error, "HALLAZGO_NO_EXISTE",
+    "para A ese hallazgo no existe, y es la verdad que A puede saber");
+  assert.ok(!JSON.stringify(r.body).includes("HAL-B-SECRETO"),
+    "el código del hallazgo de B NO puede venir en la respuesta");
+  assert.equal(db.prepare("SELECT finding_id FROM sst_incidents WHERE id = ?")
+    .get(a.body.id).finding_id, null,
+    "y el accidente de A no quedó colgado de un hallazgo que no puede ver");
+});
+
+test("el ítem de inspección de otra empresa tampoco se liga", async () => {
+  // La hija NO tiene columna de organización: se acota por su inspección. Es
+  // el caso que una consulta por id nunca iba a resolver sola.
+  const insB = await call("POST", "/sst/inspections", DE_B, {
+    inspection_type: "GENERAL", location: "Bodega de B",
+    items: [{ item: "Extintor sin carga", result: "NO_CONFORME", severity: "ALTA" }] });
+  assert.equal(insB.status, 200, JSON.stringify(insB.body));
+
+  const itemB = db.prepare(
+    "SELECT id FROM sst_inspection_items WHERE inspection_id = ?").get(insB.body.id).id;
+
+  const hallazgoA = db.prepare(`INSERT INTO mg_findings
+    (finding_code, source, finding_type, description, status, created_by, organization_id)
+    VALUES ('HAL-A-002','INSPECCION','NO_CONFORMIDAD','Otro hallazgo de A','ABIERTO',?,?)`)
+    .run(DE_A.id, ORG_A).lastInsertRowid;
+
+  const r = await call("PATCH", `/sst/inspection-items/${itemB}/finding`, DE_A,
+    { finding_id: hallazgoA });
+
+  assert.equal(r.status, 404, JSON.stringify(r.body));
+  assert.equal(db.prepare("SELECT finding_id FROM sst_inspection_items WHERE id = ?")
+    .get(itemB).finding_id, null);
+});
+
+test("y la empresa dueña SÍ liga lo suyo: el arreglo no cerró la puerta buena",
+     async () => {
+  // El borde que importa: una prueba que solo comprobara los 404 quedaría
+  // verde el día que la ruta deje de funcionar para todo el mundo.
+  const a = await call("POST", "/sst/incidents", DE_A, {
+    incident_type: "ACCIDENTE", occurred_at: "2026-11-22",
+    description: "ACCIDENTE DE A PARA LIGAR", location: "Muelle 4",
+    person_name: "Trabajador de A", person_document: "CC-A-444" });
+  assert.equal(a.status, 200, JSON.stringify(a.body));
+
+  const hallazgoA = db.prepare(`INSERT INTO mg_findings
+    (finding_code, source, finding_type, description, status, created_by, organization_id)
+    VALUES ('HAL-A-003','AUDITORIA','NO_CONFORMIDAD','Hallazgo propio','ABIERTO',?,?)`)
+    .run(DE_A.id, ORG_A).lastInsertRowid;
+
+  const r = await call("PATCH", `/sst/incidents/${a.body.id}/finding`, DE_A,
+    { finding_id: hallazgoA });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.finding_code, "HAL-A-003");
+  assert.equal(db.prepare("SELECT finding_id FROM sst_incidents WHERE id = ?")
+    .get(a.body.id).finding_id, hallazgoA);
+});
+
+test("el operador de plataforma sigue cruzando a propósito", async () => {
+  // La marca del usuario es la única puerta que cruza, y tiene que seguir
+  // abierta: si el arreglo la cerrara, el operador no podría arreglar nada.
+  const b = await call("POST", "/sst/incidents", DE_B, {
+    incident_type: "ACCIDENTE", occurred_at: "2026-11-23",
+    description: "ACCIDENTE DE B PARA EL OPERADOR", location: "Muelle 10",
+    person_name: "Trabajador de B", person_document: "CC-B-010" });
+  assert.equal(b.status, 200, JSON.stringify(b.body));
+
+  const hallazgoB = db.prepare(`INSERT INTO mg_findings
+    (finding_code, source, finding_type, description, status, created_by, organization_id)
+    VALUES ('HAL-B-002','AUDITORIA','NO_CONFORMIDAD','Hallazgo de B','ABIERTO',?,?)`)
+    .run(DE_B.id, ORG_B).lastInsertRowid;
+
+  const r = await call("PATCH", `/sst/incidents/${b.body.id}/finding`, OPERADOR,
+    { finding_id: hallazgoB });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+});

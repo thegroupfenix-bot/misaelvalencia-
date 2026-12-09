@@ -348,6 +348,10 @@ function proponer(cual, { code, label, habilita = 0 }, user) {
     return { ok: false, error: "NOMBRE_REQUERIDO",
              detail: "Escriba cómo se llama, que es lo que va a ver la gente." };
   }
+  // ALCANCE GLOBAL A PROPOSITO: catálogo del grupo sin columna de empresa, el
+  // mismo de la ruta que cambia su estado. Y acá tiene que ser global por una
+  // segunda razón: comprueba que el código no se repita, y acotarlo dejaría que
+  // dos empresas registraran la MISMA clase de credencial con el mismo código.
   const ya = db.prepare(`SELECT code, status FROM ${tabla} WHERE code = ?`).get(limpio);
   if (ya) {
     return { ok: false, error: "YA_EXISTE", code: limpio, status: ya.status,

@@ -148,6 +148,11 @@ router.post("/catalogs/:cual/:code/estado", atesta, guard((req, res) => {
       { detail: "ACTIVO lo vuelve oficial; RETIRADO lo saca del menú. Lo que " +
                 "ya esté registrado con él no se borra." });
   }
+  // ALCANCE GLOBAL A PROPOSITO: `prof_credential_kinds` y `prof_disciplines`
+  // son catálogos del GRUPO y no tienen columna de empresa —lo comprobé con
+  // `PRAGMA table_info`—. Las clases de tarjeta profesional y las disciplinas
+  // son las mismas para las tres empresas: una tarjeta profesional no cambia de
+  // tipo según quién contrate.
   const r = db.prepare(`UPDATE ${tabla} SET status = ? WHERE code = ?`)
     .run(estado, req.params.code);
   if (!r.changes) {

@@ -125,8 +125,24 @@ function recibir(b = {}, userId = null) {
   }
 
   const cols = ["id", cfg.estado, ...(cfg.vigencia ? [cfg.vigencia] : [])].join(", ");
-  const orden = db.prepare(`SELECT ${cols} FROM ${cfg.tabla} WHERE id = ?`)
-    .get(b.order_id);
+  // GOS-157 · Acotada con el MISMO filtro del proveedor, que ya estaba en la
+  // mano dos líneas arriba. Sin él, la empresa A recibía una factura contra una
+  // orden que aprobó la empresa B: la orden de B consumía su saldo en los
+  // recibos de A, y las dos contabilidades quedaban mal a la vez. La regla
+  // estaba escrita y razonada en la consulta del proveedor y no en esta.
+  //
+  // Las dos tablas de `ORDENES` tienen la columna; lo comprobé con `PRAGMA`
+  // antes de escribirlo, porque si una no la tuviera esto reventaría con «no
+  // such column» en el momento de recibir una factura.
+  // El filtro se deriva OTRA VEZ, junto a esta consulta, y no se reusa el de
+  // treinta líneas arriba. Es la disciplina que este sistema ya fijó en
+  // GOS-98, GOS-108 y GOS-114: un fragmento de alcance lejos de su consulta
+  // es un fragmento que alguien mueve sin darse cuenta, y la detectora de
+  // fugas pide justamente que el constructor se vea al lado.
+  const fOrden = filtroDeUsuario(userId);
+  const orden = db.prepare(
+    `SELECT ${cols} FROM ${cfg.tabla} WHERE id = ? AND ${fOrden.sql}`)
+    .get(b.order_id, ...fOrden.params);
   if (!orden) {
     return { ok: false, error: "ORDEN_NO_EXISTE",
              order_kind: b.order_kind, order_id: b.order_id,

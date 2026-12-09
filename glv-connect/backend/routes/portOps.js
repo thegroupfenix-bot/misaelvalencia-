@@ -125,6 +125,12 @@ function camposTocados(m, body) {
 router.get("/masters/:kind", requirePerm(M, "VER"), (req, res) => {
   const m = maestro(req.params.kind);
   if (!m) return res.status(404).json({ ok: false, error: "UNKNOWN_MASTER" });
+  // ALCANCE GLOBAL A PROPOSITO: los seis maestros de `MAESTROS` —transportadores,
+  // vehículos, conductores, básculas, ubicaciones y equipos— NO tienen columna de
+  // empresa; lo comprobé con `PRAGMA table_info` en los seis. Son la realidad
+  // física del puerto, compartida: la misma báscula pesa para las tres empresas y
+  // el mismo camión entra por la misma portería. Si alguna vez un maestro tiene
+  // que ser de una empresa, lo que cambia es el esquema, no esta consulta.
   const rows = db.prepare(`SELECT * FROM ${m.table} WHERE active = 1 ORDER BY id DESC`).all();
   return ok(res, { items: rows });
 });
@@ -155,6 +161,9 @@ router.patch("/masters/:kind/:id", requirePerm(M, "EDITAR"), (req, res) => {
     if (!m) return res.status(404).json({ ok: false, error: "UNKNOWN_MASTER" });
     const cols = [...m.fields, "active"].filter(f => req.body?.[f] !== undefined);
     if (!cols.length) return bad(res, "NO_FIELDS");
+    // ALCANCE GLOBAL A PROPOSITO: el mismo maestro compartido del listado de
+    // arriba. La fila se identifica por su id y no hay empresa que filtrar,
+    // porque la tabla no tiene la columna.
     db.prepare(`UPDATE ${m.table} SET ${cols.map(c => `${c} = ?`).join(", ")} WHERE id = ?`)
       .run(...cols.map(c => req.body[c]), req.params.id);
     audit(req, "PORT_MASTER_UPDATE", req.params.kind, req.params.id,

@@ -387,10 +387,21 @@ test("la bitácora del FURAT guarda la referencia y NO los datos de la persona",
 // La cadena era: accidente -> investigación -> prosa. Lo que la norma pide es
 // accidente -> investigación -> acción con dueño y plazo -> verificación.
 
+// GOS-157 · El hallazgo se siembra CON empresa.
+//
+// Sembraba `organization_id` en NULL, y pasaba porque la consulta que lo busca
+// no miraba la empresa —y eso era una fuga: se ligaba el accidente de una
+// empresa al hallazgo de otra—. Al acotarla, estas cuatro pruebas quedaron
+// rojas por el ARNÉS y no por el sistema.
+//
+// Es la novena vez en este proyecto que el arnés es menos realista que el
+// sistema. El arreglo nunca es aflojar la consulta: ningún hallazgo real nace
+// sin empresa, porque lo levanta una persona que trabaja en una.
 function hallazgo(codigo) {
   return db.prepare(`INSERT INTO mg_findings
-    (finding_code, source, finding_type, description, status)
-    VALUES (?, 'SST', 'NC_MENOR', 'Acción correctiva del accidente', 'ABIERTO')`)
+    (finding_code, source, finding_type, description, status, organization_id)
+    VALUES (?, 'SST', 'NC_MENOR', 'Acción correctiva del accidente', 'ABIERTO',
+            (SELECT id FROM organizations WHERE code = 'GLV'))`)
     .run(codigo).lastInsertRowid;
 }
 

@@ -94,7 +94,9 @@ router.get("/resumen/:entityType/:entityId", guard((req, res) => {
               `«${modulo}». Firmar a ciegas no es firmar.` });
   }
 
-  const r = fm.resumenDeDocumento(entityType, Number(entityId));
+  // GOS-157 · El actor va: sin él, el resumen se calculaba sobre la fila de
+  // otra empresa.
+  const r = fm.resumenDeDocumento(entityType, Number(entityId), req.user);
   if (!r.ok) return res.status(r.error === "DOCUMENTO_NO_EXISTE" ? 404 : 400).json(r);
 
   res.json({ ok: true, hash: r.hash, modulo: r.modulo,
@@ -225,7 +227,7 @@ router.post("/integridad/:entityType/:entityId", guard((req, res) => {
   if (!exigirModulo(req, res, req.params.entityType)) return;
   res.json(fm.verificarIntegridad(req.params.entityType,
                                   Number(req.params.entityId),
-                                  req.body?.document));
+                                  req.body?.document, req.user));
 }));
 
 // ─── Mandar a firmar por el ERP ─────────────────────────────────────────────
@@ -330,7 +332,7 @@ router.get("/solicitudes/:id/documento", guard((req, res) => {
       detail: "El formato lo abre quien debe firmarlo o quien lo envió." });
   }
 
-  const r = fm.resumenDeDocumento(s.entity_type, s.entity_id);
+  const r = fm.resumenDeDocumento(s.entity_type, s.entity_id, req.user);
   if (!r.ok) return res.status(404).json(r);
 
   // El resumen de AHORA y el de cuando se envió, los dos. Si no coinciden, el

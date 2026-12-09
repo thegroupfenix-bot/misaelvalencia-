@@ -208,6 +208,9 @@ function montarAdjuntos(router, {
       }
 
       // Y el conteo por documento, antes de subir nada.
+      // ALCANCE COMPROBADO ARRIBA: cuenta los adjuntos de `d`, que se trajo con
+      // `buscar(Number(req.params.id), alcance)`. La hija no tiene columna de
+      // empresa: se acota por su documento, y el documento ya vino acotado.
       const cuantos = db.prepare(
         `SELECT COUNT(*) n FROM ${tabla} WHERE document_id = ?`).get(d.id).n;
       if (cuantos >= MAX_ADJUNTOS_POR_DOCUMENTO) {

@@ -475,13 +475,75 @@ function tablasConOperacion() {
 // consulta salió marcada teniendo el filtro al lado. Es la CUARTA vez en este
 // proyecto —GOS-98, el kardex de GOS-108 y el cruce de GOS-114—, así que esta
 // vez el código largo sale del medio en vez de acortar el comentario.
-function apuntarLaPieza(entity, entityId, operationId) {
+// ─── GOS-157 · La pieza y el expediente son de la MISMA empresa ─────────────
+//
+// Las dos consultas de abajo llevan el nombre de la tabla en una variable, y
+// por eso eran invisibles para las detectoras de fuga: `tablasDe(sql)` extrae
+// el nombre con `(?:FROM|UPDATE)\s+([a-zA-Z_]...)` y ante `FROM ${entity}` no
+// extrae nada. Buscaban `WHERE id = ?` y nada más.
+//
+// Con eso, la empresa A vinculaba a su expediente una pieza de B y le ESCRIBÍA
+// `operation_id` en la fila. El expediente de A —que es lo que se presenta—
+// citaba una pieza ajena, y B perdía la suya: la guarda de «una pieza
+// pertenece a UNA operación» le contestaba «ya pertenece a la operación N»,
+// con el número de expediente de A dentro del mensaje.
+//
+// LA INVARIANTE NO ES «LA PIEZA ES DEL ACTOR»
+//
+// Mi primera versión la acotaba al actor, y eso dejaba al operador de
+// plataforma metiendo la pieza de B en el expediente de A, porque él cruza la
+// frontera a propósito. Cruzar es permiso para VER las dos empresas, no
+// licencia para mezclar sus expedientes: una vez mezclados, ninguna de las dos
+// tiene un expediente defendible. La regla vale para todos.
+//
+// LAS TABLAS SIN COLUMNA DE EMPRESA SE SALTAN, Y SE DERIVAN DEL ESQUEMA
+//
+// Trece de las treinta y cinco tablas con `operation_id` no tienen
+// `organization_id`: son las hijas del propio expediente —`operation_stages`,
+// `operation_log`, `operation_links`— y tablas sin noción de empresa, que se
+// acotan por el expediente y no por sí mismas. La lista se saca con `PRAGMA`
+// como la de arriba, porque una lista a mano se desincroniza y este sistema ya
+// pagó eso.
+let _tablasConEmpresa = null;
+function tablasConEmpresa() {
+  if (_tablasConEmpresa) return _tablasConEmpresa;
+  const con = new Set();
+  for (const t of tablasConOperacion()) {
+    // El nombre viene de `sqlite_master` a través de `tablasConOperacion`, no
+    // del cliente.
+    if (db.prepare(`PRAGMA table_info(${t})`).all()
+          .some(c => c.name === "organization_id")) con.add(t);
+  }
+  _tablasConEmpresa = con;
+  return con;
+}
+
+function apuntarLaPieza(entity, entityId, operationId, organizationIdDelExpediente) {
   if (!tablasConOperacion().has(entity)) return;
-  const actual = db.prepare(
-    `SELECT operation_id FROM ${entity} WHERE id = ?`).get(entityId);
+
+  // UNA SOLA CONSULTA, ACOTADA. Mi primera versión preguntaba primero por la
+  // empresa y después por la existencia, y con eso una pieza que NO EXISTE
+  // recibía «no es de la misma empresa que el expediente»: una afirmación
+  // sobre una fila que no está, y además la confirmación de que ese id existe
+  // en alguna parte. Lo destapó `func-coherencia`, que vincula el id 999999.
+  //
+  // Acá se pregunta una sola cosa —«hay una pieza con este id al alcance de
+  // este expediente»— y la respuesta es la misma en los dos casos, como el 404
+  // del resto del sistema: un error distinto para «existe pero es de otra
+  // empresa» es un buscador de ids ajenos.
+  const conEmpresa = tablasConEmpresa().has(entity);
+  const actual = conEmpresa
+    ? db.prepare(`SELECT operation_id FROM ${entity}
+                   WHERE id = ? AND organization_id IS ?`)
+        .get(entityId, organizationIdDelExpediente ?? null)
+    : db.prepare(`SELECT operation_id FROM ${entity} WHERE id = ?`).get(entityId);
+
   if (!actual) {
     throw new PiezaInexistente(
-      `No existe ${entity} #${entityId}, así que no hay nada que vincular.`,
+      `No existe ${entity} #${entityId} al alcance de este expediente, así que ` +
+      `no hay nada que vincular. Si la pieza existe, revise que sea de la misma ` +
+      `empresa: una pieza de otra empresa dentro de este expediente lo vuelve ` +
+      `indefendible para las dos.`,
       "PIEZA_INEXISTENTE");
   }
   // Una pieza pertenece a UNA operación. Repuntarla en silencio la movería de
@@ -492,6 +554,8 @@ function apuntarLaPieza(entity, entityId, operationId) {
       `Una pieza no se mueve de expediente vinculándola a otro: desvincúlela ` +
       `primero, o revise si es la pieza correcta.`, "PIEZA_DE_OTRA_OPERACION");
   }
+  // ALCANCE COMPROBADO ARRIBA: mismo id que la guarda de misma empresa acabó de
+  // comprobar, en la misma función y sin consulta intermedia que lo cambie.
   db.prepare(`UPDATE ${entity} SET operation_id = ? WHERE id = ?`)
     .run(operationId, entityId);
 }
@@ -516,8 +580,10 @@ function link({ operationId, moduleCode, entity, entityId, reference, userId }) 
   const sc = scopeOf(userId);
   if (!sc.ok) return { ok: false, ...sc };
 
+  // GOS-157 · `organization_id` entra al SELECT porque la pieza se compara
+  // contra la empresa DEL EXPEDIENTE, no contra la del actor.
   const op = db.prepare(
-    "SELECT id, status, closed_at FROM operations_spine WHERE id = ? AND (? = 1 OR organization_id = ?)")
+    "SELECT id, status, closed_at, organization_id FROM operations_spine WHERE id = ? AND (? = 1 OR organization_id = ?)")
     .get(operationId, sc.cross, sc.orgId);
   if (!op) return { ok: false, error: "OPERATION_NOT_FOUND" };
 
@@ -540,7 +606,7 @@ function link({ operationId, moduleCode, entity, entityId, reference, userId }) 
         reference ?? null, userId ?? null);
 
       // GOS-120 · La columna de la pieza. Ver `tablasConOperacion`.
-      apuntarLaPieza(entity, entityId, operationId);
+      apuntarLaPieza(entity, entityId, operationId, op.organization_id);
 
       if (trasCierre) {
         // El alcance se deriva OTRA VEZ junto a esta consulta, por lo mismo que

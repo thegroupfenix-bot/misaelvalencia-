@@ -353,7 +353,18 @@ function detectarFugas() {
         // Así que se marca la consulta, no el archivo, y la marca EXIGE motivo:
         // una exención sin explicación es la que nadie revisa. Es la misma
         // forma que `SIN_CAMINO_A_PROPOSITO` usa para las funciones sin ruta.
-        const marcaGlobal = /ALCANCE GLOBAL A PROPOSITO:\s*\S+/
+        // GOS-157 · LA SEGUNDA MARCA: «el alcance se comprobó ARRIBA»
+        //
+        // `ALCANCE GLOBAL A PROPOSITO` dice «esta consulta NO se acota». Hay un
+        // caso distinto y legítimo que esa marca describiría mal: la consulta
+        // opera sobre una fila que YA se trajo acotada, o detrás de una guarda
+        // que acabó de comprobar la empresa. Volver a filtrar un id ya
+        // demostrado no agrega nada, y marcarlo como «global» sería mentir
+        // sobre lo que pasa.
+        //
+        // Exige motivo igual que la otra, y por la misma razón: una exención
+        // sin explicación es la que nadie revisa.
+        const marcaGlobal = /ALCANCE (GLOBAL A PROPOSITO|COMPROBADO ARRIBA):\s*\S+/
           .test(ventanaDe(fuente, index));
 
         const mencionaAlcance = /organization_id/i.test(sql) ||
@@ -1202,4 +1213,94 @@ test("el tope del trinquete está documentado con su historial", () => {
 
   const entradas = (bloque.match(/^\/\/\s+\d+\s+\d{4}-\d{2}-\d{2}/gm) || []).length;
   assert.ok(entradas >= 1, "el historial debe tener al menos la medición inicial");
+});
+
+// ─── GOS-157 · EL PUNTO CIEGO: EL NOMBRE DE LA TABLA EN UNA VARIABLE ────────
+//
+// CÓMO SE ENCONTRÓ
+//
+// Arreglando una fuga de SST —`ligarHallazgo` escribía en la fila de otra
+// empresa— medí si la detectora de arriba la había visto. No la vio: 42 de 42
+// en verde con el defecto puesto.
+//
+// La razón no fue la que supuse. `tablasDe(sql)` extrae el nombre de la tabla
+// con `(?:FROM|JOIN|UPDATE|INTO)\s+([a-zA-Z_][a-zA-Z0-9_]*)`, y ante
+// `FROM ${tabla}` no extrae NADA: `$` no entra en `[a-zA-Z_]`. La detectora
+// concluye que la consulta no toca ninguna tabla acotada y la salta entera.
+// No la excusó: no la vio.
+//
+// Veintisiete consultas del sistema tenían esa forma, y entre ellas había
+// TRES FUGAS VIVAS, todas de escritura:
+//
+//   services/firmas.js        · se firmaba el documento de otra empresa
+//   services/operationSpine.js· se metía la pieza de otra empresa al expediente
+//   services/supplierInvoices.js · se recibía factura contra la orden de otra
+//
+// QUÉ PIDE ESTA REGLA
+//
+// Lo mismo que la de arriba, sin poder nombrar la tabla: que la consulta
+// mencione el alcance, que interpole el fragmento con su constructor al lado, o
+// que lleve una marca con motivo. No puede saber si la tabla está acotada, así
+// que pide la evidencia a todas. Las catorce que quedaron están revisadas una
+// por una, con su motivo escrito EN el sitio y no en una lista acá: la lista
+// lejos del código es la que se desincroniza.
+function tablaInterpoladaSinAlcance() {
+  const sinAlcance = [];
+  for (const dir of ["routes", "services", "db"]) {
+    for (const rel of archivosJs(dir)) {
+      const norm = rel.split(path.sep).join("/");
+      if (EXENTOS[norm]) continue;
+      const fuente = fs.readFileSync(path.join(RAIZ, rel), "utf8");
+      for (const { sql, index } of sqlDe(fuente)) {
+        if (!/(?:FROM|JOIN|UPDATE|INTO)\s+\$\{/i.test(sql)) continue;
+        const v = ventanaDe(fuente, index);
+        const ok = /organization_id/i.test(sql) ||
+                   (/\$\{[^}]*sql[^}]*\}/i.test(sql) &&
+                    (/\bfiltro\w*\s*\(/.test(v) || /\bfilterFor\s*\(/.test(v))) ||
+                   /ALCANCE (GLOBAL A PROPOSITO|COMPROBADO ARRIBA):\s*\S+/.test(v);
+        if (!ok) {
+          sinAlcance.push(`${norm}:${lineaDe(fuente, index)}  ` +
+                          sql.replace(/\s+/g, " ").trim().slice(0, 100));
+        }
+      }
+    }
+  }
+  return sinAlcance;
+}
+
+test("el detector de tabla interpolada reconoce la forma que ya costó", () => {
+  // Una lista vacía es también lo que devuelve un detector roto, y acá ya hubo
+  // dos de esos. Antes de creerle el cero de abajo, hay que verlo marcar.
+  //
+  // Se mide con el CONTEO de sitios del sistema: si la forma dejara de
+  // encontrarse, este número caería a cero y el cero de la otra prueba no
+  // significaría nada.
+  let conLaForma = 0;
+  for (const dir of ["routes", "services", "db"]) {
+    for (const rel of archivosJs(dir)) {
+      const fuente = fs.readFileSync(path.join(RAIZ, rel), "utf8");
+      for (const { sql } of sqlDe(fuente)) {
+        if (/(?:FROM|JOIN|UPDATE|INTO)\s+\$\{/i.test(sql)) conLaForma++;
+      }
+    }
+  }
+  assert.ok(conLaForma >= 20,
+    `solo ${conLaForma} consultas con el nombre de tabla interpolado. Eran 27 ` +
+    `cuando esto se escribió: si el número se derrumbó, o el sistema cambió de ` +
+    `forma o este barrido dejó de encontrar las consultas, y en los dos casos ` +
+    `hay que mirar antes de confiar en el cero de la prueba siguiente.`);
+});
+
+test("ninguna consulta con el nombre de tabla interpolado se queda sin alcance " +
+     "ni sin motivo", () => {
+  const sin = tablaInterpoladaSinAlcance();
+  assert.deepEqual(sin, [],
+    `${sin.length} consulta(s) con el nombre de la tabla en una variable, sin ` +
+    `alcance y sin motivo. Esta forma es INVISIBLE para el detector de arriba ` +
+    `—\`tablasDe\` no saca el nombre de \`FROM \${...}\`— y por ahí pasaron tres ` +
+    `fugas de escritura entre empresas.\n\n` +
+    `Acote la consulta, o escriba en el sitio una de las dos marcas CON motivo:\n` +
+    `  ALCANCE GLOBAL A PROPOSITO: <por qué esta consulta no se acota>\n` +
+    `  ALCANCE COMPROBADO ARRIBA: <qué guarda o consulta ya lo demostró>\n\n` +
+    `Sitios:\n  ${sin.join("\n  ")}`);
 });

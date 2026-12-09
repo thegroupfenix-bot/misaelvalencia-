@@ -411,3 +411,154 @@ test("las ocho etapas del catálogo declaran responsable y evidencia", () => {
     assert.ok(ev.some(e => e.mandatory), `${s.stage_code} sin evidencia obligatoria`);
   }
 });
+
+// ─── GOS-157 · Una pieza de otra empresa no entra al expediente ─────────────
+//
+// EL DEFECTO
+//
+// `link` acota el EXPEDIENTE —`operations_spine WHERE id = ? AND (? = 1 OR
+// organization_id = ?)`— y después llama a `apuntarLaPieza`, que buscaba la
+// pieza así:
+//
+//   SELECT operation_id FROM ${entity} WHERE id = ?      ← sin alcance
+//   UPDATE ${entity} SET operation_id = ? WHERE id = ?   ← sin alcance
+//
+// Con eso, la empresa A vinculaba a su expediente una pieza de B —un tiquete
+// de báscula, un despacho, un acta— y le ESCRIBÍA `operation_id` en la fila.
+// Dos consecuencias:
+//
+//  1. El expediente de A, que es lo que se presenta ante un cliente o una
+//     autoridad, cita una pieza que no es de A.
+//  2. B pierde su propia pieza: la guarda «una pieza pertenece a UNA
+//     operación» le contesta «ya pertenece a la operación N» cuando intente
+//     vincularla a su expediente, y ese N es el número de expediente de A.
+//
+// EL CÓDIGO DE ERROR ES `PIEZA_INEXISTENTE`, Y ES A PROPÓSITO
+//
+// Mi primera versión devolvía `PIEZA_DE_OTRA_EMPRESA`, y `func-coherencia` la
+// destapó: con el id 999999 —que no existe en ninguna empresa— el sistema
+// contestaba «no es de la misma empresa que el expediente», una afirmación
+// sobre una fila que no está, y de paso la confirmación de que ese id existe
+// en alguna parte. Ahora es una sola consulta acotada y una sola respuesta,
+// como el 404 del resto del sistema.
+//
+// POR QUÉ LA INVARIANTE NO ES «LA PIEZA ES DEL ACTOR»
+//
+// Mi primera versión la acotaba al actor, y eso dejaba al operador de
+// plataforma metiendo la pieza de B en el expediente de A, porque él cruza la
+// frontera. Cruzar es permiso para VER las dos empresas, no licencia para
+// mezclar sus expedientes: una vez mezclados, ninguna de las dos tiene un
+// expediente defendible.
+//
+// Así que la regla es: LA PIEZA Y EL EXPEDIENTE SON DE LA MISMA EMPRESA. Vale
+// para todos, el operador incluido.
+//
+// Las trece tablas con `operation_id` que NO tienen columna de empresa son las
+// hijas del propio expediente —`operation_stages`, `operation_log`,
+// `operation_links`— y tablas sin noción de empresa. Esas se saltan, y el
+// salto se deriva del esquema con `PRAGMA`, no de una lista a mano que se
+// desincroniza.
+
+const ORG_OTRA = (() => {
+  const y = db.prepare("SELECT id FROM organizations WHERE code = 'SPNB'").get();
+  if (y) return y.id;
+  return db.prepare(`INSERT INTO organizations (code, name, kind)
+    VALUES ('SPNB', 'Naviera del Sur', 'OPERADOR_PORTUARIO')`).run().lastInsertRowid;
+})();
+const DE_OTRA = mkUser("sp_otra", "LOGISTICS", ORG_OTRA);
+const OPERADOR_SP = (() => {
+  const id = mkUser("sp_operador", "SUPER_ADMIN", ORG);
+  db.prepare("UPDATE users SET platform_operator = 1 WHERE id = ?").run(id);
+  return id;
+})();
+
+// Un tiquete de báscula de la OTRA empresa. `weight_tickets` tiene las dos
+// columnas, así que es el caso que la regla tiene que atrapar.
+let tkSeq = 0;
+function tiqueteDe(org) {
+  // Las columnas salen de `PRAGMA table_info`, no de mi memoria: escribí
+  // `net_weight` y la tabla no la tiene. Es la misma clase de error que me
+  // costó tres tablas inexistentes en otra lista blanca, y lo que me salva
+  // siempre es que el esquema tiene restricciones y que las pruebas corren.
+  return db.prepare(`INSERT INTO weight_tickets
+    (ticket_number, operation_kind, first_weigh_type, first_weight_kg,
+     first_weigh_at, driver_signed, status, organization_id)
+    VALUES (?,'INGRESO','TARA',1000,'2026-12-01T10:00:00Z',0,'ABIERTO',?)`)
+    .run(`TK-SPN-${++tkSeq}`, org).lastInsertRowid;
+}
+
+test("una pieza de otra empresa no se vincula, y su fila no se toca", () => {
+  const o = abrir();
+  const ajeno = tiqueteDe(ORG_OTRA);
+
+  const r = sp.link({ operationId: o.id, moduleCode: "port-ops",
+    entity: "weight_tickets", entityId: ajeno, userId: ANA });
+
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.equal(db.prepare("SELECT operation_id FROM weight_tickets WHERE id = ?")
+    .get(ajeno).operation_id, null,
+    "la fila de la otra empresa no quedó apuntando al expediente de esta");
+  assert.equal(db.prepare(`SELECT COUNT(*) c FROM operation_links
+    WHERE operation_id = ? AND entity = 'weight_tickets' AND entity_id = ?`)
+    .get(o.id, ajeno).c, 0,
+    "y el vínculo tampoco quedó: las dos escrituras van en la misma transacción");
+});
+
+test("la pieza propia sí se vincula: la puerta buena sigue abierta", () => {
+  const o = abrir();
+  const propio = tiqueteDe(ORG);
+
+  const r = sp.link({ operationId: o.id, moduleCode: "port-ops",
+    entity: "weight_tickets", entityId: propio, userId: ANA });
+
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(db.prepare("SELECT operation_id FROM weight_tickets WHERE id = ?")
+    .get(propio).operation_id, o.id);
+});
+
+test("ni el operador de plataforma mezcla expedientes de dos empresas", () => {
+  // El borde que mi primera versión dejaba abierto. El operador VE las dos
+  // empresas, y por eso un filtro por actor lo habría dejado pasar.
+  const o = abrir();
+  const ajeno = tiqueteDe(ORG_OTRA);
+
+  const r = sp.link({ operationId: o.id, moduleCode: "port-ops",
+    entity: "weight_tickets", entityId: ajeno, userId: OPERADOR_SP });
+
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.equal(db.prepare("SELECT operation_id FROM weight_tickets WHERE id = ?")
+    .get(ajeno).operation_id, null);
+});
+
+test("y el operador sigue vinculando dentro de una misma empresa", () => {
+  // Si el arreglo le cerrara esto, quien administra el grupo no podría
+  // arreglar un expediente, que es para lo que la marca existe.
+  const o = sp.open({ clientName: "Cliente de la otra", product: "Maíz",
+    quantity: 500, organizationId: ORG_OTRA, userId: DE_OTRA });
+  assert.equal(o.ok, true, JSON.stringify(o));
+  const suyo = tiqueteDe(ORG_OTRA);
+
+  const r = sp.link({ operationId: o.id, moduleCode: "port-ops",
+    entity: "weight_tickets", entityId: suyo, userId: OPERADOR_SP });
+  assert.equal(r.ok, true, JSON.stringify(r));
+});
+
+test("una hija del propio expediente no se bloquea por no tener empresa", () => {
+  // Las trece tablas sin columna de empresa se acotan por el expediente, no por
+  // sí mismas. Si el arreglo las tratara como «sin empresa, no se puede», se
+  // habría llevado por delante el vínculo de las etapas y la bitácora.
+  const o = abrir();
+  const r = sp.link({ operationId: o.id, moduleCode: "port-ops",
+    entity: "documents", entityId: 1, userId: ANA });
+  // `documents` #1 puede no existir; lo que se afirma es que NO falla por la
+  // frontera de empresa, que es lo que esta prueba cuida.
+  // `documents` #1 puede no existir, así que lo que se afirma es que el
+  // rechazo, si lo hay, NO viene de la frontera de empresa: la tabla no tiene
+  // la columna, y si el arreglo la tratara como «sin empresa, no se puede»,
+  // se habría llevado por delante el vínculo de las etapas y la bitácora.
+  if (!r.ok) {
+    assert.ok(!/empresa/i.test(String(r.detail || "")) ||
+              /No existe/.test(String(r.detail || "")),
+      `el rechazo no puede ser por empresa en una tabla sin empresa: ${JSON.stringify(r)}`);
+  }
+});

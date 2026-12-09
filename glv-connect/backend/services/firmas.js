@@ -40,6 +40,8 @@ const crypto = require("crypto");
 const db = require("../db/database");
 const fecha = require("../utils/fechaLocal");
 const au = require("./authority");
+// GOS-157 · La frontera entre empresas del grupo. Este archivo no la conocía.
+const tenant = require("./tenantScope");
 
 // Cuánto vale una reautenticación antes de tener que repetirla. Cinco minutos:
 // suficiente para firmar varios formatos de una misma visita, y poco para que
@@ -142,11 +144,50 @@ const MODULO_DE = {
   }
 }
 
-function entidadExiste(entityType, entityId) {
+// ─── GOS-157 · Un documento de otra empresa no es firmable ──────────────────
+//
+// Las dos consultas de este archivo que llevan el nombre de la tabla en una
+// variable buscaban `WHERE id = ?` y nada más, y un `grep` de «organization»
+// sobre este archivo daba CERO: el servicio de firma electrónica no sabía que
+// el grupo tiene tres empresas. Con el id —que en `POST /sst/sign` llega del
+// CUERPO— alguien de una empresa firmaba el documento de otra.
+//
+// En un permiso de alturas la firma es lo único que separa a una persona de
+// subirse a un andamio. La tabla cita la Ley 527 y el Decreto 2364, y el
+// vínculo con el documento incluye que el documento sea de su empresa.
+//
+// LAS NUEVE TABLAS DE `FIRMABLES` TIENEN LA COLUMNA. Lo comprobé con
+// `PRAGMA table_info` una por una antes de escribir esto, en vez de suponerlo:
+// si alguna no la tuviera, el filtro reventaría con «no such column» y el
+// arreglo se habría llevado por delante su firma.
+//
+// SIN ACTOR NO SE ACOTA, y es la convención del sistema fijada en GOS-153:
+// LEER sin actor devuelve la verdad —el motor se llama a sí mismo, y devolver
+// vacío convertiría un defecto de llamada en datos desaparecidos—. Lo que
+// falla cerrado es FIRMAR, que exige usuario autenticado desde antes de llegar
+// acá.
+// Se llama `filtroDeFirma` y no `alcanceDeFirma` por la convención del
+// repositorio: el nombre del constructor es lo que muestra, junto a la
+// consulta, de dónde salió el fragmento. La detectora de fugas busca
+// `filtro\w*(` por eso mismo. Renombrar la función es ajustarse a la
+// convención; ensanchar la detectora para que acepte otro nombre sería
+// convertirla en un sello de goma.
+function filtroDeFirma(actor) {
+  if (!actor) return { sql: "1=1", params: [] };
+  const f = tenant.filterFor(actor, {});
+  return { sql: f.sql || "1=1", params: f.args || [] };
+}
+
+function entidadExiste(entityType, entityId, actor = null) {
   const tabla = FIRMABLES[entityType];
   if (!tabla) return { ok: false, error: "TIPO_NO_FIRMABLE", valid: Object.keys(FIRMABLES) };
   // El nombre de tabla sale de la lista blanca de arriba, nunca del cliente.
-  const existe = db.prepare(`SELECT 1 FROM ${tabla} WHERE id = ?`).get(entityId);
+  const a = filtroDeFirma(actor);
+  const existe = db.prepare(`SELECT 1 FROM ${tabla} WHERE id = ? AND ${a.sql}`)
+    .get(entityId, ...a.params);
+  // DOCUMENTO_NO_EXISTE y no un error propio: un error distinto para «existe
+  // pero es de otra empresa» confirmaría que ese id existe, y eso ya es
+  // información que no le toca.
   if (!existe) return { ok: false, error: "DOCUMENTO_NO_EXISTE", entityType, entityId };
   return { ok: true };
 }
@@ -197,11 +238,16 @@ function resumenDe(objeto) {
 // Así que el servidor lee la fila y la resume. El navegador pide el resumen y
 // lo devuelve al firmar; si la fila cambió entremedio, el resumen no coincide
 // y la firma se rechaza, que es justo lo que se quiere.
-function documentoDe(entityType, entityId) {
+function documentoDe(entityType, entityId, actor = null) {
   const tabla = FIRMABLES[entityType];
   if (!tabla) return { ok: false, error: "TIPO_NO_FIRMABLE", valid: Object.keys(FIRMABLES) };
   // El nombre de tabla sale de la lista blanca, nunca del cliente.
-  const fila = db.prepare(`SELECT * FROM ${tabla} WHERE id = ?`).get(entityId);
+  // GOS-157 · Acotada: devuelve `SELECT *`, así que sin el filtro el resumen de
+  // integridad se calculaba sobre la fila completa de la otra empresa, y quien
+  // llama recibía la fila.
+  const a = filtroDeFirma(actor);
+  const fila = db.prepare(`SELECT * FROM ${tabla} WHERE id = ? AND ${a.sql}`)
+    .get(entityId, ...a.params);
   if (!fila) return { ok: false, error: "DOCUMENTO_NO_EXISTE", entityType, entityId };
   return { ok: true, documento: fila, tabla };
 }
@@ -209,8 +255,8 @@ function documentoDe(entityType, entityId) {
 // El resumen de un documento guardado, más el documento. Quien llama decide si
 // entrega el contenido o solo el resumen: el resumen no revela nada y el
 // contenido sí.
-function resumenDeDocumento(entityType, entityId) {
-  const d = documentoDe(entityType, entityId);
+function resumenDeDocumento(entityType, entityId, actor = null) {
+  const d = documentoDe(entityType, entityId, actor);
   if (!d.ok) return d;
   return { ok: true, hash: resumenDe(d.documento), documento: d.documento,
            modulo: MODULO_DE[entityType] || null };
@@ -359,7 +405,7 @@ function firmar({ entityType, entityId, cargo, documentHash, templateVersion,
 
   // El documento tiene que EXISTIR. Firmar algo inexistente deja un registro
   // que parece una firma más en el listado y no apunta a nada.
-  const existe = entidadExiste(entityType, entityId);
+  const existe = entidadExiste(entityType, entityId, user);
   if (!existe.ok) {
     return { ...existe,
              detail: existe.error === "TIPO_NO_FIRMABLE"
@@ -526,12 +572,12 @@ function firmasDe(entityType, entityId, { incluirAnuladas = true } = {}) {
 // «intacto» significa cosas distintas en los dos casos y confundirlas haría
 // creer que un documento se verificó contra la base cuando se verificó contra
 // lo que mandó quien preguntaba.
-function verificarIntegridad(entityType, entityId, documentoActual) {
+function verificarIntegridad(entityType, entityId, documentoActual, actor = null) {
   let fuente = "RECIBIDO";
   let doc = documentoActual;
 
   if (doc === undefined || doc === null || doc === "") {
-    const d = documentoDe(entityType, entityId);
+    const d = documentoDe(entityType, entityId, actor);
     // Un tipo no firmable o un documento que no existe se devuelven tal cual:
     // decir «intacto» de algo que no está sería la peor respuesta posible.
     if (!d.ok) return d;
@@ -600,7 +646,9 @@ function pedirFirma({ entityType, entityId, requestedRole, requestedTo,
   if (!documentHash) return { ok: false, error: "RESUMEN_REQUERIDO" };
 
   // Pedir firma de un documento inexistente manda a alguien a firmar la nada.
-  const existe = entidadExiste(entityType, entityId);
+  // Acotado al actor: pedir firma del documento de otra empresa mandaría a
+  // alguien a firmar lo que no puede ver.
+  const existe = entidadExiste(entityType, entityId, user);
   if (!existe.ok) return existe;
 
   const destino = db.prepare(

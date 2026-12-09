@@ -2489,6 +2489,8 @@ db.exec(`
 // ─── getMigrationStatus ───────────────────────────────────────────────────────
 function getMigrationStatus() {
   const checkTable = (table) => {
+    // ALCANCE GLOBAL A PROPOSITO: pregunta si la TABLA existe, no por sus filas.
+    // No devuelve ningún dato: solo verdadero o falso sobre el esquema.
     try { db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get(); return true; } catch (_) { return false; }
   };
   const checkColumn = (table, col) => {
