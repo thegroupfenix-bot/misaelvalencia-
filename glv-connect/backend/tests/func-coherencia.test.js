@@ -214,21 +214,106 @@ describe("el peso neto de la báscula es el mismo en todas partes", () => {
     assert.equal(cerrado.body.within_tolerance, 1);
   });
 
-  test("el neto del despacho terrestre y el del tiquete no se cruzan en ninguna parte",
-       { skip: "defecto 15 del informe" }, async () => {
-    // El mismo camión pesado en la báscula del puerto y registrado en la torre
-    // de control puede quedar con dos netos distintos y nada lo señala.
+  // ─── GOS-114 · ESTA OMISIÓN SE LEVANTA A MEDIAS, Y LA MITAD QUE FALTA ES
+  //     UNA DECISIÓN DEL DUEÑO ───────────────────────────────────────────────
+  //
+  // El salto decía «defecto 15 del informe» y la comprobación exigía que los
+  // dos netos CHOCARAN —`notEqual(status, 200)`—. Bloquear exige decidir cuál
+  // de los dos pesajes manda, y eso es una regla de la operación: si manda la
+  // báscula, el despacho no se puede registrar con otro número; si manda el
+  // despacho, el tiquete deja de ser la medición de referencia. No la invento.
+  //
+  // Lo que SÍ era un defecto técnico, y es lo que esta prueba fija ahora: los
+  // dos netos convivían sin que NADA los comparara. Cuatro toneladas de
+  // diferencia es el faltante que se le reclama al transportador, y en la
+  // liquidación se usaba el número que alguien copiara a mano.
+  //
+  // El vínculo ya existía —los dos cuelgan de la misma visita del camión— así
+  // que no hizo falta una columna nueva.
+  test("GOS-114: los dos netos del mismo camión se cruzan y la diferencia se DICE", async () => {
+    const vehiculo = db.prepare(`INSERT INTO port_vehicles (plate) VALUES ('COH015')`)
+                       .run().lastInsertRowid;
     const scale = db.prepare("SELECT id FROM port_scales LIMIT 1").get();
+    const orden = await call("POST", "/port-ops/loading-orders", { token: ADMIN.token,
+      body: { client_name: "Cruce SAS", product: "Urea", authorized_kg: 32_000,
+              tolerance_pct: 0.5 } });
+    await call("POST", `/port-ops/loading-orders/${orden.body.id}/authorize`,
+               { token: ADMIN.token, body: {} });
+    const visita = await call("POST", "/port-ops/visits", { token: ADMIN.token,
+      body: { vehicle_id: vehiculo, loading_order_id: orden.body.id } });
     const tq = await call("POST", "/port-ops/tickets", { token: ADMIN.token,
-      body: { scale_id: scale.id, weigh_type: "TARA", weight_kg: 15_000 } });
-    await call("POST", `/port-ops/tickets/${tq.body.id}/close`,
-      { token: ADMIN.token, body: { weight_kg: 47_000 } });    // neto 32 000
+      body: { visit_id: visita.body.id, scale_id: scale.id, weigh_type: "TARA",
+              weight_kg: 15_000 } });
+    const cerrado = await call("POST", `/port-ops/tickets/${tq.body.id}/close`,
+      { token: ADMIN.token, body: { weight_kg: 47_000 } });   // neto 32 000
+    assert.equal(cerrado.body.net_kg, 32_000);
 
-    const despacho = sembrarDespacho("dispatch_code, planned_kg", ["DSP-COH-1", 32000]);
+    // El despacho de ESA MISMA visita, pesado con otro número: neto 36 000.
+    const despacho = sembrarDespacho("dispatch_code, planned_kg, visit_id",
+                                     ["DSP-COH-15", 32000, visita.body.id]);
     const pesos = await call("POST", `/control-tower/dispatches/${despacho}/weights`,
-      { token: ADMIN.token, body: { tareKg: 15_000, grossKg: 51_000 } });  // neto 36 000
-    assert.notEqual(pesos.status, 200,
-      "dos netos distintos para el mismo camión deberían chocar");
+      { token: ADMIN.token, body: { tareKg: 15_000, grossKg: 51_000 } });
+    assert.equal(pesos.status, 200,
+      "no se bloquea: cuál de los dos pesajes manda es decisión del dueño");
+    assert.equal(pesos.body.net_kg, 36_000);
+
+    // Lo que ya NO pasa: que nadie lo diga.
+    assert.equal(pesos.body.cruce_bascula.estado, "DISCREPANCIA");
+    assert.equal(pesos.body.cruce_bascula.bascula_kg, 32_000);
+    assert.equal(pesos.body.cruce_bascula.despacho_kg, 36_000);
+    assert.equal(pesos.body.cruce_bascula.diferencia_kg, 4_000);
+    assert.match(pesos.body.cruce_bascula.detail, /faltante/);
+
+    // Y queda en la bitácora DEL DESPACHO, que es donde alguien mira antes de
+    // liquidar, no solo en la respuesta de una petición que ya pasó.
+    const ev = db.prepare(`SELECT event_type, payload_json FROM ct_events
+      WHERE dispatch_id = ? AND event_type = 'DISCREPANCIA_BASCULA'`).get(despacho);
+    assert.ok(ev, "la discrepancia queda registrada en el despacho");
+    assert.equal(JSON.parse(ev.payload_json).diferencia_kg, 4_000);
+
+    // Y el detalle del despacho la trae, para la liquidación.
+    const det = await call("GET", `/control-tower/dispatches/${despacho}`,
+      { token: ADMIN.token });
+    assert.equal(det.body.cruce_bascula.estado, "DISCREPANCIA");
+  });
+
+  test("GOS-114: cuando los dos netos coinciden, el cruce dice CUADRA", async () => {
+    // La mitad que impide que el aviso se vuelva ruido: si saltara también
+    // cuando los números coinciden, nadie lo leería.
+    const vehiculo = db.prepare(`INSERT INTO port_vehicles (plate) VALUES ('COH016')`)
+                       .run().lastInsertRowid;
+    const scale = db.prepare("SELECT id FROM port_scales LIMIT 1").get();
+    const orden = await call("POST", "/port-ops/loading-orders", { token: ADMIN.token,
+      body: { client_name: "Cuadra SAS", product: "Urea", authorized_kg: 32_000 } });
+    await call("POST", `/port-ops/loading-orders/${orden.body.id}/authorize`,
+               { token: ADMIN.token, body: {} });
+    const visita = await call("POST", "/port-ops/visits", { token: ADMIN.token,
+      body: { vehicle_id: vehiculo, loading_order_id: orden.body.id } });
+    const tq = await call("POST", "/port-ops/tickets", { token: ADMIN.token,
+      body: { visit_id: visita.body.id, scale_id: scale.id, weigh_type: "TARA",
+              weight_kg: 15_000 } });
+    await call("POST", `/port-ops/tickets/${tq.body.id}/close`,
+      { token: ADMIN.token, body: { weight_kg: 47_000 } });   // neto 32 000
+
+    const despacho = sembrarDespacho("dispatch_code, planned_kg, visit_id",
+                                     ["DSP-COH-16", 32000, visita.body.id]);
+    const pesos = await call("POST", `/control-tower/dispatches/${despacho}/weights`,
+      { token: ADMIN.token, body: { tareKg: 15_000, grossKg: 47_000 } });  // neto 32 000
+    assert.equal(pesos.body.cruce_bascula.estado, "CUADRA");
+    assert.equal(pesos.body.cruce_bascula.diferencia_kg, 0);
+    const ev = db.prepare(`SELECT COUNT(*) n FROM ct_events
+      WHERE dispatch_id = ? AND event_type = 'DISCREPANCIA_BASCULA'`).get(despacho).n;
+    assert.equal(ev, 0, "sin discrepancia no se escribe evento de discrepancia");
+  });
+
+  test("GOS-114: un despacho sin báscula no inventa un cruce", async () => {
+    // `null` no es «cuadra»: es que no hay con qué comparar. Confundir las dos
+    // cosas es el defecto que ya corregí en el dictamen de integridad.
+    const despacho = sembrarDespacho("dispatch_code, planned_kg", ["DSP-COH-17", 32000]);
+    const pesos = await call("POST", `/control-tower/dispatches/${despacho}/weights`,
+      { token: ADMIN.token, body: { tareKg: 15_000, grossKg: 51_000 } });
+    assert.equal(pesos.status, 200);
+    assert.equal(pesos.body.cruce_bascula, undefined);
   });
 
   test("hoy los dos netos conviven sin que nada los compare", async () => {

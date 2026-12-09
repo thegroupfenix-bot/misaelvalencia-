@@ -566,3 +566,25 @@ cero o negativa: eso no es una factura, es una nota crédito.
 El total cero sí tiene caso legítimo —la muestra sin valor comercial— así que
 no lo bloqueé. Si usted quiere que una muestra tenga que declararse como tal
 para poder emitirse con valor cero, el sistema lo exige el día que lo diga.
+
+### E4. ¿Cuál de los dos pesajes manda: la báscula del puerto o el del despacho?
+
+El mismo camión se pesa en la báscula del puerto —tiquete, con su operador y su
+certificado de calibración— y se registra en el despacho terrestre. Hasta hoy
+los dos números convivían **sin que nada los comparara**, y en la liquidación
+se usaba el que alguien copiara a mano.
+
+Ya no: los dos cuelgan de la misma visita del camión, así que el sistema los
+cruza y **dice la diferencia** en la respuesta del pesaje, en la bitácora del
+despacho y en su detalle. Cuatro toneladas de diferencia es el faltante que se
+le reclama al transportador, así que la cifra ya no pasa en silencio.
+
+Lo que no hice es **bloquear**, porque eso sí exige su decisión:
+
+- si manda **la báscula**, el despacho no debería poder registrar otro número;
+- si manda **el despacho**, el tiquete deja de ser la medición de referencia y
+  hay que decir para qué sirve entonces;
+- o **ninguno manda** y la diferencia abre una novedad que alguien resuelve,
+  que es lo que el sistema hace hoy a medias.
+
+Con su respuesta, lo que hoy avisa pasa a bloquear o a abrir novedad.

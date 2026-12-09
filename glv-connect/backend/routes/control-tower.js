@@ -148,7 +148,12 @@ router.get("/dispatches/:id", requirePerm(M, "VER"), guard((req, res) => {
     `SELECT * FROM ct_dispatches WHERE id = ? AND ${a.sql}`)
     .get(Number(req.params.id), ...a.params);
   if (!d) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+  // GOS-114 · El cruce contra la báscula viaja con el despacho, que es donde
+  // alguien mira antes de liquidar. Sin esto, la discrepancia solo aparecía en
+  // la respuesta del pesaje —que ya pasó— y la liquidación se hacía con el
+  // número que alguien copiara a mano.
   res.json({ ok: true, dispatch: d, times: ct.operationTimes(d),
+    cruce_bascula: ct.cruceDePesos(d),
     // La tabla de eventos del despacho es `ct_events`: es la que crea el
     // esquema y la que escribe `ct.transition`. `ct_dispatch_events` no existe
     // en ninguna parte, así que consultar CUALQUIER despacho devolvía 500.

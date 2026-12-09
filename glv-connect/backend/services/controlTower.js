@@ -236,10 +236,99 @@ const MINIMO_PESAJE_KG = 500;
 // MISMA función de superusuario y no una copia.
 const ESTADOS_SIN_REPESAJE = ["ENTREGADO", "LIQUIDADO", "CERRADO"];
 
+// ─── GOS-114 · LOS DOS PESOS DEL MISMO CAMIÓN, CRUZADOS ─────────────────────
+//
+// Defecto 15 del informe de funcionalidad, abierto desde la primera auditoría
+// porque «exige decidir cuál de los dos pesos manda».
+//
+// ESA DECISIÓN SIGUE SIENDO DEL DUEÑO, Y NO LA TOMO. Lo que sí es un defecto
+// técnico, y es el que se cierra acá: los dos netos convivían SIN QUE NADA LOS
+// COMPARARA. El tiquete de báscula del puerto podía decir 32.000 kg y el
+// despacho terrestre 36.000, y lo único que avisaba era la desviación contra lo
+// PLANEADO, que compara contra el plan y no contra la báscula.
+//
+// Cuatro toneladas de diferencia es el faltante que se le reclama al
+// transportador. En la liquidación se usaba el número que alguien copiara a
+// mano, y nadie sabía que había dos.
+//
+// EL VÍNCULO YA EXISTÍA, Y NO HIZO FALTA UNA COLUMNA NUEVA
+//
+// `ct_dispatches.visit_id` y `weight_tickets.visit_id` apuntan a la misma
+// visita del camión. Agregar `weight_ticket_id` al despacho habría sido un
+// SEGUNDO camino a la misma relación, que es cómo se consigue que los dos se
+// desincronicen. Se usa el que hay.
+//
+// Se excluyen los tiquetes ANULADOS: un tiquete anulado no es una medición, es
+// una medición retirada, y compararse contra ella produciría una discrepancia
+// de algo que nadie sostiene.
+// El tiquete se acota por la EMPRESA DEL DESPACHO, y no por la del usuario que
+// pregunta: lo que se compara es el pesaje del mismo camión de la misma
+// empresa. Sin este filtro, un tiquete de otra empresa del grupo que compartiera
+// visita produciría una discrepancia con un número ajeno —y la detectora de
+// fugas lo marcó, con razón, en la primera corrida.
+function pesoDeBascula(dispatch) {
+  if (!dispatch?.visit_id) return null;
+  if (dispatch.organization_id == null) return null;
+  const t = db.prepare(
+    `SELECT id, ticket_number, net_kg, status FROM weight_tickets
+      WHERE visit_id = ? AND organization_id = ?
+        AND status != 'ANULADO' AND net_kg IS NOT NULL
+      ORDER BY id DESC LIMIT 1`).get(dispatch.visit_id, dispatch.organization_id);
+  return t || null;
+}
+
+// El dictamen del cruce. Devuelve `null` cuando no hay nada que comparar —y eso
+// NO es «cuadra»: es que no hay báscula, que es distinto— y el detalle cuando
+// los dos números existen.
+//
+// POR QUÉ EL EVENTO DE DISCREPANCIA VA DENTRO DE LA MISMA TRANSACCIÓN DEL PESAJE
+//
+// Son dos hechos del mismo pesaje: dejarlos en dos transacciones permite que
+// quede el peso nuevo SIN la discrepancia que lo acompaña, y entonces la
+// liquidación vuelve a hacerse sobre un número que nadie señaló.
+//
+// Y hay una segunda razón, que la detectora de alcance heredado me enseñó en la
+// primera corrida: un evento escrito lejos del filtro del despacho es uno que
+// el próximo cambio deja suelto. Mi comentario de ocho líneas ahí arriba empujó
+// el INSERT fuera de la ventana de veinticinco líneas de la detectora y la
+// consulta salió marcada teniendo el filtro al lado. Es la TERCERA vez en este
+// proyecto que un comentario largo rompe una ventana —ya pasó en GOS-98 y en el
+// kardex de GOS-108—, así que el razonamiento vive acá y allá queda una línea.
+function cruceDePesos(dispatch) {
+  const t = pesoDeBascula(dispatch);
+  if (!t) return null;
+  if (dispatch.net_kg == null) {
+    return { estado: "SIN_PESAJE_TERRESTRE", tiquete: t.ticket_number,
+             bascula_kg: t.net_kg, despacho_kg: null, cuadra: null,
+             detail: `Hay tiquete de báscula (${t.ticket_number}: ${t.net_kg} kg) y ` +
+                     `el despacho no tiene neto registrado todavía.` };
+  }
+  const diferencia = round(Number(dispatch.net_kg) - Number(t.net_kg));
+  if (diferencia === 0) {
+    return { estado: "CUADRA", cuadra: true, tiquete: t.ticket_number,
+             bascula_kg: t.net_kg, despacho_kg: dispatch.net_kg, diferencia_kg: 0 };
+  }
+  // NO se elige un ganador. El sistema dice que hay dos cifras y cuánto se
+  // separan; cuál manda es una decisión de la operación, y está preguntada en
+  // docs/PREGUNTAS_ABIERTAS.md.
+  return { estado: "DISCREPANCIA", cuadra: false, tiquete: t.ticket_number,
+           bascula_kg: t.net_kg, despacho_kg: dispatch.net_kg,
+           diferencia_kg: diferencia,
+           detail: `El tiquete de báscula dice ${t.net_kg} kg y el despacho ` +
+                   `${dispatch.net_kg} kg: ${Math.abs(diferencia)} kg de diferencia. ` +
+                   `Esa diferencia es el faltante que se le reclama al ` +
+                   `transportador, así que la liquidación no puede hacerse con ` +
+                   `el número que alguien copie: hay que resolver cuál de los ` +
+                   `dos pesajes vale y por qué.` };
+}
+
 function recordWeights({ dispatchId, tareKg, grossKg, userId = null }) {
   const a = filtroDeUsuario(userId);
   const d = db.prepare(
-    `SELECT id, planned_kg, state, tare_kg, gross_kg, net_kg
+    // `visit_id` entra en la lista porque el cruce contra la báscula cuelga de
+    // la visita del camión. Mi primera versión no lo pedía y el cruce salía
+    // siempre vacío: la consulta decidía, sin decirlo, que no hay báscula.
+    `SELECT id, planned_kg, state, tare_kg, gross_kg, net_kg, visit_id, organization_id
        FROM ct_dispatches WHERE id = ? AND ${a.sql}`)
     .get(dispatchId, ...a.params);
   if (!d) return { ok: false, error: "DISPATCH_NOT_FOUND" };
@@ -294,6 +383,8 @@ function recordWeights({ dispatchId, tareKg, grossKg, userId = null }) {
   // Se escribe con el peso ANTERIOR dentro, porque la pregunta que alguien va
   // a hacer en seis meses es «de cuánto a cuánto», no «cuánto quedó».
   const reescribe = d.net_kg != null;
+  // GOS-114 · Dos hechos del mismo pesaje, una transacción. Ver `cruceDePesos`.
+  const cruce = cruceDePesos({ ...d, net_kg: net });
   const escribir = db.transaction(() => {
     db.prepare(`UPDATE ct_dispatches SET tare_kg = ?, gross_kg = ?, net_kg = ?,
        updated_at = datetime('now') WHERE id = ? AND ${u.sql}`)
@@ -308,11 +399,33 @@ function recordWeights({ dispatchId, tareKg, grossKg, userId = null }) {
                        ahora: { tare_kg: tare, gross_kg: gross, net_kg: net },
                        tras_estado_terminal: terminal || undefined }),
       terminal ? "Repesaje en estado terminal, autorizado por superusuario." : null);
+    if (cruce && cruce.estado === "DISCREPANCIA") {
+      // El alcance se deriva OTRA VEZ junto a esta consulta, por lo mismo que
+      // lo hace `transition` con su evento: no se confía en la comprobación de
+      // treinta líneas más arriba. Hoy no es alcanzable —un proceso,
+      // better-sqlite3 síncrono— y se vuelve alcanzable con PostgreSQL y dos
+      // peticiones a la vez, que es cuando una discrepancia podría quedar
+      // escrita sobre un despacho que ya no es de quien la escribe.
+      const uCruce = filtroDeUsuario(userId);
+      const suyo = db.prepare(
+        `SELECT 1 FROM ct_dispatches WHERE id = ? AND ${uCruce.sql}`)
+        .get(dispatchId, ...uCruce.params);
+      if (!suyo) throw new Error("DESPACHO_FUERA_DE_ALCANCE: la discrepancia no " +
+        "se registra sobre un despacho que no es de quien pesa.");
+      db.prepare(`INSERT INTO ct_events
+        (dispatch_id, event_type, from_state, to_state, source, user_id, occurred_at,
+         payload_json, note)
+        VALUES (?,?,?,?,?,?,?,?,?)`).run(dispatchId, "DISCREPANCIA_BASCULA",
+        d.state, d.state, "SISTEMA", userId ?? null,
+        new Date().toISOString().slice(0, 19).replace("T", " "),
+        JSON.stringify(cruce), cruce.detail);
+    }
   });
   escribir();
 
   const diff = d.planned_kg ? round(Math.abs(net - d.planned_kg) / d.planned_kg * 100, 3) : null;
-  return { ok: true, net_kg: net, planned_kg: d.planned_kg, deviation_pct: diff };
+  return { ok: true, net_kg: net, planned_kg: d.planned_kg, deviation_pct: diff,
+           ...(cruce ? { cruce_bascula: cruce } : {}) };
 }
 
 // ─── Plazo de protesta ───────────────────────────────────────────────────────
@@ -853,7 +966,7 @@ module.exports = {
   ESTADOS_TERMINALES,
   TRANSITIONS, STATE_STAMP, ISSUE_TYPES, ALERT_TYPES, EVENT_SOURCES,
   ADVANCE_CONCEPTS, MAX_LOADING_HOURS, TRANSIENT_ERRORS, RNDC_DOCUMENTS, CARGO_MEASURES,
-  canTransition, transition, recordWeights, hoursBetween,
+  canTransition, transition, recordWeights, hoursBetween, cruceDePesos,
   protestDeadline, evaluateIssue, operationTimes, checkFreightFloor,
   advanceBalance, advancesByCarrier, enqueueRndc, markRndcResult,
   nextCode, round,

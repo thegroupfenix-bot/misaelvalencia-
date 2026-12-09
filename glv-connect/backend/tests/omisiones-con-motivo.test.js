@@ -58,7 +58,15 @@ const RAIZ = path.join(__dirname, "..");
 const OMISIONES_VIGENTES = {
   "func-coherencia.test.js": [
     ["defecto 3 del informe",  1, "nueve tablas sin POST propio por módulo"],
-    ["defecto 15 del informe", 1, "el neto terrestre y el del tiquete no se cruzan"],
+    // GOS-114 · El salto del defecto 15 se quitó. Los dos netos del mismo
+    // camión ya se cruzan —por la visita, que es el vínculo que ya existía— y
+    // la diferencia se dice en la respuesta, en la bitácora del despacho y en
+    // su detalle.
+    //
+    // La mitad que NO se cerró es una decisión del dueño y está en
+    // docs/PREGUNTAS_ABIERTAS.md (E4): cuál de los dos pesajes manda. Por eso
+    // el sistema AVISA y no bloquea, y por eso la prueba levantada afirma
+    // exactamente eso en vez de seguir esperando un bloqueo que nadie decidió.
     // GOS-98 · El defecto 16 se cerró y su prueba dejó de estar saltada, así que
     // sale de esta lista. Este registro falló al quitar el `skip` y eso es
     // justo su trabajo: la lista y el código tienen que decir lo mismo, o la

@@ -310,10 +310,29 @@ se quedan sin acceso.
 - **Qué debería pasar:** el despacho debería poder referenciar el tiquete de
   báscula y, cuando lo haga, el neto debería ser uno solo o la diferencia
   debería quedar registrada como novedad.
-- **Estado:** anotado sin reparar: exige decidir cuál de los dos pesos manda.
-  Lo que SÍ funciona bien y quedó cubierto: el neto no cambia con el orden del
-  pesaje, un bruto por debajo de la tara se rechaza y no se guarda, y el neto
-  fuera de la tolerancia de la orden de cargue queda marcado.
+- **Estado: CERRADO A MEDIAS (2026-12-09, GOS-114), y la mitad que falta es una
+  decisión del dueño, no ingeniería.**
+  - **Lo que se cerró:** los dos netos ya se cruzan. El vínculo YA EXISTÍA
+    —`ct_dispatches.visit_id` y `weight_tickets.visit_id` apuntan a la misma
+    visita del camión— así que no hizo falta una columna nueva; agregar
+    `weight_ticket_id` habría sido un segundo camino a la misma relación, que es
+    cómo se consigue que los dos se desincronicen.
+  - La diferencia se **dice** en tres sitios: la respuesta del pesaje, un evento
+    `DISCREPANCIA_BASCULA` en la bitácora del despacho, y el detalle del
+    despacho, que es donde alguien mira antes de liquidar.
+  - `null` no es «cuadra»: un despacho sin tiquete no trae cruce, en lugar de
+    decir que coincide. Es el mismo criterio del dictamen de integridad.
+  - Los tiquetes **ANULADOS** se excluyen: un tiquete anulado no es una
+    medición, es una medición retirada.
+  - **Lo que NO se hizo: bloquear.** Exige decidir cuál de los dos pesajes
+    manda, y eso cambia la operación: si manda la báscula, el despacho no puede
+    registrar otro número; si manda el despacho, el tiquete deja de ser la
+    medición de referencia. Está preguntado en `docs/PREGUNTAS_ABIERTAS.md`
+    (E4), con el valor por omisión funcionando.
+  - Lo que SÍ funcionaba bien y quedó cubierto desde antes: el neto no cambia
+    con el orden del pesaje, un bruto por debajo de la tara se rechaza y no se
+    guarda, y el neto fuera de la tolerancia de la orden de cargue queda
+    marcado.
 
 ### 16. Una liquidación portuaria en dos monedas guarda solo el total de una — GRAVE
 
