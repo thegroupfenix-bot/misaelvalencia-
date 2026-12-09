@@ -22,6 +22,18 @@ const { authenticate } = require("../middleware/auth");
 const { requirePerm } = require("../services/permissionAccess");
 const { guard, audit } = require("./_helpers");
 const rem = require("../services/remissions");
+const db = require("../db/database");
+const ts = require("../services/tenantScope");
+const { montarAdjuntos } = require("./_adjuntos");
+
+// El alcance se resuelve UNA vez por petición y se pasa. No se vuelve a derivar
+// dentro de cada función: dos derivaciones del mismo alcance pueden diferir, y
+// la que difiera es la que deja pasar algo. Es la forma que usa caja menor.
+const conAlcance = (req, res) => {
+  const a = ts.scope(req.user);
+  if (!a.ok) { res.status(403).json({ ok: false, ...a }); return null; }
+  return a;
+};
 
 router.use(authenticate);
 
@@ -78,5 +90,29 @@ router.post("/:id/anular", aprobar, guard((req, res) => {
                   { motivo: req.body?.reason || null });
   send(res, r);
 }));
+
+// ─── GOS-124 · Los adjuntos del papel firmado ──────────────────────────────
+//
+// La foto del papel que firmó el conductor. Lo que el sistema guarda es el
+// cálculo; lo que un transportador discute es la firma.
+//
+// Usa el ayudante COMPARTIDO: la huella SHA-256, el rechazo de ejecutables, el
+// doble clic del mismo archivo, el 503 cuando no hay almacenamiento y el INSERT
+// acotado por empresa son los mismos de caja menor y del documento soporte. Lo
+// único propio son los tipos y a qué tabla apunta.
+montarAdjuntos(router, {
+  tabla: "ct_remission_attachments", tablaPadre: "ct_remissions",
+  // REMISION_FIRMADA es el caso central: el papel con la firma del conductor.
+  // Las otras son las que de verdad llegan de un patio: la foto del camión
+  // cargado, la del sello, el manifiesto que entrega la transportadora.
+  kinds: ["REMISION_FIRMADA", "FOTO_CARGA", "FOTO_SELLO", "MANIFIESTO", "OTRO"],
+  buscar: (id, alcance) => db.prepare(
+    `SELECT id, organization_id FROM ct_remissions
+      WHERE id = ? AND (? = 1 OR organization_id IS ?)`)
+    .get(id, alcance.crossOrg ? 1 : 0, alcance.organizationId ?? null) || null,
+  prefijo: "remissions",
+  alcanceDe: conAlcance,
+  guard, audit, permiso: emitir,
+});
 
 module.exports = router;

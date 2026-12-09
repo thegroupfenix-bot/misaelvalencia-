@@ -20,6 +20,16 @@ const { authenticate } = require("../middleware/auth");
 const { requirePerm } = require("../services/permissionAccess");
 const { guard, audit, bad } = require("./_helpers");
 const rec = require("../services/receptions");
+const db = require("../db/database");
+const ts = require("../services/tenantScope");
+const { montarAdjuntos } = require("./_adjuntos");
+
+// El alcance, resuelto una vez por petición. Ver el motivo en caja menor.
+const conAlcance = (req, res) => {
+  const a = ts.scope(req.user);
+  if (!a.ok) { res.status(403).json({ ok: false, ...a }); return null; }
+  return a;
+};
 
 router.use(authenticate);
 
@@ -100,5 +110,23 @@ router.post("/:id/corregir", corregir, guard((req, res) => {
       kg: (req.body || {}).received_kg ?? null });
   res.json(r);
 }));
+
+// ─── GOS-124 · Los adjuntos del acta firmada ───────────────────────────────
+//
+// La foto del acta que firmó quien recibió. El acta guarda el conteo; lo que se
+// discute en un reclamo es la firma de quien contó.
+//
+// Mismo ayudante compartido que la remisión, caja menor y el documento soporte.
+montarAdjuntos(router, {
+  tabla: "ct_reception_attachments", tablaPadre: "ct_receptions",
+  kinds: ["ACTA_FIRMADA", "FOTO_DESCARGUE", "FOTO_NOVEDAD", "OTRO"],
+  buscar: (id, alcance) => db.prepare(
+    `SELECT id, organization_id FROM ct_receptions
+      WHERE id = ? AND (? = 1 OR organization_id IS ?)`)
+    .get(id, alcance.crossOrg ? 1 : 0, alcance.organizationId ?? null) || null,
+  prefijo: "receptions",
+  alcanceDe: conAlcance,
+  guard, audit, permiso: registrar,
+});
 
 module.exports = router;

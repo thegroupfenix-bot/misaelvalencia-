@@ -98,6 +98,54 @@ module.exports = function (db, safeAlter) {
       ON ct_remissions(dispatch_id, status);
   `);
 
+  // ─── GOS-124 · LOS ADJUNTOS DEL PAPEL FIRMADO ─────────────────────────────
+  //
+  // Lo pidió el dueño: «poder tener la opción de cargar archivos en PDF o JPG de
+  // recibos de campo o facturas de terceros». La remisión y el acta son los dos
+  // papeles que de verdad se firman en el patio y en la bodega del cliente, y
+  // la foto del papel firmado es la prueba: lo que el sistema guarda es el
+  // cálculo, y lo que un transportador discute es la firma.
+  //
+  // DOS TABLAS Y NO UNA GENÉRICA, Y EL MOTIVO ESTÁ MEDIDO
+  //
+  // La lógica de adjuntar YA ESTÁ COMPARTIDA en `routes/_adjuntos.js`: la
+  // huella SHA-256, la lista de tipos admitidos, el rechazo de ejecutables, el
+  // doble clic del mismo archivo, el 503 cuando no hay almacenamiento y el
+  // INSERT acotado por empresa. Eso es lo que no se puede duplicar, y no se
+  // duplica.
+  //
+  // Lo que se repite es la FORMA de la tabla, y a cambio cada adjunto conserva
+  // su llave foránea al documento del que es prueba. Una tabla genérica con
+  // `entity_type` + `entity_id` no puede tener esa llave: el día que alguien
+  // borre un acta quedarían adjuntos apuntando a un número que ya no existe, y
+  // un soporte huérfano es exactamente lo que no debe pasar con una prueba.
+  //
+  // El ayudante compartido ya está escrito para esta forma —recibe `tabla` y
+  // `tablaPadre`— así que agregarlas es usarlo, no copiarlo.
+  for (const [tabla, padre] of [
+    ["ct_remission_attachments", "ct_remissions"],
+    ["ct_reception_attachments", "ct_receptions"],
+  ]) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS ${tabla} (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        document_id INTEGER NOT NULL REFERENCES ${padre}(id),
+        kind        TEXT NOT NULL,
+        file_name   TEXT NOT NULL,
+        mime_type   TEXT,
+        size_bytes  INTEGER,
+        storage_ref TEXT NOT NULL,
+        -- La huella del ARCHIVO. Sirve para demostrar que el adjunto que está
+        -- hoy es el que se cargó entonces: un adjunto que se puede reemplazar
+        -- sin que se note no sirve como soporte.
+        sha256      TEXT NOT NULL,
+        uploaded_by INTEGER REFERENCES users(id),
+        uploaded_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_${tabla}_doc ON ${tabla}(document_id);
+    `);
+  }
+
   // El acta apunta a la remisión contra la que se comparó, cuando había una.
   // Nulo significa que se comparó contra el plan, y eso tiene que quedar
   // escrito en el acta: es la diferencia entre un reclamo que se sostiene y uno

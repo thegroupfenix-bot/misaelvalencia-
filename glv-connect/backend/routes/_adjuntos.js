@@ -64,6 +64,42 @@ const subir = multer({
   },
 });
 
+// ─── GOS-124 · EL ARCHIVO RECHAZADO ES UN 400, NO UN 500 ────────────────────
+//
+// `subir.single("file")` se montaba directo. Cuando el filtro rechaza un
+// archivo —un `.exe`, un tipo que no es PDF ni foto, un archivo de más de
+// veinte megas— multer LANZA, el error llega al manejador final y el cliente
+// recibe:
+//
+//   500 {"error":"Error interno del servidor","_detail":"Extensión no admitida: .exe"}
+//
+// Dos cosas mal a la vez. El archivo inválido es del cliente, así que es un
+// 400: un 500 dice «el sistema se rompió» de algo que el sistema hizo bien a
+// propósito. Y el motivo —que es lo único que sirve para corregir— queda
+// enterrado en `_detail` de un error interno, donde ninguna pantalla lo lee.
+//
+// Lo encontré escribiendo la prueba de los adjuntos de la remisión, y afecta a
+// los CUATRO módulos que adjuntan: caja menor y el documento soporte lo tenían
+// igual desde el principio. Es el valor de que la lógica esté compartida: se
+// arregla una vez.
+//
+// El límite de tamaño se traduce aparte porque multer le pone su propio código
+// —`LIMIT_FILE_SIZE`— y su mensaje en inglés, que no le dice nada a quien sube
+// la foto de un recibo desde un celular.
+function recibirArchivo(req, res, next) {
+  subir.single("file")(req, res, (err) => {
+    if (!err) return next();
+    if (err.code === "LIMIT_FILE_SIZE") {
+      return res.status(400).json({ ok: false, error: "ARCHIVO_DEMASIADO_GRANDE",
+        detail: "El archivo pasa de 20 MB. Una foto de recibo desde un celular " +
+                "pesa unos pocos megas: si esto es un video o un escaneo a " +
+                "máxima resolución, vuelva a tomarlo o bájele la calidad." });
+    }
+    return res.status(400).json({ ok: false, error: "ARCHIVO_NO_ADMITIDO",
+      detail: err.message });
+  });
+}
+
 // Monta `POST <ruta>/:id/attachments` sobre un router.
 //
 //   tabla          la tabla de adjuntos: `dsc_attachments`, `cj_attachments`
@@ -78,7 +114,7 @@ function montarAdjuntos(router, {
 }) {
   const KINDS = new Set(kinds);
 
-  router.post("/:id/attachments", permiso, subir.single("file"),
+  router.post("/:id/attachments", permiso, recibirArchivo,
     guard(async (req, res) => {
       const alcance = alcanceDe(req, res);
       if (!alcance) return;

@@ -514,7 +514,7 @@ sedes de la proforma.
 | 1 | Documento soporte en adquisiciones a no obligados | sin él la compra de ganado no es deducible | **hecho** · `services/purchaseSupport.js`, 8 rutas | 24 |
 | 2 | Nota crédito y nota débito electrónicas | sin ellas una factura emitida no se corrige | **hecho** · las dos, con referencia obligatoria, motivo, exigencia de documento aceptado y tope acumulado en la crédito | 20 |
 | 3 | Motor de documentos con plantillas por entidad y zona | es la base de todo lo demás | **parcial** · `doc_templates` existe con 14 plantillas, copias, áreas, retención y firmantes; lo que NO hay es diseño corporativo por empresa —`legal_entities` no tiene logo ni colores— ni variante por zona | 32 |
-| 4 | Adjuntos con huella, tipo verificado y auditoría | lo pidió explícitamente | **parcial** · `dsc_attachments` y `cj_attachments` guardan `sha256`, tipo y tamaño; los otros módulos no tienen adjuntos | 16 |
+| 4 | Adjuntos con huella, tipo verificado y auditoría | lo pidió explícitamente | **hecho en los cuatro documentos que se firman** (GOS-124) · documento soporte, caja menor, remisión y acta, con huella SHA-256, tipo verificado, rechazo de ejecutables, doble clic y alcance por empresa, todo en un ayudante compartido | 16 |
 | 5 | Recibo de caja y comprobante de egreso | el dinero entra y sale documentado | **hecho** · `services/cashDocuments.js`, 17 rutas, los cuatro soportes | 14 |
 | 6 | Remisión y acta de recibo | es la defensa en un reclamo de peso o calidad | **hecho** · acta (`services/receptions.js`) y remisión (`services/remissions.js`, GOS-123), con el acta comparando contra la remisión | 12 |
 | 7 | Orden de servicio | compras tiene orden de compra; los servicios no | **hecho** · `services/serviceOrders.js`, 11 rutas | 10 |
@@ -533,7 +533,12 @@ sedes de la proforma.
    remisión lo **dice**.
 2. **El diseño corporativo por empresa y zona** (resto del 3). La respuesta del
    dueño sobre papelería por sede depende de esto.
-3. **Los adjuntos en los demás módulos** (resto del 4).
+3. ~~Los adjuntos en los demás módulos~~ **HECHOS en los cuatro documentos que
+   se firman** (GOS-124): documento soporte, caja menor, remisión y acta. Y al
+   escribir la prueba salió que el ayudante compartido devolvía **500** cuando
+   rechazaba un archivo, así que los dos módulos que ya lo usaban decían «error
+   interno» de algo que el sistema hacía bien. Si algún día hace falta adjuntar
+   en un módulo más, es una llamada al mismo ayudante.
 4. **Brasil: NF-e y NFS-e** (10). Es la más grande y la que más depende de
    decisiones que no son mías.
 
