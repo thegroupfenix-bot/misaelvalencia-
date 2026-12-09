@@ -293,6 +293,12 @@ function Facturas({ proveedorId, obrando, correr }) {
   const [abierta, setAbierta] = useState(null);
   const [nota, setNota] = useState("");
   const [soporte, setSoporte] = useState("");
+  // GOS-152 · La constancia del evento tributario. Tres campos porque los tres
+  // son lo que el servidor exige: qué evento, con qué referencia de la
+  // plataforma externa y de qué fecha.
+  const [evTipo, setEvTipo] = useState("");
+  const [evRef, setEvRef] = useState("");
+  const [evFecha, setEvFecha] = useState("");
 
   const hoy = new Date().toISOString().slice(0, 10);
 
@@ -389,6 +395,68 @@ function Facturas({ proveedorId, obrando, correr }) {
                       </Btn>
                     </>
                   )}
+                </div>
+              )}
+
+              {/* ─── GOS-152 · LA CONSTANCIA DEL EVENTO TRIBUTARIO ───────────
+                  El registro que el dueño pidió en su C6 nació en GOS-151 con
+                  sus dos endpoints y SIN PANTALLA. Por mi propio criterio de
+                  GOS-144, una capacidad que solo se alcanza con `curl` es una
+                  capacidad que nadie usa: el personal de contabilidad no va a
+                  registrar constancias desde una terminal, así que la función
+                  habría quedado muerta el día uno.
+
+                  El tipo de evento es un campo LIBRE y no un desplegable: el
+                  catálogo oficial no lo define GOS, y una lista mía parecería
+                  oficial. El marcador de posición es un ejemplo, no una
+                  opción. */}
+              {abierta === f.id && (
+                <div style={{ paddingTop: 8, marginTop: 6,
+                              borderTop: "1px dashed var(--color-border-tertiary)" }}>
+                  <strong style={{ fontSize: 12 }}>
+                    Constancia de evento tributario (plataforma externa)
+                  </strong>
+                  {/* Cuántas tiene, y el aviso cuando no tiene ninguna. «Sin
+                      constancias» y «no sé» se ven igual si la pantalla no lo
+                      dice, y es el defecto que este proyecto ya pagó diez
+                      veces con las pantallas en blanco. */}
+                  {" "}
+                  {f.constancias_tributarias > 0
+                    ? <Chip tone="ok">{f.constancias_tributarias} registrada(s)</Chip>
+                    : <Chip tone="warn">sin constancias</Chip>}
+                  <div style={{ fontSize: 12, opacity: .7, margin: "4px 0 8px", maxWidth: "70ch" }}>
+                    GOS no hace el trámite: guarda la constancia de que alguien
+                    lo hizo afuera, que es lo que sostiene la deducción si la
+                    revisan. La referencia de la plataforma es obligatoria.
+                  </div>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
+                    <Field label="Evento registrado">
+                      <input value={evTipo} onChange={(e) => setEvTipo(e.target.value)}
+                             style={inputEstilo} placeholder="p. ej. acuse de recibo" />
+                    </Field>
+                    <Field label="Referencia de la plataforma (obligatoria)">
+                      <input value={evRef} onChange={(e) => setEvRef(e.target.value)}
+                             style={inputEstilo} placeholder="ACUSE-2026-55012" />
+                    </Field>
+                    <Field label="Fecha del trámite">
+                      <input type="date" value={evFecha} max={hoy}
+                             onChange={(e) => setEvFecha(e.target.value)}
+                             style={inputEstilo} />
+                    </Field>
+                    <Btn
+                      chico
+                      disabled={obrando || !evTipo.trim() || !evRef.trim()}
+                      onClick={() =>
+                        correr(`/suppliers/invoices/${f.id}/eventos-tributarios`,
+                          { method: "POST", body: JSON.stringify({
+                              event_type: evTipo, external_ref: evRef,
+                              event_date: evFecha || null }) },
+                          "Constancia registrada.")
+                      }
+                    >
+                      Registrar constancia
+                    </Btn>
+                  </div>
                 </div>
               )}
             </div>

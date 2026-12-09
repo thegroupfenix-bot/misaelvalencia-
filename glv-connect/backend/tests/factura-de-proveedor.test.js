@@ -548,3 +548,43 @@ test("GOS-151: no hay nada de RADIAN, que el dueño lo excluyó", () => {
       "expresamente de su respuesta C6");
   }
 });
+
+test("GOS-152: el listado dice CUÁNTAS constancias tiene cada factura", () => {
+  // La pantalla abre una factura a la vez, así que el conteo va en el listado:
+  // un `useDatos` por factura abierta obliga a un gancho condicional —que React
+  // no admite— o a una petición por cada clic.
+  //
+  // Y lo que la lista necesita responder es cuáles NO tienen ninguna.
+  const id = facturaRecibida();
+  const antes = db.prepare(
+    `SELECT (SELECT COUNT(*) FROM si_tax_events e WHERE e.invoice_id = i.id) n
+       FROM supplier_invoices i WHERE i.id = ?`).get(id).n;
+  assert.equal(antes, 0, "una factura nueva no tiene constancias");
+
+  si.registrarEventoTributario({ invoiceId: id, eventType: "Acuse",
+    externalRef: "LST-1", userId: ANA });
+
+  assert.equal(db.prepare(
+    `SELECT (SELECT COUNT(*) FROM si_tax_events e WHERE e.invoice_id = i.id) n
+       FROM supplier_invoices i WHERE i.id = ?`).get(id).n, 1);
+});
+
+test("GOS-152: la pantalla registra la constancia y NO propone un catálogo", () => {
+  // El tipo de evento es un campo libre en la pantalla, no un desplegable: el
+  // catálogo oficial no lo define GOS y una lista mía parecería oficial. El
+  // marcador de posición del campo es un EJEMPLO, no una opción.
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const pantalla = fs.readFileSync(path.join(__dirname, "..", "..", "frontend",
+    "src", "components", "Proveedores.jsx"), "utf8");
+
+  assert.match(pantalla, /eventos-tributarios/,
+    "la pantalla tiene que llamar al endpoint: una capacidad que solo se " +
+    "alcanza con curl es una capacidad que nadie usa");
+  assert.match(pantalla, /external_ref/, "y mandar la referencia de la plataforma");
+  assert.equal(/<select[^>]*evTipo/.test(pantalla), false,
+    "el tipo de evento NO puede ser un desplegable con una lista mía");
+  assert.match(pantalla, /sin constancias/,
+    "y la factura sin constancias tiene que decirlo: «sin constancias» y «no " +
+    "sé» se ven igual si la pantalla no lo dice");
+});

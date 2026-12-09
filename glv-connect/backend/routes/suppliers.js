@@ -255,12 +255,22 @@ router.post("/:id(\\d+)/invoices", authenticate, crearProv, guard((req, res) => 
 
 router.get("/:id(\\d+)/invoices", authenticate, verProv, guard((req, res) => {
   const f = filtro(req);
+  // GOS-152 · Cuántas constancias de evento tributario tiene cada factura.
+  //
+  // Va en ESTA consulta y no en una por factura: la pantalla abre una a la vez,
+  // y un `useDatos` por factura abierta obliga a un gancho condicional —que
+  // React no admite— o a una petición por cada clic. El conteo cuesta un
+  // subselect y responde la pregunta que importa en la lista: cuáles no tienen
+  // ninguna.
   res.json({ ok: true, invoices: db.prepare(
-    `SELECT id, supplier_number, issue_date, currency, total_minor, route,
-            state, order_kind, order_id, order_valid_until, created_at
-       FROM supplier_invoices
-      WHERE supplier_id = ? AND ${f.sql}
-      ORDER BY id DESC LIMIT 200`).all(Number(req.params.id), ...f.params),
+    `SELECT i.id, i.supplier_number, i.issue_date, i.currency, i.total_minor,
+            i.route, i.state, i.order_kind, i.order_id, i.order_valid_until,
+            i.created_at,
+            (SELECT COUNT(*) FROM si_tax_events e WHERE e.invoice_id = i.id)
+              AS constancias_tributarias
+       FROM supplier_invoices i
+      WHERE i.supplier_id = ? AND ${f.sql.replace(/\borganization_id\b/g, "i.organization_id")}
+      ORDER BY i.id DESC LIMIT 200`).all(Number(req.params.id), ...f.params),
     estados: Object.keys(si.ESTADOS) });
 }));
 
