@@ -14,6 +14,42 @@ const r2 = require("../storage/r2");
 // GOS-143 · La base viva, para pedirle su propia instantánea.
 const db = require("../db/database");
 
+// ─── GOS-146 · CADA INTENTO QUEDA EN LA BITÁCORA ────────────────────────────
+//
+// EL HUECO, MEDIDO MIRANDO EL PROGRAMADOR
+//
+// El respaldo diario corre solo a las 02:00 y, cuando falla, lo único que pasa
+// es una línea en la consola y un `lastBackupResult` EN MEMORIA.
+//
+// Dos consecuencias, y la segunda es la que importa:
+//
+//   · la consola de un servidor desplegado nadie la mira;
+//   · y `lastBackupResult` se pierde al reiniciar el proceso. Así que «el
+//     respaldo de anoche falló y después el servidor se reinició» es
+//     INDISTINGUIBLE de «nunca ha corrido un respaldo»: las dos cosas se ven
+//     como un último intento vacío.
+//
+// La bitácora ya es durable, ya está acotada por empresa y desde GOS-142 ya se
+// puede exportar. Registrar el intento ahí convierte «creo que los respaldos
+// corren» en algo que se puede mirar y mostrar.
+//
+// No bloquea el respaldo si falla el registro: `bitacora` se traga sus propios
+// errores a propósito, y un respaldo que no se toma porque no se pudo anotar
+// sería el remedio peor que la enfermedad.
+function anotarIntento(campos) {
+  try {
+    // Se requiere acá dentro y no arriba: `routes/_helpers` requiere la base y
+    // este servicio se carga durante el arranque. Es la trampa de orden que
+    // este repositorio documenta cuatro veces, y acá se evita sin más.
+    const { bitacora } = require("../routes/_helpers");
+    // Sin petición: es una acción del SISTEMA. `bitacora` lo admite —el usuario
+    // queda como «sistema» y la organización en nulo— y eso está razonado en su
+    // propio comentario: una acción sin usuario no tiene empresa a la que
+    // pertenecer, y atribuírsela a una sería inventar.
+    bitacora(null, { action: "RESPALDO_INTENTO", entity: "backup", details: campos });
+  } catch { /* la bitácora nunca detiene un respaldo */ }
+}
+
 // ─── La comprobación de una copia ───────────────────────────────────────────
 //
 // Se abre en modo LECTURA: una copia que el verificador modifica ya no es la
@@ -65,6 +101,7 @@ async function runBackup() {
   if (!r2.isConfigured()) {
     const err = new Error("R2 not configured — cannot store backup");
     lastBackupResult = { ts: new Date().toISOString(), key: null, size_bytes: 0, ok: false, error: err.message };
+    anotarIntento({ ok: false, etapa: "ALMACENAMIENTO_SIN_CONFIGURAR" });
     throw err;
   }
 
@@ -134,6 +171,7 @@ async function runBackup() {
         `que falta: la lista muestra una fila más y nadie revisa.`);
       lastBackupResult = { ts: now.toISOString(), key: null, size_bytes: 0,
                            ok: false, error: err.message };
+      anotarIntento({ ok: false, etapa: "VERIFICACION", error: verif.detalle });
       throw err;
     }
 
@@ -162,6 +200,8 @@ async function runBackup() {
 
   console.log(`[backup] Subido ${key} (${tamano} bytes, ${tablas} tablas, ` +
               `integridad verificada) en ${duration_ms}ms`);
+  anotarIntento({ ok: true, key, bytes: tamano, tablas, duration_ms,
+                  verificada: true });
   return { ok: true, key, size_bytes: tamano, duration_ms,
            verificada: true, tablas };
 }
@@ -269,6 +309,25 @@ async function pruneOldBackups(keepLast = 30) {
  * getBackupStats() — summary of stored backups.
  * @returns {Promise<{ count: number, latest: string|null, oldest: string|null, total_size_bytes: number }>}
  */
+// El último intento que quedó ESCRITO, con su veredicto. Se lee de la bitácora
+// porque es lo único que sobrevive a un reinicio.
+function ultimoIntentoRegistrado() {
+  try {
+    const db = require("../db/database");
+    const f = db.prepare(
+      `SELECT ts, details FROM audit_log
+        WHERE action = 'RESPALDO_INTENTO' ORDER BY id DESC LIMIT 1`).get();
+    if (!f) return null;
+    let d = null;
+    try { d = JSON.parse(f.details); } catch { /* detalle ilegible */ }
+    return { ts: f.ts, ok: d?.ok ?? null, etapa: d?.etapa ?? null,
+             error: d?.error ?? null, key: d?.key ?? null,
+             tablas: d?.tablas ?? null, verificada: d?.verificada ?? null };
+  } catch {
+    return null;
+  }
+}
+
 async function getBackupStats() {
   try {
     const backups = await listBackups(); // newest-first
@@ -281,6 +340,10 @@ async function getBackupStats() {
       latest: backups[0].uploaded || backups[0].key,
       oldest: backups[backups.length - 1].uploaded || backups[backups.length - 1].key,
       total_size_bytes,
+      // GOS-146 · El último intento DURABLE. `lastBackupResult` vive en memoria
+      // y se pierde al reiniciar, así que «falló anoche y el servidor se
+      // reinició» se veía igual que «nunca corrió».
+      ultimo_intento: ultimoIntentoRegistrado(),
     };
   } catch (e) {
     console.warn("[backup] getBackupStats error:", e.message);
@@ -313,6 +376,13 @@ function scheduleDailyBackup() {
         await pruneOldBackups(30);
       } catch (e) {
         console.error("[backup] Scheduled backup failed:", e.message);
+        // GOS-146 · El fallo del respaldo PROGRAMADO queda en la bitácora.
+        //
+        // `runBackup` anota los fallos que conoce —sin almacenamiento, copia que
+        // no verifica—, y este `catch` recoge los que no: una caída de red a
+        // mitad de la subida, un disco lleno, lo que sea. Sin esta línea, ese
+        // fallo solo existía en la consola de un servidor que nadie mira.
+        anotarIntento({ ok: false, etapa: "PROGRAMADO", error: e.message });
       }
       scheduleNext(); // schedule the next one regardless of success/failure
     }, delay);
@@ -323,7 +393,7 @@ function scheduleDailyBackup() {
 
 module.exports = {
   runBackup, listBackups, pruneOldBackups, getBackupStats, scheduleDailyBackup,
-  ensayarRestauracion,
+  ensayarRestauracion, ultimoIntentoRegistrado,
   get lastBackupResult() { return lastBackupResult; },
   // GOS-143 · Expuesto para poder MEDIRLO: una prueba que reimplementa el
   // verificador no mide el verificador.

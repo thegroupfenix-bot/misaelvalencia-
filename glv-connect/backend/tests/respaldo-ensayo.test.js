@@ -129,3 +129,68 @@ test("GOS-144: lo guardado descomprime a una base real, no a cualquier cosa", as
 });
 
 });
+
+// ─── GOS-146 · UN RESPALDO QUE FALLA TIENE QUE DEJAR RASTRO ─────────────────
+
+test("GOS-146: el respaldo que SALE BIEN queda anotado en la bitácora", async () => {
+  const antes = db.prepare(
+    "SELECT COUNT(*) n FROM audit_log WHERE action = 'RESPALDO_INTENTO'").get().n;
+  const r = await backup.runBackup();
+  assert.equal(r.ok, true);
+
+  const fila = db.prepare(
+    `SELECT * FROM audit_log WHERE action = 'RESPALDO_INTENTO'
+      ORDER BY id DESC LIMIT 1`).get();
+  assert.equal(db.prepare(
+    "SELECT COUNT(*) n FROM audit_log WHERE action = 'RESPALDO_INTENTO'").get().n,
+    antes + 1);
+  const d = JSON.parse(fila.details);
+  assert.equal(d.ok, true);
+  assert.equal(d.verificada, true, "y dice que la copia se verificó");
+  assert.ok(d.tablas > 50);
+  assert.equal(fila.username, "sistema",
+    "un respaldo programado no tiene usuario: queda como acción del sistema");
+});
+
+test("GOS-146: el respaldo que FALLA también, y dice en qué etapa", async () => {
+  // EL HUECO QUE CIERRA: el respaldo diario corre solo a las 02:00 y, al
+  // fallar, lo único que pasaba era una línea en la consola y un valor EN
+  // MEMORIA. La consola de un servidor desplegado nadie la mira, y la memoria
+  // se pierde al reiniciar: «falló anoche y el servidor se reinició» era
+  // indistinguible de «nunca ha corrido un respaldo».
+  const guardadoReal = r2.isConfigured;
+  r2.isConfigured = () => false;
+  try {
+    await assert.rejects(() => backup.runBackup());
+  } finally {
+    r2.isConfigured = guardadoReal;
+  }
+
+  const d = JSON.parse(db.prepare(
+    `SELECT details FROM audit_log WHERE action = 'RESPALDO_INTENTO'
+      ORDER BY id DESC LIMIT 1`).get().details);
+  assert.equal(d.ok, false);
+  assert.equal(d.etapa, "ALMACENAMIENTO_SIN_CONFIGURAR",
+    "el registro tiene que decir DÓNDE falló: sin eso, «falló» no le sirve a nadie");
+});
+
+test("GOS-146: el último intento se lee de la bitácora, no de la memoria", async () => {
+  // Es la mitad que importa: lo que sobrevive a un reinicio.
+  await backup.runBackup();
+  const u = backup.ultimoIntentoRegistrado();
+  assert.ok(u, "no hay último intento registrado");
+  assert.equal(u.ok, true);
+  assert.ok(u.ts, "y tiene su fecha");
+
+  // Y las estadísticas lo exponen, que es de donde lo lee la pantalla.
+  const stats = await backup.getBackupStats();
+  assert.ok(stats.ultimo_intento, "las estadísticas tienen que traer el último intento");
+  assert.equal(stats.ultimo_intento.ok, true);
+});
+
+test("GOS-146: sin ningún intento, lo dice en vez de parecer que todo está bien", () => {
+  db.prepare("DELETE FROM audit_log WHERE action = 'RESPALDO_INTENTO'").run();
+  assert.equal(backup.ultimoIntentoRegistrado(), null,
+    "sin intentos tiene que devolver nulo: la pantalla distingue «nunca corrió» " +
+    "de «corrió y falló», y para eso el nulo tiene que ser nulo");
+});

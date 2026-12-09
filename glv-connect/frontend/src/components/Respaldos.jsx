@@ -46,7 +46,10 @@ export function Respaldos() {
   const [ensayo, setEnsayo] = React.useState(null);
 
   const s = stats.datos || {};
-  const ultimo = s.last_backup || null;
+  // GOS-146 · El último intento DURABLE primero. `last_backup` vive en la
+  // memoria del proceso y se pierde al reiniciar, así que «falló anoche y el
+  // servidor se reinició» se veía igual que «nunca corrió».
+  const ultimo = s.ultimo_intento || s.last_backup || null;
 
   return (
     <PanelShell
@@ -109,7 +112,17 @@ export function Respaldos() {
               {ultimo.ok ? "subido" : "falló"}
             </Chip>{" "}
             {ultimo.verificada && <Chip tone="ok">integridad verificada</Chip>}{" "}
-            {ultimo.ts} {ultimo.error ? `— ${ultimo.error}` : ""}
+            {ultimo.ts}
+            {ultimo.etapa ? ` — falló en ${ultimo.etapa}` : ""}
+            {ultimo.error ? `: ${ultimo.error}` : ""}
+          </div>
+        )}
+
+        {/* GOS-146 · «Nunca ha corrido» y «corrió y falló» son cosas distintas
+            y ahora se distinguen: el intento queda escrito en la bitácora. */}
+        {!ultimo && (
+          <div style={{ marginTop: 10, fontSize: 13, opacity: .75 }}>
+            No hay ningún intento de respaldo registrado todavía.
           </div>
         )}
 
