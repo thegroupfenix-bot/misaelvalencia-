@@ -29,6 +29,7 @@ import { ExportacionCarne } from "./ExportacionCarne.jsx";
 import { AlcanceDeDatos } from "./AlcanceDeDatos.jsx";
 import Agro from "./Agro.jsx";
 import PreviaDeFactura from "./PreviaDeFactura.jsx";
+import Gobernanza from "./Gobernanza.jsx";
 import { Credenciales } from "./Credenciales.jsx";
 // GOS-58 · Las auditorías aparecían solo como un número en la tira de cifras,
 // sin forma de abrir ninguna ni de responder su lista de verificación.
@@ -1505,6 +1506,11 @@ export function ManagementPanel() {
             vacio={{ title: "Sin documentos" }} />
         </div>
       </Card>
+      {/* GOS-182 · Gobernanza operativa. Va dentro de gestión porque es lo
+          mismo: quién responde por qué, y qué está vencido. El módulo entero
+          no tenía una línea de frontend que lo llamara. */}
+      <Gobernanza />
+
     </PanelShell>
   );
 }

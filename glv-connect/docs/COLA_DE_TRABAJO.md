@@ -2602,3 +2602,60 @@ Es la clase de error más peligrosa de todas las que llevo en la sesión: **un
 nombre de opción inventado no falla, deja la prueba midiendo otra cosa.** Un
 nombre de columna inventado revienta y se ve; éste pasa en verde o acusa a un
 inocente. Decimoséptima vez que el arnés resulta menos realista que el sistema.
+
+---
+
+## GOS-182 · Gobernanza operativa, y un módulo entero que nadie llamaba
+
+Cierra `POST /governance/sweep` y `POST /governance/integrations`. Deuda real:
+**3**.
+
+Y de paso deja de estar invisible **todo lo que el módulo ya leía** —la
+vigilancia de tareas, los dueños de cada módulo, los conectores—: **ninguna
+línea del frontend llamaba a este módulo.** El contador de deuda no lo decía
+porque solo mira verbos de escritura.
+
+Esa limitación es deliberada —un GET sin pantalla es peso muerto, no una promesa
+incumplida— pero tiene una consecuencia que conviene tener escrita: **un módulo
+entero de solo lectura puede quedar sin pantalla sin que nada avise.** Queda
+anotado como límite conocido, no arreglado: contar GETs convertiría el trinquete
+en una lista de deseos.
+
+### El conector, y por qué este formulario era el riesgo
+
+`auth_mode` queda en `api_key_reference`: una **referencia** a la clave, no la
+clave. El registro guarda con quién se habla y por dónde; el secreto vive en las
+variables de entorno del servidor.
+
+La pantalla **no ofrece el campo**, y lo dice en una tarjeta roja. Es el error
+que un formulario de integración invita a cometer: hay un campo libre y una
+clave a mano. Una clave pegada ahí quedaría en la base, en las copias de
+respaldo y a la vista de cualquiera que pueda abrir la pantalla. Hay prueba de
+que el modo por omisión es la referencia, de que la respuesta no trae ningún
+campo que huela a secreto, y de que la pantalla no tiene una casilla para la
+clave.
+
+La dirección tiene que ser **HTTPS** y lo exige el servidor —probado por los dos
+lados: rechaza `http://` y acepta `https://`—. La pantalla lo avisa antes de
+intentar porque mandar credenciales por HTTP a un proveedor no se puede deshacer
+después.
+
+### El barrido
+
+Escala y **no cierra**: crea una alerta por tarea vencida y deja la tarea como
+estaba. Hay prueba de que el estado de la tarea no cambia, porque una pantalla
+que dijera «resuelto» después de barrer describiría algo que no pasó. Y de que
+barrer dos veces **no duplica** la alerta: dos barridos de la misma tarea son un
+doble clic, no dos avisos.
+
+También alcanza a las tres empresas —la tabla de tareas no tiene columna de
+empresa— y la pantalla lo advierte con esas palabras.
+
+### Lo que no cerré, y queda anotado
+
+Las **tareas no están separadas por empresa**. Hoy eso hace que el barrido
+escale lo de las tres, lo cual es coherente con que el plazo es por fecha, pero
+significa que un supervisor de Colombia ve en la vigilancia las tareas abiertas
+de Miami. No lo cambio porque es una decisión del dueño: si las tareas deben
+quedar separadas por empresa, hay que decidir qué pasa con las que ya existen
+sin empresa.

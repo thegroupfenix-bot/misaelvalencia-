@@ -106,6 +106,17 @@ const FRONT = path.join(RAIZ, "..", "frontend", "src");
 // Con la lista por nombre, cerrar uno y abrir otro SE VE: el que se cerró sobra
 // y el nuevo falta.
 //
+// GOS-182 la bajó a 3 con la pantalla de GOBERNANZA: escalar las tareas
+// vencidas y registrar un conector con un proveedor. De paso dejó de estar
+// invisible todo lo que el módulo ya leía —vigilancia de tareas, dueños de
+// cada módulo, conectores—, porque NINGUNA línea del frontend llamaba a este
+// módulo y este contador no lo decía: solo mira verbos de escritura.
+//
+// Esa limitación es deliberada —un GET sin pantalla es peso muerto, no una
+// promesa incumplida— pero tiene una consecuencia que conviene tener escrita:
+// un módulo entero de solo lectura puede quedar sin pantalla sin que nada
+// avise.
+//
 // GOS-181 la bajó a 5: las fotos de las actas de recibo y de las remisiones ya
 // se pueden subir Y VER. La lectura se montó en el mismo ayudante que monta la
 // subida, así que los cuatro módulos la tienen y uno nuevo la hereda.
@@ -282,8 +293,6 @@ const SIN_PANTALLA_A_PROPOSITO = {
 
 const SIN_PANTALLA = [
   "PATCH /client-portal/admin/name-change-requests/:id/review",
-  "POST /governance/integrations",
-  "POST /governance/sweep",
   "POST /management/versions/:id/approve",
   "POST /media/product-profiles/:productCode",
 ];
