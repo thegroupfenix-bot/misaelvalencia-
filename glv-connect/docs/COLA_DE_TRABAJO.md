@@ -4489,3 +4489,45 @@ la lectura existía antes de empezar**, que es la regla de GOS-209.
 Quedan **dos** huecos de pantalla: los faltantes de cobertura de un muelle, y
 `PATCH /users/:id/active`, que es con mucha probabilidad un camino duplicado y
 candidato a borrarse en vez de recibir pantalla.
+
+---
+
+## GOS-214 · Un análisis que nadie podía pedir
+
+`POST /tariffs/terminals/:id/coverage` compara lo que el terminal presta contra
+la cadena de servicios de una operación —descargue, porteo, almacenaje, ensacado,
+cargue a camión, transporte interno, báscula— y dice **qué falta**. Estaba sin
+pantalla, así que **la pregunta que se hace antes de elegir dónde atracar no se
+podía hacer**: lo que el muelle no presta hay que contratarlo aparte, y
+descubrirlo con el buque ya atracado cuesta tiempo de muelle.
+
+Y faltaba la otra mitad, otra vez: **la cadena de servicios vivía solo en el
+servicio**. Una pantalla que ofreciera los servicios a elegir tendría que
+copiarla, y una copia se separa de la que compara — el día que se agregue un
+eslabón, la pantalla seguiría ofreciendo los viejos y un faltante no se vería.
+Se expone con su marca de obligatorio, que es lo que distingue «no presta algo
+que **siempre** hace falta» de «no presta algo que **esta** operación no
+necesita».
+
+### Lo que la prueba midió, y que no se me habría ocurrido mirar
+
+**La capacidad declarada en una columna cuenta como que lo presta.** Un terminal
+que no lista `ALMACENAJE` entre sus servicios pero tiene la bandera de bodega
+**sí almacena**, y el servicio lo resuelve. Si la pantalla comparara la lista de
+servicios por su cuenta, diría que le falta el almacenaje a un terminal que tiene
+bodega. Es la razón concreta por la que la comparación se le pide al servidor en
+vez de hacerla en la pantalla, y quedó con prueba.
+
+Y que **la misma pregunta sobre el mismo muelle cambia de respuesta** según lo
+que la operación necesite: un terminal que no ensaca está completo para una
+operación a granel y tiene un faltante para una que ensaca. Para eso existe el
+cuerpo de la consulta.
+
+### Un detalle de la pantalla
+
+`correr` pinta el aviso con lo que se le pase, así que pasarle `null` dejaría
+**una franja verde vacía** — peor que no mostrar nada, porque parece que algo
+falló al escribirla. Lo vi leyendo el ayudante antes de compilar.
+
+Queda **un** hueco de pantalla: `PATCH /users/:id/active`, y es el caso en que
+**lo correcto no es ponerle pantalla**. Ver abajo.

@@ -389,10 +389,11 @@ const SIN_PANTALLA = [
   // camino DUPLICADO: candidato a borrarse antes que a ponerle pantalla.
   "PATCH /users/:id/active",
 
-  // Faltantes de cobertura de un muelle. Es una CONSULTA que viaja por POST
-  // porque lleva cuerpo —pide VER, no escribe nada—, así que no es lógica de
-  // escritura inalcanzable: es un análisis que nadie puede pedir.
-  "POST /tariffs/terminals/:id/coverage",
+  // GOS-214 cerró `POST /tariffs/terminals/:id/coverage`. Era un análisis que
+  // nadie podía pedir: la pregunta que se hace ANTES de elegir dónde atracar,
+  // porque lo que el muelle no presta hay que contratarlo aparte y descubrirlo
+  // con el buque atracado cuesta tiempo de muelle. Faltaba además exponer la
+  // CADENA de servicios contra la que compara, que vivía solo en el servicio.
 ];
 const DEUDA_SIN_PANTALLA = SIN_PANTALLA.length;
 

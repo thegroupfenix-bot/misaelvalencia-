@@ -122,6 +122,22 @@ router.post("/terminals", requirePerm(M, "CREAR"), (req, res) => {
   }
 });
 
+// ─── GOS-214 · LA CADENA DE SERVICIOS, EXPUESTA ─────────────────────────────
+//
+// `coverageGaps` compara lo que el terminal presta contra esta cadena —descargue,
+// porteo, almacenaje, ensacado, cargue a camión, transporte interno, báscula— y
+// la lista vivía solo en el servicio. Una pantalla que ofreciera los servicios
+// a elegir tendría que copiarla, y una copia se separa de la que compara: el
+// día que se agregue un eslabón, la pantalla seguiría ofreciendo los viejos y
+// un faltante no se vería.
+//
+// Se expone con `required`, porque es lo que distingue «este terminal no presta
+// algo que SIEMPRE hace falta» de «no presta algo que esta operación no
+// necesita».
+router.get("/service-chain", requirePerm(M, "VER"), (req, res) => {
+  return ok(res, { chain: pt.SERVICE_CHAIN });
+});
+
 // Qué cubre el terminal y qué hay que contratar aparte.
 router.post("/terminals/:id/coverage", requirePerm(M, "VER"), (req, res) => {
   const r = pt.coverageGaps({ terminalId: Number(req.params.id),

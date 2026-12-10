@@ -34,6 +34,7 @@ import LegalizarAnticipo from "./LegalizarAnticipo.jsx";
 import RastroDelViaje from "./RastroDelViaje.jsx";
 import Indicadores from "./Indicadores.jsx";
 import ColaRndc from "./ColaRndc.jsx";
+import CoberturaDeMuelle from "./CoberturaDeMuelle.jsx";
 import PlanDelRecorrido, { Corredores } from "./PlanDelRecorrido.jsx";
 import VersionesDeDocumento from "./VersionesDeDocumento.jsx";
 import { Credenciales } from "./Credenciales.jsx";
@@ -2095,6 +2096,15 @@ export function TariffsPanel() {
           componente sin camino desde el menú es el mismo hueco con otra
           forma. */}
       <Tarifas />
+
+      {/* GOS-214 · Qué presta cada muelle y qué hay que contratar aparte. El
+          endpoint comparaba la cadena de servicios contra lo que el terminal
+          presta y no tenía pantalla: la pregunta que se hace ANTES de elegir
+          dónde atracar no se podía hacer, y lo que el muelle no presta se
+          descubría con el buque ya atracado. */}
+      <div style={{ marginTop: 16 }}>
+        <CoberturaDeMuelle />
+      </div>
     </PanelShell>
   );
 }
