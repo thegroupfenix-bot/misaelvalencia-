@@ -106,6 +106,11 @@ const FRONT = path.join(RAIZ, "..", "frontend", "src");
 // Con la lista por nombre, cerrar uno y abrir otro SE VE: el que se cerró sobra
 // y el nuevo falta.
 //
+// Bajó a 5 en GOS-179 con la pantalla de CONDICIONES COMERCIALES por tipo de
+// operación: el margen que bloquea, el anticipo, la forma de pago y el
+// momento. Es el espacio que el dueño pidió por escrito y que solo se podía
+// usar por API.
+//
 // Bajó a 7 en GOS-178 con la pantalla de MANTENIMIENTO DE FIRMAS —vencer las
 // solicitudes sin respuesta, y preguntar si un documento cambió después de
 // firmarse—. Las dos son tareas de mantenimiento que el servidor autoriza por
@@ -264,12 +269,10 @@ const SIN_PANTALLA_A_PROPOSITO = {
 
 const SIN_PANTALLA = [
   "PATCH /client-portal/admin/name-change-requests/:id/review",
-  "PATCH /operation-terms/:id",
   "POST /governance/integrations",
   "POST /governance/sweep",
   "POST /management/versions/:id/approve",
   "POST /media/product-profiles/:productCode",
-  "POST /operation-terms",
 ];
 const DEUDA_SIN_PANTALLA = SIN_PANTALLA.length;
 

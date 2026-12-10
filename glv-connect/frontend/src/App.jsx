@@ -388,7 +388,7 @@ function Portal() {
         {view === "tariffs"          && <TariffsPanel />}
         {view === "sst"              && <SstPanel />}
         {view === "authority"        && <AuthorityPanel />}
-        {view === "firmas"           && <FirmasPanel />}
+        {view === "firmas"           && <FirmasPanel user={user} />}
         {view === "purchase-support" && <PurchaseSupportPanel />}
         {view === "cash-documents"   && <CashDocumentsPanel />}
         {view === "withholdings"     && <WithholdingsPanel />}

@@ -21,6 +21,8 @@
 // la siembra, y todo lo demás sale de la tabla.
 
 const db = require("../db/database");
+// GOS-179 · Los 90 y 120 días del dueño viven en UN sitio, no acá también.
+const plazos = require("./plazosAcordados");
 
 // Los campos de porcentaje, con su rango físico. No son reglas de negocio:
 // son los límites fuera de los cuales el número no significa nada.
@@ -172,6 +174,9 @@ function condicionesDeAnticipo(codeTipo, { conBl = false } = {}) {
     plazo_dias: t.payment_term_days,
     momento: t.payment_trigger,
     moneda: t.settlement_currency,
+    // Para que quien cotiza vea, al pedir las condiciones, si el plazo de este
+    // tipo de operación está dentro de lo que el dueño acordó.
+    plazo: plazos.evaluarPlazo(t.payment_term_days),
   };
 }
 
@@ -196,7 +201,13 @@ function crear(datos = {}, userId = null) {
   const info = db.prepare(
     `INSERT INTO operation_terms (${nombres.join(",")})
      VALUES (${nombres.map(() => "?").join(",")})`).run(...nombres.map(n => campos[n]));
-  return { ok: true, id: info.lastInsertRowid, code };
+
+  // El aviso del plazo sale del servicio y no de la pantalla, por lo mismo que
+  // los números: una pantalla que compare contra 90 y 120 por su cuenta es una
+  // tercera copia de la respuesta C4 del dueño.
+  const p = plazos.evaluarPlazo(campos.payment_term_days);
+  return { ok: true, id: info.lastInsertRowid, code,
+           ...(p ? { aviso: p.aviso, plazo: p } : {}) };
 }
 
 function actualizar(id, cambios = {}, userId = null, reason = null) {
@@ -222,16 +233,32 @@ function actualizar(id, cambios = {}, userId = null, reason = null) {
     vals.push(despues);
     historia.push([campo, antes, despues]);
   }
-  if (!sets.length) return { ok: false, error: "NADA_QUE_CAMBIAR" };
-
+  // ─── GOS-179 · ESTA GUARDA IBA DESPUÉS, Y ASÍ NUNCA SE ALCANZABA ──────────
+  //
   // El código NO se puede cambiar. Las cotizaciones y el historial lo
   // referencian por texto, y renombrarlo las dejaría apuntando a nada a cambio
   // de que la pantalla se leyera más bonito. Para eso está `name`.
+  //
+  // La comprobación estaba DEBAJO del `NADA_QUE_CAMBIAR`, y `code` no está en
+  // `permitidos`, así que un PATCH que solo trae el código no produce ningún
+  // `set`: la función se iba por «nada que cambiar» y no llegaba nunca acá.
+  //
+  // El efecto no era un hueco de seguridad —el código tampoco se cambiaba—
+  // sino una respuesta que dice otra cosa: «nada que cambiar» hace pensar que
+  // el renombre no hizo falta, cuando lo que pasó es que se rechazó. Y el caso
+  // de renombrar A SECAS es el más probable de los dos.
+  //
+  // Es el mismo defecto de ORDEN que ya cerré en los soportes de caja menor y
+  // en el dictamen veterinario: la guarda correcta, puesta después del camino
+  // que se la come. Lo encontró una prueba que afirmaba el código exacto del
+  // error en vez de solo que la respuesta fuera 400.
   if (cambios.code && String(cambios.code) !== String(previo.code)) {
     return { ok: false, error: "CODIGO_INMUTABLE",
              detail: `El código "${previo.code}" lo referencian las cotizaciones ` +
                      `y el historial. Cambie el nombre, que es el que se muestra.` };
   }
+
+  if (!sets.length) return { ok: false, error: "NADA_QUE_CAMBIAR" };
 
   const insHist = db.prepare(`INSERT INTO operation_terms_history
     (terms_id, field, old_value, new_value, changed_by, reason) VALUES (?,?,?,?,?,?)`);
@@ -246,7 +273,9 @@ function actualizar(id, cambios = {}, userId = null, reason = null) {
     }
   })();
 
-  return { ok: true, id, cambiados: historia.map(h => h[0]) };
+  const p = plazos.evaluarPlazo(fusionado.payment_term_days);
+  return { ok: true, id, cambiados: historia.map(h => h[0]),
+           ...(p ? { aviso: p.aviso, plazo: p } : {}) };
 }
 
 const historial = (id) => db.prepare(`

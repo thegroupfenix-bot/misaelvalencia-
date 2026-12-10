@@ -432,7 +432,11 @@ function EnviarAFirmar({ entityType, entityId, hash, cargoSugerido, onListo, onC
 
 // ─── La bandeja ──────────────────────────────────────────────────────────────
 
-export function FirmasPanel() {
+// `user` llega de App para saber el nivel del cargo, que es lo que decide si
+// la tarea de mantenimiento le corresponde a quien está mirando. La tabla que
+// traduce rol a nivel es `src/roleLevels.js`, única y comparada con el backend
+// por `backend/tests/niveles-de-rol.test.js`.
+export function FirmasPanel({ user }) {
   const pendientes = useDatos("/firmas/pendientes");
   const [abierta, setAbierta] = useState(null);     // la respuesta de /documento
   const [cargandoDoc, setCargandoDoc] = useState(null);
@@ -628,7 +632,7 @@ export function FirmasPanel() {
           </div>
         </Card>
       )}
-      <MantenimientoDeFirmas />
+      <MantenimientoDeFirmas user={user} />
 
     </PanelShell>
   );

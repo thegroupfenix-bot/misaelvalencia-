@@ -37,28 +37,38 @@
 //     contra lo que comparar: eso no es integridad comprobada, es ausencia de
 //     firma, y es lo que hay que ir a arreglar.
 
-// POR QUÉ LA PANTALLA NO ESCONDE LOS BOTONES SEGÚN EL NIVEL
+// EL NIVEL, Y UNA CORRECCIÓN A LO QUE ESCRIBÍ EN GOS-178
 //
-// Las dos tareas las autoriza el servidor por NIVEL del cargo. El frontend no
-// sabe el nivel: la sesión trae el ROL, y la tabla que traduce rol a nivel vive
-// en el servidor. Para esconder el botón tendría que copiar esa tabla acá, y
-// una tabla de niveles duplicada en el navegador es la clase de copia que en
-// este sistema siempre terminó desfasada —y desfasada en el peor sentido:
-// escondiendo un botón a quien sí puede, o mostrándolo a quien no.
+// En GOS-178 escribí acá que la pantalla no podía saber el nivel del cargo
+// porque la sesión trae el ROL, y que esconder los botones exigiría copiar al
+// navegador la tabla que traduce rol a nivel.
 //
-// Así que el botón se intenta y el servidor responde. Lo que la pantalla sí
-// hace es decir ANTES que es una tarea de mantenimiento autorizada por nivel, y
-// mostrar la negativa del servidor con sus palabras en vez de un «error».
-// Entre un botón que miente y una tabla de permisos duplicada, la copia es
-// peor: el botón se explica, la copia se desfasa en silencio.
+// ERA FALSO, y lo descubrí al mirar otro panel: `src/roleLevels.js` ya tiene
+// esa tabla, es la única copia del frontend —GOS-30 juntó cinco— y
+// `backend/tests/niveles-de-rol.test.js` la compara con `middleware/rbac.js`
+// rol por rol, así que no se puede desfasar en silencio. Usarla no crea una
+// copia: la copia existe y está vigilada.
+//
+// Así que la pantalla sí avisa antes de intentar. Lo que NO hace es esconder el
+// bloque: quien no tiene el nivel ve que la tarea existe y por qué no le
+// corresponde, en vez de una pantalla a la que le falta un pedazo sin
+// explicación. El servidor sigue siendo el que decide; esto solo evita el clic
+// que iba a ser rechazado.
 
 import { useState } from "react";
 import { Card, Btn, Chip, Field, Table } from "./ui/Kit.jsx";
 import { useDatos, fmtFecha } from "./ui/Panel.jsx";
+import { roleLevel } from "../roleLevels.js";
 import { useAccion, inputEstilo } from "./ui/Acciones.jsx";
 import { apiFetch } from "../api.js";
 
-function Barrido() {
+// El nivel que `POST /firmas/barrer-vencidas` exige: `requireLevel(55)`. Está
+// acá con el nombre de la ruta para que se pueda encontrar si cambia, y la
+// prueba de niveles impide que la tabla que lo traduce se desfase.
+const NIVEL_BARRIDO = 55;
+
+function Barrido({ nivel }) {
+  const puede = nivel >= NIVEL_BARRIDO;
   const [asOf, setAsOf] = useState("");
   const [res, setRes] = useState(null);
   const { obrando, correr, Aviso } = useAccion();
@@ -87,11 +97,19 @@ function Barrido() {
         silencio no firma: hay que reenviarla o escalar.
       </p>
 
-      <Card tone="info" compact style={{ marginBottom: 10 }}>
-        Es una <strong>tarea de mantenimiento</strong>, no una acción de módulo:
-        la autoriza el servidor por nivel del cargo. Si no le corresponde, lo
-        dirá al intentar, con el motivo.
-      </Card>
+      {puede ? (
+        <Card tone="info" compact style={{ marginBottom: 10 }}>
+          Es una <strong>tarea de mantenimiento</strong>, no una acción de
+          módulo: no pide permiso de un módulo, pide nivel del cargo.
+        </Card>
+      ) : (
+        <Card tone="warn" compact style={{ marginBottom: 10 }}>
+          <strong>Esta tarea no le corresponde a su cargo.</strong> Barrer
+          vencidas cambia el estado de solicitudes de firma de las tres
+          empresas, así que pide nivel de jefatura. Se la puede pedir a quien lo
+          tenga; el botón queda a la vista para que sepa que la tarea existe.
+        </Card>
+      )}
 
       <Card tone="warn" compact>
         <strong>Esto alcanza a las tres empresas.</strong> El vencimiento es por
@@ -108,7 +126,7 @@ function Barrido() {
       </div>
 
       <div style={{ marginTop: 10 }}>
-        <Btn variant="primary" onClick={barrer} disabled={obrando}>
+        <Btn variant="primary" onClick={barrer} disabled={obrando || !puede}>
           {obrando ? "Barriendo…" : "Barrer vencidas"}
         </Btn>
       </div>
@@ -243,13 +261,14 @@ function Integridad({ firmables }) {
   );
 }
 
-export default function MantenimientoDeFirmas() {
+export default function MantenimientoDeFirmas({ user }) {
   const cat = useDatos("/firmas/firmables");
   const firmables = cat.datos?.firmables ?? [];
+  const nivel = roleLevel(user?.role);
 
   return (
     <div style={{ display: "grid", gap: 14 }}>
-      <Barrido />
+      <Barrido nivel={nivel} />
       <Integridad firmables={firmables} />
     </div>
   );

@@ -2393,3 +2393,74 @@ desfasa en silencio.
    los cuatro campos de esa tabla —firmante, cargo, firmado el, resumen
    firmado— no se comparan contra nada. Ahora firma con un resumen que no
    corresponde, a propósito, y exige que la verificación diga que no cuadra.
+
+---
+
+## GOS-179 · Condiciones comerciales, y una corrección a lo que dije ayer
+
+Cierra `POST /operation-terms` y `PATCH /operation-terms/:id`. Deuda real de
+pantallas: **5**.
+
+Es el espacio que el dueño pidió por escrito —«así se fijan porcentajes,
+anticipos, forma de pago, adicional tiempos de pago, en qué momento»—. El
+servidor lo tenía completo, con historial y validaciones, y **no había una línea
+de frontend que lo usara**: el margen mínimo, que es lo que decide qué
+cotizaciones se autorizan solas en toda la empresa, solo se podía cambiar por
+API.
+
+Va en el espacio comercial y no en administración, a propósito: quien cotiza
+necesita VER el margen que lo va a bloquear. Leer lo autoriza el servidor desde
+nivel 40; escribir pide 75, y la pantalla lo dice.
+
+### Lo que encontré de camino, y es un defecto del servidor
+
+**La guarda que impide renombrar un código nunca se alcanzaba.** `code` no está
+entre los campos actualizables, así que un PATCH que solo trae el código no
+produce ningún cambio y la función se iba por `NADA_QUE_CAMBIAR` antes de llegar
+a `CODIGO_INMUTABLE`.
+
+No era un hueco —el código tampoco se cambiaba— sino **una respuesta que dice
+otra cosa**: «nada que cambiar» hace pensar que el renombre no hizo falta,
+cuando lo que pasó es que se rechazó. Y renombrar a secas es el caso más
+probable de los dos. Es el mismo defecto de ORDEN que ya cerré en los soportes
+de caja menor y en el dictamen veterinario: la guarda correcta puesta después
+del camino que se la come.
+
+Lo encontró una prueba que afirmaba **el código exacto del error** en vez de
+solo que la respuesta fuera 400. Medido en la otra dirección: repuesto el orden
+viejo, vuelve a rojo con `NADA_QUE_CAMBIAR` escrito en el mensaje.
+
+### Los 90 y 120 días, antes de la segunda copia
+
+La respuesta C4 —«90 días máximo normal, pero hay casos de 120»— vivía dentro de
+`services/einvoicing.js`. Escribirla también en la pantalla de condiciones
+habría sido la segunda copia de una regla del dueño, que es exactamente cómo
+nacieron siete defectos de este sistema. Ahora vive en
+`services/plazosAcordados.js` y la leen los dos.
+
+Tres tramos y no dos: normal, **excepcional** —que él nombró— y fuera de lo
+acordado. Juntar los dos últimos haría que un plazo de 120 se viera igual que
+uno de 300, y uno de ellos él lo dijo. Y **no bloquea**: un plazo de 150 días no
+es un error de digitación, es un acuerdo que él no ha mencionado; bloquear
+pondría al sistema a decidir una condición comercial que no le corresponde.
+
+### CORRECCIÓN a lo que escribí en GOS-178
+
+Ayer escribí, en la pantalla y en este documento, que el frontend **no podía
+saber el nivel** del cargo y que esconder los botones exigiría copiar al
+navegador la tabla que traduce rol a nivel.
+
+**Era falso.** `frontend/src/roleLevels.js` ya tiene esa tabla, es la única copia
+del frontend —GOS-30 juntó cinco— y `backend/tests/niveles-de-rol.test.js` la
+compara con `middleware/rbac.js` rol por rol, así que no se puede desfasar en
+silencio. Usarla no crea una copia: la copia existe y está vigilada.
+
+Lo descubrí al abrir otro panel para ver dónde montar esta pantalla, y ver que
+ya importaba `roleLevel`. O sea: afirmé que algo no existía sin buscarlo, y el
+argumento que construí encima —elegante y bien escrito— defendía una decisión
+tomada sobre un hecho falso.
+
+Corregido: la pantalla de mantenimiento de firmas ahora avisa antes de intentar.
+Lo que sigue sin hacer, a propósito, es **esconder** el bloque: quien no tiene el
+nivel ve que la tarea existe y por qué no le corresponde, en vez de una pantalla
+a la que le falta un pedazo sin explicación.

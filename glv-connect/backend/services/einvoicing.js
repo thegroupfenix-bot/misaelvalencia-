@@ -100,8 +100,12 @@ const diasFuturoMax = () => {
 // Su respuesta C4: «90 días máximo normal, pero hay casos de 120 días». Son
 // DATOS del negocio y no constantes inventadas: salen de lo que él dijo, y por
 // eso están acá con su cita y no escondidos en una comparación.
-const PLAZO_NORMAL = 90;
-const PLAZO_EXCEPCIONAL = 120;
+//
+// GOS-179 · Y ahora viven en `services/plazosAcordados.js`, porque la pantalla
+// de condiciones comerciales también los necesita. Escribirlos dos veces habría
+// sido la segunda copia de una regla del dueño, que es exactamente cómo
+// nacieron siete defectos de este sistema.
+const { PLAZO_NORMAL, PLAZO_EXCEPCIONAL } = require("./plazosAcordados");
 
 const MODO_NUMERACION = (process.env.FE_NUMERACION || "PROVEEDOR").toUpperCase();
 const NUMERA_EL_PROVEEDOR = MODO_NUMERACION !== "PROPIA";
