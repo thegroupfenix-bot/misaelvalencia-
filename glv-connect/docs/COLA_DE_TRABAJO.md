@@ -2764,3 +2764,57 @@ se ve. Un VALOR inventado deja una columna que **miente en el color** — pinta 
 advertencia lo que está correcto, y quien mira va a curar perfiles que ya
 estaban curados. Es la tercera vez en la sesión que un valor inventado pesa más
 que un campo inventado.
+
+---
+
+## GOS-185 · La última pantalla, y el nombre del cliente que se perdía
+
+Cierra `PATCH /client-portal/admin/name-change-requests/:id/review`. **Deuda de
+pantallas: 0.**
+
+El cliente podía pedir el cambio de su razón social desde su portal y **nadie
+podía responderle** sin llamar a la API a mano. Una solicitud que entra y no
+tiene dónde atenderse se queda pendiente para siempre, y el cliente sigue
+facturado con un nombre que él mismo dijo que estaba mal.
+
+### El defecto que apareció de camino
+
+**Aprobar un cambio de nombre perdía el nombre anterior.** El movimiento
+sobrescribe `clients.company` y reescribe el KYC cifrado con el nombre nuevo; la
+solicitud guarda el nombre PEDIDO, no el que había, y la bitácora registra la
+acción, el usuario y el id del cliente pero **no los nombres**.
+
+En un expediente de conocimiento del cliente eso pesa: con quién se contrató
+antes es parte del expediente. Sin el nombre anterior no se puede explicar una
+factura vieja que dice otra razón social, ni revisar al cliente contra una lista
+por el nombre que usaba.
+
+Se guarda ahora en la solicitud, que es donde ya vive el rastro de quién aprobó
+y cuándo: el antes, el después, el autor y la fecha en la misma fila. También al
+**rechazar** —el nombre no cambia, pero dejar escrito cuál era en el momento de
+la decisión es lo que permite entender la decisión después—. Medido quitando la
+captura: dos pruebas en rojo.
+
+### Lo que no bloqueé, y es la pregunta 16
+
+**Rechazar sin escribir por qué.** La columna admite nulo y no lo cierro:
+exigirlo es una regla del dueño. La pantalla lo pide y avisa, porque un «no» sin
+explicación le llega al cliente igual y vuelve como una llamada.
+
+### La deuda llegó a cero, y conviene decir qué NO significa
+
+Arrancó en 50 hace veinte ciclos. Por el camino la cuenta se corrigió **tres
+veces hacia arriba**, porque yo la había inflado o porque el contador no veía
+algo: siete endpoints que no deben tener pantalla, dos puentes con llave
+compartida, y cuatro rutas de adjuntos que un comentario daba por cubiertas.
+
+**Cero no quiere decir que todo esté alcanzable.** Este contador mide endpoints
+de ESCRITURA sin pantalla. No mide:
+
+- **los GET** — gobernanza estuvo entera sin pantalla y el contador no lo dijo;
+- **los endpoints que nadie puede alcanzar** — aprobar una versión de documento
+  era inalcanzable porque nada en el sistema creaba versiones.
+
+Las dos limitaciones están escritas en los ciclos que las encontraron, y la
+lista vacía no las cierra. Un trinquete en cero al que se le cree de más es
+peor que no tenerlo.

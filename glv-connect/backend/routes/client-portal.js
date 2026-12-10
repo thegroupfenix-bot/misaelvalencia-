@@ -165,9 +165,18 @@ router.patch("/admin/name-change-requests/:id/review", (req, res) => {
   const request = db.prepare("SELECT * FROM client_name_change_requests WHERE id=? AND status='PENDING'").get(req.params.id);
   if (!request) return res.status(404).json({ error: "Solicitud pendiente no encontrada." });
 
+  // GOS-185 · El nombre que el cliente tenía ANTES, guardado antes de
+  // sobrescribirlo. Se lee fuera de la transacción a propósito: es el estado de
+  // partida, y leerlo después del UPDATE devolvería el nuevo.
+  const anterior = db.prepare("SELECT company FROM clients WHERE id=?")
+                     .get(request.client_id)?.company ?? null;
+
   db.transaction(() => {
-    db.prepare("UPDATE client_name_change_requests SET status=?, reviewed_by=?, review_notes=?, reviewed_at=datetime('now') WHERE id=?")
-      .run(status, req.user.id, String(review_notes || "").trim() || null, request.id);
+    db.prepare(`UPDATE client_name_change_requests SET status=?, reviewed_by=?,
+                review_notes=?, reviewed_at=datetime('now'), previous_name=?
+                WHERE id=?`)
+      .run(status, req.user.id, String(review_notes || "").trim() || null,
+           anterior, request.id);
     if (status === "APPROVED") {
       const client = db.prepare("SELECT * FROM clients WHERE id=?").get(request.client_id);
       const kyc = clientData(client);

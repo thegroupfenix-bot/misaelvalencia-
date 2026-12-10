@@ -40,6 +40,7 @@ comportamiento razonado, así que ninguno me bloquea.
 | 13 | **¿Cuánto cuesta ensacar una tonelada, y lo absorbe GLV o lo paga el cliente?** | nueva, GOS-174 | el kilo en saco vale lo mismo que a granel |
 | 14 | **¿El motivo del cambio es obligatorio al emitir una versión de un documento?** | nueva, GOS-183 | se crea sin él y el sistema avisa |
 | 15 | **¿Las tareas deben quedar separadas por empresa?** | nueva, GOS-182 | un supervisor ve las tareas de las tres |
+| 16 | **¿Rechazar un cambio de razón social exige escribir el motivo?** | nueva, GOS-185 | se puede rechazar sin motivo; la pantalla lo pide |
 
 Las que llevan «reexplicada» son las dos que usted dijo no entender. La culpa
 era del enunciado, no suya: estaban escritas con vocabulario de permisos.

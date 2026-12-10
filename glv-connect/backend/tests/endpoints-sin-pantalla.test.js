@@ -106,6 +106,19 @@ const FRONT = path.join(RAIZ, "..", "frontend", "src");
 // Con la lista por nombre, cerrar uno y abrir otro SE VE: el que se cerró sobra
 // y el nuevo falta.
 //
+// GOS-185 la dejó en CERO. Arrancó en 50 hace veinte ciclos, y por el camino
+// la cuenta se corrigió tres veces hacia arriba porque yo la había inflado o
+// porque el contador no veía algo: siete endpoints que no deben tener
+// pantalla, dos puentes con llave compartida, y cuatro rutas de adjuntos que
+// un comentario daba por cubiertas.
+//
+// CERO NO QUIERE DECIR QUE TODO ESTÉ ALCANZABLE. Este contador mide endpoints
+// de ESCRITURA sin pantalla. No mide los GET —gobernanza estuvo entero sin
+// pantalla y no lo dijo— ni los endpoints que nadie puede alcanzar —aprobar
+// una versión de documento era inalcanzable porque nada creaba versiones—. Las
+// dos limitaciones están escritas en los ciclos que las encontraron, y la lista
+// vacía no las cierra.
+//
 // GOS-184 la bajó a 1 con la pantalla del PERFIL DE IMÁGENES de cada
 // producto. Y el defecto de verdad no era la pantalla: el servidor comprobaba
 // la imagen PRINCIPAL por dos lados y a la galería y a la imagen de marca no
@@ -308,7 +321,6 @@ const SIN_PANTALLA_A_PROPOSITO = {
 };
 
 const SIN_PANTALLA = [
-  "PATCH /client-portal/admin/name-change-requests/:id/review",
 ];
 const DEUDA_SIN_PANTALLA = SIN_PANTALLA.length;
 

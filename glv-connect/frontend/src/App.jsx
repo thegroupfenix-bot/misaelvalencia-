@@ -45,6 +45,7 @@ import CustomsDesk from "./components/CustomsDesk.jsx";
 import { GosLeadsPanel } from "./components/GosLeadsPanel.jsx";
 import { QuoteLeadsPanel } from "./components/QuoteLeadsPanel.jsx";
 import ClientPortal from "./components/ClientPortal.jsx";
+import CambiosDeNombre from "./components/CambiosDeNombre.jsx";
 import { DRIVE_IMAGES, driveUrl } from "./config/driveImages.js";
 import { validateDocForm } from "./utils/validateDoc.js";
 import { loadAuditState } from "./utils/auditResponse.js";
@@ -2067,6 +2068,13 @@ function ClientDetailModal({ client, user, onClose, onSaved, onDeleted, showNoti
 }
 
 // ─── Clients View ─────────────────────────────────────────────────────────────
+// Los roles que el servidor acepta en `/client-portal/admin/name-change-requests`.
+// Está escrito acá con el nombre de la ruta para que se pueda encontrar si
+// cambia: el servidor es el que decide, y esto solo evita mostrarle un 403 a
+// quien no le corresponde.
+const REVISAN_NOMBRES = new Set(["SUPER_ADMIN", "CORPORATE_ADMIN", "DIRECTOR",
+                                 "DIRECTIVO", "COMPLIANCE"]);
+
 function ClientsView({ user, showNotif, setView }) {
   const [clients, setClients]     = useState([]);
   const [loading, setLoading]     = useState(true);
@@ -2298,6 +2306,18 @@ function ClientsView({ user, showNotif, setView }) {
       )}
 
       {showCreate && <CreateClientModal onClose={() => setShowCreate(false)} onCreated={() => { showNotif("Contraparte registrada"); load(); }} />}
+
+      {/* GOS-185 · Las solicitudes de cambio de razón social. El cliente las
+          pide desde su portal y no había dónde responderle: se quedaban
+          pendientes para siempre. Solo la ve quien puede revisarlas —el
+          servidor responde 403 a los demás— así que el bloque se esconde por
+          rol para no mostrarle un error a quien no le corresponde. La lista de
+          roles es la del servidor, no una mía. */}
+      {REVISAN_NOMBRES.has(user?.role) && (
+        <div style={{ marginTop: 24 }}>
+          <CambiosDeNombre />
+        </div>
+      )}
     </div>
   );
 }

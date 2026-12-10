@@ -527,6 +527,22 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_client_name_change_client ON client_name_change_requests(client_id, status);
 `);
 
+// ─── GOS-185 · EL NOMBRE ANTERIOR DEL CLIENTE ───────────────────────────────
+//
+// Aprobar un cambio de nombre sobrescribía `clients.company` y el KYC cifrado,
+// y el nombre con el que el cliente estaba registrado hasta ese momento no
+// quedaba en ninguna parte: la solicitud guarda el nombre PEDIDO, no el que
+// había, y la bitácora registra la acción y el id pero no los nombres.
+//
+// En un expediente de conocimiento del cliente eso pesa: con quién se contrató
+// antes es parte del expediente, y sin el nombre anterior no se puede explicar
+// una factura vieja que dice otra razón social, ni revisar al cliente contra una
+// lista por el nombre que usaba.
+//
+// Se guarda en la solicitud, que es donde está el rastro de quién aprobó y
+// cuándo: así el antes, el después, el autor y la fecha viven en la misma fila.
+safeAlter("ALTER TABLE client_name_change_requests ADD COLUMN previous_name TEXT");
+
 // ─── KYC staging table (Sprint 1) ────────────────────────────────────────────
 db.exec(`
   CREATE TABLE IF NOT EXISTS kyc_submissions (
