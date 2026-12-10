@@ -380,6 +380,9 @@ router.post("/orders/:id/receipts", editarInv, (req, res) => {
     const result = db.prepare(`INSERT INTO goods_receipts (code,purchase_order_id,warehouse_id,received_by,document_ref,notes,organization_id) VALUES (?,?,?,?,?,?,?)`)
       .run(code("REC"), order.id, warehouse_id, req.user.id, document_ref, notes, empresa);
     const addLine = db.prepare("INSERT INTO goods_receipt_items (receipt_id,purchase_order_item_id,quantity,lot_code,expiry_date) VALUES (?,?,?,?,?)");
+    // ALCANCE COMPROBADO ARRIBA: la línea va atada a `order.id`, y la orden se
+    // trajo acotada y además se comprobó contra la empresa de la bodega —el 409
+    // de ORDEN_Y_BODEGA_DE_EMPRESAS_DISTINTAS, veinte líneas arriba—.
     const orderLine = db.prepare("SELECT * FROM purchase_order_items WHERE id=? AND purchase_order_id=?");
     const receiveLine = db.prepare("UPDATE purchase_order_items SET received_quantity=received_quantity+? WHERE id=?");
     const findLot = db.prepare("SELECT id FROM inventory_lots WHERE item_id=? AND lot_code=?");

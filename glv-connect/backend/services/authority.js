@@ -719,6 +719,8 @@ function decide({ requestId, userId, approve, note = null }) {
              detail: "Quien solicita no decide su propia solicitud." };
   }
 
+  // ALCANCE COMPROBADO ARRIBA: el paso cuelga de `requestId`, y la solicitud se
+  // trajo acotada con `filtroDeUsuario` al comienzo de esta función (GOS-83).
   const paso = db.prepare(`SELECT * FROM authorization_steps
     WHERE request_id = ? AND status = 'PENDIENTE' ORDER BY sequence LIMIT 1`).get(requestId);
   if (!paso) return { ok: false, error: "SIN_PASO_PENDIENTE" };

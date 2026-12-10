@@ -1304,3 +1304,101 @@ test("ninguna consulta con el nombre de tabla interpolado se queda sin alcance "
     `  ALCANCE COMPROBADO ARRIBA: <qué guarda o consulta ya lo demostró>\n\n` +
     `Sitios:\n  ${sin.join("\n  ")}`);
 });
+
+// ─── GOS-159 · Una consulta por `id` no se salva con un vecino ajeno ────────
+//
+// EL DEFECTO QUE LA ORIGINA
+//
+// `POST /sst/activities/:id/execute` buscaba la actividad del plan anual con
+// `WHERE id = ?` y nada más, y la detectora de arriba la dio por acotada: hay
+// un `const f = filtro(req);` diecisiete líneas más arriba, en el manejador
+// VECINO, que no tiene nada que ver con esa consulta. La regla pide que el
+// constructor se vea «cerca», y cerca aceptó un vecino de otro manejador.
+//
+// Con eso, una empresa marcaba como EJECUTADA una actividad del plan anual de
+// otra y le escribía la referencia de evidencia. El plan anual es lo que se
+// presenta ante la ARL y el Ministerio.
+//
+// LA POBLACIÓN, MEDIDA
+//
+// Saqué todas las consultas que pasan SOLO por esa vecindad —su propio SQL no
+// menciona el alcance ni interpola un fragmento—: 102. La mayoría son hijas
+// consultadas por el id de su padre ya acotado, que es legítimo.
+//
+// Las acoté a las que buscan `WHERE id = ?`, que es la forma en que el id llega
+// de la PETICIÓN y no de una fila ya traída: quedaron 8. De esas, dos eran
+// fugas vivas —la del plan anual y la visibilidad de documentos al cliente, que
+// es la única de todo el día que sale del grupo— y seis estaban bien y hoy lo
+// dicen con la marca.
+//
+// POR QUÉ ESTA REGLA Y NO APRETAR LA VENTANA
+//
+// Apretar la vecindad marcaría consultas legítimas por todo el sistema: hay
+// 102, y revisarlas todas es un trabajo con su propia medición. Esta regla
+// ataca la forma PELIGROSA —`WHERE id = ?` sobre una tabla acotada— y deja la
+// legítima en paz. Un detector que marca código bueno es un detector que
+// alguien apaga.
+function porIdSinAlcancePropio() {
+  const hijas = tablasHijas();
+  const sospechosas = [];
+  for (const dir of ["routes", "services"]) {
+    for (const rel of archivosJs(dir)) {
+      const norm = rel.split(path.sep).join("/");
+      if (EXENTOS[norm]) continue;
+      const fuente = fs.readFileSync(path.join(RAIZ, rel), "utf8");
+      for (const { sql, index } of sqlDe(fuente)) {
+        const toca = [...tablasDe(sql)]
+          .filter(t => ts.ORG_SCOPED.has(t) || hijas.has(t));
+        if (!toca.length) continue;
+        // La forma peligrosa: la llave es `id`, así que viene de la petición.
+        if (!/WHERE\s+(\w+\.)?id\s*=\s*\?/i.test(sql)) continue;
+        // Evidencia en la consulta MISMA, no en el vecindario.
+        if (/organization_id/i.test(sql)) continue;
+        if (/\$\{[^}]*sql[^}]*\}/i.test(sql)) continue;
+        // O una marca con motivo, que es una decisión escrita y no una
+        // coincidencia de cercanía.
+        if (/ALCANCE (GLOBAL A PROPOSITO|COMPROBADO ARRIBA):\s*\S+/
+            .test(ventanaDe(fuente, index))) continue;
+        sospechosas.push(`${norm}:${lineaDe(fuente, index)} [${toca.join(",")}]  ` +
+                         sql.replace(/\s+/g, " ").trim().slice(0, 90));
+      }
+    }
+  }
+  return sospechosas;
+}
+
+test("hay consultas por id que medir, o esta detectora no mide nada", () => {
+  // Sin esto, el cero de la prueba siguiente también sería lo que devuelve un
+  // barrido roto. Se cuenta la forma ANTES de aplicar las excusas.
+  const hijas = tablasHijas();
+  let conLaForma = 0;
+  for (const dir of ["routes", "services"]) {
+    for (const rel of archivosJs(dir)) {
+      const fuente = fs.readFileSync(path.join(RAIZ, rel), "utf8");
+      for (const { sql } of sqlDe(fuente)) {
+        const toca = [...tablasDe(sql)]
+          .filter(t => ts.ORG_SCOPED.has(t) || hijas.has(t));
+        if (toca.length && /WHERE\s+(\w+\.)?id\s*=\s*\?/i.test(sql)) conLaForma++;
+      }
+    }
+  }
+  assert.ok(conLaForma >= 30,
+    `solo ${conLaForma} consultas por id sobre tablas acotadas. Si el número se ` +
+    `derrumbó, o el sistema cambió de forma o este barrido dejó de encontrarlas.`);
+});
+
+test("ninguna consulta por id sobre una tabla acotada se salva solo por el vecindario",
+     () => {
+  const sospechosas = porIdSinAlcancePropio();
+  assert.deepEqual(sospechosas, [],
+    `${sospechosas.length} consulta(s) con \`WHERE id = ?\` sobre una tabla ` +
+    `acotada, sin alcance en su propio SQL y sin marca con motivo.\n\n` +
+    `La detectora de arriba las da por buenas si hay un \`filtro(\` a menos de ` +
+    `25 líneas, y ese constructor puede ser de OTRO manejador. Por ahí pasaron ` +
+    `dos fugas de escritura entre empresas, una de ellas visible para el ` +
+    `cliente de la otra empresa.\n\n` +
+    `Acote la consulta, o escriba la marca con su motivo:\n` +
+    `  ALCANCE COMPROBADO ARRIBA: <qué consulta acotada trajo este id>\n` +
+    `  ALCANCE GLOBAL A PROPOSITO: <por qué esta consulta no se acota>\n\n` +
+    `Sitios:\n  ${sospechosas.join("\n  ")}`);
+});

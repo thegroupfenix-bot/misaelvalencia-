@@ -1869,3 +1869,41 @@ Los dos nombres de bitácora —`SST_SIGN` y `FIRMA_REGISTRADA`— **no los unif
 hay registros históricos con los dos, y renombrar uno dejaría la bitácora
 diciendo que esas firmas no ocurrieron. Lo que hace falta es que quien consulte
 busque los dos, y eso es trabajo de la pantalla de auditoría, no del registro.
+
+---
+
+## GOS-159 · La vecindad de 25 líneas acepta un vecino ajeno
+
+### Qué es
+
+La detectora estricta de fugas da una consulta por acotada si ve un
+constructor `filtro(` o `filterFor(` a menos de 25 líneas. Ese constructor
+**puede ser de otro manejador**. Lo encontré porque
+`POST /sst/activities/:id/execute` buscaba `WHERE id = ?` a secas y la
+detectora la daba por buena: el `filtro(req)` que la salvaba estaba diecisiete
+líneas arriba, en el manejador vecino.
+
+### La población, medida
+
+| | |
+|---|---|
+| Consultas que pasan **solo** por la vecindad | **102** |
+| De esas, con `WHERE id = ?` (el id viene de la petición) | **8** |
+| Fugas vivas entre esas ocho | **2** |
+| Correctas, hoy con marca y motivo | **6** |
+
+Las dos fugas quedaron cerradas en este commit. Las seis correctas llevan la
+marca `ALCANCE COMPROBADO ARRIBA` con el motivo escrito en el sitio.
+
+### Lo que queda, y por qué no lo hice ahora
+
+Las **94 restantes** son hijas consultadas por el id de su padre
+—`WHERE operation_id = ?`, `WHERE document_id = ?`—, que es la forma legítima.
+Apretar la regla de vecindad las marcaría todas, y revisar 94 sitios es un
+trabajo con su propia medición, no una línea en un commit sobre otra cosa.
+
+Lo que sí entró es una **regla nueva** que ataca la forma peligrosa sin tocar la
+legítima: una consulta `WHERE id = ?` sobre una tabla acotada necesita el
+alcance **en su propio SQL** o una marca con motivo. La vecindad no le sirve.
+
+Un detector que marca código bueno es un detector que alguien apaga.

@@ -786,18 +786,42 @@ router.post("/plans/:id/activities", requirePerm(M, "CREAR"), (req, res) => {
 
 // Una actividad no se da por ejecutada sin evidencia: es lo que revisa la inspección.
 router.post("/activities/:id/execute", requirePerm(M, "EDITAR"), (req, res) => {
-  const a = db.prepare("SELECT id, status FROM sst_plan_activities WHERE id = ?").get(req.params.id);
+  // ─── GOS-159 · Acotada por su PLAN, que es de donde hereda la empresa ────
+  //
+  // Buscaba `WHERE id = ?` a secas. `sst_plan_activities` no tiene columna de
+  // organización —se acota por `sst_annual_plans`, que sí la tiene y está
+  // registrada— y la consulta no miraba ninguna de las dos.
+  //
+  // Con eso la empresa A marcaba como EJECUTADA una actividad del plan anual
+  // de B y le escribía la referencia de evidencia. El plan anual es lo que se
+  // presenta ante la ARL y ante el Ministerio, y su porcentaje de avance se
+  // calcula sobre estas filas: A le subía el avance a B con una evidencia que
+  // B no tiene, y B lo descubriría el día que le pidan el soporte.
+  //
+  // El filtro se deriva JUNTO a esta consulta y con alias propio. No se reusa
+  // el `filtro(req)` del manejador vecino: justamente porque estaba cerca, la
+  // detectora estricta dio esta consulta por acotada.
+  const fAct = filtro(req, "p");
+  const a = db.prepare(`SELECT t.id, t.status FROM sst_plan_activities t
+     WHERE t.id = ?
+       AND EXISTS (SELECT 1 FROM sst_annual_plans p
+                    WHERE p.id = t.plan_id AND ${fAct.sql})`)
+    .get(req.params.id, ...fAct.params);
+  // 404 y no 403: un 403 sobre el id de otra empresa confirma que ese id existe.
   if (!a) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
   const { evidence_ref, executed_date, note } = req.body || {};
   if (!evidence_ref) {
     return bad(res, "EVIDENCE_REQUIRED",
       { detail: "Una actividad sin evidencia no cuenta para el avance del plan." });
   }
+  // ALCANCE COMPROBADO ARRIBA: `a.id` salió de la consulta acotada por el plan
+  // anual, al comienzo de este manejador (GOS-159).
   db.prepare(`UPDATE sst_plan_activities SET status = 'EJECUTADA', evidence_ref = ?,
     executed_date = ?, note = ? WHERE id = ?`).run(evidence_ref,
     executed_date || new Date().toISOString().slice(0, 10), note ?? null, a.id);
   audit(req, "SST_ACTIVITY_EXECUTE", "sst_plan_activity", a.id, { evidence_ref });
   return ok(res, { progress: sst.planProgress(
+    // ALCANCE COMPROBADO ARRIBA: mismo `a.id` ya acotado por su plan.
     db.prepare("SELECT plan_id FROM sst_plan_activities WHERE id = ?").get(a.id).plan_id,
     undefined, req.user) });
 });

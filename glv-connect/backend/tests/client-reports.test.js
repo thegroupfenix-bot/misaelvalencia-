@@ -368,3 +368,111 @@ test("operación, documento y entrega inexistentes devuelven 404", async () => {
   assert.equal((await call("PATCH", "/client-reports/documents/999999/visibility", ADMIN,
     { visible_to_client: true })).status, 404);
 });
+
+// ─── GOS-159 · La visibilidad para el cliente no cruza empresas ─────────────
+//
+// EL DEFECTO, Y ES EL MÁS GRAVE DE SU CLASE EN ESTE SISTEMA
+//
+//   router.patch("/documents/:id/visibility", ... (req, res) => {
+//     const d = db.prepare("SELECT id, title FROM operation_documents
+//                            WHERE id = ?").get(req.params.id);  ← sin alcance
+//     ...
+//     db.prepare("UPDATE operation_documents SET visible_to_client = ?
+//                  WHERE id = ?").run(...)                        ← sin alcance
+//
+// `operation_documents` no tiene columna de empresa: se acota por su
+// expediente, y `operations_spine` sí la tiene. Ninguna de las dos consultas
+// miraba nada.
+//
+// POR QUÉ PESA MÁS QUE LAS OTRAS FUGAS DE ESCRITURA QUE CERRÉ HOY
+//
+// Las demás dejaban a una empresa VIENDO o ESCRIBIENDO en los datos de otra.
+// Esta cambia lo que un TERCERO ve: con `visible_to_client` en verdadero, el
+// documento aparece en el portal del cliente de ESA otra empresa. Así que la
+// empresa A le publica a un cliente de B un documento que B no decidió
+// publicar —o se lo esconde, poniéndolo en falso, después de que B se lo
+// mostró—. La fuga sale del grupo.
+//
+// CÓMO LO ENCONTRÉ
+//
+// Arreglando el alcance de `POST /sst/activities/:id/execute` vi que la
+// detectora estricta lo había dado por acotado por tener un `filtro(req)` del
+// manejador VECINO a diecisiete líneas. Entonces saqué la población entera de
+// consultas que pasan SOLO por esa vecindad: 102. Las acoté a las que buscan
+// `WHERE id = ?` —la forma en que el id llega de la petición— y quedaron 8.
+// Esta era la primera de las ocho.
+
+const ORG_OTRA_CR = (() => {
+  const y = db.prepare("SELECT id FROM organizations WHERE code = 'CRB'").get();
+  if (y) return y.id;
+  return db.prepare(`INSERT INTO organizations (code, name, kind)
+    VALUES ('CRB', 'Comercial del Istmo', 'OPERADOR_PORTUARIO')`).run().lastInsertRowid;
+})();
+
+// Un expediente de la OTRA empresa, con un documento marcado como NO visible.
+// EL PADRE ES `client_operations`. Mi primera versión sembraba
+// `operations_spine`, y la prueba igual «reproducía» la fuga —porque la
+// consulta sin filtro NO MIRA al padre, así que daba lo mismo que el padre no
+// existiera—. Una siembra con el padre equivocado demuestra el defecto por
+// accidente y no sirve para defender el arreglo: al acotar la consulta, la
+// prueba se habría puesto roja sin que nada estuviera mal en el código.
+function documentoAjeno({ visible = 0 } = {}) {
+  const op = db.prepare(`INSERT INTO client_operations
+    (operation_code, client_name, cargo_type, operation_type, product,
+     created_by, organization_id)
+    VALUES (?, 'Cliente de la otra', 'CARGA_SUELTA', 'VENTA', 'Urea', ?, ?)`)
+    .run(`OPC-CR-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+         ADMIN_ID, ORG_OTRA_CR).lastInsertRowid;
+  const doc = db.prepare(`INSERT INTO operation_documents
+    (operation_id, doc_type, title, visible_to_client, uploaded_by)
+    VALUES (?, 'ACTA', 'Acta de la otra empresa', ?, ?)`)
+    .run(op, visible, ADMIN_ID).lastInsertRowid;
+  return { op, doc };
+}
+
+test("GOS-159: no se le publica al cliente de otra empresa un documento suyo",
+     async () => {
+  const { doc } = documentoAjeno({ visible: 0 });
+
+  const r = await call("PATCH", `/client-reports/documents/${doc}/visibility`,
+                       ADMIN, { visible_to_client: true });
+
+  assert.equal(r.status, 404, JSON.stringify(r.body));
+  assert.equal(db.prepare("SELECT visible_to_client FROM operation_documents WHERE id = ?")
+    .get(doc).visible_to_client, 0,
+    "el documento de la otra empresa sigue sin publicarse a su cliente");
+});
+
+test("GOS-159: ni se le esconde uno que ya estaba publicado", async () => {
+  // La otra dirección, que es igual de grave: esconderle a un cliente un
+  // documento que su proveedor ya le había mostrado.
+  const { doc } = documentoAjeno({ visible: 1 });
+
+  const r = await call("PATCH", `/client-reports/documents/${doc}/visibility`,
+                       ADMIN, { visible_to_client: false });
+
+  assert.equal(r.status, 404, JSON.stringify(r.body));
+  assert.equal(db.prepare("SELECT visible_to_client FROM operation_documents WHERE id = ?")
+    .get(doc).visible_to_client, 1);
+});
+
+test("GOS-159: y el documento propio sí cambia de visibilidad", async () => {
+  // El borde: una prueba que solo mirara los 404 quedaría verde el día que la
+  // ruta deje de funcionar para todo el mundo.
+  // Por la RUTA, que es como nace un expediente de verdad: así la prueba no
+  // puede volver a inventarse un padre que el sistema no crearía.
+  const o = await call("POST", "/client-reports/operations", ADMIN,
+                       { client_name: "Cliente propio" });
+  assert.equal(o.status, 200, JSON.stringify(o.body));
+  const creado = await call("POST", `/client-reports/operations/${o.body.id}/documents`,
+                            ADMIN, { doc_type: "ACTA", title: "Acta propia",
+                                     visible_to_client: false });
+  assert.equal(creado.status, 200, JSON.stringify(creado.body));
+  const doc = creado.body.id;
+
+  const r = await call("PATCH", `/client-reports/documents/${doc}/visibility`,
+                       ADMIN, { visible_to_client: true });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(db.prepare("SELECT visible_to_client FROM operation_documents WHERE id = ?")
+    .get(doc).visible_to_client, 1);
+});

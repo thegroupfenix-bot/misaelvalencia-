@@ -396,6 +396,8 @@ function provideEvidence({ operationId, stageCode, evidenceKind, sourceModule,
   const trasCierre = cierre.trasCierre;
 
   db.transaction(() => {
+    // ALCANCE COMPROBADO ARRIBA: la evidencia se trajo por `operationId`, y el
+    // expediente se comprobó acotado al comienzo de esta función.
     db.prepare(`UPDATE operation_evidence SET provided = 1, provided_at = datetime('now'),
       provided_by = ?, source_module = ?, source_entity = ?, source_id = ?,
       issuance_id = ?, notes = ? WHERE id = ?`).run(userId ?? null, sourceModule ?? null,

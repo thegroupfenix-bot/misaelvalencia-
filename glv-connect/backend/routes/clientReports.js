@@ -255,10 +255,41 @@ router.post("/operations/:id/documents", requirePerm(M, "CREAR"), (req, res) => 
 
 // Cambiar la visibilidad de un documento es decisión de quien aprueba entregas.
 router.patch("/documents/:id/visibility", requirePerm(M, "APROBAR"), (req, res) => {
-  const d = db.prepare("SELECT id, title FROM operation_documents WHERE id = ?").get(req.params.id);
+  // ─── GOS-159 · Acotado por el EXPEDIENTE del documento ───────────────────
+  //
+  // Las dos consultas buscaban `WHERE id = ?` a secas. `operation_documents`
+  // no tiene columna de empresa: se acota por `operations_spine`, que sí la
+  // tiene.
+  //
+  // ES LA FUGA MÁS GRAVE DE SU CLASE EN ESTE SISTEMA, porque no se queda
+  // adentro: con `visible_to_client` en verdadero el documento aparece en el
+  // portal del CLIENTE de la otra empresa. Así que una empresa del grupo le
+  // publicaba a un cliente ajeno un documento que su proveedor no decidió
+  // publicar, o se lo escondía después de que ya lo había mostrado. Las demás
+  // fugas dejaban a una empresa viendo lo de otra; esta cambia lo que ve un
+  // tercero.
+  // EL PADRE ES `client_operations`, NO `operations_spine`. Escribí
+  // `operations_spine` de memoria y el EXISTS no encontraba nada, así que TODO
+  // cambio de visibilidad respondía 404: el arreglo del alcance habría roto la
+  // función para todos. Lo destapó la prueba vecina del valor booleano, que
+  // recibió NOT_FOUND donde esperaba VISIBLE_BOOLEAN_REQUIRED.
+  //
+  // La clave foránea lo dice: `operation_id INTEGER NOT NULL REFERENCES
+  // client_operations(id)`. Es la cuarta vez en esta sesión que escribo un
+  // nombre de memoria en vez de leerlo, y lo que me salva siempre es que las
+  // pruebas de borde existen.
+  const fDoc = filtro(req, "o");
+  const d = db.prepare(`SELECT t.id, t.title FROM operation_documents t
+     WHERE t.id = ?
+       AND EXISTS (SELECT 1 FROM client_operations o
+                    WHERE o.id = t.operation_id AND ${fDoc.sql})`)
+    .get(req.params.id, ...fDoc.params);
+  // 404 y no 403: un 403 sobre el id ajeno confirma que ese documento existe.
   if (!d) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
   const visible = req.body?.visible_to_client;
   if (typeof visible !== "boolean") return bad(res, "VISIBLE_BOOLEAN_REQUIRED");
+  // ALCANCE COMPROBADO ARRIBA: `d.id` salió de la consulta acotada de arriba,
+  // en este mismo manejador y sin consulta intermedia que lo cambie.
   db.prepare("UPDATE operation_documents SET visible_to_client = ? WHERE id = ?")
     .run(visible ? 1 : 0, d.id);
   audit(req, "DOCUMENT_VISIBILITY_SET", "operation_document", d.id, { visible, title: d.title });

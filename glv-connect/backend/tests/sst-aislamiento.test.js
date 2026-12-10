@@ -394,3 +394,83 @@ test("el operador de plataforma sigue cruzando a propósito", async () => {
     { finding_id: hallazgoB });
   assert.equal(r.status, 200, JSON.stringify(r.body));
 });
+
+// ─── GOS-159 · Dar por ejecutada la actividad del plan de otra empresa ──────
+//
+// EL DEFECTO
+//
+//   router.post("/activities/:id/execute", ... (req, res) => {
+//     const a = db.prepare("SELECT id, status FROM sst_plan_activities
+//                            WHERE id = ?").get(req.params.id);   ← sin alcance
+//
+// `sst_plan_activities` no tiene columna de empresa: se acota por su plan
+// anual, y el plan anual sí la tiene y está registrado en `ORG_SCOPED`. La
+// consulta no mira ninguna de las dos.
+//
+// Con eso, la empresa A marca como EJECUTADA una actividad del plan anual de B
+// y le escribe la referencia de evidencia. El plan anual de SST es lo que se
+// presenta ante la ARL y ante el Ministerio: su porcentaje de avance se calcula
+// sobre estas filas. A le sube el avance a B con una evidencia que B no tiene,
+// y B lo descubre cuando alguien le pida el soporte.
+//
+// POR QUÉ LA DETECTORA ESTRICTA NO LO VIO, Y ESTA VEZ SÍ ES LA VENTANA
+//
+// En GOS-157 supuse que el culpable era la ventana de 25 líneas y me equivoqué
+// —el problema era otro, y lo corregí—. Acá la ventana SÍ es el motivo: hay un
+// `const f = filtro(req);` diecisiete líneas más arriba, en el manejador
+// VECINO, que no tiene nada que ver con esta consulta. La regla pide que el
+// constructor se vea cerca, y «cerca» aceptó un vecino ajeno.
+//
+// No ensancho ni aprieto la regla en este commit: apretarla marcaría consultas
+// legítimas de todo el sistema y eso es un trabajo con su propia medición.
+// Queda nombrado en `docs/COLA_DE_TRABAJO.md` con esta prueba de conducta al
+// lado, que es la que no se puede fingir.
+
+test("una empresa no da por ejecutada la actividad del plan de la otra", async () => {
+  const planB = await call("POST", "/sst/plans", DE_B, { year: 2034 });
+  assert.equal(planB.status, 200, JSON.stringify(planB.body));
+
+  const actB = await call("POST", `/sst/plans/${planB.body.id}/activities`, DE_B,
+    { description: "Capacitación en alturas", phva: "HACER" });
+  assert.equal(actB.status, 200, JSON.stringify(actB.body));
+
+  const r = await call("POST", `/sst/activities/${actB.body.id}/execute`, DE_A,
+    { evidence_ref: "EVIDENCIA-INVENTADA-POR-A", executed_date: "2026-12-01" });
+
+  assert.equal(r.status, 404, JSON.stringify(r.body));
+
+  const fila = db.prepare(`SELECT status, evidence_ref FROM sst_plan_activities
+                            WHERE id = ?`).get(actB.body.id);
+  assert.notEqual(fila.status, "EJECUTADA",
+    "la actividad de B sigue sin ejecutar: A no le subió el avance de su plan");
+  assert.equal(fila.evidence_ref, null,
+    "y no quedó una referencia de evidencia que B no puede sustentar");
+});
+
+test("y cada empresa sí ejecuta lo suyo", async () => {
+  // El borde: una prueba que solo mirara el 404 quedaría verde el día que la
+  // ruta deje de funcionar para todo el mundo.
+  const plan = await call("POST", "/sst/plans", DE_A, { year: 2035 });
+  assert.equal(plan.status, 200, JSON.stringify(plan.body));
+  const act = await call("POST", `/sst/plans/${plan.body.id}/activities`, DE_A,
+    { description: "Inspección de extintores", phva: "VERIFICAR" });
+  assert.equal(act.status, 200, JSON.stringify(act.body));
+
+  const r = await call("POST", `/sst/activities/${act.body.id}/execute`, DE_A,
+    { evidence_ref: "ACTA-001" });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(db.prepare("SELECT status FROM sst_plan_activities WHERE id = ?")
+    .get(act.body.id).status, "EJECUTADA");
+});
+
+test("sin evidencia no se ejecuta, y eso no cambió", async () => {
+  // La regla que ya existía: «una actividad sin evidencia no cuenta para el
+  // avance del plan». El arreglo del alcance no puede haberla movido de orden,
+  // porque entonces alguien recibiría «no existe» cuando lo que le falta es el
+  // soporte.
+  const plan = await call("POST", "/sst/plans", DE_A, { year: 2036 });
+  const act = await call("POST", `/sst/plans/${plan.body.id}/activities`, DE_A,
+    { description: "Simulacro de evacuación" });
+  const r = await call("POST", `/sst/activities/${act.body.id}/execute`, DE_A, {});
+  assert.equal(r.body.error, "EVIDENCE_REQUIRED", JSON.stringify(r.body));
+});
