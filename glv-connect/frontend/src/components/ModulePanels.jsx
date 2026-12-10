@@ -20,6 +20,7 @@ import { AccionesDeEstado, AccionConMotivo, useAccion, inputEstilo } from "./ui/
 import { CeldaDeFirma } from "./Firmas.jsx";
 // GOS-58 · Los dos pendientes de SST que tenían aviso y no tenían pantalla.
 import { PendientesSst } from "./PendientesSst.jsx";
+import { Sst } from "./Sst.jsx";
 import { Credenciales } from "./Credenciales.jsx";
 // GOS-58 · Las auditorías aparecían solo como un número en la tira de cifras,
 // sin forma de abrir ninguna ni de responder su lista de verificación.
@@ -1975,6 +1976,17 @@ export function SstPanel() {
             vacio={{ title: "Sin planes cargados" }} />
         </div>
       </Card>
+
+      {/* GOS-160 · El REGISTRO del módulo, que no existía.
+          Este panel leía: el tablero, los permisos, los planes, los
+          pendientes. Ocho endpoints de ESCRITURA no tenían pantalla —matriz de
+          peligros, inspecciones, dotación, exámenes médicos, autoevaluación y
+          ejecución de actividades—, así que el único módulo legalmente
+          obligatorio del sistema se podía leer y no se podía llenar.
+          Va DENTRO de este panel y no en una entrada nueva del menú: un
+          componente sin camino desde el menú es el mismo hueco con otra
+          forma. */}
+      <Sst />
     </PanelShell>
   );
 }

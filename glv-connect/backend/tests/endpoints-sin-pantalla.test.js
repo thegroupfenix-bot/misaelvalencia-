@@ -95,7 +95,72 @@ const FRONT = path.join(RAIZ, "..", "frontend", "src");
 // justo ahora que es la única red porque la base es efímera.
 //
 // Construir la pantalla bajó la deuda de 52 a 50 en vez de subirla a 53.
-const DEUDA_SIN_PANTALLA = 50;
+// ─── GOS-160 · El trinquete pasa de NÚMERO a LISTA ──────────────────────────
+//
+// POR QUÉ. Un techo numérico deja entrar una violación NUEVA gratis el día que
+// se cierra otra: cincuenta menos uno más uno sigue siendo cincuenta, y nada
+// avisa. Es la misma corrección que este sistema ya le hizo a la lista de
+// series consecutivas, a la de funciones sin ruta, a la de tablas saltadas por
+// la detectora de campos y a la de respuestas dentro de una transacción.
+//
+// Con la lista por nombre, cerrar uno y abrir otro SE VE: el que se cerró sobra
+// y el nuevo falta.
+//
+// Bajó de 50 a 42 al construir la pantalla de SST (GOS-160), que cubrió ocho:
+// matriz de peligros, inspecciones, el hallazgo de un no conforme, dotación,
+// exámenes médicos, abrir la autoevaluación, calificar sus estándares y dar por
+// ejecutada una actividad del plan anual.
+//
+// `POST /sst/sign` SIGUE EN LA LISTA a propósito, y no es un olvido: firmar ya
+// tiene pantalla por `POST /firmas/firmar`, y esta ruta es un camino duplicado
+// que se conserva porque no sé quién la llama. Está explicado en
+// `docs/COLA_DE_TRABAJO.md`, GOS-158. Un duplicado y un hueco se ven iguales
+// desde acá: el trinquete cuenta rutas, no sabe de intenciones.
+const SIN_PANTALLA = [
+  "PATCH /client-portal/admin/name-change-requests/:id/review",
+  "PATCH /operation-terms/:id",
+  "POST /agro/check-specs",
+  "POST /agro/price-by-presentation",
+  "POST /authority/delegate",
+  "POST /authority/grant",
+  "POST /authority/revoke",
+  "POST /authority/sweep",
+  "POST /backup/restore/:encodedKey",
+  "POST /clients/kyc",
+  "POST /control-tower/freight/check-floor",
+  "POST /control-tower/issues/evaluate",
+  "POST /control-tower/rndc/enqueue",
+  "POST /cotizacion/request",
+  "POST /data-scope/grant",
+  "POST /data-scope/revoke",
+  "POST /einvoicing/preview",
+  "POST /firmas/barrer-vencidas",
+  "POST /firmas/integridad/:entityType/:entityId",
+  "POST /governance/integrations",
+  "POST /governance/sweep",
+  "POST /livestock/fitness",
+  "POST /livestock/journey",
+  "POST /livestock/readiness",
+  "POST /livestock/stocking",
+  "POST /management/versions/:id/approve",
+  "POST /meat-export/certificates",
+  "POST /meat-export/evaluate",
+  "POST /meat-export/release",
+  "POST /media/product-profiles/:productCode",
+  "POST /operation-terms",
+  "POST /purchase-support/preview",
+  "POST /quotes/intake",
+  "POST /registration/request-code",
+  "POST /registration/resend-code",
+  "POST /registration/verify-code",
+  "POST /sst/sign",
+  "POST /suppliers/intake",
+  "POST /tariffs/settlements",
+  "POST /tariffs/settlements/:id/approve",
+  "POST /tariffs/simulate",
+  "POST /tariffs/terminals/compare",
+];
+const DEUDA_SIN_PANTALLA = SIN_PANTALLA.length;
 
 function textoDelFrontend() {
   let t = "";
@@ -197,10 +262,12 @@ test("el detector reconoce una ruta sin pantalla y una con pantalla", () => {
 //
 // Por eso el archivo afirma ahora también CUÁNTAS pruebas tiene: borrar una de
 // más deja de ser silencioso.
-test("la deuda de endpoints sin pantalla no crece", () => {
+test("la deuda de endpoints sin pantalla no crece ni se intercambia", () => {
   const { sin, total } = escriturasSinPantalla();
 
-  // Agrupado por módulo, que es como se planifica el trabajo de pantallas.
+  const nuevos = sin.filter(e => !SIN_PANTALLA.includes(e));
+  const cerrados = SIN_PANTALLA.filter(e => !sin.includes(e));
+
   const porModulo = new Map();
   for (const e of sin) {
     const k = "/" + e.split(" ")[1].split("/")[1];
@@ -209,19 +276,21 @@ test("la deuda de endpoints sin pantalla no crece", () => {
   const detalle = [...porModulo.entries()].sort((a, b) => b[1] - a[1])
     .map(([k, n]) => `${k} (${n})`).join(", ");
 
-  assert.ok(sin.length <= DEUDA_SIN_PANTALLA,
-    `la deuda de endpoints sin pantalla subió de ${DEUDA_SIN_PANTALLA} a ` +
-    `${sin.length} de ${total}. Alguien agregó lógica de escritura a la que un ` +
-    `usuario no puede llegar.\n\n` +
-    `Si es a propósito —el backend antes del frontend— suba el número de ` +
-    `DEUDA_SIN_PANTALLA en este archivo y diga en el commit qué pantalla falta. ` +
-    `Lo que no se puede es que crezca en silencio.\n\n` +
-    `Por módulo: ${detalle}\n\nTodos:\n  ${sin.join("\n  ")}`);
+  assert.deepEqual(nuevos, [],
+    `${nuevos.length} endpoint(s) de escritura NUEVOS sin pantalla, de ${total}. ` +
+    `Alguien agregó lógica de escritura a la que un usuario no puede llegar.\n\n` +
+    `Si es a propósito —el backend antes del frontend— agréguelos a ` +
+    `SIN_PANTALLA en este archivo y diga en el commit qué pantalla falta. Lo ` +
+    `que no se puede es que entren en silencio, ni que uno nuevo pase ` +
+    `desapercibido porque se cerró otro: el trinquete es una LISTA por nombre y ` +
+    `no un techo, justamente para que un intercambio se vea.\n\n` +
+    `Nuevos:\n  ${nuevos.join("\n  ")}\n\nPor módulo: ${detalle}`);
 
-  if (sin.length < DEUDA_SIN_PANTALLA) {
-    console.error(`[sin pantalla] la deuda bajó a ${sin.length}. Actualizar ` +
-      `DEUDA_SIN_PANTALLA en este archivo, o la bajada deja de protegerse.`);
-  }
+  assert.deepEqual(cerrados, [],
+    `${cerrados.length} endpoint(s) de SIN_PANTALLA ya tienen pantalla. ` +
+    `Quítelos de la lista en este archivo, o la bajada deja de protegerse y el ` +
+    `hueco puede volver a abrirse sin que nada avise.\n\n` +
+    `Ya cubiertos:\n  ${cerrados.join("\n  ")}`);
 });
 
 test("este archivo no perdió ninguna prueba por el camino", () => {

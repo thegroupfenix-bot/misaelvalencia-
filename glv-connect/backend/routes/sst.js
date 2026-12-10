@@ -740,11 +740,34 @@ router.get("/plans", requirePerm(M, "VER"), (req, res) => {
 });
 
 router.get("/plans/:id/activities", requirePerm(M, "VER"), (req, res) => {
+  // ─── GOS-160 · El PLAN se comprueba antes de listar sus actividades ──────
+  //
+  // Esta ruta leía `WHERE a.plan_id = ?` sin filtro y sin comprobar el plan,
+  // así que con el número de un plan ajeno una empresa leía el plan de trabajo
+  // anual de la otra: actividades, fechas, responsables por nombre y
+  // evidencias.
+  //
+  // Es la hermana de lectura del defecto que cerré en GOS-159, que era de
+  // escritura —`POST /activities/:id/execute`—. La escritura quedó cerrada y la
+  // lectura de al lado abierta: media regla, otra vez.
+  //
+  // 404 y no una lista vacía: una lista vacía afirmaría que ese plan no tiene
+  // actividades, y quien la lea concluiría que no hay nada que hacer. El plan
+  // no es suyo, que es una cosa distinta.
+  const fPlan = filtro(req);
+  const plan = db.prepare(`SELECT id FROM sst_annual_plans WHERE id = ? AND ${fPlan.sql}`)
+    .get(req.params.id, ...fPlan.params);
+  if (!plan) return res.status(404).json({ ok: false, error: "PLAN_NOT_FOUND" });
+
   return ok(res, {
+    // ALCANCE COMPROBADO ARRIBA: `plan.id` salió de la consulta acotada de
+    // arriba, en este mismo manejador.
     activities: db.prepare(`SELECT a.*, u.name AS responsible_name
       FROM sst_plan_activities a LEFT JOIN users u ON u.id = a.responsible_id
-      WHERE a.plan_id = ? ORDER BY a.planned_date, a.id`).all(req.params.id),
-    progress: sst.planProgress(Number(req.params.id), undefined, req.user),
+      WHERE a.plan_id = ? ORDER BY a.planned_date, a.id`).all(plan.id),
+    // `planProgress` recibe el usuario y resuelve su propio alcance: acá la
+    // regla ya estaba.
+    progress: sst.planProgress(plan.id, undefined, req.user),
   });
 });
 

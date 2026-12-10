@@ -474,3 +474,58 @@ test("sin evidencia no se ejecuta, y eso no cambió", async () => {
   const r = await call("POST", `/sst/activities/${act.body.id}/execute`, DE_A, {});
   assert.equal(r.body.error, "EVIDENCE_REQUIRED", JSON.stringify(r.body));
 });
+
+// ─── GOS-160 · Leer las actividades del plan de otra empresa ────────────────
+//
+// EL DEFECTO
+//
+//   router.get("/plans/:id/activities", ... (req, res) => {
+//     activities: db.prepare(`SELECT a.*, u.name AS responsible_name
+//       FROM sst_plan_activities a ... WHERE a.plan_id = ?`).all(req.params.id)
+//
+// Ni filtro ni comprobación de que el plan sea de la empresa. Con el número de
+// un plan ajeno, una empresa lee el plan de trabajo anual de la otra: sus
+// actividades, sus fechas, sus responsables por nombre, sus evidencias.
+//
+// Es la hermana de lectura del defecto de GOS-159, que era de escritura. La
+// encontré leyendo este mismo contrato para construir la pantalla: la ESCRITURA
+// la cerré en el ciclo anterior y la LECTURA de al lado quedó abierta, que es
+// el mismo patrón de media regla que llevo todo el día cerrando.
+//
+// Lo que NO se filtra es el `progress`: `planProgress` ya recibe el usuario y
+// resuelve su propio alcance —devuelve ceros para un plan ajeno—, así que ahí
+// la regla ya estaba.
+
+test("las actividades del plan de otra empresa no se leen", async () => {
+  const planB = await call("POST", "/sst/plans", DE_B, { year: 2037 });
+  assert.equal(planB.status, 200, JSON.stringify(planB.body));
+  const actB = await call("POST", `/sst/plans/${planB.body.id}/activities`, DE_B,
+    { description: "ACTIVIDAD SOLO DE B", phva: "HACER",
+      planned_date: "2037-03-01" });
+  assert.equal(actB.status, 200, JSON.stringify(actB.body));
+
+  const r = await call("GET", `/sst/plans/${planB.body.id}/activities`, DE_A);
+
+  // 404 y no una lista vacía: una lista vacía diría «ese plan no tiene
+  // actividades», que es falso, y quien lo lea concluiría que no hay nada que
+  // hacer. El plan simplemente no es suyo.
+  assert.equal(r.status, 404, JSON.stringify(r.body));
+  assert.ok(!JSON.stringify(r.body || {}).includes("ACTIVIDAD SOLO DE B"),
+    "la descripción de la actividad de B no puede venir en la respuesta");
+});
+
+test("y cada empresa lee las suyas, con su avance", async () => {
+  const plan = await call("POST", "/sst/plans", DE_A, { year: 2038 });
+  await call("POST", `/sst/plans/${plan.body.id}/activities`, DE_A,
+    { description: "Capacitación propia", phva: "HACER" });
+
+  const r = await call("GET", `/sst/plans/${plan.body.id}/activities`, DE_A);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.activities.length, 1);
+  assert.equal(r.body.activities[0].description, "Capacitación propia");
+  // El avance viene en `avance_pct`. Lo afirmo acá porque la pantalla lo lee
+  // con ese nombre, y yo lo había escrito como `percent` de memoria: un campo
+  // con otro nombre es una pantalla que muestra un guion y no falla.
+  assert.ok("avance_pct" in r.body.progress,
+    `el avance se llama avance_pct: ${JSON.stringify(r.body.progress)}`);
+});

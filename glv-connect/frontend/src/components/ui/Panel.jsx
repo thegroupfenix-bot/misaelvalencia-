@@ -48,7 +48,18 @@ export function useDatos(path, { auto = true } = {}) {
   useEffect(() => () => { vivo.current = false; }, []);
 
   const recargar = useCallback(async () => {
-    if (!path) return;
+    // GOS-160 · Sin ruta, `cargando` se apaga.
+    //
+    // Antes salía sin tocarlo, y `cargando` arranca en verdadero: una pantalla
+    // que llama `useDatos(abierto ? ruta : null)` y pinta un indicador de carga
+    // sobre `cargando` lo dejaba girando PARA SIEMPRE mientras no hubiera nada
+    // seleccionado, que es el estado inicial de cualquiera de esas pantallas.
+    //
+    // Hoy hay tres llamadores con ruta condicional y NINGUNO lee `cargando`
+    // —lo comprobé antes de tocar esto—, así que la trampa estaba latente y no
+    // viva. La cierro igual porque falso es el estado verdadero: sin ruta no se
+    // está cargando nada.
+    if (!path) { setCargando(false); return; }
     setCargando(true);
     setError(null);
     try {
