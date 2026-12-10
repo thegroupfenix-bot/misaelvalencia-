@@ -378,10 +378,10 @@ const SIN_PANTALLA = [
   // Acá la LECTURA sí estaba —lo comprobé antes de empezar, que es la regla de
   // búsqueda de GOS-209—, así que se cerró con un bloque y no con un ciclo.
 
-  // Cierra la investigación de un incidente de seguridad y salud. Los
-  // pendientes de SST sí tienen pantalla y MUESTRAN la fecha de investigación;
-  // lo que falta es por dónde se registra.
-  "PATCH /sst/incidents/:id/investigate",
+  // GOS-211 cerró `PATCH /sst/incidents/:id/investigate`. La pantalla de
+  // pendientes ya MOSTRABA la fecha de investigación, así que la columna estaba
+  // ahí vacía para siempre y sin forma de llenarla. La lectura también estaba
+  // —segundo ciclo seguido en que la regla de búsqueda de GOS-209 acierta—.
 
   // Activa o desactiva un usuario. La pantalla de administración desactiva por
   // `adminUpdateUser` —otra ruta—, así que éste es con mucha probabilidad un

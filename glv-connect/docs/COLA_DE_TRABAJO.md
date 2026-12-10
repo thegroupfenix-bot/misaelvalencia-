@@ -4346,3 +4346,45 @@ escritos de memoria en el día; éste fue el primero que iba a convertirse en un
 hallazgo falso.
 
 Quedan **cinco** huecos de pantalla.
+
+---
+
+## GOS-211 · Un accidente que nunca se investigaba
+
+`PATCH /sst/incidents/:id/investigate` existía sin pantalla. Un accidente que
+nunca se investiga deja el sistema de gestión **sin la causa y sin la acción**,
+que es lo primero que pide un inspector.
+
+Y había una señal que estuvo a la vista todo el tiempo: la pantalla de pendientes
+de SST **ya mostraba la fecha de investigación**. O sea, la columna estaba ahí,
+**vacía para siempre y sin forma de llenarla**. Una pantalla que muestra un campo
+que nada puede escribir es una pista de un hueco, y conviene recordarla como
+señal de búsqueda junto a la de GOS-209.
+
+La lectura sí estaba —`GET /sst/incidents` devuelve las filas completas—, así que
+otra vez bastó un bloque. **Segundo ciclo seguido en que la regla de búsqueda
+acierta.**
+
+### Lo que exige y por qué
+
+Las tres obligatorias: **causas inmediatas, causas básicas y acciones**. El
+formulario no deja guardar sin ellas porque el servidor las exige, y el motivo
+está escrito donde se ve: un accidente con causa y sin acción **se repite**, y
+una acción sin causa **no se sabe si sirve**. Hay prueba de los tres rechazos por
+separado y de que ninguno deja la investigación a medias.
+
+Y el **aviso del servidor se muestra tal cual**: cuando la acción correctiva no
+está ligada a un hallazgo, la investigación queda registrada pero la acción «es
+texto» —nadie la debe, nadie la vence, nadie verifica que sirvió—. Ese aviso es
+la mitad del valor de la operación, y la lista de abajo, que ya existía, es donde
+se resuelve. Hay prueba de que el accidente cae en ella.
+
+### Mi defecto
+
+**Décimo nombre de memoria del día**: `incident_code` es obligatorio al sembrar
+por SQL. Lo encontró el primer intento de correr la prueba. El balance del día en
+esto es claro: nueve los encontró el servidor o la base al primer intento, uno lo
+cacé leyendo y **uno iba a convertirse en un hallazgo falso en el informe** —el
+de las reglas del soporte de compra— y lo frené a tiempo.
+
+Quedan **cuatro** huecos de pantalla.
