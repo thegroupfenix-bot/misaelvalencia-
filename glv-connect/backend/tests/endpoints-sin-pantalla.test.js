@@ -349,10 +349,13 @@ const SIN_PANTALLA = [
   // indicador existe con su meta y nunca tiene un valor con el que compararse.
   "POST /management/indicators/:id/record",
 
-  // Numera la factura electrónica —pide APROBAR— y le adjunta sus archivos. Son
-  // los dos pasos que convierten un documento en una factura entregable.
-  "POST /einvoicing/:id/number",
-  "POST /einvoicing/:id/files",
+  // GOS-207 cerró los dos de la factura electrónica. El de numeración propia
+  // tiene su botón CONDICIONADO al modo `PROPIA`: con la numeración en
+  // PROVEEDOR —el modo que el dueño eligió— el servidor se niega a numerar, así
+  // que un botón visible siempre sería un botón que contesta «acá no se
+  // numera». El del XML firmado no: ése se ofrece siempre, porque el XML ES la
+  // factura ante la DIAN y un documento emitido sin él tiene la factura allá y
+  // el respaldo en ninguna parte.
 
   // Anota el resultado de un envío al RNDC. La cola SÍ tiene pantalla y el
   // reintento también; lo que no se puede es cerrar a mano un radicado que

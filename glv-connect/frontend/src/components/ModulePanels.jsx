@@ -452,6 +452,10 @@ function FeDocumento({ id, maquina, onCambio, onCerrar }) {
   const { obrando, correr, Aviso } = useAccion({ onHecho: () => { d.recargar(); onCambio?.(); } });
   const [numeroProveedor, setNumeroProveedor] = useState("");
   const [cufe, setCufe] = useState("");
+  // GOS-207 · El respaldo del documento: el XML firmado, su PDF y el acuse.
+  const [xmlFirmado, setXmlFirmado] = useState("");
+  const [pdfRef, setPdfRef] = useState("");
+  const [respuesta, setRespuesta] = useState("");
 
   const doc = d.datos?.document;
   if (d.cargando) return <Card><span style={{ opacity: .6 }}>Cargando…</span></Card>;
@@ -577,6 +581,101 @@ function FeDocumento({ id, maquina, onCambio, onCerrar }) {
           </div>
         </Card>
       )}
+
+      {/* ─── GOS-207 · NUMERAR CON LA NUMERACIÓN PROPIA ──────────────────────
+          La otra mitad del bloque de arriba. `POST /:id/number` existía sin
+          pantalla, y el botón NO se ofrece siempre a propósito: con la
+          numeración en PROVEEDOR —que es el modo que el dueño eligió— el
+          servidor se NIEGA a numerar, así que un botón visible sería un botón
+          que contesta «acá no se numera». Aparece solo cuando el modo es
+          PROPIA, que es cuando hace algo. */}
+      {!proveedorNumera && doc.status === "BORRADOR" && (
+        <Card tone="info" compact style={{ marginTop: 14 }}>
+          <strong style={{ fontSize: 13 }}>Numeración propia</strong>
+          <p style={{ margin: "5px 0 9px", fontSize: 12.5 }}>
+            Este sistema está configurado para numerar con su propia resolución.
+            El consecutivo se reserva y se asigna en la misma operación: o las
+            dos cosas, o ninguna.
+          </p>
+          <Btn variant="primary" disabled={obrando}
+               onClick={() => correr(
+                 () => apiFetch(`/einvoicing/${id}/number`, { method: "POST" }),
+                 "Documento numerado.")}>
+            Numerar con la resolución
+          </Btn>
+        </Card>
+      )}
+
+      {/* ─── GOS-207 · EL XML FIRMADO, QUE ES LA FACTURA ──────────────────────
+          `POST /:id/files` existía sin pantalla: el XML firmado —que ES la
+          factura ante la DIAN; el PDF es la copia legible— no se podía guardar
+          desde el sistema. Un documento emitido sin su XML guardado tiene la
+          factura allá y el respaldo en ninguna parte. */}
+      <Card tone={d.datos.sin_xml && doc.status !== "BORRADOR" ? "warn" : "surface"}
+            compact style={{ marginTop: 14 }}>
+        <strong style={{ fontSize: 13 }}>Respaldo del documento</strong>
+        {d.datos.archivos ? (
+          <div style={{ marginTop: 6, fontSize: 12.5, display: "grid", gap: 3 }}>
+            <div>XML firmado guardado el {d.datos.archivos.stored_at}
+              {d.datos.archivos.xml_bytes
+                ? ` · ${fmtNum(d.datos.archivos.xml_bytes)} bytes` : ""}</div>
+            <div style={{ color: "var(--muted)", wordBreak: "break-all" }}>
+              Huella SHA-256: {d.datos.archivos.xml_sha256}
+            </div>
+            {d.datos.archivos.pdf_ref &&
+              <div>PDF: {d.datos.archivos.pdf_ref}</div>}
+            <div style={{ color: "var(--muted)" }}>
+              {d.datos.archivos.tiene_respuesta
+                ? "Con la respuesta de la DIAN guardada."
+                : "Sin la respuesta de la DIAN: el XML está, el acuse no."}
+            </div>
+          </div>
+        ) : (
+          <p style={{ margin: "5px 0 9px", fontSize: 12.5 }}>
+            {doc.status === "BORRADOR"
+              ? "Todavía no hay XML firmado, y es lo normal en un borrador: el XML lo devuelve el proveedor al emitir."
+              : "Este documento NO tiene su XML firmado guardado. La factura existe ante la DIAN y el respaldo no está de este lado."}
+          </p>
+        )}
+        <div style={{ marginTop: 9, display: "grid", gap: 8,
+                      gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))" }}>
+          <Field label="XML firmado *"
+                 hint="El que devolvió el proveedor. Es la factura.">
+            <textarea style={{ ...inputEstilo, minHeight: 70, fontFamily: "monospace",
+                               fontSize: 11 }}
+                      value={xmlFirmado} disabled={obrando}
+                      onChange={e => setXmlFirmado(e.target.value)} />
+          </Field>
+          <Field label="Referencia del PDF" hint="Dónde quedó la copia legible.">
+            <input style={inputEstilo} value={pdfRef} disabled={obrando}
+                   onChange={e => setPdfRef(e.target.value)} />
+          </Field>
+          <Field label="Respuesta de la DIAN"
+                 hint="El ApplicationResponse, si el proveedor lo trae.">
+            <textarea style={{ ...inputEstilo, minHeight: 70, fontFamily: "monospace",
+                               fontSize: 11 }}
+                      value={respuesta} disabled={obrando}
+                      onChange={e => setRespuesta(e.target.value)} />
+          </Field>
+        </div>
+        <div style={{ marginTop: 9 }}>
+          <Btn variant="primary" disabled={obrando || !xmlFirmado.trim()}
+               onClick={() => correr(
+                 () => apiFetch(`/einvoicing/${id}/files`, { method: "POST",
+                   body: { xmlSigned: xmlFirmado, pdfRef: pdfRef.trim() || null,
+                           appResponse: respuesta.trim() || null } }),
+                 "Respaldo guardado. La huella del XML queda calculada.")}>
+            {d.datos.archivos ? "Reemplazar el respaldo" : "Guardar el respaldo"}
+          </Btn>
+          {d.datos.archivos && (
+            <p style={{ margin: "6px 0 0", fontSize: 11.5, color: "var(--muted)" }}>
+              Guardar otra vez REEMPLAZA el XML y su huella. El anterior no
+              queda: si el proveedor reenvió un XML corregido, es lo que se
+              quiere; si no, se pierde el que respaldaba lo emitido.
+            </p>
+          )}
+        </div>
+      </Card>
 
       <AccionesDeEstado estado={doc.status} transiciones={maquina?.transiciones}
         etiquetas={FE_PASO} obrando={obrando}

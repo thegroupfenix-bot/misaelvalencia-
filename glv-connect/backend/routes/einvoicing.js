@@ -208,7 +208,27 @@ router.get("/:id", requirePerm(M, "VER"), guard((req, res) => {
   // después tiene que ver que ese documento no se transmite a la DIAN.
   const avisoRegimen = fe.avisoDeRegimen(doc.organization_id);
 
+  // ─── GOS-207 · SI LA FACTURA TIENE SU XML FIRMADO GUARDADO ───────────────
+  //
+  // `POST /:id/files` existía sin pantalla, así que el XML firmado —que ES la
+  // factura ante la DIAN; el PDF es solo la copia legible— no se podía guardar
+  // desde el sistema. Y el detalle no decía si estaba guardado, así que tampoco
+  // había forma de saber a qué documentos les falta.
+  //
+  // NO se devuelve el XML: son cientos de kilobytes por documento y la pantalla
+  // no lo muestra. Se devuelve si está, su huella y cuándo, que es lo que se
+  // puede mirar y lo que se le responde a quien pregunte si la factura está
+  // respaldada.
+  const archivos = db.prepare(`SELECT xml_sha256, pdf_ref,
+      app_response IS NOT NULL AS tiene_respuesta, stored_at,
+      LENGTH(xml_signed) AS xml_bytes
+    FROM fe_document_files WHERE document_id = ?`).get(doc.id) || null;
+
   res.json({ ok: true, document: doc, lines, integridad,
+    archivos,
+    // Un documento emitido SIN su XML guardado es el caso que hay que ver: la
+    // factura existe ante la DIAN y el respaldo no está de este lado.
+    sin_xml: !archivos,
     ...(avisoRegimen ? { aviso_regimen: avisoRegimen } : {}),
     events: db.prepare("SELECT * FROM fe_events WHERE document_id = ? ORDER BY id DESC")
               .all(doc.id) });

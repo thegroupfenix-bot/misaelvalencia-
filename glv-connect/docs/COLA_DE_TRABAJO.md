@@ -4134,3 +4134,57 @@ tablas nuevas en el registro del detector**: `mg_audits`, `mg_findings`,
 De las 31 quedan las que no tocan dinero ni documentos con valor probatorio.
 Las reviso cuando no haya nada de más valor por delante: hoy lo hay —diez huecos
 de pantalla y diecinueve tablas que nadie escribe—.
+
+---
+
+## GOS-207 · Una factura emitida sin su XML firmado de este lado
+
+`POST /einvoicing/:id/files` existía sin pantalla. **El XML firmado ES la
+factura** ante la DIAN —el PDF es solo la copia legible—, así que un documento
+emitido sin su XML guardado tiene la factura allá y **el respaldo en ninguna
+parte**. El día que la DIAN o el cliente pidan el soporte, no está.
+
+Y había una segunda mitad del hueco: **el detalle del documento no decía si
+estaba guardado**, así que tampoco había forma de saber a qué facturas les falta.
+Un hueco que no se puede ver desde ninguna pantalla no se cierra nunca.
+
+Ahora el detalle devuelve si está, su huella SHA-256, el tamaño del XML, la
+referencia del PDF y si trae el acuse de la DIAN. **No devuelve el XML**: son
+cientos de kilobytes por documento y lo que se mira es que esté. Un documento ya
+emitido sin respaldo se pinta en amarillo diciéndolo.
+
+Tres decisiones que conviene conocer:
+
+**El XML es obligatorio y el PDF no alcanza.** Guardar solo el PDF dejaría el
+documento pareciendo respaldado.
+
+**Guardar otra vez REEMPLAZA**, y la pantalla lo advierte antes: si el proveedor
+reenvió un XML corregido es lo que se quiere, y si no, se pierde el que
+respaldaba lo emitido. Hay prueba de que la huella cambia cuando el XML cambia,
+que es para lo único que una huella sirve.
+
+**La huella que devuelve el guardado y la que muestra el detalle son la misma**,
+con prueba: dos sitios que calculan lo mismo por separado se desincronizan.
+
+### El botón de numeración propia, condicionado a propósito
+
+`POST /einvoicing/:id/number` también estaba sin pantalla. Su botón **solo
+aparece cuando la numeración es PROPIA**: con la numeración en PROVEEDOR —el modo
+que usted eligió, y el que viene por omisión— el servidor **se niega a numerar**,
+así que un botón visible siempre sería un botón que contesta «acá no se numera».
+Hay prueba de ese rechazo, que es lo que justifica la condición: si algún día
+respondiera 200, la pantalla estaría escondiendo algo que funciona.
+
+### Mis defectos: siete nombres de memoria en una sesión
+
+En esta prueba fueron tres más: `issueDate` obligatorio, las líneas en
+`snake_case` —escribí `unitPrice` y la base reventó con «NOT NULL constraint
+failed»— y `issue_date` obligatorio también al sembrar por SQL. Van **siete en el
+día**, y el patrón es claro: **escribo el nombre que tendría sentido, no el que
+el servidor usa.** Las siete veces el servidor tenía razón y las siete las
+encontró el primer intento de correr la prueba, no una revisión.
+
+Y dos veces lancé el build desde la carpeta equivocada y leí el error como si
+fuera del código. La segunda ya la reconocí al leerlo.
+
+Quedan **ocho** huecos de pantalla en el trinquete.
