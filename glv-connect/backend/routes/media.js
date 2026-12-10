@@ -584,7 +584,8 @@ router.get("/r2-traverse-test", requireAdmin, async (_req, res) => {
 // NOTE: both /bind and /bind-preview are static-path routes and MUST appear
 // before the /:id wildcard route below.
 
-const { bindMedia, validateProductAssetMatch } = require("../services/mediaBinding");
+const { bindMedia, validateProductAssetMatch,
+        validarPerfilDeProducto } = require("../services/mediaBinding");
 
 // POST /media/bind — smart media binding for SCO/FCO document generation
 // Body: { category, productCode, origin, tags[], limit }  (all optional; limit defaults to 6)
@@ -712,14 +713,19 @@ router.post("/product-profiles/:productCode", requireMediaWrite, (req, res) => {
     const product = db.prepare("SELECT * FROM product_master WHERE product_code = ?").get(productCode);
     if (!product) return res.status(404).json({ error: "Producto no encontrado en Product Master" });
 
-    if (mainAssetId) {
-      const asset = db.prepare("SELECT * FROM media_assets WHERE id = ? AND status = 'active' AND archived = 0").get(mainAssetId);
-      if (!asset) return res.status(400).json({ error: "mainAssetId no es un activo válido/activo" });
-      const validation = validateProductAssetMatch(asset, productCode);
-      if (!validation.ok) {
-        console.warn(`[media-bind] rejected product-profile assignment for ${productCode}: ${validation.reason}`);
-        return res.status(409).json({ error: `Imagen incompatible con el producto: ${validation.reason}` });
+    // GOS-184 · Se comprueban las TRES, no solo la principal. Antes la galería
+    // admitía la foto de un producto hermano y el número de un activo borrado
+    // —que en pantalla es una imagen rota— mientras la principal quedaba
+    // vigilada.
+    const v = validarPerfilDeProducto(db, productCode,
+      { mainAssetId, secondaryAssetIds, brandingAssetId });
+    if (!v.ok) {
+      for (const p of v.problemas) {
+        console.warn(`[media-bind] rejected ${productCode} ${p.papel}: ${p.detail}`);
       }
+      return res.status(409).json({ ok: false, error: "PERFIL_INVALIDO",
+        problemas: v.problemas,
+        detail: v.problemas.map(p => `${p.papel}: ${p.detail}`).join(" · ") });
     }
 
     db.prepare(`
@@ -739,7 +745,8 @@ router.post("/product-profiles/:productCode", requireMediaWrite, (req, res) => {
       req.user?.username || "system"
     );
 
-    res.json({ ok: true, product_code: productCode });
+    res.json({ ok: true, product_code: productCode,
+               ...(v.aviso ? { aviso: v.aviso } : {}) });
   } catch (err) {
     console.error("[POST /media/product-profiles/:productCode] Error:", err.message);
     res.status(500).json({ error: err.message });

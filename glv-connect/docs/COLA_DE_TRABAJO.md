@@ -2709,3 +2709,58 @@ el campo que la pantalla muestra **por encima** del mensaje de éxito.
 
 Y la pregunta 15, de GOS-182: **si las tareas deben quedar separadas por
 empresa.**
+
+---
+
+## GOS-184 · La guarda de imágenes estaba solo en la principal
+
+Cierra `POST /media/product-profiles/:productCode`. Deuda real: **1**.
+
+**El defecto no era la pantalla.** El servidor comprobaba `mainAssetId` por dos
+lados —que el activo exista y esté activo, y que no sea la foto de un producto
+hermano— y a `secondaryAssetIds` y a `brandingAssetId` **no les comprobaba
+nada**.
+
+Así que la galería de GANADO admitía una foto de ovejas, y admitía el número de
+un activo archivado o borrado, que en pantalla es una imagen rota, mientras la
+principal quedaba vigilada. Es la misma forma que ya cerré dos veces: la guarda
+en la puerta y la ruta de al lado entrando por el costado.
+
+Y pesa porque el perfil es el camino **preferido** para resolver la imagen de un
+producto: sin él, el sistema cae a una resolución por palabras clave, que es la
+que puede poner la foto de un animal en la ficha de otro. Curar el perfil es lo
+que apaga esa adivinanza — y la galería sucia la mantenía encendida por dentro.
+
+### Las dos comprobaciones son distintas, y la diferencia es el argumento
+
+- **Que el activo exista y esté activo** no es una regla de negocio: es
+  integridad. Un perfil que apunta a una imagen borrada muestra un hueco.
+- **Que la imagen sea del producto** sí es una regla, y es la que el módulo ya
+  tomó para la principal. Extenderla a la galería del mismo producto no inventa
+  nada: una foto de ovejas en la galería de ganado es el mismo error con la
+  misma consecuencia.
+
+Y la comprobación es **estrecha**: solo salta cuando la imagen coincide con la
+palabra clave de un producto HERMANO y con ninguna propia. Una foto de bodega o
+de camión pasa sin ruido, **y hay prueba de eso** — sin ella estaría afirmando
+que el filtro es estrecho sin haberlo medido, y el riesgo de extender una regla
+es justamente que agarre lo que no debía.
+
+Se devuelven **todos** los incumplimientos de una vez, con el papel de cada
+imagen: con cinco secundarias, «una imagen está mal» obliga a adivinar. Medido
+en la otra dirección: repuesta la guarda vieja, tres pruebas en rojo.
+
+### Mis defectos del ciclo: tres nombres inventados, y el tercero es el peor
+
+1. `product_code` donde el informe dice `product`.
+2. `media_status` y `profile_count` donde dice `mediaStatus` y `profileCount`
+   —el informe nació en inglés y nombra en camello—.
+3. **`PROFILE_OK`, un valor de estado que no existe.** Los reales son
+   `FULLY_CONFIGURED`, `PARTIAL`, `FALLBACK_ONLY` y `NO_MEDIA`. Con el inventado,
+   **todo** habría salido en amarillo, incluido lo que está bien.
+
+Y esa es la diferencia que vale: un CAMPO inventado deja una columna vacía, que
+se ve. Un VALOR inventado deja una columna que **miente en el color** — pinta de
+advertencia lo que está correcto, y quien mira va a curar perfiles que ya
+estaban curados. Es la tercera vez en la sesión que un valor inventado pesa más
+que un campo inventado.

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
+import PerfilDeImagenes from "./PerfilDeImagenes.jsx";
 import { api } from "../api.js";
 
 const PALETTE = {
@@ -821,6 +822,14 @@ export function MediaCenterModal({ user, onClose, onSelect, productCategory }) {
               ))}
             </div>
           )}
+        </div>
+
+        {/* GOS-184 · Curar qué imagen representa a cada producto. El perfil
+            es el camino PREFERIDO de resolución: sin él, el sistema resuelve
+            por palabras clave, y ahí es donde puede salir la foto de otro
+            producto. No tenía pantalla. */}
+        <div style={{ padding:"0 20px 24px" }}>
+          <PerfilDeImagenes />
         </div>
       </div>
     </div>

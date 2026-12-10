@@ -106,6 +106,12 @@ const FRONT = path.join(RAIZ, "..", "frontend", "src");
 // Con la lista por nombre, cerrar uno y abrir otro SE VE: el que se cerró sobra
 // y el nuevo falta.
 //
+// GOS-184 la bajó a 1 con la pantalla del PERFIL DE IMÁGENES de cada
+// producto. Y el defecto de verdad no era la pantalla: el servidor comprobaba
+// la imagen PRINCIPAL por dos lados y a la galería y a la imagen de marca no
+// les comprobaba nada, así que la galería de ganado admitía una foto de
+// ovejas y el número de un activo borrado.
+//
 // GOS-183 la bajó a 2, y el hallazgo fue más grande que la pantalla: NADA en
 // el sistema insertaba una versión de documento. La tabla existía, la
 // aprobación existía con su regla de que quien redacta no aprueba, y la
@@ -303,7 +309,6 @@ const SIN_PANTALLA_A_PROPOSITO = {
 
 const SIN_PANTALLA = [
   "PATCH /client-portal/admin/name-change-requests/:id/review",
-  "POST /media/product-profiles/:productCode",
 ];
 const DEUDA_SIN_PANTALLA = SIN_PANTALLA.length;
 
