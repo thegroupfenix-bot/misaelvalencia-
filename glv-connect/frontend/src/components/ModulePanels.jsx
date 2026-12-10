@@ -28,6 +28,7 @@ import { TorreDeControl } from "./TorreDeControl.jsx";
 import { ExportacionCarne } from "./ExportacionCarne.jsx";
 import { AlcanceDeDatos } from "./AlcanceDeDatos.jsx";
 import Agro from "./Agro.jsx";
+import PreviaDeFactura from "./PreviaDeFactura.jsx";
 import { Credenciales } from "./Credenciales.jsx";
 // GOS-58 · Las auditorías aparecían solo como un número en la tira de cifras,
 // sin forma de abrir ninguna ni de responder su lista de verificación.
@@ -751,6 +752,8 @@ export function EinvoicingPanel() {
       onRecargar={() => { docs.recargar(); res.recargar(); atascados.recargar();
                           maquina.recargar(); setAbierto(null); }}
     >
+      <PreviaDeFactura />
+
       {/* ─── GOS-154 · EL EXTRACTO PARA EL PROGRAMA CONTABLE ──────────────────
           Su respuesta C6: GOS no lleva libro contable, la contabilidad vive en
           el programa contable y GOS produce los datos. Esto los baja.

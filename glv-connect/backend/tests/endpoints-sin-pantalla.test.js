@@ -106,6 +106,10 @@ const FRONT = path.join(RAIZ, "..", "frontend", "src");
 // Con la lista por nombre, cerrar uno y abrir otro SE VE: el que se cerró sobra
 // y el nuevo falta.
 //
+// Bajó a 11 en GOS-176 con la vista previa de la FACTURA ELECTRÓNICA, que
+// tenía el mismo defecto que la del documento soporte y uno más: la ruta
+// tampoco pasaba la moneda, así que redondeaba con la convención del peso.
+//
 // Bajó a 12 en GOS-175 con la vista previa del SOPORTE DE COMPRA, que es por
 // donde el dueño pidió empezar los módulos contables. Y no era solo una
 // pantalla que faltaba: la previa devolvía el total ANTES de retención, o sea
@@ -230,7 +234,6 @@ const SIN_PANTALLA = [
   "PATCH /client-portal/admin/name-change-requests/:id/review",
   "PATCH /operation-terms/:id",
   "POST /clients/kyc",
-  "POST /einvoicing/preview",
   "POST /firmas/barrer-vencidas",
   "POST /firmas/integridad/:entityType/:entityId",
   "POST /governance/integrations",

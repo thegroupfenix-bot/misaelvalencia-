@@ -217,7 +217,15 @@ router.get("/:id", requirePerm(M, "VER"), guard((req, res) => {
 // Calcular totales sin crear nada: la cotización necesita ver el IVA antes
 // de comprometer un número de resolución.
 router.post("/preview", requirePerm(M, "VER"), guard((req, res) => {
-  send(res, { ok: true, ...fe.computeTotals(req.body?.lines || []) });
+  // `previsualizar` y no `computeTotals`: el segundo devuelve el total ANTES de
+  // retención —el que `createDocument` todavía tiene que reducir— y, llamado sin
+  // moneda, redondea con la convención del peso. Para una factura en una moneda
+  // de tres decimales eso le quita un dígito al total que se está revisando.
+  send(res, fe.previsualizar({
+    lines: req.body?.lines || [],
+    currency: req.body?.currency || "COP",
+    withholdings: req.body?.withholdings ?? 0,
+  }));
 }));
 
 router.post("/", requirePerm(M, "CREAR"), guard((req, res) => {

@@ -526,6 +526,49 @@ const lineaCanonica = (l) => [
   numeroCanonico(l.line_total),
 ];
 
+
+// ─── La retención del documento, en UNA función ─────────────────────────────
+//
+// `computeTotals` devuelve el total ANTES de retención; `createDocument` le
+// resta la retención después. La ruta de vista previa devolvía `computeTotals`
+// tal cual, y además SIN la moneda, así que la previa de una factura con
+// retención mostraba más de lo que se iba a emitir. Es el mismo defecto que
+// GOS-175 cerró en el documento soporte, en el otro módulo de facturación.
+//
+// La resta pasa por el motor de dinero y NO por coma flotante: `round` fijo en
+// dos decimales le quitaba un dígito al total de toda factura en una moneda de
+// tres decimales, con o sin retención (GOS-77). Esa medición sigue valiendo y
+// por eso la aritmética no cambió de forma al mudarse acá.
+function netoConRetencion(totalAntes, withholdings, currency) {
+  const ret = Number(withholdings) || 0;
+  const total = M.toDecimal(M.sub(M.fromDecimal(totalAntes, currency),
+                                  M.fromDecimal(ret, currency)));
+
+  // No se puede retener lo que no se cobró. Se comprueba DESPUÉS de la resta y
+  // con el motor, no comparando los dos crudos: comparar crudos volvería a
+  // meter coma flotante en la decisión.
+  if (M.compare(M.fromDecimal(total, currency), M.zero(currency)) < 0) {
+    return { ok: false, error: "RETENCION_MAYOR_QUE_EL_TOTAL",
+             total_documento: totalAntes, retencion: ret,
+             detail: `La retención de ${withholdings} supera el total facturado de ` +
+                     `${totalAntes}, así que el documento quedaría en ${total}. No se ` +
+                     `puede retener lo que no se cobró: revise la base y la tarifa, ` +
+                     `o si lo que quiere es devolver, eso es una NOTA CRÉDITO.` };
+  }
+  return { ok: true, withholdings: ret, total };
+}
+
+// Vista previa: los mismos totales, la misma resta y la misma guarda que al
+// crear, sin gastar consecutivo de la resolución.
+function previsualizar({ lines = [], currency = "COP", withholdings = 0 } = {}) {
+  const t = computeTotals(lines, currency);
+  if (t.ok === false) return t;
+  const neto = netoConRetencion(t.total, withholdings, currency);
+  if (!neto.ok) return neto;
+  return { ok: true, ...t, currency, total_antes_de_retencion: t.total,
+           withholdings: neto.withholdings, total: neto.total };
+}
+
 function payloadHash(doc) {
   const lineas = (doc.lines || [])
     .map(lineaCanonica)
@@ -914,9 +957,9 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
   // portuaria: el motor puesto en todos los pasos menos el último. Un total
   // que no es reproducible es un problema con la autoridad tributaria, no de
   // estética.
-  const total = M.toDecimal(M.sub(
-    M.fromDecimal(t.total, currency),
-    M.fromDecimal(Number(withholdings) || 0, currency)));
+  const neto = netoConRetencion(t.total, withholdings, currency);
+  if (!neto.ok) return neto;
+  const total = neto.total;
 
   // ─── GOS-118 · LA RETENCIÓN NO PUEDE SUPERAR LO FACTURADO ─────────────────
   //
@@ -932,14 +975,9 @@ function createDocument({ docType = "FACTURA_VENTA", resolutionId, clientName, c
   // el motor de dinero y es la que produce el número que se transmite. Comparar
   // los dos crudos con `>` volvería a meter coma flotante en la decisión, que
   // es el defecto que GOS-77 cerró dos líneas más arriba.
-  if (M.compare(M.fromDecimal(total, currency), M.zero(currency)) < 0) {
-    return { ok: false, error: "RETENCION_MAYOR_QUE_EL_TOTAL",
-             total_documento: t.total, retencion: Number(withholdings) || 0,
-             detail: `La retención de ${withholdings} supera el total facturado de ` +
-                     `${t.total}, así que el documento quedaría en ${total}. No se ` +
-                     `puede retener lo que no se cobró: revise la base y la tarifa, ` +
-                     `o si lo que quiere es devolver, eso es una NOTA CRÉDITO.` };
-  }
+  // La guarda de la retención mayor que el total vive dentro de
+  // `netoConRetencion`, que ya corrió arriba: así la vista previa la aplica
+  // también, en vez de mostrar un total imposible que el emisor va a rechazar.
 
   // ─── GOS-40 · Una nota crédito no puede devolver más de lo facturado ──────
   //
@@ -1464,6 +1502,7 @@ function stuckDocuments(minutes = 15) {
 module.exports = {
   DOC_TYPES, STATUS, FINAL_STATUSES,
   canTransition, reserveNumber, resolutionHealth, computeTotals,
+  netoConRetencion, previsualizar,
   createDocument, numberDocument, recordProviderNumber, transition, logEvent, storeFiles,
   MODO_NUMERACION, NUMERA_EL_PROVEEDOR,
   stuckDocuments, payloadHash, ALGO_HUELLA, round, diasFuturoMax,

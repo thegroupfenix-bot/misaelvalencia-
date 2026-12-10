@@ -2228,3 +2228,51 @@ rechazó con 400. El dato estaba incompleto, no el sistema: Colombia exige el
 motivo de exención y el servicio lo comprueba contra su tabla de reglas. Es la
 duodécima vez en la sesión que mi arnés resulta menos realista que el sistema
 que vengo a probar.
+
+---
+
+## GOS-176 · El mismo defecto de la previa, en la factura electrónica
+
+Cierra `POST /einvoicing/preview`. Deuda real de pantallas: **11**.
+
+Es el defecto de GOS-175 sin cerrar en el otro módulo de facturación.
+`computeTotals` devuelve el total ANTES de retención, `createDocument` le resta
+la retención después, y la ruta de vista previa devolvía `computeTotals` tal
+cual. Medido: la previa decía 9.639.000 y la factura quedaba en 9.526.500 —la
+diferencia, exactamente la retención de 112.500—.
+
+**Y acá era más ancho: la ruta tampoco pasaba la moneda.** Llamaba a
+`computeTotals(lines)`, el parámetro caía en su valor por omisión —COP— y el
+total que se estaba revisando se redondeaba con la convención del peso. Para la
+misma línea: 4,13 en pesos, **4,125 en dinar kuwaití**, 4 en yen. Hoy GLV
+factura en pesos y en dólares, los dos de dos decimales, así que **este no
+muerde todavía**; se cierra igual porque la expansión MENA está en la cola y
+porque un total que depende de un valor por omisión escondido no es
+reproducible.
+
+**Tercera cosa, y esta sí muerde:** la previa mostraba alegremente un total
+NEGATIVO con una retención mayor que lo facturado, y el rechazo solo llegaba al
+emitir. La guarda vive ahora dentro de la misma función, así que la previa falla
+donde va a fallar el documento. Una previa que no falla donde falla el documento
+no sirve para revisar.
+
+Por qué importa que esta ruta sea exacta y no solo útil: emitir gasta un
+consecutivo de la resolución de la DIAN y no se devuelve —un documento creado
+por error se corrige con una nota crédito que lo referencia, nunca se borra—. Una
+previa que no coincide da confianza para comprometer un número.
+
+### Mi defecto del ciclo, y van dos del mismo tipo
+
+**Mi prueba de la moneda no pasaba por donde estaba el defecto.** Afirmaba que
+tres monedas dan tres totales distintos llamando al servicio **directamente**,
+así que seguía verde con la ruta vieja —la que no pasaba la moneda—. Lo vi al
+medir en la otra dirección: de siete pruebas, cuatro se pusieron rojas y ésa no.
+Agregué la que llama a la RUTA, y con el defecto puesto sale 4,13 donde debía
+salir 4,125.
+
+Es la misma lección de siempre en forma nueva: un detector que no pasa por donde
+vive el defecto no lo detecta, y pasa la prueba de estar escrito.
+
+Y dos nombres inventados de campo en el arnés —`docType: "FACTURA"` cuando es
+`FACTURA_VENTA`, y `customerName` cuando es `clientName`—. Los dos los corrigió
+el servidor en el mensaje de error, que para eso los enumera.
