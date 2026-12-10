@@ -3506,3 +3506,57 @@ supuesto que el código ya declara.
 Queda medido y escrito porque el día que GLV abra en Asia, esto es lo primero
 que hay que arreglar, y porque la alternativa —no decirlo— dejaría a cualquiera
 creyendo que la suite pasa en cualquier zona.
+
+---
+
+## GOS-196 · El índice de precios se leía y nadie lo escribía
+
+Antes de esto revisé los cuatro puntos que quedaban de la orden de trabajo
+—**52, 55, 57 y 58**— y **los cuatro están cerrados**, tres desde el 7 de
+diciembre y el cuarto levantado como falso positivo. No me quedé con lo que dice
+el documento: lo comprobé en el código —la bitácora `CLIENT_UPDATED` de la ficha
+de cliente, la línea `EVIDENCIA_APORTADA` del expediente y el `dias_abierto` del
+listado de despachos están los tres puestos—. Con eso, **el punto (1) de la
+orden de trabajo está completo.**
+
+Del punto (2), los módulos contables, **lo único que falta es Brasil —NF-e y
+NFS-e—**, y está bloqueado en una decisión suya: qué proveedor tecnológico.
+Construir contra un proveedor genérico produce una capa de abstracción que no le
+sirve a ninguno.
+
+Así que seguí con la lista de tablas huérfanas, y cerré la más chica y la única
+que no necesitaba ninguna decisión: `agro_price_index` tenía tabla, tenía una
+consulta que la **lee** con su límite de doscientas filas, y nada que la
+escribiera. Esa lista salía **vacía para siempre** y la pantalla de agro mostraba
+un índice de precios sin un solo precio.
+
+### Las dos cosas que sí decidí, y por qué
+
+**Una cotización repetida del mismo día no se sobrescribe:** se rechaza nombrando
+el valor que ya está. La clave única ya lo impide en la base, y sobrescribir
+sería peor que rechazar — ese precio **puede estar ya usado en un costeo**, y
+cambiarlo por debajo dejaría el costeo apoyado en un número que ya no existe.
+Corregir una cotización mal tomada es la **pregunta 19**, no un valor por omisión
+mío.
+
+**La fuente no es obligatoria pero se avisa.** Un precio de mercado sin fuente
+escrita es un número que nadie puede defender cuando pregunten de dónde salió el
+CIF. La columna admite nulo y exigirlo es decisión suya — mismo trato que el
+motivo del cambio en una versión de documento.
+
+Y la clave es por **índice, producto y día**, no solo por día: dos índices
+distintos cotizan el mismo lunes, y eso es lo normal. Hay prueba, porque una
+guarda solo por día habría impedido registrar el FOB y el CFR del mismo día.
+
+### Mis dos defectos, los dos ya conocidos y los dos medidos
+
+**Un `require` que faltaba, tercera vez en dos ciclos.** `node --check` pasa, el
+módulo carga, y falla **solo cuando esa rama se ejecuta** — en este caso la de
+«sin fecha, usa el día de la operación». Lo encontré ejercitando ese camino a
+propósito, no leyendo.
+
+**Y la detectora de campos de agro no crecía con la pantalla**, segunda vez: le
+inyecté un campo inventado en el bloque nuevo y siguió verde, porque su lista de
+raíces no lo miraba. La diferencia con la primera vez es que **esta vez lo
+busqué**: medir en la otra dirección después de agregar un bloque ya no es un
+paso opcional del ciclo.

@@ -12,6 +12,8 @@
 //   servicios no es descontable y entra como costo, no como crédito.
 
 const db = require("../db/database");
+// GOS-196 · Para el día de la operación cuando la cotización no trae fecha.
+const fechaLocal = require("../utils/fechaLocal");
 const consecutivo = require("./consecutivo");
 const M  = require("./money");
 
@@ -321,7 +323,100 @@ function checkSpecs({ productId, analysis = {} }) {
 // once módulos: el arreglo llega a todos, y la copia que ya nadie usaba
 // también lo recibe y sigue pareciendo viva.
 
+// ─── GOS-196 · REGISTRAR UNA COTIZACIÓN DEL ÍNDICE DE PRECIOS ───────────────
+//
+// `agro_price_index` tenía tabla, tenía `GET /agro/price-index` que la LEE con
+// su límite de doscientas filas, y nada que la escribiera. Así que esa consulta
+// devolvía una lista vacía para siempre, y la pantalla de agro mostraba un
+// índice de precios sin un solo precio.
+//
+// Lo encontró el barrido de tablas que nadie escribe (GOS-186). Es la más chica
+// de las que quedaban y la única que no necesita ninguna decisión del dueño: la
+// tabla se describe sola —un precio cotizado de un producto en una fecha, con
+// su índice, su incoterm, su puerto, su moneda y su unidad—.
+//
+// DOS COSAS QUE SÍ DECIDÍ, Y POR QUÉ
+//
+// 1 · UNA COTIZACIÓN REPETIDA DEL MISMO DÍA NO SE SOBRESCRIBE: se rechaza
+//     nombrando el valor que ya está. La clave única de la tabla ya lo impide a
+//     nivel de base, y sobrescribir sería peor que rechazar: un precio de hoy
+//     puede estar YA USADO en un costeo, y cambiarlo por debajo dejaría el
+//     costeo apoyado en un número que ya no existe. Si hay que corregir una
+//     cotización mal tomada, eso es una decisión —pregunta 19— y no un valor
+//     por omisión mío.
+//
+// 2 · LA FUENTE NO ES OBLIGATORIA PERO SE AVISA. Un precio de mercado sin
+//     fuente escrita es un número que nadie puede defender —«¿de dónde salió
+//     este CIF?»— pero la columna admite nulo y exigirlo es una regla del
+//     dueño. Mismo trato que el motivo del cambio en una versión de documento.
+function registrarCotizacion({ indexName, productId, incoterm, port, value,
+                               currency = "USD", unit = "TM", quotedAt,
+                               source } = {}) {
+  const nombre = String(indexName ?? "").trim();
+  if (!nombre) {
+    return { ok: false, error: "INDICE_REQUERIDO",
+             detail: "La cotización necesita el nombre del índice del que sale " +
+                     "—FOB Golfo, CFR Barranquilla, el que use el proveedor—: " +
+                     "sin él, dos precios distintos del mismo día no se " +
+                     "distinguen." };
+  }
+
+  const dia = String(quotedAt ?? "").trim() || fechaLocal.hoy();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia)) {
+    return { ok: false, error: "FECHA_INVALIDA", raw: String(quotedAt),
+             detail: `"${quotedAt}" no es una fecha. Escríbala como 2026-12-10.` };
+  }
+
+  // El precio es dinero, así que la ambigüedad SÍ la resuelve la moneda y el
+  // motor de dinero —es la distinción que el sistema ya trazó: una cantidad no
+  // tiene moneda con la que decidir, un precio sí—. Lo que no se admite es que
+  // no sea un número o que no sea positivo.
+  const v = Number(value);
+  if (!Number.isFinite(v) || v <= 0) {
+    return { ok: false, error: "VALOR_INVALIDO", raw: String(value),
+             detail: "El precio cotizado tiene que ser un número mayor que " +
+                     "cero: un índice en cero no es una cotización." };
+  }
+
+  if (productId != null && productId !== "") {
+    const existe = db.prepare("SELECT 1 FROM agro_products WHERE id = ?")
+                     .get(Number(productId));
+    if (!existe) {
+      return { ok: false, error: "PRODUCTO_NO_EXISTE", product_id: productId };
+    }
+  }
+
+  const previa = db.prepare(`SELECT id, value, currency, unit FROM agro_price_index
+    WHERE index_name = ? AND product_id IS ? AND quoted_at = ?`)
+    .get(nombre, productId != null && productId !== "" ? Number(productId) : null, dia);
+  if (previa) {
+    return { ok: false, error: "COTIZACION_YA_REGISTRADA",
+             id: previa.id, valor_actual: previa.value,
+             detail: `El índice "${nombre}" ya tiene una cotización del ${dia}: ` +
+                     `${previa.value} ${previa.currency} por ${previa.unit}. No se ` +
+                     `sobrescribe, porque ese precio puede estar ya usado en un ` +
+                     `costeo y cambiarlo por debajo dejaría el costeo apoyado en ` +
+                     `un número que ya no existe.` };
+  }
+
+  const info = db.prepare(`INSERT INTO agro_price_index
+      (index_name, product_id, incoterm, port, value, currency, unit, quoted_at, source)
+    VALUES (?,?,?,?,?,?,?,?,?)`)
+    .run(nombre, productId != null && productId !== "" ? Number(productId) : null,
+         incoterm ? String(incoterm).toUpperCase() : null, port || null,
+         v, String(currency).toUpperCase(), String(unit).toUpperCase(),
+         dia, source || null);
+
+  return { ok: true, id: info.lastInsertRowid, index_name: nombre,
+           quoted_at: dia, value: v,
+           ...(source ? {} : { aviso:
+             "La cotización quedó sin fuente. Un precio de mercado sin fuente " +
+             "escrita es un número que nadie puede defender cuando alguien " +
+             "pregunte de dónde salió el CIF." }) };
+}
+
 module.exports = {
   INCOTERMS, PRODUCT_TYPES, LINE_CATEGORIES,
   toCif, computeCosting, priceByPresentation, checkSpecs, round,
+  registrarCotizacion,
 };

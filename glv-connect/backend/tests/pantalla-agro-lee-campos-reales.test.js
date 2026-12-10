@@ -54,7 +54,14 @@ const PANTALLA = path.join(__dirname, "..", "..", "frontend", "src",
 // `p` es una presentación o un producto, `r` un parámetro del resultado,
 // `l` una línea del análisis que el usuario teclea, `e` NO va —el ayudante lo
 // rechaza— y `elegida` es la fila del catálogo ya escogida.
-const RECORRE = ["p", "r", "l", "res", "elegida"];
+// GOS-196 · `x` y `f` se AGREGARON, y por el mismo motivo que en GOS-187: la
+// pantalla creció con el bloque del índice de precios y esta lista no lo
+// miraba. Inyecté un campo inventado ahí y la prueba siguió VERDE.
+//
+// Van dos veces que una detectora mía crece menos que la pantalla que vigila.
+// La diferencia esta vez es que lo busqué: medir en la otra dirección después
+// de agregar un bloque ya no es un paso opcional del ciclo.
+const RECORRE = ["p", "r", "l", "res", "elegida", "x", "f"];
 
 const PROPIOS = [
   "datos", "error", "presentations", "products", "ok",
@@ -62,6 +69,9 @@ const PROPIOS = [
   "parameter", "value",
   // Las dos columnas del mapa de estados de la pantalla.
   "tono", "texto",
+  // GOS-196 · Las claves del formulario del índice, que la pantalla arma.
+  "index", "index_name", "product_id", "incoterm", "port", "currency",
+  "unit", "quoted_at", "source",
 ];
 
 describe("La pantalla de agro lee campos que la API devuelve", () => {
@@ -127,6 +137,22 @@ test("cada campo que la pantalla lee existe en alguna respuesta", async () => {
   assert.ok(vistas.size > 20,
     `las respuestas trajeron ${vistas.size} claves: si son tan pocas, las rutas ` +
     `no devolvieron lo pedido y la comparación no significa nada`);
+
+  // GOS-196 · El índice de precios, con una cotización de verdad: sin fila, los
+  // seis campos que la tabla muestra no se comparan contra nada.
+  const cot = await call("POST", "/agro/price-index", { ...t, body: {
+    index_name: "FOB Golfo", product_id: prods[0].id, incoterm: "FOB",
+    port: "NOLA", value: 420, quoted_at: "2026-12-07",
+    source: "Profercy semana 49" } });
+  assert.equal(cot.status, 200, JSON.stringify(cot.body));
+
+  const indice = await call("GET", "/agro/price-index", t);
+  assert.equal(indice.status, 200, JSON.stringify(indice.body));
+  const cotizaciones = indice.body.index || [];
+  assert.ok(cotizaciones.length > 0,
+    `el índice no puede venir vacío después de registrar: ` +
+    `${JSON.stringify(indice.body).slice(0, 200)}`);
+  cotizaciones.forEach(anotar);
 
   const faltan = C.faltantes(leidos, vistas, PROPIOS);
   assert.deepEqual(faltan, [],

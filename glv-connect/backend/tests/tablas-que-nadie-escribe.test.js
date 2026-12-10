@@ -165,13 +165,13 @@ const NADIE_LAS_NOMBRA = {
     "probabilidad una duplicada anterior. Borrarla es más seguro que llenarla.",
 
   // ─── Otros ───────────────────────────────────────────────────────────────
+  // GOS-196 cerró `agro_price_index`, que era la más chica y la única que no
+  // necesitaba ninguna decisión del dueño: había una consulta que la leía con
+  // su límite de doscientas filas y nada que la escribiera, así que esa lista
+  // salía vacía para siempre.
   supplier_documents:
     "Los documentos del proveedor —RUT, certificación bancaria—. El alta de " +
     "proveedores existe y sus documentos no se pueden guardar.",
-  agro_price_index:
-    "El índice de precios de agro. Hay una consulta que lo LEE " +
-    "—`GET /agro/price-index`— y nada que lo escriba: esa pantalla va a " +
-    "mostrar una lista vacía para siempre.",
 };
 
 // Las que se nombran en el código aunque no tengan un `INSERT` literal quedan

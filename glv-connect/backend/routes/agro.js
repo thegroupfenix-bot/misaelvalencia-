@@ -107,9 +107,27 @@ router.post("/check-specs", requirePerm(M, "VER"), guard((req, res) => {
   send(res, ag.checkSpecs(req.body || {}));
 }));
 
+// ─── GOS-196 · El índice de precios: se leía y nadie lo escribía ────────────
+//
+// Esta consulta devolvía una lista vacía para siempre. Registrar pide CREAR y
+// consultar pide VER, igual que en el resto del módulo.
 router.get("/price-index", requirePerm(M, "VER"), guard((req, res) => {
   res.json({ ok: true, index: db.prepare(
-    "SELECT * FROM agro_price_index ORDER BY id DESC LIMIT 200").all() });
+    `SELECT p.*, pr.commercial_name AS product_name, pr.code AS product_code
+       FROM agro_price_index p
+       LEFT JOIN agro_products pr ON pr.id = p.product_id
+      ORDER BY p.quoted_at DESC, p.id DESC LIMIT 200`).all() });
+}));
+
+router.post("/price-index", requirePerm(M, "CREAR"), guard((req, res) => {
+  const b = req.body || {};
+  const r = ag.registrarCotizacion({
+    indexName: b.index_name, productId: b.product_id, incoterm: b.incoterm,
+    port: b.port, value: b.value, currency: b.currency, unit: b.unit,
+    quotedAt: b.quoted_at, source: b.source });
+  if (r.ok) audit(req, "AGRO_COTIZACION_REGISTRADA", "agro_price_index", r.id,
+                  { indice: r.index_name, fecha: r.quoted_at, valor: r.value });
+  send(res, r);
 }));
 
 module.exports = router;

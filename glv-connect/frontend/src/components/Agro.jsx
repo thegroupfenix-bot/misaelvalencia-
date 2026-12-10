@@ -43,7 +43,7 @@
 
 import { useState } from "react";
 import { Card, Btn, Chip, Field, Empty, Fallo, Table } from "./ui/Kit.jsx";
-import { useDatos, fmtNum } from "./ui/Panel.jsx";
+import { useDatos, fmtNum, fmtFecha } from "./ui/Panel.jsx";
 import { useAccion, inputEstilo } from "./ui/Acciones.jsx";
 import { apiFetch } from "../api.js";
 
@@ -293,6 +293,155 @@ function Especificaciones({ productos }) {
   );
 }
 
+// ─── GOS-196 · El índice de precios, que se leía y nadie escribía ───────────
+//
+// `GET /agro/price-index` devolvía una lista vacía para siempre. Ahora se puede
+// registrar una cotización, y la pantalla dice las dos cosas que el servidor
+// decide: que una del mismo día NO se sobrescribe —ese precio puede estar ya
+// usado en un costeo— y que sin fuente escrita el precio es un número que
+// nadie puede defender.
+function IndiceDePrecios({ productos }) {
+  const idx = useDatos("/agro/price-index");
+  const [f, setF] = useState({ index_name: "", product_id: "", incoterm: "",
+                               port: "", value: "", currency: "USD",
+                               unit: "TM", quoted_at: "", source: "" });
+  const [rechazo, setRechazo] = useState(null);
+  const { obrando, correr, Aviso } = useAccion({ onHecho: () => idx.recargar() });
+
+  const set = (k, v) => setF(x => ({ ...x, [k]: v }));
+
+  async function registrar() {
+    setRechazo(null);
+    await correr(async () => {
+      try {
+        const cuerpo = {};
+        for (const [k, v] of Object.entries(f)) {
+          if (v !== "" && v !== null && v !== undefined) cuerpo[k] = v;
+        }
+        // El valor va como número; el resto como texto. El día se omite si
+        // está vacío: el servidor usa el de la OPERACIÓN, y mandarle el del
+        // navegador metería otra zona horaria en una fecha de precio.
+        if (cuerpo.value !== undefined) cuerpo.value = Number(cuerpo.value);
+        const r = await apiFetch("/agro/price-index",
+                                 { method: "POST", body: cuerpo });
+        setF(x => ({ ...x, value: "", quoted_at: "" }));
+        return r;
+      } catch (e) {
+        if (e.body?.detail) setRechazo(e.body);
+        throw e;
+      }
+    }, "Cotización registrada.");
+  }
+
+  const filas = idx.datos?.index ?? [];
+
+  if (idx.error) {
+    return <Fallo error={idx.error} que="el índice de precios"
+      onRecargar={idx.recargar} />;
+  }
+
+  return (
+    <Card>
+      <strong>Índice de precios</strong>
+      <p style={{ margin: "6px 0 10px", fontSize: 13, color: "var(--muted)" }}>
+        El precio de mercado del que sale el costeo. Una cotización del mismo
+        día en el mismo índice <strong>no se sobrescribe</strong>: ese precio
+        puede estar ya usado en un costeo.
+      </p>
+
+      <div style={{ display: "grid", gap: 10,
+                    gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))" }}>
+        <Field label="Índice" hint="FOB Golfo, CFR Barranquilla…">
+          <input style={inputEstilo} value={f.index_name} disabled={obrando}
+            onChange={e => set("index_name", e.target.value)} />
+        </Field>
+        <Field label="Producto (opcional)">
+          <select style={inputEstilo} value={f.product_id} disabled={obrando}
+            onChange={e => set("product_id", e.target.value)}>
+            <option value="">— ninguno —</option>
+            {productos.map(p => (
+              <option key={p.id} value={p.id}>{p.code} · {p.commercial_name}</option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Precio">
+          <input style={inputEstilo} inputMode="decimal" value={f.value}
+            disabled={obrando} onChange={e => set("value", e.target.value)} />
+        </Field>
+        <Field label="Moneda">
+          <input style={inputEstilo} value={f.currency} disabled={obrando}
+            onChange={e => set("currency", e.target.value.toUpperCase())} />
+        </Field>
+        <Field label="Unidad">
+          <input style={inputEstilo} value={f.unit} disabled={obrando}
+            onChange={e => set("unit", e.target.value.toUpperCase())} />
+        </Field>
+        <Field label="Incoterm (opcional)">
+          <input style={inputEstilo} value={f.incoterm} disabled={obrando}
+            onChange={e => set("incoterm", e.target.value.toUpperCase())} />
+        </Field>
+        <Field label="Puerto (opcional)">
+          <input style={inputEstilo} value={f.port} disabled={obrando}
+            onChange={e => set("port", e.target.value)} />
+        </Field>
+        <Field label="Fecha" hint="Vacío significa hoy, según el servidor.">
+          <input type="date" style={inputEstilo} value={f.quoted_at}
+            disabled={obrando} onChange={e => set("quoted_at", e.target.value)} />
+        </Field>
+        <Field label="Fuente"
+          hint="Sin fuente, el precio es un número que nadie puede defender.">
+          <input style={inputEstilo} value={f.source} disabled={obrando}
+            onChange={e => set("source", e.target.value)} />
+        </Field>
+      </div>
+
+      <div style={{ marginTop: 10 }}>
+        <Btn variant="primary" onClick={registrar}
+          disabled={obrando || !f.index_name.trim() || !f.value}>
+          {obrando ? "Registrando…" : "Registrar cotización"}
+        </Btn>
+      </div>
+      <Aviso />
+
+      {rechazo && (
+        <Card tone="danger" compact style={{ marginTop: 10 }}>
+          <strong>{rechazo.detail}</strong>
+        </Card>
+      )}
+
+      <div style={{ marginTop: 12 }}>
+        {filas.length === 0 ? (
+          <Empty title="Sin cotizaciones"
+            hint="Hasta hoy esta lista salía vacía porque nada escribía el índice." />
+        ) : (
+          <Table head={["Fecha", "Índice", "Producto", "Incoterm", "Precio",
+                        "Fuente"]}>
+            {filas.map(x => (
+              <tr key={x.id}>
+                <td>{fmtFecha(x.quoted_at)}</td>
+                <td><Chip mono>{x.index_name}</Chip></td>
+                <td>{x.product_name ?? "—"}</td>
+                <td>{x.incoterm ?? "—"}</td>
+                <td>
+                  <strong>{fmtNum(x.value)}</strong>{" "}
+                  <span style={{ fontSize: 11, color: "var(--muted)" }}>
+                    {x.currency}/{x.unit}
+                  </span>
+                </td>
+                <td style={{ fontSize: 12 }}>
+                  {x.source ?? (
+                    <Chip tone="warn">sin fuente</Chip>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 export default function Agro() {
   const pres = useDatos("/agro/presentations");
   const prods = useDatos("/agro/products");
@@ -314,6 +463,7 @@ export default function Agro() {
     <div style={{ display: "grid", gap: 14 }}>
       <Precio presentaciones={presentaciones} />
       <Especificaciones productos={productos} />
+      <IndiceDePrecios productos={productos} />
     </div>
   );
 }
