@@ -106,7 +106,12 @@ const FRONT = path.join(RAIZ, "..", "frontend", "src");
 // Con la lista por nombre, cerrar uno y abrir otro SE VE: el que se cerró sobra
 // y el nuevo falta.
 //
-// Bajó de 50 a 42 al construir la pantalla de SST (GOS-160), que cubrió ocho:
+// Bajó de 42 a 38 al construir la pantalla de tarifas (GOS-163), que cubrió
+// cuatro: calcular sin guardar, liquidar, aprobar la liquidación y comparar
+// muelles. Es el módulo donde la deuda costaba PLATA: el cálculo existía y no
+// se podía ejecutar, así que el número salía de una hoja por fuera del sistema.
+//
+// Antes bajó de 50 a 42 al construir la pantalla de SST (GOS-160), que cubrió ocho:
 // matriz de peligros, inspecciones, el hallazgo de un no conforme, dotación,
 // exámenes médicos, abrir la autoevaluación, calificar sus estándares y dar por
 // ejecutada una actividad del plan anual.
@@ -155,10 +160,6 @@ const SIN_PANTALLA = [
   "POST /registration/verify-code",
   "POST /sst/sign",
   "POST /suppliers/intake",
-  "POST /tariffs/settlements",
-  "POST /tariffs/settlements/:id/approve",
-  "POST /tariffs/simulate",
-  "POST /tariffs/terminals/compare",
 ];
 const DEUDA_SIN_PANTALLA = SIN_PANTALLA.length;
 

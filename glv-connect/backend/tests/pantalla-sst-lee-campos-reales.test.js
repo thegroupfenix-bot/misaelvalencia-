@@ -47,6 +47,9 @@ process.env.PII_ENCRYPTION_KEY = process.env.PII_ENCRYPTION_KEY
   || require("node:crypto").randomBytes(32).toString("hex");
 
 const H = require("./helpers/func-harness");
+// GOS-163 · La regla vive en el ayudante, no acá: esta era una de las dos
+// copias, y al escribir la tercera pantalla se extrajo a un solo sitio.
+const C = require("./helpers/campos-de-pantalla");
 const db = H.db;
 
 let srv, call;
@@ -76,39 +79,22 @@ const PANTALLA = path.join(__dirname, "..", "..", "frontend", "src",
 // dejado el ancla ambigua y con ella cualquier campo leído por `e.` sin medir.
 const RECORRE = ["h", "ins", "ent", "ex", "a", "it", "p"];
 
-function camposQueLee() {
-  const fuente = fs.readFileSync(PANTALLA, "utf8")
-    // Los comentarios se BLANQUEAN, no se borran: este archivo nombra campos
-    // dentro de los comentarios que explican los defectos, y contarlos como
-    // uso real volvería la prueba inútil justo donde está la explicación.
-    .replace(/\/\/[^\n]*/g, "")
-    .replace(/\/\*[\s\S]*?\*\//g, "");
-
-  const leidos = new Set();
-  const re = new RegExp(`\\b(?:${RECORRE.join("|")})\\.([a-z_][a-z0-9_]*)`, "g");
-  for (const m of fuente.matchAll(re)) leidos.add(m[1]);
-  return leidos;
-}
-
-// Lo que la pantalla construye o recibe por otra vía, no de una respuesta.
-const PROPIOS = new Set([
-  "id",          // lo trae todo y además se usa como llave de React
-  // Viene de `/management/findings`, que es OTRO módulo: la pantalla ofrece los
-  // hallazgos abiertos para ligar un no conforme, y esos no los devuelve SST.
-  // No se excusa el campo por comodidad: se nombra de dónde viene.
+// Lo PROPIO de este módulo. Las excusas genéricas —métodos de JavaScript,
+// claves de listas de opciones, `id`— viven en el ayudante: repetirlas por
+// archivo era parte de la copia que se extrajo.
+const PROPIOS = [
+  // Vienen de `/management/findings`, que es OTRO módulo: la pantalla ofrece
+  // los hallazgos abiertos para ligar un no conforme, y esos no los devuelve
+  // SST. No se excusa el campo por comodidad: se nombra de dónde viene.
   "finding_code", "description",
-  "map", "filter", "length", "trim", "slice", "join",  // métodos, no campos
-  "replace", "split", "some", "every", "forEach",
-  "k", "t", "v", "c",   // claves de las listas de opciones de la pantalla
-  "score",       // objeto anidado; sus campos se miden aparte
-  "items",       // viene en varias respuestas y se arma en otras
-  "progress",    // objeto anidado del plan
-]);
+  // Objetos anidados, medidos aparte en su propia prueba.
+  "score", "items", "progress",
+];
 
 describe("La pantalla de SST lee campos que la API devuelve", () => {
 
 test("cada campo que la pantalla lee existe en alguna respuesta de SST", async () => {
-  const leidos = camposQueLee();
+  const leidos = C.camposQueLee(PANTALLA, RECORRE);
   assert.ok(leidos.size > 15,
     `la extracción encontró ${leidos.size} campos. Si bajó tanto, la expresión ` +
     `dejó de reconocer la forma del archivo y esta prueba no mide nada.`);
@@ -156,11 +142,7 @@ test("cada campo que la pantalla lee existe en alguna respuesta de SST", async (
   assert.equal(actividad.status, 200, JSON.stringify(actividad.body));
 
   // ─── Las claves que de verdad llegan ─────────────────────────────────────
-  const devueltos = new Set();
-  const anotar = (fila) => {
-    if (!fila || typeof fila !== "object") return;
-    for (const k of Object.keys(fila)) devueltos.add(k);
-  };
+  const { anotar, vistas: devueltos } = C.anotador();
 
   const hz = await call("GET", "/sst/hazards", t);
   (hz.body.hazards || []).forEach(anotar);
@@ -197,8 +179,8 @@ test("cada campo que la pantalla lee existe en alguna respuesta de SST", async (
     `pocas, las rutas no devolvieron las filas creadas y la comparación de ` +
     `abajo no significa nada`);
 
-  const faltan = [...leidos].filter(c => !devueltos.has(c) && !PROPIOS.has(c));
-  assert.deepEqual(faltan.sort(), [],
+  const faltan = C.faltantes(leidos, devueltos, [...PROPIOS]);
+  assert.deepEqual(faltan, [],
     `la pantalla de SST lee ${faltan.length} campo(s) que NINGUNA respuesta de ` +
     `SST devuelve. No falla: muestra un guion o una columna en blanco, y quien ` +
     `la mira concluye que el dato no existe.\\n\\n` +

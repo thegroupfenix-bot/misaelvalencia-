@@ -21,6 +21,7 @@ import { CeldaDeFirma } from "./Firmas.jsx";
 // GOS-58 · Los dos pendientes de SST que tenían aviso y no tenían pantalla.
 import { PendientesSst } from "./PendientesSst.jsx";
 import { Sst } from "./Sst.jsx";
+import { Tarifas } from "./Tarifas.jsx";
 import { Credenciales } from "./Credenciales.jsx";
 // GOS-58 · Las auditorías aparecían solo como un número en la tira de cifras,
 // sin forma de abrir ninguna ni de responder su lista de verificación.
@@ -1858,6 +1859,18 @@ export function TariffsPanel() {
             vacio={{ title: "Sin terminales cargadas" }} />
         </div>
       </Card>
+
+      {/* GOS-163 · Lo que este panel no podía hacer: LIQUIDAR.
+          Leía los terminales y permitía registrarlos, y los cuatro endpoints
+          que hacen el trabajo del módulo —calcular, liquidar, aprobar y
+          comparar muelles— no tenían pantalla. Eso es PLATA: una liquidación de
+          tarifas portuarias es lo que el terminal le cobra a GLV y lo que GLV
+          le repercute al cliente, y el número salía de una hoja de cálculo por
+          fuera del sistema.
+          Va DENTRO de este panel y no en una entrada nueva del menú: un
+          componente sin camino desde el menú es el mismo hueco con otra
+          forma. */}
+      <Tarifas />
     </PanelShell>
   );
 }
