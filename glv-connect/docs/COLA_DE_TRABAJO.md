@@ -4040,3 +4040,60 @@ Quedan `rt_certificates` y `doc_issuances`, las dos sin peso de dinero. El
 balance de los cuatro ciclos: **tres tablas estaban bien y una no**, y la que no
 lo estaba no era un camino de escritura sino un **tablero** — el sitio donde una
 cifra equivocada se lee como un hecho.
+
+---
+
+## GOS-205 · El soporte emitido de una empresa lo podía anular la otra
+
+`doc_issuances` es el registro de los soportes que GOS emite: el acta de recibo
+de un descargue, la entrega de dotación, el informe de operación. La tabla tiene
+columna de organización y la emisión la sella. **Nada más la filtraba.**
+
+Medido con prueba de conducta **antes de tocar el código**: la empresa B
+**anuló** y **reimprimió** un soporte de A, y lo leyó completo con su número, su
+título y su huella de contenido.
+
+Anular el soporte de otra empresa le deja una operación **sin el papel con el que
+se defiende** —el acta de un recibo, la entrega de dotación con la que se
+responde en una inspección de trabajo— y el sistema lo muestra **anulado con
+motivo**, así que parece una decisión de esa empresa y no lo fue.
+
+Y era más ancho de lo que la prueba buscaba: **las cuatro listas también
+cruzaban** —todos los soportes emitidos, los de una entidad, lo pendiente de
+acusar por área y las reimpresiones sospechosas—. El acuse de recibo también, que
+habría dejado registrado que un área de otra empresa recibió el papel.
+
+Cerrado: nueve consultas acotadas, cada una con el filtro al lado; la anulación y
+el acuse se acotan solos y **dicen si no cambiaron nada**. `doc_issuances` entra
+al registro del detector. Medido en las dos direcciones, y con el sabotaje
+comprobado como programa válido antes de creerle el rojo —la lección de GOS-203—.
+
+### El balance de este frente, que es lo que importa
+
+Cinco ciclos, cinco tablas de la lista de 31:
+
+| tabla | ¿había hueco? |
+|---|---|
+| `cj_funds` (caja menor) | no — una consulta salvándose por el vecindario |
+| `prof_credentials` | no — dos consultas con alcance global legítimo |
+| `fx_declarations` | no — tres escrituras salvándose por el vecindario |
+| `purchase_orders` / `purchase_requests` | **sí** — tres cifras de un tablero |
+| `doc_issuances` | **sí, y el peor** — leer, reimprimir y **anular** |
+
+Dos de cinco eran huecos de verdad, y **ninguno de los dos estaba donde yo
+habría mirado primero**: uno era un tablero y el otro un módulo de papelería.
+Los tres que no lo eran tenían todos una consulta apoyada en su vecina.
+
+La conclusión práctica: **el método es el que encuentra, no la intuición.** Prueba
+de conducta primero, sabotaje después, y registrar la tabla para que la
+convención quede vigilada.
+
+### Lo que queda
+
+De la lista de 31 queda `rt_certificates` —los certificados de retención, que
+tienen dos consultas por id sin filtro, con `propia()` arriba— y las que no son
+de dinero: `audit_log`, `operations`, `logistics_ops`, `visual_evidence`,
+`count_events`, `client_deliveries`, `agro_costings`, `vet_inspections`,
+`organization_modules`, las cuatro de consecutivos, `rt_concepts`,
+`rt_withholdings`, `ct_remissions`, `svc_orders`, `fx_settings`,
+`goods_receipts`, `si_tax_events`, `doc_template_overrides`, `charter_fixtures`.

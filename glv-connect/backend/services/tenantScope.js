@@ -90,6 +90,14 @@ const ORG_SCOPED = new Set([
   // vencidas con el NOMBRE DEL PROVEEDOR de las otras dos empresas del grupo.
   "purchase_orders",
   "purchase_requests",
+  // GOS-205 · `doc_issuances`, el registro de los soportes que GOS emite: el
+  // acta de recibo de un descargue, la entrega de dotación, el informe de
+  // operación. Tenía columna de empresa y NADA la filtraba: ni la lectura, ni
+  // la reimpresión, ni la ANULACIÓN, ni las cuatro listas. Medido con prueba de
+  // conducta antes de tocar el código: la empresa B anulaba y reimprimía el
+  // soporte de A, y el sistema lo mostraba anulado CON MOTIVO, así que parecía
+  // una decisión de A.
+  "doc_issuances",
   // GOS-39 · `dsc_documents` nace con su propia columna de organización, así
   // que es alcance de primera clase y no deuda heredada.
   //

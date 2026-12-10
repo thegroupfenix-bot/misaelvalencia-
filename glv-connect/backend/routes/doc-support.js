@@ -70,17 +70,21 @@ router.post("/templates/:docKind/entity", requirePerm(M, "CREAR"), guard((req, r
 // buscando justo eso, y hoy me atrapó en otro módulo.
 router.get("/issuances", requirePerm(M, "VER"), guard((req, res) => {
   const { doc_kind, status, sin_firma, limit, offset } = req.query;
+  // GOS-205 · `userId` en TODAS las llamadas de este archivo: el servicio
+  // acota por él, y una llamada que lo olvide devuelve los soportes de las tres
+  // empresas sin que nada avise.
   const filas = ds.listIssuances({ docKind: doc_kind, status,
-    sinFirma: sin_firma === "1", limit, offset });
+    sinFirma: sin_firma === "1", limit, offset, userId: req.user?.id });
   res.json({ ok: true, issuances: filas,
     // Cuántos les falta la firma que su plantilla exige. Es el número que hay
     // que mirar: catorce plantillas la exigen y hasta hoy ninguna se podía
     // firmar, así que lo normal es que falten.
-    sin_firma: ds.listIssuances({ sinFirma: true, limit: 500 }).length });
+    sin_firma: ds.listIssuances({ sinFirma: true, limit: 500,
+                                  userId: req.user?.id }).length });
 }));
 
 router.get("/issuances/:id", requirePerm(M, "VER"), guard((req, res) => {
-  const i = ds.getIssuance(Number(req.params.id));
+  const i = ds.getIssuance(Number(req.params.id), req.user?.id);
   if (!i) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
   res.json({ ok: true, ...i });
 }));
@@ -88,12 +92,14 @@ router.get("/issuances/:id", requirePerm(M, "VER"), guard((req, res) => {
 // Qué soportes existen para una entidad: los tiquetes de un despacho, las
 // actas de un descargue.
 router.get("/of/:entity/:id", requirePerm(M, "VER"), guard((req, res) => {
-  res.json({ ok: true, issuances: ds.issuancesOf(req.params.entity, Number(req.params.id)) });
+  res.json({ ok: true, issuances: ds.issuancesOf(req.params.entity,
+    Number(req.params.id), req.user?.id) });
 }));
 
 // Lo que un área tiene pendiente de acusar recibo.
 router.get("/pending/:area", requirePerm(M, "VER"), guard((req, res) => {
-  res.json({ ok: true, pending: ds.pendingForArea(req.params.area) });
+  res.json({ ok: true, pending: ds.pendingForArea(req.params.area,
+                                                  req.user?.id) });
 }));
 
 router.post("/issue", requirePerm(M, "CREAR"), guard((req, res) => {
@@ -128,7 +134,8 @@ router.post("/issuances/:id/acknowledge", requirePerm(M, "EDITAR"), guard((req, 
 
 // Detective: quién reimprime más de lo normal. No bloquea, señala.
 router.get("/monitor/reprints", requirePerm(M, "VER"), guard((req, res) => {
-  res.json({ ok: true, suspicious: ds.suspiciousReprints(Number(req.query.threshold) || 3) });
+  res.json({ ok: true, suspicious: ds.suspiciousReprints(
+    Number(req.query.threshold) || 3, req.user?.id) });
 }));
 
 module.exports = router;

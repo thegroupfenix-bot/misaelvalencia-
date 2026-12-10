@@ -5,6 +5,15 @@ const crypto = require("node:crypto");
 const db = require("../db/database");
 const consecutivo = require("./consecutivo");
 const tenant = require("./tenantScope");
+// ─── GOS-205 · EL ALCANCE POR EMPRESA, QUE ESTE MÓDULO NO TENÍA ─────────────
+//
+// `doc_issuances` tiene columna de organización y la emisión la sella. Nada más
+// la filtraba: ni la lectura, ni la reimpresión, ni la ANULACIÓN, ni las cuatro
+// listas. Anular el soporte de otra empresa le deja una operación sin el papel
+// con el que se defiende —y el sistema lo muestra anulado CON MOTIVO, así que
+// parece una decisión de ella—. Medido con prueba de conducta antes de tocar
+// nada: B anulaba y reimprimía el soporte de A.
+const filtroDeUsuario = tenant.filtroDeUsuario;
 
 const CHANNELS = ["SISTEMA", "CORREO", "IMPRESO"];
 
@@ -258,7 +267,9 @@ function issue({ docKind, docNumber, sourceModule, sourceEntity, sourceId,
 function reprint({ issuanceId, reason, copies, userId, ip }) {
   if (!reason) return { ok: false, error: "REASON_REQUIRED",
     detail: "Una reimpresión sin motivo no se puede explicar después." };
-  const d = db.prepare("SELECT id, status, issuance_code FROM doc_issuances WHERE id = ?").get(issuanceId);
+  const fl = filtroDeUsuario(userId, "i");
+  const d = db.prepare(`SELECT i.id, i.status, i.issuance_code FROM doc_issuances i
+    WHERE i.id = ? AND ${fl.sql}`).get(issuanceId, ...fl.params);
   if (!d) return { ok: false, error: "ISSUANCE_NOT_FOUND" };
   if (d.status === "ANULADO") return { ok: false, error: "ISSUANCE_VOIDED" };
 
@@ -266,8 +277,10 @@ function reprint({ issuanceId, reason, copies, userId, ip }) {
     db.prepare(`INSERT INTO doc_reprints (issuance_id, reason, copies, printed_by, ip)
                 VALUES (?,?,?,?,?)`).run(issuanceId, reason,
       copies ? JSON.stringify(copies) : null, userId ?? null, ip ?? null);
+    const fu = filtroDeUsuario(userId, "doc_issuances");
     db.prepare(`UPDATE doc_issuances SET reprinted_count = reprinted_count + 1,
-                last_reprint_at = datetime('now') WHERE id = ?`).run(issuanceId);
+                last_reprint_at = datetime('now')
+                WHERE id = ? AND ${fu.sql}`).run(issuanceId, ...fu.params);
   })();
   return { ok: true, issuance_code: d.issuance_code };
 }
@@ -275,27 +288,49 @@ function reprint({ issuanceId, reason, copies, userId, ip }) {
 // Un soporte no se borra: se anula con motivo y queda visible.
 function voidIssuance({ issuanceId, reason, userId }) {
   if (!reason) return { ok: false, error: "REASON_REQUIRED" };
-  const d = db.prepare("SELECT id, status FROM doc_issuances WHERE id = ?").get(issuanceId);
+  const fv = filtroDeUsuario(userId, "i");
+  const d = db.prepare(`SELECT i.id, i.status FROM doc_issuances i
+    WHERE i.id = ? AND ${fv.sql}`).get(issuanceId, ...fv.params);
   if (!d) return { ok: false, error: "ISSUANCE_NOT_FOUND" };
   if (d.status === "ANULADO") return { ok: false, error: "ALREADY_VOIDED" };
-  db.prepare(`UPDATE doc_issuances SET status = 'ANULADO', void_reason = ?,
-    voided_by = ?, voided_at = datetime('now') WHERE id = ?`).run(reason, userId ?? null, issuanceId);
+  // El UPDATE deriva su propio filtro: anular es la operación que deja una
+  // operación sin su papel, así que no puede depender de que la guarda de
+  // arriba siga estando cerca.
+  const fu = filtroDeUsuario(userId, "doc_issuances");
+  const hecho = db.prepare(`UPDATE doc_issuances SET status = 'ANULADO',
+    void_reason = ?, voided_by = ?, voided_at = datetime('now')
+    WHERE id = ? AND ${fu.sql}`)
+    .run(reason, userId ?? null, issuanceId, ...fu.params);
+  if (!hecho.changes) return { ok: false, error: "ISSUANCE_NOT_FOUND" };
   return { ok: true };
 }
 
 function acknowledge({ issuanceId, areaCode, userId }) {
-  const d = db.prepare(
-    "SELECT id, status FROM doc_distributions WHERE issuance_id = ? AND area_code = ?")
-    .get(issuanceId, areaCode);
+  const fa = filtroDeUsuario(userId, "i");
+  const d = db.prepare(`SELECT dd.id, dd.status FROM doc_distributions dd
+    WHERE dd.issuance_id = ? AND dd.area_code = ? AND EXISTS (
+      SELECT 1 FROM doc_issuances i WHERE i.id = dd.issuance_id AND ${fa.sql})`)
+    .get(issuanceId, areaCode, ...fa.params);
   if (!d) return { ok: false, error: "DISTRIBUTION_NOT_FOUND" };
   if (d.status === "ACUSADO") return { ok: false, error: "ALREADY_ACKNOWLEDGED" };
-  db.prepare(`UPDATE doc_distributions SET status = 'ACUSADO',
-    acknowledged_at = datetime('now'), acknowledged_by = ? WHERE id = ?`).run(userId ?? null, d.id);
+  // El acuse también deriva su filtro: la distribución es hija de la emisión, y
+  // acusar recibo de un soporte ajeno dejaría registrado que un área de otra
+  // empresa lo recibió.
+  const fu = filtroDeUsuario(userId, "i");
+  const hecho = db.prepare(`UPDATE doc_distributions SET status = 'ACUSADO',
+    acknowledged_at = datetime('now'), acknowledged_by = ?
+    WHERE id = ? AND EXISTS (
+      SELECT 1 FROM doc_issuances i
+       WHERE i.id = doc_distributions.issuance_id AND ${fu.sql})`)
+    .run(userId ?? null, d.id, ...fu.params);
+  if (!hecho.changes) return { ok: false, error: "DISTRIBUTION_NOT_FOUND" };
   return { ok: true };
 }
 
-function getIssuance(issuanceId) {
-  const d = db.prepare("SELECT * FROM doc_issuances WHERE id = ?").get(issuanceId);
+function getIssuance(issuanceId, userId = null) {
+  const fg = filtroDeUsuario(userId, "i");
+  const d = db.prepare(`SELECT i.* FROM doc_issuances i
+    WHERE i.id = ? AND ${fg.sql}`).get(issuanceId, ...fg.params);
   if (!d) return null;
   return {
     ...d,
@@ -308,10 +343,12 @@ function getIssuance(issuanceId) {
 }
 
 // Soportes de una entidad: todos los papeles de un despacho o una visita.
-function issuancesOf(sourceEntity, sourceId) {
-  return db.prepare(`SELECT id, issuance_code, doc_kind, doc_number, title, issued_at,
-    status, reprinted_count FROM doc_issuances
-    WHERE source_entity = ? AND source_id = ? ORDER BY id DESC`).all(sourceEntity, sourceId);
+function issuancesOf(sourceEntity, sourceId, userId = null) {
+  const fo = filtroDeUsuario(userId, "i");
+  return db.prepare(`SELECT i.id, i.issuance_code, i.doc_kind, i.doc_number, i.title,
+    i.issued_at, i.status, i.reprinted_count FROM doc_issuances i
+    WHERE i.source_entity = ? AND i.source_id = ? AND ${fo.sql}
+    ORDER BY i.id DESC`).all(sourceEntity, sourceId, ...fo.params);
 }
 
 // Todos los soportes emitidos, para poder verlos.
@@ -326,7 +363,8 @@ function issuancesOf(sourceEntity, sourceId) {
 // conforme, y eso se descubre el día del reclamo, que es el único día en que ya
 // no se puede conseguir.
 function listIssuances({ docKind = null, status = null, sinFirma = false,
-                         limit = 100, offset = 0 } = {}) {
+                         limit = 100, offset = 0, userId = null } = {}) {
+  const fl = filtroDeUsuario(userId, "i");
   const extra = [];
   const args = [];
   if (docKind) { extra.push("i.doc_kind = ?"); args.push(docKind); }
@@ -347,26 +385,30 @@ function listIssuances({ docKind = null, status = null, sinFirma = false,
             AND s.revoked_at IS NULL) AS firmas
       FROM doc_issuances i
       LEFT JOIN doc_templates t ON t.doc_kind = i.doc_kind
-     WHERE 1 = 1${y}${soloSinFirma}
+     WHERE ${fl.sql}${y}${soloSinFirma}
      ORDER BY i.id DESC LIMIT ? OFFSET ?`)
-    .all(...args, Math.min(Number(limit) || 100, 500), Number(offset) || 0);
+    .all(...fl.params, ...args,
+         Math.min(Number(limit) || 100, 500), Number(offset) || 0);
 }
 
 // Lo que un área tiene sin acusar.
-function pendingForArea(areaCode) {
+function pendingForArea(areaCode, userId = null) {
+  const fp = filtroDeUsuario(userId, "i");
   return db.prepare(`SELECT d.area_code, i.id, i.issuance_code, i.doc_kind, i.title,
     i.doc_number, i.issued_at, d.sent_at
     FROM doc_distributions d JOIN doc_issuances i ON i.id = d.issuance_id
     WHERE d.area_code = ? AND d.status = 'ENVIADO' AND i.status != 'ANULADO'
-    ORDER BY d.sent_at`).all(areaCode);
+      AND ${fp.sql}
+    ORDER BY d.sent_at`).all(areaCode, ...fp.params);
 }
 
 // Reimpresiones repetidas sobre el mismo soporte: vale la pena mirarlas.
-function suspiciousReprints(threshold = 3) {
+function suspiciousReprints(threshold = 3, userId = null) {
+  const fs2 = filtroDeUsuario(userId, "i");
   return db.prepare(`SELECT i.id, i.issuance_code, i.doc_kind, i.doc_number,
     i.reprinted_count, i.last_reprint_at
-    FROM doc_issuances i WHERE i.reprinted_count >= ?
-    ORDER BY i.reprinted_count DESC`).all(Number(threshold));
+    FROM doc_issuances i WHERE i.reprinted_count >= ? AND ${fs2.sql}
+    ORDER BY i.reprinted_count DESC`).all(Number(threshold), ...fs2.params);
 }
 
 module.exports = {
