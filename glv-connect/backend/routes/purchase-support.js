@@ -189,7 +189,15 @@ router.post("/:id/annul", requirePermOrLevel(M, "ANULAR", 60), guard((req, res) 
 // Calcular sin emitir. Hace falta porque el consecutivo se gasta al emitir, y
 // quien está armando la compra necesita ver el total antes de comprometerlo.
 router.post("/preview", requirePermOrLevel(M, "VER", 40), guard((req, res) => {
-  send(res, ps.calcularTotales(req.body?.lines || [], req.body?.currency || "COP"));
+  // `previsualizar` y no `calcularTotales`: el segundo devuelve el total ANTES
+  // de retención, que es el que `emitir` todavía tiene que reducir. Devolver
+  // ese número como «total» mostraba, con retención, más de lo que se iba a
+  // emitir.
+  send(res, ps.previsualizar({
+    lines: req.body?.lines || [],
+    currency: req.body?.currency || "COP",
+    withholdings: req.body?.withholdings ?? 0,
+  }));
 }));
 
 // ─── Adjuntar un archivo ────────────────────────────────────────────────────

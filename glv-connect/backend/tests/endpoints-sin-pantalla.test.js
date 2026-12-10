@@ -106,6 +106,11 @@ const FRONT = path.join(RAIZ, "..", "frontend", "src");
 // Con la lista por nombre, cerrar uno y abrir otro SE VE: el que se cerró sobra
 // y el nuevo falta.
 //
+// Bajó a 12 en GOS-175 con la vista previa del SOPORTE DE COMPRA, que es por
+// donde el dueño pidió empezar los módulos contables. Y no era solo una
+// pantalla que faltaba: la previa devolvía el total ANTES de retención, o sea
+// que con retención mostraba más de lo que se iba a emitir.
+//
 // Bajó a 13 en GOS-174 con la pantalla de AGRO —precio por presentación y
 // chequeo de especificaciones—, las dos herramientas que el módulo tenía
 // calculando sin que nadie las pudiera usar.
@@ -233,7 +238,6 @@ const SIN_PANTALLA = [
   "POST /management/versions/:id/approve",
   "POST /media/product-profiles/:productCode",
   "POST /operation-terms",
-  "POST /purchase-support/preview",
   "POST /suppliers/intake",
 ];
 const DEUDA_SIN_PANTALLA = SIN_PANTALLA.length;

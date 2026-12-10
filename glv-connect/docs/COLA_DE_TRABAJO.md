@@ -2187,3 +2187,44 @@ No lo sumo: un costo de empaque inventado por mí entra a una cotización real, 
 quién lo absorbe es decisión comercial. Queda como pregunta 13. La prueba fija
 la aritmética exacta para que el día que alguien lo sume, se entere de que está
 cambiando un precio que ya se cotiza.
+
+---
+
+## GOS-175 · La vista previa mostraba un total y se emitía otro
+
+Cierra `POST /purchase-support/preview`. Deuda real de pantallas: **12**.
+
+El dueño pidió empezar los módulos contables por el documento soporte en
+adquisiciones a no obligados a facturar. El módulo ya está construido; lo que le
+faltaba era esto, y no era solo una pantalla.
+
+**El defecto.** `calcularTotales` devuelve el total ANTES de retención, y
+`emitir` le resta la retención después. La ruta de vista previa devolvía
+`calcularTotales` tal cual, así que **con retención la previa mostraba un número
+mayor que el del documento que se iba a emitir**. Medido con una compra real de
+dos líneas: la previa decía 95.309.000 y el documento quedaba en 93.429.000 —la
+diferencia era exactamente la retención de 1.880.000—. Se revisaba un total y se
+firmaba otro, y la razón de existir de esa ruta es justamente revisar antes de
+gastar el consecutivo.
+
+**Lo fácil era restar la retención en la pantalla.** Habría sido la octava regla
+duplicada de este sistema, y en las siete anteriores siempre quedó una copia sin
+el arreglo. La resta vive ahora en una sola función —`netoConRetencion`— y los
+dos caminos la llaman. La prueba emite un documento de verdad, previsualiza la
+misma entrada y exige que los totales sean iguales: si alguien separa los dos
+caminos, se pone roja. Medido en la otra dirección —repuesta la ruta vieja, tres
+pruebas en rojo—.
+
+**Y el formulario no mandaba la retención.** La columna existe, el servicio la
+resta, y la pantalla nunca la enviaba: ningún soporte emitido desde la pantalla
+podía llevar retención, había que escribirla por API. Ahora hay campo, y dice
+con esas palabras que **qué retención aplica lo decide el contador**: el sistema
+la resta, no la elige. Eso no lo asumo yo.
+
+### Mi defecto del ciclo
+
+Mi primera versión de la prueba emitía sin `exemption_reason` y el servicio la
+rechazó con 400. El dato estaba incompleto, no el sistema: Colombia exige el
+motivo de exención y el servicio lo comprueba contra su tabla de reglas. Es la
+duodécima vez en la sesión que mi arnés resulta menos realista que el sistema
+que vengo a probar.

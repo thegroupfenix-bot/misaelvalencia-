@@ -22,7 +22,7 @@
 import React, { useState, useMemo, useCallback } from "react";
 import { apiFetch } from "../api.js";
 import { Card, Btn, Chip, Field, Empty, Table } from "./ui/Kit.jsx";
-import { PanelShell, useDatos, fmtFecha } from "./ui/Panel.jsx";
+import { PanelShell, useDatos, fmtFecha, fmtNum } from "./ui/Panel.jsx";
 import { CeldaDeFirma } from "./Firmas.jsx";
 
 const inp = {
@@ -92,6 +92,33 @@ function Emitir({ reglas, onEmitido, onCancelar }) {
     { description: "", quantity: "", uom: "CABEZA", unit_price: "" },
   ]);
 
+  // La retención es un IMPORTE que se teclea, no una tasa que el sistema
+  // calcule: qué retención aplica a una compra a un no obligado a facturar
+  // depende del concepto y del municipio, y eso lo dice el contador. El sistema
+  // la resta, no la decide.
+  //
+  // Hasta hoy el formulario NO la mandaba. La columna existe, el servicio la
+  // resta y la pantalla nunca la enviaba: o sea que ningún soporte emitido
+  // desde acá podía llevar retención, y había que escribirla por API.
+  const [retencion, setRetencion] = useState("");
+
+  // La vista previa. El consecutivo se gasta al emitir, así que ver el total
+  // antes es la única forma de revisarlo sin comprometer un número.
+  const [previa, setPrevia] = useState(null);
+  const [viendo, setViendo] = useState(false);
+
+  const lineasListas = lineas.filter(l => l.description && l.quantity && l.unit_price);
+
+  async function previsualizar() {
+    setViendo(true); setError(null); setPrevia(null);
+    try {
+      setPrevia(await apiFetch("/purchase-support/preview", { method: "POST", body: {
+        lines: lineasListas, currency: campos.currency, withholdings: retencion || 0,
+      } }));
+    } catch (e2) { setError(e2.message); }
+    finally { setViendo(false); }
+  }
+
   // La clave de idempotencia se genera UNA VEZ por formulario abierto, no por
   // envío. Es toda la diferencia: dos envíos del mismo formulario traen la
   // misma clave y el servidor devuelve el documento que ya creó; dos compras
@@ -142,7 +169,8 @@ function Emitir({ reglas, onEmitido, onCancelar }) {
     try {
       const r = await apiFetch("/purchase-support", { method: "POST", body: {
         jurisdiction: jur, ...campos, idempotency_key: clave,
-        lines: lineas.filter(l => l.description && l.quantity && l.unit_price),
+        withholdings: retencion || 0,
+        lines: lineasListas,
       } });
       onEmitido?.(r);
     } catch (e2) { setError(e2.message); }
@@ -320,6 +348,46 @@ function Emitir({ reglas, onEmitido, onCancelar }) {
                  { description: "", quantity: "", uom: "CABEZA", unit_price: "" }])}>
             + Otra línea
           </Btn>
+        </div>
+
+        <div>
+          <strong style={{ fontSize: 13 }}>Retención y totales</strong>
+          <div style={{ display: "grid", gap: 10, marginTop: 8,
+                        gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))" }}>
+            <Field label="Retención (importe)"
+                   hint="Qué retención aplica lo dice el contador: el sistema la resta, no la decide.">
+              <input style={inp} inputMode="decimal" value={retencion} disabled={enviando}
+                     onChange={e => { setRetencion(e.target.value); setPrevia(null); }} />
+            </Field>
+          </div>
+          <div style={{ marginTop: 10 }}>
+            <Btn type="button" disabled={enviando || viendo || lineasListas.length === 0}
+                 onClick={previsualizar}>
+              {viendo ? "Calculando…" : "Ver totales sin emitir"}
+            </Btn>
+          </div>
+
+          {previa && (
+            <div style={{ marginTop: 10 }}>
+              <Table head={["Concepto", "Importe"]}>
+                <tr><td>Subtotal</td><td>{fmtNum(previa.subtotal)}</td></tr>
+                <tr><td>Impuestos</td><td>{fmtNum(previa.taxes)}</td></tr>
+                <tr>
+                  <td>Total antes de retención</td>
+                  <td>{fmtNum(previa.total_antes_de_retencion)}</td>
+                </tr>
+                <tr><td>Retención</td><td>− {fmtNum(previa.withholdings)}</td></tr>
+                <tr>
+                  <td><strong>Total del documento</strong></td>
+                  <td><strong>{fmtNum(previa.total)}</strong></td>
+                </tr>
+              </Table>
+              <p style={{ margin: "6px 0 0", fontSize: 11.5, color: "var(--muted)" }}>
+                Esta previa no gasta consecutivo. El total del documento es el
+                mismo que quedará emitido para estas líneas y esta retención.
+              </p>
+            </div>
+          )}
         </div>
 
         {error && <div style={{ fontSize: 12.5, color: "var(--danger-fg)" }}>{error}</div>}

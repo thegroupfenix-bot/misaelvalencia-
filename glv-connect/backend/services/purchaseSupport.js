@@ -183,6 +183,49 @@ function calcularTotales(lines, currency) {
            total: M.toDecimal(M.add(subtotal, taxes)) };
 }
 
+// ─── La retención, en UNA función ───────────────────────────────────────────
+//
+// `calcularTotales` devuelve el total ANTES de retención, y `emitir` le resta
+// la retención después. Eso estaba bien mientras nadie más calculara: la vista
+// previa mostraba `calcularTotales().total` y, con retención, mostraba un número
+// MAYOR que el del documento que se iba a emitir. Quien armaba la compra veía
+// un total y firmaba otro.
+//
+// La salida no es que la pantalla reste: restar en el frontend sería la octava
+// regla duplicada de este sistema. La resta vive acá, y los dos caminos
+// —emitir y previsualizar— llaman a lo mismo. Hay prueba de que los dos totales
+// coinciden para la misma entrada.
+function netoConRetencion(totalAntes, withholdings, currency) {
+  let ret = 0;
+  if (withholdings !== undefined && withholdings !== null && withholdings !== "" &&
+      withholdings !== 0) {
+    try {
+      ret = M.toDecimal(M.fromDecimal(withholdings, currency));
+    } catch {
+      return { ok: false, error: "RETENCION_INVALIDA",
+               detail: `No se puede leer "${withholdings}" como importe de retención.` };
+    }
+    if (ret < 0) {
+      return { ok: false, error: "RETENCION_NEGATIVA",
+               detail: "Una retención negativa suma al total en lugar de restar." };
+    }
+  }
+  return { ok: true, withholdings: ret,
+           total: M.toDecimal(M.sub(M.fromDecimal(totalAntes, currency),
+                                    M.fromDecimal(ret, currency))) };
+}
+
+// Vista previa con retención: los mismos totales y la misma resta que al
+// emitir, sin gastar consecutivo.
+function previsualizar({ lines = [], currency = "COP", withholdings = 0 } = {}) {
+  const t = calcularTotales(lines, currency);
+  if (!t.ok) return t;
+  const neto = netoConRetencion(t.total, withholdings, currency);
+  if (!neto.ok) return neto;
+  return { ...t, total_antes_de_retencion: t.total,
+           withholdings: neto.withholdings, total: neto.total };
+}
+
 // ─── El alcance, en el servicio y no en la ruta ─────────────────────────────
 //
 // `dsc_documents` está registrada en `tenantScope.ORG_SCOPED`, así que el
@@ -278,25 +321,12 @@ function emitir({ jurisdiction, organizationId, supplierName, supplierIdType,
     exchangeRate = null;
   }
 
-  let ret = 0;
-  if (withholdings !== undefined && withholdings !== null && withholdings !== "" &&
-      withholdings !== 0) {
-    try {
-      ret = M.toDecimal(M.fromDecimal(withholdings, currency));
-    } catch {
-      return { ok: false, error: "RETENCION_INVALIDA",
-               detail: `No se puede leer "${withholdings}" como importe de retención.` };
-    }
-    if (ret < 0) {
-      return { ok: false, error: "RETENCION_NEGATIVA",
-               detail: "Una retención negativa suma al total en lugar de restar." };
-    }
-  }
-
   const t = calcularTotales(lines, currency);
   if (!t.ok) return t;
-  const total = M.toDecimal(M.sub(M.fromDecimal(t.total, currency),
-                                  M.fromDecimal(ret, currency)));
+  const neto = netoConRetencion(t.total, withholdings, currency);
+  if (!neto.ok) return neto;
+  const ret = neto.withholdings;
+  const total = neto.total;
 
   // Los campos que exige la jurisdicción. Se comprueban contra la tabla, no
   // contra una lista en el código.
@@ -559,5 +589,5 @@ function obtener(documentId, alcance) {
 module.exports = {
   JURISDICCIONES, TRANSICIONES, ESTADOS_FINALES, ALGO_HUELLA,
   reglasDe, reglaDe, camposObligatorios, siguienteNumero, calcularTotales,
-  huellaDe, documentoEnAlcance, emitir, transicionar, registrarRespuestaDelProveedor, anular, obtener,
+  huellaDe, documentoEnAlcance, netoConRetencion, previsualizar, emitir, transicionar, registrarRespuestaDelProveedor, anular, obtener,
 };
