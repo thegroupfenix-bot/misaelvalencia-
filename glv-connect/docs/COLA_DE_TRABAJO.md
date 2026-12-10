@@ -4447,3 +4447,45 @@ documento—.
 `payload_json`. Las dos las cazó el primer intento de correr la prueba.
 
 Quedan **tres** huecos de pantalla.
+
+---
+
+## GOS-213 · Una bodega sin moneda, y sin forma de declararla
+
+Las bodegas se crearon antes de que la columna de moneda existiera, así que hay
+bodegas **sin moneda declarada**. El endpoint para declararla existía sin
+pantalla, y —otra vez la señal de GOS-211 al revés— la lista de bodegas del panel
+mostraba código, nombre y país **pero no la moneda**: no es que mostrara un campo
+muerto, es que **no mostraba el campo que importaba**, así que ni se veía a
+cuáles les falta.
+
+Una bodega sin moneda hace que la valorización de su inventario sea **un número
+sin unidad**. El tablero ya avisa cuando mezcla monedas; esto es lo que permite
+arreglarlo.
+
+### Tres decisiones
+
+**La lista de monedas la sirve el servidor** (`GET /finance/currencies`), que es
+el que rechaza una que no conozca. Una lista escrita en la pantalla ofrecería
+monedas que no entran, y el día que se agregue una no la tendría.
+
+**Declararla no toca los movimientos ya registrados**, y la respuesta dice
+cuántos quedaron sin ella. Un costo capturado en otra moneda no cambia porque
+ahora se declare ésta: reescribirlo cambiaría una valorización que ya se
+reportó. Hay prueba de que los dos movimientos viejos siguen sin moneda después
+de declararla, y de que la respuesta los cuenta.
+
+**Cambiar una moneda ya declarada se advierte aparte**, y el botón cambia de
+color. No es lo mismo declarar la que faltaba que cambiar la que estaba: lo
+segundo deja los movimientos viejos contados en la anterior.
+
+### Sin defectos propios en este ciclo
+
+Primero del día. Las dos cosas que lo explican, y las anoto porque son hábito y
+no suerte: **leí los nombres del enrutador y del esquema antes de escribirlos**
+—la ruta, el campo de la respuesta, las columnas de la siembra— y **comprobé que
+la lectura existía antes de empezar**, que es la regla de GOS-209.
+
+Quedan **dos** huecos de pantalla: los faltantes de cobertura de un muelle, y
+`PATCH /users/:id/active`, que es con mucha probabilidad un camino duplicado y
+candidato a borrarse en vez de recibir pantalla.

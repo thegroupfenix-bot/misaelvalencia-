@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import PostulacionesDeProveedor from "./PostulacionesDeProveedor.jsx";
 import RecibirMercancia from "./RecibirMercancia.jsx";
+import MonedaDeBodega from "./MonedaDeBodega.jsx";
 import { apiFetch as api } from "../api.js";
 
 const card = { background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 12, padding: "1.25rem" };
@@ -120,6 +121,12 @@ export default function ProcurementInventory({ user, showNotif }) {
         inventario, creaba el lote y marcaba la línea, y no tenía pantalla —ni
         se podía construir: ninguna consulta devolvía lo que falta por recibir. */}
     <div style={{ marginTop: 20 }}><RecibirMercancia /></div>
+
+    {/* GOS-213 · La moneda de cada bodega. El endpoint para declararla existía
+        sin pantalla, y la lista de bodegas de arriba no mostraba la moneda: ni
+        se veía cuáles le faltan. Una bodega sin moneda hace que la valorización
+        de su inventario sea un número sin unidad. */}
+    <div style={{ marginTop: 20 }}><MonedaDeBodega /></div>
 
     <div style={{ marginTop: 20 }}><PostulacionesDeProveedor /></div>
   </div>;

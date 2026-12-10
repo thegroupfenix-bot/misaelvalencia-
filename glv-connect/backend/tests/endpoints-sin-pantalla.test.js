@@ -368,9 +368,10 @@ const SIN_PANTALLA = [
   // líneas con lo que falta por recibir —así que la pantalla no se podía
   // construir—. El detalle de la orden entró en el mismo ciclo.
 
-  // Cambia la moneda de una bodega. Es un cambio de los que hay que poder
-  // explicar, y hoy solo se puede hacer por API.
-  "PATCH /procurement/warehouses/:id/currency",
+  // GOS-213 cerró `PATCH /procurement/warehouses/:id/currency`. La lista de
+  // bodegas del panel mostraba código, nombre y país —NO la moneda—, así que ni
+  // se veía a cuáles les falta, y una bodega sin moneda hace que la
+  // valorización de su inventario sea un número sin unidad.
 
   // GOS-210 cerró `POST /purchase-support/:id/provider-response`. Sin él, todo
   // soporte enviado se quedaba ENVIADO para siempre, y un documento soporte que
