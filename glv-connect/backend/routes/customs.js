@@ -1,6 +1,7 @@
 "use strict";
 const express=require("express");
 const db=require("../db/database");
+const fechaLocal=require("../utils/fechaLocal");
 const {authenticate}=require("../middleware/auth");
 const {requireLevel,ROLE_LEVEL}=require("../middleware/rbac");
 const {requirePermOrLevel,canByEither}=require("../services/permissionAccess");
@@ -24,7 +25,9 @@ db.exec(`CREATE TABLE IF NOT EXISTS customs_cases (
  completed_at TEXT, notes TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')));
  CREATE INDEX IF NOT EXISTS idx_customs_case_status ON customs_cases(status,expected_clearance_date);
  CREATE INDEX IF NOT EXISTS idx_customs_requirement_due ON customs_requirements(status,due_date);`);
-function makeCode(){return "ADU-"+new Date().toISOString().slice(0,10).replace(/-/g,"")+"-"+Math.random().toString(36).slice(2,7).toUpperCase();}
+// GOS-195 · El día del código sale de la operación: un caso abierto a las
+// 20:00 de Bogotá llevaba la fecha de mañana en su propio código.
+function makeCode(){return "ADU-"+fechaLocal.hoy().replace(/-/g,"")+"-"+Math.random().toString(36).slice(2,7).toUpperCase();}
 function audit(type,id,action,user,details={}){try{db.prepare("INSERT INTO entity_events (entity_type,entity_id,action,actor_id,details_json) VALUES (?,?,?,?,?)").run(type,String(id),action,user,JSON.stringify(details));}catch(_){}}
 // GOS-24 · El eje aditivo, con el nivel 45 conservado como puerta heredada.
 //

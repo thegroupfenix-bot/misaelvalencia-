@@ -352,7 +352,7 @@ function closeFinding({ findingId, userId, userRole, effectivenessCheck }) {
 function findingsOverview() {
   const rows = db.prepare(`SELECT norms, finding_type, status, due_date, closed_at
                            FROM mg_findings`).all();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = fecha.hoy();
   const out = { total: rows.length, abiertos: 0, cerrados: 0, vencidos: 0,
                 por_tipo: {}, por_norma: {} };
   for (const r of rows) {

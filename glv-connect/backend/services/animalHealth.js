@@ -55,7 +55,24 @@ const round = (n, d = 2) => Number(Number(n).toFixed(d));
 // ─── Perfil regulatorio ──────────────────────────────────────────────────────
 
 // Devuelve el perfil vigente de un país, o la base si no hay uno propio.
-function profileFor(countryCode, onDate = new Date().toISOString().slice(0, 10)) {
+//
+// ─── GOS-195 · EL DÍA SALE DE LA OPERACIÓN, NO DEL RELOJ DEL PROCESO ────────
+//
+// El valor por omisión era `new Date().toISOString().slice(0, 10)`, que es UTC.
+// Entre las 19:00 y la medianoche de Bogotá eso ya es MAÑANA, así que durante
+// cinco horas de cada día el perfil que se aplicaba era el que empieza mañana
+// —o se dejaba de aplicar el que vence hoy—.
+//
+// Y de este perfil cuelga lo que decide la carga de animales vivos: la densidad
+// permitida por cabeza y los límites de viaje. Un perfil equivocado no se ve en
+// ninguna pantalla: devuelve un número plausible.
+//
+// EL CONTRASTE ESTABA EN EL MISMO ARCHIVO. `densityRule`, dos funciones más
+// abajo, ya usaba `fecha.hoy()` y `fecha.diaDeVigenciaSql`. Misma pregunta
+// —¿qué regla rige hoy?— y dos relojes distintos a quince líneas de distancia.
+// Así se ve este defecto cuando sobrevive a un arreglo: no es que nadie lo
+// supiera, es que se arregló una función y no la de al lado.
+function profileFor(countryCode, onDate = fecha.hoy()) {
   const own = db.prepare(`SELECT * FROM reg_profiles
     WHERE country_code = ? AND effective_from <= ?
       AND (effective_to IS NULL OR effective_to >= ?)

@@ -3400,3 +3400,80 @@ guarda compartida son **cero**: nueve la tenían, tres eran falsos candidatos
 cerraron: la liquidación portuaria en GOS-193 y ésta.
 
 Medido en la otra dirección: desactivada la guarda, la prueba vuelve a rojo.
+
+---
+
+## GOS-195 · Once fechas del negocio que salían del reloj del proceso
+
+Cierra el frente de fechas, defectos 34-35-36 de la auditoría.
+
+`new Date().toISOString().slice(0, 10)` es el día en **UTC**. Entre las 19:00 y
+la medianoche de Bogotá eso ya es **mañana**, así que durante cinco horas de
+cada día una vigencia que vence hoy se lee como vencida y una que empieza mañana
+como vigente.
+
+### Por qué sobrevivió a tres arreglos anteriores
+
+El sistema ya había cerrado esto **tres veces** —la resolución de la DIAN, las
+vigencias de funciones, la autoridad— y seguía vivo en **once sitios**. El caso
+más claro estaba en el **mismo archivo** que un arreglo anterior:
+`animalHealth.profileFor` usaba UTC y `densityRule`, quince líneas más abajo, ya
+usaba el día de la operación. Misma pregunta —¿qué regla rige hoy?— y dos
+relojes a quince líneas de distancia.
+
+Así se ve este defecto cuando sobrevive: no es que nadie lo supiera, es que se
+arregló una función y no la de al lado.
+
+### Qué decidía cada una
+
+| sitio | lo que decide |
+|---|---|
+| perfil regulatorio animal | la densidad permitida por cabeza y los límites de viaje |
+| certificación de báscula | si el peso que respalda un despacho vale ante alguien |
+| registro de planta de carne | si una planta puede exportar a ese destino |
+| requisitos del destino | lo mismo, por el otro lado |
+| avance del plan de SST | qué está vencido en el plan |
+| antigüedad del anticipo | en qué tramo de mora cae lo no legalizado |
+| **suscripción de módulo** | **si un módulo pagado se abre** |
+| vigencia de tarifa | si una tarifa se muestra vencida |
+| fecha de emisión en finanzas | el día que queda escrito en el documento |
+| fecha de ejecución en SST | el día en que se dice que se hizo |
+| código de caso de aduanas y de compras | la fecha dentro del propio código |
+
+**Ninguna se ve:** todas devuelven un número o un sí plausible.
+
+### El detector encontró cinco que yo no había visto
+
+Arreglé seis a mano leyendo, escribí el detector, y **marcó cinco más** —entre
+ellas la suscripción de módulo, en el archivo de aislamiento, que es el último
+sitio donde lo habría buscado leyendo—. La diferencia entre leer con cuidado y
+medir es exactamente esos cinco.
+
+El detector busca **el día** —`slice(0, 10)`— y no `new Date()` a secas, porque
+comparar dos instantes con el reloj del proceso es correcto y marcarlo haría que
+acuse a lo que funciona. Y no cuenta los comentarios: varios archivos
+**explican** el defecto citando la expresión, y contarlos haría que el detector
+marque la documentación del arreglo. Es el error que ya me costó tres intentos
+en GOS-180, aplicado al revés y evitado de entrada.
+
+### Lo que revisé y NO era defecto, con prueba
+
+- **`permitStatus`** compara dos **instantes** —`valid_until` guardado en UTC
+  contra el reloj— y para eso no hace falta zona: los dos lados son el mismo
+  reloj. Cambiarlo no arreglaría nada y agregaría una conversión que sí puede
+  equivocarse.
+- Los **`*_at` de autoridad** son sellos de auditoría, que el sistema deja en
+  UTC a propósito porque de un sello importa el **orden**, no en qué día
+  calendario cayó.
+
+### Mi defecto del ciclo
+
+`node --check` pasó con un `require` que faltaba, **dos veces**: el módulo
+compila y revienta cuando la función corre. Las dos las atraparon las pruebas, y
+es el mismo aprendizaje de GOS-188 en otra forma — comprobar la sintaxis no es
+comprobar que funciona.
+
+Y cuatro nombres de columna de memoria en las siembras: `reg_profiles` no tiene
+`name` sino `country_name`, y `port_scales` **no tiene columna de empresa**,
+porque la báscula es del puerto y no de una empresa del grupo. Esa última la
+supuse por costumbre y la base me corrigió.

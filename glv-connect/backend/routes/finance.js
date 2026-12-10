@@ -1,4 +1,5 @@
 const express = require("express");
+const fechaLocal = require("../utils/fechaLocal");
 const db = require("../db/database");
 const consecutivo = require("../services/consecutivo");
 const { bitacora } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
@@ -796,7 +797,7 @@ router.post("/commercial-documents", crearDoc, (req, res) => {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(documentNumber, type, body.legal_entity_id, body.client_id, body.operation_id || null, language, currency,
         body.incoterm ? String(body.incoterm).toUpperCase() : null, body.origin_country || null,
-        body.destination_country || null, body.payment_terms || null, body.issue_date || new Date().toISOString().slice(0, 10),
+        body.destination_country || null, body.payment_terms || null, body.issue_date || fechaLocal.hoy(),   // GOS-195 · día de la operación
         body.due_date || null, subtotal, freight, insurance, subtotal + freight + insurance,
         body.project_name ? String(body.project_name).trim() : null, purpose, req.user.id,
         destino.organizationId);

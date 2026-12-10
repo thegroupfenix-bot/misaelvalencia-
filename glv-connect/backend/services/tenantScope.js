@@ -26,6 +26,7 @@
 //    de inmediato y no cuando expire su sesión.
 
 const db = require("../db/database");
+const fecha = require("../utils/fechaLocal");
 
 // ─── Registro de tablas con alcance ──────────────────────────────────────────
 //
@@ -496,7 +497,17 @@ function recentDenials({ limit = 100 } = {}) {
 // suscripción vencida no se abre, igual que una habilitación sanitaria vencida
 // no deja embarcar.
 function moduleActive({ organizationId, moduleCode, asOf = null }) {
-  const today = asOf || new Date().toISOString().slice(0, 10);
+  // ─── GOS-195 · EL DÍA DE LA OPERACIÓN, TAMBIÉN ACÁ ──────────────────────
+  //
+  // Era `new Date().toISOString()`, que es UTC. Lo que decide esta función es
+  // si un módulo PAGADO se abre: con el reloj de UTC, una suscripción que vence
+  // hoy se cerraba cinco horas antes de que venza, y una que empieza mañana
+  // abría hoy.
+  //
+  // Lo encontró el detector que escribí en este mismo ciclo, después de haber
+  // arreglado seis sitios a mano. Séptimo — y en el módulo de aislamiento, que
+  // es el último lugar donde lo habría buscado leyendo.
+  const today = asOf || fecha.hoy();
 
   // La organización propia tiene todos los módulos por definición, sin
   // depender de que alguien le haya sembrado la fila.

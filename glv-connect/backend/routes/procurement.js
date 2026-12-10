@@ -1,6 +1,7 @@
 "use strict";
 
 const express = require("express");
+const fechaLocal = require("../utils/fechaLocal");
 const db = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
@@ -136,7 +137,10 @@ function reclasificarInsumo(req, res, p) {
 }
 
 function code(prefix) {
-  return prefix + "-" + new Date().toISOString().slice(0, 10).replace(/-/g, "") + "-" + Math.random().toString(36).slice(2, 7).toUpperCase();
+    // GOS-195 · El día del código sale de la operación, igual que en
+  // `services/consecutivo.js`: un documento creado a las 20:00 de Bogotá
+  // llevaba la fecha de mañana en su propio código.
+  return prefix + "-" + fechaLocal.hoy().replace(/-/g, "") + "-" + Math.random().toString(36).slice(2, 7).toUpperCase();
 }
 function event(entityType, entityId, action, userId, details = {}) {
   db.prepare("INSERT INTO entity_events (entity_type,entity_id,action,actor_id,details_json) VALUES (?,?,?,?,?)")

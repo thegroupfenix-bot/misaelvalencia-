@@ -42,6 +42,7 @@ const organizacionPropia = () => tenant.organizacionFundadora();
 const consecutivo = require("./consecutivo");
 const cifras = require("../utils/cifras");
 const listas = require("../utils/listas");
+const fecha = require("../utils/fechaLocal");
 
 // Recorrido del despacho. Los estados bloqueantes impiden avanzar sin cumplir
 // su condición: sin estudio de seguridad aprobado no se carga, y sin remesas
@@ -888,7 +889,17 @@ function advancesByCarrier(userId = null) {
   //
   // Una fila por transportadora y moneda. La fila dice su moneda, así que quien
   // cobra ve «USD 1.000» y «COP 1.000» en vez de «2.000».
-  const today = new Date();
+  // ─── GOS-195 · LA ANTIGÜEDAD, CON EL MISMO ANCLAJE EN LOS DOS LADOS ──────
+  //
+  // Era `new Date()` —un INSTANTE— restado de la medianoche UTC del día del
+  // desembolso. Mezclar un instante con una medianoche da una antigüedad que se
+  // corre un día cerca del borde, y lo que decide es en qué tramo de mora cae
+  // el anticipo: 30 días o 60.
+  //
+  // `fecha.diasEntre` ancla los DOS lados al mediodía UTC, que es lo que
+  // mantiene la cuenta estable en cualquier zona del continente. El motivo
+  // largo está en `utils/fechaLocal.js`.
+  const hoyLocal = fecha.hoy();
   const byCarrier = new Map();
   for (const r of rows) {
     const nombre = r.carrier_name || "Sin transportadora";
@@ -917,7 +928,7 @@ function advancesByCarrier(userId = null) {
     slot.settled_total = round(slot.settled_total + r.settled);
     slot.balance = round(slot.balance + pending);
     if (pending > 0 && r.disbursed_at) {
-      const days = Math.floor((today - new Date(`${String(r.disbursed_at).slice(0, 10)}T00:00:00Z`)) / 86400000);
+      const days = fecha.diasEntre(r.disbursed_at, hoyLocal) ?? 0;
       if (days > 60)      slot.overdue_60 = round(slot.overdue_60 + pending);
       else if (days > 30) slot.overdue_30 = round(slot.overdue_30 + pending);
     }

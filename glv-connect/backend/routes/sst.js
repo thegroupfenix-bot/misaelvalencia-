@@ -843,7 +843,7 @@ router.post("/activities/:id/execute", requirePerm(M, "EDITAR"), (req, res) => {
   // anual, al comienzo de este manejador (GOS-159).
   db.prepare(`UPDATE sst_plan_activities SET status = 'EJECUTADA', evidence_ref = ?,
     executed_date = ?, note = ? WHERE id = ?`).run(evidence_ref,
-    executed_date || new Date().toISOString().slice(0, 10), note ?? null, a.id);
+    executed_date || fechaLocal.hoy(), note ?? null, a.id);   // GOS-195
   audit(req, "SST_ACTIVITY_EXECUTE", "sst_plan_activity", a.id, { evidence_ref });
   return ok(res, { progress: sst.planProgress(
     // ALCANCE COMPROBADO ARRIBA: mismo `a.id` ya acotado por su plan.

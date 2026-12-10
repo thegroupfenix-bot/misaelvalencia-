@@ -146,7 +146,7 @@ function computeIndicators({ period, workers }, user = null) {
 //
 // Preferí esto a subir el trinquete de deuda heredada. Es la cuarta vez que me
 // niego a subirlo, y la cuarta vez el arreglo salió más corto que el argumento.
-function planProgress(planId, asOf = new Date().toISOString().slice(0, 10), user = null) {
+function planProgress(planId, asOf = fecha.hoy(), user = null) {
   const f = tenant.filterFor(user, { alias: "p" });
   if (!f.ok) return { total: 0, programadas: 0, ejecutadas: 0, avance_pct: null, sin_evidencia: 0 };
   const acts = db.prepare(`SELECT a.* FROM sst_plan_activities a

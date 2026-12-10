@@ -2,6 +2,7 @@
 // Tarifario portuario — tarifas, escalones y liquidaciones.
 
 const express = require("express");
+const fechaLocal = require("../utils/fechaLocal");
 const router  = express.Router();
 const db      = require("../db/database");
 const { authenticate } = require("../middleware/auth");
@@ -142,7 +143,10 @@ router.get("/", requirePerm(M, "VER"), (req, res) => {
   const p = [];
   if (status) { q += " AND status = ?"; p.push(status); }
   q += " ORDER BY valid_from DESC, id DESC";
-  const today = new Date().toISOString().slice(0, 10);
+  // GOS-195 · El día de la operación: `expired` decide si una tarifa se
+  // muestra como vencida, y con el reloj de UTC una que vence hoy aparecía
+  // vencida cinco horas antes de estarlo.
+  const today = fechaLocal.hoy();
   const tariffs = db.prepare(q).all(...p).map(t => ({
     ...t,
     expired: !!(t.valid_until && t.valid_until < today),

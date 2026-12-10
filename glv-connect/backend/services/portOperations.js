@@ -4,6 +4,7 @@
 const db = require("../db/database");
 const consecutivo = require("./consecutivo");
 const cifras = require("../utils/cifras");
+const fecha = require("../utils/fechaLocal");
 // GOS-70 · El alcance por empresa. Las cuatro tablas de operación portuaria
 // tienen columna propia desde `db/schema/portTenancy.js`.
 const tenant = require("./tenantScope");
@@ -228,7 +229,16 @@ function scaleCertValid(scaleId) {
   if (!scaleId) return null;
   const s = db.prepare("SELECT next_verification FROM port_scales WHERE id = ?").get(scaleId);
   if (!s?.next_verification) return null;
-  return s.next_verification >= new Date().toISOString().slice(0, 10) ? 1 : 0;
+  // ─── GOS-195 · EL DÍA SALE DE LA OPERACIÓN ───────────────────────────────
+  //
+  // Era `new Date().toISOString()`, que es UTC: entre las 19:00 y la medianoche
+  // de Bogotá eso ya es mañana, así que una báscula cuya verificación vence HOY
+  // se leía como vencida cinco horas antes de que lo esté.
+  //
+  // Lo que decide esta función es si un pesaje se hizo en una báscula con
+  // certificación vigente, o sea si el peso que respalda un despacho vale ante
+  // alguien. Un día de diferencia acá no es estético.
+  return s.next_verification >= fecha.hoy() ? 1 : 0;
 }
 
 function openTicket({ visitId, scaleId, operationKind, weighType, weightKg, operatorId,
