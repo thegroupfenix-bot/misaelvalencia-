@@ -32,6 +32,7 @@ import PreviaDeFactura from "./PreviaDeFactura.jsx";
 import Gobernanza from "./Gobernanza.jsx";
 import LegalizarAnticipo from "./LegalizarAnticipo.jsx";
 import RastroDelViaje from "./RastroDelViaje.jsx";
+import Indicadores from "./Indicadores.jsx";
 import PlanDelRecorrido, { Corredores } from "./PlanDelRecorrido.jsx";
 import VersionesDeDocumento from "./VersionesDeDocumento.jsx";
 import { Credenciales } from "./Credenciales.jsx";
@@ -1604,8 +1605,14 @@ export function ManagementPanel({ user }) {
         </div>
       </Card>
 
+      {/* GOS-209 · La pantalla de indicadores. La lista de abajo mostraba el
+          catálogo —código, meta, periodicidad— y los doce indicadores sembrados
+          NO SE PODÍAN MEDIR: `POST /indicators/:id/record` no tenía pantalla, y
+          ninguna consulta devolvía los valores. */}
+      <Indicadores />
+
       <Card>
-        <strong>Indicadores</strong>
+        <strong>Indicadores · catálogo</strong>
         <div style={{ marginTop: 10 }}>
           <Lista filas={indic.datos?.indicators ?? []}
             /* GOS-137 · `periodicity` y no `frequency`: la columna de la base se

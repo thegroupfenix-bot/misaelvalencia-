@@ -345,9 +345,10 @@ const SIN_PANTALLA = [
   // salía como CUMPLIDA sin una sola pregunta contestada, y no había forma de
   // generar la lista.
 
-  // Registra la medición de un indicador del sistema de gestión. Sin esto el
-  // indicador existe con su meta y nunca tiene un valor con el que compararse.
-  "POST /management/indicators/:id/record",
+  // GOS-209 cerró `POST /management/indicators/:id/record`. Doce indicadores
+  // sembrados y ninguno medible: tercer ciclo seguido del mismo patrón —un
+  // endpoint de escritura sin la lectura que lo acompaña—, así que el ciclo
+  // trajo también la historia del indicador y su última medición.
 
   // GOS-207 cerró los dos de la factura electrónica. El de numeración propia
   // tiene su botón CONDICIONADO al modo `PROPIA`: con la numeración en

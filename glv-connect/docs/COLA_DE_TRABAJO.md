@@ -4247,3 +4247,59 @@ hubo que meter una segunda persona, igual que en la operación real. El rechazo
 del sistema me enseñó la regla.
 
 Quedan **siete** huecos de pantalla.
+
+---
+
+## GOS-209 · Doce indicadores sembrados y ninguno medible
+
+`POST /management/indicators/:id/record` existía sin pantalla, y la pantalla no
+se podía construir: la consulta del catálogo devolvía código, nombre, meta y
+periodicidad, y **ninguna devolvía los valores**. Un indicador con su meta y sin
+un valor con el que compararse no indica nada, y desde la pantalla no había forma
+de saber a cuáles les falta.
+
+**Tercer ciclo seguido con el mismo patrón** —la factura sin su XML, la orden sin
+lo pendiente, el indicador sin sus valores—. Ya no es una coincidencia: **cuando
+este sistema dejó un endpoint de escritura sin pantalla, muy a menudo también le
+falta la lectura**, y por eso el hueco sobrevivió. Lo anoto como regla de
+búsqueda: al cerrar uno de los que quedan, mirar primero si hay de dónde leer.
+
+### Cuatro decisiones
+
+**«Sin medir» no es «en cero»**, y la tira de arriba cuenta cuántos están sin
+medir porque es lo primero que mira una auditoría de certificación.
+
+**Si cumple la meta lo dice el servidor**, con la dirección del indicador: en
+unos «mejor» es más alto y en otros más bajo. Una pantalla que lo decida por su
+cuenta se equivoca en la mitad de los casos — hay prueba con los dos sentidos y
+el mismo número.
+
+**La última medición es la del período más reciente**, no la que se escribió de
+último: nada obliga a medir en orden y un cierre atrasado se registra después del
+siguiente. Hay prueba que los escribe desordenados.
+
+**Medir el mismo período reemplaza**, y la pantalla lo advierte antes de guardar:
+el mismo período no puede tener dos resultados distintos.
+
+### Mi defecto: una afirmación tautológica, cazada al releer
+
+Escribí `assert.equal(v.recorded_name, JEFE.name ?? v.recorded_name)`. Si
+`JEFE.name` fuera indefinido, eso **compara el campo contra sí mismo**: verde
+para siempre, midiendo nada. Es el defecto del `?? 0` del saldo del anticipo
+cometido otra vez, y esta vez lo atrapé **releyendo antes de empujar** en vez de
+que lo atrapara otra detectora. Ahora lee el nombre de la base y afirma primero
+que el arnés lo sembró.
+
+Y un descuido mío de máquina: un comando suelto sin `DB_PATH` creó una base de
+**66 MB** en el repositorio. Está ignorada por git, así que no habría llegado al
+commit, pero el disco de esta sesión es una cuota fija. Borrada.
+
+### Una pregunta nueva, la 23
+
+`mg_indicators` y `mg_indicator_values` **no tienen columna de empresa**: hay una
+sola medición por indicador y período para todo el grupo. Si las tres empresas
+comparten un sistema de gestión certificado, es correcto. Si cada una tiene el
+suyo, falta la columna — y entonces la cobertura de capacitación, la conformidad
+y el resto se están promediando entre empresas distintas. No lo asumo.
+
+Quedan **seis** huecos de pantalla.

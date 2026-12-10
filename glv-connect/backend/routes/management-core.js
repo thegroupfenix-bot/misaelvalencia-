@@ -262,9 +262,57 @@ router.post("/findings/:id/close", requirePerm(M, "APROBAR"), guard((req, res) =
 }));
 
 // ─── Indicadores ─────────────────────────────────────────────────────────────
+//
+// GOS-209 · EL INDICADOR TRAE SU ÚLTIMA MEDICIÓN, y antes no.
+//
+// `POST /indicators/:id/record` existía sin pantalla, y la pantalla no se podía
+// construir: esta consulta devolvía el catálogo —código, nombre, meta,
+// periodicidad— y NINGUNA devolvía los valores. Un indicador con su meta y sin
+// un valor con el que compararse es un indicador que no indica nada, y desde la
+// pantalla no había forma de saber a cuáles les falta.
+//
+// Es el mismo patrón de GOS-207 y GOS-208: un endpoint de escritura sin la
+// lectura que lo acompaña.
 router.get("/indicators", requirePerm(M, "VER"), guard((req, res) => {
-  res.json({ ok: true, indicators: db.prepare(
-    "SELECT * FROM mg_indicators ORDER BY code").all() });
+  const indicadores = db.prepare(
+    "SELECT * FROM mg_indicators ORDER BY code").all();
+  // La última medición de cada uno, en una sola consulta por indicador. El
+  // `MAX(period)` ordena por texto, y eso es correcto porque el período se
+  // guarda como AAAA-MM o AAAA: la comparación de cadenas y la de fechas dan
+  // el mismo orden en ese formato.
+  const ultima = db.prepare(`SELECT period, numerator, denominator, result,
+      recorded_at FROM mg_indicator_values
+     WHERE indicator_id = ? ORDER BY period DESC LIMIT 1`);
+
+  res.json({ ok: true, indicators: indicadores.map(i => {
+    const v = ultima.get(i.id) || null;
+    return { ...i, ultima: v,
+      // Si cumple la meta lo dice el servidor, con la dirección del indicador:
+      // en unos «mejor» es más alto y en otros más bajo, y una pantalla que lo
+      // decida por su cuenta se equivoca en la mitad de los casos.
+      cumple: v == null || i.target == null ? null
+        : (i.direction === "MAYOR_MEJOR" ? v.result >= i.target
+                                         : v.result <= i.target),
+      // Un indicador sin una sola medición NO es un indicador en cero: es uno
+      // que nunca se midió, y la diferencia es la que hace que alguien lo mida.
+      sin_medir: v == null };
+  }) });
+}));
+
+// GOS-209 · La historia del indicador. La auditoría de certificación no
+// pregunta por el último valor: pregunta por la tendencia, y pide poder rehacer
+// el cálculo —por eso se guardan numerador y denominador, no solo el
+// resultado—.
+router.get("/indicators/:id(\\d+)/values", requirePerm(M, "VER"), guard((req, res) => {
+  const ind = db.prepare("SELECT * FROM mg_indicators WHERE id = ?")
+    .get(Number(req.params.id));
+  if (!ind) return res.status(404).json({ ok: false, error: "INDICATOR_NOT_FOUND" });
+  const valores = db.prepare(`SELECT v.*, u.name AS recorded_name
+      FROM mg_indicator_values v LEFT JOIN users u ON u.id = v.recorded_by
+     WHERE v.indicator_id = ? ORDER BY v.period DESC LIMIT 60`)
+    .all(ind.id);
+  res.json({ ok: true, indicator: ind, values: valores,
+    sin_medir: valores.length === 0 });
 }));
 
 router.post("/indicators/:id/record", requirePerm(M, "CREAR"), guard((req, res) => {
