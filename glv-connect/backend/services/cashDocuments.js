@@ -876,10 +876,73 @@ function transicionar({ documentId, to, detail, alcance }, userId = null) {
     }
   }
 
+  // ─── GOS-189 · MEDIO MILLÓN QUE APARECÍA DE LA NADA ───────────────────────
+  //
+  // MEDIDO, con un fondo de 2.000.000 y un gasto de 500.000:
+  //
+  //   crear            saldo 1.500.000   (se descontó)
+  //   rechazar         saldo 2.000.000   (`rechazar` lo devuelve al fondo)
+  //   volver a BORRADOR saldo 2.000.000  ← el documento está VIVO otra vez
+  //   anular           saldo 2.500.000   ← y `anular` lo devuelve OTRA VEZ
+  //
+  // El fondo terminaba con medio millón más del que tenía, con cuatro pasos
+  // que el sistema permite y que la máquina de estados declara explícitamente
+  // —el comentario de `RECHAZADO: ["BORRADOR"]` dice «se corrige y se
+  // reenvía»—.
+  //
+  // LA CAUSA NO ES UN DELTA QUE FALTA, ES UN INVARIANTE ROTO
+  //
+  // `ESTADOS_VIVOS` codifica una afirmación: «vivo quiere decir descontado».
+  // Toda la aritmética del fondo se apoya en ella —`anular` devuelve solo si el
+  // estado era vivo, y el saldo calculado suma solo los vivos—. La transición
+  // RECHAZADO → BORRADOR devolvía el documento a un estado vivo SIN volver a
+  // descontar, y ahí el invariante dejaba de ser cierto: a partir de ese
+  // momento los dos números del fondo —el guardado y el calculado— discrepan, y
+  // cualquier paso siguiente aplica la aritmética sobre una premisa falsa.
+  //
+  // Por eso el arreglo es volver a descontar, y no quitarle el crédito a
+  // `anular`: lo segundo taparía este camino y dejaría el invariante roto para
+  // el siguiente.
+  //
+  // El sistema YA tenía la conciliación que detecta la deriva —compara el saldo
+  // guardado con la suma de los movimientos y dice «alguno se aplicó dos veces
+  // o se perdió»— y nada la corría. Un detector que nadie mira no evita nada.
+  //
+  // NO SE BLOQUEA POR SALDO. El almuerzo ya se compró: negarse a volver a
+  // borrador por saldo insuficiente dejaría el gasto atrapado en RECHAZADO sin
+  // forma de corregirlo. Se descuenta y se avisa si el fondo queda en rojo.
+  let avisoSaldo = null;
+  const vuelveAEstarVivo = d.state === "RECHAZADO" && to === "BORRADOR";
+  if (vuelveAEstarVivo && d.fund_id && d.direction === "SALIDA") {
+    const antes = db.prepare(
+      `SELECT balance, currency, fund_code FROM cj_funds WHERE id = ?`).get(d.fund_id);
+    const queda = M.toDecimal(M.sub(M.fromDecimal(antes.balance, antes.currency),
+                                    M.fromDecimal(d.amount, antes.currency)));
+    if (queda < 0) {
+      avisoSaldo = `El fondo ${antes.fund_code} queda en ${queda}: el gasto ` +
+                   `volvió a descontarse porque vuelve a estar vivo, y el ` +
+                   `dinero ya había salido en campo. Hay que reponer el fondo.`;
+    }
+  }
+
   db.prepare(`UPDATE cj_documents SET state = ?, updated_at = datetime('now')
     WHERE id = ? AND organization_id IS ?`).run(to, documentId, d.organization_id);
+
+  // El descuento va DENTRO de la misma transacción que el cambio de estado, por
+  // lo mismo que en el alta: fuera de ella, un fallo entre los dos deja un
+  // documento vivo que no se descontó, que es exactamente el defecto que esto
+  // cierra.
+  if (vuelveAEstarVivo && d.fund_id && d.direction === "SALIDA") {
+    db.prepare(`UPDATE cj_funds SET balance = balance - ?
+      WHERE id = ? AND (? = 1 OR organization_id IS ?)`)
+      .run(d.amount, d.fund_id, alcance?.crossOrg ? 1 : 0,
+           alcance?.organizationId ?? null);
+  }
   evento(documentId, "TRANSICION", d.state, to, detail ?? null, userId, d.organization_id);
-  return { ok: true, id: documentId, from: d.state, to };
+  return { ok: true, id: documentId, from: d.state, to,
+           ...(vuelveAEstarVivo && d.fund_id && d.direction === "SALIDA"
+               ? { descontado_de_nuevo: d.amount } : {}),
+           ...(avisoSaldo ? { aviso: avisoSaldo } : {}) };
 }
 
 function anular({ documentId, reason, alcance }, userId = null) {

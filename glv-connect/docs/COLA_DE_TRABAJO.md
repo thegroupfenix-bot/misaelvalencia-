@@ -3033,3 +3033,76 @@ Crear el proveedor desde esta pantalla. `POST /suppliers` ya acepta
 `application_id` y el alta tiene su propia pantalla con sus reglas —tipo,
 activación, régimen—; duplicar ese formulario acá sería la segunda copia de un
 alta.
+
+---
+
+## GOS-189 · Medio millón de pesos que aparecía de la nada en la caja menor
+
+Defecto de integridad financiera, que es la prioridad uno de la orden de
+trabajo. Lo encontré buscando **estados de los que un documento no puede salir**,
+y lo que apareció fue otra cosa y peor.
+
+**Medido**, con un fondo de 2.000.000 y un gasto de 500.000:
+
+| paso | saldo |
+|---|---|
+| crear el gasto | 1.500.000 — se descontó |
+| rechazarlo | 2.000.000 — `rechazar` lo devuelve al fondo |
+| volver a BORRADOR para corregirlo | 2.000.000 — **el documento está vivo otra vez** |
+| anularlo | **2.500.000** — y `anular` lo devuelve otra vez |
+
+El fondo terminaba con **medio millón más del que tenía**, con cuatro pasos que
+el sistema permite y que la máquina de estados declara explícitamente: el
+comentario de `RECHAZADO: ["BORRADOR"]` dice «se corrige y se reenvía».
+
+### La causa no era un delta que falta: era un invariante roto
+
+`ESTADOS_VIVOS` codifica una afirmación — **vivo quiere decir descontado** — y
+toda la aritmética del fondo se apoya en ella: `anular` devuelve solo si el
+estado era vivo, y el saldo calculado suma solo los vivos. La transición
+RECHAZADO → BORRADOR devolvía el documento a un estado vivo **sin volver a
+descontar**, y desde ese momento los dos números del fondo discrepaban y
+cualquier paso siguiente operaba sobre una premisa falsa.
+
+Por eso el arreglo es **volver a descontar**, y no quitarle el crédito a
+`anular`: lo segundo taparía este camino y dejaría el invariante roto para el
+siguiente. Es la diferencia entre cerrar un caso y cerrar la clase.
+
+**No bloquea por saldo.** El almuerzo ya se compró: negarse a volver a borrador
+por saldo insuficiente dejaría el gasto atrapado en RECHAZADO sin forma de
+corregirlo. Se descuenta, el fondo puede quedar en rojo, y el aviso dice que hay
+que reponerlo. Esconder el rojo haría que la próxima compra en campo falle sin
+que nadie entienda por qué.
+
+### Lo que el sistema ya tenía, y por qué no sirvió
+
+`verificarFondo` compara el saldo guardado con la suma de los movimientos vivos
+y dice, con esas palabras, «alguno se aplicó dos veces o se perdió». Existía,
+estaba bien escrita, y **nada la corría**. Un detector que nadie mira no evita
+nada — así que ahora se usa como aserción en la prueba, que es la forma de que
+sí mire.
+
+### Lo que la prueba cubre, más allá del caso
+
+- Dos rondas del ciclo: **un delta mal puesto suele cuadrar en la primera vuelta
+  y desviarse en la segunda.**
+- El fondo corto: avisa y no bloquea.
+- Una **ENTRADA** —una reposición del fondo— **no** se descuenta al volver a
+  borrador: el arreglo mira la dirección del documento, no solo que vuelva a
+  estar vivo. Sin esa prueba, una reposición corregida restaría en vez de sumar.
+
+Medido en la otra dirección: repuesto el defecto, cuatro de cinco pruebas en
+rojo.
+
+### Mi defecto del ciclo
+
+Llamé `conciliarFondo` a una función que se llama `verificarFondo`. Reventó al
+primer intento con el nombre exacto, que es la forma barata de este error — van
+tres nombres escritos de memoria en los últimos tres ciclos, y los tres los
+corrigió la máquina en segundos.
+
+Y una nota sobre el método: mi sonda inicial pasó los argumentos como los nombra
+la ruta —`doc_type`, `fund_id`— cuando el servicio los recibe en camello. La
+sonda respondió «tipo inválido» y por un momento pareció que el sistema estaba
+bien. Una medición que falla por el arnés se lee igual que una medición que sale
+limpia, y esa es la trampa: hay que leer el error, no solo el resultado.
