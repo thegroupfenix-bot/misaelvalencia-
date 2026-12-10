@@ -3354,3 +3354,49 @@ que ahora deja rastro y nombra lo que queda colgando.
 El **costeo de agro** ya rechazaba la cantidad ambigua. Lo afirmé igual, porque
 el conteo dice qué archivo usa la guarda y no en qué campo: un conteo por
 archivo no distingue «la usa donde importa» de «la usa en otro lado».
+
+---
+
+## GOS-194 · La cantidad de la que cuelga toda la operación
+
+Cierra el último módulo con el defecto de números ambiguos: el alta de la
+operación en la columna vertebral.
+
+El defecto 38 de la auditoría ya había cerrado ahí la cantidad **negativa** y la
+de **cero**. Faltaba la tercera, que es **la peor de las tres porque no se ve**:
+`Number("1.500")` es 1,5, así que una operación de mil quinientas toneladas se
+abría con una y media, **pasaba las dos validaciones que ya estaban** —es finita
+y es mayor que cero— y de esa cantidad cuelga toda la columna vertebral: etapas,
+documentos, costeo y tableros, todos coherentes con la milésima parte de la
+carga.
+
+Una cantidad negativa se nota en el primer tablero. Ésta no se nota en ninguno,
+porque cuadra consigo misma.
+
+**Y las dos validaciones viejas quedaron con sus códigos**, afirmados en la
+prueba. Es la lección de GOS-193 aplicada antes de que la suite tuviera que
+marcármela: ensanchar una guarda no renombra lo que ya funcionaba.
+
+### Dos candidatos del conteo que NO eran defecto
+
+Esto queda escrito para que el próximo no los vuelva a abrir, y es la mitad del
+valor del ciclo:
+
+- **Remisiones** lee la cantidad con `Number`, pero de una **fila de la base**,
+  no del cuerpo de la petición. Una columna REAL de SQLite ya es un número: no
+  pasa por la forma «1.500» nunca. **El conteo por archivo no distingue de dónde
+  viene el dato.**
+- **Exportación de carne** no recibe cantidades del cuerpo: su cálculo es de
+  requisitos y certificados, no de tonelaje.
+
+Las dos quedan con prueba, porque una afirmación de que algo NO es defecto
+necesita respaldo igual que una de que sí lo es.
+
+### El cierre del frente
+
+Catorce módulos reciben cantidades del cuerpo. Ahora los que las leen sin la
+guarda compartida son **cero**: nueve la tenían, tres eran falsos candidatos
+—remisiones, carne y el costeo de agro, que ya estaba cubierto— y dos se
+cerraron: la liquidación portuaria en GOS-193 y ésta.
+
+Medido en la otra dirección: desactivada la guarda, la prueba vuelve a rojo.

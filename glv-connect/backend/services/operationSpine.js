@@ -12,6 +12,7 @@ const { esSuperusuario } = require("./superusuario");
 const consecutivo = require("./consecutivo");
 const ts = require("./tenantScope");
 const fecha = require("../utils/fechaLocal");
+const cifras = require("../utils/cifras");
 
 const STAGES = ["CLIENTE_KYC", "COTIZACION", "CONTRATO", "COMPRA",
                 "LOGISTICA", "ENTREGA", "COSTOS", "CIERRE"];
@@ -206,6 +207,24 @@ function open({ operationKind = "IMPORTACION", clientName, product, quantity, uo
   // el tonelaje definitivo— y eso se conserva: lo que no puede es venir y ser
   // imposible.
   if (quantity !== undefined && quantity !== null && quantity !== "") {
+    // ─── GOS-194 · Y TAMPOCO SE MIRABA LA AMBIGÜEDAD ────────────────────────
+    //
+    // El defecto 38 cerró la cantidad negativa y la de cero. Faltaba la que es
+    // peor de las tres porque NO se ve: `Number("1.500")` es 1,5, así que una
+    // operación de mil quinientas toneladas se abría con una y media, pasaba
+    // las dos validaciones de arriba —es finita y es mayor que cero— y de ahí
+    // cuelga toda la columna vertebral: etapas, documentos, costeo y tableros,
+    // todos coherentes con la milésima parte de la carga.
+    //
+    // Una cantidad negativa se nota en el primer tablero. Ésta no se nota en
+    // ninguno, porque cuadra consigo misma.
+    if (cifras.numeroAmbiguo(quantity)) {
+      return { ok: false, error: "QUANTITY_AMBIGUOUS", value: String(quantity),
+               detail: `"${quantity}" se puede leer de dos maneras —mil ` +
+                       `quinientas o una y media— y de esta cantidad cuelga ` +
+                       `toda la operación. Escríbala sin separador de miles y ` +
+                       `con punto decimal: 1500 o 1500.5.` };
+    }
     const q = Number(quantity);
     if (!Number.isFinite(q)) {
       return { ok: false, error: "QUANTITY_NOT_A_NUMBER", value: quantity,

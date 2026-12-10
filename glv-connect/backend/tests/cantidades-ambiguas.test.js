@@ -168,6 +168,67 @@ test("MI defecto de GOS-187: las cabezas de la bitácora", () => {
   assert.equal(bueno.ok, true, JSON.stringify(bueno));
 });
 
+test("la columna vertebral de la operación: mil quinientas no es una y media", async () => {
+  // GOS-194 · El defecto 38 cerró la cantidad NEGATIVA y la de CERO en el alta
+  // de la operación. Faltaba la que es peor de las tres porque no se ve: pasa
+  // las dos validaciones que ya estaban —es finita y es mayor que cero— y de
+  // esa cantidad cuelga toda la columna vertebral: etapas, documentos, costeo y
+  // tableros, todos coherentes con la milésima parte de la carga.
+  const t = { token: JEFE.token };
+
+  const r = await call("POST", "/operations-spine", { ...t, body: {
+    client_name: "Comercializadora del Caribe SAS", operation_kind: "IMPORTACION",
+    product: "Urea granulada", quantity: "1.500", unit: "TM" } });
+
+  assert.equal(r.status, 400, JSON.stringify(r.body));
+  assert.equal(r.body.error, "QUANTITY_AMBIGUOUS");
+  assert.ok(/cuelga/i.test(r.body.detail),
+    `el rechazo dice que de esa cantidad cuelga la operación entera: ` +
+    `"${r.body.detail}"`);
+
+  // Y las dos validaciones viejas siguen con SUS códigos: ensanchar la guarda
+  // no renombra lo que ya funcionaba. Es la lección de GOS-193, aplicada antes
+  // de que la suite tuviera que marcármela.
+  const cero = await call("POST", "/operations-spine", { ...t, body: {
+    client_name: "Cliente", operation_kind: "IMPORTACION", product: "Urea",
+    quantity: 0, unit: "TM" } });
+  assert.equal(cero.body.error, "QUANTITY_NOT_POSITIVE", JSON.stringify(cero.body));
+
+  const texto = await call("POST", "/operations-spine", { ...t, body: {
+    client_name: "Cliente", operation_kind: "IMPORTACION", product: "Urea",
+    quantity: "abc", unit: "TM" } });
+  assert.equal(texto.body.error, "QUANTITY_NOT_A_NUMBER", JSON.stringify(texto.body));
+
+  // Y una cantidad legítima con decimales entra.
+  const buena = await call("POST", "/operations-spine", { ...t, body: {
+    client_name: "Comercializadora del Caribe SAS", operation_kind: "IMPORTACION",
+    product: "Urea granulada", quantity: "1500.5", unit: "TM" } });
+  assert.equal(buena.status, 200, JSON.stringify(buena.body));
+});
+
+test("lo que revisé y NO era defecto", () => {
+  // Esto no prueba un arreglo: prueba que dos candidatos del conteo eran
+  // falsos, y queda escrito para que el próximo no los vuelva a abrir.
+  //
+  // `remissions` lee `Number(d.net_kg)` donde `d` es una FILA DE LA BASE, no el
+  // cuerpo de la petición. Una columna REAL de SQLite ya es un número: no pasa
+  // por la forma «1.500» nunca. El conteo por archivo no distingue de dónde
+  // viene el dato.
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const rem = fs.readFileSync(path.join(__dirname, "..", "services",
+    "remissions.js"), "utf8");
+  assert.ok(/function cantidadQueViaja\(d\)/.test(rem),
+    "la cantidad de la remisión sale del despacho guardado, no del cuerpo");
+
+  // `meatExport` no recibe cantidades del cuerpo: su cálculo es de requisitos
+  // y certificados, no de tonelaje.
+  const meat = fs.readFileSync(path.join(__dirname, "..", "services",
+    "meatExport.js"), "utf8");
+  assert.ok(!/Number\(b\.(quantity|qty|weight)/.test(meat),
+    "exportación de carne no lee cantidades del cuerpo");
+});
+
 test("el costeo de agro ya estaba cubierto, y se afirma", async () => {
   // Esto NO se arregló en este ciclo: ya estaba. Se afirma porque el conteo
   // decía que `entityCreate` usa la guarda y había que comprobar que la usa
