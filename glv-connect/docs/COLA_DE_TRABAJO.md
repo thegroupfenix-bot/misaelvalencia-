@@ -1941,3 +1941,15 @@ migración, y mezclarlo habría dejado dos cosas a medias en vez de una cerrada.
 Mientras no la tenga: **si alguien quita el `VISIT_REQUIRED`, la fuga vuelve y
 la detectora no lo va a notar**, porque la consulta seguirá teniendo su JOIN.
 Eso es lo que hace falta escribir acá y no en un comentario del código.
+
+### CERRADO en GOS-162
+
+`dispatch_sheets` y `exit_passes` tienen su propia `organization_id`, rellenada
+desde la visita para lo que ya existía y registrada en `ORG_SCOPED` para que las
+detectoras las vigilen. El alcance ya no depende de que la ruta exija la visita,
+y hay prueba de lo contrario de antes: se le quita la visita a una planilla y su
+dueña la sigue viendo —con el JOIN de GOS-161 habría desaparecido para todos—.
+
+`exit_passes` entró junto con ella aunque no tenía fuga: es la hija hermana de
+la misma visita y con la misma forma, y dejar una con columna y la otra sin ella
+es la media regla que este sistema ya pagó muchas veces.

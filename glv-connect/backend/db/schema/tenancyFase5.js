@@ -266,6 +266,47 @@ const TABLAS = [
   // Por eso el origen es `created_by` con caída a la empresa fundadora, que es
   // Colombia.
   "fe_resolutions",
+
+  // ─── GOS-162 · Las dos hijas de la visita del camión ──────────────────────
+  //
+  // POR QUÉ ENTRAN AHORA Y NO EN LA FASE 5
+  //
+  // En GOS-161 cerré una fuga de `dispatch_sheets` acotándola por la visita del
+  // camión, y dejé escrito en la cola lo que eso NO arreglaba: el alcance
+  // quedaba dependiendo de una validación de ruta —`VISIT_REQUIRED`— y no de la
+  // forma de los datos. Las tres llaves foráneas de la tabla son NULABLES en el
+  // esquema, así que una planilla sin visita no tendría empresa por ningún
+  // lado, y el día que alguien quite esa validación la fuga vuelve sin que
+  // ninguna detectora lo note, porque la consulta seguiría teniendo su JOIN.
+  //
+  // Con la columna propia, el alcance deja de depender de que una ruta valide.
+  //
+  // `exit_passes` entra junto con ella: es la hija hermana de la misma visita y
+  // tiene exactamente la misma forma. Dejar una con columna y la otra sin ella
+  // sería volver a la media regla que este sistema ya pagó muchas veces.
+  //
+  // EL ORDEN DE LOS ORÍGENES, Y POR QUÉ ESTAS DOS VAN AL FINAL DE LA LISTA
+  //
+  // `truck_visits` se rellena al comienzo de esta misma lista, así que cuando
+  // le toca a estas dos su padre ya está completo. Moverlas por encima de él
+  // las dejaría enteras en la empresa fundadora sin que nada fallara.
+  //
+  // Los orígenes se prueban en orden: la visita primero, porque es la única
+  // llave que la ruta exige hoy; después la orden de cargue y el tiquete, que
+  // son nulables pero existen en filas viejas; y de último quién la emitió, que
+  // es un id de usuario y no un nombre —lo comprobé en el esquema antes de
+  // elegir `PORQUIEN` y no `PORNOMBRE`, que es el error que me costó cuatro
+  // tablas rellenadas en silencio en la fase 5—.
+  { tabla: "dispatch_sheets", origen: t => [
+      PORPADRE(t, "truck_visits", "visit_id"),
+      PORPADRE(t, "loading_orders", "loading_order_id"),
+      PORPADRE(t, "weight_tickets", "weight_ticket_id"),
+      PORQUIEN(t, "dispatcher_id"),
+    ] },
+  { tabla: "exit_passes", origen: t => [
+      PORPADRE(t, "truck_visits", "visit_id"),
+      PORQUIEN(t, "issued_by"),
+    ] },
 ];
 
 // Las dos formas conviven: texto para el caso de siempre, objeto cuando la

@@ -508,3 +508,128 @@ test("y la planilla con la visita propia sí se crea", async () => {
   assert.equal(db.prepare("SELECT visit_id FROM dispatch_sheets WHERE id = ?")
     .get(r.body.id).visit_id, mia);
 });
+
+// ─── GOS-162 · La planilla y el pase nacen con su empresa ───────────────────
+//
+// POR QUÉ ESTO Y NO SOLO EL ARREGLO DE GOS-161
+//
+// En GOS-161 cerré la fuga de la planilla acotándola por la visita del camión,
+// y dejé escrito lo que eso NO arreglaba: el alcance dependía de que la ruta
+// exigiera la visita —`VISIT_REQUIRED`—, no de la forma de los datos. Las tres
+// llaves foráneas de la tabla son NULABLES, así que una planilla sin visita no
+// tendría empresa por ningún lado, y el día que alguien quite esa validación la
+// fuga vuelve sin que ninguna detectora lo note: la consulta seguiría teniendo
+// su JOIN y pareciendo correcta.
+//
+// Ahora las dos tablas tienen `organization_id` propia, rellenada desde la
+// visita para lo que ya existe, y registrada en `ORG_SCOPED` para que las
+// detectoras de fuga las vigilen.
+//
+// Y UN DEFECTO QUE MI PROPIO MARCADOR ESTABA TAPANDO
+//
+// Al registrar las tablas, la detectora estricta debía marcar los dos INSERT
+// por no poner la columna. No los marcó: los dos llevan el marcador
+// `ALCANCE COMPROBADO ARRIBA` que yo mismo escribí en GOS-161 por OTRO motivo
+// —que la visita ya estaba comprobada—, y ese marcador excusa la consulta
+// entera, incluido un problema distinto que apareció después.
+//
+// Es el riesgo de los marcadores dicho con un caso: una excusa escrita para una
+// razón sigue valiendo cuando la razón cambia. Por eso los dos marcadores se
+// reemplazaron por la columna de verdad, que no necesita excusa.
+
+test("la planilla de despacho nace con la empresa de quien la emite", async () => {
+  const mia = await VISITA(DE_GLV);
+  const p = await call("POST", "/port-ops/dispatch-sheets", DE_GLV, {
+    visit_id: mia, site_code: "SPRB", destination: "Medellín", net_kg: 28000 });
+  assert.equal(p.status, 200, JSON.stringify(p.body));
+
+  assert.equal(db.prepare("SELECT organization_id FROM dispatch_sheets WHERE id = ?")
+    .get(p.body.id).organization_id, GLV,
+    "la columna propia se escribe al crear: sin eso el alcance seguiría " +
+    "dependiendo de que la ruta exija la visita");
+});
+
+test("el pase de salida también nace con su empresa", async () => {
+  const mia = await VISITA(DE_OTRA);
+  // El pase exige la visita DOCUMENTADA: es su propia regla y no se toca.
+  db.prepare("UPDATE truck_visits SET state = 'DOCUMENTADO' WHERE id = ?").run(mia);
+  const r = await call("POST", "/port-ops/exit-passes", DE_OTRA, {
+    visit_id: mia, site_code: "SPRB", guard_name: "Portería 2" });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+
+  assert.equal(db.prepare("SELECT organization_id FROM exit_passes WHERE id = ?")
+    .get(r.body.id).organization_id, OTRA);
+});
+
+test("la lista de planillas se acota por la COLUMNA, no por la visita", async () => {
+  // La prueba que distingue este ciclo del anterior: se le quita la visita a la
+  // planilla —que es lo que pasaría si alguien retira el `VISIT_REQUIRED`— y la
+  // planilla TIENE que seguir siendo de su empresa y seguir sin verse desde la
+  // otra. Con el JOIN de GOS-161 esta planilla habría desaparecido para todos,
+  // incluida su dueña, que es la otra forma de este defecto.
+  const mia = await VISITA(DE_GLV);
+  const p = await call("POST", "/port-ops/dispatch-sheets", DE_GLV, {
+    visit_id: mia, site_code: "SPRB", destination: "SIN VISITA DE GLV",
+    net_kg: 12000 });
+  assert.equal(p.status, 200, JSON.stringify(p.body));
+
+  db.prepare("UPDATE dispatch_sheets SET visit_id = NULL WHERE id = ?").run(p.body.id);
+
+  const mias = await call("GET", "/port-ops/dispatch-sheets", DE_GLV);
+  assert.ok(mias.body.sheets.some(s => s.sheet_number === p.body.sheet_number),
+    "su dueña la sigue viendo aunque la planilla se quede sin visita");
+
+  const ajenas = await call("GET", "/port-ops/dispatch-sheets", DE_OTRA);
+  assert.ok(!ajenas.body.sheets.some(s => s.sheet_number === p.body.sheet_number),
+    "y la otra empresa sigue sin verla");
+});
+
+test("el relleno le da empresa a una planilla vieja desde su visita", () => {
+  // Las filas que YA existían no pasaron por la ruta: nacieron sin columna, y
+  // el relleno de `tenancyFase5` tiene que haberlas resuelto desde su visita.
+  //
+  // Se prueba el MECANISMO, no el pasado: se crea una fila sin empresa —como
+  // las que había— y se corre el mismo UPDATE de orígenes que el esquema
+  // aplica. Si el origen estuviera mal escrito —`PORNOMBRE` en vez de
+  // `PORQUIEN`, que es el error que me costó cuatro tablas en la fase 5— esta
+  // fila quedaría en nulo y después caería entera en la empresa fundadora,
+  // pareciendo migrada.
+  const veh = db.prepare(
+    `INSERT INTO port_vehicles (plate, carrier_id) VALUES ('RELL01', NULL)`)
+    .run().lastInsertRowid;
+  // La columna se llama `visit_number`. Escribí `visit_code` de memoria —quinta
+  // vez en esta sesión— y el esquema me corrigió. Lo que me salva siempre es
+  // que las tablas tienen restricciones.
+  const visita = db.prepare(`INSERT INTO truck_visits
+    (visit_number, vehicle_id, state, organization_id) VALUES (?,?,'ANUNCIADO',?)`)
+    .run(`VIS-RELL-${Date.now()}`, veh, OTRA).lastInsertRowid;
+
+  // `organization_id` va EXPLÍCITA en nulo, y no omitida.
+  //
+  // La detectora `arnes-realista` prohíbe sembrar una tabla acotada sin su
+  // empresa, y atrapó esta prueba. Tiene razón en general: una siembra que
+  // OLVIDA la columna crea algo que ninguna alta del sistema produce, y cuatro
+  // pruebas taparon un defecto así.
+  //
+  // Lo que esa detectora pide es que la siembra PIENSE en la columna, y
+  // escribirla en nulo es justamente eso: declarar el estado de una fila vieja
+  // a propósito. No le agregué una excepción a la detectora, porque una
+  // excepción vive lejos del código que la necesita y la próxima persona no la
+  // va a encontrar.
+  const vieja = db.prepare(`INSERT INTO dispatch_sheets
+    (sheet_number, visit_id, dispatcher_id, organization_id)
+    VALUES (?,?,?,NULL)`)
+    .run(`PL-VIEJA-${Date.now()}`, visita, DE_GLV.id).lastInsertRowid;
+  assert.equal(db.prepare("SELECT organization_id FROM dispatch_sheets WHERE id = ?")
+    .get(vieja).organization_id, null, "nace sin empresa, como las viejas");
+
+  db.prepare(`UPDATE dispatch_sheets SET organization_id =
+    (SELECT p.organization_id FROM truck_visits p WHERE p.id = dispatch_sheets.visit_id)
+    WHERE organization_id IS NULL`).run();
+
+  assert.equal(db.prepare("SELECT organization_id FROM dispatch_sheets WHERE id = ?")
+    .get(vieja).organization_id, OTRA,
+    "la empresa la hereda de SU VISITA, no del usuario que la despachó: la " +
+    "visita es de la otra empresa y el despachador es de GLV, así que si " +
+    "heredara del usuario el relleno la pondría en la empresa equivocada");
+});

@@ -68,6 +68,15 @@ const ORG_SCOPED = new Set([
   "truck_visits",
   "weight_tickets",
   "warehouse_movements",
+  // GOS-162 · Las dos hijas de la visita, con columna propia desde ahora.
+  //
+  // Estaban acotadas por la visita —y la planilla no lo estaba en absoluto
+  // hasta GOS-161—, así que su alcance dependía de que la ruta exigiera la
+  // visita. Con columna propia dependen de la forma de los datos, y
+  // registrarlas acá es lo que pone a las detectoras de fuga a vigilarlas:
+  // sin el registro, la columna existiría y nadie comprobaría que se usa.
+  "dispatch_sheets",
+  "exit_passes",
   // GOS-71 · La operación que se le reporta al cliente.
   //
   // Ocho consultas la tocaban sin comprobar de qué empresa era. De ella cuelgan

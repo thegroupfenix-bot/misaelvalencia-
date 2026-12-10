@@ -447,15 +447,22 @@ router.post("/dispatch-sheets", requirePerm(M, "CREAR"), (req, res) => {
     const num = ops.nextNumber("PLANILLA", b.site_code);
     if (num.ok === false) return res.status(400).json(num);
     const number = num;
-    // ALCANCE COMPROBADO ARRIBA: la visita se comprobó acotada (GOS-161) y el
-    // tiquete también, cada uno con su filtro.
+    // GOS-162 · La empresa se ESCRIBE, y el marcador de GOS-161 se retira.
+    //
+    // Acá decía `ALCANCE COMPROBADO ARRIBA`, escrito cuando la planilla no
+    // tenía columna propia y lo único que había que comprobar era la visita.
+    // Al darle la columna, la detectora estricta debía marcar este INSERT por
+    // no ponerla —y NO lo marcó, porque ese marcador excusa la consulta
+    // entera—. Una excusa escrita para una razón sigue valiendo cuando la razón
+    // cambia: por eso se retira en vez de ajustarse.
     const info = db.prepare(`INSERT INTO dispatch_sheets
       (sheet_number, visit_id, loading_order_id, weight_ticket_id, net_kg, packages_count,
-       seals, vessel_name, bl_reference, destination, dispatcher_id, driver_signed)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(number, b.visit_id, b.loading_order_id ?? null,
+       seals, vessel_name, bl_reference, destination, dispatcher_id, driver_signed,
+       organization_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(number, b.visit_id, b.loading_order_id ?? null,
       b.weight_ticket_id ?? null, t?.net_kg ?? b.net_kg ?? null, b.packages_count ?? null,
       b.seals ?? null, b.vessel_name ?? null, b.bl_reference ?? null, b.destination ?? null,
-      req.user.id, b.driver_signed ? 1 : 0);
+      req.user.id, b.driver_signed ? 1 : 0, organizacionDe(req));
     audit(req, "DISPATCH_SHEET_CREATE", "dispatch_sheet", info.lastInsertRowid, { number });
     return ok(res, { id: info.lastInsertRowid, sheet_number: number });
   } catch (e) {
@@ -465,27 +472,21 @@ router.post("/dispatch-sheets", requirePerm(M, "CREAR"), (req, res) => {
 });
 
 router.get("/dispatch-sheets", requirePerm(M, "VER"), (req, res) => {
-  // ─── GOS-161 · Acotada por la VISITA del camión ──────────────────────────
+  // ─── GOS-162 · Acotada por su COLUMNA ────────────────────────────────────
   //
-  // Esta consulta no tenía WHERE. No es que el filtro estuviera mal: no había.
-  // Cualquiera con permiso de ver el módulo leía las planillas de las tres
-  // empresas, con su cliente, kilos, destino, buque y número de BL.
+  // GOS-161 cerró acá una fuga —esta consulta no tenía WHERE y listaba las
+  // planillas de las tres empresas— acotándola por la visita del camión. Era
+  // lo único disponible entonces, y tenía dos costos que quedaron escritos:
   //
-  // `dispatch_sheets` no tiene columna de empresa y sus tres llaves foráneas
-  // son nulables en el esquema, así que ninguna sirve sola... salvo que la
-  // ruta de creación EXIJA la visita, y la exige:
-  // `if (!b.visit_id) return bad(res, "VISIT_REQUIRED")`. Toda planilla que el
-  // sistema crea tiene visita, y `truck_visits` sí tiene la columna.
+  //   · el alcance dependía de que la ruta exigiera la visita, no de los datos;
+  //   · una planilla sin visita desaparecía para TODOS, dueña incluida, porque
+  //     el JOIN la excluía.
   //
-  // Lo comprobé antes de elegir este camino: si la visita fuera opcional,
-  // acotar por ella ESCONDERÍA las planillas sin visita a todo el mundo, y
-  // esconder un dato es peor que mostrarlo de más, porque nadie puede notar lo
-  // que no ve.
-  const f = filtro(req, "v");
+  // Con la columna propia los dos costos se van. Hay prueba de lo segundo: se
+  // le quita la visita a una planilla y su dueña la sigue viendo.
+  const f = filtro(req);
   return ok(res, { sheets: db.prepare(
-    `SELECT s.* FROM dispatch_sheets s
-       JOIN truck_visits v ON v.id = s.visit_id
-      WHERE ${f.sql} ORDER BY s.id DESC LIMIT ?`)
+    `SELECT * FROM dispatch_sheets WHERE ${f.sql} ORDER BY id DESC LIMIT ?`)
     .all(...f.params, Number(req.query.limit) || 100) });
 });
 
@@ -506,12 +507,14 @@ router.post("/exit-passes", requirePerm(M, "CREAR"), (req, res) => {
     const num = ops.nextNumber("PASE", b.site_code);
     if (num.ok === false) return res.status(400).json(num);
     const number = num;
-    // ALCANCE COMPROBADO ARRIBA: la visita se trajo acotada con el filtro. Es
-    // la ruta hermana de la planilla de despacho, y esta SÍ tenía la regla: era
-    // la planilla la que no la tenía.
+    // GOS-162 · La empresa se escribe, por lo mismo que en la planilla. La
+    // visita sigue comprobada arriba con el filtro —esta ruta SÍ tenía esa
+    // regla—, y ahora además la fila lleva su propia empresa.
     const info = db.prepare(`INSERT INTO exit_passes
-      (pass_number, visit_id, docs_verified, issued_by, guard_name) VALUES (?,?,?,?,?)`)
-      .run(number, b.visit_id, JSON.stringify(b.docs_verified || []), req.user.id, b.guard_name ?? null);
+      (pass_number, visit_id, docs_verified, issued_by, guard_name, organization_id)
+      VALUES (?,?,?,?,?,?)`)
+      .run(number, b.visit_id, JSON.stringify(b.docs_verified || []), req.user.id,
+           b.guard_name ?? null, organizacionDe(req));
     ops.transition(Number(b.visit_id), "PASE_EMITIDO", req.user.id, `Pase ${number}`);
     audit(req, "EXIT_PASS_ISSUE", "exit_pass", info.lastInsertRowid, { number });
     return ok(res, { id: info.lastInsertRowid, pass_number: number });
