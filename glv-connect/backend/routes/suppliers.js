@@ -136,6 +136,86 @@ const sp = require("../services/suppliers");
 const tenant = require("../services/tenantScope");
 const { send, guard } = require("./_helpers");
 
+// NOTA DE UBICACIÓN: este bloque va DESPUÉS del `require` de `_helpers`, y no
+// es casual. Lo escribí arriba, junto a las otras rutas de postulaciones, y el
+// módulo REVENTABA al cargarse: «Cannot access 'guard' before initialization».
+// `node --check` pasaba —la sintaxis estaba bien— y el servidor no arrancaba.
+// Comprobar la sintaxis no es comprobar la carga.
+// ─── GOS-188 · VER LO QUE EL PROVEEDOR ESCRIBIÓ ─────────────────────────────
+//
+// La postulación entra por el puente del sitio web, se guarda cifrada y CREA
+// UNA TAREA que dice «SUPPLIER REVIEW REQUIRED». O sea que el sistema le pide a
+// alguien que revise una postulación, y no había dónde revisarla: `GET
+// /applications` devuelve el resumen —empresa, país, estado— y NO el contenido,
+// así que ni con la lista a la vista se podía ver el NIT, el teléfono o la
+// dirección que el proveedor escribió. Había que volver a pedírselos.
+//
+// Esta ruta devuelve el contenido, descifrado, con la misma guarda de cifrado
+// que el puente usa al guardarlo: si el entorno no tiene cifrado configurado,
+// no se sirve dato personal.
+//
+// EL ESTADO SE DERIVA, NO SE COPIA
+//
+// `supplier_applications.status` nace en PENDING_REVIEW y nada lo mueve nunca:
+// una postulación sigue «pendiente» incluso después de que el proveedor quedó
+// creado. No le agrego un camino para moverlo —qué estados son legítimos es una
+// decisión del dueño, la pregunta 18— y en cambio la respuesta dice si YA
+// EXISTE un proveedor creado desde esta postulación, leyendo
+// `suppliers.application_id`, que es el dato de verdad.
+//
+// Dos sitios que dicen lo mismo se desincronizan, y entre una columna de estado
+// que nadie mueve y la existencia real del proveedor, el que no miente es el
+// segundo.
+router.get("/applications/:id(\\d+)", authenticate, verPostul, guard((req, res) => {
+  if (pii.bloqueaSinCifrado(res, "la postulación de proveedor")) return;
+
+  const a = db.prepare(`SELECT id, glv_code, kind, company, email, country,
+      status, received_at, last_seen_at, receipts, data
+    FROM supplier_applications WHERE id = ?`).get(Number(req.params.id));
+  if (!a) return res.status(404).json({ ok: false, error: "NO_ENCONTRADA" });
+
+  // `pii.decrypt` devuelve el valor tal cual si no tiene forma de texto
+  // cifrado, así que sirve igual para las filas guardadas sin cifrado.
+  let contenido = null, ilegible = null;
+  try {
+    contenido = JSON.parse(pii.decrypt(a.data));
+  } catch (e) {
+    // Un contenido que no se puede leer NO se esconde: se dice. Devolver la
+    // postulación sin su contenido y sin avisar haría creer que el proveedor
+    // no escribió nada.
+    ilegible = "El contenido de la postulación no se pudo leer. Puede estar " +
+               "cifrado con una llave distinta de la del entorno actual.";
+  }
+
+  // ─── EL PROVEEDOR, ACOTADO POR EMPRESA ─────────────────────────────────
+  //
+  // La detectora de fugas me lo marcó: `suppliers` está acotada y mi primera
+  // versión preguntaba sin filtro, así que quien revisa en una empresa veía el
+  // nombre y el código del proveedor que OTRA empresa del grupo creó.
+  //
+  // Y acotarlo tiene una consecuencia que conviene decir en voz alta: si la
+  // empresa de al lado ya dio de alta a este postulante, acá va a decir que
+  // todavía no hay proveedor, y alguien puede darlo de alta otra vez. Entre
+  // mostrar el proveedor de otra empresa y arriesgar un duplicado DENTRO de
+  // cada empresa, el aislamiento manda: la postulación es del grupo, el
+  // proveedor es de una empresa.
+  //
+  // Por eso la respuesta dice `ya_procesada` y no «ya existe»: la pregunta que
+  // contesta es si EN SU EMPRESA ya se procesó.
+  const fp = filtro(req, "s");
+  const proveedor = db.prepare(`SELECT s.id, s.supplier_code, s.legal_name,
+      s.activation FROM suppliers s
+    WHERE s.application_id = ? AND ${fp.sql}`).get(a.id, ...fp.params);
+
+  const { data, ...resumen } = a;
+  res.json({ ok: true, application: resumen, contenido,
+             ...(ilegible ? { ilegible } : {}),
+             // El estado REAL: existe o no existe el proveedor.
+             proveedor: proveedor || null,
+             ya_procesada: !!proveedor });
+}));
+
+
 const verProv    = requirePermOrLevel("procurement", "VER",     40);
 const crearProv  = requirePermOrLevel("procurement", "CREAR",   40);
 // Activar, suspender y rechazar NO es editar: decide si un tercero puede

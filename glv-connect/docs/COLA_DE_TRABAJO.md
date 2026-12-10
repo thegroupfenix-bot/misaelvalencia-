@@ -2961,3 +2961,75 @@ pruebas de laboratorio, los hechos del animal, los requisitos por destino y la
 aceptación del organismo certificador. **Ninguna se puede llenar sin decisiones
 suyas:** qué pruebas exige cada destino, qué organismo certifica, cómo se
 identifica cada animal.
+
+---
+
+## GOS-188 · El sistema pedía revisar una postulación y no había dónde revisarla
+
+No borré las tablas duplicadas: borrar es irreversible y el dueño no ha
+contestado. Medí en cambio el otro punto ciego que dejé escrito cuando la deuda
+de pantallas llegó a cero: **rutas de LECTURA que ninguna pantalla llama.**
+
+De 64 rutas de lectura, diez salieron sin pantalla. **Dos eran falso positivo
+mío** y conviene decirlo: el extracto contable se descarga con una ruta armada
+por plantilla —`/extracto-contable/${cual}.csv`— así que mi búsqueda literal no
+la encontraba. La pantalla existe y funciona.
+
+La que sí valía: **`GET /suppliers/applications`**.
+
+### Lo que encontré
+
+La postulación de proveedor entra por el puente del sitio web, se guarda
+cifrada, y el propio sistema **crea una tarea** que dice «SUPPLIER REVIEW
+REQUIRED». O sea que GOS le pedía a alguien revisar una postulación y no había
+dónde revisarla.
+
+Y aunque la hubiera: esa ruta devuelve el resumen —empresa, país, estado— y
+**no el contenido**. Ni con la lista a la vista se podía ver el NIT, el teléfono
+o la dirección que el proveedor escribió. **Había que volver a pedírselos
+teniendo el dato guardado.**
+
+Cerrado: una ruta de detalle que devuelve el contenido descifrado, con la misma
+guarda de cifrado que el puente usa al guardarlo, y una pantalla en compras.
+
+### El estado se DERIVA, y es lo que más importa del ciclo
+
+`supplier_applications.status` nace en `PENDING_REVIEW` y **nada lo mueve
+nunca**: la postulación sigue «pendiente» incluso después de que el proveedor
+quedó creado. No le agregué un camino para moverlo —qué estados son legítimos es
+decisión del dueño, **pregunta 18**— y en cambio la respuesta dice si ya existe
+un proveedor creado desde esta postulación, leyendo `suppliers.application_id`,
+que es el dato de verdad y que ya existía sin que nadie lo usara.
+
+Entre una columna de estado que nadie mueve y la existencia real del proveedor,
+el que no miente es el segundo. La pantalla pinta el derivado en grande y el
+`status` crudo en pequeño con la nota «esta columna no se mueve», para que la
+diferencia se vea en vez de esconderse. Hay prueba de las dos mitades: que el
+estado sigue pendiente con el proveedor creado, y que el derivado sí cambia.
+
+### Mis dos defectos, y los dos los encontró una herramienta y no yo
+
+**`node --check` pasa y el módulo revienta al cargar.** Puse la ruta nueva junto
+a las otras de postulaciones, que están ARRIBA del `require` de los ayudantes:
+«Cannot access 'guard' before initialization». La sintaxis estaba bien y el
+servidor no arrancaba. **Comprobar la sintaxis no es comprobar la carga**, y lo
+vi porque cargué el módulo a propósito en vez de confiar en el `--check`.
+
+**Otra fuga entre empresas en mi propio código**, la segunda en dos ciclos: la
+consulta del proveedor no filtraba por empresa, así que quien revisa en una
+empresa veía el nombre y el código del proveedor que otra del grupo creó. La
+marcó la detectora de aislamiento.
+
+Y acotarlo tiene una consecuencia que dejé dicha en el código y en la prueba: si
+la empresa de al lado ya dio de alta al postulante, acá va a decir que todavía
+no hay proveedor, y alguien puede darlo de alta otra vez. **Entre mostrar el
+proveedor de otra empresa y arriesgar un duplicado dentro de cada empresa, el
+aislamiento manda**: la postulación es del grupo, el proveedor es de una
+empresa. Por eso la respuesta se llama `ya_procesada` y no «ya existe».
+
+### Lo que NO hice, a propósito
+
+Crear el proveedor desde esta pantalla. `POST /suppliers` ya acepta
+`application_id` y el alta tiene su propia pantalla con sus reglas —tipo,
+activación, régimen—; duplicar ese formulario acá sería la segunda copia de un
+alta.

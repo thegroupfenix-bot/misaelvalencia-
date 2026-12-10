@@ -42,6 +42,7 @@ comportamiento razonado, así que ninguno me bloquea.
 | 15 | **¿Las tareas deben quedar separadas por empresa?** | nueva, GOS-182 | un supervisor ve las tareas de las tres |
 | 16 | **¿Rechazar un cambio de razón social exige escribir el motivo?** | nueva, GOS-185 | se puede rechazar sin motivo; la pantalla lo pide |
 | 17 | **¿Un camión con autorización sanitaria vencida puede cargar?** | nueva, GOS-187 | avisa y no bloquea |
+| 18 | **¿Una postulación de proveedor rechazada hay que marcarla, o basta con no darla de alta?** | nueva, GOS-188 | el estado nunca se mueve; la pantalla deriva el real |
 
 Las que llevan «reexplicada» son las dos que usted dijo no entender. La culpa
 era del enunciado, no suya: estaban escritas con vocabulario de permisos.

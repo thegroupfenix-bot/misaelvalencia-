@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import PostulacionesDeProveedor from "./PostulacionesDeProveedor.jsx";
 import { apiFetch as api } from "../api.js";
 
 const card = { background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 12, padding: "1.25rem" };
@@ -110,6 +111,11 @@ export default function ProcurementInventory({ user, showNotif }) {
       }
       return partes.length ? partes.join(" · ") : "—";
     }}]}/></div></div>}
+
+    {/* GOS-188 · Las postulaciones de proveedor que llegan del sitio web. El
+        sistema crea una tarea que pide revisarlas y no había dónde revisarlas,
+        ni forma de ver lo que el proveedor escribió. */}
+    <div style={{ marginTop: 20 }}><PostulacionesDeProveedor /></div>
   </div>;
 }
 function Overview({ report }) {
