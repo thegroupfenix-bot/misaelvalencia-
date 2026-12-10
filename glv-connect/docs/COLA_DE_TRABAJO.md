@@ -2098,7 +2098,7 @@ defecto de configuración. Ahora exigen el segmento de la empresa.
 ## GOS-173 · La cifra de pantallas que yo reporté estaba inflada
 
 Vengo reportando el trinquete de endpoints sin pantalla como si cada número
-fuera deuda: 50 → 42 → 38 → 34 → 30 → 27 → 24. **No lo era.** De esos 24, seis
+fuera deuda: 50 → 42 → 38 → 34 → 30 → 27 → 24. **No lo era.** De esos 24, SIETE
 **no deben tener pantalla nunca**, y seguían contados como si algún día hubiera
 que construirlas:
 
@@ -2118,8 +2118,17 @@ es texto y tiene que explicar algo —hay prueba de que un endpoint no puede est
 en las dos listas, de que los deliberados siguen sin pantalla, y de que un
 motivo de menos de 40 caracteres no pasa: «porque sí» no es un motivo—.
 
-Deuda real: **16** (24 menos los seis deliberados, menos los dos que esta
+Deuda real: **15** (24 menos los siete deliberados, menos los dos que esta
 pantalla cerró).
+
+**Y aquí me equivoqué otra vez, en el mismo sitio.** El commit de GOS-173 dice
+«seis» y «deuda real 16», y la lista que él mismo enumera tiene siete entradas:
+los tres de registro son tres, no uno. O sea que en el ciclo cuyo punto era que
+mi cuenta estaba inflada, volví a contar a mano y volví a inflarla en uno. La
+cuenta que vale es la que saca la prueba del código, no la que yo escribo en
+prosa: `SIN_PANTALLA` tiene 15 entradas y `SIN_PANTALLA_A_PROPOSITO` tiene 7.
+De aquí en adelante la cifra del informe sale de contar las listas, no de
+restar de memoria.
 
 ### Hallazgo al medir: se puede conceder un alcance que nadie consulta
 
@@ -2140,3 +2149,41 @@ rechazar un módulo fuera de la lista, o devolver también los módulos sin umbr
 para que la concesión se vea aunque no decida nada. La primera es más honesta;
 la segunda no rompe a quien ya tenga filas escritas así. Hay que mirar primero
 si existen.
+
+---
+
+## GOS-174 · La pantalla de agro, y dos respuestas que dicen «bien» sin serlo
+
+Cierra `POST /agro/price-by-presentation` y `POST /agro/check-specs`. Deuda real
+de pantallas: **13** (contadas de las listas, no restadas de memoria).
+
+Lo que vale de este ciclo no es la pantalla, son dos respuestas que ya estaban
+y que leídas de corrido engañan:
+
+**«Conforme» sin haber comparado nada.** `checkSpecs` de un producto sin
+especificación declarada devuelve `{ ok: true, conforms: true, checked: 0 }`.
+Eso se lee como un lote aprobado, y lo que pasó es que no había contra qué
+compararlo. **Hoy solo 3 de los 27 productos tienen especificación**, así que es
+el caso de la gran mayoría. Un análisis fuera de especificación es un rechazo en
+puerto: la pantalla no pinta verde con cero parámetros comparados, lo pinta como
+«no hay especificación declarada» y dice que eso no es una aprobación.
+
+**Y `SIN_DATO` no cuenta para el veredicto.** Un análisis que trae un parámetro
+de cinco vuelve «conforme», porque los que faltan salen `SIN_DATO` y no pesan.
+La pantalla cuenta cuántos quedaron sin dato y lo dice sobre el resultado.
+
+**Una presentación inservible responde 200.** Con `kg_per_unit` en 0, nulo o
+texto, el servicio devuelve `null` y `send()` lo envuelve como
+`{ ok: true, result: null }`: éxito con las manos vacías. La pantalla no se guía
+por el código de estado, mira si vino el precio. Probado con los tres casos.
+
+### Lo que NO hice, y es una pregunta, no una omisión
+
+El precio por presentación **no suma el costo de ensacar**: es precio × kg ÷
+1000 y nada más. No usa `packaging_cost` —null en las cuatro presentaciones—, ni
+la merma, ni la tara. O sea que el kilo en saco vale lo mismo que a granel.
+
+No lo sumo: un costo de empaque inventado por mí entra a una cotización real, y
+quién lo absorbe es decisión comercial. Queda como pregunta 13. La prueba fija
+la aritmética exacta para que el día que alguien lo sume, se entere de que está
+cambiando un precio que ya se cotiza.

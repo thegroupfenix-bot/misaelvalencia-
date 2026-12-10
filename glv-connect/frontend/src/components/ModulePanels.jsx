@@ -27,6 +27,7 @@ import { Ganaderia } from "./Ganaderia.jsx";
 import { TorreDeControl } from "./TorreDeControl.jsx";
 import { ExportacionCarne } from "./ExportacionCarne.jsx";
 import { AlcanceDeDatos } from "./AlcanceDeDatos.jsx";
+import Agro from "./Agro.jsx";
 import { Credenciales } from "./Credenciales.jsx";
 // GOS-58 · Las auditorías aparecían solo como un número en la tira de cifras,
 // sin forma de abrir ninguna ni de responder su lista de verificación.
@@ -1581,6 +1582,8 @@ export function AgroPanel() {
               ]} />
             </div>)}
       </Card>
+
+      <Agro />
 
       <Card>
         <strong>Fertilizantes</strong>

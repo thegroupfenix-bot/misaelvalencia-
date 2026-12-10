@@ -106,7 +106,16 @@ const FRONT = path.join(RAIZ, "..", "frontend", "src");
 // Con la lista por nombre, cerrar uno y abrir otro SE VE: el que se cerró sobra
 // y el nuevo falta.
 //
-// Bajó a 16 en GOS-173, por dos vías distintas que conviene no confundir:
+// Bajó a 13 en GOS-174 con la pantalla de AGRO —precio por presentación y
+// chequeo de especificaciones—, las dos herramientas que el módulo tenía
+// calculando sin que nadie las pudiera usar.
+//
+// Y la cifra del ciclo anterior estaba mal otra vez, aunque las listas no:
+// los deliberados son SIETE, no seis, así que la deuda real de GOS-173 era 15
+// y no 16. Los tres de registro son tres. La cuenta sale de contar estas dos
+// listas, nunca de restar de memoria.
+//
+// Bajó a 15 en GOS-173, por dos vías distintas que conviene no confundir:
 //
 //  · SEIS endpoints salieron a `SIN_PANTALLA_A_PROPOSITO`, porque no deben
 //    tener pantalla. No se cerró nada: se corrigió la cuenta, que estaba
@@ -215,8 +224,6 @@ const SIN_PANTALLA_A_PROPOSITO = {
 const SIN_PANTALLA = [
   "PATCH /client-portal/admin/name-change-requests/:id/review",
   "PATCH /operation-terms/:id",
-  "POST /agro/check-specs",
-  "POST /agro/price-by-presentation",
   "POST /clients/kyc",
   "POST /einvoicing/preview",
   "POST /firmas/barrer-vencidas",

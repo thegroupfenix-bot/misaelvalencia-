@@ -37,6 +37,7 @@ comportamiento razonado, así que ninguno me bloquea.
 | 10 | **Los cuatro numerales de la declaración de cambio** | D2 | valida los que usted ya confirmó |
 | 11 | **En una firma asistida de un permiso de alturas, ¿quién debe tener el cargo verificado?** | nueva, GOS-158 | se exige al que opera el dispositivo |
 | 12 | **Si una empresa del grupo no tiene a nadie en el cargo que debe recibir un aviso, ¿a quién le llega?** | nueva, GOS-164 | le llega a alguien de otra empresa |
+| 13 | **¿Cuánto cuesta ensacar una tonelada, y lo absorbe GLV o lo paga el cliente?** | nueva, GOS-174 | el kilo en saco vale lo mismo que a granel |
 
 Las que llevan «reexplicada» son las dos que usted dijo no entender. La culpa
 era del enunciado, no suya: estaban escritas con vocabulario de permisos.
@@ -59,6 +60,30 @@ no lo decido yo.
 Las tres salidas: le llega a quien tenga el cargo en **cualquier** empresa del
 grupo (lo de hoy); le llega a **dirección** de su propia empresa; o **no se
 puede** registrar hasta que la empresa tenga a alguien en ese cargo.
+
+### Sobre la 13, que salió de construir la pantalla de agro
+
+El sistema pasa un precio por tonelada al precio del bulto así: precio × kilos
+del bulto ÷ 1000. Nada más. O sea que **hoy el kilo en saco de 50 vale
+exactamente lo mismo que el kilo a granel**, y ensacar sale gratis en la
+cotización.
+
+El catálogo tiene tres columnas que el cálculo no usa: `packaging_cost`
+—**en null en las cuatro presentaciones**, nunca se configuró—, la merma de
+proceso (0,5 % a granel, 1 % en saco) y la tara (120 gramos en el saco de 50).
+El comentario del código dice «ensacar cuesta y el costo va sobre la tonelada»,
+así que alguien lo pensó y no quedó hecho.
+
+No lo sumo yo. Cuánto cuesta ensacar es un dato suyo, y si lo invento entra a
+una cotización real; y quién lo absorbe —GLV o el cliente— es decisión
+comercial, no técnica. Tres cosas me hacen falta: el **costo por tonelada de
+ensacar** en saco de 50, en saco de 25 y en big bag; si ese costo **se suma al
+precio** o se absorbe; y si la **merma** se le cobra al cliente o la asume GLV.
+
+Mientras tanto la pantalla muestra las tres cifras al lado del resultado y dice,
+con esas palabras, que el precio no las incluye. Y hay una prueba que fija la
+aritmética exacta, para que el día que alguien sume el empaque se entere de que
+está cambiando un precio que ya se cotiza.
 
 ### Sobre la 11, que es nueva y chica pero conviene que la vea
 
