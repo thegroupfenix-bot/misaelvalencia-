@@ -106,6 +106,20 @@ const FRONT = path.join(RAIZ, "..", "frontend", "src");
 // Con la lista por nombre, cerrar uno y abrir otro SE VE: el que se cerró sobra
 // y el nuevo falta.
 //
+// Bajó a 7 en GOS-178 con la pantalla de MANTENIMIENTO DE FIRMAS —vencer las
+// solicitudes sin respuesta, y preguntar si un documento cambió después de
+// firmarse—. Las dos son tareas de mantenimiento que el servidor autoriza por
+// NIVEL y no por permiso de módulo, y ninguna tenía camino.
+//
+// Primero bajó a 9 en el mismo GOS-178, otra vez corrigiendo la cuenta y no cerrando nada: los
+// dos endpoints de alta por PUENTE —el KYC de clientes y el intake de
+// proveedores— nunca debieron contarse como pantallas que faltan. Se
+// autentican con una clave compartida, no con una sesión, así que su pantalla
+// tendría que llevar el secreto del puente en el navegador.
+//
+// Van tres veces que mi cuenta estaba inflada. El patrón es siempre el mismo:
+// conté endpoints sin mirar CÓMO se autentican.
+//
 // Bajó a 11 en GOS-176 con la vista previa de la FACTURA ELECTRÓNICA, que
 // tenía el mismo defecto que la del documento soporte y uno más: la ruta
 // tampoco pasaba la moneda, así que redondeaba con la convención del peso.
@@ -209,6 +223,24 @@ const SIN_PANTALLA_A_PROPOSITO = {
     "(X-GLV-Bridge-Key) y no con una sesión de persona. Lo llama el sitio, " +
     "no alguien con un ratón.",
 
+  // Los otros dos puentes, que yo tenía contados como deuda. Son la misma cosa
+  // que el de arriba y los encontré buscando CÓMO se autentica cada endpoint
+  // antes de construirle pantalla, en vez de darlo por sentado: los tres pasan
+  // por `bridgeAuth` / `kycBridgeAuth` y ninguno acepta una sesión de persona.
+  //
+  // Una pantalla para estos sería una pantalla que no puede funcionar: el
+  // navegador de un empleado no tiene la clave compartida, y ponerla ahí para
+  // que la tuviera sería publicar el secreto del puente en el frontend.
+  "POST /clients/kyc":
+    "Puente del formulario web de alta de clientes (Apps Script), autenticado " +
+    "con X-GLV-Bridge-Key contra KYC_BRIDGE_SECRET y comparado en tiempo " +
+    "constante. Sin secreto configurado responde 401 antes de leer la base.",
+
+  "POST /suppliers/intake":
+    "Puente del formulario web de alta de proveedores, con la misma clave " +
+    "compartida y el mismo límite de tasa. Lo llama el sitio, no una persona " +
+    "con sesión: una pantalla tendría que llevar el secreto en el navegador.",
+
   // ─── El duplicado ───────────────────────────────────────────────────────
   "POST /sst/sign":
     "Camino DUPLICADO de POST /firmas/firmar, que sí tiene pantalla. Se " +
@@ -233,15 +265,11 @@ const SIN_PANTALLA_A_PROPOSITO = {
 const SIN_PANTALLA = [
   "PATCH /client-portal/admin/name-change-requests/:id/review",
   "PATCH /operation-terms/:id",
-  "POST /clients/kyc",
-  "POST /firmas/barrer-vencidas",
-  "POST /firmas/integridad/:entityType/:entityId",
   "POST /governance/integrations",
   "POST /governance/sweep",
   "POST /management/versions/:id/approve",
   "POST /media/product-profiles/:productCode",
   "POST /operation-terms",
-  "POST /suppliers/intake",
 ];
 const DEUDA_SIN_PANTALLA = SIN_PANTALLA.length;
 

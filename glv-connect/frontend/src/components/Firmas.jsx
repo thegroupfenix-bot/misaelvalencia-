@@ -44,6 +44,7 @@
 
 import React, { useState, useEffect, useCallback } from "react";
 import { apiFetch } from "../api.js";
+import MantenimientoDeFirmas from "./MantenimientoDeFirmas.jsx";
 import { Card, Btn, Chip, Field, Empty } from "./ui/Kit.jsx";
 import { PanelShell, useDatos } from "./ui/Panel.jsx";
 
@@ -627,6 +628,8 @@ export function FirmasPanel() {
           </div>
         </Card>
       )}
+      <MantenimientoDeFirmas />
+
     </PanelShell>
   );
 }

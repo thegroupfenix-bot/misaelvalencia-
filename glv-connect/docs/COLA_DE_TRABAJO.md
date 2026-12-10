@@ -2327,3 +2327,69 @@ GOS-160 después de que ese comando se llevara todo mi trabajo sin confirmar de
 un archivo. Esta vez no se llevó nada —ese archivo no tenía cambios míos y lo
 comprobé— pero salió bien por suerte, no por cuidado. Las copias con `cp` son
 para eso.
+
+---
+
+## GOS-178 · Mantenimiento de firmas, y dos puentes que yo contaba como deuda
+
+Deuda real de pantallas: **7**. Bajó de 11 por dos vías que conviene no
+confundir.
+
+**Dos no eran deuda.** Antes de construirle pantalla al KYC de clientes fui a
+ver cómo se autentica, y resultó que **no es una ruta de usuario**: es un
+puente del formulario web, autenticado con una clave compartida contra
+`KYC_BRIDGE_SECRET` y comparada en tiempo constante. Lo mismo el intake de
+proveedores. Son idénticos a `/quotes/intake`, que ya estaba marcado como
+deliberado, y yo tenía dos de los tres contados como pantallas que faltan.
+
+Una pantalla para estos sería una pantalla **que no puede funcionar**: el
+navegador de un empleado no tiene la clave, y ponerla ahí para que la tuviera
+sería publicar el secreto del puente en el frontend.
+
+**Van tres veces que mi cuenta estaba inflada**, y el patrón es siempre el
+mismo: conté endpoints sin mirar cómo se autentican. La cuenta ahora sale de
+contar las dos listas de la prueba.
+
+**Dos sí se cerraron:** la pantalla de mantenimiento de firmas. Vencer las
+solicitudes sin respuesta —el silencio no firma— y preguntar si un documento
+cambió después de firmarse, que es la pregunta de una auditoría.
+
+Tres cosas que la pantalla dice y el servicio no:
+
+- **El barrido alcanza a las tres empresas.** `barrerVencidas` vence por fecha y
+  no filtra por empresa, a propósito: una solicitud con el plazo cumplido lo
+  está en cualquier sede. Pero quien aprieta el botón tiene que saber que toca
+  expedientes de Colombia, Brasil y Miami. Hay prueba con dos empresas: si
+  alguien lo acota, se pone roja y habrá que decidirlo a conciencia.
+- **Cero firmas NO es integridad comprobada.** Un documento sin firmas devuelve
+  `alterado: false`, que pintado en verde dice «verificado». Es la misma trampa
+  de GOS-174 en agro, y la pantalla la desarma igual: eso no es integridad, es
+  ausencia de firma, y es lo que hay que ir a arreglar.
+- **`fuente` decide qué significa «intacto».** Comparar contra el documento
+  guardado vale ante una auditoría; contra el que entrega quien pregunta, solo
+  dice que su pantalla y la firma concuerdan. La pantalla escribe una frase
+  distinta según el valor, así que la prueba afirma el valor exacto.
+
+**Y una decisión que dejé escrita en el archivo:** la pantalla no esconde los
+botones según el nivel. El frontend no sabe el nivel —la sesión trae el ROL, y
+la tabla que traduce rol a nivel vive en el servidor— así que esconderlos
+exigiría copiar esa tabla al navegador. Entre un botón que se intenta y una
+tabla de permisos duplicada, la copia es peor: el botón se explica, la copia se
+desfasa en silencio.
+
+### Mis defectos del ciclo, cuatro, todos del arnés
+
+1. Busqué el documento firmable como «el primero que haya en alguna tabla» y en
+   una base en memoria **no hay ninguno sembrado**: la prueba se declaraba
+   incapaz de medir. Ahora lo emite por su ruta real.
+2. La tabla de firmas es `sig_signatures`, no `signatures`. **Catorceava vez**
+   en la sesión que escribo un nombre de memoria.
+3. `sig_requests.hash_at_request` es obligatoria y mi INSERT la omitía. La
+   columna tiene razón de ser: guarda el resumen del documento tal como estaba
+   al pedir la firma, para que quien firma no firme algo distinto de lo que se
+   le mandó.
+4. **La más interesante:** mi prueba de campos pasaba sin medir la mitad de lo
+   que la pantalla lee. Sin una firma DESAJUSTADA, `desajustadas` viene vacío y
+   los cuatro campos de esa tabla —firmante, cargo, firmado el, resumen
+   firmado— no se comparan contra nada. Ahora firma con un resumen que no
+   corresponde, a propósito, y exige que la verificación diga que no cuadra.
