@@ -309,18 +309,86 @@ function closeTicket({ ticketId, weightKg, operatorId, driverSigned }) {
   return { ok: true, net_kg: net, within_tolerance: within };
 }
 
+// ─── GOS-192 · DOS COSAS QUE FALTABAN AL ANULAR UN TIQUETE DE BÁSCULA ───────
+//
+// El tiquete de báscula es el documento que dice cuánta carga había. Anular uno
+// es legítimo —un pesaje mal tomado hay que poder anularlo— pero tenía dos
+// huecos que encontré CONTANDO guardas entre módulos:
+//
+// 1 · EL MOTIVO EN BLANCO PASABA. Seis de los siete módulos con anulación
+//     validan `!String(reason).trim()`; éste validaba `!reason`, así que un
+//     motivo de un solo espacio entraba y quedaba guardado. Un tiquete anulado
+//     con motivo en blanco es exactamente lo que alguien haría para esconder un
+//     repesaje.
+//
+//     De paso: contar por el NOMBRE del error habría dicho que a este módulo le
+//     faltaba la guarda entera —usa `REASON_REQUIRED` y los otros
+//     `MOTIVO_REQUERIDO`— y eso era falso. Contar nombres encuentra
+//     inconsistencias de nombre; la guarda hay que leerla.
+//
+// 2 · LO QUE CUELGA DEL TIQUETE NO SE DECÍA. La planilla de despacho y el
+//     movimiento de bodega COPIAN el peso del tiquete en su propia columna. Al
+//     anularlo, esos documentos seguían citando un peso cuyo tiquete ya no
+//     vale, y nada lo mencionaba.
+//
+//     NO SE BLOQUEA, y es deliberado: un pesaje equivocado tiene que poder
+//     anularse aunque la planilla ya esté impresa, y bloquear dejaría el
+//     tiquete malo vivo para siempre. Lo que se hace es NOMBRAR los documentos
+//     que quedaron colgando, para que alguien los corrija. Entre bloquear y
+//     callar, la tercera salida es decir qué quedó inconsistente.
 function annulTicket({ ticketId, reason, userId }) {
-  if (!reason) return { ok: false, error: "REASON_REQUIRED" };
+  if (!reason || !String(reason).trim()) {
+    return { ok: false, error: "REASON_REQUIRED",
+             detail: "Anular un tiquete de báscula sin decir por qué deja el " +
+                     "peso de la carga sin explicación: es el documento con el " +
+                     "que se defiende cuánto se despachó." };
+  }
   const a = filtroDe(userId);
   const t = db.prepare(
     `SELECT id, status FROM weight_tickets WHERE id = ? AND ${a.sql}`)
     .get(ticketId, ...a.params);
   if (!t) return { ok: false, error: "TICKET_NOT_FOUND" };
   if (t.status === "ANULADO") return { ok: false, error: "ALREADY_ANNULLED" };
+
+  // Lo que ya copió el peso de este tiquete. Se lee ANTES de anular: después
+  // sigue siendo lo mismo, pero leerlo antes deja claro en el código que la
+  // respuesta describe el estado en que quedó el expediente.
+  // Las dos consultas llevan SU filtro de empresa, derivado al lado, aunque el
+  // tiquete ya vino acotado y sus hijas cuelgan de él. La detectora de
+  // aislamiento me las marcó y tiene razón: apoyarse en un razonamiento que
+  // vive dos consultas más arriba es lo que se rompe el día que alguien mueva
+  // este bloque a una función propia. Y en GOS-181 ya aprendí que un marcador
+  // que promete «el alcance se comprobó arriba» no se verifica solo.
+  const fp = filtroDe(userId, "ds");
+  const planillas = db.prepare(
+    `SELECT ds.sheet_number FROM dispatch_sheets ds
+      WHERE ds.weight_ticket_id = ? AND ${fp.sql}`)
+    .all(ticketId, ...fp.params).map(r => r.sheet_number);
+
+  const fm = filtroDe(userId, "wm");
+  const movimientos = db.prepare(
+    `SELECT COUNT(*) n FROM warehouse_movements wm
+      WHERE wm.weight_ticket_id = ? AND ${fm.sql}`)
+    .get(ticketId, ...fm.params).n;
+
   db.prepare(`UPDATE weight_tickets SET status = 'ANULADO', annulled_reason = ?,
     annulled_by = ?, annulled_at = datetime('now') WHERE id = ? AND ${a.sql}`)
-    .run(reason, userId ?? null, ticketId, ...a.params);
-  return { ok: true };
+    .run(String(reason).trim(), userId ?? null, ticketId, ...a.params);
+
+  const colgando = [];
+  if (planillas.length) {
+    colgando.push(`${planillas.length} planilla(s) de despacho ` +
+                  `(${planillas.join(", ")})`);
+  }
+  if (movimientos) colgando.push(`${movimientos} movimiento(s) de bodega`);
+
+  return { ok: true,
+           ...(colgando.length ? {
+             afectados: { dispatch_sheets: planillas, warehouse_movements: movimientos },
+             aviso: `Este tiquete ya había sido usado por ${colgando.join(" y ")}. ` +
+                    `Esos documentos siguen citando su peso y hay que ` +
+                    `corregirlos: anular el tiquete no los corrige solo.`,
+           } : {}) };
 }
 
 module.exports = {

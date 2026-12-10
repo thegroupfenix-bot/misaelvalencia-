@@ -3240,3 +3240,55 @@ cero** antes de compararlo con el segundo —si fuera cero, la igualdad se
 cumpliría sola, que es el defecto de la prueba de la nómina y el del consolidado
 de anticipos de ayer— y conté las **filas de la tabla** y no solo la respuesta,
 porque el cobro sale de las filas.
+
+---
+
+## GOS-192 · Anular un tiquete de báscula: dos huecos, y una lección sobre la técnica
+
+El tiquete de báscula es el documento que dice **cuánta carga había**. Anular
+uno es legítimo —un pesaje mal tomado hay que poder anularlo— y tenía dos
+huecos.
+
+**El motivo en blanco pasaba.** Seis de los siete módulos con anulación validan
+el motivo recortando espacios; éste validaba solo que no fuera vacío, así que un
+motivo de **un solo espacio** entraba y quedaba guardado. Un tiquete anulado con
+motivo en blanco es exactamente lo que alguien haría para esconder un repesaje.
+
+**Y lo que cuelga del tiquete no se decía.** La planilla de despacho y el
+movimiento de bodega **copian el peso** del tiquete en su propia columna. Al
+anularlo, esos documentos seguían citando un peso cuyo tiquete ya no vale, y
+nada lo mencionaba.
+
+**No se bloquea**, y es deliberado: un pesaje equivocado tiene que poder
+anularse aunque la planilla ya esté impresa, y bloquear dejaría el tiquete malo
+vivo para siempre. Lo que se hace es **nombrar** los documentos que quedaron
+colgando —la planilla por su número, no «hay documentos afectados»— y decir que
+anular el tiquete **no los corrige solo**. Entre bloquear y callar, la tercera
+salida es decir qué quedó inconsistente.
+
+### La lección sobre la técnica, que vale más que los dos arreglos
+
+**Contar por el nombre del error dio un falso positivo.** Este módulo usa
+`REASON_REQUIRED` y los otros `MOTIVO_REQUERIDO`, así que el conteo decía que le
+faltaba **la guarda entera** — y era falso: la guarda estaba, con otro nombre.
+Lo verifiqué leyéndola antes de reportar nada.
+
+Contar nombres encuentra inconsistencias de nombre. **La guarda hay que
+leerla.** Y al leerla apareció la diferencia real, que era más fina de lo que el
+conteo sugería: seis recortan espacios y uno no.
+
+### Mi defecto del ciclo, y van dos del mismo tipo
+
+**La detectora de aislamiento marcó mis dos consultas nuevas**, la tercera vez
+en cuatro ciclos que encuentra una fuga en código que acabo de escribir: conté
+las planillas y los movimientos por el id del tiquete **sin filtro de empresa**.
+El tiquete ya venía acotado y sus hijas cuelgan de él, así que el razonamiento
+era defendible — y lo cambié igual, porque apoyarse en un argumento que vive dos
+consultas más arriba es lo que se rompe el día que alguien mueva el bloque a una
+función propia. En GOS-181 ya aprendí que un marcador que promete «el alcance se
+comprobó arriba» no se verifica solo.
+
+Y cinco nombres de columna escritos de memoria en la siembra de la prueba
+—`gross_kg`, `tare_kg`—: el tiquete no guarda bruto y tara sino el **primer**
+pesaje y el segundo, porque un camión puede entrar vacío o cargado y cuál es
+cuál depende de la operación. La base los nombró al primer intento.
