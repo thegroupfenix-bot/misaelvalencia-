@@ -53,7 +53,22 @@ const PANTALLA = path.join(__dirname, "..", "..", "frontend", "src",
 // Una detectora que crece menos que la pantalla que vigila deja de vigilarla, y
 // pasa igual la prueba de estar escrita. Lo descubrí midiendo en la otra
 // dirección, que es lo único que distingue un detector de un sello de goma.
-const RECORRE = ["sp", "l", "p", "r", "v", "guardado"];
+// GOS-199 · `d` se AGREGÓ —la bitácora de bienestar leída—, y es la SEGUNDA vez
+// que la lista se queda corta en esta misma pantalla. Medir en la otra dirección
+// después de agregar un bloque dejó de ser un paso opcional de mi ciclo.
+//
+// Y `f` NO va, aunque la pantalla lo lea en todas sus pestañas: `f` es el ESTADO
+// DEL FORMULARIO —`f.headCount`, `f.usableAreaM2`, `f.weaned`— y por diseño no
+// viene en ninguna respuesta. Lo agregué, vi aparecer cinco campos legítimos
+// como inexistentes, y la salida habría sido meterlos en PROPIOS: cinco
+// excusas para que un detector mida menos. Esa es exactamente la maniobra que
+// convierte un detector en un sello de goma, así que quité la raíz.
+//
+// La distinción vale escrita: esta prueba mide lo que la pantalla LEE DE UNA
+// RESPUESTA. Lo que la pantalla ESCRIBE en un formulario no es su asunto; eso
+// lo vigila la prueba de que ninguna pantalla ofrece un valor que el servidor
+// no reconoce.
+const RECORRE = ["sp", "l", "p", "r", "v", "guardado", "d"];
 
 const PROPIOS = [
   // Claves que la pantalla arma o que vienen de objetos anidados medidos aparte.
@@ -160,6 +175,59 @@ test("cada campo que la pantalla lee existe en alguna respuesta", async () => {
   assert.equal(dictamen.body.unfit, 1,
     "el animal con cojera tiene que contar como NO apto: es lo que la pantalla " +
     "muestra en rojo y lo que separa al animal del embarque");
+
+  // ─── GOS-199 · LA BITÁCORA DE BIENESTAR ─────────────────────────────────
+  //
+  // Sin esta llamada, los diez campos de la parada —`water_given`, `mortality`,
+  // `animals_down`, `stop_kind`…— salían marcados como inexistentes, y lo que
+  // faltaba era el DATO de la prueba, no los campos. La salida fácil habría
+  // sido meterlos en PROPIOS: eso excusa el campo y deja de comprobar que el
+  // servidor lo devuelve, que es lo único que la prueba mide.
+  //
+  // Se registra una parada de descanso SIN agua a propósito: es el caso que el
+  // servidor avisa y el que una autoridad mira primero.
+  const parada = await call("POST", `/livestock/lots/${lote.body.id}/welfare-log`,
+    { ...t, body: { recorded_at: "2026-12-07 14:30:00", stop_kind: "DESCANSO",
+                    location: "Km 50 vía Ciénaga", water_given: false,
+                    feed_given: true, animals_down: 2, mortality: 1,
+                    temperature_c: 32, humidity_pct: 70,
+                    notes: "Parada técnica" } });
+  assert.equal(parada.status, 200, JSON.stringify(parada.body));
+  anotar(parada.body);
+  assert.match(String(parada.body.aviso), /agua/i,
+    "una parada de descanso sin agua no se rechaza —puede ser una parada " +
+    "técnica de cinco minutos— pero se avisa, y la pantalla lo muestra");
+
+  // GOS-199 · EL TIPO DE PARADA SE VALIDA, y la lista la sirve el servidor.
+  // Antes `registrarParada` aceptaba cualquier texto y la pantalla tenía la
+  // lista escrita a mano: «DESCANZO» se guardaba y esa parada quedaba sin
+  // clasificar en el documento con el que se responde ante la autoridad.
+  const tipos = await call("GET", "/livestock/stop-kinds", t);
+  assert.equal(tipos.status, 200, JSON.stringify(tipos.body));
+  assert.ok(tipos.body.kinds.includes("DESCANSO"),
+    "la pantalla pide esta lista por su nombre en vez de copiarla: " +
+    JSON.stringify(tipos.body));
+  anotar(tipos.body);
+
+  const malTipo = await call("POST",
+    `/livestock/lots/${lote.body.id}/welfare-log`,
+    { ...t, body: { stop_kind: "DESCANZO", water_given: true } });
+  assert.equal(malTipo.body.error, "TIPO_DE_PARADA_INVALIDO",
+    "un tipo que el servidor no reconoce se rechaza NOMBRANDO los válidos, en " +
+    "vez de guardarse sin clasificar: " + JSON.stringify(malTipo.body));
+  assert.deepEqual(malTipo.body.valid, tipos.body.kinds,
+    "y los válidos que devuelve el rechazo son LOS MISMOS que sirve el " +
+    "catálogo: dos listas que dicen lo mismo se desincronizan");
+  anotar(malTipo.body);
+
+  const bitacora = await call("GET",
+    `/livestock/lots/${lote.body.id}/welfare-log`, t);
+  assert.equal(bitacora.status, 200, JSON.stringify(bitacora.body));
+  anotar(bitacora.body);
+  anotar(bitacora.body.paradas?.[0] ?? {});
+  assert.equal(bitacora.body.mortalidad, 1,
+    "el resumen sale de las filas: un muerto registrado entra en la tasa del lote");
+  assert.equal(bitacora.body.con_agua, 0);
 
   // UNA LLAMADA QUE FALLA A PROPÓSITO. `detail` solo viene en las respuestas de
   // error, y la pantalla lo muestra en su tarjeta roja: sin esto salía marcado

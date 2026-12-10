@@ -320,6 +320,45 @@ router.patch("/alerts/:id", requirePerm(M, "EDITAR"), guard((req, res) => {
   send(res, r);
 }));
 
+// ─── GOS-198 · LOS PUNTOS DE CONTROL DEL CORREDOR ───────────────────────────
+//
+// `ct_checkpoints` tenía tabla y nadie la escribía, y los cinco corredores de
+// `ct_routes` están sembrados y nadie los leía: no había forma de verlos ni de
+// ponerle puntos a ninguno. Sin puntos, la torre puede decir dónde va el camión
+// y no si va tarde.
+//
+// Definir un punto es configurar el corredor, así que pide EDITAR y queda
+// auditado. El PASO del camión por el punto no se declara: necesita el radio de
+// la pregunta 21.
+
+router.get("/routes", requirePerm(M, "VER"), guard((req, res) => {
+  res.json({ ok: true, routes: ct.rutas() });
+}));
+
+router.get("/routes/:id(\\d+)/checkpoints", requirePerm(M, "VER"), guard((req, res) => {
+  const r = ct.puntosDeRuta(Number(req.params.id));
+  if (!r) return res.status(404).json({ ok: false, error: "RUTA_NO_EXISTE" });
+  res.json({ ok: true, ...r });
+}));
+
+router.post("/routes/:id(\\d+)/checkpoints", requirePerm(M, "EDITAR"), guard((req, res) => {
+  const b = req.body || {};
+  const r = ct.definirPuntoDeControl({
+    routeId: Number(req.params.id), sequence: b.sequence, name: b.name,
+    latitude: b.latitude, longitude: b.longitude,
+    mandatory: b.mandatory === undefined ? true : !!b.mandatory,
+    etaHours: b.eta_hours });
+  if (r.ok) audit(req, "CT_PUNTO_DE_CONTROL_DEFINIDO", "ct_checkpoints", r.id,
+                  { ruta: Number(req.params.id), orden: r.sequence, nombre: r.name });
+  send(res, r);
+}));
+
+router.get("/dispatches/:id(\\d+)/route-plan", requirePerm(M, "VER"), guard((req, res) => {
+  const r = ct.planDeRecorrido(Number(req.params.id), req.user.id);
+  if (!r) return res.status(404).json({ ok: false, error: "DISPATCH_NOT_FOUND" });
+  res.json({ ok: true, ...r });
+}));
+
 // ─── GOS-190 · LEGALIZAR EL ANTICIPO ────────────────────────────────────────
 //
 // `ct_advance_settlements` se leía en dos sitios y nadie la escribía: todo

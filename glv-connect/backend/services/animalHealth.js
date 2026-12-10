@@ -33,6 +33,24 @@ const UNFIT_REASONS = [
   "DESHIDRATACION", "CEGUERA_BILATERAL", "ASTA_FRACTURADA", "SIN_IDENTIFICACION", "OTRO",
 ];
 
+// ─── GOS-199 · LOS TIPOS DE PARADA, QUE VIVÍAN EN LA PANTALLA ───────────────
+//
+// `registrarParada` aceptaba cualquier texto como tipo de parada —hacía
+// `String(stopKind).toUpperCase()` y nada más— y la pantalla que construí tenía
+// la lista ESCRITA A MANO. O sea el defecto completo de GOS-50 otra vez: una
+// pantalla ofreciendo valores que el servidor no reconoce, y un servidor que los
+// guarda sin disparar ninguna regla ni entrar en ningún conteo.
+//
+// Lo marcó la detectora de listas cerradas. No la exenté: la lista vive acá, se
+// expone por `GET /livestock/stop-kinds` igual que las causas de no aptitud, y
+// se VALIDA. Una lista que no valida no sirve para nada.
+//
+// `OTRO` está a propósito para que ninguna parada real quede sin poder
+// anotarse —el detalle va en las observaciones—, que es lo mismo que hace la
+// lista de causas de no aptitud.
+const STOP_KINDS = ["DESCANSO", "CONTROL_AUTORIDAD", "COMBUSTIBLE", "SANIDAD",
+                    "TRANSBORDO", "OTRO"];
+
 // Ítems del alistamiento del vehículo. Los bloqueantes impiden cargar.
 const READINESS_ITEMS = [
   { code: "PISO_SANO",       label: "Piso sano, sin perforaciones ni tablas flojas", severity: "BLOQUEANTE" },
@@ -714,6 +732,18 @@ function registrarParada({ lotId, recordedAt, stopKind = "DESCANSO", location,
                      "animales se está hablando." };
   }
 
+  // GOS-199 · El tipo de parada se valida contra la lista del servidor, que es
+  // la misma que la pantalla pide por su nombre. Sin esto, «DESCANZO» se
+  // guardaba y la bitácora clasificaba esa parada como nada.
+  const tipo = String(stopKind ?? "").trim().toUpperCase();
+  if (!STOP_KINDS.includes(tipo)) {
+    return { ok: false, error: "TIPO_DE_PARADA_INVALIDO", raw: String(stopKind),
+             valid: STOP_KINDS,
+             detail: "Una parada con un tipo que el sistema no reconoce queda " +
+                     "sin clasificar en la bitácora, que es el documento con " +
+                     "el que se responde ante la autoridad." };
+  }
+
   // ─── GOS-193 · LAS CABEZAS NO SE LEEN CON `Number` ──────────────────────
   //
   // Esto es un defecto MÍO, de GOS-187: escribí `Number(mortality) || 0` y
@@ -761,7 +791,7 @@ function registrarParada({ lotId, recordedAt, stopKind = "DESCANSO", location,
        animals_down, mortality, temperature_c, humidity_pct, recorded_by, notes)
     SELECT l.id, ?,?,?,?,?,?,?,?,?,?,?
       FROM animal_lots l WHERE l.id = ? AND ${fi.sql}`)
-    .run(cuando, String(stopKind).toUpperCase(), location || null,
+    .run(cuando, tipo, location || null,
          waterGiven ? 1 : 0, feedGiven ? 1 : 0,
          Number(animalsDown) || 0, Number(mortality) || 0,
          temperatureC != null ? Number(temperatureC) : null,
@@ -780,7 +810,7 @@ function registrarParada({ lotId, recordedAt, stopKind = "DESCANSO", location,
   // Una parada de descanso sin agua es lo que una autoridad mira primero. No se
   // rechaza —puede ser una parada técnica de cinco minutos— pero se dice.
   const avisos = [];
-  if (stopKind === "DESCANSO" && !waterGiven) {
+  if (tipo === "DESCANSO" && !waterGiven) {
     avisos.push("La parada de descanso quedó registrada SIN agua, que es lo " +
                 "primero que mira una autoridad en una bitácora de bienestar.");
   }
@@ -818,7 +848,7 @@ function nextCode(prefix, table, column, organizationId = null) {
 }
 
 module.exports = {
-  UNFIT_REASONS, READINESS_ITEMS,
+  UNFIT_REASONS, READINESS_ITEMS, STOP_KINDS,
   profileFor, densityRule, vehicleCapacity, checkStocking,
   journeyLimit, planJourney, assessFitness, evaluateReadiness,
   routeRequirements, mortalityRate, nextCode, round,

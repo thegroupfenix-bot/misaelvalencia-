@@ -678,6 +678,191 @@ function Aptitud({ obrando, correr }) {
   );
 }
 
+// ─── 5 · La bitácora de bienestar del viaje ─────────────────────────────────
+//
+// GOS-199 · `POST /livestock/lots/:id/welfare-log` se construyó en GOS-187 y
+// NINGUNA pantalla lo llamaba: la bitácora de bienestar —el documento que una
+// autoridad sanitaria pide para saber si los animales comieron, bebieron y
+// cuántos se cayeron en el camino— no se podía llenar desde el sistema.
+//
+// El contador de endpoints sin pantalla lo dejaba pasar porque buscaba el trozo
+// estático de la ruta, `/livestock/lots`, que la pantalla ya contenía por otra
+// cosa. Lo mismo que ya había pasado con los adjuntos en GOS-180.
+//
+// LO QUE LA PANTALLA DICE Y NO CALCULA: una parada de descanso sin agua no se
+// rechaza —puede ser una parada técnica de cinco minutos— pero el servidor lo
+// avisa y acá se ve, porque es lo primero que mira una autoridad.
+
+// LA LISTA DE TIPOS NO SE ESCRIBE ACÁ, y es la corrección de este ciclo: la
+// tenía escrita a mano y el servidor no validaba ninguno, así que un «DESCANZO»
+// se guardaba y esa parada quedaba sin clasificar en la bitácora. Ahora la
+// sirve el servidor —`GET /livestock/stop-kinds`— y la valida, igual que las
+// causas de no aptitud del dictamen.
+
+function Bitacora({ obrando, correr }) {
+  const lotes = useDatos("/livestock/lots");
+  const [lote, setLote] = useState("");
+  const log = useDatos(lote ? `/livestock/lots/${lote}/welfare-log` : null);
+  const tipos = useDatos("/livestock/stop-kinds");
+  // El tipo arranca VACÍO y lo elige la persona de la lista del servidor: dejar
+  // uno preseleccionado acá sería volver a tener un valor del servidor escrito
+  // en la pantalla, en una sola línea en vez de en un arreglo.
+  const [f, setF] = useState({ recorded_at: "", stop_kind: "",
+    location: "", water_given: true, feed_given: false,
+    animals_down: "", mortality: "", temperature_c: "", humidity_pct: "",
+    notes: "" });
+
+  const lista = lotes.datos?.lots ?? [];
+
+  async function registrar() {
+    await correr(() => apiFetch(`/livestock/lots/${lote}/welfare-log`, {
+      method: "POST",
+      body: {
+        recorded_at: f.recorded_at.trim() || undefined,
+        stop_kind: f.stop_kind,
+        location: f.location.trim() || undefined,
+        water_given: f.water_given, feed_given: f.feed_given,
+        // Se mandan COMO LOS ESCRIBIÓ la persona, sin `Number`: son cabezas de
+        // ganado y el servidor rechaza «1.200» por ambiguo. Convertirlo acá
+        // mandaría 1,2 y el rechazo no llegaría nunca.
+        animals_down: f.animals_down === "" ? 0 : f.animals_down,
+        mortality: f.mortality === "" ? 0 : f.mortality,
+        temperature_c: f.temperature_c === "" ? undefined : Number(f.temperature_c),
+        humidity_pct: f.humidity_pct === "" ? undefined : Number(f.humidity_pct),
+        notes: f.notes.trim() || undefined,
+      },
+    }), "Parada registrada en la bitácora.");
+    setF(x => ({ ...x, location: "", animals_down: "", mortality: "",
+                 temperature_c: "", humidity_pct: "", notes: "",
+                 recorded_at: "" }));
+    log.recargar();
+  }
+
+  if (lotes.error) {
+    return <Fallo error={lotes.error} que="los lotes" onRecargar={lotes.recargar} />;
+  }
+
+  const d = log.datos;
+
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <Card>
+        <div style={titulo}>
+          <strong>Bitácora de bienestar del viaje</strong>
+          {d && <Chip tone={d.mortalidad > 0 ? "danger" : "neutral"}>
+            {d.paradas_totales} parada(s) · {d.con_agua} con agua
+          </Chip>}
+        </div>
+        <p style={{ margin: "6px 0 10px", fontSize: 12.5, color: "var(--muted)" }}>
+          Es el documento con el que se responde qué pasó con los animales entre
+          el cargue y el destino. Una parada que no se anota no existió.
+        </p>
+
+        <div style={fila}>
+          <Sel label="Lote" value={lote} onChange={setLote} disabled={obrando}
+            vacio="Elija un lote" opciones={lista.map(l => ({
+              v: String(l.id),
+              t: `${l.lot_code ?? l.id}${l.head_count ? ` · ${l.head_count} cabezas` : ""}` }))} />
+        </div>
+      </Card>
+
+      {!lote ? (
+        <Empty title="Elija un lote para ver y registrar sus paradas" />
+      ) : log.error ? (
+        <Fallo error={log.error} que="la bitácora" onRecargar={log.recargar} />
+      ) : (
+        <>
+          <Card>
+            <strong>Registrar una parada</strong>
+            <div style={{ ...fila, marginTop: 10 }}>
+              <Sel label="Tipo" value={f.stop_kind} disabled={obrando}
+                onChange={v => setF(x => ({ ...x, stop_kind: v }))}
+                hint="La sirve el servidor; OTRO existe para que ninguna parada real quede sin anotar, con el detalle en observaciones."
+                vacio="Elija el tipo"
+                opciones={tipos.datos?.kinds ?? []} />
+              <Txt label="Sitio" value={f.location} disabled={obrando}
+                ph="Km 50 vía Ciénaga"
+                onChange={v => setF(x => ({ ...x, location: v }))} />
+              <Txt label="Hora de la parada" value={f.recorded_at} disabled={obrando}
+                ph="2026-12-07 14:30:00"
+                hint="Vacío: hoy a las 00:00. La hora de la parada manda, no la del registro."
+                onChange={v => setF(x => ({ ...x, recorded_at: v }))} />
+            </div>
+            <div style={{ ...fila, marginTop: 10 }}>
+              <Sel label="Dio agua" value={f.water_given ? "1" : "0"}
+                disabled={obrando}
+                hint="Sin agua en un descanso es lo primero que mira una autoridad."
+                onChange={v => setF(x => ({ ...x, water_given: v === "1" }))}
+                opciones={[{ v: "1", t: "Sí" }, { v: "0", t: "No" }]} />
+              <Sel label="Dio alimento" value={f.feed_given ? "1" : "0"}
+                disabled={obrando}
+                onChange={v => setF(x => ({ ...x, feed_given: v === "1" }))}
+                opciones={[{ v: "1", t: "Sí" }, { v: "0", t: "No" }]} />
+              <Txt label="Animales caídos" value={f.animals_down} disabled={obrando}
+                ph="0" hint="Cabezas, sin separador de miles: 1200."
+                onChange={v => setF(x => ({ ...x, animals_down: v }))} />
+              <Txt label="Muertos" value={f.mortality} disabled={obrando}
+                ph="0" hint="Entra en la tasa de mortalidad del lote."
+                onChange={v => setF(x => ({ ...x, mortality: v }))} />
+            </div>
+            <div style={{ ...fila, marginTop: 10 }}>
+              <Txt label="Temperatura (°C)" value={f.temperature_c}
+                disabled={obrando} ph="32"
+                onChange={v => setF(x => ({ ...x, temperature_c: v }))} />
+              <Txt label="Humedad (%)" value={f.humidity_pct} disabled={obrando}
+                ph="70" onChange={v => setF(x => ({ ...x, humidity_pct: v }))} />
+              <Txt label="Observaciones" value={f.notes} disabled={obrando}
+                onChange={v => setF(x => ({ ...x, notes: v }))} />
+            </div>
+            <div style={{ marginTop: 10 }}>
+              <Btn variant="primary" onClick={registrar}
+                disabled={obrando || !lote || !f.stop_kind}>
+                {obrando ? "Registrando…" : "Registrar parada"}
+              </Btn>
+            </div>
+          </Card>
+
+          <Card tone={d?.mortalidad > 0 ? "danger" : "surface"}>
+            <strong>Paradas registradas</strong>
+            {d && (
+              <p style={{ margin: "6px 0 10px", fontSize: 12.5,
+                          color: "var(--muted)" }}>
+                {d.paradas_totales} parada(s) · {d.con_agua} con agua ·{" "}
+                {d.caidos} caído(s) · <strong>{d.mortalidad} muerto(s)</strong>.
+                El resumen sale de las filas que se ven abajo, no de un contador
+                aparte.
+              </p>
+            )}
+            {!d || d.paradas.length === 0 ? (
+              <Empty title="Este lote no tiene paradas registradas"
+                hint="Una bitácora vacía no dice que el viaje fue bien: dice que
+                      no se anotó nada." />
+            ) : (
+              <Table head={["Hora", "Tipo", "Sitio", "Agua", "Alimento",
+                            "Caídos", "Muertos", "°C", "%HR", "Quién"]}>
+                {d.paradas.map(p => (
+                  <tr key={p.id}>
+                    <td>{p.recorded_at}</td>
+                    <td>{String(p.stop_kind ?? "").replace(/_/g, " ")}</td>
+                    <td>{p.location ?? "—"}</td>
+                    <td>{p.water_given ? "Sí" : "No"}</td>
+                    <td>{p.feed_given ? "Sí" : "No"}</td>
+                    <td>{p.animals_down ?? 0}</td>
+                    <td>{p.mortality ?? 0}</td>
+                    <td>{p.temperature_c ?? "—"}</td>
+                    <td>{p.humidity_pct ?? "—"}</td>
+                    <td>{p.recorded_by ?? "—"}</td>
+                  </tr>
+                ))}
+              </Table>
+            )}
+          </Card>
+        </>
+      )}
+    </div>
+  );
+}
+
 // ─── La pantalla ────────────────────────────────────────────────────────────
 
 const PESTANAS = [
@@ -685,6 +870,7 @@ const PESTANAS = [
   { k: "viaje", t: "Plan de viaje", C: Viaje },
   { k: "alistamiento", t: "Alistamiento", C: Alistamiento },
   { k: "aptitud", t: "Dictamen", C: Aptitud },
+  { k: "bitacora", t: "Bitácora de bienestar", C: Bitacora },
 ];
 
 export function Ganaderia() {

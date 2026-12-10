@@ -18,10 +18,10 @@ historia: muestran qué se preguntó y en qué orden.
 
 ## LAS QUE QUEDAN ABIERTAS HOY, EN ORDEN DE IMPORTANCIA
 
-**Actualizado: 2026-12-09.** Los grupos A, B, C y D de más abajo **ya están
-contestados** (segunda ronda, 2026-12-08). Esta es la lista viva: diez puntos,
-ordenados por lo que cuesta no responderlos. Cada uno tiene hoy un
-comportamiento razonado, así que ninguno me bloquea.
+**Actualizado: 2026-12-10.** Los grupos A, B, C y D de más abajo **ya están
+contestados** (segunda ronda, 2026-12-08). Esta es la lista viva, ordenada por lo
+que cuesta no responderla. Cada punto tiene hoy un comportamiento razonado, así
+que ninguno me bloquea.
 
 | # | Qué decide | Dónde está | Qué hace el sistema mientras |
 |---|-----------|------------|------------------------------|
@@ -45,6 +45,7 @@ comportamiento razonado, así que ninguno me bloquea.
 | 18 | **¿Una postulación de proveedor rechazada hay que marcarla, o basta con no darla de alta?** | nueva, GOS-188 | el estado nunca se mueve; la pantalla deriva el real |
 | 19 | **¿Una cotización del índice de precios mal tomada se corrige, o se registra otra?** | nueva, GOS-196 | no se sobrescribe: se rechaza nombrando la que ya está |
 | 20 | **¿Con qué umbrales la torre de control debe alertar sola?** | nueva, GOS-197 | no alerta sola: el operador la levanta |
+| 21 | **¿A cuántos metros de un punto de control cuenta como que el camión pasó?** | nueva, GOS-198 | no se declara el paso: el plan se compara a ojo |
 
 Las que llevan «reexplicada» son las dos que usted dijo no entender. La culpa
 era del enunciado, no suya: estaban escritas con vocabulario de permisos.

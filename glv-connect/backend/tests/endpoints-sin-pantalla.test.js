@@ -320,7 +320,69 @@ const SIN_PANTALLA_A_PROPOSITO = {
     "de restauración sí tiene pantalla, y es el que se puede correr sin riesgo.",
 };
 
+// ─── GOS-199 · LOS ONCE QUE EL BARRIDO CONTABA COMO CUBIERTOS ───────────────
+//
+// Esta lista estaba en CERO y no porque no hubiera deuda: el barrido medía cada
+// endpoint por el trozo estático de su ruta, y doce pasaban porque OTRA pantalla
+// del mismo módulo contenía ese trozo. El motivo largo, y cómo lo medí, está
+// junto al cambio en `escriturasSinPantalla()`.
+//
+// O sea: la lista no creció porque alguien agregara lógica inalcanzable. Creció
+// porque el detector dejó de darla por cubierta. Los doce llevaban ahí desde el
+// día en que se construyeron, y el que más pesaba —la bitácora de bienestar— lo
+// había construido yo en GOS-187 creyendo que la pantalla de ganadería lo
+// cubría. Ése se cerró en este mismo ciclo y por eso no está acá.
+//
+// COMPROBADOS A MANO, UNO POR UNO: busqué cada segmento final en todo el
+// frontend —`/result`, `/number`, `/files`, `/checklist`, `/record`,
+// `/receipts`, `/currency`, `/provider-response`, `/investigate`, `/coverage`,
+// `/active`— y ninguno aparece ni una vez. No es una lista que el detector
+// propuso y yo copié.
 const SIN_PANTALLA = [
+  // Genera la lista de verificación de una auditoría. La pantalla de lista de
+  // verificación RESPONDE ítems —`/audit-items/:id/evaluate`— y no hay nada que
+  // los cree: una auditoría nueva muestra una lista vacía para siempre.
+  "POST /management/audits/:id/checklist",
+
+  // Registra la medición de un indicador del sistema de gestión. Sin esto el
+  // indicador existe con su meta y nunca tiene un valor con el que compararse.
+  "POST /management/indicators/:id/record",
+
+  // Numera la factura electrónica —pide APROBAR— y le adjunta sus archivos. Son
+  // los dos pasos que convierten un documento en una factura entregable.
+  "POST /einvoicing/:id/number",
+  "POST /einvoicing/:id/files",
+
+  // Anota el resultado de un envío al RNDC. La cola SÍ tiene pantalla y el
+  // reintento también; lo que no se puede es cerrar a mano un radicado que
+  // llegó por fuera.
+  "POST /control-tower/rndc/:id/result",
+
+  // Recibe mercancía contra una orden de compra. El acta de recibo de la torre
+  // de control es OTRA cosa: ésta es la que mueve el inventario de la bodega.
+  "POST /procurement/orders/:id/receipts",
+
+  // Cambia la moneda de una bodega. Es un cambio de los que hay que poder
+  // explicar, y hoy solo se puede hacer por API.
+  "PATCH /procurement/warehouses/:id/currency",
+
+  // La respuesta del proveedor a una solicitud de soporte de compra.
+  "POST /purchase-support/:id/provider-response",
+
+  // Cierra la investigación de un incidente de seguridad y salud. Los
+  // pendientes de SST sí tienen pantalla y MUESTRAN la fecha de investigación;
+  // lo que falta es por dónde se registra.
+  "PATCH /sst/incidents/:id/investigate",
+
+  // Activa o desactiva un usuario. La pantalla de administración desactiva por
+  // `adminUpdateUser` —otra ruta—, así que éste es con mucha probabilidad un
+  // camino DUPLICADO: candidato a borrarse antes que a ponerle pantalla.
+  "PATCH /users/:id/active",
+
+  // Faltantes de cobertura de un muelle. Es una CONSULTA que viaja por POST
+  // porque lleva cuerpo —pide VER, no escribe nada—, así que no es lógica de
+  // escritura inalcanzable: es un análisis que nadie puede pedir.
+  "POST /tariffs/terminals/:id/coverage",
 ];
 const DEUDA_SIN_PANTALLA = SIN_PANTALLA.length;
 
@@ -453,6 +515,35 @@ function escriturasSinPantalla() {
       // estático de la ruta: todo lo que va antes del primer parámetro.
       if (!front.includes(ruta.split("/:")[0])) {
         sin.push(`${m[1].toUpperCase()} ${ruta}`);
+        continue;
+      }
+
+      // ─── GOS-199 · EL TROZO ESTÁTICO NO ALCANZA, Y LO MEDÍ ────────────────
+      //
+      // `POST /livestock/lots/:id/welfare-log` pasaba este barrido porque el
+      // frontend contiene `/livestock/lots` —la pantalla de ganadería lista los
+      // lotes para otra cosa— y la bitácora de bienestar, que es el documento
+      // con el que se responde ante una autoridad sanitaria, no la podía llenar
+      // NADIE. La construí en GOS-187 creyendo que la pantalla la cubría.
+      //
+      // Es el mismo defecto del «intento 1» de los adjuntos, veinte líneas más
+      // arriba, en la otra mitad del barrido: medir un endpoint por un pedazo
+      // de ruta que otra pantalla ya contiene.
+      //
+      // CÓMO LO MEDÍ, y por qué no es ensanchar un detector para que algo pase:
+      // rompí a propósito la llamada de la pantalla nueva —cambié la ruta por
+      // una inventada— y el barrido siguió VERDE. Un detector que queda verde
+      // con la llamada rota no está midiendo esa llamada.
+      //
+      // Lo que se exige ahora: si la ruta tiene segmentos estáticos DESPUÉS del
+      // parámetro —`/welfare-log`, `/checklist`, `/active`— cada uno tiene que
+      // aparecer en el frontend. La plantilla del frontend los contiene
+      // literalmente (`/lots/${id}/welfare-log`), así que esto no inventa una
+      // convención nueva: lee la que ya se usa.
+      const cola = m[2].replace(/^[^:]*/, "").split("/").slice(1)
+        .filter(x => x && !x.startsWith(":"));
+      if (cola.length && !cola.every(c => front.includes(`/${c}`))) {
+        sin.push(`${m[1].toUpperCase()} ${ruta}`);
       }
     }
   }
@@ -551,7 +642,7 @@ test("este archivo no perdió ninguna prueba por el camino", () => {
   // puso roja al agregar la prueba— y eso es lo que impide que un borrado
   // de más pase en silencio, que es como perdí el trinquete en GOS-57.
   assert.equal(pruebas, 5,
-    `este archivo tiene que tener 4 pruebas y tiene ${pruebas}. Si agregó una, ` +
+    `este archivo tiene que tener 5 pruebas y tiene ${pruebas}. Si agregó una, ` +
     `suba el número; si falta una, alguien la borró sin querer.`);
 });
 

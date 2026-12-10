@@ -124,6 +124,14 @@ router.get("/readiness-items", requirePerm(M, "VER"), guard((_req, res) => {
   res.json({ ok: true, items: ah.READINESS_ITEMS });
 }));
 
+// GOS-199 · Los tipos de parada de la bitácora de bienestar, por lo mismo: la
+// pantalla los tenía ESCRITOS A MANO y el servidor no validaba ninguno, así que
+// «DESCANZO» se guardaba y esa parada quedaba sin clasificar. Ahora la lista
+// vive en el servicio, se expone acá y `registrarParada` la valida.
+router.get("/stop-kinds", requirePerm(M, "VER"), guard((_req, res) => {
+  res.json({ ok: true, kinds: ah.STOP_KINDS });
+}));
+
 router.post("/fitness", requirePerm(M, "APROBAR"), guard((req, res) => {
   const b = req.body || {};
   const r = ah.assessFitness({

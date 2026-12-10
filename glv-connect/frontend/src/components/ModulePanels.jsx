@@ -32,6 +32,7 @@ import PreviaDeFactura from "./PreviaDeFactura.jsx";
 import Gobernanza from "./Gobernanza.jsx";
 import LegalizarAnticipo from "./LegalizarAnticipo.jsx";
 import RastroDelViaje from "./RastroDelViaje.jsx";
+import PlanDelRecorrido, { Corredores } from "./PlanDelRecorrido.jsx";
 import VersionesDeDocumento from "./VersionesDeDocumento.jsx";
 import { Credenciales } from "./Credenciales.jsx";
 // GOS-58 · Las auditorías aparecían solo como un número en la tira de cifras,
@@ -1008,6 +1009,13 @@ function CtDespacho({ id, maquina, onCambio, onCerrar }) {
       {/* GOS-197 · El rastro y las alertas del viaje. Las dos tablas tenían
           columnas completas y nadie las escribía: la torre no podía decir
           dónde va el camión ni demostrar que avisó. */}
+      {/* GOS-198 · El plan del recorrido. Va JUNTO al rastro y antes de él:
+          son las dos mitades de la misma pregunta. El rastro dice dónde va el
+          camión; el plan es lo único contra lo que eso se puede comparar. */}
+      <div style={{ marginTop: 16 }}>
+        <PlanDelRecorrido dispatchId={id} />
+      </div>
+
       <div style={{ marginTop: 16 }}>
         <RastroDelViaje dispatchId={id} />
       </div>
@@ -1051,6 +1059,12 @@ export function ControlTowerPanel() {
       <Remision />
 
       <ActaDeRecibo />
+
+      {/* GOS-198 · Los corredores y sus puntos de control. Los cinco corredores
+          están sembrados desde el primer arranque y nadie los leía, y
+          `ct_checkpoints` no tenía una sola fila: la torre podía decir dónde va
+          el camión y no si va tarde. */}
+      <Corredores />
 
       <Cifras items={[
         { label: "Despachos", value: desp.datos?.total ?? lista.length },

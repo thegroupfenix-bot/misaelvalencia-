@@ -3618,3 +3618,127 @@ regla de este proyecto: un detector que se ensancha para que una prueba pase dej
 de detectar. Las tres llamadas iguales se ven repetitivas y son exactamente lo
 que la convención compra — el día que alguien mueva uno de esos bloques, se lleva
 su filtro puesto.
+
+---
+
+## GOS-198 · Una torre que sabía dónde va el camión y no si va tarde
+
+`ct_checkpoints` tenía tabla —secuencia, nombre, coordenadas, obligatorio y la
+hora prevista de paso— y **nadie la escribía nunca**. Y los cinco corredores de
+`ct_routes` están sembrados desde el primer arranque y **tampoco los leía
+nadie**: no había forma de verlos ni de ponerle puntos a ninguno.
+
+GOS-197 cerró el «dónde va»: las posiciones. Lo que seguía faltando es contra
+qué comparar, y eso es el plan del recorrido. Sin puntos de control, la pregunta
+que hace el cliente —«¿va tarde?»— no tiene respuesta posible.
+
+### Lo que NO se construye, y es a propósito
+
+El sistema **no declara que el camión pasó** por un punto. Decidirlo exige un
+radio —a cuántos metros de la coordenada cuenta como paso— y ese radio es la
+misma decisión del dueño que quedó abierta en la **pregunta 21**. Con un radio
+inventado, un camión que pasa por la vía de al lado quedaría registrado como que
+llegó, y el retraso se mediría contra un paso que no ocurrió. La pantalla lo
+dice en vez de dejar creer que una columna vacía significa «no pasó».
+
+### Cuatro decisiones que conviene conocer
+
+**La hora prevista sale de la salida real.** Un despacho que no ha salido muestra
+los puntos y ninguna hora de reloj, y lo dice. Calcularla desde la creación del
+despacho diría que el camión va tarde por haberse creado ayer, y ésa es la clase
+de cifra inventada que hace que nadie crea en la pantalla.
+
+**«Sin corredor» y «corredor sin puntos» son dos cosas distintas** y no se
+juntan: una se arregla asignándole ruta al despacho y la otra configurando el
+corredor. Una pantalla que las confunda manda a arreglar lo que no es.
+
+**El plan imposible se rechaza nombrando con qué choca:** dos puntos con la misma
+secuencia dejan el recorrido sin orden; un punto previsto después de que el viaje
+entero termine significa que la hora o el tránsito están mal; y el punto 3 no
+puede estar previsto antes que el 2 —se comprueba contra los vecinos guardados,
+no contra el orden en que se teclearon—.
+
+**Un punto sin coordenada se guarda y avisa:** sirve para el orden del recorrido
+y no se puede cruzar con el rastro, que viene en coordenadas. Se dice al
+guardar, no se descubre el día que alguien intente compararlos.
+
+---
+
+## GOS-199 · Doce endpoints que el contador daba por cubiertos
+
+El trinquete de endpoints sin pantalla marcaba **cero deuda**, y no porque no
+hubiera: medía cada endpoint por el **trozo estático** de su ruta, y doce pasaban
+porque **otra** pantalla del mismo módulo contenía ese trozo.
+
+El que más pesaba era mío. `POST /livestock/lots/:id/welfare-log` lo construí en
+GOS-187 y **ninguna pantalla lo llamaba**: la bitácora de bienestar —el documento
+con el que se responde ante una autoridad sanitaria qué pasó con los animales
+entre el cargue y el destino: si comieron, si bebieron, cuántos se cayeron,
+cuántos murieron— no se podía llenar desde el sistema. El barrido lo daba por
+cubierto porque el frontend contiene `/livestock/lots`, que la pantalla de
+ganadería usa para listar lotes.
+
+Es el **mismo defecto del «intento 1»** que este mismo archivo ya tenía
+documentado para los adjuntos en GOS-180, vivo en la otra mitad del barrido.
+
+### Cómo lo medí, y por qué no es ensanchar un detector
+
+Rompí a propósito la llamada de la pantalla nueva —cambié la ruta por una
+inventada— y **el barrido siguió verde**. Un detector que queda verde con la
+llamada rota no está midiendo esa llamada. Después del arreglo, la misma rotura
+lo pone rojo nombrando el endpoint.
+
+Lo que se exige ahora: si la ruta tiene segmentos estáticos **después** del
+parámetro —`/welfare-log`, `/checklist`, `/active`— cada uno tiene que aparecer
+en el frontend. No inventa una convención: la plantilla del frontend ya los
+escribe literalmente.
+
+### Lo que quedó
+
+**La bitácora de bienestar tiene pantalla**, dentro de ganadería, con su lote,
+sus paradas en orden y el resumen —cuántas paradas, cuántas con agua, cuántos
+caídos, cuántos muertos— sacado de las filas que se ven y no de un contador
+aparte. Las cabezas se mandan **como las escribió la persona**, sin `Number`:
+son cabezas de ganado y el servidor rechaza «1.200» por ambiguo, así que
+convertirlo en la pantalla mandaría 1,2 y el rechazo no llegaría nunca.
+
+**Los otros once quedaron nombrados en el trinquete**, comprobados a mano uno por
+uno: busqué cada segmento final en todo el frontend y ninguno aparece ni una vez.
+La lista pasó de 0 a 11 porque el detector dejó de darlos por cubiertos, no
+porque alguien agregara lógica inalcanzable.
+
+### Y un defecto mío que destapó la pantalla nueva
+
+La detectora de listas cerradas marcó la pantalla de la bitácora: yo había
+escrito **la lista de tipos de parada a mano**, y `registrarParada` aceptaba
+cualquier texto —hacía `toUpperCase()` y nada más—. O sea el defecto completo de
+GOS-50 otra vez: un «DESCANZO» se guardaba, quedaba **sin clasificar** en el
+documento con el que se responde ante la autoridad, y no disparaba ninguna regla
+ni entraba en ningún conteo.
+
+No exenté la detectora. La lista vive en el servicio, se expone por
+`GET /livestock/stop-kinds` —igual que las causas de no aptitud del dictamen, que
+es el precedente del propio módulo— y **se valida**, nombrando los válidos en el
+rechazo. `OTRO` existe a propósito para que ninguna parada real quede sin poder
+anotarse, con el detalle en las observaciones.
+
+Y el tipo **arranca vacío** en la pantalla: dejar uno preseleccionado sería
+volver a tener un valor del servidor escrito en el frontend, en una línea en vez
+de en un arreglo.
+
+Dos cosas más de este ciclo, las dos mías. La detectora de campos de ganadería
+**se quedó corta por segunda vez** en la misma pantalla. Y al ensancharla metí
+una raíz equivocada —`f`, que es el estado del formulario— y aparecieron cinco
+campos legítimos como inexistentes: la salida habría sido excusarlos en la lista
+de exenciones, que es la maniobra que convierte un detector en un sello de goma.
+Quité la raíz y dejé escrita la distinción: esta prueba mide lo que la pantalla
+**lee de una respuesta**, no lo que escribe en un formulario.
+
+### Los otros once
+
+Los dos que más pesan: **generar la lista de verificación de una auditoría** —la
+pantalla responde ítems y nada los crea, así que una auditoría nueva muestra una
+lista vacía para siempre— y **numerar la factura electrónica y adjuntarle sus
+archivos**, que son los dos pasos que convierten un documento en una factura
+entregable. Y uno es con mucha probabilidad un **duplicado**: `PATCH
+/users/:id/active`, porque la pantalla de administración desactiva por otra ruta.

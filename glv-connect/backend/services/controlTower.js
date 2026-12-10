@@ -202,6 +202,184 @@ function rastroDe(dispatchId, userId = null) {
            sin_rastro: posiciones.length === 0 };
 }
 
+// ─── GOS-198 · LOS PUNTOS DE CONTROL DEL CORREDOR ───────────────────────────
+//
+// `ct_checkpoints` tenía tabla —secuencia, nombre, coordenadas, obligatorio y
+// la hora prevista de paso— y nadie la escribía nunca. Y los cinco corredores
+// de `ct_routes` están sembrados desde el principio y **tampoco** los lee nadie:
+// no había forma de verlos ni de ponerle puntos a ninguno.
+//
+// Sin puntos de control la torre no tiene contra qué medir un retraso: puede
+// decir dónde va el camión —eso lo cerró GOS-197— y no puede decir si va tarde,
+// que es la pregunta que hace el cliente.
+//
+// LO QUE NO SE CONSTRUYE ACÁ, Y ES A PROPÓSITO
+//
+// El sistema NO declara que el camión «pasó» por un punto. Decidirlo exige un
+// radio —a cuántos metros de la coordenada cuenta como paso— y ese radio es la
+// misma decisión del dueño que quedó abierta en la pregunta 21. Con un radio
+// inventado, un camión que pasa por la vía de al lado quedaría registrado como
+// que llegó, y el retraso se mediría contra un paso que no ocurrió.
+//
+// Lo que se construye es el PLAN: los puntos del corredor en orden, con su hora
+// prevista calculada desde la salida real del despacho. Eso ya es contra qué
+// comparar, y lo compara la persona que mira la pantalla.
+
+// Los corredores con cuántos puntos tiene cada uno. Son configuración global
+// —la tabla no tiene columna de empresa, porque el corredor Barranquilla-Bogotá
+// es el mismo para las tres— así que acá no hay filtro por empresa que derivar.
+function rutas() {
+  return db.prepare(`SELECT r.*,
+      (SELECT COUNT(*) FROM ct_checkpoints c WHERE c.route_id = r.id) AS puntos
+    FROM ct_routes r ORDER BY r.active DESC, r.code`).all();
+}
+
+function puntosDeRuta(routeId) {
+  const r = db.prepare("SELECT id, code, name, transit_hours FROM ct_routes WHERE id = ?")
+    .get(routeId);
+  if (!r) return null;
+  const puntos = db.prepare(`SELECT * FROM ct_checkpoints
+    WHERE route_id = ? ORDER BY sequence, id`).all(r.id);
+  return { ruta: r, puntos,
+           // Un corredor sin puntos no es un corredor «sin novedad»: es uno
+           // contra el que no se puede medir nada. Se dice.
+           sin_puntos: puntos.length === 0 };
+}
+
+function definirPuntoDeControl({ routeId, sequence, name, latitude, longitude,
+                                 mandatory = true, etaHours } = {}) {
+  const r = db.prepare("SELECT id, transit_hours FROM ct_routes WHERE id = ?")
+    .get(routeId);
+  if (!r) return { ok: false, error: "RUTA_NO_EXISTE" };
+
+  const nombre = String(name ?? "").trim();
+  if (!nombre) return { ok: false, error: "NOMBRE_REQUERIDO" };
+
+  const seq = Number(sequence);
+  if (!Number.isInteger(seq) || seq < 1) {
+    return { ok: false, error: "SECUENCIA_INVALIDA", raw: String(sequence),
+             detail: "La secuencia es el orden del punto en el recorrido: un " +
+                     "entero desde 1." };
+  }
+  // Dos puntos con la misma secuencia dejan el recorrido sin orden, y el orden
+  // es lo único que hace que un punto esté «antes» que otro.
+  const yaEsta = db.prepare(
+    "SELECT name FROM ct_checkpoints WHERE route_id = ? AND sequence = ?")
+    .get(r.id, seq);
+  if (yaEsta) {
+    return { ok: false, error: "SECUENCIA_OCUPADA", ocupada_por: yaEsta.name,
+             detail: `El punto ${seq} del recorrido ya es «${yaEsta.name}».` };
+  }
+
+  let eta = null;
+  if (etaHours !== undefined && etaHours !== null && String(etaHours).trim() !== "") {
+    eta = Number(etaHours);
+    if (!Number.isFinite(eta) || eta < 0) {
+      return { ok: false, error: "ETA_INVALIDA", raw: String(etaHours) };
+    }
+    // Un punto DEL camino no puede estar previsto después de que el viaje
+    // entero termine: o la hora está mal, o el tránsito del corredor está mal,
+    // y guardarlo haría que el recorrido se mida contra un plan imposible.
+    if (r.transit_hours != null && eta > Number(r.transit_hours)) {
+      return { ok: false, error: "ETA_MAYOR_QUE_TRANSITO",
+               transito_horas: Number(r.transit_hours),
+               detail: `El corredor entero son ${r.transit_hours} horas, así ` +
+                       `que un punto del camino no puede estar previsto a las ${eta}.` };
+    }
+    // Y el orden del recorrido tiene que coincidir con el reloj: el punto 3 no
+    // puede estar previsto antes que el 2. Se comprueba contra los vecinos
+    // guardados, no contra el orden en que se teclearon.
+    const antes = db.prepare(`SELECT name, sequence, eta_hours FROM ct_checkpoints
+      WHERE route_id = ? AND sequence < ? AND eta_hours IS NOT NULL AND eta_hours >= ?
+      ORDER BY sequence DESC LIMIT 1`).get(r.id, seq, eta);
+    if (antes) {
+      return { ok: false, error: "ETA_FUERA_DE_ORDEN", choca_con: antes.name,
+               detail: `«${antes.name}» es el punto ${antes.sequence} y está ` +
+                       `previsto a las ${antes.eta_hours}: el ${seq} no puede ` +
+                       `estar a las ${eta}.` };
+    }
+    const despues = db.prepare(`SELECT name, sequence, eta_hours FROM ct_checkpoints
+      WHERE route_id = ? AND sequence > ? AND eta_hours IS NOT NULL AND eta_hours <= ?
+      ORDER BY sequence LIMIT 1`).get(r.id, seq, eta);
+    if (despues) {
+      return { ok: false, error: "ETA_FUERA_DE_ORDEN", choca_con: despues.name,
+               detail: `«${despues.name}» es el punto ${despues.sequence} y está ` +
+                       `previsto a las ${despues.eta_hours}: el ${seq} no puede ` +
+                       `estar a las ${eta}.` };
+    }
+  }
+
+  const lat = latitude == null || String(latitude).trim() === "" ? null : Number(latitude);
+  const lon = longitude == null || String(longitude).trim() === "" ? null : Number(longitude);
+  if (lat !== null && (!Number.isFinite(lat) || lat < -90 || lat > 90)) {
+    return { ok: false, error: "LATITUD_INVALIDA", raw: String(latitude) };
+  }
+  if (lon !== null && (!Number.isFinite(lon) || lon < -180 || lon > 180)) {
+    return { ok: false, error: "LONGITUD_INVALIDA", raw: String(longitude) };
+  }
+
+  const info = db.prepare(`INSERT INTO ct_checkpoints
+    (route_id, sequence, name, latitude, longitude, mandatory, eta_hours)
+    VALUES (?,?,?,?,?,?,?)`)
+    .run(r.id, seq, nombre, lat, lon, mandatory ? 1 : 0, eta);
+
+  return { ok: true, id: info.lastInsertRowid, sequence: seq, name: nombre,
+           // Un punto sin coordenada sirve para el orden y NO para comparar con
+           // el rastro, que viene en coordenadas. Se dice al guardar, no se
+           // descubre el día que alguien intente cruzarlos.
+           aviso: lat === null || lon === null
+             ? "El punto quedó sin coordenada: sirve para el orden del " +
+               "recorrido y no se puede cruzar con el rastro del camión."
+             : null };
+}
+
+// El plan del recorrido de UN despacho: los puntos de su corredor con la hora
+// prevista de paso, calculada desde su salida real.
+function planDeRecorrido(dispatchId, userId = null) {
+  const f = filtroDeUsuario(userId, "d");
+  const d = db.prepare(`SELECT d.id, d.dispatch_code, d.route_id, d.departed_at,
+      d.arrived_at, r.code AS route_code, r.name AS route_name, r.transit_hours
+    FROM ct_dispatches d LEFT JOIN ct_routes r ON r.id = d.route_id
+     WHERE d.id = ? AND ${f.sql}`).get(dispatchId, ...f.params);
+  if (!d) return null;
+
+  // Sin corredor asignado no hay plan posible, y eso NO se presenta como un
+  // recorrido sin puntos: son dos cosas distintas de arreglar.
+  if (!d.route_id) {
+    return { dispatch_code: d.dispatch_code, sin_ruta: true, puntos: [],
+             sin_salida: !d.departed_at };
+  }
+
+  const puntos = db.prepare(`SELECT * FROM ct_checkpoints
+    WHERE route_id = ? ORDER BY sequence, id`).all(d.route_id);
+
+  // La salida es el único ancla honesto de la hora prevista. Sin ella se
+  // entregan las horas del plan y NINGUNA hora de reloj: calcularla desde la
+  // creación del despacho diría que el camión va tarde por haberse creado
+  // ayer, y ésa es la clase de cifra inventada que hace que nadie crea en la
+  // pantalla.
+  const salida = d.departed_at ? fecha.instanteDe(d.departed_at) : NaN;
+  const conHora = puntos.map(p => ({
+    ...p,
+    hora_prevista: Number.isNaN(salida) || p.eta_hours == null
+      ? null
+      : new Date(salida + Number(p.eta_hours) * 3600000)
+          .toISOString().slice(0, 19).replace("T", " "),
+  }));
+
+  return { dispatch_code: d.dispatch_code, route_code: d.route_code,
+           route_name: d.route_name, transit_hours: d.transit_hours,
+           departed_at: d.departed_at, arrived_at: d.arrived_at,
+           puntos: conHora,
+           sin_ruta: false,
+           sin_puntos: puntos.length === 0,
+           sin_salida: !d.departed_at,
+           // El sistema no dice que el camión pasó por ningún punto: para eso
+           // falta el radio de la pregunta 21. Que la pantalla lo diga es
+           // mejor que dejar creer que una columna vacía significa «no pasó».
+           paso_no_detectado: true };
+}
+
 // ─── Alertas ────────────────────────────────────────────────────────────────
 
 const SEVERIDADES = ["BAJA", "MEDIA", "ALTA"];
@@ -1405,6 +1583,7 @@ module.exports = {
   canTransition, transition, recordWeights, hoursBetween, cruceDePesos,
   protestDeadline, evaluateIssue, operationTimes, checkFreightFloor,
   registrarPosicion, rastroDe, levantarAlerta, atenderAlerta, alertasDe,
+  rutas, puntosDeRuta, definirPuntoDeControl, planDeRecorrido,
   SEVERIDADES,
   advanceBalance, advancesByCarrier, anticipos,
   legalizarAnticipo, legalizacionesDe,

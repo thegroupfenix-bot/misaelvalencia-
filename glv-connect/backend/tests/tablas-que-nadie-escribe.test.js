@@ -104,9 +104,12 @@ const NADIE_LAS_NOMBRA = {
   // —el saldo del anticipo y el consolidado con el que se le cobra a cada
   // transportadora— y nadie la escribía, así que todo anticipo de flete quedaba
   // eternamente pendiente.
-  ct_checkpoints:
-    "Los puntos de control del recorrido. Sin ellos la torre no tiene contra " +
-    "qué medir un retraso.",
+  // GOS-198 cerró `ct_checkpoints`, que era «contra qué medir un retraso»: la
+  // tabla tenía secuencia, nombre, coordenadas y hora prevista, y los cinco
+  // corredores de `ct_routes` están sembrados desde el primer arranque y
+  // tampoco los leía nadie, así que no había forma de verlos ni de ponerle
+  // puntos a ninguno. El PASO del camión por el punto sigue sin declararse: ese
+  // radio es la pregunta 21.
   ct_connectors:
     "Los conectores de rastreo con proveedores externos. El módulo de " +
     "gobernanza tiene su propia tabla de conectores y SÍ se escribe, así que " +
