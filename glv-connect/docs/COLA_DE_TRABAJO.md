@@ -3560,3 +3560,61 @@ inyecté un campo inventado en el bloque nuevo y siguió verde, porque su lista 
 raíces no lo miraba. La diferencia con la primera vez es que **esta vez lo
 busqué**: medir en la otra dirección después de agregar un bloque ya no es un
 paso opcional del ciclo.
+
+---
+
+## GOS-197 · Una torre de control que no podía decir dónde va el camión
+
+`ct_positions` y `ct_alerts` tenían tabla, con sus columnas completas —la
+posición con velocidad, rumbo, odómetro e ignición; la alerta con contacto,
+escalamiento y resolución— y **nadie las escribía nunca**.
+
+Una torre de control sin posiciones no puede decir dónde va el camión, y sin
+alertas registradas no puede explicar después por qué avisó **ni demostrar que
+avisó**.
+
+### Lo que NO decidí, y es la parte importante
+
+**Cuándo se levanta una alerta sola** —a qué velocidad, cuántos metros fuera de
+ruta, cuántos minutos detenido— es política del negocio: depende de lo que GLV
+haya acordado con sus clientes y sus transportadoras. Un umbral inventado por mí
+haría que la torre avise de lo que no importa y calle lo que sí, **y a la tercera
+alerta falsa nadie vuelve a mirar la pantalla**. Es la pregunta 20.
+
+Lo construido es lo mecánico: registrar la posición que llega, levantar la
+alerta cuando el operador ve algo, y los tres pasos que una torre hace con ella
+—contactar, escalar, cerrar—, que son justo las columnas que la tabla ya tenía
+sin llenar. Cada paso exige decir en qué quedó: registrar un contacto sin
+resultado es anotar que se llamó, no que se verificó.
+
+### Tres decisiones que conviene conocer
+
+**«Sin rastro» no es «sin novedad».** Un despacho sin posiciones responde
+`sin_rastro: true` y la pantalla lo pinta en amarillo. Un vacío presentado como
+normalidad es lo que hace que nadie pregunte por el camión que dejó de reportar
+— y un camión que dejó de reportar se ve igual que uno que nunca reportó: las
+dos hay que ir a mirarlas.
+
+**La última posición es la más reciente del camión, no la que llegó de último.**
+Las posiciones llegan por red y no siempre en orden; se ordenan por la hora del
+reporte. Hay prueba que las manda desordenadas a propósito.
+
+**Una posición imposible se rechaza y no entra al rastro.** Fuera del rango de
+latitud o longitud pone el camión en un sitio que no existe, y guardarla
+ensuciaría el rastro de todas las demás.
+
+### Mi defecto del ciclo: la detectora me corrigió dos veces seguidas
+
+Las tres escrituras de la alerta las marcó el detector de alcance **dos veces**:
+
+1. La primera porque el filtro de empresa vivía solo en la consulta previa — «se
+   salva por el vecindario».
+2. La segunda porque lo puse en una variable declarada quince líneas más arriba,
+   y la convención del detector es que el filtro **se derive al lado de la
+   consulta**.
+
+**Conformé el código a la convención en vez de ensanchar el detector**, que es la
+regla de este proyecto: un detector que se ensancha para que una prueba pase deja
+de detectar. Las tres llamadas iguales se ven repetitivas y son exactamente lo
+que la convención compra — el día que alguien mueva uno de esos bloques, se lleva
+su filtro puesto.

@@ -31,6 +31,7 @@ import Agro from "./Agro.jsx";
 import PreviaDeFactura from "./PreviaDeFactura.jsx";
 import Gobernanza from "./Gobernanza.jsx";
 import LegalizarAnticipo from "./LegalizarAnticipo.jsx";
+import RastroDelViaje from "./RastroDelViaje.jsx";
 import VersionesDeDocumento from "./VersionesDeDocumento.jsx";
 import { Credenciales } from "./Credenciales.jsx";
 // GOS-58 · Las auditorías aparecían solo como un número en la tira de cifras,
@@ -1003,6 +1004,13 @@ function CtDespacho({ id, maquina, onCambio, onCerrar }) {
           </div>
         </div>
       )}
+
+      {/* GOS-197 · El rastro y las alertas del viaje. Las dos tablas tenían
+          columnas completas y nadie las escribía: la torre no podía decir
+          dónde va el camión ni demostrar que avisó. */}
+      <div style={{ marginTop: 16 }}>
+        <RastroDelViaje dispatchId={id} />
+      </div>
     </Card>
   );
 }

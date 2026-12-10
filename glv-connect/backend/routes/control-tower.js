@@ -265,6 +265,61 @@ router.get("/advances/:id", requirePerm(M, "VER"), guard((req, res) => {
   send(res, ct.advanceBalance(Number(req.params.id), req.user.id));
 }));
 
+// ─── GOS-197 · EL RASTRO DEL VIAJE Y LAS ALERTAS ────────────────────────────
+//
+// `ct_positions` y `ct_alerts` tenían tabla y nadie las escribía: la torre no
+// podía decir dónde va el camión ni demostrar que avisó.
+//
+// Reportar posición pide CREAR —lo hace el proveedor de rastreo o el operador—
+// y consultar pide VER. CUÁNDO se levanta una alerta sola es política del
+// negocio y no está acá: queda como pregunta 20.
+
+router.get("/dispatches/:id/positions", requirePerm(M, "VER"), guard((req, res) => {
+  const r = ct.rastroDe(Number(req.params.id), req.user.id);
+  if (!r) return res.status(404).json({ ok: false, error: "DISPATCH_NOT_FOUND" });
+  res.json({ ok: true, ...r });
+}));
+
+router.post("/dispatches/:id/positions", requirePerm(M, "CREAR"), guard((req, res) => {
+  const b = req.body || {};
+  const r = ct.registrarPosicion({
+    dispatchId: Number(req.params.id), recordedAt: b.recorded_at,
+    latitude: b.latitude, longitude: b.longitude, speedKmh: b.speed_kmh,
+    heading: b.heading, odometerKm: b.odometer_km, ignition: b.ignition,
+    provider: b.provider, userId: req.user?.id });
+  // La posición NO se audita una por una: llegan cientos por viaje y la
+  // bitácora quedaría llena de ruido en el que nadie encuentra nada. Lo que se
+  // audita son las alertas, que son las decisiones.
+  send(res, r);
+}));
+
+router.get("/dispatches/:id/alerts", requirePerm(M, "VER"), guard((req, res) => {
+  res.json({ ok: true, alerts: ct.alertasDe(Number(req.params.id), req.user.id) });
+}));
+
+router.post("/dispatches/:id/alerts", requirePerm(M, "CREAR"), guard((req, res) => {
+  const b = req.body || {};
+  const r = ct.levantarAlerta({
+    dispatchId: Number(req.params.id), alertType: b.alert_type,
+    severity: b.severity, latitude: b.latitude, longitude: b.longitude,
+    detail: b.detail, userId: req.user?.id });
+  if (r.ok) audit(req, "CT_ALERTA_LEVANTADA", "ct_alerts", r.id,
+                  { despacho: Number(req.params.id), tipo: r.alert_type,
+                    severidad: r.severity });
+  send(res, r);
+}));
+
+router.patch("/alerts/:id", requirePerm(M, "EDITAR"), guard((req, res) => {
+  const b = req.body || {};
+  const r = ct.atenderAlerta({
+    alertId: Number(req.params.id), accion: b.accion,
+    resultado: b.resultado, escalatedTo: b.escalated_to,
+    userId: req.user?.id });
+  if (r.ok) audit(req, `CT_ALERTA_${b.accion}`, "ct_alerts", Number(req.params.id),
+                  { resultado: b.resultado ?? null, a: b.escalated_to ?? null });
+  send(res, r);
+}));
+
 // ─── GOS-190 · LEGALIZAR EL ANTICIPO ────────────────────────────────────────
 //
 // `ct_advance_settlements` se leía en dos sitios y nadie la escribía: todo

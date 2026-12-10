@@ -44,6 +44,7 @@ comportamiento razonado, así que ninguno me bloquea.
 | 17 | **¿Un camión con autorización sanitaria vencida puede cargar?** | nueva, GOS-187 | avisa y no bloquea |
 | 18 | **¿Una postulación de proveedor rechazada hay que marcarla, o basta con no darla de alta?** | nueva, GOS-188 | el estado nunca se mueve; la pantalla deriva el real |
 | 19 | **¿Una cotización del índice de precios mal tomada se corrige, o se registra otra?** | nueva, GOS-196 | no se sobrescribe: se rechaza nombrando la que ya está |
+| 20 | **¿Con qué umbrales la torre de control debe alertar sola?** | nueva, GOS-197 | no alerta sola: el operador la levanta |
 
 Las que llevan «reexplicada» son las dos que usted dijo no entender. La culpa
 era del enunciado, no suya: estaban escritas con vocabulario de permisos.

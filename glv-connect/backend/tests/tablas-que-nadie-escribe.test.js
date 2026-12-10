@@ -94,6 +94,11 @@ const NADIE_LAS_NOMBRA = {
     "verificación de aceptación no puede responder.",
 
   // ─── Torre de control ────────────────────────────────────────────────────
+  // GOS-197 cerró `ct_positions` y `ct_alerts`, que eran las que hacían que una
+  // torre de control no pudiera decir dónde va el camión ni demostrar que
+  // avisó. CUÁNDO alertar solo sigue siendo decisión del dueño —pregunta 20—;
+  // lo que se construyó es registrar la posición que llega, levantar la alerta
+  // cuando el operador ve algo, y los tres pasos que una torre hace con ella.
   // El seguimiento del viaje: dónde va y qué alertas tiene. GOS-190 cerró
   // `ct_advance_settlements`, que era la que movía plata: se leía en dos sitios
   // —el saldo del anticipo y el consolidado con el que se le cobra a cada
@@ -102,12 +107,6 @@ const NADIE_LAS_NOMBRA = {
   ct_checkpoints:
     "Los puntos de control del recorrido. Sin ellos la torre no tiene contra " +
     "qué medir un retraso.",
-  ct_positions:
-    "Las posiciones reportadas del vehículo. Es el rastro del viaje, y está " +
-    "vacío.",
-  ct_alerts:
-    "Las alertas del viaje. Una torre de control sin alertas registradas no " +
-    "puede explicar después por qué avisó.",
   ct_connectors:
     "Los conectores de rastreo con proveedores externos. El módulo de " +
     "gobernanza tiene su propia tabla de conectores y SÍ se escribe, así que " +

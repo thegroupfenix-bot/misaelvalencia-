@@ -118,6 +118,215 @@ function hoursBetween(a, b) {
 
 // ─── Avance del despacho ─────────────────────────────────────────────────────
 
+// ─── GOS-197 · EL RASTRO DEL VIAJE Y LOS INCIDENTES SOBRE ÉL ────────────────
+//
+// `ct_positions` y `ct_alerts` tenían tabla y nadie las escribía. Una torre de
+// control sin posiciones no puede decir dónde va el camión, y sin alertas
+// registradas no puede explicar después por qué avisó —ni demostrar que avisó—.
+//
+// Lo encontró el barrido de tablas que nadie escribe (GOS-186).
+//
+// LO QUE NO DECIDO YO, Y ES LA PARTE IMPORTANTE
+//
+// CUÁNDO se levanta una alerta sola es política del negocio: a qué velocidad,
+// cuántos metros fuera de ruta, cuántos minutos detenido. Eso depende de lo que
+// GLV haya acordado con sus clientes y con sus transportadoras, y un umbral
+// inventado por mí haría que la torre avise de lo que no importa y calle lo que
+// sí —y a la tercera alerta falsa nadie vuelve a mirar la pantalla—.
+//
+// Así que lo que se construye es: registrar la posición que llega, levantar una
+// alerta cuando el operador ve algo, y cerrarla diciendo en qué quedó. La
+// automática queda como pregunta 20.
+//
+// Y LA POSICIÓN NO SE «CORRIGE»: llegan muchas y todas se guardan. Un rastro
+// con filas editadas no es un rastro. Si una viene mal, lo que vale es que se
+// vea al lado de las otras.
+function registrarPosicion({ dispatchId, recordedAt, latitude, longitude,
+                             speedKmh, heading, odometerKm, ignition,
+                             provider, userId = null } = {}) {
+  const lat = Number(latitude), lon = Number(longitude);
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
+    return { ok: false, error: "LATITUD_INVALIDA", raw: String(latitude),
+             detail: "La latitud va de -90 a 90. Una posición fuera de rango " +
+                     "pone el camión en un sitio que no existe y el rastro " +
+                     "deja de servir para nada." };
+  }
+  if (!Number.isFinite(lon) || lon < -180 || lon > 180) {
+    return { ok: false, error: "LONGITUD_INVALIDA", raw: String(longitude),
+             detail: "La longitud va de -180 a 180." };
+  }
+
+  // La hora la manda quien reporta: una posición se recibe después de ocurrir,
+  // y la hora del servidor diría la del registro y no la del paso del camión.
+  // Sin ella se usa la de la operación, no `new Date()`.
+  const cuando = String(recordedAt ?? "").trim() || fecha.ahora();
+
+  // El INSERT se acota solo: no inserta nada si el despacho no está en el
+  // alcance de quien reporta. Es lo que aprendí en GOS-193 —el alcance no puede
+  // depender de que una guarda siga estando cerca— y acá además es la única
+  // defensa, porque la tabla de posiciones no tiene columna de empresa.
+  const f = filtroDeUsuario(userId, "d");
+  const info = db.prepare(`INSERT INTO ct_positions
+      (dispatch_id, recorded_at, latitude, longitude, speed_kmh, heading,
+       odometer_km, ignition, provider)
+    SELECT d.id, ?,?,?,?,?,?,?,?
+      FROM ct_dispatches d WHERE d.id = ? AND ${f.sql}`)
+    .run(cuando, lat, lon,
+         speedKmh != null ? Number(speedKmh) : null,
+         heading != null ? Number(heading) : null,
+         odometerKm != null ? Number(odometerKm) : null,
+         ignition == null ? null : (ignition ? 1 : 0),
+         provider || null, dispatchId, ...f.params);
+
+  if (!info.changes) return { ok: false, error: "DISPATCH_NOT_FOUND" };
+  return { ok: true, id: info.lastInsertRowid, recorded_at: cuando };
+}
+
+// El rastro de un despacho, de la más vieja a la más nueva, con la última
+// aparte: lo que la torre pregunta primero es «dónde va».
+function rastroDe(dispatchId, userId = null) {
+  const f = filtroDeUsuario(userId, "d");
+  const d = db.prepare(
+    `SELECT d.id, d.dispatch_code FROM ct_dispatches d
+      WHERE d.id = ? AND ${f.sql}`).get(dispatchId, ...f.params);
+  if (!d) return null;
+
+  const posiciones = db.prepare(`SELECT * FROM ct_positions
+    WHERE dispatch_id = ? ORDER BY recorded_at, id`).all(d.id);
+
+  return { dispatch_code: d.dispatch_code, posiciones,
+           ultima: posiciones.length ? posiciones[posiciones.length - 1] : null,
+           // Sin posiciones NO se dice «detenido» ni «sin novedad»: se dice que
+           // no hay rastro. Un vacío presentado como normalidad es lo que hace
+           // que nadie pregunte por el camión que dejó de reportar.
+           sin_rastro: posiciones.length === 0 };
+}
+
+// ─── Alertas ────────────────────────────────────────────────────────────────
+
+const SEVERIDADES = ["BAJA", "MEDIA", "ALTA"];
+
+function levantarAlerta({ dispatchId, alertType, severity = "MEDIA", latitude,
+                          longitude, detail, userId = null } = {}) {
+  const tipo = String(alertType ?? "").trim().toUpperCase();
+  if (!tipo) {
+    return { ok: false, error: "TIPO_REQUERIDO",
+             detail: "Una alerta sin tipo no se puede contar ni buscar después: " +
+                     "PARADA_NO_PREVISTA, DESVIO, EXCESO_VELOCIDAD, el que sea." };
+  }
+  const sev = String(severity).toUpperCase();
+  if (!SEVERIDADES.includes(sev)) {
+    return { ok: false, error: "SEVERIDAD_INVALIDA", valid: SEVERIDADES };
+  }
+
+  const f = filtroDeUsuario(userId, "d");
+  const info = db.prepare(`INSERT INTO ct_alerts
+      (dispatch_id, alert_type, severity, latitude, longitude, detail)
+    SELECT d.id, ?,?,?,?,?
+      FROM ct_dispatches d WHERE d.id = ? AND ${f.sql}`)
+    .run(tipo, sev,
+         latitude != null ? Number(latitude) : null,
+         longitude != null ? Number(longitude) : null,
+         detail || null, dispatchId, ...f.params);
+
+  if (!info.changes) return { ok: false, error: "DISPATCH_NOT_FOUND" };
+  return { ok: true, id: info.lastInsertRowid, alert_type: tipo, severity: sev };
+}
+
+// Registrar el contacto con el conductor, escalar, o cerrar. Son los tres pasos
+// que una torre de control hace con una alerta, y la tabla ya tenía las columnas
+// de los tres sin que nadie las llenara.
+function atenderAlerta({ alertId, accion, resultado, escalatedTo,
+                         userId = null } = {}) {
+  const f = filtroDeUsuario(userId, "d");
+  const a = db.prepare(`SELECT al.* FROM ct_alerts al
+    JOIN ct_dispatches d ON d.id = al.dispatch_id
+    WHERE al.id = ? AND ${f.sql}`).get(alertId, ...f.params);
+  if (!a) return { ok: false, error: "ALERTA_NO_EXISTE" };
+  if (a.status === "CERRADA") {
+    return { ok: false, error: "ALERTA_YA_CERRADA",
+             detail: "Una alerta cerrada no se reabre: si el problema volvió, " +
+                     "es otra alerta, y el rastro tiene que mostrar las dos." };
+  }
+
+  // ─── CADA `UPDATE` DERIVA SU FILTRO JUNTO A LA CONSULTA ──────────────────
+  //
+  // La alerta ya se trajo acotada arriba, y aun así cada escritura repite la
+  // comprobación. La detectora de alcance me lo marcó dos veces: primero
+  // porque no la repetía, y después porque la había puesto en una variable
+  // declarada quince líneas más arriba —y su convención es que el filtro se
+  // derive AL LADO de la consulta—.
+  //
+  // Conformé el código a la convención en vez de ensanchar el detector, que es
+  // la regla de este proyecto: un detector que se ensancha para que una prueba
+  // pase deja de detectar. Tres llamadas iguales se ven repetitivas y son
+  // exactamente lo que la convención compra: el día que alguien mueva uno de
+  // estos bloques, se lleva su filtro puesto.
+  //
+  // `ct_alerts` no tiene columna de empresa: se acota por su despacho, que sí
+  // la tiene.
+  if (accion === "CONTACTO") {
+    if (!String(resultado ?? "").trim()) {
+      return { ok: false, error: "RESULTADO_REQUERIDO",
+               detail: "Registrar un contacto sin decir en qué quedó es anotar " +
+                       "que se llamó, no que se verificó." };
+    }
+    const g = filtroDeUsuario(userId, "dd");
+    const u = db.prepare(`UPDATE ct_alerts SET contacted_at = ?, contact_result = ?
+      WHERE id = ? AND EXISTS (SELECT 1 FROM ct_dispatches dd
+        WHERE dd.id = ct_alerts.dispatch_id AND ${g.sql})`)
+      .run(fecha.ahora(), String(resultado).trim(), a.id, ...g.params);
+    if (!u.changes) return { ok: false, error: "ALERTA_NO_EXISTE" };
+    return { ok: true, id: a.id, status: a.status, contactado: true };
+  }
+
+  if (accion === "ESCALAR") {
+    if (!String(escalatedTo ?? "").trim()) {
+      return { ok: false, error: "DESTINATARIO_REQUERIDO",
+               detail: "Escalar sin decir A QUIÉN deja la alerta en el aire: " +
+                       "es lo que después nadie puede reconstruir." };
+    }
+    const g = filtroDeUsuario(userId, "dd");
+    const u = db.prepare(`UPDATE ct_alerts SET escalated_at = ?, escalated_to = ?,
+      severity = 'ALTA' WHERE id = ? AND EXISTS (SELECT 1 FROM ct_dispatches dd
+        WHERE dd.id = ct_alerts.dispatch_id AND ${g.sql})`)
+      .run(fecha.ahora(), String(escalatedTo).trim(), a.id, ...g.params);
+    if (!u.changes) return { ok: false, error: "ALERTA_NO_EXISTE" };
+    return { ok: true, id: a.id, escalada: true,
+             aviso: "La alerta queda en severidad ALTA: escalar es decir que " +
+                    "deja de ser rutina." };
+  }
+
+  if (accion === "CERRAR") {
+    if (!String(resultado ?? "").trim()) {
+      return { ok: false, error: "RESOLUCION_REQUERIDA",
+               detail: "Cerrar una alerta sin decir en qué quedó deja la torre " +
+                       "sin poder explicar qué pasó con el viaje." };
+    }
+    const g = filtroDeUsuario(userId, "dd");
+    const u = db.prepare(`UPDATE ct_alerts SET status = 'CERRADA', closed_at = ?,
+      closed_by = ?, resolution = ? WHERE id = ? AND EXISTS (
+        SELECT 1 FROM ct_dispatches dd
+         WHERE dd.id = ct_alerts.dispatch_id AND ${g.sql})`)
+      .run(fecha.ahora(), userId ?? null, String(resultado).trim(), a.id,
+           ...g.params);
+    if (!u.changes) return { ok: false, error: "ALERTA_NO_EXISTE" };
+    return { ok: true, id: a.id, status: "CERRADA" };
+  }
+
+  return { ok: false, error: "ACCION_INVALIDA",
+           valid: ["CONTACTO", "ESCALAR", "CERRAR"] };
+}
+
+function alertasDe(dispatchId, userId = null) {
+  const f = filtroDeUsuario(userId, "d");
+  return db.prepare(`SELECT al.*, u.name AS closed_by_name FROM ct_alerts al
+    JOIN ct_dispatches d ON d.id = al.dispatch_id
+    LEFT JOIN users u ON u.id = al.closed_by
+    WHERE al.dispatch_id = ? AND ${f.sql}
+    ORDER BY al.raised_at DESC, al.id DESC`).all(dispatchId, ...f.params);
+}
+
 function transition(dispatchId, toState, { userId, source = "GLV", actorName,
                                             lat, lon, payload, note, occurredAt } = {}) {
   const a = filtroDeUsuario(userId);
@@ -1195,6 +1404,8 @@ module.exports = {
   ADVANCE_CONCEPTS, MAX_LOADING_HOURS, TRANSIENT_ERRORS, RNDC_DOCUMENTS, CARGO_MEASURES,
   canTransition, transition, recordWeights, hoursBetween, cruceDePesos,
   protestDeadline, evaluateIssue, operationTimes, checkFreightFloor,
+  registrarPosicion, rastroDe, levantarAlerta, atenderAlerta, alertasDe,
+  SEVERIDADES,
   advanceBalance, advancesByCarrier, anticipos,
   legalizarAnticipo, legalizacionesDe,
   enqueueRndc, markRndcResult,
