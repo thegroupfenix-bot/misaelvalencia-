@@ -129,9 +129,49 @@ function Verificacion({ auditId, cerrada }) {
         </Card>
       )}
 
-      {pendientes.length === 0
-        ? <Empty icon="✓" title="Todos los requisitos respondidos"
-                 hint="El porcentaje de cumplimiento de arriba ya es definitivo." />
+      {/* ─── GOS-200 · CERO ÍTEMS NO ES «TODO RESPONDIDO» ───────────────────
+          La pantalla pintaba el visto verde de «todos los requisitos
+          respondidos» cuando `pendientes` venía vacío, y una auditoría recién
+          creada tiene CERO ítems: salía como cumplida sin una sola pregunta
+          contestada. Y no había forma de generar la lista —`POST
+          /audits/:id/checklist` existía sin pantalla—, así que el visto verde
+          era además un camino sin salida. */}
+      {total === 0 ? (
+        <>
+          <Empty icon="○" title="Esta auditoría no tiene lista de verificación"
+                 hint="No está cumplida: está sin empezar. La lista se genera con
+                       los requisitos de las normas de su alcance." />
+          <div style={{ marginTop: 10 }}>
+            <Btn variant="primary" disabled={obrando || cerrada}
+              onClick={() => correr(
+                () => apiFetch(`/management/audits/${auditId}/checklist`,
+                               { method: "POST", body: {} }),
+                "Lista de verificación generada.")}>
+              {obrando ? "Generando…" : "Generar lista de verificación"}
+            </Btn>
+          </div>
+        </>
+      ) : pendientes.length === 0
+        ? <>
+            <Empty icon="✓" title="Todos los requisitos respondidos"
+                   hint="El porcentaje de cumplimiento de arriba ya es definitivo." />
+            {!cerrada && (
+              <div style={{ marginTop: 10, fontSize: 12.5, color: "var(--muted)" }}>
+                Si cambiaron las normas del alcance, volver a generar agrega los
+                requisitos que falten. <strong>Borra los que estén sin
+                responder</strong> y conserva los respondidos.
+                <div style={{ marginTop: 8 }}>
+                  <Btn disabled={obrando}
+                    onClick={() => correr(
+                      () => apiFetch(`/management/audits/${auditId}/checklist`,
+                                     { method: "POST", body: {} }),
+                      "Lista de verificación regenerada.")}>
+                    {obrando ? "Generando…" : "Volver a generar"}
+                  </Btn>
+                </div>
+              </div>
+            )}
+          </>
         : (
           <div style={{ display: "grid", gap: 8 }}>
             {pendientes.map(i => (

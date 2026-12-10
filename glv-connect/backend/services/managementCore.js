@@ -9,6 +9,19 @@ const db = require("../db/database");
 const consecutivo = require("./consecutivo");
 const fecha = require("../utils/fechaLocal");
 const listas = require("../utils/listas");
+// ─── GOS-200 · EL ALCANCE POR EMPRESA, QUE ESTE MÓDULO NO TENÍA ─────────────
+//
+// `mg_audits` y `mg_findings` TIENEN columna de organización y la alta la
+// sella. Lo que no filtraba era la lectura ni la escritura: con el número de
+// una auditoría ajena se podía leer su porcentaje de cumplimiento, responderle
+// los ítems y REGENERARLE la lista de verificación, que borra los que están
+// sin responder.
+//
+// El detector de fugas no lo veía porque ninguna de las dos tablas estaba en
+// `ORG_SCOPED`, que es el registro con el que decide qué vigilar. En este ciclo
+// entran las dos, y por eso cada consulta de acá deriva su filtro AL LADO.
+const tenant = require("./tenantScope");
+const filtroDeUsuario = tenant.filtroDeUsuario;
 
 const NORMS = ["SGSST", "ISO9001", "BASC"];
 const NORM_LABEL = {
@@ -163,8 +176,13 @@ function currentVersion(documentId) {
 
 // Arma la lista de verificación con los requisitos de las normas del alcance.
 // Un recorrido por proceso califica requisitos de varias normas a la vez.
-function buildChecklist({ auditId, processIds = [] }) {
-  const a = db.prepare("SELECT id, norms FROM mg_audits WHERE id = ?").get(auditId);
+function buildChecklist({ auditId, processIds = [], userId = null }) {
+  // El filtro va ACÁ y no en una comprobación previa del enrutador: lo que
+  // sigue BORRA los ítems sin responder, así que una auditoría ajena no puede
+  // llegar ni a leerse.
+  const fa = filtroDeUsuario(userId, "a");
+  const a = db.prepare(`SELECT a.id, a.norms FROM mg_audits a
+    WHERE a.id = ? AND ${fa.sql}`).get(auditId, ...fa.params);
   if (!a) return { ok: false, error: "AUDIT_NOT_FOUND" };
 
   const norms = parseNorms(a.norms);
@@ -197,8 +215,10 @@ function buildChecklist({ auditId, processIds = [] }) {
 }
 
 // Resumen de la auditoría por norma: así se ve de un vistazo cómo quedó cada una.
-function auditSummary(auditId) {
-  const a = db.prepare("SELECT * FROM mg_audits WHERE id = ?").get(auditId);
+function auditSummary(auditId, userId = null) {
+  const fa = filtroDeUsuario(userId, "a");
+  const a = db.prepare(`SELECT a.* FROM mg_audits a
+    WHERE a.id = ? AND ${fa.sql}`).get(auditId, ...fa.params);
   if (!a) return null;
 
   const rows = db.prepare(`SELECT r.norm, i.result, COUNT(*) n
@@ -226,9 +246,21 @@ function auditSummary(auditId) {
     ...a,
     norms_list: parseNorms(a.norms),
     by_norm: byNorm,
-    findings: db.prepare("SELECT COUNT(*) c FROM mg_findings WHERE audit_id = ?").get(auditId).c,
-    open_findings: db.prepare(
-      "SELECT COUNT(*) c FROM mg_findings WHERE audit_id = ? AND status != 'CERRADO'").get(auditId).c,
+    // Los hallazgos llevan su propio filtro aunque la auditoría ya esté
+    // acotada: son otra tabla con columna de empresa, y un conteo que se apoya
+    // en el alcance del vecino es el defecto que GOS-193 ya cerró en otro
+    // módulo.
+    findings: (() => {
+      const ff = filtroDeUsuario(userId, "f");
+      return db.prepare(`SELECT COUNT(*) c FROM mg_findings f
+        WHERE f.audit_id = ? AND ${ff.sql}`).get(auditId, ...ff.params).c;
+    })(),
+    open_findings: (() => {
+      const ff = filtroDeUsuario(userId, "f");
+      return db.prepare(`SELECT COUNT(*) c FROM mg_findings f
+        WHERE f.audit_id = ? AND f.status != 'CERRADO' AND ${ff.sql}`)
+        .get(auditId, ...ff.params).c;
+    })(),
   };
 }
 
@@ -268,14 +300,22 @@ function auditSummary(auditId) {
 // prellene, y la persona lo levanta. Es la misma disciplina del resto del
 // sistema: el aviso obliga a decidir, no decide.
 function evaluarItem({ itemId, result, evidenceFound = null, note = null }, userId = null) {
-  const item = db.prepare("SELECT * FROM mg_audit_items WHERE id = ?").get(itemId);
+  // El ítem no tiene columna de empresa: es hijo de su auditoría, así que se
+  // acota POR ELLA en la misma consulta. Un `EXISTS` y no un `JOIN` suelto,
+  // para que no haya forma de leer el ítem sin la auditoría al lado.
+  const fi = filtroDeUsuario(userId, "a");
+  const item = db.prepare(`SELECT i.* FROM mg_audit_items i
+    WHERE i.id = ? AND EXISTS (
+      SELECT 1 FROM mg_audits a WHERE a.id = i.audit_id AND ${fi.sql})`)
+    .get(itemId, ...fi.params);
   if (!item) return { ok: false, error: "ITEM_NO_EXISTE", item_id: itemId };
 
   const r = listas.valorDeLista(result, RESULTS, "result", { requerido: true });
   if (!r.ok) return r;
 
-  const auditoria = db.prepare("SELECT id, status FROM mg_audits WHERE id = ?")
-    .get(item.audit_id);
+  const fs2 = filtroDeUsuario(userId, "a");
+  const auditoria = db.prepare(`SELECT a.id, a.status FROM mg_audits a
+    WHERE a.id = ? AND ${fs2.sql}`).get(item.audit_id, ...fs2.params);
   if (auditoria?.status === "CERRADA") {
     return { ok: false, error: "AUDITORIA_CERRADA",
              detail: "La auditoría ya está cerrada. Un resultado que cambia " +
@@ -291,11 +331,22 @@ function evaluarItem({ itemId, result, evidenceFound = null, note = null }, user
                      "encontró, o queda sin con qué sustentarla ante el auditado." };
   }
 
-  db.prepare(`UPDATE mg_audit_items
+  // El UPDATE se acota SOLO: el ítem es hijo de su auditoría y el filtro se
+  // deriva al lado, no veinte líneas arriba. Es la convención que este
+  // repositorio pagó con GOS-193: el alcance no puede depender de que una
+  // guarda siga estando cerca, porque un comentario de más la aleja.
+  const fu = filtroDeUsuario(userId, "a");
+  const hecho = db.prepare(`UPDATE mg_audit_items
      SET result = ?, evidence_found = ?, note = ?,
          evaluated_at = ?, evaluated_by = ?
-   WHERE id = ?`)
-    .run(r.value, evidenceFound, note, fecha.ahora(), userId, itemId);
+   WHERE id = ? AND EXISTS (
+     SELECT 1 FROM mg_audits a
+      WHERE a.id = mg_audit_items.audit_id AND ${fu.sql})`)
+    .run(r.value, evidenceFound, note, fecha.ahora(), userId, itemId, ...fu.params);
+  // Puede no cambiar NADA si el ítem dejó de estar en el alcance entre la
+  // lectura y esta línea. Decirlo es la diferencia entre «se guardó» y una
+  // respuesta que miente.
+  if (!hecho.changes) return { ok: false, error: "ITEM_NO_EXISTE", item_id: itemId };
 
   const salida = { ok: true, id: itemId, result: r.value, audit_id: item.audit_id };
 
@@ -313,12 +364,36 @@ function evaluarItem({ itemId, result, evidenceFound = null, note = null }, user
 // Lo que falta por responder de una auditoría, para que la pantalla lo muestre
 // y quien la cierre sepa qué queda. No bloquea el cierre: eso es una regla que
 // no me dieron, y avisar es lo que deja decidir.
-function itemsPendientes(auditId) {
+function itemsPendientes(auditId, userId = null) {
+  const fa = filtroDeUsuario(userId, "a");
   return db.prepare(`SELECT i.id, i.question, r.norm, r.clause
      FROM mg_audit_items i
      LEFT JOIN mg_requirements r ON r.id = i.requirement_id
-    WHERE i.audit_id = ? AND i.result IS NULL
-    ORDER BY r.norm, r.clause`).all(auditId);
+    WHERE i.audit_id = ? AND i.result IS NULL AND EXISTS (
+      SELECT 1 FROM mg_audits a WHERE a.id = i.audit_id AND ${fa.sql})
+    ORDER BY r.norm, r.clause`).all(auditId, ...fa.params);
+}
+
+// GOS-200 · ¿Existe esta auditoría PARA QUIEN PREGUNTA? Las rutas la necesitan
+// para contestar 404 en vez de una lista vacía: un cero presentado como
+// respuesta válida dice «esta auditoría no tiene nada pendiente», y lo que pasa
+// es que es de otra empresa. Las dos cosas se ven igual en la pantalla y se
+// arreglan distinto.
+function auditoriaAcotada(auditId, userId = null) {
+  const fa = filtroDeUsuario(userId, "a");
+  return db.prepare(`SELECT a.id, a.status FROM mg_audits a
+    WHERE a.id = ? AND ${fa.sql}`).get(auditId, ...fa.params) || null;
+}
+
+// GOS-200 · Cuántos ítems tiene una auditoría, acotada. La ruta lo contaba con
+// su propia consulta sin filtro, y un total que no se acota le dice a una
+// empresa cuánto trabajo tiene la otra.
+function itemsTotales(auditId, userId = null) {
+  const fa = filtroDeUsuario(userId, "a");
+  return db.prepare(`SELECT COUNT(*) c FROM mg_audit_items i
+    WHERE i.audit_id = ? AND EXISTS (
+      SELECT 1 FROM mg_audits a WHERE a.id = i.audit_id AND ${fa.sql})`)
+    .get(auditId, ...fa.params).c;
 }
 
 // ─── Hallazgos ───────────────────────────────────────────────────────────────
@@ -326,7 +401,9 @@ function itemsPendientes(auditId) {
 // Un hallazgo no se cierra sin causa raíz, acción y verificación de eficacia.
 // Y quien lo levantó no lo verifica: eso lo pide ISO 9001 y lo revisa BASC.
 function closeFinding({ findingId, userId, userRole, effectivenessCheck }) {
-  const f = db.prepare("SELECT * FROM mg_findings WHERE id = ?").get(findingId);
+  const ff = filtroDeUsuario(userId, "f");
+  const f = db.prepare(`SELECT f.* FROM mg_findings f
+    WHERE f.id = ? AND ${ff.sql}`).get(findingId, ...ff.params);
   if (!f) return { ok: false, error: "FINDING_NOT_FOUND" };
   if (f.status === "CERRADO") return { ok: false, error: "ALREADY_CLOSED" };
 
@@ -343,15 +420,23 @@ function closeFinding({ findingId, userId, userRole, effectivenessCheck }) {
              detail: "Quien levanta un hallazgo no verifica su propio cierre." };
   }
 
-  db.prepare(`UPDATE mg_findings SET status = 'CERRADO', effectiveness_check = ?,
-    verified_by = ?, verified_at = datetime('now'), closed_at = datetime('now')
-    WHERE id = ?`).run(effectivenessCheck, userId, findingId);
+  // Mismo motivo que el ítem: el filtro se deriva acá, pegado a la escritura.
+  const fc = filtroDeUsuario(userId, "mg_findings");
+  const cerrado = db.prepare(`UPDATE mg_findings
+     SET status = 'CERRADO', effectiveness_check = ?,
+         verified_by = ?, verified_at = datetime('now'),
+         closed_at = datetime('now')
+   WHERE id = ? AND ${fc.sql}`)
+    .run(effectivenessCheck, userId, findingId, ...fc.params);
+  if (!cerrado.changes) return { ok: false, error: "FINDING_NOT_FOUND" };
   return { ok: true, finding_code: f.finding_code };
 }
 
-function findingsOverview() {
-  const rows = db.prepare(`SELECT norms, finding_type, status, due_date, closed_at
-                           FROM mg_findings`).all();
+function findingsOverview(userId = null) {
+  const ff = filtroDeUsuario(userId, "f");
+  const rows = db.prepare(`SELECT f.norms, f.finding_type, f.status, f.due_date,
+                                  f.closed_at
+                           FROM mg_findings f WHERE ${ff.sql}`).all(...ff.params);
   const today = fecha.hoy();
   const out = { total: rows.length, abiertos: 0, cerrados: 0, vencidos: 0,
                 por_tipo: {}, por_norma: {} };
@@ -419,7 +504,7 @@ module.exports = {
   parseNorms, validNorms,
   approveVersion, currentVersion, crearVersion, versionesDe,
   buildChecklist, auditSummary,
-  closeFinding, findingsOverview,
+  closeFinding, findingsOverview, itemsTotales, auditoriaAcotada,
   recordIndicator, trainingCoverage,
   evaluarItem, itemsPendientes,
 };

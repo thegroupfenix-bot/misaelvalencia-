@@ -36,6 +36,26 @@ const fecha = require("../utils/fechaLocal");
 // el detector la declare cubierta sin estarlo.
 const ORG_SCOPED = new Set([
   "operations_spine",
+  // ─── GOS-200 · Las dos tablas del sistema de gestión ──────────────────────
+  //
+  // `mg_audits` y `mg_findings` tenían la columna desde su alta y NINGUNA
+  // consulta la filtraba. Con el número de una auditoría ajena se leía su
+  // porcentaje de cumplimiento, se le respondían los ítems y se le REGENERABA
+  // la lista de verificación, que borra los que están sin responder: no era una
+  // lectura indebida, era vaciarle el trabajo a otra empresa. Y las dos listas
+  // —auditorías y hallazgos— salían completas, así que el panel de una empresa
+  // mostraba las no conformidades de las otras dos del grupo.
+  //
+  // El detector no lo veía porque este registro es el que decide qué vigila, y
+  // una tabla con columna propia tampoco entra a la deuda heredada: quedaba en
+  // el hueco entre las dos detectoras. Medido: hay 31 tablas con columna de
+  // organización fuera de este registro, y están nombradas en
+  // `docs/COLA_DE_TRABAJO.md` para revisarlas una por una.
+  //
+  // Se registran acá DESPUÉS de que sus consultas filtran, que es la regla de
+  // esta lista: registrarlas antes las declararía cubiertas sin estarlo.
+  "mg_audits",
+  "mg_findings",
   // GOS-39 · `dsc_documents` nace con su propia columna de organización, así
   // que es alcance de primera clase y no deuda heredada.
   //

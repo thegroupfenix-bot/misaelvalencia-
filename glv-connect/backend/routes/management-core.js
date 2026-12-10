@@ -10,6 +10,10 @@ const { audit, send, guard, topeLimite } = require("./_helpers");
 const fecha = require("../utils/fechaLocal");
 const mc = require("../services/managementCore");
 const ec = require("../services/entityCreate");
+// GOS-200 · El alcance por empresa. La lista de auditorías y la de hallazgos
+// salían SIN FILTRAR: el panel de una empresa mostraba las auditorías y las no
+// conformidades de las otras dos del grupo.
+const { filtroDeUsuario } = require("../services/tenantScope");
 
 const M = "management";
 
@@ -82,7 +86,9 @@ router.post("/versions/:id/approve", requirePerm(M, "APROBAR"), guard((req, res)
 
 // ─── Auditoría interna ───────────────────────────────────────────────────────
 router.get("/audits", requirePerm(M, "VER"), guard((req, res) => {
-  res.json({ ok: true, audits: db.prepare("SELECT * FROM mg_audits ORDER BY id DESC").all() });
+  const f = filtroDeUsuario(req.user?.id, "a");
+  res.json({ ok: true, audits: db.prepare(`SELECT a.* FROM mg_audits a
+    WHERE ${f.sql} ORDER BY a.id DESC`).all(...f.params) });
 }));
 
 router.post("/audits", requirePerm(M, "CREAR"), guard((req, res) => {
@@ -92,11 +98,16 @@ router.post("/audits", requirePerm(M, "CREAR"), guard((req, res) => {
 }));
 
 router.get("/audits/:id/summary", requirePerm(M, "VER"), guard((req, res) => {
-  send(res, mc.auditSummary(Number(req.params.id)));
+  const r = mc.auditSummary(Number(req.params.id), req.user?.id);
+  // 404 y no un resumen vacío: una auditoría de otra empresa tiene que verse
+  // como inexistente, no como una auditoría sin nada evaluado.
+  if (!r) return res.status(404).json({ ok: false, error: "AUDIT_NOT_FOUND" });
+  send(res, r);
 }));
 
 router.post("/audits/:id/checklist", requirePerm(M, "CREAR"), guard((req, res) => {
-  const r = mc.buildChecklist({ ...req.body, auditId: Number(req.params.id) });
+  const r = mc.buildChecklist({ ...req.body, auditId: Number(req.params.id),
+                                userId: req.user?.id });
   if (r.ok) audit(req, "MG_LISTA_GENERADA", "mg_audits", req.params.id, null);
   send(res, r);
 }));
@@ -166,10 +177,15 @@ router.get("/catalogs", requirePerm(M, "VER"), guard((_req, res) => {
 // mostrar la lista de verificación, y no existía ninguna forma de leerla.
 router.get("/audits/:id/items", requirePerm(M, "VER"), guard((req, res) => {
   const auditId = Number(req.params.id);
+  if (!mc.auditoriaAcotada(auditId, req.user?.id)) {
+    return res.status(404).json({ ok: false, error: "AUDIT_NOT_FOUND" });
+  }
+  // El total lo cuenta el servicio y ya no esta ruta: la consulta de acá no
+  // tenía filtro, y un total sin acotar le dice a una empresa cuánto trabajo
+  // tiene la otra.
   res.json({ ok: true,
-    pendientes: mc.itemsPendientes(auditId),
-    total: db.prepare("SELECT COUNT(*) c FROM mg_audit_items WHERE audit_id = ?")
-             .get(auditId).c });
+    pendientes: mc.itemsPendientes(auditId, req.user?.id),
+    total: mc.itemsTotales(auditId, req.user?.id) });
 }));
 
 // EDITAR y no CREAR: el ítem ya existe, lo creó el generador de la lista. Lo
@@ -203,12 +219,14 @@ router.post("/audit-items/:id/evaluate", requirePerm(M, "EDITAR"), guard((req, r
 // lo intente y reciba un error que ya se sabía.
 router.get("/findings", requirePerm(M, "VER"), guard((req, res) => {
   const { status, limit = 100 } = req.query;
-  const extra = status ? " WHERE f.status = ?" : "";
+  const extra = status ? " AND f.status = ?" : "";
   const args = status ? [status] : [];
+  const fo = filtroDeUsuario(req.user?.id, "f");
   const filas = db.prepare(`SELECT f.*, u.name AS responsible_name
-      FROM mg_findings f LEFT JOIN users u ON u.id = f.responsible_id${extra}
+      FROM mg_findings f LEFT JOIN users u ON u.id = f.responsible_id
+     WHERE ${fo.sql}${extra}
      ORDER BY f.status, f.due_date IS NULL, f.due_date, f.id DESC
-     LIMIT ?`).all(...args, topeLimite(limit));
+     LIMIT ?`).all(...fo.params, ...args, topeLimite(limit));
 
   const hoy = fecha.hoy();
   res.json({ ok: true, findings: filas.map(f => ({
@@ -224,7 +242,7 @@ router.get("/findings", requirePerm(M, "VER"), guard((req, res) => {
 }));
 
 router.get("/findings/overview", requirePerm(M, "VER"), guard((req, res) => {
-  res.json({ ok: true, ...mc.findingsOverview() });
+  res.json({ ok: true, ...mc.findingsOverview(req.user?.id) });
 }));
 
 router.post("/findings", requirePerm(M, "CREAR"), guard((req, res) => {

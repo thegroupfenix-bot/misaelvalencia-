@@ -31,9 +31,15 @@ function mkVersion(docId, version, preparedBy = AUTOR) {
   return db.prepare("INSERT INTO mg_document_versions (document_id,version,prepared_by) VALUES (?,?,?)")
     .run(docId, version, preparedBy).lastInsertRowid;
 }
+// GOS-200 · La empresa se SIEMBRA. `mg_findings` y `mg_audits` entraron al
+// registro de tablas acotadas, así que una fila sin empresa es invisible para
+// cualquier consulta acotada —y ninguna alta del sistema produce una así—. Sin
+// esto, el arnés y un defecto de alcance se taparían el uno al otro.
 function mkFinding(createdBy = AUTOR, norms = "SGSST") {
-  return db.prepare(`INSERT INTO mg_findings (finding_code,description,norms,created_by)
-    VALUES (?,?,?,?)`).run(uniq("H"), "Hallazgo de prueba", norms, createdBy).lastInsertRowid;
+  return db.prepare(`INSERT INTO mg_findings
+      (finding_code,description,norms,created_by,organization_id)
+    VALUES (?,?,?,?,(SELECT id FROM organizations WHERE code='GLV'))`)
+    .run(uniq("H"), "Hallazgo de prueba", norms, createdBy).lastInsertRowid;
 }
 
 // ─── Normas ──────────────────────────────────────────────────────────────────
@@ -165,7 +171,8 @@ test("un documento sin versión aprobada no tiene vigente", () => {
 // ─── Auditoría integrada ─────────────────────────────────────────────────────
 
 function mkAudit(norms) {
-  return db.prepare("INSERT INTO mg_audits (audit_code,norms,scope) VALUES (?,?,?)")
+  return db.prepare(`INSERT INTO mg_audits (audit_code,norms,scope,organization_id)
+    VALUES (?,?,?,(SELECT id FROM organizations WHERE code='GLV'))`)
     .run(uniq("AUD"), norms, "Alcance de prueba").lastInsertRowid;
 }
 
@@ -186,7 +193,8 @@ test("una auditoría de una sola norma no trae requisitos de las otras", () => {
 });
 
 test("una auditoría sin normas no arma lista", () => {
-  const a = db.prepare("INSERT INTO mg_audits (audit_code,norms) VALUES (?,'')").run(uniq("AUD")).lastInsertRowid;
+  const a = db.prepare(`INSERT INTO mg_audits (audit_code,norms,organization_id)
+    VALUES (?,'',(SELECT id FROM organizations WHERE code='GLV'))`).run(uniq("AUD")).lastInsertRowid;
   assert.equal(mg.buildChecklist({ auditId: a }).error, "AUDIT_HAS_NO_NORMS");
 });
 

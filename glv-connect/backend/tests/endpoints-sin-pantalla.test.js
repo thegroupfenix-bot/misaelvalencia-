@@ -339,10 +339,11 @@ const SIN_PANTALLA_A_PROPOSITO = {
 // `/active`— y ninguno aparece ni una vez. No es una lista que el detector
 // propuso y yo copié.
 const SIN_PANTALLA = [
-  // Genera la lista de verificación de una auditoría. La pantalla de lista de
-  // verificación RESPONDE ítems —`/audit-items/:id/evaluate`— y no hay nada que
-  // los cree: una auditoría nueva muestra una lista vacía para siempre.
-  "POST /management/audits/:id/checklist",
+  // GOS-200 cerró `POST /management/audits/:id/checklist`. Era el peor de los
+  // once: la pantalla pintaba el visto verde de «todos los requisitos
+  // respondidos» cuando no había ítems, así que una auditoría recién creada
+  // salía como CUMPLIDA sin una sola pregunta contestada, y no había forma de
+  // generar la lista.
 
   // Registra la medición de un indicador del sistema de gestión. Sin esto el
   // indicador existe con su meta y nunca tiene un valor con el que compararse.

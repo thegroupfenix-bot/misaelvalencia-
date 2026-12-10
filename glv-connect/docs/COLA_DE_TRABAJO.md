@@ -3742,3 +3742,84 @@ lista vacía para siempre— y **numerar la factura electrónica y adjuntarle su
 archivos**, que son los dos pasos que convierten un documento en una factura
 entregable. Y uno es con mucha probabilidad un **duplicado**: `PATCH
 /users/:id/active`, porque la pantalla de administración desactiva por otra ruta.
+
+---
+
+## GOS-200 · La auditoría interna de una empresa la podía vaciar la otra
+
+`mg_audits` y `mg_findings` **tienen** columna de organización y el alta la
+sella. Lo que no filtraba por empresa era la lectura ni la escritura. Con el
+número de una auditoría ajena se podía:
+
+- leer su **porcentaje de cumplimiento**, que es el dato con el que esa empresa
+  se presenta ante un certificador;
+- **responderle los ítems**, y el resultado queda firmado como si fuera de la
+  auditada;
+- y **regenerarle la lista de verificación**, que **borra los ítems sin
+  responder**. Eso no es una lectura indebida: es vaciarle el trabajo a otra
+  empresa.
+
+Y las dos listas —auditorías y hallazgos— salían completas, sin filtro, así que
+el panel de una empresa mostraba las **no conformidades** de las otras dos del
+grupo.
+
+### Por qué el detector de fugas no lo vio, y la medición que importa
+
+Porque `mg_audits` y `mg_findings` no estaban en `ORG_SCOPED`, el registro con el
+que el detector decide qué vigilar. Una tabla con columna propia tampoco entra a
+la deuda heredada —se descarta justamente por tenerla—, así que quedaban **en el
+hueco entre las dos detectoras**.
+
+**Medido: hay 31 tablas con columna de organización fuera del registro.** No
+afirmo que las 31 sean huecos: muchos servicios filtran a mano, y el registro es
+una lista curada, no un inventario. Lo que sí es cierto es que en esas 31 nada
+comprueba que el filtro esté. La lista, para revisarlas una por una:
+
+```
+audit_log            operations            logistics_ops        charter_fixtures
+visual_evidence      count_events          client_deliveries    mg_audits ✔
+mg_findings ✔        agro_costings         doc_template_overrides
+doc_issuances        vet_inspections       organization_modules dsc_sequences
+cj_funds             cj_sequences          cj_expense_rules     rt_concepts
+rt_withholdings      rt_certificates       rt_sequences         prof_credentials
+ct_remissions        svc_orders            fx_declarations      fx_settings
+purchase_requests    purchase_orders       goods_receipts       si_tax_events
+```
+
+Las dos marcadas quedan cerradas y registradas en este ciclo. Las que más pesan
+de las que siguen, a ojo: `cj_funds` (el saldo de caja menor), `prof_credentials`
+(las credenciales profesionales), `fx_declarations` (declaraciones de cambio) y
+`purchase_orders`. Hay que comprobarlas con **pruebas de conducta**, no leyendo:
+el detector mide la forma del código y una prueba de cruce mide lo que el sistema
+hace.
+
+### Cómo se cerró
+
+Cada consulta deriva su filtro **al lado**, que es la convención que este
+repositorio pagó con GOS-193: el alcance no puede depender de que una guarda siga
+estando cerca, porque un comentario de más la aleja. Los dos `UPDATE` se acotan
+solos y **dicen si no cambiaron nada** —si la fila dejó de estar en el alcance
+entre la lectura y la escritura, la diferencia entre «se guardó» y una respuesta
+que miente—. El ítem de auditoría no tiene columna de empresa: es hijo de su
+auditoría y se acota por ella con un `EXISTS` en la misma consulta.
+
+Y una auditoría ajena responde **404, no un resumen vacío**: un cero presentado
+como respuesta válida dice «esta auditoría no tiene nada pendiente», cuando lo
+que pasa es que es de otra empresa. Las dos cosas se ven igual en la pantalla y
+se arreglan distinto.
+
+Las dos tablas entran a `ORG_SCOPED` **después** de que sus consultas filtran,
+que es la regla de esa lista. Medido en las dos direcciones: quité un filtro a
+propósito y el detector volvió a marcarlo por nombre.
+
+### Y el hueco de pantalla del mismo módulo
+
+`POST /management/audits/:id/checklist` era el peor de los once de GOS-199. La
+pantalla pintaba el visto verde de **«todos los requisitos respondidos»** cuando
+no había ítems, así que **una auditoría recién creada salía como cumplida sin una
+sola pregunta contestada** — y no había forma de generar la lista. Ahora cero
+ítems se ve como «sin empezar», con el botón que la genera, y con los ítems ya
+generados se ofrece volver a generar diciendo que **borra los que están sin
+responder** y conserva los respondidos, que es lo que el servidor hace.
+
+Quedan **diez** en el trinquete.
