@@ -362,9 +362,10 @@ const SIN_PANTALLA = [
   // llegó por fuera.
   "POST /control-tower/rndc/:id/result",
 
-  // Recibe mercancía contra una orden de compra. El acta de recibo de la torre
-  // de control es OTRA cosa: ésta es la que mueve el inventario de la bodega.
-  "POST /procurement/orders/:id/receipts",
+  // GOS-208 cerró `POST /procurement/orders/:id/receipts`. El hueco tenía dos
+  // mitades: el endpoint sin pantalla, y NINGUNA consulta que devolviera las
+  // líneas con lo que falta por recibir —así que la pantalla no se podía
+  // construir—. El detalle de la orden entró en el mismo ciclo.
 
   // Cambia la moneda de una bodega. Es un cambio de los que hay que poder
   // explicar, y hoy solo se puede hacer por API.

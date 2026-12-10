@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import PostulacionesDeProveedor from "./PostulacionesDeProveedor.jsx";
+import RecibirMercancia from "./RecibirMercancia.jsx";
 import { apiFetch as api } from "../api.js";
 
 const card = { background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 12, padding: "1.25rem" };
@@ -115,6 +116,11 @@ export default function ProcurementInventory({ user, showNotif }) {
     {/* GOS-188 · Las postulaciones de proveedor que llegan del sitio web. El
         sistema crea una tarea que pide revisarlas y no había dónde revisarlas,
         ni forma de ver lo que el proveedor escribió. */}
+    {/* GOS-208 · Recibir mercancía contra una orden. El endpoint movía el
+        inventario, creaba el lote y marcaba la línea, y no tenía pantalla —ni
+        se podía construir: ninguna consulta devolvía lo que falta por recibir. */}
+    <div style={{ marginTop: 20 }}><RecibirMercancia /></div>
+
     <div style={{ marginTop: 20 }}><PostulacionesDeProveedor /></div>
   </div>;
 }

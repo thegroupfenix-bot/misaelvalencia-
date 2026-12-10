@@ -4188,3 +4188,62 @@ Y dos veces lancé el build desde la carpeta equivocada y leí el error como si
 fuera del código. La segunda ya la reconocí al leerlo.
 
 Quedan **ocho** huecos de pantalla en el trinquete.
+
+---
+
+## GOS-208 · Recibir mercancía, y un hueco que no se podía cerrar
+
+`POST /procurement/orders/:id/receipts` es la entrada de mercancía al
+inventario: crea el movimiento de la bodega, crea o reusa el lote y marca cuánto
+se recibió de cada línea. Estaba sin pantalla.
+
+**Y la pantalla no se podía construir**, por una razón anterior: **ninguna
+consulta devolvía las líneas con lo que falta por recibir**. El listado de
+órdenes leía cantidad y costo solo para calcular el total. Dos piezas bien
+escritas y nada que las conecte, igual que la factura sin su XML de GOS-207 — y
+es un patrón que vale nombrar: **un endpoint de escritura sin la lectura que lo
+acompaña es un hueco que no se cierra solo con una pantalla.**
+
+Así que el ciclo trae las dos: el detalle de la orden —acotado por empresa, con
+sus líneas, lo recibido y **lo pendiente calculado en el servidor**— y la
+pantalla que recibe.
+
+### Cuatro decisiones de la pantalla
+
+**Lo pendiente lo calcula el servidor.** Si cada pantalla lo resta por su
+cuenta, una lo redondea distinto y el recibo se pasa de lo pedido — y el
+servidor lo rechaza con un error que parece un misterio.
+
+**La cantidad va vacía, no en cero ni prellenada con lo pendiente.** Lo que entra
+al inventario es lo que de verdad llegó al muelle, no lo que se pidió.
+Prellenarla invita a confirmar sin contar. Hay un botón «todo» que copia lo que
+falta, que es distinto de que venga puesto.
+
+**Una orden que no está emitida no muestra el formulario**, porque el servidor la
+rechaza con un 409 y el detalle lo dice antes: ofrecer el formulario para que
+falle enseña que los botones mienten.
+
+**El lote y el vencimiento son del renglón**, no del recibo: dos líneas del mismo
+recibo pueden venir en lotes distintos.
+
+### Lo que la prueba midió, además de lo obvio
+
+Que el recibo **escribe el movimiento del inventario** —sin eso la bodega no sabe
+que la mercancía llegó, y la orden quedaría marcada como recibida sobre un
+inventario que no se movió—, que el lote queda con su código, y que **un renglón
+que se pasa de lo pedido no entra y no entra nada del recibo**: un recibo a
+medias deja la bodega diciendo una cantidad que nadie recibió.
+
+### Mis defectos
+
+**Dos nombres más de memoria**, van ocho en el día: el artículo se identifica por
+`sku` y no por `code`, y `fmtMoneda(valor, FILA)` recibe la fila y no la moneda
+—ése lo cacé **leyendo el ayudante antes de compilar**, que es la primera vez hoy
+que lo atrapo antes de que lo atrape una prueba—.
+
+Y una regla del sistema que yo no conocía y que es correcta: **quien crea la
+orden no la puede emitir.** Mi prueba la creaba y la emitía con el mismo usuario;
+hubo que meter una segunda persona, igual que en la operación real. El rechazo
+del sistema me enseñó la regla.
+
+Quedan **siete** huecos de pantalla.

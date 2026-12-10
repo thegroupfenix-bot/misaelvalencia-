@@ -318,6 +318,54 @@ router.get("/orders", verCompra, (req, res) => {
       M.toDecimal(M.sumRates(productos, moneda, ESCALA_PRODUCTO)), moneda) };
   }));
 });
+// ─── GOS-208 · EL DETALLE DE LA ORDEN, QUE NO EXISTÍA ───────────────────────
+//
+// `POST /orders/:id/receipts` recibe mercancía contra la orden: mueve el
+// inventario de la bodega, crea el lote y marca cuánto se recibió de cada línea.
+// Estaba SIN PANTALLA, y construirla era imposible por una razón anterior:
+// NINGUNA consulta devolvía las líneas con lo que falta por recibir. El listado
+// de órdenes lee `quantity` y `unit_cost` solo para calcular el total, así que
+// no había de dónde sacar qué recibir ni cuánto.
+//
+// Un endpoint de escritura cuya pantalla no se puede construir porque falta la
+// lectura es la misma clase de hueco que la factura sin su XML (GOS-207): dos
+// piezas bien escritas y nada que las conecte.
+router.get("/orders/:id(\\d+)", verCompra, (req, res) => {
+  const f = filtro(req, "o");
+  if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
+  const order = db.prepare(`SELECT o.*, u.name created_name, a.name approved_name
+      FROM purchase_orders o JOIN users u ON u.id = o.created_by
+      LEFT JOIN users a ON a.id = o.approved_by
+     WHERE o.id = ? AND ${f.sql}`).get(Number(req.params.id), ...f.params);
+  if (!order) return res.status(404).json({ error: "Orden no encontrada." });
+
+  // Las líneas se alcanzan solo a través de su orden, que ya viene acotada.
+  // ALCANCE COMPROBADO ARRIBA: la consulta de la orden filtró por empresa y
+  // devolvió 404 si no es suya.
+  const items = db.prepare(`SELECT id, item_id, description, quantity, unit,
+      unit_cost, received_quantity
+    FROM purchase_order_items WHERE purchase_order_id = ? ORDER BY id`)
+    .all(order.id);
+
+  const moneda = order.currency || "USD";
+  res.json({
+    ...order,
+    total: M.roundAggregate(M.toDecimal(M.sumRates(
+      items.map(l => Number(l.quantity ?? 0) * Number(l.unit_cost ?? 0)),
+      moneda, ESCALA_PRODUCTO)), moneda),
+    items: items.map(l => ({
+      ...l,
+      // Lo que FALTA, calculado en un solo sitio. Si cada pantalla lo resta por
+      // su cuenta, una lo redondea distinto y el recibo se pasa de lo pedido.
+      pendiente: Number(l.quantity ?? 0) - Number(l.received_quantity ?? 0),
+    })),
+    // Recibir exige que la orden esté emitida: el servidor lo rechaza con un
+    // 409, y decirlo acá deja que la pantalla no ofrezca el formulario en vez
+    // de ofrecerlo para que falle.
+    puede_recibir: ["issued", "partially_received"].includes(order.status),
+  });
+});
+
 router.post("/orders", crearInv, (req, res) => {
   const { request_id = null, supplier_name, supplier_tax_id = null, currency = "USD", cost_center = null, operation_id = null, expected_date = null, items } = req.body || {};
   if (!supplier_name || !Array.isArray(items) || !items.length) return res.status(400).json({ error: "Proveedor e ítems son obligatorios." });
