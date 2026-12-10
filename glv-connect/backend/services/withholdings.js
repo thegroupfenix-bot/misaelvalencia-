@@ -395,7 +395,14 @@ function certificar({ organizationId, subjectId, taxKind = "RENTA", year,
     return certId;
   })();
 
-  const cert = db.prepare("SELECT * FROM rt_certificates WHERE id = ?").get(id);
+  // GOS-206 · El filtro va acá aunque el id lo acabe de generar este mismo
+  // bloque: con `rt_certificates` en el registro de tablas acotadas, una
+  // consulta sin alcance no pasa. Es el caso más débil de «se salva por el
+  // vecindario» —el id no viene de la petición— y conformar el código a la
+  // convención cuesta una línea; la excepción cuesta que la convención deje de
+  // ser una.
+  const cert = db.prepare(`SELECT * FROM rt_certificates
+    WHERE id = ? AND organization_id IS ?`).get(id, organizationId ?? null);
   const ls = db.prepare(
     "SELECT * FROM rt_certificate_lines WHERE certificate_id = ?").all(id);
   const hash = huellaDe(cert, ls);
@@ -463,9 +470,14 @@ function anularRetencion({ withholdingId, reason, alcance = {} }, userId = null)
   if (!w) return { ok: false, error: "NO_ENCONTRADA" };
   if (w.annulled_at) return { ok: false, error: "YA_ANULADA" };
 
+  // GOS-206 · El certificado afectado se busca DENTRO de la empresa de la
+  // retención. Sin el filtro, una retención anulada podía nombrar el
+  // certificado de otra empresa en su aviso —y ese aviso dice «el certificado
+  // ya no corresponde», que es información de un papel ajeno—.
   const cert = db.prepare(`SELECT c.id, c.cert_number FROM rt_certificate_lines l
       JOIN rt_certificates c ON c.id = l.certificate_id
-     WHERE l.withholding_id = ? AND c.annulled_at IS NULL`).get(withholdingId);
+     WHERE l.withholding_id = ? AND c.annulled_at IS NULL
+       AND c.organization_id IS ?`).get(withholdingId, w.organization_id);
 
   db.prepare(`UPDATE rt_withholdings SET annulled_at = datetime('now'),
       annulled_reason = ? WHERE id = ? AND organization_id IS ?`)

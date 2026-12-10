@@ -197,8 +197,16 @@ router.post("/certificates/:id/annul", requirePermOrLevel(M, "ANULAR", 60),
           { motivo: req.body.reason });
     // Las retenciones vuelven a quedar sin certificar: la línea del certificado
     // anulado ya no cuenta, así que se pueden volver a certificar en uno nuevo.
-    db.prepare("DELETE FROM rt_certificate_lines WHERE certificate_id = ?")
-      .run(Number(req.params.id));
+    // GOS-206 · El borrado se acota SOLO por el certificado padre. El id ya
+    // vino de una lectura acotada, pero esto BORRA filas: que un borrado
+    // dependa de que la guarda siga estando cerca es exactamente lo que el
+    // detector existe para no permitir.
+    db.prepare(`DELETE FROM rt_certificate_lines
+       WHERE certificate_id = ? AND EXISTS (
+         SELECT 1 FROM rt_certificates c
+          WHERE c.id = rt_certificate_lines.certificate_id
+            AND c.organization_id IS ?)`)
+      .run(Number(req.params.id), c.certificate.organization_id);
     res.json({ ok: true, id: Number(req.params.id),
       detail: "Anulado. Las retenciones quedaron sin certificar y se pueden " +
               "incluir en un certificado nuevo." });

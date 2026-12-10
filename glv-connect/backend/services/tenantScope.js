@@ -98,6 +98,11 @@ const ORG_SCOPED = new Set([
   // soporte de A, y el sistema lo mostraba anulado CON MOTIVO, así que parecía
   // una decisión de A.
   "doc_issuances",
+  // GOS-206 · `rt_certificates`, los certificados de retención. El certificado
+  // es el papel que el VENDEDOR usa en su declaración, así que su integridad y
+  // su dueño importan. Ya estaba acotada: la lectura filtra y la anulación va
+  // detrás de esa lectura. Entra al registro para que siga estándolo.
+  "rt_certificates",
   // GOS-39 · `dsc_documents` nace con su propia columna de organización, así
   // que es alcance de primera clase y no deuda heredada.
   //

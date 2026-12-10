@@ -4097,3 +4097,40 @@ de dinero: `audit_log`, `operations`, `logistics_ops`, `visual_evidence`,
 `organization_modules`, las cuatro de consecutivos, `rt_concepts`,
 `rt_withholdings`, `ct_remissions`, `svc_orders`, `fx_settings`,
 `goods_receipts`, `si_tax_events`, `doc_template_overrides`, `charter_fixtures`.
+
+---
+
+## GOS-206 · Los certificados de retención, y por qué este cierre es corto
+
+Última de la lista de 31 con peso contable. **No era un hueco y no le hice
+prueba de conducta**, y el motivo vale escrito porque es una decisión de
+proporción, no un descuido:
+
+Las dos consultas que el detector marcó **no reciben un id de la petición**. Una
+lee el certificado que acaba de insertar el mismo bloque, tres líneas arriba; la
+otra busca el certificado afectado por una retención que ya se leyó acotada. No
+hay forma de que llegue el id de otra empresa, así que una prueba de cruce no
+tendría qué cruzar — y una prueba que no puede fallar es la que enseña a ignorar
+las que sí.
+
+Lo que sí hice: conformar las cuatro consultas a la convención y registrar la
+tabla. Una de ellas **borra filas** —las líneas del certificado anulado, para
+que sus retenciones se puedan volver a certificar— y ésa se acota sola contra su
+certificado padre: que un borrado dependa de que la guarda siga estando cerca es
+exactamente lo que el detector existe para no permitir.
+
+Y una que sí cambia lo que el sistema dice: el aviso de «esta retención estaba en
+el certificado X, que sigue emitido» podía nombrar **el certificado de otra
+empresa**. El aviso es correcto y el número que citaba podía no ser suyo.
+
+### Cierre del frente de aislamiento
+
+Seis ciclos. **Dos huecos de verdad** —el tablero ejecutivo y los soportes
+emitidos—, cuatro tablas que ya estaban bien pero sin vigilancia, y **siete
+tablas nuevas en el registro del detector**: `mg_audits`, `mg_findings`,
+`cj_funds`, `prof_credentials`, `fx_declarations`, `purchase_orders`,
+`purchase_requests`, `doc_issuances` y `rt_certificates`.
+
+De las 31 quedan las que no tocan dinero ni documentos con valor probatorio.
+Las reviso cuando no haya nada de más valor por delante: hoy lo hay —diez huecos
+de pantalla y diecinueve tablas que nadie escribe—.
