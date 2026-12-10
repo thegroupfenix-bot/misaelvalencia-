@@ -114,6 +114,12 @@ router.get("/positions", requireLevel(75), (_req, res) => {
     const positions = db.prepare(`SELECT id, code, name, description, default_role, area, active
                                   FROM positions ORDER BY area, name`).all();
     const mods = db.prepare("SELECT position_id, module_code FROM position_modules").all();
+    // ALCANCE GLOBAL A PROPOSITO: el catálogo de CARGOS es del grupo —no tiene
+    // columna de empresa— y este conteo es una propiedad del catálogo: cuánta
+    // gente tiene puesto cada cargo. Tiene que coincidir con el conteo de la
+    // guarda de borrado de más abajo, que SÍ debe ser global; si acá dijera
+    // «0 personas» y el borrado se negara, la pantalla se contradiría consigo
+    // misma y nadie entendería por qué.
     const counts = db.prepare("SELECT position_id, COUNT(*) n FROM users WHERE position_id IS NOT NULL GROUP BY position_id").all();
     const byPos = new Map(), userCount = new Map(counts.map(c => [c.position_id, c.n]));
     mods.forEach(m => { if (!byPos.has(m.position_id)) byPos.set(m.position_id, []); byPos.get(m.position_id).push(m.module_code); });
@@ -192,6 +198,18 @@ router.patch("/positions/:id", requireLevel(90), (req, res) => {
 
 router.delete("/positions/:id", requireLevel(90), (req, res) => {
   try {
+    // ALCANCE GLOBAL A PROPOSITO: acotarlo sería un DEFECTO NUEVO. Esta es la
+    // guarda que impide borrar un cargo que alguien tiene puesto. Si contara
+    // solo la gente de la empresa de quien borra, una empresa borraría un cargo
+    // que la gente de OTRA tiene asignado, y esas personas quedarían con un
+    // cargo que ya no existe. El catálogo es del grupo, así que su guarda
+    // también.
+    //
+    // (Y una nota de forma: escribí este marcador como «ALCANCE GLOBAL A
+    // PROPOSITO, Y ACOTARLO SERÍA UN DEFECTO NUEVO:» y dejó de ser un
+    // marcador. Las detectoras buscan la cadena seguida de dos puntos, así
+    // que decorarla la rompe. Un marcador es una cadena de protocolo, no
+    // prosa: el énfasis va DESPUÉS de los dos puntos.)
     const inUse = db.prepare("SELECT COUNT(*) n FROM users WHERE position_id = ?").get(req.params.id).n;
     if (inUse > 0) {
       return res.status(409).json({ ok: false, error: "POSITION_IN_USE", users: inUse });

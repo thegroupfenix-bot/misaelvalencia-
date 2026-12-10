@@ -38,6 +38,7 @@ const { guard, audit, ipDeLaPeticion } = require("./_helpers");
 const { userCan } = require("../services/permissionAccess");
 const { requireLevel } = require("../middleware/rbac");
 const { ROLE_LEVEL } = require("../middleware/rbac");
+const tenant = require("../services/tenantScope");
 const fm = require("../services/firmas");
 
 router.use(authenticate);
@@ -254,9 +255,28 @@ router.post("/integridad/:entityType/:entityId", guard((req, res) => {
 // docs/COLA_DE_TRABAJO.md. Esto es el orden de una lista, no una autorización.
 router.get("/destinatarios", guard((req, res) => {
   const mio = ROLE_LEVEL[req.user.role] || 0;
+  // ─── GOS-165 · Acotado por empresa ───────────────────────────────────────
+  //
+  // Esta lista traía a TODA la gente activa de las tres empresas. Dos daños:
+  //
+  //  1 · Es el directorio del grupo, con nombre, usuario, rol y cargo.
+  //  2 · Ofrecía un CALLEJÓN SIN SALIDA: desde GOS-157 el servicio de firma
+  //      rechaza un documento de otra empresa, así que elegir a alguien de otra
+  //      empresa mandaba una solicitud que nunca se iba a poder firmar.
+  //
+  // El filtro por NIVEL de rol que ya tenía esta ruta NO sustituye al de
+  // empresa, y me costó un verde falso descubrirlo: mi primera prueba pasaba
+  // con el defecto puesto porque la persona de la otra empresa quedaba fuera
+  // por su nivel, no por su empresa.
+  const alc = tenant.scope(req.user);
+  if (!alc.ok) {
+    return res.status(403).json({ ok: false, error: alc.error, detail: alc.detail });
+  }
+  const fDest = tenant.filterFor(req.user, { alias: "u" });
   const todos = db.prepare(`SELECT u.id, u.name, u.username, u.role, p.name AS position_name
       FROM users u LEFT JOIN positions p ON p.id = u.position_id
-     WHERE u.active = 1 AND u.id != ? ORDER BY u.name, u.username`).all(req.user.id);
+     WHERE u.active = 1 AND u.id != ? AND ${fDest.sql || "1=1"}
+     ORDER BY u.name, u.username`).all(req.user.id, ...(fDest.args || []));
 
   res.json({ ok: true, mi_nivel: mio,
     destinatarios: todos

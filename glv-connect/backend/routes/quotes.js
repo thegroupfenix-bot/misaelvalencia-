@@ -17,6 +17,7 @@ const db = require("../db/database");
 const { ipDeLaPeticion, bitacora, organizacionPropia } = require("./_helpers");
 const pii = require("../utils/piiCrypto");
 const { authenticate } = require("../middleware/auth");
+const tenant = require("../services/tenantScope");
 const { requireLevel } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 const { rateLimit } = require("../middleware/rateLimiter");
@@ -119,6 +120,12 @@ router.post("/intake", limiter, bridgeAuth, (req, res) => {
         text(b.producto, 300), text(b.cantidad, 120), text(b.source, 200), Object.keys(utm).length ? JSON.stringify(utm) : null, hash, data
       ).lastInsertRowid;
       bitacora(req, { action: 'QUOTE_LEAD_RECEIVED', username: 'WEB_PORTAL', docId: glv_code, ip: ip, organizationId: organizacionPropia() });
+      // ALCANCE GLOBAL A PROPOSITO: mismo caso de la PREGUNTA 12 —a quién
+      // avisarle por cargo—. Distinto de `GET /quotes/agents`, que SÍ se acotó
+      // en GOS-165: esa lista es para ASIGNAR y si sale vacía la pantalla lo
+      // muestra; esta es para AVISAR y si sale vacía el aviso desaparece en
+      // silencio. Y este lead entra por el portal web, sin usuario: no hay de
+      // quién deducir la empresa.
       const mgr = db.prepare("SELECT id FROM users WHERE role IN ('COMMERCIAL_MANAGER','COMMERCIAL_DIRECTOR') AND active = 1 ORDER BY id LIMIT 1").get();
       db.prepare("INSERT INTO tasks (title, description, priority, assigned_to, created_by, status) VALUES (?, ?, 'medium', ?, ?, 'pending')")
         .run(`QUOTE LEAD — ASIGNAR AGENTE — ${glv_code}`, "Solicitud de cotización recibida sin agente. Asignación manual pendiente; sin datos personales en esta tarea.", mgr ? mgr.id : null, mgr ? mgr.id : null);
@@ -163,9 +170,25 @@ router.get("/leads", verLeads, (req, res) => {
 // Agentes comerciales activos para la asignación manual (solo id, nombre y si tienen correo corporativo).
 router.get("/agents", verDetalle, (req, res) => {
   try {
+    // ─── GOS-165 · Acotado por empresa ─────────────────────────────────────
+    //
+    // Esta lista es para ASIGNAR un lead a un agente comercial, y traía a los
+    // agentes de las tres empresas: se podía asignar un lead de una empresa a
+    // un comercial de otra.
+    //
+    // Es distinta de las seis consultas que buscan a quién AVISARLE por cargo
+    // —esas son la pregunta 12 del dueño, porque acotarlas puede dejar un aviso
+    // sin destinatario—. Acá, si la empresa no tiene agentes, la lista sale
+    // vacía y la pantalla lo muestra: no hay nada que se pierda en silencio.
+    const alc = tenant.scope(req.user);
+    if (!alc.ok) {
+      return res.status(403).json({ ok: false, error: alc.error, detail: alc.detail });
+    }
+    const fAg = tenant.filterFor(req.user);
     const marks = AGENT_ROLES.map(() => "?").join(",");
     res.json(db.prepare(`SELECT id, name, username, CASE WHEN email IS NULL OR email = '' THEN 0 ELSE 1 END AS has_email
-      FROM users WHERE active = 1 AND role IN (${marks}) ORDER BY name`).all(...AGENT_ROLES));
+      FROM users WHERE active = 1 AND role IN (${marks}) AND ${fAg.sql || "1=1"}
+      ORDER BY name`).all(...AGENT_ROLES, ...(fAg.args || [])));
   } catch (e) {
     console.error("[GET /quotes/agents]", e.message);
     res.status(500).json({ error: "Error recuperando agentes." });

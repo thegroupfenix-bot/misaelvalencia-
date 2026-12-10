@@ -875,6 +875,10 @@ router.post("/quotes/:id/submit", crear40, (req, res) => {
       { status: "DRAFT" }, { status: "PENDING_APPROVAL", submitted_by: req.user.username }, "OK");
 
     try {
+      // ALCANCE GLOBAL A PROPOSITO: busca a quién AVISARLE por su cargo —la
+      // PREGUNTA 12 del dueño—. Acotarlo puede dejar la tarea de aprobación sin
+      // destinatario si la empresa no tiene a nadie en esos cargos, y una tarea
+      // sin dueño es una tarea que nadie cierra. No la decido yo.
       const approver = db.prepare(
         "SELECT id FROM users WHERE role IN ('COMMERCIAL_DIRECTOR','DIRECTOR','SUPER_ADMIN') AND active = 1 ORDER BY id LIMIT 1"
       ).get();

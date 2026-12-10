@@ -168,3 +168,106 @@ test("GOS-164: y desactivar a alguien propio sí, que es la puerta buena",
 });
 
 });
+
+// ─── GOS-165 · Los OTROS dos directorios ────────────────────────────────────
+//
+// CÓMO LOS ENCONTRÉ
+//
+// GOS-164 cerró `GET /users` y dejó medido que registrar `users` en `ORG_SCOPED`
+// pondría rojas 76 consultas, la mayoría legítimas. Lo probé: cuatro detectoras
+// en rojo y el cambio toca el inicio de sesión y la comprobación de contraseña,
+// donde un error deja a todos afuera.
+//
+// Así que en vez de forzar 76 marcadores medí la forma PELIGROSA: las
+// ENUMERACIONES de `users`, o sea las consultas que devuelven más de una
+// persona —no las que buscan a UNA por su id, que es lo que hace la mayoría—.
+// Son TRECE, y ahí sí está el directorio.
+//
+// Dos de las trece son directorios completos:
+//
+//   GET /admin/users       nombre, usuario, cargo, área, país, teléfono
+//   GET /firmas/destinatarios  toda la gente activa, para elegir a quién pedirle firma
+//
+// La segunda además ofrece un callejón sin salida desde GOS-157: se puede elegir
+// a alguien de otra empresa y el servicio de firma lo RECHAZA, porque un
+// documento de otra empresa no es firmable. La lista ofrecía lo que el sistema
+// no iba a permitir.
+//
+// LAS OTRAS ONCE, Y POR QUÉ NO SE TOCAN TODAS
+//
+// Seis buscan personas POR CARGO para avisarles —cumplimiento, dirección
+// comercial— y acotarlas es la pregunta 12 del dueño: si una empresa no tiene a
+// nadie en ese cargo, el aviso no le llega a nadie. No la decido.
+//
+// Y una tiene que quedar global, con su motivo: el conteo de `DELETE
+// /access/positions/:id` comprueba si algún usuario tiene ese cargo antes de
+// borrarlo. Acotarlo dejaría a una empresa borrando un cargo que la gente de
+// otra tiene puesto, y eso sería un defecto nuevo, no un arreglo.
+
+test("GOS-165: el directorio de administración tampoco cruza empresas", async () => {
+  const r = await call("GET", "/admin/users", { token: DE_GLV.token });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+
+  const texto = JSON.stringify(r.body);
+  assert.ok(texto.includes("PERSONA DE GLV"), "ve a su propia gente");
+  assert.ok(!texto.includes("PERSONA DE LA OTRA"),
+    "y NO a la de la otra empresa: este listado trae además área, país y " +
+    "teléfono, así que es MÁS directorio que el de /users");
+});
+
+// Un DIRECTOR en cada empresa.
+//
+// `GET /firmas/destinatarios` filtra por NIVEL de rol —«una firma de
+// autorización la da alguien de arriba»—, así que mis dos personas AGENTE
+// quedaban fuera por nivel y no por empresa: mi primera versión de la prueba de
+// abajo PASÓ con el defecto puesto, por el motivo equivocado. Es el verde falso
+// que llevo toda la sesión cazando, cometido por mí.
+const DIR_GLV = db.prepare(`INSERT INTO users
+  (username, password, role, name, email, active, organization_id)
+  VALUES ('dir_jefe_glv','x','DIRECTOR','JEFE DE GLV','jg@t.glv',1,?)`)
+  .run(GLV).lastInsertRowid;
+const DIR_OTRA = db.prepare(`INSERT INTO users
+  (username, password, role, name, email, active, organization_id)
+  VALUES ('dir_jefe_otra','x','DIRECTOR','JEFE DE LA OTRA','jo@t.glv',1,?)`)
+  .run(OTRA).lastInsertRowid;
+
+// Y los LLAMADORES de esa prueba son de IGUAL nivel que los destinatarios.
+//
+// `/firmas/destinatarios` solo ofrece a quien tiene nivel igual o MAYOR que
+// quien pregunta —«una firma de autorización la da alguien de arriba»—, así que
+// un llamador SUPER_ADMIN no ve a ningún DIRECTOR y la prueba fallaba por el
+// nivel otra vez, ahora en la otra dirección. Con llamador y destinatario al
+// mismo nivel, lo único que puede decidir es la EMPRESA, que es lo que la
+// prueba afirma.
+const PIDE_GLV = H.seed("dir_pide_glv", "DIRECTOR");
+const PIDE_OTRA = H.seed("dir_pide_otra", "DIRECTOR");
+db.prepare("UPDATE users SET organization_id = ? WHERE id = ?").run(OTRA, PIDE_OTRA.id);
+
+test("GOS-165: y los destinatarios de firma, tampoco", async () => {
+  const r = await call("GET", "/firmas/destinatarios", { token: PIDE_GLV.token });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+
+  const texto = JSON.stringify(r.body);
+  assert.ok(texto.includes("JEFE DE GLV"),
+    "la lista le sirve: ofrece a su propio director");
+  assert.ok(!texto.includes("JEFE DE LA OTRA"),
+    "ofrecer a alguien de otra empresa es un callejón sin salida: desde " +
+    "GOS-157 el servicio de firma rechaza un documento de otra empresa, así " +
+    "que la lista ofrecía lo que el sistema no iba a permitir");
+  assert.ok(DIR_GLV > 0 && DIR_OTRA > 0);
+});
+
+test("GOS-165: los dos listados le siguen sirviendo a su dueña", async () => {
+  // El borde: una prueba que solo mirara la ausencia quedaría verde el día que
+  // estos listados dejen de devolver a nadie.
+  const admin = await call("GET", "/admin/users", { token: DE_OTRA.token });
+  assert.equal(admin.status, 200, JSON.stringify(admin.body));
+  assert.ok(JSON.stringify(admin.body).includes("PERSONA DE LA OTRA"),
+    "la otra empresa ve la suya");
+
+  const dest = await call("GET", "/firmas/destinatarios", { token: PIDE_OTRA.token });
+  assert.equal(dest.status, 200, JSON.stringify(dest.body));
+  assert.ok(JSON.stringify(dest.body).includes("JEFE DE LA OTRA"),
+    "y la otra empresa ve a su director, no al de GLV");
+  assert.ok(!JSON.stringify(dest.body).includes("JEFE DE GLV"));
+});

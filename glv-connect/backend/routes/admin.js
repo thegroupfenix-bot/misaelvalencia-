@@ -5,6 +5,7 @@ const { bitacora } = require("./_helpers"); // GOS-47 · escritor único de la b
 const { authenticate } = require("../middleware/auth");
 const { requireAdmin, ADMINS, ALL_ROLES, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
+const tenant = require("../services/tenantScope");
 
 const router = express.Router();
 
@@ -87,6 +88,31 @@ function auditDeniedGrant(req, role, targetId) {
 
 // GET /admin/users — list all users with profile data
 router.get("/users", (req, res) => {
+  // ─── GOS-165 · EL SEGUNDO DIRECTORIO, Y ES MÁS DIRECTORIO QUE EL PRIMERO ──
+  //
+  // GOS-164 cerró `GET /users`, que devolvía nombre, usuario, cargo y correo de
+  // las tres empresas. Este devolvía lo mismo MÁS el área, el país y el
+  // teléfono, y seguía abierto: el arreglo quedó en una de dos puertas.
+  //
+  // Lo encontré midiendo las ENUMERACIONES de `users` —las consultas que
+  // devuelven más de una persona, no las que buscan a UNA por su id—. Son trece
+  // en todo el sistema, y dos eran directorios completos.
+  //
+  // El alcance se resuelve ANTES de consultar, como en los routers que ya lo
+  // hacen: el `1=1` de `filtroDeActor` es correcto para una llamada sin actor y
+  // es un hueco cuando el actor existe y está mal configurado.
+  const a = tenant.scope(req.user);
+  if (!a.ok) return res.status(403).json({ ok: false, error: a.error, detail: a.detail });
+  const f = tenant.filterFor(req.user, { alias: "u" });
+  // La variable se llama  y no : las detectoras de alcance
+  // reconocen un fragmento interpolado cuyo nombre contiene `sql`, y es la
+  // convención del repositorio. Ajustar el nombre es ajustarse a la convención;
+  // ensanchar la detectora para que acepte otro nombre la vuelve un sello.
+  // Se llama `whereSql` y no `where`: las detectoras de alcance reconocen un
+  // fragmento interpolado cuyo nombre contiene `sql`, y es la convención del
+  // repositorio. Ajustar el nombre es ajustarse a la convención; ensanchar la
+  // detectora para que acepte otro nombre la vuelve un sello de goma.
+  const whereSql = f.sql || "1=1";
   const users = db.prepare(`
     SELECT u.id, u.username, u.role, u.name, u.email, u.department, u.position,
            u.country, u.preferred_lang, u.first_login, u.active, u.created_at,
@@ -94,8 +120,9 @@ router.get("/users", (req, res) => {
            p.cargo, p.phone, p.completed as agent_profile_completed
     FROM users u
     LEFT JOIN agent_profiles p ON p.user_id = u.id
+    WHERE ${whereSql}
     ORDER BY u.role, u.name
-  `).all();
+  `).all(...(f.args || []));
   res.json(users);
 });
 

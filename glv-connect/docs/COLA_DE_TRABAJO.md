@@ -2000,3 +2000,46 @@ modelo de alcance.** Eso es lo que hace falta escribir acá.
 Seis consultas buscan personas **por cargo** para avisarles, sin mirar la
 empresa. Acotarlas significa que si una empresa no tiene a nadie en ese cargo,
 el aviso no le llega a nadie. Está en `docs/PREGUNTAS_ABIERTAS.md` como la 12.
+
+---
+
+## GOS-165 · Las enumeraciones de `users`, cerradas; la tabla sigue sin registrar
+
+### Lo que se probó y se descartó
+
+Registrar `users` en `ORG_SCOPED`: **cuatro detectoras en rojo y 76 consultas
+directas**, de 143 que tocan la tabla. La mayoría legítimas —buscar a UNA
+persona por su id— y el cambio toca el inicio de sesión y la comprobación de
+contraseña, donde un error deja a todos afuera. No es un arreglo al paso.
+
+### Lo que se hizo en su lugar
+
+Medir la forma **peligrosa**: la ENUMERACIÓN. Una consulta que busca a una
+persona por su id no es un directorio; una que devuelve varias, sí. Son **trece**
+en todo el sistema.
+
+| Qué | Cuántas | Qué se hizo |
+|---|---|---|
+| Directorios completos | 2 | acotados |
+| Selector de asignación de leads | 1 | acotado |
+| «A quién avisarle» por cargo | 6 | marcadas — **pregunta 12 del dueño** |
+| Guardas del catálogo de cargos | 2 | marcadas: acotarlas sería un defecto |
+| Motor de segregación de funciones | 1 | marcada: revisa el sistema entero |
+| Conteo del respaldo | 1 | archivo ya exento por definición |
+
+`tests/tenant-isolation.test.js` tiene la regla permanente, medida en las dos
+direcciones.
+
+### Lo que QUEDA abierto, y es importante
+
+La regla nueva **no cubre** las búsquedas por id. La regla de GOS-161 —que sí
+mira un id venido de la petición— solo se aplica a tablas **registradas**, y
+`users` no lo está.
+
+Entonces: **una ruta que reciba un id de usuario de la petición y devuelva su
+nombre o su correo sigue sin vigilancia.** `routes/data-scope.js:49` tiene esa
+forma. No es un directorio —devuelve una persona— pero con un bucle de ids es un
+directorio lento.
+
+Cerrar eso de verdad exige registrar la tabla y revisar las 76. Es el proyecto
+pendiente y la razón por la que esta línea está escrita acá.

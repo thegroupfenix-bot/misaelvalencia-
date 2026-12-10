@@ -80,6 +80,11 @@ router.post("/intake", limiter, bridgeAuth, (req, res) => {
         // GOS-47 · Entró por el sitio público de GLV, así que es de GLV.
         organizationId: organizacionPropia()
       });
+      // ALCANCE GLOBAL A PROPOSITO: busca a quién AVISARLE por su cargo, y
+      // acotarlo es la PREGUNTA 12 del dueño: si una empresa del grupo no tiene
+      // a nadie en ese cargo, el aviso no le llega a nadie, y un aviso que cae
+      // en el vacío es peor que no tenerlo porque alguien cree que se envió.
+      // Las tres salidas están en docs/PREGUNTAS_ABIERTAS.md. No la decido yo.
       const user = db.prepare("SELECT id FROM users WHERE role = 'COMPLIANCE' AND active = 1 ORDER BY id LIMIT 1").get();
       db.prepare("INSERT INTO tasks (title, description, priority, assigned_to, created_by, status) VALUES (?, ?, 'medium', ?, ?, 'pending')")
         .run(`SUPPLIER REVIEW REQUIRED — ${glv_code}`, `Solicitud de proveedor recibida (${kind}). Pendiente de revisión; no implica aprobación.`, user ? user.id : null, user ? user.id : null);

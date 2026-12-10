@@ -339,6 +339,11 @@ router.post("/verify-code", verifyLimiter, (req, res) => {
         organizationId: organizacionPropia()
       });
 
+      // ALCANCE GLOBAL A PROPOSITO: busca a quién AVISARLE por su cargo, y
+      // acotarlo es la PREGUNTA 12 del dueño: si una empresa del grupo no tiene
+      // a nadie en ese cargo, el aviso no le llega a nadie, y un aviso que cae
+      // en el vacío es peor que no tenerlo porque alguien cree que se envió.
+      // Las tres salidas están en docs/PREGUNTAS_ABIERTAS.md. No la decido yo.
       const compUser = db.prepare(
         "SELECT id FROM users WHERE role='COMPLIANCE' AND active=1 ORDER BY id LIMIT 1"
       ).get();

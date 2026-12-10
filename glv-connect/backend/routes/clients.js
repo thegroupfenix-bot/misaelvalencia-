@@ -195,6 +195,11 @@ router.post("/kyc", kycLimiter, kycBridgeAuth, (req, res) => {
       const taskTitle = `KYC REVIEW REQUIRED — ${glv_code}`;
       db.transaction(() => {
         if (duplicate && db.prepare("SELECT 1 FROM tasks WHERE title = ? LIMIT 1").get(taskTitle)) return;
+        // ALCANCE GLOBAL A PROPOSITO: busca a quién AVISARLE por su cargo, y
+        // acotarlo es la PREGUNTA 12 del dueño: si una empresa del grupo no tiene
+        // a nadie en ese cargo, el aviso no le llega a nadie, y un aviso que cae
+        // en el vacío es peor que no tenerlo porque alguien cree que se envió.
+        // Las tres salidas están en docs/PREGUNTAS_ABIERTAS.md. No la decido yo.
         const complianceUser = db.prepare(
           "SELECT id FROM users WHERE role = 'COMPLIANCE' AND active = 1 ORDER BY id LIMIT 1"
         ).get();
@@ -848,6 +853,10 @@ router.patch("/:id/kyc-status", aprobarKyc, async (req, res) => {
       let inviteTokenHash = null;
       try {
         const activated = db.prepare("SELECT id, glv_code FROM clients WHERE id=?").get(req.params.id);
+        // ALCANCE COMPROBADO ARRIBA: busca la cuenta de portal DEL CLIENTE que
+        // se acaba de traer, por su `linked_client_id`. No es una enumeración
+        // del directorio: devuelve la cuenta de UN cliente, y la frontera la da
+        // el cliente, que es la fila que el manejador ya trajo.
         const account = db.prepare("SELECT id, username, name, email FROM users WHERE linked_client_id=? AND role='CLIENT' AND active=1").get(activated.id);
         if (account && account.email) {
           const rawToken = crypto.randomBytes(32).toString("hex");

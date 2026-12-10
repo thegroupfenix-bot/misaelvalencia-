@@ -139,6 +139,11 @@ function simulate({ userId, positionId, addFunctionIds = [], replaceFunctionIds 
 
 // Detectivo: registra el estado actual de toda la población.
 function scanAll() {
+  // ALCANCE GLOBAL A PROPOSITO: el motor de segregación de funciones revisa si
+  // ALGUIEN acumula funciones incompatibles, y eso es una propiedad del sistema
+  // entero y no de una empresa. Acotarlo dejaría sin revisar a las demás, que es
+  // justo lo contrario de para qué existe. Es una tarea del sistema, no la
+  // consulta de una persona.
   const users = db.prepare(
     "SELECT id, username, role, position_id FROM users WHERE active = 1").all();
   const insert = db.prepare(`INSERT OR IGNORE INTO sod_violations (user_id, risk_id, origin, status)

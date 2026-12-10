@@ -1518,3 +1518,102 @@ test("ninguna consulta recibe de la petición la llave de un padre sin comprobar
     `  ALCANCE GLOBAL A PROPOSITO: <por qué esta consulta no se acota>\n\n` +
     `Sitios:\n  ${sospechosas.join("\n  ")}`);
 });
+
+// ─── GOS-165 · LAS ENUMERACIONES DE `users` ─────────────────────────────────
+//
+// POR QUÉ ESTA REGLA EXISTE, Y POR QUÉ NO REGISTRÉ LA TABLA
+//
+// `users` tiene `organization_id` y NO está en `ORG_SCOPED`, así que la
+// detectora estricta nunca la examina: es la tabla de la que sale la empresa de
+// todos los demás y era la única sin vigilancia.
+//
+// Lo PROBÉ: registrarla pone en rojo CUATRO detectoras y 76 consultas directas,
+// de 143 que tocan la tabla. La enorme mayoría son legítimas —buscar a UNA
+// persona por su id para poner su nombre en una firma, comprobar una
+// contraseña, leer el cargo de quien aprueba— y el cambio toca el inicio de
+// sesión, donde un error deja a todo el mundo afuera.
+//
+// Así que en vez de forzar 76 marcadores, la regla mide la forma PELIGROSA: la
+// ENUMERACIÓN. Una consulta que busca a UNA persona por su id o por su nombre
+// de usuario no es un directorio; una que devuelve VARIAS, sí.
+//
+// LO QUE ENCONTRÓ: trece enumeraciones. Dos eran directorios completos
+// —`GET /admin/users` con área, país y teléfono, y `GET /firmas/destinatarios`
+// con toda la gente activa— y una era un selector de asignación que permitía
+// asignarle un lead de una empresa a un comercial de otra.
+//
+// LAS DEMÁS LLEVAN MARCA CON MOTIVO, y los motivos NO son todos iguales:
+//
+//   · Seis buscan a quién AVISARLE por su cargo: es la pregunta 12 del dueño,
+//     porque acotarlas puede dejar un aviso sin destinatario. No las decido.
+//   · El conteo de la guarda de borrado de cargos TIENE que ser global, y
+//     acotarlo sería un defecto nuevo: una empresa borraría un cargo que la
+//     gente de otra tiene puesto.
+//   · El motor de segregación de funciones revisa el sistema entero por
+//     definición.
+//
+// SU LÍMITE, DICHO: no mira los JOIN —`JOIN users` trae el nombre de alguien
+// cuya fila ya se acotó— ni las búsquedas por id. Un `WHERE id = ?` con el id
+// venido de la petición lo cubre la regla de GOS-161, pero solo para tablas
+// REGISTRADAS, así que para `users` ese hueco sigue abierto y está escrito en
+// la cola.
+function enumeracionesDeUsuarios() {
+  const sitios = [];
+  for (const dir of ["routes", "services"]) {
+    for (const rel of archivosJs(dir)) {
+      const norm = rel.split(path.sep).join("/");
+      if (EXENTOS[norm]) continue;
+      const fuente = fs.readFileSync(path.join(RAIZ, rel), "utf8");
+      for (const { sql, index } of sqlDe(fuente)) {
+        if (!/\bFROM\s+users\b/i.test(sql)) continue;
+        // Un JOIN trae el nombre de alguien cuya fila ya se acotó.
+        if (/JOIN\s+users/i.test(sql)) continue;
+        // Identidad: devuelve UNA persona, no un directorio.
+        if (/WHERE[^)]*\b(u\.)?(id|username)\s*=\s*\?/i.test(sql)) continue;
+        if (/organization_id/i.test(sql)) continue;
+        if (/\$\{[^}]*sql[^}]*\}/i.test(sql)) continue;
+        if (/ALCANCE (GLOBAL A PROPOSITO|COMPROBADO ARRIBA):\s*\S+/
+            .test(ventanaDe(fuente, index))) continue;
+        sitios.push(`${norm}:${lineaDe(fuente, index)}  ` +
+                    sql.replace(/\s+/g, " ").trim().slice(0, 88));
+      }
+    }
+  }
+  return sitios;
+}
+
+test("hay enumeraciones de users que medir, o esta regla no mide nada", () => {
+  let conLaForma = 0;
+  for (const dir of ["routes", "services"]) {
+    for (const rel of archivosJs(dir)) {
+      const fuente = fs.readFileSync(path.join(RAIZ, rel), "utf8");
+      for (const { sql } of sqlDe(fuente)) {
+        if (!/\bFROM\s+users\b/i.test(sql)) continue;
+        if (/JOIN\s+users/i.test(sql)) continue;
+        if (/WHERE[^)]*\b(u\.)?(id|username)\s*=\s*\?/i.test(sql)) continue;
+        conLaForma++;
+      }
+    }
+  }
+  assert.ok(conLaForma >= 8,
+    `solo ${conLaForma} enumeraciones de users. Eran trece cuando esto se ` +
+    `escribió: si el número se derrumbó, hay que mirar antes de confiar en el ` +
+    `cero de la prueba siguiente.`);
+});
+
+test("ninguna enumeración de users se queda sin alcance ni sin motivo", () => {
+  const sitios = enumeracionesDeUsuarios();
+  assert.deepEqual(sitios, [],
+    `${sitios.length} consulta(s) enumeran la tabla \`users\` sin filtro de ` +
+    `empresa y sin marca con motivo.\n\n` +
+    `Por ahí salían DOS directorios completos del grupo —uno con área, país y ` +
+    `teléfono— y un selector que permitía asignarle un lead de una empresa a ` +
+    `un comercial de otra.\n\n` +
+    `Acote la consulta, o escriba la marca CON motivo. Y cuide la FORMA de la ` +
+    `marca: tiene que ser la cadena exacta seguida de dos puntos. Decorarla ` +
+    `—«ALCANCE GLOBAL A PROPOSITO, Y ADEMÁS...:»— la rompe, y eso ya me pasó: ` +
+    `un marcador es una cadena de protocolo, no prosa.\n\n` +
+    `  ALCANCE GLOBAL A PROPOSITO: <por qué esta lista es del grupo>\n` +
+    `  ALCANCE COMPROBADO ARRIBA: <qué fila acotada da la frontera>\n\n` +
+    `Sitios:\n  ${sitios.join("\n  ")}`);
+});
