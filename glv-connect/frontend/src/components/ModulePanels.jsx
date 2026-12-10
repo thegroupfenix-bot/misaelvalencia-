@@ -22,6 +22,7 @@ import { CeldaDeFirma } from "./Firmas.jsx";
 import { PendientesSst } from "./PendientesSst.jsx";
 import { Sst } from "./Sst.jsx";
 import { Tarifas } from "./Tarifas.jsx";
+import { Autoridad } from "./Autoridad.jsx";
 import { Credenciales } from "./Credenciales.jsx";
 // GOS-58 · Las auditorías aparecían solo como un número en la tira de cifras,
 // sin forma de abrir ninguna ni de responder su lista de verificación.
@@ -2169,6 +2170,17 @@ export function AuthorityPanel() {
             ["has_limit", "Lleva techo", (v) => v ? "sí" : "no"],
           ]} />
       </Card>
+
+      {/* GOS-169 · La ADMINISTRACIÓN de la autoridad, que no existía.
+          Este panel mostraba la bandeja, las solicitudes y el catálogo. Los
+          cuatro endpoints que administran la autoridad —conceder con su techo
+          de dinero, revocar, delegar un turno y barrer las vencidas— no tenían
+          pantalla: el techo de quien aprueba un pago se ponía con una llamada
+          que nadie veía.
+          Va DENTRO de este panel y no en una entrada nueva del menú: un
+          componente sin camino desde el menú es el mismo hueco con otra
+          forma. */}
+      <Autoridad />
     </PanelShell>
   );
 }

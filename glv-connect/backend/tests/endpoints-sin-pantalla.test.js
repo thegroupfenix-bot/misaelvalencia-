@@ -106,7 +106,12 @@ const FRONT = path.join(RAIZ, "..", "frontend", "src");
 // Con la lista por nombre, cerrar uno y abrir otro SE VE: el que se cerró sobra
 // y el nuevo falta.
 //
-// Bajó de 42 a 38 al construir la pantalla de tarifas (GOS-163), que cubrió
+// Bajó de 38 a 34 al construir la pantalla de AUTORIDAD (GOS-169), que cubrió
+// cuatro: conceder con su techo de dinero, revocar, delegar un turno y barrer
+// las vencidas. Es el módulo que decide QUIÉN PUEDE APROBAR QUÉ, y hasta ahora
+// el techo de quien aprueba un pago se ponía con una llamada que nadie veía.
+//
+// Antes bajó de 42 a 38 al construir la pantalla de tarifas (GOS-163), que cubrió
 // cuatro: calcular sin guardar, liquidar, aprobar la liquidación y comparar
 // muelles. Es el módulo donde la deuda costaba PLATA: el cálculo existía y no
 // se podía ejecutar, así que el número salía de una hoja por fuera del sistema.
@@ -126,10 +131,6 @@ const SIN_PANTALLA = [
   "PATCH /operation-terms/:id",
   "POST /agro/check-specs",
   "POST /agro/price-by-presentation",
-  "POST /authority/delegate",
-  "POST /authority/grant",
-  "POST /authority/revoke",
-  "POST /authority/sweep",
   "POST /backup/restore/:encodedKey",
   "POST /clients/kyc",
   "POST /control-tower/freight/check-floor",
