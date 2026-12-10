@@ -254,11 +254,42 @@ router.get("/issues", requirePerm(M, "VER"), guard((req, res) => {
 
 // ─── Anticipos ───────────────────────────────────────────────────────────────
 router.get("/advances", requirePerm(M, "VER"), guard((req, res) => {
-  res.json({ ok: true, by_carrier: ct.advancesByCarrier(req.user.id) });
+  // GOS-190 · `advances` se AGREGA al consolidado, no lo reemplaza: el
+  // consolidado es la cifra con la que se cobra y la lista es la que permite
+  // legalizar. Las dos salen de la misma aritmética.
+  res.json({ ok: true, by_carrier: ct.advancesByCarrier(req.user.id),
+             advances: ct.anticipos(req.user.id) });
 }));
 
 router.get("/advances/:id", requirePerm(M, "VER"), guard((req, res) => {
   send(res, ct.advanceBalance(Number(req.params.id), req.user.id));
+}));
+
+// ─── GOS-190 · LEGALIZAR EL ANTICIPO ────────────────────────────────────────
+//
+// `ct_advance_settlements` se leía en dos sitios y nadie la escribía: todo
+// anticipo de flete quedaba eternamente pendiente, y el consolidado por
+// transportadora —la cifra con la que se cobra— mostraba el anticipo completo
+// como no legalizado aunque el conductor hubiera traído las facturas.
+//
+// Legalizar pide CREAR y consultar pide VER. El saldo lo recalcula el servicio:
+// no viaja en el cuerpo.
+router.get("/advances/:id/settlements", requirePerm(M, "VER"), guard((req, res) => {
+  const r = ct.legalizacionesDe(Number(req.params.id), req.user.id);
+  if (!r) return res.status(404).json({ ok: false, error: "ANTICIPO_NO_EXISTE" });
+  res.json({ ok: true, ...r });
+}));
+
+router.post("/advances/:id/settlements", requirePerm(M, "CREAR"), guard((req, res) => {
+  const b = req.body || {};
+  const r = ct.legalizarAnticipo({
+    advanceId: Number(req.params.id),
+    evidenceRef: b.evidence_ref, evidenceType: b.evidence_type,
+    value: b.value, note: b.note, userId: req.user?.id });
+  if (r.ok) audit(req, "CT_ANTICIPO_LEGALIZADO", "ct_advance_settlements", r.id,
+                  { anticipo: Number(req.params.id), valor: b.value,
+                    soporte: b.evidence_ref, pendiente: r.pendiente });
+  send(res, r);
 }));
 
 // ─── Piso de flete ───────────────────────────────────────────────────────────

@@ -3106,3 +3106,76 @@ la ruta —`doc_type`, `fund_id`— cuando el servicio los recibe en camello. La
 sonda respondió «tipo inválido» y por un momento pareció que el sistema estaba
 bien. Una medición que falla por el arnés se lee igual que una medición que sale
 limpia, y esa es la trampa: hay que leer el error, no solo el resultado.
+
+---
+
+## GOS-190 · GLV le cobraba a cada transportadora el anticipo completo
+
+Segundo defecto de plata en dos ciclos, encontrado con la misma técnica: seguir
+el dinero por la máquina de estados y por las tablas que nadie escribe.
+
+`ct_advance_settlements` se **leía en dos sitios** y nadie la escribía nunca:
+
+- **El saldo de cada anticipo** suma esa tabla para decidir `fully_settled`, así
+  que **todo anticipo de flete quedaba eternamente pendiente**.
+- **El consolidado por transportadora**, que es —lo dice el comentario de esa
+  misma función— «una cifra que alguien usa para cobrar», mostraba el anticipo
+  **completo** como no legalizado.
+
+La plata salía al conductor para combustible y peajes, volvía en facturas, y no
+había dónde registrarlo. **GLV seguía diciendo que la transportadora debía
+todo.**
+
+Cerrado: legalizar un anticipo contra sus soportes, consultar sus
+legalizaciones, y la lista de anticipos uno por uno —que tampoco existía: el
+consolidado no trae ids, así que se podía ver cuánto debe cada transportadora y
+no se podía legalizar ninguno—. Más la pantalla en la torre de control.
+
+### Lo que decide el servidor y no el formulario
+
+**El saldo lo recalcula el servicio.** La pantalla no suma nada: si sumara,
+habría un tercer sitio diciendo cuánto falta. Y hay prueba de que mandar
+`fully_settled: true` o `settled_value` en el cuerpo **no legaliza nada**: si se
+pudiera teclear, el consolidado con el que se cobra sería una declaración.
+
+**No se puede legalizar más de lo entregado**, y no es una regla de negocio: es
+aritmética. Un anticipo de un millón legalizado con 1.200.000 no es un anticipo
+legalizado, es un **reembolso de doscientos mil que necesita su propio
+documento**, y el rechazo lo dice con esas palabras. El borde exacto sí se
+admite: si se rechazara, ningún anticipo podría quedar legalizado y la función
+no serviría.
+
+**El tipo de soporte es libre**, a propósito: un peaje y un tanqueo no siempre
+traen factura, y cerrar la lista dejaría al conductor sin poder legalizar lo que
+sí trajo. Se normaliza a mayúsculas para que «factura» y «FACTURA» no sean dos
+tipos en un informe.
+
+### Una segunda fuente del mismo número, que NO alimenté
+
+`ct_advances.settled_value` es una columna NOT NULL que guarda el monto
+legalizado… y **nadie la lee**: el número real sale de sumar las legalizaciones.
+La dejé en cero y sin mantener, porque mantenerla sería crear el segundo sitio
+que dice lo mismo — que es exactamente el defecto que el ciclo anterior cerró en
+la caja menor. Queda como candidata a borrarse.
+
+### Mis defectos del ciclo
+
+**Una prueba que podía pasar sola.** Escribí `antes.pending ?? antes.balance ??
+0` para leer el consolidado, y con los dos campos inexistentes eso da 0, así que
+la comparación «bajó o quedó en cero» se cumplía sin medir nada. El campo real
+es `balance`. Es el mismo defecto de la prueba de la nómina: afirmar que algo
+bajó sin que haya nada distinto de cero. Corregido a los campos exactos, con el
+antes y el después afirmados.
+
+Y dos columnas obligatorias que mi siembra omitía —`freight_value`,
+`settled_value`—, que la base rechazó al primer intento con su nombre.
+
+### La deuda de alcance heredado sube a 12, y está dicho por qué
+
+La consulta que lista las legalizaciones cuelga del id del anticipo, y el
+anticipo se trajo antes con el filtro de empresa. Subí el número en vez de
+ensanchar la heurística, **y puse la prueba al lado**: hay dos casos entre
+empresas —escribir y leer— por el camino de la API. Lo aprendí en GOS-181,
+cuando quité una guarda para medir y el marcador que yo mismo había escrito
+encima la excusó ante la detectora: un marcador es una promesa, la prueba es lo
+que la hace cierta.

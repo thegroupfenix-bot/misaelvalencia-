@@ -94,7 +94,11 @@ const NADIE_LAS_NOMBRA = {
     "verificación de aceptación no puede responder.",
 
   // ─── Torre de control ────────────────────────────────────────────────────
-  // El seguimiento del viaje: dónde va, qué alertas tiene, qué se liquidó.
+  // El seguimiento del viaje: dónde va y qué alertas tiene. GOS-190 cerró
+  // `ct_advance_settlements`, que era la que movía plata: se leía en dos sitios
+  // —el saldo del anticipo y el consolidado con el que se le cobra a cada
+  // transportadora— y nadie la escribía, así que todo anticipo de flete quedaba
+  // eternamente pendiente.
   ct_checkpoints:
     "Los puntos de control del recorrido. Sin ellos la torre no tiene contra " +
     "qué medir un retraso.",
@@ -104,9 +108,6 @@ const NADIE_LAS_NOMBRA = {
   ct_alerts:
     "Las alertas del viaje. Una torre de control sin alertas registradas no " +
     "puede explicar después por qué avisó.",
-  ct_advance_settlements:
-    "La liquidación de los anticipos de viaje contra los gastos reales. El " +
-    "dueño preguntó por esto en su respuesta C1.",
   ct_connectors:
     "Los conectores de rastreo con proveedores externos. El módulo de " +
     "gobernanza tiene su propia tabla de conectores y SÍ se escribe, así que " +

@@ -30,6 +30,7 @@ import { AlcanceDeDatos } from "./AlcanceDeDatos.jsx";
 import Agro from "./Agro.jsx";
 import PreviaDeFactura from "./PreviaDeFactura.jsx";
 import Gobernanza from "./Gobernanza.jsx";
+import LegalizarAnticipo from "./LegalizarAnticipo.jsx";
 import VersionesDeDocumento from "./VersionesDeDocumento.jsx";
 import { Credenciales } from "./Credenciales.jsx";
 // GOS-58 · Las auditorías aparecían solo como un número en la tira de cifras,
@@ -1102,6 +1103,21 @@ export function ControlTowerPanel() {
               ["balance", "Saldo", fmtMoneda],
             ]}
             vacio={{ title: "Sin anticipos" }} />
+        </div>
+
+        {/* GOS-190 · Legalizar. El consolidado de arriba es la cifra con la
+            que se cobra, y hasta hoy mostraba el anticipo COMPLETO como no
+            legalizado porque la tabla de legalizaciones se leía y nadie la
+            escribía: la plata salía al conductor, volvía en facturas, y no
+            había dónde registrarlo. */}
+        <div style={{ marginTop: 16 }}>
+          <strong style={{ fontSize: 13 }}>Anticipos, uno por uno</strong>
+          <p style={{ margin: "4px 0 10px", fontSize: 12.5, color: "var(--muted)" }}>
+            Legalizar un anticipo contra sus soportes lo saca del saldo que se
+            le cobra a la transportadora.
+          </p>
+          <LegalizarAnticipo anticipos={anticipos.datos?.advances ?? []}
+            onCambio={() => anticipos.recargar()} />
         </div>
       </Card>
 

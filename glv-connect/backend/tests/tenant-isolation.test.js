@@ -808,7 +808,27 @@ test("DETECTOR DE FUGAS: ninguna consulta toca una tabla con alcance sin filtrar
 //                   `users`, no en `authority_notices`. Su heurística mira la
 //                   consulta y la ventana de líneas, y acá la verdad está una
 //                   consulta más atrás. Queda dicho en vez de disimulado.
-const DEUDA_ALCANCE_HEREDADO = 11;
+// ─── GOS-190 · SUBE A 12, Y NO ES UNA FUGA NUEVA ────────────────────────────
+//
+// La que sube es `ct_advance_settlements` en `legalizacionesDe`, la consulta
+// que lista las legalizaciones de un anticipo. Cuelga del id del anticipo, y el
+// anticipo se trajo ANTES con `advanceBalance`, que lleva el filtro de empresa
+// —esa guarda es de GOS-73, cuando con el número de un anticipo ajeno se veía
+// su flete y cuánto le faltaba por legalizar—. Si el anticipo no es de la
+// empresa de quien pregunta, `advanceBalance` devuelve nulo y esta función sale
+// antes de consultar.
+//
+// Es la misma forma que las otras dos de este archivo —`advanceBalance` y
+// `advancesByCarrier`— y la razón por la que se sube el número en vez de
+// ensanchar la heurística: la detectora mira la consulta y su ventana de
+// líneas, y acá la verdad está una consulta más atrás. Queda dicho.
+//
+// Y NO SE QUEDA EN LA PALABRA: hay prueba, por el camino de la API, de que un
+// anticipo de otra empresa no se legaliza y no deja nada escrito. Lo aprendí en
+// GOS-181: quité una guarda para medir, el marcador que yo mismo había escrito
+// encima la excusó, y lo único que lo atrapó fue la prueba de al lado. Un
+// marcador es una promesa; la prueba es lo que la hace cierta.
+const DEUDA_ALCANCE_HEREDADO = 12;
 
 test("DETECTOR HEREDADO: la deuda de alcance no crece", () => {
   // La fuga que el detector original no vio: las tablas hijas no tienen

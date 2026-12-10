@@ -621,6 +621,151 @@ function checkFreightFloor({ freightValue, sicetacMinimum }) {
 
 // ─── Anticipos ───────────────────────────────────────────────────────────────
 
+// ─── GOS-190 · LEGALIZAR UN ANTICIPO, QUE NO EXISTÍA ────────────────────────
+//
+// `ct_advance_settlements` se LEÍA en dos sitios y nadie la escribía nunca:
+//
+//   · `advanceBalance` calcula `settled_value` y `fully_settled` sumándola, así
+//     que TODO anticipo de flete quedaba eternamente pendiente;
+//   · `advancesByCarrier` arma el consolidado por transportadora con lo no
+//     legalizado y su antigüedad, que es —dice el comentario de esa función—
+//     «una cifra que alguien usa para cobrar».
+//
+// O sea que GLV le cobraba a cada transportadora el anticipo COMPLETO como no
+// legalizado, incluso el que el conductor ya había legalizado con facturas de
+// combustible y peajes en la mano. La plata salió y no había forma de registrar
+// que volvió en soportes.
+//
+// Lo encontró el barrido de tablas que nadie escribe (GOS-186) y la misma
+// técnica que destapó el medio millón de la caja menor: seguir el dinero por la
+// máquina de estados en vez de leer la función sola.
+//
+// LO QUE NO DECIDO YO
+//
+//   · QUÉ SOPORTE VALE. `evidence_type` es texto y el valor por omisión es
+//     FACTURA; no armo una lista cerrada porque un peaje y un tanqueo no
+//     siempre traen factura, y cerrar la lista dejaría al conductor sin poder
+//     legalizar lo que sí trajo.
+//   · SI SE PUEDE LEGALIZAR MÁS DE LO ENTREGADO. Eso sí lo rechazo, y no es
+//     una regla de negocio: es aritmética. Un anticipo de un millón legalizado
+//     con un millón doscientos no es un anticipo legalizado, es un reembolso de
+//     doscientos mil que necesita su propio documento. El rechazo lo dice con
+//     esas palabras en vez de dejar el saldo en negativo.
+// ─── GOS-190 · LA LISTA DE ANTICIPOS, QUE TAMPOCO EXISTÍA ───────────────────
+//
+// `advancesByCarrier` devuelve el CONSOLIDADO por transportadora, sin ids: con
+// eso se puede ver cuánto debe cada una y no se puede legalizar ninguno, porque
+// legalizar necesita el anticipo. Era la otra mitad del mismo hueco.
+//
+// Se reusa la aritmética del consolidado —misma consulta acotada, mismas sumas
+// por moneda— en vez de escribir una segunda: dos consultas que calculan lo
+// legalizado se desvían, y la que se desvía es siempre la que nadie mira.
+function anticipos(userId = null) {
+  const f = filtroDeUsuario(userId, "a");
+  const rows = db.prepare(`SELECT a.id, a.advance_code, a.carrier_name,
+      a.advance_value, a.currency, a.concept, a.status, a.disbursed_at,
+      a.dispatch_id
+    FROM ct_advances a
+   WHERE a.status != 'ANULADO' AND ${f.sql}
+   ORDER BY a.id DESC LIMIT 200`).all(...f.params);
+
+  if (!rows.length) return [];
+
+  const porAnticipo = db.prepare(
+    `SELECT advance_id, value FROM ct_advance_settlements
+      WHERE advance_id IN (${rows.map(() => "?").join(",")})`)
+    .all(...rows.map(r => r.id));
+  const liquidadoDe = new Map();
+  for (const l of porAnticipo) {
+    if (!liquidadoDe.has(l.advance_id)) liquidadoDe.set(l.advance_id, []);
+    liquidadoDe.get(l.advance_id).push(l.value ?? 0);
+  }
+
+  return rows.map(r => {
+    const moneda = r.currency || "COP";
+    const legalizado = M.toDecimal(M.sumRates(
+      liquidadoDe.get(r.id) || [], moneda, 2));
+    return { ...r,
+      settled_value: round(legalizado),
+      pending: round(r.advance_value - legalizado),
+      fully_settled: round(legalizado) >= r.advance_value,
+      // La moneda supuesta se dice acá también: un listado de plata sin moneda
+      // que no avisa es el mismo defecto que GOS-137 cerró en el saldo.
+      moneda_supuesta: r.currency ? null :
+        `Este anticipo no tiene moneda registrada y se calculó en ${moneda}.` };
+  });
+}
+
+function legalizarAnticipo({ advanceId, evidenceRef, evidenceType = "FACTURA",
+                             value, note, userId = null } = {}) {
+  const saldo = advanceBalance(advanceId, userId);
+  if (!saldo) return { ok: false, error: "ANTICIPO_NO_EXISTE" };
+
+  if (!String(evidenceRef ?? "").trim()) {
+    return { ok: false, error: "SOPORTE_REQUERIDO",
+             detail: "Legalizar sin decir con qué soporte deja el anticipo " +
+                     "legalizado y sin nada que mostrar: la referencia del " +
+                     "soporte es lo único que después se puede buscar." };
+  }
+
+  const moneda = saldo.currency || "COP";
+  const v = Number(value);
+  if (!Number.isFinite(v) || v <= 0) {
+    return { ok: false, error: "VALOR_INVALIDO", raw: String(value),
+             detail: "El valor legalizado tiene que ser un número mayor que " +
+                     "cero. Para corregir una legalización anterior no se usa " +
+                     "un valor negativo: se anula la que estaba mal." };
+  }
+
+  // Aritmética, no regla de negocio: con el motor de dinero y no con coma
+  // flotante, porque lo que se decide es si el anticipo quedó legalizado.
+  const nuevoTotal = M.toDecimal(M.sumRates(
+    [saldo.settled_value, v], moneda, 2));
+  if (nuevoTotal > Number(saldo.advance_value)) {
+    return { ok: false, error: "EXCEDE_EL_ANTICIPO",
+             anticipo: Number(saldo.advance_value),
+             legalizado: Number(saldo.settled_value), intento: v,
+             detail: `El anticipo es de ${saldo.advance_value} y ya tiene ` +
+                     `${saldo.settled_value} legalizado: estos ${v} lo dejarían ` +
+                     `en ${nuevoTotal}. Lo que pasa del anticipo no es ` +
+                     `legalización, es un reembolso al conductor y necesita su ` +
+                     `propio documento.` };
+  }
+
+  const info = db.prepare(`INSERT INTO ct_advance_settlements
+      (advance_id, evidence_ref, evidence_type, value, approved_by, note)
+    VALUES (?,?,?,?,?,?)`)
+    .run(advanceId, String(evidenceRef).trim(),
+         String(evidenceType || "FACTURA").trim().toUpperCase(), v,
+         userId ?? null, note || null);
+
+  const despues = advanceBalance(advanceId, userId);
+  return { ok: true, id: info.lastInsertRowid,
+           legalizado: despues.settled_value, pendiente: despues.pending,
+           fully_settled: despues.fully_settled,
+           ...(despues.fully_settled
+               ? { aviso: "El anticipo quedó legalizado por completo: deja de " +
+                          "contar como pendiente en el consolidado de la " +
+                          "transportadora." }
+               : {}) };
+}
+
+// Las legalizaciones de un anticipo. Guardar sin poder consultar deja a quien
+// legaliza sin poder mostrar nada, que es la mitad del defecto que esto cierra.
+function legalizacionesDe(advanceId, userId = null) {
+  const saldo = advanceBalance(advanceId, userId);
+  if (!saldo) return null;
+
+  // El filtro va por el anticipo, que ya vino acotado por `advanceBalance`:
+  // la hija no tiene columna de empresa.
+  const filas = db.prepare(`SELECT s.*, u.name AS approved_by_name
+       FROM ct_advance_settlements s
+       LEFT JOIN users u ON u.id = s.approved_by
+      WHERE s.advance_id = ? ORDER BY s.settled_at, s.id`).all(advanceId);
+
+  return { ...saldo, legalizaciones: filas };
+}
+
 function advanceBalance(advanceId, userId = null) {
   // GOS-73 · El saldo de un anticipo es plata de UNA empresa.
   //
@@ -1039,6 +1184,8 @@ module.exports = {
   ADVANCE_CONCEPTS, MAX_LOADING_HOURS, TRANSIENT_ERRORS, RNDC_DOCUMENTS, CARGO_MEASURES,
   canTransition, transition, recordWeights, hoursBetween, cruceDePesos,
   protestDeadline, evaluateIssue, operationTimes, checkFreightFloor,
-  advanceBalance, advancesByCarrier, enqueueRndc, markRndcResult,
+  advanceBalance, advancesByCarrier, anticipos,
+  legalizarAnticipo, legalizacionesDe,
+  enqueueRndc, markRndcResult,
   round,
 };
