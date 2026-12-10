@@ -21,6 +21,7 @@
 const express = require("express");
 const router  = express.Router();
 const { authenticate } = require("../middleware/auth");
+const tenant = require("../services/tenantScope");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 const { guard, audit } = require("./_helpers");
 const ds = require("../services/dataScope");
@@ -44,7 +45,18 @@ router.get("/granted", administrar, guard((_req, res) => {
 }));
 
 router.get("/of/:userId", administrar, guard((req, res) => {
+  // GOS-166 · ¿Puede este actor TOCAR a esta persona?
+  //
+  // `tenant.puedeSobreUsuario` es la función que GOS-84 escribió para que
+  // conceder autoridad no cruzara la frontera, mudada a `tenantScope` en
+  // GOS-166 porque la misma pregunta la tenían nueve rutas más. Contesta
+  // «USUARIO_NO_EXISTE» y no «es de otra empresa»: distinguirlos diría qué
+  // usuarios tienen las demás empresas del grupo.
   const uid = Number(req.params.userId);
+  const puede = tenant.puedeSobreUsuario(req.user?.id, uid);
+  if (!puede.ok) return res.status(404).json({ ok: false, error: "NO_ENCONTRADO" });
+  // ALCANCE COMPROBADO ARRIBA: `puedeSobreUsuario` ya comparó las empresas del
+  // actor y del sujeto.
   const u = require("../db/database")
     .prepare("SELECT id, name, role FROM users WHERE id = ?").get(uid);
   if (!u) return res.status(404).json({ ok: false, error: "NO_ENCONTRADO" });

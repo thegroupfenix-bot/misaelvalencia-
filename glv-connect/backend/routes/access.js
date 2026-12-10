@@ -271,6 +271,12 @@ router.put("/roles/:role/modules", requireLevel(90), (req, res) => {
 // ─── Accesos por usuario ─────────────────────────────────────────────────────
 router.get("/users/:id/effective", requireLevel(75), (req, res) => {
   try {
+    // GOS-166 · La guarda de empresa: ver el permiso efectivo de alguien es
+    // parte de administrarlo, y administrar a la gente de otra empresa es lo
+    // que GOS-84 cerró para la autoridad.
+    const puedeVer = tenant.puedeSobreUsuario(req.user?.id, Number(req.params.id));
+    if (!puedeVer.ok) return res.status(404).json({ ok: false, error: "NO_ENCONTRADO" });
+    // ALCANCE COMPROBADO ARRIBA: las dos empresas ya se compararon.
     const u = db.prepare(`SELECT id, username, name, role, position_id FROM users WHERE id = ?`).get(req.params.id);
     if (!u) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
     const overrides = db.prepare("SELECT module_code, granted FROM user_modules WHERE user_id = ?").all(u.id);
@@ -286,6 +292,12 @@ router.get("/users/:id/effective", requireLevel(75), (req, res) => {
 
 router.put("/users/:id/modules", requireLevel(90), (req, res) => {
   try {
+    // GOS-166 · La guarda de empresa. Esta ruta ESCRIBE lo que esa persona
+    // puede hacer, así que administrar a alguien de otra empresa acá es
+    // cambiarle sus permisos. El nivel 90 no acota la empresa: acota el rango.
+    const puedeAdm = tenant.puedeSobreUsuario(req.user?.id, Number(req.params.id));
+    if (!puedeAdm.ok) return res.status(404).json({ ok: false, error: "NO_ENCONTRADO" });
+    // ALCANCE COMPROBADO ARRIBA: `puedeSobreUsuario` comparó las dos empresas.
     const u = db.prepare("SELECT id, username, role FROM users WHERE id = ?").get(req.params.id);
     if (!u) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
     const { grant = [], revoke = [] } = req.body || {};
@@ -317,6 +329,12 @@ router.put("/users/:id/modules", requireLevel(90), (req, res) => {
 // Asignar cargo a un usuario (opcionalmente alineando su rol RBAC al del cargo).
 router.patch("/users/:id/position", requireLevel(90), (req, res) => {
   try {
+    // GOS-166 · La guarda de empresa. Esta ruta ESCRIBE lo que esa persona
+    // puede hacer, así que administrar a alguien de otra empresa acá es
+    // cambiarle sus permisos. El nivel 90 no acota la empresa: acota el rango.
+    const puedeAdm = tenant.puedeSobreUsuario(req.user?.id, Number(req.params.id));
+    if (!puedeAdm.ok) return res.status(404).json({ ok: false, error: "NO_ENCONTRADO" });
+    // ALCANCE COMPROBADO ARRIBA: `puedeSobreUsuario` comparó las dos empresas.
     const u = db.prepare("SELECT id, username, role FROM users WHERE id = ?").get(req.params.id);
     if (!u) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
     const { position_id, apply_default_role } = req.body || {};
@@ -410,6 +428,12 @@ router.put("/positions/:id/functions", requireLevel(90), (req, res) => {
 
 router.put("/users/:id/functions", requireLevel(90), (req, res) => {
   try {
+    // GOS-166 · La guarda de empresa. Esta ruta ESCRIBE lo que esa persona
+    // puede hacer, así que administrar a alguien de otra empresa acá es
+    // cambiarle sus permisos. El nivel 90 no acota la empresa: acota el rango.
+    const puedeAdm = tenant.puedeSobreUsuario(req.user?.id, Number(req.params.id));
+    if (!puedeAdm.ok) return res.status(404).json({ ok: false, error: "NO_ENCONTRADO" });
+    // ALCANCE COMPROBADO ARRIBA: `puedeSobreUsuario` comparó las dos empresas.
     const u = db.prepare("SELECT id, username, role, position_id FROM users WHERE id = ?").get(req.params.id);
     if (!u) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
     const { grant = [], revoke = [], valid_until, reason } = req.body || {};
@@ -533,6 +557,12 @@ router.get("/dimensions", requireLevel(75), (_req, res) => {
 
 router.put("/users/:id/dimensions", requireLevel(90), (req, res) => {
   try {
+    // GOS-166 · La guarda de empresa. Esta ruta ESCRIBE lo que esa persona
+    // puede hacer, así que administrar a alguien de otra empresa acá es
+    // cambiarle sus permisos. El nivel 90 no acota la empresa: acota el rango.
+    const puedeAdm = tenant.puedeSobreUsuario(req.user?.id, Number(req.params.id));
+    if (!puedeAdm.ok) return res.status(404).json({ ok: false, error: "NO_ENCONTRADO" });
+    // ALCANCE COMPROBADO ARRIBA: `puedeSobreUsuario` comparó las dos empresas.
     const u = db.prepare("SELECT id, username FROM users WHERE id = ?").get(req.params.id);
     if (!u) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
     const { dimensions } = req.body || {};

@@ -70,10 +70,21 @@ let ipn = 0;
 const ip = () => { ipn++; return `10.${(ipn >> 16) & 255}.${(ipn >> 8) & 255}.${ipn & 255}`; };
 const post = (b, key = SECRET) => request(app).post("/quotes/intake").set("X-Forwarded-For", ip()).set("X-GLV-Bridge-Key", key).send(b);
 
-const dir = db.prepare("INSERT INTO users (username, password, role, name, email, active) VALUES ('dir_j','x','COMMERCIAL_DIRECTOR','Dir','dir.j@example.invalid',1)").run().lastInsertRowid;
-const comp = db.prepare("INSERT INTO users (username, password, role, name, email, active) VALUES ('comp_j','x','COMPLIANCE','Comp','comp.j@example.invalid',1)").run().lastInsertRowid;
-const agentA = db.prepare("INSERT INTO users (username, password, role, name, email, active) VALUES ('agt_j','x','AGENTE','Agente J','agente.j@example.invalid',1)").run().lastInsertRowid;
-const agentNoMail = db.prepare("INSERT INTO users (username, password, role, name, email, active) VALUES ('agt_nm','x','AGENTE','Sin Correo','',1)").run().lastInsertRowid;
+// GOS-166 · Los cuatro van CON empresa, y la MISMA.
+//
+// Asignar un lead exige que quien asigna y el agente sean de la misma empresa
+// —`tenant.puedeSobreUsuario`—, y dos usuarios con `organization_id` nulo no son
+// la misma empresa: son dos mal configurados. Sin esto, los 300 recorridos de
+// abajo quedan rojos por el arnés y no por el sistema.
+const ORG_J = db.prepare("SELECT id FROM organizations WHERE code = 'GLV'").get().id;
+const nuevo = (username, role, name, email) => db.prepare(
+  `INSERT INTO users (username, password, role, name, email, active, organization_id)
+   VALUES (?,'x',?,?,?,1,?)`).run(username, role, name, email, ORG_J).lastInsertRowid;
+
+const dir = nuevo("dir_j", "COMMERCIAL_DIRECTOR", "Dir", "dir.j@example.invalid");
+const comp = nuevo("comp_j", "COMPLIANCE", "Comp", "comp.j@example.invalid");
+const agentA = nuevo("agt_j", "AGENTE", "Agente J", "agente.j@example.invalid");
+const agentNoMail = nuevo("agt_nm", "AGENTE", "Sin Correo", "");
 const cookie = (id, username, role) => `glv_token=${jwt.sign({ id, username, role }, process.env.JWT_SECRET)}`;
 const DIR = cookie(dir, "dir_j", "COMMERCIAL_DIRECTOR"), COMP = cookie(comp, "comp_j", "COMPLIANCE");
 

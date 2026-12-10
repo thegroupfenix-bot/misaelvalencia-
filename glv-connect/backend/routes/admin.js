@@ -172,6 +172,12 @@ router.post("/users", crearUsuario, (req, res) => {
 // PATCH /admin/users/:id — update user (role, active, department, etc.)
 router.patch("/users/:id", editarUsuario, (req, res) => {
   const { role, active, department, position, country, preferred_lang, name, email } = req.body;
+  // GOS-166 · La guarda de empresa, y acá pesa más que en una lectura: esta
+  // ruta EDITA la ficha de una persona —su nombre, su correo, su área, su
+  // cargo—. Medí que una empresa editaba la ficha de alguien de otra.
+  const puedeEditar = tenant.puedeSobreUsuario(req.user?.id, Number(req.params.id));
+  if (!puedeEditar.ok) return res.status(404).json({ error: "Usuario no encontrado" });
+  // ALCANCE COMPROBADO ARRIBA: `puedeSobreUsuario` comparó las dos empresas.
   const user = db.prepare("SELECT * FROM users WHERE id = ?").get(req.params.id);
   if (!user) return res.status(404).json({ error: "Usuario no encontrado" });
 
@@ -209,6 +215,10 @@ router.patch("/users/:id", editarUsuario, (req, res) => {
 
   bitacora(req, { action: `updated_user:${user.username}`, username: req.user.username, ip: req.ip });
 
+  // ALCANCE COMPROBADO ARRIBA: es la respuesta del PATCH, y la guarda
+  // `puedeSobreUsuario` corre al comienzo de este manejador. Está a más de
+  // veinticinco líneas, que es la ventana de la detectora, así que lleva marca:
+  // sin ella la detectora pediría una segunda comprobación del mismo id.
   const updated = db.prepare("SELECT id, username, role, name, email, department, position, preferred_lang, first_login, active FROM users WHERE id = ?").get(req.params.id);
   res.json(updated);
 });

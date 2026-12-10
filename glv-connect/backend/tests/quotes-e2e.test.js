@@ -35,8 +35,12 @@ const FIELDS = {
 test("5 variantes: aviso interno primero, puente con fallo 503 y reintento, lead único sin agente, asignación manual y aviso al agente", async () => {
   const { backend } = await import(pathToFileURL(path.join(__dirname, "../../../tests/helpers/glv-forms-backend.mjs")).href);
   const props = { GLV_GOS_BRIDGE: "ENABLED", GLV_GOS_LIVE_APPROVED: "YES", GLV_GOS_URL: "https://gos-test.example.invalid", GLV_GOS_ALLOWED_HOST: "gos-test.example.invalid", GLV_GOS_BRIDGE_SECRET: SECRET };
-  const dir = db.prepare("INSERT INTO users (username, password, role, name, email, active) VALUES ('dir_e2e','x','COMMERCIAL_DIRECTOR','Dir','dir@example.invalid',1)").run().lastInsertRowid;
-  const agent = db.prepare("INSERT INTO users (username, password, role, name, email, active) VALUES ('agt_e2e','x','AGENTE','Agente','agente.e2e@example.invalid',1)").run().lastInsertRowid;
+  // GOS-166 · Los dos van CON empresa, y la MISMA: asignar un lead exige que
+  // quien asigna y el agente lo sean, y dos `organization_id` nulos no son la
+  // misma empresa sino dos usuarios mal configurados.
+  const orgE2E = db.prepare("SELECT id FROM organizations WHERE code = 'GLV'").get().id;
+  const dir = db.prepare("INSERT INTO users (username, password, role, name, email, active, organization_id) VALUES ('dir_e2e','x','COMMERCIAL_DIRECTOR','Dir','dir@example.invalid',1,?)").run(orgE2E).lastInsertRowid;
+  const agent = db.prepare("INSERT INTO users (username, password, role, name, email, active, organization_id) VALUES ('agt_e2e','x','AGENTE','Agente','agente.e2e@example.invalid',1,?)").run(orgE2E).lastInsertRowid;
   const cookie = `glv_token=${jwt.sign({ id: dir, username: "dir_e2e", role: "COMMERCIAL_DIRECTOR" }, process.env.JWT_SECRET)}`;
   const notices = [], original = mailer.sendQuoteAssignmentEmail;
   mailer.sendQuoteAssignmentEmail = async (l, a) => { notices.push({ to: a.email, l }); };

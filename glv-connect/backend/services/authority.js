@@ -55,27 +55,18 @@ const filtroDeUsuario = tenant.filtroDeUsuario;
 //
 // Es la misma frontera entre empresas que ya está decidida y aplicada en once
 // tablas del sistema. Lo que faltaba no era la decisión, era aplicarla acá.
-function empresaDe(userId) {
-  if (!userId) return null;
-  return db.prepare("SELECT organization_id FROM users WHERE id = ?")
-           .get(userId)?.organization_id ?? null;
-}
+// GOS-166 · Las dos se MUDARON a `services/tenantScope.js`, porque «de qué
+// empresa es esta persona» es una pregunta de alcance y no de autoridad, y
+// porque nueve rutas más la tienen. Acá quedan los nombres de siempre
+// delegando, para no tocar los tres sitios de este archivo que las usan.
+const empresaDe = (userId) => tenant.empresaDeUsuario(userId);
 
 // ¿Puede `actorId` tocar la autoridad de `sujetoId`?
 //
 // Un operador de plataforma sí: es la marca explícita que ya cruza la frontera
 // en todo el sistema, y queda dicho en el resultado para que una auditoría
 // sepa que esa comprobación no estuvo acotada.
-function puedeSobre(actorId, sujetoId) {
-  if (!actorId) return { ok: true, sinActor: true };   // llamada interna
-  const s = tenant.scope({ id: actorId });
-  if (s.ok && s.crossOrg) return { ok: true, crossOrg: true };
-  const a = empresaDe(actorId), b = empresaDe(sujetoId);
-  if (a != null && b != null && a === b) return { ok: true };
-  // «No existe» y no «es de otra empresa»: distinguirlos diría qué usuarios
-  // tienen las otras empresas del grupo.
-  return { ok: false, error: "USUARIO_NO_EXISTE", userId: sujetoId };
-}
+const puedeSobre = (actorId, sujetoId) => tenant.puedeSobreUsuario(actorId, sujetoId);
 
 const ESTADOS = ["BORRADOR", "EN_CURSO", "AUTORIZADA", "RECHAZADA", "VENCIDA", "ANULADA"];
 const ORIGENES = ["INTERNA", "EXTERNA"];

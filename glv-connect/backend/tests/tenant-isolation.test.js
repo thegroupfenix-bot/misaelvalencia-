@@ -1617,3 +1617,113 @@ test("ninguna enumeración de users se queda sin alcance ni sin motivo", () => {
     `  ALCANCE COMPROBADO ARRIBA: <qué fila acotada da la frontera>\n\n` +
     `Sitios:\n  ${sitios.join("\n  ")}`);
 });
+
+// ─── GOS-166 · ADMINISTRAR A UNA PERSONA POR SU ID ──────────────────────────
+//
+// LA FORMA, Y POR QUÉ LA REGLA DE GOS-165 NO LA CUBRÍA
+//
+// Aquella mide las ENUMERACIONES de `users` —las que devuelven varias personas—
+// y deja fuera las búsquedas por id, porque buscar a UNA persona no es un
+// directorio. Pero hay un caso que sí importa: la ruta recibe el id DE LA
+// PETICIÓN y devuelve —o CAMBIA— datos de esa persona. Con un bucle de ids eso
+// es un directorio lento, y si escribe, es administrar a la gente de otra
+// empresa.
+//
+// LO QUE ENCONTRÓ: nueve rutas con esa forma, y CUATRO eran fugas vivas:
+//
+//   GET   /data-scope/of/:id            su alcance de datos y su nombre
+//   GET   /access/users/:id/effective   su permiso efectivo
+//   PATCH /admin/users/:id              ESCRITURA: su nombre, correo, área
+//   PATCH /quotes/leads/:id/assign      asignarle un lead a un agente ajeno
+//
+// LA REGLA YA EXISTÍA Y NO ESTABA DISPONIBLE
+//
+// `authority.js` tenía `puedeSobre` desde GOS-84 y sin exportar. Se mudó a
+// `tenantScope.puedeSobreUsuario` —«de qué empresa es esta persona» es una
+// pregunta de alcance, no de autoridad— y las nueve rutas llaman a la misma.
+// La copia número diez no hacía falta.
+//
+// SU LÍMITE, DICHO: solo mira lo que la consulta DEVUELVE. Una ruta que reciba
+// un id y escriba sin seleccionar nada de la persona no aparece acá; para esas
+// está la prueba de conducta `tests/administrar-persona-ajena.test.js`.
+function administraPersonaSinGuarda() {
+  // Columnas que identifican a una PERSONA. Un `SELECT id` o un `SELECT role`
+  // no dicen quién es; un nombre, un usuario o un correo sí.
+  const IDENTIFICA = /\b(name|username|email|phone|department|position|country)\b/i;
+  const sitios = [];
+  for (const rel of archivosJs("routes")) {
+    const norm = rel.split(path.sep).join("/");
+    if (EXENTOS[norm]) continue;
+    const fuente = fs.readFileSync(path.join(RAIZ, rel), "utf8");
+    const lineas = fuente.split("\n");
+    for (const { sql, index } of sqlDe(fuente)) {
+      if (!/\bFROM\s+users\b/i.test(sql)) continue;
+      if (/JOIN\s+users/i.test(sql)) continue;
+      if (!/WHERE[^)]*\b(u\.)?id\s*=\s*\?/i.test(sql)) continue;
+      // Qué devuelve: solo lo que está antes del FROM.
+      if (!IDENTIFICA.test(sql.split(/\bFROM\b/i)[0])) continue;
+      if (/organization_id/i.test(sql)) continue;
+      if (/\$\{[^}]*sql[^}]*\}/i.test(sql)) continue;
+      const v = ventanaDe(fuente, index);
+      if (/ALCANCE (GLOBAL A PROPOSITO|COMPROBADO ARRIBA):\s*\S+/.test(v)) continue;
+      // La guarda compartida cuenta como alcance.
+      if (/puedeSobreUsuario\s*\(/.test(v)) continue;
+
+      // ¿El id viene de la petición?
+      const cola = fuente.slice(index, index + sql.length + 300);
+      const ll = cola.match(/\)\s*\n?\s*\.\s*(get|all)\s*\(([^;]{0,200})/);
+      if (!ll) continue;
+      let viene = /\breq\.(params|body|query)\b/.test(ll[2]) ? "req. directo" : null;
+      if (!viene) {
+        const ln = fuente.slice(0, index).split("\n").length - 1;
+        const arriba = lineas.slice(Math.max(0, ln - 50), ln).join("\n");
+        for (const m of ll[2].matchAll(/\b([a-zA-Z_]\w*)\b/g)) {
+          const nom = m[1];
+          if (["Number", "String", "req", "get", "all", "params", "body",
+               "query", "user", "id"].includes(nom)) continue;
+          if (new RegExp(
+                `(const|let|var)\\s+(\\{[^}]*\\b${nom}\\b[^}]*\\}|${nom})\\s*=[^;\\n]*\\breq\\.`)
+              .test(arriba)) { viene = `la variable ${nom}`; break; }
+        }
+      }
+      if (!viene) continue;
+      sitios.push(`${norm}:${lineaDe(fuente, index)} (${viene})  ` +
+                  sql.replace(/\s+/g, " ").trim().slice(0, 76));
+    }
+  }
+  return sitios;
+}
+
+test("hay rutas que administran personas por id, o esta regla no mide nada", () => {
+  const IDENTIFICA = /\b(name|username|email|phone|department|position|country)\b/i;
+  let conLaForma = 0;
+  for (const rel of archivosJs("routes")) {
+    const fuente = fs.readFileSync(path.join(RAIZ, rel), "utf8");
+    for (const { sql } of sqlDe(fuente)) {
+      if (!/\bFROM\s+users\b/i.test(sql)) continue;
+      if (/JOIN\s+users/i.test(sql)) continue;
+      if (!/WHERE[^)]*\b(u\.)?id\s*=\s*\?/i.test(sql)) continue;
+      if (IDENTIFICA.test(sql.split(/\bFROM\b/i)[0])) conLaForma++;
+    }
+  }
+  assert.ok(conLaForma >= 5,
+    `solo ${conLaForma} consultas devuelven la identidad de una persona por su ` +
+    `id. Eran nueve cuando esto se escribió: si el número se derrumbó, hay que ` +
+    `mirar antes de confiar en el cero de la prueba siguiente.`);
+});
+
+test("ninguna ruta administra a una persona por su id sin comprobar la empresa",
+     () => {
+  const sitios = administraPersonaSinGuarda();
+  assert.deepEqual(sitios, [],
+    `${sitios.length} ruta(s) reciben un id de usuario DE LA PETICIÓN y ` +
+    `devuelven datos de esa persona, sin comprobar su empresa.\n\n` +
+    `Con un bucle de ids eso es un directorio lento, y si la ruta ESCRIBE es ` +
+    `administrar a la gente de otra empresa: por ahí se editaba la ficha ajena ` +
+    `—nombre, correo, área— y se le asignaba un lead a un agente de otra.\n\n` +
+    `Use la función compartida, que es la de GOS-84 y contesta ` +
+    `«USUARIO_NO_EXISTE» para no revelar qué gente tienen las demás:\n\n` +
+    `  const puede = tenant.puedeSobreUsuario(req.user?.id, Number(req.params.id));\n` +
+    `  if (!puede.ok) return res.status(404).json({ ok: false, error: "NO_ENCONTRADO" });\n\n` +
+    `Sitios:\n  ${sitios.join("\n  ")}`);
+});

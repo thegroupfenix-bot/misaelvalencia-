@@ -213,6 +213,10 @@ async function notifyAgent(leadId) {
     WHERE id = ? AND assigned_agent IS NOT NULL AND agent_notify_state IN ('PENDING','FAILED')`).run(leadId);
   if (!claim.changes) return { sent: false, state: db.prepare("SELECT agent_notify_state s FROM quote_leads WHERE id = ?").get(leadId)?.s };
   const lead = db.prepare("SELECT * FROM quote_leads WHERE id = ?").get(leadId);
+  // ALCANCE COMPROBADO ARRIBA: `notifyAgent` lee el agente que YA está
+  // asignado al lead, y la asignación pasó por la guarda de empresa en
+  // `PATCH /leads/:id/assign` (GOS-166). Acá no hay id de la petición: hay un
+  // id de la base, puesto por una ruta que sí comprobó.
   const agent = db.prepare("SELECT id, name, username, email FROM users WHERE id = ? AND active = 1").get(lead.assigned_agent);
   const fail = (code) => {
     db.prepare("UPDATE quote_leads SET agent_notify_state = 'FAILED', agent_notify_error = ? WHERE id = ? AND agent_notify_for IS ?").run(code, leadId, lead.agent_notify_for);
@@ -242,6 +246,14 @@ router.patch("/leads/:id/assign", editarLead, async (req, res) => {
   try {
     const agentId = Number(req.body && req.body.agent_id);
     if (!Number.isInteger(agentId) || agentId <= 0) return res.status(400).json({ error: "agent_id obligatorio." });
+    // GOS-166 · El agente tiene que ser de la MISMA empresa. Asignar un lead es
+    // mover trabajo comercial de una empresa a otra, y el agente ajeno queda
+    // con un cliente que no es de su empresa. Medí que se podía.
+    const puedeAsignar = tenant.puedeSobreUsuario(req.user?.id, agentId);
+    if (!puedeAsignar.ok) {
+      return res.status(400).json({ error: "El usuario no es un agente comercial activo." });
+    }
+    // ALCANCE COMPROBADO ARRIBA: las dos empresas ya se compararon.
     const agent = db.prepare("SELECT id, role, email FROM users WHERE id = ? AND active = 1").get(agentId);
     if (!agent || !AGENT_ROLES.includes(agent.role)) return res.status(400).json({ error: "El usuario no es un agente comercial activo." });
     if (!agent.email) return res.status(400).json({ error: "El agente no tiene correo corporativo registrado." });

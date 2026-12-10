@@ -597,7 +597,52 @@ function organizacionParaNumerar(req) {
   return s.ok ? (s.organizationId ?? null) : null;
 }
 
+// ─── GOS-166 · ¿Puede este actor TOCAR a esta persona? ──────────────────────
+//
+// POR QUÉ ESTA FUNCIÓN VIVE ACÁ Y NO EN `authority.js`
+//
+// La escribió GOS-84 dentro de `services/authority.js` como `puedeSobre`, para
+// que conceder o revocar autoridad no cruzara la frontera. Está bien razonada y
+// NO estaba exportada.
+//
+// Resulta que la misma pregunta la tienen NUEVE rutas más: administrar los
+// módulos de alguien, cambiarle el alcance de datos, asignarle un lead, verlo
+// en el panel de administración. Todas reciben un id de usuario DE LA PETICIÓN
+// y devuelven o cambian datos de esa persona.
+//
+// Copiarla sería la copia número diez de lo que este repositorio ya pagó cuatro
+// veces. Y su sitio natural es acá: «de qué empresa es esta persona» es una
+// pregunta de ALCANCE, no de autoridad. `authority.js` la sigue usando con su
+// nombre de siempre, delegando.
+//
+// LAS TRES DECISIONES QUE TRAE DE GOS-84, Y QUE NO CAMBIO
+//
+// 1 · SIN ACTOR no se acota: es la llamada interna del propio motor, y la
+//     convención del sistema es que leer sin actor devuelve la verdad.
+// 2 · El OPERADOR DE PLATAFORMA cruza, porque es una marca del usuario.
+// 3 · Y el error dice «USUARIO_NO_EXISTE» y no «es de otra empresa»:
+//     distinguirlos diría qué usuarios tienen las otras empresas del grupo, que
+//     es precisamente lo que la frontera protege.
+function puedeSobreUsuario(actorId, sujetoId) {
+  if (!actorId) return { ok: true, sinActor: true };
+  const s = scope({ id: actorId });
+  if (s.ok && s.crossOrg) return { ok: true, crossOrg: true };
+  const a = empresaDeUsuario(actorId), b = empresaDeUsuario(sujetoId);
+  if (a != null && b != null && a === b) return { ok: true };
+  return { ok: false, error: "USUARIO_NO_EXISTE", userId: sujetoId };
+}
+
+function empresaDeUsuario(userId) {
+  if (!userId) return null;
+  // ALCANCE GLOBAL A PROPOSITO: es la consulta que RESUELVE la empresa de una
+  // persona, así que no puede acotarse por la empresa de nadie. Es el mismo
+  // motivo por el que este archivo entero está exento de la detectora de fugas.
+  return db.prepare("SELECT organization_id FROM users WHERE id = ?")
+           .get(userId)?.organization_id ?? null;
+}
+
 module.exports = {
+  puedeSobreUsuario, empresaDeUsuario,
   organizacionParaNumerar,
   ORG_SCOPED, GLOBAL_TABLES, TenantError,
   organizationOf, scope, filterFor, filtroDeActor, filtroDeUsuario, assertOwned,
