@@ -3477,3 +3477,32 @@ Y cuatro nombres de columna de memoria en las siembras: `reg_profiles` no tiene
 `name` sino `country_name`, y `port_scales` **no tiene columna de empresa**,
 porque la báscula es del puerto y no de una empresa del grupo. Esa última la
 supuse por costumbre y la base me corrigió.
+
+### Lo que midió una zona de operación fuera del continente, y por qué NO lo arreglé
+
+Después de cerrar el frente corrí la suite con `GOS_TIMEZONE=Pacific/Kiritimati`
+—UTC+14, el extremo opuesto del mundo— por si el arreglo había dejado algo
+apoyado en Bogotá. **Fallan 19 pruebas**, y fui a ver si era el sistema.
+
+**No lo es: es la aritmética de mis propios ayudantes de prueba.** Varios
+construyen «ayer» así: toman el día de la operación, lo anclan a las 12:00 UTC,
+suman o restan días y vuelven a convertir al día local. Medido:
+
+| zona | hoy | «ayer» calculado | ¿es anterior a hoy? |
+|---|---|---|---|
+| America/Bogota | 2026-12-10 | 2026-12-09 | sí |
+| Pacific/Kiritimati | 2026-12-11 | 2026-12-11 | **no** |
+
+En UTC+14 las 12:00 UTC ya son las 02:00 del día siguiente, así que el viaje de
+ida y vuelta se corre un día y «ayer» cae en hoy: la credencial no está vencida
+y la prueba falla con razón — **la prueba, no el código**.
+
+**No lo arreglo**, y el motivo no es pereza: el ancla al mediodía está elegida y
+documentada en `utils/fechaLocal.js` para «toda zona **del continente**», y GLV
+opera en Colombia, Brasil y Miami —UTC-3 a UTC-5—. Reescribir 19 pruebas para
+una zona en la que el negocio no opera es trabajo que nadie pidió sobre un
+supuesto que el código ya declara.
+
+Queda medido y escrito porque el día que GLV abra en Asia, esto es lo primero
+que hay que arreglar, y porque la alternativa —no decirlo— dejaría a cualquiera
+creyendo que la suite pasa en cualquier zona.
