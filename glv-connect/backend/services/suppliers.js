@@ -262,6 +262,9 @@ function provisionarPortal({ supplierId, userId = null }) {
 
   const username = String(p.supplier_code).toLowerCase();
   const ya = db.prepare(
+  // ALCANCE GLOBAL A PROPOSITO: busca a alguien por su NOMBRE DE USUARIO, que es
+  // único en todo el sistema. Es resolver una identidad, no recorrer un
+  // directorio: quien pregunta ya tiene el nombre exacto.
     "SELECT id, role, linked_supplier_id FROM users WHERE username = ?").get(username);
   if (ya && ya.linked_supplier_id !== p.id) {
     return { ok: false, error: "USUARIO_EN_USO",

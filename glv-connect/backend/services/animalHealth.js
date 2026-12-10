@@ -321,7 +321,11 @@ function assessFitness({ lotId, assessments = [], userId = null,
   // cargue y verifique todas las tarjetas, y el primer embarque urgente se
   // resolvería desactivando el control.
   if (lotId && userId) {
-    const quien = db.prepare("SELECT name, username FROM users WHERE id = ?").get(userId);
+    // ALCANCE GLOBAL A PROPOSITO: resuelve el NOMBRE de una persona cuyo id ya se
+  // tiene, para mostrarlo en un documento. Es lo mismo que un `LEFT JOIN users`
+  // para traer `created_by_name`, escrito en dos pasos: acotar el nombre de una
+  // persona por la empresa de la fila que escribió no quiere decir nada.
+  const quien = db.prepare("SELECT name, username FROM users WHERE id = ?").get(userId);
 
     // GOS-62 · La credencial que habilita, si la hay.
     const hab = credenciales.habilitanteDe(userId, "MEDICINA_VETERINARIA");

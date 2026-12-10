@@ -149,6 +149,10 @@ router.post("/users", crearUsuario, (req, res) => {
     return res.status(403).json({ error: negadoAlCrear });
   }
 
+  // ALCANCE GLOBAL A PROPOSITO: comprueba que el NOMBRE DE USUARIO no esté
+  // tomado, y ese nombre es único en TODO el sistema. Acotarlo por empresa
+  // dejaría que dos empresas registraran el mismo usuario, y entonces el inicio
+  // de sesión no sabría a quién autenticar.
   const existing = db.prepare("SELECT id FROM users WHERE username = ?").get(username.toLowerCase());
   if (existing) return res.status(409).json({ error: "El nombre de usuario ya existe" });
 
@@ -255,6 +259,15 @@ router.get("/roles", (req, res) => {
 
 // DELETE /admin/users/:id — permanently delete user
 router.delete("/users/:id", requireAdmin, (req, res) => {
+  // ─── GOS-167 · BORRAR es lo más irreversible de esta ruta ────────────────
+  //
+  // No miraba la empresa: medí que una empresa del grupo borraba
+  // PERMANENTEMENTE a una persona de otra. Las guardas que había —no borrar un
+  // SUPER_ADMIN ajeno, no borrarse a sí mismo— son de rango y de identidad, no
+  // de empresa.
+  const puedeBorrar = tenant.puedeSobreUsuario(req.user?.id, Number(req.params.id));
+  if (!puedeBorrar.ok) return res.status(404).json({ error: "Usuario no encontrado" });
+  // ALCANCE COMPROBADO ARRIBA: `puedeSobreUsuario` comparó las dos empresas.
   const user = db.prepare("SELECT * FROM users WHERE id = ?").get(req.params.id);
   if (!user) return res.status(404).json({ error: "Usuario no encontrado" });
 
@@ -266,6 +279,7 @@ router.delete("/users/:id", requireAdmin, (req, res) => {
     return res.status(400).json({ error: "No puede eliminar su propia cuenta" });
   }
 
+  // ALCANCE COMPROBADO ARRIBA: mismo id ya comprobado al comienzo del manejador.
   db.prepare("DELETE FROM users WHERE id = ?").run(req.params.id);
   bitacora(req, { action: `deleted_user:${user.username}`, username: req.user.username, ip: req.ip });
 

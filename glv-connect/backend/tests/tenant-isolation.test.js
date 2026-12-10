@@ -37,6 +37,23 @@ const EXENTOS = {
     "Esquema y siembra. Corre antes de que exista un usuario que preguntar.",
   "services/backup.js":
     "Respaldo de la base completa: por definición abarca todas las organizaciones.",
+
+  // ─── GOS-167 · Dos archivos que son categorías completas ──────────────────
+  //
+  // Van como exención de ARCHIVO y no con marca por consulta porque TODAS sus
+  // consultas sobre `users` son del mismo caso, y repetir el mismo motivo seis
+  // y cuatro veces no lo hace más cierto.
+  "routes/auth.js":
+    "Autenticación. Se busca a alguien POR SU NOMBRE DE USUARIO para saber " +
+    "quién es: acotar por empresa exigiría conocer la empresa antes de saber " +
+    "quién pregunta, que es lo que esta ruta averigua. Las demás consultas del " +
+    "archivo operan sobre `req.user.id` —la propia sesión— o sobre la fila de " +
+    "un token de restablecimiento, que trae su propio dueño.",
+  "routes/profile.js":
+    "El perfil PROPIO. Las cuatro consultas usan `req.user.id`: una persona lee " +
+    "y escribe su propio perfil, así que la frontera la da la sesión y no hay " +
+    "empresa que filtrar. Si algún día este archivo recibe un id de la " +
+    "petición, hay que quitar esta exención.",
 };
 
 function archivosJs(dir) {
@@ -109,6 +126,28 @@ function tablasDe(sql) {
 
 // Tablas que heredan el alcance de un padre con alcance.
 //
+// ─── GOS-167 · Las tablas ACOTADAS que una consulta de verdad consulta ──────
+//
+// `tablasDe` devuelve toda tabla que aparece en el SQL. Para `users` eso no
+// sirve: la mayoría de las consultas del sistema la mencionan en un
+// `LEFT JOIN users` para resolver el NOMBRE de quien creó o subió algo, y
+// exigir ahí un filtro de empresa sobre `users` pediría acotar el nombre de una
+// persona por la empresa de la fila que escribió, que no quiere decir nada.
+//
+// Esto vive en UNA función porque las TRES reglas la necesitan —la estricta, la
+// de `WHERE id = ?` y la de la llave del padre—. Lo descubrí al revés: la
+// escribí dentro de la estricta y las otras dos siguieron marcando los mismos
+// veinte sitios, que es la señal de que el fragmento estaba en el lugar
+// equivocado.
+function acotadasDe(sql) {
+  return [...tablasDe(sql)].filter(t => {
+    if (!ts.ORG_SCOPED.has(t)) return false;
+    if (t !== "users") return true;
+    // `users` solo cuenta cuando es la tabla PRINCIPAL de la consulta.
+    return !/JOIN\s+users\b/i.test(sql) || /\bFROM\s+users\b/i.test(sql);
+  });
+}
+
 // El detector original solo miraba las tablas registradas en ORG_SCOPED, y
 // por eso NO vio una fuga real: `GET /operations-spine/:id/log` y
 // `/:id/readiness/:stage` leían operation_log y operation_stages por id sin
@@ -153,8 +192,39 @@ function tablasHijas() {
   for (const t of tablas) {
     if (ts.ORG_SCOPED.has(t)) continue;
     if (tieneColumnaPropia(t)) continue;
+    // ─── GOS-167 · UNA LLAVE A `users` NO CONFIERE HERENCIA ────────────────
+    //
+    // Es el caso simétrico del de GOS-86, y quedó fuera entonces. Al registrar
+    // `users` en `ORG_SCOPED`, esta heurística declaró «hijas de users» a
+    // decenas de tablas que solo la referencian por AUTORÍA: `clients`,
+    // `tasks`, `tariffs`, `image_library`, cada una por su `created_by`.
+    //
+    // Y eso es falso: la empresa de una fila sale de su propia columna o de su
+    // PADRE DE NEGOCIO, nunca de la persona que la escribió. Un cliente creado
+    // por alguien de Colombia no es «del usuario»: es de la empresa que lo
+    // registró, que está en su propia columna.
+    //
+    // POR QUÉ NO LO RESOLVÍ POR NOMBRE DE COLUMNA, QUE FUE MI PRIMERA IDEA
+    //
+    // Pensé distinguir el SUJETO de la fila (`user_id`) de su AUTOR
+    // (`created_by`, `approved_by`, `uploaded_by`...) y lo MEDÍ: de 74 tablas
+    // con llave a `users`, el `user_id` de las tablas de EVENTOS
+    // —`operation_log`, `ct_events`, `dsc_events`, `truck_visit_events`,
+    // `sig_signatures`— significa «quién actuó», no «de quién es la fila». Esas
+    // filas pertenecen a la operación o al documento, no a la persona. La
+    // heurística por nombre daba la respuesta equivocada en una docena de
+    // tablas, así que no la usé.
+    //
+    // QUÉ PIERDE ESTA REGLA, DICHO
+    //
+    // Las tablas que SÍ pertenecen a una persona —`user_authorities`,
+    // `user_modules`, `user_data_scopes`— dejan de contarse como heredadas. No
+    // es una pérdida frente a antes: `users` no estaba registrada, así que
+    // nunca se contaron. Y su frontera la defiende una conducta, no una forma:
+    // `tenant.puedeSobreUsuario` guarda las rutas que las administran, con
+    // pruebas en `tests/administrar-persona-ajena.test.js` (GOS-84 y GOS-166).
     const padres = db.prepare(`PRAGMA foreign_key_list(${t})`).all()
-      .filter(f => ts.ORG_SCOPED.has(f.table))
+      .filter(f => ts.ORG_SCOPED.has(f.table) && f.table !== "users")
       .map(f => f.table);
     if (padres.length) out.set(t, [...new Set(padres)]);
   }
@@ -290,7 +360,7 @@ function detectarFugas() {
       const fuente = fs.readFileSync(path.join(RAIZ, rel), "utf8");
 
       for (const { sql, index } of sqlDe(fuente)) {
-        const tablas = [...tablasDe(sql)].filter(t => ts.ORG_SCOPED.has(t));
+        const tablas = acotadasDe(sql);
         if (!tablas.length) continue;
 
         // Un INSERT no necesita WHERE, pero sí necesita poner la columna.
@@ -1347,8 +1417,8 @@ function porIdSinAlcancePropio() {
       if (EXENTOS[norm]) continue;
       const fuente = fs.readFileSync(path.join(RAIZ, rel), "utf8");
       for (const { sql, index } of sqlDe(fuente)) {
-        const toca = [...tablasDe(sql)]
-          .filter(t => ts.ORG_SCOPED.has(t) || hijas.has(t));
+        const toca = [...new Set([...acotadasDe(sql),
+                                  ...[...tablasDe(sql)].filter(t => hijas.has(t))])];
         if (!toca.length) continue;
         // La forma peligrosa: la llave es `id`, así que viene de la petición.
         if (!/WHERE\s+(\w+\.)?id\s*=\s*\?/i.test(sql)) continue;
@@ -1376,8 +1446,8 @@ test("hay consultas por id que medir, o esta detectora no mide nada", () => {
     for (const rel of archivosJs(dir)) {
       const fuente = fs.readFileSync(path.join(RAIZ, rel), "utf8");
       for (const { sql } of sqlDe(fuente)) {
-        const toca = [...tablasDe(sql)]
-          .filter(t => ts.ORG_SCOPED.has(t) || hijas.has(t));
+        const toca = [...new Set([...acotadasDe(sql),
+                                  ...[...tablasDe(sql)].filter(t => hijas.has(t))])];
         if (toca.length && /WHERE\s+(\w+\.)?id\s*=\s*\?/i.test(sql)) conLaForma++;
       }
     }
@@ -1442,8 +1512,8 @@ function idDeLaPeticionSinPadreComprobado() {
       const fuente = fs.readFileSync(path.join(RAIZ, rel), "utf8");
       const lineas = fuente.split("\n");
       for (const { sql, index } of sqlDe(fuente)) {
-        const toca = [...tablasDe(sql)]
-          .filter(t => ts.ORG_SCOPED.has(t) || hijas.has(t));
+        const toca = [...new Set([...acotadasDe(sql),
+                                  ...[...tablasDe(sql)].filter(t => hijas.has(t))])];
         if (!toca.length) continue;
         if (/organization_id/i.test(sql)) continue;
         if (/\$\{[^}]*sql[^}]*\}/i.test(sql)) continue;
@@ -1488,8 +1558,8 @@ test("el barrido ancho encuentra consultas que medir, o no mide nada", () => {
     for (const rel of archivosJs(dir)) {
       const fuente = fs.readFileSync(path.join(RAIZ, rel), "utf8");
       for (const { sql, index } of sqlDe(fuente)) {
-        const toca = [...tablasDe(sql)]
-          .filter(t => ts.ORG_SCOPED.has(t) || hijas.has(t));
+        const toca = [...new Set([...acotadasDe(sql),
+                                  ...[...tablasDe(sql)].filter(t => hijas.has(t))])];
         if (!toca.length) continue;
         const cola = fuente.slice(index, index + sql.length + 320);
         if (/\)\s*\n?\s*\.\s*(get|all|run|pluck)\s*\(/.test(cola)) conLaForma++;

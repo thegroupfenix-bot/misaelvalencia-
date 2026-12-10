@@ -369,6 +369,9 @@ function reauthVigente(userId, entityType, entityId) {
 // saber si eso era su rol, su cargo, o una autoridad delegada.
 function cargosDe(user) {
   const fila = db.prepare(
+  // ALCANCE GLOBAL A PROPOSITO: el id es el de QUIEN FIRMA, que es la propia
+  // sesión. La frontera la da el token: acotar acá exigiría conocer la empresa de
+  // quien firma para poder leer a quien firma.
     "SELECT role, position, position_id FROM users WHERE id = ?").get(user?.id);
   if (!fila) return [];
 
@@ -402,6 +405,9 @@ function verificarCargo(user, cargoDeclarado) {
   if (!cargoDeclarado) return { verificado: false, motivo: "SIN_CARGO" };
   const declarado = String(cargoDeclarado).trim().toUpperCase();
 
+  // ALCANCE GLOBAL A PROPOSITO: el id es el de QUIEN FIRMA, que es la propia
+  // sesión. La frontera la da el token: acotar acá exigiría conocer la empresa de
+  // quien firma para poder leer a quien firma.
   const fila = db.prepare("SELECT 1 FROM users WHERE id = ?").get(user?.id);
   if (!fila) return { verificado: false, motivo: "USUARIO_NO_ENCONTRADO" };
 
@@ -471,6 +477,9 @@ function firmar({ entityType, entityId, cargo, documentHash, templateVersion,
   // El nombre se LEE de la base. No se acepta del cliente ni para mostrarlo:
   // ahí estaba el defecto.
   const firmante = db.prepare(
+  // ALCANCE GLOBAL A PROPOSITO: el id es el de QUIEN FIRMA, que es la propia
+  // sesión. La frontera la da el token: acotar acá exigiría conocer la empresa de
+  // quien firma para poder leer a quien firma.
     "SELECT id, name, username, email FROM users WHERE id = ? AND active = 1").get(user.id);
   if (!firmante) return { ok: false, error: "FIRMANTE_INACTIVO" };
 
@@ -502,8 +511,30 @@ function firmar({ entityType, entityId, cargo, documentHash, templateVersion,
                detail: "Una firma asistida tiene que decir de quién es la firma, " +
                        "además de quién operó el dispositivo." };
     }
+    // ─── GOS-167 · A NOMBRE DE ALGUIEN DE SU MISMA EMPRESA ─────────────────
+    //
+    // `onBehalfOfUserId` llega del CUERPO de la petición y no se comprobaba.
+    // Medido: una firma asistida quedaba registrada a nombre de una persona de
+    // otra empresa del grupo, con `cargo_verificado: true`, o sea
+    // indistinguible de una legítima.
+    //
+    // GOS-157 cerró firmar el documento AJENO. Esto es lo que quedó: firmar el
+    // documento PROPIO poniéndole el nombre de alguien ajeno, que es peor,
+    // porque el documento sí existe y la firma parece válida.
     if (onBehalfOfUserId) {
-      aNombreDe = db.prepare("SELECT id, name FROM users WHERE id = ?").get(onBehalfOfUserId);
+      const puedeNombre = tenant.puedeSobreUsuario(user.id, Number(onBehalfOfUserId));
+      if (!puedeNombre.ok) {
+        return { ok: false, error: "A_NOMBRE_DE_OTRA_EMPRESA",
+                 detail: "No se puede firmar a nombre de una persona de otra " +
+                         "empresa del grupo. Una firma asistida es el supervisor " +
+                         "operando el dispositivo mientras firma SU trabajador." };
+      }
+    }
+    if (onBehalfOfUserId) {
+      // ALCANCE COMPROBADO ARRIBA: `onBehalfOfUserId` ya pasó por
+    // `puedeSobreUsuario` unas líneas arriba (GOS-167), que comparó su empresa con
+    // la de quien firma.
+    aNombreDe = db.prepare("SELECT id, name FROM users WHERE id = ?").get(onBehalfOfUserId);
       if (!aNombreDe) return { ok: false, error: "A_NOMBRE_DE_NO_ENCONTRADO" };
       if (Number(onBehalfOfUserId) === Number(user.id)) {
         return { ok: false, error: "ASISTIDA_A_SI_MISMO",
@@ -690,7 +721,28 @@ function pedirFirma({ entityType, entityId, requestedRole, requestedTo,
   const existe = entidadExiste(entityType, entityId, user);
   if (!existe.ok) return existe;
 
+  // ─── GOS-167 · EL DESTINATARIO ES DE SU MISMA EMPRESA ────────────────────
+  //
+  // GOS-157 cerró que se FIRMARA el documento de otra empresa. Quedó abierto lo
+  // simétrico: mandar el documento PROPIO a la bandeja de alguien de otra
+  // empresa. El comentario de esta misma función ya decía que mandar a firmar
+  // deja el documento «legible para dos personas»; una de las dos podía ser de
+  // otra empresa, y la respuesta devolvía además su NOMBRE.
+  //
+  // Medido con una sonda directa: `pedirFirma` contestaba `{ok:true,
+  // para:"Ajena"}`. Y la lista de destinatarios ya se había acotado en GOS-165,
+  // así que la pantalla no la ofrecía: lo que faltaba era que el servidor no la
+  // aceptara tampoco. Una lista acotada con un servidor que acepta cualquiera
+  // es una puerta cerrada con la llave puesta.
+  const puedeDestino = tenant.puedeSobreUsuario(user.id, Number(requestedTo));
+  if (!puedeDestino.ok) {
+    return { ok: false, error: "DESTINATARIO_DE_OTRA_EMPRESA",
+             detail: "No se le puede pedir firma a una persona de otra empresa " +
+                     "del grupo: el documento quedaría legible para ella." };
+  }
   const destino = db.prepare(
+  // ALCANCE COMPROBADO ARRIBA: `requestedTo` ya pasó por `puedeSobreUsuario`
+  // unas líneas arriba (GOS-167).
     "SELECT id, name, username FROM users WHERE id = ? AND active = 1").get(requestedTo);
   if (!destino) return { ok: false, error: "DESTINATARIO_NO_ENCONTRADO" };
   if (Number(requestedTo) === Number(user.id)) {

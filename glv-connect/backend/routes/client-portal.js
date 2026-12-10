@@ -51,6 +51,9 @@ function publicProfile(client, user) {
 router.get("/me", (req, res) => {
   const client = requireClient(req, res);
   if (!client) return;
+  // ALCANCE GLOBAL A PROPOSITO: el id es el de LA PROPIA SESIÓN, así que la
+  // frontera la da el token y no hay empresa que filtrar. Acotar acá exigiría
+  // conocer la empresa de quien pregunta para poder leer a quien pregunta.
   const user = db.prepare("SELECT id, username, email FROM users WHERE id = ?").get(req.user.id);
   res.json(publicProfile(client, user));
 });
@@ -80,7 +83,10 @@ router.patch("/contact", (req, res) => {
   db.transaction(() => {
     db.prepare("UPDATE clients SET email=?, phone=?, whatsapp=?, address=?, kyc_data=? WHERE id=?")
       .run(emailNorm, phone ? String(phone).trim() : null, whatsapp ? String(whatsapp).trim() : null, address ? String(address).trim() : null, encrypted, client.id);
-    db.prepare("UPDATE users SET email=? WHERE id=?").run(emailNorm, req.user.id);
+    // ALCANCE GLOBAL A PROPOSITO: el id es el de LA PROPIA SESIÓN, así que la
+  // frontera la da el token y no hay empresa que filtrar. Acotar acá exigiría
+  // conocer la empresa de quien pregunta para poder leer a quien pregunta.
+  db.prepare("UPDATE users SET email=? WHERE id=?").run(emailNorm, req.user.id);
     bitacora(req, {
       action: "CLIENT_CONTACT_UPDATED",
       username: req.user.username,
@@ -91,6 +97,9 @@ router.patch("/contact", (req, res) => {
   })();
 
   const updated = db.prepare("SELECT * FROM clients WHERE id=?").get(client.id);
+  // ALCANCE GLOBAL A PROPOSITO: el id es el de LA PROPIA SESIÓN, así que la
+  // frontera la da el token y no hay empresa que filtrar. Acotar acá exigiría
+  // conocer la empresa de quien pregunta para poder leer a quien pregunta.
   const user = db.prepare("SELECT id, username, email FROM users WHERE id=?").get(req.user.id);
   res.json(publicProfile(updated, user));
 });

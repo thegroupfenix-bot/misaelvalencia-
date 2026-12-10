@@ -176,3 +176,104 @@ test("GOS-166: asignar un lead a un agente de otra empresa no se puede",
 });
 
 });
+
+// ─── GOS-167 · Tres fugas que apareció al registrar `users` ─────────────────
+//
+// Registrar la tabla en `ORG_SCOPED` —el proyecto que aplacé tres ciclos— puso
+// a las detectoras a mirarla por primera vez. Después de quitar el ruido
+// —herencia por `created_by`, JOIN para resolver un nombre— quedaron 22
+// consultas, y TRES eran fugas:
+//
+//   DELETE /admin/users/:id   borrar PERMANENTEMENTE a alguien de otra empresa
+//   firmar a nombre de        firma asistida a nombre de una persona ajena
+//   pedir firma               mandar MI documento a la bandeja de alguien ajeno
+//
+// La última es la más fina: GOS-157 cerró que se firmara el documento de otra
+// empresa, y dejó abierto lo simétrico —mandar el PROPIO a alguien de otra—.
+// El comentario de esa misma función ya decía que mandar a firmar deja el
+// documento «legible para dos personas»; una de las dos podía ser de otra
+// empresa.
+
+test("GOS-167: no se borra a una persona de otra empresa", async () => {
+  const antes = db.prepare("SELECT COUNT(*) c FROM users WHERE id = ?").get(AJENA).c;
+  assert.equal(antes, 1);
+
+  const r = await call("DELETE", `/admin/users/${AJENA}`, { token: DE_GLV.token });
+
+  assert.equal(db.prepare("SELECT COUNT(*) c FROM users WHERE id = ?").get(AJENA).c, 1,
+    `la persona de otra empresa quedó BORRADA (respuesta ${r.status}). Borrar ` +
+    `es lo más irreversible que esta ruta puede hacer, y no miraba la empresa.`);
+});
+
+test("GOS-167: y sí se borra a una persona propia, que es la puerta buena",
+     async () => {
+  const sacrificable = db.prepare(`INSERT INTO users
+    (username, password, role, name, email, active, organization_id)
+    VALUES ('aje_borrable','x','AGENTE','Borrable','b@t.glv',1,?)`)
+    .run(GLV).lastInsertRowid;
+
+  const r = await call("DELETE", `/admin/users/${sacrificable}`, { token: DE_GLV.token });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(db.prepare("SELECT COUNT(*) c FROM users WHERE id = ?")
+    .get(sacrificable).c, 0);
+});
+
+test("GOS-167: no se firma a nombre de alguien de otra empresa", () => {
+  const fm = require("../services/firmas");
+  const permiso = db.prepare(`INSERT INTO sst_work_permits
+      (permit_number, permit_type, task, valid_from, valid_until, status, organization_id)
+    VALUES (?, 'ALTURAS', 'Soldadura', '2026-01-01', '2030-12-31', 'ABIERTO', ?)`)
+    .run(`PT-167-${Date.now()}`, GLV).lastInsertRowid;
+
+  // Quien firma es de GLV y tiene el documento de GLV: lo único ajeno es la
+  // persona a nombre de quien dice firmar.
+  const dir = db.prepare(`INSERT INTO users
+    (username, password, role, name, email, active, organization_id, position)
+    VALUES ('aje_firmante','x','DIRECTOR','Firmante','f@t.glv',1,?,'DIRECTOR')`)
+    .run(GLV).lastInsertRowid;
+  fm.registrarReauth(dir, {});
+
+  const r = fm.firmar({ entityType: "sst_work_permit", entityId: permiso,
+    cargo: "DIRECTOR", documentHash: "h", method: "ASISTIDA",
+    onBehalfOfUserId: AJENA },
+    { id: dir, username: "aje_firmante", role: "DIRECTOR" });
+
+  assert.equal(r.ok, false, JSON.stringify(r));
+  // POR QUÉ SE AFIRMA EL MOTIVO Y NO SOLO EL RECHAZO: esta prueba pasó en su
+  // primera versión, y tenía que saber si pasaba por la frontera de empresa o
+  // por otra guarda —el cargo verificado del permiso de alturas, la
+  // reautenticación—. Un rechazo por el motivo equivocado es un verde falso, y
+  // en esta sesión ya me costó uno.
+  // El código EXACTO, no un patrón flojo: mi primer patrón incluía `NO_EXISTE`
+  // y habría casado con `DOCUMENTO_NO_EXISTE`, que es otro rechazo. Lo descubrí
+  // con una sonda directa que mostró `{"ok":true}` donde la prueba decía verde.
+  assert.equal(String(r.error), "A_NOMBRE_DE_OTRA_EMPRESA",
+    `rechazó por «${r.error}», que no es la frontera de empresa: ` +
+    JSON.stringify(r));
+  assert.equal(db.prepare(
+    "SELECT COUNT(*) c FROM sig_signatures WHERE on_behalf_of_user_id = ?")
+    .get(AJENA).c, 0,
+    "no quedó una firma a nombre de una persona de otra empresa");
+});
+
+test("GOS-167: no se le pide firma a alguien de otra empresa", () => {
+  const fm = require("../services/firmas");
+  const permiso = db.prepare(`INSERT INTO sst_work_permits
+      (permit_number, permit_type, task, valid_from, valid_until, status, organization_id)
+    VALUES (?, 'ALTURAS', 'Soldadura', '2026-01-01', '2030-12-31', 'ABIERTO', ?)`)
+    .run(`PT-167B-${Date.now()}`, GLV).lastInsertRowid;
+
+  const r = fm.pedirFirma({ entityType: "sst_work_permit", entityId: permiso,
+    requestedRole: "DIRECTOR", requestedTo: AJENA, documentHash: "h" },
+    { id: DE_GLV.id, username: "aje_glv", role: "SUPER_ADMIN" });
+
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.equal(String(r.error), "DESTINATARIO_DE_OTRA_EMPRESA",
+    `rechazó por «${r.error}», que no es la frontera de empresa: ` +
+    JSON.stringify(r));
+  assert.equal(db.prepare(
+    "SELECT COUNT(*) c FROM sig_requests WHERE requested_to = ?").get(AJENA).c, 0,
+    "GOS-157 cerró que se firmara el documento ajeno; esto es lo simétrico: " +
+    "mandar el PROPIO a la bandeja de alguien de otra empresa, que lo deja " +
+    "legible para esa persona");
+});

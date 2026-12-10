@@ -75,6 +75,30 @@ const ORG_SCOPED = new Set([
   // visita. Con columna propia dependen de la forma de los datos, y
   // registrarlas acá es lo que pone a las detectoras de fuga a vigilarlas:
   // sin el registro, la columna existiría y nadie comprobaría que se usa.
+// ─── GOS-167 · `users`, la tabla de la que sale la empresa de todos ─────────
+//
+// POR QUÉ NO ESTABA, Y POR QUÉ ENTRA AHORA
+//
+// `users` tiene `organization_id` desde la fase de aislamiento y nunca se
+// registró. Las detectoras solo examinan las tablas del registro, así que la
+// tabla BASE del modelo de alcance era la única sin vigilancia, y eso costó
+// cuatro ciclos seguidos de fugas encontradas de a una:
+//
+//   GOS-164 · el directorio, y desactivar a alguien de otra empresa
+//   GOS-165 · dos directorios más y un selector de asignación
+//   GOS-166 · siete rutas que administraban a una persona por su id, tres de
+//             ellas cambiándole el cargo, las funciones o las dimensiones
+//
+// Cada ciclo cerré una FORMA y el siguiente encontró otra. La causa raíz no era
+// ninguna de las formas: era que nadie miraba la tabla.
+//
+// REGISTRARLA NO CAMBIA LA CONDUCTA, y lo comprobé antes de tocarla: este
+// registro lo leen las detectoras y `assertOwned`, que no tiene un solo
+// llamador vivo en todo el sistema. Así que el riesgo no era romper el inicio
+// de sesión —que es lo que me hizo aplazarlo dos veces— sino el triaje de las
+// consultas que quedan marcadas. Ese triaje está hecho, consulta por consulta,
+// y cada decisión escrita en su sitio.
+  "users",
   "dispatch_sheets",
   "exit_passes",
   // GOS-71 · La operación que se le reporta al cliente.

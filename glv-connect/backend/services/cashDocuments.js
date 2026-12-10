@@ -659,7 +659,11 @@ function rechazar({ documentId, reason, sinAutorizacion = false, alcance },
     db.prepare(`UPDATE cj_documents SET owed_by_user_id = ?, owed_amount = ?
       WHERE id = ? AND organization_id IS ?`)
       .run(d.created_by, d.amount, documentId, d.organization_id);
-    const quien = db.prepare("SELECT name, username FROM users WHERE id = ?")
+    // ALCANCE GLOBAL A PROPOSITO: resuelve el NOMBRE de una persona cuyo id ya se
+  // tiene, para mostrarlo en un documento. Es lo mismo que un `LEFT JOIN users`
+  // para traer `created_by_name`, escrito en dos pasos: acotar el nombre de una
+  // persona por la empresa de la fila que escribió no quiere decir nada.
+  const quien = db.prepare("SELECT name, username FROM users WHERE id = ?")
                     .get(d.created_by);
     deuda = {
       owed_by_user_id: d.created_by,
@@ -708,7 +712,11 @@ function rechazar({ documentId, reason, sinAutorizacion = false, alcance },
   let informe = null;
   if (sinAutorizacion && d.created_by) {
     const avisos = require("./avisos");
-    const quienGasto = db.prepare("SELECT name, username FROM users WHERE id = ?")
+    // ALCANCE GLOBAL A PROPOSITO: resuelve el NOMBRE de una persona cuyo id ya se
+  // tiene, para mostrarlo en un documento. Es lo mismo que un `LEFT JOIN users`
+  // para traer `created_by_name`, escrito en dos pasos: acotar el nombre de una
+  // persona por la empresa de la fila que escribió no quiere decir nada.
+  const quienGasto = db.prepare("SELECT name, username FROM users WHERE id = ?")
                          .get(d.created_by);
     const nombre = quienGasto?.name || quienGasto?.username || "quien lo cargó";
     const cuerpo =

@@ -801,7 +801,9 @@ router.patch("/:id/kyc-status", aprobarKyc, async (req, res) => {
           // cuenta ya existe y hay que volver a habilitarla. Eso sigue igual.
           // Lo que se detiene es tomar la cuenta de OTRO expediente.
           const existingUser = db.prepare(
-            "SELECT id, role, linked_client_id FROM users WHERE username=?").get(username);
+            // ALCANCE GLOBAL A PROPOSITO: busca por NOMBRE DE USUARIO, único en todo
+        // el sistema. Es resolver una identidad, no recorrer un directorio.
+        "SELECT id, role, linked_client_id FROM users WHERE username=?").get(username);
           if (existingUser && existingUser.linked_client_id !== client.id) {
             // Se lanza para que la transacción entera se revierta: el cliente
             // conserva su estado anterior en lugar de quedar activado con una
@@ -817,14 +819,34 @@ router.patch("/:id/kyc-status", aprobarKyc, async (req, res) => {
               `existente, porque eso le quitaría el portal y el correo a su dueño.`);
           }
           if (existingUser) {
-            db.prepare("UPDATE users SET linked_client_id=?, role='CLIENT', email=?, active=1 WHERE id=?")
-              .run(client.id, portalEmail.toLowerCase(), existingUser.id);
+            // ALCANCE COMPROBADO ARRIBA: `existingUser` salió de la búsqueda por
+            // NOMBRE DE USUARIO de unas líneas arriba, que es único en todo el
+            // sistema. Y la empresa se alinea con la del cliente por lo mismo
+            // que en el INSERT de abajo: la cuenta de portal es del cliente.
+            db.prepare(`UPDATE users SET linked_client_id=?, role='CLIENT', email=?,
+                 active=1, organization_id=COALESCE(organization_id, ?) WHERE id=?`)
+              .run(client.id, portalEmail.toLowerCase(),
+                   fullClient.organization_id ?? null, existingUser.id);
           } else {
             const temporaryHash = bcrypt.hashSync(crypto.randomBytes(32).toString("hex"), 10);
+            // ─── GOS-167 · La cuenta de portal NACE CON LA EMPRESA DEL CLIENTE ──
+            //
+            // Nacía sin `organization_id`, o sea exactamente el usuario mal
+            // configurado que GOS-164 y GOS-166 vinieron cerrando: con el `1=1`
+            // de `filtroDeActor` un usuario sin empresa veía listados de las
+            // tres, y con las guardas nuevas no puede hacer nada. Las dos
+            // respuestas son malas.
+            //
+            // La empresa sale del CLIENTE —la fila que esta ruta ya trajo— y no
+            // de quien provisiona: si saliera del administrador, un
+            // administrador que cruza empresas crearía la cuenta del cliente en
+            // la empresa equivocada.
             db.prepare(`INSERT INTO users
-              (username, password, role, name, email, first_login, profile_completed, linked_client_id, active)
-              VALUES (?, ?, 'CLIENT', ?, ?, 1, 1, ?, 1)`)
-              .run(username, temporaryHash, fullClient.glv_code || username, portalEmail.toLowerCase(), client.id);
+              (username, password, role, name, email, first_login, profile_completed, linked_client_id, active, organization_id)
+              VALUES (?, ?, 'CLIENT', ?, ?, 1, 1, ?, 1, ?)`)
+              .run(username, temporaryHash, fullClient.glv_code || username,
+                   portalEmail.toLowerCase(), client.id,
+                   fullClient.organization_id ?? null);
           }
           bitacora(req, {
             action: "CLIENT_PORTAL_PROVISIONED",

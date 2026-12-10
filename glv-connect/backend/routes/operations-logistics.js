@@ -215,7 +215,10 @@ router.get("/", ver20, (req, res) => {
 
   if (lvl < 40) {
     // CLIENT: only own operations visible after DOCUMENTOS
-    const userRow = db.prepare("SELECT linked_client_id FROM users WHERE username=?").get(u.username);
+    // ALCANCE GLOBAL A PROPOSITO: busca a alguien por su NOMBRE DE USUARIO, que es
+  // único en todo el sistema. Es resolver una identidad, no recorrer un
+  // directorio: quien pregunta ya tiene el nombre exacto.
+  const userRow = db.prepare("SELECT linked_client_id FROM users WHERE username=?").get(u.username);
     if (!userRow?.linked_client_id) return res.json([]);
     q += " AND o.client_id=? AND o.status NOT IN ('PREPARACION','DOCUMENTOS')";
     p.push(userRow.linked_client_id);
@@ -245,7 +248,10 @@ router.get("/:id", ver20, (req, res) => {
   if (!op) return res.status(404).json({ error: "Operación no encontrada" });
 
   if (lvl < 40) {
-    const userRow = db.prepare("SELECT linked_client_id FROM users WHERE username=?").get(u.username);
+    // ALCANCE GLOBAL A PROPOSITO: busca a alguien por su NOMBRE DE USUARIO, que es
+  // único en todo el sistema. Es resolver una identidad, no recorrer un
+  // directorio: quien pregunta ya tiene el nombre exacto.
+  const userRow = db.prepare("SELECT linked_client_id FROM users WHERE username=?").get(u.username);
     if (!userRow?.linked_client_id || userRow.linked_client_id !== op.client_id)
       return res.status(403).json({ error: "Acceso denegado" });
     if (["PREPARACION","DOCUMENTOS"].includes(op.status))

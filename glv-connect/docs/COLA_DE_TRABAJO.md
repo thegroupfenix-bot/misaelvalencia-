@@ -2043,3 +2043,39 @@ directorio lento.
 
 Cerrar eso de verdad exige registrar la tabla y revisar las 76. Es el proyecto
 pendiente y la razón por la que esta línea está escrita acá.
+
+---
+
+## GOS-167 · `users` quedó REGISTRADA. Lo que queda es la deuda de los arneses
+
+### El proyecto que llevaba tres ciclos aplazado, cerrado
+
+`users` está en `ORG_SCOPED`. Lo que me hacía aplazarlo era el miedo a romper el
+inicio de sesión, y resultó infundado: **registrar la tabla no cambia la
+conducta** —`ORG_SCOPED` lo leen las detectoras y `assertOwned`, que no tiene un
+solo llamador vivo—. Lo comprobé antes de tocarla.
+
+### El triaje, de 90 a 0
+
+| Paso | Marcadas |
+|---|---|
+| Al registrar la tabla | ~90 |
+| Quitando la herencia por `created_by` | 49 |
+| Quitando el `JOIN users` que solo trae un nombre | 22 |
+| Exentando `auth.js` y `profile.js` (categorías completas) | 19 |
+| Marcadas una por una, con su motivo | 3 fugas + 16 marcas |
+
+Las tres fugas: borrar permanentemente a alguien de otra empresa, firmar a
+nombre de una persona ajena, y pedirle firma a una persona ajena.
+
+### Lo que QUEDA, y está ratcheteado
+
+**47 sitios de siembra en 31 archivos de prueba** crean usuarios sin empresa.
+La detectora de arneses los cubre desde ahora, y están en `USERS_PENDIENTES`
+—por archivo, no por línea, porque un número de línea se mueve—. La lista **solo
+puede encoger**: hay una prueba que falla si un archivo ya dejó de sembrar sin
+empresa y sobra en la lista.
+
+No los arreglé en el mismo commit por tamaño: son 47 ediciones que necesitan
+cada una la empresa correcta de su caso. En GOS-166 arreglé cuatro de esos
+archivos y cada uno pidió entender qué esperaba su prueba.

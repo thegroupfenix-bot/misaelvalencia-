@@ -29,6 +29,9 @@ const db = require("../db/database");
 
 function esSuperusuario(userId) {
   if (userId == null) return false;
+  // ALCANCE GLOBAL A PROPOSITO: el id es el de LA PROPIA SESIÓN, así que la
+  // frontera la da el token y no hay empresa que filtrar. Acotar acá exigiría
+  // conocer la empresa de quien pregunta para poder leer a quien pregunta.
   const u = db.prepare("SELECT role FROM users WHERE id = ? AND active = 1").get(userId);
   return u?.role === "SUPER_ADMIN";
 }

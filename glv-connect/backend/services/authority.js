@@ -246,6 +246,9 @@ function grantAuthority({ userId, authorityCode, scope = "*", limitMinor = null,
                      "registra." };
   }
 
+  // ALCANCE GLOBAL A PROPOSITO: lee el rol de QUIEN CONCEDE, que es el actor de
+  // la operación. Y la frontera de esta función ya la puso `puedeSobreUsuario`
+  // unas líneas arriba, comparando las empresas del actor y del sujeto.
   const quienConcede = db.prepare("SELECT role FROM users WHERE id = ?").get(grantedBy);
   const esSuperAdmin = quienConcede?.role === "SUPER_ADMIN";
   if (!esSuperAdmin) {

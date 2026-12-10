@@ -127,7 +127,10 @@ function avisarAPersona({ userId, kind, title, body, actorId = null }) {
   // trabaja acá es un aviso que nadie va a leer, y contarlo como enviado haría
   // creer que se avisó. Fuera de alcance, lo mismo y por otro motivo.
   if (!u) {
-    const existe = db.prepare("SELECT id, active FROM users WHERE id = ?").get(userId);
+    // ALCANCE GLOBAL A PROPOSITO: el id es el de LA PROPIA SESIÓN, así que la
+  // frontera la da el token y no hay empresa que filtrar. Acotar acá exigiría
+  // conocer la empresa de quien pregunta para poder leer a quien pregunta.
+  const existe = db.prepare("SELECT id, active FROM users WHERE id = ?").get(userId);
     return { ok: false,
              motivo: !existe ? "DESTINATARIO_NO_EXISTE"
                    : !existe.active ? "DESTINATARIO_INACTIVO"

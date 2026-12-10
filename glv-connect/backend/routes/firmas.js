@@ -117,6 +117,9 @@ router.post("/reauth", guard((req, res) => {
     return res.status(400).json({ ok: false, error: "CONTRASENA_REQUERIDA" });
   }
 
+  // ALCANCE GLOBAL A PROPOSITO: el id es el de LA PROPIA SESIÓN, así que la
+  // frontera la da el token y no hay empresa que filtrar. Acotar acá exigiría
+  // conocer la empresa de quien pregunta para poder leer a quien pregunta.
   const u = db.prepare("SELECT id, password FROM users WHERE id = ? AND active = 1")
               .get(req.user.id);
   if (!u || !bcrypt.compareSync(String(password), u.password)) {
