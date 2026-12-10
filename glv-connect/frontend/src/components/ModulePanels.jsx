@@ -23,6 +23,7 @@ import { PendientesSst } from "./PendientesSst.jsx";
 import { Sst } from "./Sst.jsx";
 import { Tarifas } from "./Tarifas.jsx";
 import { Autoridad } from "./Autoridad.jsx";
+import { Ganaderia } from "./Ganaderia.jsx";
 import { Credenciales } from "./Credenciales.jsx";
 // GOS-58 · Las auditorías aparecían solo como un número en la tira de cifras,
 // sin forma de abrir ninguna ni de responder su lista de verificación.
@@ -1683,6 +1684,15 @@ export function LivestockPanel() {
                    ["role_kind", "Alcance"]]} />
         </div>
       </Card>
+
+      {/* GOS-170 · Lo que este panel no podía hacer: DECIDIR y DICTAMINAR.
+          Leía las especies, los perfiles por país y las autoridades
+          sanitarias. Los cuatro endpoints que deciden si un lote sale
+          —densidad de carga, plan de viaje con descansos, alistamiento del
+          vehículo y el dictamen de aptitud del veterinario— no tenían
+          pantalla. Los tres primeros son cálculos previos al cargue; el cuarto
+          es un acto que se guarda y del que depende que el lote salga. */}
+      <Ganaderia />
     </PanelShell>
   );
 }

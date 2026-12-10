@@ -101,6 +101,29 @@ router.get("/route-requirements", requirePerm(M, "VER"), guard((req, res) => {
 // Es la misma observación que GOS-24 hizo en evidencia visual: «revisar una
 // evidencia y resolver una discrepancia de conteo son decisiones, no ediciones.
 // Quien cuenta no es quien declara que el conteo está bien».
+// ─── GOS-170 · Las causas de NO aptitud, expuestas ──────────────────────────
+//
+// `UNFIT_REASONS` es una lista VALIDADA: `assessFitness` rechaza un dictamen
+// cuyo `reason_code` no esté en ella, y hasta ahora la única forma de conocerla
+// era provocar ese rechazo —el error devuelve `valid`—. Una pantalla que
+// aprende las opciones equivocándose primero es una pantalla que hace trabajar
+// para nada.
+//
+// La alternativa era copiar las trece causas en el frontend, y una lista
+// validada copiada es la que se desfasa el día que se agregue una: el servidor
+// rechazaría una causa que la pantalla ofrece. Se expone, y la lista sigue
+// viviendo en un solo sitio.
+router.get("/unfit-reasons", requirePerm(M, "VER"), guard((_req, res) => {
+  res.json({ ok: true, reasons: ah.UNFIT_REASONS });
+}));
+
+// Los puntos del alistamiento, por lo mismo: la pantalla los usa como catálogo
+// y hasta ahora los obtenía mandando una lista vacía a `POST /readiness`, que
+// funciona y es un rodeo. Acá se piden por su nombre.
+router.get("/readiness-items", requirePerm(M, "VER"), guard((_req, res) => {
+  res.json({ ok: true, items: ah.READINESS_ITEMS });
+}));
+
 router.post("/fitness", requirePerm(M, "APROBAR"), guard((req, res) => {
   const b = req.body || {};
   const r = ah.assessFitness({

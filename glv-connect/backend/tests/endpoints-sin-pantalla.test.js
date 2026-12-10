@@ -106,7 +106,13 @@ const FRONT = path.join(RAIZ, "..", "frontend", "src");
 // Con la lista por nombre, cerrar uno y abrir otro SE VE: el que se cerró sobra
 // y el nuevo falta.
 //
-// Bajó de 38 a 34 al construir la pantalla de AUTORIDAD (GOS-169), que cubrió
+// Bajó de 34 a 30 al construir la pantalla de GANADERÍA (GOS-170), que cubrió
+// cuatro: densidad de carga, plan de viaje con descansos, alistamiento del
+// vehículo y el dictamen de aptitud del veterinario. Los tres primeros son
+// cálculos previos al cargue; el cuarto se guarda y de él depende que el lote
+// salga.
+//
+// Antes bajó de 38 a 34 al construir la pantalla de AUTORIDAD (GOS-169), que cubrió
 // cuatro: conceder con su techo de dinero, revocar, delegar un turno y barrer
 // las vencidas. Es el módulo que decide QUIÉN PUEDE APROBAR QUÉ, y hasta ahora
 // el techo de quien aprueba un pago se ponía con una llamada que nadie veía.
@@ -144,10 +150,6 @@ const SIN_PANTALLA = [
   "POST /firmas/integridad/:entityType/:entityId",
   "POST /governance/integrations",
   "POST /governance/sweep",
-  "POST /livestock/fitness",
-  "POST /livestock/journey",
-  "POST /livestock/readiness",
-  "POST /livestock/stocking",
   "POST /management/versions/:id/approve",
   "POST /meat-export/certificates",
   "POST /meat-export/evaluate",
