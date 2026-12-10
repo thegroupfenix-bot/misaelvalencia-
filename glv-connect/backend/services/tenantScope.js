@@ -63,6 +63,18 @@ const ORG_SCOPED = new Set([
   // convención que hoy se cumple a mano. `cj_documents` lleva años registrada y
   // el fondo que la respalda no lo estaba.
   "cj_funds",
+  // GOS-202 · `prof_credentials`. Tampoco era un hueco: de sus nueve consultas,
+  // las tres que reciben un id de la petición filtran, y las tres están medidas
+  // en las dos direcciones por `tests/credencial-no-cruza-empresa.test.js`.
+  // Entra al registro porque lo que decide no es administrativo: una credencial
+  // VERIFICADA habilita a firmar un dictamen veterinario y una de BAJA bloquea
+  // al profesional, así que verificar o dar de baja la de otra empresa es
+  // decidir quién firma allá.
+  //
+  // Los BARRIDOS de vencimiento cruzan las tres empresas A PROPÓSITO —avisan
+  // antes de que alguien quede bloqueado de golpe, que es la mitad de la
+  // respuesta 18 del dueño— y por eso llevan su alcance escrito en el archivo.
+  "prof_credentials",
   // GOS-39 · `dsc_documents` nace con su propia columna de organización, así
   // que es alcance de primera clase y no deuda heredada.
   //

@@ -3870,3 +3870,53 @@ credenciales profesionales, que bloquean firmar un dictamen), `fx_declarations`
 de conducta, no leyendo**: este ciclo acaba de mostrar que leer el código habría
 dado la respuesta equivocada en las dos direcciones —`cj_funds` parecía un hueco
 y no lo era; mi prueba parecía medir y no medía—.
+
+---
+
+## GOS-202 · La credencial profesional: tampoco era un hueco, y por qué se mide igual
+
+Segunda de la lista de 31 de GOS-200, y la que más pesa después del dinero: una
+credencial **verificada** es lo que habilita a firmar un dictamen veterinario, y
+una **vencida o de baja** bloquea al profesional. Verificar la credencial de otra
+empresa es decidir quién firma allá; darla de baja es bloquear a un profesional
+ajeno en plena operación. Y una credencial verificada por quien no debía **no
+vale ante la autoridad sanitaria del destino**: el embarque parecería tener
+dictamen y no lo tendría.
+
+**No era un hueco.** Las tres consultas que reciben un id de la petición
+—verificar, dar de baja, ver las de una persona— filtran, y las tres quedan
+medidas **en las dos direcciones**: quitando cada filtro a propósito, la prueba
+de conducta se pone roja nombrando el caso. La tercera la tuve que medir aparte
+porque mi primer sabotaje no tocaba su consulta: tiene un `AND active = 1` en
+medio y el reemplazo no casaba. Un sabotaje que no llega a la línea que quiere
+medir deja la prueba sin medir y a mí creyendo que la medí.
+
+### Dos consultas que NO se acotan, y la marca dice por qué
+
+`habilitanteDe` y su mitad de «¿hay una vigente?» buscan las credenciales **de
+una persona**, y la empresa la da la persona: todos sus llamadores pasan el id de
+**quien actúa**. Exigir además que la empresa del actor coincida con la de su
+propia credencial es la misma condición dos veces. Quedan con la marca
+`ALCANCE GLOBAL A PROPOSITO` y su motivo escrito —es el mismo caso que
+`routes/profile.js`, exento por archivo por lo mismo— y con la condición de
+retirada anotada: **si algún día un llamador le pasa el id de otra persona
+recibido por la petición, hay que quitar la marca y acotar.**
+
+### Dos defectos míos en la misma prueba
+
+**Un nombre de campo escrito de memoria, el cuarto del día:** `motivo` por
+`reason`. Lo atrapó —otra vez— la afirmación de que lo legítimo SÍ funciona.
+
+**Y una prueba que podía no afirmar nada:** envolví dos comprobaciones en
+`if (status === 200)`, así que si esa ruta hubiera contestado 404 —o cambiado de
+nombre— la prueba habría seguido verde sin medir. Es la trampa del `?? 0` del
+saldo del anticipo con otra cara: **un respaldo que convierte «no medí» en «medí
+y salió bien»**. Ahora afirma primero que el jefe de la propia empresa las ve, y
+que traen el número de la tarjeta, que es el dato que no debe cruzar.
+
+### Lo que queda de la lista de 31
+
+`fx_declarations`, `purchase_orders`, `rt_certificates` y `doc_issuances`. El
+patrón de los tres ciclos es consistente: las tablas **ya estaban acotadas a
+mano**, y lo que faltaba era que algo lo vigilara. Dos de tres tenían además una
+consulta salvándose por el vecindario.

@@ -60,12 +60,17 @@ function credencialDe(userId, hasta) {
   // `PRAGMA table_info` después de que el arnés reventara con «no column named
   // issuer». Es la TERCERA vez hoy que escribo un nombre de columna de memoria
   // y la base me corrige; las tres veces el esquema tenía razón.
+  // GOS-202 · La empresa se SIEMBRA, y se toma de la del DUEÑO de la
+  // credencial: `prof_credentials` entró al registro de tablas acotadas, así
+  // que una fila sin empresa es invisible para cualquier consulta acotada y
+  // ninguna alta del sistema produce una así.
   const id = db.prepare(`INSERT INTO prof_credentials
     (user_id, kind, discipline, title, number, issuing_authority, valid_until,
-     verified_at, verified_by, active, created_by)
+     verified_at, verified_by, active, created_by, organization_id)
     VALUES (?, 'TARJETA_PROFESIONAL', 'MEDICINA_VETERINARIA',
-            'Médico Veterinario', ?, 'COMVEZCOL', ?, datetime('now'), ?, 1, ?)`)
-    .run(userId, `MV-${++n}`, hasta, ADMIN.id, ADMIN.id).lastInsertRowid;
+            'Médico Veterinario', ?, 'COMVEZCOL', ?, datetime('now'), ?, 1, ?,
+            (SELECT organization_id FROM users WHERE id = ?))`)
+    .run(userId, `MV-${++n}`, hasta, ADMIN.id, ADMIN.id, userId).lastInsertRowid;
   return id;
 }
 
@@ -202,9 +207,10 @@ test("GOS-107: pero NO puede firmar dictámenes hasta que se la verifiquen", asy
   // ruta: lo que se mide es el dictamen, no el alta.
   db.prepare(`INSERT INTO prof_credentials
     (user_id, kind, discipline, title, number, issuing_authority, valid_until,
-     active, created_by)
+     active, created_by, organization_id)
     VALUES (?, 'TARJETA_PROFESIONAL', 'MEDICINA_VETERINARIA', 'MV', ?, 'COMVEZCOL',
-            ?, 1, ?)`).run(vet.id, `MV-SINVER-${n}`, dia(365), vet.id);
+            ?, 1, ?, (SELECT organization_id FROM users WHERE id = ?))`)
+    .run(vet.id, `MV-SINVER-${n}`, dia(365), vet.id, vet.id);
 
   assert.equal(cred.bloqueoPorVencimiento(vet.id).bloqueado, false,
     "puede trabajar: tiene renovación en trámite");
@@ -300,9 +306,11 @@ test("un certificado NO habilitante vencido no bloquea nada", async () => {
   db.prepare(`INSERT INTO prof_credential_kinds (code, label, habilita)
     VALUES ('CURSO_PRUEBA','Curso de la prueba',0)`).run();
   db.prepare(`INSERT INTO prof_credentials
-    (user_id, kind, title, number, valid_until, verified_at, verified_by, active, created_by)
-    VALUES (?, 'CURSO_PRUEBA', 'Curso vencido', 'C-1', ?, datetime('now'), ?, 1, ?)`)
-    .run(alguien.id, dia(-30), ADMIN.id, ADMIN.id);
+    (user_id, kind, title, number, valid_until, verified_at, verified_by, active,
+     created_by, organization_id)
+    VALUES (?, 'CURSO_PRUEBA', 'Curso vencido', 'C-1', ?, datetime('now'), ?, 1, ?,
+            (SELECT organization_id FROM users WHERE id = ?))`)
+    .run(alguien.id, dia(-30), ADMIN.id, ADMIN.id, alguien.id);
 
   assert.equal(cred.bloqueoPorVencimiento(alguien.id).bloqueado, false);
   const r = await call("POST", "/credentials", { token: alguien.token, body: {

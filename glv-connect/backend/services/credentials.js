@@ -277,6 +277,17 @@ function adornar(c) {
 // o null con el motivo. Es lo que `animalHealth` llama en vez de recibir el
 // número por el cuerpo de la petición.
 function habilitanteDe(userId, discipline = null) {
+  // ALCANCE GLOBAL A PROPOSITO: esta consulta no se acota por empresa porque no
+  // recibe un id de la petición: busca las credenciales DE UNA PERSONA, y la
+  // empresa la da la persona. Todos sus llamadores pasan el id de quien actúa
+  // —`req.user.id`, o el `userId` que el dictamen veterinario ya trae del
+  // actor—, así que exigir además que la empresa del actor coincida con la de
+  // su propia credencial no agrega nada: es la misma condición dos veces. Es el
+  // mismo caso que `routes/profile.js`, exento por archivo por lo mismo.
+  //
+  // SI ALGÚN DÍA un llamador le pasa el id de OTRA persona recibido por la
+  // petición, hay que quitar esta marca y acotar: ahí sí decidiría sobre
+  // alguien ajeno.
   const filas = db.prepare(`SELECT c.*, k.habilita, k.label
      FROM prof_credentials c
      JOIN prof_credential_kinds k ON k.code = c.kind
@@ -441,6 +452,9 @@ function bloqueoPorVencimiento(userId, discipline = null) {
   // porque `habilitanteDe` no cambió. O sea, el veterinario vuelve a trabajar y
   // NO puede firmar dictámenes hasta que alguien se la verifique. Son las dos
   // mitades de la respuesta 18 y cada una en su sitio.
+  // ALCANCE GLOBAL A PROPOSITO: mismo caso que `habilitanteDe`, del que esto es
+  // la mitad que mira si hay una credencial vigente de la MISMA persona. No
+  // llega ningún id por la petición.
   const enTramite = db.prepare(`SELECT c.id, c.valid_until
      FROM prof_credentials c
      JOIN prof_credential_kinds k ON k.code = c.kind
