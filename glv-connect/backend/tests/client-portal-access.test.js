@@ -17,7 +17,7 @@ let n = 0;
 const ip = () => `203.0.113.${(++n % 250) + 1}`;
 const mkClient = (name, active = 1) => db.prepare("INSERT INTO clients (name, company, glv_code, email, active, kyc_status) VALUES (?,?,?,?,?, 'ACTIVE_CLIENT')")
   .run(name, name, `GLV-CL-2026-9${String(++n).padStart(5, "0")}`, `${name.replace(/\W/g, "")}@example.invalid`, active).lastInsertRowid;
-const mkUser = (u, role, linked = null, active = 1) => db.prepare("INSERT INTO users (username, password, role, name, email, active, linked_client_id) VALUES (?, 'x', ?, ?, ?, ?, ?)")
+const mkUser = (u, role, linked = null, active = 1) => db.prepare("INSERT INTO users (username, password, role, name, email, active, linked_client_id, organization_id) VALUES (?, 'x', ?, ?, ?, ?, ?, (SELECT id FROM organizations WHERE code='GLV'))")
   .run(u, role, u, `${u}@example.invalid`, active, linked).lastInsertRowid;
 // El JWT se emite SIN linked_client_id (como un token anterior al vínculo).
 const cookie = (id, username, role, extra = {}) => `glv_token=${jwt.sign({ id, username, role, ...extra }, process.env.JWT_SECRET, extra.exp ? {} : { expiresIn: "1h" })}`;

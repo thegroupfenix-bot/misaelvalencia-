@@ -11,8 +11,8 @@ const db = require("../db/database");
 const mg = require("../services/managementCore");
 
 function mkUser(username, role) {
-  db.prepare(`INSERT OR IGNORE INTO users (username,password,role,name,email,active)
-              VALUES (?,'x',?,?,?,1)`).run(username, role, username, `${username}@t.local`);
+  db.prepare(`INSERT OR IGNORE INTO users (username,password,role,name,email,active, organization_id)
+              VALUES (?,'x',?,?,?,1, (SELECT id FROM organizations WHERE code='GLV'))`).run(username, role, username, `${username}@t.local`);
   return db.prepare("SELECT id FROM users WHERE username = ?").get(username).id;
 }
 const AUTOR = mkUser("mg_autor", "COMPLIANCE");

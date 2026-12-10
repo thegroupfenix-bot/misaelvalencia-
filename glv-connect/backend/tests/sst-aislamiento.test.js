@@ -220,9 +220,16 @@ test("los peligros sembrados quedaron atribuidos y no se ven desde la otra empre
 test("un usuario sin organización no ve nada, y lo dice", async () => {
   // Falla cerrado, que es la disciplina del resto del sistema: `ok: false`
   // significa «no se devuelve nada», nunca «se devuelve todo».
+  // GOS-168 · `organization_id` va EXPLÍCITA en nulo, no omitida.
+  //
+  // Esta siembra crea un usuario SIN empresa a propósito: es el caso que la
+  // prueba mide. La detectora de arneses prohíbe sembrar una tabla acotada sin su
+  // empresa, y lo que pide es que la siembra PIENSE en la columna —escribirla en
+  // nulo es justamente eso—. Omitirla y declararla en nulo producen la misma
+  // fila; la diferencia es que una lo dice y la otra parece un olvido.
   const huerfano = db.prepare(`INSERT INTO users
-    (username, password, role, name, email, active)
-    VALUES ('sst_huerfano','x','SUPER_ADMIN','huerfano','h@t.glv',1)`).run().lastInsertRowid;
+    (username, password, role, name, email, active, organization_id)
+    VALUES ('sst_huerfano','x','SUPER_ADMIN','huerfano','h@t.glv',1,NULL)`).run().lastInsertRowid;
   db.prepare("UPDATE users SET organization_id = NULL WHERE id = ?").run(huerfano);
   const quien = { id: huerfano, username: "sst_huerfano", role: "SUPER_ADMIN",
                   token: jwt.sign({ id: huerfano, username: "sst_huerfano", role: "SUPER_ADMIN" },

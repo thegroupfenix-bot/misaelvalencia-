@@ -55,8 +55,8 @@ before(async () => {
   const bcrypt = require("bcryptjs");
   const hash = bcrypt.hashSync("Admin1234!", 10);
   db.prepare(`INSERT OR IGNORE INTO users
-    (username,password,role,name,email,active,first_login,profile_completed)
-    VALUES ('mp_director',?,'COMMERCIAL_DIRECTOR','MP Director','mpdir@test.glv',1,0,1)`).run(hash);
+    (username,password,role,name,email,active,first_login,profile_completed, organization_id)
+    VALUES ('mp_director',?,'COMMERCIAL_DIRECTOR','MP Director','mpdir@test.glv',1,0,1, (SELECT id FROM organizations WHERE code='GLV'))`).run(hash);
   const r = await request(app).post("/auth/login")
     .send({ username: "mp_director", password: "Admin1234!" });
   assert.equal(r.status, 200, `login: ${r.status} ${JSON.stringify(r.body)}`);

@@ -52,8 +52,8 @@ const mkDoc = (over = {}) => fe.createDocument({
 
 before(() => new Promise(r => {
   const id = db.prepare(`INSERT INTO users
-    (username,password,role,name,email,active,first_login,profile_completed)
-    VALUES ('fe_int',?,'SUPER_ADMIN','Integridad','fe_int@t.glv',1,0,1)`)
+    (username,password,role,name,email,active,first_login,profile_completed, organization_id)
+    VALUES ('fe_int',?,'SUPER_ADMIN','Integridad','fe_int@t.glv',1,0,1, (SELECT id FROM organizations WHERE code='GLV'))`)
     .run(bcrypt.hashSync("x", 10)).lastInsertRowid;
   ADMIN = jwt.sign({ id, username: "fe_int", role: "SUPER_ADMIN" },
                    process.env.JWT_SECRET, { expiresIn: "1h" });

@@ -58,7 +58,7 @@ describe("Phase 0 — Auth", () => {
   test("login delays, does not lock, after repeated failures", async () => {
     const db = require("../db/database");
     const bcrypt = require("bcryptjs");
-    db.prepare("INSERT OR IGNORE INTO users (username, password, role, name, email, active) VALUES (?, ?, ?, ?, ?, 1)")
+    db.prepare("INSERT OR IGNORE INTO users (username, password, role, name, email, active, organization_id) VALUES (?, ?, ?, ?, ?, 1, (SELECT id FROM organizations WHERE code='GLV'))")
       .run("ratelimit_test", bcrypt.hashSync("TestPass12345!", 10), "AGENTE", "Rate Test", "ratelimit@test.com");
 
     for (let i = 0; i < 2; i++) {

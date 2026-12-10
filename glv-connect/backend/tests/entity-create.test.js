@@ -1,3 +1,15 @@
+// GOS-168 · El consecutivo lleva el PREFIJO DE LA EMPRESA.
+//
+// Estas seis afirmaciones esperaban `DSP-2026-00001`, que es el formato de un
+// usuario SIN empresa: el arnés sembraba el usuario sin `organization_id`, así
+// que `consecutivo` no tenía empresa que poner y la prueba fijó ese formato
+// como si fuera el del sistema.
+//
+// Con el usuario bien configurado el código real es `DSP-GLV-2026-00001`,
+// porque la serie es POR EMPRESA desde GOS-126 —dos empresas del grupo no
+// comparten numeración—. La expresión ahora acepta el segmento de la empresa y
+// lo EXIGE: si algún día volviera a salir sin él, estaría numerando sin saber
+// de quién es el documento.
 "use strict";
 // Altas de las entidades base.
 //
@@ -23,8 +35,8 @@ process.env.JWT_SECRET = "test-create";
 const db = require("../db/database");
 const ec = require("../services/entityCreate");
 
-const USER = db.prepare(`INSERT INTO users (username,password,role,name,email,active)
-  VALUES ('ec_u','x','LOGISTICS','EC','ec@t.local',1)`).run().lastInsertRowid;
+const USER = db.prepare(`INSERT INTO users (username,password,role,name,email,active, organization_id)
+  VALUES ('ec_u','x','LOGISTICS','EC','ec@t.local',1, (SELECT id FROM organizations WHERE code='GLV'))`).run().lastInsertRowid;
 
 // ─── Despachos ───────────────────────────────────────────────────────────────
 
@@ -34,7 +46,7 @@ test("se crea un despacho y recibe consecutivo del sistema", () => {
     planned_kg: 34000, freight_value: 4200000 }, USER);
 
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.match(r.dispatch_code, /^DSP-\d{4}-\d{5}$/);
+  assert.match(r.dispatch_code, /^DSP-[A-Z]+-\d{4}-\d{5}$/);
 });
 
 test("el consecutivo lo genera el sistema, no el cliente", () => {
@@ -77,7 +89,7 @@ test("se crea un anticipo", () => {
   const r = ec.createAdvance({ carrier_name: "Transportes del Caribe",
     freight_value: 4200000, advance_value: 2100000, advance_pct: 50 }, USER);
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.match(r.advance_code, /^ANT-\d{4}-\d{5}$/);
+  assert.match(r.advance_code, /^ANT-[A-Z]+-\d{4}-\d{5}$/);
 });
 
 test("un anticipo mayor que el flete se rechaza", () => {
@@ -103,7 +115,7 @@ test("una novedad se ata a un despacho que existe", () => {
   const r = ec.createIssue({ dispatch_id: d.id, issue_type: "FALTANTE",
     detected_at: "2026-12-07", quantity_kg: 120 }, USER);
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.match(r.issue_code, /^NOV-\d{4}-\d{5}$/);
+  assert.match(r.issue_code, /^NOV-[A-Z]+-\d{4}-\d{5}$/);
 });
 
 test("una novedad sobre un despacho inexistente se rechaza", () => {
@@ -214,7 +226,7 @@ test("se crean documento, auditoría y hallazgo", () => {
   const a = ec.createAudit({ audit_type: "INTERNA", scope: "Proceso de compras",
     planned_from: "2027-02-01", planned_to: "2027-02-05" }, USER);
   assert.equal(a.ok, true, JSON.stringify(a));
-  assert.match(a.audit_code, /^AUD-\d{4}-\d{5}$/);
+  assert.match(a.audit_code, /^AUD-[A-Z]+-\d{4}-\d{5}$/);
 
   // GOS-50 · Decía `finding_type: "NO_CONFORMIDAD"`, que NO está en
   // `FINDING_TYPES` —NC_MAYOR, NC_MENOR, OBSERVACION, OPORTUNIDAD, FORTALEZA—.
@@ -234,7 +246,7 @@ test("se crean documento, auditoría y hallazgo", () => {
   const h = ec.createFinding({ description: "No se evidencia evaluación de proveedores",
     finding_type: "NC_MENOR", audit_id: a.id, due_date: "2027-03-01" }, USER);
   assert.equal(h.ok, true, JSON.stringify(h));
-  assert.match(h.finding_code, /^HAL-\d{4}-\d{5}$/);
+  assert.match(h.finding_code, /^HAL-[A-Z]+-\d{4}-\d{5}$/);
 });
 
 test("un código de documento repetido se rechaza", () => {
@@ -275,7 +287,7 @@ test("se guarda un costeo con sus líneas", () => {
       ] });
 
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.match(r.costing_code, /^COST-\d{4}-\d{5}$/);
+  assert.match(r.costing_code, /^COST-[A-Z]+-\d{4}-\d{5}$/);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM agro_costing_lines WHERE costing_id = ?")
                  .get(r.id).n, 2);
 });

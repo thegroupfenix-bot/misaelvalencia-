@@ -41,18 +41,18 @@ before(async () => {
   const hash = bcrypt.hashSync("Admin1234!", 10);
 
   // COMMERCIAL_DIRECTOR (level 70) — can create matrix, rules, quotes, calculate, approve
-  db.prepare(`INSERT OR IGNORE INTO users (username, password, role, name, email, active, first_login, profile_completed)
-    VALUES ('ws_director', ?, 'COMMERCIAL_DIRECTOR', 'WS Director', 'wsd@test.glv', 1, 0, 1)
+  db.prepare(`INSERT OR IGNORE INTO users (username, password, role, name, email, active, first_login, profile_completed, organization_id)
+    VALUES ('ws_director', ?, 'COMMERCIAL_DIRECTOR', 'WS Director', 'wsd@test.glv', 1, 0, 1, (SELECT id FROM organizations WHERE code='GLV'))
   `).run(hash);
 
   // COMMERCIAL_AGENT (level 42) — can create/submit quotes; cannot approve or create matrix
-  db.prepare(`INSERT OR IGNORE INTO users (username, password, role, name, email, active, first_login, profile_completed)
-    VALUES ('ws_agent', ?, 'COMMERCIAL_AGENT', 'WS Agent', 'wsa@test.glv', 1, 0, 1)
+  db.prepare(`INSERT OR IGNORE INTO users (username, password, role, name, email, active, first_login, profile_completed, organization_id)
+    VALUES ('ws_agent', ?, 'COMMERCIAL_AGENT', 'WS Agent', 'wsa@test.glv', 1, 0, 1, (SELECT id FROM organizations WHERE code='GLV'))
   `).run(hash);
 
   // COMMERCIAL_MANAGER (level 72) — can approve
-  db.prepare(`INSERT OR IGNORE INTO users (username, password, role, name, email, active, first_login, profile_completed)
-    VALUES ('ws_manager', ?, 'COMMERCIAL_MANAGER', 'WS Manager', 'wsm@test.glv', 1, 0, 1)
+  db.prepare(`INSERT OR IGNORE INTO users (username, password, role, name, email, active, first_login, profile_completed, organization_id)
+    VALUES ('ws_manager', ?, 'COMMERCIAL_MANAGER', 'WS Manager', 'wsm@test.glv', 1, 0, 1, (SELECT id FROM organizations WHERE code='GLV'))
   `).run(hash);
 
   // CLIENT (level 20) with linked client
@@ -63,8 +63,8 @@ before(async () => {
     ? clientRow.lastInsertRowid
     : db.prepare("SELECT id FROM clients WHERE name = 'WS-TEST-CLIENT-001'").get().id;
 
-  db.prepare(`INSERT OR IGNORE INTO users (username, password, role, name, email, active, first_login, profile_completed, linked_client_id)
-    VALUES ('ws_client', ?, 'CLIENT', 'WS Client', 'wsc@test.glv', 1, 0, 1, ?)
+  db.prepare(`INSERT OR IGNORE INTO users (username, password, role, name, email, active, first_login, profile_completed, linked_client_id, organization_id)
+    VALUES ('ws_client', ?, 'CLIENT', 'WS Client', 'wsc@test.glv', 1, 0, 1, ?, (SELECT id FROM organizations WHERE code='GLV'))
   `).run(hash, linkedClientId);
 
   // Create a price matrix so the full workflow can calculate a price

@@ -38,8 +38,8 @@ function makeHash(plain) {
 /** Create an internal user and return their id. */
 function seedUser(db, { username, password = "TestPass12345!", role = "AGENTE", firstLogin = 0, email }) {
   const res = db.prepare(`
-    INSERT OR IGNORE INTO users (username, password, role, name, email, active, first_login)
-    VALUES (?, ?, ?, ?, ?, 1, ?)
+    INSERT OR IGNORE INTO users (username, password, role, name, email, active, first_login, organization_id)
+    VALUES (?, ?, ?, ?, ?, 1, ?, (SELECT id FROM organizations WHERE code='GLV'))
   `).run(username, makeHash(password), role, username, email || `${username}@test.invalid`, firstLogin);
   return res.lastInsertRowid;
 }

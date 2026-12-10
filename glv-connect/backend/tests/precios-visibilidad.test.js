@@ -50,8 +50,8 @@ before(async () => {
   idClienteB = insCli.run("Cliente Beta", "900333444-2", "beta@test.glv").lastInsertRowid;
 
   const insU = db.prepare(`INSERT OR IGNORE INTO users
-    (username,password,role,name,email,active,first_login,profile_completed,linked_client_id)
-    VALUES (?,?,?,?,?,1,0,1,?)`);
+    (username,password,role,name,email,active,first_login,profile_completed,linked_client_id, organization_id)
+    VALUES (?,?,?,?,?,1,0,1,?, (SELECT id FROM organizations WHERE code='GLV'))`);
   insU.run("pv_adm2", hash, "CORPORATE_ADMIN", "Adm", "adm2@test.glv", null);
   insU.run("pv_prov", hash, "SUPPLIER", "Proveedor", "prov@test.glv", null);
   insU.run("pv_clia", hash, "CLIENT", "Cliente Alfa", "cliA@test.glv", idClienteA);

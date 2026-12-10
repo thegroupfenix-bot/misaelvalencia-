@@ -2079,3 +2079,16 @@ empresa y sobra en la lista.
 No los arreglé en el mismo commit por tamaño: son 47 ediciones que necesitan
 cada una la empresa correcta de su caso. En GOS-166 arreglé cuatro de esos
 archivos y cada uno pidió entender qué esperaba su prueba.
+
+### CERRADO en GOS-168 · la deuda quedó en cero
+
+Los 48 sitios de los 32 archivos quedaron con su empresa, y la lista
+`USERS_PENDIENTES` **se eliminó entera**: una lista vacía es un sitio donde
+alguien vuelve a escribir un nombre «mientras arregla algo».
+
+Lo que la bajada destapó, y es lo que vale de haberla hecho: **nueve pruebas
+afirmaban un formato de consecutivo que solo sale cuando el usuario no tiene
+empresa**. Esperaban `DSP-2026-00001` y el código real de un usuario bien
+configurado es `DSP-GLV-2026-00001`, porque la serie es por empresa desde
+GOS-126. Esas nueve habían fijado como formato del sistema el formato de un
+defecto de configuración. Ahora exigen el segmento de la empresa.

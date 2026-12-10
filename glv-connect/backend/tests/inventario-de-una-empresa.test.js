@@ -283,9 +283,16 @@ test("un usuario sin empresa no ve el inventario entero: no ve nada", async () =
   // Es la diferencia entre fallar cerrado y fallar abierto, y la razón por la
   // que este archivo no usa la traducción a `1=1` que usan otras rutas: en una
   // ruta no hay llamada interna sin usuario, hay un usuario mal configurado.
+  // GOS-168 · `organization_id` va EXPLÍCITA en nulo, no omitida.
+  //
+  // Esta siembra crea un usuario SIN empresa a propósito: es el caso que la
+  // prueba mide. La detectora de arneses prohíbe sembrar una tabla acotada sin su
+  // empresa, y lo que pide es que la siembra PIENSE en la columna —escribirla en
+  // nulo es justamente eso—. Omitirla y declararla en nulo producen la misma
+  // fila; la diferencia es que una lo dice y la otra parece un olvido.
   const huerfano = db.prepare(`INSERT INTO users
-    (username,password,role,name,email,active,first_login,profile_completed)
-    VALUES ('inv_sin_org',?,'SUPER_ADMIN','Sin empresa','inv_sin@t.glv',1,0,1)`)
+    (username,password,role,name,email,active,first_login,profile_completed,organization_id)
+    VALUES ('inv_sin_org',?,'SUPER_ADMIN','Sin empresa','inv_sin@t.glv',1,0,1,NULL)`)
     .run(bcrypt.hashSync("x", 10)).lastInsertRowid;
   const quien = { token: jwt.sign({ id: huerfano, username: "inv_sin_org", role: "SUPER_ADMIN" },
                                   process.env.JWT_SECRET, { expiresIn: "1h" }) };

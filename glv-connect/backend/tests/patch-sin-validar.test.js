@@ -56,8 +56,8 @@ before(async () => {
   const bcrypt = require("bcryptjs");
   const hash = bcrypt.hashSync("Admin1234!", 10);
   const ins = db.prepare(`INSERT OR IGNORE INTO users
-    (username,password,role,name,email,active,first_login,profile_completed)
-    VALUES (?,?,?,?,?,1,0,1)`);
+    (username,password,role,name,email,active,first_login,profile_completed, organization_id)
+    VALUES (?,?,?,?,?,1,0,1, (SELECT id FROM organizations WHERE code='GLV'))`);
   ins.run("pv_director", hash, "COMMERCIAL_DIRECTOR", "PV Dir", "pvdir@test.glv");
   ins.run("pv_admin", hash, "CORPORATE_ADMIN", "PV Adm", "pvadm@test.glv");
   const login = async (u) => {

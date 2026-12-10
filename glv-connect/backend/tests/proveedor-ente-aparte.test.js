@@ -315,8 +315,8 @@ test("una cuenta de portal que ya existe NO se le quita a su dueño", () => {
   // fila que la base no admite no prueba nada, y es el defecto que el detector
   // de GOS-82 persigue.
   const otroProveedor = sp.registrar(base({ legal_name: "Dueño original SAS" }), ANA);
-  db.prepare(`INSERT INTO users (username,password,role,name,email,active,linked_supplier_id)
-    VALUES (?,'x','SUPPLIER','Otro','otro@t.local',1,?)`)
+  db.prepare(`INSERT INTO users (username,password,role,name,email,active,linked_supplier_id, organization_id)
+    VALUES (?,'x','SUPPLIER','Otro','otro@t.local',1,?, (SELECT id FROM organizations WHERE code='GLV'))`)
     .run(r.supplier_code.toLowerCase(), otroProveedor.id);
 
   const x = sp.provisionarPortal({ supplierId: r.id, userId: ANA });

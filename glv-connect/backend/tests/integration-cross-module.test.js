@@ -16,7 +16,7 @@ describe("Cross-Module Integration", () => {
   before(async () => {
     const hash = (p) => bcrypt.hashSync(p, 10);
 
-    const insUser = db.prepare(`INSERT INTO users (username,password,name,email,role,active) VALUES (?,?,?,?,?,1)`);
+    const insUser = db.prepare(`INSERT INTO users (username,password,name,email,role,active, organization_id) VALUES (?,?,?,?,?,1, (SELECT id FROM organizations WHERE code='GLV'))`);
     const adminRow = insUser.run("int_admin",  hash("Pass1!"), "Int Admin",  "int_admin@t.com",  "CORPORATE_ADMIN");
     const agentRow = insUser.run("int_agent",  hash("Pass1!"), "Int Agent",  "int_agent@t.com",  "LOGISTICS");
     const cfoRow   = insUser.run("int_cfo",    hash("Pass1!"), "Int CFO",    "int_cfo@t.com",    "CFO");

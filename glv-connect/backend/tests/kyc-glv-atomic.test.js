@@ -889,8 +889,8 @@ describe("GOS-78 · activar un cliente no reasigna la cuenta de portal de otro",
       VALUES ('buyer','Cliente A',?, 'a@cliente.test','QUALIFIED','ACTIVE_CLIENT','MANUAL',1)`)
       .run(codigo).lastInsertRowid;
     db.prepare(`INSERT INTO users
-      (username, password, role, name, email, linked_client_id, active)
-      VALUES (?, 'x', 'CLIENT', 'Cliente A', 'a@cliente.test', ?, 1)`)
+      (username, password, role, name, email, linked_client_id, active, organization_id)
+      VALUES (?, 'x', 'CLIENT', 'Cliente A', 'a@cliente.test', ?, 1, (SELECT id FROM organizations WHERE code='GLV'))`)
       .run(codigo.toLowerCase(), clienteA);
 
     // Cliente B: OTRO expediente, con ese texto en la columna del formulario.

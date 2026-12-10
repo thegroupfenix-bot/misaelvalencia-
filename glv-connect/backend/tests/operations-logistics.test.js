@@ -64,7 +64,7 @@ before(async () => {
   for (const [uname, h, email, role, linked, name] of users) {
     const row = db.prepare("SELECT id FROM users WHERE username=?").get(uname);
     if (!row) {
-      db.prepare(`INSERT INTO users (username, password, name, email, role, linked_client_id, active) VALUES (?,?,?,?,?,?,1)`).run(uname, h, name, email, role, linked);
+      db.prepare(`INSERT INTO users (username, password, name, email, role, linked_client_id, active, organization_id) VALUES (?,?,?,?,?,?,1, (SELECT id FROM organizations WHERE code='GLV'))`).run(uname, h, name, email, role, linked);
     } else {
       db.prepare("UPDATE users SET role=?, linked_client_id=?, active=1 WHERE username=?").run(role, linked, uname);
     }

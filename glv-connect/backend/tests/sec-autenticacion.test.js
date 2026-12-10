@@ -26,16 +26,16 @@ app.use("/auth", authRouter);
 let server, base;
 
 before(async () => {
-  db.prepare(`INSERT OR IGNORE INTO users (username, password, role, name, email, active)
-              VALUES (?,?,?,?,?,1)`)
+  db.prepare(`INSERT OR IGNORE INTO users (username, password, role, name, email, active, organization_id)
+              VALUES (?,?,?,?,?,1, (SELECT id FROM organizations WHERE code='GLV'))`)
     .run("auth_victima", bcrypt.hashSync("ContrasenaReal123", 10), "AGENTE",
          "Victima", "auth_victima@test.local");
   // Muchas cuentas reales distintas: la prueba de temporización hace UN intento
   // fallido contra cada una, muy por debajo del umbral de bloqueo, para medir
   // el camino de bcrypt sin que el bloqueo 429 (respuesta instantánea)
   // contamine la medición.
-  const ins = db.prepare(`INSERT OR IGNORE INTO users (username, password, role, name, email, active)
-                          VALUES (?,?,?,?,?,1)`);
+  const ins = db.prepare(`INSERT OR IGNORE INTO users (username, password, role, name, email, active, organization_id)
+                          VALUES (?,?,?,?,?,1, (SELECT id FROM organizations WHERE code='GLV'))`);
   for (let i = 0; i < 40; i++) {
     ins.run(`auth_real_${i}`, bcrypt.hashSync(`pw-${i}-larga-xx`, 10), "AGENTE",
             `real${i}`, `auth_real_${i}@test.local`);
@@ -158,8 +158,8 @@ test("la contraseña CORRECTA entra de inmediato, con fallos encima", async () =
   const u = "auth_acierto";
   const bcryptReal = require("bcryptjs");
   db.prepare(`INSERT OR IGNORE INTO users
-    (username,password,role,name,email,active,first_login,profile_completed)
-    VALUES (?,?,'AGENTE','A',?,1,0,1)`)
+    (username,password,role,name,email,active,first_login,profile_completed, organization_id)
+    VALUES (?,?,'AGENTE','A',?,1,0,1, (SELECT id FROM organizations WHERE code='GLV'))`)
     .run(u, bcryptReal.hashSync("Correcta1234!", 10), `${u}@test.glv`);
 
   for (let i = 0; i < 3; i++) await login(u, `mal_${i}`);
@@ -175,8 +175,8 @@ test("y el acierto limpia el contador", async () => {
   const u = "auth_limpia";
   const bcryptReal = require("bcryptjs");
   db.prepare(`INSERT OR IGNORE INTO users
-    (username,password,role,name,email,active,first_login,profile_completed)
-    VALUES (?,?,'AGENTE','A',?,1,0,1)`)
+    (username,password,role,name,email,active,first_login,profile_completed, organization_id)
+    VALUES (?,?,'AGENTE','A',?,1,0,1, (SELECT id FROM organizations WHERE code='GLV'))`)
     .run(u, bcryptReal.hashSync("Correcta1234!", 10), `${u}@test.glv`);
 
   for (let i = 0; i < 3; i++) await login(u, `mal_${i}`);

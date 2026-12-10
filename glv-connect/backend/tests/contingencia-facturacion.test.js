@@ -63,8 +63,8 @@ const LINEA = { description: "Urea granular", quantity: 10, uom: "TM",
 
 before(() => new Promise(r => {
   const id = db.prepare(`INSERT INTO users
-    (username,password,role,name,email,active,first_login,profile_completed)
-    VALUES ('fe_cont',?,'SUPER_ADMIN','Contingencia','fe_cont@t.glv',1,0,1)`)
+    (username,password,role,name,email,active,first_login,profile_completed, organization_id)
+    VALUES ('fe_cont',?,'SUPER_ADMIN','Contingencia','fe_cont@t.glv',1,0,1, (SELECT id FROM organizations WHERE code='GLV'))`)
     .run(bcrypt.hashSync("x", 10)).lastInsertRowid;
   ADMIN = jwt.sign({ id, username: "fe_cont", role: "SUPER_ADMIN" },
                    process.env.JWT_SECRET, { expiresIn: "1h" });

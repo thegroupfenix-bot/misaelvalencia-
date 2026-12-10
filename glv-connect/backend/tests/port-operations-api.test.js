@@ -16,8 +16,8 @@ const portOpsRouter = require("../routes/portOps");
 
 // Tres perfiles distintos para comprobar que el eje de acciones manda.
 function seedUser(username, role) {
-  db.prepare(`INSERT OR IGNORE INTO users (username, password, role, name, email, active)
-              VALUES (?,'x',?,?,?,1)`).run(username, role, username, `${username}@test.local`);
+  db.prepare(`INSERT OR IGNORE INTO users (username, password, role, name, email, active, organization_id)
+              VALUES (?,'x',?,?,?,1, (SELECT id FROM organizations WHERE code='GLV'))`).run(username, role, username, `${username}@test.local`);
   return db.prepare("SELECT id FROM users WHERE username = ?").get(username).id;
 }
 const ADMIN_ID  = seedUser("p_admin",  "SUPER_ADMIN");

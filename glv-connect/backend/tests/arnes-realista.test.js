@@ -225,56 +225,43 @@ test("y sí acusa al mismo INSERT cuando NO está en una cadena", () => {
 
 // ─── Y contra la suite entera ───────────────────────────────────────────────
 
-// ─── GOS-167 · La deuda de `users` en los arneses, nombrada por ARCHIVO ─────
+// ─── GOS-168 · La deuda de `users` en los arneses quedó en CERO ─────────────
 //
-// Al registrar `users` en `ORG_SCOPED` —el proyecto que se cerró en GOS-167—
-// esta detectora empezó a cubrir la tabla por primera vez y encontró 47 sitios
-// de siembra sin empresa, repartidos en los 31 archivos de abajo.
+// GOS-167 registró `users` en `ORG_SCOPED`, esta detectora la cubrió por
+// primera vez y encontró 48 sitios de siembra sin empresa en 32 archivos. La
+// lista `USERS_PENDIENTES` los nombró uno por uno, por ARCHIVO, con la regla de
+// que solo podía encoger.
 //
-// NO LOS ARREGLO EN EL MISMO COMMIT, y el motivo es de tamaño y no de criterio:
-// son 47 ediciones en 31 archivos, cada una necesitando la empresa correcta
-// para su caso, y mezclarlas con el registro de la tabla haría un commit que
-// nadie puede revisar. En GOS-166 arreglé cuatro de estos archivos y cada uno
-// pidió entender qué empresa esperaba su prueba.
+// Encogió a cero en el ciclo siguiente, así que la lista se va entera: una
+// lista vacía es un sitio donde alguien vuelve a escribir un nombre «mientras
+// arregla algo», y entonces la deuda renace sin discusión. Lo que queda es la
+// regla sin excepciones.
 //
-// POR QUÉ LA LISTA ES POR ARCHIVO Y NO POR LÍNEA: un número de línea se mueve
-// con cualquier edición, y entonces la lista deja de proteger sin que nada
-// avise. Por archivo es estable y sigue siendo un trinquete: un archivo NUEVO
-// que siembre un usuario sin empresa se pone rojo.
+// CÓMO SE HICIERON LOS 48, Y POR QUÉ ASÍ
 //
-// Y LA LISTA SOLO PUEDE ENCOGER: hay una prueba abajo que falla si un archivo
-// de esta lista ya dejó de sembrar sin empresa, para que arreglar uno obligue a
-// sacarlo y la deuda no se quede inflada pareciendo trabajo pendiente.
-const USERS_PENDIENTES = [
-  "cargo-intelligence.test.js", "client-portal-access.test.js",
-  "commercial-engine.test.js", "commercial-workspace.test.js",
-  "condiciones-comerciales.test.js", "contingencia-facturacion.test.js",
-  "cotizacion-moneda.test.js", "cotizacion.test.js",
-  "einvoicing-integridad.test.js", "email-invitation.test.js",
-  "entity-create.test.js", "integration-cross-module.test.js",
-  // GOS-167 · Estos dos los había perdido mi primera lista, y el motivo vale:
-  // extraje los nombres con `[a-z-]+\.test\.js`, que no acepta DÍGITOS, así que
-  // de `registro-clientes-e2e.test.js` capturé «e.test.js» —un archivo que no
-  // existe— y `phase0.test.js` desapareció entero. La lista tenía una entrada
-  // falsa y le faltaban dos reales. Lo delató la prueba de que la lista solo
-  // puede encoger, que marcó «e.test.js» como sobrante.
-  "phase0.test.js", "registro-clientes-e2e.test.js",
-  "inventario-de-una-empresa.test.js", "kyc-bridge-auth.test.js",
-  "kyc-glv-atomic.test.js", "management-core.test.js",
-  "matriz-precios-validacion.test.js", "meat-export.test.js",
-  "operations-logistics.test.js", "patch-sin-validar.test.js",
-  "port-operations-api.test.js", "precios-visibilidad.test.js",
-  "proveedor-ente-aparte.test.js", "registration.test.js",
-  "sec-autenticacion.test.js", "sst-aislamiento.test.js",
-  "suppliers-intake.test.js", "validation-preprod.test.js",
-  "vessel-charter.test.js", "visual-evidence.test.js",
-];
-
-const esDeudaDeUsers = (f) =>
-  f.tabla === "users" && USERS_PENDIENTES.includes(f.archivo);
+// La empresa se puso como SUBCONSULTA en el propio SQL
+// —`(SELECT id FROM organizations WHERE code='GLV')`— y no como parámetro. Eso
+// deja los argumentos de cada `.run(...)` intactos: una transformación que
+// tuviera que contar marcadores de posición y reordenar argumentos se equivoca
+// en silencio, y aquí eran 48 sitios con formas distintas.
+//
+// Dos arneses siembran un usuario SIN empresa a propósito —miden que el sistema
+// falle cerrado ante un usuario mal configurado—. Esos declaran la columna en
+// NULO en vez de omitirla: la fila es la misma, pero una lo dice y la otra
+// parece un olvido.
+//
+// Y SEIS AFIRMACIONES QUE HABÍA QUE CORREGIR, NO AFLOJAR
+//
+// Con el usuario bien configurado, nueve pruebas se pusieron rojas porque
+// esperaban `DSP-2026-00001` y el código real es `DSP-GLV-2026-00001`: la serie
+// es POR EMPRESA desde GOS-126. Esas pruebas habían fijado como formato del
+// sistema lo que en realidad era el formato de un usuario sin empresa. Las
+// expresiones ahora EXIGEN el segmento de la empresa, así que si un consecutivo
+// volviera a salir sin él —numerando sin saber de quién es el documento— se
+// ponen rojas.
 
 test("ningún arnés siembra una tabla acotada sin su empresa", () => {
-  const fugas = siembrasSinEmpresa().filter(f => !esDeudaDeUsers(f));
+  const fugas = siembrasSinEmpresa();
   const detalle = fugas.map(f => `  ${f.archivo}:${f.linea}  ${f.tabla}`).join("\n");
 
   assert.deepEqual(fugas, [],
@@ -296,23 +283,4 @@ test("una siembra normal con SQL entre comillas dobles NO se excusa", () => {
   const normal = SQL('    "INSERT_INTO ct_dispatches (dispatch_code,state) VALUES (?,?)")');
   assert.equal(dentroDeUnaCadena(normal, normal.indexOf("INSERT")), false,
     "excusó un sembrador normal por tener el SQL entre comillas");
-});
-
-test("la deuda de `users` en los arneses solo puede ENCOGER", () => {
-  // Si un archivo de `USERS_PENDIENTES` ya no siembra usuarios sin empresa,
-  // sobra en la lista y hay que sacarlo. Sin esta prueba la deuda se queda
-  // inflada: parece trabajo pendiente que en realidad ya se hizo, y entonces
-  // nadie sabe cuánto falta de verdad.
-  //
-  // Es la misma corrección que este sistema ya le hizo a cuatro trinquetes: un
-  // techo que no baja cuando el trabajo avanza deja de medir el trabajo.
-  const siembran = new Set(
-    siembrasSinEmpresa().filter(f => f.tabla === "users").map(f => f.archivo));
-  const sobran = USERS_PENDIENTES.filter(f => !siembran.has(f));
-
-  assert.deepEqual(sobran, [],
-    `${sobran.length} archivo(s) de USERS_PENDIENTES ya NO siembran usuarios ` +
-    `sin empresa. Sáquelos de la lista en este archivo: una deuda que no baja ` +
-    `cuando el trabajo avanza deja de medir el trabajo.\n\n` +
-    `Sobran:\n  ${sobran.join("\n  ")}`);
 });

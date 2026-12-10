@@ -796,8 +796,8 @@ test("el grado del lote se guarda con su escala", () => {
 // fijan el bloqueo real.
 
 test("quien carga el certificado no libera el mismo lote", () => {
-  const u = db.prepare(`INSERT INTO users (username,password,role,name,email,active)
-    VALUES ('sod_ana','x','COMPLIANCE','Ana','ana@t.local',1)`).run().lastInsertRowid;
+  const u = db.prepare(`INSERT INTO users (username,password,role,name,email,active, organization_id)
+    VALUES ('sod_ana','x','COMPLIANCE','Ana','ana@t.local',1, (SELECT id FROM organizations WHERE code='GLV'))`).run().lastInsertRowid;
 
   me.recordCertificate({ lotCode: "SOD-1", scheme: "HALAL", bodyCode: "CIRA",
     certificateNumber: "H-SOD1", validUntil: FUTURO, userId: u });
@@ -810,8 +810,8 @@ test("quien carga el certificado no libera el mismo lote", () => {
 });
 
 test("otra persona sí puede liberar ese lote", () => {
-  const otro = db.prepare(`INSERT INTO users (username,password,role,name,email,active)
-    VALUES ('sod_beto','x','DIRECTOR','Beto','beto@t.local',1)`).run().lastInsertRowid;
+  const otro = db.prepare(`INSERT INTO users (username,password,role,name,email,active, organization_id)
+    VALUES ('sod_beto','x','DIRECTOR','Beto','beto@t.local',1, (SELECT id FROM organizations WHERE code='GLV'))`).run().lastInsertRowid;
 
   assert.equal(me.selfReleaseCheck({ lotCode: "SOD-1", userId: otro,
                                      userRole: "DIRECTOR" }).ok, true);
@@ -834,8 +834,8 @@ test("un lote sin certificados propios no bloquea", () => {
 test("el super usuario puede, pero queda señalado", () => {
   // Concentra todo por definición del rol. Se le permite y se marca: un
   // permiso que no deja rastro es indistinguible de un control que no existe.
-  const u = db.prepare(`INSERT INTO users (username,password,role,name,email,active)
-    VALUES ('sod_super','x','SUPER_ADMIN','Super','sup@t.local',1)`).run().lastInsertRowid;
+  const u = db.prepare(`INSERT INTO users (username,password,role,name,email,active, organization_id)
+    VALUES ('sod_super','x','SUPER_ADMIN','Super','sup@t.local',1, (SELECT id FROM organizations WHERE code='GLV'))`).run().lastInsertRowid;
 
   me.recordCertificate({ lotCode: "SOD-2", scheme: "HALAL", bodyCode: "CIRA",
     certificateNumber: "H-SOD2", validUntil: FUTURO, userId: u });
