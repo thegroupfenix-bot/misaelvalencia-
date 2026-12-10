@@ -25,6 +25,7 @@ import { Tarifas } from "./Tarifas.jsx";
 import { Autoridad } from "./Autoridad.jsx";
 import { Ganaderia } from "./Ganaderia.jsx";
 import { TorreDeControl } from "./TorreDeControl.jsx";
+import { ExportacionCarne } from "./ExportacionCarne.jsx";
 import { Credenciales } from "./Credenciales.jsx";
 // GOS-58 · Las auditorías aparecían solo como un número en la tira de cifras,
 // sin forma de abrir ninguna ni de responder su lista de verificación.
@@ -391,6 +392,17 @@ export function MeatExportPanel() {
           />
         </div>
       </Card>
+
+      {/* GOS-172 · Lo que este panel no podía hacer: VERIFICAR, CARGAR Y LIBERAR.
+          Leía el catálogo, los requisitos por destino y el estado de las
+          plantas. Los tres endpoints que deciden si el contenedor sale no
+          tenían pantalla: cargar el certificado del lote, verificar el embarque
+          y liberarlo.
+          La liberación contesta «no» por DOS razones distintas —falta un papel,
+          o lo certificó quien quiere liberarlo—, y la pantalla las separa:
+          confundirlas manda a buscar un papel cuando lo que hace falta es otra
+          persona. */}
+      <ExportacionCarne />
     </PanelShell>
   );
 }

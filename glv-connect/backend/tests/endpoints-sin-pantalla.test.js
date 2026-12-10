@@ -106,7 +106,12 @@ const FRONT = path.join(RAIZ, "..", "frontend", "src");
 // Con la lista por nombre, cerrar uno y abrir otro SE VE: el que se cerró sobra
 // y el nuevo falta.
 //
-// Bajó de 30 a 27 al construir la pantalla de la TORRE DE CONTROL (GOS-171),
+// Bajó de 27 a 24 al construir la pantalla de EXPORTACIÓN DE CARNE (GOS-172),
+// que cubrió tres: cargar el certificado del lote, verificar el embarque y
+// liberarlo. La liberación contesta «no» por DOS razones distintas —falta un
+// papel, o lo certificó quien quiere liberarlo— y la pantalla las separa.
+//
+// Antes bajó de 30 a 27 al construir la pantalla de la TORRE DE CONTROL (GOS-171),
 // que cubrió tres: el flete contra el mínimo oficial —sin el cual el registro
 // no expide manifiesto—, el plazo legal de una novedad, y encolar el reporte
 // al RNDC. Dos de los tres contestan con código de error cuando la respuesta
@@ -154,9 +159,6 @@ const SIN_PANTALLA = [
   "POST /governance/integrations",
   "POST /governance/sweep",
   "POST /management/versions/:id/approve",
-  "POST /meat-export/certificates",
-  "POST /meat-export/evaluate",
-  "POST /meat-export/release",
   "POST /media/product-profiles/:productCode",
   "POST /operation-terms",
   "POST /purchase-support/preview",
