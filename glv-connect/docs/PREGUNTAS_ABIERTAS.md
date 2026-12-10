@@ -36,9 +36,29 @@ comportamiento razonado, así que ninguno me bloquea.
 | 9 | **¿Una factura de total cero debe declararse como muestra?** | E3 | entra y lo dice en el documento |
 | 10 | **Los cuatro numerales de la declaración de cambio** | D2 | valida los que usted ya confirmó |
 | 11 | **En una firma asistida de un permiso de alturas, ¿quién debe tener el cargo verificado?** | nueva, GOS-158 | se exige al que opera el dispositivo |
+| 12 | **Si una empresa del grupo no tiene a nadie en el cargo que debe recibir un aviso, ¿a quién le llega?** | nueva, GOS-164 | le llega a alguien de otra empresa |
 
 Las que llevan «reexplicada» son las dos que usted dijo no entender. La culpa
 era del enunciado, no suya: estaban escritas con vocabulario de permisos.
+
+### Sobre la 12, que apareció cerrando una fuga
+
+Seis consultas del sistema buscan personas **por cargo** para avisarles:
+cumplimiento cuando se registra un proveedor, dirección comercial cuando entra
+una cotización, y así.
+
+Esas consultas **no miran la empresa**. Hoy eso significa que si la empresa de
+Miami no tiene a nadie en cumplimiento, el aviso le llega al de Colombia.
+
+Acotarlas tiene un costo claro: el aviso **no le llegaría a nadie**, y un aviso
+que cae en el vacío es peor que no tenerlo, porque alguien cree que se envió.
+Este sistema ya tomó esa decisión en otro sitio —cuando un área no tiene jefe,
+el aviso va a dirección en lugar de perderse—, pero entre empresas es distinto y
+no lo decido yo.
+
+Las tres salidas: le llega a quien tenga el cargo en **cualquier** empresa del
+grupo (lo de hoy); le llega a **dirección** de su propia empresa; o **no se
+puede** registrar hasta que la empresa tenga a alguien en ese cargo.
 
 ### Sobre la 11, que es nueva y chica pero conviene que la vea
 

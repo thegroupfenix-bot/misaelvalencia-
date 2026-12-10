@@ -1953,3 +1953,50 @@ dueña la sigue viendo —con el JOIN de GOS-161 habría desaparecido para todos
 `exit_passes` entró junto con ella aunque no tenía fuga: es la hija hermana de
 la misma visita y con la misma forma, y dejar una con columna y la otra sin ella
 es la media regla que este sistema ya pagó muchas veces.
+
+---
+
+## GOS-164 · `users` no está en el registro de alcance, y es la tabla base
+
+### El hallazgo, medido
+
+`users` **tiene** `organization_id` y **no está** en `ORG_SCOPED`. La detectora
+estricta solo examina las tablas del registro, así que la tabla de la que sale
+la empresa de todos los demás era la única que nadie vigilaba.
+
+| | |
+|---|---|
+| Consultas que tocan `users` | **143** |
+| Por JOIN (traen el nombre de alguien) | 51 |
+| Directas | 92 |
+| Directas **sin alcance** | **76** |
+
+### Lo que se cerró ahora
+
+La **enumeración**, que es donde el directorio se filtra de verdad:
+
+- `GET /users` devolvía nombre, usuario, cargo y **correo** de la gente de las
+  tres empresas. Acotado.
+- `PATCH /users/:id/active` desactivaba a alguien de otra empresa y contestaba
+  `{ok:true}`. Acotado, con 404 y no 403.
+- `GET /suppliers` entregaba el listado completo a un usuario sin empresa,
+  porque el `1=1` de `filtroDeActor` —correcto para una llamada sin actor— es un
+  hueco cuando el actor existe y está mal configurado. Guarda puesta.
+
+### Lo que NO se hizo, y por qué
+
+Registrar `users` en `ORG_SCOPED` pondría roja la detectora en esas 76
+consultas. La mayoría son legítimas: buscar a UNA persona por su id para poner
+su nombre en una firma, comprobar una contraseña, leer el cargo de quien
+aprueba. Revisarlas una por una es un proyecto con su propia medición, y el
+patrón de esta sesión dice que de cada ocho revisadas salen una o dos fugas
+reales.
+
+**Mientras no esté registrada, ninguna detectora vigila la tabla base del
+modelo de alcance.** Eso es lo que hace falta escribir acá.
+
+### Y una decisión del dueño que apareció en el camino
+
+Seis consultas buscan personas **por cargo** para avisarles, sin mirar la
+empresa. Acotarlas significa que si una empresa no tiene a nadie en ese cargo,
+el aviso no le llega a nadie. Está en `docs/PREGUNTAS_ABIERTAS.md` como la 12.

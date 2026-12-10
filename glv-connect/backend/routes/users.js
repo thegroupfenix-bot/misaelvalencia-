@@ -2,6 +2,7 @@ const express = require("express");
 const db = require("../db/database");
 const { bitacora } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
 const au = require("../services/authority");
+const tenant = require("../services/tenantScope");
 const { authenticate } = require("../middleware/auth");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 const { requireLevel } = require("../middleware/rbac");
@@ -31,12 +32,66 @@ const router = express.Router();
 // respuestas son defendibles y no la decido yo. Mientras no haya respuesta,
 // queda donde estaba.
 const verListaUsuarios = requirePermOrLevel("usuarios", "VER", 75);
+
+// ─── GOS-164 · El filtro de empresa de este router ──────────────────────────
+//
+// MISMA FORMA que en `routes/sst.js` y `routes/portOps.js`, y no una cuarta:
+// `filtro(req, alias) -> { sql, params }`, derivado de `tenant.filterFor`.
+// Escribir la condición a mano acá sería la copia número cuatro de lo que
+// `services/tenantScope.js` existe para armar.
+const filtro = (req, alias = "") => {
+  const f = tenant.filterFor(req.user, alias ? { alias } : {});
+  return { sql: f.sql || "1=1", params: f.args || [] };
+};
+
+// ─── GOS-164 · Y la guarda que va ANTES del filtro ──────────────────────────
+//
+// El `|| "1=1"` de arriba es la convención del sistema y está razonada en
+// `tenantScope.filtroDeActor`: ante una llamada SIN actor no se devuelve vacío,
+// porque eso convertiría un defecto de llamada en datos desaparecidos.
+//
+// Pero acá el actor EXISTE y está mal configurado —un usuario con
+// `organization_id` nulo—, y para ese caso `scope()` contesta
+// USUARIO_SIN_ORGANIZACION a propósito. Sin esta guarda, el `1=1` lo dejaba
+// viendo el directorio completo de las tres empresas: lo medí.
+//
+// Los routers vecinos —`sst.js`, `portOps.js`— resuelven el alcance primero y
+// contestan 403. Acá se hace igual, en vez de inventar un cuarto
+// comportamiento para el mismo caso.
+function alcance(req, res) {
+  const a = tenant.scope(req.user);
+  if (!a.ok) {
+    res.status(403).json({ ok: false, error: a.error, detail: a.detail });
+    return null;
+  }
+  return a;
+}
 router.use(authenticate);
 
 router.get("/", verListaUsuarios, (req, res) => {
-  const rows = db
-    .prepare("SELECT id, username, role, name, email, active, created_at FROM users ORDER BY role, username")
-    .all();
+  // ─── GOS-164 · EL DIRECTORIO ES EL ORGANIGRAMA, Y SE ACOTA ───────────────
+  //
+  // Esta consulta no tenía filtro: cualquiera con la puerta del módulo veía el
+  // nombre, el usuario, el cargo y el CORREO de toda la gente de las tres
+  // empresas del grupo.
+  //
+  // No lo decido yo: este sistema ya tomó la decisión y la escribió. Cuando se
+  // acotó `GET /authority/delegations` en GOS-84, el motivo quedó dicho —
+  // devolver las delegaciones de todas las empresas era mostrar «el organigrama
+  // de las otras empresas del grupo y quién está de turno en cada una»—. El
+  // directorio es ese mismo organigrama, sin intermediarios.
+  //
+  // POR QUÉ NINGUNA DETECTORA LO VIO: `users` tiene la columna y NO está
+  // registrada en `ORG_SCOPED`, así que la detectora estricta —que solo mira
+  // las tablas del registro— nunca examinó la tabla de la que sale la empresa
+  // de todos los demás. Registrarla pondría rojas 76 consultas directas de las
+  // 143 que la tocan, la mayoría legítimas (buscar a UNA persona por su id), y
+  // eso es un proyecto con su propia medición. Está en la cola, medido.
+  if (!alcance(req, res)) return;
+  const f = filtro(req);
+  const rows = db.prepare(
+    `SELECT id, username, role, name, email, active, created_at FROM users
+      WHERE ${f.sql} ORDER BY role, username`).all(...f.params);
   res.json(rows);
 });
 
@@ -44,11 +99,23 @@ router.patch("/:id/active", requireLevel(75), (req, res) => {
   const { active } = req.body;
   if (active === undefined) return res.status(400).json({ error: "active requerido" });
 
+  // GOS-164 · Acotado también. Si el directorio se acota y la ACCIÓN sobre una
+  // persona no, lo único que se logró es que haya que adivinar el id: medí que
+  // una empresa desactivaba a alguien de otra y la respuesta era `{ok:true}`.
+  //
+  // 404 y no 403: el mismo mensaje que para un id que no existe, porque un
+  // error distinto confirmaría que esa persona existe en otra empresa.
+  if (!alcance(req, res)) return;
+  const fT = filtro(req);
   const target = db.prepare(
-    "SELECT id, username, name, department FROM users WHERE id = ?").get(req.params.id);
+    `SELECT id, username, name, department FROM users
+      WHERE id = ? AND ${fT.sql}`).get(req.params.id, ...fT.params);
   if (!target) return res.status(404).json({ error: "Usuario no encontrado" });
 
-  db.prepare("UPDATE users SET active = ? WHERE id = ?").run(active ? 1 : 0, req.params.id);
+  // ALCANCE COMPROBADO ARRIBA: `target.id` salió de la consulta acotada de
+  // arriba. Se usa `target.id` y no `req.params.id` a propósito: el id crudo de
+  // la petición no volvería a pasar por ninguna comprobación.
+  db.prepare("UPDATE users SET active = ? WHERE id = ?").run(active ? 1 : 0, target.id);
 
   const action = active ? `user_activated:${target.username}` : `user_deactivated:${target.username}`;
   bitacora(req, { action: action, username: req.user.username, ip: req.ip });

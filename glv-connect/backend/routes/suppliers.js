@@ -148,8 +148,34 @@ function filtro(req, alias = "") {
   return { sql: f.sql || "1=1", params: f.args || [] };
 }
 
+// ─── GOS-164 · La guarda que va ANTES del filtro ────────────────────────────
+//
+// El `1=1` de arriba es la convención del sistema y está razonada en
+// `tenantScope.filtroDeActor`: ante una llamada SIN actor no se devuelve vacío,
+// porque eso convertiría un defecto de llamada en datos desaparecidos.
+//
+// Pero cuando el actor EXISTE y está mal configurado —un usuario con
+// `organization_id` nulo, que `scope()` llama USUARIO_SIN_ORGANIZACION— el
+// `1=1` lo dejaba ver el listado de proveedores de las TRES empresas. Lo medí:
+// el comentario de abajo decía «acotado por empresa» y para ese usuario no lo
+// estaba.
+//
+// Es la misma guarda que `sst.js` y `portOps.js` ya tenían. De cuatro routers
+// que mi grep señaló como sospechosos, la prueba de conducta mostró que solo
+// este lo era: un grep de «¿aparece la palabra?» no prueba que la guarda corra
+// en el manejador que importa.
+function alcance(req, res) {
+  const a = tenant.scope(req.user);
+  if (!a.ok) {
+    res.status(403).json({ ok: false, error: a.error, detail: a.detail });
+    return null;
+  }
+  return a;
+}
+
 // ─── GET /suppliers — el listado, acotado por empresa ──────────────────────
 router.get("/", authenticate, verProv, guard((req, res) => {
+  if (!alcance(req, res)) return;
   const f = filtro(req);
   const where = [f.sql];
   const args = [...f.params];
