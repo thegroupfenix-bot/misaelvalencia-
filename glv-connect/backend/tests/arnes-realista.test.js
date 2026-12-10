@@ -127,6 +127,45 @@ function ponenLaEmpresa(codigo, indice) {
     new RegExp(`(?:const|let|var)\\s+${v}\\s*=[^;]*organization_id`).test(arriba));
 }
 
+// ─── GOS-204 · UNA EXPRESIÓN REGULAR NO ES UNA SIEMBRA ──────────────────────
+//
+// `documento-al-dia.test.js` comprueba que el sistema tiene orden de compra
+// así:
+//
+//   existe: () => /INSERT INTO purchase_orders/.test(leer("routes/procurement.js"))
+//
+// Eso no siembra nada: es una detectora preguntando si el CÓDIGO tiene ese
+// INSERT. Al registrar `purchase_orders` como tabla acotada, este barrido la
+// acusó de sembrar sin empresa.
+//
+// `dentroDeUnaCadena` no la cubre porque una expresión regular no es una
+// cadena. Así que se agrega el caso con la MISMA disciplina que el otro: la
+// regla es estrecha —el INSERT tiene que estar entre las dos barras de un
+// literal de expresión regular, EN LA MISMA LÍNEA, con la barra de apertura en
+// una posición donde una expresión regular puede empezar y la de cierre
+// seguida de banderas o de `.test`/`.exec`— porque una regla ancha excusaría
+// una siembra de verdad que tenga una barra en algún valor.
+//
+// Hay prueba de la exención EN LAS DOS DIRECCIONES: que esta forma no se
+// cuente, y que una siembra auténtica en la misma línea sí.
+function dentroDeUnaExpresionRegular(codigo, indice) {
+  const inicioLinea = codigo.lastIndexOf("\n", indice) + 1;
+  let finLinea = codigo.indexOf("\n", indice);
+  if (finLinea === -1) finLinea = codigo.length;
+  const linea = codigo.slice(inicioLinea, finLinea);
+  const pos = indice - inicioLinea;
+
+  // Los tramos de la línea que son literales de expresión regular.
+  const re = /(^|[(=,:!&|?\s])\/((?:[^\/\\\n]|\\.)+)\/([gimsuy]*)(?=\s*[.,);\]]|\s*$)/g;
+  let m;
+  while ((m = re.exec(linea))) {
+    const desde = m.index + m[1].length;
+    const hasta = desde + 1 + m[2].length + 1 + m[3].length;
+    if (pos > desde && pos < hasta) return true;
+  }
+  return false;
+}
+
 function siembrasSinEmpresa() {
   const fugas = [];
   for (const f of fs.readdirSync(PRUEBAS).filter(x => x.endsWith(".test.js"))) {
@@ -138,6 +177,7 @@ function siembrasSinEmpresa() {
       if (!ts.ORG_SCOPED.has(tabla)) continue;
       if (dentroDeAssertThrows(codigo, m.index)) continue;
       if (dentroDeUnaCadena(codigo, m.index)) continue;
+      if (dentroDeUnaExpresionRegular(codigo, m.index)) continue;
 
       const nl = codigo.slice(0, m.index).split("\n").length - 1;
       if (ponenLaEmpresa(codigo, m.index)) continue;
@@ -165,6 +205,30 @@ function siembrasSinEmpresa() {
 const SQL = (t) => t.replace("INSERT_INTO", "INSERT INTO");
 
 // ─── El detector se comprueba contra los defectos reales ────────────────────
+
+// GOS-204 · La exención de la expresión regular, medida EN LAS DOS
+// DIRECCIONES. Sin esto, la exención es una afirmación sin prueba — y una
+// exención que nadie comprueba es por donde un detector deja de detectar.
+test("una expresión regular que BUSCA un INSERT no cuenta como siembra, y una " +
+     "siembra de verdad en la misma línea sí", () => {
+  // La forma legítima: una detectora preguntando si el código tiene el INSERT.
+  const comoDetectora =
+    '  existe: () => /INSERT INTO purchase_orders/.test(leer("routes/x.js"))';
+  const i1 = comoDetectora.indexOf("INSERT");
+  assert.equal(dentroDeUnaExpresionRegular(comoDetectora, i1), true,
+    "entre las dos barras de un literal de expresión regular");
+
+  // Y la forma que NO se puede excusar: una siembra de verdad, en una línea
+  // que además tiene una barra en un valor —una fecha— que podría confundirse
+  // con el comienzo de una expresión regular.
+  const siembraDeVerdad =
+    '  db.prepare(SQL("INSERT_INTO purchase_orders (code,expected_date) VALUES (?,?)")).run("OC-1", "2026/01/15");'
+      .replace("INSERT_INTO", "INSERT INTO");
+  const i2 = siembraDeVerdad.indexOf("INSERT");
+  assert.equal(dentroDeUnaExpresionRegular(siembraDeVerdad, i2), false,
+    "una siembra con una barra en un valor NO es una expresión regular, y " +
+    "excusarla dejaría pasar la siembra que este detector existe para cazar");
+});
 
 test("reconoce la siembra sin empresa, tal como estaba escrita", () => {
   // La forma exacta que tenían los cuatro arneses de `func-coherencia`.

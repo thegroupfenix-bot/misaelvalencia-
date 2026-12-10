@@ -52,8 +52,24 @@ router.get("/executive",verEjec,(req,res)=>{
   const fi = filtro(req, "i"), fw = filtro(req, "w"), fm = filtro(req, "m");
   const scalar=(sql,...args)=>db.prepare(sql).get(...args)?.value || 0;
   const openAlerts=scalar("SELECT COUNT(*) value FROM operational_alerts WHERE status='open'");
-  const pendingRequests=scalar("SELECT COUNT(*) value FROM purchase_requests WHERE status IN ('draft','submitted')");
-  const pendingOrders=scalar("SELECT COUNT(*) value FROM purchase_orders WHERE status IN ('issued','partially_received')");
+  // ─── GOS-204 · TRES CIFRAS QUE IGNORABAN EL FILTRO DE ESTE MISMO TABLERO ─
+  //
+  // El informe calcula `filtro(req)` arriba y lo usa para el inventario, y
+  // estas dos cifras no lo usaban: el tablero de una empresa del grupo contaba
+  // las solicitudes y las órdenes de compra de las otras dos. No es un dato
+  // faltante, es una cifra equivocada presentada como la suya, y sobre ella se
+  // decide.
+  //
+  // La de alertas operativas NO se acota, y es a propósito: `operational_alerts`
+  // cuelga de `tasks`, que no tiene columna de empresa. Que un supervisor vea
+  // las tareas de las tres es el comportamiento declarado mientras el dueño
+  // conteste la PREGUNTA 15. Acotarla acá decidiría esa pregunta por él, en una
+  // cifra de un tablero y sin decirlo.
+  const fr = filtro(req, "r"), fo = filtro(req, "o");
+  const pendingRequests=scalar(`SELECT COUNT(*) value FROM purchase_requests r
+    WHERE r.status IN ('draft','submitted') AND ${fr.sql}`, ...fr.params);
+  const pendingOrders=scalar(`SELECT COUNT(*) value FROM purchase_orders o
+    WHERE o.status IN ('issued','partially_received') AND ${fo.sql}`, ...fo.params);
   const lowStock=scalar(`SELECT COUNT(*) value FROM (
     SELECT i.id,w.id,COALESCE(SUM(CASE WHEN m.movement_type IN ('receipt','transfer_in','adjustment_in') THEN m.quantity WHEN m.movement_type IN ('issue','transfer_out','adjustment_out') THEN -m.quantity ELSE 0 END),0) physical
     FROM inventory_items i CROSS JOIN warehouses w LEFT JOIN inventory_movements m ON m.item_id=i.id AND m.warehouse_id=w.id AND ${fm.sql}
@@ -114,10 +130,15 @@ router.get("/executive",verEjec,(req,res)=>{
   const inventoryValue = M.roundAggregate(M.toDecimal(M.sumRates(
     movimientosInv.map(valorDeMovimiento), monedaInventario, ESCALA_PRODUCTO)),
     monedaInventario);
+  // GOS-204 · Ésta era la peor de las tres: no es una cifra, es la LISTA, con
+  // el código de la orden, la fecha y el NOMBRE DEL PROVEEDOR de las órdenes
+  // vencidas de las otras empresas del grupo.
+  const fov = filtro(req, "o");
   const overdueOrders=db.prepare(`SELECT o.id,o.code,o.supplier_name,o.expected_date,o.status,
     CAST(julianday('now')-julianday(o.expected_date) AS INTEGER) late_days
     FROM purchase_orders o WHERE o.expected_date IS NOT NULL AND date(o.expected_date)<date('now')
-    AND o.status IN ('issued','partially_received') ORDER BY o.expected_date LIMIT 50`).all();
+    AND o.status IN ('issued','partially_received') AND ${fov.sql}
+    ORDER BY o.expected_date LIMIT 50`).all(...fov.params);
   // Igual por bodega: la agrupación pasa a memoria porque la SUMA tenía que
   // salir de SQL. Reusa los movimientos ya leídos y la misma función de signo,
   // en vez de repetir el CASE por tercera vez.

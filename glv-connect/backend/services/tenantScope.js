@@ -82,6 +82,14 @@ const ORG_SCOPED = new Set([
   // depender de que una guarda siga estando cerca. Ahora las tres derivan su
   // filtro al lado y dicen si no cambiaron nada.
   "fx_declarations",
+  // GOS-204 · `purchase_orders` y `purchase_requests`. Acá SÍ había defecto, y
+  // distinto a los tres ciclos anteriores: el tablero ejecutivo calculaba su
+  // filtro de empresa, lo usaba para el inventario, y tres de sus cifras lo
+  // ignoraban. Las dos de conteo daban un número de otra empresa presentado
+  // como el suyo —y sobre eso se decide—; la tercera era la LISTA de órdenes
+  // vencidas con el NOMBRE DEL PROVEEDOR de las otras dos empresas del grupo.
+  "purchase_orders",
+  "purchase_requests",
   // GOS-39 · `dsc_documents` nace con su propia columna de organización, así
   // que es alcance de primera clase y no deuda heredada.
   //

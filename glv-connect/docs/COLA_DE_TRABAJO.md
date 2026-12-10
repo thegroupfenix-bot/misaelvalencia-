@@ -3975,3 +3975,68 @@ su rojo.** Un rojo por una excepción no dice nada sobre el alcance.
 `purchase_orders`, `rt_certificates`, `doc_issuances`. El patrón se mantiene en
 cuatro de cuatro: **las tablas estaban acotadas a mano y lo que faltaba era que
 algo lo vigilara**, con una o varias consultas salvándose por el vecindario.
+
+---
+
+## GOS-204 · El tablero ejecutivo sumaba las compras de las otras empresas
+
+Las dos últimas con peso de dinero de la lista de 31. **Y acá sí había
+defecto**, por primera vez en cuatro ciclos.
+
+El informe ejecutivo calcula su filtro de empresa, lo usa para el inventario, y
+**tres de sus cifras lo ignoraban**:
+
+- **las solicitudes de compra pendientes** y **las órdenes de compra
+  pendientes**: cifras de otras empresas presentadas como las suyas. No es un
+  dato faltante, es un número equivocado, y sobre él se decide;
+- **la lista de órdenes vencidas**, que es la peor: traía el código de la orden,
+  la fecha y el **nombre del proveedor** de las órdenes vencidas de las otras dos
+  empresas del grupo.
+
+Las tres acotadas, con prueba de conducta en las dos direcciones y las dos tablas
+registradas en el detector. La prueba afirma además que **una orden propia sí
+mueve la cifra**: sin eso, pasaría igual con un tablero que devuelve siempre el
+mismo número.
+
+### Lo que NO se acotó, y es decisión suya
+
+La cifra de **alertas operativas** cuelga de `tasks`, que **no tiene columna de
+empresa**. Que un supervisor vea las tareas de las tres es el comportamiento
+declarado mientras usted contesta la **pregunta 15**. Acotarla acá habría
+decidido esa pregunta por usted, en una cifra de un tablero y sin decirlo.
+
+### Dos defectos míos, y uno es de una detectora
+
+**Un falso positivo que yo creé.** Al registrar `purchase_orders`, el barrido de
+arneses acusó de «sembrar sin empresa» a esta línea:
+
+```js
+existe: () => /INSERT INTO purchase_orders/.test(leer("routes/procurement.js"))
+```
+
+Eso no siembra nada: es una detectora preguntando si el código tiene ese INSERT.
+El barrido ya excusaba el INSERT dentro de una **cadena**, pero una expresión
+regular no es una cadena. Lo acoté con la misma disciplina que el caso anterior
+—la regla es estrecha a propósito, porque una ancha excusaría una siembra de
+verdad que tenga una barra en algún valor— y **la exención quedó con prueba en
+las dos direcciones**: que esa forma no cuente, y que una siembra auténtica con
+una fecha `2026/01/15` en la misma línea sí.
+
+**Y cinco nombres de campo o requisitos de columna escritos de memoria en esta
+prueba**: `title` es obligatorio en la solicitud, las cifras viven bajo `kpis` y
+se llaman `pending_purchase_orders`… Mi primera versión las buscaba en la raíz
+con dos nombres inventados: los dos daban `undefined`, y sin la afirmación de
+tipo que puse al lado, las comparaciones habrían sido `undefined === undefined`
+—verdes y sin medir nada—.
+
+También tropecé con algo que ya me había pasado en esta sesión: el informe
+reventaba con un 500 en mi arnés porque `operational_alerts` **la crea el
+enrutador de gobernanza al cargarse**, y mi prueba no lo cargaba. El 500 no tenía
+nada que ver con el alcance.
+
+### Cierre de la lista de 31
+
+Quedan `rt_certificates` y `doc_issuances`, las dos sin peso de dinero. El
+balance de los cuatro ciclos: **tres tablas estaban bien y una no**, y la que no
+lo estaba no era un camino de escritura sino un **tablero** — el sitio donde una
+cifra equivocada se lee como un hecho.
