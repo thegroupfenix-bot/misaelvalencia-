@@ -24,6 +24,7 @@ import { Sst } from "./Sst.jsx";
 import { Tarifas } from "./Tarifas.jsx";
 import { Autoridad } from "./Autoridad.jsx";
 import { Ganaderia } from "./Ganaderia.jsx";
+import { TorreDeControl } from "./TorreDeControl.jsx";
 import { Credenciales } from "./Credenciales.jsx";
 // GOS-58 · Las auditorías aparecían solo como un número en la tira de cifras,
 // sin forma de abrir ninguna ni de responder su lista de verificación.
@@ -1097,6 +1098,16 @@ export function ControlTowerPanel() {
                    ["last_error", "Último error"]]} />
         </Card>
       )}
+
+      {/* GOS-171 · Lo que este panel no podía hacer: PREGUNTAR antes de salir.
+          Los tres endpoints que deciden si un viaje sale y si una novedad se
+          puede reclamar no tenían pantalla: el flete contra el mínimo oficial
+          —sin el cual el registro no expide manifiesto—, el plazo legal de una
+          novedad, y encolar el reporte al RNDC.
+          Los dos primeros contestan con código de error cuando la respuesta es
+          «no», y esa respuesta trae la cifra: la pantalla la muestra como
+          RESULTADO y no como fallo. */}
+      <TorreDeControl />
     </PanelShell>
   );
 }

@@ -106,7 +106,13 @@ const FRONT = path.join(RAIZ, "..", "frontend", "src");
 // Con la lista por nombre, cerrar uno y abrir otro SE VE: el que se cerró sobra
 // y el nuevo falta.
 //
-// Bajó de 34 a 30 al construir la pantalla de GANADERÍA (GOS-170), que cubrió
+// Bajó de 30 a 27 al construir la pantalla de la TORRE DE CONTROL (GOS-171),
+// que cubrió tres: el flete contra el mínimo oficial —sin el cual el registro
+// no expide manifiesto—, el plazo legal de una novedad, y encolar el reporte
+// al RNDC. Dos de los tres contestan con código de error cuando la respuesta
+// es «no», y esa respuesta trae la cifra.
+//
+// Antes bajó de 34 a 30 al construir la pantalla de GANADERÍA (GOS-170), que cubrió
 // cuatro: densidad de carga, plan de viaje con descansos, alistamiento del
 // vehículo y el dictamen de aptitud del veterinario. Los tres primeros son
 // cálculos previos al cargue; el cuarto se guarda y de él depende que el lote
@@ -139,9 +145,6 @@ const SIN_PANTALLA = [
   "POST /agro/price-by-presentation",
   "POST /backup/restore/:encodedKey",
   "POST /clients/kyc",
-  "POST /control-tower/freight/check-floor",
-  "POST /control-tower/issues/evaluate",
-  "POST /control-tower/rndc/enqueue",
   "POST /cotizacion/request",
   "POST /data-scope/grant",
   "POST /data-scope/revoke",

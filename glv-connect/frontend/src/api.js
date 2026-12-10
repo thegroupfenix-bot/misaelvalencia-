@@ -23,6 +23,21 @@ async function request(method, path, body, signal) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
     const e = new Error(err.error || "Error de red");
     e.status = res.status;
+    // ─── GOS-171 · EL CUERPO DEL ERROR VIAJA CON LA EXCEPCIÓN ──────────────
+    //
+    // Antes se descartaba: la excepción llevaba solo el mensaje, y todo lo
+    // demás que el servidor manda con un «no» se perdía.
+    //
+    // Eso importa porque varios endpoints contestan con código de error cuando
+    // la RESPUESTA es «no», y traen la cifra: el piso del flete devuelve
+    // `FREIGHT_BELOW_MINIMUM` con el flete, el mínimo y cuánto falta. Sin el
+    // cuerpo, una pantalla solo podía mostrar el nombre del error, que es
+    // justamente el dato que no sirve: «no se puede» sin decir cuánto falta.
+    //
+    // Solo AGREGA información —`message` y `status` siguen igual—, así que
+    // ninguna pantalla existente cambia de conducta.
+    e.body = err;
+    e.error = err.error ?? null;
     throw e;
   }
   return res.json();
