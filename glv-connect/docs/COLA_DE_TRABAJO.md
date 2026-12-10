@@ -2896,3 +2896,68 @@ la bitácora del viaje. **No lo empecé hoy a propósito:** son tres escrituras
 encadenadas y media cadena deja al usuario registrando alistamientos de camiones
 que no existen. Media función es peor que la deuda anotada, y eso ya lo aprendí
 dos veces esta semana.
+
+---
+
+## GOS-187 · La inspección del camión se evaluaba y se descartaba
+
+Cierra tres de las 28 tablas huérfanas de GOS-186, y son las que tenían peso
+ante una autoridad.
+
+`POST /livestock/readiness` calculaba el veredicto del alistamiento con los
+trece puntos del catálogo y lo devolvía. `vehicle_readiness` existía con las
+columnas que **prueban** la inspección —certificado de lavado, producto usado,
+sellos, inspector—, con sus índices, y nada la escribía nunca. Igual
+`journey_welfare_log` y `livestock_vehicles`.
+
+**Una inspección que no queda escrita no se puede probar**, y es justamente la
+que piden cuando algo sale mal en carretera.
+
+Ahora la pantalla tiene dos pasos y los separa a propósito: **evaluar** mira
+antes de comprometerse y no deja rastro —sirve para corregir el camión y volver
+a mirar—; **registrar** deja constancia con consecutivo, inspector y sellos.
+
+### Lo que el servidor decide y el formulario no
+
+**El veredicto no se teclea.** Lo calcula el evaluador y se guarda el que salió.
+Hay prueba de que un «APTO» mandado en el cuerpo **no** sobrescribe un
+`NO_APTO`: dejar que quien registra escriba el veredicto convertiría la
+inspección en una declaración, que es lo que un alistamiento existe para no ser.
+
+**El área utilizable se deriva** de largo por ancho. Un área escrita a mano que
+no cuadre con las medidas haría que la densidad permitida se calcule sobre un
+espacio que el camión no tiene.
+
+**Tres cosas avisan y no bloquean:** la autorización sanitaria vencida, el
+alistamiento sin certificado de lavado y la parada de descanso sin agua.
+Bloquear por la primera dejaría un lote sin transporte por una fecha que quizá
+ya se renovó en papel — es la pregunta 17.
+
+### Mis dos defectos, y el primero lo encontró una detectora mía
+
+**Fuga entre empresas en mi propio código.** Mi primera versión preguntaba
+`SELECT 1 FROM animal_lots WHERE id = ?` sin filtro, y esa tabla está acotada
+por empresa: con el número de un lote ajeno, alguien de otra empresa **colgaba
+un alistamiento o una parada en el expediente de otra**. La encontró la
+detectora de aislamiento, no yo escribiéndolo. Es el tipo de guarda que uno
+«sabe» y omite igual cuando está construyendo lo nuevo, y es exactamente la
+razón de que la detectora exista. Cerrada, y con prueba por el camino de la API.
+
+Una decisión fina de ahí: un alistamiento **sin lote** no es de ninguna empresa
+—es la inspección de un camión, que es un activo compartido—, así que esos se
+ven siempre; los que tienen lote se acotan por la empresa de ese lote. Acotar
+los dos igual habría escondido la hoja de vida del camión a media empresa.
+
+**Y la detectora de campos de la pantalla no crecía con la pantalla.** Inyecté
+un campo inventado en el bloque nuevo y siguió **verde**: su lista de raíces no
+incluía el camión elegido ni la respuesta guardada, así que no estaba mirando
+esa mitad. Una detectora que crece menos que lo que vigila deja de vigilarlo y
+pasa igual la prueba de estar escrita. Extendida y re-medida: ahora marca.
+
+### Quedan seis del grupo de ganadería
+
+El expediente sanitario del animal: el animal individual, el certificado, las
+pruebas de laboratorio, los hechos del animal, los requisitos por destino y la
+aceptación del organismo certificador. **Ninguna se puede llenar sin decisiones
+suyas:** qué pruebas exige cada destino, qué organismo certifica, cómo se
+identifica cada animal.

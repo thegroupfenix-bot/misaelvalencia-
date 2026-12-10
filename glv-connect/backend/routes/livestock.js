@@ -156,6 +156,80 @@ router.post("/readiness", requirePerm(M, "VER"), guard((req, res) => {
   res.json({ ok: true, ...ah.evaluateReadiness(items) });
 }));
 
+// ─── GOS-187 · GUARDAR EL ALISTAMIENTO, Y EL CAMIÓN ─────────────────────────
+//
+// `POST /readiness` de arriba evalúa y responde, y eso sigue sirviendo para
+// mirar antes de registrar. Lo que faltaba es dejar constancia: la tabla
+// `vehicle_readiness` existía con sus columnas y nadie la escribía nunca, así
+// que la inspección del camión antes de cargar animales se evaluaba y se
+// descartaba.
+//
+// Registrar pide CREAR y consultar pide VER. El veredicto no viaja en el
+// cuerpo: lo calcula el servicio con los trece puntos del catálogo.
+
+router.get("/vehicles", requirePerm(M, "VER"), guard((req, res) => {
+  res.json({ ok: true, vehicles: ah.vehiculos({
+    soloActivos: req.query.all !== "1" }) });
+}));
+
+router.post("/vehicles", requirePerm(M, "CREAR"), guard((req, res) => {
+  const b = req.body || {};
+  const r = ah.registrarVehiculo({
+    plate: b.plate, countryCode: b.country_code, vehicleType: b.vehicle_type,
+    internalLengthM: b.internal_length_m, internalWidthM: b.internal_width_m,
+    penCount: b.pen_count, clearHeightM: b.clear_height_m,
+    floorType: b.floor_type, hasRamp: b.has_ramp,
+    sanitaryAuthNo: b.sanitary_auth_no, authExpiresAt: b.auth_expires_at,
+    speciesAllowed: b.species_allowed });
+  if (r.ok) audit(req, "VEHICULO_GANADO_REGISTRADO", "livestock_vehicles", r.id,
+                  { placa: r.plate, area_m2: r.usable_area_m2 });
+  send(res, r);
+}));
+
+router.get("/readiness-records", requirePerm(M, "VER"), guard((req, res) => {
+  res.json({ ok: true, records: ah.alistamientos({
+    vehicleId: req.query.vehicle_id ? Number(req.query.vehicle_id) : null,
+    lotId: req.query.lot_id ? Number(req.query.lot_id) : null,
+    userId: req.user?.id }) });
+}));
+
+router.post("/readiness-records", requirePerm(M, "CREAR"), guard((req, res) => {
+  const b = req.body || {};
+  const r = ah.registrarAlistamiento({
+    vehicleId: b.vehicle_id ? Number(b.vehicle_id) : null,
+    lotId: b.lot_id ? Number(b.lot_id) : null,
+    items: b.items ?? [], inspectorName: b.inspector_name,
+    washCertNo: b.wash_cert_no, washProduct: b.wash_product,
+    beddingType: b.bedding_type, seals: b.seal_numbers, notes: b.notes,
+    userId: req.user?.id });
+  if (r.ok) audit(req, "ALISTAMIENTO_REGISTRADO", "vehicle_readiness", r.id,
+                  { codigo: r.check_code, veredicto: r.verdict,
+                    bloqueos: r.blocking_failures });
+  send(res, r);
+}));
+
+// ─── Bitácora de bienestar del viaje ────────────────────────────────────────
+
+router.get("/lots/:id/welfare-log", requirePerm(M, "VER"), guard((req, res) => {
+  res.json({ ok: true, ...ah.bitacoraDeViaje(Number(req.params.id),
+                                            req.user?.id) });
+}));
+
+router.post("/lots/:id/welfare-log", requirePerm(M, "CREAR"), guard((req, res) => {
+  const b = req.body || {};
+  const r = ah.registrarParada({
+    lotId: Number(req.params.id), recordedAt: b.recorded_at,
+    stopKind: b.stop_kind, location: b.location,
+    waterGiven: b.water_given, feedGiven: b.feed_given,
+    animalsDown: b.animals_down, mortality: b.mortality,
+    temperatureC: b.temperature_c, humidityPct: b.humidity_pct,
+    recordedBy: b.recorded_by || req.user?.name || null, notes: b.notes,
+    userId: req.user?.id });
+  if (r.ok) audit(req, "PARADA_BIENESTAR_REGISTRADA", "journey_welfare_log", r.id,
+                  { lote: r.lot_id, tipo: b.stop_kind, mortalidad: b.mortality });
+  send(res, r);
+}));
+
 // ─── Lotes ───────────────────────────────────────────────────────────────────
 router.get("/lots", requirePerm(M, "VER"), guard((req, res) => {
   const f = filtro(req);

@@ -507,6 +507,247 @@ function mortalityRate(lotId, userId = null) {
 // llega a todas por construcción.
 // GOS-129 · `organizationId` opcional: dos empresas del grupo no comparten
 // numeración, y el llamador lo pasa porque es quien sabe de quién es el lote.
+// ─── GOS-187 · GUARDAR LO QUE SE EVALÚA ─────────────────────────────────────
+//
+// `evaluateReadiness` calculaba el veredicto del alistamiento del vehículo y la
+// ruta lo devolvía; `vehicle_readiness` existía con sus columnas —certificado de
+// lavado, producto, sellos, inspector—, sus índices, y nadie la escribía nunca.
+//
+// O sea que la inspección del camión ANTES de cargar animales se evaluaba y se
+// descartaba. Una inspección que no queda escrita no se puede probar, y es
+// justamente la que una autoridad sanitaria pide cuando algo sale mal en
+// carretera.
+//
+// Lo mismo la bitácora del viaje. Y el vehículo: sin él un alistamiento no
+// puede decir de qué camión habla, que es por lo que esto se construye como
+// cadena y no como tres cosas sueltas.
+//
+// LO QUE NO DECIDO YO
+//
+// El veredicto no se teclea: lo calcula `evaluateReadiness` con los trece
+// puntos del catálogo, y se guarda el que salió. Dejar que quien registra
+// escriba «APTO» convertiría la inspección en una declaración, que es lo que un
+// alistamiento existe para no ser.
+//
+// Y la autorización sanitaria vencida NO bloquea acá: se avisa. Que un camión
+// con autorización vencida pueda o no cargar es una decisión del dueño —la
+// pregunta 17—, y bloquear dejaría un lote sin transporte por una fecha que
+// quizá ya se renovó en papel.
+function registrarVehiculo({ plate, countryCode, vehicleType, internalLengthM,
+                             internalWidthM, penCount, clearHeightM, floorType,
+                             hasRamp = 1, sanitaryAuthNo, authExpiresAt,
+                             speciesAllowed } = {}) {
+  const placa = String(plate ?? "").trim().toUpperCase();
+  if (!placa) {
+    return { ok: false, error: "PLACA_REQUERIDA",
+             detail: "Un vehículo sin placa no se puede volver a encontrar, y " +
+                     "un alistamiento tiene que poder decir de qué camión habla." };
+  }
+
+  const previo = db.prepare("SELECT id FROM livestock_vehicles WHERE plate = ?")
+                   .get(placa);
+  if (previo) {
+    return { ok: false, error: "PLACA_EN_USO", id: previo.id, plate: placa,
+             detail: `La placa ${placa} ya está registrada. Dos filas para el ` +
+                     `mismo camión dejan los alistamientos repartidos entre las ` +
+                     `dos y ninguna con la historia completa.` };
+  }
+
+  // El área utilizable se DERIVA de las medidas, no se teclea: es largo por
+  // ancho, y un número escrito a mano que no cuadre con las medidas haría que
+  // la densidad permitida se calcule sobre un área que el camión no tiene.
+  const largo = Number(internalLengthM), ancho = Number(internalWidthM);
+  const area = Number.isFinite(largo) && Number.isFinite(ancho) && largo > 0 && ancho > 0
+    ? round(largo * ancho, 2) : null;
+
+  const info = db.prepare(`INSERT INTO livestock_vehicles
+      (plate, country_code, vehicle_type, internal_length_m, internal_width_m,
+       usable_area_m2, pen_count, clear_height_m, floor_type, has_ramp,
+       sanitary_auth_no, auth_expires_at, species_allowed)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(placa, countryCode || null, vehicleType || null,
+         Number.isFinite(largo) ? largo : null,
+         Number.isFinite(ancho) ? ancho : null,
+         area, penCount != null ? Number(penCount) : null,
+         clearHeightM != null ? Number(clearHeightM) : null,
+         floorType || null, hasRamp ? 1 : 0,
+         sanitaryAuthNo || null, authExpiresAt || null, speciesAllowed || null);
+
+  const vencida = authExpiresAt && String(authExpiresAt) < fecha.hoy();
+  return { ok: true, id: info.lastInsertRowid, plate: placa, usable_area_m2: area,
+           ...(vencida ? { aviso:
+             `La autorización sanitaria de ${placa} venció el ${authExpiresAt}. ` +
+             `No se bloquea el registro —la fecha puede estar renovada en papel— ` +
+             `pero el alistamiento lo va a volver a decir.` } : {}) };
+}
+
+function vehiculos({ soloActivos = true } = {}) {
+  return db.prepare(`SELECT * FROM livestock_vehicles
+    ${soloActivos ? "WHERE active = 1" : ""} ORDER BY plate`).all();
+}
+
+// El alistamiento, con el veredicto CALCULADO y guardado.
+function registrarAlistamiento({ vehicleId, lotId, items = [], inspectorName,
+                                 washCertNo, washProduct, beddingType,
+                                 seals, notes, userId = null,
+                                 organizationId = null } = {}) {
+  if (!Array.isArray(items)) {
+    return { ok: false, error: "ITEMS_MUST_BE_ARRAY",
+             detail: "Los puntos de alistamiento deben venir como una lista." };
+  }
+
+  const veh = vehicleId
+    ? db.prepare("SELECT * FROM livestock_vehicles WHERE id = ?").get(vehicleId)
+    : null;
+  if (vehicleId && !veh) {
+    return { ok: false, error: "VEHICULO_NO_EXISTE", vehicle_id: vehicleId };
+  }
+  // ─── GOS-187 · EL LOTE SE BUSCA ACOTADO, Y LO ATRAPÓ LA DETECTORA ────────
+  //
+  // Mi primera versión preguntaba `SELECT 1 FROM animal_lots WHERE id = ?` sin
+  // filtro, y `animal_lots` está acotada por empresa: con el número de un lote
+  // ajeno, alguien de otra empresa colgaba un alistamiento del lote de otra.
+  //
+  // La fuga la encontró la detectora de aislamiento con mi propio código, no yo
+  // escribiéndolo. Es el tipo de guarda que uno «sabe» y omite igual cuando
+  // está construyendo lo nuevo, y es la razón de que la detectora exista.
+  //
+  // Se responde LOTE_NO_EXISTE y no «de otra empresa»: distinguirlas ya
+  // revelaría que el lote existe.
+  if (lotId) {
+    const fl = filtroDeUsuario(userId, "l");
+    const suyo = db.prepare(`SELECT 1 FROM animal_lots l
+      WHERE l.id = ? AND ${fl.sql}`).get(lotId, ...fl.params);
+    if (!suyo) return { ok: false, error: "LOTE_NO_EXISTE", lot_id: lotId };
+  }
+  if (!String(inspectorName ?? "").trim()) {
+    return { ok: false, error: "INSPECTOR_REQUERIDO",
+             detail: "Una inspección sin inspector no es una inspección: lo " +
+                     "que la hace valer es que alguien responda por ella." };
+  }
+
+  // El veredicto sale del evaluador, no del cuerpo de la petición.
+  const evaluado = evaluateReadiness(items);
+  const code = nextCode("ALI", "vehicle_readiness", "check_code", organizationId);
+
+  const info = db.prepare(`INSERT INTO vehicle_readiness
+      (check_code, vehicle_id, lot_id, performed_by, inspector_name,
+       wash_cert_no, wash_product, bedding_type, seal_numbers, items_json,
+       verdict, blocking_failures, notes)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(code, vehicleId || null, lotId || null, userId,
+         String(inspectorName).trim(), washCertNo || null, washProduct || null,
+         beddingType || null,
+         Array.isArray(seals) ? seals.join(", ") : (seals || null),
+         JSON.stringify(evaluado.items ?? items),
+         evaluado.verdict, evaluado.blocking_failures, notes || null);
+
+  const avisos = [];
+  if (veh?.auth_expires_at && String(veh.auth_expires_at) < fecha.hoy()) {
+    avisos.push(`La autorización sanitaria del vehículo venció el ` +
+                `${veh.auth_expires_at}.`);
+  }
+  if (!washCertNo) {
+    avisos.push("El alistamiento quedó sin número de certificado de lavado, " +
+                "que es el documento con el que se prueba que el camión venía " +
+                "limpio.");
+  }
+
+  return { ok: true, id: info.lastInsertRowid, check_code: code,
+           verdict: evaluado.verdict, can_load: evaluado.can_load,
+           blocking_failures: evaluado.blocking_failures,
+           blocking_detail: evaluado.blocking_detail,
+           ...(avisos.length ? { aviso: avisos.join(" ") } : {}) };
+}
+
+function alistamientos({ vehicleId = null, lotId = null, limit = 50,
+                         userId = null } = {}) {
+  // El alistamiento SIN lote no es de ninguna empresa: es la inspección de un
+  // camión, que es un activo compartido. Los que SÍ tienen lote se acotan por
+  // la empresa de ese lote, porque ahí sí hay un expediente de alguien.
+  const fl = filtroDeUsuario(userId, "l");
+  const donde = [`(r.lot_id IS NULL OR EXISTS (
+      SELECT 1 FROM animal_lots l WHERE l.id = r.lot_id AND ${fl.sql}))`];
+  const params = [...fl.params];
+  if (vehicleId) { donde.push("r.vehicle_id = ?"); params.push(vehicleId); }
+  if (lotId) { donde.push("r.lot_id = ?"); params.push(lotId); }
+  return db.prepare(`SELECT r.*, v.plate, u.name AS performed_by_name
+       FROM vehicle_readiness r
+       LEFT JOIN livestock_vehicles v ON v.id = r.vehicle_id
+       LEFT JOIN users u ON u.id = r.performed_by
+      WHERE ${donde.join(" AND ")}
+      ORDER BY r.id DESC LIMIT ?`).all(...params, Number(limit) || 50);
+}
+
+// La bitácora de bienestar durante el viaje.
+function registrarParada({ lotId, recordedAt, stopKind = "DESCANSO", location,
+                           waterGiven = 0, feedGiven = 0, animalsDown = 0,
+                           mortality = 0, temperatureC, humidityPct,
+                           recordedBy, notes, userId = null } = {}) {
+  // El lote, ACOTADO por la empresa de quien registra. Ver el motivo largo en
+  // `registrarAlistamiento`: con el número de un lote ajeno se podía escribir
+  // en la bitácora de otra empresa.
+  const fl = filtroDeUsuario(userId, "l");
+  const suyo = lotId && db.prepare(`SELECT 1 FROM animal_lots l
+    WHERE l.id = ? AND ${fl.sql}`).get(lotId, ...fl.params);
+  if (!suyo) {
+    return { ok: false, error: "LOTE_NO_EXISTE", lot_id: lotId ?? null,
+             detail: "Una parada es de un lote: sin el lote no se sabe de qué " +
+                     "animales se está hablando." };
+  }
+
+  // La hora la manda quien registra, porque una parada se anota después de que
+  // pasó y la hora del servidor diría la del registro, no la de la parada. Sin
+  // ella se usa la del servicio de fechas y NO `new Date()`, que es UTC.
+  const cuando = String(recordedAt ?? "").trim() || `${fecha.hoy()} 00:00:00`;
+
+  const info = db.prepare(`INSERT INTO journey_welfare_log
+      (lot_id, recorded_at, stop_kind, location, water_given, feed_given,
+       animals_down, mortality, temperature_c, humidity_pct, recorded_by, notes)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(lotId, cuando, String(stopKind).toUpperCase(), location || null,
+         waterGiven ? 1 : 0, feedGiven ? 1 : 0,
+         Number(animalsDown) || 0, Number(mortality) || 0,
+         temperatureC != null ? Number(temperatureC) : null,
+         humidityPct != null ? Number(humidityPct) : null,
+         recordedBy || null, notes || null);
+
+  // Una parada de descanso sin agua es lo que una autoridad mira primero. No se
+  // rechaza —puede ser una parada técnica de cinco minutos— pero se dice.
+  const avisos = [];
+  if (stopKind === "DESCANSO" && !waterGiven) {
+    avisos.push("La parada de descanso quedó registrada SIN agua, que es lo " +
+                "primero que mira una autoridad en una bitácora de bienestar.");
+  }
+  if (Number(mortality) > 0) {
+    avisos.push(`Quedaron ${mortality} animal(es) muerto(s) registrados en esta ` +
+                `parada: eso entra en la tasa de mortalidad del lote.`);
+  }
+
+  return { ok: true, id: info.lastInsertRowid, lot_id: lotId,
+           ...(avisos.length ? { aviso: avisos.join(" ") } : {}) };
+}
+
+function bitacoraDeViaje(lotId, userId = null) {
+  // El filtro va EN ESTA consulta y no en una comprobación previa: la bitácora
+  // es hija del lote y se acota por él, derivado junto a la consulta.
+  const fl = filtroDeUsuario(userId, "l");
+  const paradas = db.prepare(`SELECT w.* FROM journey_welfare_log w
+    WHERE w.lot_id = ? AND EXISTS (
+      SELECT 1 FROM animal_lots l WHERE l.id = w.lot_id AND ${fl.sql})
+    ORDER BY w.recorded_at, w.id`).all(lotId, ...fl.params);
+  return {
+    paradas,
+    // El resumen sale de las filas, no de un contador aparte: dos sitios que
+    // cuentan lo mismo se desincronizan, y acá el que importa es el de las
+    // filas porque es el que se puede mostrar una por una.
+    paradas_totales: paradas.length,
+    con_agua: paradas.filter(p => p.water_given).length,
+    mortalidad: paradas.reduce((s, p) => s + (Number(p.mortality) || 0), 0),
+    caidos: paradas.reduce((s, p) => s + (Number(p.animals_down) || 0), 0),
+  };
+}
+
 function nextCode(prefix, table, column, organizationId = null) {
   return consecutivo.porPrefijoYAnio(prefix, table, column, 5, { organizationId });
 }
@@ -516,4 +757,6 @@ module.exports = {
   profileFor, densityRule, vehicleCapacity, checkStocking,
   journeyLimit, planJourney, assessFitness, evaluateReadiness,
   routeRequirements, mortalityRate, nextCode, round,
+  registrarVehiculo, vehiculos, registrarAlistamiento, alistamientos,
+  registrarParada, bitacoraDeViaje,
 };

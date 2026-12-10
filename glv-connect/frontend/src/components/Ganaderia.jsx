@@ -252,7 +252,32 @@ function Viaje({ obrando, correr }) {
 
 // ─── 3 · Alistamiento del vehículo ──────────────────────────────────────────
 
+// ─── GOS-187 · EVALUAR NO ES REGISTRAR ──────────────────────────────────────
+//
+// Esta pantalla evaluaba el alistamiento y mostraba el veredicto, y ahí moría:
+// la tabla `vehicle_readiness` existía con las columnas que PRUEBAN la
+// inspección —certificado de lavado, producto, sellos, inspector— y nada en el
+// sistema la escribía nunca.
+//
+// Una inspección que no queda escrita no se puede probar, y es justamente la
+// que una autoridad pide cuando algo sale mal en carretera. Así que ahora hay
+// dos pasos, y la pantalla los separa a propósito:
+//
+//   EVALUAR    mira antes de comprometerse, sin dejar rastro. Sirve para
+//              corregir el camión y volver a mirar.
+//   REGISTRAR  deja constancia, con consecutivo, inspector y sellos.
+//
+// El veredicto que se guarda lo calcula el servidor con los trece puntos: el
+// formulario NO lo manda. Dejar que quien registra escriba «APTO» convertiría
+// la inspección en una declaración, que es lo que un alistamiento existe para
+// no ser.
 function Alistamiento({ obrando, correr }) {
+  const camiones = useDatos("/livestock/vehicles");
+  const [vehiculo, setVehiculo] = useState("");
+  const [inspector, setInspector] = useState("");
+  const [certLavado, setCertLavado] = useState("");
+  const [sellos, setSellos] = useState("");
+  const [guardado, setGuardado] = useState(null);
   // El catálogo de puntos viene del SERVIDOR, no de una lista en la pantalla:
   // son los puntos que el servicio evalúa, y una copia acá se desfasaría del
   // día en que alguien agregue uno.
@@ -280,6 +305,26 @@ function Alistamiento({ obrando, correr }) {
     setR(res);
     return res;
   }, mensaje);
+
+  const marcados = () => Object.entries(marcas)
+    .filter(([, v]) => v && v !== "SIN_EVALUAR")
+    .map(([code, result]) => ({ code, result }));
+
+  const registrar = () => correr(async () => {
+    const res = await apiFetch("/livestock/readiness-records", { method: "POST",
+      body: {
+        vehicle_id: vehiculo ? Number(vehiculo) : null,
+        items: marcados(),
+        inspector_name: inspector.trim(),
+        wash_cert_no: certLavado.trim() || undefined,
+        // Los sellos se escriben separados por coma y el servidor los guarda
+        // como texto. Se mandan como lista para que él decida el formato: una
+        // cadena armada acá fijaría el separador en la pantalla.
+        seal_numbers: sellos.split(",").map(x => x.trim()).filter(Boolean),
+      } });
+    setGuardado(res);
+    return res;
+  }, "Alistamiento registrado.");
 
   return (
     <Card>
@@ -354,6 +399,68 @@ function Alistamiento({ obrando, correr }) {
               Evaluar
             </Btn>
           </div>
+
+          {/* ─── REGISTRAR, que es lo que deja constancia ─────────────── */}
+          <Card tone="info" style={{ marginTop: 12 }}>
+            <strong style={{ fontSize: 13 }}>Dejar constancia de la inspección</strong>
+            <p style={{ margin: "4px 0 10px", fontSize: 12, opacity: .85 }}>
+              Evaluar no registra nada. Esto guarda la inspección con su
+              consecutivo: es lo que se muestra si una autoridad pregunta.
+            </p>
+            <div style={{ display: "grid", gap: 10,
+                          gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))" }}>
+              <Field label="Camión"
+                hint={camiones.datos?.vehicles?.length
+                  ? "Del registro de vehículos."
+                  : "No hay vehículos registrados todavía."}>
+                <select style={inputEstilo} value={vehiculo} disabled={obrando}
+                  onChange={e => setVehiculo(e.target.value)}>
+                  <option value="">— ninguno —</option>
+                  {(camiones.datos?.vehicles ?? []).map(v => (
+                    <option key={v.id} value={v.id}>
+                      {v.plate}{v.usable_area_m2 ? ` · ${v.usable_area_m2} m²` : ""}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Inspector"
+                hint="Lo que hace valer una inspección es que alguien responda por ella.">
+                <input style={inputEstilo} value={inspector} disabled={obrando}
+                  onChange={e => setInspector(e.target.value)} />
+              </Field>
+              <Field label="Certificado de lavado"
+                hint="El documento que prueba que el camión venía limpio.">
+                <input style={inputEstilo} value={certLavado} disabled={obrando}
+                  onChange={e => setCertLavado(e.target.value)} />
+              </Field>
+              <Field label="Sellos" hint="Separados por coma.">
+                <input style={inputEstilo} value={sellos} disabled={obrando}
+                  onChange={e => setSellos(e.target.value)} />
+              </Field>
+            </div>
+            <div style={{ marginTop: 10 }}>
+              <Btn variant="primary" onClick={registrar}
+                disabled={obrando || !inspector.trim() || marcados().length === 0}>
+                Registrar la inspección
+              </Btn>
+            </div>
+            {!inspector.trim() && (
+              <p style={{ margin: "6px 0 0", fontSize: 11.5, opacity: .75 }}>
+                Falta el inspector. El servidor lo exige: una inspección sin
+                inspector no es una inspección.
+              </p>
+            )}
+
+            {guardado?.check_code && (
+              <Card tone={guardado.can_load ? "ok" : "danger"} compact
+                style={{ marginTop: 10 }}>
+                <strong>Quedó registrada como {guardado.check_code}</strong>, con
+                veredicto <strong>{String(guardado.verdict).replace(/_/g, " ")}</strong>.
+                {" "}El veredicto lo calculó el servidor con los trece puntos, no
+                este formulario.
+              </Card>
+            )}
+          </Card>
 
           {r && (
             <Card tone={r.can_load ? "ok" : r.blocking_failures ? "danger" : "warn"}

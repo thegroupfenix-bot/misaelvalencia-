@@ -64,26 +64,14 @@ for (const f of fs.readdirSync(path.join(RAIZ, "routes")).filter(x => x.endsWith
 // es decorativo: es lo que permite decidir si se construye o se borra.
 const NADIE_LAS_NOMBRA = {
   // ─── Bienestar y sanidad animal ──────────────────────────────────────────
-  // El grupo más pesado. La pantalla de ganadería CALCULA la densidad, el
-  // viaje, el alistamiento del vehículo y el dictamen del lote, y no guarda
-  // ninguno: `POST /livestock/readiness` evalúa y responde.
+  // Era el grupo más pesado: NUEVE tablas. GOS-187 cerró tres —el vehículo, el
+  // alistamiento y la bitácora del viaje—, que eran las que tenían peso ante
+  // una autoridad: la inspección del camión se evaluaba y se descartaba, y la
+  // bitácora de bienestar no tenía una sola fila.
   //
-  // Un alistamiento que no queda escrito es una inspección que no se puede
-  // probar, y la tabla tiene justo las columnas que lo probarían —certificado
-  // de lavado, producto, sellos, inspector—. Una bitácora de bienestar sin
-  // filas es lo que una autoridad pide y no existe.
-  livestock_vehicles:
-    "El vehículo de transporte de animales con sus medidas, altura libre, " +
-    "tipo de piso y autorización sanitaria. Sin él, un alistamiento no puede " +
-    "decir de qué camión habla.",
-  vehicle_readiness:
-    "El alistamiento del vehículo ANTES de cargar animales, con certificado " +
-    "de lavado, sellos e inspector. Hoy se evalúa y se descarta: una " +
-    "inspección que no queda escrita no se puede probar.",
-  journey_welfare_log:
-    "La bitácora de bienestar durante el viaje: paradas, agua, alimento, " +
-    "animales caídos, mortalidad, temperatura. Es lo que pide una autoridad " +
-    "sanitaria y no tiene ni una fila.",
+  // Quedan SEIS, y son el expediente sanitario del animal. Ninguna se puede
+  // llenar sin decisiones del dueño: qué pruebas exige cada destino, qué
+  // organismo certifica, cómo se identifica cada animal.
   animal_individuals:
     "El animal individual del lote, con su identificación. Sin esto el lote " +
     "es un número de cabezas y no un conjunto de animales trazables.",

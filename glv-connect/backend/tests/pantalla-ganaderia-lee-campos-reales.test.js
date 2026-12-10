@@ -44,7 +44,16 @@ const PANTALLA = path.join(__dirname, "..", "..", "frontend", "src",
 // `sp` es una especie del desplegable, `l` un lote, `p` un punto de
 // alistamiento, `r` el resultado de un cálculo. `e` no va: el ayudante lo
 // rechaza porque es el evento del navegador.
-const RECORRE = ["sp", "l", "p", "r"];
+// GOS-187 · `v` y `guardado` se AGREGARON, y el motivo importa: la pantalla
+// creció con el bloque de registrar la inspección —el camión elegido y la
+// respuesta guardada— y esta lista no los tenía. Inyecté un campo inventado en
+// ese bloque y la prueba siguió VERDE: no lo veía porque no estaba mirando esas
+// raíces.
+//
+// Una detectora que crece menos que la pantalla que vigila deja de vigilarla, y
+// pasa igual la prueba de estar escrita. Lo descubrí midiendo en la otra
+// dirección, que es lo único que distingue un detector de un sello de goma.
+const RECORRE = ["sp", "l", "p", "r", "v", "guardado"];
 
 const PROPIOS = [
   // Claves que la pantalla arma o que vienen de objetos anidados medidos aparte.
@@ -52,6 +61,8 @@ const PROPIOS = [
   // `result` y `code` los pone la pantalla al marcar un punto, y vuelven en la
   // respuesta: se miden en la prueba del alistamiento.
   "result", "code",
+  // GOS-187 · Las que la pantalla arma para el formulario de registrar.
+  "vehicles",
 ];
 
 describe("La pantalla de ganadería lee campos que la API devuelve", () => {
@@ -97,6 +108,28 @@ test("cada campo que la pantalla lee existe en alguna respuesta", async () => {
   assert.equal(alist.status, 200, JSON.stringify(alist.body));
   anotar(alist.body);
   (alist.body.items || []).forEach(anotar);
+
+  // GOS-187 · El camión y la inspección REGISTRADA, que es lo que la pantalla
+  // lee ahora. Sin esto, los campos del bloque nuevo no se comparan contra
+  // nada: el camión tiene que existir para que su placa y su área se midan.
+  const camion = await call("POST", "/livestock/vehicles", { ...t, body: {
+    plate: "WGK900", internal_length_m: 12, internal_width_m: 2.4,
+    sanitary_auth_no: "ICA-777", auth_expires_at: "2028-06-30" } });
+  assert.equal(camion.status, 200, JSON.stringify(camion.body));
+
+  const camiones = await call("GET", "/livestock/vehicles", t);
+  assert.equal(camiones.status, 200, JSON.stringify(camiones.body));
+  const flota = camiones.body.vehicles || [];
+  assert.ok(flota.length > 0, "el camión recién registrado tiene que aparecer");
+  flota.forEach(anotar);
+
+  const registrada = await call("POST", "/livestock/readiness-records", { ...t, body: {
+    vehicle_id: camion.body.id,
+    items: (alist.body.items || []).map(i => ({ code: i.code, result: "OK" })),
+    inspector_name: "Pedro Ramírez", wash_cert_no: "LAV-1",
+    seal_numbers: ["S-1"] } });
+  assert.equal(registrada.status, 200, JSON.stringify(registrada.body));
+  anotar(registrada.body);
 
   // EL DICTAMEN, que es la única de las cuatro pestañas que ESCRIBE. Sin esta
   // llamada, `inspected`, `unfit`, `inspection_id` y `detail` salían marcados
