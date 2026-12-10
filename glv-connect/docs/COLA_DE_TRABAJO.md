@@ -3823,3 +3823,50 @@ generados se ofrece volver a generar diciendo que **borra los que están sin
 responder** y conserva los respondidos, que es lo que el servidor hace.
 
 Quedan **diez** en el trinquete.
+
+---
+
+## GOS-201 · El saldo de caja menor: medir antes de alarmar
+
+GOS-200 midió **31 tablas con columna de organización fuera del registro** que
+el detector de fugas vigila, y dije que no afirmaría que las 31 fueran huecos.
+`cj_funds` —el saldo de caja menor, la primera de la lista por lo que pesa— era
+una de ésas. **No era un hueco**, y el resultado vale escrito: de ocho consultas,
+siete filtraban. La octava —la lectura del saldo para el aviso de reactivación—
+**se salvaba por el vecindario**: el fondo llegaba de un documento ya acotado.
+
+Es el defecto que este repositorio cerró siete veces, y la última vez fue **un
+comentario de más** el que alejó la guarda. Así que lo que se hizo no es cerrar
+un agujero: es poner bajo vigilancia una convención que hoy se cumple a mano.
+`cj_funds` entra al registro, esa consulta deriva su filtro al lado, y si la fila
+no está en el alcance **no se inventa un saldo cero** —diría que el fondo quedó
+en negativo cuando lo que pasa es que no se pudo leer—.
+
+### Y una prueba mía que no medía nada, atrapada por su propia guarda
+
+La prueba de conducta afirmaba que la empresa B no puede cargar un gasto contra
+el fondo de A. Pasó. Y no medía nada: mi tipo de documento —«GASTO»— **no
+existe**, así que el rechazo era `TIPO_INVALIDO` y no tenía nada que ver con el
+alcance. Lo atrapó la afirmación que puse al lado: **que la misma petición hecha
+por la dueña SÍ funcione**. Sin ella, la prueba habría dicho «aislado» para
+siempre.
+
+Es la tercera vez que el mismo patrón aparece en este proyecto —la nómina
+afirmando que algo era mayor que cero sin que nadie tuviera un cargo costeado,
+el saldo del anticipo comparado contra dos campos inexistentes— y la lección es
+la misma: **una prueba de que algo se rechaza no vale sin la prueba de que lo
+legítimo se acepta.** Después hubo un segundo nombre escrito de memoria en la
+misma prueba, `third_party_name` por `counterparty_name`; los dos los leí del
+servidor.
+
+Medida también en la otra dirección: quité el filtro del fondo a propósito y la
+prueba se puso roja nombrando el caso.
+
+### Lo que queda de la lista de 31
+
+Siguen por comprobar, en orden de lo que pesan: `prof_credentials` (las
+credenciales profesionales, que bloquean firmar un dictamen), `fx_declarations`
+(declaraciones de cambio), `purchase_orders` y `rt_certificates`. **Con pruebas
+de conducta, no leyendo**: este ciclo acaba de mostrar que leer el código habría
+dado la respuesta equivocada en las dos direcciones —`cj_funds` parecía un hueco
+y no lo era; mi prueba parecía medir y no medía—.

@@ -56,6 +56,13 @@ const ORG_SCOPED = new Set([
   // esta lista: registrarlas antes las declararía cubiertas sin estarlo.
   "mg_audits",
   "mg_findings",
+  // GOS-201 · `cj_funds`, el saldo de caja menor. YA estaba acotada en todas
+  // sus consultas menos una —la lectura del saldo para el aviso de reactivación
+  // se salvaba por el vecindario, con el fondo llegando de una fila ya
+  // acotada—, así que esto no cierra un hueco: pone bajo vigilancia una
+  // convención que hoy se cumple a mano. `cj_documents` lleva años registrada y
+  // el fondo que la respalda no lo estaba.
+  "cj_funds",
   // GOS-39 · `dsc_documents` nace con su propia columna de organización, así
   // que es alcance de primera clase y no deuda heredada.
   //

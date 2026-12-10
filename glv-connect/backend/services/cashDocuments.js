@@ -914,11 +914,21 @@ function transicionar({ documentId, to, detail, alcance }, userId = null) {
   let avisoSaldo = null;
   const vuelveAEstarVivo = d.state === "RECHAZADO" && to === "BORRADOR";
   if (vuelveAEstarVivo && d.fund_id && d.direction === "SALIDA") {
+    // GOS-201 · El filtro va ACÁ aunque el fondo venga de un documento ya
+    // acotado: «se salva por el vecindario» es el defecto que este repositorio
+    // cerró siete veces, y la última vez fue un comentario de más el que alejó
+    // la guarda. Con `cj_funds` en el registro, esto queda vigilado.
     const antes = db.prepare(
-      `SELECT balance, currency, fund_code FROM cj_funds WHERE id = ?`).get(d.fund_id);
-    const queda = M.toDecimal(M.sub(M.fromDecimal(antes.balance, antes.currency),
-                                    M.fromDecimal(d.amount, antes.currency)));
-    if (queda < 0) {
+      `SELECT balance, currency, fund_code FROM cj_funds
+        WHERE id = ? AND (? = 1 OR organization_id IS ?)`)
+      .get(d.fund_id, alcance?.crossOrg ? 1 : 0, alcance?.organizationId ?? null);
+    // Sin fila en el alcance no se calcula un saldo: inventarlo con cero diría
+    // que el fondo quedó en negativo cuando lo que pasa es que no se pudo leer.
+    const queda = antes
+      ? M.toDecimal(M.sub(M.fromDecimal(antes.balance, antes.currency),
+                          M.fromDecimal(d.amount, antes.currency)))
+      : null;
+    if (queda !== null && queda < 0) {
       avisoSaldo = `El fondo ${antes.fund_code} queda en ${queda}: el gasto ` +
                    `volvió a descontarse porque vuelve a estar vivo, y el ` +
                    `dinero ya había salido en campo. Hay que reponer el fondo.`;
