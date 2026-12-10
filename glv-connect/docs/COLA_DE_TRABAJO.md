@@ -2276,3 +2276,54 @@ vive el defecto no lo detecta, y pasa la prueba de estar escrito.
 Y dos nombres inventados de campo en el arnés —`docType: "FACTURA"` cuando es
 `FACTURA_VENTA`, y `customerName` cuando es `clientName`—. Los dos los corrigió
 el servidor en el mensaje de error, que para eso los enumera.
+
+---
+
+## GOS-177 · La pregunta que quedó sin responder dos ciclos seguidos
+
+GOS-175 y GOS-176 arreglaron el mismo defecto en dos módulos: una vista previa
+que mostraba un total distinto del que se emitía. Las dos veces lo cerré en su
+módulo y las dos veces quedó la misma pregunta sin responder: **¿en cuántos
+sitios más está?**
+
+La respondí mirando, no suponiendo. Hay **cinco** rutas que calculan sin
+comprometer. Tres producen un número que después se emite, y la tercera —la
+**simulación de tarifa portuaria**— ya estaba bien: llama a `settle` con
+exactamente los mismos argumentos que la liquidación de verdad. Eso se verifica
+ahora contra las RUTAS, con una operación de 1.250,5 toneladas y almacenaje por
+décadas, no contra la función.
+
+Las otras dos no tienen contraparte y van en lista aparte con su motivo: la
+simulación de segregación de funciones produce un sí o un no, no un importe; y
+la previa de atado de imágenes no tiene importe ni consecutivo.
+
+**El trinquete.** Una ruta de previa nueva que nadie haya emparejado con la
+prueba de su coincidencia pone el archivo rojo. Y lo que se afirma es el
+NÚMERO, no que los dos caminos llamen a la misma función: los dos defectos
+llamaban a la misma función —`computeTotals`— y uno le pasaba la moneda y el
+otro no. Una regla sobre la función se habría cumplido con el defecto puesto.
+
+### Mi defecto, y este es el bueno del ciclo
+
+**El detector pasó en verde sin ver una de las cinco rutas.** Mi expresión
+buscaba un solo segmento —`/preview`, `/simulate`— y `/sod/simulate` tiene dos,
+así que era invisible. Y lo peor no es que faltara: esa ruta **estaba en mi lista
+de exentas**, así que la lista parecía cubrirla cuando la verdad es que nunca se
+buscó. Un exento que nadie buscó es un exento que no exime de nada.
+
+Lo encontré **imprimiendo lo que el detector encontraba** en vez de creerle al
+verde, que es lo único que distingue un detector de un sello de goma. Con la
+expresión arreglada la cuenta subió de cuatro a cinco, y la prueba exige cinco:
+si vuelve a bajar, dejó de ver algo.
+
+Es el mismo punto ciego de dos segmentos que ya me costó una ruta entera —
+`GET /contingencies` devolvía 404 porque `GET /:id`, declarado más arriba, la
+atrapaba, y la ruta vecina no lo sufría por tener dos segmentos.
+
+### Y una regla propia que rompí
+
+Restauré un archivo con `git checkout`, que es exactamente lo que me prohibí en
+GOS-160 después de que ese comando se llevara todo mi trabajo sin confirmar de
+un archivo. Esta vez no se llevó nada —ese archivo no tenía cambios míos y lo
+comprobé— pero salió bien por suerte, no por cuidado. Las copias con `cp` son
+para eso.
