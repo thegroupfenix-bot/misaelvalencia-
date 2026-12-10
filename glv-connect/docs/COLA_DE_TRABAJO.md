@@ -4388,3 +4388,62 @@ cacé leyendo y **uno iba a convertirse en un hallazgo falso en el informe** —
 de las reglas del soporte de compra— y lo frené a tiempo.
 
 Quedan **cuatro** huecos de pantalla.
+
+---
+
+## GOS-212 · La cola del RNDC que nadie podía resolver, y una cifra que mentía
+
+El reporte al Registro Nacional de Despachos de Carga va en cola con reintento,
+para que si el RNDC no responde el despacho no se detenga. Pero
+`POST /control-tower/rndc/:id/result` —lo que registra qué contestó el RNDC—
+estaba sin pantalla, y **la cola no se mostraba en ninguna parte**: solo se
+contaba en una cifra del tablero. Un envío encolado se quedaba PENDIENTE para
+siempre y nadie podía anotar el **radicado**, que es el número con el que el
+conductor responde en un puesto de control.
+
+### La cifra estaba mal, y nadie podía notarlo
+
+El tablero contaba la cola así:
+
+```js
+cola.filter(q => q.status !== "OK" && q.status !== "ENVIADO")
+```
+
+La cola usa **PENDIENTE, ACEPTADO y RECHAZADO**. Ninguna fila es nunca «OK» ni
+«ENVIADO», así que esa cifra contaba **todas** —los radicados también— y decía
+que había más pendiente ante la autoridad del que había.
+
+Es el mismo defecto de clase que el desplegable de hallazgos de GOS-50: un valor
+escrito en la pantalla que el servidor no reconoce. **Acá no se notaba porque el
+resultado es un número**, y un número equivocado se lee igual que uno bueno. Lo
+encontré construyendo la pantalla, no buscándolo.
+
+### Lo que la nota del trinquete decía, y era falso
+
+La entrada de este endpoint en el trinquete decía «la cola SÍ tiene pantalla».
+No la tenía. Lo escribí yo al inventariar los once, mirando que el panel
+consultaba `/rndc/queue` — y lo consultaba **solo para contar**. Corregido en el
+archivo con el motivo, porque una nota equivocada en un trinquete es peor que no
+tenerla: hace que nadie vuelva a mirar.
+
+### Los códigos transitorios ahora los sirve el servidor
+
+`markRndcResult` decide con una lista —TIMEOUT, CONEXION, SERVICIO_NO_DISPONIBLE,
+HTTP_5XX— si un envío **vuelve a la cola** o queda RECHAZADO. La lista vivía solo
+en el servicio, así que la pantalla tendría que copiarla, y **una lista copiada se
+separa de la que decide**: el día que se agregue un código, la pantalla seguiría
+ofreciendo los viejos y un error reintentable quedaría marcado como rechazo
+definitivo. Se expone, como las causas de no aptitud del dictamen en GOS-170.
+
+La pantalla dice, antes de guardar, si el código que se escribió es transitorio
+—y entonces el envío vuelve a la cola— o definitivo —y hay que corregir el
+documento—.
+
+### Mi defecto
+
+**Undécimo y duodécimo nombre de memoria del día**: la ruta de encolar es
+`POST /rndc/enqueue` con el despacho en el cuerpo (yo escribí
+`/dispatches/:id/rndc`), en camelCase, y la columna es `payload`, no
+`payload_json`. Las dos las cazó el primer intento de correr la prueba.
+
+Quedan **tres** huecos de pantalla.

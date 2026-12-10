@@ -358,10 +358,10 @@ const SIN_PANTALLA = [
   // factura ante la DIAN y un documento emitido sin él tiene la factura allá y
   // el respaldo en ninguna parte.
 
-  // Anota el resultado de un envío al RNDC. La cola SÍ tiene pantalla y el
-  // reintento también; lo que no se puede es cerrar a mano un radicado que
-  // llegó por fuera.
-  "POST /control-tower/rndc/:id/result",
+  // GOS-212 cerró `POST /control-tower/rndc/:id/result`. Y lo que decía esta
+  // nota —«la cola SÍ tiene pantalla»— era FALSO: la cola solo se contaba en
+  // una cifra del tablero, y esa cifra filtraba por dos estados que no existen,
+  // así que contaba los radicados como pendientes. La cola ahora se ve.
 
   // GOS-208 cerró `POST /procurement/orders/:id/receipts`. El hueco tenía dos
   // mitades: el endpoint sin pantalla, y NINGUNA consulta que devolviera las

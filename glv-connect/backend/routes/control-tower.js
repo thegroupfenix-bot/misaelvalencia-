@@ -65,7 +65,21 @@ router.post("/issues", requirePerm(M, "CREAR"), guard((req, res) => {
 router.get("/transitions", requirePerm(M, "VER"), guard((_req, res) => {
   res.json({ ok: true, transiciones: ct.TRANSITIONS,
     terminales: [...ct.ESTADOS_TERMINALES],
-    tipos_novedad: ct.ISSUE_TYPES });
+    tipos_novedad: ct.ISSUE_TYPES,
+    // ─── GOS-212 · LOS CÓDIGOS DE ERROR TRANSITORIO, EXPUESTOS ─────────────
+    //
+    // `markRndcResult` decide con esta lista si un envío al RNDC vuelve a la
+    // cola —error de red, servicio caído— o queda RECHAZADO. La lista vivía
+    // solo en el servicio, así que una pantalla que ofreciera los códigos
+    // tendría que copiarla, y una lista copiada se separa de la que decide: el
+    // día que se agregue un código, la pantalla seguiría ofreciendo los
+    // viejos y un error reintentable quedaría marcado como rechazo
+    // definitivo.
+    //
+    // Es la misma razón por la que las causas de no aptitud del dictamen se
+    // exponen (GOS-170) en vez de copiarse.
+    errores_transitorios: ct.TRANSIENT_ERRORS,
+    documentos_rndc: ct.RNDC_DOCUMENTS });
 }));
 
 router.get("/dispatches", requirePerm(M, "VER"), guard((req, res) => {

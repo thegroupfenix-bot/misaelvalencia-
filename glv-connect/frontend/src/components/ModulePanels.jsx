@@ -33,6 +33,7 @@ import Gobernanza from "./Gobernanza.jsx";
 import LegalizarAnticipo from "./LegalizarAnticipo.jsx";
 import RastroDelViaje from "./RastroDelViaje.jsx";
 import Indicadores from "./Indicadores.jsx";
+import ColaRndc from "./ColaRndc.jsx";
 import PlanDelRecorrido, { Corredores } from "./PlanDelRecorrido.jsx";
 import VersionesDeDocumento from "./VersionesDeDocumento.jsx";
 import { Credenciales } from "./Credenciales.jsx";
@@ -1133,7 +1134,23 @@ export function ControlTowerPanel() {
 
   const lista = desp.datos?.dispatches ?? [];
   const cola = rndc.datos?.queue ?? [];
-  const pendientesRndc = cola.filter(q => q.status !== "OK" && q.status !== "ENVIADO");
+  // ─── GOS-212 · ESTE CONTADOR FILTRABA POR ESTADOS QUE NO EXISTEN ──────────
+  //
+  // Decía `status !== "OK" && status !== "ENVIADO"`, y la cola del RNDC usa
+  // PENDIENTE, ACEPTADO y RECHAZADO. Ninguna fila es nunca «OK» ni «ENVIADO»,
+  // así que la cifra «Cola RNDC pendiente» contaba TODAS las filas —los
+  // radicados también— y decía que había más pendiente ante la autoridad del
+  // que había.
+  //
+  // Es el mismo defecto de clase que el desplegable de hallazgos de GOS-50: un
+  // valor escrito en la pantalla que el servidor no reconoce. Acá no se notaba
+  // porque el resultado es un número, y un número equivocado se lee igual que
+  // uno bueno.
+  //
+  // PENDIENTE es lo que falta por radicar; RECHAZADO es lo que el RNDC devolvió
+  // y hay que corregir. Las dos cosas son trabajo pendiente y por eso cuentan;
+  // ACEPTADO no.
+  const pendientesRndc = cola.filter(q => q.status !== "ACEPTADO");
 
   // Los despachos quietos. El listado los ordena con lo más quieto primero —el
   // orden ES la alerta— y acá se cuentan para que el número se vea sin bajar.
@@ -1159,6 +1176,14 @@ export function ControlTowerPanel() {
       <Remision />
 
       <ActaDeRecibo />
+
+      {/* GOS-212 · La cola del RNDC. El reporte a la autoridad iba en cola con
+          reintento y la cola NO SE MOSTRABA en ninguna parte: solo se contaba
+          en una cifra, y esa cifra filtraba por estados que no existen. Sin
+          pantalla, un envío encolado se quedaba PENDIENTE para siempre y nadie
+          podía anotar el radicado con el que el conductor responde en un puesto
+          de control. */}
+      <ColaRndc />
 
       {/* GOS-198 · Los corredores y sus puntos de control. Los cinco corredores
           están sembrados desde el primer arranque y nadie los leía, y
