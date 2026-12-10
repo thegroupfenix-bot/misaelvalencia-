@@ -38,6 +38,8 @@ comportamiento razonado, así que ninguno me bloquea.
 | 11 | **En una firma asistida de un permiso de alturas, ¿quién debe tener el cargo verificado?** | nueva, GOS-158 | se exige al que opera el dispositivo |
 | 12 | **Si una empresa del grupo no tiene a nadie en el cargo que debe recibir un aviso, ¿a quién le llega?** | nueva, GOS-164 | le llega a alguien de otra empresa |
 | 13 | **¿Cuánto cuesta ensacar una tonelada, y lo absorbe GLV o lo paga el cliente?** | nueva, GOS-174 | el kilo en saco vale lo mismo que a granel |
+| 14 | **¿El motivo del cambio es obligatorio al emitir una versión de un documento?** | nueva, GOS-183 | se crea sin él y el sistema avisa |
+| 15 | **¿Las tareas deben quedar separadas por empresa?** | nueva, GOS-182 | un supervisor ve las tareas de las tres |
 
 Las que llevan «reexplicada» son las dos que usted dijo no entender. La culpa
 era del enunciado, no suya: estaban escritas con vocabulario de permisos.

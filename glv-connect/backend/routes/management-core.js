@@ -40,6 +40,32 @@ router.post("/documents", requirePerm(M, "CREAR"), guard((req, res) => {
   send(res, r);
 }));
 
+// ─── GOS-183 · Las versiones de un documento ────────────────────────────────
+//
+// No existían. La aprobación sí, y la consulta de la vigente también, pero
+// nada en el sistema insertaba una versión: el control documental no podía
+// arrancar nunca.
+//
+// Crear pide CREAR y aprobar pide APROBAR, que es la separación que el módulo
+// ya tenía escrita en su regla «quien redacta no aprueba». Si crear pidiera
+// APROBAR, esa regla quedaría sin nadie a quien aplicarse.
+router.get("/documents/:id/versions", requirePerm(M, "VER"), guard((req, res) => {
+  res.json({ ok: true, versions: mc.versionesDe(Number(req.params.id)) });
+}));
+
+router.post("/documents/:id/versions", requirePerm(M, "CREAR"), guard((req, res) => {
+  const r = mc.crearVersion({
+    documentId: Number(req.params.id),
+    version: req.body?.version,
+    changeReason: req.body?.change_reason,
+    fileRef: req.body?.file_ref,
+    userId: req.user?.id,
+  });
+  if (r.ok) audit(req, "MG_VERSION_CREADA", "mg_document_versions", r.id,
+                  { documento: r.document_code, version: r.version });
+  send(res, r);
+}));
+
 router.get("/documents/:id/current", requirePerm(M, "VER"), guard((req, res) => {
   const v = mc.currentVersion(Number(req.params.id));
   if (!v) return res.status(404).json({ ok: false, error: "NOT_FOUND" });

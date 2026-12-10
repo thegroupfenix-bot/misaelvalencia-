@@ -2659,3 +2659,53 @@ significa que un supervisor de Colombia ve en la vigilancia las tareas abiertas
 de Miami. No lo cambio porque es una decisión del dueño: si las tareas deben
 quedar separadas por empresa, hay que decidir qué pasa con las que ya existen
 sin empresa.
+
+---
+
+## GOS-183 · El control de documentos aprobaba versiones que nunca podían existir
+
+Cierra `POST /management/versions/:id/approve`. Deuda real: **2**.
+
+**El hallazgo es más grande que la pantalla.** `mg_document_versions` tenía
+tabla, tenía la aprobación con su regla de que quien redacta no aprueba, y tenía
+la consulta de «cuál es la versión vigente». Lo que **no existía en ninguna parte
+del sistema era un INSERT**: lo busqué en servicios, rutas y siembra y no hay
+uno solo.
+
+O sea que el control documental estaba **estructuralmente muerto**: nunca podía
+haber una versión que aprobar, y «cuál es la vigente» respondía que ninguna,
+para siempre. En un sistema de gestión documental eso no es una pantalla que
+falta, es la mitad del módulo. Y una pantalla para el botón de aprobar habría
+sido un botón para algo que no puede pasar.
+
+**El contador de deuda no podía verlo:** mide endpoints sin pantalla, no
+endpoints que nadie puede alcanzar. Queda anotado como límite, junto con el de
+los GETs: son las dos cosas que este trinquete no mide, y conviene tenerlas
+escritas en vez de creerle de más.
+
+Construido: crear una versión —nace en **borrador**, siempre, porque nacer
+vigente se saltaría la aprobación— y listarlas con quién preparó y quién aprobó.
+Aprobar deja **obsoleta** la anterior en la misma transacción, con la fecha en
+que dejó de regir: sin eso el historial no puede decir cuál regía en una fecha
+dada. Hay prueba de las dos cosas, medida quitando la transición.
+
+La pantalla **no ofrece el botón** sobre un borrador que usted mismo preparó, y
+dice por qué: no es un papel que falte, es una firma de alguien más. Y advierte,
+antes de aprobar, qué versión va a quedar obsoleta.
+
+### Dos cosas que NO decidí, y son preguntas 14 y 15
+
+**El esquema de numeración.** La versión se teclea; no la genero —«1.0», «A»,
+«01»— porque el control documental de GLV puede usar letras y una numeración
+inventada por mí quedaría escrita en cada procedimiento firmado. La base impide
+la repetida, y el rechazo dice **en qué estado está la que ya hay**: «ya existe»
+sin más deja a la persona sin saber si la suya se perdió.
+
+**Si el motivo del cambio es obligatorio** (pregunta 14). La columna admite
+nulo, así que no lo bloqueo: exigirlo es una regla del dueño. Pero una versión
+sin motivo escrito es lo primero que pregunta una auditoría documental, así que
+el servidor devuelve un aviso que lo dice con esas palabras, y el aviso viaja en
+el campo que la pantalla muestra **por encima** del mensaje de éxito.
+
+Y la pregunta 15, de GOS-182: **si las tareas deben quedar separadas por
+empresa.**

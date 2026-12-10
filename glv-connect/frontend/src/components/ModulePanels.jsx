@@ -30,6 +30,7 @@ import { AlcanceDeDatos } from "./AlcanceDeDatos.jsx";
 import Agro from "./Agro.jsx";
 import PreviaDeFactura from "./PreviaDeFactura.jsx";
 import Gobernanza from "./Gobernanza.jsx";
+import VersionesDeDocumento from "./VersionesDeDocumento.jsx";
 import { Credenciales } from "./Credenciales.jsx";
 // GOS-58 · Las auditorías aparecían solo como un número en la tira de cifras,
 // sin forma de abrir ninguna ni de responder su lista de verificación.
@@ -1310,7 +1311,10 @@ export function DocSupportPanel() {
   );
 }
 
-export function ManagementPanel() {
+// `user` llega de App: el control de versiones necesita saber QUIÉN mira, para
+// no ofrecer el botón de aprobar sobre un borrador que esa misma persona
+// preparó. Quien redacta no aprueba.
+export function ManagementPanel({ user }) {
   const hallazgos = useDatos("/management/findings/overview");
   const lista = useDatos("/management/findings?limit=100");
   const docs = useDatos("/management/documents");
@@ -1509,6 +1513,10 @@ export function ManagementPanel() {
       {/* GOS-182 · Gobernanza operativa. Va dentro de gestión porque es lo
           mismo: quién responde por qué, y qué está vencido. El módulo entero
           no tenía una línea de frontend que lo llamara. */}
+      {/* GOS-183 · El control de versiones. La aprobación existía sin que
+          nunca pudiera haber una versión que aprobar. */}
+      <VersionesDeDocumento user={user} />
+
       <Gobernanza />
 
     </PanelShell>

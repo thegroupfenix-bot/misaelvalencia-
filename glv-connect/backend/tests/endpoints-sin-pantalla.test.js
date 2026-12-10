@@ -106,6 +106,16 @@ const FRONT = path.join(RAIZ, "..", "frontend", "src");
 // Con la lista por nombre, cerrar uno y abrir otro SE VE: el que se cerró sobra
 // y el nuevo falta.
 //
+// GOS-183 la bajó a 2, y el hallazgo fue más grande que la pantalla: NADA en
+// el sistema insertaba una versión de documento. La tabla existía, la
+// aprobación existía con su regla de que quien redacta no aprueba, y la
+// consulta de «cuál es la vigente» existía — y nunca podía haber una versión
+// que aprobar. Una pantalla para ese botón habría sido un botón para algo que
+// no puede pasar.
+//
+// Este contador no podía verlo: mide endpoints sin pantalla, no endpoints que
+// nadie puede alcanzar. Queda anotado como límite.
+//
 // GOS-182 la bajó a 3 con la pantalla de GOBERNANZA: escalar las tareas
 // vencidas y registrar un conector con un proveedor. De paso dejó de estar
 // invisible todo lo que el módulo ya leía —vigilancia de tareas, dueños de
@@ -293,7 +303,6 @@ const SIN_PANTALLA_A_PROPOSITO = {
 
 const SIN_PANTALLA = [
   "PATCH /client-portal/admin/name-change-requests/:id/review",
-  "POST /management/versions/:id/approve",
   "POST /media/product-profiles/:productCode",
 ];
 const DEUDA_SIN_PANTALLA = SIN_PANTALLA.length;

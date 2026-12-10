@@ -382,7 +382,7 @@ function Portal() {
         {view === "payroll"          && <Nomina />}
         {view === "control-tower"    && <ControlTowerPanel />}
         {view === "doc-support"      && <DocSupportPanel />}
-        {view === "management"       && <ManagementPanel />}
+        {view === "management"       && <ManagementPanel user={user} />}
         {view === "agro"             && <AgroPanel />}
         {view === "livestock"        && <LivestockPanel />}
         {view === "tariffs"          && <TariffsPanel />}

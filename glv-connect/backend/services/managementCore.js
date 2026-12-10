@@ -52,6 +52,76 @@ function validNorms(value) {
 
 // Aprobar una versión la deja vigente y retira la anterior. Quien la preparó
 // no puede aprobarla: es el control que piden las tres normas.
+// ─── GOS-183 · CREAR Y LISTAR VERSIONES, QUE NO EXISTÍA ─────────────────────
+//
+// `mg_document_versions` tenía tabla, tenía aprobación —con su regla de que
+// quien redacta no aprueba— y tenía la consulta de «cuál es la vigente». Lo que
+// NO existía en ninguna parte del sistema era un INSERT: lo busqué en servicios,
+// rutas y siembra, y no hay uno solo.
+//
+// O sea que el control de documentos estaba estructuralmente muerto: nunca
+// podía haber una versión que aprobar, y `/documents/:id/current` respondía 404
+// para siempre. En un sistema de gestión documental eso no es una pantalla que
+// falta: es la mitad del módulo.
+//
+// Lo que NO decido yo, y queda como pregunta:
+//
+//   · EL ESQUEMA DE NUMERACIÓN. La versión se teclea. No la genero —«1.0»,
+//     «A», «01»— porque el control documental de GLV puede usar letras, y una
+//     numeración inventada por mí quedaría en cada procedimiento firmado. La
+//     base impide la repetida con su clave única.
+//   · SI EL MOTIVO DEL CAMBIO ES OBLIGATORIO. La columna admite nulo. Una
+//     versión sin motivo escrito es justo lo que un auditor pregunta, así que
+//     la pantalla lo pide y avisa si falta, pero no lo bloqueo: exigirlo es una
+//     regla del dueño, no mía.
+function crearVersion({ documentId, version, changeReason, fileRef, userId }) {
+  const doc = db.prepare("SELECT id, code FROM mg_documents WHERE id = ?").get(documentId);
+  if (!doc) return { ok: false, error: "DOCUMENT_NOT_FOUND" };
+
+  const v = String(version ?? "").trim();
+  if (!v) {
+    return { ok: false, error: "VERSION_REQUERIDA",
+             detail: "La versión necesita su identificador —1.0, A, 01—, el que " +
+                     "use el control documental de GLV. No se genera solo." };
+  }
+
+  const repetida = db.prepare(
+    "SELECT id, status FROM mg_document_versions WHERE document_id = ? AND version = ?")
+    .get(documentId, v);
+  if (repetida) {
+    return { ok: false, error: "VERSION_EN_USO", version: v, state: repetida.status,
+             detail: `El documento ${doc.code} ya tiene una versión "${v}" y está ` +
+                     `${repetida.status}. Dos versiones con el mismo nombre dejan ` +
+                     `el historial sin poder decir cuál rigió cuándo.` };
+  }
+
+  // Nace en BORRADOR, siempre. Nacer VIGENTE se saltaría la aprobación, que es
+  // donde vive la regla de que quien redacta no aprueba.
+  const info = db.prepare(`INSERT INTO mg_document_versions
+      (document_id, version, status, change_reason, file_ref, prepared_by)
+    VALUES (?, ?, 'BORRADOR', ?, ?, ?)`)
+    .run(documentId, v, changeReason || null, fileRef || null, userId ?? null);
+
+  return { ok: true, id: info.lastInsertRowid, document_code: doc.code, version: v,
+           status: "BORRADOR",
+           ...(changeReason ? {} : { aviso:
+             "La versión quedó sin motivo del cambio. Es lo primero que " +
+             "pregunta una auditoría documental: por qué dejó de servir la " +
+             "anterior." }) };
+}
+
+// Las versiones de un documento, de la más nueva a la más vieja, con el nombre
+// de quien preparó y de quien aprobó. Sin esta consulta la pantalla no puede
+// ofrecer QUÉ aprobar: era el otro lado del mismo hueco.
+function versionesDe(documentId) {
+  return db.prepare(`SELECT dv.*, p.name AS prepared_by_name, a.name AS approved_by_name
+       FROM mg_document_versions dv
+       LEFT JOIN users p ON p.id = dv.prepared_by
+       LEFT JOIN users a ON a.id = dv.approved_by
+      WHERE dv.document_id = ?
+      ORDER BY dv.id DESC`).all(documentId);
+}
+
 function approveVersion({ versionId, userId, userRole, validFrom, validUntil }) {
   const v = db.prepare(`SELECT dv.*, d.code AS doc_code FROM mg_document_versions dv
                         JOIN mg_documents d ON d.id = dv.document_id WHERE dv.id = ?`).get(versionId);
@@ -347,7 +417,7 @@ function trainingCoverage(trainingId) {
 module.exports = {
   NORMS, NORM_LABEL, FINDING_TYPES, RESULTS,
   parseNorms, validNorms,
-  approveVersion, currentVersion,
+  approveVersion, currentVersion, crearVersion, versionesDe,
   buildChecklist, auditSummary,
   closeFinding, findingsOverview,
   recordIndicator, trainingCoverage,
