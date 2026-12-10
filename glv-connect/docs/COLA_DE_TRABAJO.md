@@ -2818,3 +2818,81 @@ de ESCRITURA sin pantalla. No mide:
 Las dos limitaciones están escritas en los ciclos que las encontraron, y la
 lista vacía no las cierra. Un trinquete en cero al que se le cree de más es
 peor que no tenerlo.
+
+---
+
+## GOS-186 · Veintiocho tablas cuyo nombre no aparece en el código
+
+Ayer la deuda de pantallas llegó a cero y dije que eso **no** quiere decir que
+todo esté alcanzable. Esto lo mide.
+
+En GOS-183 encontré que el control de versiones de documentos tenía tabla,
+aprobación y consulta de la vigente, y **nada que insertara una versión**. El
+contador de pantallas no podía verlo: mide endpoints sin pantalla, no endpoints
+que nadie puede alcanzar. Así que lo busqué a mano, y **no es un caso aislado**.
+
+De **294 tablas**, hay **28 cuyo nombre no aparece ni una vez** en `services/`,
+`routes/`, `utils/` ni en la siembra. No es que les falte un INSERT: es que el
+código no sabe que existen, y aun así tienen columnas, llaves e índices. Una
+tabla así se lee como una función que existe.
+
+### El grupo que más pesa: bienestar y sanidad animal
+
+Nueve de las 28. La pantalla de ganadería que construí en GOS-170 **calcula** la
+densidad, el viaje, el alistamiento del vehículo y el dictamen del lote — y no
+guarda ninguno: `POST /livestock/readiness` evalúa y responde.
+
+- **`vehicle_readiness`** es el alistamiento del vehículo antes de cargar
+  animales, y tiene justo las columnas que lo probarían: certificado de lavado,
+  producto usado, sellos, inspector. Hoy la inspección se evalúa y se descarta.
+  **Una inspección que no queda escrita no se puede probar.**
+- **`journey_welfare_log`** es la bitácora del viaje: paradas, agua, alimento,
+  animales caídos, mortalidad, temperatura. Es lo que pide una autoridad
+  sanitaria y no tiene una sola fila.
+- **`livestock_vehicles`**, sin la cual un alistamiento no puede decir de qué
+  camión habla; más el animal individual, el certificado sanitario, las pruebas
+  de laboratorio, los hechos del animal, los requisitos por destino y la
+  aceptación del organismo certificador.
+
+### Y tres que probablemente hay que BORRAR, no construir
+
+- **`delegations`**: el módulo de autoridad ya tiene delegación y la guarda en
+  otra tabla. Ésta es con mucha probabilidad una duplicada anterior.
+- **`ct_connectors`**: gobernanza tiene su propia tabla de conectores y sí se
+  escribe.
+- **`user_roles`, `role_group_members`, `workflow_templates`, `workflow_steps`**:
+  el sistema resuelve permisos con el rol único y el eje aditivo de funciones, y
+  las tareas se asignan y escalan sin plantilla. Diseño anterior que quedó sin
+  borrar.
+
+Borrar también es cerrar. Lo que no es legítimo es dejarlas: cada una invita a
+construir encima de algo que nadie decidió.
+
+### Uno chico y concreto
+
+**`agro_price_index`**: hay una consulta que lo LEE —`GET /agro/price-index`— y
+nada que lo escriba. Esa lista va a salir vacía para siempre.
+
+### Lo que el detector NO acusa, y por qué
+
+Dieciséis tablas sin `INSERT` literal quedan **fuera** a propósito: se escriben
+con un constructor genérico que interpola el nombre —`mg_documents` por
+`entityCreate`, las cuatro de adjuntos por `montarAdjuntos`—. Hay una prueba
+que defiende esa exclusión nombrándolas: un detector que marca como muerto algo
+que está vivo por otro camino se vuelve un detector que nadie lee. A la tercera
+acusación falsa, nadie lo abre.
+
+La lista **solo puede encoger**, y una tabla que deje de estar huérfana tiene que
+salir de ella. Cada entrada exige una DECISIÓN —construir el escritor o borrar la
+tabla— y cada motivo tiene que decir qué queda sin registrar, porque es lo que
+permite decidir entre las dos. Medido en la otra dirección dentro del propio
+archivo: se crea una tabla que nadie nombra y el barrido la ve.
+
+### Lo que sigue, y por qué no lo hice en este ciclo
+
+La cadena de bienestar animal es el siguiente bloque: registrar el vehículo,
+guardar el alistamiento con su veredicto —reusando el evaluador que ya existe— y
+la bitácora del viaje. **No lo empecé hoy a propósito:** son tres escrituras
+encadenadas y media cadena deja al usuario registrando alistamientos de camiones
+que no existen. Media función es peor que la deuda anotada, y eso ya lo aprendí
+dos veces esta semana.
