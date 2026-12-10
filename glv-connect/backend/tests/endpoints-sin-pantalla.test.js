@@ -372,8 +372,11 @@ const SIN_PANTALLA = [
   // explicar, y hoy solo se puede hacer por API.
   "PATCH /procurement/warehouses/:id/currency",
 
-  // La respuesta del proveedor a una solicitud de soporte de compra.
-  "POST /purchase-support/:id/provider-response",
+  // GOS-210 cerró `POST /purchase-support/:id/provider-response`. Sin él, todo
+  // soporte enviado se quedaba ENVIADO para siempre, y un documento soporte que
+  // nunca llega a ACEPTADO no sustenta la deducción que existe para sustentar.
+  // Acá la LECTURA sí estaba —lo comprobé antes de empezar, que es la regla de
+  // búsqueda de GOS-209—, así que se cerró con un bloque y no con un ciclo.
 
   // Cierra la investigación de un incidente de seguridad y salud. Los
   // pendientes de SST sí tienen pantalla y MUESTRAN la fecha de investigación;

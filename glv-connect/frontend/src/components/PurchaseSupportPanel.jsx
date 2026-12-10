@@ -416,6 +416,14 @@ function Detalle({ id, onCambio, onCerrar }) {
   const [motivo, setMotivo] = useState("");
 
   const doc = d.datos?.document;
+  // GOS-210 · La respuesta del proveedor. El campo que exige la jurisdicción
+  // sale de las REGLAS del servidor y no de una lista escrita acá: Colombia
+  // pide el CUDS y Brasil la chave de acesso, y el día que eso cambie la
+  // pantalla cambia sola.
+  const reglas = useDatos(doc?.jurisdiction
+    ? `/purchase-support/rules?jurisdiction=${doc.jurisdiction}` : null);
+  const [resp, setResp] = useState({ provider_code: "", provider_doc_id: "",
+    identificador: "", br_nfe_number: "", xml_ref: "", rechazo: "" });
 
   const accion = useCallback(async (path, body, exito) => {
     setObrando(true); setAviso(null);
@@ -510,6 +518,103 @@ function Detalle({ id, onCambio, onCerrar }) {
           </span>
         )}
       </div>
+
+      {/* ─── GOS-210 · LA RESPUESTA DEL PROVEEDOR ───────────────────────────
+          `POST /:id/provider-response` existía sin pantalla: el documento se
+          podía enviar y NO había dónde registrar lo que el proveedor contestó,
+          así que todo soporte enviado se quedaba ENVIADO para siempre. Un
+          documento soporte que nunca llega a ACEPTADO no sustenta la deducción
+          que existe para sustentar.
+
+          El identificador que se pide sale de la REGLA del servidor —CUDS en
+          Colombia, chave de acesso en Brasil— porque aceptar sin él dejaría un
+          documento que dice estar aceptado y no lo puede probar. */}
+      {doc.state === "ENVIADO" && (() => {
+        const regla = (reglas.datos?.reglas ?? [])
+          .find(r => r.rule_code === "IDENTIFICADOR_FISCAL");
+        const campo = regla?.requires_field || null;
+        const esBrasil = campo === "br_access_key";
+        return (
+          <div style={{ marginTop: 16, paddingTop: 12,
+                        borderTop: "1px solid var(--line)", display: "grid",
+                        gap: 9 }}>
+            <strong style={{ fontSize: 13 }}>Respuesta del proveedor</strong>
+            <p style={{ margin: 0, fontSize: 12.5, color: "var(--muted)" }}>
+              GOS no genera el identificador fiscal: lo <strong>recibe y lo
+              guarda</strong>. Mientras el documento siga en ENVIADO no sustenta
+              ninguna deducción.
+            </p>
+
+            <div style={{ display: "grid", gap: 9,
+                          gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))" }}>
+              <Field label="Proveedor tecnológico"
+                     hint="Quién transmitió, para poder reclamarle.">
+                <input style={inp} value={resp.provider_code} disabled={obrando}
+                  onChange={e => setResp(r => ({ ...r, provider_code: e.target.value }))} />
+              </Field>
+              <Field label="Identificador del proveedor"
+                     hint="El número con el que ÉL lo identifica.">
+                <input style={inp} value={resp.provider_doc_id} disabled={obrando}
+                  onChange={e => setResp(r => ({ ...r, provider_doc_id: e.target.value }))} />
+              </Field>
+              <Field
+                label={regla
+                  ? `${regla.rule_value} * (lo exige ${doc.jurisdiction})`
+                  : "Identificador fiscal"}
+                hint={regla
+                  ? "Sin él, un documento ACEPTADO dice estar aceptado y no lo puede probar."
+                  : "Esta jurisdicción no tiene regla de identificador cargada."}>
+                <input style={inp} value={resp.identificador} disabled={obrando}
+                  onChange={e => setResp(r => ({ ...r, identificador: e.target.value }))} />
+              </Field>
+              {esBrasil && (
+                <Field label="Número de la NF-e">
+                  <input style={inp} value={resp.br_nfe_number} disabled={obrando}
+                    onChange={e => setResp(r => ({ ...r, br_nfe_number: e.target.value }))} />
+                </Field>
+              )}
+              <Field label="Referencia del XML"
+                     hint="Dónde quedó el archivo que devolvió el proveedor.">
+                <input style={inp} value={resp.xml_ref} disabled={obrando}
+                  onChange={e => setResp(r => ({ ...r, xml_ref: e.target.value }))} />
+              </Field>
+            </div>
+
+            <div>
+              <Btn variant="primary"
+                   disabled={obrando || (!!campo && !resp.identificador.trim())}
+                   onClick={() => accion(`/purchase-support/${id}/provider-response`,
+                     { accepted: true,
+                       provider_code: resp.provider_code.trim() || null,
+                       provider_doc_id: resp.provider_doc_id.trim() || null,
+                       ...(campo === "cuds" ? { cuds: resp.identificador.trim() } : {}),
+                       ...(esBrasil ? { br_access_key: resp.identificador.trim(),
+                                        br_nfe_number: resp.br_nfe_number.trim() || null } : {}),
+                       xml_ref: resp.xml_ref.trim() || null },
+                     "Aceptado. El identificador fiscal queda guardado.")}>
+                Registrar la aceptación
+              </Btn>
+            </div>
+
+            <Field label="O el proveedor lo rechazó, porque…"
+                   hint="Un rechazo sin motivo deja a quien lo emitió sin saber qué corregir, y vuelve a enviar lo mismo.">
+              <input style={inp} value={resp.rechazo} disabled={obrando}
+                onChange={e => setResp(r => ({ ...r, rechazo: e.target.value }))} />
+            </Field>
+            <div>
+              <Btn variant="danger" disabled={obrando || !resp.rechazo.trim()}
+                   onClick={() => accion(`/purchase-support/${id}/provider-response`,
+                     { accepted: false,
+                       rejection_reason: resp.rechazo.trim(),
+                       provider_code: resp.provider_code.trim() || null,
+                       provider_doc_id: resp.provider_doc_id.trim() || null },
+                     "Rechazo registrado. Corrija y vuélvalo a borrador para reenviarlo.")}>
+                Registrar el rechazo
+              </Btn>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Anular pide motivo, siempre: es el documento con el que se defiende una
           deducción. */}

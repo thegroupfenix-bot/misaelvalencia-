@@ -4303,3 +4303,46 @@ suyo, falta la columna — y entonces la cobertura de capacitación, la conformi
 y el resto se están promediando entre empresas distintas. No lo asumo.
 
 Quedan **seis** huecos de pantalla.
+
+---
+
+## GOS-210 · Un soporte de compra que se podía enviar y nunca aceptar
+
+`POST /purchase-support/:id/provider-response` existía sin pantalla. El documento
+se podía emitir y enviar, y **no había dónde registrar lo que el proveedor
+contestó**: todo soporte enviado se quedaba en ENVIADO para siempre. Y un
+documento soporte que nunca llega a ACEPTADO **no sustenta la deducción que
+existe para sustentar**.
+
+**La regla de búsqueda de GOS-209 funcionó.** Después de tres ciclos seguidos en
+los que faltaba la lectura, lo primero que hice fue comprobar si existía — y
+existía: `GET /purchase-support/:id` ya traía el documento con su estado. Así que
+este hueco se cerró con **un bloque dentro del panel que ya existe**, no con un
+ciclo entero. La regla ahorró el trabajo que predijo.
+
+### El campo que se pide sale de la regla, no de una lista
+
+Colombia exige el **CUDS** y Brasil la **chave de acesso**, y el bloque lo
+pregunta leyendo `GET /purchase-support/rules?jurisdiction=…`: el nombre con el
+que se le dice a la persona sale de la misma fila. Hay prueba de que mandar el
+campo de la otra jurisdicción **no cumple**, y de que el rechazo del servidor
+**dice qué campo falta** — que es de donde la pantalla lo saca.
+
+Aceptar sin ese identificador se rechaza, y el motivo está escrito en el
+servicio: un documento ACEPTADO sin él **dice estar aceptado y no lo puede
+probar**.
+
+### Una falsa alarma mía, y cómo no llegó al informe
+
+Antes de empezar creí haber encontrado algo peor: que la tabla de reglas estaba
+**vacía** y que el identificador fiscal no se exigía nunca. Mi sondeo consultaba
+una columna `rule_kind` que no existe —se llama `rule_code`— y sobre una tabla
+que tampoco era la correcta: `dsc_rules` en vez de `dsc_jurisdiction_rules`. Las
+reglas están ahí, las dos, completas.
+
+**Lo comprobé antes de reportarlo**, y es la única razón por la que no quedó
+escrito como defecto del sistema un error de mi consulta. Van nueve nombres
+escritos de memoria en el día; éste fue el primero que iba a convertirse en un
+hallazgo falso.
+
+Quedan **cinco** huecos de pantalla.
