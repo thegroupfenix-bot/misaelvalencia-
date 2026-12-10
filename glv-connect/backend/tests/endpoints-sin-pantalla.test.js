@@ -106,7 +106,16 @@ const FRONT = path.join(RAIZ, "..", "frontend", "src");
 // Con la lista por nombre, cerrar uno y abrir otro SE VE: el que se cerró sobra
 // y el nuevo falta.
 //
-// Bajó de 27 a 24 al construir la pantalla de EXPORTACIÓN DE CARNE (GOS-172),
+// Bajó a 16 en GOS-173, por dos vías distintas que conviene no confundir:
+//
+//  · SEIS endpoints salieron a `SIN_PANTALLA_A_PROPOSITO`, porque no deben
+//    tener pantalla. No se cerró nada: se corrigió la cuenta, que estaba
+//    inflada.
+//  · DOS se cerraron de verdad con la pantalla del ALCANCE DE DATOS —conceder
+//    y revocar qué datos ve cada persona—, que es la gemela de la de
+//    autoridad.
+//
+// Antes bajó de 27 a 24 al construir la pantalla de EXPORTACIÓN DE CARNE (GOS-172),
 // que cubrió tres: cargar el certificado del lote, verificar el embarque y
 // liberarlo. La liberación contesta «no» por DOS razones distintas —falta un
 // papel, o lo certificó quien quiere liberarlo— y la pantalla las separa.
@@ -143,16 +152,72 @@ const FRONT = path.join(RAIZ, "..", "frontend", "src");
 // que se conserva porque no sé quién la llama. Está explicado en
 // `docs/COLA_DE_TRABAJO.md`, GOS-158. Un duplicado y un hueco se ven iguales
 // desde acá: el trinquete cuenta rutas, no sabe de intenciones.
+// ─── GOS-173 · ENDPOINTS QUE NO DEBEN TENER PANTALLA ────────────────────────
+//
+// POR QUÉ ESTA SEGUNDA LISTA
+//
+// El trinquete contaba como «deuda de pantalla» seis endpoints que NO deben
+// tener una, y con eso la cifra que vengo reportando estaba inflada: dije «24
+// pantallas faltantes» cuando las que de verdad faltan son dieciocho.
+//
+// Un hueco y una decisión se ven iguales desde acá —el trinquete cuenta rutas,
+// no sabe de intenciones— así que la intención hay que escribirla. Y escribirla
+// UNA POR UNA, con su motivo: una lista de excepciones sin motivos es la que
+// nadie revisa y donde el próximo mete lo que le estorba.
+//
+// LA REGLA: cada endpoint sin pantalla está en EXACTAMENTE UNA de las dos
+// listas. Hay una prueba de eso, así que no se puede agregar a las dos ni
+// olvidar en ninguna.
+const SIN_PANTALLA_A_PROPOSITO = {
+  // ─── Los tres del registro público ──────────────────────────────────────
+  //
+  // `routes/registration.js` no tiene UNA sola llamada a `authenticate`: es el
+  // alta pública con código al correo, la pantalla de antes de entrar. La
+  // aplicación autenticada no puede tener un botón para pedir el código de
+  // registro de alguien que todavía no es usuario.
+  "POST /registration/request-code":
+    "Alta pública: el visitante pide su código antes de ser usuario.",
+  "POST /registration/resend-code":
+    "Alta pública: reenvío del código, antes de entrar al sistema.",
+  "POST /registration/verify-code":
+    "Alta pública: verificación del código, antes de entrar al sistema.",
+
+  // ─── Los dos del portal web ─────────────────────────────────────────────
+  "POST /cotizacion/request":
+    "Formulario público del sitio web. Su propio comentario lo dice: " +
+    "«public, no auth». La pantalla está afuera, no en la aplicación.",
+  "POST /quotes/intake":
+    "Puente del sitio web, autenticado con una clave compartida " +
+    "(X-GLV-Bridge-Key) y no con una sesión de persona. Lo llama el sitio, " +
+    "no alguien con un ratón.",
+
+  // ─── El duplicado ───────────────────────────────────────────────────────
+  "POST /sst/sign":
+    "Camino DUPLICADO de POST /firmas/firmar, que sí tiene pantalla. Se " +
+    "conserva porque no se sabe quién lo llama, y desde GOS-158 no tiene " +
+    "regla propia que pueda desincronizarse. Ver docs/COLA_DE_TRABAJO.md.",
+
+  // ─── Lo que no está implementado ────────────────────────────────────────
+  //
+  // Devuelve 501 con las instrucciones para restaurar A MANO: bajar el
+  // archivo, descomprimirlo, detener la aplicación, reemplazar la base y
+  // volver a arrancar. Un botón para esto sería un botón que SIEMPRE falla, y
+  // eso es peor que no tenerlo: enseña que los botones mienten.
+  //
+  // Y la restauración de verdad no debería ser un botón de la aplicación que
+  // corre sobre la base que se va a reemplazar. Lo que sí tiene pantalla es el
+  // ENSAYO de restauración, que comprueba que el respaldo sirve sin tocar nada.
+  "POST /backup/restore/:encodedKey":
+    "No implementado: contesta 501 con las instrucciones manuales. El ENSAYO " +
+    "de restauración sí tiene pantalla, y es el que se puede correr sin riesgo.",
+};
+
 const SIN_PANTALLA = [
   "PATCH /client-portal/admin/name-change-requests/:id/review",
   "PATCH /operation-terms/:id",
   "POST /agro/check-specs",
   "POST /agro/price-by-presentation",
-  "POST /backup/restore/:encodedKey",
   "POST /clients/kyc",
-  "POST /cotizacion/request",
-  "POST /data-scope/grant",
-  "POST /data-scope/revoke",
   "POST /einvoicing/preview",
   "POST /firmas/barrer-vencidas",
   "POST /firmas/integridad/:entityType/:entityId",
@@ -162,11 +227,6 @@ const SIN_PANTALLA = [
   "POST /media/product-profiles/:productCode",
   "POST /operation-terms",
   "POST /purchase-support/preview",
-  "POST /quotes/intake",
-  "POST /registration/request-code",
-  "POST /registration/resend-code",
-  "POST /registration/verify-code",
-  "POST /sst/sign",
   "POST /suppliers/intake",
 ];
 const DEUDA_SIN_PANTALLA = SIN_PANTALLA.length;
@@ -274,7 +334,9 @@ test("el detector reconoce una ruta sin pantalla y una con pantalla", () => {
 test("la deuda de endpoints sin pantalla no crece ni se intercambia", () => {
   const { sin, total } = escriturasSinPantalla();
 
-  const nuevos = sin.filter(e => !SIN_PANTALLA.includes(e));
+  const aProposito = Object.keys(SIN_PANTALLA_A_PROPOSITO);
+  const nuevos = sin.filter(e => !SIN_PANTALLA.includes(e)
+                              && !aProposito.includes(e));
   const cerrados = SIN_PANTALLA.filter(e => !sin.includes(e));
 
   const porModulo = new Map();
@@ -313,7 +375,40 @@ test("este archivo no perdió ninguna prueba por el camino", () => {
   const fs = require("node:fs");
   const texto = fs.readFileSync(__filename, "utf8");
   const pruebas = (texto.match(/^test\(/gm) || []).length;
-  assert.equal(pruebas, 4,
+  // GOS-173 · Cinco: entró la que comprueba que cada endpoint esté en
+  // EXACTAMENTE una de las dos listas. Esta afirmación hizo su trabajo —se
+  // puso roja al agregar la prueba— y eso es lo que impide que un borrado
+  // de más pase en silencio, que es como perdí el trinquete en GOS-57.
+  assert.equal(pruebas, 5,
     `este archivo tiene que tener 4 pruebas y tiene ${pruebas}. Si agregó una, ` +
     `suba el número; si falta una, alguien la borró sin querer.`);
+});
+
+test("cada endpoint sin pantalla está en EXACTAMENTE una de las dos listas", () => {
+  // Sin esto, las dos listas se pueden solapar —un endpoint «a propósito» que
+  // además figura como deuda infla la cifra— o dejar un hueco: uno que salga de
+  // la deuda sin entrar a la otra lista desaparece de las dos y nadie lo mide.
+  const { sin } = escriturasSinPantalla();
+  const aProposito = Object.keys(SIN_PANTALLA_A_PROPOSITO);
+
+  const enLasDos = SIN_PANTALLA.filter(e => aProposito.includes(e));
+  assert.deepEqual(enLasDos, [],
+    `${enLasDos.length} endpoint(s) están en las DOS listas. Un endpoint es ` +
+    `deuda o es una decisión, no las dos cosas:\n  ${enLasDos.join("\n  ")}`);
+
+  // Y los «a propósito» tienen que seguir SIN pantalla: si alguno ya tiene una,
+  // la decisión de no hacérsela quedó obsoleta y hay que sacarlo de la lista.
+  const yaTienen = aProposito.filter(e => !sin.includes(e));
+  assert.deepEqual(yaTienen, [],
+    `${yaTienen.length} endpoint(s) de SIN_PANTALLA_A_PROPOSITO ya tienen ` +
+    `pantalla. La decisión de no hacérsela quedó obsoleta: sáquelos de la ` +
+    `lista.\n  ${yaTienen.join("\n  ")}`);
+
+  // Y cada motivo dice algo: una excepción sin explicación es la que nadie
+  // revisa. Es la misma forma de las marcas de alcance.
+  for (const [ep, motivo] of Object.entries(SIN_PANTALLA_A_PROPOSITO)) {
+    assert.ok(typeof motivo === "string" && motivo.length > 40,
+      `el motivo de «${ep}» es demasiado corto para explicar nada: ` +
+      `«${motivo}»`);
+  }
 });

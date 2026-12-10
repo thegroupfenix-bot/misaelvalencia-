@@ -26,6 +26,7 @@ import { Autoridad } from "./Autoridad.jsx";
 import { Ganaderia } from "./Ganaderia.jsx";
 import { TorreDeControl } from "./TorreDeControl.jsx";
 import { ExportacionCarne } from "./ExportacionCarne.jsx";
+import { AlcanceDeDatos } from "./AlcanceDeDatos.jsx";
 import { Credenciales } from "./Credenciales.jsx";
 // GOS-58 · Las auditorías aparecían solo como un número en la tira de cifras,
 // sin forma de abrir ninguna ni de responder su lista de verificación.
@@ -2203,6 +2204,14 @@ export function AuthorityPanel() {
             ["has_limit", "Lleva techo", (v) => v ? "sí" : "no"],
           ]} />
       </Card>
+
+      {/* GOS-173 · Y su GEMELA: qué DATOS ve cada persona.
+          La autoridad decide qué puede aprobar alguien; el alcance decide qué
+          ve: solo lo suyo, lo de su área, o todo. Son las dos mitades de lo
+          mismo y van juntas, porque quien administra una necesita ver la otra:
+          un aprobador que no ve los datos del área no puede aprobar nada de
+          esa área. */}
+      <AlcanceDeDatos />
 
       {/* GOS-169 · La ADMINISTRACIÓN de la autoridad, que no existía.
           Este panel mostraba la bandeja, las solicitudes y el catálogo. Los

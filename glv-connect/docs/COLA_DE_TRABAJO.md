@@ -2092,3 +2092,51 @@ empresa**. Esperaban `DSP-2026-00001` y el código real de un usuario bien
 configurado es `DSP-GLV-2026-00001`, porque la serie es por empresa desde
 GOS-126. Esas nueve habían fijado como formato del sistema el formato de un
 defecto de configuración. Ahora exigen el segmento de la empresa.
+
+---
+
+## GOS-173 · La cifra de pantallas que yo reporté estaba inflada
+
+Vengo reportando el trinquete de endpoints sin pantalla como si cada número
+fuera deuda: 50 → 42 → 38 → 34 → 30 → 27 → 24. **No lo era.** De esos 24, seis
+**no deben tener pantalla nunca**, y seguían contados como si algún día hubiera
+que construirlas:
+
+- los tres `/registration/*` y `/cotizacion/request`, que son públicos y sin
+  sesión: su «pantalla» es el formulario público, no un módulo del menú;
+- `/quotes/intake`, que entra con llave de puente desde otro sistema;
+- `/sst/sign`, duplicado documentado que firma por el camino de `/firmas`;
+- `/backup/restore/:encodedKey`, que responde **501 NO IMPLEMENTADO** con las
+  instrucciones manuales — restaurar un respaldo desde un botón del navegador
+  es justo lo que no se quiere.
+
+Un número que mezcla «falta construir esto» con «esto no se construye» no sirve
+para decidir nada, y empuja a cerrar la cuenta construyendo pantallas que nadie
+debe usar. Ahora son **dos listas**: `SIN_PANTALLA` (deuda real) y
+`SIN_PANTALLA_A_PROPOSITO`, que es un mapa `{endpoint: motivo}` donde el motivo
+es texto y tiene que explicar algo —hay prueba de que un endpoint no puede estar
+en las dos listas, de que los deliberados siguen sin pantalla, y de que un
+motivo de menos de 40 caracteres no pasa: «porque sí» no es un motivo—.
+
+Deuda real: **16** (24 menos los seis deliberados, menos los dos que esta
+pantalla cerró).
+
+### Hallazgo al medir: se puede conceder un alcance que nadie consulta
+
+`POST /data-scope/grant` acepta **cualquier** nombre de módulo. Pero el motor
+solo consulta el alcance de los módulos de `UMBRAL_POR_MODULO`, que hoy son
+`finance` y `operations`. Conceder «ver todas las operaciones del área» para el
+módulo `clientes` **se guarda y no hace nada**: ni amplía ni restringe, y la
+consulta de `/of/:userId` tampoco lo devuelve, así que no hay forma de ver que
+quedó escrito.
+
+Lo encontré porque mi propia prueba lo sufrió: sembré la concesión en
+`clientes`, no apareció en la respuesta, y el defecto parecía ser de la
+pantalla. La pantalla no lo permite —el desplegable de módulos sale de la
+respuesta del servidor, no de una lista escrita a mano—, pero la API sí.
+
+No lo cierro en este ciclo porque hay dos salidas y no son equivalentes:
+rechazar un módulo fuera de la lista, o devolver también los módulos sin umbral
+para que la concesión se vea aunque no decida nada. La primera es más honesta;
+la segunda no rompe a quien ya tenga filas escritas así. Hay que mirar primero
+si existen.
