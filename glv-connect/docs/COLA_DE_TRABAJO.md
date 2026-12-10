@@ -3292,3 +3292,65 @@ Y cinco nombres de columna escritos de memoria en la siembra de la prueba
 —`gross_kg`, `tare_kg`—: el tiquete no guarda bruto y tara sino el **primer**
 pesaje y el segundo, porque un camión puede entrar vacío o cargado y cuál es
 cuál depende de la operación. La base los nombró al primer intento.
+
+---
+
+## GOS-193 · «1.500» toneladas se cobraban como 1,5
+
+`Number("1.500")` es **1,5**. En un sistema donde se escribe «1.500 toneladas»
+queriendo decir mil quinientas, leer la cantidad con `Number` liquida **la
+milésima parte** del movimiento — y la cuenta cuadra consigo misma: el total es
+coherente con 1,5 toneladas, así que nada se ve raro hasta que el cliente
+compara con su propia báscula.
+
+Es el defecto 44-45-47 de la auditoría. El sistema ya lo había resuelto en
+**nueve módulos** con la misma utilidad compartida, y faltaba justamente en el
+que **produce el cobro al cliente**.
+
+Lo encontré contando: catorce módulos reciben cantidades del cuerpo de la
+petición y nueve usan la guarda. De los cinco que no, el de las tarifas
+portuarias era el que cobra.
+
+**Lo que no se rechaza son los decimales de verdad:** 1250,5 toneladas es
+legítimo y pasa; lo que se rechaza es la forma con separador de miles, que es la
+que se puede leer de dos maneras. Hay prueba de eso — sin ella estaría afirmando
+que la guarda es estrecha sin haberlo medido, y una guarda que rechaza media
+tonelada sería peor que el defecto.
+
+### Uno de los cinco era MÍO, de ayer
+
+En la bitácora de bienestar escribí `Number(mortality) || 0`, así que una parada
+con **mil doscientos animales caídos** quedaba registrada como 1,2 — y la
+mortalidad del lote, que alimenta la tasa, con ella. Son cabezas de ganado:
+números enteros y sin moneda que resuelva la ambigüedad, el caso exacto que la
+guarda existe para rechazar.
+
+### Dos cosas que la suite me atrapó, y las dos valen
+
+**Le cambié el nombre a un error que ya tenía contrato.** Mi guarda interceptaba
+la cantidad en cero antes del servicio y devolvía un código nuevo; había una
+prueba vieja que afirmaba el de siempre. **Ensanchar una guarda no es excusa
+para renombrar lo que ya funcionaba**: la guarda ahora solo agrega el caso
+ambiguo y deja pasar el resto al servicio, que lo rechaza como siempre. Queda
+fijado desde los dos lados.
+
+**Y mi comentario alejó una guarda de su consulta.** Al documentar la guarda de
+cifras en la bitácora de bienestar, el INSERT quedó **fuera de la ventana de
+líneas** que la detectora de alcance mira, y subió la deuda de 12 a 13. La
+salida fácil era subirle el número. La correcta era que la consulta **se acote
+sola**: ahora es un `INSERT … SELECT` que no inserta nada si el lote no está en
+el alcance, y si no inserta, lo dice. Así el alcance no depende de que una
+guarda siga estando cerca — que es exactamente lo que el comentario acabó de
+demostrar que se rompe.
+
+### Y lo que revisé y está bien
+
+La **huella de integridad** no hacía falta ampliarla: los documentos que deben
+poder probarse después están cubiertos por la firma, que guarda su propio
+resumen. Y el **tiquete de báscula** no se puede editar después de cerrado — el
+cierre exige estado abierto, así que un peso cerrado solo se cambia anulando,
+que ahora deja rastro y nombra lo que queda colgando.
+
+El **costeo de agro** ya rechazaba la cantidad ambigua. Lo afirmé igual, porque
+el conteo dice qué archivo usa la guarda y no en qué campo: un conteo por
+archivo no distingue «la usa donde importa» de «la usa en otro lado».

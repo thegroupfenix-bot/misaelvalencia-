@@ -7,6 +7,48 @@ const db      = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const pt = require("../services/portTariffs");
+const { numeroAmbiguo } = require("../utils/cifras");
+
+// ─── GOS-193 · LA CANTIDAD EN TONELADAS NO SE LEE CON `Number` ──────────────
+//
+// `Number("1.500")` es 1,5. En un sistema donde se escribe «1.500 toneladas»
+// queriendo decir mil quinientas, leer la cantidad con `Number` liquida la
+// MILÉSIMA PARTE del movimiento y la cuenta cuadra consigo misma: el total es
+// coherente con 1,5 toneladas, así que nada se ve raro hasta que el cliente
+// compara con su propia báscula.
+//
+// Es el defecto 44-45-47 de la auditoría —números ambiguos— que el sistema ya
+// resolvió en nueve módulos con la misma utilidad compartida, y faltaba
+// justamente en el que produce el cobro al cliente. Lo encontré contando qué
+// módulos reciben cantidades del cuerpo y cuáles usan la guarda: nueve de
+// catorce.
+//
+// LO QUE NO SE RECHAZA: los decimales de verdad. `1250.5` toneladas es una
+// cantidad legítima y pasa; lo que se rechaza es la FORMA con separador de
+// miles, que es la que se puede leer de dos maneras. Rechazar los decimales
+// dejaría sin poder liquidar media tonelada.
+function leerToneladas(valor) {
+  if (numeroAmbiguo(valor)) {
+    return { ok: false, error: "CANTIDAD_AMBIGUA", raw: String(valor),
+      detail: `La cantidad "${valor}" se puede leer de dos maneras —mil ` +
+              `quinientas toneladas o una y media— y la diferencia es de mil ` +
+              `veces en el cobro. Escríbala sin separador de miles y con punto ` +
+              `decimal: 1500 o 1250.5.` };
+  }
+  // ─── LO QUE NO SE TOCA: EL CÓDIGO DE ERROR QUE YA EXISTÍA ────────────────
+  //
+  // Para una cantidad en cero, negativa o ilegible, el servicio ya respondía
+  // `QUANTITY_REQUIRED` y había una prueba que lo afirmaba. Mi primera versión
+  // de esta guarda devolvía `CANTIDAD_INVALIDA` y la interceptaba antes, así
+  // que SIN QUERER le cambié el nombre a un error que ya tenía contrato — y la
+  // suite me lo marcó al correrla completa.
+  //
+  // Esta guarda solo AGREGA el caso ambiguo. Lo demás se deja pasar al
+  // servicio, que lo rechaza como siempre: ensanchar una guarda no es excusa
+  // para renombrar lo que ya funcionaba.
+  const n = Number(valor);
+  return { ok: true, value: n };
+}
 
 const M = "tariffs";
 const ok  = (res, d = {}) => res.json({ ok: true, ...d });
@@ -211,7 +253,9 @@ router.post("/:id/items", requirePerm(M, "CREAR"), (req, res) => {
 router.post("/simulate", requirePerm(M, "VER"), (req, res) => {
   const b = req.body || {};
   if (!b.tariff_id) return bad(res, "TARIFF_REQUIRED");
-  const r = pt.settle({ tariffId: Number(b.tariff_id), quantityT: Number(b.quantity_t),
+  const q = leerToneladas(b.quantity_t);
+  if (!q.ok) return res.status(400).json({ ok: false, ...q });
+  const r = pt.settle({ tariffId: Number(b.tariff_id), quantityT: q.value,
     cifValue: b.cif_value, entryDate: b.entry_date, exitDate: b.exit_date,
     events: b.events || {}, services: b.services || null });
   if (!r.ok) return res.status(r.error === "TARIFF_NOT_FOUND" ? 404 : 400).json({ ok: false, ...r });
@@ -259,7 +303,9 @@ router.post("/settlements", requirePerm(M, "CREAR"), (req, res) => {
   try {
     const b = req.body || {};
     if (!b.tariff_id) return bad(res, "TARIFF_REQUIRED");
-    const r = pt.settle({ tariffId: Number(b.tariff_id), quantityT: Number(b.quantity_t),
+    const q = leerToneladas(b.quantity_t);
+  if (!q.ok) return res.status(400).json({ ok: false, ...q });
+  const r = pt.settle({ tariffId: Number(b.tariff_id), quantityT: q.value,
       cifValue: b.cif_value, entryDate: b.entry_date, exitDate: b.exit_date,
       events: b.events || {}, services: b.services || null });
     if (!r.ok) return res.status(r.error === "TARIFF_NOT_FOUND" ? 404 : 400).json({ ok: false, ...r });

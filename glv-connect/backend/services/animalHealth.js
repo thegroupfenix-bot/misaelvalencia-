@@ -14,6 +14,7 @@
 const db = require("../db/database");
 const consecutivo = require("./consecutivo");
 const fecha = require("../utils/fechaLocal");
+const cifras = require("../utils/cifras");
 // GOS-62 · La tarjeta profesional registrada y verificada, en vez de un número
 // tecleado en cada dictamen.
 const credenciales = require("./credentials");
@@ -696,21 +697,68 @@ function registrarParada({ lotId, recordedAt, stopKind = "DESCANSO", location,
                      "animales se está hablando." };
   }
 
+  // ─── GOS-193 · LAS CABEZAS NO SE LEEN CON `Number` ──────────────────────
+  //
+  // Esto es un defecto MÍO, de GOS-187: escribí `Number(mortality) || 0` y
+  // `Number(animalsDown) || 0`. `Number("1.200")` es 1,2, así que una parada con
+  // mil doscientos animales caídos quedaba registrada como 1,2 —y la
+  // mortalidad del lote, que alimenta la tasa, con ella—.
+  //
+  // Lo encontré contando qué módulos usan la guarda compartida de números
+  // ambiguos y cuáles no, y el mío estaba entre los que no. La misma cuenta que
+  // destapó la cantidad en toneladas de la liquidación portuaria.
+  //
+  // Son CABEZAS: números enteros y sin moneda que los resuelva, que es
+  // exactamente el caso que la guarda existe para rechazar.
+  for (const [campo, valor] of [["animals_down", animalsDown],
+                                ["mortality", mortality]]) {
+    if (cifras.numeroAmbiguo(valor)) {
+      return { ok: false, error: "CANTIDAD_AMBIGUA", field: campo,
+               raw: String(valor),
+               detail: `"${valor}" se puede leer de dos maneras y son cabezas de ` +
+                       `ganado: no hay moneda con la que decidir. Escríbalo sin ` +
+                       `separador de miles: 1200.` };
+    }
+  }
+
   // La hora la manda quien registra, porque una parada se anota después de que
   // pasó y la hora del servidor diría la del registro, no la de la parada. Sin
   // ella se usa la del servicio de fechas y NO `new Date()`, que es UTC.
   const cuando = String(recordedAt ?? "").trim() || `${fecha.hoy()} 00:00:00`;
 
+  // ─── GOS-193 · EL INSERT SE ACOTA SOLO ───────────────────────────────────
+  //
+  // Era un INSERT normal, y el alcance venía de la consulta del lote unas
+  // líneas más arriba. Al agregar el comentario de la guarda de cifras, el
+  // INSERT quedó FUERA de la ventana de líneas que la detectora de alcance
+  // mira, y lo marcó.
+  //
+  // La salida fácil era subirle el número a la deuda declarada. La correcta es
+  // que la consulta se acote SOLA: `INSERT … SELECT` que no inserta nada si el
+  // lote no está en el alcance. Así el alcance no depende de que una guarda
+  // siga estando cerca, que es exactamente lo que el comentario acabó de
+  // demostrar que se rompe.
+  const fi = filtroDeUsuario(userId, "l");
   const info = db.prepare(`INSERT INTO journey_welfare_log
       (lot_id, recorded_at, stop_kind, location, water_given, feed_given,
        animals_down, mortality, temperature_c, humidity_pct, recorded_by, notes)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
-    .run(lotId, cuando, String(stopKind).toUpperCase(), location || null,
+    SELECT l.id, ?,?,?,?,?,?,?,?,?,?,?
+      FROM animal_lots l WHERE l.id = ? AND ${fi.sql}`)
+    .run(cuando, String(stopKind).toUpperCase(), location || null,
          waterGiven ? 1 : 0, feedGiven ? 1 : 0,
          Number(animalsDown) || 0, Number(mortality) || 0,
          temperatureC != null ? Number(temperatureC) : null,
          humidityPct != null ? Number(humidityPct) : null,
-         recordedBy || null, notes || null);
+         recordedBy || null, notes || null, lotId, ...fi.params);
+
+  // El INSERT acotado puede no insertar NADA: si el lote dejó de estar en el
+  // alcance entre la comprobación y esta línea, no hay fila. Decirlo es la
+  // diferencia entre «se guardó» y una respuesta que miente.
+  if (!info.changes) {
+    return { ok: false, error: "LOTE_NO_EXISTE", lot_id: lotId,
+             detail: "El lote dejó de estar disponible mientras se registraba " +
+                     "la parada." };
+  }
 
   // Una parada de descanso sin agua es lo que una autoridad mira primero. No se
   // rechaza —puede ser una parada técnica de cinco minutos— pero se dice.
