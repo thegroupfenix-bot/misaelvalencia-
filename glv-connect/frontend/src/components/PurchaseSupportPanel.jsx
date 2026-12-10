@@ -24,6 +24,7 @@ import { apiFetch } from "../api.js";
 import { Card, Btn, Chip, Field, Empty, Table } from "./ui/Kit.jsx";
 import { PanelShell, useDatos, fmtFecha, fmtNum } from "./ui/Panel.jsx";
 import { CeldaDeFirma } from "./Firmas.jsx";
+import Adjuntos from "./Adjuntos.jsx";
 
 const inp = {
   width: "100%", padding: "8px 11px", borderRadius: 7,
@@ -529,6 +530,18 @@ function Detalle({ id, onCambio, onCerrar }) {
           </div>
         </div>
       )}
+
+      {/* GOS-180 · Los soportes del documento. El endpoint existía y ninguna
+          pantalla podía llamarlo, porque el ayudante de red convertía todo a
+          JSON y un archivo no viaja como JSON. */}
+      <div style={{ marginTop: 16 }}>
+        <Adjuntos
+          prefijo="purchase-support"
+          documentId={id}
+          kinds={d.datos.attachment_kinds ?? []}
+          adjuntos={d.datos.attachments ?? []}
+          onCargado={() => { d.recargar(); onCambio?.(); }} />
+      </div>
 
       {(d.datos.events ?? []).length > 0 && (
         <div style={{ marginTop: 16 }}>

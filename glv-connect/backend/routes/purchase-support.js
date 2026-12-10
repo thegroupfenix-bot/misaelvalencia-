@@ -118,6 +118,15 @@ router.get("/", requirePermOrLevel(M, "VER", 40), guard((req, res) => {
         WHERE (? = 1 OR organization_id IS ?)${y}`).get(...args).n });
 }));
 
+// GOS-180 · Las clases de adjunto, UNA vez: `montarAdjuntos` las valida y el
+// detalle las devuelve para que la pantalla las ofrezca. Escritas dos veces, el
+// desplegable ofrecería una clase que el servidor rechaza.
+//
+// La GTA entra porque es un documento real que acompaña el ganado en Brasil y
+// hay que poder guardarla, pero como ADJUNTO y no como soporte fiscal: es
+// sanitaria.
+const CLASES_DE_ADJUNTO = ["RECIBO_CAMPO", "FACTURA_TERCERO", "GTA", "OTRO"];
+
 router.get("/:id", requirePermOrLevel(M, "VER", 40), guard((req, res) => {
   const alcance = ts.scope(req.user);
   if (!alcance.ok) return res.status(403).json({ ok: false, ...alcance });
@@ -128,7 +137,7 @@ router.get("/:id", requirePermOrLevel(M, "VER", 40), guard((req, res) => {
   // existe.
   const d = ps.obtener(Number(req.params.id), alcance);
   if (!d) return res.status(404).json({ ok: false, error: "NO_ENCONTRADO" });
-  res.json({ ok: true, ...d });
+  res.json({ ok: true, ...d, attachment_kinds: CLASES_DE_ADJUNTO });
 }));
 
 // ─── Enviar al proveedor ────────────────────────────────────────────────────
@@ -212,7 +221,7 @@ router.post("/preview", requirePermOrLevel(M, "VER", 40), guard((req, res) => {
 // soporte fiscal: es sanitaria.
 montarAdjuntos(router, {
   tabla: "dsc_attachments", tablaPadre: "dsc_documents",
-  kinds: ["RECIBO_CAMPO", "FACTURA_TERCERO", "GTA", "OTRO"],
+  kinds: CLASES_DE_ADJUNTO,
   buscar: (id, alcance) => ps.documentoEnAlcance(id, alcance),
   prefijo: "purchase-support",
   alcanceDe: (req, res) => {

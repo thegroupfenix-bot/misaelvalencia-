@@ -2464,3 +2464,84 @@ Corregido: la pantalla de mantenimiento de firmas ahora avisa antes de intentar.
 Lo que sigue sin hacer, a propósito, es **esconder** el bloque: quien no tiene el
 nivel ve que la tarea existe y por qué no le corresponde, en vez de una pantalla
 a la que le falta un pedazo sin explicación.
+
+---
+
+## GOS-180 · Una regla correcta que no se podía cumplir, y un trinquete que un comentario satisfacía
+
+Este ciclo no bajó la deuda: la **subió** de 5 a 7, y eso es la noticia.
+
+### 1 · El pago se bloqueaba y no había forma de desbloquearlo
+
+El pago de un gasto de caja menor se **bloquea** cuando falta un soporte que la
+regla del gasto exige: el servicio devuelve `SOPORTES_INCOMPLETOS` y nombra
+cuáles faltan. La única ruta para adjuntarlo pide `multipart/form-data`, y el
+ayudante de red del frontend convertía **todo** con `JSON.stringify` —y
+`JSON.stringify` de un `FormData` da `{}`—.
+
+O sea: **un gasto que exigía soporte no se podía pagar nunca desde la
+aplicación.** El bloqueo era correcto, la regla era correcta, y no había manera
+de satisfacerla. Esa combinación es peor que un bloqueo mal puesto, porque
+parece que falta un papel y lo que falta es el camino.
+
+Cerrado: el ayudante de red reconoce un archivo y **no le pone `Content-Type`**
+—lo pone el navegador, con el límite entre partes que él genera; escribirlo a
+mano produce una petición que el servidor no puede separar—, y hay una pantalla
+de soportes, una sola, que los dos módulos montan con su prefijo.
+
+Las clases de adjunto salen ahora del servidor en el detalle del documento, no
+escritas en la pantalla, y hay prueba de que **la lista que el detalle ofrece y
+la que la subida acepta son la misma**. Escritas dos veces, el desplegable
+termina ofreciendo una clase que el servidor rechaza.
+
+### 2 · El trinquete de pantallas lo daba por cubierto, y peor
+
+El contador de deuda leía los archivos del frontend **completos, comentarios
+incluidos**, y preguntaba si el texto menciona la ruta. Cada pantalla que
+escribí abre con un bloque «QUÉ CUBRE» que lista sus rutas. **O sea que el
+trinquete daba una ruta por cubierta porque yo había escrito su nombre en un
+comentario de la pantalla.** Todo el avance que vengo reportando —de 50 a 5— se
+apoyaba en una búsqueda de texto que un comentario satisface.
+
+Lo descubrí desconectando la pantalla de adjuntos a propósito y viendo que
+seguía verde. **Y me costó tres intentos arreglarlo:**
+
+1. Exigir el trozo estático de la ruta: verde, porque `/cash-documents` ya
+   estaba por el detalle del documento.
+2. Exigir la palabra `attachments`: verde, porque el detalle devuelve un campo
+   que se llama igual.
+3. Exigir el prefijo y `/attachments` por separado: verde para los **cuatro**
+   módulos que montan adjuntos, aunque la pantalla esté en dos — una pantalla
+   genérica arma la ruta con el prefijo interpolado, así que el nombre del
+   módulo nunca aparece pegado a `attachments` en ningún archivo.
+
+Una pantalla genérica no se detecta buscando su ruta. Lo que sí se comprueba es
+que **alguien la monte con ese prefijo**, que es exactamente la pregunta: ¿puede
+este módulo subir un soporte? Medido: desmontada la de caja menor, vuelve a
+rojo nombrándola.
+
+Y al dejar de contar los comentarios surgieron **solo las cuatro rutas de
+adjuntos**. El resto del avance aguanta, y eso también es un dato.
+
+### 3 · Dos que quedan anotadas, y por qué no las cerré hoy
+
+`POST /receptions/:id/attachments` y `POST /remissions/:id/attachments` —fotos
+de descargue, de novedad, de sello, manifiesto— no tienen pantalla. **No las
+cerré en el mismo ciclo a propósito:** estos dos módulos no tienen ninguna ruta
+que devuelva los adjuntos de un acta o de una remisión, así que una pantalla de
+subida dejaría al usuario cargando fotos sin poder ver nunca qué cargó, ni el
+sistema respetar el tope de veinte. Media pantalla es peor que la deuda anotada.
+
+Deuda real: **7**.
+
+### Mi defecto del ciclo, además del trinquete
+
+Una falsa alarma que detuve antes de reportarla: creí que `operational_alerts`
+no existía en una base nueva y que el barrido de gobernanza reventaba. **Las
+tablas las crea el propio enrutador al cargarse**, y mi sonda no lo cargaba. El
+sistema estaba bien; mi medición estaba mal.
+
+Y el arnés menos realista que el sistema, por decimosexta vez: omití el tipo de
+documento válido, la contraparte —«sin saber a quién se le pagó, el documento no
+soporta nada»— y el fondo de área —«sin decir de cuál, el gasto no se le
+descuenta a nadie»—. Las tres reglas son del servicio y las tres tienen razón.

@@ -3,7 +3,23 @@ import { API_BASE as BASE } from "./apiBase.js";
 // Authentication is exclusively via httpOnly cookie set by the server.
 // No token is stored in localStorage or sent in headers from the browser.
 async function request(method, path, body, signal) {
-  const headers = { "Content-Type": "application/json" };
+  // ─── GOS-180 · UN ARCHIVO NO VIAJA COMO JSON ──────────────────────────────
+  //
+  // Esta función convertía TODO con `JSON.stringify`, así que subir un archivo
+  // era imposible desde cualquier pantalla: `JSON.stringify(unFormData)` da
+  // `{}` y el servidor recibía una petición sin archivo.
+  //
+  // El efecto no era cosmético. El pago de un gasto de caja menor se BLOQUEA
+  // cuando falta un soporte que la regla exige —`SOPORTES_INCOMPLETOS`— y la
+  // única ruta para adjuntarlo pide `multipart/form-data`. O sea que un gasto
+  // que exigía soporte no se podía pagar nunca desde la aplicación.
+  //
+  // Con `FormData` NO se pone `Content-Type`: lo pone el navegador, con el
+  // límite entre partes que él mismo genera. Escribirlo a mano produce una
+  // petición que el servidor no puede separar, y es el error clásico de este
+  // cambio.
+  const esArchivo = typeof FormData !== "undefined" && body instanceof FormData;
+  const headers = esArchivo ? {} : { "Content-Type": "application/json" };
 
   let res;
   try {
@@ -11,7 +27,9 @@ async function request(method, path, body, signal) {
       method,
       headers,
       credentials: "include",
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: esArchivo ? body
+          : body !== undefined ? JSON.stringify(body)
+          : undefined,
       signal,
     });
   } catch (e) {
@@ -96,6 +114,10 @@ export async function descargarArchivo(path, nombrePorOmision = "archivo.csv") {
 export async function apiFetch(path, options = {}) {
   const { method = "GET", body, signal } = options;
   let payload = body;
+  // Un `FormData` pasa tal cual: ni se interpreta como JSON ni se toca.
+  if (typeof FormData !== "undefined" && body instanceof FormData) {
+    return request(method, path, body, signal);
+  }
   if (typeof body === "string") {
     try { payload = JSON.parse(body); } catch { throw new Error("Solicitud inválida"); }
   }

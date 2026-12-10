@@ -106,6 +106,15 @@ const FRONT = path.join(RAIZ, "..", "frontend", "src");
 // Con la lista por nombre, cerrar uno y abrir otro SE VE: el que se cerró sobra
 // y el nuevo falta.
 //
+// GOS-180 la dejó en 7, y la SUBIDA es la noticia: dejó de contar los
+// comentarios del frontend como pantalla. Cada pantalla que escribí abre con
+// un bloque «QUÉ CUBRE» que lista sus rutas, así que el trinquete daba por
+// cubierta una ruta porque yo había escrito su nombre en un comentario.
+//
+// Al quitar los comentarios surgieron SOLO las cuatro rutas de adjuntos: el
+// resto del avance aguanta. Dos quedaron cerradas con la pantalla nueva y dos
+// quedan anotadas arriba con su motivo.
+//
 // Bajó a 5 en GOS-179 con la pantalla de CONDICIONES COMERCIALES por tipo de
 // operación: el margen que bloquea, el anticipo, la forma de pago y el
 // momento. Es el espacio que el dueño pidió por escrito y que solo se podía
@@ -269,12 +278,53 @@ const SIN_PANTALLA_A_PROPOSITO = {
 
 const SIN_PANTALLA = [
   "PATCH /client-portal/admin/name-change-requests/:id/review",
+  // GOS-180 · Aparecieron al dejar de contar los comentarios como pantalla.
+  // Los cuatro módulos que montan adjuntos quedaron a la vista, y dos no tienen
+  // forma de subir un soporte.
+  //
+  // No los cerré en el mismo ciclo a propósito: estos dos NO tienen ruta que
+  // devuelva los adjuntos de un acta o de una remisión —el detalle de caja
+  // menor y del documento soporte sí—, así que una pantalla de subida acá
+  // dejaría al usuario cargando fotos sin poder ver nunca qué cargó, ni el
+  // sistema respetar el tope de veinte. Media pantalla es peor que la deuda
+  // anotada.
+  "POST /receptions/:id/attachments",
+  "POST /remissions/:id/attachments",
   "POST /governance/integrations",
   "POST /governance/sweep",
   "POST /management/versions/:id/approve",
   "POST /media/product-profiles/:productCode",
 ];
 const DEUDA_SIN_PANTALLA = SIN_PANTALLA.length;
+
+// ─── GOS-180 · LOS COMENTARIOS NO CUENTAN COMO PANTALLA ─────────────────────
+//
+// Este barrido leía los archivos del frontend COMPLETOS, comentarios incluidos,
+// y después preguntaba si el texto menciona la ruta. O sea que un comentario
+// que nombra un endpoint lo daba por cubierto.
+//
+// No es hipotético: cada pantalla que escribí abre con un bloque «QUÉ CUBRE»
+// que lista sus rutas. Con los comentarios dentro, el trinquete decía «esta
+// ruta ya tiene pantalla» porque yo había escrito su nombre en un comentario
+// de la pantalla. Todo el avance que vengo reportando —de 50 a 5— se apoyaba en
+// una búsqueda de texto que un comentario satisface.
+//
+// Lo descubrí desconectando la pantalla de adjuntos a propósito: la dejé
+// llamando a otra ruta y el trinquete siguió verde. Dos intentos de arreglarlo
+// con una condición más fina también fueron verdes, porque el nombre seguía
+// estando en el comentario.
+//
+// LÍMITE DE ESTA FUNCIÓN, dicho para no fingir que es un analizador: quita los
+// bloques `/* … */` y lo que sigue a `//` hasta el fin de línea, pero NO
+// entiende cadenas. Por eso no corta en `://`, que es lo que haría desaparecer
+// cada URL con protocolo. Un `//` dentro de una cadena de otra forma se
+// perdería, y asumo ese riesgo: el error posible es declarar una ruta sin
+// pantalla cuando la tiene, que se nota, en vez de al contrario.
+function sinComentarios(src) {
+  return src
+    .replace(/\/\*[\s\S]*?\*\//g, " ")
+    .replace(/(^|[^:])\/\/[^\n]*/g, "$1");
+}
 
 function textoDelFrontend() {
   let t = "";
@@ -284,7 +334,9 @@ function textoDelFrontend() {
       if (e.name === "node_modules") continue;
       const p = path.join(d, e.name);
       if (e.isDirectory()) rec(p);
-      else if (/\.(js|jsx|ts|tsx)$/.test(e.name)) t += fs.readFileSync(p, "utf8") + "\n";
+      else if (/\.(js|jsx|ts|tsx)$/.test(e.name)) {
+        t += sinComentarios(fs.readFileSync(p, "utf8")) + "\n";
+      }
     }
   })(FRONT);
   return t;
@@ -320,6 +372,53 @@ function escriturasSinPantalla() {
     const nombre = f.replace(/\.js$/, "");
     if (!base[nombre]) continue;
     const t = fs.readFileSync(path.join(RAIZ, "routes", f), "utf8");
+
+    // ─── GOS-180 · LAS RUTAS QUE MONTA UN AYUDANTE COMPARTIDO ───────────────
+    //
+    // `montarAdjuntos` declara `router.post("/:id/attachments", …)` dentro de
+    // una función, en `routes/_adjuntos.js`, y lo monta sobre varios
+    // enrutadores con el prefijo que cada uno le pasa.
+    //
+    // Este contador NO lo veía, por dos motivos a la vez: la declaración está
+    // INDENTADA —y la expresión de abajo ancla al principio de la línea— y
+    // `_adjuntos.js` no está en el mapa de prefijos, porque no se monta solo.
+    //
+    // El efecto no era contable. El pago de un gasto de caja menor se bloquea
+    // cuando falta un soporte que la regla exige, la única ruta para adjuntarlo
+    // es ésta, y ninguna pantalla podía llamarla: la regla era correcta y no
+    // había manera de satisfacerla. Un endpoint invisible para el contador de
+    // deuda es peor que uno contado, porque nadie va a ir a buscarlo.
+    //
+    // Se derivan del `prefijo:` que cada archivo le pasa al ayudante, no de una
+    // lista escrita a mano: una lista a mano se desfasa cuando alguien monta
+    // adjuntos en un tercer módulo.
+    for (const m of t.matchAll(/montarAdjuntos\(router,[\s\S]*?prefijo:\s*"([^"]+)"/g)) {
+      total++;
+      const ruta = `/${m[1]}/:id/attachments`;
+
+      // ACÁ NO SIRVE BUSCAR TEXTO, y me costó tres intentos entenderlo.
+      //
+      // Intento 1: el trozo estático de la ruta. Para `/cash-documents/:id/
+      // attachments` ese trozo es `/cash-documents`, que el frontend ya
+      // contiene por el detalle del documento. Verde sin pantalla.
+      //
+      // Intento 2: exigir la palabra `attachments`. El detalle devuelve un
+      // campo que se llama igual y la pantalla lo lee. Verde sin pantalla.
+      //
+      // Intento 3: exigir el prefijo Y `/attachments` por separado. Verde para
+      // los CUATRO módulos que montan adjuntos, aunque la pantalla esté puesta
+      // en dos: la pantalla es genérica y arma la ruta con el prefijo
+      // interpolado, así que el nombre del módulo nunca aparece pegado a
+      // `attachments` en ningún archivo.
+      //
+      // Una pantalla genérica no se detecta buscando su ruta. Lo que SÍ se
+      // puede comprobar es que alguien la monte con ESTE prefijo, que es
+      // exactamente la pregunta: ¿puede este módulo subir un soporte?
+      if (!front.includes(`prefijo="${m[1]}"`)) {
+        sin.push(`POST ${ruta}`);
+      }
+    }
+
     for (const m of t.matchAll(/^router\.(post|patch|put|delete)\(\s*"([^"]*)"/gm)) {
       total++;
       const ruta = (base[nombre] + m[2]).replace(/\/+$/, "") || base[nombre];

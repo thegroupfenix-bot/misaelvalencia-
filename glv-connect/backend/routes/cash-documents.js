@@ -338,11 +338,26 @@ router.post("/expense-rules", requirePermOrLevel(M, "APROBAR", 70), guard((req, 
   }
 }));
 
+// GOS-180 · Las clases de adjunto, UNA vez. `montarAdjuntos` las usa para
+// validar y el detalle las devuelve para que la pantalla las ofrezca. Escritas
+// dos veces, el desplegable terminaría ofreciendo una clase que el servidor
+// rechaza, o escondiendo una que acepta.
+//
+// Son las que el dueño nombró en su respuesta 3 sobre caja menor, más las
+// corrientes del gasto.
+const CLASES_DE_ADJUNTO = ["RECIBO", "FACTURA_TERCERO", "TIQUETE", "FOTO",
+                           "AUTORIZACION_JEFE_AREA", "AUTORIZACION_FINANCIERA",
+                           "AUTORIZACION_SUPERIOR", "OTRO"];
+
 router.get("/:id", requirePermOrLevel(M, "VER", 40), guard((req, res) => {
   const a = conAlcance(req, res); if (!a) return;
   const d = cj.obtener(Number(req.params.id), a);
   if (!d) return res.status(404).json({ ok: false, error: "NO_ENCONTRADO" });
-  res.json({ ok: true, ...d });
+  // `faltan` dice QUÉ soportes impiden pagar, no solo que algo falta. Un
+  // «soportes incompletos» sin decir cuál obliga a adivinar, y adivinar con
+  // plata saliendo es cómo se paga sin soporte.
+  res.json({ ok: true, ...d, attachment_kinds: CLASES_DE_ADJUNTO,
+             faltan: cj.soportesFaltantes(d.document).map(f => f.kind) });
 }));
 
 // ─── Presentar, autorizar, rechazar, pagar ──────────────────────────────────
@@ -429,9 +444,7 @@ montarAdjuntos(router, {
   //   AUTORIZACION_SUPERIOR    «si el motivo no está cubierto debe haber una
   //                            autorización mayor: un director o el mismo
   //                            representante legal».
-  kinds: ["RECIBO", "FACTURA_TERCERO", "TIQUETE", "FOTO",
-          "AUTORIZACION_JEFE_AREA", "AUTORIZACION_FINANCIERA",
-          "AUTORIZACION_SUPERIOR", "OTRO"],
+  kinds: CLASES_DE_ADJUNTO,
   buscar: (id, alcance) => cj.documentoEnAlcance(id, alcance),
   prefijo: "cash-documents",
   alcanceDe: conAlcance,

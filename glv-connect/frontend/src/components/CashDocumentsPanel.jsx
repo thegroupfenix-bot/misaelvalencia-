@@ -24,6 +24,7 @@ import React, { useState, useMemo } from "react";
 import { apiFetch } from "../api.js";
 import { Card, Btn, Chip, Field, Empty, Table, Stat } from "./ui/Kit.jsx";
 import { PanelShell, useDatos, fmtFecha } from "./ui/Panel.jsx";
+import Adjuntos from "./Adjuntos.jsx";
 
 const inp = {
   width: "100%", padding: "9px 11px", borderRadius: 7,
@@ -555,6 +556,19 @@ function Detalle({ id, onCambio, onCerrar }) {
           </div>
         </div>
       )}
+
+      {/* GOS-180 · Los soportes. El pago se BLOQUEA sin ellos y no había
+          pantalla para adjuntarlos: la regla era correcta y no había manera de
+          satisfacerla. Las clases vienen del servidor, no escritas acá. */}
+      <div style={{ marginTop: 16 }}>
+        <Adjuntos
+          prefijo="cash-documents"
+          documentId={id}
+          kinds={d.datos.attachment_kinds ?? []}
+          adjuntos={d.datos.attachments ?? []}
+          faltan={d.datos.faltan ?? []}
+          onCargado={() => { d.recargar(); onCambio?.(); }} />
+      </div>
 
       {(d.datos.events ?? []).length > 0 && (
         <div style={{ marginTop: 16 }}>
