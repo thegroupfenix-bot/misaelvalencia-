@@ -72,6 +72,10 @@ router.patch("/:id/active", requireLevel(75), (req, res) => {
   // perderse. Un aviso que cae en el vacío es peor que no tenerlo, porque
   // alguien cree que se envió.
   const aviso = (userId) => {
+    // ALCANCE GLOBAL A PROPOSITO: el aviso va dirigido a una PERSONA, y el
+    // destinatario sale de las autoridades de TEMIS —jefe del área, o dirección
+    // si el área no tiene jefe—, no de la petición. No es una fila de negocio
+    // de una empresa: es una notificación con dueño.
     db.prepare(`INSERT INTO authority_notices (user_id, notice_kind, title, body)
       VALUES (?,?,?,?)`).run(
       userId,

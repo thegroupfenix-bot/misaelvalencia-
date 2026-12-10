@@ -414,3 +414,97 @@ test("el resumen acota aunque se le llame con un id suelto", () => {
   assert.equal(cr.operationSummary(mia, DE_OTRA.id), null,
     "y la otra empresa no, aunque llame directo al servicio");
 });
+
+// ─── GOS-161 · La planilla de despacho cruzaba por los dos lados ────────────
+//
+// CÓMO LLEGUÉ ACÁ
+//
+// Quedaban 94 consultas que la detectora estricta da por acotadas SOLO porque
+// hay un constructor de filtro a menos de 25 líneas, y la mayoría son hijas
+// leídas por el id de su padre ya comprobado, que es legítimo. Las acoté a las
+// que reciben el id DIRECTAMENTE de la petición —`req.params`, `req.body`,
+// `req.query`— y quedaron dos. Una estaba comprobada arriba. La otra es esta.
+//
+// LOS DOS DEFECTOS
+//
+// 1 · LEER · `GET /port-ops/dispatch-sheets` hacía
+//
+//       SELECT * FROM dispatch_sheets ORDER BY id DESC LIMIT ?
+//
+//     SIN UN WHERE. No es que el filtro estuviera mal: no había. Cualquiera con
+//     permiso de ver el módulo leía las planillas de despacho de las TRES
+//     empresas: cliente, producto, kilos, destino, buque y número de BL.
+//
+// 2 · ESCRIBIR · `POST /dispatch-sheets` exige `visit_id` y lo metía al INSERT
+//     tal como venía del cuerpo, sin comprobar de quién es la visita. Así que
+//     una empresa colgaba su planilla de la visita de camión de otra. El tiquete
+//     de báscula SÍ se comprobaba —dos líneas arriba, con el filtro— y la visita
+//     no: media regla, otra vez, y en la misma función.
+//
+// POR QUÉ SE ACOTA POR LA VISITA
+//
+// `dispatch_sheets` no tiene columna de empresa. Sus tres llaves foráneas
+// —visita, orden de cargue y tiquete— son todas NULABLES en el esquema, así que
+// ninguna sirve sola... salvo que la RUTA ya exige la visita:
+// `if (!b.visit_id) return bad(res, "VISIT_REQUIRED")`. Toda planilla creada
+// por el sistema tiene visita, y `truck_visits` sí tiene la columna.
+//
+// Lo comprobé antes de elegir el camino: si la visita fuera opcional, acotar
+// por ella ESCONDERÍA las planillas sin visita a todo el mundo, y esconder un
+// dato es peor que mostrarlo de más, porque nadie puede notar lo que no ve.
+//
+// Lo que esto NO arregla, y queda nombrado en la cola: la tabla debería tener
+// su propia columna de empresa, como las doce que ya la recibieron. Mientras
+// no la tenga, el alcance depende de que la ruta siga exigiendo la visita.
+
+const VISITA = async (quien) => {
+  const veh = db.prepare(
+    `INSERT INTO port_vehicles (plate, carrier_id) VALUES (?, NULL)`)
+    .run(`PL-${Math.random().toString(36).slice(2, 8).toUpperCase()}`).lastInsertRowid;
+  const v = await call("POST", "/port-ops/visits", quien, { vehicle_id: veh });
+  assert.equal(v.status, 200, JSON.stringify(v.body));
+  return v.body.id;
+};
+
+test("la planilla de despacho de una empresa no se lista desde la otra", async () => {
+  const mia = await VISITA(DE_GLV);
+  const p = await call("POST", "/port-ops/dispatch-sheets", DE_GLV, {
+    visit_id: mia, site_code: "SPRB", destination: "DESTINO SOLO DE GLV",
+    vessel_name: "BUQUE DE GLV", net_kg: 30000 });
+  assert.equal(p.status, 200, JSON.stringify(p.body));
+
+  const mias = await call("GET", "/port-ops/dispatch-sheets", DE_GLV);
+  assert.equal(mias.status, 200, JSON.stringify(mias.body));
+  assert.ok(mias.body.sheets.some(s => s.sheet_number === p.body.sheet_number),
+    "la empresa dueña ve su planilla");
+
+  const ajenas = await call("GET", "/port-ops/dispatch-sheets", DE_OTRA);
+  assert.equal(ajenas.status, 200, JSON.stringify(ajenas.body));
+  assert.ok(!ajenas.body.sheets.some(s => s.sheet_number === p.body.sheet_number),
+    "y la otra NO: la planilla lleva cliente, kilos, destino, buque y BL");
+  assert.ok(!JSON.stringify(ajenas.body).includes("DESTINO SOLO DE GLV"),
+    "ni el destino se filtra por otra vía");
+});
+
+test("no se cuelga una planilla de la visita de otra empresa", async () => {
+  const ajena = await VISITA(DE_OTRA);
+
+  const r = await call("POST", "/port-ops/dispatch-sheets", DE_GLV, {
+    visit_id: ajena, site_code: "SPRB", destination: "X", net_kg: 1000 });
+
+  assert.notEqual(r.status, 200, JSON.stringify(r.body));
+  assert.equal(db.prepare(
+    "SELECT COUNT(*) c FROM dispatch_sheets WHERE visit_id = ?").get(ajena).c, 0,
+    "la visita de la otra empresa no quedó con una planilla ajena colgada");
+});
+
+test("y la planilla con la visita propia sí se crea", async () => {
+  // El borde: una prueba que solo mirara los rechazos quedaría verde el día
+  // que la ruta deje de crear planillas para nadie.
+  const mia = await VISITA(DE_OTRA);
+  const r = await call("POST", "/port-ops/dispatch-sheets", DE_OTRA, {
+    visit_id: mia, site_code: "SPRB", destination: "Bogotá", net_kg: 25000 });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(db.prepare("SELECT visit_id FROM dispatch_sheets WHERE id = ?")
+    .get(r.body.id).visit_id, mia);
+});

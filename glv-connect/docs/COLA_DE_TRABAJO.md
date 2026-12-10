@@ -1907,3 +1907,37 @@ legítima: una consulta `WHERE id = ?` sobre una tabla acotada necesita el
 alcance **en su propio SQL** o una marca con motivo. La vecindad no le sirve.
 
 Un detector que marca código bueno es un detector que alguien apaga.
+
+---
+
+## GOS-161 · El barrido de las 94 quedó cerrado, y `dispatch_sheets` necesita su columna
+
+### El barrido, medido
+
+| Barrido | Criterio | Sospechosas | Fugas |
+|---|---|---|---|
+| Estrecho (GOS-159) | `WHERE id = ?` | 8 | 2 |
+| Estrecho (GOS-161) | `req.` literal en el argumento | 2 | 1 |
+| Ancho (GOS-161) | variable asignada desde `req.` arriba | 8 | 1 |
+
+Las 94 están cubiertas: las que reciben la llave de la petición quedaron
+revisadas una por una, y las demás —hijas leídas por el id de su padre ya
+comprobado— llevan la marca con su motivo o están acotadas. Las dos reglas
+nuevas de `tests/tenant-isolation.test.js` impiden que entre una nueva.
+
+### Lo que queda, y es de esquema
+
+`dispatch_sheets` **no tiene columna de empresa**. Hoy se acota por la visita
+del camión, y eso funciona porque la ruta de creación EXIGE la visita
+(`VISIT_REQUIRED`). Pero las tres llaves foráneas de la tabla —visita, orden de
+cargue, tiquete— son **nulables** en el esquema: el alcance depende de una
+validación de ruta y no de la forma de los datos.
+
+Lo correcto es darle su propia `organization_id`, como a las doce tablas que la
+recibieron en la fase de aislamiento, con backfill desde la visita. No lo hice
+en el mismo commit que cierra la fuga porque es un cambio de esquema con
+migración, y mezclarlo habría dejado dos cosas a medias en vez de una cerrada.
+
+Mientras no la tenga: **si alguien quita el `VISIT_REQUIRED`, la fuga vuelve y
+la detectora no lo va a notar**, porque la consulta seguirá teniendo su JOIN.
+Eso es lo que hace falta escribir acá y no en un comentario del código.

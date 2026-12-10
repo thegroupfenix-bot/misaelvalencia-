@@ -797,6 +797,8 @@ router.post("/plans/:id/activities", requirePerm(M, "CREAR"), (req, res) => {
   if (!p) return res.status(404).json({ ok: false, error: "PLAN_NOT_FOUND" });
   const alc = alcance(req, res);
   if (!alc) return;
+  // ALCANCE COMPROBADO ARRIBA: la actividad cuelga de `p.id`, y el plan anual
+  // se trajo acotado en este mismo manejador.
   const info = db.prepare(`INSERT INTO sst_plan_activities
     (plan_id, phva, requirement_id, description, responsible_id, financial_resource,
      human_resource, technical_resource, planned_date, weight)

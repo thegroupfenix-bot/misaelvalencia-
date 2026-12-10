@@ -414,6 +414,9 @@ router.post("/orders/:id/receipts", editarInv, (req, res) => {
       }
       if (source.item_id) movement.run(source.item_id, lotId, warehouse_id, "receipt", qty, source.unit_cost, order.operation_id, "goods_receipt", result.lastInsertRowid, notes, req.user.id, empresa);
     }
+    // ALCANCE COMPROBADO ARRIBA: cuelga de `order.id`, y la orden se trajo
+    // acotada y comprobada contra la empresa de la bodega (el 409 de
+    // ORDEN_Y_BODEGA_DE_EMPRESAS_DISTINTAS).
     const remaining = db.prepare("SELECT COUNT(*) c FROM purchase_order_items WHERE purchase_order_id=? AND received_quantity < quantity").get(order.id).c;
     db.prepare("UPDATE purchase_orders SET status=?,updated_at=datetime('now') WHERE id=? AND organization_id=?").run(remaining ? "partially_received" : "received", order.id, empresa);
     event("goods_receipt", result.lastInsertRowid, "received", req.user.id, { order_id: order.id, items: items.length });

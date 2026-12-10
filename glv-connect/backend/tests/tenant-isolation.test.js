@@ -1402,3 +1402,119 @@ test("ninguna consulta por id sobre una tabla acotada se salva solo por el vecin
     `  ALCANCE GLOBAL A PROPOSITO: <por qué esta consulta no se acota>\n\n` +
     `Sitios:\n  ${sospechosas.join("\n  ")}`);
 });
+
+// ─── GOS-161 · El id que llega de la petición, también por una variable ─────
+//
+// LO QUE ESTA REGLA AGREGA A LA DE GOS-159
+//
+// Aquella mira `WHERE id = ?`. Pero una consulta puede recibir de la petición
+// la llave de su PADRE —`WHERE visit_id = ?`, `WHERE operation_id = ?`— y no
+// comprobar ese padre en ninguna parte. Y el id no siempre llega como
+// `req.params.id` en el mismo argumento: suele llegar en una variable
+// —`const b = req.body` y después `b.visit_id`—, que es la forma en que se me
+// pasó.
+//
+// LO QUE ENCONTRÓ, MEDIDO
+//
+// De las 94 consultas que pasaban solo por vecindad: con el barrido estrecho
+// —`req.` literal en el argumento— salieron 2. Con el ancho —una variable
+// asignada desde `req.` en las sesenta líneas de arriba— salieron 8.
+//
+// Y la del medio era una fuga de verdad por los DOS lados:
+// `GET /port-ops/dispatch-sheets` listaba las planillas de las tres empresas
+// sin un WHERE, y `POST /dispatch-sheets` colgaba la planilla de la visita de
+// otra empresa. Su ruta hermana, el pase de salida, SÍ comprobaba la visita:
+// la regla estaba aplicada en una de dos.
+//
+// SU LÍMITE, DICHO
+//
+// La heurística de «variable asignada desde req» es tosca: `const b = req.body`
+// marca toda consulta que use `b`, aunque el valor venga de otra parte. Por eso
+// las siete correctas llevan marca con MOTIVO y no una excepción muda: la marca
+// es la decisión escrita de una persona, no una coincidencia del analizador.
+function idDeLaPeticionSinPadreComprobado() {
+  const hijas = tablasHijas();
+  const sospechosas = [];
+  for (const dir of ["routes", "services"]) {
+    for (const rel of archivosJs(dir)) {
+      const norm = rel.split(path.sep).join("/");
+      if (EXENTOS[norm]) continue;
+      const fuente = fs.readFileSync(path.join(RAIZ, rel), "utf8");
+      const lineas = fuente.split("\n");
+      for (const { sql, index } of sqlDe(fuente)) {
+        const toca = [...tablasDe(sql)]
+          .filter(t => ts.ORG_SCOPED.has(t) || hijas.has(t));
+        if (!toca.length) continue;
+        if (/organization_id/i.test(sql)) continue;
+        if (/\$\{[^}]*sql[^}]*\}/i.test(sql)) continue;
+        if (/ALCANCE (GLOBAL A PROPOSITO|COMPROBADO ARRIBA):\s*\S+/
+            .test(ventanaDe(fuente, index))) continue;
+
+        const cola = fuente.slice(index, index + sql.length + 320);
+        const llamada = cola.match(/\)\s*\n?\s*\.\s*(get|all|run|pluck)\s*\(([^;]{0,220})/);
+        if (!llamada) continue;
+        const args = llamada[2];
+
+        let motivo = /\breq\.(params|body|query)\b/.test(args) ? "req. directo" : null;
+        if (!motivo) {
+          const ln = fuente.slice(0, index).split("\n").length - 1;
+          const arriba = lineas.slice(Math.max(0, ln - 60), ln).join("\n");
+          for (const m of args.matchAll(/\b([a-zA-Z_]\w*)\b/g)) {
+            const v = m[1];
+            if (["Number", "String", "req", "get", "all", "run", "pluck",
+                 "params", "body", "query"].includes(v)) continue;
+            const asig = new RegExp(
+              `(const|let|var)\\s+(\\{[^}]*\\b${v}\\b[^}]*\\}|${v})\\s*=[^;\\n]*\\breq\\.`);
+            if (asig.test(arriba)) { motivo = `la variable ${v} viene de req.`; break; }
+          }
+        }
+        if (!motivo) continue;
+
+        sospechosas.push(`${norm}:${lineaDe(fuente, index)} [${toca.join(",")}] ` +
+                         `(${motivo})  ${sql.replace(/\s+/g, " ").trim().slice(0, 80)}`);
+      }
+    }
+  }
+  return sospechosas;
+}
+
+test("el barrido ancho encuentra consultas que medir, o no mide nada", () => {
+  // Se cuenta la forma ANTES de las excusas: si el barrido dejara de reconocer
+  // la forma de los archivos, el cero de abajo sería el cero de un detector
+  // roto, y de esos ya hubo dos acá.
+  const hijas = tablasHijas();
+  let conLaForma = 0;
+  for (const dir of ["routes", "services"]) {
+    for (const rel of archivosJs(dir)) {
+      const fuente = fs.readFileSync(path.join(RAIZ, rel), "utf8");
+      for (const { sql, index } of sqlDe(fuente)) {
+        const toca = [...tablasDe(sql)]
+          .filter(t => ts.ORG_SCOPED.has(t) || hijas.has(t));
+        if (!toca.length) continue;
+        const cola = fuente.slice(index, index + sql.length + 320);
+        if (/\)\s*\n?\s*\.\s*(get|all|run|pluck)\s*\(/.test(cola)) conLaForma++;
+      }
+    }
+  }
+  assert.ok(conLaForma >= 80,
+    `solo ${conLaForma} consultas sobre tablas acotadas con su llamada al lado. ` +
+    `Eran más de cien cuando esto se escribió: si el número se derrumbó, hay ` +
+    `que mirar antes de confiar en el cero de la prueba siguiente.`);
+});
+
+test("ninguna consulta recibe de la petición la llave de un padre sin comprobar",
+     () => {
+  const sospechosas = idDeLaPeticionSinPadreComprobado();
+  assert.deepEqual(sospechosas, [],
+    `${sospechosas.length} consulta(s) sobre una tabla acotada reciben de la ` +
+    `PETICIÓN la llave de su padre, sin alcance en su propio SQL y sin marca ` +
+    `con motivo.\n\n` +
+    `Por ahí se colaba \`GET /port-ops/dispatch-sheets\`, que listaba las ` +
+    `planillas de las tres empresas sin un WHERE, y su POST, que colgaba la ` +
+    `planilla de la visita de otra empresa. La ruta hermana —el pase de ` +
+    `salida— sí comprobaba la visita: la regla estaba en una de dos.\n\n` +
+    `Compruebe el padre con el filtro, o escriba la marca con su motivo:\n` +
+    `  ALCANCE COMPROBADO ARRIBA: <qué consulta acotada trajo esta llave>\n` +
+    `  ALCANCE GLOBAL A PROPOSITO: <por qué esta consulta no se acota>\n\n` +
+    `Sitios:\n  ${sospechosas.join("\n  ")}`);
+});

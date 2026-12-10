@@ -148,6 +148,9 @@ router.get("/operations", requirePerm(M, "VER"), (req, res) => {
 router.get("/operations/:id", requirePerm(M, "VER"), (req, res) => {
   const summary = cr.operationSummary(Number(req.params.id), req.user?.id);
   if (!summary) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+  // ALCANCE COMPROBADO ARRIBA: `summary` sale de `cr.operationSummary(id, userId)`,
+  // que recibe el usuario y devuelve null si el expediente no es de su empresa
+  // —hay prueba de que ni llamando directo al servicio se cruza—.
   const docs = db.prepare(
     "SELECT * FROM operation_documents WHERE operation_id = ? ORDER BY media_kind, id DESC").all(summary.id);
   const reports = cr.applicableReports(summary.cargo_type, summary.operation_type);
@@ -238,6 +241,8 @@ router.post("/operations/:id/documents", requirePerm(M, "CREAR"), (req, res) => 
     if (!b.title)    return bad(res, "TITLE_REQUIRED");
     const MEDIA = ["DOCUMENTO", "FOTO", "VIDEO"];
     if (b.media_kind && !MEDIA.includes(b.media_kind)) return bad(res, "INVALID_MEDIA_KIND", { valid: MEDIA });
+    // ALCANCE COMPROBADO ARRIBA: el documento cuelga de `o.id`, y `o` se trajo
+    // acotado al comienzo de este manejador.
     const info = db.prepare(`INSERT INTO operation_documents
       (operation_id, doc_type, title, file_ref, media_kind, issued_at, issuer,
        visible_to_client, uploaded_by, notes) VALUES (?,?,?,?,?,?,?,?,?,?)`).run(

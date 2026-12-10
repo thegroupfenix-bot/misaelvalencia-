@@ -175,6 +175,8 @@ router.get("/:id/log", requirePerm(M, "VER"), guard((req, res) => {
   // propia consulta: el alcance se verifica aquí contra la operación padre.
   const scoped = operationInScope(req, Number(req.params.id));
   if (!scoped.ok) return res.status(scoped.status).json(scoped.body);
+  // ALCANCE COMPROBADO ARRIBA: `operationInScope(req, id)` ya contestó por el
+  // expediente padre, dos líneas más arriba.
   res.json({ ok: true, log: db.prepare(`
     SELECT l.*, u.name AS user_name FROM operation_log l
       LEFT JOIN users u ON u.id = l.user_id

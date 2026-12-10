@@ -415,6 +415,24 @@ router.post("/dispatch-sheets", requirePerm(M, "CREAR"), (req, res) => {
   try {
     const b = req.body || {};
     if (!b.visit_id) return bad(res, "VISIT_REQUIRED");
+    // GOS-161 · La VISITA se comprueba, igual que el tiquete de abajo.
+    //
+    // `b.visit_id` entraba al INSERT tal como venía del cuerpo, así que una
+    // empresa colgaba su planilla de la visita de camión de otra. El tiquete de
+    // báscula SÍ se comprobaba con el filtro dos líneas más abajo, y la visita
+    // no: la misma regla aplicada en una de dos llaves, en la misma función.
+    //
+    // 404 y no 403: un 403 sobre el id de una visita ajena confirma que existe.
+    const fv = filtro(req);
+    const visita = db.prepare(
+      `SELECT id FROM truck_visits WHERE id = ? AND ${fv.sql}`)
+      .get(b.visit_id, ...fv.params);
+    if (!visita) {
+      return res.status(404).json({ ok: false, error: "VISIT_NOT_FOUND",
+        detail: "Esa visita no existe o no es de su empresa. Una planilla " +
+                "colgada de la visita de otra empresa no es despachable por " +
+                "ninguna de las dos." });
+    }
     const t = b.weight_ticket_id
       ? (() => {
           const a = filtro(req);
@@ -429,6 +447,8 @@ router.post("/dispatch-sheets", requirePerm(M, "CREAR"), (req, res) => {
     const num = ops.nextNumber("PLANILLA", b.site_code);
     if (num.ok === false) return res.status(400).json(num);
     const number = num;
+    // ALCANCE COMPROBADO ARRIBA: la visita se comprobó acotada (GOS-161) y el
+    // tiquete también, cada uno con su filtro.
     const info = db.prepare(`INSERT INTO dispatch_sheets
       (sheet_number, visit_id, loading_order_id, weight_ticket_id, net_kg, packages_count,
        seals, vessel_name, bl_reference, destination, dispatcher_id, driver_signed)
@@ -445,8 +465,28 @@ router.post("/dispatch-sheets", requirePerm(M, "CREAR"), (req, res) => {
 });
 
 router.get("/dispatch-sheets", requirePerm(M, "VER"), (req, res) => {
+  // ─── GOS-161 · Acotada por la VISITA del camión ──────────────────────────
+  //
+  // Esta consulta no tenía WHERE. No es que el filtro estuviera mal: no había.
+  // Cualquiera con permiso de ver el módulo leía las planillas de las tres
+  // empresas, con su cliente, kilos, destino, buque y número de BL.
+  //
+  // `dispatch_sheets` no tiene columna de empresa y sus tres llaves foráneas
+  // son nulables en el esquema, así que ninguna sirve sola... salvo que la
+  // ruta de creación EXIJA la visita, y la exige:
+  // `if (!b.visit_id) return bad(res, "VISIT_REQUIRED")`. Toda planilla que el
+  // sistema crea tiene visita, y `truck_visits` sí tiene la columna.
+  //
+  // Lo comprobé antes de elegir este camino: si la visita fuera opcional,
+  // acotar por ella ESCONDERÍA las planillas sin visita a todo el mundo, y
+  // esconder un dato es peor que mostrarlo de más, porque nadie puede notar lo
+  // que no ve.
+  const f = filtro(req, "v");
   return ok(res, { sheets: db.prepare(
-    "SELECT * FROM dispatch_sheets ORDER BY id DESC LIMIT ?").all(Number(req.query.limit) || 100) });
+    `SELECT s.* FROM dispatch_sheets s
+       JOIN truck_visits v ON v.id = s.visit_id
+      WHERE ${f.sql} ORDER BY s.id DESC LIMIT ?`)
+    .all(...f.params, Number(req.query.limit) || 100) });
 });
 
 // ─── Pase de salida ──────────────────────────────────────────────────────────
@@ -466,6 +506,9 @@ router.post("/exit-passes", requirePerm(M, "CREAR"), (req, res) => {
     const num = ops.nextNumber("PASE", b.site_code);
     if (num.ok === false) return res.status(400).json(num);
     const number = num;
+    // ALCANCE COMPROBADO ARRIBA: la visita se trajo acotada con el filtro. Es
+    // la ruta hermana de la planilla de despacho, y esta SÍ tenía la regla: era
+    // la planilla la que no la tenía.
     const info = db.prepare(`INSERT INTO exit_passes
       (pass_number, visit_id, docs_verified, issued_by, guard_name) VALUES (?,?,?,?,?)`)
       .run(number, b.visit_id, JSON.stringify(b.docs_verified || []), req.user.id, b.guard_name ?? null);
