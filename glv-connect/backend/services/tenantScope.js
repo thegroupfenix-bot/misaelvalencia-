@@ -75,6 +75,13 @@ const ORG_SCOPED = new Set([
   // antes de que alguien quede bloqueado de golpe, que es la mitad de la
   // respuesta 18 del dueño— y por eso llevan su alcance escrito en el archivo.
   "prof_credentials",
+  // GOS-203 · `fx_declarations`, la declaración de cambio. Tampoco era un
+  // hueco: `propia()` acota la lectura y la prueba de conducta lo midió. Pero
+  // sus tres escrituras se salvaban POR EL VECINDARIO, y lo que se le responde
+  // al Banco de la República sobre las divisas de una exportación no puede
+  // depender de que una guarda siga estando cerca. Ahora las tres derivan su
+  // filtro al lado y dicen si no cambiaron nada.
+  "fx_declarations",
   // GOS-39 · `dsc_documents` nace con su propia columna de organización, así
   // que es alcance de primera clase y no deuda heredada.
   //

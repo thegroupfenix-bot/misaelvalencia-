@@ -3920,3 +3920,58 @@ que traen el número de la tarjeta, que es el dato que no debe cruzar.
 patrón de los tres ciclos es consistente: las tablas **ya estaban acotadas a
 mano**, y lo que faltaba era que algo lo vigilara. Dos de tres tenían además una
 consulta salvándose por el vecindario.
+
+---
+
+## GOS-203 · La declaración de cambio, y la medición que explica la convención
+
+Tercera de la lista de 31, y la primera que no es un dato interno: una
+declaración de cambio es lo que se le responde al **Banco de la República** por
+las divisas de una exportación. Declarar la de otra empresa afirma ante el
+regulador que esa empresa reintegró lo que no reintegró, con un intermediario del
+mercado cambiario y una referencia bancaria que no son suyos. Marcarla «no
+aplica» la hace desaparecer del pendiente de reintegro de la otra sin que lo
+sepa. Y **reabrirla** le deshace un trámite ya cerrado.
+
+**Tampoco era un hueco:** `propia()` acota la lectura y la prueba de conducta lo
+midió —la empresa B no pudo en ninguno de los tres caminos—. Lo que pasaba es que
+las **tres escrituras se salvaban por el vecindario**.
+
+### La medición que vale escrita
+
+Quité el filtro propio del `UPDATE` **dejando `propia()` intacta** y corrí las
+dos capas por separado:
+
+| | prueba de conducta | detector de fugas |
+|---|---|---|
+| con el filtro | verde | verde |
+| **sin el filtro propio** | **verde** | **rojo** |
+
+Es la demostración exacta de por qué la convención existe: **la prueba de
+conducta no puede ver este riesgo**. Hoy el vecindario protege, así que nada
+falla; el día que alguien mueva ese bloque —o le meta un comentario en medio, que
+es como pasó en GOS-193— se abre en silencio y ninguna prueba de comportamiento
+se da cuenta. El detector sí.
+
+Las tres escrituras derivan ahora su filtro al lado y **dicen si no cambiaron
+nada**: la diferencia entre «se declaró» y una respuesta que miente sobre un
+trámite ante el regulador.
+
+### Mi defecto: un sabotaje mal armado mide tan poco como no sabotear
+
+La primera medición dio **rojo en la conducta**, que no era lo que esperaba.
+Antes de escribirlo como hallazgo fui a ver por qué: había quitado el filtro del
+SQL **y dejado sus parámetros** en el `.run()`, así que la consulta reventaba con
+un 500. El rojo era mi sabotaje roto, no una señal.
+
+Es la **segunda vez hoy**: en GOS-202 el sabotaje no llegó a la línea que quería
+medir porque el texto no casaba. Las dos veces el síntoma fue el mismo —un
+resultado que no cuadraba con lo que el código dice— y la regla que saco es:
+**un sabotaje es un programa, y hay que comprobar que es válido antes de creerle
+su rojo.** Un rojo por una excepción no dice nada sobre el alcance.
+
+### Lo que queda de la lista de 31
+
+`purchase_orders`, `rt_certificates`, `doc_issuances`. El patrón se mantiene en
+cuatro de cuatro: **las tablas estaban acotadas a mano y lo que faltaba era que
+algo lo vigilara**, con una o varias consultas salvándose por el vecindario.

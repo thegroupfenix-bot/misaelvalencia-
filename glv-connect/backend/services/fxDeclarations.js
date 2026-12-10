@@ -301,12 +301,29 @@ function declarar(id, datos, user) {
       M.fromMinor(d.amount_minor, d.currency), "COP", tasa));
   }
 
-  db.prepare(`UPDATE fx_declarations
+  // ─── GOS-203 · EL FILTRO SE DERIVA ACÁ, NO EN `propia()` ────────────────
+  //
+  // El id ya venía de una consulta acotada, así que esto NO cerraba un hueco
+  // —la prueba de conducta lo midió—. Pero «se salva por el vecindario» es el
+  // defecto que este repositorio cerró ocho veces, y la última vez fue un
+  // comentario de más el que alejó la guarda. Lo que se le responde al Banco de
+  // la República sobre las divisas de una exportación no puede depender de que
+  // una guarda siga estando cerca.
+  const fd = tenant.filterFor(user);
+  const hecho = db.prepare(`UPDATE fx_declarations
      SET status = 'DECLARADA', reintegro_at = ?, imc_name = ?,
          bank_reference = ?, exchange_rate = ?, amount_cop_minor = ?,
-         updated_at = ? WHERE id = ?`)
+         updated_at = ? WHERE id = ? AND ${fd.sql || "1=1"}`)
     .run(cuando, imc, b.bank_reference ? String(b.bank_reference).trim() : null,
-         tasa, copMenor, fecha.ahora(), d.id);
+         tasa, copMenor, fecha.ahora(), d.id, ...(fd.args || []));
+  // Puede no cambiar NADA si la fila dejó de estar en el alcance entre la
+  // lectura y esta línea: la diferencia entre «se declaró» y una respuesta que
+  // miente sobre un trámite ante el regulador.
+  if (!hecho.changes) {
+    return { ok: false, error: "NO_DISPONIBLE",
+             detail: "Esa declaración dejó de estar disponible mientras se " +
+                     "declaraba el reintegro." };
+  }
 
   const salida = { ok: true, id: d.id, status: "DECLARADA",
     reintegro_at: cuando, exchange_rate: tasa,
@@ -344,9 +361,15 @@ function noAplica(id, datos, user) {
                      "olvidó», y entonces la lista de pendientes deja de servir." };
   }
 
-  db.prepare(`UPDATE fx_declarations
+  const fn = tenant.filterFor(user);
+  const marcado = db.prepare(`UPDATE fx_declarations
      SET status = 'NO_APLICA', exemption_reason = ?, updated_at = ?
-   WHERE id = ?`).run(motivo, fecha.ahora(), d.id);
+   WHERE id = ? AND ${fn.sql || "1=1"}`)
+    .run(motivo, fecha.ahora(), d.id, ...(fn.args || []));
+  if (!marcado.changes) {
+    return { ok: false, error: "NO_DISPONIBLE",
+             detail: "Esa declaración dejó de estar disponible." };
+  }
 
   return { ok: true, id: d.id, status: "NO_APLICA",
     aviso: "Queda registrado quién lo marcó y por qué. Si la exención era " +
@@ -369,11 +392,16 @@ function reabrir(id, datos, user) {
                      "reporte a una autoridad." };
   }
 
-  db.prepare(`UPDATE fx_declarations
+  const fr = tenant.filterFor(user);
+  const reabierto = db.prepare(`UPDATE fx_declarations
      SET status = 'PENDIENTE',
          exemption_reason = COALESCE(exemption_reason || ' | ', '') || ?,
-         updated_at = ? WHERE id = ?`)
-    .run(`REABIERTA: ${motivo}`, fecha.ahora(), d.id);
+         updated_at = ? WHERE id = ? AND ${fr.sql || "1=1"}`)
+    .run(`REABIERTA: ${motivo}`, fecha.ahora(), d.id, ...(fr.args || []));
+  if (!reabierto.changes) {
+    return { ok: false, error: "NO_DISPONIBLE",
+             detail: "Esa declaración dejó de estar disponible." };
+  }
 
   return { ok: true, id: d.id, status: "PENDIENTE" };
 }
