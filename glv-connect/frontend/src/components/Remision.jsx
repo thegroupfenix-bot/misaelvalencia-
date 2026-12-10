@@ -22,6 +22,7 @@ import React, { useState } from "react";
 import { Card, Btn, Chip, Field, Empty, Fallo } from "./ui/Kit.jsx";
 import { useDatos } from "./ui/Panel.jsx";
 import { useAccion, inputEstilo } from "./ui/Acciones.jsx";
+import Adjuntos from "./Adjuntos.jsx";
 
 // De dónde salió la cantidad que viaja. Se muestra porque cambia cuánto vale el
 // documento en un reclamo, y el servidor ya lo dice.
@@ -150,6 +151,7 @@ function EmitirRemision({ obrando, correr }) {
 }
 
 function Emitida({ r, obrando, correr }) {
+  const [fotos, setFotos] = useState(false);
   const [firmaNombre, setFirmaNombre] = useState("");
   const [firmaDoc, setFirmaDoc] = useState("");
   const [motivo, setMotivo] = useState("");
@@ -188,6 +190,20 @@ function Emitida({ r, obrando, correr }) {
           {r.product ? ` · ${r.product}` : ""}
           {r.lot_ref ? ` · lote ${r.lot_ref}` : ""}
         </p>
+      )}
+
+      {/* GOS-181 · Las fotos de la carga y del sello, y el manifiesto. La
+          remisión dice qué salió; las fotos prueban cómo salió y que el sello
+          estaba puesto. El endpoint existía sin pantalla que lo llamara. */}
+      <div style={{ marginTop: 10 }}>
+        <Btn onClick={() => setFotos(v => !v)}>
+          {fotos ? "Cerrar soportes" : "Soportes y fotos"}
+        </Btn>
+      </div>
+      {fotos && (
+        <div style={{ marginTop: 10 }}>
+          <Adjuntos prefijo="remissions" documentId={r.id} />
+        </div>
       )}
 
       {anulada && r.annulled_reason && (

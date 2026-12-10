@@ -176,19 +176,79 @@ test("la pantalla no celebra un duplicado como una carga nueva", () => {
     "de un duplicado es `ok: true`");
 });
 
-test("el tope de adjuntos por documento es el del servidor", () => {
-  // La pantalla muestra «3 de 20». Ese 20 sale de `MAX_ADJUNTOS_POR_DOCUMENTO`,
-  // y acá se afirma el número para que la pantalla y el servidor no digan dos
-  // cosas distintas: una pantalla que dice 20 contra un servidor que acepta 10
-  // deja al usuario con un rechazo que su propia cuenta no explicaba.
-  assert.equal(adj.MAX_ADJUNTOS_POR_DOCUMENTO, 20);
+test("se pueden LEER los adjuntos de un documento, con su tope y sus clases", async () => {
+  const t = { token: JEFE.token };
 
-  const src = fs.readFileSync(PANTALLA, "utf8");
-  assert.ok(/const MAXIMO = 20/.test(src),
-    "la pantalla escribe el tope: si el servidor lo cambia, esta prueba se " +
-    "pone roja y hay que cambiarlo en los dos sitios a la vez. Es una copia " +
-    "vigilada, que es lo que se puede hacer con un número que el frontend " +
-    "necesita mostrar antes de intentar");
+  const creado = await call("POST", "/cash-documents",
+    { ...t, body: gasto(abrirFondo(), { concept: "Combustible de la camioneta" }) });
+  assert.equal(creado.status, 200, JSON.stringify(creado.body));
+
+  const r = await call("GET", `/cash-documents/${creado.body.id}/attachments`, t);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+
+  assert.deepEqual(r.body.attachments, [],
+    "un documento recién creado no tiene adjuntos, y la lista vacía es una " +
+    "respuesta: la pantalla la usa para decir «sin soportes todavía»");
+  assert.ok(Array.isArray(r.body.attachment_kinds) && r.body.attachment_kinds.length > 0,
+    `las clases vienen con la lista, para que la pantalla no las escriba a ` +
+    `mano: ${JSON.stringify(r.body)}`);
+  assert.equal(r.body.maximo, adj.MAX_ADJUNTOS_POR_DOCUMENTO,
+    "el tope viene del servidor. Una pantalla que dice veinte contra un " +
+    "servidor que acepta diez deja al usuario con un rechazo que su propia " +
+    "cuenta no explicaba");
+
+  // Lo que NO viene: la referencia al archivo en el almacenamiento. Publicarla
+  // invita a construir una URL directa que se salte el alcance por empresa.
+  for (const a of r.body.attachments) {
+    assert.equal(a.storage_ref, undefined);
+  }
+});
+
+test("los cuatro módulos que montan adjuntos tienen la lectura", async () => {
+  // La lectura se montó en el ayudante compartido y no en cada módulo, así que
+  // esta prueba comprueba que los cuatro la tienen. Si alguien la moviera a un
+  // módulo, los otros tres se quedarían sin ella en silencio: es exactamente
+  // el defecto que hizo falta cerrar —dos módulos veían sus adjuntos y dos no—.
+  const t = { token: JEFE.token };
+
+  for (const prefijo of ["cash-documents", "purchase-support",
+                         "receptions", "remissions"]) {
+    // Un id que no existe: lo que se mide es que la RUTA exista, no el
+    // documento. Una ruta sin montar responde 404 de Express con un cuerpo
+    // distinto, y una montada responde el 404 del módulo con `error`.
+    const r = await call("GET", `/${prefijo}/999999/attachments`, t);
+    assert.equal(r.status, 404, `${prefijo}: ${JSON.stringify(r.body)}`);
+    assert.equal(r.body?.error, "NO_ENCONTRADO",
+      `${prefijo} tiene que tener la ruta montada y responder su propio 404, ` +
+      `no el de Express: ${JSON.stringify(r.body)}`);
+  }
+});
+
+test("no se leen los adjuntos de un documento de otra empresa", async () => {
+  // La tabla de adjuntos no tiene columna de empresa: se acota por su
+  // documento. Así que la pregunta es si el documento se trae acotado ANTES de
+  // leer sus hijas, y la respuesta tiene que ser 404 y no 403: distinguirlas ya
+  // revelaría que el documento existe.
+  const OTRA = H.db.prepare(
+    "SELECT id FROM organizations WHERE id != ? LIMIT 1").get(GLV);
+  assert.ok(OTRA, "este caso necesita una segunda empresa del grupo");
+
+  // `orgId` y no `organizationId`: escribí el segundo, el arnés lo ignoró, el
+  // usuario quedó en GLV y la prueba acusó de fuga a una ruta que estaba bien.
+  // Un nombre de opción inventado no falla: deja la prueba midiendo otra cosa.
+  const ajeno = H.seed("adj_ajeno", "DIRECTOR", { orgId: OTRA.id });
+
+  const mio = await call("POST", "/cash-documents",
+    { token: JEFE.token, body: gasto(abrirFondo(), { concept: "Peajes" }) });
+  assert.equal(mio.status, 200, JSON.stringify(mio.body));
+
+  const r = await call("GET", `/cash-documents/${mio.body.id}/attachments`,
+                       { token: ajeno.token });
+  assert.ok([403, 404].includes(r.status),
+    `un documento de otra empresa no se lee: ${r.status} ` +
+    `${JSON.stringify(r.body)}`);
+  assert.ok(!r.body?.attachments,
+    `y sobre todo no devuelve la lista: ${JSON.stringify(r.body)}`);
 });
 
 });

@@ -106,6 +106,10 @@ const FRONT = path.join(RAIZ, "..", "frontend", "src");
 // Con la lista por nombre, cerrar uno y abrir otro SE VE: el que se cerró sobra
 // y el nuevo falta.
 //
+// GOS-181 la bajó a 5: las fotos de las actas de recibo y de las remisiones ya
+// se pueden subir Y VER. La lectura se montó en el mismo ayudante que monta la
+// subida, así que los cuatro módulos la tienen y uno nuevo la hereda.
+//
 // GOS-180 la dejó en 7, y la SUBIDA es la noticia: dejó de contar los
 // comentarios del frontend como pantalla. Cada pantalla que escribí abre con
 // un bloque «QUÉ CUBRE» que lista sus rutas, así que el trinquete daba por
@@ -278,18 +282,6 @@ const SIN_PANTALLA_A_PROPOSITO = {
 
 const SIN_PANTALLA = [
   "PATCH /client-portal/admin/name-change-requests/:id/review",
-  // GOS-180 · Aparecieron al dejar de contar los comentarios como pantalla.
-  // Los cuatro módulos que montan adjuntos quedaron a la vista, y dos no tienen
-  // forma de subir un soporte.
-  //
-  // No los cerré en el mismo ciclo a propósito: estos dos NO tienen ruta que
-  // devuelva los adjuntos de un acta o de una remisión —el detalle de caja
-  // menor y del documento soporte sí—, así que una pantalla de subida acá
-  // dejaría al usuario cargando fotos sin poder ver nunca qué cargó, ni el
-  // sistema respetar el tope de veinte. Media pantalla es peor que la deuda
-  // anotada.
-  "POST /receptions/:id/attachments",
-  "POST /remissions/:id/attachments",
   "POST /governance/integrations",
   "POST /governance/sweep",
   "POST /management/versions/:id/approve",

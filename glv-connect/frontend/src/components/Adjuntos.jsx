@@ -47,11 +47,23 @@
 //     es un soporte»: el servidor lo dice y la pantalla muestra cuántos van.
 
 import { useRef, useState } from "react";
-import { Card, Btn, Chip, Field, Empty, Table } from "./ui/Kit.jsx";
+import { Card, Btn, Chip, Field, Empty, Fallo, Table } from "./ui/Kit.jsx";
+import { useDatos } from "./ui/Panel.jsx";
 import { useAccion, inputEstilo } from "./ui/Acciones.jsx";
 import { apiFetch } from "../api.js";
 
-const MAXIMO = 20;
+// GOS-181 · La pantalla se trae sus propios datos.
+//
+// Antes los recibía del padre, y eso la ataba a que el detalle del documento
+// los devolviera. Caja menor y el documento soporte lo hacen; las actas de
+// recibo y las remisiones no tienen detalle, así que la pantalla no se podía
+// usar ahí. Ahora pregunta por su cuenta y sirve en los cuatro.
+//
+// El tope también viene del servidor. Lo tenía escrito acá —una copia
+// vigilada por una prueba— y la copia sobra cuando el dato ya viaja: una
+// pantalla que dice veinte contra un servidor que acepta diez deja al usuario
+// con un rechazo que su propia cuenta no explicaba.
+const MAXIMO_POR_OMISION = 20;
 
 // Los tamaños se muestran en las unidades en que la gente los piensa. No es
 // decoración: «2411724 bytes» no le dice a nadie si el archivo es grande.
@@ -63,16 +75,30 @@ function tamano(bytes) {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export default function Adjuntos({ prefijo, documentId, kinds = [], adjuntos = [],
-                                   faltan = [], onCargado }) {
-  const [kind, setKind] = useState(kinds[0] ?? "OTRO");
+export default function Adjuntos({ prefijo, documentId, faltan = [], onCargado }) {
+  const datos = useDatos(`/${prefijo}/${documentId}/attachments`);
+  const [kind, setKind] = useState("");
   const [archivo, setArchivo] = useState(null);
   const [duplicado, setDuplicado] = useState(null);
   const entrada = useRef(null);
   const { obrando, correr, Aviso } = useAccion();
 
+  const kinds = datos.datos?.attachment_kinds ?? [];
+  const adjuntos = datos.datos?.attachments ?? [];
+  const maximo = datos.datos?.maximo ?? MAXIMO_POR_OMISION;
+
+  // La clase elegida se resuelve contra la lista REAL del servidor. No se fija
+  // en el estado inicial porque cuando el componente se monta la lista todavía
+  // no llegó: fijarla ahí la dejaría vacía para siempre.
+  const elegida = kinds.includes(kind) ? kind : (kinds[0] ?? "");
+
   const cuantos = adjuntos.length;
-  const lleno = cuantos >= MAXIMO;
+  const lleno = cuantos >= maximo;
+
+  if (datos.error) {
+    return <Fallo error={datos.error} que="los soportes"
+      onRecargar={datos.recargar} />;
+  }
 
   async function subir() {
     setDuplicado(null);
@@ -82,7 +108,7 @@ export default function Adjuntos({ prefijo, documentId, kinds = [], adjuntos = [
       // en el mismo formulario.
       const fd = new FormData();
       fd.append("file", archivo);
-      fd.append("kind", kind);
+      fd.append("kind", elegida);
 
       const r = await apiFetch(`/${prefijo}/${documentId}/attachments`,
                                { method: "POST", body: fd });
@@ -93,6 +119,7 @@ export default function Adjuntos({ prefijo, documentId, kinds = [], adjuntos = [
 
       setArchivo(null);
       if (entrada.current) entrada.current.value = "";
+      datos.recargar();
       onCargado?.(r);
       return r;
     }, "Soporte cargado.");
@@ -120,14 +147,14 @@ export default function Adjuntos({ prefijo, documentId, kinds = [], adjuntos = [
       <div style={{ display: "grid", gap: 10,
                     gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" }}>
         <Field label="Qué soporte es">
-          <select style={inputEstilo} value={kind} disabled={obrando || lleno}
+          <select style={inputEstilo} value={elegida} disabled={obrando || lleno}
             onChange={e => setKind(e.target.value)}>
             {kinds.map(k => (
               <option key={k} value={k}>{k.replace(/_/g, " ")}</option>
             ))}
           </select>
         </Field>
-        <Field label="Archivo" hint={`${cuantos} de ${MAXIMO} adjuntos`}>
+        <Field label="Archivo" hint={`${cuantos} de ${maximo} adjuntos`}>
           <input ref={entrada} type="file" style={inputEstilo}
             accept="application/pdf,image/*" disabled={obrando || lleno}
             onChange={e => { setArchivo(e.target.files?.[0] ?? null);
@@ -137,14 +164,14 @@ export default function Adjuntos({ prefijo, documentId, kinds = [], adjuntos = [
 
       <div style={{ marginTop: 10 }}>
         <Btn variant="primary" onClick={subir}
-          disabled={obrando || !archivo || lleno}>
+          disabled={obrando || !archivo || lleno || !elegida}>
           {obrando ? "Subiendo…" : "Adjuntar"}
         </Btn>
       </div>
 
       {lleno && (
         <Card tone="warn" compact style={{ marginTop: 10 }}>
-          Este documento ya tiene {MAXIMO} adjuntos, que es el máximo. Un soporte
+          Este documento ya tiene {maximo} adjuntos, que es el máximo. Un soporte
           con veinte archivos distintos no es un soporte: revise si está
           subiendo lo mismo varias veces.
         </Card>

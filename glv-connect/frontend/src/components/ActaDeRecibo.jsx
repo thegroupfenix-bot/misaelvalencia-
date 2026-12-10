@@ -22,6 +22,7 @@
 import React, { useState } from "react";
 import { Card, Btn, Chip, Field, Empty, Fallo } from "./ui/Kit.jsx";
 import { useDatos } from "./ui/Panel.jsx";
+import Adjuntos from "./Adjuntos.jsx";
 import { useAccion, inputEstilo } from "./ui/Acciones.jsx";
 import { apiFetch } from "../api.js";
 
@@ -262,6 +263,7 @@ function Pendiente({ d, obrando, correr }) {
 // ─── Un acta ya registrada ──────────────────────────────────────────────────
 
 function Registrada({ a, obrando, correr }) {
+  const [fotos, setFotos] = useState(false);
   const contada = a.cargo_measure === "UNIDADES";
   const unidad = a.cargo_unit_name || "unidades";
   const dif = contada ? a.diferencia_unidades : a.diferencia_kg;
@@ -310,13 +312,27 @@ function Registrada({ a, obrando, correr }) {
           )}
         </div>
 
+        <div style={{ display: "flex", gap: 6, alignItems: "flex-start" }}>
+          {/* GOS-181 · Las fotos del descargue. El acta prueba qué llegó; las
+              fotos prueban en qué estado. Hasta hoy el endpoint existía y no
+              había forma de llamarlo desde ninguna pantalla. */}
+          <Btn onClick={() => setFotos(v => !v)}>
+            {fotos ? "Cerrar fotos" : "Fotos"}
+          </Btn>
         {!a.corrected_at && (
           // Una sola corrección. Una tercera cifra del mismo descargue no se
           // puede defender ante nadie, así que el botón desaparece después.
           <Correccion a={a} contada={contada} unidad={unidad}
                       obrando={obrando} correr={correr} />
         )}
+        </div>
       </div>
+
+      {fotos && (
+        <div style={{ marginTop: 10 }}>
+          <Adjuntos prefijo="receptions" documentId={a.id} />
+        </div>
+      )}
     </div>
   );
 }

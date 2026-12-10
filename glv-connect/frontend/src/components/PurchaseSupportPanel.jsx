@@ -538,8 +538,6 @@ function Detalle({ id, onCambio, onCerrar }) {
         <Adjuntos
           prefijo="purchase-support"
           documentId={id}
-          kinds={d.datos.attachment_kinds ?? []}
-          adjuntos={d.datos.attachments ?? []}
           onCargado={() => { d.recargar(); onCambio?.(); }} />
       </div>
 

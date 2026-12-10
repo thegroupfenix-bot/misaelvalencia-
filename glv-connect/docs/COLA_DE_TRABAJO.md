@@ -2545,3 +2545,60 @@ Y el arnés menos realista que el sistema, por decimosexta vez: omití el tipo d
 documento válido, la contraparte —«sin saber a quién se le pagó, el documento no
 soporta nada»— y el fondo de área —«sin decir de cuál, el gasto no se le
 descuenta a nadie»—. Las tres reglas son del servicio y las tres tienen razón.
+
+---
+
+## GOS-181 · Las fotos del descargue y del sello, y la lectura que faltaba
+
+Cierra `POST /receptions/:id/attachments` y `POST /remissions/:id/attachments`
+—las dos que GOS-180 dejó anotadas a propósito—. Deuda real: **5**.
+
+**Primero la lectura, que era el motivo de no cerrarlas ayer.** Caja menor y el
+documento soporte devuelven sus adjuntos dentro del detalle del documento; las
+actas de recibo y las remisiones **no tienen ruta de detalle** —devuelven
+listas— así que sus adjuntos no se podían ver desde ninguna parte. Una pantalla
+de subida sin lectura deja a la persona cargando fotos sin poder ver nunca qué
+cargó, y al sistema sin poder mostrar cuántas van contra el tope.
+
+`GET /:id/attachments` se montó **en el ayudante compartido**, no en cada
+módulo: los cuatro la tienen de una vez y uno nuevo la hereda sin que nadie se
+acuerde de agregarla. Hay prueba de que los cuatro responden, y está escrita
+contra un id que no existe a propósito: lo que mide es que la RUTA esté montada,
+no que el documento exista.
+
+Lo que la lectura **no** devuelve es `storage_ref`. La referencia al archivo en
+el almacenamiento no la necesita quien lista, y publicarla invita a construir
+una URL directa que se salte el alcance por empresa.
+
+**Y la pantalla de soportes ahora se trae sus propios datos.** Antes los recibía
+del padre, lo que la ataba a que el detalle del documento los devolviera —por eso
+no servía en actas ni remisiones—. Con eso desapareció también la copia del tope
+de veinte que tenía escrita en el frontend: el número viaja con la lista.
+
+Las fotos quedan en el acta de recibo —descargue y novedad— y en la remisión
+—carga, sello y manifiesto—. El acta prueba QUÉ llegó; las fotos prueban EN QUÉ
+ESTADO.
+
+### Lo que aprendí midiendo, y vale más que la pantalla
+
+Quité la guarda de alcance de la lectura nueva para comprobar que algo lo
+marcaba. **La detectora de fugas entre empresas se quedó verde**, porque yo había
+escrito encima el marcador `ALCANCE COMPROBADO ARRIBA:` y con la guarda quitada
+ese marcador **miente**. Lo atrapó la prueba dedicada de fuga, que sí se puso
+roja con el cuerpo de la respuesta en el mensaje.
+
+O sea: un marcador es una promesa, y una promesa no se verifica sola. Donde hay
+un marcador tiene que haber una prueba al lado que afirme lo que el marcador
+promete. Los que puse hoy la tienen.
+
+### Mi defecto del ciclo
+
+Escribí `organizationId` donde la opción del arnés se llama `orgId`. El arnés
+**ignoró** la opción desconocida, el usuario quedó en la misma empresa, y mi
+prueba acusó de fuga a una ruta que estaba bien. Alcancé a verificar antes de
+reportarlo.
+
+Es la clase de error más peligrosa de todas las que llevo en la sesión: **un
+nombre de opción inventado no falla, deja la prueba midiendo otra cosa.** Un
+nombre de columna inventado revienta y se ve; éste pasa en verde o acusa a un
+inocente. Decimoséptima vez que el arnés resulta menos realista que el sistema.

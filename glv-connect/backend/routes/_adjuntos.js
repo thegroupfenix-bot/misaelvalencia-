@@ -174,6 +174,49 @@ function montarAdjuntos(router, {
 }) {
   const KINDS = new Set(kinds);
 
+  // ─── GOS-181 · LEER LOS ADJUNTOS DE UN DOCUMENTO ──────────────────────────
+  //
+  // Faltaba, y faltaba de una manera que solo se nota en dos de los cuatro
+  // módulos. Caja menor y el documento soporte devuelven sus adjuntos dentro
+  // del detalle del documento, así que la pantalla los veía; las actas de
+  // recibo y las remisiones NO tienen ruta de detalle —devuelven listas— así
+  // que sus adjuntos no se podían ver desde ninguna parte.
+  //
+  // Una pantalla de subida sin lectura deja a la persona cargando fotos sin
+  // poder ver nunca qué cargó, y al sistema sin poder mostrar cuántas van
+  // contra el tope de veinte. Por eso la lectura va ACÁ, en el mismo ayudante
+  // que monta la subida: los cuatro módulos la tienen de una vez, y uno nuevo
+  // la hereda sin que nadie se acuerde de agregarla.
+  //
+  // Se devuelven las CLASES junto con las filas. Sin ellas la pantalla tendría
+  // que escribirlas a mano, y una lista escrita dos veces termina ofreciendo
+  // una clase que el servidor rechaza.
+  //
+  // Lo que NO se devuelve es `storage_ref`: la referencia al archivo en el
+  // almacenamiento no la necesita quien lista, y publicarla invita a construir
+  // una URL directa que se salte el alcance por empresa. Quien liste ve el
+  // nombre, el tipo real, el tamaño y la huella, que es lo que sirve para saber
+  // si el soporte está y si es el mismo de siempre.
+  router.get("/:id/attachments", permiso, guard((req, res) => {
+    const alcance = alcanceDe(req, res);
+    if (!alcance) return;
+
+    // El documento se trae ACOTADO antes de leer sus hijas. La tabla de
+    // adjuntos no tiene columna de empresa: se acota por su documento, y el
+    // documento tiene que venir del alcance, no del parámetro.
+    const d = buscar(Number(req.params.id), alcance);
+    if (!d) return res.status(404).json({ ok: false, error: "NO_ENCONTRADO" });
+
+    // ALCANCE COMPROBADO ARRIBA: `d` se trajo con `buscar(id, alcance)`, y esta
+    // consulta filtra por `d.id`.
+    const attachments = db.prepare(
+      `SELECT id, kind, file_name, mime_type, size_bytes, sha256, uploaded_at
+         FROM ${tabla} WHERE document_id = ? ORDER BY id`).all(d.id);
+
+    res.json({ ok: true, attachments, attachment_kinds: kinds,
+               maximo: MAX_ADJUNTOS_POR_DOCUMENTO });
+  }));
+
   router.post("/:id/attachments", permiso, recibirArchivo,
     guard(async (req, res) => {
       const alcance = alcanceDe(req, res);

@@ -564,8 +564,6 @@ function Detalle({ id, onCambio, onCerrar }) {
         <Adjuntos
           prefijo="cash-documents"
           documentId={id}
-          kinds={d.datos.attachment_kinds ?? []}
-          adjuntos={d.datos.attachments ?? []}
           faltan={d.datos.faltan ?? []}
           onCargado={() => { d.recargar(); onCambio?.(); }} />
       </div>
