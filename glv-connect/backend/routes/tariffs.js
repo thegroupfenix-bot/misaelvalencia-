@@ -264,18 +264,52 @@ router.post("/settlements", requirePerm(M, "CREAR"), (req, res) => {
       events: b.events || {}, services: b.services || null });
     if (!r.ok) return res.status(r.error === "TARIFF_NOT_FOUND" ? 404 : 400).json({ ok: false, ...r });
 
+    // ─── GOS-191 · EL DOBLE CLIC NO COBRA DOS VECES ───────────────────────
+    //
+    // Liquidar crea un cobro con su consecutivo. Sin llave, dos clics seguidos
+    // producían DOS liquidaciones del mismo movimiento, con dos consecutivos, y
+    // dos cobros al cliente por lo mismo.
+    //
+    // Es el defecto 48-51 de la auditoría. El sistema ya lo resolvió así en
+    // caja menor, documento soporte, facturación electrónica y anticipos: la
+    // llave la genera la PANTALLA una vez por formulario abierto —no por
+    // clic— así que dos envíos del mismo formulario traen la misma llave y dos
+    // liquidaciones distintas traen llaves distintas.
+    //
+    // Se busca ANTES de gastar consecutivo, y la búsqueda va acotada por
+    // empresa: una llave de otra empresa del grupo no puede devolver su
+    // liquidación.
+    const llave = typeof b.idempotency_key === "string" && b.idempotency_key.trim()
+      ? b.idempotency_key.trim().slice(0, 100) : null;
+    if (llave) {
+      const fPrev = filtro(req);
+      const previo = db.prepare(`SELECT id, settlement_code, total_amount, currency
+          FROM tariff_settlements
+         WHERE idempotency_key = ? AND ${fPrev.sql}`).get(llave, ...fPrev.params);
+      if (previo) {
+        return ok(res, { id: previo.id, settlement_code: previo.settlement_code,
+          total: previo.total_amount, currency: previo.currency,
+          deduplicado: true,
+          detail: `Este formulario ya se había enviado y creó la liquidación ` +
+                  `${previo.settlement_code}. Se devuelve esa, en lugar de ` +
+                  `crear otra y cobrarle al cliente dos veces el mismo ` +
+                  `movimiento.` });
+      }
+    }
+
     const code = pt.nextCode("LIQ", "tariff_settlements", "settlement_code", organizacionDe(req));
     const id = db.transaction(() => {
       const ins = db.prepare(`INSERT INTO tariff_settlements
         (settlement_code, tariff_id, client_name, operation_ref, product, lot_ref,
          quantity_t, cif_value, cif_currency, trm, entry_date, exit_date, storage_days,
-         total_amount, currency, rate_snapshot, created_by, organization_id)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, b.tariff_id,
+         total_amount, currency, rate_snapshot, created_by, organization_id,
+         idempotency_key)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, b.tariff_id,
         b.client_name ?? null, b.operation_ref ?? null, b.product ?? null, b.lot_ref ?? null,
         r.quantity_t, b.cif_value ?? null, b.cif_currency || "USD", b.trm ?? null,
         b.entry_date ?? null, b.exit_date ?? null, r.storage_days,
         r.total, r.currency, pt.snapshot(Number(b.tariff_id)), req.user.id,
-        organizacionDe(req));
+        organizacionDe(req), llave);
       // GOS-98 · Defecto 16 · El total de cada moneda, pegado al INSERT del
       // padre: estas filas son de la liquidación que se acaba de crear tres
       // líneas arriba con `organizacionDe(req)`, y su id sale de

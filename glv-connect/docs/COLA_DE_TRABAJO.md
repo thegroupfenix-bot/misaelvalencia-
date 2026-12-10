@@ -3179,3 +3179,64 @@ empresas —escribir y leer— por el camino de la API. Lo aprendí en GOS-181,
 cuando quité una guarda para medir y el marcador que yo mismo había escrito
 encima la excusó ante la detectora: un marcador es una promesa, la prueba es lo
 que la hace cierta.
+
+---
+
+## GOS-191 · El doble clic en «Liquidar» cobraba dos veces
+
+Tercer frente de plata. Antes de este hallazgo revisé **las facturas de
+proveedor y no encontré nada**, y conviene decirlo: el total se **calcula** y no
+se recibe del navegador, la misma factura dos veces se rechaza con un mensaje
+que nombra la que ya existe, el pago exige referencia del soporte, y una factura
+pagada no se puede volver a pagar. Ese frente está bien construido. Reportar un
+defecto inventado ahí habría sido peor que reportar que está limpio.
+
+El defecto estaba al lado: **liquidar una tarifa portuaria no tenía llave de
+idempotencia.** Dos envíos del mismo formulario —un doble clic, o un reintento
+después de una red lenta— producían **dos liquidaciones del mismo movimiento,
+con dos consecutivos, y dos cobros al cliente por lo mismo.**
+
+Es el defecto 48-51 de la auditoría, el de los duplicados por doble clic. **Lo
+encontré contando qué módulos de plata usan llave: cuatro de cinco.** Caja
+menor, documento soporte, facturación electrónica y anticipos la tenían; la
+liquidación portuaria no. Cuatro de cinco es la forma que tiene este defecto de
+esconderse — con cero de cinco alguien lo habría visto, y con cinco de cinco no
+existiría.
+
+### La llave la pone la pantalla, y eso no es un detalle
+
+Se genera **una vez al abrir el formulario**, no en cada clic. Es toda la
+diferencia: dos envíos del mismo formulario traen la misma llave y el servidor
+devuelve la liquidación que ya creó; dos liquidaciones distintas traen llaves
+distintas y son dos cobros. **Si el servidor la generara, no podría distinguir
+el doble clic de dos liquidaciones legítimas iguales.**
+
+Y se renueva al limpiar el formulario después de liquidar: si se quedara la
+misma, la segunda operación del día devolvería la primera. Hay prueba de que la
+pantalla la genera en el estado inicial **y no dentro del manejador del clic**,
+porque generarla en el clic es el error natural de este cambio y dejaría la
+guarda sin servir para nada.
+
+### Cuatro cosas más que la prueba fija
+
+- El **consecutivo no se gasta** en el envío repetido: un hueco en una serie de
+  cobros es algo que alguien pregunta.
+- El envío repetido devuelve **el total guardado**, no uno recalculado: si la
+  tarifa hubiera cambiado entre los dos clics, recalcular devolvería un número
+  distinto del que quedó cobrado.
+- La llave **no cruza de empresa**: no le devuelve a una empresa el consecutivo,
+  el total ni el cliente de la liquidación de otra.
+- **Sin llave el comportamiento viejo sigue**, y queda afirmado para que se vea
+  que es deliberado: hay caminos que no son la pantalla —una carga histórica, un
+  script— y romperlos para cerrar este defecto sería dañar lo que funciona.
+
+Medido en la otra dirección: quitada la guarda, tres de seis pruebas en rojo.
+
+### Mi defecto del ciclo
+
+Ninguno nuevo. Lo que sí hice fue aplicar por adelantado dos lecciones de los
+ciclos anteriores: afirmé que el total de la primera liquidación es **mayor que
+cero** antes de compararlo con el segundo —si fuera cero, la igualdad se
+cumpliría sola, que es el defecto de la prueba de la nómina y el del consolidado
+de anticipos de ayer— y conté las **filas de la tabla** y no solo la respuesta,
+porque el cobro sale de las filas.

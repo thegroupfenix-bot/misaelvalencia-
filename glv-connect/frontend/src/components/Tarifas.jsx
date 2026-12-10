@@ -140,6 +140,23 @@ function Liquidar({ obrando, correr }) {
     cif_currency: "USD", trm: "", entry_date: "", exit_date: "",
     client_name: "", operation_ref: "", product: "", lot_ref: "" });
   const [sim, setSim] = useState(null);
+
+  // ─── GOS-191 · LA LLAVE DEL DOBLE CLIC ────────────────────────────────────
+  //
+  // Liquidar crea un cobro con su consecutivo. Sin llave, dos clics seguidos
+  // —o un reintento después de una red lenta— producían DOS liquidaciones del
+  // mismo movimiento y dos cobros al cliente por lo mismo.
+  //
+  // La llave se genera UNA VEZ por formulario, no por clic. Es toda la
+  // diferencia: dos envíos del mismo formulario traen la misma llave y el
+  // servidor devuelve la liquidación que ya creó; dos liquidaciones distintas
+  // traen llaves distintas y son dos cobros.
+  //
+  // Se renueva al limpiar el formulario después de liquidar, porque desde ahí
+  // lo que sigue es una liquidación NUEVA: si se quedara la misma, la segunda
+  // operación del día devolvería la primera.
+  const [llave, setLlave] = useState(
+    () => `liq-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
   const set = (k) => (v) => { setF(x => ({ ...x, [k]: v })); setSim(null); };
 
   const lista = tarifas.datos?.tariffs ?? [];
@@ -229,11 +246,14 @@ function Liquidar({ obrando, correr }) {
               que explicar. Ver el número antes cuesta un clic. */}
           <Btn variant="primary" disabled={obrando || !puede || !sim?.ok}
                onClick={() => correr(async () => {
-                 const r = await apiFetch("/tariffs/settlements",
-                                          { method: "POST", body: cuerpo() });
+                 const r = await apiFetch("/tariffs/settlements", {
+                   method: "POST",
+                   body: { ...cuerpo(), idempotency_key: llave } });
                  setSim(null);
                  setF(x => ({ ...x, quantity_t: "", cif_value: "", entry_date: "",
                    exit_date: "", operation_ref: "", lot_ref: "" }));
+                 // Llave nueva: lo que sigue es otra liquidación.
+                 setLlave(`liq-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
                  liquidaciones.recargar();
                  return r;
                }, "Liquidación registrada.")}>

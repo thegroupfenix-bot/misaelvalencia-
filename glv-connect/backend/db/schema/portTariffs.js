@@ -197,6 +197,26 @@ module.exports = function portTariffsSchema(db, safeAlter) {
   safeAlter("ALTER TABLE tariffs ADD COLUMN terminal_id INTEGER REFERENCES port_terminals(id)");
   safeAlter("ALTER TABLE tariffs ADD COLUMN scope TEXT NOT NULL DEFAULT 'TERMINAL'");
 
+  // ─── GOS-191 · LA LLAVE DE IDEMPOTENCIA DE LA LIQUIDACIÓN ─────────────────
+  //
+  // Liquidar una tarifa portuaria crea un cobro con su consecutivo. Sin llave,
+  // dos clics seguidos en «Liquidar» producen DOS liquidaciones del mismo
+  // movimiento, con dos consecutivos, y dos cobros al cliente por lo mismo.
+  //
+  // Es el defecto 48-51 de la auditoría —duplicados por doble clic— que el
+  // sistema ya resolvió en caja menor, documento soporte, facturación
+  // electrónica y anticipos, y que faltaba acá: cuatro módulos con llave y el
+  // quinto sin ella.
+  //
+  // El índice es ÚNICO y PARCIAL, igual que los otros cuatro: parcial porque
+  // una liquidación sin llave es legítima —las que ya existen, y las que entran
+  // por un camino que no es la pantalla— y un índice único sobre nulos las
+  // haría choque entre ellas.
+  safeAlter("ALTER TABLE tariff_settlements ADD COLUMN idempotency_key TEXT");
+  safeAlter(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tset_idem
+             ON tariff_settlements(idempotency_key)
+             WHERE idempotency_key IS NOT NULL`);
+
   // Terminales del puerto de Barranquilla. Cada sociedad portuaria tiene su
   // oferta: lo que no presta hay que contratarlo con un tercero.
   //
