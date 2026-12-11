@@ -454,10 +454,15 @@ router.get("/summary", verFin, (req, res) => {
       FROM documents WHERE total_value IS NOT NULL
     `).all();
 
+    // GOS-228 · El tablero sumaba el valor de contrato de TODAS las empresas
+    // del grupo: una empresa veía cuánto factura la otra, que es el dato con
+    // el que se negocia.
+    const fo = filtro(req);
+    if (!fo.ok) return res.status(403).json({ error: fo.error, detail: fo.detail });
     const ops = db.prepare(`
       SELECT status, contract_value, currency, created_at, destination_country
-      FROM operations WHERE contract_value IS NOT NULL
-    `).all();
+      FROM operations WHERE contract_value IS NOT NULL AND ${fo.sql}
+    `).all(...fo.params);
 
     const docTotalsByCurrency = totalsByCurrency(docs, "total_value");
     const opTotalsByCurrency  = totalsByCurrency(ops, "contract_value");
@@ -493,6 +498,8 @@ router.get("/summary", verFin, (req, res) => {
 // ─── GET /finance/invoices — tabla de facturas/valores por operación ──────────
 router.get("/invoices", verFin, (req, res) => {
   try {
+    const fi = filtro(req, "o");
+    if (!fi.ok) return res.status(403).json({ error: fi.error, detail: fi.detail });
     const rows = db.prepare(`
       SELECT o.id AS operation_id, o.status, o.contract_value, o.currency,
              o.destination_country, o.created_at,
@@ -501,8 +508,9 @@ router.get("/invoices", verFin, (req, res) => {
       FROM operations o
       LEFT JOIN users u ON u.id = o.assigned_agent
       LEFT JOIN clients c ON c.id = o.client_id
+      WHERE ${fi.sql}
       ORDER BY o.created_at DESC
-    `).all();
+    `).all(...fi.params);
     res.json(rows);
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -769,7 +777,13 @@ router.post("/commercial-documents", crearDoc, (req, res) => {
     const client = db.prepare("SELECT id FROM clients WHERE id=? AND active=1").get(body.client_id);
     if (!entity || !client) return res.status(400).json({ error: "Entidad legal o cliente activo no encontrado." });
     if (body.operation_id) {
-      const operation = db.prepare("SELECT id, client_id FROM operations WHERE id=?").get(body.operation_id);
+      // La operación tiene que ser DE ESTA EMPRESA: sin el filtro, se emitía
+      // una proforma contra la operación de otra empresa del grupo, y el
+      // documento habría quedado atado a un negocio ajeno.
+      const fop = filtro(req);
+      if (!fop.ok) return res.status(403).json({ error: fop.error, detail: fop.detail });
+      const operation = db.prepare(`SELECT id, client_id FROM operations
+        WHERE id = ? AND ${fop.sql}`).get(body.operation_id, ...fop.params);
       if (!operation || Number(operation.client_id) !== Number(body.client_id)) {
         return res.status(400).json({ error: "La operación debe existir y pertenecer al cliente seleccionado." });
       }
@@ -943,11 +957,13 @@ router.get("/by-country", verFin, (req, res) => {
     // Lo que SÍ estaba bien y se conserva: agrupa POR MONEDA, así que nunca
     // suma dólares con pesos. Eso es lo que hace que la suma por grupo tenga
     // sentido, y es más importante que el redondeo.
+    const fp = filtro(req);
+    if (!fp.ok) return res.status(403).json({ error: fp.error, detail: fp.detail });
     const filas = db.prepare(`
       SELECT destination_country AS country, currency, contract_value
       FROM operations
-      WHERE contract_value IS NOT NULL
-    `).all();
+      WHERE contract_value IS NOT NULL AND ${fp.sql}
+    `).all(...fp.params);
 
     const porGrupo = new Map();
     for (const f of filas) {

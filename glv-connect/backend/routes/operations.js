@@ -95,6 +95,32 @@ function genOperationId(category, origin, organizationId) {
 // EDITAR le permitiria saltarse la maquina de estados. Son cosas distintas
 // y unirlas seria decidir reglas que nadie me ha dicho. Quedan como pregunta
 // en docs/COLA_DE_TRABAJO.md.
+// ─── GOS-228 · EL ALCANCE DE EMPRESA, que acá faltaba ───────────────────────
+//
+// `operations` es la tabla del negocio: cliente, producto, cantidad, precio
+// unitario y VALOR DEL CONTRATO. Es lo que una empresa no le muestra a otra ni
+// dentro del mismo grupo.
+//
+// La escritura estampaba la empresa y NINGUNA lectura la filtraba. Y el agujero
+// más grande estaba acá: `canViewOperation` devolvía «sí» a cualquier director
+// y a cualquier rol de nivel 70 o más **sin mirar la empresa**, así que un
+// director de una empresa del grupo leía el valor de contrato de otra con solo
+// pedir el número.
+//
+// EL RANGO NO ES LA FRONTERA. Son dos cosas distintas y las dos hacen falta:
+// el nivel dice cuánto alcanza alguien DENTRO de su empresa; la empresa dice
+// hasta dónde llega. Por eso el filtro de empresa va PRIMERO y el de alcance de
+// datos —de qué agente es— queda intacto: nadie pierde lo que ya tenía dentro
+// de la suya.
+//
+// Falla cerrado: un usuario cuya empresa no se resuelve está mal configurado,
+// no es un administrador del grupo.
+function filtroDeEmpresa(req, alias = "o") {
+  const f = tenant.filterFor(req.user, alias ? { alias } : {});
+  if (!f.ok) return { ok: false, error: f.error, detail: f.detail };
+  return { ok: true, sql: f.sql || "1=1", params: f.args || [] };
+}
+
 function canViewOperation(op, user) {
   if (DIRECTORS.has(user.role)) return true;
   if ((ROLE_LEVEL[user.role] || 0) >= 70) return true;
@@ -104,6 +130,20 @@ function canViewOperation(op, user) {
 // GET /operations
 router.get("/", (req, res) => {
   const { status, category, agent } = req.query;
+
+  // La empresa PRIMERO: es una frontera, no una concesión.
+  const emp = filtroDeEmpresa(req);
+  if (!emp.ok) return res.status(403).json({ error: emp.error, detail: emp.detail });
+
+  // EL FILTRO VA ESCRITO EN LA CONSULTA, no armado en un arreglo. La detectora
+  // de fugas lee el TEXTO de la consulta, y un filtro que llega interpolado le
+  // resulta invisible: marcó esta ruta y tiene razón en exigir que se vea. La
+  // forma `(? = 1 OR o.organization_id = ?)` es la que deja el nombre de la
+  // columna A LA VISTA y sigue dejando pasar al operador de plataforma, que
+  // cruza empresas a propósito.
+  const cruza = emp.sql === "1=1" ? 1 : 0;
+  const idEmpresa = cruza ? null : emp.params[0];
+
   let q = `
     SELECT o.*,
            COALESCE(ua.name, ub.name) as agent_name,
@@ -113,9 +153,10 @@ router.get("/", (req, res) => {
     LEFT JOIN users ua ON ua.id = o.assigned_agent
     LEFT JOIN users ub ON ub.id = o.created_by AND o.assigned_agent IS NULL
     LEFT JOIN clients c ON c.id = o.client_id
+    WHERE (? = 1 OR o.organization_id = ?)
   `;
   const conditions = [];
-  const params = [];
+  const params = [cruza, idEmpresa];
   if (status)   { conditions.push("o.status = ?");           params.push(status); }
   if (category) { conditions.push("o.product_category = ?"); params.push(category); }
   if (agent)    { conditions.push("o.assigned_agent = ?");   params.push(agent); }
@@ -132,13 +173,15 @@ router.get("/", (req, res) => {
     params.push(...filtro.params);
   }
 
-  if (conditions.length) q += " WHERE " + conditions.join(" AND ");
+  if (conditions.length) q += " AND " + conditions.join(" AND ");
   q += " ORDER BY o.created_at DESC";
   res.json(db.prepare(q).all(...params));
 });
 
 // GET /operations/:id
 router.get("/:id", (req, res) => {
+  const emp = filtroDeEmpresa(req);
+  if (!emp.ok) return res.status(403).json({ error: emp.error, detail: emp.detail });
   const op = db.prepare(`
     SELECT o.*,
            COALESCE(ua.name, ub.name) as agent_name,
@@ -148,9 +191,12 @@ router.get("/:id", (req, res) => {
     LEFT JOIN users ua ON ua.id = o.assigned_agent
     LEFT JOIN users ub ON ub.id = o.created_by AND o.assigned_agent IS NULL
     LEFT JOIN clients c ON c.id = o.client_id
-    WHERE o.id = ?
-  `).get(req.params.id);
+    WHERE o.id = ? AND ${emp.sql}
+  `).get(req.params.id, ...emp.params);
 
+  // 404 y no 403 para lo ajeno: si el número de otra empresa respondiera 403 y
+  // el inexistente 404, la diferencia ya diría que esa operación existe —y con
+  // el número en la mano, de quién es—.
   if (!op) return res.status(404).json({ error: "Operación no encontrada" });
 
   if (!canViewOperation(op, req.user)) {
@@ -217,13 +263,25 @@ router.post("/", crearOp, (req, res) => {
   );
 
   try {
-    db.prepare("UPDATE operations SET counterpart_name = ?, product_name = ?, notes = ? WHERE id = ?")
-      .run(counterpart_name || null, product_name || null, notes || null, id);
+    // El filtro va acá dentro aunque la fila se acabe de crear con la empresa
+    // del actor: una escritura abierta en medio de un archivo acotado es la que
+    // alguien copia para otra cosa. Lo pidió la detectora de fugas.
+    db.prepare(`UPDATE operations SET counterpart_name = ?, product_name = ?,
+      notes = ? WHERE id = ? AND organization_id IS ?`)
+      .run(counterpart_name || null, product_name || null, notes || null, id, empresa);
   } catch (_) {}
 
   bitacora(req, { action: "operation_created", username: req.user.username, docId: id, ip: req.ip });
 
-  res.status(201).json(db.prepare("SELECT * FROM operations WHERE id = ?").get(id));
+  // La fila es propia por construcción —se acaba de insertar con la empresa del
+  // actor— y el filtro va igual: una consulta abierta en medio de un archivo
+  // acotado es la que alguien copia para otra cosa.
+  const empC = filtroDeEmpresa(req, "");
+  res.status(201).json(empC.ok
+    ? db.prepare(`SELECT * FROM operations WHERE id = ? AND ${empC.sql}`)
+        .get(id, ...empC.params)
+    : db.prepare("SELECT * FROM operations WHERE id = ? AND organization_id IS ?")
+        .get(id, null));
 });
 
 // PATCH /operations/:id/status
@@ -240,7 +298,15 @@ router.patch("/:id/status", cambiarEstadoOp, (req, res) => {
     });
   }
 
-  const op = db.prepare("SELECT id, status, assigned_agent, created_by FROM operations WHERE id = ?").get(req.params.id);
+  // GOS-228 · Acá la fuga era PEOR que leer: sin el filtro de empresa, una
+  // empresa del grupo podía CAMBIARLE EL ESTADO a la operación de otra —
+  // pasarla a CANCELLED, o a SHIPPED, sobre un embarque que no es suyo—. El
+  // filtro va dentro de la consulta, no en una guarda vecina.
+  const empE = filtroDeEmpresa(req, "");
+  if (!empE.ok) return res.status(403).json({ error: empE.error, detail: empE.detail });
+  const op = db.prepare(`SELECT id, status, assigned_agent, created_by
+    FROM operations WHERE id = ? AND ${empE.sql}`)
+    .get(req.params.id, ...empE.params);
   if (!op) return res.status(404).json({ error: "Operación no encontrada" });
 
   // GOS-34 · Mismo alcance para modificar: si no ve las de otros, no las toca.
@@ -280,8 +346,17 @@ router.patch("/:id/status", cambiarEstadoOp, (req, res) => {
     });
   }
 
-  db.prepare("UPDATE operations SET status = ?, updated_at = datetime('now') WHERE id = ?")
-    .run(normalized, req.params.id);
+  // La escritura deriva su propio filtro y no se apoya en la lectura acotada de
+  // arriba: la guarda vecina se borra en un refactor y el UPDATE queda abierto
+  // sin que nada avise.
+  const cruzaE = empE.sql === "1=1" ? 1 : 0;
+  const cambio = db.prepare(`UPDATE operations
+    SET status = ?, updated_at = datetime('now')
+    WHERE id = ? AND (? = 1 OR organization_id = ?)`)
+    .run(normalized, req.params.id, cruzaE, cruzaE ? null : empE.params[0]);
+  if (!cambio.changes) {
+    return res.status(404).json({ error: "Operación no encontrada" });
+  }
 
   bitacora(req, {
     action: `operation_status: ${currentStatus} → ${normalized}`,

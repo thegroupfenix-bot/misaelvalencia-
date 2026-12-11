@@ -323,15 +323,26 @@ router.get("/", verListaCli, (req, res) => {
     return res.json(c ? [c] : []);
   }
   const { type } = req.query;
+  const fOps = filtroBitacora(req, "o");
+  if (!fOps.ok) return res.status(403).json({ error: fOps.error, detail: fOps.detail });
   let q = `
     SELECT
       c.*,
-      (SELECT COUNT(*) FROM operations   o WHERE o.client_id    = c.id) AS operations_count,
+      -- GOS-228 · El conteo es DE LA EMPRESA QUE MIRA. Sin el filtro, la ficha
+      -- del cliente le decía a una empresa del grupo cuántas operaciones tiene
+      -- la otra con ese mismo cliente, que es volumen de negocio ajeno. El
+      -- maestro de clientes es común; el conteo de operaciones no.
+      (SELECT COUNT(*) FROM operations o
+        WHERE o.client_id = c.id${fOps.y}) AS operations_count,
       (SELECT COUNT(*) FROM client_documents d WHERE d.client_id = c.id AND d.status != 'DELETED') AS documents_count
     FROM clients c
     WHERE (c.registration_source IS NULL OR c.registration_source = 'MANUAL'
            OR (c.registration_source = 'WEB_KYC' AND c.kyc_status = 'ACTIVE_CLIENT'))`;
-  const params = [];
+  // Los parámetros del filtro van PRIMERO porque su marcador está en la
+  // subconsulta del SELECT, antes que cualquier condición del WHERE. El orden
+  // no es estético: con los parámetros al final, SQLite los asigna al marcador
+  // equivocado y el conteo sale de otra empresa.
+  const params = [...fOps.params];
   if (type) { q += " AND c.type = ?"; params.push(type); }
   q += " ORDER BY c.name";
   res.json(db.prepare(q).all(...params));
@@ -1291,7 +1302,18 @@ router.get("/:id/lifecycle-history", verCli, (req, res) => {
 });
 
 // ─── canDeleteClient — referential integrity check ───────────────────────────
+// ─── GOS-228 · ACÁ EL ALCANCE GLOBAL ES LA PROTECCIÓN, NO LA FUGA ──────────
+//
+// Esta función decide si un cliente se puede borrar. Acotarla por empresa
+// sería el defecto: si la empresa A tiene cinco operaciones con ese cliente y
+// la empresa B pide borrarlo, un conteo acotado a B devolvería CERO y
+// autorizaría borrar un cliente que A está usando.
+//
+// O sea: lo que en una lectura es una fuga, en una guarda de integridad es lo
+// que impide el daño. Va global a propósito, y queda escrito para que nadie lo
+// «arregle» acotándolo.
 function canDeleteClient(clientId) {
+  // ALCANCE GLOBAL A PROPOSITO: integridad-referencial-de-todo-el-grupo
   const operations = db.prepare("SELECT COUNT(*) AS n FROM operations WHERE client_id = ?").get(clientId)?.n || 0;
   const documents  = db.prepare("SELECT COUNT(*) AS n FROM client_documents WHERE client_id = ? AND status != 'DELETED'").get(clientId)?.n || 0;
   const tasks      = db.prepare("SELECT COUNT(*) AS n FROM tasks t JOIN operations o ON o.id = t.operation_id WHERE o.client_id = ?").get(clientId)?.n || 0;
@@ -1328,6 +1350,11 @@ router.delete("/:id", borrarExp, (req, res) => {
     // Force-delete path: only orphan tasks remain — SUPER_ADMIN may proceed
     const isForce = tasks > 0;
     if (isForce) {
+      // ALCANCE GLOBAL A PROPOSITO: limpia-lo-que-va-a-romper
+      //
+      // Igual que la guarda de arriba: acotar esto por empresa dejaría tareas
+      // huérfanas apuntando a operaciones borradas de otra empresa. Si el
+      // borrado forzado procede, tiene que limpiar TODO lo que rompe.
       db.prepare(
         "DELETE FROM tasks WHERE operation_id IN (SELECT id FROM operations WHERE client_id = ?)"
       ).run(req.params.id);

@@ -5270,3 +5270,76 @@ prueba, no el motor.
 se pusieron rojas — la del texto parecido y la del nombre ambiguo.
 
 **3.918 pruebas, 0 fallas** en las tres zonas.
+
+---
+
+## GOS-228 · La operación comercial cruzaba de empresa — y era la más cara
+
+`operations` es la tabla del negocio: cliente, producto, cantidad, precio
+unitario, valor del embarque y **valor del contrato**. Es lo que una empresa no le
+muestra a otra ni dentro del mismo grupo, porque con eso se sabe **a quién le
+vende, qué le vende y a cómo**.
+
+La escritura estampaba la empresa desde que existe la columna. **Ninguna lectura
+la filtraba.** Y el agujero más grande no era una consulta: era una función.
+
+```
+function canViewOperation(op, user) {
+  if (DIRECTORS.has(user.role)) return true;
+  if ((ROLE_LEVEL[user.role] || 0) >= 70) return true;
+  ...
+```
+
+**El rango no es la frontera.** Esa función decía «sí» a cualquier director y a
+cualquier rol de nivel 70 o más **sin mirar la empresa**, así que un director de
+una empresa del grupo leía el valor de contrato de otra con solo pedir el número.
+El nivel dice cuánto alcanza alguien **dentro** de su empresa; la empresa dice
+**hasta dónde** llega. Son dos cosas y hacían falta las dos.
+
+Y había algo peor que leer: **`PATCH /:id/status` no filtraba tampoco**, así que
+una empresa podía pasar a CANCELLED —o a SHIPPED— un embarque de otra. La prueba
+no se conforma con el código de error: comprueba que **el estado no cambió**.
+
+### Dónde más estaba, y qué quedó deliberadamente global
+
+Cerrado en **nueve sitios**: la lista, el detalle, el cambio de estado y los dos
+UPDATE de `operations`; el tablero financiero, la tabla de facturas, la validación
+de la operación al emitir una proforma y los totales por país en finanzas; y el
+conteo de operaciones en la ficha del cliente —que le decía a una empresa cuántas
+operaciones tiene la otra con el mismo cliente—.
+
+**Dos consultas quedan globales A PROPÓSITO, y es lo contrario de una fuga:** la
+guarda de integridad que decide si un cliente se puede borrar, y la limpieza de
+tareas del borrado forzado. Acotarlas por empresa **sería el defecto**: si la
+empresa A tiene cinco operaciones con ese cliente y B pide borrarlo, un conteo
+acotado a B devolvería cero y autorizaría borrar un cliente que A está usando. Lo
+que en una lectura es una fuga, en una guarda de integridad es lo que impide el
+daño. Queda escrito para que nadie lo «arregle» acotándolo.
+
+### Lo que falta, con su número
+
+**`operations` no entra al registro todavía, y está medido.** Registrarla hace que
+la detectora vigile también a sus hijas —`documents` y `tasks`— y eso marca
+**44 consultas en 11 archivos**: 14 en documentos, 8 en tareas, 6 en clientes, 4
+en logística, 4 en comercial, 3 en gobernanza y 5 repartidas. Hacer 44 sitios de
+un tirón para que el trinquete cierre es exactamente cómo se rompe lo que
+funciona: va en su propio ciclo, empezando por documentos y tareas. La conducta
+queda defendida por la prueba, que **falló 5 de 7 antes del arreglo**.
+
+### Mis dos defectos
+
+**Reusé un ayudante sin mirar su forma.** Llamé `fOps.sql` a un ayudante que
+devuelve `y` y `params`, y la consulta salió con `undefined` adentro. Lo atrapó la
+prueba de **parámetros absurdos** —la que pide que ninguna lectura devuelva 500—,
+no las pruebas de clientes.
+
+**Y después puse los parámetros en el orden equivocado.** El marcador del filtro
+está en una subconsulta del SELECT, antes que cualquier condición del WHERE: con
+los parámetros al final, SQLite los asigna al marcador equivocado y **el conteo
+sale de otra empresa**. Es el defecto que el arreglo venía a cerrar, cometido
+dentro del arreglo.
+
+**Medición en las dos direcciones:** quité el filtro del detalle y dos pruebas se
+pusieron rojas, entre ellas la del director.
+
+**3.925 pruebas, 0 fallas** en las tres zonas.

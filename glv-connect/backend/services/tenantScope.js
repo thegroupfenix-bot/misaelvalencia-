@@ -35,6 +35,24 @@ const fecha = require("../utils/fechaLocal");
 // columna Y sus consultas la filtran, nunca antes: agregarla antes haría que
 // el detector la declare cubierta sin estarlo.
 const ORG_SCOPED = new Set([
+  // ─── GOS-228 · `operations` NO entra todavía, Y ESTÁ MEDIDO ───────────────
+  //
+  // La fuga se cerró: la lista, el detalle y el cambio de estado ahora filtran
+  // por empresa, y lo mismo en los cuatro sitios de finanzas y el conteo de la
+  // ficha del cliente. El agujero más grande era `canViewOperation`, que decía
+  // «sí» a cualquier director y a cualquier nivel 70 o más SIN mirar la
+  // empresa: el rango no es la frontera. La conducta está defendida por
+  // `tests/operaciones-no-cruzan-empresa.test.js`, que falló 5 de 7 antes.
+  //
+  // LO QUE FALTA, CON SU NÚMERO: registrar la tabla acá hace que la detectora
+  // vigile también a sus HIJAS —`documents` y `tasks`—, y eso marca
+  // **44 consultas en 11 archivos**: 14 en documentos, 8 en tareas, 6 en
+  // clientes, 4 en logística, 4 en comercial, 3 en gobernanza y 5 repartidas.
+  //
+  // Registrarla hoy dejaría la suite roja, y hacer 44 sitios de un tirón para
+  // que el trinquete cierre es exactamente cómo se rompe lo que funciona. Va en
+  // su propio ciclo, empezando por documentos y tareas, que son las dos que
+  // pesan. La medición queda escrita para que el número no se pierda.
   // GOS-224 · P3 · Conciliación bancaria. `acc_bank_lines` NO entra: es hija
   // del extracto y no tiene columna propia —su alcance es el de su padre—.
   "acc_bank_accounts",
