@@ -23,6 +23,26 @@ import React, { useState } from "react";
 import { Card, Btn, Chip, Field, Empty, Fallo } from "./ui/Kit.jsx";
 import { useDatos } from "./ui/Panel.jsx";
 import { useAccion, inputEstilo } from "./ui/Acciones.jsx";
+// ─── GOS-215 · SEIS ACCIONES DE ESTA PANTALLA NO FUNCIONABAN ────────────────
+//
+// `correr` recibe UNA FUNCIÓN —su firma es `correr(fn, exito)` y hace
+// `await fn()`— y este archivo le pasaba una RUTA como primer argumento. Eso
+// llama a una cadena como si fuera función, lanza «fn is not a function», lo
+// atrapa el try/catch de `correr` y la pantalla muestra ese mensaje en rojo.
+//
+// O sea: registrar un proveedor, mover su activación, habilitarle el portal,
+// cambiar el estado de una factura, registrar un pago y registrar una
+// constancia tributaria NO FUNCIONABAN. Seis acciones, todo el módulo de
+// cuentas por pagar.
+//
+// Y había un segundo error en las mismas líneas: el cuerpo iba serializado a
+// mano, y `apiFetch` ya serializa. Incluso con la forma correcta, el servidor
+// habría recibido una CADENA donde espera un objeto.
+//
+// NINGUNA detectora lo vio: las que tengo comprueban nombres de campo y rutas
+// —que acá estaban bien— y no la FORMA DE LA LLAMADA. Lo encontré leyendo
+// `useAccion` para escribir otra cosa.
+import { apiFetch } from "../api.js";
 
 const TONO_ESTADO = {
   POSTULADO: "neutral", EN_REVISION: "warn", ACTIVO: "ok",
@@ -72,7 +92,7 @@ export function Proveedores() {
           onSubmit={(e) => {
             e.preventDefault();
             const d = Object.fromEntries(new FormData(e.currentTarget));
-            correr("/suppliers", { method: "POST", body: JSON.stringify(d) },
+            correr(() => apiFetch("/suppliers", { method: "POST", body: d }),
               "Proveedor registrado. Queda POSTULADO: la revisión va antes del acceso.");
             e.currentTarget.reset();
           }}
@@ -212,8 +232,8 @@ function Expediente({ datos, estados, obrando, correr }) {
           chico
           disabled={obrando || !hasta || (pideMotivo && !nota.trim())}
           onClick={() =>
-            correr(`/suppliers/${p.id}/activacion`,
-              { method: "PATCH", body: JSON.stringify({ activation: hasta, nota }) },
+            correr(() => apiFetch(`/suppliers/${p.id}/activacion`,
+              { method: "PATCH", body: { activation: hasta, nota } }),
               `Proveedor ${hasta}.`)
           }
         >
@@ -225,7 +245,8 @@ function Expediente({ datos, estados, obrando, correr }) {
             chico
             disabled={obrando}
             onClick={() =>
-              correr(`/suppliers/${p.id}/portal`, { method: "POST" },
+              correr(() => apiFetch(`/suppliers/${p.id}/portal`,
+                { method: "POST" }),
                 "Portal habilitado. El usuario es su código y define su propia " +
                 "contraseña con un enlace de un solo uso.")
             }
@@ -235,20 +256,21 @@ function Expediente({ datos, estados, obrando, correr }) {
         )}
       </div>
 
-      {/* Los documentos, con su vigencia: una póliza vencida no es soporte. */}
-      <div style={{ fontSize: 13 }}>
-        <strong>Documentos ({datos.documentos?.length || 0})</strong>
-        {!datos.documentos?.length && (
-          <Empty>Sin documentos cargados.</Empty>
-        )}
-        {datos.documentos?.map((d) => (
-          <div key={d.id} style={{ display: "flex", gap: 8, fontSize: 12, opacity: .85 }}>
-            <span>{d.document_type}</span>
-            <span>{d.file_name}</span>
-            {d.valid_until && <span>vigente hasta {d.valid_until}</span>}
-          </div>
-        ))}
-      </div>
+      {/* ─── GOS-215 · LOS DOCUMENTOS, QUE NADIE PODÍA CARGAR ────────────────
+          Este apartado existía y la lista salía SIEMPRE VACÍA: `supplier_documents`
+          tenía tabla con tipo, archivo, vigencia, estado y motivo de anulación, y
+          nada la escribía. Mostrar un apartado que nada puede llenar es la misma
+          señal del campo muerto de GOS-211.
+
+          EL TIPO VA LIBRE, no en una lista cerrada: qué documentos exige la
+          activación sigue preguntado desde que la tabla se creó —el dueño nombró
+          la factura y el resto no lo doy por supuesto—, así que los corrientes
+          se ofrecen como SUGERENCIA.
+
+          Y un documento vencido AVISA, no bloquea: que una póliza vencida del
+          proveedor impida pagarle es decisión del dueño, pregunta 24. */}
+      <DocumentosDelProveedor proveedorId={p.id} datos={datos}
+                              obrando={obrando} correr={correr} />
 
       {/* ─── GOS-88 · Las facturas, con su camino y su orden ───────────── */}
       <Facturas proveedorId={p.id} obrando={obrando} correr={correr} />
@@ -366,8 +388,8 @@ function Facturas({ proveedorId, obrando, correr }) {
                       chico
                       disabled={obrando || (e === "RECHAZADA" && !nota.trim())}
                       onClick={() =>
-                        correr(`/suppliers/invoices/${f.id}/estado`,
-                          { method: "PATCH", body: JSON.stringify({ state: e, nota }) },
+                        correr(() => apiFetch(`/suppliers/invoices/${f.id}/estado`,
+                          { method: "PATCH", body: { state: e, nota } }),
                           `Factura ${e}.`)
                       }
                     >
@@ -386,8 +408,8 @@ function Facturas({ proveedorId, obrando, correr }) {
                         chico
                         disabled={obrando || !soporte.trim()}
                         onClick={() =>
-                          correr(`/suppliers/invoices/${f.id}/pago`,
-                            { method: "POST", body: JSON.stringify({ soporte }) },
+                          correr(() => apiFetch(`/suppliers/invoices/${f.id}/pago`,
+                            { method: "POST", body: { soporte } }),
                             "Pago registrado. Se notificó al jefe del área y al proveedor.")
                         }
                       >
@@ -447,10 +469,11 @@ function Facturas({ proveedorId, obrando, correr }) {
                       chico
                       disabled={obrando || !evTipo.trim() || !evRef.trim()}
                       onClick={() =>
-                        correr(`/suppliers/invoices/${f.id}/eventos-tributarios`,
-                          { method: "POST", body: JSON.stringify({
+                        correr(() => apiFetch(
+                          `/suppliers/invoices/${f.id}/eventos-tributarios`,
+                          { method: "POST", body: {
                               event_type: evTipo, external_ref: evRef,
-                              event_date: evFecha || null }) },
+                              event_date: evFecha || null } }),
                           "Constancia registrada.")
                       }
                     >
@@ -462,6 +485,128 @@ function Facturas({ proveedorId, obrando, correr }) {
             </div>
           );
         })}
+      </div>
+    </div>
+  );
+}
+
+// ─── GOS-215 · Los documentos del proveedor ─────────────────────────────────
+//
+// El apartado existía y la lista salía SIEMPRE VACÍA: `supplier_documents`
+// tenía tabla con tipo, archivo, vigencia, estado y motivo de anulación, y nada
+// la escribía. Mostrar un apartado que nada puede llenar es la señal del campo
+// muerto de GOS-211.
+//
+// EL TIPO VA LIBRE. Qué documentos exige la activación sigue preguntado desde
+// que la tabla se creó —el dueño nombró la factura y el resto no lo doy por
+// supuesto—, así que los corrientes se ofrecen como SUGERENCIA en un
+// desplegable abierto, no como lista cerrada.
+//
+// Y UN DOCUMENTO VENCIDO AVISA, NO BLOQUEA: que una póliza vencida del
+// proveedor impida pagarle es decisión del dueño (pregunta 24). Acá se ve en
+// rojo, que es lo que alguien tiene que mirar antes de pagar.
+const TIPOS_SUGERIDOS = ["RUT", "CERTIFICACION_BANCARIA", "CAMARA_DE_COMERCIO",
+                         "POLIZA", "HOJA_DE_VIDA", "FACTURA"];
+
+function DocumentosDelProveedor({ proveedorId, datos, obrando, correr }) {
+  const [f, setF] = useState({ document_type: "", file_name: "",
+                               valid_until: "", url: "" });
+  const [motivos, setMotivos] = useState({});
+  const docs = datos.documentos || [];
+  const vencidos = docs.filter((d) => d.vencido === true).length;
+
+  return (
+    <div style={{ fontSize: 13 }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "baseline",
+                    flexWrap: "wrap" }}>
+        <strong>Documentos ({docs.length})</strong>
+        {vencidos > 0 && <Chip tone="danger">{vencidos} vencido(s)</Chip>}
+      </div>
+
+      {!docs.length && <Empty>Sin documentos cargados.</Empty>}
+
+      {docs.map((d) => (
+        <div key={d.id} style={{ display: "grid", gap: 4, marginTop: 6,
+                                 paddingTop: 6,
+                                 borderTop: "1px solid var(--line)" }}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap",
+                        alignItems: "center", fontSize: 12 }}>
+            <strong>{d.document_type}</strong>
+            <span style={{ opacity: .85 }}>{d.file_name}</span>
+            {d.valid_until && (
+              <Chip tone={d.vencido ? "danger" : "ok"}>
+                {d.vencido ? "vencido el " : "vigente hasta "}{d.valid_until}
+              </Chip>
+            )}
+            {!d.valid_until && (
+              <span style={{ opacity: .6 }}>sin vigencia declarada</span>
+            )}
+            {d.url && <code style={{ opacity: .7 }}>{d.url}</code>}
+          </div>
+          <div style={{ display: "flex", gap: 6, alignItems: "flex-end",
+                        flexWrap: "wrap" }}>
+            <Field label="Anular, porque…">
+              <input style={inputEstilo} value={motivos[d.id] || ""}
+                     disabled={obrando}
+                     onChange={(e) => setMotivos((m) => ({ ...m, [d.id]: e.target.value }))} />
+            </Field>
+            <Btn chico variant="danger"
+                 disabled={obrando || !(motivos[d.id] || "").trim()}
+                 onClick={() => correr(
+                   () => apiFetch(`/suppliers/documents/${d.id}/anular`,
+                     { method: "PATCH", body: { reason: motivos[d.id].trim() } }),
+                   "Documento anulado. El motivo queda en el expediente.")}>
+              Anular
+            </Btn>
+          </div>
+        </div>
+      ))}
+
+      <div style={{ marginTop: 10, display: "grid", gap: 8 }}>
+        <strong style={{ fontSize: 12.5 }}>Cargar un documento</strong>
+        <div style={{ display: "grid", gap: 8,
+                      gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))" }}>
+          <Field label="Tipo *"
+                 hint="Libre: qué documentos exige la activación está preguntado.">
+            <input style={inputEstilo} value={f.document_type} disabled={obrando}
+                   list="tipos-doc-proveedor"
+                   onChange={(e) => setF((x) => ({ ...x, document_type: e.target.value.toUpperCase() }))} />
+            <datalist id="tipos-doc-proveedor">
+              {TIPOS_SUGERIDOS.map((t) => <option key={t} value={t} />)}
+            </datalist>
+          </Field>
+          <Field label="Archivo *" hint="Con lo que alguien lo encuentra después.">
+            <input style={inputEstilo} value={f.file_name} disabled={obrando}
+                   placeholder="RUT-900123.pdf"
+                   onChange={(e) => setF((x) => ({ ...x, file_name: e.target.value }))} />
+          </Field>
+          <Field label="Vigente hasta"
+                 hint="Vacío: no se dice vencido NI vigente.">
+            <input style={inputEstilo} value={f.valid_until} disabled={obrando}
+                   placeholder="2027-06-30"
+                   onChange={(e) => setF((x) => ({ ...x, valid_until: e.target.value }))} />
+          </Field>
+          <Field label="Dónde quedó">
+            <input style={inputEstilo} value={f.url} disabled={obrando}
+                   onChange={(e) => setF((x) => ({ ...x, url: e.target.value }))} />
+          </Field>
+        </div>
+        <div>
+          <Btn chico variant="primary"
+               disabled={obrando || !f.document_type.trim() || !f.file_name.trim()}
+               onClick={() => {
+                 correr(() => apiFetch(`/suppliers/${proveedorId}/documents`,
+                   { method: "POST", body: {
+                       document_type: f.document_type.trim(),
+                       file_name: f.file_name.trim(),
+                       valid_until: f.valid_until.trim() || null,
+                       url: f.url.trim() || null } }),
+                   "Documento cargado al expediente.");
+                 setF({ document_type: "", file_name: "", valid_until: "", url: "" });
+               }}>
+            Cargar
+          </Btn>
+        </div>
       </div>
     </div>
   );

@@ -48,6 +48,7 @@ que ninguno me bloquea.
 | 21 | **¿A cuántos metros de un punto de control cuenta como que el camión pasó?** | nueva, GOS-198 | no se declara el paso: el plan se compara a ojo |
 | 22 | **¿Las auditorías y hallazgos del sistema de gestión son por empresa o del grupo?** | nueva, GOS-200 | por empresa: cada una ve solo los suyos |
 | 23 | **¿Los indicadores del sistema de gestión se miden por empresa o para el grupo?** | nueva, GOS-209 | una sola medición por período, del grupo |
+| 24 | **¿Qué documentos exige activar un proveedor, y uno vencido impide pagarle?** | nueva, GOS-215 | tipo libre; el vencido avisa y no bloquea |
 
 Las que llevan «reexplicada» son las dos que usted dijo no entender. La culpa
 era del enunciado, no suya: estaban escritas con vocabulario de permisos.

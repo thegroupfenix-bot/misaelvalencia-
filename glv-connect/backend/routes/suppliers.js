@@ -15,6 +15,11 @@ const { authenticate } = require("../middleware/auth");
 const { requireLevel } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 const { rateLimit } = require("../middleware/rateLimiter");
+// GOS-215 · La vigencia de un documento se mide con el día de la OPERACIÓN, no
+// con el reloj del servidor: a las 19:00 de Bogotá el servidor ya está en el día
+// siguiente y una póliza vencería medio día antes de tiempo. Es el mismo motivo
+// por el que once fechas del sistema se migraron en GOS-195.
+const fechaLocal = require("../utils/fechaLocal");
 
 const router = express.Router();
 const limiter = rateLimit(15 * 60 * 1000, 60);
@@ -287,13 +292,152 @@ router.get("/:id(\\d+)", authenticate, verProv, guard((req, res) => {
 
   res.json({ ok: true, proveedor: prov,
     acceso_portal: sp.accesoAlPortal(prov),
-    documentos: db.prepare(`SELECT id, document_type, file_name, valid_until, status,
-        uploaded_at FROM supplier_documents
-      WHERE supplier_id = ? AND status = 'ACTIVE' ORDER BY uploaded_at DESC`).all(prov.id),
+    // ─── GOS-215 · EL DOCUMENTO DICE SI ESTÁ VENCIDO ───────────────────────
+    //
+    // Esta consulta existía y la lista salía SIEMPRE VACÍA: nada escribía
+    // `supplier_documents`. El expediente del proveedor mostraba un apartado
+    // de documentos que no se podía llenar.
+    //
+    // La vigencia se compara con el día de la OPERACIÓN —`fechaLocal.hoy()`—
+    // y no con el reloj del servidor: a las 19:00 de Bogotá el servidor ya
+    // está en el día siguiente, y una póliza vencería medio día antes de
+    // tiempo.
+    documentos: db.prepare(`SELECT id, document_type, file_name, valid_until,
+        status, url, uploaded_at FROM supplier_documents
+      WHERE supplier_id = ? AND status = 'ACTIVE' ORDER BY uploaded_at DESC`)
+      .all(prov.id)
+      .map(d => ({ ...d,
+        // Sin fecha de vigencia no se puede decir que esté vencido NI que esté
+        // vigente: un documento sin vencimiento declarado no es uno que no
+        // vence. Son dos cosas distintas y se distinguen.
+        vencido: d.valid_until ? String(d.valid_until).slice(0, 10) < fechaLocal.hoy()
+                               : null })),
     // La historia del expediente: es lo que sostiene un cruce de cuentas, que
     // el dueño pidió explícitamente.
     eventos: db.prepare(`SELECT event_kind, detail, visible_to_supplier, occurred_at
       FROM supplier_events WHERE supplier_id = ? ORDER BY id DESC LIMIT 100`).all(prov.id) });
+}));
+
+// ─── GOS-215 · LOS DOCUMENTOS DEL PROVEEDOR ─────────────────────────────────
+//
+// `supplier_documents` tenía tabla con todo —tipo, nombre del archivo, URL,
+// VIGENCIA, estado y motivo de anulación— y NADIE la escribía. El expediente
+// del proveedor ya mostraba un apartado de documentos, así que la lista salía
+// siempre vacía: el alta de proveedores existe y sus documentos no se podían
+// guardar.
+//
+// EL CATÁLOGO DE TIPOS NO LO CIERRO YO, y está escrito en el esquema desde que
+// la tabla se creó: «qué documentos exige la activación SIGUE PREGUNTADO. El
+// dueño nombró la factura; lo normal es además certificado bancario, RUT,
+// cámara de comercio, póliza y hoja de vida. NO los doy por supuestos». Así que
+// el tipo entra libre, en mayúsculas, y la pantalla ofrece los corrientes como
+// SUGERENCIA y no como lista cerrada.
+//
+// Y UN DOCUMENTO VENCIDO AVISA, NO BLOQUEA. El dueño dijo de la orden de
+// servicio «si está vencida no la procesarán» (respuesta 11), pero eso es su
+// propio documento; que una póliza vencida del proveedor impida pagarle es otra
+// decisión y es suya. Queda como pregunta 24, con el aviso funcionando.
+router.post("/:id(\\d+)/documents", authenticate, crearProv, guard((req, res) => {
+  const f = filtro(req);
+  const prov = db.prepare(`SELECT id, supplier_code FROM suppliers
+    WHERE id = ? AND ${f.sql}`).get(Number(req.params.id), ...f.params);
+  if (!prov) return res.status(404).json({ ok: false, error: "PROVEEDOR_NO_EXISTE" });
+
+  const b = req.body || {};
+  const tipo = String(b.document_type || "").trim().toUpperCase();
+  if (!tipo) {
+    return res.status(400).json({ ok: false, error: "TIPO_REQUERIDO",
+      detail: "Sin tipo, el documento no se puede pedir ni exigir: queda como " +
+              "un archivo suelto en el expediente." });
+  }
+  const archivo = String(b.file_name || "").trim();
+  if (!archivo) {
+    return res.status(400).json({ ok: false, error: "ARCHIVO_REQUERIDO",
+      detail: "El nombre del archivo es con lo que alguien lo encuentra después." });
+  }
+  // La vigencia es opcional —no todo documento vence— pero si viene, tiene que
+  // ser una fecha de verdad: un «2026-13-45» se guardaría y la comparación de
+  // vencimiento diría cualquier cosa.
+  let hasta = null;
+  if (b.valid_until !== undefined && b.valid_until !== null
+      && String(b.valid_until).trim() !== "") {
+    const d = fechaLocal.leerDia(b.valid_until, { campo: "valid_until" });
+    if (!d.ok) return res.status(400).json({ ok: false, ...d });
+    hasta = d.dia;
+  }
+
+  // EL INSERT SE ACOTA SOLO: `INSERT … SELECT … FROM suppliers` que no inserta
+  // nada si el proveedor no está en el alcance de quien carga. La guarda de
+  // arriba ya lo comprobó, y las dos detectoras de alcance lo pidieron igual
+  // —es la convención que este repositorio pagó con GOS-193—: el alcance no
+  // puede depender de que una guarda siga estando cerca, porque un comentario
+  // de más la aleja.
+  const fi = filtro(req, "s");
+  const info = db.prepare(`INSERT INTO supplier_documents
+      (supplier_id, document_type, file_name, file_size, mime_type, r2_key, url,
+       valid_until, status, uploaded_by)
+    SELECT s.id, ?,?,?,?,?,?,?, 'ACTIVE', ?
+      FROM suppliers s WHERE s.id = ? AND ${fi.sql}`)
+    .run(tipo, archivo,
+         b.file_size != null ? Number(b.file_size) : null,
+         b.mime_type ?? null, b.r2_key ?? null, b.url ?? null, hasta,
+         req.user?.id ?? null, prov.id, ...fi.params);
+  // Puede no insertar NADA si el proveedor dejó de estar en el alcance entre la
+  // guarda y esta línea. Decirlo es la diferencia entre «se cargó» y una
+  // respuesta que miente.
+  if (!info.changes) {
+    return res.status(404).json({ ok: false, error: "PROVEEDOR_NO_EXISTE" });
+  }
+
+  // El cuarto argumento es un OBJETO —`{ userId }`—, no el id suelto: pasarlo
+  // suelto dejaría el evento sin autor y sin que nada falle, porque el valor
+  // por omisión es null. Lo leí de la firma antes de compilar.
+  sp.registrarEvento(prov.id, "DOCUMENTO_CARGADO",
+    `${tipo}: ${archivo}${hasta ? ` (vigente hasta ${hasta})` : ""}`,
+    { userId: req.user?.id ?? null });
+  bitacora(req, { action: "PROVEEDOR_DOCUMENTO_CARGADO",
+    username: req.user.username, docId: prov.supplier_code, ip: req.ip || "" });
+
+  const vencido = hasta ? hasta < fechaLocal.hoy() : null;
+  res.json({ ok: true, id: info.lastInsertRowid, document_type: tipo,
+    valid_until: hasta, vencido,
+    // Cargar un documento ya vencido es un caso real —se sube el que había
+    // mientras llega el nuevo— y se dice en vez de rechazarlo: rechazarlo
+    // dejaría el expediente sin el documento que sí existe.
+    ...(vencido ? { aviso: `Este documento ya está vencido (${hasta}). Queda ` +
+                           `cargado y marcado como vencido en el expediente.` } : {}) });
+}));
+
+// Un documento no se borra: se anula con motivo y queda. Un soporte que
+// desaparece es un problema en una revisión, y es lo que el esquema ya decía.
+router.patch("/documents/:docId(\\d+)/anular", authenticate, activarProv,
+             guard((req, res) => {
+  const motivo = String((req.body || {}).reason || "").trim();
+  if (!motivo) {
+    return res.status(400).json({ ok: false, error: "MOTIVO_REQUERIDO",
+      detail: "Un documento que desaparece sin motivo deja sin explicar los " +
+              "pagos que se hicieron con él de soporte." });
+  }
+  // El documento se alcanza SOLO a través de su proveedor, y el proveedor va
+  // acotado por empresa en la misma consulta: el id del documento viene de la
+  // petición y no se puede confiar en él.
+  const f = filtro(req, "s");
+  const doc = db.prepare(`SELECT d.id, d.status, d.document_type, s.id AS supplier_id
+      FROM supplier_documents d JOIN suppliers s ON s.id = d.supplier_id
+     WHERE d.id = ? AND ${f.sql}`).get(Number(req.params.docId), ...f.params);
+  if (!doc) return res.status(404).json({ ok: false, error: "DOCUMENTO_NO_EXISTE" });
+  if (doc.status === "VOID") {
+    return res.status(409).json({ ok: false, error: "YA_ANULADO" });
+  }
+
+  db.prepare(`UPDATE supplier_documents SET status = 'VOID', void_reason = ?
+    WHERE id = ? AND EXISTS (
+      SELECT 1 FROM suppliers s WHERE s.id = supplier_documents.supplier_id
+        AND ${f.sql})`)
+    .run(motivo, doc.id, ...f.params);
+  sp.registrarEvento(doc.supplier_id, "DOCUMENTO_ANULADO",
+    `${doc.document_type}: ${motivo}`, { userId: req.user?.id ?? null });
+  res.json({ ok: true, id: doc.id, status: "VOID" });
 }));
 
 // ─── POST /suppliers — registrar ───────────────────────────────────────────

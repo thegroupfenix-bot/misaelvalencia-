@@ -4531,3 +4531,79 @@ falló al escribirla. Lo vi leyendo el ayudante antes de compilar.
 
 Queda **un** hueco de pantalla: `PATCH /users/:id/active`, y es el caso en que
 **lo correcto no es ponerle pantalla**. Ver abajo.
+
+---
+
+## GOS-215 · Seis acciones del módulo de proveedores que no funcionaban
+
+Iba a cerrar `supplier_documents` —una tabla huérfana— y al leer `useAccion` para
+escribir la pantalla encontré algo peor.
+
+### El defecto grande
+
+`useAccion` expone **`correr(fn, exito)`** y hace `await fn()`. La pantalla de
+proveedores le pasaba **una ruta** como primer argumento en **seis sitios**:
+
+- registrar un proveedor,
+- mover su activación,
+- habilitarle el portal,
+- cambiar el estado de una factura,
+- registrar un pago,
+- registrar una constancia tributaria.
+
+Las seis llamaban a una cadena como si fuera función: lanzan «fn is not a
+function», el try/catch de `correr` lo atrapa y la pantalla muestra **ese mensaje
+en rojo**. O sea, **todo el módulo de cuentas por pagar estaba muerto desde la
+pantalla**, y con un síntoma que parece un error del servidor.
+
+Y había un segundo error en las mismas líneas: el cuerpo iba serializado a mano
+y `apiFetch` ya serializa. Incluso con la forma correcta, el servidor habría
+recibido **una cadena donde espera un objeto**.
+
+**Ninguna de mis detectoras lo vio.** Comprueban nombres de campo, rutas, valores
+de listas cerradas y endpoints sin pantalla —todo eso estaba bien acá— y **no la
+forma de la llamada**. Por eso el ciclo deja una detectora nueva
+(`tests/forma-de-la-llamada.test.js`), medida en las dos direcciones, y la
+lección escrita: **donde hay dos convenciones vivas —un ayudante que recibe `fn`
+y otro que recibe `path`— hace falta un detector, porque al leer la llamada no se
+distinguen y el error solo aparece al hacer clic.**
+
+### Y la tabla huérfana que iba a cerrar
+
+`supplier_documents` tenía tabla con tipo, archivo, URL, **vigencia**, estado y
+motivo de anulación, y nada la escribía. El detalle del proveedor **ya consultaba
+esa tabla**, así que el apartado de documentos salía siempre vacío: la señal del
+campo muerto de GOS-211, otra vez.
+
+Tres cosas que decidí y conviene conocer. **El tipo entra libre**, porque qué
+documentos exige la activación está preguntado desde que la tabla se creó —el
+esquema lo dice: «el dueño nombró la factura; lo normal es además certificado
+bancario, RUT, cámara de comercio, póliza y hoja de vida. NO los doy por
+supuestos»—. **Un documento vencido se carga y se marca, no se rechaza**: subir
+el que había mientras llega el nuevo es un caso real, y rechazarlo dejaría el
+expediente sin el documento que sí existe. Y **sin fecha de vigencia no se dice
+vencido ni vigente**: un documento sin vencimiento declarado no es uno que no
+vence.
+
+La vigencia se compara con el día de la **operación**, no con el reloj del
+servidor: a las 19:00 de Bogotá el servidor ya está en el día siguiente y una
+póliza vencería medio día antes de tiempo.
+
+### Mis defectos de este ciclo
+
+**Un nombre de memoria, el treceavo**: `registrarEvento` recibe `{ userId }` como
+objeto y yo pasé el id suelto. El valor por omisión es `null`, así que **el evento
+habría quedado sin autor y nada habría fallado** — lo cacé leyendo la firma.
+
+Y **dos veces escribí mal la expresión de comprobación** de mi propio script:
+la segunda se marcaba a sí misma porque **mi comentario cita la forma rota** para
+explicarla. Lo arreglé mirando sin comentarios, y la detectora nueva nace con esa
+exención ya puesta: un detector que se dispara con su propia documentación es el
+que enseña a ignorarlo.
+
+### Pregunta nueva, la 24
+
+¿Qué documentos exige activar un proveedor, y **un documento vencido impide
+pagarle**? Usted dijo de la orden de servicio «si está vencida no la procesarán»,
+pero eso es su propio documento; que una póliza vencida del proveedor bloquee el
+pago es otra decisión. Hoy **avisa y no bloquea**.

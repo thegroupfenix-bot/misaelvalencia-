@@ -171,9 +171,12 @@ const NADIE_LAS_NOMBRA = {
   // necesitaba ninguna decisión del dueño: había una consulta que la leía con
   // su límite de doscientas filas y nada que la escribiera, así que esa lista
   // salía vacía para siempre.
-  supplier_documents:
-    "Los documentos del proveedor —RUT, certificación bancaria—. El alta de " +
-    "proveedores existe y sus documentos no se pueden guardar.",
+  // GOS-215 cerró `supplier_documents`. El detalle del proveedor YA consultaba
+  // esa tabla, así que el apartado de documentos del expediente salía siempre
+  // vacío: la señal del campo muerto de GOS-211, otra vez. El catálogo de tipos
+  // exigidos sigue siendo del dueño —está preguntado desde que la tabla se
+  // creó— así que el tipo entra libre, y un documento vencido avisa sin
+  // bloquear (pregunta 24).
 };
 
 // Las que se nombran en el código aunque no tengan un `INSERT` literal quedan
