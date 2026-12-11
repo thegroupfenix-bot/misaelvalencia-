@@ -32,8 +32,29 @@ function canManageOperation(user, op) {
   return user.role === "LOGISTICS" || roleLevel(user.role) >= 65 || op.responsible_username === user.username || op.created_by === user.username;
 }
 
+// ─── GOS-237 · LA GUARDA DE TODO EL MÓDULO NO MIRABA LA EMPRESA ─────────────
+//
+// Este middleware es la puerta de CADA ruta de logística que recibe un número
+// de operación: leer, cambiar estado, agregar viaje, incidentes, contenedores,
+// hitos. Leía `logistics_ops WHERE id=?` **sin filtro de empresa**, así que una
+// empresa del grupo entraba a la operación logística de otra y, con el nivel
+// suficiente, la modificaba.
+//
+// `canManageOperation` tampoco servía de frontera: devuelve «sí» a LOGISTICS y
+// a todo nivel 65 o más. **El rango no es la frontera** — cuarta vez que el
+// mismo patrón aparece en este sistema (operaciones, documentos, tareas, acá).
+//
+// Arreglar la guarda cierra el módulo entero de una vez, que es mejor que
+// acotar veinte rutas a mano: una de las veinte se habría quedado sin filtro.
+//
+// 404 y no 403 para lo ajeno: la diferencia ya diría que esa operación existe.
 function requireManagedOperation(req, res, next) {
-  const op = db.prepare("SELECT * FROM logistics_ops WHERE id=?").get(req.params.id);
+  const f = tenant.filterFor(req.user, {});
+  if (!f.ok) return res.status(403).json({ error: f.error, detail: f.detail });
+  const cruza = (f.sql || "1=1") === "1=1" ? 1 : 0;
+  const op = db.prepare(`SELECT * FROM logistics_ops
+    WHERE id = ? AND (? = 1 OR organization_id = ?)`)
+    .get(req.params.id, cruza, cruza ? null : f.args[0]);
   if (!op) return res.status(404).json({ error: "Operación no encontrada" });
   if (!canManageOperation(req.user, op)) return res.status(403).json({ error: "Acceso denegado a esta operación" });
   req.logisticsOp = op;
@@ -81,9 +102,13 @@ function autoCreateTasks(opId, newStatus, userId) {
   for (const t of templates) {
     const due = new Date();
     due.setDate(due.getDate() + (t.default_due_days || 3));
+    // GOS-237 · La tarea hereda la empresa DE LA OPERACIÓN LOGÍSTICA. Antes
+    // nacía sin empresa, así que las tareas de plantilla de una empresa
+    // aparecían en la lista de las tres cada vez que una operación cambiaba
+    // de estado — y son las más numerosas del sistema.
     const taskRow = db.prepare(
-      `INSERT INTO tasks (title, description, status, priority, deadline, created_by, logistics_op_id)
-       VALUES (?,?,?,?,?,?,?)`
+      `INSERT INTO tasks (title, description, status, priority, deadline, created_by, logistics_op_id, organization_id)
+       VALUES (?,?,?,?,?,?,?,(SELECT organization_id FROM logistics_ops WHERE id = ?))`
     ).run(
       `[OPS] ${t.title}`,
       t.description || "",
@@ -91,6 +116,7 @@ function autoCreateTasks(opId, newStatus, userId) {
       "high",
       due.toISOString().split("T")[0],
       userId,
+      opId,
       opId
     );
     db.prepare(
@@ -183,10 +209,14 @@ router.get("/dashboard/summary", ver40, (req, res) => {
      JOIN logistics_voyages v ON v.op_id=o.id
      WHERE v.eta >= ? AND o.status IN ('EN_TRANSITO','ARRIBO') ORDER BY v.eta LIMIT 5`
   ).all(today);
+  // GOS-237 · El tablero contaba las vencidas de TODO el grupo.
+  const fdash = tenant.filterFor(req.user, {});
+  const cruzaD = !fdash.ok || (fdash.sql || "1=1") === "1=1" ? 1 : 0;
   const overdue_tasks = db.prepare(
     `SELECT COUNT(*) n FROM tasks t JOIN logistics_op_tasks lot ON lot.task_id=t.id
-     WHERE t.status='pending' AND t.deadline < ?`
-  ).get(today);
+     WHERE t.status='pending' AND t.deadline < ?
+       AND (? = 1 OR t.organization_id = ? OR t.organization_id IS NULL)`
+  ).get(today, cruzaD, cruzaD ? null : fdash.args[0]);
   const open_incidents = db.prepare(
     `SELECT COUNT(*) n FROM logistics_incidents WHERE status IN ('OPEN','IN_PROGRESS') AND severity IN ('HIGH','CRITICAL')`
   ).get();
@@ -272,8 +302,15 @@ router.get("/:id", ver20, (req, res) => {
     `SELECT a.*, p.name provider_name, p.type provider_type
      FROM logistics_assignments a JOIN logistics_providers p ON p.id=a.provider_id WHERE a.op_id=?`
   ).all(op.id);
+  // GOS-237 · El filtro se DERIVA ACÁ por el padre, aunque la operación ya se
+  // leyó acotada en el middleware: subir el tope de la deuda del detector para
+  // que esto pase sería aflojar el detector, que es lo contrario de usarlo.
   const tasks = lvl >= 40
-    ? db.prepare("SELECT t.* FROM tasks t JOIN logistics_op_tasks lot ON lot.task_id=t.id WHERE lot.op_id=?").all(op.id)
+    ? db.prepare(`SELECT t.* FROM tasks t
+        JOIN logistics_op_tasks lot ON lot.task_id = t.id
+        JOIN logistics_ops lo ON lo.id = lot.op_id
+        WHERE lot.op_id = ? AND lo.organization_id IS ?`)
+        .all(op.id, op.organization_id ?? null)
     : [];
   const audit = lvl >= 45
     ? db.prepare("SELECT * FROM logistics_audit WHERE op_id=? ORDER BY created_at DESC").all(op.id)
@@ -356,9 +393,17 @@ router.patch("/:id/status", editar42, requireManagedOperation, (req, res) => {
   if (!VALID.includes(status)) return res.status(400).json({ error: "Estado inválido" });
   if (!STATUS_TRANSITIONS[op.status]?.includes(status)) return res.status(409).json({ error: `Transición no permitida: ${op.status} a ${status}` });
   if (status === "CERRADA") {
+    // ALCANCE COMPROBADO ARRIBA: requireManagedOperation leyó la operación
+    // acotada por empresa, y este conteo cuelga de `lot.op_id`, así que no
+    // puede alcanzar tareas de otra empresa. Y acotarlo además por la tarea
+    // sería PEOR: una tarea de la operación que quedara sin atribuir dejaría
+    // de contar, y la operación se podría cerrar con trabajo pendiente.
     const openTasks = db.prepare(`SELECT COUNT(*) AS count FROM tasks t
-      JOIN logistics_op_tasks lot ON lot.task_id=t.id WHERE lot.op_id=?
-      AND t.status NOT IN ('completed','approved','rejected')`).get(op.id).count;
+      JOIN logistics_op_tasks lot ON lot.task_id = t.id
+      JOIN logistics_ops lo ON lo.id = lot.op_id
+      WHERE lot.op_id = ? AND lo.organization_id IS ?
+      AND t.status NOT IN ('completed','approved','rejected')`)
+      .get(op.id, op.organization_id ?? null).count;
     if (openTasks) return res.status(409).json({ error: "No se puede cerrar una operación con tareas logísticas pendientes" });
   }
 

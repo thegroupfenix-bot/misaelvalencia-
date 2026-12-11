@@ -206,9 +206,13 @@ test("un documento sin empresa NO se esconde: se ve y se marca", async () => {
   // `destination` y `product` son NOT NULL: el esquema me corrigió la siembra,
   // que es la forma barata de enterarse.
   db.prepare(`INSERT INTO documents
-    (id, type, status, client, destination, product, date, agent, total_value)
+    -- La empresa va en NULO DECLARADO y no omitida: la fila SIN atribuir es el
+    -- SUJETO de esta prueba, y la detectora de arneses pide que se diga en vez
+    -- de parecer un olvido.
+    (id, type, status, client, destination, product, date, agent, total_value,
+     organization_id)
     VALUES (?,'SCO','Emitido','Cliente viejo','Argel','Urea','2026-01-01',
-            'nadie_de_ninguna',500)`)
+            'nadie_de_ninguna',500,NULL)`)
     .run(huerfano);
 
   const deA = await call("GET", "/documents", DE_A);

@@ -74,9 +74,10 @@ test("la empresa B no puede vincular el documento de A a su cotización", async 
   // `quote_number`, `quantity`, `origin_country` y `destination_country`.
   const cot = db.prepare(`INSERT INTO commercial_quotes
     (quote_number, status, quantity, origin_country, destination_country,
-     created_by, created_at)
-    VALUES (?,'APPROVED',100,'CO','DZ',?,datetime('now'))`)
-    .run(`COT-B-${Date.now()}`, DIR_B.id).lastInsertRowid;
+     created_by, created_at, organization_id)
+    VALUES (?,'APPROVED',100,'CO','DZ',?,datetime('now'),
+            (SELECT organization_id FROM users WHERE id = ?))`)
+    .run(`COT-B-${Date.now()}`, DIR_B.id, DIR_B.id).lastInsertRowid;
 
   const r = await call("POST", `/commercial/quotes/${cot}/link-document`, DIR_B,
     { doc_id: id });
@@ -100,9 +101,10 @@ test("la dueña SÍ puede vincular su propio documento", async () => {
 
   const cot = db.prepare(`INSERT INTO commercial_quotes
     (quote_number, status, quantity, origin_country, destination_country,
-     created_by, created_at)
-    VALUES (?,'APPROVED',100,'CO','DZ',?,datetime('now'))`)
-    .run(`COT-A-${Date.now()}`, DE_A.id).lastInsertRowid;
+     created_by, created_at, organization_id)
+    VALUES (?,'APPROVED',100,'CO','DZ',?,datetime('now'),
+            (SELECT organization_id FROM users WHERE id = ?))`)
+    .run(`COT-A-${Date.now()}`, DE_A.id, DE_A.id).lastInsertRowid;
 
   const r = await call("POST", `/commercial/quotes/${cot}/link-document`, DE_A,
     { doc_id: doc.body.id });

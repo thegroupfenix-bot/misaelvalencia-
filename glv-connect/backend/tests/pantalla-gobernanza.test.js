@@ -67,9 +67,9 @@ const PROPIOS = [
 // columnas de esa tabla no se comparan contra nada — el defecto que cometí en
 // GOS-178 y que repetí en GOS-179.
 function tareaVencida(titulo = "Cerrar el acta del buque") {
-  return db.prepare(`INSERT INTO tasks
-    (title, status, module, department, deadline, created_at)
-    VALUES (?, 'pending', 'operations', 'Operaciones', ?, datetime('now'))`)
+  return db.prepare(`INSERT INTO tasks (title, status, module, department, deadline, created_at, organization_id)
+     VALUES (?, 'pending', 'operations', 'Operaciones', ?, datetime('now'),
+             (SELECT id FROM organizations WHERE code='GLV'))`)
     .run(titulo, "2020-01-01 00:00:00").lastInsertRowid;
 }
 

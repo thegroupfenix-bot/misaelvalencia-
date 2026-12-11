@@ -652,12 +652,12 @@ describe("Suite 12 — SCO/FCO/SPA linked to approved quote without duplicating 
 
     // Insert test documents directly (existing SCO and FCO)
     db.prepare(`
-      INSERT INTO documents (id, type, status, client, agent, date, destination, product)
-      VALUES (?, 'SCO', 'active', 'Link Test Client', 'test_agente', ?, 'SA', 'Beef')
+      INSERT INTO documents (id, type, status, client, agent, date, destination, product, organization_id)
+     VALUES (?, 'SCO', 'active', 'Link Test Client', 'test_agente', ?, 'SA', 'Beef', (SELECT id FROM organizations WHERE code='GLV'))
     `).run(scoDocId, today);
     db.prepare(`
-      INSERT INTO documents (id, type, status, client, agent, date, destination, product)
-      VALUES (?, 'FCO', 'active', 'Link Test Client', 'test_agente', ?, 'SA', 'Beef')
+      INSERT INTO documents (id, type, status, client, agent, date, destination, product, organization_id)
+     VALUES (?, 'FCO', 'active', 'Link Test Client', 'test_agente', ?, 'SA', 'Beef', (SELECT id FROM organizations WHERE code='GLV'))
     `).run(fcoDocId, today);
 
     // Create, calculate, submit, approve a quote for linking
@@ -705,7 +705,7 @@ describe("Suite 12 — SCO/FCO/SPA linked to approved quote without duplicating 
     // so any attempt to insert a different type is rejected before link-document can be called
     assert.throws(
       () => db.prepare(
-        "INSERT INTO documents (id, type, status, client, agent, date, destination, product) VALUES (?, 'INVOICE', 'active', 'C', 'A', '2026-01-01', 'SA', 'Beef')"
+        "INSERT INTO documents (id, type, status, client, agent, date, destination, product, organization_id) VALUES (?, 'INVOICE', 'active', 'C', 'A', '2026-01-01', 'SA', 'Beef', (SELECT id FROM organizations WHERE code='GLV'))"
       ).run('INV-TEST-001'),
       /CHECK constraint/,
       "DB must reject non-SCO/FCO/SPA document types"

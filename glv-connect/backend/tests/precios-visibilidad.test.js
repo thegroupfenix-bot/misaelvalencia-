@@ -85,10 +85,9 @@ before(async () => {
   prodCotizado   = insP.run("live-animals", "Novillo cotizado", "KG", 4.5, 5.2).lastInsertRowid;
   prodNoCotizado = insP.run("live-animals", "Novillo sin cotizar", "KG", 4.8, 5.5).lastInsertRowid;
 
-  db.prepare(`INSERT INTO commercial_quotes
-    (quote_number, client_id, product_id, quantity, unit, origin_country,
-     destination_country, incoterm, currency, status, created_by)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+  db.prepare(`INSERT INTO commercial_quotes (quote_number, client_id, product_id, quantity, unit, origin_country,
+     destination_country, incoterm, currency, status, created_by, organization_id)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?, (SELECT id FROM organizations WHERE code='GLV'))`)
     .run("COT-VIS-1", idClienteA, prodCotizado, 1000, "KG", "CO", "AE", "CIF",
          "USD", "DRAFT", "pv_ag2");
 });

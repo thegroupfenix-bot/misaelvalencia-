@@ -146,7 +146,11 @@ test("la tarea nueva nace con su empresa estampada", async () => {
 
 test("una tarea sin empresa NO se esconde: se ve y se marca", async () => {
   const id = db.prepare(`INSERT INTO tasks (title, description, status, priority,
-    created_by, created_at) VALUES (?,?,'pending','low',NULL,datetime('now'))`)
+    -- La empresa va en NULO DECLARADO y no omitida: la fila SIN atribuir es el
+    -- SUJETO de esta prueba, y la detectora de arneses pide que se diga en vez
+    -- de parecer un olvido.
+    created_by, created_at, organization_id)
+    VALUES (?,?,'pending','low',NULL,datetime('now'),NULL)`)
     .run("Tarea vieja sin dueño", "De antes de la columna").lastInsertRowid;
 
   const deA = await call("GET", "/tasks", DE_A);
@@ -163,7 +167,11 @@ test("las tareas viejas quedaron atribuidas por su creador", async () => {
   // existieran las columnas de las que depende, que es el error de orden que ya
   // cometí dos veces en este repositorio—.
   const id = db.prepare(`INSERT INTO tasks (title, status, priority, created_by,
-    created_at) VALUES (?,'pending','low',?,datetime('now'))`)
+    -- La empresa va en NULO DECLARADO y no omitida: la fila SIN atribuir es el
+    -- SUJETO de esta prueba, y la detectora de arneses pide que se diga en vez
+    -- de parecer un olvido.
+    created_at, organization_id)
+    VALUES (?,'pending','low',?,datetime('now'),NULL)`)
     .run("Para atribuir", DE_A.id).lastInsertRowid;
   // La atribución corre en el arranque, así que acá se ejerce la misma regla
   // a mano para comprobar que el dato alcanza.

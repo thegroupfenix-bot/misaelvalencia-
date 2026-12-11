@@ -102,8 +102,9 @@ before(async () => {
 
   // Create a real SCO document for the link-document test
   db.prepare(`INSERT OR IGNORE INTO documents
-    (id, type, status, client, agent, date, destination, product)
-    VALUES ('SCO-WS-TEST-001', 'SCO', 'DRAFT', 'WS Test Client', 'ws_director', date('now'), 'AE', 'Test Product')
+    (id, type, status, client, agent, date, destination, product, organization_id)
+    VALUES ('SCO-WS-TEST-001', 'SCO', 'DRAFT', 'WS Test Client', 'ws_director',
+            date('now'), 'AE', 'Test Product', (SELECT id FROM organizations WHERE code='GLV'))
   `).run();
 });
 

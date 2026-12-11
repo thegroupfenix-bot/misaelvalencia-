@@ -307,7 +307,7 @@ test("al pasar de 999 la serie sigue avanzando, no se queda repitiendo", () => {
   // No es teórico: el código de operación usa TRES dígitos.
   const anio = consecutivo.anioDeLaSerie();
   const ins = db.prepare(
-    "INSERT INTO operations (id, product_category) VALUES (?, 'COMMODITIES')");
+    "INSERT INTO operations (id, product_category, organization_id) VALUES (?, 'COMMODITIES', (SELECT id FROM organizations WHERE code='GLV'))");
 
   ins.run(`ZQ-GR-${anio}-999`);
   assert.equal(consecutivo.porPrefijoYAnio("ZQ-GR", "operations", "id", 3),
@@ -332,7 +332,7 @@ test("el ancho normal no cambia de conducta: mismo ancho, mismo resultado", () =
   // siendo así.
   const anio = consecutivo.anioDeLaSerie();
   const ins = db.prepare(
-    "INSERT INTO operations (id, product_category) VALUES (?, 'COMMODITIES')");
+    "INSERT INTO operations (id, product_category, organization_id) VALUES (?, 'COMMODITIES', (SELECT id FROM organizations WHERE code='GLV'))");
   ins.run(`ZW-GR-${anio}-007`);
   ins.run(`ZW-GR-${anio}-003`);
   assert.equal(consecutivo.porPrefijoYAnio("ZW-GR", "operations", "id", 3),
@@ -346,7 +346,7 @@ test("un código con el sufijo corrompido se denuncia en vez de emitir 00NaN", (
   // Detenerse y decir CUÁL fila está mal es lo único que se puede hacer sin
   // inventar un número encima de una serie que ya no se entiende.
   const anio = consecutivo.anioDeLaSerie();
-  db.prepare("INSERT INTO operations (id, product_category) VALUES (?, 'COMMODITIES')")
+  db.prepare("INSERT INTO operations (id, product_category, organization_id) VALUES (?, 'COMMODITIES', (SELECT id FROM organizations WHERE code='GLV'))")
     .run(`ZX-GR-${anio}-ABC`);
 
   assert.throws(
@@ -370,7 +370,7 @@ test("con filtroSql los parámetros se enlazan en el orden del SQL", () => {
   // usa `operationSpine`, y esta prueba la fija aparte.
   const anio = consecutivo.anioDeLaSerie();
   const ins = db.prepare(
-    "INSERT INTO operations (id, product_category, origin_country) VALUES (?, 'COMMODITIES', ?)");
+    "INSERT INTO operations (id, product_category, origin_country, organization_id) VALUES (?, 'COMMODITIES', ?, (SELECT id FROM organizations WHERE code='GLV'))");
 
   // Dos series con el mismo prefijo que se distinguen SOLO por el filtro.
   ins.run(`ZF-GR-${anio}-004`, "Colombia");

@@ -32,6 +32,45 @@ const tenant = require("../services/tenantScope");
 // El nombre de la columna va a la vista en el texto de la consulta, que es lo
 // que la detectora de fugas puede leer, y el `IS NULL` deja ver lo que no se
 // pudo atribuir —la decisión está escrita en `routes/documents.js`—.
+// La empresa de una fila nueva: la de quien la crea. Un operador de plataforma
+// —que cruza empresas— tiene que decir en cuál, porque escribirle la suya
+// metería la cotización en una empresa que estaba mirando de paso.
+// ─── GOS-236 · UNA SOLA FORMA DE LEER UNA COTIZACIÓN ────────────────────────
+//
+// Nueve sitios de este archivo hacían `SELECT * FROM commercial_quotes WHERE
+// id = ?` y después escribían. Acotar nueve copias a mano es cómo una se queda
+// sin el filtro: va UNA función, y el fragmento para los UPDATE sale de la
+// misma.
+//
+// Devuelve `null` cuando la cotización no es de esta empresa o no existe, y la
+// ruta responde 404 en los dos casos: la diferencia ya diría que existe.
+function cotizacionPropia(req, id) {
+  const f = filtroDeEmpresa(req);
+  if (!f.ok) return null;
+  return db.prepare(`SELECT * FROM commercial_quotes
+    WHERE id = ? AND (? = 1 OR organization_id = ? OR organization_id IS NULL)`)
+    .get(id, ...f.params) || null;
+}
+
+// El fragmento para que cada UPDATE derive su propio filtro en vez de apoyarse
+// en la lectura de arriba: una guarda vecina se borra en un refactor.
+function filtroQ(req) {
+  const f = filtroDeEmpresa(req);
+  return f.ok
+    ? { sql: "(? = 1 OR organization_id = ? OR organization_id IS NULL)", params: f.params }
+    : { sql: "organization_id IS NULL", params: [] };
+}
+
+function empresaDelActor(req) {
+  const sc = tenant.scope(req.user);
+  if (!sc.ok) return null;
+  if (sc.crossOrg) {
+    const pedida = Number(req.body?.organization_id);
+    return Number.isInteger(pedida) && pedida > 0 ? pedida : (sc.organizationId ?? null);
+  }
+  return sc.organizationId ?? null;
+}
+
 function filtroDeEmpresa(req) {
   const f = tenant.filterFor(req.user, {});
   if (!f.ok) return { ok: false, error: f.error, detail: f.detail };
@@ -525,22 +564,29 @@ router.patch("/rules/:id", editar70, (req, res) => {
 router.get("/quotes", ver20, (req, res) => {
   try {
     const isClient = req.user.role === "CLIENT" || req.user.role === "SUPPLIER";
+    // GOS-236 · El filtro de empresa va DENTRO del literal: la detectora lee el
+    // texto de la consulta y una concatenación posterior le resulta invisible.
+    const emp = filtroDeEmpresa(req);
+    if (!emp.ok) return res.status(403).json({ error: emp.error, detail: emp.detail });
     let sql = `
       SELECT q.*, p.name_es AS product_name_lookup, c.glv_code AS client_glv
       FROM commercial_quotes q
       LEFT JOIN pc_products p ON p.id = q.product_id
       LEFT JOIN clients c ON c.id = q.client_id
+      WHERE (? = 1 OR q.organization_id = ? OR q.organization_id IS NULL)
     `;
-    const params = [];
+    const params = [...emp.params];
     if (isClient) {
       if (!req.user.linked_client_id) return res.json([]);
-      sql += " WHERE q.client_id = ? AND q.status = 'APPROVED'";
+      sql += " AND q.client_id = ? AND q.status = 'APPROVED'";
       params.push(req.user.linked_client_id);
     }
     sql += " ORDER BY q.updated_at DESC LIMIT 100";
 
     const rows = db.prepare(sql).all(...params);
-    const result = isClient ? rows.map(sanitizeForClient) : rows;
+    // Lo no atribuido se VE marcado, igual que en documentos y tareas.
+    const conMarca = rows.map(q => ({ ...q, sin_empresa: q.organization_id == null }));
+    const result = isClient ? conMarca.map(sanitizeForClient) : conMarca;
     return res.json(result);
   } catch (e) {
     console.error("[GET /commercial/quotes]", e.message);
@@ -551,13 +597,16 @@ router.get("/quotes", ver20, (req, res) => {
 // GET /commercial/quotes/:id
 router.get("/quotes/:id", ver20, (req, res) => {
   try {
+    const empQ = filtroDeEmpresa(req);
+    if (!empQ.ok) return res.status(403).json({ error: empQ.error, detail: empQ.detail });
     const quote = db.prepare(`
       SELECT q.*, p.name_es AS product_name_lookup, c.glv_code AS client_glv
       FROM commercial_quotes q
       LEFT JOIN pc_products p ON p.id = q.product_id
       LEFT JOIN clients c ON c.id = q.client_id
       WHERE q.id = ?
-    `).get(req.params.id);
+        AND (? = 1 OR q.organization_id = ? OR q.organization_id IS NULL)
+    `).get(req.params.id, ...empQ.params);
     if (!quote) return res.status(404).json({ error: "Cotización no encontrada." });
 
     const isClient = req.user.role === "CLIENT" || req.user.role === "SUPPLIER";
@@ -612,17 +661,25 @@ router.post("/quotes", crear40, (req, res) => {
       INSERT INTO commercial_quotes
         (quote_number, status, product_id, product_code, product_name_es, quantity, unit,
          origin_country, destination_country, incoterm, currency, client_id,
-         payment_conditions, validity_days, valid_until, internal_notes, created_by)
-      VALUES (?, 'DRAFT', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         payment_conditions, validity_days, valid_until, internal_notes, created_by,
+         organization_id)
+      VALUES (?, 'DRAFT', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       quote_number,
       product_id || null, product_code || null, product_name_es,
       quantity, unit, origin_country, destination_country, incoterm, currency,
       client_id || null, payment_conditions || null, validity_days || 15, valid_until,
-      internal_notes || null, req.user.username
+      internal_notes || null, req.user.username,
+      // GOS-236 · La empresa se ESTAMPA al crear. Una cotización que nace sin
+      // dueño no se puede acotar después, y acá lo que queda expuesto es el
+      // precio mínimo autorizado.
+      empresaDelActor(req)
     );
 
-    const quote = db.prepare("SELECT * FROM commercial_quotes WHERE id = ?").get(result.lastInsertRowid);
+    const empC = filtroDeEmpresa(req);
+    const quote = db.prepare(`SELECT * FROM commercial_quotes
+      WHERE id = ? AND (? = 1 OR organization_id = ? OR organization_id IS NULL)`)
+      .get(result.lastInsertRowid, ...(empC.ok ? empC.params : [0, null]));
     quoteAudit(quote.id, "QUOTE_CREATED", req.user.username, req.user.role,
       null, { quote_number, status: "DRAFT", quantity, origin_country, destination_country }, "OK");
 
@@ -641,7 +698,11 @@ router.post("/quotes/:id/calculate", crear40, (req, res) => {
     return res.status(403).json({ error: "Clientes externos no pueden calcular cotizaciones." });
   }
   try {
-    const quote = db.prepare("SELECT * FROM commercial_quotes WHERE id = ?").get(req.params.id);
+    const empR = filtroDeEmpresa(req);
+    if (!empR.ok) return res.status(403).json({ error: empR.error, detail: empR.detail });
+    const quote = db.prepare(`SELECT * FROM commercial_quotes
+      WHERE id = ? AND (? = 1 OR organization_id = ? OR organization_id IS NULL)`)
+      .get(req.params.id, ...empR.params);
     if (!quote) return res.status(404).json({ error: "Cotización no encontrada." });
     if (quote.price_locked) return res.status(409).json({ error: "Cotización aprobada — precio bloqueado." });
     if (!["DRAFT","REJECTED"].includes(quote.status)) {
@@ -814,9 +875,14 @@ router.post("/quotes/:id/calculate", crear40, (req, res) => {
 
     if (M.lt(M.fromDecimal(price_per_unit || 0, moneda), minMoney)) {
       try {
+        // GOS-236 · La tarea hereda la empresa DE LA COTIZACIÓN. Antes nacía
+        // sin empresa, así que el aviso de «precio inferior al mínimo» de una
+        // empresa aparecía en la lista de las tres —y ese aviso dice el
+        // mínimo autorizado—.
         db.prepare(`
-          INSERT INTO tasks (title, description, priority, status)
-          VALUES (?, ?, 'high', 'pending')
+          INSERT INTO tasks (title, description, priority, status, organization_id)
+          VALUES (?, ?, 'high', 'pending',
+                  (SELECT organization_id FROM commercial_quotes WHERE id = ?))
         `).run(
           `PRECIO INFERIOR AL MÍNIMO — ${quote.quote_number}`,
           `Cotización ${quote.quote_number}: precio calculado (${price_per_unit}) es inferior al mínimo autorizado (${effectiveMin}). Requiere revisión del COMMERCIAL_DIRECTOR.`
@@ -834,6 +900,7 @@ router.post("/quotes/:id/calculate", crear40, (req, res) => {
     }
 
     const now = new Date().toISOString();
+    const fqc = filtroQ(req);
     db.prepare(`
       UPDATE commercial_quotes SET
         base_cost = ?, freight_cost = ?, insurance_cost = ?, operational_cost = ?,
@@ -846,7 +913,7 @@ router.post("/quotes/:id/calculate", crear40, (req, res) => {
         matrix_id = ?, rule_id = ?,
         calculated_by = ?, calculated_at = ?,
         status = 'DRAFT', updated_at = datetime('now')
-      WHERE id = ?
+      WHERE id = ? AND ${fqc.sql}
     `).run(
       base_cost, freight_cost, insurance_cost, operational_cost,
       total_cost_per_unit, target_margin, price_per_unit,
@@ -854,10 +921,10 @@ router.post("/quotes/:id/calculate", crear40, (req, res) => {
       moneda,
       matrix.id, rule.id,
       req.user.username, now,
-      quote.id
+      quote.id, ...fqc.params
     );
 
-    const updated = db.prepare("SELECT * FROM commercial_quotes WHERE id = ?").get(quote.id);
+    const updated = cotizacionPropia(req, quote.id);
     quoteAudit(quote.id, "CALCULATED", req.user.username, req.user.role,
       { price_per_unit: quote.price_per_unit, status: quote.status },
       { price_per_unit, total_value, matrix_id: matrix.id, rule_id: rule.id },
@@ -876,7 +943,7 @@ router.post("/quotes/:id/submit", crear40, (req, res) => {
     return res.status(403).json({ error: "Acceso denegado." });
   }
   try {
-    const quote = db.prepare("SELECT * FROM commercial_quotes WHERE id = ?").get(req.params.id);
+    const quote = cotizacionPropia(req, req.params.id);
     if (!quote) return res.status(404).json({ error: "Cotización no encontrada." });
     if (quote.status !== "DRAFT") return res.status(409).json({ error: "Solo DRAFT puede enviarse a aprobación." });
     if (!quote.price_per_unit) return res.status(422).json({ error: "Calcule la cotización antes de enviarla." });
@@ -888,7 +955,7 @@ router.post("/quotes/:id/submit", crear40, (req, res) => {
       WHERE id = ?
     `).run(req.user.username, now, quote.id);
 
-    const updated = db.prepare("SELECT * FROM commercial_quotes WHERE id = ?").get(quote.id);
+    const updated = cotizacionPropia(req, quote.id);
     quoteAudit(quote.id, "SUBMITTED", req.user.username, req.user.role,
       { status: "DRAFT" }, { status: "PENDING_APPROVAL", submitted_by: req.user.username }, "OK");
 
@@ -920,7 +987,7 @@ router.post("/quotes/:id/submit", crear40, (req, res) => {
 // POST /commercial/quotes/:id/approve  (level >= 70)
 router.post("/quotes/:id/approve", aprobar, (req, res) => {
   try {
-    const quote = db.prepare("SELECT * FROM commercial_quotes WHERE id = ?").get(req.params.id);
+    const quote = cotizacionPropia(req, req.params.id);
     if (!quote) return res.status(404).json({ error: "Cotización no encontrada." });
     if (quote.status !== "PENDING_APPROVAL") {
       return res.status(409).json({ error: "Solo cotizaciones PENDING_APPROVAL pueden aprobarse." });
@@ -939,14 +1006,15 @@ router.post("/quotes/:id/approve", aprobar, (req, res) => {
     }
 
     const now = new Date().toISOString();
+    const fq = filtroQ(req);
     db.prepare(`
       UPDATE commercial_quotes SET
         status = 'APPROVED', approved_by = ?, approved_at = ?,
         price_locked = 1, updated_at = datetime('now')
-      WHERE id = ?
-    `).run(req.user.username, now, quote.id);
+      WHERE id = ? AND ${fq.sql}
+    `).run(req.user.username, now, quote.id, ...fq.params);
 
-    const updated = db.prepare("SELECT * FROM commercial_quotes WHERE id = ?").get(quote.id);
+    const updated = cotizacionPropia(req, quote.id);
     quoteAudit(quote.id, "APPROVED", req.user.username, req.user.role,
       { status: "PENDING_APPROVAL" },
       { status: "APPROVED", approved_by: req.user.username, price_locked: 1 },
@@ -969,7 +1037,7 @@ router.post("/quotes/:id/approve", aprobar, (req, res) => {
 // POST /commercial/quotes/:id/reject  (level >= 70)
 router.post("/quotes/:id/reject", aprobar, (req, res) => {
   try {
-    const quote = db.prepare("SELECT * FROM commercial_quotes WHERE id = ?").get(req.params.id);
+    const quote = cotizacionPropia(req, req.params.id);
     if (!quote) return res.status(404).json({ error: "Cotización no encontrada." });
     if (!["PENDING_APPROVAL","DRAFT"].includes(quote.status)) {
       return res.status(409).json({ error: "Cotización no puede rechazarse en su estado actual." });
@@ -977,14 +1045,15 @@ router.post("/quotes/:id/reject", aprobar, (req, res) => {
     const { reason } = req.body;
 
     const now = new Date().toISOString();
+    const fq = filtroQ(req);
     db.prepare(`
       UPDATE commercial_quotes SET
         status = 'REJECTED', rejected_by = ?, rejected_at = ?,
         rejection_reason = ?, updated_at = datetime('now')
-      WHERE id = ?
-    `).run(req.user.username, now, reason || null, quote.id);
+      WHERE id = ? AND ${fq.sql}
+    `).run(req.user.username, now, reason || null, quote.id, ...fq.params);
 
-    const updated = db.prepare("SELECT * FROM commercial_quotes WHERE id = ?").get(quote.id);
+    const updated = cotizacionPropia(req, quote.id);
     quoteAudit(quote.id, "REJECTED", req.user.username, req.user.role,
       { status: quote.status }, { status: "REJECTED", rejection_reason: reason }, "OK");
 
@@ -1008,7 +1077,7 @@ router.post("/quotes/:id/link-document", crear40, (req, res) => {
     return res.status(403).json({ error: "Acceso denegado." });
   }
   try {
-    const quote = db.prepare("SELECT * FROM commercial_quotes WHERE id = ?").get(req.params.id);
+    const quote = cotizacionPropia(req, req.params.id);
     if (!quote) return res.status(404).json({ error: "Cotización no encontrada." });
     if (quote.status !== "APPROVED") {
       return res.status(409).json({ error: "Solo cotizaciones APPROVED pueden vincularse a documentos." });
@@ -1034,8 +1103,9 @@ router.post("/quotes/:id/link-document", crear40, (req, res) => {
       return res.status(400).json({ error: "Solo SCO, FCO y SPA pueden vincularse a cotizaciones." });
     }
 
-    db.prepare("UPDATE commercial_quotes SET doc_id = ?, updated_at = datetime('now') WHERE id = ?")
-      .run(doc_id, quote.id);
+    const fq = filtroQ(req);
+    db.prepare(`UPDATE commercial_quotes SET doc_id = ?, updated_at = datetime('now')
+      WHERE id = ? AND ${fq.sql}`).run(doc_id, quote.id, ...fq.params);
     // La escritura deriva su propio filtro: la guarda vecina se borra en un
     // refactor y el UPDATE queda abierto sin que nada avise.
     const vinculado = db.prepare(`UPDATE documents SET quote_id = ?
@@ -1044,7 +1114,7 @@ router.post("/quotes/:id/link-document", crear40, (req, res) => {
       return res.status(404).json({ error: "Documento no encontrado." });
     }
 
-    const updated = db.prepare("SELECT * FROM commercial_quotes WHERE id = ?").get(quote.id);
+    const updated = cotizacionPropia(req, quote.id);
     quoteAudit(quote.id, "DOCUMENT_LINKED", req.user.username, req.user.role,
       { doc_id: quote.doc_id }, { doc_id, doc_type: doc.type }, "OK");
 

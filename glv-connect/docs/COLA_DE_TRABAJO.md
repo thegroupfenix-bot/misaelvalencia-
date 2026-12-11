@@ -5754,3 +5754,79 @@ intérprete tomó como interpolación. Lo atrapó la comprobación de sintaxis.
 y dos de tablas hijas de otras madres que no dependen de esto.
 
 **3.963 pruebas, 0 fallas** en las tres zonas.
+
+---
+
+## GOS-236/237 · El trinquete cerrado: las cuatro tablas quedan registradas
+
+Cierra la cadena que arrancó en GOS-228: **`operations` → `documents` → `tasks` →
+`commercial_quotes`**. Las cuatro tienen columna de empresa, estampado al crear,
+atribución de lo viejo derivada del dato y prueba de conducta propia. Y desde
+ahora **la detectora vigila cada consulta que las toque**, así que la fuga no
+puede volver por una consulta nueva. **Eran 40 marcas en 6 archivos y quedaron en
+cero.**
+
+### La cotización era lo más sensible que quedaba
+
+Costo base, flete, seguro, costo operativo, margen objetivo, precio por unidad y
+**precio mínimo autorizado**. Con el mínimo autorizado de otra empresa en la mano,
+**cualquiera le gana una licitación por un peso**. `commercial_quotes` no tenía
+columna de empresa — tercer caso idéntico al de documentos y tareas.
+
+**Nueve sitios** de comercial leían la cotización por su número y después
+escribían. No acoté nueve copias: extraje **una función** —`cotizacionPropia`— y
+un fragmento para los UPDATE. Acotar nueve copias a mano es cómo una se queda sin
+el filtro.
+
+### Dos de las «marcas» eran defectos, no formalidades
+
+**La guarda de todo el módulo de logística no miraba la empresa.** Es el
+middleware por el que pasa **cada** ruta que recibe un número de operación
+logística —leer, cambiar estado, viajes, incidentes, contenedores, hitos— y leía
+la operación **sin filtro**. Arreglar la guarda cerró el módulo entero de una
+vez; acotar veinte rutas a mano habría dejado una sin filtro. **Cuarta vez** que
+aparece el mismo patrón: el rango haciendo de frontera.
+
+**Y cinco altas creaban tareas sin dueño**: las de plantilla de una operación
+logística —las más numerosas del sistema—, la del aviso de «precio inferior al
+mínimo» —que dice el mínimo autorizado—, la de una discrepancia de conteo, la de
+activación de un cliente y la del lead público. Las cuatro primeras ahora heredan
+la empresa de su origen. La quinta **sigue sin empresa a propósito**, explicado en
+el sitio.
+
+### Tres consultas quedan globales a propósito
+
+El **escalamiento de tareas vencidas** —tiene que ver todo para avisar de todo—,
+la **guarda de integridad** del borrado de clientes —acotarla autorizaría borrar
+un cliente que otra empresa usa— y los **productos cotizados al propio cliente**
+en su portal: acotarlo le esconderería al cliente productos que efectivamente le
+cotizamos, y no protege nada.
+
+### Y la detectora de arneses aprendió a distinguir un doble
+
+Registrar las cuatro tablas puso en rojo **19 siembras** de pruebas. Dieciocho
+necesitaban la empresa y la recibieron; **cinco llevan NULO DECLARADO** porque la
+fila sin atribuir es el *sujeto* de esa prueba.
+
+La diecinueve era distinta: `finance-schema-compat` construye **a mano una base
+heredada sin la columna** para comprobar que la migración se la agrega. Sembrarla
+con la columna haría que la prueba **no midiera nada**. La detectora ahora
+distingue por el **ejecutor** —`db.prepare` es el sistema, cualquier otro
+manejador es un doble—, que es la diferencia real y no una excepción por nombre de
+archivo, que se desactualiza.
+
+### Mi defecto, y es el más caro del día
+
+**Hice las 19 siembras con una sustitución automática y rompí cinco pruebas.** Mi
+expresión regular tomó el primer paréntesis que encontró, así que metió la
+subconsulta de la empresa **dentro de `datetime('now', ...)`** en dos sitios, y
+partió una cadena de comillas dobles en dos líneas en otros cinco — error de
+sintaxis.
+
+Es exactamente lo que este repositorio ya tenía escrito de GOS-168: *una
+transformación mecánica que tenga que contar posiciones se equivoca en silencio*.
+Lo apliqué igual, y esta vez **no fue en silencio** solo porque la suite lo
+atrapó: cinco archivos rotos, uno de ellos dejando una prueba que ya no medía lo
+que decía medir.
+
+**3.968 pruebas, 0 fallas** en las tres zonas.

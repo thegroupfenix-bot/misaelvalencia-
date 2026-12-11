@@ -80,6 +80,17 @@ function sinPrecios(producto) {
 // id o por código, según cómo se haya creado.
 function productosCotizadosA(clientId) {
   if (!clientId) return { ids: [], codes: [] };
+  // ─── GOS-237 · ALCANCE GLOBAL A PROPOSITO: cotizaciones-del-propio-cliente ─
+  //
+  // Esto corre para el PORTAL DEL CLIENTE: decide qué productos ve un cliente,
+  // y la regla es «los que le hemos cotizado». Las cotizaciones son de las
+  // empresas del grupo, pero el cliente es del grupo: si GLV Colombia le cotizó
+  // urea y la operación de Brasil le cotizó soya, las dos son SUS cotizaciones.
+  //
+  // Acotarlo por empresa sería el defecto al revés: **le esconderíamos al
+  // cliente productos que efectivamente le cotizamos**, y no protege nada,
+  // porque el cliente no ve la cotización ajena —ve el producto que a él le
+  // ofrecieron—.
   const filas = db.prepare(
     `SELECT DISTINCT product_id, product_code FROM commercial_quotes WHERE client_id = ?`)
     .all(clientId);

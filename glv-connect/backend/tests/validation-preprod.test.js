@@ -162,12 +162,14 @@ describe("Client isolation — A cannot access B", () => {
     const db = getDb();
     // Insert one document per client using client_id FK (the authoritative isolation mechanism)
     db.prepare(`
-      INSERT INTO documents (id, type, status, client, client_id, agent, date, destination, product)
-      VALUES (?, 'SCO', 'Emitido', 'Company Alpha', ?, 'staff_agent', date('now'), 'UAE', 'Live sheep')
+      INSERT INTO documents (id, type, status, client, client_id, agent, date, destination, product, organization_id)
+     VALUES (?, 'SCO', 'Emitido', 'Company Alpha', ?, 'staff_agent', date('now'), 'UAE', 'Live sheep',
+             (SELECT id FROM organizations WHERE code='GLV'))
     `).run("SCO-GLV-2026-T01", clientAId);
     db.prepare(`
-      INSERT INTO documents (id, type, status, client, client_id, agent, date, destination, product)
-      VALUES (?, 'SCO', 'Emitido', 'Company Beta', ?, 'staff_agent', date('now'), 'UAE', 'Live cattle')
+      INSERT INTO documents (id, type, status, client, client_id, agent, date, destination, product, organization_id)
+     VALUES (?, 'SCO', 'Emitido', 'Company Beta', ?, 'staff_agent', date('now'), 'UAE', 'Live cattle',
+             (SELECT id FROM organizations WHERE code='GLV'))
     `).run("SCO-GLV-2026-T02", clientBId);
 
     const resA = await agentA.get("/documents");

@@ -35,6 +35,23 @@ const fecha = require("../utils/fechaLocal");
 // columna Y sus consultas la filtran, nunca antes: agregarla antes haría que
 // el detector la declare cubierta sin estarlo.
 const ORG_SCOPED = new Set([
+  // ─── GOS-237 · LAS CUATRO TABLAS QUEDAN REGISTRADAS ──────────────────────
+  //
+  // Cierra la cadena que arrancó en GOS-228: `operations` → `documents` →
+  // `tasks` → `commercial_quotes`. Las cuatro tienen columna de empresa,
+  // estampado al crear, atribución de lo viejo derivada del dato y prueba de
+  // conducta propia; y desde ahora la detectora de fugas vigila cada consulta
+  // que las toque, así que la fuga no puede volver por una consulta nueva.
+  //
+  // Eran 40 marcas en 6 archivos y quedaron en CERO. Dos de las que parecían
+  // marcas eran defectos: la guarda de todo el módulo de logística no miraba
+  // la empresa, y cinco altas creaban tareas sin dueño.
+  //
+  // Y tres consultas quedan GLOBALES A PROPÓSITO, con su motivo escrito en el
+  // sitio: el escalamiento de tareas vencidas —que tiene que ver todo para
+  // avisar de todo—, la guarda de integridad del borrado de clientes, y los
+  // productos cotizados al propio cliente en su portal.
+  "operations", "documents", "tasks", "commercial_quotes",
   // ─── GOS-235 · LAS TRES SIGUEN FUERA, Y EL TRINQUETE YA ESTÁ A 27 ─────────
   //
   // `operations`, `documents` y `tasks` tienen su columna, su estampado y su

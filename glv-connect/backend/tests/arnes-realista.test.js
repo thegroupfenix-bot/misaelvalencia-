@@ -182,6 +182,21 @@ function siembrasSinEmpresa() {
       const nl = codigo.slice(0, m.index).split("\n").length - 1;
       if (ponenLaEmpresa(codigo, m.index)) continue;
 
+      // ─── UNA BASE QUE NO ES LA DEL SISTEMA NO ES UNA SIEMBRA ──────────────
+      //
+      // `tests/finance-schema-compat.test.js` construye A MANO una base
+      // HEREDADA —sin columna de empresa— para comprobar que la migración se
+      // la agrega. Esa siembra NO puede llevar la columna: si la llevara, la
+      // prueba no mediría nada.
+      //
+      // Se distingue por el ejecutor: `db.prepare(...)` es la base del sistema
+      // y cualquier otro manejador —`legacy.prepare(...)`— es una base de
+      // prueba. No es una excepción por nombre de archivo, que se desactualiza:
+      // es la diferencia real entre sembrar el sistema y sembrar un doble.
+      const antes = codigo.slice(Math.max(0, m.index - 200), m.index);
+      const ultimo = [...antes.matchAll(/(\w+)\.prepare\s*\(/g)].pop();
+      if (ultimo && ultimo[1] !== "db") continue;
+
       fugas.push({ archivo: f, linea: nl + 1, tabla });
     }
   }

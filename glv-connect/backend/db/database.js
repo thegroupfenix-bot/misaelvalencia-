@@ -4578,3 +4578,54 @@ try {
 } catch (e) {
   console.error(`[DB] GOS-234 · no se pudo atribuir tareas: ${e.message}`);
 }
+
+// ─── GOS-236 · LA EMPRESA DE LA COTIZACIÓN ──────────────────────────────────
+//
+// Tercer caso idéntico —documentos, tareas, cotizaciones—: `commercial_quotes`
+// no tenía columna de empresa, así que no había con qué filtrar.
+//
+// Y es lo más sensible que quedaba: costo base, flete, seguro, costo operativo,
+// margen objetivo, precio por unidad y PRECIO MÍNIMO AUTORIZADO. Con el mínimo
+// autorizado de otra empresa en la mano, cualquiera le gana una licitación por
+// un peso.
+//
+// Atribución de lo viejo en dos pasos, del dato y sin adivinar: por su
+// DOCUMENTO si está vinculada —el documento ya tiene empresa desde GOS-232— y
+// si no, por QUIEN LA CREÓ.
+//
+// Va al final, después de la atribución de documentos, de la que depende.
+try {
+  db.exec("ALTER TABLE commercial_quotes ADD COLUMN organization_id INTEGER REFERENCES organizations(id)");
+} catch (e) {
+  if (!/duplicate column/i.test(e.message)) {
+    console.error(`[DB] GOS-236 · no se pudo agregar la columna de empresa a ` +
+                  `commercial_quotes: ${e.message}`);
+  }
+}
+try {
+  const porDocumento = db.prepare(`UPDATE commercial_quotes SET organization_id = (
+      SELECT d.organization_id FROM documents d WHERE d.id = commercial_quotes.doc_id)
+    WHERE organization_id IS NULL AND doc_id IS NOT NULL
+      AND (SELECT d.organization_id FROM documents d
+            WHERE d.id = commercial_quotes.doc_id) IS NOT NULL`).run().changes;
+
+  const porCreador = db.prepare(`UPDATE commercial_quotes SET organization_id = (
+      SELECT u.organization_id FROM users u WHERE u.id = commercial_quotes.created_by)
+    WHERE organization_id IS NULL AND created_by IS NOT NULL
+      AND (SELECT u.organization_id FROM users u
+            WHERE u.id = commercial_quotes.created_by) IS NOT NULL`).run().changes;
+
+  const sinAtribuir = db.prepare(
+    "SELECT COUNT(*) AS c FROM commercial_quotes WHERE organization_id IS NULL").get().c;
+
+  if (porDocumento || porCreador) {
+    console.log(`[DB] GOS-236 · cotizaciones atribuidas: ${porDocumento} por su ` +
+                `documento, ${porCreador} por su creador.`);
+  }
+  if (sinAtribuir > 0) {
+    console.warn(`[DB] GOS-236 · quedan ${sinAtribuir} cotización(es) SIN empresa. ` +
+      `NO se esconden y aparecen marcadas en la lista.`);
+  }
+} catch (e) {
+  console.error(`[DB] GOS-236 · no se pudo atribuir cotizaciones: ${e.message}`);
+}
