@@ -34,6 +34,7 @@ import LegalizarAnticipo from "./LegalizarAnticipo.jsx";
 import RastroDelViaje from "./RastroDelViaje.jsx";
 import Indicadores from "./Indicadores.jsx";
 import Capacitaciones from "./Capacitaciones.jsx";
+import SistemaDeGestion from "./SistemaDeGestion.jsx";
 import ColaRndc from "./ColaRndc.jsx";
 import CoberturaDeMuelle from "./CoberturaDeMuelle.jsx";
 import PlanDelRecorrido, { Corredores } from "./PlanDelRecorrido.jsx";
@@ -1631,6 +1632,14 @@ export function ManagementPanel({ user }) {
             )}
         </div>
       </Card>
+
+      {/* GOS-217 · Riesgos, programa de auditoría y revisión por la dirección.
+          Las tres tablas tenían columnas completas y nadie las escribía: un
+          sistema de gestión sin riesgos no tiene de qué hablar en su revisión,
+          había auditorías sin programa que las planeara, y la revisión por la
+          dirección es un requisito EXPLÍCITO de la norma que no se podía
+          registrar. */}
+      <SistemaDeGestion />
 
       {/* GOS-216 · Las capacitaciones y su asistencia firmada. Las dos tablas
           estaban vacías porque nada las escribía, y la COBERTURA se calcula

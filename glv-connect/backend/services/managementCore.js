@@ -485,6 +485,259 @@ function recordIndicator({ indicatorId, period, numerator, denominator, note, us
 
 // ─── Capacitación ────────────────────────────────────────────────────────────
 
+// ─── GOS-217 · EL RIESGO, EL PROGRAMA DE AUDITORÍA Y LA REVISIÓN POR LA
+// ─── DIRECCIÓN: las tres piezas que una certificación pide primero ──────────
+//
+// Las tres tablas tenían columnas completas y nadie las escribía:
+//
+//   `mg_risks`             la matriz de riesgos por proceso
+//   `mg_audit_programs`    el programa ANUAL que planea las auditorías
+//   `mg_management_reviews` la revisión por la dirección
+//
+// Un sistema de gestión sin riesgos registrados no tiene de qué hablar en su
+// revisión; las auditorías se podían registrar una por una y el programa que
+// las planea no; y la revisión por la dirección es un requisito EXPLÍCITO de la
+// norma —sin filas, una auditoría de certificación pregunta por ella y no hay
+// qué mostrar—.
+//
+// LO QUE NO DECIDO YO, Y ES LO IMPORTANTE DEL RIESGO
+//
+// La ESCALA no está definida en ninguna parte del sistema: ni el rango de
+// probabilidad e impacto ni los umbrales que convierten un producto en BAJO,
+// MEDIO, ALTO o EXTREMO. Eso es el método de la organización y de la norma que
+// lo exija, no mío: un riesgo clasificado con una escala inventada se trata con
+// la urgencia equivocada. Así que el nivel se GUARDA como lo determina quien
+// evalúa, y es la pregunta 25.
+//
+// Lo que sí se comprueba es la COHERENCIA, que no depende de la escala:
+// un control no puede EMPEORAR el riesgo, y no hay riesgo residual sin
+// controles declarados.
+const NIVELES_SUGERIDOS = ["BAJO", "MEDIO", "ALTO", "EXTREMO"];
+
+function registrarRiesgo({ code, processId, norms = "", description, cause,
+                           consequence, probability, impact, inherentLevel,
+                           existingControls, residualProb, residualImpact,
+                           residualLevel, treatment, ownerId, reviewDate,
+                           userId = null } = {}) {
+  const desc = String(description ?? "").trim();
+  if (!desc) {
+    return { ok: false, error: "DESCRIPCION_REQUERIDA",
+             detail: "Un riesgo sin describir no se puede tratar ni discutir." };
+  }
+  const normas = validNorms(norms);
+  if (!normas.ok) {
+    return { ok: false, error: "NORMA_INVALIDA", bad: normas.bad, valid: NORMS,
+             detail: `No reconozco: ${normas.bad.join(", ")}.` };
+  }
+
+  const num = (v) => v == null || String(v).trim() === "" ? null : Number(v);
+  const p = num(probability), i = num(impact);
+  const rp = num(residualProb), ri = num(residualImpact);
+  for (const [campo, valor] of [["probability", p], ["impact", i],
+                                ["residual_prob", rp], ["residual_impact", ri]]) {
+    if (valor !== null && (!Number.isInteger(valor) || valor < 1)) {
+      return { ok: false, error: "VALOR_INVALIDO", field: campo,
+               raw: String(valor),
+               detail: "La probabilidad y el impacto son enteros desde 1. La " +
+                       "ESCALA la define la organización; el sistema no la " +
+                       "inventa." };
+    }
+  }
+
+  // Coherencia, que no depende de la escala: un control no puede EMPEORAR el
+  // riesgo. Si el residual es mayor que el inherente, o la evaluación está mal
+  // o los «controles» no son controles.
+  if (p !== null && rp !== null && rp > p) {
+    return { ok: false, error: "RESIDUAL_PEOR_QUE_INHERENTE", field: "residual_prob",
+             detail: `La probabilidad residual (${rp}) no puede ser mayor que la ` +
+                     `inherente (${p}): un control no empeora el riesgo.` };
+  }
+  if (i !== null && ri !== null && ri > i) {
+    return { ok: false, error: "RESIDUAL_PEOR_QUE_INHERENTE", field: "residual_impact",
+             detail: `El impacto residual (${ri}) no puede ser mayor que el ` +
+                     `inherente (${i}).` };
+  }
+  // Y no hay residual sin controles: un residual más bajo que el inherente
+  // AFIRMA que algo lo mitiga. Sin controles declarados, esa mejora no se puede
+  // auditar y es la que un certificador pide primero.
+  const controles = String(existingControls ?? "").trim();
+  if (!controles && (rp !== null || ri !== null)) {
+    return { ok: false, error: "RESIDUAL_SIN_CONTROLES",
+             detail: "Un riesgo residual afirma que algo mitiga el inherente. " +
+                     "Sin controles declarados no hay qué auditar." };
+  }
+
+  const codigo = String(code ?? "").trim().toUpperCase()
+    || consecutivo.porPrefijoYAnio("RSG", "mg_risks", "code", 4,
+         { organizationId: tenant.organizationOf({ id: userId })?.organizationId ?? null });
+
+  // La empresa se ESCRIBE además de numerar por ella: contar por una columna
+  // que nadie llena es contar filas en nulo (GOS-128).
+  const empresaRiesgo = tenant.organizationOf({ id: userId })?.organizationId ?? null;
+  const info = db.prepare(`INSERT INTO mg_risks
+      (code, process_id, norms, description, cause, consequence, probability,
+       impact, inherent_level, existing_controls, residual_prob, residual_impact,
+       residual_level, treatment, owner_id, review_date, active, organization_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?)`)
+    .run(codigo, processId ?? null, normas.list.join(","), desc,
+         cause ?? null, consequence ?? null, p, i,
+         inherentLevel ? String(inherentLevel).trim().toUpperCase() : null,
+         controles || null, rp, ri,
+         residualLevel ? String(residualLevel).trim().toUpperCase() : null,
+         treatment ?? null, ownerId ?? null, reviewDate ?? null, empresaRiesgo);
+
+  const avisos = [];
+  if (!inherentLevel) {
+    avisos.push("El riesgo quedó SIN NIVEL inherente: la escala la define la " +
+                "organización y el sistema no la inventa, así que hasta que " +
+                "alguien lo clasifique no se puede priorizar.");
+  }
+  if (!ownerId) {
+    avisos.push("Y sin dueño: un riesgo que no es de nadie no se trata.");
+  }
+  return { ok: true, id: info.lastInsertRowid, code: codigo,
+           ...(avisos.length ? { aviso: avisos.join(" ") } : {}) };
+}
+
+function riesgos({ soloActivos = true, userId = null } = {}) {
+  const f = filtroDeUsuario(userId, "r");
+  return db.prepare(`SELECT r.*, u.name AS owner_name, p.name AS process_name
+      FROM mg_risks r
+      LEFT JOIN users u ON u.id = r.owner_id
+      LEFT JOIN mg_processes p ON p.id = r.process_id
+     WHERE ${f.sql}${soloActivos ? " AND r.active = 1" : ""}
+     ORDER BY r.code`).all(...f.params)
+    .map(r => ({ ...r,
+      // Lo que falta para que el riesgo esté tratado, calculado en un solo
+      // sitio: es la pregunta que hace quien responde por el sistema.
+      falta: [
+        !r.inherent_level && "clasificar el nivel inherente",
+        !r.existing_controls && "declarar los controles",
+        !r.owner_id && "asignar un dueño",
+        !r.treatment && "definir el tratamiento",
+      ].filter(Boolean) }));
+}
+
+// ─── El programa anual de auditorías ────────────────────────────────────────
+//
+// Es el que PLANEA las auditorías del año. Las auditorías se podían registrar
+// una por una sin programa, así que el sistema tenía ejecución sin plan — y la
+// norma pide el plan.
+function programaDeAuditoria({ year, norms = "", criteria, userId = null } = {}) {
+  const anio = Number(year);
+  if (!Number.isInteger(anio) || anio < 2000 || anio > 2100) {
+    return { ok: false, error: "ANIO_INVALIDO", raw: String(year) };
+  }
+  const normas = validNorms(norms);
+  if (!normas.ok) {
+    return { ok: false, error: "NORMA_INVALIDA", bad: normas.bad, valid: NORMS };
+  }
+  const ya = db.prepare("SELECT id, status FROM mg_audit_programs WHERE year = ?")
+    .get(anio);
+  if (ya) {
+    return { ok: false, error: "ANIO_YA_TIENE_PROGRAMA", id: ya.id,
+             status: ya.status,
+             detail: `${anio} ya tiene programa. Dos programas del mismo año ` +
+                     `dejarían sin saber cuál es el vigente.` };
+  }
+  const info = db.prepare(`INSERT INTO mg_audit_programs
+      (year, norms, criteria, status) VALUES (?,?,?, 'BORRADOR')`)
+    .run(anio, normas.list.join(","), criteria ?? null);
+  return { ok: true, id: info.lastInsertRowid, year: anio, status: "BORRADOR",
+           aviso: "Queda en BORRADOR: un programa sin aprobar no sustenta las " +
+                  "auditorías que se ejecuten contra él." };
+}
+
+function aprobarPrograma({ programId, userId = null } = {}) {
+  const p = db.prepare("SELECT id, year, status FROM mg_audit_programs WHERE id = ?")
+    .get(programId);
+  if (!p) return { ok: false, error: "PROGRAMA_NO_EXISTE" };
+  if (p.status === "APROBADO") {
+    return { ok: false, error: "YA_APROBADO", year: p.year };
+  }
+  db.prepare(`UPDATE mg_audit_programs SET status = 'APROBADO',
+    approved_by = ?, approved_at = datetime('now') WHERE id = ?`)
+    .run(userId, p.id);
+  return { ok: true, id: p.id, year: p.year, status: "APROBADO" };
+}
+
+function programas({ userId = null } = {}) {
+  // El conteo de auditorías va ACOTADO aunque el programa sea del grupo: sin el
+  // filtro, el programa diría «cinco auditorías» contando las de las otras dos
+  // empresas, y eso es una cifra de cumplimiento equivocada —el mismo defecto
+  // del tablero ejecutivo de GOS-204, en pequeño—. Lo marcó el detector de
+  // fugas.
+  const f = filtroDeUsuario(userId, "a");
+  return db.prepare(`SELECT g.*, u.name AS approved_name,
+      (SELECT COUNT(*) FROM mg_audits a
+        WHERE a.program_id = g.id AND ${f.sql}) AS auditorias
+    FROM mg_audit_programs g LEFT JOIN users u ON u.id = g.approved_by
+    ORDER BY g.year DESC`).all(...f.params);
+}
+
+// ─── La revisión por la dirección ───────────────────────────────────────────
+//
+// Requisito EXPLÍCITO de la norma. Sin filas, una auditoría de certificación
+// pregunta por ella y no hay qué mostrar.
+function registrarRevision({ year, norms = "", heldAt, attendees, inputs,
+                             decisions, resources, userId = null } = {}) {
+  const anio = Number(year);
+  if (!Number.isInteger(anio) || anio < 2000 || anio > 2100) {
+    return { ok: false, error: "ANIO_INVALIDO", raw: String(year) };
+  }
+  const normas = validNorms(norms);
+  if (!normas.ok) {
+    return { ok: false, error: "NORMA_INVALIDA", bad: normas.bad, valid: NORMS };
+  }
+  // Las ENTRADAS y las DECISIONES son lo que la norma pide de una revisión: sin
+  // entradas no se revisó nada, y sin decisiones la reunión no decidió nada.
+  // Una revisión registrada sin las dos es una fila que no sirve de evidencia.
+  if (!String(inputs ?? "").trim()) {
+    return { ok: false, error: "ENTRADAS_REQUERIDAS",
+             detail: "Sin entradas no se revisó nada: la norma pide sobre qué " +
+                     "información decidió la dirección." };
+  }
+  if (!String(decisions ?? "").trim()) {
+    return { ok: false, error: "DECISIONES_REQUERIDAS",
+             detail: "Una revisión sin decisiones es una reunión, y lo que la " +
+                     "norma pide es qué se decidió." };
+  }
+
+  let cuando = null;
+  if (heldAt !== undefined && heldAt !== null && String(heldAt).trim() !== "") {
+    const d = fecha.leerDia(heldAt, { campo: "held_at" });
+    if (!d.ok) return d;
+    cuando = d.dia;
+  }
+
+  const code = consecutivo.porPrefijoYAnio("RVD", "mg_management_reviews",
+    "review_code", 3,
+    { organizationId: tenant.organizationOf({ id: userId })?.organizationId ?? null });
+
+  const empresaRevision = tenant.organizationOf({ id: userId })?.organizationId ?? null;
+  const info = db.prepare(`INSERT INTO mg_management_reviews
+      (review_code, year, norms, held_at, attendees, inputs, decisions,
+       resources, status, created_by, organization_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(code, anio, normas.list.join(","), cuando, attendees ?? null,
+         String(inputs).trim(), String(decisions).trim(), resources ?? null,
+         cuando ? "REALIZADA" : "PLANIFICADA", userId, empresaRevision);
+
+  return { ok: true, id: info.lastInsertRowid, review_code: code,
+           status: cuando ? "REALIZADA" : "PLANIFICADA",
+           ...(attendees ? {} : { aviso:
+             "Sin asistentes registrados: una revisión por la dirección sin " +
+             "quiénes estuvieron no demuestra que la dirección participó." }) };
+}
+
+function revisiones({ userId = null } = {}) {
+  const f = filtroDeUsuario(userId, "r");
+  return db.prepare(`SELECT r.*, u.name AS created_name
+    FROM mg_management_reviews r LEFT JOIN users u ON u.id = r.created_by
+   WHERE ${f.sql}
+   ORDER BY r.year DESC, r.id DESC`).all(...f.params);
+}
+
 // ─── GOS-216 · LA CAPACITACIÓN Y QUIÉN ASISTIÓ ──────────────────────────────
 //
 // `mg_trainings` y `mg_training_attendance` tenían tabla y nadie las escribía,
@@ -656,5 +909,8 @@ module.exports = {
   closeFinding, findingsOverview, itemsTotales, auditoriaAcotada,
   recordIndicator, trainingCoverage,
   crearCapacitacion, registrarAsistencia, capacitaciones, asistentesDe,
+  NIVELES_SUGERIDOS, registrarRiesgo, riesgos,
+  programaDeAuditoria, aprobarPrograma, programas,
+  registrarRevision, revisiones,
   evaluarItem, itemsPendientes,
 };

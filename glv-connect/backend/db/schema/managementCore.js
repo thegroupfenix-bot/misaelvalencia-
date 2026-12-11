@@ -368,4 +368,26 @@ module.exports = function managementCoreSchema(db, safeAlter) {
   // ella, que es la convención de este repositorio para las tablas hijas.
   safeAlter("ALTER TABLE mg_trainings ADD COLUMN organization_id INTEGER " +
             "REFERENCES organizations(id)");
+
+  // ─── GOS-217 · EL RIESGO Y LA REVISIÓN TAMBIÉN SON DE UNA EMPRESA ──────────
+  //
+  // Mismo motivo que la capacitación: el trinquete de consecutivos exige que
+  // toda serie de documento sea por empresa, y sin columna no hay serie por
+  // empresa que derivar.
+  //
+  // Y HAY UN ARGUMENTO MÁS FUERTE QUE LA CONVENCIÓN, que conviene dejar escrito
+  // porque es el que decide en caso de duda: **separar ahora es reversible;
+  // unir después no.** Si el dueño contesta que las tres empresas comparten un
+  // solo sistema de gestión certificado (pregunta 23), volver a verlo todo
+  // junto es cambiar un filtro. Si lo hubiera dejado compartido y la respuesta
+  // es que cada una tiene el suyo, las filas ya estarían mezcladas y nadie
+  // podría decir cuál era de quién.
+  safeAlter("ALTER TABLE mg_risks ADD COLUMN organization_id INTEGER " +
+            "REFERENCES organizations(id)");
+  safeAlter("ALTER TABLE mg_management_reviews ADD COLUMN organization_id " +
+            "INTEGER REFERENCES organizations(id)");
+  // El programa de auditoría NO la lleva, y es a propósito: su clave es
+  // `UNIQUE(year)`, así que el año es único en todo el sistema. Darle empresa
+  // exigiría cambiar esa clave a (año, empresa), y eso sí cambia una regla
+  // —«un programa por año»— que no me toca decidir. Queda con la pregunta 23.
 };

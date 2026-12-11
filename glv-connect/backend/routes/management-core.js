@@ -323,6 +323,74 @@ router.post("/indicators/:id/record", requirePerm(M, "CREAR"), guard((req, res) 
   send(res, r);
 }));
 
+// ─── GOS-217 · RIESGOS, PROGRAMA DE AUDITORÍA Y REVISIÓN POR LA DIRECCIÓN ───
+//
+// Las tres tablas tenían columnas completas y nadie las escribía. La revisión
+// por la dirección es un requisito EXPLÍCITO de la norma: sin filas, una
+// auditoría de certificación pregunta por ella y no hay qué mostrar.
+//
+// La ESCALA del riesgo no la decide el sistema —es el método de la organización,
+// pregunta 25— así que el nivel se guarda como lo determina quien evalúa y los
+// niveles corrientes se SIRVEN como sugerencia.
+router.get("/risks", requirePerm(M, "VER"), guard((req, res) => {
+  res.json({ ok: true, risks: mc.riesgos({ userId: req.user?.id }),
+    niveles_sugeridos: mc.NIVELES_SUGERIDOS });
+}));
+
+router.post("/risks", requirePerm(M, "CREAR"), guard((req, res) => {
+  const b = req.body || {};
+  const r = mc.registrarRiesgo({
+    code: b.code, processId: b.process_id, norms: b.norms,
+    description: b.description, cause: b.cause, consequence: b.consequence,
+    probability: b.probability, impact: b.impact,
+    inherentLevel: b.inherent_level, existingControls: b.existing_controls,
+    residualProb: b.residual_prob, residualImpact: b.residual_impact,
+    residualLevel: b.residual_level, treatment: b.treatment,
+    ownerId: b.owner_id, reviewDate: b.review_date, userId: req.user?.id });
+  if (r.ok) audit(req, "MG_RIESGO_REGISTRADO", "mg_risks", r.id,
+                  { code: r.code, nivel: b.inherent_level ?? null });
+  send(res, r);
+}));
+
+router.get("/audit-programs", requirePerm(M, "VER"), guard((req, res) => {
+  res.json({ ok: true, programs: mc.programas({ userId: req.user?.id }) });
+}));
+
+router.post("/audit-programs", requirePerm(M, "CREAR"), guard((req, res) => {
+  const b = req.body || {};
+  const r = mc.programaDeAuditoria({ year: b.year, norms: b.norms,
+                                     criteria: b.criteria, userId: req.user?.id });
+  if (r.ok) audit(req, "MG_PROGRAMA_CREADO", "mg_audit_programs", r.id,
+                  { year: r.year });
+  send(res, r);
+}));
+
+// Aprobar el programa pide APROBAR y no CREAR: es lo que lo vuelve el plan
+// contra el que se ejecutan las auditorías del año.
+router.post("/audit-programs/:id(\\d+)/approve", requirePerm(M, "APROBAR"),
+            guard((req, res) => {
+  const r = mc.aprobarPrograma({ programId: Number(req.params.id),
+                                 userId: req.user?.id });
+  if (r.ok) audit(req, "MG_PROGRAMA_APROBADO", "mg_audit_programs", r.id,
+                  { year: r.year });
+  send(res, r);
+}));
+
+router.get("/management-reviews", requirePerm(M, "VER"), guard((req, res) => {
+  res.json({ ok: true, reviews: mc.revisiones({ userId: req.user?.id }) });
+}));
+
+router.post("/management-reviews", requirePerm(M, "CREAR"), guard((req, res) => {
+  const b = req.body || {};
+  const r = mc.registrarRevision({
+    year: b.year, norms: b.norms, heldAt: b.held_at, attendees: b.attendees,
+    inputs: b.inputs, decisions: b.decisions, resources: b.resources,
+    userId: req.user?.id });
+  if (r.ok) audit(req, "MG_REVISION_REGISTRADA", "mg_management_reviews", r.id,
+                  { code: r.review_code, year: b.year });
+  send(res, r);
+}));
+
 // ─── GOS-216 · LAS CAPACITACIONES ───────────────────────────────────────────
 //
 // La cobertura se podía consultar y las dos tablas estaban vacías porque nada

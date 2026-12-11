@@ -4666,3 +4666,64 @@ lo atrapo yo y no una prueba.
 Quedan **16 tablas huérfanas**, de las cuales **cinco son duplicadas esperando su
 autorización para borrarlas** y seis necesitan decisiones suyas sobre sanidad
 animal.
+
+---
+
+## GOS-217 · Las tres piezas que una certificación pide primero
+
+Tres tablas con columnas completas y nadie las escribía:
+
+- **la matriz de riesgos** por proceso — un sistema de gestión sin riesgos
+  registrados no tiene de qué hablar en su revisión;
+- **el programa anual de auditoría** — las auditorías se podían registrar una
+  por una y el plan que las ordena no existía, así que había **ejecución sin
+  plan** y la norma pide el plan;
+- **la revisión por la dirección** — requisito **explícito**: sin filas, una
+  auditoría de certificación pregunta por ella y no hay qué mostrar.
+
+### Lo que no decidí, y es lo importante del riesgo
+
+**La escala no está definida en ninguna parte del sistema**: ni el rango de
+probabilidad e impacto ni los umbrales que convierten un producto en BAJO,
+MEDIO, ALTO o EXTREMO. Es el método de la organización, no mío — **un riesgo
+clasificado con una escala inventada se trata con la urgencia equivocada**. El
+nivel se guarda como lo determina quien evalúa, los niveles corrientes los
+**sirve el servidor** como sugerencia, y queda la **pregunta 25**.
+
+Lo que sí se comprueba, porque **no depende de la escala**:
+
+- **un control no puede empeorar el riesgo** — si el residual es mayor que el
+  inherente, o la evaluación está mal o esos «controles» no son controles;
+- **no hay residual sin controles declarados** — un residual más bajo *afirma*
+  que algo mitiga el inherente, y sin controles esa mejora no se puede auditar.
+
+Y lo que el riesgo **no tiene todavía** se calcula en un solo sitio y se muestra:
+sin nivel, sin controles, sin dueño, sin tratamiento. Un riesgo que no es de
+nadie no se trata.
+
+### Una decisión de arquitectura, con el argumento que la sostiene
+
+`mg_risks` y `mg_management_reviews` recibieron columna de empresa, como las
+capacitaciones. La convención del proyecto ya lo exigía —toda serie de documento
+es por empresa— pero el argumento de fondo es mejor y queda escrito en el
+esquema: **separar ahora es reversible; unir después no.** Si usted contesta que
+las tres empresas comparten un solo sistema certificado (pregunta 23), volver a
+verlo junto es cambiar un filtro. Si lo hubiera dejado compartido y la respuesta
+es la contraria, las filas ya estarían mezcladas y nadie podría decir cuál era de
+quién.
+
+**El programa de auditoría no la recibió**, y el motivo también está escrito: su
+clave es `UNIQUE(year)`, así que darle empresa exigiría cambiar esa clave a
+«año + empresa», y eso cambia la regla «un programa por año», que no me toca
+decidir.
+
+### Un defecto que destapó el detector
+
+El conteo de auditorías del programa **mezclaba empresas**: habría dicho «cinco
+auditorías» contando las de las otras dos. Es el defecto del tablero ejecutivo de
+GOS-204 en pequeño, y lo marcó el detector de fugas al registrar las tablas
+nuevas.
+
+Quedan **13 tablas huérfanas**, y **once dependen de usted**: cinco duplicadas
+esperando autorización para borrarlas y seis de sanidad animal que necesitan sus
+decisiones.

@@ -118,22 +118,19 @@ const NADIE_LAS_NOMBRA = {
 
   // ─── Sistema de gestión (ISO) ────────────────────────────────────────────
   // El mismo módulo donde ya encontré el control de versiones muerto.
-  mg_risks:
-    "La matriz de riesgos por proceso. Un sistema de gestión sin riesgos " +
-    "registrados no tiene de qué hablar en su revisión por la dirección.",
-  mg_audit_programs:
-    "El programa anual de auditoría interna. Las auditorías sí se pueden " +
-    "registrar; el programa que las planea, no.",
+  // GOS-217 cerró `mg_risks`, `mg_audit_programs` y `mg_management_reviews`,
+  // que son las tres piezas que una certificación pide primero. La ESCALA del
+  // riesgo sigue siendo del dueño —pregunta 25—: el nivel se guarda como lo
+  // determina quien evalúa, y lo que el sistema comprueba es la coherencia que
+  // NO depende de la escala —un control no puede empeorar el riesgo, y no hay
+  // residual sin controles declarados—.
   // GOS-216 cerró `mg_trainings` y `mg_training_attendance`, que iban juntas:
   // la cobertura se calcula sobre la asistencia, así que el indicador de
   // cobertura de capacitación daba CERO para siempre. Había ruta para
   // CONSULTAR la cobertura y ninguna para crear el curso ni registrar a quién
   // asistió. Con cuánta nota se aprueba sigue siendo de cada curso: `passed`
   // es un dato y no se deduce de la nota.
-  mg_management_reviews:
-    "La revisión por la dirección, que es un requisito explícito de la norma: " +
-    "sin filas, una auditoría de certificación pregunta por ella y no hay qué " +
-    "mostrar.",
+
 
   // ─── Inventario y bodega ─────────────────────────────────────────────────
   warehouse_locations:

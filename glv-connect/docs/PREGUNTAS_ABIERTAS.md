@@ -49,6 +49,7 @@ que ninguno me bloquea.
 | 22 | **¿Las auditorías y hallazgos del sistema de gestión son por empresa o del grupo?** | nueva, GOS-200 | por empresa: cada una ve solo los suyos |
 | 23 | **¿Los indicadores del sistema de gestión se miden por empresa o para el grupo?** | nueva, GOS-209 | una sola medición por período, del grupo |
 | 24 | **¿Qué documentos exige activar un proveedor, y uno vencido impide pagarle?** | nueva, GOS-215 | tipo libre; el vencido avisa y no bloquea |
+| 25 | **¿Qué escala usa la matriz de riesgos, y con qué umbrales es ALTO?** | nueva, GOS-217 | se guarda el nivel que usted ponga; no se calcula |
 
 Las que llevan «reexplicada» son las dos que usted dijo no entender. La culpa
 era del enunciado, no suya: estaban escritas con vocabulario de permisos.

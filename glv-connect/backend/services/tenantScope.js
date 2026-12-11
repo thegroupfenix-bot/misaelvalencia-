@@ -109,6 +109,19 @@ const ORG_SCOPED = new Set([
   // empresa. La asistencia es hija y se acota por ella —lleva nombres y
   // documentos de la gente, que es de cada empresa—.
   "mg_trainings",
+  // GOS-217 · `mg_risks` y `mg_management_reviews`, por lo mismo que las
+  // capacitaciones y con un argumento más fuerte que la convención: SEPARAR
+  // AHORA ES REVERSIBLE; UNIR DESPUÉS NO. Si el dueño contesta que las tres
+  // empresas comparten un solo sistema certificado (pregunta 23), volver a
+  // verlo junto es cambiar un filtro; si lo hubiera dejado compartido y la
+  // respuesta es la contraria, las filas ya estarían mezcladas y nadie podría
+  // decir cuál era de quién.
+  //
+  // `mg_audit_programs` NO entra: su clave es UNIQUE(year), así que darle
+  // empresa exigiría cambiar esa clave a (año, empresa) y eso cambia la regla
+  // «un programa por año», que no me toca decidir.
+  "mg_risks",
+  "mg_management_reviews",
   // GOS-39 · `dsc_documents` nace con su propia columna de organización, así
   // que es alcance de primera clase y no deuda heredada.
   //
