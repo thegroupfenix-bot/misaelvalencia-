@@ -4629,3 +4629,16 @@ try {
 } catch (e) {
   console.error(`[DB] GOS-236 · no se pudo atribuir cotizaciones: ${e.message}`);
 }
+
+// ─── GOS-246 · El buque ganadero entra al catálogo de tipos (respuesta P31) ──
+//
+// VA AL FINAL DEL ARCHIVO, y no es un detalle de orden: reconstruye la tabla
+// `vessels`, así que tiene que correr cuando la tabla y sus cuatro hijas ya
+// existen. La misma lección que este archivo me ha cobrado tres veces —una
+// migración que depende de otra puesta arriba corre contra una tabla vacía o
+// inexistente, y `safeAlter` se traga el fallo sin decir nada—.
+try {
+  require("./schema/tiposDeBuque").agregarTiposDeBuque(db, (m) => console.log(`[DB] ${m}`));
+} catch (e) {
+  console.error(`[DB] GOS-246 · no se pudo agregar el tipo de buque ganadero: ${e.message}`);
+}

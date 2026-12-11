@@ -19,7 +19,7 @@ historia: muestran qué se preguntó y en qué orden.
 ## LAS 28 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
 
 **Actualizado: 2026-12-11.** El dueño pidió la lista numerada de corrido para
-contestar una por una. **Estos números son los que valen**: P1 a P31. Los códigos
+contestar una por una. **Estos números son los que valen**: P1 a P33. Los códigos
 viejos (A1, B6, C7, E4…) quedan en la columna «antes» para no perder el rastro.
 
 Cada punto tiene hoy un comportamiento razonado, así que ninguno me bloquea,
@@ -57,7 +57,9 @@ Cada punto tiene hoy un comportamiento razonado, así que ninguno me bloquea,
 | P28 | **`PATCH /users/:id/active`: ¿lo borro?** Es un segundo camino para activar un usuario | GOS-199 | existe sin pantalla; la de administración usa el otro camino |
 | P29 | **¿Quién es su contador y bajo qué marco firma?** El balance que GOS emita lo firma una persona, y el catálogo de cuentas se arma según lo que ella declare | GOS-223 | sembradas solo las nueve clases del PUC (Decreto 2650 de 1993), con su fundamento legal |
 | P30 | **¿Qué campos son obligatorios para abrir un fletamento?** La auditoría proponía buque, carga y tipo de flete; no lo apliqué porque es decisión comercial y `freight_type` hoy no alimenta ningún cálculo | GOS-245 | se exige que traiga **alguno** de sus campos propios; un cuerpo vacío se rechaza para no gastar un consecutivo |
-| P31 | **El catálogo de tipos de buque no tiene «ganadero».** Los diez tipos son granelero, portacontenedores, tanquero, carga general, refrigerado, RORO, LPG, LNG, offshore y otro. GLV embarca ganado en pie: ¿se agrega `LIVESTOCK_CARRIER`, o se registran como refrigerado u «otro»? | GOS-245 | hoy hay que elegir uno de los diez; la lista la aplica un CHECK en la base |
+| ~~P31~~ | ~~El catálogo de tipos de buque no tiene «ganadero»~~ | **CONTESTADA** (2026-12-11) | **hecho** en GOS-246: `LIVESTOCK_CARRIER` entró al CHECK, al enrutador y al desplegable |
+| P32 | **¿Qué concentración de H2S y de CO debe BLOQUEAR un permiso de trabajo?** Hoy ninguna: las dos mediciones se guardan y se muestran, y desde GOS-246 se rechaza la cifra ambigua o ilegible, pero no hay límite que impida emitir. El oxígeno sí tiene rango (19,5–23,5 %) y el LEL tope en 10 % | GOS-246 | se registra sin límite; poner un límite es decisión con peso legal y no la invento |
+| P33 | **¿Separan el buque ganadero de cubierta abierta del de cubierta cerrada?** Para algunos destinos no es un detalle. Hoy es un solo tipo | GOS-246 | un solo `LIVESTOCK_CARRIER`; partirlo en dos es una línea |
 
 **Cómo contestar:** «P5: manda la del puerto» alcanza. No hace falta orden ni
 todas de una vez.

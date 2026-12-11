@@ -456,6 +456,11 @@ export const api = {
   getLogisticsDashboard:    ()          => request("GET",   "/operations-logistics/dashboard/summary"),
 
   // ─── Vessel Charter & Chartering Core ─────────────────────────────────────
+  // GOS-246 · Los catálogos del módulo salen del ESQUEMA de la base. La
+  // pantalla no lleva su propia copia de los tipos de buque: la tenía, y cuando
+  // el dueño pidió el buque ganadero el tipo quedó en la base sin forma de
+  // elegirlo.
+  getCharterCatalogs:      () => request("GET", "/vessel-charter/catalogs"),
   getVessels:              (params={}) => { const q=new URLSearchParams(params).toString(); return request("GET", `/vessel-charter/vessels${q?"?"+q:""}`); },
   getVessel:               (id)        => request("GET",   `/vessel-charter/vessels/${id}`),
   createVessel:            (data)      => request("POST",  "/vessel-charter/vessels", data),

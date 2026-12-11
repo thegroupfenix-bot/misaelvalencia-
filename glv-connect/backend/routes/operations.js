@@ -3,7 +3,7 @@ const express = require("express");
 const db = require("../db/database");
 const consecutivo = require("../services/consecutivo");
 const tenant = require("../services/tenantScope");
-const { bitacora } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
+const { bitacora, cifrasDelCuerpo } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, DIRECTORS, ROLE_LEVEL } = require("../middleware/rbac");
 const ds = require("../services/dataScope");
@@ -238,9 +238,39 @@ router.post("/", crearOp, (req, res) => {
   const orig = origin_country || origin || null;
   const dest = destination_country || counterpart_country || destination || null;
   const cur  = currency || cd.currency || "USD";
-  const sv   = shipment_value || cd.summary?.shipmentValue || null;
-  const mv   = monthly_value  || cd.summary?.monthlyValue  || null;
-  const cv   = contract_value || cd.summary?.contractValue || null;
+  // ─── GOS-246 · LAS SEIS CIFRAS DE LA OPERACIÓN ────────────────────────────
+  //
+  // `contract_value` es el valor del contrato: de él salen el anticipo, la
+  // cartera y el margen. Entraba crudo, así que un contrato de 2.400.000
+  // tecleado con separador de miles se guardaba como 2,4 —y el anticipo del
+  // 30 % que se le cobra al cliente, como 0,72—.
+  //
+  // El `||` de las tres líneas de abajo tampoco ayudaba: `"2.400.000" || x` es
+  // la cadena, que entra tal cual en una columna REAL por afinidad de SQLite.
+  //
+  // Las cifras del resumen comercial (`cd.summary`) se leen IGUAL: llegan en el
+  // mismo cuerpo, en un objeto anidado, y el middleware que acepta las dos
+  // convenciones solo toca el primer nivel. Un cuerpo que manda el valor ahí
+  // adentro entraría por el lado si solo se validara el nivel de arriba.
+  const numO = cifrasDelCuerpo(req.body, {
+    shipment_qty: {}, unit_price: {}, shipment_value: {},
+    monthly_value: {}, contract_value: {}, num_shipments: {},
+  });
+  if (!numO.ok) return res.status(400).json(numO.error);
+  const numR = cifrasDelCuerpo(cd.summary || {}, {
+    shipmentValue: {}, monthlyValue: {}, contractValue: {},
+  });
+  if (!numR.ok) return res.status(400).json(numR.error);
+  // Y las dos del nivel de arriba del resumen comercial, que eran los otros dos
+  // respaldos. Las leo con el mismo lector en vez de con `Number(...)`: poner
+  // una conversión cruda como respaldo del lector es dejar la puerta abierta al
+  // lado de la puerta cerrada.
+  const numC2 = cifrasDelCuerpo(cd, { unitPrice: {}, numShipments: {} });
+  if (!numC2.ok) return res.status(400).json(numC2.error);
+
+  const sv   = numO.vals.shipment_value ?? numR.vals.shipmentValue ?? null;
+  const mv   = numO.vals.monthly_value  ?? numR.vals.monthlyValue  ?? null;
+  const cv   = numO.vals.contract_value ?? numR.vals.contractValue ?? null;
 
   // Se ESCRIBE y se cuenta, por lo de GOS-128.
   const empresa = tenant.organizacionParaNumerar(req);
@@ -261,10 +291,11 @@ router.post("/", crearOp, (req, res) => {
     commercial_data ? JSON.stringify(commercial_data) : null,
     orig, dest,
     incoterm || cd.incoterm || "CFR", cur,
-    shipment_qty || null, unit_type || cd.unitType || null, unit_price || cd.unitPrice || null,
+    numO.vals.shipment_qty, unit_type || cd.unitType || null,
+    numO.vals.unit_price ?? numC2.vals.unitPrice,
     sv, mv, cv,
     delivery_frequency || cd.deliveryFrequency || null,
-    num_shipments || cd.numShipments || null,
+    numO.vals.num_shipments ?? numC2.vals.numShipments,
     contract_duration || cd.contractDuration || null,
     client_id || null, assigned_agent || req.user.id, req.user.id, empresa
   );

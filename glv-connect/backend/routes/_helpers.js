@@ -319,5 +319,48 @@ function camposNumericos(body, campos, { permitirNegativo = false } = {}) {
   return null;
 }
 
+// ─── GOS-246 · EL LECTOR DE CIFRAS DEL CUERPO, PARA TODAS LAS RUTAS ─────────
+//
+// Nació dentro de `routes/vessel-charter.js` en GOS-245 y sube acá porque el
+// barrido de cifras alcanza a cuarenta y cinco escrituras más en otros
+// módulos. Dejarlo abajo obligaría a copiarlo, y una regla copiada es la que se
+// arregla en un sitio y no en el otro —el defecto que el propio GOS-245 cerró
+// entre dos rutas del mismo archivo—.
+//
+// QUÉ RECHAZA, Y POR QUÉ NO ADIVINA
+//
+// Quien teclea cifras en Colombia escribe «25.000» para veinticinco mil, y
+// `Number("25.000")` es 25. Sin moneda que diga la convención no hay nada con
+// qué decidir, así que la salida correcta no es adivinar: es negarse y decir
+// cómo escribirlo. Eso lo hace `utils/cifras.leerCifra`; esto es su envoltorio
+// para un cuerpo de petición completo.
+//
+// POR QUÉ NO ES `camposNumericos`, QUE ESTÁ JUSTO ARRIBA
+//
+// `camposNumericos` exige un número de JavaScript y rechaza TODA cadena. Las
+// pantallas de GOS mandan lo que da un `<input>`, que es cadena siempre, así
+// que aplicarlo a un alta rompería la pantalla. Éste acepta "25000" y "12.5",
+// rechaza lo ambiguo y lo que no es número, y CONVIERTE: la columna numérica no
+// vuelve a recibir texto, que es la mitad del defecto que no se ve —SQLite
+// acepta texto en una columna REAL por afinidad de tipos—.
+//
+// Devuelve `{ ok: true, vals }` con los valores ya convertidos, o
+// `{ ok: false, error }` listo para responder 400 nombrando el campo.
+const cifras = require("../utils/cifras");
+
+function cifrasDelCuerpo(body, campos) {
+  const vals = {};
+  for (const [campo, opciones] of Object.entries(campos)) {
+    // `permitirCero` viene en verdadero por omisión porque en este sistema el
+    // cero informado es un dato: una comisión del 0 %, una tolerancia del 0 %,
+    // un descuento de cero. Convertirlo en nulo diría «no se informó» sobre
+    // algo que sí se informó.
+    const r = cifras.leerCifra(body?.[campo], campo, { permitirCero: true, ...opciones });
+    if (!r.ok) return { ok: false, error: r };
+    vals[campo] = r.value;
+  }
+  return { ok: true, vals };
+}
+
 module.exports = { ok, bad, audit, bitacora, organizacionPropia, send, guard, CONFLICT, topeLimite,
-                   corrimiento, camposNumericos, ipDeLaPeticion };
+                   corrimiento, camposNumericos, cifrasDelCuerpo, ipDeLaPeticion };

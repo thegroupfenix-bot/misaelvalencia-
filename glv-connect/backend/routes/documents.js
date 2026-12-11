@@ -1,6 +1,7 @@
 const express = require("express");
 const db = require("../db/database");
-const { bitacora, guard } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
+const { bitacora, guard, cifrasDelCuerpo } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
+const fecha = require("../utils/fechaLocal");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL, DIRECTORS } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
@@ -322,8 +323,31 @@ router.post("/", crearDoc, guard(async (req, res) => {
   const pricePerKg   = destInfo.price ?? catalogPrice ?? null;
 
   // Quantity from explicit params only — never from commercial_data.summary
-  const effectiveAvgWeight  = parseFloat(avgWeight) || parseFloat(cdRow0.specs?.avgWeight || cdRow0.avgWeight || 0) || null;
-  const effectiveHeadcount  = parseFloat(headcount) || parseFloat(cdRow0.specs?.headCount || cdRow0.quantity || 0) || null;
+  // ─── GOS-246 · LAS DOS CIFRAS QUE DECIDEN EL VALOR DEL CONTRATO ───────────
+  //
+  // `parseFloat` NO protege de nada acá: `parseFloat("1.500")` es 1,5. Y de
+  // estas dos sale todo lo demás:
+  //
+  //   totalKg    = cabezas × peso promedio
+  //   totalValue = totalKg × precio por kilo
+  //
+  // Así que un ganado de 1.500 cabezas tecleado «1.500» convierte una oferta
+  // de ciento ochenta mil dólares en ciento ochenta. Y el precio por kilo NO
+  // viene del cuerpo —sale del catálogo, y eso está bien—, así que el error
+  // entra solo por estas dos y se multiplica en el total.
+  //
+  // Se niega a adivinar en vez de elegir una lectura: el documento comercial es
+  // lo que el cliente firma.
+  // Los nombres son los que esta ruta usa en su cuerpo (`avgWeight`); el
+  // middleware de GOS-121 ya acepta las dos convenciones, así que quien mande
+  // `avg_weight` también queda validado.
+  const numD = cifrasDelCuerpo(req.body, { headcount: {}, avgWeight: {} });
+  if (!numD.ok) return res.status(400).json(numD.error);
+
+  const effectiveAvgWeight  = numD.vals.avgWeight
+    ?? (parseFloat(cdRow0.specs?.avgWeight || cdRow0.avgWeight || 0) || null);
+  const effectiveHeadcount  = numD.vals.headcount
+    ?? (parseFloat(cdRow0.specs?.headCount || cdRow0.quantity || 0) || null);
   const totalKg             = (effectiveHeadcount || 0) * (effectiveAvgWeight || 0);
 
   // Recalculate total from authoritative price. Do NOT use commercial_data.summary.contractValue.
@@ -331,7 +355,12 @@ router.post("/", crearDoc, guard(async (req, res) => {
 
   const id     = genId(type, db);
   const status = type === "SPA" ? "Activo" : "Emitido";
-  const date   = new Date().toISOString().split("T")[0];
+  // GOS-246 · La fecha del documento sale del día de la OPERACIÓN, no del reloj
+  // del proceso. En UTC, desde las 19:00 de Bogotá, el documento nacía fechado
+  // MAÑANA: una oferta comercial con fecha futura, y el consecutivo del día ya
+  // gastado. Es el mismo defecto de reloj que el sistema cerró en la
+  // facturación y en el fletamento.
+  const date   = fecha.hoy();
 
   // GOS-31 · Si viene la cédula escaneada y no hay clave de cifrado en
 

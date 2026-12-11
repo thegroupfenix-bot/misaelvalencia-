@@ -8,7 +8,7 @@ const tenant  = require("../services/tenantScope");
 // ninguna ruta: una importación que nadie usa es cómo se escondió el defecto
 // de GOS-30 en `visual-evidence.js`, donde la tabla canónica se importaba y una
 // copia local la tapaba tres líneas más abajo.
-const cifras  = require("../utils/cifras");
+const { cifrasDelCuerpo } = require("./_helpers");
 const { aGuion } = require("../middleware/cuerpoFlexible");
 const { fueraDeLista, valoresPermitidos } = require("../utils/listasDelEsquema");
 const fecha   = require("../utils/fechaLocal");
@@ -203,6 +203,35 @@ const editar42 = requirePermOrLevel("vessel-charter", "EDITAR_VIAJE", 42);
 const editar45 = requirePermOrLevel("vessel-charter", "EDITAR_BUQUE", 45);
 const editar60 = requirePermOrLevel("vessel-charter", "EDITAR_FIJACION", 60);
 const fijar = requirePermOrLevel("vessel-charter", "APROBAR", 70);
+
+// ─── GOS-246 · LOS CATÁLOGOS, UNA SOLA VEZ Y DERIVADOS DEL ESQUEMA ──────────
+//
+// La lista de tipos de buque estaba escrita TRES veces: en el CHECK de la
+// tabla, en una constante del enrutador y en el `<select>` de la pantalla. Lo
+// descubrí al agregar el buque ganadero que pidió el dueño: con la base y el
+// enrutador ya corregidos, la pantalla **seguía sin ofrecerlo**, así que el
+// tipo existía y no había forma de elegirlo. Es la clase de defecto que este
+// proyecto ya pagó diez veces —la función que existe sin pantalla—.
+//
+// La copia del enrutador se quitó en GOS-245. Ésta es la de la pantalla: en vez
+// de corregirla, se le quita. La pantalla pregunta, el servidor responde con lo
+// que la BASE acepta, y el próximo tipo que entre al CHECK aparece solo en el
+// desplegable sin tocar una línea de código.
+router.get("/catalogs", ver20, (req, res) => {
+  const catalogos = {
+    vessel_types:  valoresPermitidos("vessels", "vessel_type"),
+    vessel_status: valoresPermitidos("vessels", "status"),
+    freight_types: FREIGHT_TYPES(),
+    laytime_types: LAYTIME_TYPES(),
+    despatch_on:   DESPATCH_ON(),
+  };
+  // Una lista vacía no se devuelve en silencio: la pantalla no puede saber si
+  // el catálogo está vacío o si no lo encontró, y un desplegable vacío sin
+  // explicación es una pantalla en blanco pequeña.
+  const vacios = Object.entries(catalogos)
+    .filter(([, v]) => !Array.isArray(v) || !v.length).map(([k]) => k);
+  res.json({ ...catalogos, incompletos: vacios.length ? vacios : undefined });
+});
 
 router.get("/vessels", ver20, (req, res) => {
   const { type, status } = req.query;
@@ -450,15 +479,10 @@ router.get("/fixtures/:id", ver40, (req, res) => {
 //
 // Una sola lectura para todo el módulo. Dos convenciones para lo mismo es el
 // defecto 19 de la auditoría, y no lo voy a sembrar yo.
-function leerCifras(body, campos) {
-  const vals = {};
-  for (const [campo, opciones] of Object.entries(campos)) {
-    const r = cifras.leerCifra(body?.[campo], campo, { permitirCero: true, ...opciones });
-    if (!r.ok) return { ok: false, error: r };
-    vals[campo] = r.value;
-  }
-  return { ok: true, vals };
-}
+// GOS-246 · El lector SUBIÓ a `routes/_helpers.js` porque el barrido de cifras
+// alcanza a otros módulos. Acá queda el nombre local apuntando al compartido:
+// una segunda copia es lo que este mismo ciclo vino a cerrar.
+const leerCifras = cifrasDelCuerpo;
 
 // Las cifras del fletamento. `permitirCero` va heredado del lector: una
 // comisión del 0 % y una tolerancia del 0 % son reales, y decidir que no lo son

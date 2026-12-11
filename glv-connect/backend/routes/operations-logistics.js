@@ -4,6 +4,7 @@ const router  = express.Router();
 const db      = require("../db/database");
 const consecutivo = require("../services/consecutivo");
 const tenant  = require("../services/tenantScope");
+const { cifrasDelCuerpo } = require("./_helpers");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
@@ -505,11 +506,24 @@ router.post("/:id/containers", crear42, requireManagedOperation, (req, res) => {
   const op = req.logisticsOp;
   const { container_number, container_type, seal_number, gross_weight_kg, vgm_kg, vgm_date, vgm_method, voyage_id, notes } = req.body;
   if (!container_number) return res.status(400).json({ error: "container_number es obligatorio" });
+  // ─── GOS-246 · EL VGM ES UN PESO QUE SE DECLARA POR LEY ───────────────────
+  //
+  // El VGM —masa bruta verificada— es obligatorio desde el Convenio SOLAS: sin
+  // él la naviera NO EMBARCA el contenedor, y el que se declara es el que la
+  // terminal usa para estibar el buque. Las dos cifras entraban crudas, así que
+  // un VGM de 28.000 kg tecleado «28.000» se guardaba como 28.
+  //
+  // Lo que eso significa no es un número feo en una pantalla: la terminal
+  // estiba el buque con los pesos declarados, y un contenedor que pesa mil
+  // veces más de lo declarado cambia la estabilidad del barco. Es la razón por
+  // la que el VGM existe.
+  const numCt = cifrasDelCuerpo(req.body, { gross_weight_kg: {}, vgm_kg: {} });
+  if (!numCt.ok) return res.status(400).json(numCt.error);
   const r = db.prepare(
     `INSERT INTO logistics_containers
      (op_id,voyage_id,container_number,container_type,seal_number,gross_weight_kg,vgm_kg,vgm_date,vgm_method,notes)
      VALUES (?,?,?,?,?,?,?,?,?,?)`
-  ).run(op.id,voyage_id||null,container_number,container_type||null,seal_number||null,gross_weight_kg||null,vgm_kg||null,vgm_date||null,vgm_method||null,notes||null);
+  ).run(op.id,voyage_id||null,container_number,container_type||null,seal_number||null,numCt.vals.gross_weight_kg,numCt.vals.vgm_kg,vgm_date||null,vgm_method||null,notes||null);
   opAudit(op.id,"CONTAINER_ADDED",u.username,u.role,null,{ container_number,container_type },null);
   res.status(201).json({ id: r.lastInsertRowid });
 });

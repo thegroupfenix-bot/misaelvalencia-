@@ -6215,3 +6215,78 @@ demora que cobrar». Corregido en el lector compartido, así que alcanza tambié
 al pesaje.
 
 **4.018 pruebas, 0 fallas** en las tres zonas (eran 3.995).
+
+## GOS-246 · El buque ganadero, y el barrido de cifras (primera tanda)
+
+Dos cosas que pidió el dueño en el mismo mensaje.
+
+### 1 · El buque ganadero (respuesta P31)
+
+«Agrega los buques ganaderos, es indispensable como la mayoría de las empresas
+que prestan este servicio». El catálogo tenía diez tipos y ninguno es un buque
+ganadero, así que GLV —que embarca ganado en pie— tenía que registrar su propio
+buque como «refrigerado», que es **falso en el papel** (un reefer lleva carne
+fría, no animales vivos, y el tipo de buque va al expediente que se le muestra a
+la autoridad sanitaria del destino), o como «otro», que **no se puede
+consultar**.
+
+`LIVESTOCK_CARRIER` entró al CHECK de la tabla. Y como el CHECK no se puede
+alterar en SQLite, va con el procedimiento de reconstrucción documentado y con
+red: `vessels` tiene **cuatro tablas hijas** con claves externas activas, así
+que se apagan durante la reconstrucción y después se corre
+`PRAGMA foreign_key_check` — si quedara una sola referencia huérfana, se deshace
+todo y la tabla vieja queda intacta. Más vale quedarse sin el tipo nuevo que
+perder el registro de un buque. El DDL nuevo y las columnas a copiar **se
+derivan del DDL viejo**, no se escriben a mano: una copia del esquema se
+desfasa, y la columna que alguien agregue mañana desaparecería en la próxima
+reconstrucción.
+
+**Y la mitad que faltaba.** La lista estaba escrita **tres veces**: el CHECK, el
+enrutador y el `<select>` de la pantalla. Con las dos primeras corregidas, el
+tipo existía y **no había forma de elegirlo** —la clase de defecto que este
+proyecto ya pagó diez veces—. En vez de corregir la tercera copia, se le quita:
+`GET /vessel-charter/catalogs` devuelve lo que la base acepta y la pantalla
+pregunta. El próximo tipo que entre al CHECK aparece solo en el desplegable.
+
+### 2 · El barrido de cifras, primera tanda
+
+El lector subió a `routes/_helpers.js` (`cifrasDelCuerpo`) para que no haya una
+copia por módulo. **Medido: 84 escrituras de cifras sin lector**; esta tanda
+cierra cinco, elegidas por lo que cuestan, y quedan **70**.
+
+| dónde | lo que estaba abierto |
+|---|---|
+| conteo de inventario | «conté 1.500 cabezas» → 1,5; la diferencia se restaba sobre las **cadenas**, así que 1.500−1.200 daba 0,3 en vez de 300; y la severidad sale de esa diferencia, así que un faltante de **300 cabezas** quedaba archivado como discrepancia **BAJA de 0,3** |
+| documento comercial | cabezas y peso leídos con `parseFloat`, que da lo mismo: 1.500 → 1,5. De ahí sale `cabezas × peso × precio`, o sea el valor que el cliente firma. **Y la fecha del documento salía del reloj UTC**: desde las 19:00 de Bogotá nacía fechado mañana |
+| operación | `contract_value` crudo, y también por el **objeto anidado** del resumen comercial, que el middleware de las dos convenciones no alcanza |
+| contenedor | el **VGM**, que es un peso declarado por ley (SOLAS) y con el que la terminal estiba el buque: 28.000 kg → 28 |
+| permiso de trabajo | **el H2S y el CO no se comprobaban en absoluto** —el validador miraba el oxígeno y el LEL, y solo en espacio confinado—. 1.500 ppm de H2S mata en segundos; guardado como 1,5 ppm se lee como aire limpio |
+
+**Medido por partes, y una medición dice algo incómodo que vale decir:** quitar
+la **conversión** del conteo y dejar la guarda **no pone roja ninguna prueba**.
+Es correcto: con la guarda puesta, la cadena ambigua no llega nunca al INSERT,
+así que la conversión es defensa en profundidad y no es lo que arregla el
+defecto. Lo que arregla es la guarda —quitarla sí pone roja la prueba—. Queda
+dicho en vez de presentar las dos mitades como si las dos cargaran peso.
+
+**Lo que NO se decidió.** No hay límite de H2S ni de CO que bloquee un permiso:
+hoy se registran sin tope y poner uno tiene peso legal. Queda preguntado
+(**P32**), igual que separar el ganadero de cubierta abierta del de cubierta
+cerrada (**P33**).
+
+### Las 70 que quedan, para seguir en orden
+
+Medidas, por archivo: `procurement` (8), `portOps` (7), `tariffs` (6), `sst` (4
+más), `cargo-intelligence` (4), `price-center` (3), `withholdings` (3 en el
+servicio), `purchaseSupport` (2), `managementCore` (2), `animalHealth` (2),
+`controlTower` (2), y una cada uno en `cash-documents`, `clientReports`,
+`clients`, `commercial`, `registration`, `einvoicing`, `entityCreate`,
+`fxDeclarations`, `healthRequirements`, `meatExport`, `operationSpine`,
+`portOperations`, `receptions`, `remissions`, `serviceOrders`.
+
+**Por qué la lista va acá y no como trinquete en una prueba:** el detector que
+la produce es de ventana —mira el texto alrededor de la consulta— y marca como
+deuda cosas que ya están defendidas por un validador estricto propio del módulo
+(la matriz de precios comerciales, por ejemplo, exige un número de JavaScript
+desde antes). Un trinquete con ese ruido se apaga en una semana. La lista sirve
+de orden de trabajo; lo que fija cada arreglo es su prueba de conducta.

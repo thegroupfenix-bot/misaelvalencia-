@@ -15,6 +15,7 @@ const pii = require("../utils/piiCrypto");
 const tenant = require("./tenantScope");
 // GOS-61 · El calendario de festivos, en un solo lugar.
 const cal = require("./calendario");
+const cifras = require("../utils/cifras");
 
 const PERMIT_TYPES = ["ALTURAS", "ESPACIO_CONFINADO", "TRABAJO_CALIENTE", "ENERGIA_PELIGROSA"];
 const EXAM_TYPES   = ["INGRESO", "PERIODICO", "EGRESO", "POST_INCAPACIDAD", "CAMBIO_OCUPACION"];
@@ -61,9 +62,66 @@ function medicionIlegible(v) {
   return !Number.isFinite(n);
 }
 
+// ─── GOS-246 · LA MEDICIÓN AMBIGUA, QUE `medicionIlegible` NO VEÍA ───────────
+//
+// `medicionIlegible` atrapa `"20,9"` porque `Number("20,9")` es NaN. NO atrapa
+// `"1.500"`, porque `Number("1.500")` es 1,5: un número perfectamente finito,
+// mil veces más chico que lo que quiso escribir quien lo tecleó.
+//
+// DÓNDE DUELE, Y POR QUÉ NO ES UN DETALLE DE FORMATO
+//
+// El H2S y el CO se miden en PARTES POR MILLÓN y sus cifras peligrosas están en
+// los cientos y los miles. Una medición de H2S de 1.500 ppm —mortal en
+// segundos— se guardaba como 1,5 ppm, que se lee como aire limpio. Y las dos
+// columnas NO SE COMPROBABAN EN ABSOLUTO: `validatePermit` miraba el oxígeno y
+// el LEL del espacio confinado, y nada más. El permiso salía ABIERTO.
+//
+// `leerMedicion` devuelve `{ ok, value }` con el número ya convertido, o el
+// código del error para la lista que arma `validatePermit`. Se niega a adivinar
+// en vez de elegir una lectura, que es lo único defendible cuando de la cifra
+// depende si alguien entra a un tanque.
+function leerMedicion(v, campo) {
+  if (v === null || v === undefined || v === "") return { ok: true, value: null };
+  if (cifras.numeroAmbiguo(v)) {
+    return { ok: false, code: `${campo}_MEASUREMENT_AMBIGUOUS` };
+  }
+  const n = Number(v);
+  if (!Number.isFinite(n)) return { ok: false, code: `${campo}_MEASUREMENT_UNREADABLE` };
+  if (n < 0) return { ok: false, code: `${campo}_MEASUREMENT_NEGATIVE` };
+  return { ok: true, value: n };
+}
+
+// Las cinco mediciones de un permiso, leídas SIEMPRE y no según el tipo.
+//
+// Antes se comprobaban solo las del tipo que las exige, y eso deja dos agujeros
+// a la vez: las que ningún tipo exige —H2S y CO— no se comprobaban nunca, y una
+// medición cargada en un permiso de otro tipo entraba cruda y se MOSTRABA igual
+// en la pantalla del permiso.
+const MEDICIONES = {
+  height_meters:  "HEIGHT",
+  atmosphere_o2:  "OXYGEN",
+  atmosphere_lel: "LEL",
+  atmosphere_h2s: "H2S",
+  atmosphere_co:  "CO",
+};
+
+function leerMediciones(body) {
+  const vals = {}; const errors = [];
+  for (const [campo, nombre] of Object.entries(MEDICIONES)) {
+    const r = leerMedicion(body?.[campo], nombre);
+    if (!r.ok) errors.push(r.code);
+    else vals[campo] = r.value;
+  }
+  return { vals, errors };
+}
+
 // Un permiso de espacio confinado exige medición de atmósfera antes de entrar.
 function validatePermit(body) {
   const errors = [];
+  // GOS-246 · Las cinco mediciones se leen primero, para TODOS los tipos. Si
+  // alguna es ambigua o ilegible el permiso no se emite: sin medición no se
+  // entra, y una medición que no se puede leer no es una medición.
+  errors.push(...leerMediciones(body).errors);
   if (!PERMIT_TYPES.includes(body.permit_type)) errors.push("INVALID_PERMIT_TYPE");
   if (!body.task) errors.push("TASK_REQUIRED");
   if (!body.valid_from || !body.valid_until) errors.push("VALIDITY_REQUIRED");
@@ -456,7 +514,7 @@ function signaturesOf(entityType, entityId) {
 
 module.exports = {
   PERMIT_TYPES, EXAM_TYPES, PHVA,
-  gtc45, permitStatus, validatePermit,
+  gtc45, permitStatus, validatePermit, leerMediciones, MEDICIONES,
   computeIndicators, planProgress, assessmentScore, upcomingExpirations,
   nextCode, signaturesOf,
   registrarFurat, furatPendientes, TIPOS_REPORTABLES_FURAT,

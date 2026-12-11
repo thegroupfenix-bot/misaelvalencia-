@@ -3,6 +3,21 @@ import { api } from "../api.js";
 import { ROLE_LEVEL as RL } from "../roleLevels.js";
 
 
+// GOS-246 · Solo los NOMBRES en español, no la lista.
+//
+// La lista de tipos la manda el servidor (`/vessel-charter/catalogs`, derivada
+// del CHECK de la base). Esto es un diccionario de etiquetas, y un tipo que no
+// esté acá se muestra con su código legible —`LIVESTOCK_CARRIER` sale como
+// «LIVESTOCK CARRIER»—, así que un tipo nuevo nunca desaparece del desplegable
+// por no estar traducido. La lista y la etiqueta son cosas distintas: copiar la
+// primera es el defecto; traducir la segunda, no.
+const NOMBRE_TIPO = {
+  BULK_CARRIER: "Granelero", CONTAINER: "Portacontenedores", TANKER: "Tanquero",
+  GENERAL_CARGO: "Carga general", REEFER: "Refrigerado", RORO: "RORO",
+  LPG: "Gasero (LPG)", LNG: "Gasero (LNG)", OFFSHORE: "Offshore",
+  LIVESTOCK_CARRIER: "Ganadero (ganado en pie)", OTHER: "Otro",
+};
+
 const css = {
   wrap: { padding: "24px", fontFamily: "inherit" },
   header: { display: "flex", alignItems: "center", gap: 12, marginBottom: 24 },
@@ -736,15 +751,39 @@ function VesselsList({ user, onSelect, onNew }) {
 // ── New Vessel Form ───────────────────────────────────────────────────────────
 
 function NewVesselForm({ user, onCreated }) {
-  const [form, setForm] = useState({ vessel_type: "BULK_CARRIER", status: "ACTIVE" });
+  const [form, setForm] = useState({ status: "ACTIVE" });
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
+  // GOS-246 · Los tipos de buque se PREGUNTAN. Acá estaba la tercera copia de
+  // la lista —la base, el enrutador y esta pantalla— y cuando el dueño pidió el
+  // buque ganadero, la base y el enrutador ya lo aceptaban y el desplegable
+  // seguía sin ofrecerlo: el tipo existía y no había forma de elegirlo.
+  //
+  // No hay lista de respaldo escrita acá a propósito. Un respaldo sería la
+  // copia otra vez, y volvería a quedarse vieja en silencio: la pantalla DICE
+  // que no pudo cargar el catálogo en vez de ofrecer una lista de ayer.
+  const [tipos, setTipos] = useState(null);
+  const [errCat, setErrCat] = useState("");
+  useEffect(() => {
+    api.getCharterCatalogs()
+      .then(c => {
+        setTipos(c.vessel_types || []);
+        // El primer tipo sale del catálogo, no de una constante: si mañana se
+        // quita BULK_CARRIER del CHECK, un valor por omisión escrito acá
+        // mandaría al servidor un tipo que ya no existe.
+        setForm(f => ({ ...f, vessel_type: f.vessel_type || (c.vessel_types || [])[0] }));
+      })
+      .catch(e => setErrCat(e.message || "No se pudo cargar el catálogo de tipos de buque"));
+  }, []);
   const lvl = RL[user?.role] || 0;
   if (lvl < 45) return <div style={css.card}>Acceso denegado.</div>;
 
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
 
   const submit = async () => {
+    // Sin tipo no se manda: el servidor lo rechazaría con 400 y el usuario
+    // aprendería que el botón miente. El aviso llega antes de intentar.
+    if (!form.vessel_type) { setErr("Elija el tipo de buque."); return; }
     setSaving(true); setErr("");
     try {
       const r = await api.createVessel(form);
@@ -767,10 +806,13 @@ function NewVesselForm({ user, onCreated }) {
         </div>
         <div>
           <div style={css.label}>Tipo de Buque *</div>
-          <select style={css.select} value={form.vessel_type} onChange={e => set("vessel_type", e.target.value)}>
-            {["BULK_CARRIER","TANKER","CONTAINER","GENERAL_CARGO","REEFER","LNG","LPG","RORO","OFFSHORE","OTHER"].map(t =>
-              <option key={t} value={t}>{t.replace(/_/g," ")}</option>)}
-          </select>
+          {errCat
+            ? <div style={css.errBox}>{errCat}</div>
+            : tipos === null
+              ? <div style={{ ...css.label, opacity: .7 }}>Cargando tipos…</div>
+              : <select style={css.select} value={form.vessel_type || ""} onChange={e => set("vessel_type", e.target.value)}>
+                  {tipos.map(t => <option key={t} value={t}>{NOMBRE_TIPO[t] || t.replace(/_/g," ")}</option>)}
+                </select>}
         </div>
         <div>
           <div style={css.label}>Bandera</div>

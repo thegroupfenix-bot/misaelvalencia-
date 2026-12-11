@@ -4,6 +4,7 @@ const router  = express.Router();
 const db      = require("../db/database");
 const consecutivo = require("../services/consecutivo");
 const tenant  = require("../services/tenantScope");
+const { cifrasDelCuerpo } = require("./_helpers");
 const { authenticate }         = require("../middleware/auth");
 // GOS-30 · La tabla de niveles se IMPORTA, no se copia.
 //
@@ -362,6 +363,24 @@ router.post("/count-events", crearVe, (req, res) => {
   const { zone_id, operation_id, client_id, count_type, expected_count, actual_count, responsible_username, notes } = req.body;
   if (actual_count === undefined || actual_count === null) return res.status(400).json({ error: "actual_count required" });
 
+  // ─── GOS-246 · EL CONTEO SON CABEZAS, BULTOS O TONELADAS ──────────────────
+  //
+  // Las dos cifras entraban crudas, y acá el daño se multiplica tres veces:
+  //
+  //   1 · «conté 1.500 cabezas» se guardaba como 1,5;
+  //   2 · la diferencia se calculaba con `actual - expected` sobre las CADENAS,
+  //       así que "1.500" − "1.200" daba 0,3 en vez de 300; y
+  //   3 · la severidad sale del valor absoluto de esa diferencia —ALTA desde
+  //       10—, así que un faltante de 300 cabezas quedaba registrado como una
+  //       discrepancia BAJA de 0,3.
+  //
+  // Un faltante de 300 cabezas es un reclamo al transportador o al armador. El
+  // sistema lo habría archivado como «baja».
+  const numC = cifrasDelCuerpo(req.body, {
+    expected_count: {}, actual_count: { requerido: true },
+  });
+  if (!numC.ok) return res.status(400).json(numC.error);
+
   const empresa = tenant.organizacionParaNumerar(req);
   const evtNumber = nextCntNumber(empresa);
   const result = db.prepare(
@@ -369,14 +388,17 @@ router.post("/count-events", crearVe, (req, res) => {
   ).run(
     evtNumber, zone_id || null, operation_id || null, client_id || null,
     count_type || "MANUAL",
-    expected_count !== undefined ? expected_count : null,
-    actual_count,
+    numC.vals.expected_count,
+    numC.vals.actual_count,
     responsible_username || null, notes || null, user.username, empresa
   );
   const evt = conteoPropio(req, result.lastInsertRowid);
 
-  const diff = (expected_count !== null && expected_count !== undefined)
-    ? (actual_count - expected_count)
+  // La diferencia se calcula sobre los valores YA CONVERTIDOS, no sobre lo que
+  // llegó: con cadenas, la resta las convertía una por una y el resultado era
+  // mil veces menor.
+  const diff = numC.vals.expected_count !== null
+    ? (numC.vals.actual_count - numC.vals.expected_count)
     : 0;
   if (diff !== 0) {
     handleDiscrepancy(evt.id, operation_id || null, diff, responsible_username || user.username, user.username);

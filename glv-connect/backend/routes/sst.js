@@ -287,6 +287,11 @@ router.post("/permits", requirePerm(M, "APROBAR"), (req, res) => {
     const b = req.body || {};
     const errors = sst.validatePermit(b);
     if (errors.length) return bad(res, "PERMIT_INVALID", { errors });
+    // GOS-246 · Las mediciones se guardan CONVERTIDAS. `validatePermit` ya
+    // rechazó lo ambiguo y lo ilegible; esto es la otra mitad: sin convertir,
+    // la cadena entra en una columna REAL por afinidad de SQLite y el permiso
+    // queda con una palabra donde va la medición del oxígeno.
+    const med = sst.leerMediciones(b).vals;
     const alc = alcance(req, res);
     if (!alc) return;
     // GOS-126 · El consecutivo se pide DESPUÉS de resolver el alcance: la
@@ -298,9 +303,9 @@ router.post("/permits", requirePerm(M, "APROBAR"), (req, res) => {
        atmosphere_lel, atmosphere_h2s, atmosphere_co, atmosphere_at, hot_work_guard,
        rescue_plan, weather_note, checklist_json, valid_from, valid_until, issued_by, organization_id)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-      number, b.permit_type, b.task, b.location ?? null, b.height_meters ?? null,
-      b.atmosphere_o2 ?? null, b.atmosphere_lel ?? null, b.atmosphere_h2s ?? null,
-      b.atmosphere_co ?? null, b.atmosphere_at ?? null, b.hot_work_guard ?? null,
+      number, b.permit_type, b.task, b.location ?? null, med.height_meters,
+      med.atmosphere_o2, med.atmosphere_lel, med.atmosphere_h2s,
+      med.atmosphere_co, b.atmosphere_at ?? null, b.hot_work_guard ?? null,
       b.rescue_plan ?? null, b.weather_note ?? null,
       b.checklist ? JSON.stringify(b.checklist) : null,
       b.valid_from, b.valid_until, req.user.id, alc.organizationId ?? null);
