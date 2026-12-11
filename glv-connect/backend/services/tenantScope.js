@@ -35,6 +35,14 @@ const fecha = require("../utils/fechaLocal");
 // columna Y sus consultas la filtran, nunca antes: agregarla antes haría que
 // el detector la declare cubierta sin estarlo.
 const ORG_SCOPED = new Set([
+  // ─── GOS-220 · El costeo de agronegocios ──────────────────────────────────
+  //
+  // La escritura estampaba la empresa desde GOS-130 y NINGUNA de las dos
+  // lecturas la filtraba: columna llena que no decidía nada. Lo que se leía es
+  // la estructura de costo —FOB, flete, tributos, merma, margen, precio de
+  // venta por tonelada—, o sea aquello con lo que se compite. Prueba de
+  // conducta en `tests/costeo-de-agro-no-cruza-empresa.test.js`.
+  "agro_costings",
   "operations_spine",
   // ─── GOS-200 · Las dos tablas del sistema de gestión ──────────────────────
   //

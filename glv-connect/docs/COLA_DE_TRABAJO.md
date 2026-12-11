@@ -4823,3 +4823,55 @@ pantalla que solo consulta de una que escribe. No es un punto ciego nuevo y no
 ensanché el detector para taparlo.
 
 **3.838 pruebas, 0 fallas.** Quedan **11 tablas huérfanas, todas de usted.**
+
+---
+
+## GOS-220 · El costeo de agro: columna llena que no decidía nada
+
+Arranca el repaso de las **22 tablas** que tienen columna de empresa y están
+**fuera del registro** que vigila la detectora de fugas. Medí cuántas marcas
+levanta cada una al registrarla, y empecé por la más pequeña de las que pesan:
+`agro_costings`, nueve marcas en un solo archivo de rutas.
+
+**Lo que había.** La escritura estampaba la empresa desde GOS-130. Las dos
+lecturas —la lista y el detalle por número— **no la filtraban**. Es la peor de
+las dos formas de este defecto: la columna se llena, se ve llena, y **no decide
+nada**, así que parece resuelto.
+
+Lo que se leía no es un dato operativo. Un costeo de agro es FOB, flete, seguro,
+tributos, puerto, almacenaje, merma, margen y precio de venta por tonelada: es
+**la estructura de costo con la que se compite**. Otra empresa del grupo conocía
+el margen de la vecina con solo pedirle el número a la ruta.
+
+La prueba de conducta `tests/costeo-de-agro-no-cruza-empresa.test.js` **falló
+3 de 4 antes del arreglo** y pasa 4 de 4 después. La cuarta es la que vuelve
+medición a las otras tres: **negar lo ajeno no es negar todo**, porque devolver
+404 siempre las pasaría las tres.
+
+El detalle devuelve **404 y no 403**: un número que no es de esta empresa no debe
+distinguirse de uno que no existe, porque la diferencia ya dice que existe y de
+quién. Y el desglose de líneas lleva el filtro **dentro de su propia consulta**,
+por `JOIN` con el padre, aunque el padre ya esté acotado arriba: negar la
+cabecera y entregar el desglose sería negar el nombre del secreto y dar el
+secreto.
+
+### El segundo hallazgo, que es el defecto de siempre
+
+`magnitudDeOperacion` lleva el filtro de empresa **con el motivo escrito** desde
+que la detectora se lo pidió: no filtra filas, filtra **estadísticas** —sin él,
+las cantidades de una empresa marcan la referencia del aviso de otra, y el valor
+del aviso le cuenta en qué órdenes de magnitud mueve carga la vecina—.
+
+Su hermana `magnitudDeCosteo`, veinte líneas más abajo, **no lo heredó**. La
+regla estaba escrita dos veces y se arregló una sola: el mismo defecto que este
+repositorio viene cerrando ciclo tras ciclo, encontrado otra vez. Ahora la
+historia del aviso es de la propia empresa, con `IS ?` y no `= ?` —con nulo, `=`
+nunca es verdadero en SQL y el aviso quedaría en **silencio permanente** sin que
+nada fallara—.
+
+**Medición en las dos direcciones:** quité el filtro y comprobé que las tres
+pruebas del cruce se ponen rojas **y la cuarta sigue verde**; el primer sabotaje
+rompió además la cuenta de parámetros, así que lo rehice limpio para que lo
+rojo midiera la fuga y no una excepción.
+
+**3.842 pruebas, 0 fallas.** Quedan **21 tablas** por repasar.

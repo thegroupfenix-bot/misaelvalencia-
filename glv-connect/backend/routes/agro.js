@@ -10,6 +10,7 @@ const { audit, send, guard } = require("./_helpers");
 const ag = require("../services/agribusiness");
 const ec = require("../services/entityCreate");
 const mag = require("../services/magnitud");
+const tenant = require("../services/tenantScope");
 
 const M = "agro";
 
@@ -65,6 +66,8 @@ router.post("/costings", requirePerm(M, "CREAR"), guard((req, res) => {
   const magnitud = mag.magnitudDeCosteo({
     productId: req.body?.product_id ?? null,
     quantityT: req.body?.quantity_t,
+    // GOS-220 · La referencia del aviso sale de la historia de ESTA empresa.
+    organizationId: tenant.scope(req.user)?.organizationId ?? null,
   });
 
   const r = ec.saveCosting(req.body, req.user?.id, calculo);
@@ -82,16 +85,51 @@ router.post("/costings", requirePerm(M, "CREAR"), guard((req, res) => {
     : r);
 }));
 
+// ─── GOS-220 · El costeo no cruza de empresa ─────────────────────────────────
+//
+// La escritura estampaba la empresa desde GOS-130 y NINGUNA de las dos lecturas
+// la filtraba: la columna estaba llena y no decidía nada, que es la peor de las
+// dos formas de este defecto porque parece resuelto.
+//
+// Lo que se leía no es un dato operativo: FOB, flete, seguro, tributos, puerto,
+// merma, margen y precio de venta por tonelada son la estructura de costo con
+// la que se compite. Otra empresa del grupo conocía el margen de la vecina con
+// solo pedirle el número a la ruta.
+function filtro(req, alias = "") {
+  const f = tenant.filterFor(req.user, alias ? { alias } : {});
+  // Falla cerrado, igual que en `routes/procurement.js`: en una ruta no hay
+  // llamada interna, hay una petición con su usuario, y un usuario cuya empresa
+  // no se resuelve está mal configurado —no es administrador del grupo—.
+  if (!f.ok) return { ok: false, error: f.error, detail: f.detail };
+  return { ok: true, sql: f.sql || "1=1", params: f.args || [] };
+}
+
 router.get("/costings", requirePerm(M, "VER"), guard((req, res) => {
+  const f = filtro(req);
+  if (!f.ok) return res.status(403).json({ ok: false, error: f.error, detail: f.detail });
   res.json({ ok: true, costings: db.prepare(
-    "SELECT * FROM agro_costings ORDER BY id DESC LIMIT 100").all() });
+    `SELECT * FROM agro_costings WHERE ${f.sql} ORDER BY id DESC LIMIT 100`)
+    .all(...f.params) });
 }));
 
 router.get("/costings/:id", requirePerm(M, "VER"), guard((req, res) => {
-  const c = db.prepare("SELECT * FROM agro_costings WHERE id = ?").get(Number(req.params.id));
+  const f = filtro(req);
+  if (!f.ok) return res.status(403).json({ ok: false, error: f.error, detail: f.detail });
+  const c = db.prepare(`SELECT * FROM agro_costings WHERE id = ? AND ${f.sql}`)
+    .get(Number(req.params.id), ...f.params);
+  // 404 y no 403: un número que no es de esta empresa no debe distinguirse de
+  // uno que no existe, porque la diferencia ya dice que existe y de quién.
   if (!c) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+  // El desglose se acota por el costeo YA acotado arriba; aun así el filtro va
+  // acá dentro, por el padre, porque la guarda vecina se borra en un refactor y
+  // la consulta queda abierta sin que nada avise. Negar la cabecera y entregar
+  // el desglose sería negar el nombre del secreto y dar el secreto.
+  const fc = filtro(req, "c");
   res.json({ ok: true, costing: c, lines: db.prepare(
-    "SELECT * FROM agro_costing_lines WHERE costing_id = ? ORDER BY id").all(c.id) });
+    `SELECT l.* FROM agro_costing_lines l
+     JOIN agro_costings c ON c.id = l.costing_id
+     WHERE l.costing_id = ? AND ${fc.sql} ORDER BY l.id`)
+    .all(c.id, ...fc.params) });
 }));
 
 // ─── Ensacado y granel ───────────────────────────────────────────────────────

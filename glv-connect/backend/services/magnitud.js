@@ -167,11 +167,27 @@ function magnitudDeOperacion({ product, productCode, quantity, uom, organization
 //
 // Acá la unidad no hace falta: la columna se llama `quantity_t` y está en
 // toneladas por construcción, así que toda la historia es comparable.
-function magnitudDeCosteo({ productId, quantityT }) {
+// ─── GOS-220 · La historia es de LA PROPIA empresa, también acá ─────────────
+//
+// `magnitudDeOperacion`, su hermana de arriba, lleva este filtro con el motivo
+// escrito desde que el detector de fugas se lo pidió. Esta función NO lo
+// heredó: la regla se aplicó a una de las dos y a la otra no, que es el defecto
+// que este repositorio viene cerrando una y otra vez —la regla escrita dos
+// veces se arregla una sola—.
+//
+// No filtra filas, filtra ESTADÍSTICAS: sin esto, las cantidades de una empresa
+// marcan la referencia del aviso de otra, y el valor del aviso le cuenta en qué
+// órdenes de magnitud mueve carga la vecina.
+//
+// `IS ?` y no `= ?`: con nulo, `=` nunca es verdadero en SQL y la historia
+// saldría siempre vacía —el aviso quedaría en silencio permanente sin que nada
+// fallara—.
+function magnitudDeCosteo({ productId, quantityT, organizationId }) {
   const historia = db.prepare(
     `SELECT quantity_t FROM agro_costings
-      WHERE product_id IS ? AND quantity_t IS NOT NULL AND ${fecha.diaLocalSql('created_at')} >= ?`)
-    .all(productId ?? null, desde());
+      WHERE organization_id IS ? AND product_id IS ? AND quantity_t IS NOT NULL
+        AND ${fecha.diaLocalSql('created_at')} >= ?`)
+    .all(organizationId ?? null, productId ?? null, desde());
 
   const r = compararContraHistoria(quantityT, historia.map(h => h.quantity_t));
   return { ...r, producto: productId ?? null, unidad: "TM" };
