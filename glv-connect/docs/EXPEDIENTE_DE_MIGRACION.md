@@ -918,6 +918,38 @@ lo correcto: `utils/piiCrypto.js:15` ya tiene la validación, solo hay que llama
 `server.js` junto a la de `JWT_SECRET`), o se añade la guarda de 503 a esas tres rutas.
 Lo primero.
 
+> ### CERRADO por la segunda vía, y la recomendación de arriba quedó OBSOLETA
+>
+> **Estado (verificado 2026-12-11, GOS-258):** los cinco caminos tienen su guarda
+> de 503 desde GOS-31 —`bloqueaSinCifrado`—, y hay un **trinquete** que exige que
+> toda ruta que cifre datos personales la llame. Eso es la segunda vía, no la
+> primera.
+>
+> **Y la primera vía NO debe implementarse. Lo intenté en GOS-258 y la deshice.**
+>
+> Escribí la guarda de arranque, la medí en los dos sentidos —el servidor se
+> niega sin la llave y arranca con ella— y al correr la suite completa rompió
+> **tres pruebas** cuyo sujeto es precisamente el modo degradado: con el servidor
+> corriendo en producción y la llave ausente, las rutas de datos personales
+> responden 503 y **el resto del sistema sigue trabajando**.
+>
+> Eso no es un detalle de pruebas: es la decisión correcta para una empresa que
+> opera. Una llave de cifrado que falta **no debería detener los fletes, la
+> facturación y la nómina**; debería detener solo los caminos que escribirían
+> datos personales en claro. La guarda de arranque cambia disponibilidad por
+> nada, porque las rutas ya están cubiertas y el trinquete impide que se
+> descubran.
+>
+> Tampoco cierra el hueco que parecería cerrar: una ruta que escriba datos
+> personales **sin cifrarlos en absoluto** no la detecta el trinquete —no llama a
+> `encrypt`— ni la detiene la guarda de arranque, que solo exige que la llave
+> exista, no que se use.
+>
+> Esta recomendación era correcta **cuando se escribió**: fue antes de GOS-31, o
+> sea antes de que existieran las guardas de ruta y su trinquete. Queda anotada
+> como obsoleta en vez de borrada, porque el expediente es también el registro de
+> lo que se pensó y por qué cambió.
+
 ### 7.3 `NODE_ENV` se compara de dos maneras distintas — GRAVE
 
 | Archivo:línea | Comparación |
