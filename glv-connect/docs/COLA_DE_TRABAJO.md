@@ -7029,6 +7029,119 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-264 · La tasa de mortalidad del ganado decía cero con muertes registradas
+
+### El defecto, medido antes de tocar nada
+
+`mortalityRate` calcula la tasa de mortalidad de un lote leyendo
+`animal_events` con `event_kind = 'MORTALIDAD'`, agrupada por etapa. En todo el
+repositorio había **cero INSERT sobre `animal_events`**: ninguna ruta, ningún
+servicio, ninguna prueba.
+
+Y mientras tanto la parada de bienestar **sí** registra muertes — en
+`journey_welfare_log.mortality`, que es **otra tabla**. Consecuencia: alguien
+anota tres animales muertos en una parada y `GET /lots/:id/mortality` responde
+`deaths_total: 0`, `rate_pct: 0` y «sobreviven todas».
+
+La propia función dice en su comentario que es «la cifra con la que se mide a un
+exportador y con la que una autoridad sanitaria decide si vuelve a autorizar una
+ruta». Reportaba cero con muertes registradas en el sistema.
+
+**Y el aviso de la parada decía, literalmente, «eso entra en la tasa de
+mortalidad del lote».** No entraba. Un mensaje que promete lo contrario de lo
+que pasa es peor que no avisar: quien lo lee da el dato por registrado y no
+vuelve a mirar.
+
+Es la misma clase que la dedicación de nómina: un cálculo correcto sobre una
+tabla que nadie puede llenar. Un cero que nadie puede cambiar es peor que no
+tener la función, porque parece un dato.
+
+### Por qué no se arregla haciendo que la tasa lea la bitácora de viaje
+
+Porque un animal no solo muere en la carretera: muere en cuarentena, en el
+puerto y en el mar. Si la tasa leyera `journey_welfare_log`, las muertes de las
+otras etapas quedarían fuera y el número seguiría mintiendo, nada más que por
+menos. `animal_events` es la historia completa del lote; la parada de viaje es
+**una** de sus fuentes.
+
+### Y la muerte no se puede contar dos veces
+
+Si la parada escribe su mortalidad en la historia y además alguien la registra a
+mano, el mismo animal se cuenta dos veces y la tasa que el exportador presenta
+se infla. El evento que nace de una parada queda atado a ella con
+`source_welfare_log_id` **único y parcial** —los hechos registrados a mano no
+tienen parada de origen—, así que re-registrar la misma parada devuelve el
+evento que ya existe en vez de sumar otra muerte.
+
+### La etapa no tiene valor por omisión, aunque la columna lo tenga
+
+El esquema trae `DEFAULT 'VIAJE'`. Aceptarlo en silencio significa que una
+muerte en **cuarentena** o en el **puerto** quedaría contada como muerte en
+carretera — y la tasa se reporta por etapa justamente para separar eso: es la
+diferencia entre un problema de origen y un problema de transporte, que es lo
+que una autoridad mira. Quien registra el hecho sabe en qué etapa pasó; el
+sistema no.
+
+Así que la etapa es obligatoria y sale de una lista cerrada que sirve el
+servidor, y **las etapas quedan como pregunta abierta (P35) con el valor por
+omisión a la vista**, porque cuáles son las fases del viaje de GLV no me
+corresponde inventarlo.
+
+### Lo demás del ciclo
+
+- **No se puede perder más ganado del que se embarcó.** No es una regla de
+  negocio: es aritmética del lote, y una mortalidad mayor al 100 % no se puede
+  presentar ante nadie. La guarda dice cuántas van y cuántas caben.
+- Las **cabezas** pasan por la guarda de cifras ambiguas: «1.200» como 1,2 es el
+  defecto de GOS-193, y son animales.
+- **Pantalla nueva** en ganadería, «Historia del lote», con la mortalidad por
+  etapa. Sin la pantalla, el trinquete de endpoints sin camino habría subido
+  tres.
+- `animal_events` **sale de la lista de tablas que nadie escribe.** Quedan tres,
+  todas del expediente sanitario y todas dependientes del dueño.
+- **P36 nueva:** cómo se identifica cada animal. El esquema trae `CARAVANA` por
+  omisión, o sea que un animal registrado sin decir cómo se identifica queda
+  marcado como si llevara caravana. El registro individual **no se construye**
+  hasta que el dueño lo diga: el expediente afirmaría algo que nadie dijo.
+
+### Medición
+
+| Sabotaje | Rojo |
+|---|---|
+| la parada no alimenta la historia | «la parada mueve la tasa» **y** «no se cuenta dos veces» |
+| la etapa acepta el valor por omisión | «la etapa es obligatoria» |
+| sin tope de mortalidad | «no se pierde más de lo embarcado» |
+| el índice de la parada deja de ser único | «la misma muerte no se cuenta dos veces» |
+| la pantalla lee un campo inventado de la tasa | la detectora de campos, ya ensanchada |
+
+**4.137 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
+### Mis defectos del ciclo
+
+**Tres, y los tres de suponer una API en vez de leerla.** Se está volviendo el
+patrón de la sesión.
+
+1. **`leerCifra` devuelve `{ ok, value }`, no un número**, y su segundo
+   argumento es el nombre del campo, no las opciones. Traté el resultado como
+   número y pasé las opciones en el lugar del nombre: **todo entero legítimo
+   salía rechazado**. Lo delataron cinco pruebas de seis.
+2. **`module.exports` estaba a 300 líneas del final** y le agregué las entradas
+   nuevas; las constantes se declaran después, así que el módulo reventaba al
+   cargarse. `node --check` no lo ve, porque es sintaxis válida: lo vi al cargar
+   el módulo, que es el paso que me había saltado.
+3. **La detectora de aislamiento marcó mi consulta del animal individual**, que
+   se salvaba por el vecindario — el mismo defecto que cerré en GOS-219. El
+   filtro va dentro de la consulta.
+
+Y una cuarta cosa que **no** fue defecto pero casi: la detectora de campos de la
+pantalla no recorría la raíz de la tasa, así que los seis campos de la pestaña
+nueva **no se comparaban contra nada**. Es la tercera vez que esta lista se
+queda corta en esta misma pantalla. La ensanché **y después saboteé la pantalla
+con un campo inventado** para comprobar que sigue mordiendo: ensanchar un
+detector sin medirlo después es lo que lo convierte en sello de goma.
+
+---
+
 ## GOS-263 · Los silencios que deben seguir siendo silencios, pero contados
 
 Cierra los `catch` vacíos que GOS-262 dejó nombrados sin medir.

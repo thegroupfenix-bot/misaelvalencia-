@@ -69,7 +69,7 @@ const NADIE_LAS_NOMBRA = {
   // una autoridad: la inspección del camión se evaluaba y se descartaba, y la
   // bitácora de bienestar no tenía una sola fila.
   //
-  // Quedan SEIS, y son el expediente sanitario del animal. Ninguna se puede
+  // Quedan TRES, y son el expediente sanitario del animal. Ninguna se puede
   // llenar sin decisiones del dueño: qué pruebas exige cada destino, qué
   // organismo certifica, cómo se identifica cada animal.
   animal_individuals:
@@ -84,10 +84,13 @@ const NADIE_LAS_NOMBRA = {
   // era inalcanzable y todo requisito diagnóstico habría reportado FALTA para
   // siempre, sin forma de arreglarlo. Lo encontró la detectora de campos de la
   // pantalla al no poder producir una sola evidencia de cumplimiento.
-  animal_events:
-    "Los hechos del animal o del lote: vacunación, traslado, pesaje, muerte. " +
-    "Es la historia del animal, y sin ella no se puede reconstruir qué le " +
-    "pasó entre la compra y el embarque.",
+  // GOS-264 · `animal_events` SALE de esta lista, y el hallazgo vale escrito:
+  // `mortalityRate` leía esta tabla desde hacía mucho y NADIE la escribía, así
+  // que la tasa de mortalidad del lote —la cifra con la que una autoridad
+  // sanitaria decide si vuelve a autorizar una ruta— respondía CERO siempre,
+  // con muertes registradas en las paradas de viaje en otra tabla. Ahora la
+  // parada alimenta la historia, hay ruta para los hechos de las demás
+  // etapas, y la muerte no se puede contar dos veces.
   // GOS-226 · P2 · `health_requirements` SALE de esta lista: el dueño pidió
   // que los requisitos se agreguen según el destino desde el
   // superadministrador y se apliquen en cada operación, y ya se escriben. Lo

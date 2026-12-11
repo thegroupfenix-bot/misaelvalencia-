@@ -68,7 +68,16 @@ const PANTALLA = path.join(__dirname, "..", "..", "frontend", "src",
 // RESPUESTA. Lo que la pantalla ESCRIBE en un formulario no es su asunto; eso
 // lo vigila la prueba de que ninguna pantalla ofrece un valor que el servidor
 // no reconoce.
-const RECORRE = ["sp", "l", "p", "r", "v", "guardado", "d"];
+// GOS-264 · `tas` se AGREGÓ —la tasa de mortalidad leída por la pestaña de la
+// historia del lote— y es la TERCERA vez que esta lista se queda corta en esta
+// misma pantalla. Medir en la otra dirección después de agregar un bloque no es
+// un paso opcional: la pestaña nueva lee seis campos de esa respuesta y sin la
+// raíz ninguno se comparaba contra nada.
+//
+// De paso, la pantalla llamaba `t` a esa respuesta. Una letra que la detectora
+// recorre por nombre no puede ser ambigua, así que se renombró en la pantalla a
+// `tas` en vez de agregar una raíz de una letra que choca con todo.
+const RECORRE = ["sp", "l", "p", "r", "v", "guardado", "d", "tas"];
 
 const PROPIOS = [
   // Claves que la pantalla arma o que vienen de objetos anidados medidos aparte.
@@ -234,6 +243,50 @@ test("cada campo que la pantalla lee existe en alguna respuesta", async () => {
   // como campo inexistente, cuando lo que faltaba era ejercitar el camino del
   // error. Una pantalla que muestra errores también tiene que leer campos
   // reales, y es el camino que nadie prueba.
+  // ─── GOS-264 · LA HISTORIA DEL LOTE Y SU TASA DE MORTALIDAD ─────────────
+  //
+  // `animal_events` existía, `mortalityRate` la leía y nadie la escribía: la
+  // tasa respondía CERO siempre. Estas llamadas ejercitan el camino nuevo para
+  // que los campos que la pestaña lee se comparen contra respuestas reales.
+  const cats = await call("GET", "/livestock/event-catalogs", t);
+  assert.equal(cats.status, 200, JSON.stringify(cats.body));
+  assert.ok(cats.body.stages.includes("CUARENTENA"),
+    "la pantalla pide esta lista por su nombre en vez de copiarla: " +
+    JSON.stringify(cats.body));
+  anotar(cats.body);
+
+  const hecho = await call("POST", `/livestock/lots/${lote.body.id}/events`,
+    { ...t, body: { event_kind: "VACUNACION", stage: "CUARENTENA",
+                    head_count: 3, cause: "Aftosa" } });
+  assert.equal(hecho.status, 200, JSON.stringify(hecho.body));
+  anotar(hecho.body);
+
+  const sinEtapa = await call("POST", `/livestock/lots/${lote.body.id}/events`,
+    { ...t, body: { event_kind: "MORTALIDAD", head_count: 1 } });
+  assert.equal(sinEtapa.body.error, "ETAPA_REQUERIDA",
+    "la etapa no se toma del valor por omisión del esquema: una muerte en " +
+    "cuarentena contada como muerte en carretera es la diferencia entre un " +
+    "problema de origen y uno de transporte: " + JSON.stringify(sinEtapa.body));
+  assert.deepEqual(sinEtapa.body.valid, cats.body.stages,
+    "las etapas que nombra el rechazo son LAS MISMAS que sirve el catálogo");
+  anotar(sinEtapa.body);
+
+  const historia = await call("GET", `/livestock/lots/${lote.body.id}/events`, t);
+  assert.equal(historia.status, 200, JSON.stringify(historia.body));
+  anotar(historia.body);
+  anotar(historia.body.events?.[0] ?? {});
+  assert.ok(historia.body.events.length >= 1,
+    "la historia tiene que devolver lo que se escribió, o la pestaña muestra " +
+    "vacío sobre datos que existen");
+
+  const tasaLote = await call("GET", `/livestock/lots/${lote.body.id}/mortality`, t);
+  assert.equal(tasaLote.status, 200, JSON.stringify(tasaLote.body));
+  anotar(tasaLote.body);
+  assert.equal(tasaLote.body.deaths_total, 1,
+    "el muerto de la parada de bienestar TIENE que estar en la tasa: ese era " +
+    "el defecto, dos tablas distintas y la tasa en cero");
+  assert.equal(tasaLote.body.by_stage.VIAJE, 1);
+
   const falla = await call("POST", "/livestock/journey", { ...t, body: {
     speciesFamily: "ESPECIE_QUE_NO_EXISTE", totalHours: 10 } });
   assert.notEqual(falla.status, 200, JSON.stringify(falla.body));

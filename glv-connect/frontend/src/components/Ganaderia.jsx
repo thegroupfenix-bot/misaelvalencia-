@@ -1339,6 +1339,175 @@ function PruebasDelLote({ lote, onHecho }) {
   );
 }
 
+// ─── GOS-264 · La historia del lote ─────────────────────────────────────────
+//
+// `animal_events` existía con sus columnas y su índice, `mortalityRate` la
+// leía, y nadie la escribía: la tasa de mortalidad del lote respondía CERO
+// siempre, con muertes anotadas en las paradas de viaje en otra tabla.
+//
+// LO QUE ESTA PANTALLA NO HACE: no preselecciona la etapa. El esquema trae
+// `DEFAULT 'VIAJE'` y aceptarlo contaría una muerte en cuarentena como muerte
+// en carretera — la diferencia entre un problema de origen y uno de
+// transporte, que es lo que una autoridad mira para volver a autorizar la
+// ruta. Quien registra el hecho sabe en qué etapa pasó; el sistema no.
+//
+// Y las dos listas las sirve el servidor, `GET /livestock/event-catalogs`, sin
+// respaldo escrito acá: un respaldo sobre una lista inventada esconde el error
+// en vez de evitarlo.
+function Historia({ obrando, correr }) {
+  const lotes = useDatos("/livestock/lots");
+  const cat = useDatos("/livestock/event-catalogs");
+  const [lote, setLote] = useState("");
+  const hist = useDatos(lote ? `/livestock/lots/${lote}/events` : null);
+  const tasa = useDatos(lote ? `/livestock/lots/${lote}/mortality` : null);
+  const [f, setF] = useState({ event_kind: "", stage: "", occurred_at: "",
+    head_count: "1", cause: "", notes: "" });
+
+  const lista = lotes.datos?.lots ?? [];
+
+  async function registrar() {
+    await correr(() => apiFetch(`/livestock/lots/${lote}/events`, {
+      method: "POST",
+      body: {
+        event_kind: f.event_kind, stage: f.stage,
+        occurred_at: f.occurred_at.trim() || undefined,
+        // Se manda COMO LO ESCRIBIÓ la persona, sin `Number`: son cabezas y el
+        // servidor rechaza «1.200» por ambiguo. Convertirlo acá mandaría 1,2.
+        head_count: f.head_count === "" ? 1 : f.head_count,
+        cause: f.cause.trim() || undefined,
+        notes: f.notes.trim() || undefined,
+      },
+    }), "Hecho registrado en la historia del lote.");
+    setF(x => ({ ...x, occurred_at: "", cause: "", notes: "", head_count: "1" }));
+    hist.recargar(); tasa.recargar();
+  }
+
+  if (lotes.error) {
+    return <Fallo error={lotes.error} que="los lotes" onRecargar={lotes.recargar} />;
+  }
+
+  const d = hist.datos;
+  const tas = tasa.datos;
+  const listo = lote && f.event_kind && f.stage;
+
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <Card>
+        <div style={titulo}>
+          <strong>Historia del lote</strong>
+          {tas && <Chip tone={tas.deaths_total > 0 ? "danger" : "neutral"}>
+            {tas.deaths_total} muerte(s) de {tas.head_shipped} · {tas.rate_pct ?? 0}%
+          </Chip>}
+        </div>
+        <p style={{ margin: "6px 0 10px", fontSize: 12.5, color: "var(--muted)" }}>
+          Es con lo que se reconstruye qué le pasó al ganado entre la compra y el
+          embarque. La mortalidad que se anota acá y en las paradas de viaje es
+          la misma cifra: la tasa se calcula de esta historia, no de dos cuentas
+          separadas.
+        </p>
+        <div style={fila}>
+          <Sel label="Lote" value={lote} onChange={setLote} disabled={obrando}
+            vacio="Elija un lote" opciones={lista.map(l => ({
+              v: String(l.id),
+              t: `${l.lot_code ?? l.id}${l.head_count ? ` · ${l.head_count} cabezas` : ""}` }))} />
+        </div>
+      </Card>
+
+      {!lote ? (
+        <Empty title="Elija un lote para ver y registrar su historia" />
+      ) : hist.error ? (
+        <Fallo error={hist.error} que="la historia del lote" onRecargar={hist.recargar} />
+      ) : (
+        <>
+          <Card>
+            <strong>Registrar un hecho</strong>
+            {cat.error ? (
+              <Fallo error={cat.error} que="los catálogos de hechos"
+                     onRecargar={cat.recargar} />
+            ) : (
+              <>
+                <div style={{ ...fila, marginTop: 10 }}>
+                  <Sel label="Tipo de hecho" value={f.event_kind} disabled={obrando}
+                    onChange={v => setF(x => ({ ...x, event_kind: v }))}
+                    vacio="Elija el tipo"
+                    opciones={cat.datos?.event_kinds ?? []} />
+                  <Sel label="Etapa" value={f.stage} disabled={obrando}
+                    onChange={v => setF(x => ({ ...x, stage: v }))}
+                    vacio="Elija la etapa"
+                    hint="Sin valor por omisión: la tasa se reporta por etapa, y una muerte en cuarentena no es una muerte en carretera."
+                    opciones={cat.datos?.stages ?? []} />
+                  <Txt label="Cabezas" value={f.head_count} disabled={obrando}
+                    onChange={v => setF(x => ({ ...x, head_count: v }))}
+                    ph="1"
+                    hint="Sin separador de miles: 1200, no 1.200." />
+                  <Txt label="Cuándo pasó" value={f.occurred_at} disabled={obrando}
+                    onChange={v => setF(x => ({ ...x, occurred_at: v }))}
+                    ph="2026-12-11 14:30"
+                    hint="La hora del hecho, no la del registro. Vacío: hoy." />
+                </div>
+                <div style={{ ...fila, marginTop: 8 }}>
+                  <Txt label="Causa" value={f.cause} disabled={obrando}
+                    onChange={v => setF(x => ({ ...x, cause: v }))}
+                    ph="Golpe de calor" />
+                  <Txt label="Observaciones" value={f.notes} disabled={obrando}
+                    onChange={v => setF(x => ({ ...x, notes: v }))} />
+                  <Btn variant="primary" disabled={obrando || !listo} onClick={registrar}>
+                    Registrar hecho
+                  </Btn>
+                </div>
+                {!listo && (
+                  <p style={{ margin: "8px 0 0", fontSize: 12, color: "var(--muted)" }}>
+                    Falta elegir el tipo y la etapa. El aviso llega antes de
+                    intentar, no después.
+                  </p>
+                )}
+              </>
+            )}
+          </Card>
+
+          {tas && (
+            <Card>
+              <strong>Mortalidad por etapa</strong>
+              {Object.keys(tas.by_stage || {}).length === 0 ? (
+                <p style={{ margin: "8px 0 0", fontSize: 12.5, color: "var(--muted)" }}>
+                  Sin muertes registradas. Sobreviven {tas.surviving} de {tas.head_shipped}.
+                </p>
+              ) : (
+                <Table
+                  cols={["Etapa", "Cabezas"]}
+                  rows={Object.entries(tas.by_stage).map(([e, n]) => [e.replace(/_/g, " "), n])} />
+              )}
+            </Card>
+          )}
+
+          <Card>
+            <div style={titulo}>
+              <strong>Hechos registrados</strong>
+              {d && <Chip>{d.events.length}</Chip>}
+            </div>
+            {!d || d.events.length === 0 ? (
+              <Empty icon="○" title="Sin hechos registrados"
+                hint="Un hecho que no se anota no existe para la autoridad que lo pregunte." />
+            ) : (
+              <Table
+                cols={["Cuándo", "Tipo", "Etapa", "Cabezas", "Animal", "Causa", "Quién"]}
+                rows={d.events.map(e => [
+                  e.occurred_at,
+                  String(e.event_kind || "").replace(/_/g, " "),
+                  String(e.stage || "").replace(/_/g, " "),
+                  e.head_count,
+                  e.tag_number ? `${e.tag_number} (${e.tag_kind})` : "todo el lote",
+                  e.cause || "—",
+                  e.reported_by || "—",
+                ])} />
+            )}
+          </Card>
+        </>
+      )}
+    </div>
+  );
+}
+
 // ─── La pantalla ────────────────────────────────────────────────────────────
 
 
@@ -1349,6 +1518,7 @@ const PESTANAS = [
   { k: "aptitud", t: "Dictamen", C: Aptitud },
   { k: "bitacora", t: "Bitácora de bienestar", C: Bitacora },
   { k: "requisitos", t: "Requisitos sanitarios", C: Requisitos },
+  { k: "historia", t: "Historia del lote", C: Historia },
   { k: "expediente", t: "Expediente del lote", C: Expediente },
 ];
 

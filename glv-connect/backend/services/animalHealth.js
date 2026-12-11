@@ -814,9 +814,33 @@ function registrarParada({ lotId, recordedAt, stopKind = "DESCANSO", location,
     avisos.push("La parada de descanso quedó registrada SIN agua, que es lo " +
                 "primero que mira una autoridad en una bitácora de bienestar.");
   }
+  // ─── GOS-264 · LA MORTALIDAD DE LA PARADA ENTRA EN LA HISTORIA ──────────
+  //
+  // Este aviso decía «eso entra en la tasa de mortalidad del lote» Y NO
+  // ENTRABA: la tasa lee `animal_events` y acá solo se escribía
+  // `journey_welfare_log`. El mensaje prometía lo contrario de lo que pasaba,
+  // que es peor que no avisar: quien lo leía daba por registrado el dato.
+  //
+  // La etapa es VIAJE porque esto es, por definición, una parada de la
+  // bitácora de viaje. Las muertes de las otras etapas entran por
+  // `registrarEvento`, donde la etapa es obligatoria.
   if (Number(mortality) > 0) {
-    avisos.push(`Quedaron ${mortality} animal(es) muerto(s) registrados en esta ` +
-                `parada: eso entra en la tasa de mortalidad del lote.`);
+    const ev = registrarEvento({
+      lotId, eventKind: "MORTALIDAD", occurredAt: cuando, stage: "VIAJE",
+      headCount: Number(mortality), cause: `Parada de viaje: ${tipo}`,
+      reportedBy: recordedBy || null, userId,
+      sourceWelfareLogId: info.lastInsertRowid,
+    });
+    if (ev.ok) {
+      avisos.push(`Quedaron ${mortality} animal(es) muerto(s) registrados en ` +
+                  `esta parada, y entraron en la tasa de mortalidad del lote.`);
+    } else {
+      // La parada ya quedó guardada. Decir que la muerte NO entró en la tasa,
+      // y por qué, en vez de dejar que el número siga diciendo otra cosa.
+      avisos.push(`La parada quedó registrada con ${mortality} animal(es) ` +
+                  `muerto(s), pero NO entraron en la tasa de mortalidad: ` +
+                  `${ev.detail || ev.error}. Revise la cifra del lote.`);
+    }
   }
 
   return { ok: true, id: info.lastInsertRowid, lot_id: lotId,
@@ -847,6 +871,241 @@ function nextCode(prefix, table, column, organizationId = null) {
   return consecutivo.porPrefijoYAnio(prefix, table, column, 5, { organizationId });
 }
 
+// GOS-264 · `module.exports` vive AL FINAL del archivo, no en el medio.
+//
+// Estaba a 300 líneas del final y le agregué las cuatro entradas nuevas: las
+// constantes que exporta se declaran DESPUÉS, así que el módulo reventaba al
+// cargarse con «Cannot access 'EVENT_KINDS' before initialization». `node
+// --check` no lo ve, porque es sintaxis válida. Lo vi al cargar el módulo.
+
+// ═══ GOS-264 · LA HISTORIA DEL LOTE, Y LA TASA DE MORTALIDAD QUE DECÍA CERO ══
+//
+// EL DEFECTO, MEDIDO
+//
+// `mortalityRate` —arriba en este archivo— calcula la tasa leyendo
+// `animal_events` con `event_kind = 'MORTALIDAD'`, agrupada por etapa. Y
+// **ninguna ruta, ningún servicio y ninguna prueba escribía `animal_events`**:
+// cero INSERT en todo el repositorio.
+//
+// Mientras tanto la parada de bienestar SÍ registra muertes, en
+// `journey_welfare_log.mortality`. Son dos tablas distintas. Consecuencia:
+// alguien anota tres animales muertos en una parada, y
+// `GET /lots/:id/mortality` responde `deaths_total: 0`, `rate_pct: 0` y
+// «sobreviven todas». La propia función dice en su comentario que es «la cifra
+// con la que se mide a un exportador y con la que una autoridad sanitaria
+// decide si vuelve a autorizar una ruta», y reportaba cero con muertes
+// registradas en el sistema.
+//
+// Es la misma clase que la dedicación de nómina: un cálculo correcto sobre una
+// tabla que nadie puede llenar. Un cero que nadie puede cambiar es peor que no
+// tener la función, porque parece un dato.
+//
+// POR QUÉ NO SE ARREGLA HACIENDO QUE LA TASA LEA LA BITÁCORA DE VIAJE
+//
+// Porque un animal no solo muere en la carretera: muere en cuarentena, en el
+// puerto, y en el mar. Si la tasa leyera `journey_welfare_log`, las muertes de
+// las otras etapas quedarían fuera y el número seguiría mintiendo, nada más
+// que por menos. `animal_events` es la historia completa del lote; la parada
+// de viaje es UNA de sus fuentes.
+//
+// Y LA MUERTE NO SE PUEDE CONTAR DOS VECES
+//
+// Si la parada escribe su mortalidad en la historia y además alguien la
+// registra a mano, el mismo animal se cuenta dos veces y la tasa se infla. El
+// evento que nace de una parada queda atado a ella con `source_welfare_log_id`
+// ÚNICO: registrar la misma parada otra vez no agrega una muerte más.
+
+// Las etapas en que se cuenta la mortalidad. Lista cerrada, porque la tasa se
+// reporta POR ETAPA: una etapa escrita a mano —«viaje», «Viaje», «en ruta»—
+// parte el mismo número en tres filas y el total por etapa deja de sumar.
+//
+// NO INVENTO CUÁLES SON LAS ETAPAS DE GLV. Éstas son las que el sistema puede
+// defender: 'VIAJE' es la que ya usa el esquema por omisión y la que escribe la
+// parada de bienestar; las otras son las fases que el propio esquema nombra al
+// describir la tabla («entre la compra y el embarque»). Queda como pregunta
+// abierta con el valor por omisión a la vista.
+const EVENT_STAGES = ["ORIGEN", "CUARENTENA", "VIAJE", "PUERTO", "EMBARQUE", "DESTINO"];
+
+// Los hechos que se registran. `MORTALIDAD` es el único que hoy alimenta un
+// cálculo; los demás se guardan porque la historia del animal es el documento
+// con el que se reconstruye qué le pasó, y se LEEN en `eventosDelLote`.
+//
+// Que estén en lista cerrada es la misma razón que las etapas: `GROUP BY
+// event_kind` sobre texto libre no agrupa nada.
+const EVENT_KINDS = ["MORTALIDAD", "VACUNACION", "TRATAMIENTO", "PESAJE",
+                     "TRASLADO", "INSPECCION", "OTRO"];
+
+/**
+ * Registra un hecho del lote —o de un animal concreto del lote— en su
+ * historia. Devuelve `{ ok, id }` o `{ ok: false, error, detail }`.
+ */
+function registrarEvento({ lotId, eventKind, occurredAt, stage, headCount = 1,
+                           individualId = null, cause = null, reportedBy = null,
+                           notes = null, userId = null, sourceWelfareLogId = null } = {}) {
+  const lote = Number(lotId);
+  if (!Number.isInteger(lote) || lote <= 0) {
+    return { ok: false, error: "LOTE_REQUERIDO",
+             detail: "Un hecho sin lote no se puede atribuir a ningún animal." };
+  }
+
+  const kind = String(eventKind ?? "").trim().toUpperCase();
+  if (!EVENT_KINDS.includes(kind)) {
+    return { ok: false, error: "TIPO_DE_EVENTO_INVALIDO", raw: String(eventKind),
+             valid: EVENT_KINDS,
+             detail: "Un hecho con un tipo que el sistema no reconoce no entra " +
+                     "en ningún cálculo y queda invisible en la historia del lote." };
+  }
+
+  // La etapa NO tiene valor por omisión acá, aunque la columna lo tenga.
+  //
+  // El esquema trae `DEFAULT 'VIAJE'`, y aceptarlo en silencio significa que
+  // una muerte en cuarentena o en el puerto quedaría contada como muerte en
+  // carretera. La tasa se reporta por etapa justamente para separar eso: es la
+  // diferencia entre un problema de transporte y un problema de origen, y es
+  // lo que una autoridad mira para decidir si vuelve a autorizar la ruta.
+  // Quien registra el hecho sabe en qué etapa pasó; el sistema no.
+  const etapa = String(stage ?? "").trim().toUpperCase();
+  if (!EVENT_STAGES.includes(etapa)) {
+    return { ok: false, error: "ETAPA_REQUERIDA", raw: String(stage ?? ""),
+             valid: EVENT_STAGES,
+             detail: "La tasa de mortalidad se reporta POR ETAPA. Sin etapa, " +
+                     "una muerte en cuarentena se contaría como muerte en " +
+                     "carretera, que es la diferencia entre un problema de " +
+                     "origen y un problema de transporte." };
+  }
+
+  // Son CABEZAS: enteros, sin moneda que resuelva la ambigüedad. Misma guarda
+  // que la parada de bienestar, por el defecto de GOS-193.
+  if (cifras.numeroAmbiguo(headCount)) {
+    return { ok: false, error: "CANTIDAD_AMBIGUA", field: "head_count",
+             raw: String(headCount),
+             detail: `"${headCount}" se puede leer de dos maneras y son cabezas ` +
+                     `de ganado. Escríbalo sin separador de miles: 1200.` };
+  }
+  // GOS-264 · `leerCifra` devuelve `{ ok, value }`, no un número, y su segundo
+  // argumento es el NOMBRE DEL CAMPO, no las opciones. La primera versión de
+  // esto trataba el resultado como número y pasaba las opciones en el lugar
+  // del nombre: todo entero legítimo salía rechazado como «CANTIDAD_INVALIDA».
+  // Lo adiviné en vez de leer la firma, y lo delataron cinco pruebas.
+  const lectura = cifras.leerCifra(headCount, "head_count",
+                                   { requerido: true, minimo: 1 });
+  if (!lectura.ok) {
+    return { ok: false, error: "CANTIDAD_INVALIDA", field: "head_count",
+             raw: String(headCount), detail: lectura.detail };
+  }
+  const cabezas = lectura.value;
+  if (!Number.isInteger(cabezas) || cabezas < 1) {
+    return { ok: false, error: "CANTIDAD_INVALIDA", field: "head_count",
+             raw: String(headCount),
+             detail: "Las cabezas son un número entero de al menos 1: medio " +
+                     "animal no existe." };
+  }
+
+  const f = filtroDeUsuario(userId);
+  const lot = db.prepare(
+    `SELECT id, head_count FROM animal_lots WHERE id = ? AND ${f.sql}`)
+    .get(lote, ...f.params);
+  if (!lot) {
+    // 404 y no 403: decir «no tiene permiso» ya revela que el lote existe.
+    return { ok: false, error: "LOTE_NO_ENCONTRADO" };
+  }
+
+  // Un animal concreto, si se envía, tiene que ser DE ESTE LOTE. Si no, el
+  // hecho quedaría colgado del animal de otro embarque.
+  if (individualId !== null && individualId !== undefined && individualId !== "") {
+    // El alcance va DENTRO de esta consulta y no en la del lote de arriba. La
+    // detectora de aislamiento marcó la primera versión y tiene razón: el id
+    // viene de la petición, y una guarda que está unas líneas más arriba se
+    // borra en un refactor sin que nada avise. Es la convención del
+    // repositorio desde GOS-219, no un gusto.
+    const fInd = filtroDeUsuario(userId, "l");
+    const ind = db.prepare(
+      `SELECT i.id FROM animal_individuals i
+         JOIN animal_lots l ON l.id = i.lot_id
+        WHERE i.id = ? AND i.lot_id = ? AND ${fInd.sql}`)
+      .get(Number(individualId), lot.id, ...fInd.params);
+    if (!ind) {
+      return { ok: false, error: "ANIMAL_NO_ES_DE_ESTE_LOTE",
+               detail: "El animal indicado no pertenece a este lote." };
+    }
+  }
+
+  // No se puede perder más ganado del que se embarcó. No es una regla de
+  // negocio: es aritmética del propio lote, y una tasa de mortalidad mayor al
+  // 100 % no se puede presentar ante nadie.
+  if (kind === "MORTALIDAD") {
+    const yaMuertas = db.prepare(
+      `SELECT COALESCE(SUM(head_count),0) n FROM animal_events
+        WHERE lot_id = ? AND event_kind = 'MORTALIDAD'`).get(lot.id).n;
+    if (lot.head_count > 0 && yaMuertas + cabezas > lot.head_count) {
+      return { ok: false, error: "MORTALIDAD_SUPERA_EL_LOTE",
+               embarcadas: lot.head_count, ya_registradas: yaMuertas,
+               intento: cabezas,
+               detail: `El lote embarcó ${lot.head_count} cabezas y ya hay ` +
+                       `${yaMuertas} muertes registradas. ${cabezas} más daría ` +
+                       `una mortalidad mayor que el lote.` };
+    }
+  }
+
+  // La hora la manda quien registra: un hecho se anota después de que pasó, y
+  // la hora del servidor diría la del registro. Sin ella, la del servicio de
+  // fechas y NO `new Date()`, que es UTC.
+  const cuando = String(occurredAt ?? "").trim() || `${fecha.hoy()} 00:00:00`;
+
+  try {
+    // `INSERT … SELECT` para que el alcance no dependa de que la consulta de
+    // arriba siga estando cerca: convención del repositorio desde GOS-193.
+    const fi = filtroDeUsuario(userId, "l");
+    const info = db.prepare(`INSERT INTO animal_events
+        (lot_id, individual_id, event_kind, occurred_at, stage, head_count,
+         cause, reported_by, notes, source_welfare_log_id)
+      SELECT l.id, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        FROM animal_lots l WHERE l.id = ? AND ${fi.sql}`)
+      .run(individualId ? Number(individualId) : null, kind, cuando, etapa,
+           cabezas, cause ?? null, reportedBy ?? null, notes ?? null,
+           sourceWelfareLogId ?? null, lote, ...fi.params);
+    if (info.changes === 0) return { ok: false, error: "LOTE_NO_ENCONTRADO" };
+    return { ok: true, id: info.lastInsertRowid, lot_id: lot.id,
+             event_kind: kind, stage: etapa, head_count: cabezas };
+  } catch (e) {
+    // El índice único de la parada de origen: la misma parada no agrega una
+    // segunda muerte. No es un error del usuario, es idempotencia.
+    if (/UNIQUE constraint failed: animal_events.source_welfare_log_id/.test(String(e.message))) {
+      const ya = db.prepare(
+        "SELECT id FROM animal_events WHERE source_welfare_log_id = ?")
+        .get(sourceWelfareLogId);
+      return { ok: true, id: ya?.id, duplicado_de_parada: true };
+    }
+    throw e;
+  }
+}
+
+/** La historia del lote, del hecho más reciente al más antiguo. */
+function eventosDelLote(lotId, userId = null) {
+  const f = filtroDeUsuario(userId);
+  const lot = db.prepare(
+    `SELECT id, head_count FROM animal_lots WHERE id = ? AND ${f.sql}`)
+    .get(Number(lotId), ...f.params);
+  if (!lot) return null;
+
+  const eventos = db.prepare(`SELECT e.*, i.tag_number, i.tag_kind
+      FROM animal_events e
+      LEFT JOIN animal_individuals i ON i.id = e.individual_id
+     WHERE e.lot_id = ?
+     ORDER BY e.occurred_at DESC, e.id DESC LIMIT 500`).all(lot.id);
+
+  return {
+    lot_id: lot.id,
+    head_shipped: lot.head_count,
+    events: eventos,
+    // Para que la pantalla no tenga que sumar a mano lo que el servidor ya
+    // sabe, y no quede una cuarta copia de la aritmética.
+    por_tipo: eventos.reduce((a, e) => {
+      a[e.event_kind] = (a[e.event_kind] || 0) + (e.head_count || 0); return a;
+    }, {}),
+  };
+}
+
 module.exports = {
   UNFIT_REASONS, READINESS_ITEMS, STOP_KINDS,
   profileFor, densityRule, vehicleCapacity, checkStocking,
@@ -854,4 +1113,5 @@ module.exports = {
   routeRequirements, mortalityRate, nextCode, round,
   registrarVehiculo, vehiculos, registrarAlistamiento, alistamientos,
   registrarParada, bitacoraDeViaje,
+  EVENT_KINDS, EVENT_STAGES, registrarEvento, eventosDelLote,
 };

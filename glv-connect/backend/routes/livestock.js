@@ -355,4 +355,35 @@ router.get("/lots/:id/mortality", requirePerm(M, "VER"), guard((req, res) => {
   send(res, ah.mortalityRate(Number(req.params.id), req.user?.id));
 }));
 
+// ─── GOS-264 · La historia del lote ──────────────────────────────────────────
+//
+// `animal_events` existía con sus columnas y su índice, `mortalityRate` la
+// leía, y NINGUNA ruta la escribía: la tasa de mortalidad respondía cero
+// siempre, con muertes registradas en las paradas de viaje. Estas dos rutas
+// son el camino que faltaba.
+router.get("/lots/:id/events", requirePerm(M, "VER"), guard((req, res) => {
+  send(res, ah.eventosDelLote(Number(req.params.id), req.user?.id));
+}));
+
+router.post("/lots/:id/events", requirePerm(M, "CREAR"), guard((req, res) => {
+  const b = req.body || {};
+  const r = ah.registrarEvento({
+    lotId: Number(req.params.id), eventKind: b.event_kind,
+    occurredAt: b.occurred_at, stage: b.stage, headCount: b.head_count ?? 1,
+    individualId: b.individual_id ?? null, cause: b.cause,
+    reportedBy: b.reported_by || req.user?.name || null, notes: b.notes,
+    userId: req.user?.id });
+  if (r.ok) audit(req, "EVENTO_DE_LOTE_REGISTRADO", "animal_events", r.id,
+                  { lote: r.lot_id, tipo: r.event_kind, etapa: r.stage,
+                    cabezas: r.head_count });
+  send(res, r);
+}));
+
+// Las dos listas cerradas van del servidor a la pantalla, para que la pantalla
+// no cargue una tercera copia que se desfase. Misma decisión que los tipos de
+// buque en GOS-246 y las claves de prueba sanitaria en GOS-226.
+router.get("/event-catalogs", requirePerm(M, "VER"), guard((_req, res) => {
+  res.json({ ok: true, event_kinds: ah.EVENT_KINDS, stages: ah.EVENT_STAGES });
+}));
+
 module.exports = router;

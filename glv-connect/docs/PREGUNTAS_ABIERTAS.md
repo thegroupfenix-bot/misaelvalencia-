@@ -16,7 +16,7 @@ historia: muestran qué se preguntó y en qué orden.
 
 ---
 
-## LAS 28 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
+## LAS 30 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
 
 **Actualizado: 2026-12-11.** El dueño pidió la lista numerada de corrido para
 contestar una por una. **Estos números son los que valen**: P1 a P34. Los códigos
@@ -125,6 +125,19 @@ que el sistema ya tenía; está nombrada con prueba, así que se cambia en una
 línea el día que usted diga.
 
 ---
+
+**P35.** ¿Cuáles son **las etapas del viaje del ganado** en GLV? Hoy el sistema
+usa seis —ORIGEN, CUARENTENA, VIAJE, PUERTO, EMBARQUE, DESTINO— y la tasa de
+mortalidad se reporta por etapa. *Si sus etapas son otras o son menos, dígalo:
+una etapa que no corresponde a su proceso pone la muerte en la fase equivocada,
+y esa es la cifra con la que una autoridad decide si vuelve a autorizar la ruta.*
+
+**P36.** ¿Cómo se **identifica cada animal**: chapeta con número, bolo ruminal,
+tatuaje? ¿La numeración es del ICA o propia de GLV? *Hoy la columna del esquema
+trae `CARAVANA` por omisión, o sea que un animal registrado sin decir cómo se
+identifica queda marcado como si llevara caravana. Mientras no me lo diga, el
+registro individual de animales no se construye: el expediente diría algo que
+nadie afirmó.*
 
 ## AVISO URGENTE, NO PREGUNTA · El respaldo estaba roto y el volumen sigue sin montar
 

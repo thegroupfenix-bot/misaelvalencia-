@@ -180,6 +180,25 @@ module.exports = function animalHealthSchema(db, safeAlter) {
     CREATE INDEX IF NOT EXISTS idx_aev_lot         ON animal_events(lot_id);
   `);
 
+  // ─── GOS-264 · De dónde salió la muerte ───────────────────────────────────
+  //
+  // La mortalidad que se anota en una parada de bienestar tiene que entrar en
+  // la historia del lote, porque es ahí donde la tasa la lee. Pero si además
+  // alguien la registra a mano, el mismo animal se cuenta dos veces y la tasa
+  // se infla. Esta columna ata el evento a su parada, y el índice ÚNICO —
+  // parcial, porque los eventos registrados a mano no tienen parada de origen—
+  // hace que registrar la misma parada otra vez no agregue una muerte más.
+  //
+  // Va DESPUÉS del CREATE, que es la trampa de orden de GOS-262.
+  safeAlter("ALTER TABLE animal_events ADD COLUMN source_welfare_log_id INTEGER REFERENCES journey_welfare_log(id)");
+  (db.safeIndex || ((sql) => db.exec(sql)))(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_aev_parada
+       ON animal_events(source_welfare_log_id)
+     WHERE source_welfare_log_id IS NOT NULL`);
+
+  db.exec(`
+  `);
+
   // Perfil regulatorio por país. La base es el reglamento europeo, que es el
   // más completo, y cada país agrega o reemplaza lo suyo. Ninguna cifra vive
   // en el código: todas aquí, con su vigencia y su fuente, porque cambian.
