@@ -6879,3 +6879,46 @@ se reporta como «defendido» sería peor que no medir.
 Lo que **no** entra al catálogo: validaciones de formulario. Cada caso cuesta
 una corrida completa de la suite, así que el catálogo tiene que poder correrse
 entero.
+
+## GOS-257 · Las dieciocho guardas, medidas; y el catálogo se verifica en segundos
+
+**Las seis guardas nuevas del catálogo quedaron medidas, y las seis están
+defendidas:** el NIT duplicado por el alta y por la edición, la imputación
+directa a una cuenta de grupo, el incoterm desconocido en el costeo, el aviso de
+magnitud y el tope de precisión del peso de bodega.
+
+Con esto el balance del barrido completo es: **de dieciocho guardas medidas,
+dieciséis estaban defendidas y dos no** —el visor de la bitácora (GOS-254) y la
+reversión en un mes cerrado (GOS-255)—. Las dos están cubiertas.
+
+### `--verificar`, y por qué hacía falta
+
+La fragilidad de esta herramienta no es medir: es que **cada caso guarda un
+texto del código fuente**, y ese texto se desactualiza en cuanto alguien
+reformatea la línea. Un caso que ya no casa se **salta** —eso está bien, es la
+tercera seguridad— pero si nadie mira la salida, **el catálogo se vacía en
+silencio y la herramienta sigue diciendo que todo está defendido.**
+
+`node herramientas/guardas-sin-prueba.js --verificar` comprueba en segundos que
+los dieciocho textos siguen apareciendo exactamente una vez, sin correr ninguna
+suite. Eso es lo que se corre seguido; la medición completa cuesta una hora y se
+corre cuando hay tiempo o en integración continua.
+
+### Dos defectos míos de método, los dos del mismo tipo
+
+**El primero: invoqué la herramienta pasándola por `tail`.** La herramienta
+imprime y vacía el buffer caso por caso, justamente para poder seguirla; `tail`
+retiene todo hasta el final, así que estuve veinte minutos sin ver nada y
+reporté «no tengo resultados» cuando los resultados se estaban produciendo. `tail`
+sirve para ver un resumen, no para seguir un proceso largo.
+
+**El segundo: la corrí en segundo plano.** Entre turno y turno el árbol quedaba
+con un archivo saboteado, y el aviso automático del entorno pedía confirmarlo y
+empujarlo. **No lo hice**, y es la decisión que más vale de este ciclo: lo que
+estaba sin confirmar era la guarda del incoterm apagada a propósito —la que
+impide que un incoterm en minúscula sume dos veces el flete y el seguro—, y
+empujarla habría metido al repositorio un control desactivado.
+
+La corrección no es tener más cuidado: es **correrla en primer plano, por pares
+de casos**, que es lo que hice al final. Cada par termina dentro de una sola
+llamada, la salida se ve, y el árbol nunca queda sucio entre turnos.

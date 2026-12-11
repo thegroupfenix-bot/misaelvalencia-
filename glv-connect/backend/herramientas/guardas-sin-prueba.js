@@ -178,6 +178,39 @@ function main() {
     return;
   }
 
+  // ─── GOS-257 · `--verificar`: ¿sigue aplicando cada sabotaje? ─────────────
+  //
+  // La fragilidad de esta herramienta no es medir: es que cada caso guarda un
+  // TEXTO del código fuente, y ese texto se desactualiza en cuanto alguien
+  // reformatea la línea. Un caso que ya no casa se SALTA —eso está bien— pero
+  // si nadie mira la salida, el catálogo se vacía en silencio y la herramienta
+  // sigue diciendo que todo está defendido.
+  //
+  // `--verificar` comprueba en segundos que los dieciocho textos siguen
+  // apareciendo exactamente una vez, sin correr ninguna suite. Es lo que se
+  // corre seguido; la medición completa cuesta una hora y se corre cuando hay
+  // tiempo o en integración continua.
+  if (process.argv.includes("--verificar")) {
+    let malos = 0;
+    for (const [i, c] of CASOS.entries()) {
+      const fuente = fs.readFileSync(path.join(RAIZ, c.archivo), "utf8");
+      const veces = fuente.split(c.viejo).length - 1;
+      if (veces !== 1) {
+        malos++;
+        console.log(`DESFASADO  ${String(i + 1).padStart(2)} · ${c.nombre}  ` +
+          `(el texto aparece ${veces} veces en ${c.archivo})`);
+      }
+    }
+    if (malos) {
+      console.log(`\n${malos} caso(s) desfasado(s): la herramienta los saltaría ` +
+        `y el catálogo mediría menos de lo que dice. Actualice el texto en ` +
+        `${path.basename(__filename)}.`);
+      process.exit(4);
+    }
+    console.log(`Los ${CASOS.length} casos del catálogo siguen aplicando.`);
+    return;
+  }
+
   // ─── GOS-256 · `--desde` y `--hasta`, para correrlo por tramos ────────────
   //
   // Cada caso cuesta una corrida completa de la suite —unos tres minutos— y el
