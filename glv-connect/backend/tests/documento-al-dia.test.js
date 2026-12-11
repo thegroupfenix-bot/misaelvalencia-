@@ -125,6 +125,10 @@ const SONDAS = [
     existe: () => /NO_CUADRA/.test(leer("services/accounting.js")) },
   { fila: "Conciliación bancaria",
     existe: () => fs.existsSync(path.join(RAIZ, "services", "bankReconciliation.js")) },
+  { fila: "Estados financieros",
+    // No basta el archivo: se exige la comprobación de la ecuación contable,
+    // que es lo que separa un estado financiero de una suma de columnas.
+    existe: () => /NO BALANCEA/.test(leer("services/financialStatements.js")) },
 ];
 
 // ─── GOS-122 · LA TABLA DEL ORDEN DE CONSTRUCCIÓN, TAMBIÉN VIGILADA ────────
