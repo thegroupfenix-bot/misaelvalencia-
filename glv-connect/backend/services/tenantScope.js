@@ -35,6 +35,18 @@ const fecha = require("../utils/fechaLocal");
 // columna Y sus consultas la filtran, nunca antes: agregarla antes haría que
 // el detector la declare cubierta sin estarlo.
 const ORG_SCOPED = new Set([
+  // ─── GOS-232 · `documents` tampoco entra todavía, y también está medido ───
+  //
+  // La fuga se cerró y está defendida por `tests/documentos-no-cruzan-empresa.
+  // test.js`, que da 6 afirmaciones rojas si se le quita el filtro. La tabla
+  // ganó columna de empresa, se estampa al crear, y las filas viejas quedaron
+  // atribuidas por su operación o por su agente.
+  //
+  // Registrarla acá marca **12 consultas más**: 6 en comercial, 2 en
+  // operaciones, 2 en finanzas y 2 en documentos. Son pocas y van en el ciclo
+  // siguiente; lo que no se hace es meterlas de prisa al final de un ciclo
+  // largo, porque comercial es el área de cotizaciones y proformas.
+  //
   // ─── GOS-228 · `operations` NO entra todavía, Y ESTÁ MEDIDO ───────────────
   //
   // La fuga se cerró: la lista, el detalle y el cambio de estado ahora filtran

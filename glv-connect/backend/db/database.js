@@ -281,6 +281,8 @@ safeAlter("ALTER TABLE documents ADD COLUMN deleted_by TEXT");
 // y el primero se cree.
 safeAlter("ALTER TABLE documents ADD COLUMN currency TEXT");
 
+
+
 // operations extras
 safeAlter("ALTER TABLE operations ADD COLUMN counterpart_name TEXT");
 safeAlter("ALTER TABLE operations ADD COLUMN product_name TEXT");
@@ -4437,5 +4439,85 @@ safeAlter("ALTER TABLE modules ADD COLUMN route_path TEXT");
     try { sincronizar.run(t); } catch (e) {
       console.error(`[DB] no se pudo reconciliar la serie de ${t}: ${e.message}`);
     }
+  }
+}
+
+// ─── GOS-232 · LA EMPRESA DEL DOCUMENTO COMERCIAL ───────────────────────────
+//
+// `documents` NO TENÍA columna de empresa. No era «la columna existe y nadie la
+// filtra» —el caso de `operations`—: era que no había con qué filtrar, así que
+// cualquier director de cualquier empresa del grupo abría el documento de otra
+// por su número, con su cliente, su destino y su valor total.
+//
+// VA AL FINAL DEL ARCHIVO, Y LA SEGUNDA VEZ QUE LO APRENDO
+//
+// Mi primera versión puso esto junto al ALTER de la columna, que corre ANTES de
+// que `operations` reciba la suya, así que falló con «no such column:
+// o.organization_id». Es el MISMO error de orden que cometí dos ciclos atrás
+// con la reconciliación de la serie de documentos, y que ya estaba escrito ahí
+// mismo: una migración que depende de otra tiene que correr después.
+//
+// Y LA COLUMNA TAMBIÉN SE AGREGA ACÁ, por lo mismo: su llave foránea apunta a
+// `organizations`, que se crea en el esquema de tenencia más abajo. Arriba,
+// `safeAlter` se tragaba el fallo en silencio —para eso existe, para el «ya
+// existe esa columna»— y la migración no ocurría sin que nada lo dijera. Acá el
+// ALTER se hace a la vista y un fallo que NO sea «columna duplicada» se reporta.
+//
+// LA ATRIBUCIÓN DE LO VIEJO, EN DOS PASOS Y SIN ADIVINAR
+//
+//   1. Por su OPERACIÓN, cuando la tiene: la operación ya sabe de qué empresa
+//      es, así que es el dato más fuerte.
+//   2. Si no, por el AGENTE que lo creó: una persona pertenece a una empresa,
+//      así que esto es una derivación del dato y no una suposición.
+//
+// Medí la base de esta sesión antes de decidir: 4 documentos y NINGUNO con
+// operación, así que el paso 1 solo no alcanzaba y el paso 2 es el que hace el
+// trabajo. En el servidor del grupo la proporción puede ser otra, y por eso van
+// los dos.
+//
+// LO QUE NO SE HACE: ESCONDER LO QUE NO SE PUDO ATRIBUIR
+//
+// Un filtro estricto haría desaparecer de todas las listas las filas que
+// queden en nulo, y eso rompe lo que funciona: alguien buscaría un documento
+// que existe y concluiría que se perdió. Se quedan visibles, MARCADAS, y se
+// cuentan en el arranque. Así el hueco se ve y solo puede encoger — las filas
+// nuevas nacen con su empresa, así que no puede crecer.
+
+{
+  try {
+    db.exec("ALTER TABLE documents ADD COLUMN organization_id INTEGER REFERENCES organizations(id)");
+  } catch (e) {
+    if (!/duplicate column/i.test(e.message)) {
+      console.error(`[DB] GOS-232 · no se pudo agregar la columna de empresa a ` +
+                    `documents: ${e.message}`);
+    }
+  }
+  try {
+    const porOperacion = db.prepare(`UPDATE documents SET organization_id = (
+        SELECT o.organization_id FROM operations o WHERE o.id = documents.operation_id)
+      WHERE organization_id IS NULL AND operation_id IS NOT NULL
+        AND (SELECT o.organization_id FROM operations o
+              WHERE o.id = documents.operation_id) IS NOT NULL`).run().changes;
+
+    const porAgente = db.prepare(`UPDATE documents SET organization_id = (
+        SELECT u.organization_id FROM users u WHERE u.username = documents.agent)
+      WHERE organization_id IS NULL AND agent IS NOT NULL
+        AND (SELECT u.organization_id FROM users u
+              WHERE u.username = documents.agent) IS NOT NULL`).run().changes;
+
+    const sinAtribuir = db.prepare(
+      "SELECT COUNT(*) AS c FROM documents WHERE organization_id IS NULL").get().c;
+
+    if (porOperacion || porAgente) {
+      console.log(`[DB] GOS-232 · documentos atribuidos: ${porOperacion} por su ` +
+                  `operación, ${porAgente} por su agente.`);
+    }
+    if (sinAtribuir > 0) {
+      console.warn(`[DB] GOS-232 · quedan ${sinAtribuir} documento(s) SIN empresa. ` +
+        `NO se esconden —seguirían invisibles para todos— y aparecen marcados ` +
+        `en la lista. Asígneles agente o operación para cerrarlos.`);
+    }
+  } catch (e) {
+    console.error(`[DB] GOS-232 · no se pudo atribuir documentos: ${e.message}`);
   }
 }

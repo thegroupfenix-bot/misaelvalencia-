@@ -5529,3 +5529,66 @@ de desliz que vengo contando, y acá tuvo un lado útil: me hizo ver que el rech
 no nombraba lo válido.
 
 **3.943 pruebas, 0 fallas** en las tres zonas.
+
+---
+
+## GOS-232 · El documento comercial no cruza de empresa
+
+La fuga estaba **confirmada antes de arreglarla**: una versión anterior de la
+prueba corrió contra el código sin tocar y dio **seis afirmaciones rojas**.
+
+### El problema era más profundo que en operaciones
+
+`documents` **no tenía columna de empresa**. No era «la columna existe y nadie la
+filtra» —el caso de `operations`—: **no había con qué filtrar**. Y `canAccessDoc`
+devolvía «sí» a todo rol de nivel 70 o más sin mirar la empresa: **el rango no es
+la frontera**, otra vez.
+
+Con eso, cualquier director de cualquier empresa del grupo abría el documento de
+otra por su número —cliente, destino, valor total—, le cambiaba el estado y lo
+eliminaba. Las dos escrituras también estaban abiertas, y la prueba no se
+conforma con el código de error: comprueba que **el estado no cambió** y que el
+documento **no quedó marcado como eliminado**.
+
+### Cómo se atribuyó lo viejo, sin adivinar
+
+Dos pasos: por su **operación** cuando la tiene —la operación ya sabe de qué
+empresa es—, y si no, por el **agente que lo creó**, porque una persona pertenece
+a una empresa y eso es una derivación del dato, no una suposición.
+
+Medí la base antes de decidir: **4 documentos y ninguno con operación**, así que
+el paso del agente es el que hace el trabajo. En el servidor del grupo la
+proporción puede ser otra, y por eso van los dos pasos.
+
+### Y lo que no se pudo atribuir NO SE ESCONDE
+
+Un filtro estricto haría desaparecer esas filas de todas las listas, y eso rompe
+lo que funciona: alguien buscaría un documento que existe y concluiría que **se
+perdió**. Se ven, vienen **marcadas** y se cuentan en el arranque. Las filas
+nuevas nacen con su empresa, así que el hueco **solo puede encoger**.
+
+### Mi defecto, y es el mismo de hace dos ciclos
+
+**Puse la migración antes de sus dependencias, otra vez.** La atribución quedó
+junto al `ALTER` de la columna, que corre **antes** de que `operations` reciba la
+suya y antes de que exista `organizations`, así que falló con «no such column» y
+con «no such table». Es **el mismo error de orden** que cometí en GOS-229 con la
+reconciliación de la serie, y que ya estaba escrito en ese mismo archivo.
+
+Y una agravante que conviene registrar: el `ALTER` lo había puesto con
+`safeAlter`, que **se traga el fallo en silencio** —para eso existe, para el «ya
+existe esa columna»—, así que la migración no ocurría **sin que nada lo dijera**.
+Ahora ese `ALTER` está a la vista y un fallo que no sea «columna duplicada» se
+reporta.
+
+**Medición en las dos direcciones:** anulé el filtro y seis afirmaciones se
+pusieron rojas.
+
+### Lo que queda, medido
+
+Registrar `documents` en la detectora marca **12 consultas más**: 6 en comercial,
+2 en operaciones, 2 en finanzas y 2 en documentos. Son pocas y van en el ciclo
+siguiente — lo que no se hace es meterlas de prisa al final de un ciclo largo,
+porque comercial es el área de cotizaciones y proformas.
+
+**3.953 pruebas, 0 fallas** en las tres zonas.
