@@ -35,6 +35,19 @@ const fecha = require("../utils/fechaLocal");
 // columna Y sus consultas la filtran, nunca antes: agregarla antes haría que
 // el detector la declare cubierta sin estarlo.
 const ORG_SCOPED = new Set([
+  // ─── GOS-241 · Retenciones, conceptos, certificados y órdenes de servicio ─
+  //
+  // Las cuatro se midieron y **ya filtraban bien**: el módulo de retenciones se
+  // construyó con alcance desde su primer día, y la prueba de conducta lo
+  // confirma —la empresa B no ve ni toca la retención de A, que es la plata que
+  // GLV responde ante la DIAN si no la practica—. Entran al registro para que
+  // una consulta nueva no pueda abrirlas.
+  //
+  // `rt_certificate_lines` NO entra, y no es deuda: es una tabla de UNIÓN entre
+  // la retención y su certificado, sin columna propia. Sus tres consultas
+  // derivan el alcance del padre, que sí está acotado. Registrarla pediría un
+  // filtro por una columna que no existe.
+  "rt_withholdings", "rt_concepts", "rt_certificates", "svc_orders",
   // ─── GOS-237 · LAS CUATRO TABLAS QUEDAN REGISTRADAS ──────────────────────
   //
   // Cierra la cadena que arrancó en GOS-228: `operations` → `documents` →

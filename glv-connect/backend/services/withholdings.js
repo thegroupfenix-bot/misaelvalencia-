@@ -429,11 +429,18 @@ function obtenerCertificado(id, alcance = {}) {
     .get(id, alcance.crossOrg ? 1 : 0, alcance.organizationId ?? null);
   if (!cert) return null;
 
+  // GOS-241 · El filtro va ACÁ y no se apoya en que el certificado se leyó
+  // acotado tres líneas arriba: la guarda vecina se borra en un refactor. Lo
+  // pidió la detectora, y acá importa —una línea de certificado dice qué
+  // retención se le practicó a quién y por cuánto—.
   const lineas = db.prepare(`SELECT l.*, w.concept_code, w.doc_date, w.source_kind,
         w.source_number, w.annulled_at AS retencion_anulada
       FROM rt_certificate_lines l
       JOIN rt_withholdings w ON w.id = l.withholding_id
-     WHERE l.certificate_id = ? ORDER BY w.doc_date, w.id`).all(id);
+     WHERE l.certificate_id = ?
+       AND (? = 1 OR w.organization_id IS ?)
+     ORDER BY w.doc_date, w.id`)
+    .all(id, alcance.crossOrg ? 1 : 0, alcance.organizationId ?? null);
 
   const anuladas = lineas.filter(l => l.retencion_anulada);
   const recalculada = huellaDe(cert, lineas);

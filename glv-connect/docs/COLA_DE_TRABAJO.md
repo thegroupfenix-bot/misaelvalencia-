@@ -5950,3 +5950,63 @@ hizo en operaciones, documentos y tareas — y va en su ciclo, no de prisa al fi
 de uno largo.
 
 **3.980 pruebas, 0 fallas** en las tres zonas.
+
+---
+
+## GOS-241 · Retenciones y órdenes de servicio: cuatro tablas que YA estaban bien
+
+Este ciclo salió distinto a los seis anteriores, y conviene decirlo porque
+cambia lo que el dueño debe concluir del resto.
+
+Medí cuatro tablas de la lista —retenciones practicadas, conceptos de retención,
+certificados y órdenes de servicio— y **ya filtraban bien**. No había fuga de
+conducta: esos dos módulos se construyeron **con alcance por empresa desde su
+primer día**.
+
+Eso importa porque el trabajo de los ciclos anteriores podía dar la impresión de
+que el sistema entero estaba abierto, y **no es así**: lo que estaba abierto eran
+los **módulos viejos**, los que nacieron antes de que existiera la frontera por
+empresa. Los nuevos la traen.
+
+Las cuatro **entran al registro**, para que una consulta nueva no pueda abrirlas.
+
+### Lo que sí se corrigió: siete guardas vecinas
+
+**Seis escrituras de estado de una orden de servicio** —enviar a aprobación,
+aprobar, rechazar, aceptar la prestación, anular y editar— usaban el número que
+la lectura acotada de unas líneas arriba había comprobado. Funcionaba, y la
+detectora las marcó con razón: **una guarda vecina se borra en un refactor sin
+que nada avise**, y una orden de servicio es un compromiso de pago. Cada una
+deriva ahora su propio filtro.
+
+Y **una lectura de líneas de certificado** hacía lo mismo. Una línea de
+certificado dice **qué retención se le practicó a quién y por cuánto**.
+
+### Y una tabla que NO entra, y no es deuda
+
+`rt_certificate_lines` es una tabla de **unión** entre la retención y su
+certificado: no tiene columna propia y su alcance viene del padre. Registrarla
+pediría filtrar por una columna que no existe. Queda escrito para que nadie la
+cuente como pendiente.
+
+### La prueba existe para que «ya estaban bien» no sea una lectura del código
+
+Cuatro afirmaciones de conducta: la retención ajena no aparece en la lista, la
+orden ajena no se abre, **la empresa B no puede anular la orden de A** —y se
+comprueba que el estado no cambió— y cada empresa sigue viendo lo suyo. Medidas
+en los dos sentidos: al quitar el filtro del lector de órdenes, dos se pusieron
+rojas.
+
+### Mi defecto
+
+**Novena vez en la sesión que escribo nombres de memoria**, y otra vez en
+racimo: inventé `subject_kind`, `base_minor`, `amount_minor`, `order_number`,
+`description` y la función `obtener` —que se llama `una`—. Seis nombres en una
+sola prueba.
+
+El esquema y los exports me corrigieron antes de que la prueba afirmara nada, que
+es lo barato. Lo que no es barato es que **sigo escribiendo primero y leyendo
+después**, y ya conté el precio: en una tabla sin restricciones el valor
+inventado se guarda.
+
+**3.984 pruebas, 0 fallas** en las tres zonas.

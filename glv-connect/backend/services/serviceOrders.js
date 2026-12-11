@@ -279,10 +279,11 @@ function enviarAAprobacion(id, user) {
              authorities: sol.authorities, scope: alcanceSolicitud };
   }
 
+  const fo = filtroDeOrden(user);
   db.prepare(`UPDATE svc_orders
      SET status = 'EN_APROBACION', authorization_request_id = ?,
-         updated_at = ? WHERE id = ?`)
-    .run(sol.id, fecha.ahora(), orden.id);
+         updated_at = ? WHERE id = ? AND ${fo.sql}`)
+    .run(sol.id, fecha.ahora(), orden.id, ...fo.params);
 
   return { ok: true, id: orden.id, order_code: orden.order_code,
            status: "EN_APROBACION", authorization_request_id: sol.id,
@@ -326,17 +327,20 @@ function registrarAprobacion(id, user) {
   }
 
   if (sol.status === "APROBADA") {
+    const fa = filtroDeOrden(user);
     db.prepare(`UPDATE svc_orders
        SET status = 'APROBADA', approved_by = ?, approved_at = ?, updated_at = ?
-     WHERE id = ?`).run(user?.id ?? null, fecha.ahora(), fecha.ahora(), orden.id);
+     WHERE id = ? AND ${fa.sql}`)
+      .run(user?.id ?? null, fecha.ahora(), fecha.ahora(), orden.id, ...fa.params);
     return { ok: true, id: orden.id, status: "APROBADA",
              aviso: "Aprobada. Desde ahora compromete a la empresa por " +
                     `${M.toDecimal(M.fromMinor(orden.total_minor, orden.currency))} ` +
                     `${orden.currency}.` };
   }
   if (["RECHAZADA", "VENCIDA", "ANULADA"].includes(sol.status)) {
+    const fr = filtroDeOrden(user);
     db.prepare(`UPDATE svc_orders SET status = 'RECHAZADA', updated_at = ?
-     WHERE id = ?`).run(fecha.ahora(), orden.id);
+     WHERE id = ? AND ${fr.sql}`).run(fecha.ahora(), orden.id, ...fr.params);
     return { ok: true, id: orden.id, status: "RECHAZADA",
              motivo_autorizacion: sol.status,
              aviso: `La autorización quedó ${sol.status}. La orden vuelve a ` +
@@ -425,12 +429,13 @@ function aceptar(id, datos, user) {
     }
   }
 
+  const fp = filtroDeOrden(user);
   db.prepare(`UPDATE svc_orders
      SET status = 'PRESTADA', accepted_by = ?, accepted_at = ?,
          acceptance_note = ?, actual_quantity = ?, actual_total_minor = ?,
-         updated_at = ? WHERE id = ?`)
+         updated_at = ? WHERE id = ? AND ${fp.sql}`)
     .run(user?.id ?? null, fecha.ahora(), nota, realCantidad, realTotal,
-         fecha.ahora(), orden.id);
+         fecha.ahora(), orden.id, ...fp.params);
 
   const salida = { ok: true, id: orden.id, status: "PRESTADA",
     total_autorizado: M.toDecimal(M.fromMinor(orden.total_minor, orden.currency)),
@@ -459,10 +464,11 @@ function anular(id, datos, user) {
                      "puede estar esperando." };
   }
 
+  const fn = filtroDeOrden(user);
   db.prepare(`UPDATE svc_orders
      SET status = 'ANULADA', cancelled_at = ?, cancelled_by = ?,
-         cancellation_reason = ?, updated_at = ? WHERE id = ?`)
-    .run(fecha.ahora(), user?.id ?? null, motivo, fecha.ahora(), orden.id);
+         cancellation_reason = ?, updated_at = ? WHERE id = ? AND ${fn.sql}`)
+    .run(fecha.ahora(), user?.id ?? null, motivo, fecha.ahora(), orden.id, ...fn.params);
 
   return { ok: true, id: orden.id, status: "ANULADA",
     aviso: orden.status === "PRESTADA"
@@ -542,8 +548,10 @@ function editar(id, datos, user) {
   }
 
   const sets = Object.keys(cambios).map(k => `${k} = ?`).join(", ");
-  db.prepare(`UPDATE svc_orders SET ${sets}, updated_at = ? WHERE id = ?`)
-    .run(...Object.values(cambios), fecha.ahora(), orden.id);
+  const fe = filtroDeOrden(user);
+  db.prepare(`UPDATE svc_orders SET ${sets}, updated_at = ?
+     WHERE id = ? AND ${fe.sql}`)
+    .run(...Object.values(cambios), fecha.ahora(), orden.id, ...fe.params);
 
   return { ok: true, id: orden.id, cambios: Object.keys(cambios),
            ...(cambios.total_minor !== undefined ? {
@@ -556,6 +564,21 @@ function editar(id, datos, user) {
 
 // La orden, acotada por organización. En una función porque la usan seis
 // caminos y escribir el filtro seis veces es cómo se olvida en el séptimo.
+// ─── GOS-241 · CADA ESCRITURA DERIVA SU PROPIO FILTRO ───────────────────────
+//
+// Las seis escrituras de estado de una orden de servicio usaban el número que
+// `propia()` ya había leído acotado. Funcionaba, y la detectora las marcó con
+// razón: es «se salva por el vecindario», y la guarda vecina se borra en un
+// refactor sin que nada avise. Una orden de servicio es un compromiso de pago,
+// así que el UPDATE que la aprueba o la anula no debería depender de que la
+// lectura de arriba siga estando.
+function filtroDeOrden(user) {
+  const f = tenant.filterFor(user);
+  return f.ok
+    ? { sql: f.sql || "1=1", params: f.args || [] }
+    : { sql: "organization_id IS NULL", params: [] };
+}
+
 function propia(id, user) {
   const f = tenant.filterFor(user);
   if (!f.ok) return { ok: false, error: f.error, detail: f.detail };
