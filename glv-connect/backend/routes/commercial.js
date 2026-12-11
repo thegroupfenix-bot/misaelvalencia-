@@ -22,6 +22,24 @@ const OT = require("../services/operationTerms");
 // el otro defecto que arrastraban: comparar la fecha '2026-12-07' contra el
 // instante '2026-12-07 00:14:49' le quitaba un día a toda vigencia.
 const fecha = require("../utils/fechaLocal");
+const tenant = require("../services/tenantScope");
+
+// ─── GOS-233 · El alcance de empresa en comercial ───────────────────────────
+//
+// Falla cerrado, como en el resto del sistema: en una ruta no hay llamada
+// interna sin usuario, hay un usuario mal configurado.
+//
+// El nombre de la columna va a la vista en el texto de la consulta, que es lo
+// que la detectora de fugas puede leer, y el `IS NULL` deja ver lo que no se
+// pudo atribuir —la decisión está escrita en `routes/documents.js`—.
+function filtroDeEmpresa(req) {
+  const f = tenant.filterFor(req.user, {});
+  if (!f.ok) return { ok: false, error: f.error, detail: f.detail };
+  const cruza = (f.sql || "1=1") === "1=1" ? 1 : 0;
+  return { ok: true,
+    sql: "(? = 1 OR organization_id = ? OR organization_id IS NULL)",
+    params: [cruza, cruza ? null : f.args[0]] };
+}
 
 const router = express.Router();
 router.use(authenticate);
@@ -999,7 +1017,18 @@ router.post("/quotes/:id/link-document", crear40, (req, res) => {
     const { doc_id } = req.body;
     if (!doc_id) return res.status(400).json({ error: "doc_id es obligatorio." });
 
-    const doc = db.prepare("SELECT id, type FROM documents WHERE id = ?").get(doc_id);
+    // ─── GOS-233 · Vincular un documento AJENO a una cotización propia ──────
+    //
+    // Acá la fuga era de ESCRITURA: sin filtro de empresa, una empresa del
+    // grupo vinculaba el documento de otra a su cotización, y el UPDATE de
+    // abajo le escribía `quote_id` DENTRO del documento ajeno. No es leer de
+    // más: es modificar el expediente comercial de otra empresa.
+    const fdoc = filtroDeEmpresa(req);
+    if (!fdoc.ok) return res.status(403).json({ error: fdoc.error, detail: fdoc.detail });
+    const doc = db.prepare(`SELECT id, type FROM documents
+      WHERE id = ? AND ${fdoc.sql}`).get(doc_id, ...fdoc.params);
+    // 404 y no 403: un documento de otra empresa no debe distinguirse de uno
+    // que no existe.
     if (!doc) return res.status(404).json({ error: "Documento no encontrado." });
     if (!["SCO","FCO","SPA"].includes(doc.type)) {
       return res.status(400).json({ error: "Solo SCO, FCO y SPA pueden vincularse a cotizaciones." });
@@ -1007,7 +1036,13 @@ router.post("/quotes/:id/link-document", crear40, (req, res) => {
 
     db.prepare("UPDATE commercial_quotes SET doc_id = ?, updated_at = datetime('now') WHERE id = ?")
       .run(doc_id, quote.id);
-    db.prepare("UPDATE documents SET quote_id = ? WHERE id = ?").run(quote.id, doc_id);
+    // La escritura deriva su propio filtro: la guarda vecina se borra en un
+    // refactor y el UPDATE queda abierto sin que nada avise.
+    const vinculado = db.prepare(`UPDATE documents SET quote_id = ?
+      WHERE id = ? AND ${fdoc.sql}`).run(quote.id, doc_id, ...fdoc.params);
+    if (!vinculado.changes) {
+      return res.status(404).json({ error: "Documento no encontrado." });
+    }
 
     const updated = db.prepare("SELECT * FROM commercial_quotes WHERE id = ?").get(quote.id);
     quoteAudit(quote.id, "DOCUMENT_LINKED", req.user.username, req.user.role,

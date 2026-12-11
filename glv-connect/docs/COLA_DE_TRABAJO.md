@@ -5592,3 +5592,56 @@ siguiente — lo que no se hace es meterlas de prisa al final de un ciclo largo,
 porque comercial es el área de cotizaciones y proformas.
 
 **3.953 pruebas, 0 fallas** en las tres zonas.
+
+---
+
+## GOS-233 · Las cuatro que quedaban, y una era de escritura
+
+Las cuatro consultas que GOS-232 dejó medidas están cerradas. Tres eran lecturas
+—el tablero de finanzas y sus últimos diez documentos, la lectura de vuelta al
+crear, y los documentos de una operación—. La cuarta no.
+
+### La cara: vincular un documento ajeno a una cotización propia
+
+Sin filtro de empresa, una empresa del grupo vinculaba el documento de otra a su
+propia cotización, y el `UPDATE` le escribía `quote_id` **dentro del documento
+ajeno**. **No es leer de más: es modificar el expediente comercial de otra
+empresa.**
+
+La prueba no se conforma con el código de error: comprueba que el documento de A
+**no quedó tocado**, y afirma además que **la dueña sí puede** vincular el suyo —
+sin eso, la primera pasaría con la función apagada.
+
+### Dos cosas de método
+
+**La prueba se hace con el arnés compartido**, que monta los mismos enrutadores
+que `server.js`. Intenté levantar un segundo servidor dentro de la prueba de
+documentos y **la suite quedó esperando dos veces**: una prueba que cuelga no mide
+nada, y el arnés existe justamente para esto.
+
+Y **seis nombres de columna escritos de memoria** en el camino: `quote_code`,
+`client_name` y `organization_id` que no existen, y tres NOT NULL que el esquema
+me reclamó una por una. Lo barato fue que la base me corrigió; lo correcto habría
+sido leer el esquema antes.
+
+### Lo que impide cerrar el trinquete, y cambió de motivo
+
+Ya no es que falten consultas de documentos: es que **`documents` es madre de
+`tasks`** —por `doc_id`—, así que registrarla hace que la detectora vigile
+también a las tareas, y eso marca **40 consultas en 6 archivos**: 18 en
+comercial, 8 en tareas, 6 en clientes, 4 en logística, 3 en gobernanza y 1 en
+evidencia visual.
+
+`tasks` **no tiene columna de empresa propia**: cuelga de la operación y del
+documento. Es su propio frente y necesita la misma decisión que se tomó acá
+—columna, estampado, atribución de lo viejo y **no esconder lo que no se pueda
+atribuir**—, así que va en su ciclo.
+
+Y de paso quedó anotado que **`commercial_quotes` tampoco tiene columna de
+empresa**: la cotización de una empresa no se distingue hoy de la de otra más que
+por su autor.
+
+**Medición en las dos direcciones:** quité el filtro del vínculo y la prueba lo
+marcó, con el documento ajeno efectivamente modificado.
+
+**3.955 pruebas, 0 fallas** en las tres zonas.

@@ -382,7 +382,13 @@ router.post("/", crearDoc, guard(async (req, res) => {
 
   bitacora(req, { action: `${type} generado`, username: req.user.username, docId: id, ip: req.ip });
 
-  const newDoc = toRow(db.prepare("SELECT * FROM documents WHERE id = ?").get(id));
+  // La fila es propia por construcción —se acaba de insertar con la empresa del
+  // actor— y el filtro va igual: una consulta abierta en medio de un archivo
+  // acotado es la que alguien copia para otra cosa.
+  const empN = filtroDeEmpresa(req);
+  const newDoc = toRow(db.prepare(`SELECT * FROM documents
+    WHERE id = ? AND ${empN.ok ? empN.sql : "organization_id IS NULL"}`)
+    .get(id, ...(empN.ok ? empN.params : [])));
 
   sendDocumentEmail(newDoc, req.user).catch(err =>
     console.error("[email] Error enviando notificación:", err.message)

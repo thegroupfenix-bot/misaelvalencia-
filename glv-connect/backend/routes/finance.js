@@ -449,10 +449,16 @@ function validateLines(lines, currency = "USD") {
 // ─── GET /finance/summary — dashboard financiero ──────────────────────────────
 router.get("/summary", verFin, (req, res) => {
   try {
+    // GOS-233 · El tablero sumaba el valor de TODOS los documentos del grupo:
+    // una empresa veía cuánto cotiza y factura la otra. El filtro de
+    // operaciones ya se puso en GOS-228; el de documentos faltaba porque la
+    // tabla todavía no tenía columna de empresa.
+    const fd = filtro(req);
+    if (!fd.ok) return res.status(403).json({ error: fd.error, detail: fd.detail });
     const docs = db.prepare(`
       SELECT type, status, total_value, currency, created_at, client, destination, agent
-      FROM documents WHERE total_value IS NOT NULL
-    `).all();
+      FROM documents WHERE total_value IS NOT NULL AND ${fd.sql}
+    `).all(...fd.params);
 
     // GOS-228 · El tablero sumaba el valor de contrato de TODAS las empresas
     // del grupo: una empresa veía cuánto factura la otra, que es el dato con
@@ -485,8 +491,8 @@ router.get("/summary", verFin, (req, res) => {
 
     const recent = db.prepare(`
       SELECT id, type, status, total_value, currency, client, agent, created_at
-      FROM documents ORDER BY created_at DESC LIMIT 10
-    `).all();
+      FROM documents WHERE ${fd.sql} ORDER BY created_at DESC LIMIT 10
+    `).all(...fd.params);
 
     res.json({ docTotalsByCurrency, opTotalsByCurrency, byType, byStatus, recent });
   } catch (e) {

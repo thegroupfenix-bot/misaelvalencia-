@@ -35,6 +35,25 @@ const fecha = require("../utils/fechaLocal");
 // columna Y sus consultas la filtran, nunca antes: agregarla antes haría que
 // el detector la declare cubierta sin estarlo.
 const ORG_SCOPED = new Set([
+  // ─── GOS-233 · `documents` sigue fuera, y el motivo cambió ────────────────
+  //
+  // Las cuatro consultas que GOS-232 dejó medidas están cerradas: el tablero y
+  // los últimos documentos de finanzas, la lectura de vuelta al crear, los
+  // documentos de una operación, y —la que importaba— vincular un documento
+  // AJENO a una cotización propia, que era una fuga de ESCRITURA: el UPDATE le
+  // metía `quote_id` dentro del documento de otra empresa.
+  //
+  // Lo que ahora impide registrarla es otra cosa: `documents` es madre de
+  // `tasks` —por `doc_id`— y registrarla hace que la detectora vigile también a
+  // las tareas, que marcan **40 consultas en 6 archivos**: 18 en comercial, 8
+  // en tareas, 6 en clientes, 4 en logística, 3 en gobernanza y 1 en evidencia
+  // visual.
+  //
+  // `tasks` no tiene columna de empresa propia: cuelga de la operación y del
+  // documento. Es su propio frente y necesita la misma decisión que se tomó
+  // para documentos —columna, estampado y atribución de lo viejo sin esconder
+  // lo que no se pueda atribuir—, así que va en su ciclo.
+  //
   // ─── GOS-232 · `documents` tampoco entra todavía, y también está medido ───
   //
   // La fuga se cerró y está defendida por `tests/documentos-no-cruzan-empresa.

@@ -203,7 +203,14 @@ router.get("/:id", (req, res) => {
     return res.status(403).json({ error: "Acceso denegado" });
   }
 
-  const docs = db.prepare("SELECT id, type, status, date FROM documents WHERE operation_id = ? ORDER BY date").all(req.params.id);
+  // GOS-233 · El filtro va acá dentro aunque la operación ya se leyó acotada
+  // unas líneas arriba: la guarda vecina se borra en un refactor. Se deriva por
+  // la propia columna del documento, que existe desde GOS-232.
+  const docs = db.prepare(`SELECT id, type, status, date FROM documents
+    WHERE operation_id = ? AND (? = 1 OR organization_id = ? OR organization_id IS NULL)
+    ORDER BY date`)
+    .all(req.params.id, emp.sql === "1=1" ? 1 : 0,
+         emp.sql === "1=1" ? null : emp.params[0]);
   res.json({ ...op, documents: docs });
 });
 
