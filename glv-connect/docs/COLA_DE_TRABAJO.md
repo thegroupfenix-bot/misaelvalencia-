@@ -4727,3 +4727,63 @@ nuevas.
 Quedan **13 tablas huérfanas**, y **once dependen de usted**: cinco duplicadas
 esperando autorización para borrarlas y seis de sanidad animal que necesitan sus
 decisiones.
+
+---
+
+## GOS-218 · «Disponible» era siempre igual a «físico»
+
+`inventory_reservations` se **leía en dos sitios** y nadie la escribía:
+
+- la grilla de existencias calcula `disponible = físico − reservado`;
+- `availableStock` **bloquea una salida** cuando lo disponible no alcanza.
+
+Así que «disponible» era siempre igual a «físico»: el sistema dejaba **prometer
+dos veces la misma mercancía**, y la guarda que impide sacar lo que ya está
+comprometido **no podía proteger nada**. De las trece tablas huérfanas que
+quedaban, era la que más pesaba.
+
+### Tres decisiones
+
+**El rechazo da las tres cifras.** Si no alcanza, el servidor dice físico,
+reservado y disponible: con una sola, quien lo lee no sabe si **falta mercancía**
+o si **alguien ya la comprometió**, y son dos problemas distintos — uno se
+arregla comprando y el otro hablando.
+
+**No se reserva más de lo disponible**, porque lo disponible ya descuenta las
+reservas activas: una reserva por encima promete mercancía que no existe, que es
+justo el defecto que la tabla existe para cerrar. Hay prueba de que una salida
+por encima de lo reservado se bloquea, y de que lo que cabe en lo disponible sale.
+
+**Liberar no borra**: la reserva queda marcada, porque una que desaparece deja
+sin explicar por qué el disponible cambió.
+
+### Una regla de detector que medí y descarté
+
+Rompí a propósito la llamada de escritura de la pantalla nueva y **el trinquete
+de endpoints sin pantalla siguió verde**: una ruta de escritura **sin parámetro**
+tiene el mismo texto que su propia lectura, así que una pantalla que solo la
+*lee* la da por cubierta.
+
+Antes de ensanchar el detector lo **medí**: exigir que el método aparezca cerca
+de la ruta marca **66 endpoints**, y al menos uno es **falso** —`POST
+/procurement/warehouses` sí tiene pantalla, pero la hace un ayudante que no
+escribe el método al lado—. Un detector con 66 marcas y falsos positivos dentro
+**se desactiva en una semana**, y eso es peor que la ceguera que arregla.
+
+Así que la limitación quedó **escrita en el archivo**, con el resultado de la
+medición, en vez de tapada con una regla frágil. Lo que sí cubre esa clase es la
+detectora de **forma de la llamada** que nació en GOS-215: mira cómo se llama, no
+qué se nombra.
+
+### Mi defecto
+
+**Dos sabotajes que no midieron nada.** El primero no cambió el archivo —mi `sed`
+no casaba— y lo reporté como «siguió verde» antes de comprobar que había
+entrado. Lo repetí verificando el reemplazo, y entonces sí midió. Es la tercera
+vez en la sesión que un sabotaje mal armado me da una lectura falsa, y ya tengo
+la regla: **comprobar que el sabotaje entró antes de creerle el resultado.**
+
+Y una suposición que la base me corrigió: le pedí filtro de empresa a la reserva
+misma, y no tiene columna —es hija del artículo y de la bodega—.
+
+Quedan **12 tablas huérfanas**, de las cuales **once dependen de usted**.

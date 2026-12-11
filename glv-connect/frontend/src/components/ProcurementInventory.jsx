@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import PostulacionesDeProveedor from "./PostulacionesDeProveedor.jsx";
 import RecibirMercancia from "./RecibirMercancia.jsx";
 import MonedaDeBodega from "./MonedaDeBodega.jsx";
+import ReservasDeInventario from "./ReservasDeInventario.jsx";
 import { apiFetch as api } from "../api.js";
 
 const card = { background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 12, padding: "1.25rem" };
@@ -127,6 +128,12 @@ export default function ProcurementInventory({ user, showNotif }) {
         se veía cuáles le faltan. Una bodega sin moneda hace que la valorización
         de su inventario sea un número sin unidad. */}
     <div style={{ marginTop: 20 }}><MonedaDeBodega /></div>
+
+    {/* GOS-218 · Las reservas. La tabla se LEÍA en dos sitios —la grilla calcula
+        `disponible = físico − reservado` y la guarda de salidas bloquea con
+        ella— y nadie la escribía: «disponible» era siempre igual a «físico», así
+        que el sistema dejaba prometer dos veces la misma mercancía. */}
+    <div style={{ marginTop: 20 }}><ReservasDeInventario /></div>
 
     <div style={{ marginTop: 20 }}><PostulacionesDeProveedor /></div>
   </div>;

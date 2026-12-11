@@ -556,6 +556,30 @@ function escriturasSinPantalla() {
       if (cola.length && !cola.every(c => front.includes(`/${c}`))) {
         sin.push(`${m[1].toUpperCase()} ${ruta}`);
       }
+
+      // ─── GOS-218 · LO QUE ESTE BARRIDO NO PUEDE VER, MEDIDO ───────────────
+      //
+      // Una ruta de escritura SIN parámetro —`POST /procurement/reservations`—
+      // tiene el mismo texto que su propia lectura. Si la pantalla solo la LEE,
+      // este barrido la da por cubierta: lo comprobé rompiendo a propósito la
+      // llamada de escritura de la pantalla de reservas y el barrido siguió
+      // VERDE, porque el `useDatos` del mismo path seguía ahí.
+      //
+      // MEDÍ LA REGLA QUE IBA A AGREGAR Y LA DESCARTÉ. Exigir que el método
+      // —`method: "POST"`— aparezca cerca de la ruta marca 66 endpoints, y al
+      // menos uno es FALSO: `POST /procurement/warehouses` sí tiene pantalla,
+      // pero la hace un ayudante (`submit(e, ruta, …)`) que no escribe el
+      // método al lado. Varias pantallas usan envoltorios así.
+      //
+      // Un detector que marca 66 sitios con falsos positivos dentro es un
+      // detector que se desactiva en una semana, y eso es peor que la ceguera
+      // que arregla. Así que la limitación queda ESCRITA en vez de tapada: para
+      // una ruta sin parámetro, este trinquete mide que la pantalla la NOMBRE,
+      // no que la escriba.
+      //
+      // Lo que sí la cubre es la detectora de forma de llamada
+      // (`forma-de-la-llamada.test.js`), que nació del defecto de GOS-215: ésa
+      // mira cómo se llama, no qué se nombra.
     }
   }
   return { sin: sin.sort(), total };

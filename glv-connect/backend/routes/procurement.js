@@ -728,6 +728,138 @@ router.get("/kardex", verInv, (req, res) => {
     ORDER BY m.created_at DESC LIMIT 1000`;
   res.json(db.prepare(sql).all(...values));
 });
+// ─── GOS-218 · LAS RESERVAS DE INVENTARIO ───────────────────────────────────
+//
+// `inventory_reservations` se LEE en dos sitios —la grilla de existencias
+// calcula `reserved` y `available = physical - reserved`, y `availableStock`
+// BLOQUEA una salida cuando lo disponible no alcanza— y NADIE la escribía.
+//
+// O sea: la columna «disponible» era siempre igual a «físico», así que el
+// sistema deja prometer dos veces la misma mercancía y la guarda que impide
+// sacar lo que ya está comprometido no podía proteger nada.
+//
+// LO QUE NO SE PUEDE RESERVAR: más de lo disponible. Una reserva por encima de
+// lo que hay no reserva nada —promete mercancía que no existe— y es justo el
+// defecto que esta tabla existe para cerrar.
+router.get("/reservations", verInv, (req, res) => {
+  // La reserva NO lleva columna de empresa: es hija del artículo y de la
+  // bodega, y se acota por las dos. Mi primera versión le pedía filtro a la
+  // reserva misma y reventó con «no such column: r.organization_id» — la base
+  // me corrigió una suposición que yo no había comprobado.
+  const fi = filtro(req, "i"), fw = filtro(req, "w");
+  if (!fi.ok) return res.status(403).json({ error: fi.detail, code: fi.error });
+  // Las tres acotadas: la reserva, el artículo y la bodega. Es la lección del
+  // CROSS JOIN de la grilla de existencias (GOS-108).
+  res.json({ ok: true, reservations: db.prepare(`SELECT r.*, i.sku, i.name AS item_name,
+      i.unit, w.code AS warehouse_code, w.name AS warehouse_name,
+      u.name AS created_name
+    FROM inventory_reservations r
+    JOIN inventory_items i ON i.id = r.item_id
+    JOIN warehouses w ON w.id = r.warehouse_id
+    LEFT JOIN users u ON u.id = r.created_by
+   WHERE ${fi.sql} AND ${fw.sql}
+   ORDER BY r.status, r.id DESC LIMIT 200`)
+    .all(...fi.params, ...fw.params) });
+});
+
+router.post("/reservations", crearInv, (req, res) => {
+  const { item_id, warehouse_id, quantity, operation_id = null } = req.body || {};
+  const cantidad = Number(quantity);
+  if (!item_id || !warehouse_id || !(cantidad > 0)) {
+    return res.status(400).json({ error: "Artículo, bodega y cantidad mayor que cero son obligatorios." });
+  }
+  const f = filtro(req);
+  if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
+
+  // El artículo y la bodega, cada uno acotado por separado: con uno solo se
+  // podría reservar el artículo de una empresa en la bodega de otra.
+  const art = db.prepare(`SELECT id, organization_id FROM inventory_items
+    WHERE id = ? AND ${f.sql}`).get(item_id, ...f.params);
+  if (!art) return res.status(404).json({ error: "Artículo no encontrado." });
+  const bod = db.prepare(`SELECT id, organization_id FROM warehouses
+    WHERE id = ? AND ${f.sql}`).get(warehouse_id, ...f.params);
+  if (!bod) return res.status(404).json({ error: "Bodega no encontrada." });
+  if (art.organization_id !== bod.organization_id) {
+    return res.status(409).json({ error: "El artículo y la bodega son de empresas distintas.",
+      code: "ARTICULO_Y_BODEGA_DE_EMPRESAS_DISTINTAS" });
+  }
+
+  // Lo disponible YA descuenta las reservas activas, así que esto impide
+  // reservar dos veces lo mismo: es el cálculo que la tabla existe para
+  // alimentar.
+  const existencias = availableStock(art.id, bod.id, bod.organization_id);
+  if (existencias.available < cantidad) {
+    return res.status(409).json({
+      error: "No hay disponible para reservar esa cantidad.",
+      code: "DISPONIBLE_INSUFICIENTE",
+      fisico: existencias.physical, reservado: existencias.reserved,
+      disponible: existencias.available, pedido: cantidad,
+      detail: `Hay ${existencias.physical} en bodega y ${existencias.reserved} ` +
+              `ya reservado, así que disponible queda ${existencias.available}. ` +
+              `Una reserva por encima de eso promete mercancía que no existe.` });
+  }
+
+  // EL INSERT SE ACOTA SOLO contra el artículo, que ya está acotado por
+  // empresa: no inserta nada si el artículo no es de quien reserva. Lo pidió el
+  // detector de fugas porque `operation_id` viene de la petición, y tiene razón
+  // —el alcance no puede depender de que las dos guardas de arriba sigan
+  // estando cerca—.
+  const fins = filtro(req, "i3");
+  const info = db.prepare(`INSERT INTO inventory_reservations
+      (item_id, warehouse_id, operation_id, quantity, status, created_by)
+    SELECT i3.id, ?,?,?, 'active', ?
+      FROM inventory_items i3 WHERE i3.id = ? AND ${fins.sql}`)
+    .run(bod.id, operation_id, cantidad, req.user.id, art.id, ...fins.params);
+  if (!info.changes) return res.status(404).json({ error: "Artículo no encontrado." });
+  event("inventory_reservation", info.lastInsertRowid, "created", req.user.id,
+        { item_id: art.id, warehouse_id: bod.id, quantity: cantidad });
+
+  const despues = availableStock(art.id, bod.id, bod.organization_id);
+  res.status(201).json({ ok: true, id: info.lastInsertRowid, quantity: cantidad,
+    disponible_despues: despues.available,
+    ...(despues.available === 0
+      ? { aviso: "Con esta reserva el disponible queda en CERO: no se puede " +
+                 "sacar nada más de este artículo en esta bodega hasta que se " +
+                 "libere o se reciba mercancía." }
+      : {}) });
+});
+
+// Liberar una reserva: no se borra, se marca. Una reserva que desaparece deja
+// sin explicar por qué el disponible cambió.
+router.patch("/reservations/:id/release", crearInv, (req, res) => {
+  const f = filtro(req, "i");
+  const fw = filtro(req, "w");
+  if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
+  const r = db.prepare(`SELECT r.id, r.status, r.item_id, r.warehouse_id
+      FROM inventory_reservations r
+      JOIN inventory_items i ON i.id = r.item_id
+      JOIN warehouses w ON w.id = r.warehouse_id
+     WHERE r.id = ? AND ${f.sql} AND ${fw.sql}`)
+    .get(Number(req.params.id), ...f.params, ...fw.params);
+  if (!r) return res.status(404).json({ error: "Reserva no encontrada." });
+  if (r.status !== "active") {
+    return res.status(409).json({ error: `La reserva ya está ${r.status}.`,
+      code: "RESERVA_NO_ACTIVA" });
+  }
+
+  // El UPDATE se acota solo contra el artículo y la bodega: la reserva no tiene
+  // columna de empresa —es hija de las dos— y el alcance no puede depender de
+  // que la guarda de arriba siga estando cerca.
+  const fu = filtro(req, "i2"), fu2 = filtro(req, "w2");
+  const hecho = db.prepare(`UPDATE inventory_reservations
+     SET status = 'released'
+   WHERE id = ? AND status = 'active' AND EXISTS (
+     SELECT 1 FROM inventory_items i2
+      WHERE i2.id = inventory_reservations.item_id AND ${fu.sql})
+     AND EXISTS (
+     SELECT 1 FROM warehouses w2
+      WHERE w2.id = inventory_reservations.warehouse_id AND ${fu2.sql})`)
+    .run(r.id, ...fu.params, ...fu2.params);
+  if (!hecho.changes) return res.status(404).json({ error: "Reserva no encontrada." });
+  event("inventory_reservation", r.id, "released", req.user.id, {});
+  res.json({ ok: true, id: r.id, status: "released" });
+});
+
 router.get("/stock", verInv, (req, res) => {
   // GOS-108 · Se acotan las TRES: el artículo, la bodega y el movimiento. Con
   // el CROSS JOIN de abajo, acotar solo una de las dos primeras dejaría la

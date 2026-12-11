@@ -136,9 +136,11 @@ const NADIE_LAS_NOMBRA = {
   warehouse_locations:
     "Las ubicaciones de bodega. Sin ellas el inventario sabe cuánto hay y no " +
     "dónde está.",
-  inventory_reservations:
-    "Las reservas de inventario. Sin ellas se puede prometer dos veces la " +
-    "misma mercancía.",
+  // GOS-218 cerró `inventory_reservations`, y era de las peores de la lista: se
+  // LEÍA en dos sitios —la grilla calcula `disponible = físico − reservado`, y
+  // la guarda de salidas bloquea con ella— así que «disponible» era SIEMPRE
+  // igual a «físico». El sistema dejaba prometer dos veces la misma mercancía y
+  // la guarda no podía proteger nada.
 
   // ─── Accesos y flujos ────────────────────────────────────────────────────
   user_roles:
