@@ -3,7 +3,7 @@ const bcrypt  = require("bcryptjs");
 const jwt     = require("jsonwebtoken");
 const crypto  = require("crypto");
 const db      = require("../db/database");
-const { bitacora } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
+const { bitacora, guard } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
 const { authenticate, COOKIE_NAME } = require("../middleware/auth");
 const { authLimiter } = require("../middleware/rateLimiter");
 
@@ -186,7 +186,7 @@ function clearAttempts(identifier) {
 
 // ── POST /auth/login ─────────────────────────────────────────────────────────
 
-router.post("/login", async (req, res) => {
+router.post("/login", guard(async (req, res) => {
   const { username, password } = req.body;
   if (!username || !password) {
     return res.status(400).json({ error: "Usuario y contraseña requeridos" });
@@ -267,7 +267,7 @@ router.post("/login", async (req, res) => {
 
   // Return user payload only — token is in httpOnly cookie, never in response body
   res.json({ user: payload });
-});
+}));
 
 // ── POST /auth/logout ────────────────────────────────────────────────────────
 

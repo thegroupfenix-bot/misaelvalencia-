@@ -16,7 +16,7 @@ function getSharp() {
 }
 
 const { ROLE_LEVEL, requirePermission } = require("../middleware/rbac");
-const { topeLimite, corrimiento, bitacora } = require("./_helpers");
+const { topeLimite, corrimiento, bitacora, guard } = require("./_helpers");
 
 const router = express.Router();
 router.use(authenticate);
@@ -755,7 +755,7 @@ router.post("/product-profiles/:productCode", requireMediaWrite, (req, res) => {
 
 // GET /media/proxy — server-side proxy for R2 public URLs (bypasses browser CORS for PDF base64)
 // Query: ?url=<encoded_r2_url>
-router.get("/proxy", requireMediaAccess, async (req, res) => {
+router.get("/proxy", requireMediaAccess, guard(async (req, res) => {
   const { url } = req.query;
   if (!url) return res.status(400).json({ error: "url query param required" });
   let target;
@@ -827,7 +827,7 @@ router.get("/proxy", requireMediaAccess, async (req, res) => {
     console.error("[GET /media/proxy] Error:", err.message);
     res.status(500).json({ error: err.message });
   }
-});
+}));
 
 // GET /media/:id
 router.get("/:id", requireMediaAccess, (req, res) => {
@@ -855,7 +855,7 @@ function isCategoryAllowed(cat) {
 }
 
 // POST /media/upload — single or multiple files (up to 50)
-router.post("/upload", requireMediaWrite, upload.array("files", 50), async (req, res) => {
+router.post("/upload", requireMediaWrite, upload.array("files", 50), guard(async (req, res) => {
   if (!req.files?.length) return res.status(400).json({ error: "Sin archivos" });
 
   let { category = "general", subcategory, country_origin, product_relation,
@@ -1001,7 +1001,7 @@ router.post("/upload", requireMediaWrite, upload.array("files", 50), async (req,
   }
 
   res.status(201).json({ uploaded });
-});
+}));
 
 // PATCH /media/:id — update metadata/tags/relations
 router.patch("/:id", requireMediaWrite, (req, res) => {
@@ -1063,7 +1063,7 @@ router.post("/:id/archive", requireMediaWrite, (req, res) => {
 });
 
 // DELETE /media/:id/purge — HARD DELETE from R2 (SUPER_ADMIN only)
-router.delete("/:id/purge", requireAdmin, async (req, res) => {
+router.delete("/:id/purge", requireAdmin, guard(async (req, res) => {
   const row = db.prepare("SELECT id, r2_key, thumbnail_key, status FROM media_assets WHERE id = ?").get(req.params.id);
   if (!row) return res.status(404).json({ error: "No encontrado" });
   if (row.status !== "deleted") return res.status(409).json({ error: "El archivo debe estar en papelera antes de purgar. Use DELETE primero." });
@@ -1074,7 +1074,7 @@ router.delete("/:id/purge", requireAdmin, async (req, res) => {
   db.prepare("DELETE FROM media_assets WHERE id = ?").run(req.params.id);
   mediaAudit(req, "PURGE_MEDIA", req.params.id);
   res.json({ ok: true, purged_id: Number(req.params.id) });
-});
+}));
 
 // GET /media/match/:category — smart matching for SCO/FCO
 router.get("/match/:category", requireMediaAccess, (req, res) => {
@@ -1130,7 +1130,7 @@ router.get("/reconcile/status", requireAdmin, async (_req, res) => {
 //
 // Lo encontró el detector de `_req` que escribí en este mismo commit después de
 // que ese defecto me mordiera seis veces a mí. No era mío.
-router.post("/reconcile", requireAdmin, async (req, res) => {
+router.post("/reconcile", requireAdmin, guard(async (req, res) => {
   if (!r2.isConfigured()) return res.status(503).json({ error: "R2 not configured" });
 
   const MIME_MAP = {
@@ -1230,6 +1230,6 @@ router.post("/reconcile", requireAdmin, async (req, res) => {
     console.error("[reconcile] Error:", err.message, err.stack);
     res.status(500).json({ ok: false, error: err.message });
   }
-});
+}));
 
 module.exports = router;

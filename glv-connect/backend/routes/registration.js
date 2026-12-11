@@ -4,7 +4,7 @@ const express = require("express");
 const crypto  = require("crypto");
 const db      = require("../db/database");
 const consecutivo = require("../services/consecutivo");
-const { ipDeLaPeticion, bitacora, organizacionPropia } = require("./_helpers");
+const { ipDeLaPeticion, bitacora, organizacionPropia, guard } = require("./_helpers");
 const { rateLimit } = require("../middleware/rateLimiter");
 const pii     = require("../utils/piiCrypto");
 const mailer  = require("../utils/email");
@@ -114,7 +114,7 @@ function generateGlvCode() {
 }
 
 // ─── POST /registration/request-code ─────────────────────────────────────────
-router.post("/request-code", requestLimiter, async (req, res) => {
+router.post("/request-code", requestLimiter, guard(async (req, res) => {
   // GOS-31 · Sin secreto propio no se emite ningún código: ver `codeSecret`.
   if (bloqueaSinSecreto(res)) return;
   // Y sin clave de cifrado no se guarda el formulario público en claro. Este
@@ -208,7 +208,7 @@ router.post("/request-code", requestLimiter, async (req, res) => {
     console.error("[POST /registration/request-code]", e.message);
     return res.status(500).json({ error: "Error al iniciar el registro. Intente nuevamente." });
   }
-});
+}));
 
 // ─── POST /registration/verify-code ──────────────────────────────────────────
 router.post("/verify-code", verifyLimiter, (req, res) => {
@@ -384,7 +384,7 @@ router.post("/verify-code", verifyLimiter, (req, res) => {
 });
 
 // ─── POST /registration/resend-code ──────────────────────────────────────────
-router.post("/resend-code", resendLimiter, async (req, res) => {
+router.post("/resend-code", resendLimiter, guard(async (req, res) => {
   if (bloqueaSinSecreto(res)) return;
   try {
     const { email } = req.body || {};
@@ -467,7 +467,7 @@ router.post("/resend-code", resendLimiter, async (req, res) => {
     console.error("[POST /registration/resend-code]", e.message);
     return res.status(500).json({ error: "Error reenviando código. Intente nuevamente." });
   }
-});
+}));
 
 module.exports = router;
 module.exports.generateGlvCode = generateGlvCode;

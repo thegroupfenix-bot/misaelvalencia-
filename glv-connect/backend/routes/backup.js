@@ -6,7 +6,7 @@ const { requireAdmin } = require("../middleware/rbac");
 const backup   = require("../services/backup");
 const r2       = require("../storage/r2");
 // GOS-144 · El escritor único de la bitácora: el ensayo deja rastro.
-const { bitacora } = require("./_helpers");
+const { bitacora, guard } = require("./_helpers");
 
 const router = express.Router();
 router.use(authenticate);
@@ -83,7 +83,7 @@ router.get("/stats", async (_req, res) => {
 // Es un POST aunque no modifique nada del negocio, y no es descuido: baja un
 // archivo del almacenamiento remoto y escribe un temporal, así que tiene costo
 // y no debe dispararse desde una recarga de pantalla.
-router.post("/rehearse", async (req, res) => {
+router.post("/rehearse", guard(async (req, res) => {
   const clave = typeof req.body?.key === "string" && req.body.key ? req.body.key : null;
   if (clave && !clave.startsWith("backups/")) {
     return res.status(400).json({ ok: false,
@@ -104,7 +104,7 @@ router.post("/rehearse", async (req, res) => {
     console.error("[backup/rehearse] Error:", err.message);
     return res.status(500).json({ ok: false, error: err.message });
   }
-});
+}));
 
 /**
  * POST /backup/restore/:encodedKey — NOT IMPLEMENTED
@@ -130,7 +130,7 @@ router.post("/restore/:encodedKey", (_req, res) => {
  * DELETE /backup/:encodedKey — delete a specific backup from R2
  * The key must be base64url-encoded to safely carry slashes in the URL segment.
  */
-router.delete("/:encodedKey", async (req, res) => {
+router.delete("/:encodedKey", guard(async (req, res) => {
   let key;
   try {
     key = Buffer.from(req.params.encodedKey, "base64url").toString("utf8");
@@ -149,6 +149,6 @@ router.delete("/:encodedKey", async (req, res) => {
     console.error(`[backup/delete] Error deleting ${key}:`, err.message);
     res.status(500).json({ ok: false, error: err.message });
   }
-});
+}));
 
 module.exports = router;

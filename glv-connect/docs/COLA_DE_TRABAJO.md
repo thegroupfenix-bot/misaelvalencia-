@@ -5413,3 +5413,62 @@ asociado dejaría los cuatro sin atribuir. La columna, su estampado al crear y l
 atribución de las filas viejas por el agente que las creó van en el ciclo
 siguiente, con la regla de que **lo que no se pueda atribuir no se esconde**: se
 marca y se cuenta.
+
+---
+
+## GOS-230 · Nueve manejadores más podían dejar una petición colgada
+
+Salió de perseguir **por qué** el defecto de GOS-229 sobrevivió tanto. No fue
+ninguno de sus dos errores de datos: fue que el manejador era asíncrono y **no
+tenía envoltura de error**.
+
+### Lo que pasa sin red, medido y no supuesto
+
+Monté un servidor con el mismo manejador final de errores que tiene `server.js` y
+dos rutas: una que lanza dentro de un `try` con `next(e)` y otra que lanza
+suelta. La primera responde **500**. La segunda **no responde nunca**.
+
+Y hay una segunda mitad que explica la supervivencia del defecto. `server.js`
+tiene instalado `process.on("unhandledRejection")` que **solo registra**, así que
+el proceso **no se cae**. Lo comprobé en los dos sentidos: sin ese manejador, el
+proceso muere con código 1; con él, sigue en pie y la petición queda esperando.
+
+Esa combinación es la peor posible para encontrar un defecto:
+
+- el cliente gira y no recibe ni el dato ni un error;
+- el servidor sigue en pie, así que **nada se reinicia ni alerta**;
+- queda una línea en un log que nadie está mirando.
+
+**La red del proceso convierte una caída en un silencio.** Es bienintencionada
+—no tumbar el servidor por una petición— pero significa que la red tiene que ser
+**por petición**, no por proceso: `guard` responde 500, deja el rastro, y el resto
+del sistema sigue trabajando.
+
+### Lo encontrado
+
+**Nueve manejadores asíncronos sin red**, y dos de ellos son **públicos**, antes
+de autenticar: `POST /auth/login` y `POST /registration/request-code`. Los otros:
+el ensayo y el borrado de respaldos, y cuatro de medios —el proxy, la subida, el
+purgado y la reconciliación—, más `/registration/resend-code`.
+
+Los nueve quedan envueltos en el `guard` que el resto de los enrutadores ya
+usaba. Su `try` interno se conserva donde lo tenían: `guard` es una red, no un
+reemplazo —y varios abrían el `try` **después** de unas líneas de validación, que
+quedaban descubiertas—.
+
+### El detector
+
+`tests/manejador-asincrono-con-red.test.js` exige que todo manejador asíncrono
+esté envuelto en `guard` **o** abra su cuerpo con un `try` que lo cubra entero.
+Las dos formas sirven; ninguna no.
+
+Trae además dos resguardos contra sí mismo: afirma que la extracción **encuentra**
+manejadores —una lista vacía es también lo que devuelve un detector roto, y acá ya
+hubo dos de esos— y comprueba que el manejador de rechazos de `server.js` sigue
+siendo **solo un registro**, porque el día que eso cambie, el motivo escrito de
+esta detectora cambia con él.
+
+**Medición en las dos direcciones:** le quité la red a `/login` y el detector lo
+marcó por nombre.
+
+**3.933 pruebas, 0 fallas** en las tres zonas.
