@@ -38,6 +38,7 @@
 
 const crypto = require("crypto");
 const db = require("../db/database");
+const cifras = require("../utils/cifras");
 const fecha = require("../utils/fechaLocal");
 const au = require("./authority");
 // GOS-157 · La frontera entre empresas del grupo. Este archivo no la conocía.
@@ -544,6 +545,9 @@ function firmar({ entityType, entityId, cargo, documentHash, templateVersion,
     }
   }
 
+  const precision = cifras.leerCifra(gpsAccuracy, "gps_accuracy", { permitirCero: true });
+  if (!precision.ok) return { ok: false, ...precision };
+
   const info = db.prepare(`INSERT INTO sig_signatures
     (entity_type, entity_id, signer_role, signer_name, signer_document, signer_position,
      user_id, method, stroke_ref, document_hash, template_version,
@@ -557,7 +561,14 @@ function firmar({ entityType, entityId, cargo, documentHash, templateVersion,
     null,                            // el documento de identidad no está en users
     cargoChequeado.verificado ? String(cargo).trim() : null,
     user.id, method, strokeRef ?? null, documentHash, templateVersion ?? null,
-    latitude ?? null, longitude ?? null, gpsAccuracy ?? null,
+    // GOS-250 · La latitud y la longitud NO son ambiguas y por eso se dejan: una
+    // coordenada va de -90 a 90, así que no hay agrupación de miles posible y
+    // el punto solo puede ser decimal. La PRECISIÓN sí: está en metros, y
+    // «1.500» puede ser uno con cinco o mil quinientos. Una firma con precisión
+    // de 1,5 m dice que la persona estaba donde dice; con 1.500 m dice que
+    // estaba en algún lugar del puerto. Si se discute una firma, esa es la
+    // diferencia.
+    latitude ?? null, longitude ?? null, precision.value,
     deviceInfo ?? null, ip ?? null,
     aNombreDe?.id ?? onBehalfOfUserId ?? null,
     aNombreDe?.name ?? onBehalfOfName ?? null,

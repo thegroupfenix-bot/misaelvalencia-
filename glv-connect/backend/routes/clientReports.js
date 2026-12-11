@@ -7,7 +7,7 @@ const db      = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const cr = require("../services/clientReports");
-const { topeLimite, audit } = require("./_helpers");
+const { topeLimite, audit, cifrasDelCuerpo } = require("./_helpers");
 // GOS-71 · Fase 5 del alcance en `client_operations`.
 //
 // Ocho consultas tocaban la operación que se le reporta al cliente sin
@@ -165,6 +165,21 @@ router.post("/operations", requirePerm(M, "CREAR"), (req, res) => {
     if (!b.client_name) return bad(res, "CLIENT_NAME_REQUIRED");
     if (b.cargo_type && !cr.CARGO_TYPES.includes(b.cargo_type)) return bad(res, "INVALID_CARGO_TYPE");
     if (b.operation_type && !cr.OPERATION_TYPES.includes(b.operation_type)) return bad(res, "INVALID_OPERATION_TYPE");
+    // ─── GOS-250 · LOS TRES PESOS DE LA OPERACIÓN DEL CLIENTE ────────────────
+    //
+    // Declarado, recibido y entregado. De ellos NO sale un dato informativo:
+    // sale la MERMA que se le reporta al cliente —`merma_descargue_pct` y
+    // `merma_total_pct` en `services/clientReports.js`— y la merma es lo que un
+    // cliente discute y lo que sustenta o hunde un reclamo al transportador o
+    // al armador.
+    //
+    // Entraban crudos, así que un declarado de 1.500 toneladas leído como 1,5
+    // contra un recibido correcto da una merma de -99.900 %: un número que no
+    // significa nada, en el informe que se le manda al cliente.
+    const numOP = cifrasDelCuerpo(b, {
+      declared_kg: {}, received_kg: {}, delivered_kg: {},
+    });
+    if (!numOP.ok) return res.status(400).json({ ok: false, ...numOP.error });
     const code = cr.nextCode("OPC", "client_operations", "operation_code", organizacionDe(req));
     const info = db.prepare(`INSERT INTO client_operations
       (operation_code, profile_id, client_name, cargo_type, operation_type, vessel_name,
@@ -173,7 +188,7 @@ router.post("/operations", requirePerm(M, "CREAR"), (req, res) => {
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, b.profile_id ?? null, b.client_name,
       b.cargo_type || "CARGA_SUELTA", b.operation_type || "VENTA", b.vessel_name ?? null,
       b.voyage_ref ?? null, b.bl_reference ?? null, b.product ?? null,
-      b.declared_kg ?? null, b.received_kg ?? null, b.delivered_kg ?? null,
+      numOP.vals.declared_kg, numOP.vals.received_kg, numOP.vals.delivered_kg,
       b.port_code ?? null, b.started_at ?? null, b.finished_at ?? null, req.user.id,
       organizacionDe(req));
     audit(req, "CLIENT_OPERATION_CREATE", "client_operation", info.lastInsertRowid, { code });

@@ -6490,3 +6490,70 @@ premia que el filtro esté junto a la consulta, y eso no es un capricho suyo: un
 filtro a cincuenta líneas se borra en un refactor sin que nada avise.
 
 **4.063 pruebas, 0 fallas** en las tres zonas (eran 4.055).
+
+## GOS-250 · El barrido de cifras, quinta tanda, y CIERRA el frente
+
+Lo que quedaba de verdad era poco, y **decirlo con precisión es la mitad del
+trabajo de este ciclo**. El medidor marcaba treinta y dos escrituras; al
+medirlas una por una, casi todas ya estaban defendidas por una guarda propia
+del módulo que el medidor no sabe reconocer, y la forma de la guarda es
+distinta en cada caso:
+
+- **Las coordenadas no son ambiguas y no necesitan lector.** Una latitud va de
+  −90 a 90, así que no hay agrupación de miles posible: el punto solo puede ser
+  decimal, y el rango ya está comprobado. Ponerle el lector de cifras a una
+  latitud sería rechazar «4.650», que es Bogotá.
+- **El plazo de reintegro y la matriz de riesgos exigen enteros**, así que
+  «1.500» se cae por no ser entero.
+- **Los requisitos sanitarios** tienen su propio lector de días; el **acta de
+  recibo**, el **tiquete de báscula**, la **remisión**, el **dictamen
+  veterinario**, el **documento soporte**, las **retenciones** y la
+  **facturación electrónica**, ya medidos en las tandas anteriores.
+
+**Lo que sí quedaba abierto, y se cerró:**
+
+- **Los tres pesos de la operación del cliente** —declarado, recibido y
+  entregado—. De ellos no sale un dato informativo: sale la **merma** que se le
+  reporta al cliente, y la merma es lo que un cliente discute y lo que sustenta
+  o hunde un reclamo al transportador o al armador. Un declarado de 1,5 contra
+  un recibido correcto da una merma de noventa y ocho millones por ciento, en
+  el informe que se le manda al cliente.
+- **Las horas de una capacitación**, que entran en el indicador de horas de
+  formación por trabajador y en la constancia que se le da a la persona.
+- **El puntaje de la evaluación de una capacitación**, que es la evidencia de
+  que la persona aprobó.
+- **La precisión del GPS de una firma.** Acá está la distinción de la tanda en
+  un solo caso: la coordenada no se toca y la precisión sí, porque está en
+  metros. Una firma con precisión de 1,5 m dice que la persona estaba donde
+  dice; con 1.500 m dice que estaba en algún lugar del puerto.
+- **El peso promedio de una raza**, con el que se estima cuántas cabezas caben
+  en un embarque.
+
+### El frente queda cerrado, y lo que queda son artefactos nombrados
+
+**29 marcas del medidor, todas verificadas una por una como artefactos de
+ventana**: la guarda está al principio del manejador y el INSERT más de sesenta
+líneas abajo. No se convierten en trinquete porque un detector con ese ruido se
+apaga en una semana; lo que fija cada arreglo son las **cuarenta y dos pruebas
+de conducta** de los cinco archivos `tests/barrido-de-cifras*.test.js`, cada una
+medida por sabotaje.
+
+Total del frente: **84 escrituras medidas, 55 cerradas en cinco tandas, 29
+verificadas como ya defendidas.**
+
+### Mi defecto: otra prueba que no medía nada, y es el tercer ciclo seguido
+
+Escribí `mg.registrarCapacitacion` —la función se llama `crearCapacitacion`— y
+le puse al lado una salida «si el servicio no expone la función, pasa». O sea:
+el nombre estaba mal, la salida se activaba, y la prueba quedaba **verde sin
+tocar el arreglo**. Es el mismo patrón que yo mismo marqué en GOS-247 y volví a
+cometer dos ciclos después.
+
+La corrección no es solo el nombre: **se quitó la salida**. Si la función no
+existe, la prueba revienta, que es lo que debe pasar. Y el nombre se leyó de los
+exports en vez de adivinarlo, que es lo que debí hacer la primera vez.
+
+(De paso, en la misma prueba: le pasé una fila a una función que recibe un id.
+Lo dijo el error «Too few parameter values», no yo.)
+
+**4.071 pruebas, 0 fallas** en las tres zonas (eran 4.063).

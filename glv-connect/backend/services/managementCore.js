@@ -7,6 +7,7 @@
 
 const db = require("../db/database");
 const consecutivo = require("./consecutivo");
+const cifras = require("../utils/cifras");
 const fecha = require("../utils/fechaLocal");
 const listas = require("../utils/listas");
 // ─── GOS-200 · EL ALCANCE POR EMPRESA, QUE ESTE MÓDULO NO TENÍA ─────────────
@@ -767,6 +768,12 @@ function crearCapacitacion({ topic, norms = "", mandatory = false, periodicity,
   // `validNorms` devuelve `{ ok, bad, list }` —no `value`, que es lo que yo
   // había escrito de memoria—. Devolverlo tal cual habría dado un rechazo SIN
   // código de error, y la pantalla habría mostrado un fallo sin nombre.
+  // GOS-250 · Las HORAS de la capacitación. Entran en el indicador de horas de
+  // formación por trabajador, que es uno de los que se reportan, y en la
+  // constancia que se le da a la persona. Una capacitación de 1.500 minutos
+  // tecleada en horas como «1.500» quedaba en 1,5 horas.
+  const horas = cifras.leerCifra(durationHours, "duration_hours", { permitirCero: true });
+  if (!horas.ok) return { ok: false, ...horas };
   const normas = validNorms(norms);
   if (!normas.ok) {
     return { ok: false, error: "NORMA_INVALIDA", bad: normas.bad, valid: NORMS,
@@ -799,8 +806,7 @@ function crearCapacitacion({ topic, norms = "", mandatory = false, periodicity,
     .run(code, tema, normas.list.join(","), mandatory ? 1 : 0,
          periodicity ? String(periodicity).trim() : null,
          instructor ? String(instructor).trim() : null, cuando,
-         durationHours != null && String(durationHours).trim() !== ""
-           ? Number(durationHours) : null,
+         horas.value,
          location ? String(location).trim() : null, estado, userId, empresa);
 
   return { ok: true, id: info.lastInsertRowid, training_code: code,
@@ -819,6 +825,11 @@ function registrarAsistencia({ trainingId, personName, documentId, position,
   const t = db.prepare(`SELECT t.id, t.topic FROM mg_trainings t
     WHERE t.id = ? AND ${ft.sql}`).get(trainingId, ...ft.params);
   if (!t) return { ok: false, error: "CAPACITACION_NO_EXISTE" };
+  // GOS-250 · El puntaje de la evaluación de la capacitación. Es la evidencia
+  // de que la persona aprobó, y lo que se le muestra a un auditor cuando
+  // pregunta si el trabajador está formado para la tarea.
+  const punt = cifras.leerCifra(score, "score", { permitirCero: true });
+  if (!punt.ok) return { ok: false, ...punt };
 
   const persona = String(personName ?? "").trim();
   if (!persona) {
@@ -850,7 +861,7 @@ function registrarAsistencia({ trainingId, personName, documentId, position,
     .run(persona, documentId ?? null,
          position ? String(position).trim() : null, userId,
          attended ? 1 : 0,
-         score != null && String(score).trim() !== "" ? Number(score) : null,
+         punt.value,
          passed == null ? null : (passed ? 1 : 0),
          signed ? 1 : 0, signatureRef ?? null, t.id, ...fa.params);
   if (!info.changes) return { ok: false, error: "CAPACITACION_NO_EXISTE" };

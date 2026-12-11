@@ -1,6 +1,6 @@
 const express = require("express");
 const db = require("../db/database");
-const { camposNumericos } = require("./_helpers");
+const { camposNumericos, cifrasDelCuerpo } = require("./_helpers");
 // Estos tres estaban requeridos a mitad del archivo, debajo de código que los
 // usa. Funcionaba mientras el uso estuviera dentro de una función, y reventó
 // en cuanto una guarda nueva se usó como argumento de `router.get`, que se
@@ -387,8 +387,13 @@ router.patch("/categories/:id", admEditar, (req, res) => {
 router.post("/breeds", admCrear, (req, res) => {
   const { species, name, name_en, origin_countries, avg_weight_kg, weight_range, cargo_type, notes } = req.body;
   if (!species || !name) return res.status(400).json({ error: "species y name requeridos" });
+  // GOS-250 · El peso promedio de la raza. Es el dato con el que se estima
+  // cuántas cabezas caben en un embarque y cuánto va a pesar, así que un
+  // promedio de 1,5 kg en vez de 450 convierte la estimación en nada.
+  const numB = cifrasDelCuerpo(req.body, { avg_weight_kg: {} });
+  if (!numB.ok) return res.status(400).json(numB.error);
   const r = db.prepare("INSERT INTO pc_breeds (species,name,name_en,origin_countries,avg_weight_kg,weight_range,cargo_type,notes) VALUES (?,?,?,?,?,?,?,?)")
-    .run(species.toUpperCase(), name, name_en||null, JSON.stringify(origin_countries||[]), avg_weight_kg||null, weight_range||null, cargo_type||"Live Animals", notes||null);
+    .run(species.toUpperCase(), name, name_en||null, JSON.stringify(origin_countries||[]), numB.vals.avg_weight_kg, weight_range||null, cargo_type||"Live Animals", notes||null);
   res.status(201).json({ id: r.lastInsertRowid, ok: true });
 });
 
