@@ -789,3 +789,76 @@ transportador.
 > «Sí, es lo práctico y seguro, hazlo.»
 
 Se valida la lista de numerales en vez de aceptar cualquiera.
+
+---
+
+# Ronda del 2026-12-11 · P1 a P4
+
+## P1 · «si hazlo autorizado» — baja de las tablas duplicadas
+
+**HECHO** en GOS-222. Se dieron de baja `delegations`, `user_roles`,
+`role_group_members`, `workflow_templates`, `workflow_steps` y `ct_connectors`.
+
+Lo que **no** hice y conviene que sepa: no las borré a ciegas. La base de esta
+sesión es efímera y no es el servidor del grupo, así que la baja **solo toca la
+tabla que está vacía**; la que tenga filas sobrevive y lo dice en el arranque.
+Usted autorizó dar de baja tablas en desuso, no borrar datos.
+
+## P2 · Sanidad animal · «requisitos reales, abiertos, y también los de hoy»
+
+Su respuesta trae **dos cosas distintas** y las dos están bien:
+
+1. **La estructura abierta**, mantenida por el superadministrador y aplicada en
+   cada operación según el destino. Eso es ingeniería y lo construyo.
+2. **Los requisitos vigentes** de la zona MENA, Argelia, China y el Golfo
+   Pérsico, y los de origen de Brasil, Colombia, Uruguay, Argentina y Chile.
+
+Sobre el punto 2, la técnica que voy a aplicar y en qué se diferencia de lo que
+pidió: **no voy a teclear de memoria un protocolo sanitario.** Un requisito
+inventado hace que un lote *parezca* apto y lo rechacen en el puerto de llegada,
+que es la peor forma de equivocarse acá. La tabla ya tiene columna
+`legal_basis`, y la voy a usar como regla: **un requisito sin fuente citada no
+entra**. Los que pueda verificar contra la autoridad que los emite entran con su
+fuente y su fecha; los que no, quedan como campo vacío que su veterinario llena
+en la pantalla, con el mismo formulario.
+
+Dicho de otro modo: le construyo el expediente completo y **sembrado donde se
+pueda citar la fuente**, nunca sembrado a ojo.
+
+## P3 · «no tenemos programa contable, trabajamos en Excel, deseo programa propio»
+
+Esta respuesta **cambia el alcance** y hay que decirlo con claridad, porque
+contradice lo que yo había concluido de su respuesta C6.
+
+De C6 entendí «hay un programa contable nuevo y GOS solo conversa con él», y por
+eso **saqué de la lista** el comprobante de diario y la conciliación bancaria.
+Con P3, **vuelven**: si no hay programa afuera, GOS es el libro.
+
+Lo que **sigue en pie** de C6, porque es otra cosa: las ventas se emiten por la
+API del proveedor de facturación electrónica, las compras a crédito solo guardan
+el estado del evento tributario, y **RADIAN queda afuera** (usted lo confirmó dos
+veces: no descuentan facturas en banco).
+
+Lo que esto agrega a la cola, en orden:
+1. **Catálogo de cuentas** (PUC colombiano, y el de Brasil y Miami aparte).
+2. **Comprobante de diario** con partida doble que no cuadra = no se guarda.
+3. **Libro mayor y balance de prueba** por empresa y por período.
+4. **Conciliación bancaria**.
+5. **Cierre de período**, que es lo que impide que alguien toque un mes ya
+   declarado.
+
+Y una pregunta nueva que sale de ésta, porque no la puedo asumir: **¿quién es su
+contador y bajo qué marco firma?** El balance que GOS emita lo firma una persona,
+y el catálogo de cuentas se arma según lo que ella declara. Queda como **P29**.
+
+## P4 · «esta bien si deben asignarce»
+
+Entendido como «sí, hay que asignarlos». Lo que **no** voy a hacer es
+emparejarlos por parecido de texto: así se le asigna el salario de un cargo a la
+persona equivocada, y con seis personas con el cargo escrito a mano el parecido
+acierta casi siempre y falla en silencio.
+
+Lo que hago: una pantalla que le **propone** el cargo del catálogo para cada
+persona, con el texto libre al lado para que usted compare, y exige **un clic por
+persona**. La media hora se vuelve cinco minutos y la decisión sigue siendo de
+un humano.
