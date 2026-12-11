@@ -990,7 +990,23 @@ el primer día. Hay que decidir cuál de las dos antes de arrancar.
 El octavo usuario (el super administrador) sí recibe `SEED_ADMIN_PASSWORD` cuando está
 definida, y queda con `first_login = 0`; si se generó al azar, `first_login = 1`.
 
-### 7.5 `console.log` en el camino caliente
+### 7.5 `console.log` en el camino caliente · CERRADO en GOS-262
+
+> **GOS-262 · CERRADO.** El registro de llegada se cambió por el registrador
+> estructurado que ya existía sin usarse (`middleware/requestLogger.js`): una
+> línea JSON al TERMINAR, con estado, duración, id de petición y empresa.
+> `LOG_PETICIONES=off` lo apaga. Se quitó la escritura por cada imagen servida
+> del proxy. El defecto mayor no era el costo sino que la línea anunciaba la
+> llegada y nunca el resultado: un registro sin estado no sirve para encontrar
+> el 500, que es lo único que se hace con él. Medido en
+> `tests/registro-de-peticiones.test.js` con cinco sabotajes.
+>
+> También se borró el `SENSITIVE_HEADERS` del registrador: seis encabezados
+> «que nunca deben aparecer en los registros» y **ninguna línea del archivo lo
+> leía**. Una constante con ese nombre no protege, enseña confianza falsa. La
+> regla la hace cumplir la prueba, que manda un Authorization, una cookie y un
+> token en la consulta y afirma que ninguno sale.
+
 
 `backend/server.js:102-107`:
 
@@ -1064,7 +1080,44 @@ un `/health` que devuelva solo `{ ok: true }` del endpoint con detalle, y poner 
 `POST /auth/reset-password` sin límite propio, teniendo `forgot-password` el suyo
 (`authLimiter`), parece un olvido. Merece revisión.
 
-### 7.7 `try/catch` vacíos que se tragan errores
+### 7.7 `try/catch` vacíos que se tragan errores · CERRADO EN LO QUE IMPORTA (GOS-262)
+
+> **GOS-262 · CERRADO en lo que importa.** `safeAlter` ya distingue: «duplicate
+> column name» sigue en silencio —es el caso normal de cada arranque, y si
+> gritara, 134 avisos taparían el que importa—; **cualquier otro error se
+> registra y queda en `db.alteracionesRechazadas`**. Se agregaron `safeIndex`
+> (un UNIQUE que no se crea por datos repetidos deja de garantizar lo que
+> garantizaba, en silencio) y `safeRelleno` (un UPDATE de migración que falla
+> deja filas a medio migrar). Los cinco `catch(_){}`  directos de
+> `database.js` y el del índice de idempotencia de `einvoicing.js` pasan por
+> ellos.
+>
+> La mitad que convierte esto en garantía es `tests/alter-silencioso.test.js`:
+> afirma que **en una base nueva y completa esa lista queda VACÍA**. Un
+> `console.error` que nadie lee es otra forma de silencio.
+>
+> **Y encontró un defecto real en su primer arranque.** Los cuatro
+> `ALTER TABLE media_assets` de GOS-07A corrían **70 líneas antes del CREATE**,
+> fallaban con «no such table», y el CREATE tampoco declara esas columnas: en
+> cualquier instalación nueva `language`, `author_id`, `dam_version` y
+> `dam_status` **no existían**, y como `DELETE /media/:id` y
+> `POST /media/:id/restore` escriben `dam_status`, **borrar una imagen devolvía
+> 500**. Es el defecto (b) de la sección 5.2, vivo. Movidos después del CREATE,
+> con prueba de conducta.
+>
+> **El punto de `rbac.js:55` de la tabla de abajo estaba MAL REPORTADO.** Decía
+> que si la consulta de permisos falla «la decisión de acceso cae al eje de
+> nivel de rol». No es así: debajo del `catch` hay un 403. Falla cerrado. El
+> expediente le creyó al comentario del archivo, que era el que mentía. Se
+> corrigió el comentario, se agregó el `console.error` que faltaba —negar en
+> silencio es correcto para la seguridad e inútil para el diagnóstico— y se
+> escribió `tests/permiso-falla-cerrado.test.js`, porque `requirePermission`
+> **no tenía una sola prueba**.
+>
+> Siguen abiertos, nombrados y sin medir uno por uno: `clients.js:866`,
+> `governance.js:43`, `customs.js:28`, `tenantScope.js:177`, `_helpers.js:36`
+> y los doce de la última fila.
+
 
 Medido con dos patrones en código de producción: **23 ocurrencias de `catch (_) {}`**
 (cuerpo totalmente vacío) y **12 de `catch { }`** con el cuerpo vacío o solo un

@@ -221,7 +221,71 @@ db.exec(`
 db.pragma("foreign_keys = ON");
 
 // ─── ALTER TABLE: add new columns safely ──────────────────────────────────────
-const safeAlter = (sql) => { try { db.exec(sql); } catch (_) {} };
+// ─── GOS-262 · `safeAlter` deja de tapar dos cosas distintas ────────────────
+//
+// Esto era `try { db.exec(sql); } catch (_) {}`, y lo usan los 16 módulos de
+// esquema para sus 134 `ALTER TABLE`. El nombre lo justificaba: añadir una
+// columna que ya existe es inocuo y no hay que gritarlo.
+//
+// EL PROBLEMA es que «la columna ya existe» y «esa tabla no existe todavía»
+// llegaban por el mismo camino y se tragaban con el mismo silencio. Lo
+// segundo NO es inocuo: significa que el ALTER corre antes de que la tabla
+// esté creada, la columna nunca se agrega, y el código que la consulta falla
+// mucho más tarde, lejos, con un mensaje que no apunta acá. Es el mecanismo
+// exacto por el que se escondió el defecto (b) de la sección 5.2 del
+// expediente, y la trampa de orden que este archivo documenta tres veces.
+//
+// Ahora: «duplicate column name» sigue en silencio, porque de verdad es
+// inocuo. CUALQUIER OTRO error se registra y queda en una lista que se puede
+// leer desde fuera —`db.alteracionesRechazadas`—, y la prueba
+// `tests/alter-silencioso.test.js` afirma que en una base nueva esa lista
+// queda VACÍA. Eso es lo que convierte el arreglo en una garantía: no basta
+// con que el mensaje exista si nadie lo lee.
+const alteracionesRechazadas = [];
+const safeAlter = (sql) => {
+  try { db.exec(sql); }
+  catch (e) {
+    const msg = String(e?.message || e);
+    if (/duplicate column name/i.test(msg)) return;   // la única inocua
+    alteracionesRechazadas.push({ sql, error: msg });
+    console.error(`[DB] ALTER RECHAZADO — la columna NO se agregó: ${msg}`);
+    console.error(`[DB]   SQL: ${sql}`);
+  }
+};
+
+// Para los índices. Con `IF NOT EXISTS` un índice que ya está no lanza nada,
+// así que acá CUALQUIER excepción es real, y una en particular es grave: un
+// índice UNIQUE sobre datos que ya tienen repetidos falla, y entonces la
+// unicidad deja de estar garantizada por la base sin que nadie se entere.
+// Eso es lo que pasa con el código permanente de cliente y con la clave de
+// idempotencia de la factura electrónica.
+const safeIndex = (sql) => {
+  try { db.exec(sql); }
+  catch (e) {
+    const msg = String(e?.message || e);
+    alteracionesRechazadas.push({ sql, error: msg });
+    console.error(`[DB] INDICE RECHAZADO — lo que garantizaba NO está garantizado: ${msg}`);
+    console.error(`[DB]   SQL: ${sql}`);
+  }
+};
+
+// Para los rellenos de datos de arranque. Un UPDATE de migración que falla en
+// silencio deja filas a medio migrar y el sistema las lee como si estuvieran.
+const safeRelleno = (nombre, fn) => {
+  try { return fn(); }
+  catch (e) {
+    const msg = String(e?.message || e);
+    alteracionesRechazadas.push({ sql: `relleno: ${nombre}`, error: msg });
+    console.error(`[DB] RELLENO FALLIDO «${nombre}» — filas a medio migrar: ${msg}`);
+  }
+};
+
+// Se cuelgan de `db` —como `db.getMigrationStatus`— porque los módulos de
+// esquema reciben `(db, safeAlter)` y añadirles un tercer argumento posicional
+// que solo uno usa es la clase de firma que se desordena sola.
+db.alteracionesRechazadas = alteracionesRechazadas;
+db.safeAlter = safeAlter;
+db.safeIndex = safeIndex;
 
 // ─── GOS-222 · P1 · La baja de las tablas duplicadas en desuso ──────────────
 //
@@ -304,22 +368,22 @@ safeAlter("ALTER TABLE users ADD COLUMN profile_completed INTEGER NOT NULL DEFAU
 safeAlter("ALTER TABLE users ADD COLUMN password_changed INTEGER NOT NULL DEFAULT 0");
 
 // Mark non-agent users as profile_completed (they don't need agent profiles)
-try {
+safeRelleno("usuarios no-agente con perfil completo", () => {
   db.prepare(`
     UPDATE users SET profile_completed = 1
     WHERE profile_completed = 0
     AND role NOT IN ('AGENTE','LOGISTICS','CLIENT','SUPPLIER')
   `).run();
-} catch (_) {}
+});
 
 // Mark users who already changed password and have a complete agent profile
-try {
+safeRelleno("agentes con perfil ya completado", () => {
   db.prepare(`
     UPDATE users SET profile_completed = 1
     WHERE first_login = 0
     AND id IN (SELECT user_id FROM agent_profiles WHERE completed = 1)
   `).run();
-} catch (_) {}
+});
 
 // agent_profiles extras
 safeAlter("ALTER TABLE agent_profiles ADD COLUMN whatsapp TEXT");
@@ -327,7 +391,7 @@ safeAlter("ALTER TABLE agent_profiles ADD COLUMN whatsapp TEXT");
 // ─── Phase 0: user–client linkage + permanent GLV code ────────────────────────
 safeAlter("ALTER TABLE users ADD COLUMN linked_client_id INTEGER REFERENCES clients(id)");
 safeAlter("ALTER TABLE clients ADD COLUMN glv_code_permanent TEXT");
-try { db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_clients_glv_code_perm ON clients(glv_code_permanent) WHERE glv_code_permanent IS NOT NULL"); } catch(_) {}
+safeIndex("CREATE UNIQUE INDEX IF NOT EXISTS idx_clients_glv_code_perm ON clients(glv_code_permanent) WHERE glv_code_permanent IS NOT NULL");
 
 // ─── clients GOS / KYC extension (Sprint 1) ──────────────────────────────────
 safeAlter("ALTER TABLE clients ADD COLUMN glv_code TEXT");
@@ -772,11 +836,6 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_notes_client ON client_notes(client_id);
 `);
 
-// ─── GOS-07A: media_assets DAM metadata fields ────────────────────────────────
-safeAlter("ALTER TABLE media_assets ADD COLUMN language    TEXT");
-safeAlter("ALTER TABLE media_assets ADD COLUMN author_id   INTEGER REFERENCES users(id)");
-safeAlter("ALTER TABLE media_assets ADD COLUMN dam_version TEXT DEFAULT '1.0'");
-safeAlter("ALTER TABLE media_assets ADD COLUMN dam_status  TEXT DEFAULT 'ACTIVE'");
 // dam_status: ACTIVE | ARCHIVED | DELETED
 // tags_json, category, subcategory, country_origin, product_relation already exist
 
@@ -875,6 +934,25 @@ db.exec(`
     audit_reference   TEXT
   );
 `);
+
+// ─── GOS-07A: media_assets DAM metadata fields ────────────────────────────────
+//
+// GOS-262 · ESTOS CUATRO ALTER ESTABAN 70 LÍNEAS MÁS ARRIBA, ANTES DEL CREATE.
+//
+// En una base NUEVA fallaban con «no such table: media_assets», el `safeAlter`
+// de entonces se los tragaba en silencio, y las cuatro columnas NO QUEDABAN —
+// porque el CREATE de arriba tampoco las declara—. Consecuencia medida:
+// `DELETE /media/:id` y `POST /media/:id/restore` escriben `dam_status`, así
+// que BORRAR UNA IMAGEN devolvía 500 en cualquier instalación nueva. En la de
+// esta sesión funcionaba porque la tabla venía de antes.
+//
+// Es el defecto (b) de la sección 5.2 del expediente, vivo, y lo encontró el
+// propio arreglo de `safeAlter` en su primer arranque. Van DESPUÉS del CREATE,
+// que es la trampa de orden que este archivo documenta tres veces.
+safeAlter("ALTER TABLE media_assets ADD COLUMN language    TEXT");
+safeAlter("ALTER TABLE media_assets ADD COLUMN author_id   INTEGER REFERENCES users(id)");
+safeAlter("ALTER TABLE media_assets ADD COLUMN dam_version TEXT DEFAULT '1.0'");
+safeAlter("ALTER TABLE media_assets ADD COLUMN dam_status  TEXT DEFAULT 'ACTIVE'");
 
 // ─── Product Master & Media Resolver (Phase 3B) ──────────────────────────────
 // Resolves PDF imagery at the PRODUCT level (e.g. CATTLE vs SHEEP) instead of
@@ -1297,7 +1375,7 @@ db.exec(`
 // data loss — they should be reviewed manually.
 {
   // Add tracking column first (idempotent — ALTER TABLE is a no-op if column exists)
-  try { db.exec("ALTER TABLE clients ADD COLUMN pii_cleared_at TEXT"); } catch (_) {}
+  safeAlter("ALTER TABLE clients ADD COLUMN pii_cleared_at TEXT");
   const updated = db.prepare(`
     UPDATE clients
     SET company        = NULL,
@@ -1321,7 +1399,7 @@ db.exec(`
 // Tracked separately from pii_cleared_at so records already migrated by the prior
 // migration are also handled.
 {
-  try { db.exec("ALTER TABLE clients ADD COLUMN name_pii_cleared_at TEXT"); } catch (_) {}
+  safeAlter("ALTER TABLE clients ADD COLUMN name_pii_cleared_at TEXT");
   const nameUpdated = db.prepare(`
     UPDATE clients
     SET name               = COALESCE(glv_code, name),

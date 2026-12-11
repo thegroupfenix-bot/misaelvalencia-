@@ -7029,6 +7029,116 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-262 · Los silencios del esquema, y un 500 que llevaba meses escondido ahí
+
+**Expediente de migración 7.5 y 7.7, los dos últimos puntos de la sección.**
+
+### El registro de peticiones (7.5)
+
+Había un `console.log("→ " + método + " " + ruta)` al LLEGAR cada petición, sin
+condicionar a producción y sin forma de apagarlo. El costo por petición es real,
+pero el defecto mayor es otro: **la línea anunciaba la llegada y nunca decía qué
+pasó**. Un registro de acceso sin estado ni duración no sirve para encontrar el
+500 que se está buscando —lo único que se hace con un registro de acceso— y
+cuesta exactamente lo mismo que uno que sí sirve.
+
+Y `middleware/requestLogger.js` existía desde hacía tiempo, hacía lo correcto, y
+**ninguna parte del sistema lo usaba**. Ahora se monta: una línea JSON al
+terminar, con estado, duración, id de petición y **de qué empresa venía** —tres
+empresas comparten el proceso, y sin ese campo un registro de 10.000 líneas no
+dice a cuál se le cayó algo—. `LOG_PETICIONES=off` lo apaga entero, para el
+servidor propio detrás de un proxy inverso que ya lleva el suyo.
+
+También se quitó la escritura sincrónica por **cada imagen servida** por el
+proxy, cuyo único dato era un hostname que es siempre el mismo.
+
+Y se borró el `SENSITIVE_HEADERS` del registrador: seis encabezados «que nunca
+deben aparecer en los registros» y **ninguna línea del archivo lo leía**. Una
+constante con ese nombre, en un registrador que no filtra nada, no protege:
+enseña confianza falsa a quien añada el registro de encabezados después. Lo que
+hace cumplir la regla es la prueba, que manda un Authorization, una cookie y un
+token en la cadena de consulta y afirma que ninguno sale en la línea.
+
+### Los `catch` vacíos del esquema (7.7)
+
+`safeAlter` era `try { db.exec(sql); } catch (_) {}` y lo usan los 16 módulos de
+esquema para sus 134 `ALTER TABLE`. Tapaba dos cosas distintas con el mismo
+silencio: «la columna ya existe», que es inocuo, y «esa tabla no existe
+todavía», que no lo es en absoluto.
+
+Ahora la primera sigue callada —a propósito: si gritara, el arranque escupiría
+134 avisos y el que importa se perdería— y cualquier otra queda registrada en
+`db.alteracionesRechazadas`. Se agregaron `safeIndex` y `safeRelleno` por los
+otros dos modos de fallo silencioso.
+
+**La mitad que convierte el arreglo en garantía** es la prueba que afirma que en
+una base nueva y completa esa lista queda **vacía**. Un `console.error` que
+nadie lee es otra forma de silencio.
+
+### Lo que encontró en su primer arranque
+
+Los cuatro `ALTER TABLE media_assets` de GOS-07A corrían **70 líneas antes del
+CREATE**. Fallaban con «no such table», el silencio se los tragaba, y el CREATE
+tampoco declara esas columnas. O sea: en **cualquier instalación nueva**
+`language`, `author_id`, `dam_version` y `dam_status` no existían — y como
+`DELETE /media/:id` y `POST /media/:id/restore` escriben `dam_status`, **borrar
+una imagen devolvía 500**. En la base de esta sesión funcionaba porque la tabla
+venía de antes, que es exactamente por qué nadie lo había visto.
+
+Es el defecto (b) de la sección 5.2 del expediente, vivo, encontrado por el
+propio arreglo. Movidos después del CREATE, con prueba de conducta que borra y
+restaura una imagen de verdad.
+
+### Y un punto del expediente que estaba mal reportado
+
+El expediente decía que el `catch` de `rbac.js:55` era «un camino de degradación
+en el control de acceso»: que si la consulta de permisos falla, la decisión cae
+al eje de nivel de rol. **No es así** — debajo del `catch` hay un 403. Falla
+cerrado. El expediente le creyó al comentario del archivo, que era el que
+mentía.
+
+Tercera vez en la sesión que un documento está desactualizado, y en la dirección
+más peligrosa: reportando como abierto algo que está cerrado. Por eso cada punto
+se mide contra el código antes de tocarlo.
+
+Se corrigió el comentario, se agregó el `console.error` que faltaba —negar en
+silencio es correcto para la seguridad e inútil para el diagnóstico: si la tabla
+de permisos se cae, todo el mundo recibe 403 y nadie sabe por qué— y se escribió
+la prueba, porque `requirePermission` **no tenía una sola**.
+
+### Medición
+
+Ocho sabotajes, ocho rojos distintos, todos restaurados:
+
+| Sabotaje | Rojo |
+|---|---|
+| `LOG_PETICIONES` ignorado | «off lo apaga» |
+| el registrador no se monta | «por omisión sí registra» |
+| registra `originalUrl` en vez de `path` | «no filtra el token» |
+| registra al llegar, no al terminar | «un 500 queda registrado como 500» |
+| sin el campo de empresa | «dice de qué empresa venía» |
+| los ALTER vuelven antes del CREATE | la lista vacía **y** borrar la imagen |
+| `safeAlter` grita por columna duplicada | la lista vacía **y** el silencio a propósito |
+| el `catch` de rbac degrada al nivel | «se niega, no se degrada» |
+
+**4.127 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
+### Mi defecto del ciclo
+
+Dos, los dos de adivinar nombres. El detector que afirma que el registro de
+llegada no volvió **se marcó a sí mismo**: el comentario que explica por qué se
+quitó cita el código quitado. Un detector que lee comentarios obliga a borrar la
+explicación para que pase, y la explicación es justamente lo que impide que
+vuelva; ahora lee solo líneas de código.
+
+Y escribí la prueba de conducta contra una API del arnés que **inventé**
+—`H.makeApp()` con `H.seed({role})`, `srv.delete(...)`, `H.stop()`— en vez de
+leer la real. No falló: **se quedó colgada**, porque sin `stop` el servidor
+mantenía el proceso vivo. Es la tercera vez en la sesión que adivino un nombre
+en lugar de leerlo.
+
+---
+
 ## GOS-261 · Los avisos dejan de mandar al sitio equivocado, y la purga deja de ser al azar
 
 Cuarto punto medido de la sección 7. El **7.8** tenía seis cosas; medí las seis.

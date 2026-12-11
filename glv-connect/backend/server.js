@@ -37,6 +37,7 @@ const cookieParser = require("cookie-parser");
 const path         = require("path");
 const fs           = require("fs");
 const { apiLimiter, adminLimiter } = require("./middleware/rateLimiter");
+const { requestLogger } = require("./middleware/requestLogger");
 
 const authRouter        = require("./routes/auth");
 const registrationRouter = require("./routes/registration");
@@ -105,11 +106,34 @@ const app = express();
 // azar— y no servía como control de nada.
 const UNDER_TEST_RUNNER = !!process.env.NODE_TEST_CONTEXT;
 
-if (!UNDER_TEST_RUNNER) {
-  app.use((req, _res, next) => {
-    console.log(`→ ${req.method} ${req.path}`);
-    next();
-  });
+// GOS-262 · El registro de peticiones, medido (expediente 7.5)
+//
+// Lo que había era `console.log("→ " + método + " " + ruta)` al LLEGAR la
+// petición, sin condicionar a producción. Dos defectos distintos:
+//
+//   1. COSTO. Una escritura sincrónica a stdout por petición, siempre, sin
+//      forma de apagarla. En un servidor propio detrás de un proxy inverso
+//      que ya lleva su propio registro de acceso, es trabajo repetido y
+//      disco que crece sin techo.
+//   2. Y EL PEOR: no decía qué pasó. La línea anunciaba la llegada y nunca
+//      el resultado. Un registro sin estado ni duración no sirve para
+//      diagnosticar el 500 que se está buscando —el único motivo por el que
+//      alguien lo lee— y cuesta exactamente lo mismo que uno que sí sirve.
+//
+// Así que no lo borré: lo cambié por el registrador estructurado que ya
+// existía en `middleware/requestLogger.js` y que NINGUNA parte del sistema
+// usaba. Escribe una línea JSON al TERMINAR la petición, con estado,
+// duración, id de petición y de quién y de qué empresa venía.
+//
+// `LOG_PETICIONES=off` lo apaga entero. Bajo el corredor de pruebas es "off"
+// a la fuerza, por el motivo de arriba, que no es pulcritud sino corrupción
+// del canal del corredor.
+const MODO_REGISTRO = UNDER_TEST_RUNNER
+  ? "off"
+  : String(process.env.LOG_PETICIONES || "json").trim().toLowerCase();
+
+if (MODO_REGISTRO !== "off") {
+  app.use(requestLogger);
 }
 
 const IS_PRODUCTION = (process.env.NODE_ENV || "").toLowerCase() === "production";

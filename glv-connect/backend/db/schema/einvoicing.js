@@ -160,10 +160,15 @@ module.exports = function einvoicingSchema(db, safeAlter) {
   // un doble clic simultáneo puede pasar la comprobación dos veces antes de
   // que ninguna inserte, y la restricción es lo único que lo detiene.
   safeAlter("ALTER TABLE fe_documents ADD COLUMN idempotency_key TEXT");
-  try {
-    db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_fedoc_idem
-             ON fe_documents(idempotency_key) WHERE idempotency_key IS NOT NULL`);
-  } catch { /* el índice ya existe */ }
+  // GOS-262 · Acá había `catch { /* el índice ya existe */ }`, y el comentario
+  // era falso: con `IF NOT EXISTS` un índice que ya está no lanza nada. Lo que
+  // sí lanza es un UNIQUE sobre datos que ya tienen repetidos — y entonces la
+  // restricción que es «lo único que detiene un doble clic simultáneo», tres
+  // líneas más arriba en este mismo archivo, NO QUEDA CREADA y se emiten dos
+  // facturas. Ese silencio era el más caro del archivo.
+  (db.safeIndex || ((sql) => db.exec(sql)))(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_fedoc_idem
+     ON fe_documents(idempotency_key) WHERE idempotency_key IS NOT NULL`);
 
   // Defecto 55 · Con qué algoritmo se calculó la huella.
   //

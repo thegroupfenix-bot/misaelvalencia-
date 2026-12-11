@@ -790,7 +790,11 @@ router.get("/proxy", requireMediaAccess, guard(async (req, res) => {
               "este sistema. Un sufijo compartido como .r2.dev no basta: " +
               "cualquiera puede tener un bucket ahí." });
   }
-  console.log("[proxy] Fetching R2 asset:", target.hostname);
+  // GOS-262 · Acá había `console.log("[proxy] Fetching R2 asset:", hostname)`,
+  // una escritura sincrónica por CADA imagen servida —el camino más caliente
+  // del sistema— y el único dato que traía era el hostname, que es siempre el
+  // mismo. Costo por petición, cero información. El registro estructurado de
+  // `middleware/requestLogger.js` ya deja la ruta, el estado y la duración.
   try {
     const https = require("https");
     const upstreamRequest = https.get(target, { timeout: 10000 }, (upstream) => {

@@ -52,7 +52,19 @@ function requirePermission(module, action) {
         "SELECT 1 FROM role_permissions WHERE role=? AND module=? AND action=?"
       ).get(role, module, action);
       if (perm) return next();
-    } catch { /* table not ready yet — fall through to level check */ }
+    } catch (e) {
+      // GOS-262 · El comentario que había acá decía «fall through to level
+      // check», y el expediente de migración (7.7) le creyó y lo reportó como
+      // «un camino de degradación en el control de acceso». NO LO ES: debajo
+      // no hay eje de nivel, hay un 403. Si la consulta de permisos falla, se
+      // NIEGA. Eso está bien y se queda —el defecto era el comentario—.
+      //
+      // Lo que sí faltaba: si la tabla de permisos se cae, TODO EL MUNDO
+      // empieza a recibir 403 y nadie sabe por qué. Negar en silencio es
+      // correcto para la seguridad e inútil para el diagnóstico.
+      console.error(`[rbac] consulta de permisos fallida (${module}.${action}) ` +
+                    `— se NIEGA el acceso: ${e?.message || e}`);
+    }
     return res.status(403).json({ error: `Permiso requerido: ${module}.${action}` });
   };
 }
