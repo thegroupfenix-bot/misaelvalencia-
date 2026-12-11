@@ -26,6 +26,7 @@
 //    de inmediato y no cuando expire su sesión.
 
 const db = require("../db/database");
+const { registrarSilencio } = require("../utils/silencios");
 const fecha = require("../utils/fechaLocal");
 
 // ─── Registro de tablas con alcance ──────────────────────────────────────────
@@ -878,7 +879,12 @@ function logDenial({ user, targetOrgId, entity, entityId, reason, ip }) {
       VALUES (?,?,?,?,?,?,?)`)
       .run(user?.id ?? null, o?.organizationId ?? null, targetOrgId ?? null,
            entity ?? null, entityId == null ? null : String(entityId), reason, ip);
-  } catch { /* el registro nunca bloquea la negación */ }
+  } catch (e) {
+    // GOS-263 · La negación nunca se detiene por el registro —eso se queda—
+    // pero si el registro falla, la negación funciona y no queda prueba. Esta
+    // tabla ES la auditoría del aislamiento entre las tres empresas.
+    registrarSilencio("tenant_access_denials", e);
+  }
 }
 
 function recentDenials({ limit = 100 } = {}) {

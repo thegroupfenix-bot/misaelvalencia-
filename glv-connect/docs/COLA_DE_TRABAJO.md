@@ -7029,6 +7029,76 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-263 · Los silencios que deben seguir siendo silencios, pero contados
+
+Cierra los `catch` vacíos que GOS-262 dejó nombrados sin medir.
+
+### Por qué no se arreglan quitando el `catch`
+
+Hay `try/catch` vacíos que están **bien**: la bitácora no puede detener un
+despacho, y el registro de una negación de acceso no puede detener la negación.
+Quitarlos convertiría un fallo del rastro en un fallo de la operación, que es
+peor que el defecto.
+
+Lo que no está bien es que nadie se entere. Este proyecto ya lo pagó: la
+inserción en `audit_log` falló en **todas** las llamadas durante mucho tiempo
+—faltaban columnas y `username` es NOT NULL— y **once módulos creían dejar
+rastro y no dejaban ninguno**. El `catch` vacío no causó ese defecto; lo
+mantuvo invisible hasta que alguien fue a buscar un rastro que no existía.
+
+Así que el silencio se conserva **hacia la operación** y se rompe **hacia quien
+diagnostica**: `utils/silencios.js` cuenta cada fallo, guarda un ejemplo por
+tipo y lo saca por consola una vez. Cuatro sitios pasan por ahí: la bitácora de
+`_helpers`, el registro de negaciones de `tenantScope` —que es la auditoría del
+aislamiento entre las tres empresas—, los `entity_events` de aduanas, y la firma
+de la URL de descarga de documentos de cliente.
+
+**La lista tiene techo a propósito.** Si la bitácora se cae, falla en cada
+petición: una lista sin cota es el mismo defecto que tenía el mapa del limitador
+antes de GOS-261. Se guardan 40 ejemplos y se cuenta el resto — para
+diagnosticar hace falta **un** ejemplo y el número, no diez mil copias del mismo
+mensaje.
+
+### Dos que no eran silencios, eran defectos
+
+**La URL de descarga de un documento de cliente.** Si la firma fallaba, `url`
+se quedaba en `doc.url`, que para un documento guardado en R2 es nulo: la
+respuesta salía **200 con `{ url: null }`** y la persona veía un enlace que no
+abre, sin una palabra de por qué. Un 200 vacío manda a buscar el defecto al
+navegador, donde no está. Ahora dice que no se pudo generar el enlace y que el
+archivo sigue guardado.
+
+**Los dos `ALTER TABLE tasks` de `governance.js`**, minificados en una línea con
+`catch(_){}`, tenían el mismo riesgo que `safeAlter` antes de GOS-262. Pasan por
+el mismo mecanismo que los otros 134.
+
+### Medición
+
+| Sabotaje | Rojo |
+|---|---|
+| el `catch` de la bitácora vuelve a estar vacío | «el fallo queda contado» |
+| el registro sin techo | «una bitácora caída no es una fuga de memoria» |
+| la bitácora no escribe nada | «ningún rastro se perdió» |
+
+**4.131 pruebas, 0 fallas** en las tres zonas.
+
+### Mi defecto del ciclo
+
+**La primera versión de la prueba medía cero porque no ejercía el camino.**
+Usaba `POST /clients`, que no audita, así que «ningún rastro se perdió en
+silencio» pasaba porque no se escribía ningún rastro. Pasó de casualidad y la
+delató su propia mitad: la prueba del fallo provocado tampoco contaba nada.
+Ahora usa una ruta que sí audita **y afirma que la fila quedó**, porque «cero
+silencios» no puede significar «cero escrituras».
+
+Y un segundo, menor: mi comprobación de «¿ya tiene el require?» buscaba el texto
+`utils/silencios` en el archivo, y **el comentario que acababa de escribir lo
+mencionaba**, así que se saltó el archivo. Misma clase que el detector del ciclo
+anterior que se marcó a sí mismo: comprobar presencia por texto sin distinguir
+código de comentario.
+
+---
+
 ## GOS-262 · Los silencios del esquema, y un 500 que llevaba meses escondido ahí
 
 **Expediente de migración 7.5 y 7.7, los dos últimos puntos de la sección.**

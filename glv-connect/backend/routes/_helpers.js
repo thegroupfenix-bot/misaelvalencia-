@@ -7,6 +7,7 @@
 // ruido: hace que una de las ocho acabe respondiendo distinto a las demás.
 
 const db = require("../db/database");
+const { registrarSilencio } = require("../utils/silencios");
 
 const ok  = (res, d = {}) => res.json({ ok: true, ...d });
 const bad = (res, code, extra = {}) => res.status(400).json({ ok: false, error: code, ...extra });
@@ -153,7 +154,16 @@ function bitacora(req, campos = {}) {
         campos.details ? (typeof campos.details === "string"
           ? campos.details : JSON.stringify(campos.details)) : null,
         campos.ip ?? ipDeLaPeticion(req));
-  } catch { /* la auditoría nunca bloquea una operación */ }
+  } catch (e) {
+    // GOS-263 · El silencio hacia la operación se queda: no se detiene un
+    // despacho porque falle la bitácora. El silencio hacia quien diagnostica
+    // NO: durante mucho tiempo esta inserción falló en TODAS las llamadas
+    // —faltaban columnas y `username` es NOT NULL— y once módulos creían
+    // dejar rastro sin dejar ninguno. El `catch` no causó el defecto, lo
+    // mantuvo invisible. Ahora queda contado en `utils/silencios`, donde una
+    // prueba exige que después de operaciones reales el contador esté en cero.
+    registrarSilencio("bitacora", e);
+  }
 }
 
 // La forma que ya usaban los módulos nuevos. Se conserva la firma para no

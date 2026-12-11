@@ -10,6 +10,7 @@ const { authenticate }         = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 const tenant = require("../services/tenantScope");
+const { registrarSilencio } = require("../utils/silencios");
 const r2      = require("../storage/r2");
 const { generateGlvCode }      = require("../utils/glvCode");
 // GOS-63 · Defecto 51: el NIT en una sola forma comparable.
@@ -1551,7 +1552,23 @@ router.get("/:id/documents/:docId/url", verCliOPropio, async (req, res) => {
 
     let url = doc.url;
     if (doc.r2_key) {
-      try { url = await r2.getSignedDownloadUrl(doc.r2_key, 3600); } catch (e) {}
+      try { url = await r2.getSignedDownloadUrl(doc.r2_key, 3600); }
+      catch (e) {
+        // GOS-263 · Acá había `catch (e) {}`. Al fallar la firma, `url` se
+        // quedaba en `doc.url`, que para un documento guardado en R2 es nulo:
+        // la respuesta salía 200 con `{ url: null }` y la persona veía un
+        // enlace que no abre, sin una palabra de por qué.
+        registrarSilencio("url_firmada_de_documento", e);
+      }
+    }
+    if (!url) {
+      // Falló la firma y no hay enlace alternativo. Se dice, en vez de
+      // devolver 200 con nada dentro: un 200 vacío manda a buscar el defecto
+      // al navegador, donde no está.
+      return res.status(502).json({
+        error: "No se pudo generar el enlace de descarga del documento. " +
+               "El archivo sigue guardado; vuelva a intentarlo en un momento.",
+      });
     }
     res.json({ url, file_name: doc.file_name, mime_type: doc.mime_type });
   } catch (e) {

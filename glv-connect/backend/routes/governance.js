@@ -52,7 +52,13 @@ for(const row of OWNERSHIP) db.prepare(`INSERT INTO module_ownership
 ON CONFLICT(module) DO UPDATE SET department=excluded.department,owner_role=excluded.owner_role,
 supervisor_role=excluded.supervisor_role,escalation_role=excluded.escalation_role,updated_at=datetime('now')`).run(...row);
 for(const sql of ["ALTER TABLE tasks ADD COLUMN module TEXT NOT NULL DEFAULT 'operations'",
-"ALTER TABLE tasks ADD COLUMN department TEXT","ALTER TABLE tasks ADD COLUMN supervisor_id INTEGER REFERENCES users(id)"]){try{db.exec(sql)}catch(_){}}
+"ALTER TABLE tasks ADD COLUMN department TEXT","ALTER TABLE tasks ADD COLUMN supervisor_id INTEGER REFERENCES users(id)"]) {
+  // GOS-263 · Eran dos ALTER con `catch(_){}` minificados en una línea, con
+  // el mismo riesgo que tenía `safeAlter` antes de GOS-262: «la tabla no
+  // existe todavía» se tragaba igual que «la columna ya está». Ahora pasan
+  // por el mismo mecanismo que los otros 134, que distingue las dos.
+  db.safeAlter(sql);
+}
 // ─── GOS-235 · ESTE BARRIDO ES GLOBAL A PROPÓSITO ──────────────────────────
 //
 // ALCANCE GLOBAL A PROPOSITO: escalamiento-de-vencidas-de-todo-el-grupo
