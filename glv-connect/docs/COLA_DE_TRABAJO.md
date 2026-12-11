@@ -6053,3 +6053,48 @@ sigue viendo sus propias filas—, porque la forma más fácil de pasar las tres
 devolver la lista vacía siempre.
 
 **3.989 pruebas, 0 fallas** en las tres zonas.
+
+---
+
+## GOS-243 · Doce tablas más: once ya estaban bien, una guardaba la deducibilidad
+
+Cierra el frente de las tablas con columna de empresa. **De las doce medidas en
+este ciclo, once ya filtraban** o derivaban su alcance de un padre acotado:
+actas de recibo, remisiones, entregas al cliente, ajustes de cambio,
+inspecciones veterinarias, plantillas por empresa, módulos contratados, reglas
+de gasto de caja menor y tres series de consecutivos.
+
+Es la tercera vez que esta conclusión aparece y conviene fijarla: **lo que estaba
+abierto eran los módulos viejos**, los que nacieron antes de que existiera la
+frontera por empresa. Los nuevos la traen puesta. Las once entran al registro.
+
+### La doceava: una guarda vecina sobre la deducibilidad de un gasto
+
+Los **eventos tributarios** de una factura de proveedor se leían apoyados en que
+la factura se había leído acotada **tres líneas arriba**. Acá pesa más que en
+otros sitios: una constancia de evento tributario es **lo que sostiene la
+deducibilidad de un gasto ante la autoridad**. Ahora deriva su propio filtro.
+
+### Y cuatro sitios de evidencia visual que sí eran fuga
+
+- **Revisar una evidencia ajena**, que es lo peor del grupo: revisar la evidencia
+  de otra empresa es **aprobarle su prueba** — la foto queda marcada como
+  revisada y aprobada por alguien que no es de esa empresa, y eso es lo que
+  después se le muestra a un cliente o a una autoridad. Cerrada con lector único
+  y la escritura derivando su propio filtro.
+- La lectura de vuelta al crear y la marca de «requiere revisión» de un conteo.
+- Y una queda **global a propósito**: la evidencia que ve un cliente en su
+  portal. Un cliente del grupo puede tener operaciones con dos empresas, y
+  acotarla **le esconderería fotos de su propia carga**.
+
+### Lo que queda, medido
+
+`visual_evidence` y `count_events` no entran al registro todavía: marca **19
+consultas más** del mismo archivo —enlaces entre evidencia y conteo, zonas de
+observación, vistas del portal—. Frente de un solo archivo, va en su ciclo.
+
+Siguen pendientes de registro, con su motivo escrito: `audit_log` (filtros
+interpolados), `charter_fixtures` (25 sitios), `logistics_ops` (sus satélites) y
+estas dos.
+
+**3.989 pruebas, 0 fallas** en las tres zonas.

@@ -35,6 +35,47 @@ const fecha = require("../utils/fechaLocal");
 // columna Y sus consultas la filtran, nunca antes: agregarla antes haría que
 // el detector la declare cubierta sin estarlo.
 const ORG_SCOPED = new Set([
+  // ─── GOS-243 · Cinco tablas internas, limpias de entrada ──────────────────
+  //
+  // Los módulos contratados por empresa, las reglas de gasto de caja menor y
+  // tres series de consecutivos. Las cinco ya filtraban: las series porque la
+  // numeración por empresa se cerró en GOS-126 y las otras dos porque nacieron
+  // después de la frontera. Entran al registro para que no se abran.
+  "organization_modules", "cj_expense_rules",
+  "dsc_sequences", "cj_sequences", "rt_sequences",
+
+  // ─── GOS-243 · `visual_evidence` y `count_events` NO entran, y está medido ─
+  //
+  // La conducta se cerró donde pesa: la lista de evidencia y la de conteos
+  // (GOS-242), la ruta que REVISA una evidencia —revisar la de otra empresa es
+  // aprobarle su prueba, y eso es lo que se le muestra después a un cliente o a
+  // una autoridad—, la lectura de vuelta al crear y la marca de «requiere
+  // revisión» de un conteo.
+  //
+  // Registrarlas marca **19 consultas más** del mismo archivo: los enlaces
+  // entre evidencia y conteo, las zonas de observación y las vistas del portal.
+  // Es un frente de un solo archivo con la misma forma que los anteriores, y va
+  // en su ciclo.
+  //
+  // Y una queda GLOBAL A PROPÓSITO, escrita en el sitio: la evidencia que ve un
+  // cliente en su portal. Un cliente del grupo puede tener operaciones con dos
+  // empresas, y acotarla le esconderería fotos de su propia carga.
+  // ─── GOS-243 · Siete tablas más, y seis ya estaban bien ───────────────────
+  //
+  // Actas de recibo, remisiones, eventos tributarios, entregas al cliente,
+  // ajustes de cambio, inspecciones veterinarias y plantillas por empresa.
+  //
+  // SEIS de las siete ya filtraban o derivaban su alcance de un padre acotado.
+  // Es la misma conclusión de GOS-241 y conviene repetirla: lo que estaba
+  // abierto eran los módulos viejos, no el sistema entero.
+  //
+  // La séptima tenía una guarda vecina: los eventos tributarios de una factura
+  // se leían apoyados en que la factura se había leído acotada tres líneas
+  // arriba. Acá pesa más que en otros sitios, porque una constancia de evento
+  // tributario es lo que sostiene la deducibilidad de un gasto ante la
+  // autoridad.
+  "goods_receipts", "ct_remissions", "si_tax_events", "client_deliveries",
+  "fx_settings", "vet_inspections", "doc_template_overrides",
   // ─── GOS-241 · Retenciones, conceptos, certificados y órdenes de servicio ─
   //
   // Las cuatro se midieron y **ya filtraban bien**: el módulo de retenciones se

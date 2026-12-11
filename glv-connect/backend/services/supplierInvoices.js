@@ -486,10 +486,16 @@ function eventosTributariosDe(invoiceId, userId = null) {
     .get(invoiceId, ...f.params);
   if (!fac) return { ok: false, error: "FACTURA_NO_EXISTE" };
 
+  // GOS-243 · El filtro va ACÁ y no se apoya en que la factura se leyó acotada
+  // tres líneas arriba: la guarda vecina se borra en un refactor. Y acá pesa,
+  // porque una constancia de evento tributario es lo que sostiene la
+  // deducibilidad de un gasto ante la autoridad.
+  const fe = filtroDeUsuario(userId, "e");
   const eventos = db.prepare(`SELECT e.*, u.name AS registrado_por
       FROM si_tax_events e
       LEFT JOIN users u ON u.id = e.registered_by
-     WHERE e.invoice_id = ? ORDER BY e.event_date, e.id`).all(fac.id);
+     WHERE e.invoice_id = ? AND ${fe.sql}
+     ORDER BY e.event_date, e.id`).all(fac.id, ...fe.params);
 
   return { ok: true, invoice_id: fac.id, eventos, con_constancia: eventos.length > 0,
     ...(eventos.length ? {} : { aviso:

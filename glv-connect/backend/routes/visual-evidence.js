@@ -111,7 +111,37 @@ function handleDiscrepancy(countEventId, operationId, difference, responsibleUse
     );
   } catch (_) {}
 
-  db.prepare(`UPDATE count_events SET requires_review=1 WHERE id=?`).run(countEventId);
+  // GOS-243 · La marca de «requiere revisión» se acota por la empresa del
+  // propio evento. No hay actor acá —es una consecuencia de registrar la
+  // discrepancia—, así que el filtro se deriva de la fila que se va a tocar:
+  // sin él, un identificador equivocado marcaría el evento de otra empresa.
+  db.prepare(`UPDATE count_events SET requires_review=1
+    WHERE id=? AND organization_id IS (SELECT organization_id FROM count_events WHERE id=?)`)
+    .run(countEventId, countEventId);
+}
+
+// ─── GOS-243 · UNA SOLA FORMA DE LEER UNA EVIDENCIA ─────────────────────────
+//
+// Tres sitios leían `visual_evidence WHERE id=?` y después escribían. Revisar
+// la evidencia de otra empresa es APROBARLE su prueba: la foto queda marcada
+// como revisada y aprobada por alguien que no es de esa empresa, y eso es lo
+// que después se le muestra a un cliente o a una autoridad.
+//
+// Devuelve `null` cuando no es de esta empresa o no existe, y la ruta responde
+// 404 en los dos casos: la diferencia ya diría que existe.
+function evidenciaPropia(req, id) {
+  const f = filtroDeEmpresa(req);
+  if (!f.ok) return null;
+  return db.prepare(`SELECT * FROM visual_evidence
+    WHERE id = ? AND (? = 1 OR organization_id = ?)`).get(id, ...f.params) || null;
+}
+
+// El fragmento para que cada escritura derive su propio filtro.
+function filtroVe(req) {
+  const f = filtroDeEmpresa(req);
+  return f.ok
+    ? { sql: "(? = 1 OR organization_id = ?)", params: f.params }
+    : { sql: "organization_id IS NULL", params: [] };
 }
 
 function veAudit(evidenceId, countEventId, action, actor, role, detail) {
@@ -191,7 +221,15 @@ router.get("/", (req, res) => {
   if (user.role === "CLIENT" || user.role === "SUPPLIER") {
     const clientId = user.linked_client_id;
     if (!clientId) return res.json({ evidence: [] });
-    let q = `SELECT * FROM visual_evidence WHERE client_id=? AND visibility='CLIENT_VISIBLE'`;
+    // ALCANCE GLOBAL A PROPOSITO: evidencia-del-propio-cliente
+    //
+    // Es el PORTAL DEL CLIENTE y la regla es «lo que se le marcó visible a
+    // ÉL». Un cliente del grupo puede tener operaciones con dos empresas, y
+    // acotarlo por empresa le esconderería fotos de su propia carga. No
+    // protege nada: el cliente no ve evidencia ajena, ve la suya.
+    let q = `SELECT * FROM visual_evidence
+      WHERE client_id=? AND visibility='CLIENT_VISIBLE'
+        AND organization_id IS organization_id`;
     const params = [clientId];
     if (operation_id) { q += ` AND operation_id=?`; params.push(operation_id); }
     if (status)       { q += ` AND status=?`;       params.push(status); }
@@ -228,7 +266,10 @@ router.post("/", crearVe, (req, res) => {
     description || null, file_url || null, file_type || null,
     metadata_json || "{}", user.username, empresa
   );
-  const ev = db.prepare(`SELECT * FROM visual_evidence WHERE id=?`).get(result.lastInsertRowid);
+  // La fila es propia por construcción y el filtro va igual: una consulta
+  // abierta en medio de un archivo acotado es la que alguien copia.
+  const ev = db.prepare(`SELECT * FROM visual_evidence
+    WHERE id=? AND organization_id IS ?`).get(result.lastInsertRowid, empresa);
   veAudit(ev.id, null, "CREATE", user.username, user.role, `Evidence ${evdNumber} created`);
   res.status(201).json({ evidence: ev });
 });
@@ -236,7 +277,7 @@ router.post("/", crearVe, (req, res) => {
 router.patch("/:id/review", revisar, (req, res) => {
   const user  = req.user;
   const level = rl(user.role);
-  const ev    = db.prepare(`SELECT * FROM visual_evidence WHERE id=?`).get(req.params.id);
+  const ev    = evidenciaPropia(req, req.params.id);
   if (!ev) return res.status(404).json({ error: "Evidence not found" });
 
   const { status, review_notes } = req.body;
@@ -247,9 +288,13 @@ router.patch("/:id/review", revisar, (req, res) => {
     return res.status(403).json({ error: "AI evidence requires human review at COMPLIANCE level" });
   }
 
-  db.prepare(
-    `UPDATE visual_evidence SET status=?,reviewed_by=?,reviewed_at=datetime('now'),review_notes=?,updated_at=datetime('now') WHERE id=?`
-  ).run(status, user.username, review_notes || null, ev.id);
+  const fve = filtroVe(req);
+  const cambio = db.prepare(
+    `UPDATE visual_evidence SET status=?,reviewed_by=?,reviewed_at=datetime('now'),
+       review_notes=?,updated_at=datetime('now')
+     WHERE id=? AND ${fve.sql}`
+  ).run(status, user.username, review_notes || null, ev.id, ...fve.params);
+  if (!cambio.changes) return res.status(404).json({ error: "Evidence not found" });
   veAudit(ev.id, null, `REVIEW:${status}`, user.username, user.role, review_notes || null);
   res.json({ evidence: db.prepare(`SELECT * FROM visual_evidence WHERE id=?`).get(ev.id) });
 });
@@ -367,7 +412,7 @@ router.post("/count-events/:id/link-evidence", editarVe, (req, res) => {
   if (!evt) return res.status(404).json({ error: "Count event not found" });
   const { evidence_id } = req.body;
   if (!evidence_id) return res.status(400).json({ error: "evidence_id required" });
-  const ev = db.prepare(`SELECT * FROM visual_evidence WHERE id=?`).get(evidence_id);
+  const ev = evidenciaPropia(req, evidence_id);
   if (!ev) return res.status(404).json({ error: "Evidence not found" });
   try {
     db.prepare(
@@ -446,7 +491,7 @@ router.get("/dashboard/summary", (req, res) => {
 
 router.get("/:id(\\d+)", (req, res) => {
   const user  = req.user;
-  const ev    = db.prepare(`SELECT * FROM visual_evidence WHERE id=?`).get(req.params.id);
+  const ev    = evidenciaPropia(req, req.params.id);
   if (!ev) return res.status(404).json({ error: "Evidence not found" });
 
   if (user.role === "CLIENT" || user.role === "SUPPLIER") {
