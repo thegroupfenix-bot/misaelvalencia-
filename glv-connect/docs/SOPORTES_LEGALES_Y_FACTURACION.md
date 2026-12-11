@@ -163,6 +163,7 @@ No van a la DIAN, pero son los que sostienen la contabilidad y una auditoría.
 | **Comprobante de diario** | asiento manual | **SÍ** (GOS-223) — su respuesta **P3** revirtió C6: no hay programa contable afuera, así que GOS es el libro. Partida doble exigida al contabilizar, cuenta de imputación obligatoria, período cerrado que no recibe nada, y reversión en vez de edición |
 | **Certificado de retención en la fuente** | **el cliente lo exige cada año** | **sí**: `services/withholdings.js`, con su pantalla |
 | **Certificados de reteIVA y reteICA** | igual | **sí**, mismo módulo (`CRI` y `CRA`) |
+| **Estados financieros** | situación financiera y resultados | **SÍ** (GOS-225) — derivados del libro y no guardados; balance a una fecha, resultados de un rango, cuentas de orden fuera, ecuación contable comprobada y borradores contados aparte |
 | **Conciliación bancaria** | cuadrar el extracto | **SÍ** (GOS-224) — tres montones: lo del banco sin asiento (se registra, no se explica), lo del libro sin extracto (partida en tránsito, cierra con ella) y el arrastre del período anterior. El sentido se exige en palabras: lo que entra al banco es un débito a bancos |
 | **Legalización de anticipo** | cerrar un anticipo de flete | sí, en torre de control |
 

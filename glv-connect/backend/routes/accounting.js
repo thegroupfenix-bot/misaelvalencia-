@@ -15,6 +15,7 @@ const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const { audit, send, guard } = require("./_helpers");
 const con = require("../services/accounting");
+const ef  = require("../services/financialStatements");
 
 const M = "accounting";
 
@@ -137,6 +138,23 @@ router.get("/trial-balance", requirePerm(M, "VER"), guard((req, res) => {
   send(res, con.balanceDePrueba(req.user?.id, {
     from: req.query.from || null, to: req.query.to || null,
   }));
+}));
+
+// ─── Estados financieros ────────────────────────────────────────────────────
+//
+// GOS-225 · Se derivan del libro y NO se guardan: un estado financiero
+// guardado es una cifra que dejó de corresponder a sus asientos, y entonces
+// nadie sabe cuál de los dos manda.
+//
+// El balance recibe UNA fecha y el de resultados DOS, y no comparten firma a
+// propósito: «cuánto tengo» arrastra todo lo anterior y «cuánto gané» no.
+router.get("/balance-sheet", requirePerm(M, "VER"), guard((req, res) => {
+  send(res, ef.balance(req.user?.id, { hasta: req.query.hasta || null }));
+}));
+
+router.get("/income-statement", requirePerm(M, "VER"), guard((req, res) => {
+  send(res, ef.resultados(req.user?.id, {
+    desde: req.query.desde || null, hasta: req.query.hasta || null }));
 }));
 
 module.exports = router;

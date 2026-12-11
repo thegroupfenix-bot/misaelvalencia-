@@ -5076,3 +5076,67 @@ a la herramienta sale más barato que ensancharla por una preferencia de URL.
 
 **3.883 pruebas, 0 fallas.** Del libro queda **los estados financieros**. Y sigue
 pendiente **P29**: quién es el contador y bajo qué marco firma.
+
+---
+
+## GOS-225 · P3 · Estados financieros
+
+Cierra el libro propio: situación financiera y resultados, derivados de los
+asientos **contabilizados** y **no guardados**. Un estado financiero guardado es
+una cifra que dejó de corresponder a sus asientos, y entonces nadie sabe cuál de
+los dos manda. Se recalcula cada vez.
+
+### La distinción que más se equivoca
+
+**El balance es acumulado A UNA FECHA; el de resultados es DE UN RANGO.** No son
+dos vistas del mismo cálculo: «cuánto tengo» arrastra todo lo anterior y «cuánto
+gané» no. Pedirle un rango al balance daría un activo que **solo incluye lo que se
+movió en ese rango**, que no es el activo de nadie. Por eso las dos funciones no
+comparten firma: una recibe una fecha y la otra dos, y el servidor rechaza la
+llamada incompleta en vez de inventar el dato que falta.
+
+Hay prueba de las dos mitades: en un mes sin movimiento el resultado es cero **y
+el balance sigue mostrando todo lo anterior**.
+
+### Las cuentas de orden no van en ninguno de los dos
+
+Las clases 8 y 9 del PUC registran lo que hay que **recordar** —una garantía
+otorgada, un bien en comodato—, no lo que es de la empresa. Meterlas infla el
+activo con cosas ajenas y **rompe la ecuación contable**. Se excluyen, se listan
+**aparte** y el resultado trae la nota que lo explica: excluirlas sin decirlo haría
+pensar que se olvidaron. La prueba registra una garantía de 80 millones y afirma
+que el activo no se movió.
+
+### La ecuación se comprueba, no se asume
+
+Activo = Pasivo + Patrimonio + Resultado acumulado. Si no se cumple, el estado lo
+dice **en voz alta y arriba**, y dice además que es **un defecto del sistema**: cada
+asiento se validó al contabilizarse, así que corregirlo a mano taparía la causa.
+La prueba rompe una línea de un asiento ya contabilizado a propósito y comprueba
+que el aviso aparece.
+
+El **resultado que entra en la ecuación es el acumulado desde siempre**, no el del
+período: el patrimonio arrastra lo ganado en todos los años anteriores. Y sigue
+siendo correcto después de un cierre de ejercicio, porque entonces las clases 4 a
+7 quedan en cero y el acumulado es solo lo posterior.
+
+### Y los borradores se cuentan
+
+No entran en las cifras —un borrador no es un asiento— y **se cuentan aparte, en
+los dos estados**. Un estado financiero leído sin saber que hay doce comprobantes
+sin contabilizar se interpreta como completo.
+
+### Mi defecto
+
+Una consulta armaba su filtro de empresa en un arreglo e lo interpolaba, así que
+el filtro **estaba y no se veía**: la detectora de fugas lee el texto de la
+consulta y la marcó. Tenía razón en exigir que se vea — una guarda invisible es la
+que alguien borra en el refactor siguiente. Quedó escrita en la consulta.
+
+**Medición en las dos direcciones:** moví las cuentas de orden al balance —1 roja—
+y volví la ecuación a asumirse en vez de comprobarse —3 rojas—.
+
+**3.892 pruebas, 0 fallas.** Con esto el libro queda completo: catálogo,
+comprobante de diario, cierre de período, balance de prueba, conciliación
+bancaria y estados financieros. Sigue pendiente **P29**: quién es el contador y
+bajo qué marco firma.

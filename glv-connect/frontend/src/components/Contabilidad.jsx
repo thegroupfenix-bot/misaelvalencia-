@@ -897,12 +897,172 @@ function Conciliar({ id, onHecho }) {
   );
 }
 
+
+// ─── Estados financieros ────────────────────────────────────────────────────
+//
+// Dos cosas que esta pantalla no puede dejar de mostrar:
+//
+//   · si el balance NO balancea, el aviso arriba y en rojo. Un balance
+//     descuadrado presentado como si cuadrara es la peor cifra que un sistema
+//     contable puede dar.
+//   · cuántos borradores quedan sin contabilizar. No entran en las cifras, y
+//     un estado leído sin eso se interpreta como completo.
+
+function Estados() {
+  const hoy = new Date().toISOString().slice(0, 10);
+  const [f, setF] = useState({ hasta: hoy, desde: hoy.slice(0, 8) + "01" });
+  const bal = useDatos(`/accounting/balance-sheet?hasta=${f.hasta}`);
+  const res = useDatos(`/accounting/income-statement?desde=${f.desde}&hasta=${f.hasta}`);
+  const b = bal.datos, r = res.datos;
+
+  return (
+    <>
+      <Card>
+        <div style={{ display: "grid", gridTemplateColumns: "150px 150px auto",
+                      gap: 8, alignItems: "end" }}>
+          <Field label="Desde" hint="solo para resultados">
+            <input style={inp} type="date" value={f.desde}
+              onChange={e => setF({ ...f, desde: e.target.value })} /></Field>
+          <Field label="Hasta" hint="corte del balance">
+            <input style={inp} type="date" value={f.hasta}
+              onChange={e => setF({ ...f, hasta: e.target.value })} /></Field>
+          <Btn onClick={() => { bal.recargar(); res.recargar(); }}>Recalcular</Btn>
+        </div>
+        <p style={{ fontSize: 12, color: "var(--muted)", marginBottom: 0 }}>
+          El <strong>balance</strong> es a una fecha y arrastra todo lo anterior; el{" "}
+          <strong>estado de resultados</strong> es del rango y no arrastra nada. No
+          son dos vistas del mismo cálculo.
+        </p>
+      </Card>
+
+      <Card>
+        <strong style={{ display: "block", marginBottom: 10 }}>
+          Estado de situación financiera al {f.hasta}
+        </strong>
+        {bal.error && <Fallo error={bal.error} que="el balance"
+          onRecargar={bal.recargar} />}
+
+        {b && (
+          <>
+            {/* El descuadre va ARRIBA y en rojo: un balance que no balancea
+                presentado como si cuadrara es la peor cifra posible. */}
+            {b.aviso && (
+              <div style={{ margin: "0 0 10px", padding: 10, borderRadius: 8,
+                            border: "2px solid var(--danger, #b00)", fontSize: 13 }}>
+                <strong>{b.aviso}</strong>
+              </div>
+            )}
+            {b.borradores_sin_contabilizar > 0 && (
+              <div style={{ margin: "0 0 10px", padding: 8, borderRadius: 8,
+                            border: "1px solid var(--line)", fontSize: 13 }}>
+                Hay <strong>{b.borradores_sin_contabilizar}</strong> comprobante(s) en
+                borrador hasta esta fecha. <strong>No están en estas cifras</strong>:
+                un borrador no es un asiento.
+              </div>
+            )}
+            <Cifras items={[
+              { label: "Activo", value: pesos(b.activo) },
+              { label: "Pasivo", value: pesos(b.pasivo) },
+              { label: "Patrimonio + resultado", value: pesos(b.patrimonio_total) },
+              { label: "Cuadra", value: b.cuadra ? "sí" : "NO",
+                tone: b.cuadra ? "ok" : "danger" },
+            ]} />
+            {b.clases.map(c => <ClaseBloque key={c.code} clase={c} />)}
+
+            {b.cuentas_de_orden.length > 0 && (
+              <div style={{ marginTop: 14 }}>
+                <strong style={{ fontSize: 13 }}>Cuentas de orden (fuera del balance)</strong>
+                <p style={{ fontSize: 12, color: "var(--muted)", margin: "2px 0 6px" }}>
+                  {b.nota_cuentas_de_orden}
+                </p>
+                {b.cuentas_de_orden.map(c => <ClaseBloque key={c.code} clase={c} />)}
+              </div>
+            )}
+          </>
+        )}
+      </Card>
+
+      <Card>
+        <strong style={{ display: "block", marginBottom: 10 }}>
+          Estado de resultados · {f.desde} a {f.hasta}
+        </strong>
+        {res.error && <Fallo error={res.error} que="el estado de resultados"
+          onRecargar={res.recargar} />}
+        {r && (
+          <>
+            {r.sin_movimiento && (
+              <p style={{ fontSize: 13, color: "var(--muted)" }}>
+                En este rango no hay ingresos ni gastos contabilizados. No es un
+                error: es un período sin movimiento.
+              </p>
+            )}
+            {r.borradores_sin_contabilizar > 0 && (
+              <div style={{ margin: "0 0 10px", padding: 8, borderRadius: 8,
+                            border: "1px solid var(--line)", fontSize: 13 }}>
+                Hay <strong>{r.borradores_sin_contabilizar}</strong> comprobante(s) en
+                borrador en este rango, y no están en estas cifras.
+              </div>
+            )}
+            <Cifras items={[
+              { label: "Ingresos", value: pesos(r.ingresos) },
+              { label: "Costo", value: pesos(r.costo_de_ventas + r.costos_de_produccion) },
+              { label: "Utilidad bruta", value: pesos(r.utilidad_bruta) },
+              { label: "Gastos", value: pesos(r.gastos) },
+              { label: "Resultado", value: pesos(r.resultado),
+                tone: r.resultado >= 0 ? "ok" : "danger" },
+            ]} />
+            {r.clases.map(c => <ClaseBloque key={c.code} clase={c} />)}
+          </>
+        )}
+      </Card>
+    </>
+  );
+}
+
+function ClaseBloque({ clase }) {
+  const [abierto, setAbierto] = useState(false);
+  return (
+    <div style={{ marginTop: 10 }}>
+      <div style={{ display: "flex", justifyContent: "space-between",
+                    alignItems: "center", gap: 8 }}>
+        <strong style={{ fontSize: 13 }}>{clase.code} · {clase.nombre}</strong>
+        <span style={{ fontFamily: "monospace" }}>{pesos(clase.total)}</span>
+      </div>
+      <Table head={["Grupo", "Nombre", "Total", ""]}>
+        {clase.grupos.map(g => (
+          <tr key={g.code}>
+            <td style={{ fontFamily: "monospace" }}>{g.code}</td>
+            <td>{g.name || "—"}</td>
+            <td style={{ textAlign: "right", fontFamily: "monospace" }}>{pesos(g.total)}</td>
+            <td><Btn onClick={() => setAbierto(abierto === g.code ? null : g.code)}>
+              {abierto === g.code ? "−" : "+"}</Btn></td>
+          </tr>
+        ))}
+      </Table>
+      {/* El detalle de cada grupo queda a un clic: sin él la cifra no se puede
+          auditar, y con él siempre a la vista nadie lee el balance. */}
+      {abierto && (
+        <Table head={["Cuenta", "Nombre", "Saldo"]}>
+          {(clase.grupos.find(g => g.code === abierto)?.cuentas || []).map(c => (
+            <tr key={c.code}>
+              <td style={{ fontFamily: "monospace" }}>{c.code}</td>
+              <td>{c.name || "—"}</td>
+              <td style={{ textAlign: "right", fontFamily: "monospace" }}>{pesos(c.saldo)}</td>
+            </tr>
+          ))}
+        </Table>
+      )}
+    </div>
+  );
+}
+
 // ─── El panel ───────────────────────────────────────────────────────────────
 
 const PESTANAS = [
   ["diario", "Comprobante de diario", Comprobantes],
   ["catalogo", "Catálogo de cuentas", Catalogo],
   ["balance", "Balance de prueba", Balance],
+  ["estados", "Estados financieros", Estados],
   ["banco", "Conciliación bancaria", Conciliacion],
   ["periodos", "Períodos", Periodos],
 ];
