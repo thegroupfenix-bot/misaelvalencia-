@@ -66,10 +66,15 @@ router.post("/", crearTarea, (req, res) => {
       return res.status(400).json({ error: "El título es obligatorio." });
     }
     if (!VALID_MODULES.has(module)) {
-      return res.status(400).json({ error: "Módulo inválido." });
+      // GOS-231 · Un rechazo NOMBRA lo válido. «Módulo inválido» obliga a
+      // adivinar diez nombres, y es lo que me hizo adivinar al escribir la
+      // prueba del camino feliz: el enrutador sabe la lista y no la decía.
+      return res.status(400).json({ error: "Módulo inválido.",
+                                    valid: [...VALID_MODULES] });
     }
     if (priority && !VALID_PRIORITIES.has(priority)) {
-      return res.status(400).json({ error: `Prioridad inválida: ${priority}` });
+      return res.status(400).json({ error: `Prioridad inválida: ${priority}`,
+                                    valid: [...VALID_PRIORITIES] });
     }
 
     const result = db.prepare(`
@@ -107,13 +112,19 @@ router.patch("/:id", editarTarea, (req, res) => {
     const { status, priority, evidence, assigned_to, supervisor_id, deadline, module, department } = req.body;
 
     if (status !== undefined && !VALID_STATUSES.has(status)) {
-      return res.status(400).json({ error: `Estado inválido: ${status}` });
+      return res.status(400).json({ error: `Estado inválido: ${status}`,
+                                    valid: [...VALID_STATUSES] });
     }
     if (module !== undefined && !VALID_MODULES.has(module)) {
-      return res.status(400).json({ error: "Módulo inválido." });
+      // GOS-231 · Un rechazo NOMBRA lo válido. «Módulo inválido» obliga a
+      // adivinar diez nombres, y es lo que me hizo adivinar al escribir la
+      // prueba del camino feliz: el enrutador sabe la lista y no la decía.
+      return res.status(400).json({ error: "Módulo inválido.",
+                                    valid: [...VALID_MODULES] });
     }
     if (priority !== undefined && !VALID_PRIORITIES.has(priority)) {
-      return res.status(400).json({ error: `Prioridad inválida: ${priority}` });
+      return res.status(400).json({ error: `Prioridad inválida: ${priority}`,
+                                    valid: [...VALID_PRIORITIES] });
     }
     // Only COMPLIANCE+ can reassign tasks to another user
     if (assigned_to !== undefined && userLevel < 65 && assigned_to !== req.user.id) {

@@ -5472,3 +5472,60 @@ esta detectora cambia con él.
 marcó por nombre.
 
 **3.933 pruebas, 0 fallas** en las tres zonas.
+
+---
+
+## GOS-231 · Crear de verdad: el barrido del camino feliz
+
+El barrido que ya existía manda `{}` a **todas** las rutas de escritura y exige
+que ninguna devuelva 500. Estaba en verde mientras los tres documentos
+comerciales no se podían emitir.
+
+La razón vale escribirla, porque es el hueco: **con un cuerpo vacío la ruta
+responde 400 antes de llegar al motor.** Ese barrido medía el camino del
+**rechazo** —que estaba perfecto— y nunca el del éxito.
+
+**Una ruta puede validar impecablemente y ser incapaz de hacer su trabajo.**
+
+### Lo que se midió
+
+Ocho altas que una persona usa a diario, cada una con un cuerpo **válido leído
+del contrato de su ruta**, exigiendo 2xx: documentos, operaciones, clientes,
+lotes de ganado, comprobante de diario, fondo de caja menor, proveedores y
+tareas. **Las ocho funcionan.** El documento comercial era el roto, y ya está
+cerrado.
+
+Acá un 400 también es un fallo: significa que el cuerpo que el contrato pide no
+alcanza para crear.
+
+### Por qué la lista es parcial, y la regla que la hace crecer
+
+No se puede adivinar un cuerpo válido para doscientas rutas: un cuerpo inventado
+produce un 400 y la prueba acusaría a la ruta de algo que es culpa del cuerpo.
+Así que están las altas de uso diario, y la regla es que **la lista crece** — cada
+vez que alguien toque un alta que no esté, se agrega.
+
+La prueba trae un resguardo contra sí misma: cuenta sus propias altas y rechaza
+las afirmaciones laxas del tipo «cualquier 2xx sirve», porque con eso volvería a
+medir «no se cayó» en vez de «creó», que es exactamente el hueco por el que pasó
+GOS-229.
+
+### Un hallazgo de paso, pequeño y real
+
+Al escribir el alta de tareas mandé `priority: "MEDIA"` y la ruta respondió
+«Prioridad inválida: MEDIA» **sin decir cuáles valen**, así que tuve que ir a leer
+el código. Lo mismo «Módulo inválido.», con diez valores posibles.
+
+Lo que a mí me costó una lectura, a quien integra le cuesta una llamada. El
+enrutador sabe la lista y no la decía: ahora los tres rechazos de tareas
+—prioridad, módulo y estado— **nombran los válidos**, que es la convención que
+este repositorio ya aplica en el tipo de parada de la bitácora de bienestar.
+
+### Mi defecto
+
+Escribí el cuerpo de la tarea **de memoria** —«MEDIA» en mayúsculas y sin el
+módulo, que es obligatorio— en vez de leer el contrato primero. Es la misma clase
+de desliz que vengo contando, y acá tuvo un lado útil: me hizo ver que el rechazo
+no nombraba lo válido.
+
+**3.943 pruebas, 0 fallas** en las tres zonas.
