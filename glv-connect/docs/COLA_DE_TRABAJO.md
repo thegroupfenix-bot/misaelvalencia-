@@ -6922,3 +6922,52 @@ empujarla habría metido al repositorio un control desactivado.
 La corrección no es tener más cuidado: es **correrla en primer plano, por pares
 de casos**, que es lo que hice al final. Cada par termina dentro de una sola
 llamada, la salida se ve, y el árbol nunca queda sucio entre turnos.
+
+## GOS-259 · Las siete cuentas que nadie puede usar, dichas en voz alta
+
+Segundo punto medido de la sección 7 del expediente —«lo que no está listo para
+producción»—. El **7.4** sigue abierto y es exactamente como lo describe: la
+siembra de una base vacía crea ocho usuarios, y **siete comparten una contraseña
+aleatoria que no se imprime, no se guarda y no se devuelve a nadie**. Las siete
+quedan activas y con rol real: cinco agentes comerciales, el departamento
+jurídico y el financiero.
+
+No es una fuga —nadie adivina 16 bytes al azar—. Es otra cosa, y es peor de
+explicar: **siete cuentas que existen, están activas, aparecen en las listas,
+tienen rol… y nadie puede entrar a ellas.** En una instalación nueva en el
+servidor propio es trabajo del primer día que nadie sabe que tiene pendiente.
+
+### Lo que NO hice, y por qué
+
+El expediente dice que hay que decidir entre limpiarlas o restablecerlas. **Es
+decisión del dueño, no mía:** `juridico` y `contabilidad` parecen cuentas de
+área que la empresa sí quiere, y los cinco agentes son los usuarios que el
+sistema tiene hoy. Borrarlas o desactivarlas por mi cuenta sería decidir quién
+trabaja mañana. Queda preguntado como **P34**, con los nombres y los roles.
+
+Tampoco imprimo la contraseña. Una clave compartida por siete cuentas en el
+registro de arranque **la lee cualquiera que lea los logs** —y los logs se
+copian, se pegan en un ticket y se mandan por correo—: sería peor que el
+problema que resuelve.
+
+### Lo que sí hice
+
+**Decirlo**, con la cuenta exacta, los nombres, los roles y qué hacer, en el
+único momento en que es verdad y es accionable: cuando la siembra corre, o sea
+en una base vacía. Es el mismo trato que ya reciben el volumen de datos sin
+montar y las filas sin empresa.
+
+Y tres pruebas que lo fijan: que el aviso **diga cuántas** —«hay cuentas sin
+contraseña» no deja saber si son dos o veinte—, que **las nombre** porque
+restablecerlas es una por una, que **diga qué hacer**, y que **no imprima la
+contraseña** —se busca cualquier cadena larga que lo parezca en las líneas del
+aviso—.
+
+La tercera prueba es la que me importa más: afirma que las siete siguen
+**activas y con rol**, así que **si alguien decide desactivarlas, se pone roja**
+y obliga a actualizar el aviso. Un aviso que describe un estado que ya no existe
+es peor que no tener aviso, porque se sigue leyendo.
+
+**La prueba se mide arrancando la siembra en un proceso aparte con base nueva**,
+no leyendo el texto de `database.js`: leer el fuente afirmaría que el aviso está
+escrito, no que sale.

@@ -19,7 +19,7 @@ historia: muestran qué se preguntó y en qué orden.
 ## LAS 28 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
 
 **Actualizado: 2026-12-11.** El dueño pidió la lista numerada de corrido para
-contestar una por una. **Estos números son los que valen**: P1 a P33. Los códigos
+contestar una por una. **Estos números son los que valen**: P1 a P34. Los códigos
 viejos (A1, B6, C7, E4…) quedan en la columna «antes» para no perder el rastro.
 
 Cada punto tiene hoy un comportamiento razonado, así que ninguno me bloquea,
@@ -60,6 +60,7 @@ Cada punto tiene hoy un comportamiento razonado, así que ninguno me bloquea,
 | ~~P31~~ | ~~El catálogo de tipos de buque no tiene «ganadero»~~ | **CONTESTADA** (2026-12-11) | **hecho** en GOS-246: `LIVESTOCK_CARRIER` entró al CHECK, al enrutador y al desplegable |
 | P32 | **¿Qué concentración de H2S y de CO debe BLOQUEAR un permiso de trabajo?** Hoy ninguna: las dos mediciones se guardan y se muestran, y desde GOS-246 se rechaza la cifra ambigua o ilegible, pero no hay límite que impida emitir. El oxígeno sí tiene rango (19,5–23,5 %) y el LEL tope en 10 % | GOS-246 | se registra sin límite; poner un límite es decisión con peso legal y no la invento |
 | P33 | **¿Separan el buque ganadero de cubierta abierta del de cubierta cerrada?** Para algunos destinos no es un detalle. Hoy es un solo tipo | GOS-246 | un solo `LIVESTOCK_CARRIER`; partirlo en dos es una línea |
+| P34 | **Las siete cuentas sembradas que nadie puede usar: ¿se restablecen o se desactivan?** Son `agent.rodriguez`, `agent.silva`, `agent.park`, `agent.osei`, `agent.lima`, `juridico` y `contabilidad`. Están **activas**, tienen rol real y comparten una contraseña aleatoria que el sistema no imprime ni guarda. No es una fuga —nadie adivina 16 bytes— pero nadie puede entrar a ellas. `juridico` y `contabilidad` parecen cuentas de área que usted sí quiere; los cinco agentes puede que sean de ejemplo | GOS-259 | existen y están activas; el arranque ahora **avisa** con la cuenta exacta y qué hacer, pero no decide |
 
 **Cómo contestar:** «P5: manda la del puerto» alcanza. No hace falta orden ni
 todas de una vez.

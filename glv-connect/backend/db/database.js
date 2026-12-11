@@ -1532,6 +1532,33 @@ function seedUsers() {
     console.warn("[DB] Development bootstrap password generated. Set SEED_ADMIN_PASSWORD before production use.");
   }
 
+  // ─── GOS-259 · LAS SIETE CUENTAS CON CONTRASEÑA IRRECUPERABLE ─────────────
+  //
+  // `seedPassword` se genera acá, se comparte entre SIETE usuarios y NO se
+  // imprime, no se guarda y no se devuelve a nadie. Las siete quedan activas y
+  // con rol real: cinco agentes comerciales, el departamento jurídico y el
+  // financiero.
+  //
+  // No es una fuga —son 16 bytes al azar, nadie las adivina—. Es otra cosa:
+  // siete cuentas que EXISTEN, están ACTIVAS, tienen rol, y nadie puede entrar
+  // a ellas. En una instalación nueva eso es trabajo del primer día que nadie
+  // sabe que tiene pendiente.
+  //
+  // LO QUE NO HAGO, Y POR QUÉ
+  //
+  // El expediente de migración (7.4) dice que hay que decidir entre limpiarlas
+  // o restablecerlas. Es decisión del dueño, no mía: `juridico` y
+  // `contabilidad` son cuentas de ÁREA que la empresa probablemente quiere, y
+  // los cinco agentes son los usuarios que el sistema tiene hoy. Borrarlas o
+  // desactivarlas por mi cuenta sería decidir quién trabaja mañana.
+  //
+  // Tampoco imprimo la contraseña: una contraseña compartida por siete cuentas
+  // en el registro de arranque es peor que una irrecuperable.
+  //
+  // LO QUE SÍ HAGO: decirlo, fuerte y con la cuenta exacta, en el único momento
+  // en que es verdad y es accionable —cuando la siembra corre, o sea en una
+  // base vacía—. Un aviso en el arranque es el mismo trato que ya recibe el
+  // volumen de datos sin montar y las filas sin empresa.
   const seedPassword = generateBootstrapPassword();
 
   const users = [
@@ -1556,6 +1583,15 @@ function seedUsers() {
     }
   });
   seedAll();
+
+  // GOS-259 · El aviso, con la cuenta exacta y qué hacer.
+  const irrecuperables = users.filter(u => u.password === seedPassword);
+  console.warn(`[DB] GOS-259 · ATENCIÓN: se sembraron ${irrecuperables.length} cuentas ` +
+    `ACTIVAS con una contraseña aleatoria que NO se imprime y nadie puede recuperar: ` +
+    irrecuperables.map(u => `${u.username} (${u.role})`).join(", ") + ".");
+  console.warn(`[DB] GOS-259 · ACCIÓN: antes de operar, un administrador tiene que ` +
+    `restablecerle la contraseña a cada una, o desactivar las que no se vayan a usar. ` +
+    `Hasta entonces existen, aparecen en las listas y nadie puede entrar a ellas.`);
 
   // Seed sample documents
   const seedDocs = db.prepare(`
