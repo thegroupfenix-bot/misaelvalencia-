@@ -1,6 +1,6 @@
 const express = require("express");
 const db = require("../db/database");
-const { bitacora } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
+const { bitacora, guard } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL, DIRECTORS } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
@@ -182,7 +182,21 @@ const crearDoc = requirePermOrLevel("sco", "CREAR", 40);
 const cambiarEstado = requirePermOrLevel("sco", "APROBAR", 75);
 const anularDoc = requirePermOrLevel("sco", "ANULAR", 40);
 
-router.post("/", crearDoc, async (req, res) => {
+// ─── GOS-229 · EL MANEJADOR ASÍNCRONO SIN RED ───────────────────────────────
+//
+// Este manejador es `async` y no tenía envoltura de error. En Express, un throw
+// dentro de un manejador asíncrono NO produce un 500: produce un rechazo que
+// nadie atiende, y **la petición queda colgada para siempre**. El cliente gira
+// y la persona no recibe ni el documento ni un error.
+//
+// Eso es lo que escondió los otros dos defectos de este ciclo: la columna
+// `currency` que no existía y la serie sin reconciliar hacían fallar la
+// inserción, y en vez de un 500 que alguien habría reportado, la pantalla se
+// quedaba esperando. Un defecto que no responde es más difícil de encontrar que
+// uno que grita.
+//
+// `guard` es el envoltorio que el resto de los enrutadores ya usa.
+router.post("/", crearDoc, guard(async (req, res) => {
   const {
     type, client, clientCountry, clientRepresentative,
     clientEmail, clientPhone, destination, product,
@@ -307,7 +321,7 @@ router.post("/", crearDoc, async (req, res) => {
   );
 
   res.status(201).json(newDoc);
-});
+}));
 
 // PATCH /documents/:id/status — DIRECTOR+ (level 75) only
 router.patch("/:id/status", cambiarEstado, (req, res) => {

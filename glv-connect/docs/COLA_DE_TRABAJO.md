@@ -5343,3 +5343,73 @@ dentro del arreglo.
 pusieron rojas, entre ellas la del director.
 
 **3.925 pruebas, 0 fallas** en las tres zonas.
+
+---
+
+## GOS-229 · Los tres documentos comerciales no se podían emitir
+
+**No era lo que iba a hacer.** Iba a seguir con el aislamiento de documentos —las
+14 consultas que midió GOS-228— y la prueba creaba un documento **por la ruta**,
+como lo haría una persona. No llegó a medir el aislamiento: **se colgó**.
+
+### Tres defectos, uno encima del otro
+
+1. **`POST /documents` insertaba una columna que no existía.** El manejador
+   escribe `currency` y `documents` no tenía esa columna, ni en el esquema ni en
+   la base. Crear un SCO, un FCO o un SPA fallaba con error de SQL.
+
+2. **La serie de números chocaba en la primera emisión.** `doc_id_sequences`
+   arrancaba en 0 mientras los documentos sembrados ya ocupaban el 001 y el 002,
+   así que el primer documento pedía un número usado y la inserción fallaba con
+   «UNIQUE constraint failed». Es la misma familia del defecto que este
+   repositorio ya cerró en `operations`: **una numeración que no sabe qué números
+   están ocupados.** Y no se recuperaba sola: la serie no avanza cuando la
+   inserción falla, así que el siguiente intento chocaba igual.
+
+3. **Y el que escondía a los dos.** El manejador es `async` y **no tenía
+   envoltura de error**. En Express, un throw dentro de un manejador asíncrono no
+   produce un 500: produce un rechazo que nadie atiende y **la petición queda
+   colgada para siempre**. La pantalla gira y la persona no recibe ni el
+   documento ni un error. *Un defecto que no responde es más difícil de encontrar
+   que uno que grita* — y por eso los otros dos llevaban ahí con la suite verde.
+
+**Ninguna prueba ejercitaba esa ruta.** Los tres documentos comerciales del
+negocio no se podían emitir y las 3.925 pruebas pasaban.
+
+### Lo arreglado
+
+La columna se agrega —las filas viejas quedan en **nulo** y no se les inventa una
+moneda: un valor con la moneda adivinada es peor que uno sin moneda, porque el
+segundo se ve y el primero se cree—. La serie se **reconcilia al arrancar** contra
+el mayor número ya usado por su tipo, con `MAX` para que sea idempotente y no
+pueda retroceder una serie en uso. Y el manejador queda envuelto en el `guard`
+que el resto de los enrutadores ya usaba.
+
+La prueba nueva mide las tres cosas, y **su tiempo límite es parte de la
+medición**: sin corte, una regresión del defecto 3 dejaría la suite esperando en
+vez de fallar, y una suite que espera es peor que una que falla.
+
+### Mi defecto
+
+**Puse la reconciliación en el lugar equivocado.** La escribí junto a la creación
+de la tabla, que corre **antes** de que se siembren los documentos, así que
+reconciliaba contra una tabla vacía y dejaba la serie en cero: el efecto era
+idéntico a no haber hecho nada. Lo vi porque la inserción siguió fallando **con
+la misma colisión** — que es la señal de que el arreglo no llegó al código, no de
+que el código esté mal. Movida al final del archivo, después de todas las
+siembras.
+
+**Medición en las dos direcciones:** anulé la reconciliación y dos pruebas se
+pusieron rojas.
+
+**3.930 pruebas, 0 fallas** en las tres zonas.
+
+### Lo que queda del frente de aislamiento de documentos
+
+`documents` **no tiene columna de empresa** —no es «la columna existe y nadie la
+filtra», es que no hay con qué filtrar— y medí que de los 4 documentos de la base
+de la sesión **ninguno** tiene operación, así que derivar la empresa del negocio
+asociado dejaría los cuatro sin atribuir. La columna, su estampado al crear y la
+atribución de las filas viejas por el agente que las creó van en el ciclo
+siguiente, con la regla de que **lo que no se pueda atribuir no se esconde**: se
+marca y se cuenta.

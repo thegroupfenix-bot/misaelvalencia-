@@ -264,6 +264,23 @@ safeAlter("ALTER TABLE documents ADD COLUMN deleted INTEGER DEFAULT 0");
 safeAlter("ALTER TABLE documents ADD COLUMN deleted_at TEXT");
 safeAlter("ALTER TABLE documents ADD COLUMN deleted_by TEXT");
 
+// ─── GOS-229 · LA MONEDA DEL DOCUMENTO COMERCIAL, que no existía ────────────
+//
+// `POST /documents` inserta `currency` desde que el documento maneja moneda, y
+// la columna NO ESTABA EN NINGUNA PARTE. O sea: crear un SCO, un FCO o un SPA
+// fallaba con error de SQL y devolvía 500. Los tres documentos comerciales del
+// negocio no se podían emitir.
+//
+// Lo encontré al escribir una prueba de aislamiento para documentos: la prueba
+// creaba uno por la ruta —como lo haría una persona— y el servidor respondió
+// con «table documents has no column named currency». Ninguna prueba ejercitaba
+// esa ruta, así que el defecto llevaba ahí sin que nada fallara.
+//
+// Las filas viejas quedan en NULO y NO se les inventa una moneda: un valor con
+// la moneda adivinada es peor que un valor sin moneda, porque el segundo se ve
+// y el primero se cree.
+safeAlter("ALTER TABLE documents ADD COLUMN currency TEXT");
+
 // operations extras
 safeAlter("ALTER TABLE operations ADD COLUMN counterpart_name TEXT");
 safeAlter("ALTER TABLE operations ADD COLUMN product_name TEXT");
@@ -964,6 +981,7 @@ db.exec(`
   INSERT OR IGNORE INTO doc_id_sequences(type, last_seq) VALUES ('FCO', 0);
   INSERT OR IGNORE INTO doc_id_sequences(type, last_seq) VALUES ('SPA', 0);
 `);
+
 
 // documents: FK to clients for proper portal access control
 safeAlter("ALTER TABLE documents ADD COLUMN client_id INTEGER REFERENCES clients(id)");
@@ -4379,4 +4397,45 @@ safeAlter("ALTER TABLE modules ADD COLUMN route_path TEXT");
     db.prepare("UPDATE modules SET route_path = '/' || code WHERE route_path IS NULL").run();
     for (const [code, ruta] of Object.entries(RUTAS)) set.run(ruta, code);
   })();
+}
+
+// ─── GOS-229 · LA SERIE SE RECONCILIA CON LO QUE YA EXISTE ──────────────────
+//
+// EL DEFECTO: la serie arranca en 0 y los documentos sembrados ya ocupan los
+// primeros números. El primer SCO que alguien creara pedía el 001, que ya
+// existía, y la inserción fallaba con «UNIQUE constraint failed:
+// documents.id». O sea: el primer documento comercial de la instalación NO SE
+// PODÍA EMITIR, y el siguiente tampoco, porque la serie no avanza cuando la
+// inserción falla.
+//
+// Es la misma familia del defecto que este repositorio ya cerró en
+// `operations`: una numeración que no sabe qué números están ocupados.
+//
+// LA RECONCILIACIÓN: al arrancar, cada serie se lleva al mayor número que YA
+// está usado por un documento de su tipo. Se hace con MAX y no se baja nunca,
+// así que es idempotente y no puede retroceder una serie en uso.
+//
+// VA AL FINAL DEL ARCHIVO A PROPÓSITO: mi primera versión la puso junto a la
+// creación de la tabla, que corre ANTES de que se siembren los documentos, así
+// que reconciliaba contra una tabla vacía y dejaba la serie en cero. El efecto
+// era idéntico a no haber hecho nada, y lo vi porque la inserción siguió
+// fallando con la misma colisión.
+//
+// Se toma el sufijo de CUALQUIER año, no solo del actual, porque la serie es
+// continua por diseño —`doc_id_sequences` no tiene columna de año— y bajarla al
+// empezar un año nuevo volvería a producir colisiones con lo del año anterior.
+{
+  const sincronizar = db.prepare(`UPDATE doc_id_sequences
+    SET last_seq = MAX(last_seq, COALESCE((
+      SELECT MAX(CAST(substr(d.id, length(d.id) - 2) AS INTEGER))
+        FROM documents d
+       WHERE d.type = doc_id_sequences.type
+         AND d.id GLOB '*-[0-9][0-9][0-9]'
+    ), 0))
+    WHERE type = ?`);
+  for (const t of ["SCO", "FCO", "SPA"]) {
+    try { sincronizar.run(t); } catch (e) {
+      console.error(`[DB] no se pudo reconciliar la serie de ${t}: ${e.message}`);
+    }
+  }
 }
