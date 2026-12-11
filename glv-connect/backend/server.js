@@ -77,6 +77,8 @@ const einvoicingRouter    = require("./routes/einvoicing");
 const payrollRouter       = require("./routes/payroll");
 const controlTowerRouter  = require("./routes/control-tower");
 const docSupportRouter    = require("./routes/doc-support");
+// GOS-223 · P3 · El libro propio: catálogo, períodos, comprobante de diario.
+const accountingRouter    = require("./routes/accounting");
 const mgmtCoreRouter      = require("./routes/management-core");
 const agroRouter          = require("./routes/agro");
 const livestockRouter     = require("./routes/livestock");
@@ -258,6 +260,7 @@ app.use("/einvoicing",         einvoicingRouter);
 app.use("/payroll",            payrollRouter);
 app.use("/control-tower",      controlTowerRouter);
 app.use("/doc-support",        docSupportRouter);
+app.use("/accounting",         accountingRouter);
 app.use("/management",         mgmtCoreRouter);
 app.use("/agro",               agroRouter);
 app.use("/livestock",          livestockRouter);

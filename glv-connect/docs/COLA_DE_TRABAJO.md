@@ -4932,3 +4932,82 @@ fila adentro y comprueba que sobrevive; después la vacía y comprueba que sí s
 —la guarda acota, no apaga—.
 
 **3.850 pruebas, 0 fallas.**
+
+---
+
+## GOS-223 · P3 · EL LIBRO PROPIO
+
+El dueño contestó P3: **no hay programa contable, trabajan en Excel, y quieren
+programa propio para todo el grupo.**
+
+Esto **revierte** lo que yo había concluido de su respuesta C6. De C6 entendí
+«hay un programa contable nuevo y GOS solo conversa con él», y por eso saqué de
+la lista el comprobante de diario y la conciliación bancaria. Hasta hoy
+`services/extractoContable.js` decía por escrito: «NO es un libro, ni un asiento,
+ni una partida doble: no hay plan de cuentas en GOS y no me corresponde
+inventarle uno». Era correcto **mientras la contabilidad viviera afuera**.
+
+### Las cinco reglas que separan un libro de una lista de movimientos
+
+1. **Partida doble al CONTABILIZAR, no al teclear.** Un borrador descuadrado se
+   guarda —se está escribiendo— y avisa; contabilizarlo descuadrado no se puede.
+   Prohibir el borrador obligaría a teclear un asiento de veinte líneas de una
+   sola vez o perderlo.
+2. **No se imputa a un total de grupo.** Al crear una hija, la madre deja de
+   recibir imputación: si la siguiera recibiendo, el total del grupo quedaría
+   contado dos veces y el balance dejaría de cuadrar sin que nadie vea dónde.
+3. **El período cerrado no recibe nada.** Es lo que impide que una corrección de
+   hoy cambie el impuesto que se pagó en marzo. Reabrir exige **motivo escrito**
+   y queda con autor y fecha.
+4. **Lo contabilizado no se edita ni se borra: se reversa.** Las dos puntas
+   quedan en el libro, con las columnas invertidas —no los importes negados,
+   porque un débito negativo no existe—. Reversar dos veces se rechaza.
+5. **Cada empresa, su libro.** Tres empresas, tres países, tres marcos. El
+   catálogo lleva columna de empresa **desde su nacimiento** y las tres tablas
+   entran al registro de alcance.
+
+### Lo que NO le sembré, y por qué
+
+**No le inventé un plan de cuentas.** Se siembran las **nueve clases** del PUC
+colombiano (Decreto 2650 de 1993), que son estructura citable y quedan con su
+fuente en la columna `legal_basis`. El detalle lo crea su contador: sembrarle 300
+cuentas que nadie pidió es peor que no sembrar, porque no sabría cuáles eligió él.
+
+### La pantalla hace una cosa bien
+
+**El descuadre se ve mientras se teclea.** Débitos, créditos y la diferencia
+siempre a la vista, y el botón de contabilizar deshabilitado mientras no cuadre.
+Un asiento de veinte líneas rechazado al final obliga a buscar la diferencia a
+mano, y así es como alguien «cuadra» un asiento metiéndole una línea cualquiera.
+Y el detalle de errores viene **por línea**: «no cuadra» sin decir cuál no sirve.
+
+Lo que la pantalla **no** ofrece: editar o borrar un comprobante contabilizado.
+El servidor lo prohíbe, y ofrecer lo que va a ser rechazado enseña que los
+botones mienten.
+
+### Segregación de funciones
+
+Quien registra no debería ser quien contabiliza y cierra: con las dos cosas, una
+persona sola puede teclear algo, meterlo al libro y candar el período antes de
+que nadie lo revise. Queda declarado como riesgo ALTO.
+
+### Cuatro defectos míos, todos de mis propias detectoras
+
+- **Cuatro consultas se salvaban por el vecindario** —la reapertura del período,
+  la búsqueda de la reversión y dos subconsultas de totales—. El filtro va ahora
+  dentro de cada una.
+- **El motor quedaba probado e inalcanzable**: tenía pruebas y no tenía rutas. La
+  detectora de «función de servicio probada e inalcanzable» me obligó a terminar
+  la función en vez de dejar media.
+- **Mi pantalla no mostraba el fallo**: un 500 se habría visto como «no hay
+  cuentas» o, peor, como «no hay movimientos» en el balance —con eso alguien
+  cierra un mes creyendo que estaba vacío—. Seis sitios corregidos.
+- Y un arnés que **sembraba un usuario sin empresa omitiendo la columna** en vez
+  de declararla en nulo. Acá el usuario sin empresa ES el sujeto de la prueba,
+  pero la fila tiene que decirlo, no parecer un olvido.
+
+**Medición en las dos direcciones:** desactivé la partida doble —4 pruebas
+rojas— y el bloqueo del período cerrado —1 roja, justo la suya—, y restauré.
+
+**3.867 pruebas, 0 fallas.** Lo que sigue del libro: conciliación bancaria y los
+estados financieros. Y falta **P29**: quién es el contador y bajo qué marco firma.

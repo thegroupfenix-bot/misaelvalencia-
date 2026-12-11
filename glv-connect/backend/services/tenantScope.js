@@ -35,6 +35,15 @@ const fecha = require("../utils/fechaLocal");
 // columna Y sus consultas la filtran, nunca antes: agregarla antes haría que
 // el detector la declare cubierta sin estarlo.
 const ORG_SCOPED = new Set([
+  // ─── GOS-223 · P3 · El libro propio ───────────────────────────────────────
+  //
+  // Tres empresas en tres países con tres marcos contables. Un catálogo
+  // compartido haría que la misma cuenta signifique cosas distintas y que el
+  // balance de una sume cuentas de otra. La columna va desde el primer día:
+  // separar ahora es reversible, unir después no.
+  "acc_accounts",
+  "acc_periods",
+  "acc_vouchers",
   // ─── GOS-220 · El costeo de agronegocios ──────────────────────────────────
   //
   // La escritura estampaba la empresa desde GOS-130 y NINGUNA de las dos

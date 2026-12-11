@@ -232,6 +232,13 @@ test("cada campo que una tabla lee existe en la respuesta de SU ruta", async () 
     // pediría sustituir el almacenamiento acá, y entonces esta detectora
     // dependería de mi doble en lugar de del sistema.
     "/backup/list -> backups (sin filas)",
+    // GOS-223 · La lista de períodos nace VACÍA y eso es correcto: un mes que
+    // no está en la tabla está abierto, porque cerrar es el acto explícito y
+    // abrir es el estado natural. Sembrar un período cerrado para que esta
+    // detectora tenga filas haría que la suite dependa de un mes cerrado que
+    // nadie pidió, y el cierre tiene su propia prueba de conducta en
+    // `tests/libro-contable.test.js`.
+    "/accounting/periods -> periodos (sin filas)",
   ];
   assert.deepEqual(saltadas.sort(), [...SALTOS_CONOCIDOS].sort(),
     "La lista de tablas que esta prueba NO comprueba cambió.\n" +

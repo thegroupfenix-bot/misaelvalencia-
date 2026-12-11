@@ -1,0 +1,669 @@
+"use strict";
+// GOS-223 · P3 · El libro propio: catálogo, períodos y comprobante de diario.
+//
+// LAS CINCO REGLAS QUE HACEN QUE UN LIBRO SE PUEDA FIRMAR
+//
+// 1. PARTIDA DOBLE. La suma de débitos iguala la de créditos. Un asiento
+//    descuadrado no se contabiliza. Puede quedar en BORRADOR —se está
+//    escribiendo— y el borrador no afecta ningún saldo. La diferencia importa:
+//    prohibir guardar un borrador descuadrado obligaría a teclear el asiento
+//    completo de una sola vez o perderlo.
+//
+// 2. SOLO SE IMPUTA A CUENTA DE IMPUTACIÓN. Imputar a un total de grupo es
+//    como un balance deja de cuadrar sin que nadie vea dónde: el grupo suma a
+//    sus hijas Y a lo que le cargaron directo, así que el total queda doble.
+//
+// 3. EL PERÍODO CERRADO NO RECIBE NADA. Es lo que impide que una corrección de
+//    hoy cambie el impuesto que se pagó en marzo. Sin esto, la declaración de
+//    marzo deja de poder defenderse ante la autoridad.
+//
+// 4. UN ASIENTO CONTABILIZADO NO SE EDITA NI SE BORRA: se reversa con otro.
+//    Editarlo borra el rastro de lo que decía el libro cuando se declaró.
+//
+// 5. CADA EMPRESA, SU LIBRO. Tres empresas en tres países con tres marcos. Un
+//    catálogo compartido haría que la misma cuenta signifique cosas distintas
+//    y que el balance de una sume cuentas de otra.
+//
+// LO QUE NO HAGO, Y ES DELIBERADO
+//
+// No le siembro un plan de cuentas de 300 líneas. Se siembran las NUEVE CLASES
+// del PUC colombiano (Decreto 2650 de 1993), que son estructura citable, y el
+// contador trae SUS cuentas. Inventarle el detalle sería ponerle a firmar un
+// catálogo que no es el suyo, y no sabría cuáles cuentas eligió él.
+
+const db = require("../db/database");
+const tenant = require("./tenantScope");
+const money = require("./money");
+const fecha = require("../utils/fechaLocal");
+const consecutivo = require("./consecutivo");
+
+// ─── Las nueve clases del PUC colombiano (Decreto 2650 de 1993) ─────────────
+//
+// Estructura, no detalle. La naturaleza de cada clase es la que decide si un
+// saldo «normal» es débito o crédito, y es lo que permite que el balance de
+// prueba sepa de qué lado presentar cada cuenta.
+const CLASES_PUC = [
+  { code: "1", name: "Activo",                      nature: "DEBITO"  },
+  { code: "2", name: "Pasivo",                      nature: "CREDITO" },
+  { code: "3", name: "Patrimonio",                  nature: "CREDITO" },
+  { code: "4", name: "Ingresos",                    nature: "CREDITO" },
+  { code: "5", name: "Gastos",                      nature: "DEBITO"  },
+  { code: "6", name: "Costo de ventas",             nature: "DEBITO"  },
+  { code: "7", name: "Costos de producción o de operación", nature: "DEBITO" },
+  { code: "8", name: "Cuentas de orden deudoras",   nature: "DEBITO"  },
+  { code: "9", name: "Cuentas de orden acreedoras", nature: "CREDITO" },
+];
+
+const BASE_PUC = "Decreto 2650 de 1993 (PUC comercial, Colombia)";
+
+function fail(error, detail) { return { ok: false, error, detail }; }
+
+// El alcance de quien pide. Falla cerrado: sin empresa no se lee ni se escribe
+// nada, que es la convención del resto del sistema.
+function alcance(userId) {
+  if (!userId) {
+    return fail("USUARIO_REQUERIDO",
+      "La contabilidad no tiene llamadas anónimas: cada asiento lleva autor.");
+  }
+  const s = tenant.scope({ id: userId });
+  if (!s.ok) return fail(s.error, s.detail);
+  if (s.crossOrg) {
+    return fail("OPERADOR_DEBE_ELEGIR_EMPRESA",
+      "Un operador que cruza empresas tiene que decir en qué libro escribe: " +
+      "un asiento sin empresa no pertenece a ninguna contabilidad.");
+  }
+  return { ok: true, organizationId: s.organizationId };
+}
+
+// ─── Catálogo ───────────────────────────────────────────────────────────────
+
+// Siembra las nueve clases para una empresa, si no están. Idempotente: se
+// puede llamar en cada arranque y en cada alta de empresa.
+function sembrarClases(organizationId, userId = null) {
+  const ins = db.prepare(`INSERT OR IGNORE INTO acc_accounts
+    (organization_id, code, name, account_class, nature, level, parent_code,
+     postable, legal_basis, created_by)
+    VALUES (?,?,?,?,?,1,NULL,0,?,?)`);
+  let n = 0;
+  for (const c of CLASES_PUC) {
+    const r = ins.run(organizationId, c.code, c.name, c.code, c.nature,
+                      BASE_PUC, userId);
+    n += r.changes;
+  }
+  return { ok: true, sembradas: n };
+}
+
+function cuentas(userId, { soloImputables = false, incluirInactivas = false } = {}) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+  const filas = db.prepare(`SELECT * FROM acc_accounts
+    WHERE organization_id = ?
+      ${soloImputables ? "AND postable = 1" : ""}
+      ${incluirInactivas ? "" : "AND active = 1"}
+    ORDER BY code`).all(a.organizationId);
+  return { ok: true, cuentas: filas, clases: CLASES_PUC };
+}
+
+// Crear una cuenta. La jerarquía del PUC es por LONGITUD del código, así que
+// el nivel y la madre se DERIVAN del código en vez de pedirse: pedirlos deja
+// que alguien declare una subcuenta como clase y el balance se desarma.
+function crearCuenta(b = {}, userId = null) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+
+  const code = String(b.code ?? "").trim();
+  if (!/^[0-9]{1,10}$/.test(code)) {
+    return fail("CODIGO_INVALIDO",
+      "El código de una cuenta son solo dígitos: la jerarquía del PUC se lee " +
+      "de su longitud (1 clase, 2 grupo, 4 cuenta, 6 subcuenta).");
+  }
+  const name = String(b.name ?? "").trim();
+  if (!name) return fail("NOMBRE_REQUERIDO", "Una cuenta sin nombre no se puede leer en un balance.");
+
+  const clase = code[0];
+  const dec = CLASES_PUC.find(c => c.code === clase);
+  if (!dec) {
+    return fail("CLASE_DESCONOCIDA",
+      `El primer dígito del código tiene que ser una clase del 1 al 9. '${clase}' no lo es.`);
+  }
+
+  // La madre es el código sin su último tramo. Si no existe, se rechaza
+  // NOMBRÁNDOLA: crear una subcuenta cuya cuenta no existe deja un árbol con
+  // ramas sueltas, y el balance de prueba no sabe dónde sumarla.
+  const parent = code.length > 1 ? code.slice(0, code.length - 1) : null;
+  let parentCode = null;
+  if (parent) {
+    const candidatos = [];
+    for (let i = code.length - 1; i >= 1; i--) candidatos.push(code.slice(0, i));
+    parentCode = candidatos.find(p => db.prepare(
+      "SELECT 1 FROM acc_accounts WHERE organization_id = ? AND code = ?")
+      .get(a.organizationId, p)) || null;
+    if (!parentCode) {
+      return fail("CUENTA_MADRE_AUSENTE",
+        `No existe ninguna cuenta madre para '${code}'. Cree primero la clase ` +
+        `o la cuenta de la que depende: un árbol con ramas sueltas no se suma.`);
+    }
+  }
+
+  // La naturaleza se HEREDA de la clase si no se declara. Declararla distinta
+  // de su clase se permite —hay cuentas de naturaleza contraria, como una
+  // provisión dentro del activo— pero queda escrito que fue una elección.
+  const nature = b.nature === "DEBITO" || b.nature === "CREDITO"
+    ? b.nature : dec.nature;
+
+  // `postable` por omisión: una cuenta es imputable si NADIE depende de ella.
+  // Y al crear una hija, la madre deja de ser imputable, porque si lo siguiera
+  // siendo el total del grupo quedaría doble.
+  const postable = b.postable === undefined ? 1 : (b.postable ? 1 : 0);
+
+  const ya = db.prepare(
+    "SELECT id FROM acc_accounts WHERE organization_id = ? AND code = ?")
+    .get(a.organizationId, code);
+  if (ya) {
+    return fail("CUENTA_DUPLICADA",
+      `La cuenta '${code}' ya existe en este catálogo. No se sobrescribe: ` +
+      `cambiar el nombre de una cuenta que ya tiene movimientos cambia lo que ` +
+      `dicen los asientos viejos.`);
+  }
+
+  const info = db.prepare(`INSERT INTO acc_accounts
+    (organization_id, code, name, account_class, nature, level, parent_code,
+     postable, requires_third_party, requires_cost_center, currency,
+     legal_basis, created_by)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(a.organizationId, code, name, clase, nature, code.length, parentCode,
+         postable, b.requires_third_party ? 1 : 0, b.requires_cost_center ? 1 : 0,
+         b.currency || null, b.legal_basis || null, userId);
+
+  // La madre pierde la imputabilidad. Se hace ACÁ y no en una tarea nocturna
+  // porque entre la creación y la tarea cabe un asiento mal imputado.
+  if (parentCode) {
+    db.prepare(`UPDATE acc_accounts SET postable = 0
+      WHERE organization_id = ? AND code = ?`).run(a.organizationId, parentCode);
+  }
+
+  return { ok: true, id: info.lastInsertRowid, code, parent_code: parentCode,
+           nature, level: code.length, postable: !!postable,
+           madre_dejo_de_ser_imputable: parentCode || null };
+}
+
+// ─── Períodos ───────────────────────────────────────────────────────────────
+
+function periodoDe(organizationId, ymd) {
+  const [y, m] = String(ymd).split("-").map(Number);
+  return db.prepare(`SELECT * FROM acc_periods
+    WHERE organization_id = ? AND year = ? AND month = ?`)
+    .get(organizationId, y, m);
+}
+
+function periodos(userId, year = null) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+  const filas = db.prepare(`SELECT * FROM acc_periods
+    WHERE organization_id = ? ${year ? "AND year = ?" : ""}
+    ORDER BY year DESC, month DESC`)
+    .all(...(year ? [a.organizationId, Number(year)] : [a.organizationId]));
+  return { ok: true, periodos: filas };
+}
+
+// Un período que no existe se trata como ABIERTO: el primer mes de uso del
+// sistema no puede quedar bloqueado porque nadie lo abrió. Cerrar es el acto
+// explícito; abrir es el estado natural.
+function cerrarPeriodo({ year, month }, userId = null) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+  const y = Number(year), m = Number(month);
+  if (!Number.isInteger(y) || !Number.isInteger(m) || m < 1 || m > 12) {
+    return fail("PERIODO_INVALIDO", "Año y mes son obligatorios, y el mes va de 1 a 12.");
+  }
+
+  // No se cierra un mes que todavía no terminó: quedarían asientos legítimos
+  // sin dónde entrar.
+  const hoy = fecha.hoy();
+  const [hy, hm] = hoy.split("-").map(Number);
+  if (y > hy || (y === hy && m >= hm)) {
+    return fail("PERIODO_EN_CURSO",
+      `No se cierra ${y}-${String(m).padStart(2, "0")} porque todavía no ha ` +
+      `terminado: quedarían asientos legítimos sin dónde entrar.`);
+  }
+
+  // Un borrador sin contabilizar dentro del mes que se cierra se queda afuera
+  // para siempre. Se avisa NOMBRANDO cuántos, y no se cierra: el que cierra
+  // tiene que decidir qué hace con ellos.
+  const pendientes = db.prepare(`SELECT COUNT(*) AS c FROM acc_vouchers
+    WHERE organization_id = ? AND status = 'BORRADOR'
+      AND substr(voucher_date,1,7) = ?`)
+    .get(a.organizationId, `${y}-${String(m).padStart(2, "0")}`).c;
+  if (pendientes > 0) {
+    return fail("BORRADORES_SIN_CONTABILIZAR",
+      `Quedan ${pendientes} comprobante(s) en borrador en ese mes. Si se cierra ` +
+      `ahora, se quedan afuera del libro para siempre: contabilícelos o anúlelos.`);
+  }
+
+  db.prepare(`INSERT INTO acc_periods (organization_id, year, month, status, closed_by, closed_at)
+    VALUES (?,?,?,'CERRADO',?,datetime('now'))
+    ON CONFLICT(organization_id, year, month)
+    DO UPDATE SET status='CERRADO', closed_by=excluded.closed_by, closed_at=excluded.closed_at`)
+    .run(a.organizationId, y, m, userId);
+
+  return { ok: true, year: y, month: m, status: "CERRADO" };
+}
+
+// Reabrir exige MOTIVO ESCRITO, y queda con autor y fecha. Reabrir un mes
+// declarado es una decisión que alguien tiene que poder explicar después.
+function reabrirPeriodo({ year, month, reason }, userId = null) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+  const motivo = String(reason ?? "").trim();
+  if (motivo.length < 10) {
+    return fail("MOTIVO_REQUERIDO",
+      "Reabrir un período cerrado exige motivo escrito: es un mes que pudo " +
+      "haberse declarado ya, y alguien tendrá que explicar por qué se tocó.");
+  }
+  const p = db.prepare(`SELECT * FROM acc_periods
+    WHERE organization_id = ? AND year = ? AND month = ?`)
+    .get(a.organizationId, Number(year), Number(month));
+  if (!p) return fail("PERIODO_NO_CERRADO", "Ese período no está cerrado: ya se puede escribir en él.");
+  if (p.status !== "CERRADO") return fail("PERIODO_NO_CERRADO", "Ese período ya está abierto.");
+
+  // El filtro de empresa va ACÁ y no se apoya en que la fila se leyó acotada
+  // unas líneas arriba: una guarda vecina se borra en un refactor y la
+  // escritura queda abierta sin que nada avise. Lo pidió la detectora.
+  db.prepare(`UPDATE acc_periods SET status='ABIERTO', reopened_by=?,
+    reopened_at=datetime('now'), reopen_reason=?
+    WHERE id = ? AND organization_id = ?`)
+    .run(userId, motivo, p.id, a.organizationId);
+  return { ok: true, year: Number(year), month: Number(month), status: "ABIERTO" };
+}
+
+// ─── Comprobante de diario ──────────────────────────────────────────────────
+
+// Valida las líneas contra el catálogo y la partida doble. Se usa al guardar
+// (para avisar) y al contabilizar (para bloquear), así que devuelve el detalle
+// en vez de un sí o un no: el que teclea necesita saber QUÉ línea está mal.
+function revisarLineas(organizationId, lineas, currency) {
+  const problemas = [];
+  let debe = 0n, haber = 0n;
+
+  if (!Array.isArray(lineas) || lineas.length === 0) {
+    return { problemas: [{ linea: null, error: "SIN_LINEAS",
+      detalle: "Un comprobante sin líneas no dice nada." }], debe: 0n, haber: 0n };
+  }
+  if (lineas.length < 2) {
+    problemas.push({ linea: null, error: "UNA_SOLA_LINEA",
+      detalle: "Una partida doble necesita al menos dos líneas: de dónde sale " +
+               "y a dónde entra." });
+  }
+
+  lineas.forEach((l, i) => {
+    const n = i + 1;
+    const code = String(l.account_code ?? "").trim();
+    const c = db.prepare(`SELECT * FROM acc_accounts
+      WHERE organization_id = ? AND code = ?`).get(organizationId, code);
+
+    if (!c) {
+      problemas.push({ linea: n, error: "CUENTA_INEXISTENTE",
+        detalle: `La cuenta '${code}' no está en el catálogo de esta empresa.` });
+    } else if (!c.active) {
+      problemas.push({ linea: n, error: "CUENTA_INACTIVA",
+        detalle: `La cuenta '${code}' está inactiva.` });
+    } else if (!c.postable) {
+      problemas.push({ linea: n, error: "CUENTA_NO_IMPUTABLE",
+        detalle: `'${code}' es un total de grupo y no recibe imputación: ` +
+                 `cargarle directo deja el total del grupo contado dos veces.` });
+    } else {
+      if (c.requires_third_party && !l.third_party_id) {
+        problemas.push({ linea: n, error: "TERCERO_REQUERIDO",
+          detalle: `La cuenta '${code}' exige tercero: un saldo por cobrar sin ` +
+                   `saber de quién no se puede cobrar.` });
+      }
+      if (c.requires_cost_center && !l.cost_center) {
+        problemas.push({ linea: n, error: "CENTRO_DE_COSTO_REQUERIDO",
+          detalle: `La cuenta '${code}' exige centro de costo.` });
+      }
+    }
+
+    // Los importes entran como texto decimal o como unidades menores, y se
+    // convierten con el motor de dinero: un centavo en coma flotante se pierde
+    // al sumar mil filas, y un balance descuadrado por un centavo no se firma.
+    let d = 0n, h = 0n;
+    try {
+      d = l.debit_minor !== undefined
+        ? BigInt(l.debit_minor || 0)
+        : (l.debit ? BigInt(money.toMinor(money.fromDecimal(l.debit, currency))) : 0n);
+      h = l.credit_minor !== undefined
+        ? BigInt(l.credit_minor || 0)
+        : (l.credit ? BigInt(money.toMinor(money.fromDecimal(l.credit, currency))) : 0n);
+    } catch (e) {
+      problemas.push({ linea: n, error: "IMPORTE_ILEGIBLE", detalle: e.message });
+    }
+
+    if (d < 0n || h < 0n) {
+      problemas.push({ linea: n, error: "IMPORTE_NEGATIVO",
+        detalle: "Un importe negativo es la otra columna: póngalo como débito " +
+                 "o como crédito, no en negativo." });
+    }
+    if (d > 0n && h > 0n) {
+      problemas.push({ linea: n, error: "DEBITO_Y_CREDITO",
+        detalle: "La misma línea no puede tener débito y crédito: así se cuadra " +
+                 "un asiento que está mal." });
+    }
+    if (d === 0n && h === 0n) {
+      problemas.push({ linea: n, error: "IMPORTE_CERO",
+        detalle: "Una línea en cero no mueve nada: quítela." });
+    }
+    debe += d; haber += h;
+  });
+
+  if (debe !== haber) {
+    problemas.push({ linea: null, error: "NO_CUADRA",
+      detalle: `Los débitos suman ${debe} y los créditos ${haber} (en unidades ` +
+               `menores): la diferencia es ${debe - haber}.` });
+  }
+
+  return { problemas, debe, haber };
+}
+
+function crearComprobante(b = {}, userId = null) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+
+  const f = String(b.voucher_date ?? "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(f)) {
+    return fail("FECHA_INVALIDA", "La fecha del comprobante va como AAAA-MM-DD.");
+  }
+  const descripcion = String(b.description ?? "").trim();
+  if (!descripcion) {
+    return fail("DESCRIPCION_REQUERIDA",
+      "Un asiento sin descripción no se puede revisar seis meses después.");
+  }
+  const currency = String(b.currency || "COP").toUpperCase();
+
+  // El período se comprueba ANTES de validar las líneas: si el mes está
+  // cerrado, que el asiento esté bien no cambia nada, y el que teclea tiene
+  // que enterarse antes de escribir veinte líneas.
+  const p = periodoDe(a.organizationId, f);
+  if (p && p.status === "CERRADO") {
+    return fail("PERIODO_CERRADO",
+      `El período ${f.slice(0, 7)} está cerrado. Un mes cerrado pudo haberse ` +
+      `declarado ya: si hay que corregirlo, se reabre con motivo escrito o se ` +
+      `asienta en el mes abierto.`);
+  }
+
+  const { problemas, debe, haber } = revisarLineas(a.organizationId, b.lines, currency);
+  const contabilizar = b.post === true;
+
+  // La diferencia que importa: un BORRADOR descuadrado se guarda, porque se
+  // está escribiendo. CONTABILIZAR descuadrado no.
+  if (contabilizar && problemas.length) {
+    return { ok: false, error: "NO_SE_PUEDE_CONTABILIZAR",
+      detail: "El comprobante no cumple la partida doble o tiene líneas mal " +
+              "imputadas. Se detalla cada una; puede guardarlo como borrador.",
+      problemas };
+  }
+  // Lo que ni un borrador admite: una cuenta que no existe no se puede guardar
+  // ni como intención, porque la línea no significa nada.
+  const fatales = problemas.filter(x =>
+    x.error === "CUENTA_INEXISTENTE" || x.error === "SIN_LINEAS" ||
+    x.error === "IMPORTE_ILEGIBLE" || x.error === "DEBITO_Y_CREDITO");
+  if (fatales.length) {
+    return { ok: false, error: "LINEAS_INVALIDAS",
+      detail: "Hay líneas que no significan nada ni como borrador.",
+      problemas: fatales };
+  }
+
+  // La serie es POR EMPRESA: dos empresas del grupo no comparten numeración de
+  // comprobantes, porque el número de un asiento es su identidad ante la
+  // autoridad.
+  const code = consecutivo.porPrefijoYAnio("CD", "acc_vouchers", "voucher_code",
+    5, { organizationId: a.organizationId });
+
+  const tx = db.transaction(() => {
+    const info = db.prepare(`INSERT INTO acc_vouchers
+      (organization_id, voucher_code, voucher_type, voucher_date, description,
+       currency, status, source_kind, source_id, created_by, posted_by, posted_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(a.organizationId, code, b.voucher_type || "DIARIO", f, descripcion,
+           currency, contabilizar ? "CONTABILIZADO" : "BORRADOR",
+           b.source_kind || null, b.source_id || null, userId,
+           contabilizar ? userId : null,
+           contabilizar ? new Date().toISOString() : null);
+
+    const ins = db.prepare(`INSERT INTO acc_voucher_lines
+      (voucher_id, line_no, account_code, debit_minor, credit_minor,
+       third_party_kind, third_party_id, cost_center, notes)
+      VALUES (?,?,?,?,?,?,?,?,?)`);
+    (b.lines || []).forEach((l, i) => {
+      const d = l.debit_minor !== undefined ? Number(l.debit_minor || 0)
+        : (l.debit ? Number(money.toMinor(money.fromDecimal(l.debit, currency))) : 0);
+      const h = l.credit_minor !== undefined ? Number(l.credit_minor || 0)
+        : (l.credit ? Number(money.toMinor(money.fromDecimal(l.credit, currency))) : 0);
+      ins.run(info.lastInsertRowid, i + 1, String(l.account_code).trim(), d, h,
+              l.third_party_kind || null, l.third_party_id || null,
+              l.cost_center || null, l.notes || null);
+    });
+    return info.lastInsertRowid;
+  });
+
+  const id = tx();
+  return { ok: true, id, voucher_code: code,
+           status: contabilizar ? "CONTABILIZADO" : "BORRADOR",
+           debe: String(debe), haber: String(haber),
+           cuadra: debe === haber,
+           avisos: problemas.length ? problemas : undefined };
+}
+
+// Contabilizar un borrador. Vuelve a validar TODO: entre que se guardó y que se
+// contabiliza pudieron inactivarse cuentas o cerrarse el período.
+function contabilizar(id, userId = null) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+
+  const v = db.prepare(`SELECT * FROM acc_vouchers
+    WHERE id = ? AND organization_id = ?`).get(Number(id), a.organizationId);
+  if (!v) return fail("NO_ENCONTRADO", "Ese comprobante no es de esta empresa o no existe.");
+  if (v.status === "CONTABILIZADO") {
+    return fail("YA_CONTABILIZADO",
+      "Ya está en el libro. Si hay que corregirlo, se reversa con otro " +
+      "comprobante: editar un asiento contabilizado borra el rastro.");
+  }
+  if (v.status === "ANULADO") return fail("ANULADO", "Un comprobante anulado no se contabiliza.");
+
+  const p = periodoDe(a.organizationId, v.voucher_date);
+  if (p && p.status === "CERRADO") {
+    return fail("PERIODO_CERRADO",
+      `El período ${v.voucher_date.slice(0, 7)} se cerró después de que este ` +
+      `borrador se creó. Reabrirlo exige motivo escrito.`);
+  }
+
+  const lineas = db.prepare(`SELECT * FROM acc_voucher_lines
+    WHERE voucher_id = ? ORDER BY line_no`).all(v.id);
+  const { problemas, debe, haber } = revisarLineas(a.organizationId, lineas, v.currency);
+  if (problemas.length) {
+    return { ok: false, error: "NO_SE_PUEDE_CONTABILIZAR",
+      detail: "El comprobante no cumple la partida doble o tiene líneas mal " +
+              "imputadas.", problemas };
+  }
+
+  db.prepare(`UPDATE acc_vouchers SET status='CONTABILIZADO', posted_by=?,
+    posted_at=datetime('now') WHERE id = ? AND organization_id = ?`)
+    .run(userId, v.id, a.organizationId);
+
+  return { ok: true, id: v.id, voucher_code: v.voucher_code,
+           status: "CONTABILIZADO", debe: String(debe), haber: String(haber) };
+}
+
+// Reversar: el ÚNICO camino para deshacer algo contabilizado. Crea otro
+// comprobante con las columnas invertidas, y los dos quedan en el libro. Así
+// el libro sigue diciendo lo que decía, y además dice que se corrigió.
+function reversar(id, { reason, voucher_date } = {}, userId = null) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+
+  const motivo = String(reason ?? "").trim();
+  if (motivo.length < 10) {
+    return fail("MOTIVO_REQUERIDO",
+      "Reversar exige motivo escrito: el libro tiene que decir por qué se " +
+      "corrigió, no solo que se corrigió.");
+  }
+
+  const v = db.prepare(`SELECT * FROM acc_vouchers
+    WHERE id = ? AND organization_id = ?`).get(Number(id), a.organizationId);
+  if (!v) return fail("NO_ENCONTRADO", "Ese comprobante no es de esta empresa o no existe.");
+  if (v.status !== "CONTABILIZADO") {
+    return fail("NO_CONTABILIZADO",
+      "Solo se reversa lo que está en el libro. Un borrador se corrige o se anula.");
+  }
+  const ya = db.prepare(`SELECT id, voucher_code FROM acc_vouchers
+    WHERE reverses_id = ? AND organization_id = ?`).get(v.id, a.organizationId);
+  if (ya) {
+    return fail("YA_REVERSADO",
+      `Este comprobante ya fue reversado por ${ya.voucher_code}. Reversarlo dos ` +
+      `veces duplicaría el movimiento en sentido contrario.`);
+  }
+
+  // La reversión se asienta en un período ABIERTO. Si el original está en un
+  // mes cerrado, la corrección va al mes abierto: así es como se corrige un
+  // mes declarado sin tocarlo.
+  const f = /^\d{4}-\d{2}-\d{2}$/.test(String(voucher_date || "")) ? voucher_date : fecha.hoy();
+  const p = periodoDe(a.organizationId, f);
+  if (p && p.status === "CERRADO") {
+    return fail("PERIODO_CERRADO",
+      `El período ${f.slice(0, 7)} está cerrado: ponga la reversión en un mes abierto.`);
+  }
+
+  const lineas = db.prepare(`SELECT * FROM acc_voucher_lines
+    WHERE voucher_id = ? ORDER BY line_no`).all(v.id);
+
+  // La serie es POR EMPRESA: dos empresas del grupo no comparten numeración de
+  // comprobantes, porque el número de un asiento es su identidad ante la
+  // autoridad.
+  const code = consecutivo.porPrefijoYAnio("CD", "acc_vouchers", "voucher_code",
+    5, { organizationId: a.organizationId });
+
+  const tx = db.transaction(() => {
+    const info = db.prepare(`INSERT INTO acc_vouchers
+      (organization_id, voucher_code, voucher_type, voucher_date, description,
+       currency, status, source_kind, source_id, reverses_id, created_by,
+       posted_by, posted_at)
+      VALUES (?,?,'REVERSION',?,?,?,'CONTABILIZADO',?,?,?,?,?,datetime('now'))`)
+      .run(a.organizationId, code, f,
+           `REVERSIÓN de ${v.voucher_code}: ${motivo}`, v.currency,
+           v.source_kind || null, v.source_id || null, v.id, userId, userId);
+
+    const ins = db.prepare(`INSERT INTO acc_voucher_lines
+      (voucher_id, line_no, account_code, debit_minor, credit_minor,
+       third_party_kind, third_party_id, cost_center, notes)
+      VALUES (?,?,?,?,?,?,?,?,?)`);
+    lineas.forEach((l, i) => {
+      // Invertidas: lo que era débito es crédito. NO se niegan los importes,
+      // porque un débito negativo no existe en un libro.
+      ins.run(info.lastInsertRowid, i + 1, l.account_code,
+              l.credit_minor, l.debit_minor,
+              l.third_party_kind, l.third_party_id, l.cost_center,
+              `reversa línea ${l.line_no} de ${v.voucher_code}`);
+    });
+    return info.lastInsertRowid;
+  });
+
+  const id2 = tx();
+  return { ok: true, id: id2, voucher_code: code, reversa_a: v.voucher_code,
+           status: "CONTABILIZADO" };
+}
+
+// Anular un BORRADOR. Lo contabilizado no se anula: se reversa.
+function anularBorrador(id, { reason } = {}, userId = null) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+  const v = db.prepare(`SELECT * FROM acc_vouchers
+    WHERE id = ? AND organization_id = ?`).get(Number(id), a.organizationId);
+  if (!v) return fail("NO_ENCONTRADO", "Ese comprobante no es de esta empresa o no existe.");
+  if (v.status === "CONTABILIZADO") {
+    return fail("ESTA_CONTABILIZADO",
+      "Lo que está en el libro no se anula: se reversa, y las dos puntas quedan.");
+  }
+  db.prepare(`UPDATE acc_vouchers SET status='ANULADO', voided_by=?,
+    voided_at=datetime('now'), void_reason=? WHERE id = ? AND organization_id = ?`)
+    .run(userId, String(reason ?? "").trim() || null, v.id, a.organizationId);
+  return { ok: true, id: v.id, status: "ANULADO" };
+}
+
+function comprobantes(userId, { status = null, from = null, to = null, limit = 100 } = {}) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+  const cond = ["organization_id = ?"]; const args = [a.organizationId];
+  if (status) { cond.push("status = ?"); args.push(status); }
+  if (from) { cond.push("voucher_date >= ?"); args.push(from); }
+  if (to) { cond.push("voucher_date <= ?"); args.push(to); }
+  const filas = db.prepare(`SELECT v.*,
+      (SELECT COALESCE(SUM(l.debit_minor),0) FROM acc_voucher_lines l
+         JOIN acc_vouchers p ON p.id = l.voucher_id
+        WHERE l.voucher_id = v.id AND p.organization_id = v.organization_id) AS debe,
+      (SELECT COALESCE(SUM(l.credit_minor),0) FROM acc_voucher_lines l
+         JOIN acc_vouchers p ON p.id = l.voucher_id
+        WHERE l.voucher_id = v.id AND p.organization_id = v.organization_id) AS haber
+    FROM acc_vouchers v WHERE ${cond.join(" AND ")}
+    ORDER BY voucher_date DESC, id DESC LIMIT ?`).all(...args, Math.min(Number(limit) || 100, 500));
+  return { ok: true, comprobantes: filas };
+}
+
+function comprobante(id, userId = null) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+  const v = db.prepare(`SELECT * FROM acc_vouchers
+    WHERE id = ? AND organization_id = ?`).get(Number(id), a.organizationId);
+  if (!v) return fail("NO_ENCONTRADO", "Ese comprobante no es de esta empresa o no existe.");
+  const lineas = db.prepare(`SELECT l.*, a.name AS account_name
+    FROM acc_voucher_lines l
+    LEFT JOIN acc_accounts a ON a.code = l.account_code AND a.organization_id = ?
+    WHERE l.voucher_id = ? ORDER BY l.line_no`).all(a.organizationId, v.id);
+  const reversion = db.prepare(`SELECT id, voucher_code FROM acc_vouchers
+    WHERE reverses_id = ? AND organization_id = ?`)
+    .get(v.id, a.organizationId) || null;
+  return { ok: true, comprobante: v, lineas, reversion };
+}
+
+// ─── Balance de prueba ──────────────────────────────────────────────────────
+//
+// Solo lo CONTABILIZADO. Un balance que incluyera borradores no es un balance:
+// es una intención.
+function balanceDePrueba(userId, { from = null, to = null } = {}) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+  const cond = ["v.organization_id = ?", "v.status = 'CONTABILIZADO'"];
+  const args = [a.organizationId];
+  if (from) { cond.push("v.voucher_date >= ?"); args.push(from); }
+  if (to) { cond.push("v.voucher_date <= ?"); args.push(to); }
+
+  const filas = db.prepare(`SELECT l.account_code AS code, c.name, c.nature,
+      SUM(l.debit_minor) AS debe, SUM(l.credit_minor) AS haber
+    FROM acc_voucher_lines l
+    JOIN acc_vouchers v ON v.id = l.voucher_id
+    LEFT JOIN acc_accounts c ON c.code = l.account_code AND c.organization_id = v.organization_id
+    WHERE ${cond.join(" AND ")}
+    GROUP BY l.account_code, c.name, c.nature ORDER BY l.account_code`).all(...args);
+
+  let debe = 0, haber = 0;
+  for (const f of filas) { debe += f.debe; haber += f.haber; }
+
+  return { ok: true, filas: filas.map(f => ({
+    ...f,
+    // El saldo se presenta del lado de la NATURALEZA de la cuenta: un activo
+    // con saldo crédito es una señal, no un formato, y así se ve.
+    saldo: f.nature === "CREDITO" ? f.haber - f.debe : f.debe - f.haber,
+  })), total_debe: debe, total_haber: haber, cuadra: debe === haber,
+    // Si el libro no cuadra, es un defecto del sistema, no del contador: cada
+    // asiento se validó al contabilizarse. Se dice en voz alta.
+    aviso: debe === haber ? null :
+      `EL LIBRO NO CUADRA: débitos ${debe} contra créditos ${haber}. Cada ` +
+      `asiento se validó al contabilizarse, así que esto es un defecto del ` +
+      `sistema y hay que reportarlo, no corregirlo a mano.` };
+}
+
+module.exports = {
+  CLASES_PUC, BASE_PUC,
+  sembrarClases, cuentas, crearCuenta,
+  periodos, cerrarPeriodo, reabrirPeriodo, periodoDe,
+  revisarLineas, crearComprobante, contabilizar, reversar, anularBorrador,
+  comprobantes, comprobante, balanceDePrueba,
+};

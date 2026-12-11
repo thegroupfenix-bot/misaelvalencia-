@@ -5,6 +5,7 @@ import { applySeo } from "./utils/seo.js";
 import { downloadPDF } from "./components/GlvPDF.jsx";
 import { bindMediaForDocument } from "./services/mediaAutoBinding.js";
 import { ProfileModal } from "./components/ProfileModal.jsx";
+import ContabilidadPanel from "./components/Contabilidad.jsx";
 import { PaymentSelector } from "./components/PaymentSelector.jsx";
 import { ChangePasswordModal } from "./components/ChangePasswordModal.jsx";
 import { AdminUsers } from "./components/AdminUsers.jsx";
@@ -61,7 +62,7 @@ import { LANGUAGES, t } from "./i18n.js";
 // nada: el módulo mostrará "en construcción" aunque su panel exista, lo que es
 // visible de inmediato y fácil de corregir.
 const VISTAS_CON_PANEL = new Set([
-  "authority", "admin-access", "admin-backups", "admin-images", "admin-security", "admin-users", "agro",
+  "accounting", "authority", "admin-access", "admin-backups", "admin-images", "admin-security", "admin-users", "agro",
   "audit", "cargo-intelligence", "client-reports", "clients", "commercial",
   "control-tower", "customs", "dashboard", "doc-support", "einvoicing", "firmas",
   "purchase-support", "cash-documents", "withholdings", "payroll",
@@ -389,6 +390,9 @@ function Portal() {
         {view === "tariffs"          && <TariffsPanel />}
         {view === "sst"              && <SstPanel />}
         {view === "authority"        && <AuthorityPanel />}
+        {/* GOS-223 · P3 · El libro propio: el dueño contestó que no hay
+            programa contable y que quiere programa propio para el grupo. */}
+        {view === "accounting"       && <ContabilidadPanel />}
         {view === "firmas"           && <FirmasPanel user={user} />}
         {view === "purchase-support" && <PurchaseSupportPanel />}
         {view === "cash-documents"   && <CashDocumentsPanel />}

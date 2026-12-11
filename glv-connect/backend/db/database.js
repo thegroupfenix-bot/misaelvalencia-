@@ -4183,6 +4183,49 @@ require("./schema/suppliers")(db, safeAlter);
 
 // GOS-88 · La factura del proveedor. Después de `suppliers`, que referencia.
 require("./schema/supplierInvoices")(db, safeAlter);
+// ─── GOS-223 · P3 · EL LIBRO PROPIO ────────────────────────────────────────
+// El dueño contestó que no hay programa contable —trabajan en Excel— y que
+// quiere programa propio para el grupo. Hasta hoy GOS decía por escrito que no
+// llevaba libro ni plan de cuentas, y era correcto mientras la respuesta fuera
+// «la contabilidad vive afuera». Va DESPUÉS de `tenancy` por su columna de
+// organización: el catálogo es POR EMPRESA, tres países, tres marcos.
+require("./schema/accounting")(db, safeAlter);
+db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description, mythic_name, mythic_meaning)
+  VALUES ('accounting','Contabilidad','ti-book','ADMIN',17,65,
+          'Catálogo de cuentas por empresa, comprobante de diario con partida doble, cierre de período y balance de prueba',
+          'LOGOS','La cuenta que se puede rendir')`).run();
+{
+  const p = db.prepare("INSERT OR IGNORE INTO permissions (module_code,resource,action,description) VALUES ('accounting','*',?,?)");
+  [["VER","Consultar catálogo, comprobantes y balance"],
+   ["CREAR","Crear cuentas y comprobantes en borrador"],
+   ["EDITAR","Corregir un comprobante en borrador"],
+   ["APROBAR","Contabilizar, reversar y cerrar o reabrir períodos"],
+   ["ANULAR","Anular un comprobante en borrador"],
+   ["EXPORTAR","Exportar el libro y el balance"]].forEach(([a,d]) => p.run(a,d));
+
+  const insFn = db.prepare("INSERT OR IGNORE INTO functions (code,name,description,area) VALUES (?,?,?,?)");
+  [["CONTABILIDAD_REGISTRA","Registrar en contabilidad","Crear cuentas y comprobantes en borrador","ADMINISTRACION"],
+   ["CONTABILIDAD_CONTABILIZA","Contabilizar y cerrar","Meter asientos al libro, reversar y cerrar períodos","DIRECCION"],
+  ].forEach(r => insFn.run(...r));
+
+  const fid=c=>db.prepare("SELECT id FROM functions WHERE code=?").get(c)?.id;
+  const pid=a=>db.prepare("SELECT id FROM permissions WHERE module_code='accounting' AND action=?").get(a)?.id;
+  const ins=db.prepare("INSERT OR IGNORE INTO function_permissions (function_id,permission_id) VALUES (?,?)");
+  Object.entries({CONTABILIDAD_REGISTRA:["VER","CREAR","EDITAR","ANULAR"],
+                  CONTABILIDAD_CONTABILIZA:["VER","APROBAR","EXPORTAR"]})
+    .forEach(([f,acts])=>{const f_=fid(f); if(!f_)return; acts.forEach(a=>{const p_=pid(a); if(p_) ins.run(f_,p_);});});
+
+  // Quien teclea el asiento no debería ser quien lo mete al libro ni quien
+  // cierra el mes: con las dos cosas, una persona sola puede registrar algo y
+  // candar el período antes de que nadie lo revise.
+  db.prepare(`INSERT OR IGNORE INTO sod_risks (code,name,description,level,risk_type)
+    VALUES ('SOD_REGISTRA_Y_CONTABILIZA','Registrar y contabilizar en el libro',
+            'Permite teclear un asiento, meterlo al libro y cerrar el período sin que nadie más lo revise.','ALTO','SOD')`).run();
+  const rid=db.prepare("SELECT id FROM sod_risks WHERE code='SOD_REGISTRA_Y_CONTABILIZA'").get()?.id;
+  const insRF=db.prepare("INSERT OR IGNORE INTO sod_risk_functions (risk_id,function_id,side) VALUES (?,?,?)");
+  if(rid){const a=fid("CONTABILIDAD_REGISTRA"),b=fid("CONTABILIDAD_CONTABILIZA");
+    if(a) insRF.run(rid,a,'A'); if(b) insRF.run(rid,b,'B');}
+}
 db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description, mythic_name, mythic_meaning)
   VALUES ('authority','Autorizaciones','ti-gavel','CORE',16,40,
           'Autoridad por área, cadena de aprobación con escalamiento y solicitudes que nacen fuera del sistema',

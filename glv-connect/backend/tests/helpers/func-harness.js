@@ -46,6 +46,7 @@ const MOUNTS = {
   "/einvoicing":           "einvoicing",
   "/control-tower":        "control-tower",
   "/doc-support":          "doc-support",
+  "/accounting":           "accounting",
   "/management":           "management-core",
   "/agro":                 "agro",
   "/livestock":            "livestock",
