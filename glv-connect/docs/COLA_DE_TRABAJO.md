@@ -5645,3 +5645,48 @@ por su autor.
 marcó, con el documento ajeno efectivamente modificado.
 
 **3.955 pruebas, 0 fallas** en las tres zonas.
+
+---
+
+## GOS-234 · La tarea: el último eslabón de la cadena
+
+`operations` → `documents` → `tasks`. Las tres estaban abiertas por el mismo
+motivo de fondo, y vale decirlo una vez más porque es el patrón del sistema
+entero: **el rango hacía de frontera**.
+
+En operaciones era el nivel 70; en documentos, el mismo; acá era el **nivel 65 —
+cumplimiento— el que veía todas las tareas del grupo**. El nivel dice cuánto
+alcanza alguien **dentro** de su empresa; la empresa dice **hasta dónde** llega.
+Son dos preguntas y una sola respuesta no sirve para las dos.
+
+**Y una tarea ajena dice más de lo que parece:** título, descripción, plazo, a
+quién está asignada y de qué operación o documento cuelga. Leer las tareas de
+otra empresa del grupo es leer **su agenda** — qué está cerrando, con qué urgencia
+y quién lo lleva.
+
+La prueba falló **7 de 8** antes del arreglo, y las escrituras también estaban
+abiertas: una empresa le cambiaba **el estado y el título** a la tarea de otra, y
+podía **borrarla**. La prueba no se conforma con el código de error: comprueba que
+la fila **no cambió** y que **sigue existiendo**.
+
+### La atribución, en tres pasos y sin adivinar
+
+`tasks` no tenía columna de empresa. Cuelga de la operación y del documento, y
+las dos ya la tienen, así que lo viejo se atribuye **por su operación**, si no
+**por su documento**, y si no **por quien la creó** — que pertenece a una empresa.
+Tres derivaciones del dato, ninguna suposición.
+
+Y lo que no se pueda atribuir **no se esconde**: se ve, se marca y se cuenta en el
+arranque. **Una tarea que desaparece de la lista es una tarea que nadie hace.**
+
+### La lección que ya escribí tres veces
+
+Esta migración va **al final del archivo**, porque depende de que
+`documents.organization_id` exista y esté atribuida — y esa migración vive ahí
+abajo. Es la tercera vez que lo escribo en este repositorio: **una migración que
+depende de otra corre después**. Esta vez lo hice bien de entrada.
+
+**Medición en las dos direcciones:** anulé el filtro y cinco afirmaciones se
+pusieron rojas.
+
+**3.963 pruebas, 0 fallas** en las tres zonas.

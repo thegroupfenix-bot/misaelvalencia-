@@ -4521,3 +4521,60 @@ safeAlter("ALTER TABLE modules ADD COLUMN route_path TEXT");
     console.error(`[DB] GOS-232 · no se pudo atribuir documentos: ${e.message}`);
   }
 }
+
+// ─── GOS-234 · LA EMPRESA DE LA TAREA ───────────────────────────────────────
+//
+// `tasks` no tenía columna de empresa. Cuelga de la operación y del documento,
+// y las dos la tienen ya —`operations` desde siempre, `documents` desde
+// GOS-232—, así que la atribución de lo viejo sale del dato en tres pasos y sin
+// adivinar: por su OPERACIÓN, si no por su DOCUMENTO, y si no por QUIEN LA
+// CREÓ, que pertenece a una empresa.
+//
+// VA AL FINAL, Y ES LA TERCERA VEZ QUE LO ESCRIBO: esto depende de que
+// `documents.organization_id` ya exista y esté atribuida, y esa migración
+// también vive acá abajo. Una migración que depende de otra corre después.
+//
+// Lo que no se pueda atribuir NO se esconde: se ve, se marca y se cuenta. Una
+// tarea que desaparece de la lista es una tarea que nadie hace.
+try {
+  db.exec("ALTER TABLE tasks ADD COLUMN organization_id INTEGER REFERENCES organizations(id)");
+} catch (e) {
+  if (!/duplicate column/i.test(e.message)) {
+    console.error(`[DB] GOS-234 · no se pudo agregar la columna de empresa a ` +
+                  `tasks: ${e.message}`);
+  }
+}
+try {
+  const porOperacion = db.prepare(`UPDATE tasks SET organization_id = (
+      SELECT o.organization_id FROM operations o WHERE o.id = tasks.operation_id)
+    WHERE organization_id IS NULL AND operation_id IS NOT NULL
+      AND (SELECT o.organization_id FROM operations o
+            WHERE o.id = tasks.operation_id) IS NOT NULL`).run().changes;
+
+  const porDocumento = db.prepare(`UPDATE tasks SET organization_id = (
+      SELECT d.organization_id FROM documents d WHERE d.id = tasks.doc_id)
+    WHERE organization_id IS NULL AND doc_id IS NOT NULL
+      AND (SELECT d.organization_id FROM documents d
+            WHERE d.id = tasks.doc_id) IS NOT NULL`).run().changes;
+
+  const porCreador = db.prepare(`UPDATE tasks SET organization_id = (
+      SELECT u.organization_id FROM users u WHERE u.id = tasks.created_by)
+    WHERE organization_id IS NULL AND created_by IS NOT NULL
+      AND (SELECT u.organization_id FROM users u
+            WHERE u.id = tasks.created_by) IS NOT NULL`).run().changes;
+
+  const sinAtribuir = db.prepare(
+    "SELECT COUNT(*) AS c FROM tasks WHERE organization_id IS NULL").get().c;
+
+  if (porOperacion || porDocumento || porCreador) {
+    console.log(`[DB] GOS-234 · tareas atribuidas: ${porOperacion} por su ` +
+      `operación, ${porDocumento} por su documento, ${porCreador} por su creador.`);
+  }
+  if (sinAtribuir > 0) {
+    console.warn(`[DB] GOS-234 · quedan ${sinAtribuir} tarea(s) SIN empresa. NO ` +
+      `se esconden —una tarea que desaparece es una tarea que nadie hace— y ` +
+      `aparecen marcadas en la lista.`);
+  }
+} catch (e) {
+  console.error(`[DB] GOS-234 · no se pudo atribuir tareas: ${e.message}`);
+}
