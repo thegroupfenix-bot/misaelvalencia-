@@ -544,7 +544,19 @@ const lineaCanonica = (l) => [
 // tres decimales, con o sin retención (GOS-77). Esa medición sigue valiendo y
 // por eso la aritmética no cambió de forma al mudarse acá.
 function netoConRetencion(totalAntes, withholdings, currency) {
-  const ret = Number(withholdings) || 0;
+  // GOS-248 · La retención del documento de venta era el ÚNICO importe de esta
+  // función que no pasaba por el motor de dinero: `Number("1.500") || 0` da
+  // 1,5. Es plata que se le descuenta al cliente de lo que paga, así que una
+  // retención mil veces menor deja la factura cobrando de más —y una mil veces
+  // mayor, cobrando de menos—.
+  //
+  // Se lee con la convención de la MONEDA del documento, que es la que este
+  // módulo conoce y la razón por la que acá sí se puede leer en vez de
+  // negarse: en pesos «1.500» es mil quinientos.
+  const leida = M.parseDecimal(withholdings, { convention: currency || "COP" });
+  const ret = withholdings === undefined || withholdings === null || withholdings === ""
+    ? 0
+    : (leida.ok ? leida.value : Number(withholdings) || 0);
   const total = M.toDecimal(M.sub(M.fromDecimal(totalAntes, currency),
                                   M.fromDecimal(ret, currency)));
 

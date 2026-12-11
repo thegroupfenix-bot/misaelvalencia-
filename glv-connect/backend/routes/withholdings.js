@@ -15,7 +15,7 @@ const router  = express.Router();
 const db      = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requirePermOrLevel } = require("../services/permissionAccess");
-const { audit, send, guard, topeLimite } = require("./_helpers");
+const { audit, send, guard, topeLimite, cifrasDelCuerpo } = require("./_helpers");
 const rt = require("../services/withholdings");
 const ts = require("../services/tenantScope");
 
@@ -60,13 +60,33 @@ router.post("/concepts", requirePermOrLevel(M, "APROBAR", 70), guard((req, res) 
   if (!rt.TIPOS.includes(b.tax_kind || "RENTA")) {
     return res.status(400).json({ ok: false, error: "TIPO_INVALIDO", valid: rt.TIPOS });
   }
+  // ─── GOS-248 · LA TARIFA DEL CONCEPTO, QUE GOBIERNA TODAS LAS RETENCIONES ─
+  //
+  // `rate_pct` no es una cifra de un documento: es la tarifa con la que se
+  // calcula CADA retención que use este concepto. Una tarifa de 2,5 % tecleada
+  // «2.500» se guardaba como 2.500 por ciento, y una de 1.500 pesos de base
+  // mínima como 1,5.
+  //
+  // Lo que cuesta: una retención practicada por menos de lo que manda la ley
+  // la responde GLV ante la DIAN, con sanción; y una practicada por más se le
+  // descontó de más a un tercero. El servicio que PRACTICA la retención ya lee
+  // su base con el lector de cifras —eso se cerró antes—, pero la tarifa venía
+  // de acá sin mirar.
+  //
+  // La ruta ya exige nivel 70 y permiso de APROBAR, con el motivo escrito
+  // arriba: fijar esta tarifa es decidir cuánta plata se le retiene a un
+  // tercero. La guarda de la cifra es la otra mitad de eso.
+  const numRC = cifrasDelCuerpo(b, {
+    rate_pct: {}, min_base_uvt: {}, min_base_amount: {},
+  });
+  if (!numRC.ok) return res.status(400).json({ ok: false, ...numRC.error });
   const info = db.prepare(`INSERT INTO rt_concepts
       (code, name, tax_kind, organization_id, rate_pct, min_base_uvt,
        min_base_amount, source, confirmed, note, valid_from, valid_until,
        active, created_by)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
     .run(b.code, b.name, b.tax_kind || "RENTA", a.organizationId,
-         b.rate_pct ?? null, b.min_base_uvt ?? null, b.min_base_amount ?? null,
+         numRC.vals.rate_pct, numRC.vals.min_base_uvt, numRC.vals.min_base_amount,
          b.source ?? null,
          // `confirmed` lo pone quien lo registra y queda a su nombre en la
          // bitadora: confirmar una tarifa es decir «esto lo revisé».

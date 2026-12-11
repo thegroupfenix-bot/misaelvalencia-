@@ -5,6 +5,7 @@ const db      = require("../db/database");
 const { authenticate }          = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
+const { cifrasDelCuerpo } = require("./_helpers");
 
 function roleLevel(role) { return ROLE_LEVEL[role] || 0; }
 router.use(authenticate);
@@ -96,10 +97,46 @@ router.get("/calculations/:id", verCalc, requireCalculationAccess, (req, res) =>
   res.json({ ...calc, lines, placements, show_cost: showCost });
 });
 
+// ─── GOS-248 · LAS DIMENSIONES Y EL PESO DE CADA PIEZA ──────────────────────
+//
+// Las cinco cifras de una línea de carga entraban crudas. De ellas sale el plan
+// de estiba: cuántas piezas caben en el contenedor y cómo se reparte el peso.
+//
+// Un peso de 1.500 kg leído como 1,5 kg hace que el cálculo diga que cabe mil
+// veces más carga de la que cabe, y el plan que sale de ahí es el que se le
+// manda a la terminal. El contenedor sobrecargado se descubre en el pesaje del
+// puerto —o no se descubre, y entonces el problema es la estabilidad del buque.
+//
+// Acá NO hay moneda ni unidad que resuelva la ambigüedad: son metros, kilos y
+// piezas. Así que se aplica la doctrina de `utils/cifras.js` —negarse en vez de
+// adivinar— y el error nombra la línea, porque una línea mala en medio de
+// quince buenas es el caso que se cuela.
+const CIFRAS_LINEA = {
+  quantity: { permitirCero: false },
+  length_m: { permitirCero: false },
+  width_m:  { permitirCero: false },
+  height_m: { permitirCero: false },
+  weight_kg: { permitirCero: false },
+};
+
+function cifrasDeLineasDeCarga(lineas) {
+  for (const [i, l] of (lineas || []).entries()) {
+    const r = cifrasDelCuerpo(l, CIFRAS_LINEA);
+    if (!r.ok) {
+      return { ok: false, error: { ...r.error, line: i + 1,
+        detail: `${r.error.detail} (línea ${i + 1}: ${l.description || "sin descripción"})` } };
+    }
+    l._num = r.vals;
+  }
+  return { ok: true };
+}
+
 router.post("/calculations", crearCalc, (req, res) => {
   const { reference, logistics_op_id, charter_fixture_id, mode, notes, client_id, lines = [] } = req.body;
   if (!reference || !mode) return res.status(400).json({ error: "reference and mode are required" });
   if (!["container","bulk"].includes(mode)) return res.status(400).json({ error: "Invalid mode" });
+  const numL = cifrasDeLineasDeCarga(lines);
+  if (!numL.ok) return res.status(400).json(numL.error);
 
   const tx = db.transaction(() => {
     const result = db.prepare(
@@ -112,7 +149,9 @@ router.post("/calculations", crearCalc, (req, res) => {
       "INSERT INTO cargo_lines (calculation_id,cargo_type_id,description,quantity,length_m,width_m,height_m,weight_kg,stackable,sort_order) VALUES (?,?,?,?,?,?,?,?,?,?)"
     );
     lines.forEach((l, idx) => {
-      insLine.run(calcId, l.cargo_type_id, l.description || null, l.quantity || 1, l.length_m, l.width_m, l.height_m, l.weight_kg, l.stackable ? 1 : 0, idx);
+      insLine.run(calcId, l.cargo_type_id, l.description || null, l._num.quantity ?? 1,
+        l._num.length_m, l._num.width_m, l._num.height_m, l._num.weight_kg,
+        l.stackable ? 1 : 0, idx);
     });
 
     db.prepare(
@@ -135,12 +174,20 @@ router.put("/calculations/:id", editarCalc, requireCalculationAccess, (req, res)
     .run(reference || null, notes || null, calc.id);
 
   if (Array.isArray(lines)) {
+    // La edición es la puerta de atrás del alta: se crea bien y se edita mal.
+    // Y acá es peor, porque BORRA las líneas antes de escribir las nuevas: un
+    // rechazo a mitad de camino dejaría el cálculo sin líneas. Se valida ANTES
+    // del DELETE.
+    const numE = cifrasDeLineasDeCarga(lines);
+    if (!numE.ok) return res.status(400).json(numE.error);
     db.prepare("DELETE FROM cargo_lines WHERE calculation_id=?").run(calc.id);
     const insLine = db.prepare(
       "INSERT INTO cargo_lines (calculation_id,cargo_type_id,description,quantity,length_m,width_m,height_m,weight_kg,stackable,sort_order) VALUES (?,?,?,?,?,?,?,?,?,?)"
     );
     lines.forEach((l, idx) => {
-      insLine.run(calc.id, l.cargo_type_id, l.description || null, l.quantity || 1, l.length_m, l.width_m, l.height_m, l.weight_kg, l.stackable ? 1 : 0, idx);
+      insLine.run(calc.id, l.cargo_type_id, l.description || null, l._num.quantity ?? 1,
+        l._num.length_m, l._num.width_m, l._num.height_m, l._num.weight_kg,
+        l.stackable ? 1 : 0, idx);
     });
   }
 

@@ -16,6 +16,7 @@ const db = require("../db/database");
 const fechaLocal = require("../utils/fechaLocal");
 const consecutivo = require("./consecutivo");
 const M  = require("./money");
+const { numeroAmbiguo } = require("../utils/cifras");
 
 // Los once incoterms de la regla 2020. Antes faltaban FAS y DPU, que sí
 // están en `routes/finance.js` y en `routes/commercial.js`: tres listas del
@@ -50,7 +51,108 @@ const round = (n, d = 2) => Number(Number(n).toFixed(d));
 // sale de ahí. Normalizar el texto y rechazar lo que no se reconoce es lo
 // único correcto: `routes/finance.js` ya valida el incoterm contra una lista,
 // y aquí, donde el valor mueve cifras, no se validaba nada.
+// ─── GOS-248 · CADA CIFRA DEL COSTEO SE LEE CON SU PROPIA CONVENCIÓN ───────
+//
+// LO QUE FALTABA, Y POR QUÉ NO SE VEÍA
+//
+// Este módulo ya defendía la TRM —se lee con el motor de dinero desde el
+// defecto 45— y el rango de la merma y del margen. Pero el PRECIO FOB, el
+// flete y los seis costos por tonelada se leían con `Number(x) || 0`, y la
+// guarda del FOB es `Number.isFinite(price) && price > 0`, que 1,5 cumple de
+// sobra. Así que un FOB de 1.500 dólares por tonelada entraba como 1,5 y TODO
+// el costeo salía mil veces menor: valor en aduana, arancel, base del IVA,
+// costo por tonelada y precio de venta. Coherente consigo mismo, como siempre
+// en esta clase de defecto. Es el precio al que GLV compra y del que sale el
+// precio al que vende.
+//
+// MI PRIMERA VERSIÓN DE ESTO ESTABA MAL, Y LA SUITE ME LO DIJO
+//
+// Empecé RECHAZANDO toda cifra con separador de miles, incluida la TRM. Cuatro
+// pruebas se pusieron rojas, y tenían razón: una TRM escrita «3.900» NO es
+// ambigua, porque este módulo declara la convención colombiana y con ella se
+// lee tres mil novecientos. Hay pruebas que lo afirman desde el defecto 45,
+// con el motivo escrito. Yo iba a romper algo que funciona.
+//
+// La distinción está escrita en `utils/cifras.js`: ese lector se niega a
+// adivinar porque NO conoce la moneda —son kilos—. Acá sí se conoce, y está en
+// el NOMBRE de cada campo: `...CopT` son pesos y `...UsdT` son dólares. Así
+// que no se rechaza: se LEE con la convención que el campo declara.
+//
+//   "1.500" en un campo CopT  -> 1500   (en pesos el punto agrupa miles)
+//   "1.500" en un campo UsdT  -> 1,5    (en dólares el punto es decimal)
+//   "15,5"  en un porcentaje  -> 15,5   (convención colombiana)
+//
+// LO QUE NO SE TOCA: los códigos de error que ya existen —`FOB_REQUIRED`,
+// `TRM_ILEGIBLE`, `TRM_FUERA_DE_RANGO`, `PORCENTAJE_ILEGIBLE`,
+// `PORCENTAJE_FUERA_DE_RANGO`—. Acabo de renombrar tres errores con contrato
+// sin querer (GOS-247); esto agrega un código nuevo solo para lo ilegible, y
+// los rangos que ya existían siguen atrapando lo absurdo.
+const CONVENCION_COP = { convention: "COP" };
+const CONVENCION_USD = { convention: "USD" };
+
+// LO ILEGIBLE SALE COMO NaN, Y NO COMO UN ERROR NUEVO.
+//
+// Segunda corrección que me hizo la suite en este mismo ciclo. Mi versión
+// devolvía `CIFRA_ILEGIBLE` para un FOB de "abc", y ya había una prueba
+// afirmando que eso responde `FOB_REQUIRED`. Otro error con contrato
+// renombrado de paso, el cuarto del día.
+//
+// Devolver NaN deja que cada campo lo trate como lo trataba antes: el FOB
+// tiene su `Number.isFinite` y responde `FOB_REQUIRED`; los porcentajes con
+// rango responden `PORCENTAJE_ILEGIBLE`; los costos por tonelada con `|| 0`
+// quedan en cero, igual que antes. Lo ÚNICO que cambia es cómo se lee una
+// cifra válida, que es lo que este arreglo vino a cambiar.
+function leerConConvencion(valor, opciones) {
+  if (valor === undefined || valor === null || valor === "") return 0;
+  if (typeof valor === "number") return valor;
+  const r = M.parseDecimal(valor, opciones);
+  return r.ok ? r.value : NaN;
+}
+
+// Las cifras del costeo, cada una con la convención de su propia unidad.
+// Devuelve `{ ok: false, ... }` listo para responder, o los valores leídos.
+// LOS CAMPOS EN DÓLARES SE NIEGAN A ADIVINAR; LOS DE PESOS LEEN.
+//
+// Y la diferencia no es un gusto, es cuál de las dos lecturas puede decidirse:
+//
+//   · en PESOS el punto agrupa miles, así que «25.000» solo puede ser
+//     veinticinco mil. Se lee, igual que la TRM desde el defecto 45.
+//
+//   · en DÓLARES el punto es el separador DECIMAL, así que «1.500» vale uno
+//     con cinco por la convención… y quien lo teclea es colombiano y
+//     probablemente quiso mil quinientos. Las dos lecturas son plausibles y
+//     ninguna regla las separa, así que adivinar sería elegir en silencio
+//     entre un FOB de 1,5 y uno de 1.500 dólares por tonelada. Se rechaza y
+//     se dice cómo escribirlo.
+//
+// Es la doctrina que ya está escrita en `utils/cifras.js`: leer cuando se
+// conoce la convención, negarse cuando no. Y no invento un rango de
+// plausibilidad para el FOB —«un FOB de 1,5 dólares por tonelada no existe»
+// sería una regla de negocio mía—; lo que hago es no dejar que la forma
+// ambigua entre sin que nadie la mire.
+function cifrasDelCosteo(entradas) {
+  const vals = {};
+  for (const [campo, valor] of Object.entries(entradas)) {
+    const enDolares = /UsdT$/.test(campo);
+    if (enDolares && numeroAmbiguo(valor)) {
+      return { _ambigua: { ok: false, error: "CIFRA_AMBIGUA", field: campo,
+        raw: String(valor),
+        detail: `"${valor}" en ${campo} se puede leer de dos maneras —mil ` +
+                `quinientos o uno con cinco— y la diferencia es de mil veces ` +
+                `en el costeo entero: valor en aduana, arancel, base del IVA, ` +
+                `costo por tonelada y precio de venta. Está en dólares: ` +
+                `escríbalo sin separador de miles y con punto decimal, 1500 o ` +
+                `1500.75.` } };
+    }
+    vals[campo] = leerConConvencion(valor, enDolares ? CONVENCION_USD : CONVENCION_COP);
+  }
+  return vals;
+}
+
 function toCif({ fobUsdT, freightUsdT = 0, insurancePct = 0, incoterm = "FOB" }) {
+  const leidasCif = cifrasDelCosteo({ fobUsdT, freightUsdT, insurancePct });
+  if (leidasCif._ambigua) return leidasCif._ambigua;
+  ({ fobUsdT, freightUsdT, insurancePct } = leidasCif);
   const price = Number(fobUsdT);
   if (!Number.isFinite(price) || price <= 0) return { ok: false, error: "FOB_REQUIRED" };
 
@@ -87,6 +189,20 @@ function computeCosting({
   shrinkagePct = 0, inlandFreightCopT = 0, financialCopT = 0, overheadCopT = 0,
   marginPct = 0,
 }) {
+  // Las doce cifras del costeo, cada una con su convención, antes de calcular
+  // nada. La TRM NO va acá: tiene su propio lector desde el defecto 45 —el
+  // mismo motor, con el rango de plausibilidad del par peso/dólar— y meterla
+  // en este grupo le quitaría ese rango.
+  const leidas = cifrasDelCosteo({
+    fobUsdT, freightUsdT, insurancePct, tariffPct, vatPct,
+    portCostCopT, storageCopT, packagingCopT, shrinkagePct,
+    inlandFreightCopT, financialCopT, overheadCopT, marginPct,
+  });
+  if (leidas._ambigua) return leidas._ambigua;
+  ({ fobUsdT, freightUsdT, insurancePct, tariffPct, vatPct,
+     portCostCopT, storageCopT, packagingCopT, shrinkagePct,
+     inlandFreightCopT, financialCopT, overheadCopT, marginPct } = leidas);
+
   const cifCalc = toCif({ fobUsdT, freightUsdT, insurancePct, incoterm });
   if (!cifCalc.ok) return cifCalc;
 

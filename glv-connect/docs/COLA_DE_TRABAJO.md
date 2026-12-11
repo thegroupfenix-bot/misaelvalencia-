@@ -6353,3 +6353,73 @@ que parece encendida. Ahora construye la tarifa de verdad, y el sabotaje la pone
 roja.
 
 **4.046 pruebas, 0 fallas** en las tres zonas (eran 4.035).
+
+## GOS-248 · El barrido de cifras, tercera tanda: la distinción que faltaba
+
+**Costeo de agro, tarifa de retención, retención de la factura y líneas de
+carga.** Y esta tanda trajo una distinción que las dos anteriores no tenían,
+que es lo que más vale de ella:
+
+> **Donde la convención se conoce, se LEE. Donde no se conoce, se RECHAZA.**
+
+- Un costo por tonelada **en pesos** escrito «25.000» solo puede ser
+  veinticinco mil, porque en pesos el punto agrupa miles. Se lee — igual que la
+  TRM desde el defecto 45.
+- Un FOB **en dólares** escrito «1.500» vale uno con cinco por la convención
+  del dólar… y quien lo teclea es colombiano y probablemente quiso mil
+  quinientos. Las dos lecturas son plausibles y ninguna regla las separa, así
+  que adivinar sería elegir en silencio entre un FOB de 1,5 y uno de 1.500
+  dólares por tonelada. Se rechaza y el mensaje dice cómo escribirlo.
+
+Es la doctrina que ya estaba escrita en `utils/cifras.js` —ese lector se niega
+porque **no** conoce la moneda, son kilos— aplicada a un módulo donde la unidad
+está en el nombre de cada campo: `...CopT` pesos, `...UsdT` dólares.
+
+**Lo que estaba abierto:**
+
+- **El costeo de agro.** El módulo ya defendía la TRM y el rango de la merma y
+  el margen, pero el **precio FOB**, el flete y los seis costos por tonelada se
+  leían con `Number(x) || 0`. La guarda del FOB es `isFinite && > 0`, que 1,5
+  cumple de sobra, así que **todo** el costeo salía mil veces menor —valor en
+  aduana, arancel, base del IVA, costo por tonelada y precio de venta— y
+  coherente consigo mismo. Es el precio al que GLV compra y del que sale el
+  precio al que vende.
+- **La tarifa del concepto de retención.** No es la cifra de un documento: es
+  la tarifa con la que se calcula **cada** retención que use el concepto. Una
+  retención practicada por menos de lo que manda la ley la responde GLV ante la
+  DIAN, con sanción; una por más se le descontó de más a un tercero. El
+  servicio que practica la retención ya leía su base; la tarifa venía de la
+  ruta sin mirar.
+- **La retención del documento de venta.** El único importe de
+  `netoConRetencion` que no pasaba por el motor de dinero.
+- **Las líneas de carga.** De sus cinco cifras sale el plan de estiba; un peso
+  de 1.500 kg leído como 1,5 hace que el cálculo diga que cabe mil veces más
+  carga. Y la **edición borra las líneas antes de escribir las nuevas**, así
+  que ahora valida antes del borrado: un rechazo a mitad de camino dejaría el
+  cálculo sin líneas, que es peor que no haber editado.
+
+**Lo que NO estaba abierto, medido antes de tocar:** el documento soporte en
+adquisiciones a no obligados a facturar —que el orden de trabajo pedía
+primero— ya lee sus líneas con el lector de cifras y calcula con el motor de
+dinero. Lo mismo el servicio de retenciones y las totalizaciones de la factura
+electrónica. Las marcas del medidor en esos tres eran artefactos de ventana.
+
+### Mis defectos: dos, y los dos son el mismo
+
+**Rechacé la TRM.** Mi primera versión trataba toda cifra con separador de
+miles como ambigua, la TRM incluida, y **cuatro pruebas del defecto 45 se
+pusieron rojas con razón**: una TRM escrita «3.900» no es ambigua, porque el
+módulo declara la convención colombiana y además tiene rango de plausibilidad.
+Iba a romper algo que funciona para «arreglar» algo que no estaba roto ahí.
+
+**Y renombré un cuarto error con contrato.** Mi lector devolvía un código nuevo
+para un FOB «abc», y ya había una prueba afirmando `FOB_REQUIRED`. Es el mismo
+defecto de GOS-247, cometido otra vez en el ciclo siguiente. La corrección:
+lo ilegible sale como `NaN` y **cada campo lo trata como lo trataba antes** —el
+FOB con su `isFinite`, los porcentajes con su rango, los costos con su `|| 0`—,
+así que lo único que cambia es cómo se lee una cifra válida.
+
+**Deuda medida: de 60 a 58** (las marcas restantes de estos módulos son
+artefactos de ventana: la guarda está al principio del manejador).
+
+**4.055 pruebas, 0 fallas** en las tres zonas (eran 4.046).
