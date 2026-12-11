@@ -3,7 +3,7 @@
 const express = require("express");
 const db      = require("../db/database");
 const consecutivo = require("../services/consecutivo");
-const { bitacora } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
+const { bitacora, cifrasDelCuerpo } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
@@ -644,6 +644,12 @@ router.post("/quotes", crear40, (req, res) => {
     if (typeof quantity !== "number" || quantity <= 0) {
       return res.status(400).json({ error: "quantity debe ser un número positivo." });
     }
+    // GOS-249 · Los días de validez de la cotización. `validity_days || 15`
+    // dejaba entrar la cadena, y de ahí sale la FECHA de vencimiento: con
+    // "1.500" la cotización vencía en día y medio en vez de en quince días, y
+    // el cliente la recibía ya vencida.
+    const numQ = cifrasDelCuerpo(req.body, { validity_days: {} });
+    if (!numQ.ok) return res.status(400).json(numQ.error);
     if (!VALID_INCOTERMS.includes(incoterm)) {
       return res.status(400).json({ error: `Incoterm inválido. Válidos: ${VALID_INCOTERMS.join(", ")}` });
     }
@@ -655,7 +661,8 @@ router.post("/quotes", crear40, (req, res) => {
     }
 
     const quote_number = nextQuoteNumber();
-    const valid_until = new Date(Date.now() + (validity_days || 15) * 86400000).toISOString().slice(0, 10);
+    const dias = numQ.vals.validity_days ?? 15;
+    const valid_until = new Date(Date.now() + dias * 86400000).toISOString().slice(0, 10);
 
     const result = db.prepare(`
       INSERT INTO commercial_quotes
@@ -668,7 +675,7 @@ router.post("/quotes", crear40, (req, res) => {
       quote_number,
       product_id || null, product_code || null, product_name_es,
       quantity, unit, origin_country, destination_country, incoterm, currency,
-      client_id || null, payment_conditions || null, validity_days || 15, valid_until,
+      client_id || null, payment_conditions || null, dias, valid_until,
       internal_notes || null, req.user.username,
       // GOS-236 · La empresa se ESTAMPA al crear. Una cotización que nace sin
       // dueño no se puede acotar después, y acá lo que queda expuesto es el

@@ -6423,3 +6423,70 @@ así que lo único que cambia es cómo se lee una cifra válida.
 artefactos de ventana: la guarda está al principio del manejador).
 
 **4.055 pruebas, 0 fallas** en las tres zonas (eran 4.046).
+
+## GOS-249 · El barrido de cifras, cuarta tanda: cumplimiento, no dinero
+
+Lo que se cerró acá casi no es dinero: es **cumplimiento**. Y la mitad del
+valor del ciclo está en lo que **no** había que tocar.
+
+**Lo que estaba abierto, en SST:**
+
+- **La matriz de peligros (GTC 45).** `nd`, `ne` y `nc` son los niveles de
+  deficiencia, exposición y consecuencia, y de ellos sale el nivel de riesgo y
+  la aceptabilidad: **si un trabajo se puede hacer o no**. Son escalas cortas
+  —la deficiencia va de 0 a 10— así que una cifra con separador de miles no
+  tiene lectura posible, y entraba igual. Y `exposed_count` es cuánta gente
+  está expuesta: una matriz que dice que hay 1,5 personas expuestas a un riesgo
+  alto no se puede presentar al ministerio, que es a quien se le presenta.
+- **Los días perdidos y cargados de un accidente**, que entran en los
+  indicadores de frecuencia y severidad de la Resolución 0312. Un accidente con
+  1,5 días perdidos en vez de 1.500 baja la severidad del año entero.
+- **El presupuesto del plan anual**, que es la cifra con la que se demuestra
+  que el sistema de gestión tiene recursos asignados.
+- **El peso de cada actividad del plan**, que pondera el avance que se reporta.
+- **Los puntos de la autoevaluación de los estándares mínimos.** Entraban con
+  `Number(x) || 0`, que convierte cualquier texto en **cero**: un estándar
+  cumplido se registraba en cero puntos y la calificación del sistema de
+  gestión bajaba sin que nada avisara. Se validan los sesenta antes de escribir
+  ninguno.
+
+**Y fuera de SST:**
+
+- **El tope de un gasto de caja menor** (`max_amount`, `max_uvt`,
+  `requires_auth_above`): las tres cifras que deciden qué se puede pagar sin
+  pedir permiso. Un tope de 500.000 tecleado con separador quedaba en 500 y la
+  regla bloqueaba todo; al revés, el monto desde el que se exige autorización
+  leído mil veces mayor deja pasar todo sin autorizar, y eso no se nota hasta
+  la auditoría.
+- **Los kilos del certificado halal, kósher o GACC.** Ese papel viaja con el
+  embarque y la autoridad del destino compara lo que dice con lo que llega.
+- **Los días de validez de una cotización**, de los que sale la fecha de
+  vencimiento: con «1.500» la cotización vencía en día y medio y el cliente la
+  recibía ya vencida.
+
+### Lo que NO había que tocar, medido uno por uno
+
+Seis módulos que el medidor marcaba y que ya estaban bien: el **dictamen
+veterinario** deriva sus cabezas de la lista de evaluaciones; la **remisión**
+toma su peso del despacho; el **acta de recibo** y el **tiquete de báscula** ya
+leen con el lector de cifras; la **matriz de riesgos** exige enteros, así que
+«1.500» se cae por no ser entero; y la **cantidad de una cotización** exige un
+número de JavaScript. Tocarlos habría sido poner guardas sobre guardas, y cada
+guarda de más es una línea que alguien tiene que entender después.
+
+**Deuda medida: de 58 a 32.**
+
+### Mi defecto: moví una validación y la detectora de fugas se puso roja
+
+Puse la validación de los sesenta estándares **después** de resolver el alcance,
+y la detectora marcó las dos consultas de abajo —el INSERT de las líneas y el
+UPDATE del puntaje— porque su ventana dejó de alcanzar el filtro de empresa. El
+alcance seguía comprobado; lo que creció fue **la distancia**.
+
+Lo correcto no era marcar una excusa: era mover la validación **arriba**, que
+además es el orden correcto —rechazar el cuerpo malo antes de tocar la base— y
+mantiene la guarda de alcance pegada a sus consultas. Una detectora de ventana
+premia que el filtro esté junto a la consulta, y eso no es un capricho suyo: un
+filtro a cincuenta líneas se borra en un refactor sin que nada avise.
+
+**4.063 pruebas, 0 fallas** en las tres zonas (eran 4.055).

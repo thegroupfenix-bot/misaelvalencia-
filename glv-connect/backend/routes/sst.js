@@ -13,7 +13,7 @@ const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const sst = require("../services/occupationalSafety");
 const fm = require("../services/firmas");
-const { topeLimite, audit, ipDeLaPeticion } = require("./_helpers");
+const { topeLimite, audit, ipDeLaPeticion, cifrasDelCuerpo } = require("./_helpers");
 const pii = require("../utils/piiCrypto");
 const tenant = require("../services/tenantScope");
 // GOS-61 · El calendario de festivos, para decir la FECHA del plazo legal y no
@@ -232,6 +232,21 @@ router.post("/hazards", requirePerm(M, "CREAR"), (req, res) => {
     const b = req.body || {};
     if (!b.activity)    return bad(res, "ACTIVITY_REQUIRED");
     if (!b.hazard_desc) return bad(res, "HAZARD_DESC_REQUIRED");
+    // ─── GOS-249 · LAS CIFRAS DE LA MATRIZ DE PELIGROS ───────────────────────
+    //
+    // `nd`, `ne` y `nc` son los niveles de deficiencia, exposición y
+    // consecuencia de la GTC 45, y de ellos sale el NIVEL DE RIESGO y la
+    // aceptabilidad: si un trabajo se puede hacer o no. Son escalas cortas
+    // —la deficiencia va de 0 a 10— así que una cifra con separador de miles
+    // no tiene lectura posible, y entraba igual.
+    //
+    // `exposed_count` es cuánta gente está expuesta. Una matriz que dice que
+    // hay 1,5 personas expuestas a un riesgo alto no se puede presentar a
+    // nadie, y es el documento que se le muestra al ministerio.
+    const numPEL = cifrasDelCuerpo(b, {
+      nd: {}, ne: {}, np: {}, nc: {}, nr: {}, exposed_count: {},
+    });
+    if (!numPEL.ok) return res.status(400).json({ ok: false, ...numPEL.error });
     const calc = (b.nd != null && b.ne != null && b.nc != null)
       ? sst.gtc45({ nd: b.nd, ne: b.ne, nc: b.nc }) : null;
     const alc = alcance(req, res);
@@ -248,8 +263,8 @@ router.post("/hazards", requirePerm(M, "CREAR"), (req, res) => {
       code, b.process_id ?? null, b.activity, b.routine === false ? 0 : 1,
       b.hazard_class || "OTRO", b.hazard_desc, b.effects ?? null,
       b.existing_source ?? null, b.existing_medium ?? null, b.existing_person ?? null,
-      b.nd ?? null, b.ne ?? null, calc?.np ?? null, b.nc ?? null, calc?.nr ?? null,
-      calc?.risk_level ?? null, calc?.acceptability ?? null, b.exposed_count ?? null,
+      numPEL.vals.nd, numPEL.vals.ne, calc?.np ?? numPEL.vals.np, numPEL.vals.nc, calc?.nr ?? numPEL.vals.nr,
+      calc?.risk_level ?? null, calc?.acceptability ?? null, numPEL.vals.exposed_count,
       b.proposed_controls ?? null, req.user.id, b.valid_from ?? null, alc.organizationId ?? null);
     audit(req, "SST_HAZARD_CREATE", "sst_hazard", info.lastInsertRowid, { code, nr: calc?.nr });
     return ok(res, { id: info.lastInsertRowid, code, ...(calc || {}) });
@@ -491,6 +506,12 @@ router.post("/incidents", requirePerm(M, "CREAR"), (req, res) => {
     if (b.incident_type && !TYPES.includes(b.incident_type)) {
       return bad(res, "INVALID_INCIDENT_TYPE", { valid: TYPES });
     }
+    // GOS-249 · Los días perdidos y los días cargados son los que entran en los
+    // indicadores de frecuencia y severidad de la Resolución 0312, que se
+    // reportan. Un accidente con 1,5 días perdidos en vez de 1.500 baja la
+    // severidad del año entero.
+    const numACC = cifrasDelCuerpo(b, { lost_days: {}, charged_days: {} });
+    if (!numACC.ok) return res.status(400).json({ ok: false, ...numACC.error });
     if (pii.bloqueaSinCifrado(res, "un accidente de trabajo con la persona lesionada")) return;
     const c = cifrarPara("sst_incidents", b);
     const alc = alcance(req, res);
@@ -506,7 +527,7 @@ router.post("/incidents", requirePerm(M, "CREAR"), (req, res) => {
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, b.incident_type || "INCIDENTE",
       b.occurred_at, b.process_id ?? null, b.location ?? null, c.person_name ?? null,
       c.person_document ?? null, b.position ?? null, b.description, c.injury_type ?? null,
-      c.body_part ?? null, c.witnesses ?? null, b.lost_days ?? 0, b.charged_days ?? 0,
+      c.body_part ?? null, c.witnesses ?? null, numACC.vals.lost_days ?? 0, numACC.vals.charged_days ?? 0,
       req.user.id, alc.organizationId ?? null);
     audit(req, "SST_INCIDENT_REPORT", "sst_incident", info.lastInsertRowid,
       { code, type: b.incident_type });
@@ -777,12 +798,18 @@ router.get("/plans/:id/activities", requirePerm(M, "VER"), (req, res) => {
 });
 
 router.post("/plans", requirePerm(M, "CREAR"), (req, res) => {
+  // GOS-249 · El presupuesto del plan anual de SST. Es la cifra con la que se
+  // demuestra ante el ministerio que el sistema de gestión tiene recursos
+  // asignados, y un presupuesto de 25 pesos en vez de 25.000.000 no se puede
+  // presentar.
+  const numPL = cifrasDelCuerpo(req.body || {}, { budget: {} });
+  if (!numPL.ok) return res.status(400).json({ ok: false, ...numPL.error });
   try {
     const year = Number(req.body?.year) || consecutivo.anioDeLaSerie();
     const alc = alcance(req, res);
     if (!alc) return;
     const info = db.prepare("INSERT INTO sst_annual_plans (year, budget, organization_id) VALUES (?,?,?)")
-      .run(year, req.body?.budget ?? null, alc.organizationId ?? null);
+      .run(year, numPL.vals.budget, alc.organizationId ?? null);
     audit(req, "SST_PLAN_CREATE", "sst_annual_plan", info.lastInsertRowid, { year });
     return ok(res, { id: info.lastInsertRowid, year });
   } catch (e) {
@@ -796,6 +823,10 @@ router.post("/plans/:id/activities", requirePerm(M, "CREAR"), (req, res) => {
   const b = req.body || {};
   if (!b.description) return bad(res, "DESCRIPTION_REQUIRED");
   if (b.phva && !sst.PHVA.includes(b.phva)) return bad(res, "INVALID_PHVA", { valid: sst.PHVA });
+  // GOS-249 · El peso de la actividad entra en el avance ponderado del plan,
+  // que es el porcentaje de cumplimiento que se reporta.
+  const numAC = cifrasDelCuerpo(b, { weight: {} });
+  if (!numAC.ok) return res.status(400).json({ ok: false, ...numAC.error });
   const f = filtro(req);
   const p = db.prepare(`SELECT id FROM sst_annual_plans WHERE id = ? AND ${f.sql}`)
     .get(req.params.id, ...f.params);
@@ -810,7 +841,7 @@ router.post("/plans/:id/activities", requirePerm(M, "CREAR"), (req, res) => {
     VALUES (?,?,?,?,?,?,?,?,?,?)`).run(p.id, b.phva || "PLANEAR", b.requirement_id ?? null,
     b.description, b.responsible_id ?? null, b.financial_resource ?? null,
     b.human_resource ?? null, b.technical_resource ?? null, b.planned_date ?? null,
-    b.weight ?? 1);
+    numAC.vals.weight ?? 1);
   return ok(res, { id: info.lastInsertRowid });
 });
 
@@ -905,14 +936,39 @@ router.put("/assessments/:id/items", requirePerm(M, "EDITAR"), (req, res) => {
   // Borrarlo habría dejado al usuario sin organización escribiendo las filas
   // sin organización, que es lo que el 403 impedía por accidente. El orden
   // correcto es el de los vecinos: rechazar antes de tocar nada.
+  // ─── GOS-249 · LOS PUNTAJES DE LA AUTOEVALUACIÓN ──────────────────────────
+  //
+  // `max_score` y `obtained` son los puntos de cada estándar mínimo de la
+  // Resolución 0312, y de su suma sale la CALIFICACIÓN del sistema de gestión
+  // —aceptable, moderadamente aceptable o crítico— que es lo que se reporta.
+  //
+  // Entraban con `Number(i.obtained) || 0`, que convierte cualquier texto en
+  // cero: un estándar cumplido se registraba como cero puntos y la
+  // calificación bajaba sin que nada avisara.
+  //
+  // VA ANTES DE RESOLVER EL ALCANCE, y no es solo orden: puesto después, la
+  // detectora de fugas marcó las dos consultas de abajo —el INSERT de las
+  // líneas y el UPDATE del puntaje— porque su ventana dejó de alcanzar el
+  // filtro de empresa. El alcance seguía comprobado; lo que creció fue la
+  // distancia. Mover la validación arriba es además lo correcto: se rechaza el
+  // cuerpo malo antes de tocar la base, y son sesenta estándares, así que un
+  // rechazo a mitad de camino dejaría la autoevaluación a medias.
+  const items = Array.isArray(req.body?.items) ? req.body.items : null;
+  if (!items) return bad(res, "ITEMS_REQUIRED");
+  for (const [i, it] of items.entries()) {
+    const r = cifrasDelCuerpo(it, { max_score: {}, obtained: {} });
+    if (!r.ok) {
+      return res.status(400).json({ ok: false, ...r.error, item: i + 1,
+        detail: `${r.error.detail} (estándar ${it.standard_code || i + 1})` });
+    }
+    it._num = r.vals;
+  }
   const alc = alcance(req, res);
   if (!alc) return;
   const f = filtro(req);
   const a = db.prepare(`SELECT id FROM sst_self_assessments WHERE id = ? AND ${f.sql}`)
     .get(req.params.id, ...f.params);
   if (!a) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
-  const items = Array.isArray(req.body?.items) ? req.body.items : null;
-  if (!items) return bad(res, "ITEMS_REQUIRED");
   db.transaction(() => {
     const ins = db.prepare(`INSERT INTO sst_self_assessment_items
       (assessment_id, standard_code, standard_name, cycle, max_score, obtained, complies, justification, evidence_ref)
@@ -921,7 +977,7 @@ router.put("/assessments/:id/items", requirePerm(M, "EDITAR"), (req, res) => {
         obtained = excluded.obtained, complies = excluded.complies,
         justification = excluded.justification, evidence_ref = excluded.evidence_ref`);
     items.forEach(i => ins.run(a.id, i.standard_code, i.standard_name || i.standard_code,
-      i.cycle ?? null, Number(i.max_score) || 0, Number(i.obtained) || 0,
+      i.cycle ?? null, i._num.max_score ?? 0, i._num.obtained ?? 0,
       i.complies || "NO", i.justification ?? null, i.evidence_ref ?? null));
   })();
   const score = sst.assessmentScore(a.id, req.user);

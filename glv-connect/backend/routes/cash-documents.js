@@ -27,7 +27,7 @@ const db      = require("../db/database");
 const consecutivo = require("../services/consecutivo");
 const { authenticate } = require("../middleware/auth");
 const { requirePermOrLevel } = require("../services/permissionAccess");
-const { audit, send, guard, topeLimite } = require("./_helpers");
+const { audit, send, guard, topeLimite, cifrasDelCuerpo } = require("./_helpers");
 const cj = require("../services/cashDocuments");
 const { montarAdjuntos } = require("./_adjuntos");
 const ts = require("../services/tenantScope");
@@ -311,6 +311,25 @@ router.post("/expense-rules", requirePermOrLevel(M, "APROBAR", 70), guard((req, 
   if (!b.expense_category) {
     return res.status(400).json({ ok: false, error: "CATEGORIA_REQUERIDA" });
   }
+  // ─── GOS-249 · LAS TRES PALANCAS DE LA REGLA DE GASTO ─────────────────────
+  //
+  // `max_amount` es el TOPE de un gasto de caja menor por categoría,
+  // `max_uvt` el mismo tope expresado en UVT y `requires_auth_above` el monto
+  // desde el cual se exige autorización. Son las tres cifras que deciden qué
+  // se puede pagar sin pedir permiso.
+  //
+  // Entraban crudas. Un tope de 500.000 pesos tecleado con separador se
+  // guardaba como 500, así que la regla bloqueaba todo —y un tope de 1.500 que
+  // quedara en 1,5 bloquea hasta un café—. Al revés también: el monto desde el
+  // que se exige autorización leído mil veces mayor deja pasar todo sin
+  // autorizar, y eso no se nota hasta la auditoría.
+  //
+  // El cero es legítimo en `requires_auth_above`: significa «siempre exige
+  // autorización», que es una regla real.
+  const numRG = cifrasDelCuerpo(b, {
+    max_amount: {}, max_uvt: {}, requires_auth_above: {},
+  });
+  if (!numRG.ok) return res.status(400).json({ ok: false, ...numRG.error });
   try {
     const info = db.prepare(`INSERT INTO cj_expense_rules
       (organization_id, expense_category, currency, max_amount, max_uvt,
@@ -318,7 +337,7 @@ router.post("/expense-rules", requirePermOrLevel(M, "APROBAR", 70), guard((req, 
        created_by)
       VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
       .run(a.organizationId, b.expense_category, b.currency || "COP",
-           b.max_amount ?? null, b.max_uvt ?? null, b.requires_auth_above ?? null,
+           numRG.vals.max_amount, numRG.vals.max_uvt, numRG.vals.requires_auth_above,
            b.requires_attachment === false ? 0 : 1, b.authorizer_role ?? null,
            b.note ?? null,
            // De dónde viene la regla. Una que yo sembré no puede parecer una que
