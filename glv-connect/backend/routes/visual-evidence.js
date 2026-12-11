@@ -78,13 +78,21 @@ function handleDiscrepancy(countEventId, operationId, difference, responsibleUse
   try {
     const dueDate = new Date();
     dueDate.setDate(dueDate.getDate() + 1);
+    // GOS-235 · La tarea hereda la empresa DEL EVENTO DE CONTEO. Antes nacía
+    // sin empresa y sin autor, así que entraba al montón de «sin atribuir» de
+    // una tabla que acaba de recibir su columna: una tarea de una discrepancia
+    // de inventario de una empresa aparecía en la lista de las tres.
+    //
+    // La empresa se deriva del evento, que ya la tiene: es el dato, no una
+    // suposición.
     db.prepare(
-      `INSERT INTO tasks (title,description,status,priority,deadline,assigned_to,created_by) VALUES (?,?,?,?,?,?,?)`
+      `INSERT INTO tasks (title,description,status,priority,deadline,assigned_to,created_by,organization_id)
+       VALUES (?,?,?,?,?,?,?,(SELECT organization_id FROM count_events WHERE id = ?))`
     ).run(
       `[CONTEO] Revisar discrepancia en evento de conteo`,
       `Diferencia de ${difference} unidades detectada. Requiere explicación y evidencia.`,
       "pending", "high", dueDate.toISOString().split("T")[0],
-      null, null
+      null, null, countEventId
     );
   } catch (_) {}
 

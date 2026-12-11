@@ -332,8 +332,13 @@ router.get("/", verListaCli, (req, res) => {
       -- del cliente le decía a una empresa del grupo cuántas operaciones tiene
       -- la otra con ese mismo cliente, que es volumen de negocio ajeno. El
       -- maestro de clientes es común; el conteo de operaciones no.
+      -- El filtro va ESCRITO acá y no interpolado: la detectora lee el texto de
+      -- la consulta, y un filtro que llega interpolado le resulta invisible.
+      -- Marcó esta subconsulta aunque el filtro estaba, y tiene razón: la
+      -- guarda tiene que verse donde está la consulta.
       (SELECT COUNT(*) FROM operations o
-        WHERE o.client_id = c.id${fOps.y}) AS operations_count,
+        WHERE o.client_id = c.id
+          AND (o.organization_id = ? OR ? = 1)) AS operations_count,
       (SELECT COUNT(*) FROM client_documents d WHERE d.client_id = c.id AND d.status != 'DELETED') AS documents_count
     FROM clients c
     WHERE (c.registration_source IS NULL OR c.registration_source = 'MANUAL'
@@ -342,7 +347,10 @@ router.get("/", verListaCli, (req, res) => {
   // subconsulta del SELECT, antes que cualquier condición del WHERE. El orden
   // no es estético: con los parámetros al final, SQLite los asigna al marcador
   // equivocado y el conteo sale de otra empresa.
-  const params = [...fOps.params];
+  // Dos marcadores por la subconsulta de arriba: el identificador de la empresa
+  // y el interruptor del operador de plataforma, que cruza a propósito.
+  const params = [fOps.params.length ? fOps.params[0] : null,
+                  fOps.params.length ? 0 : 1];
   if (type) { q += " AND c.type = ?"; params.push(type); }
   q += " ORDER BY c.name";
   res.json(db.prepare(q).all(...params));
@@ -684,12 +692,19 @@ router.get("/:id/kyc-data", verCli, (req, res) => {
       ORDER BY ts DESC LIMIT 50
     `).all(req.params.id, ...fb.params);
 
+    // GOS-235 · Las tareas del cliente son DE LA EMPRESA QUE MIRA: el maestro
+    // de clientes es común al grupo, pero la agenda sobre ese cliente no. Lo no
+    // atribuido se ve, igual que en la lista de tareas.
     const tasks = db.prepare(`
       SELECT t.id, t.title, t.status, t.priority, t.created_at, u.name AS assigned_name
       FROM tasks t
       LEFT JOIN users u ON u.id = t.assigned_to
-      WHERE t.title LIKE ? ORDER BY t.created_at DESC
-    `).all(`%${client.glv_code || client.id}%`);
+      WHERE t.title LIKE ?
+        AND (t.organization_id = ? OR t.organization_id IS NULL OR ? = 1)
+      ORDER BY t.created_at DESC
+    `).all(`%${client.glv_code || client.id}%`,
+           fb.params.length ? fb.params[0] : null,
+           fb.params.length ? 0 : 1);
 
     let parsedKycData = null;
     if (client.kyc_data) {
@@ -791,13 +806,18 @@ router.patch("/:id/kyc-status", aprobarKyc, async (req, res) => {
 
       // Auto-task on activation — dentro de la misma transacción
       if (kyc_status === "ACTIVE_CLIENT") {
+        // GOS-235 · La tarea hereda la empresa de QUIEN ACTIVA. Antes nacía
+        // sin empresa y aparecía en la lista de las tres: la activación de un
+        // cliente la hace una empresa concreta, y la tarea de seguimiento es
+        // de ella.
         db.prepare(`
-          INSERT INTO tasks (title, description, priority, assigned_to, created_by, status)
-          VALUES (?, ?, 'medium', ?, ?, 'pending')
+          INSERT INTO tasks (title, description, priority, assigned_to, created_by, status, organization_id)
+          VALUES (?, ?, 'medium', ?, ?, 'pending',
+                  (SELECT organization_id FROM users WHERE id = ?))
         `).run(
           `CLIENT ACTIVATED — ${client.glv_code}`,
           `Cliente activado y listo para operaciones. GLV Code: ${client.glv_code}. Activado por: ${req.user.username}`,
-          req.user.id, req.user.id
+          req.user.id, req.user.id, req.user.id
         );
 
         // El código GLV es el usuario del portal. Se vincula una única cuenta CLIENT.

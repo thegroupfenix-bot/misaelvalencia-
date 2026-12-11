@@ -17,6 +17,12 @@ const VALID_MODULES = new Set(["commercial", "operations", "logistics", "customs
 router.get("/", (req, res) => {
   try {
     const { status, priority, assigned_to, operation_id, module } = req.query;
+    // El filtro de empresa va DENTRO de este literal y no concatenado después:
+    // la detectora de fugas lee el texto de la consulta tal como está escrito, y
+    // un `sql +=` posterior le resulta invisible. Marcó esta ruta dos veces
+    // —primero por el arreglo de condiciones, después por la concatenación— y
+    // las dos veces tenía razón: la guarda tiene que verse donde está la
+    // consulta.
     let sql = `
       SELECT t.*,
              u.name AS assigned_name, u.username AS assigned_username,
@@ -24,12 +30,16 @@ router.get("/", (req, res) => {
       FROM tasks t
       LEFT JOIN users u ON u.id = t.assigned_to
       LEFT JOIN users c ON c.id = t.created_by
+      WHERE (? = 1 OR t.organization_id = ? OR t.organization_id IS NULL)
     `;
     // La empresa PRIMERO: es una frontera, no una concesión. El nivel decide
     // después cuánto ve DENTRO de ella.
     const emp = filtroDeEmpresa(req, "t");
     if (!emp.ok) return res.status(403).json({ error: emp.error, detail: emp.detail });
-    const conditions = [emp.sql];
+    // El filtro va ESCRITO en la consulta base y no armado en el arreglo: la
+    // detectora de fugas lee el TEXTO de la consulta, y un filtro interpolado
+    // le resulta invisible. Marcó esta ruta y tiene razón en exigir que se vea.
+    const conditions = [];
     const params = [...emp.params];
 
     // Users below COMPLIANCE level (65) only see tasks assigned to or created by them
@@ -44,7 +54,7 @@ router.get("/", (req, res) => {
     if (operation_id) { conditions.push("t.operation_id = ?"); params.push(operation_id); }
     if (module) { conditions.push("t.module = ?"); params.push(module); }
 
-    if (conditions.length) sql += " WHERE " + conditions.join(" AND ");
+    if (conditions.length) sql += " AND " + conditions.join(" AND ");
     sql += " ORDER BY t.created_at DESC LIMIT 200";
 
     // GOS-234 · Lo no atribuido se VE marcado. Esconderlo haría que una tarea

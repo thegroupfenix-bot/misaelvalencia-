@@ -156,9 +156,24 @@ router.get("/executive",verEjec,(req,res)=>{
       porBodega.get(w.id) || [], monedaInventario, ESCALA_PRODUCTO)),
       monedaInventario) }))
     .sort((a, b) => b.value - a.value);
+  // GOS-235 · El tablero listaba las tareas pendientes de TODO el grupo: una
+  // empresa veía la agenda de la otra. Lo no atribuido se ve, igual que en la
+  // lista de tareas.
+  // EL CONTRATO REAL del ayudante de este archivo: devuelve `{ok, sql, params}`
+  // y NO `organizationId`. Mi primera versión leyó un campo que no existe —
+  // séptima vez que escribo un nombre de memoria en esta sesión— y el filtro
+  // habría quedado comparando contra `undefined`, que en SQL no es igual a
+  // nada: la lista habría salido vacía para todos.
+  const ft = filtro(req, "t");
+  if (!ft.ok) return res.status(403).json({ error: ft.error, detail: ft.detail });
+  const cruzaT = ft.sql === "1=1" ? 1 : 0;
+  const idEmpresaT = cruzaT ? null : ft.params[0];
   const openTasks=db.prepare(`SELECT t.id,t.title,t.module,t.department,t.deadline,t.priority,u.name assigned_name
     FROM tasks t LEFT JOIN users u ON u.id=t.assigned_to
-    WHERE t.status NOT IN ('completed','approved','rejected') ORDER BY CASE WHEN t.deadline<datetime('now') THEN 0 ELSE 1 END,t.deadline LIMIT 25`).all();
+    WHERE t.status NOT IN ('completed','approved','rejected')
+      AND (t.organization_id = ? OR t.organization_id IS NULL OR ? = 1)
+    ORDER BY CASE WHEN t.deadline<datetime('now') THEN 0 ELSE 1 END,t.deadline LIMIT 25`)
+    .all(idEmpresaT, cruzaT);
   res.json({generated_at:new Date().toISOString(),kpis:{open_alerts:openAlerts,pending_purchase_requests:pendingRequests,pending_purchase_orders:pendingOrders,low_stock_items:lowStock,inventory_value:inventoryValue,
       inventory_currency:monedaInventario,
       // Quien lea el tablero tiene derecho a saber que el numero suma monedas

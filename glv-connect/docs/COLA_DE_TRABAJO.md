@@ -5690,3 +5690,67 @@ depende de otra corre después**. Esta vez lo hice bien de entrada.
 pusieron rojas.
 
 **3.963 pruebas, 0 fallas** en las tres zonas.
+
+---
+
+## GOS-235 · Cerrando el trinquete: de 40 marcas a 27
+
+Las tres tablas de la cadena —`operations`, `documents`, `tasks`— ya tienen
+columna, estampado y prueba de conducta. Lo que falta para **registrarlas en la
+detectora** es que deje de marcar consultas, porque registrarlas con marcas
+abiertas dejaría la suite roja.
+
+### Dos altas creaban tareas SIN empresa, y eso es un defecto, no una marca
+
+- **La discrepancia de un conteo de inventario.** La tarea nacía sin empresa y
+  sin autor, así que la discrepancia de una empresa aparecía en la lista de las
+  tres. Ahora **hereda la empresa del evento de conteo**, que ya la tiene: es el
+  dato, no una suposición.
+- **La activación de un cliente.** Igual: ahora hereda la de **quien activa**,
+  porque activar un cliente lo hace una empresa concreta y la tarea de
+  seguimiento es de ella.
+
+### Una tarea que nace sin empresa a propósito, y queda escrito
+
+La del **formulario público de cotización**. No hay usuario autenticado, así que
+no hay de quién derivar la empresa, y escribirle una sería **inventar a quién le
+corresponde el negocio** — de eso depende quién lo atiende y quién lo cobra.
+
+Queda sin empresa, se ve en las tres listas **marcada** y la toma quien
+corresponda. Eso es lo que hace un lead público: **llega al grupo, no a una
+empresa**. A quién debería asignarse por omisión es decisión del dueño, no mía.
+
+### Un barrido que es global a propósito, y es lo contrario de una fuga
+
+El **escalamiento de tareas vencidas** de gobernanza. Acotarlo por empresa
+**sería** el defecto: escala al dueño del módulo, y si solo cubriera una empresa,
+las vencidas de las otras dos **no se escalarían nunca**. No es una lectura que
+alguien pide: es el proceso que avisa, y tiene que ver todo para avisar de todo.
+
+Lo que cada persona **ve** sí se acotó —la consulta de supervisión—: el barrido
+escribe la alerta y el alcance decide quién la lee. Misma distinción que el
+barrido de credenciales.
+
+### Lo demás cerrado
+
+La lista de tareas —que estaba marcada **dos veces**, primero por el arreglo de
+condiciones y después por la concatenación: la guarda tiene que verse **donde está
+la consulta**—, el conteo de operaciones y las tareas del cliente en la ficha, y
+las tareas pendientes del tablero de indicadores, que listaba la agenda del grupo
+entero.
+
+### Mi defecto
+
+**Séptimo nombre escrito de memoria en la sesión.** Leí `organizationId` de un
+ayudante que devuelve `{ok, sql, params}`. El filtro habría quedado comparando
+contra `undefined`, que en SQL **no es igual a nada**: la lista del tablero habría
+salido **vacía para todos**, y eso se lee como «no hay tareas pendientes», que es
+peor que un error.
+
+Y un `${...}` dentro de un comentario SQL en una plantilla de texto, que el
+intérprete tomó como interpolación. Lo atrapó la comprobación de sintaxis.
+
+**Quedan 27 marcas en 4 archivos**: comercial (20), logística de operaciones (5),
+y dos de tablas hijas de otras madres que no dependen de esto.
+
+**3.963 pruebas, 0 fallas** en las tres zonas.

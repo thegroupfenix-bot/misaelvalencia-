@@ -35,6 +35,23 @@ const fecha = require("../utils/fechaLocal");
 // columna Y sus consultas la filtran, nunca antes: agregarla antes haría que
 // el detector la declare cubierta sin estarlo.
 const ORG_SCOPED = new Set([
+  // ─── GOS-235 · LAS TRES SIGUEN FUERA, Y EL TRINQUETE YA ESTÁ A 27 ─────────
+  //
+  // `operations`, `documents` y `tasks` tienen su columna, su estampado y su
+  // prueba de conducta. Lo que falta para registrarlas es que la detectora deje
+  // de marcar consultas: eran **40 en 6 archivos** y van **27 en 4**.
+  //
+  // Cerrado en este ciclo: tareas (la lista, que estaba marcada dos veces —una
+  // por el arreglo de condiciones y otra por la concatenación—), clientes (el
+  // conteo de operaciones y las tareas del cliente), gobernanza (la consulta de
+  // supervisión), el tablero de indicadores, y **dos altas que creaban tareas
+  // SIN empresa**: la de una discrepancia de conteo, que ahora la hereda del
+  // evento, y la de activación de un cliente, que la hereda de quien activa.
+  //
+  // Queda: **comercial (20)** y **logística de operaciones (5)**. Las otras dos
+  // marcas —`price-center` y `users`— son de tablas hijas de otras madres y no
+  // dependen de esto.
+  //
   // ─── GOS-233 · `documents` sigue fuera, y el motivo cambió ────────────────
   //
   // Las cuatro consultas que GOS-232 dejó medidas están cerradas: el tablero y

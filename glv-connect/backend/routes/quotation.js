@@ -87,10 +87,25 @@ router.post("/request", quoteLimiter, (req, res) => {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(code, form_type, nombre, empresa, email, telefono, pais, division, agente, JSON.stringify(fields), ip);
 
-      // Create a sales/comercial task for the team
+      // ─── GOS-235 · ESTA TAREA NACE SIN EMPRESA, Y ES A PROPÓSITO ─────────
+      //
+      // Es un formulario PÚBLICO: no hay usuario autenticado, así que no hay
+      // de quién derivar la empresa. Las otras tareas del sistema la heredan
+      // de su autor o de su operación; ésta no tiene ni una ni otra.
+      //
+      // ALCANCE GLOBAL A PROPOSITO: lead-publico-sin-dueno
+      //
+      // Escribirle una empresa sería INVENTAR a quién le corresponde el
+      // negocio, y de eso depende quién lo atiende y quién lo cobra. La tarea
+      // queda sin empresa, se ve en las tres listas MARCADA como no atribuida
+      // —GOS-234— y la toma quien corresponda. Eso es lo que hace un lead
+      // público: llega al grupo, no a una empresa.
+      //
+      // A quién debería asignarse por omisión es una decisión del dueño, no
+      // mía: está en la cola de preguntas abiertas.
       db.prepare(`
-        INSERT INTO tasks (title, description, priority, status, assigned_to, created_by)
-        VALUES (?, ?, 'high', 'pending', NULL, NULL)
+        INSERT INTO tasks (title, description, priority, status, assigned_to, created_by, organization_id)
+        VALUES (?, ?, 'high', 'pending', NULL, NULL, NULL)
       `).run(
         `${code} — ${empresa || nombre}`,
         `${prefix === "PRV" ? "Registro proveedor" : "Solicitud de cotización"} recibida por formulario ${form_type}.\nEmail: ${email}\nPaís: ${pais}${division ? "\n" + division.slice(0, 300) : ""}`
