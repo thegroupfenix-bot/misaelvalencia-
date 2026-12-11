@@ -828,7 +828,33 @@ test("DETECTOR DE FUGAS: ninguna consulta toca una tabla con alcance sin filtrar
 // GOS-181: quité una guarda para medir, el marcador que yo mismo había escrito
 // encima la excusó, y lo único que lo atrapó fue la prueba de al lado. Un
 // marcador es una promesa; la prueba es lo que la hace cierta.
-const DEUDA_ALCANCE_HEREDADO = 12;
+// ─── GOS-251 · SUBE A 13, Y ES LA BITÁCORA DEL FLETAMENTO ───────────────────
+//
+// La que sube es `charter_audit` en `charterAudit`, de
+// `routes/vessel-charter.js`. Entra en la lista porque el registro de
+// `charter_fixtures` en `ORG_SCOPED` —hecho en este mismo ciclo— puso al módulo
+// bajo vigilancia, y esta función escribe una tabla hija sin mencionar el
+// alcance.
+//
+// POR QUÉ SE SUBE EL NÚMERO EN VEZ DE ACOTAR LA CONSULTA
+//
+// Es la BITÁCORA. Un `INSERT ... SELECT` acotado que no encuentre el padre no
+// escribe la fila y no dice nada, así que un alcance que no se pueda resolver
+// se traduciría en una acción hecha SIN RASTRO. Entre una bitácora que pueda
+// tener una fila de más y una que pueda PERDER la fila de una operación que sí
+// ocurrió, se elige la primera: la bitácora existe para que nadie pueda negar
+// lo que hizo.
+//
+// Y LO QUE SOSTIENE EL MARCADOR ESTÁ MEDIDO, no prometido: las once llamadas
+// pasan por `fixturePropio`, `viajePropio` o por el `lastInsertRowid` de una
+// fila que la misma petición acaba de crear con la empresa de quien la crea. La
+// única que tomaba el id del cuerpo sin comprobarlo era `POST /voyages` —una
+// fuga de verdad, no un artefacto— y se cerró en este mismo ciclo con un
+// `INSERT ... SELECT` acotado. La encontró esta detectora.
+//
+// La fila tampoco abre una puerta de lectura: `charter_audit` se lee en dos
+// sitios y los dos están acotados por el viaje o el fletamento.
+const DEUDA_ALCANCE_HEREDADO = 13;
 
 test("DETECTOR HEREDADO: la deuda de alcance no crece", () => {
   // La fuga que el detector original no vio: las tablas hijas no tienen

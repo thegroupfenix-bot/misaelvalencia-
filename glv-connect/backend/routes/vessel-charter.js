@@ -37,6 +37,29 @@ router.use(authenticate);
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
+// ─── GOS-251 · LA BITÁCORA DEL FLETAMENTO ───────────────────────────────────
+//
+// ALCANCE COMPROBADO ARRIBA: bitacora-del-fletamento
+//
+// QUÉ SE COMPROBÓ, Y DÓNDE, PORQUE UN MARCADOR ES UNA PROMESA
+//
+// Esta función solo escribe, y el `fixtureId` que recibe sale SIEMPRE de una
+// lectura acotada del llamador: las once llamadas de este archivo pasan por
+// `fixturePropio`, `viajePropio` o por el `lastInsertRowid` de una fila que la
+// misma petición acaba de crear con la empresa de quien la crea. No hay
+// ninguna que tome el id del cuerpo sin comprobarlo — la que lo hacía era
+// `POST /voyages`, y se cerró en este mismo ciclo.
+//
+// POR QUÉ NO DERIVA SU PROPIO FILTRO, que es lo que he hecho en todo lo demás:
+// porque es la BITÁCORA. Un `INSERT ... SELECT` acotado que no encuentre el
+// padre no escribe la fila y no dice nada, así que un alcance que no se pueda
+// resolver se traduciría en una acción hecha SIN RASTRO. Entre una bitácora
+// que pueda tener una fila de más y una que pueda perder la fila de una
+// operación que sí ocurrió, se elige la primera: la bitácora existe para que
+// nadie pueda negar lo que hizo.
+//
+// Y la fila no abre ninguna puerta de lectura: `charter_audit` se lee en dos
+// sitios, los dos acotados por el viaje o el fletamento con su filtro literal.
 function charterAudit(fixtureId, voyageId, action, actor, role, before, after, detail) {
   db.prepare(
     `INSERT INTO charter_audit (fixture_id,voyage_id,action,actor,role,before_state,after_state,detail)
@@ -89,15 +112,27 @@ function autoAlert(fixtureId, voyageId, vesselId, type, severity, message) {
   } catch (_) {}
 }
 
-function calculateLaytime(voyageId) {
+// ─── GOS-251 · EL CÁLCULO DE DEMORA DERIVA SU PROPIO ALCANCE ────────────────
+//
+// Leía el viaje y su fletamento SIN filtro de empresa. Funcionaba, porque el
+// único que la llama comprueba el viaje con `viajePropio` tres líneas antes.
+// Y eso es exactamente lo que no alcanza: una guarda que vive en el llamador
+// se borra en un refactor sin que nada avise, y lo que esta función devuelve es
+// la LIQUIDACIÓN DE DEMORA —horas concedidas, horas usadas y el importe que se
+// cobra o se paga—.
+//
+// Recibe los parámetros de empresa en vez del `req` porque es un ayudante de
+// módulo sin acceso a la petición; quien la llama se los pasa con
+// `paramsDeEmpresa(req)`, que falla cerrado.
+function calculateLaytime(voyageId, paramsEmpresa = [0, null]) {
   const voyage = db.prepare(
     `SELECT vv.*, cf.loading_rate_mt_day, cf.discharging_rate_mt_day,
       cf.laytime_type, cf.demurrage_rate_usd_day, cf.despatch_rate_usd_day, cf.despatch_on,
       cf.cargo_quantity
      FROM vessel_voyages vv
      JOIN charter_fixtures cf ON cf.id = vv.fixture_id
-     WHERE vv.id = ?`
-  ).get(voyageId);
+     WHERE vv.id = ? AND (? = 1 OR cf.organization_id = ?)`
+  ).get(voyageId, ...paramsEmpresa);
   if (!voyage) return [];
 
   const quantity = voyage.bl_quantity || voyage.cargo_quantity || 0;
@@ -404,6 +439,22 @@ function filtroDeEmpresa(req) {
     params: [cruza, cruza ? null : f.args[0]] };
 }
 
+// ─── GOS-251 · EL CIERRE PASA DEL TEXTO A LOS PARÁMETROS ────────────────────
+//
+// Estas tres escrituras decían
+// `${fu.ok ? fu.sql : "organization_id IS NULL"}`: con el alcance resuelto
+// filtraban por empresa y sin resolver caían a una condición que no iguala
+// nada. Cerraba bien y era INVISIBLE para la detectora de fugas, que lee el
+// TEXTO de la consulta y solo veía `${...}`.
+//
+// Ahora la condición se escribe literal y el cierre va en los parámetros:
+// `[0, null]` deja `(0 = 1 OR organization_id = NULL)`, que nunca es verdadera.
+// Cierra por el mismo camino que la condición normal, en vez de por otro.
+function paramsDeEmpresa(req) {
+  const f = filtroDeEmpresa(req);
+  return f.ok ? f.params : [0, null];
+}
+
 // ─── GOS-239 · EL VIAJE SE ACOTA POR SU FIXTURE ─────────────────────────────
 //
 // `vessel_voyages` y sus satélites —acta de hechos, eventos de laytime,
@@ -419,14 +470,14 @@ function viajePropio(req, id) {
   if (!f.ok) return null;
   return db.prepare(`SELECT vv.* FROM vessel_voyages vv
     JOIN charter_fixtures cf ON cf.id = vv.fixture_id
-    WHERE vv.id = ? AND ${f.sqlAlias}`).get(id, ...f.params) || null;
+    WHERE vv.id = ? AND (? = 1 OR cf.organization_id = ?)`).get(id, ...f.params) || null;
 }
 
 function fixturePropio(req, id) {
   const f = filtroDeEmpresa(req);
   if (!f.ok) return null;
   return db.prepare(`SELECT * FROM charter_fixtures
-    WHERE id = ? AND ${f.sql}`).get(id, ...f.params) || null;
+    WHERE id = ? AND (? = 1 OR organization_id = ?)`).get(id, ...f.params) || null;
 }
 
 router.get("/fixtures/:id", ver40, (req, res) => {
@@ -650,8 +701,8 @@ router.patch("/fixtures/:id", editar60, (req, res) => {
   // refactor y el UPDATE queda abierto sin que nada avise.
   const fu = filtroDeEmpresa(req);
   const cambio = db.prepare(`UPDATE charter_fixtures SET ${fields.join(",")}
-    WHERE id=? AND ${fu.ok ? fu.sql : "organization_id IS NULL"}`)
-    .run(...vals, f.id, ...(fu.ok ? fu.params : []));
+    WHERE id=? AND (? = 1 OR organization_id = ?)`)
+    .run(...vals, f.id, ...paramsDeEmpresa(req));
   if (!cambio.changes) return res.status(404).json({ error: "Fixture no encontrado" });
   charterAudit(f.id, null, "FIXTURE_UPDATED", u.username, u.role, null, req.body, null);
   res.json({ ok: true });
@@ -663,14 +714,23 @@ router.post("/fixtures/:id/versions", crear60, (req, res) => {
   if (!f) return res.status(404).json({ error: "Fixture no encontrado" });
   const { recap_text, change_note } = req.body;
   const newVersion = (f.cp_version || 1) + 1;
-  db.prepare(`INSERT INTO charter_fixture_versions (fixture_id,version,recap_text,changed_by,change_note)
-    VALUES (?,?,?,?,?)`).run(f.id, newVersion, recap_text || f.recap_text, u.username, change_note || null);
+  // GOS-251 · El INSERT DERIVA el alcance del padre con `INSERT ... SELECT`, en
+  // vez de confiar en que `fixturePropio` se comprobó arriba. Es una sola
+  // sentencia, así que no hay ventana entre comprobar el fletamento y colgarle
+  // la versión — y la versión del recap es el documento que dice qué se acordó.
+  const insVer = db.prepare(
+    `INSERT INTO charter_fixture_versions (fixture_id,version,recap_text,changed_by,change_note)
+     SELECT cf.id, ?, ?, ?, ? FROM charter_fixtures cf
+      WHERE cf.id = ? AND (? = 1 OR cf.organization_id = ?)`
+  ).run(newVersion, recap_text || f.recap_text, u.username, change_note || null,
+        f.id, ...paramsDeEmpresa(req));
+  if (!insVer.changes) return res.status(404).json({ error: "Fixture no encontrado" });
   if (recap_text) {
     const fv = filtroDeEmpresa(req);
     db.prepare(`UPDATE charter_fixtures SET recap_text=?,cp_version=?,
       updated_at=datetime('now')
-      WHERE id=? AND ${fv.ok ? fv.sql : "organization_id IS NULL"}`)
-      .run(recap_text, newVersion, f.id, ...(fv.ok ? fv.params : []));
+      WHERE id=? AND (? = 1 OR organization_id = ?)`)
+      .run(recap_text, newVersion, f.id, ...paramsDeEmpresa(req));
   }
   charterAudit(f.id, null, "CP_VERSION_SAVED", u.username, u.role, null, { version: newVersion }, change_note || null);
   res.status(201).json({ ok: true, version: newVersion });
@@ -687,8 +747,10 @@ router.get("/fixtures/:id/financials", ver60, (req, res) => {
   res.json(db.prepare(
     `SELECT vf.*, cp.name as counterparty_name FROM voyage_financials vf
      LEFT JOIN charter_parties cp ON cp.id=vf.counterparty_id
-     WHERE vf.fixture_id=? ORDER BY vf.created_at DESC`
-  ).all(fp.id));
+     JOIN charter_fixtures cf ON cf.id = vf.fixture_id
+     WHERE vf.fixture_id=? AND (? = 1 OR cf.organization_id = ?)
+     ORDER BY vf.created_at DESC`
+  ).all(fp.id, ...paramsDeEmpresa(req)));
 });
 
 router.post("/fixtures/:id/financials", crear60, (req, res) => {
@@ -707,8 +769,11 @@ router.post("/fixtures/:id/financials", crear60, (req, res) => {
   if (!numF.ok) return res.status(400).json(numF.error);
   const r = db.prepare(
     `INSERT INTO voyage_financials (fixture_id,voyage_id,item_type,description,amount,currency,direction,due_date,counterparty_id,status,created_by)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?)`
-  ).run(fp.id,voyage_id||null,item_type,description||null,numF.vals.amount,currency||"USD",direction||null,due_date||null,counterparty_id||null,status||"PENDING",u.username);
+     SELECT cf.id,?,?,?,?,?,?,?,?,?,? FROM charter_fixtures cf
+      WHERE cf.id = ? AND (? = 1 OR cf.organization_id = ?)`
+  ).run(voyage_id||null,item_type,description||null,numF.vals.amount,currency||"USD",direction||null,due_date||null,counterparty_id||null,status||"PENDING",u.username,
+        fp.id, ...paramsDeEmpresa(req));
+  if (!r.changes) return res.status(404).json({ error: "Fixture no encontrado" });
   res.status(201).json({ id: r.lastInsertRowid });
 });
 
@@ -767,10 +832,29 @@ router.post("/voyages", crear45, (req, res) => {
   const { fixture_id, operation_id, vessel_id, pol_port, pod_port, pol_etd, pod_eta } = req.body;
   if (!fixture_id || !vessel_id)
     return res.status(400).json({ error: "fixture_id y vessel_id son obligatorios" });
+  // ─── GOS-251 · UNA FUGA DE VERDAD, NO UN ARTEFACTO DE LA DETECTORA ────────
+  //
+  // `fixture_id` llega en el CUERPO y no se comprobaba en ninguna parte, así
+  // que la empresa B podía crear un viaje sobre el fletamento de A: un buque
+  // que no es suyo, en la lista de viajes de quien no lo fletó, y con todo lo
+  // que cuelga del viaje —acta de hechos, eventos de laytime, cálculo de
+  // demora, partidas de plata— colgando del fletamento ajeno.
+  //
+  // Es la misma forma que GOS-240 cerró en los financieros del fletamento, y
+  // quedó abierta acá. La encontró el registro de `charter_fixtures` en la
+  // detectora: la marca decía «la variable fixture_id viene de req.», y tenía
+  // razón.
+  //
+  // El INSERT deriva el alcance del padre en UNA sentencia. Si el fletamento no
+  // es de esta empresa no se escribe nada y la respuesta es 404, igual que si
+  // no existiera: la diferencia entre 403 y 404 ya diría que existe.
   const r = db.prepare(
     `INSERT INTO vessel_voyages (fixture_id,operation_id,vessel_id,pol_port,pod_port,pol_etd,pod_eta)
-     VALUES (?,?,?,?,?,?,?)`
-  ).run(fixture_id,operation_id||null,vessel_id,pol_port||null,pod_port||null,pol_etd||null,pod_eta||null);
+     SELECT cf.id,?,?,?,?,?,? FROM charter_fixtures cf
+      WHERE cf.id = ? AND (? = 1 OR cf.organization_id = ?)`
+  ).run(operation_id||null,vessel_id,pol_port||null,pod_port||null,pol_etd||null,pod_eta||null,
+        fixture_id, ...paramsDeEmpresa(req));
+  if (!r.changes) return res.status(404).json({ error: "Fixture no encontrado" });
   const voyId = r.lastInsertRowid;
   charterAudit(fixture_id, voyId, "VOYAGE_CREATED", u.username, u.role, null, { pol_port, pod_port, pol_etd, pod_eta }, null);
   res.status(201).json({ id: voyId });
@@ -809,8 +893,8 @@ router.patch("/voyages/:id", editar42, (req, res) => {
   const fvv = filtroDeEmpresa(req);
   const cambio = db.prepare(`UPDATE vessel_voyages SET ${fields.join(",")}
     WHERE id=? AND fixture_id IN (SELECT id FROM charter_fixtures
-      WHERE ${fvv.ok ? fvv.sql : "organization_id IS NULL"})`)
-    .run(...vals, vv.id, ...(fvv.ok ? fvv.params : []));
+      WHERE (? = 1 OR organization_id = ?))`)
+    .run(...vals, vv.id, ...paramsDeEmpresa(req));
   if (!cambio.changes) return res.status(404).json({ error: "Viaje no encontrado" });
   charterAudit(vv.fixture_id, vv.id, "VOYAGE_UPDATED", u.username, u.role, null, req.body, null);
 
@@ -911,7 +995,7 @@ router.post("/voyages/:id/calculate-laytime", editar42, (req, res) => {
   const u = req.user;
   const vv = viajePropio(req, req.params.id);
   if (!vv) return res.status(404).json({ error: "Viaje no encontrado" });
-  const results = calculateLaytime(parseInt(req.params.id, 10));
+  const results = calculateLaytime(parseInt(req.params.id, 10), paramsDeEmpresa(req));
   charterAudit(vv.fixture_id, vv.id, "LAYTIME_CALCULATED", u.username, u.role, null,
     results.map(r => ({ port_type: r.port_type, balance_hours: r.balance_hours,
       demurrage_amount: r.demurrage_amount, despatch_amount: r.despatch_amount })), null);
@@ -944,7 +1028,7 @@ router.patch("/alerts/:id/acknowledge", editar40, (req, res) => {
   const cambio = db.prepare(
     `UPDATE charter_alerts SET acknowledged=1,acknowledged_by=?,
        acknowledged_at=datetime('now')
-     WHERE id=? AND fixture_id IN (SELECT id FROM charter_fixtures WHERE ${fa.sql})`
+     WHERE id=? AND fixture_id IN (SELECT id FROM charter_fixtures WHERE (? = 1 OR organization_id = ?))`
   ).run(u.username, req.params.id, ...fa.params);
   if (!cambio.changes) return res.status(404).json({ error: "Alerta no encontrada" });
   res.json({ ok: true });
@@ -974,7 +1058,7 @@ router.get("/dashboard/summary", ver40, (req, res) => {
   // el padre de los viajes y de las alertas.
   const empT = filtroDeEmpresa(req);
   if (!empT.ok) return res.status(403).json({ error: empT.error, detail: empT.detail });
-  const DEL_FIXTURE = `fixture_id IN (SELECT id FROM charter_fixtures WHERE ${empT.sql})`;
+  const DEL_FIXTURE = `fixture_id IN (SELECT id FROM charter_fixtures WHERE (? = 1 OR organization_id = ?))`;
 
   const activeVoyages    = db.prepare(`SELECT COUNT(*) AS n FROM vessel_voyages
     WHERE status IN (${placeholders}) AND ${DEL_FIXTURE}`).get(...ACTIVE, ...empT.params);
@@ -988,7 +1072,7 @@ router.get("/dashboard/summary", ver40, (req, res) => {
     WHERE pod_eta < ? AND status NOT IN ('COMPLETED','CANCELLED')
       AND ${DEL_FIXTURE}`).get(today, ...empT.params);
   const activeFixtures   = db.prepare(`SELECT COUNT(*) AS n FROM charter_fixtures
-    WHERE status='FIXED' AND ${empT.sql}`).get(...empT.params);
+    WHERE status='FIXED' AND (? = 1 OR organization_id = ?)`).get(...empT.params);
   const openAlerts       = db.prepare(`SELECT COUNT(*) AS n FROM charter_alerts
     WHERE acknowledged=0 AND ${DEL_FIXTURE}`).get(...empT.params);
   // GOS-65 · La suma se hace en unidades menores, no en SQL.
@@ -1020,7 +1104,7 @@ router.get("/dashboard/summary", ver40, (req, res) => {
     `SELECT lc.demurrage_amount AS v FROM laytime_calculations lc
      JOIN vessel_voyages vv ON vv.id=lc.voyage_id
      JOIN charter_fixtures cf ON cf.id = vv.fixture_id
-     WHERE vv.status IN (${placeholders}) AND ${empT.sqlAlias}`
+     WHERE vv.status IN (${placeholders}) AND (? = 1 OR cf.organization_id = ?)`
   ).all(...ACTIVE, ...empT.params);
   const totalDemurrage = { total: M.toDecimal(
     M.sumRates(demoras.map(d => d.v ?? 0), "USD", 2)) };
@@ -1029,7 +1113,7 @@ router.get("/dashboard/summary", ver40, (req, res) => {
   const upcomingLaycan = db.prepare(
     `SELECT fixture_number,laycan_start,laycan_end,loading_port FROM charter_fixtures
      WHERE laycan_start BETWEEN ? AND date(?,'+14 days')
-       AND status NOT IN ('CANCELLED','COMPLETED') AND ${empT.sql}
+       AND status NOT IN ('CANCELLED','COMPLETED') AND (? = 1 OR organization_id = ?)
      ORDER BY laycan_start LIMIT 10`
   ).all(today, today, ...empT.params);
 

@@ -108,7 +108,12 @@ test("las claves externas siguen aplicando después de reconstruir la tabla", ()
   // acusaría a la llave de algo que no hizo. Mi primera versión lo hizo así y
   // el mensaje de la aserción lo delató.
   const fxReal = db.prepare(
-    `INSERT INTO charter_fixtures (fixture_number,created_by) VALUES (?,?)`
+    // GOS-251 · Con `charter_fixtures` registrada como tabla acotada, una
+    // siembra sin empresa produce una fila que ninguna consulta acotada ve: la
+    // prueba mediría contra algo invisible. La empresa se toma de la fundadora,
+    // que es la que el arranque siembra.
+    `INSERT INTO charter_fixtures (fixture_number,created_by,organization_id)
+     VALUES (?,?,(SELECT id FROM organizations WHERE code='GLV'))`
   ).run(`FIX-FK-${Math.random().toString(36).slice(2, 8)}`, "prueba_ganadero").lastInsertRowid;
   assert.throws(() => db.prepare(
     `INSERT INTO vessel_voyages (fixture_id,vessel_id) VALUES (?,?)`).run(fxReal, 999_999),

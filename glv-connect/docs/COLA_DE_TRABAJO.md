@@ -6557,3 +6557,77 @@ exports en vez de adivinarlo, que es lo que debí hacer la primera vez.
 Lo dijo el error «Too few parameter values», no yo.)
 
 **4.071 pruebas, 0 fallas** en las tres zonas (eran 4.063).
+
+## GOS-251 · El fletamento entra al trinquete, y el registro encontró una fuga
+
+**El frente de aislamiento dejó cuatro tablas pendientes de REGISTRO, no de
+conducta.** Ésta es la primera de las cuatro, y resultó que la distinción
+«registro, no conducta» era **incompleta**.
+
+### Por qué faltaba el registro
+
+Los filtros de `routes/vessel-charter.js` estaban escritos **interpolados**
+—`${empT.sql}`— y la detectora lee el TEXTO de la consulta: veía `${...}` y no
+la columna. Diez consultas pasaron a escribir la condición literal
+`(? = 1 OR organization_id = ?)`.
+
+**Y tres de ellas tenían el cierre en el texto en vez de en los parámetros:**
+decían `${fu.ok ? fu.sql : "organization_id IS NULL"}`, o sea que con el
+alcance sin resolver caían a una condición que no iguala nada. Cerraba bien y
+era invisible. Ahora el cierre va en los parámetros —`[0, null]` deja
+`(0 = 1 OR organization_id = NULL)`, que nunca es verdadera— así que cierra por
+el mismo camino que la condición normal en vez de por otro.
+
+### La fuga que el registro encontró
+
+**`POST /voyages` tomaba `fixture_id` del CUERPO y no lo comprobaba en ninguna
+parte.** La empresa B podía crear un viaje sobre el fletamento de A: un buque
+que no es suyo, en la lista de viajes de quien no lo fletó, y con todo lo que
+cuelga del viaje —acta de hechos, eventos de laytime, cálculo de demora,
+partidas de plata— colgando del fletamento ajeno.
+
+Es la misma forma que GOS-240 cerró en los financieros del fletamento, y quedó
+abierta acá. **Seis ciclos de trabajo sobre este módulo no la vieron**, y la
+encontró una marca de la detectora que decía, literalmente, «la variable
+fixture_id viene de req.». Cerrada con `INSERT ... SELECT` acotado: una sola
+sentencia, sin ventana entre comprobar el padre y escribir el hijo.
+
+**Y eso corrige lo que yo venía diciendo:** anuncié cuatro tablas «pendientes
+de registro, no de conducta». En la primera que registré había una fuga de
+conducta. Quedan tres y no voy a repetir la frase sin haberlas medido.
+
+### El cálculo de demora, y una medición por mitades que dice algo útil
+
+`calculateLaytime` leía el viaje y su fletamento **sin filtro**. Funcionaba,
+porque el único que la llama comprueba el viaje tres líneas antes. Ahora deriva
+su propio alcance, y el sabotaje por mitades muestra que **las dos mitades
+protegen cosas distintas**:
+
+- quitando la guarda de la ruta y dejando el filtro de la función, la respuesta
+  pasa a 200 —revela que el viaje existe— pero **no se escribe ninguna
+  liquidación**: el filtro de la función sostiene el dato;
+- quitando el filtro y dejando la guarda, la respuesta sigue siendo 404 porque
+  la ruta corta antes.
+
+La guarda de la ruta protege la **respuesta**; el filtro de la función protege
+el **dato**. Queda escrito en la prueba.
+
+### La única marca que queda, nombrada
+
+La **bitácora del módulo** (`charterAudit`), con la deuda heredada subida de 12
+a 13 y el motivo escrito en los dos sitios. No se acota, y el motivo no es
+pereza: un `INSERT ... SELECT` acotado que no encuentre el padre no escribe la
+fila y no dice nada, así que un alcance que no se pueda resolver se traduciría
+en **una acción hecha sin rastro**. Entre una bitácora que pueda tener una fila
+de más y una que pueda perder la fila de una operación que sí ocurrió, se elige
+la primera. Y lo que sostiene el marcador está medido: las once llamadas pasan
+por una lectura acotada o por el `lastInsertRowid` de una fila que la misma
+petición acaba de crear.
+
+**De paso:** el registro marcó dos siembras de mis propias pruebas que creaban
+fletamentos sin empresa. Es la segunda vez que registrar una tabla destapa eso
+—la primera fue `visual_evidence` en GOS-244— y las dos veces el detector tenía
+razón: una fila sin empresa es invisible para toda consulta acotada, así que la
+prueba mediría contra algo que no se ve.
+
+**4.074 pruebas, 0 fallas** en las tres zonas (eran 4.071).

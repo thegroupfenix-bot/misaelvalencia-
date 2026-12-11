@@ -35,6 +35,29 @@ const fecha = require("../utils/fechaLocal");
 // columna Y sus consultas la filtran, nunca antes: agregarla antes haría que
 // el detector la declare cubierta sin estarlo.
 const ORG_SCOPED = new Set([
+  // ─── GOS-251 · EL FLETAMENTO DE BUQUES ────────────────────────────────────
+  //
+  // Lo que esta tabla guarda es el contrato con el armador: el buque, la carga,
+  // el flete, la comisión, la tarifa de demora y el margen esperado. Es el
+  // documento con las cifras más grandes del sistema.
+  //
+  // LA CONDUCTA YA ESTABA CERRADA desde GOS-238 a GOS-240 —lista, detalle,
+  // actualizaciones, viajes, acta de hechos, laytime, financieros y las ocho
+  // cifras del tablero—. Lo que faltaba era el REGISTRO, y faltaba por un
+  // motivo concreto: los filtros estaban escritos interpolados
+  // (`${empT.sql}`), y la detectora lee el TEXTO de la consulta, así que veía
+  // `${...}` y no la columna. Diez consultas pasaron a escribir la condición
+  // literal.
+  //
+  // Y EL REGISTRO ENCONTRÓ UNA FUGA DE VERDAD que seis ciclos de trabajo sobre
+  // este módulo no habían visto: `POST /voyages` tomaba `fixture_id` del CUERPO
+  // sin comprobarlo, así que una empresa creaba un viaje sobre el fletamento de
+  // otra —y todo lo que cuelga del viaje con él—. Cerrada con `INSERT ...
+  // SELECT` acotado, con prueba de conducta.
+  //
+  // Queda UNA marca nombrada: la bitácora del módulo, con su motivo escrito en
+  // `routes/vessel-charter.js` y en el trinquete de deuda heredada.
+  "charter_fixtures",
   // ─── GOS-244 · La evidencia visual y los conteos ──────────────────────────
   //
   // Fueron 19 consultas en un solo archivo, cerradas en tres ciclos. Lo que

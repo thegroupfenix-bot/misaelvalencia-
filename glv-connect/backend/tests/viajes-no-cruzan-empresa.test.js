@@ -151,3 +151,80 @@ test("acotar no es apagar: cada empresa ve y toca el suyo", async () => {
   const suyo = await call("GET", `/vessel-charter/voyages/${deB.viaje}`, DE_B);
   assert.equal(suyo.status, 200, JSON.stringify(suyo.body));
 });
+
+// Los dos ayudantes que usan las pruebas de GOS-251, escritos con lo que el
+// archivo ya tenía: `viajeDe` crea fletamento Y viaje, y acá hace falta el
+// fletamento solo.
+function fixtureDe(quien) {
+  const org = db.prepare("SELECT organization_id FROM users WHERE id = ?").get(quien.id)
+    .organization_id;
+  return db.prepare(`INSERT INTO charter_fixtures
+    (fixture_number, status, loading_port, organization_id, created_at)
+    VALUES (?,'FIXED','Cartagena',?,datetime('now'))`)
+    .run(`FIX251-${quien.username}-${Date.now()}-${Math.random()}`, org).lastInsertRowid;
+}
+const buque = () => BUQUE;
+
+// ─── GOS-251 · LA FUGA QUE ENCONTRÓ EL REGISTRO DE `charter_fixtures` ───────
+//
+// Seis ciclos de trabajo sobre este módulo no la habían visto, y la encontró
+// una marca de la detectora que decía, literalmente, «la variable fixture_id
+// viene de req.».
+//
+// `POST /voyages` tomaba `fixture_id` del CUERPO y no lo comprobaba en ninguna
+// parte. Así que la empresa B creaba un viaje sobre el fletamento de A: un
+// buque que no es suyo, en la lista de viajes de quien no lo fletó, y con todo
+// lo que cuelga del viaje —acta de hechos, eventos de laytime, cálculo de
+// demora, partidas de plata— colgando del fletamento ajeno.
+
+test("no se crea un viaje sobre el fletamento de otra empresa", async () => {
+  const fxDeB = fixtureDe(DE_B);
+
+  const r = await call("POST", "/vessel-charter/voyages", DE_A,
+    { fixture_id: fxDeB, vessel_id: buque() });
+  assert.equal(r.status, 404, JSON.stringify(r.body));
+
+  const n = db.prepare(
+    "SELECT COUNT(*) n FROM vessel_voyages WHERE fixture_id = ?").get(fxDeB).n;
+  assert.equal(n, 0,
+    "el viaje quedó escrito sobre el fletamento de la otra empresa");
+});
+
+test("y la empresa dueña SÍ crea su viaje: el arreglo no cerró la puerta buena", async () => {
+  const fxDeA = fixtureDe(DE_A);
+  const r = await call("POST", "/vessel-charter/voyages", DE_A,
+    { fixture_id: fxDeA, vessel_id: buque() });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  const v = db.prepare("SELECT fixture_id f FROM vessel_voyages WHERE id = ?").get(r.body.id);
+  assert.equal(v.f, fxDeA);
+});
+
+test("el cálculo de demora de un viaje ajeno no devuelve la liquidación", async () => {
+  // `calculateLaytime` leía el viaje y su fletamento SIN filtro: funcionaba
+  // porque el llamador comprobaba el viaje tres líneas antes, y una guarda que
+  // vive en el llamador se borra en un refactor sin que nada avise. Lo que
+  // devuelve es la liquidación de demora: horas concedidas, horas usadas y el
+  // importe que se cobra o se paga.
+  const fxDeB = fixtureDe(DE_B);
+  const vyDeB = db.prepare(
+    "INSERT INTO vessel_voyages (fixture_id, vessel_id) VALUES (?,?)"
+  ).run(fxDeB, buque()).lastInsertRowid;
+
+  //
+  // MEDIDO POR MITADES, y las dos mitades protegen cosas DISTINTAS:
+  //
+  //   · quitando la guarda de la ruta y dejando el filtro de la función, la
+  //     respuesta pasa a 200 —o sea, revela que el viaje existe— pero NO se
+  //     escribe ninguna liquidación: el filtro de la función sostiene el dato.
+  //   · quitando el filtro de la función y dejando la guarda de la ruta, la
+  //     respuesta sigue siendo 404 porque la ruta corta antes.
+  //
+  // Así que la guarda de la ruta protege la RESPUESTA y el filtro de la función
+  // protege el DATO. Las dos afirmaciones de abajo son las dos mitades, y están
+  // separadas a propósito.
+  const r = await call("POST", `/vessel-charter/voyages/${vyDeB}/calculate-laytime`, DE_A, {});
+  assert.equal(r.status, 404, JSON.stringify(r.body));
+  assert.equal(db.prepare(
+    "SELECT COUNT(*) n FROM laytime_calculations WHERE voyage_id = ?").get(vyDeB).n, 0,
+    "se escribió una liquidación de demora sobre el viaje de otra empresa");
+});

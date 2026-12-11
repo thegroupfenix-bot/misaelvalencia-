@@ -28,7 +28,12 @@ const { valoresPermitidos, fueraDeLista } = require("../utils/listasDelEsquema")
 // hizo. Mi primera versión lo hizo y el error lo dijo.
 function viajeSembrado() {
   const fx = db.prepare(
-    `INSERT INTO charter_fixtures (fixture_number,created_by) VALUES (?,?)`
+    // GOS-251 · Con `charter_fixtures` registrada como tabla acotada, una
+    // siembra sin empresa produce una fila que ninguna consulta acotada ve: la
+    // prueba mediría contra algo invisible. La empresa se toma de la fundadora,
+    // que es la que el arranque siembra.
+    `INSERT INTO charter_fixtures (fixture_number,created_by,organization_id)
+     VALUES (?,?,(SELECT id FROM organizations WHERE code='GLV'))`
   ).run(`FIX-LISTAS-${Math.random().toString(36).slice(2, 8)}`, "prueba_listas");
   const v = db.prepare(
     `INSERT INTO vessels (imo_number,vessel_name,vessel_type,created_by) VALUES (?,?,?,?)`
