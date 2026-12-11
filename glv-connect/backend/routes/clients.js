@@ -418,13 +418,24 @@ const verCli = requirePermOrLevel("clients", "VER", 65);
 //
 // Falla cerrado: un usuario cuya empresa no se resuelve está mal configurado,
 // no es un administrador del grupo.
-function filtroBitacora(req, alias = "") {
+// ─── GOS-254 · LA CONDICIÓN SE ESCRIBE EN LA CONSULTA, NO SE INTERPOLA ──────
+//
+// Esto cerraba bien desde GOS-221 —la bitácora del cliente dejó de cruzar de
+// empresa— y era INVISIBLE para la detectora de aislamiento, que lee el texto
+// de la consulta y veía `${fb.y}`.
+//
+// Ahora el ayudante devuelve solo los dos parámetros y cada consulta escribe su
+// condición. Es la misma corrección que GOS-251 hizo en el fletamento y GOS-253
+// en el cálculo de carga: la repetición del fragmento es el punto, porque es lo
+// que hace que el filtro se vea donde se usa.
+//
+// `cruza` es 1 solo para el operador de plataforma. Cuando el alcance no se
+// puede resolver la ruta responde 403 antes de consultar, así que acá no hay
+// rama de cierre que inventar.
+function filtroBitacora(req) {
   const a = tenant.scope(req.user);
   if (!a.ok) return { ok: false, error: a.error, detail: a.detail };
-  const col = alias ? `${alias}.organization_id` : "organization_id";
-  return a.crossOrg
-    ? { ok: true, y: "", params: [] }
-    : { ok: true, y: ` AND ${col} = ?`, params: [a.organizationId] };
+  return { ok: true, params: [a.crossOrg ? 1 : 0, a.crossOrg ? null : a.organizationId] };
 }
 
 // ─── GOS-79 · El cliente que mira SU PROPIO expediente ──────────────────────
@@ -688,7 +699,8 @@ router.get("/:id/kyc-data", verCli, (req, res) => {
     if (!fb.ok) return res.status(403).json({ error: fb.error, detail: fb.detail });
     const auditEvents = db.prepare(`
       SELECT ts, username, action, ip
-      FROM audit_log WHERE client_id = ?${fb.y}
+      FROM audit_log
+      WHERE client_id = ? AND (? = 1 OR organization_id = ?)
       ORDER BY ts DESC LIMIT 50
     `).all(req.params.id, ...fb.params);
 
@@ -1303,14 +1315,15 @@ router.get("/:id/lifecycle-history", verCli, (req, res) => {
     ).get(req.params.id);
     if (!client) return res.status(404).json({ error: "Cliente no encontrado" });
 
-    const fb = filtroBitacora(req, "al");
+    const fb = filtroBitacora(req);
     if (!fb.ok) return res.status(403).json({ error: fb.error, detail: fb.detail });
 
     const history = db.prepare(`
       SELECT al.ts, al.username, al.action, al.ip, u.name AS actor_name
       FROM audit_log al
       LEFT JOIN users u ON u.username = al.username
-      WHERE al.client_id = ? AND al.action LIKE 'LIFECYCLE_%'${fb.y}
+      WHERE al.client_id = ? AND al.action LIKE 'LIFECYCLE_%'
+        AND (? = 1 OR al.organization_id = ?)
       ORDER BY al.ts DESC LIMIT 100
     `).all(req.params.id, ...fb.params);
 

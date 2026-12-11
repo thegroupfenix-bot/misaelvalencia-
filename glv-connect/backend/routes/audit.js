@@ -51,6 +51,29 @@ function condicionesDe(req, alcance) {
   // ejercitaba el camino del operador. Lo encontró una prueba de las rutas de
   // organizaciones, donde el mismo error hizo que el operador no pudiera
   // crear una empresa.
+  // ─── GOS-254 · LA CONDICIÓN DE EMPRESA SALE DE LA LISTA Y SE ESCRIBE FIJA ─
+  //
+  // Estaba acotado desde GOS-47 y FUNCIONABA. Lo que cambia es dónde vive la
+  // condición, y el motivo lo midió el registro de `audit_log` en la detectora:
+  //
+  //   · la detectora lee el TEXTO de la consulta, y acá el WHERE se armaba
+  //     con `conditions.join(" AND ")` interpolado, así que veía `${where}` y
+  //     no la columna. Tres consultas de la bitácora quedaban sin vigilancia
+  //     aunque estuvieran bien; y
+  //
+  //   · la condición de empresa era UN elemento de una lista de condiciones
+  //     opcionales. Nada en la forma del código decía que esa no es opcional.
+  //     Un cambio en el armado de la lista —o un `return` temprano— la deja
+  //     fuera sin que nada avise, y lo que se filtra es el rastro completo de
+  //     la otra empresa: quién creó qué cliente, a quién se le dio qué
+  //     permiso, qué documento se anuló y desde qué IP.
+  //
+  // Ahora el filtro de empresa va ESCRITO en cada consulta y lo opcional se
+  // interpola aparte. La forma del código dice lo que la regla dice: la
+  // empresa no se negocia, los demás filtros sí.
+  //
+  // `cruza` es 1 solo para el operador de plataforma, que es el único que ya
+  // podía cruzar la frontera.
   if (!alcance.crossOrg) {
     // LAS FILAS VIEJAS QUEDAN FUERA, Y ES A PROPÓSITO
     //
@@ -65,8 +88,6 @@ function condicionesDe(req, alcance) {
     // falsean y no se filtran. Lo mismo vale para las acciones del portal
     // público y del sistema, que no tienen usuario y por tanto no tienen
     // organización a la que pertenecer.
-    conditions.push("organization_id IS ?");
-    params.push(alcance.organizationId ?? null);
   }
 
   // Optional filters — only COMPLIANCE+ (65) may filter by user/action to prevent
@@ -100,7 +121,25 @@ function condicionesDe(req, alcance) {
     if (req.query.from)     { conditions.push("ts >= ?");            params.push(req.query.from); }
     if (req.query.to)       { conditions.push("ts <= ?");            params.push(req.query.to); }
   }
-  return { conditions, params };
+  // Los dos parámetros del filtro fijo van PRIMERO, porque su condición es la
+  // primera del WHERE y SQLite ata por posición. Es la lección de GOS-233: los
+  // puse al final una vez y la consulta devolvió cualquier cosa.
+  const empresa = [alcance.crossOrg ? 1 : 0, alcance.organizationId ?? null];
+  return { conditions, params, empresa };
+}
+
+// Solo lo OPCIONAL se interpola. La condición de empresa va escrita en cada
+// consulta, y no en una constante que se interpole: lo intenté así primero y la
+// detectora siguió ciega, porque lee el texto de la consulta y una constante le
+// muestra `${...}`. Es la cuarta vez en cuatro ciclos que intento ahorrarme la
+// repetición y la cuarta vez que la detectora tiene razón; la repetición ES el
+// punto, porque es lo que hace que el filtro se vea donde se usa.
+//
+// `organization_id IS ?` y no `= ?`: lo escrito antes de que existiera la
+// columna tiene NULL, y `= NULL` no iguala nada. Por qué esas filas solo las ve
+// el operador de plataforma está arriba, en GOS-47.
+function extraDe(conditions) {
+  return conditions.length ? `AND ${conditions.join(" AND ")}` : "";
 }
 
 
@@ -136,16 +175,19 @@ router.get("/", (req, res) => {
       return res.status(403).json({ error: alcance.error, detail: alcance.detail });
     }
 
-    const { conditions, params } = condicionesDe(req, alcance);
+    const { conditions, params, empresa } = condicionesDe(req, alcance);
 
-    const where = conditions.length ? "WHERE " + conditions.join(" AND ") : "";
+    const extra = extraDe(conditions);
     const rows  = db.prepare(
-      `SELECT * FROM audit_log ${where} ORDER BY ts DESC LIMIT ? OFFSET ?`
-    ).all(...params, limit, offset);
+      `SELECT * FROM audit_log
+        WHERE (? = 1 OR organization_id IS ?) ${extra}
+        ORDER BY ts DESC LIMIT ? OFFSET ?`
+    ).all(...empresa, ...params, limit, offset);
 
     const total = db.prepare(
-      `SELECT COUNT(*) AS c FROM audit_log ${where}`
-    ).get(...params).c;
+      `SELECT COUNT(*) AS c FROM audit_log
+        WHERE (? = 1 OR organization_id IS ?) ${extra}`
+    ).get(...empresa, ...params).c;
 
     res.json({ rows, total, limit, offset });
   } catch (e) {
@@ -196,14 +238,16 @@ router.get("/export.csv", exportarAuditoria, (req, res) => {
     if (!alcance.ok) {
       return res.status(403).json({ error: alcance.error, detail: alcance.detail });
     }
-    const { conditions, params } = condicionesDe(req, alcance);
-    const where = conditions.length ? "WHERE " + conditions.join(" AND ") : "";
+    const { conditions, params, empresa } = condicionesDe(req, alcance);
+    const extra = extraDe(conditions);
 
     // Se pide UNA fila más que el tope para saber si quedó algo afuera, sin
     // tener que contar la tabla entera.
     const filas = db.prepare(
-      `SELECT * FROM audit_log ${where} ORDER BY ts DESC LIMIT ?`)
-      .all(...params, MAX_EXPORT + 1);
+      `SELECT * FROM audit_log
+        WHERE (? = 1 OR organization_id IS ?) ${extra}
+        ORDER BY ts DESC LIMIT ?`)
+      .all(...empresa, ...params, MAX_EXPORT + 1);
     const truncado = filas.length > MAX_EXPORT;
     const salida = truncado ? filas.slice(0, MAX_EXPORT) : filas;
 

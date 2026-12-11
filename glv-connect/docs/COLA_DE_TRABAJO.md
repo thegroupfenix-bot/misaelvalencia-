@@ -6756,3 +6756,71 @@ para que la próxima vez lo lea antes de intentarlo.
 
 **4.085 pruebas, 0 fallas** en las tres zonas. No suben porque este ciclo no
 agregó conducta nueva: movió catorce guardas de sitio y las puso bajo vigilancia.
+
+## GOS-254 · La bitácora entra al trinquete, y el frente de aislamiento CIERRA
+
+Última de las cuatro tablas, y la única de las cuatro donde **no había conducta
+abierta**: el visor y la exportación estaban acotados desde GOS-47, y la
+historia del cliente desde GOS-221. Lo que faltaba era que la detectora pudiera
+verlo, y el motivo era el mismo de las otras tres: los filtros se armaban
+interpolados —`${where}`, `${fb.y}`— y la detectora lee el **texto** de la
+consulta.
+
+Las cinco consultas escriben ahora su condición de empresa, y solo lo opcional
+se interpola.
+
+**Y en el visor cambió algo que no era solo forma.** La condición de empresa era
+**un elemento de una lista de condiciones opcionales** —se armaba con
+`conditions.push(...)` junto al filtro por usuario, por acción y por fecha—.
+Nada en el código decía que esa no es opcional. Un cambio en el armado de la
+lista, o un `return` temprano, la deja fuera sin que nada avise. Ahora va fija y
+aparte: la forma del código dice lo que la regla dice.
+
+### El hallazgo del ciclo: el defecto más grande de GOS-47 no tenía prueba
+
+Saboteé el filtro del visor para medir qué prueba lo defendía. **No se puso roja
+ninguna.** La única que falló lo hizo por el número de parámetros, no por la
+fuga.
+
+O sea: lo que GOS-47 describe como «cualquier auditor de una empresa leía y
+filtraba el rastro de las otras: quién creó qué cliente, a quién se le concedió
+qué permiso, qué documento se anuló y cuándo — el inventario de la operación
+ajena, con buscador» estaba sostenido **solo por el código**, desde hace más de
+doscientos ciclos.
+
+`tests/bitacora-no-cruza-empresa.test.js` lo cubre ahora en los seis caminos: la
+lista, el total, el buscador por acción, el buscador por usuario, la exportación
+a CSV —el más peligroso, porque sale del sistema en un archivo— y las filas sin
+empresa, que por decisión de GOS-47 solo las ve el operador de plataforma y que
+ahora quedan fijadas para que nadie las «incluya» por error.
+
+### Lo que NO se registra, y no es una tarea pendiente
+
+`rt_certificate_lines` estuvo cuatro ciclos en mis informes como «pendiente de
+registro». Al medirla resultó que **no debe registrarse**, y la diferencia
+importa: una tarea pendiente se hace, una decisión se escribe.
+
+Es una tabla de **enlace pura** —une un certificado con una retención, y las dos
+tienen su propia columna—. Darle una tercera copia del dato crea la posibilidad
+de que **contradiga a sus padres**. Su alcance es el de sus padres y está
+comprobado: el INSERT y la lectura cuelgan del certificado que la propia
+transacción acaba de crear, y la subconsulta de la ruta va correlacionada a una
+consulta ya acotada. Queda nombrada en `services/tenantScope.js` junto a
+`count_evidence_links`, que es el mismo caso, para que nadie las vuelva a buscar
+en la lista de pendientes.
+
+### Balance del frente, que con esto cierra
+
+**70 tablas registradas.** De las cuatro que quedaban: tres tenían conducta
+abierta y una no. Las dos fugas que más valían salieron justamente de registrar
+—el viaje sobre el fletamento ajeno (GOS-251) y el plan de estiba con nivel 65
+(GOS-252)—, que es el argumento de por qué el trinquete existe: **no mide lo que
+ya sé, mide lo que no sé que me falta.**
+
+**Mi defecto, cuarta vez seguida:** intenté poner la condición en una constante
+y la detectora siguió ciega. Cuarta vez en cuatro ciclos. La repetición del
+fragmento **es** el punto, porque es lo que hace que el filtro se vea donde se
+usa; el comentario queda escrito al lado para que la próxima vez lo lea antes de
+intentarlo.
+
+**4.091 pruebas, 0 fallas** en las tres zonas (eran 4.085).

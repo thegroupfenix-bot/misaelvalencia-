@@ -47,7 +47,14 @@ test("GOS-143: la instantánea de una base VIVA abre y trae los datos", async ()
     // la instantánea de SQLite es consistente igual.
     const escribir = setInterval(() => {
       try {
-        db.prepare(`INSERT INTO audit_log (username, action) VALUES ('bk','RUIDO')`).run();
+        // GOS-254 · Con `audit_log` registrada como tabla acotada, una fila sin
+        // empresa es una fila que ninguna consulta acotada ve. Acá el ruido es
+        // solo ruido —lo que se mide es que la copia en caliente salga
+        // consistente— pero la fila se siembra igual que las de verdad: un
+        // arreglo que acepte ruido sin empresa es el que después tapa un
+        // defecto de atribución.
+        db.prepare(`INSERT INTO audit_log (username, action, organization_id)
+          VALUES ('bk','RUIDO',(SELECT id FROM organizations WHERE code='GLV'))`).run();
       } catch { /* la prueba no depende de cuántas entren */ }
     }, 1);
 

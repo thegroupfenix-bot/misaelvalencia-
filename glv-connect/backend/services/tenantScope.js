@@ -35,6 +35,25 @@ const fecha = require("../utils/fechaLocal");
 // columna Y sus consultas la filtran, nunca antes: agregarla antes haría que
 // el detector la declare cubierta sin estarlo.
 const ORG_SCOPED = new Set([
+
+  // ─── GOS-254 · LA BITÁCORA DE AUDITORÍA ───────────────────────────────────
+  //
+  // Última de las cuatro que quedaban pendientes de registro, y la única de las
+  // cuatro donde NO había conducta abierta: estaba acotada desde GOS-47 —el
+  // visor y la exportación— y desde GOS-221 —la historia del cliente—. Lo que
+  // faltaba era que la detectora pudiera verlo.
+  //
+  // El motivo era el mismo de las otras tres: los filtros se armaban
+  // interpolados —`${where}`, `${fb.y}`— y la detectora lee el TEXTO de la
+  // consulta. Ahora la condición de empresa va escrita en cada una de las cinco
+  // consultas y solo lo opcional se interpola.
+  //
+  // Y de paso cambió algo que no era solo forma: en el visor, la condición de
+  // empresa era UN elemento de una lista de condiciones opcionales. Nada en el
+  // código decía que esa no es opcional. Ahora va fija y aparte, así que la
+  // forma del código dice lo que la regla dice.
+  "audit_log",
+
   // ─── GOS-252 · LA OPERACIÓN LOGÍSTICA Y SUS SATÉLITES ─────────────────────
   //
   // El registro de esta tabla puso bajo vigilancia a tres archivos: el módulo
@@ -617,6 +636,28 @@ const ORG_SCOPED = new Set([
   "sst_medical_exams",
   "sst_annual_plans",
   "sst_self_assessments",
+  // ─── GOS-254 · LO QUE NO SE REGISTRA, Y NO ES UNA TAREA PENDIENTE ─────────
+  //
+  // `rt_certificate_lines` —las líneas de un certificado de retención— estuvo
+  // cuatro ciclos en mis informes como «pendiente de registro». Al medirla
+  // resultó que NO debe registrarse, y la diferencia importa: una tarea
+  // pendiente se hace, una decisión se escribe.
+  //
+  // Es una tabla de ENLACE pura: une un certificado con una retención, y las
+  // dos tienen su propia columna de empresa. Darle una tercera copia del dato
+  // crea la posibilidad de que CONTRADIGA a sus padres, y entonces la misma
+  // fila pertenecería a tres empresas según a cuál se le pregunte. Es el mismo
+  // criterio que `count_evidence_links` en GOS-244.
+  //
+  // Su alcance ES el de sus padres, y está comprobado: el INSERT y la lectura
+  // cuelgan del certificado que la propia transacción acaba de crear con su
+  // empresa, y la subconsulta de `routes/withholdings.js` va correlacionada a
+  // una consulta de `rt_withholdings` que sí está acotada. La detectora de
+  // alcance heredado la vigila por ese camino, que es el correcto.
+  //
+  // Lo mismo vale para `count_evidence_links`: las dos quedan nombradas acá
+  // para que nadie vuelva a buscarlas en la lista de pendientes.
+
 ]);
 
 // Tablas que son catálogo compartido y NO llevan alcance, con el motivo.
