@@ -39,10 +39,82 @@ import { useDatos } from "./ui/Panel.jsx";
 import { useAccion, inputEstilo } from "./ui/Acciones.jsx";
 import { apiFetch } from "../api.js";
 
+// ─── GOS-219 · LAS UBICACIONES, EN LA MISMA PANTALLA ────────────────────────
+//
+// `warehouse_locations` tenía tabla y nadie la escribía, y la columna
+// `location_id` del movimiento —que dice DÓNDE quedó la mercancía dentro de la
+// bodega— no la llenaba ninguna ruta: el inventario sabía cuánto hay y no dónde
+// está.
+//
+// Va acá y no en una pantalla aparte porque es la misma pregunta sobre la misma
+// bodega: cómo está organizada. Una entrada de menú más para tres campos es lo
+// que hace que nadie la encuentre.
+function Ubicaciones({ bodega, obrando, correr }) {
+  const d = useDatos(bodega ? `/procurement/warehouses/${bodega.id}/locations` : null);
+  const [codigo, setCodigo] = useState("");
+  const [nombre, setNombre] = useState("");
+
+  if (!bodega) return null;
+  if (d.error) {
+    return <Fallo error={d.error} que="las ubicaciones" onRecargar={d.recargar} />;
+  }
+  const lista = d.datos?.locations ?? [];
+
+  return (
+    <Card compact style={{ marginTop: 10 }}>
+      <strong style={{ fontSize: 13 }}>
+        Ubicaciones de {bodega.code} · {bodega.name}
+      </strong>
+      {lista.length === 0 ? (
+        <p style={{ margin: "6px 0 0", fontSize: 12.5, color: "var(--muted)" }}>
+          Sin ubicaciones: los movimientos de esta bodega no van a decir{" "}
+          <strong>dónde</strong> quedó la mercancía.
+        </p>
+      ) : (
+        <div style={{ marginTop: 8, display: "flex", gap: 6, flexWrap: "wrap" }}>
+          {lista.map(u => (
+            <Chip key={u.id} tone={u.active ? "neutral" : "warn"}>
+              {u.code}{u.name ? ` · ${u.name}` : ""}
+            </Chip>
+          ))}
+        </div>
+      )}
+
+      <div style={{ marginTop: 9, display: "grid", gap: 8,
+                    gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))" }}>
+        <Field label="Código *" hint="Único DENTRO de esta bodega.">
+          <input style={inputEstilo} value={codigo} disabled={obrando}
+            placeholder="P1-A3"
+            onChange={e => setCodigo(e.target.value.toUpperCase())} />
+        </Field>
+        <Field label="Nombre">
+          <input style={inputEstilo} value={nombre} disabled={obrando}
+            placeholder="Pasillo 1, estante A3"
+            onChange={e => setNombre(e.target.value)} />
+        </Field>
+      </div>
+      <div style={{ marginTop: 9 }}>
+        <Btn disabled={obrando || !codigo.trim()}
+          onClick={async () => {
+            await correr(() => apiFetch(
+              `/procurement/warehouses/${bodega.id}/locations`,
+              { method: "POST", body: { code: codigo.trim(),
+                                        name: nombre.trim() || null } }),
+              "Ubicación creada.");
+            setCodigo(""); setNombre(""); d.recargar();
+          }}>
+          Agregar la ubicación
+        </Btn>
+      </div>
+    </Card>
+  );
+}
+
 export default function MonedaDeBodega() {
   const bodegas = useDatos("/procurement/warehouses");
   const monedas = useDatos("/finance/currencies");
   const [elegida, setElegida] = useState({});
+  const [abierta, setAbierta] = useState(null);
   const { obrando, correr, Aviso } = useAccion({
     onHecho: () => bodegas.recargar() });
 
@@ -74,7 +146,8 @@ export default function MonedaDeBodega() {
       {lista.length === 0 ? (
         <Empty title="Sin bodegas" />
       ) : (
-        <Table head={["Código", "Bodega", "País", "Moneda", "Declarar", ""]}>
+        <Table head={["Código", "Bodega", "País", "Moneda", "Declarar", "",
+                      "Ubicaciones"]}>
           {lista.map(b => {
             const nueva = elegida[b.id] ?? "";
             const cambia = !!b.currency && nueva && nueva !== b.currency;
@@ -110,10 +183,21 @@ export default function MonedaDeBodega() {
                     {cambia ? "Cambiar" : "Declarar"}
                   </Btn>
                 </td>
+                <td>
+                  <Btn onClick={() => setAbierta(abierta === b.id ? null : b.id)}>
+                    {abierta === b.id ? "Cerrar" : "Ver"}
+                  </Btn>
+                </td>
               </tr>
             );
           })}
         </Table>
+      )}
+
+      {/* Las ubicaciones de la bodega abierta: cómo está organizada por dentro. */}
+      {abierta != null && (
+        <Ubicaciones bodega={lista.find(b => b.id === abierta)}
+                     obrando={obrando} correr={correr} />
       )}
 
       {lista.some(b => b.currency && elegida[b.id] && elegida[b.id] !== b.currency) && (

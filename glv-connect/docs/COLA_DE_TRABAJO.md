@@ -4787,3 +4787,39 @@ Y una suposición que la base me corrigió: le pedí filtro de empresa a la rese
 misma, y no tiene columna —es hija del artículo y de la bodega—.
 
 Quedan **12 tablas huérfanas**, de las cuales **once dependen de usted**.
+
+---
+
+## GOS-219 · Ubicaciones de bodega: el movimiento ya tenía la columna
+
+La última tabla huérfana que podía cerrar sin decisión suya. `inventory_movements`
+tiene columna `location_id` **y nadie la llenaba**: ninguna ruta la leía del
+cuerpo de la petición, así que todo movimiento quedaba registrado sin decir en
+qué estante entró o salió la mercancía. Con bodega llena, «está en la bodega» no
+alcanza para encontrar nada.
+
+Quedó: `GET/POST /procurement/warehouses/:id/locations` —código en mayúsculas,
+`UNIQUE(warehouse_id, code)` → `UBICACION_DUPLICADA`, inserción que se acota
+sola— y el movimiento manual ahora **lee y valida** la ubicación: tiene que
+pertenecer a **esa** bodega (`UBICACION_DE_OTRA_BODEGA`) y estar activa. Pantalla:
+bloque `Ubicaciones` dentro de `MonedaDeBodega.jsx`, con columna «Ver» por bodega.
+
+### Lo que la detectora me corrigió
+
+Mi consulta de la ubicación **se salvaba por el vecindario**: comprobaba
+`warehouse_id` que ya había sido verificado unas líneas arriba. La detectora de
+aislamiento la marcó, y tiene razón —el id de la ubicación viene de la petición—.
+Ahora el filtro de empresa va **dentro** de la misma consulta, por `JOIN` con
+`warehouses`, con el motivo escrito al lado. La convención no es un gusto: una
+guardia vecina se borra en un refactor y la consulta queda abierta sin que nada
+avise.
+
+### Punto ciego, ya conocido
+
+El trinquete de pantallas sigue verde para esta ruta **por la limitación ya
+medida y escrita en GOS-218**: es una ruta sin parámetros propios, y su lectura
+comparte el texto con la escritura, así que el trinquete no distingue una
+pantalla que solo consulta de una que escribe. No es un punto ciego nuevo y no
+ensanché el detector para taparlo.
+
+**3.838 pruebas, 0 fallas.** Quedan **11 tablas huérfanas, todas de usted.**

@@ -562,7 +562,12 @@ router.post("/items", crearInv, (req, res) => {
   catch (_) { res.status(409).json({ error: "El SKU ya existe." }); }
 });
 router.post("/movements", editarInv, (req, res) => {
-  const { item_id, warehouse_id, movement_type, quantity, unit_cost = 0, operation_id = null, notes = null } = req.body || {};
+  // GOS-219 · `location_id` se LEE del cuerpo. Mi primera versión lo usaba más
+  // abajo sin sacarlo de acá: habría reventado con «location_id is not
+  // defined» en cuanto alguien registrara un movimiento. `node --check` no lo
+  // ve —es un error de ejecución, no de sintaxis— y lo encontré leyendo la
+  // línea de la que salen las demás variables.
+  const { item_id, warehouse_id, movement_type, quantity, unit_cost = 0, operation_id = null, notes = null, location_id = null } = req.body || {};
   if (!item_id || !warehouse_id || !MOVEMENT_TYPES.has(movement_type) || !(Number(quantity) > 0)) return res.status(400).json({ error: "Datos de movimiento inválidos." });
 
   // ─── GOS-108 · El artículo y la bodega tienen que ser de quien registra ───
@@ -702,8 +707,30 @@ router.post("/movements", editarInv, (req, res) => {
     "SELECT currency FROM warehouses WHERE id = ? AND organization_id = ?")
     .get(warehouse_id, empresa)?.currency ?? null;
 
-  const result = db.prepare(`INSERT INTO inventory_movements (item_id,warehouse_id,movement_type,quantity,unit_cost,currency,operation_id,notes,adjustment_cause,created_by,organization_id)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(item_id, warehouse_id, movement_type, Number(quantity), appliedCost, monedaBodega, operation_id, notes, causaAjuste, req.user.id, empresa);
+  // GOS-219 · LA UBICACIÓN DENTRO DE LA BODEGA, que la columna esperaba desde
+  // el principio. Se comprueba contra ESTA bodega: una ubicación de otra
+  // pondría la mercancía en un sitio que no es de aquí, y el inventario diría
+  // que está donde no está.
+  let ubicacion = null;
+  if (location_id != null && String(location_id).trim() !== "") {
+    // El filtro de empresa va ACÁ y no se apoya en que la bodega se comprobó
+    // arriba: la detectora de «se salva por el vecindario» lo pidió, y tiene
+    // razón —el id de la ubicación viene de la petición—.
+    const fl = filtro(req, "wl");
+    const u = db.prepare(`SELECT l.id FROM warehouse_locations l
+      JOIN warehouses wl ON wl.id = l.warehouse_id
+      WHERE l.id = ? AND l.warehouse_id = ? AND l.active = 1 AND ${fl.sql}`)
+      .get(Number(location_id), warehouse_id, ...fl.params);
+    if (!u) {
+      return res.status(409).json({
+        error: "La ubicación no es de esta bodega, o está inactiva.",
+        code: "UBICACION_DE_OTRA_BODEGA" });
+    }
+    ubicacion = u.id;
+  }
+
+  const result = db.prepare(`INSERT INTO inventory_movements (item_id,warehouse_id,location_id,movement_type,quantity,unit_cost,currency,operation_id,notes,adjustment_cause,created_by,organization_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(item_id, warehouse_id, ubicacion, movement_type, Number(quantity), appliedCost, monedaBodega, operation_id, notes, causaAjuste, req.user.id, empresa);
   event("inventory_movement", result.lastInsertRowid, movement_type, req.user.id, { item_id, warehouse_id, quantity: Number(quantity) });
   res.status(201).json(db.prepare("SELECT * FROM inventory_movements WHERE id=? AND organization_id=?").get(result.lastInsertRowid, empresa));
 });
@@ -728,6 +755,56 @@ router.get("/kardex", verInv, (req, res) => {
     ORDER BY m.created_at DESC LIMIT 1000`;
   res.json(db.prepare(sql).all(...values));
 });
+// ─── GOS-219 · LAS UBICACIONES DE BODEGA ────────────────────────────────────
+//
+// `warehouse_locations` tenía tabla y nadie la escribía, y `inventory_movements`
+// tiene una columna `location_id` que **ninguna ruta llenaba**. O sea: el
+// inventario sabe cuánto hay y no DÓNDE ESTÁ, y la columna para decirlo llevaba
+// ahí desde el principio sin que nada pudiera usarla.
+//
+// Una ubicación pertenece a UNA bodega —`UNIQUE(warehouse_id, code)`—, así que
+// aceptar la de otra bodega pondría la mercancía en un sitio que no es de esa
+// bodega. Es la comprobación que importa acá.
+router.get("/warehouses/:id(\\d+)/locations", verInv, (req, res) => {
+  const f = filtro(req);
+  if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
+  const bod = db.prepare(`SELECT id FROM warehouses WHERE id = ? AND ${f.sql}`)
+    .get(Number(req.params.id), ...f.params);
+  if (!bod) return res.status(404).json({ error: "Bodega no encontrada." });
+  res.json({ ok: true, locations: db.prepare(`SELECT * FROM warehouse_locations
+    WHERE warehouse_id = ? ORDER BY code`).all(bod.id) });
+});
+
+router.post("/warehouses/:id(\\d+)/locations", crear65, (req, res) => {
+  const { code, name = null } = req.body || {};
+  const codigo = String(code || "").trim().toUpperCase();
+  if (!codigo) {
+    return res.status(400).json({ error: "El código de la ubicación es obligatorio.",
+      code: "CODIGO_REQUERIDO" });
+  }
+  const f = filtro(req);
+  if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
+  const bod = db.prepare(`SELECT id FROM warehouses WHERE id = ? AND ${f.sql}`)
+    .get(Number(req.params.id), ...f.params);
+  if (!bod) return res.status(404).json({ error: "Bodega no encontrada." });
+
+  // El INSERT se acota solo contra su bodega, que ya viene acotada por empresa.
+  const fu = filtro(req, "w2");
+  try {
+    const info = db.prepare(`INSERT INTO warehouse_locations
+        (warehouse_id, code, name, active)
+      SELECT w2.id, ?,?,1 FROM warehouses w2 WHERE w2.id = ? AND ${fu.sql}`)
+      .run(codigo, name ? String(name).trim() : null, bod.id, ...fu.params);
+    if (!info.changes) return res.status(404).json({ error: "Bodega no encontrada." });
+    res.status(201).json({ ok: true, id: info.lastInsertRowid, code: codigo });
+  } catch (_) {
+    // `UNIQUE(warehouse_id, code)`: dos ubicaciones con el mismo código en la
+    // misma bodega dejarían sin saber a cuál se mandó la mercancía.
+    res.status(409).json({ error: `La bodega ya tiene una ubicación ${codigo}.`,
+      code: "UBICACION_DUPLICADA" });
+  }
+});
+
 // ─── GOS-218 · LAS RESERVAS DE INVENTARIO ───────────────────────────────────
 //
 // `inventory_reservations` se LEE en dos sitios —la grilla de existencias

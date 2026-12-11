@@ -133,9 +133,12 @@ const NADIE_LAS_NOMBRA = {
 
 
   // ─── Inventario y bodega ─────────────────────────────────────────────────
-  warehouse_locations:
-    "Las ubicaciones de bodega. Sin ellas el inventario sabe cuánto hay y no " +
-    "dónde está.",
+  // GOS-219 cerró `warehouse_locations`, la última de esta lista que no
+  // necesitaba una decisión del dueño. `inventory_movements` tiene una columna
+  // `location_id` que NINGUNA ruta llenaba: la columna para decir dónde quedó
+  // la mercancía llevaba ahí desde el principio sin que nada pudiera usarla. Y
+  // la ubicación de otra bodega se rechaza, porque un dato de ubicación
+  // equivocado es peor que no tenerlo: manda a buscar al lugar errado.
   // GOS-218 cerró `inventory_reservations`, y era de las peores de la lista: se
   // LEÍA en dos sitios —la grilla calcula `disponible = físico − reservado`, y
   // la guarda de salidas bloquea con ella— así que «disponible» era SIEMPRE
