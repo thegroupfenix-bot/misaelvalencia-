@@ -5916,3 +5916,37 @@ guarda** y el defecto aparece semanas después en otra pantalla.
 prueba del evento de laytime se puso roja.
 
 **3.978 pruebas, 0 fallas** en las tres zonas.
+
+---
+
+## GOS-240 · El resto del fletamento: la plata, las alertas y el tablero
+
+Cierra la conducta del módulo. Tres hallazgos, y los tres son de **escritura o de
+apagar un aviso**, no de leer de más.
+
+**Una empresa le metía una partida de plata al fletamento de otra.** `POST
+/fixtures/:id/financials` tomaba el número del fixture de la petición y no lo
+comprobaba: la partida lleva **importe, moneda y contraparte**, así que es
+escribirle plata en la cuenta de otra empresa. Y la lectura de esos financieros
+estaba igual de abierta.
+
+**Y le apagaba las alertas.** Reconocer una alerta ajena no es leer de más: la
+marca **como vista**, así que a su dueño **le desaparece el aviso y nadie va a
+actuar**. La prueba comprueba que la alerta ajena **sigue sin reconocer**.
+
+**El tablero contaba la flota del grupo entero:** siete contadores y la suma de
+demoras sin filtro — cuántos buques tiene la otra empresa en el agua, cuántos
+atrasados y **cuánta demora está pagando**. Más la lista de laycan que vienen, que
+dice **qué buque va a cargar la otra empresa, en qué puerto y qué día**.
+
+### Lo que falta, y es de forma
+
+La conducta del módulo queda cerrada con **siete pruebas** entre fletamentos y
+viajes, cada una medida en los dos sentidos. Lo que impide **registrar la tabla**
+no es conducta: casi todos los filtros de este módulo llegan **interpolados**
+desde un ayudante, y la detectora lee el **texto** de la consulta. Escribirlos
+literales son unos **25 sitios de un solo archivo** — el mismo trabajo que ya se
+hizo en operaciones, documentos y tareas — y va en su ciclo, no de prisa al final
+de uno largo.
+
+**3.980 pruebas, 0 fallas** en las tres zonas.

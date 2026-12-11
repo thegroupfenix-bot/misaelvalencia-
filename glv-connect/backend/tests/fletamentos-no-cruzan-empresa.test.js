@@ -122,6 +122,54 @@ test("acotar no es apagar: cada empresa ve el suyo", async () => {
   assert.equal(suyo.status, 200, JSON.stringify(suyo.body));
 });
 
+test("la empresa B no puede meterle una partida de plata al fletamento de A", async () => {
+  // GOS-240 · De las rutas que tomaban el número del fixture de la petición sin
+  // comprobarlo, ésta era la cara: una partida de `voyage_financials` lleva
+  // importe, moneda y contraparte. Meterle una al fletamento de otra empresa es
+  // escribirle plata en su cuenta.
+  const mio = fixtureDe(DE_A, 39);
+  const antes = db.prepare(
+    "SELECT COUNT(*) AS c FROM voyage_financials WHERE fixture_id = ?").get(mio).c;
+
+  const r = await call("POST", `/vessel-charter/fixtures/${mio}/financials`, DE_B,
+    { item_type: "DEMURRAGE", amount: 99999, currency: "USD", direction: "RECEIVABLE" });
+  assert.equal(r.status, 404, JSON.stringify(r.body));
+
+  const despues = db.prepare(
+    "SELECT COUNT(*) AS c FROM voyage_financials WHERE fixture_id = ?").get(mio).c;
+  assert.equal(despues, antes,
+    "se le metió una partida de plata al fletamento ajeno: no alcanza con " +
+    "responder error, la escritura no puede haber ocurrido");
+
+  // Y los financieros ajenos tampoco se leen.
+  const lectura = await call("GET", `/vessel-charter/fixtures/${mio}/financials`, DE_B);
+  assert.equal(lectura.status, 404, JSON.stringify(lectura.body));
+});
+
+test("la empresa B no puede APAGARLE una alerta a A", async () => {
+  // Reconocer una alerta ajena no es leer de más: la marca como vista, así que
+  // quien tenía que actuar DEJA DE VERLA.
+  const mio = fixtureDe(DE_A, 40);
+  const alerta = db.prepare(`INSERT INTO charter_alerts
+    (fixture_id, alert_type, severity, message, acknowledged)
+    VALUES (?,'LAYCAN_VENCE','HIGH','La ventana de laycan vence mañana',0)`)
+    .run(mio).lastInsertRowid;
+
+  const r = await call("PATCH", `/vessel-charter/alerts/${alerta}/acknowledge`, DE_B);
+  assert.equal(r.status, 404, JSON.stringify(r.body));
+
+  const fila = db.prepare("SELECT acknowledged FROM charter_alerts WHERE id = ?").get(alerta);
+  assert.equal(fila.acknowledged, 0,
+    "la alerta ajena quedó marcada como vista: a su dueño le desapareció el " +
+    "aviso y nadie va a actuar");
+
+  // La lista de la otra empresa tampoco la trae.
+  const lista = await call("GET", "/vessel-charter/alerts", DE_B);
+  assert.equal(lista.status, 200, JSON.stringify(lista.body));
+  assert.ok(!lista.body.some(a2 => a2.id === alerta),
+    "la alerta del fletamento ajeno apareció en la lista de la otra empresa");
+});
+
 test("un usuario sin empresa no recibe fletamentos de nadie", async () => {
   const huerfano = H.seed("fl_sin_org", "SUPER_ADMIN");
   db.prepare("UPDATE users SET organization_id = NULL WHERE id = ?").run(huerfano.id);

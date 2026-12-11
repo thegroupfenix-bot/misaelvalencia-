@@ -509,21 +509,31 @@ router.post("/fixtures/:id/versions", crear60, (req, res) => {
 // ── Financials ────────────────────────────────────────────────────────────────
 
 router.get("/fixtures/:id/financials", ver60, (req, res) => {
+  // GOS-240 · El número del fixture viene de la PETICIÓN. Sin comprobarlo, los
+  // financieros del viaje de otra empresa se leían enteros: cada partida con su
+  // importe, su moneda y su contraparte.
+  const fp = fixturePropio(req, req.params.id);
+  if (!fp) return res.status(404).json({ error: "Fixture no encontrado" });
   res.json(db.prepare(
     `SELECT vf.*, cp.name as counterparty_name FROM voyage_financials vf
      LEFT JOIN charter_parties cp ON cp.id=vf.counterparty_id
      WHERE vf.fixture_id=? ORDER BY vf.created_at DESC`
-  ).all(req.params.id));
+  ).all(fp.id));
 });
 
 router.post("/fixtures/:id/financials", crear60, (req, res) => {
   const u = req.user;
+  // GOS-240 · Acá era PEOR que leer: sin comprobar el fixture, una empresa le
+  // metía una partida de plata —con importe, moneda y contraparte— al
+  // fletamento de otra.
+  const fp = fixturePropio(req, req.params.id);
+  if (!fp) return res.status(404).json({ error: "Fixture no encontrado" });
   const { item_type, description, amount, currency, direction, due_date, voyage_id, counterparty_id, status } = req.body;
   if (!item_type) return res.status(400).json({ error: "item_type es obligatorio" });
   const r = db.prepare(
     `INSERT INTO voyage_financials (fixture_id,voyage_id,item_type,description,amount,currency,direction,due_date,counterparty_id,status,created_by)
      VALUES (?,?,?,?,?,?,?,?,?,?,?)`
-  ).run(req.params.id,voyage_id||null,item_type,description||null,amount||null,currency||"USD",direction||null,due_date||null,counterparty_id||null,status||"PENDING",u.username);
+  ).run(fp.id,voyage_id||null,item_type,description||null,amount||null,currency||"USD",direction||null,due_date||null,counterparty_id||null,status||"PENDING",u.username);
   res.status(201).json({ id: r.lastInsertRowid });
 });
 
@@ -707,9 +717,13 @@ router.post("/voyages/:id/calculate-laytime", editar42, (req, res) => {
 
 router.get("/alerts", ver40, (req, res) => {
   const { acknowledged } = req.query;
+  // GOS-240 · Las alertas de un fletamento ajeno decían su número y su motivo.
+  const empA = filtroDeEmpresa(req);
+  if (!empA.ok) return res.status(403).json({ error: empA.error, detail: empA.detail });
   let q = `SELECT ca.*, cf.fixture_number FROM charter_alerts ca
-    LEFT JOIN charter_fixtures cf ON cf.id=ca.fixture_id WHERE 1=1`;
-  const p = [];
+    LEFT JOIN charter_fixtures cf ON cf.id=ca.fixture_id
+    WHERE (? = 1 OR cf.organization_id = ?)`;
+  const p = [...empA.params];
   if (acknowledged !== undefined) { q += ` AND ca.acknowledged=?`; p.push(acknowledged === "true" ? 1 : 0); }
   q += ` ORDER BY ca.created_at DESC LIMIT 100`;
   res.json(db.prepare(q).all(...p));
@@ -717,9 +731,17 @@ router.get("/alerts", ver40, (req, res) => {
 
 router.patch("/alerts/:id/acknowledge", editar40, (req, res) => {
   const u = req.user;
-  db.prepare(
-    `UPDATE charter_alerts SET acknowledged=1,acknowledged_by=?,acknowledged_at=datetime('now') WHERE id=?`
-  ).run(u.username, req.params.id);
+  // GOS-240 · Reconocer una alerta ajena la APAGA para su dueño: la alerta
+  // queda marcada como vista por alguien de otra empresa, y quien tenía que
+  // actuar deja de verla. No es una lectura de más: es apagarle el aviso.
+  const fa = filtroDeEmpresa(req);
+  if (!fa.ok) return res.status(403).json({ error: fa.error, detail: fa.detail });
+  const cambio = db.prepare(
+    `UPDATE charter_alerts SET acknowledged=1,acknowledged_by=?,
+       acknowledged_at=datetime('now')
+     WHERE id=? AND fixture_id IN (SELECT id FROM charter_fixtures WHERE ${fa.sql})`
+  ).run(u.username, req.params.id, ...fa.params);
+  if (!cambio.changes) return res.status(404).json({ error: "Alerta no encontrada" });
   res.json({ ok: true });
 });
 
@@ -735,13 +757,31 @@ router.get("/dashboard/summary", ver40, (req, res) => {
   const ACTIVE = ["PENDING","AT_LOAD_PORT","LOADING","LADEN","AT_DISCHARGE_PORT","DISCHARGING"];
   const placeholders = ACTIVE.map(() => "?").join(",");
 
-  const activeVoyages    = db.prepare(`SELECT COUNT(*) AS n FROM vessel_voyages WHERE status IN (${placeholders})`).get(...ACTIVE);
-  const atLoadPort       = db.prepare(`SELECT COUNT(*) AS n FROM vessel_voyages WHERE status IN ('AT_LOAD_PORT','LOADING')`).get();
-  const ladenInTransit   = db.prepare(`SELECT COUNT(*) AS n FROM vessel_voyages WHERE status='LADEN'`).get();
-  const atDischarge      = db.prepare(`SELECT COUNT(*) AS n FROM vessel_voyages WHERE status IN ('AT_DISCHARGE_PORT','DISCHARGING')`).get();
-  const etaOverdue       = db.prepare(`SELECT COUNT(*) AS n FROM vessel_voyages WHERE pod_eta < ? AND status NOT IN ('COMPLETED','CANCELLED')`).get(today);
-  const activeFixtures   = db.prepare(`SELECT COUNT(*) AS n FROM charter_fixtures WHERE status='FIXED'`).get();
-  const openAlerts       = db.prepare(`SELECT COUNT(*) AS n FROM charter_alerts WHERE acknowledged=0`).get();
+  // ─── GOS-240 · EL TABLERO CONTABA LA FLOTA DEL GRUPO ENTERO ───────────────
+  //
+  // Siete contadores y la suma de demoras, todos sin filtro de empresa: una
+  // empresa veía cuántos buques tiene la otra en el agua, cuántos atrasados y
+  // **cuánta demora está pagando**. El filtro se deriva por el fixture, que es
+  // el padre de los viajes y de las alertas.
+  const empT = filtroDeEmpresa(req);
+  if (!empT.ok) return res.status(403).json({ error: empT.error, detail: empT.detail });
+  const DEL_FIXTURE = `fixture_id IN (SELECT id FROM charter_fixtures WHERE ${empT.sql})`;
+
+  const activeVoyages    = db.prepare(`SELECT COUNT(*) AS n FROM vessel_voyages
+    WHERE status IN (${placeholders}) AND ${DEL_FIXTURE}`).get(...ACTIVE, ...empT.params);
+  const atLoadPort       = db.prepare(`SELECT COUNT(*) AS n FROM vessel_voyages
+    WHERE status IN ('AT_LOAD_PORT','LOADING') AND ${DEL_FIXTURE}`).get(...empT.params);
+  const ladenInTransit   = db.prepare(`SELECT COUNT(*) AS n FROM vessel_voyages
+    WHERE status='LADEN' AND ${DEL_FIXTURE}`).get(...empT.params);
+  const atDischarge      = db.prepare(`SELECT COUNT(*) AS n FROM vessel_voyages
+    WHERE status IN ('AT_DISCHARGE_PORT','DISCHARGING') AND ${DEL_FIXTURE}`).get(...empT.params);
+  const etaOverdue       = db.prepare(`SELECT COUNT(*) AS n FROM vessel_voyages
+    WHERE pod_eta < ? AND status NOT IN ('COMPLETED','CANCELLED')
+      AND ${DEL_FIXTURE}`).get(today, ...empT.params);
+  const activeFixtures   = db.prepare(`SELECT COUNT(*) AS n FROM charter_fixtures
+    WHERE status='FIXED' AND ${empT.sql}`).get(...empT.params);
+  const openAlerts       = db.prepare(`SELECT COUNT(*) AS n FROM charter_alerts
+    WHERE acknowledged=0 AND ${DEL_FIXTURE}`).get(...empT.params);
   // GOS-65 · La suma se hace en unidades menores, no en SQL.
   //
   // LA RAZÓN REAL, Y NO ES LA QUE CREÍ AL EMPEZAR
@@ -770,15 +810,19 @@ router.get("/dashboard/summary", ver40, (req, res) => {
   const demoras = db.prepare(
     `SELECT lc.demurrage_amount AS v FROM laytime_calculations lc
      JOIN vessel_voyages vv ON vv.id=lc.voyage_id
-     WHERE vv.status IN (${placeholders})`
-  ).all(...ACTIVE);
+     JOIN charter_fixtures cf ON cf.id = vv.fixture_id
+     WHERE vv.status IN (${placeholders}) AND ${empT.sqlAlias}`
+  ).all(...ACTIVE, ...empT.params);
   const totalDemurrage = { total: M.toDecimal(
     M.sumRates(demoras.map(d => d.v ?? 0), "USD", 2)) };
+  // GOS-240 · Los laycan que vienen también eran del grupo entero: esa lista
+  // dice qué buques va a cargar la otra empresa, en qué puerto y qué día.
   const upcomingLaycan = db.prepare(
     `SELECT fixture_number,laycan_start,laycan_end,loading_port FROM charter_fixtures
-     WHERE laycan_start BETWEEN ? AND date(?,'+14 days') AND status NOT IN ('CANCELLED','COMPLETED')
+     WHERE laycan_start BETWEEN ? AND date(?,'+14 days')
+       AND status NOT IN ('CANCELLED','COMPLETED') AND ${empT.sql}
      ORDER BY laycan_start LIMIT 10`
-  ).all(today, today);
+  ).all(today, today, ...empT.params);
 
   res.json({
     active_voyages:      activeVoyages.n,

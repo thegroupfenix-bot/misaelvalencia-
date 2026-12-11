@@ -52,6 +52,20 @@ const ORG_SCOPED = new Set([
   // avisar de todo—, la guarda de integridad del borrado de clientes, y los
   // productos cotizados al propio cliente en su portal.
   "operations", "documents", "tasks", "commercial_quotes",
+  // ─── GOS-240 · Lo que falta para registrar `charter_fixtures` ─────────────
+  //
+  // La conducta del módulo quedó cerrada y medida: fixtures, viajes, actas,
+  // eventos de laytime, financieros, alertas y el tablero. Siete pruebas de
+  // conducta entre `fletamentos-` y `viajes-no-cruzan-empresa`, cada una medida
+  // en los dos sentidos.
+  //
+  // Lo que impide registrar la tabla es de FORMA, no de conducta: casi todos
+  // los filtros de este módulo llegan **interpolados** desde un ayudante, y la
+  // detectora lee el TEXTO de la consulta. Escribirlos literales son unos 25
+  // sitios de un solo archivo —el mismo trabajo que se hizo en operaciones,
+  // documentos y tareas—, y va en su ciclo para no hacerlo de prisa al final
+  // de uno largo.
+  //
   // ─── GOS-238 · `charter_fixtures` todavía no entra, Y ESTÁ MEDIDO ─────────
   //
   // La fuga se cerró donde pesa y está defendida por
