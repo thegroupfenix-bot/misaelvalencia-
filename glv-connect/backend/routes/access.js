@@ -28,6 +28,7 @@ const { evaluateFunctionSet, simulate, scanAll, openViolations, loadRisks } = re
 const { audit, ipDeLaPeticion, bitacora } = require("./_helpers");
 const fecha   = require("../utils/fechaLocal");
 const tenant  = require("../services/tenantScope");
+const asignacion = require("../services/positionAssignment");
 
 // Toda modificación de permisos deja rastro con motivo. Nunca bloquea la operación.
 const permAudit = (req, targetType, targetId, objectType, objectRef, action, oldVal, newVal, reason, sodNote) => {
@@ -327,6 +328,27 @@ router.put("/users/:id/modules", requireLevel(90), (req, res) => {
 });
 
 // Asignar cargo a un usuario (opcionalmente alineando su rol RBAC al del cargo).
+// ─── GOS-227 · P4 · El panel para asignar cargos ────────────────────────────
+//
+// El dueño contestó P4: hay que asignar a cada persona su cargo del catálogo.
+// Esta ruta devuelve todo lo que hace falta para hacerlo de una sentada: cada
+// persona con su texto libre, el cargo que tiene si lo tiene, la SUGERENCIA
+// cuando el texto libre es el mismo escrito distinto —y el motivo cuando no la
+// hay—, y qué cargos tienen salario costeado.
+//
+// La escritura sigue siendo `PATCH /users/:id/position`, un clic por persona.
+// El sistema no asigna nada solo: el motivo está en
+// `services/positionAssignment.js`.
+router.get("/position-assignment", requireLevel(90), (req, res) => {
+  try {
+    const r = asignacion.panel(req.user?.id);
+    return res.status(r.ok ? 200 : 403).json(r);
+  } catch (e) {
+    console.error("[GET /access/position-assignment]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
 router.patch("/users/:id/position", requireLevel(90), (req, res) => {
   try {
     // GOS-166 · La guarda de empresa. Esta ruta ESCRIBE lo que esa persona

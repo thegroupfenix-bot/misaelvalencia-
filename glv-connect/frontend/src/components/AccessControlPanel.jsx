@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 // GOS-60 · Las empresas del grupo por fin se pueden crear desde la aplicación.
 import { EmpresasDelGrupo } from "./EmpresasDelGrupo.jsx";
+import { AsignacionDeCargos } from "./AsignacionDeCargos.jsx";
 import { api } from "../api.js";
 
 // Cargos y Accesos — define cargos y asigna módulos por cargo, rol o usuario.
@@ -135,7 +136,11 @@ export function AccessControlPanel({ user, showNotif }) {
           // ahora solo se podía con SQL directo sobre la base, y eso le quitaba
           // el sentido a cuatro commits de aislamiento por empresa: protegían
           // una frontera que no se podía crear.
-          ["empresas", "Empresas del grupo"]].map(([k, label]) => (
+          ["empresas", "Empresas del grupo"],
+          // GOS-227 · P4 · El dueño contestó que hay que asignar a cada persona
+          // su cargo del catálogo. Sin eso, el costo de personal sale en cero
+          // porque se calcula POR CARGO.
+          ["asignacion", "Asignar cargos"]].map(([k, label]) => (
           <button key={k} onClick={() => { setTab(k); setEditing(null); }}
             style={{
               padding: "6px 14px", border: "none", cursor: "pointer", fontSize: 13,
@@ -148,6 +153,9 @@ export function AccessControlPanel({ user, showNotif }) {
 
       {/* ── Empresas del grupo ─────────────────────────────────────────────── */}
       {tab === "empresas" && <EmpresasDelGrupo />}
+
+      {/* ── Asignar cargos ─────────────────────────────────────────────────── */}
+      {tab === "asignacion" && <AsignacionDeCargos showNotif={showNotif} />}
 
       {/* ── Cargos ─────────────────────────────────────────────────────────── */}
       {tab === "positions" && (

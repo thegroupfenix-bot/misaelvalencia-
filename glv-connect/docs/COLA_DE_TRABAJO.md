@@ -5210,3 +5210,63 @@ cuatro de sanidad animal, todas dependientes de su respuesta.
 y hice que lo manual se dé por completo —1 roja—.
 
 **3.906 pruebas, 0 fallas.**
+
+---
+
+## GOS-227 · P4 · La pantalla para asignar cargos
+
+El dueño contestó P4: **sí hay que asignar a cada persona su cargo del catálogo**.
+Sin eso, el costo de personal —que se calcula **por cargo**— sale en cero y el
+sistema lo marca como «piso, no nómina». No es un defecto del cálculo: falta el
+dato.
+
+### Dónde está la raya, y por qué está ahí
+
+**El sistema no empareja por parecido de texto.** Con los cargos escritos a mano
+el parecido acierta casi siempre y **falla en silencio**, y el precio de ese fallo
+es el salario de un cargo asignado a la persona equivocada — que después se paga,
+se contabiliza y se declara.
+
+**Lo que sí hace: propone**, y solo cuando el texto libre y el nombre del cargo
+son **la misma cadena** una vez normalizada —minúsculas, sin tildes, sin signos,
+sin espacios de más—. Eso no es parecido: es el mismo texto escrito distinto.
+«Jefe de Operaciones » y «jefe de operaciones» son lo mismo; «Jefe de Operaciones
+y Patio Nocturno» no es ningún cargo, y ahí **no propone nada y dice por qué**,
+nombrando el texto que tiene — sin eso, alguien creería que el sistema no la
+buscó.
+
+**Y nunca aplica nada solo:** un clic por persona. La media hora se vuelve cinco
+minutos y la decisión sigue siendo de un humano, que es lo que había que
+conservar.
+
+### Dos cosas más que la pantalla muestra porque sin ellas la tarea no sirve
+
+- **Si el cargo tiene salario costeado.** Asignar diez personas a cargos sin
+  costear deja el total **igual en cero**, y parecería que el sistema no funciona.
+- **Qué cargos costeados están sin clase de riesgo de ARL.** Va de 0,522 % a
+  6,96 % del salario, así que esos cargos salen con el costo incompleto. Se asigna
+  por contrato con justificación escrita, como el dueño resolvió en B1.
+
+Y el caso que más fácil se cuela: **dos cargos que normalizan igual** —alguien
+crea «Coordinador de patio» y ya existía «Coordinador de Patio»— **no producen
+sugerencia**, y el aviso dice que hay un duplicado en el catálogo. Una sugerencia
+ambigua convertida en clic es una decisión que nadie tomó.
+
+### Mis dos defectos
+
+**Comparé una vigencia contra el reloj del servidor.** `date('now')` corre en UTC
+y la operación está en Bogotá y en Brasil: cinco horas de cada día el servidor ya
+cree que es mañana, y un salario que arranca hoy aparecería vigente desde anoche.
+Lo marcó la **detectora del reloj**, que existe justamente porque este defecto
+volvió varias veces. Es la clase de error que cometí de nuevo con la detectora ya
+escrita.
+
+**Y mi prueba partía de una premisa falsa:** usé «Jefe de Operaciones Portuarias»
+como el texto que *no* debía coincidir, y **ese cargo existe en el catálogo
+sembrado**, así que la coincidencia era legítima y el motor tenía razón. Corregí la
+prueba, no el motor.
+
+**Medición en las dos direcciones:** cambié la sugerencia a parecido y dos pruebas
+se pusieron rojas — la del texto parecido y la del nombre ambiguo.
+
+**3.918 pruebas, 0 fallas** en las tres zonas.
