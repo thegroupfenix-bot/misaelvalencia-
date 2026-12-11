@@ -3,8 +3,18 @@ const path = require("path");
 const fs = require("fs");
 const bcrypt = require("bcryptjs");
 
-// Prefer /data volume (Railway persistent volume) over the container-local path.
-// /data must be mounted as a Railway Volume — otherwise every redeploy wipes the DB.
+// ─── GOS-261 · DÓNDE VIVE LA BASE, Y POR QUÉ EL AVISO DEJA DE NOMBRAR UNA
+//     PLATAFORMA CONCRETA ────────────────────────────────────────────────────
+//
+// Se prefiere `/data` sobre la ruta local del contenedor, y `/data` tiene que
+// ser un VOLUMEN PERSISTENTE. Si no lo es, cada despliegue borra la base.
+//
+// El texto decía «cree un Volumen de Railway». El sistema se va a un servidor
+// propio, así que esa instrucción manda a quien instale al sitio equivocado: en
+// un servidor Linux no hay ningún panel donde crear eso, hay un disco que se
+// monta. El aviso ahora dice QUÉ hace falta —que `/data` persista— y deja el
+// cómo a quien administre, que es quien sabe si eso es un volumen, una
+// partición o un montaje de red.
 // Fallback: local path for development.
 const VOLUME_PATH = "/data/glvconnect.sqlite";
 const LOCAL_PATH  = process.env.DB_PATH || path.join(__dirname, "glvconnect.sqlite");
@@ -13,7 +23,8 @@ const DB_PATH = fs.existsSync("/data") ? VOLUME_PATH : LOCAL_PATH;
 console.log(`[DB] path: ${DB_PATH}`);
 if (!fs.existsSync("/data")) {
   console.warn("[DB] WARNING: /data volume not found — database is EPHEMERAL and will be lost on redeploy.");
-  console.warn("[DB] ACTION REQUIRED: Create a Railway Volume mounted at /data to persist data.");
+  console.warn("[DB] ACTION REQUIRED: mount a persistent disk at /data (a volume, a partition or a network mount). "
+    + "Without it the database lives inside the container and every redeploy wipes it.");
 }
 
 const db = new Database(DB_PATH);

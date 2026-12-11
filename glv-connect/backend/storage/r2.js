@@ -98,7 +98,7 @@ function getS3Client() {
 
 async function uploadObject(key, buffer, contentType) {
   const mode = authMode();
-  if (!mode) throw new Error("R2 not configured — set R2_API_TOKEN + CLOUDFLARE_ACCOUNT_ID in Railway environment variables");
+  if (!mode) throw new Error("R2 not configured — set R2_API_TOKEN + CLOUDFLARE_ACCOUNT_ID in the server environment");
 
   if (mode === "token") {
     const res = await fetch(cfObjectUrl(key), {

@@ -16,13 +16,39 @@ function rateLimit(windowMs, maxRequests) {
   /** @type {Map<string, number[]>} */
   const store = new Map();
 
-  return function rateLimitMiddleware(req, res, next) {
+  // ─── GOS-261 · LA PURGA DEJA DE DEPENDER DEL AZAR ─────────────────────────
+  //
+  // EL DEFECTO, del expediente de migración (7.8)
+  //
+  // La limpieza de entradas viejas corría con `Math.random() < 0.001`, o sea
+  // una vez cada mil peticiones EN PROMEDIO. Con tráfico alto sobra; con
+  // tráfico bajo —que es lo que va a tener este sistema: una empresa, no un
+  // sitio público— puede no correr en horas, y el mapa guarda una entrada por
+  // cada IP que haya pedido algo. Es una fuga de memoria lenta.
+  //
+  // Y lo peor del azar no es la media: es que NO HAY COTA. Mil peticiones sin
+  // purga es perfectamente posible, y entonces el momento de la limpieza
+  // depende de la suerte en vez de del tiempo transcurrido.
+  //
+  // POR QUÉ NO UN `setInterval`, QUE FUE LO PRIMERO QUE PENSÉ
+  //
+  // Un temporizador mantiene el proceso vivo y hay que acordarse de
+  // `unref()`-arlo; si no, las pruebas no terminan nunca. Ya pasó en este
+  // repositorio con otro temporizador. Y además purgaría aunque no llegue una
+  // sola petición, que es trabajo para nada.
+  //
+  // Esto purga por TIEMPO y solo cuando hay actividad: a lo sumo una vez por
+  // ventana. Determinista, sin temporizador, y el costo es una comparación por
+  // petición.
+  let ultimaPurga = 0;
+
+  const medio = function rateLimitMiddleware(req, res, next) {
     const ip = req.ip || req.socket?.remoteAddress || "unknown";
     const now = Date.now();
     const windowStart = now - windowMs;
 
-    // Periodically clean up stale entries (0.1% of requests)
-    if (Math.random() < 0.001) {
+    if (now - ultimaPurga >= windowMs) {
+      ultimaPurga = now;
       for (const [key, timestamps] of store.entries()) {
         const fresh = timestamps.filter(t => t > windowStart);
         if (fresh.length === 0) {
@@ -52,6 +78,19 @@ function rateLimit(windowMs, maxRequests) {
     store.set(ip, fresh);
     next();
   };
+
+  medio.tamanoDelMapa = () => store.size;
+  return medio;
+
+  // GOS-261 · El tamaño del mapa, expuesto para poder MEDIR la purga.
+  //
+  // Sin esto la purga solo se puede comprobar leyendo el código, que es
+  // afirmar que está escrita y no que corre. Se cuelga de la función que se
+  // devuelve y no se exporta aparte: es información de diagnóstico de ESTE
+  // limitador, y un limitador distinto tiene su propio mapa.
+  //
+  // No lo usa ninguna ruta. Si algún día alguien quiere mostrarlo en un
+  // tablero, que lo pida.
 }
 
 // Pre-built limiter instances for common use cases

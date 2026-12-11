@@ -2,7 +2,7 @@ require("dotenv").config();
 
 const BUILD_TS = new Date().toISOString(); // set once at process start — visible in /health
 
-// Catch any unhandled async/sync crash — log it so Railway shows it in deploy logs
+// Catch any unhandled async/sync crash — log it so the platform shows it in the deploy logs
 process.on("unhandledRejection", (reason) => {
   console.error("UNHANDLED REJECTION:", reason);
 });
@@ -16,16 +16,16 @@ const _IS_PROD_BOOT = (process.env.NODE_ENV || "").toLowerCase() === "production
 if (!process.env.JWT_SECRET || process.env.JWT_SECRET.trim() === "") {
   if (_IS_PROD_BOOT) {
     console.error("FATAL: JWT_SECRET is not set. Refusing to start in production.");
-    console.error("ACTION: Set a strong JWT_SECRET (≥32 random hex characters) in Railway environment variables.");
+    console.error("ACTION: Set a strong JWT_SECRET (≥32 random hex characters) in the server environment.");
     process.exit(1);
   }
   const crypto = require("crypto");
   process.env.JWT_SECRET = crypto.randomBytes(48).toString("hex");
   console.warn("⚠️  WARNING: JWT_SECRET not set — generated an ephemeral secret (dev/test only).");
-  console.warn("⚠️  ACTION REQUIRED: Set JWT_SECRET in Railway environment variables to persist sessions across restarts.");
+  console.warn("⚠️  ACTION REQUIRED: Set JWT_SECRET in the server environment to persist sessions across restarts.");
 } else if (_IS_PROD_BOOT && process.env.JWT_SECRET.length < 32) {
   console.error(`FATAL: JWT_SECRET is too short (${process.env.JWT_SECRET.length} chars; minimum 32). Refusing to start in production.`);
-  console.error("ACTION: Replace JWT_SECRET with a strong value in Railway environment variables.");
+  console.error("ACTION: Replace JWT_SECRET with a strong value in the server environment.");
   process.exit(1);
 }
 
@@ -126,7 +126,7 @@ try {
   VALIDATED_ORIGINS = validateAndNormalizeOrigins(ALLOWED_ORIGINS, IS_PRODUCTION);
 } catch (err) {
   console.error(`FATAL: ${err.message}`);
-  console.error("ACTION: Fix ALLOWED_ORIGINS in Railway environment variables (https: URLs only, no paths or wildcards).");
+  console.error("ACTION: Fix ALLOWED_ORIGINS in the server environment (https: URLs only, no paths or wildcards).");
   process.exit(1);
 }
 
@@ -134,7 +134,7 @@ const isAllowedOrigin = makeOriginChecker(VALIDATED_ORIGINS, IS_PRODUCTION);
 
 if (IS_PRODUCTION && VALIDATED_ORIGINS.length === 0) {
   console.warn("⚠️  WARNING: ALLOWED_ORIGINS not set in production — all cross-origin requests will be rejected.");
-  console.warn("⚠️  ACTION REQUIRED: Set ALLOWED_ORIGINS=https://app.glvglobalfoodservices.com in Railway variables.");
+  console.warn("⚠️  ACTION REQUIRED: Set ALLOWED_ORIGINS=https://app.glvglobalfoodservices.com in the server environment.");
 }
 
 console.log(`[CORS] mode=${IS_PRODUCTION ? "PRODUCTION" : "DEVELOPMENT"}`);
@@ -359,7 +359,7 @@ app.use("/fx-declarations", require("./routes/fx-declarations"));
 const DIST = path.join(__dirname, "public");
 const indexHtml = path.join(DIST, "index.html");
 
-// Pre-load index.html into memory — avoids file-stream issues with Railway's proxy
+// Pre-load index.html into memory — avoids file-stream issues behind a reverse proxy
 const indexBuffer = fs.existsSync(indexHtml) ? fs.readFileSync(indexHtml) : null;
 
 // ─── GOS-32 · Una ruta de API mal escrita responde 404, no el HTML del SPA ──
@@ -462,7 +462,10 @@ if (require.main === module) {
   const PORT = process.env.PORT || 8080;
   app.listen(Number(PORT), "0.0.0.0", () => {
     console.log(`GLV-Connect API en puerto ${PORT}`);
-    console.log(`PORT env: ${process.env.PORT ?? "(not set, defaulting to 3001)"}`);
+    // GOS-261 · Decía «defaulting to 3001» y el valor por omisión real es 8080,
+    // tres líneas arriba. Un mensaje de arranque que miente sobre el puerto es
+    // lo primero que se lee cuando el primer arranque no responde.
+    console.log(`PORT env: ${process.env.PORT ?? "(not set, defaulting to 8080)"}`);
     console.log(`Frontend: ${fs.existsSync(indexHtml) ? indexHtml : "NO ENCONTRADO"}`);
     console.log(`NODE_ENV: ${process.env.NODE_ENV || "development"}`);
     console.log(`BUILD_TS: ${BUILD_TS}`);

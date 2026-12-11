@@ -7028,3 +7028,74 @@ restablecimiento posterior recibiría 429 por culpa de ella y no por el defecto
 que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
+
+## GOS-261 · Los avisos dejan de mandar al sitio equivocado, y la purga deja de ser al azar
+
+Cuarto punto medido de la sección 7. El **7.8** tenía seis cosas; medí las seis.
+
+**Una ya estaba cerrada:** el respaldo usa `db.backup()` —la API de respaldo en
+línea de SQLite— y no `readFileSync` sobre una base en WAL caliente. Ése era el
+peor de los seis, porque un respaldo corrupto no se descubre hasta restaurarlo.
+
+### Veintidós mensajes que mandaban al sitio equivocado
+
+El sistema decía qué hacer «en las variables de entorno de Railway» o «cree un
+Volumen de Railway». **GLV se va a un servidor propio**, así que esas
+instrucciones son falsas: en un servidor Linux no hay ningún panel donde crear
+un volumen, hay un disco que se monta.
+
+Un aviso que manda a quien instala al sitio equivocado **es peor que no tener
+aviso, porque el aviso se obedece.** Y el peor de todos es el de `/data`, porque
+lo que está en juego es que **cada despliegue borra la base de datos** si ese
+directorio no persiste. Ese aviso ahora dice **qué** hace falta —que `/data`
+persista— y deja el **cómo** a quien administre, que es quien sabe si eso es un
+volumen, una partición o un montaje de red.
+
+### El mensaje del puerto mentía
+
+Decía «defaulting to 3001» y el valor por omisión real es **8080**, tres líneas
+más arriba en el mismo archivo. Es lo primero que se lee cuando el primer
+arranque no responde, así que manda a buscar al puerto equivocado.
+
+### La purga del limitador dependía del azar
+
+La limpieza de entradas viejas corría con `Math.random() < 0.001`: una vez cada
+mil peticiones **en promedio**, y sin cota. Con el tráfico de una empresa —no de
+un sitio público— puede no correr en horas, y el mapa guarda una entrada por cada
+IP que haya pedido algo: fuga de memoria lenta.
+
+Ahora purga **por tiempo**, a lo sumo una vez por ventana y solo cuando hay
+actividad. No con `setInterval`, que fue lo primero que pensé: un temporizador
+mantiene el proceso vivo y hay que acordarse de desacoplarlo —ya pasó en este
+repositorio— y además purgaría aunque no llegue ninguna petición.
+
+Y expuse el tamaño del mapa, porque **sin eso la purga solo se puede comprobar
+leyendo el código**, que es afirmar que está escrita y no que corre.
+
+### Mi defecto: escribí un detector que marcó algo que está bien
+
+Mi primera versión de la prueba buscaba el nombre de la plataforma en cualquier
+mensaje, y señaló esta línea:
+
+```
+console.log("[CORS] auto-allowed in dev: localhost, 127.0.0.1, *.up.railway.app");
+```
+
+Esa línea **no manda a nadie a ninguna parte: describe** qué orígenes se permiten
+en desarrollo, y uno de ellos de verdad es ése. Nombrar la plataforma ahí es
+decir la verdad.
+
+La distinción que importa es otra: el problema son los mensajes que
+**instruyen** —«ponga esto allá», «cree aquello»— porque esos se obedecen. Un
+detector que marca una afirmación verdadera **enseña a ignorar al detector**, que
+es el peor resultado posible. Corregido, con el caso escrito dentro.
+
+### Lo que queda de 7.8, y es decisión suya
+
+**El limitador de peticiones vive en la memoria del proceso.** Con más de un
+worker —cluster, PM2, varias réplicas— el límite se multiplica por el número de
+procesos y deja de proteger. **No lo cambié porque depende de cuántos workers va
+a correr el servidor propio**, que es decisión suya; con uno solo, lo que hay
+está bien. Queda en el expediente.
+
+**4.108 pruebas, 0 fallas** en las tres zonas (eran 4.103).

@@ -1155,7 +1155,7 @@ router.post("/reconcile", requireAdmin, guard(async (req, res) => {
     const thumbIndex = new Set(allObjects.filter(o => o.key.startsWith("thumbnails/")).map(o => o.key));
     console.log(`[reconcile] R2 total=${allObjects.length} main=${mainAssets.length} thumbs=${thumbIndex.size}`);
 
-    // Sample first 3 keys for visibility in Railway logs
+    // Sample first 3 keys for visibility in the server logs
     mainAssets.slice(0, 3).forEach((o, i) =>
       console.log(`[reconcile] sample[${i}] key="${o.key}" size=${o.size}`)
     );
