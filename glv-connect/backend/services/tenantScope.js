@@ -52,6 +52,20 @@ const ORG_SCOPED = new Set([
   // avisar de todo—, la guarda de integridad del borrado de clientes, y los
   // productos cotizados al propio cliente en su portal.
   "operations", "documents", "tasks", "commercial_quotes",
+  // ─── GOS-238 · `charter_fixtures` todavía no entra, Y ESTÁ MEDIDO ─────────
+  //
+  // La fuga se cerró donde pesa y está defendida por
+  // `tests/fletamentos-no-cruzan-empresa.test.js`: la lista, el detalle y las
+  // dos escrituras. La prueba da 3 rojas si se le quita el filtro a las
+  // lecturas y 1 si se le quita a las escrituras, medido en los dos sentidos.
+  //
+  // Registrarla marca **25 consultas más**, todas del mismo módulo y repartidas
+  // entre sus tablas satélite: los viajes del buque (`vessel_voyages`), las
+  // alertas del fletamento, los financieros del viaje, las versiones del
+  // contrato y su bitácora. Ninguna de esas tiene columna propia: cuelgan del
+  // fixture.
+  //
+  // Es un sub-frente con la misma forma que los anteriores y va en su ciclo.
   // ─── GOS-235 · LAS TRES SIGUEN FUERA, Y EL TRINQUETE YA ESTÁ A 27 ─────────
   //
   // `operations`, `documents` y `tasks` tienen su columna, su estampado y su

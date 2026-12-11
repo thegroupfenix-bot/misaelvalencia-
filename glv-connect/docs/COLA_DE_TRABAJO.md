@@ -5830,3 +5830,45 @@ atrapó: cinco archivos rotos, uno de ellos dejando una prueba que ya no medía 
 que decía medir.
 
 **3.968 pruebas, 0 fallas** en las tres zonas.
+
+---
+
+## GOS-238 · El fletamento: la tarifa de flete de otra empresa
+
+Arranca el frente de las 18 tablas que quedaban, por la que más pesa: el
+**fletamento de buque**.
+
+**Lo que un fixture lleva:** buque, puerto de carga, ventana de laycan, **tarifa
+de flete**, demora y despacho. Es el contrato con el que se mueve un barco
+entero, y quien conoce la tarifa de otra empresa **conoce su costo de transporte
+y con eso su margen**.
+
+`charter_fixtures` **tiene** columna de empresa y **ninguna lectura la filtraba**
+— el caso de `operations`, no el de documentos: la columna estaba llena todo el
+tiempo y **no decidía nada**. Y la puerta es el **nivel 40**, casi cualquiera del
+área comercial: ni siquiera hacía falta ser director.
+
+La prueba falló **4 de 5** antes del arreglo, y la escritura también estaba
+abierta: una empresa le cambiaba **la tarifa y el estado** al fletamento de otra.
+La prueba comprueba que la fila **no cambió**, no solo que la respuesta sea un
+error.
+
+Igual que en comercial, no acoté cada sitio a mano: **una función para leer** y un
+fragmento para los UPDATE.
+
+### Medición en las dos direcciones, por separado
+
+Sabotear el fragmento de escritura puso **1 roja** —la del PATCH— y sabotear los
+dos literales de lectura puso **3**. Haberlo medido por partes es lo que mostró
+que las dos mitades están cubiertas: con un solo sabotaje habría quedado sin
+saber si las lecturas tenían prueba de verdad.
+
+### Lo que queda, medido
+
+Registrar la tabla marca **25 consultas más**, todas del mismo módulo y repartidas
+entre sus tablas satélite: **43 menciones de los viajes del buque**, las alertas
+del fletamento, los financieros del viaje, las versiones del contrato y su
+bitácora. Ninguna tiene columna propia: cuelgan del fixture. Es un sub-frente con
+la misma forma que los anteriores y va en su ciclo.
+
+**3.973 pruebas, 0 fallas** en las tres zonas.

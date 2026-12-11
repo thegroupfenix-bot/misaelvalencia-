@@ -311,23 +311,61 @@ router.get("/fixtures", ver40, (req, res) => {
   const lvl = roleLevel(u.role);
   if (lvl < 40) return res.status(403).json({ error: "Acceso denegado" });
   const { status } = req.query;
+  const emp = filtroDeEmpresa(req);
+  if (!emp.ok) return res.status(403).json({ error: emp.error, detail: emp.detail });
   let q = `SELECT cf.*, v.vessel_name, v.imo_number FROM charter_fixtures cf
-           LEFT JOIN vessels v ON v.id=cf.vessel_id WHERE 1=1`;
-  const p = [];
+           LEFT JOIN vessels v ON v.id=cf.vessel_id
+           WHERE (? = 1 OR cf.organization_id = ?)`;
+  const p = [...emp.params];
   if (status) { q += ` AND cf.status=?`; p.push(status); }
   q += ` ORDER BY cf.id DESC LIMIT 200`;
   const rows = db.prepare(q).all(...p);
   res.json(rows.map(f => sanitizeFixture(f, lvl)));
 });
 
+// ─── GOS-238 · EL ALCANCE DE EMPRESA DEL FLETAMENTO ─────────────────────────
+//
+// Un fixture lleva buque, puerto, laycan, **tarifa de flete**, demora y
+// despacho: es el contrato con el que se mueve un barco entero, y quien conoce
+// la tarifa de otra empresa conoce su costo de transporte.
+//
+// `charter_fixtures` TIENE columna de empresa y ninguna lectura la filtraba
+// —el caso de `operations`, no el de documentos—: la columna estaba llena y no
+// decidía nada. Y la puerta es el nivel 40, casi cualquiera del área comercial.
+//
+// Va UNA función para leer y un fragmento para los UPDATE: acotar cada sitio a
+// mano es cómo uno se queda sin el filtro.
+//
+// Falla cerrado, y 404 para lo ajeno: la diferencia con «no existe» ya diría
+// que existe.
+function filtroDeEmpresa(req) {
+  const f = tenant.filterFor(req.user, {});
+  if (!f.ok) return { ok: false, error: f.error, detail: f.detail };
+  const cruza = (f.sql || "1=1") === "1=1" ? 1 : 0;
+  return { ok: true,
+    sql: "(? = 1 OR organization_id = ?)",
+    sqlAlias: "(? = 1 OR cf.organization_id = ?)",
+    params: [cruza, cruza ? null : f.args[0]] };
+}
+
+function fixturePropio(req, id) {
+  const f = filtroDeEmpresa(req);
+  if (!f.ok) return null;
+  return db.prepare(`SELECT * FROM charter_fixtures
+    WHERE id = ? AND ${f.sql}`).get(id, ...f.params) || null;
+}
+
 router.get("/fixtures/:id", ver40, (req, res) => {
   const u   = req.user;
   const lvl = roleLevel(u.role);
   if (lvl < 40) return res.status(403).json({ error: "Acceso denegado" });
+  const empD = filtroDeEmpresa(req);
+  if (!empD.ok) return res.status(403).json({ error: empD.error, detail: empD.detail });
   const f = db.prepare(
     `SELECT cf.*, v.vessel_name, v.imo_number FROM charter_fixtures cf
-     LEFT JOIN vessels v ON v.id=cf.vessel_id WHERE cf.id=?`
-  ).get(req.params.id);
+     LEFT JOIN vessels v ON v.id=cf.vessel_id
+     WHERE cf.id=? AND (? = 1 OR cf.organization_id = ?)`
+  ).get(req.params.id, ...empD.params);
   if (!f) return res.status(404).json({ error: "Fixture no encontrado" });
   const versions = db.prepare(`SELECT * FROM charter_fixture_versions WHERE fixture_id=? ORDER BY version DESC`).all(f.id);
   res.json({ ...sanitizeFixture(f, lvl), versions });
@@ -399,7 +437,7 @@ router.post("/fixtures", fijar, (req, res) => {
 
 router.patch("/fixtures/:id", editar60, (req, res) => {
   const u = req.user;
-  const f = db.prepare(`SELECT * FROM charter_fixtures WHERE id=?`).get(req.params.id);
+  const f = fixturePropio(req, req.params.id);
   if (!f) return res.status(404).json({ error: "Fixture no encontrado" });
 
   const allowed = ["status","recap_text","cp_signed_date","cp_form","actual_margin_usd",
@@ -420,22 +458,31 @@ router.patch("/fixtures/:id", editar60, (req, res) => {
 
   if (!fields.length) return res.status(400).json({ error: "Nada que actualizar" });
   fields.push("updated_at=datetime('now')");
-  db.prepare(`UPDATE charter_fixtures SET ${fields.join(",")} WHERE id=?`).run(...vals, f.id);
+  // La escritura deriva su propio filtro: la guarda vecina se borra en un
+  // refactor y el UPDATE queda abierto sin que nada avise.
+  const fu = filtroDeEmpresa(req);
+  const cambio = db.prepare(`UPDATE charter_fixtures SET ${fields.join(",")}
+    WHERE id=? AND ${fu.ok ? fu.sql : "organization_id IS NULL"}`)
+    .run(...vals, f.id, ...(fu.ok ? fu.params : []));
+  if (!cambio.changes) return res.status(404).json({ error: "Fixture no encontrado" });
   charterAudit(f.id, null, "FIXTURE_UPDATED", u.username, u.role, null, req.body, null);
   res.json({ ok: true });
 });
 
 router.post("/fixtures/:id/versions", crear60, (req, res) => {
   const u = req.user;
-  const f = db.prepare(`SELECT * FROM charter_fixtures WHERE id=?`).get(req.params.id);
+  const f = fixturePropio(req, req.params.id);
   if (!f) return res.status(404).json({ error: "Fixture no encontrado" });
   const { recap_text, change_note } = req.body;
   const newVersion = (f.cp_version || 1) + 1;
   db.prepare(`INSERT INTO charter_fixture_versions (fixture_id,version,recap_text,changed_by,change_note)
     VALUES (?,?,?,?,?)`).run(f.id, newVersion, recap_text || f.recap_text, u.username, change_note || null);
   if (recap_text) {
-    db.prepare(`UPDATE charter_fixtures SET recap_text=?,cp_version=?,updated_at=datetime('now') WHERE id=?`)
-      .run(recap_text, newVersion, f.id);
+    const fv = filtroDeEmpresa(req);
+    db.prepare(`UPDATE charter_fixtures SET recap_text=?,cp_version=?,
+      updated_at=datetime('now')
+      WHERE id=? AND ${fv.ok ? fv.sql : "organization_id IS NULL"}`)
+      .run(recap_text, newVersion, f.id, ...(fv.ok ? fv.params : []));
   }
   charterAudit(f.id, null, "CP_VERSION_SAVED", u.username, u.role, null, { version: newVersion }, change_note || null);
   res.status(201).json({ ok: true, version: newVersion });
