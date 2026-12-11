@@ -239,9 +239,15 @@ router.get("/", ver20, (req, res) => {
   const lvl = roleLevel(u.role);
   const { status, client_id, responsible } = req.query;
 
+  // GOS-242 · La lista decía `WHERE 1=1`: la operación logística completa de la
+  // otra empresa. La guarda por número se arregló en GOS-237; la lista quedó.
+  const empL = tenant.filterFor(u, { alias: "o" });
+  if (!empL.ok) return res.status(403).json({ error: empL.error, detail: empL.detail });
+  const cruzaL = (empL.sql || "1=1") === "1=1" ? 1 : 0;
   let q = `SELECT o.*, c.name as client_name
-           FROM logistics_ops o LEFT JOIN clients c ON c.id=o.client_id WHERE 1=1`;
-  const p = [];
+           FROM logistics_ops o LEFT JOIN clients c ON c.id=o.client_id
+           WHERE (? = 1 OR o.organization_id = ?)`;
+  const p = [cruzaL, cruzaL ? null : empL.args[0]];
 
   if (lvl < 40) {
     // CLIENT: only own operations visible after DOCUMENTOS

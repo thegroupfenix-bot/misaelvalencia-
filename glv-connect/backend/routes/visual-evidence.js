@@ -57,6 +57,21 @@ function nextCntNumber(organizationId) {
     { organizationId });
 }
 
+// ─── GOS-242 · EL ALCANCE DE EMPRESA DE LA EVIDENCIA Y DE LOS CONTEOS ───────
+//
+// Las dos listas decían `WHERE 1=1`. La evidencia visual son las FOTOS de una
+// operación —lo que se ve en el patio, en el buque y en la bodega, con el
+// enlace al archivo— y los conteos dicen cuánto contó la otra empresa y cuánto
+// le faltó.
+//
+// Falla cerrado, como el resto del sistema.
+function filtroDeEmpresa(req) {
+  const f = tenant.filterFor(req.user, {});
+  if (!f.ok) return { ok: false, error: f.error, detail: f.detail };
+  const cruza = (f.sql || "1=1") === "1=1" ? 1 : 0;
+  return { ok: true, params: [cruza, cruza ? null : f.args[0]] };
+}
+
 function handleDiscrepancy(countEventId, operationId, difference, responsibleUsername, actorUsername) {
   if (!difference || Math.abs(difference) === 0) return;
   const severity = Math.abs(difference) >= 10 ? "HIGH" : Math.abs(difference) >= 3 ? "MEDIUM" : "LOW";
@@ -184,8 +199,11 @@ router.get("/", (req, res) => {
     return res.json({ evidence: db.prepare(q).all(...params) });
   }
 
-  let q = `SELECT * FROM visual_evidence WHERE 1=1`;
-  const params = [];
+  const empE = filtroDeEmpresa(req);
+  if (!empE.ok) return res.status(403).json({ error: empE.error, detail: empE.detail });
+  let q = `SELECT * FROM visual_evidence
+    WHERE (? = 1 OR organization_id = ?)`;
+  const params = [...empE.params];
   if (operation_id) { q += ` AND operation_id=?`; params.push(operation_id); }
   if (status)       { q += ` AND status=?`;       params.push(status); }
   if (visibility)   { q += ` AND visibility=?`;   params.push(visibility); }
@@ -253,8 +271,11 @@ router.get("/count-events", (req, res) => {
     return res.json({ count_events: db.prepare(q).all(...params) });
   }
 
-  let q = `SELECT * FROM count_events WHERE 1=1`;
-  const params = [];
+  const empC = filtroDeEmpresa(req);
+  if (!empC.ok) return res.status(403).json({ error: empC.error, detail: empC.detail });
+  let q = `SELECT * FROM count_events
+    WHERE (? = 1 OR organization_id = ?)`;
+  const params = [...empC.params];
   if (operation_id) { q += ` AND operation_id=?`; params.push(operation_id); }
   if (status)       { q += ` AND status=?`;       params.push(status); }
   q += ` ORDER BY id DESC`;

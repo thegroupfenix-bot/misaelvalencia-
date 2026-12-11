@@ -6010,3 +6010,46 @@ después**, y ya conté el precio: en una tabla sin restricciones el valor
 inventado se guarda.
 
 **3.984 pruebas, 0 fallas** en las tres zonas.
+
+---
+
+## GOS-242 · Barrido de aislamiento: tres listas más, y una prueba inmune a mi defecto
+
+Las doce tablas que quedaban tienen todas la misma forma: una lista que devuelve
+filas y un `WHERE 1=1`. Medirlas de una en una habría costado doce ciclos para
+encontrar **el mismo defecto doce veces**, así que esta prueba las ejerce juntas.
+
+**Tres leían de más, y las tres se cerraron:**
+
+- **La evidencia visual.** Son las **fotos** de una operación —lo que se ve en el
+  patio, en el buque y en la bodega— con el enlace al archivo.
+- **Los conteos de inventario.** Cuánto contó la otra empresa y **cuánto le
+  faltó**.
+- **La lista de operaciones logísticas.** La guarda por número se cerró en
+  GOS-237; la lista se había quedado.
+
+### La prueba se defiende de mi propio defecto recurrente
+
+En esta sesión escribí nombres de columna de memoria **nueve veces**. Así que la
+siembra de este barrido **no lleva ningún nombre escrito a mano**: lee las
+columnas obligatorias con `PRAGMA table_info` y las rellena según su tipo.
+
+No es comodidad. Una siembra con un nombre inventado falla con error de SQL —y la
+prueba no mide nada— o, peor, pasa midiendo otra cosa. Derivarla del esquema la
+vuelve **inmune al error que yo repito**, y el archivo trae un resguardo que falla
+si alguien la reemplaza por INSERT escritos a mano.
+
+### Y el resguardo casi se acusa a sí mismo
+
+La comprobación que prohíbe los INSERT escritos a mano **se marcó a sí misma**: su
+propio patrón contiene el texto que busca. Es el tercer caso en este repositorio
+—ya hubo dos detectoras que señalaban su propia documentación—, y una detectora
+que señala su explicación **enseña a ignorarla**. El patrón va partido en dos para
+que eso no pueda pasar.
+
+**Medición en las dos direcciones:** anulé el filtro de la evidencia y su
+afirmación se puso roja; y el barrido incluye la mitad contraria —cada empresa
+sigue viendo sus propias filas—, porque la forma más fácil de pasar las tres es
+devolver la lista vacía siempre.
+
+**3.989 pruebas, 0 fallas** en las tres zonas.
