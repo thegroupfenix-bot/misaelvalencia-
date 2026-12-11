@@ -6824,3 +6824,58 @@ usa; el comentario queda escrito al lado para que la próxima vez lo lea antes d
 intentarlo.
 
 **4.091 pruebas, 0 fallas** en las tres zonas (eran 4.085).
+
+## GOS-255 · ¿Qué guarda está sostenida solo por el código?
+
+GOS-254 dejó una pregunta incómoda: el defecto más grande que cerró el ciclo 47
+—el visor de la bitácora que entregaba el rastro de las otras empresas— **no
+tenía ninguna prueba que lo defendiera**. Lo descubrí saboteándolo. Si eso pasó
+con ése, podía estar pasando con otros.
+
+**El método es el único que responde la pregunta:** romper cada guarda a
+propósito y ver si la suite se queja. Una suite verde no dice que lo cerrado
+siga cerrado; dice que las pruebas que existen pasan.
+
+### Lo medido
+
+Trece guardas de las que cuestan plata, un documento legal o la frontera entre
+empresas: importe negativo en una factura, nota crédito que excede lo facturado,
+neto mayor que el bruto, oxígeno fuera de rango firmando un permiso, porcentaje
+de anticipo que contradice al valor, doble clic que gasta dos consecutivos,
+escritura en expediente cerrado, partida doble descuadrada, período cerrado en el
+asiento y en la reversión, el visor y la exportación de la bitácora, y el viaje
+sobre el fletamento ajeno.
+
+**Resultado: once defendidas, dos sin prueba.** La del visor de la bitácora se
+cubrió en GOS-254. La segunda apareció en este ciclo:
+
+> **La reversión de un comprobante podía fecharse en un mes CERRADO y nada en
+> la suite lo notaba.**
+
+El cierre de período existe para que un mes ya declarado no se toque, y una
+reversión es una escritura: si entra en el mes cerrado, cambia cifras que se
+declararon y el libro deja de cuadrar con lo que se pagó. El asiento nuevo en
+mes cerrado **sí** tenía prueba; la reversión es el mismo período con otra
+puerta, y esa puerta no estaba vigilada.
+
+`tests/libro-contable.test.js` lo cubre ahora, y afirma además que el rechazo
+**no deja el original marcado como reversado**: una marca puesta por un intento
+rechazado haría creer que la reversión existe, y el comprobante ya no se podría
+corregir en el mes abierto.
+
+### Y el método queda como herramienta, no como anécdota
+
+`backend/herramientas/guardas-sin-prueba.js` con el catálogo de las doce
+guardas. Se corre con `node herramientas/guardas-sin-prueba.js` y termina en
+error si alguna quedó sin prueba, así que sirve para el día que haya integración
+continua.
+
+**Las tres seguridades, porque edita el código fuente:** se niega a correr con
+el árbol de git sucio; restaura con `git checkout --` después de cada caso y
+vuelve a comprobar que quedó limpio; y si la sustitución no aparece exactamente
+una vez, **salta el caso en vez de adivinar** — un sabotaje que no se aplica y
+se reporta como «defendido» sería peor que no medir.
+
+Lo que **no** entra al catálogo: validaciones de formulario. Cada caso cuesta
+una corrida completa de la suite, así que el catálogo tiene que poder correrse
+entero.

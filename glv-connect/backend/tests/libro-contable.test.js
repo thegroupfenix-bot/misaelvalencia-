@@ -272,6 +272,59 @@ test("reabrir exige motivo escrito, y queda con autor", () => {
   assert.ok(p.reopened_by, "y con autor: alguien tendrá que explicarlo");
 });
 
+// ─── GOS-255 · LA REVERSIÓN TAMPOCO ENTRA A UN MES CERRADO ──────────────────
+//
+// ESTA PRUEBA EXISTE PORQUE UN BARRIDO LA ENCONTRÓ FALTANDO, no porque el
+// código estuviera mal.
+//
+// El método: sabotear cada guarda ya cerrada y mirar si la suite se pone roja.
+// Lo que no se pone rojo está sostenido solo por el código. De las trece
+// guardas que medí, doce estaban defendidas. Dos no: el visor de la bitácora
+// (GOS-254) y ésta.
+//
+// Lo que la guarda impide: poner la REVERSIÓN de un comprobante en un mes
+// cerrado. El cierre de período existe para que un mes ya declarado no se
+// toque, y una reversión es una escritura: si entra en el mes cerrado, cambia
+// cifras que se declararon y el libro deja de cuadrar con lo que se pagó.
+//
+// El asiento nuevo en mes cerrado SÍ tenía prueba —la de arriba—. La reversión
+// no, y es el mismo período con otra puerta.
+
+test("la reversión no se puede fechar en un mes CERRADO", () => {
+  // Se cierra el mes pasado, se crea y contabiliza algo en el mes abierto, y se
+  // intenta reversarlo CON FECHA del mes cerrado.
+  const cerrado = con.cerrarPeriodo(MES_PASADO, A);
+  // Puede venir ya cerrado por otra prueba del archivo: lo que importa es el
+  // estado, no quién lo cerró.
+  const p = db.prepare(`SELECT status FROM acc_periods
+    WHERE organization_id = ? AND year = ? AND month = ?`)
+    .get(ORG_A, MES_PASADO.year, MES_PASADO.month);
+  assert.ok(cerrado.ok || p?.status === "CERRADO",
+    `el mes pasado no quedó cerrado: ${JSON.stringify(cerrado)}`);
+
+  const v = con.crearComprobante({
+    voucher_date: HOY, description: "Asiento del mes abierto",
+    lines: [{ account_code: "1105", debit: "90000" }, { account_code: "4135", credit: "90000" }],
+    post: true,
+  }, A);
+  assert.ok(v.ok, JSON.stringify(v));
+
+  const r = con.reversar(v.id,
+    { reason: "Corrección que alguien quiere meter en el mes ya declarado",
+      voucher_date: DIA_PASADO }, A);
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.equal(r.error, "PERIODO_CERRADO");
+
+  // Y el original NO quedó marcado como reversado: un rechazo que igual deja
+  // la marca haría creer que la reversión existe y ya no se podría volver a
+  // intentar en el mes correcto.
+  const orig = con.comprobante(v.id, A);
+  assert.equal(orig.comprobante.status, "CONTABILIZADO");
+  assert.equal(orig.comprobante.reversed_by ?? null, null,
+    "el rechazo marcó el original como reversado: la reversión no existe y el " +
+    "comprobante ya no se puede corregir en el mes abierto");
+});
+
 // ─── Regla 4 · lo contabilizado se reversa ──────────────────────────────────
 
 test("un comprobante contabilizado no se anula: se reversa, y las dos puntas quedan", () => {
