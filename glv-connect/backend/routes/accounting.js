@@ -31,6 +31,47 @@ router.get("/voucher-origins", requirePerm(M, "VER"), guard((_req, res) => {
   res.json({ ok: true, origins: con.ORIGENES_DE_ASIENTO });
 }));
 
+// ─── GOS-266 · Las reglas de contabilización ────────────────────────────────
+//
+// Nada en la aplicación creaba un comprobante: el libro existía y había que
+// teclearlo aparte. Acá se configura a qué cuenta va cada parte de cada
+// documento —lo decide el contador, no el sistema— y el motor las aplica.
+//
+// VER para leerlas; APROBAR para cambiarlas, porque una regla decide a qué
+// cuenta entra la plata de todas las facturas siguientes: es una decisión de
+// más peso que teclear un asiento, y el sistema de funciones separa crear de
+// aprobar justamente para esto.
+router.get("/posting-rules", requirePerm(M, "VER"), guard((req, res) => {
+  send(res, con.reglasDeContabilizacion(req.user?.id, {
+    sourceKind: req.query.source_kind || null,
+    incluirInactivas: req.query.inactivas === "1" }));
+}));
+
+router.get("/posting-roles", requirePerm(M, "VER"), guard((_req, res) => {
+  res.json({ ok: true, roles: con.PAPELES_DE_LINEA,
+             origins: con.ORIGENES_DE_ASIENTO.filter(o => o !== "MANUAL") });
+}));
+
+router.post("/posting-rules", requirePerm(M, "APROBAR"), guard((req, res) => {
+  const r = con.guardarRegla(req.body, req.user?.id);
+  if (r.ok) audit(req, r.reemplazada ? "REGLA_CONTABLE_REEMPLAZADA"
+                                     : "REGLA_CONTABLE_CREADA",
+                  "acc_posting_rules", r.id,
+                  { documento: r.source_kind, papel: r.line_role,
+                    cuenta: r.account_code, lado: r.side });
+  send(res, r);
+}));
+
+// Contabilizar un documento aplicando las reglas. Es también el camino para
+// reintentar cuando la primera vez faltaba una regla: el rechazo dice cuál
+// falta, alguien la configura, y se vuelve a pedir.
+router.post("/post-document", requirePerm(M, "CREAR"), guard((req, res) => {
+  const r = con.asentarDocumento(req.body, req.user?.id);
+  if (r.ok) audit(req, "DOCUMENTO_CONTABILIZADO", "acc_vouchers", r.id,
+                  { documento: req.body?.source_kind, numero: req.body?.source_id });
+  send(res, r);
+}));
+
 router.get("/accounts", requirePerm(M, "VER"), guard((req, res) => {
   send(res, con.cuentas(req.user?.id, {
     soloImputables: req.query.imputables === "1",

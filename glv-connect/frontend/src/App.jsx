@@ -2002,47 +2002,30 @@ function ClientDetailModal({ client, user, onClose, onSaved, onDeleted, showNoti
           </div>
           <div>
             <label style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>NIT / Tax ID</label>
+            {/* GOS-266 · ACÁ ESTABA PEGADO EL BLOQUE DE NIT DUPLICADO DE
+                `CreateClientModal`, SIN SU ESTADO.
+
+                Referenciaba `yaExiste`, `avisoNit`, `buscandoNit` y
+                `buscarPorNit`, que se declaran en ESE otro componente y no en
+                este. Un identificador no declarado lanza al renderizar, así
+                que este modal no se podía pintar: pantalla en blanco. Hoy no
+                se nota porque el componente no está montado en ninguna parte
+                —está declarado y nadie lo usa— pero era una trampa puesta para
+                quien lo conectara.
+
+                Y el bloque TAMPOCO CORRESPONDE acá. Este es el expediente de
+                un cliente que YA existe: buscar «¿este NIT ya está
+                registrado?» lo encontraría a él mismo y avisaría, en cada
+                apertura, que el cliente duplica al cliente.
+
+                Lo que sí protege el caso real —editar el NIT y ponerle el de
+                OTRO cliente— es el servidor, que lo rechaza nombrando el
+                expediente que ya lo tiene (respuesta C5 del dueño). */}
             <input value={form.tax_id}
-              onChange={e => { set("tax_id", e.target.value); setYaExiste(null); setAvisoNit(""); }}
-              onBlur={buscarPorNit}
+              onChange={e => set("tax_id", e.target.value)}
               placeholder="Identificación fiscal" style={inputSt} />
-            {buscandoNit && <div style={{ fontSize: 11, color: "var(--color-text-secondary)", marginTop: 4 }}>buscando…</div>}
           </div>
 
-          {/* El expediente que YA existe con ese NIT. Va en la rejilla completa
-              y antes del botón, porque es la respuesta a lo que la persona
-              venía a hacer: encontrar a su cliente, no crear otro. */}
-          {yaExiste && (
-            <div style={{ gridColumn: "1 / -1", background: "#fffbeb",
-                          border: "1px solid #fcd34d", borderRadius: 8,
-                          padding: "12px 14px", fontSize: 13 }}>
-              <strong style={{ display: "block", marginBottom: 4, color: "#92400e" }}>
-                Ese NIT ya está registrado
-              </strong>
-              <div style={{ color: "#78350f" }}>
-                <strong>{yaExiste.name}</strong>
-                {yaExiste.company ? ` · ${yaExiste.company}` : ""}
-                {" · código "}
-                <strong>{yaExiste.glv_code_permanent || yaExiste.glv_code || yaExiste.id}</strong>
-                {yaExiste.kyc_status ? ` · KYC ${yaExiste.kyc_status}` : ""}
-              </div>
-              <div style={{ marginTop: 6, color: "#78350f", fontSize: 12 }}>
-                Es el mismo contribuyente. Use ese expediente en vez de abrir
-                otro: dos expedientes parten la cartera y el historial en dos, y
-                el KYC se acaba haciendo sobre uno de los dos. Si de verdad son
-                dos entidades distintas, revise el NIT.
-              </div>
-            </div>
-          )}
-
-          {avisoNit && !yaExiste && (
-            <div style={{ gridColumn: "1 / -1", background: "#f8fafc",
-                          border: "1px solid var(--color-border-secondary)",
-                          borderRadius: 8, padding: "10px 13px", fontSize: 12,
-                          color: "var(--color-text-secondary)" }}>
-              {avisoNit}
-            </div>
-          )}
 
           <div style={{ gridColumn: "1 / -1" }}>
             <label style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>Notas</label>

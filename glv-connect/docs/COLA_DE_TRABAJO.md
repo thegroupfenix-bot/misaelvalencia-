@@ -7029,6 +7029,122 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-266 · El libro contable ya se puede alimentar, y un detector de pantallas en blanco
+
+### Lo que construí, y lo que deliberadamente NO
+
+GOS-265 dejó medido que **nada en la aplicación creaba un comprobante**: el
+libro existía y había que teclearlo aparte. La pieza que faltaba y que sí se
+puede construir sin asumir reglas de negocio es la **tabla de reglas de
+contabilización**: qué cuenta y qué lado mueve cada parte de cada documento.
+
+**Lo que el motor no hace es la mitad que importa.** No decide a qué cuenta va
+nada. Cuando falta una regla **se niega y dice cuál falta**: nunca adivina una
+cuenta, nunca usa una «cuenta por defecto», nunca deja el asiento a medias. Una
+cuenta equivocada produce un balance que **parece** correcto y está mal, y nadie
+va a ir a revisarlo. Una «cuenta por defecto» habría hecho pasar todas las
+pruebas del archivo menos la primera, y habría sido el defecto más caro de la
+sesión.
+
+Tres decisiones que conviene tener escritas:
+
+- La **justificación es obligatoria**. Es lo que se le responde a un revisor que
+  pregunta por qué el flete de exportación va a esa cuenta: una regla sin motivo
+  escrito es una cuenta que nadie puede defender seis meses después.
+- La cuenta tiene que ser **imputable**. Una regla que apunta a una cuenta de
+  agrupación produce asientos que el libro mayor no puede presentar, y el error
+  aparecería al contabilizar la primera factura del mes en vez de al configurar.
+- Si las reglas no cuadran, se dice **como problema de configuración**, con la
+  diferencia en cifras. No es un error del documento: decirlo así manda a
+  revisar las reglas en vez de la factura.
+
+Y el motor **delega en `crearComprobante`**, que ya valida la partida doble, el
+período cerrado y —desde GOS-265— que un documento no se contabilice dos veces.
+Un segundo camino de escritura sería un segundo sitio donde esas tres reglas se
+desincronizan.
+
+### El detector de pantallas en blanco, y los tres defectos que encontró
+
+`vite build` compila una pantalla que referencia una variable que no existe
+**sin decir una palabra**: el JSX es válido y el fallo aparece al renderizar.
+Cometí ese error **dos ciclos seguidos** —un estilo que no estaba definido en
+GOS-265 y una función que me inventé en este— y el build no vio ninguno. El
+dueño pidió dos veces que no hubiera pantallas en blanco, así que puse el
+detector: `eslint.config.mjs` con **una sola regla**, `no-undef`, y una prueba
+que la corre y que **se mide saboteando una pantalla** con un identificador
+inventado.
+
+Al ponerlo aparecieron dos que no eran míos:
+
+**El bloque de NIT duplicado —su respuesta C5— estaba pegado en
+`ClientDetailModal` sin el estado que necesita.** `yaExiste`, `avisoNit`,
+`buscandoNit` y `buscarPorNit` se declaran en `CreateClientModal`, no ahí. Un
+identificador no declarado lanza al renderizar, así que ese modal **no se podía
+pintar**. Hoy no se nota porque el componente está declarado y nadie lo monta:
+era una trampa puesta para quien lo conectara. Y **tampoco corresponde ahí**: en
+el expediente de un cliente que ya existe, buscar «¿este NIT ya está
+registrado?» lo encontraría a él mismo y avisaría, en cada apertura, que el
+cliente duplica al cliente. Lo que protege el caso real —editar el NIT y ponerle
+el de otro cliente— es el servidor, que lo rechaza nombrando el expediente que
+ya lo tiene.
+
+**Dos «chequeos» del monitor de salud que mentían.** Decían
+`const { x } = require ? {} : {}`, con las dos ramas del ternario **idénticas** y
+el valor sin usar. Y `require` no existe en un módulo de navegador, así que la
+referencia lanzaba, el `try/catch` la atrapaba, y el monitor devolvía **para
+siempre** un aviso cuyo texto era «require is not defined». Dos avisos
+permanentes que mandan a buscar un defecto que no existe, en el panel que existe
+para decir si el sistema está sano. Ahora dicen UNKNOWN y «sin implementar»: un
+chequeo que miente es peor que uno que falta, porque el que falta no se cree.
+
+### Y uno que provoqué yo mismo, que el detector de campos sí vio
+
+Mi panel declaró `const cuentas = useDatos(...)`, y el panel de conciliación
+bancaria —en el mismo archivo— ya tenía un `const cuentas`. El detector de
+campos de pantalla empareja variable con ruta **con un mapa por archivo**, así
+que mi declaración posterior se lo pisó y **la tabla del banco dejó de estar
+vigilada**. Lo dijo al cambiar su lista de saltos, que para eso es una lista de
+nombres y no un número. Renombrado, con el motivo escrito al lado.
+
+### Medición
+
+| Sabotaje | Rojo |
+|---|---|
+| una «cuenta por defecto» en vez de negarse | «sin reglas no contabiliza» **y** el aislamiento |
+| el motor no dice cuáles faltan | «dice cuáles faltan» |
+| el descuadre se reporta como error del documento | «lo dice como configuración» |
+| la justificación deja de ser obligatoria | «exige motivo escrito» |
+| se acepta una cuenta de agrupación | «exige cuenta imputable» |
+| las reglas dejan de ser por empresa | «no gobiernan a la otra» |
+| la pantalla lee un campo que el servicio no devuelve | «lee los nombres reales» |
+| un identificador inventado en una pantalla | el detector nuevo |
+
+**4.160 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
+### Mis defectos del ciclo, y uno es el mismo de ayer
+
+1. **`module.exports` en el medio del archivo, SEGUNDO CICLO SEGUIDO.** En
+   GOS-264 agregué entradas a un `module.exports` que estaba 300 líneas antes de
+   las constantes nuevas, el módulo reventó al cargarse, **escribí el comentario
+   explicándolo**, y lo volví a cometer al día siguiente en otro archivo.
+   `node --check` no lo ve: es sintaxis válida.
+2. **`aMenoresRef(...)`, una función que me inventé.** El build no la ve y
+   revienta al renderizar. Es la que motivó el detector.
+3. **Un sabotaje que no saboteó nada.** Mi medición de la justificación
+   obligatoria salió verde, y no porque la prueba fuera mala: el ancla aparecía
+   **tres veces** en el archivo y mi reemplazo tocó la de otra función. Lo vi
+   porque un sabotaje sin rojo no se acepta como «está bien medido». Repetido
+   contra el sitio correcto, dio su rojo.
+4. **Un detector que leyó mi propio comentario**, tercera vez en la sesión: el
+   comentario que explica por qué quité el `require` cita el `require`. Obliga a
+   borrar la explicación para que pase, y la explicación es lo que impide que
+   vuelva.
+5. **`ambiguous column name: active`**, porque la consulta de reglas une con el
+   catálogo de cuentas, que también tiene `active`. SQLite lo rechaza al
+   ejecutar, no al preparar, así que solo se ve al llamar.
+
+---
+
 ## GOS-265 · Un documento se contabilizaba dos veces, y el libro no lo impedía
 
 ### Lo que medí antes de elegir el trabajo

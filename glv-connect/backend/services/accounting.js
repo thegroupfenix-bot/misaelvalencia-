@@ -737,8 +737,271 @@ function balanceDePrueba(userId, { from = null, to = null } = {}) {
       `sistema y hay que reportarlo, no corregirlo a mano.` };
 }
 
+// GOS-266 · `module.exports` vive AL FINAL del archivo.
+//
+// SEGUNDO CICLO SEGUIDO con este error. En GOS-264 agregué entradas a un
+// `module.exports` que estaba en el medio del archivo y el módulo reventó al
+// cargarse, porque las constantes nuevas se declaran después. Escribí el
+// comentario explicándolo en `animalHealth.js` y lo volví a cometer acá al día
+// siguiente. `node --check` no lo ve: es sintaxis válida.
+
+// ═══ GOS-266 · EL MOTOR QUE APLICA REGLAS QUE NO AUTORIZA ═══════════════════
+//
+// EL HUECO, MEDIDO EN GOS-265
+//
+// Nada en la aplicación creaba un comprobante: las únicas llamadas a
+// `crearComprobante` estaban en las pruebas y en la ruta. La factura que GOS
+// emite no producía su asiento, ni la nómina, ni la caja menor. El libro
+// existía, cuadraba la partida doble y cerraba períodos — y había que
+// teclearlo aparte, o sea dos trabajos de digitación que van a discrepar.
+//
+// LO QUE ESTE MOTOR NO HACE, Y ES LA MITAD QUE IMPORTA
+//
+// No decide qué cuenta mueve cada documento. Eso lo decide el contador —es la
+// pregunta P29— y el sistema no lo puede inventar: una cuenta equivocada
+// produce un balance que PARECE correcto y está mal, que es el peor resultado
+// posible, porque nadie va a ir a revisarlo.
+//
+// Así que el motor aplica las reglas que alguien configuró, y cuando falta una
+// SE NIEGA Y DICE CUÁL FALTA. Nunca adivina una cuenta, nunca usa una «cuenta
+// por defecto», nunca deja el asiento a medias. Es el mismo patrón que el
+// dueño pidió para los requisitos sanitarios en P2: la lista la llena quien
+// sabe, y el sistema la aplica.
+
+// Los papeles que puede tener una línea de un documento. Lista cerrada, y es
+// ESTRUCTURAL, no contable: son las partes que los documentos de GOS ya
+// calculan —subtotal, impuesto, retención, total— no un criterio de a qué
+// cuenta va cada una, que es lo que decide el contador.
+//
+// Cerrada porque con texto libre un papel mal escrito no encuentra su regla y
+// el motor diría «falta configurar RETENCIN_FUENTE», que manda a buscar un
+// error de configuración donde hay un error de tecleo.
+const PAPELES_DE_LINEA = [
+  "SUBTOTAL",            // la base, antes de impuestos
+  "IVA",
+  "IMPUESTO_CONSUMO",
+  "RETENCION_FUENTE",
+  "RETENCION_IVA",
+  "RETENCION_ICA",
+  "DESCUENTO",
+  "ANTICIPO_APLICADO",   // el anticipo del cliente que se abona (respuesta C1)
+  "TOTAL_POR_COBRAR",    // la contrapartida en una venta
+  "TOTAL_POR_PAGAR",     // la contrapartida en una compra
+  "GASTO",
+  "COSTO",
+  "BANCO",
+  "CAJA",
+  "DIFERENCIA_EN_CAMBIO",
+];
+
+/** Las reglas configuradas, opcionalmente de un solo tipo de documento. */
+function reglasDeContabilizacion(userId, { sourceKind = null, incluirInactivas = false } = {}) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+  const cond = [];
+  const params = [a.organizationId];
+  if (sourceKind) { cond.push("r.source_kind = ?"); params.push(String(sourceKind).toUpperCase()); }
+  // `r.active`, calificado: `acc_accounts` también tiene una columna `active`,
+  // y con el JOIN la condición sin prefijo es ambigua. SQLite lo rechaza en
+  // tiempo de consulta, no al preparar, así que solo se ve al llamar.
+  if (!incluirInactivas) cond.push("r.active = 1");
+  const extra = cond.length ? ` AND ${cond.join(" AND ")}` : "";
+  return { ok: true, rules: db.prepare(
+    `SELECT r.*, c.name AS account_name
+       FROM acc_posting_rules r
+       LEFT JOIN acc_accounts c
+         ON c.organization_id = r.organization_id AND c.code = r.account_code
+      WHERE r.organization_id = ?${extra}
+      ORDER BY r.source_kind, r.line_role`).all(...params) };
+}
+
+/** Configura —o reemplaza— la regla de un papel de un tipo de documento. */
+function guardarRegla(b = {}, userId = null) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+
+  const kind = String(b.source_kind ?? "").trim().toUpperCase();
+  if (!ORIGENES_DE_ASIENTO.includes(kind) || kind === "MANUAL") {
+    return { ok: false, error: "ORIGEN_INVALIDO", raw: String(b.source_kind ?? ""),
+      valid: ORIGENES_DE_ASIENTO.filter(o => o !== "MANUAL"),
+      detail: "La regla es para un tipo de documento del sistema. MANUAL no " +
+              "lleva reglas: es el asiento que alguien teclea a mano." };
+  }
+
+  const papel = String(b.line_role ?? "").trim().toUpperCase();
+  if (!PAPELES_DE_LINEA.includes(papel)) {
+    return { ok: false, error: "PAPEL_INVALIDO", raw: String(b.line_role ?? ""),
+      valid: PAPELES_DE_LINEA,
+      detail: "El papel de la línea va de la lista. Con texto libre, un papel " +
+              "mal escrito no encuentra su regla y el motor reportaría que " +
+              "falta configurar algo que sí está configurado." };
+  }
+
+  const lado = String(b.side ?? "").trim().toUpperCase();
+  if (lado !== "DEBITO" && lado !== "CREDITO") {
+    return { ok: false, error: "LADO_INVALIDO", raw: String(b.side ?? ""),
+      detail: "El lado es DEBITO o CREDITO. Es la mitad de la regla: la misma " +
+              "cuenta al lado contrario invierte el asiento." };
+  }
+
+  const motivo = String(b.justification ?? "").trim();
+  if (motivo.length < 10) {
+    return { ok: false, error: "JUSTIFICACION_REQUERIDA",
+      detail: "Escriba por qué esta parte del documento va a esa cuenta. Es lo " +
+              "que se le responde a un revisor, y una regla sin motivo escrito " +
+              "es una cuenta que nadie puede defender seis meses después." };
+  }
+
+  // La cuenta tiene que EXISTIR, ser de esta empresa y ser IMPUTABLE. Una
+  // regla que apunta a una cuenta de agrupación produce asientos que el libro
+  // mayor no puede presentar, y el error aparecería al contabilizar la primera
+  // factura del mes en vez de al configurar.
+  const codigo = String(b.account_code ?? "").trim();
+  const cuenta = db.prepare(
+    `SELECT code, name, postable, active FROM acc_accounts
+      WHERE organization_id = ? AND code = ?`).get(a.organizationId, codigo);
+  if (!cuenta) {
+    return { ok: false, error: "CUENTA_NO_EXISTE", raw: codigo,
+      detail: `La cuenta ${codigo} no está en el catálogo de esta empresa. ` +
+              `Créela antes de apuntarle una regla.` };
+  }
+  if (!cuenta.postable) {
+    return { ok: false, error: "CUENTA_NO_IMPUTABLE", raw: codigo,
+      detail: `${codigo} ${cuenta.name} es una cuenta de agrupación: no recibe ` +
+              `movimientos. Apunte la regla a una cuenta imputable, o el error ` +
+              `aparecería al contabilizar y no al configurar.` };
+  }
+  if (cuenta.active === 0) {
+    return { ok: false, error: "CUENTA_INACTIVA", raw: codigo,
+      detail: `${codigo} ${cuenta.name} está inactiva.` };
+  }
+
+  const activa = b.active === undefined ? 1 : (b.active ? 1 : 0);
+  const ya = db.prepare(
+    `SELECT id FROM acc_posting_rules
+      WHERE organization_id = ? AND source_kind = ? AND line_role = ?`)
+    .get(a.organizationId, kind, papel);
+
+  if (ya) {
+    db.prepare(`UPDATE acc_posting_rules
+        SET account_code = ?, side = ?, active = ?, justification = ?,
+            updated_by = ?, updated_at = datetime('now')
+      WHERE id = ? AND organization_id = ?`)
+      .run(codigo, lado, activa, motivo, userId, ya.id, a.organizationId);
+    return { ok: true, id: ya.id, reemplazada: true,
+             source_kind: kind, line_role: papel, account_code: codigo, side: lado };
+  }
+
+  const info = db.prepare(`INSERT INTO acc_posting_rules
+      (organization_id, source_kind, line_role, account_code, side, active,
+       justification, created_by)
+    VALUES (?,?,?,?,?,?,?,?)`)
+    .run(a.organizationId, kind, papel, codigo, lado, activa, motivo, userId);
+  return { ok: true, id: info.lastInsertRowid, reemplazada: false,
+           source_kind: kind, line_role: papel, account_code: codigo, side: lado };
+}
+
+/**
+ * Convierte un documento en comprobante aplicando las reglas configuradas.
+ *
+ * `importes` es `{ PAPEL: importe_en_unidades_menores }`. Los papeles en cero
+ * se omiten: una factura sin IVA no necesita regla de IVA.
+ */
+function asentarDocumento(b = {}, userId = null) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+
+  const kind = String(b.source_kind ?? "").trim().toUpperCase();
+  if (!ORIGENES_DE_ASIENTO.includes(kind) || kind === "MANUAL") {
+    return { ok: false, error: "ORIGEN_INVALIDO", raw: String(b.source_kind ?? ""),
+      valid: ORIGENES_DE_ASIENTO.filter(o => o !== "MANUAL") };
+  }
+  const docId = Number(b.source_id);
+  if (!Number.isInteger(docId) || docId <= 0) {
+    return { ok: false, error: "ORIGEN_SIN_DOCUMENTO",
+      detail: "Hay que decir de qué documento sale el asiento, o no se puede " +
+              "rastrear ni impedir que se contabilice dos veces." };
+  }
+
+  const importes = b.importes && typeof b.importes === "object" ? b.importes : {};
+  const papeles = Object.keys(importes)
+    .map(k => String(k).trim().toUpperCase())
+    .filter(k => Number(importes[k] ?? importes[k.toLowerCase()]) !== 0);
+
+  if (papeles.length === 0) {
+    return { ok: false, error: "DOCUMENTO_SIN_IMPORTES",
+      detail: "El documento no trae ninguna cifra distinta de cero: no hay " +
+              "asiento que hacer." };
+  }
+
+  const desconocidos = papeles.filter(p => !PAPELES_DE_LINEA.includes(p));
+  if (desconocidos.length) {
+    return { ok: false, error: "PAPEL_INVALIDO", raw: desconocidos,
+      valid: PAPELES_DE_LINEA,
+      detail: `El documento trae papeles que el sistema no reconoce: ` +
+              `${desconocidos.join(", ")}.` };
+  }
+
+  // ─── LA NEGATIVA, QUE ES EL VALOR DE TODO ESTO ───────────────────────────
+  //
+  // Si falta la regla de un papel, el asiento NO se hace y se dice cuál falta.
+  // La alternativa —usar una cuenta por defecto, o dejar la línea fuera— da un
+  // balance que parece correcto y está mal, y nadie va a ir a revisarlo.
+  const reglas = new Map(
+    db.prepare(`SELECT line_role, account_code, side FROM acc_posting_rules
+         WHERE organization_id = ? AND source_kind = ? AND active = 1`)
+      .all(a.organizationId, kind).map(r => [r.line_role, r]));
+
+  const faltan = papeles.filter(p => !reglas.has(p));
+  if (faltan.length) {
+    return { ok: false, error: "FALTAN_REGLAS", source_kind: kind, faltan,
+      detail: `No se puede contabilizar: falta configurar a qué cuenta va ` +
+              `${faltan.join(", ")} en un documento de tipo ${kind}. El sistema ` +
+              `no elige la cuenta por su cuenta: una cuenta equivocada produce ` +
+              `un balance que parece correcto y está mal.` };
+  }
+
+  const lineas = papeles.map(p => {
+    const r = reglas.get(p);
+    const monto = Math.abs(Math.trunc(Number(importes[p] ?? importes[p.toLowerCase()])));
+    return {
+      account_code: r.account_code,
+      ...(r.side === "DEBITO" ? { debit_minor: monto } : { credit_minor: monto }),
+      notes: p,
+    };
+  });
+
+  const debe = lineas.reduce((s, l) => s + (l.debit_minor || 0), 0);
+  const haber = lineas.reduce((s, l) => s + (l.credit_minor || 0), 0);
+  if (debe !== haber) {
+    // Esto NO es un error de tecleo: es la configuración la que no cuadra, y
+    // decirlo así manda a revisar las reglas en vez del documento.
+    return { ok: false, error: "LAS_REGLAS_NO_CUADRAN",
+      source_kind: kind, debito_minor: debe, credito_minor: haber,
+      diferencia_minor: debe - haber,
+      detail: `Con las reglas configuradas para ${kind}, este documento da ` +
+              `${debe} al débito y ${haber} al crédito. No es un error del ` +
+              `documento: revise los lados de las reglas de ${kind}.` };
+  }
+
+  // Se delega en `crearComprobante`, que ya valida la partida doble, el
+  // período cerrado y —desde GOS-265— que el mismo documento no se contabilice
+  // dos veces. Un segundo camino de escritura sería un segundo sitio donde
+  // esas tres reglas se desincronizan.
+  return crearComprobante({
+    voucher_date: b.voucher_date,
+    description: b.description,
+    currency: b.currency,
+    voucher_type: b.voucher_type || "DIARIO",
+    source_kind: kind, source_id: docId,
+    lines: lineas,
+    post: b.post === true,
+  }, userId);
+}
+
 module.exports = {
-  CLASES_PUC, BASE_PUC, ORIGENES_DE_ASIENTO,
+  CLASES_PUC, BASE_PUC, ORIGENES_DE_ASIENTO, PAPELES_DE_LINEA,
+  reglasDeContabilizacion, guardarRegla, asentarDocumento,
   sembrarClases, cuentas, crearCuenta,
   periodos, cerrarPeriodo, reabrirPeriodo, periodoDe,
   revisarLineas, crearComprobante, contabilizar, reversar, anularBorrador,

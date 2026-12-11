@@ -1101,12 +1101,271 @@ function ClaseBloque({ clase }) {
 
 // ─── El panel ───────────────────────────────────────────────────────────────
 
+// ─── GOS-266 · Las reglas de contabilización ────────────────────────────────
+//
+// Nada en la aplicación creaba un comprobante: el libro existía y había que
+// teclearlo aparte, o sea dos trabajos de digitación que van a discrepar.
+//
+// LO QUE ESTA PANTALLA NO HACE: no propone ninguna cuenta. A qué cuenta va
+// cada parte de cada documento lo decide el contador —es la pregunta P29— y
+// una cuenta sugerida por el sistema se acepta sin pensarla. Si falta una
+// regla, el motor se NIEGA a contabilizar y dice cuál falta; acá se ve qué
+// está configurado y qué no.
+function Reglas() {
+  const cat = useDatos("/accounting/posting-roles");
+  // GOS-266 · SE LLAMA `cuentasImputables` Y NO `cuentas` A PROPÓSITO.
+  //
+  // El detector de campos de pantalla empareja `const X = useDatos(ruta)` con
+  // la tabla que lee X, y lleva ese mapa POR ARCHIVO. El panel de conciliación
+  // bancaria, en este mismo archivo, ya tenía un `const cuentas`, así que mi
+  // declaración posterior se lo pisó y SU TABLA DEJÓ DE ESTAR VIGILADA. Lo
+  // dijo el detector al cambiar su lista de saltos, que para eso es una lista
+  // de nombres y no un número.
+  const cuentasImputables = useDatos("/accounting/accounts?imputables=1");
+  const reglas = useDatos("/accounting/posting-rules?inactivas=1");
+  const { obrando, correr, Aviso } = useAccion({ onHecho: () => reglas.recargar() });
+  const [f, setF] = useState({ source_kind: "", line_role: "", account_code: "",
+                               side: "", justification: "" });
+  const [doc, setDoc] = useState({ voucher_date: "", source_id: "",
+                                   description: "", importes: {} });
+
+  const listaCuentas = cuentasImputables.datos?.cuentas || [];
+  const filas = reglas.datos?.rules || [];
+  const completo = f.source_kind && f.line_role && f.account_code && f.side
+                   && f.justification.trim().length >= 10;
+  const docListo = doc.voucher_date && String(doc.source_id).trim()
+                   && doc.description.trim()
+                   && Object.values(doc.importes).some(v => String(v).trim() && aMenores(v));
+
+  // Los pesos que se teclean pasan a unidades menores enteras, que es como el
+  // servidor lleva todo el dinero: un centavo en coma flotante se pierde al
+  // sumar mil filas. La coma decimal se acepta porque así se escribe acá.
+  function aMenores(v) {
+    const t = String(v ?? "").replace(/\./g, "").replace(",", ".").trim();
+    if (!t) return 0;
+    const n = Number(t);
+    return Number.isFinite(n) ? Math.round(n * 100) : 0;
+  }
+
+  async function contabilizar() {
+    const importes = {};
+    for (const [rol, v] of Object.entries(doc.importes)) {
+      const m = aMenores(v);
+      if (m !== 0) importes[rol] = m;
+    }
+    const r = await correr(() => apiFetch("/accounting/post-document", {
+      method: "POST",
+      body: { source_kind: f.source_kind, source_id: doc.source_id,
+              voucher_date: doc.voucher_date, description: doc.description.trim(),
+              importes, post: true },
+    }), "Documento contabilizado.");
+    if (r?.ok) setDoc({ voucher_date: "", source_id: "", description: "", importes: {} });
+  }
+
+  async function guardar() {
+    await correr(() => apiFetch("/accounting/posting-rules", {
+      method: "POST", body: { ...f, justification: f.justification.trim() },
+    }), "Regla guardada.");
+    setF(x => ({ ...x, line_role: "", account_code: "", side: "", justification: "" }));
+  }
+
+  // Qué papeles del documento elegido ya tienen regla. Es lo que convierte
+  // esta pantalla en útil: el motor se niega por lo que falta, y acá se ve.
+  const yaConfigurados = new Set(
+    filas.filter(r => r.source_kind === f.source_kind && r.active)
+         .map(r => r.line_role));
+
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <Aviso />
+      <Card>
+        <strong style={{ display: "block", marginBottom: 6 }}>
+          A qué cuenta va cada parte de cada documento
+        </strong>
+        <p style={{ margin: "0 0 10px", fontSize: 12.5, color: "var(--muted)" }}>
+          El sistema aplica estas reglas y no elige ninguna cuenta por su
+          cuenta. Si falta una, se niega a contabilizar el documento y dice cuál
+          falta: una cuenta equivocada produce un balance que parece correcto y
+          está mal.
+        </p>
+
+        {cat.error && <Fallo error={cat.error} que="los catálogos"
+          onRecargar={cat.recargar} />}
+        {cuentasImputables.error && <Fallo error={cuentasImputables.error} que="las cuentas imputables"
+          onRecargar={cuentasImputables.recargar} />}
+
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+          <Field label="Tipo de documento">
+            <select style={inp} value={f.source_kind} disabled={obrando}
+              onChange={e => setF({ ...f, source_kind: e.target.value })}>
+              <option value="">— elija el documento —</option>
+              {(cat.datos?.origins || []).map(o => (
+                <option key={o} value={o}>{o.replace(/_/g, " ")}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Parte del documento"
+                 hint={f.source_kind
+                   ? `${yaConfigurados.size} de este documento ya tienen regla`
+                   : "Elija primero el tipo de documento"}>
+            <select style={inp} value={f.line_role} disabled={obrando || !f.source_kind}
+              onChange={e => setF({ ...f, line_role: e.target.value })}>
+              <option value="">— elija la parte —</option>
+              {(cat.datos?.roles || []).map(papel => (
+                <option key={papel} value={papel}>
+                  {papel.replace(/_/g, " ")}
+                  {yaConfigurados.has(papel) ? " · ya tiene regla" : ""}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Cuenta" hint="Solo cuentas imputables: las de agrupación no reciben movimientos.">
+            <select style={inp} value={f.account_code} disabled={obrando}
+              onChange={e => setF({ ...f, account_code: e.target.value })}>
+              <option value="">— elija la cuenta —</option>
+              {listaCuentas.map(c => (
+                <option key={c.code} value={c.code}>{c.code} · {c.name}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Lado" hint="La misma cuenta al lado contrario invierte el asiento.">
+            <select style={inp} value={f.side} disabled={obrando}
+              onChange={e => setF({ ...f, side: e.target.value })}>
+              <option value="">— elija el lado —</option>
+              <option value="DEBITO">DÉBITO</option>
+              <option value="CREDITO">CRÉDITO</option>
+            </select>
+          </Field>
+        </div>
+
+        <div style={{ marginTop: 8 }}>
+          <Field label="Por qué esta cuenta"
+                 hint="Es lo que se le responde a un revisor. Mínimo diez caracteres.">
+            <input style={inp} value={f.justification} disabled={obrando}
+              placeholder="Ingreso por servicios de fletamento de exportación"
+              onChange={e => setF({ ...f, justification: e.target.value })} />
+          </Field>
+        </div>
+
+        <div style={{ marginTop: 10, display: "flex", gap: 8, alignItems: "center" }}>
+          <Btn variant="primary" disabled={obrando || !completo} onClick={guardar}>
+            {yaConfigurados.has(f.line_role) ? "Reemplazar la regla" : "Guardar la regla"}
+          </Btn>
+          {!completo && (
+            <span style={{ fontSize: 12, color: "var(--muted)" }}>
+              Falta documento, parte, cuenta, lado y el motivo escrito.
+            </span>
+          )}
+          {yaConfigurados.has(f.line_role) && (
+            <span style={{ fontSize: 12, color: "var(--muted)" }}>
+              Esta parte ya tiene regla: guardar la reemplaza, no agrega una segunda.
+            </span>
+          )}
+        </div>
+      </Card>
+
+      {/* GOS-266 · CONTABILIZAR UN DOCUMENTO CON LAS REGLAS PUESTAS.
+
+          No es el formulario de comprobante en otra forma: ahí se teclean las
+          CUENTAS a mano, y acá se teclean las CIFRAS DEL DOCUMENTO y las
+          reglas eligen las cuentas. Es el camino para reintentar cuando la
+          primera vez faltaba una regla, y es lo que permite comprobar que las
+          reglas hacen lo que su autor cree antes de que un módulo las use
+          sobre cien facturas.
+
+          Solo se piden las partes que YA tienen regla para ese documento: una
+          casilla de una parte sin regla solo sirve para que el servidor la
+          rechace. */}
+      {f.source_kind && yaConfigurados.size > 0 && (
+        <Card>
+          <strong style={{ display: "block", marginBottom: 6 }}>
+            Contabilizar un documento de tipo {String(f.source_kind).replace(/_/g, " ")}
+          </strong>
+          <p style={{ margin: "0 0 10px", fontSize: 12.5, color: "var(--muted)" }}>
+            Se tecleán las cifras del documento; las cuentas las eligen las
+            reglas de arriba. El mismo documento no se puede contabilizar dos
+            veces.
+          </p>
+          <div style={{ display: "grid", gridTemplateColumns: "150px 1fr", gap: 8 }}>
+            <Field label="Fecha">
+              <input style={inp} type="date" value={doc.voucher_date} disabled={obrando}
+                onChange={e => setDoc({ ...doc, voucher_date: e.target.value })} />
+            </Field>
+            <Field label="Número del documento"
+                   hint="Sin el número no se puede rastrear ni impedir el doble conteo.">
+              <input style={inp} value={doc.source_id} placeholder="90265" disabled={obrando}
+                onChange={e => setDoc({ ...doc, source_id: e.target.value })} />
+            </Field>
+          </div>
+          <div style={{ marginTop: 8 }}>
+            <Field label="Descripción" hint="Lo que se lee seis meses después">
+              <input style={inp} value={doc.description} disabled={obrando}
+                placeholder="Factura de flete Cartagena–Argel"
+                onChange={e => setDoc({ ...doc, description: e.target.value })} />
+            </Field>
+          </div>
+          <div style={{ marginTop: 8, display: "grid",
+                        gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 8 }}>
+            {[...yaConfigurados].map(rol => (
+              <Field key={rol} label={rol.replace(/_/g, " ")}
+                     hint="En pesos. Vacío o cero: no se escribe esa línea.">
+                <input style={inp} value={doc.importes[rol] || ""} disabled={obrando}
+                  placeholder="0"
+                  onChange={e => setDoc({ ...doc,
+                    importes: { ...doc.importes, [rol]: e.target.value } })} />
+              </Field>
+            ))}
+          </div>
+          <div style={{ marginTop: 10, display: "flex", gap: 8, alignItems: "center" }}>
+            <Btn variant="primary" disabled={obrando || !docListo} onClick={contabilizar}>
+              Contabilizar el documento
+            </Btn>
+            {!docListo && (
+              <span style={{ fontSize: 12, color: "var(--muted)" }}>
+                Falta la fecha, el número, la descripción o alguna cifra.
+              </span>
+            )}
+          </div>
+        </Card>
+      )}
+
+      <Card>
+        <div style={{ display: "flex", justifyContent: "space-between",
+                      alignItems: "baseline", gap: 10 }}>
+          <strong>Reglas configuradas</strong>
+          <Chip>{filas.length}</Chip>
+        </div>
+        {reglas.error ? (
+          <Fallo error={reglas.error} que="las reglas" onRecargar={reglas.recargar} />
+        ) : filas.length === 0 ? (
+          <Empty icon="○" title="Sin reglas configuradas"
+            hint="Mientras no haya reglas, ningún documento se contabiliza solo y el sistema lo dice al intentarlo." />
+        ) : (
+          <Table head={["Documento", "Parte", "Cuenta", "Lado", "Por qué", "Activa"]}>
+            {filas.map(r => (
+              <tr key={r.id}>
+                <td>{String(r.source_kind).replace(/_/g, " ")}</td>
+                <td>{String(r.line_role).replace(/_/g, " ")}</td>
+                <td>{r.account_code}{r.account_name ? ` · ${r.account_name}` : ""}</td>
+                <td>{r.side}</td>
+                <td style={{ fontSize: 12.5, color: "var(--muted)" }}>{r.justification}</td>
+                <td>{r.active ? "sí" : "no"}</td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </Card>
+    </div>
+  );
+}
+
 const PESTANAS = [
   ["diario", "Comprobante de diario", Comprobantes],
   ["catalogo", "Catálogo de cuentas", Catalogo],
   ["balance", "Balance de prueba", Balance],
   ["estados", "Estados financieros", Estados],
   ["banco", "Conciliación bancaria", Conciliacion],
+  ["reglas", "Reglas de contabilización", Reglas],
   ["periodos", "Períodos", Periodos],
 ];
 

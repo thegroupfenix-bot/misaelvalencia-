@@ -141,6 +141,50 @@ module.exports = function accountingSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_acc_vou_stat  ON acc_vouchers(organization_id, status);
     CREATE INDEX IF NOT EXISTS idx_acc_lin_vou   ON acc_voucher_lines(voucher_id, line_no);
     CREATE INDEX IF NOT EXISTS idx_acc_lin_acc   ON acc_voucher_lines(account_code);
+
+    -- ─── GOS-266 · LAS REGLAS DE CONTABILIZACIÓN ───────────────────────────
+    --
+    -- EL HUECO QUE ESTA TABLA CIERRA, Y EL QUE NO
+    --
+    -- Nada en la aplicación creaba un comprobante: la factura que GOS emite no
+    -- producía su asiento, ni la nómina, ni la caja menor. El libro existía y
+    -- había que teclearlo aparte, o sea dos trabajos de digitación que van a
+    -- discrepar.
+    --
+    -- Lo que NO hace esta tabla es decidir qué cuenta mueve cada documento.
+    -- Eso lo decide el contador —es la pregunta P29— y el sistema no lo puede
+    -- inventar: una cuenta equivocada produce un balance que parece correcto y
+    -- está mal, que es el peor resultado posible.
+    --
+    -- Así que acá vive la regla que ALGUIEN CONFIGURÓ, y el motor la aplica.
+    -- Sin regla, el motor SE NIEGA y dice cuál falta. No adivina.
+    --
+    -- «justification» es NOT NULL a propósito: es lo que se le responde a un
+    -- revisor que pregunta por qué el flete de exportación va a esa cuenta y
+    -- no a otra. Una regla sin motivo escrito es una cuenta que nadie puede
+    -- defender seis meses después.
+    CREATE TABLE IF NOT EXISTS acc_posting_rules (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      organization_id INTEGER NOT NULL REFERENCES organizations(id),
+      source_kind     TEXT    NOT NULL,
+      line_role       TEXT    NOT NULL,
+      account_code    TEXT    NOT NULL,
+      side            TEXT    NOT NULL,
+      active          INTEGER NOT NULL DEFAULT 1,
+      justification   TEXT    NOT NULL,
+      created_by      INTEGER REFERENCES users(id),
+      created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+      updated_by      INTEGER REFERENCES users(id),
+      updated_at      TEXT,
+      -- Un papel de un documento mueve UNA cuenta. Dos reglas para el mismo
+      -- papel es la forma en que el asiento deja de ser reproducible: el mismo
+      -- documento daría asientos distintos según cuál regla se leyera primero.
+      UNIQUE(organization_id, source_kind, line_role),
+      CHECK(side IN ('DEBITO','CREDITO'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_acc_rule_src
+      ON acc_posting_rules(organization_id, source_kind, active);
   `);
 
   // ─── GOS-265 · UN DOCUMENTO SE CONTABILIZA UNA VEZ ────────────────────────
