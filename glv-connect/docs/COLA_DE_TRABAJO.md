@@ -4875,3 +4875,60 @@ rompió además la cuenta de parámetros, así que lo rehice limpio para que lo
 rojo midiera la fuga y no una excepción.
 
 **3.842 pruebas, 0 fallas.** Quedan **21 tablas** por repasar.
+
+---
+
+## GOS-221 · La bitácora del cliente: vigilancia del personal ajeno
+
+Siguiendo el repaso de las tablas con columna de empresa fuera del registro, la
+siguiente por lo que pesa era `audit_log`. Las rutas de `routes/audit.js` la
+acotan bien desde GOS-47. Pero `audit_log` se consulta **desde otro archivo**, y
+ahí había **dos** lecturas filtrando solo por cliente:
+
+- `GET /clients/:id/lifecycle-history` — 100 eventos con usuario, acción e **IP**.
+- `GET /clients/:id/kyc-data` — 50 más, igual.
+
+O sea: la empresa B leía **quién de la empresa A** archivó, reactivó o marcó como
+duplicado a un cliente, cuándo y **desde qué dirección**. No es un dato
+comercial: es vigilancia del personal de otra empresa, y sale de la tabla que
+existe precisamente para que nadie pueda negar lo que hizo.
+
+La columna ya estaba en la fila. Es **la regla escrita dos veces y arreglada una
+sola** —el defecto de GOS-220— pero ahora entre archivos en vez de entre
+funciones vecinas. Por eso el arreglo es **una función para las dos lecturas**,
+no la condición copiada: copiarla es como nació esto.
+
+La prueba falló 3 de 4; la cuarta afirma que el maestro de clientes **sí** se
+entrega, porque no tiene columna de empresa —hoy un cliente es del grupo— y si
+mañana se decide separarlo, esa afirmación es la que hay que cambiar, y entonces
+se verá que la decisión existió.
+
+### Lo que medí y decidí NO hacer
+
+`audit_log` **no entra al registro**. Al registrarla, la detectora marca **cinco
+consultas que están bien**: `routes/audit.js` arma el alcance en un ayudante y lo
+interpola, y la detectora lee el **texto** de la consulta, así que no puede ver
+un filtro que llega por variable. Registrarla dejaría cinco marcas falsas sobre
+código correcto, y una detectora con falsos positivos **se desactiva en una
+semana**. Queda la limitación escrita y la conducta defendida por pruebas.
+
+## GOS-222 · P1 · La baja de las seis tablas duplicadas
+
+El dueño autorizó. Se dieron de baja `delegations`, `user_roles`,
+`role_group_members`, `workflow_templates`, `workflow_steps` y `ct_connectors`:
+diseño anterior con reemplazo ya en producción —autoridad con vigencia, acceso
+por módulo, `authorization_steps`, cola de RNDC—.
+
+**La guarda, que es lo que vale.** Medí cero filas en la base de **esta sesión**,
+que es efímera y **no es el servidor del grupo**. Si allá alguna tiene filas, un
+DROP las borra sin preguntar y no hay vuelta atrás. Así que se da de baja **solo
+la que está vacía**, y la que tenga filas **sobrevive y lo grita en el arranque**.
+Lo autorizado fue dar de baja tablas en desuso, **no borrar datos**: son dos
+permisos distintos y el código los distingue.
+
+La función vive aparte (`db/bajaDeTablas.js`) con prueba propia, porque **una
+guarda sin prueba es una intención**. La prueba rehace una de las tablas con una
+fila adentro y comprueba que sobrevive; después la vacía y comprueba que sí se va
+—la guarda acota, no apaga—.
+
+**3.850 pruebas, 0 fallas.**

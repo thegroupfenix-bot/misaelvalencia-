@@ -9,6 +9,7 @@ const { ipDeLaPeticion, bitacora, organizacionPropia } = require("./_helpers");
 const { authenticate }         = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
+const tenant = require("../services/tenantScope");
 const r2      = require("../storage/r2");
 const { generateGlvCode }      = require("../utils/glvCode");
 // GOS-63 · Defecto 51: el NIT en una sola forma comparable.
@@ -377,6 +378,36 @@ router.get("/", verListaCli, (req, res) => {
 // es permiso.
 const verCli = requirePermOrLevel("clients", "VER", 65);
 
+// ─── GOS-221 · La bitácora del cliente no cruza de empresa ───────────────────
+//
+// Dos rutas de este archivo leían `audit_log` filtrando SOLO por cliente, y
+// entregan `username`, `action`, la IP y el nombre del actor: la empresa B leía
+// quién de la empresa A archivó, reactivó o marcó como duplicado a un cliente,
+// cuándo y desde qué dirección. No es un dato comercial: es vigilancia del
+// personal ajeno, y sale de la tabla que existe precisamente para que nadie
+// pueda negar lo que hizo.
+//
+// La columna de empresa YA estaba en la fila. `routes/audit.js` la acota desde
+// GOS-47; estas dos lecturas, que viven en otro archivo, no heredaron el
+// filtro. Es «la regla escrita dos veces y arreglada una sola», ahora entre
+// archivos en vez de entre funciones vecinas — así que acá va UNA función para
+// las dos, no la condición copiada, que es como nació el defecto.
+//
+// Las filas viejas (`organization_id` en NULL) quedan fuera, igual que en
+// `routes/audit.js` y por el mismo motivo escrito allá: no se pueden atribuir
+// hacia atrás sin inventar, y rellenar una bitácora adivinando es falsearla.
+//
+// Falla cerrado: un usuario cuya empresa no se resuelve está mal configurado,
+// no es un administrador del grupo.
+function filtroBitacora(req, alias = "") {
+  const a = tenant.scope(req.user);
+  if (!a.ok) return { ok: false, error: a.error, detail: a.detail };
+  const col = alias ? `${alias}.organization_id` : "organization_id";
+  return a.crossOrg
+    ? { ok: true, y: "", params: [] }
+    : { ok: true, y: ` AND ${col} = ?`, params: [a.organizationId] };
+}
+
 // ─── GOS-79 · El cliente que mira SU PROPIO expediente ──────────────────────
 //
 // EL DEFECTO: PODÍA SUBIR Y NO PODÍA VER
@@ -632,10 +663,15 @@ router.get("/:id/kyc-data", verCli, (req, res) => {
       FROM kyc_submissions WHERE mapped_to_id = ? ORDER BY submitted_at DESC
     `).all(req.params.id);
 
+    // GOS-221 · La misma fuga que la historia de ciclo de vida, en la pantalla
+    // de KYC: 50 eventos con usuario, acción e IP, sin filtro de empresa.
+    const fb = filtroBitacora(req);
+    if (!fb.ok) return res.status(403).json({ error: fb.error, detail: fb.detail });
     const auditEvents = db.prepare(`
       SELECT ts, username, action, ip
-      FROM audit_log WHERE client_id = ? ORDER BY ts DESC LIMIT 50
-    `).all(req.params.id);
+      FROM audit_log WHERE client_id = ?${fb.y}
+      ORDER BY ts DESC LIMIT 50
+    `).all(req.params.id, ...fb.params);
 
     const tasks = db.prepare(`
       SELECT t.id, t.title, t.status, t.priority, t.created_at, u.name AS assigned_name
@@ -1236,13 +1272,16 @@ router.get("/:id/lifecycle-history", verCli, (req, res) => {
     ).get(req.params.id);
     if (!client) return res.status(404).json({ error: "Cliente no encontrado" });
 
+    const fb = filtroBitacora(req, "al");
+    if (!fb.ok) return res.status(403).json({ error: fb.error, detail: fb.detail });
+
     const history = db.prepare(`
       SELECT al.ts, al.username, al.action, al.ip, u.name AS actor_name
       FROM audit_log al
       LEFT JOIN users u ON u.username = al.username
-      WHERE al.client_id = ? AND al.action LIKE 'LIFECYCLE_%'
+      WHERE al.client_id = ? AND al.action LIKE 'LIFECYCLE_%'${fb.y}
       ORDER BY al.ts DESC LIMIT 100
-    `).all(req.params.id);
+    `).all(req.params.id, ...fb.params);
 
     res.json({ client, history });
   } catch (e) {

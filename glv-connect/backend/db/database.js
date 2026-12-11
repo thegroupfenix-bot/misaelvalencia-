@@ -212,6 +212,14 @@ db.pragma("foreign_keys = ON");
 // ─── ALTER TABLE: add new columns safely ──────────────────────────────────────
 const safeAlter = (sql) => { try { db.exec(sql); } catch (_) {} };
 
+// ─── GOS-222 · P1 · La baja de las tablas duplicadas en desuso ──────────────
+//
+// El dueño autorizó borrarlas. El motivo de cada una, y la guarda que impide
+// que esto borre datos en un servidor que no es el de esta sesión, están
+// escritos en `db/bajaDeTablas.js`, que existe aparte para que la guarda tenga
+// prueba: `tests/baja-de-tablas-duplicadas.test.js`.
+require("./bajaDeTablas").darDeBajaDuplicadas(db);
+
 // ─── GOS-141 · QUIÉN SUBIÓ CADA IMAGEN ──────────────────────────────────────
 //
 // Este ALTER va ACÁ y no junto al CREATE: `safeAlter` se define en la línea de
@@ -756,19 +764,6 @@ db.exec(`
   );
 `);
 
-// ─── GOS-06H: Multi Role System ───────────────────────────────────────────────
-db.exec(`
-  CREATE TABLE IF NOT EXISTS user_roles (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    role        TEXT    NOT NULL,
-    granted_by  INTEGER REFERENCES users(id),
-    granted_at  TEXT    NOT NULL DEFAULT (datetime('now')),
-    valid_from  TEXT,
-    valid_until TEXT,
-    UNIQUE(user_id, role)
-  );
-`);
 db.exec(`
   CREATE TABLE IF NOT EXISTS role_permissions (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -785,36 +780,7 @@ db.exec(`
     name TEXT NOT NULL
   );
 `);
-db.exec(`
-  CREATE TABLE IF NOT EXISTS role_group_members (
-    group_id INTEGER NOT NULL REFERENCES role_groups(id) ON DELETE CASCADE,
-    role     TEXT    NOT NULL,
-    PRIMARY KEY(group_id, role)
-  );
-`);
 
-// ─── GOS-06I: Workflow Engine Foundation ─────────────────────────────────────
-db.exec(`
-  CREATE TABLE IF NOT EXISTS workflow_templates (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    code        TEXT    NOT NULL UNIQUE,
-    name        TEXT    NOT NULL,
-    entity_type TEXT    NOT NULL DEFAULT 'CLIENT',
-    active      INTEGER NOT NULL DEFAULT 1
-  );
-`);
-db.exec(`
-  CREATE TABLE IF NOT EXISTS workflow_steps (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    template_id     INTEGER NOT NULL REFERENCES workflow_templates(id) ON DELETE CASCADE,
-    step_order      INTEGER NOT NULL,
-    name            TEXT    NOT NULL,
-    required_role   TEXT,
-    required_action TEXT,
-    sla_hours       INTEGER,
-    is_mandatory    INTEGER DEFAULT 1
-  );
-`);
 
 // ─── GOS-06 Analytics: indexes + views ───────────────────────────────────────
 db.exec(`CREATE INDEX IF NOT EXISTS idx_op_client   ON operations(client_id);`);
@@ -3461,25 +3427,10 @@ db.exec(`
     created_at   TEXT    NOT NULL DEFAULT (datetime('now'))
   );
 
-  -- Delegación de aprobaciones durante ausencias. Siempre con vigencia.
-  CREATE TABLE IF NOT EXISTS delegations (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    delegator_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    delegate_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    scope        TEXT    NOT NULL DEFAULT 'APROBACIONES',
-    category     TEXT,
-    valid_from   TEXT    NOT NULL,
-    valid_until  TEXT    NOT NULL,
-    reason       TEXT,
-    created_by   INTEGER REFERENCES users(id),
-    active       INTEGER NOT NULL DEFAULT 1,
-    CHECK(delegator_id != delegate_id)
-  );
 
   CREATE INDEX IF NOT EXISTS idx_sod_viol_user    ON sod_violations(user_id);
   CREATE INDEX IF NOT EXISTS idx_user_dims_user   ON user_dimensions(user_id);
   CREATE INDEX IF NOT EXISTS idx_permaudit_target ON permission_audit(target_type, target_id);
-  CREATE INDEX IF NOT EXISTS idx_deleg_delegate   ON delegations(delegate_id, active);
 `);
 
 // Riesgos de segregación propios de una importadora con operación portuaria.

@@ -304,20 +304,6 @@ module.exports = function controlTowerSchema(db, safeAlter) {
       created_at    TEXT    NOT NULL DEFAULT (datetime('now'))
     );
 
-    -- Conectores por transportadora. Admite modo degradado sin API.
-    CREATE TABLE IF NOT EXISTS ct_connectors (
-      id            INTEGER PRIMARY KEY AUTOINCREMENT,
-      carrier_id    INTEGER REFERENCES port_carriers(id),
-      carrier_name  TEXT    NOT NULL,
-      mode          TEXT    NOT NULL DEFAULT 'MANUAL',
-      base_url      TEXT,
-      webhook_token TEXT,
-      provider      TEXT,
-      event_mapping TEXT,
-      active        INTEGER NOT NULL DEFAULT 1,
-      last_seen_at  TEXT,
-      notes         TEXT
-    );
 
     CREATE INDEX IF NOT EXISTS idx_ctd_state    ON ct_dispatches(state);
     CREATE INDEX IF NOT EXISTS idx_ctd_carrier  ON ct_dispatches(carrier_id);

@@ -110,11 +110,6 @@ const NADIE_LAS_NOMBRA = {
   // tampoco los leía nadie, así que no había forma de verlos ni de ponerle
   // puntos a ninguno. El PASO del camión por el punto sigue sin declararse: ese
   // radio es la pregunta 21.
-  ct_connectors:
-    "Los conectores de rastreo con proveedores externos. El módulo de " +
-    "gobernanza tiene su propia tabla de conectores y SÍ se escribe, así que " +
-    "ésta es con mucha probabilidad una duplicada anterior: antes de llenarla " +
-    "hay que mirar si sobra.",
 
   // ─── Sistema de gestión (ISO) ────────────────────────────────────────────
   // El mismo módulo donde ya encontré el control de versiones muerto.
@@ -146,26 +141,13 @@ const NADIE_LAS_NOMBRA = {
   // la guarda no podía proteger nada.
 
   // ─── Accesos y flujos ────────────────────────────────────────────────────
-  user_roles:
-    "Roles adicionales por usuario. El sistema usa el rol único de `users` y " +
-    "el eje aditivo de funciones, así que esta tabla puede ser de un diseño " +
-    "anterior: candidata a borrarse, no a construirse.",
-  role_group_members:
-    "Miembros de un grupo de roles. Misma sospecha que la anterior: el " +
-    "sistema resuelve los permisos con el rol único y el eje aditivo de " +
-    "funciones, así que esto parece diseño anterior que quedó sin borrar.",
-  workflow_templates:
-    "Plantillas de flujo de trabajo. Las tareas existen, se asignan y se " +
-    "escalan sin ninguna plantilla, así que esto es un diseño que no se usó: " +
-    "candidata a borrarse antes que a construirse.",
-  workflow_steps:
-    "Los pasos de esas plantillas de flujo. Sin plantillas no hay pasos, así " +
-    "que las dos se construyen juntas o se borran juntas: una tabla de pasos " +
-    "huérfana de su plantilla no sirve para nada.",
-  delegations:
-    "Delegación de autoridad entre personas. OJO: el módulo de autoridad SÍ " +
-    "tiene delegación y la guarda en otra tabla, así que esta es con mucha " +
-    "probabilidad una duplicada anterior. Borrarla es más seguro que llenarla.",
+  // GOS-222 · P1 · El dueño autorizó la baja, y las SEIS se dieron de baja:
+  // `user_roles`, `role_group_members`, `workflow_templates`, `workflow_steps`,
+  // `delegations` y `ct_connectors`. Eran de un diseño anterior con reemplazo
+  // ya en producción. La baja NO borra datos: la tabla que tenga filas
+  // sobrevive y lo dice en el arranque —`db/bajaDeTablas.js`, con prueba en
+  // `tests/baja-de-tablas-duplicadas.test.js`—, porque lo autorizado fue dar
+  // de baja tablas en desuso, no borrar datos.
 
   // ─── Otros ───────────────────────────────────────────────────────────────
   // GOS-196 cerró `agro_price_index`, que era la más chica y la única que no
