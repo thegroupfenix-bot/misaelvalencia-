@@ -52,9 +52,26 @@ function numeroAmbiguo(v) {
 // mayor que cero y no es la tara de una tractomula. Pero el mínimo lo pone
 // quien conoce el dato —una báscula de camiones no pesa lo mismo que una de
 // sacos—, no este lector.
+// GOS-245 · `permitirNegativo` existe por un dato concreto: el MARGEN de un
+// fletamento puede ser negativo, porque un viaje puede dar pérdida, y esconder
+// la pérdida sería peor que el defecto que este lector cierra. Por omisión
+// sigue en falso: un peso, una tarifa de demora o una cantidad de carga
+// negativa no tienen lectura legítima.
 function leerCifra(valor, campo, { requerido = false, minimo = null,
-                                   permitirCero = false } = {}) {
-  if (valor === undefined || valor === null || valor === "") {
+                                   permitirCero = false,
+                                   permitirNegativo = false } = {}) {
+  // GOS-245 · Un campo con SOLO ESPACIOS cuenta como no informado.
+  //
+  // Lo encontró una prueba mía: `" "` entraba y se guardaba como CERO, porque
+  // `Number(" ")` es 0 y la comprobación de vacío era `=== ""`. En una tarifa
+  // de demora eso es «no hay demora que cobrar» sobre un reclamo de cientos de
+  // miles de dólares; en un peso es una tara de cero kilos.
+  //
+  // Y peor con `requerido`: un espacio pasaba como cifra válida, así que el
+  // campo obligatorio quedaba informado en cero en vez de rechazado. Es el
+  // mismo defecto que este lector existe para cerrar, un nivel más abajo.
+  if (valor === undefined || valor === null
+      || (typeof valor === "string" && valor.trim() === "")) {
     return requerido
       ? { ok: false, error: "CAMPO_REQUERIDO", field: campo,
           detail: `Falta ${campo}.` }
@@ -73,7 +90,7 @@ function leerCifra(valor, campo, { requerido = false, minimo = null,
     return { ok: false, error: "NO_ES_NUMERO", field: campo, raw: String(valor),
              detail: `${campo} debe ser un número, llegó "${valor}".` };
   }
-  if (n < 0) {
+  if (n < 0 && !permitirNegativo) {
     return { ok: false, error: "NO_PUEDE_SER_NEGATIVO", field: campo, value: n,
              detail: `${campo} no puede ser negativo (${n}).` };
   }

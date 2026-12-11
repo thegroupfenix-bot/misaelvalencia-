@@ -4,7 +4,14 @@ const router  = express.Router();
 const db      = require("../db/database");
 const consecutivo = require("../services/consecutivo");
 const tenant  = require("../services/tenantScope");
-const { camposNumericos } = require("./_helpers");
+// GOS-245 · `camposNumericos` se retira de este archivo porque ya no lo usa
+// ninguna ruta: una importación que nadie usa es cómo se escondió el defecto
+// de GOS-30 en `visual-evidence.js`, donde la tabla canónica se importaba y una
+// copia local la tapaba tres líneas más abajo.
+const cifras  = require("../utils/cifras");
+const { aGuion } = require("../middleware/cuerpoFlexible");
+const { fueraDeLista, valoresPermitidos } = require("../utils/listasDelEsquema");
+const fecha   = require("../utils/fechaLocal");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
@@ -16,13 +23,15 @@ function roleLevel(role) { return ROLE_LEVEL[role] || 0; }
 // poder responder 400 con la lista en lugar de dejar que la restricción de la
 // base salga como 500: un CHECK violado es un dato malo del cliente, y el
 // cliente necesita saber cuáles son los valores buenos.
-const VESSEL_TYPES = ["BULK_CARRIER", "CONTAINER", "TANKER", "GENERAL_CARGO", "REEFER",
-                      "RORO", "LPG", "LNG", "OFFSHORE", "OTHER"];
-const FREIGHT_TYPES = ["RATE_PER_MT", "FLAT_RATE", "LUMPSUM", "RATE_PER_DAY",
-                       "WORLDSCALE", "COA"];
-const LAYTIME_TYPES = ["SHINC", "SHEX", "SHEX_UU", "SHEX_EIU", "WWD", "FHEX", "FHINC",
-                       "PWWD", "WIBON", "WIPON", "WCCON"];
-const DESPATCH_ON   = ["ALL_TIME_SAVED", "WORKING_TIME_SAVED"];
+// GOS-245 · Las cuatro listas de este módulo estaban escritas a mano. Hoy
+// coinciden con el esquema —lo medí una por una— y eso es lo que hace que el
+// cambio sea seguro y que valga la pena: la próxima vez que alguien agregue un
+// tipo de flete al CHECK, el enrutador lo acepta solo, y si lo quita, el
+// enrutador lo rechaza solo. Una lista copiada tiene dos verdades y gobierna la
+// del esquema.
+const FREIGHT_TYPES = () => valoresPermitidos("charter_fixtures", "freight_type") || [];
+const LAYTIME_TYPES = () => valoresPermitidos("charter_fixtures", "laytime_type") || [];
+const DESPATCH_ON   = () => valoresPermitidos("charter_fixtures", "despatch_on") || [];
 
 router.use(authenticate);
 
@@ -222,18 +231,27 @@ router.post("/vessels", crear45, (req, res) => {
   // La tabla restringe el tipo con un CHECK. Sin esta comprobación un tipo
   // fuera de la lista —"bulk_carrier" en minúsculas, por ejemplo— llegaba al
   // INSERT y salía como 500 sin decir cuáles son los válidos.
-  if (!VESSEL_TYPES.includes(vessel_type)) {
-    return res.status(400).json({ error: "vessel_type no es de la lista", valid: VESSEL_TYPES });
-  }
+  const malTipo = fueraDeLista("vessels", "vessel_type", vessel_type);
+  if (malTipo) return res.status(400).json(malTipo);
+  // GOS-245 · Las medidas del buque. El porte (`dwt`) decide cuánta carga
+  // cabe y se cotiza contra él: un "35.000" leído como 35 toneladas convierte
+  // un granelero en una lancha, y el calado máximo mal leído es el dato con el
+  // que se decide si entra al canal.
+  const numV = leerCifras(req.body, {
+    year_built: {}, dwt: {}, grt: {}, nrt: {}, loa: {}, beam: {}, draft_max: {},
+    holds_count: {}, hatches_count: {},
+    grain_capacity: {}, bale_capacity: {}, teu_capacity: {},
+  });
+  if (!numV.ok) return res.status(400).json(numV.error);
   try {
     const r = db.prepare(
       `INSERT INTO vessels (imo_number,vessel_name,vessel_type,flag,year_built,dwt,grt,nrt,loa,beam,
        draft_max,holds_count,hatches_count,grain_capacity,bale_capacity,teu_capacity,
        classification_society,class_expiry,p_and_i_club,p_and_i_expiry,notes,created_by)
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
-    ).run(imo_number,vessel_name,vessel_type,flag||null,year_built||null,dwt||null,grt||null,
-      nrt||null,loa||null,beam||null,draft_max||null,holds_count||null,hatches_count||null,
-      grain_capacity||null,bale_capacity||null,teu_capacity||null,classification_society||null,
+    ).run(imo_number,vessel_name,vessel_type,flag||null,numV.vals.year_built,numV.vals.dwt,numV.vals.grt,
+      numV.vals.nrt,numV.vals.loa,numV.vals.beam,numV.vals.draft_max,numV.vals.holds_count,numV.vals.hatches_count,
+      numV.vals.grain_capacity,numV.vals.bale_capacity,numV.vals.teu_capacity,classification_society||null,
       class_expiry||null,p_and_i_club||null,p_and_i_expiry||null,notes||null,u.username);
     res.status(201).json({ id: r.lastInsertRowid });
   } catch (e) {
@@ -250,6 +268,15 @@ router.patch("/vessels/:id", editar45, (req, res) => {
   const fields = []; const vals = [];
   for (const k of allowed) {
     if (req.body[k] !== undefined) { fields.push(`${k}=?`); vals.push(req.body[k]); }
+  }
+  // GOS-245 · Tres de los once campos editables son cifras, y la edición es la
+  // puerta de atrás del alta: se crea el buque con el porte bien y se le edita
+  // después con "35.000".
+  const numVP = leerCifras(req.body, { year_built: {}, dwt: {}, grt: {} });
+  if (!numVP.ok) return res.status(400).json(numVP.error);
+  for (const k of ["year_built", "dwt", "grt"]) {
+    const i = fields.indexOf(`${k}=?`);
+    if (i >= 0) vals[i] = numVP.vals[k];
   }
   if (!fields.length) return res.status(400).json({ error: "Nada que actualizar" });
   fields.push("updated_at=datetime('now')");
@@ -389,6 +416,64 @@ router.get("/fixtures/:id", ver40, (req, res) => {
   res.json({ ...sanitizeFixture(f, lvl), versions });
 });
 
+// ─── GOS-245 · DEFECTO 47 EN EL MÓDULO QUE MUEVE LAS CIFRAS MÁS GRANDES ─────
+//
+// LO MEDIDO, por el camino de la API, antes de tocar nada:
+//
+//   cargo_quantity        "1.500"  se guardó como  1.5
+//   demurrage_rate_usd_day "25.000" se guardó como  25
+//   lumpsum_amount        "1,500"  se guardó como el TEXTO "1,500"
+//   freight_rate          "abc"    se guardó como el TEXTO "abc"
+//
+// Las dos primeras son el error de captura más caro del sistema: quien teclea
+// en Colombia escribe «25.000» para veinticinco mil, y `Number("25.000")` es
+// 25. Una demora de 25.000 dólares/día por diez días son 250.000 dólares, y el
+// sistema reclamaría 250.
+//
+// Las dos últimas son peor de otra manera: SQLite acepta texto en una columna
+// REAL por afinidad, así que la fila queda con una palabra donde va una cifra y
+// revienta más tarde, en otra pantalla, lejos de donde se tecleó.
+//
+// POR QUÉ ESTABA ABIERTO: la regla estaba escrita UNA VEZ y aplicada en UN
+// SITIO. El `PATCH /fixtures/:id` ya validaba sus dos campos de dinero desde
+// GOS-25 —y el alta, con doce campos numéricos, no validaba ninguno—. Es la
+// misma forma que vengo cerrando todo el día: la regla escrita dos veces y
+// arreglada una sola, acá entre dos rutas del mismo archivo.
+//
+// POR QUÉ `cifras.leerCifra` Y NO `camposNumericos`:
+//
+// `camposNumericos` exige un número de JavaScript y rechaza TODA cadena. La
+// pantalla de fletamentos manda lo que da un `<input>`, que es cadena siempre,
+// así que aplicarlo al alta rompería una pantalla que hoy funciona. `leerCifra`
+// rechaza lo AMBIGUO y lo que no es número, acepta "25000" y "12.5", y
+// CONVIERTE: la columna REAL no vuelve a recibir texto.
+//
+// Una sola lectura para todo el módulo. Dos convenciones para lo mismo es el
+// defecto 19 de la auditoría, y no lo voy a sembrar yo.
+function leerCifras(body, campos) {
+  const vals = {};
+  for (const [campo, opciones] of Object.entries(campos)) {
+    const r = cifras.leerCifra(body?.[campo], campo, { permitirCero: true, ...opciones });
+    if (!r.ok) return { ok: false, error: r };
+    vals[campo] = r.value;
+  }
+  return { ok: true, vals };
+}
+
+// Las cifras del fletamento. `permitirCero` va heredado del lector: una
+// comisión del 0 % y una tolerancia del 0 % son reales, y decidir que no lo son
+// sería inventar una regla comercial.
+const CIFRAS_FIXTURE = {
+  cargo_quantity: {}, cargo_tolerance_pct: {}, freight_rate: {},
+  lumpsum_amount: {}, commission_pct: {}, address_commission_pct: {},
+  loading_rate_mt_day: {}, discharging_rate_mt_day: {},
+  demurrage_rate_usd_day: {}, despatch_rate_usd_day: {},
+  voyage_cost_usd: {},
+  // El margen ESPERADO puede ser negativo igual que el real: hay fletamentos
+  // que se toman a pérdida para no perder el barco de la temporada.
+  expected_margin_usd: { permitirNegativo: true },
+};
+
 router.post("/fixtures", fijar, (req, res) => {
   const u = req.user;
   const {
@@ -404,13 +489,59 @@ router.post("/fixtures", fijar, (req, res) => {
   } = req.body;
 
   for (const [campo, valor, validos] of [
-    ["freight_type", freight_type, FREIGHT_TYPES],
-    ["laytime_type", laytime_type, LAYTIME_TYPES],
-    ["despatch_on",  despatch_on,  DESPATCH_ON],
+    ["freight_type", freight_type, FREIGHT_TYPES()],
+    ["laytime_type", laytime_type, LAYTIME_TYPES()],
+    ["despatch_on",  despatch_on,  DESPATCH_ON()],
   ]) {
     if (valor != null && !validos.includes(valor)) {
       return res.status(400).json({ error: `${campo} no es de la lista`, valid: validos });
     }
+  }
+
+  const num = leerCifras(req.body, CIFRAS_FIXTURE);
+  if (!num.ok) return res.status(400).json(num.error);
+
+  // ─── DEFECTO 13 · Un fletamento con el cuerpo vacío ───────────────────────
+  //
+  // `POST /vessel-charter/fixtures` con `{}` respondía 201 y dejaba un
+  // fletamento NUMERADO, con su entrada en la bitácora, sin buque, sin carga,
+  // sin flete y sin puertos. Después hay que explicar qué es, y el consecutivo
+  // de la serie de la empresa ya se gastó.
+  //
+  // LO QUE NO HAGO, Y ES LA DIFERENCIA CON LA RECOMENDACIÓN DE LA AUDITORÍA:
+  // la auditoría proponía exigir buque, carga y tipo de flete. No lo aplico
+  // porque QUÉ campos son obligatorios en un fletamento es una decisión
+  // comercial del dueño —hay fletamentos que se abren con el recap y se
+  // completan después—, y `freight_type` hoy no alimenta ningún cálculo, así
+  // que exigirlo sería una regla mía disfrazada de técnica. Queda preguntado.
+  //
+  // Lo que SÍ es técnica y no asume nada: un registro que no trae NINGUNO de
+  // sus propios campos no es un fletamento incompleto, es un número gastado.
+  // Los cuatro que NO cuentan son los que la pantalla trae ya rellenos
+  // (`freight_type`, `laytime_type`, `despatch_on`, `freight_currency`). Si
+  // contaran, el guardar de un formulario en blanco pasaría igual, que es el
+  // mismo defecto entrando por la puerta de la pantalla en vez de por la API.
+  //
+  // Y LA CLAVE SE NORMALIZA, que es lo que mi primera versión no hacía.
+  //
+  // El cuerpo llega DUPLICADO: `middleware/cuerpoFlexible.js` agrega el alias
+  // en la otra convención de cada campo (GOS-121, defecto 19), así que un
+  // cuerpo de cuatro campos prerrellenos llega con OCHO claves y las cuatro
+  // gemelas en camelCase no estaban en la lista. Mi guarda las contaba como
+  // dato y dejaba pasar el formulario en blanco.
+  //
+  // Lo medí porque la prueba de la pantalla en blanco falló, y la normalización
+  // usa `aGuion` del propio middleware en vez de una copia a mano: una regla
+  // copiada es la que se arregla en un sitio y no en el otro.
+  const PRERRELLENOS = new Set(["freight_currency", "freight_type", "laytime_type", "despatch_on"]);
+  const traeAlgo = Object.keys(req.body || {}).some(
+    k => !PRERRELLENOS.has(aGuion(k)) && req.body[k] !== undefined
+      && req.body[k] !== null && req.body[k] !== "");
+  if (!traeAlgo) {
+    return res.status(400).json({ error: "FLETAMENTO_SIN_DATOS",
+      detail: "Un fletamento sin un solo dato gastaría un consecutivo de la " +
+              "serie y quedaría sin forma de identificarlo. Indique al menos " +
+              "el buque, la carga o los puertos." });
   }
 
   // Se ESCRIBE y se cuenta, por lo de GOS-128.
@@ -429,13 +560,13 @@ router.post("/fixtures", fijar, (req, res) => {
       created_by,organization_id)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
   ).run(fixNum,operation_id||null,vessel_id||null,shipowner_id||null,operator_id||null,broker_id||null,
-    cargo_description||null,cargo_quantity||null,cargo_unit||null,cargo_tolerance_pct||null,
-    freight_type||null,freight_rate||null,freight_currency||"USD",lumpsum_amount||null,
-    commission_pct||null,address_commission_pct||null,
+    cargo_description||null,num.vals.cargo_quantity,cargo_unit||null,num.vals.cargo_tolerance_pct,
+    freight_type||null,num.vals.freight_rate,freight_currency||"USD",num.vals.lumpsum_amount,
+    num.vals.commission_pct,num.vals.address_commission_pct,
     laycan_start||null,laycan_end||null,cancelling_date||null,loading_port||null,discharge_port||null,
-    loading_rate_mt_day||null,discharging_rate_mt_day||null,laytime_type||null,
-    demurrage_rate_usd_day||null,despatch_rate_usd_day||null,despatch_on||null,
-    recap_text||null,cp_form||null,cp_signed_date||null,voyage_cost_usd||null,expected_margin_usd||null,
+    num.vals.loading_rate_mt_day,num.vals.discharging_rate_mt_day,laytime_type||null,
+    num.vals.demurrage_rate_usd_day,num.vals.despatch_rate_usd_day,despatch_on||null,
+    recap_text||null,cp_form||null,cp_signed_date||null,num.vals.voyage_cost_usd,num.vals.expected_margin_usd,
     u.username, empresa);
 
   const fixId = r.lastInsertRowid;
@@ -443,8 +574,12 @@ router.post("/fixtures", fijar, (req, res) => {
 
   // Auto-alert if laycan within 7 days
   if (laycan_start) {
-    const daysToLaycan = (new Date(laycan_start) - new Date()) / 86_400_000;
-    if (daysToLaycan <= 7 && daysToLaycan >= 0) {
+    // GOS-245 · El reloj del proceso corre en UTC y la operación en UTC−5, así
+    // que a las 19:00 de Bogotá el servidor ya está en el día siguiente: un
+    // laycan que empieza hoy daba −1 día y el aviso NO salía, justo el día en
+    // que más importa. `diasEntre` compara dos días, no dos instantes.
+    const daysToLaycan = fecha.diasEntre(fecha.hoy(), laycan_start);
+    if (daysToLaycan !== null && daysToLaycan <= 7 && daysToLaycan >= 0) {
       autoAlert(fixId, null, vessel_id, "LAYCAN_APPROACHING", "HIGH",
         `Laycan de ${fixNum} comienza en ${Math.ceil(daysToLaycan)} días (${laycan_start})`);
     }
@@ -468,11 +603,22 @@ router.patch("/fixtures/:id", editar60, (req, res) => {
   // nada, y permite dos campos de dinero: el margen real y el costo del viaje.
   // Un texto ahí se guarda como texto en una columna REAL por afinidad de
   // SQLite, y revienta más tarde en otra pantalla.
-  const maloNum = camposNumericos(req.body, ["actual_margin_usd", "voyage_cost_usd"],
-    // El margen SÍ puede ser negativo: un viaje puede dar pérdida, y ocultarlo
-    // sería peor que mostrarlo.
-    { permitirNegativo: true });
-  if (maloNum) return res.status(400).json({ error: maloNum });
+  //
+  // GOS-245 · Pasa al MISMO lector que el alta, y no es cosmética: con
+  // `camposNumericos` este PATCH rechazaba "25000" —una cadena, que es lo que
+  // manda un `<input>`— y aceptaba... nada más, porque no convertía. Ahora
+  // rechaza lo ambiguo y lo que no es número, y además CONVIERTE, así que la
+  // columna REAL no recibe texto por ningún camino. El margen y el costo
+  // pueden ser negativos: un viaje puede dar pérdida.
+  const numP = leerCifras(req.body, {
+    actual_margin_usd: { permitirNegativo: true },
+    voyage_cost_usd:   { permitirNegativo: true },
+  });
+  if (!numP.ok) return res.status(400).json(numP.error);
+  for (const k of ["actual_margin_usd", "voyage_cost_usd"]) {
+    const i = fields.indexOf(`${k}=?`);
+    if (i >= 0) vals[i] = numP.vals[k];
+  }
 
   if (!fields.length) return res.status(400).json({ error: "Nada que actualizar" });
   fields.push("updated_at=datetime('now')");
@@ -530,10 +676,15 @@ router.post("/fixtures/:id/financials", crear60, (req, res) => {
   if (!fp) return res.status(404).json({ error: "Fixture no encontrado" });
   const { item_type, description, amount, currency, direction, due_date, voyage_id, counterparty_id, status } = req.body;
   if (!item_type) return res.status(400).json({ error: "item_type es obligatorio" });
+  // GOS-245 · `amount` es LA cifra de esta tabla: la partida de plata del
+  // fletamento. Entraba cruda, así que "1.500" dólares se guardaban como 1,5 y
+  // "abc" se guardaba como la palabra en una columna REAL.
+  const numF = leerCifras(req.body, { amount: { permitirNegativo: true } });
+  if (!numF.ok) return res.status(400).json(numF.error);
   const r = db.prepare(
     `INSERT INTO voyage_financials (fixture_id,voyage_id,item_type,description,amount,currency,direction,due_date,counterparty_id,status,created_by)
      VALUES (?,?,?,?,?,?,?,?,?,?,?)`
-  ).run(fp.id,voyage_id||null,item_type,description||null,amount||null,currency||"USD",direction||null,due_date||null,counterparty_id||null,status||"PENDING",u.username);
+  ).run(fp.id,voyage_id||null,item_type,description||null,numF.vals.amount,currency||"USD",direction||null,due_date||null,counterparty_id||null,status||"PENDING",u.username);
   res.status(201).json({ id: r.lastInsertRowid });
 });
 
@@ -615,6 +766,18 @@ router.patch("/voyages/:id", editar42, (req, res) => {
   for (const k of allowed) {
     if (req.body[k] !== undefined) { fields.push(`${k}=?`); vals.push(req.body[k]); }
   }
+  // GOS-245 · Las tres cifras del viaje son las que se le facturan a alguien:
+  // la cantidad del conocimiento de embarque (`bl_quantity`) es lo que el
+  // armador cobra, y los calados son la medición con la que se discute un
+  // faltante en destino.
+  const numVV = leerCifras(req.body, {
+    draft_survey_loading: {}, draft_survey_discharge: {}, bl_quantity: {},
+  });
+  if (!numVV.ok) return res.status(400).json(numVV.error);
+  for (const k of ["draft_survey_loading", "draft_survey_discharge", "bl_quantity"]) {
+    const i = fields.indexOf(`${k}=?`);
+    if (i >= 0) vals[i] = numVV.vals[k];
+  }
   if (!fields.length) return res.status(400).json({ error: "Nada que actualizar" });
   fields.push("updated_at=datetime('now')");
   // La escritura deriva su propio filtro por el fixture: la guarda vecina se
@@ -629,7 +792,11 @@ router.patch("/voyages/:id", editar42, (req, res) => {
 
   // ETA overdue alert
   if (req.body.pod_eta) {
-    const today = new Date().toISOString().split("T")[0];
+    // GOS-245 · Mismo reloj, efecto contrario y peor: `new Date().toISOString()`
+    // en UTC adelanta el día desde las 19:00 de Bogotá, así que una ETA de HOY
+    // se marcaba como vencida cinco horas antes de vencer, y la torre de
+    // control recibía una alerta de retraso de un barco que llega a tiempo.
+    const today = fecha.hoy();
     if (req.body.pod_eta < today && req.body.status && !["COMPLETED","CANCELLED"].includes(req.body.status)) {
       autoAlert(vv.fixture_id, vv.id, null, "ETA_DELAY", "HIGH",
         `ETA ${req.body.pod_eta} superada para viaje ID ${vv.id}`);
@@ -652,6 +819,8 @@ router.post("/voyages/:id/sof", crear42, (req, res) => {
   if (!vvp) return res.status(404).json({ error: "Viaje no encontrado" });
   const { port_type, sof_text, agent_name, signed_by, signed_date } = req.body;
   if (!port_type) return res.status(400).json({ error: "port_type es obligatorio" });
+  const malPuertoSof = fueraDeLista("statements_of_facts", "port_type", port_type);
+  if (malPuertoSof) return res.status(400).json(malPuertoSof);
   const r = db.prepare(
     `INSERT INTO statements_of_facts (voyage_id,port_type,sof_text,agent_name,signed_by,signed_date,created_by)
      VALUES (?,?,?,?,?,?,?)`
@@ -684,10 +853,22 @@ router.post("/voyages/:id/laytime-events", crear42, (req, res) => {
   const { port_type, event_type, event_time, duration_hours, is_excluded, exclusion_reason, notes } = req.body;
   if (!port_type || !event_type || !event_time)
     return res.status(400).json({ error: "port_type, event_type y event_time son obligatorios" });
+  // GOS-245 · MEDIDO: `port_type: "LOAD"` respondía 500 con el mensaje de la
+  // base asomando —«CHECK constraint failed»—. Es el defecto 7 de la auditoría
+  // vivo en una ruta escrita después de cerrarlo. La lista se deriva del propio
+  // CHECK, así que no puede desfasarse de lo que la base acepta.
+  const malPuerto = fueraDeLista("laytime_events", "port_type", port_type);
+  if (malPuerto) return res.status(400).json(malPuerto);
+  // GOS-245 · `duration_hours` ALIMENTA EL CÁLCULO DE DEMORA: las horas usadas
+  // menos las concedidas, por la tarifa diaria. Es la cadena más cara del
+  // módulo, y entraba cruda por los dos extremos —las horas acá y la tarifa en
+  // el alta del fletamento—.
+  const numL = leerCifras(req.body, { duration_hours: {} });
+  if (!numL.ok) return res.status(400).json(numL.error);
   const r = db.prepare(
     `INSERT INTO laytime_events (voyage_id,port_type,event_type,event_time,duration_hours,is_excluded,exclusion_reason,notes,created_by)
      VALUES (?,?,?,?,?,?,?,?,?)`
-  ).run(vvp.id,port_type,event_type,event_time,duration_hours||null,is_excluded?1:0,exclusion_reason||null,notes||null,u.username);
+  ).run(vvp.id,port_type,event_type,event_time,numL.vals.duration_hours,is_excluded?1:0,exclusion_reason||null,notes||null,u.username);
   res.status(201).json({ id: r.lastInsertRowid });
 });
 
@@ -753,7 +934,11 @@ router.get("/dashboard/summary", ver40, (req, res) => {
   if (u.role === "CLIENT" || u.role === "SUPPLIER")
     return res.status(403).json({ error: "Acceso denegado" });
 
-  const today = new Date().toISOString().split("T")[0];
+  // GOS-245 · El tercer sitio del mismo reloj, y el que se ve: el contador de
+  // «ETA vencida» del tablero. Desde las 19:00 de Bogotá contaba como atrasados
+  // los barcos que llegan HOY, así que el tablero de la tarde mostraba retrasos
+  // que no existen y quien lo mira aprende a no creerle.
+  const today = fecha.hoy();
   const ACTIVE = ["PENDING","AT_LOAD_PORT","LOADING","LADEN","AT_DISCHARGE_PORT","DISCHARGING"];
   const placeholders = ACTIVE.map(() => "?").join(",");
 

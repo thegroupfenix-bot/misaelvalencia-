@@ -219,6 +219,11 @@ se quedan sin acceso.
 
 ### 10. Se emiten facturas de venta con importe negativo — GRAVE
 
+**CERRADO en GOS-118, y el documento no lo decía (verificado 2026-12-11).**
+`services/einvoicing.js` rechaza precio y descuento negativos y la base de línea
+negativa, con el argumento de que no es una regla inventada: el propio sistema
+tiene `NOTA_CREDITO`, que es el documento con el que se corrige a la baja.
+
 - **Dónde:** `services/einvoicing.js`, `createDocument` y `computeTotals`.
 - **Qué falla:** nada valida el signo. Una FACTURA_VENTA con
   `unit_price: -50000` y cantidad 10 se crea con total negativo y se puede
@@ -275,8 +280,32 @@ se quedan sin acceso.
   sin flete y sin puertos, con su entrada en la bitácora de auditoría. Después
   hay que explicar qué es. Fijado en `tests/func-limites.test.js`.
 - **Qué debería pasar:** exigir al menos buque, carga y tipo de flete.
-- **Estado:** anotado sin reparar: qué campos son obligatorios en un fletamento
-  es una decisión comercial.
+- **CERRADO (2026-12-11, GOS-245), con una diferencia frente a la
+  recomendación.** No exijo buque, carga y tipo de flete: qué campos son
+  obligatorios en un fletamento sigue siendo decisión comercial del dueño —hay
+  fletamentos que se abren con el recap y se completan después— y `freight_type`
+  hoy no alimenta ningún cálculo, así que exigirlo sería una regla mía
+  disfrazada de técnica. Queda preguntado (**P30**).
+  Lo que SÍ es técnica y no asume nada: un cuerpo que no trae NINGUNO de los
+  campos propios del fletamento devuelve 400 `FLETAMENTO_SIN_DATOS`, porque eso
+  no es un fletamento incompleto, es un consecutivo de la serie de la empresa
+  gastado para nada y una fila que después hay que explicar.
+  - **La clave se normaliza, y mi primera versión no lo hacía.** El cuerpo llega
+    DUPLICADO —`middleware/cuerpoFlexible.js` agrega el alias en la otra
+    convención de cada campo (GOS-121)—, así que un formulario con cuatro
+    campos prerrellenos llega con OCHO claves y las cuatro gemelas en camelCase
+    no estaban en la lista de «no cuenta». La guarda las contaba como dato y
+    dejaba pasar el formulario en blanco. Lo atrapó la prueba de la pantalla.
+  - La prueba que fijaba el defecto en `tests/func-limites.test.js` **se dio
+    vuelta**, con el motivo escrito dentro: afirmaba 201.
+- **Hallazgo colateral, el que más vale de este ciclo:** el alta tenía DOCE
+  campos numéricos sin validar. Medido por la API: `cargo_quantity: "1.500"` se
+  guardaba como **1.5** y `demurrage_rate_usd_day: "25.000"` como **25** —una
+  demora de 25.000 dólares/día por diez días son 250.000 dólares y el sistema
+  habría reclamado 250—; `"1,500"` y `"abc"` se guardaban como TEXTO en columnas
+  REAL por afinidad de SQLite. El `PATCH` de la misma ruta validaba sus dos
+  campos de dinero desde GOS-25: la regla estaba escrita una vez y aplicada en
+  un sitio.
 
 ### 14. Una nota crédito puede corregir por más de lo facturado — GRAVE
 
@@ -982,6 +1011,14 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   documento del primer envío.
 
 ### 32. El peso neto puede superar al bruto en un documento comercial — GRAVE
+
+**CERRADO antes de hoy, y el documento no lo decía (verificado 2026-12-11).**
+`routes/finance.js` compara los dos pesos con el motivo escrito al lado, y
+permite que sean IGUALES a propósito —carga a granel sin envase, donde la tara
+es cero—. Se anota porque un defecto cerrado que el informe sigue dando por
+abierto cuesta el tiempo de ir a mirar, y la próxima vez puede costar que
+alguien lo «arregle» de nuevo encima. Es la segunda vez en este documento: el
+defecto 43 ya tenía su propia nota igual.
 
 - **Dónde:** `routes/finance.js`, `validateLines`.
 - **Qué falla:** `gross_weight_kg` y `net_weight_kg` se guardan como texto sin

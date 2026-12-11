@@ -6149,3 +6149,69 @@ tablas pendientes **de registro**, no de conducta, cada una con su motivo
 medido y escrito: la bitácora (filtros interpolados), el fletamento (~25
 sitios), las operaciones logísticas (sus satélites) y las líneas de certificado
 (tabla de enlace sin columna propia).
+
+## GOS-245 · Las cifras del fletamento, el fletamento vacío y tres relojes
+
+**Por dónde empecé.** El orden de trabajo pedía los defectos de técnica que
+quedan de la auditoría de funcionalidad: duplicados por doble clic (48–51),
+escrituras en estado cerrado (53, 54, 56), números ambiguos (44, 45, 47) y
+fechas (34, 35, 36). **Los medí uno por uno y están todos cerrados.** Lo que
+encontré fue otra cosa: el documento daba por abiertos tres que ya estaban
+cerrados —el 10, el 32 y el 43— y eso cuesta el tiempo de ir a mirar. Quedan
+anotados con la verificación y la fecha.
+
+**El defecto 13, cerrado con una diferencia.** `POST /fixtures` con el cuerpo
+vacío respondía 201 y dejaba un fletamento NUMERADO sin buque, sin carga, sin
+flete y sin puertos. No exijo buque, carga y tipo de flete como proponía la
+auditoría: qué campos son obligatorios es decisión comercial y `freight_type`
+hoy no alimenta ningún cálculo, así que exigirlo sería una regla mía disfrazada
+de técnica (**P30**). Lo que sí es técnica: un cuerpo sin ninguno de sus campos
+propios no es un fletamento incompleto, es un consecutivo gastado.
+
+**Y el hallazgo que vale más, que salió de ahí: el defecto 47 vivo en el módulo
+que mueve las cifras más grandes del sistema.** Medido por la API antes de
+tocar nada:
+
+| lo tecleado | lo guardado |
+|---|---|
+| `cargo_quantity: "1.500"` | **1.5** |
+| `demurrage_rate_usd_day: "25.000"` | **25** |
+| `lumpsum_amount: "1,500"` | el TEXTO `"1,500"` |
+| `freight_rate: "abc"` | el TEXTO `"abc"` |
+
+Una demora de 25.000 dólares/día por diez días de atraso son 250.000 dólares;
+el sistema habría reclamado 250. Y el texto en columna REAL —que SQLite acepta
+por afinidad de tipos— no se ve hasta que algo lo suma, en otra pantalla, lejos
+de donde se tecleó.
+
+**Por qué estaba abierto:** la regla estaba escrita UNA VEZ y aplicada en UN
+SITIO. El `PATCH` de la misma ruta validaba sus dos campos de dinero desde
+GOS-25; el alta, con doce campos numéricos, no validaba ninguno.
+
+Cerrado con un solo lector para todo el módulo —`utils/cifras.leerCifra`, que
+rechaza lo ambiguo y **convierte**— en el alta (12 campos), la edición (2), el
+buque (12 + 3 en la edición), el viaje (3), las horas de laytime y la partida
+de plata. Dos convenciones para lo mismo es el defecto 19, y no lo voy a
+sembrar yo.
+
+**Las listas de valores se derivan del esquema** (`utils/listasDelEsquema.js`).
+Un `port_type` fuera del CHECK respondía **500** con el mensaje de la base
+asomando: el defecto 7 vivo en rutas escritas después de cerrarlo. Las cuatro
+listas que este módulo tenía a mano —tipos de buque, de flete, de laytime y de
+despatch— se derivan ahora del propio CHECK. Hoy coinciden con el esquema, lo
+medí una por una; mañana no tienen cómo desfasarse.
+
+**Tres relojes.** La alerta de ETA vencida, el contador del tablero y el aviso
+de laycan decidían «hoy» con el reloj del proceso, que corre en UTC: desde las
+19:00 de Bogotá marcaban atrasado un barco que llega hoy, y el aviso de un
+laycan que empieza hoy **no salía**, justo el día en que más importa.
+
+**Dos defectos míos, los dos encontrados por pruebas.** La guarda del
+fletamento vacío no normalizaba la clave y el cuerpo llega duplicado en las dos
+convenciones, así que el formulario en blanco pasaba igual. Y `" "` se guardaba
+como **cero** en cualquier cifra del sistema, porque `Number(" ")` es 0 y la
+comprobación de vacío era `=== ""`: en una tarifa de demora eso es «no hay
+demora que cobrar». Corregido en el lector compartido, así que alcanza también
+al pesaje.
+
+**4.018 pruebas, 0 fallas** en las tres zonas (eran 3.995).

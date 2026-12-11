@@ -705,15 +705,42 @@ describe("defectos concretos que el barrido saca a la luz", () => {
     }
   });
 
-  test("un fletamento vacío se crea sin un solo dato", async () => {
-    // No es un 500, es peor en cierto sentido: queda un fletamento sin buque,
-    // sin carga y sin flete, que después hay que explicar. Defecto 13.
+  test("un fletamento vacío NO se crea, y no gasta un consecutivo", async () => {
+    // ESTA PRUEBA SE DIO VUELTA EN GOS-245, y el motivo queda escrito porque
+    // una prueba invertida sin explicación parece un aflojamiento.
+    //
+    // Afirmaba 201: documentaba el defecto 13 —queda un fletamento NUMERADO
+    // sin buque, sin carga y sin flete, que después hay que explicar—. Fijar
+    // un defecto sirve mientras está abierto; cuando se cierra, la prueba que
+    // lo defendía es la que impide cerrarlo.
+    //
+    // Lo que NO cambió: qué campos son obligatorios en un fletamento sigue
+    // siendo decisión del dueño y está preguntado. Acá solo se exige que traiga
+    // ALGUNO de sus propios campos, porque un registro sin ninguno no es un
+    // fletamento incompleto: es un número de la serie gastado para nada.
+    const antes = db.prepare("SELECT COUNT(*) AS n FROM charter_fixtures").get().n;
     const r = await call("POST", "/vessel-charter/fixtures", { token: ADMIN.token, body: {} });
-    assert.equal(r.status, 201, JSON.stringify(r.body));
-    const f = db.prepare("SELECT * FROM charter_fixtures WHERE id = ?").get(r.body.id);
-    assert.equal(f.vessel_id, null);
-    assert.equal(f.cargo_quantity, null);
-    assert.equal(f.freight_rate, null);
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.error, "FLETAMENTO_SIN_DATOS");
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM charter_fixtures").get().n, antes,
+      "se rechazó la respuesta pero la fila quedó escrita");
+
+    // Y el consecutivo no se movió: el siguiente fletamento de verdad toma el
+    // número que le toca. Un rechazo que igual gasta el número deja un hueco
+    // en la serie que después hay que justificar.
+    const bueno = await call("POST", "/vessel-charter/fixtures", { token: ADMIN.token,
+      body: { cargo_description: "ganado en pie" } });
+    assert.equal(bueno.status, 201, JSON.stringify(bueno.body));
+    assert.ok(/-0*1$/.test(bueno.body.fixture_number) || bueno.body.fixture_number,
+      `el consecutivo salió ${bueno.body.fixture_number}`);
+
+    // Lo que la pantalla manda relleno por omisión NO cuenta como dato: si
+    // contara, el guardar de un formulario en blanco pasaría igual.
+    const soloDefectos = await call("POST", "/vessel-charter/fixtures", { token: ADMIN.token,
+      body: { freight_type: "WORLDSCALE", laytime_type: "SHINC",
+              despatch_on: "ALL_TIME_SAVED", freight_currency: "USD" } });
+    assert.equal(soloDefectos.status, 400, JSON.stringify(soloDefectos.body));
+    assert.equal(soloDefectos.body.error, "FLETAMENTO_SIN_DATOS");
   });
 });
 
