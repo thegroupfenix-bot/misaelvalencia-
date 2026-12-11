@@ -135,7 +135,9 @@ const LINEA_VACIA = { account_code: "", debit: "", credit: "", third_party_id: "
 function NuevoComprobante({ onGuardado }) {
   const imputables = useDatos("/accounting/accounts?imputables=1");
   const { obrando, correr, Aviso } = useAccion({ onHecho: onGuardado });
-  const [cab, setCab] = useState({ voucher_date: "", description: "", currency: "COP" });
+  const origenes = useDatos("/accounting/voucher-origins");
+  const [cab, setCab] = useState({ voucher_date: "", description: "", currency: "COP",
+                                   source_kind: "", source_id: "" });
   const [lineas, setLineas] = useState([{ ...LINEA_VACIA }, { ...LINEA_VACIA }]);
   const [problemas, setProblemas] = useState([]);
 
@@ -166,6 +168,12 @@ function NuevoComprobante({ onGuardado }) {
     return {
       ...cab,
       description: cab.description.trim(),
+      // Vacío es AUSENTE, no cadena vacía: el servidor distingue «sin
+      // documento de origen» de «origen inválido», y mandar "" lo haría caer
+      // en el segundo.
+      source_kind: cab.source_kind || undefined,
+      source_id: cab.source_kind && cab.source_kind !== "MANUAL"
+        ? (cab.source_id || undefined) : undefined,
       post,
       lines: lineas
         .filter(l => l.account_code && (l.debit || l.credit))
@@ -217,6 +225,41 @@ function NuevoComprobante({ onGuardado }) {
           </select>
         </Field>
       </div>
+
+      {/* GOS-265 · DE QUÉ DOCUMENTO SALE EL ASIENTO.
+
+          `source_kind` era texto libre y nada impedía contabilizar el mismo
+          documento dos veces: la venta queda duplicada en el estado de
+          resultados y el balance que se firma declara algo que no pasó.
+
+          La lista la sirve el servidor —`GET /accounting/voucher-origins`— sin
+          respaldo escrito acá, y MANUAL va sin número porque un asiento
+          tecleado a mano no sale de ningún documento. Medio enlace se rechaza:
+          «viene de una factura» sin decir de cuál no se puede rastrear. */}
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 180px", gap: 8,
+                    marginBottom: 12 }}>
+        <Field label="Sale del documento"
+               hint="MANUAL si lo está tecleando a mano. La lista la sirve el servidor.">
+          <select style={inp} value={cab.source_kind || ""} disabled={obrando}
+            onChange={e => setCab({ ...cab, source_kind: e.target.value,
+                                    source_id: e.target.value === "MANUAL" ? "" : cab.source_id })}>
+            <option value="">— sin documento de origen —</option>
+            {(origenes.datos?.origins || []).map(o => (
+              <option key={o} value={o}>{o.replace(/_/g, " ")}</option>
+            ))}
+          </select>
+        </Field>
+        {cab.source_kind && cab.source_kind !== "MANUAL" && (
+          <Field label="Número del documento"
+                 hint="Sin el número, el mismo documento se puede contabilizar dos veces.">
+            <input style={inp} value={cab.source_id || ""} placeholder="90265"
+              disabled={obrando}
+              onChange={e => setCab({ ...cab, source_id: e.target.value })} />
+          </Field>
+        )}
+      </div>
+      {origenes.error && <Fallo error={origenes.error} que="los tipos de documento"
+        onRecargar={origenes.recargar} />}
 
       <Table head={["#", "Cuenta", "Débito", "Crédito", "Nota", ""]}>
         {lineas.map((l, i) => (

@@ -56,6 +56,33 @@ const CLASES_PUC = [
 
 const BASE_PUC = "Decreto 2650 de 1993 (PUC comercial, Colombia)";
 
+// ─── GOS-265 · DE QUÉ DOCUMENTO SALIÓ EL ASIENTO ────────────────────────────
+//
+// `source_kind` era TEXTO LIBRE. Dos asientos de la misma factura escritos
+// «FACTURA» y «FACTURA_VENTA» no se reconocen como el mismo documento, así que
+// el índice que impide contabilizar dos veces no los ve, y la trazabilidad
+// —ir del asiento al documento que lo originó— depende de cómo lo tecleó cada
+// quien.
+//
+// Lista cerrada, y NO INVENTA NINGUNA REGLA DE NEGOCIO: son los documentos que
+// GOS ya emite, módulo por módulo. Lo que sí es decisión del contador es QUÉ
+// CUENTA mueve cada uno, y eso no está acá ni lo decide el sistema.
+//
+// `MANUAL` existe para el asiento tecleado a mano, que no tiene documento de
+// origen y por eso va sin `source_id`.
+const ORIGENES_DE_ASIENTO = [
+  "MANUAL",
+  "FACTURA_ELECTRONICA",
+  "NOTA_CREDITO",
+  "NOTA_DEBITO",
+  "DOCUMENTO_SOPORTE",
+  "CAJA_MENOR",
+  "NOMINA",
+  "LIQUIDACION_PORTUARIA",
+  "EXTRACTO_BANCARIO",
+  "FACTURA_DE_PROVEEDOR",
+];
+
 function fail(error, detail) { return { ok: false, error, detail }; }
 
 // El alcance de quien pide. Falla cerrado: sin empresa no se lee ni se escribe
@@ -390,6 +417,56 @@ function crearComprobante(b = {}, userId = null) {
       `asienta en el mes abierto.`);
   }
 
+  // ─── GOS-265 · EL ENLACE AL DOCUMENTO DE ORIGEN ─────────────────────────
+  //
+  // Se valida ANTES de las líneas, por el mismo motivo que el período: si el
+  // origen está mal, que las veinte líneas cuadren no cambia nada.
+  const origen = b.source_kind == null || String(b.source_kind).trim() === ""
+    ? null : String(b.source_kind).trim().toUpperCase();
+  const origenId = b.source_id == null || String(b.source_id).trim() === ""
+    ? null : Number(b.source_id);
+
+  if (origen !== null && !ORIGENES_DE_ASIENTO.includes(origen)) {
+    return { ok: false, error: "ORIGEN_INVALIDO", raw: String(b.source_kind),
+      valid: ORIGENES_DE_ASIENTO,
+      detail: "El tipo de documento de origen va de la lista. Con texto libre, " +
+              "dos asientos de la MISMA factura escritos distinto no se " +
+              "reconocen como el mismo documento, y el control que impide " +
+              "contabilizarla dos veces deja de verlos." };
+  }
+  // Medio enlace es peor que ninguno: un asiento que dice «viene de una
+  // factura» sin decir de cuál no se puede rastrear ni se puede proteger del
+  // doble conteo.
+  if (origen !== null && origen !== "MANUAL"
+      && (!Number.isInteger(origenId) || origenId <= 0)) {
+    return { ok: false, error: "ORIGEN_SIN_DOCUMENTO", source_kind: origen,
+      detail: `Un asiento de tipo ${origen} tiene que decir de QUÉ documento ` +
+              `sale. Sin el número, no se puede rastrear ni se puede impedir ` +
+              `que el mismo documento se contabilice dos veces.` };
+  }
+  if (origenId !== null && origen === null) {
+    return { ok: false, error: "DOCUMENTO_SIN_ORIGEN", source_id: origenId,
+      detail: "Llegó el número del documento pero no su tipo. Medio enlace no " +
+              "sirve para rastrear nada." };
+  }
+
+  // Y se avisa ANTES de escribir, en vez de dejar que el índice único reviente
+  // con un error que la persona no puede interpretar.
+  if (origen !== null && origen !== "MANUAL" && origenId) {
+    const ya = db.prepare(`SELECT id, voucher_code, status FROM acc_vouchers
+       WHERE organization_id = ? AND source_kind = ? AND source_id = ?
+         AND reverses_id IS NULL AND status <> 'ANULADO'`)
+      .get(a.organizationId, origen, origenId);
+    if (ya) {
+      return { ok: false, error: "DOCUMENTO_YA_CONTABILIZADO",
+        voucher_id: ya.id, voucher_code: ya.voucher_code, status: ya.status,
+        detail: `Este documento ya produjo el comprobante ${ya.voucher_code ?? ya.id} ` +
+                `(${ya.status}). Contabilizarlo otra vez lo contaría dos veces en ` +
+                `el estado de resultados. Si ese asiento está mal, anúlelo o ` +
+                `revérselo y vuelva a contabilizar.` };
+    }
+  }
+
   const { problemas, debe, haber } = revisarLineas(a.organizationId, b.lines, currency);
   const contabilizar = b.post === true;
 
@@ -425,7 +502,7 @@ function crearComprobante(b = {}, userId = null) {
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(a.organizationId, code, b.voucher_type || "DIARIO", f, descripcion,
            currency, contabilizar ? "CONTABILIZADO" : "BORRADOR",
-           b.source_kind || null, b.source_id || null, userId,
+           origen, origen === "MANUAL" ? null : origenId, userId,
            contabilizar ? userId : null,
            contabilizar ? new Date().toISOString() : null);
 
@@ -661,7 +738,7 @@ function balanceDePrueba(userId, { from = null, to = null } = {}) {
 }
 
 module.exports = {
-  CLASES_PUC, BASE_PUC,
+  CLASES_PUC, BASE_PUC, ORIGENES_DE_ASIENTO,
   sembrarClases, cuentas, crearCuenta,
   periodos, cerrarPeriodo, reabrirPeriodo, periodoDe,
   revisarLineas, crearComprobante, contabilizar, reversar, anularBorrador,

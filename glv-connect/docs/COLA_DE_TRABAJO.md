@@ -7029,6 +7029,91 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-265 · Un documento se contabilizaba dos veces, y el libro no lo impedía
+
+### Lo que medí antes de elegir el trabajo
+
+El orden de trabajo del ciclo traía dos listas, y **las dos ya estaban hechas**:
+los defectos de técnica de la auditoría de funcionalidad (48-51, 53-56, 44-47,
+34-36, 52, 55, 57, 58) y el documento soporte para compras a quien no factura.
+Verifiqué contra el código los dos marcadores que eran ambiguos —uno decía
+«CERRADO» y era parte del título— porque un documento que afirma estar cerrado
+sin estarlo es la dirección peligrosa.
+
+Y al mirar el libro contable encontré algo más grande que lo que venía a hacer:
+**nada en la aplicación crea un comprobante.** Las únicas llamadas a
+`crearComprobante` están en las pruebas y en la ruta. O sea que la factura que
+GOS emite no produce su asiento, la nómina tampoco, la caja menor tampoco: el
+libro existe y hay que teclearlo aparte. Lo dejo escrito como lo que es —el
+hueco más grande del frente contable— y **no lo cierro inventando qué cuenta
+mueve cada documento, que es exactamente lo que decide un contador** (P29).
+
+### El defecto que sí pude cerrar
+
+`acc_vouchers` guardaba `source_kind` y `source_id` —de qué documento salió el
+asiento— y **nada** impedía que el mismo documento produjera dos: ni un índice,
+ni una comprobación. Dos clics en «contabilizar» sobre la misma factura la
+cuentan dos veces en el estado de resultados, y **el balance que se firma
+declara una venta que no existió.**
+
+Es la misma clase que el doble clic de la factura electrónica (defecto 48), un
+piso más abajo: allá se gastaban dos consecutivos de la DIAN, acá se duplica la
+utilidad.
+
+Y `source_kind` era **texto libre**, así que dos asientos de la misma factura
+escritos «FACTURA» y «FACTURA_VENTA» no se reconocen como el mismo documento: el
+control que acabo de poner no los habría visto.
+
+### La mitad que casi rompí, y por eso el índice lleva tres condiciones
+
+Un índice único simple sobre (empresa, tipo, número) **rompería los reversos**:
+`reversar` copia a propósito el enlace al documento de origen, así que el asiento
+de reverso choca con el que reversa. **Un arreglo que impide corregir un asiento
+mal contabilizado es peor que el defecto.** Por eso el índice excluye los
+reversos y los anulados:
+
+- `reverses_id IS NULL` — el reverso no compite con su original.
+- `status <> 'ANULADO'` — anulado el asiento equivocado, el documento se puede
+  volver a contabilizar.
+- ambos campos no nulos — los asientos tecleados a mano no se estorban entre sí,
+  que si no se podría escribir **uno solo por empresa**.
+
+Y la comprobación va también en el servicio, antes de escribir: un choque de
+índice sale como error que la persona no puede interpretar. El rechazo dice cuál
+asiento ya existe, en qué estado está y qué hacer.
+
+### Medición
+
+| Sabotaje | Rojo |
+|---|---|
+| sin la comprobación previa, solo el índice | el rechazo legible **y** volver a contabilizar tras anular |
+| el índice deja de excluir los reversos | «reversar sigue funcionando» |
+| el índice deja de excluir los anulados | «tras anular se puede volver a contabilizar» |
+| el origen vuelve a ser texto libre | «el tipo sale de la lista» |
+| el índice pierde la empresa | «una empresa no bloquea el documento de otra» |
+
+**4.146 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
+### Mi defecto del ciclo
+
+Puse `style={fila}` en la pantalla contable copiando la convención de otras
+pantallas, y **`fila` no existe en ese archivo**. El build pasó sin una palabra
+—`style={undefined}` es válido en React— así que el bloque nuevo habría salido
+con los campos uno debajo del otro en vez de en línea, sin error en ninguna
+parte. Lo vi al buscar la definición que daba por hecha, que es el mismo
+descuido de los tres del ciclo anterior: suponer en vez de leer.
+
+### Lo que queda escrito para el ciclo que viene
+
+**Que nada alimente el libro** es el hueco grande, y la pieza que sí puedo
+construir sin asumir reglas es una **tabla de reglas de contabilización** que el
+superadministrador llena —qué cuenta y qué sentido mueve cada parte de cada
+documento— con el motor que las aplica y que **se niega a contabilizar cuando
+falta una regla, nombrando la que falta**, en vez de adivinar la cuenta. Ese
+patrón es el que el dueño ya pidió para los requisitos sanitarios en P2.
+
+---
+
 ## GOS-264 · La tasa de mortalidad del ganado decía cero con muertes registradas
 
 ### El defecto, medido antes de tocar nada

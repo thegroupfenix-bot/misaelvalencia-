@@ -23,6 +23,14 @@ router.use(authenticate);
 
 // ─── Catálogo de cuentas ────────────────────────────────────────────────────
 
+// GOS-265 · La lista cerrada de documentos de origen, servida por el servidor
+// para que la pantalla no cargue su propia copia. `source_kind` era texto
+// libre: dos asientos de la misma factura escritos distinto no se reconocen
+// como el mismo documento y el control del doble conteo deja de verlos.
+router.get("/voucher-origins", requirePerm(M, "VER"), guard((_req, res) => {
+  res.json({ ok: true, origins: con.ORIGENES_DE_ASIENTO });
+}));
+
 router.get("/accounts", requirePerm(M, "VER"), guard((req, res) => {
   send(res, con.cuentas(req.user?.id, {
     soloImputables: req.query.imputables === "1",

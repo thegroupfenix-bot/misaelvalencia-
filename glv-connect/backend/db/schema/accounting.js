@@ -142,4 +142,34 @@ module.exports = function accountingSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_acc_lin_vou   ON acc_voucher_lines(voucher_id, line_no);
     CREATE INDEX IF NOT EXISTS idx_acc_lin_acc   ON acc_voucher_lines(account_code);
   `);
+
+  // ─── GOS-265 · UN DOCUMENTO SE CONTABILIZA UNA VEZ ────────────────────────
+  //
+  // EL DEFECTO: `acc_vouchers` guardaba `source_kind` y `source_id` —de qué
+  // documento salió el asiento— y NADA impedía que el mismo documento
+  // produjera dos asientos. Dos clics en «contabilizar» sobre la misma
+  // factura la cuentan dos veces en el estado de resultados, y el balance que
+  // se firma declara una venta que no existió. Es la misma clase que el doble
+  // clic de la factura electrónica (defecto 48), un piso más abajo: ahí se
+  // gastaban dos consecutivos de la DIAN, acá se duplica la utilidad.
+  //
+  // POR QUÉ EL ÍNDICE LLEVA TRES CONDICIONES Y NO UNA
+  //
+  // Un índice único simple sobre (empresa, tipo, id) ROMPERÍA LOS REVERSOS:
+  // `reversar` copia a propósito el enlace al documento de origen, así que el
+  // asiento de reverso choca con el que reversa. Un arreglo que impide
+  // corregir un asiento mal contabilizado es peor que el defecto.
+  //
+  //   · `reverses_id IS NULL`   — el reverso no compite con su original.
+  //   · `status <> 'ANULADO'`   — anulado el asiento equivocado, el documento
+  //                               se puede volver a contabilizar. SQLite
+  //                               reevalúa el predicado al actualizar, así que
+  //                               la fila sale del índice al anularse.
+  //   · ambos campos no nulos   — los asientos tecleados a mano no tienen
+  //                               documento de origen y no se estorban.
+  (db.safeIndex || ((sql) => db.exec(sql)))(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_acc_vou_origen
+       ON acc_vouchers(organization_id, source_kind, source_id)
+     WHERE source_kind IS NOT NULL AND source_id IS NOT NULL
+       AND reverses_id IS NULL AND status <> 'ANULADO'`);
 };
