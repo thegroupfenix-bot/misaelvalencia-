@@ -5872,3 +5872,47 @@ bitácora. Ninguna tiene columna propia: cuelgan del fixture. Es un sub-frente c
 la misma forma que los anteriores y va en su ciclo.
 
 **3.973 pruebas, 0 fallas** en las tres zonas.
+
+---
+
+## GOS-239 · El viaje del buque, y cuatro rutas que tomaban el número sin comprobarlo
+
+Sigue a GOS-238 por el camino que esa medición abrió. El viaje y sus satélites
+—acta de hechos, eventos de laytime, cálculos de demora, financieros— **no
+tienen columna de empresa**: cuelgan del fixture, que sí la tiene.
+
+Acotar la **lectura del viaje** cierra la cadena, porque el acta, los eventos y
+los cálculos se piden por el número del viaje ya leído. Misma forma que funcionó
+en la guarda de logística: **arreglar la puerta en vez de veinte consultas**.
+
+### Lo que encontré de verdad
+
+La lista y el detalle estaban abiertos —y el detalle entrega, del fixture, la
+**tarifa de demora y de despacho**—, y la escritura también: una empresa le
+cambiaba el estado al viaje de otra.
+
+Pero el hallazgo que importa son **cuatro rutas que tomaban el número del viaje
+de la petición y no lo comprobaban nunca**: cargar y leer el acta de hechos, y
+cargar y leer los **eventos de laytime**. No pasaban por ninguna lectura
+acotada: escribían directo. Así, la empresa B le cargaba un evento de laytime al
+viaje de A — y **el evento de laytime alimenta el cálculo de demora, que es plata
+que se cobra o se paga**.
+
+La prueba lo mide donde duele: cuenta los eventos del viaje ajeno antes y después,
+y exige que **no haya cambiado**.
+
+### Mi defecto
+
+**Octava vez en la sesión que escribo nombres de memoria**, y en una sola prueba:
+inventé una columna `voyage_number` que no existe, omití un `vessel_type`
+obligatorio y usé un estado —«EN_RUTA»— que el `CHECK` de la tabla no acepta. Los
+tres los leí del esquema **después** de inventarlos, que es el orden equivocado.
+
+Lo barato fue que la base me corrigió tres veces seguidas. Lo que no es barato es
+el patrón: en una tabla sin `CHECK` y sin `NOT NULL`, el valor inventado **se
+guarda** y el defecto aparece semanas después en otra pantalla.
+
+**Medición en las dos direcciones:** quité el filtro del ayudante del viaje y la
+prueba del evento de laytime se puso roja.
+
+**3.978 pruebas, 0 fallas** en las tres zonas.

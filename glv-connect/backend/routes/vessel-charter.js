@@ -348,6 +348,24 @@ function filtroDeEmpresa(req) {
     params: [cruza, cruza ? null : f.args[0]] };
 }
 
+// ─── GOS-239 · EL VIAJE SE ACOTA POR SU FIXTURE ─────────────────────────────
+//
+// `vessel_voyages` y sus satélites —acta de hechos, eventos de laytime,
+// cálculos de demora, financieros del viaje— NO tienen columna de empresa:
+// cuelgan del fixture, que sí la tiene.
+//
+// Acotar la LECTURA DEL VIAJE cierra la cadena entera, porque el acta, los
+// eventos y los cálculos se piden por el número del viaje ya leído. Es la misma
+// forma que funcionó en la guarda de logística: arreglar la puerta en vez de
+// veinte consultas.
+function viajePropio(req, id) {
+  const f = filtroDeEmpresa(req);
+  if (!f.ok) return null;
+  return db.prepare(`SELECT vv.* FROM vessel_voyages vv
+    JOIN charter_fixtures cf ON cf.id = vv.fixture_id
+    WHERE vv.id = ? AND ${f.sqlAlias}`).get(id, ...f.params) || null;
+}
+
 function fixturePropio(req, id) {
   const f = filtroDeEmpresa(req);
   if (!f.ok) return null;
@@ -520,8 +538,10 @@ router.get("/voyages", ver20, (req, res) => {
     FROM vessel_voyages vv
     JOIN charter_fixtures cf ON cf.id=vv.fixture_id
     JOIN vessels v ON v.id=vv.vessel_id
-    WHERE 1=1`;
-  const p = [];
+    WHERE (? = 1 OR cf.organization_id = ?)`;
+  const empV = filtroDeEmpresa(req);
+  if (!empV.ok) return res.status(403).json({ error: empV.error, detail: empV.detail });
+  const p = [...empV.params];
   // CLIENT sees nothing here — they shouldn't call /voyages
   if (lvl < 40) return res.status(403).json({ error: "Acceso denegado" });
   if (status)     { q += ` AND vv.status=?`;     p.push(status); }
@@ -533,6 +553,8 @@ router.get("/voyages", ver20, (req, res) => {
 router.get("/voyages/:id", ver20, (req, res) => {
   const u   = req.user;
   const lvl = roleLevel(u.role);
+  const empVd = filtroDeEmpresa(req);
+  if (!empVd.ok) return res.status(403).json({ error: empVd.error, detail: empVd.detail });
   const vv = db.prepare(
     `SELECT vv.*, cf.fixture_number, cf.demurrage_rate_usd_day, cf.despatch_rate_usd_day,
       cf.loading_rate_mt_day, cf.discharging_rate_mt_day, cf.laytime_type,
@@ -540,8 +562,8 @@ router.get("/voyages/:id", ver20, (req, res) => {
      FROM vessel_voyages vv
      JOIN charter_fixtures cf ON cf.id=vv.fixture_id
      JOIN vessels v ON v.id=vv.vessel_id
-     WHERE vv.id=?`
-  ).get(req.params.id);
+     WHERE vv.id=? AND (? = 1 OR cf.organization_id = ?)`
+  ).get(req.params.id, ...empVd.params);
   if (!vv) return res.status(404).json({ error: "Viaje no encontrado" });
 
   const sof      = db.prepare(`SELECT * FROM statements_of_facts WHERE voyage_id=? ORDER BY id`).all(vv.id);
@@ -571,7 +593,7 @@ router.post("/voyages", crear45, (req, res) => {
 
 router.patch("/voyages/:id", editar42, (req, res) => {
   const u = req.user;
-  const vv = db.prepare(`SELECT * FROM vessel_voyages WHERE id=?`).get(req.params.id);
+  const vv = viajePropio(req, req.params.id);
   if (!vv) return res.status(404).json({ error: "Viaje no encontrado" });
 
   const allowed = ["pol_etd","pol_atd","pod_eta","pod_ata","nor_tendered_at","nor_accepted_at",
@@ -585,7 +607,14 @@ router.patch("/voyages/:id", editar42, (req, res) => {
   }
   if (!fields.length) return res.status(400).json({ error: "Nada que actualizar" });
   fields.push("updated_at=datetime('now')");
-  db.prepare(`UPDATE vessel_voyages SET ${fields.join(",")} WHERE id=?`).run(...vals, vv.id);
+  // La escritura deriva su propio filtro por el fixture: la guarda vecina se
+  // borra en un refactor y el UPDATE queda abierto.
+  const fvv = filtroDeEmpresa(req);
+  const cambio = db.prepare(`UPDATE vessel_voyages SET ${fields.join(",")}
+    WHERE id=? AND fixture_id IN (SELECT id FROM charter_fixtures
+      WHERE ${fvv.ok ? fvv.sql : "organization_id IS NULL"})`)
+    .run(...vals, vv.id, ...(fvv.ok ? fvv.params : []));
+  if (!cambio.changes) return res.status(404).json({ error: "Viaje no encontrado" });
   charterAudit(vv.fixture_id, vv.id, "VOYAGE_UPDATED", u.username, u.role, null, req.body, null);
 
   // ETA overdue alert
@@ -604,40 +633,68 @@ router.patch("/voyages/:id", editar42, (req, res) => {
 
 router.post("/voyages/:id/sof", crear42, (req, res) => {
   const u = req.user;
+  // GOS-239 · El número del viaje viene de la PETICIÓN y hay que comprobarlo:
+  // estas rutas escribían y leían directo con `req.params.id`, sin pasar por
+  // ninguna lectura acotada, así que la empresa B le cargaba un acta o un
+  // evento de laytime al viaje de A —y el evento de laytime alimenta el
+  // cálculo de demora, que es plata que se cobra o se paga—.
+  const vvp = viajePropio(req, req.params.id);
+  if (!vvp) return res.status(404).json({ error: "Viaje no encontrado" });
   const { port_type, sof_text, agent_name, signed_by, signed_date } = req.body;
   if (!port_type) return res.status(400).json({ error: "port_type es obligatorio" });
   const r = db.prepare(
     `INSERT INTO statements_of_facts (voyage_id,port_type,sof_text,agent_name,signed_by,signed_date,created_by)
      VALUES (?,?,?,?,?,?,?)`
-  ).run(req.params.id,port_type,sof_text||null,agent_name||null,signed_by||null,signed_date||null,u.username);
+  ).run(vvp.id,port_type,sof_text||null,agent_name||null,signed_by||null,signed_date||null,u.username);
   res.status(201).json({ id: r.lastInsertRowid });
 });
 
 router.get("/voyages/:id/sof", ver20, (req, res) => {
-  res.json(db.prepare(`SELECT * FROM statements_of_facts WHERE voyage_id=? ORDER BY id`).all(req.params.id));
+  // GOS-239 · El número del viaje viene de la PETICIÓN y hay que comprobarlo:
+  // estas rutas escribían y leían directo con `req.params.id`, sin pasar por
+  // ninguna lectura acotada, así que la empresa B le cargaba un acta o un
+  // evento de laytime al viaje de A —y el evento de laytime alimenta el
+  // cálculo de demora, que es plata que se cobra o se paga—.
+  const vvp = viajePropio(req, req.params.id);
+  if (!vvp) return res.status(404).json({ error: "Viaje no encontrado" });
+  res.json(db.prepare(`SELECT * FROM statements_of_facts WHERE voyage_id=? ORDER BY id`).all(vvp.id));
 });
 
 // ── Laytime ───────────────────────────────────────────────────────────────────
 
 router.post("/voyages/:id/laytime-events", crear42, (req, res) => {
   const u = req.user;
+  // GOS-239 · El número del viaje viene de la PETICIÓN y hay que comprobarlo:
+  // estas rutas escribían y leían directo con `req.params.id`, sin pasar por
+  // ninguna lectura acotada, así que la empresa B le cargaba un acta o un
+  // evento de laytime al viaje de A —y el evento de laytime alimenta el
+  // cálculo de demora, que es plata que se cobra o se paga—.
+  const vvp = viajePropio(req, req.params.id);
+  if (!vvp) return res.status(404).json({ error: "Viaje no encontrado" });
   const { port_type, event_type, event_time, duration_hours, is_excluded, exclusion_reason, notes } = req.body;
   if (!port_type || !event_type || !event_time)
     return res.status(400).json({ error: "port_type, event_type y event_time son obligatorios" });
   const r = db.prepare(
     `INSERT INTO laytime_events (voyage_id,port_type,event_type,event_time,duration_hours,is_excluded,exclusion_reason,notes,created_by)
      VALUES (?,?,?,?,?,?,?,?,?)`
-  ).run(req.params.id,port_type,event_type,event_time,duration_hours||null,is_excluded?1:0,exclusion_reason||null,notes||null,u.username);
+  ).run(vvp.id,port_type,event_type,event_time,duration_hours||null,is_excluded?1:0,exclusion_reason||null,notes||null,u.username);
   res.status(201).json({ id: r.lastInsertRowid });
 });
 
 router.get("/voyages/:id/laytime-events", ver42, (req, res) => {
-  res.json(db.prepare(`SELECT * FROM laytime_events WHERE voyage_id=? ORDER BY event_time`).all(req.params.id));
+  // GOS-239 · El número del viaje viene de la PETICIÓN y hay que comprobarlo:
+  // estas rutas escribían y leían directo con `req.params.id`, sin pasar por
+  // ninguna lectura acotada, así que la empresa B le cargaba un acta o un
+  // evento de laytime al viaje de A —y el evento de laytime alimenta el
+  // cálculo de demora, que es plata que se cobra o se paga—.
+  const vvp = viajePropio(req, req.params.id);
+  if (!vvp) return res.status(404).json({ error: "Viaje no encontrado" });
+  res.json(db.prepare(`SELECT * FROM laytime_events WHERE voyage_id=? ORDER BY event_time`).all(vvp.id));
 });
 
 router.post("/voyages/:id/calculate-laytime", editar42, (req, res) => {
   const u = req.user;
-  const vv = db.prepare(`SELECT * FROM vessel_voyages WHERE id=?`).get(req.params.id);
+  const vv = viajePropio(req, req.params.id);
   if (!vv) return res.status(404).json({ error: "Viaje no encontrado" });
   const results = calculateLaytime(parseInt(req.params.id, 10));
   charterAudit(vv.fixture_id, vv.id, "LAYTIME_CALCULATED", u.username, u.role, null,
