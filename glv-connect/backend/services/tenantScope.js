@@ -103,6 +103,12 @@ const ORG_SCOPED = new Set([
   // su dueño importan. Ya estaba acotada: la lectura filtra y la anulación va
   // detrás de esa lectura. Entra al registro para que siga estándolo.
   "rt_certificates",
+  // GOS-216 · `mg_trainings`. Nació sin columna de organización y la recibió al
+  // construir su alta: el trinquete de consecutivos marcó mi primera versión
+  // porque numeraba COMPARTIDO, y en este sistema toda serie de documento es por
+  // empresa. La asistencia es hija y se acota por ella —lleva nombres y
+  // documentos de la gente, que es de cada empresa—.
+  "mg_trainings",
   // GOS-39 · `dsc_documents` nace con su propia columna de organización, así
   // que es alcance de primera clase y no deuda heredada.
   //

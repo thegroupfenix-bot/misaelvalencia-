@@ -323,8 +323,53 @@ router.post("/indicators/:id/record", requirePerm(M, "CREAR"), guard((req, res) 
   send(res, r);
 }));
 
-router.get("/trainings/:id/coverage", requirePerm(M, "VER"), guard((req, res) => {
-  send(res, mc.trainingCoverage(Number(req.params.id)));
+// ─── GOS-216 · LAS CAPACITACIONES ───────────────────────────────────────────
+//
+// La cobertura se podía consultar y las dos tablas estaban vacías porque nada
+// las escribía: el indicador de cobertura de capacitación daba CERO para
+// siempre. Faltaban la lista, el alta y la asistencia.
+router.get("/trainings", requirePerm(M, "VER"), guard((req, res) => {
+  res.json({ ok: true, trainings: mc.capacitaciones({
+    limite: req.query.limit, userId: req.user?.id }) });
+}));
+
+router.get("/trainings/:id(\\d+)", requirePerm(M, "VER"), guard((req, res) => {
+  const cobertura = mc.trainingCoverage(Number(req.params.id), req.user?.id);
+  res.json({ ok: true, cobertura,
+    asistentes: mc.asistentesDe(Number(req.params.id), req.user?.id) });
+}));
+
+router.post("/trainings", requirePerm(M, "CREAR"), guard((req, res) => {
+  const b = req.body || {};
+  const r = mc.crearCapacitacion({
+    topic: b.topic, norms: b.norms, mandatory: !!b.mandatory,
+    periodicity: b.periodicity, instructor: b.instructor, heldAt: b.held_at,
+    durationHours: b.duration_hours, location: b.location,
+    userId: req.user?.id });
+  if (r.ok) audit(req, "MG_CAPACITACION_CREADA", "mg_trainings", r.id,
+                  { code: r.training_code, tema: b.topic });
+  send(res, r);
+}));
+
+// La asistencia es lo que una auditoría pide de una capacitación: no la lista
+// de temas, sino quién fue y si firmó.
+router.post("/trainings/:id(\\d+)/attendance", requirePerm(M, "CREAR"),
+            guard((req, res) => {
+  const b = req.body || {};
+  const r = mc.registrarAsistencia({
+    trainingId: Number(req.params.id), personName: b.person_name,
+    documentId: b.document_id, position: b.position,
+    attended: b.attended === undefined ? true : !!b.attended,
+    score: b.score, passed: b.passed, signed: !!b.signed,
+    signatureRef: b.signature_ref, userId: req.user?.id });
+  if (r.ok) audit(req, "MG_ASISTENCIA_REGISTRADA", "mg_training_attendance", r.id,
+                  { capacitacion: Number(req.params.id),
+                    persona: b.person_name, firmada: !!b.signed });
+  send(res, r);
+}));
+
+router.get("/trainings/:id(\\d+)/coverage", requirePerm(M, "VER"), guard((req, res) => {
+  send(res, mc.trainingCoverage(Number(req.params.id), req.user?.id));
 }));
 
 module.exports = router;

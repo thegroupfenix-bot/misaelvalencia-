@@ -485,9 +485,158 @@ function recordIndicator({ indicatorId, period, numerator, denominator, note, us
 
 // ─── Capacitación ────────────────────────────────────────────────────────────
 
-function trainingCoverage(trainingId) {
-  const rows = db.prepare(
-    "SELECT attended, passed, signed FROM mg_training_attendance WHERE training_id = ?").all(trainingId);
+// ─── GOS-216 · LA CAPACITACIÓN Y QUIÉN ASISTIÓ ──────────────────────────────
+//
+// `mg_trainings` y `mg_training_attendance` tenían tabla y nadie las escribía,
+// y `trainingCoverage` —que está justo abajo— calcula la COBERTURA sobre la
+// segunda. O sea: el indicador de cobertura de capacitación daba **cero para
+// siempre**, y la pantalla de indicadores que construí en GOS-209 lo iba a
+// mostrar en amarillo sin que nadie pudiera arreglarlo.
+//
+// Lo que una auditoría de certificación pide de una capacitación no es la lista
+// de temas: es **la asistencia firmada**. Por eso la asistencia es una tabla
+// aparte, con quién, si asistió, si aprobó y si firmó.
+//
+// LO QUE NO DECIDO YO: con cuánta nota se aprueba. `passed` llega como dato y
+// no se deduce de `score`, porque el umbral es de cada curso y de la norma que
+// lo exija, no mío. Si algún día hay umbral, se configura.
+function crearCapacitacion({ topic, norms = "", mandatory = false, periodicity,
+                             instructor, heldAt, durationHours, location,
+                             userId = null } = {}) {
+  const tema = String(topic ?? "").trim();
+  if (!tema) {
+    return { ok: false, error: "TEMA_REQUERIDO",
+             detail: "Una capacitación sin tema no se puede exigir ni demostrar." };
+  }
+  // Las normas se validan contra la lista del sistema: una capacitación que dice
+  // cubrir una norma inventada no cubre nada en la revisión.
+  //
+  // `validNorms` devuelve `{ ok, bad, list }` —no `value`, que es lo que yo
+  // había escrito de memoria—. Devolverlo tal cual habría dado un rechazo SIN
+  // código de error, y la pantalla habría mostrado un fallo sin nombre.
+  const normas = validNorms(norms);
+  if (!normas.ok) {
+    return { ok: false, error: "NORMA_INVALIDA", bad: normas.bad, valid: NORMS,
+             detail: `No reconozco: ${normas.bad.join(", ")}.` };
+  }
+
+  let cuando = null;
+  if (heldAt !== undefined && heldAt !== null && String(heldAt).trim() !== "") {
+    const d = fecha.leerDia(heldAt, { campo: "held_at" });
+    if (!d.ok) return d;
+    cuando = d.dia;
+  }
+
+  // PLANIFICADA mientras no tenga fecha; REALIZADA cuando la tiene. El estado
+  // no se recibe: se deriva del hecho, porque una capacitación «realizada» sin
+  // fecha es una afirmación que no se puede auditar.
+  const estado = cuando ? "REALIZADA" : "PLANIFICADA";
+  // La serie es POR EMPRESA, como todas las de este sistema: el trinquete de
+  // consecutivos marcó mi primera versión, que numeraba compartido. Y la
+  // empresa se ESCRIBE además en la fila: contar por una columna que nadie
+  // llena es contar filas en nulo, que es el defecto de GOS-128.
+  const empresa = tenant.organizationOf({ id: userId })?.organizationId ?? null;
+  const code = consecutivo.porPrefijoYAnio("CAP", "mg_trainings",
+    "training_code", 4, { organizationId: empresa });
+
+  const info = db.prepare(`INSERT INTO mg_trainings
+      (training_code, topic, norms, mandatory, periodicity, instructor, held_at,
+       duration_hours, location, status, created_by, organization_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(code, tema, normas.list.join(","), mandatory ? 1 : 0,
+         periodicity ? String(periodicity).trim() : null,
+         instructor ? String(instructor).trim() : null, cuando,
+         durationHours != null && String(durationHours).trim() !== ""
+           ? Number(durationHours) : null,
+         location ? String(location).trim() : null, estado, userId, empresa);
+
+  return { ok: true, id: info.lastInsertRowid, training_code: code,
+           status: estado, norms: normas.list.join(","),
+           // Una capacitación sin asistentes no tiene cobertura, y eso NO es
+           // cobertura cero: es que todavía no se registró a nadie. Se dice al
+           // crearla para que no se lea como un curso al que nadie fue.
+           aviso: "Queda sin asistentes: la cobertura no se puede calcular " +
+                  "hasta que se registre a quién se convocó." };
+}
+
+function registrarAsistencia({ trainingId, personName, documentId, position,
+                               attended = true, score, passed, signed = false,
+                               signatureRef, userId = null } = {}) {
+  const ft = filtroDeUsuario(userId, "t");
+  const t = db.prepare(`SELECT t.id, t.topic FROM mg_trainings t
+    WHERE t.id = ? AND ${ft.sql}`).get(trainingId, ...ft.params);
+  if (!t) return { ok: false, error: "CAPACITACION_NO_EXISTE" };
+
+  const persona = String(personName ?? "").trim();
+  if (!persona) {
+    return { ok: false, error: "PERSONA_REQUERIDA",
+             detail: "Una asistencia sin nombre no demuestra que alguien fue." };
+  }
+  // No se puede aprobar quien no asistió: es la contradicción que una auditoría
+  // encuentra primero, y guardarla dejaría la cobertura diciendo algo imposible.
+  if (passed && !attended) {
+    return { ok: false, error: "APROBO_SIN_ASISTIR",
+             detail: `${persona} no asistió, así que no puede quedar aprobado. ` +
+                     `Si asistió, marque la asistencia.` };
+  }
+  if (signed && !attended) {
+    return { ok: false, error: "FIRMO_SIN_ASISTIR",
+             detail: `La firma de asistencia es de quien asistió: ${persona} ` +
+                     `está marcado como ausente.` };
+  }
+
+  // El INSERT se acota solo contra su capacitación: la asistencia no tiene
+  // columna de empresa porque es hija, y el alcance no puede depender de que la
+  // guarda de arriba siga estando cerca.
+  const fa = filtroDeUsuario(userId, "t");
+  const info = db.prepare(`INSERT INTO mg_training_attendance
+      (training_id, person_name, document_id, position, user_id, attended,
+       score, passed, signed, signature_ref)
+    SELECT t.id, ?,?,?,?,?,?,?,?,?
+      FROM mg_trainings t WHERE t.id = ? AND ${fa.sql}`)
+    .run(persona, documentId ?? null,
+         position ? String(position).trim() : null, userId,
+         attended ? 1 : 0,
+         score != null && String(score).trim() !== "" ? Number(score) : null,
+         passed == null ? null : (passed ? 1 : 0),
+         signed ? 1 : 0, signatureRef ?? null, t.id, ...fa.params);
+  if (!info.changes) return { ok: false, error: "CAPACITACION_NO_EXISTE" };
+
+  const cobertura = trainingCoverage(t.id, userId);
+  return { ok: true, id: info.lastInsertRowid, cobertura,
+           // Una asistencia sin firma es la que una auditoría devuelve: se dice
+           // en el momento, no cuando llega el auditor.
+           ...(attended && !signed
+             ? { aviso: "Asistió y NO está firmada. Una asistencia sin firma es " +
+                        "la que una auditoría de certificación no acepta." }
+             : {}) };
+}
+
+// Las capacitaciones con su cobertura, que es lo que la pantalla necesita para
+// mostrar a cuáles les falta gente por registrar.
+function capacitaciones({ limite = 100, userId = null } = {}) {
+  const f = filtroDeUsuario(userId, "t");
+  return db.prepare(`SELECT t.* FROM mg_trainings t WHERE ${f.sql}
+    ORDER BY t.held_at IS NULL DESC, t.held_at DESC, t.id DESC LIMIT ?`)
+    .all(...f.params, Math.min(Number(limite) || 100, 500))
+    .map(t => ({ ...t, cobertura: trainingCoverage(t.id, userId) }));
+}
+
+function asistentesDe(trainingId, userId = null) {
+  const f = filtroDeUsuario(userId, "t");
+  return db.prepare(`SELECT a.* FROM mg_training_attendance a
+    WHERE a.training_id = ? AND EXISTS (
+      SELECT 1 FROM mg_trainings t WHERE t.id = a.training_id AND ${f.sql})
+    ORDER BY a.person_name`).all(trainingId, ...f.params);
+}
+
+function trainingCoverage(trainingId, userId = null) {
+  const f = filtroDeUsuario(userId, "t");
+  const rows = db.prepare(`SELECT a.attended, a.passed, a.signed
+    FROM mg_training_attendance a
+   WHERE a.training_id = ? AND EXISTS (
+     SELECT 1 FROM mg_trainings t WHERE t.id = a.training_id AND ${f.sql})`)
+    .all(trainingId, ...f.params);
   if (!rows.length) return { convocados: 0, asistieron: 0, cobertura_pct: null, firmados: 0 };
   const asistieron = rows.filter(r => r.attended).length;
   return {
@@ -506,5 +655,6 @@ module.exports = {
   buildChecklist, auditSummary,
   closeFinding, findingsOverview, itemsTotales, auditoriaAcotada,
   recordIndicator, trainingCoverage,
+  crearCapacitacion, registrarAsistencia, capacitaciones, asistentesDe,
   evaluarItem, itemsPendientes,
 };

@@ -349,4 +349,23 @@ module.exports = function managementCoreSchema(db, safeAlter) {
     ["MG_CAP", "Cobertura de capacitación", "SGSST,ISO9001,BASC",
      "(asistentes / convocados) × 100", "%", "MENSUAL", "MAYOR_MEJOR"],
   ].forEach(r => insInd.run(...r)))();
+
+  // ─── GOS-216 · LA CAPACITACIÓN ES DE UNA EMPRESA ───────────────────────────
+  //
+  // `mg_trainings` nació sin columna de organización, y al construir su alta el
+  // trinquete de consecutivos lo marcó: en este sistema TODA serie de documento
+  // es por empresa, y una serie compartida es exactamente lo que ese trinquete
+  // existe para no permitir.
+  //
+  // No es una regla de negocio que yo invente: la asistencia a una capacitación
+  // es de la GENTE de una empresa —cada una tiene su nómina— y el código del
+  // curso es un documento como los demás. Lo que sigue siendo del dueño es si
+  // los INDICADORES del sistema de gestión se miden por empresa o para el grupo,
+  // que es la pregunta 23 y es otra cosa: un indicador es un catálogo, una
+  // capacitación es un hecho con asistentes.
+  //
+  // La asistencia NO lleva columna: es hija de su capacitación y se acota por
+  // ella, que es la convención de este repositorio para las tablas hijas.
+  safeAlter("ALTER TABLE mg_trainings ADD COLUMN organization_id INTEGER " +
+            "REFERENCES organizations(id)");
 };

@@ -4607,3 +4607,62 @@ que enseña a ignorarlo.
 pagarle**? Usted dijo de la orden de servicio «si está vencida no la procesarán»,
 pero eso es su propio documento; que una póliza vencida del proveedor bloquee el
 pago es otra decisión. Hoy **avisa y no bloquea**.
+
+---
+
+## GOS-216 · La cobertura de capacitación que daba cero para siempre
+
+`mg_trainings` y `mg_training_attendance` tenían tabla y nadie las escribía, y
+`trainingCoverage` **calcula la cobertura sobre la segunda**. O sea: el indicador
+«Cobertura de capacitación» —que está sembrado en el catálogo desde el principio—
+**daba cero para siempre**, y la pantalla de indicadores de GOS-209 lo iba a
+mostrar sin que nadie pudiera arreglarlo.
+
+Y había una ruta para **consultar** la cobertura y ninguna para crear el curso ni
+registrar a quién asistió: la consulta existía y la respuesta era siempre la
+misma.
+
+### Lo que una auditoría pide de una capacitación
+
+No es la lista de temas: es **la asistencia firmada**. Por eso la firma se cuenta
+aparte de la asistencia, y una asistencia sin firma **avisa al registrarse** —no
+cuando llega el auditor—.
+
+Dos contradicciones que el servidor rechaza, porque son las que una auditoría
+encuentra primero: **aprobado sin asistir** y **firmado sin asistir**. Y «sin
+asistentes» se distingue de «cobertura cero»: una capacitación recién creada no
+tiene cobertura que calcular; una a la que nadie fue sí tiene cero, y solo la
+segunda es un problema del curso.
+
+**Con cuánta nota se aprueba no lo decide el sistema.** `passed` llega como dato
+y no se deduce de la nota: el umbral es de cada curso y de la norma que lo exija.
+
+### El trinquete de consecutivos me corrigió, y tenía razón
+
+Mi primera versión numeraba el curso con una **serie compartida**. El trinquete
+lo marcó al instante: en este sistema **toda serie de documento es por empresa**,
+y una serie compartida es exactamente lo que ese trinquete existe para no
+permitir.
+
+La tabla no tenía columna de organización, así que la recibió —con el motivo
+escrito en el esquema—. No es una regla de negocio que yo invente: **la
+asistencia lleva nombres y documentos de la gente de una empresa**, y cada una
+tiene su nómina. Lo que sigue siendo del dueño es si los **indicadores** se miden
+por empresa o para el grupo (pregunta 23), que es otra cosa: un indicador es un
+catálogo; una capacitación es un hecho con asistentes.
+
+Con la columna, la tabla entró al registro del detector de fugas, la asistencia
+se acota por su capacitación —es hija— y tres arneses que la sembraban sin
+empresa quedaron corregidos.
+
+### Mi defecto
+
+**Decimocuarto nombre de memoria del día**: `validNorms` devuelve
+`{ ok, bad, list }` y yo escribí `.value`. Devolverlo tal cual habría dado un
+rechazo **sin código de error**, y la pantalla habría mostrado un fallo sin
+nombre. Lo cacé leyendo la función antes de compilar — segunda vez en el día que
+lo atrapo yo y no una prueba.
+
+Quedan **16 tablas huérfanas**, de las cuales **cinco son duplicadas esperando su
+autorización para borrarlas** y seis necesitan decisiones suyas sobre sanidad
+animal.

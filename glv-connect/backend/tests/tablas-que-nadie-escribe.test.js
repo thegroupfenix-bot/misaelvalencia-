@@ -124,13 +124,12 @@ const NADIE_LAS_NOMBRA = {
   mg_audit_programs:
     "El programa anual de auditoría interna. Las auditorías sí se pueden " +
     "registrar; el programa que las planea, no.",
-  mg_trainings:
-    "Las capacitaciones. El servicio calcula COBERTURA de capacitación " +
-    "—`trainingCoverage`— sobre una tabla que nadie llena: ese indicador " +
-    "siempre va a dar cero.",
-  mg_training_attendance:
-    "Quién asistió a cada capacitación, que es lo que hace verdadera la " +
-    "cobertura.",
+  // GOS-216 cerró `mg_trainings` y `mg_training_attendance`, que iban juntas:
+  // la cobertura se calcula sobre la asistencia, así que el indicador de
+  // cobertura de capacitación daba CERO para siempre. Había ruta para
+  // CONSULTAR la cobertura y ninguna para crear el curso ni registrar a quién
+  // asistió. Con cuánta nota se aprueba sigue siendo de cada curso: `passed`
+  // es un dato y no se deduce de la nota.
   mg_management_reviews:
     "La revisión por la dirección, que es un requisito explícito de la norma: " +
     "sin filas, una auditoría de certificación pregunta por ella y no hay qué " +

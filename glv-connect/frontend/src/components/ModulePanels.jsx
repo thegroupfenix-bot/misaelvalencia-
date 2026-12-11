@@ -33,6 +33,7 @@ import Gobernanza from "./Gobernanza.jsx";
 import LegalizarAnticipo from "./LegalizarAnticipo.jsx";
 import RastroDelViaje from "./RastroDelViaje.jsx";
 import Indicadores from "./Indicadores.jsx";
+import Capacitaciones from "./Capacitaciones.jsx";
 import ColaRndc from "./ColaRndc.jsx";
 import CoberturaDeMuelle from "./CoberturaDeMuelle.jsx";
 import PlanDelRecorrido, { Corredores } from "./PlanDelRecorrido.jsx";
@@ -1630,6 +1631,12 @@ export function ManagementPanel({ user }) {
             )}
         </div>
       </Card>
+
+      {/* GOS-216 · Las capacitaciones y su asistencia firmada. Las dos tablas
+          estaban vacías porque nada las escribía, y la COBERTURA se calcula
+          sobre la de asistencia: el indicador daba cero para siempre. Va antes
+          de los indicadores porque es de donde sale una de sus cifras. */}
+      <Capacitaciones />
 
       {/* GOS-209 · La pantalla de indicadores. La lista de abajo mostraba el
           catálogo —código, meta, periodicidad— y los doce indicadores sembrados

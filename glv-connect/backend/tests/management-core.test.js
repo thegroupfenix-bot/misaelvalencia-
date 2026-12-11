@@ -381,7 +381,11 @@ test("un indicador inexistente devuelve error", () => {
 // ─── Capacitación ────────────────────────────────────────────────────────────
 
 test("la cobertura de capacitación se calcula sobre los convocados", () => {
-  const t = db.prepare("INSERT INTO mg_trainings (training_code,topic,norms) VALUES (?,?,?)")
+  // GOS-216 · La empresa se SIEMBRA: `mg_trainings` entró al registro de tablas
+  // acotadas al recibir su columna, así que una fila sin empresa es invisible
+  // para cualquier consulta acotada —y ninguna alta del sistema produce una—.
+  const t = db.prepare(`INSERT INTO mg_trainings
+      (training_code,topic,norms,organization_id) VALUES (?,?,?,(SELECT id FROM organizations WHERE code='GLV'))`)
     .run(uniq("CAP"), "Inducción en seguridad", "SGSST,BASC").lastInsertRowid;
   const ins = db.prepare(`INSERT INTO mg_training_attendance
     (training_id, person_name, document_id, attended, signed) VALUES (?,?,?,?,?)`);
@@ -397,13 +401,15 @@ test("la cobertura de capacitación se calcula sobre los convocados", () => {
 });
 
 test("una capacitación sin asistentes no inventa cobertura", () => {
-  const t = db.prepare("INSERT INTO mg_trainings (training_code,topic) VALUES (?,?)")
+  const t = db.prepare(`INSERT INTO mg_trainings
+      (training_code,topic,organization_id) VALUES (?,?,(SELECT id FROM organizations WHERE code='GLV'))`)
     .run(uniq("CAP"), "Sin asistentes").lastInsertRowid;
   assert.equal(mg.trainingCoverage(t).cobertura_pct, null);
 });
 
 test("no se repite una persona en la misma capacitación", () => {
-  const t = db.prepare("INSERT INTO mg_trainings (training_code,topic) VALUES (?,?)")
+  const t = db.prepare(`INSERT INTO mg_trainings
+      (training_code,topic,organization_id) VALUES (?,?,(SELECT id FROM organizations WHERE code='GLV'))`)
     .run(uniq("CAP"), "Duplicados").lastInsertRowid;
   const ins = db.prepare(`INSERT OR IGNORE INTO mg_training_attendance
     (training_id, person_name, document_id) VALUES (?,?,?)`);
