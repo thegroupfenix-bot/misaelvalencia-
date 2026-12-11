@@ -16,40 +16,48 @@ historia: muestran qué se preguntó y en qué orden.
 
 ---
 
-## LAS QUE QUEDAN ABIERTAS HOY, EN ORDEN DE IMPORTANCIA
+## LAS 28 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
 
-**Actualizado: 2026-12-10.** Los grupos A, B, C y D de más abajo **ya están
-contestados** (segunda ronda, 2026-12-08). Esta es la lista viva, ordenada por lo
-que cuesta no responderla. Cada punto tiene hoy un comportamiento razonado, así
-que ninguno me bloquea.
+**Actualizado: 2026-12-11.** El dueño pidió la lista numerada de corrido para
+contestar una por una. **Estos números son los que valen**: P1 a P28. Los códigos
+viejos (A1, B6, C7, E4…) quedan en la columna «antes» para no perder el rastro.
 
-| # | Qué decide | Dónde está | Qué hace el sistema mientras |
-|---|-----------|------------|------------------------------|
-| 1 | **Asignar a cada persona su cargo del catálogo** — no es pregunta, es media hora suya | B6, reexplicada | el total de la nómina sale en CERO y lo dice |
-| ~~2~~ | ~~¿La contabilidad vive afuera o GOS lleva libro propio?~~ **YA LA CONTESTÓ en C6** — ver el aviso de abajo | C7 | el comprobante de diario y la conciliación SALEN de la lista |
-| 3 | **¿Cuál de los dos pesajes manda?** báscula del puerto o despacho | E4 | avisa la diferencia, no bloquea |
-| 4 | **¿A qué cargos se les concede la aprobación técnica?** | E5 | por omisión no aprueban; concedido, sí |
-| 5 | **¿Desde qué monto un ajuste de inventario pide segunda firma?** | E1 | exige causa y motivo, sin tope |
-| 6 | **¿Qué pasa con lo que quedó a nombre de quien se va?** | nueva, reexplicada | la sesión muere; sus tareas siguen asignadas |
-| 7 | **¿Una sola persona factura por las tres empresas?** | E2 | hoy no: la sede es la empresa |
-| 8 | **¿Un costeo de agro debe aprobarse antes de cotizar?** | E6 | la función existe y no separa nada |
-| 9 | **¿Una factura de total cero debe declararse como muestra?** | E3 | entra y lo dice en el documento |
-| 10 | **Los cuatro numerales de la declaración de cambio** | D2 | valida los que usted ya confirmó |
-| 11 | **En una firma asistida de un permiso de alturas, ¿quién debe tener el cargo verificado?** | nueva, GOS-158 | se exige al que opera el dispositivo |
-| 12 | **Si una empresa del grupo no tiene a nadie en el cargo que debe recibir un aviso, ¿a quién le llega?** | nueva, GOS-164 | le llega a alguien de otra empresa |
-| 13 | **¿Cuánto cuesta ensacar una tonelada, y lo absorbe GLV o lo paga el cliente?** | nueva, GOS-174 | el kilo en saco vale lo mismo que a granel |
-| 14 | **¿El motivo del cambio es obligatorio al emitir una versión de un documento?** | nueva, GOS-183 | se crea sin él y el sistema avisa |
-| 15 | **¿Las tareas deben quedar separadas por empresa?** | nueva, GOS-182 | un supervisor ve las tareas de las tres |
-| 16 | **¿Rechazar un cambio de razón social exige escribir el motivo?** | nueva, GOS-185 | se puede rechazar sin motivo; la pantalla lo pide |
-| 17 | **¿Un camión con autorización sanitaria vencida puede cargar?** | nueva, GOS-187 | avisa y no bloquea |
-| 18 | **¿Una postulación de proveedor rechazada hay que marcarla, o basta con no darla de alta?** | nueva, GOS-188 | el estado nunca se mueve; la pantalla deriva el real |
-| 19 | **¿Una cotización del índice de precios mal tomada se corrige, o se registra otra?** | nueva, GOS-196 | no se sobrescribe: se rechaza nombrando la que ya está |
-| 20 | **¿Con qué umbrales la torre de control debe alertar sola?** | nueva, GOS-197 | no alerta sola: el operador la levanta |
-| 21 | **¿A cuántos metros de un punto de control cuenta como que el camión pasó?** | nueva, GOS-198 | no se declara el paso: el plan se compara a ojo |
-| 22 | **¿Las auditorías y hallazgos del sistema de gestión son por empresa o del grupo?** | nueva, GOS-200 | por empresa: cada una ve solo los suyos |
-| 23 | **¿Los indicadores del sistema de gestión se miden por empresa o para el grupo?** | nueva, GOS-209 | una sola medición por período, del grupo |
-| 24 | **¿Qué documentos exige activar un proveedor, y uno vencido impide pagarle?** | nueva, GOS-215 | tipo libre; el vencido avisa y no bloquea |
-| 25 | **¿Qué escala usa la matriz de riesgos, y con qué umbrales es ALTO?** | nueva, GOS-217 | se guarda el nivel que usted ponga; no se calcula |
+Cada punto tiene hoy un comportamiento razonado, así que ninguno me bloquea,
+**salvo P1 a P4**, que sí paran trabajo.
+
+| P | Qué decide | Antes | Qué hace el sistema mientras |
+|---|-----------|-------|------------------------------|
+| **P1** | **¿Autorizo borrar las 5 tablas duplicadas?** (`delegations`, `ct_connectors`, `user_roles`, `role_group_members`, `workflow_templates`/`workflow_steps`) | — | quedan vacías y a la vista; es irreversible, no lo hago solo |
+| **P2** | **Sanidad animal: qué pruebas exige cada destino, qué organismo certifica, cómo se identifica cada animal** | — | 6 tablas vacías; el ganado no puede cruzar frontera |
+| **P3** | **¿Cómo se llama su programa contable y cuál es su formato de importación?** | C6 | el asiento se arma y no se puede exportar |
+| **P4** | **Asignar a cada persona su cargo del catálogo** — no es pregunta, es media hora suya | B6 | el total de la nómina sale en CERO y lo dice |
+| P5 | **¿Cuál de los dos pesajes manda?** báscula del puerto o despacho | E4 | avisa la diferencia, no bloquea |
+| P6 | **¿A qué cargos se les concede la aprobación técnica?** | E5 | por omisión no aprueban; concedido, sí |
+| P7 | **¿Desde qué monto un ajuste de inventario pide segunda firma?** | E1 | exige causa y motivo, sin tope |
+| P8 | **¿Qué pasa con lo que quedó a nombre de quien se va?** | nueva | la sesión muere; sus tareas siguen asignadas |
+| P9 | **¿Una sola persona factura por las tres empresas?** | E2 | hoy no: la sede es la empresa |
+| P10 | **¿Un costeo de agro debe aprobarse antes de cotizar?** | E6 | la función existe y no separa nada |
+| P11 | **¿Una factura de total cero debe declararse como muestra?** | E3 | entra y lo dice en el documento |
+| P12 | **Los cuatro numerales de la declaración de cambio** | D2 | valida los que usted ya confirmó |
+| P13 | **Firma asistida de un permiso de alturas: ¿quién debe tener el cargo verificado?** | GOS-158 | se exige al que opera el dispositivo |
+| P14 | **Si una empresa no tiene a nadie en el cargo que debe recibir un aviso, ¿a quién le llega?** | GOS-164 | le llega a alguien de otra empresa |
+| P15 | **¿Cuánto cuesta ensacar una tonelada, y lo absorbe GLV o lo paga el cliente?** | GOS-174 | el kilo en saco vale lo mismo que a granel |
+| P16 | **¿El motivo del cambio es obligatorio al emitir una versión de un documento?** | GOS-183 | se crea sin él y el sistema avisa |
+| P17 | **¿Las tareas deben quedar separadas por empresa?** | GOS-182 | un supervisor ve las tareas de las tres |
+| P18 | **¿Rechazar un cambio de razón social exige escribir el motivo?** | GOS-185 | se puede rechazar sin motivo; la pantalla lo pide |
+| P19 | **¿Un camión con autorización sanitaria vencida puede cargar?** | GOS-187 | avisa y no bloquea |
+| P20 | **¿Una postulación de proveedor rechazada hay que marcarla?** | GOS-188 | el estado nunca se mueve; la pantalla deriva el real |
+| P21 | **¿Una cotización del índice de precios mal tomada se corrige, o se registra otra?** | GOS-196 | no se sobrescribe: se rechaza nombrando la que ya está |
+| P22 | **¿Con qué umbrales la torre de control debe alertar sola?** | GOS-197 | no alerta sola: el operador la levanta |
+| P23 | **¿A cuántos metros de un punto de control cuenta como que el camión pasó?** | GOS-198 | no se declara el paso: el plan se compara a ojo |
+| P24 | **¿Las auditorías y hallazgos del sistema de gestión son por empresa o del grupo?** | GOS-200 | por empresa: cada una ve solo los suyos |
+| P25 | **¿Los indicadores del sistema de gestión se miden por empresa o para el grupo?** | GOS-209 | una sola medición por período, del grupo |
+| P26 | **¿Qué documentos exige activar un proveedor, y uno vencido impide pagarle?** | GOS-215 | tipo libre; el vencido avisa y no bloquea |
+| P27 | **¿Qué escala usa la matriz de riesgos, y con qué umbrales es ALTO?** | GOS-217 | se guarda el nivel que usted ponga; no se calcula |
+| P28 | **`PATCH /users/:id/active`: ¿lo borro?** Es un segundo camino para activar un usuario | GOS-199 | existe sin pantalla; la de administración usa el otro camino |
+
+**Cómo contestar:** «P5: manda la del puerto» alcanza. No hace falta orden ni
+todas de una vez.
 
 Las que llevan «reexplicada» son las dos que usted dijo no entender. La culpa
 era del enunciado, no suya: estaban escritas con vocabulario de permisos.
