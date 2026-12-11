@@ -6098,3 +6098,54 @@ interpolados), `charter_fixtures` (25 sitios), `logistics_ops` (sus satélites) 
 estas dos.
 
 **3.989 pruebas, 0 fallas** en las tres zonas.
+
+## GOS-244 · La evidencia visual y los conteos: cierra el frente de aislamiento
+
+**Qué se cerró.** Las últimas consultas de `routes/visual-evidence.js`. Lo que
+estas dos tablas guardan es la **prueba** de la operación: la foto del patio,
+del buque y de la bodega con su archivo adjunto, y el conteo que dice cuánto
+había y cuánto faltó.
+
+Lo más grave no era mirar: era **firmar**. Revisar y aprobar el conteo de otra
+empresa deja su inventario aprobado por alguien que no es de esa empresa, y ese
+conteo aprobado es lo que después sustenta un faltante, un reclamo al
+transportador o un ajuste contable.
+
+**Los cuatro contadores del tablero.** Tres sumaban las tres empresas. Un
+tablero es la forma más silenciosa de la fuga: no muestra una fila y aun así
+dice cuánto se mueve la otra empresa y cuánto le falla.
+
+- Evidencia y conteos por estado: acotados por su propia columna.
+- Discrepancias abiertas: `count_discrepancies` **no tiene** columna de
+  empresa, así que el filtro se deriva del conteo padre **dentro de la misma
+  consulta**, con el alias escrito literal. No por una guarda vecina.
+- Zonas de observación: **alcance global a propósito**, con el motivo escrito.
+  Una zona es un sitio físico que las tres empresas comparten, y derivarla por
+  `operation_id` sería peor que dejarla: la columna es opcional, así que una
+  zona sin operación desaparecería del tablero de su propia empresa.
+
+**El enlace evidencia–conteo** queda con marcador `ALCANCE COMPROBADO ARRIBA`:
+sus dos padres se leen acotados, así que ningún identificador llega crudo de la
+petición. La tabla de enlace no tiene columna de empresa y no debe tenerla: su
+alcance *es* el de sus dos padres, y una tercera copia del dato podría
+contradecirlos.
+
+**Medido en las dos direcciones, por partes.** Tres sabotajes separados —el
+alcance del tablero, la lectura del enlace y la lectura de la revisión— ponen
+roja una prueba distinta cada uno. Un sabotaje global habría dicho «la suite
+protege esto» sin decir **qué mitad**.
+
+**Lo que el registro destapó.** Al registrar `visual_evidence` como tabla
+acotada, la detectora de arneses marcó una siembra de
+`tests/anio-de-la-serie.test.js`: sembraba una evidencia **sin empresa** y
+afirmaba el consecutivo `EVD-2026-0007`, que es el formato de un **defecto de
+configuración** y no el que emite el sistema —la serie es por empresa—. Es la
+segunda vez que una prueba fija como «el formato del sistema» el de una fila
+mal configurada; la primera fueron nueve a la vez. Corregida para ejercitar la
+serie de una empresa real, con la limpieza por la misma serie.
+
+**Con esto cierra el frente que arrancó hace siete ciclos.** Quedan cuatro
+tablas pendientes **de registro**, no de conducta, cada una con su motivo
+medido y escrito: la bitácora (filtros interpolados), el fletamento (~25
+sitios), las operaciones logísticas (sus satélites) y las líneas de certificado
+(tabla de enlace sin columna propia).

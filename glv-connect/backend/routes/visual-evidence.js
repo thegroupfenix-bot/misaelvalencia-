@@ -129,6 +129,17 @@ function handleDiscrepancy(countEventId, operationId, difference, responsibleUse
 //
 // Devuelve `null` cuando no es de esta empresa o no existe, y la ruta responde
 // 404 en los dos casos: la diferencia ya diría que existe.
+// GOS-244 · Lo mismo para el EVENTO DE CONTEO: siete sitios lo leían por su
+// número. Revisar y aprobar el conteo de otra empresa es firmarle su
+// inventario: el conteo aprobado es lo que después sustenta un faltante, un
+// reclamo al transportador o un ajuste contable.
+function conteoPropio(req, id) {
+  const f = filtroDeEmpresa(req);
+  if (!f.ok) return null;
+  return db.prepare(`SELECT * FROM count_events
+    WHERE id = ? AND (? = 1 OR organization_id = ?)`).get(id, ...f.params) || null;
+}
+
 function evidenciaPropia(req, id) {
   const f = filtroDeEmpresa(req);
   if (!f.ok) return null;
@@ -142,6 +153,18 @@ function filtroVe(req) {
   return f.ok
     ? { sql: "(? = 1 OR organization_id = ?)", params: f.params }
     : { sql: "organization_id IS NULL", params: [] };
+}
+
+// GOS-244 · Los dos parámetros solos, para las consultas que escriben la
+// condición LITERAL porque derivan el alcance de otra tabla —el filtro de un
+// JOIN necesita el alias y una condición interpolada no se puede leer—.
+//
+// La rama de falla devuelve `[0, null]`, que deja la condición en
+// `(0 = 1 OR x.organization_id = NULL)`: nunca verdadera. Falla cerrado, y
+// cierra por el mismo camino que la condición normal en vez de por otro.
+function paramsDeEmpresa(req) {
+  const f = filtroDeEmpresa(req);
+  return f.ok ? f.params : [0, null];
 }
 
 function veAudit(evidenceId, countEventId, action, actor, role, detail) {
@@ -296,7 +319,7 @@ router.patch("/:id/review", revisar, (req, res) => {
   ).run(status, user.username, review_notes || null, ev.id, ...fve.params);
   if (!cambio.changes) return res.status(404).json({ error: "Evidence not found" });
   veAudit(ev.id, null, `REVIEW:${status}`, user.username, user.role, review_notes || null);
-  res.json({ evidence: db.prepare(`SELECT * FROM visual_evidence WHERE id=?`).get(ev.id) });
+  res.json({ evidence: evidenciaPropia(req, ev.id) });
 });
 
 // ─── Count Events ─────────────────────────────────────────────────────────────
@@ -308,7 +331,13 @@ router.get("/count-events", (req, res) => {
   if (user.role === "CLIENT" || user.role === "SUPPLIER") {
     const clientId = user.linked_client_id;
     if (!clientId) return res.json({ count_events: [] });
-    let q = `SELECT * FROM count_events WHERE client_id=?`;
+    // ALCANCE GLOBAL A PROPOSITO: conteos-del-propio-cliente
+    //
+    // Portal del cliente, misma razón que la evidencia: un cliente del grupo
+    // puede tener operaciones con dos empresas, y acotarlo le esconderería
+    // conteos de su propia carga.
+    let q = `SELECT * FROM count_events
+      WHERE client_id=? AND organization_id IS organization_id`;
     const params = [clientId];
     if (operation_id) { q += ` AND operation_id=?`; params.push(operation_id); }
     if (status)       { q += ` AND status=?`;       params.push(status); }
@@ -344,7 +373,7 @@ router.post("/count-events", crearVe, (req, res) => {
     actual_count,
     responsible_username || null, notes || null, user.username, empresa
   );
-  const evt = db.prepare(`SELECT * FROM count_events WHERE id=?`).get(result.lastInsertRowid);
+  const evt = conteoPropio(req, result.lastInsertRowid);
 
   const diff = (expected_count !== null && expected_count !== undefined)
     ? (actual_count - expected_count)
@@ -354,13 +383,13 @@ router.post("/count-events", crearVe, (req, res) => {
   }
 
   veAudit(null, evt.id, "CREATE", user.username, user.role, `Count event ${evtNumber} created`);
-  const updated = db.prepare(`SELECT * FROM count_events WHERE id=?`).get(evt.id);
+  const updated = conteoPropio(req, evt.id);
   res.status(201).json({ count_event: updated });
 });
 
 router.get("/count-events/:id", (req, res) => {
   const user  = req.user;
-  const evt   = db.prepare(`SELECT * FROM count_events WHERE id=?`).get(req.params.id);
+  const evt   = conteoPropio(req, req.params.id);
   if (!evt) return res.status(404).json({ error: "Count event not found" });
 
   if (user.role === "CLIENT" || user.role === "SUPPLIER") {
@@ -368,12 +397,19 @@ router.get("/count-events/:id", (req, res) => {
     if (!clientId || evt.client_id !== clientId) return res.status(403).json({ error: "Forbidden" });
   }
 
+  // GOS-244 · El filtro se deriva ACÁ por la evidencia, aunque el conteo ya se
+  // leyó acotado: la guarda vecina se borra en un refactor.
+  const fl = filtroVe(req);
   const links = db.prepare(
     `SELECT cel.*, ve.evidence_number, ve.source, ve.visibility, ve.status AS ev_status
      FROM count_evidence_links cel
      JOIN visual_evidence ve ON ve.id = cel.evidence_id
-     WHERE cel.count_event_id=?`
-  ).all(evt.id);
+     WHERE cel.count_event_id=? AND (? = 1 OR ve.organization_id = ?)`
+  ).all(evt.id, ...fl.params);
+  // ALCANCE COMPROBADO ARRIBA: las discrepancias cuelgan del conteo, que se
+  // leyó con `conteoPropio`. Acotarlas además por su propia empresa sería peor:
+  // una discrepancia sin atribuir dejaría de contarse y el conteo parecería
+  // limpio.
   const discrepancies = db.prepare(`SELECT * FROM count_discrepancies WHERE count_event_id=?`).all(evt.id);
   res.json({ count_event: evt, linked_evidence: links, discrepancies });
 });
@@ -381,7 +417,7 @@ router.get("/count-events/:id", (req, res) => {
 router.post("/count-events/:id/review", revisar, (req, res) => {
   const user  = req.user;
   const level = rl(user.role);
-  const evt   = db.prepare(`SELECT * FROM count_events WHERE id=?`).get(req.params.id);
+  const evt   = conteoPropio(req, req.params.id);
   if (!evt) return res.status(404).json({ error: "Count event not found" });
 
   const { explanation, approved } = req.body;
@@ -391,30 +427,40 @@ router.post("/count-events/:id/review", revisar, (req, res) => {
     return res.status(403).json({ error: "Requires COMPLIANCE level (65+) to approve" });
   }
 
-  db.prepare(
-    `UPDATE count_events SET reviewed_by=?,reviewed_at=datetime('now'),review_notes=?,approved=?,approved_by=?,approved_at=?,status=?,updated_at=datetime('now') WHERE id=?`
+  const fce = filtroVe(req);
+  const cambioC = db.prepare(
+    `UPDATE count_events SET reviewed_by=?,reviewed_at=datetime('now'),
+       review_notes=?,approved=?,approved_by=?,approved_at=?,status=?,
+       updated_at=datetime('now')
+     WHERE id=? AND ${fce.sql}`
   ).run(
     user.username, explanation,
     approved ? 1 : 0,
     approved ? user.username : null,
     approved ? new Date().toISOString() : null,
     approved ? "CLOSED" : "REVIEWED",
-    evt.id
+    evt.id, ...fce.params
   );
+  if (!cambioC.changes) return res.status(404).json({ error: "Count event not found" });
   veAudit(null, evt.id, approved ? "APPROVE" : "REVIEW", user.username, user.role, explanation);
-  res.json({ count_event: db.prepare(`SELECT * FROM count_events WHERE id=?`).get(evt.id) });
+  res.json({ count_event: conteoPropio(req, evt.id) });
 });
 
 router.post("/count-events/:id/link-evidence", editarVe, (req, res) => {
   const user = req.user;
   if (user.role === "CLIENT" || user.role === "SUPPLIER") return res.status(403).json({ error: "Forbidden" });
-  const evt = db.prepare(`SELECT * FROM count_events WHERE id=?`).get(req.params.id);
+  const evt = conteoPropio(req, req.params.id);
   if (!evt) return res.status(404).json({ error: "Count event not found" });
   const { evidence_id } = req.body;
   if (!evidence_id) return res.status(400).json({ error: "evidence_id required" });
   const ev = evidenciaPropia(req, evidence_id);
   if (!ev) return res.status(404).json({ error: "Evidence not found" });
   try {
+    // ALCANCE COMPROBADO ARRIBA: los DOS padres se leyeron acotados —`evt` con
+    // `conteoPropio` y `ev` con `evidenciaPropia`—, así que ninguno de los dos
+    // identificadores llega crudo de la petición. La tabla de enlace no tiene
+    // columna de empresa propia y no debe tenerla: su alcance ES el de sus dos
+    // padres, y una tercera copia del dato podría contradecirlos.
     db.prepare(
       `INSERT INTO count_evidence_links (count_event_id,evidence_id,linked_by) VALUES (?,?,?)`
     ).run(evt.id, ev.id, user.username);
@@ -431,8 +477,14 @@ router.get("/discrepancies", verVe, (req, res) => {
   const user = req.user;
   if (user.role === "CLIENT" || user.role === "SUPPLIER") return res.status(403).json({ error: "Forbidden" });
   const { status, operation_id } = req.query;
-  let q = `SELECT cd.*, ce.event_number FROM count_discrepancies cd JOIN count_events ce ON ce.id=cd.count_event_id WHERE 1=1`;
-  const params = [];
+  // GOS-244 · La lista decía `WHERE 1=1`: las discrepancias de inventario de la
+  // otra empresa, o sea cuánto le faltó y en qué operación. Se deriva por el
+  // conteo, que es el padre.
+  const fd = filtroVe(req);
+  let q = `SELECT cd.*, ce.event_number FROM count_discrepancies cd
+    JOIN count_events ce ON ce.id=cd.count_event_id
+    WHERE (? = 1 OR ce.organization_id = ?)`;
+  const params = [...fd.params];
   if (status)       { q += ` AND cd.status=?`;       params.push(status); }
   if (operation_id) { q += ` AND cd.operation_id=?`; params.push(operation_id); }
   q += ` ORDER BY cd.id DESC`;
@@ -442,15 +494,27 @@ router.get("/discrepancies", verVe, (req, res) => {
 router.patch("/discrepancies/:id/resolve", revisar, (req, res) => {
   const user = req.user;
   if (user.role === "CLIENT" || user.role === "SUPPLIER") return res.status(403).json({ error: "Forbidden" });
-  const disc = db.prepare(`SELECT * FROM count_discrepancies WHERE id=?`).get(req.params.id);
+  // GOS-244 · Resolver la discrepancia de otra empresa es cerrarle un faltante:
+  // la fila queda como resuelta por alguien que no es de esa empresa, y el
+  // faltante deja de aparecer sin que nadie de allá lo haya explicado.
+  const fr = filtroVe(req);
+  const disc = db.prepare(`SELECT cd.* FROM count_discrepancies cd
+    JOIN count_events ce ON ce.id = cd.count_event_id
+    WHERE cd.id=? AND (? = 1 OR ce.organization_id = ?)`)
+    .get(req.params.id, ...fr.params);
   if (!disc) return res.status(404).json({ error: "Discrepancy not found" });
   const { resolution, status } = req.body;
   if (!resolution) return res.status(400).json({ error: "resolution required" });
   const newStatus = status || "RESOLVED";
   db.prepare(
-    `UPDATE count_discrepancies SET status=?,resolution=?,resolved_by=?,resolved_at=datetime('now') WHERE id=?`
-  ).run(newStatus, resolution, user.username, disc.id);
-  res.json({ discrepancy: db.prepare(`SELECT * FROM count_discrepancies WHERE id=?`).get(disc.id) });
+    `UPDATE count_discrepancies SET status=?,resolution=?,resolved_by=?,
+       resolved_at=datetime('now')
+     WHERE id=? AND count_event_id IN (SELECT id FROM count_events
+       WHERE (? = 1 OR organization_id = ?))`
+  ).run(newStatus, resolution, user.username, disc.id, ...fr.params);
+  // ALCANCE COMPROBADO ARRIBA: `disc` se leyó con el filtro por su conteo.
+  res.json({ discrepancy: db.prepare(`SELECT * FROM count_discrepancies WHERE id=?`)
+    .get(disc.id) });
 });
 
 // ─── AI Providers ─────────────────────────────────────────────────────────────
@@ -466,15 +530,35 @@ router.get("/dashboard/summary", (req, res) => {
   const user  = req.user;
   const level = rl(user.role);
 
+  // GOS-244 · Los cuatro contadores del tablero. Los tres primeros decían
+  // cuánta evidencia, cuántos conteos y cuántas discrepancias abiertas hay EN
+  // EL GRUPO: un panel que suma lo de las tres empresas no es un resumen, es
+  // la operación ajena en una cifra —cuánto se mueve y cuánto le falla—.
+  const fve = filtroVe(req);
+
   const evidenceStats = db.prepare(
-    `SELECT status, COUNT(*) AS count FROM visual_evidence GROUP BY status`
-  ).all();
+    `SELECT status, COUNT(*) AS count FROM visual_evidence
+     WHERE ${fve.sql} GROUP BY status`
+  ).all(...fve.params);
   const countStats = db.prepare(
-    `SELECT status, COUNT(*) AS count FROM count_events GROUP BY status`
-  ).all();
+    `SELECT status, COUNT(*) AS count FROM count_events
+     WHERE ${fve.sql} GROUP BY status`
+  ).all(...fve.params);
+  // `count_discrepancies` NO tiene columna de empresa: cuelga del evento de
+  // conteo, que sí la tiene. El filtro se deriva del padre dentro de la misma
+  // consulta, no de una comprobación vecina.
   const openDisc = db.prepare(
-    `SELECT COUNT(*) AS count FROM count_discrepancies WHERE status='OPEN'`
-  ).get();
+    `SELECT COUNT(*) AS count FROM count_discrepancies d
+     JOIN count_events e ON e.id = d.count_event_id
+     WHERE d.status='OPEN' AND (? = 1 OR e.organization_id = ?)`
+  ).get(...paramsDeEmpresa(req));
+  // ALCANCE GLOBAL A PROPOSITO: zonas-de-observacion-sin-empresa
+  //
+  // `observation_zones` no tiene columna de empresa y no es un descuido: una
+  // zona es un SITIO FÍSICO —el patio, la bodega, la bodega del buque— y el
+  // mismo sitio lo usan las tres empresas. Derivarla por `operation_id` sería
+  // peor que dejarla: la columna es opcional, así que una zona registrada sin
+  // operación desaparecería del tablero de su propia empresa.
   const zonesActive = db.prepare(
     `SELECT COUNT(*) AS count FROM observation_zones WHERE status='ACTIVE'`
   ).get();

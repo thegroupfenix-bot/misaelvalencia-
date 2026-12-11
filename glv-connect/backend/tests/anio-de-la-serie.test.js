@@ -242,25 +242,44 @@ test("el siguiente número sale del CÓDIGO más alto y no de la última fila", 
   // quien la cargó no es una evidencia. Mi primera versión de esta prueba lo
   // omitió, y el esquema me corrigió —es la sexta vez en este proyecto que un
   // arnés de prueba resulta menos realista que el código—.
+  // GOS-244 · La siembra lleva la EMPRESA, y el motivo no es el detector.
+  //
+  // `visual_evidence` quedó registrada como tabla acotada en este ciclo, y la
+  // detectora de arneses marcó esta siembra. Tenía razón por una razón más
+  // grande que ella: la serie de consecutivos es POR EMPRESA —dos empresas del
+  // grupo no comparten numeración—, así que una evidencia sin empresa produce
+  // un código `EVD-2026-0007` que ninguna alta del sistema produce.
+  //
+  // Ya me pasó antes en este proyecto, nueve pruebas a la vez: habían fijado
+  // como «el formato del sistema» el formato de un defecto de configuración.
+  // Acá la prueba pasa a ejercitar la serie de una empresa de verdad, que es
+  // lo que se emite.
+  const glv = db.prepare("SELECT id FROM organizations WHERE code='GLV'").get();
+  assert.ok(glv, "sin la empresa sembrada esta prueba no mediría la serie real");
+  const serie = `EVD-${consecutivo.serieDeEmpresa(glv.id)}${anio}-`;
+
   const ins = db.prepare(
-    `INSERT INTO visual_evidence (evidence_number, submitted_by, operation_id)
-     VALUES (?, 'prueba_consecutivo', NULL)`);
+    `INSERT INTO visual_evidence (evidence_number, submitted_by, operation_id, organization_id)
+     VALUES (?, 'prueba_consecutivo', NULL, ?)`);
 
   // Se insertan en orden de id creciente pero con el código mayor PRIMERO: la
   // última fila insertada es la del número menor.
-  ins.run(`EVD-${anio}-0007`);
-  ins.run(`EVD-${anio}-0003`);
+  ins.run(`${serie}0007`, glv.id);
+  ins.run(`${serie}0003`, glv.id);
 
   const siguiente = consecutivo.porPrefijoYAnio(
-    "EVD", "visual_evidence", "evidence_number", 4);
+    "EVD", "visual_evidence", "evidence_number", 4, { organizationId: glv.id });
 
-  assert.equal(siguiente, `EVD-${anio}-0008`,
-    `tomó ${siguiente}. Ordenando por id habría dado EVD-${anio}-0004, que ya ` +
+  assert.equal(siguiente, `${serie}0008`,
+    `tomó ${siguiente}. Ordenando por id habría dado ${serie}0004, que ya ` +
     `está libre pero deja el 0008 colgando, y si el 0004 existiera repetiría ` +
     `un consecutivo emitido.`);
 
+  // La limpieza va por la MISMA serie que se sembró. Escrita con el patrón
+  // viejo dejaría las dos filas en pie y la prueba siguiente arrancaría con
+  // una serie que no es la que cree.
   db.prepare("DELETE FROM visual_evidence WHERE evidence_number LIKE ?")
-    .run(`EVD-${anio}-%`);
+    .run(`${serie}%`);
 });
 
 test("una serie vacía empieza en 1, con el ancho que le toca", () => {

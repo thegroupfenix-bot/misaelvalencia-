@@ -35,6 +35,25 @@ const fecha = require("../utils/fechaLocal");
 // columna Y sus consultas la filtran, nunca antes: agregarla antes haría que
 // el detector la declare cubierta sin estarlo.
 const ORG_SCOPED = new Set([
+  // ─── GOS-244 · La evidencia visual y los conteos ──────────────────────────
+  //
+  // Fueron 19 consultas en un solo archivo, cerradas en tres ciclos. Lo que
+  // guardan estas dos tablas es la PRUEBA de la operación: la foto del patio,
+  // del buque y de la bodega con su archivo adjunto, y el conteo que dice
+  // cuánto había y cuánto faltó.
+  //
+  // Lo peor de lo que se cerró no era mirar: era FIRMAR. Revisar y aprobar el
+  // conteo de otra empresa deja el inventario ajeno aprobado por alguien que
+  // no es de esa empresa, y ese conteo aprobado es lo que después sustenta un
+  // faltante, un reclamo al transportador o un ajuste contable.
+  //
+  // Quedan dos alcances globales a propósito, los dos con el motivo escrito en
+  // `routes/visual-evidence.js`: la evidencia que ve un CLIENTE en su portal
+  // —un cliente del grupo puede tener carga con dos empresas, y acotarla le
+  // esconderería fotos de lo suyo— y el contador de zonas de observación, que
+  // son sitios físicos que las tres empresas comparten y cuya tabla no tiene
+  // ni necesita columna de empresa.
+  "visual_evidence","count_events",
   // ─── GOS-243 · Cinco tablas internas, limpias de entrada ──────────────────
   //
   // Los módulos contratados por empresa, las reglas de gasto de caja menor y
