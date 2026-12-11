@@ -452,4 +452,29 @@ module.exports = function animalHealthSchema(db, safeAlter) {
     // Fuera del negocio: el cerdo se exporta como canal y cortes, no en pie.
     ["POR_ENGORDE", "EQU_CABALLO"].forEach(c => off.run(c));
   })();
+
+  // ─── GOS-226 · P2 · LA CLAVE DE VERIFICACIÓN DE UN REQUISITO ──────────────
+  //
+  // El dueño pidió que los requisitos sanitarios se mantengan abiertos y se
+  // apliquen en cada operación. Para APLICARLOS hay que poder decir si un lote
+  // los cumple, y eso exige saber QUÉ dato los satisface.
+  //
+  // `satisfies_with` es esa clave, y es EXPLÍCITA a propósito: el requisito
+  // declara qué enfermedad o qué nombre de prueba lo cumple, y el expediente
+  // compara exacto. La alternativa era emparejar por parecido de texto entre
+  // el nombre del requisito y el de la prueba, y eso es exactamente cómo se da
+  // por cumplido un requisito con la prueba equivocada —y un lote sale con un
+  // dictamen que no vale en el puerto de llegada—.
+  //
+  // Un requisito SIN clave no se da por incumplido ni por cumplido: se marca
+  // como «de verificación manual», que es la verdad.
+  safeAlter("ALTER TABLE health_requirements ADD COLUMN satisfies_with TEXT");
+  // De dónde salió el requisito, para distinguir lo que trae el sistema con su
+  // fuente de lo que alguien tecleó: las dos cosas valen, y no son iguales.
+  safeAlter("ALTER TABLE health_requirements ADD COLUMN source_kind TEXT DEFAULT 'MANUAL'");
+  safeAlter("ALTER TABLE health_requirements ADD COLUMN created_by INTEGER REFERENCES users(id)");
+  safeAlter("ALTER TABLE health_requirements ADD COLUMN created_at TEXT");
+  safeAlter("ALTER TABLE health_requirements ADD COLUMN deactivated_by INTEGER REFERENCES users(id)");
+  safeAlter("ALTER TABLE health_requirements ADD COLUMN deactivated_at TEXT");
+  safeAlter("ALTER TABLE health_requirements ADD COLUMN deactivate_reason TEXT");
 };

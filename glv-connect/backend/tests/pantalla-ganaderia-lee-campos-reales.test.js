@@ -242,6 +242,122 @@ test("cada campo que la pantalla lee existe en alguna respuesta", async () => {
     JSON.stringify(falla.body));
   anotar(falla.body);
 
+  // ─── GOS-226 · P2 · LOS REQUISITOS SANITARIOS Y EL EXPEDIENTE ───────────
+  //
+  // Diecinueve campos nuevos salieron marcados como inexistentes, y lo que
+  // faltaba era ejercitar estas rutas: la salida fácil habría sido meter los
+  // diecinueve en PROPIOS, que es la maniobra que este archivo ya nombró como
+  // la que convierte un detector en un sello de goma.
+  const clases = await call("GET", "/livestock/health-requirement-kinds", t);
+  assert.equal(clases.status, 200, JSON.stringify(clases.body));
+  anotar(clases.body);
+  (clases.body.clases || []).forEach(anotar);
+
+  // Un requisito que el sistema SÍ puede comprobar, con su clave de
+  // verificación: sin clave, `satisfies_with` no vendría y el campo saldría
+  // marcado por falta del dato, no por no existir.
+  const reqCreado = await call("POST", "/livestock/health-requirements", { ...t, body: {
+    origin_country: "CO", destination_country: "PE",
+    requirement_kind: "PRUEBA_DIAGNOSTICA", name: "Brucelosis para la pantalla",
+    satisfies_with: "BRUCELOSIS", validity_days: 60, lead_days: 15,
+    issued_by: "ICA", legal_basis: "Pendiente de citar con la autoridad" } });
+  assert.equal(reqCreado.status, 200, JSON.stringify(reqCreado.body));
+  anotar(reqCreado.body);
+
+  // Y uno SIN clave, para que `avisos` venga de verdad: es lo que la pantalla
+  // muestra al guardar.
+  const sinClave = await call("POST", "/livestock/health-requirements", { ...t, body: {
+    origin_country: "CO", destination_country: "PE",
+    requirement_kind: "PRUEBA_DIAGNOSTICA", name: "Lengua azul para la pantalla" } });
+  assert.equal(sinClave.status, 200, JSON.stringify(sinClave.body));
+  anotar(sinClave.body);
+  assert.ok((sinClave.body.avisos || []).length > 0,
+    "un requisito automático sin clave de verificación tiene que avisar que " +
+    "queda manual: " + JSON.stringify(sinClave.body));
+  (sinClave.body.avisos || []).forEach(anotar);
+
+  const reqs = await call("GET",
+    "/livestock/health-requirements?origen=CO&destino=PE", t);
+  assert.equal(reqs.status, 200, JSON.stringify(reqs.body));
+  anotar(reqs.body);
+  (reqs.body.requisitos || []).forEach(anotar);
+
+  const autoridades = await call("GET", "/livestock/vet-authorities", t);
+  assert.equal(autoridades.status, 200, JSON.stringify(autoridades.body));
+  anotar(autoridades.body);
+  (autoridades.body.autoridades || []).forEach(anotar);
+
+  // EL EXPEDIENTE del lote creado arriba, que va a PE y ahora tiene requisitos.
+  const dossier = await call("GET",
+    `/livestock/lots/${lote.body.id}/health-dossier`, t);
+  assert.equal(dossier.status, 200, JSON.stringify(dossier.body));
+  anotar(dossier.body);
+  (dossier.body.requisitos || []).forEach(anotar);
+  assert.equal(dossier.body.verdicto, "INCOMPLETO",
+    "el lote no tiene la prueba de brucelosis, así que el requisito OBLIGATORIO " +
+    "falta y el expediente está incompleto: " + JSON.stringify(dossier.body.verdicto));
+  const conClave = (dossier.body.requisitos || [])
+    .find(r => r.satisfies_with === "BRUCELOSIS");
+  assert.equal(conClave?.estado, "FALTA");
+  const sinClaveEval = (dossier.body.requisitos || [])
+    .find(r => r.name === "Lengua azul para la pantalla");
+  assert.equal(sinClaveEval?.estado, "MANUAL",
+    "y el que no declara con qué se cumple queda MANUAL, no FALTA: el sistema " +
+    "no puede comprobarlo y tampoco puede acusarlo de faltar");
+
+  // ─── Y LA PRUEBA REGISTRADA, que es la que produce la EVIDENCIA ──────────
+  //
+  // `evidencia` solo existe en un requisito que CUMPLE, y para que uno cumpla
+  // hay que registrar la prueba. Al intentarlo salió el hallazgo del ciclo:
+  // ninguna ruta escribía `health_tests`, así que la rama del expediente que
+  // evalúa pruebas era inalcanzable y todo requisito diagnóstico habría
+  // reportado FALTA para siempre.
+  const llaves = await call("GET", `/livestock/lots/${lote.body.id}/test-keys`, t);
+  assert.equal(llaves.status, 200, JSON.stringify(llaves.body));
+  anotar(llaves.body);
+  (llaves.body.claves || []).forEach(anotar);
+  assert.ok((llaves.body.claves || []).some(c => c.satisfies_with === "BRUCELOSIS"),
+    "el servidor tiene que ofrecer la clave que el requisito exige, o la " +
+    "pantalla la haría teclear y «BRUCELOSSIS» quedaría en FALTA para siempre");
+
+  const prueba = await call("POST", `/livestock/lots/${lote.body.id}/health-tests`,
+    { ...t, body: { test_name: "Rosa de Bengala", disease: "BRUCELOSIS",
+                    result: "NEGATIVO", sampled_at: "2026-12-01",
+                    laboratory: "Laboratorio de prueba" } });
+  assert.equal(prueba.status, 200, JSON.stringify(prueba.body));
+  anotar(prueba.body);
+  assert.ok(prueba.body.valid_until,
+    "la vigencia se calcula de los días del requisito cuando no viene dada: " +
+    "sin vencimiento, una prueba de hace dos años contaría como vigente");
+  assert.equal(prueba.body.vigencia_calculada, true);
+
+  const listaPruebas = await call("GET",
+    `/livestock/lots/${lote.body.id}/health-tests`, t);
+  assert.equal(listaPruebas.status, 200, JSON.stringify(listaPruebas.body));
+  anotar(listaPruebas.body);
+  (listaPruebas.body.pruebas || []).forEach(anotar);
+
+  // Un resultado de texto libre se rechaza NOMBRANDO los válidos: «neg.» no
+  // contaría como negativo y el requisito quedaría en FALTA sin explicación.
+  const malResultado = await call("POST",
+    `/livestock/lots/${lote.body.id}/health-tests`,
+    { ...t, body: { test_name: "X", result: "neg." } });
+  assert.equal(malResultado.body.error, "RESULTADO_INVALIDO",
+    JSON.stringify(malResultado.body));
+  assert.deepEqual(malResultado.body.valid, ["NEGATIVO", "POSITIVO", "NO_CONCLUYENTE"]);
+  anotar(malResultado.body);
+
+  const dossier2 = await call("GET",
+    `/livestock/lots/${lote.body.id}/health-dossier`, t);
+  assert.equal(dossier2.status, 200, JSON.stringify(dossier2.body));
+  (dossier2.body.requisitos || []).forEach(anotar);
+  const cumplido = (dossier2.body.requisitos || [])
+    .find(r => r.satisfies_with === "BRUCELOSIS");
+  assert.equal(cumplido?.estado, "CUMPLE", JSON.stringify(cumplido));
+  assert.ok(cumplido.evidencia?.includes("Laboratorio"),
+    "y el CUMPLE trae su evidencia: un «cumple» sin decir contra qué no se " +
+    "puede auditar");
+
   assert.ok(vistas.size > 20,
     `las respuestas trajeron ${vistas.size} claves: si son tan pocas, las rutas ` +
     `no devolvieron lo creado y la comparación no significa nada`);

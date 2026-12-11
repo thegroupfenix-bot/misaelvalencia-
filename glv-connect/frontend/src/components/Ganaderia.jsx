@@ -863,7 +863,484 @@ function Bitacora({ obrando, correr }) {
   );
 }
 
+
+// ─── GOS-226 · P2 · Requisitos sanitarios y el expediente del lote ─────────
+//
+// El dueño pidió que los requisitos se agreguen según el destino y se apliquen
+// en cada operación.
+//
+// LO QUE ESTA PANTALLA TIENE QUE DISTINGUIR, Y ES LO ÚNICO QUE IMPORTA ACÁ
+//
+// «Falta» y «no se miró» NO son lo mismo. Un requisito que el sistema no puede
+// comprobar sale como MANUAL, con su color propio, y el veredicto del lote dice
+// FALTA VERIFICACIÓN HUMANA en vez de «completo». Un expediente que muestre
+// «cumple» sobre algo que nadie miró es cómo un embarque sale con un dictamen
+// que no vale en el puerto de llegada.
+//
+// Y lo segundo: los requisitos SIN FUENTE CITADA se marcan. Valen igual —el
+// veterinario sabe cosas que no están en un decreto a mano— pero al revisar hay
+// que poder ver cuáles están respaldados y cuáles son de palabra.
+
+const TONO_ESTADO = { CUMPLE: "ok", FALTA: "danger", VENCIDO: "danger",
+                      MANUAL: "warn" };
+
+function Requisitos() {
+  const clases = useDatos("/livestock/health-requirement-kinds");
+  const [filtro, setFiltro] = useState({ origen: "", destino: "" });
+  const q = [filtro.origen && `origen=${filtro.origen.toUpperCase()}`,
+             filtro.destino && `destino=${filtro.destino.toUpperCase()}`,
+             "inactivos=1"].filter(Boolean).join("&");
+  const lista = useDatos(`/livestock/health-requirements?${q}`);
+  const { obrando, correr, Aviso } = useAccion({ onHecho: lista.recargar });
+  const [nuevo, setNuevo] = useState({
+    origin_country: "", destination_country: "", species_code: "*",
+    requirement_kind: "", name: "", satisfies_with: "", lead_days: "",
+    validity_days: "", issued_by: "", legal_basis: "", description: "" });
+  const [avisos, setAvisos] = useState([]);
+
+  const claseElegida = (clases.datos?.clases || [])
+    .find(c => c.code === nuevo.requirement_kind);
+
+  async function crear() {
+    setAvisos([]);
+    const r = await apiFetch("/livestock/health-requirements", {
+      method: "POST",
+      body: { ...nuevo,
+              lead_days: nuevo.lead_days || undefined,
+              validity_days: nuevo.validity_days || undefined,
+              satisfies_with: nuevo.satisfies_with || undefined },
+    });
+    if (r?.avisos?.length) setAvisos(r.avisos);
+    if (r?.ok) setNuevo({ ...nuevo, name: "", satisfies_with: "",
+                          lead_days: "", validity_days: "", legal_basis: "",
+                          description: "" });
+    return r;
+  }
+
+  const reqs = lista.datos?.requisitos || [];
+
+  return (
+    <div>
+      <Card>
+        <div style={titulo}>
+          <strong>Requisitos por ruta</strong>
+          <Chip tone="neutral">{lista.datos?.total ?? 0} cargados</Chip>
+        </div>
+        <p style={{ fontSize: 13, color: "var(--muted)" }}>
+          Un requisito es <strong>lo que exige una autoridad</strong>, no un dato de
+          la empresa: las tres empresas del grupo que exporten de Colombia a
+          Argelia enfrentan los mismos, así que la lista es común. Separarla por
+          empresa haría que cada una mantuviera su copia, y la copia que nadie
+          actualiza es la que embarca mal.
+        </p>
+        {lista.error && <Fallo error={lista.error} que="los requisitos"
+          onRecargar={lista.recargar} />}
+        {(lista.datos?.sin_fuente ?? 0) > 0 && (
+          <div style={{ padding: 8, borderRadius: 8, border: "1px solid var(--line)",
+                        fontSize: 13, marginBottom: 10 }}>
+            <strong>{lista.datos.sin_fuente}</strong> requisito(s) están{" "}
+            <strong>sin fuente citada</strong>. Valen igual y aparecen marcados: al
+            revisar hay que poder ver cuáles están respaldados y cuáles son de
+            palabra.
+          </div>
+        )}
+
+        <div style={fila}>
+          <Txt label="Origen" value={filtro.origen} ph="CO"
+            onChange={v => setFiltro({ ...filtro, origen: v })} />
+          <Txt label="Destino" value={filtro.destino} ph="DZ"
+            onChange={v => setFiltro({ ...filtro, destino: v })} />
+          <Btn onClick={lista.recargar}>Buscar</Btn>
+        </div>
+
+        <Table head={["Ruta", "Especie", "Clase", "Requisito", "Clave", "Antelación",
+                      "Vigencia", "Fuente", "Estado", ""]}>
+          {reqs.map(r => (
+            <tr key={r.id} style={{ opacity: r.active ? 1 : 0.5 }}>
+              <td style={{ fontFamily: "monospace" }}>
+                {r.origin_country}→{r.destination_country}</td>
+              <td>{r.species_code}</td>
+              <td>{r.clase}</td>
+              <td>{r.name}{r.mandatory ? "" : " (opcional)"}</td>
+              <td style={{ fontFamily: "monospace" }}>
+                {r.satisfies_with || (r.sin_clave_de_verificacion
+                  ? <Chip tone="warn">sin clave → manual</Chip> : "—")}</td>
+              <td style={{ textAlign: "right" }}>{r.lead_days ?? "—"}</td>
+              <td style={{ textAlign: "right" }}>{r.validity_days ?? "—"}</td>
+              <td>{r.legal_basis
+                ? <span style={{ fontSize: 12 }}>{r.legal_basis}</span>
+                : <Chip tone="warn">sin fuente</Chip>}</td>
+              <td>{r.active ? <Chip tone="ok">activo</Chip>
+                            : <Chip tone="neutral">inactivo</Chip>}</td>
+              <td>
+                {r.active
+                  ? <AccionConMotivoLocal
+                      onConfirmar={(reason) => correr(() => apiFetch(
+                        `/livestock/health-requirements/${r.id}/deactivate`,
+                        { method: "PATCH", body: { reason } }), "Requisito desactivado")} />
+                  : <Btn disabled={obrando} onClick={() => correr(() => apiFetch(
+                      `/livestock/health-requirements/${r.id}/reactivate`,
+                      { method: "PATCH" }), "Requisito reactivado")}>Reactivar</Btn>}
+              </td>
+            </tr>
+          ))}
+        </Table>
+        {reqs.length === 0 && (
+          <Empty icon="○" title="Sin requisitos para esa ruta"
+            hint="Eso NO quiere decir que el destino no exija nada: quiere decir que nadie los ha cargado." />
+        )}
+      </Card>
+
+      <Autoridades />
+
+      <Card>
+        <strong style={{ display: "block", marginBottom: 8 }}>Agregar un requisito</strong>
+        <Aviso />
+        {avisos.length > 0 && (
+          <div style={{ padding: 10, borderRadius: 8, border: "1px solid var(--line)",
+                        fontSize: 13, marginBottom: 10 }}>
+            <ul style={{ margin: 0, paddingLeft: 18 }}>
+              {avisos.map((a, i) => <li key={i}>{a.detalle}</li>)}
+            </ul>
+          </div>
+        )}
+        <div style={fila}>
+          <Txt label="Origen" value={nuevo.origin_country} ph="CO"
+            onChange={v => setNuevo({ ...nuevo, origin_country: v })} />
+          <Txt label="Destino" value={nuevo.destination_country} ph="DZ"
+            onChange={v => setNuevo({ ...nuevo, destination_country: v })} />
+          <Field label="Clase">
+            <select style={inputEstilo} value={nuevo.requirement_kind}
+              onChange={e => setNuevo({ ...nuevo, requirement_kind: e.target.value })}>
+              <option value="">— clase —</option>
+              {(clases.datos?.clases || []).map(c => (
+                <option key={c.code} value={c.code}>
+                  {c.nombre}{c.automatica ? " · la comprueba el sistema" : " · manual"}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Txt label="Requisito" value={nuevo.name} ph="Brucelosis (Rosa de Bengala)"
+            onChange={v => setNuevo({ ...nuevo, name: v })} />
+        </div>
+
+        {claseElegida?.automatica && (
+          <div style={{ ...fila, marginTop: 8 }}>
+            <Txt label="Clave de verificación" value={nuevo.satisfies_with}
+              ph="BRUCELOSIS"
+              hint="exacta, no parecida"
+              onChange={v => setNuevo({ ...nuevo, satisfies_with: v })} />
+            <span style={{ fontSize: 12, color: "var(--muted)", maxWidth: 420 }}>
+              {claseElegida.como} Sin clave, el requisito queda de{" "}
+              <strong>verificación manual</strong>: emparejar por parecido de texto
+              es cómo se da por cumplido un requisito con la prueba equivocada.
+            </span>
+          </div>
+        )}
+
+        <div style={{ ...fila, marginTop: 8 }}>
+          <Txt label="Antelación (días)" value={nuevo.lead_days} tipo="number"
+            onChange={v => setNuevo({ ...nuevo, lead_days: v })} />
+          <Txt label="Vigencia (días)" value={nuevo.validity_days} tipo="number"
+            onChange={v => setNuevo({ ...nuevo, validity_days: v })} />
+          <Txt label="Lo emite" value={nuevo.issued_by} ph="ICA"
+            onChange={v => setNuevo({ ...nuevo, issued_by: v })} />
+          <Txt label="Fuente" value={nuevo.legal_basis}
+            ph="Resolución / protocolo que lo exige"
+            hint="sin fuente vale, y queda marcado"
+            onChange={v => setNuevo({ ...nuevo, legal_basis: v })} />
+        </div>
+
+        <div style={{ marginTop: 10 }}>
+          <Btn variant="primary"
+            disabled={obrando || !nuevo.origin_country || !nuevo.destination_country
+                      || !nuevo.requirement_kind || !nuevo.name.trim()}
+            onClick={() => correr(crear, "Requisito agregado")}>
+            Agregar requisito
+          </Btn>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+// QUÉ ORGANISMO CERTIFICA, que es el punto 3 de lo que el dueño pidió en P2.
+//
+// Un requisito dice QUÉ se exige; la autoridad dice QUIÉN lo emite y quién lo
+// acepta. Sin esto, un expediente completo no diría ante quién vale.
+function Autoridades() {
+  const lista = useDatos("/livestock/vet-authorities");
+  const { obrando, correr, Aviso } = useAccion({ onHecho: lista.recargar });
+  const [f, setF] = useState({ country_code: "", country_name: "",
+                               authority_name: "", acronym: "",
+                               role_kind: "AMBAS", website: "" });
+  return (
+    <Card>
+      <div style={titulo}>
+        <strong>Autoridades veterinarias</strong>
+        <Chip tone="neutral">{(lista.datos?.autoridades || []).length}</Chip>
+      </div>
+      <p style={{ fontSize: 13, color: "var(--muted)" }}>
+        El requisito dice <strong>qué</strong> se exige; la autoridad dice{" "}
+        <strong>quién lo emite</strong> y quién lo acepta. Sin esto, un expediente
+        completo no diría ante quién vale.
+      </p>
+      {lista.error && <Fallo error={lista.error} que="las autoridades"
+        onRecargar={lista.recargar} />}
+      <Aviso />
+      <div style={fila}>
+        <Txt label="País" value={f.country_code} ph="CO"
+          onChange={v => setF({ ...f, country_code: v })} />
+        <Txt label="Nombre del país" value={f.country_name} ph="Colombia"
+          onChange={v => setF({ ...f, country_name: v })} />
+        <Txt label="Autoridad" value={f.authority_name}
+          ph="Instituto Colombiano Agropecuario"
+          onChange={v => setF({ ...f, authority_name: v })} />
+        <Txt label="Sigla" value={f.acronym} ph="ICA"
+          onChange={v => setF({ ...f, acronym: v })} />
+        <Field label="Papel">
+          <select style={inputEstilo} value={f.role_kind}
+            onChange={e => setF({ ...f, role_kind: e.target.value })}>
+            <option value="AMBAS">Emite y acepta</option>
+            <option value="ORIGEN">Solo emite (origen)</option>
+            <option value="DESTINO">Solo acepta (destino)</option>
+          </select>
+        </Field>
+        <Btn variant="primary"
+          disabled={obrando || !f.country_code.trim() || !f.authority_name.trim()}
+          onClick={() => correr(() => apiFetch("/livestock/vet-authorities",
+            { method: "POST", body: f }), "Autoridad registrada")
+            .then(() => setF({ ...f, authority_name: "", acronym: "" }))}>
+          Registrar autoridad
+        </Btn>
+      </div>
+      <Table head={["País", "Autoridad", "Sigla", "Papel", "Sitio"]}>
+        {(lista.datos?.autoridades || []).map(a2 => (
+          <tr key={a2.id}>
+            <td style={{ fontFamily: "monospace" }}>{a2.country_code}</td>
+            <td>{a2.authority_name}</td>
+            <td>{a2.acronym || "—"}</td>
+            <td>{a2.role_kind}</td>
+            <td style={{ fontSize: 12 }}>{a2.website || "—"}</td>
+          </tr>
+        ))}
+      </Table>
+      {(lista.datos?.autoridades || []).length === 0 && (
+        <Empty icon="○" title="Sin autoridades registradas"
+          hint="Registre al menos la del país de origen y la del destino." />
+      )}
+    </Card>
+  );
+}
+
+// Pedir el motivo antes de desactivar, no después del rechazo.
+function AccionConMotivoLocal({ onConfirmar }) {
+  const [abierto, setAbierto] = useState(false);
+  const [motivo, setMotivo] = useState("");
+  if (!abierto) return <Btn onClick={() => setAbierto(true)}>Desactivar</Btn>;
+  return (
+    <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+      <input style={inputEstilo} value={motivo} placeholder="Por qué se quita"
+        onChange={e => setMotivo(e.target.value)} />
+      <Btn variant="danger" disabled={motivo.trim().length < 10}
+        onClick={() => { onConfirmar(motivo); setAbierto(false); setMotivo(""); }}>
+        Confirmar
+      </Btn>
+      <Btn onClick={() => setAbierto(false)}>Cancelar</Btn>
+    </div>
+  );
+}
+
+function Expediente() {
+  const [lote, setLote] = useState("");
+  const [embarque, setEmbarque] = useState("");
+  const q = embarque ? `?embarque=${embarque}` : "";
+  const exp = useDatos(lote ? `/livestock/lots/${lote}/health-dossier${q}` : null);
+  const d = exp.datos;
+
+  return (
+    <div>
+      <Card>
+        <strong style={{ display: "block", marginBottom: 8 }}>
+          Expediente sanitario del lote
+        </strong>
+        <p style={{ fontSize: 13, color: "var(--muted)" }}>
+          Cada requisito de la ruta contra lo que el lote tiene registrado.{" "}
+          <strong>«Falta» y «no se miró» no son lo mismo</strong>: lo que el sistema
+          no puede comprobar sale como <em>manual</em> y no se da por cumplido.
+        </p>
+        <div style={fila}>
+          <Txt label="Número de lote" value={lote} tipo="number"
+            onChange={setLote} />
+          <Txt label="Fecha de embarque" value={embarque} tipo="date"
+            hint="para medir vigencias"
+            onChange={setEmbarque} />
+          <Btn onClick={exp.recargar} disabled={!lote}>Armar expediente</Btn>
+        </div>
+        {exp.error && <Fallo error={exp.error} que="el expediente"
+          onRecargar={exp.recargar} />}
+      </Card>
+
+      {lote && <PruebasDelLote lote={lote} onHecho={exp.recargar} />}
+
+      {d && (
+        <Card>
+          <div style={titulo}>
+            <strong>{d.lote?.lot_code}</strong>
+            <Chip tone={d.verdicto === "COMPLETO" ? "ok"
+              : d.verdicto === "INCOMPLETO" ? "danger" : "warn"}>
+              {d.verdicto.replace(/_/g, " ")}
+            </Chip>
+          </div>
+          {d.aviso && (
+            <div style={{ padding: 10, borderRadius: 8, border: "1px solid var(--line)",
+                          fontSize: 13, margin: "8px 0" }}>
+              {d.aviso}
+            </div>
+          )}
+          {d.requisitos?.length > 0 && (
+            <>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "8px 0" }}>
+                <Chip tone="ok">{d.cumplen} cumplen</Chip>
+                <Chip tone="danger">{d.faltan} faltan</Chip>
+                <Chip tone="warn">{d.manuales} de verificación manual</Chip>
+                {d.sin_fuente > 0 && <Chip tone="warn">{d.sin_fuente} sin fuente</Chip>}
+                <Chip tone="neutral" mono>corte {d.fecha_de_corte}</Chip>
+              </div>
+              <Table head={["Clase", "Requisito", "Estado", "Por qué", "Fuente"]}>
+                {d.requisitos.map(r => (
+                  <tr key={r.id}>
+                    <td>{r.clase}</td>
+                    <td>{r.name}{r.mandatory ? "" : " (opcional)"}</td>
+                    <td><Chip tone={TONO_ESTADO[r.estado] || "neutral"}>{r.estado}</Chip></td>
+                    <td style={{ fontSize: 12 }}>{r.motivo || r.evidencia || ""}</td>
+                    <td>{r.sin_fuente ? <Chip tone="warn">sin fuente</Chip>
+                                      : <span style={{ fontSize: 12 }}>{r.legal_basis}</span>}</td>
+                  </tr>
+                ))}
+              </Table>
+            </>
+          )}
+        </Card>
+      )}
+    </div>
+  );
+}
+
+// Las pruebas del lote. Sin esta pantalla, la rama del expediente que evalúa
+// pruebas diagnósticas era inalcanzable: todo requisito de prueba habría
+// reportado FALTA para siempre y nadie habría podido arreglarlo.
+//
+// LA CLAVE SE ELIGE DE UNA LISTA. El servidor dice qué claves exige la ruta de
+// ESTE lote, y la pantalla las ofrece: teclearla a mano dejaría que
+// «BRUCELOSSIS» se guarde y el requisito quede en FALTA sin que nadie entienda
+// por qué.
+function PruebasDelLote({ lote, onHecho }) {
+  const claves = useDatos(`/livestock/lots/${lote}/test-keys`);
+  const pruebas = useDatos(`/livestock/lots/${lote}/health-tests`);
+  const { obrando, correr, Aviso } = useAccion({
+    onHecho: () => { pruebas.recargar(); onHecho?.(); } });
+  const [f, setF] = useState({ test_name: "", disease: "", result: "",
+                               sampled_at: "", laboratory: "", valid_until: "" });
+  const [avisos, setAvisos] = useState([]);
+
+  async function registrar() {
+    setAvisos([]);
+    const r = await apiFetch(`/livestock/lots/${lote}/health-tests`,
+      { method: "POST", body: f });
+    if (r?.avisos?.length) setAvisos(r.avisos);
+    if (r?.ok) setF({ test_name: "", disease: "", result: "", sampled_at: "",
+                      laboratory: "", valid_until: "" });
+    return r;
+  }
+
+  return (
+    <Card>
+      <strong style={{ display: "block", marginBottom: 8 }}>Pruebas del lote</strong>
+      {claves.error && <Fallo error={claves.error} que="las claves de la ruta"
+        onRecargar={claves.recargar} />}
+      {pruebas.error && <Fallo error={pruebas.error} que="las pruebas del lote"
+        onRecargar={pruebas.recargar} />}
+      {claves.datos?.aviso && (
+        <div style={{ padding: 8, borderRadius: 8, border: "1px solid var(--line)",
+                      fontSize: 13, marginBottom: 8 }}>
+          {claves.datos.aviso}
+        </div>
+      )}
+      <Aviso />
+      {avisos.length > 0 && (
+        <div style={{ padding: 10, borderRadius: 8, border: "1px solid var(--line)",
+                      fontSize: 13, marginBottom: 10 }}>
+          <ul style={{ margin: 0, paddingLeft: 18 }}>
+            {avisos.map((a, i) => <li key={i}>{a.detalle}</li>)}
+          </ul>
+        </div>
+      )}
+
+      <div style={fila}>
+        <Txt label="Nombre de la prueba" value={f.test_name} ph="Rosa de Bengala"
+          hint="es lo que va impreso en el certificado"
+          onChange={v => setF({ ...f, test_name: v })} />
+        <Field label="Qué requisito cumple"
+          hint="la lista la da el servidor según la ruta">
+          <select style={inputEstilo} value={f.disease}
+            onChange={e => setF({ ...f, disease: e.target.value })}>
+            <option value="">— ninguno (queda dato suelto) —</option>
+            {(claves.datos?.claves || []).map(c => (
+              <option key={c.satisfies_with} value={c.satisfies_with}>
+                {c.satisfies_with} · {c.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Resultado">
+          <select style={inputEstilo} value={f.result}
+            onChange={e => setF({ ...f, result: e.target.value })}>
+            <option value="">— resultado —</option>
+            {(claves.datos?.resultados || []).map(x => (
+              <option key={x} value={x}>{x}</option>
+            ))}
+          </select>
+        </Field>
+      </div>
+      <div style={{ ...fila, marginTop: 8 }}>
+        <Txt label="Fecha de muestreo" value={f.sampled_at} tipo="date"
+          onChange={v => setF({ ...f, sampled_at: v })} />
+        <Txt label="Laboratorio" value={f.laboratory}
+          onChange={v => setF({ ...f, laboratory: v })} />
+        <Txt label="Vence" value={f.valid_until} tipo="date"
+          hint="si se deja vacío, se calcula de la vigencia del requisito"
+          onChange={v => setF({ ...f, valid_until: v })} />
+        <Btn variant="primary"
+          disabled={obrando || !f.test_name.trim() || !f.result}
+          onClick={() => correr(registrar, "Prueba registrada")}>
+          Registrar prueba
+        </Btn>
+      </div>
+
+      <Table head={["Prueba", "Cumple", "Resultado", "Muestreo", "Vence", "Laboratorio"]}>
+        {(pruebas.datos?.pruebas || []).map(p => (
+          <tr key={p.id}>
+            <td>{p.test_name}</td>
+            <td style={{ fontFamily: "monospace" }}>{p.disease || "—"}</td>
+            <td><Chip tone={p.result === "NEGATIVO" ? "ok"
+              : p.result === "POSITIVO" ? "danger" : "warn"}>{p.result}</Chip></td>
+            <td>{p.sampled_at || "—"}</td>
+            <td>{p.valid_until || <Chip tone="warn">sin vigencia</Chip>}</td>
+            <td>{p.laboratory || "—"}</td>
+          </tr>
+        ))}
+      </Table>
+      {(pruebas.datos?.pruebas || []).length === 0 && (
+        <Empty icon="○" title="Sin pruebas registradas"
+          hint="Mientras no haya pruebas, los requisitos diagnósticos salen como FALTA." />
+      )}
+    </Card>
+  );
+}
+
 // ─── La pantalla ────────────────────────────────────────────────────────────
+
 
 const PESTANAS = [
   { k: "densidad", t: "Densidad", C: Densidad },
@@ -871,6 +1348,8 @@ const PESTANAS = [
   { k: "alistamiento", t: "Alistamiento", C: Alistamiento },
   { k: "aptitud", t: "Dictamen", C: Aptitud },
   { k: "bitacora", t: "Bitácora de bienestar", C: Bitacora },
+  { k: "requisitos", t: "Requisitos sanitarios", C: Requisitos },
+  { k: "expediente", t: "Expediente del lote", C: Expediente },
 ];
 
 export function Ganaderia() {

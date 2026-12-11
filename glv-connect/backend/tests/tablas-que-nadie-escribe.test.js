@@ -78,17 +78,22 @@ const NADIE_LAS_NOMBRA = {
   health_certificates:
     "El certificado sanitario del lote. Es el documento con el que el ganado " +
     "cruza una frontera.",
-  health_tests:
-    "Las pruebas de laboratorio del lote —brucelosis, tuberculosis—, que son " +
-    "lo que sustenta el certificado sanitario. Sin ellas el certificado " +
-    "afirma algo que no tiene respaldo guardado.",
+  // GOS-226 · `health_tests` SALE de esta lista, y el hallazgo vale escrito:
+  // el expediente que construí en este mismo ciclo evalúa los requisitos de
+  // prueba contra esta tabla, y NINGUNA ruta la escribía. O sea que la rama
+  // era inalcanzable y todo requisito diagnóstico habría reportado FALTA para
+  // siempre, sin forma de arreglarlo. Lo encontró la detectora de campos de la
+  // pantalla al no poder producir una sola evidencia de cumplimiento.
   animal_events:
     "Los hechos del animal o del lote: vacunación, traslado, pesaje, muerte. " +
     "Es la historia del animal, y sin ella no se puede reconstruir qué le " +
     "pasó entre la compra y el embarque.",
-  health_requirements:
-    "Los requisitos sanitarios por destino. El catálogo existe vacío, así que " +
-    "un embarque no tiene contra qué compararse.",
+  // GOS-226 · P2 · `health_requirements` SALE de esta lista: el dueño pidió
+  // que los requisitos se agreguen según el destino desde el
+  // superadministrador y se apliquen en cada operación, y ya se escriben. Lo
+  // que NO se hizo, a propósito, es sembrar los protocolos de memoria: un
+  // requisito inventado hace que un lote parezca apto y el rechazo ocurre en
+  // el puerto de llegada. Cada requisito dice si tiene fuente citada.
   cert_body_acceptance:
     "Qué organismo certificador acepta cada destino. Sin filas, la " +
     "verificación de aceptación no puede responder.",

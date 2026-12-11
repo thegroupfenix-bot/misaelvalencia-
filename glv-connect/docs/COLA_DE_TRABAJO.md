@@ -5140,3 +5140,73 @@ y volví la ecuación a asumirse en vez de comprobarse —3 rojas—.
 comprobante de diario, cierre de período, balance de prueba, conciliación
 bancaria y estados financieros. Sigue pendiente **P29**: quién es el contador y
 bajo qué marco firma.
+
+---
+
+## GOS-226 · P2 · Requisitos sanitarios abiertos, y el expediente del lote
+
+El dueño pidió dos cosas en P2, y son distintas.
+
+**La primera, la estructura abierta**, está hecha: requisitos que se agregan por
+destino desde el superadministrador, con su clase, antelación, vigencia, quién lo
+emite y su fuente; las autoridades veterinarias de origen y destino; y el
+**expediente del lote**, que evalúa cada requisito contra lo que el lote tiene
+registrado.
+
+**La segunda —cargar los protocolos vigentes de MENA, Argelia, China, el Golfo y
+los países de origen— NO se tecleó de memoria,** y esa es la diferencia con lo que
+el pedido sugiere. Un requisito inventado hace que un lote **parezca** apto: el
+dictamen se firma, el embarque sale y el rechazo ocurre en el puerto de llegada,
+con los animales a bordo. Entre no tener el requisito cargado —que el sistema
+avisa— y tenerlo mal, lo segundo es peor, porque **no avisa nada**.
+
+Así que la columna de **fuente** es el eje: un requisito que trae el sistema
+siempre dice de dónde salió; uno que teclea una persona puede no citarla —su
+veterinario sabe cosas que no están en un decreto a mano— **y queda marcado** en
+la lista y en el expediente. No se bloquea: se distingue.
+
+### Las dos reglas del expediente
+
+**El emparejamiento es explícito, nunca por parecido.** El requisito declara con
+qué prueba se cumple y la comparación es exacta. Hay prueba de que una prueba de
+«BRUCELA» **no** satisface un requisito de «BRUCELOSIS»: emparejar por parecido es
+cómo se da por cumplido un requisito con la prueba equivocada.
+
+**«Falta» y «no se miró» no son lo mismo.** Lo que el sistema no puede comprobar
+sale como **MANUAL**, con su color, y el veredicto del lote dice **falta
+verificación humana** en vez de «completo». El sistema no se puede atribuir una
+firma que no dio. Y «sin requisitos cargados» **no** es «el destino no exige
+nada»: el aviso lo dice con esas palabras.
+
+Lo que sí comprueba solo: pruebas diagnósticas (clave exacta, resultado negativo,
+vigente a la fecha de embarque), **cuarentena** (días contra días) e
+**identificación** (un animal identificado por cabeza, diciendo cuántos faltan).
+Una prueba **positiva** no cumple y una **vencida** tampoco — y VENCIDO no es lo
+mismo que FALTA: una se renueva, la otra se hace por primera vez.
+
+### El hallazgo del ciclo, y es mío
+
+Al construir el expediente evalué las pruebas diagnósticas contra `health_tests`,
+y **ninguna ruta escribía esa tabla**. O sea: la rama era **inalcanzable** y todo
+requisito diagnóstico habría reportado FALTA **para siempre**, sin forma de
+arreglarlo. Media función otra vez, y en el peor sitio.
+
+Lo encontró **la detectora de campos de la pantalla**, al no poder producir una
+sola evidencia de cumplimiento: el campo `evidencia` quedaba marcado como
+inexistente. La salida fácil era meterlo en la lista de excepciones —y ese archivo
+ya tiene escrito que eso es «la maniobra que convierte un detector en un sello de
+goma»—. Construí la ruta y la pantalla.
+
+Y de paso quedó resuelto lo que habría sido el defecto siguiente: **la clave de la
+prueba se elige de una lista que da el servidor**, con las claves que la ruta de
+ese lote exige. Teclearla dejaría que «BRUCELOSSIS» se guarde y el requisito
+quedara en FALTA sin que nadie entienda por qué. El resultado también va de lista
+cerrada: «neg.» no contaría como negativo.
+
+**Dos tablas huérfanas menos**: `health_requirements` y `health_tests`. Quedan
+cuatro de sanidad animal, todas dependientes de su respuesta.
+
+**Medición en las dos direcciones:** cambié el emparejamiento a parecido —1 roja—
+y hice que lo manual se dé por completo —1 roja—.
+
+**3.906 pruebas, 0 fallas.**

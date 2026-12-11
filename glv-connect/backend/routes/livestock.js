@@ -14,6 +14,7 @@ const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const { audit, send, guard } = require("./_helpers");
 const ah = require("../services/animalHealth");
+const hreq = require("../services/healthRequirements");
 const ec = require("../services/entityCreate");
 const tenant = require("../services/tenantScope");
 
@@ -70,6 +71,100 @@ router.get("/route-requirements", requirePerm(M, "VER"), guard((req, res) => {
   const { origin, destination, species } = req.query;
   send(res, ah.routeRequirements({ originCountry: origin, destinationCountry: destination,
                                    speciesCode: species }));
+}));
+
+// ─── GOS-226 · P2 · Los requisitos sanitarios, mantenidos y aplicados ───────
+//
+// El dueño pidió que se puedan agregar según el destino desde el
+// superadministrador y que se apliquen en cada operación. Las reglas están en
+// `services/healthRequirements.js`; acá va solo el permiso y el actor.
+//
+// Agregar o quitar un requisito exige APROBAR y no CREAR: de esto depende si un
+// lote sale o no, y quien registra una prueba no debería poder cambiar la regla
+// contra la que se mide su prueba.
+router.get("/health-requirement-kinds", requirePerm(M, "VER"), guard((req, res) => {
+  send(res, hreq.clases());
+}));
+
+router.get("/health-requirements", requirePerm(M, "VER"), guard((req, res) => {
+  send(res, hreq.requisitos({
+    origen: req.query.origen || null, destino: req.query.destino || null,
+    especie: req.query.especie || null,
+    incluirInactivos: req.query.inactivos === "1" }));
+}));
+
+router.post("/health-requirements", requirePerm(M, "APROBAR"), guard((req, res) => {
+  const r = hreq.crearRequisito(req.body || {}, req.user?.id);
+  if (r.ok) audit(req, "SANIDAD_REQUISITO_CREADO", "health_requirements", r.id,
+                  { ruta: `${req.body?.origin_country}->${req.body?.destination_country}`,
+                    clase: req.body?.requirement_kind,
+                    con_fuente: !!req.body?.legal_basis });
+  send(res, r);
+}));
+
+router.patch("/health-requirements/:id(\\d+)/deactivate", requirePerm(M, "APROBAR"),
+  guard((req, res) => {
+    const r = hreq.desactivarRequisito(req.params.id, req.body || {}, req.user?.id);
+    if (r.ok) audit(req, "SANIDAD_REQUISITO_DESACTIVADO", "health_requirements",
+                    Number(req.params.id), { motivo: req.body?.reason });
+    send(res, r);
+  }));
+
+router.patch("/health-requirements/:id(\\d+)/reactivate", requirePerm(M, "APROBAR"),
+  guard((req, res) => {
+    const r = hreq.reactivarRequisito(req.params.id, req.user?.id);
+    if (r.ok) audit(req, "SANIDAD_REQUISITO_REACTIVADO", "health_requirements",
+                    Number(req.params.id), {});
+    send(res, r);
+  }));
+
+router.get("/vet-authorities", requirePerm(M, "VER"), guard((req, res) => {
+  send(res, hreq.autoridades({ pais: req.query.pais || null }));
+}));
+
+router.post("/vet-authorities", requirePerm(M, "APROBAR"), guard((req, res) => {
+  const r = hreq.crearAutoridad(req.body || {}, req.user?.id);
+  if (r.ok) audit(req, "SANIDAD_AUTORIDAD_CREADA", "vet_authorities", r.id,
+                  { pais: req.body?.country_code });
+  send(res, r);
+}));
+
+// Las pruebas del lote. La clase PRUEBA_DIAGNOSTICA del expediente se evalúa
+// contra esta tabla, y hasta GOS-226 NINGUNA ruta la escribía: la rama era
+// inalcanzable y todo requisito diagnóstico habría reportado FALTA para
+// siempre, sin forma de arreglarlo.
+//
+// Registrar una prueba exige CREAR y no APROBAR: es un dato de laboratorio,
+// no una regla. Cambiar la regla contra la que se mide sí exige APROBAR, y son
+// permisos distintos a propósito.
+router.get("/lots/:id(\\d+)/test-keys", requirePerm(M, "VER"), guard((req, res) => {
+  const r = hreq.clavesDeLaRuta(req.params.id, req.user?.id);
+  if (!r.ok && r.error === "NO_ENCONTRADO") return res.status(404).json(r);
+  send(res, r);
+}));
+
+router.get("/lots/:id(\\d+)/health-tests", requirePerm(M, "VER"), guard((req, res) => {
+  const r = hreq.pruebasDeLote(req.params.id, req.user?.id);
+  if (!r.ok && r.error === "NO_ENCONTRADO") return res.status(404).json(r);
+  send(res, r);
+}));
+
+router.post("/lots/:id(\\d+)/health-tests", requirePerm(M, "CREAR"), guard((req, res) => {
+  const r = hreq.registrarPrueba(req.params.id, req.body || {}, req.user?.id);
+  if (r.ok) audit(req, "SANIDAD_PRUEBA_REGISTRADA", "health_tests", r.id,
+                  { lote: Number(req.params.id), clave: req.body?.disease,
+                    resultado: req.body?.result });
+  send(res, r);
+}));
+
+// El expediente del lote: cada requisito contra lo que el lote tiene
+// registrado. Devuelve CUMPLE, FALTA, VENCIDO o MANUAL por requisito, y nunca
+// da por cumplido lo que no pudo comprobar.
+router.get("/lots/:id(\\d+)/health-dossier", requirePerm(M, "VER"), guard((req, res) => {
+  const r = hreq.expedienteDeLote(req.params.id, req.user?.id,
+    { fechaEmbarque: req.query.embarque || null });
+  if (!r.ok && r.error === "NO_ENCONTRADO") return res.status(404).json(r);
+  send(res, r);
 }));
 
 // ─── Aptitud y alistamiento ──────────────────────────────────────────────────
