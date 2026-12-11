@@ -528,12 +528,382 @@ function Balance() {
   );
 }
 
+
+// ─── Conciliación bancaria ──────────────────────────────────────────────────
+//
+// Lo que esta pantalla tiene que mostrar no es «cuadra o no cuadra»: son los
+// TRES MONTONES, porque cada uno significa algo distinto y se arregla distinto.
+//
+//   · del banco sin asiento  → plata que se movió y el libro no lo sabe:
+//                              se REGISTRA con un comprobante, no se explica
+//   · del libro sin extracto → partida en tránsito, el cheque sin cobrar:
+//                              es legítima y la conciliación cierra con ella
+//   · el arrastre            → el saldo inicial no coincide: viene de antes,
+//                              y no se arregla emparejando nada de acá
+
+function Conciliacion() {
+  const cuentas = useDatos("/bank-reconciliation/bank-accounts");
+  const extractos = useDatos("/bank-reconciliation/bank-statements");
+  const [abierto, setAbierto] = useState(null);
+
+  return (
+    <>
+      <Card>
+        <strong style={{ display: "block", marginBottom: 10 }}>Cuentas bancarias</strong>
+        {cuentas.error && <Fallo error={cuentas.error} que="las cuentas bancarias"
+          onRecargar={cuentas.recargar} />}
+        <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0 }}>
+          Cada cuenta bancaria se concilia contra <strong>una</strong> cuenta del
+          catálogo. Del número de cuenta se guardan solo los últimos cuatro
+          dígitos: el resto no hace falta para conciliar.
+        </p>
+        <NuevaCuentaBancaria onHecho={cuentas.recargar} />
+        <Lista filas={cuentas.datos?.cuentas || []}
+          cols={[["code", "Código"], ["name", "Nombre"], ["bank_name", "Banco"],
+                 ["account_last4", "Últimos 4"], ["currency", "Moneda"],
+                 ["gl_account_code", "Cuenta del libro"], ["gl_account_name", "Nombre"]]}
+          vacio={{ title: "Sin cuentas bancarias",
+                   hint: "Cree la cuenta del libro primero y luego la bancaria." }} />
+      </Card>
+
+      <NuevoExtracto cuentas={cuentas.datos?.cuentas || []} onHecho={extractos.recargar} />
+
+      <Card>
+        <strong style={{ display: "block", marginBottom: 10 }}>Extractos</strong>
+        {extractos.error && <Fallo error={extractos.error} que="los extractos"
+          onRecargar={extractos.recargar} />}
+        <Table head={["Cuenta", "Desde", "Hasta", "Líneas", "Emparejadas", "Estado", ""]}>
+          {(extractos.datos?.extractos || []).map(e => (
+            <tr key={e.id}>
+              <td>{e.bank_code}</td>
+              <td>{e.period_from}</td>
+              <td>{e.period_to}</td>
+              <td style={{ textAlign: "right" }}>{e.lineas}</td>
+              <td style={{ textAlign: "right" }}>{e.emparejadas}</td>
+              <td><Chip tone={e.status === "CONCILIADO" ? "ok" : "warn"}>{e.status}</Chip></td>
+              <td><Btn onClick={() => setAbierto(abierto === e.id ? null : e.id)}>
+                {abierto === e.id ? "Cerrar" : "Conciliar"}</Btn></td>
+            </tr>
+          ))}
+        </Table>
+        {(extractos.datos?.extractos || []).length === 0 && (
+          <Empty icon="○" title="Sin extractos"
+            hint="Cargue el extracto del banco arriba." />
+        )}
+      </Card>
+
+      {abierto && <Conciliar id={abierto} onHecho={extractos.recargar} />}
+    </>
+  );
+}
+
+function NuevaCuentaBancaria({ onHecho }) {
+  const imputables = useDatos("/accounting/accounts?imputables=1");
+  const { obrando, correr, Aviso } = useAccion({ onHecho });
+  const [f, setF] = useState({ code: "", name: "", bank_name: "", account_last4: "",
+                               gl_account_code: "", currency: "COP" });
+  return (
+    <div style={{ marginBottom: 12 }}>
+      <Aviso />
+      {imputables.error && <Fallo error={imputables.error} que="las cuentas del libro"
+        onRecargar={imputables.recargar} />}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(130px,1fr))",
+                    gap: 8, alignItems: "end" }}>
+        <Field label="Código"><input style={inp} value={f.code}
+          onChange={e => setF({ ...f, code: e.target.value })} /></Field>
+        <Field label="Nombre"><input style={inp} value={f.name}
+          onChange={e => setF({ ...f, name: e.target.value })} /></Field>
+        <Field label="Banco"><input style={inp} value={f.bank_name}
+          onChange={e => setF({ ...f, bank_name: e.target.value })} /></Field>
+        <Field label="Número" hint="solo se guardan los últimos 4">
+          <input style={inp} value={f.account_last4}
+            onChange={e => setF({ ...f, account_last4: e.target.value })} /></Field>
+        <Field label="Cuenta del libro">
+          <select style={inp} value={f.gl_account_code}
+            onChange={e => setF({ ...f, gl_account_code: e.target.value })}>
+            <option value="">— cuenta —</option>
+            {(imputables.datos?.cuentas || []).map(c => (
+              <option key={c.code} value={c.code}>{c.code} · {c.name}</option>
+            ))}
+          </select>
+        </Field>
+        <Btn variant="primary"
+          disabled={obrando || !f.code || !f.name || !f.bank_name || !f.gl_account_code}
+          onClick={() => correr(() => apiFetch("/bank-reconciliation/bank-accounts",
+            { method: "POST", body: f }), "Cuenta bancaria creada")}>
+          Crear
+        </Btn>
+      </div>
+    </div>
+  );
+}
+
+const LINEA_BANCO = { value_date: "", description: "", reference: "",
+                      direction: "ENTRADA", amount: "" };
+
+function NuevoExtracto({ cuentas, onHecho }) {
+  const { obrando, correr, Aviso } = useAccion({ onHecho });
+  const [cab, setCab] = useState({ bank_account_id: "", period_from: "", period_to: "",
+                                   opening: "", closing: "" });
+  const [lineas, setLineas] = useState([{ ...LINEA_BANCO }]);
+  const [problemas, setProblemas] = useState([]);
+
+  function cambiar(i, campo, valor) {
+    setLineas(ls => ls.map((l, j) => j === i ? { ...l, [campo]: valor } : l));
+  }
+
+  async function cargar() {
+    setProblemas([]);
+    const r = await apiFetch("/bank-reconciliation/bank-statements", {
+      method: "POST",
+      body: { ...cab, bank_account_id: Number(cab.bank_account_id),
+              lines: lineas.filter(l => l.value_date && l.amount) },
+    });
+    if (r?.problemas) setProblemas(r.problemas);
+    if (r?.ok) { setLineas([{ ...LINEA_BANCO }]); onHecho?.(); }
+    return r;
+  }
+
+  return (
+    <Card>
+      <strong style={{ display: "block", marginBottom: 10 }}>Cargar extracto</strong>
+      <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0 }}>
+        El saldo inicial y el final son <strong>los del extracto</strong>, tal como
+        los trae el banco. Conciliar es explicar la diferencia contra el libro, así
+        que calcularlos haría que siempre cuadre. Y cada movimiento dice{" "}
+        <strong>ENTRADA o SALIDA en palabras</strong>: un importe con signo deja
+        pasar el error de invertirlo, que es el error clásico y es silencioso.
+      </p>
+      <Aviso />
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(130px,1fr))",
+                    gap: 8, alignItems: "end", marginBottom: 12 }}>
+        <Field label="Cuenta">
+          <select style={inp} value={cab.bank_account_id}
+            onChange={e => setCab({ ...cab, bank_account_id: e.target.value })}>
+            <option value="">— cuenta —</option>
+            {cuentas.map(c => <option key={c.id} value={c.id}>{c.code} · {c.name}</option>)}
+          </select>
+        </Field>
+        <Field label="Desde"><input style={inp} type="date" value={cab.period_from}
+          onChange={e => setCab({ ...cab, period_from: e.target.value })} /></Field>
+        <Field label="Hasta"><input style={inp} type="date" value={cab.period_to}
+          onChange={e => setCab({ ...cab, period_to: e.target.value })} /></Field>
+        <Field label="Saldo inicial"><input style={inp} inputMode="decimal" value={cab.opening}
+          onChange={e => setCab({ ...cab, opening: e.target.value })} /></Field>
+        <Field label="Saldo final"><input style={inp} inputMode="decimal" value={cab.closing}
+          onChange={e => setCab({ ...cab, closing: e.target.value })} /></Field>
+      </div>
+
+      <Table head={["Fecha", "Descripción", "Referencia", "Sentido", "Importe", ""]}>
+        {lineas.map((l, i) => (
+          <tr key={i}>
+            <td><input style={inp} type="date" value={l.value_date}
+              onChange={e => cambiar(i, "value_date", e.target.value)} /></td>
+            <td><input style={inp} value={l.description}
+              onChange={e => cambiar(i, "description", e.target.value)} /></td>
+            <td><input style={inp} value={l.reference}
+              onChange={e => cambiar(i, "reference", e.target.value)} /></td>
+            <td>
+              <select style={inp} value={l.direction}
+                onChange={e => cambiar(i, "direction", e.target.value)}>
+                <option value="ENTRADA">ENTRADA (entró al banco)</option>
+                <option value="SALIDA">SALIDA (salió del banco)</option>
+              </select>
+            </td>
+            <td><input style={inp} inputMode="decimal" value={l.amount}
+              onChange={e => cambiar(i, "amount", e.target.value)} /></td>
+            <td>{lineas.length > 1 && (
+              <Btn onClick={() => setLineas(ls => ls.filter((_, j) => j !== i))}>×</Btn>
+            )}</td>
+          </tr>
+        ))}
+      </Table>
+
+      {problemas.length > 0 && (
+        <ul style={{ fontSize: 13, marginTop: 8 }}>
+          {problemas.map((p, i) => (
+            <li key={i}>{p.linea ? <strong>Línea {p.linea}: </strong> : null}{p.detalle}</li>
+          ))}
+        </ul>
+      )}
+
+      <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+        <Btn onClick={() => setLineas(ls => [...ls, { ...LINEA_BANCO }])}>+ movimiento</Btn>
+        <Btn variant="primary"
+          disabled={obrando || !cab.bank_account_id || !cab.period_from || !cab.period_to
+                    || cab.opening === "" || cab.closing === ""}
+          onClick={() => correr(cargar, "Extracto cargado")}>
+          Cargar extracto
+        </Btn>
+      </div>
+    </Card>
+  );
+}
+
+function Conciliar({ id, onHecho }) {
+  const est = useDatos(`/bank-reconciliation/bank-statements/${id}/status`);
+  const cand = useDatos(`/bank-reconciliation/bank-statements/${id}/candidates`);
+  const recargar = () => { est.recargar(); cand.recargar(); onHecho?.(); };
+  const { obrando, correr, Aviso } = useAccion({ onHecho: recargar });
+  const [elegido, setElegido] = useState({});
+
+  const d = est.datos;
+
+  return (
+    <Card>
+      <strong style={{ display: "block", marginBottom: 10 }}>
+        Conciliación del extracto {id}
+      </strong>
+      {est.error && <Fallo error={est.error} que="el estado de la conciliación"
+        onRecargar={est.recargar} />}
+      <Aviso />
+
+      {d && (
+        <>
+          <Cifras items={[
+            { label: "Saldo del banco", value: pesos(d.saldo_extracto) },
+            { label: "Saldo del libro", value: pesos(d.saldo_libro) },
+            { label: "Diferencia", value: pesos(d.diferencia) },
+            { label: "Sin explicar", value: pesos(d.sin_explicar),
+              tone: d.sin_explicar === 0 ? "ok" : "danger" },
+          ]} />
+
+          {/* El arrastre va aparte porque no se arregla emparejando nada de
+              este extracto: viene del período anterior. */}
+          {d.aviso_arrastre && (
+            <div style={{ margin: "10px 0", padding: 10, borderRadius: 8,
+                          border: "1px solid var(--line)", fontSize: 13 }}>
+              <strong>Arrastre: </strong>{d.aviso_arrastre}
+            </div>
+          )}
+
+          <div style={{ marginTop: 14 }}>
+            <strong style={{ fontSize: 13 }}>Del banco, sin asiento</strong>
+            <p style={{ fontSize: 12, color: "var(--muted)", margin: "2px 0 6px" }}>
+              Plata que se movió y el libro no lo sabe. Esto <strong>no se
+              explica: se registra</strong> con un comprobante de diario, y
+              después se empareja. Mientras quede uno, la conciliación no cierra.
+            </p>
+            <Table head={["#", "Fecha", "Descripción", "Sentido", "Importe", "Emparejar con"]}>
+              {d.del_banco_sin_asiento.map(l => (
+                <tr key={l.id}>
+                  <td>{l.line_no}</td>
+                  <td>{l.value_date}</td>
+                  <td>{l.description}</td>
+                  <td><Chip tone={l.direction === "ENTRADA" ? "ok" : "warn"}>{l.direction}</Chip></td>
+                  <td style={{ textAlign: "right", fontFamily: "monospace" }}>{pesos(l.amount_minor)}</td>
+                  <td style={{ display: "flex", gap: 4 }}>
+                    <select style={inp} value={elegido[l.id] || ""}
+                      onChange={e => setElegido({ ...elegido, [l.id]: e.target.value })}>
+                      <option value="">— asiento —</option>
+                      {(cand.datos?.candidatos || []).map(c => (
+                        <option key={c.id} value={c.id}>
+                          {c.voucher_code} · {c.voucher_date} ·{" "}
+                          {c.debit_minor ? `D ${pesos(c.debit_minor)}` : `C ${pesos(c.credit_minor)}`}
+                        </option>
+                      ))}
+                    </select>
+                    <Btn variant="primary" disabled={obrando || !elegido[l.id]}
+                      onClick={() => correr(() => apiFetch(
+                        `/bank-reconciliation/bank-lines/${l.id}/match`,
+                        { method: "POST", body: { voucher_line_id: Number(elegido[l.id]) } }),
+                        "Emparejado")}>
+                      Emparejar
+                    </Btn>
+                  </td>
+                </tr>
+              ))}
+            </Table>
+            {d.del_banco_sin_asiento.length === 0 && (
+              <p style={{ fontSize: 13, color: "var(--muted)" }}>
+                Ninguno: todo lo del banco tiene su asiento.
+              </p>
+            )}
+          </div>
+
+          <div style={{ marginTop: 14 }}>
+            <strong style={{ fontSize: 13 }}>Del libro, sin movimiento en el extracto</strong>
+            <p style={{ fontSize: 12, color: "var(--muted)", margin: "2px 0 6px" }}>
+              Partidas en tránsito: el cheque que no se cobró todavía. Son
+              legítimas y la conciliación <strong>sí cierra</strong> con ellas —es
+              la razón normal por la que los dos saldos no coinciden—.
+            </p>
+            <Table head={["Comprobante", "Fecha", "Descripción", "Débito", "Crédito"]}>
+              {d.del_libro_sin_extracto.map(l => (
+                <tr key={l.id}>
+                  <td style={{ fontFamily: "monospace" }}>{l.voucher_code}</td>
+                  <td>{l.voucher_date}</td>
+                  <td>{l.description}</td>
+                  <td style={{ textAlign: "right", fontFamily: "monospace" }}>
+                    {l.debit_minor ? pesos(l.debit_minor) : ""}</td>
+                  <td style={{ textAlign: "right", fontFamily: "monospace" }}>
+                    {l.credit_minor ? pesos(l.credit_minor) : ""}</td>
+                </tr>
+              ))}
+            </Table>
+            {d.del_libro_sin_extracto.length === 0 && (
+              <p style={{ fontSize: 13, color: "var(--muted)" }}>Ninguna.</p>
+            )}
+          </div>
+
+          <div style={{ marginTop: 14, display: "flex", gap: 8, alignItems: "center",
+                        flexWrap: "wrap" }}>
+            {/* Deshabilitado mientras no esté completa: el aviso antes de
+                intentar, no después del rechazo. */}
+            <Btn variant="primary"
+              disabled={obrando || !d.completa || d.extracto.status === "CONCILIADO"}
+              onClick={() => correr(() => apiFetch(
+                `/bank-reconciliation/bank-statements/${id}/close`, { method: "PATCH" }),
+                "Conciliación cerrada")}>
+              Cerrar la conciliación
+            </Btn>
+            {d.extracto.status === "CONCILIADO" && <Chip tone="ok">ya conciliado</Chip>}
+            {!d.completa && d.extracto.status !== "CONCILIADO" && (
+              <span style={{ fontSize: 12, color: "var(--muted)" }}>
+                {d.del_banco_sin_asiento.length > 0
+                  ? "Registre los movimientos del banco que no tienen asiento."
+                  : (d.aviso_arrastre ? "Concilie primero el período anterior."
+                                      : "Queda diferencia sin explicar.")}
+              </span>
+            )}
+          </div>
+
+          <div style={{ marginTop: 14 }}>
+            <strong style={{ fontSize: 13 }}>Movimientos ya emparejados</strong>
+            <Table head={["#", "Fecha", "Descripción", "Importe", "Comprobante", ""]}>
+              {d.lineas.filter(l => l.matched_line_id).map(l => (
+                <tr key={l.id}>
+                  <td>{l.line_no}</td>
+                  <td>{l.value_date}</td>
+                  <td>{l.description}</td>
+                  <td style={{ textAlign: "right", fontFamily: "monospace" }}>{pesos(l.amount_minor)}</td>
+                  <td style={{ fontFamily: "monospace" }}>{l.voucher_code}</td>
+                  <td>
+                    {d.extracto.status !== "CONCILIADO" && (
+                      <AccionConMotivo titulo="Deshacer" etiqueta="Deshacer"
+                        hint="Alguien ya dio ese movimiento por explicado: diga por qué se deshace."
+                        onConfirmar={(reason) => correr(() => apiFetch(
+                          `/bank-reconciliation/bank-lines/${l.id}/unmatch`,
+                          { method: "PATCH", body: { reason } }), "Deshecho")} />
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </Table>
+          </div>
+        </>
+      )}
+    </Card>
+  );
+}
+
 // ─── El panel ───────────────────────────────────────────────────────────────
 
 const PESTANAS = [
   ["diario", "Comprobante de diario", Comprobantes],
   ["catalogo", "Catálogo de cuentas", Catalogo],
   ["balance", "Balance de prueba", Balance],
+  ["banco", "Conciliación bancaria", Conciliacion],
   ["periodos", "Períodos", Periodos],
 ];
 

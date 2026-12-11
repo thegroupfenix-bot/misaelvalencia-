@@ -79,6 +79,7 @@ const controlTowerRouter  = require("./routes/control-tower");
 const docSupportRouter    = require("./routes/doc-support");
 // GOS-223 · P3 · El libro propio: catálogo, períodos, comprobante de diario.
 const accountingRouter    = require("./routes/accounting");
+const bankReconRouter     = require("./routes/bank-reconciliation");
 const mgmtCoreRouter      = require("./routes/management-core");
 const agroRouter          = require("./routes/agro");
 const livestockRouter     = require("./routes/livestock");
@@ -261,6 +262,13 @@ app.use("/payroll",            payrollRouter);
 app.use("/control-tower",      controlTowerRouter);
 app.use("/doc-support",        docSupportRouter);
 app.use("/accounting",         accountingRouter);
+// La conciliación es parte del libro —el permiso de las dos es el del módulo
+// `accounting`, no el prefijo— y va en su propia ruta: dos enrutadores sobre
+// el MISMO prefijo no se pueden representar en el arnés compartido, que es un
+// mapa de ruta a archivo, y entonces estas rutas se habrían quedado sin que
+// ninguna prueba las alcance. Conformarse a la herramienta sale más barato que
+// ensancharla para una preferencia de URL.
+app.use("/bank-reconciliation", bankReconRouter);
 app.use("/management",         mgmtCoreRouter);
 app.use("/agro",               agroRouter);
 app.use("/livestock",          livestockRouter);

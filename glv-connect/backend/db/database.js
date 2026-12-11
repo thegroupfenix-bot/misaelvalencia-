@@ -4190,6 +4190,10 @@ require("./schema/supplierInvoices")(db, safeAlter);
 // «la contabilidad vive afuera». Va DESPUÉS de `tenancy` por su columna de
 // organización: el catálogo es POR EMPRESA, tres países, tres marcos.
 require("./schema/accounting")(db, safeAlter);
+// GOS-224 · P3 · Conciliación bancaria. DESPUÉS de `accounting`: una cuenta
+// bancaria se concilia contra una cuenta del catálogo, así que sin catálogo
+// esto no significa nada.
+require("./schema/bankReconciliation")(db, safeAlter);
 db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description, mythic_name, mythic_meaning)
   VALUES ('accounting','Contabilidad','ti-book','ADMIN',17,65,
           'Catálogo de cuentas por empresa, comprobante de diario con partida doble, cierre de período y balance de prueba',

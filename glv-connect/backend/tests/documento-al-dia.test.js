@@ -118,7 +118,11 @@ const SONDAS = [
   { fila: "Documento equivalente / tiquete POS",
     existe: () => /"TIQUETE_POS"|"DOCUMENTO_EQUIVALENTE"/.test(leer("services/einvoicing.js")) },
   { fila: "Comprobante de diario",
-    existe: () => fs.existsSync(path.join(RAIZ, "services", "journalEntries.js")) },
+    // El archivo real es `services/accounting.js`, no el `journalEntries.js`
+    // que esta sonda adivinó antes de que existiera. Y no basta con que el
+    // archivo esté: se exige la regla que hace que el libro sea un libro, para
+    // que la fila no se ponga en verde con un archivo vacío.
+    existe: () => /NO_CUADRA/.test(leer("services/accounting.js")) },
   { fila: "Conciliación bancaria",
     existe: () => fs.existsSync(path.join(RAIZ, "services", "bankReconciliation.js")) },
 ];

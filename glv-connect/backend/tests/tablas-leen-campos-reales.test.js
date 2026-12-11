@@ -239,6 +239,11 @@ test("cada campo que una tabla lee existe en la respuesta de SU ruta", async () 
     // nadie pidió, y el cierre tiene su propia prueba de conducta en
     // `tests/libro-contable.test.js`.
     "/accounting/periods -> periodos (sin filas)",
+    // GOS-224 · La lista de cuentas bancarias nace vacía, y crear una exige
+    // antes una cuenta del catálogo imputable: sembrar las dos acá haría que
+    // esta detectora dependa de un catálogo de prueba en vez del sistema. La
+    // conducta está medida en `tests/conciliacion-bancaria.test.js`.
+    "/bank-reconciliation/bank-accounts -> cuentas (sin filas)",
   ];
   assert.deepEqual(saltadas.sort(), [...SALTOS_CONOCIDOS].sort(),
     "La lista de tablas que esta prueba NO comprueba cambió.\n" +

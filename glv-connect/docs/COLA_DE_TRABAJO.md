@@ -5011,3 +5011,68 @@ rojas— y el bloqueo del período cerrado —1 roja, justo la suya—, y restau
 
 **3.867 pruebas, 0 fallas.** Lo que sigue del libro: conciliación bancaria y los
 estados financieros. Y falta **P29**: quién es el contador y bajo qué marco firma.
+
+---
+
+## GOS-224 · P3 · Conciliación bancaria
+
+**Qué es conciliar, dicho sin adorno:** explicar la diferencia entre lo que dice
+el banco y lo que dice el libro. **No es «hacer que cuadre».** Lo que no se puede
+nombrar es lo que hay que investigar, y es ahí donde aparece la plata que salió
+sin asiento.
+
+### El error que esta pieza existe para impedir
+
+En un extracto, un «crédito» es plata que **entra**. En el libro, esa misma plata
+es un **débito** a la cuenta de bancos. Invertirlo es el error clásico de la
+conciliación y es **silencioso**: los dos lados tienen números y el total puede
+cuadrar por casualidad, mientras la plata no está donde el libro dice.
+
+Así que la línea del extracto **no guarda un importe con signo**: guarda
+`ENTRADA` o `SALIDA` **en palabras**, y el emparejamiento exige que una ENTRADA se
+case con un débito a bancos. Un importe con signo habría dejado entrar el error;
+una palabra no.
+
+### Los tres montones, porque cada uno se arregla distinto
+
+Lo que la pantalla muestra no es «cuadra o no cuadra»:
+
+- **Del banco sin asiento** → plata que se movió y el libro no lo sabe. Eso **no
+  se explica: se registra** con un comprobante, y después se empareja. Mientras
+  quede uno, la conciliación **no cierra**.
+- **Del libro sin extracto** → partida en tránsito, el cheque que no se cobró. Es
+  **legítima**, es la razón normal por la que los saldos no coinciden, y la
+  conciliación **sí cierra** con ella.
+- **El arrastre** → el saldo inicial del extracto no coincide con el libro al
+  arrancar. No se arregla emparejando nada de este extracto: **viene de antes**, y
+  significa que el período anterior no quedó conciliado.
+
+### Mis dos defectos, y el segundo era de concepto
+
+**Omití el arrastre en la identidad.** La conciliación no es «extracto menos
+libro igual a lo no emparejado»: hay un término de arrastre, y sin él una
+conciliación de enero salía descuadrada **por lo que había pasado en diciembre**.
+Lo destapó la prueba del cobro de comisión con una cifra absurda —9.801 millones—,
+no con un error: una cifra absurda es más fácil de ver que un fallo, pero solo si
+alguien la mira.
+
+**Y medía «completa» como «la identidad cierra».** Con eso, el cobro de comisión
+del extracto habría pasado como *explicado* **sin que nadie lo asentara**: la
+diferencia cuadraba justamente porque faltaba el asiento. Los dos montones no
+valen lo mismo, y ahora el código lo dice: un movimiento del banco sin asiento
+bloquea el cierre; una partida en tránsito no.
+
+### Una decisión de forma
+
+Las rutas van en su propio prefijo y no como segundo enrutador sobre
+`/accounting`. Lo que mantiene unidas las dos piezas es el **permiso** —las dos
+piden el módulo `accounting`—, no la URL. El arnés compartido es un mapa de ruta a
+archivo y dos enrutadores sobre el mismo prefijo no se pueden representar ahí:
+estas rutas se habrían quedado **sin que ninguna prueba las alcance**. Conformarse
+a la herramienta sale más barato que ensancharla por una preferencia de URL.
+
+**Medición en las dos direcciones:** desactivé la regla del signo —2 rojas— y volví
+`completa` a la versión que solo mide la identidad —1 roja, justo la del cierre—.
+
+**3.883 pruebas, 0 fallas.** Del libro queda **los estados financieros**. Y sigue
+pendiente **P29**: quién es el contador y bajo qué marco firma.

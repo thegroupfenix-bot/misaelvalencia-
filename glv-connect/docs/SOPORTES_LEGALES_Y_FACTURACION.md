@@ -160,10 +160,10 @@ No van a la DIAN, pero son los que sostienen la contabilidad y una auditoría.
 | **Remisión / entrega** | **que la mercancía salió** | **sí, ya existía** |
 | **Acta de recibo o conformidad** | **que el cliente la recibió conforme** | **sí, y desde GOS-66 se REGISTRA y emite** |
 | **Nota de ajuste de inventario** | mermas, sobrantes, reclasificaciones | **sí** desde GOS-101: causa y motivo obligatorios en los DOS inventarios |
-| **Comprobante de diario** | asiento manual | no — **FUERA DE ALCANCE** por su respuesta C6: GOS no lleva libro contable |
+| **Comprobante de diario** | asiento manual | **SÍ** (GOS-223) — su respuesta **P3** revirtió C6: no hay programa contable afuera, así que GOS es el libro. Partida doble exigida al contabilizar, cuenta de imputación obligatoria, período cerrado que no recibe nada, y reversión en vez de edición |
 | **Certificado de retención en la fuente** | **el cliente lo exige cada año** | **sí**: `services/withholdings.js`, con su pantalla |
 | **Certificados de reteIVA y reteICA** | igual | **sí**, mismo módulo (`CRI` y `CRA`) |
-| **Conciliación bancaria** | cuadrar el extracto | no — **FUERA DE ALCANCE** por su respuesta C6, igual que el anterior |
+| **Conciliación bancaria** | cuadrar el extracto | **SÍ** (GOS-224) — tres montones: lo del banco sin asiento (se registra, no se explica), lo del libro sin extracto (partida en tránsito, cierra con ella) y el arrastre del período anterior. El sentido se exige en palabras: lo que entra al banco es un débito a bancos |
 | **Legalización de anticipo** | cerrar un anticipo de flete | sí, en torre de control |
 
 Los que marqué en negrita son los que usted no nombró y que hacían falta de

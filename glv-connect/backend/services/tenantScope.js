@@ -35,6 +35,10 @@ const fecha = require("../utils/fechaLocal");
 // columna Y sus consultas la filtran, nunca antes: agregarla antes haría que
 // el detector la declare cubierta sin estarlo.
 const ORG_SCOPED = new Set([
+  // GOS-224 · P3 · Conciliación bancaria. `acc_bank_lines` NO entra: es hija
+  // del extracto y no tiene columna propia —su alcance es el de su padre—.
+  "acc_bank_accounts",
+  "acc_bank_statements",
   // ─── GOS-223 · P3 · El libro propio ───────────────────────────────────────
   //
   // Tres empresas en tres países con tres marcos contables. Un catálogo
