@@ -58,15 +58,24 @@ const ORG_SCOPED = new Set([
   // operación cuando la tienen, lo que corrige un marcador que yo había
   // escrito en GOS-244 sobre una suposición: la tabla SÍ tiene clave externa a
   // la operación, y no la había mirado.
-  // `cargo_calculations` NO se registra todavía, y el motivo se escribe en vez
-  // de dejarlo a medias: su columna de empresa ya existe y su conducta está
-  // cerrada con pruebas, pero registrarla convierte a sus tres hijas —líneas,
-  // ubicaciones y bitácora— en tablas vigiladas, y son CATORCE sentencias que
-  // hoy se apoyan en la guarda del enrutador. Derivarlas una por una es un
-  // ciclo propio; subir la deuda heredada de 13 a 27 para que la prueba pase
-  // es exactamente lo que no se hace, porque el trinquete mide lo que falta,
-  // no lo que se tolera.
-  "logistics_ops",
+  // ─── GOS-253 · EL CÁLCULO DE CARGA ENTRA AL TRINQUETE ─────────────────────
+  //
+  // GOS-252 lo dejó fuera a propósito, con el motivo escrito: registrarlo
+  // convierte a sus tres hijas —líneas, ubicaciones y bitácora— en tablas
+  // vigiladas, y eran CATORCE sentencias apoyadas en la guarda del enrutador.
+  // Subir la deuda heredada de 13 a 27 para que la prueba pasara era lo que no
+  // se hace, así que se dejó nombrado y se cerró en su propio ciclo.
+  //
+  // Las catorce quedaron así, una forma por tipo de sentencia: cada LECTURA va
+  // con JOIN al cálculo y el filtro en la misma consulta; cada ESCRITURA es un
+  // `INSERT ... SELECT` que no escribe nada si el cálculo no es de la empresa;
+  // cada BORRADO lleva el filtro en su subconsulta. La deuda heredada sigue en
+  // 13: ninguna se toleró.
+  //
+  // Quedan tres marcadores, los tres sobre filas que la propia transacción
+  // acaba de crear: preguntarle a la base por una fila que acabamos de escribir
+  // nosotros no comprueba nada.
+  "logistics_ops", "cargo_calculations",
   // ─── GOS-251 · EL FLETAMENTO DE BUQUES ────────────────────────────────────
   //
   // Lo que esta tabla guarda es el contrato con el armador: el buque, la carga,

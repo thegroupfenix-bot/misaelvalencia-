@@ -149,17 +149,52 @@ router.get("/calculations", verCalc, (req, res) => {
   res.json(rows.map(r => ({ ...r, ...(r.organization_id == null ? { sin_empresa: true } : {}) })));
 });
 
+// ─── GOS-253 · LAS HIJAS DEL CÁLCULO DERIVAN SU PROPIO ALCANCE ──────────────
+//
+// Catorce sentencias sobre `cargo_lines`, `cargo_placements` y `cargo_audit` se
+// apoyaban en la guarda del enrutador: `requireCalculationAccess` trae el
+// cálculo acotado, y de ahí sale `calc.id`.
+//
+// Funcionaba. Y es lo que no alcanza, por lo mismo que vengo cerrando todo el
+// día: una guarda que vive en el llamador se borra en un refactor sin que nada
+// avise, y lo que estas tablas guardan es el plan de estiba —las piezas con sus
+// pesos y dónde va cada una—.
+//
+// Las tres formas, una por tipo de sentencia:
+//
+//   lectura   JOIN al cálculo con el filtro en la misma consulta
+//   escritura INSERT ... SELECT que no escribe si el cálculo no es de la empresa
+//   borrado   WHERE calculation_id IN (SELECT ... con el filtro)
+//
+// El filtro se escribe LITERAL y no interpolado, por lo medido en GOS-251: la
+// detectora lee el texto de la consulta, así que una condición interpolada
+// cierra bien y es invisible.
+// La condición va LITERAL en cada sentencia y no en una constante: la tuve
+// como constante y la detectora no la vio, porque lee el texto de la consulta
+// y una constante interpolada le muestra `${...}`. Es el mismo defecto que
+// GOS-251 midió en el fletamento y GOS-252 en las zonas; tercera vez que lo
+// intento por brevedad y tercera vez que la detectora tiene razón.
+
 router.get("/calculations/:id", verCalc, requireCalculationAccess, (req, res) => {
   const calc = req.cargoCalculation;
   const lvl = roleLevel(req.user.role);
 
   const lines = db.prepare(
-    "SELECT l.*, t.code AS cargo_type_code, t.name AS cargo_type_name, t.category FROM cargo_lines l JOIN cargo_types t ON l.cargo_type_id=t.id WHERE l.calculation_id=? ORDER BY l.sort_order"
-  ).all(calc.id);
+    `SELECT l.*, t.code AS cargo_type_code, t.name AS cargo_type_name, t.category
+       FROM cargo_lines l JOIN cargo_types t ON l.cargo_type_id=t.id
+       JOIN cargo_calculations cc ON cc.id = l.calculation_id
+      WHERE l.calculation_id=? AND (? = 1 OR cc.organization_id = ?)
+      ORDER BY l.sort_order`
+  ).all(calc.id, ...paramsDeEmpresa(req));
 
   const placements = db.prepare(
-    "SELECT p.*, ep.code AS equip_code, ep.name AS equip_name, ep.int_length_m, ep.int_width_m, ep.int_height_m FROM cargo_placements p JOIN cargo_equipment_profiles ep ON p.equipment_profile_id=ep.id WHERE p.calculation_id=?"
-  ).all(calc.id);
+    `SELECT p.*, ep.code AS equip_code, ep.name AS equip_name, ep.int_length_m,
+            ep.int_width_m, ep.int_height_m
+       FROM cargo_placements p
+       JOIN cargo_equipment_profiles ep ON p.equipment_profile_id=ep.id
+       JOIN cargo_calculations cc ON cc.id = p.calculation_id
+      WHERE p.calculation_id=? AND (? = 1 OR cc.organization_id = ?)`
+  ).all(calc.id, ...paramsDeEmpresa(req));
 
   const showCost = lvl >= 60;
   res.json({ ...calc, lines, placements, show_cost: showCost });
@@ -246,6 +281,12 @@ router.post("/calculations", crearCalc, (req, res) => {
         l.stackable ? 1 : 0, idx);
     });
 
+    // ALCANCE COMPROBADO ARRIBA: calculo-recien-creado-con-la-empresa-del-actor
+    //
+    // `calcId` sale del `lastInsertRowid` de la fila que esta misma transacción
+    // acaba de escribir con `empresa`, así que no viene de la petición. Acá no
+    // hay nada que derivar: derivarlo sería preguntarle a la base por una fila
+    // que acabamos de poner nosotros.
     db.prepare(
       "INSERT INTO cargo_audit (calculation_id,action,actor_id,delta_json) VALUES (?,?,?,?)"
     ).run(calcId, "CREATED", req.user.id, JSON.stringify({ reference, mode }));
@@ -277,19 +318,26 @@ router.put("/calculations/:id", editarCalc, requireCalculationAccess, (req, res)
     // del DELETE.
     const numE = cifrasDeLineasDeCarga(lines);
     if (!numE.ok) return res.status(400).json(numE.error);
-    db.prepare("DELETE FROM cargo_lines WHERE calculation_id=?").run(calc.id);
+    db.prepare(`DELETE FROM cargo_lines
+      WHERE calculation_id IN (SELECT cc.id FROM cargo_calculations cc WHERE cc.id = ? AND (? = 1 OR cc.organization_id = ?))`).run(calc.id, ...paramsDeEmpresa(req));
     const insLine = db.prepare(
-      "INSERT INTO cargo_lines (calculation_id,cargo_type_id,description,quantity,length_m,width_m,height_m,weight_kg,stackable,sort_order) VALUES (?,?,?,?,?,?,?,?,?,?)"
+      `INSERT INTO cargo_lines
+         (calculation_id,cargo_type_id,description,quantity,length_m,width_m,height_m,weight_kg,stackable,sort_order)
+       SELECT cc.id,?,?,?,?,?,?,?,?,? FROM cargo_calculations cc
+        WHERE cc.id = ? AND (? = 1 OR cc.organization_id = ?)`
     );
     lines.forEach((l, idx) => {
-      insLine.run(calc.id, l.cargo_type_id, l.description || null, l._num.quantity ?? 1,
+      insLine.run(l.cargo_type_id, l.description || null, l._num.quantity ?? 1,
         l._num.length_m, l._num.width_m, l._num.height_m, l._num.weight_kg,
-        l.stackable ? 1 : 0, idx);
+        l.stackable ? 1 : 0, idx,
+        calc.id, ...paramsDeEmpresa(req));
     });
   }
 
-  db.prepare("INSERT INTO cargo_audit (calculation_id,action,actor_id) VALUES (?,?,?)")
-    .run(calc.id, "UPDATED", req.user.id);
+  db.prepare(`INSERT INTO cargo_audit (calculation_id,action,actor_id)
+    SELECT cc.id,?,? FROM cargo_calculations cc
+     WHERE cc.id = ? AND (? = 1 OR cc.organization_id = ?)`)
+    .run("UPDATED", req.user.id, calc.id, ...paramsDeEmpresa(req));
 
   res.json({ ok: true });
 });
@@ -300,8 +348,12 @@ router.post("/calculations/:id/compute", editarCalc, requireCalculationAccess, (
   if (calc.status !== "DRAFT") return res.status(409).json({ error: "Only DRAFT calculations can be computed" });
 
   const lines = db.prepare(
-    "SELECT l.*, t.category FROM cargo_lines l JOIN cargo_types t ON l.cargo_type_id=t.id WHERE l.calculation_id=? ORDER BY l.sort_order"
-  ).all(calc.id);
+    `SELECT l.*, t.category FROM cargo_lines l
+       JOIN cargo_types t ON l.cargo_type_id=t.id
+       JOIN cargo_calculations cc ON cc.id = l.calculation_id
+      WHERE l.calculation_id=? AND (? = 1 OR cc.organization_id = ?)
+      ORDER BY l.sort_order`
+  ).all(calc.id, ...paramsDeEmpresa(req));
 
   if (!lines.length) return res.status(400).json({ error: "No cargo lines to compute" });
 
@@ -317,19 +369,29 @@ router.post("/calculations/:id/compute", editarCalc, requireCalculationAccess, (
       WHERE id=? AND (? = 1 OR organization_id = ?)`
   ).run(result.total_cbm, result.total_weight_kg, result.equipment_count, result.stowage_factor, calc.id, ...paramsDeEmpresa(req));
 
-  db.prepare("DELETE FROM cargo_placements WHERE calculation_id=?").run(calc.id);
+  db.prepare(`DELETE FROM cargo_placements
+    WHERE calculation_id IN (SELECT cc.id FROM cargo_calculations cc WHERE cc.id = ? AND (? = 1 OR cc.organization_id = ?))`).run(calc.id, ...paramsDeEmpresa(req));
   if (result.placements.length) {
     const ins = db.prepare(
-      "INSERT INTO cargo_placements (calculation_id,equipment_profile_id,equipment_index,cargo_line_id,piece_index,x_m,y_m,z_m,rotated) VALUES (?,?,?,?,?,?,?,?,?)"
+      `INSERT INTO cargo_placements
+         (calculation_id,equipment_profile_id,equipment_index,cargo_line_id,piece_index,x_m,y_m,z_m,rotated)
+       SELECT cc.id,?,?,?,?,?,?,?,? FROM cargo_calculations cc
+        WHERE cc.id = ? AND (? = 1 OR cc.organization_id = ?)`
     );
+    const empP = paramsDeEmpresa(req);
     result.placements.forEach(p => ins.run(
-      calc.id, p.equipment_profile_id, p.equipment_index,
-      p.cargo_line_id, p.piece_index, p.x_m, p.y_m, p.z_m, p.rotated ? 1 : 0
+      p.equipment_profile_id, p.equipment_index,
+      p.cargo_line_id, p.piece_index, p.x_m, p.y_m, p.z_m, p.rotated ? 1 : 0,
+      calc.id, ...empP
     ));
   }
 
-  db.prepare("INSERT INTO cargo_audit (calculation_id,action,actor_id,delta_json) VALUES (?,?,?,?)")
-    .run(calc.id, "COMPUTED", req.user.id, JSON.stringify({ total_cbm: result.total_cbm, equipment_count: result.equipment_count }));
+  db.prepare(`INSERT INTO cargo_audit (calculation_id,action,actor_id,delta_json)
+    SELECT cc.id,?,?,? FROM cargo_calculations cc
+     WHERE cc.id = ? AND (? = 1 OR cc.organization_id = ?)`)
+    .run("COMPUTED", req.user.id,
+         JSON.stringify({ total_cbm: result.total_cbm, equipment_count: result.equipment_count }),
+         calc.id, ...paramsDeEmpresa(req));
 
   res.json(result);
 });
@@ -346,8 +408,10 @@ router.post("/calculations/:id/confirm", confirmar, requireCalculationAccess, (r
       WHERE id=? AND (? = 1 OR organization_id = ?)`
   ).run(req.user.id, calc.id, ...paramsDeEmpresa(req));
   if (!conf.changes) return res.status(404).json({ error: "Not found" });
-  db.prepare("INSERT INTO cargo_audit (calculation_id,action,actor_id) VALUES (?,?,?)")
-    .run(calc.id, "CONFIRMED", req.user.id);
+  db.prepare(`INSERT INTO cargo_audit (calculation_id,action,actor_id)
+    SELECT cc.id,?,? FROM cargo_calculations cc
+     WHERE cc.id = ? AND (? = 1 OR cc.organization_id = ?)`)
+    .run("CONFIRMED", req.user.id, calc.id, ...paramsDeEmpresa(req));
 
   res.json({ ok: true });
 });
@@ -357,7 +421,10 @@ router.post("/calculations/:id/new-version", crearCalc, requireCalculationAccess
   const calc = req.cargoCalculation;
   if (calc.status !== "CONFIRMED") return res.status(409).json({ error: "Only CONFIRMED calculations can be versioned" });
 
-  const lines = db.prepare("SELECT * FROM cargo_lines WHERE calculation_id=?").all(calc.id);
+  const lines = db.prepare(`SELECT l.* FROM cargo_lines l
+    JOIN cargo_calculations cc ON cc.id = l.calculation_id
+    WHERE l.calculation_id=? AND (? = 1 OR cc.organization_id = ?)`)
+    .all(calc.id, ...paramsDeEmpresa(req));
 
   const tx = db.transaction(() => {
     const newRef = `${calc.reference}-v${calc.version + 1}`;
@@ -373,6 +440,10 @@ router.post("/calculations/:id/new-version", crearCalc, requireCalculationAccess
           req.user.id, calc.client_id, calc.version + 1, calc.id, calc.organization_id);
 
     const newId = result.lastInsertRowid;
+    // ALCANCE COMPROBADO ARRIBA: version-recien-creada-que-hereda-la-empresa
+    //
+    // `newId` sale del `lastInsertRowid` de la fila que esta transacción acaba
+    // de escribir con `calc.organization_id`, así que no viene de la petición.
     const insLine = db.prepare(
       "INSERT INTO cargo_lines (calculation_id,cargo_type_id,description,quantity,length_m,width_m,height_m,weight_kg,stackable,sort_order) VALUES (?,?,?,?,?,?,?,?,?,?)"
     );
@@ -380,6 +451,7 @@ router.post("/calculations/:id/new-version", crearCalc, requireCalculationAccess
 
     db.prepare(`UPDATE cargo_calculations SET status='SUPERSEDED'
       WHERE id=? AND (? = 1 OR organization_id = ?)`).run(calc.id, ...paramsDeEmpresa(req));
+    // ALCANCE COMPROBADO ARRIBA: version-recien-creada-que-hereda-la-empresa
     db.prepare("INSERT INTO cargo_audit (calculation_id,action,actor_id,delta_json) VALUES (?,?,?,?)")
       .run(newId, "NEW_VERSION", req.user.id, JSON.stringify({ parent_id: calc.id }));
 
@@ -402,9 +474,10 @@ router.get("/calculations/:id/placements", verCalc, requireCalculationAccess, (r
      JOIN cargo_equipment_profiles ep ON p.equipment_profile_id=ep.id
      JOIN cargo_lines l ON p.cargo_line_id=l.id
      JOIN cargo_types t ON l.cargo_type_id=t.id
-     WHERE p.calculation_id=?
+     JOIN cargo_calculations cc ON cc.id = p.calculation_id
+     WHERE p.calculation_id=? AND (? = 1 OR cc.organization_id = ?)
      ORDER BY p.equipment_index, p.piece_index`
-  ).all(calc.id);
+  ).all(calc.id, ...paramsDeEmpresa(req));
 
   res.json(placements);
 });

@@ -6708,3 +6708,51 @@ es exactamente lo que no se hace: **el trinquete mide lo que falta, no lo que
 se tolera.**
 
 **4.085 pruebas, 0 fallas** en las tres zonas (eran 4.074).
+
+## GOS-253 · El cálculo de carga entra al trinquete: las catorce sentencias
+
+GOS-252 dejó esta tabla fuera del trinquete **a propósito y con el motivo
+escrito**: registrarla convierte a sus tres hijas —líneas, ubicaciones y
+bitácora— en tablas vigiladas, y eran catorce sentencias apoyadas en la guarda
+del enrutador. Subir la deuda heredada de 13 a 27 para que la prueba pasara era
+lo que no se hace. Este ciclo las cierra.
+
+**Una forma por tipo de sentencia**, y las tres escritas literales:
+
+| sentencia | cómo deriva el alcance |
+|---|---|
+| lectura | `JOIN cargo_calculations cc` con el filtro en la misma consulta |
+| escritura | `INSERT ... SELECT` que no escribe nada si el cálculo no es de la empresa |
+| borrado | el filtro dentro de su propia subconsulta |
+
+**La deuda heredada sigue en 13.** Ninguna de las catorce se toleró.
+
+Quedan **tres marcadores**, los tres sobre filas que la propia transacción
+acaba de crear: preguntarle a la base por una fila que acabamos de escribir
+nosotros no comprueba nada.
+
+### Lo que la medición dice, y conviene decirlo sin adornos
+
+Saboteé el filtro de una de las hijas y **ninguna prueba de conducta se puso
+roja** — solo la detectora. El motivo es correcto: `requireCalculationAccess`
+responde 404 antes de llegar a la hija, así que hoy el que sostiene la línea es
+el guardia del enrutador.
+
+Entonces para qué sirven los catorce filtros: **para que el módulo sobreviva a
+que alguien borre ese guardia.** Y la detectora es lo único que impide que los
+catorce se vuelvan a quitar «porque son redundantes». Es la misma estructura que
+ya medí en GOS-246 (la conversión del conteo) y en GOS-251 (la liquidación de
+demora), y en los tres casos el reparto es el mismo: la guarda de la ruta
+protege la respuesta de hoy, el filtro de la consulta protege el dato mañana.
+
+### Mi defecto: tercera vez con la constante interpolada
+
+Escribí la condición como una constante y la interpolé en las sentencias, por
+brevedad. La detectora no la vio —lee el texto de la consulta y le aparece
+`${...}`— exactamente como en el fletamento (GOS-251) y en las zonas (GOS-252).
+**Tercera vez que lo intento y tercera vez que la detectora tiene razón.**
+Inlineada en las dos sentencias que la usaban, con el motivo escrito al lado
+para que la próxima vez lo lea antes de intentarlo.
+
+**4.085 pruebas, 0 fallas** en las tres zonas. No suben porque este ciclo no
+agregó conducta nueva: movió catorce guardas de sitio y las puso bajo vigilancia.
