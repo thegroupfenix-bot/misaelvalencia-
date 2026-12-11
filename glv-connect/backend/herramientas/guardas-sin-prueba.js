@@ -108,6 +108,41 @@ const CASOS = [
     archivo: "routes/vessel-charter.js",
     viejo: "     SELECT cf.id,?,?,?,?,?,? FROM charter_fixtures cf\n      WHERE cf.id = ? AND (? = 1 OR cf.organization_id = ?)`",
     nuevo: "     SELECT cf.id,?,?,?,?,?,? FROM charter_fixtures cf\n      WHERE cf.id = ?`" },
+
+  // ─── GOS-256 · Las cinco que faltaban por medir ───────────────────────────
+  { nombre: "51 · el mismo NIT en dos clientes (alta)",
+    archivo: "routes/clients.js",
+    viejo: `    const ya = clienteConNit(tax_id);
+    if (ya) {`,
+    nuevo: `    const ya = clienteConNit(tax_id);
+    if (false) {` },
+
+  { nombre: "51 · el mismo NIT por la puerta de atrás (edición)",
+    archivo: "routes/clients.js",
+    viejo: `    const ya = clienteConNit(tax_id, Number(req.params.id));
+    if (ya) {`,
+    nuevo: `    const ya = clienteConNit(tax_id, Number(req.params.id));
+    if (false) {` },
+
+  { nombre: "libro · imputación directa a una cuenta de GRUPO",
+    archivo: "services/accounting.js",
+    viejo: "    } else if (!c.postable) {",
+    nuevo: "    } else if (false) {" },
+
+  { nombre: "31 · incoterm desconocido en el costeo",
+    archivo: "services/agribusiness.js",
+    viejo: "  if (!INCOTERMS.includes(term)) {",
+    nuevo: "  if (false) {" },
+
+  { nombre: "37 · aviso de magnitud del costeo",
+    archivo: "services/magnitud.js",
+    viejo: "  if (veces >= FACTOR) {",
+    nuevo: "  if (false) {" },
+
+  { nombre: "110 · peso de bodega que rompe la suma del saldo",
+    archivo: "routes/portOps.js",
+    viejo: "    if (!Number.isFinite(gramos) || Math.abs(gramos) > Number.MAX_SAFE_INTEGER) {",
+    nuevo: "    if (false) {" },
 ];
 
 function git(...args) {
@@ -143,6 +178,28 @@ function main() {
     return;
   }
 
+  // ─── GOS-256 · `--desde` y `--hasta`, para correrlo por tramos ────────────
+  //
+  // Cada caso cuesta una corrida completa de la suite —unos tres minutos— y el
+  // catálogo tiene dieciocho, así que la corrida entera pasa de una hora. En
+  // este entorno un trabajo de fondo se corta antes, y una corrida cortada a
+  // la mitad deja un archivo saboteado: el rango permite partirla en tramos que
+  // sí terminan, y cada tramo restaura lo suyo.
+  const arg = (n) => {
+    const i = process.argv.indexOf(n);
+    return i >= 0 ? Number(process.argv[i + 1]) : null;
+  };
+  const desde = arg("--desde") ?? 1;
+  const hasta = arg("--hasta") ?? CASOS.length;
+  const tramo = CASOS.slice(desde - 1, hasta);
+  if (!tramo.length) {
+    console.error(`El tramo ${desde}-${hasta} está vacío: el catálogo tiene ${CASOS.length} casos.`);
+    process.exit(1);
+  }
+  if (desde !== 1 || hasta !== CASOS.length) {
+    console.log(`Tramo ${desde}-${hasta} de ${CASOS.length}.\n`);
+  }
+
   if (!arbolLimpio()) {
     console.error("El árbol de git tiene cambios sin confirmar. Esta herramienta " +
       "edita el código fuente y restaura con `git checkout --`, así que se " +
@@ -151,7 +208,7 @@ function main() {
   }
 
   const sinPrueba = [];
-  for (const c of CASOS) {
+  for (const c of tramo) {
     const ruta = path.join(RAIZ, c.archivo);
     const fuente = fs.readFileSync(ruta, "utf8");
     const veces = fuente.split(c.viejo).length - 1;
@@ -191,7 +248,7 @@ function main() {
       "código: es una falla de la suite.");
     process.exit(3);
   }
-  console.log(`Las ${CASOS.length} guardas del catálogo están defendidas por al menos una prueba.`);
+  console.log(`Las ${tramo.length} guardas medidas están defendidas por al menos una prueba.`);
 }
 
 main();
