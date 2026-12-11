@@ -208,17 +208,55 @@ app.use((_req, res, next) => {
 });
 
 // Health check first — before all other routes
+// ─── GOS-260 · `/health` DEJA DE SER RECONOCIMIENTO GRATUITO ────────────────
+//
+// EL DEFECTO, medido en el expediente de migración (7.6)
+//
+// Este endpoint es público —tiene que serlo, la plataforma lo usa para saber si
+// el proceso está vivo— y devolvía:
+//
+//   · cuántos USUARIOS tiene la base,
+//   · cuántos activos de medios hay, y
+//   · el estado de TODAS las migraciones del esquema.
+//
+// Eso no es salud: es un inventario del sistema para cualquiera que pida una
+// URL sin credenciales. El número de usuarios dice el tamaño de la empresa; el
+// estado de las migraciones dice qué versión corre y por tanto qué defectos
+// conocidos tiene. Y el `catch` devolvía `e.message`, o sea el mensaje de error
+// de la base de datos, que suele incluir rutas y nombres de tabla.
+//
+// LA SEPARACIÓN, QUE ES LA QUE PEDÍA EL EXPEDIENTE
+//
+// `/health` queda con lo que una comprobación de salud necesita y nada más:
+// que el proceso responde, con qué versión se construyó y la hora. Nada de eso
+// sirve para reconocer el sistema, y la plataforma sigue funcionando igual.
+//
+// El detalle se va a `/health/detail`, detrás de autenticación y de nivel de
+// dirección: quien lo necesita para diagnosticar ya tiene cuenta.
 app.get("/health", (_req, res) => {
-  let dbInfo = {};
-  try {
-    const db = require("./db/database");
-    const mediaCount = db.prepare("SELECT COUNT(*) AS c FROM media_assets WHERE status != 'deleted'").get().c;
-    const userCount  = db.prepare("SELECT COUNT(*) AS c FROM users").get().c;
-    dbInfo = { media_assets: mediaCount, users: userCount };
-    try { dbInfo.migrations = db.getMigrationStatus(); } catch (_) {}
-  } catch (e) { dbInfo = { error: e.message }; }
-  res.json({ ok: true, ts: new Date().toISOString(), build: BUILD_TS, db: dbInfo });
+  res.json({ ok: true, ts: new Date().toISOString(), build: BUILD_TS });
 });
+
+// El detalle, para quien diagnostica. Nivel 75 —dirección— y autenticado: es
+// información del sistema, no de la operación.
+//
+// `authenticate` y `requireLevel` se requieren acá mismo y no arriba a
+// propósito: este archivo monta los enrutadores y no tenía ninguna ruta
+// autenticada propia, así que importarlos arriba haría creer que las hay más.
+app.get("/health/detail",
+  require("./middleware/auth").authenticate,
+  require("./middleware/rbac").requireLevel(75),
+  (_req, res) => {
+    let dbInfo = {};
+    try {
+      const db = require("./db/database");
+      const mediaCount = db.prepare("SELECT COUNT(*) AS c FROM media_assets WHERE status != 'deleted'").get().c;
+      const userCount  = db.prepare("SELECT COUNT(*) AS c FROM users").get().c;
+      dbInfo = { media_assets: mediaCount, users: userCount };
+      try { dbInfo.migrations = db.getMigrationStatus(); } catch (_) {}
+    } catch (e) { dbInfo = { error: e.message }; }
+    res.json({ ok: true, ts: new Date().toISOString(), build: BUILD_TS, db: dbInfo });
+  });
 
 // API routes
 app.use(apiLimiter);

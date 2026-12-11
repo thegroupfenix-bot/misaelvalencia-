@@ -6971,3 +6971,60 @@ es peor que no tener aviso, porque se sigue leyendo.
 **La prueba se mide arrancando la siembra en un proceso aparte con base nueva**,
 no leyendo el texto de `database.js`: leer el fuente afirmaría que el aviso está
 escrito, no que sale.
+
+## GOS-260 · `/health` dejaba ver el inventario del sistema, y el enlace de contraseña no tenía tope
+
+Tercer punto medido de la sección 7 del expediente. El **7.6** seguía abierto en
+sus dos partes.
+
+### `GET /health` era reconocimiento gratuito
+
+Es público —tiene que serlo, la plataforma lo usa para saber si el proceso está
+vivo— y devolvía **cuántos usuarios tiene la base**, cuántos activos de medios
+hay y **el estado de todas las migraciones del esquema**. Más el mensaje de error
+de la base de datos cuando algo falla, que suele traer rutas y nombres de tabla.
+
+Eso no es salud: es un inventario del sistema para cualquiera que pida una URL
+sin credenciales. El número de usuarios dice el tamaño de la empresa; el estado
+de las migraciones dice qué versión corre y por tanto qué defectos conocidos
+tiene.
+
+Separado como pedía el expediente: `/health` queda con que el proceso responde,
+la versión y la hora —la plataforma sigue funcionando igual—, y el detalle se va
+a `/health/detail`, detrás de autenticación y nivel de dirección. Quien lo
+necesita para diagnosticar ya tiene cuenta.
+
+### `POST /auth/reset-password` no tenía tope propio
+
+Su ruta hermana —pedir el enlace— lleva uno de 5 cada 15 minutos; **usar el
+enlace no llevaba ninguno**, solo el global de la API, que es amplio a
+propósito. El token es la única credencial de esa ruta y el costo por intento
+era un `sha256`. Lo que el tope cierra no es adivinar el token —32 bytes al azar
+no se adivinan— es el **intento masivo**, que era gratis. Y lo asimétrico es lo
+que delataba el olvido: pedir el enlace estaba limitado y usarlo no.
+
+### Mis dos defectos, y los dos los encontró la medición
+
+**El primero: dimensioné el límite por simetría.** Le puse el mismo que a su
+hermana «porque son del mismo flujo», y la suite lo tumbó: una prueba que hace
+siete intentos seguidos empezó a recibir 429 en el sexto.
+
+Y la prueba tenía razón sobre algo real: **varias personas comparten una IP
+detrás del enrutador de una oficina.** Con 5 por IP, tres personas
+restableciendo su contraseña en la misma media hora, cada una equivocándose una
+vez, bloquean a la cuarta. El límite se dimensiona por la **amenaza**, no por
+simetría: 60 cada 15 minutos mata el intento masivo igual que 5 y no estorba a
+una oficina.
+
+**El segundo: escribí una prueba que mira al lado de donde está el defecto.**
+Afirmaba que el límite existe en el módulo y que mide 60 — leyendo el fuente.
+Saboteé la ruta quitándole el límite y **la prueba siguió verde**. Es la cuarta
+vez en la sesión que me pasa el mismo patrón.
+
+Corregido con una prueba de conducta: setenta intentos contra la ruta, y al menos
+uno tiene que ser rechazado por el tope. Va **al final del archivo** a propósito,
+porque gasta el presupuesto del límite para esa IP y cualquier prueba de
+restablecimiento posterior recibiría 429 por culpa de ella y no por el defecto
+que buscara.
+
+**4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).

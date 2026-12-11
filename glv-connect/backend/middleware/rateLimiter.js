@@ -63,4 +63,27 @@ const uploadLimiter = rateLimit(60 * 1000, 10);   // 10 req/min
 const adminLimiter  = rateLimit(60 * 1000, 30);   // 30 req/min
 const authLimiter   = rateLimit(15 * 60 * 1000, 5); // password recovery actions
 
-module.exports = { rateLimit, apiLimiter, uploadLimiter, adminLimiter, authLimiter };
+// ─── GOS-260 · EL LÍMITE DE «USAR» EL ENLACE NO ES EL DE «PEDIRLO» ──────────
+//
+// `authLimiter` —5 cada 15 minutos— es el de PEDIR un enlace de
+// restablecimiento, y ahí 5 es correcto: el vector de abuso es mandarle correos
+// a alguien, y nadie necesita pedir el enlace seis veces.
+//
+// `POST /auth/reset-password` no tenía ninguno propio, y mi primera versión le
+// puso el mismo que a su hermana «por simetría». La suite me lo tumbó: una
+// prueba que hace siete intentos seguidos de restablecer —tokens vencidos,
+// contraseñas cortas— empezó a recibir 429 en el sexto.
+//
+// Y la prueba tenía razón sobre algo real: VARIAS PERSONAS COMPARTEN UNA IP
+// detrás del enrutador de una oficina. Con 5 por IP, tres personas
+// restableciendo su contraseña en la misma media hora, cada una equivocándose
+// una vez, bloquean a la cuarta. Eso es costo de disponibilidad por nada.
+//
+// El límite se dimensiona por la AMENAZA, no por simetría. La amenaza es
+// probar tokens en masa; el token es de 32 bytes al azar, así que adivinarlo
+// exige un número astronómico de intentos y 60 cada 15 minutos lo hace
+// imposible igual que 5. Lo que 60 no hace es estorbarle a una oficina.
+const resetLimiter  = rateLimit(15 * 60 * 1000, 60);
+
+module.exports = { rateLimit, apiLimiter, uploadLimiter, adminLimiter, authLimiter,
+                   resetLimiter };

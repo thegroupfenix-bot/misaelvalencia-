@@ -5,7 +5,7 @@ const crypto  = require("crypto");
 const db      = require("../db/database");
 const { bitacora, guard } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
 const { authenticate, COOKIE_NAME } = require("../middleware/auth");
-const { authLimiter } = require("../middleware/rateLimiter");
+const { authLimiter, resetLimiter } = require("../middleware/rateLimiter");
 
 const router = express.Router();
 
@@ -358,7 +358,35 @@ router.post("/forgot-password", authLimiter, (req, res) => {
 
 // ── POST /auth/reset-password ────────────────────────────────────────────────
 
-router.post("/reset-password", (req, res) => {
+// ─── GOS-260 · EL LÍMITE QUE LE FALTABA AL RESTABLECIMIENTO ─────────────────
+//
+// `forgot-password` lleva `authLimiter` —5 intentos cada 15 minutos— y
+// `reset-password` no llevaba ninguno propio: solo el límite global de la API,
+// que es mucho más amplio porque tiene que dejar trabajar al sistema entero.
+//
+// LO QUE ESO DEJABA ABIERTO
+//
+// El token del enlace es la única credencial de esta ruta. Sin límite propio,
+// se puede probar token tras token hasta acertar, y el único costo por intento
+// es un `sha256`: ni bcrypt, ni una consulta costosa. Un token válido
+// cambia la contraseña de un usuario y lo deja con `first_login = 0`, o sea
+// listo para entrar.
+//
+// El token es de 32 bytes al azar, así que adivinarlo no es realista; lo que el
+// límite cierra es el intento MASIVO, que es gratis hoy. Y el asimétrico es lo
+// que delata el olvido: pedir el enlace está limitado y usarlo no.
+//
+// EL LÍMITE SE DIMENSIONA POR LA AMENAZA, NO POR SIMETRÍA.
+//
+// Mi primera versión le puso el mismo límite que a `forgot-password` —5 cada 15
+// minutos— «porque son del mismo flujo». La suite me lo tumbó: una prueba que
+// hace siete intentos seguidos empezó a recibir 429 en el sexto.
+//
+// Y tenía razón sobre algo real: varias personas comparten una IP detrás del
+// enrutador de una oficina. Con 5 por IP, tres personas restableciendo su
+// contraseña en la misma media hora, cada una equivocándose una vez, bloquean a
+// la cuarta. El motivo del límite está en `middleware/rateLimiter.js`.
+router.post("/reset-password", resetLimiter, (req, res) => {
   const { token, newPassword } = req.body;
   if (!token || !newPassword) {
     return res.status(400).json({ error: "Token y nueva contraseña requeridos" });
