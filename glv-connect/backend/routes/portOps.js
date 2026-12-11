@@ -10,7 +10,8 @@ const db      = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const ops = require("../services/portOperations");
-const { topeLimite, audit } = require("./_helpers");
+const { topeLimite, audit, cifrasDelCuerpo } = require("./_helpers");
+const { numeroAmbiguo } = require("../utils/cifras");
 // GOS-70 · Fase 5 del alcance en las cuatro tablas de operación portuaria.
 //
 // Hasta ahora `routes/portOps.js` tenía DIECISIETE de las 63 fugas de alcance
@@ -203,7 +204,30 @@ router.post("/loading-orders", requirePerm(M, "CREAR"), (req, res) => {
   try {
     const b = req.body || {};
     if (!b.product)           return bad(res, "PRODUCT_REQUIRED");
+    // GOS-247 · Los KILOS AUTORIZADOS son el tope del cargue: el báscula
+    // compara contra ellos. `b.authorized_kg > 0` con la cadena "25.000" es
+    // verdadero —JavaScript convierte antes de comparar— así que pasaba, y el
+    // tope quedaba en 25 kg. Un cargue de 25 toneladas contra un tope de 25 kg
+    // es un sobrecargue del cien mil por ciento que nadie ve, porque la cifra
+    // guardada es coherente consigo misma.
+    // ─── LO QUE NO SE TOCA: EL CÓDIGO DE ERROR QUE YA EXISTÍA ───────────────
+    //
+    // Mi primera versión reemplazó la guarda de abajo por el lector, y el
+    // lector devuelve sus propios códigos (`CAMPO_REQUERIDO`,
+    // `DEBE_SER_POSITIVO`). Eso le cambió el nombre a tres errores que ya
+    // tenían contrato y prueba, y la suite completa me marcó los tres.
+    //
+    // Es la MISMA lección que está escrita en `leerToneladas` desde GOS-98, y
+    // la volví a cometer. Así que el lector se usa solo para lo que agrega
+    // —rechazar la forma ambigua y CONVERTIR— y la guarda vieja queda intacta
+    // con su código: un error que ya tiene contrato no se renombra de paso.
+    if (numeroAmbiguo(b.authorized_kg)) {
+      return res.status(400).json({ ok: false,
+        ...cifrasDelCuerpo(b, { authorized_kg: {} }).error });
+    }
     if (!(b.authorized_kg > 0)) return bad(res, "AUTHORIZED_KG_REQUIRED");
+    const numLO = cifrasDelCuerpo(b, { authorized_kg: { requerido: true, permitirCero: false } });
+    if (!numLO.ok) return res.status(400).json({ ok: false, ...numLO.error });
     const num = ops.nextNumber("ORDEN_CARGUE", b.site_code);
     if (num.ok === false) return res.status(400).json(num);
     const number = num;
@@ -213,7 +237,7 @@ router.post("/loading-orders", requirePerm(M, "CREAR"), (req, res) => {
        vessel_name, valid_from, valid_until, created_by, organization_id)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
       number, b.order_type || "CARGUE", b.client_id ?? null, b.client_name ?? null,
-      b.product, b.presentation || "GRANEL", b.authorized_kg, b.location_id ?? null,
+      b.product, b.presentation || "GRANEL", numLO.vals.authorized_kg, b.location_id ?? null,
       b.lot_ref ?? null, b.destination ?? null, b.carrier_id ?? null, b.vehicle_id ?? null,
       b.driver_id ?? null, b.bl_reference ?? null, b.vessel_name ?? null,
       b.valid_from ?? null, b.valid_until ?? null, req.user.id,
@@ -455,12 +479,17 @@ router.post("/dispatch-sheets", requirePerm(M, "CREAR"), (req, res) => {
     // no ponerla —y NO lo marcó, porque ese marcador excusa la consulta
     // entera—. Una excusa escrita para una razón sigue valiendo cuando la razón
     // cambia: por eso se retira en vez de ajustarse.
+    // GOS-247 · El peso neto de la planilla es lo que se le entrega al cliente
+    // y lo que se le factura. Cuando viene del tiquete de báscula (`t.net_kg`)
+    // ya está leído; cuando lo teclea quien despacha, no lo estaba.
+    const numDS = cifrasDelCuerpo(b, { net_kg: {}, packages_count: {} });
+    if (!numDS.ok) return res.status(400).json({ ok: false, ...numDS.error });
     const info = db.prepare(`INSERT INTO dispatch_sheets
       (sheet_number, visit_id, loading_order_id, weight_ticket_id, net_kg, packages_count,
        seals, vessel_name, bl_reference, destination, dispatcher_id, driver_signed,
        organization_id)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(number, b.visit_id, b.loading_order_id ?? null,
-      b.weight_ticket_id ?? null, t?.net_kg ?? b.net_kg ?? null, b.packages_count ?? null,
+      b.weight_ticket_id ?? null, t?.net_kg ?? numDS.vals.net_kg, numDS.vals.packages_count,
       b.seals ?? null, b.vessel_name ?? null, b.bl_reference ?? null, b.destination ?? null,
       req.user.id, b.driver_signed ? 1 : 0, organizacionDe(req));
     audit(req, "DISPATCH_SHEET_CREATE", "dispatch_sheet", info.lastInsertRowid, { number });
@@ -558,25 +587,25 @@ function reclasificar(req, res, b, causa, destino) {
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
 
   const escribir = db.transaction(() => {
-    const comun = [b.packages_count ?? null, b.packaging_state ?? null,
+    const comun = [b._packages, b.packaging_state ?? null,
       b.source_doc_type ?? null, b.source_doc_ref ?? null, b.visit_id ?? null,
       b.weight_ticket_id ?? null, req.user.id, b.inspector_id ?? null,
       b.notes ?? null, req.user.id, organizacionDe(req)];
     // La pata que RESTA del origen. Es la que nadie escribía.
     const sale = ins.run(numOrigen, "AJUSTE", causa, grupo, b.location_id ?? null,
-      b.lot_ref ?? null, b.product ?? null, -Math.abs(Number(b.qty_kg)), ...comun);
+      b.lot_ref ?? null, b.product ?? null, -Math.abs(b._qty), ...comun);
     // La pata que SUMA al destino. Lo que el destino no diga, lo hereda del
     // origen: reclasificar de producto no cambia la ubicación.
     const entra = ins.run(numDestino, "AJUSTE", causa, grupo,
       destino.location_id ?? b.location_id ?? null,
       destino.lot_ref ?? b.lot_ref ?? null,
-      destino.product ?? b.product ?? null, Math.abs(Number(b.qty_kg)), ...comun);
+      destino.product ?? b.product ?? null, Math.abs(b._qty), ...comun);
     return { sale: sale.lastInsertRowid, entra: entra.lastInsertRowid };
   });
 
   const ids = escribir();
   audit(req, "WAREHOUSE_RECLASS", "warehouse_movement", ids.sale,
-    { group: grupo, qty: Math.abs(Number(b.qty_kg)), cause: causa,
+    { group: grupo, qty: Math.abs(b._qty), cause: causa,
       from: { product: b.product ?? null, location_id: b.location_id ?? null,
               lot_ref: b.lot_ref ?? null },
       to: { product: destino.product ?? b.product ?? null,
@@ -584,8 +613,8 @@ function reclasificar(req, res, b, causa, destino) {
             lot_ref: destino.lot_ref ?? b.lot_ref ?? null } });
   return ok(res, { reclass_group: grupo, adjustment_cause: causa,
     saldo_total_sin_cambio: true,
-    out: { id: ids.sale, movement_number: numOrigen, qty_kg: -Math.abs(Number(b.qty_kg)) },
-    in:  { id: ids.entra, movement_number: numDestino, qty_kg: Math.abs(Number(b.qty_kg)) } });
+    out: { id: ids.sale, movement_number: numOrigen, qty_kg: -Math.abs(b._qty) },
+    in:  { id: ids.entra, movement_number: numDestino, qty_kg: Math.abs(b._qty) } });
 }
 
 router.post("/warehouse-movements", requirePerm(M, "CREAR"), (req, res) => {
@@ -594,7 +623,28 @@ router.post("/warehouse-movements", requirePerm(M, "CREAR"), (req, res) => {
     if (!["INGRESO","SALIDA","TRASLADO","AJUSTE"].includes(b.movement_type)) {
       return bad(res, "INVALID_MOVEMENT_TYPE");
     }
+    // ─── GOS-247 · EL PESO, LEÍDO ANTES DE TODO LO QUE DEPENDE DE ÉL ────────
+    //
+    // `Math.abs(Number("1.500"))` es 1,5 y `> 0` es verdadero, así que la
+    // guarda de abajo la pasaba y el movimiento entraba con mil veces menos
+    // peso. Y de este número dependen TRES cosas más en esta misma ruta: el
+    // tope de precisión, la regla de signo de la merma y del sobrante, y el
+    // saldo de la bodega, que es una suma de estos valores.
+    //
+    // El peso SÍ puede ser negativo: un ajuste por merma resta, y esa es la
+    // regla de signo que se comprueba más abajo.
+    if (numeroAmbiguo(b.qty_kg) || numeroAmbiguo(b.packages_count)) {
+      return res.status(400).json({ ok: false,
+        ...cifrasDelCuerpo(b, { qty_kg: { permitirNegativo: true }, packages_count: {} }).error });
+    }
     if (!(Math.abs(Number(b.qty_kg)) > 0)) return bad(res, "QTY_REQUIRED");
+    const numWM = cifrasDelCuerpo(b, {
+      qty_kg: { requerido: true, permitirCero: false, permitirNegativo: true },
+      packages_count: {},
+    });
+    if (!numWM.ok) return res.status(400).json({ ok: false, ...numWM.error });
+    b._qty = numWM.vals.qty_kg;
+    b._packages = numWM.vals.packages_count;
 
     // ─── GOS-110 · UN PESO TIENE QUE SER UN NÚMERO QUE SE PUEDA SUMAR ───────
     //
@@ -609,7 +659,7 @@ router.post("/warehouse-movements", requirePerm(M, "CREAR"), (req, res) => {
     // —unas nueve mil millones de toneladas— las sumas empiezan a perder
     // gramos en silencio, y un inventario que pierde en silencio es peor que
     // uno que rechaza.
-    const gramos = Number(b.qty_kg) * 1000;
+    const gramos = b._qty * 1000;
     if (!Number.isFinite(gramos) || Math.abs(gramos) > Number.MAX_SAFE_INTEGER) {
       return res.status(400).json({ ok: false, error: "PESO_FUERA_DE_RANGO",
         detail: `El peso ${b.qty_kg} kg no se puede sumar sin perder precisión. ` +
@@ -690,7 +740,7 @@ router.post("/warehouse-movements", requirePerm(M, "CREAR"), (req, res) => {
                     "Si lo que quiere es que el saldo cambie, la causa es MERMA, " +
                     "SOBRANTE u OTRO." });
         }
-        if (Number(b.qty_kg) <= 0) {
+        if (b._qty <= 0) {
           return res.status(400).json({ ok: false, error: "RECLASIFICACION_CON_PESO_POSITIVO",
             detail: `En una reclasificación qty_kg es cuánto se pasa al destino, ` +
                     `así que va positivo y llegó ${b.qty_kg}. El sistema escribe ` +
@@ -710,7 +760,7 @@ router.post("/warehouse-movements", requirePerm(M, "CREAR"), (req, res) => {
         }
         return reclasificar(req, res, b, causa, destino);
       }
-      const qty = Number(b.qty_kg);
+      const qty = b._qty;
       if (causa === "MERMA" && qty > 0) {
         return res.status(400).json({ ok: false, error: "MERMA_NO_SUMA",
           detail: `Una merma es peso que se perdió: el ajuste tiene que ser ` +
@@ -741,7 +791,7 @@ router.post("/warehouse-movements", requirePerm(M, "CREAR"), (req, res) => {
        keeper_id, inspector_id, notes, created_by, organization_id)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(number, b.movement_type, causa,
       b.location_id ?? null,
-      b.lot_ref ?? null, b.product ?? null, Number(b.qty_kg), b.packages_count ?? null,
+      b.lot_ref ?? null, b.product ?? null, b._qty, b._packages,
       b.packaging_state ?? null, b.source_doc_type ?? null, b.source_doc_ref ?? null,
       b.visit_id ?? null, b.weight_ticket_id ?? null, req.user.id, b.inspector_id ?? null,
       b.notes ?? null, req.user.id, organizacionDe(req));
@@ -799,6 +849,11 @@ router.post("/equipment-orders", requirePerm(M, "CREAR"), (req, res) => {
     const b = req.body || {};
     if (!b.equipment_id) return bad(res, "EQUIPMENT_REQUIRED");
     if (!b.shift_date)   return bad(res, "SHIFT_DATE_REQUIRED");
+    // GOS-247 · `rate` es la tarifa por hora del equipo y `hourmeter_start` la
+    // lectura del horómetro con la que se liquidan las horas: las dos deciden
+    // lo que se le cobra al cliente por el montacargas o la grúa.
+    const numEQ = cifrasDelCuerpo(b, { hourmeter_start: {}, rate: {} });
+    if (!numEQ.ok) return res.status(400).json({ ok: false, ...numEQ.error });
     const num = ops.nextNumber("ORDEN_EQUIPO", b.site_code);
     if (num.ok === false) return res.status(400).json(num);
     const number = num;
@@ -806,8 +861,8 @@ router.post("/equipment-orders", requirePerm(M, "CREAR"), (req, res) => {
       (order_number, equipment_id, client_name, vessel_name, shift_date, shift,
        hourmeter_start, operator_id, rate, rate_basis, created_by)
       VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(number, b.equipment_id, b.client_name ?? null,
-      b.vessel_name ?? null, b.shift_date, b.shift || "DIURNO", b.hourmeter_start ?? null,
-      b.operator_id ?? null, b.rate ?? null, b.rate_basis || "HORA", req.user.id);
+      b.vessel_name ?? null, b.shift_date, b.shift || "DIURNO", numEQ.vals.hourmeter_start,
+      b.operator_id ?? null, numEQ.vals.rate, b.rate_basis || "HORA", req.user.id);
     audit(req, "EQUIPMENT_ORDER_CREATE", "equipment_order", info.lastInsertRowid, { number });
     return ok(res, { id: info.lastInsertRowid, order_number: number });
   } catch (e) {
@@ -846,12 +901,20 @@ router.post("/equipment-orders/:id/close", requirePerm(M, "EDITAR"), (req, res) 
 router.post("/equipment-orders/:id/downtime", requirePerm(M, "CREAR"), (req, res) => {
   const b = req.body || {};
   if (!b.cause) return bad(res, "CAUSE_REQUIRED");
+  // GOS-247 · Los minutos de tiempo muerto se DESCUENTAN de lo que se cobra, o
+  // se le cobran a quien lo causó: `Number("1.500") > 0` es verdadero y dejaba
+  // entrar 1,5 minutos donde iban mil quinientos.
+  if (numeroAmbiguo(b.minutes)) {
+    return res.status(400).json({ ok: false, ...cifrasDelCuerpo(b, { minutes: {} }).error });
+  }
   if (!(Number(b.minutes) > 0)) return bad(res, "MINUTES_REQUIRED");
+  const numDT = cifrasDelCuerpo(b, { minutes: { requerido: true, permitirCero: false } });
+  if (!numDT.ok) return res.status(400).json({ ok: false, ...numDT.error });
   const o = db.prepare("SELECT id FROM equipment_service_orders WHERE id = ?").get(req.params.id);
   if (!o) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
   const info = db.prepare(`INSERT INTO equipment_downtime
     (service_order_id, cause, minutes, responsible_party, started_at, ended_at, note)
-    VALUES (?,?,?,?,?,?,?)`).run(o.id, b.cause, Number(b.minutes),
+    VALUES (?,?,?,?,?,?,?)`).run(o.id, b.cause, numDT.vals.minutes,
     b.responsible_party || "NEUTRO", b.started_at ?? null, b.ended_at ?? null, b.note ?? null);
   return ok(res, { id: info.lastInsertRowid });
 });
@@ -865,6 +928,14 @@ router.post("/gang-controls", requirePerm(M, "CREAR"), (req, res) => {
   try {
     const b = req.body || {};
     if (!b.shift_date) return bad(res, "SHIFT_DATE_REQUIRED");
+    // GOS-247 · El control de cuadrilla es la nómina del turno y el rendimiento
+    // con el que se liquida: toneladas movidas, bultos y la tarifa. Un turno de
+    // 1.500 toneladas registrado como 1,5 subestima el rendimiento de la
+    // cuadrilla y el cobro al cliente en la misma proporción.
+    const numGC = cifrasDelCuerpo(b, {
+      workers_count: {}, tons_moved: {}, packages_moved: {}, rate: {},
+    });
+    if (!numGC.ok) return res.status(400).json({ ok: false, ...numGC.error });
     const num = ops.nextNumber("CUADRILLA", b.site_code);
     if (num.ok === false) return res.status(400).json(num);
     const number = num;
@@ -872,9 +943,9 @@ router.post("/gang-controls", requirePerm(M, "CREAR"), (req, res) => {
       (control_number, vessel_name, hold_ref, shift_date, shift, foreman_name, workers_count,
        start_at, end_at, tons_moved, packages_moved, rate, created_by)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(number, b.vessel_name ?? null, b.hold_ref ?? null,
-      b.shift_date, b.shift || "DIURNO", b.foreman_name ?? null, b.workers_count ?? null,
-      b.start_at ?? null, b.end_at ?? null, b.tons_moved ?? null, b.packages_moved ?? null,
-      b.rate ?? null, req.user.id);
+      b.shift_date, b.shift || "DIURNO", b.foreman_name ?? null, numGC.vals.workers_count,
+      b.start_at ?? null, b.end_at ?? null, numGC.vals.tons_moved, numGC.vals.packages_moved,
+      numGC.vals.rate, req.user.id);
     audit(req, "GANG_CONTROL_CREATE", "gang_control", info.lastInsertRowid, { number });
     return ok(res, { id: info.lastInsertRowid, control_number: number });
   } catch (e) {

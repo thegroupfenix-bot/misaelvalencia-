@@ -61,7 +61,7 @@ const bad = (res, code, extra = {}) => res.status(400).json({ ok: false, error: 
 // NOT NULL, así que la inserción fallaba siempre y el try/catch silencioso se
 // lo tragaba. Cinco copias del mismo error es lo que pasa cuando se duplica
 // una función en lugar de importarla.
-const { audit } = require("./_helpers");
+const { audit, cifrasDelCuerpo } = require("./_helpers");
 // GOS-72 · Fase 5 del alcance en `tariff_settlements`.
 //
 // Cuatro consultas tocaban la liquidación de tarifa portuaria sin comprobar de
@@ -104,13 +104,22 @@ router.post("/terminals", requirePerm(M, "CREAR"), (req, res) => {
     if (!b.name)      return bad(res, "NAME_REQUIRED");
     if (!b.port_code) return bad(res, "PORT_CODE_REQUIRED");
     if (!b.operator)  return bad(res, "OPERATOR_REQUIRED");
+    // GOS-247 · Las medidas de la terminal. El CALADO MÁXIMO es el dato con el
+    // que se decide si un buque entra: un calado de 12,5 m tecleado «12.500»
+    // se guardaba como 12.500 metros —absurdo pero aceptado— y al contrario,
+    // una eslora de 1.200 m entraba como 1,2. La terminal que no admite el
+    // buque se descubre con el buque llegando.
+    const numT = cifrasDelCuerpo(b, {
+      max_loa_m: {}, max_beam_m: {}, max_draft_m: {}, max_holds: {},
+    });
+    if (!numT.ok) return res.status(400).json({ ok: false, ...numT.error });
     const info = db.prepare(`INSERT INTO port_terminals
       (code, name, port_code, port_name, operator, terminal_kind, max_loa_m, max_beam_m,
        max_draft_m, max_holds, has_storage, has_bagging, has_inland_transport,
        has_direct_truck_load, services_json, notes)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(b.code, b.name, b.port_code,
       b.port_name ?? null, b.operator, b.terminal_kind || "MULTIPROPOSITO",
-      b.max_loa_m ?? null, b.max_beam_m ?? null, b.max_draft_m ?? null, b.max_holds ?? null,
+      numT.vals.max_loa_m, numT.vals.max_beam_m, numT.vals.max_draft_m, numT.vals.max_holds,
       b.has_storage ? 1 : 0, b.has_bagging ? 1 : 0, b.has_inland_transport ? 1 : 0,
       b.has_direct_truck_load ? 1 : 0, JSON.stringify(b.services || []), b.notes ?? null);
     audit(req, "TERMINAL_CREATE", "port_terminal", info.lastInsertRowid, { code: b.code });
@@ -241,21 +250,47 @@ router.post("/:id/items", requirePerm(M, "CREAR"), (req, res) => {
     if ((b.rate_type === "ESCALONADO") && !brackets.length) {
       return bad(res, "BRACKETS_REQUIRED", { detail: "Un concepto escalonado necesita sus escalones." });
     }
+    // GOS-247 · La TARIFA. `rate_value` es lo que se le cobra al cliente por
+    // tonelada o por día, y `min_charge` el mínimo del concepto: una tarifa de
+    // 25.000 pesos/tonelada tecleada con separador de miles se guardaba como
+    // 25, y el cobro sale mil veces menor sobre cada tonelada de cada
+    // liquidación que use esa tarifa. No es un error de un documento: queda
+    // metido en la tarifa y se repite.
+    const numI = cifrasDelCuerpo(b, {
+      rate_value: {}, min_charge: {}, free_days: {}, period_days: {},
+    });
+    if (!numI.ok) return res.status(400).json({ ok: false, ...numI.error });
+
+    // Y los escalones, uno por uno. Un escalón malo en medio de una lista
+    // buena es el caso que se cuela: la tarifa queda creada y el escalón que
+    // falta se descubre liquidando.
+    for (const [i, br] of brackets.entries()) {
+      const numB = cifrasDelCuerpo(br, {
+        period_from_day: {}, period_to_day: {}, rate_value: {},
+      });
+      if (!numB.ok) {
+        return res.status(400).json({ ok: false, ...numB.error,
+          bracket: br.sequence ?? i + 1,
+          detail: `${numB.error.detail} (escalón ${br.sequence ?? i + 1})` });
+      }
+      br._num = numB.vals;
+    }
+
     const id = db.transaction(() => {
       const r = db.prepare(`INSERT INTO tariff_items
         (tariff_id, service_code, name, rate_type, rate_value, currency, uom, min_charge,
          free_days, period_days, basis, prorate, notes, sort_order)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(t.id, b.service_code, b.name,
-        b.rate_type || "POR_TONELADA", b.rate_value ?? null, b.currency ?? null,
-        b.uom || "TM", b.min_charge ?? null, b.free_days ?? 0, b.period_days ?? null,
+        b.rate_type || "POR_TONELADA", numI.vals.rate_value, b.currency ?? null,
+        b.uom || "TM", numI.vals.min_charge, numI.vals.free_days ?? 0, numI.vals.period_days,
         b.basis || "PESO_DESCARGADO", b.prorate || "PERIODO_COMPLETO", b.notes ?? null,
         b.sort_order ?? 100);
       const ins = db.prepare(`INSERT INTO tariff_brackets
         (item_id, sequence, label, period_from_day, period_to_day, rate_value, rate_type)
         VALUES (?,?,?,?,?,?,?)`);
       brackets.forEach((br, i) => ins.run(r.lastInsertRowid, br.sequence ?? i + 1,
-        br.label ?? null, br.period_from_day, br.period_to_day ?? null,
-        br.rate_value, br.rate_type || "PCT_CIF"));
+        br.label ?? null, br._num.period_from_day, br._num.period_to_day,
+        br._num.rate_value, br.rate_type || "PCT_CIF"));
       return r.lastInsertRowid;
     })();
     audit(req, "TARIFF_ITEM_CREATE", "tariff_item", id, { service: b.service_code });
@@ -275,8 +310,17 @@ router.post("/simulate", requirePerm(M, "VER"), (req, res) => {
   if (!b.tariff_id) return bad(res, "TARIFF_REQUIRED");
   const q = leerToneladas(b.quantity_t);
   if (!q.ok) return res.status(400).json({ ok: false, ...q });
+  // GOS-247 · El VALOR CIF y la TRM, que `leerToneladas` no cubría.
+  //
+  // Sobre el CIF se cobran los conceptos ad valorem —un porcentaje del valor
+  // de la mercancía—, así que un CIF mil veces menor da un cobro mil veces
+  // menor. Y la TRM es el defecto 46 del informe, BLOQUEANTE, cerrado en el
+  // costeo de agro y vivo acá: «3.900» se lee 3,9 y la conversión a pesos sale
+  // mil veces corta.
+  const numS = cifrasDelCuerpo(b, { cif_value: {}, trm: {} });
+  if (!numS.ok) return res.status(400).json({ ok: false, ...numS.error });
   const r = pt.settle({ tariffId: Number(b.tariff_id), quantityT: q.value,
-    cifValue: b.cif_value, entryDate: b.entry_date, exitDate: b.exit_date,
+    cifValue: numS.vals.cif_value, entryDate: b.entry_date, exitDate: b.exit_date,
     events: b.events || {}, services: b.services || null });
   if (!r.ok) return res.status(r.error === "TARIFF_NOT_FOUND" ? 404 : 400).json({ ok: false, ...r });
   return ok(res, r);
@@ -324,9 +368,14 @@ router.post("/settlements", requirePerm(M, "CREAR"), (req, res) => {
     const b = req.body || {};
     if (!b.tariff_id) return bad(res, "TARIFF_REQUIRED");
     const q = leerToneladas(b.quantity_t);
-  if (!q.ok) return res.status(400).json({ ok: false, ...q });
-  const r = pt.settle({ tariffId: Number(b.tariff_id), quantityT: q.value,
-      cifValue: b.cif_value, entryDate: b.entry_date, exitDate: b.exit_date,
+    if (!q.ok) return res.status(400).json({ ok: false, ...q });
+    // GOS-247 · El mismo lector que en `/simulate`, y acá es el que cobra: de
+    // esta ruta sale la liquidación con su consecutivo. Simular con una cifra
+    // buena y liquidar con una ambigua sería la puerta de atrás.
+    const numS = cifrasDelCuerpo(b, { cif_value: {}, trm: {}, storage_days: {} });
+    if (!numS.ok) return res.status(400).json({ ok: false, ...numS.error });
+    const r = pt.settle({ tariffId: Number(b.tariff_id), quantityT: q.value,
+      cifValue: numS.vals.cif_value, entryDate: b.entry_date, exitDate: b.exit_date,
       events: b.events || {}, services: b.services || null });
     if (!r.ok) return res.status(r.error === "TARIFF_NOT_FOUND" ? 404 : 400).json({ ok: false, ...r });
 
@@ -372,7 +421,7 @@ router.post("/settlements", requirePerm(M, "CREAR"), (req, res) => {
          idempotency_key)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, b.tariff_id,
         b.client_name ?? null, b.operation_ref ?? null, b.product ?? null, b.lot_ref ?? null,
-        r.quantity_t, b.cif_value ?? null, b.cif_currency || "USD", b.trm ?? null,
+        r.quantity_t, numS.vals.cif_value, b.cif_currency || "USD", numS.vals.trm,
         b.entry_date ?? null, b.exit_date ?? null, r.storage_days,
         r.total, r.currency, pt.snapshot(Number(b.tariff_id)), req.user.id,
         organizacionDe(req), llave);

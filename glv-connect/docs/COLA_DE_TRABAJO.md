@@ -6290,3 +6290,66 @@ deuda cosas que ya están defendidas por un validador estricto propio del módul
 (la matriz de precios comerciales, por ejemplo, exige un número de JavaScript
 desde antes). Un trinquete con ese ruido se apaga en una semana. La lista sirve
 de orden de trabajo; lo que fija cada arreglo es su prueba de conducta.
+
+## GOS-247 · El barrido de cifras, segunda tanda: 21 escrituras en tres módulos
+
+**Compras e inventario, operaciones portuarias y tarifas portuarias.** Los tres
+tenían la misma convención —leer la cifra con `Number(...)`— y `Number("1.500")`
+es 1,5. No era un descuido de un sitio: era la forma de trabajar del módulo,
+repetida veintiuna veces.
+
+**Lo que costaba en cada uno:**
+
+- **Compras e inventario.** La cantidad y el costo unitario de un movimiento
+  **son el valor del inventario**, que es una cifra del balance; el descuadre
+  aparece en el conteo físico meses después, cuando ya nadie sabe de qué
+  movimiento salió. Y la cantidad **recibida** incrementa `received_quantity`
+  de la orden de compra, así que una recepción mal leída deja la orden
+  pareciendo pendiente — y el pago al proveedor se decide sobre eso. La
+  comprobación de tope comparaba contra la cantidad pedida, que **sí** estaba
+  bien guardada, así que la recepción pasaba con holgura y no se veía nada raro.
+- **Operaciones portuarias.** `b.authorized_kg > 0` con la cadena `"25.000"` era
+  **verdadero** —JavaScript convierte antes de comparar— así que la guarda vieja
+  la pasaba y el tope del cargue quedaba en 25 kg. Más el peso de bodega (que es
+  el saldo), los minutos de tiempo muerto y las toneladas de la cuadrilla, que
+  son lo que se cobra o se descuenta.
+- **Tarifas portuarias.** La tarifa queda **metida en el concepto** y se aplica
+  a cada tonelada de cada liquidación que la use: no es el error de un
+  documento, es un error que se repite. Y la **TRM** es el defecto 46 del
+  informe —BLOQUEANTE—, que estaba cerrado en el costeo de agro y **vivo acá**,
+  en las dos rutas: simular y liquidar.
+
+**Lo que NO se tocó, a propósito:** la cantidad en toneladas de la liquidación
+(`leerToneladas`, GOS-98), el tope de precisión del peso de bodega (GOS-110) y
+las reglas de signo de la merma y el sobrante (GOS-101). El peso de bodega SÍ
+puede ser negativo —una merma resta— y el lector se configuró para permitirlo.
+
+**Las líneas se leen una por una y el error nombra la línea.** Una línea mala en
+medio de una lista buena es el caso que se cuela, y «cantidad inválida» sin
+decir cuál obliga a revisar las quince a mano. Igual con los escalones de una
+tarifa escalonada.
+
+**Deuda medida: de 84 a 60**, con la advertencia de siempre sobre el medidor —es
+de ventana, y las 14 marcas que quedan en estos tres módulos son artefactos: la
+guarda está al principio del manejador, más de treinta líneas arriba del
+INSERT—.
+
+### Mis dos defectos, los dos encontrados midiendo
+
+**Le cambié el nombre a tres errores que ya tenían contrato.** Reemplacé la
+guarda vieja por el lector, y el lector devuelve sus propios códigos, así que
+`AUTHORIZED_KG_REQUIRED`, `QTY_REQUIRED` y `MINUTES_REQUIRED` pasaron a llamarse
+otra cosa. Lo marcó la suite completa. **Es exactamente la lección que está
+escrita en `leerToneladas` desde GOS-98, y la volví a cometer.** Ahora el lector
+se usa solo para lo que agrega —rechazar la forma ambigua y convertir— y la
+guarda vieja queda intacta con su código.
+
+**Y una prueba mía no medía nada.** La de la tarifa decía
+`if (!tarifaId) return;` «por si el esquema pide terminal», y pedía terminal: la
+prueba salía por ahí y pasaba en verde sin ejercitar una sola línea del arreglo.
+Lo descubrí saboteando el módulo —las otras diez se pusieron rojas y ésta siguió
+verde—. Una salida temprana «por si acaso» en una prueba es una prueba apagada
+que parece encendida. Ahora construye la tarifa de verdad, y el sabotaje la pone
+roja.
+
+**4.046 pruebas, 0 fallas** en las tres zonas (eran 4.035).

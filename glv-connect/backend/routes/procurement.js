@@ -8,6 +8,7 @@ const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 const tenant = require("../services/tenantScope");
 const M = require("../services/money");
+const { cifrasDelCuerpo } = require("./_helpers");
 
 // GOS-65 · POR QUÉ NO SE REDONDEA POR LÍNEA
 //
@@ -235,10 +236,45 @@ router.get("/requests", verCompra, (req, res) => {
     ORDER BY r.created_at DESC LIMIT 200`).all(...f.params);
   res.json(rows);
 });
+// ─── GOS-247 · LAS CIFRAS DE COMPRAS E INVENTARIO ───────────────────────────
+//
+// TODO este módulo leía sus cifras con `Number(...)`, y `Number("1.500")` es
+// 1,5. No es un descuido de un sitio: son ocho escrituras con la misma forma,
+// porque la convención del módulo era ésa.
+//
+// QUÉ CUESTA ACÁ, QUE ES DISTINTO DE OTROS MÓDULOS
+//
+// La cantidad y el costo unitario de un movimiento de inventario son el VALOR
+// del inventario, que es una cifra del balance. Un ingreso de 1.500 unidades
+// registrado como 1,5 no solo deja el stock mal: deja el activo mal, y el
+// descuadre aparece en el inventario físico meses después, cuando ya nadie
+// sabe de qué movimiento salió.
+//
+// Y una cantidad recibida mal hace algo peor todavía: `received_quantity` de la
+// orden de compra se incrementa con ella, así que la orden queda pareciendo
+// pendiente —o sobre-recibida— y el pago al proveedor se decide sobre eso.
+//
+// LAS LÍNEAS SE LEEN UNA POR UNA Y SE NOMBRA LA LÍNEA. Una línea mala en medio
+// de una lista buena es el caso que se cuela, y un error que dice «cantidad
+// inválida» sin decir cuál obliga a revisar las quince a mano.
+function cifrasDeLineas(items, campos) {
+  for (const [i, item] of items.entries()) {
+    const r = cifrasDelCuerpo(item, campos);
+    if (!r.ok) {
+      return { ok: false, error: { ...r.error, line: i + 1,
+        detail: `${r.error.detail} (línea ${i + 1}: ${item.description || item.item_id || "sin descripción"})` } };
+    }
+    item._num = r.vals;
+  }
+  return { ok: true };
+}
+
 router.post("/requests", crearCompra, (req, res) => {
   const { title, description = null, priority = "medium", department = null, cost_center = null, operation_id = null, needed_by = null, items } = req.body || {};
   if (!title || !Array.isArray(items) || items.length === 0) return res.status(400).json({ error: "Título e ítems son obligatorios." });
-  if (items.some(i => !i.description || !(Number(i.quantity) > 0) || !i.unit)) return res.status(400).json({ error: "Cada ítem requiere descripción, cantidad y unidad." });
+  if (items.some(i => !i.description || !i.unit)) return res.status(400).json({ error: "Cada ítem requiere descripción, cantidad y unidad." });
+  const numSC = cifrasDeLineas(items, { quantity: { requerido: true, permitirCero: false }, estimated_cost: {} });
+  if (!numSC.ok) return res.status(400).json(numSC.error);
   const destino = empresaDestino(req);
   if (!destino.ok) return res.status(403).json({ error: destino.detail, code: destino.error });
   const create = db.transaction(() => {
@@ -246,7 +282,7 @@ router.post("/requests", crearCompra, (req, res) => {
       VALUES (?,?,?,?,?,?,?,?,?,?)`).run(code("SC"), title.trim(), description, priority, department, cost_center, operation_id, req.user.id, needed_by, destino.organizationId);
     const add = db.prepare(`INSERT INTO purchase_request_items (request_id,item_id,description,quantity,unit,estimated_cost,currency)
       VALUES (?,?,?,?,?,?,?)`);
-    for (const item of items) add.run(result.lastInsertRowid, item.item_id || null, item.description.trim(), Number(item.quantity), item.unit, item.estimated_cost || null, item.currency || "USD");
+    for (const item of items) add.run(result.lastInsertRowid, item.item_id || null, item.description.trim(), item._num.quantity, item.unit, item._num.estimated_cost, item.currency || "USD");
     event("purchase_request", result.lastInsertRowid, "created", req.user.id, { items: items.length });
     return result.lastInsertRowid;
   });
@@ -369,7 +405,14 @@ router.get("/orders/:id(\\d+)", verCompra, (req, res) => {
 router.post("/orders", crearInv, (req, res) => {
   const { request_id = null, supplier_name, supplier_tax_id = null, currency = "USD", cost_center = null, operation_id = null, expected_date = null, items } = req.body || {};
   if (!supplier_name || !Array.isArray(items) || !items.length) return res.status(400).json({ error: "Proveedor e ítems son obligatorios." });
-  if (items.some(i => !i.description || !(Number(i.quantity) > 0) || !(Number(i.unit_cost) >= 0) || !i.unit)) return res.status(400).json({ error: "Cada ítem requiere descripción, cantidad, unidad y costo." });
+  if (items.some(i => !i.description || !i.unit)) return res.status(400).json({ error: "Cada ítem requiere descripción, cantidad, unidad y costo." });
+  // El costo unitario SÍ puede ser cero —una muestra, un obsequio del
+  // proveedor— y la cantidad no.
+  const numOC = cifrasDeLineas(items, {
+    quantity: { requerido: true, permitirCero: false },
+    unit_cost: { requerido: true },
+  });
+  if (!numOC.ok) return res.status(400).json(numOC.error);
   const destino = empresaDestino(req);
   if (!destino.ok) return res.status(403).json({ error: destino.detail, code: destino.error });
   if (request_id) {
@@ -385,7 +428,7 @@ router.post("/orders", crearInv, (req, res) => {
     const result = db.prepare(`INSERT INTO purchase_orders (code,request_id,supplier_name,supplier_tax_id,currency,cost_center,operation_id,expected_date,created_by,organization_id)
       VALUES (?,?,?,?,?,?,?,?,?,?)`).run(code("OC"), request_id, supplier_name.trim(), supplier_tax_id, currency, cost_center, operation_id, expected_date, req.user.id, destino.organizationId);
     const add = db.prepare(`INSERT INTO purchase_order_items (purchase_order_id,item_id,description,quantity,unit,unit_cost) VALUES (?,?,?,?,?,?)`);
-    for (const item of items) add.run(result.lastInsertRowid, item.item_id || null, item.description.trim(), Number(item.quantity), item.unit, Number(item.unit_cost));
+    for (const item of items) add.run(result.lastInsertRowid, item.item_id || null, item.description.trim(), item._num.quantity, item.unit, item._num.unit_cost);
     event("purchase_order", result.lastInsertRowid, "created", req.user.id, { items: items.length, request_id });
     return result.lastInsertRowid;
   });
@@ -406,6 +449,15 @@ router.post("/orders/:id/issue", aprobar, (req, res) => {
 router.post("/orders/:id/receipts", editarInv, (req, res) => {
   const { warehouse_id, document_ref = null, notes = null, items } = req.body || {};
   if (!warehouse_id || !Array.isArray(items) || !items.length) return res.status(400).json({ error: "Bodega e ítems recibidos son obligatorios." });
+  // GOS-247 · LA CANTIDAD RECIBIDA, que es la que más duele de las ocho.
+  //
+  // Con ella se incrementa `received_quantity` de la orden de compra, así que
+  // una recepción de 1.500 unidades leída como 1,5 deja la orden pareciendo
+  // pendiente de 1.498,5 —y el pago al proveedor se decide sobre eso—. Y la
+  // comprobación de abajo compara contra `source.quantity`, que SÍ está bien
+  // guardada: la recepción pasaba el tope con holgura y nadie veía nada raro.
+  const numREC = cifrasDeLineas(items, { quantity: { requerido: true, permitirCero: false } });
+  if (!numREC.ok) return res.status(400).json(numREC.error);
   const f = filtro(req);
   if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
   const order = db.prepare(`SELECT * FROM purchase_orders WHERE id=? AND ${f.sql}`).get(req.params.id, ...f.params);
@@ -443,7 +495,7 @@ router.post("/orders/:id/receipts", editarInv, (req, res) => {
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`);
     for (const line of items) {
       const source = orderLine.get(line.purchase_order_item_id, order.id);
-      const qty = Number(line.quantity);
+      const qty = line._num.quantity;
       if (!source || !(qty > 0) || source.received_quantity + qty > source.quantity + 0.000001) throw new Error("Cantidad de recepción inválida.");
       addLine.run(result.lastInsertRowid, source.id, qty, line.lot_code || null, line.expiry_date || null);
       receiveLine.run(qty, source.id);
@@ -553,11 +605,17 @@ router.get("/items", verInv, (req, res) => {
 });
 router.post("/items", crearInv, (req, res) => {
   const { sku, name, description = null, unit, minimum_stock = 0, standard_cost = 0, currency = "USD" } = req.body || {};
-  if (!sku || !name || !unit || Number(minimum_stock) < 0 || Number(standard_cost) < 0) return res.status(400).json({ error: "SKU, nombre, unidad y valores válidos son obligatorios." });
+  if (!sku || !name || !unit) return res.status(400).json({ error: "SKU, nombre, unidad y valores válidos son obligatorios." });
+  // GOS-247 · `standard_cost` es el costo con el que se valoriza el inventario
+  // y `minimum_stock` el punto de reorden. Los dos pueden ser CERO —un artículo
+  // sin costo estándar y sin mínimo es normal— y ninguno negativo.
+  const numIT = cifrasDelCuerpo(req.body || {}, { minimum_stock: {}, standard_cost: {} });
+  if (!numIT.ok) return res.status(400).json(numIT.error);
   const destino = empresaDestino(req);
   if (!destino.ok) return res.status(403).json({ error: destino.detail, code: destino.error });
   try { const result = db.prepare(`INSERT INTO inventory_items (sku,name,description,unit,minimum_stock,standard_cost,currency,created_by,organization_id) VALUES (?,?,?,?,?,?,?,?,?)`)
-    .run(sku.trim().toUpperCase(), name.trim(), description, unit, Number(minimum_stock), Number(standard_cost), currency, req.user.id, destino.organizationId);
+    .run(sku.trim().toUpperCase(), name.trim(), description, unit,
+      numIT.vals.minimum_stock ?? 0, numIT.vals.standard_cost ?? 0, currency, req.user.id, destino.organizationId);
     event("inventory_item", result.lastInsertRowid, "created", req.user.id); res.status(201).json(db.prepare("SELECT * FROM inventory_items WHERE id=? AND organization_id=?").get(result.lastInsertRowid, destino.organizationId)); }
   catch (_) { res.status(409).json({ error: "El SKU ya existe." }); }
 });
@@ -568,7 +626,16 @@ router.post("/movements", editarInv, (req, res) => {
   // ve —es un error de ejecución, no de sintaxis— y lo encontré leyendo la
   // línea de la que salen las demás variables.
   const { item_id, warehouse_id, movement_type, quantity, unit_cost = 0, operation_id = null, notes = null, location_id = null } = req.body || {};
-  if (!item_id || !warehouse_id || !MOVEMENT_TYPES.has(movement_type) || !(Number(quantity) > 0)) return res.status(400).json({ error: "Datos de movimiento inválidos." });
+  if (!item_id || !warehouse_id || !MOVEMENT_TYPES.has(movement_type)) return res.status(400).json({ error: "Datos de movimiento inválidos." });
+  // GOS-247 · El movimiento manual: la cantidad y el costo unitario SON el
+  // valor del inventario, que es una cifra del balance. Un ingreso de 1.500
+  // unidades registrado como 1,5 deja el activo mal, y el descuadre aparece en
+  // el inventario físico meses después, cuando ya nadie sabe de qué movimiento
+  // salió.
+  const numMV = cifrasDelCuerpo(req.body || {}, {
+    quantity: { requerido: true, permitirCero: false }, unit_cost: {},
+  });
+  if (!numMV.ok) return res.status(400).json(numMV.error);
 
   // ─── GOS-108 · El artículo y la bodega tienen que ser de quien registra ───
   //
@@ -680,7 +747,7 @@ router.post("/movements", editarInv, (req, res) => {
       }
       return reclasificarInsumo(req, res, {
         itemId: item_id, warehouseId: warehouse_id, empresa,
-        cantidad: Number(quantity), causa: causaAjuste, notes,
+        cantidad: numMV.vals.quantity, causa: causaAjuste, notes,
         haciaItem: haciaItem ?? item_id, haciaBodega: haciaBodega ?? warehouse_id,
         operationId: operation_id, filtro: f });
     }
@@ -691,8 +758,8 @@ router.post("/movements", editarInv, (req, res) => {
 
   const reducing = ["issue", "transfer_out", "adjustment_out"].includes(movement_type);
   const receiving = ["receipt", "transfer_in", "adjustment_in"].includes(movement_type);
-  if (reducing && availableStock(item_id, warehouse_id, empresa).available < Number(quantity)) return res.status(409).json({ error: "Stock disponible insuficiente." });
-  const requestedCost = Number(unit_cost);
+  if (reducing && availableStock(item_id, warehouse_id, empresa).available < numMV.vals.quantity) return res.status(409).json({ error: "Stock disponible insuficiente." });
+  const requestedCost = numMV.vals.unit_cost ?? 0;
   if (receiving && (!Number.isFinite(requestedCost) || requestedCost < 0)) return res.status(400).json({ error: "El costo unitario de ingreso es inválido." });
   // Salidas toman el costo vigente del kardex. El cliente no puede alterar la valoración.
   const appliedCost = reducing ? currentUnitCost(item_id, warehouse_id, empresa) : (receiving ? requestedCost : 0);
@@ -730,8 +797,8 @@ router.post("/movements", editarInv, (req, res) => {
   }
 
   const result = db.prepare(`INSERT INTO inventory_movements (item_id,warehouse_id,location_id,movement_type,quantity,unit_cost,currency,operation_id,notes,adjustment_cause,created_by,organization_id)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(item_id, warehouse_id, ubicacion, movement_type, Number(quantity), appliedCost, monedaBodega, operation_id, notes, causaAjuste, req.user.id, empresa);
-  event("inventory_movement", result.lastInsertRowid, movement_type, req.user.id, { item_id, warehouse_id, quantity: Number(quantity) });
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(item_id, warehouse_id, ubicacion, movement_type, numMV.vals.quantity, appliedCost, monedaBodega, operation_id, notes, causaAjuste, req.user.id, empresa);
+  event("inventory_movement", result.lastInsertRowid, movement_type, req.user.id, { item_id, warehouse_id, quantity: numMV.vals.quantity });
   res.status(201).json(db.prepare("SELECT * FROM inventory_movements WHERE id=? AND organization_id=?").get(result.lastInsertRowid, empresa));
 });
 router.get("/kardex", verInv, (req, res) => {
@@ -841,8 +908,15 @@ router.get("/reservations", verInv, (req, res) => {
 
 router.post("/reservations", crearInv, (req, res) => {
   const { item_id, warehouse_id, quantity, operation_id = null } = req.body || {};
-  const cantidad = Number(quantity);
-  if (!item_id || !warehouse_id || !(cantidad > 0)) {
+  // GOS-247 · La reserva compromete stock: una reserva de 1.500 unidades leída
+  // como 1,5 deja disponible lo que ya está prometido a otra operación, y la
+  // mercancía se despacha dos veces.
+  const numRS = cifrasDelCuerpo(req.body || {}, {
+    quantity: { requerido: true, permitirCero: false },
+  });
+  if (!numRS.ok) return res.status(400).json(numRS.error);
+  const cantidad = numRS.vals.quantity;
+  if (!item_id || !warehouse_id) {
     return res.status(400).json({ error: "Artículo, bodega y cantidad mayor que cero son obligatorios." });
   }
   const f = filtro(req);
