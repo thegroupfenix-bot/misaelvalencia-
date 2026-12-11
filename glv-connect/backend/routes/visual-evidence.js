@@ -82,7 +82,15 @@ function handleDiscrepancy(countEventId, operationId, difference, responsibleUse
 
   if (operationId) {
     try {
-      const lop = db.prepare(`SELECT id FROM logistics_ops WHERE operation_number=?`).get(operationId);
+      // GOS-252 · La operación que recibe la novedad tiene que ser de la MISMA
+      // empresa que el evento de conteo. Acá no hay `req` —es una consecuencia
+      // de registrar la discrepancia— así que el filtro se deriva del evento:
+      // sin él, un número de operación ajeno le colgaba una novedad a la
+      // operación de otra empresa.
+      const lop = db.prepare(`SELECT o.id FROM logistics_ops o
+        WHERE o.operation_number = ?
+          AND o.organization_id IS (SELECT organization_id FROM count_events WHERE id = ?)`)
+        .get(operationId, countEventId);
       if (lop) {
         db.prepare(
           `INSERT INTO logistics_incidents (op_id,type,severity,description,reported_by) VALUES (?,?,?,?,?)`
@@ -176,21 +184,59 @@ function veAudit(evidenceId, countEventId, action, actor, role, detail) {
 
 // ─── Observation Zones ────────────────────────────────────────────────────────
 
+// ─── GOS-252 · LA ZONA SE ACOTA POR SU OPERACIÓN, Y ESO CORRIGE GOS-244 ─────
+//
+// En GOS-244 dejé el contador de zonas con alcance global y escribí el motivo:
+// «una zona es un sitio físico que las tres empresas comparten y la tabla no
+// tiene columna de empresa». La primera mitad sigue siendo cierta. La segunda
+// me faltó MIRARLA: `observation_zones` tiene una clave externa declarada a
+// `logistics_ops.operation_number`, así que una zona CON operación sí tiene
+// dueño, y es la empresa de esa operación.
+//
+// Lo midió el registro de `logistics_ops` en la detectora, que marcó las zonas
+// como tabla hija. Tenía razón y yo había escrito un marcador sobre una
+// suposición.
+//
+// La regla correcta es la que el dato permite: se ven las zonas de las
+// operaciones de MI empresa, más las que no tienen operación —el patio, la
+// bodega, el muelle—, que son las que de verdad se comparten. Así no se
+// esconde ninguna zona propia, que era lo que yo temía, y no se muestra el
+// sitio que la otra empresa montó para una operación suya.
+// La condición se escribe LITERAL en las cuatro consultas, y no en una
+// constante interpolada como la tuve primero. El motivo no es estilo: la
+// detectora lee el texto de la consulta, así que con la constante veía `${...}`
+// y no la columna —exactamente el defecto que este ciclo vino a cerrar en el
+// módulo de fletamento—. Cuatro copias de un fragmento visible valen más que
+// una copia escondida.
+
 router.get("/zones", (req, res) => {
   const user = req.user;
   const level = rl(user.role);
   let zones;
+  const empZ = paramsDeEmpresa(req);
   if (level < 40 || user.role === "CLIENT" || user.role === "SUPPLIER") {
     const { operation_id } = req.query;
     if (!operation_id) {
-      zones = db.prepare(`SELECT * FROM observation_zones WHERE status='ACTIVE' ORDER BY id DESC`).all();
+      zones = db.prepare(`SELECT * FROM observation_zones
+        WHERE status='ACTIVE' AND (observation_zones.operation_id IS NULL
+         OR observation_zones.operation_id IN (
+              SELECT o.operation_number FROM logistics_ops o
+               WHERE (? = 1 OR o.organization_id = ?))) ORDER BY id DESC`).all(...empZ);
     } else {
-      zones = db.prepare(`SELECT * FROM observation_zones WHERE operation_id=? AND status='ACTIVE' ORDER BY id DESC`).all(operation_id);
+      zones = db.prepare(`SELECT * FROM observation_zones
+        WHERE operation_id=? AND status='ACTIVE' AND (observation_zones.operation_id IS NULL
+         OR observation_zones.operation_id IN (
+              SELECT o.operation_number FROM logistics_ops o
+               WHERE (? = 1 OR o.organization_id = ?)))
+        ORDER BY id DESC`).all(operation_id, ...empZ);
     }
   } else {
     const { operation_id, status } = req.query;
-    let q = `SELECT * FROM observation_zones WHERE 1=1`;
-    const params = [];
+    let q = `SELECT * FROM observation_zones WHERE (observation_zones.operation_id IS NULL
+         OR observation_zones.operation_id IN (
+              SELECT o.operation_number FROM logistics_ops o
+               WHERE (? = 1 OR o.organization_id = ?)))`;
+    const params = [...empZ];
     if (operation_id) { q += ` AND operation_id=?`; params.push(operation_id); }
     if (status)       { q += ` AND status=?`;       params.push(status); }
     q += ` ORDER BY id DESC`;
@@ -216,9 +262,20 @@ router.post("/zones", crearVe, (req, res) => {
   if (user.role === "CLIENT" || user.role === "SUPPLIER") return res.status(403).json({ error: "Forbidden" });
   const { name, description, location, operation_id, zone_type } = req.body;
   if (!name) return res.status(400).json({ error: "name required" });
+  // GOS-252 · Si la zona se monta PARA una operación, esa operación tiene que
+  // ser de esta empresa: una zona colgada de la operación ajena aparecería en
+  // la lista de la otra empresa, con el nombre y el sitio que alguien de acá le
+  // puso.
+  if (operation_id) {
+    const op = db.prepare(`SELECT operation_number FROM logistics_ops
+      WHERE operation_number = ? AND (? = 1 OR organization_id = ?)`)
+      .get(operation_id, ...paramsDeEmpresa(req));
+    if (!op) return res.status(404).json({ error: "Operación no encontrada" });
+  }
   const result = db.prepare(
     `INSERT INTO observation_zones (name,description,location,operation_id,zone_type,created_by) VALUES (?,?,?,?,?,?)`
   ).run(name, description || null, location || null, operation_id || null, zone_type || "GENERAL", user.username);
+  // ALCANCE COMPROBADO ARRIBA: zona-recien-creada-por-esta-peticion
   const zone = db.prepare(`SELECT * FROM observation_zones WHERE id=?`).get(result.lastInsertRowid);
   res.status(201).json({ zone });
 });
@@ -226,7 +283,11 @@ router.post("/zones", crearVe, (req, res) => {
 router.patch("/zones/:id", editarVe, (req, res) => {
   const user = req.user;
   if (user.role === "CLIENT" || user.role === "SUPPLIER") return res.status(403).json({ error: "Forbidden" });
-  const zone = db.prepare(`SELECT * FROM observation_zones WHERE id=?`).get(req.params.id);
+  const zone = db.prepare(`SELECT * FROM observation_zones
+    WHERE id=? AND (observation_zones.operation_id IS NULL
+         OR observation_zones.operation_id IN (
+              SELECT o.operation_number FROM logistics_ops o
+               WHERE (? = 1 OR o.organization_id = ?)))`).get(req.params.id, ...paramsDeEmpresa(req));
   if (!zone) return res.status(404).json({ error: "Zone not found" });
   const { name, description, location, status, zone_type } = req.body;
   db.prepare(

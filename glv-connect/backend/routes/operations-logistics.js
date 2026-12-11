@@ -49,6 +49,20 @@ function canManageOperation(user, op) {
 // acotar veinte rutas a mano: una de las veinte se habría quedado sin filtro.
 //
 // 404 y no 403 para lo ajeno: la diferencia ya diría que esa operación existe.
+// GOS-252 · Los dos parámetros del filtro de empresa, en un solo sitio.
+//
+// La forma `(? = 1 OR organization_id = ?)` ya estaba escrita a mano en
+// `requireManagedOperation` y en media docena de consultas más; esto la saca de
+// la copia. Falla cerrado: `[0, null]` deja `(0 = 1 OR organization_id = NULL)`,
+// que nunca es verdadera, así que un alcance que no se puede resolver no
+// devuelve nada en vez de devolverlo todo.
+function paramsDeOrganizacion(req) {
+  const f = tenant.filterFor(req.user, {});
+  if (!f.ok) return [0, null];
+  const cruza = (f.sql || "1=1") === "1=1" ? 1 : 0;
+  return [cruza, cruza ? null : f.args[0]];
+}
+
 function requireManagedOperation(req, res, next) {
   const f = tenant.filterFor(req.user, {});
   if (!f.ok) return res.status(403).json({ error: f.error, detail: f.detail });
@@ -191,25 +205,46 @@ router.get("/dashboard/summary", ver40, (req, res) => {
   const ph = ACTIVE.map(() => "?").join(",");
   const today = new Date().toISOString().split("T")[0];
 
-  const active = db.prepare(`SELECT COUNT(*) n FROM logistics_ops WHERE status IN (${ph})`).get(...ACTIVE);
+  // ─── GOS-252 · EL TABLERO CONTABA LAS OPERACIONES DEL GRUPO ENTERO ────────
+  //
+  // Seis contadores y dos listas, ninguno con filtro de empresa. Una empresa
+  // veía cuántas operaciones tiene la otra en el agua, cuántas van atrasadas,
+  // cuántos contenedores mueve, y —en las dos listas— el NÚMERO de la operación
+  // ajena con el nombre del buque y la fecha en que zarpa o llega.
+  //
+  // Es el TERCER tablero con esta misma forma: el de fletamento se cerró en
+  // GOS-240 y el de evidencia visual en GOS-244. Un tablero es la forma más
+  // silenciosa de la fuga, porque no muestra una fila y aun así dice cuánto se
+  // mueve el vecino.
+  //
+  // Lo único que ya estaba acotado era el contador de tareas vencidas, de
+  // GOS-237. Lo de al lado no lo heredó: la regla aplicada en una consulta de
+  // ocho.
+  const empD = paramsDeOrganizacion(req);
+  const active = db.prepare(`SELECT COUNT(*) n FROM logistics_ops
+    WHERE status IN (${ph}) AND (? = 1 OR organization_id = ?)`).get(...ACTIVE, ...empD);
   const delayed = db.prepare(
     `SELECT COUNT(*) n FROM logistics_voyages WHERE eta IS NOT NULL AND eta < ?
-     AND op_id IN (SELECT id FROM logistics_ops WHERE status IN ('EN_TRANSITO','ARRIBO'))`
-  ).get(today);
+     AND op_id IN (SELECT id FROM logistics_ops WHERE status IN ('EN_TRANSITO','ARRIBO')
+                     AND (? = 1 OR organization_id = ?))`
+  ).get(today, ...empD);
   const containers = db.prepare(
     `SELECT COUNT(*) n FROM logistics_containers c
-     JOIN logistics_ops o ON o.id=c.op_id WHERE o.status IN (${ph})`
-  ).get(...ACTIVE);
+     JOIN logistics_ops o ON o.id=c.op_id
+     WHERE o.status IN (${ph}) AND (? = 1 OR o.organization_id = ?)`
+  ).get(...ACTIVE, ...empD);
   const upcoming_etd = db.prepare(
     `SELECT o.operation_number, v.vessel_name, v.etd FROM logistics_ops o
      JOIN logistics_voyages v ON v.op_id=o.id
-     WHERE v.etd >= ? AND o.status IN ('BOOKING','CARGA') ORDER BY v.etd LIMIT 5`
-  ).all(today);
+     WHERE v.etd >= ? AND o.status IN ('BOOKING','CARGA')
+       AND (? = 1 OR o.organization_id = ?) ORDER BY v.etd LIMIT 5`
+  ).all(today, ...empD);
   const upcoming_eta = db.prepare(
     `SELECT o.operation_number, v.vessel_name, v.eta FROM logistics_ops o
      JOIN logistics_voyages v ON v.op_id=o.id
-     WHERE v.eta >= ? AND o.status IN ('EN_TRANSITO','ARRIBO') ORDER BY v.eta LIMIT 5`
-  ).all(today);
+     WHERE v.eta >= ? AND o.status IN ('EN_TRANSITO','ARRIBO')
+       AND (? = 1 OR o.organization_id = ?) ORDER BY v.eta LIMIT 5`
+  ).all(today, ...empD);
   // GOS-237 · El tablero contaba las vencidas de TODO el grupo.
   const fdash = tenant.filterFor(req.user, {});
   const cruzaD = !fdash.ok || (fdash.sql || "1=1") === "1=1" ? 1 : 0;
@@ -218,9 +253,14 @@ router.get("/dashboard/summary", ver40, (req, res) => {
      WHERE t.status='pending' AND t.deadline < ?
        AND (? = 1 OR t.organization_id = ? OR t.organization_id IS NULL)`
   ).get(today, cruzaD, cruzaD ? null : fdash.args[0]);
+  // Las novedades abiertas también: una novedad grave dice que algo le salió
+  // mal a alguien, y de qué tipo.
   const open_incidents = db.prepare(
-    `SELECT COUNT(*) n FROM logistics_incidents WHERE status IN ('OPEN','IN_PROGRESS') AND severity IN ('HIGH','CRITICAL')`
-  ).get();
+    `SELECT COUNT(*) n FROM logistics_incidents i
+     JOIN logistics_ops o ON o.id = i.op_id
+     WHERE i.status IN ('OPEN','IN_PROGRESS') AND i.severity IN ('HIGH','CRITICAL')
+       AND (? = 1 OR o.organization_id = ?)`
+  ).get(...empD);
 
   res.json({
     active_operations:       active.n,
@@ -449,7 +489,13 @@ router.patch("/:id", editar42, requireManagedOperation, (req, res) => {
   }
   if (!fields.length) return res.status(400).json({ error: "Nada que actualizar" });
   fields.push("updated_at=datetime('now')");
-  db.prepare(`UPDATE logistics_ops SET ${fields.join(",")} WHERE id=?`).run(...vals, op.id);
+  // GOS-252 · La escritura deriva su propio filtro. `requireManagedOperation` ya
+  // acotó la lectura, y una guarda vecina se borra en un refactor sin que nada
+  // avise: entre los campos editables está `quantity`, que es la cantidad de la
+  // operación.
+  const cambioOp = db.prepare(`UPDATE logistics_ops SET ${fields.join(",")}
+    WHERE id=? AND (? = 1 OR organization_id = ?)`).run(...vals, op.id, ...paramsDeOrganizacion(req));
+  if (!cambioOp.changes) return res.status(404).json({ error: "Operación no encontrada" });
   opAudit(op.id,"UPDATED",u.username,u.role,null,req.body,null);
   res.json({ ok: true });
 });
@@ -466,6 +512,13 @@ router.post("/:id/voyage", crear42, requireManagedOperation, (req, res) => {
     freight_agent_id, port_agent_id, notes,
   } = req.body;
 
+  // ALCANCE COMPROBADO ARRIBA: operacion-logistica-de-la-empresa
+  //
+  // `requireManagedOperation` trajo la operación con el filtro de empresa
+  // puesto y responde 404 si es de otra, así que `op.id` NO viene crudo de la
+  // petición. Y cada sentencia de abajo lleva además `op_id` —o el id que salió
+  // de una lectura por `op_id`—, así que el hijo tiene que ser de ESA
+  // operación: un id de contenedor, hito o novedad de otra empresa no casa.
   const existing = db.prepare("SELECT id FROM logistics_voyages WHERE op_id=?").get(op.id);
   let voyageId;
   if (existing) {
@@ -473,12 +526,15 @@ router.post("/:id/voyage", crear42, requireManagedOperation, (req, res) => {
       `UPDATE logistics_voyages SET naviera_id=?,vessel_name=?,imo_number=?,voyage_number=?,
        booking_number=?,booking_date=?,pol_port_id=?,pod_port_id=?,etd=?,eta=?,
        bl_number=?,bl_type=?,bl_date=?,freight_agent_id=?,port_agent_id=?,notes=?,
-       updated_at=datetime('now') WHERE id=?`
+       updated_at=datetime('now')
+       WHERE id=? AND op_id IN (SELECT o.id FROM logistics_ops o
+         WHERE o.id = ? AND (? = 1 OR o.organization_id = ?))`
     ).run(
       naviera_id||null,vessel_name||null,imo_number||null,voyage_number||null,
       booking_number||null,booking_date||null,pol_port_id||null,pod_port_id||null,
       etd||null,eta||null,bl_number||null,bl_type||null,bl_date||null,
-      freight_agent_id||null,port_agent_id||null,notes||null,existing.id
+      freight_agent_id||null,port_agent_id||null,notes||null,
+      existing.id, op.id, ...paramsDeOrganizacion(req)
     );
     voyageId = existing.id;
   } else {
@@ -486,13 +542,16 @@ router.post("/:id/voyage", crear42, requireManagedOperation, (req, res) => {
       `INSERT INTO logistics_voyages
        (op_id,naviera_id,vessel_name,imo_number,voyage_number,booking_number,booking_date,
         pol_port_id,pod_port_id,etd,eta,bl_number,bl_type,bl_date,freight_agent_id,port_agent_id,notes,created_by)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+       SELECT o.id,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM logistics_ops o
+        WHERE o.id = ? AND (? = 1 OR o.organization_id = ?)`
     ).run(
-      op.id,naviera_id||null,vessel_name||null,imo_number||null,voyage_number||null,
+      naviera_id||null,vessel_name||null,imo_number||null,voyage_number||null,
       booking_number||null,booking_date||null,pol_port_id||null,pod_port_id||null,
       etd||null,eta||null,bl_number||null,bl_type||null,bl_date||null,
-      freight_agent_id||null,port_agent_id||null,notes||null,u.username
+      freight_agent_id||null,port_agent_id||null,notes||null,u.username,
+      op.id, ...paramsDeOrganizacion(req)
     );
+    if (!r.changes) return res.status(404).json({ error: "Operación no encontrada" });
     voyageId = r.lastInsertRowid;
   }
   opAudit(op.id,"VOYAGE_UPDATED",u.username,u.role,null,{ booking_number,etd,eta,bl_number },null);
@@ -517,13 +576,22 @@ router.post("/:id/containers", crear42, requireManagedOperation, (req, res) => {
   // estiba el buque con los pesos declarados, y un contenedor que pesa mil
   // veces más de lo declarado cambia la estabilidad del barco. Es la razón por
   // la que el VGM existe.
+  // ALCANCE COMPROBADO ARRIBA: operacion-logistica-de-la-empresa
+  //
+  // `requireManagedOperation` trajo la operación con el filtro de empresa
+  // puesto y responde 404 si es de otra, así que `op.id` NO viene crudo de la
+  // petición. Y cada sentencia de abajo lleva además `op_id` —o el id que salió
+  // de una lectura por `op_id`—, así que el hijo tiene que ser de ESA
+  // operación: un id de contenedor, hito o novedad de otra empresa no casa.
   const numCt = cifrasDelCuerpo(req.body, { gross_weight_kg: {}, vgm_kg: {} });
   if (!numCt.ok) return res.status(400).json(numCt.error);
   const r = db.prepare(
     `INSERT INTO logistics_containers
      (op_id,voyage_id,container_number,container_type,seal_number,gross_weight_kg,vgm_kg,vgm_date,vgm_method,notes)
-     VALUES (?,?,?,?,?,?,?,?,?,?)`
-  ).run(op.id,voyage_id||null,container_number,container_type||null,seal_number||null,numCt.vals.gross_weight_kg,numCt.vals.vgm_kg,vgm_date||null,vgm_method||null,notes||null);
+     SELECT o.id,?,?,?,?,?,?,?,?,? FROM logistics_ops o
+      WHERE o.id = ? AND (? = 1 OR o.organization_id = ?)`
+  ).run(voyage_id||null,container_number,container_type||null,seal_number||null,numCt.vals.gross_weight_kg,numCt.vals.vgm_kg,vgm_date||null,vgm_method||null,notes||null,
+        op.id, ...paramsDeOrganizacion(req));
   opAudit(op.id,"CONTAINER_ADDED",u.username,u.role,null,{ container_number,container_type },null);
   res.status(201).json({ id: r.lastInsertRowid });
 });
@@ -531,14 +599,28 @@ router.post("/:id/containers", crear42, requireManagedOperation, (req, res) => {
 router.patch("/:id/containers/:cid", editar42, requireManagedOperation, (req, res) => {
   const u = req.user;
   const { seal_number, gross_weight_kg, vgm_kg, vgm_date, vgm_method, inspection_required, inspection_date, inspection_result, inspection_agency } = req.body;
+  // ─── GOS-252 · LO QUE MI PROPIO BARRIDO DE CIFRAS SE DEJÓ ─────────────────
+  //
+  // En GOS-246 cerré el VGM del ALTA del contenedor y no toqué la EDICIÓN, que
+  // es la puerta de atrás del alta y que yo mismo cerré en otros cuatro
+  // módulos del mismo barrido. Acá se me pasó.
+  //
+  // El VGM es la masa bruta verificada que se declara por ley (SOLAS): la
+  // terminal estiba el buque con ella, así que un contenedor que pesa mil veces
+  // más de lo declarado cambia la estabilidad del barco.
+  const numCtP = cifrasDelCuerpo(req.body, { gross_weight_kg: {}, vgm_kg: {} });
+  if (!numCtP.ok) return res.status(400).json(numCtP.error);
+  // ALCANCE COMPROBADO ARRIBA: contenedor-de-la-operacion
   db.prepare(
     `UPDATE logistics_containers SET
      seal_number=COALESCE(?,seal_number), gross_weight_kg=COALESCE(?,gross_weight_kg),
      vgm_kg=COALESCE(?,vgm_kg), vgm_date=COALESCE(?,vgm_date), vgm_method=COALESCE(?,vgm_method),
      inspection_required=COALESCE(?,inspection_required), inspection_date=COALESCE(?,inspection_date),
      inspection_result=COALESCE(?,inspection_result), inspection_agency=COALESCE(?,inspection_agency)
-     WHERE id=? AND op_id=?`
-  ).run(seal_number,gross_weight_kg,vgm_kg,vgm_date,vgm_method,inspection_required,inspection_date,inspection_result,inspection_agency,req.params.cid,req.params.id);
+     WHERE id=? AND op_id IN (SELECT o.id FROM logistics_ops o
+       WHERE o.id = ? AND (? = 1 OR o.organization_id = ?))`
+  ).run(seal_number,numCtP.vals.gross_weight_kg,numCtP.vals.vgm_kg,vgm_date,vgm_method,inspection_required,inspection_date,inspection_result,inspection_agency,
+        req.params.cid, req.params.id, ...paramsDeOrganizacion(req));
   opAudit(parseInt(req.params.id,10),"CONTAINER_UPDATED",u.username,u.role,null,req.body,null);
   res.json({ ok: true });
 });
@@ -553,8 +635,10 @@ router.post("/:id/milestones", crear42, requireManagedOperation, (req, res) => {
   const r = db.prepare(
     `INSERT INTO logistics_milestones
      (op_id,milestone_key,milestone_label,planned_date,actual_date,responsible_username,evidence_note,status)
-     VALUES (?,?,?,?,?,?,?,?)`
-  ).run(op.id,milestone_key,milestone_label,planned_date||null,actual_date||null,responsible_username||u.username,evidence_note||null,status||"PENDING");
+     SELECT o.id,?,?,?,?,?,?,? FROM logistics_ops o
+      WHERE o.id = ? AND (? = 1 OR o.organization_id = ?)`
+  ).run(milestone_key,milestone_label,planned_date||null,actual_date||null,responsible_username||u.username,evidence_note||null,status||"PENDING",
+        op.id, ...paramsDeOrganizacion(req));
   opAudit(op.id,"MILESTONE_ADDED",u.username,u.role,null,{ milestone_key,milestone_label,planned_date },null);
   res.status(201).json({ id: r.lastInsertRowid });
 });
@@ -562,12 +646,20 @@ router.post("/:id/milestones", crear42, requireManagedOperation, (req, res) => {
 router.patch("/:id/milestones/:mid", editar42, requireManagedOperation, (req, res) => {
   const u = req.user;
   const { actual_date, status, evidence_note, delay_days } = req.body;
+  // GOS-252 · Los días de atraso del hito entran en el indicador de
+  // cumplimiento de la operación y en lo que se le explica al cliente.
+  const numHi = cifrasDelCuerpo(req.body, { delay_days: { permitirCero: true } });
+  if (!numHi.ok) return res.status(400).json(numHi.error);
+  // ALCANCE COMPROBADO ARRIBA: hito-de-la-operacion
   db.prepare(
     `UPDATE logistics_milestones SET
      actual_date=COALESCE(?,actual_date), status=COALESCE(?,status),
      evidence_note=COALESCE(?,evidence_note), delay_days=COALESCE(?,delay_days),
-     updated_at=datetime('now') WHERE id=? AND op_id=?`
-  ).run(actual_date,status,evidence_note,delay_days,req.params.mid,req.params.id);
+     updated_at=datetime('now')
+     WHERE id=? AND op_id IN (SELECT o.id FROM logistics_ops o
+       WHERE o.id = ? AND (? = 1 OR o.organization_id = ?))`
+  ).run(actual_date,status,evidence_note,numHi.vals.delay_days,
+        req.params.mid, req.params.id, ...paramsDeOrganizacion(req));
   opAudit(parseInt(req.params.id,10),"MILESTONE_UPDATED",u.username,u.role,null,{ status,actual_date },null);
   res.json({ ok: true });
 });
@@ -582,8 +674,11 @@ router.post("/:id/incidents", crear40, requireManagedOperation, (req, res) => {
   const { type, severity, description } = req.body;
   if (!type || !description) return res.status(400).json({ error: "type y description son obligatorios" });
   const r = db.prepare(
-    `INSERT INTO logistics_incidents (op_id,type,severity,description,reported_by) VALUES (?,?,?,?,?)`
-  ).run(op.id,type,severity||"MEDIUM",description,u.username);
+    `INSERT INTO logistics_incidents (op_id,type,severity,description,reported_by)
+     SELECT o.id,?,?,?,? FROM logistics_ops o
+      WHERE o.id = ? AND (? = 1 OR o.organization_id = ?)`
+  ).run(type,severity||"MEDIUM",description,u.username,
+        op.id, ...paramsDeOrganizacion(req));
   opAudit(op.id,"INCIDENT_REPORTED",u.username,u.role,null,{ type,severity,description },null);
   res.status(201).json({ id: r.lastInsertRowid });
 });
@@ -594,8 +689,11 @@ router.patch("/:id/incidents/:iid", editar42, requireManagedOperation, (req, res
   const resolved_at = (status === "RESOLVED" || status === "CLOSED") ? new Date().toISOString() : null;
   db.prepare(
     `UPDATE logistics_incidents SET status=COALESCE(?,status),resolution=COALESCE(?,resolution),
-     resolved_at=COALESCE(?,resolved_at) WHERE id=? AND op_id=?`
-  ).run(status,resolution,resolved_at,req.params.iid,req.params.id);
+     resolved_at=COALESCE(?,resolved_at)
+     WHERE id=? AND op_id IN (SELECT o.id FROM logistics_ops o
+       WHERE o.id = ? AND (? = 1 OR o.organization_id = ?))`
+  ).run(status,resolution,resolved_at,
+        req.params.iid, req.params.id, ...paramsDeOrganizacion(req));
   opAudit(parseInt(req.params.id,10),"INCIDENT_UPDATED",u.username,u.role,null,{ status,resolution },null);
   res.json({ ok: true });
 });
@@ -608,8 +706,11 @@ router.post("/:id/assignments", crear45, requireManagedOperation, (req, res) => 
   const { provider_id, role, notes } = req.body;
   if (!provider_id || !role) return res.status(400).json({ error: "provider_id y role son obligatorios" });
   const r = db.prepare(
-    `INSERT INTO logistics_assignments (op_id,provider_id,role,assigned_by,notes) VALUES (?,?,?,?,?)`
-  ).run(op.id,provider_id,role,u.username,notes||null);
+    `INSERT INTO logistics_assignments (op_id,provider_id,role,assigned_by,notes)
+     SELECT o.id,?,?,?,? FROM logistics_ops o
+      WHERE o.id = ? AND (? = 1 OR o.organization_id = ?)`
+  ).run(provider_id,role,u.username,notes||null,
+        op.id, ...paramsDeOrganizacion(req));
   opAudit(op.id,"PROVIDER_ASSIGNED",u.username,u.role,null,{ provider_id,role },null);
   res.status(201).json({ id: r.lastInsertRowid });
 });

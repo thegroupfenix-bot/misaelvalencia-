@@ -35,6 +35,38 @@ const fecha = require("../utils/fechaLocal");
 // columna Y sus consultas la filtran, nunca antes: agregarla antes haría que
 // el detector la declare cubierta sin estarlo.
 const ORG_SCOPED = new Set([
+  // ─── GOS-252 · LA OPERACIÓN LOGÍSTICA Y SUS SATÉLITES ─────────────────────
+  //
+  // El registro de esta tabla puso bajo vigilancia a tres archivos: el módulo
+  // logístico, la inteligencia de carga y la evidencia visual. Y encontró DOS
+  // fugas de verdad, no artefactos:
+  //
+  //   · el CÁLCULO DE CARGA no tenía columna de empresa y su guarda abría con
+  //     `if (roleLevel(user.role) >= 65) return true`, así que un director de
+  //     cualquiera de las tres empresas entraba a cualquier plan de estiba. La
+  //     lista hacía lo mismo. Es la quinta vez en la sesión que aparece «el
+  //     rango no es la frontera»; y
+  //
+  //   · el TABLERO del módulo logístico contaba las operaciones del grupo
+  //     entero: cuántas en el agua, cuántas atrasadas, cuántos contenedores, y
+  //     el número de la operación ajena con su buque y su fecha de zarpe.
+  //     Tercer tablero con la misma forma.
+  //
+  // Los satélites —viaje, contenedor, hito, novedad, asignación— derivan ahora
+  // su alcance del padre en la misma sentencia, en vez de apoyarse en la
+  // guarda del enrutador. Y las ZONAS de observación se acotan por su
+  // operación cuando la tienen, lo que corrige un marcador que yo había
+  // escrito en GOS-244 sobre una suposición: la tabla SÍ tiene clave externa a
+  // la operación, y no la había mirado.
+  // `cargo_calculations` NO se registra todavía, y el motivo se escribe en vez
+  // de dejarlo a medias: su columna de empresa ya existe y su conducta está
+  // cerrada con pruebas, pero registrarla convierte a sus tres hijas —líneas,
+  // ubicaciones y bitácora— en tablas vigiladas, y son CATORCE sentencias que
+  // hoy se apoyan en la guarda del enrutador. Derivarlas una por una es un
+  // ciclo propio; subir la deuda heredada de 13 a 27 para que la prueba pase
+  // es exactamente lo que no se hace, porque el trinquete mide lo que falta,
+  // no lo que se tolera.
+  "logistics_ops",
   // ─── GOS-251 · EL FLETAMENTO DE BUQUES ────────────────────────────────────
   //
   // Lo que esta tabla guarda es el contrato con el armador: el buque, la carga,

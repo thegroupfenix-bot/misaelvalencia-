@@ -6631,3 +6631,80 @@ razón: una fila sin empresa es invisible para toda consulta acotada, así que l
 prueba mediría contra algo que no se ve.
 
 **4.074 pruebas, 0 fallas** en las tres zonas (eran 4.071).
+
+## GOS-252 · La operación logística entra al trinquete, y aparecen dos fugas
+
+Segunda de las cuatro tablas pendientes de registro. Y como en la primera, el
+registro **encontró conducta abierta**, no solo forma: dos fugas de verdad.
+
+### 1 · El plan de estiba, y «el rango no es la frontera» por quinta vez
+
+`cargo_calculations` **no tenía columna de empresa**, y su guarda abría con
+`if (roleLevel(user.role) >= 65) return true`. Así que un director comercial de
+**cualquiera de las tres empresas** entraba a cualquier cálculo de carga, y la
+lista hacía lo mismo: con nivel 65 devolvía todos, de todas.
+
+Lo que se veía: las piezas de la carga con sus dimensiones y pesos, y el **plan
+de estiba** que sale de ellas. Qué embarca la otra empresa, cuánto, en qué
+equipo y cómo lo acomoda.
+
+Es la misma forma que ya apareció en operaciones (nivel 70), documentos (70),
+tareas (65) y logística (40/65). **Quinta vez en la sesión.** El nivel dice
+hasta dónde llega alguien *dentro* de su empresa; la empresa dice hasta dónde
+llega.
+
+Cerrado con columna propia —no derivada, porque el vínculo con la operación es
+**opcional**: el cálculo se hace antes de que la operación exista, que es con
+lo que se cotiza— más migración que atribuye lo existente en tres pasos, el
+alta que estampa, las cuatro escrituras que derivan su filtro, y la comprobación
+de que los **dos padres opcionales** (operación y fletamento) sean de la misma
+empresa: sin eso la misma fila pertenecería a dos empresas según por dónde se
+la mire.
+
+### 2 · El tablero logístico, tercer tablero con la misma forma
+
+Seis contadores y dos listas sin filtro: cuántas operaciones tiene la otra
+empresa en el agua, cuántas atrasadas, cuántos contenedores mueve, y —en las
+listas— el **número de su operación con el buque y la fecha en que zarpa o
+llega**. El de fletamento se cerró en GOS-240 y el de evidencia visual en
+GOS-244.
+
+Lo único que ya estaba acotado era el contador de tareas vencidas, de GOS-237:
+la regla aplicada en una consulta de ocho.
+
+### 3 · Los satélites, y una corrección a un marcador mío
+
+Viaje, contenedor, hito, novedad y asignación **derivan ahora su alcance del
+padre en la misma sentencia**, en vez de apoyarse en la guarda del enrutador.
+
+Y las **zonas de observación** se acotan por su operación cuando la tienen, lo
+que **corrige un marcador que yo escribí en GOS-244 sobre una suposición**. Ahí
+dejé el contador global y el motivo decía: «la tabla no tiene columna de
+empresa». La primera mitad era cierta. La segunda me faltó mirarla:
+`observation_zones` **tiene clave externa declarada** a
+`logistics_ops.operation_number`, así que una zona con operación sí tiene dueño.
+
+La regla correcta es la que el dato permite: se ven las zonas de las
+operaciones de mi empresa **más las que no tienen operación** —el patio, la
+bodega, el muelle—, que son las que de verdad se comparten. No se esconde
+ninguna zona propia, que era lo que yo temía, y no se muestra el sitio que la
+otra empresa montó para una operación suya.
+
+### Mi defecto: lo que el barrido de cifras se dejó
+
+En GOS-246 cerré el VGM del **alta** del contenedor y no toqué la **edición**
+—que es la puerta de atrás del alta, y que yo mismo cerré en otros cuatro
+módulos del mismo barrido—. Cerrada ahora, con los días de atraso del hito en
+el mismo paso.
+
+### Lo que NO se registra todavía, con el motivo escrito
+
+`cargo_calculations` **no entra al trinquete en este ciclo**. Su columna existe
+y su conducta está cerrada con once pruebas, pero registrarla convierte a sus
+tres hijas —líneas, ubicaciones y bitácora— en tablas vigiladas, y son
+**catorce** sentencias que hoy se apoyan en la guarda del enrutador. Derivarlas
+es un ciclo propio. Subir la deuda heredada de 13 a 27 para que la prueba pase
+es exactamente lo que no se hace: **el trinquete mide lo que falta, no lo que
+se tolera.**
+
+**4.085 pruebas, 0 fallas** en las tres zonas (eran 4.074).

@@ -4642,3 +4642,65 @@ try {
 } catch (e) {
   console.error(`[DB] GOS-246 · no se pudo agregar el tipo de buque ganadero: ${e.message}`);
 }
+
+// ─── GOS-252 · LA EMPRESA DEL CÁLCULO DE CARGA ───────────────────────────────
+//
+// `cargo_calculations` no tenía columna de empresa, y el registro de
+// `logistics_ops` en la detectora de fugas lo destapó: diez consultas sin
+// filtro en un módulo entero.
+//
+// LO QUE GUARDA, PARA QUE SE ENTIENDA QUÉ ESTABA ABIERTO: las piezas de la
+// carga con sus dimensiones y pesos, y el PLAN DE ESTIBA que sale de ellas
+// —cuántas caben en el contenedor y cómo se reparten—. Más el vínculo con la
+// operación logística y con el fletamento.
+//
+// POR QUÉ COLUMNA PROPIA Y NO DERIVARLA DEL PADRE: `logistics_op_id` es
+// OPCIONAL, porque se calcula ANTES de que exista la operación —es el cálculo
+// con el que se cotiza—. Derivar por un padre que puede no estar dejaría sin
+// empresa justamente los cálculos de la etapa comercial.
+//
+// VA AL FINAL DEL ARCHIVO, como las demás que dependen de otras tablas: la
+// atribución lee `logistics_ops`, `charter_fixtures` y `users`.
+try {
+  const cols = db.prepare("PRAGMA table_info(cargo_calculations)").all().map(c => c.name);
+  if (!cols.includes("organization_id")) {
+    db.exec("ALTER TABLE cargo_calculations ADD COLUMN organization_id INTEGER REFERENCES organizations(id)");
+  }
+
+  // Tres pasos, del vínculo más fuerte al más débil. El mismo orden que usaron
+  // los documentos y las tareas: primero el padre que la define, después el
+  // otro padre, y de último quien la creó.
+  const porOperacion = db.prepare(`UPDATE cargo_calculations SET organization_id = (
+      SELECT o.organization_id FROM logistics_ops o WHERE o.id = cargo_calculations.logistics_op_id)
+    WHERE organization_id IS NULL AND logistics_op_id IS NOT NULL
+      AND (SELECT o.organization_id FROM logistics_ops o
+            WHERE o.id = cargo_calculations.logistics_op_id) IS NOT NULL`).run().changes;
+
+  const porFletamento = db.prepare(`UPDATE cargo_calculations SET organization_id = (
+      SELECT cf.organization_id FROM charter_fixtures cf WHERE cf.id = cargo_calculations.charter_fixture_id)
+    WHERE organization_id IS NULL AND charter_fixture_id IS NOT NULL
+      AND (SELECT cf.organization_id FROM charter_fixtures cf
+            WHERE cf.id = cargo_calculations.charter_fixture_id) IS NOT NULL`).run().changes;
+
+  const porCreador = db.prepare(`UPDATE cargo_calculations SET organization_id = (
+      SELECT u.organization_id FROM users u WHERE u.id = cargo_calculations.created_by)
+    WHERE organization_id IS NULL AND created_by IS NOT NULL
+      AND (SELECT u.organization_id FROM users u
+            WHERE u.id = cargo_calculations.created_by) IS NOT NULL`).run().changes;
+
+  const sinAtribuir = db.prepare(
+    "SELECT COUNT(*) AS c FROM cargo_calculations WHERE organization_id IS NULL").get().c;
+
+  if (porOperacion || porFletamento || porCreador) {
+    console.log(`[DB] GOS-252 · cálculos de carga atribuidos: ${porOperacion} por su ` +
+                `operación, ${porFletamento} por su fletamento, ${porCreador} por su creador.`);
+  }
+  if (sinAtribuir > 0) {
+    // NO se esconden: la lista los muestra marcados. Una fila que desaparece
+    // de la lista es trabajo que nadie va a terminar.
+    console.warn(`[DB] GOS-252 · quedan ${sinAtribuir} cálculo(s) de carga SIN empresa. ` +
+      `Aparecen marcados en la lista, no escondidos.`);
+  }
+} catch (e) {
+  console.error(`[DB] GOS-252 · no se pudo atribuir cálculos de carga: ${e.message}`);
+}

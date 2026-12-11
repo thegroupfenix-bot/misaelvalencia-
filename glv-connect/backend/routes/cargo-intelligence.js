@@ -6,23 +6,77 @@ const { authenticate }          = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 const { cifrasDelCuerpo } = require("./_helpers");
+const tenant = require("../services/tenantScope");
 
 function roleLevel(role) { return ROLE_LEVEL[role] || 0; }
 router.use(authenticate);
+
+// ─── GOS-252 · EL ALCANCE DE EMPRESA DEL CÁLCULO DE CARGA ───────────────────
+//
+// EL RANGO NO ES LA FRONTERA. Es la quinta vez en esta sesión que aparece la
+// misma forma, y acá estaba en las dos puertas:
+//
+//   · `canAccessCalculation` abría con `if (roleLevel(user.role) >= 65) return
+//     true`, así que un director comercial de CUALQUIERA de las tres empresas
+//     entraba a cualquier cálculo; y
+//   · la lista hacía lo mismo: con nivel 65 devolvía TODOS los cálculos, de
+//     todas las empresas.
+//
+// Lo que se veía con eso: las piezas de la carga con sus dimensiones y pesos, y
+// el PLAN DE ESTIBA que sale de ellas. O sea qué está embarcando la otra
+// empresa, cuánto, en qué equipo y cómo lo acomoda.
+//
+// El nivel dice hasta dónde llega alguien DENTRO de su empresa; la empresa dice
+// hasta dónde llega. Las dos reglas conviven: primero la empresa, y dentro de
+// ella el nivel y la fila.
+function filtroDeEmpresa(req) {
+  const f = tenant.filterFor(req.user, {});
+  if (!f.ok) return { ok: false, error: f.error, detail: f.detail };
+  const cruza = (f.sql || "1=1") === "1=1" ? 1 : 0;
+  return { ok: true, params: [cruza, cruza ? null : f.args[0]] };
+}
+
+// Los dos parámetros, fallando cerrado: `[0, null]` deja
+// `(0 = 1 OR organization_id = NULL)`, que nunca es verdadera.
+function paramsDeEmpresa(req) {
+  const f = filtroDeEmpresa(req);
+  return f.ok ? f.params : [0, null];
+}
+
+// Una sola forma de traer un cálculo, acotada. Devuelve `null` cuando no es de
+// esta empresa o no existe, y la ruta responde 404 en los dos casos: la
+// diferencia entre 403 y 404 ya diría que existe.
+function calculoPropio(req, id) {
+  return db.prepare(
+    `SELECT * FROM cargo_calculations
+      WHERE id = ? AND (? = 1 OR organization_id = ?)`
+  ).get(id, ...paramsDeEmpresa(req)) || null;
+}
 
 function canAccessCalculation(user, calculation) {
   if (roleLevel(user.role) >= 65) return true;
   if (calculation.created_by === user.id) return true;
   if (roleLevel(user.role) < 40) return calculation.client_id === user.linked_client_id;
   if (!calculation.logistics_op_id) return false;
+  // GOS-252 · La operación tiene que ser de la MISMA empresa que el cálculo, y
+  // el filtro se deriva de la fila —no del `req`, que acá no hay—. Es más
+  // fuerte que acotar por quien pregunta: también atrapa un cálculo cuya
+  // operación quedó de otra empresa, que es un dato ya inconsistente.
+  //
+  // `IS` y no `=` a propósito: con `=`, un cálculo sin empresa atribuida no
+  // igualaría a una operación sin empresa y la regla de responsabilidad
+  // dejaría de aplicar justo en las filas que todavía no se pudieron atribuir.
   const operation = db.prepare(
-    "SELECT responsible_username, created_by FROM logistics_ops WHERE id=?"
-  ).get(calculation.logistics_op_id);
+    `SELECT responsible_username, created_by FROM logistics_ops
+      WHERE id = ? AND organization_id IS ?`
+  ).get(calculation.logistics_op_id, calculation.organization_id ?? null);
   return Boolean(operation && (operation.responsible_username === user.username || operation.created_by === user.username));
 }
 
 function requireCalculationAccess(req, res, next) {
-  const calculation = db.prepare("SELECT * FROM cargo_calculations WHERE id=?").get(req.params.id);
+  // GOS-252 · La empresa PRIMERO, y por eso con 404: si acotara después de
+  // `canAccessCalculation`, el 403 de un cálculo ajeno ya diría que existe.
+  const calculation = calculoPropio(req, req.params.id);
   if (!calculation) return res.status(404).json({ error: "Not found" });
   if (!canAccessCalculation(req.user, calculation)) return res.status(403).json({ error: "Forbidden" });
   req.cargoCalculation = calculation;
@@ -61,24 +115,38 @@ router.get("/calculations", verCalc, (req, res) => {
   const user = req.user;
   const lvl  = roleLevel(user.role);
   let rows;
+  const emp = paramsDeEmpresa(req);
   if (lvl >= 65) {
+    // El nivel 65 sigue viendo TODO lo de SU empresa: acotar no es apagar.
     rows = db.prepare(
-      "SELECT c.*, u.name AS creator_name FROM cargo_calculations c LEFT JOIN users u ON c.created_by=u.id ORDER BY c.created_at DESC"
-    ).all();
+      `SELECT c.*, u.name AS creator_name FROM cargo_calculations c
+       LEFT JOIN users u ON c.created_by=u.id
+       WHERE (? = 1 OR c.organization_id = ?)
+       ORDER BY c.created_at DESC`
+    ).all(...emp);
   } else if (lvl >= 40) {
     rows = db.prepare(
       `SELECT c.*, u.name AS creator_name FROM cargo_calculations c
        LEFT JOIN users u ON c.created_by=u.id
        LEFT JOIN logistics_ops o ON o.id=c.logistics_op_id
-       WHERE c.created_by=? OR o.responsible_username=? OR o.created_by=?
+       WHERE (? = 1 OR c.organization_id = ?)
+         AND (c.created_by=? OR o.responsible_username=? OR o.created_by=?)
        ORDER BY c.created_at DESC`
-    ).all(user.id, user.username, user.username);
+    ).all(...emp, user.id, user.username, user.username);
   } else {
+    // El cliente ve lo suyo, y además acotado: un cliente del grupo puede
+    // tener operaciones con dos empresas, pero el cálculo de estiba es un
+    // documento interno de la empresa que lo hizo, no del cliente.
     rows = db.prepare(
-      "SELECT c.*, u.name AS creator_name FROM cargo_calculations c LEFT JOIN users u ON c.created_by=u.id WHERE c.client_id=? ORDER BY c.created_at DESC"
-    ).all(user.linked_client_id);
+      `SELECT c.*, u.name AS creator_name FROM cargo_calculations c
+       LEFT JOIN users u ON c.created_by=u.id
+       WHERE c.client_id=? AND (? = 1 OR c.organization_id = ?)
+       ORDER BY c.created_at DESC`
+    ).all(user.linked_client_id, ...emp);
   }
-  res.json(rows);
+  // Lo que no se pudo atribuir NO se esconde: se marca. Una fila que
+  // desaparece de la lista es trabajo que nadie va a terminar.
+  res.json(rows.map(r => ({ ...r, ...(r.organization_id == null ? { sin_empresa: true } : {}) })));
 });
 
 router.get("/calculations/:id", verCalc, requireCalculationAccess, (req, res) => {
@@ -138,10 +206,34 @@ router.post("/calculations", crearCalc, (req, res) => {
   const numL = cifrasDeLineasDeCarga(lines);
   if (!numL.ok) return res.status(400).json(numL.error);
 
+  // ─── GOS-252 · LA EMPRESA SE ESTAMPA, Y LOS DOS PADRES SE COMPRUEBAN ──────
+  //
+  // La empresa es la de quien crea. Y los dos vínculos opcionales —la operación
+  // logística y el fletamento— se comprueban contra ELLA: sin esto, un cálculo
+  // de la empresa A podría quedar colgado de la operación de B, y entonces la
+  // misma fila pertenecería a dos empresas según por dónde se la mire.
+  const empresa = tenant.organizacionParaNumerar(req);
+  const emp = paramsDeEmpresa(req);
+  if (logistics_op_id) {
+    const op = db.prepare(
+      `SELECT id FROM logistics_ops WHERE id = ? AND (? = 1 OR organization_id = ?)`
+    ).get(logistics_op_id, ...emp);
+    if (!op) return res.status(404).json({ error: "Operación logística no encontrada" });
+  }
+  if (charter_fixture_id) {
+    const fx = db.prepare(
+      `SELECT id FROM charter_fixtures WHERE id = ? AND (? = 1 OR organization_id = ?)`
+    ).get(charter_fixture_id, ...emp);
+    if (!fx) return res.status(404).json({ error: "Fletamento no encontrado" });
+  }
+
   const tx = db.transaction(() => {
     const result = db.prepare(
-      "INSERT INTO cargo_calculations (reference,logistics_op_id,charter_fixture_id,mode,notes,created_by,client_id) VALUES (?,?,?,?,?,?,?)"
-    ).run(reference, logistics_op_id || null, charter_fixture_id || null, mode, notes || null, req.user.id, client_id || null);
+      `INSERT INTO cargo_calculations
+         (reference,logistics_op_id,charter_fixture_id,mode,notes,created_by,client_id,organization_id)
+       VALUES (?,?,?,?,?,?,?,?)`
+    ).run(reference, logistics_op_id || null, charter_fixture_id || null, mode, notes || null,
+          req.user.id, client_id || null, empresa);
 
     const calcId = result.lastInsertRowid;
 
@@ -170,8 +262,13 @@ router.put("/calculations/:id", editarCalc, requireCalculationAccess, (req, res)
   if (calc.status !== "DRAFT") return res.status(409).json({ error: "Only DRAFT calculations can be edited" });
 
   const { reference, notes, lines } = req.body;
-  db.prepare("UPDATE cargo_calculations SET reference=COALESCE(?,reference), notes=COALESCE(?,notes) WHERE id=?")
-    .run(reference || null, notes || null, calc.id);
+  // GOS-252 · La escritura deriva su propio filtro. `requireCalculationAccess`
+  // ya acotó, y una guarda vecina se borra en un refactor sin que nada avise.
+  const cambio = db.prepare(
+    `UPDATE cargo_calculations SET reference=COALESCE(?,reference), notes=COALESCE(?,notes)
+      WHERE id=? AND (? = 1 OR organization_id = ?)`
+  ).run(reference || null, notes || null, calc.id, ...paramsDeEmpresa(req));
+  if (!cambio.changes) return res.status(404).json({ error: "Not found" });
 
   if (Array.isArray(lines)) {
     // La edición es la puerta de atrás del alta: se crea bien y se edita mal.
@@ -216,8 +313,9 @@ router.post("/calculations/:id/compute", editarCalc, requireCalculationAccess, (
   }
 
   db.prepare(
-    "UPDATE cargo_calculations SET total_cbm=?, total_weight_kg=?, equipment_count=?, stowage_factor=? WHERE id=?"
-  ).run(result.total_cbm, result.total_weight_kg, result.equipment_count, result.stowage_factor, calc.id);
+    `UPDATE cargo_calculations SET total_cbm=?, total_weight_kg=?, equipment_count=?, stowage_factor=?
+      WHERE id=? AND (? = 1 OR organization_id = ?)`
+  ).run(result.total_cbm, result.total_weight_kg, result.equipment_count, result.stowage_factor, calc.id, ...paramsDeEmpresa(req));
 
   db.prepare("DELETE FROM cargo_placements WHERE calculation_id=?").run(calc.id);
   if (result.placements.length) {
@@ -242,8 +340,12 @@ router.post("/calculations/:id/confirm", confirmar, requireCalculationAccess, (r
   if (calc.status !== "DRAFT") return res.status(409).json({ error: "Only DRAFT calculations can be confirmed" });
   if (!calc.total_cbm) return res.status(400).json({ error: "Run compute before confirming" });
 
-  db.prepare("UPDATE cargo_calculations SET status='CONFIRMED', confirmed_at=datetime('now'), confirmed_by=? WHERE id=?")
-    .run(req.user.id, calc.id);
+  // Confirmar un cálculo es APROBAR el plan de estiba con el que se embarca.
+  const conf = db.prepare(
+    `UPDATE cargo_calculations SET status='CONFIRMED', confirmed_at=datetime('now'), confirmed_by=?
+      WHERE id=? AND (? = 1 OR organization_id = ?)`
+  ).run(req.user.id, calc.id, ...paramsDeEmpresa(req));
+  if (!conf.changes) return res.status(404).json({ error: "Not found" });
   db.prepare("INSERT INTO cargo_audit (calculation_id,action,actor_id) VALUES (?,?,?)")
     .run(calc.id, "CONFIRMED", req.user.id);
 
@@ -259,9 +361,16 @@ router.post("/calculations/:id/new-version", crearCalc, requireCalculationAccess
 
   const tx = db.transaction(() => {
     const newRef = `${calc.reference}-v${calc.version + 1}`;
+    // GOS-252 · La versión nueva hereda la empresa del cálculo del que sale, no
+    // la de quien la crea: es la misma carga, en otra versión. Si las tomara de
+    // quien versiona, un operador de plataforma —el único que cruza— movería el
+    // cálculo de empresa sin que nadie lo decidiera.
     const result = db.prepare(
-      "INSERT INTO cargo_calculations (reference,logistics_op_id,charter_fixture_id,mode,notes,created_by,client_id,version,parent_id) VALUES (?,?,?,?,?,?,?,?,?)"
-    ).run(newRef, calc.logistics_op_id, calc.charter_fixture_id, calc.mode, calc.notes, req.user.id, calc.client_id, calc.version + 1, calc.id);
+      `INSERT INTO cargo_calculations
+         (reference,logistics_op_id,charter_fixture_id,mode,notes,created_by,client_id,version,parent_id,organization_id)
+       VALUES (?,?,?,?,?,?,?,?,?,?)`
+    ).run(newRef, calc.logistics_op_id, calc.charter_fixture_id, calc.mode, calc.notes,
+          req.user.id, calc.client_id, calc.version + 1, calc.id, calc.organization_id);
 
     const newId = result.lastInsertRowid;
     const insLine = db.prepare(
@@ -269,7 +378,8 @@ router.post("/calculations/:id/new-version", crearCalc, requireCalculationAccess
     );
     lines.forEach(l => insLine.run(newId, l.cargo_type_id, l.description, l.quantity, l.length_m, l.width_m, l.height_m, l.weight_kg, l.stackable, l.sort_order));
 
-    db.prepare("UPDATE cargo_calculations SET status='SUPERSEDED' WHERE id=?").run(calc.id);
+    db.prepare(`UPDATE cargo_calculations SET status='SUPERSEDED'
+      WHERE id=? AND (? = 1 OR organization_id = ?)`).run(calc.id, ...paramsDeEmpresa(req));
     db.prepare("INSERT INTO cargo_audit (calculation_id,action,actor_id,delta_json) VALUES (?,?,?,?)")
       .run(newId, "NEW_VERSION", req.user.id, JSON.stringify({ parent_id: calc.id }));
 
