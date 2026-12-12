@@ -636,6 +636,27 @@ function rechazar({ documentId, reason, sinAutorizacion = false, alcance },
     return { ok: false, error: "NO_ESTA_PRESENTADO", state: d.state };
   }
 
+  // ─── GOS-275 · RECHAZAR Y DEVOLVER LA PLATA SON UNA SOLA COSA ────────────
+  //
+  // EL DEFECTO: el cambio de estado y la devolución al fondo eran DOS UPDATE
+  // sueltos. Si el segundo falla, el documento queda RECHAZADO y la plata no
+  // vuelve: el saldo del fondo deja de cuadrar con sus documentos, y la
+  // próxima compra en campo falla por saldo insuficiente sin que nadie
+  // entienda por qué —que es exactamente lo que el comentario de abajo dice
+  // que hay que evitar, y no estaba garantizado—.
+  //
+  // Y al revés es peor: si el estado no se guarda pero la plata sí vuelve, el
+  // fondo queda abonado por un gasto que sigue pendiente de aprobación.
+  //
+  // En SQLite una sentencia es atómica, dos no. Con PostgreSQL y un pool,
+  // menos todavía (expediente 4.8). Las tres escrituras —estado, fondo y la
+  // deuda de quien compró sin autorización— van juntas o no van.
+  // `deuda` se declara FUERA y se asigna dentro: la primera versión de esto la
+  // dejó dentro del cuerpo de la transacción y diez pruebas fallaron con
+  // «deuda is not defined». Envolver código en un bloque mueve el alcance de
+  // sus variables, y eso hay que mirarlo al envolver, no después.
+  let deuda = null;
+  const rechazo = db.transaction(() => {
   db.prepare(`UPDATE cj_documents SET state = 'RECHAZADO', rejected_by = ?,
       rejected_at = datetime('now'), rejection_reason = ?, updated_at = datetime('now')
     WHERE id = ? AND organization_id IS ?`)
@@ -654,7 +675,6 @@ function rechazar({ documentId, reason, sinAutorizacion = false, alcance },
       .run(d.amount, d.fund_id, alcance?.crossOrg ? 1 : 0,
            alcance?.organizationId ?? null);
   }
-  let deuda = null;
   if (sinAutorizacion && d.created_by) {
     db.prepare(`UPDATE cj_documents SET owed_by_user_id = ?, owed_amount = ?
       WHERE id = ? AND organization_id IS ?`)
@@ -682,6 +702,11 @@ function rechazar({ documentId, reason, sinAutorizacion = false, alcance },
 
   evento(documentId, "RECHAZO", "PRESENTADO", "RECHAZADO", String(reason).trim(), userId,
          d.organization_id);
+  });
+
+  // La transacción corre acá: estado, fondo, deuda y los dos eventos van juntos
+  // o no va ninguno. `deuda` se arma dentro y se lee después, como antes.
+  rechazo();
 
   // ─── GOS-90 · EL INFORME A RECURSOS HUMANOS Y A SEGURIDAD ─────────────────
   //

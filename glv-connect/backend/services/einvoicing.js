@@ -1361,8 +1361,29 @@ function numberDocument(documentId, { user = null } = {}) {
   // resolución. No se toma del usuario: un operador de plataforma cruza
   // empresas a propósito, y entonces la comprobación dependería de quién
   // teclea en vez de de quién factura.
-  const r = reserveNumber(d.resolution_id, { organizationId: d.organization_id });
-  if (!r.ok) return r;
+  // ─── GOS-275 · RESERVAR EL NÚMERO Y ESTAMPARLO SON UNA SOLA COSA ─────────
+  //
+  // EL DEFECTO: `reserveNumber` gasta el consecutivo con un UPDATE sobre
+  // `fe_resolutions`, y el UPDATE que lo ESTAMPA en el documento iba aparte,
+  // sin transacción. Si el segundo falla, el número queda consumido y NINGÚN
+  // documento lo lleva: un hueco en la numeración de la DIAN, que este mismo
+  // archivo llama sancionable unas líneas más arriba.
+  //
+  // Y hay un caso que lo hace peor: `fe_documents` tiene índice único sobre
+  // (prefijo, consecutivo). Si por un fallo anterior ya existe un documento
+  // con ese número, el estampado revienta —y el contador YA avanzó—, así que
+  // cada reintento quema otro número.
+  //
+  // En SQLite una sola sentencia es atómica, pero DOS no lo son. Y lo son
+  // menos todavía con PostgreSQL y un pool, donde cada sentencia podría salir
+  // por una conexión distinta y confirmarse sola (sección 4.8 del expediente).
+  //
+  // La transacción envuelve las dos escrituras Y la bitácora: si el estampado
+  // falla, no queda ni número gastado ni evento que diga que se numeró.
+  let r;
+  const numerar = db.transaction(() => {
+    r = reserveNumber(d.resolution_id, { organizationId: d.organization_id });
+    if (!r.ok) return r;
 
   // ─── NUMERAR NO TOCA LA CLAVE DE IDEMPOTENCIA ─────────────────────────────
   //
@@ -1388,13 +1409,20 @@ function numberDocument(documentId, { user = null } = {}) {
   // tiene por qué tocarla. Y re-numerar ya estaba bloqueado dos líneas arriba
   // por `status !== "BORRADOR"`, así que la sobrescritura no protegía nada: solo
   // rompía la deduplicación.
-  const fNum3 = tenant.filtroDeActor(user);
-  db.prepare(`UPDATE fe_documents SET prefix = ?, consecutive = ?, full_number = ?,
-    status = 'NUMERADO', updated_at = datetime('now')
-    WHERE id = ? AND ${fNum3.sql}`)
-    .run(r.prefix, r.consecutive, r.full_number, documentId, ...fNum3.params);
+    const fNum3 = tenant.filtroDeActor(user);
+    db.prepare(`UPDATE fe_documents SET prefix = ?, consecutive = ?, full_number = ?,
+      status = 'NUMERADO', updated_at = datetime('now')
+      WHERE id = ? AND ${fNum3.sql}`)
+      .run(r.prefix, r.consecutive, r.full_number, documentId, ...fNum3.params);
 
-  logEvent(documentId, "NUMERADO", null, `Consecutivo ${r.full_number}`);
+    logEvent(documentId, "NUMERADO", null, `Consecutivo ${r.full_number}`);
+    return { ok: true };
+  });
+
+  const hecho = numerar();
+  // `reserveNumber` devuelve su propio rechazo —resolución vencida, rango
+  // agotado, de otra empresa— y la transacción no escribió nada en ese caso.
+  if (!hecho.ok) return hecho;
   // Se devuelve la clave del documento tal como está, sin inventar otra: quien
   // numeró puede necesitarla para correlacionar, y tiene que ser la misma con
   // la que el formulario se identificó.

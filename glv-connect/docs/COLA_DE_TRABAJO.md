@@ -7029,6 +7029,85 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-275 · Dos escrituras que tenían que ser una, y las dos mueven plata
+
+### De dónde salió
+
+La sección 4.8 del expediente de migración concluye que pasar a PostgreSQL es
+una reescritura de la capa de datos, no un cambio de cadena de conexión. Esa es
+una decisión del dueño, no trabajo mío. Pero la sección nombra un riesgo que
+**ya existe hoy**: una operación de varias sentencias sin transacción deja medio
+estado si una falla.
+
+Medí los caminos que mueven plata con un barrido grueso —funciones de servicio
+con dos o más escrituras sobre tablas distintas y sin transacción— y fui a leer
+los doce candidatos. Dos eran reales.
+
+### El consecutivo de la DIAN
+
+`numberDocument` hacía dos escrituras sueltas: `reserveNumber` **gasta** el
+número subiendo el contador de la resolución, y un UPDATE aparte lo **estampa**
+en el documento. Si el segundo falla, el número queda consumido y **ningún
+documento lo lleva**: un hueco en la numeración de la DIAN, que el propio
+archivo llama sancionable unas líneas más arriba.
+
+Y hay un caso que lo hace peor, que es el que la prueba provoca: `fe_documents`
+tiene índice único sobre (prefijo, consecutivo). Si por un fallo anterior ya
+existe un documento con ese número, el estampado revienta **con el contador ya
+avanzado**, así que **cada reintento quema otro número** del rango autorizado.
+
+**Honestidad sobre el alcance:** GOS solo numera cuando `FE_NUMERACION` es
+`PROPIA`, y por omisión el número lo asigna el proveedor tecnológico. Así que el
+defecto estaba **latente, no activo** — y se arregla ahora porque un defecto
+latente en el consecutivo de la DIAN no es algo que convenga descubrir el día
+que se enciende.
+
+### El rechazo de caja menor
+
+`rechazar` hacía tres escrituras sueltas: el estado del documento, la devolución
+de la plata al fondo, y la deuda de quien compró sin autorización. Si la segunda
+falla, el documento queda **rechazado y la plata no vuelve**: el saldo del fondo
+deja de cuadrar con sus documentos y la próxima compra en campo falla por saldo
+insuficiente sin que nadie entienda por qué — que es exactamente lo que el
+comentario de ese código dice que hay que evitar, y no estaba garantizado.
+
+### El sabotaje que no midió nada, y lo que hice con él
+
+Al envolver las tres en una transacción, **quitarla no puso ninguna prueba
+roja**: nada medía la atomicidad, porque ninguna prueba hacía fallar la segunda
+escritura. Un arreglo sin medir es una afirmación, no un arreglo.
+
+Así que el fallo se **inyecta** con un disparador temporal sobre `cj_funds` que
+aborta el UPDATE: es un fallo de base de datos de verdad —el mismo que
+produciría una restricción o un disco lleno— y se quita al terminar. Con él, el
+sabotaje sí se pone rojo.
+
+### Medición
+
+| Sabotaje | Rojo |
+|---|---|
+| la numeración vuelve a ser dos escrituras sueltas | «el consecutivo no queda gastado» |
+| el rechazo vuelve a ser updates sueltos | «el documento no queda rechazado» |
+
+**4.225 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
+### Mis defectos del ciclo
+
+1. **Envolver código movió el alcance de una variable.** `let deuda = null`
+   quedó dentro del cuerpo de la transacción y diez pruebas fallaron con
+   «deuda is not defined». Envolver un bloque cambia dónde viven sus
+   variables, y eso hay que mirarlo **al envolver**, no después.
+2. **Supuse la firma de `rechazar`**, sexto ciclo de la misma clase: el segundo
+   argumento es el id del usuario, no un objeto, y el alcance se pasa. Devolvía
+   `NO_ENCONTRADO`, que mandaba a buscar el defecto a la siembra en vez de a la
+   llamada. Lo arreglé leyendo cómo la llama la ruta de verdad.
+3. **Y la siembra, de a una columna otra vez**: `cj_funds.fund_code` no es
+   `code`, y `cj_documents.counterparty_name` es obligatoria. La segunda vez
+   leí la lista completa de obligatorias sin valor por omisión de una sola vez,
+   que es lo que correspondía hacer primero.
+
+---
+
 ## GOS-274 · Las cifras guardadas como texto, y un conteo que estaba corto
 
 ### El defecto, y por qué es intermitente
