@@ -244,6 +244,17 @@ function periodoDe(organizationId, ymd) {
     .get(organizationId, y, m);
 }
 
+// GOS-284 · LOS MESES CERRADOS DE UNA EMPRESA, EN UNA SOLA CONSULTA.
+//
+// Las cuatro listas de pendientes marcan cada fila con «su mes está cerrado»,
+// y preguntarlo fila por fila con `periodoDe` serían N consultas por pantalla.
+function mesesCerrados(organizationId) {
+  return new Set(db.prepare(`SELECT year, month FROM acc_periods
+      WHERE organization_id = ? AND status = 'CERRADO'`)
+    .all(organizationId)
+    .map(r => `${r.year}-${String(r.month).padStart(2, "0")}`));
+}
+
 function periodos(userId, year = null) {
   const a = alcance(userId);
   if (!a.ok) return a;
@@ -1227,6 +1238,7 @@ function documentosSinAsentar(userId, { limit = 100, mes = null } = {}) {
          WHERE organization_id = ? AND source_kind = 'FACTURA_ELECTRONICA'
            AND active = 1`).all(a.organizationId).map(r => r.line_role));
 
+  const cerrados = mesesCerrados(a.organizationId);
   return { ok: true, documentos: docs.map(f => {
     const importes = importesDeFactura(f);
     const faltan = Object.keys(importes).filter(p => !reglas.has(p));
@@ -1244,6 +1256,15 @@ function documentosSinAsentar(userId, { limit = 100, mes = null } = {}) {
       importes,
       // Lo que impide asentarlo, dicho ANTES de que alguien pulse el botón.
       reglas_que_faltan: faltan,
+      // GOS-284 · «SU MES ESTÁ CERRADO», DICHO ANTES DEL CLIC.
+      //
+      // El documento SÍ se puede asentar: `asentarDocumento` acepta otra fecha
+      // de comprobante, y asentarlo en el mes abierto es el tratamiento
+      // correcto de un documento que llegó tarde. Lo que no se podía era
+      // enterarse antes: el botón mandaba la fecha del documento y volvía con
+      // PERIODO_CERRADO. Por eso esto NO apaga `se_puede_asentar` —apagarlo
+      // sería mentir al revés— : avisa, y la pantalla pide la fecha.
+      periodo_cerrado: cerrados.has(String(f.issue_date || "").slice(0, 7)),
       se_puede_asentar: faltan.length === 0,
     };
   }) };
@@ -1384,6 +1405,7 @@ function cajaMenorSinAsentar(userId, { limit = 100, mes = null } = {}) {
     porOrigen.get(r.source_kind).add(r.line_role);
   }
 
+  const cerrados = mesesCerrados(a.organizationId);
   return { ok: true, documentos: docs.map(c => {
     const origen = origenDeCajaMenor(c);
     const importes = importesDeCajaMenor(c);
@@ -1396,6 +1418,15 @@ function cajaMenorSinAsentar(userId, { limit = 100, mes = null } = {}) {
       counterparty_name: c.counterparty_name, area: c.area, state: c.state,
       source_kind: origen, importes,
       reglas_que_faltan: faltan,
+      // GOS-284 · «SU MES ESTÁ CERRADO», DICHO ANTES DEL CLIC.
+      //
+      // El documento SÍ se puede asentar: `asentarDocumento` acepta otra fecha
+      // de comprobante, y asentarlo en el mes abierto es el tratamiento
+      // correcto de un documento que llegó tarde. Lo que no se podía era
+      // enterarse antes: el botón mandaba la fecha del documento y volvía con
+      // PERIODO_CERRADO. Por eso esto NO apaga `se_puede_asentar` —apagarlo
+      // sería mentir al revés— : avisa, y la pantalla pide la fecha.
+      periodo_cerrado: cerrados.has(String(c.doc_date || "").slice(0, 7)),
       se_puede_asentar: faltan.length > 0 ? false : Object.keys(importes).length > 0,
     };
   }) };
@@ -1512,6 +1543,7 @@ function proveedoresSinAsentar(userId, { limit = 100, mes = null } = {}) {
          WHERE organization_id = ? AND source_kind = 'FACTURA_DE_PROVEEDOR'
            AND active = 1`).all(a.organizationId).map(r => r.line_role));
 
+  const cerrados = mesesCerrados(a.organizationId);
   return { ok: true, documentos: docs.map(f => {
     const importes = importesDeFacturaDeProveedor(f);
     const faltan = Object.keys(importes).filter(p => !reglas.has(p));
@@ -1521,6 +1553,15 @@ function proveedoresSinAsentar(userId, { limit = 100, mes = null } = {}) {
       currency: f.currency, total_minor: Number(f.total_minor) || 0,
       state: f.state, area_code: f.area_code, route: f.route,
       importes, reglas_que_faltan: faltan,
+      // GOS-284 · «SU MES ESTÁ CERRADO», DICHO ANTES DEL CLIC.
+      //
+      // El documento SÍ se puede asentar: `asentarDocumento` acepta otra fecha
+      // de comprobante, y asentarlo en el mes abierto es el tratamiento
+      // correcto de un documento que llegó tarde. Lo que no se podía era
+      // enterarse antes: el botón mandaba la fecha del documento y volvía con
+      // PERIODO_CERRADO. Por eso esto NO apaga `se_puede_asentar` —apagarlo
+      // sería mentir al revés— : avisa, y la pantalla pide la fecha.
+      periodo_cerrado: cerrados.has(String(f.issue_date || "").slice(0, 7)),
       se_puede_asentar: faltan.length === 0 && Object.keys(importes).length > 0,
     };
   }) };
@@ -1642,6 +1683,7 @@ function lineasBancariasSinAsentar(userId, { statementId = null, limit = 200, me
         AND source_kind IN ('EXTRACTO_BANCARIO_SALIDA','EXTRACTO_BANCARIO_ENTRADA')`)
     .all(a.organizationId);
 
+  const cerrados = mesesCerrados(a.organizationId);
   return { ok: true, lineas: lineas.map(l => {
     const origen = origenDeLineaBancaria(l);
     const papeles = reglas.filter(r => r.source_kind === origen)
@@ -1651,6 +1693,15 @@ function lineasBancariasSinAsentar(userId, { statementId = null, limit = 200, me
       // Entre estos elige quien concilia. Si está vacío, no hay nada que
       // ofrecer y la pantalla dice que falta configurar reglas.
       papeles_disponibles: papeles,
+      // GOS-284 · «SU MES ESTÁ CERRADO», DICHO ANTES DEL CLIC.
+      //
+      // El documento SÍ se puede asentar: `asentarDocumento` acepta otra fecha
+      // de comprobante, y asentarlo en el mes abierto es el tratamiento
+      // correcto de un documento que llegó tarde. Lo que no se podía era
+      // enterarse antes: el botón mandaba la fecha del documento y volvía con
+      // PERIODO_CERRADO. Por eso esto NO apaga `se_puede_asentar` —apagarlo
+      // sería mentir al revés— : avisa, y la pantalla pide la fecha.
+      periodo_cerrado: cerrados.has(String(l.value_date || "").slice(0, 7)),
       se_puede_asentar: papeles.length > 0,
     };
   }) };

@@ -1372,16 +1372,59 @@ function Reglas() {
 // LO QUE ESTA PANTALLA NO PIDE: las cifras. Las trae el servidor del documento.
 // Si se teclearan acá, el asiento y la factura podrían decir cosas distintas,
 // que es el defecto que esto viene a cerrar, no a mover de sitio.
+// ─── GOS-284 · LA FECHA DEL ASIENTO CUANDO EL MES DEL DOCUMENTO ESTÁ CERRADO ─
+//
+// EL DEFECTO QUE CIERRA
+//
+// Un documento fechado en un mes YA CERRADO se puede asentar —el servidor
+// acepta otra fecha de comprobante, y asentarlo en el mes abierto es el
+// tratamiento correcto de un documento que llegó tarde—. Pero estas cuatro
+// pantallas mandaban `body: {}`, o sea la fecha del documento, así que el
+// botón decía «listo para asentar» y volvía con PERIODO_CERRADO.
+//
+// POR QUÉ UNA PIEZA Y NO CUATRO COPIAS
+//
+// Son cuatro paneles con la misma regla. En este repositorio, una regla
+// escrita cuatro veces se arregla una vez y se queda mal en las otras tres:
+// ha pasado con el alcance de empresa, con el bloqueo de credenciales y con
+// el aviso de magnitud. Una sola pieza, usada por los cuatro.
+//
+// LO QUE NO HACE: elegir la fecha. Poner hoy por omisión movería la venta de
+// mes sin que nadie lo decidiera, y el mes de un ingreso no es un detalle de
+// presentación. Sin fecha, el botón no se habilita.
+function useFechaDeAsiento() {
+  const [fechas, setFechas] = useState({});
+  const pide   = (f) => !!f?.periodo_cerrado;
+  const falta  = (f) => pide(f) && !fechas[f.id];
+  const cuerpo = (f, extra = {}) =>
+    pide(f) ? { ...extra, voucher_date: fechas[f.id] } : extra;
+
+  const Celda = ({ fila }) => !pide(fila) ? null : (
+    <div style={{ marginTop: 6 }}>
+      <div style={{ fontSize: 12, color: "#92400e", marginBottom: 4 }}>
+        su mes ({String(fila.issue_date || fila.doc_date || fila.value_date || "")
+                  .slice(0, 7)}) está cerrado — elija la fecha del asiento
+      </div>
+      <input type="date" style={{ ...inp, maxWidth: 160 }}
+        value={fechas[fila.id] || ""}
+        onChange={e => setFechas(v => ({ ...v, [fila.id]: e.target.value }))} />
+    </div>
+  );
+
+  return { pide, falta, cuerpo, Celda };
+}
+
 function Pendientes() {
   const pend = useDatos("/accounting/pending-documents");
   const { obrando, correr, Aviso } = useAccion({ onHecho: () => pend.recargar() });
+  const fechaAsiento = useFechaDeAsiento();
 
   const filas = pend.datos?.documentos || [];
   const listas = filas.filter(d => d.se_puede_asentar).length;
 
   async function asentar(doc) {
     await correr(() => apiFetch(`/accounting/invoices/${doc.id}/post`,
-      { method: "POST", body: {} }),
+      { method: "POST", body: fechaAsiento.cuerpo(doc) }),
       `Factura ${doc.full_number} contabilizada.`);
   }
 
@@ -1433,9 +1476,11 @@ function Pendientes() {
                       falta la regla de {d.reglas_que_faltan.join(", ").toLowerCase().replace(/_/g, " ")}
                     </span>
                   )}
+                  <fechaAsiento.Celda fila={d} />
                 </td>
                 <td>
-                  <Btn disabled={obrando || !d.se_puede_asentar}
+                  <Btn disabled={obrando || !d.se_puede_asentar
+                                 || fechaAsiento.falta(d)}
                        onClick={() => asentar(d)}>Contabilizar</Btn>
                 </td>
               </tr>
@@ -1460,13 +1505,14 @@ function Pendientes() {
 function CajaSinAsentar() {
   const pend = useDatos("/accounting/pending-cash");
   const { obrando, correr, Aviso } = useAccion({ onHecho: () => pend.recargar() });
+  const fechaAsiento = useFechaDeAsiento();
 
   const filas = pend.datos?.documentos || [];
   const listos = filas.filter(c => c.se_puede_asentar).length;
 
   async function asentar(c) {
     await correr(() => apiFetch(`/accounting/cash-documents/${c.id}/post`,
-      { method: "POST", body: {} }),
+      { method: "POST", body: fechaAsiento.cuerpo(c) }),
       `Documento ${c.doc_number} contabilizado.`);
   }
 
@@ -1520,9 +1566,11 @@ function CajaSinAsentar() {
                       {" en "}{String(c.source_kind).replace(/_/g, " ").toLowerCase()}
                     </span>
                   )}
+                  <fechaAsiento.Celda fila={c} />
                 </td>
                 <td>
-                  <Btn disabled={obrando || !c.se_puede_asentar}
+                  <Btn disabled={obrando || !c.se_puede_asentar
+                                 || fechaAsiento.falta(c)}
                        onClick={() => asentar(c)}>Contabilizar</Btn>
                 </td>
               </tr>
@@ -1542,13 +1590,14 @@ function CajaSinAsentar() {
 function ProveedoresSinAsentar() {
   const pend = useDatos("/accounting/pending-supplier-invoices");
   const { obrando, correr, Aviso } = useAccion({ onHecho: () => pend.recargar() });
+  const fechaAsiento = useFechaDeAsiento();
 
   const filas = pend.datos?.documentos || [];
   const listas = filas.filter(f => f.se_puede_asentar).length;
 
   async function asentar(f) {
     await correr(() => apiFetch(`/accounting/supplier-invoices/${f.id}/post`,
-      { method: "POST", body: {} }),
+      { method: "POST", body: fechaAsiento.cuerpo(f) }),
       `Factura ${f.supplier_number} contabilizada.`);
   }
 
@@ -1592,9 +1641,11 @@ function ProveedoresSinAsentar() {
                       falta la regla de {f.reglas_que_faltan.join(", ").toLowerCase()}
                     </span>
                   )}
+                  <fechaAsiento.Celda fila={f} />
                 </td>
                 <td>
-                  <Btn disabled={obrando || !f.se_puede_asentar}
+                  <Btn disabled={obrando || !f.se_puede_asentar
+                                 || fechaAsiento.falta(f)}
                        onClick={() => asentar(f)}>Contabilizar</Btn>
                 </td>
               </tr>
@@ -1621,6 +1672,7 @@ function ProveedoresSinAsentar() {
 function LineasBancarias() {
   const pend = useDatos("/accounting/pending-bank-lines");
   const { obrando, correr, Aviso } = useAccion({ onHecho: () => pend.recargar() });
+  const fechaAsiento = useFechaDeAsiento();
   const [papelDe, setPapelDe] = useState({});
 
   const filas = pend.datos?.lineas || [];
@@ -1628,7 +1680,7 @@ function LineasBancarias() {
 
   async function asentar(l) {
     await correr(() => apiFetch(`/accounting/bank-lines/${l.id}/post`, {
-      method: "POST", body: { line_role: papelDe[l.id] },
+      method: "POST", body: fechaAsiento.cuerpo(l, { line_role: papelDe[l.id] }),
     }), `Línea ${l.line_no} contabilizada.`);
   }
 
@@ -1686,9 +1738,11 @@ function LineasBancarias() {
                       sin reglas para {String(l.source_kind).replace(/_/g, " ").toLowerCase()}
                     </span>
                   )}
+                  <fechaAsiento.Celda fila={l} />
                 </td>
                 <td>
-                  <Btn disabled={obrando || !l.se_puede_asentar || !papelDe[l.id]}
+                  <Btn disabled={obrando || !l.se_puede_asentar || !papelDe[l.id]
+                                 || fechaAsiento.falta(l)}
                        onClick={() => asentar(l)}>Contabilizar</Btn>
                 </td>
               </tr>

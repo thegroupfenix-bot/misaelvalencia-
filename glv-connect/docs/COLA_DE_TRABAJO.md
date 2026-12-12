@@ -7029,6 +7029,54 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-284 · El documento que llega tarde: la salida existía y no tenía pantalla
+
+GOS-283 cerró el camino de ida —no se cierra un mes con documentos sin asentar—. Queda el de
+vuelta: un documento que **llega** fechado en un mes ya cerrado, que es lo normal con una
+factura de proveedor que aparece tarde. Medido antes de tocar nada:
+
+```
+factura del 2026-05-20, con mayo ya cerrado
+asentarla con su fecha            →  PERIODO_CERRADO
+asentarla con fecha de noviembre  →  ok
+```
+
+O sea: **el sistema ya tenía la salida correcta** —asentar en el mes abierto, que es el
+tratamiento contable de un documento tardío— y las cuatro pantallas no la ofrecían. Mandaban
+`body: {}`, la lista decía «listo para asentar», y el botón volvía con el error. Una función
+sin pantalla, que es una clase de defecto que este proyecto ya pagó varias veces.
+
+Las cuatro listas marcan ahora `periodo_cerrado`, y **no apagan `se_puede_asentar`**: apagarlo
+mentiría al revés, diciendo que el documento no se puede asentar. Avisa, y la pantalla pide la
+fecha.
+
+**Lo que no se decidió acá:** ninguna fecha. Poner hoy por omisión movería un ingreso de mes
+sin que nadie lo decidiera, y en qué mes cae un ingreso no es un detalle de presentación. Sin
+fecha tecleada, el botón no se habilita, y la prueba falla si la pieza empieza a poner una.
+
+**Una pieza compartida y no cuatro copias.** Son cuatro paneles con la misma regla, y en este
+repositorio una regla escrita cuatro veces se arregla una vez y se queda mal en las otras
+tres: ha pasado con el alcance de empresa, con el bloqueo de credenciales y con el aviso de
+magnitud. La prueba cuenta **cuatro** usos de cada parte de la pieza, así que un panel que
+deje de usarla pone la suite roja en vez de volver a mandar la fecha del documento.
+
+Los meses cerrados se leen **una vez por pantalla** y se consultan en memoria: preguntarlo
+fila por fila serían N consultas por carga.
+
+### Mi defecto del ciclo
+
+Al marcar las cuatro listas usé un ancla que aparecía más de una vez y metí **tres
+declaraciones de la misma variable en una sola función**. Lo vio el intérprete al primer
+intento —«Identifier 'cerrados' has already been declared»— y lo rehice anclando dentro de
+cada función. Barato porque falló fuerte y de inmediato; el mismo error sobre un ancla que
+*casi* es única habría pasado desapercibido.
+
+Y el candidato que había anunciado para este ciclo —«el cierre no comprueba que el libro
+cuadre»— era **falso**: un comprobante descuadrado no se contabiliza, así que el libro del mes
+cuadra por construcción. Lo medí antes de escribir nada.
+
+**4.273 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
 ## GOS-283 · Cerrar el mes dejaba documentos fuera del libro para siempre
 
 `cerrarPeriodo` ya se negaba a cerrar un mes con **comprobantes en borrador**, nombrando
