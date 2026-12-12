@@ -8,7 +8,7 @@ const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 const tenant = require("../services/tenantScope");
 const M = require("../services/money");
-const { cifrasDelCuerpo } = require("./_helpers");
+const { cifrasDelCuerpo, topeLimite } = require("./_helpers");
 
 // GOS-65 · POR QUÉ NO SE REDONDEA POR LÍNEA
 //
@@ -604,6 +604,73 @@ router.post("/orders/:id/receipts", editarInv, (req, res) => {
   });
   try { const id = receipt(); res.status(201).json(db.prepare("SELECT * FROM goods_receipts WHERE id=? AND organization_id=?").get(id, empresa)); }
   catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+// GOS-308 · Las actas de recepción, que se podían crear y no leer.
+//
+// Hasta acá `goods_receipts` no tenía NINGUNA ruta de lectura: la fila se veía
+// una sola vez, en la respuesta del POST que la creó. El acta es el documento
+// que dice qué llegó de verdad contra lo que se pidió, a qué bodega, quién lo
+// recibió, cuándo y con qué remisión del proveedor — el papel con el que se
+// reclama un faltante.
+//
+// El movimiento de inventario que genera sí se ve en el kardex, y guarda
+// `reference_type='goods_receipt'` con el id. Pero no había a quién preguntarle
+// por ese id, así que el rastro existía CORTADO EN EL ÚLTIMO TRAMO.
+//
+// Y una recepción parcial es el caso normal: una orden se recibe en varias
+// actas. Sin lista no hay forma de saber cuántas van ni cuál trajo qué.
+//
+// El proveedor sale de `purchase_orders.supplier_name`, que la orden guarda
+// desnormalizado: el nombre que iba en el papel el día de la compra, que es el
+// que corresponde al acta aunque el proveedor se renombre después.
+router.get("/receipts", verInv, (req, res) => {
+  const f = filtro(req, "g");
+  if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
+  const porOrden = req.query.order_id ? Number(req.query.order_id) : null;
+  res.json({ ok: true,
+    receipts: db.prepare(`SELECT g.*, o.code AS order_code,
+          o.supplier_name, w.name AS warehouse_name, u.name AS received_name,
+          (SELECT COUNT(*) FROM goods_receipt_items i WHERE i.receipt_id = g.id)
+            AS line_count
+        FROM goods_receipts g
+        JOIN purchase_orders o ON o.id = g.purchase_order_id
+        LEFT JOIN warehouses w ON w.id = g.warehouse_id
+        LEFT JOIN users u ON u.id = g.received_by
+       WHERE ${f.sql}${porOrden ? " AND g.purchase_order_id = ?" : ""}
+       ORDER BY g.received_at DESC, g.id DESC LIMIT ?`)
+      .all(...f.params, ...(porOrden ? [porOrden] : []),
+           topeLimite(req.query.limit || 100)) });
+});
+
+router.get("/receipts/:id(\\d+)", verInv, (req, res) => {
+  const f = filtro(req, "g");
+  if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
+  const acta = db.prepare(`SELECT g.*, o.code AS order_code, o.supplier_name,
+        o.currency, w.name AS warehouse_name, u.name AS received_name
+      FROM goods_receipts g
+      JOIN purchase_orders o ON o.id = g.purchase_order_id
+      LEFT JOIN warehouses w ON w.id = g.warehouse_id
+      LEFT JOIN users u ON u.id = g.received_by
+     WHERE g.id = ? AND ${f.sql}`).get(Number(req.params.id), ...f.params);
+  // 404 y no 403 para el acta ajena: un 403 confirmaría que ese número existe.
+  if (!acta) return res.status(404).json({ error: "Acta no encontrada." });
+
+  // Los renglones se alcanzan SOLO a través de su acta, que ya vino acotada y
+  // respondió 404 si no es de quien pregunta.
+  // ALCANCE COMPROBADO ARRIBA: cuelgan de `acta.id`.
+  //
+  // Lo pedido y lo recibido en total salen del renglón de la ORDEN, no de una
+  // resta hecha acá: si cada lectura resta por su cuenta, dos pantallas dan
+  // cifras distintas del mismo faltante.
+  const items = db.prepare(`SELECT i.id, i.quantity, i.lot_code, i.expiry_date,
+        p.description, p.unit, p.quantity AS ordered_quantity,
+        p.received_quantity AS received_total
+      FROM goods_receipt_items i
+      JOIN purchase_order_items p ON p.id = i.purchase_order_item_id
+     WHERE i.receipt_id = ? ORDER BY i.id`).all(acta.id);
+
+  res.json({ ...acta, items });
 });
 
 router.get("/warehouses", verInv, (req, res) => {

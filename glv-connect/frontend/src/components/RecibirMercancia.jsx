@@ -45,10 +45,24 @@ import { apiFetch } from "../api.js";
 export default function RecibirMercancia() {
   const ordenes = useDatos("/procurement/orders");
   const [abierta, setAbierta] = useState(null);
+  // Un contador, no un booleano: recibir dos veces seguidas tiene que recargar
+  // las actas las dos veces, y un booleano que ya está en `true` no cambia.
+  const [actasVersion, setActasVersion] = useState(0);
 
+  // GOS-308 · Si las órdenes fallan, las ACTAS SIGUEN SALIENDO. Antes este
+  // retorno temprano se llevaba toda la tarjeta, y las actas no dependen de las
+  // órdenes: un fallo en una lectura dejaba sin ver lo que ya está registrado.
   if (ordenes.error) {
-    return <Fallo error={ordenes.error} que="las órdenes de compra"
-             onRecargar={ordenes.recargar} />;
+    return (
+      <Card>
+        <strong>Recepción de mercancía</strong>
+        <div style={{ marginTop: 10 }}>
+          <Fallo error={ordenes.error} que="las órdenes de compra"
+                 onRecargar={ordenes.recargar} />
+        </div>
+        <ActasRecibidas version={actasVersion} />
+      </Card>
+    );
   }
 
   // El listado del servidor es un arreglo, no un objeto con llave.
@@ -101,10 +115,136 @@ export default function RecibirMercancia() {
 
       {abierta != null && (
         <div style={{ marginTop: 12 }}>
-          <Recepcion orderId={abierta} onHecho={() => ordenes.recargar()} />
+          <Recepcion orderId={abierta} onHecho={() => {
+            ordenes.recargar(); setActasVersion(v => v + 1);
+          }} />
         </div>
       )}
+
+      <ActasRecibidas version={actasVersion} />
     </Card>
+  );
+}
+
+// GOS-308 · Las actas ya recibidas.
+//
+// POR QUÉ ESTÁ ACÁ Y NO EN SU PROPIO MÓDULO
+//
+// El acta se crea en esta pantalla, así que acá es donde se busca después. Un
+// módulo aparte obligaría a recordar dónde quedó lo que se acaba de registrar.
+//
+// Hasta GOS-308 el acta se podía crear y NO SE PODÍA LEER: la fila se veía una
+// sola vez, en la respuesta del POST. El movimiento de inventario sí aparece en
+// el kardex y guarda el id del acta, pero no había a quién preguntarle por ese
+// id — el rastro existía cortado en el último tramo.
+//
+// Lo que esta tabla dice y que no es obvio: la CANTIDAD del renglón es lo que
+// trajo ESTA acta, no el total recibido de la orden. Una orden se recibe en
+// varias actas, y confundir las dos cifras es creer que falta mercancía que ya
+// llegó. Por eso el detalle muestra las tres: lo pedido, lo recibido en total y
+// lo de esta acta.
+function ActasRecibidas({ version }) {
+  const actas = useDatos(`/procurement/receipts?limit=50&v=${version}`);
+  const [abierta, setAbierta] = useState(null);
+
+  if (actas.error) {
+    return <div style={{ marginTop: 14 }}>
+      <Fallo error={actas.error} que="las actas de recepción"
+             onRecargar={actas.recargar} />
+    </div>;
+  }
+
+  const lista = actas.datos?.receipts || [];
+
+  return (
+    <div style={{ marginTop: 18, borderTop: "1px solid var(--line)", paddingTop: 14 }}>
+      <strong>Actas de recepción registradas</strong>
+      <p style={{ margin: "6px 0 10px", fontSize: 12.5, color: "var(--muted)" }}>
+        El acta es el papel con el que se reclama un faltante: dice qué llegó de
+        verdad, a qué bodega, quién lo recibió y con qué remisión del proveedor.
+      </p>
+
+      {lista.length === 0 ? (
+        <Empty title="Todavía no hay actas registradas"
+          hint="Cada recepción que se registre arriba queda acá, con su remisión
+                y sus renglones." />
+      ) : (
+        <Table head={["Acta", "Orden", "Proveedor", "Bodega", "Recibió",
+                      "Fecha", "Remisión", "Renglones", ""]}>
+          {lista.map(a => (
+            <tr key={a.id}>
+              <td>{a.code}</td>
+              <td>{a.order_code}</td>
+              <td>{a.supplier_name || "—"}</td>
+              <td>{a.warehouse_name || "—"}</td>
+              <td>{a.received_name || "—"}</td>
+              <td>{(a.received_at || "").slice(0, 16).replace("T", " ") || "—"}</td>
+              {/* La remisión puede faltar —es opcional en el formulario— y un
+                  vacío sin guion se lee como columna corrida. */}
+              <td>{a.document_ref || "—"}</td>
+              <td>{fmtNum(a.line_count)}</td>
+              <td>
+                <Btn onClick={() => setAbierta(abierta === a.id ? null : a.id)}>
+                  {abierta === a.id ? "Cerrar" : "Ver"}
+                </Btn>
+              </td>
+            </tr>
+          ))}
+        </Table>
+      )}
+
+      {abierta != null && <DetalleDeActa id={abierta} />}
+    </div>
+  );
+}
+
+function DetalleDeActa({ id }) {
+  const acta = useDatos(`/procurement/receipts/${id}`);
+
+  if (acta.error) {
+    return <div style={{ marginTop: 10 }}>
+      <Fallo error={acta.error} que="el detalle del acta"
+             onRecargar={acta.recargar} />
+    </div>;
+  }
+  if (!acta.datos) return null;
+
+  const items = acta.datos.items || [];
+  return (
+    <div style={{ marginTop: 12 }}>
+      <strong style={{ fontSize: 13 }}>
+        Acta {acta.datos.code} · orden {acta.datos.order_code}
+      </strong>
+      {acta.datos.notes && (
+        <p style={{ margin: "4px 0 8px", fontSize: 12.5 }}>
+          <span style={{ color: "var(--muted)" }}>Observación: </span>
+          {acta.datos.notes}
+        </p>
+      )}
+      {items.length === 0 ? (
+        <Empty title="Esta acta no tiene renglones"
+          hint="Un acta sin renglones no sustenta ninguna entrada de inventario.
+                Si acaba de registrarla, vuelva a cargar." />
+      ) : (
+        <Table head={["Artículo", "Unidad", "Pedido", "Recibido en total",
+                      "En esta acta", "Lote", "Vence"]}>
+          {items.map(l => (
+            <tr key={l.id}>
+              <td>{l.description}</td>
+              <td>{l.unit || "—"}</td>
+              <td>{fmtNum(l.ordered_quantity)}</td>
+              {/* Lo recibido EN TOTAL sale del renglón de la orden, no de una
+                  suma hecha acá: si cada pantalla la calcula, dos dan cifras
+                  distintas del mismo faltante. */}
+              <td>{fmtNum(l.received_total)}</td>
+              <td><strong>{fmtNum(l.quantity)}</strong></td>
+              <td>{l.lot_code || "—"}</td>
+              <td>{l.expiry_date || "—"}</td>
+            </tr>
+          ))}
+        </Table>
+      )}
+    </div>
   );
 }
 

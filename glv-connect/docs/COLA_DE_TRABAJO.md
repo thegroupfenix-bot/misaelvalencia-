@@ -7029,6 +7029,59 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-308 · El acta de recepción se podía crear y no se podía leer
+
+Lo que GOS-307 dejó anotado. `goods_receipts` **no tenía ninguna ruta de
+lectura**: se revisaron los once `router.get` de compras y ninguno la devolvía.
+La única vez que esa fila se veía era en la respuesta del POST que la creó, y
+eso dura lo que dura la pantalla.
+
+### Lo que pesa
+
+El acta es el documento que dice **qué llegó de verdad** contra lo que se pidió,
+a qué bodega, quién lo recibió, cuándo y con qué remisión del proveedor. Es el
+papel con el que se reclama un faltante y con el que se defiende una diferencia
+de inventario.
+
+El movimiento de inventario que genera **sí** se ve en el kardex, y guarda
+`reference_type='goods_receipt'` con el id del acta. Pero no había a quién
+preguntarle por ese id: **el rastro existía cortado en el último tramo**.
+
+Y una recepción parcial es el caso normal, no el raro: una orden se recibe en
+varias actas. Sin lista no había forma de saber cuántas van ni cuál trajo qué.
+
+### Lo que se agregó
+
+`GET /procurement/receipts` (con filtro opcional por orden) y
+`GET /procurement/receipts/:id` con sus renglones, más la lista en la pantalla
+de recepción — **donde el acta se crea es donde se busca después**; un módulo
+aparte obligaría a recordar dónde quedó lo que se acaba de registrar.
+
+Tres decisiones con su motivo:
+
+1. **El proveedor sale de `purchase_orders.supplier_name`**, que la orden guarda
+   desnormalizado: el nombre que iba en el papel el día de la compra, que es el
+   que corresponde al acta aunque el proveedor se renombre después.
+2. **Lo pedido y lo recibido en total salen del renglón de la orden**, no de una
+   resta hecha en la ruta. Si cada lectura resta por su cuenta, dos pantallas
+   dan cifras distintas del mismo faltante.
+3. El detalle muestra **las tres cifras**: lo pedido, lo recibido en total y lo
+   de esta acta. Confundir la última con el total es creer que falta mercancía
+   que ya llegó.
+
+Y un arreglo de paso, de la clase que el dueño pidió vigilar: si las órdenes
+fallaban, el retorno temprano **se llevaba toda la tarjeta** y las actas no
+salían. Las actas no dependen de las órdenes. Ahora el fallo se muestra y las
+actas siguen abajo.
+
+### Cuatro sabotajes y uno en la pantalla
+
+Quitar el filtro de la lista (3 de 6 rojas), quitarlo del detalle (1),
+devolver la lista vacía siempre (3), un acta sin renglones (1), y cambiarle el
+nombre a un campo en la pantalla (1). Los cinco rojos.
+
+**4.373 pruebas, 0 fallas** en las tres zonas.
+
 ## GOS-307 · La bitácora de compras se leía desde cualquier empresa
 
 Barrido de las **83 tablas con columna de empresa**: siete no aparecen por
