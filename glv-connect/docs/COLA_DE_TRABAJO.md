@@ -7029,6 +7029,92 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-291 · El anticipo del cliente, que estaba contestado y sin construir
+
+Primero un barrido que no dio nada, y se dice: de los candidatos que quedaban de GOS-289
+—cifras leídas de un objeto que llega en la petición— **los cuatro eran falsos positivos**. Los
+topes de descuento comercial los configura un administrador, el mapeo de documentos es una fila
+de la base, y el total de una oferta se calcula en el servidor con el precio del catálogo. La
+familia está agotada, y seguir cavando ahí habría sido gastar un ciclo en nada.
+
+Lo que sí apareció al mirar: **la respuesta C1 del dueño está contestada y sin construir.**
+Medido antes de escribir una línea: ni `fe_documents`, ni `clients`, ni `commercial_quotes`
+tienen una sola columna de anticipo, abono o saldo, y **no existe ninguna tabla de pagos ni de
+cobros**. `ct_advances` son los anticipos que GLV le paga al TRANSPORTADOR —plata que sale—. El
+anticipo del cliente —plata que entra— no estaba en ninguna parte, así que el sistema **no podía
+decir cuánto debe un cliente**.
+
+### Lo que se construyó, con la regla del dueño y no la mía
+
+«Se factura completo, se abona saldo en factura o anticipo y se deja saldo pendiente… pero **la
+factura es total**. Siempre abonamos anticipo y se emite nota adjunta con el saldo pendiente y
+soportes de anticipos.»
+
+- **La factura no cambia de total.** Es literal de la respuesta y además es lo correcto ante la
+  DIAN: un anticipo no reduce la base gravable, se cruza como abono. Hay prueba de que el total
+  guardado no se toque.
+- **El saldo se deriva, nunca se guarda.** Una columna de saldo es una segunda verdad que se
+  desincroniza —ya se pagó ese defecto con la lista de documentos sin asentar—. Reversar un
+  abono devuelve el saldo por construcción.
+- **El soporte es obligatorio.** La nota tiene que llevar «soportes de anticipos»: sin la
+  referencia del comprobante, el abono no se sustenta ante un revisor.
+- **No se cruza moneda distinta** (P40), **no se abona más de lo que hay ni más de lo que falta
+  por cobrar** —abonar de más deja la factura con saldo negativo, que no es un saldo— y **el
+  anticipo de un cliente no abona la factura de otro**.
+- **Revertir exige motivo escrito y no borra la fila:** queda reversada con autor y fecha.
+
+Las dos comprobaciones de tope van **dentro de la misma transacción** que escribe el abono:
+fuera de ella, dos abonos simultáneos leerían el mismo disponible y pasarían los dos.
+
+### Un hallazgo estructural del camino
+
+**`fe_documents` no tiene `client_id`:** la factura electrónica lleva el nombre y el NIT como
+texto y **no apunta al expediente del cliente**. Lo descubrí cuando mi primera versión comparó
+`client_id` y falló siempre, porque esa columna no existe. Son dos nociones del mismo cliente en
+paralelo. El cruce se hace por **NIT normalizado con el mismo utilitario que usa el resto del
+sistema** —no con una normalización mía, que es como dos partes dejan de coincidir— y una
+factura sin NIT **no recibe abonos**: adivinar por el nombre es como se le acredita a una empresa
+lo que pagó otra con el nombre parecido. La llave foránea es una migración sobre facturas ya
+emitidas y queda anotada.
+
+### Cinco detectoras del repositorio cazaron mi módulo nuevo
+
+Y es exactamente para lo que están. Ninguna se aflojó:
+
+1. **El arnés de pruebas no montaba la ruta nueva** — montada.
+2. **Clave UNIQUE con columna nullable:** dos NULL no chocan en SQLite, así que dos anticipos con
+   el mismo código coexistirían. Cerrada con dos índices parciales, como las cinco contables de
+   GOS-273, y anotada en el inventario con su motivo.
+3. **Deuda de alcance heredada:** `client_advance_applications` no tiene columna de empresa, y
+   mis tres consultas se apoyaban en que el padre ya estaba comprobado —«salvado por el
+   vecindario»—. Las tres llevan ahora el filtro escrito dentro, unido a su padre, y el UPDATE de
+   la reversión **se acota por sí mismo**.
+4. **Suma de dinero en SQL.** Acá sí ajusté la detectora, y con una condición: `*_minor` es un
+   ENTERO de unidades menores y la suma de enteros es exacta en cualquier motor, que es
+   justamente lo que el detector existe para proteger. **No se ensancha sin cerrar el hueco:** se
+   agregó una prueba que comprueba contra el esquema vivo que las **28** columnas `*_minor` son
+   enteras, así que una declarada REAL pone la suite roja en vez de colarse por la exención.
+5. **Pantalla:** los dos trinquetes marcaron los cinco endpoints nuevos sin pantalla, así que la
+   pantalla entró en el mismo ciclo —pestaña de finanzas, no módulo nuevo, porque un módulo nuevo
+   nace sin conceder y aparece en blanco—.
+
+### Mis defectos del ciclo
+
+**Una aserción que siempre pasaba.** Al ajustar la detectora escribí un «marcador» con forma de
+prueba que no medía nada —`!x === false || true`—. Lo reemplacé por la medición de verdad: el
+detector se comprueba **a sí mismo** antes de juzgar a nadie, con cuatro casos, y hay sabotaje de
+que una exención demasiado ancha lo pone rojo.
+
+**Backticks dentro de una plantilla de JavaScript**, en un comentario SQL que citaba una clave:
+rompió la cadena entera. Es el mismo tropiezo que ya tuve con los `//` dentro de SQL, en otra
+forma.
+
+Y tres choques con el esquema por no leerlo antes: `clients` no tiene `nit` —es `tax_id`—, no
+tiene `organization_id` —es deuda conocida de la Fase 5, así que la cartera es del grupo— y
+`fe_documents` no tiene `client_id`.
+
+**4.317 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
 ## GOS-290 · El plan de estiba metía en el contenedor lo que no cabe
 
 Siguiendo el barrido de GOS-289 —cifras leídas de un objeto que llega en la petición—, el

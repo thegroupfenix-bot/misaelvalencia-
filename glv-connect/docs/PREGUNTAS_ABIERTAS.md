@@ -196,6 +196,14 @@ evidencia**? `logistics_task_templates.requires_evidence` tampoco la lee nadie.
 Mismo caso que los soportes de caja menor, que usted ya resolvió: *¿se puede
 cerrar la tarea sin la evidencia, o no?*
 
+**P44.** ¿Qué pasa con un **anticipo del cliente cuando la operación NO se
+hace**: se devuelve, se abona a otra operación, o se retiene? Su respuesta C1
+resolvió el cruce con la factura —se factura el total, se abona el anticipo, el
+saldo va en nota con los soportes— y eso **ya está construido** (GOS-291). Esta
+parte de la pregunta quedó sin contestar, así que el estado DEVUELTO existe en
+la tabla y **ningún camino lo escribe**: inventarme cuál de las tres es la buena
+sería decidir por usted sobre plata del cliente.
+
 ## AVISO URGENTE, NO PREGUNTA · El respaldo estaba roto y el volumen sigue sin montar
 
 **2026-12-09, GOS-143.** Encontré y cerré un defecto en el **respaldo** que

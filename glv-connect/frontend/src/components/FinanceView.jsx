@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { DocumentosComerciales } from "./DocumentosComerciales.jsx";
+import AnticiposDeCliente from "./AnticiposDeCliente.jsx";
 import { DeclaracionDeCambio } from "./DeclaracionDeCambio.jsx";
 import { api } from "../api.js";
 
@@ -70,6 +71,13 @@ export function FinanceView({ showNotif }) {
     // obligación cambiaria ante el Banco de la República, y la lleva quien
     // maneja el dinero.
     { id: "cambio",   label: "Declaración de cambio" },
+    // GOS-291 · El anticipo del CLIENTE —plata que entra—, que es la respuesta
+    // C1 del dueño y estaba contestada y sin construir. Va en finanzas porque
+    // es cartera: cuánto pagó un cliente por adelantado y cuánto falta por
+    // cobrarle. Los anticipos al TRANSPORTADOR —plata que sale— siguen en torre
+    // de control, que es donde se piden; son dos cosas distintas y comparten
+    // nombre, y por eso cada una vive donde se usa.
+    { id: "anticipos", label: "Anticipos de clientes" },
   ];
 
   return (
@@ -110,6 +118,7 @@ export function FinanceView({ showNotif }) {
           {tab === "country"  && <CountryTab byCountry={byCountry} />}
           {tab === "docs"     && <DocumentosComerciales />}
           {tab === "cambio"   && <DeclaracionDeCambio />}
+          {tab === "anticipos" && <AnticiposDeCliente />}
         </>
       )}
     </div>

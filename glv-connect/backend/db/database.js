@@ -4354,6 +4354,7 @@ require("./schema/bankReconciliation")(db, safeAlter);
 require("./schema/governance")(db, safeAlter);
 require("./schema/customs")(db, safeAlter);
 require("./schema/quoteLeads")(db, safeAlter);
+require("./schema/clientAdvances")(db, safeAlter);
 db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description, mythic_name, mythic_meaning)
   VALUES ('accounting','Contabilidad','ti-book','ADMIN',17,65,
           'Catálogo de cuentas por empresa, comprobante de diario con partida doble, cierre de período y balance de prueba',

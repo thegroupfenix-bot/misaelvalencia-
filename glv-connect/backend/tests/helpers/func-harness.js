@@ -52,6 +52,7 @@ const MOUNTS = {
   "/agro":                 "agro",
   "/livestock":            "livestock",
   "/quotes":               "quotes",
+  "/client-advances":      "client-advances",
   "/suppliers":            "suppliers",
   "/payroll":              "payroll",
   "/credentials":          "credentials",

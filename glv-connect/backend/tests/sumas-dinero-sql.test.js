@@ -195,11 +195,41 @@ test("ninguna consulta de dinero suma en SQL: la suma va en unidades menores", (
         else if (texto[i] === ")") prof--;
         i++;
       }
+      const dentro = texto.slice(m.index + 4, i - 1);
+      // ─── GOS-291 · LAS UNIDADES MENORES ENTERAS SÍ SE SUMAN EN SQL ────────
+      //
+      // El motivo de esta prueba, escrito arriba, es que `SUM()` sobre una
+      // columna REAL arrastra el error de cada término y que PostgreSQL no
+      // compensa. Una columna `*_minor` es un ENTERO de unidades menores, y la
+      // suma de enteros es EXACTA en cualquier motor: no hay error que
+      // arrastrar.
+      //
+      // NO SE ENSANCHA SIN CERRAR EL HUECO QUE ABRE. La exención se apoya en
+      // que `*_minor` sea siempre entera, así que la prueba de abajo lo
+      // comprueba contra el esquema vivo: medidas 28 columnas, 28 enteras. El
+      // día que alguien declare una `*_minor` como REAL, esa prueba se pone
+      // roja en vez de dejar pasar una suma con error.
+      if (/_minor\b/.test(dentro)) continue;
       // `quantity` sola no es dinero; con un costo al lado, sí.
-      if (PALABRA_DE_DINERO.test(texto.slice(m.index + 4, i - 1))) return true;
+      if (PALABRA_DE_DINERO.test(dentro)) return true;
     }
     return false;
   }
+
+  // GOS-291 · EL DETECTOR SE MIDE A SÍ MISMO ANTES DE JUZGAR A NADIE.
+  //
+  // La exención de `*_minor` que acabo de agregar podría tragarse el caso real.
+  // Se comprueba con la función de verdad —no con una copia de la expresión—
+  // que sigue acusando lo que debe y exime solo lo que debe. Mi primera versión
+  // de esto era una aserción que siempre pasaba: un adorno con forma de prueba.
+  assert.equal(sumaDinero("SELECT COALESCE(SUM(amount), 0) AS t FROM x"), true,
+    "el detector dejó de ver una suma de dinero en SQL");
+  assert.equal(sumaDinero("SELECT SUM(quantity*unit_cost) AS v FROM m"), true,
+    "el detector dejó de ver el PRODUCTO sumado, que acumula dos errores");
+  assert.equal(sumaDinero("SELECT COALESCE(SUM(amount_minor), 0) AS t FROM x"), false,
+    "la exención de unidades menores enteras dejó de aplicar");
+  assert.equal(sumaDinero("SELECT COUNT(*) AS n FROM x"), false,
+    "el detector acusa a un conteo");
 
   const culpables = [];
   for (const [carpeta, archivo] of SITIOS) {
@@ -216,6 +246,32 @@ test("ninguna consulta de dinero suma en SQL: la suma va en unidades menores", (
     "sobre una columna REAL arrastra el error de cada término, y redondear " +
     "después NO lo recupera.\n\nLea los valores y súmelos con " +
     "M.sumRates(valores, moneda, 2).\n\nSitios:\n  " + culpables.join("\n  "));
+});
+
+test("toda columna *_minor es ENTERA, que es lo que sostiene la exención", () => {
+  // GOS-291 · La exención de arriba vale porque la suma de enteros es exacta.
+  // Si una columna `*_minor` fuera REAL, la exención dejaría pasar justamente
+  // el error que esta prueba existe para impedir.
+  const db = require("../db/database");
+  const malas = [];
+  let cuantas = 0;
+  for (const t of db.prepare(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all()) {
+    for (const c of db.prepare(`PRAGMA table_info(${t.name})`).all()) {
+      if (!/_minor$/.test(c.name)) continue;
+      cuantas += 1;
+      if (String(c.type).toUpperCase() !== "INTEGER") {
+        malas.push(`${t.name}.${c.name} es ${c.type}`);
+      }
+    }
+  }
+  assert.ok(cuantas >= 20,
+    `solo encontró ${cuantas} columnas *_minor y hay más de veinte: la prueba ` +
+    `dejó de mirar el esquema y está verde sin medir nada`);
+  assert.deepEqual(malas, [],
+    "Hay columnas *_minor que NO son enteras. El detector de sumas en SQL " +
+    "exime a las `*_minor` porque la suma de enteros es exacta; con una REAL, " +
+    "esa exención deja pasar el error:\n  " + malas.join("\n  "));
 });
 
 test("el detector de sumas en SQL reconoce el patrón viejo", () => {

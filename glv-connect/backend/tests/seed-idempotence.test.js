@@ -120,6 +120,9 @@ test("las columnas nullable dentro de una clave UNIQUE quedan inventariadas", ()
     // Cerradas con índice parcial en GOS-273: la empresa nunca es nula en la
     // práctica, pero «nunca debería» no es una garantía. El índice cierra el
     // caso de empresa nula sin reconstruir la tabla.
+    // GOS-291 · Cerrada con los dos índices parciales de `clientAdvances`:
+    // el anticipo del cliente es plata que entra y su código es su identidad.
+    "client_advances: organization_id",
     "acc_accounts: organization_id",
     "acc_periods: organization_id",
     "acc_bank_accounts: organization_id",
