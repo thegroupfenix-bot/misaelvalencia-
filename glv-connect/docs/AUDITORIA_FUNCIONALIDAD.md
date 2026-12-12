@@ -225,7 +225,7 @@ se quedan sin acceso.
 
 ### 9. Hay funciones cuyos permisos ninguna ruta exige: la segregación que declaran no existe — GRAVE
 
-> **PARCIAL, y lo que queda está NOMBRADO (verificado 2026-12-12).** Las funciones cuyo permiso ninguna ruta exige se redujeron a tres, y las tres están en `tests/omisiones-con-motivo.test.js` con su motivo: exportar la bitácora (**CERRADO en GOS-279**: la ruta ya estaba desde GOS-153 y lo que faltaba era el BOTÓN, que ahora existe en la pantalla de auditoría y exporta con el filtro aplicado), aprobar un precio de agro (no hay paso de aprobación: es la pregunta E6 del dueño) y la galería de imágenes (decisión ya tomada, pendiente de aplicar sin dejar pantallas en blanco).
+> **PARCIAL, y lo que queda está NOMBRADO (verificado 2026-12-12).** Las funciones cuyo permiso ninguna ruta exige se redujeron a tres, y las tres están en `tests/omisiones-con-motivo.test.js` con su motivo: exportar la bitácora (**CERRADO en GOS-279**: la ruta ya estaba desde GOS-153 y lo que faltaba era el BOTÓN, que ahora existe en la pantalla de auditoría y exporta con el filtro aplicado), aprobar un precio de agro (no hay paso de aprobación: es la pregunta E6 del dueño) y la galería de imágenes (**CERRADA antes de hoy, verificado 2026-12-12**: `routes/images.js` ya aplica la decisión del dueño —el superusuario ve todas, el resto solo las que cargó— y la respuesta DICE por qué está vacía, con prueba en `tests/galeria-de-imagenes.test.js`).
 
 
 - **Dónde:** catálogo de `db/database.js` contra lo que exigen `routes/agro.js`

@@ -7029,6 +7029,86 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-280 · El documento que alguien va a seguir para encender el servidor
+
+### Primero: los dos puntos que creía abiertos ya estaban cerrados
+
+Del defecto 9 quedaban tres: la exportación de la bitácora (cerrada en GOS-279),
+**la galería de imágenes** y la aprobación de un precio de agro.
+
+La galería **ya estaba cerrada**, y exactamente como el dueño decidió: el
+superusuario ve todas, el resto solo las que cargó, y la respuesta **dice por
+qué está vacía** —una galería en blanco sin explicación es indistinguible de una
+galería rota—. Con prueba propia. Mi nota del ciclo anterior, que la daba por
+pendiente, era la **tercera** de mis propias notas desactualizada.
+
+Así que del defecto 9 solo queda la pregunta del dueño: si un costeo de agro
+debe aprobarse antes de que un comercial cotice con él.
+
+### Lo que construí · `docs/PUESTA_EN_MARCHA_SERVIDOR_PROPIO.md`
+
+El dueño pidió desde el principio que yo construyera también el sistema para su
+servidor propio, y llevo ciclos aplazándolo porque **depende de decisiones
+suyas**. Lo que sí se puede hacer sin ninguna decisión es reunir **lo medido**:
+qué necesita la máquina, qué variables impiden arrancar, cuáles solo deshabilitan
+una función, y qué hay que comprobar antes de encender.
+
+Todo está **medido contra el código de hoy**, no recordado: la versión de Node
+sale de `package.json`, el puerto de `server.js`, el mínimo de la clave de firma
+de su propia guarda, la zona de operación del ayudante de fechas.
+
+Y lo que decide el dueño está **separado al final**, en seis puntos. Uno tiene
+consecuencia técnica inmediata y conviene repetirlo: **el limitador de
+peticiones vive en la memoria del proceso**, así que con más de un proceso el
+límite se multiplica y deja de proteger. Si va a correr varios, eso es trabajo
+que se puede hacer antes.
+
+### Y una prueba que mantiene el documento honesto
+
+Seis veces en esta sesión he encontrado un documento desactualizado. Este es el
+que alguien va a seguir **paso a paso** para encender el servidor, así que una
+afirmación falsa ahí no cuesta tiempo de lectura: cuesta un servidor mal
+configurado.
+
+`tests/puesta-en-marcha-dice-la-verdad.test.js` ata las cifras al código: la
+versión de Node, el puerto, el mínimo de la clave, la zona por omisión, las dos
+guardas de arranque, la existencia de las herramientas que manda correr, y que
+la cifra de columnas que anuncia no se desfase más del 10 % de lo que la
+herramienta ve. También exige que **siga existiendo la sección de decisiones del
+dueño**: si desaparece, el documento empieza a leerse como si todo estuviera
+resuelto.
+
+Lo que no puede medir —y se dice en el archivo— es la prosa. Que explique bien
+por qué la base no puede vivir dentro del contenedor es de quien lo escribe; que
+diga 8080 cuando el código dice 8080, eso sí.
+
+### Medición
+
+| Sabotaje | Rojo |
+|---|---|
+| el código cambia el puerto y el documento se queda | «el puerto coincide» |
+| desaparece la sección de decisiones del dueño | «separa lo medido de lo que decide» |
+| la cifra de columnas se desfasa | la prueba, **con las dos cifras** |
+
+**4.250 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
+### Mis defectos del ciclo
+
+1. **Puse el puerto marítimo donde iba el puerto del servidor.**
+   `GOS_PUERTO_POR_OMISION` es `SPRB` —Buenaventura—, no un puerto TCP. Lo
+   escribí en la fila del puerto y fui a comprobarlo antes de dar el documento
+   por hecho. En un documento de instalación esa confusión cuesta una hora de
+   alguien.
+2. **Mi prueba escribía en la base de desarrollo.** Carga `db/database` para
+   contar columnas y no fijaba la ruta en memoria, así que escribía en la base
+   compartida y persistente. **Lo atrapó la detectora del repositorio, no yo.**
+3. **Una aserción sobre prosa que no toleraba el salto de línea.** El documento
+   va a ochenta caracteres, así que la frase estaba partida. El fallo era mío,
+   no del documento: ahora la expresión acepta cualquier espacio en blanco entre
+   palabras.
+
+---
+
 ## GOS-279 · El botón que le faltaba a un permiso, y tres cegueras del mismo detector
 
 ### Lo que se cerró
