@@ -1131,7 +1131,7 @@ router.get("/stock", verInv, (req, res) => {
   // cifra no va a un documento legal. Tocarlas sería cambiar lo que funciona
   // por simetría.
   //
-  // LA MONEDA: `inventory_movements` NO TIENE COLUMNA DE MONEDA
+  // LA MONEDA, QUE SÍ ESTÁ GUARDADA
   //
   // GOS-286 · ESTE COMENTARIO ESTABA DESACTUALIZADO Y SE CORRIGIÓ.
   //

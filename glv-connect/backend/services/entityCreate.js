@@ -213,19 +213,26 @@ function createDispatch(b = {}, userId = null) {
   // segundo no es un duplicado: es el segundo viaje. Avisar también ahí llenaría
   // la pantalla de alarmas en toda ruta de dos vueltas, y una alarma que salta
   // siempre se aprende a ignorar.
-  // LA CONSULTA VA ACOTADA A LA ORGANIZACIÓN DE QUIEN CREA
+  // GOS-287 · LA CONSULTA VA ACOTADA POR LA COLUMNA DEL DESPACHO
   //
-  // Lo atrapó el detector de fugas: `ct_dispatches` no tiene columna de
-  // organización, así que la primera versión buscaba la placa en TODAS. Una
-  // empresa que crea un despacho habría recibido el código de despacho de otra
-  // que usa el mismo camión —las placas se repiten entre transportadoras
-  // contratadas por varias—, y eso es dato ajeno.
+  // Lo atrapó el detector de fugas: la primera versión buscaba la placa en
+  // TODAS las empresas. Una empresa que crea un despacho habría recibido el
+  // código de despacho de otra que usa el mismo camión —las placas se repiten
+  // entre transportadoras contratadas por varias—, y eso es dato ajeno.
   //
-  // Se acota por la organización de quien lo creó, que además hace el aviso más
-  // exacto: un formulario enviado dos veces lo envía la misma persona.
+  // ACÁ DECÍA que `ct_dispatches` no tiene columna de organización y que por eso
+  // se acotaba por la de quien lo creó. **La tiene**, y la tabla está registrada
+  // en `tenantScope`. El comentario se quedó viejo y el `JOIN users` con él.
+  //
+  // Y acotar por el creador hacía CALLAR el aviso: con `created_by` nulo el
+  // JOIN no casa, y el segundo despacho de la misma placa no avisaba de nada.
+  // Un avisador que no avisa es peor que no tenerlo, porque se confía en él.
+  //
+  // Acotar por la columna además lo hace más exacto en la otra dirección: un
+  // duplicado capturado por OTRA persona de la misma empresa es un duplicado
+  // igual, y antes no se veía.
   const mismaPlacaHoy = !userId ? [] : db.prepare(`SELECT d.id, d.dispatch_code, d.state
       FROM ct_dispatches d
-      JOIN users u ON u.id = d.created_by
      WHERE d.vehicle_plate = ?
        -- GOS-45 · created_at lo estampa SQLite en UTC y fecha.hoy es el día de
        -- la operación. Compararlos con un date pelado hacía que este aviso se
@@ -237,7 +244,7 @@ function createDispatch(b = {}, userId = null) {
        -- comillas invertidas.
        AND ${fecha.diaLocalSql("d.created_at")} = ?
        AND d.state NOT IN ('CERRADO','ANULADO')
-       AND u.organization_id IS (SELECT organization_id FROM users WHERE id = ?)
+       AND d.organization_id IS (SELECT organization_id FROM users WHERE id = ?)
      ORDER BY d.id DESC LIMIT 5`).all(b.vehicle_plate, fecha.hoy(), userId);
 
   // ─── GOS-59 · Cómo se mide esta carga ──────────────────────────────────────

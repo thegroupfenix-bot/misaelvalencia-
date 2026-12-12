@@ -12,6 +12,7 @@
  * El estado del aviso al agente dice "ACCEPTED" cuando el servidor SMTP aceptó el mensaje; no prueba entrega en el buzón.
  */
 const express = require("express");
+const { registrarSilencio } = require("../utils/silencios");
 const crypto = require("crypto");
 const db = require("../db/database");
 const { ipDeLaPeticion, bitacora, organizacionPropia } = require("./_helpers");
@@ -99,8 +100,29 @@ router.post("/intake", limiter, bridgeAuth, (req, res) => {
       // silencio. Y este lead entra por el portal web, sin usuario: no hay de
       // quién deducir la empresa.
       const mgr = db.prepare("SELECT id FROM users WHERE role IN ('COMMERCIAL_MANAGER','COMMERCIAL_DIRECTOR') AND active = 1 ORDER BY id LIMIT 1").get();
-      db.prepare("INSERT INTO tasks (title, description, priority, assigned_to, created_by, status) VALUES (?, ?, 'medium', ?, ?, 'pending')")
-        .run(`QUOTE LEAD — ASIGNAR AGENTE — ${glv_code}`, "Solicitud de cotización recibida sin agente. Asignación manual pendiente; sin datos personales en esta tarea.", mgr ? mgr.id : null, mgr ? mgr.id : null);
+      // GOS-287 · LA TAREA SE ESTAMPA CON LA EMPRESA DE QUIEN LA VA A ATENDER.
+      //
+      // `tasks` está registrada como tabla acotada, así que una tarea con
+      // empresa NULA no la ve NINGUNA consulta acotada —medido: ni su propio
+      // destinatario—. O sea que esta tarea de aviso caía en el vacío, que es
+      // exactamente lo que el comentario de arriba teme, por otro motivo del que
+      // describe.
+      //
+      // Se deduce del DESTINATARIO, no se inventa: la tarea es de la empresa de
+      // quien tiene que hacerla. Eso no decide la PREGUNTA 12 —a quién avisarle
+      // por cargo sigue abierto— ni cambia a quién se le asigna.
+      //
+      // Si no hay destinatario, la tarea queda sin empresa y por tanto invisible.
+      // Eso no se puede resolver acá sin inventar una empresa, así que se CUENTA
+      // en vez de perderse: `silencios` lo suma y la prueba del arranque exige
+      // que la lista esté vacía tras operaciones reales.
+      if (!mgr) registrarSilencio("tarea de aviso sin destinatario (routes/quotes.js)",
+        "no hay el gerente comercial activo: la tarea queda sin empresa y no la ve ninguna consulta acotada");
+      db.prepare(`INSERT INTO tasks
+          (title, description, priority, assigned_to, created_by, status, organization_id)
+        VALUES (?, ?, 'medium', ?, ?, 'pending',
+                (SELECT organization_id FROM users WHERE id = ?))`)
+        .run(`QUOTE LEAD — ASIGNAR AGENTE — ${glv_code}`, "Solicitud de cotización recibida sin agente. Asignación manual pendiente; sin datos personales en esta tarea.", mgr ? mgr.id : null, mgr ? mgr.id : null, mgr ? mgr.id : null);
       out = { status: 201, body: { ok: true, id, glv_code, lead_status: "UNASSIGNED" } };
     }).immediate();
     return res.status(out.status).json(out.body);

@@ -482,12 +482,25 @@ router.post("/rndc/:id/result", requirePerm(M, "EDITAR"), guard((req, res) => {
 // hace quien tiene que ponerse al día con el RNDC. Sin esto la pantalla solo
 // podía mostrar los últimos 200 de todo revueltos.
 router.get("/rndc/pendientes", requirePerm(M, "VER"), guard((req, res) => {
-  // ─── EL ALCANCE SE ACOTA POR QUIEN CREÓ EL DESPACHO ────────────────────────
+  // ─── GOS-287 · EL ALCANCE SE ACOTA POR LA COLUMNA DE LA PROPIA COLA ───────
   //
-  // `ct_dispatches` no tiene columna de organización —es deuda de la Fase 5 del
-  // alcance— así que la empresa se deduce de quién lo creó, que es la misma
-  // técnica que `services/entityCreate.js` ya usa para el aviso de placa
-  // duplicada, con su motivo escrito allá.
+  // ACÁ DECÍA que `ct_dispatches` no tiene columna de organización y que por eso
+  // la empresa se deducía de quién creó el despacho. **La tiene**, y
+  // `ct_rndc_queue` tiene la suya propia —está registrada en `tenantScope` con
+  // el motivo escrito: `dispatch_id` es NULLABLE y de verdad llega nulo, así que
+  // no se puede acotar por el padre—.
+  //
+  // LO QUE PRODUCÍA, MEDIDO
+  //
+  // Sembradas dos filas de esta empresa, una sin despacho y otra con despacho:
+  // la consulta veía CERO. La de sin despacho porque el LEFT JOIN deja el
+  // usuario en nulo, y la de con despacho porque `created_by` también puede ser
+  // nulo. O sea que «qué me falta por radicar» salía VACÍO, y vacío ahí se lee
+  // como «no hay nada pendiente»: el radicado del RNDC es con lo que el
+  // conductor responde en un puesto de control.
+  //
+  // Ahora se acota por `q.organization_id`, que es la columna que existe
+  // exactamente para esto.
   //
   // POR QUÉ ME TOMÉ EL TRABAJO EN VEZ DE SUBIR EL TRINQUETE
   //
@@ -504,14 +517,15 @@ router.get("/rndc/pendientes", requirePerm(M, "VER"), guard((req, res) => {
     return res.status(403).json({ ok: false, error: alcance.error, detail: alcance.detail });
   }
 
+  // El filtro va escrito literalmente y falla cerrado por los PARÁMETROS, no
+  // cambiando el texto: la detectora de fugas lee el texto de la consulta.
   const porEstado = (estado) => db.prepare(
     `SELECT q.*, d.dispatch_code FROM ct_rndc_queue q
        LEFT JOIN ct_dispatches d ON d.id = q.dispatch_id
-       LEFT JOIN users u ON u.id = d.created_by
       WHERE q.status = ?
-        AND (${alcance.crossOrg ? "1=1" : "u.organization_id IS ?"})
+        AND (? = 1 OR q.organization_id IS ?)
       ORDER BY q.id`)
-    .all(...(alcance.crossOrg ? [estado] : [estado, alcance.organizationId ?? null]));
+    .all(estado, alcance.crossOrg ? 1 : 0, alcance.organizationId ?? null);
   res.json({ ok: true,
     pendientes: porEstado("PENDIENTE"),
     // Un RECHAZADO no se reintenta solo: es un error de validación y alguien

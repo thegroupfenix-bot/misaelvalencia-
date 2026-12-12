@@ -7029,6 +7029,76 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-287 · Tres notas desactualizadas, dos defectos reales, y un detector que las caza solas
+
+Barrido sistemático de los comentarios que **afirman que algo no existe**, comprobados contra el
+esquema vivo. De nueve afirmaciones reconocibles, **tres eran falsas**. Dos habían producido
+defectos:
+
+### 1 · «Qué me falta por radicar» salía vacío
+
+`routes/control-tower.js` decía: «`ct_dispatches` no tiene columna de organización — es deuda de
+la Fase 5». La tiene, y `ct_rndc_queue` tiene **la suya propia**, registrada en `tenantScope` con
+el motivo escrito: `dispatch_id` es NULLABLE y de verdad llega nulo.
+
+La consulta acotaba por la empresa de **quien creó el despacho**, con dos LEFT JOIN encadenados.
+Sembradas dos filas de la propia empresa, la consulta veía **cero**: la de sin despacho porque el
+LEFT JOIN deja el usuario en nulo, y la de con despacho porque `created_by` también puede ser
+nulo.
+
+La pantalla es «qué me falta por radicar», y vacío ahí se lee como «no hay nada pendiente». El
+radicado del RNDC es con lo que el conductor responde en un puesto de control: creer que está
+radicado cuando no lo está se descubre en la carretera.
+
+### 2 · El aviso de placa duplicada se callaba
+
+`services/entityCreate.js` tenía la misma nota vieja, y por eso unía a `users` por `created_by`.
+Ese JOIN **no casa cuando `created_by` es nulo** —un despacho creado por una integración no tiene
+autor—, así que el aviso de que la misma placa ya tiene un despacho sin cerrar hoy no salía. El
+aviso existe porque un despacho duplicado produce un manifiesto ante el ministerio para un viaje
+que nadie hizo.
+
+Acotar por la columna lo hace además más exacto en la otra dirección: un duplicado capturado por
+**otra persona de la misma empresa** es un duplicado igual.
+
+### 3 · La tarea de aviso que no la veía nadie
+
+`tenantScope` decía que «`tasks` no tiene columna de empresa propia». La tiene, y la tabla **ya
+estaba registrada** como acotada. Lo pendiente no era la columna: era el repaso de las consultas.
+
+Y el repaso destapó que dos escrituras —el aviso de un lead de cotización y el de revisión de
+proveedor— creaban la tarea **sin estampar la empresa**. Con `tasks` acotada, una tarea de empresa
+nula no la ve ninguna consulta acotada: medido, **ni su propio destinatario**. Los dos comentarios
+de esas rutas advierten que «un aviso que cae en el vacío es peor que no tenerlo porque alguien
+cree que se envió» — era justo lo que pasaba, por otro motivo del que describen.
+
+La empresa se **deduce del destinatario**: la tarea es de la empresa de quien tiene que hacerla.
+No decide la pregunta 12 del dueño ni cambia a quién se le asigna. Y cuando no hay destinatario se
+**cuenta** en `silencios` en vez de perderse.
+
+### Lo que de verdad vale de este ciclo: el detector
+
+`tests/nota-que-afirma-se-comprueba.test.js` lee las afirmaciones con la forma «`tabla` no tiene
+columna de empresa / organización / moneda» y las comprueba contra el esquema vivo. Encontrarlas a
+mano funciona una vez; esto lo vuelve permanente.
+
+Ignora a propósito las afirmaciones **citadas como ya corregidas** («acá decía que…»): sin eso,
+cada corrección que explique lo que arregló se convertiría en un fallo. Me pasó tres veces en esta
+sesión con otros detectores. Y exige haber reconocido **al menos ocho** afirmaciones: si la
+expresión dejara de casar, la prueba quedaría verde sin medir nada.
+
+**Y lo primero que cazó fue un error mío de ayer:** GOS-286 dejó en pie el encabezado «LA MONEDA:
+`inventory_movements` NO TIENE COLUMNA DE MONEDA» justo encima de mi propia corrección.
+
+### Mis defectos del ciclo
+
+Tres respuestas 400 y un 401 seguidos por **inventarme la forma de la petición** del intake de
+cotizaciones: entra por un puente con clave, los campos se llaman `empresa`, `contacto`, `tel`, y
+`glv_code` tiene formato `GLV-COT-AAAA-NNNNNN` con un UUID de 36 caracteres. Todo estaba a una
+lectura del enrutador. Es la séptima vez en esta sesión.
+
+**4.288 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
 ## GOS-286 · El costo que valora cada salida de inventario sumaba dos monedas
 
 `currentUnitCost` llevaba escrito en un comentario: «`inventory_movements` no tiene columna de

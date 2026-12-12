@@ -268,10 +268,18 @@ const ORG_SCOPED = new Set([
   // en tareas, 6 en clientes, 4 en logística, 3 en gobernanza y 1 en evidencia
   // visual.
   //
-  // `tasks` no tiene columna de empresa propia: cuelga de la operación y del
-  // documento. Es su propio frente y necesita la misma decisión que se tomó
-  // para documentos —columna, estampado y atribución de lo viejo sin esconder
-  // lo que no se pueda atribuir—, así que va en su ciclo.
+  // GOS-287 · ESTA NOTA ESTABA DESACTUALIZADA Y LA CAZÓ UNA PRUEBA.
+  //
+  // Decía que «`tasks` no tiene columna de empresa propia: cuelga de la
+  // operación y del documento». La TIENE, y además la tabla **ya está
+  // registrada** en la lista de arriba. Lo que quedaba pendiente no era la
+  // columna: era el repaso de las 40 consultas.
+  //
+  // Lo que el repaso destapó, medido: dos escrituras —el aviso de un lead de
+  // cotización y el de revisión de proveedor— creaban la tarea SIN estampar la
+  // empresa, y una tarea con empresa nula no la ve ninguna consulta acotada, ni
+  // siquiera su propio destinatario. O sea que ese aviso caía en el vacío.
+  // Cerrado en GOS-287 estampando la empresa de quien debe atenderla.
   //
   // ─── GOS-232 · `documents` tampoco entra todavía, y también está medido ───
   //
