@@ -7029,6 +7029,41 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-295 · El anticipo de flete llega al libro
+
+GOS-294 le dio el ciclo que su esquema declaraba y lo dejó fuera de la contabilidad, igual que
+GOS-291 dejó el del cliente. Es **plata que sale** al transportador y el libro no se enteraba.
+
+**Los dos momentos, y por eso dos fuentes:**
+
+```
+DESEMBOLSAR  ->  sale plata del banco y nace un DERECHO contra el transportador,
+                 que debe el soporte del gasto
+LEGALIZAR    ->  ese derecho se cancela contra el COSTO del flete
+```
+
+Es el **espejo** del anticipo del cliente, y por eso el papel de línea es otro: aquél crea un
+**pasivo**, éste un **activo**. Archivar los dos bajo el mismo nombre es el mal etiquetado que la
+lista cerrada de papeles existe para evitar, así que entró `ANTICIPO_ENTREGADO`, que aparece en
+las dos fuentes con el lado que le ponga cada regla: al desembolsar nace, al legalizar se cancela.
+
+**Solo entra al libro lo DESEMBOLSADO.** Un anticipo solicitado o aprobado no movió plata, y
+asentarlo sacaría del banco un dinero que no ha salido. Y hay prueba de que la legalización **no
+toca bancos**: no mueve plata, lo que cambia es que ese dinero deja de ser un anticipo y pasa a
+ser costo. Una línea de banco ahí sacaría del banco una plata que ya salió.
+
+**Y otra vez lo primero fue el cierre de período.** Es la tercera fuente que se agrega a esa
+lista, y el motivo es siempre el mismo: la fuente que no esté ahí queda fuera del libro para
+siempre el día que se cierre su mes. La prueba cierra septiembre con un anticipo de flete
+pendiente y exige que el cierre se niegue nombrándolo.
+
+Con esto, los dos anticipos del sistema —el que entra del cliente y el que sale al
+transportador— están completos de punta a punta: se registran, cambian de estado con quién y
+cuándo, se cruzan contra su documento y llegan al libro. Lo que falta para que las cifras salgan
+de verdad son las **reglas de cuentas**, que esperan a **P29**.
+
+**4.339 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
 ## GOS-294 · El anticipo de flete no se podía aprobar ni desembolsar
 
 Medido antes de escribir una línea: **cero `UPDATE ct_advances` en todo el código.** El anticipo

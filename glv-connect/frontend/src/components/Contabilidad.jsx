@@ -1960,6 +1960,41 @@ function AbonosSinAsentar() {
     </>)} />;
 }
 
+function AnticiposDeFleteSinAsentar() {
+  return <SinAsentarGenerico
+    titulo="Anticipos de flete sin asiento"
+    explica={"Plata que SALIO al transportador. Al desembolsarla nace un derecho: " +
+             "el transportador le debe a GLV el soporte del gasto. Solo entra al " +
+             "libro lo DESEMBOLSADO: lo solicitado o aprobado no movio plata."}
+    ruta="/accounting/pending-freight-advances"
+    rutaPost="/accounting/freight-advances"
+    columnas={["Anticipo", "Desembolsado", "Transportadora", "Concepto"]}
+    fila={d => (<>
+      <td style={{ fontFamily: "monospace" }}>{d.advance_code}</td>
+      <td>{String(d.disbursed_at || "").slice(0, 10)}</td>
+      <td>{d.carrier_name || "-"}</td>
+      <td style={{ fontSize: 12 }}>{d.concept || "-"}</td>
+    </>)} />;
+}
+
+function LegalizacionesSinAsentar() {
+  return <SinAsentarGenerico
+    titulo="Legalizaciones de anticipo sin asiento"
+    explica={"Legalizar NO mueve plata: cancela el derecho contra el costo del " +
+             "flete. Lo que cambia es que ese dinero deja de ser un anticipo y " +
+             "pasa a ser costo. Sin este asiento, el derecho queda abierto en el " +
+             "libro aunque el soporte ya este entregado."}
+    ruta="/accounting/pending-advance-settlements"
+    rutaPost="/accounting/advance-settlements"
+    columnas={["Anticipo", "Soporte", "Tipo", "Legalizado"]}
+    fila={d => (<>
+      <td style={{ fontFamily: "monospace" }}>{d.advance_code}</td>
+      <td>{d.evidence_ref}</td>
+      <td style={{ fontSize: 12 }}>{d.evidence_type}</td>
+      <td>{String(d.settled_at || "").slice(0, 10)}</td>
+    </>)} />;
+}
+
 const PESTANAS = [
   ["diario", "Comprobante de diario", Comprobantes],
   ["catalogo", "Catálogo de cuentas", Catalogo],
@@ -1972,6 +2007,8 @@ const PESTANAS = [
   ["extracto", "Extracto sin asiento", LineasBancarias],
   ["anticipos", "Anticipos sin asiento", AnticiposSinAsentar],
   ["abonos", "Abonos sin asiento", AbonosSinAsentar],
+  ["flete", "Anticipos de flete sin asiento", AnticiposDeFleteSinAsentar],
+  ["legalizaciones", "Legalizaciones sin asiento", LegalizacionesSinAsentar],
   ["reglas", "Reglas de contabilización", Reglas],
   ["periodos", "Períodos", Periodos],
 ];

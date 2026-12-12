@@ -110,6 +110,19 @@ const ORIGENES_DE_ASIENTO = [
   // libro aunque la factura ya esté cobrada.
   "ANTICIPO_DE_CLIENTE",
   "ABONO_DE_ANTICIPO",
+  // ─── GOS-295 · EL ANTICIPO AL TRANSPORTADOR, QUE ES EL ESPEJO ─────────────
+  //
+  // El del cliente es plata que ENTRA y crea un pasivo; éste es plata que SALE
+  // y crea un DERECHO: el transportador le debe a GLV el soporte del gasto.
+  // Por eso no se reusa ninguno de los dos papeles del cliente —un pasivo y un
+  // activo no se archivan bajo el mismo nombre—.
+  //
+  // Y otra vez dos momentos, por el mismo motivo que la caja menor se partió
+  // por dirección: desembolsar saca plata del banco, legalizar cancela el
+  // derecho contra el costo del flete. Con una sola fuente, la segunda saldría
+  // con los lados de la primera.
+  "ANTICIPO_DE_FLETE",
+  "LEGALIZACION_DE_ANTICIPO",
 ];
 
 // GOS-283 · `extra` es opcional y se fusiona. Antes la función aceptaba dos
@@ -343,6 +356,12 @@ function cerrarPeriodo({ year, month }, userId = null) {
     // se agrega a esta lista reabre el hueco sin que nada avise.
     ["anticipo(s) de cliente",         anticiposSinAsentar(userId, { mes, limit: TOPE }), "documentos"],
     ["abono(s) de anticipo",           abonosSinAsentar(userId, { mes, limit: TOPE }), "documentos"],
+    // GOS-295 · Las dos del anticipo de flete, agregadas el mismo día que
+    // nacen. Es la tercera vez que esta lista crece con una fuente nueva, y el
+    // motivo es siempre el mismo: la fuente que no está acá queda fuera del
+    // libro para siempre el día que se cierre su mes.
+    ["anticipo(s) de flete",           anticiposDeFleteSinAsentar(userId, { mes, limit: TOPE }), "documentos"],
+    ["legalización(es) de anticipo",   legalizacionesSinAsentar(userId, { mes, limit: TOPE }), "documentos"],
   ];
   // Una lista que no pudo responder NO cuenta como «nada pendiente»: eso
   // dejaría cerrar el mes justamente cuando el sistema no sabe qué hay dentro.
@@ -980,6 +999,11 @@ const PAPELES_DE_LINEA = [
   // lados de cosas distintas, y archivar el primero bajo el nombre del segundo
   // es el mal etiquetado que esta lista cerrada existe para evitar.
   "ANTICIPO_RECIBIDO",   // el pasivo que nace al recibir la plata (respuesta C1)
+  // GOS-295 · El DERECHO que nace al entregarle un anticipo al transportador:
+  // es un activo, no un pasivo, así que no comparte nombre con el de arriba.
+  // Aparece en las DOS fuentes del anticipo de flete, con el lado que le ponga
+  // cada regla: al desembolsar nace, al legalizar se cancela.
+  "ANTICIPO_ENTREGADO",
   "ANTICIPO_APLICADO",   // el anticipo del cliente que se abona (respuesta C1)
   "TOTAL_POR_COBRAR",    // la contrapartida en una venta
   "TOTAL_POR_PAGAR",     // la contrapartida en una compra
@@ -1745,6 +1769,199 @@ function asentarAbono(applicationId, { voucherDate = null, post = true } = {}, u
 }
 
 
+// ═══ GOS-295 · EL ANTICIPO DE FLETE AL LIBRO ════════════════════════════════
+//
+// GOS-294 le dio al anticipo de flete el ciclo que su esquema declaraba
+// —aprobar y desembolsar— y lo dejó fuera del libro, igual que GOS-291 dejó el
+// del cliente. Es plata que SALE al transportador y la contabilidad no se
+// enteraba.
+//
+// LOS DOS MOMENTOS, Y POR QUÉ SON DOS FUENTES
+//
+//   DESEMBOLSAR  ->  sale plata del banco y nace un DERECHO: el transportador
+//                    le debe a GLV el soporte del gasto
+//   LEGALIZAR    ->  ese derecho se cancela contra el COSTO del flete
+//
+// Es el espejo del anticipo del cliente, y por eso el papel es otro: aquél crea
+// un pasivo, éste un activo, y archivar los dos bajo el mismo nombre es el mal
+// etiquetado que la lista cerrada existe para evitar.
+//
+// LO QUE SOLO SE PUEDE ASENTAR DESEMBOLSADO
+//
+// Un anticipo SOLICITADO o APROBADO no movió plata todavía. Contabilizarlo
+// sacaría del banco un dinero que no ha salido.
+
+const ESTADOS_DE_FLETE_ASENTABLES = ["DESEMBOLSADO"];
+
+/** Los importes de un anticipo de flete desembolsado, por papel de línea. */
+function importesDeAnticipoDeFlete(a) {
+  const moneda = String(a.currency || "COP").toUpperCase();
+  const menor = money.toMinor(money.fromDecimal(Number(a.advance_value) || 0, moneda));
+  if (menor === 0) return {};
+  // Sale plata del banco y nace el derecho contra el transportador.
+  return { BANCO: menor, ANTICIPO_ENTREGADO: menor };
+}
+
+/** Los importes de una legalización, por papel de línea. */
+function importesDeLegalizacion(l, moneda) {
+  const m = String(moneda || "COP").toUpperCase();
+  const menor = money.toMinor(money.fromDecimal(Number(l.value) || 0, m));
+  if (menor === 0) return {};
+  // El derecho se cancela contra el costo del flete. No sale plata: lo que
+  // cambia es qué era ese dinero.
+  return { COSTO: menor, ANTICIPO_ENTREGADO: menor };
+}
+
+/** Los anticipos de flete desembolsados que todavía no están en el libro. */
+function anticiposDeFleteSinAsentar(userId, { limit = 100, mes = null } = {}) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+
+  const filas = db.prepare(`
+    SELECT av.id, av.advance_code, av.carrier_name, av.disbursed_at, av.currency,
+           av.advance_value, av.concept, av.status
+      FROM ct_advances av
+     WHERE av.organization_id IS ?
+       AND av.status = 'DESEMBOLSADO'
+       AND NOT EXISTS (
+         SELECT 1 FROM acc_vouchers v
+          WHERE v.organization_id = ?
+            AND v.source_kind = 'ANTICIPO_DE_FLETE'
+            AND v.source_id = av.id
+            AND v.reverses_id IS NULL
+            AND v.status <> 'ANULADO')
+       AND (? IS NULL OR substr(av.disbursed_at,1,7) = ?)
+     ORDER BY av.disbursed_at DESC, av.id DESC
+     LIMIT ?`).all(a.organizationId, a.organizationId, mes, mes,
+                   Math.min(Number(limit) || 100, 500));
+
+  const reglas = new Set(
+    db.prepare(`SELECT line_role FROM acc_posting_rules
+         WHERE organization_id = ? AND source_kind = 'ANTICIPO_DE_FLETE'
+           AND active = 1`).all(a.organizationId).map(r => r.line_role));
+  const cerrados = mesesCerrados(a.organizationId);
+
+  return { ok: true, documentos: filas.map(f => {
+    const importes = importesDeAnticipoDeFlete(f);
+    const faltan = Object.keys(importes).filter(p => !reglas.has(p));
+    return {
+      id: f.id, advance_code: f.advance_code, carrier_name: f.carrier_name,
+      disbursed_at: f.disbursed_at, currency: f.currency, concept: f.concept,
+      status: f.status,
+      total_minor: Object.values(importes)[0] ?? 0,
+      importes, reglas_que_faltan: faltan,
+      periodo_cerrado: cerrados.has(String(f.disbursed_at || "").slice(0, 7)),
+      se_puede_asentar: faltan.length === 0 && Object.keys(importes).length > 0,
+    };
+  }) };
+}
+
+function asentarAnticipoDeFlete(advanceId, { voucherDate = null, post = true } = {}, userId = null) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+
+  const av = db.prepare(`SELECT id, advance_code, carrier_name, disbursed_at,
+        currency, advance_value, concept, status
+      FROM ct_advances WHERE id = ? AND organization_id IS ?`)
+    .get(Number(advanceId), a.organizationId);
+  if (!av) return fail("DOCUMENTO_NO_ENCONTRADO");
+
+  if (!ESTADOS_DE_FLETE_ASENTABLES.includes(String(av.status).toUpperCase())) {
+    return fail("ESTADO_NO_ASENTABLE",
+      `El anticipo está ${av.status}. Al libro va el DESEMBOLSADO: uno solicitado ` +
+      `o aprobado todavía no movió plata, y asentarlo sacaría del banco un dinero ` +
+      `que no ha salido.`,
+      { status: av.status, valid: ESTADOS_DE_FLETE_ASENTABLES });
+  }
+
+  const importes = importesDeAnticipoDeFlete(av);
+  if (Object.keys(importes).length === 0) {
+    return fail("DOCUMENTO_SIN_IMPORTES", `El anticipo ${av.advance_code} no trae valor.`);
+  }
+
+  return asentarDocumento({
+    source_kind: "ANTICIPO_DE_FLETE", source_id: av.id,
+    // La fecha del DESEMBOLSO, no la de hoy: el dinero salió ese día.
+    voucher_date: voucherDate || String(av.disbursed_at || "").slice(0, 10),
+    description: `Anticipo de flete ${av.advance_code} · ` +
+                 `${av.carrier_name || "transportador"} · ${av.concept || "sin concepto"}`,
+    currency: av.currency || "COP", importes, post,
+  }, userId);
+}
+
+/** Las legalizaciones que todavía no están en el libro. */
+function legalizacionesSinAsentar(userId, { limit = 100, mes = null } = {}) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+
+  // El alcance se deriva del anticipo, que sí tiene empresa: la tabla de
+  // legalizaciones no la tiene, y apoyarse en una lectura previa es el patrón
+  // «salvado por el vecindario» que esta semana ya costó dos arreglos.
+  const filas = db.prepare(`
+    SELECT l.id, l.value, l.evidence_ref, l.evidence_type, l.settled_at,
+           av.advance_code, av.carrier_name, av.currency
+      FROM ct_advance_settlements l
+      JOIN ct_advances av ON av.id = l.advance_id
+     WHERE av.organization_id IS ?
+       AND NOT EXISTS (
+         SELECT 1 FROM acc_vouchers v
+          WHERE v.organization_id = ?
+            AND v.source_kind = 'LEGALIZACION_DE_ANTICIPO'
+            AND v.source_id = l.id
+            AND v.reverses_id IS NULL
+            AND v.status <> 'ANULADO')
+       AND (? IS NULL OR substr(l.settled_at,1,7) = ?)
+     ORDER BY l.id DESC
+     LIMIT ?`).all(a.organizationId, a.organizationId, mes, mes,
+                   Math.min(Number(limit) || 100, 500));
+
+  const reglas = new Set(
+    db.prepare(`SELECT line_role FROM acc_posting_rules
+         WHERE organization_id = ? AND source_kind = 'LEGALIZACION_DE_ANTICIPO'
+           AND active = 1`).all(a.organizationId).map(r => r.line_role));
+  const cerrados = mesesCerrados(a.organizationId);
+
+  return { ok: true, documentos: filas.map(f => {
+    const importes = importesDeLegalizacion(f, f.currency);
+    const faltan = Object.keys(importes).filter(p => !reglas.has(p));
+    return {
+      id: f.id, advance_code: f.advance_code, carrier_name: f.carrier_name,
+      evidence_ref: f.evidence_ref, evidence_type: f.evidence_type,
+      settled_at: f.settled_at, currency: f.currency,
+      total_minor: Object.values(importes)[0] ?? 0,
+      importes, reglas_que_faltan: faltan,
+      periodo_cerrado: cerrados.has(String(f.settled_at || "").slice(0, 7)),
+      se_puede_asentar: faltan.length === 0 && Object.keys(importes).length > 0,
+    };
+  }) };
+}
+
+function asentarLegalizacion(settlementId, { voucherDate = null, post = true } = {}, userId = null) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+
+  const l = db.prepare(`SELECT l.*, av.advance_code, av.carrier_name, av.currency
+      FROM ct_advance_settlements l
+      JOIN ct_advances av ON av.id = l.advance_id
+     WHERE l.id = ? AND av.organization_id IS ?`)
+    .get(Number(settlementId), a.organizationId);
+  if (!l) return fail("DOCUMENTO_NO_ENCONTRADO");
+
+  const importes = importesDeLegalizacion(l, l.currency);
+  if (Object.keys(importes).length === 0) {
+    return fail("DOCUMENTO_SIN_IMPORTES", "Esa legalización no trae valor.");
+  }
+
+  return asentarDocumento({
+    source_kind: "LEGALIZACION_DE_ANTICIPO", source_id: l.id,
+    voucher_date: voucherDate || String(l.settled_at || "").slice(0, 10),
+    description: `Legalización del anticipo ${l.advance_code} · ` +
+                 `${l.carrier_name || "transportador"} · soporte ${l.evidence_ref}`,
+    currency: l.currency || "COP", importes, post,
+  }, userId);
+}
+
+
 // ═══ GOS-269 · LA FACTURA DE PROVEEDOR AL LIBRO ═════════════════════════════
 //
 // Esta ya guarda el dinero en unidades menores ENTERAS, así que no hay
@@ -2105,6 +2322,8 @@ module.exports = {
   sembrarClases, cuentas, crearCuenta,
   periodos, cerrarPeriodo, reabrirPeriodo, periodoDe,
   anticiposSinAsentar, asentarAnticipo, abonosSinAsentar, asentarAbono,
+  anticiposDeFleteSinAsentar, asentarAnticipoDeFlete,
+  legalizacionesSinAsentar, asentarLegalizacion,
   revisarLineas, crearComprobante, contabilizar, reversar, anularBorrador,
   comprobantes, comprobante, balanceDePrueba,
 };

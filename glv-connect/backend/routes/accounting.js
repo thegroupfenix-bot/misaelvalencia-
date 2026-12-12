@@ -151,6 +151,35 @@ router.post("/advance-applications/:id(\\d+)/post", requirePerm(M, "CREAR"), gua
   send(res, r);
 }));
 
+// ─── GOS-295 · El anticipo de FLETE y su legalización, sin asiento ──────────
+//
+// El espejo del anticipo del cliente: aquél es plata que entra y crea un
+// pasivo, éste es plata que SALE y crea un derecho contra el transportador. Dos
+// fuentes por los dos momentos, igual que arriba.
+router.get("/pending-freight-advances", requirePerm(M, "VER"), guard((req, res) => {
+  send(res, con.anticiposDeFleteSinAsentar(req.user?.id, { limit: req.query.limit }));
+}));
+
+router.post("/freight-advances/:id(\\d+)/post", requirePerm(M, "CREAR"), guard((req, res) => {
+  const r = con.asentarAnticipoDeFlete(Number(req.params.id),
+    { voucherDate: req.body?.voucher_date || null }, req.user?.id);
+  if (r.ok) audit(req, "ANTICIPO_DE_FLETE_CONTABILIZADO", "acc_vouchers", r.id,
+                  { anticipo: Number(req.params.id) });
+  send(res, r);
+}));
+
+router.get("/pending-advance-settlements", requirePerm(M, "VER"), guard((req, res) => {
+  send(res, con.legalizacionesSinAsentar(req.user?.id, { limit: req.query.limit }));
+}));
+
+router.post("/advance-settlements/:id(\\d+)/post", requirePerm(M, "CREAR"), guard((req, res) => {
+  const r = con.asentarLegalizacion(Number(req.params.id),
+    { voucherDate: req.body?.voucher_date || null }, req.user?.id);
+  if (r.ok) audit(req, "LEGALIZACION_DE_ANTICIPO_CONTABILIZADA", "acc_vouchers", r.id,
+                  { legalizacion: Number(req.params.id) });
+  send(res, r);
+}));
+
 // ─── GOS-270 · Líneas del extracto sin asiento ──────────────────────────────
 //
 // Solo las SIN EMPAREJAR: una línea conciliada ya está en el libro, y
