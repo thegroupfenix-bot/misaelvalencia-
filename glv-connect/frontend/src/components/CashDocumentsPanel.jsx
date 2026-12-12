@@ -403,16 +403,30 @@ function Detalle({ id, onCambio, onCerrar }) {
   const d = useDatos(`/cash-documents/${id}`);
   const [obrando, setObrando] = useState(false);
   const [aviso, setAviso] = useState(null);
+  const [respuesta, setRespuesta] = useState(null);
   const [motivo, setMotivo] = useState("");
   const [sinAuth, setSinAuth] = useState(false);
 
   const doc = d.datos?.document;
 
+  // GOS-313 · EL MANEJADOR DESCARTABA LA RESPUESTA DEL SERVIDOR.
+  //
+  // Antes era `await apiFetch(...)` sin guardar nada, y después una frase fija
+  // escrita acá. O sea que NINGÚN campo que el servidor devuelva en una acción
+  // de caja menor podía llegar a la pantalla: morían los cuatro —el aviso de
+  // que el informe no llegó a nadie, a quién sí llegó, la cuenta por cobrar, y
+  // lo que volvió al fondo—.
+  //
+  // Arreglar solo el aviso habría dejado la causa viva para el siguiente campo
+  // que alguien agregue, así que lo que cambia es el manejador. La frase fija
+  // se conserva como encabezado —dice qué se intentó— y debajo va lo que el
+  // servidor contestó, que es lo que de verdad pasó.
   async function accion(path, body, exito) {
-    setObrando(true); setAviso(null);
+    setObrando(true); setAviso(null); setRespuesta(null);
     try {
-      await apiFetch(path, { method: "POST", body });
+      const r = await apiFetch(path, { method: "POST", body });
       setAviso({ t: "ok", m: exito });
+      setRespuesta(r || null);
       d.recargar();
       onCambio?.();
     } catch (e) { setAviso({ t: "danger", m: e.message }); }
@@ -503,6 +517,76 @@ function Detalle({ id, onCambio, onCerrar }) {
           </Btn>
         )}
       </div>
+
+      {/* GOS-313 · LO QUE EL SERVIDOR CONTESTÓ. Va arriba del formulario, donde
+          se ve sin desplazarse, porque lo primero que alguien quiere saber
+          después de no autorizar un gasto es si el informe salió.
+
+          MEDIDO el día del arreglo: las dos áreas —recursos humanos y
+          seguridad— existen en el catálogo y NADIE ocupa el cargo, así que el
+          informe que el dueño pidió no le llegaba a nadie. Y la pantalla decía
+          «No autorizado, y queda a cargo de quien lo gastó», una frase fija,
+          siempre la misma. Quien rechaza creía que informó. */}
+      {respuesta && (
+        <div style={{ marginTop: 12, display: "grid", gap: 10 }}>
+          {respuesta.aviso_informe && (
+            <Card tone="warn" compact>
+              <strong style={{ fontSize: 13.5 }}>El informe no llegó a nadie</strong>
+              <p style={{ margin: "4px 0 0", fontSize: 12.5, lineHeight: 1.55 }}>
+                {respuesta.aviso_informe}
+              </p>
+            </Card>
+          )}
+
+          {/* A quién SÍ llegó. Se muestra siempre que haya informe, no solo
+              cuando falló: sin esto, «no llegó a recursos humanos» no se puede
+              distinguir de «esta pantalla no sabe mirar». */}
+          {respuesta.informe && (
+            <Card compact>
+              <strong style={{ fontSize: 13.5 }}>A quién se informó</strong>
+              <div style={{ marginTop: 6, fontSize: 12.5, display: "grid", gap: 3 }}>
+                {Object.entries(respuesta.informe).map(([area, r]) => (
+                  <div key={area}>
+                    <span style={{ color: "var(--muted)" }}>{area}: </span>
+                    {r.notificados?.length
+                      ? r.notificados.map(n => n.name).join(", ")
+                      : <em style={{ opacity: 0.75 }}>nadie</em>}
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
+
+          {/* La cuenta por cobrar es plata que alguien debe. No verla al
+              rechazar hace creer que el rechazo no tuvo consecuencia. */}
+          {respuesta.deuda && (
+            <Card tone="warn" compact>
+              <strong style={{ fontSize: 13.5 }}>Quedó una cuenta por cobrar</strong>
+              {/* LOS NOMBRES SE LEYERON DEL SERVICIO, no se adivinaron: mi
+                  primera versión escribió `monto`, `moneda` y `a_cargo_de`, y
+                  los reales son `owed_amount`, `owed_by` y un `aviso` propio.
+                  Tres nombres inventados que en JavaScript no fallan: habrían
+                  pintado una tarjeta vacía que parece «no hay deuda». */}
+              <div style={{ marginTop: 4, fontSize: 12.5 }}>
+                <strong>{respuesta.deuda.owed_amount}</strong>
+                {respuesta.deuda.owed_by ? ` a cargo de ${respuesta.deuda.owed_by}` : ""}
+              </div>
+              {/* La advertencia del servicio va COMPLETA: dice que esto no es un
+                  descuento de nómina, que es la parte que puede volverse
+                  ilegal si alguien la da por hecha. */}
+              <p style={{ margin: "6px 0 0", fontSize: 12.5, lineHeight: 1.55 }}>
+                {respuesta.deuda.aviso}
+              </p>
+            </Card>
+          )}
+
+          {respuesta.devuelto_al_fondo != null && (
+            <div style={{ fontSize: 12.5, color: "var(--muted)" }}>
+              Volvieron {respuesta.devuelto_al_fondo} al fondo.
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Rechazar y anular piden motivo. En el rechazo el motivo le llega a quien
           cargó el gasto, y la plata vuelve al fondo. */}
