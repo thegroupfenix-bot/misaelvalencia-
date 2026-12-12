@@ -29,24 +29,9 @@ const OWNERSHIP=[
 ["audit","Auditoría","AUDIT","DIRECTOR","CORPORATE_ADMIN"],
 ["media","Media","MEDIA_MANAGER","DIRECTOR","CORPORATE_ADMIN"]
 ];
-db.exec(`CREATE TABLE IF NOT EXISTS module_ownership (
-module TEXT PRIMARY KEY, department TEXT NOT NULL, owner_role TEXT NOT NULL,
-supervisor_role TEXT NOT NULL, escalation_role TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1,
-updated_at TEXT NOT NULL DEFAULT (datetime('now')));
-CREATE TABLE IF NOT EXISTS operational_alerts (
-id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL REFERENCES tasks(id),
-module TEXT NOT NULL DEFAULT 'operations', department TEXT, alert_type TEXT NOT NULL,
-escalation_level INTEGER NOT NULL DEFAULT 1, recipient_role TEXT NOT NULL, message TEXT NOT NULL,
-status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL DEFAULT (datetime('now')),
-resolved_at TEXT, UNIQUE(task_id, escalation_level, alert_type));
-CREATE TABLE IF NOT EXISTS integration_connectors (
-id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, provider_name TEXT NOT NULL,
-category TEXT NOT NULL CHECK(category IN ('carrier','customs','freight_forwarder','port','tracking')),
-base_url TEXT, auth_mode TEXT NOT NULL DEFAULT 'api_key_reference',
-status TEXT NOT NULL DEFAULT 'planned' CHECK(status IN ('planned','sandbox','active','paused')),
-config_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL DEFAULT (datetime('now')),
-updated_at TEXT NOT NULL DEFAULT (datetime('now')));
-CREATE INDEX IF NOT EXISTS idx_operational_alerts_task ON operational_alerts(task_id,status);`);
+// GOS-271 · El DDL de este archivo se movió a `db/schema/governance.js`.
+// Una tabla creada al requerir una ruta solo existe si la ruta se monta, y
+// ningún módulo de esquema puede tener una llave foránea hacia ella.
 for(const row of OWNERSHIP) db.prepare(`INSERT INTO module_ownership
 (module,department,owner_role,supervisor_role,escalation_role) VALUES (?,?,?,?,?)
 ON CONFLICT(module) DO UPDATE SET department=excluded.department,owner_role=excluded.owner_role,

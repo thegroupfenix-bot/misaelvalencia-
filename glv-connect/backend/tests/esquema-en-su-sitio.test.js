@@ -52,18 +52,24 @@ function tablasCreadasEnRutas() {
   return out;
 }
 
-// ─── LA DEUDA, MEDIDA EL 2026-12-08 ────────────────────────────────────────
+// ─── LA DEUDA LLEGÓ A CERO (GOS-271) ───────────────────────────────────────
 //
-//   routes/procurement.js  13   compras: artículos, bodegas, solicitudes,
-//                               órdenes y existencias
-//   routes/governance.js    3
-//   routes/customs.js       2
-//   routes/quotes.js        1
+// Medida el 2026-12-08 en 19 tablas: 13 en `routes/procurement.js`, 3 en
+// `governance`, 2 en `customs` y 1 en `quotes`. Las de procurement se migraron
+// en algún ciclo intermedio y las seis últimas en GOS-271.
 //
-// BAJARLO ES LO QUE PROTEGE LA BAJADA. Si no se baja, puede volver a crecer
-// hasta el viejo tope sin que nada falle: es la misma disciplina del trinquete
-// de alcance heredado y del de endpoints sin pantalla.
-const DEUDA_DDL_EN_RUTAS = 19;
+// Y ACÁ ESTÁ EL DEFECTO QUE ESTO TAMBIÉN CIERRA
+//
+// El trinquete comprobaba `<= 19` y, cuando la deuda bajaba, lo avisaba con un
+// `console.error`. Nadie lee un aviso por consola en una suite de más de
+// cuatro mil pruebas: la deuda real llevaba ciclos en 6 con el número en 19,
+// así que **trece tablas podían volver a nacer en una ruta sin que nada
+// fallara**. Un trinquete que solo avisa al bajar no protege la bajada; la
+// documenta.
+//
+// Ahora es igualdad estricta en CERO: ninguna ruta crea tablas, y si alguna
+// vuelve a hacerlo esta prueba se pone roja en la misma corrida.
+const DEUDA_DDL_EN_RUTAS = 0;
 
 test("el detector reconoce un DDL en un archivo de ruta", () => {
   // Autocomprobación: la forma exacta que tenía `routes/suppliers.js` antes de
@@ -90,31 +96,32 @@ test("el esquema creado en rutas no crece", () => {
   const detalle = encontradas
     .map(t => `  ${t.archivo}:${t.linea}  ${t.tabla}`).join("\n");
 
-  assert.ok(encontradas.length <= DEUDA_DDL_EN_RUTAS,
-    `El esquema creado dentro de archivos de ruta subió de ` +
-    `${DEUDA_DDL_EN_RUTAS} a ${encontradas.length}.\n\n` +
+  assert.equal(encontradas.length, DEUDA_DDL_EN_RUTAS,
+    `Hay ${encontradas.length} tabla(s) creada(s) dentro de archivos de ruta, ` +
+    `y el tope es ${DEUDA_DDL_EN_RUTAS}.\n\n`  +
     `Una tabla creada al requerir una ruta solo existe si la ruta se monta, y ` +
     `ningún módulo de esquema puede tener una llave foránea a ella: con ` +
     `foreign_keys en 1, toda alta que la lleve revienta con «no such table».\n\n` +
     `Cree la tabla en db/schema/ y cárguela desde db/database.js.\n\n` +
     `Tablas:\n${detalle}`);
 
-  if (encontradas.length < DEUDA_DDL_EN_RUTAS) {
-    console.error(`[ddl en rutas] la deuda bajó a ${encontradas.length}. ` +
-      `Actualizar DEUDA_DDL_EN_RUTAS en este archivo, o la bajada deja de ` +
-      `protegerse.`);
-  }
 });
 
-test("el inventario nombra los módulos que faltan por migrar", () => {
-  // Sirve para planificar: dice qué archivo tocar cuando le toque el turno a
-  // cada módulo, sin tener que volver a buscarlos.
-  const porArchivo = new Map();
-  for (const t of tablasCreadasEnRutas()) {
-    porArchivo.set(t.archivo, (porArchivo.get(t.archivo) || 0) + 1);
-  }
-  assert.ok(porArchivo.size > 0, "si llegó a cero, borre este archivo entero");
-  console.error("[ddl en rutas] módulos por migrar:\n  " +
-    [...porArchivo.entries()].sort((a, b) => b[1] - a[1])
-      .map(([a, n]) => `${a} (${n})`).join("\n  "));
+test("si alguna ruta vuelve a crear una tabla, se dice CUÁL y DÓNDE", () => {
+  // Reemplaza al inventario de planificación, que existía para saber qué
+  // archivo tocar en cada turno y ya no tiene nada que listar.
+  //
+  // Lo que queda es la autocomprobación que importa: que el detector encuentre
+  // una tabla creada en una ruta y la nombre con archivo y línea. Sin esto, el
+  // día que alguien agregue un `CREATE TABLE` a una ruta, el mensaje diría
+  // «hay 1 tabla» sin decir dónde.
+  const falso = [
+    "const db = require(\"../db/database\");",
+    "db.exec(`CREATE TABLE IF NOT EXISTS gos271_sonda (id INTEGER PRIMARY KEY);`);",
+  ].join("\n");
+  const re = /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_][\w]*)/i;
+  const m = re.exec(codigoDe(falso));
+  assert.ok(m, "el detector dejó de reconocer la forma de un CREATE TABLE");
+  assert.equal(m[1], "gos271_sonda",
+    "y tiene que decir el NOMBRE de la tabla, o el aviso no sirve para nada");
 });

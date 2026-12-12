@@ -7029,6 +7029,95 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-271 · Mover el esquema a su sitio destapó una fuga entre empresas
+
+### Lo que venía a hacer, y el trinquete que no protegía nada
+
+El trinquete de «esquema creado dentro de archivos de ruta» decía **19** y la
+deuda real llevaba ciclos en **6**. Las 13 de `routes/procurement.js` se habían
+migrado y el número se quedó.
+
+**Y el trinquete solo avisaba al bajar, con un `console.error`.** Nadie lee un
+aviso por consola en una suite de más de cuatro mil pruebas, así que **trece
+tablas podían volver a nacer en una ruta sin que nada fallara**. Un trinquete
+que solo avisa al bajar no protege la bajada: la documenta. Ahora es **igualdad
+estricta en cero**, y lo medí saboteándolo: con el `<=` y el tope viejo, una
+tabla nueva en una ruta pasa inadvertida.
+
+Las seis últimas se movieron a `db/schema/governance.js`, `customs.js` y
+`quoteLeads.js`, **con el DDL tal cual**: mover y cambiar a la vez hace
+imposible saber cuál de las dos cosas rompió algo.
+
+### Y entonces apareció la fuga
+
+`routes/customs.js` **no tenía ni una consulta acotada**. Cualquier usuario que
+pasara la puerta del módulo veía el expediente aduanero de las tres empresas:
+número de declaración, tributos, partida arancelaria, agencia y fecha de
+levante. Y se podía **colgar un expediente de la operación de otra empresa**
+pasando su id en el cuerpo, que es la fuga de escritura que este repositorio ya
+pagó dos veces.
+
+**Por qué llevaba tanto escondido:** la detectora de aislamiento deriva las
+relaciones padre-hija de `PRAGMA foreign_key_list`, y el `CREATE TABLE` vivía
+DENTRO del archivo de ruta. La llave foránea a `operations` existía y era
+invisible para el detector, porque la tabla solo nacía al montarse la ruta.
+Mover el DDL marcó **once consultas de golpe**. Es el mismo patrón que GOS-262:
+poner el esquema donde corresponde hace visible lo que llevaba meses tapado.
+
+Se acota por la **operación**, no agregando una columna de empresa: eso sería
+una tercera copia del dato que se puede contradecir con el padre.
+
+### Donde me equivoqué, y lo corrigió la suite
+
+Mi primera regla fue «sin operación no hay empresa, así que lo ve solo el
+operador de plataforma». **Tres pruebas que ya existían se pusieron rojas y
+tenían razón**: abren un expediente sin operación —el caso real de empezar el
+trámite antes de que la operación exista— y después le agregan requisitos. Con
+mi regla, el expediente quedaba invisible **para quien lo acababa de crear**.
+
+Se atribuye a la empresa de su **creador**, que es el dato que la tabla sí
+tiene. Misma decisión que GOS-232 para los documentos sin operación.
+
+### Y la detectora de fugas me corrigió otra vez
+
+La primera versión del arreglo interpolaba el filtro —`${f.sql}`— y la
+detectora **siguió marcando las once consultas, con razón**: lee el SQL literal,
+así que una condición interpolada le resulta invisible. La condición se escribe
+**completa en cada consulta**. La repetición no es descuido: es lo que hace
+visible el filtro donde actúa, y es la convención del repositorio desde que un
+arreglo en una de siete copias dejó vivas las otras seis.
+
+### Medición
+
+| Sabotaje | Rojo |
+|---|---|
+| una ruta vuelve a crear una tabla | el trinquete, nombrando archivo y línea |
+| el trinquete vuelve a `<=` con el tope viejo | **nada** — que es la prueba del defecto |
+| la lista deja de acotar | la fuga de lectura |
+| el alta vuelve a creerle al cuerpo | la fuga de escritura |
+| el PATCH no acota | «la ajena no modifica» |
+| el caso sin operación se esconde de todos | cinco pruebas |
+
+**4.213 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
+### Mis defectos del ciclo
+
+1. **Puse `alcanceDeCaso(req)` en un manejador que declara `_req`**, así que
+   `req` no existía y la ruta devolvía 500. Lo atraparon **dos** detectoras: la
+   de `_req` usado como `req` y la que exige que ninguna lectura devuelva 500
+   ante parámetros absurdos.
+2. **`INSERT OR IGNORE` en mi siembra se tragó una restricción.**
+   `operations.product_category` es NOT NULL, la fila no se insertaba, y la
+   prueba falló con «Operación no encontrada» mandándome a buscar el defecto al
+   arreglo del alcance, donde no estaba. Es el mismo silencio que esta sesión
+   viene cerrando en el código, cometido en una siembra.
+3. **Un sabotaje que no saboteó nada**, otra vez: mi reemplazo en el PATCH hizo
+   la condición MÁS restrictiva en vez de menos, así que el 404 seguía saliendo
+   por otro motivo. Comprobé que el ancla sí coincidía antes de concluir que la
+   prueba no medía — y era mi sabotaje el malo, no la prueba.
+
+---
+
 ## GOS-270 · El extracto bancario al libro, y por qué no se parece a los otros
 
 Con este cierra el frente: los cuatro documentos que mueven plata —venta, caja

@@ -4339,6 +4339,21 @@ require("./schema/accounting")(db, safeAlter);
 // bancaria se concilia contra una cuenta del catálogo, así que sin catálogo
 // esto no significa nada.
 require("./schema/bankReconciliation")(db, safeAlter);
+
+// ─── GOS-271 · Tres módulos que vivían dentro de archivos de ruta ───────────
+//
+// `governance`, `customs` y `quoteLeads` creaban sus tablas al requerir
+// `routes/governance.js`, `routes/customs.js` y `routes/quotes.js`. Una tabla
+// que nace en una ruta solo existe si la ruta se monta: ningún módulo de
+// esquema puede apuntarle una llave foránea, el orden de creación pasa a
+// depender del orden en que se montan las rutas, y una prueba que no monta esa
+// ruta corre contra una base sin la tabla.
+//
+// Van DESPUÉS de `operations`, `users` y `tasks`, que es a donde apuntan sus
+// llaves foráneas.
+require("./schema/governance")(db, safeAlter);
+require("./schema/customs")(db, safeAlter);
+require("./schema/quoteLeads")(db, safeAlter);
 db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description, mythic_name, mythic_meaning)
   VALUES ('accounting','Contabilidad','ti-book','ADMIN',17,65,
           'Catálogo de cuentas por empresa, comprobante de diario con partida doble, cierre de período y balance de prueba',
