@@ -7029,6 +7029,59 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-293 · Tres cifras en blanco donde el servidor sí había calculado
+
+Primero el estado de los frentes, verificado y no recordado: **los endpoints sin pantalla quedan
+en uno** —`PATCH /users/:id/active`, que es la pregunta **P28** y espera respuesta del dueño— y
+los trinquetes de módulos y cobertura están en verde. El frente de «terminar los módulos
+existentes» está, por esa medida, cerrado.
+
+Así que fui al reverso: **campos que la pantalla LEE y el servidor nunca devuelve**, que es la
+pantalla en blanco en su forma más engañosa —la etiqueta está puesta y la cifra no—.
+
+### El defecto
+
+El panel de capacidad de transporte de ganado leía `area_per_head_m2`, `head_capacity` y
+`required_area_m2`. `vehicleCapacity` **no devuelve ninguno de los tres**:
+
+```
+30 m², bovino pesado  ->  servidor: 23 cabezas máximo, 18 recomendadas, 1,3–1,6 m²/cabeza
+                          pantalla: tres casillas VACÍAS, con sus etiquetas puestas
+```
+
+Lo que escondía es cuántos animales caben en un camión, que es una regla de bienestar animal con
+su cita normativa, no un dato de adorno. Ahora muestra **las dos capacidades** —el máximo y la
+recomendada son decisiones distintas y quedarse con una esconde la otra—, el área por cabeza como
+**banda**, que es como la norma la expresa, y la **fuente** con el aviso de si está verificada.
+
+### La herramienta del barrido NO se promovió a prueba, y el motivo es el importante
+
+Tuvo **cuatro falsos positivos por huecos míos**, y cada uno me costó una vuelta de verificación:
+
+1. claves que el servidor **asigna** con `=` en vez de declarar (`n.cumplimiento_pct = …`);
+2. forma **abreviada** en el objeto devuelto (`res.json({ upcoming_eta })`);
+3. **alias de SQL sin la palabra `AS`** (`SELECT t.title task_title`);
+4. campos que la pantalla **envía** en un formulario, no lee.
+
+De **41 sospechosos iniciales** quedaron 9, y de esos uno era real. Un detector así no se puede
+dejar puesto: con falsos positivos se desactiva en una semana, y entonces tampoco caza el de
+verdad. Queda como herramienta de un solo uso, con sus cuatro huecos escritos, en vez de como
+trinquete que daría una lista que nadie mira.
+
+Lo que sí queda defendido con prueba y sabotaje es el defecto concreto: que la pantalla lea los
+nombres reales, que muestre las dos capacidades, y que ninguno de los tres nombres inventados
+vuelva.
+
+### Dos cosas menores que quedan anotadas y medidas
+
+`ModulePanels.jsx` tiene una **red sobre un nombre inventado** —`?? datos?.annual_plans`— que es
+el patrón que ya corregí en GOS-169: si el nombre bueno cambiara, la red haría que la lista
+saliera vacía en vez de fallar. Y `from_status`/`to_status` se leen con guarda, así que degradan
+en silencio. Ninguno de los dos es un defecto saliendo hoy; quedan nombrados para no volver a
+descubrirlos de casualidad.
+
+**4.326 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
 ## GOS-292 · El anticipo del cliente llega al libro
 
 GOS-291 lo construyó y lo dejó **fuera de la contabilidad**: la plata entraba al sistema y el

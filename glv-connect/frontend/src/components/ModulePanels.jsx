@@ -1879,11 +1879,34 @@ export function LivestockPanel() {
         {res && (res.ok === false
           ? <Card tone="danger" compact style={{ marginTop: 10 }}>{res.error ?? res.detail}</Card>
           : <div style={{ marginTop: 12 }}>
+              {/* ─── GOS-293 · LAS TRES CIFRAS ESTABAN EN BLANCO ──────────────
+                  Esta pantalla leía `area_per_head_m2`, `head_capacity` y
+                  `required_area_m2`, y el servicio NO devuelve ninguno de los
+                  tres: devuelve `m2_per_head_min/max`, `capacity_max` y
+                  `capacity_recommended`. Medido: con 30 m² de bovino pesado el
+                  servidor calcula 23 cabezas máximo y 18 recomendadas, y la
+                  pantalla mostraba tres casillas vacías con sus etiquetas
+                  puestas — que es la pantalla en blanco en su forma más
+                  engañosa, porque parece que funciona.
+
+                  Se muestran las DOS capacidades y no una: el máximo legal y la
+                  carga recomendada son decisiones distintas, y quedarse con una
+                  escondería la otra. Y el área por cabeza va como BANDA, que es
+                  como la norma la expresa. */}
               <Cifras items={[
-                { label: "Área por cabeza", value: fmtNum(res.area_per_head_m2), unit: "m²" },
-                { label: "Cabezas", value: res.head_capacity, tone: "ok" },
-                { label: "Área exigida", value: fmtNum(res.required_area_m2), unit: "m²" },
+                { label: "Categoría", value: res.category ?? "—" },
+                { label: "m² por cabeza",
+                  value: `${fmtNum(res.m2_per_head_min)} – ${fmtNum(res.m2_per_head_max)}`,
+                  unit: "m²" },
+                { label: "Cabezas (máximo)", value: res.capacity_max, tone: "ok" },
+                { label: "Cabezas (recomendado)", value: res.capacity_recommended },
               ]} />
+              {res.source && (
+                <p style={{ margin: "6px 0 0", fontSize: 12, color: "var(--muted)" }}>
+                  Fuente: {res.source}
+                  {res.verified ? "" : " · sin verificar contra el texto oficial"}
+                </p>
+              )}
               {res.warning && <Card tone="warn" compact style={{ marginTop: 10 }}>{res.warning}</Card>}
             </div>)}
       </Card>
