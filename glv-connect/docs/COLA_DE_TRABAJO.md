@@ -7029,6 +7029,75 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-312 · El acta decía «faltan 300 kg» sin decir contra qué los comparó
+
+Tercero de los seis avisos que ninguna pantalla lee, y el más grave de los tres
+que quedaban — porque no es un aviso al lado de una cifra: **es lo que decide si
+la cifra significa algo**.
+
+### El defecto
+
+La tarjeta del acta decía, textualmente:
+
+```
+faltan 300 kg · despachado 5.000 kg · recibido 4.700 kg
+```
+
+Y la palabra que engaña es **«despachado»**. Cuando no hay remisión, esos 5.000
+salen del **plan**: nadie probó que se despacharan. Un faltante medido contra un
+plan **no prueba que el transportador entregó menos de lo que se le dio** —
+prueba que llegó menos de lo que se pensaba cargar, que es otra cosa y no se le
+puede cobrar a nadie.
+
+Es la diferencia entre un reclamo que se sostiene y uno que se cae, y la pantalla
+mostraba el número como si fuera un hecho.
+
+El servicio ya lo calculaba todo: `comparado_contra`, `fuente_de_la_cantidad`,
+`remission_code` y, **solo cuando se comparó contra el plan**,
+`aviso_comparacion`. La pantalla mostraba el faltante y tiraba los cuatro.
+
+### Lo que se hizo, y por qué así
+
+Un chip **junto al faltante** —`vs plan` en ámbar, `vs remisión` en neutro—,
+porque quien mira la tarjeta para decidir si reclama lee el chip, no el renglón
+gris del pie. La etiqueta del pie pasa de «despachado 5.000» a **«planeado (sin
+remisión) 5.000»** o «despachado según remisión REM-123». Y la frase completa del
+servicio, con la diferencia a la vista, que es el momento en que alguien decide
+si pone un reclamo.
+
+**Se muestra siempre contra qué se comparó**, no solo cuando hay aviso. Si solo
+se mostrara el aviso, «sin aviso» significaría a la vez «se comparó bien» y «esta
+pantalla no sabe mirar», y no habría forma de distinguirlos.
+
+Y la fuente de la cantidad se muestra **con el nombre que le da el servicio**, sin
+traducirla en la pantalla: si mañana el servicio distingue dos fuentes nuevas,
+esta pantalla las muestra sin tener que cambiarse.
+
+### Mi defecto del ciclo: dos sabotajes de seis no mordieron
+
+Los dos por la misma debilidad, **la tercera vez en cuatro ciclos**:
+
+1. La prueba de la fuente buscaba el **nombre del campo**, que queda en la guarda
+   `a.fuente_de_la_cantidad ? … : ""`, así que borrar el renglón que lo muestra
+   la dejaba verde.
+2. La prueba de las dos ramas partía el ternario con un patrón perezoso, y la
+   rama verdadera podía contener **su propio `:`** —una plantilla con otro
+   ternario adentro—, así que las dos mitades salían distintas aunque dijeran lo
+   mismo.
+
+La segunda se arregló cambiando qué se afirma: ya no «que los textos difieran»
+sino **que una rama hable del plan y la otra de la remisión**, que es lo que la
+tarjeta tiene que distinguir. Afirmar lo que importa resiste mejor que afirmar la
+forma.
+
+Seis sabotajes, los seis rojos al final. Comprometido antes de sabotear.
+
+**4.394 pruebas, 0 fallas** en las tres zonas.
+
+### Quedan dos de los seis avisos
+
+`aviso_informe` (caja menor) y `aviso_magnitud` (agro y columna de operaciones).
+
 ## GOS-311 · El tablero rotulaba «USD» a mano una cifra que puede no serlo
 
 Siguiendo los seis avisos que ninguna pantalla lee, miré el de bodega con dos
