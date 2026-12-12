@@ -7029,6 +7029,63 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-290 · El plan de estiba metía en el contenedor lo que no cabe
+
+Siguiendo el barrido de GOS-289 —cifras leídas de un objeto que llega en la petición—, el
+detector marcó `profile.max_weight_kg` en el planificador de estiba. **Ese era falso positivo:**
+el perfil del equipo sí sale del catálogo. Pero al leer la función apareció algo peor.
+
+`fitNewLayer` **no comprobaba nada**: abría una capa y devolvía una ubicación, pasara lo que
+pasara. Reproducido por la ruta real, con un 40HC de 12,03 × 2,35 × 2,69 m y 26.460 kg:
+
+```
+pieza de 15 m de largo  ->  ubicada en el contenedor 1, en x = 0
+pieza de 30.000 kg      ->  ubicada en el contenedor 2
+equipment_count: 2, las dos ubicadas
+```
+
+El plan decía «cabe en dos contenedores» cuando **ninguna de las dos cabe en uno**. Eso no es un
+número de pantalla: es el plan de estiba y la cotización. Una pieza más larga que el contenedor
+no entra, y una por encima del peso máximo la rechaza el terminal — y se descubre en el puerto,
+con el barco esperando.
+
+Y `tryFitLayer` decía `||`: la pieza «cabía» si entraba a lo largo **o** a lo ancho. Que el largo
+alcance no mete una plancha de 2,85 m en un contenedor de 2,35.
+
+Ahora una pieza que no cabe **no se ubica**, el equipo **no se abre** —contarlo haría que el plan
+cobrara un contenedor que no transporta nada— y las piezas quedan en `sin_ubicar` **con el
+motivo y las medidas**. No bloquea: una pieza fuera de medida es carga real, se mueve como
+break-bulk o en flat rack, y bloquear obligaría a mentir en las medidas para poder cotizar.
+
+Se admite la pieza **girada 90°**, que es lo que hace cualquier estibador y lo que el campo
+`rotated` de la ubicación ya preveía, y la ubicación dice que va girada.
+
+**Y el aviso llega a la pantalla**, que es la mitad que faltaba: `compute()` **descartaba la
+respuesta** del cálculo, así que las piezas sin ubicar se perdían y el plan mostraba los
+contenedores como si todo estuviera dentro. Ahora se guardan y se pintan **arriba del resumen**,
+porque el resumen dice cuántos equipos y esa cifra se lee como «todo está ubicado».
+
+### Tres sabotajes que no mordieron, y lo que costó medirlos
+
+**Mi arreglo del `||` estaba sin medir.** Lo saboteé devolviendo el `||` y la suite siguió verde:
+ninguna prueba pasaba por esa rama con una pieza que entrara en una dimensión y no en la otra.
+
+El primer intento de construir el caso **tampoco mordió**, y el motivo de fondo es el mismo: las
+piezas se ordenan por **volumen descendente**, así que la pieza ancha se procesaba primero,
+cuando todavía no hay equipo abierto, y la rechazaba `fitNewLayer` sin pasar nunca por la rama
+que yo quería medir. Para entrar por ahí, la pieza ancha tiene que tener **menos volumen** que la
+que abre el equipo. Al tercer intento mordió.
+
+### Y una prueba mía que estaba mal
+
+Afirmé que una pieza de 1 m de largo y 2,85 de ancho no cabe, y el plan la ubicó **girada**. Y
+tiene razón: de lado mide 2,85 × 1 y eso entra en 12,03 × 2,35. **El error era mi premisa, no el
+código.** Quedó reescrita como lo que de verdad mide —una pieza que no cabe en ninguna de las dos
+orientaciones— más su mitad contraria: que la que sí cabe girada se ubique, y se marque como
+girada.
+
+**4.305 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
 ## GOS-289 · El precio del bulto salía de un número que mandaba el cliente
 
 Barrido de las **columnas de configuración y de dinero que ninguna consulta lee** —el patrón de

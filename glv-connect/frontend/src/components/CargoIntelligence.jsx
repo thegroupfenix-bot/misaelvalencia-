@@ -122,6 +122,8 @@ export default function CargoIntelligence({ user }) {
   const [cargoTypes, setTypes]    = useState([]);
   const [selected, setSelected]   = useState(null);
   const [placements, setPlacements] = useState([]);
+  // GOS-290 · Las piezas que no caben en el equipo del plan.
+  const [sinUbicar, setSinUbicar] = useState([]);
   const [form, setForm]           = useState({ reference:"", mode:"container", notes:"", lines:[] });
   const [loading, setLoading]     = useState(false);
   const [error, setError]         = useState("");
@@ -190,15 +192,20 @@ export default function CargoIntelligence({ user }) {
     finally { setLoading(false); }
   }
 
+  // GOS-290 · La respuesta del cálculo SE GUARDA. Antes se descartaba, y con
+  // ella se perdían las piezas que no caben en el equipo: el plan mostraba los
+  // contenedores y nadie se enteraba de lo que quedó fuera. Un aviso que no
+  // llega a la pantalla es un aviso que no existe.
   async function compute() {
     if (!selected) return;
     setLoading(true); setError("");
     try {
-      await api.computeCargoCalculation(selected.id);
+      const plan = await api.computeCargoCalculation(selected.id);
       const detail = await api.getCargoCalculation(selected.id);
       const places = await api.getCargoCalculationPlacements(selected.id).catch(()=>[]);
       setSelected(detail);
       setPlacements(places);
+      setSinUbicar(plan?.sin_ubicar || []);
     } catch(e) { setError(e.message || "Error calculando"); }
     finally { setLoading(false); }
   }
@@ -393,6 +400,28 @@ export default function CargoIntelligence({ user }) {
           </span>
         </div>
         {error && <div style={{ ...s, background:"#fef2f2", color:"#dc2626", borderLeft:"4px solid #dc2626" }}>{error}</div>}
+
+        {/* GOS-290 · Lo que NO cabe va ARRIBA del resumen, porque el resumen
+            dice cuántos equipos y esa cifra se lee como «todo está ubicado».
+            Antes estas piezas se ubicaban igual: una de 15 m entraba en un
+            contenedor de 12,03 y una de 30 t en uno de 26,46 de máximo. */}
+        {sinUbicar.length > 0 && (
+          <div style={{ ...s, background:"#fffbeb", color:"#92400e", borderLeft:"4px solid #d97706" }}>
+            <strong>{sinUbicar.length} pieza(s) no caben en el equipo de este plan
+            y NO están contadas abajo.</strong>
+            <ul style={{ margin:"6px 0 0 18px", padding:0, fontSize:13 }}>
+              {sinUbicar.map((p, i) => (
+                <li key={i}>
+                  {p.largo_m} × {p.ancho_m} × {p.alto_m} m · {p.peso_kg} kg — {p.motivo}
+                </li>
+              ))}
+            </ul>
+            <div style={{ marginTop:6, fontSize:12.5 }}>
+              Carga fuera de medida se mueve como break-bulk o en flat rack, y eso
+              se cotiza aparte.
+            </div>
+          </div>
+        )}
 
         {/* Summary cards */}
         {selected.total_cbm != null && (

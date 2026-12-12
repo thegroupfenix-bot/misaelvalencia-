@@ -508,6 +508,7 @@ function computeContainers(calc, lines) {
 
   const containers = [];
   const allPlacements = [];
+  const sinUbicar = [];
 
   for (const piece of pieces) {
     let placed = false;
@@ -523,11 +524,29 @@ function computeContainers(calc, lines) {
     }
     if (!placed) {
       const nc = { usedWeight: 0, layers: [], placements: [] };
-      containers.push(nc);
       const placement = fitNewLayer(nc, piece, profile);
-      nc.usedWeight += piece.weight_kg;
-      nc.placements.push(placement);
-      allPlacements.push({ ...placement, equipment_index: containers.length, cargo_line_id: piece.cargo_line_id });
+      if (placement) {
+        containers.push(nc);
+        nc.usedWeight += piece.weight_kg;
+        nc.placements.push(placement);
+        allPlacements.push({ ...placement, equipment_index: containers.length, cargo_line_id: piece.cargo_line_id });
+      } else {
+        // GOS-290 · No cabe ni en un equipo vacío. Antes se «ubicaba» igual y
+        // el contenedor se contaba como si llevara la pieza. Se cuenta aparte
+        // con el motivo, y el equipo NO se abre: contarlo haría que el plan
+        // cobrara un contenedor que no transporta nada.
+        sinUbicar.push({
+          cargo_line_id: piece.cargo_line_id,
+          largo_m: piece.l, ancho_m: piece.w, alto_m: piece.h,
+          peso_kg: piece.weight_kg,
+          motivo: piece.weight_kg > profile.max_weight_kg
+            ? `pesa ${piece.weight_kg} kg y el máximo de ${profile.code} es ${profile.max_weight_kg} kg`
+            : piece.h > profile.int_height_m
+              ? `mide ${piece.h} m de alto y ${profile.code} tiene ${profile.int_height_m} m`
+              : `mide ${piece.l} × ${piece.w} m y ${profile.code} tiene ` +
+                `${profile.int_length_m} × ${profile.int_width_m} m, ni girada`,
+        });
+      }
     }
   }
 
@@ -547,14 +566,29 @@ function computeContainers(calc, lines) {
       equipment_profile_id: profile.id,
       piece_index: idx + 1,
     })),
+    // GOS-290 · Las piezas que no caben en el equipo, nombradas con el motivo.
+    // Devolverlas vacías cuando no hay ninguna evita que una pantalla tenga que
+    // distinguir «no revisé» de «todas caben».
+    sin_ubicar: sinUbicar,
+    ...(sinUbicar.length ? {
+      aviso: `${sinUbicar.length} pieza(s) no caben en ${profile.code} y NO ` +
+             `están en este plan: ${sinUbicar.map(p => p.motivo).join("; ")}. ` +
+             `Carga fuera de medida se mueve como break-bulk o en flat rack, ` +
+             `y eso se cotiza aparte.`,
+    } : {}),
   };
 }
 
+// ─── GOS-290 · LA PIEZA TIENE QUE CABER EN LAS DOS DIMENSIONES ──────────────
+//
+// Decía `||`: la pieza «cabía» si entraba a lo largo **O** a lo ancho. Con una
+// pieza de 2,4 m de ancho en un contenedor de 2,35 m, que el largo alcance no
+// la hace entrar. Ahora se exigen las dos, que es lo que significa caber.
 function tryFitLayer(container, piece, profile) {
   const layers = container.layers;
   let z = 0;
   for (const layer of layers) {
-    const fits = piece.l <= profile.int_length_m - layer.usedX || piece.w <= profile.int_width_m - layer.usedY;
+    const fits = piece.l <= profile.int_length_m - layer.usedX && piece.w <= profile.int_width_m - layer.usedY;
     if (fits && z + piece.h <= profile.int_height_m && container.usedWeight + piece.weight_kg <= profile.max_weight_kg) {
       const x = layer.usedX;
       const y = layer.usedY;
@@ -567,11 +601,42 @@ function tryFitLayer(container, piece, profile) {
   return null;
 }
 
+// ─── GOS-290 · ABRIR UN EQUIPO NUEVO NO HACE QUE LA PIEZA QUEPA ─────────────
+//
+// EL DEFECTO, REPRODUCIDO POR LA RUTA REAL
+//
+// Esta función no comprobaba NADA: abría una capa y devolvía una ubicación,
+// pasara lo que pasara. Con un 40HC de 12,03 × 2,35 × 2,69 y 26.460 kg:
+//
+//   pieza de 15 m   ->  ubicada en el contenedor 1, en x = 0
+//   pieza de 30 t   ->  ubicada en el contenedor 2
+//
+// Y el plan respondía `equipment_count: 2` con las dos piezas ubicadas. O sea
+// que decía «cabe en dos contenedores» cuando ninguna de las dos cabe en uno.
+//
+// Eso no es un número de pantalla: es el plan de estiba y la cotización. Una
+// pieza más larga que el contenedor no entra, y una por encima del peso máximo
+// la rechaza el terminal — y se descubre en el puerto, con el barco esperando.
+//
+// Devuelve `null` cuando no cabe, y quien llama la cuenta como SIN UBICAR en
+// vez de inventarle un sitio. No bloquea el cálculo: una pieza fuera de medida
+// es carga real —va como break-bulk o en flat rack— y bloquear obligaría a
+// mentir en las medidas para poder cotizar.
 function fitNewLayer(container, piece, profile) {
+  // Se admite la pieza girada 90°, que es lo que hace cualquier estibador y lo
+  // que el campo `rotated` de la ubicación ya preveía.
+  const derecha = piece.l <= profile.int_length_m && piece.w <= profile.int_width_m;
+  const girada  = piece.w <= profile.int_length_m && piece.l <= profile.int_width_m;
+  if (!derecha && !girada) return null;
+  if (piece.h > profile.int_height_m) return null;
+  if (piece.weight_kg > profile.max_weight_kg) return null;
+
   const z = container.layers.reduce((s, l) => s + l.h, 0);
-  const layer = { usedX: piece.l, usedY: 0, maxW: piece.w, h: piece.h };
+  const layer = derecha
+    ? { usedX: piece.l, usedY: 0, maxW: piece.w, h: piece.h }
+    : { usedX: piece.w, usedY: 0, maxW: piece.l, h: piece.h };
   container.layers.push(layer);
-  return { x_m: 0, y_m: 0, z_m: z, rotated: 0 };
+  return { x_m: 0, y_m: 0, z_m: z, rotated: derecha ? 0 : 1 };
 }
 
 function computeBulk(calc, lines) {
