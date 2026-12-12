@@ -268,6 +268,27 @@ function Registrada({ a, obrando, correr }) {
   const unidad = a.cargo_unit_name || "unidades";
   const dif = contada ? a.diferencia_unidades : a.diferencia_kg;
 
+  // GOS-312 · CONTRA QUÉ SE COMPARÓ EL FALTANTE.
+  //
+  // Hasta acá la tarjeta decía «faltan 300 kg · despachado 5.000 kg» y la
+  // palabra «despachado» era la que engañaba: cuando NO hay remisión, esos
+  // 5.000 salen del PLAN. Nadie probó que se despacharan.
+  //
+  // Un faltante medido contra un plan no prueba que el transportador entregó
+  // menos de lo que se le dio — prueba que llegó menos de lo que se pensaba
+  // cargar, que es otra cosa y no se le puede cobrar a nadie. Es la diferencia
+  // entre un reclamo que se sostiene y uno que se cae, y el servicio ya la
+  // calculaba: `comparado_contra`, `fuente_de_la_cantidad` y, solo cuando se
+  // comparó contra el plan, `aviso_comparacion`.
+  //
+  // SE MUESTRA SIEMPRE, no solo cuando hay aviso. Si se mostrara únicamente el
+  // aviso, «sin aviso» significaría a la vez «se comparó bien» y «esta pantalla
+  // no sabe mirar», y no habría forma de distinguirlos.
+  const contraPlan = a.comparado_contra === "PLAN";
+  const etiquetaOrigen = contraPlan
+    ? "planeado (sin remisión)"
+    : `despachado según remisión${a.remission_code ? ` ${a.remission_code}` : ""}`;
+
   return (
     <div style={{
       border: `1px solid ${a.hay_diferencia ? "var(--warn)" : "var(--line)"}`,
@@ -288,16 +309,38 @@ function Registrada({ a, obrando, correr }) {
                 </Chip>
               : <Chip tone="ok">completo</Chip>}
             {a.corrected_at && <Chip tone="warn">corregida</Chip>}
+            {/* La etiqueta del origen va JUNTO AL FALTANTE, no al pie: quien
+                mira la tarjeta para decidir si reclama lee el chip, no el
+                renglón gris de abajo. */}
+            {a.comparado_contra && (
+              <Chip tone={contraPlan ? "warn" : "neutral"} mono>
+                vs {contraPlan ? "plan" : "remisión"}
+              </Chip>
+            )}
           </div>
           <div style={{ marginTop: 4, fontSize: 11.5, color: "var(--muted)" }}>
             recibido el {String(a.received_at).slice(0, 16)}
-            {" · despachado "}
+            {" · "}{etiquetaOrigen}{" "}
             {contada ? `${a.planned_units} ${unidad}` : `${a.planned_kg} kg`}
             {" · recibido "}
             {contada ? `${a.received_units} ${unidad}` : `${a.received_kg} kg`}
             {a.receiver_name ? ` · recibe ${a.receiver_name}` : " · SIN quien recibe"}
             {a.carrier_name ? ` · ${a.carrier_name}` : ""}
+            {/* De dónde salió la cantidad, con el nombre que le da el servicio.
+                No se traduce acá: si el servicio empieza a distinguir dos
+                fuentes nuevas, esta pantalla las muestra sin cambiarse. */}
+            {a.fuente_de_la_cantidad ? ` · fuente ${a.fuente_de_la_cantidad}` : ""}
           </div>
+
+          {/* La frase completa del servicio cuando se comparó contra el plan.
+              Va con la diferencia a la vista, que es el momento en que alguien
+              decide si pone un reclamo. */}
+          {a.aviso_comparacion && (
+            <div style={{ marginTop: 6, fontSize: 11.5, lineHeight: 1.55,
+                          color: "var(--warn, #b26a00)" }}>
+              {a.aviso_comparacion}
+            </div>
+          )}
           {a.issue_id && (
             <div style={{ marginTop: 4, fontSize: 11.5 }}>
               novedad <strong>#{a.issue_id}</strong> creada
