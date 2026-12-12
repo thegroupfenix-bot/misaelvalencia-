@@ -7029,6 +7029,47 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-302 · El hallazgo de ayer, convertido en trinquete
+
+GOS-301 midió y dejó un hallazgo que **nada mantenía**: el filtro de empresa escrito como
+`(? = 1 OR organization_id IS ?)` impide usar el índice. Medir una vez no sirve de nada —es el
+mismo problema que la herramienta de cifras sucias describe en su propio encabezado—, así que lo
+que faltaba era el trinquete.
+
+De las cuatro consultas calientes del sistema, el plan dice:
+
+```
+bitácora · lista        ->  SCAN audit_log + TEMP B-TREE FOR ORDER BY
+despachos · lista       ->  SCAN ct_dispatches
+balance de prueba       ->  SEARCH USING INDEX idx_acc_vou_stat
+facturas sin asentar    ->  SEARCH USING INDEX idx_fe_documents_org
+```
+
+**Y eso corrige algo que yo había dicho a medias ayer.** Las dos que usan índice llevan
+`organization_id IS ?` a secas y **también fallan cerradas**: la garantía viene de la guarda del
+servicio —`alcance()` se niega sin empresa y rechaza al operador que cruza— y no de la forma del
+WHERE. O sea que la forma con `OR` no es la única manera de fallar cerrado, y el día que los 18 ms
+importen hay salida sin aflojar nada.
+
+El trinquete es **por nombre y no por número**: exige que las dos que barren sigan siendo esas dos.
+Si una deja de barrer hay que sacarla de la lista; si aparece una nueva, es una decisión y no algo
+que pase inadvertido. Con un número, arreglar una y romper otra deja el total igual.
+
+Y comprueba tres cosas más: que las consultas copiadas **sigan existiendo en su archivo** —una
+copia desfasada mide otra cosa—, que el detector reconozca un barrido de verdad, y que no acuse a
+una consulta que sí usa índice.
+
+### Mi defecto, y es la segunda vez
+
+Saboteé el archivo de prueba **nuevo** y lo «restauré» con `git checkout --`. Git no restaura lo
+que no conoce: el sabotaje se quedó aplicado y la prueba siguió roja después de restaurar. **Ya me
+había pasado en esta sesión.** Lo deshice a mano, y al deshacerlo cambié la entrada equivocada
+—dos consultas tenían la misma forma de argumentos y mi reemplazo tomó la primera—, así que hubo
+que corregir dos veces. La lección quedó escrita dentro del propio archivo, donde la va a leer
+quien lo sabotee la próxima vez.
+
+**4.352 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
 ## GOS-301 · Lo que esta base hace con el volumen de un año, medido
 
 El documento del servidor propio decía, en «lo que no cubre»: «el rendimiento con volumen real.
