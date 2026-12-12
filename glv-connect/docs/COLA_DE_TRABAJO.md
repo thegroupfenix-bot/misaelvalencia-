@@ -7029,6 +7029,54 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-296 · Un trinquete sobre mi propio error recurrente
+
+### Primero, un barrido que no dio nada, y se dice
+
+Barrí las **escrituras sobre un documento que no comprueban su estado** —la familia de los
+defectos 53, 54 y 56 de la auditoría—. De **138 `UPDATE` sobre las 94 tablas con columna de
+estado**, el detector marcó 44, y después de excluir las listas `SET` interpoladas —que pueden
+estar cambiando el estado y el detector no lo ve— quedaron 28. Revisé las de más valor y **todas
+eran legítimas**: la huella escrita justo después de crear, una transición que sí cambia el
+estado, un vínculo entre cotización y documento.
+
+Lo que sí quedó claro es una **inconsistencia de disciplina**, no un defecto: en varios sitios la
+sentencia deriva su propio filtro de **empresa** —con el comentario «una guarda vecina se borra en
+un refactor»— y para el **estado** se apoya justamente en la guarda vecina. El riesgo es una
+carrera entre dos peticiones, estrecho pero real. Queda nombrado y medido, sin tocar 28
+sentencias por un riesgo que no se está materializando.
+
+Es el cuarto barrido seguido sin hallazgo. Eso también es información: la superficie de
+integridad financiera que puedo alcanzar **sin respuestas suyas** está prácticamente agotada.
+
+### Lo que sí construí: el trinquete que reemplaza acordarme
+
+Tres veces seguidas tuve que **acordarme** de agregar una fuente nueva a la lista del cierre de
+período:
+
+- **GOS-283** lo descubrió: cerrar el mes dejaba los documentos sin asentar de ese mes fuera del
+  libro **para siempre**, porque asentarlos después se niega con `PERIODO_CERRADO`.
+- **GOS-292** agregó dos fuentes (anticipo del cliente y su abono).
+- **GOS-295** agregó dos más (anticipo de flete y su legalización).
+
+Las tres veces me acordé. **La cuarta puede que no**, y entonces el hueco se reabre sin que nada
+avise. Acordarse es exactamente lo que un trinquete reemplaza.
+
+`tests/toda-fuente-entra-al-cierre.test.js` exige que **toda función `…SinAsentar` esté llamada
+dentro de `cerrarPeriodo` con `{ mes, limit: TOPE }`**, y que todas acepten el filtro `mes` —sin
+él, el cierre contaría pendientes de otros meses y quedaría bloqueado para siempre, que es el
+defecto contrario y también malo—.
+
+Tres sabotajes, tres rojas: una fuente sacada de la lista, **una lista nueva que nace sin entrar
+al cierre** —el caso que importa— y una lista que pierde el filtro de mes. Y el detector se mide
+a sí mismo, porque una lista vacía es también lo que devuelve un detector roto.
+
+**Lo que NO exige**, a propósito: que toda fuente del catálogo tenga lista de pendientes. Hay
+fuentes legítimas sin ella —`NOMINA`, `LIQUIDACION_PORTUARIA`— porque nada las alimenta todavía,
+y exigírselo sería un aviso que salta siempre.
+
+**4.342 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
 ## GOS-295 · El anticipo de flete llega al libro
 
 GOS-294 le dio el ciclo que su esquema declaraba y lo dejó fuera de la contabilidad, igual que
