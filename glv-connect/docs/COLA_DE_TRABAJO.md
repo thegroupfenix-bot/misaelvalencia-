@@ -7029,6 +7029,94 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-310 · El documento comercial salía sin membrete y sin decir que no es una factura
+
+GOS-309 cerró un aviso que se calculaba y no se mostraba, así que medí cuántos
+más hay: de las **59 claves de aviso** que el backend produce, **seis** no las
+lee ninguna pantalla. Ésta era la más grave.
+
+### Lo que el servicio calculaba y nadie veía
+
+```
+fiscal_notice        «Documento comercial no fiscal. No reemplaza una factura
+                      electrónica ni tributaria.»
+membrete             razón social, NIT, dirección, ciudad, teléfono, correo,
+                      régimen, resolución de facturación, zona
+membrete_incompleto  la lista de lo que falta
+aviso_membrete       la frase que dice qué falta y por qué importa
+```
+
+Las cuatro. La pantalla leía `aviso_total_cero` y la información del proyecto, y
+ninguna de éstas.
+
+### Lo que pesa, medido hoy
+
+Las **tres** sedes del grupo tienen **cinco de los seis** campos en nulo:
+
+| Sede | Falta |
+|---|---|
+| GLV Services SAS | NIT, dirección, teléfono, régimen, **resolución de facturación** |
+| GLV Global Food Services LLC | lo mismo |
+| GLV Global Food Services Brasil Ltda | lo mismo |
+
+O sea que hoy se emite un documento comercial y **quien lo emite no tiene forma
+de enterarse** de que sale sin NIT ni resolución. El servicio lo sabe, lo nombra
+campo por campo, y la frase muere en la respuesta.
+
+Y el aviso fiscal es peor que los otros, porque su ausencia **invierte el
+sentido**: un documento que no dice «no reemplaza una factura» es exactamente el
+que el cliente archiva creyendo que sí.
+
+### Lo que se agregó
+
+El membrete campo por campo, con **«falta»** escrito donde falta —no en blanco,
+que se lee como columna corrida—; la lista de lo que falta con la frase completa
+del servidor; el aviso fiscal; y **el origen del membrete**, que no es un
+detalle: para un documento emitido está congelado como estaba ese día, y para un
+borrador es el de la sede hoy. Mostrarlos sin distinguirlos haría creer que un
+documento viejo tiene los datos nuevos.
+
+### La detectora que marcó mi código, y por qué tenía razón a medias
+
+`pantalla-lee-campos-reales` marcó ocho campos como inexistentes: los buscaba
+entre las claves **de primer nivel** y el membrete viaja como objeto. Existen, un
+nivel más abajo.
+
+No exoneré los campos —eso apaga la detectora justo donde menos se prueba—: le
+enseñé el caso que le faltaba, **un solo nivel**, y lo medí. Hay una prueba nueva
+que exige que un nombre anidado **falso** siga marcándose, que la resolución de
+facturación se siga viendo dentro del membrete, y que el segundo nivel **no baje
+a un tercero** —bajar sin límite volvería válido cualquier nombre que aparezca en
+cualquier parte de la respuesta, y eso sí la haría un sello de goma—.
+
+Es la misma salida que GOS-112.
+
+### Mis defectos del ciclo, que fueron tres
+
+1. **Cuatro de seis sabotajes no mordieron porque mis pruebas medían el nombre
+   del campo, no lo pintado.** El nombre aparece también en la guarda
+   `{detalle.fiscal_notice && (`, así que borrar el renglón que lo muestra dejaba
+   la prueba verde. Mismo defecto que GOS-309, un ciclo después.
+2. **Una expresión mía casaba los huecos entre comillas en vez de los literales**
+   —empezaba a contar desde la comilla de cierre—, así que comparaba basura
+   contra basura y pasaba siempre. Lo vi porque el sabotaje que iguala las dos
+   ramas del origen no se ponía rojo.
+3. **`git checkout --` me borró el trabajo sin comprometer**, tercera vez en esta
+   sesión. Lo recuperé de un respaldo del cuaderno y ahora **comprometo antes de
+   sabotear**.
+
+Y una herramienta, por si sirve de algo: `sabotear.py`, que **falla ruidosamente
+cuando el texto no aparece exactamente una vez**. Tres veces en esta sesión un
+sabotaje no se aplicó en silencio y conté el verde como si defendiera algo.
+
+**4.385 pruebas, 0 fallas** en las tres zonas.
+
+### Lo que queda de las seis
+
+`aviso_comparacion` (recepciones), `aviso_informe` (caja menor), `aviso_magnitud`
+(agro y columna de operaciones) y `aviso_mezcla` (bodega con existencias en dos
+monedas). Van en los siguientes ciclos.
+
 ## GOS-309 · El sistema sabía que la base legal no aplicaba y no lo decía
 
 Seguí el barrido de las siete tablas sin prueba. `doc_template_overrides`

@@ -126,8 +126,38 @@ test("cada campo del documento que la pantalla lee existe en la respuesta", asyn
   assert.equal(cero.status, 201, JSON.stringify(cero.body));
   assert.ok(cero.body.aviso_total_cero, "el documento de total cero trae su aviso");
 
-  const disponibles = new Set([...Object.keys(fila), ...Object.keys(creado.body),
-                               ...Object.keys(cero.body)]);
+  // ─── GOS-310 · LOS CAMPOS ANIDADOS TAMBIÉN EXISTEN ──────────────────────
+  //
+  // La pantalla empezó a mostrar el membrete del emisor, que viaja como objeto:
+  // `membrete: { legal_name, tax_id, address, … }`. La detectora leyó esos
+  // nombres en la pantalla, los buscó entre las claves DE PRIMER NIVEL y marcó
+  // ocho campos como inexistentes. Existen — un nivel más abajo.
+  //
+  // POR QUÉ SE ENSANCHA Y POR QUÉ ESTO NO ES AFLOJARLA
+  //
+  // Un nombre de verdad equivocado sigue sin estar en NINGÚN nivel, así que lo
+  // que la detectora protege no cambia. Lo que cambia es que deja de acusar a
+  // una forma que es correcta — y una detectora con falsos positivos se
+  // desactiva en una semana, que es la peor forma de perderla.
+  //
+  // Es la misma salida que GOS-112: cuando la detectora tenía razón a medias,
+  // no se exoneró el campo, se le enseñó el caso que le faltaba. Y se midió:
+  // hay una prueba abajo que pone un nombre anidado FALSO y exige que lo marque.
+  //
+  // UN SOLO NIVEL, a propósito. Bajar sin límite haría que cualquier nombre
+  // que aparezca en cualquier parte de la respuesta valga como válido, y eso sí
+  // la volvería un sello de goma.
+  function clavesCon1Nivel(obj) {
+    const out = [];
+    for (const [k, v] of Object.entries(obj || {})) {
+      out.push(k);
+      if (v && typeof v === "object" && !Array.isArray(v)) out.push(...Object.keys(v));
+    }
+    return out;
+  }
+  const disponibles = new Set([...clavesCon1Nivel(fila),
+                               ...clavesCon1Nivel(creado.body),
+                               ...clavesCon1Nivel(cero.body)]);
 
   const faltantes = [...leidos].filter(c => !disponibles.has(c) && !PROPIOS.has(c));
   assert.deepEqual(faltantes, [],
@@ -135,6 +165,58 @@ test("cada campo del documento que la pantalla lee existe en la respuesta", asyn
     `Un campo mal nombrado no falla en JavaScript: da undefined, y la pantalla ` +
     `se comporta como si el dato no aplicara. Campos disponibles: ` +
     `${[...disponibles].sort().join(", ")}`);
+});
+
+test("ensanchar a un nivel no la volvió un sello de goma", async () => {
+  // GOS-310 · Se midió que la detectora SIGUE marcando un nombre anidado falso.
+  // Sin esto, el ensanche de arriba es una afirmación mía sin prueba — y
+  // ensanchar un detector para que una prueba pase es exactamente lo que lo
+  // convierte en un sello de goma.
+  const sede = db.prepare("SELECT id FROM legal_entities WHERE seeded = 1 LIMIT 1").get().id;
+  const cliente = db.prepare("SELECT id FROM clients WHERE active = 1 LIMIT 1").get()
+    ?? { id: db.prepare(`INSERT INTO clients (type, name, created_by)
+           VALUES ('buyer','Pantalla3 SA',?)`).run(ADMIN.id).lastInsertRowid };
+  const r = await call("POST", "/finance/commercial-documents", { token: ADMIN.token, body: {
+    document_type: "PROFORMA", legal_entity_id: sede,
+    client_id: cliente.id ?? cliente,
+    currency_code: "USD", issue_date: "2026-12-08",
+    lines: [{ description: "Urea", quantity: "1", unit: "TM", unit_price_minor: 1000 }] }});
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+
+  function clavesCon1Nivel(obj) {
+    const out = [];
+    for (const [k, v] of Object.entries(obj || {})) {
+      out.push(k);
+      if (v && typeof v === "object" && !Array.isArray(v)) out.push(...Object.keys(v));
+    }
+    return out;
+  }
+  const disponibles = new Set(clavesCon1Nivel(r.body));
+
+  // El membrete existe y sus claves se ven un nivel abajo…
+  assert.ok(r.body.membrete, "la respuesta ya no trae membrete");
+  assert.ok(disponibles.has("billing_authorization"),
+    "la resolución de facturación está dentro del membrete y la detectora ya " +
+    "no la ve: entonces el ensanche dejó de servir");
+
+  // …y un nombre inventado NO, en ningún nivel.
+  for (const falso of ["resolucion_de_facturacion", "razon_social", "nit_emisor"]) {
+    assert.ok(!disponibles.has(falso),
+      `«${falso}» no existe en la respuesta y la detectora lo daría por bueno: ` +
+      `bajar un nivel no puede volver válido cualquier nombre`);
+  }
+
+  // Y que el segundo nivel NO baje a un tercero: si lo hiciera, cualquier
+  // nombre dentro de cualquier objeto anidado valdría.
+  const hondo = Object.values(r.body)
+    .filter(v => v && typeof v === "object" && !Array.isArray(v))
+    .flatMap(v => Object.values(v))
+    .filter(v => v && typeof v === "object" && !Array.isArray(v))
+    .flatMap(v => Object.keys(v));
+  for (const k of hondo) {
+    assert.ok(!disponibles.has(k) || Object.keys(r.body).includes(k),
+      `«${k}» está a tres niveles y la detectora lo cuenta como disponible`);
+  }
 });
 
 test("el estado del documento llega con el nombre que la pantalla usa ahora", async () => {
