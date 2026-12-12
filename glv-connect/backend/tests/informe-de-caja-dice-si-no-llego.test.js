@@ -125,6 +125,18 @@ test("la pantalla PINTA el aviso y a quién llegó el informe", () => {
     "sabe mirar»");
   assert.match(pantalla, /notificados/,
     "la pantalla no lee a quién se notificó por área");
+
+  // LÍMITE DE ESTA PRUEBA, DICHO EN VOZ ALTA
+  //
+  // Saboteé `r.notificados?.length` poniéndolo en `false` —con lo cual la
+  // pantalla diría «nadie» siempre— y esta prueba SIGUIÓ VERDE: el nombre
+  // queda en la rama que dejó de ejecutarse. Una prueba que lee el código
+  // fuente no puede distinguir una rama viva de una muerta.
+  //
+  // No le agrego otro patrón para taparlo. Un patrón más la haría PARECER más
+  // fuerte sin serlo, y ésa es la forma en que un detector se vuelve un sello
+  // de goma. Lo que de verdad cerraría este hueco es pintar el componente y
+  // mirar la salida, que es un trabajo aparte y está anotado en la cola.
 });
 
 test("también se ve la deuda y lo que volvió al fondo", () => {

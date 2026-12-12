@@ -7029,6 +7029,78 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-313 · El informe a RH y seguridad no llegaba a nadie, y nadie se enteraba
+
+Cuarto de los seis avisos que ninguna pantalla lee. **El requisito es del dueño,
+no mío**: cuando un gasto de caja menor se rechaza por falta de autorización,
+queda a cargo de quien lo gastó y **se informa a recursos humanos y a seguridad**.
+
+### Lo medido hoy
+
+```
+RECURSOS_HUMANOS → notificados: 0 · motivo: AREA_SIN_JEFE
+SEGURIDAD        → notificados: 0 · motivo: AREA_SIN_JEFE
+```
+
+El informe **no le llega a nadie**. Las dos áreas existen en el catálogo y nadie
+ocupa el cargo — lo mismo que bloquea el costo de nómina, la **P4**. El servicio
+lo detecta y lo dice campo por campo.
+
+### La causa estructural, que es lo que de verdad se arregló
+
+```js
+await apiFetch(path, { method: "POST", body });
+setAviso({ t: "ok", m: exito });
+```
+
+El manejador **descartaba la respuesta** y mostraba una frase fija escrita en la
+pantalla. Así que no faltaba mostrar un aviso: **ningún campo que el servidor
+devuelva en una acción de caja menor podía llegar nunca a la pantalla**. Morían
+los cuatro: el aviso de que el informe no llegó, a quién sí llegó, la cuenta por
+cobrar y lo que volvió al fondo.
+
+Arreglar solo el aviso habría dejado la causa viva para el siguiente campo que
+alguien agregue, así que lo que cambió es el manejador. La frase fija se conserva
+como encabezado —dice qué se **intentó**— y debajo va lo que el servidor
+contestó, que es lo que **pasó**.
+
+Y ahora se ve la advertencia completa de la cuenta por cobrar, que dice que esto
+**no es un descuento de nómina**: descontar de un salario en Colombia exige
+autorización escrita del trabajador, y ésa es la parte que puede volverse ilegal
+si alguien la da por hecha.
+
+### Mis defectos: dos, y uno es el más repetido de la sesión
+
+**Adiviné tres nombres de campo** —`monto`, `moneda`, `a_cargo_de`— y los reales
+son `owed_amount`, `owed_by` y un `aviso` propio. **Duodécima vez en esta
+sesión.** No falla en JavaScript: habría pintado una tarjeta vacía que se lee como
+«no hay deuda». Los leí del servicio y agregué una prueba que **deriva los campos
+de la deuda del servicio** y exige que la pantalla los lea, eximiendo por nombre y
+con motivo escrito el único que es un número interno.
+
+Y **un sabotaje de cinco no mordió**, quinta vez por la misma debilidad: medí el
+nombre del campo en vez del recorrido que lo pinta.
+
+### Un límite que dejé escrito en vez de tapar
+
+Saboteé una condición poniéndola en `false` —con lo cual la pantalla diría
+«nadie» siempre— y la prueba **siguió verde**: el nombre queda en la rama que
+dejó de ejecutarse. Una prueba que lee el código fuente **no puede distinguir una
+rama viva de una muerta**.
+
+No le agregué otro patrón. Un patrón más la haría *parecer* más fuerte sin serlo,
+y ésa es la forma en que un detector se vuelve un sello de goma. Lo que cerraría
+el hueco es **pintar el componente y mirar la salida**, que es un trabajo aparte y
+queda anotado acá.
+
+Seis sabotajes, cinco rojos y uno declarado fuera del alcance de la técnica.
+
+**4.400 pruebas, 0 fallas** en las tres zonas.
+
+### Queda uno de los seis avisos
+
+`aviso_magnitud`, en agro y en la columna de operaciones.
+
 ## GOS-312 · El acta decía «faltan 300 kg» sin decir contra qué los comparó
 
 Tercero de los seis avisos que ninguna pantalla lee, y el más grave de los tres
