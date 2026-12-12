@@ -1173,11 +1173,33 @@ router.delete("/:id/purge", requireAdmin, guard(async (req, res) => {
   res.json({ ok: true, purged_id: Number(req.params.id) });
 }));
 
-// GET /media/match/:category — smart matching for SCO/FCO
+// ─── GOS-299 · LA TERCERA PUERTA A LA MISMA GALERÍA ─────────────────────────
+//
+// GOS-297 acotó la lista, GOS-298 el detalle, y ésta seguía abierta: leía la
+// biblioteca entera por categoría, sin mirar quién cargó cada imagen. Tres
+// puertas al mismo cuarto, cerradas de a una por ciclo, y es mi propio arreglo
+// el que quedaba incompleto las dos veces.
+//
+// SU COMENTARIO DECÍA «smart matching for SCO/FCO», Y NO ES VERDAD
+//
+// Si alimentara los documentos quedaría abierta, como `bind-preview`: ésa es la
+// otra mitad de la respuesta 9 del dueño. Lo medí en vez de creerle al
+// comentario: su ÚNICO consumidor es `MediaCenterModal`, que es un SELECTOR
+// —el usuario elige una imagen— y que además **está exportado y nadie lo
+// importa**. O sea que esta ruta no alimenta ningún documento: es una puerta de
+// la galería cuyo único usuario es código muerto.
+//
+// Se acota en vez de borrarse. Borrar una ruta que alguien puede estar por
+// cablear es una decisión sobre el producto; cerrarla es la regla que el dueño
+// ya dio. El selector muerto queda nombrado en la cola de trabajo, no borrado
+// de rebote.
 router.get("/match/:category", requireMediaAccess, (req, res) => {
   const { country, limit = 6 } = req.query;
-  let sql = "SELECT * FROM media_assets WHERE status = 'active' AND archived = 0";
-  const params = [];
+  const todas = veTodaLaBiblioteca(req.user);
+  // El filtro va EN la consulta y falla cerrado por los PARÁMETROS.
+  let sql = "SELECT * FROM media_assets WHERE status = 'active' AND archived = 0"
+    + " AND (? = 1 OR uploaded_by IS ?)";
+  const params = [todas ? 1 : 0, todas ? null : (req.user?.username ?? null)];
   const catMap = {
     "LIVE_ANIMALS": "products/live-animals", "LIVESTOCK": "products/live-animals",
     "FROZEN_MEAT": "products/meat", "FROZEN_POULTRY": "products/meat",

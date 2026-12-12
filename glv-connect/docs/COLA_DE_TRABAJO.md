@@ -7029,6 +7029,46 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-299 · La tercera puerta a la misma galería
+
+Barrí el patrón que GOS-298 destapó —**una lista acotada y un detalle abierto sobre la misma
+tabla**— en todas las rutas del sistema. Tres candidatos, **uno real**:
+
+```
+routes/media.js      GET /match/:category   sobre media_assets   ·  REAL
+routes/clients.js    GET /:id               sobre clients        ·  falso positivo
+routes/firmas.js     GET /resumen/...       sobre users          ·  falso positivo
+```
+
+**El real es la tercera puerta a la galería.** GOS-297 cerró la lista, GOS-298 el detalle, y ésta
+seguía leyendo la biblioteca entera por categoría. Tres puertas al mismo cuarto, cerradas de a una
+por ciclo, y **las dos veces fue mi propio arreglo el que quedó incompleto**.
+
+**Su comentario decía «smart matching for SCO/FCO», y no era verdad.** Si alimentara los
+documentos quedaría abierta, como `bind-preview` —ésa es la otra mitad de la respuesta 9—. Lo medí
+en vez de creerle: su **único** consumidor es `MediaCenterModal`, que es un **selector** —el
+usuario elige una imagen— y que además está **exportado y nadie lo importa**. Una puerta de la
+galería cuyo único usuario es código muerto.
+
+**Se acotó en vez de borrarse.** Borrar una ruta que alguien puede estar por cablear es una
+decisión sobre el producto; cerrarla es la regla que el dueño ya dio.
+
+### Los dos falsos positivos, para que no se vuelvan a revisar
+
+- **`clients.js`**: `clients` no tiene columna de empresa —deuda conocida de la Fase 5— y el
+  acote del portal está explícito, con su razonamiento: la guarda va **antes** de la consulta
+  justamente para que el código de error no revele qué ids existen.
+- **`firmas.js`**: el `FROM users` que casó mi expresión es incidental —resuelve nombres de
+  firmantes— y el manejador comprueba el permiso del módulo.
+
+### Lo que queda nombrado, no borrado
+
+`MediaCenterModal` está exportado y nadie lo importa. No lo borro de rebote: puede ser una pantalla
+a medio cablear, y eso es decisión del dueño, no efecto colateral de cerrar una fuga. Queda aquí
+escrito para que no se descubra otra vez de casualidad.
+
+**4.348 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
 ## GOS-298 · La regla de ayer se saltaba adivinando un número
 
 GOS-297 acotó la **lista** de la galería a quien cargó cada imagen, y dejó el **detalle** leyendo

@@ -155,6 +155,33 @@ test("el DETALLE se acota igual que la lista, o la regla se salta con un id", as
   }
 });
 
+test("la TERCERA puerta —el match por categoría— también se acota", async () => {
+  // GOS-299 · GOS-297 cerró la lista, GOS-298 el detalle, y ésta seguía
+  // abierta: leía la biblioteca entera por categoría. Su comentario decía
+  // «smart matching for SCO/FCO» —o sea, que alimentaba los documentos— y lo
+  // medí: su único consumidor es un selector exportado que nadie importa.
+  const mia = imagen(UNO.username, "match-mia.jpg");
+  const ajena = imagen(OTRO.username, "match-ajena.jpg");
+  // Las dos en la misma categoría a la que mapea LIVESTOCK.
+  db.prepare("UPDATE media_assets SET category = 'products/live-animals' WHERE id IN (?,?)")
+    .run(mia, ajena);
+
+  const r = await call("GET", "/media/match/LIVESTOCK?limit=50", { token: UNO.token });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const ids = (Array.isArray(r.body) ? r.body : []).map(a => a.id);
+  assert.ok(ids.includes(mia), "no ve la suya: " + JSON.stringify(ids));
+  assert.ok(!ids.includes(ajena),
+    "la tercera puerta sigue abierta: devuelve la imagen de otra persona. " +
+    JSON.stringify(ids));
+
+  // Y quien ve todo las ve las dos: sin esto, devolver vacío siempre pasaría
+  // la mitad de arriba.
+  const todo = await call("GET", "/media/match/LIVESTOCK?limit=50", { token: MEDIOS.token });
+  const idsTodo = (Array.isArray(todo.body) ? todo.body : []).map(a => a.id);
+  assert.ok(idsTodo.includes(mia) && idsTodo.includes(ajena),
+    "el perfil de medios dejó de ver la biblioteca entera: " + JSON.stringify(idsTodo));
+});
+
 test("la galería vacía DICE por qué, en vez de parecer rota", async () => {
   const nadie = H.seed("gos297_nadie", "COMMERCIAL_DIRECTOR");
   const r = await listar(nadie.token);
