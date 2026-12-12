@@ -179,7 +179,32 @@ router.patch("/requirements/:id",accessEditar,(req,res)=>{
  const allowed=["status","evidence_ref","due_date","responsible_id","supervisor_id","notes"];const updates=[],values=[];
  for(const key of allowed){if(req.body?.[key]!==undefined){if(key==="status"&&!REQUIREMENT_STATUSES.has(req.body[key]))return res.status(400).json({error:"Estado inválido."});updates.push(key+"=?");values.push(req.body[key]);}}
  if(!updates.length)return res.json(r);if(req.body.status==="approved")updates.push("completed_at=datetime('now')");updates.push("updated_at=datetime('now')");values.push(r.id);
- db.prepare("UPDATE customs_requirements SET "+updates.join(",")+" WHERE id=?").run(...values);audit("customs_requirement",r.id,"updated",req.user.id,{status:req.body.status});res.json(db.prepare("SELECT * FROM customs_requirements WHERE id=?").get(r.id));
+ // ─── GOS-282 · EL UPDATE DERIVA SU ALCANCE, NO LO HEREDA DEL VECINDARIO ───
+ //
+ // Era `WHERE id=?` a secas. El alcance venía de la lectura acotada de unas
+ // líneas más arriba —que GOS-271 sí dejó bien— y eso es el patrón que este
+ // repositorio decidió no usar: una guarda que está cerca se borra en un
+ // refactor sin que nada avise, y acá lo que se escribe es el estado de un
+ // requisito aduanero, que es lo que decide si un embarque sale.
+ //
+ // Y NINGUNA DETECTORA LO CUBRE: `customs_requirements` y `customs_cases` no
+ // tienen columna de empresa —su alcance viene de la operación— así que no
+ // están en el registro de tablas acotadas y el detector de fugas no las mira.
+ // Lo encontré buscando a mano escrituras que no comprueban si escribieron.
+ //
+ // Se comprueba `changes`: si no cambió nada, se dice. Un 200 sobre cero filas
+ // es la misma mentira que GOS-281 cerró en el módulo de permisos.
+ const fu=alcanceDeCaso(req);
+ const upd=db.prepare("UPDATE customs_requirements SET "+updates.join(",")+
+   ` WHERE id=? AND EXISTS (SELECT 1 FROM customs_cases c
+       WHERE c.id = customs_requirements.customs_case_id AND (EXISTS (SELECT 1 FROM operations o WHERE o.id = c.operation_id AND (? = 1 OR o.organization_id = ?)) OR (c.operation_id IS NULL AND EXISTS (SELECT 1 FROM users cu WHERE cu.id = c.created_by AND (? = 1 OR cu.organization_id = ?)))))`)
+   .run(...values, fu.cross, fu.org, fu.cross, fu.org);
+ if(!upd.changes)return res.status(404).json({error:"Requisito no encontrado.",
+   detail:"El requisito dejó de estar disponible mientras se guardaba el cambio."});
+ audit("customs_requirement",r.id,"updated",req.user.id,{status:req.body.status});
+ // ALCANCE COMPROBADO ARRIBA: el mismo requisito que el UPDATE acotado acaba
+ // de modificar, y si no lo hubiera modificado esta línea no se alcanza.
+ res.json(db.prepare("SELECT * FROM customs_requirements WHERE id=?").get(r.id));
 });
 router.get("/overview",access,(req,res)=>{
  const f=alcanceDeCaso(req);

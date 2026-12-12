@@ -7029,6 +7029,40 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-282 · Una escritura cuyo alcance venía del vecindario, y una prueba mía que no medía
+
+`PATCH /customs/requirements/:id` modificaba el requisito con `UPDATE customs_requirements
+SET ... WHERE id=?` **a secas**. Su alcance de empresa venía de la lectura acotada de unas
+líneas antes (GOS-271): el patrón «salvado por el vecindario», donde borrar esa guarda en un
+refactor deja la escritura abierta sin que nada avise.
+
+Ninguna detectora lo cubre, y el motivo importa: `customs_requirements` y `customs_cases`
+**no tienen columna de empresa** —su alcance viene de la operación— así que no están en el
+registro de tablas acotadas de la detectora de aislamiento.
+
+Arreglado: el UPDATE se ata a su caso por correlación y lleva el filtro de empresa DENTRO de
+la propia sentencia, y comprueba `.changes` (cero filas ya no pasa como éxito).
+
+### Lo que no se pudo medir por conducta, y cómo quedó medido
+
+La prueba de conducta que escribí primero **no medía nada**. Afirmaba en su título que el
+UPDATE se acota por sí mismo, y comprobé con sabotaje que seguía 9/9 en verde con el UPDATE
+sin alcance: el 404 de la empresa ajena lo produce la **lectura** de arriba, que responde
+antes de llegar al UPDATE. Una prueba así habría defendido el arreglo sin poder notar su
+desaparición.
+
+Quedan dos pruebas en su sitio: la de conducta, renombrada a lo que de verdad mide (la
+puerta), con el límite escrito dentro; y una de **forma** sobre el texto de la sentencia, que
+es lo que el repositorio ya hace con los filtros de empresa. Las dos muerden: UPDATE sin
+alcance → 1 roja; sin la comprobación de `.changes` → 1 roja; restaurado → 0.
+
+De los 92 UPDATE acotados cuyo resultado nadie inspecciona que barrí buscando esta familia,
+**la mayoría no son defectos**: leen la fila con el **mismo** filtro de alcance dentro de la
+misma transacción, así que cero filas solo puede ser una carrera. El único hallazgo real fue
+éste.
+
+**4.261 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
 ## GOS-281 · Conceder un acceso decía que sí y no hacía nada
 
 ### De dónde salió, y la hipótesis que era falsa

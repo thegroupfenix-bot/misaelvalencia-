@@ -32,6 +32,8 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 
 process.env.DB_PATH = process.env.DB_PATH || ":memory:";
 process.env.JWT_SECRET = process.env.JWT_SECRET || "prueba-aduanas-alcance";
@@ -194,4 +196,56 @@ test("un expediente SIN operación se atribuye a la empresa de su CREADOR", asyn
   assert.equal(alta.status, 201, `no pudo agregar requisito: ${JSON.stringify(alta.body)}`);
 });
 
+test("modificar un requisito: la ajena no puede y la dueña sí", async () => {
+  // Esta prueba mide LA PUERTA, no el alcance del UPDATE. El 404 de la ajena lo
+  // produce la lectura acotada de unas líneas antes, así que seguiría verde si
+  // el UPDATE volviera a ser `WINVALIDO id=?` a secas. Lo comprobé sabotéandolo:
+  // 9/9 en verde con el UPDATE sin alcance. Por eso el alcance propio del
+  // UPDATE se mide por FORMA en la prueba siguiente, no por conducta.
+  const mio = H.db.prepare(
+    "SELECT id FROM customs_cases WHERE operation_id = ?").get(OP_PROPIA);
+  const alta = await pedir("POST", `/customs/cases/${mio.id}/requirements`, {
+    token: propio.token, body: { title: "Certificado de origen" } });
+  assert.equal(alta.status, 201, JSON.stringify(alta.body));
+  const reqId = alta.body.id;
+
+  // La empresa ajena no lo modifica.
+  const ajena = await pedir("PATCH", `/customs/requirements/${reqId}`, {
+    token: ajeno.token, body: { notes: "ROBADO" } });
+  assert.equal(ajena.status, 404, JSON.stringify(ajena.body));
+
+  // Y la dueña sí.
+  const mia = await pedir("PATCH", `/customs/requirements/${reqId}`, {
+    token: propio.token, body: { notes: "Pedido a la agencia" } });
+  assert.equal(mia.status, 200, JSON.stringify(mia.body));
+  assert.equal(
+    H.db.prepare("SELECT notes FROM customs_requirements WHERE id = ?").get(reqId).notes,
+    "Pedido a la agencia");
+});
+
+test("el UPDATE de requisitos acota POR SÍ MISMO, no por la lectura de arriba", () => {
+  // GOS-282 · El UPDATE era `WHERE id=?` a secas y su alcance venía de la
+  // lectura acotada de unas líneas antes: el patrón «salvado por el vecindario»,
+  // donde borrar la guarda cercana en un refactor deja la escritura abierta sin
+  // que nada avise.
+  //
+  // Ninguna detectora lo cubre: `customs_requirements` y `customs_cases` no
+  // tienen columna de empresa —su alcance viene de la operación— así que no
+  // están en el registro de tablas acotadas. Y por conducta es inmedible, porque
+  // la lectura de arriba responde 404 antes de llegar al UPDATE. Queda medido
+  // por forma, que es lo que el repositorio ya hace con los filtros de empresa.
+  const fuente = fs.readFileSync(
+    path.join(__dirname, "..", "routes", "customs.js"), "utf8");
+  const i = fuente.indexOf("UPDATE customs_requirements SET");
+  assert.ok(i > 0, "no encontré el UPDATE de requisitos en routes/customs.js");
+  const sentencia = fuente.slice(i, i + 900);
+  assert.ok(/organization_id/.test(sentencia),
+    "el UPDATE de requisitos quedó sin filtro de empresa dentro de la propia sentencia");
+  assert.ok(/customs_requirements\.customs_case_id/.test(sentencia),
+    "el UPDATE de requisitos ya no se ata a su caso por correlación: su alcance volvió a depender de la lectura de arriba");
+  assert.ok(/upd\.changes/.test(fuente.slice(i, i + 1200)),
+    "el UPDATE de requisitos no comprueba si escribió: cero filas pasaría como éxito");
+});
+
 test("cierre", () => { srv?.close(); });
+
