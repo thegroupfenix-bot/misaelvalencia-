@@ -7029,6 +7029,74 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-311 · El tablero rotulaba «USD» a mano una cifra que puede no serlo
+
+Siguiendo los seis avisos que ninguna pantalla lee, miré el de bodega con dos
+monedas. La tabla por renglón está **bien** —GOS-103 la arregló: muestra un valor
+por moneda y nunca los suma—. Pero el **panel de resumen del mismo archivo**
+seguía con el defecto que ese ciclo cerró, en dos sitios:
+
+```
+Number(k.inventory_value||0).toLocaleString() + " USD"
+Number(r.value||0).toLocaleString() + " USD"
+```
+
+### Por qué es peor que un aviso sin mostrar
+
+La ruta hacía su trabajo **completo**: devuelve `inventory_currency` cuando hay
+una sola moneda, `inventory_mixed_currencies` cuando el número suma varias, y
+`inventory_currencies_found` con cuáles encontró. Su propio comentario dice
+«quien lea el tablero tiene derecho a saber que el número suma monedas
+distintas». **La pantalla ignoraba los tres y escribía USD.**
+
+Y el rótulo era **doblemente falso**: cuando hay más de una moneda el servidor
+cae a la moneda por omisión, así que ni la cifra ni el rótulo salían de los
+datos.
+
+Un aviso que no se muestra deja a alguien sin enterarse. Un rótulo equivocado en
+una cifra de plata lo hace **enterarse de algo que no es cierto** — y en un
+tablero, que es lo primero que se mira, sin nada que invite a dudar.
+
+### Lo que se hizo, y lo que a propósito NO
+
+La cifra **no se esconde** cuando mezcla: se muestra con la advertencia al lado y
+la ficha en ámbar. Esconderla dejaría el tablero sin su única cifra de valor, y
+el problema no es la cifra sino creer que está en una moneda. La columna «Valor
+por bodega» lleva el rótulo **en el encabezado**, una vez, en vez de repetir un
+código falso en cada renglón.
+
+Y **no se convierte a una sola moneda**: no hay tasa declarada para este tablero,
+y aplicar una inventada cambiaría la cifra sin que nadie lo sepa.
+
+El trinquete que impide la vuelta del defecto **no cuenta sitios**: exige que no
+haya ninguna moneda escrita a mano, que es una afirmación que no se desactualiza.
+
+### Mi defecto del ciclo
+
+Mi prueba del rótulo buscaba `mezcla ? "…" : …` suelto, y **casaba el ternario de
+los colores de la ficha** —dos textos distintos— en vez del rótulo. Así que
+pasaba aunque las dos ramas del rótulo dijeran lo mismo. Lo vi porque ese
+sabotaje no se ponía rojo.
+
+Ahora se ancla en la asignación del rótulo, y hay una comprobación más: que la
+rama de mezcla **no rotule con un código de moneda**, que es el defecto entero
+escrito con otro nombre.
+
+Dos cosas que sí funcionaron: **comprometí antes de sabotear** —el hábito que
+cambié tras perder trabajo con `git checkout --`— y la premisa de la prueba está
+escrita para **fallar cuando no encuentra la forma**, en vez de dar la prueba por
+buena. Ésa es la diferencia entre una prueba que no aplica y una que pasa sin
+medir.
+
+Seis sabotajes, los seis rojos.
+
+**4.389 pruebas, 0 fallas** en las tres zonas.
+
+### Quedan tres de los seis avisos
+
+`aviso_comparacion` (recepciones), `aviso_informe` (caja menor) y
+`aviso_magnitud` (agro y columna de operaciones).
+
 ## GOS-310 · El documento comercial salía sin membrete y sin decir que no es una factura
 
 GOS-309 cerró un aviso que se calculaba y no se mostraba, así que medí cuántos
