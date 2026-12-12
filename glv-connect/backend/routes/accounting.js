@@ -102,6 +102,24 @@ router.post("/cash-documents/:id(\\d+)/post", requirePerm(M, "CREAR"), guard((re
   send(res, r);
 }));
 
+// ─── GOS-269 · Facturas de proveedor ────────────────────────────────────────
+//
+// Misma forma que las demás. Esta ya guarda el dinero en unidades menores
+// enteras, así que no hay conversión: lo que importa es que el total del
+// documento es subtotal + impuestos − deducciones, y por eso el asiento cuadra
+// por construcción.
+router.get("/pending-supplier-invoices", requirePerm(M, "VER"), guard((req, res) => {
+  send(res, con.proveedoresSinAsentar(req.user?.id, { limit: req.query.limit }));
+}));
+
+router.post("/supplier-invoices/:id(\\d+)/post", requirePerm(M, "CREAR"), guard((req, res) => {
+  const r = con.asentarFacturaDeProveedor(Number(req.params.id),
+    { voucherDate: req.body?.voucher_date || null }, req.user?.id);
+  if (r.ok) audit(req, "FACTURA_DE_PROVEEDOR_CONTABILIZADA", "acc_vouchers", r.id,
+                  { factura: Number(req.params.id) });
+  send(res, r);
+}));
+
 router.post("/post-document", requirePerm(M, "CREAR"), guard((req, res) => {
   const r = con.asentarDocumento(req.body, req.user?.id);
   if (r.ok) audit(req, "DOCUMENTO_CONTABILIZADO", "acc_vouchers", r.id,

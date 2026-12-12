@@ -7029,6 +7029,72 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-269 · La factura de proveedor al libro
+
+### Lo que distingue a este documento de los dos anteriores
+
+Ya guarda el dinero en unidades menores **enteras**, así que no hay conversión
+—al contrario de la caja menor, que estaba en coma flotante—. Lo que hay que
+respetar es qué significa cada cifra:
+
+    total_minor = subtotal + impuestos − deducciones
+
+calculado por el propio servicio, porque el total no se recibe del navegador
+(es el defecto 33 de la auditoría). De ahí que el asiento **cuadre por
+construcción**: el débito es subtotal + impuestos, y el crédito es deducciones
++ total, que da lo mismo. La prueba **afirma esa identidad**, para que si
+alguien cambia la fórmula del total el asiento no empiece a descuadrar en
+silencio.
+
+### `deductions_minor` NO se mapea a retenciones, y el motivo importa
+
+El documento guarda **un solo número** y no dice si es una retención que GLV
+practica —un **pasivo** con la DIAN— o un descuento del proveedor, que **baja el
+costo**. Son cuentas distintas y lados distintos.
+
+Así que el papel se llama `DEDUCCIONES`, por lo que es, y la cuenta la decide la
+regla. Mapearlo a `RETENCIONES` habría afirmado que toda deducción es una
+retención. Saboteé exactamente eso y seis pruebas se pusieron rojas. Si hace
+falta separarlos, hay que separarlos en el **documento**: es la misma pregunta
+**P37**, del lado de las compras.
+
+### Qué estados van al libro
+
+**APROBADA y PAGADA.** Una factura RECIBIDA o EN_REVISION no es todavía un
+pasivo aceptado —puede rechazarse— y una RECHAZADA no lo fue nunca. Mismo
+criterio que la caja menor: lo que compromete es la aprobación.
+
+Y el asiento se fecha con **la fecha del documento del proveedor**, no la de
+recepción ni la de hoy: es la que el proveedor declara y la que cruza con su
+propia contabilidad.
+
+### Medición
+
+| Sabotaje | Rojo |
+|---|---|
+| las deducciones mapeadas como retención | seis pruebas |
+| el total tomado como subtotal + impuestos | cinco, incluida la identidad |
+| entran las RECIBIDAS | «una recibida no entra» |
+| la fecha pasa a ser hoy | «la fecha del proveedor» |
+| la lista deja de filtrar por empresa | «la factura de otra empresa» |
+
+**4.192 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
+### Mi defecto del ciclo
+
+**Arreglé una siembra incompleta de a una columna.** `supplier_invoices` tiene
+tres columnas obligatorias que mi siembra no ponía —`order_kind`, `order_id` y
+`route`, esta última con lista cerrada— y las fui descubriendo de a una, con una
+corrida de la suite cada vez. Lo que correspondía era **leer la lista completa
+de columnas obligatorias de una sola vez**, que es lo que acabé haciendo en el
+tercer intento.
+
+No es un defecto del sistema: las seis pruebas fallaban **al insertar**, no al
+medir, y esa diferencia es justamente la que distingue una siembra incompleta
+de un defecto real. Pero son tres corridas de suite que no hacían falta.
+
+---
+
 ## GOS-268 · La caja menor al libro, y la nómina que no tiene nada que asentar
 
 ### Caja menor, y dos cosas que decidieron el diseño

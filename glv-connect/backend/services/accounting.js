@@ -807,6 +807,17 @@ const PAPELES_DE_LINEA = [
   // primero, y eso cambia el documento. Queda como pregunta P37.
   "IMPUESTOS",
   "RETENCIONES",
+  // GOS-269 · `supplier_invoices` guarda un solo `deductions_minor`, y el
+  // total se calcula como subtotal + impuestos − deducciones. Qué ES esa
+  // deducción —una retención que GLV practica, o un descuento del
+  // proveedor— el documento no lo dice, y van a cuentas distintas: la
+  // retención es un pasivo con la DIAN, el descuento baja el costo.
+  //
+  // Así que el papel se llama por lo que es y la regla decide la cuenta.
+  // Mapearlo a RETENCIONES afirmaría que toda deducción es una retención.
+  // Si hace falta separarlos, hay que separarlos en el DOCUMENTO: es la
+  // misma pregunta P37, del lado de las compras.
+  "DEDUCCIONES",
   "RETENCION_FUENTE",
   "RETENCION_IVA",
   "RETENCION_ICA",
@@ -1309,12 +1320,141 @@ function asentarCajaMenor(documentId, { voucherDate = null, post = true } = {}, 
   }, userId);
 }
 
+
+// ═══ GOS-269 · LA FACTURA DE PROVEEDOR AL LIBRO ═════════════════════════════
+//
+// Esta ya guarda el dinero en unidades menores ENTERAS, así que no hay
+// conversión que hacer —al contrario de la caja menor, que estaba en coma
+// flotante—. Lo que sí hay que respetar es qué significa cada cifra.
+//
+// `total_minor = subtotal + impuestos − deducciones`, calculado por el propio
+// servicio. Así que el asiento cuadra por construcción:
+//
+//   débito  = subtotal + impuestos
+//   crédito = deducciones + total = deducciones + subtotal + impuestos − deducciones
+//
+// y los dos lados dan subtotal + impuestos. No es una coincidencia que haya
+// que comprobar: es la identidad del documento, y la prueba la afirma para que
+// si alguien cambia la fórmula del total, el asiento no empiece a descuadrar
+// en silencio.
+//
+// QUÉ ESTADOS VAN AL LIBRO
+//
+// APROBADA y PAGADA. Una factura RECIBIDA o EN_REVISION no es todavía un
+// pasivo aceptado —puede rechazarse— y una RECHAZADA no lo fue nunca. Mismo
+// criterio que la caja menor: lo que compromete es la aprobación.
+
+const ESTADOS_DE_PROVEEDOR_ASENTABLES = ["APROBADA", "PAGADA"];
+
+/** Lo que una factura de proveedor aporta a cada papel del asiento. */
+function importesDeFacturaDeProveedor(f) {
+  const i = {};
+  if (Number(f.subtotal_minor))   i.SUBTOTAL = Number(f.subtotal_minor);
+  if (Number(f.taxes_minor))      i.IMPUESTOS = Number(f.taxes_minor);
+  if (Number(f.deductions_minor)) i.DEDUCCIONES = Number(f.deductions_minor);
+  if (Number(f.total_minor))      i.TOTAL_POR_PAGAR = Number(f.total_minor);
+  return i;
+}
+
+/**
+ * Facturas de proveedor aprobadas o pagadas que todavía no produjeron asiento.
+ * DERIVADA, por el mismo motivo que las demás: anular el asiento devuelve el
+ * documento a la lista.
+ */
+function proveedoresSinAsentar(userId, { limit = 100 } = {}) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+
+  // El filtro de empresa va EN esta consulta y escrito literalmente, junto a
+  // las filas que trae: convención del repositorio y lo que la detectora de
+  // aislamiento puede ver.
+  const docs = db.prepare(`
+    SELECT f.id, f.supplier_number, f.issue_date, f.currency, f.subtotal_minor,
+           f.taxes_minor, f.deductions_minor, f.total_minor, f.state,
+           f.area_code, f.route, s.legal_name AS supplier_name
+      FROM supplier_invoices f
+      LEFT JOIN suppliers s ON s.id = f.supplier_id
+     WHERE f.organization_id IS ?
+       AND f.state IN ('APROBADA','PAGADA')
+       AND NOT EXISTS (
+         SELECT 1 FROM acc_vouchers v
+          WHERE v.organization_id = ?
+            AND v.source_kind = 'FACTURA_DE_PROVEEDOR'
+            AND v.source_id = f.id
+            AND v.reverses_id IS NULL
+            AND v.status <> 'ANULADO')
+     ORDER BY f.issue_date DESC, f.id DESC
+     LIMIT ?`).all(a.organizationId, a.organizationId, Math.min(Number(limit) || 100, 500));
+
+  const reglas = new Set(
+    db.prepare(`SELECT line_role FROM acc_posting_rules
+         WHERE organization_id = ? AND source_kind = 'FACTURA_DE_PROVEEDOR'
+           AND active = 1`).all(a.organizationId).map(r => r.line_role));
+
+  return { ok: true, documentos: docs.map(f => {
+    const importes = importesDeFacturaDeProveedor(f);
+    const faltan = Object.keys(importes).filter(p => !reglas.has(p));
+    return {
+      id: f.id, supplier_number: f.supplier_number,
+      supplier_name: f.supplier_name, issue_date: f.issue_date,
+      currency: f.currency, total_minor: Number(f.total_minor) || 0,
+      state: f.state, area_code: f.area_code, route: f.route,
+      importes, reglas_que_faltan: faltan,
+      se_puede_asentar: faltan.length === 0 && Object.keys(importes).length > 0,
+    };
+  }) };
+}
+
+/** Asienta una factura de proveedor tomando sus cifras DEL DOCUMENTO. */
+function asentarFacturaDeProveedor(invoiceId, { voucherDate = null, post = true } = {}, userId = null) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+
+  const f = db.prepare(`
+    SELECT f.id, f.supplier_number, f.issue_date, f.currency, f.subtotal_minor,
+           f.taxes_minor, f.deductions_minor, f.total_minor, f.state,
+           s.legal_name AS supplier_name
+      FROM supplier_invoices f
+      LEFT JOIN suppliers s ON s.id = f.supplier_id
+     WHERE f.id = ? AND f.organization_id IS ?`)
+    .get(Number(invoiceId), a.organizationId);
+  // 404 y no 403: decir «no tiene permiso» ya revela que existe.
+  if (!f) return fail("DOCUMENTO_NO_ENCONTRADO");
+
+  if (!ESTADOS_DE_PROVEEDOR_ASENTABLES.includes(String(f.state).toUpperCase())) {
+    return { ok: false, error: "ESTADO_NO_ASENTABLE", state: f.state,
+      valid: ESTADOS_DE_PROVEEDOR_ASENTABLES,
+      detail: `La factura está en ${f.state}. Al libro van las APROBADAS y las ` +
+              `PAGADAS: una recibida o en revisión todavía puede rechazarse, y ` +
+              `una rechazada no fue nunca un pasivo.` };
+  }
+
+  const importes = importesDeFacturaDeProveedor(f);
+  if (Object.keys(importes).length === 0) {
+    return fail("DOCUMENTO_SIN_IMPORTES",
+      `La factura ${f.supplier_number} no trae ninguna cifra distinta de cero.`);
+  }
+
+  return asentarDocumento({
+    source_kind: "FACTURA_DE_PROVEEDOR", source_id: f.id,
+    // La fecha del documento del PROVEEDOR, no la de hoy ni la de recepción:
+    // es la que el proveedor declara y la que cruza con su propia
+    // contabilidad.
+    voucher_date: voucherDate || String(f.issue_date || "").slice(0, 10),
+    description: `Factura de proveedor ${f.supplier_number} · ` +
+                 `${f.supplier_name || "sin proveedor"}`,
+    currency: f.currency, importes, post,
+  }, userId);
+}
+
 module.exports = {
   CLASES_PUC, BASE_PUC, ORIGENES_DE_ASIENTO, PAPELES_DE_LINEA,
   reglasDeContabilizacion, guardarRegla, asentarDocumento,
   documentosSinAsentar, asentarFactura, importesDeFactura,
   cajaMenorSinAsentar, asentarCajaMenor, importesDeCajaMenor,
   origenDeCajaMenor, ESTADOS_DE_CAJA_ASENTABLES,
+  proveedoresSinAsentar, asentarFacturaDeProveedor,
+  importesDeFacturaDeProveedor, ESTADOS_DE_PROVEEDOR_ASENTABLES,
   sembrarClases, cuentas, crearCuenta,
   periodos, cerrarPeriodo, reabrirPeriodo, periodoDe,
   revisarLineas, crearComprobante, contabilizar, reversar, anularBorrador,

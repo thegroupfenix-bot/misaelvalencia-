@@ -1530,6 +1530,78 @@ function CajaSinAsentar() {
   );
 }
 
+// ─── GOS-269 · Facturas de proveedor sin asiento ────────────────────────────
+//
+// Misma forma que las demás. Esta ya guarda el dinero en unidades menores
+// enteras, así que el importe pasa por `pesos()` —al contrario del de caja
+// menor, que viene decimal—.
+function ProveedoresSinAsentar() {
+  const pend = useDatos("/accounting/pending-supplier-invoices");
+  const { obrando, correr, Aviso } = useAccion({ onHecho: () => pend.recargar() });
+
+  const filas = pend.datos?.documentos || [];
+  const listas = filas.filter(f => f.se_puede_asentar).length;
+
+  async function asentar(f) {
+    await correr(() => apiFetch(`/accounting/supplier-invoices/${f.id}/post`,
+      { method: "POST", body: {} }),
+      `Factura ${f.supplier_number} contabilizada.`);
+  }
+
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <Aviso />
+      <Card>
+        <div style={{ display: "flex", justifyContent: "space-between",
+                      alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
+          <strong>Facturas de proveedor sin asiento</strong>
+          <Chip tone={filas.length > 0 && listas === 0 ? "danger" : "neutral"}>
+            {filas.length} pendiente(s) · {listas} con reglas completas
+          </Chip>
+        </div>
+        <p style={{ margin: "6px 0 10px", fontSize: 12.5, color: "var(--muted)" }}>
+          Al libro van las APROBADAS y las PAGADAS: una recibida o en revisión
+          todavía puede rechazarse. El asiento se fecha con la fecha del
+          documento del proveedor, que es la que cruza con su contabilidad.
+        </p>
+
+        {pend.error ? (
+          <Fallo error={pend.error} que="las facturas de proveedor pendientes"
+                 onRecargar={pend.recargar} />
+        ) : filas.length === 0 ? (
+          <Empty icon="✓" title="Todas las facturas de proveedor aprobadas están en el libro" />
+        ) : (
+          <Table head={["Número", "Fecha", "Proveedor", "Total", "Estado", ""]}>
+            {filas.map(f => (
+              <tr key={f.id}>
+                <td>{f.supplier_number}</td>
+                <td>{String(f.issue_date || "").slice(0, 10)}</td>
+                <td>{f.supplier_name || "—"}
+                  {f.area_code ? <span style={{ color: "var(--muted)" }}> · {f.area_code}</span> : null}
+                </td>
+                <td style={{ textAlign: "right" }}>{pesos(f.total_minor)} {f.currency}</td>
+                <td>
+                  {f.se_puede_asentar ? (
+                    <span style={{ color: "var(--muted)", fontSize: 12 }}>{f.state}</span>
+                  ) : (
+                    <span style={{ fontSize: 12, color: "#92400e" }}>
+                      falta la regla de {f.reglas_que_faltan.join(", ").toLowerCase()}
+                    </span>
+                  )}
+                </td>
+                <td>
+                  <Btn disabled={obrando || !f.se_puede_asentar}
+                       onClick={() => asentar(f)}>Contabilizar</Btn>
+                </td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </Card>
+    </div>
+  );
+}
+
 const PESTANAS = [
   ["diario", "Comprobante de diario", Comprobantes],
   ["catalogo", "Catálogo de cuentas", Catalogo],
@@ -1538,6 +1610,7 @@ const PESTANAS = [
   ["banco", "Conciliación bancaria", Conciliacion],
   ["pendientes", "Facturas sin asiento", Pendientes],
   ["caja", "Caja menor sin asiento", CajaSinAsentar],
+  ["proveedores", "Proveedores sin asiento", ProveedoresSinAsentar],
   ["reglas", "Reglas de contabilización", Reglas],
   ["periodos", "Períodos", Periodos],
 ];
