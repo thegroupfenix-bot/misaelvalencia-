@@ -490,6 +490,79 @@ export function DocumentosComerciales() {
             <Chip tone="neutral" mono>estado {detalle.lifecycle_status}</Chip>
           </div>
 
+          {/* GOS-310 · EL AVISO FISCAL, que se calculaba y no se mostraba.
+              De los cuatro campos del membrete que la ruta devolvía y nadie
+              leía, éste es el único cuya ausencia INVIERTE el sentido: un
+              documento que no dice «no reemplaza una factura electrónica» es
+              exactamente el que el cliente archiva creyendo que sí. */}
+          {detalle.fiscal_notice && (
+            <Card compact tone="neutral" style={{ marginTop: 12 }}>
+              <strong style={{ fontSize: 13.5 }}>Qué es este documento</strong>
+              <p style={{ margin: "4px 0 0", fontSize: 12.5, lineHeight: 1.55 }}>
+                {detalle.fiscal_notice}
+              </p>
+            </Card>
+          )}
+
+          {/* GOS-310 · EL MEMBRETE, y lo que le falta.
+              Medido el día del arreglo: las TRES sedes del grupo tenían cinco
+              de los seis campos en nulo —sin NIT, sin dirección, sin teléfono,
+              sin régimen y sin resolución de facturación—. El servicio lo
+              nombraba campo por campo y la frase moría en la respuesta, así que
+              quien emitía no tenía forma de enterarse.
+
+              No se rellena con datos inventados: un membrete con un teléfono
+              inventado es peor que uno incompleto, porque el incompleto se nota
+              y se corrige y el inventado se imprime y se manda al cliente. */}
+          {detalle.membrete && (
+            <Card compact
+                  tone={(detalle.membrete_incompleto ?? []).length ? "warn" : "neutral"}
+                  style={{ marginTop: 12 }}>
+              <div style={{ display: "flex", alignItems: "baseline",
+                            gap: 8, flexWrap: "wrap" }}>
+                <strong style={{ fontSize: 13.5 }}>Membrete del emisor</strong>
+                {/* El ORIGEN no es un detalle: para un documento emitido el
+                    membrete está CONGELADO como estaba ese día, y para un
+                    borrador es el de la sede hoy. Mostrarlos sin distinguirlos
+                    haría creer que un documento viejo tiene los datos nuevos. */}
+                <Chip tone="neutral" mono>
+                  {detalle.membrete.origen === "EMISION"
+                    ? "congelado el día de la emisión"
+                    : "el de la sede hoy"}
+                </Chip>
+              </div>
+
+              <div style={{ marginTop: 8, display: "grid", gap: 4, fontSize: 12.5,
+                            gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))" }}>
+                {[["legal_name", "Razón social"], ["tax_id", "NIT"],
+                  ["address", "Dirección"], ["city", "Ciudad"],
+                  ["phone", "Teléfono"], ["email", "Correo"],
+                  ["tax_regime", "Régimen"],
+                  ["billing_authorization", "Resolución de facturación"],
+                  ["zone_code", "Zona"]].map(([k, etiqueta]) => (
+                  <div key={k}>
+                    <span style={{ color: "var(--muted)" }}>{etiqueta}: </span>
+                    {detalle.membrete[k] || <em style={{ opacity: 0.7 }}>falta</em>}
+                  </div>
+                ))}
+              </div>
+
+              {(detalle.membrete_incompleto ?? []).length > 0 && (
+                <div style={{ marginTop: 10 }}>
+                  <strong style={{ fontSize: 13 }}>
+                    Le faltan {detalle.membrete_incompleto.length} dato(s):
+                    {" "}{detalle.membrete_incompleto.join(", ")}
+                  </strong>
+                  {/* La frase del servidor va COMPLETA, no resumida acá: dice
+                      dónde se completa y por qué no se rellena solo. */}
+                  <p style={{ margin: "4px 0 0", fontSize: 12.5, lineHeight: 1.55 }}>
+                    {detalle.aviso_membrete}
+                  </p>
+                </div>
+              )}
+            </Card>
+          )}
+
           {/* GOS-112 · El aviso de total cero, donde se ve antes de emitir.
               Un total cero es legítimo para una muestra sin valor comercial y
               es un precio mal capturado en cualquier otro caso, así que la
