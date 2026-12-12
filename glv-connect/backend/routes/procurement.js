@@ -1218,6 +1218,57 @@ router.get("/stock", verInv, (req, res) => {
     };
   }));
 });
-router.get("/events/:type/:id", verEventos, (req,res) => res.json(db.prepare("SELECT e.*,u.name actor_name FROM entity_events e LEFT JOIN users u ON u.id=e.actor_id WHERE e.entity_type=? AND e.entity_id=? ORDER BY e.created_at DESC").all(req.params.type,req.params.id)));
+// GOS-307 · La bitácora se acota POR EL PADRE, porque `entity_events` no tiene
+// columna de empresa: la tabla es global por construcción, así que no hay dónde
+// poner el filtro. Hasta acá, `GET /events/:type/:id` devolvía las anotaciones
+// de cualquier id de cualquier empresa —y los ids son enteros corridos, así que
+// no había nada que adivinar—. Lo que salía es `actor_name` por el JOIN, o sea
+// quién de la otra empresa hizo cada cosa, y `details_json`, donde compras
+// guarda el costo unitario con su moneda y los renglones de una recepción.
+//
+// Mismo defecto que GOS-221 cerró en la bitácora del cliente, en otra tabla.
+//
+// El mapa dice, por tipo, de qué tabla cuelga la entidad y por dónde se llega a
+// su empresa. `inventory_reservation` NO tiene columna propia: se acota por su
+// bodega. Lo que NO esté en el mapa se rechaza —dejar pasar lo desconocido es
+// lo que volvería esto decoración el día que alguien registre un tipo nuevo—.
+const PADRE_DE_LA_BITACORA = {
+  purchase_request:     { sql: "SELECT organization_id AS org FROM purchase_requests WHERE id = ?" },
+  purchase_order:       { sql: "SELECT organization_id AS org FROM purchase_orders WHERE id = ?" },
+  goods_receipt:        { sql: "SELECT organization_id AS org FROM goods_receipts WHERE id = ?" },
+  inventory_item:       { sql: "SELECT organization_id AS org FROM inventory_items WHERE id = ?" },
+  warehouse:            { sql: "SELECT organization_id AS org FROM warehouses WHERE id = ?" },
+  inventory_movement:   { sql: "SELECT organization_id AS org FROM inventory_movements WHERE id = ?" },
+  inventory_reservation: { sql: `SELECT w.organization_id AS org
+                                   FROM inventory_reservations r
+                                   JOIN warehouses w ON w.id = r.warehouse_id
+                                  WHERE r.id = ?` },
+};
+router.get("/events/:type/:id", verEventos, (req, res) => {
+  const f = filtro(req);
+  if (!f.ok) return res.status(403).json({ error: f.detail, code: f.error });
+
+  const padre = PADRE_DE_LA_BITACORA[req.params.type];
+  if (!padre) return res.status(400).json({
+    error: "TIPO_DE_ENTIDAD_DESCONOCIDO",
+    detail: `No sé de qué empresa es un «${req.params.type}», así que no puedo ` +
+            `decidir quién puede ver su bitácora. Tipos conocidos: ` +
+            Object.keys(PADRE_DE_LA_BITACORA).join(", ") + ".",
+  });
+
+  const dueno = db.prepare(padre.sql).get(req.params.id);
+  // 404 y no 403, que es la convención del repositorio para el id ajeno: un 403
+  // confirmaría que ese número existe. El id inexistente y el ajeno responden
+  // igual a propósito.
+  if (!dueno || (f.organizationId !== null && dueno.org !== f.organizationId)) {
+    return res.status(404).json({ error: "NO_ENCONTRADO",
+      detail: "No hay bitácora para esa entidad." });
+  }
+
+  res.json(db.prepare(`SELECT e.*, u.name actor_name FROM entity_events e
+      LEFT JOIN users u ON u.id = e.actor_id
+     WHERE e.entity_type = ? AND e.entity_id = ?
+     ORDER BY e.created_at DESC`).all(req.params.type, String(req.params.id)));
+});
 
 module.exports=router;

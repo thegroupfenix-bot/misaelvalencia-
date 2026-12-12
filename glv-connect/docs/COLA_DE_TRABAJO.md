@@ -7029,6 +7029,81 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-307 · La bitácora de compras se leía desde cualquier empresa
+
+Barrido de las **83 tablas con columna de empresa**: siete no aparecen por
+nombre en ninguna prueba. Al mirarlas una por una salieron dos cosas, una grave
+y una pendiente.
+
+### La fuga
+
+```
+GET /procurement/events/:type/:id
+  SELECT e.*, u.name actor_name FROM entity_events e
+  LEFT JOIN users u ON u.id = e.actor_id
+   WHERE e.entity_type = ? AND e.entity_id = ?
+```
+
+Sin una sola condición de empresa. Y **no era un olvido que se arregle agregando
+un `AND organization_id IS ?`**: `entity_events` no tiene columna de empresa. La
+tabla es global por construcción, así que el filtro no podía ir en ella — y por
+eso el detector de fugas, que mira las tablas con esa columna, nunca iba a
+marcarla.
+
+Los ids de entidad son enteros corridos, así que `purchase_order/7` no hay que
+adivinarlo: se recorre. Lo que salía:
+
+- `actor_name` por el JOIN con usuarios: **quién de la otra empresa hizo cada
+  cosa y cuándo**;
+- `details_json`: lo que cada llamador guardó. En compras eso incluye el **costo
+  unitario con su moneda** y de dónde salió, y los renglones de una recepción
+  contra su orden.
+
+Es el mismo defecto que GOS-221 cerró en la bitácora del cliente, en otra tabla:
+no es un dato comercial, es el rastro de quién hizo qué, que existe justamente
+para que nadie pueda negar lo que hizo.
+
+### El arreglo: acotar por el padre
+
+Como la tabla no tiene empresa, el alcance se resuelve averiguando **de quién es
+la entidad consultada**. Un mapa por tipo dice de qué tabla cuelga y por dónde
+se llega a su empresa; `inventory_reservation` no tiene columna propia y se
+acota **por su bodega**.
+
+Tres decisiones, con su motivo:
+
+1. **404, no 403**, que es la convención del repositorio para el id ajeno: un
+   403 confirmaría que ese número existe. El inexistente y el ajeno responden
+   igual a propósito.
+2. **Lo que no está en el mapa se rechaza con 400.** Dejar pasar lo desconocido
+   es lo que volvería el mapa decoración el día que alguien registre un tipo
+   nuevo.
+3. Y una prueba **deriva del código** los siete tipos que compras anota hoy y
+   exige que el mapa los cubra. Una lista escrita a mano se desfasa, y entonces
+   mide lo desactualizada que está la copia — ya pasó en este repositorio.
+
+Tres sabotajes, los tres rojos: quitar la comparación de empresa (3 de 4),
+dejar pasar el tipo desconocido (1), quitar un tipo del mapa (2).
+
+### Un dato que conviene saber
+
+**Ninguna pantalla llama esta ruta.** Es API pura, así que el único consumidor
+posible era quien le pegara directo — y el 400 del tipo desconocido no puede
+dejar una pantalla en blanco.
+
+### Lo que queda anotado y NO hice
+
+`goods_receipts` **se crea y no se puede listar**: no hay `GET` de recepciones
+en ningún lado. El POST devuelve la fila recién creada y después el acta de
+recibo queda inalcanzable — lo que físicamente llegó contra lo que se pidió, y
+quién lo recibió. El movimiento de inventario que genera sí se ve en el kardex,
+pero no se puede volver al documento que lo originó.
+
+No lo construí en este ciclo para no mezclar una fuga cerrada con un módulo
+nuevo. Queda primero en la cola.
+
+**4.367 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
 ## GOS-306 · La descripción del PR describía la mitad del trabajo
 
 Ciclo de verificación, sin cambio de código. Lo digo primero porque conviene distinguirlo de un
