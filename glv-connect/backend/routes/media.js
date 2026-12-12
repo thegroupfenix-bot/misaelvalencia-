@@ -377,11 +377,68 @@ function serializeAsset(r) {
   };
 }
 
+// ─── GOS-297 · LA GALERÍA SE ACOTA A QUIEN LA CARGÓ ─────────────────────────
+//
+// LO QUE SE MIDIÓ
+//
+// `media_assets` tiene `uploaded_by` y `visibility` desde el principio, y
+// **ninguna consulta de este archivo las usaba para filtrar nada**: cualquiera
+// con acceso al Media Center veía todo lo que cargó cualquiera. Son dos
+// columnas del patrón de GOS-92 —puestas y sin leer— y son justamente las que
+// la respuesta 9 del dueño necesita.
+//
+// LA RESPUESTA 9, ENTERA
+//
+//   «Esta galería solo ALGUNOS PERFILES deben tener acceso. El resto solo
+//    recibir las imágenes en los documentos que emiten, pero la galería solo
+//    quien la carga y el super usuario. Determina lo mejor.»
+//
+// Son dos mitades y hay que cumplir las dos. La primera ya estaba: el acceso al
+// módulo exige el rol de medios o la función, no cualquier autenticado. La
+// segunda no: faltaba acotar POR AUTOR.
+//
+// CÓMO SE COMPONEN SIN ROMPER UN TRABAJO REAL
+//
+// Medido antes de tocar: `PerfilDeImagenes` arma el perfil de imágenes de un
+// producto ELIGIENDO del catálogo. Acotar por autor a secas dejaría a esa
+// pantalla sin candidatas —y el perfil de imágenes es justamente lo que pone
+// las imágenes DENTRO de los documentos, que es la otra mitad de la respuesta—.
+//
+// Así que el autor acota a quien entra por el NIVEL genérico, y el perfil de
+// medios —el «algunos perfiles» de la respuesta— sigue viendo la biblioteca
+// entera. Es la lectura que cumple las dos mitades; queda preguntado en P45
+// para que el dueño la confirme o la corrija, no asumida en silencio.
+//
+// EL AUTOR SE COMPARA POR NOMBRE DE USUARIO, Y ME COSTÓ UN DEFECTO PROPIO
+//
+// `uploaded_by` es TEXT NOT NULL y guarda `req.user.username` —lo escribe así
+// la carga, en cuatro sitios—. Mi primera versión de este filtro comparaba
+// contra `req.user.id`, y eso en producción **no casa con nada**: la galería
+// habría salido VACÍA para todo el que no sea perfil de medios, que es el
+// defecto de pantalla en blanco en su peor forma, porque parece una regla
+// aplicada.
+//
+// Mi propia prueba pasó porque sembré el id en esa columna: la siembra y la
+// aserción compartieron el mismo malentendido. Lo cazó la restricción NOT NULL
+// al obligarme a mirar el tipo de la columna.
+//
+// Y por eso NO hay filas sin autor: la columna no admite nulo. La nota de
+// GOS-141 sobre imágenes huérfanas es de la OTRA biblioteca, donde la columna
+// se agregó después.
+function veTodaLaBiblioteca(user) {
+  return user?.role === "SUPER_ADMIN" || user?.role === "MEDIA_MANAGER";
+}
+
 // GET /media — list assets (includes deleted when ?include_deleted=1, MEDIA_MANAGER+ only)
 router.get("/", requireMediaAccess, (req, res) => {
   const { category, country, product, search, archived = 0, limit = 100, offset = 0 } = req.query;
-  let base = "SELECT * FROM media_assets WHERE status != 'deleted' AND archived = ?";
-  const filterParams = [+archived];
+  const todas = veTodaLaBiblioteca(req.user);
+  // El filtro de autor va EN la consulta y falla cerrado por los PARÁMETROS, no
+  // cambiando el texto: la detectora de fugas lee el texto de la sentencia.
+  let base = "SELECT * FROM media_assets WHERE status != 'deleted' AND archived = ?"
+    + " AND (? = 1 OR uploaded_by IS ?)";
+  const filterParams = [+archived, todas ? 1 : 0,
+    todas ? null : (req.user?.username ?? null)];
   if (category)  { base += " AND category LIKE ?"; filterParams.push(`${category}%`); }
   if (country)   { base += " AND country_origin = ?"; filterParams.push(country); }
   if (product)   { base += " AND product_relation = ?"; filterParams.push(product); }
@@ -393,7 +450,14 @@ router.get("/", requireMediaAccess, (req, res) => {
     .all(...filterParams, topeLimite(limit, { porDefecto: 100 }), corrimiento(offset))
     .map(serializeAsset);
   const total = db.prepare(base.replace("SELECT *", "SELECT COUNT(*) AS c")).get(...filterParams).c;
-  res.json({ assets: rows, total });
+  // La respuesta DICE su alcance y por qué puede salir vacía. Una galería en
+  // blanco sin explicación es indistinguible de una galería rota, y es el
+  // defecto que este proyecto ya pagó diez veces.
+  res.json({ assets: rows, total, alcance: todas ? "TODAS" : "PROPIAS",
+    ...(rows.length || todas ? {} : { aviso:
+      "La galería muestra solo las imágenes que usted cargó. Las que cargó otra " +
+      "persona no se listan acá, y las imágenes de los documentos que usted " +
+      "emite no dependen de esta pantalla." }) });
 });
 
 // GET /media/categories — folder structure

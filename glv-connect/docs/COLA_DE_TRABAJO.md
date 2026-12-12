@@ -7029,6 +7029,56 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-297 · Había dos galerías de imágenes, y la regla del dueño estaba en una
+
+Fui a revisar un pendiente que la auditoría daba por «decisión tomada, pendiente de aplicar».
+**Esa nota estaba desactualizada** —la decisión se aplicó en GOS-141— pero al medirlo apareció
+algo que nadie había visto: **hay dos bibliotecas de imágenes**.
+
+```
+image_library  ·   4 columnas, clave -> archivo    ·  acotada en GOS-141
+media_assets   ·  33 columnas, el Media Center     ·  SIN ACOTAR
+```
+
+En el Media Center, `uploaded_by` y `visibility` existen desde el principio y **ninguna consulta
+las usaba para filtrar nada**: cualquiera con acceso al módulo veía todo lo que cargó cualquiera.
+Dos columnas más del patrón de GOS-92, y justo las que la **respuesta 9** del dueño necesita.
+
+### Cómo se cumplieron las dos mitades de la respuesta
+
+«Esta galería solo **algunos perfiles** deben tener acceso. El resto solo recibir las imágenes en
+los documentos que emiten, pero la galería **solo quien la carga y el super usuario**.»
+
+La primera mitad ya estaba: el acceso al módulo exige rol de medios o la función. La segunda
+faltaba, y se aplicó así: **cada quien ve lo que cargó**, y el perfil de medios y el superusuario
+ven la biblioteca entera.
+
+**El segundo no es un gusto, es medido:** `PerfilDeImagenes` arma el perfil de un producto
+**eligiendo del catálogo**, y ese perfil es justamente lo que pone las imágenes *dentro de los
+documentos* —la otra mitad de la respuesta—. Acotar por autor a secas la dejaría sin candidatas y
+rompería la mitad que el dueño quiere que funcione. Queda como **P45** para que lo confirme, no
+asumido en silencio.
+
+### Mi defecto, y lo encontró una restricción de la base
+
+**Comparé el autor contra el id, y la columna guarda el nombre de usuario.** `uploaded_by` es
+`TEXT NOT NULL` y la carga escribe `req.user.username` en sus cuatro sitios. En producción mi
+filtro **no habría casado con nada**: la galería habría salido **vacía** para todo el que no sea
+perfil de medios — pantalla en blanco en su peor forma, porque parece una regla aplicada.
+
+Y **mi propia prueba pasó**, porque sembré el id en esa columna: la siembra y la aserción
+compartieron el mismo malentendido, que es el defecto que ya me costó un ciclo entero en GOS-277.
+Lo cazó la restricción `NOT NULL` al reventar otra prueba y obligarme a mirar el tipo.
+
+**Y esa otra prueba también estaba mal.** Afirmaba que una imagen sin autor la ve solo el
+superusuario, copiando el razonamiento de GOS-141 —que es de la **otra** biblioteca, donde la
+columna se agregó después—. Acá la columna es NOT NULL desde el principio, así que esa fila no se
+puede crear. Quedó reescrita como comprobación de la **premisa**: si alguien hiciera la columna
+nullable, el filtro por autor dejaría filas invisibles para todos y la suite se pone roja en vez
+de descubrirse con una imagen perdida.
+
+**4.346 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
 ## GOS-296 · Un trinquete sobre mi propio error recurrente
 
 ### Primero, un barrido que no dio nada, y se dice

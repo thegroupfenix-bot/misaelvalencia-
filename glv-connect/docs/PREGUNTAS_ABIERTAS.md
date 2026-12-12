@@ -204,6 +204,23 @@ parte de la pregunta quedó sin contestar, así que el estado DEVUELTO existe en
 la tabla y **ningún camino lo escribe**: inventarme cuál de las tres es la buena
 sería decidir por usted sobre plata del cliente.
 
+**P45.** ¿Quién debe ver **la galería del Media Center**? Su respuesta 9 decía
+«esta galería solo algunos perfiles deben tener acceso… pero la galería solo
+quien la carga y el super usuario». **Medido hoy (GOS-297):** hay **dos**
+bibliotecas de imágenes y la regla estaba aplicada solo en la chica. En el Media
+Center —33 columnas, categorías, miniaturas— `uploaded_by` existía y **ninguna
+consulta lo usaba**, así que cualquiera con acceso veía lo de todos.
+
+Lo apliqué con esta lectura, que cumple las dos mitades de su respuesta: **cada
+quien ve lo que cargó**, y el **perfil de medios y el superusuario ven la
+biblioteca entera**. El motivo del segundo es medido, no un gusto: la pantalla
+que arma el perfil de imágenes de un producto **elige del catálogo**, y ese
+perfil es justamente lo que pone las imágenes dentro de los documentos —la otra
+mitad de su respuesta—. Acotarlo por autor a secas la dejaría sin candidatas.
+
+*Si prefiere otra cosa —por ejemplo que ni el perfil de medios vea lo ajeno, y
+que el perfil de imágenes se arme solo con lo propio— se cambia en una línea.*
+
 ## AVISO URGENTE, NO PREGUNTA · El respaldo estaba roto y el volumen sigue sin montar
 
 **2026-12-09, GOS-143.** Encontré y cerré un defecto en el **respaldo** que
