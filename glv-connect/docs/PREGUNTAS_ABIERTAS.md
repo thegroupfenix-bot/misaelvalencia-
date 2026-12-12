@@ -16,7 +16,7 @@ historia: muestran qué se preguntó y en qué orden.
 
 ---
 
-## LAS 42 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
+## LAS 43 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
 
 **Actualizado: 2026-12-12 (GOS-303).** El dueño pidió la lista numerada de
 corrido para contestar una por una. **Estos números son los que valen**: P1 a
@@ -37,7 +37,7 @@ dueño abre para contestar:
 - Y desde entonces se agregaron **trece** preguntas nuevas, P35 a P47, que el
   encabezado no contaba.
 
-**La cuenta de hoy: 42 abiertas** —P5 a P30, P32 a P34, y P35 a P47—.
+**La cuenta de hoy: 43 abiertas** —P5 a P30, P32 a P34, y P35 a P48—.
 
 ### Lo que de verdad bloquea trabajo hoy
 
@@ -268,6 +268,21 @@ buscar leads. Para esos tres campos el cifrado no protege nada. ¿Qué prefiere:
 *cifrarlos también —y perder la búsqueda y el listado por nombre o correo—, o
 dejarlo así y aceptar que la guarda no cubre esos tres?* No lo decido yo: es dato
 personal de un tercero.
+
+**P48.** ¿La **biblioteca de imágenes de Google Drive** se cablea o se retira?
+**Medido hoy (GOS-304):** hay una pantalla de administración con **catorce**
+imágenes configurables —ovinos en planta, cortes de cordero, los dos logos, el
+buque ganadero— donde alguien pega el identificador de cada archivo de Drive. Se
+guardan bien. Y **nada las muestra**: el componente que las mostraría está
+escrito y no se monta en ninguna parte, y los documentos comerciales toman sus
+imágenes del **Media Center**, que es otro camino.
+
+O sea que alguien puede pegar los catorce identificadores creyendo que configuró
+las imágenes de los documentos, y no aparecerían en ninguno. *¿Se cablea esa
+biblioteca —porque quiere imágenes alojadas en Drive— o se retira la pantalla y
+todo pasa por el Media Center?* No la borro de rebote: borrar una pantalla es
+decisión sobre el producto. Mientras tanto **la pantalla lo dice**, y dice dónde
+sí hay que cargarlas.
 
 ## AVISO URGENTE, NO PREGUNTA · El respaldo estaba roto y el volumen sigue sin montar
 

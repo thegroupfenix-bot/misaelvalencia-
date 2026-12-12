@@ -7029,6 +7029,53 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-304 · Catorce imágenes que se configuran y no se muestran en ninguna parte
+
+Barrí los **componentes exportados que nadie monta** —la cara de pantalla del defecto «función sin
+camino»—. De **108 componentes**, solo **dos** están muertos. Buen resultado, y uno de los dos
+destapó un camino entero.
+
+**`DriveImage`** es el componente que mostraría las imágenes de Google Drive. Y:
+
+- hay una pantalla de administración con **catorce** imágenes configurables —ovinos en planta,
+  cortes de cordero, los dos logos, el buque ganadero— donde alguien pega el identificador de cada
+  archivo de Drive, y se guardan bien;
+- **`DriveImage` no se monta en ninguna parte**;
+- los documentos comerciales toman sus imágenes del **Media Center**, por el motor de binding, no
+  de esta biblioteca.
+
+O sea que alguien puede pegar los catorce identificadores **creyendo que configuró las imágenes de
+los documentos**, y no aparecerían en ninguno.
+
+Esto además aclara GOS-297, donde encontré «dos bibliotecas de imágenes»: `image_library` es el
+camino **abandonado** y `media_assets` el vivo. Extender la regla del dueño a `media_assets` fue lo
+correcto.
+
+### Lo que se hizo y lo que no
+
+**No se borra la pantalla.** Puede ser un camino a medio cablear —el dueño puede querer imágenes
+alojadas en Drive— y borrar una pantalla es una decisión sobre el producto, no el efecto colateral
+de un barrido. Queda como **P48**.
+
+**Lo que sí, sin decidir nada:** que nadie configure catorce imágenes creyendo algo que no pasa. La
+pantalla ahora lo dice y **dice dónde sí hay que cargarlas**. Y hay prueba de las tres mitades: que
+el aviso esté, que **siga siendo cierto** —el día que alguien cablee `DriveImage`, el aviso pasa a
+ser falso y la suite se pone roja— y que el PDF siga tomando las imágenes del Media Center, que es
+el camino que el aviso recomienda.
+
+### Mi defecto, y es la cuarta vez
+
+**Mi propio comentario rompió mi propio detector.** La prueba comprueba que nadie monte
+`DriveImage` buscando ese nombre en los demás archivos — y el aviso que acababa de escribir en la
+pantalla **nombra a `DriveImage`** al explicar que nadie lo monta. El detector se contó a sí mismo
+y la prueba dio rojo sobre código correcto.
+
+Es la **cuarta vez en esta sesión** que un detector mío lee mis comentarios. La defensa es siempre
+la misma —quitar los comentarios antes de buscar— y la lección real es que hay que ponerla **desde
+el principio**, no cuando la prueba falla.
+
+**4.359 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
 ## GOS-303 · La lista de preguntas mentía, y es la que el dueño abre para contestar
 
 `docs/PREGUNTAS_ABIERTAS.md` decía en su encabezado **«LAS 33 PREGUNTAS ABIERTAS»** y afirmaba que

@@ -2742,6 +2742,29 @@ function ImageAdmin({ showNotif }) {
           <li>Pegue el ID en el campo correspondiente y haga clic en "Guardar".</li>
         </ol>
       </div>
+      {/* ─── GOS-304 · DÓNDE SE USAN ESTAS IMÁGENES, Y DÓNDE NO ───────────────
+          Medido: el componente que mostraría estas imágenes —`DriveImage`—
+          está exportado y NADIE lo monta, y los documentos comerciales toman
+          sus imágenes del Media Center, no de acá. O sea que alguien puede
+          pegar los catorce identificadores creyendo que configuró las imágenes
+          de los documentos, y no aparecerían en ninguno.
+
+          No se borra la pantalla: puede ser un camino a medio cablear, y eso lo
+          decide el dueño (P48). Lo que sí se hace es que nadie configure catorce
+          imágenes creyendo algo que no pasa. */}
+      <div style={{ background: "#fffbeb", border: "1px solid #fcd34d", borderRadius: 10,
+                    padding: "12px 16px", marginBottom: "1.5rem", fontSize: 13, color: "#92400e" }}>
+        <p style={{ margin: "0 0 6px", fontWeight: 600 }}>
+          Estas imágenes NO salen hoy en los documentos.
+        </p>
+        <p style={{ margin: 0 }}>
+          Los documentos comerciales —SCO, FCO, SPA— toman sus imágenes del{" "}
+          <strong>Media Center</strong>, que es otro camino. Esta biblioteca de
+          Google Drive se guarda bien y <strong>ninguna pantalla la muestra
+          todavía</strong>. Si lo que quiere es que una imagen aparezca en un
+          documento, cárguela en el Media Center.
+        </p>
+      </div>
       {loading ? <LoadingSpinner /> : (
         <div style={{ background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 12, overflow: "hidden" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}>
