@@ -221,6 +221,28 @@ mitad de su respuesta—. Acotarlo por autor a secas la dejaría sin candidatas.
 *Si prefiere otra cosa —por ejemplo que ni el perfil de medios vea lo ajeno, y
 que el perfil de imágenes se arme solo con lo propio— se cambia en una línea.*
 
+**P46.** ¿De qué **empresa del grupo** es un lead que entra por el formulario
+web? **Medido hoy (GOS-300):** `quote_leads` **no tiene columna de empresa**, así
+que quien pueda ver un lead ve los de las tres empresas: compañía, contacto,
+correo, teléfono, destino, producto y cantidad. Es la cartera comercial del
+grupo entera.
+
+No es un descuido con solución obvia: el lead entra **por el portal, sin
+usuario**, así que no hay de quién deducir la empresa al recibirlo. Tres salidas:
+*se le asigna la empresa del agente cuando se le asigna agente —y mientras tanto
+los sin asignar los ve quien atiende la bolsa común—; se pregunta el destino en
+el formulario; o se queda como está porque la bolsa de leads es del grupo a
+propósito.* La tercera es una respuesta válida, pero hoy nadie la ha dado: está
+así por omisión.
+
+**P47.** El formulario de cotización se guarda **cifrado**, y la ruta se niega a
+recibirlo si no hay clave de cifrado. Pero **nombre, correo y teléfono también se
+guardan EN CLARO** en sus propias columnas, porque son las que permiten listar y
+buscar leads. Para esos tres campos el cifrado no protege nada. ¿Qué prefiere:
+*cifrarlos también —y perder la búsqueda y el listado por nombre o correo—, o
+dejarlo así y aceptar que la guarda no cubre esos tres?* No lo decido yo: es dato
+personal de un tercero.
+
 ## AVISO URGENTE, NO PREGUNTA · El respaldo estaba roto y el volumen sigue sin montar
 
 **2026-12-09, GOS-143.** Encontré y cerré un defecto en el **respaldo** que

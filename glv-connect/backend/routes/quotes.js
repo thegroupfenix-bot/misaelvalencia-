@@ -85,6 +85,27 @@ router.post("/intake", limiter, bridgeAuth, (req, res) => {
         out = { status: 200, body: { ok: true, duplicate: true, id: prior.id, glv_code, lead_status: prior.lead_status } };
         return;
       }
+      // ─── GOS-300 · LO QUE SE CIFRA Y LO QUE NO, DICHO SIN ADORNOS ────────
+      //
+      // `data` guarda el formulario entero CIFRADO, y arriba la ruta se niega a
+      // recibir el lead si no hay clave —`bloqueaSinCifrado`—. O sea que el
+      // sistema trata esto como dato personal y bloquea sin la llave.
+      //
+      // PERO `contact_name`, `email` y `phone` se guardan EN CLARO en sus
+      // propias columnas, con los mismos valores que van dentro del blob. Para
+      // esos tres campos el cifrado no protege nada: quien lea la tabla tiene
+      // el nombre, el correo y el teléfono de cada prospecto.
+      //
+      // No es un descuido sin motivo: esas columnas son las que permiten
+      // LISTAR y BUSCAR leads, y un blob cifrado no se puede buscar. Es el
+      // intercambio clásico, y está tomado sin decirlo.
+      //
+      // NO LO RESUELVO ACÁ, y el motivo es que las dos salidas cambian cosas
+      // distintas: cifrarlos rompe la búsqueda y la lista de leads; dejarlos
+      // así exige aceptar que la guarda de arriba no protege estos tres
+      // campos. Cuál se quiere es del dueño —queda como P47—. Lo que sí se
+      // hace es que nadie vuelva a leer este código creyendo que el lead
+      // entero está protegido.
       const data = pii.isConfigured() ? pii.encrypt(raw) : raw;
       const id = db.prepare(`INSERT INTO quote_leads
         (glv_code, retry_id, kind, company, contact_name, email, phone, destination, product, quantity, source, utm, payload_hash, data)

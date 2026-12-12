@@ -7029,6 +7029,53 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-300 · El barrido completo no encontró fugas, y encontró otra cosa
+
+Completé el barrido de GOS-299: **toda** lectura por id sobre una tabla con columna de empresa,
+no solo las que tenían lista pareja.
+
+```
+83 tablas con columna de empresa
+31 lecturas por id sobre ellas
+ 4 sin señal de acote  ->  LAS CUATRO FALSAS: leen `users` para resolver un nombre
+```
+
+**Cero fugas.** La disciplina de alcance se sostiene en todo el sistema, y eso también hay que
+decirlo: es el quinto barrido seguido sin hallazgo de fuga. Las exportaciones —la otra forma de
+la misma idea, porque vuelcan una tabla entera— **también van acotadas**: la de auditoría lleva el
+filtro escrito y la del extracto contable lo deriva del usuario.
+
+### Pero al mirar la cuarta apareció algo que no estaba anotado
+
+`GET /quotes/leads/:id` lee el lead por id sin filtro, y el motivo es que **`quote_leads` no tiene
+columna de empresa**. No estaba anotado en ninguna parte —ni en la cola, ni en la detectora de
+deuda heredada— así que no es una deuda conocida: es un punto ciego.
+
+Consecuencia medida: quien pueda ver un lead ve los de las **tres empresas** —compañía, contacto,
+correo, teléfono, destino, producto y cantidad—. Es la cartera comercial del grupo entera. Y no
+tiene solución obvia: el lead entra **por el portal, sin usuario**, así que no hay de quién
+deducir la empresa al recibirlo. Queda como **P46**, con las tres salidas nombradas; una de ellas
+—«la bolsa de leads es del grupo a propósito»— es una respuesta válida, pero hoy nadie la ha dado:
+está así por omisión.
+
+### Y una inconsistencia de protección de datos, dicha sin adornos
+
+El intake **se niega a recibir un lead si no hay clave de cifrado**, y guarda el formulario entero
+cifrado. Pero `contact_name`, `email` y `phone` se guardan **en claro** en sus propias columnas,
+con los mismos valores que van dentro del blob. Para esos tres campos el cifrado **no protege
+nada**.
+
+No es un descuido sin motivo: esas columnas son las que permiten listar y buscar leads, y un blob
+cifrado no se puede buscar. Es el intercambio clásico, **tomado sin decirlo**.
+
+**No lo resolví**, y el motivo es que las dos salidas cambian cosas distintas: cifrarlos rompe la
+búsqueda y el listado; dejarlo así exige aceptar que la guarda no cubre esos tres campos. Es dato
+personal de un tercero, así que la elección es del dueño —**P47**—. Lo que sí hice es que nadie
+vuelva a leer ese código creyendo que el lead entero está protegido: la nota está al lado de la
+escritura, con los dos caminos y sus costos.
+
+**4.348 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
 ## GOS-299 · La tercera puerta a la misma galería
 
 Barrí el patrón que GOS-298 destapó —**una lista acotada y un detalle abierto sobre la misma
