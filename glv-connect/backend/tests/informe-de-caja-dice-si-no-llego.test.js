@@ -115,9 +115,16 @@ test("la pantalla PINTA el aviso y a quién llegó el informe", () => {
   const pantalla = sinComentarios(PANTALLA);
   assert.match(pantalla, /\{\s*\w+\.aviso_informe\s*\}/,
     "la pantalla no PINTA la frase que dice que el informe no llegó a nadie");
-  assert.ok(/\.informe\b/.test(pantalla),
-    "la pantalla no dice a quién SÍ llegó el informe: sin eso, «no llegó a RH» " +
-    "no se puede distinguir de «esta pantalla no sabe mirar»");
+  // SE EXIGE EL RECORRIDO, no el nombre: `respuesta.informe` queda también en
+  // la guarda, así que vaciar la lista que se pinta dejaba la prueba verde.
+  // Quinta vez en esta sesión que mido el nombre en vez de lo pintado; lo
+  // encontré saboteando, igual que las cuatro anteriores.
+  assert.match(pantalla, /Object\.entries\(\s*\w+\.informe\s*\)/,
+    "la pantalla no recorre el informe para decir a quién SÍ llegó: sin eso, " +
+    "«no llegó a recursos humanos» no se puede distinguir de «esta pantalla no " +
+    "sabe mirar»");
+  assert.match(pantalla, /notificados/,
+    "la pantalla no lee a quién se notificó por área");
 });
 
 test("también se ve la deuda y lo que volvió al fondo", () => {
