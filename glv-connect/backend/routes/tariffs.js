@@ -198,12 +198,37 @@ router.post("/", requirePerm(M, "CREAR"), (req, res) => {
     if (!b.code)       return bad(res, "CODE_REQUIRED");
     if (!b.name)       return bad(res, "NAME_REQUIRED");
     if (!b.provider)   return bad(res, "PROVIDER_REQUIRED");
-    if (!b.valid_from) return bad(res, "VALID_FROM_REQUIRED");
-    if (b.valid_until && b.valid_until < b.valid_from) return bad(res, "INVALID_VALIDITY_RANGE");
+    // ─── GOS-278 · DEFECTO 11 · LA VIGENCIA SE LEE, NO SE COMPARA COMO TEXTO ──
+    //
+    // Acá se comparaba `b.valid_until < b.valid_from` entre cadenas crudas, y
+    // el listado comparaba `t.valid_until < today` igual. Con fechas bien
+    // formadas en AAAA-MM-DD la comparación lexicográfica es correcta — el
+    // problema es que NADIE comprobaba el formato.
+    //
+    // Consecuencia medida: «31/12/2026» es menor que «2026-01-01» como texto,
+    // así que pasaba la validación del rango y quedaba guardada. Y después, en
+    // el listado, «31/12/2026» < hoy también es cierto como texto, **así que
+    // una tarifa vigente hasta fin de año salía marcada como VENCIDA** y nadie
+    // podía cotizar con ella.
+    //
+    // `fechaLocal.leerDia` es el lector que ya existía para esto: exige el
+    // formato, rechaza un día que no está en el calendario, y rechaza el 31 de
+    // febrero —que `Date.parse` acomoda en silencio al 3 de marzo—.
+    const desde = fechaLocal.leerDia(b.valid_from, { campo: "valid_from" });
+    if (!desde.ok) return bad(res, desde.error, desde);
+    let hasta = null;
+    if (b.valid_until !== undefined && b.valid_until !== null && b.valid_until !== "") {
+      const h = fechaLocal.leerDia(b.valid_until, { campo: "valid_until" });
+      if (!h.ok) return bad(res, h.error, h);
+      hasta = h.dia;
+      if (hasta < desde.dia) return bad(res, "INVALID_VALIDITY_RANGE",
+        { valid_from: desde.dia, valid_until: hasta,
+          detail: "La vigencia termina antes de empezar." });
+    }
     const info = db.prepare(`INSERT INTO tariffs
       (code, name, provider, port_code, currency, valid_from, valid_until, document_ref, notes, created_by)
       VALUES (?,?,?,?,?,?,?,?,?,?)`).run(b.code, b.name, b.provider, b.port_code ?? null,
-      b.currency || "COP", b.valid_from, b.valid_until ?? null, b.document_ref ?? null,
+      b.currency || "COP", desde.dia, hasta, b.document_ref ?? null,
       b.notes ?? null, req.user.id);
     audit(req, "TARIFF_CREATE", "tariff", info.lastInsertRowid, { code: b.code });
     return ok(res, { id: info.lastInsertRowid });

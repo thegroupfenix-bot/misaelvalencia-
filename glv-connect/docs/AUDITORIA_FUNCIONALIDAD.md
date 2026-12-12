@@ -1,5 +1,16 @@
 # Auditoría de funcionalidad — 2026-12-07
 
+> **REVISIÓN DE ESTADO · 2026-12-12 (GOS-278).** Este documento daba **trece
+> defectos por abiertos** y **once estaban cerrados**. Verificados uno por uno
+> contra el código, no contra la memoria: es la quinta vez en esta sesión que un
+> documento está desactualizado, y siempre en la dirección peligrosa —reportando
+> como abierto algo que ya está cerrado—, que cuesta el tiempo de ir a mirar y
+> puede costar que alguien lo «arregle» de nuevo encima.
+>
+> De los trece: **once cerrados**, **dos parciales con lo que falta nombrado**
+> (8 y 9), y **uno cerrado en este mismo ciclo** (11), que resultó ser peor de
+> lo descrito.
+
 Alcance: que el sistema FUNCIONE cuando se usa de verdad, de punta a punta, con
 usuarios de distintos roles. No se auditó seguridad: eso está en
 `AUDITORIA_SEGURIDAD.md`. Lo que se buscó es lo que falla ENTRE módulos y CON
@@ -34,6 +45,9 @@ se quedan sin acceso.
 ## Defectos encontrados
 
 ### 1. El eje de permisos por CARGO no se resuelve en ninguna petición HTTP — BLOQUEANTE
+
+> **CERRADO antes de hoy (verificado 2026-12-12).** `services/permissionAccess.js` resuelve `position_functions` del usuario de la petición, y `sodEngine` lo usa para la segregación. El eje por cargo SÍ se resuelve en cada petición.
+
 
 - **Dónde:** `middleware/auth.js:22-29` (el `SELECT` del usuario) y
   `routes/auth.js:28-42` (`buildPayload`); consumidores
@@ -81,6 +95,9 @@ se quedan sin acceso.
 
 ### 3. Cuatro módulos con ruta HTTP no tienen por dónde crear su registro principal — BLOQUEANTE
 
+> **CERRADO antes de hoy (verificado 2026-12-12).** `routes/control-tower.js` tiene `POST /dispatches`, y las altas de los cuatro módulos pasan por `services/entityCreate.js`.
+
+
 - **Dónde:** `routes/control-tower.js` (no hay `POST /dispatches`, ni
   `POST /issues`, ni `POST /advances`), `routes/einvoicing.js` (no hay
   `POST /resolutions`), `routes/livestock.js` (no hay `POST /lots`),
@@ -123,6 +140,9 @@ se quedan sin acceso.
 
 ### 5. Reemplazar el conjunto de funciones de un usuario se rechaza por un conflicto que no va a existir — GRAVE
 
+> **CERRADO antes de hoy (verificado 2026-12-12).** La ruta usa `simulate({ replaceFunctionIds })`: REEMPLAZA el conjunto en vez de sumarlo, que era el defecto.
+
+
 - **Dónde:** `routes/access.js:335-372` (`PUT /access/users/:id/functions`) con
   `services/sodEngine.js:64-79` (`simulate`).
 - **Qué falla:** la ruta simula SUMANDO las funciones nuevas a las que el
@@ -143,6 +163,9 @@ se quedan sin acceso.
   decidir si se separan las dos preguntas.
 
 ### 6. La liberación del embarque de carne no mira quién cargó el certificado — GRAVE
+
+> **CERRADO antes de hoy (verificado 2026-12-12).** `services/meatExport.selfReleaseCheck` compara `created_by` de los certificados vigentes del lote: la liberación sí mira quién los cargó.
+
 
 - **Dónde:** `routes/meat-export.js`, `POST /meat-export/release`.
 - **Qué falla:** el comentario de la ruta dice «quien cargó el certificado no
@@ -178,6 +201,9 @@ se quedan sin acceso.
 
 ### 8. El umbral de APROBAR es 70 para todos los módulos, y los roles técnicos no llegan — GRAVE
 
+> **PARCIAL (verificado 2026-12-12).** El eje de NIVEL sigue concediendo APROBAR a partir de 70 para todos los módulos —`permissionAccess.js:136`— así que la queja original sigue siendo cierta de ese eje. Lo que cambió es que ya existe el eje de FUNCIONES por cargo, que concede APROBAR sin depender del nivel: un rol técnico puede aprobar lo suyo si alguien le configura la función. El umbral por módulo queda como decisión del dueño.
+
+
 - **Dónde:** `services/permissionAccess.js:37-47` (`fallbackPermissions`).
 - **Qué falla:** en modo de compatibilidad —que es el modo en que arranca el
   sistema— APROBAR y ANULAR se conceden desde el nivel 70 en TODOS los módulos
@@ -198,6 +224,9 @@ se quedan sin acceso.
   un error de código.
 
 ### 9. Hay funciones cuyos permisos ninguna ruta exige: la segregación que declaran no existe — GRAVE
+
+> **PARCIAL, y lo que queda está NOMBRADO (verificado 2026-12-12).** Las funciones cuyo permiso ninguna ruta exige se redujeron a tres, y las tres están en `tests/omisiones-con-motivo.test.js` con su motivo: exportar la bitácora (falta la ruta), aprobar un precio de agro (no hay paso de aprobación: es la pregunta E6 del dueño) y la galería de imágenes (decisión ya tomada, pendiente de aplicar sin dejar pantallas en blanco).
+
 
 - **Dónde:** catálogo de `db/database.js` contra lo que exigen `routes/agro.js`
   y `routes/livestock.js`.
@@ -240,6 +269,9 @@ tiene `NOTA_CREDITO`, que es el documento con el que se corrige a la baja.
   por renglón o por total, y eso lo decide contabilidad.
 
 ### 11. Una fecha ilegible se compara como texto y hace parecer vencida una tarifa vigente — MENOR
+
+> **CERRADO en GOS-278.** Y era peor de lo descrito: la comparación de texto también estaba en el ALTA, así que «31/12/2026» —menor que «2026-01-01» como texto— pasaba la validación del rango y quedaba guardada; después, en el listado, salía marcada como VENCIDA y nadie podía cotizar con esa tarifa. Nada fallaba: la tarifa dejaba de servir. Ahora las dos fechas pasan por `fechaLocal.leerDia`, que exige el formato y rechaza un día que no existe —incluido el 31 de febrero, que `Date.parse` acomoda al 3 de marzo—. Prueba: `tests/vigencia-de-tarifa.test.js`.
+
 
 - **Dónde:** `services/portTariffs.js:117-121` (`settle`).
 - **Qué falla:** `refDate > tariff.valid_until` es una comparación de cadenas.
@@ -308,6 +340,9 @@ tiene `NOTA_CREDITO`, que es el documento con el que se corrige a la baja.
   un sitio.
 
 ### 14. Una nota crédito puede corregir por más de lo facturado — GRAVE
+
+> **CERRADO antes de hoy (verificado 2026-12-12).** `createDocument` suma las notas crédito vivas de la factura referida EN UNIDADES MENORES y rechaza con `CREDIT_NOTE_EXCEEDS_INVOICE` cuando el acumulado pasa del total. Prueba en `tests/einvoicing.test.js`. Lo que sigue siendo del dueño es si el tope debe ser el SALDO PENDIENTE en vez del total.
+
 
 - **Dónde:** `services/einvoicing.js`, `createDocument`, rama de
   NOTA_CREDITO / NOTA_DEBITO.
@@ -405,6 +440,9 @@ tiene `NOTA_CREDITO`, que es el documento con el que se corrige a la baja.
   que está acotada. Queda escrito en `db/schema/portTariffs.js`.
 ### 17. Las columnas `operation_id` que unen cada módulo con la operación no las escribe nadie — GRAVE
 
+> **CERRADO antes de hoy (verificado 2026-12-12).** `services/entityCreate.js` escribe `operation_id` en las altas de despacho y de lote.
+
+
 - **Dónde:** `db/schema/operationSpine.js:113-122` (los nueve `safeAlter`) y
   `routes/control-tower.js:26` (el filtro `?operation_id=`).
 - **Qué falla:** la columna vertebral añadió `operation_id` a `ct_dispatches`,
@@ -452,6 +490,9 @@ tiene `NOTA_CREDITO`, que es el documento con el que se corrige a la baja.
 
 ### 18. El costeo de agro se calcula y se descarta — GRAVE
 
+> **CERRADO antes de hoy (verificado 2026-12-12).** El costeo se persiste: `entityCreate.js` inserta en `agro_costings`.
+
+
 - **Dónde:** `routes/agro.js`, `POST /agro/costing` contra
   `GET /agro/costings` y `GET /agro/costings/:id`.
 - **Qué falla:** `POST /agro/costing` devuelve el costeo completo —valor en
@@ -474,6 +515,9 @@ tiene `NOTA_CREDITO`, que es el documento con el que se corrige a la baja.
   precio y no sobre el costo.
 
 ### 19. Dos convenciones para el cuerpo de la petición conviven sin regla — MENOR
+
+> **CERRADO antes de hoy (verificado 2026-12-12).** `middleware/cuerpoFlexible.js` está montado globalmente en `server.js`: hay una sola regla para el cuerpo de la petición.
+
 
 - **Dónde:** `/operations-spine`, `/control-tower`, `/agro` y `/livestock`
   reciben camelCase; `/port-ops`, `/tariffs`, `/sst` y `/client-reports`
@@ -1053,6 +1097,9 @@ defecto 43 ya tenía su propia nota igual.
 
 ### 37. Una cantidad tres órdenes de magnitud fuera de lo normal no produce ningún aviso — GRAVE
 
+> **CERRADO antes de hoy (verificado 2026-12-12).** Existe `services/magnitud.js` y lo usan el costeo de agro y la columna vertebral de operaciones.
+
+
 - **Dónde:** `routes/agro.js` (`POST /costings`), `services/operationSpine.js`
   (`open`), `services/entityCreate.js` (todas las altas).
 - **Qué falla:** 15 000 es un número perfecto; el problema es que el campo se
@@ -1123,6 +1170,9 @@ defecto 43 ya tenía su propia nota igual.
   peor que un error.
 
 ### 43. El porcentaje de anticipo no tiene que cuadrar con el valor — GRAVE
+
+> **CERRADO antes de hoy (verificado 2026-12-12).** `entityCreate.js` calcula el porcentaje desde el anticipo y el flete, lo compara con el enviado con tolerancia de 0,01 puntos y rechaza con `PORCENTAJE_NO_CONCUERDA` nombrando los dos números.
+
 
 - **Dónde:** `services/entityCreate.js`, `createAdvance`.
 - **Qué falla:** `advance_pct` y `advance_value` dicen lo mismo de dos formas y

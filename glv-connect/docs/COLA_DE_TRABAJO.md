@@ -7029,6 +7029,72 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-278 · Once defectos que el informe daba por abiertos, y uno que sí lo estaba
+
+### Lo que vine a hacer y lo que encontré
+
+Iba por el defecto 14 —el tope de las notas crédito— y resulta que **ya estaba
+cerrado**, con el diseño exacto que iba a construir: suma las notas vivas de la
+factura en unidades menores y rechaza cuando el acumulado pasa del total.
+
+Eso me hizo verificar los trece que el informe de funcionalidad daba por
+abiertos, **uno por uno contra el código**. Resultado: **once estaban
+cerrados**, dos son parciales con lo que falta nombrado, y **uno estaba abierto
+de verdad** — y era peor de lo descrito.
+
+Es la **quinta vez** en esta sesión que un documento está desactualizado, y
+siempre en la dirección peligrosa: reportando como abierto algo que ya está
+cerrado. Eso cuesta el tiempo de ir a mirar y puede costar que alguien lo
+«arregle» de nuevo encima. El informe quedó corregido con la verificación de
+cada uno y la fecha.
+
+### El que sí estaba abierto · defecto 11
+
+La vigencia de una tarifa se comparaba **como texto crudo**, y no solo al
+listar: también **al dar de alta**. Con fechas bien formadas la comparación
+lexicográfica es correcta — el problema es que nadie comprobaba el formato.
+
+Medido: «31/12/2026» es **menor** que «2026-01-01» como texto, así que pasaba la
+validación del rango y quedaba guardada. Y después, en el listado,
+«31/12/2026» < hoy también es cierto como texto, **así que una tarifa vigente
+hasta fin de año salía marcada como VENCIDA** y nadie podía cotizar con ella.
+
+**Nada fallaba, nada daba error: la tarifa simplemente dejaba de servir.** Esos
+son los que no se encuentran mirando logs.
+
+Cerrado con `fechaLocal.leerDia`, que **ya existía** para esto: exige el
+formato, rechaza un día que no está en el calendario, y rechaza el 31 de febrero
+—que `Date.parse` acomoda en silencio al 3 de marzo—. El arreglo no fue escribir
+una validación nueva, fue usar la que estaba.
+
+### Los dos parciales, dichos como son
+
+- **Defecto 8:** el eje de NIVEL sigue concediendo APROBAR a partir de 70 para
+  todos los módulos, así que la queja original sigue siendo cierta de ese eje.
+  Lo que cambió es que existe el eje de FUNCIONES por cargo, que concede sin
+  depender del nivel. El umbral por módulo es decisión del dueño.
+- **Defecto 9:** las funciones cuyo permiso ninguna ruta exige bajaron a tres, y
+  las tres están nombradas con su motivo: exportar la bitácora (falta la ruta),
+  aprobar un precio de agro (es pregunta del dueño) y la galería de imágenes
+  (decisión tomada, pendiente de aplicar sin dejar pantallas en blanco).
+
+### Medición
+
+| Sabotaje | Rojo |
+|---|---|
+| vuelve la comparación de texto cruda | tres pruebas, con la cifra del caso |
+
+**4.235 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
+### Sin defectos propios este ciclo
+
+Ninguno. Y lo que hice distinto: verifiqué los trece **contra el código** antes
+de tocar nada, en vez de creerle al documento. De haber empezado a «arreglar»
+los que ya estaban cerrados, el trabajo habría sido invisible y el riesgo real
+—romper lo que funciona— habría sido todo mío.
+
+---
+
 ## GOS-277 · Un defecto mío de cien veces, y la prueba que no podía verlo
 
 ### Lo que encontré, siguiendo otra cosa
