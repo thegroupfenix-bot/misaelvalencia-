@@ -314,7 +314,64 @@ test("este archivo no perdió ninguna prueba por el camino", () => {
   // trinquete y solo se notó porque dejó de aparecer en la salida.
   const texto = fs.readFileSync(__filename, "utf8");
   const pruebas = (texto.match(/^test\(/gm) || []).length;
-  assert.equal(pruebas, 7,
-    `este archivo tiene que tener 7 pruebas y tiene ${pruebas}. Si agregó una, ` +
+  assert.equal(pruebas, 8,
+    `este archivo tiene que tener 8 pruebas y tiene ${pruebas}. Si agregó una, ` +
     `suba el número; si falta una, alguien la borró sin querer.`);
+});
+
+// ─── GOS-267 · EL MISMO RELOJ, DENTRO DE LAS SIEMBRAS DE PRUEBA ─────────────
+//
+// LO QUE PASÓ, Y POR QUÉ ESTA PRUEBA NO EXISTÍA
+//
+// Las detectoras de arriba miran `services`, `routes`, `middleware`, `db` y
+// `utils`. No miran `tests`. Y el defecto entró por ahí:
+// `asignacion-de-cargos.test.js` sembraba una vigencia de salario con
+// `valid_from = date('now')` —la fecha UTC de SQLite— y el panel la compara
+// contra la fecha LOCAL. A las 00:0x UTC, en America/Bogota, la vigencia
+// quedaba sembrada en el FUTURO y el cargo salía «sin costear»: la suite se
+// cayó al cruzar la medianoche UTC, sin que ningún cambio la rompiera.
+//
+// Es la segunda vez en la sesión que el reloj del servidor se cae dentro de
+// una prueba después de estar cerrado en el código. Una siembra que usa el
+// reloj equivocado no es «solo una prueba»: es una prueba que dice que el
+// sistema funciona cinco horas al día y que miente las otras diecinueve, o al
+// revés.
+//
+// POR QUÉ SE PROHÍBE Y NO SE «TOLERA EN PRUEBAS»
+//
+// La forma correcta de decir «hoy» en este repositorio es `fecha.hoy()`, y
+// vale igual para una siembra. Tolerarlo en pruebas deja la puerta por donde
+// volvió.
+test("ninguna siembra de prueba usa el reloj UTC de SQLite", () => {
+  const dir = path.join(RAIZ, "tests");
+  const culpables = [];
+  for (const archivo of archivosJs(dir)) {
+    const rel = path.relative(RAIZ, archivo);
+    // Este archivo cita los defectos textualmente para medir su propio
+    // detector: acusarlo obligaría a borrar los ejemplos que lo hacen medir.
+    if (rel.endsWith("vigencia-reloj-de-operacion.test.js")) continue;
+    const lineas = sinComentarios(fs.readFileSync(archivo, "utf8"));
+    lineas.forEach((linea, i) => {
+      // SOLO `date('now')`, y el motivo vale escrito.
+      //
+      // `datetime('now')` es un SELLO DE HORA y en UTC está bien: es la misma
+      // razón por la que este archivo ya exime `DEFAULT (datetime('now'))`.
+      // La primera versión de esta prueba lo prohibía también, y marcó una
+      // siembra mía de `upload_date` que no tiene nada de malo — un detector
+      // que acusa a lo correcto se desactiva en una semana.
+      //
+      // Lo que se rompe al cruzar la medianoche es la FECHA: `date('now')`
+      // comparada contra el día local de la operación. Eso es lo que se
+      // prohíbe, y es exactamente lo que falló en GOS-267.
+      if (/\bdate\(\s*'now'\s*\)/.test(linea) && !/DEFAULT\s*\(/.test(linea)) {
+        culpables.push(`${rel}:${i + 1}  ${linea.trim().slice(0, 110)}`);
+      }
+    });
+  }
+
+  assert.deepEqual(culpables, [],
+    "Una siembra de prueba usa el reloj UTC de SQLite. Use `fecha.hoy()` —la " +
+    "fecha local— que es lo que el sistema entiende por hoy. Con `date('now')` " +
+    "la prueba cambia de resultado al cruzar la medianoche UTC, que es lo que " +
+    `pasó en GOS-267.\n\nSitios:\n  ${culpables.join("\n  ")}`);
 });

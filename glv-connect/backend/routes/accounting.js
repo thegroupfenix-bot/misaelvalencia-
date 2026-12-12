@@ -65,6 +65,26 @@ router.post("/posting-rules", requirePerm(M, "APROBAR"), guard((req, res) => {
 // Contabilizar un documento aplicando las reglas. Es también el camino para
 // reintentar cuando la primera vez faltaba una regla: el rechazo dice cuál
 // falta, alguien la configura, y se vuelve a pedir.
+// ─── GOS-267 · Los documentos emitidos que no están en el libro ─────────────
+//
+// Lista DERIVADA: «está contabilizado» se responde comparando el documento
+// contra los comprobantes por su enlace de origen. Una tabla de pendientes
+// sería una segunda verdad, y anular un asiento dejaría el documento marcado
+// como contabilizado para siempre.
+router.get("/pending-documents", requirePerm(M, "VER"), guard((req, res) => {
+  send(res, con.documentosSinAsentar(req.user?.id, { limit: req.query.limit }));
+}));
+
+// Asienta una factura tomando las cifras DEL DOCUMENTO, no del cuerpo de la
+// petición: las del asiento tienen que ser las mismas que las de la factura.
+router.post("/invoices/:id(\\d+)/post", requirePerm(M, "CREAR"), guard((req, res) => {
+  const r = con.asentarFactura(Number(req.params.id),
+    { voucherDate: req.body?.voucher_date || null }, req.user?.id);
+  if (r.ok) audit(req, "FACTURA_CONTABILIZADA", "acc_vouchers", r.id,
+                  { factura: Number(req.params.id) });
+  send(res, r);
+}));
+
 router.post("/post-document", requirePerm(M, "CREAR"), guard((req, res) => {
   const r = con.asentarDocumento(req.body, req.user?.id);
   if (r.ok) audit(req, "DOCUMENTO_CONTABILIZADO", "acc_vouchers", r.id,

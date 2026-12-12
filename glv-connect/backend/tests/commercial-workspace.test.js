@@ -12,6 +12,7 @@ process.env.DB_PATH  = ":memory:";
 process.env.NODE_ENV = "test";
 
 const { test, describe, before, after } = require("node:test");
+const fechaLocal = require("../utils/fechaLocal");
 const assert = require("node:assert/strict");
 const request = require("supertest");
 
@@ -104,7 +105,7 @@ before(async () => {
   db.prepare(`INSERT OR IGNORE INTO documents
     (id, type, status, client, agent, date, destination, product, organization_id)
     VALUES ('SCO-WS-TEST-001', 'SCO', 'DRAFT', 'WS Test Client', 'ws_director',
-            date('now'), 'AE', 'Test Product', (SELECT id FROM organizations WHERE code='GLV'))
+            '${fechaLocal.hoy()}', 'AE', 'Test Product', (SELECT id FROM organizations WHERE code='GLV'))
   `).run();
 });
 

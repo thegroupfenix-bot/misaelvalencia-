@@ -7029,6 +7029,103 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-267 · La factura emitida ya llega al libro, y el reloj volvió a caerse
+
+### Lo que se construyó, y lo que NO se asumió
+
+GOS-266 dejó el motor que convierte un documento en asiento aplicando reglas
+que configura el contador. Faltaba llamarlo desde la facturación.
+
+**Lo que no hice fue contabilizar automáticamente**, y el motivo es que exigiría
+decidir **cuándo se reconoce contablemente una factura**: al numerarla, al
+enviarla, o cuando la DIAN la acepta. Son momentos distintos y la diferencia
+cae entre dos meses cuando la factura se numera el 31 y se acepta el 1. Un mes
+ya declarado no se corrige a la ligera. Queda como **P38**.
+
+Así que se construyó lo que no depende de esa decisión: la lista de facturas
+emitidas que todavía no están en el libro, **con su importe ya mapeado por el
+servidor**, y la acción de asentarlas. Nadie vuelve a teclear un asiento, y el
+momento lo elige quien tiene que elegirlo.
+
+Tres decisiones que conviene tener escritas:
+
+- **La lista es DERIVADA**, no una tabla. «Está contabilizado» se responde
+  comparando el documento contra los comprobantes por su enlace de origen. Una
+  tabla de pendientes sería una segunda verdad: anular un asiento dejaría el
+  documento marcado como contabilizado para siempre. Así, anularlo lo devuelve
+  a la lista **por construcción**, y eso está medido.
+- **Las cifras salen del documento**, no del cuerpo de la petición. Si se
+  teclearan aparte, el asiento y la factura podrían decir cosas distintas, que
+  es el defecto que esto viene a cerrar, no a mover de sitio.
+- **El asiento se fecha el día de EMISIÓN**, no el día en que alguien se acordó
+  de contabilizarlo. Lo segundo pone la venta en el mes equivocado.
+
+Y la pantalla dice **qué regla falta** en cada factura que no se puede asentar
+todavía, con el nombre: así quien la mira sabe qué ir a configurar.
+
+### Una limitación que nombro en vez de taparla
+
+`fe_documents` guarda los impuestos en **una** columna y las retenciones en
+**una** columna. Mapear ese agregado al papel `IVA` sería afirmar que todo el
+impuesto del documento es IVA, cuando puede traer impuesto al consumo; lo mismo
+con retención de fuente, IVA e ICA, que van a cuentas distintas.
+
+Así que el documento se asienta con lo que de verdad sabe: un papel de
+impuestos y uno de retenciones. Si para declarar hace falta el desglose, hay que
+desglosarlo **en la factura** primero, y eso cambia el documento. Es **P37**.
+
+### El reloj se cayó otra vez, y no lo rompió ningún cambio
+
+La suite falló **a las 00:0x UTC**: `asignacion-de-cargos.test.js` sembraba una
+vigencia de salario con `valid_from = date('now')` —la fecha **UTC** de SQLite—
+y el panel la compara contra la fecha **local**. En America/Bogota, UTC ya era el
+día siguiente: la vigencia quedaba sembrada en el futuro y el cargo salía «sin
+costear».
+
+**Es la segunda vez en la sesión** que el reloj del servidor se cae dentro de una
+prueba después de estar cerrado en el código — y la detectora que lo prohíbe
+mira `services`, `routes`, `middleware`, `db` y `utils`, **no `tests`**. Ahora
+también mira las pruebas, y los otros dos sitios latentes quedaron corregidos.
+
+Una siembra con el reloj equivocado no es «solo una prueba»: es una prueba que
+dice que el sistema funciona cinco horas al día y miente las otras diecinueve.
+
+### Medición
+
+| Sabotaje | Rojo |
+|---|---|
+| la fecha del asiento pasa a ser hoy | «es la de emisión» |
+| el asiento anulado sigue contando como contabilizado | «la lista es derivada» |
+| entran los borradores sin numerar | «un borrador no entra al libro» |
+| el anulado se asienta | «un anulado no se asienta» |
+| los papeles en cero se incluyen | el mapeo **y** «dice qué falta» |
+| la lista deja de filtrar por empresa | «la factura de otra empresa» |
+| la pantalla lee un campo inexistente | «lee los nombres reales» |
+| vuelve el reloj UTC a la siembra | la detectora ampliada |
+
+**4.171 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
+### Mis defectos del ciclo
+
+1. **Reemplacé dentro de plantillas de texto con concatenación de comillas.**
+   `'" + fechaLocal.hoy() + "'` dentro de comillas invertidas es texto literal,
+   no interpolación: habría metido esa cadena cruda en el SQL. `node --check`
+   pasó, porque es una cadena válida. Lo vi al leer el resultado en vez de
+   confiar en que el reemplazo «se aplicó».
+2. **Mi detectora nueva acusó a lo correcto.** Prohibía también
+   `datetime('now')`, y marcó una siembra mía de un sello de hora, que en UTC
+   está bien — es la misma razón por la que el archivo ya eximía
+   `DEFAULT (datetime('now'))`. La ajusté al caso que de verdad se rompe a
+   medianoche, la fecha, y después la saboteé para comprobar que sigue
+   mordiendo.
+3. **Delimité mal un bloque al extraer campos de la pantalla:** usé el
+   componente de al lado como límite inferior y resulta que se declara ANTES,
+   así que el rango salía vacío. La prueba falló en vez de pasar, porque
+   afirma que la extracción encuentra un mínimo de campos: una extracción que
+   no encuentra nada tiene que fallar, no pasar.
+
+---
+
 ## GOS-266 · El libro contable ya se puede alimentar, y un detector de pantallas en blanco
 
 ### Lo que construí, y lo que deliberadamente NO

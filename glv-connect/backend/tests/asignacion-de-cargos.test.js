@@ -30,6 +30,7 @@ process.env.PII_ENCRYPTION_KEY = process.env.PII_ENCRYPTION_KEY
 
 const db = require("../db/database");
 const pa = require("../services/positionAssignment");
+const fechaLocal = require("../utils/fechaLocal");
 
 const ORG_A = db.prepare("SELECT id FROM organizations WHERE code = 'GLV'").get().id;
 const ORG_B = (() => {
@@ -154,17 +155,28 @@ test("el aviso nombra la consecuencia, no el conteo", () => {
     "cálculo esté mal. Vino: " + r.aviso);
 });
 
+// GOS-267 · LA SIEMBRA USABA EL RELOJ EQUIVOCADO, Y LA SUITE SE CAYÓ POR ESO
+//
+// Estas dos filas se sembraban con `valid_from = date('now')`, que en SQLite
+// es la fecha UTC, y el panel compara contra la fecha LOCAL. A las 00:0x UTC,
+// en America/Bogota, UTC ya es el día siguiente: la vigencia quedaba sembrada
+// en el FUTURO y el cargo salía «sin costear».
+//
+// No lo rompió ningún cambio: lo destapó cruzar la medianoche UTC. Es el mismo
+// defecto que `tests/vigencia-reloj-de-operacion.test.js` prohíbe en el código
+// de producción, vivo dentro de una siembra de prueba —y esa detectora no
+// mira las pruebas, lo cual se corrige en este mismo ciclo—.
 test("se ve qué cargos tienen salario costeado, y cuáles sin clase de riesgo", () => {
   // Asignar diez personas a cargos sin costear deja el total igual en cero, y
   // parecería que el sistema no funciona.
   db.prepare(`INSERT INTO pr_position_salaries
     (organization_id, position_id, monthly_minor, currency, risk_class, valid_from)
-    VALUES (?,?,?,?,?,date('now'))`)
-    .run(ORG_A, JEFE, 500000000, "COP", "I");
+    VALUES (?,?,?,?,?,?)`)
+    .run(ORG_A, JEFE, 500000000, "COP", "I", fechaLocal.hoy());
   db.prepare(`INSERT INTO pr_position_salaries
     (organization_id, position_id, monthly_minor, currency, risk_class, valid_from)
-    VALUES (?,?,?,?,NULL,date('now'))`)
-    .run(ORG_A, COORD, 300000000, "COP");
+    VALUES (?,?,?,?,NULL,?)`)
+    .run(ORG_A, COORD, 300000000, "COP", fechaLocal.hoy());
 
   const r = pa.panel(ADMIN);
   const jefe = r.cargos.find(c => c.id === JEFE);

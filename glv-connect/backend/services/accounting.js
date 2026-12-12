@@ -780,6 +780,22 @@ const PAPELES_DE_LINEA = [
   "SUBTOTAL",            // la base, antes de impuestos
   "IVA",
   "IMPUESTO_CONSUMO",
+  // GOS-267 · AGREGADOS, Y EL MOTIVO IMPORTA.
+  //
+  // `fe_documents` guarda los impuestos en UNA columna (`taxes`) y las
+  // retenciones en UNA columna (`withholdings`). No las desglosa por tipo.
+  //
+  // Mapear ese agregado al papel `IVA` sería afirmar que todo el impuesto del
+  // documento es IVA, y puede traer impuesto al consumo. Lo mismo con las
+  // retenciones: fuente, IVA e ICA van a cuentas distintas y el documento no
+  // dice cuánto es cada una.
+  //
+  // Así que el documento se asienta con lo que de verdad sabe: un papel de
+  // impuestos y uno de retenciones. Si la contabilidad necesita el desglose
+  // —y para declarar probablemente sí— hay que desglosarlo en la FACTURA
+  // primero, y eso cambia el documento. Queda como pregunta P37.
+  "IMPUESTOS",
+  "RETENCIONES",
   "RETENCION_FUENTE",
   "RETENCION_IVA",
   "RETENCION_ICA",
@@ -999,9 +1015,150 @@ function asentarDocumento(b = {}, userId = null) {
   }, userId);
 }
 
+
+// ═══ GOS-267 · LOS DOCUMENTOS EMITIDOS QUE TODAVÍA NO ESTÁN EN EL LIBRO ═════
+//
+// LO QUE NO ASUMO, Y POR QUÉ NO HAY CONTABILIZACIÓN AUTOMÁTICA TODAVÍA
+//
+// El motor de GOS-266 convierte un documento en asiento, y la pieza que
+// faltaba era llamarlo desde la facturación. Pero eso exige decidir **cuándo
+// se reconoce contablemente una factura**: al numerarla, al enviarla, o cuando
+// la DIAN la acepta. Son momentos distintos y la diferencia cae entre dos
+// meses cuando la factura se numera el 31 y se acepta el 1.
+//
+// Eso lo decide el contador —es parte de la pregunta P29, y queda como P38—.
+// Contabilizar en el momento que me parezca produciría asientos fechados en el
+// mes equivocado, y un mes ya declarado no se corrige: se reabre con motivo
+// escrito o se asienta en el siguiente.
+//
+// Así que lo que se construye es lo que no depende de esa decisión: la lista
+// de documentos emitidos que todavía no están en el libro, **con su importe ya
+// mapeado por el servidor**, y la acción de asentarlos. Nadie vuelve a teclear
+// un asiento, y el momento lo elige quien tiene que elegirlo.
+//
+// POR QUÉ ES UNA LISTA DERIVADA Y NO UNA TABLA
+//
+// «Está contabilizado» se responde comparando el documento contra
+// `acc_vouchers` por su enlace de origen. Una tabla de «pendientes por
+// contabilizar» sería una segunda verdad que se desincroniza con la primera:
+// anular un asiento dejaría el documento marcado como contabilizado para
+// siempre. Así, anular el asiento lo devuelve a la lista por construcción.
+
+/** Lo que un documento de venta aporta a cada papel del asiento. */
+function importesDeFactura(fe) {
+  // Las cifras de `fe_documents` vienen en unidades menores enteras, como todo
+  // el dinero de GOS. Los papeles en cero no se incluyen: una factura sin
+  // retenciones no necesita regla de retenciones.
+  const i = {};
+  if (Number(fe.subtotal))    i.SUBTOTAL = Number(fe.subtotal);
+  if (Number(fe.taxes))       i.IMPUESTOS = Number(fe.taxes);
+  if (Number(fe.withholdings)) i.RETENCIONES = Number(fe.withholdings);
+  if (Number(fe.total))       i.TOTAL_POR_COBRAR = Number(fe.total);
+  return i;
+}
+
+/**
+ * Documentos de venta con número legal que todavía no produjeron asiento.
+ * Trae el importe por papel y qué reglas faltan, para que la pantalla pueda
+ * decir por qué uno no se puede asentar todavía.
+ */
+function documentosSinAsentar(userId, { limit = 100 } = {}) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+
+  // Solo los que YA tienen número legal: un borrador sin consecutivo no es un
+  // documento emitido y no tiene nada que hacer en el libro.
+  //
+  // El filtro de empresa va EN esta consulta, junto a la que trae las filas,
+  // y no en una comprobación previa: es la convención del repositorio.
+  const docs = db.prepare(`
+    SELECT f.id, f.doc_type, f.full_number, f.issue_date, f.currency,
+           f.client_name, f.client_nit, f.subtotal, f.taxes, f.withholdings,
+           f.total, f.status
+      FROM fe_documents f
+     WHERE f.organization_id IS ?
+       AND f.full_number IS NOT NULL
+       AND f.status <> 'ANULADO'
+       AND NOT EXISTS (
+         SELECT 1 FROM acc_vouchers v
+          WHERE v.organization_id = ?
+            AND v.source_kind = 'FACTURA_ELECTRONICA'
+            AND v.source_id = f.id
+            AND v.reverses_id IS NULL
+            AND v.status <> 'ANULADO')
+     ORDER BY f.issue_date DESC, f.id DESC
+     LIMIT ?`).all(a.organizationId, a.organizationId, Math.min(Number(limit) || 100, 500));
+
+  const reglas = new Set(
+    db.prepare(`SELECT line_role FROM acc_posting_rules
+         WHERE organization_id = ? AND source_kind = 'FACTURA_ELECTRONICA'
+           AND active = 1`).all(a.organizationId).map(r => r.line_role));
+
+  return { ok: true, documentos: docs.map(f => {
+    const importes = importesDeFactura(f);
+    const faltan = Object.keys(importes).filter(p => !reglas.has(p));
+    return {
+      id: f.id, doc_type: f.doc_type, full_number: f.full_number,
+      issue_date: f.issue_date, currency: f.currency,
+      client_name: f.client_name, client_nit: f.client_nit,
+      status: f.status, total: Number(f.total) || 0,
+      importes,
+      // Lo que impide asentarlo, dicho ANTES de que alguien pulse el botón.
+      reglas_que_faltan: faltan,
+      se_puede_asentar: faltan.length === 0,
+    };
+  }) };
+}
+
+/**
+ * Asienta un documento de venta tomando sus cifras DEL DOCUMENTO, no del
+ * cuerpo de la petición: las cifras del asiento tienen que ser las mismas que
+ * las de la factura, y si se tecleasen aparte podrían no serlo.
+ */
+function asentarFactura(documentId, { voucherDate = null, post = true } = {}, userId = null) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+
+  const fe = db.prepare(`
+    SELECT id, doc_type, full_number, issue_date, currency, client_name,
+           subtotal, taxes, withholdings, total, status
+      FROM fe_documents
+     WHERE id = ? AND organization_id IS ?`).get(Number(documentId), a.organizationId);
+  // 404 y no 403: decir «no tiene permiso» ya revela que el documento existe.
+  if (!fe) return fail("DOCUMENTO_NO_ENCONTRADO");
+
+  if (!fe.full_number) {
+    return fail("DOCUMENTO_SIN_NUMERAR",
+      "Un borrador sin consecutivo no es un documento emitido: no tiene nada " +
+      "que hacer en el libro todavía.");
+  }
+  if (fe.status === "ANULADO") {
+    return fail("DOCUMENTO_ANULADO",
+      "Un documento anulado no se asienta. Si ya estaba contabilizado, lo que " +
+      "corresponde es reversar su asiento o emitir la nota crédito.");
+  }
+
+  const importes = importesDeFactura(fe);
+  if (Object.keys(importes).length === 0) {
+    return fail("DOCUMENTO_SIN_IMPORTES",
+      `La factura ${fe.full_number} no trae ninguna cifra distinta de cero.`);
+  }
+
+  return asentarDocumento({
+    source_kind: "FACTURA_ELECTRONICA", source_id: fe.id,
+    // La fecha del asiento es la de EMISIÓN del documento por omisión, no la
+    // de hoy: un asiento fechado el día que alguien se acordó de
+    // contabilizarlo pone la venta en el mes equivocado.
+    voucher_date: voucherDate || fe.issue_date,
+    description: `${fe.doc_type} ${fe.full_number} · ${fe.client_name || "sin cliente"}`,
+    currency: fe.currency, importes, post,
+  }, userId);
+}
+
 module.exports = {
   CLASES_PUC, BASE_PUC, ORIGENES_DE_ASIENTO, PAPELES_DE_LINEA,
   reglasDeContabilizacion, guardarRegla, asentarDocumento,
+  documentosSinAsentar, asentarFactura, importesDeFactura,
   sembrarClases, cuentas, crearCuenta,
   periodos, cerrarPeriodo, reabrirPeriodo, periodoDe,
   revisarLineas, crearComprobante, contabilizar, reversar, anularBorrador,

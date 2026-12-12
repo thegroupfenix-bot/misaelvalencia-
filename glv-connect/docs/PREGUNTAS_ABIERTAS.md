@@ -16,7 +16,7 @@ historia: muestran qué se preguntó y en qué orden.
 
 ---
 
-## LAS 30 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
+## LAS 32 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
 
 **Actualizado: 2026-12-11.** El dueño pidió la lista numerada de corrido para
 contestar una por una. **Estos números son los que valen**: P1 a P34. Los códigos
@@ -138,6 +138,20 @@ trae `CARAVANA` por omisión, o sea que un animal registrado sin decir cómo se
 identifica queda marcado como si llevara caravana. Mientras no me lo diga, el
 registro individual de animales no se construye: el expediente diría algo que
 nadie afirmó.*
+
+**P37.** ¿La contabilidad necesita los **impuestos y las retenciones
+desglosados por tipo**? Hoy la factura guarda **un solo número** de impuestos y
+**uno solo** de retenciones, así que el asiento solo puede mover una cuenta de
+impuestos y una de retenciones. *Si para declarar hace falta separar IVA de
+impuesto al consumo, y retención de fuente de IVA y de ICA, hay que desglosarlo
+en la FACTURA primero: eso cambia el documento, no solo el asiento.*
+
+**P38.** ¿**En qué momento** se reconoce contablemente una factura: al
+numerarla, al enviarla, o cuando la DIAN la acepta? *Hoy el asiento se hace
+cuando alguien lo pide, con la fecha de emisión del documento. La diferencia
+cae entre dos meses cuando la factura se numera el 31 y se acepta el 1, y un mes
+ya declarado no se corrige a la ligera. Con su respuesta, la factura se
+contabiliza sola en ese momento y nadie tiene que acordarse.*
 
 ## AVISO URGENTE, NO PREGUNTA · El respaldo estaba roto y el volumen sigue sin montar
 

@@ -1359,12 +1359,97 @@ function Reglas() {
   );
 }
 
+// ─── GOS-267 · Las facturas emitidas que todavía no están en el libro ───────
+//
+// POR QUÉ HAY UN BOTÓN Y NO CONTABILIZACIÓN AUTOMÁTICA
+//
+// El motor ya convierte una factura en asiento. Hacerlo solo exigiría decidir
+// CUÁNDO se reconoce contablemente una factura —al numerarla, al enviarla, o
+// cuando la DIAN la acepta— y la diferencia cae entre dos meses cuando la
+// factura se numera el 31 y se acepta el 1. Un mes ya declarado no se corrige
+// a la ligera, así que ese momento lo elige el contador (P38).
+//
+// LO QUE ESTA PANTALLA NO PIDE: las cifras. Las trae el servidor del documento.
+// Si se teclearan acá, el asiento y la factura podrían decir cosas distintas,
+// que es el defecto que esto viene a cerrar, no a mover de sitio.
+function Pendientes() {
+  const pend = useDatos("/accounting/pending-documents");
+  const { obrando, correr, Aviso } = useAccion({ onHecho: () => pend.recargar() });
+
+  const filas = pend.datos?.documentos || [];
+  const listas = filas.filter(d => d.se_puede_asentar).length;
+
+  async function asentar(doc) {
+    await correr(() => apiFetch(`/accounting/invoices/${doc.id}/post`,
+      { method: "POST", body: {} }),
+      `Factura ${doc.full_number} contabilizada.`);
+  }
+
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <Aviso />
+      <Card>
+        <div style={{ display: "flex", justifyContent: "space-between",
+                      alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
+          <strong>Facturas emitidas sin asiento</strong>
+          <Chip tone={filas.length > 0 && listas === 0 ? "danger" : "neutral"}>
+            {filas.length} pendiente(s) · {listas} con reglas completas
+          </Chip>
+        </div>
+        <p style={{ margin: "6px 0 10px", fontSize: 12.5, color: "var(--muted)" }}>
+          La lista se calcula comparando cada documento con los comprobantes, no
+          se guarda aparte: si se anula un asiento, su factura vuelve a
+          aparecer acá. El asiento se fecha el día de EMISIÓN de la factura.
+        </p>
+
+        {pend.error ? (
+          <Fallo error={pend.error} que="las facturas pendientes"
+                 onRecargar={pend.recargar} />
+        ) : filas.length === 0 ? (
+          <Empty icon="✓" title="Todas las facturas emitidas están en el libro" />
+        ) : (
+          <Table head={["Número", "Fecha", "Cliente", "Total", "Estado", ""]}>
+            {filas.map(d => (
+              <tr key={d.id}>
+                <td>{d.full_number}</td>
+                <td>{d.issue_date}</td>
+                <td>{d.client_name || "—"}
+                  {d.client_nit ? <span style={{ color: "var(--muted)" }}> · {d.client_nit}</span> : null}
+                </td>
+                <td style={{ textAlign: "right" }}>{pesos(d.total)} {d.currency}</td>
+                <td>
+                  {d.se_puede_asentar ? (
+                    <span style={{ color: "var(--muted)", fontSize: 12 }}>
+                      listo para asentar
+                    </span>
+                  ) : (
+                    // Decir QUÉ falta, no solo que no se puede: con el nombre
+                    // de la regla, quien lo lee sabe qué ir a configurar.
+                    <span style={{ fontSize: 12, color: "#92400e" }}>
+                      falta la regla de {d.reglas_que_faltan.join(", ").toLowerCase().replace(/_/g, " ")}
+                    </span>
+                  )}
+                </td>
+                <td>
+                  <Btn disabled={obrando || !d.se_puede_asentar}
+                       onClick={() => asentar(d)}>Contabilizar</Btn>
+                </td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </Card>
+    </div>
+  );
+}
+
 const PESTANAS = [
   ["diario", "Comprobante de diario", Comprobantes],
   ["catalogo", "Catálogo de cuentas", Catalogo],
   ["balance", "Balance de prueba", Balance],
   ["estados", "Estados financieros", Estados],
   ["banco", "Conciliación bancaria", Conciliacion],
+  ["pendientes", "Facturas sin asiento", Pendientes],
   ["reglas", "Reglas de contabilización", Reglas],
   ["periodos", "Períodos", Periodos],
 ];
