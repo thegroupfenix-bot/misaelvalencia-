@@ -844,6 +844,39 @@ function parseRate(input, { convention = "COP", scale = RATE_SCALE } = {}) {
     return { ok: false, error: "TASA_NO_POSITIVA", value: valor,
              detail: `Una tasa de cambio debe ser mayor que cero, llegó ${valor}.` };
   }
+  // ─── GOS-288 · LA LECTURA SE MANTIENE, Y SE AVISA DE LA OTRA ──────────────
+  //
+  // «3.900» en una moneda cuyo separador de miles es el punto se lee 3900, y eso
+  // NO se toca: es la decisión de GOS-96, defendida por cuatro pruebas. Mi
+  // primera versión de este cambio la revertía, y las cuatro se pusieron rojas
+  // —que es exactamente para lo que están—.
+  //
+  // Lo que sí falta es que la otra lectura no desaparezca sin decir nada. Medido:
+  //
+  //   parseRate("5.421", { convention: "BRL" })  →  5421
+  //
+  // 5,421 reales por dólar es la tasa real del real; 5421 es mil veces esa. Con
+  // un IMPORTE la convención resuelve la ambigüedad; con una TASA las dos
+  // lecturas son plausibles y se diferencian en mil veces. Y dos de los seis
+  // llamadores pasan `convention: currency`, así que la moneda del documento
+  // decide cómo se lee lo que teclea una persona.
+  //
+  // El rango de plausibilidad es de quien conoce el par —`agribusiness` tiene el
+  // suyo, 100 a 50.000, y bloquea—. Lo que esta función puede hacer sin saber el
+  // par es NO callarse: devuelve el valor decidido y, junto a él, el aviso de
+  // cuál fue la otra lectura. Quien no lo mire se comporta igual que antes, así
+  // que no rompe nada; quien lo muestre deja de perder la pregunta.
+  if (typeof input === "string") {
+    const t = input.trim();
+    const m = /^-?\d{1,3}([.,])\d{3}$/.exec(t);
+    if (m && m[1] !== decimalSeparatorFor(convention)) {
+      return { ok: true, value: valor,
+        aviso: `Se leyó ${JSON.stringify(t)} como ${valor}, tomando «${m[1]}» ` +
+               `como separador de miles. Si quiso decir ${t.replace(m[1], ".")}, ` +
+               `escríbalo con punto decimal: se diferencian en mil veces.` };
+    }
+  }
+
   return { ok: true, value: valor };
 }
 

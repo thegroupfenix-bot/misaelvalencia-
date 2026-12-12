@@ -313,10 +313,21 @@ function emitir({ jurisdiction, organizationId, supplierName, supplierIdType,
 
   // La tasa se lee con `parseRate`: una tasa no se liquida, se multiplica, así
   // que no debe caer en el exponente de la moneda.
+  // GOS-288 · La declaración va FUERA del `if`: dentro, la variable muere al
+  // cerrar el bloque y el `return` de abajo no la ve. Mi primera versión la
+  // dejó adentro y treinta y cinco pruebas dijeron «avisoDeTasa is not
+  // defined» — el intérprete lo caza, pero solo al ejecutar.
+  let avisoDeTasa = null;
   if (exchangeRate !== undefined && exchangeRate !== null && exchangeRate !== "") {
+  // GOS-288 · El aviso de la tasa ambigua VIAJA. `parseRate` devuelve el valor
+  // decidido y, cuando el texto admitía la otra lectura, un aviso con cuál era.
+  // Guardarlo y no mostrarlo lo convertiría en un aviso que no avisa, así que
+  // sube con la respuesta: el enganche de acciones de la pantalla ya prefiere
+  // `aviso` sobre el mensaje de éxito.
     const t = M.parseRate(exchangeRate, { convention: currency });
     if (!t.ok) return { ok: false, error: "TASA_INVALIDA", detail: t.detail };
     exchangeRate = t.value;
+    if (t.aviso) avisoDeTasa = t.aviso;
   } else {
     exchangeRate = null;
   }
@@ -414,8 +425,12 @@ function emitir({ jurisdiction, organizationId, supplierName, supplierIdType,
   return { ok: true, id, doc_number: numero, jurisdiction, state: "BORRADOR",
            subtotal: t.subtotal, taxes: t.taxes, withholdings: ret, total,
            payload_hash: hash,
+           // GOS-288 · El aviso de la tasa ambigua se une al de las reglas sin
+           // confirmar: quedarse con uno solo ocultaría el otro.
+           ...(avisoDeTasa && !(regla && !regla.confirmed) ? { aviso: avisoDeTasa } : {}),
            ...(regla && !regla.confirmed ? {
-             aviso: `Las reglas de ${jurisdiction} para este documento están ` +
+             aviso: (avisoDeTasa ? avisoDeTasa + " " : "") +
+                    `Las reglas de ${jurisdiction} para este documento están ` +
                     `PENDIENTES de confirmación con un contador local: el CFOP y ` +
                     `la lista de campos obligatorios varían por estado. El ` +
                     `documento se emitió con lo que hay registrado.`,

@@ -7029,6 +7029,65 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-288 · Una tasa de tres decimales valía mil veces más, en silencio
+
+Verificando los defectos 34 a 58 de la auditoría —el orden de trabajo del ciclo— contra el
+código en vez de contra el documento. Los dieciocho están cerrados y lo comprobé con sondeos,
+no leyendo prosa. Pero el sondeo del 46 destapó la **otra mitad** del mismo defecto.
+
+`parseRate` garantizaba que «3.900» no se convirtiera en 3,9. Medido, lo que no garantizaba:
+
+```
+parseRate("5.421", { convention: "BRL" })  →  5421
+```
+
+5,421 reales por dólar es la tasa real del real; 5421 es mil veces esa. Con un **importe** la
+convención resuelve la ambigüedad —en el real y el peso el punto es separador de miles— y es
+correcto. Con una **tasa** las dos lecturas son plausibles y se diferencian en mil veces. Y dos
+de los seis llamadores pasan `convention: currency`, así que la moneda del documento decide
+cómo se lee el número que teclea una persona.
+
+### Mi primera versión revertía una decisión ya tomada, y cuatro pruebas la pararon
+
+Rechacé el caso ambiguo. **Cuatro pruebas se pusieron rojas**: ««3.900» en la tasa del documento
+son tres mil novecientos», «la TRM 3.900 se lee como tres mil novecientos», y dos más. Eso no
+era una creencia vieja: es la decisión de GOS-96, defendida a propósito. Las pruebas hicieron
+exactamente su trabajo, que es pararme a mí.
+
+Así que la lectura **no se toca**. Lo que se agrega es que la otra no desaparezca sin decir
+nada: `parseRate` devuelve el valor decidido y, junto a él, el aviso de cuál era la otra
+lectura y que se diferencian en mil veces. Quien no lo mire se comporta igual que antes.
+
+**Bloquear no se puede desde ahí:** el rango de plausibilidad es de quien conoce el par
+—`agribusiness` tiene el suyo, 100 a 50.000, y bloquea—. Esta función no sabe el par, así que
+no puede decidir cuál lectura es la buena. Lo que sí puede es no callarse.
+
+**Y el aviso viaja hasta la respuesta** de los dos servicios que reciben tasas de otra moneda.
+Recogerlo y no devolverlo lo convertiría en un aviso que no avisa, que en este repositorio ya
+costó dos defectos. Hay prueba de que llegue, no solo de que se emita.
+
+**No avisa cuando no hay ambigüedad** —«1.085» en dólares, «1.234.567», «3900», «5,421» en
+reales—, porque un aviso que salta siempre se aprende a ignorar.
+
+### Dos negativos honestos del barrido
+
+**Las 140 transacciones del sistema están todas invocadas.** `db.transaction(fn)` crea una
+función y hay que llamarla; una creada y nunca llamada no ejecuta nada y parece atómica. No hay
+ninguna. De paso, mi primer barrido marcó una «sospechosa» que era `db.transaction(` **dentro de
+un comentario** — el mismo error de detector que ya cometí tres veces, cazado al mirar el
+resultado en vez de creerlo.
+
+**Las 12 afirmaciones de «el filtro de empresa va EN esta consulta» son ciertas**: las doce
+tienen el filtro escrito cerca.
+
+### Mi defecto del ciclo
+
+Declaré `let avisoDeTasa` **dentro del `if`**, así que moría al cerrar el bloque y el `return`
+no la veía. **Treinta y cinco pruebas** dijeron «avisoDeTasa is not defined». El intérprete lo
+caza, pero solo al ejecutar: `node --check` pasa sin pestañear.
+
+**4.292 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
 ## GOS-287 · Tres notas desactualizadas, dos defectos reales, y un detector que las caza solas
 
 Barrido sistemático de los comentarios que **afirman que algo no existe**, comprobados contra el
