@@ -174,6 +174,28 @@ quién la registra?* No la elijo yo: el número consolidado es el que alguien
 firma. Mientras tanto el sistema **no consolida y lo dice**, en vez de mostrar
 una cifra que no es de ninguna moneda.
 
+**P41.** ¿Dónde entra el **costo de empaque** y la **merma de proceso** de cada
+presentación de agro? **Medido hoy (GOS-289):** el catálogo los guarda
+—`packaging_cost`, `cost_currency`, `process_loss_pct`— y **ninguna consulta los
+leía**. El precio por bulto es solo la conversión de tonelada a unidad, y el
+costeo recibe el empaque tecleado aparte, así que aplicarlos en el precio los
+sumaría dos veces. Lo que necesito saber: *¿el precio del bulto debe incluir el
+ensacado, o se cotiza aparte? ¿la merma de proceso encarece la tonelada vendible
+como la merma de transporte, o es otra cosa?* Mientras tanto el sistema los
+**nombra y no los aplica**, en vez de meterlos en un precio por su cuenta.
+
+**P42.** ¿Qué debe pasar cuando un producto de agro está marcado como que
+**exige permiso del ICA** y no lo tiene? La columna `requires_ica` existe y
+**ninguna consulta la lee**, así que hoy marcarla no hace nada: quien la
+configura cree que queda exigido. Tres salidas: *bloquea la cotización, bloquea
+el despacho, o solo avisa.* No la decido yo porque es un permiso de autoridad
+sanitaria, igual que su respuesta 18 sobre la tarjeta del veterinario.
+
+**P43.** ¿Y cuando una **tarea de logística** está marcada como que **exige
+evidencia**? `logistics_task_templates.requires_evidence` tampoco la lee nadie.
+Mismo caso que los soportes de caja menor, que usted ya resolvió: *¿se puede
+cerrar la tarea sin la evidencia, o no?*
+
 ## AVISO URGENTE, NO PREGUNTA · El respaldo estaba roto y el volumen sigue sin montar
 
 **2026-12-09, GOS-143.** Encontré y cerré un defecto en el **respaldo** que

@@ -135,7 +135,14 @@ router.get("/costings/:id", requirePerm(M, "VER"), guard((req, res) => {
 // ─── Ensacado y granel ───────────────────────────────────────────────────────
 // Ensacar cuesta y el costo va sobre la tonelada, no sobre el bulto.
 router.post("/price-by-presentation", requirePerm(M, "VER"), guard((req, res) => {
-  send(res, ag.priceByPresentation(req.body || {}));
+  // GOS-289 · El id viaja explícito: con él, el servicio lee los kilos del
+  // catálogo en vez de creerle al cuerpo de la petición.
+  const b = req.body || {};
+  send(res, ag.priceByPresentation({
+    pricePerTonne: b.pricePerTonne,
+    presentation: b.presentation,
+    presentationId: b.presentation_id ?? b.presentationId ?? b.presentation?.id ?? null,
+  }));
 }));
 
 // ─── Especificaciones ────────────────────────────────────────────────────────

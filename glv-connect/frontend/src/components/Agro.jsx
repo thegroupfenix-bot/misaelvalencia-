@@ -131,7 +131,17 @@ function Precio({ presentaciones }) {
         <div style={{ marginTop: 12 }}>
           <Table head={["Concepto", "Valor"]}>
             <tr><td>Presentación</td><td>{res.presentation}</td></tr>
-            <tr><td>Kg por unidad</td><td>{fmtNum(res.kg_per_unit)}</td></tr>
+            {/* GOS-289 · De dónde salieron los kilos. El servidor ahora lee la
+                presentación del catálogo cuando le llega el id, y antes creía
+                lo que viniera en el cuerpo de la petición: con 1 kg por unidad
+                en vez de 50, el precio del bulto salía cincuenta veces menor.
+                Un precio que no está respaldado por el catálogo se puede seguir
+                calculando —hay quien lo necesita— pero se ve que no lo está. */}
+            <tr><td>Kg por unidad</td><td>{fmtNum(res.kg_per_unit)}
+              {res.fuente === "catalogo"
+                ? <span style={{ color: "var(--muted)", fontSize: 12 }}> · del catálogo</span>
+                : <span style={{ color: "#92400e", fontSize: 12 }}> · NO verificado contra el catálogo</span>}
+            </td></tr>
             <tr><td>Unidades por tonelada</td><td>{fmtNum(res.units_per_tonne)}</td></tr>
             <tr><td>Precio por tonelada</td><td>{fmtNum(res.price_per_tonne)}</td></tr>
             <tr>

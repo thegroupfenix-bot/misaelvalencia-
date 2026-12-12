@@ -377,16 +377,93 @@ function computeCosting({
 }
 
 // Convierte un precio por tonelada a la presentación en que se vende.
-function priceByPresentation({ pricePerTonne, presentation }) {
-  const kg = Number(presentation?.kg_per_unit);
+// ─── GOS-289 · LOS KILOS SALEN DEL CATÁLOGO, NO DEL CUERPO DE LA PETICIÓN ───
+//
+// EL DEFECTO
+//
+// Esta función recibía el OBJETO `presentation` y leía `kg_per_unit` de ahí.
+// La pantalla manda la fila del catálogo y su propio comentario nombra el
+// riesgo —«un kilo por bulto escrito a mano es el camino para cotizar un saco
+// de 50 como si fuera de 5»—, pero el servidor aceptaba cualquier objeto, así
+// que la garantía vivía solo en el cliente. Medido:
+//
+//   kg_per_unit: 1   ->  precio por unidad      3.000
+//   kg_per_unit: 50  ->  precio por unidad    150.000
+//
+// Cincuenta veces, con el mismo precio por tonelada, y nada que lo note. Es el
+// mismo defecto que ya se cerró dos veces en este repositorio: las cifras de un
+// documento salen DEL DOCUMENTO y no de lo que teclea quien pide.
+//
+// LO QUE HACE AHORA
+//
+// Con `presentationId`, lee la presentación del catálogo y usa SUS kilos. Si
+// además llega un objeto con otros kilos, manda el catálogo y lo DICE: así la
+// pantalla puede mostrar que el número enviado no era el bueno, en vez de que
+// la diferencia desaparezca.
+//
+// El camino del objeto suelto se conserva —hay un llamador que lo usa— pero
+// marcado como `fuente: "peticion"`, para que una pantalla pueda distinguir un
+// precio respaldado por el catálogo de uno que no lo está.
+function priceByPresentation({ pricePerTonne, presentation, presentationId = null }) {
+  let fila = null, avisos = [];
+  const id = presentationId ?? presentation?.id ?? null;
+
+  if (id != null && String(id).trim() !== "") {
+    fila = db.prepare(
+      "SELECT * FROM agro_presentations WHERE id = ? AND active = 1").get(Number(id));
+    if (!fila) {
+      return { ok: false, error: "PRESENTACION_NO_ENCONTRADA",
+        detail: `No hay una presentación activa con el id ${id}. Un precio por ` +
+                `unidad calculado sobre una presentación que no está en el ` +
+                `catálogo no se puede defender después.` };
+    }
+    const enviados = Number(presentation?.kg_per_unit);
+    if (Number.isFinite(enviados) && enviados !== Number(fila.kg_per_unit)) {
+      avisos.push(`Se enviaron ${enviados} kg por unidad y el catálogo dice ` +
+                  `${fila.kg_per_unit}: se usó el del catálogo. El precio por ` +
+                  `unidad cambia en la misma proporción.`);
+    }
+  }
+
+  const usada = fila || presentation;
+  const kg = Number(usada?.kg_per_unit);
   if (!Number.isFinite(kg) || kg <= 0) return null;
+
   const perUnit = round(Number(pricePerTonne) * kg / 1000);
+
+  // Lo que el catálogo guarda y este cálculo NO aplica, dicho en vez de
+  // omitido. `packaging_cost` y `process_loss_pct` existen en la tabla y
+  // ninguna consulta los leía; aplicarlos acá sumaría el empaque dos veces,
+  // porque el costeo ya lo recibe como `packagingCopT`. Dónde entra cada uno es
+  // decisión del dueño y queda como pregunta abierta, no como un número que yo
+  // meta en un precio.
+  const noAplicado = {};
+  if (fila) {
+    if (Number(fila.packaging_cost) > 0) {
+      noAplicado.packaging_cost = Number(fila.packaging_cost);
+      noAplicado.packaging_cost_currency = fila.cost_currency || null;
+    }
+    if (Number(fila.process_loss_pct) > 0) {
+      noAplicado.process_loss_pct = Number(fila.process_loss_pct);
+    }
+  }
+
   return {
-    presentation: presentation.name,
+    presentation: usada.name,
     kg_per_unit: kg,
     units_per_tonne: round(1000 / kg, 4),
     price_per_unit: perUnit,
     price_per_tonne: round(Number(pricePerTonne)),
+    fuente: fila ? "catalogo" : "peticion",
+    ...(Object.keys(noAplicado).length ? {
+      no_aplicado: noAplicado,
+      nota_no_aplicado:
+        "Este precio es solo la conversión de tonelada a unidad. El costo de " +
+        "empaque y la merma de proceso que el catálogo guarda para esta " +
+        "presentación NO están incluidos: dónde entra cada uno es una decisión " +
+        "del dueño y el sistema no la toma por su cuenta.",
+    } : {}),
+    ...(avisos.length ? { aviso: avisos.join(" ") } : {}),
   };
 }
 

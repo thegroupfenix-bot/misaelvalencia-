@@ -7029,6 +7029,62 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-289 · El precio del bulto salía de un número que mandaba el cliente
+
+Barrido de las **columnas de configuración y de dinero que ninguna consulta lee** —el patrón de
+GOS-92, donde tres de las cuatro columnas de las reglas de gasto estaban puestas y nadie las
+miraba—. De **211 columnas** revisadas, **nueve** no aparecen en ningún archivo, ni del servidor
+ni de la pantalla.
+
+Y al ir a ver por qué, salió algo peor que una columna sin leer. `priceByPresentation` recibía
+el **objeto** `presentation` y sacaba los kilos por unidad de ahí:
+
+```
+kg_per_unit: 1   ->  precio por unidad      3.000
+kg_per_unit: 50  ->  precio por unidad    150.000
+```
+
+Cincuenta veces, con el mismo precio por tonelada, y nada que lo note. La pantalla manda la fila
+del catálogo y **su propio comentario nombra el riesgo** —«un kilo por bulto escrito a mano es el
+camino para cotizar un saco de 50 como si fuera de 5»— pero el servidor aceptaba cualquier
+objeto, así que la garantía vivía en el cliente. Una garantía del cliente no es garantía: es el
+mismo defecto que este repositorio ya cerró dos veces, con las cifras del asiento y con las de la
+factura, y la regla es la misma —**las cifras salen del documento, no de quien pide**—.
+
+Ahora, con el id, el servicio lee la presentación del catálogo y usa SUS kilos; si llegan otros,
+manda el catálogo y **lo dice**, nombrando los dos números. Una presentación inactiva se rechaza:
+un precio respaldado por algo que la empresa ya no vende no se puede defender después. El camino
+del objeto suelto se conserva, marcado como `fuente: "peticion"`, y la pantalla muestra «NO
+verificado contra el catálogo» en vez de presentarlo igual que uno respaldado.
+
+### Las tres columnas del hallazgo, nombradas y no aplicadas
+
+`packaging_cost`, `cost_currency` y `process_loss_pct` existen y nadie las leía. **Aplicarlas en
+el precio sumaría el empaque dos veces**, porque el costeo ya lo recibe aparte como
+`packagingCopT`. Dónde entra cada una es decisión del dueño, así que el servicio las **nombra en
+la respuesta** y no las mete en el número. Queda como **P41**.
+
+### Lo que el barrido dejó medido para los próximos ciclos
+
+- `agro_products.requires_ica` · marcarla no hace nada. Es un permiso de autoridad sanitaria, así
+  que la salida —bloquear la cotización, bloquear el despacho, o avisar— es del dueño: **P42**.
+- `logistics_task_templates.requires_evidence` · mismo caso, y el precedente ya existe con los
+  soportes de caja menor: **P43**.
+- `meat_products.yield_pct` y los tres `*_pct` de NPK de `agro_products` · sin consulta que los
+  lea. Los de NPK son composición del producto y no un control; el rendimiento de carne sí puede
+  serlo, y queda anotado sin inventarle un uso.
+
+### Verificación del orden de trabajo del ciclo
+
+Los puntos 1 a 3 de `docs/SOPORTES_LEGALES_Y_FACTURACION.md` —la remisión, el diseño corporativo
+por empresa y los adjuntos— están **hechos**, y el documento soporte de adquisiciones a no
+obligados a facturar también: `services/purchaseSupport.js` con 39 pruebas. Lo que queda del
+punto 4 es **Brasil (NF-e y NFS-e)**, y depende de decisiones del dueño, empezando por el
+proveedor tecnológico: cada uno tiene su API y sus códigos de error, y construir contra uno
+genérico produce una capa que no le sirve a ninguno.
+
+**4.297 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
 ## GOS-288 · Una tasa de tres decimales valía mil veces más, en silencio
 
 Verificando los defectos 34 a 58 de la auditoría —el orden de trabajo del ciclo— contra el
