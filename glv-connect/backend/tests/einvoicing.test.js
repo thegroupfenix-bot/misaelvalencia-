@@ -1352,8 +1352,18 @@ test("GOS-134: el aviso de régimen viaja también al CONSULTAR el documento", (
   // vuelve a leer. Quien abre la factura de Miami tres días después tiene que
   // ver que ese documento no se transmite.
   //
-  // Se mide el SERVICIO, que es de donde la ruta lo saca: la ruta tiene su
-  // propia prueba de pantalla en `vista-nunca-en-blanco`.
+  // GOS-305 · ACÁ DECÍA que la ruta «tiene su propia prueba de pantalla en
+  // `vista-nunca-en-blanco`», y era FALSO: ese archivo no menciona ni el aviso
+  // de régimen ni este módulo. O sea que el camino de la respuesta a la
+  // pantalla estaba SIN DEFENDER, y el comentario hacía creer lo contrario.
+  //
+  // Es la décima nota desactualizada de esta sesión, y la más incómoda: está
+  // dentro de una prueba, señalando a otra que no cubre lo que dice. Una nota
+  // así es peor que no tenerla, porque el que viene no vuelve a mirar.
+  //
+  // El camino completo lo defiende ahora
+  // `tests/aviso-de-regimen-llega-a-la-pantalla.test.js`. Acá se mide solo el
+  // servicio, que es lo que esta prueba sí hace.
   const us = db.prepare("SELECT id FROM organizations WHERE code = 'GLVUS'").get().id;
   const co = db.prepare(
     "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1").get().id;

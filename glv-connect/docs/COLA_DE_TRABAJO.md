@@ -7029,6 +7029,49 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-305 · Un comentario de prueba que señalaba a otra prueba que no cubría nada
+
+Fui al punto 4 del orden de trabajo —**Brasil, NF-e y NFS-e**— que llevo ciclos sin tocar, y lo
+verifiqué en vez de repetir que está bloqueado:
+
+- **El lado de COMPRAS ya está modelado**: `dsc_documents` con diez reglas de jurisdicción para
+  Brasil, ocho confirmadas —identificador fiscal, UF de operación, peso mínimo, documento
+  sanitario aparte—.
+- **El lado de VENTAS sí está bloqueado de verdad**, y no por el proveedor: los dos códigos
+  **CFOP** que haría falta afirmar están marcados `confirmed: 0` —referencias que busqué yo— y el
+  documento pide confirmarlos con un contador local. Construir sobre ellos sería inventar una
+  regla de negocio, que es justo lo que el dueño prohibió.
+- **El aviso del régimen sí funciona**: una empresa fuera de Colombia recibe el aviso de que su
+  documento usa la vía colombiana y **no se va a transmitir**.
+
+### El hallazgo
+
+Al comprobar ese aviso encontré que su prueba decía, en un comentario: «la ruta tiene su propia
+prueba de pantalla en `vista-nunca-en-blanco`». **Era falso.** Ese archivo no menciona ni el aviso
+de régimen ni este módulo. O sea que **el camino de la respuesta a la pantalla estaba sin
+defender**, y el comentario hacía creer lo contrario.
+
+Es la **décima nota desactualizada de esta sesión**, y la más incómoda: está dentro de una prueba,
+señalando a otra que no cubre lo que dice. Una nota así es peor que no tenerla, porque el que viene
+no vuelve a mirar.
+
+Y lo que ese aviso protege no es menor: Miami y Brasil emiten por la vía colombiana —resolución,
+CUFE, estados de la DIAN— y **ese documento no se transmite a ninguna autoridad**. Sin el aviso,
+alguien le entrega a un cliente un documento que cree válido y no lo es ante nadie.
+
+### Lo que ahora lo defiende
+
+`tests/aviso-de-regimen-llega-a-la-pantalla.test.js` cubre **las tres puntas**: que el servicio
+avise para una empresa fuera de Colombia y **no** para la colombiana —un aviso que salta siempre se
+aprende a ignorar—, que la ruta lo devuelva con el nombre `aviso_regimen`, y que la pantalla lea
+**exactamente** ese nombre.
+
+Y una cuarta: que **la palabra sea la misma en las tres puntas**. Tres pruebas que miran cada punta
+por separado pasan aunque el nombre no coincida entre ellas, y ése es el defecto que ya costó una
+pantalla con el botón de emitir invisible. Tres sabotajes, uno por punta, cada uno con su roja.
+
+**4.363 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
 ## GOS-304 · Catorce imágenes que se configuran y no se muestran en ninguna parte
 
 Barrí los **componentes exportados que nadie monta** —la cara de pantalla del defecto «función sin
