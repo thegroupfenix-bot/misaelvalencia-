@@ -186,6 +186,40 @@ Seis decisiones. Las cuatro primeras hay que tomarlas **antes** de instalar.
   tomada, se escribe y se prueba.
 - **La migración de los datos que haya hoy** en producción. Antes de moverlos
   hay que correr la comprobación 4.1 contra esa base, no contra esta.
-- **El rendimiento con volumen real.** Nunca he visto esta base con el volumen
-  de un año de operación: lo que sé es que las consultas están acotadas por
-  empresa y con índices, no cómo se comportan con cien mil filas.
+- ~~El rendimiento con volumen real~~ **MEDIDO (GOS-301).** Ya no es una
+  incógnita. `herramientas/volumen-de-un-anio.js` siembra una base nueva con el
+  volumen de un año —tres empresas, un despacho y una factura por día hábil por
+  empresa, su asiento con tres líneas, un anticipo de flete cada tres despachos
+  y cuatro entradas de bitácora por despacho— y mide las consultas más pesadas.
+
+  **Resultado con un año** (780 facturas, 260 asientos, 3.124 entradas de
+  bitácora): **ninguna consulta pasa de 1,2 ms.**
+
+  **Con diez años** (7.800 facturas, 31.204 de bitácora): la más lenta es la
+  lista de la bitácora, **18 ms**; el balance de prueba del año, 7,5 ms; el
+  resto por debajo de 2 ms.
+
+  **El hallazgo que sí importa, y es una característica del sistema, no un
+  defecto suelto:** el filtro de empresa escrito como `(? = 1 OR organization_id
+  IS ?)` —la forma que este repositorio eligió para que falle cerrado por los
+  parámetros y para que la detectora de fugas pueda leerlo— **impide usar el
+  índice**. Comprobado con el plan de consulta:
+
+  ```
+  (? = 1 OR organization_id IS ?)   ->  SCAN audit_log + TEMP B-TREE FOR ORDER BY
+  organization_id IS ?              ->  SEARCH audit_log USING INDEX idx_audit_org
+  ```
+
+  Son **162 consultas** en el sistema con esa forma. No se reescriben: el costo
+  hoy son 18 ms en la tabla más grande, y cambiarlas sacrificaría la propiedad
+  por la que se eligió esa forma. **Dónde empezará a doler:** la bitácora crece
+  con cada acción, no con cada documento. A unas 780.000 filas —diez años de
+  operación intensa— esa consulta estaría cerca de medio segundo por página.
+  Cuando eso importe, la salida es escribir las dos ramas completas —con filtro
+  y sin filtro— en vez de interpolar, para no perder ni el índice ni la lectura
+  de la detectora.
+
+  **Lo que esta medición NO cubre:** concurrencia, red, y el comportamiento con
+  PostgreSQL. Y tiene ruido de orden —la página profunda de la bitácora sale más
+  rápida que la primera porque corre después—: sirve el orden de magnitud y cómo
+  crece, no la cifra exacta.

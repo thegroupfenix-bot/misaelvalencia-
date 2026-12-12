@@ -7029,6 +7029,59 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-301 · Lo que esta base hace con el volumen de un año, medido
+
+El documento del servidor propio decía, en «lo que no cubre»: «el rendimiento con volumen real.
+**Nunca he visto esta base con el volumen de un año de operación.**» Eso es una ignorancia que se
+puede quitar sin preguntarle nada al dueño, y conviene quitarla **antes** de migrar: una consulta
+que tarda ocho segundos con un año de datos se descubre el día que alguien abre el balance, con la
+operación andando.
+
+`herramientas/volumen-de-un-anio.js` siembra una base nueva —nunca la de desarrollo— con un año de
+operación de las tres empresas y mide las consultas más pesadas.
+
+```
+un año  (780 facturas, 260 asientos, 3.124 de bitácora)  ->  nada pasa de 1,2 ms
+diez años (7.800 facturas, 31.204 de bitácora)           ->  la peor, 18 ms
+```
+
+### El hallazgo, y es una característica del sistema
+
+El filtro de empresa escrito como `(? = 1 OR organization_id IS ?)` —la forma que este repositorio
+eligió para que falle cerrado **por los parámetros** y para que la detectora de fugas pueda leerlo
+en el texto— **impide usar el índice**:
+
+```
+(? = 1 OR organization_id IS ?)   ->  SCAN audit_log + TEMP B-TREE FOR ORDER BY
+organization_id IS ?              ->  SEARCH audit_log USING INDEX idx_audit_org
+```
+
+Son **162 consultas** con esa forma. **No las reescribí**, y el motivo es explícito: el costo hoy
+son 18 ms en la tabla más grande, y cambiarlas sacrificaría la propiedad por la que se eligió esa
+forma. Queda medido, con el punto en que empezará a doler —la bitácora crece con cada acción, y a
+unas 780.000 filas esa consulta rondaría medio segundo por página— y con la salida escrita para
+cuando llegue.
+
+### Dos correcciones a mi propia medición, las dos antes de reportar nada
+
+**La primera medición no medía nada.** Sembré facturas y **cero asientos**, así que el balance de
+prueba —la consulta más pesada, la que recorre todas las líneas de todos los comprobantes— se midió
+sobre un libro **vacío** y dio 0,1 ms. El número parecía excelente justamente porque no había nada
+que sumar.
+
+**Y mi primer «hallazgo» era de mi propia sonda.** Medí la bitácora con `ORDER BY id DESC`, dio un
+salto de 12× por 10× de filas, y el plan de consulta confirmaba el B-tree temporal. Parecía el
+defecto. Fui a mirar la ruta **antes de arreglar nada**: el sistema ordena por `ts DESC`, que el
+índice sí cubre. Medir una consulta que uno mismo escribió y reportarla como defecto del código es
+la forma más fácil de inventar trabajo. La sonda se quedó, **marcada como que no es la del
+sistema**, porque muestra lo que cuesta ordenar por una columna sin índice.
+
+Y lo que la herramienta **no** cubre queda dicho: concurrencia, red, PostgreSQL, y tiene ruido de
+orden —medido: la página profunda de la bitácora sale más rápida que la primera porque corre
+después—. Sirve el orden de magnitud y cómo crece, no la cifra exacta.
+
+**4.348 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
 ## GOS-300 · El barrido completo no encontró fugas, y encontró otra cosa
 
 Completé el barrido de GOS-299: **toda** lectura por id sobre una tabla con columna de empresa,
