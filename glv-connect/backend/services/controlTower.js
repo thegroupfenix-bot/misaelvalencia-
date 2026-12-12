@@ -1171,14 +1171,173 @@ function legalizacionesDe(advanceId, userId = null) {
   const saldo = advanceBalance(advanceId, userId);
   if (!saldo) return null;
 
-  // El filtro va por el anticipo, que ya vino acotado por `advanceBalance`:
-  // la hija no tiene columna de empresa.
+  // GOS-294 · EL FILTRO VA DENTRO, Y LO PIDIÓ LA DETECTORA HEREDADA.
+  //
+  // Decía que el alcance venía de `advanceBalance`, que ya acotó. Eso es el
+  // patrón «salvado por el vecindario»: una guarda que vive en otra llamada se
+  // borra en un refactor sin que nada avise, y acá lo que se lista son los
+  // soportes de plata entregada a un transportador.
+  //
+  // `ct_advance_settlements` no tiene columna de empresa —cuelga del anticipo,
+  // que sí la tiene— así que el filtro se escribe LITERALMENTE unido al padre.
+  // La detectora lee el texto de la consulta: uno interpolado le es invisible.
+  // El filtro va CALIFICADO con el alias del anticipo: `users` también tiene
+  // `organization_id`, y sin calificar SQLite responde «ambiguous column name»
+  // —en tiempo de CONSULTA, no al preparar, así que solo se ve al llamar—. Me
+  // costó una corrida del suite completo.
+  const fs3 = filtroDeUsuario(userId, "a");
   const filas = db.prepare(`SELECT s.*, u.name AS approved_by_name
        FROM ct_advance_settlements s
+       JOIN ct_advances a ON a.id = s.advance_id
        LEFT JOIN users u ON u.id = s.approved_by
-      WHERE s.advance_id = ? ORDER BY s.settled_at, s.id`).all(advanceId);
+      WHERE s.advance_id = ? AND ${fs3.sql}
+      ORDER BY s.settled_at, s.id`).all(advanceId, ...fs3.params);
 
   return { ...saldo, legalizaciones: filas };
+}
+
+// ═══ GOS-294 · EL ANTICIPO DE FLETE SE APRUEBA Y SE DESEMBOLSA ══════════════
+//
+// LO QUE SE MIDIÓ ANTES DE ESCRIBIR UNA LÍNEA
+//
+// **Cero `UPDATE ct_advances` en todo el código.** El anticipo nacía con
+// `status: 'SOLICITADO'` y nada volvía a tocarlo nunca. Las columnas
+// `approved_by`, `approved_at` y `disbursed_at` existen desde el principio y
+// **ninguna consulta las escribía**.
+//
+// LAS TRES CONSECUENCIAS, TODAS MEDIBLES
+//
+// 1. Un anticipo de flete no se podía aprobar ni desembolsar: quedaba
+//    SOLICITADO para siempre, y cualquier pantalla que filtre por estado
+//    mostraba todo como pendiente de pedir.
+// 2. `advancesByCarrier` calcula la antigüedad con `if (pending > 0 &&
+//    r.disbursed_at)`, y `disbursed_at` siempre era NULO: **el aviso de 30 y 60
+//    días no se disparaba nunca**. Un aviso que no puede dispararse es peor que
+//    no tenerlo, porque alguien cree que algo se está vigilando.
+// 3. GLV le entrega plata al transportador y el sistema registraba solo la
+//    SOLICITUD, no la salida.
+//
+// POR QUÉ ESTO NO ES UNA REGLA DE NEGOCIO INVENTADA
+//
+// El ciclo lo declara el propio esquema: `requested_at`, `approved_by`,
+// `approved_at`, `disbursed_at`, `settled_value`. Solicitar, aprobar,
+// desembolsar y legalizar. No elijo yo el camino: lo implemento. Lo que NO
+// decido es el tope de quién aprueba cuánto —eso ya vive en el módulo de
+// autoridad y esta función le pregunta—.
+
+const ESTADOS_DE_ANTICIPO = {
+  SOLICITADO:   ["APROBADO", "RECHAZADO", "ANULADO"],
+  APROBADO:     ["DESEMBOLSADO", "ANULADO"],
+  DESEMBOLSADO: ["ANULADO"],   // se cierra legalizando, no cambiando de estado
+  RECHAZADO:    ["SOLICITADO", "ANULADO"],
+  ANULADO:      [],
+};
+
+function pasoDeAnticipo(desde, hasta) {
+  const permitidos = ESTADOS_DE_ANTICIPO[String(desde || "").toUpperCase()] || [];
+  if (!permitidos.includes(hasta)) {
+    return { ok: false, error: "TRANSICION_INVALIDA", from: desde, to: hasta,
+      valid: permitidos,
+      detail: `Un anticipo en ${desde} no pasa a ${hasta}. Desde ahí solo se ` +
+              `puede ir a: ${permitidos.join(", ") || "ninguna parte"}.` };
+  }
+  return { ok: true };
+}
+
+/**
+ * Aprobar un anticipo de flete. Escribe quién y cuándo, que es lo que después
+ * se le muestra a quien pregunte por qué salió esa plata.
+ */
+function aprobarAnticipo({ advanceId, note, userId = null } = {}) {
+  // La fila se lee ACÁ y no con `advanceBalance`: ése devuelve el SALDO
+  // —valor, legalizado, pendiente— y NO el estado ni el autor, que es lo que
+  // esta función necesita. Lo supuse y las cuatro llamadas devolvieron
+  // «TRANSICION_INVALIDA desde undefined», que es el intérprete diciendo que
+  // adiviné una forma en vez de leerla.
+  const fl = filtroDeUsuario(userId);
+  const a = db.prepare(`SELECT id, advance_code, status, created_by, currency,
+        advance_value FROM ct_advances WHERE id = ? AND ${fl.sql}`)
+    .get(advanceId, ...fl.params);
+  if (!a) return { ok: false, error: "ANTICIPO_NO_EXISTE" };
+
+  const paso = pasoDeAnticipo(a.status, "APROBADO");
+  if (!paso.ok) return paso;
+
+  // Quien aprueba no puede ser quien pidió: es la separación de funciones que
+  // el resto del sistema ya aplica, y acá es plata que sale.
+  if (userId && Number(a.created_by) === Number(userId)) {
+    return { ok: false, error: "NO_SE_APRUEBA_A_SI_MISMO",
+      detail: "Quien pidió el anticipo no lo aprueba. Es plata que sale, y una " +
+              "sola persona pidiendo y aprobando es la combinación que la " +
+              "separación de funciones existe para impedir." };
+  }
+
+  // El filtro de empresa va EN el UPDATE y no se apoya en la lectura de arriba:
+  // el id viene de la petición.
+  //
+  // INMEDIBLE POR CONDUCTA, Y SE DICE: saboteé la línea quitando el filtro y la
+  // prueba siguió verde, porque la lectura de arriba ya responde «no existe»
+  // antes de llegar acá. Es defensa en profundidad —lo mismo que pasó en
+  // GOS-282 con los requisitos aduaneros— así que se mide POR FORMA en la
+  // prueba, no fingiendo que una prueba de conducta la cubre.
+  const f = filtroDeUsuario(userId);
+  const upd = db.prepare(`UPDATE ct_advances
+      SET status = 'APROBADO', approved_by = ?, approved_at = ?
+    WHERE id = ? AND status = 'SOLICITADO' AND ${f.sql}`)
+    .run(userId, fecha.ahora(), a.id, ...f.params);
+  if (!upd.changes) {
+    return { ok: false, error: "NO_DISPONIBLE",
+      detail: "Ese anticipo dejó de estar en SOLICITADO mientras se aprobaba." };
+  }
+
+  return { ok: true, id: a.id, advance_code: a.advance_code, status: "APROBADO",
+    approved_at: fecha.ahora(), note: String(note ?? "").trim() || null };
+}
+
+/**
+ * Registrar el desembolso. Es lo que arranca el reloj de la antigüedad: sin
+ * esta fecha el aviso de 30 y 60 días no tiene desde cuándo contar.
+ */
+function desembolsarAnticipo({ advanceId, disbursedAt = null, userId = null } = {}) {
+  // La fila se lee ACÁ y no con `advanceBalance`: ése devuelve el SALDO
+  // —valor, legalizado, pendiente— y NO el estado ni el autor, que es lo que
+  // esta función necesita. Lo supuse y las cuatro llamadas devolvieron
+  // «TRANSICION_INVALIDA desde undefined», que es el intérprete diciendo que
+  // adiviné una forma en vez de leerla.
+  const fl = filtroDeUsuario(userId);
+  const a = db.prepare(`SELECT id, advance_code, status, created_by, currency,
+        advance_value FROM ct_advances WHERE id = ? AND ${fl.sql}`)
+    .get(advanceId, ...fl.params);
+  if (!a) return { ok: false, error: "ANTICIPO_NO_EXISTE" };
+
+  const paso = pasoDeAnticipo(a.status, "DESEMBOLSADO");
+  if (!paso.ok) return paso;
+
+  // La fecha del desembolso es un DÍA de la operación, no un instante del
+  // reloj del servidor: el servidor corre en UTC y la operación en UTC−5, y de
+  // esta fecha sale la antigüedad que decide si un anticipo está vencido.
+  const dia = fecha.leerDia(disbursedAt ?? fecha.hoy(), { campo: "disbursed_at" });
+  if (!dia.ok) return { ok: false, error: dia.error, detail: dia.detail };
+  if (dia.dia > fecha.hoy()) {
+    return { ok: false, error: "FECHA_FUTURA",
+      detail: `El desembolso está fechado ${dia.dia} y hoy es ${fecha.hoy()}: ` +
+              `una plata que todavía no salió no empieza a envejecer.` };
+  }
+
+  const f = filtroDeUsuario(userId);
+  const upd = db.prepare(`UPDATE ct_advances
+      SET status = 'DESEMBOLSADO', disbursed_at = ?
+    WHERE id = ? AND status = 'APROBADO' AND ${f.sql}`)
+    .run(dia.dia, a.id, ...f.params);
+  if (!upd.changes) {
+    return { ok: false, error: "NO_DISPONIBLE",
+      detail: "Ese anticipo dejó de estar en APROBADO mientras se desembolsaba." };
+  }
+
+  return { ok: true, id: a.id, advance_code: a.advance_code,
+    status: "DESEMBOLSADO", disbursed_at: dia.dia,
+    aviso: "Desde hoy cuenta la antigüedad: a los 30 y a los 60 días sin " +
+           "legalizar, el consolidado por transportadora lo reporta vencido." };
 }
 
 function advanceBalance(advanceId, userId = null) {
@@ -1611,6 +1770,7 @@ function markRndcResult({ queueId, success, radicationNo, errorCode, errorMessag
 // mide menos de lo que parece, y el que cuenta mal es peor que el que falta.
 
 module.exports = {
+  aprobarAnticipo, desembolsarAnticipo, ESTADOS_DE_ANTICIPO,
   ESTADOS_TERMINALES,
   TRANSITIONS, STATE_STAMP, ISSUE_TYPES, ALERT_TYPES, EVENT_SOURCES,
   ADVANCE_CONCEPTS, MAX_LOADING_HOURS, TRANSIENT_ERRORS, RNDC_DOCUMENTS, CARGO_MEASURES,

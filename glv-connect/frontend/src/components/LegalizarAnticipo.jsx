@@ -173,6 +173,9 @@ function Legalizaciones({ anticipo, onHecho }) {
 
 export default function LegalizarAnticipo({ anticipos = [], onCambio }) {
   const [abierto, setAbierto] = useState(null);
+  // GOS-294 · Aprobar y desembolsar se hacen desde esta misma lista, así que el
+  // enganche de acciones vive acá y no solo en el panel de legalizaciones.
+  const { obrando, correr, Aviso } = useAccion({ onHecho: onCambio });
 
   if (anticipos.length === 0) {
     return <Empty title="Sin anticipos de flete"
@@ -181,11 +184,30 @@ export default function LegalizarAnticipo({ anticipos = [], onCambio }) {
 
   return (
     <div>
-      <Table head={["Anticipo", "Transportadora", "Concepto", "Entregado",
+      {/* ─── GOS-294 · EL ESTADO Y LOS DOS PASOS QUE FALTABAN ──────────────
+          Medido: no había UN SOLO `UPDATE ct_advances` en el código. El
+          anticipo nacía SOLICITADO y se quedaba ahí, y como `disbursed_at`
+          nunca se escribía, el aviso de 30 y 60 días del consolidado por
+          transportadora NO PODÍA dispararse nunca.
+
+          La columna de estado va PRIMERO que el botón: legalizar un anticipo
+          que todavía no se desembolsó es legalizar plata que no ha salido. */}
+      <Table head={["Anticipo", "Estado", "Transportadora", "Concepto", "Entregado",
                     "Legalizado", "Pendiente", ""]}>
         {anticipos.map(a => (
           <tr key={a.id}>
             <td><Chip mono>{a.advance_code}</Chip></td>
+            <td>
+              <Chip tone={a.status === "DESEMBOLSADO" ? "ok"
+                        : a.status === "APROBADO" ? "warn" : "neutral"}>
+                {String(a.status || "—").toLowerCase()}
+              </Chip>
+              {a.disbursed_at && (
+                <div style={{ fontSize: 11, color: "var(--muted)" }}>
+                  desde {String(a.disbursed_at).slice(0, 10)}
+                </div>
+              )}
+            </td>
             <td>{a.carrier_name}</td>
             <td style={{ fontSize: 12 }}>{a.concept}</td>
             <td>{fmtMoneda(a.advance_value)}</td>
@@ -195,8 +217,27 @@ export default function LegalizarAnticipo({ anticipos = [], onCambio }) {
                 ? <Chip tone="ok">legalizado</Chip>
                 : <Chip tone="warn">{fmtMoneda(a.pending)}</Chip>}
             </td>
-            <td>
+            <td style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              {a.status === "SOLICITADO" && (
+                <Btn onClick={() => correr(() => apiFetch(
+                  `/control-tower/advances/${a.id}/approve`, { method: "POST", body: {} }),
+                  "Anticipo aprobado.")} disabled={obrando}>
+                  Aprobar
+                </Btn>
+              )}
+              {a.status === "APROBADO" && (
+                <Btn variant="primary" onClick={() => correr(() => apiFetch(
+                  `/control-tower/advances/${a.id}/disburse`, { method: "POST", body: {} }),
+                  "Desembolso registrado. Desde hoy cuenta la antigüedad.")}
+                  disabled={obrando}>
+                  Registrar desembolso
+                </Btn>
+              )}
               <Btn variant={abierto === a.id ? "default" : "primary"}
+                disabled={a.status !== "DESEMBOLSADO"}
+                title={a.status !== "DESEMBOLSADO"
+                  ? "Primero se registra el desembolso: no se legaliza plata que no ha salido"
+                  : undefined}
                 onClick={() => setAbierto(abierto === a.id ? null : a.id)}>
                 {abierto === a.id ? "Cerrar" : "Legalizar"}
               </Btn>
@@ -204,6 +245,7 @@ export default function LegalizarAnticipo({ anticipos = [], onCambio }) {
           </tr>
         ))}
       </Table>
+      <Aviso />
 
       {abierto && (
         <div style={{ marginTop: 12 }}>

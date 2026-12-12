@@ -7029,6 +7029,67 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-294 · El anticipo de flete no se podía aprobar ni desembolsar
+
+Medido antes de escribir una línea: **cero `UPDATE ct_advances` en todo el código.** El anticipo
+nacía con `status: 'SOLICITADO'` y nada volvía a tocarlo nunca. Las columnas `approved_by`,
+`approved_at` y `disbursed_at` existen desde el principio y **ninguna consulta las escribía**.
+
+### Las tres consecuencias
+
+1. Un anticipo de flete **no se podía aprobar ni desembolsar**: quedaba solicitado para siempre.
+2. `advancesByCarrier` cuenta la antigüedad desde `disbursed_at`, y esa fecha era siempre nula:
+   **el aviso de 30 y 60 días no se disparaba jamás.** Un aviso que no puede dispararse es peor
+   que no tenerlo, porque alguien cree que algo se está vigilando — ya pasó dos veces acá.
+3. GLV le entrega plata al transportador y el sistema registraba solo la **solicitud**, no la
+   salida.
+
+Medido después del arreglo: un anticipo de 1.800.000 desembolsado hace 70 días y sin legalizar
+aparece como **vencido a más de 60 días**, donde antes el consolidado reportaba cero por mucho
+que se debiera. Y uno de hoy **no** sale como vencido, que es la otra mitad: un aviso que salta
+siempre se aprende a ignorar.
+
+**El ciclo no lo inventé:** lo declara el propio esquema —`requested_at`, `approved_by`,
+`approved_at`, `disbursed_at`, `settled_value`—. Lo que no se toca es el tope de quién aprueba
+cuánto, que ya vive en el módulo de autoridad.
+
+Dos reglas que sí van con esto y no son invento: **quien pidió el anticipo no lo aprueba** —es
+plata que sale, y una sola persona pidiendo y aprobando es la combinación que la separación de
+funciones existe para impedir— y **el desembolso no acepta fecha futura**, porque una plata que
+no ha salido no empieza a envejecer. En la pantalla, legalizar queda **deshabilitado** hasta que
+haya desembolso: no se legaliza plata que no ha salido.
+
+### Lo que no se pudo medir por conducta, y se dice
+
+El filtro de empresa dentro de los dos UPDATE es **inmedible por conducta**: lo saboteé y la
+prueba siguió verde, porque la lectura de arriba ya responde «no existe» antes de llegar a la
+escritura. Es defensa en profundidad, igual que en GOS-282, y queda medido **por forma** —con
+sabotaje que lo confirma— en vez de fingir que una prueba de conducta lo cubre.
+
+### Lo que las detectoras cazaron, y mis dos defectos
+
+**La deuda de alcance heredada creció** por `legalizacionesDe`, que decía «el filtro va por el
+anticipo, que ya vino acotado». Eso es el vecindario otra vez, y lo que lista son los soportes de
+plata entregada a un transportador. Ahora el filtro va escrito dentro, unido al padre.
+
+**Adiviné dos formas en vez de leerlas**, y cada una costó una corrida: `advanceBalance` devuelve
+el **saldo** y no el estado ni el autor —las cuatro llamadas respondieron «TRANSICION_INVALIDA
+desde undefined»—, y el consolidado devuelve la transportadora en `carrier`, no en
+`carrier_name`, así que dos pruebas fallaron con los datos **correctos** delante. Es la octava y
+la novena vez en esta sesión.
+
+**Y un filtro sin calificar**: `users` también tiene `organization_id`, así que la consulta
+nueva respondió «ambiguous column name» — en tiempo de consulta, no al preparar, así que solo se
+vio al correr el suite completo.
+
+### Lo que queda nombrado
+
+Los anticipos de flete **siguen sin llegar al libro**, igual que estaban los del cliente antes de
+GOS-292: son los mismos dos momentos —desembolsar es plata que sale, legalizar la cruza contra el
+costo del flete— y es el siguiente paso natural.
+
+**4.334 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
 ## GOS-293 · Tres cifras en blanco donde el servidor sí había calculado
 
 Primero el estado de los frentes, verificado y no recordado: **los endpoints sin pantalla quedan

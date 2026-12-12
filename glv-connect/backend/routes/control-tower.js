@@ -382,6 +382,30 @@ router.get("/dispatches/:id(\\d+)/route-plan", requirePerm(M, "VER"), guard((req
 //
 // Legalizar pide CREAR y consultar pide VER. El saldo lo recalcula el servicio:
 // no viaja en el cuerpo.
+// ─── GOS-294 · Aprobar y desembolsar un anticipo de flete ───────────────────
+//
+// Las dos escrituras que faltaban: medido, no había UN SOLO `UPDATE ct_advances`
+// en el código, así que un anticipo nacía SOLICITADO y se quedaba ahí. Y como
+// `disbursed_at` nunca se escribía, el aviso de 30 y 60 días del consolidado por
+// transportadora no podía dispararse nunca.
+//
+// Aprobar exige APROBAR y no CREAR: es plata que sale, no un registro más.
+router.post("/advances/:id(\\d+)/approve", requirePerm(M, "APROBAR"), guard((req, res) => {
+  const r = ct.aprobarAnticipo({ advanceId: Number(req.params.id),
+    note: req.body?.note, userId: req.user?.id });
+  if (r.ok) audit(req, "CT_ANTICIPO_APROBADO", "ct_advances", r.id,
+                  { codigo: r.advance_code });
+  send(res, r);
+}));
+
+router.post("/advances/:id(\\d+)/disburse", requirePerm(M, "APROBAR"), guard((req, res) => {
+  const r = ct.desembolsarAnticipo({ advanceId: Number(req.params.id),
+    disbursedAt: req.body?.disbursed_at || null, userId: req.user?.id });
+  if (r.ok) audit(req, "CT_ANTICIPO_DESEMBOLSADO", "ct_advances", r.id,
+                  { codigo: r.advance_code, fecha: r.disbursed_at });
+  send(res, r);
+}));
+
 router.get("/advances/:id/settlements", requirePerm(M, "VER"), guard((req, res) => {
   const r = ct.legalizacionesDe(Number(req.params.id), req.user.id);
   if (!r) return res.status(404).json({ ok: false, error: "ANTICIPO_NO_EXISTE" });
