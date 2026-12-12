@@ -7029,6 +7029,64 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-286 · El costo que valora cada salida de inventario sumaba dos monedas
+
+`currentUnitCost` llevaba escrito en un comentario: «`inventory_movements` no tiene columna de
+moneda». **La tiene desde GOS-103.** El comentario se quedó, y mientras tanto la función sumaba
+todos los movimientos de la bodega con el motor de dinero fijado en «USD».
+
+Y una bodega **sí puede tener dos monedas**: declarar su moneda se puede repetir, así que una
+que valoraba en dólares y pasó a pesos tiene movimientos de las dos. El promedio los sumaba en
+el mismo renglón.
+
+Esto no se queda en una pantalla: el número que sale de ahí es el `unit_cost` con el que se
+valora **cada salida** de inventario, y entra como dato en el movimiento siguiente, así que se
+arrastra hacia adelante. Medido con una bodega que pasó de USD a COP: el promedio daba
+**2005** —diez dólares a 10 sumados con diez sacos a 4.000— cuando el costo en pesos es 4.000.
+
+`/stock` ya separaba por moneda desde GOS-103. **La regla estaba escrita dos veces y se
+arregló una sola**, que es el defecto más repetido de este repositorio.
+
+Ahora se promedia solo la moneda en la que esa bodega valora hoy; los movimientos de otra
+quedan fuera **y se cuentan en la bitácora**, junto con la moneda usada y si el costo salió del
+estándar. Un costo calculado excluyendo movimientos en silencio es el mismo defecto en otra
+forma: después nadie puede explicar de dónde salió la cifra.
+
+Los movimientos **sin** moneda —anteriores a la columna— entran solo cuando la bodega tampoco
+tiene moneda declarada, que es el caso puramente viejo. Si la bodega ya declaró, atribuirles esa
+moneda sería adivinar, y el costo adivinado entra como dato en la siguiente salida.
+
+### Un cambio que NO cambia nada, y se dice
+
+Pasar la moneda real al motor de dinero en vez del «USD» fijo **no mueve ningún número hoy**.
+Lo saboteé y las cuatro pruebas siguieron verdes; el motivo, medido: COP, USD y BRL están
+registradas con **exponente 2**, así que `roundAggregate` se comporta igual con las tres. Se
+deja porque pasar la moneda real es lo correcto y porque el día que se registre una moneda sin
+centavos —yen, peso chileno— redondear con la convención del dólar le dejaría decimales que no
+usa. Queda anotado en el código como lo que es: no un defecto corregido.
+
+### Falsos positivos del barrido, para que no se vuelvan a revisar
+
+De las trece sumas de dinero del sistema: el **saldo del fondo de caja menor** parecía mezclar
+monedas y **no lo hace** —hay una sola escritura a `cj_documents`, valida la moneda contra el
+fondo, y la del fondo no se puede cambiar—. El resto ya estaban resueltas en GOS-65 y GOS-103.
+
+### Mis defectos del ciclo
+
+**Dos esquemas escritos de memoria en el mismo archivo de prueba:** `audit_log.entity_type`
+—la columna se llama `entity`— y después la tabla entera, porque `event()` de procurement
+escribe en `entity_events` con `details_json`, no en `audit_log`. Dos corridas perdidas. Es la
+quinta y la sexta vez en esta sesión que adivino un esquema en vez de leerlo, y leerlo cuesta
+una consulta.
+
+**Y la nota desactualizada de `/stock`**, que decía «el movimiento no la guarda» **tres líneas
+encima de la consulta que lee `currency`**. Es la octava nota de este repositorio que describía
+como pendiente algo ya cerrado, y se equivocan siempre en la misma dirección: hacen creer que
+falta una guarda que sí está, o que no hay un dato que sí hay — y entonces el código se escribe
+sin usarlo, que es exactamente lo que pasó acá.
+
+**4.281 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
 ## GOS-285 · El libro sumaba pesos con dólares, y decía que cuadraba
 
 `balanceDePrueba` sumaba `SUM(l.debit_minor)` agrupando **solo por cuenta**, y el comprobante

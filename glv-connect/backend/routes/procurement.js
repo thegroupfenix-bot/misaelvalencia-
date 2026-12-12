@@ -106,7 +106,8 @@ function reclasificarInsumo(req, res, p) {
       code: "STOCK_INSUFICIENTE", disponible });
   }
 
-  const costo = currentUnitCost(p.itemId, p.warehouseId, p.empresa);
+  const kardex = currentUnitCost(p.itemId, p.warehouseId, p.empresa);
+  const costo = kardex.costo;
   const monedaOrigen = db.prepare(
     "SELECT currency FROM warehouses WHERE id = ? AND organization_id = ?")
     .get(p.warehouseId, p.empresa)?.currency ?? null;
@@ -128,7 +129,12 @@ function reclasificarInsumo(req, res, p) {
   event("inventory_movement", ids.sale, "reclassification", req.user.id,
     { from: { item_id: p.itemId, warehouse_id: p.warehouseId },
       to: { item_id: p.haciaItem, warehouse_id: p.haciaBodega },
-      quantity: p.cantidad, unit_cost: costo });
+      quantity: p.cantidad, unit_cost: costo,
+      // GOS-286 · Con qué se calculó el costo, en la bitácora de la
+      // reclasificación igual que en la del movimiento.
+      costo_moneda: kardex.moneda,
+      movimientos_de_otra_moneda_excluidos: kardex.excluidos,
+      costo_desde_estandar: kardex.desde_costo_estandar });
   return res.status(201).json({ adjustment_cause: p.causa, total_sin_cambio: true,
     unit_cost: costo,
     out: db.prepare("SELECT * FROM inventory_movements WHERE id=? AND organization_id=?")
@@ -175,37 +181,107 @@ function availableStock(itemId, warehouseId, organizationId) {
 //
 // Ahora los productos se suman a escala 6 —exacto— y se redondea una sola vez
 // antes de dividir. La cantidad se suma aparte porque son UNIDADES, no dinero.
+// ─── GOS-286 · EL COSTO PROMEDIO ES DE UNA MONEDA ───────────────────────────
+//
+// EL DEFECTO, Y CÓMO SE ESCONDIÓ
+//
+// Acá decía, en un comentario: «`inventory_movements` no tiene columna de
+// moneda». **La tiene desde GOS-103**, y el comentario se quedó. Mientras
+// tanto la función sumaba TODOS los movimientos de la bodega con el motor de
+// dinero fijado en «USD», pasara lo que pasara.
+//
+// Y una bodega SÍ puede tener dos monedas: declarar su moneda se puede repetir
+// —`UPDATE warehouses SET currency = ?`—, así que una bodega que valoraba en
+// dólares y pasó a pesos tiene movimientos de las dos. El promedio los sumaba
+// en el mismo renglón.
+//
+// Esto no se queda en una pantalla: el número que sale de acá es el `unit_cost`
+// con el que se valora CADA SALIDA de inventario, y entra como dato en el
+// siguiente movimiento. Un costo en dólares usado para valorar una salida en
+// pesos se arrastra hacia adelante.
+//
+// `/stock` ya separaba por moneda desde GOS-103. O sea: la regla estaba
+// escrita dos veces y se arregló una sola, que es el defecto que más veces ha
+// aparecido en este repositorio.
+//
+// LO QUE SE HACE, Y LO QUE NO
+//
+// Se promedia SOLO la moneda en la que esa bodega valora hoy. Los movimientos
+// de otra moneda quedan FUERA y se cuentan, porque un costo en dólares no se
+// vuelve pesos porque alguien cambie la declaración de la bodega —es la misma
+// decisión de GOS-103 con la valorización—.
+//
+// Los movimientos SIN moneda son los anteriores a que existiera la columna.
+// Entran solo cuando la bodega tampoco tiene moneda declarada, que es el caso
+// puramente viejo. Si la bodega ya declaró moneda, atribuirles esa moneda
+// sería adivinar, así que se excluyen y se cuentan.
+//
+// La cantidad se suma aparte porque son UNIDADES, no dinero.
 function currentUnitCost(itemId, warehouseId, organizationId) {
   const ENTRADA = ["receipt", "transfer_in", "adjustment_in"];
   const SALIDA  = ["issue", "transfer_out", "adjustment_out"];
+
+  // La moneda en que esta bodega valora. El filtro de empresa va EN la
+  // consulta, al lado de la fila que trae.
+  const moneda = db.prepare(
+    "SELECT currency FROM warehouses WHERE id = ? AND organization_id = ?")
+    .get(warehouseId, organizationId)?.currency ?? null;
+  const objetivo = moneda ? String(moneda).toUpperCase() : null;
+
   const movs = db.prepare(
-    `SELECT movement_type, quantity, unit_cost FROM inventory_movements
+    `SELECT movement_type, quantity, unit_cost, currency FROM inventory_movements
       WHERE item_id=? AND warehouse_id=? AND organization_id=?`)
     .all(itemId, warehouseId, organizationId);
 
   const valores = [];
-  let cantidad = 0;
+  let cantidad = 0, excluidos = 0;
   for (const m of movs) {
     const signo = ENTRADA.includes(m.movement_type) ? 1
                 : SALIDA.includes(m.movement_type) ? -1 : 0;
     if (!signo) continue;
+
+    const suya = m.currency ? String(m.currency).toUpperCase() : null;
+    // Cuenta si es de la moneda de la bodega, o si no hay moneda en ninguno de
+    // los dos lados (el caso viejo entero).
+    const cuenta = objetivo ? suya === objetivo : suya === null;
+    if (!cuenta) { excluidos += 1; continue; }
+
     valores.push(signo * Number(m.quantity ?? 0) * Number(m.unit_cost ?? 0));
     cantidad += signo * Number(m.quantity ?? 0);
   }
+
+  // El motor de dinero trabaja en LA moneda de la bodega y no en un «USD» fijo.
+  //
+  // PERO ESTO NO CAMBIA NINGÚN NÚMERO HOY, Y SE DICE: saboteé la línea —dejarla
+  // en «USD» fijo— y las cuatro pruebas siguieron verdes. El motivo, medido:
+  // COP, USD y BRL están registradas con exponente 2, así que `roundAggregate`
+  // se comporta igual con las tres y el resultado es indistinguible.
+  //
+  // Se deja igual porque pasar la moneda real es lo correcto y porque el día
+  // que se registre una moneda sin centavos —yen, peso chileno— redondear con
+  // la convención del dólar le dejaría decimales que esa moneda no usa. Lo que
+  // NO se hace es presentarlo como un defecto corregido: el defecto corregido
+  // es el de arriba, que sí se mide.
+  const unidad = objetivo || "USD";
   const balance = {
-    // `inventory_movements` no tiene columna de moneda; ver la nota de
-    // `/stock`. Dos decimales, y queda anotado como deuda.
     value: M.roundAggregate(
-      M.toDecimal(M.sumRates(valores, "USD", ESCALA_PRODUCTO)), "USD"),
+      M.toDecimal(M.sumRates(valores, unidad, ESCALA_PRODUCTO)), unidad),
     quantity: cantidad,
   };
 
-  if (Number(balance.quantity) > 0 && Number(balance.value) >= 0) return Number(balance.value) / Number(balance.quantity);
-  const item = db.prepare(
-    "SELECT standard_cost FROM inventory_items WHERE id=? AND organization_id=?")
-    .get(itemId, organizationId);
-  return Math.max(0, Number(item?.standard_cost) || 0);
+  const costo = (Number(balance.quantity) > 0 && Number(balance.value) >= 0)
+    ? Number(balance.value) / Number(balance.quantity)
+    : Math.max(0, Number(db.prepare(
+        "SELECT standard_cost FROM inventory_items WHERE id=? AND organization_id=?")
+        .get(itemId, organizationId)?.standard_cost) || 0);
+
+  // Se devuelve el número Y con qué se calculó: quien escriba el movimiento
+  // deja constancia de cuántos quedaron fuera. Un costo con movimientos
+  // excluidos en silencio es el mismo defecto en otra forma.
+  return { costo, moneda: objetivo, excluidos,
+           desde_costo_estandar: !(Number(balance.quantity) > 0 && Number(balance.value) >= 0) };
 }
+
 // GOS-24 · El eje aditivo, con los niveles conservados como puerta heredada.
 //
 // Compras e inventario decidian solo por ROLE_LEVEL, asi que conceder la
@@ -762,7 +838,10 @@ router.post("/movements", editarInv, (req, res) => {
   const requestedCost = numMV.vals.unit_cost ?? 0;
   if (receiving && (!Number.isFinite(requestedCost) || requestedCost < 0)) return res.status(400).json({ error: "El costo unitario de ingreso es inválido." });
   // Salidas toman el costo vigente del kardex. El cliente no puede alterar la valoración.
-  const appliedCost = reducing ? currentUnitCost(item_id, warehouse_id, empresa) : (receiving ? requestedCost : 0);
+  // GOS-286 · El kardex devuelve el costo Y con qué se calculó: en qué moneda y
+  // cuántos movimientos quedaron fuera por ser de otra.
+  const kardex = reducing ? currentUnitCost(item_id, warehouse_id, empresa) : null;
+  const appliedCost = reducing ? kardex.costo : (receiving ? requestedCost : 0);
   // GOS-103 · La moneda del movimiento la pone la BODEGA y no el cliente: el
   // costo de un movimiento está en la moneda en que esa bodega valora su
   // inventario, y dejar que lo mande quien captura permitiría meter pesos y
@@ -798,7 +877,14 @@ router.post("/movements", editarInv, (req, res) => {
 
   const result = db.prepare(`INSERT INTO inventory_movements (item_id,warehouse_id,location_id,movement_type,quantity,unit_cost,currency,operation_id,notes,adjustment_cause,created_by,organization_id)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(item_id, warehouse_id, ubicacion, movement_type, numMV.vals.quantity, appliedCost, monedaBodega, operation_id, notes, causaAjuste, req.user.id, empresa);
-  event("inventory_movement", result.lastInsertRowid, movement_type, req.user.id, { item_id, warehouse_id, quantity: numMV.vals.quantity });
+  // GOS-286 · Los movimientos que el kardex dejó fuera quedan EN LA BITÁCORA.
+  // Un costo calculado excluyendo movimientos en silencio es el mismo defecto
+  // en otra forma: después nadie puede explicar de dónde salió la cifra.
+  event("inventory_movement", result.lastInsertRowid, movement_type, req.user.id,
+        { item_id, warehouse_id, quantity: numMV.vals.quantity,
+          ...(kardex ? { costo_moneda: kardex.moneda,
+                         movimientos_de_otra_moneda_excluidos: kardex.excluidos,
+                         costo_desde_estandar: kardex.desde_costo_estandar } : {}) });
   res.status(201).json(db.prepare("SELECT * FROM inventory_movements WHERE id=? AND organization_id=?").get(result.lastInsertRowid, empresa));
 });
 router.get("/kardex", verInv, (req, res) => {
@@ -1047,19 +1133,18 @@ router.get("/stock", verInv, (req, res) => {
   //
   // LA MONEDA: `inventory_movements` NO TIENE COLUMNA DE MONEDA
   //
-  // Un `unit_cost` sin moneda, en un sistema que maneja COP, USD y BRL. La
-  // orden de compra sí la tiene, pero el movimiento no la guarda ni apunta a la
-  // orden de forma obligatoria, así que desde acá no se puede saber.
+  // GOS-286 · ESTE COMENTARIO ESTABA DESACTUALIZADO Y SE CORRIGIÓ.
   //
-  // Se calcula con dos decimales y SE DICE en la respuesta que el valor no
-  // está cualificado por moneda. Lo que NO se hace es inventar la moneda ni
-  // dejar un aviso de «hay dos monedas» que no podría detectarlas: un aviso
-  // que no puede dispararse es peor que ninguno, porque hace creer que algo se
-  // está comprobando.
+  // Decía que «el movimiento no la guarda», tres líneas encima de la consulta
+  // que LEE `currency`. La columna existe desde GOS-103 y esta función ya
+  // separa por moneda, con `SIN_MONEDA` para los movimientos anteriores a que
+  // la columna existiera.
   //
-  // Anotado en docs/COLA_DE_TRABAJO.md: una columna de dinero sin columna de
-  // moneda es un defecto de integridad financiera, y agregarla es una decisión
-  // sobre datos que ya existen.
+  // Lo dejo escrito en vez de solo borrarlo porque es la octava nota de este
+  // repositorio que describía como pendiente algo ya cerrado, y las notas
+  // desactualizadas se equivocan siempre en la misma dirección: hacen creer que
+  // falta una guarda que sí está, o —como la gemela de `currentUnitCost`— que
+  // no hay un dato que sí hay, y entonces el código se escribe sin usarlo.
   // El filtro se vuelve a pedir ACÁ, al lado de su consulta, aunque `f` ya
   // existe arriba: la detectora comprueba que el constructor esté CERCA, y
   // tiene razón en exigirlo. Un filtro declarado sesenta líneas más arriba se
