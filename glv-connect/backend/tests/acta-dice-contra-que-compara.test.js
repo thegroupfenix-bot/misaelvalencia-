@@ -77,8 +77,12 @@ test("la pantalla dice SIEMPRE contra qué se comparó", () => {
   const pantalla = sinComentarios(PANTALLA);
   assert.ok(pantalla.includes("comparado_contra"),
     "la tarjeta del acta no dice contra qué se comparó el faltante");
-  assert.ok(pantalla.includes("fuente_de_la_cantidad"),
-    "la tarjeta no dice de dónde salió la cantidad despachada");
+  // SE EXIGE LO PINTADO, no el nombre: el nombre queda también en la guarda
+  // `a.fuente_de_la_cantidad ? … : ""`, así que borrar el renglón que lo
+  // muestra dejaba la prueba verde. Lo comprobé saboteando.
+  assert.match(pantalla, /\$\{\s*a\.fuente_de_la_cantidad\s*\}/,
+    "la tarjeta no PINTA de dónde salió la cantidad despachada: el campo puede " +
+    "estar nombrado en la guarda y no mostrarse en ninguna parte");
 });
 
 test("la pantalla PINTA el aviso cuando se comparó contra el plan", () => {
@@ -116,11 +120,30 @@ test("las dos ramas de la etiqueta dicen cosas distintas", () => {
   assert.ok(asignacion,
     "la pantalla ya no arma una etiqueta para el origen de la cantidad: esta " +
     "prueba no está midiendo nada");
-  const ternario = asignacion[1].match(/\?\s*([\s\S]+?)\s*:\s*([\s\S]+)/);
-  assert.ok(ternario,
-    "la etiqueta ya no decide según el origen: esta prueba no mide nada");
-  const norm = t => t.replace(/\s+/g, " ").trim();
-  assert.notEqual(norm(ternario[1]), norm(ternario[2]),
-    `las dos ramas dicen lo mismo («${norm(ternario[1])}»), así que la tarjeta ` +
-    `no distingue una cantidad probada por remisión de una sacada del plan`);
+  // LAS DOS RAMAS SE COMPARAN POR LO QUE DICEN, no por su texto exacto.
+  //
+  // Mi primera versión partía el ternario con un patrón perezoso y la rama
+  // verdadera podía contener su propio `:` —dentro de una plantilla con otro
+  // ternario adentro—, así que las dos mitades salían distintas aunque dijeran
+  // lo mismo, y el sabotaje que las iguala no se ponía rojo.
+  //
+  // Lo que de verdad importa no es que los textos difieran: es que una hable
+  // del PLAN y la otra de la REMISIÓN. Eso es lo que la tarjeta tiene que
+  // distinguir, y se afirma directamente.
+  const corte = asignacion[1].indexOf("?");
+  assert.ok(corte > 0, "la etiqueta ya no decide nada: esta prueba no mide nada");
+  const cuerpo = asignacion[1].slice(corte + 1);
+  const ramas = cuerpo.split(/\n\s*:\s*/);
+  assert.equal(ramas.length, 2,
+    `no se pudieron separar las dos ramas de la etiqueta: esta prueba no está ` +
+    `midiendo nada`);
+  const [siPlan, siRemision] = ramas.map(t => t.replace(/\s+/g, " ").trim());
+  assert.match(siPlan, /plan/i,
+    `la rama del plan no dice «plan»: «${siPlan}». Sin esa palabra, quien lee ` +
+    `la tarjeta no sabe que la cantidad no está probada`);
+  assert.doesNotMatch(siPlan, /seg[úu]n remisi/i,
+    `la rama del plan afirma que hay remisión: «${siPlan}». Es el defecto ` +
+    `entero escrito con otro nombre`);
+  assert.match(siRemision, /remisi/i,
+    `la rama de la remisión no la nombra: «${siRemision}»`);
 });
