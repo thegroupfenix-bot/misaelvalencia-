@@ -7029,6 +7029,92 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-273 · Dos NULL no chocan, y eso rompía una garantía que yo mismo usé
+
+### Lo que vine a revisar
+
+Después de encontrar el mismo trinquete flojo dos ciclos seguidos, revisé
+**todos** los del repositorio buscando el mecanismo: `<=` con un tope que se
+desactualiza, o un aviso por consola en vez de una aserción.
+
+**Resultado honesto: no quedaba ninguno de esos dos.** El de DDL en rutas
+(GOS-271) y el de alcance heredado (GOS-272) eran los únicos. Los tres avisos
+por consola que quedan son informativos o se autodeclaran cuando no distinguen
+nada —el del reloj dice «los dos relojes coinciden en este instante»—, que es
+lo contrario de fingir protección.
+
+### Pero apareció algo peor, y es mío
+
+Un inventario **honestamente etiquetado** como «documenta, no falla» listaba 14
+claves `UNIQUE` con una columna nullable dentro. Y en SQLite **dos NULL no
+chocan dentro de un UNIQUE**: esa clave deja de proteger en cuanto una fila
+llega sin ese dato.
+
+Cuatro de las catorce son de los módulos contables que construí esta semana. Lo
+medí y es reproducible: metí **dos cuentas bancarias con la misma cuenta
+contable y empresa nula, y entraron las dos**.
+
+Eso rompe en silencio la garantía en la que me apoyé en **GOS-270**: «una cuenta
+contable pertenece a UNA sola cuenta bancaria» es de donde sale el lado del
+banco en el asiento del extracto. Con dos, el asiento iría contra una cuenta
+elegida al azar.
+
+**Cerrado con índices parciales** sobre el caso de empresa nula, en las cinco
+claves. No puse `NOT NULL` porque en SQLite eso exige **reconstruir la tabla**,
+y estas pueden tener datos en el servidor del dueño: el índice cierra el agujero
+sin tocar una fila y se puede revertir. Lo que no hice es dejarlo abierto porque
+el servicio «no debería» escribir nulo.
+
+### Y el inventario pasó a ser trinquete por nombre
+
+Estaba bien etiquetado, pero una clave nueva en riesgo entraba sin que nada
+avisara. Ahora es una **lista de nombres**: una clave nueva pone la prueba roja
+y hay que decidir —cerrarla o nombrarla con su motivo—. Por nombre y no por
+número, porque con un número cerrar una y abrir otra deja el total igual.
+
+### Una detectora que no tenía marca de exención
+
+La de arneses no aceptaba ninguna: un caso deliberado solo podía declararse
+**escondiéndose dentro de un `assert.throws`**. Eso empuja a disfrazar el caso
+en vez de nombrarlo. Le puse la misma marca con motivo que las demás, y mi
+prueba —que siembra sin empresa a propósito— la declara.
+
+**Y acoté la exención a una ventana, no al archivo.** Mi primera versión eximía
+el archivo entero en cuanto la marca aparecía en cualquier parte, que es la
+maniobra que ese archivo nombra en sus propios comentarios: «ampliar la ventana
+hasta que no moleste». Lo medí: con la ventana corta, una siembra sin marca en
+otra prueba **sigue cayendo**.
+
+### Medición
+
+| Sabotaje | Rojo |
+|---|---|
+| se quita el índice de la cuenta contable del banco | la puerta se abre |
+| se quita el del código de cuenta | la puerta se abre |
+| aparece una clave nueva en riesgo | el trinquete, nombrándola |
+| una siembra sin marca en otra prueba | la detectora de arneses |
+
+**4.214 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
+### Mis defectos del ciclo
+
+1. **Un `catch` silencioso en mi propia prueba.** Mi ayudante devolvía solo
+   `false` al fallar un INSERT, así que la aserción decía «esperaba true,
+   obtuvo false» **sin decir por qué**. Es el mismo silencio que esta sesión
+   viene cerrando en el código, cometido acá mismo. Al devolver el mensaje, la
+   causa apareció en la primera corrida: una columna obligatoria que no estaba
+   poniendo.
+2. **Un detector que no veía mi marca**, tercera vez en la sesión: la buscaba en
+   el código **ya despojado de comentarios**, y la marca es un comentario. Lo
+   corregí leyendo `codigoDe` —que blanquea los comentarios en vez de
+   borrarlos, así que la numeración de líneas coincide— en lugar de suponerlo.
+3. **Ensanché una exención y lo deshice.** La dejé por archivo entero para que
+   pasara, me di cuenta de que era la maniobra del sello de goma, y la volví a
+   acotar. La segunda siembra quedó a trece líneas de su marca y, en vez de
+   ampliar la ventana, le puse **su propia marca con su propio motivo**.
+
+---
+
 ## GOS-272 · El trinquete de alcance heredado llegó a cero, y uno no protegía nada
 
 ### Dos cosas distintas, y la segunda es la que importaba

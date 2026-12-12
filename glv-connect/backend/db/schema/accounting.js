@@ -216,4 +216,33 @@ module.exports = function accountingSchema(db) {
        ON acc_vouchers(organization_id, source_kind, source_id)
      WHERE source_kind IS NOT NULL AND source_id IS NOT NULL
        AND reverses_id IS NULL AND status <> 'ANULADO'`);
+
+  // ─── GOS-273 · EL AGUJERO DE «NULL NO ES IGUAL A NULL» ────────────────────
+  //
+  // EN SQLITE, DOS NULL NO CHOCAN DENTRO DE UN UNIQUE. Así que
+  // `UNIQUE(organization_id, ...)` con la empresa NULLABLE no protege nada en
+  // cuanto una fila llega sin empresa: dos filas con la misma clave y empresa
+  // nula entran las dos.
+  //
+  // Lo medí y es reproducible: metí dos cuentas bancarias con la MISMA cuenta
+  // contable y empresa nula, y entraron las dos. Eso rompe en silencio la
+  // garantía en la que me apoyé en GOS-270 —«una cuenta contable pertenece a
+  // UNA sola cuenta bancaria», de donde sale el lado del banco en el asiento
+  // del extracto—. Con dos, el asiento iría contra una cuenta elegida al azar.
+  //
+  // El servicio nunca escribe NULL: `alcance()` exige empresa. Pero «nunca
+  // debería pasar» es exactamente de lo que trata esta sesión.
+  //
+  // POR QUÉ UN ÍNDICE PARCIAL Y NO `NOT NULL`
+  //
+  // Poner NOT NULL en SQLite exige RECONSTRUIR la tabla, y estas pueden tener
+  // datos en el servidor del dueño. El índice parcial cierra el agujero sin
+  // tocar una fila y se puede revertir. Lo que NO hago es dejarlo abierto
+  // porque el servicio «no debería» escribir NULL.
+  for (const sql of [
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_acc_acc_sin_empresa
+       ON acc_accounts(code) WHERE organization_id IS NULL`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_acc_per_sin_empresa
+       ON acc_periods(year, month) WHERE organization_id IS NULL`,
+  ]) (db.safeIndex || ((s) => db.exec(s)))(sql);
 };

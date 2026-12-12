@@ -169,7 +169,13 @@ function dentroDeUnaExpresionRegular(codigo, indice) {
 function siembrasSinEmpresa() {
   const fugas = [];
   for (const f of fs.readdirSync(PRUEBAS).filter(x => x.endsWith(".test.js"))) {
-    const codigo = codigoDe(fs.readFileSync(path.join(PRUEBAS, f), "utf8"));
+    // GOS-273 · La FUENTE con comentarios, además del código despojado: la
+    // marca de exención se escribe en un comentario, y la primera versión de
+    // este arreglo la buscaba en `codigo` —que ya no los tiene—, así que las
+    // cuatro siembras seguían marcadas. Tercera vez en la sesión que un
+    // detector y un comentario se desencuentran.
+    const fuenteCruda = fs.readFileSync(path.join(PRUEBAS, f), "utf8");
+    const codigo = codigoDe(fuenteCruda);
     const re = /INSERT\s+(?:OR\s+\w+\s+)?INTO\s+([A-Za-z_][\w]*)/gi;
     let m;
     while ((m = re.exec(codigo))) {
@@ -181,6 +187,36 @@ function siembrasSinEmpresa() {
 
       const nl = codigo.slice(0, m.index).split("\n").length - 1;
       if (ponenLaEmpresa(codigo, m.index)) continue;
+
+      // ─── GOS-273 · LA MARCA DE EXENCIÓN, QUE ESTA DETECTORA NO TENÍA ──────
+      //
+      // Las otras detectoras de este repositorio aceptan
+      // `SIEMBRA SIN EMPRESA A PROPOSITO:` —con su motivo escrito— y esta no
+      // tenía ninguna. Consecuencia: un caso deliberado solo podía declararse
+      // ESCONDIÉNDOSE dentro de un `assert.throws`, que es la exención que sí
+      // existía. Eso empuja a disfrazar el caso en vez de nombrarlo.
+      //
+      // El caso que lo pidió: la prueba de GOS-273 siembra a propósito dos
+      // filas SIN empresa para demostrar que el índice parcial las rechaza —en
+      // SQLite dos NULL no chocan dentro de un UNIQUE—. La primera tiene que
+      // ENTRAR, así que no puede ir dentro de un `assert.throws`.
+      //
+      // Exige motivo, como las demás: una exención sin explicación es la que
+      // nadie revisa.
+      // VENTANA, NO ARCHIVO ENTERO. La primera versión de esto eximía el
+      // archivo completo en cuanto aparecía la marca en cualquier parte, y eso
+      // es exactamente la maniobra que este archivo nombra arriba: ampliar la
+      // ventana hasta que no moleste. Con el archivo entero exento, una
+      // siembra descuidada en la prueba de al lado pasaría escondida detrás de
+      // una exención que no la nombraba.
+      //
+      // `codigoDe` BLANQUEA los comentarios en lugar de borrarlos, así que la
+      // numeración de líneas coincide con la de la fuente cruda y la ventana se
+      // puede acotar: doce líneas arriba, dos abajo. Lo comprobé leyendo
+      // `codigoDe`, no suponiéndolo.
+      const marcada = /SIEMBRA SIN EMPRESA A PROPOSITO:\s*\S+/.test(
+        fuenteCruda.split("\n").slice(Math.max(0, nl - 12), nl + 2).join("\n"));
+      if (marcada) continue;
 
       // ─── UNA BASE QUE NO ES LA DEL SISTEMA NO ES UNA SIEMBRA ──────────────
       //

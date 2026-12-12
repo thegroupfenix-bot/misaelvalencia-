@@ -100,12 +100,115 @@ test("las columnas nullable dentro de una clave UNIQUE quedan inventariadas", ()
     }
   }
 
-  // Se afirma que el inventario se puede construir, no que esté vacío.
-  assert.ok(Array.isArray(enRiesgo));
-  if (enRiesgo.length) {
-    console.error(`[riesgo NULL-en-UNIQUE] ${enRiesgo.length} clave(s):\n  ` +
-                  enRiesgo.join("\n  "));
-  }
+  // ─── GOS-273 · EL INVENTARIO PASA A SER UN TRINQUETE POR NOMBRE ─────────
+  //
+  // Antes afirmaba `Array.isArray(enRiesgo)` —o sea, nada— y escribía la lista
+  // por consola. Eso está honestamente etiquetado como «documenta, no falla»,
+  // y es mejor que fingir protección. Pero una clave nueva en riesgo entraba
+  // sin que nada avisara, y nadie lee una línea de consola entre más de cuatro
+  // mil pruebas: es lo que dejó la deuda de DDL en rutas desactualizada seis
+  // ciclos (GOS-271) y la de alcance heredado otros tantos (GOS-272).
+  //
+  // Ahora es una LISTA DE NOMBRES. Una clave nueva en riesgo pone la prueba
+  // roja y hay que decidir: cerrarla con un índice parcial —como las cinco
+  // contables de este ciclo— o agregarla a la lista con su motivo.
+  //
+  // Por qué lista y no número: con un número, cerrar una y abrir otra deja el
+  // total igual y el cambio pasa inadvertido. Es la disciplina del resto de
+  // los trinquetes de este repositorio.
+  const CONOCIDAS = [
+    // Cerradas con índice parcial en GOS-273: la empresa nunca es nula en la
+    // práctica, pero «nunca debería» no es una garantía. El índice cierra el
+    // caso de empresa nula sin reconstruir la tabla.
+    "acc_accounts: organization_id",
+    "acc_periods: organization_id",
+    "acc_bank_accounts: organization_id",
+    "acc_bank_statements: organization_id",
+    // Un borrador de factura electrónica no tiene prefijo ni consecutivo
+    // todavía: esa es la razón de que sean nulables, y la unicidad que importa
+    // —dos documentos NUMERADOS con el mismo consecutivo— sí queda protegida
+    // porque al numerar se llenan los dos.
+    "fe_documents: prefix, consecutive",
+    // Las demás son catálogos y enlaces donde el nulo significa «no aplica» y
+    // no hay una segunda fila legítima que pueda chocar. Quedan nombradas para
+    // que se revisen cuando le toque el turno a su módulo.
+    "client_op_profiles: client_id",
+    "mg_training_attendance: document_id",
+    "agro_price_index: product_id",
+    "vet_authorities: acronym",
+    "destination_cert_requirements: species",
+    "plant_registrations: destination_country",
+    "prof_credentials: number",
+    "pr_operation_dedications: user_id",
+  ];
+
+  const nuevas = enRiesgo.filter(x => !CONOCIDAS.includes(x));
+  assert.deepEqual(nuevas, [],
+    `hay clave(s) UNIQUE con una columna nullable que no estaban inventariadas:\n  ` +
+    `${nuevas.join("\n  ")}\n\n` +
+    `En SQLite dos NULL no chocan dentro de un UNIQUE, así que esa clave deja ` +
+    `de proteger en cuanto una fila llegue sin ese dato. Ciérrela con un ` +
+    `índice parcial (WHERE <col> IS NULL) o agréguela a CONOCIDAS con su ` +
+    `motivo escrito.`);
+
+  // Y la otra dirección: si una se cierra, hay que quitarla de la lista, o la
+  // lista deja de decir la verdad.
+  const yaNoAplican = CONOCIDAS.filter(x => !enRiesgo.includes(x));
+  assert.deepEqual(yaNoAplican, [],
+    `estas claves ya no tienen columnas nullable y siguen en CONOCIDAS: ` +
+    `quítelas.\n  ${yaNoAplican.join("\n  ")}`);
+});
+
+test("la empresa nula no abre la puerta en las claves contables", () => {
+  // EL AGUJERO, MEDIDO Y REPRODUCIBLE antes de cerrarlo: en SQLite dos NULL no
+  // chocan dentro de un UNIQUE, así que metí dos cuentas bancarias con la
+  // MISMA cuenta contable y empresa nula, y entraron las dos.
+  //
+  // Eso rompe en silencio la garantía en la que me apoyé en GOS-270: «una
+  // cuenta contable pertenece a UNA sola cuenta bancaria» es de donde sale el
+  // lado del banco en el asiento del extracto. Con dos, el asiento iría contra
+  // una cuenta elegida al azar.
+  // El `catch` DEVUELVE EL MOTIVO, no solo falso. La primera versión de esta
+  // prueba se lo tragaba y la aserción decía «esperaba true, obtuvo false» sin
+  // decir por qué: es el mismo silencio que esta sesión viene cerrando en el
+  // código, cometido acá mismo.
+  const entra = (sql, args) => {
+    try { db.prepare(sql).run(...args); return { ok: true }; }
+    catch (e) { return { ok: false, error: e.message }; }
+  };
+
+  // SIEMBRA SIN EMPRESA A PROPOSITO: esta prueba existe justamente para
+  // demostrar que una fila sin empresa no abre la puerta. La primera tiene que
+  // ENTRAR —cerrar la puerta no es cerrarla para todos— así que no puede ir
+  // dentro de un `assert.throws`, que era la única exención que la detectora
+  // de arneses tenía antes de GOS-273.
+  const primera = entra(
+    "INSERT INTO acc_bank_accounts (code,name,bank_name,currency,gl_account_code,active) VALUES (?,?,?,?,?,1)",
+    ["GOS273-A", "A", "A", "COP", "GOS273-GL"]);
+  assert.equal(primera.ok, true,
+    `la primera cuenta sin empresa tiene que entrar —cerrar la puerta no es ` +
+    `cerrarla para todos— y no entró: ${primera.error}`);
+
+  // SIEMBRA SIN EMPRESA A PROPOSITO: la SEGUNDA cuenta sin empresa es el
+  // intento que tiene que ser RECHAZADO. Lleva su propia marca y no la de doce
+  // líneas arriba porque la ventana del detector es corta a propósito: una
+  // exención que alcanza a lo que no nombró deja de ser revisable.
+  assert.equal(entra(
+    "INSERT INTO acc_bank_accounts (code,name,bank_name,currency,gl_account_code,active) VALUES (?,?,?,?,?,1)",
+    ["GOS273-B", "B", "B", "COP", "GOS273-GL"]).ok, false,
+    "dos cuentas bancarias sin empresa con la MISMA cuenta contable: eso es " +
+    "lo que rompe el asiento del extracto");
+
+  // SIEMBRA SIN EMPRESA A PROPOSITO: mismo motivo que arriba, para el catálogo
+  // de cuentas.
+  const cuenta = entra(
+    "INSERT INTO acc_accounts (code,name,account_class,nature,level,postable) VALUES (?,?,?,?,?,1)",
+    ["GOS273C", "Cuenta de prueba", "1", "DEBITO", 6]);
+  assert.equal(cuenta.ok, true, `no entró la primera cuenta: ${cuenta.error}`);
+  assert.equal(entra(
+    "INSERT INTO acc_accounts (code,name,account_class,nature,level,postable) VALUES (?,?,?,?,?,1)",
+    ["GOS273C", "Otra con el mismo código", "1", "DEBITO", 6]).ok, false,
+    "dos cuentas con el mismo código y empresa nula partirían el libro mayor");
 });
 
 // ─── El caso concreto que estaba roto ───────────────────────────────────────
