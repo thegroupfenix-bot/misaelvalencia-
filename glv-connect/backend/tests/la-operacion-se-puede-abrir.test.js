@@ -103,9 +103,12 @@ test("los tipos de operación salen del servidor, no de la pantalla", () => {
   // la pantalla se desfasa el día que el servicio agregue uno, y entonces el
   // formulario ofrece algo que el servidor rechaza — los botones mienten.
   const ruta = sinComentarios(RUTA);
-  assert.match(ruta, /OPERATION_KINDS|operation_kinds|kinds/,
-    "la ruta no expone los tipos de operación, así que la pantalla tendría que " +
-    "inventarlos");
+  // SE EXIGE QUE DEVUELVA LA LISTA DEL SERVICIO, no que la palabra «kinds»
+  // aparezca: después de saboteaarla, `router.get("/kinds")` seguía casando y
+  // la prueba pasaba con la respuesta vacía.
+  assert.match(ruta, /operation_kinds:\s*sp\.OPERATION_KINDS/,
+    "la ruta no devuelve la lista de tipos del servicio: la pantalla recibiría " +
+    "una lista vacía y el formulario no ofrecería ningún tipo");
 
   const servicio = sinComentarios(SERVICIO);
   const lista = servicio.match(/OPERATION_KINDS\s*=\s*\[([\s\S]*?)\]/);
@@ -145,18 +148,27 @@ test("la cantidad ambigua se rechaza y la pantalla lo explica", () => {
   assert.match(servicio, /QUANTITY_AMBIGUOUS/,
     "el servicio dejó de rechazar la cantidad ambigua");
 
+  // SE EXIGE LA COMPROBACIÓN, no la palabra: «ambigua» queda en el texto del
+  // aviso y en la ayuda del campo, así que apagar la detección dejaba la
+  // prueba verde. Lo vi saboteando.
   const pantalla = bloqueDelFormulario();
-  assert.match(pantalla, /ambig/i,
-    "la pantalla no advierte sobre la cantidad ambigua, así que quien la " +
-    "escriba recibe un rechazo que parece una falla");
+  assert.match(pantalla, /cantidadAmbigua\s*=\s*\/\^[^/]+\/\.test\(/,
+    "la pantalla ya no DETECTA la cantidad ambigua: el texto del aviso puede " +
+    "seguir ahí y no mostrarse nunca");
+  assert.match(pantalla, /\|\|\s*cantidadAmbigua|cantidadAmbigua\s*&&/,
+    "la detección existe y no gobierna nada: ni bloquea el botón ni muestra " +
+    "la advertencia");
 });
 
 test("la unidad se pide aparte de la cantidad", () => {
   // La otra mitad del defecto original: una cantidad en kilos con la unidad en
   // toneladas. Si la pantalla no pide la unidad como campo propio, no hay
   // contra qué comparar la magnitud.
+  // SE EXIGE QUE LA UNIDAD VIAJE EN LA PETICIÓN. Tener la casilla en pantalla
+  // y no mandarla es peor que no tenerla: pide un dato, lo muestra, y lo tira.
   const pantalla = bloqueDelFormulario();
-  assert.match(pantalla, /\buom\b/,
-    "la pantalla no pide la unidad de medida: sin ella el aviso de magnitud no " +
-    "puede comparar 15.000 kilos contra 15.000 toneladas");
+  assert.match(pantalla, /uom:\s*f\.uom/,
+    "la pantalla pide la unidad y NO la manda: sin ella el aviso de magnitud no " +
+    "puede comparar 15.000 kilos contra 15.000 toneladas, y quien la escribió " +
+    "cree que la registró");
 });
