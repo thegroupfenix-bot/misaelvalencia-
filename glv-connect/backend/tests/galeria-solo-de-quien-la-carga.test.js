@@ -130,6 +130,31 @@ test("no puede haber una imagen sin autor, y eso se comprueba", () => {
     "usuario, y con otro tipo dejaría de casar y la galería saldría vacía");
 });
 
+test("el DETALLE se acota igual que la lista, o la regla se salta con un id", async () => {
+  // GOS-298 · GOS-297 acotó la lista y dejó el detalle leyendo por id a secas:
+  // la regla se saltaba adivinando un número. Es el mismo patrón de «dos
+  // puertas al mismo cuarto» que GOS-297 encontró entre las dos bibliotecas,
+  // ahora dentro del mismo módulo.
+  const ajena = imagen(OTRO.username, "detalle-ajeno.jpg");
+
+  const r = await call("GET", `/media/${ajena}`, { token: UNO.token });
+  assert.equal(r.status, 404,
+    "se lee la imagen de otra persona poniendo su id en la URL: la regla de la " +
+    "lista no sirve de nada si el detalle está abierto. " + JSON.stringify(r.body));
+
+  // 404 y no 403: decir «no tiene permiso» ya revela que esa imagen existe.
+  assert.ok(!JSON.stringify(r.body ?? {}).match(/permiso|denegad/i),
+    "la respuesta revela que la imagen existe: " + JSON.stringify(r.body));
+
+  // Y la otra mitad: su dueño y quien ve todo SÍ la leen. Sin esto, un detalle
+  // que devolviera 404 siempre también pasaría lo de arriba.
+  for (const quien of [OTRO, SUPER, MEDIOS]) {
+    const ok = await call("GET", `/media/${ajena}`, { token: quien.token });
+    assert.equal(ok.status, 200,
+      `quien debería verla no la ve: ${JSON.stringify(ok.body)}`);
+  }
+});
+
 test("la galería vacía DICE por qué, en vez de parecer rota", async () => {
   const nadie = H.seed("gos297_nadie", "COMMERCIAL_DIRECTOR");
   const r = await listar(nadie.token);

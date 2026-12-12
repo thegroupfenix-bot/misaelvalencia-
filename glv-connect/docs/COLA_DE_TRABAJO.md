@@ -7029,6 +7029,38 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-298 · La regla de ayer se saltaba adivinando un número
+
+GOS-297 acotó la **lista** de la galería a quien cargó cada imagen, y dejó el **detalle** leyendo
+por id a secas. O sea que la regla del dueño se saltaba poniendo el id de la imagen ajena en la
+URL: `GET /media/:id` la devolvía entera, con su nombre original, su categoría y su URL pública.
+
+Es **el mismo patrón que el propio GOS-297 encontró** —dos puertas al mismo cuarto con cerraduras
+distintas— ahora dentro del mismo módulo, un ciclo después y puesto por mí. Lo busqué porque el
+hallazgo de ayer lo sugería: si hay una lista acotada, hay que mirar el detalle.
+
+Ahora el detalle lleva el mismo filtro, escrito dentro de la consulta, y responde **404 y no
+403**: decir «no tiene permiso» ya revela que esa imagen existe y que alguien la cargó.
+
+### Lo que queda abierto a propósito, con su motivo
+
+- **`GET /bind-preview`** elige imágenes por categoría y producto para ponerlas **dentro de los
+  documentos**. Es literalmente la otra mitad de la respuesta 9 —«el resto solo recibir las
+  imágenes en los documentos que emiten»—, así que acotarla rompería lo que el dueño pidió que
+  funcionara.
+- **`GET /proxy`** recibe una URL, no un id: no lista ni busca nada de la galería, y tiene sus
+  propias guardas de host.
+- **Las escrituras** siguen gobernadas por `requireMediaWrite`. La respuesta 9 habla de quién
+  **ve** la galería; quién la edita es otra pregunta y no se decide de rebote.
+
+### La prueba mide las dos direcciones
+
+Un 404 para la ajena, y **200 para su dueño, para el superusuario y para el perfil de medios**.
+Sin la segunda mitad, un detalle que devolviera 404 siempre pasaría la primera y rompería el
+módulo entero. Sabotajes: volver a leer por id a secas → roja; negárselo a todos → roja.
+
+**4.347 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
 ## GOS-297 · Había dos galerías de imágenes, y la regla del dueño estaba en una
 
 Fui a revisar un pendiente que la auditoría daba por «decisión tomada, pendiente de aplicar».

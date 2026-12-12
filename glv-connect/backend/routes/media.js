@@ -898,8 +898,37 @@ router.get("/proxy", requireMediaAccess, guard(async (req, res) => {
 }));
 
 // GET /media/:id
+// ─── GOS-298 · EL DETALLE SE ACOTA IGUAL QUE LA LISTA ───────────────────────
+//
+// GOS-297 acotó la LISTA a quien cargó cada imagen, y dejó esta abierta: leía
+// por id a secas, así que la regla se saltaba **adivinando un número**. Es el
+// mismo patrón de «dos puertas al mismo cuarto» que el propio GOS-297 encontró
+// entre las dos bibliotecas, ahora dentro del mismo módulo.
+//
+// 404 Y NO 403: decir «no tiene permiso» ya revela que esa imagen existe, y
+// quién la cargó. Es la convención del resto del sistema.
+//
+// LO QUE SIGUE ABIERTO A PROPÓSITO, Y POR QUÉ
+//
+// `GET /bind-preview` elige imágenes por categoría y producto para ponerlas
+// DENTRO de los documentos. Ésa es literalmente la otra mitad de la respuesta 9
+// del dueño —«el resto solo recibir las imágenes en los documentos que
+// emiten»—, así que acotarla por autor rompería lo que él pidió que funcionara.
+//
+// `GET /proxy` recibe una URL, no un id: no lista ni busca nada de la galería,
+// y tiene sus propias guardas de host.
+//
+// Las ESCRITURAS —`PATCH`, `DELETE`, archivar, restaurar— siguen gobernadas por
+// `requireMediaWrite`. La respuesta 9 habla de quién VE la galería; quién la
+// edita es otra pregunta y no se decide de rebote acá.
 router.get("/:id", requireMediaAccess, (req, res) => {
-  const row = db.prepare("SELECT * FROM media_assets WHERE id = ?").get(req.params.id);
+  const todas = veTodaLaBiblioteca(req.user);
+  // El filtro va EN la consulta y falla cerrado por los PARÁMETROS, no
+  // cambiando el texto de la sentencia.
+  const row = db.prepare(
+    "SELECT * FROM media_assets WHERE id = ? AND (? = 1 OR uploaded_by IS ?)")
+    .get(req.params.id, todas ? 1 : 0,
+         todas ? null : (req.user?.username ?? null));
   if (!row) return res.status(404).json({ error: "No encontrado" });
   res.json(serializeAsset(row));
 });
