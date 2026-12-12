@@ -7029,6 +7029,74 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-277 · Un defecto mío de cien veces, y la prueba que no podía verlo
+
+### Lo que encontré, siguiendo otra cosa
+
+Fui a mirar el defecto 14 de la auditoría —una nota crédito puede corregir por
+más de lo facturado— y para compararlo con el importe de la factura tuve que
+leer **de qué unidad son** las columnas de `fe_documents`.
+
+Son `REAL` y `computeTotals` las calcula con `money.toDecimal`: están en
+**PESOS**. Diez millones de pesos se guardan como `10000000`, no como
+`1000000000`.
+
+**Y en GOS-267 las pasé al asiento como si fueran centavos.** Consecuencia: toda
+factura contabilizada entraba al libro **cien veces menor** — una venta de diez
+millones quedaba registrada como cien mil. Y la lista de pendientes mostraba el
+mismo error en pantalla, porque devolvía el valor crudo a un formateador de
+unidades menores.
+
+Para colmo, el comentario que escribí entonces decía «las cifras de
+`fe_documents` vienen en unidades menores enteras, como todo el dinero de GOS».
+Era falso, y lo escribí con la seguridad de quien ha comprobado algo.
+
+### Por qué mi prueba no podía verlo
+
+La siembra ponía `subtotal: 10000000` **pensando en centavos** y la aserción
+comprobaba `10000000` centavos en el asiento. **La siembra y la afirmación
+compartían mi malentendido**, así que la prueba medía mi suposición en vez del
+sistema. Diez pruebas verdes sobre un error de cien veces.
+
+Una prueba cuyo arnés y cuya aserción salen del mismo malentendido no mide
+nada. Es la primera vez en la sesión que encuentro esta forma exacta, y es la
+más difícil de ver desde dentro: todo está consistente consigo mismo.
+
+Ahora la siembra **dice la unidad en el nombre** —`subtotalPesos`— y las
+aserciones pasan por el motor de dinero, con una comprobación en bruto al lado
+(«veinte millones de pesos son dos mil millones de centavos»). Si alguien
+vuelve a confundir la unidad, las dos no coinciden.
+
+### Y la factura de proveedor NO tenía el defecto
+
+Sus columnas se llaman `subtotal_minor` y son `INTEGER`. **El nombre de la
+columna fue lo que me hizo comprobarlo allá y no acá** — y la caja menor
+tampoco, porque su columna se llama `amount` y es `REAL`, así que fui a
+convertirla. El defecto estaba exactamente donde el nombre no decía la unidad.
+
+### Medición
+
+| Sabotaje | Rojo |
+|---|---|
+| el mapeo vuelve a copiar el peso como centavo | dos pruebas, con la cifra en bruto |
+| la lista devuelve el total en pesos | «el total va en unidades menores» |
+
+El segundo **no lo vio la primera corrección**: saboteé el campo y ninguna
+prueba se puso roja, porque lo que la pantalla *muestra* no tenía afirmación
+propia. No basta con que el asiento esté bien.
+
+**4.227 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
+### Lo que queda del defecto 14
+
+Sigue abierto y es del dueño: el tope de una nota crédito —total facturado,
+saldo pendiente, con o sin impuestos— es una regla contable. Lo que sí puedo
+construir sin asumirla es el aviso y el bloqueo del caso aritméticamente
+indefendible —acreditar más de lo que se cobró—, y queda para el ciclo
+siguiente ahora que sé en qué unidad comparar.
+
+---
+
 ## GOS-276 · Un comentario que afirmaba una transacción que no existía
 
 ### El hallazgo

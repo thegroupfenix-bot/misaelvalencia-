@@ -1416,7 +1416,11 @@ function Pendientes() {
                 <td>{d.client_name || "—"}
                   {d.client_nit ? <span style={{ color: "var(--muted)" }}> · {d.client_nit}</span> : null}
                 </td>
-                <td style={{ textAlign: "right" }}>{pesos(d.total)} {d.currency}</td>
+                {/* GOS-277 · `total_minor`, no `total`: la columna de la factura
+                    está en PESOS y `pesos()` formatea unidades menores, así que
+                    con el valor crudo la factura se mostraba cien veces más
+                    pequeña. El servidor ahora devuelve el nombre con la unidad. */}
+                <td style={{ textAlign: "right" }}>{pesos(d.total_minor)} {d.currency}</td>
                 <td>
                   {d.se_puede_asentar ? (
                     <span style={{ color: "var(--muted)", fontSize: 12 }}>

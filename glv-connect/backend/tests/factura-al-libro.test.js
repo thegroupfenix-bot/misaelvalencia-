@@ -46,10 +46,29 @@ for (const [code, name, parent] of [["130505", "Clientes nacionales", "1"],
   con.crearCuenta({ code, name, parent_code: parent, postable: true }, jefe.id);
 }
 
+// GOS-277 · LAS CIFRAS DE ESTA SIEMBRA SON PESOS, Y SE DICE EN EL NOMBRE.
+//
+// `fe_documents.subtotal/taxes/total` son columnas REAL y `computeTotals` las
+// calcula con `money.toDecimal`: están en PESOS, no en unidades menores.
+//
+// La primera versión de esta prueba sembraba `subtotal: 10000000` *pensando en
+// centavos* y afirmaba `10000000` centavos en el asiento. La siembra y la
+// aserción compartían el mismo malentendido, así que la prueba medía mi
+// suposición en vez del sistema — y dejó pasar un defecto de CIEN VECES: toda
+// factura contabilizada entraba al libro cien veces menor.
+//
+// Ahora los nombres dicen la unidad y las aserciones pasan por el motor de
+// dinero, que es la única forma de que un error de unidad no se pueda esconder
+// dos veces en el mismo archivo.
+const M = require("../services/money");
+const aMenor = (pesos, moneda = "COP") =>
+  pesos === 0 ? 0 : M.toMinor(M.fromDecimal(pesos, moneda));
+
 let nDoc = 0;
-function factura({ numerada = true, subtotal = 10000000, taxes = 1900000,
-                   withholdings = 0, total = null, issue = "2026-05-20",
+function factura({ numerada = true, subtotalPesos = 10000000, taxesPesos = 1900000,
+                   withholdingsPesos = 0, total = null, issue = "2026-05-20",
                    org = H.GLV, status = "ACEPTADO" } = {}) {
+  const subtotal = subtotalPesos, taxes = taxesPesos, withholdings = withholdingsPesos;
   nDoc += 1;
   const t = total == null ? subtotal + taxes - withholdings : total;
   return H.db.prepare(`INSERT INTO fe_documents
@@ -91,7 +110,7 @@ test("sin reglas, la lista dice QUÉ FALTA antes de pulsar nada", () => {
 
 test("con las reglas puestas, la factura produce su asiento con SUS cifras", () => {
   configurarReglas();
-  const id = factura({ subtotal: 20000000, taxes: 3800000, withholdings: 500000 });
+  const id = factura({ subtotalPesos: 20000000, taxesPesos: 3800000, withholdingsPesos: 500000 });
 
   const r = con.asentarFactura(id, {}, jefe.id);
   assert.equal(r.ok, true, JSON.stringify(r));
@@ -104,10 +123,15 @@ test("con las reglas puestas, la factura produce su asiento con SUS cifras", () 
   // el asiento y la factura podrían decir cosas distintas.
   const porCuenta = Object.fromEntries(v.lineas.map(l =>
     [l.account_code, { d: l.debit_minor, c: l.credit_minor }]));
-  assert.deepEqual(porCuenta["413505"], { d: 0, c: 20000000 });
-  assert.deepEqual(porCuenta["240805"], { d: 0, c: 3800000 });
-  assert.deepEqual(porCuenta["135515"], { d: 500000, c: 0 });
-  assert.deepEqual(porCuenta["130505"], { d: 23300000, c: 0 });
+  // En CENTAVOS, derivados de los pesos sembrados por el motor de dinero: si
+  // alguien vuelve a confundir la unidad, estas cuatro líneas no coinciden.
+  assert.deepEqual(porCuenta["413505"], { d: 0, c: aMenor(20000000) });
+  assert.deepEqual(porCuenta["240805"], { d: 0, c: aMenor(3800000) });
+  assert.deepEqual(porCuenta["135515"], { d: aMenor(500000), c: 0 });
+  assert.deepEqual(porCuenta["130505"], { d: aMenor(23300000), c: 0 });
+  assert.equal(porCuenta["413505"].c, 20000000 * 100,
+    "veinte millones de PESOS son dos mil millones de centavos: el defecto de " +
+    "GOS-267 ponía veinte millones de centavos, o sea doscientos mil pesos");
 
   // Y cuadra: 20.000.000 + 3.800.000 al crédito contra 500.000 + 23.300.000
   // al débito. Es la factura con retención, que es el caso real.
@@ -186,15 +210,41 @@ test("la factura de otra empresa no se ve ni se asienta", () => {
 test("el importe lo mapea el servidor, y los papeles en cero no se incluyen", () => {
   // Sin retenciones no se exige regla de retenciones: una línea en cero no se
   // puede leer en un asiento.
-  const i = con.importesDeFactura({ subtotal: 100, taxes: 0, withholdings: 0, total: 100 });
-  assert.deepEqual(i, { SUBTOTAL: 100, TOTAL_POR_COBRAR: 100 });
+  // Cien PESOS son diez mil centavos. Las cifras del documento están en pesos
+  // y el asiento va en unidades menores: el mapeo CONVIERTE, no copia.
+  const i = con.importesDeFactura({ subtotal: 100, taxes: 0, withholdings: 0,
+                                    total: 100, currency: "COP" });
+  assert.deepEqual(i, { SUBTOTAL: aMenor(100), TOTAL_POR_COBRAR: aMenor(100) });
+  assert.equal(i.SUBTOTAL, 10000, "cien pesos son diez mil centavos");
 
   // Y los impuestos van a un papel AGREGADO a propósito: `fe_documents`
   // guarda un solo número y mapearlo a IVA afirmaría que todo el impuesto del
   // documento es IVA, cuando puede traer impuesto al consumo.
-  const j = con.importesDeFactura({ subtotal: 100, taxes: 19, withholdings: 2, total: 117 });
-  assert.deepEqual(j, { SUBTOTAL: 100, IMPUESTOS: 19, RETENCIONES: 2,
-                        TOTAL_POR_COBRAR: 117 });
+  const j = con.importesDeFactura({ subtotal: 100, taxes: 19, withholdings: 2,
+                                    total: 117, currency: "COP" });
+  assert.deepEqual(j, { SUBTOTAL: aMenor(100), IMPUESTOS: aMenor(19),
+                        RETENCIONES: aMenor(2), TOTAL_POR_COBRAR: aMenor(117) });
+});
+
+test("el total de la lista va en unidades menores, que es lo que la pantalla formatea", () => {
+  // GOS-277 · La lista devolvía `total` crudo —en PESOS— y la pantalla lo pasa
+  // por un formateador de unidades menores, así que la factura se mostraba cien
+  // veces más pequeña. El campo se llama `total_minor` para que la unidad esté
+  // en el nombre y no se pueda volver a confundir.
+  //
+  // Este caso se me escapó en la primera corrección: saboteé el campo y ninguna
+  // prueba se puso roja. Lo que la pantalla MUESTRA necesita su propia
+  // afirmación, no basta con que el asiento esté bien.
+  const id = factura({ subtotalPesos: 7000000, taxesPesos: 1330000 });
+  const d = con.documentosSinAsentar(jefe.id).documentos.find(x => x.id === id);
+  assert.ok(d, "hace falta un pendiente para comparar");
+  assert.equal(d.total_minor, aMenor(7000000 + 1330000),
+    "el total de la lista tiene que venir en centavos");
+  assert.equal(d.total_minor, 833000000,
+    "ocho millones trescientos treinta mil PESOS son 833.000.000 de centavos");
+  assert.equal("total" in d, false,
+    "y no puede venir además el campo en pesos con un nombre que no dice la " +
+    "unidad: dos campos parecidos es como vuelve el error");
 });
 
 test("la pantalla de pendientes lee los nombres que el servicio devuelve", () => {

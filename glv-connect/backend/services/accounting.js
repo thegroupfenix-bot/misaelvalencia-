@@ -1077,16 +1077,51 @@ function asentarDocumento(b = {}, userId = null) {
 // anular un asiento dejaría el documento marcado como contabilizado para
 // siempre. Así, anular el asiento lo devuelve a la lista por construcción.
 
-/** Lo que un documento de venta aporta a cada papel del asiento. */
+/**
+ * Lo que un documento de venta aporta a cada papel del asiento, EN UNIDADES
+ * MENORES.
+ *
+ * ─── GOS-277 · ACÁ ESTABA UN DEFECTO MÍO, DE GOS-267, Y ERA DE CIEN VECES ───
+ *
+ * El comentario de la primera versión decía «las cifras de `fe_documents`
+ * vienen en unidades menores enteras, como todo el dinero de GOS». **Es
+ * falso.** Esas cuatro columnas son `REAL` y `computeTotals` las calcula con
+ * `money.toDecimal`, o sea en PESOS: diez millones de pesos se guardan como
+ * 10000000, no como 1000000000.
+ *
+ * Así que el asiento recibía pesos donde esperaba centavos y **toda factura
+ * contabilizada quedaba cien veces menor**: una venta de diez millones entraba
+ * al libro como cien mil.
+ *
+ * Y MI PRUEBA NO LO ATRAPÓ, QUE ES LA PARTE QUE IMPORTA. La siembra ponía
+ * `subtotal: 10000000` *pensando en centavos* y la aserción comprobaba
+ * `10000000` centavos: la siembra y la afirmación compartían mi error, así que
+ * medía mi suposición en vez del sistema. Una prueba cuyo arnés y cuya
+ * aserción vienen del mismo malentendido no mide nada.
+ *
+ * Lo encontré siguiendo el defecto 14 de la auditoría —las notas crédito— que
+ * me obligó a leer de qué unidad son esas columnas.
+ *
+ * La factura de proveedor (GOS-269) NO tiene este defecto: sus columnas se
+ * llaman `subtotal_minor` y son `INTEGER`. El nombre de la columna fue lo que
+ * me hizo comprobarlo allá y no acá.
+ */
 function importesDeFactura(fe) {
-  // Las cifras de `fe_documents` vienen en unidades menores enteras, como todo
-  // el dinero de GOS. Los papeles en cero no se incluyen: una factura sin
-  // retenciones no necesita regla de retenciones.
+  const moneda = String(fe.currency || "COP").toUpperCase();
+  // La conversión se hace UNA VEZ y con el motor de dinero, que conoce el
+  // exponente de cada moneda. Multiplicar por 100 a mano acierta en el peso y
+  // falla en cualquier moneda sin dos decimales.
+  const aMenor = (v) => {
+    const n = Number(v) || 0;
+    return n === 0 ? 0 : money.toMinor(money.fromDecimal(n, moneda));
+  };
   const i = {};
-  if (Number(fe.subtotal))    i.SUBTOTAL = Number(fe.subtotal);
-  if (Number(fe.taxes))       i.IMPUESTOS = Number(fe.taxes);
-  if (Number(fe.withholdings)) i.RETENCIONES = Number(fe.withholdings);
-  if (Number(fe.total))       i.TOTAL_POR_COBRAR = Number(fe.total);
+  // Los papeles en cero no se incluyen: una factura sin retenciones no
+  // necesita regla de retenciones.
+  if (aMenor(fe.subtotal))     i.SUBTOTAL = aMenor(fe.subtotal);
+  if (aMenor(fe.taxes))        i.IMPUESTOS = aMenor(fe.taxes);
+  if (aMenor(fe.withholdings)) i.RETENCIONES = aMenor(fe.withholdings);
+  if (aMenor(fe.total))        i.TOTAL_POR_COBRAR = aMenor(fe.total);
   return i;
 }
 
@@ -1134,7 +1169,13 @@ function documentosSinAsentar(userId, { limit = 100 } = {}) {
       id: f.id, doc_type: f.doc_type, full_number: f.full_number,
       issue_date: f.issue_date, currency: f.currency,
       client_name: f.client_name, client_nit: f.client_nit,
-      status: f.status, total: Number(f.total) || 0,
+      status: f.status,
+      // GOS-277 · `total_minor` y no `total`: la columna está en PESOS y la
+      // pantalla formatea unidades menores, así que devolver el valor crudo
+      // mostraba la factura cien veces más pequeña. El nombre dice la unidad
+      // justamente para que no se pueda volver a confundir.
+      total_minor: (Number(f.total) || 0) === 0 ? 0
+        : money.toMinor(money.fromDecimal(Number(f.total), String(f.currency || "COP").toUpperCase())),
       importes,
       // Lo que impide asentarlo, dicho ANTES de que alguien pulse el botón.
       reglas_que_faltan: faltan,
