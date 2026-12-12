@@ -27,6 +27,16 @@ router.get("/overview", requirePerm(M, "VER"), guard((req, res) => {
   res.json({ ok: true, operations: sp.overview(req.user?.id) });
 }));
 
+// GOS-314 · Los tipos de operación, para que la pantalla no los invente.
+//
+// `open()` rechaza un tipo que no esté en su lista cerrada. Si la pantalla
+// trajera una copia escrita, el día que el servicio agregue un séptimo tipo el
+// formulario ofrecería una lista vieja —o peor, ofrecería uno que el servidor
+// rechaza, que es enseñar que los botones mienten—.
+router.get("/kinds", requirePerm(M, "VER"), guard((req, res) => {
+  res.json({ ok: true, operation_kinds: sp.OPERATION_KINDS });
+}));
+
 router.get("/stages", requirePerm(M, "VER"), guard((req, res) => {
   res.json({ ok: true,
     stages: db.prepare("SELECT * FROM operation_stage_catalog ORDER BY sequence").all() });

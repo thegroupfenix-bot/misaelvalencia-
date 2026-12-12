@@ -52,6 +52,188 @@ import { Remision } from "./Remision.jsx";
 // ARIADNA — Centro de Operación
 // ─────────────────────────────────────────────────────────────────────────────
 
+// ─── GOS-314 · ABRIR UNA OPERACIÓN ──────────────────────────────────────────
+//
+// EL HUECO QUE ESTO CIERRA
+//
+// La aplicación podía, sobre una operación: adjuntar evidencia, avanzar de etapa
+// y cerrarla. Las tres necesitan una operación QUE YA EXISTA. Y abrirla no lo
+// llamaba ninguna pantalla, así que la columna vertebral del sistema era
+// inalcanzable: cada etapa de la cadena cuelga de una operación que nadie podía
+// crear sin pegarle a la API a mano.
+//
+// Misma clase de hueco que GOS-208 (recibir mercancía sin su lectura) y GOS-207
+// (la factura sin su XML): dos piezas bien escritas y nada que las conecte.
+//
+// LO QUE LA PANTALLA HACE Y QUE NO ES OBVIO
+//
+// 1 · LOS TIPOS VIENEN DEL SERVIDOR. `open()` rechaza un tipo fuera de su lista
+//     cerrada; una copia escrita acá se desfasaría el día que el servicio
+//     agregue uno, y el formulario ofrecería algo que el servidor rechaza.
+//
+// 2 · LA UNIDAD ES UN CAMPO PROPIO, no un texto pegado a la cantidad. La otra
+//     mitad del defecto original de magnitud era una cantidad en kilos con la
+//     unidad en toneladas: sin unidad aparte no hay contra qué comparar.
+//
+// 3 · LA CANTIDAD SE ADVIERTE ANTES DE ENVIAR. El servicio rechaza «15.000»
+//     por AMBIGUA —puede ser quince mil o quince con tres decimales— y hace
+//     bien en no elegir. Pero si la pantalla no lo dice, el rechazo llega como
+//     un código y parece una falla del sistema.
+//
+// 4 · EL AVISO DE MAGNITUD SE MUESTRA AL ABRIR. Hasta hoy solo se guardaba en
+//     auditoría, que sirve para explicar lo que pasó y no para evitarlo.
+function AbrirOperacion({ onAbierta }) {
+  const tipos = useDatos("/operations-spine/kinds");
+  const [abriendo, setAbriendo] = useState(false);
+  const [f, setF] = useState({ operationKind: "", clientName: "", product: "",
+                               quantity: "", uom: "", originCountry: "",
+                               destinationCountry: "", incoterm: "" });
+  const [res, setRes] = useState(null);
+  const [obrando, setObrando] = useState(false);
+
+  const set = (k) => (e) => setF(v => ({ ...v, [k]: e.target.value }));
+  const lista = tipos.datos?.operation_kinds ?? [];
+
+  // La misma regla que el servicio: un separador de miles con tres dígitos
+  // detrás no se puede distinguir de un decimal. Se advierte, no se corrige:
+  // corregirlo por cuenta propia sería elegir por quien escribe.
+  const cantidadAmbigua = /^\d{1,3}([.,]\d{3})+$/.test(String(f.quantity).trim());
+
+  async function abrir() {
+    setObrando(true); setRes(null);
+    try {
+      const r = await apiFetch("/operations-spine", { method: "POST", body: {
+        operationKind: f.operationKind, clientName: f.clientName.trim(),
+        product: f.product.trim() || undefined,
+        quantity: f.quantity.trim() || undefined,
+        uom: f.uom.trim() || undefined,
+        originCountry: f.originCountry.trim() || undefined,
+        destinationCountry: f.destinationCountry.trim() || undefined,
+        incoterm: f.incoterm.trim() || undefined } });
+      setRes(r);
+      if (r?.ok) {
+        setF({ operationKind: "", clientName: "", product: "", quantity: "",
+               uom: "", originCountry: "", destinationCountry: "", incoterm: "" });
+        onAbierta?.();
+      }
+    } catch (e) { setRes({ ok: false, error: e.message }); }
+    finally { setObrando(false); }
+  }
+
+  if (!abriendo) {
+    return (
+      <Card>
+        <div style={{ display: "flex", justifyContent: "space-between",
+                      alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <div>
+            <strong>Abrir una operación</strong>
+            <p style={{ margin: "4px 0 0", fontSize: 12.5, color: "var(--muted)" }}>
+              Es el identificador del que cuelga todo lo demás: compras,
+              logística, aduana, entrega y cierre.
+            </p>
+          </div>
+          <Btn variant="primary" onClick={() => setAbriendo(true)}>Abrir</Btn>
+        </div>
+      </Card>
+    );
+  }
+
+  return (
+    <Card>
+      <strong>Abrir una operación</strong>
+      {tipos.error && (
+        <div style={{ marginTop: 8 }}>
+          <Fallo error={tipos.error} que="los tipos de operación"
+                 onRecargar={tipos.recargar} />
+        </div>
+      )}
+      <div style={{ marginTop: 12, display: "grid", gap: 10,
+                    gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" }}>
+        <Field label="Tipo *" hint="La lista la define el servidor.">
+          <select style={inputEstilo} value={f.operationKind} disabled={obrando}
+                  onChange={set("operationKind")}>
+            <option value="">Elija…</option>
+            {lista.map(k => <option key={k} value={k}>{k.replace(/_/g, " ")}</option>)}
+          </select>
+        </Field>
+        <Field label="Cliente *">
+          <input style={inputEstilo} value={f.clientName} disabled={obrando}
+                 onChange={set("clientName")} />
+        </Field>
+        <Field label="Producto">
+          <input style={inputEstilo} value={f.product} disabled={obrando}
+                 onChange={set("product")} />
+        </Field>
+        <Field label="Cantidad"
+               hint="Sin separador de miles: «15000», no «15.000».">
+          <input style={inputEstilo} value={f.quantity} disabled={obrando}
+                 onChange={set("quantity")} />
+        </Field>
+        <Field label="Unidad"
+               hint="KG, TM, CAJAS… Va aparte de la cantidad a propósito.">
+          <input style={inputEstilo} value={f.uom} disabled={obrando}
+                 onChange={set("uom")} />
+        </Field>
+        <Field label="Origen"><input style={inputEstilo} value={f.originCountry}
+               disabled={obrando} onChange={set("originCountry")} /></Field>
+        <Field label="Destino"><input style={inputEstilo} value={f.destinationCountry}
+               disabled={obrando} onChange={set("destinationCountry")} /></Field>
+        <Field label="Incoterm"><input style={inputEstilo} value={f.incoterm}
+               disabled={obrando} onChange={set("incoterm")} /></Field>
+      </div>
+
+      {/* La advertencia llega ANTES de enviar. El servidor rechaza la cantidad
+          ambigua y hace bien; lo que no puede es que el rechazo parezca una
+          falla del sistema. */}
+      {cantidadAmbigua && (
+        <p style={{ margin: "10px 0 0", fontSize: 12.5, lineHeight: 1.55,
+                    color: "var(--warn, #b26a00)" }}>
+          «{f.quantity}» es <strong>ambigua</strong>: puede ser{" "}
+          {String(f.quantity).replace(/[.,]/g, "")} o{" "}
+          {String(f.quantity).replace(/[.,]/g, m => m === "." ? "." : ".")} con
+          decimales. El servidor la va a rechazar en vez de elegir por usted.
+          Escríbala sin separador de miles.
+        </p>
+      )}
+
+      <div style={{ marginTop: 12, display: "flex", gap: 8 }}>
+        <Btn variant="primary"
+             disabled={obrando || !f.operationKind || !f.clientName.trim()
+                       || cantidadAmbigua}
+             onClick={abrir}>Abrir operación</Btn>
+        <Btn variant="ghost" disabled={obrando}
+             onClick={() => { setAbriendo(false); setRes(null); }}>Cancelar</Btn>
+      </div>
+
+      {res && !res.ok && (
+        <Card tone="danger" compact style={{ marginTop: 12 }}>
+          {res.detail || res.error || "No se pudo abrir."}
+        </Card>
+      )}
+
+      {res?.ok && (
+        <Card tone="ok" compact style={{ marginTop: 12 }}>
+          <strong>Operación {res.operation_code} abierta</strong>
+          {/* EL AVISO DE MAGNITUD, que hasta hoy solo iba a auditoría. Compara
+              contra la historia de ESTA empresa: las cantidades de otra no son
+              referencia, y decirlo por el aviso delataría sus volúmenes. */}
+          {/* `{tipo, mensaje}`, LEÍDO DEL SERVICIO. Mi primera versión puso
+              `w.mensaje || w.message || w.tipo`: un respaldo sobre un nombre
+              inventado ESCONDE el error en vez de evitarlo — si el nombre
+              fuera otro, se pintaría el tipo en vez del mensaje y nadie
+              sabría que el texto se perdió. */}
+          {(res.warnings ?? []).map((w, i) => (
+            <p key={i} style={{ margin: "6px 0 0", fontSize: 12.5,
+                                lineHeight: 1.55, color: "var(--warn, #b26a00)" }}>
+              {w.mensaje}
+            </p>
+          ))}
+        </Card>
+      )}
+    </Card>
+  );
+}
+
 export function OperationSpinePanel() {
   const pano = useDatos("/operations-spine/overview");
   const lista = useDatos("/operations-spine/?limit=100");
@@ -80,6 +262,8 @@ export function OperationSpinePanel() {
         { label: "Cerradas", value: ops.filter(o => o.status === "CERRADA").length, tone: "ok" },
         { label: "Total", value: lista.datos?.total ?? ops.length },
       ]} />
+
+      <AbrirOperacion onAbierta={() => { pano.recargar(); lista.recargar(); }} />
 
       {trabadas.length > 0 && (
         <Card tone="warn">
