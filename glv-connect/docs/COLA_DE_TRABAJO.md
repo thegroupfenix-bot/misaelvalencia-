@@ -7029,6 +7029,66 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-276 · Un comentario que afirmaba una transacción que no existía
+
+### El hallazgo
+
+`cashDocuments.transicionar` decía, literal:
+
+> «El descuento va DENTRO de la misma transacción que el cambio de estado, por
+> lo mismo que en el alta: fuera de ella, un fallo entre los dos deja un
+> documento vivo que no se descontó, que es exactamente el defecto que esto
+> cierra.»
+
+**No había ninguna transacción.** Eran dos UPDATE sueltos y un evento.
+
+El comentario describía el defecto **correctamente** y afirmaba que estaba
+cerrado. Eso es peor que no decir nada: quien revisa este código lee la
+garantía y la da por cumplida, así que el defecto queda protegido por su propia
+documentación. Y treinta líneas más abajo, en el mismo archivo, `anular` sí
+tiene la transacción — el patrón era inconsistente dentro del mismo módulo.
+
+**El fallo que dejaba:** un documento rechazado que vuelve a borrador queda
+vivo —o sea, descontado del fondo— y si el descuento falla, **el fondo muestra
+más plata de la que tiene**, así que la próxima compra en campo se autoriza
+contra un saldo que no existe.
+
+### Los otros nueve candidatos: ruido
+
+De los doce que el barrido señaló, **nueve eran falsos positivos míos**. La
+expresión buscaba `UPDATE <palabra>` y las palabras españolas «que», «se» y
+«deriva» aparecen después de `UPDATE` en los comentarios. Y
+`credentials.proponer` tiene dos INSERT en un `if/else`, así que solo corre uno.
+
+Leer los doce uno por uno es lo que separó las reales del ruido. **Un barrido
+estático sirve para elegir dónde mirar, no para concluir** — y decirlo importa,
+porque un informe que presentara los doce como defectos habría mandado a
+arreglar nueve cosas que no están rotas.
+
+Los tres avisos de firma que el barrido marcó tampoco son defecto: el aviso va
+dentro de un `try/catch` **a propósito** —una solicitud de firma no se detiene
+porque falle el aviso— y eso está documentado y contado desde GOS-263.
+
+### Medición
+
+| Sabotaje | Rojo |
+|---|---|
+| la transición vuelve a ser updates sueltos | «si el descuento falla, el estado no cambia» |
+
+El fallo intermedio se **inyecta** con un disparador temporal sobre `cj_funds`.
+Sin eso, quitar la transacción no ponía nada rojo: es la misma lección de
+GOS-275, aplicada desde el principio esta vez.
+
+**4.226 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
+### Sin defectos propios este ciclo
+
+Ninguno. Lo que sí hice distinto: el barrido estático lo traté como lo que es
+—una lista de sitios donde mirar— y fui a leer los doce antes de tocar nada, en
+vez de arreglar lo que la expresión señalaba.
+
+---
+
 ## GOS-275 · Dos escrituras que tenían que ser una, y las dos mueven plata
 
 ### De dónde salió

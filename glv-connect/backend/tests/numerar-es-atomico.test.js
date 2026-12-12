@@ -242,3 +242,58 @@ test("sin el fallo, rechazar devuelve la plata y marca el documento", () => {
   assert.equal(db.prepare("SELECT balance FROM cj_funds WHERE id = ?").get(fondo).balance,
     1150000, "la plata del gasto rechazado vuelve al fondo");
 });
+
+test("volver un rechazado a BORRADOR: si el descuento FALLA, el estado no cambia", () => {
+  // GOS-276 · El comentario de `transicionar` AFIRMABA que el descuento iba
+  // dentro de la misma transacción que el cambio de estado. No había ninguna
+  // transacción: eran dos UPDATE sueltos y un evento.
+  //
+  // Un comentario que describe el defecto correctamente y afirma que está
+  // cerrado es peor que no decir nada: quien revisa lee la garantía y la da por
+  // cumplida. Treinta líneas más abajo, `anular` sí la tenía.
+  //
+  // El fallo que dejaba: un documento rechazado que vuelve a BORRADOR queda
+  // vivo —descontado del fondo— y si el descuento falla, el fondo muestra más
+  // plata de la que tiene, así que la próxima compra se autoriza contra un
+  // saldo que no existe.
+  const admin = H.seed("gos276_caja", "SUPER_ADMIN");
+  const fondo = db.prepare(`INSERT INTO cj_funds
+      (fund_code, name, area, assigned_amount, balance, currency, active,
+       opened_at, organization_id, created_by)
+    VALUES ('F276','Fondo GOS-276','OPERACIONES', 1000000, 1000000, 'COP', 1,
+            '2026-09-01', ?, ?)`).run(H.GLV, admin.id).lastInsertRowid;
+
+  const doc = db.prepare(`INSERT INTO cj_documents
+      (doc_number, doc_type, direction, organization_id, area, fund_id, concept,
+       counterparty_name, doc_date, currency, amount, state, created_by)
+    VALUES ('CJ-276','RECIBO_CAJA_MENOR','SALIDA', ?, 'OPERACIONES', ?, 'Papelería',
+            'Proveedor menor', '2026-09-11', 'COP', 120000, 'RECHAZADO', ?)`)
+    .run(H.GLV, fondo, admin.id).lastInsertRowid;
+
+  const alcance = ts.scope({ id: admin.id, role: admin.role });
+  const saldoAntes = db.prepare("SELECT balance FROM cj_funds WHERE id = ?").get(fondo).balance;
+
+  db.exec(`CREATE TRIGGER gos276_no_toca_fondo BEFORE UPDATE ON cj_funds
+           BEGIN SELECT RAISE(ABORT, 'gos276: fallo inyectado en el fondo'); END`);
+  try {
+    assert.throws(() => cj.transicionar(
+      { documentId: doc, to: "BORRADOR", alcance }, admin.id), /gos276/);
+  } finally {
+    db.exec("DROP TRIGGER IF EXISTS gos276_no_toca_fondo");
+  }
+
+  assert.equal(db.prepare("SELECT state FROM cj_documents WHERE id = ?").get(doc).state,
+    "RECHAZADO",
+    "ESTE es el defecto: el documento volvía a BORRADOR —o sea, vivo— sin que " +
+    "el fondo se descontara, y el saldo mostraba plata que no estaba");
+  assert.equal(db.prepare("SELECT balance FROM cj_funds WHERE id = ?").get(fondo).balance,
+    saldoAntes);
+
+  // Y sin el fallo, la transición hace las dos cosas.
+  const r = cj.transicionar({ documentId: doc, to: "BORRADOR", alcance }, admin.id);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(db.prepare("SELECT state FROM cj_documents WHERE id = ?").get(doc).state,
+    "BORRADOR");
+  assert.equal(db.prepare("SELECT balance FROM cj_funds WHERE id = ?").get(fondo).balance,
+    saldoAntes - 120000, "vuelve a estar vivo, así que vuelve a estar descontado");
+});

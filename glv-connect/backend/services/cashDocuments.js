@@ -960,20 +960,36 @@ function transicionar({ documentId, to, detail, alcance }, userId = null) {
     }
   }
 
-  db.prepare(`UPDATE cj_documents SET state = ?, updated_at = datetime('now')
-    WHERE id = ? AND organization_id IS ?`).run(to, documentId, d.organization_id);
+  // ─── GOS-276 · EL COMENTARIO AFIRMABA UNA TRANSACCIÓN QUE NO EXISTÍA ─────
+  //
+  // Acá decía, literal: «El descuento va DENTRO de la misma transacción que el
+  // cambio de estado, por lo mismo que en el alta: fuera de ella, un fallo
+  // entre los dos deja un documento vivo que no se descontó, que es
+  // exactamente el defecto que esto cierra.»
+  //
+  // **No había ninguna transacción.** Eran dos UPDATE sueltos y un evento. El
+  // comentario describía correctamente el defecto y afirmaba que estaba
+  // cerrado, y eso es peor que no decir nada: quien revisa este código lee la
+  // garantía y la da por cumplida. Es el mismo patrón que `anular`, treinta
+  // líneas más abajo en este mismo archivo, donde la transacción SÍ está.
+  //
+  // El fallo concreto que dejaba: un documento rechazado que vuelve a BORRADOR
+  // queda vivo —o sea, descontado del fondo— y si el descuento falla, el fondo
+  // muestra más plata de la que tiene, así que la próxima compra se autoriza
+  // contra un saldo que no existe.
+  const mover = db.transaction(() => {
+    db.prepare(`UPDATE cj_documents SET state = ?, updated_at = datetime('now')
+      WHERE id = ? AND organization_id IS ?`).run(to, documentId, d.organization_id);
 
-  // El descuento va DENTRO de la misma transacción que el cambio de estado, por
-  // lo mismo que en el alta: fuera de ella, un fallo entre los dos deja un
-  // documento vivo que no se descontó, que es exactamente el defecto que esto
-  // cierra.
-  if (vuelveAEstarVivo && d.fund_id && d.direction === "SALIDA") {
-    db.prepare(`UPDATE cj_funds SET balance = balance - ?
-      WHERE id = ? AND (? = 1 OR organization_id IS ?)`)
-      .run(d.amount, d.fund_id, alcance?.crossOrg ? 1 : 0,
-           alcance?.organizationId ?? null);
-  }
-  evento(documentId, "TRANSICION", d.state, to, detail ?? null, userId, d.organization_id);
+    if (vuelveAEstarVivo && d.fund_id && d.direction === "SALIDA") {
+      db.prepare(`UPDATE cj_funds SET balance = balance - ?
+        WHERE id = ? AND (? = 1 OR organization_id IS ?)`)
+        .run(d.amount, d.fund_id, alcance?.crossOrg ? 1 : 0,
+             alcance?.organizationId ?? null);
+    }
+    evento(documentId, "TRANSICION", d.state, to, detail ?? null, userId, d.organization_id);
+  });
+  mover();
   return { ok: true, id: documentId, from: d.state, to,
            ...(vuelveAEstarVivo && d.fund_id && d.direction === "SALIDA"
                ? { descontado_de_nuevo: d.amount } : {}),

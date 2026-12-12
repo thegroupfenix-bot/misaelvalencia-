@@ -483,6 +483,37 @@ caro el día de la migración: hay que presupuestarlo.
 
 ### 4.8 `db.transaction(...)` — 116 ocurrencias en 45 archivos. El problema de fondo.
 
+> **GOS-275/276 · AUDITORÍA DE ATOMICIDAD HECHA, Y LO QUE ENCONTRÓ.**
+>
+> La conclusión de esta sección —migrar a PostgreSQL es una reescritura de la
+> capa de datos— sigue en pie y es decisión del dueño. Lo que sí se hizo es
+> buscar el riesgo que **ya existe hoy**: operaciones de varias escrituras sin
+> transacción, donde un fallo intermedio deja medio estado.
+>
+> **Doce candidatos, tres reales:**
+>
+> - `einvoicing.numberDocument`: reservar el consecutivo de la DIAN y
+>   estamparlo en el documento eran dos escrituras sueltas. Cerrado en GOS-275,
+>   con prueba que provoca el fallo del estampado mediante el índice único.
+>   Estaba **latente**: GOS solo numera con `FE_NUMERACION=PROPIA`.
+> - `cashDocuments.rechazar`: estado, devolución al fondo y deuda de quien
+>   compró sin autorización. Cerrado en GOS-275.
+> - `cashDocuments.transicionar`: **el comentario afirmaba que el descuento iba
+>   dentro de la misma transacción y no había ninguna.** Cerrado en GOS-276.
+>
+> **Los otros nueve eran falsos positivos del barrido**, y el motivo vale
+> escrito: la expresión buscaba `UPDATE <palabra>` y las palabras españolas
+> «que», «se» y «deriva» aparecen después de `UPDATE` en los comentarios.
+> Además `credentials.proponer` tiene dos INSERT en un `if/else`, así que solo
+> corre uno. Leer los doce uno por uno es lo que separó las tres reales del
+> ruido; un barrido estático sirve para elegir dónde mirar, no para concluir.
+>
+> **Cómo se miden:** el fallo intermedio se **inyecta** con un disparador
+> temporal que aborta el UPDATE del fondo. Es un fallo de base de datos de
+> verdad —el mismo que produciría una restricción o un disco lleno— y se quita
+> al terminar. Sin eso, quitar la transacción no ponía ninguna prueba roja.
+
+
 | Archivo | Ocurrencias |
 |---|---|
 | `backend/db/database.js` | 23 |
