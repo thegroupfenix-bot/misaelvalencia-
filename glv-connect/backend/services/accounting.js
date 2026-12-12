@@ -97,6 +97,19 @@ const ORIGENES_DE_ASIENTO = [
   "EXTRACTO_BANCARIO_SALIDA",
   "EXTRACTO_BANCARIO_ENTRADA",
   "FACTURA_DE_PROVEEDOR",
+  // ─── GOS-292 · EL ANTICIPO DEL CLIENTE, EN SUS DOS MOMENTOS ───────────────
+  //
+  // Son dos hechos contables distintos y por eso son dos fuentes, igual que la
+  // caja menor se partió por dirección:
+  //
+  //   RECIBIR el anticipo  ->  entra plata y nace un pasivo con el cliente
+  //   ABONARLO a la factura ->  ese pasivo se cruza contra la cuenta por cobrar
+  //
+  // Con una sola fuente, la segunda saldría con los lados de la primera. Y sin
+  // la segunda, el pasivo con el cliente quedaría abierto para siempre en el
+  // libro aunque la factura ya esté cobrada.
+  "ANTICIPO_DE_CLIENTE",
+  "ABONO_DE_ANTICIPO",
 ];
 
 // GOS-283 · `extra` es opcional y se fusiona. Antes la función aceptaba dos
@@ -324,6 +337,12 @@ function cerrarPeriodo({ year, month }, userId = null) {
     ["documento(s) de caja menor",     cajaMenorSinAsentar(userId, { mes, limit: TOPE }),  "documentos"],
     ["factura(s) de proveedor",        proveedoresSinAsentar(userId, { mes, limit: TOPE }), "documentos"],
     ["línea(s) de extracto bancario",  lineasBancariasSinAsentar(userId, { mes, limit: TOPE }), "lineas"],
+    // GOS-292 · Las dos fuentes nuevas entran ACÁ el mismo día que nacen. Si no,
+    // cerrar el mes dejaría un anticipo recibido fuera del libro para siempre,
+    // que es exactamente el defecto que GOS-283 cerró: una fuente nueva que no
+    // se agrega a esta lista reabre el hueco sin que nada avise.
+    ["anticipo(s) de cliente",         anticiposSinAsentar(userId, { mes, limit: TOPE }), "documentos"],
+    ["abono(s) de anticipo",           abonosSinAsentar(userId, { mes, limit: TOPE }), "documentos"],
   ];
   // Una lista que no pudo responder NO cuenta como «nada pendiente»: eso
   // dejaría cerrar el mes justamente cuando el sistema no sabe qué hay dentro.
@@ -955,6 +974,12 @@ const PAPELES_DE_LINEA = [
   "RETENCION_IVA",
   "RETENCION_ICA",
   "DESCUENTO",
+  // GOS-292 · DOS PAPELES Y NO UNO, por el mismo motivo que `INGRESO` existe
+  // aparte de `SUBTOTAL`: recibir un anticipo CREA un pasivo con el cliente, y
+  // abonarlo a una factura lo CANCELA contra la cuenta por cobrar. Son los dos
+  // lados de cosas distintas, y archivar el primero bajo el nombre del segundo
+  // es el mal etiquetado que esta lista cerrada existe para evitar.
+  "ANTICIPO_RECIBIDO",   // el pasivo que nace al recibir la plata (respuesta C1)
   "ANTICIPO_APLICADO",   // el anticipo del cliente que se abona (respuesta C1)
   "TOTAL_POR_COBRAR",    // la contrapartida en una venta
   "TOTAL_POR_PAGAR",     // la contrapartida en una compra
@@ -1525,6 +1550,201 @@ function asentarCajaMenor(documentId, { voucherDate = null, post = true } = {}, 
 }
 
 
+// ═══ GOS-292 · EL ANTICIPO DEL CLIENTE AL LIBRO ═════════════════════════════
+//
+// GOS-291 construyó el anticipo con la respuesta C1 del dueño, y lo dejó fuera
+// del libro: la plata entraba al sistema y la contabilidad no se enteraba.
+//
+// Son DOS hechos y por eso dos caminos. Recibir el anticipo hace entrar dinero
+// y nacer un pasivo con el cliente; abonarlo a la factura cruza ese pasivo
+// contra la cuenta por cobrar. Con un solo camino, el pasivo quedaría abierto
+// para siempre aunque la factura ya esté cobrada.
+//
+// Las CUENTAS las sigue decidiendo el contador con sus reglas: acá solo se dice
+// qué papel juega cada importe.
+
+/** Los importes de un anticipo recibido, por papel de línea. */
+function importesDeAnticipo(ant) {
+  const menor = Number(ant.amount_minor) || 0;
+  if (menor === 0) return {};
+  // Entra plata al banco y nace el pasivo con el cliente. Los LADOS los pone la
+  // regla: acá no se afirma cuál debita.
+  return { BANCO: menor, ANTICIPO_RECIBIDO: menor };
+}
+
+/** Los importes de un abono de anticipo a una factura. */
+function importesDeAbono(ab) {
+  const menor = Number(ab.amount_minor) || 0;
+  if (menor === 0) return {};
+  // Se cancela el pasivo contra la cuenta por cobrar. No entra ni sale plata:
+  // es una reclasificación, y por eso no toca banco.
+  return { ANTICIPO_APLICADO: menor, TOTAL_POR_COBRAR: menor };
+}
+
+/**
+ * Los anticipos de clientes que todavía no están en el libro.
+ *
+ * Derivada, como las otras cuatro: anular el asiento devuelve el anticipo a la
+ * lista por construcción. Una tabla de pendientes sería una segunda verdad.
+ */
+function anticiposSinAsentar(userId, { limit = 100, mes = null } = {}) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+
+  const filas = db.prepare(`
+    SELECT av.id, av.advance_code, av.received_at, av.currency, av.amount_minor,
+           av.support_ref, av.concept, av.status, c.name AS client_name
+      FROM client_advances av
+      LEFT JOIN clients c ON c.id = av.client_id
+     WHERE av.organization_id IS ?
+       AND av.status NOT IN ('ANULADO','DEVUELTO')
+       AND NOT EXISTS (
+         SELECT 1 FROM acc_vouchers v
+          WHERE v.organization_id = ?
+            AND v.source_kind = 'ANTICIPO_DE_CLIENTE'
+            AND v.source_id = av.id
+            AND v.reverses_id IS NULL
+            AND v.status <> 'ANULADO')
+       AND (? IS NULL OR substr(av.received_at,1,7) = ?)
+     ORDER BY av.received_at DESC, av.id DESC
+     LIMIT ?`).all(a.organizationId, a.organizationId, mes, mes,
+                   Math.min(Number(limit) || 100, 500));
+
+  const reglas = new Set(
+    db.prepare(`SELECT line_role FROM acc_posting_rules
+         WHERE organization_id = ? AND source_kind = 'ANTICIPO_DE_CLIENTE'
+           AND active = 1`).all(a.organizationId).map(r => r.line_role));
+  const cerrados = mesesCerrados(a.organizationId);
+
+  return { ok: true, documentos: filas.map(f => {
+    const importes = importesDeAnticipo(f);
+    const faltan = Object.keys(importes).filter(p => !reglas.has(p));
+    return {
+      id: f.id, advance_code: f.advance_code, received_at: f.received_at,
+      client_name: f.client_name, currency: f.currency,
+      support_ref: f.support_ref, concept: f.concept, status: f.status,
+      total_minor: Number(f.amount_minor) || 0,
+      importes, reglas_que_faltan: faltan,
+      periodo_cerrado: cerrados.has(String(f.received_at || "").slice(0, 7)),
+      se_puede_asentar: faltan.length === 0 && Object.keys(importes).length > 0,
+    };
+  }) };
+}
+
+function asentarAnticipo(advanceId, { voucherDate = null, post = true } = {}, userId = null) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+
+  const av = db.prepare(`SELECT av.*, c.name AS client_name
+      FROM client_advances av
+      LEFT JOIN clients c ON c.id = av.client_id
+     WHERE av.id = ? AND av.organization_id IS ?`)
+    .get(Number(advanceId), a.organizationId);
+  if (!av) return fail("DOCUMENTO_NO_ENCONTRADO");
+
+  if (["ANULADO", "DEVUELTO"].includes(String(av.status).toUpperCase())) {
+    return fail("ESTADO_NO_ASENTABLE",
+      `El anticipo está ${av.status}: no entró plata que contabilizar, o salió.`);
+  }
+
+  const importes = importesDeAnticipo(av);
+  if (Object.keys(importes).length === 0) {
+    return fail("DOCUMENTO_SIN_IMPORTES",
+      `El anticipo ${av.advance_code} no trae importe.`);
+  }
+
+  return asentarDocumento({
+    source_kind: "ANTICIPO_DE_CLIENTE", source_id: av.id,
+    // La fecha en que ENTRÓ la plata, no la de hoy: un anticipo fechado el día
+    // en que alguien se acordó de contabilizarlo cae en el mes equivocado.
+    voucher_date: voucherDate || String(av.received_at || "").slice(0, 10),
+    description: `Anticipo ${av.advance_code} · ${av.client_name || "cliente"} · ` +
+                 `soporte ${av.support_ref}`,
+    currency: av.currency, importes, post,
+  }, userId);
+}
+
+/** Los abonos de anticipo a facturas que todavía no están en el libro. */
+function abonosSinAsentar(userId, { limit = 100, mes = null } = {}) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+
+  // El alcance se deriva del anticipo, que sí tiene empresa: la tabla de
+  // aplicaciones no la tiene, y apoyarse en una lectura previa es el patrón
+  // «salvado por el vecindario».
+  const filas = db.prepare(`
+    SELECT ap.id, ap.amount_minor, ap.applied_at, av.advance_code, av.currency,
+           av.support_ref, f.full_number
+      FROM client_advance_applications ap
+      JOIN client_advances av ON av.id = ap.advance_id
+      LEFT JOIN fe_documents f ON f.id = ap.document_id
+     WHERE av.organization_id IS ?
+       AND ap.reversed_at IS NULL
+       AND NOT EXISTS (
+         SELECT 1 FROM acc_vouchers v
+          WHERE v.organization_id = ?
+            AND v.source_kind = 'ABONO_DE_ANTICIPO'
+            AND v.source_id = ap.id
+            AND v.reverses_id IS NULL
+            AND v.status <> 'ANULADO')
+       AND (? IS NULL OR substr(ap.applied_at,1,7) = ?)
+     ORDER BY ap.id DESC
+     LIMIT ?`).all(a.organizationId, a.organizationId, mes, mes,
+                   Math.min(Number(limit) || 100, 500));
+
+  const reglas = new Set(
+    db.prepare(`SELECT line_role FROM acc_posting_rules
+         WHERE organization_id = ? AND source_kind = 'ABONO_DE_ANTICIPO'
+           AND active = 1`).all(a.organizationId).map(r => r.line_role));
+  const cerrados = mesesCerrados(a.organizationId);
+
+  return { ok: true, documentos: filas.map(f => {
+    const importes = importesDeAbono(f);
+    const faltan = Object.keys(importes).filter(p => !reglas.has(p));
+    return {
+      id: f.id, advance_code: f.advance_code, full_number: f.full_number,
+      applied_at: f.applied_at, currency: f.currency, support_ref: f.support_ref,
+      total_minor: Number(f.amount_minor) || 0,
+      importes, reglas_que_faltan: faltan,
+      periodo_cerrado: cerrados.has(String(f.applied_at || "").slice(0, 7)),
+      se_puede_asentar: faltan.length === 0 && Object.keys(importes).length > 0,
+    };
+  }) };
+}
+
+function asentarAbono(applicationId, { voucherDate = null, post = true } = {}, userId = null) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+
+  const ap = db.prepare(`SELECT ap.*, av.advance_code, av.currency, av.support_ref,
+        f.full_number
+      FROM client_advance_applications ap
+      JOIN client_advances av ON av.id = ap.advance_id
+      LEFT JOIN fe_documents f ON f.id = ap.document_id
+     WHERE ap.id = ? AND av.organization_id IS ?`)
+    .get(Number(applicationId), a.organizationId);
+  if (!ap) return fail("DOCUMENTO_NO_ENCONTRADO");
+
+  if (ap.reversed_at) {
+    return fail("ESTADO_NO_ASENTABLE",
+      "Ese abono está reversado: contabilizarlo abonaría algo que se deshizo.");
+  }
+
+  const importes = importesDeAbono(ap);
+  if (Object.keys(importes).length === 0) {
+    return fail("DOCUMENTO_SIN_IMPORTES", "Ese abono no trae importe.");
+  }
+
+  return asentarDocumento({
+    source_kind: "ABONO_DE_ANTICIPO", source_id: ap.id,
+    voucher_date: voucherDate || String(ap.applied_at || "").slice(0, 10),
+    description: `Abono del anticipo ${ap.advance_code} a la factura ` +
+                 `${ap.full_number || "(sin número)"} · soporte ${ap.support_ref}`,
+    currency: ap.currency, importes, post,
+  }, userId);
+}
+
+
 // ═══ GOS-269 · LA FACTURA DE PROVEEDOR AL LIBRO ═════════════════════════════
 //
 // Esta ya guarda el dinero en unidades menores ENTERAS, así que no hay
@@ -1884,6 +2104,7 @@ module.exports = {
   lineasBancariasSinAsentar, asentarLineaBancaria, origenDeLineaBancaria,
   sembrarClases, cuentas, crearCuenta,
   periodos, cerrarPeriodo, reabrirPeriodo, periodoDe,
+  anticiposSinAsentar, asentarAnticipo, abonosSinAsentar, asentarAbono,
   revisarLineas, crearComprobante, contabilizar, reversar, anularBorrador,
   comprobantes, comprobante, balanceDePrueba,
 };

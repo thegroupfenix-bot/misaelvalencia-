@@ -1853,6 +1853,113 @@ function LineasBancarias() {
   );
 }
 
+// ─── GOS-292 · El anticipo del cliente y su abono, sin asiento ──────────────
+//
+// GOS-291 construyó el anticipo y lo dejó fuera del libro: la plata entraba al
+// sistema y la contabilidad no se enteraba. Son DOS paneles porque son dos
+// hechos contables: recibir la plata crea un pasivo con el cliente, y abonarla a
+// la factura cruza ese pasivo contra la cuenta por cobrar. Un solo panel
+// escondería que el segundo asiento falta, y entonces el pasivo con el cliente
+// quedaría abierto en el libro aunque la factura ya esté cobrada.
+//
+// Los dos usan la MISMA pieza de fecha de asiento que los otros cuatro paneles:
+// una regla escrita seis veces se arregla una vez y se queda mal en las otras
+// cinco. Y el cuerpo de la tabla también se comparte, por lo mismo.
+function SinAsentarGenerico({ titulo, explica, ruta, rutaPost, columnas, fila }) {
+  const pend = useDatos(ruta);
+  const { obrando, correr, Aviso } = useAccion({ onHecho: () => pend.recargar() });
+  const fechaAsiento = useFechaDeAsiento();
+
+  const filas = pend.datos?.documentos || [];
+  const listos = filas.filter(d => d.se_puede_asentar).length;
+
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <Aviso />
+      <Card>
+        <div style={{ display: "flex", justifyContent: "space-between",
+                      alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
+          <strong>{titulo}</strong>
+          <Chip tone={filas.length > 0 && listos === 0 ? "danger" : "neutral"}>
+            {filas.length} pendiente(s) · {listos} con reglas completas
+          </Chip>
+        </div>
+        <p style={{ margin: "6px 0 10px", fontSize: 12.5, color: "var(--muted)" }}>
+          {explica}
+        </p>
+
+        {pend.error ? (
+          <Fallo error={pend.error} que={titulo.toLowerCase()} onRecargar={pend.recargar} />
+        ) : filas.length === 0 ? (
+          <Empty icon="." title="Todo está en el libro" />
+        ) : (
+          <Table head={[...columnas, "Importe", "Estado", ""]}>
+            {filas.map(d => (
+              <tr key={d.id}>
+                {fila(d)}
+                <td style={{ textAlign: "right" }}>{pesos(d.total_minor)} {d.currency}</td>
+                <td>
+                  {d.se_puede_asentar ? (
+                    <span style={{ color: "var(--muted)", fontSize: 12 }}>listo</span>
+                  ) : (
+                    <span style={{ fontSize: 12, color: "#92400e" }}>
+                      falta la regla de{" "}
+                      {d.reglas_que_faltan.join(", ").toLowerCase().replace(/_/g, " ")}
+                    </span>
+                  )}
+                  <fechaAsiento.Celda fila={d} />
+                </td>
+                <td>
+                  <Btn disabled={obrando || !d.se_puede_asentar || fechaAsiento.falta(d)}
+                    onClick={() => correr(() => apiFetch(`${rutaPost}/${d.id}/post`,
+                      { method: "POST", body: fechaAsiento.cuerpo(d) }),
+                      "Contabilizado.")}>
+                    Contabilizar
+                  </Btn>
+                </td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+function AnticiposSinAsentar() {
+  return <SinAsentarGenerico
+    titulo="Anticipos de clientes sin asiento"
+    explica={"Plata que ENTRO. Al recibirla nace un pasivo con el cliente: todavia " +
+             "no es un ingreso, porque el servicio no se ha prestado. La cuenta la " +
+             "decide la regla, no el sistema."}
+    ruta="/accounting/pending-client-advances"
+    rutaPost="/accounting/client-advances"
+    columnas={["Anticipo", "Fecha", "Cliente", "Soporte"]}
+    fila={d => (<>
+      <td style={{ fontFamily: "monospace" }}>{d.advance_code}</td>
+      <td>{d.received_at}</td>
+      <td>{d.client_name || "-"}</td>
+      <td>{d.support_ref}</td>
+    </>)} />;
+}
+
+function AbonosSinAsentar() {
+  return <SinAsentarGenerico
+    titulo="Abonos de anticipo sin asiento"
+    explica={"Cruzar el anticipo contra la factura NO mueve plata: es una " +
+             "reclasificacion, y por eso no toca banco. Sin este asiento, el " +
+             "pasivo con el cliente queda abierto aunque la factura este cobrada."}
+    ruta="/accounting/pending-advance-applications"
+    rutaPost="/accounting/advance-applications"
+    columnas={["Anticipo", "Factura", "Aplicado", "Soporte"]}
+    fila={d => (<>
+      <td style={{ fontFamily: "monospace" }}>{d.advance_code}</td>
+      <td>{d.full_number || "-"}</td>
+      <td>{String(d.applied_at || "").slice(0, 10)}</td>
+      <td>{d.support_ref}</td>
+    </>)} />;
+}
+
 const PESTANAS = [
   ["diario", "Comprobante de diario", Comprobantes],
   ["catalogo", "Catálogo de cuentas", Catalogo],
@@ -1863,6 +1970,8 @@ const PESTANAS = [
   ["caja", "Caja menor sin asiento", CajaSinAsentar],
   ["proveedores", "Proveedores sin asiento", ProveedoresSinAsentar],
   ["extracto", "Extracto sin asiento", LineasBancarias],
+  ["anticipos", "Anticipos sin asiento", AnticiposSinAsentar],
+  ["abonos", "Abonos sin asiento", AbonosSinAsentar],
   ["reglas", "Reglas de contabilización", Reglas],
   ["periodos", "Períodos", Periodos],
 ];

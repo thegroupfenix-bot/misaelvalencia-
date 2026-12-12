@@ -262,12 +262,24 @@ test("la pantalla de pendientes lee los nombres que el servicio devuelve", () =>
   assert.ok(d, "hace falta un pendiente para comparar");
 
   // `Pendientes` se declara DESPUÉS de `Reglas` en el archivo, así que el
-  // límite de abajo es la lista de pestañas, no el otro componente. La primera
-  // versión de esto usaba `Reglas` como límite y el rango salía vacío: una
-  // extracción que no encuentra nada tiene que fallar, no pasar.
+  // límite de abajo no puede ser ese componente. La primera versión usaba
+  // `Reglas` como límite y el rango salía vacío: una extracción que no
+  // encuentra nada tiene que fallar, no pasar.
+  //
+  // GOS-292 · Y TAMPOCO PUEDE SER LA LISTA DE PESTAÑAS. Lo era, y al agregar
+  // los paneles del anticipo del cliente —que se declaran entre medias— la
+  // ventana se tragó componentes que leen OTRA respuesta: la prueba acusó a
+  // `Pendientes` de leer `advance_code`, que es de otro servicio.
+  //
+  // El límite es la siguiente declaración de función: eso es el componente, que
+  // es lo que esta prueba dice medir. Una ventana que crece con el archivo mide
+  // cada vez otra cosa.
   const i = pantalla.indexOf("function Pendientes()");
-  const j = pantalla.indexOf("const PESTANAS = [");
-  assert.ok(i >= 0 && j > i, "no se encontró el bloque de la pestaña");
+  assert.ok(i >= 0, "no se encontró el componente de la pestaña");
+  const sig = pantalla.indexOf("\nfunction ", i + 10);
+  const tabs = pantalla.indexOf("const PESTANAS = [");
+  const j = sig > i ? Math.min(sig, tabs > i ? tabs : sig) : tabs;
+  assert.ok(j > i, "no se encontró el final del componente");
   const leidos = [...new Set([...pantalla.slice(i, j)
     .matchAll(/\bd\.([a-z_][a-z0-9_]*)\b/g)].map(m => m[1]))];
   assert.ok(leidos.length >= 6,

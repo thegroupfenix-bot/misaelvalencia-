@@ -120,6 +120,37 @@ router.post("/supplier-invoices/:id(\\d+)/post", requirePerm(M, "CREAR"), guard(
   send(res, r);
 }));
 
+// ─── GOS-292 · El anticipo del cliente y su abono, sin asiento ──────────────
+//
+// GOS-291 construyó el anticipo y lo dejó fuera del libro: la plata entraba al
+// sistema y la contabilidad no se enteraba. Son dos fuentes porque son dos
+// hechos —recibir crea un pasivo con el cliente, abonar lo cruza contra la
+// cuenta por cobrar— y con una sola la segunda saldría con los lados de la
+// primera.
+router.get("/pending-client-advances", requirePerm(M, "VER"), guard((req, res) => {
+  send(res, con.anticiposSinAsentar(req.user?.id, { limit: req.query.limit }));
+}));
+
+router.post("/client-advances/:id(\\d+)/post", requirePerm(M, "CREAR"), guard((req, res) => {
+  const r = con.asentarAnticipo(Number(req.params.id),
+    { voucherDate: req.body?.voucher_date || null }, req.user?.id);
+  if (r.ok) audit(req, "ANTICIPO_CLIENTE_CONTABILIZADO", "acc_vouchers", r.id,
+                  { anticipo: Number(req.params.id) });
+  send(res, r);
+}));
+
+router.get("/pending-advance-applications", requirePerm(M, "VER"), guard((req, res) => {
+  send(res, con.abonosSinAsentar(req.user?.id, { limit: req.query.limit }));
+}));
+
+router.post("/advance-applications/:id(\\d+)/post", requirePerm(M, "CREAR"), guard((req, res) => {
+  const r = con.asentarAbono(Number(req.params.id),
+    { voucherDate: req.body?.voucher_date || null }, req.user?.id);
+  if (r.ok) audit(req, "ABONO_DE_ANTICIPO_CONTABILIZADO", "acc_vouchers", r.id,
+                  { abono: Number(req.params.id) });
+  send(res, r);
+}));
+
 // ─── GOS-270 · Líneas del extracto sin asiento ──────────────────────────────
 //
 // Solo las SIN EMPAREJAR: una línea conciliada ya está en el libro, y

@@ -133,10 +133,24 @@ test("el mes cerrado de una empresa no marca los documentos de la otra", () => {
   assert.equal(m.periodo_cerrado, true, JSON.stringify(m));
 });
 
-test("las cuatro pantallas mandan la fecha y no habilitan el botón sin ella", () => {
+test("todo panel que contabiliza usa la pieza compartida de la fecha", () => {
   // De FORMA, como las demás pruebas de pantalla de este repositorio: el suite
-  // no ejecuta React. Mide que la pieza compartida esté usada en los cuatro
-  // paneles, que es lo que se desincroniza cuando la regla se copia.
+  // no ejecuta React. Mide que la pieza compartida esté usada en TODOS los
+  // paneles que contabilizan, que es lo que se desincroniza cuando la regla se
+  // copia.
+  //
+  // GOS-292 · ESTA PRUEBA CAMBIÓ DE NÚMERO, Y NO POR CONVENIENCIA.
+  //
+  // Decía «cuatro» y exigía exactamente cuatro usos. Al agregar los dos paneles
+  // del anticipo del cliente se puso roja —que es exactamente para lo que
+  // está—. Lo que cambió no es la regla: los dos paneles nuevos NO repiten la
+  // tabla, van por un componente compartido —`SinAsentarGenerico`— que usa la
+  // pieza una vez para los dos.
+  //
+  // Así que lo que se mide ahora no es un número de paneles sino la propiedad
+  // que importa: que NINGÚN sitio que contabilice mande la fecha por su cuenta.
+  // Se comprueba contando los `apiFetch` de contabilizar y exigiendo que todos
+  // pasen por `fechaAsiento.cuerpo(`.
   const src = fs.readFileSync(
     path.join(__dirname, "..", "..", "frontend", "src", "components", "Contabilidad.jsx"),
     "utf8");
@@ -144,22 +158,29 @@ test("las cuatro pantallas mandan la fecha y no habilitan el botón sin ella", (
   assert.ok(/function useFechaDeAsiento\(\)/.test(src),
     "desapareció la pieza compartida de la fecha de asiento");
 
+  // Todo POST a una ruta `/post` tiene que llevar el cuerpo de la pieza. Un
+  // `body: {}` o un cuerpo propio es el defecto volviendo.
+  const posts = [...src.matchAll(/apiFetch\(\s*`?[^`"')]*\/post`?,\s*\{[^}]*body:\s*([^,}]+)/g)]
+    .map(m => m[1].trim());
+  // CINCO Y NO SEIS, y la diferencia es el punto de este cambio: hay SEIS
+  // paneles que contabilizan y CINCO sitios de código que lo hacen, porque los
+  // dos del anticipo comparten uno. Puse seis y la prueba lo dijo.
+  assert.ok(posts.length >= 5,
+    `solo encontró ${posts.length} llamadas de contabilizar y hay al menos cinco: ` +
+    `la expresión dejó de casar y esta prueba está verde sin medir nada`);
+  const sueltas = posts.filter(b => !/fechaAsiento\.cuerpo\(/.test(b));
+  assert.deepEqual(sueltas, [],
+    "Hay paneles que contabilizan mandando un cuerpo propio en vez del de la " +
+    "pieza compartida: con el mes cerrado, el botón volverá con PERIODO_CERRADO.\n  " +
+    sueltas.join("\n  "));
+
+  // Y que cada uso de la pieza venga con su freno y su aviso: recoger la fecha
+  // sin frenar el botón manda una fecha vacía, que es peor que no ofrecerla.
   const usos = (src.match(/const fechaAsiento = useFechaDeAsiento\(\);/g) || []).length;
-  assert.equal(usos, 4,
-    `la pieza se usa en ${usos} paneles y son cuatro: ventas, caja menor, ` +
-    `proveedores y extracto bancario. Un panel que no la use vuelve a mandar ` +
-    `la fecha del documento y el botón volverá con PERIODO_CERRADO.`);
-
-  const cuerpos = (src.match(/fechaAsiento\.cuerpo\(/g) || []).length;
-  assert.equal(cuerpos, 4, `${cuerpos} paneles mandan la fecha elegida, y son cuatro`);
-
-  const frenos = (src.match(/fechaAsiento\.falta\(/g) || []).length;
-  assert.equal(frenos, 4,
-    `${frenos} paneles frenan el botón sin fecha, y son cuatro: sin el freno se ` +
-    `manda una fecha vacía, que es peor que no ofrecerla`);
-
-  const celdas = (src.match(/<fechaAsiento\.Celda fila=\{/g) || []).length;
-  assert.equal(celdas, 4, `${celdas} paneles muestran el aviso, y son cuatro`);
+  assert.equal((src.match(/fechaAsiento\.falta\(/g) || []).length, usos,
+    "hay usos de la pieza sin freno del botón");
+  assert.equal((src.match(/<fechaAsiento\.Celda fila=\{/g) || []).length, usos,
+    "hay usos de la pieza sin el aviso en pantalla");
 
   // Y lo que la pieza NO debe hacer: elegir la fecha por su cuenta.
   const i = src.indexOf("function useFechaDeAsiento()");

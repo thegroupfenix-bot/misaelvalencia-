@@ -7029,6 +7029,54 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-292 · El anticipo del cliente llega al libro
+
+GOS-291 lo construyó y lo dejó **fuera de la contabilidad**: la plata entraba al sistema y el
+libro no se enteraba. Es el mismo hueco que tuvieron las cuatro fuentes anteriores antes de
+GOS-267 a GOS-270, y cerrarlo en el ciclo siguiente evita que se quede años así.
+
+**Son dos hechos y por eso dos fuentes:**
+
+```
+RECIBIR el anticipo    ->  entra plata y nace un PASIVO con el cliente
+ABONARLO a la factura  ->  ese pasivo se cruza contra la cuenta por cobrar
+```
+
+Con una sola fuente la segunda saldría con los lados de la primera —el mismo motivo por el que la
+caja menor se partió por dirección—. Y **sin la segunda, el pasivo con el cliente quedaría abierto
+en el libro para siempre** aunque la factura ya estuviera cobrada.
+
+`ANTICIPO_RECIBIDO` es un papel de línea **nuevo** y no se reusó `ANTICIPO_APLICADO`: recibir
+crea el pasivo y abonar lo cancela, y archivar el primero bajo el nombre del segundo es el mal
+etiquetado que la lista cerrada de papeles existe para evitar, igual que `INGRESO` existe aparte
+de `SUBTOTAL`. Las **cuentas** las sigue decidiendo el contador con sus reglas.
+
+Hay prueba de que el asiento del abono **no toca la cuenta de bancos**: cruzar un anticipo es una
+reclasificación, no un pago, y una línea de banco ahí diría que entró plata dos veces.
+
+**Y lo primero que hice fue agregarlas a la lista del cierre de período.** Sin eso, cerrar el mes
+dejaría un anticipo recibido fuera del libro para siempre: es el defecto de GOS-283, y **una
+fuente nueva lo reabre si no se agrega a esa lista**. La prueba cierra octubre con un anticipo
+pendiente y exige que el cierre se niegue nombrándolo.
+
+### Tres detectoras del repositorio volvieron a hablar, y las tres tenían razón
+
+1. **El trinquete de la pieza compartida** exigía «exactamente cuatro» usos y se puso rojo. Lo que
+   cambió no es la regla: los dos paneles nuevos **no repiten la tabla**, van por un componente
+   compartido que usa la pieza una vez para los dos. Así que la prueba dejó de contar paneles y
+   pasó a medir la propiedad que importa: que **ningún** sitio que contabilice mande la fecha por
+   su cuenta. Puse el piso en seis, la prueba dijo que eran cinco —seis paneles, cinco sitios de
+   código— y lo corregí con el motivo escrito.
+2. **El detector de campos de pantalla** acusó a `Pendientes` de leer `advance_code`. Su ventana
+   iba hasta la lista de pestañas, y mis paneles nuevos —declarados entre medias— cayeron dentro.
+   El límite pasa a ser la siguiente declaración de función, que es lo que la prueba dice medir:
+   **una ventana que crece con el archivo mide cada vez otra cosa.** Comprobado con sabotaje que
+   sigue cazando un campo inventado.
+3. Y los dos trinquetes de pantalla exigieron los dos paneles nuevos en el mismo ciclo que las
+   rutas, como debe ser.
+
+**4.323 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
 ## GOS-291 · El anticipo del cliente, que estaba contestado y sin construir
 
 Primero un barrido que no dio nada, y se dice: de los candidatos que quedaban de GOS-289
