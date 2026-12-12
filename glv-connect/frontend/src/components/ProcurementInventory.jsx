@@ -138,9 +138,52 @@ export default function ProcurementInventory({ user, showNotif }) {
     <div style={{ marginTop: 20 }}><PostulacionesDeProveedor /></div>
   </div>;
 }
+// GOS-311 · EL TABLERO ROTULABA «USD» A MANO UNA CIFRA QUE PUEDE NO SERLO.
+//
+// La tabla por renglón de arriba está bien desde GOS-103: muestra un valor por
+// moneda y nunca los suma. Este panel de resumen seguía con el defecto que ese
+// ciclo cerró, en dos sitios:
+//
+//   Number(k.inventory_value||0).toLocaleString() + " USD"
+//   Number(r.value||0).toLocaleString() + " USD"
+//
+// Y la ruta hacía su trabajo completo: devuelve `inventory_currency` cuando hay
+// UNA sola moneda, `inventory_mixed_currencies` cuando el número suma varias, y
+// `inventory_currencies_found` con cuáles encontró. Su propio comentario dice
+// «quien lea el tablero tiene derecho a saber que el número suma monedas
+// distintas». La pantalla ignoraba los tres y escribía USD.
+//
+// POR QUÉ ES PEOR QUE UN AVISO SIN MOSTRAR: el rótulo era doblemente falso.
+// Cuando hay más de una moneda el servidor cae a la moneda por omisión, así que
+// ni la cifra ni el rótulo salían de los datos. Un aviso que no se muestra deja
+// a alguien sin enterarse; un rótulo equivocado en una cifra de plata lo hace
+// enterarse de algo que no es cierto — y en un tablero, que es lo primero que se
+// mira, sin nada que invite a dudar.
+//
+// NO SE ESCONDE LA CIFRA cuando mezcla: se muestra con la advertencia al lado.
+// Esconderla dejaría el tablero sin la única cifra de valor que tiene, y el
+// problema no es la cifra sino creer que está en una moneda.
 function Overview({ report }) {
   if (!report) return null;
   const k=report.kpis||{};
-  const tiles=[["Alertas abiertas",k.open_alerts,"#dc2626"],["Solicitudes pendientes",k.pending_purchase_requests,"#d97706"],["Órdenes activas",k.pending_purchase_orders,"#2563eb"],["Stock bajo mínimo",k.low_stock_items,"#7c3aed"],["Valor inventario",Number(k.inventory_value||0).toLocaleString()+" USD","#059669"]];
-  return <><div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(180px,1fr))",gap:14,marginBottom:16}}>{tiles.map(([label,value,color])=><div key={label} style={card}><p style={{margin:"0 0 8px",color:"var(--color-text-secondary)",fontSize:12}}>{label}</p><p style={{margin:0,fontSize:23,fontWeight:700,color}}>{value}</p></div>)}</div><div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:16}}><div style={card}><h3 style={{marginTop:0}}>Órdenes vencidas</h3><Table rows={report.overdue_orders||[]} empty="No hay órdenes vencidas." columns={[{label:"Orden",key:"code"},{label:"Proveedor",key:"supplier_name"},{label:"Días",key:"late_days"},{label:"Estado",key:"status"}]}/></div><div style={card}><h3 style={{marginTop:0}}>Valor por bodega</h3><Table rows={report.inventory_by_warehouse||[]} columns={[{label:"Bodega",render:r=>r.code+" · "+r.name},{label:"Valor",render:r=>Number(r.value||0).toLocaleString()+" USD"}]}/></div></div></>;
+  const mezcla = k.inventory_mixed_currencies === true;
+  const monedas = k.inventory_currencies_found || [];
+  // La moneda sale de los datos o no va. Sin ninguna declarada, «sin moneda
+  // declarada» dice la verdad; un código inventado, no.
+  const rotulo = mezcla
+    ? "en varias monedas"
+    : (k.inventory_currency || monedas[0] || "sin moneda declarada");
+  const valorInv = Number(k.inventory_value||0).toLocaleString() + " " + rotulo;
+  const tiles=[["Alertas abiertas",k.open_alerts,"#dc2626"],["Solicitudes pendientes",k.pending_purchase_requests,"#d97706"],["Órdenes activas",k.pending_purchase_orders,"#2563eb"],["Stock bajo mínimo",k.low_stock_items,"#7c3aed"],["Valor inventario",valorInv,mezcla?"#d97706":"#059669"]];
+  return <><div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(180px,1fr))",gap:14,marginBottom:16}}>{tiles.map(([label,value,color])=><div key={label} style={card}><p style={{margin:"0 0 8px",color:"var(--color-text-secondary)",fontSize:12}}>{label}</p><p style={{margin:0,fontSize:23,fontWeight:700,color}}>{value}</p></div>)}</div>
+    {mezcla && <div style={{...card,marginBottom:16,borderLeft:"3px solid #d97706"}}>
+      <strong style={{fontSize:13.5}}>El valor del inventario suma {monedas.join(" y ")}</strong>
+      <p style={{margin:"6px 0 0",fontSize:12.5,lineHeight:1.55}}>
+        No se convierte a una sola moneda: no hay tasa de cambio declarada para
+        este tablero, y aplicar una inventada cambiaría la cifra sin que nadie lo
+        sepa. Para leer cada moneda por separado, mire «Existencias y
+        valorización», que las muestra una por una.
+      </p>
+    </div>}
+    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:16}}><div style={card}><h3 style={{marginTop:0}}>Órdenes vencidas</h3><Table rows={report.overdue_orders||[]} empty="No hay órdenes vencidas." columns={[{label:"Orden",key:"code"},{label:"Proveedor",key:"supplier_name"},{label:"Días",key:"late_days"},{label:"Estado",key:"status"}]}/></div><div style={card}><h3 style={{marginTop:0}}>Valor por bodega</h3><Table rows={report.inventory_by_warehouse||[]} columns={[{label:"Bodega",render:r=>r.code+" · "+r.name},{label:`Valor (${rotulo})`,render:r=>Number(r.value||0).toLocaleString()}]}/></div></div></>;
 }
