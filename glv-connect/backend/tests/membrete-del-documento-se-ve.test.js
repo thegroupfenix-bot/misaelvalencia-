@@ -150,10 +150,20 @@ test("la pantalla distingue el membrete congelado del de hoy", () => {
   assert.match(pantalla, /detalle\.membrete\.origen\s*===\s*"EMISION"/,
     "la pantalla no compara el origen del membrete");
   // Y que las dos ramas digan cosas DISTINTAS: una condición cuyas dos salidas
-  // son el mismo texto no distingue nada, y es lo que quedó al sabotear.
-  const rama = pantalla.slice(pantalla.indexOf('detalle.membrete.origen'));
-  const textos = [...rama.slice(0, 400).matchAll(/"([^"]{8,})"/g)].map(m => m[1]);
-  assert.ok(textos.length >= 3 && textos[1] !== textos[2],
+  // son el mismo texto no distingue nada.
+  //
+  // El ternario se lee COMPLETO con un solo patrón. Mi primer intento recogía
+  // «los textos de 8 letras o más» después del `===`, y el patrón casaba los
+  // HUECOS entre comillas en vez de los literales —empezaba a contar desde la
+  // comilla de cierre de «EMISION»—, así que comparaba basura contra basura y
+  // pasaba siempre. Lo vi porque el sabotaje que iguala las dos ramas no se
+  // ponía rojo.
+  const ternario = pantalla.match(
+    /detalle\.membrete\.origen\s*===\s*"EMISION"\s*\?\s*"([^"]+)"\s*:\s*"([^"]+)"/);
+  assert.ok(ternario,
+    "no se pudo leer el ternario del origen del membrete, así que esta prueba " +
+    "no está midiendo nada");
+  assert.notEqual(ternario[1], ternario[2],
     "las dos ramas del origen dicen lo mismo, así que no distinguen el " +
-    `membrete congelado del de hoy: ${JSON.stringify(textos.slice(0, 3))}`);
+    `membrete congelado del de hoy: «${ternario[1]}»`);
 });
