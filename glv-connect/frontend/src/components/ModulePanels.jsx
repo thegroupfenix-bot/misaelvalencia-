@@ -1313,6 +1313,22 @@ export function DocSupportPanel() {
   const docs = emitidos.datos?.issuances ?? [];
   const sinFirma = emitidos.datos?.sin_firma ?? 0;
 
+  // GOS-309 · El aviso de base legal ajena, que se calculaba y no se mostraba.
+  //
+  // El servicio resuelve `base_legal_aplica` por el país de la empresa que
+  // emite, la ruta lo devuelve con su `aviso_base_legal`, y hasta hoy NINGUNA
+  // pantalla leía ninguno de los dos. Medido con las tres empresas tal como
+  // están: 4 de 14 plantillas para Miami y 4 de 14 para Brasil traen una base
+  // legal colombiana que no rige donde se emite el papel.
+  //
+  // El soporte se emite igual —no se bloquea, porque el papel sigue sirviendo
+  // para su propósito interno—, pero quien lo emite tiene que saber que NO está
+  // respaldado por esa norma. Lo contrario se descubre el día del reclamo, que
+  // es el único día en que ya no se puede arreglar.
+  const tsPlantillas = plantillas.datos?.templates ?? [];
+  const baseAjena = tsPlantillas.filter(t => t.base_legal_aplica === false);
+  const paisEntidad = tsPlantillas.find(t => t.pais_entidad)?.pais_entidad || null;
+
   return (
     <PanelShell
       titulo="Soportes Documentales" mitico="CLÍO"
@@ -1353,22 +1369,60 @@ export function DocSupportPanel() {
         </Card>
       )}
 
+      {baseAjena.length > 0 && (
+        <Card tone="warn">
+          <strong>
+            {baseAjena.length} plantilla(s) con una base legal que no rige
+            {paisEntidad ? ` en ${paisEntidad}` : " donde emite esta empresa"}
+          </strong>
+          <p style={{ margin: "6px 0 10px", fontSize: 13 }}>
+            No bloquea: el soporte sigue sirviendo para su propósito interno. Pero
+            <strong> no está respaldado por la norma que la plantilla cita</strong>,
+            porque esa norma es de otro país. Registre la plantilla de esta empresa
+            con su propia base legal antes de usar estos soportes como respaldo
+            ante una autoridad.
+          </p>
+          <Lista filas={baseAjena}
+            cols={[["name", "Plantilla"],
+                   ["legal_basis", "Norma que cita"],
+                   ["legal_basis_country", "De qué país"],
+                   ["plantilla_origen", "Viene de",
+                    v => v === "ENTIDAD" ? "esta empresa" : "la general"],
+                   ["aviso_base_legal", "Por qué"]]} />
+        </Card>
+      )}
+
       {emitiendo && (
         <Card>
           <strong>Emitir un soporte</strong>
           <div style={{ marginTop: 12, display: "grid", gap: 10 }}>
             <Field label="Qué soporte *"
-                   hint="La plantilla decide cuántas copias lleva, a qué áreas se reporta y si exige firma.">
+                   hint="La plantilla decide cuántas copias lleva, a qué áreas se reporta y si exige firma. «(base legal de otro país)» quiere decir que el papel se emite, pero esa norma no rige acá.">
               <select style={inputEstilo} value={kind} disabled={obrando}
                       onChange={e => setKind(e.target.value)}>
                 <option value="">Elija…</option>
-                {(plantillas.datos?.templates ?? []).map(t => (
+                {tsPlantillas.map(t => (
                   <option key={t.doc_kind} value={t.doc_kind}>
                     {t.name}{t.requires_signature ? " (exige firma)" : ""}
+                    {t.base_legal_aplica === false
+                      ? ` (base legal de ${t.legal_basis_country}, no rige acá)`
+                      : ""}
+                    {t.plantilla_origen === "ENTIDAD" ? " · de esta empresa" : ""}
                   </option>
                 ))}
               </select>
             </Field>
+            {/* El aviso de la plantilla ELEGIDA, debajo del selector: la tarjeta
+                de arriba las lista todas, pero quien ya eligió una necesita
+                verlo sin volver a buscar en la lista. */}
+            {(() => {
+              const t = tsPlantillas.find(x => x.doc_kind === kind);
+              return t && t.base_legal_aplica === false ? (
+                <div style={{ fontSize: 12.5, color: "var(--warn, #b26a00)" }}>
+                  {t.aviso_base_legal}
+                </div>
+              ) : null;
+            })()}
             <div style={{ display: "grid", gap: 10,
                           gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" }}>
               <Field label="Título *">

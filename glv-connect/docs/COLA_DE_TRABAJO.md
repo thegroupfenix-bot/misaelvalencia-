@@ -7029,6 +7029,74 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-309 · El sistema sabía que la base legal no aplicaba y no lo decía
+
+Seguí el barrido de las siete tablas sin prueba. `doc_template_overrides`
+resultó **bien construida**: se lee acotada por empresa, la excepción hereda lo
+que no declara —y no lo pisa con nulos, que es el atajo que dejaría una
+plantilla sin copias ni firmantes—, y el servicio calcula si la base legal de la
+plantilla aplica a la empresa que emite.
+
+El hueco estaba **después**. Cinco campos se calculan y la ruta los devuelve:
+
+```
+plantilla_origen · aviso_base_legal · base_legal_aplica · override_id · pais_entidad
+```
+
+Y **ninguna pantalla leía ninguno**. El panel mostraba el nombre de la plantilla
+y «exige firma», nada más.
+
+### Lo que pesa, medido
+
+Con las tres empresas tal como están y las 14 plantillas activas:
+
+| Empresa | País | Plantillas con base legal que NO le aplica |
+|---|---|---|
+| GLV | CO | 0 de 14 |
+| GLVUS | US | **4 de 14** |
+| GLVBR | BR | **4 de 14** |
+
+Quien emite desde Miami o desde Brasil tiene cuatro soportes cuya base legal es
+colombiana, y el sistema **lo sabía y no lo decía**. El papel se emite igual y
+parece respaldado por una norma que no rige donde se emitió — y eso se descubre
+el día del reclamo, que es el único día en que ya no se puede arreglar.
+
+Mismo defecto que GOS-305 cerró en el aviso de régimen de facturación: un
+servicio que avisa, una ruta que lo devuelve, y nadie que lo muestre.
+
+### Y `plantilla_origen`, que es GOS-92 otra vez
+
+Sin él, quien registra la plantilla de su empresa **no puede saber si quedó
+aplicada**. Una palanca configurable que no se puede comprobar es una palanca
+que nadie sabe si está puesta.
+
+### Lo que se agregó
+
+Una tarjeta de advertencia que lista las plantillas marcadas con la norma que
+citan, de qué país es, si viene de la general o de esta empresa, y el motivo; y
+un renglón bajo el selector con el aviso de **la plantilla elegida** — la
+tarjeta las lista todas, pero quien ya eligió una no debería volver a buscarla.
+
+**No bloquea**, a propósito: el soporte sigue sirviendo para su propósito
+interno. Lo que no puede es parecer respaldado por una norma ajena.
+
+### Mi defecto del ciclo, y lo encontró un sabotaje
+
+La primera versión de la prueba de pantalla buscaba el nombre del campo **en el
+archivo entero**, así que **el comentario que explica el arreglo la satisfacía
+solo**. Saboteé el único sitio donde el aviso se pinta y siguió verde.
+
+Es la **cuarta vez** en esta sesión que un comentario mío satisface a un detector
+mío. Ahora los comentarios se quitan antes de buscar, y hay una prueba aparte que
+exige los **dos** sitios de pintado por separado: borrar uno dejaba el otro y
+nada avisaba.
+
+Cinco sabotajes, los cinco rojos: el servicio diciendo que todo aplica, el aviso
+saltando también para la colombiana, cada sitio de pintado por su lado, y el
+campo dejado solo en el comentario.
+
+**4.379 pruebas, 0 fallas** en las tres zonas.
+
 ## GOS-308 · El acta de recepción se podía crear y no se podía leer
 
 Lo que GOS-307 dejó anotado. `goods_receipts` **no tenía ninguna ruta de
