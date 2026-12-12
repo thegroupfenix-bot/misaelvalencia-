@@ -90,7 +90,12 @@ const ORIGENES_DE_ASIENTO = [
   "CAJA_MENOR_ENTRADA",
   "NOMINA",
   "LIQUIDACION_PORTUARIA",
-  "EXTRACTO_BANCARIO",
+  // GOS-270 · EL EXTRACTO VA POR DIRECCIÓN, igual que la caja menor y por el
+  // mismo motivo: el papel de la regla lleva un solo lado, así que un gasto
+  // bancario y una entrada no pueden compartir regla sin que una salga
+  // invertida.
+  "EXTRACTO_BANCARIO_SALIDA",
+  "EXTRACTO_BANCARIO_ENTRADA",
   "FACTURA_DE_PROVEEDOR",
 ];
 
@@ -827,6 +832,12 @@ const PAPELES_DE_LINEA = [
   "TOTAL_POR_PAGAR",     // la contrapartida en una compra
   "GASTO",
   "COSTO",
+  // GOS-270 · La contrapartida de una ENTRADA que no es una venta: intereses
+  // que abona el banco, un reintegro, un ingreso que no pasó por factura. Sin
+  // este papel, lo único que quedaba para un abono bancario era `SUBTOTAL`, y
+  // archivar unos intereses bajo «subtotal» es el mal etiquetado que la lista
+  // cerrada existe para evitar. La CUENTA la sigue decidiendo la regla.
+  "INGRESO",
   "BANCO",
   "CAJA",
   "DIFERENCIA_EN_CAMBIO",
@@ -1447,6 +1458,203 @@ function asentarFacturaDeProveedor(invoiceId, { voucherDate = null, post = true 
   }, userId);
 }
 
+
+// ═══ GOS-270 · LAS LÍNEAS DEL EXTRACTO QUE NADIE REGISTRÓ ═══════════════════
+//
+// POR QUÉ ESTE DOCUMENTO NO SE PARECE A LOS OTROS TRES
+//
+// Una línea del extracto bancario **ya emparejada** con un asiento YA ESTÁ en
+// el libro: eso es lo que hace la conciliación. Asentarla otra vez duplicaría
+// el movimiento, que es exactamente el defecto que esta serie de ciclos viene
+// cerrando. Así que acá solo entran las líneas SIN EMPAREJAR: los cargos que
+// el banco hizo y que nadie registró —comisiones, el 4x1000, intereses, una
+// transferencia que no pasó por ningún documento—.
+//
+// Y LA CUENTA DEL BANCO NO LA DECIDE UNA REGLA
+//
+// `acc_bank_accounts.gl_account_code` ya dice a qué cuenta contable
+// corresponde cada cuenta bancaria, y es NOT NULL. Usar un papel `BANCO` con
+// una sola regla mandaría TODOS los bancos a la misma cuenta, y con tres
+// empresas y varias cuentas eso es un saldo bancario que no se puede conciliar
+// con nada.
+//
+// Así que: el lado del banco sale de la cuenta bancaria, y la CONTRAPARTIDA
+// —qué gasto, qué impuesto, qué ingreso es— sale de una regla que el contador
+// configura, elegida por quien concilia entre las que ya existan.
+//
+// Se llama a `crearComprobante` y no a `asentarDocumento` porque este asiento
+// no se arma solo con reglas: una de sus dos líneas viene de la cuenta
+// bancaria. El camino de escritura al libro sigue siendo uno.
+
+/**
+ * Líneas del extracto sin emparejar y sin asiento propio.
+ * Trae los papeles que YA tienen regla para esa dirección, que es entre lo que
+ * puede elegir quien concilia.
+ */
+function lineasBancariasSinAsentar(userId, { statementId = null, limit = 200 } = {}) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+
+  // El filtro de empresa va EN esta consulta, escrito literalmente, junto a
+  // las filas que trae: convención del repositorio.
+  const extra = statementId ? " AND e.id = ?" : "";
+  const args = statementId
+    ? [a.organizationId, a.organizationId, Number(statementId), Math.min(Number(limit) || 200, 500)]
+    : [a.organizationId, a.organizationId, Math.min(Number(limit) || 200, 500)];
+
+  const lineas = db.prepare(`
+    SELECT l.id, l.line_no, l.value_date, l.description, l.reference,
+           l.direction, l.amount_minor, e.id AS statement_id,
+           e.currency, e.period_from, e.period_to, e.status AS statement_status,
+           b.code AS bank_code, b.name AS bank_name, b.account_last4,
+           b.gl_account_code
+      FROM acc_bank_lines l
+      JOIN acc_bank_statements e ON e.id = l.statement_id
+      JOIN acc_bank_accounts  b ON b.id = e.bank_account_id
+     WHERE e.organization_id IS ?
+       AND l.matched_line_id IS NULL
+       AND NOT EXISTS (
+         SELECT 1 FROM acc_vouchers v
+          WHERE v.organization_id = ?
+            AND v.source_kind IN ('EXTRACTO_BANCARIO_SALIDA','EXTRACTO_BANCARIO_ENTRADA')
+            AND v.source_id = l.id
+            AND v.reverses_id IS NULL
+            AND v.status <> 'ANULADO')${extra}
+     ORDER BY l.value_date DESC, l.id DESC
+     LIMIT ?`).all(...args);
+
+  const reglas = db.prepare(`SELECT source_kind, line_role, account_code, side
+       FROM acc_posting_rules
+      WHERE organization_id = ? AND active = 1
+        AND source_kind IN ('EXTRACTO_BANCARIO_SALIDA','EXTRACTO_BANCARIO_ENTRADA')`)
+    .all(a.organizationId);
+
+  return { ok: true, lineas: lineas.map(l => {
+    const origen = origenDeLineaBancaria(l);
+    const papeles = reglas.filter(r => r.source_kind === origen)
+      .map(r => ({ line_role: r.line_role, account_code: r.account_code, side: r.side }));
+    return {
+      ...l, source_kind: origen,
+      // Entre estos elige quien concilia. Si está vacío, no hay nada que
+      // ofrecer y la pantalla dice que falta configurar reglas.
+      papeles_disponibles: papeles,
+      se_puede_asentar: papeles.length > 0,
+    };
+  }) };
+}
+
+function origenDeLineaBancaria(l) {
+  return String(l.direction).toUpperCase() === "ENTRADA"
+    ? "EXTRACTO_BANCARIO_ENTRADA" : "EXTRACTO_BANCARIO_SALIDA";
+}
+
+/**
+ * Asienta una línea del extracto. `lineRole` dice QUÉ es el movimiento —un
+ * gasto, un impuesto, un ingreso— y la regla configurada para ese papel dice a
+ * qué cuenta va. El lado del banco sale de la cuenta bancaria.
+ */
+function asentarLineaBancaria(bankLineId, { lineRole, voucherDate = null, post = true } = {},
+                              userId = null) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+
+  const l = db.prepare(`
+    SELECT l.id, l.line_no, l.value_date, l.description, l.direction,
+           l.amount_minor, l.matched_line_id, e.currency, e.id AS statement_id,
+           b.gl_account_code, b.name AS bank_name, b.account_last4
+      FROM acc_bank_lines l
+      JOIN acc_bank_statements e ON e.id = l.statement_id
+      JOIN acc_bank_accounts  b ON b.id = e.bank_account_id
+     WHERE l.id = ? AND e.organization_id IS ?`)
+    .get(Number(bankLineId), a.organizationId);
+  // 404 y no 403: decir «no tiene permiso» ya revela que existe.
+  if (!l) return fail("LINEA_NO_ENCONTRADA");
+
+  // LA GUARDA QUE IMPORTA: una línea emparejada ya está en el libro.
+  if (l.matched_line_id) {
+    return { ok: false, error: "LINEA_YA_CONCILIADA",
+      matched_line_id: l.matched_line_id,
+      detail: "Esta línea ya está emparejada con un asiento: ya está en el " +
+              "libro. Asentarla otra vez duplicaría el movimiento. Si el " +
+              "emparejamiento está mal, deshágalo primero." };
+  }
+
+  const origen = origenDeLineaBancaria(l);
+  const papel = String(lineRole ?? "").trim().toUpperCase();
+  if (!papel) {
+    return { ok: false, error: "PAPEL_REQUERIDO",
+      detail: "Diga QUÉ es este movimiento —una comisión, un impuesto, un " +
+              "ingreso— y la regla configurada para ese papel decide la " +
+              "cuenta. El sistema no lo adivina: una línea del extracto no " +
+              "dice a qué cuenta va." };
+  }
+
+  const regla = db.prepare(`SELECT account_code, side FROM acc_posting_rules
+       WHERE organization_id = ? AND source_kind = ? AND line_role = ? AND active = 1`)
+    .get(a.organizationId, origen, papel);
+  if (!regla) {
+    return { ok: false, error: "FALTAN_REGLAS", source_kind: origen, faltan: [papel],
+      detail: `No hay regla activa para ${papel} en ${origen}. Configúrela ` +
+              `antes: el sistema no elige la cuenta por su cuenta.` };
+  }
+
+  // La cuenta del banco sale de la cuenta bancaria, no de una regla: con
+  // varias cuentas bancarias, una sola regla las mandaría todas a la misma
+  // cuenta contable y el saldo no se podría conciliar con ninguna.
+  const cuentaBanco = db.prepare(
+    `SELECT code, postable, active FROM acc_accounts
+      WHERE organization_id = ? AND code = ?`).get(a.organizationId, l.gl_account_code);
+  if (!cuentaBanco) {
+    return { ok: false, error: "CUENTA_DEL_BANCO_NO_EXISTE", raw: l.gl_account_code,
+      detail: `La cuenta bancaria está configurada contra ${l.gl_account_code}, ` +
+              `que no está en el catálogo de esta empresa.` };
+  }
+  if (!cuentaBanco.postable) {
+    return { ok: false, error: "CUENTA_DEL_BANCO_NO_IMPUTABLE", raw: l.gl_account_code,
+      detail: `${l.gl_account_code} es una cuenta de agrupación: no recibe ` +
+              `movimientos.` };
+  }
+
+  const monto = Math.abs(Math.trunc(Number(l.amount_minor) || 0));
+  if (monto === 0) return fail("LINEA_SIN_IMPORTE");
+
+  // SALIDA: sale plata del banco, así que el banco se ACREDITA. ENTRADA: se
+  // debita. El lado de la contrapartida lo dice su regla, y por eso hay un
+  // tipo de origen por dirección: si no, el gasto y el ingreso compartirían
+  // regla y uno de los dos saldría invertido.
+  const bancoAlCredito = String(l.direction).toUpperCase() === "SALIDA";
+  const lineas = [
+    { account_code: regla.account_code,
+      ...(regla.side === "DEBITO" ? { debit_minor: monto } : { credit_minor: monto }),
+      notes: papel },
+    { account_code: cuentaBanco.code,
+      ...(bancoAlCredito ? { credit_minor: monto } : { debit_minor: monto }),
+      notes: `BANCO ${l.bank_name || ""} ${l.account_last4 || ""}`.trim() },
+  ];
+
+  const debe = lineas.reduce((s2, x) => s2 + (x.debit_minor || 0), 0);
+  const haber = lineas.reduce((s2, x) => s2 + (x.credit_minor || 0), 0);
+  if (debe !== haber) {
+    // La regla puso la contrapartida del mismo lado que el banco. No es un
+    // error de la línea: es la configuración, y decirlo así manda a revisar la
+    // regla en vez del extracto.
+    return { ok: false, error: "LA_REGLA_ESTA_DEL_LADO_EQUIVOCADO",
+      source_kind: origen, line_role: papel, regla_side: regla.side,
+      detail: `La regla de ${papel} está en ${regla.side}, y en una ${l.direction} ` +
+              `del banco la contrapartida va al otro lado. Con esta regla el ` +
+              `asiento no cuadra: revise el lado de la regla de ${origen}.` };
+  }
+
+  return crearComprobante({
+    voucher_date: voucherDate || String(l.value_date || "").slice(0, 10),
+    description: `Extracto ${l.statement_id} línea ${l.line_no} · ` +
+                 `${l.description || papel}`,
+    currency: l.currency,
+    source_kind: origen, source_id: l.id,
+    lines: lineas, post: post === true,
+  }, userId);
+}
+
 module.exports = {
   CLASES_PUC, BASE_PUC, ORIGENES_DE_ASIENTO, PAPELES_DE_LINEA,
   reglasDeContabilizacion, guardarRegla, asentarDocumento,
@@ -1455,6 +1663,7 @@ module.exports = {
   origenDeCajaMenor, ESTADOS_DE_CAJA_ASENTABLES,
   proveedoresSinAsentar, asentarFacturaDeProveedor,
   importesDeFacturaDeProveedor, ESTADOS_DE_PROVEEDOR_ASENTABLES,
+  lineasBancariasSinAsentar, asentarLineaBancaria, origenDeLineaBancaria,
   sembrarClases, cuentas, crearCuenta,
   periodos, cerrarPeriodo, reabrirPeriodo, periodoDe,
   revisarLineas, crearComprobante, contabilizar, reversar, anularBorrador,

@@ -7029,6 +7029,78 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-270 · El extracto bancario al libro, y por qué no se parece a los otros
+
+Con este cierra el frente: los cuatro documentos que mueven plata —venta, caja
+menor, factura de proveedor y banco— ya pueden producir su asiento.
+
+### Lo que distingue a este documento, y es lo que casi lo hace mal
+
+**Una línea del extracto YA EMPAREJADA ya está en el libro.** Eso es lo que hace
+la conciliación bancaria. Asentarla otra vez duplicaría el movimiento — el
+defecto exacto que esta serie de ciclos viene cerrando. Así que solo entran las
+líneas **sin emparejar**: comisiones, el 4x1000, intereses, una transferencia
+que no pasó por ningún documento. El rechazo dice **con qué** está emparejada,
+para que se pueda ir a revisar.
+
+**Y la cuenta del banco no la decide una regla.**
+`acc_bank_accounts.gl_account_code` ya dice a qué cuenta contable corresponde
+cada cuenta bancaria, y es obligatoria. Un papel `BANCO` con una sola regla
+mandaría **todos** los bancos a la misma cuenta, y con tres empresas y varias
+cuentas eso es un saldo bancario que no se puede conciliar con nada. La prueba
+lo mide con dos cuentas bancarias distintas contra dos cuentas contables
+distintas; saboteé la cuenta del banco para que saliera de una constante y se
+puso roja.
+
+**Lo que sí pide la pantalla, y las otras tres no:** qué **es** el movimiento.
+Una línea del extracto no dice a qué cuenta va, y el sistema no lo adivina. El
+desplegable ofrece **solo** los papeles que ya tienen regla para esa dirección:
+ofrecer uno sin regla enseñaría que los botones mienten.
+
+### Dos decisiones más
+
+- **El lado del banco lo decide la dirección**, no la regla: sale plata, el
+  banco se acredita. Y por eso hay un tipo de origen por dirección, igual que
+  en caja menor: si no, el gasto y el ingreso compartirían regla y uno de los
+  dos saldría invertido.
+- **Si la regla queda del lado equivocado**, se dice como problema de
+  **configuración** con el lado que tiene puesto. No es un error del extracto, y
+  decirlo así manda a revisar la regla en vez del banco.
+- Se agregó el papel **`INGRESO`**: lo único que quedaba para un abono bancario
+  era `SUBTOTAL`, y archivar unos intereses bajo «subtotal» es el mal
+  etiquetado que la lista cerrada existe para evitar.
+
+### Medición
+
+| Sabotaje | Rojo |
+|---|---|
+| se permite asentar una línea ya conciliada | «una línea conciliada se rechaza» |
+| la cuenta del banco sale de una constante | dos pruebas, incluida la de agrupación |
+| el lado del banco no depende de la dirección | «una entrada debita el banco» |
+| no se comprueba que la cuenta sea imputable | «la cuenta de agrupación se rechaza» |
+| la lista ofrece papeles sin regla | dos pruebas, incluido el aislamiento |
+
+**4.205 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
+### Mi defecto del ciclo, y es el mismo que el anterior a medias
+
+La siembra volvió a chocar con restricciones que no había leído: un `UNIQUE`
+sobre la cuenta contable de cada cuenta bancaria, otro sobre el extracto por
+cuenta y período, y una **llave foránea** en el emparejamiento que hacía
+imposible usar un id inventado.
+
+La diferencia con GOS-269 es que al segundo tropiezo **leí las restricciones de
+las tres tablas de una sola vez** —unicidad, foráneas y comprobaciones— en vez
+de seguir de a una. Dos corridas en lugar de cuatro.
+
+Y las restricciones resultaron informativas, no un estorbo: que una cuenta
+contable pertenezca a **una sola** cuenta bancaria es justo lo que hace correcto
+el diseño de sacar el lado del banco de la cuenta bancaria. Y el emparejamiento
+con llave foránea obligó a crear un asiento de verdad, así que la prueba del
+rechazo mide contra un emparejamiento real y no contra un número inventado.
+
+---
+
 ## GOS-269 · La factura de proveedor al libro
 
 ### Lo que distingue a este documento de los dos anteriores

@@ -1602,6 +1602,100 @@ function ProveedoresSinAsentar() {
   );
 }
 
+// ─── GOS-270 · Líneas del extracto sin asiento ──────────────────────────────
+//
+// Solo las SIN EMPAREJAR: una línea conciliada ya está en el libro y asentarla
+// otra vez duplicaría el movimiento.
+//
+// LO QUE ESTA PANTALLA PIDE Y LAS OTRAS NO: qué ES el movimiento. Una línea
+// del extracto no dice a qué cuenta va —una comisión, el 4x1000, unos
+// intereses— y el sistema no lo adivina. El desplegable ofrece SOLO los papeles
+// que ya tienen regla para esa dirección: ofrecer uno sin regla enseñaría que
+// los botones mienten.
+//
+// La cuenta del banco no se pide: ya está configurada en la cuenta bancaria.
+function LineasBancarias() {
+  const pend = useDatos("/accounting/pending-bank-lines");
+  const { obrando, correr, Aviso } = useAccion({ onHecho: () => pend.recargar() });
+  const [papelDe, setPapelDe] = useState({});
+
+  const filas = pend.datos?.lineas || [];
+  const listas = filas.filter(l => l.se_puede_asentar).length;
+
+  async function asentar(l) {
+    await correr(() => apiFetch(`/accounting/bank-lines/${l.id}/post`, {
+      method: "POST", body: { line_role: papelDe[l.id] },
+    }), `Línea ${l.line_no} contabilizada.`);
+  }
+
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <Aviso />
+      <Card>
+        <div style={{ display: "flex", justifyContent: "space-between",
+                      alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
+          <strong>Líneas del extracto sin asiento</strong>
+          <Chip tone={filas.length > 0 && listas === 0 ? "danger" : "neutral"}>
+            {filas.length} sin conciliar · {listas} con reglas disponibles
+          </Chip>
+        </div>
+        <p style={{ margin: "6px 0 10px", fontSize: 12.5, color: "var(--muted)" }}>
+          Son los movimientos que el banco hizo y que nadie registró:
+          comisiones, el 4x1000, intereses. Las líneas ya emparejadas con un
+          asiento no aparecen, porque ya están en el libro. La cuenta del banco
+          sale de la cuenta bancaria; lo que hay que decir es qué ES el
+          movimiento.
+        </p>
+
+        {pend.error ? (
+          <Fallo error={pend.error} que="las líneas del extracto"
+                 onRecargar={pend.recargar} />
+        ) : filas.length === 0 ? (
+          <Empty icon="✓" title="No hay líneas del extracto sin conciliar ni asentar" />
+        ) : (
+          <Table head={["Fecha", "Descripción", "Banco", "Dirección", "Importe",
+                        "Qué es", ""]}>
+            {filas.map(l => (
+              <tr key={l.id}>
+                <td>{String(l.value_date || "").slice(0, 10)}</td>
+                <td>{l.description || "—"}
+                  {l.reference ? <span style={{ color: "var(--muted)" }}> · {l.reference}</span> : null}
+                </td>
+                <td>{l.bank_name}
+                  {l.account_last4 ? <span style={{ color: "var(--muted)" }}> ····{l.account_last4}</span> : null}
+                </td>
+                <td>{l.direction === "ENTRADA" ? "entra" : "sale"}</td>
+                <td style={{ textAlign: "right" }}>{pesos(l.amount_minor)} {l.currency}</td>
+                <td>
+                  {l.se_puede_asentar ? (
+                    <select style={inp} value={papelDe[l.id] || ""} disabled={obrando}
+                      onChange={e => setPapelDe(p => ({ ...p, [l.id]: e.target.value }))}>
+                      <option value="">— elija qué es —</option>
+                      {l.papeles_disponibles.map(p => (
+                        <option key={p.line_role} value={p.line_role}>
+                          {p.line_role.replace(/_/g, " ").toLowerCase()} · {p.account_code}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span style={{ fontSize: 12, color: "#92400e" }}>
+                      sin reglas para {String(l.source_kind).replace(/_/g, " ").toLowerCase()}
+                    </span>
+                  )}
+                </td>
+                <td>
+                  <Btn disabled={obrando || !l.se_puede_asentar || !papelDe[l.id]}
+                       onClick={() => asentar(l)}>Contabilizar</Btn>
+                </td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </Card>
+    </div>
+  );
+}
+
 const PESTANAS = [
   ["diario", "Comprobante de diario", Comprobantes],
   ["catalogo", "Catálogo de cuentas", Catalogo],
@@ -1611,6 +1705,7 @@ const PESTANAS = [
   ["pendientes", "Facturas sin asiento", Pendientes],
   ["caja", "Caja menor sin asiento", CajaSinAsentar],
   ["proveedores", "Proveedores sin asiento", ProveedoresSinAsentar],
+  ["extracto", "Extracto sin asiento", LineasBancarias],
   ["reglas", "Reglas de contabilización", Reglas],
   ["periodos", "Períodos", Periodos],
 ];

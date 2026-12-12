@@ -120,6 +120,26 @@ router.post("/supplier-invoices/:id(\\d+)/post", requirePerm(M, "CREAR"), guard(
   send(res, r);
 }));
 
+// ─── GOS-270 · Líneas del extracto sin asiento ──────────────────────────────
+//
+// Solo las SIN EMPAREJAR: una línea conciliada ya está en el libro, y
+// asentarla otra vez duplicaría el movimiento. La cuenta del banco sale de la
+// cuenta bancaria —que ya la tiene configurada— y la contrapartida de una
+// regla, porque una línea del extracto no dice a qué cuenta va.
+router.get("/pending-bank-lines", requirePerm(M, "VER"), guard((req, res) => {
+  send(res, con.lineasBancariasSinAsentar(req.user?.id, {
+    statementId: req.query.statement_id || null, limit: req.query.limit }));
+}));
+
+router.post("/bank-lines/:id(\\d+)/post", requirePerm(M, "CREAR"), guard((req, res) => {
+  const r = con.asentarLineaBancaria(Number(req.params.id),
+    { lineRole: req.body?.line_role, voucherDate: req.body?.voucher_date || null },
+    req.user?.id);
+  if (r.ok) audit(req, "LINEA_BANCARIA_CONTABILIZADA", "acc_vouchers", r.id,
+                  { linea: Number(req.params.id), papel: req.body?.line_role });
+  send(res, r);
+}));
+
 router.post("/post-document", requirePerm(M, "CREAR"), guard((req, res) => {
   const r = con.asentarDocumento(req.body, req.user?.id);
   if (r.ok) audit(req, "DOCUMENTO_CONTABILIZADO", "acc_vouchers", r.id,
