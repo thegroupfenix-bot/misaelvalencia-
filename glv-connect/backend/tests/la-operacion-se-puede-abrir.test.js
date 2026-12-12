@@ -155,9 +155,15 @@ test("la cantidad ambigua se rechaza y la pantalla lo explica", () => {
   assert.match(pantalla, /cantidadAmbigua\s*=\s*\/\^[^/]+\/\.test\(/,
     "la pantalla ya no DETECTA la cantidad ambigua: el texto del aviso puede " +
     "seguir ahí y no mostrarse nunca");
-  assert.match(pantalla, /\|\|\s*cantidadAmbigua|cantidadAmbigua\s*&&/,
-    "la detección existe y no gobierna nada: ni bloquea el botón ni muestra " +
-    "la advertencia");
+  // LAS DOS COSAS, por separado: avisar y bloquear. Mi primera versión las
+  // pedía con una alternancia —«o lo uno o lo otro»— y quitar el bloqueo dejaba
+  // el aviso, así que pasaba. Avisar sin bloquear no es inocuo: deja mandar
+  // algo que el servidor va a rechazar, y el rechazo parece una falla.
+  assert.match(pantalla, /cantidadAmbigua\s*&&/,
+    "la detección no muestra la advertencia");
+  assert.match(pantalla, /\|\|\s*\n?\s*cantidadAmbigua/,
+    "la detección avisa pero NO bloquea el botón: deja mandar algo que el " +
+    "servidor va a rechazar, y ese rechazo parece una falla del sistema");
 });
 
 test("la unidad se pide aparte de la cantidad", () => {
