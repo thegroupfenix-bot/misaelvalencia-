@@ -7029,6 +7029,54 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-285 · El libro sumaba pesos con dólares, y decía que cuadraba
+
+`balanceDePrueba` sumaba `SUM(l.debit_minor)` agrupando **solo por cuenta**, y el comprobante
+lleva su propia moneda. Reproducido con dos asientos, uno de 100 COP y otro de 100 USD:
+
+```
+total_debe: 20000   ·   cuadra: true   ·   moneda: no la decía
+```
+
+Es la forma más peligrosa de este defecto: el número **parece correcto**, suma bien consigo
+mismo, y nada avisa. Y el mismo agrupamiento sin moneda estaba en `financialStatements.saldos`,
+así que el **balance general** y el **estado de resultados** tenían el defecto completo: un
+activo y una utilidad que no son de ninguna moneda. GLV factura exportaciones en dólares y
+opera en Colombia en pesos, así que no es un caso de laboratorio.
+
+**Se separa, no se convierte.** Convertir exigiría inventarme de dónde sale la tasa y con qué
+fecha, y el número convertido **es** el balance que alguien firma. Separar es además la misma
+decisión tomada en GOS-103 para la valorización del inventario, con la respuesta 12 del dueño.
+Consolidar queda como **P40**, con las tres cosas que hacen falta nombradas.
+
+Con una sola moneda la forma de siempre no cambia y ahora **dice cuál es**. Con varias, cada
+moneda se presenta entera y por separado, y los totales únicos van en `null`.
+
+### Tres decisiones de presentación que son el defecto en otra forma
+
+**Los totales ausentes van en `null`, no en cero.** Un cero se lee como «el libro está vacío»,
+y con eso alguien cierra un mes creyendo que no había nada.
+
+**`filas` va vacía y no en `null`.** Lo probé con `null` y una pantalla que todavía hiciera
+`filas.map` **se cae**, y una pantalla caída es una pantalla en blanco. Vacía más el aviso
+falla visible: la tabla no muestra nada y encima dice por qué.
+
+**El aviso de varias monedas NO va en el recuadro rojo del descuadre.** Cada moneda cuadra;
+pintarlo en rojo diría que el balance no balancea, que es otra cosa. Va aparte y en tono de
+advertencia, y hay prueba de que no vuelva al rojo.
+
+En la pantalla, `pesos(null)` daba «0,00». Ahora `cifra()` distingue «no hay total» de «el
+total es cero», y la prueba nombra **los nueve campos** que no pueden volver a `pesos()`.
+
+### Mi defecto del ciclo
+
+Llamé a `contabilizar(id, {}, userId)` con una firma inventada y reventó dentro del motor de
+alcance. La firma real es `contabilizar(id, userId)`. Es la quinta vez en esta sesión que
+adivino una firma en vez de leerla, y la única defensa que ha funcionado es leerla: esta vez
+costó una corrida.
+
+**4.277 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
 ## GOS-284 · El documento que llega tarde: la salida existía y no tenía pantalla
 
 GOS-283 cerró el camino de ida —no se cierra un mes con documentos sin asentar—. Queda el de

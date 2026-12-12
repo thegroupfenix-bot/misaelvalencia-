@@ -25,6 +25,27 @@ import { useAccion, AccionConMotivo } from "./ui/Acciones.jsx";
 const inp = { width: "100%", padding: "6px 8px", border: "1px solid var(--line)",
               borderRadius: 6, background: "var(--surface)", color: "var(--text)" };
 
+// GOS-285 · UNA CIFRA QUE PUEDE NO EXISTIR.
+//
+// Con varias monedas el servidor devuelve los totales en `null`, porque no hay
+// una cifra única que sea verdad. `pesos(null)` da «0,00», que es peor que no
+// mostrar nada: se lee como «el libro está en cero». Un total ausente se
+// presenta como ausente.
+function cifra(menores) {
+  return menores === null || menores === undefined ? "—" : pesos(menores);
+}
+
+// El aviso de varias monedas no es un error: es una explicación de por qué no
+// hay un total. Va en tono de advertencia, no de fallo.
+function AvisoDeMonedas({ aviso }) {
+  return !aviso ? null : (
+    <div style={{ margin: "10px 0", padding: 10, borderRadius: 8,
+                  border: "1px solid var(--warn, #b45309)", fontSize: 13 }}>
+      {aviso}
+    </div>
+  );
+}
+
 // Los importes se muestran con separador de miles y dos decimales, y se leen
 // de unidades menores enteras. Dividir en la pantalla es seguro porque acá no
 // se suma nada: lo que suma es el servidor.
@@ -504,12 +525,58 @@ function Periodos() {
 
 // ─── Balance de prueba ──────────────────────────────────────────────────────
 
+// GOS-285 · UN BLOQUE POR MONEDA.
+//
+// El balance se presenta por moneda porque el servidor lo separa por moneda:
+// antes sumaba pesos con dólares en el mismo renglón y se presentaba como si
+// cuadrara. Sacarlo a un componente evita la otra forma del mismo defecto —dos
+// tablas copiadas que se desincronizan—.
+function BloqueDeBalance({ b, conTitulo }) {
+  return (
+    <div style={{ marginTop: conTitulo ? 16 : 0 }}>
+      {conTitulo && (
+        <strong style={{ display: "block", marginBottom: 6 }}>
+          En {b.moneda}
+        </strong>
+      )}
+      <Cifras items={[
+        { label: "Total débitos", value: cifra(b.total_debe) },
+        { label: "Total créditos", value: cifra(b.total_haber) },
+        { label: "Cuadra", value: b.cuadra ? "sí" : "NO",
+          tone: b.cuadra ? "ok" : "danger" },
+      ]} />
+      {b.aviso && (
+        <div style={{ margin: "10px 0", padding: 10, borderRadius: 8,
+                      border: "1px solid var(--danger, #b00)", fontSize: 13 }}>
+          <strong>{b.aviso}</strong>
+        </div>
+      )}
+      <Table head={["Cuenta", "Nombre", "Débitos", "Créditos", "Saldo"]}>
+        {(b.filas || []).map(f => (
+          <tr key={f.code}>
+            <td style={{ fontFamily: "monospace" }}>{f.code}</td>
+            <td>{f.name || "—"}</td>
+            <td style={{ textAlign: "right", fontFamily: "monospace" }}>{pesos(f.debe)}</td>
+            <td style={{ textAlign: "right", fontFamily: "monospace" }}>{pesos(f.haber)}</td>
+            <td style={{ textAlign: "right", fontFamily: "monospace" }}>{pesos(f.saldo)}</td>
+          </tr>
+        ))}
+      </Table>
+      {(b.filas || []).length === 0 && (
+        <Empty icon="○" title="Sin movimientos contabilizados"
+          hint="Contabilice un comprobante y aparecerá acá." />
+      )}
+    </div>
+  );
+}
+
 function Balance() {
   const [rango, setRango] = useState({ from: "", to: "" });
   const q = [rango.from && `from=${rango.from}`, rango.to && `to=${rango.to}`]
     .filter(Boolean).join("&");
   const bal = useDatos(`/accounting/trial-balance${q ? `?${q}` : ""}`);
   const d = bal.datos;
+  const variasMonedas = (d?.monedas || []).length > 1;
 
   return (
     <Card>
@@ -536,37 +603,16 @@ function Balance() {
       {bal.error && <Fallo error={bal.error} que="el balance de prueba"
         onRecargar={bal.recargar} />}
 
-      {d && (
+      {d && (variasMonedas ? (
         <>
-          <Cifras items={[
-            { label: "Total débitos", value: pesos(d.total_debe) },
-            { label: "Total créditos", value: pesos(d.total_haber) },
-            { label: "Cuadra", value: d.cuadra ? "sí" : "NO",
-              tone: d.cuadra ? "ok" : "danger" },
-          ]} />
-          {d.aviso && (
-            <div style={{ margin: "10px 0", padding: 10, borderRadius: 8,
-                          border: "1px solid var(--danger, #b00)", fontSize: 13 }}>
-              <strong>{d.aviso}</strong>
-            </div>
-          )}
-          <Table head={["Cuenta", "Nombre", "Débitos", "Créditos", "Saldo"]}>
-            {(d.filas || []).map(f => (
-              <tr key={f.code}>
-                <td style={{ fontFamily: "monospace" }}>{f.code}</td>
-                <td>{f.name || "—"}</td>
-                <td style={{ textAlign: "right", fontFamily: "monospace" }}>{pesos(f.debe)}</td>
-                <td style={{ textAlign: "right", fontFamily: "monospace" }}>{pesos(f.haber)}</td>
-                <td style={{ textAlign: "right", fontFamily: "monospace" }}>{pesos(f.saldo)}</td>
-              </tr>
-            ))}
-          </Table>
-          {(d.filas || []).length === 0 && (
-            <Empty icon="○" title="Sin movimientos contabilizados"
-              hint="Contabilice un comprobante y aparecerá acá." />
-          )}
+          <AvisoDeMonedas aviso={d.aviso} />
+          {d.monedas.map(b => (
+            <BloqueDeBalance key={b.moneda} b={b} conTitulo />
+          ))}
         </>
-      )}
+      ) : (
+        <BloqueDeBalance b={d} />
+      ))}
     </Card>
   );
 }
@@ -988,8 +1034,13 @@ function Estados() {
         {b && (
           <>
             {/* El descuadre va ARRIBA y en rojo: un balance que no balancea
-                presentado como si cuadrara es la peor cifra posible. */}
-            {b.aviso && (
+                presentado como si cuadrara es la peor cifra posible.
+
+                GOS-285 · Pero SOLO el descuadre. Con varias monedas el aviso
+                explica por qué no hay un total único, y pintarlo en rojo acá lo
+                haría leer como «el balance no cuadra», que es otra cosa: cada
+                moneda cuadra. Ese aviso va abajo y en tono de advertencia. */}
+            {b.aviso && (b.monedas || []).length <= 1 && (
               <div style={{ margin: "0 0 10px", padding: 10, borderRadius: 8,
                             border: "2px solid var(--danger, #b00)", fontSize: 13 }}>
                 <strong>{b.aviso}</strong>
@@ -1003,24 +1054,17 @@ function Estados() {
                 un borrador no es un asiento.
               </div>
             )}
-            <Cifras items={[
-              { label: "Activo", value: pesos(b.activo) },
-              { label: "Pasivo", value: pesos(b.pasivo) },
-              { label: "Patrimonio + resultado", value: pesos(b.patrimonio_total) },
-              { label: "Cuadra", value: b.cuadra ? "sí" : "NO",
-                tone: b.cuadra ? "ok" : "danger" },
-            ]} />
-            {b.clases.map(c => <ClaseBloque key={c.code} clase={c} />)}
-
-            {b.cuentas_de_orden.length > 0 && (
-              <div style={{ marginTop: 14 }}>
-                <strong style={{ fontSize: 13 }}>Cuentas de orden (fuera del balance)</strong>
-                <p style={{ fontSize: 12, color: "var(--muted)", margin: "2px 0 6px" }}>
-                  {b.nota_cuentas_de_orden}
-                </p>
-                {b.cuentas_de_orden.map(c => <ClaseBloque key={c.code} clase={c} />)}
-              </div>
-            )}
+            {(b.monedas || []).length > 1 ? (
+              <>
+                <AvisoDeMonedas aviso={b.aviso} />
+                {b.monedas.map(m => (
+                  <div key={m.moneda} style={{ marginTop: 16 }}>
+                    <strong style={{ display: "block", marginBottom: 6 }}>En {m.moneda}</strong>
+                    <CuerpoDeBalance b={m} />
+                  </div>
+                ))}
+              </>
+            ) : <CuerpoDeBalance b={b} />}
           </>
         )}
       </Card>
@@ -1046,18 +1090,73 @@ function Estados() {
                 borrador en este rango, y no están en estas cifras.
               </div>
             )}
-            <Cifras items={[
-              { label: "Ingresos", value: pesos(r.ingresos) },
-              { label: "Costo", value: pesos(r.costo_de_ventas + r.costos_de_produccion) },
-              { label: "Utilidad bruta", value: pesos(r.utilidad_bruta) },
-              { label: "Gastos", value: pesos(r.gastos) },
-              { label: "Resultado", value: pesos(r.resultado),
-                tone: r.resultado >= 0 ? "ok" : "danger" },
-            ]} />
-            {r.clases.map(c => <ClaseBloque key={c.code} clase={c} />)}
+            {(r.monedas || []).length > 1 ? (
+              <>
+                <AvisoDeMonedas aviso={r.aviso} />
+                {r.monedas.map(m => (
+                  <div key={m.moneda} style={{ marginTop: 16 }}>
+                    <strong style={{ display: "block", marginBottom: 6 }}>En {m.moneda}</strong>
+                    <CuerpoDeResultados r={m} />
+                  </div>
+                ))}
+              </>
+            ) : <CuerpoDeResultados r={r} />}
           </>
         )}
       </Card>
+    </>
+  );
+}
+
+// GOS-285 · El cuerpo del estado de resultados, para UNA moneda.
+//
+// El costo se suma de dos clases, y esa suma SÍ es legítima: las dos están en
+// la misma moneda porque el bloque entero es de una sola. Era ilegítima antes,
+// cuando el bloque traía todas las monedas juntas.
+function CuerpoDeResultados({ r }) {
+  const costo = r.costo_de_ventas === null || r.costos_de_produccion === null
+    ? null : r.costo_de_ventas + r.costos_de_produccion;
+  return (
+    <>
+      <Cifras items={[
+        { label: "Ingresos", value: cifra(r.ingresos) },
+        { label: "Costo", value: cifra(costo) },
+        { label: "Utilidad bruta", value: cifra(r.utilidad_bruta) },
+        { label: "Gastos", value: cifra(r.gastos) },
+        { label: "Resultado", value: cifra(r.resultado),
+          // Sin cifra no hay tono: pintar de verde un resultado que no existe
+          // diría que se ganó dinero.
+          tone: r.resultado === null ? undefined : r.resultado >= 0 ? "ok" : "danger" },
+      ]} />
+      {(r.clases || []).map(c => <ClaseBloque key={c.code} clase={c} />)}
+    </>
+  );
+}
+
+// GOS-285 · El cuerpo del balance, para UNA moneda. Se usa tal cual con el
+// balance de una sola moneda y con cada bloque cuando hay varias: dos copias
+// de esta tabla se desincronizarían, que es la otra forma del mismo defecto.
+function CuerpoDeBalance({ b }) {
+  return (
+    <>
+      <Cifras items={[
+        { label: "Activo", value: cifra(b.activo) },
+        { label: "Pasivo", value: cifra(b.pasivo) },
+        { label: "Patrimonio + resultado", value: cifra(b.patrimonio_total) },
+        { label: "Cuadra", value: b.cuadra ? "sí" : "NO",
+          tone: b.cuadra ? "ok" : "danger" },
+      ]} />
+      {(b.clases || []).map(c => <ClaseBloque key={c.code} clase={c} />)}
+
+      {(b.cuentas_de_orden || []).length > 0 && (
+        <div style={{ marginTop: 14 }}>
+          <strong style={{ fontSize: 13 }}>Cuentas de orden (fuera del balance)</strong>
+          <p style={{ fontSize: 12, color: "var(--muted)", margin: "2px 0 6px" }}>
+            {b.nota_cuentas_de_orden}
+          </p>
+          {b.cuentas_de_orden.map(c => <ClaseBloque key={c.code} clase={c} />)}
+        </div>
+      )}
     </>
   );
 }

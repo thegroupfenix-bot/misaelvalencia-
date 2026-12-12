@@ -66,11 +66,16 @@ const CLASES = {
 };
 
 // Los saldos por cuenta, SOLO contabilizado, en un corte o un rango.
-function saldos(organizationId, { desde = null, hasta }) {
+function saldos(organizationId, { desde = null, hasta, moneda = null }) {
   const cond = ["v.organization_id = ?", "v.status = 'CONTABILIZADO'",
                 "v.voucher_date <= ?"];
   const args = [organizationId, hasta];
   if (desde) { cond.push("v.voucher_date >= ?"); args.push(desde); }
+  // GOS-285 · El corte puede pedirse DE UNA MONEDA. Antes sumaba todas, y como
+  // el comprobante lleva la suya, un asiento en dólares y otro en pesos se
+  // sumaban en el mismo renglón: el balance daba una cifra que no es de
+  // ninguna moneda y se presentaba como si cuadrara.
+  if (moneda) { cond.push("v.currency = ?"); args.push(moneda); }
 
   return db.prepare(`SELECT l.account_code AS code, c.name,
       SUM(l.debit_minor) AS debe, SUM(l.credit_minor) AS haber
@@ -82,6 +87,19 @@ function saldos(organizationId, { desde = null, hasta }) {
     GROUP BY l.account_code, c.name
     HAVING SUM(l.debit_minor) <> 0 OR SUM(l.credit_minor) <> 0
     ORDER BY l.account_code`).all(...args);
+}
+
+// GOS-285 · Qué monedas hay CONTABILIZADAS dentro del corte. El filtro de
+// empresa va escrito en la consulta, como el de `borradoresEn`: la detectora
+// de fugas lee el texto y un filtro interpolado le resulta invisible.
+function monedasEn(organizationId, { desde = null, hasta }) {
+  return db.prepare(`SELECT DISTINCT UPPER(COALESCE(currency,'COP')) AS moneda
+      FROM acc_vouchers
+     WHERE organization_id = ? AND status = 'CONTABILIZADO'
+       AND voucher_date <= ? AND (? IS NULL OR voucher_date >= ?)
+     ORDER BY 1`)
+    .all(organizationId, hasta, desde, desde)
+    .map(r => r.moneda);
 }
 
 function saldoDe(fila, lado) {
@@ -129,8 +147,8 @@ function agrupar(filas, donde) {
 // clases 4 a 7 a patrimonio—: después del cierre esas clases quedan en cero, y
 // entonces este resultado acumulado es solo lo posterior al cierre, que es
 // justo lo que falta para que la ecuación cierre.
-function resultadoAcumulado(organizationId, hasta) {
-  const filas = saldos(organizationId, { hasta });
+function resultadoAcumulado(organizationId, hasta, moneda = null) {
+  const filas = saldos(organizationId, { hasta, moneda });
   let ingresos = 0, egresos = 0;
   for (const f of filas) {
     const c = String(f.code)[0];
@@ -158,19 +176,13 @@ function borradoresEn(organizationId, { desde = null, hasta }) {
 
 // ─── Estado de situación financiera (balance) ───────────────────────────────
 
-function balance(userId, { hasta } = {}) {
-  const a = alcance(userId);
-  if (!a.ok) return a;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(hasta || ""))) {
-    return fail("FECHA_REQUERIDA",
-      "El balance se pregunta A UNA FECHA, no por un rango: «cuánto tengo» " +
-      "arrastra todo lo anterior.");
-  }
-
-  const filas = saldos(a.organizationId, { hasta });
+// GOS-285 · El balance DE UNA MONEDA. Antes esto era el balance entero, con
+// todas las monedas sumadas en el mismo renglón.
+function balanceDeUnaMoneda(organizationId, hasta, moneda) {
+  const filas = saldos(organizationId, { hasta, moneda });
   const clases = agrupar(filas, "BALANCE");
   const orden = agrupar(filas, "ORDEN");
-  const res = resultadoAcumulado(a.organizationId, hasta);
+  const res = resultadoAcumulado(organizationId, hasta, moneda);
 
   const activo = clases.find(c => c.code === "1")?.total ?? 0;
   const pasivo = clases.find(c => c.code === "2")?.total ?? 0;
@@ -179,7 +191,7 @@ function balance(userId, { hasta } = {}) {
   // Activo = Pasivo + Patrimonio + Resultado acumulado.
   const descuadre = activo - (pasivo + patrimonio + res.resultado);
 
-  return { ok: true, hasta,
+  return { moneda, hasta,
     activo, pasivo, patrimonio,
     resultado_acumulado: res.resultado,
     patrimonio_total: patrimonio + res.resultado,
@@ -192,7 +204,7 @@ function balance(userId, { hasta } = {}) {
         "registran lo que hay que recordar —una garantía otorgada, un bien en " +
         "comodato—, no lo que es de la empresa. Se listan aparte a propósito."
       : null,
-    borradores_sin_contabilizar: borradoresEn(a.organizationId, { hasta }),
+    borradores_sin_contabilizar: borradoresEn(organizationId, { hasta }),
     cuadra: descuadre === 0,
     descuadre,
     aviso: descuadre === 0 ? null :
@@ -203,7 +215,64 @@ function balance(userId, { hasta } = {}) {
       `corrija a mano.` };
 }
 
+function balance(userId, { hasta } = {}) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(hasta || ""))) {
+    return fail("FECHA_REQUERIDA",
+      "El balance se pregunta A UNA FECHA, no por un rango: «cuánto tengo» " +
+      "arrastra todo lo anterior.");
+  }
+
+  const monedas = monedasEn(a.organizationId, { hasta })
+    .map(m => balanceDeUnaMoneda(a.organizationId, hasta, m));
+
+  // UNA moneda —o ninguna— : la forma de siempre, con el nombre de la moneda.
+  if (monedas.length <= 1) {
+    const u = monedas[0] || balanceDeUnaMoneda(a.organizationId, hasta, null);
+    return { ok: true, monedas, ...u, moneda: monedas[0]?.moneda ?? null };
+  }
+
+  // VARIAS: no hay una cifra única que sea verdad. Los totales van en `null`
+  // —no en cero, que se leería como «no hay nada»— y cada moneda se presenta
+  // entera por separado. Consolidar exige una tasa y una fecha, y eso lo decide
+  // el contador: queda como pregunta abierta, no como un valor por omisión mío.
+  return { ok: true, hasta, monedas, moneda: null,
+    activo: null, pasivo: null, patrimonio: null, resultado_acumulado: null,
+    patrimonio_total: null, clases: [], cuentas_de_orden: [],
+    nota_cuentas_de_orden: null,
+    borradores_sin_contabilizar: borradoresEn(a.organizationId, { hasta }),
+    cuadra: monedas.every(m => m.cuadra), descuadre: null,
+    aviso: `Hay asientos contabilizados en ${monedas.length} monedas (` +
+      `${monedas.map(m => m.moneda).join(", ")}). Cada una se presenta entera y ` +
+      `por separado: sumarlas daría un activo que no es de ninguna moneda. ` +
+      `Consolidar en una sola exige decidir qué tasa se usa y con qué fecha.` };
+}
+
 // ─── Estado de resultados ───────────────────────────────────────────────────
+
+// GOS-285 · El estado de resultados DE UNA MONEDA.
+function resultadosDeUnaMoneda(organizationId, { desde, hasta, moneda }) {
+  const filas = saldos(organizationId, { desde, hasta, moneda });
+  const clases = agrupar(filas, "RESULTADOS");
+
+  const ingresos = clases.find(c => c.code === "4")?.total ?? 0;
+  const gastos = clases.find(c => c.code === "5")?.total ?? 0;
+  const costoVentas = clases.find(c => c.code === "6")?.total ?? 0;
+  const costosProd = clases.find(c => c.code === "7")?.total ?? 0;
+
+  return { moneda, desde, hasta,
+    ingresos, gastos, costo_de_ventas: costoVentas, costos_de_produccion: costosProd,
+    // La utilidad bruta es ingresos menos COSTO, no menos gastos: meter los
+    // gastos de administración en el costo esconde el margen del negocio.
+    utilidad_bruta: ingresos - costoVentas - costosProd,
+    resultado: ingresos - gastos - costoVentas - costosProd,
+    clases,
+    borradores_sin_contabilizar: borradoresEn(organizationId, { desde, hasta }),
+    // Un estado de resultados de un período sin un solo ingreso ni gasto no es
+    // un error, pero decirlo evita que alguien lo lea como «perdimos cero».
+    sin_movimiento: clases.length === 0 };
+}
 
 function resultados(userId, { desde, hasta } = {}) {
   const a = alcance(userId);
@@ -216,25 +285,24 @@ function resultados(userId, { desde, hasta } = {}) {
   }
   if (hasta < desde) return fail("RANGO_INVERTIDO", "La fecha final es anterior a la inicial.");
 
-  const filas = saldos(a.organizationId, { desde, hasta });
-  const clases = agrupar(filas, "RESULTADOS");
+  const monedas = monedasEn(a.organizationId, { desde, hasta })
+    .map(m => resultadosDeUnaMoneda(a.organizationId, { desde, hasta, moneda: m }));
 
-  const ingresos = clases.find(c => c.code === "4")?.total ?? 0;
-  const gastos = clases.find(c => c.code === "5")?.total ?? 0;
-  const costoVentas = clases.find(c => c.code === "6")?.total ?? 0;
-  const costosProd = clases.find(c => c.code === "7")?.total ?? 0;
+  if (monedas.length <= 1) {
+    const u = monedas[0] ||
+      resultadosDeUnaMoneda(a.organizationId, { desde, hasta, moneda: null });
+    return { ok: true, monedas, ...u, moneda: monedas[0]?.moneda ?? null };
+  }
 
-  return { ok: true, desde, hasta,
-    ingresos, gastos, costo_de_ventas: costoVentas, costos_de_produccion: costosProd,
-    // La utilidad bruta es ingresos menos COSTO, no menos gastos: meter los
-    // gastos de administración en el costo esconde el margen del negocio.
-    utilidad_bruta: ingresos - costoVentas - costosProd,
-    resultado: ingresos - gastos - costoVentas - costosProd,
-    clases,
+  return { ok: true, desde, hasta, monedas, moneda: null,
+    ingresos: null, gastos: null, costo_de_ventas: null, costos_de_produccion: null,
+    utilidad_bruta: null, resultado: null, clases: [],
     borradores_sin_contabilizar: borradoresEn(a.organizationId, { desde, hasta }),
-    // Un estado de resultados de un período sin un solo ingreso ni gasto no es
-    // un error, pero decirlo evita que alguien lo lea como «perdimos cero».
-    sin_movimiento: clases.length === 0 };
+    sin_movimiento: false,
+    aviso: `Hay asientos contabilizados en ${monedas.length} monedas (` +
+      `${monedas.map(m => m.moneda).join(", ")}). Cada una se presenta entera y ` +
+      `por separado: una utilidad que suma pesos con dólares no es una utilidad. ` +
+      `Consolidar en una sola exige decidir qué tasa se usa y con qué fecha.` };
 }
 
-module.exports = { CLASES, balance, resultados, resultadoAcumulado };
+module.exports = { CLASES, balance, resultados, resultadoAcumulado, monedasEn };

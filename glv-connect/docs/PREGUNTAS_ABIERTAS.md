@@ -162,6 +162,18 @@ recalcula si alguien corrige un salario del mes pasado?* **Medido hoy:** cero
 personas con cargo costeado de ocho activas, así que el total de la nómina sale
 en cero de todos modos hasta que se resuelva la tarea de asignar cargos.
 
+**P40.** ¿Con qué **tasa de cambio** se consolidan los estados financieros, y a
+qué fecha? **Medido hoy (GOS-285):** el balance de prueba, el balance general y
+el estado de resultados sumaban pesos con dólares en el mismo renglón y se
+presentaban como si cuadraran. Hoy cada moneda se presenta **entera y por
+separado**, que es correcto y verificable, y es la misma decisión que se tomó
+para la valorización del inventario. Lo que falta para poder consolidar en una
+sola cifra es suyo: *¿la tasa es la del cierre, la del día de cada asiento, o
+una promedio? ¿de dónde se toma —TRM de la Superfinanciera, la del banco— y
+quién la registra?* No la elijo yo: el número consolidado es el que alguien
+firma. Mientras tanto el sistema **no consolida y lo dice**, en vez de mostrar
+una cifra que no es de ninguna moneda.
+
 ## AVISO URGENTE, NO PREGUNTA · El respaldo estaba roto y el volumen sigue sin montar
 
 **2026-12-09, GOS-143.** Encontré y cerré un defecto en el **respaldo** que

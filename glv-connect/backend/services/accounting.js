@@ -802,29 +802,83 @@ function balanceDePrueba(userId, { from = null, to = null } = {}) {
   if (from) { cond.push("v.voucher_date >= ?"); args.push(from); }
   if (to) { cond.push("v.voucher_date <= ?"); args.push(to); }
 
-  const filas = db.prepare(`SELECT l.account_code AS code, c.name, c.nature,
+  // ─── GOS-285 · LA MONEDA ENTRA EN EL AGRUPAMIENTO ─────────────────────────
+  //
+  // Antes la suma era `SUM(l.debit_minor)` agrupada SOLO por cuenta, y el
+  // comprobante lleva su propia moneda. Reproducido: un asiento de 100 COP y
+  // otro de 100 USD daban un balance de 20000 unidades menores, sin decir de
+  // qué, y con «cuadra: true» — la forma más peligrosa de este defecto, porque
+  // el número parece correcto y nada avisa.
+  //
+  // No se convierte: convertir exigiría inventarme de dónde sale la tasa y con
+  // qué fecha, y el número convertido ES el balance que alguien firma. Se
+  // separa, que es la misma decisión que ya se tomó para la valorización del
+  // inventario en GOS-103.
+  const filas = db.prepare(`SELECT v.currency AS moneda, l.account_code AS code,
+      c.name, c.nature,
       SUM(l.debit_minor) AS debe, SUM(l.credit_minor) AS haber
     FROM acc_voucher_lines l
     JOIN acc_vouchers v ON v.id = l.voucher_id
     LEFT JOIN acc_accounts c ON c.code = l.account_code AND c.organization_id = v.organization_id
     WHERE ${cond.join(" AND ")}
-    GROUP BY l.account_code, c.name, c.nature ORDER BY l.account_code`).all(...args);
+    GROUP BY v.currency, l.account_code, c.name, c.nature
+    ORDER BY v.currency, l.account_code`).all(...args);
 
-  let debe = 0, haber = 0;
-  for (const f of filas) { debe += f.debe; haber += f.haber; }
+  const porMoneda = new Map();
+  for (const f of filas) {
+    const mon = String(f.moneda || "COP").toUpperCase();
+    if (!porMoneda.has(mon)) porMoneda.set(mon, []);
+    porMoneda.get(mon).push(f);
+  }
 
-  return { ok: true, filas: filas.map(f => ({
-    ...f,
-    // El saldo se presenta del lado de la NATURALEZA de la cuenta: un activo
-    // con saldo crédito es una señal, no un formato, y así se ve.
-    saldo: f.nature === "CREDITO" ? f.haber - f.debe : f.debe - f.haber,
-  })), total_debe: debe, total_haber: haber, cuadra: debe === haber,
-    // Si el libro no cuadra, es un defecto del sistema, no del contador: cada
-    // asiento se validó al contabilizarse. Se dice en voz alta.
-    aviso: debe === haber ? null :
-      `EL LIBRO NO CUADRA: débitos ${debe} contra créditos ${haber}. Cada ` +
-      `asiento se validó al contabilizarse, así que esto es un defecto del ` +
-      `sistema y hay que reportarlo, no corregirlo a mano.` };
+  const bloque = (moneda, propias) => {
+    let debe = 0, haber = 0;
+    for (const f of propias) { debe += f.debe; haber += f.haber; }
+    return {
+      moneda,
+      filas: propias.map(f => ({
+        code: f.code, name: f.name, nature: f.nature, debe: f.debe, haber: f.haber,
+        // El saldo se presenta del lado de la NATURALEZA de la cuenta: un activo
+        // con saldo crédito es una señal, no un formato, y así se ve.
+        saldo: f.nature === "CREDITO" ? f.haber - f.debe : f.debe - f.haber,
+      })),
+      total_debe: debe, total_haber: haber, cuadra: debe === haber,
+      // Si el libro no cuadra, es un defecto del sistema, no del contador: cada
+      // asiento se validó al contabilizarse. Se dice en voz alta.
+      aviso: debe === haber ? null :
+        `EL LIBRO NO CUADRA en ${moneda}: débitos ${debe} contra créditos ${haber}. ` +
+        `Cada asiento se validó al contabilizarse, así que esto es un defecto ` +
+        `del sistema y hay que reportarlo, no corregirlo a mano.`,
+    };
+  };
+
+  const monedas = [...porMoneda.entries()]
+    .map(([mon, propias]) => bloque(mon, propias))
+    .sort((x, y) => x.moneda.localeCompare(y.moneda));
+
+  // UNA moneda: la forma de siempre, con el nombre de la moneda añadido. Las
+  // pantallas que ya leían `filas` y `total_debe` siguen leyendo lo mismo.
+  if (monedas.length <= 1) {
+    const u = monedas[0] || { moneda: null, filas: [], total_debe: 0, total_haber: 0,
+                              cuadra: true, aviso: null };
+    return { ok: true, monedas, ...u };
+  }
+
+  // VARIAS monedas: NO se devuelve un total único. Sumarlos sería el defecto, y
+  // devolverlos en cero sería peor —se leería como «el libro está vacío»—, así
+  // que los totales van en `null` y las pantallas los presentan como «—».
+  //
+  // `filas` va VACÍA y no en `null` a propósito: lo probé con `null` y una
+  // pantalla que todavía hiciera `filas.map` se cae, y una pantalla caída es
+  // una pantalla en blanco, que es justo lo que no puede pasar. Vacía más el
+  // aviso falla visible: la tabla no muestra nada y encima dice por qué.
+  return { ok: true, monedas, filas: [], total_debe: null, total_haber: null,
+    cuadra: monedas.every(m => m.cuadra),
+    aviso: `Hay asientos en ${monedas.length} monedas (` +
+      `${monedas.map(m => m.moneda).join(", ")}). Cada una cuadra por separado y ` +
+      `se presenta por separado: sumarlas daría un número que no significa nada. ` +
+      `Consolidar en una sola moneda exige decidir qué tasa se usa y con qué ` +
+      `fecha, y eso lo decide el contador, no el sistema.` };
 }
 
 // GOS-266 · `module.exports` vive AL FINAL del archivo.
