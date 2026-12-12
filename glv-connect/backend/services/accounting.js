@@ -76,7 +76,18 @@ const ORIGENES_DE_ASIENTO = [
   "NOTA_CREDITO",
   "NOTA_DEBITO",
   "DOCUMENTO_SOPORTE",
-  "CAJA_MENOR",
+  // GOS-268 · CAJA MENOR VA POR DIRECCIÓN, Y NO ES UN CAPRICHO.
+  //
+  // Era un solo `CAJA_MENOR`, y no alcanza: en un gasto la caja se ACREDITA
+  // —sale plata— y en una reposición del fondo se DEBITA. El papel `CAJA` de
+  // la tabla de reglas lleva un solo lado, así que una sola regla no puede
+  // decir las dos cosas y la segunda saldría invertida.
+  //
+  // Contablemente son dos documentos distintos, así que se nombran distinto.
+  // El valor `CAJA_MENOR` se retira: estaba desde GOS-266, la tabla de reglas
+  // nació vacía y nadie pudo configurar nada con él todavía.
+  "CAJA_MENOR_SALIDA",
+  "CAJA_MENOR_ENTRADA",
   "NOMINA",
   "LIQUIDACION_PORTUARIA",
   "EXTRACTO_BANCARIO",
@@ -1155,10 +1166,155 @@ function asentarFactura(documentId, { voucherDate = null, post = true } = {}, us
   }, userId);
 }
 
+
+// ═══ GOS-268 · LA CAJA MENOR AL LIBRO ═══════════════════════════════════════
+//
+// DOS COSAS QUE DECIDEN EL DISEÑO, Y NINGUNA ES UNA REGLA DE NEGOCIO MÍA
+//
+// 1. EL IMPORTE ESTÁ EN COMA FLOTANTE. `cj_documents.amount` es REAL, y todo
+//    el dinero de GOS va en unidades menores ENTERAS justamente porque «un
+//    centavo en coma flotante se pierde al sumar mil filas». El asiento
+//    necesita el entero, así que la conversión se hace UNA VEZ, acá, con el
+//    motor de dinero y el exponente de la moneda — no multiplicando por 100 a
+//    mano, que da 12345.999999 en los casos que importan.
+//
+//    Y se pasa un NÚMERO, no una cadena: `fromDecimal("0.005", "COP")` lee el
+//    punto como separador de miles y devuelve 5, que es correcto para un campo
+//    tecleado por una persona y desastroso para un valor que ya es numérico.
+//
+// 2. LA CAJA CAMBIA DE LADO SEGÚN LA DIRECCIÓN. En un gasto (SALIDA) la caja
+//    se acredita; en una reposición del fondo (ENTRADA) se debita. Por eso hay
+//    dos tipos de documento en la lista de orígenes y no uno.
+//
+// QUÉ ESTADOS VAN AL LIBRO, Y POR QUÉ NO LOS ELIJO YO DEL TODO
+//
+// Un BORRADOR no es un documento —misma razón que una factura sin
+// consecutivo—. Entre PRESENTADO, AUTORIZADO y PAGADO, el que compromete el
+// gasto es la AUTORIZACIÓN, así que se asientan AUTORIZADO y PAGADO. Es el
+// mismo asunto que P38 —en qué momento se reconoce— un documento más abajo: si
+// el contador dice otra cosa, se cambia acá en un sitio.
+
+/** Lo que un documento de caja menor aporta a cada papel del asiento. */
+function importesDeCajaMenor(doc) {
+  const moneda = String(doc.currency || "COP").toUpperCase();
+  // `Number(...)` y no la cadena: el valor ya es numérico en la base, y
+  // pasarlo como texto lo haría leer con la convención de miles.
+  const menor = money.toMinor(money.fromDecimal(Number(doc.amount) || 0, moneda));
+  if (menor === 0) return {};
+  return String(doc.direction).toUpperCase() === "ENTRADA"
+    // Reposición del fondo: entra plata a la caja y sale del banco.
+    ? { CAJA: menor, BANCO: menor }
+    // Gasto: sale plata de la caja contra el gasto.
+    : { GASTO: menor, CAJA: menor };
+}
+
+/** El tipo de origen que le corresponde a un documento de caja menor. */
+function origenDeCajaMenor(doc) {
+  return String(doc.direction).toUpperCase() === "ENTRADA"
+    ? "CAJA_MENOR_ENTRADA" : "CAJA_MENOR_SALIDA";
+}
+
+const ESTADOS_DE_CAJA_ASENTABLES = ["AUTORIZADO", "PAGADO"];
+
+/**
+ * Documentos de caja menor autorizados o pagados que todavía no produjeron
+ * asiento. Misma forma que la lista de facturas, y DERIVADA por el mismo
+ * motivo: anular el asiento devuelve el documento a la lista.
+ */
+function cajaMenorSinAsentar(userId, { limit = 100 } = {}) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+
+  // El filtro de empresa va EN esta consulta y escrito literalmente, junto a
+  // las filas que trae: es la convención del repositorio y lo que la detectora
+  // de aislamiento puede ver.
+  const docs = db.prepare(`
+    SELECT c.id, c.doc_number, c.doc_type, c.direction, c.doc_date, c.currency,
+           c.amount, c.concept, c.counterparty_name, c.area, c.state
+      FROM cj_documents c
+     WHERE c.organization_id IS ?
+       AND c.state IN ('AUTORIZADO','PAGADO')
+       AND NOT EXISTS (
+         SELECT 1 FROM acc_vouchers v
+          WHERE v.organization_id = ?
+            AND v.source_kind IN ('CAJA_MENOR_SALIDA','CAJA_MENOR_ENTRADA')
+            AND v.source_id = c.id
+            AND v.reverses_id IS NULL
+            AND v.status <> 'ANULADO')
+     ORDER BY c.doc_date DESC, c.id DESC
+     LIMIT ?`).all(a.organizationId, a.organizationId, Math.min(Number(limit) || 100, 500));
+
+  const reglas = db.prepare(`SELECT source_kind, line_role FROM acc_posting_rules
+       WHERE organization_id = ? AND active = 1
+         AND source_kind IN ('CAJA_MENOR_SALIDA','CAJA_MENOR_ENTRADA')`)
+    .all(a.organizationId);
+  const porOrigen = new Map();
+  for (const r of reglas) {
+    if (!porOrigen.has(r.source_kind)) porOrigen.set(r.source_kind, new Set());
+    porOrigen.get(r.source_kind).add(r.line_role);
+  }
+
+  return { ok: true, documentos: docs.map(c => {
+    const origen = origenDeCajaMenor(c);
+    const importes = importesDeCajaMenor(c);
+    const puestas = porOrigen.get(origen) || new Set();
+    const faltan = Object.keys(importes).filter(p => !puestas.has(p));
+    return {
+      id: c.id, doc_number: c.doc_number, doc_type: c.doc_type,
+      direction: c.direction, doc_date: c.doc_date, currency: c.currency,
+      amount: c.amount, concept: c.concept,
+      counterparty_name: c.counterparty_name, area: c.area, state: c.state,
+      source_kind: origen, importes,
+      reglas_que_faltan: faltan,
+      se_puede_asentar: faltan.length > 0 ? false : Object.keys(importes).length > 0,
+    };
+  }) };
+}
+
+/** Asienta un documento de caja menor tomando sus cifras DEL DOCUMENTO. */
+function asentarCajaMenor(documentId, { voucherDate = null, post = true } = {}, userId = null) {
+  const a = alcance(userId);
+  if (!a.ok) return a;
+
+  const c = db.prepare(`
+    SELECT id, doc_number, doc_type, direction, doc_date, currency, amount,
+           concept, counterparty_name, state
+      FROM cj_documents
+     WHERE id = ? AND organization_id IS ?`).get(Number(documentId), a.organizationId);
+  // 404 y no 403: decir «no tiene permiso» ya revela que el documento existe.
+  if (!c) return fail("DOCUMENTO_NO_ENCONTRADO");
+
+  if (!ESTADOS_DE_CAJA_ASENTABLES.includes(String(c.state).toUpperCase())) {
+    return { ok: false, error: "ESTADO_NO_ASENTABLE", state: c.state,
+      valid: ESTADOS_DE_CAJA_ASENTABLES,
+      detail: `El documento está en ${c.state}. Al libro van los AUTORIZADOS y ` +
+              `los PAGADOS: un borrador no compromete el gasto, y uno anulado ` +
+              `no lo comprometió nunca.` };
+  }
+
+  const importes = importesDeCajaMenor(c);
+  if (Object.keys(importes).length === 0) {
+    return fail("DOCUMENTO_SIN_IMPORTES",
+      `El documento ${c.doc_number} no trae importe distinto de cero.`);
+  }
+
+  return asentarDocumento({
+    source_kind: origenDeCajaMenor(c), source_id: c.id,
+    // La fecha del DOCUMENTO, no la de hoy: un gasto fechado el día en que
+    // alguien se acordó de contabilizarlo cae en el mes equivocado.
+    voucher_date: voucherDate || String(c.doc_date || "").slice(0, 10),
+    description: `${c.doc_type} ${c.doc_number} · ` +
+                 `${c.concept || c.counterparty_name || "caja menor"}`,
+    currency: c.currency, importes, post,
+  }, userId);
+}
+
 module.exports = {
   CLASES_PUC, BASE_PUC, ORIGENES_DE_ASIENTO, PAPELES_DE_LINEA,
   reglasDeContabilizacion, guardarRegla, asentarDocumento,
   documentosSinAsentar, asentarFactura, importesDeFactura,
+  cajaMenorSinAsentar, asentarCajaMenor, importesDeCajaMenor,
+  origenDeCajaMenor, ESTADOS_DE_CAJA_ASENTABLES,
   sembrarClases, cuentas, crearCuenta,
   periodos, cerrarPeriodo, reabrirPeriodo, periodoDe,
   revisarLineas, crearComprobante, contabilizar, reversar, anularBorrador,

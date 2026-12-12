@@ -120,10 +120,10 @@ test("REVERSAR sigue funcionando — el arreglo no puede impedir corregir", () =
 });
 
 test("anulado el asiento equivocado, el documento se puede volver a contabilizar", () => {
-  const v = asiento({ source_kind: "CAJA_MENOR", source_id: 555 });
+  const v = asiento({ source_kind: "CAJA_MENOR_SALIDA", source_id: 555 });
   assert.equal(v.ok, true, JSON.stringify(v));
 
-  const bloqueado = asiento({ source_kind: "CAJA_MENOR", source_id: 555 });
+  const bloqueado = asiento({ source_kind: "CAJA_MENOR_SALIDA", source_id: 555 });
   assert.equal(bloqueado.error, "DOCUMENTO_YA_CONTABILIZADO",
     "incluso en BORRADOR: dos borradores del mismo documento acaban " +
     "contabilizados los dos");
@@ -131,7 +131,7 @@ test("anulado el asiento equivocado, el documento se puede volver a contabilizar
   const anul = con.anularBorrador(v.id, { reason: "Cuenta equivocada" }, jefe.id);
   assert.equal(anul.ok, true, JSON.stringify(anul));
 
-  const otraVez = asiento({ source_kind: "CAJA_MENOR", source_id: 555, post: true });
+  const otraVez = asiento({ source_kind: "CAJA_MENOR_SALIDA", source_id: 555, post: true });
   assert.equal(otraVez.ok, true,
     `tras anular, el documento tiene que poder contabilizarse de nuevo: ` +
     `${JSON.stringify(otraVez)}`);

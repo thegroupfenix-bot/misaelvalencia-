@@ -7029,6 +7029,80 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-268 · La caja menor al libro, y la nómina que no tiene nada que asentar
+
+### Caja menor, y dos cosas que decidieron el diseño
+
+**El importe estaba en coma flotante.** `cj_documents.amount` es REAL, y todo el
+dinero de GOS va en unidades menores **enteras** justamente porque un centavo en
+coma flotante se pierde al sumar mil filas. La conversión se hace **una vez**,
+con el motor de dinero y el exponente de la moneda, y no multiplicando por cien
+a mano. Saboteé esa conversión por un `Math.round(x * 1000)` y tres pruebas se
+pusieron rojas.
+
+Y se pasa un **número**, no una cadena: `fromDecimal("0.005", "COP")` lee el
+punto como separador de miles y devuelve 5 — correcto para un campo que teclea
+una persona, desastroso para un valor que ya es numérico en la base.
+
+**La caja cambia de lado según la dirección.** En un gasto se **acredita**; en
+una reposición del fondo se **debita**. El papel `CAJA` de la tabla de reglas
+lleva un solo lado, así que **una sola regla no puede decir las dos cosas** y la
+reposición saldría invertida. Contablemente son dos documentos distintos, así
+que se nombran distinto: `CAJA_MENOR_SALIDA` y `CAJA_MENOR_ENTRADA`. El valor
+`CAJA_MENOR` de GOS-266 se retira — la tabla de reglas nació vacía y nadie pudo
+configurar nada con él.
+
+Y de paso: al buscar quién usaba `CAJA_MENOR` encontré que
+`tests/factura-de-proveedor.test.js` lo afirma, pero es **otro catálogo** —la
+ruta de pago de una factura de proveedor— no el de orígenes de asiento.
+Comprobarlo antes de cambiar el valor evitó romper un contrato que no era el
+mismo.
+
+**Al libro van los AUTORIZADOS y los PAGADOS.** Un borrador no compromete el
+gasto —misma razón que una factura sin consecutivo— y un anulado no lo
+comprometió nunca. Es el mismo asunto que P38 un documento más abajo: si el
+contador dice otra cosa, se cambia en un sitio.
+
+### La nómina no se puede asentar, y el motivo vale escrito
+
+**El costo de personal se calcula al vuelo y no se guarda en ninguna parte.** No
+hay `pr_payroll_runs` ni nada equivalente: `pr_position_salaries`,
+`pr_legal_rates` y `pr_operation_dedications` guardan los **insumos**, no la
+liquidación.
+
+Así que no hay nada que contabilizar: un asiento necesita un documento que diga
+quién lo aprobó, cuándo y con qué cifras. Construir ese documento exige decidir
+qué es una liquidación de nómina para GLV —una por empresa y por mes, quién la
+aprueba, y si queda congelada o se recalcula— y eso no lo invento. Es **P39**.
+
+**Medido hoy:** `costoDeLaEmpresa` devuelve `total: 0`, `headcount: 0` y
+`people_without_position: 8`, con `completo: false`. O sea que el total de la
+nómina sale en cero de todas formas hasta que cada persona quede asociada a su
+cargo del catálogo, que es la tarea que sigue pendiente del dueño.
+
+### Medición
+
+| Sabotaje | Rojo |
+|---|---|
+| un solo tipo de documento para las dos direcciones | el mapeo **y** la reposición al débito |
+| la conversión multiplicando a mano | la conversión **y** los dos asientos |
+| entran los borradores | el borrador **y** el anulado |
+| la lista deja de ser derivada | «anular devuelve el documento» |
+| la lista deja de filtrar por empresa | «la caja de otra empresa» |
+| la pantalla lee un campo inexistente | «lee los nombres reales» |
+
+**4.182 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
+### Sin defectos propios este ciclo
+
+No encontré ninguno mío, y lo digo con cuidado porque la ausencia no es
+evidencia: lo que sí hice fue comprobar el valor `CAJA_MENOR` antes de retirarlo
+—y resultó que el otro uso era de un catálogo distinto— y leer la firma de
+`fromDecimal` antes de llamarla, que es exactamente donde me equivoqué en los
+tres ciclos anteriores.
+
+---
+
 ## GOS-267 · La factura emitida ya llega al libro, y el reloj volvió a caerse
 
 ### Lo que se construyó, y lo que NO se asumió

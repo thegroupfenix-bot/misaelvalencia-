@@ -85,6 +85,23 @@ router.post("/invoices/:id(\\d+)/post", requirePerm(M, "CREAR"), guard((req, res
   send(res, r);
 }));
 
+// ─── GOS-268 · Caja menor ───────────────────────────────────────────────────
+//
+// Misma forma que las facturas: lista derivada y la acción toma las cifras del
+// documento. La caja menor cambia de lado según la dirección —en un gasto se
+// acredita, en una reposición se debita— así que hay dos tipos de origen.
+router.get("/pending-cash", requirePerm(M, "VER"), guard((req, res) => {
+  send(res, con.cajaMenorSinAsentar(req.user?.id, { limit: req.query.limit }));
+}));
+
+router.post("/cash-documents/:id(\\d+)/post", requirePerm(M, "CREAR"), guard((req, res) => {
+  const r = con.asentarCajaMenor(Number(req.params.id),
+    { voucherDate: req.body?.voucher_date || null }, req.user?.id);
+  if (r.ok) audit(req, "CAJA_MENOR_CONTABILIZADA", "acc_vouchers", r.id,
+                  { documento: Number(req.params.id) });
+  send(res, r);
+}));
+
 router.post("/post-document", requirePerm(M, "CREAR"), guard((req, res) => {
   const r = con.asentarDocumento(req.body, req.user?.id);
   if (r.ok) audit(req, "DOCUMENTO_CONTABILIZADO", "acc_vouchers", r.id,

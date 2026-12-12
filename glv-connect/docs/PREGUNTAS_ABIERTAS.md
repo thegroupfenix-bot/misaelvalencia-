@@ -16,7 +16,7 @@ historia: muestran qué se preguntó y en qué orden.
 
 ---
 
-## LAS 32 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
+## LAS 33 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
 
 **Actualizado: 2026-12-11.** El dueño pidió la lista numerada de corrido para
 contestar una por una. **Estos números son los que valen**: P1 a P34. Los códigos
@@ -152,6 +152,15 @@ cuando alguien lo pide, con la fecha de emisión del documento. La diferencia
 cae entre dos meses cuando la factura se numera el 31 y se acepta el 1, y un mes
 ya declarado no se corrige a la ligera. Con su respuesta, la factura se
 contabiliza sola en ese momento y nadie tiene que acordarse.*
+
+**P39.** ¿Qué es una **liquidación de nómina** para GLV, como documento? Hoy el
+costo de personal **se calcula al vuelo** y no se guarda en ninguna parte, así
+que **no hay nada que contabilizar**: un asiento necesita un documento que diga
+quién lo aprobó, cuándo, y con qué cifras. Necesito tres cosas: *¿es una por
+empresa y por mes? ¿quién la aprueba? ¿y una vez aprobada queda congelada, o se
+recalcula si alguien corrige un salario del mes pasado?* **Medido hoy:** cero
+personas con cargo costeado de ocho activas, así que el total de la nómina sale
+en cero de todos modos hasta que se resuelva la tarea de asignar cargos.
 
 ## AVISO URGENTE, NO PREGUNTA · El respaldo estaba roto y el volumen sigue sin montar
 

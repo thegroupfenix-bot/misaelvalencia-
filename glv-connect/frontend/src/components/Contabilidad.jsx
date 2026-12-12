@@ -1443,6 +1443,93 @@ function Pendientes() {
   );
 }
 
+// ─── GOS-268 · La caja menor sin asiento ────────────────────────────────────
+//
+// Misma forma que las facturas, y por los mismos motivos: la lista se calcula
+// comparando cada documento con los comprobantes, las cifras las trae el
+// servidor del documento, y el asiento se fecha el día del documento.
+//
+// Lo que esta pestaña muestra y la de facturas no: LA DIRECCIÓN. En un gasto la
+// caja se acredita y en una reposición se debita, así que son dos tipos de
+// documento con reglas distintas, y hay que ver cuál es cada uno para saber
+// qué regla falta configurar.
+function CajaSinAsentar() {
+  const pend = useDatos("/accounting/pending-cash");
+  const { obrando, correr, Aviso } = useAccion({ onHecho: () => pend.recargar() });
+
+  const filas = pend.datos?.documentos || [];
+  const listos = filas.filter(c => c.se_puede_asentar).length;
+
+  async function asentar(c) {
+    await correr(() => apiFetch(`/accounting/cash-documents/${c.id}/post`,
+      { method: "POST", body: {} }),
+      `Documento ${c.doc_number} contabilizado.`);
+  }
+
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <Aviso />
+      <Card>
+        <div style={{ display: "flex", justifyContent: "space-between",
+                      alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
+          <strong>Caja menor sin asiento</strong>
+          <Chip tone={filas.length > 0 && listos === 0 ? "danger" : "neutral"}>
+            {filas.length} pendiente(s) · {listos} con reglas completas
+          </Chip>
+        </div>
+        <p style={{ margin: "6px 0 10px", fontSize: 12.5, color: "var(--muted)" }}>
+          Al libro van los AUTORIZADOS y los PAGADOS: un borrador no compromete
+          el gasto. Un gasto acredita la caja; una reposición la debita, así que
+          cada dirección lleva sus propias reglas.
+        </p>
+
+        {pend.error ? (
+          <Fallo error={pend.error} que="la caja menor pendiente"
+                 onRecargar={pend.recargar} />
+        ) : filas.length === 0 ? (
+          <Empty icon="✓" title="Toda la caja menor autorizada está en el libro" />
+        ) : (
+          <Table head={["Documento", "Fecha", "Dirección", "Concepto", "Importe",
+                        "Estado", ""]}>
+            {filas.map(c => (
+              <tr key={c.id}>
+                <td>{c.doc_number}</td>
+                <td>{String(c.doc_date || "").slice(0, 10)}</td>
+                <td>{c.direction === "ENTRADA" ? "reposición" : "gasto"}</td>
+                <td>{c.concept || c.counterparty_name || "—"}
+                  {c.area ? <span style={{ color: "var(--muted)" }}> · {c.area}</span> : null}
+                </td>
+                {/* El importe de caja menor viene en DECIMAL, no en unidades
+                    menores: es la única cifra de esta pantalla que no pasa por
+                    `pesos()`, y convertirla acá produciría el número dividido
+                    cien veces. */}
+                <td style={{ textAlign: "right" }}>
+                  {Number(c.amount || 0).toLocaleString("es-CO",
+                    { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {c.currency}
+                </td>
+                <td>
+                  {c.se_puede_asentar ? (
+                    <span style={{ color: "var(--muted)", fontSize: 12 }}>{c.state}</span>
+                  ) : (
+                    <span style={{ fontSize: 12, color: "#92400e" }}>
+                      falta la regla de {c.reglas_que_faltan.join(", ").toLowerCase()}
+                      {" en "}{String(c.source_kind).replace(/_/g, " ").toLowerCase()}
+                    </span>
+                  )}
+                </td>
+                <td>
+                  <Btn disabled={obrando || !c.se_puede_asentar}
+                       onClick={() => asentar(c)}>Contabilizar</Btn>
+                </td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </Card>
+    </div>
+  );
+}
+
 const PESTANAS = [
   ["diario", "Comprobante de diario", Comprobantes],
   ["catalogo", "Catálogo de cuentas", Catalogo],
@@ -1450,6 +1537,7 @@ const PESTANAS = [
   ["estados", "Estados financieros", Estados],
   ["banco", "Conciliación bancaria", Conciliacion],
   ["pendientes", "Facturas sin asiento", Pendientes],
+  ["caja", "Caja menor sin asiento", CajaSinAsentar],
   ["reglas", "Reglas de contabilización", Reglas],
   ["periodos", "Períodos", Periodos],
 ];
