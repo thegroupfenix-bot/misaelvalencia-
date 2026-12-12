@@ -7029,6 +7029,48 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-303 · La lista de preguntas mentía, y es la que el dueño abre para contestar
+
+`docs/PREGUNTAS_ABIERTAS.md` decía en su encabezado **«LAS 33 PREGUNTAS ABIERTAS»** y afirmaba que
+ninguna bloquea **«salvo P1 a P4»**. Las dos cosas estaban desactualizadas:
+
+- **P1, P2, P3 y P4 ya estaban contestadas** por el dueño, y P3 cambió el rumbo del proyecto
+  entero —«no tenemos programa contable, por eso deseo programa propio»: GOS **es** el libro—.
+  Seguían marcadas como lo único que paraba trabajo.
+- Desde entonces se agregaron **trece** preguntas nuevas, P35 a P47, que el encabezado no contaba.
+- **La cuenta real de hoy: 42 abiertas.**
+
+Es el mismo defecto que llevo persiguiendo en el código —una nota que describe un estado que ya
+cambió— cometido **en el documento que sirve para desbloquear todo lo demás**, que es donde más
+caro sale: el dueño lee «solo cuatro me bloquean», contesta esas cuatro, y la lista real sigue ahí.
+**Nueve notas desactualizadas van en esta sesión, y ésta es la que peor ubicada estaba.**
+
+Las cuatro contestadas quedan tachadas **con lo que se hizo con cada respuesta**, no solo tachadas:
+P2 quedó contestada **en parte** —el catálogo configurable está hecho, falta la lista real de un
+destino con fuente citable— y P4 está contestada pero **pendiente de hacerse**, que no es lo mismo.
+
+### Y lo que de verdad bloquea, dicho en un solo sitio
+
+Ninguna me deja parado del todo. Pero **P29 deja construido y vacío lo más grande**: los **seis**
+caminos al libro —factura de venta, caja menor, factura de proveedor, extracto bancario, anticipo
+del cliente con su abono, y anticipo de flete con su legalización— están construidos y probados, y
+**ninguno puede asentar una sola cifra** hasta que existan las reglas de cuentas, que las arma el
+contador.
+
+### El trinquete, porque acordarse no funciona
+
+`tests/la-lista-de-preguntas-no-miente.test.js` exige que **el número del encabezado sea el número
+de preguntas vivas** —las de la tabla sin tachar más las escritas en prosa—, que ninguna esté viva
+y contestada a la vez, y que **toda contestada diga qué se hizo** con la respuesta: una tachada sin
+rastro hace creer que se aplicó algo que nadie puede verificar.
+
+Sabotajes: dejar el encabezado viejo → roja; agregar una pregunta sin actualizar el número → roja;
+quitarle a una contestada el rastro de lo hecho → roja. **El tercero no mordió al primer intento**
+porque dejé otra marca en la misma fila; lo repetí quitándolas todas y mordió. Un sabotaje
+incompleto no prueba que la prueba sea débil, pero tampoco prueba nada.
+
+**4.356 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
 ## GOS-302 · El hallazgo de ayer, convertido en trinquete
 
 GOS-301 midió y dejó un hallazgo que **nada mantenía**: el filtro de empresa escrito como

@@ -16,21 +16,47 @@ historia: muestran qué se preguntó y en qué orden.
 
 ---
 
-## LAS 33 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
+## LAS 42 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
 
-**Actualizado: 2026-12-11.** El dueño pidió la lista numerada de corrido para
-contestar una por una. **Estos números son los que valen**: P1 a P34. Los códigos
-viejos (A1, B6, C7, E4…) quedan en la columna «antes» para no perder el rastro.
+**Actualizado: 2026-12-12 (GOS-303).** El dueño pidió la lista numerada de
+corrido para contestar una por una. **Estos números son los que valen**: P1 a
+P47. Los códigos viejos (A1, B6, C7, E4…) quedan en la columna «antes» para no
+perder el rastro.
 
-Cada punto tiene hoy un comportamiento razonado, así que ninguno me bloquea,
-**salvo P1 a P4**, que sí paran trabajo.
+### Corrección a este propio documento
+
+El encabezado decía «LAS 33 PREGUNTAS ABIERTAS» y afirmaba que ninguna bloquea
+«salvo P1 a P4». **Las dos cosas estaban desactualizadas**, y es el mismo defecto
+que llevo persiguiendo en el código —una nota que describe un estado que ya
+cambió— cometido en mi propio documento de preguntas, que es justamente el que el
+dueño abre para contestar:
+
+- **P1, P2, P3 y P4 ya están contestadas** (ver abajo, tachadas, con lo que se
+  hizo con cada respuesta). Seguían marcadas como lo único que paraba trabajo.
+- **P31 también**, y esa sí estaba marcada.
+- Y desde entonces se agregaron **trece** preguntas nuevas, P35 a P47, que el
+  encabezado no contaba.
+
+**La cuenta de hoy: 42 abiertas** —P5 a P30, P32 a P34, y P35 a P47—.
+
+### Lo que de verdad bloquea trabajo hoy
+
+Ninguna me deja parado del todo: cada punto tiene un comportamiento razonado y
+sigo construyendo. Pero **una sí deja construido y vacío** lo más grande:
+
+**P29 — quién es su contador y bajo qué marco firma.** Los **seis** caminos al
+libro están construidos y probados —factura de venta, caja menor, factura de
+proveedor, extracto bancario, anticipo del cliente con su abono, y anticipo de
+flete con su legalización— y **ninguno puede asentar una sola cifra** hasta que
+existan las reglas de cuentas, que las arma el contador. El motor se niega
+nombrando la regla que falta, que es lo correcto, pero el libro sigue en cero.
 
 | P | Qué decide | Antes | Qué hace el sistema mientras |
 |---|-----------|-------|------------------------------|
-| **P1** | **¿Autorizo borrar las 5 tablas duplicadas?** (`delegations`, `ct_connectors`, `user_roles`, `role_group_members`, `workflow_templates`/`workflow_steps`) | — | quedan vacías y a la vista; es irreversible, no lo hago solo |
-| **P2** | **Sanidad animal: qué pruebas exige cada destino, qué organismo certifica, cómo se identifica cada animal** | — | 6 tablas vacías; el ganado no puede cruzar frontera |
-| **P3** | **¿Cómo se llama su programa contable y cuál es su formato de importación?** | C6 | el asiento se arma y no se puede exportar |
-| **P4** | **Asignar a cada persona su cargo del catálogo** — no es pregunta, es media hora suya | B6 | el total de la nómina sale en CERO y lo dice |
+| ~~P1~~ | ~~¿Autorizo borrar las 5 tablas duplicadas?~~ | **CONTESTADA** · «si hazlo autorizado» | **hecho**: dadas de baja las seis, con el aviso de que la medición de cero filas era de la base de esta sesión y no de su servidor |
+| ~~P2~~ | ~~Sanidad animal: requisitos por destino~~ | **CONTESTADA EN PARTE** · «requisitos reales… agregarlos desde el super administrador» | hecho el catálogo configurable por destino; **sigue faltando** la lista real de un destino con fuente citable, y por eso P35 y P36 siguen abiertas |
+| ~~P3~~ | ~~¿Cómo se llama su programa contable?~~ | **CONTESTADA** · «no tenemos programa contable, trabajamos en excel, por eso deseo programa propio» | **cambió el rumbo**: GOS ES el libro, no un exportador. De ahí salen los seis caminos al libro y la pregunta P29 |
+| ~~P4~~ | ~~Asignar a cada persona su cargo del catálogo~~ | **CONTESTADA** · «está bien, si deben asignarse» | pendiente de **hacerse**, no de decidirse: hay una pantalla que propone el cargo y exige un clic por persona. Mientras tanto el total de la nómina sale en CERO y lo dice |
 | P5 | **¿Cuál de los dos pesajes manda?** báscula del puerto o despacho | E4 | avisa la diferencia, no bloquea |
 | P6 | **¿A qué cargos se les concede la aprobación técnica?** | E5 | por omisión no aprueban; concedido, sí |
 | P7 | **¿Desde qué monto un ajuste de inventario pide segunda firma?** | E1 | exige causa y motivo, sin tope |
