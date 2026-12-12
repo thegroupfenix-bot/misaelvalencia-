@@ -7029,6 +7029,88 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-281 · Conceder un acceso decía que sí y no hacía nada
+
+### De dónde salió, y la hipótesis que era falsa
+
+El expediente de migración cuenta **163 `INSERT OR IGNORE`** y los nombra como
+riesgo. Fui a mirarlos porque tienen consecuencia **hoy** y no solo al migrar:
+`OR IGNORE` se traga un fallo de restricción.
+
+**Mi primera hipótesis era falsa, y me costó tres líneas comprobarlo:** creí que
+se tragaba una llave foránea inexistente, con lo cual conceder un acceso a un
+cargo que no existe pasaría en silencio. **No se la traga: lanza.** Si hubiera
+dado la hipótesis por buena, habría escrito un ciclo entero de «arreglos» para
+un defecto que no existe.
+
+Lo que **sí** se traga, medido: un **NOT NULL** y un **CHECK**. De ahí salió el
+defecto de verdad.
+
+### El defecto, reproducido
+
+    PUT /access/users/7/functions   { grant: ["no-es-un-numero"], … }
+    →  200  { ok: true }            y CERO filas concedidas
+
+`Number("no-es-un-numero")` es `NaN`, que se enlaza como NULL; la columna es
+NOT NULL; el `INSERT OR IGNORE` se traga la violación y devuelve `changes: 0`;
+y nadie miraba `changes`. **Los ocho sitios de concesión de este archivo
+insertaban dentro de un `forEach` sin mirar el resultado.**
+
+**En el módulo de permisos eso es lo peor que puede pasar.** Quien administra
+queda convencido de que le dio acceso a alguien, y esa persona no lo tiene.
+Nadie vuelve a mirar una pantalla que dijo que sí: el defecto se descubre cuando
+el otro llama a decir que no puede entrar, y para entonces nadie relaciona las
+dos cosas.
+
+Y el caso vecino era el contrario: un id de función **inexistente** devolvía
+**500** con «FOREIGN KEY constraint failed», que no le dice nada a quien
+administra. Ahora es un 400 que lo nombra.
+
+### Por qué no basta con mirar `changes`
+
+Porque `changes: 0` es **también** lo que devuelve una concesión repetida, que
+es legítima y es la razón de que el `OR IGNORE` esté bien puesto. Distinguir «ya
+estaba» de «no se pudo» mirando solo el contador es imposible: hay que validar
+antes. Los ids se leen —enteros positivos— y se comprueba que existan, las dos
+cosas **antes** del bucle.
+
+### Y la detectora de alcance me corrigió el arreglo
+
+Mi ayudante de comprobación interpola el nombre de la tabla, y la detectora lo
+marcó con razón: una consulta así puede acabar leyendo cualquier cosa según lo
+que le pase el llamador.
+
+`functions` y `dimensions` son catálogos del sistema —lo comprobé contra
+`ORG_SCOPED`, no lo supuse— así que leerlas sin filtro de empresa es correcto.
+Pero **una marca sola sería una promesa** sobre los llamadores futuros: le puse
+una **lista cerrada** de catálogos globales, así que si alguien le pasa una tabla
+de empresa, falla con el motivo en vez de convertirse en la fuga que la marca
+decía que no era. Con prueba que defiende la lista y que vuelve a comprobar que
+esas dos tablas siguen siendo globales.
+
+### Medición
+
+| Sabotaje | Rojo |
+|---|---|
+| vuelve la conversión a ciegas | «un id ilegible se rechaza» |
+| se quita la comprobación de existencia | «un id desconocido es 400, no 500» |
+
+Y una prueba deja medido **lo que `OR IGNORE` se traga y lo que no**, para que
+si SQLite cambia de conducta se sepa antes de que el arreglo deje de ser el
+correcto.
+
+**4.259 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
+### Sin defectos propios este ciclo
+
+Ninguno nuevo. Lo que sí hice, y es lo que evitó el ciclo perdido: **medir la
+hipótesis en tres líneas antes de construir sobre ella.** Los 163 `OR IGNORE`
+que el expediente nombra como riesgo son, en los 127 de la siembra y los del
+esquema, la herramienta correcta —sembrar dos veces no debe duplicar— y el
+riesgo real estaba en ocho sitios, no en 163.
+
+---
+
 ## GOS-280 · El documento que alguien va a seguir para encender el servidor
 
 ### Primero: los dos puntos que creía abiertos ya estaban cerrados

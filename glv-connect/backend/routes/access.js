@@ -30,6 +30,94 @@ const fecha   = require("../utils/fechaLocal");
 const tenant  = require("../services/tenantScope");
 const asignacion = require("../services/positionAssignment");
 
+// ─── GOS-281 · LOS IDS DE UNA CONCESIÓN SE LEEN, NO SE CONVIERTEN A CIEGAS ──
+//
+// EL DEFECTO, REPRODUCIDO ANTES DE TOCAR NADA
+//
+//   PUT /access/users/7/functions   { grant: ["no-es-un-numero"], … }
+//   →  200  { ok: true }            y CERO filas en `user_functions`
+//
+// `Number("no-es-un-numero")` es `NaN`, que se enlaza como NULL; la columna es
+// NOT NULL; y el `INSERT OR IGNORE` **se traga la violación** y devuelve
+// `changes: 0`. Nadie miraba `changes`, así que la ruta respondía que concedió.
+//
+// En el módulo de permisos eso es lo peor que puede pasar: quien administra
+// queda convencido de que le dio acceso a alguien, y esa persona no lo tiene.
+// Nadie va a volver a mirar una pantalla que dijo que sí.
+//
+// Y lo medí: `OR IGNORE` **no** se traga una llave foránea —ahí lanza— pero sí
+// un NOT NULL y un CHECK. Así que un id inexistente reventaba con un 500 y un
+// mensaje crudo, y un id ilegible pasaba en silencio. Las dos cosas se
+// arreglan acá: leer los ids antes del bucle y comprobar que existen.
+//
+// POR QUÉ NO BASTA CON MIRAR `changes`
+//
+// Porque `changes: 0` también es lo que devuelve una concesión REPETIDA, que
+// es legítima y por eso el `OR IGNORE` está bien puesto. Distinguir «ya
+// estaba» de «no se pudo» mirando solo el contador es imposible: hay que
+// validar antes.
+function leerIds(valores, campo) {
+  const lista = Array.isArray(valores) ? valores : [];
+  const malos = [];
+  const ids = [];
+  for (const v of lista) {
+    const n = Number(v);
+    if (!Number.isInteger(n) || n <= 0) { malos.push(v); continue; }
+    ids.push(n);
+  }
+  if (malos.length) {
+    return { ok: false, error: "ID_INVALIDO", campo, valores: malos,
+             detail: `${campo} tiene que traer identificadores enteros ` +
+                     `positivos. Llegó: ${malos.map(x => JSON.stringify(x)).join(", ")}. ` +
+                     `Sin esto la concesión se descartaba en silencio y la ` +
+                     `respuesta decía que sí.` };
+  }
+  return { ok: true, ids: [...new Set(ids)] };
+}
+
+// Y que los ids EXISTAN, para que un id desconocido sea un 400 que lo nombra y
+// no un 500 con «FOREIGN KEY constraint failed», que no le dice nada a quien
+// administra.
+//
+// CATÁLOGOS GLOBALES, Y LA LISTA NO ES ADORNO
+//
+// Este ayudante interpola el nombre de la tabla, y la detectora de alcance lo
+// marcó con razón: una consulta con el nombre interpolado puede acabar leyendo
+// cualquier cosa según lo que le pase el llamador.
+//
+// `functions` y `dimensions` son catálogos del sistema, no datos de una
+// empresa: ninguna de las dos está en `ORG_SCOPED`, y lo comprobé en vez de
+// suponerlo. Leerlas sin filtro de empresa es correcto.
+//
+// Pero una MARCA sola sería una promesa sobre lo que hagan los llamadores
+// futuros. La lista lo vuelve una garantía: si alguien le pasa una tabla
+// acotada, no se lee —falla con un motivo— en vez de convertirse en la fuga
+// que la marca decía que no era.
+const CATALOGOS_GLOBALES = new Set(["functions", "dimensions"]);
+
+function existen(tabla, ids, campo) {
+  if (!ids.length) return { ok: true };
+  if (!CATALOGOS_GLOBALES.has(tabla)) {
+    throw new Error(
+      `existen() solo lee catálogos globales y recibió "${tabla}". Si esa ` +
+      `tabla pertenece a una empresa, la comprobación tiene que llevar su ` +
+      `filtro de alcance.`);
+  }
+  const marcas = ids.map(() => "?").join(",");
+  // ALCANCE GLOBAL A PROPOSITO: `functions` y `dimensions` son catálogos del
+  // sistema y no tienen columna de empresa; la lista de arriba impide que esto
+  // se use sobre una tabla que sí la tenga.
+  const hay = new Set(db.prepare(
+    `SELECT id FROM ${tabla} WHERE id IN (${marcas})`).all(...ids).map(r => r.id));
+  const faltan = ids.filter(i => !hay.has(i));
+  if (faltan.length) {
+    return { ok: false, error: "ID_DESCONOCIDO", campo, valores: faltan,
+             detail: `${campo} nombra identificadores que no están en ` +
+                     `${tabla}: ${faltan.join(", ")}.` };
+  }
+  return { ok: true };
+}
+
 // Toda modificación de permisos deja rastro con motivo. Nunca bloquea la operación.
 const permAudit = (req, targetType, targetId, objectType, objectRef, action, oldVal, newVal, reason, sodNote) => {
   try {
@@ -415,7 +503,14 @@ router.put("/positions/:id/functions", requireLevel(90), (req, res) => {
   try {
     const pos = db.prepare("SELECT id, code FROM positions WHERE id = ?").get(req.params.id);
     if (!pos) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
-    const { functions, reason } = req.body || {};
+    const { functions: functionsBruto, reason } = req.body || {};
+    // GOS-281 · Mismo lector: un id ilegible dejaba el cargo sin la función y
+    // la respuesta decía que sí.
+    const fIds = leerIds(functionsBruto, "functions");
+    if (!fIds.ok) return res.status(400).json(fIds);
+    const hayF = existen("functions", fIds.ids, "functions");
+    if (!hayF.ok) return res.status(400).json(hayF);
+    const functions = fIds.ids;
     if (!Array.isArray(functions)) return res.status(400).json({ ok: false, error: "FUNCTIONS_ARRAY_REQUIRED" });
 
     const valid = new Set(db.prepare("SELECT id FROM functions").all().map(f => f.id));
@@ -435,7 +530,7 @@ router.put("/positions/:id/functions", requireLevel(90), (req, res) => {
     db.transaction(() => {
       db.prepare("DELETE FROM position_functions WHERE position_id = ?").run(pos.id);
       const ins = db.prepare("INSERT OR IGNORE INTO position_functions (position_id, function_id) VALUES (?,?)");
-      functions.forEach(f => ins.run(pos.id, Number(f)));
+      functions.forEach(f => ins.run(pos.id, f));
     })();
 
     permAudit(req, "position", pos.id, "function", pos.code, "SET",
@@ -458,7 +553,15 @@ router.put("/users/:id/functions", requireLevel(90), (req, res) => {
     // ALCANCE COMPROBADO ARRIBA: `puedeSobreUsuario` comparó las dos empresas.
     const u = db.prepare("SELECT id, username, role, position_id FROM users WHERE id = ?").get(req.params.id);
     if (!u) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
-    const { grant = [], revoke = [], valid_until, reason } = req.body || {};
+    const { grant: grantBruto = [], revoke: revokeBruto = [], valid_until, reason } = req.body || {};
+    // GOS-281 · Los ids se leen ANTES de entrar al bucle de inserción.
+    const gIds = leerIds(grantBruto, "grant");
+    if (!gIds.ok) return res.status(400).json(gIds);
+    const rIds = leerIds(revokeBruto, "revoke");
+    if (!rIds.ok) return res.status(400).json(rIds);
+    const grant = gIds.ids, revoke = rIds.ids;
+    const hay = existen("functions", [...grant, ...revoke], "grant/revoke");
+    if (!hay.ok) return res.status(400).json(hay);
     if (!Array.isArray(grant) || !Array.isArray(revoke)) {
       return res.status(400).json({ ok: false, error: "GRANT_AND_REVOKE_MUST_BE_ARRAYS" });
     }
@@ -587,7 +690,13 @@ router.put("/users/:id/dimensions", requireLevel(90), (req, res) => {
     // ALCANCE COMPROBADO ARRIBA: `puedeSobreUsuario` comparó las dos empresas.
     const u = db.prepare("SELECT id, username FROM users WHERE id = ?").get(req.params.id);
     if (!u) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
-    const { dimensions } = req.body || {};
+    const { dimensions: dimensionsBruto } = req.body || {};
+    // GOS-281 · Mismo lector.
+    const dIds = leerIds(dimensionsBruto, "dimensions");
+    if (!dIds.ok) return res.status(400).json(dIds);
+    const hayD = existen("dimensions", dIds.ids, "dimensions");
+    if (!hayD.ok) return res.status(400).json(hayD);
+    const dimensions = dIds.ids;
     if (!Array.isArray(dimensions)) return res.status(400).json({ ok: false, error: "DIMENSIONS_ARRAY_REQUIRED" });
     const valid = new Set(db.prepare("SELECT id FROM dimensions").all().map(d => d.id));
     const bad = dimensions.filter(d => !valid.has(Number(d)));
@@ -595,7 +704,7 @@ router.put("/users/:id/dimensions", requireLevel(90), (req, res) => {
     db.transaction(() => {
       db.prepare("DELETE FROM user_dimensions WHERE user_id = ?").run(u.id);
       const ins = db.prepare("INSERT OR IGNORE INTO user_dimensions (user_id, dimension_id) VALUES (?,?)");
-      dimensions.forEach(d => ins.run(u.id, Number(d)));
+      dimensions.forEach(d => ins.run(u.id, d));
     })();
     permAudit(req, "user", u.id, "dimension", u.username, "SET", null, JSON.stringify(dimensions), null, null);
     return res.json({ ok: true });
