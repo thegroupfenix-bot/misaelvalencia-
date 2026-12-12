@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, createContext, useContext, Fragment } from "react";
 import { Routes, Route, Navigate, useNavigate, useLocation } from "react-router-dom";
-import { api } from "./api.js";
+import { api, descargarArchivo } from "./api.js";
 import { applySeo } from "./utils/seo.js";
 import { downloadPDF } from "./components/GlvPDF.jsx";
 import { bindMediaForDocument } from "./services/mediaAutoBinding.js";
@@ -2458,6 +2458,8 @@ function AuditLog() {
   const [total, setTotal] = useState(0);
   const [accion, setAccion] = useState("");
   const [buscado, setBuscado] = useState("");
+  const [exportando, setExportando] = useState(false);
+  const [avisoExport, setAvisoExport] = useState(null);
 
   const loadAudit = async (filtro = accion) => {
     setLoading(true);
@@ -2496,6 +2498,58 @@ function AuditLog() {
                          fontSize: 13, cursor: loading ? "default" : "pointer" }}>
           Buscar
         </button>
+        {/* GOS-279 · EL BOTÓN QUE LE FALTABA A UN PERMISO QUE YA EXISTÍA.
+
+            `audit.EXPORTAR` concede la exportación desde que existe el catálogo
+            de funciones, y `GET /audit/export.csv` está construido desde
+            GOS-153 —con el mismo alcance y los mismos filtros que el listado,
+            con tope de 50.000 filas y un AVISO en la última fila cuando se
+            alcanza, porque una exportación truncada que no avisa es un registro
+            falseado—. No lo llamaba nada: el permiso concedía algo a lo que
+            nadie podía llegar.
+
+            Se descarga con `descargarArchivo` y no con `apiFetch`: un CSV no se
+            puede leer como JSON, y el ayudante además libera el blob —un
+            archivo de cincuenta mil filas no es pequeño—.
+
+            SE EXPORTA LO QUE SE ESTÁ VIENDO: se manda el mismo filtro de acción
+            que la pantalla tiene aplicado. Exportar algo distinto de lo que está
+            en la lista es como un informe deja de ser comprobable. */}
+        <button onClick={async () => {
+                  setExportando(true);
+                  setAvisoExport(null);
+                  try {
+                    const q = new URLSearchParams();
+                    if (buscado) q.set("action", buscado);
+                    const r = await descargarArchivo(
+                      `/audit/export.csv${q.toString() ? `?${q}` : ""}`,
+                      "auditoria.csv");
+                    setAvisoExport({ tono: "ok", texto: `Descargado ${r.nombre}.` });
+                  } catch (e) {
+                    // El motivo del servidor, tal cual: «no tiene permiso» y
+                    // «sin alcance» se arreglan de formas distintas.
+                    setAvisoExport({ tono: "danger", texto: e.message });
+                  } finally {
+                    setExportando(false);
+                  }
+                }}
+                disabled={loading || exportando}
+                style={{ border: "1px solid var(--color-border-secondary)",
+                         borderRadius: 8, padding: "8px 14px", background: "transparent",
+                         color: "var(--color-text-primary)", fontWeight: 600,
+                         fontSize: 13,
+                         cursor: (loading || exportando) ? "default" : "pointer" }}>
+          {exportando ? "Exportando…" : "Exportar CSV"}
+        </button>
+        {/* El resultado se DICE. Sin esto, un rechazo por permiso o por alcance
+            dejaría el botón como si no hubiera pasado nada, y quien exporta
+            creería tener el archivo. */}
+        {avisoExport && (
+          <span style={{ fontSize: 12.5, alignSelf: "center",
+                         color: avisoExport.tono === "ok" ? "#15803d" : "#b91c1c" }}>
+            {avisoExport.texto}
+          </span>
+        )}
         {buscado && (
           <button onClick={() => buscar("")} disabled={loading}
                   style={{ border: "0.5px solid var(--color-border-tertiary)",

@@ -7029,6 +7029,86 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-279 · El botón que le faltaba a un permiso, y tres cegueras del mismo detector
+
+### Lo que se cerró
+
+`audit.EXPORTAR` concede la exportación de la bitácora desde que existe el
+catálogo de funciones, y `GET /audit/export.csv` está construido desde GOS-153
+—mismo alcance y mismos filtros que el listado, tope de 50.000 filas y un
+**aviso en la última fila** cuando se alcanza, porque una exportación truncada
+que no avisa es un registro falseado—.
+
+**No lo llamaba nada.** El permiso concedía algo a lo que nadie podía llegar:
+es uno de los tres puntos que el defecto 9 de la auditoría dejó nombrados.
+
+Ahora la pantalla de auditoría tiene su botón, y **exporta lo que se está
+viendo**: el mismo filtro de acción que la lista tiene aplicado. Exportar algo
+distinto de lo que está en pantalla es como un informe deja de ser comprobable.
+El resultado se **dice** en los dos casos: sin eso, un rechazo por permiso deja
+el botón como si no hubiera pasado nada y quien exporta cree tener el archivo.
+
+### Una premisa mía que era falsa, y casi la reporto
+
+Al buscarlo creí que **el visor entero** de la bitácora no tenía pantalla,
+porque `grep` en `src/components` no encontró nada. Sí la tiene: la llamada está
+en `App.jsx`. Casi reporto un defecto que no existe — y la diferencia fue ir a
+comprobarlo antes de escribirlo.
+
+### El detector nuevo, y las tres veces que estuvo ciego
+
+El trinquete de endpoints sin pantalla mide **escrituras**: POST, PATCH,
+DELETE. Su nombre promete más de lo que mide, y el caso que se le escapa es
+peor que una escritura suelta: **un módulo entero de solo lectura cuyo visor no
+existe**. Un listado al que nadie puede llegar no es una función incompleta, es
+una función que no está.
+
+Construí ese detector, y **estuvo ciego tres veces seguidas**, las tres por la
+misma razón de fondo —un prefijo corto se esconde dentro de cualquier cadena
+más larga que lo contenga— y las tres las encontré **saboteando, no leyendo**:
+
+1. **Comentarios de JSX.** Mi filtro quitaba las líneas que empiezan con `//`,
+   `*` o `/*`. Un comentario de JSX se escribe `{/* … */}`: su primera línea
+   empieza con `{`. La primera aparición de la ruta que buscaba estaba dentro de
+   un comentario **que yo acababa de escribir**, y el detector la contó como
+   camino.
+2. **El límite solo al final.** `/audit` se daba por mencionado por
+   `/access/audit?limit=…`, que es otro módulo. Quité las dos llamadas de
+   verdad y el detector siguió verde.
+3. **Rutas de archivo.** `import { getAuditQueue } from "../audit/…"` es un
+   archivo del frontend, no el módulo HTTP. Esta la encontré **preguntándole al
+   propio detector dónde coincidía**, en vez de seguir adivinando.
+
+Con las tres cerradas, quitar las dos llamadas pone el detector rojo y **nombra
+el módulo y su archivo**.
+
+### Y una exención nombrada
+
+`/registration` no tiene pantalla acá **a propósito**: es el registro público
+—pedir código, verificarlo, reenviarlo— y lo llama el sitio web de GLV. Una
+pantalla interna no tendría a quién servir: quien se registra todavía no tiene
+usuario. Queda nombrada con ese motivo, que es lo que hace revisable una
+exención.
+
+### Medición
+
+| Sabotaje | Rojo |
+|---|---|
+| se quita el botón de exportar | tres pruebas |
+| se quitan las dos llamadas a `/audit` | el detector, nombrando el módulo |
+
+**4.243 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
+### Mi defecto del ciclo, y uno de proceso
+
+Las tres cegueras del detector son mías. Pero el que vale anotar es de proceso:
+**saboteé un archivo nuevo —sin seguimiento en git— y lo intenté restaurar con
+`git checkout`**, que no puede restaurar lo que no conoce. El sabotaje quedó
+aplicado y lo vi porque el mensaje de git lo dijo. En un archivo ya versionado
+no habría pasado; en uno nuevo hay que guardar la copia antes.
+
+---
+
 ## GOS-278 · Once defectos que el informe daba por abiertos, y uno que sí lo estaba
 
 ### Lo que vine a hacer y lo que encontré
