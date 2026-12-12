@@ -7029,6 +7029,73 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-274 · Las cifras guardadas como texto, y un conteo que estaba corto
+
+### El defecto, y por qué es intermitente
+
+SQLite tiene **afinidad** de tipos, no tipos. Una columna numérica acepta una
+cadena y la guarda **como texto**, sin error:
+
+    INSERT ... VALUES ('12.5')   →  se guarda como número
+    INSERT ... VALUES ('12,5')   →  se guarda como TEXTO
+
+Funciona con el punto y guarda basura con la coma, que es lo que teclea una
+persona en Colombia. Es el mismo defecto que hizo que una TRM de 3.900 se
+leyera como 3,9 y el costeo entero saliera mil veces menor.
+
+**Y es obligatorio resolverlo antes de migrar:** en PostgreSQL una columna
+`double precision` que reciba texto **aborta la transacción**. Una sola fila
+sucia hace que la importación falle a medias, con parte de los datos dentro.
+
+### Lo que faltaba, y no era la herramienta
+
+El expediente de migración ya había medido «cero valores de texto en la base
+sembrada». Pero esa medición era **de una sola vez: nada la mantenía.** Un
+camino de escritura nuevo que guarde una cadena pasaría inadvertido hasta el
+día de la migración.
+
+Ahora hay dos cosas:
+
+- **`herramientas/cifras-sucias.js`**, que hace el recorrido contra cualquier
+  base. **Solo lee**, la abre en modo de solo lectura y **sin cargar
+  `db/database`** —cargar el módulo del sistema correría migraciones sobre la
+  base de producción, que es lo último que debe hacer una herramienta de
+  diagnóstico— y devuelve 1 si encuentra algo, para usarla en un despliegue.
+  **No corrige nada a propósito:** «12,5» puede ser doce con cinco o ciento
+  veinticinco, y eso lo decide quien mire el documento.
+- **`tests/cifras-sucias.test.js`**, que corre el mismo recorrido en cada
+  suite, después de ejercer caminos reales de escritura.
+
+### El conteo del expediente estaba corto
+
+Decía **266 columnas en 86 tablas**. Son **1.499 en 296**, porque ahí se
+contaron solo las `REAL` y las `INTEGER` tienen la misma afinidad — es donde va
+el dinero en unidades menores, o sea que **las que más importan quedaban fuera
+de la cuenta**. Corregido en el expediente.
+
+### Medición
+
+| Sabotaje | Rojo |
+|---|---|
+| el recorrido deja de mirar las columnas enteras | dos pruebas |
+| mira el tipo declarado en vez de cómo está guardado | «sí encuentra una sucia» |
+| cuenta como sucia una cadena numérica legítima | tres pruebas |
+
+El tercero es el que más vale: un recorrido que acusa a `'12.5'` —que SQLite
+guarda como número— llenaría el informe de falsos positivos y se desactivaría
+en una semana.
+
+**4.219 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12. La base
+de esta sesión: **1.494 columnas revisadas, limpia.**
+
+### Sin defectos propios este ciclo
+
+No encontré ninguno mío. Lo que sí hice, y es donde me equivoqué cinco ciclos
+seguidos, fue leer la firma de `leerCifra` antes de llamarla y comprobar el
+nombre de una columna antes de afirmarlo en una prueba.
+
+---
+
 ## GOS-273 · Dos NULL no chocan, y eso rompía una garantía que yo mismo usé
 
 ### Lo que vine a revisar

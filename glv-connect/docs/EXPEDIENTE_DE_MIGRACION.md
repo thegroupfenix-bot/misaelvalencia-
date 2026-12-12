@@ -535,6 +535,33 @@ como proyecto propio.
 
 ### 4.9 Afinidad de tipos: 266 columnas `REAL` que aceptan texto
 
+> **GOS-274 · HERRAMIENTA HECHA, Y EL CONTEO ESTABA CORTO.**
+>
+> `backend/herramientas/cifras-sucias.js` hace el recorrido que esta sección
+> prescribe. **Solo lee**, abre la base en modo de solo lectura y sin cargar
+> `db/database`, porque cargar el módulo del sistema correría migraciones
+> sobre la base de producción. Devuelve 1 si encuentra algo, para poder usarla
+> en un paso de despliegue:
+>
+> ```
+> DB_PATH=/ruta/produccion.sqlite node herramientas/cifras-sucias.js --ejemplos 3
+> ```
+>
+> **No corrige nada, a propósito:** «12,5» puede ser doce con cinco o ciento
+> veinticinco, y eso lo decide quien mire el documento.
+>
+> **Y el conteo de esta sección estaba corto: son 1.499 columnas numéricas en
+> 296 tablas, no 266 en 86.** La diferencia es que acá se contaron solo las
+> `REAL`, y las `INTEGER` tienen la misma afinidad — es donde va el dinero en
+> unidades menores, o sea las que más importan quedaban fuera de la cuenta.
+>
+> La medición de «cero sucias» también era **de una sola vez**: nada la
+> mantenía. Ahora `tests/cifras-sucias.test.js` la corre en cada suite,
+> después de ejercer caminos reales de escritura, y está medida en la otra
+> dirección: con una cifra sucia sembrada a propósito, el recorrido la
+> encuentra y trae el valor.
+
+
 SQLite tiene *afinidad* de tipos, no tipos. Una columna `REAL` acepta la cadena
 `'no-es-un-numero'` y la guarda **como texto**, sin error. Verificado:
 
