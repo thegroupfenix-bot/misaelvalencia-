@@ -7029,6 +7029,72 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-272 · El trinquete de alcance heredado llegó a cero, y uno no protegía nada
+
+### Dos cosas distintas, y la segunda es la que importaba
+
+**La deuda**: trece consultas sobre tablas hijas sin comprobar la empresa.
+Cerradas una por una.
+
+**El trinquete**: comprobaba `<= 13` y, al bajar, lo avisaba con un
+`console.error`. Es **el mismo defecto que GOS-271 encontró en el de DDL en
+rutas**, en otro archivo: nadie lee un aviso entre más de cuatro mil pruebas,
+así que la deuda podía volver a subir hasta el tope viejo sin que nada fallara.
+Ahora es **igualdad estricta en cero**.
+
+### Las trece, y por qué cada una
+
+- **2 de `controlTower`** —la legalización de un anticipo de flete y la lectura
+  de sus liquidaciones— estaban protegidas por el **vecindario**: el alcance
+  venía de `advanceBalance`, en **otra función**. Ahora cada consulta deriva el
+  suyo con `INSERT … SELECT` y un JOIN acotado. Es plata, y una guarda que vive
+  en otra función se borra en un refactor sin que nada avise.
+- **5 ya estaban marcadas como globales a propósito** —el barrido de
+  autorizaciones vencidas y dos más— **y esta detectora no honraba la marca**
+  que la detectora estricta sí honra. Eso no es un detalle: una deuda que
+  incluye casos intencionales **no puede llegar a cero**, y mientras no llega a
+  cero una fuga de verdad se esconde entre ellas. Las dos detectoras ahora
+  honran las mismas dos marcas, y la marca sigue **exigiendo motivo**.
+- **5 de `firmas` y `avisos`** son avisos al buzón por persona. Se marcaron con
+  el motivo **real** de cada una, verificado uno por uno: dos por
+  `puedeSobreUsuario`, dos porque **una solicitud de firma no puede existir
+  entre empresas distintas** —y fui a comprobar que esa piedra angular tiene
+  prueba antes de apoyarme en ella—, y una porque `jefesDelArea` resuelve los
+  destinatarios con el filtro en su propia consulta.
+
+### Medición, y dos sabotajes que no midieron
+
+| Sabotaje | Rojo |
+|---|---|
+| la legalización deja de acotarse | dos detectoras, nombrando la línea |
+| una consulta nueva sobre tabla hija, **en sitio aislado** | el trinquete |
+| la misma consulta, **junto a `avisarAlArea`** | **nada** |
+| la marca se queda sin motivo, en ese mismo sitio | **nada** |
+
+Los dos que no midieron no son un fallo de la prueba: los puse **donde la
+ventana del detector ya tenía una señal de alcance al lado**, que es la
+limitación que este archivo documenta desde hace ciclos. Repetido a treinta
+líneas de distancia, el trinquete marca la línea exacta. Y el requisito de
+motivo lo defiende ahora una prueba directa del patrón, que reemplaza al
+inventario de planificación: una marca sin motivo **no exime**, porque si
+eximiera, cerrar la deuda sería escribir trece comentarios vacíos y el
+trinquete pasaría a certificar que nadie escribió nada.
+
+**4.213 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
+### Mi defecto del ciclo, y es el quinto de la misma clase
+
+**Volví a suponer la forma de un ayudante.** Escribí `fl.cross` y `fl.org`
+cuando `filtroDeUsuario` devuelve `{ sql, params }`. Y en el mismo arreglo
+inventé un JOIN con `ct_dispatches` para llegar a la empresa, cuando
+`ct_advances` **tiene su propia columna** — dos suposiciones en cuatro líneas.
+
+Lo vi al leer la firma, que es el paso que llevo cinco ciclos saltándome. La
+diferencia esta vez es que lo leí **antes** de correr la suite, no después de
+que fallara.
+
+---
+
 ## GOS-271 · Mover el esquema a su sitio destapó una fuga entre empresas
 
 ### Lo que venía a hacer, y el trinquete que no protegía nada

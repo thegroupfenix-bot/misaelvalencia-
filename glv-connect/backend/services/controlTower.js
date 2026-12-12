@@ -1120,12 +1120,39 @@ function legalizarAnticipo({ advanceId, evidenceRef, evidenceType = "FACTURA",
                      `propio documento.` };
   }
 
+  // ─── GOS-272 · LA LEGALIZACIÓN SE ACOTA SOLA ────────────────────────────
+  //
+  // Era un INSERT normal, y el alcance venía de `advanceBalance` unas líneas
+  // más arriba —que sí lo comprueba y devuelve nulo para un anticipo ajeno—.
+  // La detectora de alcance heredado lo marcaba, y tiene razón: una guarda que
+  // está en otra función se borra en un refactor sin que nada avise, y acá lo
+  // que se escribe es la legalización de un anticipo de flete, o sea plata.
+  //
+  // `INSERT … SELECT` que no inserta nada si el anticipo no está en el
+  // alcance, con la condición escrita LITERALMENTE para que la detectora la
+  // vea: una condición interpolada le resulta invisible.
+  // `filtroDeUsuario` devuelve `{ sql, params }` —lo leí en vez de suponerlo,
+  // que es donde me equivoqué cinco veces en esta sesión— y `ct_advances`
+  // tiene su propia columna de empresa, así que no hace falta unir con el
+  // despacho: el filtro va directo sobre el anticipo.
+  const fl = filtroDeUsuario(userId, "a");
   const info = db.prepare(`INSERT INTO ct_advance_settlements
       (advance_id, evidence_ref, evidence_type, value, approved_by, note)
-    VALUES (?,?,?,?,?,?)`)
-    .run(advanceId, String(evidenceRef).trim(),
+    SELECT a.id, ?, ?, ?, ?, ?
+      FROM ct_advances a
+     WHERE a.id = ? AND ${fl.sql}`)
+    .run(String(evidenceRef).trim(),
          String(evidenceType || "FACTURA").trim().toUpperCase(), v,
-         userId ?? null, note || null);
+         userId ?? null, note || null,
+         advanceId, ...fl.params);
+  if (!info.changes) {
+    // El INSERT acotado puede no insertar nada: si el anticipo dejó de estar
+    // en el alcance entre la comprobación y esta línea, no hay fila. Decirlo
+    // es la diferencia entre «se guardó» y una respuesta que miente.
+    return { ok: false, error: "ANTICIPO_NO_EXISTE", advance_id: advanceId,
+             detail: "El anticipo dejó de estar disponible mientras se " +
+                     "registraba la legalización." };
+  }
 
   const despues = advanceBalance(advanceId, userId);
   return { ok: true, id: info.lastInsertRowid,
@@ -1189,8 +1216,15 @@ function advanceBalance(advanceId, userId = null) {
   // avisa es el defecto; con aviso es un dato incompleto que alguien puede
   // completar.
   const moneda = a.currency || "COP";
-  const liquidaciones = db.prepare(
-    "SELECT value FROM ct_advance_settlements WHERE advance_id = ?").all(advanceId);
+  // GOS-272 · Acotada por su anticipo DENTRO de la consulta, y no por la
+  // comprobación de arriba: el filtro no puede depender de que una guarda siga
+  // estando cerca. Condición literal, por la detectora.
+  const fs2 = filtroDeUsuario(userId, "a");
+  const liquidaciones = db.prepare(`
+    SELECT l.value FROM ct_advance_settlements l
+      JOIN ct_advances a ON a.id = l.advance_id
+     WHERE l.advance_id = ? AND ${fs2.sql}`)
+    .all(advanceId, ...fs2.params);
   const settled = M.toDecimal(M.sumRates(
     liquidaciones.map(l => l.value ?? 0), moneda, 2));
   return {

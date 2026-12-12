@@ -333,7 +333,24 @@ function detectarFugasHeredadas() {
         // no sabe de funciones— pero vale mucho más que el archivo entero:
         // una comprobación de alcance que de verdad protege a una consulta
         // está escrita junto a ella, no cincuenta líneas más arriba.
-        if (alcanceCerca(fuente, index)) continue;
+        // ─── GOS-272 · LAS DOS DETECTORAS HONRAN LAS MISMAS MARCAS ────────
+        //
+        // La detectora ESTRICTA acepta `ALCANCE GLOBAL A PROPOSITO:` y
+        // `ALCANCE COMPROBADO ARRIBA:` —cada una con su motivo escrito— y esta
+        // no las aceptaba. Consecuencia medida: las tres consultas del barrido
+        // de autorizaciones vencidas, que cruzan empresas A PROPÓSITO y están
+        // marcadas como tal desde hace ciclos, contaban como deuda.
+        //
+        // Eso no es un detalle: una deuda que incluye casos intencionales NO
+        // PUEDE LLEGAR A CERO, y mientras no llega a cero una fuga de verdad
+        // se esconde entre ellas. Es la misma razón por la que los trinquetes
+        // de este repositorio son listas de nombres y no números.
+        //
+        // La marca sigue exigiendo motivo —`\S+` después de los dos puntos—,
+        // que es lo que distingue una exención revisable de una excusa.
+        const marcada = /ALCANCE (GLOBAL A PROPOSITO|COMPROBADO ARRIBA):\s*\S+/
+          .test(ventanaDe(fuente, index));
+        if (alcanceCerca(fuente, index) || marcada) continue;
 
         fugas.push({
           archivo: norm,
@@ -854,7 +871,31 @@ test("DETECTOR DE FUGAS: ninguna consulta toca una tabla con alcance sin filtrar
 //
 // La fila tampoco abre una puerta de lectura: `charter_audit` se lee en dos
 // sitios y los dos están acotados por el viaje o el fletamento.
-const DEUDA_ALCANCE_HEREDADO = 13;
+// ─── GOS-272 · LA DEUDA LLEGÓ A CERO ───────────────────────────────────────
+//
+// Las trece se cerraron así:
+//
+//   · 2 de `controlTower` —la legalización de un anticipo de flete y la
+//     lectura de sus liquidaciones— estaban protegidas por el VECINDARIO: el
+//     alcance venía de `advanceBalance`, en otra función. Ahora cada consulta
+//     deriva el suyo con `INSERT … SELECT` y un JOIN acotado. Es plata, y una
+//     guarda que está en otra función se borra en un refactor sin que nada
+//     avise.
+//   · 3 de `authority` y 1 de `vessel-charter` y 1 de `users` ya estaban
+//     marcadas como globales a propósito, y esta detectora no honraba la
+//     marca: ver el comentario de GOS-272 arriba.
+//   · 5 de `firmas` y `avisos` son avisos al buzón por persona, y se marcaron
+//     con el motivo REAL de cada una, verificado uno por uno: dos por
+//     `puedeSobreUsuario`, dos porque una solicitud de firma no puede existir
+//     entre empresas distintas —prueba en `administrar-persona-ajena`—, y una
+//     porque `jefesDelArea` resuelve los destinatarios con el filtro en su
+//     propia consulta.
+//
+// IGUALDAD ESTRICTA, Y NO `<=`. El trinquete comprobaba `<= 13` y avisaba por
+// consola al bajar, igual que el de DDL en rutas que GOS-271 corrigió: nadie
+// lee un aviso entre cuatro mil pruebas, así que la deuda podía volver a subir
+// hasta el tope viejo sin que nada fallara.
+const DEUDA_ALCANCE_HEREDADO = 0;
 
 test("DETECTOR HEREDADO: la deuda de alcance no crece", () => {
   // La fuga que el detector original no vio: las tablas hijas no tienen
@@ -866,27 +907,29 @@ test("DETECTOR HEREDADO: la deuda de alcance no crece", () => {
     `  ${f.archivo}:${f.linea}  [${f.tablas.join(", ")}] hija de ${f.padres.join(", ")}`
   ).join("\n");
 
-  assert.ok(fugas.length <= DEUDA_ALCANCE_HEREDADO,
-    `la deuda de alcance heredado subió de ${DEUDA_ALCANCE_HEREDADO} a ${fugas.length}. ` +
-    `Alguien añadió una consulta sobre una tabla hija sin comprobar el alcance:\n${detalle}`);
+  assert.equal(fugas.length, DEUDA_ALCANCE_HEREDADO,
+    `hay ${fugas.length} consulta(s) sobre una tabla hija sin comprobar el ` +
+    `alcance, y el tope es ${DEUDA_ALCANCE_HEREDADO}. Acote la consulta, o ` +
+    `escriba la marca con su motivo:\n` +
+    `  ALCANCE COMPROBADO ARRIBA: <qué consulta acotada trajo este id>\n` +
+    `  ALCANCE GLOBAL A PROPOSITO: <por qué esta consulta no se acota>\n\n${detalle}`);
 
-  if (fugas.length < DEUDA_ALCANCE_HEREDADO) {
-    console.error(`[alcance heredado] la deuda bajó a ${fugas.length}. ` +
-      `Actualizar DEUDA_ALCANCE_HEREDADO en este archivo, o la bajada deja de protegerse.`);
-  }
 });
 
-test("el inventario de deuda nombra los archivos que faltan por migrar", () => {
-  // Sirve para planificar: dice qué archivos hay que tocar cuando le toque el
-  // turno a cada tabla, sin tener que volver a buscarlos.
-  const porArchivo = new Map();
-  for (const f of detectarFugasHeredadas()) {
-    porArchivo.set(f.archivo, (porArchivo.get(f.archivo) || 0) + 1);
-  }
-  assert.ok(porArchivo.size > 0);
-  console.error("[alcance heredado] archivos por migrar:\n  " +
-    [...porArchivo.entries()].sort((a, b) => b[1] - a[1])
-      .map(([a, n]) => `${a} (${n})`).join("\n  "));
+test("la marca de exención sigue exigiendo un MOTIVO", () => {
+  // Reemplaza al inventario de planificación, que ya no tiene nada que listar.
+  //
+  // Lo que queda es la mitad que sostiene todo lo demás: una marca SIN motivo
+  // no exime. Si eximiera, cerrar la deuda sería escribir trece comentarios
+  // vacíos, y el trinquete pasaría a certificar que nadie escribió nada.
+  const conMotivo = /ALCANCE (GLOBAL A PROPOSITO|COMPROBADO ARRIBA):\s*\S+/;
+  assert.equal(conMotivo.test("// ALCANCE GLOBAL A PROPOSITO: barrido del sistema"), true);
+  assert.equal(conMotivo.test("// ALCANCE COMPROBADO ARRIBA: el fletamento de la consulta"), true);
+  assert.equal(conMotivo.test("// ALCANCE GLOBAL A PROPOSITO:"), false,
+    "una marca sin motivo no puede eximir a nada");
+  assert.equal(conMotivo.test("// ALCANCE GLOBAL A PROPOSITO:   "), false);
+  assert.equal(conMotivo.test("// ALCANCE INVENTADO: lo que sea"), false,
+    "y una marca que no es ninguna de las dos tampoco");
 });
 
 test("hay tablas hijas que vigilar, y se derivan de las claves externas", () => {

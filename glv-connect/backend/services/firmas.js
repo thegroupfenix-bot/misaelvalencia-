@@ -785,6 +785,10 @@ function pedirFirma({ entityType, entityId, requestedRole, requestedTo,
   // El aviso va por el canal que ya existe. Dos bandejas significan que alguien
   // va a mirar la que no tiene nada.
   try {
+    // ALCANCE COMPROBADO ARRIBA: `tenant.puedeSobreUsuario` rechaza unas
+    // líneas antes a un destinatario de otra empresa, con el motivo escrito y
+    // con prueba en `tests/administrar-persona-ajena.test.js`. El aviso va a
+    // ese mismo destinatario ya comprobado.
     db.prepare(`INSERT INTO authority_notices (user_id, notice_kind, title, body)
       VALUES (?,?,?,?)`).run(destino.id, "FIRMA_SOLICITADA",
       `Le piden firmar como ${requestedRole}`,
@@ -839,6 +843,11 @@ function firmarSolicitud({ requestId, documentHash, ...resto }, user) {
   // Vuelve al generador, que es lo que el dueño pidió: «el cual vuelve al
   // funcionario firmado y autenticado».
   try {
+    // ALCANCE COMPROBADO ARRIBA: el aviso va a `r.requested_by`, y una
+    // solicitud de firma NO PUEDE EXISTIR entre empresas distintas —se rechaza
+    // al crearla, con prueba en `tests/administrar-persona-ajena.test.js`—.
+    // Así que quien pidió y quien responde son de la misma empresa por
+    // construcción de la fila, no por una guarda que esté cerca.
     db.prepare(`INSERT INTO authority_notices (user_id, notice_kind, title, body)
       VALUES (?,?,?,?)`).run(r.requested_by, "FIRMA_RECIBIDA",
       `${user.name || user.username} firmó el documento que le envió`,
@@ -867,6 +876,11 @@ function rechazarSolicitud({ requestId, note }, user) {
       decided_note = ? WHERE id = ?`).run(String(note).trim(), requestId);
 
   try {
+    // ALCANCE COMPROBADO ARRIBA: el aviso va a `r.requested_by`, y una
+    // solicitud de firma NO PUEDE EXISTIR entre empresas distintas —se rechaza
+    // al crearla, con prueba en `tests/administrar-persona-ajena.test.js`—.
+    // Así que quien pidió y quien responde son de la misma empresa por
+    // construcción de la fila, no por una guarda que esté cerca.
     db.prepare(`INSERT INTO authority_notices (user_id, notice_kind, title, body)
       VALUES (?,?,?,?)`).run(r.requested_by, "FIRMA_RECHAZADA",
       `${user.name || user.username} no firmó el documento que le envió`,
@@ -890,6 +904,12 @@ function barrerVencidas({ asOf = null } = {}) {
   if (!vencidas.length) return { ok: true, vencidas: 0 };
 
   const marcar = db.prepare("UPDATE sig_requests SET state = 'VENCIDA' WHERE id = ?");
+  // ALCANCE GLOBAL A PROPOSITO: `barrerVencidas` vence por FECHA las
+  // solicitudes de firma de TODAS las empresas, y eso es lo que tiene que
+  // hacer. Es una tarea del sistema, no la acción de una persona: acotarla
+  // dejaría las solicitudes de las demás empresas pendientes para siempre. El
+  // aviso va a quien la pidió, que es de la misma empresa que el destinatario
+  // por construcción de la fila.
   const avisar = db.prepare(`INSERT INTO authority_notices (user_id, notice_kind, title, body)
     VALUES (?,?,?,?)`);
   db.transaction(() => {

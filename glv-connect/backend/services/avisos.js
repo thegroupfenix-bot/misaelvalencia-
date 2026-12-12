@@ -78,6 +78,10 @@ function avisarAlArea({ areaCode, organizationId, kind, title, body }) {
   const jefes = jefesDelArea(areaCode, organizationId);
 
   if (jefes.length) {
+    // ALCANCE COMPROBADO ARRIBA: `jefesDelArea(areaCode, organizationId)`
+    // resuelve los destinatarios con `u.organization_id IS ?` en su propia
+    // consulta, así que la lista ya viene de UNA empresa. El aviso va solo a
+    // esos ids.
     const ins = db.prepare(`INSERT INTO authority_notices
       (user_id, notice_kind, title, body) VALUES (?,?,?,?)`);
     for (const j of jefes) ins.run(j.id, kind, title, body);
