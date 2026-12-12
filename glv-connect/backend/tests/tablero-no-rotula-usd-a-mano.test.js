@@ -107,14 +107,29 @@ test("las dos ramas del aviso de mezcla dicen cosas distintas", () => {
   assert.ok(nombre,
     "el tablero ya no lee `inventory_mixed_currencies` en una variable: esta " +
     "prueba no está midiendo nada");
-  const ternario = pantalla.match(new RegExp(
-    `${nombre[1]}\\s*\\n?\\s*\\?\\s*"([^"]+)"\\s*\\n?\\s*:\\s*([^;\\n]+)`));
+  // EL TERNARIO SE ANCLA EN LA ASIGNACIÓN DEL RÓTULO, no en «el primero que
+  // use esa variable». Mi primera versión buscaba `mezcla ? "…" : …` suelto y
+  // casaba el ternario de los COLORES de la ficha —`mezcla?"#d97706":"#059669"`,
+  // dos textos distintos— así que pasaba aunque las dos ramas del rótulo
+  // dijeran lo mismo. Lo vi porque ese sabotaje no se ponía rojo.
+  const asignacion = pantalla.match(
+    /const\s+rotulo\s*=\s*([\s\S]*?);/);
+  assert.ok(asignacion,
+    "el tablero ya no arma un rótulo para la cifra: esta prueba no está " +
+    "midiendo nada");
+  const ternario = asignacion[1].match(
+    new RegExp(`${nombre[1]}\\s*\\n?\\s*\\?\\s*([\\s\\S]+?)\\s*\\n?\\s*:\\s*([\\s\\S]+)`));
   assert.ok(ternario,
-    `no se pudo leer la decisión que usa «${nombre[1]}»: esta prueba no está ` +
-    `midiendo nada`);
-  assert.notEqual(ternario[1].trim(), ternario[2].replace(/["';]/g, "").trim(),
-    `las dos ramas dicen lo mismo («${ternario[1]}»), así que el tablero no ` +
-    `distingue una cifra mezclada de una de una sola moneda`);
+    `el rótulo ya no decide según «${nombre[1]}»: esta prueba no está midiendo nada`);
+  const norm = t => t.replace(/\s+/g, " ").trim();
+  assert.notEqual(norm(ternario[1]), norm(ternario[2]),
+    `las dos ramas del rótulo dicen lo mismo («${norm(ternario[1])}»), así que ` +
+    `el tablero no distingue una cifra mezclada de una de una sola moneda`);
+  // Y que la rama de mezcla NO rotule con un código de moneda: ése es el
+  // defecto entero, escrito con otro nombre.
+  assert.doesNotMatch(ternario[1], /\b(USD|COP|BRL|EUR)\b/,
+    "la rama de mezcla rotula con un código de moneda: una cifra que suma " +
+    "pesos y dólares no está en ninguna de las dos");
 
   // Y que la cifra NO se esconda cuando mezcla: esconderla dejaría el tablero
   // sin su única cifra de valor, y el problema no es la cifra sino creer que
