@@ -8,7 +8,7 @@
 // de un vistazo desde el móvil, después el detalle. No al revés.
 
 import React, { useState } from "react";
-import { Card, Btn, Chip, Field, Empty } from "./ui/Kit.jsx";
+import { Card, Btn, Chip, Field, Empty, Fallo } from "./ui/Kit.jsx";
 import {
   PanelShell, Cifras, Lista, Bloqueos, useDatos,
   fmtMoneda, fmtFecha, fmtNum, fmtEstado,

@@ -7029,6 +7029,91 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-314 · No había forma de ABRIR una operación desde la aplicación
+
+### Primero: el último de los seis avisos NO era un defecto
+
+Fui por `aviso_magnitud` y resultó estar **bien**: va a propósito a la bitácora
+de auditoría —su comentario lo dice— y la respuesta devuelve `warnings` y
+`magnitud` en su lugar. Mi barrido lo marcó por buscar claves `aviso*:` sin
+distinguir una carga de auditoría de una respuesta.
+
+**Falso positivo de mi propio barrido**, dicho sin adornos. De los seis que
+encontré, cinco eran reales y uno era mío.
+
+### Pero al seguir el camino para comprobarlo apareció algo mayor
+
+La aplicación podía, sobre una operación:
+
+```
+POST /operations-spine/:id/evidence   adjuntar evidencia
+POST /operations-spine/:id/advance    avanzar de etapa
+POST /operations-spine/:id/close      cerrarla
+```
+
+Las tres necesitan una operación **que ya exista**. Y abrirla **no lo llamaba
+ninguna pantalla**. Lo mismo con `POST /agro/costings`: el panel solo lista los
+costeos, sin formulario.
+
+O sea que **la columna vertebral del sistema era inalcanzable desde la
+aplicación**: cada etapa de la cadena cuelga de una operación que nadie podía
+crear sin pegarle a la API a mano.
+
+Misma clase de hueco que GOS-208 (recibir mercancía sin su lectura) y GOS-207 (la
+factura sin su XML): dos piezas bien escritas y nada que las conecte.
+
+### Lo que se agregó, y por qué cada cosa
+
+`GET /operations-spine/kinds` y el formulario. Cuatro decisiones:
+
+1. **Los tipos vienen del servidor.** `open()` rechaza un tipo fuera de su lista
+   cerrada; una copia escrita en la pantalla se desfasaría el día que el servicio
+   agregue uno, y el formulario ofrecería algo que el servidor rechaza — enseñar
+   que los botones mienten.
+2. **La unidad es un campo propio**, no un texto pegado a la cantidad. La otra
+   mitad del defecto original de magnitud era una cantidad en kilos con la unidad
+   en toneladas.
+3. **La cantidad ambigua se advierte antes de enviar.** El servicio rechaza
+   «15.000» porque puede ser quince mil o quince con tres decimales, y hace bien
+   en no elegir — pero si la pantalla no lo dice, el rechazo llega como un código
+   y parece una falla del sistema. **Avisa y bloquea**, las dos cosas: avisar sin
+   bloquear deja mandar algo que va a ser rechazado.
+4. **El aviso de magnitud se muestra al abrir.** Hasta hoy solo se guardaba en
+   auditoría, que sirve para explicar lo que pasó y no para evitarlo.
+
+### Mis defectos, y una detectora que me atrapó
+
+**Un identificador sin importar.** Usé `Fallo` sin agregarlo al import, y el
+compilador **no lo ve** porque solo se alcanza si falla la carga de los tipos:
+una pantalla en blanco que aparecería justo el día que algo ya anda mal. Lo
+atrapó `pantalla-sin-identificador-inventado`, una detectora que existe
+precisamente para eso. Es la clase de defecto que el dueño pidió vigilar.
+
+**Un respaldo sobre un nombre inventado.** Escribí `w.mensaje || w.message ||
+w.tipo`. La forma real es `{tipo, mensaje}` — leída del servicio. Un respaldo así
+**esconde** el error en vez de evitarlo: si el nombre fuera otro, se pintaría el
+tipo en lugar del mensaje y nadie sabría que el texto se perdió.
+
+**Y tres pruebas mías pasaban antes de escribir el formulario.** Buscaban «uom» y
+«ambig» en todo `ModulePanels.jsx`, que tiene más de mil líneas y veintitantos
+paneles, así que casaban con otro panel. **Una prueba que pasa antes del arreglo
+no está midiendo el arreglo.** Ahora se anclan al bloque del componente, y la
+función que lo delimita **falla si el componente no existe** en vez de dar las
+pruebas por buenas.
+
+Nueve sabotajes, los nueve rojos al final —tres necesitaron dos rondas—.
+Comprometido antes de cada tanda.
+
+**4.405 pruebas, 0 fallas** en las tres zonas.
+
+### Lo que queda anotado
+
+`POST /agro/costings` sigue sin formulario: el panel lista los costeos y no hay
+dónde crear uno. No lo hice en este ciclo para no mezclarlo con la apertura de la
+operación. Y el límite de GOS-313 sigue en pie: una prueba que lee el código
+fuente no distingue una rama viva de una muerta, y cerrar eso pide pintar el
+componente.
+
 ## GOS-313 · El informe a RH y seguridad no llegaba a nadie, y nadie se enteraba
 
 Cuarto de los seis avisos que ninguna pantalla lee. **El requisito es del dueño,
