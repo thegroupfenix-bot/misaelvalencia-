@@ -7029,6 +7029,58 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-306 · La descripción del PR describía la mitad del trabajo
+
+Ciclo de verificación, sin cambio de código. Lo digo primero porque conviene distinguirlo de un
+ciclo que construye.
+
+**Primero verifiqué algo que yo mismo había prometido:** la pantalla que propone el cargo del
+catálogo persona por persona —lo que ofrecí al contestar P4—. **Existe y está montada** en el panel
+de control de acceso. Cumplí; lo compruebo en vez de darlo por hecho, que es la misma disciplina
+que le aplico a las notas de otros.
+
+**Y después miré lo que el dueño sí ve en GitHub**, que llevaba muchos ciclos sin revisar. La
+descripción del pull request decía:
+
+```
+145 commits · 290 archivos · +77.847 / −2.406   ·  medido el 2026-12-09
+```
+
+Y hoy:
+
+```
+306 commits · 523 archivos · +149.445 / −3.342  ·  medido el 2026-12-12
+```
+
+O sea que **describía menos de la mitad del trabajo**. Peor: su propia sección se titulaba
+«CORRECCIÓN IMPORTANTE A LA NOTA ANTERIOR», así que era **una corrección que se quedó vieja** —la
+décima nota desactualizada de esta sesión, en el documento que alguien abre para ver qué se hizo—.
+
+Reescrita con la medición de hoy, con los frentes por tema —aislamiento, el libro de punta a punta,
+integridad financiera, y lo que se construyó porque el dueño contestó—, y con **lo que NO se hizo y
+por qué**: las 43 preguntas abiertas, Brasil bloqueado por los CFOP sin confirmar, PostgreSQL y las
+seis decisiones del servidor propio.
+
+### Lo que no hice, y por qué
+
+No construí un trinquete para esto. Comprobar la descripción de un PR exige salir a la red desde la
+suite, y una prueba que depende de la red falla por motivos que no son el defecto que vigila —y una
+prueba que falla sola se termina ignorando—. Queda como parte del informe de cada ciclo: la
+descripción se refresca cuando el rango de commits cambia de orden de magnitud, no cada vez.
+
+### Y una observación sobre los últimos ciclos, dicha sin adornos
+
+De los últimos seis ciclos, **la mayoría de los defectos encontrados son míos**: notas mías
+desactualizadas, detectores míos leyendo mis propios comentarios, pruebas mías que no medían, un
+sabotaje mío restaurado con una herramienta que no podía restaurarlo. El código del sistema aguantó
+cinco barridos seguidos sin una sola fuga.
+
+Eso no es una queja: es el dato que dice dónde está el trabajo que queda. **No es más barrido — son
+las decisiones del dueño**, y P29 por encima de todas.
+
+**4.363 pruebas, 0 fallas** en America/Bogota y Asia/Tokyo (sin cambio de código desde la corrida
+completa de GOS-305 en las tres zonas).
+
 ## GOS-305 · Un comentario de prueba que señalaba a otra prueba que no cubría nada
 
 Fui al punto 4 del orden de trabajo —**Brasil, NF-e y NFS-e**— que llevo ciclos sin tocar, y lo
