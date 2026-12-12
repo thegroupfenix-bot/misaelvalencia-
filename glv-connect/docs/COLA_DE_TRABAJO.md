@@ -7029,6 +7029,59 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-283 · Cerrar el mes dejaba documentos fuera del libro para siempre
+
+`cerrarPeriodo` ya se negaba a cerrar un mes con **comprobantes en borrador**, nombrando
+cuántos. Esa decisión estaba bien tomada, y el hueco es que solo miraba `acc_vouchers`.
+
+Una factura emitida, un gasto de caja menor autorizado, una factura de proveedor aprobada o
+una línea de extracto **sin asentar** no son borradores: todavía no tienen comprobante, así
+que la regla no las veía. Reproducido antes de escribir el arreglo:
+
+```
+cerrar mayo 2026 con una factura pendiente  →  { ok: true }
+asentar esa factura después                 →  PERIODO_CERRADO
+```
+
+El mes se cerraba y la factura no podía entrar al libro **nunca**. La pantalla la seguía
+mostrando como pendiente, sin forma de dejar de estarlo.
+
+**La conducta nueva no se eligió acá:** es la que el sistema ya aplica a los borradores
+—avisar nombrando cuántos y no cerrar— extendida a lo que la regla no alcanzaba. Qué hacer
+con los pendientes sigue decidiéndolo quien cierra.
+
+Se cuenta llamando a **las mismas cuatro listas** que ve el contador, con un filtro opcional
+`mes` añadido a cada una, y no con un `NOT EXISTS` propio: dos definiciones de «sin asentar»
+se desincronizan, y entonces el cierre avisaría de algo que la pantalla no muestra, o dejaría
+pasar algo que sí está pendiente. El tope del listado se dice: si se alcanza, el aviso dice
+«al menos N» en vez de afirmar una cifra que puede ser menor que la real.
+
+### El defecto que destapó, y alcanza a 44 pantallas
+
+Escrito el aviso, fui a ver cómo lo mostraba la pantalla, y **no lo mostraba**. `request()` en
+`frontend/src/api.js` construía la excepción con `err.error`, que en la mayoría de los
+endpoints es un **código**: la persona que cierra el mes veía `DOCUMENTOS_SIN_ASENTAR` y la
+frase que dice qué hacer se perdía. Alcanza a las **44 pantallas** que usan `useAccion`,
+porque su aviso muestra `e.message`.
+
+Ahora `detail` manda cuando viene, y si no se mantiene exactamente la conducta anterior. El
+código sigue en `e.error` y el cuerpo en `e.body`, y **ninguna pantalla compara contra
+`message`** — medido antes de cambiarlo.
+
+### Dos cosas que medí y quedaron dichas en vez de tapadas
+
+**`fail()` perdía el tercer argumento en silencio.** Pasé el detalle estructurado como tercer
+parámetro y la función aceptaba dos: el objeto se descartaba sin una señal. Ahora `extra` es
+opcional y se fusiona.
+
+**La guarda a prueba de fallos es inalcanzable hoy, y se dice.** Si una de las cuatro listas
+no puede responder, el cierre se niega en vez de leerlo como «nada pendiente». Intenté medirla
+y no se alcanza: las cuatro reciben el mismo `userId` que ya pasó `alcance` arriba. Queda
+anotada como inalcanzable en el código y la prueba dice que no la mide, en vez de jurar una
+cobertura que no tiene.
+
+**4.268 pruebas, 0 fallas** en America/Bogota, Asia/Tokyo y Etc/GMT+12.
+
 ## GOS-282 · Una escritura cuyo alcance venía del vecindario, y una prueba mía que no medía
 
 `PATCH /customs/requirements/:id` modificaba el requisito con `UPDATE customs_requirements

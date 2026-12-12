@@ -99,7 +99,12 @@ const ORIGENES_DE_ASIENTO = [
   "FACTURA_DE_PROVEEDOR",
 ];
 
-function fail(error, detail) { return { ok: false, error, detail }; }
+// GOS-283 · `extra` es opcional y se fusiona. Antes la función aceptaba dos
+// argumentos y un tercero se perdía EN SILENCIO: el que llamaba creía estar
+// devolviendo el detalle estructurado y devolvía solo el texto.
+function fail(error, detail, extra = null) {
+  return extra ? { ok: false, error, detail, ...extra } : { ok: false, error, detail };
+}
 
 // El alcance de quien pide. Falla cerrado: sin empresa no se lee ni se escribe
 // nada, que es la convención del resto del sistema.
@@ -281,6 +286,64 @@ function cerrarPeriodo({ year, month }, userId = null) {
     return fail("BORRADORES_SIN_CONTABILIZAR",
       `Quedan ${pendientes} comprobante(s) en borrador en ese mes. Si se cierra ` +
       `ahora, se quedan afuera del libro para siempre: contabilícelos o anúlelos.`);
+  }
+
+  // GOS-283 · Y LO MISMO CON LOS DOCUMENTOS DE ORIGEN, QUE ES EL HUECO QUE
+  // DEJABA LA REGLA DE ARRIBA.
+  //
+  // El aviso de borradores solo mira `acc_vouchers`. Una factura emitida, un
+  // gasto de caja menor autorizado, una factura de proveedor aprobada o una
+  // línea de extracto SIN ASENTAR no son borradores: todavía no tienen
+  // comprobante. Cerrar el mes los deja fuera del libro PARA SIEMPRE, porque
+  // asentarlos después se niega con PERIODO_CERRADO. Reproducido antes de
+  // escribir esto: cerrar mayo con una factura pendiente devolvía ok, y
+  // asentarla devolvía PERIODO_CERRADO.
+  //
+  // La conducta no es nueva: es la decisión que ya se tomó para los borradores
+  // —avisar NOMBRANDO cuántos y no cerrar— aplicada a lo que faltaba.
+  //
+  // Se cuenta llamando a LAS MISMAS listas que ve el contador, no con un
+  // NOT EXISTS propio: dos definiciones de «sin asentar» se desincronizan, y
+  // entonces el cierre avisaría de algo que la pantalla no muestra, o peor,
+  // dejaría pasar algo que sí está pendiente.
+  const TOPE = 500;
+  const mes = `${y}-${String(m).padStart(2, "0")}`;
+  const fuentes = [
+    ["factura(s) de venta emitida(s)", documentosSinAsentar(userId, { mes, limit: TOPE }), "documentos"],
+    ["documento(s) de caja menor",     cajaMenorSinAsentar(userId, { mes, limit: TOPE }),  "documentos"],
+    ["factura(s) de proveedor",        proveedoresSinAsentar(userId, { mes, limit: TOPE }), "documentos"],
+    ["línea(s) de extracto bancario",  lineasBancariasSinAsentar(userId, { mes, limit: TOPE }), "lineas"],
+  ];
+  // Una lista que no pudo responder NO cuenta como «nada pendiente»: eso
+  // dejaría cerrar el mes justamente cuando el sistema no sabe qué hay dentro.
+  //
+  // GUARDA INALCANZABLE HOY, Y SE DICE PARA QUE NADIE LA CREA MEDIDA: las
+  // cuatro listas reciben EL MISMO userId que ya pasó `alcance` arriba, así que
+  // hoy no pueden devolver algo que no sea una lista. Queda por si una de ellas
+  // adquiere su propio motivo de fallo —un filtro nuevo, otra fuente— porque
+  // entonces el valor por omisión silencioso sería «cierre el mes, no encontré
+  // nada», que es exactamente el defecto que GOS-283 cerró.
+  for (const [que, r, campo] of fuentes) {
+    if (!r || r.ok !== true || !Array.isArray(r[campo])) {
+      return fail("PENDIENTES_NO_VERIFICABLES",
+        `No se pudo comprobar si quedan ${que} sin asentar en ${mes}, así que no ` +
+        `se cierra: cerrar sin saberlo dejaría documentos fuera del libro para siempre.`);
+    }
+  }
+  const sinAsentar = fuentes
+    .map(([que, r, campo]) => [que, r[campo]])
+    .filter(([, filas]) => filas.length > 0);
+
+  if (sinAsentar.length > 0) {
+    const detalle = sinAsentar.map(([que, filas]) =>
+      // El tope es del listado, no del mes: si se alcanza, se dice «al menos»
+      // en vez de afirmar una cifra que puede ser menor que la real.
+      `${filas.length >= TOPE ? "al menos " : ""}${filas.length} ${que}`).join(", ");
+    return fail("DOCUMENTOS_SIN_ASENTAR",
+      `En ${mes} queda sin asentar: ${detalle}. Si se cierra ahora, no entran al ` +
+      `libro nunca: contabilícelos, anúlelos, o cierre después de hacerlo.`,
+      { mes, pendientes: sinAsentar.map(([que, filas]) =>
+          ({ que, cuantos: filas.length, tope_alcanzado: filas.length >= TOPE })) });
   }
 
   db.prepare(`INSERT INTO acc_periods (organization_id, year, month, status, closed_by, closed_at)
@@ -1130,7 +1193,7 @@ function importesDeFactura(fe) {
  * Trae el importe por papel y qué reglas faltan, para que la pantalla pueda
  * decir por qué uno no se puede asentar todavía.
  */
-function documentosSinAsentar(userId, { limit = 100 } = {}) {
+function documentosSinAsentar(userId, { limit = 100, mes = null } = {}) {
   const a = alcance(userId);
   if (!a.ok) return a;
 
@@ -1154,8 +1217,10 @@ function documentosSinAsentar(userId, { limit = 100 } = {}) {
             AND v.source_id = f.id
             AND v.reverses_id IS NULL
             AND v.status <> 'ANULADO')
+       AND (? IS NULL OR substr(f.issue_date,1,7) = ?)
      ORDER BY f.issue_date DESC, f.id DESC
-     LIMIT ?`).all(a.organizationId, a.organizationId, Math.min(Number(limit) || 100, 500));
+     LIMIT ?`).all(a.organizationId, a.organizationId, mes, mes,
+          Math.min(Number(limit) || 100, 500));
 
   const reglas = new Set(
     db.prepare(`SELECT line_role FROM acc_posting_rules
@@ -1284,7 +1349,7 @@ const ESTADOS_DE_CAJA_ASENTABLES = ["AUTORIZADO", "PAGADO"];
  * asiento. Misma forma que la lista de facturas, y DERIVADA por el mismo
  * motivo: anular el asiento devuelve el documento a la lista.
  */
-function cajaMenorSinAsentar(userId, { limit = 100 } = {}) {
+function cajaMenorSinAsentar(userId, { limit = 100, mes = null } = {}) {
   const a = alcance(userId);
   if (!a.ok) return a;
 
@@ -1304,8 +1369,10 @@ function cajaMenorSinAsentar(userId, { limit = 100 } = {}) {
             AND v.source_id = c.id
             AND v.reverses_id IS NULL
             AND v.status <> 'ANULADO')
+       AND (? IS NULL OR substr(c.doc_date,1,7) = ?)
      ORDER BY c.doc_date DESC, c.id DESC
-     LIMIT ?`).all(a.organizationId, a.organizationId, Math.min(Number(limit) || 100, 500));
+     LIMIT ?`).all(a.organizationId, a.organizationId, mes, mes,
+          Math.min(Number(limit) || 100, 500));
 
   const reglas = db.prepare(`SELECT source_kind, line_role FROM acc_posting_rules
        WHERE organization_id = ? AND active = 1
@@ -1413,7 +1480,7 @@ function importesDeFacturaDeProveedor(f) {
  * DERIVADA, por el mismo motivo que las demás: anular el asiento devuelve el
  * documento a la lista.
  */
-function proveedoresSinAsentar(userId, { limit = 100 } = {}) {
+function proveedoresSinAsentar(userId, { limit = 100, mes = null } = {}) {
   const a = alcance(userId);
   if (!a.ok) return a;
 
@@ -1435,8 +1502,10 @@ function proveedoresSinAsentar(userId, { limit = 100 } = {}) {
             AND v.source_id = f.id
             AND v.reverses_id IS NULL
             AND v.status <> 'ANULADO')
+       AND (? IS NULL OR substr(f.issue_date,1,7) = ?)
      ORDER BY f.issue_date DESC, f.id DESC
-     LIMIT ?`).all(a.organizationId, a.organizationId, Math.min(Number(limit) || 100, 500));
+     LIMIT ?`).all(a.organizationId, a.organizationId, mes, mes,
+          Math.min(Number(limit) || 100, 500));
 
   const reglas = new Set(
     db.prepare(`SELECT line_role FROM acc_posting_rules
@@ -1532,7 +1601,7 @@ function asentarFacturaDeProveedor(invoiceId, { voucherDate = null, post = true 
  * Trae los papeles que YA tienen regla para esa dirección, que es entre lo que
  * puede elegir quien concilia.
  */
-function lineasBancariasSinAsentar(userId, { statementId = null, limit = 200 } = {}) {
+function lineasBancariasSinAsentar(userId, { statementId = null, limit = 200, mes = null } = {}) {
   const a = alcance(userId);
   if (!a.ok) return a;
 
@@ -1540,8 +1609,10 @@ function lineasBancariasSinAsentar(userId, { statementId = null, limit = 200 } =
   // las filas que trae: convención del repositorio.
   const extra = statementId ? " AND e.id = ?" : "";
   const args = statementId
-    ? [a.organizationId, a.organizationId, Number(statementId), Math.min(Number(limit) || 200, 500)]
-    : [a.organizationId, a.organizationId, Math.min(Number(limit) || 200, 500)];
+    ? [a.organizationId, a.organizationId, Number(statementId), mes, mes,
+       Math.min(Number(limit) || 200, 500)]
+    : [a.organizationId, a.organizationId, mes, mes,
+       Math.min(Number(limit) || 200, 500)];
 
   const lineas = db.prepare(`
     SELECT l.id, l.line_no, l.value_date, l.description, l.reference,
@@ -1561,6 +1632,7 @@ function lineasBancariasSinAsentar(userId, { statementId = null, limit = 200 } =
             AND v.source_id = l.id
             AND v.reverses_id IS NULL
             AND v.status <> 'ANULADO')${extra}
+       AND (? IS NULL OR substr(l.value_date,1,7) = ?)
      ORDER BY l.value_date DESC, l.id DESC
      LIMIT ?`).all(...args);
 

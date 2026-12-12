@@ -39,7 +39,22 @@ async function request(method, path, body, signal) {
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
-    const e = new Error(err.error || "Error de red");
+    // ─── GOS-283 · EL MENSAJE ES LA FRASE, NO EL CÓDIGO ────────────────────
+    //
+    // Antes `message` era `err.error`, que en la mayoría de los endpoints es
+    // un CÓDIGO: la pantalla mostraba «DOCUMENTOS_SIN_ASENTAR» o
+    // «PERIODO_EN_CURSO» y la frase que explica qué hacer —que el servidor
+    // manda en `detail`— se quedaba sin mostrar.
+    //
+    // Lo encontré al cerrar GOS-283: escribí un aviso que nombra cuántos
+    // documentos quedarían fuera del libro, y ese aviso no llegaba a nadie.
+    // Alcanza a las 44 pantallas que usan `useAccion`, no solo a ésta.
+    //
+    // `detail` manda cuando viene; si no, se mantiene exactamente la conducta
+    // anterior. El código sigue disponible aparte en `e.error` y el cuerpo
+    // entero en `e.body`, así que ninguna pantalla que decida POR CÓDIGO
+    // cambia —medido: ninguna compara contra `message`.
+    const e = new Error(err.detail || err.error || "Error de red");
     e.status = res.status;
     // ─── GOS-171 · EL CUERPO DEL ERROR VIAJA CON LA EXCEPCIÓN ──────────────
     //
