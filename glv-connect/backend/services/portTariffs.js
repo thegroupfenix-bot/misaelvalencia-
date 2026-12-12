@@ -13,7 +13,9 @@
 // debe cambiar lo ya facturado.
 
 const db = require("../db/database");
+const consecutivo = require("./consecutivo");
 const M  = require("./money");
+const fecha = require("../utils/fechaLocal");
 
 const RATE_TYPES  = ["POR_TONELADA", "POR_EVENTO", "ESCALONADO", "PCT_CIF", "POR_DIA", "FIJO"];
 const BASIS_TYPES = ["PESO_DESCARGADO", "VALOR_CIF", "SALDO_MAYOR", "EVENTO"];
@@ -113,8 +115,48 @@ function settle({ tariffId, quantityT, cifValue, entryDate, exitDate, events = {
   const qty = Number(quantityT);
   if (!Number.isFinite(qty) || qty <= 0) return { ok: false, error: "QUANTITY_REQUIRED" };
 
+  // ─── GOS-119 · UNA FECHA QUE NO ES FECHA SE RECHAZA COMO FECHA ────────────
+  //
+  // Defecto 11 del informe. La comparación de abajo es de TEXTO, y en
+  // JavaScript `"tampoco" > "2027-12-31"` es CIERTO: una fecha mal escrita
+  // producía `TARIFF_EXPIRED` sobre una tarifa perfectamente vigente.
+  //
+  // El error apuntaba al sitio equivocado, y eso es peor que no avisar: quien
+  // lo recibe busca el problema en la tarifa, que es donde no está, y la salida
+  // obvia —renovarla— no arregla nada.
+  //
+  // Se lee con `fecha.leerDia`, que es el mismo lector de las nueve altas: una
+  // segunda forma de leer un día acabaría aceptando en un módulo lo que el otro
+  // rechaza.
+  for (const [campo, valor] of [["entry_date", entryDate], ["exit_date", exitDate]]) {
+    if (valor === null || valor === undefined || valor === "") continue;
+    const leida = fecha.leerDia(valor, { campo });
+    if (!leida.ok) return { ok: false, error: "FECHA_INVALIDA", campo, valor: String(valor),
+                            detail: leida.detail };
+  }
+
+  // GOS-119 · La salida no puede ser anterior a la entrada. No es una regla de
+  // negocio: es lo que significan las palabras, igual que un neto no puede
+  // superar al bruto. Hoy los días salían NEGATIVOS, no se cobraba ningún
+  // escalón de almacenaje, y la liquidación salía con 200: un cobro de cero
+  // días sobre una estadía que sí existió, sin que nada lo señale.
+  if (entryDate && exitDate && String(exitDate).slice(0, 10) < String(entryDate).slice(0, 10)) {
+    return { ok: false, error: "SALIDA_ANTES_DE_LA_ENTRADA",
+             entry_date: String(entryDate).slice(0, 10),
+             exit_date: String(exitDate).slice(0, 10),
+             detail: `La salida (${String(exitDate).slice(0, 10)}) es anterior a la ` +
+                     `entrada (${String(entryDate).slice(0, 10)}). Con las fechas al ` +
+                     `revés los días de almacenaje salen negativos y la liquidación ` +
+                     `no cobra ninguno, así que una estadía que sí existió se cobra ` +
+                     `en cero.` };
+  }
+
   // Una tarifa vencida no debe usarse para una operación posterior a su vigencia.
-  const refDate = (exitDate || entryDate || new Date().toISOString().slice(0, 10)).slice(0, 10);
+  //
+  // `fecha.hoy()` y no `new Date().toISOString()`: el día de la OPERACIÓN, no
+  // el del servidor. Con el reloj en UTC, toda liquidación hecha después de las
+  // 19:00 de Bogotá se comparaba contra el día siguiente.
+  const refDate = (exitDate || entryDate || fecha.hoy()).slice(0, 10);
   if (tariff.valid_until && refDate > tariff.valid_until) {
     return { ok: false, error: "TARIFF_EXPIRED",
              valid_until: tariff.valid_until, operation_date: refDate };
@@ -131,13 +173,53 @@ function settle({ tariffId, quantityT, cifValue, entryDate, exitDate, events = {
   for (const it of items) {
     if (wanted && !wanted.has(it.service_code)) continue;
 
+    // ─── GOS-76 · El importe de la línea lo calcula el motor de dinero ──────
+    //
+    // EL DEFECTO, MEDIDO
+    //
+    // Era `round(it.rate_value * qty)`, con `round = n => Number(n.toFixed(2))`.
+    // Dos decimales fijos y multiplicación en coma flotante. Tres cosas
+    // distintas salían mal, y esto es lo que se le cobra a un cliente:
+    //
+    //   dinar kuwaití, 1,375 × 3  ->  crudo 4,13    motor 4,125
+    //   yen,         120,5 × 7    ->  crudo 843,5   motor 844
+    //   dólar,       1,005 × 3    ->  crudo 3,01    motor 3,02
+    //
+    // Los dos primeros son el exponente de la moneda: el dinar tiene TRES
+    // decimales y el yen CERO, y este sistema los maneja —son destinos de la
+    // expansión MENA—. Redondear a dos le quita un dígito al dinar y le
+    // inventa medio yen a una factura japonesa.
+    //
+    // El tercero es `toFixed` sobre un doble que ya es inexacto: 1,005 × 3 da
+    // 3.0149999999999997 en coma flotante, y `toFixed(2)` lo deja en 3,01
+    // cuando en dólares son 3,02. Es el mismo defecto que `routes/commercial.js`
+    // ya tenía documentado para el total de una cotización.
+    //
+    // POR QUÉ IMPORTA QUE FUERA SOLO ESTE CAMINO
+    //
+    // El tramo ESCALONADO de abajo ya usaba `M.sum` con su moneda, y el total
+    // de la liquidación también. O sea que el motor estaba puesto en los dos
+    // extremos y faltaba en el medio: la clase del defecto 60 —«la retención
+    // era el único importe que no pasaba por el motor de dinero»— otra vez.
+    const moneda = it.currency || tariff.currency || "USD";
+
     if (it.rate_type === "POR_TONELADA") {
-      const amount = round(it.rate_value * qty);
-      const final = it.min_charge && amount < it.min_charge ? round(it.min_charge) : amount;
+      const amount = M.lineTotal({ unitPrice: it.rate_value, quantity: qty,
+                                   currency: moneda });
+      // EL MÍNIMO SE COMPARA EN UNIDADES MENORES ENTERAS
+      //
+      // Era `amount < it.min_charge` entre flotantes: un importe exactamente
+      // igual al mínimo puede quedar por debajo por un resto binario, y
+      // entonces se cobra el mínimo donde correspondía el calculado. Es la
+      // misma razón por la que el piso de precio de `commercial.js` se compara
+      // en enteros.
+      const minimo = it.min_charge == null || it.min_charge === ""
+        ? null : M.fromDecimal(it.min_charge, moneda);
+      const final = minimo && M.compare(amount, minimo) < 0 ? minimo : amount;
       lines.push({ sequence: ++seq, service_code: it.service_code, concept: it.name,
         detail: `${qty} t × ${it.rate_value}`, quantity: qty, uom: it.uom,
-        rate_value: it.rate_value, rate_type: it.rate_type, amount: final,
-        currency: it.currency || tariff.currency });
+        rate_value: it.rate_value, rate_type: it.rate_type,
+        amount: M.toDecimal(final), currency: moneda });
       continue;
     }
 
@@ -147,7 +229,9 @@ function settle({ tariffId, quantityT, cifValue, entryDate, exitDate, events = {
       lines.push({ sequence: ++seq, service_code: it.service_code, concept: it.name,
         detail: `${count} evento(s) × ${it.rate_value}`, quantity: count, uom: it.uom,
         rate_value: it.rate_value, rate_type: it.rate_type,
-        amount: round(it.rate_value * count), currency: it.currency || tariff.currency });
+        amount: M.toDecimal(M.lineTotal({ unitPrice: it.rate_value, quantity: count,
+                                          currency: moneda })),
+        currency: moneda });
       continue;
     }
 
@@ -158,14 +242,14 @@ function settle({ tariffId, quantityT, cifValue, entryDate, exitDate, events = {
       if (!brackets.length) continue;
       const r = settleStorage({ storageDays, freeDays: it.free_days,
         periodDays: it.period_days || 10, brackets, cifValue, prorate: it.prorate,
-        currency: it.currency || tariff.currency || "USD" });
+        currency: moneda });
       if (!r.ok) return r;
       for (const l of r.lines) {
         lines.push({ sequence: ++seq, service_code: it.service_code,
           concept: `${it.name} — ${l.label}`,
           detail: `días ${l.from_day} a ${l.to_day ?? storageDays} · ${l.rate_value} % del valor en aduana`,
           quantity: l.days_used, uom: "DIA", rate_value: l.rate_value,
-          rate_type: l.rate_type, amount: l.amount, currency: it.currency || tariff.currency });
+          rate_type: l.rate_type, amount: l.amount, currency: moneda });
       }
     }
   }
@@ -284,13 +368,15 @@ function compareTerminals({ portCode, needed = null }) {
   return terms.map(t => coverageGaps({ terminalId: t.id, needed })).filter(r => r.ok);
 }
 
-function nextCode(prefix, table, column) {
-  const year = new Date().getFullYear();
-  const last = db.prepare(
-    `SELECT ${column} AS code FROM ${table} WHERE ${column} LIKE ? ORDER BY ${column} DESC LIMIT 1`)
-    .get(`${prefix}-${year}-%`);
-  const n = last ? Number(String(last.code).split("-").pop()) + 1 : 1;
-  return `${prefix}-${year}-${String(n).padStart(4, "0")}`;
+// GOS-64 · El año de la serie sale del día de la OPERACIÓN.
+//
+// Era el reloj del proceso, que en producción es UTC: el 31 de diciembre
+// después de las 19:00 de Bogotá da el año siguiente, el consecutivo sale en la
+// serie entrante y la serie que cierra queda con un hueco.
+// GOS-126 · `organizationId` opcional: dos empresas del grupo no comparten
+// numeración. Lo pasa el llamador, que es quien sabe de quién es la petición.
+function nextCode(prefix, table, column, organizationId = null) {
+  return consecutivo.porPrefijoYAnio(prefix, table, column, 4, { organizationId });
 }
 
 module.exports = {

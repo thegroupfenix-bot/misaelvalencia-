@@ -11,8 +11,21 @@
 
 const db = require("../db/database");
 
-const VIGENTE = `(valid_from IS NULL OR valid_from <= datetime('now'))
-             AND (valid_until IS NULL OR valid_until >= datetime('now'))`;
+// GOS-45 · Esto era una copia a mano del fragmento de vigencia, con los DOS
+// defectos que `permissionAccess` ya había cerrado todavía vivos: comparaba la
+// fecha '2026-12-07' contra el instante '2026-12-07 14:03' (así que toda
+// vigencia duraba un día menos) y usaba el reloj de UTC (así que de 19:00 a
+// medianoche en Bogotá ya era mañana).
+//
+// Pesa más acá que en otras copias: este motor decide la SEGREGACIÓN DE
+// FUNCIONES. Una revocación que no se ve deja a alguien con dos funciones
+// incompatibles —quien aprueba y quien paga— y el conflicto no se reporta.
+//
+// Ahora es el fragmento único. Es una función y no una constante porque el día
+// cambia mientras el proceso vive: una constante calculada al cargar el módulo
+// deja el servidor pensando que sigue siendo el día en que arrancó.
+const fecha = require("../utils/fechaLocal");
+const VIGENTE = { toString: () => fecha.vigenteSql() };
 
 function effectiveFunctionIds(user) {
   if (!user?.id) return [];
@@ -27,6 +40,19 @@ function effectiveFunctionIds(user) {
         .all(user.position_id).map(r => r.function_id)
     : [];
   return [...new Set([...fromPos, ...granted])].filter(id => !revoked.includes(id));
+}
+
+// Las funciones que concede el CARGO, sin las concesiones por usuario. Hace
+// falta aparte porque el reemplazo borra las concesiones y conserva el cargo.
+function funcionesDelCargo(user) {
+  if (!user?.position_id) return [];
+  // La condición de vigencia va puesta, igual que en `effectiveFunctionIds`:
+  // sin ella una función del cargo ya vencida contaría en el conjunto final y
+  // el conflicto se reportaría sobre algo que no está concedido. Es el
+  // fragmento único de vigencia, no una copia.
+  return db.prepare(
+    `SELECT function_id FROM position_functions WHERE position_id = ? AND ${VIGENTE}`)
+    .all(user.position_id).map(r => r.function_id);
 }
 
 function loadRisks() {
@@ -61,12 +87,45 @@ function violationsForUser(user) {
 
 // Preventivo: qué conflictos aparecerían si al usuario se le asignara este cargo
 // o se le concedieran estas funciones. No modifica nada.
-function simulate({ userId, positionId, addFunctionIds = [] }) {
+//
+// ─── GOS-117 · SUMAR O REEMPLAZAR NO ES LO MISMO, Y HABÍA UNO SOLO ──────────
+//
+// Defecto 5 del informe. `simulate` solo sabía SUMAR: el conjunto resultante
+// era «lo que el usuario ya tiene» ∪ «lo que se le concede». Para la pregunta
+// «¿qué pasa si además le doy esto?» es correcto, y es lo que pide el endpoint
+// de simulación.
+//
+// Pero `PUT /access/users/:id/functions` NO suma: BORRA las concesiones del
+// usuario y escribe las nuevas. Así que la simulación evaluaba un estado que
+// nunca iba a existir, y el efecto era concreto:
+//
+//   un contador que REGISTRA y pasa a APROBAR —deja de registrar— se rechazaba
+//   por «registra y aprueba», un conflicto que el conjunto final no tiene.
+//
+// Y lo que esto cuesta de verdad no es la molestia: es que la única salida que
+// el error ofrece es `accept_risk`, o sea, REGISTRAR UN RIESGO ACEPTADO que no
+// existe. El control enseñaba a saltárselo, que es como un control deja de
+// servir.
+//
+// Ahora el llamador dice cuál de las dos cosas va a hacer. `addFunctionIds`
+// suma —el endpoint de simulación— y `replaceFunctionIds` reemplaza —el PUT—.
+// No es un parámetro «por si acaso»: son las dos operaciones que el sistema
+// tiene, y tenerlas separadas es lo que impide que la simulación y el guardado
+// hablen de estados distintos.
+//
+// Las funciones del CARGO no se tocan en ninguno de los dos casos: el PUT solo
+// borra `user_functions`, así que lo que el cargo concede sigue ahí y tiene que
+// entrar en el conjunto final.
+function simulate({ userId, positionId, addFunctionIds = [], replaceFunctionIds = null,
+                    revokeFunctionIds = [] }) {
   const user = db.prepare("SELECT id, role, position_id FROM users WHERE id = ?").get(userId);
   if (!user) return { ok: false, error: "USER_NOT_FOUND" };
 
   const probe = { ...user, position_id: positionId !== undefined ? positionId : user.position_id };
-  const resulting = [...new Set([...effectiveFunctionIds(probe), ...addFunctionIds])];
+  const resulting = replaceFunctionIds
+    ? [...new Set([...funcionesDelCargo(probe), ...replaceFunctionIds])]
+        .filter(id => !revokeFunctionIds.includes(id))
+    : [...new Set([...effectiveFunctionIds(probe), ...addFunctionIds])];
   const before = evaluateFunctionSet(effectiveFunctionIds(user)).map(r => r.code);
   const after  = evaluateFunctionSet(resulting);
 
@@ -80,6 +139,11 @@ function simulate({ userId, positionId, addFunctionIds = [] }) {
 
 // Detectivo: registra el estado actual de toda la población.
 function scanAll() {
+  // ALCANCE GLOBAL A PROPOSITO: el motor de segregación de funciones revisa si
+  // ALGUIEN acumula funciones incompatibles, y eso es una propiedad del sistema
+  // entero y no de una empresa. Acotarlo dejaría sin revisar a las demás, que es
+  // justo lo contrario de para qué existe. Es una tarea del sistema, no la
+  // consulta de una persona.
   const users = db.prepare(
     "SELECT id, username, role, position_id FROM users WHERE active = 1").all();
   const insert = db.prepare(`INSERT OR IGNORE INTO sod_violations (user_id, risk_id, origin, status)
@@ -116,6 +180,6 @@ function openViolations() {
 }
 
 module.exports = {
-  effectiveFunctionIds, evaluateFunctionSet, violationsForUser,
+  effectiveFunctionIds, funcionesDelCargo, evaluateFunctionSet, violationsForUser,
   simulate, scanAll, openViolations, loadRisks,
 };

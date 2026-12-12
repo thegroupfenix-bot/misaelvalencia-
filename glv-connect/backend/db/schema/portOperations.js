@@ -322,6 +322,44 @@ module.exports = function portOperationsSchema(db, safeAlter) {
     ["MUE-01", "Muelle",              "ZONA_PRIMARIA","ZP",    null],
   ].forEach(r => insLoc.run(...r)))();
 
+  // ─── GOS-101 · EL AJUSTE DE INVENTARIO ERA UN MOVIMIENTO SIN DOCUMENTO ────
+  //
+  // Un AJUSTE es donde se registran mermas, sobrantes y reclasificaciones, y
+  // era el único tipo de movimiento que podía cambiar el inventario SIN DECIR
+  // POR QUÉ: mismo formulario que un ingreso, con las notas opcionales.
+  //
+  // Un ajuste sin causa escrita es como se cuadra un inventario que no cuadra.
+  // No hace falta mala fe: al cierre de mes faltan 800 kg, alguien registra un
+  // AJUSTE y el saldo vuelve a cuadrar. El faltante desaparece del sistema sin
+  // que nadie lo haya decidido, y la merma que el cliente asume —el 2 % de la
+  // respuesta 19 del dueño— ya no se puede medir contra nada.
+  //
+  // LAS TRES CAUSAS SON LAS QUE LA AUDITORÍA NOMBRA, NO UNAS QUE YO ME INVENTE
+  //
+  // "mermas, sobrantes, reclasificaciones" es la descripción textual de este
+  // documento en docs/SOPORTES_LEGALES_Y_FACTURACION.md. OTRO existe porque el
+  // dueño lo pidió expresamente para las novedades —«agregar la mayor cantidad
+  // de opciones y dejar otro para agregar una fuera de la lista»— y acá vale lo
+  // mismo: una lista cerrada sin salida se llena de la opción más parecida.
+  safeAlter("ALTER TABLE warehouse_movements ADD COLUMN adjustment_cause TEXT");
+
+  // ─── GOS-110 · LAS DOS PATAS DE UNA RECLASIFICACIÓN, ATADAS ───────────────
+  //
+  // Lo encontró el auditor adversario. GOS-101 dejó escrito que una
+  // reclasificación «son DOS movimientos, uno que resta de una clase y otro que
+  // suma a la otra»… y nada obligaba al que resta. Un `+800` con causa
+  // RECLASIFICACION entraba solo, y el saldo total subía 800 kilos de carga que
+  // nadie recibió.
+  //
+  // Reclasificar significa cambiar de clase LO MISMO: el saldo total no se
+  // mueve. Eso no es una regla de negocio que yo pueda fijar, es lo que
+  // significa la palabra, igual que «una merma no suma».
+  //
+  // Esta columna ata las dos patas: se escriben en la misma transacción y
+  // llevan el mismo grupo, así que el que lee el kardex ve la pareja y no dos
+  // ajustes sueltos que podrían no tener nada que ver.
+  safeAlter("ALTER TABLE warehouse_movements ADD COLUMN reclass_group TEXT");
+
   const insEq = db.prepare(
     "INSERT OR IGNORE INTO port_equipment (code, name, equipment_type, hourly_rate) VALUES (?,?,?,?)");
   db.transaction(() => [

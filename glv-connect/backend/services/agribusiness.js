@@ -12,7 +12,11 @@
 //   servicios no es descontable y entra como costo, no como crédito.
 
 const db = require("../db/database");
+// GOS-196 · Para el día de la operación cuando la cotización no trae fecha.
+const fechaLocal = require("../utils/fechaLocal");
+const consecutivo = require("./consecutivo");
 const M  = require("./money");
+const { numeroAmbiguo } = require("../utils/cifras");
 
 // Los once incoterms de la regla 2020. Antes faltaban FAS y DPU, que sí
 // están en `routes/finance.js` y en `routes/commercial.js`: tres listas del
@@ -47,7 +51,108 @@ const round = (n, d = 2) => Number(Number(n).toFixed(d));
 // sale de ahí. Normalizar el texto y rechazar lo que no se reconoce es lo
 // único correcto: `routes/finance.js` ya valida el incoterm contra una lista,
 // y aquí, donde el valor mueve cifras, no se validaba nada.
+// ─── GOS-248 · CADA CIFRA DEL COSTEO SE LEE CON SU PROPIA CONVENCIÓN ───────
+//
+// LO QUE FALTABA, Y POR QUÉ NO SE VEÍA
+//
+// Este módulo ya defendía la TRM —se lee con el motor de dinero desde el
+// defecto 45— y el rango de la merma y del margen. Pero el PRECIO FOB, el
+// flete y los seis costos por tonelada se leían con `Number(x) || 0`, y la
+// guarda del FOB es `Number.isFinite(price) && price > 0`, que 1,5 cumple de
+// sobra. Así que un FOB de 1.500 dólares por tonelada entraba como 1,5 y TODO
+// el costeo salía mil veces menor: valor en aduana, arancel, base del IVA,
+// costo por tonelada y precio de venta. Coherente consigo mismo, como siempre
+// en esta clase de defecto. Es el precio al que GLV compra y del que sale el
+// precio al que vende.
+//
+// MI PRIMERA VERSIÓN DE ESTO ESTABA MAL, Y LA SUITE ME LO DIJO
+//
+// Empecé RECHAZANDO toda cifra con separador de miles, incluida la TRM. Cuatro
+// pruebas se pusieron rojas, y tenían razón: una TRM escrita «3.900» NO es
+// ambigua, porque este módulo declara la convención colombiana y con ella se
+// lee tres mil novecientos. Hay pruebas que lo afirman desde el defecto 45,
+// con el motivo escrito. Yo iba a romper algo que funciona.
+//
+// La distinción está escrita en `utils/cifras.js`: ese lector se niega a
+// adivinar porque NO conoce la moneda —son kilos—. Acá sí se conoce, y está en
+// el NOMBRE de cada campo: `...CopT` son pesos y `...UsdT` son dólares. Así
+// que no se rechaza: se LEE con la convención que el campo declara.
+//
+//   "1.500" en un campo CopT  -> 1500   (en pesos el punto agrupa miles)
+//   "1.500" en un campo UsdT  -> 1,5    (en dólares el punto es decimal)
+//   "15,5"  en un porcentaje  -> 15,5   (convención colombiana)
+//
+// LO QUE NO SE TOCA: los códigos de error que ya existen —`FOB_REQUIRED`,
+// `TRM_ILEGIBLE`, `TRM_FUERA_DE_RANGO`, `PORCENTAJE_ILEGIBLE`,
+// `PORCENTAJE_FUERA_DE_RANGO`—. Acabo de renombrar tres errores con contrato
+// sin querer (GOS-247); esto agrega un código nuevo solo para lo ilegible, y
+// los rangos que ya existían siguen atrapando lo absurdo.
+const CONVENCION_COP = { convention: "COP" };
+const CONVENCION_USD = { convention: "USD" };
+
+// LO ILEGIBLE SALE COMO NaN, Y NO COMO UN ERROR NUEVO.
+//
+// Segunda corrección que me hizo la suite en este mismo ciclo. Mi versión
+// devolvía `CIFRA_ILEGIBLE` para un FOB de "abc", y ya había una prueba
+// afirmando que eso responde `FOB_REQUIRED`. Otro error con contrato
+// renombrado de paso, el cuarto del día.
+//
+// Devolver NaN deja que cada campo lo trate como lo trataba antes: el FOB
+// tiene su `Number.isFinite` y responde `FOB_REQUIRED`; los porcentajes con
+// rango responden `PORCENTAJE_ILEGIBLE`; los costos por tonelada con `|| 0`
+// quedan en cero, igual que antes. Lo ÚNICO que cambia es cómo se lee una
+// cifra válida, que es lo que este arreglo vino a cambiar.
+function leerConConvencion(valor, opciones) {
+  if (valor === undefined || valor === null || valor === "") return 0;
+  if (typeof valor === "number") return valor;
+  const r = M.parseDecimal(valor, opciones);
+  return r.ok ? r.value : NaN;
+}
+
+// Las cifras del costeo, cada una con la convención de su propia unidad.
+// Devuelve `{ ok: false, ... }` listo para responder, o los valores leídos.
+// LOS CAMPOS EN DÓLARES SE NIEGAN A ADIVINAR; LOS DE PESOS LEEN.
+//
+// Y la diferencia no es un gusto, es cuál de las dos lecturas puede decidirse:
+//
+//   · en PESOS el punto agrupa miles, así que «25.000» solo puede ser
+//     veinticinco mil. Se lee, igual que la TRM desde el defecto 45.
+//
+//   · en DÓLARES el punto es el separador DECIMAL, así que «1.500» vale uno
+//     con cinco por la convención… y quien lo teclea es colombiano y
+//     probablemente quiso mil quinientos. Las dos lecturas son plausibles y
+//     ninguna regla las separa, así que adivinar sería elegir en silencio
+//     entre un FOB de 1,5 y uno de 1.500 dólares por tonelada. Se rechaza y
+//     se dice cómo escribirlo.
+//
+// Es la doctrina que ya está escrita en `utils/cifras.js`: leer cuando se
+// conoce la convención, negarse cuando no. Y no invento un rango de
+// plausibilidad para el FOB —«un FOB de 1,5 dólares por tonelada no existe»
+// sería una regla de negocio mía—; lo que hago es no dejar que la forma
+// ambigua entre sin que nadie la mire.
+function cifrasDelCosteo(entradas) {
+  const vals = {};
+  for (const [campo, valor] of Object.entries(entradas)) {
+    const enDolares = /UsdT$/.test(campo);
+    if (enDolares && numeroAmbiguo(valor)) {
+      return { _ambigua: { ok: false, error: "CIFRA_AMBIGUA", field: campo,
+        raw: String(valor),
+        detail: `"${valor}" en ${campo} se puede leer de dos maneras —mil ` +
+                `quinientos o uno con cinco— y la diferencia es de mil veces ` +
+                `en el costeo entero: valor en aduana, arancel, base del IVA, ` +
+                `costo por tonelada y precio de venta. Está en dólares: ` +
+                `escríbalo sin separador de miles y con punto decimal, 1500 o ` +
+                `1500.75.` } };
+    }
+    vals[campo] = leerConConvencion(valor, enDolares ? CONVENCION_USD : CONVENCION_COP);
+  }
+  return vals;
+}
+
 function toCif({ fobUsdT, freightUsdT = 0, insurancePct = 0, incoterm = "FOB" }) {
+  const leidasCif = cifrasDelCosteo({ fobUsdT, freightUsdT, insurancePct });
+  if (leidasCif._ambigua) return leidasCif._ambigua;
+  ({ fobUsdT, freightUsdT, insurancePct } = leidasCif);
   const price = Number(fobUsdT);
   if (!Number.isFinite(price) || price <= 0) return { ok: false, error: "FOB_REQUIRED" };
 
@@ -84,6 +189,20 @@ function computeCosting({
   shrinkagePct = 0, inlandFreightCopT = 0, financialCopT = 0, overheadCopT = 0,
   marginPct = 0,
 }) {
+  // Las doce cifras del costeo, cada una con su convención, antes de calcular
+  // nada. La TRM NO va acá: tiene su propio lector desde el defecto 45 —el
+  // mismo motor, con el rango de plausibilidad del par peso/dólar— y meterla
+  // en este grupo le quitaría ese rango.
+  const leidas = cifrasDelCosteo({
+    fobUsdT, freightUsdT, insurancePct, tariffPct, vatPct,
+    portCostCopT, storageCopT, packagingCopT, shrinkagePct,
+    inlandFreightCopT, financialCopT, overheadCopT, marginPct,
+  });
+  if (leidas._ambigua) return leidas._ambigua;
+  ({ fobUsdT, freightUsdT, insurancePct, tariffPct, vatPct,
+     portCostCopT, storageCopT, packagingCopT, shrinkagePct,
+     inlandFreightCopT, financialCopT, overheadCopT, marginPct } = leidas);
+
   const cifCalc = toCif({ fobUsdT, freightUsdT, insurancePct, incoterm });
   if (!cifCalc.ok) return cifCalc;
 
@@ -101,18 +220,21 @@ function computeCosting({
   // El motor lee las dos formas con la convención del peso colombiano:
   // "3.900" son tres mil novecientos y "4.215,73" son cuatro mil doscientos
   // quince con setenta y tres.
-  let rate;
-  try {
-    rate = M.toDecimal(M.fromDecimal(trm, "COP"));
-  } catch (e) {
-    return { ok: false, error: "TRM_ILEGIBLE", detail:
-      `No se puede leer "${trm}" como tasa de cambio. ${e.detail || e.message}` };
+  // Se lee con `M.parseRate`, el mismo lector que usa la tasa del documento
+  // electrónico (defecto 45). Antes era `M.fromDecimal(trm, "COP")`, que
+  // desambigua bien pero REDONDEA AL EXPONENTE DEL PESO: una TRM queda en dos
+  // decimales. Para el peso contra el dólar da igual —así se publica—, pero
+  // tener dos lectores del mismo concepto es cómo uno de los dos se arregla
+  // solo. La convención sigue siendo la del peso: es lo que resuelve «3.900».
+  const leida = M.parseRate(trm, { convention: "COP" });
+  if (!leida.ok) {
+    return leida.error === "TASA_REQUERIDA" || leida.error === "TASA_NO_POSITIVA"
+      ? { ok: false, error: "TRM_REQUIRED",
+          detail: "Use la tasa del último día hábil de la semana anterior para tributos." }
+      : { ok: false, error: "TRM_ILEGIBLE", detail:
+          `No se puede leer "${trm}" como tasa de cambio. ${leida.detail || ""}`.trim() };
   }
-
-  if (!Number.isFinite(rate) || rate <= 0) {
-    return { ok: false, error: "TRM_REQUIRED",
-             detail: "Use la tasa del último día hábil de la semana anterior para tributos." };
-  }
+  const rate = leida.value;
 
   // Rango de verosimilitud.
   //
@@ -160,6 +282,47 @@ function computeCosting({
   push("Empaque", "EMPAQUE", Number(packagingCopT) || 0);
 
   // La merma encarece la tonelada vendible: lo que se pierde lo pagan las que quedan.
+  // ─── DEFECTOS 40 y 41 · Un porcentaje fuera de rango costaba CERO ─────────
+  //
+  // La merma se aplicaba solo con `loss > 0 && loss < 100`, y el margen solo
+  // con `margin > 0 && margin < 100`. Fuera de ese rango las dos fórmulas
+  // devolvían el valor sin tocar, sin decir nada:
+  //
+  //   merma 120 %   ->  costo de merma CERO, y 120 guardado como si se
+  //                     hubiera aplicado
+  //   margen 150 %  ->  precio de venta IGUAL al costo —la cotización sale
+  //                     sin un peso de utilidad y parece correcta— y 150
+  //                     guardado como si se hubiera aplicado
+  //
+  // Quien quería 15 % escribe 150: es un dedo, no un caso raro. Y
+  // `Number(x) || 0` convierte cualquier texto en 0 %, así que un "quince por
+  // ciento" escrito en letras también pasaba como cero.
+  //
+  // Las dos guardas eran correctas en lo que protegen —las dos fórmulas
+  // dividen por (100 - p) y revientan en 100— pero el camino de salida
+  // estaba mal: devolver el valor sin aplicar nada es aceptar el error y
+  // guardar un número que miente sobre sí mismo.
+  //
+  // El rango NO se cambia, solo el camino de salida. La fórmula es margen
+  // sobre PRECIO, no sobre costo: con 20 % de margen el costo es el 80 % del
+  // precio. Un margen de 100 o más es aritméticamente imposible en esa
+  // fórmula, así que rechazarlo no es una regla de negocio nueva.
+  for (const [campo, valor] of [["shrinkagePct", shrinkagePct],
+                                ["marginPct", marginPct]]) {
+    if (valor === undefined || valor === null || valor === "") continue;
+    const n = Number(valor);
+    if (!Number.isFinite(n)) {
+      return { ok: false, error: "PORCENTAJE_ILEGIBLE", field: campo, value: valor,
+               detail: `"${valor}" no es un número. Escriba ${campo} como 15 o 15.5.` };
+    }
+    if (n < 0 || n >= 100) {
+      return { ok: false, error: "PORCENTAJE_FUERA_DE_RANGO", field: campo, value: n,
+               detail: `${campo} = ${n} está fuera de 0 a 99.99. ` +
+                       `El cálculo es sobre el precio, no sobre el costo: ` +
+                       `un ${n} % dividiría por ${100 - n}.` };
+    }
+  }
+
   const subtotalAntesMerma = cifCop + tariff + vat +
     (Number(portCostCopT) || 0) + (Number(storageCopT) || 0) + (Number(packagingCopT) || 0);
   const loss = Number(shrinkagePct) || 0;
@@ -214,16 +377,93 @@ function computeCosting({
 }
 
 // Convierte un precio por tonelada a la presentación en que se vende.
-function priceByPresentation({ pricePerTonne, presentation }) {
-  const kg = Number(presentation?.kg_per_unit);
+// ─── GOS-289 · LOS KILOS SALEN DEL CATÁLOGO, NO DEL CUERPO DE LA PETICIÓN ───
+//
+// EL DEFECTO
+//
+// Esta función recibía el OBJETO `presentation` y leía `kg_per_unit` de ahí.
+// La pantalla manda la fila del catálogo y su propio comentario nombra el
+// riesgo —«un kilo por bulto escrito a mano es el camino para cotizar un saco
+// de 50 como si fuera de 5»—, pero el servidor aceptaba cualquier objeto, así
+// que la garantía vivía solo en el cliente. Medido:
+//
+//   kg_per_unit: 1   ->  precio por unidad      3.000
+//   kg_per_unit: 50  ->  precio por unidad    150.000
+//
+// Cincuenta veces, con el mismo precio por tonelada, y nada que lo note. Es el
+// mismo defecto que ya se cerró dos veces en este repositorio: las cifras de un
+// documento salen DEL DOCUMENTO y no de lo que teclea quien pide.
+//
+// LO QUE HACE AHORA
+//
+// Con `presentationId`, lee la presentación del catálogo y usa SUS kilos. Si
+// además llega un objeto con otros kilos, manda el catálogo y lo DICE: así la
+// pantalla puede mostrar que el número enviado no era el bueno, en vez de que
+// la diferencia desaparezca.
+//
+// El camino del objeto suelto se conserva —hay un llamador que lo usa— pero
+// marcado como `fuente: "peticion"`, para que una pantalla pueda distinguir un
+// precio respaldado por el catálogo de uno que no lo está.
+function priceByPresentation({ pricePerTonne, presentation, presentationId = null }) {
+  let fila = null, avisos = [];
+  const id = presentationId ?? presentation?.id ?? null;
+
+  if (id != null && String(id).trim() !== "") {
+    fila = db.prepare(
+      "SELECT * FROM agro_presentations WHERE id = ? AND active = 1").get(Number(id));
+    if (!fila) {
+      return { ok: false, error: "PRESENTACION_NO_ENCONTRADA",
+        detail: `No hay una presentación activa con el id ${id}. Un precio por ` +
+                `unidad calculado sobre una presentación que no está en el ` +
+                `catálogo no se puede defender después.` };
+    }
+    const enviados = Number(presentation?.kg_per_unit);
+    if (Number.isFinite(enviados) && enviados !== Number(fila.kg_per_unit)) {
+      avisos.push(`Se enviaron ${enviados} kg por unidad y el catálogo dice ` +
+                  `${fila.kg_per_unit}: se usó el del catálogo. El precio por ` +
+                  `unidad cambia en la misma proporción.`);
+    }
+  }
+
+  const usada = fila || presentation;
+  const kg = Number(usada?.kg_per_unit);
   if (!Number.isFinite(kg) || kg <= 0) return null;
+
   const perUnit = round(Number(pricePerTonne) * kg / 1000);
+
+  // Lo que el catálogo guarda y este cálculo NO aplica, dicho en vez de
+  // omitido. `packaging_cost` y `process_loss_pct` existen en la tabla y
+  // ninguna consulta los leía; aplicarlos acá sumaría el empaque dos veces,
+  // porque el costeo ya lo recibe como `packagingCopT`. Dónde entra cada uno es
+  // decisión del dueño y queda como pregunta abierta, no como un número que yo
+  // meta en un precio.
+  const noAplicado = {};
+  if (fila) {
+    if (Number(fila.packaging_cost) > 0) {
+      noAplicado.packaging_cost = Number(fila.packaging_cost);
+      noAplicado.packaging_cost_currency = fila.cost_currency || null;
+    }
+    if (Number(fila.process_loss_pct) > 0) {
+      noAplicado.process_loss_pct = Number(fila.process_loss_pct);
+    }
+  }
+
   return {
-    presentation: presentation.name,
+    presentation: usada.name,
     kg_per_unit: kg,
     units_per_tonne: round(1000 / kg, 4),
     price_per_unit: perUnit,
     price_per_tonne: round(Number(pricePerTonne)),
+    fuente: fila ? "catalogo" : "peticion",
+    ...(Object.keys(noAplicado).length ? {
+      no_aplicado: noAplicado,
+      nota_no_aplicado:
+        "Este precio es solo la conversión de tonelada a unidad. El costo de " +
+        "empaque y la merma de proceso que el catálogo guarda para esta " +
+        "presentación NO están incluidos: dónde entra cada uno es una decisión " +
+        "del dueño y el sistema no la toma por su cuenta.",
+    } : {}),
+    ...(avisos.length ? { aviso: avisos.join(" ") } : {}),
   };
 }
 
@@ -257,16 +497,119 @@ function checkSpecs({ productId, analysis = {} }) {
   };
 }
 
-function nextCode(prefix, table, column) {
-  const year = new Date().getFullYear();
-  const last = db.prepare(
-    `SELECT ${column} AS code FROM ${table} WHERE ${column} LIKE ? ORDER BY ${column} DESC LIMIT 1`)
-    .get(`${prefix}-${year}-%`);
-  const n = last ? Number(String(last.code).split("-").pop()) + 1 : 1;
-  return `${prefix}-${year}-${String(n).padStart(4, "0")}`;
+// GOS-64 · El año de la serie sale de `services/consecutivo.js`.
+//
+// Esta función estaba escrita a mano en once módulos y sacaba el año de
+// `new Date().getFullYear()`, que es el reloj del proceso —UTC en producción—.
+// El 31 de diciembre despues de las 19:00 de Bogotá eso da el año siguiente, y
+// el consecutivo sale en la serie entrante: el primer documento real de enero
+// queda 00002 y la serie del año que cierra termina con un hueco.
+//
+// GOS-52 lo arregló en `animalHealth` y el arreglo llegó a una de once copias.
+// El ancho y la serie se conservan tal cual: cambiarlos cambiaría códigos que
+// ya están impresos en documentos.
+// ─── GOS-130 · Y un tercero igual ───────────────────────────────────────────
+//
+// Sin llamador: el código del costeo de agro (`COST-…`) lo emite
+// `services/entityCreate.js`, con ancho 5; este usaba 4. Tres ayudantes
+// muertos con la misma forma es lo que queda cuando una función se copia a
+// once módulos: el arreglo llega a todos, y la copia que ya nadie usaba
+// también lo recibe y sigue pareciendo viva.
+
+// ─── GOS-196 · REGISTRAR UNA COTIZACIÓN DEL ÍNDICE DE PRECIOS ───────────────
+//
+// `agro_price_index` tenía tabla, tenía `GET /agro/price-index` que la LEE con
+// su límite de doscientas filas, y nada que la escribiera. Así que esa consulta
+// devolvía una lista vacía para siempre, y la pantalla de agro mostraba un
+// índice de precios sin un solo precio.
+//
+// Lo encontró el barrido de tablas que nadie escribe (GOS-186). Es la más chica
+// de las que quedaban y la única que no necesita ninguna decisión del dueño: la
+// tabla se describe sola —un precio cotizado de un producto en una fecha, con
+// su índice, su incoterm, su puerto, su moneda y su unidad—.
+//
+// DOS COSAS QUE SÍ DECIDÍ, Y POR QUÉ
+//
+// 1 · UNA COTIZACIÓN REPETIDA DEL MISMO DÍA NO SE SOBRESCRIBE: se rechaza
+//     nombrando el valor que ya está. La clave única de la tabla ya lo impide a
+//     nivel de base, y sobrescribir sería peor que rechazar: un precio de hoy
+//     puede estar YA USADO en un costeo, y cambiarlo por debajo dejaría el
+//     costeo apoyado en un número que ya no existe. Si hay que corregir una
+//     cotización mal tomada, eso es una decisión —pregunta 19— y no un valor
+//     por omisión mío.
+//
+// 2 · LA FUENTE NO ES OBLIGATORIA PERO SE AVISA. Un precio de mercado sin
+//     fuente escrita es un número que nadie puede defender —«¿de dónde salió
+//     este CIF?»— pero la columna admite nulo y exigirlo es una regla del
+//     dueño. Mismo trato que el motivo del cambio en una versión de documento.
+function registrarCotizacion({ indexName, productId, incoterm, port, value,
+                               currency = "USD", unit = "TM", quotedAt,
+                               source } = {}) {
+  const nombre = String(indexName ?? "").trim();
+  if (!nombre) {
+    return { ok: false, error: "INDICE_REQUERIDO",
+             detail: "La cotización necesita el nombre del índice del que sale " +
+                     "—FOB Golfo, CFR Barranquilla, el que use el proveedor—: " +
+                     "sin él, dos precios distintos del mismo día no se " +
+                     "distinguen." };
+  }
+
+  const dia = String(quotedAt ?? "").trim() || fechaLocal.hoy();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia)) {
+    return { ok: false, error: "FECHA_INVALIDA", raw: String(quotedAt),
+             detail: `"${quotedAt}" no es una fecha. Escríbala como 2026-12-10.` };
+  }
+
+  // El precio es dinero, así que la ambigüedad SÍ la resuelve la moneda y el
+  // motor de dinero —es la distinción que el sistema ya trazó: una cantidad no
+  // tiene moneda con la que decidir, un precio sí—. Lo que no se admite es que
+  // no sea un número o que no sea positivo.
+  const v = Number(value);
+  if (!Number.isFinite(v) || v <= 0) {
+    return { ok: false, error: "VALOR_INVALIDO", raw: String(value),
+             detail: "El precio cotizado tiene que ser un número mayor que " +
+                     "cero: un índice en cero no es una cotización." };
+  }
+
+  if (productId != null && productId !== "") {
+    const existe = db.prepare("SELECT 1 FROM agro_products WHERE id = ?")
+                     .get(Number(productId));
+    if (!existe) {
+      return { ok: false, error: "PRODUCTO_NO_EXISTE", product_id: productId };
+    }
+  }
+
+  const previa = db.prepare(`SELECT id, value, currency, unit FROM agro_price_index
+    WHERE index_name = ? AND product_id IS ? AND quoted_at = ?`)
+    .get(nombre, productId != null && productId !== "" ? Number(productId) : null, dia);
+  if (previa) {
+    return { ok: false, error: "COTIZACION_YA_REGISTRADA",
+             id: previa.id, valor_actual: previa.value,
+             detail: `El índice "${nombre}" ya tiene una cotización del ${dia}: ` +
+                     `${previa.value} ${previa.currency} por ${previa.unit}. No se ` +
+                     `sobrescribe, porque ese precio puede estar ya usado en un ` +
+                     `costeo y cambiarlo por debajo dejaría el costeo apoyado en ` +
+                     `un número que ya no existe.` };
+  }
+
+  const info = db.prepare(`INSERT INTO agro_price_index
+      (index_name, product_id, incoterm, port, value, currency, unit, quoted_at, source)
+    VALUES (?,?,?,?,?,?,?,?,?)`)
+    .run(nombre, productId != null && productId !== "" ? Number(productId) : null,
+         incoterm ? String(incoterm).toUpperCase() : null, port || null,
+         v, String(currency).toUpperCase(), String(unit).toUpperCase(),
+         dia, source || null);
+
+  return { ok: true, id: info.lastInsertRowid, index_name: nombre,
+           quoted_at: dia, value: v,
+           ...(source ? {} : { aviso:
+             "La cotización quedó sin fuente. Un precio de mercado sin fuente " +
+             "escrita es un número que nadie puede defender cuando alguien " +
+             "pregunte de dónde salió el CIF." }) };
 }
 
 module.exports = {
   INCOTERMS, PRODUCT_TYPES, LINE_CATEGORIES,
-  toCif, computeCosting, priceByPresentation, checkSpecs, nextCode, round,
+  toCif, computeCosting, priceByPresentation, checkSpecs, round,
+  registrarCotizacion,
 };

@@ -48,32 +48,32 @@ before(async () => {
 
   // COMMERCIAL_DIRECTOR (level 70)
   db.prepare(`
-    INSERT OR IGNORE INTO users (username, password, role, name, email, active, first_login, profile_completed)
-    VALUES ('test_director', ?, 'COMMERCIAL_DIRECTOR', 'Test Director', 'director@test.glv', 1, 0, 1)
+    INSERT OR IGNORE INTO users (username, password, role, name, email, active, first_login, profile_completed, organization_id)
+    VALUES ('test_director', ?, 'COMMERCIAL_DIRECTOR', 'Test Director', 'director@test.glv', 1, 0, 1, (SELECT id FROM organizations WHERE code='GLV'))
   `).run(hash);
 
   // AGENTE (level 40)
   db.prepare(`
-    INSERT OR IGNORE INTO users (username, password, role, name, email, active, first_login, profile_completed)
-    VALUES ('test_agente', ?, 'AGENTE', 'Test Agente', 'agente@test.glv', 1, 0, 1)
+    INSERT OR IGNORE INTO users (username, password, role, name, email, active, first_login, profile_completed, organization_id)
+    VALUES ('test_agente', ?, 'AGENTE', 'Test Agente', 'agente@test.glv', 1, 0, 1, (SELECT id FROM organizations WHERE code='GLV'))
   `).run(hash);
 
   // COMMERCIAL_AGENT (level 42) — new role
   db.prepare(`
-    INSERT OR IGNORE INTO users (username, password, role, name, email, active, first_login, profile_completed)
-    VALUES ('test_comm_agent', ?, 'COMMERCIAL_AGENT', 'Test Comm Agent', 'cagent@test.glv', 1, 0, 1)
+    INSERT OR IGNORE INTO users (username, password, role, name, email, active, first_login, profile_completed, organization_id)
+    VALUES ('test_comm_agent', ?, 'COMMERCIAL_AGENT', 'Test Comm Agent', 'cagent@test.glv', 1, 0, 1, (SELECT id FROM organizations WHERE code='GLV'))
   `).run(hash);
 
   // COMMERCIAL_MANAGER (level 72) — new role, can approve
   db.prepare(`
-    INSERT OR IGNORE INTO users (username, password, role, name, email, active, first_login, profile_completed)
-    VALUES ('test_comm_manager', ?, 'COMMERCIAL_MANAGER', 'Test Comm Manager', 'cmanager@test.glv', 1, 0, 1)
+    INSERT OR IGNORE INTO users (username, password, role, name, email, active, first_login, profile_completed, organization_id)
+    VALUES ('test_comm_manager', ?, 'COMMERCIAL_MANAGER', 'Test Comm Manager', 'cmanager@test.glv', 1, 0, 1, (SELECT id FROM organizations WHERE code='GLV'))
   `).run(hash);
 
   // SUPER_ADMIN (level 100) — can approve
   db.prepare(`
-    INSERT OR IGNORE INTO users (username, password, role, name, email, active, first_login, profile_completed)
-    VALUES ('test_super_adm', ?, 'SUPER_ADMIN', 'Test Super Admin', 'sadm@test.glv', 1, 0, 1)
+    INSERT OR IGNORE INTO users (username, password, role, name, email, active, first_login, profile_completed, organization_id)
+    VALUES ('test_super_adm', ?, 'SUPER_ADMIN', 'Test Super Admin', 'sadm@test.glv', 1, 0, 1, (SELECT id FROM organizations WHERE code='GLV'))
   `).run(hash);
 
   // CLIENT (level 20) with linked client
@@ -84,8 +84,8 @@ before(async () => {
     db.prepare("SELECT id FROM clients WHERE name = 'GLV-TEST-CLIENT-001'").get().id;
 
   db.prepare(`
-    INSERT OR IGNORE INTO users (username, password, role, name, email, active, first_login, profile_completed, linked_client_id)
-    VALUES ('test_client_ext', ?, 'CLIENT', 'Test Client External', 'client@test.glv', 1, 0, 1, ?)
+    INSERT OR IGNORE INTO users (username, password, role, name, email, active, first_login, profile_completed, linked_client_id, organization_id)
+    VALUES ('test_client_ext', ?, 'CLIENT', 'Test Client External', 'client@test.glv', 1, 0, 1, ?, (SELECT id FROM organizations WHERE code='GLV'))
   `).run(hash, linkedClientId);
 
   directorToken  = await loginAs("test_director");
@@ -652,12 +652,12 @@ describe("Suite 12 — SCO/FCO/SPA linked to approved quote without duplicating 
 
     // Insert test documents directly (existing SCO and FCO)
     db.prepare(`
-      INSERT INTO documents (id, type, status, client, agent, date, destination, product)
-      VALUES (?, 'SCO', 'active', 'Link Test Client', 'test_agente', ?, 'SA', 'Beef')
+      INSERT INTO documents (id, type, status, client, agent, date, destination, product, organization_id)
+     VALUES (?, 'SCO', 'active', 'Link Test Client', 'test_agente', ?, 'SA', 'Beef', (SELECT id FROM organizations WHERE code='GLV'))
     `).run(scoDocId, today);
     db.prepare(`
-      INSERT INTO documents (id, type, status, client, agent, date, destination, product)
-      VALUES (?, 'FCO', 'active', 'Link Test Client', 'test_agente', ?, 'SA', 'Beef')
+      INSERT INTO documents (id, type, status, client, agent, date, destination, product, organization_id)
+     VALUES (?, 'FCO', 'active', 'Link Test Client', 'test_agente', ?, 'SA', 'Beef', (SELECT id FROM organizations WHERE code='GLV'))
     `).run(fcoDocId, today);
 
     // Create, calculate, submit, approve a quote for linking
@@ -705,7 +705,7 @@ describe("Suite 12 — SCO/FCO/SPA linked to approved quote without duplicating 
     // so any attempt to insert a different type is rejected before link-document can be called
     assert.throws(
       () => db.prepare(
-        "INSERT INTO documents (id, type, status, client, agent, date, destination, product) VALUES (?, 'INVOICE', 'active', 'C', 'A', '2026-01-01', 'SA', 'Beef')"
+        "INSERT INTO documents (id, type, status, client, agent, date, destination, product, organization_id) VALUES (?, 'INVOICE', 'active', 'C', 'A', '2026-01-01', 'SA', 'Beef', (SELECT id FROM organizations WHERE code='GLV'))"
       ).run('INV-TEST-001'),
       /CHECK constraint/,
       "DB must reject non-SCO/FCO/SPA document types"

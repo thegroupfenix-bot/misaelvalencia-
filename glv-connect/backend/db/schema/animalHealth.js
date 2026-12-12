@@ -180,6 +180,25 @@ module.exports = function animalHealthSchema(db, safeAlter) {
     CREATE INDEX IF NOT EXISTS idx_aev_lot         ON animal_events(lot_id);
   `);
 
+  // ─── GOS-264 · De dónde salió la muerte ───────────────────────────────────
+  //
+  // La mortalidad que se anota en una parada de bienestar tiene que entrar en
+  // la historia del lote, porque es ahí donde la tasa la lee. Pero si además
+  // alguien la registra a mano, el mismo animal se cuenta dos veces y la tasa
+  // se infla. Esta columna ata el evento a su parada, y el índice ÚNICO —
+  // parcial, porque los eventos registrados a mano no tienen parada de origen—
+  // hace que registrar la misma parada otra vez no agregue una muerte más.
+  //
+  // Va DESPUÉS del CREATE, que es la trampa de orden de GOS-262.
+  safeAlter("ALTER TABLE animal_events ADD COLUMN source_welfare_log_id INTEGER REFERENCES journey_welfare_log(id)");
+  (db.safeIndex || ((sql) => db.exec(sql)))(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_aev_parada
+       ON animal_events(source_welfare_log_id)
+     WHERE source_welfare_log_id IS NOT NULL`);
+
+  db.exec(`
+  `);
+
   // Perfil regulatorio por país. La base es el reglamento europeo, que es el
   // más completo, y cada país agrega o reemplaza lo suyo. Ninguna cifra vive
   // en el código: todas aquí, con su vigencia y su fuente, porque cambian.
@@ -452,4 +471,29 @@ module.exports = function animalHealthSchema(db, safeAlter) {
     // Fuera del negocio: el cerdo se exporta como canal y cortes, no en pie.
     ["POR_ENGORDE", "EQU_CABALLO"].forEach(c => off.run(c));
   })();
+
+  // ─── GOS-226 · P2 · LA CLAVE DE VERIFICACIÓN DE UN REQUISITO ──────────────
+  //
+  // El dueño pidió que los requisitos sanitarios se mantengan abiertos y se
+  // apliquen en cada operación. Para APLICARLOS hay que poder decir si un lote
+  // los cumple, y eso exige saber QUÉ dato los satisface.
+  //
+  // `satisfies_with` es esa clave, y es EXPLÍCITA a propósito: el requisito
+  // declara qué enfermedad o qué nombre de prueba lo cumple, y el expediente
+  // compara exacto. La alternativa era emparejar por parecido de texto entre
+  // el nombre del requisito y el de la prueba, y eso es exactamente cómo se da
+  // por cumplido un requisito con la prueba equivocada —y un lote sale con un
+  // dictamen que no vale en el puerto de llegada—.
+  //
+  // Un requisito SIN clave no se da por incumplido ni por cumplido: se marca
+  // como «de verificación manual», que es la verdad.
+  safeAlter("ALTER TABLE health_requirements ADD COLUMN satisfies_with TEXT");
+  // De dónde salió el requisito, para distinguir lo que trae el sistema con su
+  // fuente de lo que alguien tecleó: las dos cosas valen, y no son iguales.
+  safeAlter("ALTER TABLE health_requirements ADD COLUMN source_kind TEXT DEFAULT 'MANUAL'");
+  safeAlter("ALTER TABLE health_requirements ADD COLUMN created_by INTEGER REFERENCES users(id)");
+  safeAlter("ALTER TABLE health_requirements ADD COLUMN created_at TEXT");
+  safeAlter("ALTER TABLE health_requirements ADD COLUMN deactivated_by INTEGER REFERENCES users(id)");
+  safeAlter("ALTER TABLE health_requirements ADD COLUMN deactivated_at TEXT");
+  safeAlter("ALTER TABLE health_requirements ADD COLUMN deactivate_reason TEXT");
 };

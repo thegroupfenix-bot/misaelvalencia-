@@ -46,16 +46,134 @@ const MOUNTS = {
   "/einvoicing":           "einvoicing",
   "/control-tower":        "control-tower",
   "/doc-support":          "doc-support",
+  "/accounting":           "accounting",
+  "/bank-reconciliation":  "bank-reconciliation",
   "/management":           "management-core",
   "/agro":                 "agro",
   "/livestock":            "livestock",
   "/quotes":               "quotes",
+  "/client-advances":      "client-advances",
   "/suppliers":            "suppliers",
+  "/payroll":              "payroll",
+  "/credentials":          "credentials",
+  // ─── GOS-111 · Las diez rutas que el arnés compartido no montaba ─────────
+  //
+  // `GET /receptions` respondía 500 el 100 % de las veces y NINGUNA prueba lo
+  // vio, porque este arnés —el que usan las pruebas de funcionalidad— no
+  // montaba esa ruta. Una ruta que no está montada en ningún arnés es una ruta
+  // que solo prueba el usuario.
+  //
+  // Se agregan las diez que estaban en `server.js` y no acá. No es trabajo
+  // perdido aunque todavía no haya pruebas para cada una: desde ahora,
+  // cualquier prueba nueva las alcanza sin tener que montar su propia
+  // aplicación, que es como se escriben arneses que divergen del sistema.
+  "/calendario":           "calendario",
+  "/cash-documents":       "cash-documents",
+  "/data-scope":           "data-scope",
+  "/firmas":               "firmas",
+  "/fx-declarations":      "fx-declarations",
+  "/operation-terms":      "operation-terms",
+  "/purchase-support":     "purchase-support",
+  "/receptions":           "receptions",
+  "/extracto-contable":    "extracto-contable",
+  // GOS-123 · La remisión. Montada acá desde el primer día: una ruta que no
+  // está en ningún arnés es una ruta que solo prueba el usuario.
+  "/remissions":           "remissions",
+  "/service-orders":       "service-orders",
+  "/withholdings":         "withholdings",
+  // ─── GOS-138 · Las doce que seguían fuera, medidas ────────────────────────
+  //
+  // GOS-111 agregó diez con este motivo escrito: «una ruta que no está montada
+  // en ningún arnés es una ruta que solo prueba el usuario». Así es como
+  // `GET /receptions` respondió 500 el 100 % de las veces sin que ninguna
+  // prueba lo viera.
+  //
+  // Quedaban DOCE. Lo medí comparando los `app.use` de `server.js` contra esta
+  // lista, en vez de ir agregando las que me hicieran falta: la lista
+  // incompleta es justo lo que deja el hueco siguiente.
+  //
+  // Se nota de inmediato: la detectora de campos de tabla de GOS-137 saltaba
+  // `/authority/mine` y `/authority/catalog` con «HTTP 404» —no porque la ruta
+  // no exista, sino porque este arnés no la montaba—, así que dos tablas del
+  // panel no se estaban comprobando.
+  "/admin":                "admin",
+  "/audit":                "audit",
+  "/auth":                 "auth",
+  "/authority":            "authority",
+  "/backup":               "backup",
+  "/client-portal":        "client-portal",
+  // La ruta es «/cotizacion» y el archivo `routes/quotation.js`: no coinciden,
+  // y mi primera versión de esta lista los dio por iguales. El arranque del
+  // arnés falló con MODULE_NOT_FOUND, así que la lista se derivó de los
+  // `require` de `server.js` y no del nombre de la ruta.
+  "/cotizacion":           "quotation",
+  "/documents":            "documents",
+  "/images":               "images",
+  "/profile":              "profile",
+  "/registration":         "registration",
+  "/users":                "users",
 };
+
+// ─── GOS-138 · Y UN TRINQUETE, PORQUE YA PASÓ DOS VECES ─────────────────────
+//
+// GOS-111 agregó diez rutas que faltaban y la lista volvió a quedarse corta:
+// doce más. Que esto dependa de que alguien se acuerde es la razón por la que
+// `GET /receptions` respondió 500 el 100 % de las veces sin que nadie lo viera.
+//
+// `rutasDeServer()` lee los `app.use("/x", router)` de `server.js` y resuelve
+// el ARCHIVO por el `require` de cada variable, no por el nombre de la ruta:
+// `/cotizacion` lo sirve `routes/quotation.js`, y dar los dos por iguales es
+// el error que cometí hace diez minutos —el arnés no arrancó, con
+// MODULE_NOT_FOUND—.
+//
+// La prueba que lo usa está en `tests/arnes-monta-todo.test.js`.
+function rutasDeServer() {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const srv = fs.readFileSync(path.join(__dirname, "..", "..", "server.js"), "utf8")
+    // Los comentarios se blanquean, no se borran: `server.js` cita rutas al
+    // explicar su orden de montaje.
+    .split("\n").map(l => (/^\s*(\/\/|\*|\/\*)/.test(l) ? "" : l)).join("\n");
+
+  const archivoDe = new Map();
+  for (const m of srv.matchAll(/const\s+(\w+)\s*=\s*require\("\.\/routes\/([a-z0-9\-]+)"\)/g)) {
+    archivoDe.set(m[1], m[2]);
+  }
+  const rutas = new Map();
+
+  // FORMA 1: por variable, con o sin middlewares antes.
+  //   app.use("/clients", clientsRouter)
+  //   app.use("/admin", adminLimiter, adminRouter)
+  // El router es el ÚLTIMO argumento.
+  for (const m of srv.matchAll(/app\.use\(\s*"(\/[a-z0-9\-]+)"\s*,\s*([\w,\s]+?)\)/g)) {
+    const vars = m[2].split(",").map(v => v.trim()).filter(Boolean);
+    const router = vars[vars.length - 1];
+    if (archivoDe.has(router)) rutas.set(m[1], archivoDe.get(router));
+  }
+
+  // FORMA 2: con el `require` en la misma línea, que es como están montadas
+  // CATORCE de las cincuenta y cinco.
+  //   app.use("/receptions", require("./routes/receptions"))
+  //
+  // Mi primera versión solo leía la forma 1 y encontró 39 de 55. No bajé el
+  // piso de la prueba para que pasara —eso es lo que convierte una detectora en
+  // adorno—: fui a ver cuáles faltaban y resultó que eran otra forma de montaje,
+  // justo la de las diez que GOS-111 agregó.
+  for (const m of srv.matchAll(
+      /app\.use\(\s*"(\/[a-z0-9\-]+)"\s*,\s*require\("\.\/routes\/([a-z0-9\-]+)"\)/g)) {
+    rutas.set(m[1], m[2]);
+  }
+  return rutas;
+}
 
 function makeApp() {
   const app = express();
   app.use(express.json({ limit: "2mb" }));
+// GOS-121 · Las dos convenciones del cuerpo, aceptadas las dos. Va JUSTO
+// despues de `express.json` —antes no hay cuerpo que normalizar— y antes de
+// cualquier router, para que ningun modulo quede fuera. El motivo completo,
+// en middleware/cuerpoFlexible.js.
+app.use(require("../../middleware/cuerpoFlexible").cuerpoFlexible);
   app.use(cookieParser());
   for (const [path, file] of Object.entries(MOUNTS)) {
     app.use(path, require(`../../routes/${file}`));
@@ -131,8 +249,9 @@ const fnId = (code) => db.prepare("SELECT id FROM functions WHERE code = ?").get
 function grantFunction(userId, code, { granted = 1, validUntil = null } = {}) {
   const id = fnId(code);
   if (!id) throw new Error(`función desconocida: ${code}`);
-  db.prepare(`INSERT INTO user_functions (user_id, function_id, granted, valid_until, reason)
-    VALUES (?,?,?,?, 'prueba de funcionalidad')
+  db.prepare(`INSERT INTO user_functions
+    (user_id, function_id, granted, valid_from, valid_until, reason)
+    VALUES (?,?,?,'2000-01-01',?, 'prueba de funcionalidad')
     ON CONFLICT(user_id, function_id) DO UPDATE SET granted = excluded.granted,
       valid_until = excluded.valid_until`).run(userId, id, granted ? 1 : 0, validUntil);
   return id;
@@ -171,9 +290,29 @@ function client(base) {
       ...(body !== undefined && !["GET", "HEAD"].includes(method)
             ? { body: raw ? body : JSON.stringify(body) } : {}),
     });
+    // GOS-142 · El TEXTO se lee primero y de ahí se intenta el JSON.
+    //
+    // Antes era `await res.json()` directo, y una respuesta que no es JSON
+    // —un CSV, por ejemplo— devolvía `body: null`: la prueba no podía ver el
+    // contenido y no había forma de comprobar un archivo exportado. Leer el
+    // texto no cuesta nada y sirve para las dos cosas.
+    // Se leen los BYTES y de ahí el texto.
+    //
+    // GOS-142 · `res.text()` de fetch QUITA el BOM —lo hace el decodificador
+    // de texto del estándar— así que una prueba que lo busque en el texto no lo
+    // encuentra NUNCA, aunque esté en el cable. Lo medí: los bytes son
+    // `ef bb bf 69 64` y el texto empieza en «id».
+    //
+    // Mi primera prueba afirmaba que el BOM no estaba y acusaba al código de un
+    // defecto que no tenía. Por eso el cliente expone `bytes`: lo que se quiere
+    // comprobar es qué se envió, no qué sobrevivió al decodificador.
+    const bytes = Buffer.from(await res.arrayBuffer());
+    const texto = bytes.toString("utf8").replace(/^\uFEFF/, "");
     let json = null;
-    try { json = await res.json(); } catch { /* algunas respuestas no traen cuerpo */ }
-    return { status: res.status, body: json };
+    try { json = texto ? JSON.parse(texto) : null; } catch { /* no es JSON */ }
+    return { status: res.status, body: json, texto, bytes,
+             tipo: res.headers.get("content-type") || "",
+             disposicion: res.headers.get("content-disposition") || "" };
   };
 }
 
@@ -183,6 +322,7 @@ const { ROLE_LEVEL } = require("../../middleware/rbac");
 const ALL_ROLES = Object.keys(ROLE_LEVEL);
 
 module.exports = {
+  rutasDeServer,
   MOUNTS, makeApp, start, GLV, makeOrg, seedUser, seed, token,
   grantFunction, grantPositionFunction, clearFunctionConfig, clearFunctions: clearFunctionConfig,
   client, db, ALL_ROLES, ROLE_LEVEL, fnId,

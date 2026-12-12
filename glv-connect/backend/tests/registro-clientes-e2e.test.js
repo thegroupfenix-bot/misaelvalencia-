@@ -160,7 +160,7 @@ test(`${TOTAL} recorridos completos de registro de clientes`, { timeout: 600000 
 test("permisos: el portal de cliente y roles bajos no ven expedientes KYC; solo compliance 65+ los consulta", async () => {
   const cid = db.prepare("SELECT id FROM clients WHERE registration_source='WEB_KYC' LIMIT 1").get()?.id
     ?? (await post({ glv_code: "GLV-CL-PERM-0001", empresa: "Empresa Ficticia Permisos", email: "perm@example.invalid", pais: "Colombia" })).body.client_id;
-  const mk = (u, role, linked = null) => db.prepare("INSERT INTO users (username,password,role,name,email,active,linked_client_id) VALUES (?, 'x', ?, ?, ?, 1, ?)").run(u, role, u, `${u}@example.invalid`, linked).lastInsertRowid;
+  const mk = (u, role, linked = null) => db.prepare("INSERT INTO users (username,password,role,name,email,active,linked_client_id, organization_id) VALUES (?, 'x', ?, ?, ?, 1, ?, (SELECT id FROM organizations WHERE code='GLV'))").run(u, role, u, `${u}@example.invalid`, linked).lastInsertRowid;
   const cookie = (id, u, role) => `glv_token=${jwt.sign({ id, username: u, role }, process.env.JWT_SECRET, { expiresIn: "1h" })}`;
   const get = (url, c) => request(app).get(url).set("X-Forwarded-For", ip()).set("Cookie", c);
   const client = cookie(mk("cli_perm", "CLIENT"), "cli_perm", "CLIENT");

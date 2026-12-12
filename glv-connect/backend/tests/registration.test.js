@@ -50,7 +50,7 @@ test("verificación correcta crea un solo cliente y auditoría; reintentos no du
   // Usuario ficticio de Compliance: los demas se desactivan para que la asignacion sea determinista.
   db.prepare("UPDATE users SET active=0 WHERE role='COMPLIANCE'").run();
   const compId = db.prepare(
-    "INSERT INTO users (username, password, role, name, email, active) VALUES ('comp_ficticio', 'x', 'COMPLIANCE', 'Compliance Ficticio', 'comp.ficticio@example.test', 1)"
+    "INSERT INTO users (username, password, role, name, email, active, organization_id) VALUES ('comp_ficticio', 'x', 'COMPLIANCE', 'Compliance Ficticio', 'comp.ficticio@example.test', 1, (SELECT id FROM organizations WHERE code='GLV'))"
   ).run().lastInsertRowid;
   const ok = await request(app).post("/registration/verify-code").send({ email: form.email, code });
   assert.equal(ok.status, 201);

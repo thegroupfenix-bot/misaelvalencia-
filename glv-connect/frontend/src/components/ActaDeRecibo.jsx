@@ -1,0 +1,395 @@
+// GOS-66 · El acta de recibo: cuánto llegó, quién lo recibió y dónde.
+//
+// LO QUE EL DUEÑO PIDIÓ
+//
+// > «Si es en bodega cliente, si es transporte transportadora, para reclamos e
+// > informes. Recuerda que hay despachos que son 680 sacos y deben llegar 680,
+// > si no llegan este faltante responde la transportadora.»
+//
+// POR QUÉ ESTA PANTALLA SE DISEÑA ALREDEDOR DEL LUGAR
+//
+// Porque el lugar es lo que decide quién paga. Revisado en transporte, responde
+// la transportadora; en bodega del cliente, el cliente. Quien llena el
+// formulario tiene que verlo AL ELEGIR y no enterarse después, así que el campo
+// del lugar dice a quién le va a quedar la novedad.
+//
+// Y POR QUÉ MUESTRA LA DIFERENCIA MIENTRAS SE ESCRIBE
+//
+// Porque el número que decide el reclamo lo restaba una persona de cabeza. Verlo
+// calculado al teclear el conteo es lo que convierte el acta en un cálculo en
+// vez de una transcripción.
+
+import React, { useState } from "react";
+import { Card, Btn, Chip, Field, Empty, Fallo } from "./ui/Kit.jsx";
+import { useDatos } from "./ui/Panel.jsx";
+import Adjuntos from "./Adjuntos.jsx";
+import { useAccion, inputEstilo } from "./ui/Acciones.jsx";
+import { apiFetch } from "../api.js";
+
+const RESPONSABLE = { TRANSPORTE: "la transportadora", BODEGA_CLIENTE: "el cliente" };
+
+const ETIQUETA_LUGAR = {
+  TRANSPORTE: "En transporte / al descargar del camión",
+  BODEGA_CLIENTE: "En bodega del cliente",
+  PUERTO: "En el puerto (patio o muelle)",
+  BODEGA_PROPIA: "En bodega de GLV",
+};
+
+export function ActaDeRecibo() {
+  const pendientes = useDatos("/receptions/sin-acta");
+  const actas = useDatos("/receptions?limit=50");
+  const { obrando, correr, Aviso } = useAccion({
+    onHecho: () => { pendientes.recargar(); actas.recargar(); },
+  });
+
+  const sinActa = pendientes.datos?.despachos ?? [];
+
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <Card>
+        <strong>Actas de recibo</strong>
+        <p style={{ margin: "6px 0 0", fontSize: 13, opacity: .75 }}>
+          El acta registra <strong>cuánto llegó</strong> y <strong>dónde se
+          revisó</strong>. De la diferencia contra lo despachado sale la novedad,
+          con el responsable que corresponde al lugar: revisado en transporte
+          responde la transportadora; en bodega del cliente, el cliente.
+        </p>
+        <p style={{ margin: "8px 0 0", fontSize: 12.5, color: "var(--muted)" }}>
+          Una carga contada <strong>no tiene tolerancia de merma</strong>: 680
+          sacos despachados son 680 entregados. La carga a granel sí, cuando hay
+          un porcentaje pactado.
+        </p>
+        <Aviso />
+      </Card>
+
+      {/* LO PENDIENTE VA PRIMERO.
+          Quien abre esta pantalla necesita saber qué entregas quedaron sin
+          acta, no recorrer la lista de las que ya están: una entrega sin acta
+          es una entrega que no se puede defender en un reclamo. */}
+      <Card tone={sinActa.length ? "warn" : "surface"}>
+        <div style={{ display: "flex", justifyContent: "space-between",
+                      alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
+          <strong>Entregas sin acta</strong>
+          {sinActa.length > 0 && <Chip tone="warn">{sinActa.length}</Chip>}
+        </div>
+        <div style={{ display: "grid", gap: 8, marginTop: 12 }}>
+          {/* GOS-111 · El fallo se dice antes de concluir que no hay nada. */}
+          {pendientes.error
+            ? <Fallo error={pendientes.error} que="las entregas sin acta"
+                     onRecargar={pendientes.recargar} />
+            : sinActa.length === 0
+            ? <Empty icon="○" title="Todo con acta"
+                     hint="Cada entrega registrada tiene su acta. Es lo que defiende a GLV en un reclamo." />
+            : sinActa.map(d => <Pendiente key={d.id} d={d} obrando={obrando} correr={correr} />)}
+        </div>
+      </Card>
+
+      <Card>
+        <strong>Actas registradas</strong>
+        <div style={{ display: "grid", gap: 6, marginTop: 12 }}>
+          {actas.error
+            ? <Fallo error={actas.error} que="las actas registradas"
+                     onRecargar={actas.recargar} />
+            : (actas.datos?.actas ?? []).length === 0
+            ? <Empty icon="○" title="Sin actas todavía" />
+            : actas.datos.actas.map(a => (
+                <Registrada key={a.id} a={a} obrando={obrando} correr={correr} />
+              ))}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+// ─── Un despacho pendiente de acta ──────────────────────────────────────────
+
+function Pendiente({ d, obrando, correr }) {
+  const [abierto, setAbierto] = useState(false);
+  const contada = d.cargo_measure === "UNIDADES";
+  const unidad = d.cargo_unit_name || "unidades";
+
+  const [f, setF] = useState({
+    place: "", received_units: "", received_kg: "",
+    receiver_name: "", receiver_document: "", observations: "", tolerance_pct: "",
+  });
+
+  // La diferencia, calculada mientras se escribe. Es el punto de la pantalla:
+  // el número que decide el reclamo deja de restarse de cabeza.
+  const recibido = contada ? Number(f.received_units) : Number(f.received_kg);
+  const despachado = contada ? Number(d.planned_units) : Number(d.planned_kg);
+  const hayCifra = f[contada ? "received_units" : "received_kg"] !== "" &&
+                   Number.isFinite(recibido);
+  const dif = hayCifra ? Number((despachado - recibido).toFixed(3)) : null;
+
+  const listo = f.place && hayCifra;
+
+  return (
+    <div style={{ border: "1px solid var(--line)", borderRadius: 8,
+                  padding: "10px 12px" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 10,
+                    flexWrap: "wrap", alignItems: "center" }}>
+        <div>
+          <div style={{ display: "flex", gap: 8, alignItems: "baseline",
+                        flexWrap: "wrap" }}>
+            <strong style={{ fontSize: 13.5 }}>{d.dispatch_code}</strong>
+            <Chip tone="info">
+              {contada ? `${d.planned_units} ${unidad}` : `${d.planned_kg} kg`}
+            </Chip>
+            {contada && <Chip tone="neutral">tolerancia cero</Chip>}
+            <Chip tone={d.dias_sin_acta > 3 ? "danger"
+                      : d.dias_sin_acta > 0 ? "warn" : "neutral"} mono>
+              {d.dias_sin_acta} día{d.dias_sin_acta === 1 ? "" : "s"} sin acta
+            </Chip>
+          </div>
+          <div style={{ marginTop: 4, fontSize: 11.5, color: "var(--muted)" }}>
+            {d.client_name || "sin cliente"} · {d.destination || "sin destino"}
+          </div>
+        </div>
+        <Btn variant={abierto ? "default" : "primary"}
+             onClick={() => setAbierto(v => !v)}>
+          {abierto ? "Cancelar" : "Registrar acta"}
+        </Btn>
+      </div>
+
+      {abierto && (
+        <div style={{ marginTop: 12, display: "grid", gap: 10 }}>
+          <Field label="¿dónde se revisó?"
+                 hint="Es lo que decide quién responde por un faltante.">
+            <select value={f.place} style={inputEstilo}
+                    onChange={e => setF({ ...f, place: e.target.value })}>
+              <option value="">— elija el lugar —</option>
+              {Object.entries(ETIQUETA_LUGAR).map(([k, v]) => (
+                <option key={k} value={k}>{v}</option>
+              ))}
+            </select>
+          </Field>
+
+          {/* A quién le va a quedar la novedad, dicho ANTES de guardar. */}
+          {f.place && RESPONSABLE[f.place] && (
+            <div style={{ fontSize: 12.5, padding: "8px 11px", borderRadius: 7,
+                          background: "color-mix(in srgb, var(--warn) 9%, transparent)",
+                          border: "1px solid var(--warn)" }}>
+              Si falta carga, la novedad va a sugerir que responde{" "}
+              <strong>{RESPONSABLE[f.place]}</strong>.
+            </div>
+          )}
+
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
+            {contada ? (
+              <Field label={`${unidad} que llegaron`}
+                     hint="Sin puntos ni comas de miles: «2500», no «2.500».">
+                <input value={f.received_units} style={{ ...inputEstilo, width: 140 }}
+                       inputMode="numeric"
+                       onChange={e => setF({ ...f, received_units: e.target.value })} />
+              </Field>
+            ) : (
+              <Field label="kilos que llegaron">
+                <input value={f.received_kg} style={{ ...inputEstilo, width: 140 }}
+                       inputMode="decimal"
+                       onChange={e => setF({ ...f, received_kg: e.target.value })} />
+              </Field>
+            )}
+
+            {/* LA DIFERENCIA, CALCULADA AL ESCRIBIR */}
+            {dif !== null && (
+              <div style={{ paddingBottom: 4 }}>
+                {dif === 0
+                  ? <Chip tone="ok">llegó completo</Chip>
+                  : dif > 0
+                    ? <Chip tone="danger" mono>
+                        faltan {dif} {contada ? unidad : "kg"}
+                      </Chip>
+                    : <Chip tone="warn" mono>
+                        sobran {Math.abs(dif)} {contada ? unidad : "kg"}
+                      </Chip>}
+              </div>
+            )}
+
+            {!contada && (
+              <Field label="tolerancia de merma %"
+                     hint="Si hay un porcentaje pactado. En blanco, no se aplica ninguna.">
+                <input value={f.tolerance_pct} style={{ ...inputEstilo, width: 110 }}
+                       inputMode="decimal"
+                       onChange={e => setF({ ...f, tolerance_pct: e.target.value })} />
+              </Field>
+            )}
+          </div>
+
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            <Field label="quién recibió" style={{ flex: 1, minWidth: 160 }}
+                   hint="Sin nombre y documento, el acta no prueba que alguien recibió.">
+              <input value={f.receiver_name} style={inputEstilo}
+                     onChange={e => setF({ ...f, receiver_name: e.target.value })} />
+            </Field>
+            <Field label="documento">
+              <input value={f.receiver_document} style={inputEstilo}
+                     onChange={e => setF({ ...f, receiver_document: e.target.value })} />
+            </Field>
+          </div>
+
+          <Field label="observaciones">
+            <input value={f.observations} style={inputEstilo}
+                   placeholder="Estado de la carga, sellos, novedades del viaje…"
+                   onChange={e => setF({ ...f, observations: e.target.value })} />
+          </Field>
+
+          <div>
+            <Btn variant="primary" disabled={obrando || !listo}
+                 onClick={() => correr(
+                   () => apiFetch("/receptions", { method: "POST", body: {
+                     dispatch_id: d.id, place: f.place,
+                     received_units: contada ? f.received_units : undefined,
+                     received_kg: contada ? undefined : (f.received_kg || undefined),
+                     tolerance_pct: f.tolerance_pct || undefined,
+                     receiver_name: f.receiver_name.trim() || undefined,
+                     receiver_document: f.receiver_document.trim() || undefined,
+                     observations: f.observations.trim() || undefined,
+                   } }),
+                   "Acta registrada.")}>
+              Registrar acta
+            </Btn>
+            {!listo && (
+              <span style={{ marginLeft: 10, fontSize: 12, opacity: .7 }}>
+                Falta el lugar y {contada ? "el conteo" : "el peso"}.
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── Un acta ya registrada ──────────────────────────────────────────────────
+
+function Registrada({ a, obrando, correr }) {
+  const [fotos, setFotos] = useState(false);
+  const contada = a.cargo_measure === "UNIDADES";
+  const unidad = a.cargo_unit_name || "unidades";
+  const dif = contada ? a.diferencia_unidades : a.diferencia_kg;
+
+  return (
+    <div style={{
+      border: `1px solid ${a.hay_diferencia ? "var(--warn)" : "var(--line)"}`,
+      borderRadius: 8, padding: "10px 12px",
+    }}>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 10,
+                    flexWrap: "wrap", alignItems: "flex-start" }}>
+        <div>
+          <div style={{ display: "flex", gap: 8, alignItems: "baseline",
+                        flexWrap: "wrap" }}>
+            <strong style={{ fontSize: 13.5 }}>{a.reception_code}</strong>
+            <Chip tone="info">{a.dispatch_code}</Chip>
+            <Chip tone="neutral">{ETIQUETA_LUGAR[a.place] || a.place}</Chip>
+            {a.hay_diferencia
+              ? <Chip tone={a.falta ? "danger" : "warn"} mono>
+                  {a.falta ? "faltan" : "sobran"} {Math.abs(dif)}{" "}
+                  {contada ? unidad : "kg"}
+                </Chip>
+              : <Chip tone="ok">completo</Chip>}
+            {a.corrected_at && <Chip tone="warn">corregida</Chip>}
+          </div>
+          <div style={{ marginTop: 4, fontSize: 11.5, color: "var(--muted)" }}>
+            recibido el {String(a.received_at).slice(0, 16)}
+            {" · despachado "}
+            {contada ? `${a.planned_units} ${unidad}` : `${a.planned_kg} kg`}
+            {" · recibido "}
+            {contada ? `${a.received_units} ${unidad}` : `${a.received_kg} kg`}
+            {a.receiver_name ? ` · recibe ${a.receiver_name}` : " · SIN quien recibe"}
+            {a.carrier_name ? ` · ${a.carrier_name}` : ""}
+          </div>
+          {a.issue_id && (
+            <div style={{ marginTop: 4, fontSize: 11.5 }}>
+              novedad <strong>#{a.issue_id}</strong> creada
+            </div>
+          )}
+          {a.corrected_at && (
+            <div style={{ marginTop: 4, fontSize: 11.5, color: "var(--muted)" }}>
+              corregida el {String(a.corrected_at).slice(0, 16)} ·{" "}
+              antes {contada ? a.previous_units : a.previous_kg} ·{" "}
+              {a.correction_reason}
+            </div>
+          )}
+        </div>
+
+        <div style={{ display: "flex", gap: 6, alignItems: "flex-start" }}>
+          {/* GOS-181 · Las fotos del descargue. El acta prueba qué llegó; las
+              fotos prueban en qué estado. Hasta hoy el endpoint existía y no
+              había forma de llamarlo desde ninguna pantalla. */}
+          <Btn onClick={() => setFotos(v => !v)}>
+            {fotos ? "Cerrar fotos" : "Fotos"}
+          </Btn>
+        {!a.corrected_at && (
+          // Una sola corrección. Una tercera cifra del mismo descargue no se
+          // puede defender ante nadie, así que el botón desaparece después.
+          <Correccion a={a} contada={contada} unidad={unidad}
+                      obrando={obrando} correr={correr} />
+        )}
+        </div>
+      </div>
+
+      {fotos && (
+        <div style={{ marginTop: 10 }}>
+          <Adjuntos prefijo="receptions" documentId={a.id} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// EL FORMULARIO DE CORRECCIÓN, PROPIO Y NO PRESTADO
+//
+// Mi primera versión usó `AccionConMotivo` con su prop `extra`, esperando que
+// `onConfirmar` devolviera el motivo Y el campo extra. No lo hace: `extra` solo
+// se DIBUJA, y `onConfirmar` recibe un argumento. Doblar un componente para que
+// haga algo que no hace es cómo se cuela un defecto que solo aparece al usarlo.
+//
+// Hacen falta dos datos a la vez —el conteo nuevo y el motivo— así que el
+// formulario es propio y pequeño.
+function Correccion({ a, contada, unidad, obrando, correr }) {
+  const [abierto, setAbierto] = useState(false);
+  const [cifra, setCifra] = useState("");
+  const [motivo, setMotivo] = useState("");
+
+  if (!abierto) {
+    return (
+      <Btn variant="danger" disabled={obrando} onClick={() => setAbierto(true)}>
+        Corregir conteo
+      </Btn>
+    );
+  }
+
+  const listo = cifra !== "" && motivo.trim().length >= 10;
+
+  return (
+    <div style={{ display: "grid", gap: 9, minWidth: 300 }}>
+      <Field label={`conteo correcto (${contada ? unidad : "kg"})`}>
+        <input value={cifra} style={inputEstilo} autoFocus
+               inputMode={contada ? "numeric" : "decimal"}
+               onChange={e => setCifra(e.target.value)} />
+      </Field>
+      <Field label="¿por qué cambia el conteo?"
+             hint="«Se recontó con el conductor presente y estaban los 680». Dos cifras distintas del mismo descargue sin explicación es lo que un transportador usaría para discutir el reclamo. Solo se puede corregir una vez.">
+        <input value={motivo} style={inputEstilo}
+               onChange={e => setMotivo(e.target.value)} />
+      </Field>
+      <div style={{ display: "flex", gap: 8 }}>
+        <Btn variant="danger" disabled={obrando || !listo}
+             onClick={() => correr(
+               () => apiFetch(`/receptions/${a.id}/corregir`, {
+                 method: "POST",
+                 body: { reason: motivo.trim(),
+                         received_units: contada ? cifra : undefined,
+                         received_kg: contada ? undefined : cifra },
+               }),
+               "Conteo corregido.").then(r => { if (r) setAbierto(false); })}>
+          Corregir
+        </Btn>
+        <Btn variant="ghost" disabled={obrando}
+             onClick={() => { setAbierto(false); setCifra(""); setMotivo(""); }}>
+          Cancelar
+        </Btn>
+      </div>
+    </div>
+  );
+}

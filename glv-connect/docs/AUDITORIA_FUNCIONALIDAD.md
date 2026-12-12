@@ -1,5 +1,16 @@
 # Auditoría de funcionalidad — 2026-12-07
 
+> **REVISIÓN DE ESTADO · 2026-12-12 (GOS-278).** Este documento daba **trece
+> defectos por abiertos** y **once estaban cerrados**. Verificados uno por uno
+> contra el código, no contra la memoria: es la quinta vez en esta sesión que un
+> documento está desactualizado, y siempre en la dirección peligrosa —reportando
+> como abierto algo que ya está cerrado—, que cuesta el tiempo de ir a mirar y
+> puede costar que alguien lo «arregle» de nuevo encima.
+>
+> De los trece: **once cerrados**, **dos parciales con lo que falta nombrado**
+> (8 y 9), y **uno cerrado en este mismo ciclo** (11), que resultó ser peor de
+> lo descrito.
+
 Alcance: que el sistema FUNCIONE cuando se usa de verdad, de punta a punta, con
 usuarios de distintos roles. No se auditó seguridad: eso está en
 `AUDITORIA_SEGURIDAD.md`. Lo que se buscó es lo que falla ENTRE módulos y CON
@@ -34,6 +45,9 @@ se quedan sin acceso.
 ## Defectos encontrados
 
 ### 1. El eje de permisos por CARGO no se resuelve en ninguna petición HTTP — BLOQUEANTE
+
+> **CERRADO antes de hoy (verificado 2026-12-12).** `services/permissionAccess.js` resuelve `position_functions` del usuario de la petición, y `sodEngine` lo usa para la segregación. El eje por cargo SÍ se resuelve en cada petición.
+
 
 - **Dónde:** `middleware/auth.js:22-29` (el `SELECT` del usuario) y
   `routes/auth.js:28-42` (`buildPayload`); consumidores
@@ -81,6 +95,9 @@ se quedan sin acceso.
 
 ### 3. Cuatro módulos con ruta HTTP no tienen por dónde crear su registro principal — BLOQUEANTE
 
+> **CERRADO antes de hoy (verificado 2026-12-12).** `routes/control-tower.js` tiene `POST /dispatches`, y las altas de los cuatro módulos pasan por `services/entityCreate.js`.
+
+
 - **Dónde:** `routes/control-tower.js` (no hay `POST /dispatches`, ni
   `POST /issues`, ni `POST /advances`), `routes/einvoicing.js` (no hay
   `POST /resolutions`), `routes/livestock.js` (no hay `POST /lots`),
@@ -123,6 +140,9 @@ se quedan sin acceso.
 
 ### 5. Reemplazar el conjunto de funciones de un usuario se rechaza por un conflicto que no va a existir — GRAVE
 
+> **CERRADO antes de hoy (verificado 2026-12-12).** La ruta usa `simulate({ replaceFunctionIds })`: REEMPLAZA el conjunto en vez de sumarlo, que era el defecto.
+
+
 - **Dónde:** `routes/access.js:335-372` (`PUT /access/users/:id/functions`) con
   `services/sodEngine.js:64-79` (`simulate`).
 - **Qué falla:** la ruta simula SUMANDO las funciones nuevas a las que el
@@ -143,6 +163,9 @@ se quedan sin acceso.
   decidir si se separan las dos preguntas.
 
 ### 6. La liberación del embarque de carne no mira quién cargó el certificado — GRAVE
+
+> **CERRADO antes de hoy (verificado 2026-12-12).** `services/meatExport.selfReleaseCheck` compara `created_by` de los certificados vigentes del lote: la liberación sí mira quién los cargó.
+
 
 - **Dónde:** `routes/meat-export.js`, `POST /meat-export/release`.
 - **Qué falla:** el comentario de la ruta dice «quien cargó el certificado no
@@ -178,6 +201,9 @@ se quedan sin acceso.
 
 ### 8. El umbral de APROBAR es 70 para todos los módulos, y los roles técnicos no llegan — GRAVE
 
+> **PARCIAL (verificado 2026-12-12).** El eje de NIVEL sigue concediendo APROBAR a partir de 70 para todos los módulos —`permissionAccess.js:136`— así que la queja original sigue siendo cierta de ese eje. Lo que cambió es que ya existe el eje de FUNCIONES por cargo, que concede APROBAR sin depender del nivel: un rol técnico puede aprobar lo suyo si alguien le configura la función. El umbral por módulo queda como decisión del dueño.
+
+
 - **Dónde:** `services/permissionAccess.js:37-47` (`fallbackPermissions`).
 - **Qué falla:** en modo de compatibilidad —que es el modo en que arranca el
   sistema— APROBAR y ANULAR se conceden desde el nivel 70 en TODOS los módulos
@@ -199,6 +225,9 @@ se quedan sin acceso.
 
 ### 9. Hay funciones cuyos permisos ninguna ruta exige: la segregación que declaran no existe — GRAVE
 
+> **PARCIAL, y lo que queda está NOMBRADO (verificado 2026-12-12).** Las funciones cuyo permiso ninguna ruta exige se redujeron a tres, y las tres están en `tests/omisiones-con-motivo.test.js` con su motivo: exportar la bitácora (**CERRADO en GOS-279**: la ruta ya estaba desde GOS-153 y lo que faltaba era el BOTÓN, que ahora existe en la pantalla de auditoría y exporta con el filtro aplicado), aprobar un precio de agro (no hay paso de aprobación: es la pregunta E6 del dueño) y la galería de imágenes (**CERRADA antes de hoy, verificado 2026-12-12**: `routes/images.js` ya aplica la decisión del dueño —el superusuario ve todas, el resto solo las que cargó— y la respuesta DICE por qué está vacía, con prueba en `tests/galeria-de-imagenes.test.js`).
+
+
 - **Dónde:** catálogo de `db/database.js` contra lo que exigen `routes/agro.js`
   y `routes/livestock.js`.
 - **Qué falla:** los nueve endpoints de `/agro` y los once de `/livestock`
@@ -219,6 +248,11 @@ se quedan sin acceso.
 
 ### 10. Se emiten facturas de venta con importe negativo — GRAVE
 
+**CERRADO en GOS-118, y el documento no lo decía (verificado 2026-12-11).**
+`services/einvoicing.js` rechaza precio y descuento negativos y la base de línea
+negativa, con el argumento de que no es una regla inventada: el propio sistema
+tiene `NOTA_CREDITO`, que es el documento con el que se corrige a la baja.
+
 - **Dónde:** `services/einvoicing.js`, `createDocument` y `computeTotals`.
 - **Qué falla:** nada valida el signo. Una FACTURA_VENTA con
   `unit_price: -50000` y cantidad 10 se crea con total negativo y se puede
@@ -235,6 +269,9 @@ se quedan sin acceso.
   por renglón o por total, y eso lo decide contabilidad.
 
 ### 11. Una fecha ilegible se compara como texto y hace parecer vencida una tarifa vigente — MENOR
+
+> **CERRADO en GOS-278.** Y era peor de lo descrito: la comparación de texto también estaba en el ALTA, así que «31/12/2026» —menor que «2026-01-01» como texto— pasaba la validación del rango y quedaba guardada; después, en el listado, salía marcada como VENCIDA y nadie podía cotizar con esa tarifa. Nada fallaba: la tarifa dejaba de servir. Ahora las dos fechas pasan por `fechaLocal.leerDia`, que exige el formato y rechaza un día que no existe —incluido el 31 de febrero, que `Date.parse` acomoda al 3 de marzo—. Prueba: `tests/vigencia-de-tarifa.test.js`.
+
 
 - **Dónde:** `services/portTariffs.js:117-121` (`settle`).
 - **Qué falla:** `refDate > tariff.valid_until` es una comparación de cadenas.
@@ -275,10 +312,37 @@ se quedan sin acceso.
   sin flete y sin puertos, con su entrada en la bitácora de auditoría. Después
   hay que explicar qué es. Fijado en `tests/func-limites.test.js`.
 - **Qué debería pasar:** exigir al menos buque, carga y tipo de flete.
-- **Estado:** anotado sin reparar: qué campos son obligatorios en un fletamento
-  es una decisión comercial.
+- **CERRADO (2026-12-11, GOS-245), con una diferencia frente a la
+  recomendación.** No exijo buque, carga y tipo de flete: qué campos son
+  obligatorios en un fletamento sigue siendo decisión comercial del dueño —hay
+  fletamentos que se abren con el recap y se completan después— y `freight_type`
+  hoy no alimenta ningún cálculo, así que exigirlo sería una regla mía
+  disfrazada de técnica. Queda preguntado (**P30**).
+  Lo que SÍ es técnica y no asume nada: un cuerpo que no trae NINGUNO de los
+  campos propios del fletamento devuelve 400 `FLETAMENTO_SIN_DATOS`, porque eso
+  no es un fletamento incompleto, es un consecutivo de la serie de la empresa
+  gastado para nada y una fila que después hay que explicar.
+  - **La clave se normaliza, y mi primera versión no lo hacía.** El cuerpo llega
+    DUPLICADO —`middleware/cuerpoFlexible.js` agrega el alias en la otra
+    convención de cada campo (GOS-121)—, así que un formulario con cuatro
+    campos prerrellenos llega con OCHO claves y las cuatro gemelas en camelCase
+    no estaban en la lista de «no cuenta». La guarda las contaba como dato y
+    dejaba pasar el formulario en blanco. Lo atrapó la prueba de la pantalla.
+  - La prueba que fijaba el defecto en `tests/func-limites.test.js` **se dio
+    vuelta**, con el motivo escrito dentro: afirmaba 201.
+- **Hallazgo colateral, el que más vale de este ciclo:** el alta tenía DOCE
+  campos numéricos sin validar. Medido por la API: `cargo_quantity: "1.500"` se
+  guardaba como **1.5** y `demurrage_rate_usd_day: "25.000"` como **25** —una
+  demora de 25.000 dólares/día por diez días son 250.000 dólares y el sistema
+  habría reclamado 250—; `"1,500"` y `"abc"` se guardaban como TEXTO en columnas
+  REAL por afinidad de SQLite. El `PATCH` de la misma ruta validaba sus dos
+  campos de dinero desde GOS-25: la regla estaba escrita una vez y aplicada en
+  un sitio.
 
 ### 14. Una nota crédito puede corregir por más de lo facturado — GRAVE
+
+> **CERRADO antes de hoy (verificado 2026-12-12).** `createDocument` suma las notas crédito vivas de la factura referida EN UNIDADES MENORES y rechaza con `CREDIT_NOTE_EXCEEDS_INVOICE` cuando el acumulado pasa del total. Prueba en `tests/einvoicing.test.js`. Lo que sigue siendo del dueño es si el tope debe ser el SALDO PENDIENTE en vez del total.
+
 
 - **Dónde:** `services/einvoicing.js`, `createDocument`, rama de
   NOTA_CREDITO / NOTA_DEBITO.
@@ -310,10 +374,29 @@ se quedan sin acceso.
 - **Qué debería pasar:** el despacho debería poder referenciar el tiquete de
   báscula y, cuando lo haga, el neto debería ser uno solo o la diferencia
   debería quedar registrada como novedad.
-- **Estado:** anotado sin reparar: exige decidir cuál de los dos pesos manda.
-  Lo que SÍ funciona bien y quedó cubierto: el neto no cambia con el orden del
-  pesaje, un bruto por debajo de la tara se rechaza y no se guarda, y el neto
-  fuera de la tolerancia de la orden de cargue queda marcado.
+- **Estado: CERRADO A MEDIAS (2026-12-09, GOS-114), y la mitad que falta es una
+  decisión del dueño, no ingeniería.**
+  - **Lo que se cerró:** los dos netos ya se cruzan. El vínculo YA EXISTÍA
+    —`ct_dispatches.visit_id` y `weight_tickets.visit_id` apuntan a la misma
+    visita del camión— así que no hizo falta una columna nueva; agregar
+    `weight_ticket_id` habría sido un segundo camino a la misma relación, que es
+    cómo se consigue que los dos se desincronicen.
+  - La diferencia se **dice** en tres sitios: la respuesta del pesaje, un evento
+    `DISCREPANCIA_BASCULA` en la bitácora del despacho, y el detalle del
+    despacho, que es donde alguien mira antes de liquidar.
+  - `null` no es «cuadra»: un despacho sin tiquete no trae cruce, en lugar de
+    decir que coincide. Es el mismo criterio del dictamen de integridad.
+  - Los tiquetes **ANULADOS** se excluyen: un tiquete anulado no es una
+    medición, es una medición retirada.
+  - **Lo que NO se hizo: bloquear.** Exige decidir cuál de los dos pesajes
+    manda, y eso cambia la operación: si manda la báscula, el despacho no puede
+    registrar otro número; si manda el despacho, el tiquete deja de ser la
+    medición de referencia. Está preguntado en `docs/PREGUNTAS_ABIERTAS.md`
+    (E4), con el valor por omisión funcionando.
+  - Lo que SÍ funcionaba bien y quedó cubierto desde antes: el neto no cambia
+    con el orden del pesaje, un bruto por debajo de la tara se rechaza y no se
+    guarda, y el neto fuera de la tolerancia de la orden de cargue queda
+    marcado.
 
 ### 16. Una liquidación portuaria en dos monedas guarda solo el total de una — GRAVE
 
@@ -334,7 +417,31 @@ se quedan sin acceso.
   a una moneda con una TRM es una decisión contable, y añadir columnas a
   `tariff_settlements` toca el histórico.
 
+
+- **CERRADO (2026-12-08, GOS-98).** Se guardan los totales por moneda, que era
+  la primera de las dos salidas: convertir habría exigido inventarme una tasa, y
+  rechazar la liquidación mixta habría trabado un caso que la respuesta 12 del
+  dueño describe como normal —«Colombia fletes pesos, marítimos dólares»—.
+  Van en una tabla hija, `tariff_settlement_totals`, y no en una columna JSON:
+  un total por moneda se consulta y se suma, y en JSON habría que parsearlo en
+  SQL. `total_amount` y `currency` se quedan como la cifra de cabecera que ya
+  usan la pantalla y los informes; lo que cambia es que ya no son lo único que
+  se guarda. El listado los devuelve y quien liquida recibe el aviso en el
+  momento, diciendo que el total de cabecera responde solo por su moneda.
+  Lo que queda abierto, y es de contabilidad: si una liquidación mixta se
+  factura en cada moneda o se convierte. El registro ya no pierde nada mientras
+  eso se decide.
+- **Hallazgo colateral sobre las detectoras, y vale para todo el repositorio:**
+  la de alcance heredado busca la prueba de que una consulta está acotada en una
+  ventana de veinticinco líneas. Al poner el INSERT nuevo con un comentario de
+  veintidós líneas, marcó DOS fugas: la nueva y la del INSERT vecino, que
+  llevaba meses acotado y al que mi comentario había empujado fuera de la
+  ventana. Junto a una consulta acotada, un comentario largo rompe la prueba de
+  que está acotada. Queda escrito en `db/schema/portTariffs.js`.
 ### 17. Las columnas `operation_id` que unen cada módulo con la operación no las escribe nadie — GRAVE
+
+> **CERRADO antes de hoy (verificado 2026-12-12).** `services/entityCreate.js` escribe `operation_id` en las altas de despacho y de lote.
+
 
 - **Dónde:** `db/schema/operationSpine.js:113-122` (los nueve `safeAlter`) y
   `routes/control-tower.js:26` (el filtro `?operation_id=`).
@@ -356,8 +463,35 @@ se quedan sin acceso.
 - **Estado:** anotado sin reparar. Escribirlo desde `/link` es tentador y de dos
   líneas, pero significa que una ruta de la columna vertebral empieza a
   actualizar tablas de otros ocho módulos, y eso hay que decidirlo.
+- **MEDIDO ADEMÁS (2026-12-08, GOS-81): nadie lo escribe Y NADIE LO LEE, y hay
+  cuatro altas que lo aceptan SIN COMPROBARLO.**
+
+  Buscando una clase de defecto —un hijo que apunta a un padre de otra empresa—
+  salió que `createDispatch`, `createLot`, `fxDeclarations.create` y
+  `serviceOrders.create` **sí aceptan `operation_id` del cuerpo** y lo guardan
+  tal cual, sin comprobar que esa operación sea de la empresa de quien crea.
+
+  Y el expediente —`dossier` en `services/operationSpine.js`— lee
+  `operation_stages`, `operation_evidence`, `operation_links` y `operation_log`,
+  pero **no lee `operation_id` de ninguna de las nueve tablas**. Así que hoy un
+  `operation_id` equivocado, o de otra empresa, no corrompe ninguna vista: está
+  inerte.
+
+  **Por eso no lo arreglé, y es una decisión deliberada:** comprobar una columna
+  que nadie lee es defender algo que no se usa, y el diseño de cómo se llena
+  —la pregunta de arriba— sigue abierto.
+
+  **PERO QUEDA DICHO PARA QUIEN CIERRE ESTE DEFECTO:** hay que comprobar el
+  alcance de `operation_id` EN EL MISMO COMMIT que empiece a escribirlo. Si no,
+  el vínculo nace con enlaces entre empresas desde el primer día, y entonces sí
+  corrompe el expediente. La forma correcta ya está escrita dos veces en
+  `services/entityCreate.js`: `createIssue` y `createAdvance` comprueban el
+  despacho con el filtro de empresa antes de colgarse de él.
 
 ### 18. El costeo de agro se calcula y se descarta — GRAVE
+
+> **CERRADO antes de hoy (verificado 2026-12-12).** El costeo se persiste: `entityCreate.js` inserta en `agro_costings`.
+
 
 - **Dónde:** `routes/agro.js`, `POST /agro/costing` contra
   `GET /agro/costings` y `GET /agro/costings/:id`.
@@ -381,6 +515,9 @@ se quedan sin acceso.
   precio y no sobre el costo.
 
 ### 19. Dos convenciones para el cuerpo de la petición conviven sin regla — MENOR
+
+> **CERRADO antes de hoy (verificado 2026-12-12).** `middleware/cuerpoFlexible.js` está montado globalmente en `server.js`: hay una sola regla para el cuerpo de la petición.
+
 
 - **Dónde:** `/operations-spine`, `/control-tower`, `/agro` y `/livestock`
   reciben camelCase; `/port-ops`, `/tariffs`, `/sst` y `/client-reports`
@@ -850,8 +987,16 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   recibe, se compara y se rechaza la discrepancia. Es el mismo principio que
   `POST /agro/costings` ya aplica bien: «se recalcula aquí en lugar de confiar
   en lo que mande el cliente».
-- **Estado:** anotado. Cambiarlo rompe a quien ya envía el total, así que hay
-  que decidir si se recalcula en silencio o se rechaza la diferencia.
+- **Estado: CERRADO.** El total de la línea lo calcula `services/money.js` con
+  `lineTotal`, en aritmética entera, y si el cliente manda otra cifra se
+  rechaza con 400 nombrando las dos —lo recibido y lo calculado— en vez de
+  sobrescribir en silencio. Una diferencia ahí es un defecto del cliente o un
+  intento de manipulación, y las dos merecen enterarse. El caso legítimo sigue
+  pasando: una línea que no manda total se calcula sola.
+- **Al día (2026-12-08):** este estado decía «anotado» mucho después de estar
+  cerrado, y lo encontré revisando la lista de pendientes del dueño. Un defecto
+  BLOQUEANTE que figura abierto y está arreglado hace perder la mañana a quien
+  lo vaya a atacar, y hace dudar del resto de la lista.
 - **Recomendación:** recalcular con `money.lineTotal` y rechazar con 400 si lo
   recibido no coincide, durante una transición anunciada.
 
@@ -868,11 +1013,16 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   `money.fromDecimal(trm, "COP")`, que resuelve la ambigüedad con la convención
   del peso. Y además merece un rango de plausibilidad: una tasa de cambio de
   3,9 pesos por dólar no existe.
-- **Estado:** anotado. La reparación del defecto 30 cubrió las nueve altas de
-  `entityCreate`, no este cálculo, y tocar el motor de costeo a mitad de una
-  auditoría de coherencia de importes no era prudente.
-- **Recomendación:** rechazar la cifra ambigua como en el defecto 30, y avisar
-  —no bloquear— cuando la TRM se salga de un rango configurable.
+- **Estado: CERRADO.** La TRM se lee con la convención del peso y hay rango de
+  verosimilitud (100 a 50.000), que **bloquea** en vez de avisar: un costeo mil
+  veces fuera de escala es coherente consigo mismo y nadie lo nota al revisarlo.
+- **Unificado (2026-12-07):** pasó a `money.parseRate`, el mismo lector del
+  defecto 45. Antes era `fromDecimal(trm, "COP")`, que desambigua bien pero
+  recorta a dos decimales. Para el peso contra el dólar da igual —así se
+  publica—, pero dos lectores del mismo concepto es cómo uno de los dos se
+  arregla solo. El rango se queda en `agribusiness`: vale para el peso contra el
+  dólar y no para cualquier par —una tasa euro/dólar de 1,08 lo incumpliría—, así
+  que es de quien conoce el par y no del lector.
 
 ### 48. El doble clic en «emitir factura» consume dos consecutivos de la DIAN — BLOQUEANTE
 
@@ -889,13 +1039,30 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
 - **Qué debería pasar:** antes de insertar, buscar un documento con la misma
   huella en estado BORRADOR; si existe, devolver su identificador. Es
   idempotencia, no deduplicación: la huella ya está calculada para esto.
-- **Estado:** anotado. Hay que decidir la ventana —¿el mismo día? ¿siempre?— y
-  qué pasa con dos facturas legítimamente iguales al mismo cliente el mismo
-  día, que existen.
-- **Recomendación:** idempotencia por huella mientras el documento esté en
-  BORRADOR, que es el estado en el que el duplicado no ha hecho daño todavía.
+- **Estado: CERRADO (2026-12-07).** La pregunta de la ventana no hubo que
+  contestarla: deduplicar por CONTENIDO era el camino equivocado —dos ventas
+  idénticas el mismo día son legítimas, y veintiséis pruebas lo delataron—. La
+  forma correcta es una clave que el cliente genera una vez por formulario
+  abierto y reenvía en cada intento: dos envíos del mismo formulario traen la
+  misma clave, dos ventas distintas traen claves distintas por idénticas que
+  sean sus cifras.
+- **Segunda pasada (2026-12-07):** la clave se escribía en un UPDATE posterior
+  a la transacción, dejando una ventana entre el SELECT y el guardado. Dos
+  peticiones simultáneas insertaban las dos y la segunda reventaba AL PONER LA
+  CLAVE, con su documento ya confirmado: borrador duplicado más error 500. No
+  era alcanzable —un proceso, better-sqlite3 síncrono— y se vuelve alcanzable
+  con PostgreSQL. La clave ahora viaja en el INSERT y el choque devuelve el
+  documento del primer envío.
 
 ### 32. El peso neto puede superar al bruto en un documento comercial — GRAVE
+
+**CERRADO antes de hoy, y el documento no lo decía (verificado 2026-12-11).**
+`routes/finance.js` compara los dos pesos con el motivo escrito al lado, y
+permite que sean IGUALES a propósito —carga a granel sin envase, donde la tara
+es cero—. Se anota porque un defecto cerrado que el informe sigue dando por
+abierto cuesta el tiempo de ir a mirar, y la próxima vez puede costar que
+alguien lo «arregle» de nuevo encima. Es la segunda vez en este documento: el
+defecto 43 ya tenía su propia nota igual.
 
 - **Dónde:** `routes/finance.js`, `validateLines`.
 - **Qué falla:** `gross_weight_kg` y `net_weight_kg` se guardan como texto sin
@@ -914,12 +1081,24 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   `within_deadline` sale **siempre** verdadero y la novedad sale reclamable.
   Un reclamo presentado fuera de plazo con un papel que dice que estaba en
   plazo es peor que no presentarlo.
-- **Recomendación:** bloquear cuando `detected_at` sea anterior a
-  `delivered_at` para los tipos de novedad que solo se detectan en la entrega,
-  y avisar en el resto —un robo en tránsito sí se detecta antes de entregar—.
-  Quién va en cada grupo es decisión de la operación.
+- **Estado: CERRADO (2026-12-07) SIN DECIDIR LA REGLA DE NEGOCIO.** La lista de
+  «qué tipos de novedad solo se detectan en la entrega» es decisión de la
+  operación y no se inventó.
+- **Lo que se arregló es dejar de MENTIR.** Con `detected_at` anterior a
+  `delivered_at`, `within_deadline` queda en `null` —no se puede evaluar— en
+  lugar de `true`, y `claimable` sale `false`. Confundir «no sé» con «sí» es lo
+  que hacía que el reclamo saliera reclamable con un papel que decía que estaba
+  en plazo.
+- El aviso nombra el caso legítimo —un robo en tránsito sí se detecta antes de
+  entregar— y dice qué revisar: si de verdad se detectó antes, la fecha de
+  entrega es la que hay que corregir.
+- **Recomendación pendiente:** bloquear por tipo de novedad. Queda en
+  `docs/COLA_DE_TRABAJO.md`.
 
 ### 37. Una cantidad tres órdenes de magnitud fuera de lo normal no produce ningún aviso — GRAVE
+
+> **CERRADO antes de hoy (verificado 2026-12-12).** Existe `services/magnitud.js` y lo usan el costeo de agro y la columna vertebral de operaciones.
+
 
 - **Dónde:** `routes/agro.js` (`POST /costings`), `services/operationSpine.js`
   (`open`), `services/entityCreate.js` (todas las altas).
@@ -938,9 +1117,12 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
 - **Dónde:** `services/operationSpine.js`, `open`.
 - **Qué falla:** `open` no mira `quantity`: `quantity ?? null`. Una cantidad
   negativa no tiene lectura legítima en ninguna unidad. **Debe BLOQUEARSE.**
-- **Estado:** anotado y no reparado solo porque `open` es la puerta de la
-  columna vertebral y la primera pasada la recorrió cuatro veces de punta a
-  punta; añadir una validación ahí merece su propia revisión. Es de una línea.
+- **Estado: CERRADO.** `open` rechaza `QUANTITY_NOT_POSITIVE` y, de paso,
+  `QUANTITY_NOT_A_NUMBER`: una cantidad ilegible tampoco tenía queja. Cero
+  también se rechaza —una operación de cero toneladas no es una operación, es
+  un borrador que va a gastar un consecutivo y a aparecer en los tableros como
+  carga real—. Y la cantidad AUSENTE se conserva: una operación se puede abrir
+  antes de saber el tonelaje definitivo.
 
 ### 39. El peso total del lote puede contradecir al promedio por cabeza — GRAVE
 
@@ -952,6 +1134,13 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
 - **Recomendación:** avisar cuando el total declarado se aparte más de un
   margen del que sale de cabezas × promedio. No bloquear: los pesos reales de
   un lote no son el promedio exacto.
+- **Estado: CERRADO.** Si llegan los dos tienen que concordar, con tolerancia
+  del uno por ciento —el promedio por cabeza viene redondeado de la balanza, así
+  que un total pesado de verdad nunca cuadra al gramo—; si llega uno, se deriva
+  el otro. No se elige cuál manda, a propósito: un lote se pesa en bruto en la
+  balanza del camión o se estima por cabeza, según dónde se cargue, y declarar
+  ganador a uno de los dos sería inventar la regla. El peso declarado va al
+  certificado zoosanitario, al manifiesto y al cálculo de bodega del buque.
 
 ### 40. Un margen del 150 % vende AL COSTO, en silencio — GRAVE
 
@@ -961,7 +1150,17 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   como precio de venta y guarda el 150 en `margin_pct` como si se hubiera
   aplicado. Quien quería 15 % y escribió 150 cotiza sin un peso de utilidad y
   la respuesta parece correcta.
-- **Estado:** anotado, y aquí hay un conflicto que conviene saber: la primera
+- **Estado: CERRADO**, y se cerró junto con el 41, que era el mismo defecto en
+  la merma: las dos fórmulas dividen por `(100 − p)` y las dos devolvían el
+  valor sin tocar fuera de rango, guardando el porcentaje como si se hubiera
+  aplicado. El rango NO se cambió —sigue siendo `0 ≤ p < 100`— porque es
+  correcto: la fórmula es margen sobre PRECIO, así que 100 o más es
+  aritméticamente imposible y rechazarlo no inventa ninguna regla de negocio.
+  Lo que cambió es el camino de salida: `PORCENTAJE_FUERA_DE_RANGO` en vez de
+  seguir en silencio. Y de paso cayó un tercer caso que nadie había nombrado:
+  `Number(x) || 0` convertía «quince por ciento» escrito en letras en un 0 %,
+  que ahora es `PORCENTAJE_ILEGIBLE`.
+- **El conflicto que esto tenía, resuelto:** la primera
   pasada dejó fijada una prueba —`func-limites`, «un margen del cien por ciento
   no produce un precio infinito»— que exige `200` y un precio finito para
   `marginPct: 100`. Rechazar el margen imposible la rompe. Hay que decidir las
@@ -971,6 +1170,9 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   peor que un error.
 
 ### 43. El porcentaje de anticipo no tiene que cuadrar con el valor — GRAVE
+
+> **CERRADO antes de hoy (verificado 2026-12-12).** `entityCreate.js` calcula el porcentaje desde el anticipo y el flete, lo compara con el enviado con tolerancia de 0,01 puntos y rechaza con `PORCENTAJE_NO_CONCUERDA` nombrando los dos números.
+
 
 - **Dónde:** `services/entityCreate.js`, `createAdvance`.
 - **Qué falla:** `advance_pct` y `advance_value` dicen lo mismo de dos formas y
@@ -994,8 +1196,24 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   convención del dólar. O se lee con la misma convención que el precio, o se
   rechaza la cifra ambigua como en el defecto 30, que es lo coherente: una
   cantidad no tiene moneda con la que resolver la ambigüedad.
-- **Estado:** anotado porque toca `services/money.js`, que es el módulo del que
-  depende toda la aritmética de la primera pasada.
+- **Estado: CERRADO (2026-12-07), en dos mitades.**
+- **Primera mitad:** `lineTotal` lee la cantidad con la misma convención que el
+  precio. No pierde nada —«1.500» da 1500 porque el punto con tres dígitos
+  detrás agrupa miles, y «1.5» sigue dando 1,5 porque con un dígito detrás no
+  agrupa—, pero **no cierra el defecto por sí sola.**
+- **Segunda mitad, y no era obvia:** la cantidad ambigua se **rechaza** en
+  `computeTotals`. La razón la dio el dueño: «trabajamos en pesos pero vendemos
+  en dólares». La moneda del documento NO es la convención de quien teclea. Un
+  funcionario colombiano llena una factura en dólares y escribe «1.500»
+  toneladas queriendo decir mil quinientas; con la convención del dólar eso es
+  1,5, la factura sale por la milésima parte **y cuadra consigo misma**.
+- **El precio sigue admitiendo el formato local, y esa asimetría ahora es
+  deliberada.** Es la distinción que trazó la auditoría: el precio es dinero y
+  tiene moneda con la que resolver la ambigüedad; la cantidad no tiene ninguna.
+  Rechazar el precio también habría sido coherente y peor: obligaría a reescribir
+  cifras que el sistema sabe leer bien.
+- Es la misma regla que ya rige en las nueve altas de `entityCreate` y en los dos
+  servicios de pesaje (defecto 47). Cuarto sitio, un solo `utils/cifras.js`.
 
 ### 45. La tasa de cambio del documento no se valida como número — GRAVE
 
@@ -1004,8 +1222,19 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   tal cual en la columna, y la conversión a pesos que se haga después con ese
   valor da NaN o cero según quién la haga. Es el último importe de la emisión
   que no pasa por el motor de dinero.
-- **Recomendación:** leerlo con `money.fromDecimal` igual que la retención, que
-  es exactamente la misma reparación del defecto 60.
+- **Estado: CERRADO (2026-12-07).** Se lee con `money.parseRate`, un lector
+  nuevo para tasas.
+- **La recomendación era correcta a medias, y la otra mitad importa.** La
+  convención del peso resuelve el único caso ambiguo —«3.900» son tres mil
+  novecientos en pesos y tres con nueve en dólares— y eso es exactamente lo que
+  hacía falta. Pero `fromDecimal` **redondea al exponente de la moneda**, porque
+  un importe se liquida y no se puede facturar medio centavo. Una tasa no se
+  liquida: se multiplica. Leída como importe en pesos queda en dos decimales, y
+  una tasa de 0,000234 —el peso contra una moneda fuerte— quedaría en CERO.
+- `parseRate` usa la convención para desambiguar y la escala de tasas (seis
+  decimales) para no perder precisión. Son dos cosas distintas que `fromDecimal`
+  junta porque para un importe coinciden. Es el mismo error que costó un precio
+  de venta en cero al sumar costos unitarios con `sum` (ver `services/money.js`).
 
 ### 47. El pesaje sigue leyendo «2.500» como 2,5 — GRAVE
 
@@ -1016,8 +1245,27 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   tara de 2,5 kg para una tractomula no es creíble y nada la detiene, porque la
   única comprobación es que el bruto supere a la tara —que con 2,5 se cumple de
   sobra—. El neto sale 33 997,5 kg y el tiquete queda firmado.
-- **Recomendación:** mover `numeroAmbiguo()` a un sitio compartido y usarlo en
-  los dos servicios de pesaje. Es la misma reparación, en dos sitios más.
+- **Estado: CERRADO (2026-12-07).** `numeroAmbiguo` se mudó a `utils/cifras.js`
+  —junto con un `leerCifra` que devuelve el error en lugar de lanzarlo— y lo usan
+  los tres sitios: `entityCreate`, `controlTower.recordWeights` y
+  `portOperations.openTicket/closeTicket`. Era exactamente la recomendación.
+- **El puerto era PEOR de lo descrito.** `openTicket` leía con
+  `!(weightKg > 0)`, y `"2.500" > 0` es verdadero porque JavaScript lo convierte
+  a 2,5: la cifra pasaba la guarda y la columna REAL la guardaba como 2,5.
+- **Y el sitio real estaba en la RUTA, no en el servicio.**
+  `routes/portOps.js` hacía `weightKg: Number(b.weight_kg)` antes de llamar, así
+  que la guarda de cifra ambigua nunca llegaba a ver el texto: la ruta ya había
+  adivinado por ella. Se quitó la conversión; quien lee la cifra es
+  `utils/cifras.js`, una sola vez.
+- **Segunda red: mínimo creíble.** «Mayor que cero» no alcanza para un peso.
+  `recordWeights` exige 500 kg —ningún vehículo de carga pesa menos vacío— y el
+  tiquete de puerto 30 kg, **más bajo a propósito**: una báscula de puerto pesa
+  camiones y también sacos y lotes sueltos, así que copiarle el mínimo a la torre
+  habría trabado el pesaje de un lote de cien kilos, que es trabajo normal.
+- **Y la ruta reenvía el detalle.** `bad(res, r.error)` devolvía
+  `INVALID_WEIGHT` pelado, que deja a quien capturó «2.500» sin saber cómo
+  escribirlo —y vuelve a escribir lo mismo—. Un rechazo correcto con un mensaje
+  inútil es medio arreglo.
 
 ### 49. Volver atrás y reenviar abre dos expedientes completos — GRAVE
 
@@ -1027,10 +1275,14 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   segunda se queda abierta para siempre en el panorama, bloqueada por evidencia
   que nadie va a aportar a un expediente que no sabe que existe. Y suma en todo
   informe que cuente operaciones abiertas.
-- **Recomendación:** avisar —no bloquear— cuando ya exista una operación
-  ABIERTA del mismo cliente, producto y cantidad abierta hoy. Que dos
-  operaciones iguales del mismo cliente el mismo día existan es posible; que se
-  abran sin que nadie lo mencione, no debería.
+- **Estado: CERRADO (2026-12-07).** Avisa y no bloquea, como recomendaba: la
+  respuesta trae `posible_duplicado` con el código de la otra operación y un
+  aviso que explica qué cuesta —un expediente abierto que nadie va a atender se
+  queda trabado en el panorama y suma en todo informe de operaciones en curso—.
+- **Por qué aviso y no clave de idempotencia, que es lo que se hizo en la
+  factura:** en la factura el duplicado cuesta un consecutivo de la DIAN, que
+  solo se devuelve con nota crédito, así que ahí hay que IMPEDIRLO. Acá cuesta un
+  expediente que se puede cerrar, y el daño es que nadie se dé cuenta.
 
 ### 51. El mismo NIT en dos clientes distintos — GRAVE
 
@@ -1048,6 +1300,37 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   pantalla, búsqueda por NIT antes de dejar crear. Antes de ponerlo hay que
   limpiar los duplicados que ya existan, y de ahí que se anote en lugar de
   repararse.
+- **CERRADO (2026-12-08, GOS-63), con una diferencia técnica frente a la
+  recomendación.** El índice único sobre `tax_id` NO habría servido, y por la
+  misma razón por la que el defecto existe: el mismo dato se escribe de formas
+  distintas. `890480181-1`, `890.480.181-1`, `8904801811` y `890480181 - 1` son
+  el mismo contribuyente, y un índice sobre el texto las deja pasar todas. La
+  comparación va sobre una forma canónica —solo los dígitos— en una columna
+  aparte, `tax_id_norm`, y el texto tecleado se conserva porque es lo que
+  aparece en los documentos.
+  - El índice es **parcial**: solo donde hay NIT y el registro no está marcado
+    como `DUPLICATE`. Un comprador del exterior puede no tener identificador
+    tributario, y dos nulos no son un duplicado; un registro ya resuelto a
+    favor de otro tiene que liberar su NIT para el canónico.
+  - **El arranque no se puede tumbar**, que era el motivo de anotarlo en vez de
+    repararlo. La creación del índice va en un `try`: si la base trae
+    duplicados, el índice no se crea, el sistema arranca igual y el aviso nombra
+    los NITs y los ids. La validación de aplicación funciona de todos modos y no
+    depende del índice. `GET /clients/nit-duplicados` los lista para resolverlos
+    con la acción `DUPLICATE` que este módulo ya tenía.
+  - **También al editar**, que era la puerta de atrás: se crea el cliente sin
+    NIT —el alta lo permite— y después se le pone el NIT de otro.
+  - **El dígito de verificación** se calcula y **avisa, no bloquea**. El
+    algoritmo se comprobó contra el ejemplo publicado de la DIAN y cinco NITs de
+    entidades públicas. No bloquea porque el sistema registra compradores del
+    exterior, cuyo identificador no es un NIT: bloquear dejaría sin poder
+    registrar a un comprador de Medio Oriente, que es el negocio que esto hace.
+  - **Hallazgo colateral:** declaré `GET /clients/nit-duplicados` después de
+    `GET /clients/:id` y Express la resolvió como «el cliente cuyo id es
+    nit-duplicados»: la ruta existía, estaba probada y era **inalcanzable**. Lo
+    vi porque su prueba falló con 404. Es una clase entera —las rutas de dos
+    segmentos se salvan por casualidad y las de uno mueren— y queda
+    `tests/rutas-tapadas.test.js` barriendo todos los archivos de rutas.
 
 ### 52. El último que guarda gana, sin versión y sin auditoría — GRAVE
 
@@ -1064,8 +1347,22 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   el pesaje del tiquete y la anulación resuelven la concurrencia **por estado**:
   el segundo encuentra `ALREADY_CLOSED`, `TICKET_NOT_OPEN`, `ALREADY_ANNULLED`.
   Eso es robusto y no necesita versiones.
-- **Recomendación:** lo primero y barato, auditar el `PUT`. Lo segundo,
-  `updated_at` como versión optimista y 409 si no coincide.
+- **Estado: CERRADO (2026-12-07), las dos mitades que recomendaba.**
+- **La bitácora:** `PUT /clients/:id` escribe `CLIENT_UPDATED` con quién, cuándo
+  y qué campos cambiaron. Solo si algo cambió de verdad: una línea por cada
+  guardado inútil convierte la bitácora en ruido y entonces nadie la lee.
+- **La privacidad, que obligó a una decisión:** `audit_log` no está cifrada, y
+  nombre, correo, teléfono, dirección y NIT sí se cifran en `clients`. Volcar los
+  valores a la bitácora crearía una SEGUNDA COPIA EN CLARO de exactamente lo que
+  se cifró, y el cifrado dejaría de servir. De los campos personales se registra
+  qué cambió y no a qué; de los demás —país, idioma, activo, tipo— sí se guarda
+  el valor, porque reconstruir «le cambiaron el país» no expone a nadie. La
+  reconstrucción completa de un dato personal pisado no es posible, y es el
+  precio correcto.
+- **La versión optimista:** `updated_at` (columna nueva). Quien edita manda
+  `expected_updated_at`; si no coincide, 409 con los campos en conflicto y no se
+  pisa nada. Es **opcional** a propósito: exigirla rompería a todo formulario que
+  hoy no la manda. Cuando el frontend la envíe, la protección se activa sola.
 
 ### 53. Se añade evidencia a una operación CERRADA, y sin rastro — GRAVE
 
@@ -1076,6 +1373,19 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   El expediente cerrado cambia de contenido y la bitácora sigue diciendo que el
   último movimiento fue el cierre. Lo mismo con `link`: se vincula una factura
   nueva a una operación cerrada (defecto 54, MENOR).
+- **Estado: CERRADO A MEDIAS, A PROPÓSITO (2026-12-07).** De las dos salidas se
+  tomó la segunda: la evidencia posterior al cierre se registra y queda marcada
+  con su propia clase de evento, `EVIDENCIA_TRAS_CIERRE`, y quien la aporta
+  recibe el aviso. **Bloquear no se decidió**: detendría un caso legítimo que hoy
+  funciona —el certificado que llega al día siguiente— y el margen ya liquidado
+  es asunto del negocio. Queda en `docs/COLA_DE_TRABAJO.md`.
+- **Hallazgo colateral, y mayor:** al leer el estado de la operación el detector
+  de fugas marcó la consulta nueva sin filtro de organización. Yendo a ponerle el
+  filtro se vio que **`provideEvidence` no comprobaba el alcance en ningún
+  momento**: con el número de una operación ajena se le podía aportar evidencia y
+  desbloquear su avance. `link`, treinta líneas más abajo y menos grave, sí lo
+  comprobaba. Cerrado, con la comprobación ANTES de buscar la evidencia para que
+  las respuestas no cuenten qué etapas tiene una operación ajena.
 - **Qué debería pasar:** o se bloquea —el cierre es el cierre— o se permite
   dejando línea en la bitácora del expediente con quién y cuándo. Lo que no
   puede es cambiar en silencio: el margen de esa operación ya se liquidó contra
@@ -1083,6 +1393,24 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
 - **Recomendación:** permitirlo con línea de bitácora y marca de «aportado
   después del cierre». Bloquear sin más obliga a reabrir el expediente para
   archivar un papel que llegó tarde, y eso lleva a no archivarlo.
+- **CERRADO DEL TODO (2026-12-08, GOS-97), y mi recomendación de arriba quedó
+  derogada.** El dueño, respuesta 16: «no debe permitirse agregar información o
+  borrar después de cerrado; solo un superusuario podrá hacerlo». Aportar
+  evidencia o vincular una pieza a un expediente CERRADO devuelve 409
+  `EXPEDIENTE_CERRADO`, y no escribe ni la fila ni una línea de bitácora: un
+  intento rechazado no es un hecho del expediente. Un superusuario sí puede, y
+  entonces la marca sigue intacta —`EVIDENCIA_TRAS_CIERRE`,
+  `VINCULO_TRAS_CIERRE`— con su nombre en el detalle.
+  Su salida es mejor que mi recomendación por una razón concreta: mi objeción
+  era que bloquear pierde el papel tardío, y con la puerta del superusuario el
+  papel no se pierde. La diferencia no es si se archiva, es **quién responde**
+  de haberlo archivado después del cierre.
+  El rol se lee de la base y no se recibe por parámetro, al contrario que en
+  `cashDocuments` o `meatExport`: ésta es la única llave que abre un expediente
+  cerrado, y una llave que se abre pasando el texto "SUPER_ADMIN" la puede
+  abrir cualquier llamador interno sin pasar por ninguna autenticación. Se
+  exige además `active = 1`, con prueba: un superusuario dado de baja no es la
+  llave de todos los expedientes cerrados del sistema.
 
 ### 55. La huella del documento no se recalcula ni hay forma de verificarla — GRAVE
 
@@ -1092,9 +1420,20 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   —por SQL, por una corrección manual, por un endpoint futuro— la huella sigue
   siendo la del contenido viejo y **ningún endpoint la compara con el
   contenido**, así que el mecanismo de integridad no detecta nada.
-- **Recomendación:** que `GET /einvoicing/:id` devuelva si la huella cuadra con
-  el contenido. Es la diferencia entre tener integridad y tener un campo que se
-  llama así.
+- **Estado: CERRADO (2026-12-07), y era PEOR de lo descrito.** Al escribir la
+  comparación salió que la huella **no era reproducible**: se resumían las
+  líneas CALCULADAS al crear, y verificar exige resumir las filas GUARDADAS, que
+  traen además `id` y `document_id`. Un documento intacto daba «alterado». Lo
+  encontró la primera prueba escrita —la del documento sin tocar—, no la del
+  documento alterado.
+- **Lo que se hizo:** la huella resume una proyección canónica —campos fijos, en
+  orden fijo, números normalizados, líneas ordenadas por secuencia— que da lo
+  mismo si vienen del cálculo o de la base. `GET /einvoicing/:id` devuelve
+  `integridad` en cada consulta, con cuatro estados: CUADRA, ALTERADO,
+  SIN_HUELLA (no hay nada que comparar) y NO_VERIFICABLE (huella de la versión
+  anterior). Los dos últimos devuelven `cuadra: null` y no `false`: confundir
+  «no sé» con «está mal» acusaría a documentos que nadie tocó, y un mecanismo
+  de integridad que acusa en falso se desactiva en una semana.
 
 ### 56. Un permiso de trabajo CERRADO se puede anular después — GRAVE
 
@@ -1106,8 +1445,15 @@ mismo: un campo `warnings` en la respuesta y una pantalla que lo muestre.
   investigación de accidente.
 - **Lo que SÍ está bien:** el motivo es obligatorio, queda guardado y la acción
   entra en la bitácora de auditoría (ahora que la bitácora escribe, defecto 28).
-- **Recomendación:** bloquear la anulación de un permiso cerrado. Si se cerró
-  por error, el camino es una corrección anotada, no borrar el hecho.
+- **Estado: CERRADO (2026-12-07).** `POST /permits/:id/cancel` devuelve 409
+  PERMISO_CERRADO y el permiso conserva estado CERRADO y su `closed_at`. Un
+  permiso ya anulado devuelve 409 YA_ANULADO y no sobreescribe el motivo
+  original. El caso legítimo —anular un permiso ABIERTO cuyo trabajo no se
+  hizo— sigue funcionando, con motivo obligatorio.
+- **Nota sobre el código de estado:** la auditoría esperaba 400. Es 409: el
+  documento existe y la petición es válida; lo que impide la acción es el estado
+  en que está, que es lo que significa un conflicto y no una petición mal
+  formada.
 
 ### 35. Un hallazgo se abre con la fecha de cierre ya vencida — MENOR
 
@@ -1116,6 +1462,12 @@ hallazgo nace ABIERTO y ya incumplido, contaminando todo indicador de
 cumplimiento del plan de acción. **Debe AVISARSE:** una fecha pasada puede ser
 legítima al cargar un hallazgo viejo.
 
+**CERRADO (2026-12-07).** Avisa y no bloquea, como recomendaba. Bloquear
+obligaría a inventar una fecha falsa al digitalizar una auditoría vieja, que es
+peor que el defecto. El aviso nombra ese caso para que no se lea como un error
+del sistema. La fecha se compara contra el día de la OPERACIÓN y no contra
+`new Date()`: el servidor corre en UTC y la operación en UTC−5.
+
 ### 36. Una factura se emite con fecha futura sin aviso — MENOR
 
 `services/einvoicing.js`: `issueDate: "2031-01-01"` se guarda. La DIAN lo
@@ -1123,11 +1475,30 @@ rechaza, pero el consecutivo ya se consumió. **Debe AVISARSE** —hay facturaci
 con fecha del último día del mes emitida el día anterior— y bloquearse más allá
 de un margen de días.
 
+**CERRADO (2026-12-07).** Avisa cerca y bloquea lejos. El margen es
+`FE_DIAS_FUTURO_MAX`, con **uno** por omisión: es el único adelanto que esta
+auditoría documenta como real. Un año no es un adelanto, es un dedo, y numerarlo
+cuesta un consecutivo que solo se devuelve con nota crédito. El número es
+decisión del negocio y está preguntado en `docs/COLA_DE_TRABAJO.md`.
+
 ### 41. Una merma del 120 % no cuesta nada, en silencio — MENOR
 
 `services/agribusiness.js`: `loss > 0 && loss < 100` deja el costo de merma en
 cero fuera de ese rango. No produce un infinito, que es lo que la primera pasada
 comprobó y está bien; lo que falta es decir que la cifra no se aplicó.
+
+**CERRADO antes de hoy, junto con el defecto 40, y el informe no lo decía.** Lo
+descubrí yendo a repararlo (2026-12-08). Un porcentaje fuera de 0 a 99,99 se
+rechaza con `PORCENTAJE_FUERA_DE_RANGO` y uno ilegible con
+`PORCENTAJE_ILEGIBLE`, así que ya no hay forma de guardar un 120 % como si se
+hubiera aplicado. El rango no se cambió —las dos fórmulas dividen por
+(100 − p)—: lo que se cambió fue el camino de salida, que devolvía el valor sin
+aplicar nada.
+
+Se anota porque es el segundo defecto que encuentro cerrado y marcado como
+abierto en el mismo día (el otro es el 43). Un informe que da por abiertos
+defectos ya cerrados cuesta el tiempo de ir a mirar, y la próxima vez puede
+costar que alguien «arregle» encima de lo que ya funciona.
 
 ### 42. Un anticipo del 100 % del flete pasa sin aviso — MENOR
 
@@ -1135,11 +1506,52 @@ comprobó y está bien; lo que falta es decir que la cifra no se aplicó.
 impagable como norma, porque si se anticipa todo no queda saldo contra el que
 descontar una novedad de entrega. **Debe AVISARSE.**
 
+**CERRADO (2026-12-08, GOS-99).** Avisa y no bloquea, como pedía: la auditoría
+dice «excepcional», no «prohibido», y bloquear frenaría un camión por una regla
+que nadie fijó. El aviso dice QUÉ CUESTA —«no queda saldo contra el que
+descontar una novedad: ni faltantes, ni averías, ni demoras»— y no solo que es
+el 100 %, que es un dato que quien lo capturó ya sabe.
+
+**Salta en el cero exacto y no en un umbral.** El daño también lo tiene un
+anticipo del 99 %, y avisar desde el 90 o el 95 sería más útil. Pero cuánto
+saldo hace falta depende de cuánto vale una novedad típica, que es un dato del
+negocio: preguntado en `docs/PREGUNTAS_ABIERTAS.md`, número 27. Lo que sí es un
+hecho y no un juicio es que con el 100 % el saldo es CERO.
+
+**Defecto de paso, encontrado por una prueba:** colgué el saldo del «hay algún
+aviso», así que salía también cuando el único aviso era el del concepto, que no
+tiene nada que ver con el saldo. Un dato que aparece junto a un aviso que no lo
+explica es ruido. Ahora acompaña solo a su propio aviso.
+
+### 43. El porcentaje de anticipo no cuadra con el valor — ESTABA CERRADO Y NO DECÍA
+
+**CERRADO antes de hoy, y el documento no lo decía.** Lo descubrí yendo a
+repararlo: `createAdvance` ya RECONCILIA el porcentaje con el valor —si llegan
+los dos tienen que concordar con una centésima de punto de tolerancia, y si
+llega uno solo se deriva el otro—, con el cálculo en enteros para que
+333.333/1.000.000 no falle por representación.
+
+Se anota acá porque un defecto cerrado que el informe sigue dando por abierto
+cuesta el tiempo de ir a mirar, y la próxima vez puede costar que alguien lo
+«arregle» de nuevo encima.
+
 ### 50. El mismo despacho se crea dos veces con la misma placa el mismo día — MENOR
 
 `routes/control-tower.js`: los dos despachos se reportan al RNDC y uno de los
 dos es un manifiesto que no existe. **Debe AVISARSE:** la misma placa puede
-hacer dos viajes el mismo día. Lo que SÍ se defiende, y quedó fijado: un
+hacer dos viajes el mismo día.
+
+**CERRADO (2026-12-07).** Avisa con el código del despacho anterior. Solo mira
+despachos VIVOS: si el primer viaje ya está cerrado, el segundo no es un
+duplicado, es el segundo viaje, y avisar ahí llenaría la pantalla en toda ruta de
+dos vueltas.
+
+**Hallazgo colateral:** la primera versión de la consulta buscaba la placa en
+TODAS las organizaciones —`ct_dispatches` no tiene columna de organización—, así
+que una empresa habría recibido el código de despacho de otra que usa el mismo
+camión. Lo atrapó el detector de fugas. Ahora se acota por la organización de
+quien crea, lo que además hace el aviso más exacto: un formulario enviado dos
+veces lo envía la misma persona. Lo que SÍ se defiende, y quedó fijado: un
 `dispatch_code` pegado del portapapeles que ya existe se rechaza con
 `CODIGO_EN_USO`, así que nadie sobreescribe un despacho ajeno —aunque el alta
 aceptando el código del cuerpo contradice su propia regla de que el consecutivo
@@ -1150,6 +1562,12 @@ lo genera el sistema—.
 Lo mismo que el defecto 53, en `link`. Se anota aparte porque la decisión puede
 ser distinta: vincular no cambia las cifras del expediente.
 
+**CERRADO (2026-12-07).** Se registra con `VINCULO_TRAS_CIERRE` y el aviso vuelve
+a quien vincula. Bloquear acá sería aún menos defendible que en la evidencia: la
+factura de un servicio que llegó tarde pertenece a la operación aunque esté
+cerrada, y no vincularla pierde el dato. Vincular dos veces lo mismo **no**
+escribe una segunda línea: un doble clic no son dos hechos.
+
 ### 57. Aportar evidencia no entra en la bitácora del expediente — MENOR
 
 `services/operationSpine.js`, `provideEvidence`: la bitácora del expediente
@@ -1159,6 +1577,11 @@ se hace responsable de un documento— no deja línea; queda en
 histórico. En la bitácora general sí queda, ahora que escribe; en la que mira
 quien retoma el expediente, no.
 
+**CERRADO (2026-12-07).** Deja línea `EVIDENCIA` con la etapa, la nota y quién.
+La bitácora del expediente distingue ahora APERTURA, EVIDENCIA, AVANCE y CIERRE:
+si las clases de evento se fundieran, la bitácora diría «pasó algo en esta etapa»
+y no serviría para reconstruir el expediente, que es para lo que existe.
+
 ### 58. Un despacho abandonado no se distingue de uno activo — MENOR
 
 `routes/control-tower.js`, `GET /dispatches`: quien abre un despacho y no sigue
@@ -1166,6 +1589,21 @@ deja una fila en el estado inicial, sin antigüedad ni alerta, contada igual que
 los despachos vivos. El contraste está en el mismo repositorio:
 `operationSpine.overview` calcula `days_open` y **ordena por él**, así que lo
 abandonado sube solo. Eso es lo que debería hacer la torre de control.
+
+**CERRADO (2026-12-07)** imitando ese patrón. El listado trae `dias_abierto`,
+`dias_sin_movimiento` y `terminado`, y ordena lo quieto primero: **el orden es la
+alerta**, no hace falta que nadie busque.
+
+**No se define umbral de abandono.** «Cuántos días sin moverse es abandonado»
+depende de la ruta —un viaje Barranquilla–Bogotá no es uno de ciudad— y es de la
+operación. Decir cuántos días lleva quieto no decide nada.
+
+**Un error propio en el camino:** escribí la lista de estados terminales a mano y
+puse ENTREGADO. Está mal: ENTREGADO tiene transición a CUMPLIDO_REMESA, así que
+un despacho entregado cuya remesa nunca se cumplió sí está trabado — y es justo el
+caso que hay que ver, porque sin remesa cumplida no se le paga al transportador.
+La lista se deriva ahora de la máquina de estados, lo que hace imposible esa
+clase de error.
 
 ## Lo que el sistema SÍ defiende bien (pruebas de regresión)
 
@@ -1255,3 +1693,347 @@ dispara los veintiún riesgos» con la cifra escrita a mano. El catálogo creci�
 lo que esas pruebas querían medir —que el motor carga todos los riesgos y que
 no queda ninguna regla muerta—, y así un riesgo nuevo no las pone en rojo sin
 señalar ningún defecto.
+
+---
+
+## GOS-113 · Revisión de las omisiones, medida una por una
+
+El informe de arriba quedó desfasado: lo que la cola de trabajo nombraba como
+pendiente —los duplicados por doble clic (48 a 51), las escrituras en estado
+cerrado (53, 54, 56), los números ambiguos (44, 45, 47) y las fechas (34, 35,
+36)— está **cerrado**, cada uno con su prueba.
+
+La lista viva de defectos abiertos no es este documento: es
+`tests/omisiones-con-motivo.test.js`, porque ahí una omisión que ya pasa hace
+fallar la suite. Este documento explica; esa lista vigila.
+
+### Lo que se midió el 2026-12-09
+
+Las trece omisiones declaradas se corrieron **con el salto quitado**, las cuatro
+a la vez:
+
+| Omisión | Resultado |
+|---|---|
+| defectos 3, 15, 17, 18, 19 (coherencia) | siguen fallando, con razón |
+| defectos 10, 11 (límites) | siguen fallando, con razón |
+| defectos 8, 9 (matriz de roles) | siguen fallando, con razón |
+| defectos 5, 6 (segregación) | siguen fallando, con razón |
+| defecto 55 de la segunda pasada | **estaba de más**: la protección existía |
+| defecto 48 de la segunda pasada | **estaba de más**: aspiración descartada |
+
+Las once primeras son defectos abiertos de verdad. Las dos últimas se
+levantaron, y una de ellas destapó un defecto real al encenderse: la huella de
+integridad acusaba de ALTERADO a toda factura creada por el camino real.
+
+### Lo que esto dice del método
+
+Una omisión puede estar de más por dos motivos distintos, y conviene
+distinguirlos:
+
+- **la protección ya existe con otro nombre** (defecto 55): la prueba busca un
+  campo que nunca existió. Se enciende apuntando al nombre real.
+- **la aspiración se descartó con motivo** (defecto 48): la prueba exige un
+  comportamiento que se midió y se decidió no implementar. Se reescribe para
+  afirmar la decisión real, con sus dos mitades.
+
+La segunda es la más traicionera: un salto que nombra un camino que nadie va a
+tomar no se levanta nunca, y se queda ahí pareciendo deuda.
+
+---
+
+## GOS-115 · Defecto 3 cerrado, y la omisión que no podía levantarse nunca
+
+El defecto 3 preguntaba si el registro principal de cada módulo se puede crear
+por la API. Sus **nueve pruebas omitidas** buscaban la cadena literal
+`INSERT INTO <tabla>` en `routes/`, y el código **no la contiene jamás**: las
+nueve tablas se escriben con `insertar("<tabla>", …)` de
+`services/entityCreate.js`, que interpola el nombre.
+
+Así que la comprobación no podía dar positivo pase lo que pase, y la omisión
+estaba condenada a quedarse puesta para siempre. Es la misma trampa que GOS-54
+documentó para su gemela —la prueba que pasaba afirmando una falsedad— y quedó
+la mitad sin arreglar: la que pasaba se invirtió, y estas nueve se dejaron
+omitidas.
+
+### Lo que miden ahora
+
+Las nueve **crean** el registro por HTTP, con el cuerpo que cada ruta exige, y
+comprueban que la fila quedó. Las nueve rutas existen y las nueve responden:
+despacho, anticipo y novedad de la torre de control, resolución de la DIAN,
+lote de animales, documento, auditoría y hallazgo de gestión, y costeo de agro.
+
+Una prueba de cadenas no habría visto un 403 por permisos, ni un 400 por un
+campo obligatorio nuevo, ni una ruta tapada por otra —que es un defecto que
+este proyecto ya pagó dos veces—.
+
+### Y una prueba vecina que medía el estado, no lo que afirma
+
+«Esas tablas llegan vacías a un despliegue nuevo» contaba las filas **en el
+momento de correr**, así que se puso roja en cuanto las nueve pruebas de arriba
+empezaron a crear de verdad. El conteo se toma ahora **al cargar el archivo**
+—después de la siembra y antes de cualquier prueba—, que es lo que la frase
+afirma e inmune al orden.
+
+---
+
+## GOS-116 · Defectos 8 y 9: uno no era técnico, el otro medía una copia
+
+### Defecto 8 · «un rol técnico debería poder ejecutar su paso»
+
+**No era un defecto técnico, y lo medí antes de cambiar nada:**
+
+```
+sin conceder       → 403 «Permiso requerido: sst.APROBAR»
+con SST_PERMISOS   → pasa la puerta
+```
+
+El eje aditivo ya permite conceder la aprobación técnica, sin tocar el valor
+por omisión. Lo que falta no es código: es **a qué cargos se les concede**, y
+eso es quién manda en la operación. Está en `docs/PREGUNTAS_ABIERTAS.md` (E5).
+
+Las tres pruebas afirman ahora las **dos mitades** —por omisión no pasa, con la
+función concedida sí—, que es lo que hace que una concesión no se rompa en
+silencio: una prueba que solo comprobara el 403 se quedaría verde el día que la
+concesión deje de surtir efecto.
+
+### Defecto 9 · la prueba comparaba el código contra una copia a mano del código
+
+La tabla de «lo que cada módulo exige» estaba escrita a mano y **se desfasó**:
+decía que `/livestock` solo exige VER cuando `POST /livestock/fitness` exige
+APROBAR, y que `/agro` solo exige VER cuando `POST /agro/costings` exige CREAR.
+
+Con esa tabla vieja, la prueba habría seguido acusando a la función del
+veterinario de no conceder nada mucho después de que empezara a conceder. **Un
+detector que compara el código contra una copia del código mide lo
+desactualizada que está la copia.**
+
+El mapa se **deriva** de los enrutadores, contando las tres formas en que este
+sistema declara un permiso de endpoint, y con una prueba que comprueba que la
+derivación no está vacía —un mapa vacío haría pasar la de abajo siempre—.
+
+### Lo que queda, nombrado
+
+Con el mapa real quedan **tres** funciones cuya separación ninguna ruta aplica,
+en un trinquete **por nombre** y no por número, para que no se pueda cambiar una
+por otra:
+
+| Función | Qué le falta |
+|---|---|
+| `AUDITORIA_CONSULTA` | falta la ruta que exporta la bitácora; el permiso existe |
+| `AGRO_APRUEBA_PRECIO` | no hay paso de aprobar un costeo — decisión del dueño (E6) |
+| `IMAGENES_CONSULTA` | `/images` no exige `admin-images.VER`: **ya decidido** por el dueño (respuesta 9), pendiente en la cola |
+
+---
+
+## GOS-117 · Defectos 5 y 6: uno real, el otro escondido por su propio arnés
+
+### Defecto 5 · sumar o reemplazar no es lo mismo, y había uno solo — ARREGLADO
+
+`PUT /access/users/:id/functions` **borra** las concesiones del usuario y
+escribe las nuevas. La simulación de segregación evaluaba «lo que ya tiene» ∪
+«lo que se le concede»: **un estado que nunca iba a existir.**
+
+El efecto concreto: un contador que **registra** y pasa a **aprobar** —deja de
+registrar— se rechazaba por «registra y aprueba», un conflicto que el conjunto
+final no tiene.
+
+Y lo que esto costaba de verdad no era la molestia: la única salida que el
+error ofrecía era `accept_risk`, o sea **registrar un riesgo aceptado que no
+existe**. El control enseñaba a saltárselo, que es como un control deja de
+servir.
+
+Ahora el llamador dice cuál de las dos cosas va a hacer: `addFunctionIds` suma
+—el endpoint de simulación— y `replaceFunctionIds` reemplaza —el PUT—. Las
+funciones del **cargo** entran en el conjunto final en los dos casos, porque el
+PUT no las toca; sin eso se podría conceder por usuario la cara contraria a la
+que el cargo ya da y el conflicto no se vería.
+
+### Defecto 6 · ya estaba cerrado, y el arnés lo escondía
+
+La omisión decía que la liberación del embarque «no mira quién cargó el
+certificado». **La comprobación existe** —`selfReleaseCheck`, en la ruta, con el
+usuario del token— y lo medí:
+
+```
+mismo usuario → 409 CERTIFICA_Y_LIBERA, nombrando el esquema y el lote
+otro usuario  → pasa la segregación; se bloquea por requisitos si faltan
+```
+
+La prueba fallaba porque su arnés mandaba `schemeCode`, `certBodyCode` e
+`issuedOn`, y el servicio lee `scheme`, `bodyCode` e `issuedAt`. **Nunca se creó
+el certificado**, y sin certificado la segregación no tiene a quién comparar: el
+409 que llegaba era por requisitos faltantes y la prueba lo leía como que el
+control no existe.
+
+Encima lo tapaba a propósito con `assert.ok([200, 400, 409].includes(status))`,
+que acepta cualquier resultado. **Un arnés que acepta todo no mide nada**, y es
+la quinta vez en esta sesión que el arnés resulta menos realista que el sistema.
+
+---
+
+## GOS-118 · Defecto 10 cerrado: un documento de venta no va en negativo
+
+Una factura electrónica con `unit_price: -50000` se emitía con **200** y quedaba
+un documento de venta con **total negativo**. Y una retención de 99.999.999
+sobre una factura de 119.000 lo dejaba negativo por el otro camino.
+
+### Por qué no es una regla de negocio que yo esté fijando
+
+Lo prueba el propio sistema: existe el tipo **`NOTA_CREDITO`**, con referencia
+obligatoria al documento que corrige y con el control de no exceder lo facturado
+(defecto 40). Una factura en negativo es **una nota crédito escrita en el
+formulario equivocado**: sin referencia, sin tope, y gastando un consecutivo de
+factura de venta.
+
+La retención es aritmética por el mismo razonamiento del defecto 40: se calcula
+sobre una base que es **parte de esta factura**, así que no puede superarla.
+
+### Una tercera puerta que la auditoría no nombró
+
+Precio y descuento los **dos positivos**, con el descuento mayor que la línea:
+la base sale negativa y el documento vuelve a tener un importe en negativo. Se
+comprueba donde la resta ya está hecha.
+
+### Los dos bordes, fijados a propósito
+
+- **retención igual al total → entra**, y deja el documento en cero. Cero no es
+  negativo, y una retención que se lleva todo el pago existe; bloquearla sería
+  fijar una regla que nadie dijo.
+- **retención normal → sigue restando**: 100.000 + 19 % − 2.500 = 116.500.
+
+La comparación se hace **después** de la resta del motor de dinero y no entre los
+dos números crudos: comparar con `>` volvería a meter coma flotante en la
+decisión, que es el defecto que GOS-77 cerró en esa misma línea.
+
+---
+
+## GOS-119 · Defecto 11 cerrado, y dos puertas más del mismo tipo
+
+### El defecto, y por qué apuntaba al sitio equivocado
+
+La comparación de vigencia de una tarifa es de **texto**, y en JavaScript:
+
+```
+"tampoco" > "2027-12-31"   →  true
+```
+
+Así que una fecha mal escrita producía **`TARIFF_EXPIRED` sobre una tarifa
+perfectamente vigente**. Eso es peor que no avisar: quien recibe el error busca
+el problema en la tarifa, que es donde no está, y la salida obvia —renovarla—
+no arregla nada.
+
+### El lector de días, en un solo sitio
+
+`services/entityCreate.js` ya tenía esta comprobación, escrita para la forma
+`(body, campo)` de las nueve altas. Copiarla a la tarifa habría sido la **sexta
+copia de una regla** en este repositorio: ya se pagaron cinco —siete copias de
+la condición de vigencia, veintitrés del año del consecutivo, dos nombres del
+filtro de alcance, dos del superusuario, y la huella del documento—.
+
+El cuerpo se mudó a `utils/fechaLocal.leerDia`, que es donde vive la lógica de
+fechas, y `fechaValida` se expresa **sobre** él, igual que `parseRate` sobre
+`parseDecimal`.
+
+### Dos puertas que la omisión no nombraba
+
+- **El día que no existe.** `Date.parse("2026-02-31")` **no falla**: da el 3 de
+  marzo. Comparar contra lo que se leyó es lo que distingue un día real de uno
+  que el motor acomodó en silencio, y «31 de febrero» es exactamente lo que
+  alguien teclea.
+- **La salida anterior a la entrada.** Liquidaba con **200** y cero días de
+  almacenaje: una estadía que sí existió se cobraba en cero, sin que nada lo
+  señalara. No es una regla de negocio, es lo que significan las palabras.
+
+Y de paso, el día de referencia pasó a ser el de la **operación** y no el del
+servidor: con el reloj en UTC, toda liquidación hecha después de las 19:00 de
+Bogotá se comparaba contra el día siguiente.
+
+---
+
+## GOS-120 · Defecto 17 cerrado: ocho módulos dejaron de ser ocho islas
+
+### El defecto
+
+El esquema de la columna vertebral le agregó `operation_id` a las tablas de cada
+módulo **justamente para esto**, y los listados la **filtran**
+—`GET /control-tower/dispatches?operation_id=…`—. Pero **ningún endpoint la
+escribía**: `link` registraba la fila en `operation_links` y la columna de la
+pieza se quedaba en nulo, así que el filtro no devolvía nunca nada.
+
+El expediente encontraba la pieza y la pieza no encontraba el expediente: **media
+relación**.
+
+### El arreglo, y las dos cosas que la lista no nombraba
+
+Vincular escribe la columna **en la misma transacción** que el vínculo. En dos
+transacciones puede quedar el vínculo sin la columna —y el filtro sigue vacío— o
+la columna sin el vínculo, que es peor: la pieza diría pertenecer a un
+expediente que no la lista.
+
+Y al escribirlo salieron dos puertas más:
+
+- **vincular no comprobaba que la pieza existiera.** Quedaba un vínculo a un
+  identificador inventado y el expediente lo listaba como si fuera un documento.
+- **una pieza ya vinculada a otra operación se habría movido de expediente en
+  silencio**, y el anterior se quedaría citando algo que ya no es suyo.
+
+### La lista de tablas se deriva del esquema
+
+`entity` llega en el **cuerpo de la petición**, así que interpolarlo en un SQL
+sin lista sería inyección directa. Se busca en una lista derivada de
+`sqlite_master` + `PRAGMA table_info`: si el nombre no está, no hay consulta. Y
+derivarla en vez de escribirla a mano hace que una tabla nueva con la columna
+entre sola.
+
+---
+
+## GOS-121 · La lista de defectos abiertos quedó en CERO
+
+Las dos últimas omisiones, y con ellas las dieciocho que llegó a haber.
+
+### Defecto 19 · las dos convenciones del cuerpo, aceptadas las dos
+
+El **mismo concepto** con el mismo valor se aceptaba en un módulo y se
+rechazaba en el otro: `{ tariffId, quantityT }` en `/tariffs` devolvía
+`TARIFF_REQUIRED` —como si no se hubiera mandado la tarifa— y
+`{ tareKg, grossKg }` en `/control-tower` funcionaba.
+
+Y el error **no decía que el problema fuera el nombre**: decía que faltaba el
+campo. Media hora buscando en el sitio equivocado, cada vez.
+
+**Por qué se aceptan las dos y no se eligió una:** elegir una y migrar la otra
+mitad es la decisión «limpia», y es la que daña lo que funciona — rompería a
+todo cliente de la convención abandonada, la aplicación de GLV incluida, que
+llama a los dos grupos.
+
+Solo el **primer nivel**, a propósito: varios módulos guardan un campo del
+cuerpo tal cual como JSON, y meter alias dentro ensuciaría lo guardado con
+claves que nadie mandó.
+
+### Defecto 18 · ya estaba cerrado, y el nombre de la ruta lo escondía
+
+La omisión medía `POST /agro/costing` —**singular**—, que es la vista previa:
+calcula y no guarda, igual que `/einvoicing/preview`. El que guarda es
+`POST /agro/costings` —**plural**—, devuelve identificador y consecutivo
+`COST-AAAA-NNNNN`, y `GET /agro/costings` lo lista.
+
+El defecto era **una letra** en el nombre de la ruta.
+
+### Las cuatro formas en que se cerraron las dieciocho
+
+Ninguna se levantó bajando el estándar, y la distinción es lo que vale la pena
+conservar:
+
+| Forma | Defectos |
+|---|---|
+| **Era un defecto real** y se arregló | 5, 10, 11, 17, 19 |
+| **La protección existía con otro nombre** y la prueba buscaba un campo inexistente | 55 (2.ª pasada) — al encenderla destapó un defecto de verdad |
+| **El arnés era irreal** y lo escondía | 6 (nombres de campo), 18 (ruta en singular) |
+| **Era una aspiración descartada** con motivo | 48 (2.ª pasada) |
+
+### Lo que esto cambia de aquí en adelante
+
+Con la lista vacía, **cualquier** `skip: "defecto …"` que alguien agregue hace
+fallar la suite. Es el estado más estricto que ese archivo puede tener: una
+omisión nueva tiene que declararse y explicarse, que es justo lo que no pasó con
+las dieciocho anteriores.

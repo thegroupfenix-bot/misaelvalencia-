@@ -35,16 +35,26 @@ export const HEALTH_CHECKS = Object.freeze({
 
 // ─── Health check implementations ──────────────────────────────────────────────
 
+// GOS-266 · ESTOS DOS CHEQUEOS NO CHEQUEABAN NADA, Y MENTÍAN AL DECIRLO.
+//
+// Decían `const { x } = require ? {} : {}`, con las DOS ramas del ternario
+// idénticas y el valor desestructurado sin usar. Y `require` no existe en un
+// módulo de navegador, así que la referencia LANZABA, el `try/catch` de
+// alrededor la atrapaba, y el monitor devolvía para siempre un aviso cuyo
+// texto era «require is not defined».
+//
+// O sea: dos avisos permanentes que mandan a buscar un defecto que no existe,
+// en el panel que existe para decir si el sistema está sano. Un chequeo que
+// miente es peor que un chequeo que falta, porque el que falta no se cree.
+//
+// Lo encontró el detector de identificadores no declarados que puse en este
+// mismo ciclo para mis propios defectos.
+//
+// Ahora dicen la verdad: UNKNOWN y «sin implementar». Cuando alguien escriba
+// la comprobación de verdad, cambia a HEALTHY por haber comprobado algo.
 function checkPdfGeneration() {
-  try {
-    // Foundation check — verifies critical PDF imports are available
-    const { resolveDocumentMode } = require
-      ? {} // browser: rely on module graph
-      : {};
-    return { check: HEALTH_CHECKS.PDF_GENERATION, status: HEALTH_STATUS.HEALTHY, notes: "PDF engine module loaded" };
-  } catch (err) {
-    return { check: HEALTH_CHECKS.PDF_GENERATION, status: HEALTH_STATUS.WARNING, notes: `PDF check: ${err.message}` };
-  }
+  return { check: HEALTH_CHECKS.PDF_GENERATION, status: HEALTH_STATUS.UNKNOWN,
+           notes: "Sin implementar: nadie comprueba todavía el motor de PDF." };
 }
 
 function checkAuditTrail() {
@@ -77,19 +87,10 @@ function checkOperationRegistry() {
 }
 
 function checkEntityRegistry() {
-  try {
-    const { getActiveEntities } = require
-      ? { getActiveEntities: () => [] }
-      : { getActiveEntities: () => [] };
-
-    return {
-      check:  HEALTH_CHECKS.ENTITY_REGISTRY,
-      status: HEALTH_STATUS.HEALTHY,
-      notes:  "Entity registry loaded",
-    };
-  } catch (err) {
-    return { check: HEALTH_CHECKS.ENTITY_REGISTRY, status: HEALTH_STATUS.WARNING, notes: `Entity registry: ${err.message}` };
-  }
+  // Mismo caso que el de arriba: sin la referencia que lanzaba, un «HEALTHY»
+  // afirmaría haber comprobado el registro de entidades, y no se comprueba.
+  return { check: HEALTH_CHECKS.ENTITY_REGISTRY, status: HEALTH_STATUS.UNKNOWN,
+           notes: "Sin implementar: nadie comprueba todavía el registro de entidades." };
 }
 
 // ─── Core health methods ────────────────────────────────────────────────────────

@@ -43,7 +43,7 @@ test("fallo de transporte: lanza; envío correcto: entrega al destinatario", asy
 function activate() {
   const cid = db.prepare("INSERT INTO clients (name, company, glv_code, email, active, kyc_status) VALUES (?,?,?,?,0,'COMPLIANCE_APPROVED')")
     .run("Cliente Inv", "Cliente Inv", `GLV-CL-2026-8${String(++n).padStart(5, "0")}`, `inv${n}@example.invalid`).lastInsertRowid;
-  const uid = db.prepare("INSERT INTO users (username, password, role, name, email, active) VALUES (?, 'x', 'COMPLIANCE', ?, ?, 1)")
+  const uid = db.prepare("INSERT INTO users (username, password, role, name, email, active, organization_id) VALUES (?, 'x', 'COMPLIANCE', ?, ?, 1, (SELECT id FROM organizations WHERE code='GLV'))")
     .run(`comp_inv${n}`, "comp", `comp${n}@example.invalid`).lastInsertRowid;
   const c = `glv_token=${jwt.sign({ id: uid, username: `comp_inv${n}`, role: "COMPLIANCE" }, process.env.JWT_SECRET, { expiresIn: "1h" })}`;
   const go = () => request(app).patch(`/clients/${cid}/kyc-status`).set("X-Forwarded-For", ip()).set("Cookie", c).send({ kyc_status: "ACTIVE_CLIENT" });
@@ -80,7 +80,7 @@ test("activación con transporte caído: pendiente; con SMTP correcto: sent:true
 });
 test("forgot-password sigue antienumeración sin SMTP: misma respuesta para correo existente e inexistente", async () => {
   setSmtp(false);
-  db.prepare("INSERT INTO users (username, password, role, name, email, active) VALUES ('rec_u','x','AGENTE','rec','rec@example.invalid',1)").run();
+  db.prepare("INSERT INTO users (username, password, role, name, email, active, organization_id) VALUES ('rec_u','x','AGENTE','rec','rec@example.invalid',1, (SELECT id FROM organizations WHERE code='GLV'))").run();
   const a = await request(app).post("/auth/forgot-password").set("X-Forwarded-For", ip()).send({ email: "rec@example.invalid" });
   const b = await request(app).post("/auth/forgot-password").set("X-Forwarded-For", ip()).send({ email: "nadie@example.invalid" });
   assert.equal(a.status, b.status);

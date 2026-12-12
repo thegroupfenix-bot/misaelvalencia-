@@ -2,6 +2,8 @@
 const express = require("express");
 const router  = express.Router();
 const db      = require("../db/database");
+const consecutivo = require("../services/consecutivo");
+const { ipDeLaPeticion, topeLimite, corrimiento } = require("./_helpers");
 const { sendQuoteNotification } = require("../utils/email");
 const { authenticate }  = require("../middleware/auth");
 const { requireLevel }  = require("../middleware/rbac");
@@ -23,7 +25,11 @@ function pick(fields, ...keys) {
 }
 
 function generateCode(prefix) {
-  const year = new Date().getFullYear();
+  // GOS-64 · El año de la serie, del día de la OPERACIÓN y no del reloj del
+  // proceso. En UTC, el 31 de diciembre después de las 19:00 de Bogotá el
+  // reloj ya dice el año entrante: el consecutivo saldría en la serie del año
+  // que viene y la que cierra quedaría con un hueco que nadie puede explicar.
+  const year = consecutivo.anioDeLaSerie();
   const base = `GLV-${prefix}-${year}-`;
   const last = db.prepare(
     "SELECT glv_code FROM cotizacion_leads WHERE glv_code LIKE ? ORDER BY glv_code DESC LIMIT 1"
@@ -54,7 +60,7 @@ router.post("/request", quoteLimiter, (req, res) => {
       return res.status(400).json({ ok: false, error: "INVALID_FIELDS" });
     }
 
-    const ip = (req.headers["x-forwarded-for"] || req.ip || "").split(",")[0].trim();
+    const ip = ipDeLaPeticion(req);
 
     const nombre  = pick(fields, "gn_n","ov_nombre","eg_nombre","m_n","nombre","p_rep","sv_rep","ot_rep");
     const empresa = pick(fields, "gn_e","ov_empresa","eg_empresa","m_e","empresa","p_empresa","sv_empresa","ot_empresa");
@@ -81,10 +87,25 @@ router.post("/request", quoteLimiter, (req, res) => {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(code, form_type, nombre, empresa, email, telefono, pais, division, agente, JSON.stringify(fields), ip);
 
-      // Create a sales/comercial task for the team
+      // ─── GOS-235 · ESTA TAREA NACE SIN EMPRESA, Y ES A PROPÓSITO ─────────
+      //
+      // Es un formulario PÚBLICO: no hay usuario autenticado, así que no hay
+      // de quién derivar la empresa. Las otras tareas del sistema la heredan
+      // de su autor o de su operación; ésta no tiene ni una ni otra.
+      //
+      // ALCANCE GLOBAL A PROPOSITO: lead-publico-sin-dueno
+      //
+      // Escribirle una empresa sería INVENTAR a quién le corresponde el
+      // negocio, y de eso depende quién lo atiende y quién lo cobra. La tarea
+      // queda sin empresa, se ve en las tres listas MARCADA como no atribuida
+      // —GOS-234— y la toma quien corresponda. Eso es lo que hace un lead
+      // público: llega al grupo, no a una empresa.
+      //
+      // A quién debería asignarse por omisión es una decisión del dueño, no
+      // mía: está en la cola de preguntas abiertas.
       db.prepare(`
-        INSERT INTO tasks (title, description, priority, status, assigned_to, created_by)
-        VALUES (?, ?, 'high', 'pending', NULL, NULL)
+        INSERT INTO tasks (title, description, priority, status, assigned_to, created_by, organization_id)
+        VALUES (?, ?, 'high', 'pending', NULL, NULL, NULL)
       `).run(
         `${code} — ${empresa || nombre}`,
         `${prefix === "PRV" ? "Registro proveedor" : "Solicitud de cotización"} recibida por formulario ${form_type}.\nEmail: ${email}\nPaís: ${pais}${division ? "\n" + division.slice(0, 300) : ""}`
@@ -117,7 +138,19 @@ router.get("/leads", authenticate, verCotiz, (req, res) => {
     if (estado)    { q += " AND estado = ?";    params.push(estado); }
     if (form_type) { q += " AND form_type = ?"; params.push(form_type); }
     q += " ORDER BY created_at DESC LIMIT ? OFFSET ?";
-    params.push(Number(limit), Number(offset));
+    // ─── GOS-138 · `?limit=abc` devolvía 500 ───────────────────────────────
+    //
+    // `Number("abc")` da NaN, y better-sqlite3 rechaza NaN como parámetro, así
+    // que la consulta reventaba y el try/catch lo devolvía como «error interno»
+    // de algo que es un dato mal escrito: eso es 400, no 500.
+    //
+    // Es el defecto 20 de la auditoría —cerrado en nueve endpoints— y este
+    // quedó fuera porque el arnés compartido NO MONTABA esta ruta. Lo encontró
+    // la prueba de límites el primer día que la montó, sin tocar la prueba.
+    //
+    // `topeLimite` y `corrimiento` ya existían en `routes/_helpers.js`: no hay
+    // regla nueva, había una ruta que no las usaba.
+    params.push(topeLimite(limit), corrimiento(offset));
     return res.json({ ok: true, leads: db.prepare(q).all(...params) });
   } catch (e) {
     console.error("[GET /cotizacion/leads]", e.message);

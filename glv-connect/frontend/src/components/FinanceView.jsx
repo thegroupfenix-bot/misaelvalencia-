@@ -1,4 +1,7 @@
 import { useState, useEffect } from "react";
+import { DocumentosComerciales } from "./DocumentosComerciales.jsx";
+import AnticiposDeCliente from "./AnticiposDeCliente.jsx";
+import { DeclaracionDeCambio } from "./DeclaracionDeCambio.jsx";
 import { api } from "../api.js";
 
 const safeCurrency = (currency) => {
@@ -56,6 +59,25 @@ export function FinanceView({ showNotif }) {
     { id: "overview", label: "Resumen General" },
     { id: "invoices", label: "Operaciones" },
     { id: "country",  label: "Por País" },
+    // GOS-57 · El motor de documentos comerciales por fin tiene pantalla.
+    //
+    // Sus siete endpoints existían, estaban probados a fondo y ninguna pantalla
+    // los llamaba. Va como pestaña de finanzas y no como módulo nuevo porque es
+    // donde un usuario lo buscaría, y porque registrar un módulo sin panel es
+    // el defecto de pantalla en blanco que este sistema ya tuvo cuatro veces.
+    { id: "docs",     label: "Documentos comerciales" },
+    // GOS-68 · La declaración de cambio va en finanzas y no en exportaciones a
+    // propósito: no es un documento de la DIAN —por eso se olvida— sino una
+    // obligación cambiaria ante el Banco de la República, y la lleva quien
+    // maneja el dinero.
+    { id: "cambio",   label: "Declaración de cambio" },
+    // GOS-291 · El anticipo del CLIENTE —plata que entra—, que es la respuesta
+    // C1 del dueño y estaba contestada y sin construir. Va en finanzas porque
+    // es cartera: cuánto pagó un cliente por adelantado y cuánto falta por
+    // cobrarle. Los anticipos al TRANSPORTADOR —plata que sale— siguen en torre
+    // de control, que es donde se piden; son dos cosas distintas y comparten
+    // nombre, y por eso cada una vive donde se usa.
+    { id: "anticipos", label: "Anticipos de clientes" },
   ];
 
   return (
@@ -94,6 +116,9 @@ export function FinanceView({ showNotif }) {
           {tab === "overview" && (summary ? <OverviewTab summary={summary} /> : <UnavailableState onRetry={loadFinance} />)}
           {tab === "invoices" && <InvoicesTab invoices={invoices} />}
           {tab === "country"  && <CountryTab byCountry={byCountry} />}
+          {tab === "docs"     && <DocumentosComerciales />}
+          {tab === "cambio"   && <DeclaracionDeCambio />}
+          {tab === "anticipos" && <AnticiposDeCliente />}
         </>
       )}
     </div>

@@ -12,10 +12,13 @@
  * El estado del aviso al agente dice "ACCEPTED" cuando el servidor SMTP aceptó el mensaje; no prueba entrega en el buzón.
  */
 const express = require("express");
+const { registrarSilencio } = require("../utils/silencios");
 const crypto = require("crypto");
 const db = require("../db/database");
+const { ipDeLaPeticion, bitacora, organizacionPropia } = require("./_helpers");
 const pii = require("../utils/piiCrypto");
 const { authenticate } = require("../middleware/auth");
+const tenant = require("../services/tenantScope");
 const { requireLevel } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 const { rateLimit } = require("../middleware/rateLimiter");
@@ -28,37 +31,9 @@ const KINDS = ["quote", "sheep", "eggs", "catalog", "home"];
 const AGENT_ROLES = ["AGENTE", "COMMERCIAL_AGENT"];
 const MAX_BODY = 50 * 1024;
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS quote_leads (
-    id                    INTEGER PRIMARY KEY AUTOINCREMENT,
-    glv_code              TEXT NOT NULL UNIQUE,
-    retry_id              TEXT NOT NULL UNIQUE,
-    kind                  TEXT NOT NULL,
-    company               TEXT NOT NULL,
-    contact_name          TEXT,
-    email                 TEXT NOT NULL,
-    phone                 TEXT,
-    destination           TEXT,
-    product               TEXT,
-    quantity              TEXT,
-    source                TEXT,
-    utm                   TEXT,
-    payload_hash          TEXT NOT NULL,
-    data                  TEXT NOT NULL,
-    lead_status           TEXT NOT NULL DEFAULT 'UNASSIGNED',
-    assigned_agent        INTEGER REFERENCES users(id),
-    assigned_at           TEXT,
-    agent_notify_state    TEXT NOT NULL DEFAULT 'NONE',
-    agent_notify_for      INTEGER,
-    agent_notify_attempts INTEGER NOT NULL DEFAULT 0,
-    agent_notify_error    TEXT,
-    agent_notified_at     TEXT,
-    received_at           TEXT NOT NULL DEFAULT (datetime('now')),
-    last_seen_at          TEXT NOT NULL DEFAULT (datetime('now')),
-    receipts              INTEGER NOT NULL DEFAULT 1
-  );
-  CREATE INDEX IF NOT EXISTS idx_quote_leads_status ON quote_leads(lead_status);
-`);
+// GOS-271 · El DDL de este archivo se movió a `db/schema/quoteLeads.js`.
+// Una tabla creada al requerir una ruta solo existe si la ruta se monta, y
+// ningún módulo de esquema puede tener una llave foránea hacia ella.
 
 const sha = (v) => crypto.createHash("sha256").update(String(v)).digest();
 function bridgeAuth(req, res, next) {
@@ -81,7 +56,11 @@ router.post("/intake", limiter, bridgeAuth, (req, res) => {
     const b = req.body || {};
     const raw = JSON.stringify(b);
     if (raw.length > MAX_BODY) return res.status(413).json({ error: "Payload excede el tamaño máximo permitido." });
-    if (IS_PROD && !pii.isConfigured()) return res.status(503).json({ error: "Servicio temporalmente no disponible." });
+    // GOS-31 · La misma guarda, ahora en un solo sitio. Tres rutas la tenían
+    // escrita a mano y otras tres no la tenían —entre ellas la del formulario
+    // público y la de la cédula escaneada—: tres copias de la misma regla es
+    // exactamente cómo apareció esa diferencia.
+    if (pii.bloqueaSinCifrado(res, "la cotización entrante")) return;
     const { glv_code, retry_id, kind } = b;
     const empresa = text(b.empresa, 200), email = text(b.email, 254).toLowerCase();
     if (!/^GLV-COT-\d{4}-\d{6}$/.test(glv_code || "") || !/^[a-f0-9-]{36}$/.test(retry_id || "") || !KINDS.includes(kind)
@@ -93,7 +72,7 @@ router.post("/intake", limiter, bridgeAuth, (req, res) => {
       for (const k of ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"]) if (typeof b.utm[k] === "string" && b.utm[k]) utm[k] = b.utm[k].slice(0, 200);
     }
     const hash = crypto.createHash("sha256").update(canonical(b)).digest("hex");
-    const ip = (req.headers["x-forwarded-for"] || req.ip || "").toString().split(",")[0].trim();
+    const ip = ipDeLaPeticion(req);
     let out;
     db.transaction(() => {
       const prior = db.prepare("SELECT id, payload_hash, glv_code, retry_id, lead_status FROM quote_leads WHERE glv_code = ? OR retry_id = ?").get(glv_code, retry_id);
@@ -106,6 +85,27 @@ router.post("/intake", limiter, bridgeAuth, (req, res) => {
         out = { status: 200, body: { ok: true, duplicate: true, id: prior.id, glv_code, lead_status: prior.lead_status } };
         return;
       }
+      // ─── GOS-300 · LO QUE SE CIFRA Y LO QUE NO, DICHO SIN ADORNOS ────────
+      //
+      // `data` guarda el formulario entero CIFRADO, y arriba la ruta se niega a
+      // recibir el lead si no hay clave —`bloqueaSinCifrado`—. O sea que el
+      // sistema trata esto como dato personal y bloquea sin la llave.
+      //
+      // PERO `contact_name`, `email` y `phone` se guardan EN CLARO en sus
+      // propias columnas, con los mismos valores que van dentro del blob. Para
+      // esos tres campos el cifrado no protege nada: quien lea la tabla tiene
+      // el nombre, el correo y el teléfono de cada prospecto.
+      //
+      // No es un descuido sin motivo: esas columnas son las que permiten
+      // LISTAR y BUSCAR leads, y un blob cifrado no se puede buscar. Es el
+      // intercambio clásico, y está tomado sin decirlo.
+      //
+      // NO LO RESUELVO ACÁ, y el motivo es que las dos salidas cambian cosas
+      // distintas: cifrarlos rompe la búsqueda y la lista de leads; dejarlos
+      // así exige aceptar que la guarda de arriba no protege estos tres
+      // campos. Cuál se quiere es del dueño —queda como P47—. Lo que sí se
+      // hace es que nadie vuelva a leer este código creyendo que el lead
+      // entero está protegido.
       const data = pii.isConfigured() ? pii.encrypt(raw) : raw;
       const id = db.prepare(`INSERT INTO quote_leads
         (glv_code, retry_id, kind, company, contact_name, email, phone, destination, product, quantity, source, utm, payload_hash, data)
@@ -113,10 +113,37 @@ router.post("/intake", limiter, bridgeAuth, (req, res) => {
         glv_code, retry_id, kind, empresa, text(b.contacto, 200), email, text(b.tel, 80), text(b.destino, 200),
         text(b.producto, 300), text(b.cantidad, 120), text(b.source, 200), Object.keys(utm).length ? JSON.stringify(utm) : null, hash, data
       ).lastInsertRowid;
-      db.prepare("INSERT INTO audit_log (username, action, doc_id, ip) VALUES ('WEB_PORTAL', 'QUOTE_LEAD_RECEIVED', ?, ?)").run(glv_code, ip);
+      bitacora(req, { action: 'QUOTE_LEAD_RECEIVED', username: 'WEB_PORTAL', docId: glv_code, ip: ip, organizationId: organizacionPropia() });
+      // ALCANCE GLOBAL A PROPOSITO: mismo caso de la PREGUNTA 12 —a quién
+      // avisarle por cargo—. Distinto de `GET /quotes/agents`, que SÍ se acotó
+      // en GOS-165: esa lista es para ASIGNAR y si sale vacía la pantalla lo
+      // muestra; esta es para AVISAR y si sale vacía el aviso desaparece en
+      // silencio. Y este lead entra por el portal web, sin usuario: no hay de
+      // quién deducir la empresa.
       const mgr = db.prepare("SELECT id FROM users WHERE role IN ('COMMERCIAL_MANAGER','COMMERCIAL_DIRECTOR') AND active = 1 ORDER BY id LIMIT 1").get();
-      db.prepare("INSERT INTO tasks (title, description, priority, assigned_to, created_by, status) VALUES (?, ?, 'medium', ?, ?, 'pending')")
-        .run(`QUOTE LEAD — ASIGNAR AGENTE — ${glv_code}`, "Solicitud de cotización recibida sin agente. Asignación manual pendiente; sin datos personales en esta tarea.", mgr ? mgr.id : null, mgr ? mgr.id : null);
+      // GOS-287 · LA TAREA SE ESTAMPA CON LA EMPRESA DE QUIEN LA VA A ATENDER.
+      //
+      // `tasks` está registrada como tabla acotada, así que una tarea con
+      // empresa NULA no la ve NINGUNA consulta acotada —medido: ni su propio
+      // destinatario—. O sea que esta tarea de aviso caía en el vacío, que es
+      // exactamente lo que el comentario de arriba teme, por otro motivo del que
+      // describe.
+      //
+      // Se deduce del DESTINATARIO, no se inventa: la tarea es de la empresa de
+      // quien tiene que hacerla. Eso no decide la PREGUNTA 12 —a quién avisarle
+      // por cargo sigue abierto— ni cambia a quién se le asigna.
+      //
+      // Si no hay destinatario, la tarea queda sin empresa y por tanto invisible.
+      // Eso no se puede resolver acá sin inventar una empresa, así que se CUENTA
+      // en vez de perderse: `silencios` lo suma y la prueba del arranque exige
+      // que la lista esté vacía tras operaciones reales.
+      if (!mgr) registrarSilencio("tarea de aviso sin destinatario (routes/quotes.js)",
+        "no hay el gerente comercial activo: la tarea queda sin empresa y no la ve ninguna consulta acotada");
+      db.prepare(`INSERT INTO tasks
+          (title, description, priority, assigned_to, created_by, status, organization_id)
+        VALUES (?, ?, 'medium', ?, ?, 'pending',
+                (SELECT organization_id FROM users WHERE id = ?))`)
+        .run(`QUOTE LEAD — ASIGNAR AGENTE — ${glv_code}`, "Solicitud de cotización recibida sin agente. Asignación manual pendiente; sin datos personales en esta tarea.", mgr ? mgr.id : null, mgr ? mgr.id : null, mgr ? mgr.id : null);
       out = { status: 201, body: { ok: true, id, glv_code, lead_status: "UNASSIGNED" } };
     }).immediate();
     return res.status(out.status).json(out.body);
@@ -133,9 +160,9 @@ router.use(authenticate);
 //
 // POST /intake no se migra: entra por bridgeAuth, sin usuario del sistema.
 // Es la puerta publica del formulario y no hay a quien preguntarle funciones.
-const verLeads = requirePermOrLevel("quote-leads", "VER", 65);
-const verDetalle = requirePermOrLevel("quote-leads", "VER", 70);
-const editarLead = requirePermOrLevel("quote-leads", "EDITAR", 70);
+const verLeads = requirePermOrLevel("quote-leads", "VER_LEADS", 65);
+const verDetalle = requirePermOrLevel("quote-leads", "VER_DETALLE", 70);
+const editarLead = requirePermOrLevel("quote-leads", "EDITAR_ASIGNACION", 70);
 const notificar = requirePermOrLevel("quote-leads", "CREAR", 70);
 
 router.get("/leads", verLeads, (req, res) => {
@@ -158,9 +185,25 @@ router.get("/leads", verLeads, (req, res) => {
 // Agentes comerciales activos para la asignación manual (solo id, nombre y si tienen correo corporativo).
 router.get("/agents", verDetalle, (req, res) => {
   try {
+    // ─── GOS-165 · Acotado por empresa ─────────────────────────────────────
+    //
+    // Esta lista es para ASIGNAR un lead a un agente comercial, y traía a los
+    // agentes de las tres empresas: se podía asignar un lead de una empresa a
+    // un comercial de otra.
+    //
+    // Es distinta de las seis consultas que buscan a quién AVISARLE por cargo
+    // —esas son la pregunta 12 del dueño, porque acotarlas puede dejar un aviso
+    // sin destinatario—. Acá, si la empresa no tiene agentes, la lista sale
+    // vacía y la pantalla lo muestra: no hay nada que se pierda en silencio.
+    const alc = tenant.scope(req.user);
+    if (!alc.ok) {
+      return res.status(403).json({ ok: false, error: alc.error, detail: alc.detail });
+    }
+    const fAg = tenant.filterFor(req.user);
     const marks = AGENT_ROLES.map(() => "?").join(",");
     res.json(db.prepare(`SELECT id, name, username, CASE WHEN email IS NULL OR email = '' THEN 0 ELSE 1 END AS has_email
-      FROM users WHERE active = 1 AND role IN (${marks}) ORDER BY name`).all(...AGENT_ROLES));
+      FROM users WHERE active = 1 AND role IN (${marks}) AND ${fAg.sql || "1=1"}
+      ORDER BY name`).all(...AGENT_ROLES, ...(fAg.args || [])));
   } catch (e) {
     console.error("[GET /quotes/agents]", e.message);
     res.status(500).json({ error: "Error recuperando agentes." });
@@ -185,6 +228,10 @@ async function notifyAgent(leadId) {
     WHERE id = ? AND assigned_agent IS NOT NULL AND agent_notify_state IN ('PENDING','FAILED')`).run(leadId);
   if (!claim.changes) return { sent: false, state: db.prepare("SELECT agent_notify_state s FROM quote_leads WHERE id = ?").get(leadId)?.s };
   const lead = db.prepare("SELECT * FROM quote_leads WHERE id = ?").get(leadId);
+  // ALCANCE COMPROBADO ARRIBA: `notifyAgent` lee el agente que YA está
+  // asignado al lead, y la asignación pasó por la guarda de empresa en
+  // `PATCH /leads/:id/assign` (GOS-166). Acá no hay id de la petición: hay un
+  // id de la base, puesto por una ruta que sí comprobó.
   const agent = db.prepare("SELECT id, name, username, email FROM users WHERE id = ? AND active = 1").get(lead.assigned_agent);
   const fail = (code) => {
     db.prepare("UPDATE quote_leads SET agent_notify_state = 'FAILED', agent_notify_error = ? WHERE id = ? AND agent_notify_for IS ?").run(code, leadId, lead.agent_notify_for);
@@ -199,7 +246,14 @@ async function notifyAgent(leadId) {
   // El servidor SMTP aceptó el mensaje (ACCEPTED). No se afirma entrega en el buzón.
   db.prepare("UPDATE quote_leads SET agent_notify_state = 'ACCEPTED', agent_notify_error = NULL, agent_notified_at = datetime('now') WHERE id = ? AND agent_notify_for IS ?")
     .run(leadId, lead.agent_notify_for);
-  db.prepare("INSERT INTO audit_log (username, action, doc_id) VALUES ('SYSTEM', 'QUOTE_AGENT_NOTICE_ACCEPTED', ?)").run(lead.glv_code);
+  // GOS-47 · `null` y no `req`: esta función no recibe petición, la llama el
+  // aviso al agente. Pasar `req` acá lanzaría ReferenceError al EVALUAR el
+  // argumento, o sea antes de entrar al try/catch de la bitácora, y tumbaría
+  // la asignación del lead por una línea de registro.
+  //
+  // Sin usuario no hay organización: la fila queda en NULL y la ve solo el
+  // operador de plataforma. Es correcto, es una acción del sistema.
+  bitacora(null, { action: 'QUOTE_AGENT_NOTICE_ACCEPTED', username: 'SYSTEM', docId: lead.glv_code, organizationId: organizacionPropia() });
   return { sent: true, state: "ACCEPTED" };
 }
 
@@ -207,6 +261,14 @@ router.patch("/leads/:id/assign", editarLead, async (req, res) => {
   try {
     const agentId = Number(req.body && req.body.agent_id);
     if (!Number.isInteger(agentId) || agentId <= 0) return res.status(400).json({ error: "agent_id obligatorio." });
+    // GOS-166 · El agente tiene que ser de la MISMA empresa. Asignar un lead es
+    // mover trabajo comercial de una empresa a otra, y el agente ajeno queda
+    // con un cliente que no es de su empresa. Medí que se podía.
+    const puedeAsignar = tenant.puedeSobreUsuario(req.user?.id, agentId);
+    if (!puedeAsignar.ok) {
+      return res.status(400).json({ error: "El usuario no es un agente comercial activo." });
+    }
+    // ALCANCE COMPROBADO ARRIBA: las dos empresas ya se compararon.
     const agent = db.prepare("SELECT id, role, email FROM users WHERE id = ? AND active = 1").get(agentId);
     if (!agent || !AGENT_ROLES.includes(agent.role)) return res.status(400).json({ error: "El usuario no es un agente comercial activo." });
     if (!agent.email) return res.status(400).json({ error: "El agente no tiene correo corporativo registrado." });
@@ -218,7 +280,12 @@ router.patch("/leads/:id/assign", editarLead, async (req, res) => {
       db.prepare(`UPDATE quote_leads SET assigned_agent = ?, lead_status = 'ASSIGNED', assigned_at = datetime('now'),
         agent_notify_state = 'PENDING', agent_notify_for = ?, agent_notify_attempts = 0, agent_notify_error = NULL, agent_notified_at = NULL WHERE id = ?`)
         .run(agentId, agentId, lead.id);
-      db.prepare("INSERT INTO audit_log (username, action, doc_id, ip) VALUES (?, 'QUOTE_LEAD_ASSIGNED', ?, ?)").run(req.user.username, lead.glv_code, req.ip);
+      bitacora(req, {
+        action: 'QUOTE_LEAD_ASSIGNED',
+        username: req.user.username,
+        docId: lead.glv_code,
+        ip: req.ip
+      });
     }).immediate();
     if (!found) return res.status(404).json({ error: "Lead no encontrado." });
     const notice = await notifyAgent(Number(req.params.id));

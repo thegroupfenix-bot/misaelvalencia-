@@ -3,9 +3,14 @@
 const express = require("express");
 const crypto  = require("crypto");
 const db      = require("../db/database");
+const consecutivo = require("../services/consecutivo");
+const { ipDeLaPeticion, bitacora, organizacionPropia, guard } = require("./_helpers");
 const { rateLimit } = require("../middleware/rateLimiter");
 const pii     = require("../utils/piiCrypto");
 const mailer  = require("../utils/email");
+// GOS-61 · Para comparar un INSTANTE guardado en UTC contra ahora sin que la
+// zona del servidor lo corra. Ver el comentario en la comprobación de vencimiento.
+const fecha   = require("../utils/fechaLocal");
 
 const router = express.Router();
 
@@ -17,12 +22,55 @@ const INITIAL_CLIENT_SEQUENCE = 2356;
 
 const resendInFlight = new Set();
 
+const IS_PROD = (process.env.NODE_ENV || "").toLowerCase() === "production";
+
 const requestLimiter = rateLimit(15 * 60 * 1000, 8);
 const verifyLimiter  = rateLimit(15 * 60 * 1000, 15);
 const resendLimiter  = rateLimit(15 * 60 * 1000, 4);
 
+// ─── GOS-31 · El secreto del código de verificación falla CERRADO ───────────
+//
+// Esto devolvía un literal escrito en el fuente cuando faltaba
+// `REGISTRATION_CODE_SECRET`, y nada comprobaba que se hubiera cambiado —al
+// contrario de los tres puentes de KYC, cotizaciones y proveedores, que exigen
+// 32 caracteres y niegan el acceso si no los hay.
+//
+// POR QUÉ ES GRAVE: esa clave es el HMAC del código de verificación del
+// REGISTRO PÚBLICO DE CLIENTES, y el código es de seis dígitos. Con la clave
+// conocida —y está en el repositorio—, una sola fila leída de
+// `registration_codes` se rompe por fuerza bruta fuera de línea al instante, y
+// eso permite registrarse a nombre del correo de otra persona. El límite de
+// cinco intentos protege el ataque en línea, no el otro.
+//
+// En producción, sin secreto propio de al menos 32 caracteres, no se emite ni
+// se verifica ningún código. Es preferible que el registro público no funcione
+// a que funcione mal: lo primero se nota en un minuto, lo segundo no se nota.
+//
+// En desarrollo sigue el literal, para que el sistema arranque sin
+// configuración. Pero el literal ya no puede llegar a producción.
+const SECRETO_MINIMO = 32;
+
 function codeSecret() {
-  return process.env.REGISTRATION_CODE_SECRET || "glv-reg-default-dev-secret-change-in-production";
+  const s = process.env.REGISTRATION_CODE_SECRET || "";
+  if (s.length >= SECRETO_MINIMO) return s;
+  if (IS_PROD) return null;
+  return "glv-reg-default-dev-secret-change-in-production";
+}
+
+// Guarda para las rutas: devuelve true si ya respondió 503.
+//
+// Se escribe así, y no lanzando, porque las tres rutas que usan el secreto
+// tienen su propio try/catch y un throw saldría como un 500 genérico. Un 503
+// con motivo le dice a quien administre el sistema qué configurar.
+function bloqueaSinSecreto(res) {
+  if (codeSecret() !== null) return false;
+  console.error("[registro] REGISTRATION_CODE_SECRET ausente o menor de " +
+    `${SECRETO_MINIMO} caracteres en producción — registro público deshabilitado`);
+  res.status(503).json({
+    error: "El registro en línea no está disponible en este momento. " +
+           "Escríbanos y lo registramos nosotros.",
+  });
+  return true;
 }
 
 function hashCode(code, email) {
@@ -42,7 +90,11 @@ function maskEmail(email) {
 }
 
 function generateGlvCode() {
-  const year = new Date().getFullYear();
+  // GOS-64 · El año de la serie, del día de la OPERACIÓN y no del reloj del
+  // proceso. En UTC, el 31 de diciembre después de las 19:00 de Bogotá el
+  // reloj ya dice el año entrante: el consecutivo saldría en la serie del año
+  // que viene y la que cierra quedaría con un hueco que nadie puede explicar.
+  const year = consecutivo.anioDeLaSerie();
   const prefix = `GLV-CL-${year}-`;
   const last = db.prepare(
     "SELECT glv_code FROM clients WHERE glv_code LIKE ? ORDER BY glv_code DESC LIMIT 1"
@@ -62,7 +114,12 @@ function generateGlvCode() {
 }
 
 // ─── POST /registration/request-code ─────────────────────────────────────────
-router.post("/request-code", requestLimiter, async (req, res) => {
+router.post("/request-code", requestLimiter, guard(async (req, res) => {
+  // GOS-31 · Sin secreto propio no se emite ningún código: ver `codeSecret`.
+  if (bloqueaSinSecreto(res)) return;
+  // Y sin clave de cifrado no se guarda el formulario público en claro. Este
+  // es el camino que cualquiera alcanza desde internet.
+  if (pii.bloqueaSinCifrado(res, "el formulario de registro")) return;
   try {
     const body = req.body || {};
     const { email, empresa } = body;
@@ -99,7 +156,15 @@ router.post("/request-code", requestLimiter, async (req, res) => {
       ORDER BY id DESC LIMIT 1
     `).get(em);
     if (pending) {
-      const resendAt = new Date(new Date(pending.created_at).getTime() + 60_000).toISOString();
+      // GOS-61 · El mismo defecto que abajo: `created_at` viene de
+      // `datetime('now')` de SQLite, que es UTC y sin la Z, y
+      // `new Date("2026-12-08 14:30:00")` lo lee como hora LOCAL. El momento a
+      // partir del cual se puede reenviar salía corrido el desfase del
+      // servidor: en Bogotá, cinco horas en el futuro.
+      //
+      // `fecha.instanteDe` le pone la Z que le falta en un solo lugar.
+      const resendAt = new Date(
+        fecha.instanteDe(pending.created_at) + 60_000).toISOString();
       return res.json({
         ok: true,
         state: "PENDING",
@@ -143,10 +208,15 @@ router.post("/request-code", requestLimiter, async (req, res) => {
     console.error("[POST /registration/request-code]", e.message);
     return res.status(500).json({ error: "Error al iniciar el registro. Intente nuevamente." });
   }
-});
+}));
 
 // ─── POST /registration/verify-code ──────────────────────────────────────────
 router.post("/verify-code", verifyLimiter, (req, res) => {
+  if (pii.bloqueaSinCifrado(res, "el KYC del cliente nuevo")) return;
+  // Verificar también se bloquea: con el secreto cambiado, los hash viejos no
+  // van a coincidir de todos modos, y decir "código incorrecto" a quien tiene
+  // el código correcto es peor que decir que el servicio no está disponible.
+  if (bloqueaSinSecreto(res)) return;
   try {
     const { email, code } = req.body || {};
 
@@ -174,7 +244,22 @@ router.post("/verify-code", verifyLimiter, (req, res) => {
       });
     }
 
-    if (new Date(record.expires_at) < new Date()) {
+    // GOS-61 · `expires_at` se guarda en UTC y SIN marca de zona
+    // —«2026-12-08 14:30:00»—, y `new Date("2026-12-08 14:30:00")` lo
+    // interpreta como hora LOCAL del servidor. No es un detalle:
+    //
+    //   en Bogotá (UTC−5) el código vivía CINCO HORAS MÁS de lo previsto;
+    //   en Tokio (UTC+9) nacía vencido.
+    //
+    // La dirección peligrosa es la primera: un código de verificación de alta
+    // de cliente válido cinco horas de más. Lo encontré corriendo la suite en
+    // Asia/Tokyo al verificar otro trabajo, y es la misma clase de defecto que
+    // GOS-45 cerró en la vigencia de permisos.
+    //
+    // `fecha.vencido` ya distingue un DÍA escrito por una persona de un
+    // INSTANTE de máquina, y a este le pone la Z que le falta. Esto es un
+    // instante: el código vence a una hora, no un día.
+    if (fecha.vencido(record.expires_at)) {
       db.prepare("UPDATE registration_codes SET invalidated=1 WHERE id=?").run(record.id);
       return res.status(410).json({ error: "Código expirado. Solicite uno nuevo.", expired: true });
     }
@@ -205,7 +290,7 @@ router.post("/verify-code", verifyLimiter, (req, res) => {
     }
 
     const { empresa, rep, pais, tel, nit, comercial } = formData;
-    const ip = (req.headers["x-forwarded-for"] || req.ip || "").toString().split(",")[0].trim();
+    const ip = ipDeLaPeticion(req);
 
     // Atomic client creation
     let glvCode;
@@ -244,11 +329,21 @@ router.post("/verify-code", verifyLimiter, (req, res) => {
         "UPDATE kyc_submissions SET mapped_to_id=?, processed_at=datetime('now') WHERE id=?"
       ).run(clientId, sub.lastInsertRowid);
 
-      db.prepare(`
-        INSERT INTO audit_log (username, action, doc_id, client_id, ip)
-        VALUES ('WEB_PORTAL', 'CLIENT_REGISTERED', ?, ?, ?)
-      `).run(glvCode, clientId, ip);
+      bitacora(req, {
+        action: 'CLIENT_REGISTERED',
+        username: 'WEB_PORTAL',
+        docId: glvCode,
+        clientId: clientId,
+        ip: ip,
+        // GOS-47 · Entró por el sitio público de GLV, así que es de GLV.
+        organizationId: organizacionPropia()
+      });
 
+      // ALCANCE GLOBAL A PROPOSITO: busca a quién AVISARLE por su cargo, y
+      // acotarlo es la PREGUNTA 12 del dueño: si una empresa del grupo no tiene
+      // a nadie en ese cargo, el aviso no le llega a nadie, y un aviso que cae
+      // en el vacío es peor que no tenerlo porque alguien cree que se envió.
+      // Las tres salidas están en docs/PREGUNTAS_ABIERTAS.md. No la decido yo.
       const compUser = db.prepare(
         "SELECT id FROM users WHERE role='COMPLIANCE' AND active=1 ORDER BY id LIMIT 1"
       ).get();
@@ -289,7 +384,8 @@ router.post("/verify-code", verifyLimiter, (req, res) => {
 });
 
 // ─── POST /registration/resend-code ──────────────────────────────────────────
-router.post("/resend-code", resendLimiter, async (req, res) => {
+router.post("/resend-code", resendLimiter, guard(async (req, res) => {
+  if (bloqueaSinSecreto(res)) return;
   try {
     const { email } = req.body || {};
     if (!email || !EMAIL_REGEX.test(email)) {
@@ -371,7 +467,7 @@ router.post("/resend-code", resendLimiter, async (req, res) => {
     console.error("[POST /registration/resend-code]", e.message);
     return res.status(500).json({ error: "Error reenviando código. Intente nuevamente." });
   }
-});
+}));
 
 module.exports = router;
 module.exports.generateGlvCode = generateGlvCode;

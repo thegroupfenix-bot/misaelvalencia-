@@ -4,11 +4,17 @@ const crypto  = require("crypto");
 const bcrypt  = require("bcryptjs");
 const path    = require("path");
 const db      = require("../db/database");
+const consecutivo = require("../services/consecutivo");
+const { ipDeLaPeticion, bitacora, organizacionPropia } = require("./_helpers");
 const { authenticate }         = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
+const tenant = require("../services/tenantScope");
+const { registrarSilencio } = require("../utils/silencios");
 const r2      = require("../storage/r2");
 const { generateGlvCode }      = require("../utils/glvCode");
+// GOS-63 · Defecto 51: el NIT en una sola forma comparable.
+const nit = require("../utils/nit");
 const { sendPasswordResetEmail } = require("../utils/email");
 
 function isClientUser(user) {
@@ -61,11 +67,13 @@ router.post("/kyc", kycLimiter, kycBridgeAuth, (req, res) => {
       return res.status(413).json({ error: "Payload excede el tamaño máximo permitido." });
     }
 
-    // Reject in production when PII encryption key is missing — never store plaintext KYC data in prod
-    if (IS_PROD && !pii.isConfigured()) {
-      console.error("[POST /clients/kyc] PII_ENCRYPTION_KEY no configurada en producción — registro rechazado");
-      return res.status(503).json({ error: "Servicio temporalmente no disponible. Contacte a soporte." });
-    }
+    // GOS-31 · La misma guarda, ahora en un solo sitio. Estas tres rutas la
+
+    // tenían escrita a mano y otras tres no la tenían: tres copias de la
+
+    // misma regla es exactamente cómo apareció esa diferencia.
+
+    if (pii.bloqueaSinCifrado(res, "el KYC del cliente")) return;
 
     const { glv_code, empresa, email, submission_type } = body;
 
@@ -89,7 +97,7 @@ router.post("/kyc", kycLimiter, kycBridgeAuth, (req, res) => {
     const submType = submission_type || "CLIENT";
     const rawJson  = JSON.stringify(body);
     const encryptedJson = pii.isConfigured() ? pii.encrypt(rawJson) : rawJson;
-    const clientIp = (req.headers["x-forwarded-for"] || req.ip || "").toString().split(",")[0].trim();
+    const clientIp = ipDeLaPeticion(req);
     const ua       = (req.headers["user-agent"] || "").slice(0, 512);
 
     const { rep, pais, tel, nit, comercial } = body;
@@ -168,10 +176,15 @@ router.post("/kyc", kycLimiter, kycBridgeAuth, (req, res) => {
       `).run(clientId, submissionId);
 
       // 4. Audit log
-      db.prepare(`
-        INSERT INTO audit_log (username, action, doc_id, client_id, ip)
-        VALUES ('WEB_PORTAL', 'KYC_SUBMITTED', ?, ?, ?)
-      `).run(glv_code, clientId, clientIp);
+      bitacora(req, {
+        action: 'KYC_SUBMITTED',
+        username: 'WEB_PORTAL',
+        docId: glv_code,
+        clientId: clientId,
+        ip: clientIp,
+        // GOS-47 · Entró por el sitio público de GLV, así que es de GLV.
+        organizationId: organizacionPropia()
+      });
     }).immediate();
 
     // 5. Tarea de Compliance — post-commit, no revierte el KYC si falla.
@@ -184,6 +197,11 @@ router.post("/kyc", kycLimiter, kycBridgeAuth, (req, res) => {
       const taskTitle = `KYC REVIEW REQUIRED — ${glv_code}`;
       db.transaction(() => {
         if (duplicate && db.prepare("SELECT 1 FROM tasks WHERE title = ? LIMIT 1").get(taskTitle)) return;
+        // ALCANCE GLOBAL A PROPOSITO: busca a quién AVISARLE por su cargo, y
+        // acotarlo es la PREGUNTA 12 del dueño: si una empresa del grupo no tiene
+        // a nadie en ese cargo, el aviso no le llega a nadie, y un aviso que cae
+        // en el vacío es peor que no tenerlo porque alguien cree que se envió.
+        // Las tres salidas están en docs/PREGUNTAS_ABIERTAS.md. No la decido yo.
         const complianceUser = db.prepare(
           "SELECT id FROM users WHERE role = 'COMPLIANCE' AND active = 1 ORDER BY id LIMIT 1"
         ).get();
@@ -201,9 +219,18 @@ router.post("/kyc", kycLimiter, kycBridgeAuth, (req, res) => {
       // Non-fatal: log server-side, record technical audit event (sin PII), and alert via timeline.
       console.error("[POST /clients/kyc] compliance task creation failed (non-fatal):", taskErr.message);
       try {
-        db.prepare(
-          "INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)"
-        ).run("SYSTEM", "TASK_CREATION_FAILED", glv_code, clientId, clientIp);
+        bitacora(req, {
+          action: "TASK_CREATION_FAILED",
+          username: "SYSTEM",
+          docId: glv_code,
+          clientId: clientId,
+          ip: clientIp,
+          // GOS-47 · Es la secuela de un KYC que entró por el sitio público de
+          // GLV, así que es de GLV. Y esta fila importa más que la mayoría: es
+          // el aviso de que la tarea de Compliance NO se creó. Si quedara sin
+          // dueño, Compliance no vería el único rastro de lo que le faltó.
+          organizationId: organizacionPropia()
+        });
         db.prepare(`
           INSERT INTO client_timeline (client_id, event_type, event_description, severity)
           VALUES (?, 'COMPLIANCE_TASK_FAILED', 'Fallo al crear tarea de Compliance tras KYC. Revisar manualmente.', 'WARNING')
@@ -231,8 +258,65 @@ router.post("/kyc", kycLimiter, kycBridgeAuth, (req, res) => {
 // ─── All remaining routes require authentication ──────────────────────────────
 router.use(authenticate);
 
+// ─── GOS-45 · Las dos lecturas de clientes NO tenían ninguna guarda ─────────
+//
+// Solo `authenticate`. Devolvían `SELECT c.*` de `clients`, que incluye correo,
+// teléfono, whatsapp, dirección, NIT y representante — exactamente los datos que
+// `/clients/leads` protege con nivel 65 doce líneas más abajo.
+//
+// LO QUE SE PODÍA HACER
+//
+// Un MEDIA_MANAGER —nivel 35, el rol interno de menor confianza— pedía
+// `GET /clients` y recibía la cartera completa con el contacto de cada cliente.
+// Pedía `/clients/leads` y recibía 403 por los mismos datos. La puerta de al
+// lado estaba abierta. Lo encontró el auditor de seguridad y lo verifiqué.
+//
+// LA GUARDA ES DE NIVEL PURO, Y NO DEL EJE DE FUNCIONES
+//
+// Lo obvio era `requirePermOrLevel("clients", "VER", 40)`. Sería un defecto
+// nuevo: `verCli` ya usa `clients.VER` con nivel 65, así que habría DOS puertas
+// compartiendo el mismo verbo con niveles distintos — y `canByEither` concede si
+// la función existe, sin mirar cuál de las dos se está cruzando. Conceder la
+// función para listar clientes abriría de paso la lista de leads de KYC.
+//
+// Es el patrón exacto que el comentario de este archivo describe veinte líneas
+// más abajo y que el auditor encontró activo en ocho archivos de rutas. Así que
+// nivel y nada más, que es la disciplina que este archivo ya tenía escrita.
+//
+// POR QUÉ 40 Y NO 65
+//
+// Crear un cliente es nivel 40: es trabajo diario de un agente comercial. Quien
+// puede crear un cliente tiene que poder listarlos, o el módulo no se puede
+// usar. Lo que se cierra es el acceso por debajo de eso.
+//
+// LO QUE ESTO NO ARREGLA, Y HAY QUE DECIRLO: `clients` no tiene columna de
+// organización, así que un nivel 40 de una empresa del grupo sigue viendo la
+// cartera de otra. Eso es la Fase 5 del alcance y está en la cola de trabajo.
+// EL USUARIO DEL PORTAL PASA, Y NO ES UNA EXCEPCIÓN AL CIERRE
+//
+// Mi primera versión fue `requireLevel(40)` pelado, y rompió el portal del
+// cliente: un rol CLIENT está por debajo de 40 y leía su PROPIA ficha por
+// estas dos mismas rutas. Lo cazó `tests/validation-preprod.test.js`, que es
+// justo para lo que está.
+//
+// Los dos manejadores ya acotan al usuario de portal a su registro vinculado
+// —uno devuelve solo esa fila, el otro compara `linked_client_id`—, así que lo
+// que hay que cerrar es la lectura de la CARTERA COMPLETA por debajo de nivel
+// 40, no la lectura de la ficha propia. Son dos cosas distintas que pasaban por
+// la misma puerta, y el guardián tiene que distinguirlas.
+//
+// Se deja pasar al portal acá y el acote queda en el manejador, donde ya
+// estaba, en vez de duplicar la regla de vinculación en dos sitios: este
+// sistema ya se quemó con siete copias de una condición y el arreglo llegando
+// a una.
+const soloNivel40 = requireLevel(40);
+function verListaCli(req, res, next) {
+  if (isClientUser(req.user)) return next();
+  return soloNivel40(req, res, next);
+}
+
 // ─── GET /clients — list active clients (excludes WEB_KYC leads not yet activated) ──
-router.get("/", (req, res) => {
+router.get("/", verListaCli, (req, res) => {
   // CLIENT/SUPPLIER roles can only see their own linked client
   if (isClientUser(req.user)) {
     if (!req.user.linked_client_id) return res.json([]);
@@ -240,15 +324,34 @@ router.get("/", (req, res) => {
     return res.json(c ? [c] : []);
   }
   const { type } = req.query;
+  const fOps = filtroBitacora(req, "o");
+  if (!fOps.ok) return res.status(403).json({ error: fOps.error, detail: fOps.detail });
   let q = `
     SELECT
       c.*,
-      (SELECT COUNT(*) FROM operations   o WHERE o.client_id    = c.id) AS operations_count,
+      -- GOS-228 · El conteo es DE LA EMPRESA QUE MIRA. Sin el filtro, la ficha
+      -- del cliente le decía a una empresa del grupo cuántas operaciones tiene
+      -- la otra con ese mismo cliente, que es volumen de negocio ajeno. El
+      -- maestro de clientes es común; el conteo de operaciones no.
+      -- El filtro va ESCRITO acá y no interpolado: la detectora lee el texto de
+      -- la consulta, y un filtro que llega interpolado le resulta invisible.
+      -- Marcó esta subconsulta aunque el filtro estaba, y tiene razón: la
+      -- guarda tiene que verse donde está la consulta.
+      (SELECT COUNT(*) FROM operations o
+        WHERE o.client_id = c.id
+          AND (o.organization_id = ? OR ? = 1)) AS operations_count,
       (SELECT COUNT(*) FROM client_documents d WHERE d.client_id = c.id AND d.status != 'DELETED') AS documents_count
     FROM clients c
     WHERE (c.registration_source IS NULL OR c.registration_source = 'MANUAL'
            OR (c.registration_source = 'WEB_KYC' AND c.kyc_status = 'ACTIVE_CLIENT'))`;
-  const params = [];
+  // Los parámetros del filtro van PRIMERO porque su marcador está en la
+  // subconsulta del SELECT, antes que cualquier condición del WHERE. El orden
+  // no es estético: con los parámetros al final, SQLite los asigna al marcador
+  // equivocado y el conteo sale de otra empresa.
+  // Dos marcadores por la subconsulta de arriba: el identificador de la empresa
+  // y el interruptor del operador de plataforma, que cruza a propósito.
+  const params = [fOps.params.length ? fOps.params[0] : null,
+                  fOps.params.length ? 0 : 1];
   if (type) { q += " AND c.type = ?"; params.push(type); }
   q += " ORDER BY c.name";
   res.json(db.prepare(q).all(...params));
@@ -294,10 +397,122 @@ router.get("/", (req, res) => {
 // sube lo suyo, y las de notas distinguen al AUTOR de la nota. Autoria no
 // es permiso.
 const verCli = requirePermOrLevel("clients", "VER", 65);
+
+// ─── GOS-221 · La bitácora del cliente no cruza de empresa ───────────────────
+//
+// Dos rutas de este archivo leían `audit_log` filtrando SOLO por cliente, y
+// entregan `username`, `action`, la IP y el nombre del actor: la empresa B leía
+// quién de la empresa A archivó, reactivó o marcó como duplicado a un cliente,
+// cuándo y desde qué dirección. No es un dato comercial: es vigilancia del
+// personal ajeno, y sale de la tabla que existe precisamente para que nadie
+// pueda negar lo que hizo.
+//
+// La columna de empresa YA estaba en la fila. `routes/audit.js` la acota desde
+// GOS-47; estas dos lecturas, que viven en otro archivo, no heredaron el
+// filtro. Es «la regla escrita dos veces y arreglada una sola», ahora entre
+// archivos en vez de entre funciones vecinas — así que acá va UNA función para
+// las dos, no la condición copiada, que es como nació el defecto.
+//
+// Las filas viejas (`organization_id` en NULL) quedan fuera, igual que en
+// `routes/audit.js` y por el mismo motivo escrito allá: no se pueden atribuir
+// hacia atrás sin inventar, y rellenar una bitácora adivinando es falsearla.
+//
+// Falla cerrado: un usuario cuya empresa no se resuelve está mal configurado,
+// no es un administrador del grupo.
+// ─── GOS-254 · LA CONDICIÓN SE ESCRIBE EN LA CONSULTA, NO SE INTERPOLA ──────
+//
+// Esto cerraba bien desde GOS-221 —la bitácora del cliente dejó de cruzar de
+// empresa— y era INVISIBLE para la detectora de aislamiento, que lee el texto
+// de la consulta y veía `${fb.y}`.
+//
+// Ahora el ayudante devuelve solo los dos parámetros y cada consulta escribe su
+// condición. Es la misma corrección que GOS-251 hizo en el fletamento y GOS-253
+// en el cálculo de carga: la repetición del fragmento es el punto, porque es lo
+// que hace que el filtro se vea donde se usa.
+//
+// `cruza` es 1 solo para el operador de plataforma. Cuando el alcance no se
+// puede resolver la ruta responde 403 antes de consultar, así que acá no hay
+// rama de cierre que inventar.
+function filtroBitacora(req) {
+  const a = tenant.scope(req.user);
+  if (!a.ok) return { ok: false, error: a.error, detail: a.detail };
+  return { ok: true, params: [a.crossOrg ? 1 : 0, a.crossOrg ? null : a.organizationId] };
+}
+
+// ─── GOS-79 · El cliente que mira SU PROPIO expediente ──────────────────────
+//
+// EL DEFECTO: PODÍA SUBIR Y NO PODÍA VER
+//
+// `POST /:id/documents/upload` tenía escrita a mano la excepción del cliente
+// propio, así que un cliente SÍ podía subir documentos a su expediente. Pero
+// `GET /:id/documents` y `GET /:id/documents/:docId/url` estaban guardadas con
+// `verCli` —permiso interno, nivel 65—, que ningún cliente alcanza.
+//
+// O sea: subía un documento y no lo volvía a ver nunca. Y peor, el portal
+// EXIGE el identificador de un documento para pedir el cambio de razón social
+// —`POST /client-portal/name-change-requests` lo valida contra
+// `client_documents`—, y la única forma de conocer ese identificador era la
+// respuesta de la subida. Recargar la página dejaba el trámite imposible.
+//
+// Un permiso asimétrico —escribir sí, leer no— no es una política: es un
+// descuido. Que un cliente lea el documento que él mismo subió a su propio
+// expediente no es una decisión de negocio, y por eso no hay que preguntarla.
+//
+// POR QUÉ ES UNA FUNCIÓN CON NOMBRE Y NO UNA TERCERA COPIA
+//
+// La excepción estaba escrita a mano en un sitio y hacían falta en tres. Tres
+// copias de la misma regla es exactamente cómo apareció la asimetría que esto
+// cierra: alguien puso la excepción donde la necesitaba y no donde faltaba.
+function esSuPropioExpediente(req) {
+  return (req.user.role === "CLIENT" || req.user.role === "SUPPLIER") &&
+         Number(req.user.linked_client_id) === Number(req.params.id);
+}
+
+// El cliente propio pasa; cualquier otro necesita el permiso interno.
+function verCliOPropio(req, res, next) {
+  if (esSuPropioExpediente(req)) return next();
+  return verCli(req, res, next);
+}
+
+// ─── GOS-69 · Las cinco guardas que esperaban la columna `resource` ─────────
+//
+// La cola de trabajo las anotó como «se quedan en el eje de nivel» por una
+// razón concreta: dentro de `clients`, archivar un expediente, vincular
+// empresas, agregar tipos de documento al catálogo y el borrado permanente
+// comparten el verbo con el alta de un cliente cualquiera. Migrarlas al eje de
+// funciones habría concedido de más, porque `clients.CREAR` es uno solo.
+//
+// Ahora `permissions.resource` se usa de verdad, así que son permisos
+// distintos y se pueden conceder uno por uno.
+//
+// EL NIVEL SE CONSERVA EXACTO, Y ESO ES LO QUE HACE SEGURA LA MIGRACIÓN
+//
+// 75 para archivar y vincular, 90 para el catálogo, 100 para borrar. Nadie que
+// hoy pase por nivel deja de pasar. Y nadie gana nada hoy: las filas de permiso
+// existen pero ninguna está concedida, y una puerta por recurso NO la satisface
+// un permiso con recurso '*'. Lo que se gana es que a partir de ahora el super
+// usuario PUEDE concederlas, que era el pedido original.
+const archivarExp  = requirePermOrLevel("clients", "ARCHIVAR", 75,
+                                        { resource: "expediente" });
+const borrarExp    = requirePermOrLevel("clients", "BORRAR", 100,
+                                        { resource: "expediente" });
+const crearCatalogo = requirePermOrLevel("clients", "CREAR", 90,
+                                         { resource: "catalogo" });
+// NOMBRES: `crearRelacion` y no `crearVinculo`.
+//
+// `crearVinculo` ya existe en este archivo, para `clients.CREAR_EXPEDIENTE`:
+// agregar países al expediente de un cliente. Es otra cosa, y reusar el nombre
+// daba un `SyntaxError` que me lo dijo de inmediato. La ruta que estas dos
+// guardan se llama `/relationships`, así que ese es el nombre.
+const crearRelacion = requirePermOrLevel("clients", "CREAR", 75,
+                                         { resource: "vinculo" });
+const borrarRelacion = requirePermOrLevel("clients", "BORRAR", 75,
+                                          { resource: "vinculo" });
+
 const crearCli = requirePermOrLevel("clients", "CREAR", 40);
-const crearVinculo = requirePermOrLevel("clients", "CREAR", 65);
+const crearVinculo = requirePermOrLevel("clients", "CREAR_EXPEDIENTE", 65);
 const editarCli = requirePermOrLevel("clients", "EDITAR", 40);
-const editarNota = requirePermOrLevel("clients", "EDITAR", 65);
+const editarNota = requirePermOrLevel("clients", "EDITAR_EXPEDIENTE", 65);
 const anularCli = requirePermOrLevel("clients", "ANULAR", 65);
 const aprobarKyc = requirePermOrLevel("clients", "APROBAR", 65);
 
@@ -332,13 +547,139 @@ router.get("/leads", verCli, (req, res) => {
 });
 
 // ─── GET /clients/:id — single client ────────────────────────────────────────
-router.get("/:id", (req, res) => {
-  const c = db.prepare("SELECT * FROM clients WHERE id = ?").get(req.params.id);
-  if (!c) return res.status(404).json({ error: "Cliente no encontrado" });
-  // CLIENT/SUPPLIER roles can only see their own linked client
-  if (isClientUser(req.user) && req.user.linked_client_id !== c.id) {
+// LAS RUTAS LITERALES VAN ANTES DE `/:id`, Y NO ES ESTILO
+//
+// `GET /:id` se come cualquier ruta de UN segmento declarada después: pedí
+// `/clients/nit-duplicados` y Express la resolvió como «el cliente cuyo id es
+// "nit-duplicados"», que responde 404. La ruta existía, estaba probada y era
+// inalcanzable.
+//
+// Las de DOS segmentos se salvan por casualidad —`/por-nit/:taxId` y
+// `/catalog/...` no coinciden con `/:id`—, y eso es lo que hace al defecto
+// difícil de ver: unas funcionan y otras no, sin un patrón evidente.
+// ─── GOS-63 · Defecto 51: el mismo NIT en dos clientes distintos ────────────
+//
+// El cliente YA REGISTRADO con ese NIT, si lo hay. Separado en una función
+// porque lo consultan tres sitios —el alta, la edición y la búsqueda previa de
+// la pantalla— y escribir la misma consulta tres veces es cómo se desincroniza:
+// este repositorio ya pagó eso con siete copias de otra condición.
+//
+// Los marcados como DUPLICATE no cuentan: ya se resolvieron a favor de otro
+// registro, y volver a tropezar con ellos impediría registrar al bueno.
+// GOS-136 · Se compara contra TODAS las formas que ese NIT podría tener, no
+// solo contra su canónico. El mismo contribuyente se escribe «890.903.938-8»,
+// «8909039388» y «890903938», y las tres tienen que encontrarse entre sí.
+//
+// Recibe el VALOR TECLEADO y no el canónico: las formas se derivan del texto,
+// porque el guión es la señal de dónde está el dígito de verificación y el
+// canónico ya la perdió.
+function clienteConNit(valor, exceptoId = null) {
+  const formas = nit.formasComparables(valor);
+  if (!formas.length) return null;
+  const marcas = formas.map(() => "?").join(",");
+  return db.prepare(`
+    SELECT id, glv_code, glv_code_permanent, name, company, tax_id,
+           lifecycle_status, kyc_status, active
+      FROM clients
+     WHERE tax_id_norm IN (${marcas})
+       AND (lifecycle_status IS NULL OR lifecycle_status != 'DUPLICATE')
+       AND (? IS NULL OR id != ?)
+     ORDER BY id LIMIT 1`).get(...formas, exceptoId, exceptoId);
+}
+
+// La búsqueda por NIT que la auditoría pidió para la pantalla: «en la pantalla,
+// búsqueda por NIT antes de dejar crear».
+//
+// Responde 200 con `encontrado: false` y no 404: no encontrarlo es una
+// respuesta legítima a la pregunta, no un error, y un 404 haría que el
+// formulario mostrara un fallo donde lo que hay es vía libre.
+router.get("/por-nit/:taxId", verCli, (req, res) => {
+  const r = nit.revisar(req.params.taxId);
+  if (!r.canonico) {
+    return res.status(400).json({ ok: false, error: "NIT_VACIO",
+      detail: "Escriba el NIT o identificación tributaria." });
+  }
+  // GOS-136 · El VALOR tecleado, no el canónico: las formas comparables se
+  // derivan del texto, donde el guión dice dónde está el dígito.
+  const ya = clienteConNit(req.params.taxId);
+  res.json({ ok: true, encontrado: !!ya, cliente: ya || null,
+             nit_normalizado: r.canonico,
+             digito_ok: r.digitoOk ?? null, aviso: r.aviso || null });
+});
+
+// Los NITs repetidos que YA están en la base. Es lo que hace falta para
+// resolverlos con la acción DUPLICATE que este mismo módulo ya tiene, y lo que
+// el arranque pide cuando el índice único no se pudo crear.
+router.get("/nit-duplicados", verCli, (req, res) => {
+  // ─── GOS-136 · AGRUPA POR CONTRIBUYENTE, NO POR TEXTO DE LA COLUMNA ───────
+  //
+  // Agrupaba por `tax_id_norm` exacto, así que no veía al mismo contribuyente
+  // escrito con y sin su dígito de verificación —«890903938» y «8909039388»—,
+  // que es justo la pareja que el hueco de GOS-86b dejó entrar antes de que se
+  // cerrara. El informe decía «no hay repetidos» con los repetidos adentro.
+  //
+  // Ahora se agrupa por la forma SIN dígito, que es la que los dos comparten.
+  // Se hace en JavaScript y no en SQL a propósito: la regla de qué formas son
+  // el mismo contribuyente vive en `utils/nit.js` y no se reescribe en SQL. Es
+  // la misma disciplina de «una sola copia de cada regla» que este repositorio
+  // ya pagó siete veces.
+  const filas = db.prepare(`
+    SELECT id, glv_code, glv_code_permanent, name, company, tax_id, tax_id_norm,
+           kyc_status, created_at
+      FROM clients
+     WHERE tax_id_norm IS NOT NULL
+       AND (lifecycle_status IS NULL OR lifecycle_status != 'DUPLICATE')
+     ORDER BY id`).all();
+
+  // La clave de agrupación: el cuerpo sin dígito de verificación cuando la fila
+  // lo lleva pegado. `formasComparables` ya sabe cuál es, y la más corta es
+  // siempre el cuerpo.
+  const claveDe = (fila) => {
+    const formas = nit.formasComparables(fila.tax_id ?? fila.tax_id_norm);
+    if (!formas.length) return fila.tax_id_norm;
+    return formas.reduce((a, b) => (b.length < a.length ? b : a));
+  };
+
+  const porClave = new Map();
+  for (const f of filas) {
+    const k = claveDe(f);
+    if (!porClave.has(k)) porClave.set(k, []);
+    porClave.get(k).push(f);
+  }
+
+  const detalle = [...porClave.entries()]
+    .filter(([, cs]) => cs.length > 1)
+    .sort((a, b) => b[1].length - a[1].length)
+    .map(([nitClave, clientes]) => ({
+      nit: nitClave, cuantos: clientes.length,
+      // Las formas en que está escrito, que es lo que la persona necesita ver
+      // para entender por qué dos filas son el mismo contribuyente.
+      escrito_como: [...new Set(clientes.map(c => c.tax_id))],
+      clientes: clientes.map(({ tax_id_norm, ...resto }) => resto),
+    }));
+
+  res.json({ ok: true, grupos: detalle.length, duplicados: detalle,
+    nota: detalle.length
+      ? "Resuélvalos con la acción DUPLICATE sobre el registro que sobra, " +
+        "apuntando al canónico. Mientras haya repetidos, el índice único de la " +
+        "base no se puede crear."
+      : "No hay NITs repetidos. El índice único de la base protege el maestro." });
+});
+
+router.get("/:id", verListaCli, (req, res) => {
+  // El acote del portal va ANTES de la consulta, y no después.
+  //
+  // Estaba después, así que un usuario de portal que pedía ids ajenos recibía
+  // 404 para los que no existen y 403 para los que sí: eso le dice cuántos
+  // clientes hay y qué ids están ocupados, que es dato de la competencia. Es
+  // la misma disciplina que ya se aplicó al aportar evidencia, donde la guarda
+  // se subió por encima de la búsqueda para que el código de error no filtrara
+  // en qué etapa estaba el expediente.
+  if (isClientUser(req.user) && Number(req.user.linked_client_id) !== Number(req.params.id)) {
     return res.status(403).json({ error: "Acceso denegado" });
   }
+  const c = db.prepare("SELECT * FROM clients WHERE id = ?").get(req.params.id);
+  if (!c) return res.status(404).json({ error: "Cliente no encontrado" });
   res.json(c);
 });
 
@@ -353,17 +694,30 @@ router.get("/:id/kyc-data", verCli, (req, res) => {
       FROM kyc_submissions WHERE mapped_to_id = ? ORDER BY submitted_at DESC
     `).all(req.params.id);
 
+    // GOS-221 · La misma fuga que la historia de ciclo de vida, en la pantalla
+    // de KYC: 50 eventos con usuario, acción e IP, sin filtro de empresa.
+    const fb = filtroBitacora(req);
+    if (!fb.ok) return res.status(403).json({ error: fb.error, detail: fb.detail });
     const auditEvents = db.prepare(`
       SELECT ts, username, action, ip
-      FROM audit_log WHERE client_id = ? ORDER BY ts DESC LIMIT 50
-    `).all(req.params.id);
+      FROM audit_log
+      WHERE client_id = ? AND (? = 1 OR organization_id = ?)
+      ORDER BY ts DESC LIMIT 50
+    `).all(req.params.id, ...fb.params);
 
+    // GOS-235 · Las tareas del cliente son DE LA EMPRESA QUE MIRA: el maestro
+    // de clientes es común al grupo, pero la agenda sobre ese cliente no. Lo no
+    // atribuido se ve, igual que en la lista de tareas.
     const tasks = db.prepare(`
       SELECT t.id, t.title, t.status, t.priority, t.created_at, u.name AS assigned_name
       FROM tasks t
       LEFT JOIN users u ON u.id = t.assigned_to
-      WHERE t.title LIKE ? ORDER BY t.created_at DESC
-    `).all(`%${client.glv_code || client.id}%`);
+      WHERE t.title LIKE ?
+        AND (t.organization_id = ? OR t.organization_id IS NULL OR ? = 1)
+      ORDER BY t.created_at DESC
+    `).all(`%${client.glv_code || client.id}%`,
+           fb.params.length ? fb.params[0] : null,
+           fb.params.length ? 0 : 1);
 
     let parsedKycData = null;
     if (client.kyc_data) {
@@ -431,7 +785,11 @@ router.patch("/:id/kyc-status", aprobarKyc, async (req, res) => {
         // si hay colisión UNIQUE en glv_code_permanent, el outer transaction revierte
         // tanto el incremento de secuencia como el UPDATE del cliente.
         const nowStr = new Date().toISOString().slice(0, 19).replace("T", " ");
-        const year   = new Date().getFullYear();
+        // GOS-64 · El año de la serie, del día de la OPERACIÓN y no del reloj del
+  // proceso. En UTC, el 31 de diciembre después de las 19:00 de Bogotá el
+  // reloj ya dice el año entrante: el consecutivo saldría en la serie del año
+  // que viene y la que cierra quedaría con un hueco que nadie puede explicar.
+  const year   = consecutivo.anioDeLaSerie();
         const seqRow = db.prepare(
           "UPDATE glv_code_sequences SET last_seq = last_seq + 1, updated_at = ? WHERE entity_code = 'GLV-CO' RETURNING last_seq"
         ).get(nowStr);
@@ -451,19 +809,28 @@ router.patch("/:id/kyc-status", aprobarKyc, async (req, res) => {
         ACTIVE_CLIENT:       "CLIENT_ACTIVATED",
       };
       const action = actionMap[kyc_status] || "KYC_REVIEWED";
-      db.prepare(
-        "INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)"
-      ).run(req.user.username, action, client.glv_code, client.id, req.ip);
+      bitacora(req, {
+        action: action,
+        username: req.user.username,
+        docId: client.glv_code,
+        clientId: client.id,
+        ip: req.ip
+      });
 
       // Auto-task on activation — dentro de la misma transacción
       if (kyc_status === "ACTIVE_CLIENT") {
+        // GOS-235 · La tarea hereda la empresa de QUIEN ACTIVA. Antes nacía
+        // sin empresa y aparecía en la lista de las tres: la activación de un
+        // cliente la hace una empresa concreta, y la tarea de seguimiento es
+        // de ella.
         db.prepare(`
-          INSERT INTO tasks (title, description, priority, assigned_to, created_by, status)
-          VALUES (?, ?, 'medium', ?, ?, 'pending')
+          INSERT INTO tasks (title, description, priority, assigned_to, created_by, status, organization_id)
+          VALUES (?, ?, 'medium', ?, ?, 'pending',
+                  (SELECT organization_id FROM users WHERE id = ?))
         `).run(
           `CLIENT ACTIVATED — ${client.glv_code}`,
           `Cliente activado y listo para operaciones. GLV Code: ${client.glv_code}. Activado por: ${req.user.username}`,
-          req.user.id, req.user.id
+          req.user.id, req.user.id, req.user.id
         );
 
         // El código GLV es el usuario del portal. Se vincula una única cuenta CLIENT.
@@ -477,23 +844,106 @@ router.patch("/:id/kyc-status", aprobarKyc, async (req, res) => {
         if (portalEmail) {
           const username = String(fullClient.glv_code || fullClient.glv_code_permanent || "").toLowerCase();
           if (!username) throw new Error("CLIENT_PORTAL_USERNAME_MISSING");
-          const existingUser = db.prepare("SELECT id FROM users WHERE username=?").get(username);
+          // ─── GOS-78 · Una cuenta que ya existe NO se re-apunta en silencio ──
+          //
+          // EL DEFECTO
+          //
+          // Era `SELECT id FROM users WHERE username=?` y, si había fila,
+          // `UPDATE users SET linked_client_id=?, role='CLIENT', email=?`. O
+          // sea: si el nombre de usuario ya existía, se le cambiaba el cliente
+          // vinculado y el CORREO, sin mirar de quién era esa cuenta.
+          //
+          // CÓMO SE LLEGA A QUE EXISTA
+          //
+          // El nombre de usuario sale de `glv_code || glv_code_permanent`, y
+          // esos son DOS espacios de nombres distintos sin garantía de
+          // unicidad entre ellos:
+          //
+          //   `glv_code`           lo manda el formulario web en el cuerpo de
+          //                        `POST /clients/kyc`, y NO tiene índice único.
+          //   `glv_code_permanent` lo acuña esta misma transacción con la
+          //                        secuencia, y SÍ tiene índice único.
+          //
+          // Un `glv_code` del formulario igual a un `glv_code_permanent` ya
+          // acuñado —y el formato es predecible— produce el mismo nombre de
+          // usuario. Entonces el cliente legítimo PERDÍA su portal y su correo
+          // quedaba reemplazado por el del otro expediente: con ese correo se
+          // pide el enlace de contraseña, así que es la cuenta entera.
+          //
+          // No es alcanzable desde fuera: `POST /clients/kyc` exige el secreto
+          // del puente, de 32 caracteres o más. Es alcanzable por COLISIÓN
+          // entre los dos espacios de nombres, y el daño no lo hace la
+          // colisión sino cómo se atendía.
+          //
+          // LO QUE SE CONSERVA
+          //
+          // El caso legítimo de esta rama es reactivar al MISMO cliente: su
+          // cuenta ya existe y hay que volver a habilitarla. Eso sigue igual.
+          // Lo que se detiene es tomar la cuenta de OTRO expediente.
+          const existingUser = db.prepare(
+            // ALCANCE GLOBAL A PROPOSITO: busca por NOMBRE DE USUARIO, único en todo
+        // el sistema. Es resolver una identidad, no recorrer un directorio.
+        "SELECT id, role, linked_client_id FROM users WHERE username=?").get(username);
+          if (existingUser && existingUser.linked_client_id !== client.id) {
+            // Se lanza para que la transacción entera se revierta: el cliente
+            // conserva su estado anterior en lugar de quedar activado con una
+            // cuenta de portal que no es suya. El mensaje dice qué hacer,
+            // porque quien lo recibe es cumplimiento y no un programador.
+            throw new Error(
+              `CLIENT_PORTAL_USERNAME_EN_USO: el usuario de portal "${username}" ` +
+              `ya pertenece a ${existingUser.linked_client_id == null
+                ? `una cuenta interna con rol ${existingUser.role}`
+                : `el cliente ${existingUser.linked_client_id}`}. ` +
+              `El código de este expediente colisiona con uno ya asignado: ` +
+              `corrija el código antes de activarlo. No se reasigna la cuenta ` +
+              `existente, porque eso le quitaría el portal y el correo a su dueño.`);
+          }
           if (existingUser) {
-            db.prepare("UPDATE users SET linked_client_id=?, role='CLIENT', email=?, active=1 WHERE id=?")
-              .run(client.id, portalEmail.toLowerCase(), existingUser.id);
+            // ALCANCE COMPROBADO ARRIBA: `existingUser` salió de la búsqueda por
+            // NOMBRE DE USUARIO de unas líneas arriba, que es único en todo el
+            // sistema. Y la empresa se alinea con la del cliente por lo mismo
+            // que en el INSERT de abajo: la cuenta de portal es del cliente.
+            db.prepare(`UPDATE users SET linked_client_id=?, role='CLIENT', email=?,
+                 active=1, organization_id=COALESCE(organization_id, ?) WHERE id=?`)
+              .run(client.id, portalEmail.toLowerCase(),
+                   fullClient.organization_id ?? null, existingUser.id);
           } else {
             const temporaryHash = bcrypt.hashSync(crypto.randomBytes(32).toString("hex"), 10);
+            // ─── GOS-167 · La cuenta de portal NACE CON LA EMPRESA DEL CLIENTE ──
+            //
+            // Nacía sin `organization_id`, o sea exactamente el usuario mal
+            // configurado que GOS-164 y GOS-166 vinieron cerrando: con el `1=1`
+            // de `filtroDeActor` un usuario sin empresa veía listados de las
+            // tres, y con las guardas nuevas no puede hacer nada. Las dos
+            // respuestas son malas.
+            //
+            // La empresa sale del CLIENTE —la fila que esta ruta ya trajo— y no
+            // de quien provisiona: si saliera del administrador, un
+            // administrador que cruza empresas crearía la cuenta del cliente en
+            // la empresa equivocada.
             db.prepare(`INSERT INTO users
-              (username, password, role, name, email, first_login, profile_completed, linked_client_id, active)
-              VALUES (?, ?, 'CLIENT', ?, ?, 1, 1, ?, 1)`)
-              .run(username, temporaryHash, fullClient.glv_code || username, portalEmail.toLowerCase(), client.id);
+              (username, password, role, name, email, first_login, profile_completed, linked_client_id, active, organization_id)
+              VALUES (?, ?, 'CLIENT', ?, ?, 1, 1, ?, 1, ?)`)
+              .run(username, temporaryHash, fullClient.glv_code || username,
+                   portalEmail.toLowerCase(), client.id,
+                   fullClient.organization_id ?? null);
           }
-          db.prepare("INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)")
-            .run(req.user.username, "CLIENT_PORTAL_PROVISIONED", fullClient.glv_code, client.id, req.ip);
+          bitacora(req, {
+            action: "CLIENT_PORTAL_PROVISIONED",
+            username: req.user.username,
+            docId: fullClient.glv_code,
+            clientId: client.id,
+            ip: req.ip
+          });
         } else {
           // No bloquea la aprobación KYC heredada sin correo. Compliance conserva evidencia para completar el dato.
-          db.prepare("INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)")
-            .run(req.user.username, "CLIENT_PORTAL_PENDING_EMAIL", fullClient.glv_code, client.id, req.ip);
+          bitacora(req, {
+            action: "CLIENT_PORTAL_PENDING_EMAIL",
+            username: req.user.username,
+            docId: fullClient.glv_code,
+            clientId: client.id,
+            ip: req.ip
+          });
         }
       }
     })();
@@ -505,6 +955,10 @@ router.patch("/:id/kyc-status", aprobarKyc, async (req, res) => {
       let inviteTokenHash = null;
       try {
         const activated = db.prepare("SELECT id, glv_code FROM clients WHERE id=?").get(req.params.id);
+        // ALCANCE COMPROBADO ARRIBA: busca la cuenta de portal DEL CLIENTE que
+        // se acaba de traer, por su `linked_client_id`. No es una enumeración
+        // del directorio: devuelve la cuenta de UN cliente, y la frontera la da
+        // el cliente, que es la fila que el manejador ya trajo.
         const account = db.prepare("SELECT id, username, name, email FROM users WHERE linked_client_id=? AND role='CLIENT' AND active=1").get(activated.id);
         if (account && account.email) {
           const rawToken = crypto.randomBytes(32).toString("hex");
@@ -518,8 +972,13 @@ router.patch("/:id/kyc-status", aprobarKyc, async (req, res) => {
           if (!origin) throw new Error("CLIENT_ORIGIN_NOT_CONFIGURED");
           await sendPasswordResetEmail(account, `${origin}/reset-password?token=${rawToken}`);
           portalInvitation = { sent: true, username: account.username };
-          db.prepare("INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)")
-            .run(req.user.username, "CLIENT_PORTAL_INVITATION_SENT", activated.glv_code, activated.id, req.ip);
+          bitacora(req, {
+            action: "CLIENT_PORTAL_INVITATION_SENT",
+            username: req.user.username,
+            docId: activated.glv_code,
+            clientId: activated.id,
+            ip: req.ip
+          });
         }
       } catch (inviteError) {
         console.error("[CLIENT_PORTAL_INVITATION]", inviteError.message);
@@ -528,8 +987,13 @@ router.patch("/:id/kyc-status", aprobarKyc, async (req, res) => {
         try {
           // El enlace nunca llegó al cliente: se invalida para no dejar un token vivo sin entregar.
           if (inviteTokenHash) db.prepare("DELETE FROM password_reset_tokens WHERE token_hash=?").run(inviteTokenHash);
-          db.prepare("INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)")
-            .run(req.user.username, "CLIENT_PORTAL_INVITATION_PENDING", client.glv_code, client.id, req.ip);
+          bitacora(req, {
+            action: "CLIENT_PORTAL_INVITATION_PENDING",
+            username: req.user.username,
+            docId: client.glv_code,
+            clientId: client.id,
+            ip: req.ip
+          });
         } catch (_) {}
       }
     }
@@ -537,6 +1001,37 @@ router.patch("/:id/kyc-status", aprobarKyc, async (req, res) => {
     res.json({ ...db.prepare("SELECT * FROM clients WHERE id = ?").get(req.params.id), portal_invitation: portalInvitation });
   } catch (e) {
     console.error("[PATCH /clients/:id/kyc-status]", e.message);
+
+    // ─── GOS-78 · Un choque de estado no es un fallo del servidor ────────────
+    //
+    // El 500 genérico dice «inténtelo de nuevo o contacte a soporte», y para
+    // estos dos casos eso es justo lo contrario de lo que hay que hacer:
+    // reintentar NO va a funcionar nunca, porque lo que falla es el código del
+    // expediente y no el servidor.
+    //
+    // Es 409 y no 400 por la misma razón que el defecto 56: la petición es
+    // válida y el documento existe; lo que impide la acción es el estado en
+    // que están los datos. Y el detalle viaja, porque quien lo lee es
+    // cumplimiento y necesita saber qué corregir.
+    // `CLIENT_PORTAL_USERNAME_MISSING` está mapeado pero HOY ES CÓDIGO MUERTO:
+    // la activación acuña el código permanente cuando falta, así que después
+    // de ese paso el usuario nunca está vacío. Lo descubrí escribiendo la
+    // prueba, que esperaba un 409 y recibió un 200. Se conserva el mapeo
+    // porque no cuesta nada y queda correcto si la acuñación cambia, pero no
+    // es un camino vivo y no hay que leerlo como tal.
+    const choques = {
+      CLIENT_PORTAL_USERNAME_EN_USO: "CLIENT_PORTAL_USERNAME_EN_USO",
+      CLIENT_PORTAL_USERNAME_MISSING: "CLIENT_PORTAL_USERNAME_MISSING",
+    };
+    const codigo = Object.keys(choques).find(c => e.message.startsWith(c));
+    if (codigo) {
+      return res.status(409).json({ ok: false, error: codigo,
+        detail: codigo === "CLIENT_PORTAL_USERNAME_MISSING"
+          ? "Este expediente no tiene código GLV, y el código es el usuario del " +
+            "portal. No se puede activar sin él: asígnele el código antes de activarlo."
+          : e.message.slice(codigo.length + 2) });
+    }
+
     res.status(500).json({ error: "Error actualizando el estado KYC. Inténtelo de nuevo o contacte a soporte." });
   }
 });
@@ -546,53 +1041,205 @@ router.post("/", crearCli, (req, res) => {
   const { type, name, company, country, representative, email, phone, whatsapp, address, tax_id, preferred_lang } = req.body;
   if (!name) return res.status(400).json({ error: "Nombre requerido" });
 
+  // EL NIT, ANTES DE INSERTAR
+  //
+  // Se RECHAZA y no se avisa. Dos expedientes del mismo contribuyente es el
+  // defecto que parte la cartera y el historial en dos, y el KYC se acaba
+  // haciendo sobre uno de los dos sin que nadie sepa cuál. No hay lectura
+  // legítima de dos clientes con el mismo NIT: el que ya está es el cliente.
+  //
+  // La respuesta trae el id y el código del que ya existe, que es lo que la
+  // persona necesita: no estaba intentando crear un duplicado, estaba
+  // intentando encontrar a su cliente.
+  const revision = nit.revisar(tax_id, { pais: country });
+  if (revision.canonico) {
+    const ya = clienteConNit(tax_id);
+    if (ya) {
+      return res.status(409).json({ ok: false, error: "NIT_YA_REGISTRADO",
+        cliente: ya,
+        detail: `El NIT ${tax_id} ya está registrado como ${ya.name}` +
+                `${ya.company ? ` (${ya.company})` : ""}, código ` +
+                `${ya.glv_code_permanent || ya.glv_code || ya.id}. Es el mismo ` +
+                `contribuyente: use ese expediente en vez de abrir otro. Si de ` +
+                `verdad son dos entidades distintas, revise el NIT.` });
+    }
+  }
+
   const r = db.prepare(`
     INSERT INTO clients
-      (type, name, company, country, representative, email, phone, whatsapp, address, tax_id, preferred_lang, created_by, registration_source)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'MANUAL')
+      (type, name, company, country, representative, email, phone, whatsapp, address, tax_id, tax_id_norm, preferred_lang, created_by, registration_source)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'MANUAL')
   `).run(
     type || "buyer", name, company || null, country || null, representative || null,
     email || null, phone || null, whatsapp || null, address || null,
-    tax_id || null, preferred_lang || "en", req.user.id
+    tax_id || null, revision.canonico, preferred_lang || "en", req.user.id
   );
 
-  res.status(201).json(db.prepare("SELECT * FROM clients WHERE id = ?").get(r.lastInsertRowid));
+  const creado = db.prepare("SELECT * FROM clients WHERE id = ?").get(r.lastInsertRowid);
+  // El aviso del dígito de verificación va APARTE del rechazo, y no bloquea:
+  // el sistema también registra compradores del exterior, cuyo identificador
+  // no es un NIT y no lleva ese dígito. Bloquear por él dejaría sin poder
+  // registrar a un comprador de Medio Oriente, que es el negocio que esto hace.
+  res.status(201).json(revision.aviso ? { ...creado, aviso: revision.aviso } : creado);
 });
 
 // ─── PUT /clients/:id — update client ────────────────────────────────────────
-router.put("/:id", editarCli, (req, res) => {
-  const c = db.prepare("SELECT id FROM clients WHERE id = ?").get(req.params.id);
-  if (!c) return res.status(404).json({ error: "Cliente no encontrado" });
+// Defecto 52 · El último que guarda ganaba, sin versión y sin auditoría.
+//
+// Los campos que se auditan con VALOR y los que solo con NOMBRE.
+//
+// La bitácora tiene que permitir reconstruir un cambio pisado; eso pide guardar
+// el valor anterior. Pero `audit_log` no está cifrada, y nombre, correo,
+// teléfono, dirección y NIT son datos personales que el sistema sí cifra en su
+// tabla. Volcarlos en la bitácora crearía una SEGUNDA COPIA EN CLARO de
+// exactamente lo que se cifró en la primera, y el cifrado de `clients` dejaría
+// de servir para nada.
+//
+// Así que de los campos personales se registra QUÉ cambió y no a qué: queda la
+// atribución —quién, cuándo, qué campo— sin una copia nueva del dato. De los
+// demás se registra el valor, porque reconstruir «lo pusieron en INACTIVO» o
+// «le cambiaron el país» no expone a nadie.
+const CLI_CAMPOS_PII = new Set(["name", "company", "representative", "email",
+                                "phone", "whatsapp", "address", "tax_id"]);
 
-  const { type, name, company, country, representative, email, phone, whatsapp, address, tax_id, preferred_lang, active } = req.body;
+router.put("/:id", editarCli, (req, res) => {
+  const antes = db.prepare("SELECT * FROM clients WHERE id = ?").get(req.params.id);
+  if (!antes) return res.status(404).json({ error: "Cliente no encontrado" });
+
+  const { type, name, company, country, representative, email, phone, whatsapp,
+          address, tax_id, preferred_lang, active } = req.body;
+
+  // LA VERSIÓN OPTIMISTA
+  //
+  // Quien edita manda la fecha de modificación que leyó. Si no coincide, otro
+  // guardó entremedio: se responde 409 con lo que cambió y no se pisa nada.
+  //
+  // Es OPCIONAL a propósito. Exigirla rompería a todo formulario que hoy no la
+  // manda, y el frontend todavía no la envía. Sin ella el comportamiento es el
+  // de siempre —el último gana— pero ahora queda auditado, que era «lo primero
+  // y barato» que recomendó la auditoría. Cuando el formulario la mande, la
+  // protección se activa sola.
+  const esperada = req.body.expected_updated_at;
+  if (esperada !== undefined && esperada !== null &&
+      String(esperada) !== String(antes.updated_at ?? "")) {
+    const cambiados = ["type", "name", "company", "country", "representative",
+                       "email", "phone", "whatsapp", "address", "tax_id",
+                       "preferred_lang", "active"]
+      .filter(k => req.body[k] !== undefined &&
+                   String(req.body[k] ?? "") !== String(antes[k] ?? ""));
+    return res.status(409).json({
+      error: "CLIENTE_MODIFICADO",
+      updated_at: antes.updated_at,
+      expected_updated_at: esperada,
+      campos_en_conflicto: cambiados,
+      detail: "Otra persona guardó esta ficha después de que usted la abrió. " +
+              "Si guarda ahora, su versión pisa la de ella sin que se entere. " +
+              "Vuelva a cargar la ficha y repita solo lo que quiera cambiar.",
+    });
+  }
+
+  // GOS-63 · EL NIT TAMBIÉN SE DEFIENDE AL EDITAR
+  //
+  // Sin esto el defecto 51 entra por la puerta de atrás: se crea el cliente sin
+  // NIT —que el alta permite, porque un comprador del exterior puede no
+  // tenerlo— y después se le pone el NIT de otro. El resultado es el mismo que
+  // el defecto describe: dos expedientes del mismo contribuyente.
+  //
+  // Se excluye el propio id: guardar la ficha sin cambiar el NIT no puede
+  // chocar consigo misma.
+  const revEdit = nit.revisar(tax_id, { pais: country ?? antes.country });
+  if (revEdit.canonico && revEdit.canonico !== antes.tax_id_norm) {
+    const ya = clienteConNit(tax_id, Number(req.params.id));
+    if (ya) {
+      return res.status(409).json({ ok: false, error: "NIT_YA_REGISTRADO",
+        cliente: ya,
+        detail: `Ese NIT ya está registrado como ${ya.name}, código ` +
+                `${ya.glv_code_permanent || ya.glv_code || ya.id}. Dos ` +
+                `expedientes del mismo contribuyente parten la cartera y el ` +
+                `historial en dos. Si este registro es el duplicado, márquelo ` +
+                `con la acción DUPLICATE apuntando al ${ya.id}.` });
+    }
+  }
+
+  const ahora = new Date().toISOString();
   db.prepare(`
     UPDATE clients SET
       type = COALESCE(?, type), name = COALESCE(?, name), company = COALESCE(?, company),
       country = COALESCE(?, country), representative = COALESCE(?, representative),
       email = COALESCE(?, email), phone = COALESCE(?, phone), whatsapp = COALESCE(?, whatsapp),
       address = COALESCE(?, address), tax_id = COALESCE(?, tax_id),
-      preferred_lang = COALESCE(?, preferred_lang), active = COALESCE(?, active)
+      -- La forma canónica se recalcula con el NIT nuevo. Si no se tocó el NIT,
+      -- el valor llega nulo y COALESCE conserva la que había: sin esto, guardar
+      -- la ficha sin tocar el NIT dejaría la columna de comparación vacía y el
+      -- índice único dejaría de proteger esa fila.
+      -- (Sin comillas invertidas en este comentario: van dentro de una
+      --  plantilla de JavaScript y la cierran. Es la cuarta vez que me pasa.)
+      tax_id_norm = COALESCE(?, tax_id_norm),
+      preferred_lang = COALESCE(?, preferred_lang), active = COALESCE(?, active),
+      updated_at = ?
     WHERE id = ?
   `).run(
     type||null, name||null, company||null, country||null, representative||null,
     email||null, phone||null, whatsapp||null, address||null, tax_id||null,
-    preferred_lang||null, active !== undefined ? (active ? 1 : 0) : null, req.params.id
+    revEdit.canonico || null,
+    preferred_lang||null, active !== undefined ? (active ? 1 : 0) : null,
+    ahora, req.params.id
   );
 
-  res.json(db.prepare("SELECT * FROM clients WHERE id = ?").get(req.params.id));
+  const despues = db.prepare("SELECT * FROM clients WHERE id = ?").get(req.params.id);
+
+  // LA BITÁCORA, QUE NO EXISTÍA
+  //
+  // `PUT /clients/:id` no escribía una sola línea. Un cambio pisado no dejaba
+  // rastro ni para reconstruirlo después: no se sabía quién lo hizo, cuándo, ni
+  // qué tocó.
+  //
+  // Solo se escribe si algo cambió de verdad. Una línea por cada guardado que no
+  // cambió nada convierte la bitácora en ruido, y entonces nadie la lee cuando
+  // hace falta.
+  const diff = {};
+  for (const k of Object.keys(despues)) {
+    if (k === "updated_at" || String(antes[k] ?? "") === String(despues[k] ?? "")) continue;
+    diff[k] = CLI_CAMPOS_PII.has(k)
+      ? "(dato personal: cambió, el valor no se copia a la bitácora)"
+      : { antes: antes[k], despues: despues[k] };
+  }
+
+  if (Object.keys(diff).length) {
+    try {
+      bitacora(req, {
+        action: "CLIENT_UPDATED",
+        username: req.user.username,
+        docId: antes.glv_code || null,
+        clientId: antes.id,
+        details: { campos: Object.keys(diff), diff },
+        ip: ipDeLaPeticion(req)
+      });
+    } catch (e) {
+      // La bitácora no puede tumbar el guardado, pero tampoco callarse: once
+      // módulos pasaron meses sin escribir una línea por un catch silencioso.
+      console.error(`[PUT /clients/${req.params.id}] cambio guardado sin auditar: ${e.message}`);
+    }
+  }
+
+  res.json(despues);
 });
 
 // ─── PATCH /clients/:id/archive — archive client (DIRECTOR 75+) ──────────────
-router.patch("/:id/archive", requireLevel(75), (req, res) => {
+router.patch("/:id/archive", archivarExp, (req, res) => {
   try {
     const client = db.prepare("SELECT id, glv_code, kyc_status FROM clients WHERE id = ?").get(req.params.id);
     if (!client) return res.status(404).json({ error: "Cliente no encontrado" });
 
     db.prepare("UPDATE clients SET active = 0, lead_status = 'ARCHIVED' WHERE id = ?").run(req.params.id);
 
-    db.prepare(
-      "INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)"
-    ).run(req.user.username, "CLIENT_ARCHIVED", client.glv_code, client.id, req.ip);
+    bitacora(req, {
+      action: "CLIENT_ARCHIVED",
+      username: req.user.username,
+      docId: client.glv_code,
+      clientId: client.id,
+      ip: req.ip
+    });
 
     res.json(db.prepare("SELECT * FROM clients WHERE id = ?").get(req.params.id));
   } catch (e) {
@@ -646,9 +1293,13 @@ router.patch("/:id/lifecycle", editarCli, (req, res) => {
 
     db.prepare(`UPDATE clients SET ${updates.join(", ")} WHERE id = ?`).run(...vals, req.params.id);
 
-    db.prepare(
-      "INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)"
-    ).run(req.user.username, LIFECYCLE_AUDITS[action], client.glv_code, client.id, req.ip);
+    bitacora(req, {
+      action: LIFECYCLE_AUDITS[action],
+      username: req.user.username,
+      docId: client.glv_code,
+      clientId: client.id,
+      ip: req.ip
+    });
 
     res.json(db.prepare("SELECT * FROM clients WHERE id = ?").get(req.params.id));
   } catch (e) {
@@ -665,13 +1316,17 @@ router.get("/:id/lifecycle-history", verCli, (req, res) => {
     ).get(req.params.id);
     if (!client) return res.status(404).json({ error: "Cliente no encontrado" });
 
+    const fb = filtroBitacora(req);
+    if (!fb.ok) return res.status(403).json({ error: fb.error, detail: fb.detail });
+
     const history = db.prepare(`
       SELECT al.ts, al.username, al.action, al.ip, u.name AS actor_name
       FROM audit_log al
       LEFT JOIN users u ON u.username = al.username
       WHERE al.client_id = ? AND al.action LIKE 'LIFECYCLE_%'
+        AND (? = 1 OR al.organization_id = ?)
       ORDER BY al.ts DESC LIMIT 100
-    `).all(req.params.id);
+    `).all(req.params.id, ...fb.params);
 
     res.json({ client, history });
   } catch (e) {
@@ -681,7 +1336,18 @@ router.get("/:id/lifecycle-history", verCli, (req, res) => {
 });
 
 // ─── canDeleteClient — referential integrity check ───────────────────────────
+// ─── GOS-228 · ACÁ EL ALCANCE GLOBAL ES LA PROTECCIÓN, NO LA FUGA ──────────
+//
+// Esta función decide si un cliente se puede borrar. Acotarla por empresa
+// sería el defecto: si la empresa A tiene cinco operaciones con ese cliente y
+// la empresa B pide borrarlo, un conteo acotado a B devolvería CERO y
+// autorizaría borrar un cliente que A está usando.
+//
+// O sea: lo que en una lectura es una fuga, en una guarda de integridad es lo
+// que impide el daño. Va global a propósito, y queda escrito para que nadie lo
+// «arregle» acotándolo.
 function canDeleteClient(clientId) {
+  // ALCANCE GLOBAL A PROPOSITO: integridad-referencial-de-todo-el-grupo
   const operations = db.prepare("SELECT COUNT(*) AS n FROM operations WHERE client_id = ?").get(clientId)?.n || 0;
   const documents  = db.prepare("SELECT COUNT(*) AS n FROM client_documents WHERE client_id = ? AND status != 'DELETED'").get(clientId)?.n || 0;
   const tasks      = db.prepare("SELECT COUNT(*) AS n FROM tasks t JOIN operations o ON o.id = t.operation_id WHERE o.client_id = ?").get(clientId)?.n || 0;
@@ -695,7 +1361,7 @@ function canDeleteClient(clientId) {
 }
 
 // ─── DELETE /clients/:id — PERMANENT DELETE (SUPER_ADMIN 100 only) ───────────
-router.delete("/:id", requireLevel(100), (req, res) => {
+router.delete("/:id", borrarExp, (req, res) => {
   try {
     const client = db.prepare("SELECT id, glv_code, active, lead_status FROM clients WHERE id = ?").get(req.params.id);
     if (!client) return res.status(404).json({ error: "Cliente no encontrado" });
@@ -718,6 +1384,11 @@ router.delete("/:id", requireLevel(100), (req, res) => {
     // Force-delete path: only orphan tasks remain — SUPER_ADMIN may proceed
     const isForce = tasks > 0;
     if (isForce) {
+      // ALCANCE GLOBAL A PROPOSITO: limpia-lo-que-va-a-romper
+      //
+      // Igual que la guarda de arriba: acotar esto por empresa dejaría tareas
+      // huérfanas apuntando a operaciones borradas de otra empresa. Si el
+      // borrado forzado procede, tiene que limpiar TODO lo que rompe.
       db.prepare(
         "DELETE FROM tasks WHERE operation_id IN (SELECT id FROM operations WHERE client_id = ?)"
       ).run(req.params.id);
@@ -729,17 +1400,25 @@ router.delete("/:id", requireLevel(100), (req, res) => {
     ).run(req.params.id).changes;
 
     if (kycUnlinked > 0) {
-      db.prepare(
-        "INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)"
-      ).run(req.user.username, "CLIENT_UNLINK_KYC", client.glv_code, client.id, req.ip);
+      bitacora(req, {
+        action: "CLIENT_UNLINK_KYC",
+        username: req.user.username,
+        docId: client.glv_code,
+        clientId: client.id,
+        ip: req.ip
+      });
     }
 
     db.prepare("DELETE FROM clients WHERE id = ?").run(req.params.id);
 
     const auditAction = isForce ? "CLIENT_FORCE_DELETE" : "CLIENT_PERMANENT_DELETE";
-    db.prepare(
-      "INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)"
-    ).run(req.user.username, auditAction, client.glv_code, client.id, req.ip);
+    bitacora(req, {
+      action: auditAction,
+      username: req.user.username,
+      docId: client.glv_code,
+      clientId: client.id,
+      ip: req.ip
+    });
 
     res.json({ ok: true, deleted_id: Number(req.params.id), glv_code: client.glv_code, force: isForce, kyc_unlinked: kycUnlinked });
   } catch (e) {
@@ -766,7 +1445,7 @@ const docUpload = multer({
 });
 
 // ─── GET /clients/:id/documents (COMPLIANCE 65+) ─────────────────────────────
-router.get("/:id/documents", verCli, (req, res) => {
+router.get("/:id/documents", verCliOPropio, (req, res) => {
   try {
     const docs = db.prepare(`
       SELECT d.*, u.name AS uploaded_by_name
@@ -784,8 +1463,10 @@ router.get("/:id/documents", verCli, (req, res) => {
 
 // ─── POST /clients/:id/documents/upload (COMPLIANCE 65+) ─────────────────────
 router.post("/:id/documents/upload", (req, res, next) => {
-  const ownClient = (req.user.role === "CLIENT" || req.user.role === "SUPPLIER") && Number(req.user.linked_client_id) === Number(req.params.id);
-  if (!ownClient && (ROLE_LEVEL[req.user.role] || 0) < 65) return res.status(403).json({ error: "Acceso denegado" });
+  // GOS-79 · La misma excepción que el listado y la descarga, con su nombre.
+  // Estaba escrita a mano solo acá, y por eso el cliente podía subir y no ver.
+  if (esSuPropioExpediente(req)) return next();
+  if ((ROLE_LEVEL[req.user.role] || 0) < 65) return res.status(403).json({ error: "Acceso denegado" });
   next();
 }, docUpload.single("file"), async (req, res) => {
   try {
@@ -815,9 +1496,13 @@ router.post("/:id/documents/upload", (req, res, next) => {
       key, url, req.user.id, notes || null
     );
 
-    db.prepare(
-      "INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)"
-    ).run(req.user.username, "DOCUMENT_UPLOADED", `${document_type || "OTHER"}:${req.file.originalname}`, client.id, req.ip);
+    bitacora(req, {
+      action: "DOCUMENT_UPLOADED",
+      username: req.user.username,
+      docId: `${document_type || "OTHER"}:${req.file.originalname}`,
+      clientId: client.id,
+      ip: req.ip
+    });
 
     res.status(201).json(db.prepare(
       "SELECT d.*, u.name AS uploaded_by_name FROM client_documents d LEFT JOIN users u ON u.id = d.uploaded_by WHERE d.id = ?"
@@ -842,9 +1527,13 @@ router.delete("/:id/documents/:docId", anularCli, async (req, res) => {
       try { await r2.deleteObject(doc.r2_key); } catch (e) { console.warn("[doc-delete] R2 delete failed:", e.message); }
     }
 
-    db.prepare(
-      "INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)"
-    ).run(req.user.username, "DOCUMENT_DELETED", doc.file_name, parseInt(req.params.id), req.ip);
+    bitacora(req, {
+      action: "DOCUMENT_DELETED",
+      username: req.user.username,
+      docId: doc.file_name,
+      clientId: parseInt(req.params.id),
+      ip: req.ip
+    });
 
     res.json({ ok: true, deleted_id: Number(req.params.docId) });
   } catch (e) {
@@ -854,7 +1543,7 @@ router.delete("/:id/documents/:docId", anularCli, async (req, res) => {
 });
 
 // ─── GET /clients/:id/documents/:docId/url (COMPLIANCE 65+) ──────────────────
-router.get("/:id/documents/:docId/url", verCli, async (req, res) => {
+router.get("/:id/documents/:docId/url", verCliOPropio, async (req, res) => {
   try {
     const doc = db.prepare(
       "SELECT * FROM client_documents WHERE id = ? AND client_id = ? AND status = 'ACTIVE'"
@@ -863,7 +1552,23 @@ router.get("/:id/documents/:docId/url", verCli, async (req, res) => {
 
     let url = doc.url;
     if (doc.r2_key) {
-      try { url = await r2.getSignedDownloadUrl(doc.r2_key, 3600); } catch (e) {}
+      try { url = await r2.getSignedDownloadUrl(doc.r2_key, 3600); }
+      catch (e) {
+        // GOS-263 · Acá había `catch (e) {}`. Al fallar la firma, `url` se
+        // quedaba en `doc.url`, que para un documento guardado en R2 es nulo:
+        // la respuesta salía 200 con `{ url: null }` y la persona veía un
+        // enlace que no abre, sin una palabra de por qué.
+        registrarSilencio("url_firmada_de_documento", e);
+      }
+    }
+    if (!url) {
+      // Falló la firma y no hay enlace alternativo. Se dice, en vez de
+      // devolver 200 con nada dentro: un 200 vacío manda a buscar el defecto
+      // al navegador, donde no está.
+      return res.status(502).json({
+        error: "No se pudo generar el enlace de descarga del documento. " +
+               "El archivo sigue guardado; vuelva a intentarlo en un momento.",
+      });
     }
     res.json({ url, file_name: doc.file_name, mime_type: doc.mime_type });
   } catch (e) {
@@ -916,7 +1621,7 @@ router.get("/catalog/document-types", verCli, (req, res) => {
 });
 
 // POST /clients/catalog/document-types (CORPORATE_ADMIN 90+)
-router.post("/catalog/document-types", requireLevel(90), (req, res) => {
+router.post("/catalog/document-types", crearCatalogo, (req, res) => {
   const { code, name, category_id, applicable_countries, requires_expiry, description } = req.body;
   if (!code || !name || !category_id) return res.status(400).json({ error: "code, name y category_id son requeridos" });
   try {
@@ -1104,7 +1809,7 @@ router.get("/:id/relationships", verCli, (req, res) => {
 });
 
 // POST /clients/:id/relationships
-router.post("/:id/relationships", requireLevel(75), (req, res) => {
+router.post("/:id/relationships", crearRelacion, (req, res) => {
   if (!getClientOrFail(req.params.id, res)) return;
   const { target_client_id, relationship_type, notes } = req.body;
   if (!target_client_id || !relationship_type) return res.status(400).json({ error: "target_client_id y relationship_type son requeridos" });
@@ -1124,7 +1829,7 @@ router.post("/:id/relationships", requireLevel(75), (req, res) => {
 });
 
 // DELETE /clients/:id/relationships/:relId
-router.delete("/:id/relationships/:relId", requireLevel(75), (req, res) => {
+router.delete("/:id/relationships/:relId", borrarRelacion, (req, res) => {
   const row = db.prepare("SELECT id FROM client_relationships WHERE id=? AND (source_client_id=? OR target_client_id=?)").get(req.params.relId, req.params.id, req.params.id);
   if (!row) return res.status(404).json({ error: "Relación no encontrada" });
   db.prepare("DELETE FROM client_relationships WHERE id=?").run(req.params.relId);

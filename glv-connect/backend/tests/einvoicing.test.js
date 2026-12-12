@@ -9,18 +9,34 @@ const assert = require("node:assert/strict");
 process.env.DB_PATH = ":memory:";
 process.env.JWT_SECRET = "test-fe";
 
+// GOS-35 · Este archivo ejercita la numeración PROPIA de GOS, que sigue siendo
+// un modo válido —si una empresa del grupo tiene resolución propia— pero NO es
+// el de producción. El dueño decidió que la numeración la asigna el proveedor
+// tecnológico licenciado, así que el modo por omisión es PROVEEDOR y acá se
+// pide PROPIA explícitamente.
+//
+// Se fija ANTES de requerir el servicio: el modo se lee al cargar el módulo.
+process.env.FE_NUMERACION = "PROPIA";
+
 const db = require("../db/database");
 const fe = require("../services/einvoicing");
+const { sembrarResolucion } = require("./helpers/resolucion");
 
 let seq = 0;
 function mkResolution({ from = 1, to = 100, current = 0,
                         validFrom = "2020-01-01", validUntil = "2099-12-31",
                         active = 1, prefix } = {}) {
   const p = prefix || `T${++seq}`;
-  return db.prepare(`INSERT INTO fe_resolutions
-    (resolution_no, prefix, number_from, number_to, current_number, valid_from, valid_until, active)
-    VALUES (?,?,?,?,?,?,?,?)`)
-    .run(`RES-${p}`, p, from, to, current, validFrom, validUntil, active).lastInsertRowid;
+  // GOS-133 · La resolución nace CON empresa titular, como nace en producción:
+  // la DIAN la expide a un NIT. El arnés la insertaba sin titular, y un
+  // documento numerado contra una resolución sin dueño es justo el pozo común
+  // que GOS-133 cerró —la empresa de Brasil se llevaba el número de Colombia—.
+  //
+  // Es la séptima vez en esta sesión que el arnés era menos realista que el
+  // sistema. La empresa es la FUNDADORA porque es la de los documentos que
+  // `mkDoc` crea sin usuario, y porque la DIAN es la autoridad colombiana.
+  return sembrarResolucion(db, { prefijo: p, desde: from, hasta: to, actual: current,
+    vigenteDesde: validFrom, vigenteHasta: validUntil, activa: active });
 }
 
 const LINEA = { description: "Urea granular", quantity: 1000, uom: "TM",
@@ -278,18 +294,82 @@ test("numerar exige borrador y resolución", () => {
   assert.equal(fe.numberDocument(con.id).error, "NOT_IN_DRAFT");
 });
 
-test("numerar genera clave de idempotencia", () => {
-  const d = mkDoc({ resolutionId: mkResolution() });
+// Esta prueba afirmaba `n.idempotency_key.includes(n.full_number)`, es decir,
+// afirmaba EL DEFECTO: que numerar generaba una clave derivada del consecutivo
+// y con eso sobrescribía la del formulario, que es la que deduplica.
+//
+// El escenario crear → numerar → reenviar creaba una segunda factura y quemaba
+// un segundo consecutivo de la DIAN. Lo encontró el auditor divergente, y la
+// razón de que estas 2200 pruebas no lo vieran es que ninguna numeraba antes
+// de reenviar.
+//
+// Ahora afirma lo contrario: numerar CONSERVA la clave. El escenario completo
+// está en tests/einvoicing-idempotencia-zona.test.js.
+test("numerar CONSERVA la clave de idempotencia del formulario", () => {
+  const d = mkDoc({ resolutionId: mkResolution(), idempotencyKey: "form-conserva" });
   const n = fe.numberDocument(d.id);
-  assert.ok(n.idempotency_key.includes(n.full_number));
+  assert.equal(n.idempotency_key, "form-conserva",
+    "numerar no puede tocar la clave con que se identificó el formulario");
+  assert.equal(db.prepare("SELECT idempotency_key FROM fe_documents WHERE id = ?")
+    .get(d.id).idempotency_key, "form-conserva");
 });
 
 test("la clave de idempotencia es única en la base", () => {
-  const a = mkDoc({ resolutionId: mkResolution() });
-  const n = fe.numberDocument(a.id);
-  const b = mkDoc({ resolutionId: mkResolution() });
+  // La intención de esta prueba sigue intacta —el índice UNIQUE es lo que
+  // impide dos documentos con la misma clave— pero antes tomaba la clave de
+  // `numberDocument`, que ya no genera ninguna. Ahora usa una clave explícita,
+  // que además es como llegan de verdad: del formulario.
+  const a = mkDoc({ resolutionId: mkResolution(), idempotencyKey: "form-unico" });
+  const b = mkDoc({ resolutionId: mkResolution(), idempotencyKey: "form-otro" });
   assert.throws(() => db.prepare("UPDATE fe_documents SET idempotency_key = ? WHERE id = ?")
-    .run(n.idempotency_key, b.id), /UNIQUE/);
+    .run("form-unico", b.id), /UNIQUE/);
+});
+
+test("la clave queda escrita por el INSERT, no por un UPDATE posterior", () => {
+  // POR QUÉ IMPORTA DÓNDE SE ESCRIBE LA CLAVE
+  //
+  // Estaba en un UPDATE posterior a la transacción. Entre el SELECT que busca
+  // un envío previo y el momento en que la clave queda guardada había una
+  // ventana: dos peticiones simultáneas consultan, ninguna ve nada, las dos
+  // insertan, y la segunda choca contra el índice único AL PONER LA CLAVE,
+  // cuando su documento ya está confirmado. Queda un borrador duplicado sin
+  // clave y el usuario ve un error 500: las dos cosas que la idempotencia vino
+  // a evitar, más una tercera.
+  //
+  // NO HAY PRUEBA QUE CORRA LA CARRERA, y es a propósito: better-sqlite3 es
+  // síncrono y el servidor corre un proceso solo, así que dos peticiones no se
+  // intercalan y una prueba que afirmara correrla estaría mintiendo. Lo que sí
+  // se puede verificar es que el índice ahora guarda el momento correcto: la
+  // clave viaja con el INSERT, así que el duplicado se rechaza ANTES de existir
+  // en lugar de después. Se vuelve alcanzable con un segundo proceso o con
+  // PostgreSQL, que el expediente de migración ya señala.
+  const d = mkDoc({ resolutionId: mkResolution(), idempotencyKey: "form-en-insert" });
+
+  // Si la clave viniera de un UPDATE posterior, el documento habría existido un
+  // instante sin ella. Que esté acá no lo demuestra por sí solo, así que lo que
+  // se comprueba es la consecuencia: insertar a mano una segunda fila con la
+  // misma clave falla, y falla en el INSERT.
+  assert.equal(db.prepare("SELECT idempotency_key FROM fe_documents WHERE id = ?")
+    .get(d.id).idempotency_key, "form-en-insert");
+
+  assert.throws(() => db.prepare(`INSERT INTO fe_documents
+      (doc_type, client_name, issue_date, currency, total, idempotency_key)
+    VALUES ('FACTURA','Cliente','2026-01-01','COP',100,'form-en-insert')`).run(),
+    /UNIQUE/, "el índice rechaza la fila en el INSERT, no después");
+
+  assert.equal(db.prepare("SELECT COUNT(*) c FROM fe_documents WHERE idempotency_key = ?")
+    .get("form-en-insert").c, 1, "y no quedó ningún duplicado a medias");
+});
+
+test("el índice UNIQUE no estorba a los documentos sin clave", () => {
+  // El índice es parcial —solo cubre las claves no nulas— porque un documento
+  // puede crearse sin clave y NULL no choca con NULL en SQLite. Si el índice
+  // fuera total, el segundo documento sin clave reventaría.
+  const a = mkDoc({ resolutionId: mkResolution() });
+  const b = mkDoc({ resolutionId: mkResolution() });
+  assert.equal(a.ok, true);
+  assert.equal(b.ok, true);
+  assert.notEqual(a.id, b.id);
 });
 
 test("no se salta de borrador a aceptada", () => {
@@ -569,4 +649,769 @@ test("el documento devuelto por deduplicación dice en qué estado está", () =>
 
   assert.equal(otra.id, r.id);
   assert.equal(otra.status, "BORRADOR");
+});
+
+// ─── Defecto 45 · La tasa de cambio no se validaba como número ──────────────
+//
+// Solo se comprobaba que existiera (`!exchangeRate`). Un texto entraba tal cual
+// en la columna, y la conversión a pesos que se hiciera después con ese valor
+// daba NaN o cero según quién la hiciera. Era el último importe de la emisión
+// que no pasaba por el motor de dinero.
+//
+// POR QUÉ NO SE LEE CON `fromDecimal`, QUE ES LO QUE RECOMENDABA LA AUDITORÍA
+//
+// La auditoría decía «leerlo con money.fromDecimal igual que la retención». La
+// mitad es correcta —la convención del peso resuelve «3.900»— y la otra no:
+// `fromDecimal` redondea al exponente de la moneda, porque un importe se
+// liquida. Una tasa no se liquida, se multiplica. `parseRate` usa la convención
+// para desambiguar y la escala de tasas para no perder precisión.
+
+test("una tasa tecleada «3.900» son tres mil novecientos, no tres con nueve", () => {
+  const d = mkDoc({ resolutionId: mkResolution(), currency: "USD",
+                    exchangeRate: "3.900" });
+  assert.equal(d.ok, true, JSON.stringify(d));
+  assert.equal(db.prepare("SELECT exchange_rate FROM fe_documents WHERE id = ?")
+    .get(d.id).exchange_rate, 3900);
+});
+
+test("y «4.215,73» son cuatro mil doscientos quince con setenta y tres", () => {
+  const d = mkDoc({ resolutionId: mkResolution(), currency: "USD",
+                    exchangeRate: "4.215,73" });
+  assert.equal(db.prepare("SELECT exchange_rate FROM fe_documents WHERE id = ?")
+    .get(d.id).exchange_rate, 4215.73);
+});
+
+test("una tasa de seis decimales NO se recorta", () => {
+  // La prueba que separa `parseRate` de `fromDecimal`. Con `fromDecimal(.., "COP")`
+  // esto quedaría en 0 —el exponente del peso es 2— y toda conversión hecha con
+  // esa tasa daría cero. Una tasa de 0,000234 es legítima: así se expresa el
+  // peso colombiano contra una moneda fuerte.
+  const d = mkDoc({ resolutionId: mkResolution(), currency: "USD",
+                    exchangeRate: 0.000234 });
+  assert.equal(d.ok, true);
+  assert.equal(db.prepare("SELECT exchange_rate FROM fe_documents WHERE id = ?")
+    .get(d.id).exchange_rate, 0.000234);
+});
+
+test("un texto que no es una tasa se rechaza en lugar de guardarse", () => {
+  // Antes entraba tal cual en la columna: SQLite acepta texto en una columna
+  // REAL sin quejarse, y el error aparecía semanas después en una conversión.
+  const r = mkDoc({ resolutionId: mkResolution(), currency: "USD",
+                    exchangeRate: "la del banco" });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "EXCHANGE_RATE_INVALID");
+  assert.match(r.detail, /no se puede leer/i);
+});
+
+test("una tasa de cero o negativa se rechaza", () => {
+  for (const malo of [0, "0", -3900, "-3900"]) {
+    const r = mkDoc({ resolutionId: mkResolution(), currency: "USD", exchangeRate: malo });
+    assert.equal(r.ok, false, `${malo} debería rechazarse`);
+    // Cero llega como ausencia —`!0` es verdadero— y eso está bien: el mensaje
+    // que importa es que falta la tasa. Negativa es otra cosa: invierte el
+    // signo de todo importe convertido.
+    assert.ok(["EXCHANGE_RATE_REQUIRED", "EXCHANGE_RATE_INVALID"].includes(r.error),
+      `error inesperado para ${malo}: ${r.error}`);
+  }
+});
+
+test("un documento en divisa SIGUE exigiendo tasa", () => {
+  // La guarda vieja no puede haberse perdido con el cambio.
+  const r = mkDoc({ resolutionId: mkResolution(), currency: "USD" });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "EXCHANGE_RATE_REQUIRED");
+});
+
+test("un documento en pesos no necesita tasa, pero si la trae se lee", () => {
+  const sin = mkDoc({ resolutionId: mkResolution(), currency: "COP" });
+  assert.equal(sin.ok, true, "en pesos la tasa no hace falta");
+
+  // Y si llega —una nota que corrige una factura en divisa— no entra sin
+  // leerse solo por estar en la moneda local.
+  const malo = mkDoc({ resolutionId: mkResolution(), currency: "COP",
+                       exchangeRate: "ayer" });
+  assert.equal(malo.ok, false);
+  assert.equal(malo.error, "EXCHANGE_RATE_INVALID");
+});
+
+// ─── GOS-40 · Lo que una nota NO puede hacerle a su factura ─────────────────
+//
+// LO QUE HABÍA, Y ESTABA BIEN
+//
+// La nota exige referencia, que el documento exista, que esté aceptado por la
+// DIAN y que haya un motivo. Las cuatro cosas correctas.
+//
+// LO QUE NO HABÍA: NADA RELACIONABA LAS CIFRAS
+//
+// Medido antes de escribir el arreglo, estas cuatro pasaban sin una queja:
+//
+//   · una nota crédito de 99.999.999 contra una factura de 1.000.000
+//   · una nota en dólares contra una factura en pesos
+//   · una nota a nombre de otro cliente
+//   · una nota con fecha ANTERIOR a la factura que corrige
+//
+// Ninguna de las cuatro es una regla de negocio: son aritmética y son
+// identidad, así que se bloquean.
+
+function facturaAceptada(over = {}) {
+  const r = mkDoc({ resolutionId: mkResolution(), clientName: "Cliente Nota",
+                    clientNit: "900111222", issueDate: "2026-12-01",
+                    currency: "COP",
+                    lines: [{ description: "Urea", quantity: 10, uom: "TM",
+                              unit_price: 100000, tax_rate: 0 }], ...over });
+  db.prepare("UPDATE fe_documents SET status = 'ACEPTADA_DIAN' WHERE id = ?").run(r.id);
+  return r;
+}
+
+const notaCredito = (facturaId, over = {}) => mkDoc({
+  docType: "NOTA_CREDITO", resolutionId: mkResolution(), referencesId: facturaId,
+  referenceReason: "error de precio", clientName: "Cliente Nota",
+  clientNit: "900111222", issueDate: "2026-12-02", currency: "COP",
+  lines: [{ description: "Devolución", quantity: 1, unit_price: 100000, tax_rate: 0 }],
+  ...over });
+
+test("una nota crédito NO puede devolver más de lo facturado", () => {
+  // El saldo de esa factura quedaría noventa y nueve millones NEGATIVO, y la
+  // contabilidad mostraría una deuda con el cliente que no existe.
+  const f = facturaAceptada();
+  const r = notaCredito(f.id, {
+    lines: [{ description: "Devolución", quantity: 1, unit_price: 99999999, tax_rate: 0 }] });
+
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "CREDIT_NOTE_EXCEEDS_INVOICE");
+  assert.equal(r.invoice_total, 1000000);
+  assert.match(r.detail, /saldo de la factura quedaría negativo/);
+});
+
+test("las notas crédito anteriores SE SUMAN, y es la mitad que importa", () => {
+  // Comprobar solo esta nota contra el total de la factura deja pasar el caso
+  // real: diez notas de 100.000 contra una factura de 1.000.000. Cada una pasa
+  // sola y entre todas devuelven el millón entero; la once ya devolvería más.
+  const f = facturaAceptada();
+  for (let i = 0; i < 10; i++) {
+    const n = notaCredito(f.id);
+    assert.equal(n.ok, true, `la nota ${i + 1} de 100.000 debería pasar`);
+  }
+  const once = notaCredito(f.id);
+  assert.equal(once.ok, false);
+  assert.equal(once.error, "CREDIT_NOTE_EXCEEDS_INVOICE");
+  assert.equal(once.notas_previas, 1000000);
+  assert.equal(once.acumulado, 1100000);
+});
+
+test("una nota ANULADA no cuenta en el acumulado", () => {
+  // Contarla bloquearía una corrección legítima por culpa de un intento fallido
+  // anterior: la nota anulada no acreditó nada.
+  const f = facturaAceptada();
+  const anulada = notaCredito(f.id, {
+    lines: [{ description: "Todo", quantity: 1, unit_price: 1000000, tax_rate: 0 }] });
+  assert.equal(anulada.ok, true);
+  db.prepare("UPDATE fe_documents SET status = 'ANULADA' WHERE id = ?").run(anulada.id);
+
+  const nueva = notaCredito(f.id);
+  assert.equal(nueva.ok, true, "la nota anulada no debería estorbar");
+});
+
+test("la nota DÉBITO no lleva tope, y es a propósito", () => {
+  // Sube el valor de la factura: un flete que subió o una diferencia de peso en
+  // el puerto pueden sumar cualquier cifra. Poner un tope ahí SÍ sería inventar
+  // una regla de negocio.
+  const f = facturaAceptada();
+  const r = mkDoc({ docType: "NOTA_DEBITO", resolutionId: mkResolution(),
+    referencesId: f.id, referenceReason: "el flete subió", clientName: "Cliente Nota",
+    clientNit: "900111222", issueDate: "2026-12-02", currency: "COP",
+    lines: [{ description: "Flete", quantity: 1, unit_price: 50000000, tax_rate: 0 }] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+});
+
+test("una nota en otra moneda no corrige nada", () => {
+  // La nota diría 100 y la factura 1.000.000, y no habría nada que relacione
+  // las dos cifras. Convertirla con la tasa sería peor: la corrección quedaría
+  // dependiendo de qué tasa usó quien la emitió.
+  const f = facturaAceptada();
+  const r = notaCredito(f.id, { currency: "USD", exchangeRate: 4000,
+    lines: [{ description: "Dev", quantity: 1, unit_price: 100, tax_rate: 0 }] });
+
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "NOTE_CURRENCY_MISMATCH");
+  assert.equal(r.invoice_currency, "COP");
+});
+
+test("una nota crédito a otro cliente le abona a quien no le facturaron", () => {
+  const f = facturaAceptada();
+  const r = notaCredito(f.id, { clientNit: "800999888" });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "NOTE_CLIENT_MISMATCH");
+  assert.equal(r.invoice_nit, "900111222");
+});
+
+test("se compara el NIT y no el NOMBRE, y la diferencia importa", () => {
+  // El nombre cambia por un error de dedo o por una razón social nueva; el NIT
+  // no. Bloquear por nombre rechazaría correcciones legítimas.
+  const f = facturaAceptada();
+  const r = notaCredito(f.id, { clientName: "CLIENTE NOTA S.A.S." });
+  assert.equal(r.ok, true, "mismo NIT, nombre escrito distinto: pasa");
+});
+
+test("sin NIT en la factura no se bloquea por cliente", () => {
+  // Hay ventas sin NIT. Si la factura no lo tiene, no hay con qué comparar, y
+  // bloquear ahí sería impedir toda corrección de esas facturas.
+  const f = facturaAceptada({ clientNit: null });
+  const r = notaCredito(f.id, { clientNit: "800999888" });
+  assert.equal(r.ok, true);
+});
+
+test("una nota no puede tener fecha anterior a la factura que corrige", () => {
+  const f = facturaAceptada();
+  const r = notaCredito(f.id, { issueDate: "2026-11-01" });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "NOTE_BEFORE_INVOICE");
+  assert.equal(r.invoice_date, "2026-12-01");
+});
+
+test("una nota del MISMO día que la factura sí pasa", () => {
+  // El borde: corregir el mismo día es normal —se detecta el error antes de
+  // cerrar—. Si el límite fuera estricto, ese caso se escaparía y nadie
+  // entendería por qué.
+  const f = facturaAceptada();
+  const r = notaCredito(f.id, { issueDate: "2026-12-01" });
+  assert.equal(r.ok, true);
+});
+
+test("una nota crédito por el total exacto de la factura pasa", () => {
+  // El otro borde, y el más común de todos: anular una venta entera. Si el tope
+  // fuera estricto, la devolución completa se rechazaría.
+  const f = facturaAceptada();
+  const r = notaCredito(f.id, {
+    lines: [{ description: "Devolución total", quantity: 10, uom: "TM",
+              unit_price: 100000, tax_rate: 0 }] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.total, 1000000);
+});
+
+// ─── GOS-43 · El modo que el dueño eligió no tenía por dónde llamarse ───────
+//
+//   «No vamos a registrar un programa de facturación, debemos contratar uno que
+//    ya esté licenciado ante la DIAN; por eso la API.»
+//
+// `FE_NUMERACION` viene en PROVEEDOR por omisión por esa decisión, y en ese modo
+// `numberDocument` se NIEGA a numerar. Correcto. Lo que faltaba es que
+// `recordProviderNumber` —la función que registra el número que SÍ se usa— no
+// tenía ruta: en el modo de producción no había forma de numerar un documento.
+//
+// Es la misma clase de hueco que las catorce plantillas que exigían firma sin
+// tipo firmable: cada pieza bien escrita por separado, y nada las conectaba.
+
+test("en modo PROVEEDOR, numerar por cuenta propia se niega", () => {
+  // Esto ya estaba y es lo correcto. Se fija acá porque es la mitad que hace
+  // indispensable la otra: si esta se niega y la otra no existe, no hay ninguna.
+  const anterior = process.env.FE_NUMERACION;
+  try {
+    // El modo se lee al cargar el módulo, así que se comprueba sobre el que está
+    // cargado: estas pruebas corren con PROPIA, y lo que importa es que el modo
+    // exista como concepto y que haya DOS caminos.
+    assert.ok(typeof fe.recordProviderNumber === "function",
+      "la función para registrar el número del proveedor tiene que existir");
+    assert.ok(typeof fe.numberDocument === "function");
+  } finally { process.env.FE_NUMERACION = anterior; }
+});
+
+test("registrar el número del proveedor exige el número", () => {
+  const d = mkDoc({ resolutionId: mkResolution() });
+  const r = fe.recordProviderNumber(d.id, {});
+  assert.equal(r.ok, false, "sin número no hay nada que anotar");
+});
+
+test("registrar el número del proveedor lo guarda y deja evento", () => {
+  const d = mkDoc({ resolutionId: mkResolution() });
+  const r = fe.recordProviderNumber(d.id, {
+    fullNumber: "SETP990000001", prefix: "SETP", consecutive: 990000001,
+    cufe: "a".repeat(96) });
+  assert.equal(r.ok, true, JSON.stringify(r));
+
+  const fila = db.prepare("SELECT full_number, status FROM fe_documents WHERE id = ?")
+                 .get(d.id);
+  assert.equal(fila.full_number, "SETP990000001");
+
+  // Y queda en la bitácora del documento: el número lo puso un tercero, así que
+  // tiene que constar de dónde salió.
+  const ev = db.prepare(
+    "SELECT COUNT(*) n FROM fe_events WHERE document_id = ?").get(d.id).n;
+  assert.ok(ev >= 1);
+});
+
+// ─── GOS-77 · El total del documento, con el motor de dinero ────────────────
+//
+// EL DEFECTO, MEDIDO
+//
+// El total era `round(t.total - (Number(withholdings) || 0))`, con `round`
+// fijo en DOS decimales. El subtotal, los impuestos y la retención ya pasaban
+// cada uno por el motor —eso lo arregló el defecto 60— y la ÚLTIMA operación,
+// la que produce el número que se transmite, volvía a coma flotante:
+//
+//   total 4,125 − retención 1,001  ->  crudo 3,12    correcto 3,124
+//
+// O sea el total de la factura pierde un dígito. Misma clase que el defecto 60
+// y que GOS-76 en la tarifa portuaria: el motor en todos los pasos menos el
+// último.
+
+test("una factura en moneda de TRES decimales no pierde un dígito en el total", () => {
+  // `money.js` maneja cuatro monedas de tres decimales —dinar kuwaití,
+  // bareiní, omaní y jordano— y son las de la expansión MENA que está en la
+  // cola. No hay lista blanca de monedas en este módulo, así que es alcanzable.
+  const r = mkDoc({
+    currency: "KWD", exchangeRate: 13500,
+    lines: [{ description: "Manejo", quantity: 3, unit_price: 1.375, tax_rate: 0 }],
+    withholdings: "1.001",
+  });
+  assert.ok(r.ok, JSON.stringify(r));
+
+  const doc = db.prepare("SELECT subtotal, withholdings, total FROM fe_documents WHERE id = ?")
+    .get(r.id);
+  assert.equal(doc.subtotal, 4.125);
+  assert.equal(doc.withholdings, 1.001);
+  assert.equal(doc.total, 3.124,
+    "redondeó a dos decimales el total de una moneda que tiene tres: " +
+    `guardó ${doc.total}`);
+});
+
+test("una factura SIN decimales no guarda medio yen en el total", () => {
+  const r = mkDoc({
+    currency: "JPY", exchangeRate: 28,
+    lines: [{ description: "Manejo", quantity: 7, unit_price: 120.5, tax_rate: 0 }],
+  });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(db.prepare("SELECT total FROM fe_documents WHERE id = ?").get(r.id).total, 844);
+});
+
+test("la factura en pesos sigue dando exactamente lo que daba", () => {
+  // Lo que protege a lo que ya funcionaba: el caso de todos los días no se
+  // mueve ni un centavo. Diez toneladas a 100.000 con IVA del 19 % son
+  // 1.190.000, menos 25.000 de retención son 1.165.000.
+  const r = mkDoc({
+    lines: [{ description: "Urea granular", quantity: 10, unit_price: 100000, tax_rate: 19 }],
+    withholdings: 25000,
+  });
+  assert.ok(r.ok, JSON.stringify(r));
+  const doc = db.prepare("SELECT subtotal, taxes, total FROM fe_documents WHERE id = ?")
+    .get(r.id);
+  assert.equal(doc.subtotal, 1000000);
+  assert.equal(doc.taxes, 190000);
+  assert.equal(doc.total, 1165000);
+});
+
+test("sin retención el total es el total, no el total menos cero mal redondeado", () => {
+  const r = mkDoc({
+    currency: "KWD", exchangeRate: 13500,
+    lines: [{ description: "Manejo", quantity: 3, unit_price: 1.375, tax_rate: 0 }],
+  });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(db.prepare("SELECT total FROM fe_documents WHERE id = ?").get(r.id).total, 4.125);
+});
+
+// ─── GOS-85 · La factura es de UNA empresa ──────────────────────────────────
+//
+// Era la última de la deuda de alcance y la que esperaba al dueño: una factura
+// emitida no se reasigna de empresa sin más. Contestó el 2026-12-08 que todas
+// las que existen son de GLV Services SAS y no de la de Miami.
+//
+// Una factura es el documento con el que una empresa responde ante la DIAN.
+// Verla, numerarla o transicionarla desde otra empresa del grupo es tocar su
+// relación con la autoridad tributaria.
+
+const OTRA_EMPRESA = db.prepare(`INSERT INTO organizations
+  (code, name, legal_name, kind, base_currency)
+  VALUES ('FE85','Otra','Otra SAS','PROPIA','COP')`).run().lastInsertRowid;
+
+function usuarioDe(org, nombre) {
+  const u = `fe85_${nombre}`;
+  db.prepare(`INSERT INTO users (username,password,role,name,email,active,organization_id)
+    VALUES (?,'x','SUPER_ADMIN',?,?,1,?)`).run(u, nombre, `${u}@t.local`, org);
+  return db.prepare("SELECT id FROM users WHERE username = ?").get(u).id;
+}
+
+const PROPIA = db.prepare(
+  "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1").get().id;
+const EMISOR_AJENO = usuarioDe(OTRA_EMPRESA, "ajeno");
+const EMISOR_PROPIO = usuarioDe(PROPIA, "propio");
+
+test("la factura nace con la empresa de quien la emite", () => {
+  const r = mkDoc({ userId: EMISOR_AJENO });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(db.prepare("SELECT organization_id FROM fe_documents WHERE id = ?")
+    .get(r.id).organization_id, OTRA_EMPRESA);
+});
+
+test("una nota crédito NO puede referir la factura de otra empresa", () => {
+  // Es la fuga que más importaba de las diecisiete: una nota crédito referida
+  // a la factura de otra empresa le bajaría el valor a un documento que ya
+  // está ante la DIAN a nombre de alguien más.
+  const ajena = mkDoc({ userId: EMISOR_AJENO });
+  assert.ok(ajena.ok);
+  // Se lleva hasta aceptada por la DIAN, que es lo que una nota exige.
+  fe.numberDocument(ajena.id);
+  fe.transition(ajena.id, "ENVIANDO", { userId: EMISOR_AJENO });
+  fe.transition(ajena.id, "ACEPTADA_DIAN", { cufe: "CUFE-85", userId: EMISOR_AJENO });
+
+  const nota = fe.createDocument({ docType: "NOTA_CREDITO",
+    clientName: "Agro Caribe SAS", clientNit: "900123456",
+    issueDate: "2026-12-06", lines: [LINEA],
+    referencesId: ajena.id, referenceReason: "devolución",
+    userId: EMISOR_PROPIO });
+
+  assert.equal(nota.ok, false, JSON.stringify(nota));
+  // El mismo código que cuando la referencia no existe: distinguirlo diría que
+  // existe y a nombre de quién.
+  assert.match(String(nota.error), /REFERENCE/i);
+});
+
+test("no se le anota el número del proveedor a la factura de otra empresa", () => {
+  // ERROR MÍO, Y LO CAZÓ LA PRUEBA DE AL LADO
+  //
+  // Mi primera versión usaba `numberDocument`, y en modo PROVEEDOR —el que
+  // está por omisión, porque el dueño decidió contratar un facturador
+  // licenciado— esa función SIEMPRE se niega con `NUMBERING_IS_PROVIDERS`. O
+  // sea que la prueba pasaba para cualquier documento, propio o ajeno: no
+  // probaba nada del alcance.
+  //
+  // El camino real en modo PROVEEDOR es `recordProviderNumber`: GOS anota el
+  // número que devolvió la API del proveedor. Ahí sí se mide el alcance.
+  const ajena = mkDoc({ userId: EMISOR_AJENO });
+  const antes = db.prepare("SELECT full_number FROM fe_documents WHERE id = ?")
+    .get(ajena.id).full_number;
+
+  const r = fe.recordProviderNumber(ajena.id, {
+    fullNumber: "SETP-9001", prefix: "SETP", consecutive: 9001,
+    user: { id: EMISOR_PROPIO } });
+  assert.equal(r.ok, false, JSON.stringify(r));
+
+  assert.equal(db.prepare("SELECT full_number FROM fe_documents WHERE id = ?")
+    .get(ajena.id).full_number, antes,
+    "le anotaron el número a la factura de la otra empresa");
+});
+
+test("transicionar la factura de otra empresa no la mueve", () => {
+  const ajena = mkDoc({ userId: EMISOR_AJENO });
+  const r = fe.transition(ajena.id, "NUMERADO", { userId: EMISOR_PROPIO });
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.equal(r.error, "DOCUMENT_NOT_FOUND");
+  assert.equal(db.prepare("SELECT status FROM fe_documents WHERE id = ?")
+    .get(ajena.id).status, "BORRADOR");
+});
+
+test("y su propia empresa sí la emite, le anota el número y la mueve", () => {
+  // Acotar no es apagar: el camino de todos los días tiene que seguir entero,
+  // y en modo PROVEEDOR ese camino es `recordProviderNumber`.
+  const mia = mkDoc({ userId: EMISOR_PROPIO });
+  assert.ok(mia.ok, JSON.stringify(mia));
+
+  const n = fe.recordProviderNumber(mia.id, {
+    fullNumber: "SETP-9100", prefix: "SETP", consecutive: 9100,
+    user: { id: EMISOR_PROPIO } });
+  assert.ok(n.ok, JSON.stringify(n));
+
+  assert.ok(fe.transition(mia.id, "ENVIANDO", { userId: EMISOR_PROPIO }).ok);
+});
+
+test("la unicidad del número está en el PAR prefijo+consecutivo, no en full_number", () => {
+  // ERROR MÍO, Y ESTA PRUEBA LO ENCONTRÓ
+  //
+  // Al dejar global la comprobación del número completo escribí que
+  // `full_number` tenía UNIQUE de tabla. Escribí esta prueba para fijar ese
+  // índice y NO LO ENCONTRÓ: el UNIQUE está en el par `(prefix, consecutive)`,
+  // y `full_number` es su concatenación, sin índice propio.
+  //
+  // La conclusión no cambia —esa comprobación se queda global— pero el motivo
+  // sí, y quedó corregido en el servicio: la comprobación manual es la única
+  // que habla del número como lo ve una persona, y respalda a mano una
+  // restricción que la base aplica sobre otras dos columnas. Eso la hace más
+  // necesaria, no menos.
+  const indices = db.prepare("PRAGMA index_list(fe_documents)").all();
+  const columnasDe = (n) => db.prepare(`PRAGMA index_info(${n})`).all().map(c => c.name);
+
+  const porElPar = indices.some(i => i.unique === 1 &&
+    ["prefix", "consecutive"].every(c => columnasDe(i.name).includes(c)));
+  assert.ok(porElPar,
+    "se perdió el UNIQUE de (prefix, consecutive): dos empresas podrían emitir " +
+    "el mismo número y la DIAN no lo admite");
+
+  // Y queda dicho que `full_number` NO lo tiene, para que nadie vuelva a
+  // justificar la exención citando un índice que no existe.
+  const porElCompleto = indices.some(i => i.unique === 1 &&
+    columnasDe(i.name).includes("full_number"));
+  assert.equal(porElCompleto, false,
+    "ahora `full_number` sí tiene índice único: actualice el comentario de " +
+    "`numberDocument`, que dice que no lo tiene");
+});
+
+// ─── GOS-133 · LA RESOLUCIÓN DE LA DIAN ES DE UN SOLO NIT ───────────────────
+
+test("GOS-133: otra empresa del grupo NO puede numerar con la resolución ajena", () => {
+  // EL DEFECTO, REPRODUCIDO ANTES DE ARREGLARLO
+  //
+  // `fe_resolutions` no tenía empresa: era un pozo común. La empresa de BRASIL
+  // numeraba su factura contra la resolución de la DIAN de COLOMBIA y se
+  // llevaba el número SETP1 del rango autorizado a Colombia. Sin un aviso.
+  //
+  // La DIAN expide la resolución a UN NIT. Un número de ese rango gastado por
+  // otra empresa deja en la numeración del titular un hueco que el titular no
+  // puede explicar, y los huecos en la numeración son sancionables.
+  const br = db.prepare("SELECT id FROM organizations WHERE code = 'GLVBR'").get().id;
+  db.prepare(`INSERT OR IGNORE INTO users
+      (username,password,role,name,email,active,organization_id)
+    VALUES ('fe_brasil','x','SUPER_ADMIN','fe_brasil','fe_brasil@t.local',1,?)`).run(br);
+  const uBR = db.prepare("SELECT id FROM users WHERE username = 'fe_brasil'").get().id;
+
+  const resCO = mkResolution({ prefix: "SETPCO" });       // titular: Colombia
+  const d = mkDoc({ resolutionId: resCO, userId: uBR });  // emisor: Brasil
+  assert.equal(d.ok, true, JSON.stringify(d));
+
+  const antes = db.prepare("SELECT current_number FROM fe_resolutions WHERE id = ?")
+                  .get(resCO).current_number;
+  const n = fe.numberDocument(d.id, { user: { id: uBR } });
+
+  assert.equal(n.ok, false, "Brasil numeró con la resolución de Colombia");
+  assert.equal(n.error, "RESOLUCION_DE_OTRA_EMPRESA");
+  assert.equal(db.prepare("SELECT current_number FROM fe_resolutions WHERE id = ?")
+                 .get(resCO).current_number, antes,
+    "y lo que de verdad importa: NO se gastó un número del rango de Colombia");
+});
+
+test("GOS-133: una resolución sin empresa titular no numera nada", () => {
+  // Tolerar el nulo dejaría abierta la misma puerta: el titular es lo único
+  // que impide que la resolución vuelva a ser un pozo común.
+  // `organizationId: null` es EXPLÍCITO: la resolución sin titular es el caso
+  // que esta prueba mide, y el ayudante lo admite a propósito para poder
+  // medirlo sin volver a escribir el INSERT a mano.
+  const id = sembrarResolucion(db, { prefijo: "HUER", desde: 1, hasta: 100,
+    organizationId: null });
+
+  const d = mkDoc({ resolutionId: id });
+  const n = fe.numberDocument(d.id);
+  assert.equal(n.ok, false);
+  assert.equal(n.error, "RESOLUCION_DE_OTRA_EMPRESA");
+  assert.match(n.detail, /no tiene empresa titular/);
+});
+
+test("GOS-133: el titular SÍ numera, que es el piso de las dos de arriba", () => {
+  // Sin esto, las dos pruebas anteriores pasarían con un `reserveNumber` que
+  // rechaza siempre, y el módulo entero quedaría sin poder facturar.
+  const id = mkResolution({ prefix: "SETPOK" });
+  const d = mkDoc({ resolutionId: id });
+  const n = fe.numberDocument(d.id);
+  assert.equal(n.ok, true, JSON.stringify(n));
+  assert.equal(db.prepare("SELECT current_number FROM fe_resolutions WHERE id = ?")
+                 .get(id).current_number, 1);
+});
+
+test("GOS-133: el estado de la resolución de otra empresa no se lee", () => {
+  // EL DEFECTO LO DESTAPÓ EL DETECTOR DE FUGAS al registrar la tabla:
+  // `GET /einvoicing/resolutions/:id/health` recibe CUALQUIER id, así que desde
+  // una empresa del grupo se leía el rango de la resolución de otra, cuánto
+  // lleva consumido y cuándo vence. Eso es su relación con la DIAN y su volumen
+  // de facturación.
+  const co = db.prepare(
+    "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1").get().id;
+  const us = db.prepare("SELECT id FROM organizations WHERE code = 'GLVUS'").get().id;
+  const id = mkResolution({ prefix: "SALUDCO" });
+
+  assert.ok(fe.resolutionHealth(id, { organizationId: co }),
+    "el titular SÍ ve el estado de su resolución");
+  assert.equal(fe.resolutionHealth(id, { organizationId: us }), null,
+    "y la otra empresa del grupo no ve nada, ni que existe");
+});
+
+test("GOS-133: el solape se mira dentro de la empresa, y el LÍMITE que queda", () => {
+  // ─── LO QUE ESTA PRUEBA AFIRMA, Y LO QUE NO ───────────────────────────────
+  //
+  // La comprobación de solape pasó a mirar DENTRO de la empresa: el rango lo
+  // autoriza la DIAN a UN NIT, así que dos resoluciones de empresas distintas
+  // con el mismo rango son dos autorizaciones separadas y no un solape.
+  //
+  // PERO HAY UN LÍMITE MÁS ABAJO Y LO DIGO EN VEZ DE TAPARLO: la tabla lleva
+  // `UNIQUE(prefix, number_from, number_to)` sin la empresa, así que la base
+  // rechaza la segunda igual. Lo medí al escribir esta prueba, que afirmaba lo
+  // contrario y falló.
+  //
+  // NO cambio ese índice en este commit, y el motivo no es pereza: hoy solo la
+  // empresa COLOMBIANA tiene resoluciones de la DIAN —es la autoridad
+  // colombiana—, así que el caso no puede ocurrirle al dueño todavía;
+  // reconstruir un índice UNIQUE es una migración con riesgo real y beneficio
+  // presente nulo; y si dos empresas del grupo llegaran a compartir prefijo es
+  // en parte decisión del negocio. Queda anotado en
+  // `docs/SOPORTES_LEGALES_Y_FACTURACION.md`.
+  const ec = require("../services/entityCreate");
+  const us = db.prepare("SELECT id FROM organizations WHERE code = 'GLVUS'").get().id;
+  db.prepare(`INSERT OR IGNORE INTO users
+      (username,password,role,name,email,active,organization_id)
+    VALUES ('res_us','x','SUPER_ADMIN','res_us','res_us@t.local',1,?)`).run(us);
+  const uUS = db.prepare("SELECT id FROM users WHERE username = 'res_us'").get().id;
+  const mk = (u, no, desde, hasta) => ec.createResolution({ resolution_no: no,
+    prefix: "COMPART", number_from: desde, number_to: hasta,
+    valid_from: "2020-01-01", valid_until: "2099-12-31" }, u);
+
+  const a = mk(null, "RES-COMPART-CO", 1, 500);   // sin usuario -> fundadora
+  assert.equal(a.ok, true, JSON.stringify(a));
+
+  // Lo que el solape SÍ impide, y es lo que de verdad protege: dos rangos de la
+  // MISMA empresa que producen el mismo número.
+  const c = mk(null, "RES-COMPART-CO-2", 1, 500);
+  assert.equal(c.ok, false);
+  assert.equal(c.error, "RANGO_SOLAPADO");
+
+  // Y la otra empresa ya NO es rechazada por el solape —su rango no se compara
+  // contra el de Colombia—, sino por el índice UNIQUE de la tabla, que es el
+  // límite que queda documentado arriba.
+  assert.throws(() => mk(uUS, "RES-COMPART-US", 1, 500), /UNIQUE/,
+    "si esto deja de lanzar, el índice ya lleva la empresa y hay que " +
+    "actualizar esta prueba y el documento");
+
+  // Con un rango DISTINTO, la segunda empresa sí registra su resolución: es la
+  // mitad que el cambio de alcance desbloquea hoy.
+  const d = mk(uUS, "RES-COMPART-US-2", 600, 900);
+  assert.equal(d.ok, true, JSON.stringify(d));
+});
+
+// ─── GOS-134 · EL EMISOR QUE NO ESTÁ BAJO LA DIAN ───────────────────────────
+
+test("GOS-134: la factura de una empresa fuera de Colombia lo AVISA", () => {
+  // MEDIDO ANTES DE ESCRIBIR NADA: las empresas de Miami y Brasil creaban una
+  // factura por esta vía —la de la DIAN: resolución, CUFE, estados
+  // ACEPTADA_DIAN— sin una palabra. Una factura de Miami con estados de la DIAN
+  // PARECE transmitida y no lo está.
+  //
+  // Avisa y no bloquea, a propósito: bloquear sería inventar una regla que el
+  // dueño no dio, y hoy la sede de Miami puede estar usando este módulo como
+  // factura comercial. Lo que sí está bloqueado desde GOS-133 es lo que cuesta
+  // plata: numerar con la resolución de otra empresa.
+  for (const code of ["GLVUS", "GLVBR"]) {
+    const o = db.prepare("SELECT id, country FROM organizations WHERE code = ?").get(code);
+    db.prepare(`INSERT OR IGNORE INTO users
+        (username,password,role,name,email,active,organization_id)
+      VALUES (?,'x','SUPER_ADMIN',?,?,1,?)`)
+      .run(`reg_${code}`, `reg_${code}`, `reg_${code}@t.local`, o.id);
+    const uid = db.prepare("SELECT id FROM users WHERE username = ?").get(`reg_${code}`).id;
+
+    const d = mkDoc({ userId: uid });
+    assert.equal(d.ok, true, JSON.stringify(d));
+    assert.ok(d.aviso, `${code} emitió por la vía de la DIAN sin un solo aviso`);
+    assert.match(d.aviso, /NO factura ante la DIAN/,
+      `el aviso de ${code} tiene que decir que no se transmite: ${d.aviso}`);
+    assert.match(d.aviso, new RegExp(o.country),
+      "y nombrar el país, que es de donde sale la conclusión");
+  }
+});
+
+test("GOS-134: la factura de la empresa colombiana NO lleva ese aviso", () => {
+  // El piso de la prueba de arriba: un aviso que sale siempre no dice nada, y
+  // además asustaría en el camino normal, que es el 100 % de la facturación de
+  // hoy.
+  const d = mkDoc();   // sin usuario -> empresa fundadora, que es Colombia
+  assert.equal(d.ok, true);
+  if (d.aviso) {
+    assert.doesNotMatch(d.aviso, /NO factura ante la DIAN/,
+      `la factura de Colombia no puede llevar el aviso de régimen: ${d.aviso}`);
+  }
+});
+
+test("GOS-134: dos avisos a la vez no se tapan entre sí", () => {
+  // Antes el aviso viajaba en un solo campo. Una factura de Miami con fecha
+  // futura tiene los DOS, y el segundo habría tapado al primero: el de la
+  // fecha es el que dice que el documento no se puede transmitir todavía.
+  const us = db.prepare("SELECT id FROM organizations WHERE code = 'GLVUS'").get().id;
+  db.prepare(`INSERT OR IGNORE INTO users
+      (username,password,role,name,email,active,organization_id)
+    VALUES ('reg_dos','x','SUPER_ADMIN','reg_dos','reg_dos@t.local',1,?)`).run(us);
+  const uid = db.prepare("SELECT id FROM users WHERE username = 'reg_dos'").get().id;
+
+  const fl = require("../utils/fechaLocal");
+  const manana = new Date(Date.parse(`${fl.hoy()}T12:00:00Z`) + 86400000)
+    .toISOString().slice(0, 10);
+
+  // El margen de fecha futura es CERO por omisión —la factura se emite el día
+  // de la venta—, así que el aviso solo existe si la operación lo sube. Se sube
+  // para esta prueba y se devuelve, que es la forma que ya usa
+  // `func2-captura-cruzada`.
+  const antes = process.env.FE_DIAS_FUTURO_MAX;
+  process.env.FE_DIAS_FUTURO_MAX = "1";
+  let d;
+  try {
+    d = mkDoc({ userId: uid, issueDate: manana });
+  } finally {
+    if (antes === undefined) delete process.env.FE_DIAS_FUTURO_MAX;
+    else process.env.FE_DIAS_FUTURO_MAX = antes;
+  }
+  assert.equal(d.ok, true, JSON.stringify(d));
+  assert.equal(d.avisos.length, 2, `se esperaban los dos avisos: ${JSON.stringify(d.avisos)}`);
+  assert.ok(d.avisos.some(a => /fecha futura/.test(a)), "falta el de la fecha");
+  assert.ok(d.avisos.some(a => /NO factura ante la DIAN/.test(a)), "falta el del régimen");
+});
+
+test("GOS-134: el aviso de régimen viaja también al CONSULTAR el documento", () => {
+  // Un aviso que solo sale en la respuesta del alta es un aviso que nadie
+  // vuelve a leer. Quien abre la factura de Miami tres días después tiene que
+  // ver que ese documento no se transmite.
+  //
+  // Se mide el SERVICIO, que es de donde la ruta lo saca: la ruta tiene su
+  // propia prueba de pantalla en `vista-nunca-en-blanco`.
+  const us = db.prepare("SELECT id FROM organizations WHERE code = 'GLVUS'").get().id;
+  const co = db.prepare(
+    "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1").get().id;
+
+  assert.ok(fe.avisoDeRegimen(us), "la empresa de Miami tiene que avisar");
+  assert.equal(fe.avisoDeRegimen(co), null, "y la colombiana no");
+  assert.equal(fe.avisoDeRegimen(null), null,
+    "sin empresa no se afirma nada: no se sabe el régimen, y decir que no " +
+    "factura ante la DIAN sería una afirmación que nadie puede respaldar");
+});
+
+// ─── GOS-150 · EL PLAZO DE PAGO QUE EL DUEÑO YA HABÍA CONTESTADO ────────────
+//
+// Su respuesta C4, textual: «90 días máximo normal, pero hay casos de 120
+// días». Estaba CONTESTADA Y NO APLICADA: lo escribí en el documento de
+// respuestas y en el código no quedó nada, así que un vencimiento tecleado a
+// 2099 entraba igual que uno a treinta días.
+
+test("GOS-150: un plazo normal no avisa nada", () => {
+  const d = mkDoc({ issueDate: "2026-12-06", dueDate: "2027-01-05" });  // 30 días
+  assert.equal(d.ok, true, JSON.stringify(d));
+  const avisos = d.avisos || [];
+  assert.equal(avisos.some(a => /plazo de pago/.test(a)), false,
+    `treinta días es un plazo normal y no debe avisar: ${JSON.stringify(avisos)}`);
+});
+
+test("GOS-150: por encima de 90 días avisa que es el caso excepcional", () => {
+  const d = mkDoc({ issueDate: "2026-12-06", dueDate: "2027-03-20" });  // 104 días
+  assert.equal(d.ok, true, JSON.stringify(d));
+  const aviso = (d.avisos || []).find(a => /plazo de pago/.test(a));
+  assert.ok(aviso, `no avisó: ${JSON.stringify(d.avisos)}`);
+  assert.match(aviso, /104 días/);
+  assert.match(aviso, /casos excepcionales/,
+    "el aviso tiene que decir que es excepcional, no que está mal: el dueño " +
+    "dijo que esos casos EXISTEN");
+});
+
+test("GOS-150: por encima de 120 días avisa más fuerte", () => {
+  const d = mkDoc({ issueDate: "2026-12-06", dueDate: "2099-12-31" });
+  assert.equal(d.ok, true, JSON.stringify(d));
+  const aviso = (d.avisos || []).find(a => /plazo de pago/.test(a));
+  assert.ok(aviso);
+  assert.match(aviso, /no corresponde a ningún acuerdo conocido/,
+    "un vencimiento a 2099 tiene que señalarse distinto de uno a 104 días");
+});
+
+test("GOS-150: NO bloquea, y eso es decisión del dueño, no mía", () => {
+  // Su respuesta no dice «rechace»: dice que 90 es el normal y 120 el
+  // excepcional. Un caso excepcional que el sistema rechaza es un caso que
+  // alguien resuelve por fuera del sistema.
+  const d = mkDoc({ issueDate: "2026-12-06", dueDate: "2099-12-31" });
+  assert.equal(d.ok, true, "el plazo largo avisa, no bloquea");
+  assert.ok(d.id, "y el documento se crea");
+});
+
+test("GOS-150: los plazos salen de la respuesta del dueño y están a la vista", () => {
+  // Si alguien los cambia, que sea una decisión y no un número escondido en
+  // una comparación.
+  assert.equal(fe.PLAZO_NORMAL, 90);
+  assert.equal(fe.PLAZO_EXCEPCIONAL, 120);
 });

@@ -146,6 +146,52 @@ export function Empty({ icon = "○", title, hint }) {
   );
 }
 
+// ─── GOS-111 · UN FALLO NO SE MUESTRA COMO «NO HAY NADA» ────────────────────
+//
+// Lo encontró el auditor de uso real, y el caso que lo destapó es el peor
+// posible: `GET /receptions` respondía 500 el 100 % de las veces —un nombre de
+// campo equivocado en el servicio— y la pantalla de actas de recibo lo mostraba
+// como «Sin actas todavía».
+//
+// Así que quien acababa de registrar un acta —el documento con el que se cierra
+// una entrega y se mide el faltante— abría la lista y veía que no había nada. La
+// conclusión razonable es que el acta se perdió, y la siguiente acción es
+// volver a registrarla.
+//
+// Un error que la pantalla traduce a «no hay datos» es PEOR que un error
+// visible: el visible se reporta, éste se interpreta mal. Y es exactamente lo
+// que el dueño pidió que no pasara cuando dijo que ninguna pantalla puede
+// quedar en blanco ni mentir sobre lo que hay.
+//
+// `useDatos` ya devolvía `error` y siete pantallas no lo leían. Esto es el
+// componente que lo dice, para que no haya que escribirlo siete veces.
+export function Fallo({ error, que = "estos datos", onRecargar }) {
+  if (!error) return null;
+  const detalle = error?.message || String(error || "");
+  return (
+    <div role="alert" style={{
+      padding: "16px 18px",
+      border: "1px solid var(--danger, #b4232a)",
+      borderRadius: 10,
+      background: "color-mix(in srgb, var(--danger, #b4232a) 8%, var(--surface-alt))",
+    }}>
+      <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 4 }}>
+        No se pudieron cargar {que}
+      </div>
+      <div style={{ fontSize: 12.5, color: "var(--muted)", lineHeight: 1.55 }}>
+        Esto <strong>no significa que no haya datos</strong>: significa que la
+        consulta falló. No vuelva a registrar lo que ya registró.
+        {detalle && <> El servidor dijo: <code>{detalle}</code>.</>}
+      </div>
+      {onRecargar && (
+        <div style={{ marginTop: 10 }}>
+          <Btn kind="ghost" onClick={onRecargar}>Reintentar</Btn>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // Indicador para tableros: número grande con su comparación.
 export function Stat({ label, value, unit, delta, tone: t = "neutral", hint }) {
   const c = tone(t);

@@ -39,6 +39,39 @@ function buildPublicUrl(key) {
   return `https://${R2_BUCKET_NAME}.${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com/${key}`;
 }
 
+// GOS-46 · Los hostnames que ESTE sistema puede producir, derivados de la misma
+// configuración con la que `buildPublicUrl` los arma.
+//
+// EL DEFECTO QUE ESTO CIERRA
+//
+// `GET /media/proxy` tenía su propia lista, escrita a mano, y aceptaba
+// CUALQUIER host que terminara en `.r2.dev` o `.r2.cloudflarestorage.com`:
+//
+//   const isR2Host = target.hostname.endsWith(".r2.dev") || ...
+//
+// Esos sufijos no son de GLV: son de Cloudflare, y cualquiera abre un bucket
+// ahí en cinco minutos. Así que el proxy traía el archivo de un atacante y lo
+// servía desde el origen de la aplicación, con el Content-Type que el atacante
+// quisiera. No hacía falta subir nada a GLV.
+//
+// Se deriva de `buildPublicUrl` a propósito, en vez de poner otra lista: este
+// sistema ya se quemó hoy con siete copias de una condición y el arreglo
+// llegando a una. Si mañana cambia cómo se arman las URLs, el permiso del
+// proxy cambia con ellas y no se queda atrás.
+function hostsPublicos() {
+  const hosts = new Set();
+  // Se le pide una URL de ejemplo al mismo constructor y se le saca el host.
+  try { hosts.add(new URL(buildPublicUrl("x")).hostname); } catch {}
+  // Y las variantes que la configuración declara por separado.
+  if (R2_PUBLIC_DOMAIN) {
+    try { hosts.add(new URL(`https://${R2_PUBLIC_DOMAIN}`).hostname); } catch {}
+  }
+  if (process.env.R2_PUBLIC_URL) {
+    try { hosts.add(new URL(process.env.R2_PUBLIC_URL).hostname); } catch {}
+  }
+  return hosts;
+}
+
 // Cloudflare REST API endpoint for an R2 object
 function cfObjectUrl(key) {
   // key may contain slashes — encode only path segments, not slashes
@@ -65,7 +98,7 @@ function getS3Client() {
 
 async function uploadObject(key, buffer, contentType) {
   const mode = authMode();
-  if (!mode) throw new Error("R2 not configured — set R2_API_TOKEN + CLOUDFLARE_ACCOUNT_ID in Railway environment variables");
+  if (!mode) throw new Error("R2 not configured — set R2_API_TOKEN + CLOUDFLARE_ACCOUNT_ID in the server environment");
 
   if (mode === "token") {
     const res = await fetch(cfObjectUrl(key), {
@@ -92,6 +125,26 @@ async function uploadObject(key, buffer, contentType) {
     ContentType: contentType,
   }));
   return buildPublicUrl(key);
+}
+
+// ─── GOS-144 · TRAER UN OBJETO, PARA PODER ENSAYAR UNA RESTAURACIÓN ─────────
+//
+// Faltaba. Se podía SUBIR un respaldo, listarlo, borrarlo y pedir una URL
+// firmada para que una persona lo bajara a mano, pero el sistema no podía
+// traerlo. Sin eso no hay forma de comprobar que un respaldo RESTAURA, que es
+// la única pregunta que importa de un respaldo.
+async function getObject(key) {
+  const mode = authMode();
+  if (!mode) throw new Error("R2 no está configurado");
+  const { GetObjectCommand } = require("@aws-sdk/client-s3");
+  const r = await getS3Client().send(new GetObjectCommand({
+    Bucket: R2_BUCKET_NAME, Key: key }));
+  // El cuerpo llega como flujo. Se junta en memoria a propósito: un respaldo de
+  // esta base comprimido son unos megas, y escribirlo a disco para volver a
+  // leerlo no agrega nada.
+  const trozos = [];
+  for await (const t of r.Body) trozos.push(t);
+  return Buffer.concat(trozos);
 }
 
 async function deleteObject(key) {
@@ -277,4 +330,4 @@ async function listObjects(prefix = "", maxTotal = 20000) {
   return all;
 }
 
-module.exports = { uploadObject, deleteObject, getSignedDownloadUrl, isConfigured, authMode, ping, rewriteToPublicUrl, listObjects, buildPublicUrl, R2_BUCKET_NAME };
+module.exports = { uploadObject, getObject, deleteObject, getSignedDownloadUrl, isConfigured, authMode, ping, rewriteToPublicUrl, listObjects, buildPublicUrl, hostsPublicos, R2_BUCKET_NAME };

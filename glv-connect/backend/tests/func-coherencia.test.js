@@ -16,7 +16,16 @@ process.env.DB_PATH = ":memory:";
 process.env.JWT_SECRET = "test-func-coherencia";
 process.env.NODE_ENV = "test";
 
+// GOS-35 · Estas pruebas ejercitan la numeración PROPIA de GOS. El dueño decidió
+// que en producción la asigna el proveedor tecnológico licenciado —«no vamos a
+// registrar un programa de facturación»— así que el modo por omisión es
+// PROVEEDOR y acá se pide PROPIA explícitamente.
+//
+// Se fija ANTES de requerir el servicio: el modo se lee al cargar el módulo.
+process.env.FE_NUMERACION = "PROPIA";
+
 const H = require("./helpers/func-harness");
+const { sembrarResolucion } = require("./helpers/resolucion");
 const db = H.db;
 const M = require("../services/money");
 
@@ -32,13 +41,27 @@ const ADMIN = H.seed("coh_admin", "SUPER_ADMIN");
 const DIR   = H.seed("coh_dir",   "DIRECTOR");
 const CFO   = H.seed("coh_cfo",   "CFO");
 
+// GOS-80 · El despacho nace con su EMPRESA, como el del sistema.
+//
+// Cuatro pruebas de este archivo sembraban despachos con SQL crudo sin
+// `organization_id`. Pasaban porque la ruta del pesaje no pasaba el usuario al
+// servicio, así que el filtro de empresa quedaba inerte: el arnés y el defecto
+// se tapaban el uno al otro. Al alimentar el filtro, estas pruebas mostraron
+// que sembraban filas que el sistema no puede crear.
+function sembrarDespacho(columnas, valores = []) {
+  const org = db.prepare("SELECT organization_id FROM users WHERE id = ?")
+    .get(ADMIN.id)?.organization_id ?? null;
+  const cols = `${columnas}, organization_id`;
+  const marcas = [...valores, org].map(() => "?").join(",");
+  return db.prepare(`INSERT INTO ct_dispatches (${cols}) VALUES (${marcas})`)
+    .run(...valores, org).lastInsertRowid;
+}
+
 function resolucion() {
   const ex = db.prepare("SELECT id FROM fe_resolutions WHERE prefix = 'COH'").get();
   if (ex) return ex.id;
-  return db.prepare(`INSERT INTO fe_resolutions
-    (resolution_no, prefix, number_from, number_to, current_number, valid_from, valid_until, active)
-    VALUES ('COH-1','COH', 1, 100000, 0, '2020-01-01', '2099-12-31', 1)`)
-    .run().lastInsertRowid;
+  // GOS-133 · Con empresa titular, como en producción.
+  return sembrarResolucion(db, { prefijo: "COH", desde: 1, hasta: 100000 });
 }
 
 // ─── El importe de punta a punta ─────────────────────────────────────────────
@@ -104,7 +127,7 @@ describe("el importe que pasa de costeo a factura cuadra", () => {
   });
 
   test("una nota crédito no puede corregir por más de lo facturado sin que nadie lo note",
-       { skip: "defecto 14 del informe" }, async () => {
+       async () => {
     const base = await call("POST", "/einvoicing", { token: CFO.token, body: {
       resolutionId: resolucion(), clientName: "Nota SAS", issueDate: "2026-02-13",
       lines: [{ description: "Servicio", quantity: 1, unit_price: 1_000_000, tax_rate: 19 }] }});
@@ -190,27 +213,110 @@ describe("el peso neto de la báscula es el mismo en todas partes", () => {
     assert.equal(cerrado.body.within_tolerance, 1);
   });
 
-  test("el neto del despacho terrestre y el del tiquete no se cruzan en ninguna parte",
-       { skip: "defecto 15 del informe" }, async () => {
-    // El mismo camión pesado en la báscula del puerto y registrado en la torre
-    // de control puede quedar con dos netos distintos y nada lo señala.
+  // ─── GOS-114 · ESTA OMISIÓN SE LEVANTA A MEDIAS, Y LA MITAD QUE FALTA ES
+  //     UNA DECISIÓN DEL DUEÑO ───────────────────────────────────────────────
+  //
+  // El salto decía «defecto 15 del informe» y la comprobación exigía que los
+  // dos netos CHOCARAN —`notEqual(status, 200)`—. Bloquear exige decidir cuál
+  // de los dos pesajes manda, y eso es una regla de la operación: si manda la
+  // báscula, el despacho no se puede registrar con otro número; si manda el
+  // despacho, el tiquete deja de ser la medición de referencia. No la invento.
+  //
+  // Lo que SÍ era un defecto técnico, y es lo que esta prueba fija ahora: los
+  // dos netos convivían sin que NADA los comparara. Cuatro toneladas de
+  // diferencia es el faltante que se le reclama al transportador, y en la
+  // liquidación se usaba el número que alguien copiara a mano.
+  //
+  // El vínculo ya existía —los dos cuelgan de la misma visita del camión— así
+  // que no hizo falta una columna nueva.
+  test("GOS-114: los dos netos del mismo camión se cruzan y la diferencia se DICE", async () => {
+    const vehiculo = db.prepare(`INSERT INTO port_vehicles (plate) VALUES ('COH015')`)
+                       .run().lastInsertRowid;
     const scale = db.prepare("SELECT id FROM port_scales LIMIT 1").get();
+    const orden = await call("POST", "/port-ops/loading-orders", { token: ADMIN.token,
+      body: { client_name: "Cruce SAS", product: "Urea", authorized_kg: 32_000,
+              tolerance_pct: 0.5 } });
+    await call("POST", `/port-ops/loading-orders/${orden.body.id}/authorize`,
+               { token: ADMIN.token, body: {} });
+    const visita = await call("POST", "/port-ops/visits", { token: ADMIN.token,
+      body: { vehicle_id: vehiculo, loading_order_id: orden.body.id } });
     const tq = await call("POST", "/port-ops/tickets", { token: ADMIN.token,
-      body: { scale_id: scale.id, weigh_type: "TARA", weight_kg: 15_000 } });
-    await call("POST", `/port-ops/tickets/${tq.body.id}/close`,
-      { token: ADMIN.token, body: { weight_kg: 47_000 } });    // neto 32 000
+      body: { visit_id: visita.body.id, scale_id: scale.id, weigh_type: "TARA",
+              weight_kg: 15_000 } });
+    const cerrado = await call("POST", `/port-ops/tickets/${tq.body.id}/close`,
+      { token: ADMIN.token, body: { weight_kg: 47_000 } });   // neto 32 000
+    assert.equal(cerrado.body.net_kg, 32_000);
 
-    const despacho = db.prepare(`INSERT INTO ct_dispatches (dispatch_code, planned_kg)
-      VALUES ('DSP-COH-1', 32000)`).run().lastInsertRowid;
+    // El despacho de ESA MISMA visita, pesado con otro número: neto 36 000.
+    const despacho = sembrarDespacho("dispatch_code, planned_kg, visit_id",
+                                     ["DSP-COH-15", 32000, visita.body.id]);
     const pesos = await call("POST", `/control-tower/dispatches/${despacho}/weights`,
-      { token: ADMIN.token, body: { tareKg: 15_000, grossKg: 51_000 } });  // neto 36 000
-    assert.notEqual(pesos.status, 200,
-      "dos netos distintos para el mismo camión deberían chocar");
+      { token: ADMIN.token, body: { tareKg: 15_000, grossKg: 51_000 } });
+    assert.equal(pesos.status, 200,
+      "no se bloquea: cuál de los dos pesajes manda es decisión del dueño");
+    assert.equal(pesos.body.net_kg, 36_000);
+
+    // Lo que ya NO pasa: que nadie lo diga.
+    assert.equal(pesos.body.cruce_bascula.estado, "DISCREPANCIA");
+    assert.equal(pesos.body.cruce_bascula.bascula_kg, 32_000);
+    assert.equal(pesos.body.cruce_bascula.despacho_kg, 36_000);
+    assert.equal(pesos.body.cruce_bascula.diferencia_kg, 4_000);
+    assert.match(pesos.body.cruce_bascula.detail, /faltante/);
+
+    // Y queda en la bitácora DEL DESPACHO, que es donde alguien mira antes de
+    // liquidar, no solo en la respuesta de una petición que ya pasó.
+    const ev = db.prepare(`SELECT event_type, payload_json FROM ct_events
+      WHERE dispatch_id = ? AND event_type = 'DISCREPANCIA_BASCULA'`).get(despacho);
+    assert.ok(ev, "la discrepancia queda registrada en el despacho");
+    assert.equal(JSON.parse(ev.payload_json).diferencia_kg, 4_000);
+
+    // Y el detalle del despacho la trae, para la liquidación.
+    const det = await call("GET", `/control-tower/dispatches/${despacho}`,
+      { token: ADMIN.token });
+    assert.equal(det.body.cruce_bascula.estado, "DISCREPANCIA");
+  });
+
+  test("GOS-114: cuando los dos netos coinciden, el cruce dice CUADRA", async () => {
+    // La mitad que impide que el aviso se vuelva ruido: si saltara también
+    // cuando los números coinciden, nadie lo leería.
+    const vehiculo = db.prepare(`INSERT INTO port_vehicles (plate) VALUES ('COH016')`)
+                       .run().lastInsertRowid;
+    const scale = db.prepare("SELECT id FROM port_scales LIMIT 1").get();
+    const orden = await call("POST", "/port-ops/loading-orders", { token: ADMIN.token,
+      body: { client_name: "Cuadra SAS", product: "Urea", authorized_kg: 32_000 } });
+    await call("POST", `/port-ops/loading-orders/${orden.body.id}/authorize`,
+               { token: ADMIN.token, body: {} });
+    const visita = await call("POST", "/port-ops/visits", { token: ADMIN.token,
+      body: { vehicle_id: vehiculo, loading_order_id: orden.body.id } });
+    const tq = await call("POST", "/port-ops/tickets", { token: ADMIN.token,
+      body: { visit_id: visita.body.id, scale_id: scale.id, weigh_type: "TARA",
+              weight_kg: 15_000 } });
+    await call("POST", `/port-ops/tickets/${tq.body.id}/close`,
+      { token: ADMIN.token, body: { weight_kg: 47_000 } });   // neto 32 000
+
+    const despacho = sembrarDespacho("dispatch_code, planned_kg, visit_id",
+                                     ["DSP-COH-16", 32000, visita.body.id]);
+    const pesos = await call("POST", `/control-tower/dispatches/${despacho}/weights`,
+      { token: ADMIN.token, body: { tareKg: 15_000, grossKg: 47_000 } });  // neto 32 000
+    assert.equal(pesos.body.cruce_bascula.estado, "CUADRA");
+    assert.equal(pesos.body.cruce_bascula.diferencia_kg, 0);
+    const ev = db.prepare(`SELECT COUNT(*) n FROM ct_events
+      WHERE dispatch_id = ? AND event_type = 'DISCREPANCIA_BASCULA'`).get(despacho).n;
+    assert.equal(ev, 0, "sin discrepancia no se escribe evento de discrepancia");
+  });
+
+  test("GOS-114: un despacho sin báscula no inventa un cruce", async () => {
+    // `null` no es «cuadra»: es que no hay con qué comparar. Confundir las dos
+    // cosas es el defecto que ya corregí en el dictamen de integridad.
+    const despacho = sembrarDespacho("dispatch_code, planned_kg", ["DSP-COH-17", 32000]);
+    const pesos = await call("POST", `/control-tower/dispatches/${despacho}/weights`,
+      { token: ADMIN.token, body: { tareKg: 15_000, grossKg: 51_000 } });
+    assert.equal(pesos.status, 200);
+    assert.equal(pesos.body.cruce_bascula, undefined);
   });
 
   test("hoy los dos netos conviven sin que nada los compare", async () => {
-    const despacho = db.prepare(`INSERT INTO ct_dispatches (dispatch_code, planned_kg)
-      VALUES ('DSP-COH-2', 32000)`).run().lastInsertRowid;
+    const despacho = sembrarDespacho("dispatch_code, planned_kg", ["DSP-COH-2", 32000]);
     const pesos = await call("POST", `/control-tower/dispatches/${despacho}/weights`,
       { token: ADMIN.token, body: { tareKg: 15_000, grossKg: 51_000 } });
     assert.equal(pesos.status, 200);
@@ -267,8 +373,11 @@ describe("la liquidación portuaria guarda lo que calculó", () => {
     }
   });
 
-  test("una liquidación con renglones en dos monedas debería guardar las dos",
-       { skip: "defecto 16 del informe" }, async () => {
+  // GOS-98 · ESTA PRUEBA DEJA DE ESTAR SALTADA.
+  //
+  // Estaba marcada `skip: "defecto 16 del informe"` y describía el
+  // comportamiento deseado. El defecto está cerrado, así que la prueba corre.
+  test("una liquidación con renglones en dos monedas guarda LOS DOS totales", async () => {
     const t = db.prepare("SELECT id, currency FROM tariffs WHERE status = 'VIGENTE' LIMIT 1").get();
     db.prepare(`INSERT INTO tariff_items
       (tariff_id, service_code, name, rate_type, rate_value, uom, currency)
@@ -278,17 +387,56 @@ describe("la liquidación portuaria guarda lo que calculó", () => {
       const r = await call("POST", "/tariffs/settlements", { token: CFO.token, body: {
         tariff_id: t.id, quantity_t: 100, cif_value: 500_000,
         entry_date: "2026-04-01", exit_date: "2026-04-03" }});
-      const fila = db.prepare("SELECT * FROM tariff_settlements WHERE id = ?").get(r.body.id);
-      // La liquidación tiene renglones en pesos y en dólares; el registro
-      // debería dejar constancia de los dos totales.
-      assert.ok(fila.totals_by_currency || fila.total_cop,
-        "la liquidación guardada no deja rastro del total en la otra moneda");
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+
+      // Los totales quedan en una tabla hija y no en una columna JSON: un total
+      // por moneda es un dato que se consulta y se suma, y en JSON habría que
+      // parsearlo en SQL.
+      const totales = db.prepare(`SELECT currency, amount, is_base
+        FROM tariff_settlement_totals WHERE settlement_id = ?
+        ORDER BY currency`).all(r.body.id);
+      assert.equal(totales.length, 2,
+        `la liquidación tiene renglones en dos monedas y guardó ${totales.length} total(es): ` +
+        JSON.stringify(totales));
+
+      const cop = totales.find(x => x.currency === "COP");
+      assert.ok(cop, "el total en pesos tiene que estar guardado");
+      // 100 t × 12.000 = 1.200.000. Es la cifra exacta que antes desaparecía.
+      assert.equal(cop.amount, 1_200_000);
+      assert.equal(cop.is_base, 0, "el peso no es la moneda de esta tarifa");
+
+      const base = totales.find(x => x.is_base === 1);
+      assert.ok(base, "la moneda de la tarifa también se guarda, y marcada");
+      assert.equal(base.currency, t.currency);
+
+      // La cabecera no cambió: `total_amount` sigue siendo el total de la
+      // moneda de la tarifa, que es lo que ya usan la pantalla y los informes.
+      // Lo que cambió es que ya no es lo ÚNICO que se guarda.
+      const fila = db.prepare("SELECT total_amount, currency FROM tariff_settlements WHERE id = ?")
+                     .get(r.body.id);
+      assert.equal(fila.currency, t.currency);
+      assert.equal(fila.total_amount, base.amount);
+
+      // Y quien liquida se entera EN EL MOMENTO, no al revisar el informe.
+      assert.deepEqual([...(r.body.mixed_currency || [])].sort(), ["COP", t.currency].sort());
+      assert.match(r.body.aviso, /responde SOLO por/);
+
+      // El listado tampoco lo esconde ya.
+      const lista = await call("GET", "/tariffs/settlements/list", { token: CFO.token });
+      const vista = lista.body.settlements.find(x => x.id === r.body.id);
+      assert.equal(vista.totals_by_currency.COP, 1_200_000);
+      assert.ok(vista.mixed_currency.includes("COP"));
     } finally {
       db.prepare("DELETE FROM tariff_items WHERE service_code = 'PORTEO_MIXTO'").run();
     }
   });
 
-  test("hoy el total guardado ignora en silencio los renglones de la otra moneda", async () => {
+  test("GOS-98: el total de cabecera sigue siendo el de la tarifa, pero ya no en silencio", async () => {
+    // Esta prueba fijaba el comportamiento de ENTONCES: «hoy el total guardado
+    // ignora en silencio los renglones de la otra moneda». La mitad del
+    // enunciado que sigue viva es que el total de cabecera responde solo por la
+    // moneda de la tarifa —eso no cambió y no debía cambiar—. La que murió es
+    // «en silencio».
     const t = db.prepare("SELECT id, currency FROM tariffs WHERE status = 'VIGENTE' LIMIT 1").get();
     db.prepare(`INSERT INTO tariff_items
       (tariff_id, service_code, name, rate_type, rate_value, uom, currency)
@@ -314,7 +462,11 @@ describe("la liquidación portuaria guarda lo que calculó", () => {
       const lista = await call("GET", "/tariffs/settlements/list", { token: CFO.token });
       const s = lista.body.settlements.find(x => x.id === r.body.id);
       assert.equal(s.total_amount, fila.total_amount);
-      assert.equal(s.totals_by_currency, undefined);
+      // ANTES: `assert.equal(s.totals_by_currency, undefined)` — la pérdida
+      // fijada como comportamiento. Ahora el listado SÍ trae los dos totales,
+      // y el renglón de pesos que desaparecía está ahí.
+      assert.equal(s.totals_by_currency.COP, 1_200_000);
+      assert.ok(s.mixed_currency.includes("COP"));
     } finally {
       db.prepare("DELETE FROM tariff_items WHERE service_code = 'PORTEO_MIXTO2'").run();
     }
@@ -359,34 +511,74 @@ describe("lo que produce cada módulo aparece en el expediente", () => {
                      ["einvoicing", "port-ops", "tariffs"]);
   });
 
-  test("un despacho de la torre de control debería poder encontrarse por la operación",
-       { skip: "defecto 17 del informe" }, async () => {
-    // El esquema de la columna vertebral añadió `ct_dispatches.operation_id`
-    // justamente para esto, y el listado lo filtra. Pero NINGÚN endpoint
-    // escribe esa columna, así que el filtro no devuelve nunca nada.
-    const despacho = db.prepare(`INSERT INTO ct_dispatches (dispatch_code, client_name)
-      VALUES ('DSP-COH-EXP', 'Expediente SAS')`).run().lastInsertRowid;
-    await call("POST", `/operations-spine/${opId}/link`, { token: DIR.token,
+  // ─── GOS-120 · DEFECTO 17 · VINCULAR ESCRIBE LA COLUMNA DE LA OPERACIÓN ──
+  //
+  // Es el defecto que convertía ocho módulos en ocho islas. El esquema le
+  // agregó `operation_id` a las tablas de cada módulo para esto, y los listados
+  // la FILTRAN, pero ningún endpoint la escribía: el vínculo quedaba solo en
+  // `operation_links` y el filtro del módulo no devolvía nunca nada.
+  //
+  // El expediente encontraba la pieza y la pieza no encontraba el expediente:
+  // media relación.
+  test("GOS-120: un despacho vinculado se encuentra por su operación", async () => {
+    const despacho = sembrarDespacho("dispatch_code, client_name",
+                                     ["DSP-COH-EXP", "Expediente SAS"]);
+    const v = await call("POST", `/operations-spine/${opId}/link`, { token: DIR.token,
       body: { moduleCode: "control-tower", entity: "ct_dispatches", entityId: despacho } });
+    assert.equal(v.status, 200, JSON.stringify(v.body));
 
     const r = await call("GET", `/control-tower/dispatches?operation_id=${opId}`,
                          { token: ADMIN.token });
     assert.equal(r.body.total, 1,
-      "vincular el despacho debería dejarlo encontrable por la operación");
+      "vincular el despacho tiene que dejarlo encontrable por la operación");
+    assert.equal(r.body.dispatches[0].id, despacho);
   });
 
-  test("hoy las columnas operation_id de los otros módulos nunca se escriben", () => {
-    // Si algún día un endpoint empieza a escribirlas, esta prueba falla y el
-    // defecto 17 se puede cerrar.
-    const TABLAS = ["ct_dispatches", "loading_orders", "truck_visits", "weight_tickets",
-                    "tariff_settlements", "fe_documents", "warehouse_movements"];
-    const conValor = [];
-    for (const t of TABLAS) {
-      const n = db.prepare(`SELECT COUNT(*) n FROM ${t} WHERE operation_id IS NOT NULL`).get().n;
-      if (n > 0) conValor.push(`${t}: ${n}`);
-    }
-    assert.deepEqual(conValor, [],
-      "ninguna ruta escribe operation_id: el vínculo solo existe en operation_links");
+  test("GOS-120: la columna queda escrita en la pieza, no solo el vínculo", () => {
+    const d = db.prepare(
+      "SELECT operation_id FROM ct_dispatches WHERE dispatch_code = 'DSP-COH-EXP'").get();
+    assert.equal(Number(d.operation_id), Number(opId));
+  });
+
+  test("GOS-120: una pieza que ya es de OTRA operación no se mueve en silencio", async () => {
+    // Una pieza pertenece a UNA operación. Repuntarla sin decir nada la movería
+    // de expediente, y el anterior se quedaría citando algo que ya no es suyo.
+    const otra = await call("POST", "/operations-spine", { token: DIR.token, body: {
+      clientName: "Otro Expediente SAS", product: "Urea" }});
+    assert.equal(otra.status, 200, JSON.stringify(otra.body));
+    const despacho = sembrarDespacho("dispatch_code, client_name",
+                                     ["DSP-COH-DOS", "Dos Expedientes SAS"]);
+    const primero = await call("POST", `/operations-spine/${opId}/link`, { token: DIR.token,
+      body: { moduleCode: "control-tower", entity: "ct_dispatches", entityId: despacho } });
+    assert.equal(primero.status, 200, JSON.stringify(primero.body));
+
+    const segundo = await call("POST", `/operations-spine/${otra.body.id}/link`,
+      { token: DIR.token,
+        body: { moduleCode: "control-tower", entity: "ct_dispatches", entityId: despacho } });
+    assert.equal(segundo.body.error, "PIEZA_DE_OTRA_OPERACION", JSON.stringify(segundo.body));
+
+    // Y la pieza siguió donde estaba: el rechazo deshizo la transacción entera.
+    const d = db.prepare(
+      "SELECT operation_id FROM ct_dispatches WHERE dispatch_code = 'DSP-COH-DOS'").get();
+    assert.equal(Number(d.operation_id), Number(opId));
+  });
+
+  test("GOS-120: vincular una pieza que no existe se rechaza", async () => {
+    // Antes `link` no comprobaba que la pieza existiera: quedaba un vínculo a
+    // un identificador inventado y el expediente lo listaba.
+    const r = await call("POST", `/operations-spine/${opId}/link`, { token: DIR.token,
+      body: { moduleCode: "control-tower", entity: "ct_dispatches", entityId: 999999 } });
+    assert.equal(r.body.error, "PIEZA_INEXISTENTE", JSON.stringify(r.body));
+  });
+
+  test("GOS-120: una entidad que NO tiene la columna se vincula igual", async () => {
+    // La mitad que impide que el arreglo rompa lo que funcionaba: no todas las
+    // tablas vinculables tienen `operation_id`, y para esas el vínculo en
+    // `operation_links` sigue siendo toda la relación.
+    const r = await call("POST", `/operations-spine/${opId}/link`, { token: DIR.token,
+      body: { moduleCode: "clients", entity: "clients", entityId: 1,
+              reference: "sin columna de operación" } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
   });
 
   test("el expediente cuenta la evidencia obligatoria y no la opcional", async () => {
@@ -412,27 +604,59 @@ describe("lo que produce cada módulo aparece en el expediente", () => {
     assert.equal(porEtapa, d.body.mandatory_total);
   });
 
-  test("el costeo de agro no se puede referenciar porque no se guarda",
-       { skip: "defecto 18 del informe" }, async () => {
-    const costeo = await call("POST", "/agro/costing", { token: CFO.token,
+  // ─── GOS-121 · DEFECTO 18 YA ESTABA CERRADO, Y EL NOMBRE LO ESCONDÍA ─────
+  //
+  // La omisión decía «el costeo de agro no se puede referenciar porque no se
+  // guarda», y medía `POST /agro/costing` —SINGULAR—, que es la VISTA PREVIA:
+  // calcula y no guarda, igual que `/einvoicing/preview`.
+  //
+  // El que guarda es `POST /agro/costings` —PLURAL—, y existe: devuelve un
+  // identificador y un consecutivo `COST-AAAA-NNNNN`, y `GET /agro/costings` lo
+  // lista. Lo verifiqué en GOS-115 al escribir las nueve pruebas de creación por
+  // HTTP, y por eso vine a mirar esta omisión.
+  //
+  // Así que el defecto era una LETRA de diferencia en el nombre de la ruta. Las
+  // dos pruebas afirman ahora las dos conductas, nombrando cuál es cuál, que es
+  // lo que impide que la próxima persona mida la previa creyendo que mide el
+  // guardado.
+  test("GOS-121: la vista previa del costeo calcula y NO guarda", async () => {
+    const antes = db.prepare("SELECT COUNT(*) n FROM agro_costings").get().n;
+    const r = await call("POST", "/agro/costing", { token: CFO.token,
       body: { fobUsdT: 420, trm: 4100, marginPct: 10 } });
-    assert.equal(costeo.status, 200);
-    assert.ok(costeo.body.id, "el costeo debería quedar guardado con un identificador");
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.ok(r.body.cif_usd_t > 0, "la previa devuelve el cálculo");
+    assert.equal(r.body.id, undefined, "y NO un identificador: no guardó nada");
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM agro_costings").get().n, antes);
   });
 
-  test("hoy el costeo se calcula y se descarta: la tabla queda vacía", async () => {
-    const antes = db.prepare("SELECT COUNT(*) n FROM agro_costings").get().n;
-    await call("POST", "/agro/costing", { token: CFO.token,
-      body: { fobUsdT: 420, trm: 4100, marginPct: 10 } });
-    const despues = db.prepare("SELECT COUNT(*) n FROM agro_costings").get().n;
-    assert.equal(despues, antes);
-    assert.equal(antes, 0, "nadie escribe agro_costings, y GET /agro/costings la lee");
+  test("GOS-121: el costeo guardado SÍ se puede referenciar", async () => {
+    const r = await call("POST", "/agro/costings", { token: CFO.token,
+      body: { quantity_t: 15, fobUsdT: 420, trm: "4100", marginPct: 10,
+              incoterm: "CIF" } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.ok(r.body.id, "el guardado devuelve identificador");
+    // GOS-130 · El código lleva ahora la EMPRESA —`COST-GLV-2026-00001`—. Lo
+    // que esta prueba defiende no cambia: que el costeo guardado se pueda
+    // CITAR en otro documento, y para eso el consecutivo tiene que existir.
+    assert.match(r.body.costing_code, /^COST-[A-Z]+-\d{4}-\d{5}$/,
+      "y un consecutivo, que es con lo que se lo cita en otro documento");
+
     const lista = await call("GET", "/agro/costings", { token: CFO.token });
-    assert.deepEqual(lista.body.costings, []);
+    assert.ok(lista.body.costings.some(c => c.id === r.body.id),
+      "y aparece en la lista, que es lo que la omisión decía que no pasaba");
   });
 });
 
 // ─── Módulos sin forma de crear su entidad principal ─────────────────────────
+
+// El conteo se toma ACÁ, al cargar el archivo: `db/database` ya sembró todo lo
+// que siembra y ninguna prueba ha corrido todavía. Solo quedan las tablas que
+// traen filas, para que el mensaje de la prueba diga cuáles y cuántas.
+const CONTEO_AL_ARRANQUE = Object.fromEntries(
+  ["ct_advances", "ct_delivery_issues", "fe_resolutions", "animal_lots",
+   "mg_documents", "mg_audits", "mg_findings"]
+    .map(t => [t, db.prepare(`SELECT COUNT(*) n FROM ${t}`).get().n])
+    .filter(([, n]) => n > 0));
 
 describe("cada módulo con ruta HTTP puede crear su entidad principal", () => {
   // Un módulo cuyo registro principal no se puede crear por HTTP está inerte:
@@ -449,42 +673,184 @@ describe("cada módulo con ruta HTTP puede crear su entidad principal", () => {
     ["agro",          "agro_costings",   "no hay forma de guardar un costeo"],
   ];
 
-  for (const [modulo, tabla, porque] of INERTES) {
-    test(`${modulo}: ${tabla} debería poder alimentarse por HTTP (${porque})`,
-         { skip: "defecto 3 del informe" }, () => {
-      const escribe = require("node:fs")
-        .readdirSync(`${__dirname}/../routes`)
-        .some(f => require("node:fs")
-          .readFileSync(`${__dirname}/../routes/${f}`, "utf8")
-          .includes(`INSERT INTO ${tabla}`));
-      assert.ok(escribe, `ninguna ruta inserta en ${tabla}`);
+  // ─── GOS-115 · LA OMISIÓN DEL DEFECTO 3 NO PODÍA LEVANTARSE NUNCA ────────
+  //
+  // Las nueve pruebas omitidas buscaban la cadena literal `INSERT INTO <tabla>`
+  // en `routes/`, y el código NO la contiene jamás: las nueve tablas se
+  // escriben con `insertar("<tabla>", …)` de `services/entityCreate.js`, que
+  // interpola el nombre. Así que la comprobación no podía dar positivo pase lo
+  // que pase, y la omisión estaba condenada a quedarse puesta para siempre.
+  //
+  // Es la misma trampa que GOS-54 ya documentó justo debajo para su gemela
+  // —una prueba que pasaba afirmando una falsedad— y quedó la mitad sin
+  // arreglar: la que pasaba se invirtió, y estas nueve se dejaron omitidas.
+  //
+  // LO QUE MIDEN AHORA: el camino de verdad, por HTTP
+  //
+  // La pregunta del defecto 3 era si el registro principal de cada módulo se
+  // puede CREAR por la API, no si existe una cadena en un archivo. Así que se
+  // crea, con el cuerpo mínimo que cada ruta exige, y se comprueba que la fila
+  // quedó. Una prueba de cadenas no habría visto un 403 por permisos, ni un
+  // 400 por un campo obligatorio nuevo, ni una ruta tapada por otra —que es un
+  // defecto que este proyecto ya pagó dos veces—.
+  const CUERPOS = {
+    ct_dispatches: ["POST", "/control-tower/dispatches",
+      { carrier_name: "Transportes Coherencia", vehicle_plate: "COH100",
+        origin: "Cartagena", destination: "Bogotá", driver_name: "Luis Díaz",
+        client_name: "Cliente Coherencia", product: "Urea", planned_kg: 32000 }],
+    ct_advances: ["POST", "/control-tower/advances",
+      { carrier_name: "Transportes Coherencia", freight_value: 2800000,
+        advance_value: 1000000, concept: "COMBUSTIBLE" }],
+    // Los nombres de campo se leyeron del validador de cada ruta, no de
+    // memoria: `number_from`/`number_to` y no `range_*`, y la especie es un
+    // CÓDIGO del catálogo —`BOV_ENGORDE`— y no la palabra «BOVINO». Las tres
+    // correcciones salieron de correr la prueba, que es lo que esta prueba
+    // hace y la de cadenas no podía hacer.
+    fe_resolutions: ["POST", "/einvoicing/resolutions",
+      { resolution_no: "18764000055555", prefix: "COH2", number_from: 1,
+        number_to: 1000, valid_from: "2026-01-01", valid_until: "2027-12-31",
+        technical_key: "clave-tecnica-de-prueba" }],
+    animal_lots: ["POST", "/livestock/lots",
+      // La especie se lee del catálogo Y tiene que estar ACTIVA: `BOV_ENGORDE`
+      // existe y está inactiva, así que el alta la rechaza con razón.
+      { species_code: "BOV_NOVILLO", head_count: 120 }],
+    mg_documents: ["POST", "/management/documents",
+      { code: "MG-COH-1", title: "Procedimiento de prueba" }],
+    mg_audits: ["POST", "/management/audits",
+      { scope: "Alcance de la auditoría de prueba" }],
+    mg_findings: ["POST", "/management/findings",
+      { description: "Hallazgo de prueba de coherencia" }],
+    agro_costings: ["POST", "/agro/costings",
+      { quantity_t: 15, fobUsdT: 400, freightUsdT: 30, insurancePct: 0.5,
+        incoterm: "CIF", trm: "4215,73", tariffPct: 5, vatPct: 19,
+        marginPct: 12 }],
+  };
+
+  for (const [modulo, tabla] of INERTES) {
+    // `ct_delivery_issues` necesita un despacho que exista, así que se crea
+    // dentro de su propia prueba y no en la tabla de cuerpos.
+    if (tabla === "ct_delivery_issues") continue;
+    test(`GOS-115: ${modulo} crea ${tabla} por HTTP`, async () => {
+      const [metodo, ruta, cuerpo] = CUERPOS[tabla];
+      const antes = db.prepare(`SELECT COUNT(*) n FROM ${tabla}`).get().n;
+      const r = await call(metodo, ruta, { token: ADMIN.token, body: cuerpo });
+      assert.ok(r.status >= 200 && r.status < 300,
+        `${ruta} respondió ${r.status}: ${JSON.stringify(r.body)}`);
+      const despues = db.prepare(`SELECT COUNT(*) n FROM ${tabla}`).get().n;
+      assert.equal(despues, antes + 1,
+        `la respuesta fue ${r.status} y la fila no quedó en ${tabla}`);
     });
   }
 
-  test("hoy nueve tablas principales no las escribe ninguna ruta", () => {
+  test("GOS-115: control-tower crea ct_delivery_issues por HTTP", async () => {
+    // La novedad cuelga de un despacho, así que primero el despacho. Es la
+    // única de las nueve que necesita un padre, y por eso va aparte.
+    const d = await call("POST", "/control-tower/dispatches", { token: ADMIN.token,
+      body: { carrier_name: "Transportes Novedad", vehicle_plate: "COH101",
+              origin: "Cartagena", destination: "Medellín",
+              driver_name: "Ana Ruiz", client_name: "Cliente Novedad",
+              product: "Urea", planned_kg: 32000 } });
+    assert.ok(d.status >= 200 && d.status < 300, JSON.stringify(d.body));
+
+    const antes = db.prepare("SELECT COUNT(*) n FROM ct_delivery_issues").get().n;
+    const r = await call("POST", "/control-tower/issues", { token: ADMIN.token,
+      body: { dispatch_id: d.body.id, issue_type: "FALTANTE",
+              detected_at: "2026-12-09", description: "Faltan 40 sacos" } });
+    assert.ok(r.status >= 200 && r.status < 300,
+      `/control-tower/issues respondió ${r.status}: ${JSON.stringify(r.body)}`);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM ct_delivery_issues").get().n,
+                 antes + 1);
+  });
+
+  // ─── GOS-54 · Esta prueba pasaba afirmando una falsedad ──────────────────
+  //
+  // Decía «hoy nueve tablas principales no las escribe ninguna ruta» y lo
+  // comprobaba buscando la cadena literal `INSERT INTO <tabla>` en `routes/` y
+  // `services/`.
+  //
+  // El código NO contiene esa cadena nunca, porque `services/entityCreate.js`
+  // arma la sentencia interpolando el nombre de la tabla:
+  //
+  //   function insertar(tabla, datos) { ... `INSERT INTO ${tabla} (...)` ... }
+  //
+  // Así que la búsqueda no podía encontrar nada JAMÁS. La prueba pasaba con
+  // nueve tablas que sí tienen escritor desde GOS-43 —las nueve, por
+  // `insertar("<tabla>", ...)`— y habría seguido pasando pase lo que pase: ni
+  // detectaba una regresión ni celebraba la reparación.
+  //
+  // Es la segunda prueba vacua que aparece en este proyecto. La primera hacía
+  // `grep` de la palabra «fechaLocal» en un archivo y pasaba con el defecto de
+  // zona horaria presente, mientras dos pruebas de conducta veinte líneas más
+  // arriba fallaban todas las tardes.
+  //
+  // LO QUE MIDE AHORA
+  //
+  // La afirmación se INVIERTE: las nueve tienen escritor y tienen que seguir
+  // teniéndolo. Y se mide como el código escribe de verdad, contando las dos
+  // formas: el INSERT literal y el ayudante que interpola.
+  //
+  // Los títulos de los `INERTES` de arriba quedaron mintiendo por lo mismo
+  // —«no hay POST /control-tower/dispatches» cuando `routes/control-tower.js`
+  // lo monta— y por eso sus pruebas siguen omitidas: la omisión es lo que hay
+  // que levantar, y eso va en el lote de omisiones, no acá.
+  test("GOS-54: las nueve tablas principales SÍ tienen escritor, y lo conservan", () => {
     const fs = require("node:fs");
     const fuentes = ["routes", "services"].flatMap(d =>
       fs.readdirSync(`${__dirname}/../${d}`).filter(f => f.endsWith(".js"))
-        .map(f => fs.readFileSync(`${__dirname}/../${d}/${f}`, "utf8")));
-    const sinEscritor = INERTES
-      .map(([, tabla]) => tabla)
-      .filter(t => !fuentes.some(s => s.includes(`INSERT INTO ${t}`)
-                                   || s.includes(`INSERT OR IGNORE INTO ${t}`)));
-    assert.deepEqual(sinEscritor.sort(), [
-      "agro_costings", "animal_lots", "ct_advances", "ct_delivery_issues",
-      "ct_dispatches", "fe_resolutions", "mg_audits", "mg_documents", "mg_findings",
-    ]);
+        .map(f => fs.readFileSync(`${__dirname}/../${d}/${f}`, "utf8")))
+      .join("\n");
+
+    // Las dos formas en que este sistema escribe una fila.
+    const tieneEscritor = (t) =>
+      fuentes.includes(`INSERT INTO ${t}`) ||
+      fuentes.includes(`INSERT OR IGNORE INTO ${t}`) ||
+      // El ayudante de `entityCreate`, que es como escriben las nueve.
+      new RegExp(`insertar\\(\\s*["'\`]${t}["'\`]`).test(fuentes);
+
+    const sinEscritor = INERTES.map(([, tabla]) => tabla).filter(t => !tieneEscritor(t));
+
+    assert.deepEqual(sinEscritor, [],
+      "Estas tablas volvieron a quedarse sin forma de escribirlas. Eran nueve " +
+      "tablas principales sin escritor hasta GOS-43, y perder uno significa que " +
+      "el módulo deja de poder registrar su entidad principal:\n  " +
+      sinEscritor.join("\n  "));
   });
 
+  test("el detector de escritores reconoce las dos formas de escribir", () => {
+    // Una lista vacía es también lo que devuelve un detector roto, y la versión
+    // anterior de la prueba de arriba era precisamente eso. Así que se le dan
+    // las dos formas y una tabla inventada.
+    const forma = (fuentes, t) =>
+      fuentes.includes(`INSERT INTO ${t}`) ||
+      new RegExp(`insertar\\(\\s*["'\`]${t}["'\`]`).test(fuentes);
+
+    assert.equal(forma('db.prepare("INSERT INTO ct_dispatches (a) VALUES (?)")',
+                       "ct_dispatches"), true, "la forma literal");
+    assert.equal(forma('const info = insertar("ct_dispatches", { x: 1 });',
+                       "ct_dispatches"), true,
+      "la forma con el ayudante, que es la que la versión vieja no veía");
+    assert.equal(forma("nada que ver", "ct_dispatches"), false,
+      "y no puede dar positivo sin motivo");
+  });
+
+  // ─── GOS-115 · ESTA PRUEBA MEDÍA EL ESTADO, NO LO QUE AFIRMA ─────────────
+  //
+  // Dice «llegan vacías a un despliegue nuevo» y contaba las filas EN EL
+  // MOMENTO DE CORRER, así que cualquier prueba anterior que creara una fila
+  // la ponía en rojo. Pasó en cuanto las nueve pruebas de arriba empezaron a
+  // crear de verdad: `ct_advances tiene 1 filas: alguien empezó a sembrarla`,
+  // y el culpable era el arnés, no una siembra.
+  //
+  // Lo que afirma es sobre el ARRANQUE, así que se mide en el arranque: el
+  // conteo se toma al cargar el archivo —después de que `db/database` sembró
+  // todo lo que siembra y antes de que corra cualquier prueba— y es ese el que
+  // se comprueba. Inmune al orden de las pruebas, que es como tenía que haber
+  // estado escrita.
   test("y además esas tablas llegan vacías a un despliegue nuevo", () => {
-    for (const t of ["ct_advances", "ct_delivery_issues", "fe_resolutions",
-                     "animal_lots", "mg_documents", "mg_audits", "mg_findings"]) {
-      const n = db.prepare(`SELECT COUNT(*) n FROM ${t}`).get().n;
-      // fe_resolutions la siembra esta prueba, las demás no las siembra nadie.
-      if (t !== "fe_resolutions") {
-        assert.equal(n, 0, `${t} tiene ${n} filas: alguien empezó a sembrarla`);
-      }
-    }
+    assert.deepEqual(CONTEO_AL_ARRANQUE, {},
+      "Estas tablas traen filas recién arrancado el sistema, así que alguien " +
+      "las siembra: un módulo que nace con datos de ejemplo es un módulo cuyo " +
+      "primer informe miente.");
   });
 });
 
@@ -492,30 +858,87 @@ describe("cada módulo con ruta HTTP puede crear su entidad principal", () => {
 
 describe("la convención del cuerpo de la petición es la misma en todos los módulos",
          () => {
-  // Dos convenciones conviven: /operations-spine, /control-tower, /agro y
-  // /livestock reciben camelCase; /port-ops, /tariffs, /sst y /client-reports
-  // reciben minúscula_con_guiones. Quien integra la aplicación tiene que
-  // saberse de memoria cuál usa cada módulo.
-  test("el mismo concepto se nombra igual en los dos módulos que lo usan",
-       { skip: "defecto 19 del informe" }, async () => {
+  // ─── GOS-121 · DEFECTO 19 · LAS DOS CONVENCIONES, ACEPTADAS LAS DOS ──────
+  //
+  // Conviven dos formas de nombrar los campos del cuerpo: camelCase en
+  // /operations-spine, /control-tower, /agro y /livestock; minúscula_con_guión
+  // en /port-ops, /tariffs, /sst y /client-reports.
+  //
+  // Medido: el MISMO concepto, con el mismo valor, se aceptaba en un módulo y
+  // se rechazaba en el otro. Y el error que llegaba no decía que el problema
+  // fuera el NOMBRE: decía que faltaba el campo, así que quien integra buscaba
+  // en el sitio equivocado.
+  //
+  // POR QUÉ SE ACEPTAN LAS DOS Y NO SE ELIGIÓ UNA
+  //
+  // Elegir una y migrar la otra mitad es la decisión «limpia», y es la que daña
+  // lo que funciona: rompería a todo cliente que ya llama a los ocho módulos de
+  // la convención abandonada, la aplicación de GLV incluida, que llama a los dos
+  // grupos.
+  test("GOS-121: camelCase funciona donde la convención es con guión", async () => {
     const t = db.prepare("SELECT id FROM tariffs WHERE status = 'VIGENTE' LIMIT 1").get();
     const r = await call("POST", "/tariffs/settlements", { token: CFO.token,
       body: { tariffId: t.id, quantityT: 100 } });
-    assert.equal(r.status, 200, "camelCase debería funcionar donde funciona en otros módulos");
+    assert.equal(r.status, 200, JSON.stringify(r.body));
   });
 
-  test("hoy el mismo cuerpo en camelCase se rechaza en /tariffs y se acepta en /control-tower",
-       async () => {
-    const t = db.prepare("SELECT id FROM tariffs WHERE status = 'VIGENTE' LIMIT 1").get();
-    const enTarifas = await call("POST", "/tariffs/settlements", { token: CFO.token,
-      body: { tariffId: t.id, quantityT: 100 } });
-    assert.equal(enTarifas.status, 400);
-    assert.equal(enTarifas.body.error, "TARIFF_REQUIRED");
+  test("GOS-121: y con guión funciona donde la convención es camelCase", async () => {
+    // La otra dirección, que es la que importa para no haber roto nada: la
+    // torre de control lee camelCase y tiene que seguir aceptando el suyo Y el
+    // otro.
+    const despacho = sembrarDespacho("dispatch_code", ["DSP-COH-CONV"]);
+    const conGuion = await call("POST", `/control-tower/dispatches/${despacho}/weights`,
+      { token: ADMIN.token, body: { tare_kg: 15_000, gross_kg: 47_000 } });
+    assert.equal(conGuion.status, 200, JSON.stringify(conGuion.body));
+    assert.equal(conGuion.body.net_kg, 32_000);
 
-    const despacho = db.prepare(`INSERT INTO ct_dispatches (dispatch_code)
-      VALUES ('DSP-COH-CONV')`).run().lastInsertRowid;
-    const enTorre = await call("POST", `/control-tower/dispatches/${despacho}/weights`,
+    const otro = sembrarDespacho("dispatch_code", ["DSP-COH-CONV2"]);
+    const camel = await call("POST", `/control-tower/dispatches/${otro}/weights`,
       { token: ADMIN.token, body: { tareKg: 15_000, grossKg: 47_000 } });
-    assert.equal(enTorre.status, 200, "la torre de control sí usa camelCase");
+    assert.equal(camel.status, 200, JSON.stringify(camel.body));
+    assert.equal(camel.body.net_kg, 32_000);
+  });
+
+  test("GOS-121: si llegan las dos formas, ninguna se sobreescribe", () => {
+    // Decidir yo cuál gana sería elegir en silencio. El manejador lee la que su
+    // código nombra, que es exactamente lo que habría pasado sin el middleware.
+    const { cuerpoFlexible } = require("../middleware/cuerpoFlexible");
+    const body = { tariff_id: 1, tariffId: 2 };
+    cuerpoFlexible({ body }, null, () => {});
+    assert.equal(body.tariff_id, 1);
+    assert.equal(body.tariffId, 2);
+  });
+
+  test("GOS-121: el sufijo de unidad de una letra se convierte bien", () => {
+    // `quantityT` tiene que dar `quantity_t`, que es como este sistema nombra
+    // las cantidades y los pesos. Una conversión ingenua da `quantity_t_` o
+    // `quantityT` sin cambio, y entonces el alias no sirve para nada.
+    const { aGuion, aCamel } = require("../middleware/cuerpoFlexible");
+    assert.equal(aGuion("quantityT"), "quantity_t");
+    assert.equal(aCamel("quantity_t"), "quantityT");
+    assert.equal(aGuion("grossKg"), "gross_kg");
+    assert.equal(aCamel("cif_value"), "cifValue");
+  });
+
+  test("GOS-121: no se toca lo que no es un objeto de campos", () => {
+    // Un arreglo en la raíz, un texto o nulo no son un cuerpo con campos
+    // nombrados, y varios módulos guardan un campo TAL CUAL como JSON: meter
+    // alias dentro ensuciaría lo guardado con claves que nadie mandó.
+    for (const body of [null, undefined, "texto", [1, 2, 3]]) {
+      const req = { body };
+      cuerpoFlexibleSinRomper(req);
+      assert.deepEqual(req.body, body);
+    }
+    // Y el primer nivel se normaliza sin bajar al objeto anidado.
+    const req = { body: { payload: { lot_ref: "L-1" }, lot_ref: "L-2" } };
+    cuerpoFlexibleSinRomper(req);
+    assert.equal(req.body.lotRef, "L-2", "el primer nivel sí");
+    assert.deepEqual(Object.keys(req.body.payload), ["lot_ref"],
+      "y el objeto anidado queda como llegó");
   });
 });
+
+function cuerpoFlexibleSinRomper(req) {
+  require("../middleware/cuerpoFlexible").cuerpoFlexible(req, null, () => {});
+}
+

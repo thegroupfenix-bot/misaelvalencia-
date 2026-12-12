@@ -1,15 +1,10 @@
 import { useState, useEffect, useCallback } from "react";
 import { api } from "../api.js";
 import { WORLD_COUNTRIES } from "../config/worldCountries.js";
+import { roleLevel } from "../roleLevels.js";
+import CondicionesComerciales from "./CondicionesComerciales.jsx";
 
-const ROLE_LEVEL = {
-  SUPER_ADMIN: 100, CORPORATE_ADMIN: 90, CFO: 80, DIRECTOR: 75, DIRECTIVO: 75,
-  COMMERCIAL_MANAGER: 72, COMMERCIAL_DIRECTOR: 70, COMPLIANCE: 65, ACCOUNTING: 60,
-  TREASURY: 60, AUDIT: 55, TAX_REVIEWER: 50, COUNTRY_ACCOUNTANT: 50, LOGISTICS: 45,
-  AGENTE: 40, COMMERCIAL_AGENT: 42, MEDIA_MANAGER: 35, CLIENT: 20, SUPPLIER: 20,
-};
 
-function roleLevel(role) { return ROLE_LEVEL[role] || 0; }
 
 const STATUS_COLORS = {
   DRAFT: "#6b7280",
@@ -1198,6 +1193,13 @@ export default function CommercialWorkspace({ user, setView, showNotif, initialQ
       ...(canCreate ? [{ id: "new-quote", icon: "ti-plus", label: "Nueva cotización" }] : []),
       ...(canApprove ? [{ id: "approvals", icon: "ti-checks", label: "Aprobaciones" }] : []),
       ...(canMatrix ? [{ id: "matrix", icon: "ti-table", label: "Matriz de precios" }] : []),
+      // GOS-179 · Las condiciones comerciales por tipo de operación. Va acá y
+      // no en administración porque el margen mínimo es lo que decide si una
+      // cotización se autoriza sola: quien cotiza tiene que poder VERLO, y la
+      // lectura la autoriza el servidor desde nivel 40. Escribir pide 75, y la
+      // pantalla lo dice.
+      ...(canMatrix ? [{ id: "condiciones", icon: "ti-adjustments",
+                         label: "Condiciones comerciales" }] : []),
     ]),
   ];
 
@@ -1225,6 +1227,9 @@ export default function CommercialWorkspace({ user, setView, showNotif, initialQ
       )}
       {subview === "matrix" && canMatrix && (
         <CommercialMatrix user={user} showNotif={showNotif} />
+      )}
+      {subview === "condiciones" && canMatrix && (
+        <CondicionesComerciales user={user} />
       )}
       {subview === "mis-cotizaciones" && isClient && (
         <ClientQuoteList user={user} onNavigate={navigate} />

@@ -18,6 +18,7 @@
  */
 
 const { test, describe, before } = require("node:test");
+const fechaLocal = require("../utils/fechaLocal");
 const assert = require("node:assert/strict");
 
 process.env.DB_PATH     = ":memory:";
@@ -38,8 +39,8 @@ function makeHash(plain) {
 /** Create an internal user and return their id. */
 function seedUser(db, { username, password = "TestPass12345!", role = "AGENTE", firstLogin = 0, email }) {
   const res = db.prepare(`
-    INSERT OR IGNORE INTO users (username, password, role, name, email, active, first_login)
-    VALUES (?, ?, ?, ?, ?, 1, ?)
+    INSERT OR IGNORE INTO users (username, password, role, name, email, active, first_login, organization_id)
+    VALUES (?, ?, ?, ?, ?, 1, ?, (SELECT id FROM organizations WHERE code='GLV'))
   `).run(username, makeHash(password), role, username, email || `${username}@test.invalid`, firstLogin);
   return res.lastInsertRowid;
 }
@@ -162,12 +163,14 @@ describe("Client isolation — A cannot access B", () => {
     const db = getDb();
     // Insert one document per client using client_id FK (the authoritative isolation mechanism)
     db.prepare(`
-      INSERT INTO documents (id, type, status, client, client_id, agent, date, destination, product)
-      VALUES (?, 'SCO', 'Emitido', 'Company Alpha', ?, 'staff_agent', date('now'), 'UAE', 'Live sheep')
+      INSERT INTO documents (id, type, status, client, client_id, agent, date, destination, product, organization_id)
+     VALUES (?, 'SCO', 'Emitido', 'Company Alpha', ?, 'staff_agent', '${fechaLocal.hoy()}', 'UAE', 'Live sheep',
+             (SELECT id FROM organizations WHERE code='GLV'))
     `).run("SCO-GLV-2026-T01", clientAId);
     db.prepare(`
-      INSERT INTO documents (id, type, status, client, client_id, agent, date, destination, product)
-      VALUES (?, 'SCO', 'Emitido', 'Company Beta', ?, 'staff_agent', date('now'), 'UAE', 'Live cattle')
+      INSERT INTO documents (id, type, status, client, client_id, agent, date, destination, product, organization_id)
+     VALUES (?, 'SCO', 'Emitido', 'Company Beta', ?, 'staff_agent', '${fechaLocal.hoy()}', 'UAE', 'Live cattle',
+             (SELECT id FROM organizations WHERE code='GLV'))
     `).run("SCO-GLV-2026-T02", clientBId);
 
     const resA = await agentA.get("/documents");
@@ -189,39 +192,89 @@ describe("Client isolation — A cannot access B", () => {
 
 // ─── 3. Brute-force block + audit log ────────────────────────────────────────
 
-describe("Brute-force protection + audit log", () => {
+// GOS-36 · Demora creciente en lugar de bloqueo.
+//
+// Estas cuatro pruebas afirmaban el bloqueo de 429 tras cinco fallos. El dueño
+// decidió reemplazarlo por una demora creciente, y por dos razones que yo le
+// planteé:
+//
+//   · el bloqueo se eludía rotando la IP, porque el contador era `IP:usuario`
+//   · y un bloqueo por cuenta es un arma: cualquiera dejaba a un empleado
+//     afuera fallándole la contraseña cinco veces a propósito
+//
+// La más importante de las cuatro era «locked user with correct password still
+// gets 429», que afirmaba justo el comportamiento que ahora se prohíbe: la
+// contraseña correcta tiene que entrar siempre. Se conserva invertida, porque
+// es la que protege a la gente del abuso.
+describe("Fuerza bruta: demora creciente, sin bloqueo", () => {
   before(() => {
     const db = getDb();
     seedUser(db, { username: "brutetest_preprod", email: "bt@test.invalid" });
   });
 
-  test("first 5 failed attempts return 401, not 429", async () => {
+  test("los fallos devuelven 401, nunca 429", async () => {
     const ag = request.agent(app);
-    for (let i = 0; i < 5; i++) {
-      const r = await ag.post("/auth/login").send({ username: "brutetest_preprod", password: "wrongpass!!" });
-      assert.equal(r.status, 401, `attempt ${i + 1} should return 401`);
+    for (let i = 0; i < 6; i++) {
+      const r = await ag.post("/auth/login")
+        .send({ username: "brutetest_preprod", password: "wrongpass!!" });
+      assert.equal(r.status, 401,
+        `el intento ${i + 1} devolvió ${r.status}: el bloqueo se quitó a propósito`);
     }
   });
 
-  test("6th attempt returns 429 (locked)", async () => {
+  test("y la respuesta se va demorando", async () => {
+    // Se mide un solo escalón —el tercer fallo de una cuenta limpia, que son
+    // unos mil milisegundos— y no los ocho segundos del tope: una prueba que
+    // tarda medio minuto se termina omitiendo, y omitida no protege nada.
     const ag = request.agent(app);
-    const res = await ag.post("/auth/login").send({ username: "brutetest_preprod", password: "wrongpass!!" });
-    assert.equal(res.status, 429, "should be locked on 6th attempt");
-  });
-
-  test("lock-out event is recorded in audit_log", async () => {
     const db = getDb();
-    const entry = db.prepare(
-      "SELECT * FROM audit_log WHERE username = ? AND action = ? ORDER BY id DESC LIMIT 1"
-    ).get("brutetest_preprod", "LOGIN_BRUTE_FORCE_BLOCKED");
-    assert.ok(entry, "LOGIN_BRUTE_FORCE_BLOCKED should appear in audit_log");
-    assert.equal(entry.username, "brutetest_preprod");
+    seedUser(db, { username: "brute_demora_pre", email: "bd@test.invalid" });
+
+    await ag.post("/auth/login").send({ username: "brute_demora_pre", password: "mal1" });
+    await ag.post("/auth/login").send({ username: "brute_demora_pre", password: "mal2" });
+
+    const t = Date.now();
+    const r = await ag.post("/auth/login")
+      .send({ username: "brute_demora_pre", password: "mal3" });
+    const ms = Date.now() - t;
+    assert.equal(r.status, 401);
+    assert.ok(ms >= 950, `el tercer fallo respondió en ${ms} ms y debería demorarse`);
   });
 
-  test("locked user with correct password still gets 429", async () => {
+  test("LA CONTRASEÑA CORRECTA ENTRA, con fallos encima", async () => {
+    // Esta prueba está invertida a propósito respecto de la que había. Antes
+    // afirmaba que un usuario bloqueado con la contraseña correcta seguía
+    // recibiendo 429 —o sea, que el atacante le quitaba el acceso al dueño de
+    // la cuenta—. Ahora afirma lo contrario, que es lo que desarma el abuso.
     const ag = request.agent(app);
-    const res = await ag.post("/auth/login").send({ username: "brutetest_preprod", password: "TestPass12345!" });
-    assert.equal(res.status, 429, "even correct password should be blocked while locked");
+    const res = await ag.post("/auth/login")
+      .send({ username: "brutetest_preprod", password: "TestPass12345!" });
+    assert.equal(res.status, 200,
+      `la contraseña correcta devolvió ${res.status}: la demora no puede ` +
+      `castigar al dueño de la cuenta`);
+  });
+
+  test("los fallos repetidos quedan en auditoría al cruzar el umbral", async () => {
+    // Ya no se registra un bloqueo porque no hay bloqueo. Se registra el
+    // ataque: diez fallos seguidos sobre una cuenta, una sola línea al cruzar
+    // el umbral y no una por intento, porque mil líneas iguales tapan todo lo
+    // demás de la auditoría.
+    const db = getDb();
+    const ag = request.agent(app);
+    seedUser(db, { username: "brute_alerta_pre", email: "ba@test.invalid" });
+
+    // Diez fallos, y los últimos tardan ocho segundos cada uno: se llega al
+    // umbral escribiendo el contador directo y dejando que el décimo lo cruce.
+    db.prepare(`INSERT INTO login_attempts (identifier, attempt_count, last_attempt)
+                VALUES (?, 9, ?)`)
+      .run("brute_alerta_pre", new Date().toISOString().slice(0, 19).replace("T", " "));
+
+    await ag.post("/auth/login").send({ username: "brute_alerta_pre", password: "mal" });
+
+    const entry = db.prepare(
+      `SELECT * FROM audit_log WHERE username = ? AND action LIKE 'LOGIN_FALLOS_REPETIDOS%'
+        ORDER BY id DESC LIMIT 1`).get("brute_alerta_pre");
+    assert.ok(entry, "diez fallos seguidos tienen que dejar constancia");
   });
 });
 

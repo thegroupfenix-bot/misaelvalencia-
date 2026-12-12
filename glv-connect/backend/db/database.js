@@ -3,8 +3,18 @@ const path = require("path");
 const fs = require("fs");
 const bcrypt = require("bcryptjs");
 
-// Prefer /data volume (Railway persistent volume) over the container-local path.
-// /data must be mounted as a Railway Volume — otherwise every redeploy wipes the DB.
+// ─── GOS-261 · DÓNDE VIVE LA BASE, Y POR QUÉ EL AVISO DEJA DE NOMBRAR UNA
+//     PLATAFORMA CONCRETA ────────────────────────────────────────────────────
+//
+// Se prefiere `/data` sobre la ruta local del contenedor, y `/data` tiene que
+// ser un VOLUMEN PERSISTENTE. Si no lo es, cada despliegue borra la base.
+//
+// El texto decía «cree un Volumen de Railway». El sistema se va a un servidor
+// propio, así que esa instrucción manda a quien instale al sitio equivocado: en
+// un servidor Linux no hay ningún panel donde crear eso, hay un disco que se
+// monta. El aviso ahora dice QUÉ hace falta —que `/data` persista— y deja el
+// cómo a quien administre, que es quien sabe si eso es un volumen, una
+// partición o un montaje de red.
 // Fallback: local path for development.
 const VOLUME_PATH = "/data/glvconnect.sqlite";
 const LOCAL_PATH  = process.env.DB_PATH || path.join(__dirname, "glvconnect.sqlite");
@@ -13,7 +23,8 @@ const DB_PATH = fs.existsSync("/data") ? VOLUME_PATH : LOCAL_PATH;
 console.log(`[DB] path: ${DB_PATH}`);
 if (!fs.existsSync("/data")) {
   console.warn("[DB] WARNING: /data volume not found — database is EPHEMERAL and will be lost on redeploy.");
-  console.warn("[DB] ACTION REQUIRED: Create a Railway Volume mounted at /data to persist data.");
+  console.warn("[DB] ACTION REQUIRED: mount a persistent disk at /data (a volume, a partition or a network mount). "
+    + "Without it the database lives inside the container and every redeploy wipes it.");
 }
 
 const db = new Database(DB_PATH);
@@ -128,9 +139,13 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS image_library (
     key        TEXT PRIMARY KEY,
     file_id    TEXT NOT NULL DEFAULT '',
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    -- GOS-141 · Quién la cargó. Ver la nota completa junto al ALTER, más abajo:
+    -- acá va para las bases nuevas y el ALTER es para las que ya existen.
+    uploaded_by INTEGER REFERENCES users(id)
   );
 `);
+
 
 // ─── Clients / Counterparties ─────────────────────────────────────────────────
 db.exec(`
@@ -206,7 +221,102 @@ db.exec(`
 db.pragma("foreign_keys = ON");
 
 // ─── ALTER TABLE: add new columns safely ──────────────────────────────────────
-const safeAlter = (sql) => { try { db.exec(sql); } catch (_) {} };
+// ─── GOS-262 · `safeAlter` deja de tapar dos cosas distintas ────────────────
+//
+// Esto era `try { db.exec(sql); } catch (_) {}`, y lo usan los 16 módulos de
+// esquema para sus 134 `ALTER TABLE`. El nombre lo justificaba: añadir una
+// columna que ya existe es inocuo y no hay que gritarlo.
+//
+// EL PROBLEMA es que «la columna ya existe» y «esa tabla no existe todavía»
+// llegaban por el mismo camino y se tragaban con el mismo silencio. Lo
+// segundo NO es inocuo: significa que el ALTER corre antes de que la tabla
+// esté creada, la columna nunca se agrega, y el código que la consulta falla
+// mucho más tarde, lejos, con un mensaje que no apunta acá. Es el mecanismo
+// exacto por el que se escondió el defecto (b) de la sección 5.2 del
+// expediente, y la trampa de orden que este archivo documenta tres veces.
+//
+// Ahora: «duplicate column name» sigue en silencio, porque de verdad es
+// inocuo. CUALQUIER OTRO error se registra y queda en una lista que se puede
+// leer desde fuera —`db.alteracionesRechazadas`—, y la prueba
+// `tests/alter-silencioso.test.js` afirma que en una base nueva esa lista
+// queda VACÍA. Eso es lo que convierte el arreglo en una garantía: no basta
+// con que el mensaje exista si nadie lo lee.
+const alteracionesRechazadas = [];
+const safeAlter = (sql) => {
+  try { db.exec(sql); }
+  catch (e) {
+    const msg = String(e?.message || e);
+    if (/duplicate column name/i.test(msg)) return;   // la única inocua
+    alteracionesRechazadas.push({ sql, error: msg });
+    console.error(`[DB] ALTER RECHAZADO — la columna NO se agregó: ${msg}`);
+    console.error(`[DB]   SQL: ${sql}`);
+  }
+};
+
+// Para los índices. Con `IF NOT EXISTS` un índice que ya está no lanza nada,
+// así que acá CUALQUIER excepción es real, y una en particular es grave: un
+// índice UNIQUE sobre datos que ya tienen repetidos falla, y entonces la
+// unicidad deja de estar garantizada por la base sin que nadie se entere.
+// Eso es lo que pasa con el código permanente de cliente y con la clave de
+// idempotencia de la factura electrónica.
+const safeIndex = (sql) => {
+  try { db.exec(sql); }
+  catch (e) {
+    const msg = String(e?.message || e);
+    alteracionesRechazadas.push({ sql, error: msg });
+    console.error(`[DB] INDICE RECHAZADO — lo que garantizaba NO está garantizado: ${msg}`);
+    console.error(`[DB]   SQL: ${sql}`);
+  }
+};
+
+// Para los rellenos de datos de arranque. Un UPDATE de migración que falla en
+// silencio deja filas a medio migrar y el sistema las lee como si estuvieran.
+const safeRelleno = (nombre, fn) => {
+  try { return fn(); }
+  catch (e) {
+    const msg = String(e?.message || e);
+    alteracionesRechazadas.push({ sql: `relleno: ${nombre}`, error: msg });
+    console.error(`[DB] RELLENO FALLIDO «${nombre}» — filas a medio migrar: ${msg}`);
+  }
+};
+
+// Se cuelgan de `db` —como `db.getMigrationStatus`— porque los módulos de
+// esquema reciben `(db, safeAlter)` y añadirles un tercer argumento posicional
+// que solo uno usa es la clase de firma que se desordena sola.
+db.alteracionesRechazadas = alteracionesRechazadas;
+db.safeAlter = safeAlter;
+db.safeIndex = safeIndex;
+
+// ─── GOS-222 · P1 · La baja de las tablas duplicadas en desuso ──────────────
+//
+// El dueño autorizó borrarlas. El motivo de cada una, y la guarda que impide
+// que esto borre datos en un servidor que no es el de esta sesión, están
+// escritos en `db/bajaDeTablas.js`, que existe aparte para que la guarda tenga
+// prueba: `tests/baja-de-tablas-duplicadas.test.js`.
+require("./bajaDeTablas").darDeBajaDuplicadas(db);
+
+// ─── GOS-141 · QUIÉN SUBIÓ CADA IMAGEN ──────────────────────────────────────
+//
+// Este ALTER va ACÁ y no junto al CREATE: `safeAlter` se define en la línea de
+// arriba, y escribirlo antes revienta con «Cannot access 'safeAlter' before
+// initialization». Es la trampa de orden que este archivo documenta tres veces
+// y que volví a cometer hace un minuto.
+//
+// La decisión del dueño, en su respuesta 9: «esta galería solo algunos perfiles
+// deben tener acceso. El resto solo recibir las imágenes en los documentos que
+// emiten, pero la galería solo quien la carga y el super usuario».
+//
+// Para aplicarla hace falta saber QUIÉN la cargó, y la tabla no lo guardaba:
+// solo la clave, el id del archivo y cuándo se cambió. Sin esta columna la
+// regla no se puede escribir, y de ahí venía el «hay que determinar lo mejor».
+//
+// LO QUE PASA CON LAS FILAS QUE YA ESTÁN
+//
+// Quedan sin autor, y entonces las ve SOLO el superusuario. No se las atribuyo
+// a nadie: inventarle un dueño a una imagen para que alguien la siga viendo es
+// exactamente la clase de suposición que después nadie puede deshacer.
+safeAlter("ALTER TABLE image_library ADD COLUMN uploaded_by INTEGER REFERENCES users(id)");
+
 
 // documents extras
 safeAlter("ALTER TABLE documents ADD COLUMN custom_product_name TEXT");
@@ -229,6 +339,25 @@ safeAlter("ALTER TABLE documents ADD COLUMN deleted INTEGER DEFAULT 0");
 safeAlter("ALTER TABLE documents ADD COLUMN deleted_at TEXT");
 safeAlter("ALTER TABLE documents ADD COLUMN deleted_by TEXT");
 
+// ─── GOS-229 · LA MONEDA DEL DOCUMENTO COMERCIAL, que no existía ────────────
+//
+// `POST /documents` inserta `currency` desde que el documento maneja moneda, y
+// la columna NO ESTABA EN NINGUNA PARTE. O sea: crear un SCO, un FCO o un SPA
+// fallaba con error de SQL y devolvía 500. Los tres documentos comerciales del
+// negocio no se podían emitir.
+//
+// Lo encontré al escribir una prueba de aislamiento para documentos: la prueba
+// creaba uno por la ruta —como lo haría una persona— y el servidor respondió
+// con «table documents has no column named currency». Ninguna prueba ejercitaba
+// esa ruta, así que el defecto llevaba ahí sin que nada fallara.
+//
+// Las filas viejas quedan en NULO y NO se les inventa una moneda: un valor con
+// la moneda adivinada es peor que un valor sin moneda, porque el segundo se ve
+// y el primero se cree.
+safeAlter("ALTER TABLE documents ADD COLUMN currency TEXT");
+
+
+
 // operations extras
 safeAlter("ALTER TABLE operations ADD COLUMN counterpart_name TEXT");
 safeAlter("ALTER TABLE operations ADD COLUMN product_name TEXT");
@@ -239,22 +368,22 @@ safeAlter("ALTER TABLE users ADD COLUMN profile_completed INTEGER NOT NULL DEFAU
 safeAlter("ALTER TABLE users ADD COLUMN password_changed INTEGER NOT NULL DEFAULT 0");
 
 // Mark non-agent users as profile_completed (they don't need agent profiles)
-try {
+safeRelleno("usuarios no-agente con perfil completo", () => {
   db.prepare(`
     UPDATE users SET profile_completed = 1
     WHERE profile_completed = 0
     AND role NOT IN ('AGENTE','LOGISTICS','CLIENT','SUPPLIER')
   `).run();
-} catch (_) {}
+});
 
 // Mark users who already changed password and have a complete agent profile
-try {
+safeRelleno("agentes con perfil ya completado", () => {
   db.prepare(`
     UPDATE users SET profile_completed = 1
     WHERE first_login = 0
     AND id IN (SELECT user_id FROM agent_profiles WHERE completed = 1)
   `).run();
-} catch (_) {}
+});
 
 // agent_profiles extras
 safeAlter("ALTER TABLE agent_profiles ADD COLUMN whatsapp TEXT");
@@ -262,10 +391,50 @@ safeAlter("ALTER TABLE agent_profiles ADD COLUMN whatsapp TEXT");
 // ─── Phase 0: user–client linkage + permanent GLV code ────────────────────────
 safeAlter("ALTER TABLE users ADD COLUMN linked_client_id INTEGER REFERENCES clients(id)");
 safeAlter("ALTER TABLE clients ADD COLUMN glv_code_permanent TEXT");
-try { db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_clients_glv_code_perm ON clients(glv_code_permanent) WHERE glv_code_permanent IS NOT NULL"); } catch(_) {}
+safeIndex("CREATE UNIQUE INDEX IF NOT EXISTS idx_clients_glv_code_perm ON clients(glv_code_permanent) WHERE glv_code_permanent IS NOT NULL");
 
 // ─── clients GOS / KYC extension (Sprint 1) ──────────────────────────────────
 safeAlter("ALTER TABLE clients ADD COLUMN glv_code TEXT");
+
+// ─── GOS-78 · `glv_code` no tenía índice único, y es el usuario del portal ───
+//
+// `glv_code_permanent` lo tiene desde la Phase 0 de arriba. `glv_code` no, y de
+// los dos es el que llega del FORMULARIO WEB en el cuerpo de
+// `POST /clients/kyc`. El usuario del portal del cliente sale de
+// `glv_code || glv_code_permanent`, así que dos expedientes con el mismo
+// `glv_code` producen el mismo usuario de portal.
+//
+// POR QUÉ SE CREA CONDICIONADO Y NO A SECAS
+//
+// Si una base que ya está en uso tuviera códigos repetidos, un
+// `CREATE UNIQUE INDEX` a secas haría que la aplicación NO ARRANQUE, y dejar
+// el sistema caído es peor que el defecto que esto cierra. Así que primero se
+// mide: si hay repetidos no se crea el índice y se dice cuáles, para que
+// alguien los corrija y el índice entre en el arranque siguiente.
+//
+// El `WHERE ... IS NOT NULL` es necesario: un cliente creado desde la pantalla
+// interna —`POST /clients`— no recibe `glv_code`, así que hay y habrá muchos
+// nulos legítimos, y en SQLite varios nulos no violan un índice único de todas
+// formas. Se escribe explícito para que se lea la intención.
+try {
+  const repetidos = db.prepare(`
+    SELECT glv_code, COUNT(*) n FROM clients
+     WHERE glv_code IS NOT NULL AND glv_code != ''
+     GROUP BY glv_code HAVING n > 1`).all();
+  if (repetidos.length) {
+    console.error(
+      `[DB] AVISO: ${repetidos.length} código(s) glv_code repetido(s) en clients, ` +
+      `así que NO se creó el índice único. Dos expedientes con el mismo código ` +
+      `producen el mismo usuario de portal. Códigos: ` +
+      repetidos.map(r => `${r.glv_code} (${r.n})`).join(", "));
+  } else {
+    db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_clients_glv_code " +
+            "ON clients(glv_code) WHERE glv_code IS NOT NULL AND glv_code != ''");
+  }
+} catch (e) {
+  console.error(`[DB] AVISO: no se pudo crear idx_clients_glv_code: ${e.message}`);
+}
+
 safeAlter("ALTER TABLE clients ADD COLUMN lead_status TEXT DEFAULT 'UNASSIGNED'");
 safeAlter("ALTER TABLE clients ADD COLUMN kyc_status TEXT DEFAULT 'PRE_REGISTRATION'");
 safeAlter("ALTER TABLE clients ADD COLUMN registration_source TEXT DEFAULT 'MANUAL'");
@@ -301,12 +470,106 @@ safeAlter("ALTER TABLE audit_log ADD COLUMN entity_id TEXT");
 safeAlter("ALTER TABLE audit_log ADD COLUMN user_id INTEGER");
 safeAlter("ALTER TABLE audit_log ADD COLUMN details TEXT");
 
+// GOS-47 · La bitácora de auditoría también tiene dueño.
+//
+// EL DEFECTO
+//
+// `GET /audit` devolvía `SELECT * FROM audit_log` sin ninguna condición de
+// organización, así que un usuario de nivel 65 de una empresa del grupo leía
+// y FILTRABA el rastro de las otras: quién creó qué cliente, a quién se le
+// concedió qué permiso, qué documento se anuló y cuándo. Es el inventario de
+// la operación ajena, y venía con buscador.
+//
+// La tabla no tenía la columna, así que la detectora de aislamiento no podía
+// verla: su regla es «las tablas con alcance llevan organization_id en el
+// SQL», y una tabla sin la columna nunca entra a la lista. El punto ciego es
+// la ausencia de la columna, no la consulta.
+//
+// POR QUÉ LAS FILAS VIEJAS QUEDAN EN NULL Y SOLO LAS VE EL OPERADOR
+//
+// Lo que ya está escrito no se puede atribuir hacia atrás sin inventar: el
+// `username` no dice de qué empresa era la operación, y un usuario puede
+// haber cambiado de organización. Rellenarlas adivinando sería falsear una
+// bitácora, que es justo lo que una bitácora no puede permitirse.
+//
+// Así que quedan en NULL y las ve solo quien está marcado como operador de
+// plataforma, que es el único que ya podía cruzar la frontera. Es la opción
+// honesta: no se pierden, no se falsean y no se filtran.
+safeAlter("ALTER TABLE audit_log ADD COLUMN organization_id INTEGER");
+safeAlter("CREATE INDEX IF NOT EXISTS idx_audit_org ON audit_log(organization_id, ts DESC)");
+
 // ─── clients lifecycle (GOS-03) ───────────────────────────────────────────────
 safeAlter("ALTER TABLE clients ADD COLUMN lifecycle_status TEXT DEFAULT 'ACTIVE'");
 safeAlter("ALTER TABLE clients ADD COLUMN lifecycle_reason TEXT");
 safeAlter("ALTER TABLE clients ADD COLUMN lifecycle_updated_by INTEGER");
 safeAlter("ALTER TABLE clients ADD COLUMN lifecycle_updated_at TEXT");
 safeAlter("ALTER TABLE clients ADD COLUMN duplicate_of INTEGER");
+
+// ─── GOS-63 · Defecto 51: el mismo NIT en dos clientes distintos ─────────────
+//
+// El comercial no encuentra al cliente buscando por nombre —está escrito
+// «S.A.S.» y él busca «SAS»— y lo crea de nuevo. Desde ahí hay dos expedientes,
+// dos carteras y dos historiales del mismo contribuyente, y el KYC se hace
+// sobre uno de los dos.
+//
+// POR QUÉ UNA COLUMNA NORMALIZADA Y NO UN ÍNDICE SOBRE `tax_id`
+//
+// La auditoría recomendó «índice único sobre `tax_id` cuando no es nulo». Eso
+// no habría servido, por la misma razón por la que el defecto existe: el mismo
+// dato se escribe de formas distintas.
+//
+//   890480181-1   890.480.181-1   8904801811   890480181 - 1
+//
+// Son el mismo contribuyente y un índice sobre el texto las deja pasar todas.
+// El índice va sobre la forma canónica —solo los dígitos— en una columna
+// aparte. Lo que la persona escribió se conserva tal cual, porque es lo que
+// aparece en los documentos.
+safeAlter("ALTER TABLE clients ADD COLUMN tax_id_norm TEXT");
+
+// Rellenar lo que ya está. `replace` anidado quita puntos, guiones y espacios:
+// SQLite no tiene expresiones regulares, y son los tres separadores con que se
+// escribe un NIT.
+db.exec(`
+  UPDATE clients
+     SET tax_id_norm = NULLIF(
+           replace(replace(replace(replace(tax_id, '.', ''), '-', ''), ' ', ''), '/', ''), '')
+   WHERE tax_id IS NOT NULL AND tax_id_norm IS NULL;
+`);
+
+// EL ÍNDICE ÚNICO, PERO SIN TUMBAR EL ARRANQUE
+//
+// La auditoría anotó el defecto en vez de repararlo justamente por esto:
+// «antes de ponerlo hay que limpiar los duplicados que ya existan». Si la base
+// trae dos clientes con el mismo NIT, `CREATE UNIQUE INDEX` falla, y un
+// esquema que falla al arrancar deja el sistema entero sin levantar.
+//
+// Así que se INTENTA. Si hay duplicados, el índice no se crea, el sistema
+// arranca igual y queda el aviso con los NITs repetidos, que es lo que alguien
+// necesita para resolverlos con la acción DUPLICATE que ya existe. La
+// protección de aplicación —en `routes/clients.js`— funciona de todos modos y
+// no depende del índice.
+//
+// El índice es PARCIAL: solo donde hay NIT. Un cliente del exterior puede no
+// tener identificador tributario, y dos nulos no son un duplicado.
+try {
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_clients_tax_id_norm
+             ON clients(tax_id_norm)
+           WHERE tax_id_norm IS NOT NULL AND lifecycle_status != 'DUPLICATE';`);
+} catch (e) {
+  const repetidos = db.prepare(`
+    SELECT tax_id_norm, COUNT(*) n, GROUP_CONCAT(id) ids
+      FROM clients
+     WHERE tax_id_norm IS NOT NULL
+       AND (lifecycle_status IS NULL OR lifecycle_status != 'DUPLICATE')
+     GROUP BY tax_id_norm HAVING COUNT(*) > 1`).all();
+  console.error(
+    `[DB] El índice único de NIT de clientes NO se creó: hay ${repetidos.length} ` +
+    `NIT repetidos en la base. El sistema arranca igual y la validación de ` +
+    `aplicación sigue impidiendo nuevos duplicados, pero los que ya están hay ` +
+    `que resolverlos con la acción DUPLICATE (GET /clients/nit-duplicados los ` +
+    `lista). Repetidos: ` +
+    repetidos.map(r => `${r.tax_id_norm} (ids ${r.ids})`).join("; "));
+}
 
 // ─── Email verification codes for public registration ────────────────────────
 db.exec(`
@@ -365,6 +628,22 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_client_name_change_client ON client_name_change_requests(client_id, status);
 `);
+
+// ─── GOS-185 · EL NOMBRE ANTERIOR DEL CLIENTE ───────────────────────────────
+//
+// Aprobar un cambio de nombre sobrescribía `clients.company` y el KYC cifrado,
+// y el nombre con el que el cliente estaba registrado hasta ese momento no
+// quedaba en ninguna parte: la solicitud guarda el nombre PEDIDO, no el que
+// había, y la bitácora registra la acción y el id pero no los nombres.
+//
+// En un expediente de conocimiento del cliente eso pesa: con quién se contrató
+// antes es parte del expediente, y sin el nombre anterior no se puede explicar
+// una factura vieja que dice otra razón social, ni revisar al cliente contra una
+// lista por el nombre que usaba.
+//
+// Se guarda en la solicitud, que es donde está el rastro de quién aprobó y
+// cuándo: así el antes, el después, el autor y la fecha viven en la misma fila.
+safeAlter("ALTER TABLE client_name_change_requests ADD COLUMN previous_name TEXT");
 
 // ─── KYC staging table (Sprint 1) ────────────────────────────────────────────
 db.exec(`
@@ -531,6 +810,18 @@ safeAlter("ALTER TABLE clients ADD COLUMN risk_score         REAL DEFAULT 0");
 safeAlter("ALTER TABLE clients ADD COLUMN risk_level         TEXT DEFAULT 'LOW'");
 safeAlter("ALTER TABLE clients ADD COLUMN compliance_score   REAL DEFAULT 0");
 
+// Defecto 52 · La ficha de cliente no tenía fecha de última modificación.
+//
+// Dos comerciales abren la misma ficha con la pantalla cargada desde antes. El
+// COALESCE por campo salva lo que el segundo no tocó —eso está bien pensado—
+// pero lo que AMBOS tocaron se queda con el valor del segundo y el primero no se
+// entera. La petición no llevaba versión, así que el servidor no podía
+// distinguir «quiero cambiarlo a esto» de «no sabía que ya había cambiado».
+//
+// `updated_at` es la versión: quien edita manda la que leyó y el servidor
+// compara. No hace falta un contador aparte.
+safeAlter("ALTER TABLE clients ADD COLUMN updated_at TEXT");
+
 // ─── GOS-06J: Client Notes ────────────────────────────────────────────────────
 db.exec(`
   CREATE TABLE IF NOT EXISTS client_notes (
@@ -545,11 +836,6 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_notes_client ON client_notes(client_id);
 `);
 
-// ─── GOS-07A: media_assets DAM metadata fields ────────────────────────────────
-safeAlter("ALTER TABLE media_assets ADD COLUMN language    TEXT");
-safeAlter("ALTER TABLE media_assets ADD COLUMN author_id   INTEGER REFERENCES users(id)");
-safeAlter("ALTER TABLE media_assets ADD COLUMN dam_version TEXT DEFAULT '1.0'");
-safeAlter("ALTER TABLE media_assets ADD COLUMN dam_status  TEXT DEFAULT 'ACTIVE'");
 // dam_status: ACTIVE | ARCHIVED | DELETED
 // tags_json, category, subcategory, country_origin, product_relation already exist
 
@@ -567,19 +853,6 @@ db.exec(`
   );
 `);
 
-// ─── GOS-06H: Multi Role System ───────────────────────────────────────────────
-db.exec(`
-  CREATE TABLE IF NOT EXISTS user_roles (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    role        TEXT    NOT NULL,
-    granted_by  INTEGER REFERENCES users(id),
-    granted_at  TEXT    NOT NULL DEFAULT (datetime('now')),
-    valid_from  TEXT,
-    valid_until TEXT,
-    UNIQUE(user_id, role)
-  );
-`);
 db.exec(`
   CREATE TABLE IF NOT EXISTS role_permissions (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -596,36 +869,7 @@ db.exec(`
     name TEXT NOT NULL
   );
 `);
-db.exec(`
-  CREATE TABLE IF NOT EXISTS role_group_members (
-    group_id INTEGER NOT NULL REFERENCES role_groups(id) ON DELETE CASCADE,
-    role     TEXT    NOT NULL,
-    PRIMARY KEY(group_id, role)
-  );
-`);
 
-// ─── GOS-06I: Workflow Engine Foundation ─────────────────────────────────────
-db.exec(`
-  CREATE TABLE IF NOT EXISTS workflow_templates (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    code        TEXT    NOT NULL UNIQUE,
-    name        TEXT    NOT NULL,
-    entity_type TEXT    NOT NULL DEFAULT 'CLIENT',
-    active      INTEGER NOT NULL DEFAULT 1
-  );
-`);
-db.exec(`
-  CREATE TABLE IF NOT EXISTS workflow_steps (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    template_id     INTEGER NOT NULL REFERENCES workflow_templates(id) ON DELETE CASCADE,
-    step_order      INTEGER NOT NULL,
-    name            TEXT    NOT NULL,
-    required_role   TEXT,
-    required_action TEXT,
-    sla_hours       INTEGER,
-    is_mandatory    INTEGER DEFAULT 1
-  );
-`);
 
 // ─── GOS-06 Analytics: indexes + views ───────────────────────────────────────
 db.exec(`CREATE INDEX IF NOT EXISTS idx_op_client   ON operations(client_id);`);
@@ -690,6 +934,25 @@ db.exec(`
     audit_reference   TEXT
   );
 `);
+
+// ─── GOS-07A: media_assets DAM metadata fields ────────────────────────────────
+//
+// GOS-262 · ESTOS CUATRO ALTER ESTABAN 70 LÍNEAS MÁS ARRIBA, ANTES DEL CREATE.
+//
+// En una base NUEVA fallaban con «no such table: media_assets», el `safeAlter`
+// de entonces se los tragaba en silencio, y las cuatro columnas NO QUEDABAN —
+// porque el CREATE de arriba tampoco las declara—. Consecuencia medida:
+// `DELETE /media/:id` y `POST /media/:id/restore` escriben `dam_status`, así
+// que BORRAR UNA IMAGEN devolvía 500 en cualquier instalación nueva. En la de
+// esta sesión funcionaba porque la tabla venía de antes.
+//
+// Es el defecto (b) de la sección 5.2 del expediente, vivo, y lo encontró el
+// propio arreglo de `safeAlter` en su primer arranque. Van DESPUÉS del CREATE,
+// que es la trampa de orden que este archivo documenta tres veces.
+safeAlter("ALTER TABLE media_assets ADD COLUMN language    TEXT");
+safeAlter("ALTER TABLE media_assets ADD COLUMN author_id   INTEGER REFERENCES users(id)");
+safeAlter("ALTER TABLE media_assets ADD COLUMN dam_version TEXT DEFAULT '1.0'");
+safeAlter("ALTER TABLE media_assets ADD COLUMN dam_status  TEXT DEFAULT 'ACTIVE'");
 
 // ─── Product Master & Media Resolver (Phase 3B) ──────────────────────────────
 // Resolves PDF imagery at the PRODUCT level (e.g. CATTLE vs SHEEP) instead of
@@ -810,6 +1073,7 @@ db.exec(`
   INSERT OR IGNORE INTO doc_id_sequences(type, last_seq) VALUES ('SPA', 0);
 `);
 
+
 // documents: FK to clients for proper portal access control
 safeAlter("ALTER TABLE documents ADD COLUMN client_id INTEGER REFERENCES clients(id)");
 
@@ -885,6 +1149,188 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_commercial_documents_operation ON commercial_documents(operation_id, created_at DESC);
 `);
 
+// ─── GOS-95 · LA PROFORMA DEL DUEÑO: SEDE, Y DATOS DEL PROYECTO ──────────────
+//
+// > «Necesitamos un generador de factura proforma para cada sede, es
+// >  obligatorio el generador de facturas proforma en español, inglés, así no
+// >  emitimos factura final para los anticipos: emitimos proforma. Adicional
+// >  debe permitir agregar información del proyecto: textos, cifras, valores.»
+//                                                            (respuesta 17)
+//
+// LO QUE MEDÍ ANTES DE ESCRIBIR UNA LÍNEA
+//
+// El módulo ya existía: `commercial_documents` tiene PROFORMA, tiene `language`
+// con 'es' y 'en', y tiene `legal_entity_id` para la sede. Tres cuartas partes
+// de la respuesta estaban hechas antes de que él la escribiera.
+//
+// Y estaba INSERVIBLE. `legal_entities` arranca VACÍA y `legal_entity_id` es
+// NOT NULL: en una instalación nueva no se puede emitir NINGUNA proforma hasta
+// que alguien cree una sede llamando a la API a mano. «Obligatorio el generador
+// para cada sede» y no había ni una sede.
+//
+// Peor que eso: las tres empresas del grupo YA existen, en `organizations`
+// —GLV Services SAS, GLV Global Food Services LLC, GLV Global Food Services
+// Brasil Ltda—. Había dos nociones de «la empresa» viviendo en paralelo, y la
+// que la proforma usaba era la que estaba vacía. Dos listas de lo mismo que
+// nadie sincroniza acaban distintas, y entonces la proforma sale con una razón
+// social que no es la de la empresa que factura.
+//
+// Así que la sede deja de ser una lista aparte: se enlaza con la empresa del
+// grupo y se siembra desde ella. Más abajo, después de `schema/tenancy`, que es
+// donde `organizations` existe.
+safeAlter("ALTER TABLE legal_entities ADD COLUMN organization_id INTEGER REFERENCES organizations(id)");
+// Distingue lo sembrado de lo que alguien creó a mano. No lo protege: lo hace
+// legible. Es la misma convención de `operation_terms`.
+safeAlter("ALTER TABLE legal_entities ADD COLUMN seeded INTEGER NOT NULL DEFAULT 0");
+
+// ─── GOS-127 · LA IDENTIDAD DE LA EMPRESA QUE EMITE ─────────────────────────
+//
+// Primera viñeta del diseño corporativo que pidió el dueño:
+//
+// > «Entidad emisora con razón social, NIT, dirección, teléfono, régimen
+// >  tributario y resolución de la DIAN propia.»
+//
+// De las seis, `legal_entities` tenía TRES: razón social, NIT y dirección.
+// Faltaban teléfono, régimen tributario y resolución, que son justo las que
+// hacen falta para que un documento salga completo ante la DIAN.
+//
+// Y la segunda viñeta, la ZONA: «cada zona puede tener su puerto, su moneda de
+// trabajo y su juego de plantillas».
+//
+// LO QUE SE SIEMBRA Y LO QUE NO, Y ES LA DECISIÓN QUE IMPORTA
+//
+// La moneda de trabajo y la ciudad se derivan de la empresa del grupo —
+// `organizations.base_currency` y `country`— porque ya están dichas ahí y
+// duplicar el dato es cómo se consigue que las dos copias se desfasen.
+//
+// El TELÉFONO, el RÉGIMEN TRIBUTARIO y la RESOLUCIÓN DE LA DIAN quedan en NULO
+// a propósito. No los sé, y un membrete con un teléfono inventado o un régimen
+// equivocado es peor que uno incompleto: el incompleto se nota y se corrige, el
+// inventado se imprime y se manda al cliente. El sistema DICE qué falta —ver
+// `services/finance` y la pantalla de sedes— en vez de rellenarlo.
+for (const ddl of [
+  "ALTER TABLE legal_entities ADD COLUMN phone TEXT",
+  "ALTER TABLE legal_entities ADD COLUMN email TEXT",
+  "ALTER TABLE legal_entities ADD COLUMN city TEXT",
+  // El régimen tributario del emisor. En Colombia decide qué leyendas lleva la
+  // factura; en Brasil, el régimen de la nota fiscal.
+  "ALTER TABLE legal_entities ADD COLUMN tax_regime TEXT",
+  // La resolución de facturación propia. Es un texto y no una llave a
+  // `fe_resolutions` a propósito: esa tabla es de las resoluciones de la DIAN
+  // para Colombia, y una sede de Miami o de Brasil tiene su propio documento
+  // habilitante con otra forma. Lo que el membrete necesita es la línea que se
+  // imprime.
+  "ALTER TABLE legal_entities ADD COLUMN billing_authorization TEXT",
+  // ─── La zona ──────────────────────────────────────────────────────────────
+  "ALTER TABLE legal_entities ADD COLUMN zone_code TEXT",
+  "ALTER TABLE legal_entities ADD COLUMN port_code TEXT",
+  "ALTER TABLE legal_entities ADD COLUMN working_currency TEXT",
+]) safeAlter(ddl);
+
+// La siembra de la zona y la moneda va MÁS ABAJO, después de que las sedes
+// existan. Ver la nota en su sitio.
+
+
+// El nombre del proyecto, que es el «textos» más usado: va en la cabecera
+// porque encabeza el documento, no es una fila más de una lista.
+safeAlter("ALTER TABLE commercial_documents ADD COLUMN project_name TEXT");
+
+// ─── GOS-127 · EL MEMBRETE DEL DOCUMENTO EMITIDO NO CAMBIA ──────────────────
+//
+// Cuarta viñeta del diseño corporativo, y la que el dueño escribió con más
+// precisión:
+//
+// > «Lo emitido no cambia cuando cambia la plantilla. Es la misma regla que ya
+// >  rige en el tarifario portuario: toda liquidación guarda copia de la tarifa
+// >  con que se calculó. Si se rediseña el membrete, los documentos de hace un
+// >  año tienen que seguir viéndose como salieron.»
+//
+// Hoy el documento guarda `legal_entity_id` y el membrete se LEE de la sede en
+// el momento de imprimir. Así que corregir la dirección o el teléfono de una
+// sede reescribe el membrete de todas las facturas que esa sede emitió, incluidas
+// las de hace un año que el cliente ya tiene en PDF con otros datos.
+//
+// Y no es cosmética: la dirección y la resolución de facturación del emisor son
+// parte del documento ante la DIAN. Si lo guardado no coincide con lo que se
+// transmitió, el soporte de esa factura dice algo distinto de la factura.
+//
+// Así que al EMITIR se guarda la foto del membrete. En borrador no: un borrador
+// todavía se va a emitir con lo que la sede diga ese día.
+for (const ddl of [
+  "ALTER TABLE commercial_documents ADD COLUMN issuer_legal_name TEXT",
+  "ALTER TABLE commercial_documents ADD COLUMN issuer_tax_id TEXT",
+  "ALTER TABLE commercial_documents ADD COLUMN issuer_address TEXT",
+  "ALTER TABLE commercial_documents ADD COLUMN issuer_city TEXT",
+  "ALTER TABLE commercial_documents ADD COLUMN issuer_phone TEXT",
+  "ALTER TABLE commercial_documents ADD COLUMN issuer_email TEXT",
+  "ALTER TABLE commercial_documents ADD COLUMN issuer_tax_regime TEXT",
+  "ALTER TABLE commercial_documents ADD COLUMN issuer_billing_authorization TEXT",
+  "ALTER TABLE commercial_documents ADD COLUMN issuer_zone_code TEXT",
+]) safeAlter(ddl);
+
+// ─── GOS-96 · «ASÍ NO EMITIMOS FACTURA FINAL PARA LOS ANTICIPOS» ─────────────
+//
+// Es la frase de la respuesta 17 que explica PARA QUÉ pidió el generador, y la
+// que faltaba: el documento no distinguía un anticipo de una venta, así que
+// nada impedía emitir una FACTURA COMERCIAL por el anticipo, que es justo lo
+// que él no quiere.
+//
+// LO QUE MEDÍ, Y LO QUE NO ME INVENTO
+//
+// No existe en el sistema ningún registro del anticipo que el CLIENTE paga.
+// `operation_terms.advance_pct` es el porcentaje NEGOCIADO —un parámetro del
+// tipo de negocio— y `ct_advances` es dinero que GLV le adelanta al
+// transportador: lo contrario. Así que el anticipo del cliente no tiene hoy
+// más huella que el documento con que se le pide, y ese documento es esto.
+//
+// Por eso la columna es el PROPÓSITO del documento y no un vínculo con una
+// tabla de anticipos que no existe. Inventar la tabla sería decidir yo cómo se
+// liquida un anticipo contra la factura final, y eso no lo dijo nadie: queda
+// preguntado en docs/PREGUNTAS_ABIERTAS.md.
+//
+//   VENTA     el documento normal. Es el valor por omisión, para que ningún
+//             documento ya emitido cambie de significado con esta migración.
+//   ANTICIPO  se pide un anticipo. SOLO puede ser PROFORMA, y eso lo hace
+//             cumplir el servicio.
+//   SALDO     el saldo después de un anticipo. Existe porque sin él un
+//             anticipo partiría la venta en dos documentos que nadie puede
+//             distinguir, y el cobro del saldo parecería una venta nueva.
+safeAlter("ALTER TABLE commercial_documents ADD COLUMN purpose TEXT NOT NULL DEFAULT 'VENTA'");
+
+// ─── «Textos, cifras, valores»: una lista abierta y no tres columnas ─────────
+//
+// La respuesta dice «debe permitir AGREGAR información del proyecto». Agregar
+// es la palabra: tres columnas fijas —un texto, una cifra, un valor— serían
+// tres y el día que hagan falta cuatro habría que migrar la tabla, y mientras
+// tanto alguien mete dos datos en el mismo campo separados por una barra.
+//
+// Las tres CLASES sí son las tres que él nombró, y cada una se guarda en su
+// tipo en vez de todo como texto:
+//
+//   TEXTO   descripción, alcance, observaciones del proyecto.
+//   CIFRA   una cantidad que no es dinero: toneladas, contenedores, días.
+//   VALOR   dinero, en unidades menores y con su moneda, como el resto de este
+//           módulo. Guardarlo como texto sería el defecto que el motor de
+//           dinero existe para evitar.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS commercial_document_project_fields (
+    id                     INTEGER PRIMARY KEY AUTOINCREMENT,
+    commercial_document_id INTEGER NOT NULL
+                           REFERENCES commercial_documents(id) ON DELETE CASCADE,
+    field_no               INTEGER NOT NULL,
+    label                  TEXT    NOT NULL,
+    kind                   TEXT    NOT NULL
+                           CHECK (kind IN ('TEXTO','CIFRA','VALOR')),
+    text_value             TEXT,
+    number_value           TEXT,
+    amount_minor           INTEGER,
+    currency_code          TEXT,
+    UNIQUE(commercial_document_id, field_no)
+  );
+  CREATE INDEX IF NOT EXISTS idx_cdpf_doc
+    ON commercial_document_project_fields(commercial_document_id, field_no);
+`);
+
 // ─── Phase 0: login rate-limiting + password reset + GLV code sequences ───────
 db.exec(`
   CREATE TABLE IF NOT EXISTS login_attempts (
@@ -929,7 +1375,7 @@ db.exec(`
 // data loss — they should be reviewed manually.
 {
   // Add tracking column first (idempotent — ALTER TABLE is a no-op if column exists)
-  try { db.exec("ALTER TABLE clients ADD COLUMN pii_cleared_at TEXT"); } catch (_) {}
+  safeAlter("ALTER TABLE clients ADD COLUMN pii_cleared_at TEXT");
   const updated = db.prepare(`
     UPDATE clients
     SET company        = NULL,
@@ -953,7 +1399,7 @@ db.exec(`
 // Tracked separately from pii_cleared_at so records already migrated by the prior
 // migration are also handled.
 {
-  try { db.exec("ALTER TABLE clients ADD COLUMN name_pii_cleared_at TEXT"); } catch (_) {}
+  safeAlter("ALTER TABLE clients ADD COLUMN name_pii_cleared_at TEXT");
   const nameUpdated = db.prepare(`
     UPDATE clients
     SET name               = COALESCE(glv_code, name),
@@ -1151,7 +1597,20 @@ function seedUsers() {
   const count = db.prepare("SELECT COUNT(*) AS c FROM users").get().c;
   if (count > 0) return;
 
-  const isProduction = process.env.NODE_ENV === "production";
+  // GOS-31 · `NODE_ENV` se compara NORMALIZADO, como en los otros siete sitios.
+  //
+  // Esta línea era la única del sistema que comparaba sin pasar a minúsculas.
+  // Con `NODE_ENV=Production` —que es como lo escribe medio mundo— el servidor
+  // arrancaba en modo producción y esta siembra creía que NO lo era:
+  //
+  //   · no exigía SEED_ADMIN_PASSWORD
+  //   · generaba la contraseña del super administrador al azar
+  //   · y no la imprimía nunca, solo avisaba de que la había generado
+  //
+  // Instalación nueva sin acceso de administrador, reparable solo a mano en la
+  // base. Y la mayúscula no es un error raro: es la diferencia entre que el
+  // sistema arranque seguro o inservible, decidida por una letra.
+  const isProduction = (process.env.NODE_ENV || "").toLowerCase() === "production";
   if (isProduction && !process.env.SEED_ADMIN_PASSWORD) {
     throw new Error("SEED_ADMIN_PASSWORD is required for an empty production database");
   }
@@ -1162,6 +1621,33 @@ function seedUsers() {
     console.warn("[DB] Development bootstrap password generated. Set SEED_ADMIN_PASSWORD before production use.");
   }
 
+  // ─── GOS-259 · LAS SIETE CUENTAS CON CONTRASEÑA IRRECUPERABLE ─────────────
+  //
+  // `seedPassword` se genera acá, se comparte entre SIETE usuarios y NO se
+  // imprime, no se guarda y no se devuelve a nadie. Las siete quedan activas y
+  // con rol real: cinco agentes comerciales, el departamento jurídico y el
+  // financiero.
+  //
+  // No es una fuga —son 16 bytes al azar, nadie las adivina—. Es otra cosa:
+  // siete cuentas que EXISTEN, están ACTIVAS, tienen rol, y nadie puede entrar
+  // a ellas. En una instalación nueva eso es trabajo del primer día que nadie
+  // sabe que tiene pendiente.
+  //
+  // LO QUE NO HAGO, Y POR QUÉ
+  //
+  // El expediente de migración (7.4) dice que hay que decidir entre limpiarlas
+  // o restablecerlas. Es decisión del dueño, no mía: `juridico` y
+  // `contabilidad` son cuentas de ÁREA que la empresa probablemente quiere, y
+  // los cinco agentes son los usuarios que el sistema tiene hoy. Borrarlas o
+  // desactivarlas por mi cuenta sería decidir quién trabaja mañana.
+  //
+  // Tampoco imprimo la contraseña: una contraseña compartida por siete cuentas
+  // en el registro de arranque es peor que una irrecuperable.
+  //
+  // LO QUE SÍ HAGO: decirlo, fuerte y con la cuenta exacta, en el único momento
+  // en que es verdad y es accionable —cuando la siembra corre, o sea en una
+  // base vacía—. Un aviso en el arranque es el mismo trato que ya recibe el
+  // volumen de datos sin montar y las filas sin empresa.
   const seedPassword = generateBootstrapPassword();
 
   const users = [
@@ -1186,6 +1672,15 @@ function seedUsers() {
     }
   });
   seedAll();
+
+  // GOS-259 · El aviso, con la cuenta exacta y qué hacer.
+  const irrecuperables = users.filter(u => u.password === seedPassword);
+  console.warn(`[DB] GOS-259 · ATENCIÓN: se sembraron ${irrecuperables.length} cuentas ` +
+    `ACTIVAS con una contraseña aleatoria que NO se imprime y nadie puede recuperar: ` +
+    irrecuperables.map(u => `${u.username} (${u.role})`).join(", ") + ".");
+  console.warn(`[DB] GOS-259 · ACCIÓN: antes de operar, un administrador tiene que ` +
+    `restablecerle la contraseña a cada una, o desactivar las que no se vayan a usar. ` +
+    `Hasta entonces existen, aparecen en las listas y nadie puede entrar a ellas.`);
 
   // Seed sample documents
   const seedDocs = db.prepare(`
@@ -2121,6 +2616,8 @@ db.exec(`
 // ─── getMigrationStatus ───────────────────────────────────────────────────────
 function getMigrationStatus() {
   const checkTable = (table) => {
+    // ALCANCE GLOBAL A PROPOSITO: pregunta si la TABLA existe, no por sus filas.
+    // No devuelve ningún dato: solo verdadero o falso sobre el esquema.
     try { db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get(); return true; } catch (_) { return false; }
   };
   const checkColumn = (table, col) => {
@@ -2468,6 +2965,63 @@ safeAlter("ALTER TABLE users ADD COLUMN last_login TEXT");
     ["OFICIAL_CUMPLIMIENTO","Oficial de Cumplimiento","Verificación KYC y debida diligencia","COMPLIANCE","CUMPLIMIENTO"],
     ["AUDITOR_INTERNO","Auditor Interno","Auditoría de procesos y controles","AUDIT","CUMPLIMIENTO"],
     ["GESTOR_CONTENIDO","Gestor de Contenido","Administración de activos digitales","MEDIA_MANAGER","MEDIA"],
+    // ─── GOS-91 · RECURSOS HUMANOS Y SEGURIDAD ──────────────────────────────
+    //
+    // El dueño: «Sí, crea las áreas de recursos humanos y seguridad.»
+    //
+    // POR QUÉ HACÍAN FALTA
+    //
+    // Su respuesta 23 pide informe a esas dos áreas cuando un gasto de caja
+    // menor se rechaza por falta de autorización. GOS-90 dejó el informe
+    // construido y DICIENDO que no llegaba a nadie, porque el catálogo tenía
+    // DIRECCION, COMERCIAL, OPERACIONES, FINANZAS, CUMPLIMIENTO, MEDIA y
+    // SANIDAD, y ninguna de las dos.
+    //
+    // Un área existe en este sistema cuando algún CARGO la declara: `area` es
+    // una columna de `positions`, no una tabla. Así que crear el área es crear
+    // su cargo.
+    //
+    // ─── EL NIVEL DEL ROL ES UNA CONCESIÓN, Y POR ESO VA CONSERVADOR ────────
+    //
+    // `default_role` decide qué puede hacer quien ocupe el cargo, porque
+    // `requirePermOrLevel(módulo, acción, N)` deja pasar por nivel. Poner
+    // DIRECTOR —75— le abriría de entrada casi todas las puertas del sistema a
+    // dos funciones que todavía no tienen módulos propios, y otorgar de más es
+    // un defecto, no una comodidad.
+    //
+    // Y hay un detalle que lo vuelve innecesario: `jefesDelArea` elige el nivel
+    // MÁS ALTO DENTRO DE SU ÁREA, no un nivel absoluto. Así que el informe le
+    // llega al jefe de recursos humanos aunque su nivel sea bajo: es el más
+    // alto de su área porque es el único.
+    //
+    // Entonces el nivel se elige por lo que cada uno NECESITA HOY:
+    //
+    //   Recursos Humanos  DIRECTIVO (75). Es el único de los dos que sí
+    //                     necesita nivel: el directorio de usuarios —el módulo
+    //                     `usuarios`— está en 75, y administrar a la gente es
+    //                     su trabajo. Sin eso el cargo no podría hacer lo
+    //                     único que ya tiene módulo.
+    //
+    //   Seguridad         AGENTE (40). Su trabajo en este sistema es verificar
+    //                     —estudio de seguridad del despacho, control BASC— y
+    //                     recibir el informe disciplinario. Nada de eso exige
+    //                     nivel alto, y lo que haga falta se concede por el eje
+    //                     de FUNCIONES, que es para lo que existe: así queda
+    //                     escrito qué se le dio y por qué, en vez de venir
+    //                     regalado con el cargo.
+    //
+    // Los dos son cargos BASE y el propio comentario de esta siembra lo dice:
+    // «editables desde la interfaz». Si el dueño quiere otro nivel, se cambia
+    // ahí sin tocar código.
+    ["DIRECTOR_RECURSOS_HUMANOS","Director de Recursos Humanos",
+     "Administración del personal, descargos y novedades laborales",
+     "DIRECTIVO","RECURSOS_HUMANOS"],
+    ["ANALISTA_RECURSOS_HUMANOS","Analista de Recursos Humanos",
+     "Hojas de vida, contratos y soportes del personal",
+     "AGENTE","RECURSOS_HUMANOS"],
+    ["JEFE_SEGURIDAD","Jefe de Seguridad",
+     "Estudio de seguridad, control de acceso y BASC",
+     "AGENTE","SEGURIDAD"],
   ].forEach(r => insPos.run(...r)))();
 }
 
@@ -2515,7 +3069,28 @@ db.exec(`
     user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     function_id INTEGER NOT NULL REFERENCES functions(id) ON DELETE CASCADE,
     granted     INTEGER NOT NULL DEFAULT 1,
-    valid_from  TEXT    NOT NULL DEFAULT (datetime('now')),
+    -- GOS-45 · SIN el default de reloj que tenía, y a propósito.
+    --
+    -- Ese default era datetime now, o sea UTC. La columna hermana valid_until
+    -- la escribe quien concede como fecha del calendario de la operación, y
+    -- las dos se comparan contra el mismo día. Entre las 19:00 y la medianoche
+    -- de Bogotá el reloj del servidor ya decía mañana, así que una concesión
+    -- no servía y, peor, una REVOCACIÓN de acceso tardaba cinco horas en
+    -- morder. Nota: en este archivo el SQL va dentro de una plantilla de
+    -- JavaScript, así que estos comentarios no pueden llevar comillas
+    -- invertidas ni paréntesis de llamada.
+    --
+    -- SQLite no conoce zonas horarias, así que ningún default puede ser
+    -- correcto acá: la escribe quien concede, en routes/access.js. Queda
+    -- NOT NULL sin default para que omitirla falle fuerte y de una, en vez de
+    -- guardar en silencio una fecha del calendario equivocado.
+    --
+    -- En las bases que ya existen el default viejo sigue puesto, porque un
+    -- CREATE TABLE IF NOT EXISTS no lo cambia y reconstruir la tabla de
+    -- permisos para quitar un default arriesga las concesiones vivas. Por eso
+    -- la LECTURA también se defiende: fechaLocal.diaDeVigenciaSql corre al
+    -- día de la operación cualquier valor que traiga hora.
+    valid_from  TEXT    NOT NULL,
     valid_until TEXT,
     reason      TEXT,
     granted_by  INTEGER REFERENCES users(id),
@@ -2589,12 +3164,165 @@ safeAlter("ALTER TABLE user_modules     ADD COLUMN reason TEXT");
     "admin-images": RWX,
   };
 
+  // ─── GOS-48 · Verbos propios para las puertas altas ──────────────────────
+  //
+  // EL DEFECTO (GRAVE 3 del auditor de seguridad)
+  //
+  // Quince verbos del sistema los usaban DOS O MÁS puertas con niveles
+  // distintos, y `canByEither` concede si la función trae el verbo, sin mirar
+  // cuál de las puertas se está cruzando. Así que conceder la función para la
+  // puerta baja abría la alta.
+  //
+  // Lo que eso abría de verdad, comprobado contra el sembrado de funciones:
+  //
+  //   CONSULTA_GENERAL      "Ver tablero, clientes y documentos sin modificar"
+  //     -> clients.VER, y con eso el EXPEDIENTE KYC completo (nivel 65):
+  //        documentos de identidad, historia de ciclo de vida, notas.
+  //
+  //   COMERCIAL_REGISTRO    "Crear y editar leads, cotizaciones y documentos"
+  //     -> commercial.CREAR y EDITAR, y con eso la MATRIZ DE PRECIOS
+  //        (nivel 70), que fija el precio mínimo autorizado de toda
+  //        cotización. Un auxiliar comercial podía mover el piso de precio.
+  //
+  //   COMPRAS_SOLICITUD     "Crear solicitudes de compra"
+  //     -> procurement.CREAR, y con eso EMITIR una orden de compra (45) y
+  //        crear bodegas (65). Quien pide no debe poder ordenar: este sistema
+  //        tiene un motor de segregación de funciones entero para eso.
+  //
+  //   OPERACION_REGISTRO    "Registrar operaciones, buques, carga y evidencia"
+  //     -> vessel-charter.VER, y con eso los FINANCIEROS de una fijación
+  //        (nivel 60); y visual-evidence.VER, y con eso la configuración de
+  //        proveedores de IA (nivel 80).
+  //
+  //   FINANZAS_REGISTRO     "Registrar documentos y soportes contables"
+  //     -> finance.CREAR, y con eso crear ENTES JURÍDICOS (nivel 70).
+  //
+  // LA CORRECCIÓN, Y POR QUÉ ASÍ Y NO QUITANDO EL EJE
+  //
+  // Lo rápido era quitarle el eje de funciones a las puertas altas y dejarlas
+  // de nivel puro, como se hizo en `clients.js` y `firmas.js`. Acá no sirve:
+  // devolvería el problema que GOS-24 resolvió, que es tener que subirle el
+  // nivel de rol a alguien —y arrastrar con eso todo lo demás que el nivel
+  // concede— para darle una capacidad puntual.
+  //
+  // Así que cada puerta tiene su propio verbo, y la concesión es independiente.
+  // El nombre del verbo sale del RECURSO que la puerta guarda, que es lo que
+  // los nombres de las constantes ya decían informalmente: `verIA`, `verInv`,
+  // `crear70`. Es decisión técnica, no de negocio: no cambia quién puede qué,
+  // solo deja de confundir dos puertas distintas.
+  //
+  // LA PUERTA MÁS BAJA CONSERVA EL VERBO SIMPLE
+  //
+  // A propósito: así ninguna concesión que hoy existe pierde nada de lo que
+  // su función declara. Lo único que se cierra es la escalada, que es el
+  // defecto. Y nadie que tuviera acceso POR NIVEL pierde acceso: el nivel
+  // sigue igual en las dos puertas.
+  const VERBOS_DE_PUERTA_ALTA = {
+    clients: [
+      ["CREAR_EXPEDIENTE",  "Agregar países, productos, notas y bitácora al expediente del cliente"],
+      ["EDITAR_EXPEDIENTE", "Editar las notas del expediente del cliente"],
+    ],
+    commercial: [
+      ["VER_TARIFA",   "Ver la matriz de precios y las reglas comerciales"],
+      ["CREAR_TARIFA", "Crear entradas de la matriz de precios y reglas comerciales"],
+    ],
+    finance: [
+      ["VER_CONSOLIDADO", "Ver el consolidado financiero, las facturas y el corte por país"],
+      ["CREAR_ENTE",      "Crear entes jurídicos"],
+    ],
+    // GOS-61/62 · Dos puertas altas que compartían el verbo `management.APROBAR`
+    // con otra de nivel 65. Dos puertas con el mismo verbo y niveles distintos
+    // son una escalada: `canByEither` concede si la función trae el verbo y no
+    // sabe cuál puerta se está cruzando, así que conceder la función para la
+    // baja abre la alta. Lo cazó `tests/un-verbo-una-puerta.test.js`, que es la
+    // tercera vez que ese trinquete me corrige.
+    management: [
+      ["EDITAR_CALENDARIO", "Cargar excepciones al calendario de festivos, que mueven todos los plazos legales en días hábiles"],
+    ],
+    procurement: [
+      // GOS-67 · Aceptar un servicio es lo que habilita su pago, así que no
+      // comparte puerta con editar un borrador. No puede ser `EDITAR` con otro
+      // nivel: el mismo verbo con dos niveles es una escalada.
+      ["ACEPTAR_SERVICIO",  "Dar conformidad a un servicio prestado, que es lo que habilita su pago"],
+      ["VER_INVENTARIO",    "Ver bodegas, ítems, kárdex y existencias"],
+      ["CREAR_INVENTARIO",  "Emitir órdenes de compra y crear ítems de inventario"],
+      ["EDITAR_INVENTARIO", "Registrar entradas de mercancía y movimientos de bodega"],
+      ["CREAR_BODEGA",      "Crear bodegas"],
+      ["VER_EVENTOS",       "Ver la bitácora de eventos de compras e inventario"],
+    ],
+    "quote-leads": [
+      ["VER_LEADS",         "Ver la lista de solicitudes de cotización"],
+      ["VER_DETALLE",       "Ver el detalle de una solicitud y la lista de agentes"],
+      ["EDITAR_ASIGNACION", "Asignar un agente a una solicitud de cotización"],
+    ],
+    "vessel-charter": [
+      ["VER_FLETAMENTO",   "Ver contratos de fletamento, fijaciones, alertas y tablero"],
+      ["VER_LAYTIME",      "Ver los eventos de laytime de un viaje"],
+      ["VER_DOCUMENTOS",   "Ver los documentos de un buque"],
+      ["VER_FINANCIERO",   "Ver los financieros de una fijación"],
+      ["CREAR_BUQUE",      "Registrar buques, documentos de buque, contratos y viajes"],
+      ["CREAR_FINANCIERO", "Crear versiones y financieros de una fijación"],
+      ["EDITAR_VIAJE",     "Editar un viaje y calcular su laytime"],
+      ["EDITAR_BUQUE",     "Editar buques y contratos de fletamento"],
+      ["EDITAR_FIJACION",  "Editar una fijación"],
+    ],
+    "visual-evidence": [
+      ["VER_IA", "Ver la configuración de proveedores de inteligencia artificial"],
+    ],
+  };
+
   const insPerm = db.prepare(
     "INSERT OR IGNORE INTO permissions (module_code, resource, action, description) VALUES (?,'*',?,?)");
   db.transaction(() => {
     for (const [mod, actions] of Object.entries(MODULE_ACTIONS)) {
       for (const a of actions) insPerm.run(mod, a, ACTIONS[a]);
     }
+    // GOS-48 · Los verbos propios de las puertas altas traen su propia
+    // descripción, que dice el recurso: es lo que el super usuario lee en la
+    // pantalla de accesos para saber qué está concediendo.
+    for (const [mod, verbos] of Object.entries(VERBOS_DE_PUERTA_ALTA)) {
+      for (const [a, desc] of verbos) insPerm.run(mod, a, desc);
+    }
+
+    // ─── GOS-69 · Los permisos POR RECURSO ────────────────────────────────
+    //
+    // La columna `resource` existía con '*' en las 245 filas y nadie la leía.
+    // Ahora el resolvedor la usa, y estas son las primeras filas que la
+    // estrenan.
+    //
+    // POR QUÉ ESTAS CINCO Y NO OTRAS
+    //
+    // Son exactamente las guardas que la cola de trabajo anotó como «se quedan
+    // en el eje de nivel» porque migrarlas habría concedido de más: dentro de
+    // `clients`, archivar un expediente, vincular empresas entre sí, agregar
+    // tipos de documento al catálogo y el borrado permanente comparten el verbo
+    // con el alta de un cliente cualquiera.
+    //
+    // Con recurso son permisos distintos, así que se pueden conceder uno por
+    // uno sin abrir el resto.
+    //
+    // ESTO NO CAMBIA QUIÉN PUEDE QUÉ HOY
+    //
+    // Las filas se crean pero NADIE las tiene concedidas, y una puerta por
+    // recurso no la satisface un permiso '*' —ver `clave()` en
+    // services/permissionAccess.js—. Así que esas cinco guardas siguen
+    // decidiendo por el nivel exactamente como decidían. Lo que se gana es que
+    // ahora SE PUEDEN conceder.
+    const insRecurso = db.prepare(
+      `INSERT OR IGNORE INTO permissions (module_code, resource, action, description)
+       VALUES (?,?,?,?)`);
+    for (const [mod, recurso, accion, desc] of [
+      ["clients", "expediente", "ARCHIVAR",
+       "Archivar o poner en espera el expediente de un cliente"],
+      ["clients", "expediente", "BORRAR",
+       "Borrado permanente del expediente de un cliente (tiene ADR propio)"],
+      ["clients", "catalogo", "CREAR",
+       "Agregar tipos de documento al catálogo de clientes, que afecta a todos"],
+      ["clients", "vinculo", "CREAR",
+       "Vincular dos empresas entre sí en el maestro de clientes"],
+      ["clients", "vinculo", "BORRAR",
+       "Deshacer el vínculo entre dos empresas"],
+    ]) insRecurso.run(mod, recurso, accion, desc);
   })();
 
   // Funciones base — agrupadores reutilizables que se asignan a los cargos.
@@ -2629,7 +3357,21 @@ safeAlter("ALTER TABLE user_modules     ADD COLUMN reason TEXT");
 
   const GRANTS = {
     CONSULTA_GENERAL:        [["dashboard","VER"],["clients","VER"],["sco","VER"],["fco","VER"],["price-center","VER"]],
-    COMERCIAL_REGISTRO:      [["commercial","VER"],["commercial","CREAR"],["commercial","EDITAR"],["quote-leads","VER"],["quote-leads","CREAR"],["quote-leads","EDITAR"],["gos-leads","VER"],["gos-leads","CREAR"],["gos-leads","EDITAR"],["sco","CREAR"],["sco","EDITAR"],["fco","CREAR"],["fco","EDITAR"]],
+    // GOS-48 · Se le quitó `commercial.EDITAR`, y es a propósito.
+    //
+    // Ese verbo tiene UNA sola puerta en todo el sistema: `PATCH /price-matrix/:id`
+    // y `PATCH /rules/:id`, de nivel 70. La descripción de esta función dice
+    // «crear y editar leads, cotizaciones y documentos comerciales» y no
+    // menciona la matriz de precios. Concederlo dejaba a un auxiliar comercial
+    // de nivel 40 cambiando el precio mínimo autorizado de toda cotización.
+    //
+    // No es una escalada por verbo compartido como las otras catorce: es una
+    // concesión que simplemente no correspondía. Pasó a `CONDICIONES_COMERCIALES`,
+    // que es la función cuyo nombre sí lo cubre.
+    //
+    // A quien tenga esta función y nivel 70 o más no le cambia nada: el nivel
+    // sigue abriendo la puerta.
+    COMERCIAL_REGISTRO:      [["commercial","VER"],["commercial","CREAR"],["quote-leads","VER"],["quote-leads","CREAR"],["quote-leads","EDITAR"],["gos-leads","VER"],["gos-leads","CREAR"],["gos-leads","EDITAR"],["sco","CREAR"],["sco","EDITAR"],["fco","CREAR"],["fco","EDITAR"]],
     COMERCIAL_APROBACION:    [["commercial","APROBAR"],["sco","APROBAR"],["fco","APROBAR"],["spa","APROBAR"],["quote-leads","APROBAR"]],
     CLIENTES_ALTA:           [["clients","VER"],["clients","CREAR"],["clients","EDITAR"]],
     CLIENTES_APROBACION_KYC: [["clients","APROBAR"],["gos-leads","APROBAR"]],
@@ -2648,8 +3390,102 @@ safeAlter("ALTER TABLE user_modules     ADD COLUMN reason TEXT");
     ADMIN_USUARIOS:          [["admin-users","VER"],["admin-users","CREAR"],["admin-users","EDITAR"],["usuarios","VER"]],
     ADMIN_ACCESOS:           [["admin-access","VER"],["admin-access","CREAR"],["admin-access","EDITAR"],["admin-access","APROBAR"]],
   };
+  // ─── GOS-48 · Qué recibe cada función de los verbos nuevos ───────────────
+  //
+  // LA REGLA QUE SEGUÍ, Y POR QUÉ
+  //
+  // Una función recibe un verbo de puerta alta solo si su PROPIA DESCRIPCIÓN
+  // —la que está escrita arriba, en el sembrado de funciones— cubre ese
+  // recurso. Donde la descripción no lo dice, no se concede, y la puerta queda
+  // accesible solo por nivel, que es exactamente como estaba DISEÑADA.
+  //
+  // Eso no le quita acceso a nadie que lo tuviera legítimamente: quien pasaba
+  // por nivel sigue pasando por nivel. Lo único que se cierra es la escalada.
+  //
+  // Y donde dudé, no concedí. Conceder de menos lo arregla una línea cuando el
+  // dueño lo pida; conceder de más es el defecto que estoy cerrando. Las
+  // preguntas quedan al final de este bloque.
+  const GRANTS_PUERTA_ALTA = {
+    // "Aprobación KYC: aprobar la verificación de clientes". No se puede
+    // aprobar lo que no se puede leer: el expediente es el insumo de esa
+    // decisión. No es un supuesto, es una necesidad de la propia función.
+    CLIENTES_APROBACION_KYC: [["clients", "CREAR_EXPEDIENTE"],
+                              ["clients", "EDITAR_EXPEDIENTE"]],
+
+    // "Configurar condiciones comerciales" ES la matriz de precios y las
+    // reglas, así que esos verbos le pertenecen por nombre. La concesión NO va
+    // acá: esa función se crea en `db/schema/operationTerms.js`, que se carga
+    // unas ochocientas líneas después, así que acá `fnId` devolvería
+    // `undefined` y la concesión se saltaría EN SILENCIO. Está en ese archivo,
+    // junto a la función.
+
+    // "Movimiento de inventario: registrar entradas y salidas de bodega". El
+    // inventario es su materia. NO recibe CREAR_BODEGA: crear una bodega no es
+    // moverla, y es la decisión de dónde se guarda la carga.
+    INVENTARIO_MOVIMIENTO:   [["procurement", "VER_INVENTARIO"],
+                              ["procurement", "EDITAR_INVENTARIO"]],
+
+    // "Ajuste de inventario" ya tiene APROBAR y ANULAR; ver el kárdex y las
+    // existencias es el insumo de cualquier ajuste.
+    INVENTARIO_AJUSTE:       [["procurement", "VER_INVENTARIO"],
+                              ["procurement", "VER_EVENTOS"]],
+
+    // "Aprobación de compras: aprobar órdenes de compra". Emitir la orden y
+    // ver su bitácora son parte de eso. Es justo lo que COMPRAS_SOLICITUD
+    // —"crear solicitudes"— NO debe poder hacer: quien pide no ordena.
+    COMPRAS_APROBACION:      [["procurement", "CREAR_INVENTARIO"],
+                              ["procurement", "VER_INVENTARIO"],
+                              ["procurement", "VER_EVENTOS"]],
+
+    // "Crear y editar leads, cotizaciones y documentos comerciales". Los leads
+    // están nombrados, así que la lista, el detalle y la asignación le
+    // pertenecen.
+    COMERCIAL_REGISTRO:      [["quote-leads", "VER_LEADS"],
+                              ["quote-leads", "VER_DETALLE"],
+                              ["quote-leads", "EDITAR_ASIGNACION"]],
+
+    // "Registrar operaciones, buques, carga y evidencia". Buques está
+    // nombrado, así que el buque, sus documentos, el viaje y el laytime le
+    // pertenecen. NO recibe nada de FIJACIÓN ni de FINANCIERO: el dinero de un
+    // fletamento no está en su descripción, y es lo que la puerta de nivel 60
+    // guarda a propósito.
+    OPERACION_REGISTRO:      [["vessel-charter", "VER_FLETAMENTO"],
+                              ["vessel-charter", "VER_LAYTIME"],
+                              ["vessel-charter", "VER_DOCUMENTOS"],
+                              ["vessel-charter", "CREAR_BUQUE"],
+                              ["vessel-charter", "EDITAR_VIAJE"],
+                              ["vessel-charter", "EDITAR_BUQUE"]],
+
+    // "Aprobar y cerrar operaciones" ya fija el contrato (APROBAR, nivel 70),
+    // así que editar la fijación y ver sus financieros le corresponden.
+    OPERACION_APROBACION:    [["vessel-charter", "VER_FINANCIERO"],
+                              ["vessel-charter", "CREAR_FINANCIERO"],
+                              ["vessel-charter", "EDITAR_FIJACION"]],
+
+    // "Aprobación financiera: aprobar pagos y documentos financieros". Ver el
+    // consolidado y las facturas es el insumo de esa aprobación.
+    FINANZAS_APROBACION:     [["finance", "VER_CONSOLIDADO"]],
+  };
+
+  // LO QUE A PROPÓSITO NO RECIBE NINGUNA FUNCIÓN, Y HAY QUE PREGUNTARLE AL
+  // DUEÑO SI DEBERÍA:
+  //
+  //   finance.CREAR_ENTE         crear un ente jurídico. Es constituir la
+  //                              figura con la que se factura; no hay función
+  //                              cuyo nombre lo cubra. Queda en nivel 70.
+  //   procurement.CREAR_BODEGA   crear una bodega. Queda en nivel 65.
+  //   visual-evidence.VER_IA     configuración de proveedores de IA. Queda en
+  //                              nivel 80, que es donde estaba pensada.
+  //
+  // Las tres siguen alcanzables por nivel, igual que antes. Lo que ya no pasa
+  // es que una función de registro las abra de refilón.
   db.transaction(() => {
     for (const [fn, perms] of Object.entries(GRANTS)) {
+      const f = fnId(fn);
+      if (!f) continue;
+      for (const [m, a] of perms) { const p = permId(m, a); if (p) insFP.run(f, p); }
+    }
+    for (const [fn, perms] of Object.entries(GRANTS_PUERTA_ALTA)) {
       const f = fnId(fn);
       if (!f) continue;
       for (const [m, a] of perms) { const p = permId(m, a); if (p) insFP.run(f, p); }
@@ -2736,25 +3572,10 @@ db.exec(`
     created_at   TEXT    NOT NULL DEFAULT (datetime('now'))
   );
 
-  -- Delegación de aprobaciones durante ausencias. Siempre con vigencia.
-  CREATE TABLE IF NOT EXISTS delegations (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    delegator_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    delegate_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    scope        TEXT    NOT NULL DEFAULT 'APROBACIONES',
-    category     TEXT,
-    valid_from   TEXT    NOT NULL,
-    valid_until  TEXT    NOT NULL,
-    reason       TEXT,
-    created_by   INTEGER REFERENCES users(id),
-    active       INTEGER NOT NULL DEFAULT 1,
-    CHECK(delegator_id != delegate_id)
-  );
 
   CREATE INDEX IF NOT EXISTS idx_sod_viol_user    ON sod_violations(user_id);
   CREATE INDEX IF NOT EXISTS idx_user_dims_user   ON user_dimensions(user_id);
   CREATE INDEX IF NOT EXISTS idx_permaudit_target ON permission_audit(target_type, target_id);
-  CREATE INDEX IF NOT EXISTS idx_deleg_delegate   ON delegations(delegate_id, active);
 `);
 
 // Riesgos de segregación propios de una importadora con operación portuaria.
@@ -2918,6 +3739,38 @@ db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_orde
 
 // ─── GOS-13: Seguridad y Salud en el Trabajo ─────────────────────────────────
 require("./schema/occupationalSafety")(db, safeAlter);
+// ─── GOS-102 · Nómina y costo de personal ────────────────────────────────────
+//
+// `min_level` 60 y no 40: el salario de los cargos de una empresa es de los
+// datos más sensibles que hay, y la pantalla de nómina los muestra todos
+// juntos. Un nivel bajo acá no abre una pantalla, abre la tabla de salarios.
+db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description)
+  VALUES ('payroll','Nómina y costo de personal','ti-users-group','FINANZAS',198,60,
+          'Salario por cargo, parafiscales y prestaciones de Colombia, Brasil y Estados Unidos, y costo de personal por empresa y por operación')`).run();
+{
+  const p = db.prepare("INSERT OR IGNORE INTO permissions (module_code,resource,action,description) VALUES ('payroll','*',?,?)");
+  [["VER","Consultar costos y tarifas"],["EDITAR","Registrar dedicación a operaciones"],
+   ["APROBAR","Fijar salarios y corregir tarifas legales"],["EXPORTAR","Exportar costos"]]
+    .forEach(([a,d]) => p.run(a,d));
+  const insFn = db.prepare("INSERT OR IGNORE INTO functions (code,name,description,area) VALUES (?,?,?,?)");
+  // Dos funciones y no una, y es la separación que importa: CONSULTAR el costo
+  // de personal lo necesita quien costea una operación; FIJAR un salario es
+  // una decisión de la empresa. Juntarlas en una sola función le daría a quien
+  // costea la llave para cambiar salarios.
+  [["NOMINA_CONSULTA","Consulta de costo de personal",
+    "Ver el costo de un cargo, de la empresa y de una operación","FINANZAS"],
+   ["NOMINA_SALARIOS","Salarios y tarifas legales",
+    "Fijar el salario de cada cargo y corregir las tarifas de ley","FINANZAS"],
+  ].forEach(r => insFn.run(...r));
+  const fid=c=>db.prepare("SELECT id FROM functions WHERE code=?").get(c)?.id;
+  const pid=a=>db.prepare("SELECT id FROM permissions WHERE module_code='payroll' AND action=?").get(a)?.id;
+  const ins=db.prepare("INSERT OR IGNORE INTO function_permissions (function_id,permission_id) VALUES (?,?)");
+  Object.entries({
+    NOMINA_CONSULTA: ["VER","EDITAR","EXPORTAR"],
+    NOMINA_SALARIOS: ["VER","APROBAR","EXPORTAR"],
+  }).forEach(([f,acts])=>{const f_=fid(f); if(!f_)return; acts.forEach(a=>{const p_=pid(a); if(p_) ins.run(f_,p_);});});
+}
+
 db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description)
   VALUES ('sst','Seguridad y Salud','ti-shield-heart','GOBIERNO',197,40,
           'Matriz de peligros, permisos de trabajo, inspecciones, accidentes y plan anual')`).run();
@@ -3313,6 +4166,231 @@ require("./schema/authority")(db, safeAlter);
 // tabla mide cuál de los dos ejes decide cada petición, porque cerrar la
 // puerta del nivel le quita el acceso a roles concretos y eso no se adivina.
 require("./schema/permissionAxis")(db, safeAlter);
+
+// ─── GOS-27 · Condiciones comerciales por tipo de operación ──────────────────
+// El mínimo autorizado estaba como "costo + 1 %" en el código. El dueño
+// corrigió: el mínimo es el MARGEN del negocio y va del 8 al 12 % según qué se
+// esté armando, más anticipos, reserva y tiempos de pago por tipo. Y pidió
+// poder agregar tipos nuevos sin que nadie toque código, así que es una tabla.
+require("./schema/operationTerms")(db, safeAlter);
+
+// ─── GOS-34 · Alcance de datos: de quién son los registros que alguien ve ────
+// Tres preguntas que el nivel 70 decidía juntas y son distintas: ver las
+// facturas de otros, ver las operaciones de otros, y saltarse la máquina de
+// estados. El dueño confirmó que se separan. Las dos primeras son alcance de
+// datos y van acá; la tercera es autoridad y ya existe en TEMIS.
+require("./schema/dataScope")(db, safeAlter);
+
+// ─── GOS-39 · Documento soporte de compra a no obligados a facturar ─────────
+// El primero de los módulos contables, y el que más cuesta no tener: sin él la
+// compra de ganado a un productor que no factura NO ES DEDUCIBLE en renta.
+//
+// Colombia y Brasil son el mismo mecanismo —lo emite el comprador porque el
+// vendedor no puede— así que la jurisdicción es una columna y no un módulo. El
+// dueño avisó de las compras en Brasil antes de que se escribiera una línea.
+require("./schema/purchaseSupport")(db, safeAlter);
+
+// ─── GOS-41 · Soportes de movimiento de dinero ─────────────────────────────
+// Recibos de caja, comprobantes de egreso, caja menor por área y legalización
+// de viáticos. Los cuatro son el mismo objeto con dirección distinta, así que
+// van en un módulo: «crear módulos completos contables con todo por área»,
+// dijo el dueño, «evita que envíen documentos por mail todo el tiempo».
+require("./schema/cashDocuments")(db, safeAlter);
+
+// ─── GOS-44 · Retenciones y sus certificados ────────────────────────────────
+// Un monto único de retención no puede producir un certificado: el certificado
+// necesita QUÉ retención, sobre QUÉ BASE y a QUÉ TARIFA. Y con un monto único
+// el sistema no distingue «no había que retener» de «se olvidó» — y si GLV es
+// agente retenedor y no retiene, GLV responde por esa plata.
+require("./schema/withholdings")(db, safeAlter);
+// GOS-62 · Credenciales profesionales. Va DESPUÉS de `tenancy` porque su
+// columna de organización referencia `organizations`, y esa tabla se crea allí:
+// un archivo de esquema que se carga antes no puede declarar la llave foránea.
+// Es la trampa que SST ya me enseñó.
+require("./schema/credentials")(db, safeAlter);
+// GOS-66 · El acta de recibo. Va DESPUÉS de `tenancy` por su columna de
+// organización, y después de `controlTower` por la llave a `ct_dispatches`.
+require("./schema/receptions")(db, safeAlter);
+// ─── GOS-123 · La remisión: el documento que viaja CON la carga ─────────────
+// Va DESPUÉS de `receptions` porque le agrega dos columnas a `ct_receptions`, y
+// después de `controlTower` por la llave a `ct_dispatches`. El motivo de que la
+// remisión exista —el acta comparaba contra lo PLANEADO y no contra lo
+// entregado— está en el propio archivo de esquema.
+require("./schema/remissions")(db, safeAlter);
+// GOS-67 · Órdenes de servicio. Después de `tenancy` por su columna de
+// organización.
+require("./schema/serviceOrders")(db, safeAlter);
+// GOS-68 · Declaración de cambio por exportación. Después de `tenancy`.
+require("./schema/fxDeclarations")(db, safeAlter);
+// GOS-70/71 · Fase 5 del alcance: le pone columna propia a las tablas que lo
+// heredaban. Va acá y no en el esquema de cada módulo porque su llave foránea
+// apunta a `organizations`, que se crea en `schema/tenancy.js` más arriba.
+//
+// Es UNA lista y no un archivo por módulo: la migración es idéntica para toda
+// tabla que hereda el alcance, y copiarla por módulo es el defecto que este
+// repositorio ya pagó tres veces.
+require("./schema/tenancyFase5")(db, safeAlter);
+
+// ─── GOS-108 · El inventario de insumos y las compras ───────────────────────
+// Su esquema vivía dentro de `routes/procurement.js`, así que las tablas no
+// existían hasta que alguien cargaba la ruta. Va DESPUÉS de `tenancy` porque
+// la bodega, el artículo y el movimiento llevan ahora columna de organización
+// que referencia `organizations`.
+require("./schema/procurementInventory")(db, safeAlter);
+
+// ─── GOS-109 · El documento comercial es de una empresa ─────────────────────
+//
+// La segunda fuga que midió el auditor de seguridad, y con escritura: la OTRA
+// empresa del grupo LEÍA la proforma y la factura comercial, las EMITÍA y las
+// ANULABA. 200 en las tres.
+//
+// Mismo punto ciego que el inventario: `commercial_documents` no tenía la
+// columna, así que no estaba en `ORG_SCOPED` ni en `GLOBAL_TABLES` y ninguna
+// de las tres detectoras de alcance la miraba.
+//
+// Va acá —y no en el CREATE de más arriba— porque la tabla ya existe en las
+// instalaciones desplegadas y un CREATE TABLE IF NOT EXISTS con una columna
+// más no la agrega: la salta en silencio.
+safeAlter("ALTER TABLE commercial_documents ADD COLUMN organization_id INTEGER REFERENCES organizations(id)");
+// La siembra va a la empresa FUNDADORA, igual que el inventario y por el mismo
+// motivo: toda factura que existe se emitió operando como GLV Services SAS, y
+// el dueño lo confirmó al contestar que las facturas que ya existen son de
+// Colombia y no de la de Miami. Dejarlas en nulo las haría invisibles para
+// todos, que es perder la facturación en vez de acotarla.
+//
+// ALCANCE GLOBAL A PROPOSITO: es la siembra de la columna de alcance. Acotarla
+// sería circular —busca justamente las filas que no tienen empresa— y corre
+// una sola vez, sin usuario que pregunte.
+{
+  const fundadora = db.prepare(
+    "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1").get()?.id ?? null;
+  if (fundadora != null) {
+    db.prepare("UPDATE commercial_documents SET organization_id = ? WHERE organization_id IS NULL")
+      .run(fundadora);
+  }
+}
+
+// ─── GOS-95 · Las sedes de la proforma SON las empresas del grupo ────────────
+//
+// Va acá y no junto a la tabla porque `organizations` se crea en
+// `schema/tenancy.js`, más arriba. El orden importa y por eso queda dicho.
+//
+// Sin esta siembra el generador de proformas es inservible en una instalación
+// nueva: `legal_entity_id` es NOT NULL y la lista de sedes está vacía.
+//
+// `created_by` es NOT NULL y una sede sembrada NO TIENE AUTOR HUMANO. Se
+// atribuye al SUPER_ADMIN de menor id —que es la cuenta que instala el
+// sistema—, y la fila queda marcada `seeded = 1` para que nadie la confunda
+// con una que alguien escribió. Si todavía no hay ningún SUPER_ADMIN no se
+// siembra nada: inventar un autor sería peor que esperar al siguiente arranque.
+(() => {
+  const dueno = db.prepare(
+    "SELECT id FROM users WHERE role = 'SUPER_ADMIN' ORDER BY id LIMIT 1").get();
+  if (!dueno) return;
+  const empresas = db.prepare(`SELECT id, legal_name, country, tax_id
+    FROM organizations WHERE kind = 'PROPIA' AND status = 'ACTIVA' ORDER BY id`).all();
+
+  const ins = db.prepare(`INSERT OR IGNORE INTO legal_entities
+    (legal_name, country_code, tax_id, organization_id, seeded, created_by)
+    VALUES (?,?,?,?,1,?)`);
+  // Si la fila ya existía —creada a mano antes de este cambio con el mismo
+  // nombre y país— se ENLAZA en lugar de duplicarse. Duplicar dejaría dos
+  // sedes idénticas en el desplegable y nadie sabría cuál usar.
+  const enlazar = db.prepare(`UPDATE legal_entities SET organization_id = ?
+    WHERE legal_name = ? AND country_code = ? AND organization_id IS NULL`);
+
+  for (const e of empresas) {
+    if (!e.legal_name || !e.country) continue;
+    const pais = String(e.country).toUpperCase();
+    ins.run(e.legal_name, pais, e.tax_id ?? null, e.id, dueno.id);
+    enlazar.run(e.id, e.legal_name, pais);
+  }
+})();
+
+// ─── GOS-102 · Nómina y costo de un empleado ─────────────────────────────────
+//
+// Va DESPUÉS de `tenancy` y de la siembra de cargos: sus llaves foráneas
+// apuntan a `organizations`, a `positions` y a `operations_spine`, y una
+// siembra que corre antes de que exista la tabla padre no falla: inserta nada y
+// nadie se entera.
+require("./schema/payroll")(db, safeAlter);
+
+// ─── GOS-86 · El proveedor como ente aparte ──────────────────────────────────
+//
+// Va DESPUÉS de `tenancyFase5` y no por orden de módulo: su llave foránea
+// apunta a `organizations` —nace con la columna de empresa, no la hereda— y
+// también a `supplier_applications`, que hoy se crea dentro de
+// `routes/suppliers.js`. Cargarlo antes de que esa tabla exista haría que la
+// llave foránea apunte a nada.
+//
+// Lo mismo con `glv_code_sequences`, de donde sale su consecutivo.
+require("./schema/suppliers")(db, safeAlter);
+
+// GOS-88 · La factura del proveedor. Después de `suppliers`, que referencia.
+require("./schema/supplierInvoices")(db, safeAlter);
+// ─── GOS-223 · P3 · EL LIBRO PROPIO ────────────────────────────────────────
+// El dueño contestó que no hay programa contable —trabajan en Excel— y que
+// quiere programa propio para el grupo. Hasta hoy GOS decía por escrito que no
+// llevaba libro ni plan de cuentas, y era correcto mientras la respuesta fuera
+// «la contabilidad vive afuera». Va DESPUÉS de `tenancy` por su columna de
+// organización: el catálogo es POR EMPRESA, tres países, tres marcos.
+require("./schema/accounting")(db, safeAlter);
+// GOS-224 · P3 · Conciliación bancaria. DESPUÉS de `accounting`: una cuenta
+// bancaria se concilia contra una cuenta del catálogo, así que sin catálogo
+// esto no significa nada.
+require("./schema/bankReconciliation")(db, safeAlter);
+
+// ─── GOS-271 · Tres módulos que vivían dentro de archivos de ruta ───────────
+//
+// `governance`, `customs` y `quoteLeads` creaban sus tablas al requerir
+// `routes/governance.js`, `routes/customs.js` y `routes/quotes.js`. Una tabla
+// que nace en una ruta solo existe si la ruta se monta: ningún módulo de
+// esquema puede apuntarle una llave foránea, el orden de creación pasa a
+// depender del orden en que se montan las rutas, y una prueba que no monta esa
+// ruta corre contra una base sin la tabla.
+//
+// Van DESPUÉS de `operations`, `users` y `tasks`, que es a donde apuntan sus
+// llaves foráneas.
+require("./schema/governance")(db, safeAlter);
+require("./schema/customs")(db, safeAlter);
+require("./schema/quoteLeads")(db, safeAlter);
+require("./schema/clientAdvances")(db, safeAlter);
+db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description, mythic_name, mythic_meaning)
+  VALUES ('accounting','Contabilidad','ti-book','ADMIN',17,65,
+          'Catálogo de cuentas por empresa, comprobante de diario con partida doble, cierre de período y balance de prueba',
+          'LOGOS','La cuenta que se puede rendir')`).run();
+{
+  const p = db.prepare("INSERT OR IGNORE INTO permissions (module_code,resource,action,description) VALUES ('accounting','*',?,?)");
+  [["VER","Consultar catálogo, comprobantes y balance"],
+   ["CREAR","Crear cuentas y comprobantes en borrador"],
+   ["EDITAR","Corregir un comprobante en borrador"],
+   ["APROBAR","Contabilizar, reversar y cerrar o reabrir períodos"],
+   ["ANULAR","Anular un comprobante en borrador"],
+   ["EXPORTAR","Exportar el libro y el balance"]].forEach(([a,d]) => p.run(a,d));
+
+  const insFn = db.prepare("INSERT OR IGNORE INTO functions (code,name,description,area) VALUES (?,?,?,?)");
+  [["CONTABILIDAD_REGISTRA","Registrar en contabilidad","Crear cuentas y comprobantes en borrador","ADMINISTRACION"],
+   ["CONTABILIDAD_CONTABILIZA","Contabilizar y cerrar","Meter asientos al libro, reversar y cerrar períodos","DIRECCION"],
+  ].forEach(r => insFn.run(...r));
+
+  const fid=c=>db.prepare("SELECT id FROM functions WHERE code=?").get(c)?.id;
+  const pid=a=>db.prepare("SELECT id FROM permissions WHERE module_code='accounting' AND action=?").get(a)?.id;
+  const ins=db.prepare("INSERT OR IGNORE INTO function_permissions (function_id,permission_id) VALUES (?,?)");
+  Object.entries({CONTABILIDAD_REGISTRA:["VER","CREAR","EDITAR","ANULAR"],
+                  CONTABILIDAD_CONTABILIZA:["VER","APROBAR","EXPORTAR"]})
+    .forEach(([f,acts])=>{const f_=fid(f); if(!f_)return; acts.forEach(a=>{const p_=pid(a); if(p_) ins.run(f_,p_);});});
+
+  // Quien teclea el asiento no debería ser quien lo mete al libro ni quien
+  // cierra el mes: con las dos cosas, una persona sola puede registrar algo y
+  // candar el período antes de que nadie lo revise.
+  db.prepare(`INSERT OR IGNORE INTO sod_risks (code,name,description,level,risk_type)
+    VALUES ('SOD_REGISTRA_Y_CONTABILIZA','Registrar y contabilizar en el libro',
+            'Permite teclear un asiento, meterlo al libro y cerrar el período sin que nadie más lo revise.','ALTO','SOD')`).run();
+  const rid=db.prepare("SELECT id FROM sod_risks WHERE code='SOD_REGISTRA_Y_CONTABILIZA'").get()?.id;
+  const insRF=db.prepare("INSERT OR IGNORE INTO sod_risk_functions (risk_id,function_id,side) VALUES (?,?,?)");
+  if(rid){const a=fid("CONTABILIDAD_REGISTRA"),b=fid("CONTABILIDAD_CONTABILIZA");
+    if(a) insRF.run(rid,a,'A'); if(b) insRF.run(rid,b,'B');}
+}
 db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description, mythic_name, mythic_meaning)
   VALUES ('authority','Autorizaciones','ti-gavel','CORE',16,40,
           'Autoridad por área, cadena de aprobación con escalamiento y solicitudes que nacen fuera del sistema',
@@ -3349,6 +4427,43 @@ db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_orde
           if(a) insRF.run(rid,a,"A"); if(b) insRF.run(rid,b,"B");}
 }
 
+
+// ─── GOS-127 · La zona y la moneda de cada sede, DESPUÉS de sembrarlas ──────
+//
+// Este bloque estaba junto a los ALTER de `legal_entities`, mil líneas más
+// arriba, y la siembra de las tres sedes ocurre ACÁ. Así que corría sobre una
+// tabla vacía y las dos columnas quedaban en nulo: lo vi al consultar las tres
+// sedes y encontrarlas sin zona ni moneda.
+//
+// Es la trampa de orden que este archivo documenta tres veces —«un archivo de
+// esquema que se carga antes no puede declarar la llave foránea»— cometida por
+// mí con una siembra en vez de una llave.
+//
+// La moneda y la ciudad se derivan de la empresa del grupo —`base_currency` y
+// `country`— porque ya están dichas ahí y duplicar el dato es cómo se consigue
+// que las dos copias se desfasen. Solo donde están en nulo: si alguien las
+// corrigió a mano, su valor manda.
+//
+// ALCANCE GLOBAL A PROPOSITO: es la siembra de la identidad de las sedes.
+// Acotarla sería circular —recorre las empresas— y corre una sola vez, sin
+// usuario que pregunte.
+try {
+  const sedes = db.prepare(`SELECT e.id, o.base_currency, o.country
+    FROM legal_entities e JOIN organizations o ON o.id = e.organization_id
+    WHERE e.working_currency IS NULL OR e.zone_code IS NULL`).all();
+  const fijar = db.prepare(`UPDATE legal_entities
+    SET working_currency = COALESCE(working_currency, ?),
+        zone_code = COALESCE(zone_code, ?)
+    WHERE id = ?`);
+  for (const sede of sedes) {
+    // La zona por omisión es el PAÍS de la empresa: es la única agrupación que
+    // el sistema sabe hoy, y el dueño habló de «empresa de zona». Si una
+    // empresa opera dos zonas, se corrige por la API y esto no lo vuelve a
+    // tocar.
+    fijar.run(sede.base_currency ?? null, sede.country ?? null, sede.id);
+  }
+} catch (_) { /* si falla, el arranque sigue: la identidad se completa por la API */ }
+
 // ─── La organización propia recibe todos los módulos ─────────────────────────
 //
 // Va al FINAL a propósito, cuando ya están registrados todos. Estaba dentro
@@ -3359,12 +4474,28 @@ db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_orde
 // la siembra vuelve a correr. Fallaba en una instalación nueva y funcionaba en
 // la de desarrollo, que ya había arrancado decenas de veces.
 {
-  const propia = db.prepare("SELECT id FROM organizations WHERE kind = 'PROPIA'").get();
-  if (propia) {
+  // ─── GOS-87 · A TODAS las empresas del grupo, no a una ─────────────────────
+  //
+  // Esto decía `WHERE kind = 'PROPIA'` con un `.get()` y SIN `ORDER BY`: con
+  // una sola empresa daba igual, y con tres habría concedido los módulos a la
+  // que SQLite devolviera primero, dejando a las otras dos sin un solo módulo.
+  //
+  // El síntoma habría sido «el sistema no funciona para Brasil», que es
+  // exactamente la clase de defecto que cuesta un día encontrar: los usuarios
+  // existen, el permiso existe, y el módulo está apagado para su empresa.
+  //
+  // Lo encontré midiendo ANTES de crear las empresas, buscando cuántos sitios
+  // asumían que había una sola. Eran ocho; siete ya traían `ORDER BY` y por
+  // eso eran deterministas aunque incompletos. Este no.
+  const propias = db.prepare(
+    "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id").all();
+  if (propias.length) {
     const insM = db.prepare(`INSERT OR IGNORE INTO organization_modules
       (organization_id, module_code, status) VALUES (?,?,'ACTIVO')`);
-    db.transaction(() => db.prepare("SELECT code FROM modules").all()
-      .forEach(m => insM.run(propia.id, m.code)))();
+    const modulos = db.prepare("SELECT code FROM modules").all();
+    db.transaction(() => {
+      for (const o of propias) for (const m of modulos) insM.run(o.id, m.code);
+    })();
   }
 }
 
@@ -3409,4 +4540,308 @@ safeAlter("ALTER TABLE modules ADD COLUMN route_path TEXT");
     db.prepare("UPDATE modules SET route_path = '/' || code WHERE route_path IS NULL").run();
     for (const [code, ruta] of Object.entries(RUTAS)) set.run(ruta, code);
   })();
+}
+
+// ─── GOS-229 · LA SERIE SE RECONCILIA CON LO QUE YA EXISTE ──────────────────
+//
+// EL DEFECTO: la serie arranca en 0 y los documentos sembrados ya ocupan los
+// primeros números. El primer SCO que alguien creara pedía el 001, que ya
+// existía, y la inserción fallaba con «UNIQUE constraint failed:
+// documents.id». O sea: el primer documento comercial de la instalación NO SE
+// PODÍA EMITIR, y el siguiente tampoco, porque la serie no avanza cuando la
+// inserción falla.
+//
+// Es la misma familia del defecto que este repositorio ya cerró en
+// `operations`: una numeración que no sabe qué números están ocupados.
+//
+// LA RECONCILIACIÓN: al arrancar, cada serie se lleva al mayor número que YA
+// está usado por un documento de su tipo. Se hace con MAX y no se baja nunca,
+// así que es idempotente y no puede retroceder una serie en uso.
+//
+// VA AL FINAL DEL ARCHIVO A PROPÓSITO: mi primera versión la puso junto a la
+// creación de la tabla, que corre ANTES de que se siembren los documentos, así
+// que reconciliaba contra una tabla vacía y dejaba la serie en cero. El efecto
+// era idéntico a no haber hecho nada, y lo vi porque la inserción siguió
+// fallando con la misma colisión.
+//
+// Se toma el sufijo de CUALQUIER año, no solo del actual, porque la serie es
+// continua por diseño —`doc_id_sequences` no tiene columna de año— y bajarla al
+// empezar un año nuevo volvería a producir colisiones con lo del año anterior.
+{
+  const sincronizar = db.prepare(`UPDATE doc_id_sequences
+    SET last_seq = MAX(last_seq, COALESCE((
+      SELECT MAX(CAST(substr(d.id, length(d.id) - 2) AS INTEGER))
+        FROM documents d
+       WHERE d.type = doc_id_sequences.type
+         AND d.id GLOB '*-[0-9][0-9][0-9]'
+    ), 0))
+    WHERE type = ?`);
+  for (const t of ["SCO", "FCO", "SPA"]) {
+    try { sincronizar.run(t); } catch (e) {
+      console.error(`[DB] no se pudo reconciliar la serie de ${t}: ${e.message}`);
+    }
+  }
+}
+
+// ─── GOS-232 · LA EMPRESA DEL DOCUMENTO COMERCIAL ───────────────────────────
+//
+// `documents` NO TENÍA columna de empresa. No era «la columna existe y nadie la
+// filtra» —el caso de `operations`—: era que no había con qué filtrar, así que
+// cualquier director de cualquier empresa del grupo abría el documento de otra
+// por su número, con su cliente, su destino y su valor total.
+//
+// VA AL FINAL DEL ARCHIVO, Y LA SEGUNDA VEZ QUE LO APRENDO
+//
+// Mi primera versión puso esto junto al ALTER de la columna, que corre ANTES de
+// que `operations` reciba la suya, así que falló con «no such column:
+// o.organization_id». Es el MISMO error de orden que cometí dos ciclos atrás
+// con la reconciliación de la serie de documentos, y que ya estaba escrito ahí
+// mismo: una migración que depende de otra tiene que correr después.
+//
+// Y LA COLUMNA TAMBIÉN SE AGREGA ACÁ, por lo mismo: su llave foránea apunta a
+// `organizations`, que se crea en el esquema de tenencia más abajo. Arriba,
+// `safeAlter` se tragaba el fallo en silencio —para eso existe, para el «ya
+// existe esa columna»— y la migración no ocurría sin que nada lo dijera. Acá el
+// ALTER se hace a la vista y un fallo que NO sea «columna duplicada» se reporta.
+//
+// LA ATRIBUCIÓN DE LO VIEJO, EN DOS PASOS Y SIN ADIVINAR
+//
+//   1. Por su OPERACIÓN, cuando la tiene: la operación ya sabe de qué empresa
+//      es, así que es el dato más fuerte.
+//   2. Si no, por el AGENTE que lo creó: una persona pertenece a una empresa,
+//      así que esto es una derivación del dato y no una suposición.
+//
+// Medí la base de esta sesión antes de decidir: 4 documentos y NINGUNO con
+// operación, así que el paso 1 solo no alcanzaba y el paso 2 es el que hace el
+// trabajo. En el servidor del grupo la proporción puede ser otra, y por eso van
+// los dos.
+//
+// LO QUE NO SE HACE: ESCONDER LO QUE NO SE PUDO ATRIBUIR
+//
+// Un filtro estricto haría desaparecer de todas las listas las filas que
+// queden en nulo, y eso rompe lo que funciona: alguien buscaría un documento
+// que existe y concluiría que se perdió. Se quedan visibles, MARCADAS, y se
+// cuentan en el arranque. Así el hueco se ve y solo puede encoger — las filas
+// nuevas nacen con su empresa, así que no puede crecer.
+
+{
+  try {
+    db.exec("ALTER TABLE documents ADD COLUMN organization_id INTEGER REFERENCES organizations(id)");
+  } catch (e) {
+    if (!/duplicate column/i.test(e.message)) {
+      console.error(`[DB] GOS-232 · no se pudo agregar la columna de empresa a ` +
+                    `documents: ${e.message}`);
+    }
+  }
+  try {
+    const porOperacion = db.prepare(`UPDATE documents SET organization_id = (
+        SELECT o.organization_id FROM operations o WHERE o.id = documents.operation_id)
+      WHERE organization_id IS NULL AND operation_id IS NOT NULL
+        AND (SELECT o.organization_id FROM operations o
+              WHERE o.id = documents.operation_id) IS NOT NULL`).run().changes;
+
+    const porAgente = db.prepare(`UPDATE documents SET organization_id = (
+        SELECT u.organization_id FROM users u WHERE u.username = documents.agent)
+      WHERE organization_id IS NULL AND agent IS NOT NULL
+        AND (SELECT u.organization_id FROM users u
+              WHERE u.username = documents.agent) IS NOT NULL`).run().changes;
+
+    const sinAtribuir = db.prepare(
+      "SELECT COUNT(*) AS c FROM documents WHERE organization_id IS NULL").get().c;
+
+    if (porOperacion || porAgente) {
+      console.log(`[DB] GOS-232 · documentos atribuidos: ${porOperacion} por su ` +
+                  `operación, ${porAgente} por su agente.`);
+    }
+    if (sinAtribuir > 0) {
+      console.warn(`[DB] GOS-232 · quedan ${sinAtribuir} documento(s) SIN empresa. ` +
+        `NO se esconden —seguirían invisibles para todos— y aparecen marcados ` +
+        `en la lista. Asígneles agente o operación para cerrarlos.`);
+    }
+  } catch (e) {
+    console.error(`[DB] GOS-232 · no se pudo atribuir documentos: ${e.message}`);
+  }
+}
+
+// ─── GOS-234 · LA EMPRESA DE LA TAREA ───────────────────────────────────────
+//
+// `tasks` no tenía columna de empresa. Cuelga de la operación y del documento,
+// y las dos la tienen ya —`operations` desde siempre, `documents` desde
+// GOS-232—, así que la atribución de lo viejo sale del dato en tres pasos y sin
+// adivinar: por su OPERACIÓN, si no por su DOCUMENTO, y si no por QUIEN LA
+// CREÓ, que pertenece a una empresa.
+//
+// VA AL FINAL, Y ES LA TERCERA VEZ QUE LO ESCRIBO: esto depende de que
+// `documents.organization_id` ya exista y esté atribuida, y esa migración
+// también vive acá abajo. Una migración que depende de otra corre después.
+//
+// Lo que no se pueda atribuir NO se esconde: se ve, se marca y se cuenta. Una
+// tarea que desaparece de la lista es una tarea que nadie hace.
+try {
+  db.exec("ALTER TABLE tasks ADD COLUMN organization_id INTEGER REFERENCES organizations(id)");
+} catch (e) {
+  if (!/duplicate column/i.test(e.message)) {
+    console.error(`[DB] GOS-234 · no se pudo agregar la columna de empresa a ` +
+                  `tasks: ${e.message}`);
+  }
+}
+try {
+  const porOperacion = db.prepare(`UPDATE tasks SET organization_id = (
+      SELECT o.organization_id FROM operations o WHERE o.id = tasks.operation_id)
+    WHERE organization_id IS NULL AND operation_id IS NOT NULL
+      AND (SELECT o.organization_id FROM operations o
+            WHERE o.id = tasks.operation_id) IS NOT NULL`).run().changes;
+
+  const porDocumento = db.prepare(`UPDATE tasks SET organization_id = (
+      SELECT d.organization_id FROM documents d WHERE d.id = tasks.doc_id)
+    WHERE organization_id IS NULL AND doc_id IS NOT NULL
+      AND (SELECT d.organization_id FROM documents d
+            WHERE d.id = tasks.doc_id) IS NOT NULL`).run().changes;
+
+  const porCreador = db.prepare(`UPDATE tasks SET organization_id = (
+      SELECT u.organization_id FROM users u WHERE u.id = tasks.created_by)
+    WHERE organization_id IS NULL AND created_by IS NOT NULL
+      AND (SELECT u.organization_id FROM users u
+            WHERE u.id = tasks.created_by) IS NOT NULL`).run().changes;
+
+  const sinAtribuir = db.prepare(
+    "SELECT COUNT(*) AS c FROM tasks WHERE organization_id IS NULL").get().c;
+
+  if (porOperacion || porDocumento || porCreador) {
+    console.log(`[DB] GOS-234 · tareas atribuidas: ${porOperacion} por su ` +
+      `operación, ${porDocumento} por su documento, ${porCreador} por su creador.`);
+  }
+  if (sinAtribuir > 0) {
+    console.warn(`[DB] GOS-234 · quedan ${sinAtribuir} tarea(s) SIN empresa. NO ` +
+      `se esconden —una tarea que desaparece es una tarea que nadie hace— y ` +
+      `aparecen marcadas en la lista.`);
+  }
+} catch (e) {
+  console.error(`[DB] GOS-234 · no se pudo atribuir tareas: ${e.message}`);
+}
+
+// ─── GOS-236 · LA EMPRESA DE LA COTIZACIÓN ──────────────────────────────────
+//
+// Tercer caso idéntico —documentos, tareas, cotizaciones—: `commercial_quotes`
+// no tenía columna de empresa, así que no había con qué filtrar.
+//
+// Y es lo más sensible que quedaba: costo base, flete, seguro, costo operativo,
+// margen objetivo, precio por unidad y PRECIO MÍNIMO AUTORIZADO. Con el mínimo
+// autorizado de otra empresa en la mano, cualquiera le gana una licitación por
+// un peso.
+//
+// Atribución de lo viejo en dos pasos, del dato y sin adivinar: por su
+// DOCUMENTO si está vinculada —el documento ya tiene empresa desde GOS-232— y
+// si no, por QUIEN LA CREÓ.
+//
+// Va al final, después de la atribución de documentos, de la que depende.
+try {
+  db.exec("ALTER TABLE commercial_quotes ADD COLUMN organization_id INTEGER REFERENCES organizations(id)");
+} catch (e) {
+  if (!/duplicate column/i.test(e.message)) {
+    console.error(`[DB] GOS-236 · no se pudo agregar la columna de empresa a ` +
+                  `commercial_quotes: ${e.message}`);
+  }
+}
+try {
+  const porDocumento = db.prepare(`UPDATE commercial_quotes SET organization_id = (
+      SELECT d.organization_id FROM documents d WHERE d.id = commercial_quotes.doc_id)
+    WHERE organization_id IS NULL AND doc_id IS NOT NULL
+      AND (SELECT d.organization_id FROM documents d
+            WHERE d.id = commercial_quotes.doc_id) IS NOT NULL`).run().changes;
+
+  const porCreador = db.prepare(`UPDATE commercial_quotes SET organization_id = (
+      SELECT u.organization_id FROM users u WHERE u.id = commercial_quotes.created_by)
+    WHERE organization_id IS NULL AND created_by IS NOT NULL
+      AND (SELECT u.organization_id FROM users u
+            WHERE u.id = commercial_quotes.created_by) IS NOT NULL`).run().changes;
+
+  const sinAtribuir = db.prepare(
+    "SELECT COUNT(*) AS c FROM commercial_quotes WHERE organization_id IS NULL").get().c;
+
+  if (porDocumento || porCreador) {
+    console.log(`[DB] GOS-236 · cotizaciones atribuidas: ${porDocumento} por su ` +
+                `documento, ${porCreador} por su creador.`);
+  }
+  if (sinAtribuir > 0) {
+    console.warn(`[DB] GOS-236 · quedan ${sinAtribuir} cotización(es) SIN empresa. ` +
+      `NO se esconden y aparecen marcadas en la lista.`);
+  }
+} catch (e) {
+  console.error(`[DB] GOS-236 · no se pudo atribuir cotizaciones: ${e.message}`);
+}
+
+// ─── GOS-246 · El buque ganadero entra al catálogo de tipos (respuesta P31) ──
+//
+// VA AL FINAL DEL ARCHIVO, y no es un detalle de orden: reconstruye la tabla
+// `vessels`, así que tiene que correr cuando la tabla y sus cuatro hijas ya
+// existen. La misma lección que este archivo me ha cobrado tres veces —una
+// migración que depende de otra puesta arriba corre contra una tabla vacía o
+// inexistente, y `safeAlter` se traga el fallo sin decir nada—.
+try {
+  require("./schema/tiposDeBuque").agregarTiposDeBuque(db, (m) => console.log(`[DB] ${m}`));
+} catch (e) {
+  console.error(`[DB] GOS-246 · no se pudo agregar el tipo de buque ganadero: ${e.message}`);
+}
+
+// ─── GOS-252 · LA EMPRESA DEL CÁLCULO DE CARGA ───────────────────────────────
+//
+// `cargo_calculations` no tenía columna de empresa, y el registro de
+// `logistics_ops` en la detectora de fugas lo destapó: diez consultas sin
+// filtro en un módulo entero.
+//
+// LO QUE GUARDA, PARA QUE SE ENTIENDA QUÉ ESTABA ABIERTO: las piezas de la
+// carga con sus dimensiones y pesos, y el PLAN DE ESTIBA que sale de ellas
+// —cuántas caben en el contenedor y cómo se reparten—. Más el vínculo con la
+// operación logística y con el fletamento.
+//
+// POR QUÉ COLUMNA PROPIA Y NO DERIVARLA DEL PADRE: `logistics_op_id` es
+// OPCIONAL, porque se calcula ANTES de que exista la operación —es el cálculo
+// con el que se cotiza—. Derivar por un padre que puede no estar dejaría sin
+// empresa justamente los cálculos de la etapa comercial.
+//
+// VA AL FINAL DEL ARCHIVO, como las demás que dependen de otras tablas: la
+// atribución lee `logistics_ops`, `charter_fixtures` y `users`.
+try {
+  const cols = db.prepare("PRAGMA table_info(cargo_calculations)").all().map(c => c.name);
+  if (!cols.includes("organization_id")) {
+    db.exec("ALTER TABLE cargo_calculations ADD COLUMN organization_id INTEGER REFERENCES organizations(id)");
+  }
+
+  // Tres pasos, del vínculo más fuerte al más débil. El mismo orden que usaron
+  // los documentos y las tareas: primero el padre que la define, después el
+  // otro padre, y de último quien la creó.
+  const porOperacion = db.prepare(`UPDATE cargo_calculations SET organization_id = (
+      SELECT o.organization_id FROM logistics_ops o WHERE o.id = cargo_calculations.logistics_op_id)
+    WHERE organization_id IS NULL AND logistics_op_id IS NOT NULL
+      AND (SELECT o.organization_id FROM logistics_ops o
+            WHERE o.id = cargo_calculations.logistics_op_id) IS NOT NULL`).run().changes;
+
+  const porFletamento = db.prepare(`UPDATE cargo_calculations SET organization_id = (
+      SELECT cf.organization_id FROM charter_fixtures cf WHERE cf.id = cargo_calculations.charter_fixture_id)
+    WHERE organization_id IS NULL AND charter_fixture_id IS NOT NULL
+      AND (SELECT cf.organization_id FROM charter_fixtures cf
+            WHERE cf.id = cargo_calculations.charter_fixture_id) IS NOT NULL`).run().changes;
+
+  const porCreador = db.prepare(`UPDATE cargo_calculations SET organization_id = (
+      SELECT u.organization_id FROM users u WHERE u.id = cargo_calculations.created_by)
+    WHERE organization_id IS NULL AND created_by IS NOT NULL
+      AND (SELECT u.organization_id FROM users u
+            WHERE u.id = cargo_calculations.created_by) IS NOT NULL`).run().changes;
+
+  const sinAtribuir = db.prepare(
+    "SELECT COUNT(*) AS c FROM cargo_calculations WHERE organization_id IS NULL").get().c;
+
+  if (porOperacion || porFletamento || porCreador) {
+    console.log(`[DB] GOS-252 · cálculos de carga atribuidos: ${porOperacion} por su ` +
+                `operación, ${porFletamento} por su fletamento, ${porCreador} por su creador.`);
+  }
+  if (sinAtribuir > 0) {
+    // NO se esconden: la lista los muestra marcados. Una fila que desaparece
+    // de la lista es trabajo que nadie va a terminar.
+    console.warn(`[DB] GOS-252 · quedan ${sinAtribuir} cálculo(s) de carga SIN empresa. ` +
+      `Aparecen marcados en la lista, no escondidos.`);
+  }
+} catch (e) {
+  console.error(`[DB] GOS-252 · no se pudo atribuir cálculos de carga: ${e.message}`);
 }

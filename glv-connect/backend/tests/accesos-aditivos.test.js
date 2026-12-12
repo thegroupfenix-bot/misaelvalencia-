@@ -22,6 +22,7 @@ process.env.JWT_SECRET = "test-aditivo";
 
 const db = require("../db/database");
 const pa = require("../services/permissionAccess");
+const fecha = require("../utils/fechaLocal");
 
 const ORG = db.prepare("SELECT id FROM organizations WHERE code='GLV'").get().id;
 
@@ -35,9 +36,13 @@ function mk(username, role, positionId = null) {
 const fnId = (code) => db.prepare("SELECT id FROM functions WHERE code=?").get(code).id;
 
 function conceder(userId, code, granted = 1) {
-  db.prepare(`INSERT INTO user_functions (user_id, function_id, granted) VALUES (?,?,?)
+  // GOS-45 · `valid_from` se escribe acá, como lo hace la ruta real. Antes se
+  // omitía y gobernaba el `DEFAULT (datetime('now'))` de la tabla, que es UTC:
+  // por eso este archivo se ponía rojo todos los días a las 19:00 de Bogotá.
+  db.prepare(`INSERT INTO user_functions (user_id, function_id, granted, valid_from)
+    VALUES (?,?,?,?)
     ON CONFLICT(user_id, function_id) DO UPDATE SET granted = excluded.granted`)
-    .run(userId, fnId(code), granted);
+    .run(userId, fnId(code), granted, fecha.hoy());
 }
 
 // ─── 1. BASE: el rol da los módulos iniciales del área ──────────────────────
@@ -168,8 +173,9 @@ test("una función vencida deja de sumar pero no quita la base", () => {
   const u = mk("ad_vence", "AGENTE");
   const base = [...pa.resolveUserPermissions(u)].sort();
 
-  db.prepare(`INSERT INTO user_functions (user_id, function_id, granted, valid_until)
-    VALUES (?,?,1,'2020-01-01')`).run(u.id, fnId("OPERACION_CIERRE"));
+  db.prepare(`INSERT INTO user_functions
+    (user_id, function_id, granted, valid_from, valid_until)
+    VALUES (?,?,1,'2019-01-01','2020-01-01')`).run(u.id, fnId("OPERACION_CIERRE"));
 
   assert.deepEqual([...pa.resolveUserPermissions(u)].sort(), base,
     "una función vencida no suma");

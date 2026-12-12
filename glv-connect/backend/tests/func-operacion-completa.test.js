@@ -20,6 +20,7 @@ process.env.NODE_ENV = "test";
 
 const H = require("./helpers/func-harness");
 const db = H.db;
+const { sembrarResolucion } = require("./helpers/resolucion");
 
 let srv, call;
 before(async () => {
@@ -155,20 +156,35 @@ describe("importación de fertilizante de punta a punta", () => {
     // La resolución se siembra a mano a propósito: NO hay ningún endpoint que
     // cree una resolución de la DIAN, así que en un despliegue nuevo no se
     // puede numerar ninguna factura desde la aplicación (defecto 3).
-    const hoy = new Date().toISOString().slice(0, 10);
-    const dentroDeUnAnio = new Date(Date.now() + 300 * 86400000).toISOString().slice(0, 10);
-    db.prepare(`INSERT OR IGNORE INTO fe_resolutions
-      (resolution_no, doc_type, prefix, number_from, number_to, current_number,
-       valid_from, valid_until, active)
-      VALUES ('18764000001','FACTURA_VENTA','FE', 1, 5000, 0, ?, ?, 1)`)
-      .run("2020-01-01", dentroDeUnAnio);
+    // ─── GOS-105 · «HOY» ES EL DÍA DE LA OPERACIÓN, NO EL DEL SERVIDOR ─────
+    //
+    // Esta prueba calculaba `hoy` con `new Date().toISOString()`, que es UTC. El
+    // servidor corre en UTC y la operación está en UTC−5, así que entre las
+    // 19:00 y la medianoche de Bogotá el UTC ya es el día siguiente: la factura
+    // salía con fecha de MAÑANA y, desde que el margen de adelanto es cero
+    // (GOS-93, respuesta 17 del dueño), se rechaza con razón.
+    //
+    // La prueba falló a las 00:02 UTC, que son las 19:02 de Bogotá. No lo rompió
+    // mi cambio: lo destapó. Es el MISMO defecto que GOS-45 cerró en el código
+    // —el reloj del servidor contra el día de la operación— y estaba vivo dentro
+    // de una prueba, lista para fallar cinco horas de cada día.
+    const fl = require("../utils/fechaLocal");
+    const hoy = fl.hoy();
+    const dentroDeUnAnio = fl.diaLocalDe(
+      new Date(Date.parse(`${hoy}T12:00:00Z`) + 300 * 86400000).toISOString());
+    // GOS-133 · Con empresa titular, como en producción. Este archivo usaba
+    // `INSERT OR IGNORE`, que es la razón por la que mi primer barrido no lo
+    // encontró: busqué «INSERT INTO» y acá dice «INSERT OR IGNORE INTO». Lo
+    // encontró la detectora nueva, que es para lo que está.
+    sembrarResolucion(db, { prefijo: "FE", desde: 1, hasta: 5000,
+      vigenteDesde: "2020-01-01", vigenteHasta: dentroDeUnAnio });
     const res = db.prepare("SELECT id FROM fe_resolutions WHERE active = 1 LIMIT 1").get();
     assert.ok(res, "la resolución de facturación debe existir para numerar");
     assert.ok(hoy);
     const r = await call("POST", "/einvoicing", { token: U.contador.token, body: {
       docType: "FACTURA_VENTA", resolutionId: res.id,
       clientName: "Agroinsumos del Caribe SAS", clientNit: "900123456",
-      issueDate: new Date().toISOString().slice(0, 10), currency: "COP",
+      issueDate: hoy, currency: "COP",
       lines: [{ description: "Urea granulada", quantity: 32.9, uom: "TM",
                 unit_price: costeo.sale_price_cop_t, tax_rate: 0 }],
     }});

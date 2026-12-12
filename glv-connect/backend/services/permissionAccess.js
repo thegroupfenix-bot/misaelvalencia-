@@ -19,17 +19,109 @@ const db = require("../db/database");
 const { ROLE_LEVEL } = require("../middleware/rbac");
 const { resolveUserModules } = require("./moduleAccess");
 
-const VIGENTE = `(valid_from IS NULL OR valid_from <= datetime('now'))
-             AND (valid_until IS NULL OR valid_until >= datetime('now'))`;
+// ─── GOS-32 · El último día de la vigencia se perdía ────────────────────────
+//
+// EL DEFECTO
+//
+// Esto comparaba `valid_until >= datetime('now')`. El campo llega como
+// `'2026-12-07'` —el input es `type="date"`— y `datetime('now')` devuelve
+// `'2026-12-07 14:03:36'`. Son dos textos, y la cadena corta es prefijo de la
+// larga, por tanto MENOR. Resultado: falso.
+//
+// Medido: una concesión con `valid_until` = hoy daba `false`; con mañana,
+// `true`. Y `routes/access.js` EXIGE `valid_until` en toda concesión, así que
+// toda excepción duraba un día menos de lo que decía.
+//
+// La dirección de riesgo es la revocación temporal: dejaba de aplicarse a la
+// medianoche del día anterior y el permiso volvía antes de lo previsto.
+//
+// LA CORRECCIÓN, Y POR QUÉ ASÍ
+//
+// Se compara DÍA contra DÍA, no día contra instante, que es lo que el campo
+// significa: "vence el 7 de diciembre" quiere decir que el 7 todavía vale.
+//
+// Y el día de hoy se calcula en la zona de la OPERACIÓN y no con el `now` de
+// SQLite, que es UTC: con UTC, un permiso que vence hoy se apagaría a las
+// 19:00 de Bogotá, cinco horas antes, y eso es el mismo defecto de la
+// resolución DIAN con otra cara.
+//
+// La fecha se interpola en el SQL en lugar de ir como parámetro porque este
+// fragmento se incrusta en siete consultas que ya tienen sus propios
+// parámetros, y agregarlo cambiaría el orden de los argumentos en todas. Es
+// seguro porque el valor lo produce `Intl` y NO viene de nadie de afuera, y
+// se comprueba el formato antes de usarlo: si algún día dejara de ser una
+// fecha, falla acá y no con una consulta rara.
+const fecha = require("../utils/fechaLocal");
 
+// GOS-45 · El fragmento se mudó a `fechaLocal.vigenteSql`, que es el único del
+// sistema. Estaba escrito a mano acá y en seis sitios más, y los dos defectos
+// que esta función cerró —la fecha contra el instante y el reloj de UTC—
+// seguían vivos en los otros seis. El porqué de las dos ramas y el historial
+// completo están en `utils/fechaLocal.js`.
+const vigenteSql = () => fecha.vigenteSql();
+
+// Se conserva el nombre `VIGENTE` para no tocar las siete consultas, pero
+// ahora es una función: el día cambia mientras el proceso vive, y una
+// constante calculada al cargar el módulo habría dejado el servidor pensando
+// que sigue siendo el día en que arrancó. Un servidor que no se reinicia en
+// una semana habría vencido los permisos con una semana de atraso.
+const VIGENTE = { toString: vigenteSql };
+
+// GOS-69 · LA COLUMNA `resource` POR FIN SE USA
+//
+// `permissions` tiene tres columnas —`module_code`, `resource`, `action`— y
+// `resource` valía '*' en las 245 filas, sin excepción. Estaba puesta y nadie
+// la leía: esta consulta armaba `modulo.accion` y la descartaba.
+//
+// El efecto era que dos permisos del mismo verbo sobre recursos distintos
+// colapsaban en la misma cadena, así que no se podían distinguir. De ahí que
+// cinco guardas de `clients` —archivar, vincular empresas, agregar tipos de
+// documento del catálogo, borrar— se quedaran en el eje de nivel: migrarlas al
+// eje de funciones habría concedido de más, porque `clients.CREAR` es uno solo.
+//
+// Ahora la clave lleva el recurso cuando el recurso NO es '*':
+//
+//   resource = '*'          ->  "clients.CREAR"           (como siempre)
+//   resource = 'catalogo'   ->  "clients.CREAR.catalogo"
+//
+// Las 245 filas actuales son todas '*', así que esto no cambia ni una sola
+// clave de las que hay hoy. Es aditivo por construcción.
 function permsOfFunctions(functionIds) {
   if (!functionIds.length) return [];
   const marks = functionIds.map(() => "?").join(",");
   return db.prepare(`
-    SELECT DISTINCT p.module_code || '.' || p.action AS perm
+    SELECT DISTINCT p.module_code || '.' || p.action
+             || CASE WHEN p.resource IS NULL OR p.resource = '*'
+                     THEN '' ELSE '.' || p.resource END AS perm
     FROM function_permissions fp
     JOIN permissions p ON p.id = fp.permission_id
     WHERE fp.function_id IN (${marks})`).all(...functionIds).map(r => r.perm);
+}
+
+// La clave de un permiso, en un solo lugar.
+//
+// Estaba escrita a mano en dos sitios —`userCan` y `canByEither`— con la misma
+// interpolación. Dos copias de la forma de una clave es cómo se desincronizan:
+// este repositorio ya pagó eso con siete copias de otra condición.
+function clave(moduleCode, action, resource = null) {
+  const base = `${moduleCode}.${String(action).toUpperCase()}`;
+  // POR QUÉ UN PERMISO '*' NO SATISFACE UNA PUERTA POR RECURSO
+  //
+  // Sería lo cómodo y es justo la escalada que esto viene a evitar. Si
+  // `clients.CREAR` con recurso '*' abriera la puerta del catálogo de tipos de
+  // documento —hoy nivel 90—, entonces cualquiera que ya tenga `clients.CREAR`
+  // ganaría esa puerta el día que se migre, sin que nadie se lo concediera.
+  //
+  // Un permiso concedido ANTES de que los recursos existieran no puede
+  // presumirse otorgado sobre un recurso que nadie había declarado. Así que la
+  // coincidencia es exacta: una puerta por recurso pide ese recurso.
+  //
+  // La consecuencia práctica, y es la que hace esto seguro: hoy nadie tiene
+  // ninguna clave con recurso, así que una puerta por recurso decide por el
+  // NIVEL exactamente como decidía antes. Nada cambia para nadie hasta que
+  // alguien conceda, a propósito, un permiso sobre ese recurso.
+  if (!resource || resource === "*") return base;
+  return `${base}.${resource}`;
 }
 
 // Si nadie ha configurado funciones todavía, se derivan del nivel del rol.
@@ -84,8 +176,26 @@ function systemHasFunctionConfig() {
 function resolveUserPermissions(user) {
   if (!user?.id) return new Set();
   if (user.role === "SUPER_ADMIN") {
-    return new Set(db.prepare(
-      "SELECT module_code || '.' || action AS perm FROM permissions").all().map(r => r.perm));
+    // GOS-69 · La MISMA forma de clave que `permsOfFunctions`.
+    //
+    // Mi primera versión dejó esta rama armando `modulo.accion`, así que el
+    // conjunto del super usuario colapsaba las cinco filas por recurso en dos
+    // claves: tenía 247 permisos donde la tabla tiene 250.
+    //
+    // En la práctica no le quitaba acceso —`userCan` y `canByEither` conceden
+    // de entrada a SUPER_ADMIN antes de mirar el conjunto— pero el conjunto es
+    // lo que la pantalla de accesos muestra y lo que una prueba cuenta. Lo cazó
+    // `tests/accesos-aditivos.test.js`, que afirma que el super usuario tiene
+    // tantos permisos como filas hay.
+    //
+    // Dos formas de clave en el mismo sistema es cómo se desincronizan: la
+    // forma vive en `clave()` y acá se reproduce en SQL porque esta rama lee la
+    // tabla entera de un golpe.
+    return new Set(db.prepare(`
+      SELECT module_code || '.' || action
+             || CASE WHEN resource IS NULL OR resource = '*'
+                     THEN '' ELSE '.' || resource END AS perm
+        FROM permissions`).all().map(r => r.perm));
   }
 
   // 1. BASE
@@ -138,9 +248,9 @@ function resolveUserPermissions(user) {
   return perms;
 }
 
-function userCan(user, moduleCode, action) {
+function userCan(user, moduleCode, action, resource = null) {
   if (user?.role === "SUPER_ADMIN") return true;
-  return resolveUserPermissions(user).has(`${moduleCode}.${String(action).toUpperCase()}`);
+  return resolveUserPermissions(user).has(clave(moduleCode, action, resource));
 }
 
 // Middleware: exige un permiso concreto. Úsalo en rutas nuevas.
@@ -206,7 +316,12 @@ function grantedFunctionPermissions(user) {
 // en aduanas, aprobar un requisito exige más que editarlo, y eso no se sabe
 // hasta leer `body.status`. Esos casos quedaban fuera del eje de funciones
 // solo por estar escritos en otro sitio.
-function canByEither(user, moduleCode, action, legacy) {
+// GOS-69 · `resource` opcional, y el registro de medición lo dice.
+//
+// Una puerta por recurso decide por el nivel exactamente como antes hasta que
+// alguien conceda un permiso sobre ese recurso: hoy nadie tiene ninguno. Ver
+// `clave()` para por qué un permiso '*' no la satisface.
+function canByEither(user, moduleCode, action, legacy, resource = null) {
   const porRoles = Array.isArray(legacy) || legacy instanceof Set;
   const roles = porRoles ? new Set(legacy) : null;
   const regla = porRoles ? `roles:${[...roles].sort().join(",")}` : `nivel>=${legacy}`;
@@ -228,28 +343,42 @@ function canByEither(user, moduleCode, action, legacy) {
   // Así que el eje de funciones cuenta aquí solo con lo CONCEDIDO
   // EXPLÍCITAMENTE: funciones del cargo y del usuario, menos las revocadas.
   const porFuncion = !!user && (user.role === "SUPER_ADMIN" ||
-    grantedFunctionPermissions(user).has(`${moduleCode}.${String(action).toUpperCase()}`));
+    grantedFunctionPermissions(user).has(clave(moduleCode, action, resource)));
   const porLegado = porRoles ? roles.has(rol) : (ROLE_LEVEL[rol] || 0) >= Number(legacy);
 
-  registrarEje(moduleCode, action, regla, rol,
+  // El verbo que se registra lleva el recurso: medir «clients.CREAR» cuando la
+  // puerta era «clients.CREAR sobre catalogo» juntaría dos puertas distintas en
+  // una sola fila de medición, que es como se pierde de vista cuál decidió qué.
+  registrarEje(moduleCode, resource && resource !== "*"
+    ? `${action}@${resource}` : action, regla, rol,
     porFuncion && porLegado ? "AMBOS"
     : porFuncion            ? "SOLO_FUNCION"
     : porLegado             ? "SOLO_LEGADO"
     :                         "NINGUNO");
 
-  return { ok: porFuncion || porLegado, porFuncion, porLegado, regla };
+  return { ok: porFuncion || porLegado, porFuncion, porLegado, regla,
+           resource: resource || null };
 }
 
-function requirePermOrLevel(moduleCode, action, legacy) {
+// `opciones.resource` acota la puerta a un recurso del módulo. Sin él, la
+// puerta es la de siempre: este parámetro es aditivo y ningún llamador actual
+// cambia de conducta.
+function requirePermOrLevel(moduleCode, action, legacy, opciones = {}) {
+  const { resource = null } = opciones;
   return (req, res, next) => {
     if (!req.user) return res.status(401).json({ error: "No autenticado" });
-    const r = canByEither(req.user, moduleCode, action, legacy);
+    const r = canByEither(req.user, moduleCode, action, legacy, resource);
     if (r.ok) return next();
 
     // El mensaje nombra las dos puertas: quien lo lea en un registro tiene
     // que poder decidir si falta la función o falta el nivel, sin adivinar.
+    // El mensaje nombra el RECURSO cuando la puerta lo tiene. Sin eso, a quien
+    // le falte `clients.CREAR sobre catalogo` el sistema le diría «falta
+    // clients.CREAR» —que puede tener— y se quedaría buscando qué le falta.
     return res.status(403).json({
-      error: `Permiso requerido: ${moduleCode}.${action} (o ${r.regla})`,
+      error: `Permiso requerido: ${moduleCode}.${action}` +
+             `${resource && resource !== "*" ? ` sobre ${resource}` : ""}` +
+             ` (o ${r.regla})`,
     });
   };
 }
@@ -313,6 +442,10 @@ function listFunctions({ includeInactive = false } = {}) {
 }
 
 module.exports = {
+  // GOS-69 · Expuesta para que una prueba pueda afirmar la FORMA de la clave:
+  // es la pieza de la que depende que un permiso '*' no abra una puerta por
+  // recurso, y una prueba de conducta sola no la fijaría.
+  clave,
   resolveUserPermissions, userCan, requirePerm, listFunctions,
   fallbackPermissions, systemHasFunctionConfig,
   requirePermOrLevel, canByEither, grantedFunctionPermissions, permissionAxisReport,

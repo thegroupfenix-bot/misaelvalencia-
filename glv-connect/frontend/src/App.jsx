@@ -1,23 +1,34 @@
-import { useState, useEffect, useRef, createContext, useContext } from "react";
+import { useState, useEffect, useRef, createContext, useContext, Fragment } from "react";
 import { Routes, Route, Navigate, useNavigate, useLocation } from "react-router-dom";
-import { api } from "./api.js";
+import { api, descargarArchivo } from "./api.js";
 import { applySeo } from "./utils/seo.js";
 import { downloadPDF } from "./components/GlvPDF.jsx";
 import { bindMediaForDocument } from "./services/mediaAutoBinding.js";
 import { ProfileModal } from "./components/ProfileModal.jsx";
+import ContabilidadPanel from "./components/Contabilidad.jsx";
 import { PaymentSelector } from "./components/PaymentSelector.jsx";
 import { ChangePasswordModal } from "./components/ChangePasswordModal.jsx";
 import { AdminUsers } from "./components/AdminUsers.jsx";
 import { AccessControlPanel } from "./components/AccessControlPanel.jsx";
 import { SecurityPanel } from "./components/SecurityPanel.jsx";
+// GOS-144 · La pantalla de respaldos. El módulo tenía cinco endpoints y ninguna
+// pantalla: un respaldo que solo se comprueba con `curl` es uno que nadie
+// comprueba, y hoy es la única red porque la base es efímera.
+import { Respaldos } from "./components/Respaldos.jsx";
 import { PortOpsPanel } from "./components/PortOpsPanel.jsx";
 import {
   OperationSpinePanel, MeatExportPanel, EinvoicingPanel, ControlTowerPanel,
   DocSupportPanel, ManagementPanel, AgroPanel, LivestockPanel,
   TariffsPanel, SstPanel, AuthorityPanel,
 } from "./components/ModulePanels.jsx";
-import { ModuloSinPanel } from "./components/ui/Panel.jsx";
+import { ModuloSinPanel, SinAcceso } from "./components/ui/Panel.jsx";
 import { ClientReportsPanel } from "./components/ClientReportsPanel.jsx";
+import { FirmasPanel } from "./components/Firmas.jsx";
+// GOS-102 · Nómina y costo de personal.
+import { Nomina } from "./components/Nomina.jsx";
+import { PurchaseSupportPanel } from "./components/PurchaseSupportPanel.jsx";
+import { CashDocumentsPanel } from "./components/CashDocumentsPanel.jsx";
+import { WithholdingsPanel } from "./components/WithholdingsPanel.jsx";
 import { CommercialEngine } from "./components/CommercialEngine.jsx";
 import { PriceCenterView, PriceCenterModal } from "./components/PriceCenterView.jsx";
 import MediaCenter from "./components/MediaCenter.jsx";
@@ -35,6 +46,7 @@ import CustomsDesk from "./components/CustomsDesk.jsx";
 import { GosLeadsPanel } from "./components/GosLeadsPanel.jsx";
 import { QuoteLeadsPanel } from "./components/QuoteLeadsPanel.jsx";
 import ClientPortal from "./components/ClientPortal.jsx";
+import CambiosDeNombre from "./components/CambiosDeNombre.jsx";
 import { DRIVE_IMAGES, driveUrl } from "./config/driveImages.js";
 import { validateDocForm } from "./utils/validateDoc.js";
 import { loadAuditState } from "./utils/auditResponse.js";
@@ -50,9 +62,10 @@ import { LANGUAGES, t } from "./i18n.js";
 // nada: el módulo mostrará "en construcción" aunque su panel exista, lo que es
 // visible de inmediato y fácil de corregir.
 const VISTAS_CON_PANEL = new Set([
-  "authority", "admin-access", "admin-images", "admin-security", "admin-users", "agro",
+  "accounting", "authority", "admin-access", "admin-backups", "admin-images", "admin-security", "admin-users", "agro",
   "audit", "cargo-intelligence", "client-reports", "clients", "commercial",
-  "control-tower", "customs", "dashboard", "doc-support", "einvoicing",
+  "control-tower", "customs", "dashboard", "doc-support", "einvoicing", "firmas",
+  "purchase-support", "cash-documents", "withholdings", "payroll",
   "fco", "finance", "gos-leads", "livestock", "management", "meat-export",
   "media-center", "new-fco", "new-sco", "new-spa", "operations",
   "operations-logistics", "operations-spine", "port-ops", "price-center",
@@ -290,16 +303,34 @@ function Portal() {
         {view === "dashboard"    && <Dashboard user={user} setView={safeSetView} setModal={setModal} />}
         {view === "sco"          && <DocList type="SCO" user={user} setModal={setModal} setView={safeSetView} showNotif={showNotif} />}
         {view === "fco"          && <DocList type="FCO" user={user} setModal={setModal} setView={safeSetView} showNotif={showNotif} />}
-        {view === "spa"          && isDirector && <DocList type="SPA" user={user} setModal={setModal} setView={safeSetView} showNotif={showNotif} />}
+        {view === "spa" && (isDirector
+          ? <DocList type="SPA" user={user} setModal={setModal} setView={safeSetView} showNotif={showNotif} />
+          : <SinAcceso code="spa" rol={user?.role}
+                        pide="un rol de dirección (director, directivo, CFO, director comercial o administrador)" />)}
         {view === "operations"         && <OperationsView user={user} setView={safeSetView} showNotif={showNotif} />}
         {view?.startsWith?.("op-detail:") && <OperationDetail opId={view.split(":")[1]} user={user} setView={safeSetView} showNotif={showNotif} />}
         {view === "clients"      && <ClientsView user={user} showNotif={showNotif} setView={safeSetView} />}
         {view?.startsWith?.("client-detail:") && <ClientDetailPage clientId={Number(view.split(":")[1])} user={user} setView={safeSetView} showNotif={showNotif} />}
-        {view === "gos-leads"    && GOS_ROLES.has(user?.role) && <GosLeadsPanel user={user} showNotif={showNotif} />}
-        {view === "quote-leads"  && GOS_ROLES.has(user?.role) && <QuoteLeadsPanel user={user} showNotif={showNotif} />}
-        {view === "finance"      && hasFinanceAccess && <FinanceView showNotif={showNotif} />}
-        {view === "procurement"  && hasSupplyAccess && <ProcurementInventory user={user} showNotif={showNotif} />}
-        {view === "customs"      && hasSupplyAccess && <CustomsDesk showNotif={showNotif} />}
+        {view === "gos-leads" && (GOS_ROLES.has(user?.role)
+          ? <GosLeadsPanel user={user} showNotif={showNotif} />
+          : <SinAcceso code="gos-leads" rol={user?.role}
+                        pide="un rol de dirección o de cumplimiento" />)}
+        {view === "quote-leads" && (GOS_ROLES.has(user?.role)
+          ? <QuoteLeadsPanel user={user} showNotif={showNotif} />
+          : <SinAcceso code="quote-leads" rol={user?.role}
+                        pide="un rol de dirección o de cumplimiento" />)}
+        {view === "finance" && (hasFinanceAccess
+          ? <FinanceView showNotif={showNotif} />
+          : <SinAcceso code="finance" rol={user?.role}
+                        pide="un rol de dirección, contabilidad o tesorería" />)}
+        {view === "procurement" && (hasSupplyAccess
+          ? <ProcurementInventory user={user} showNotif={showNotif} />
+          : <SinAcceso code="procurement" rol={user?.role}
+                        pide="un rol de dirección, logística, contabilidad, tesorería o cumplimiento" />)}
+        {view === "customs" && (hasSupplyAccess
+          ? <CustomsDesk showNotif={showNotif} />
+          : <SinAcceso code="customs" rol={user?.role}
+                        pide="un rol de dirección, logística, contabilidad, tesorería o cumplimiento" />)}
         {view === "price-center"  && <PriceCenterView user={user} />}
         {view === "media-center"  && <MediaCenter user={user} />}
         {view === "tasks"        && <TasksView user={user} showNotif={showNotif} />}
@@ -309,30 +340,63 @@ function Portal() {
         {view === "cargo-intelligence"  && <CargoIntelligence user={user} setView={safeSetView} showNotif={showNotif} />}
         {view === "visual-evidence"     && <VisualEvidence user={user} setView={safeSetView} showNotif={showNotif} />}
         {view?.startsWith?.("commercial-quote:") && <CommercialWorkspace user={user} setView={safeSetView} showNotif={showNotif} initialQuoteId={view.split(":")[1]} />}
-        {view === "audit"        && hasAuditAccess && <AuditLog />}
-        {view === "usuarios"     && isDirector && <UsersPanel />}
-        {view === "admin-users"  && isAdmin    && <AdminUsers showNotif={showNotif} />}
-        {view === "admin-access" && isAdmin    && <AccessControlPanel user={user} showNotif={showNotif} />}
-        {view === "admin-security" && isAdmin  && <SecurityPanel user={user} showNotif={showNotif} />}
+        {view === "audit" && (hasAuditAccess
+          ? <AuditLog />
+          : <SinAcceso code="audit" rol={user?.role}
+                        pide="un rol de dirección, auditoría o cumplimiento" />)}
+        {view === "usuarios" && (isDirector
+          ? <UsersPanel />
+          : <SinAcceso code="usuarios" rol={user?.role}
+                        pide="un rol de dirección" />)}
+        {view === "admin-users" && (isAdmin
+          ? <AdminUsers showNotif={showNotif} />
+          : <SinAcceso code="admin-users" rol={user?.role}
+                        pide="un rol de administración (administrador corporativo o superusuario)" />)}
+        {view === "admin-access" && (isAdmin
+          ? <AccessControlPanel user={user} showNotif={showNotif} />
+          : <SinAcceso code="admin-access" rol={user?.role}
+                        pide="un rol de administración" />)}
+        {view === "admin-security" && (isAdmin
+          ? <SecurityPanel user={user} showNotif={showNotif} />
+          : <SinAcceso code="admin-security" rol={user?.role}
+                        pide="un rol de administración" />)}
         {view === "port-ops"               && <PortOpsPanel user={user} showNotif={showNotif} />}
         {view === "client-reports"         && <ClientReportsPanel user={user} showNotif={showNotif} />}
-        {view === "admin-images" && isAdmin    && <ImageAdmin showNotif={showNotif} />}
+        {view === "admin-backups" && (isAdmin
+          ? <Respaldos />
+          : <SinAcceso code="admin-backups" rol={user?.role}
+                        pide="un rol de administración" />)}
+        {view === "admin-images" && (isAdmin
+          ? <ImageAdmin showNotif={showNotif} />
+          : <SinAcceso code="admin-images" rol={user?.role}
+                        pide="un rol de administración" />)}
         {view === "new-sco"      && <NewDocForm key={newDocKey} type="SCO" user={user} setView={safeSetView} showNotif={showNotif} />}
         {view === "new-fco"      && <NewDocForm key={newDocKey} type="FCO" user={user} setView={safeSetView} showNotif={showNotif} />}
-        {view === "new-spa"      && isDirector && <NewDocForm key={newDocKey} type="SPA" user={user} setView={safeSetView} showNotif={showNotif} />}
+        {view === "new-spa" && (isDirector
+          ? <NewDocForm key={newDocKey} type="SPA" user={user} setView={safeSetView} showNotif={showNotif} />
+          : <SinAcceso code="new-spa" rol={user?.role}
+                        pide="un rol de dirección" />)}
 
         {/* Los diez módulos que tenían backend y no tenían pantalla. */}
         {view === "operations-spine" && <OperationSpinePanel />}
         {view === "meat-export"      && <MeatExportPanel />}
         {view === "einvoicing"       && <EinvoicingPanel />}
+        {view === "payroll"          && <Nomina />}
         {view === "control-tower"    && <ControlTowerPanel />}
         {view === "doc-support"      && <DocSupportPanel />}
-        {view === "management"       && <ManagementPanel />}
+        {view === "management"       && <ManagementPanel user={user} />}
         {view === "agro"             && <AgroPanel />}
         {view === "livestock"        && <LivestockPanel />}
         {view === "tariffs"          && <TariffsPanel />}
         {view === "sst"              && <SstPanel />}
         {view === "authority"        && <AuthorityPanel />}
+        {/* GOS-223 · P3 · El libro propio: el dueño contestó que no hay
+            programa contable y que quiere programa propio para el grupo. */}
+        {view === "accounting"       && <ContabilidadPanel />}
+        {view === "firmas"           && <FirmasPanel user={user} />}
+        {view === "purchase-support" && <PurchaseSupportPanel />}
+        {view === "cash-documents"   && <CashDocumentsPanel />}
+        {view === "withholdings"     && <WithholdingsPanel />}
 
         {/* Respaldo.
 
@@ -583,13 +647,29 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
       { id: "admin-users",  icon: "ti-user-cog", label: "Gestión Usuarios" },
       { id: "admin-access", icon: "ti-lock-cog", label: "Cargos y Accesos" },
       { id: "admin-security", icon: "ti-shield-lock", label: "Seguridad" },
+      { id: "admin-backups", icon: "ti-database-export", label: "Respaldos" },
       { id: "admin-images", icon: "ti-photo",    label: "Imágenes Drive" },
     ] : []),
   ];
 
-  const navItems = assigned?.length
-    ? assigned.map(m => ({ id: m.code, icon: m.icon || "ti-circle", label: m.name }))
-    : staticNavItems;
+  // GOS-38 · La bandeja de firmas va en los DOS casos, y no es un descuido.
+  //
+  // Cuando el cargo tiene módulos asignados, el menú son SOLO esos módulos. Si
+  // las firmas fueran un módulo más, el jefe en turno a quien le mandan a
+  // firmar un permiso de trabajo no vería la bandeja: justamente se le manda
+  // porque es el jefe, no porque administre SST. El camino que el dueño pidió
+  // —«enviarlo al coordinador o jefe en turno vía ERP interna»— no tendría
+  // dónde terminar.
+  //
+  // Es transversal por la misma razón que las notificaciones: le llega a
+  // cualquiera, así que tiene que estar visible para cualquiera. Lo que se
+  // puede firmar lo sigue decidiendo el permiso del módulo, en el servidor.
+  const navItems = [
+    ...(assigned?.length
+      ? assigned.map(m => ({ id: m.code, icon: m.icon || "ti-circle", label: m.name }))
+      : staticNavItems),
+    { id: "firmas", icon: "ti-signature", label: "Firmas" },
+  ];
 
   const ROLE_COLORS = {
     SUPER_ADMIN: "#dc2626", CORPORATE_ADMIN: "#7c3aed", CFO: "#0369a1",
@@ -1922,8 +2002,31 @@ function ClientDetailModal({ client, user, onClose, onSaved, onDeleted, showNoti
           </div>
           <div>
             <label style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>NIT / Tax ID</label>
-            <input value={form.tax_id} onChange={e => set("tax_id", e.target.value)} placeholder="Identificación fiscal" style={inputSt} />
+            {/* GOS-266 · ACÁ ESTABA PEGADO EL BLOQUE DE NIT DUPLICADO DE
+                `CreateClientModal`, SIN SU ESTADO.
+
+                Referenciaba `yaExiste`, `avisoNit`, `buscandoNit` y
+                `buscarPorNit`, que se declaran en ESE otro componente y no en
+                este. Un identificador no declarado lanza al renderizar, así
+                que este modal no se podía pintar: pantalla en blanco. Hoy no
+                se nota porque el componente no está montado en ninguna parte
+                —está declarado y nadie lo usa— pero era una trampa puesta para
+                quien lo conectara.
+
+                Y el bloque TAMPOCO CORRESPONDE acá. Este es el expediente de
+                un cliente que YA existe: buscar «¿este NIT ya está
+                registrado?» lo encontraría a él mismo y avisaría, en cada
+                apertura, que el cliente duplica al cliente.
+
+                Lo que sí protege el caso real —editar el NIT y ponerle el de
+                OTRO cliente— es el servidor, que lo rechaza nombrando el
+                expediente que ya lo tiene (respuesta C5 del dueño). */}
+            <input value={form.tax_id}
+              onChange={e => set("tax_id", e.target.value)}
+              placeholder="Identificación fiscal" style={inputSt} />
           </div>
+
+
           <div style={{ gridColumn: "1 / -1" }}>
             <label style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>Notas</label>
             <textarea value={form.notes} onChange={e => set("notes", e.target.value)} rows={3} placeholder="Notas adicionales..."
@@ -1952,6 +2055,13 @@ function ClientDetailModal({ client, user, onClose, onSaved, onDeleted, showNoti
 }
 
 // ─── Clients View ─────────────────────────────────────────────────────────────
+// Los roles que el servidor acepta en `/client-portal/admin/name-change-requests`.
+// Está escrito acá con el nombre de la ruta para que se pueda encontrar si
+// cambia: el servidor es el que decide, y esto solo evita mostrarle un 403 a
+// quien no le corresponde.
+const REVISAN_NOMBRES = new Set(["SUPER_ADMIN", "CORPORATE_ADMIN", "DIRECTOR",
+                                 "DIRECTIVO", "COMPLIANCE"]);
+
 function ClientsView({ user, showNotif, setView }) {
   const [clients, setClients]     = useState([]);
   const [loading, setLoading]     = useState(true);
@@ -2183,6 +2293,18 @@ function ClientsView({ user, showNotif, setView }) {
       )}
 
       {showCreate && <CreateClientModal onClose={() => setShowCreate(false)} onCreated={() => { showNotif("Contraparte registrada"); load(); }} />}
+
+      {/* GOS-185 · Las solicitudes de cambio de razón social. El cliente las
+          pide desde su portal y no había dónde responderle: se quedaban
+          pendientes para siempre. Solo la ve quien puede revisarlas —el
+          servidor responde 403 a los demás— así que el bloque se esconde por
+          rol para no mostrarle un error a quien no le corresponde. La lista de
+          roles es la del servidor, no una mía. */}
+      {REVISAN_NOMBRES.has(user?.role) && (
+        <div style={{ marginTop: 24 }}>
+          <CambiosDeNombre />
+        </div>
+      )}
     </div>
   );
 }
@@ -2191,6 +2313,39 @@ function CreateClientModal({ onClose, onCreated }) {
   const [form, setForm] = useState({ company: "", name: "", type: "CLIENT", country: "", representative: "", email: "", phone: "", tax_id: "", notes: "" });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  // GOS-63 · Defecto 51 de la auditoría: «el mismo NIT en dos clientes
+  // distintos». El comercial no encuentra al cliente buscando por NOMBRE
+  // —está escrito «S.A.S.» y él busca «SAS»— y lo crea de nuevo. Desde ahí hay
+  // dos expedientes, dos carteras y dos historiales del mismo contribuyente, y
+  // el KYC se hace sobre uno de los dos.
+  //
+  // La auditoría pidió esto literalmente: «en la pantalla, búsqueda por NIT
+  // antes de dejar crear». El servidor rechaza el duplicado de todos modos,
+  // pero rechazar al final del formulario es tarde: la persona ya escribió
+  // todo. Buscar al salir del campo del NIT le ahorra el trabajo y, sobre
+  // todo, le da lo que venía a buscar: el expediente que ya existe.
+  const [yaExiste, setYaExiste] = useState(null);
+  const [avisoNit, setAvisoNit] = useState("");
+  const [buscandoNit, setBuscandoNit] = useState(false);
+
+  const buscarPorNit = async () => {
+    const v = (form.tax_id || "").trim();
+    setYaExiste(null); setAvisoNit("");
+    if (v.length < 5) return;
+    setBuscandoNit(true);
+    try {
+      const r = await api.clientePorNit(v);
+      if (r.encontrado) setYaExiste(r.cliente);
+      // El aviso del dígito de verificación no bloquea: el sistema registra
+      // compradores del exterior, cuyo identificador no es un NIT.
+      if (r.aviso) setAvisoNit(r.aviso);
+    } catch {
+      // Si la consulta falla no se estorba el alta: el servidor rechaza el
+      // duplicado igual. Callar un error de red acá es mejor que impedir
+      // registrar a un cliente por no poder comprobar algo.
+    } finally { setBuscandoNit(false); }
+  };
 
   const set = (k, v) => setForm(p => ({ ...p, [k]: v }));
   const inputSt = { width: "100%", padding: "8px 11px", borderRadius: 7, border: "0.5px solid var(--color-border-secondary)", fontSize: 13, background: "var(--color-background-primary)", color: "var(--color-text-primary)", boxSizing: "border-box" };
@@ -2276,28 +2431,168 @@ function CreateClientModal({ onClose, onCreated }) {
 }
 
 // ─── Audit Log ────────────────────────────────────────────────────────────────
+// GOS-158 · El buscador por acción, con el atajo de las firmas.
+//
+// El servidor acepta varias acciones separadas por coma desde GOS-158, y la
+// pantalla no tenía ni una casilla para filtrar: la capacidad quedaba sin
+// camino, que es exactamente el hueco que vengo cerrando en otros módulos.
+//
+// El atajo existe porque el caso que destapó todo esto no es adivinable: la
+// misma acción está anotada con DOS nombres históricos —`FIRMA_REGISTRADA` por
+// una ruta y `SST_SIGN` por la otra—, y nadie puede saber que hay que escribir
+// los dos. Con un solo término se ve la mitad del rastro y nada lo dice.
+//
+// No se renombran los registros viejos: reescribirlos dejaría la bitácora
+// diciendo que esas firmas no ocurrieron.
+const ATAJOS_DE_AUDITORIA = [
+  { etiqueta: "Firmas", accion: "FIRMA_REGISTRADA,SST_SIGN",
+    nota: "los dos nombres con que quedó anotado firmar" },
+  { etiqueta: "Dinero", accion: "PAGO_REGISTRADO,CJ_,ANTICIPO" },
+  { etiqueta: "Accesos", accion: "LOGIN,PERMISO,AUTORIDAD" },
+];
+
 function AuditLog() {
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [total, setTotal] = useState(0);
+  const [accion, setAccion] = useState("");
+  const [buscado, setBuscado] = useState("");
+  const [exportando, setExportando] = useState(false);
+  const [avisoExport, setAvisoExport] = useState(null);
 
-  const loadAudit = async () => {
+  const loadAudit = async (filtro = accion) => {
     setLoading(true);
     setError("");
-    const state = await loadAuditState(() => api.getAudit());
+    const state = await loadAuditState(() => api.getAudit(200, filtro));
     if (state.cause) console.error("[audit]", state.cause);
     setLogs(state.logs);
     setTotal(state.total);
     setError(state.error);
+    setBuscado(filtro);
     setLoading(false);
   };
 
-  useEffect(() => { loadAudit(); }, []);
+  const buscar = (filtro) => { setAccion(filtro); loadAudit(filtro); };
+
+  useEffect(() => { loadAudit(""); }, []);
 
   return (
     <div>
       <h1 style={{ fontSize: 22, fontWeight: 600, color: "var(--color-text-primary)", marginBottom: "1.5rem" }}>Registro de Auditoría</h1>
+
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap",
+                    marginBottom: "1rem" }}>
+        <input value={accion} onChange={e => setAccion(e.target.value)}
+               onKeyDown={e => { if (e.key === "Enter") buscar(accion); }}
+               placeholder="Acción, o varias separadas por coma"
+               aria-label="Filtrar por acción"
+               style={{ flex: "1 1 280px", minWidth: 180, padding: "8px 11px",
+                        borderRadius: 8, fontSize: 13,
+                        border: "0.5px solid var(--color-border-tertiary)",
+                        background: "var(--color-background-primary)",
+                        color: "var(--color-text-primary)" }} />
+        <button onClick={() => buscar(accion)} disabled={loading}
+                style={{ border: "none", borderRadius: 8, padding: "8px 14px",
+                         background: "#2563eb", color: "#fff", fontWeight: 600,
+                         fontSize: 13, cursor: loading ? "default" : "pointer" }}>
+          Buscar
+        </button>
+        {/* GOS-279 · EL BOTÓN QUE LE FALTABA A UN PERMISO QUE YA EXISTÍA.
+
+            `audit.EXPORTAR` concede la exportación desde que existe el catálogo
+            de funciones, y `GET /audit/export.csv` está construido desde
+            GOS-153 —con el mismo alcance y los mismos filtros que el listado,
+            con tope de 50.000 filas y un AVISO en la última fila cuando se
+            alcanza, porque una exportación truncada que no avisa es un registro
+            falseado—. No lo llamaba nada: el permiso concedía algo a lo que
+            nadie podía llegar.
+
+            Se descarga con `descargarArchivo` y no con `apiFetch`: un CSV no se
+            puede leer como JSON, y el ayudante además libera el blob —un
+            archivo de cincuenta mil filas no es pequeño—.
+
+            SE EXPORTA LO QUE SE ESTÁ VIENDO: se manda el mismo filtro de acción
+            que la pantalla tiene aplicado. Exportar algo distinto de lo que está
+            en la lista es como un informe deja de ser comprobable. */}
+        <button onClick={async () => {
+                  setExportando(true);
+                  setAvisoExport(null);
+                  try {
+                    const q = new URLSearchParams();
+                    if (buscado) q.set("action", buscado);
+                    const r = await descargarArchivo(
+                      `/audit/export.csv${q.toString() ? `?${q}` : ""}`,
+                      "auditoria.csv");
+                    setAvisoExport({ tono: "ok", texto: `Descargado ${r.nombre}.` });
+                  } catch (e) {
+                    // El motivo del servidor, tal cual: «no tiene permiso» y
+                    // «sin alcance» se arreglan de formas distintas.
+                    setAvisoExport({ tono: "danger", texto: e.message });
+                  } finally {
+                    setExportando(false);
+                  }
+                }}
+                disabled={loading || exportando}
+                style={{ border: "1px solid var(--color-border-secondary)",
+                         borderRadius: 8, padding: "8px 14px", background: "transparent",
+                         color: "var(--color-text-primary)", fontWeight: 600,
+                         fontSize: 13,
+                         cursor: (loading || exportando) ? "default" : "pointer" }}>
+          {exportando ? "Exportando…" : "Exportar CSV"}
+        </button>
+        {/* El resultado se DICE. Sin esto, un rechazo por permiso o por alcance
+            dejaría el botón como si no hubiera pasado nada, y quien exporta
+            creería tener el archivo. */}
+        {avisoExport && (
+          <span style={{ fontSize: 12.5, alignSelf: "center",
+                         color: avisoExport.tono === "ok" ? "#15803d" : "#b91c1c" }}>
+            {avisoExport.texto}
+          </span>
+        )}
+        {buscado && (
+          <button onClick={() => buscar("")} disabled={loading}
+                  style={{ border: "0.5px solid var(--color-border-tertiary)",
+                           borderRadius: 8, padding: "8px 12px", fontSize: 13,
+                           background: "transparent",
+                           color: "var(--color-text-secondary)",
+                           cursor: loading ? "default" : "pointer" }}>
+            Ver todo
+          </button>
+        )}
+        {ATAJOS_DE_AUDITORIA.map(a => (
+          <button key={a.etiqueta} onClick={() => buscar(a.accion)} disabled={loading}
+                  title={a.nota ? `${a.accion} — ${a.nota}` : a.accion}
+                  style={{ border: "0.5px solid var(--color-border-tertiary)",
+                           borderRadius: 999, padding: "6px 12px", fontSize: 12.5,
+                           background: buscado === a.accion
+                             ? "var(--color-background-secondary)" : "transparent",
+                           color: "var(--color-text-secondary)",
+                           cursor: loading ? "default" : "pointer" }}>
+            {a.etiqueta}
+          </button>
+        ))}
+      </div>
+
+      {/* Qué se está mirando, dicho. Una tabla filtrada que parece completa es
+          peor que no filtrar: quien la lee concluye que no hay más. */}
+      {buscado && !loading && !error && (
+        <p style={{ margin: "0 0 .75rem", fontSize: 12.5,
+                    color: "var(--color-text-secondary)" }}>
+          {/* Las etiquetas NO van dentro de la cadena: JSX escapa el texto, así
+              que `join("</strong>")` pintaría `</strong>` literal en pantalla.
+              Lo vi releyendo lo que acababa de escribir, no al compilar: el
+              build pasa igual, porque para JSX es texto válido. */}
+          Filtrado por{" "}
+          {buscado.split(",").map((a, i) => (
+            <Fragment key={a}>
+              {i > 0 && ", "}<strong>{a.trim()}</strong>
+            </Fragment>
+          ))}
+          . Esto <strong>no</strong> es el rastro completo.
+        </p>
+      )}
+
       {loading ? <LoadingSpinner /> : error ? (
         <div role="alert" style={{ background: "#fef2f2", border: "1px solid #fca5a5", borderRadius: 12, padding: "1rem", color: "#991b1b", maxWidth: 700 }}>
           <p style={{ margin: "0 0 .75rem" }}>{error}</p>
@@ -2385,14 +2680,29 @@ function ImageAdmin({ showNotif }) {
   const [loading, setLoading] = useState(true);
   const [edits, setEdits] = useState({});
   const [saving, setSaving] = useState({});
+  const [aviso, setAviso] = useState(null);
 
+  // GOS-141 · La respuesta pasó de ser un arreglo a `{ ok, images, alcance,
+  // aviso }` cuando la galería se acotó a quien carga y al superusuario.
+  //
+  // Esta pantalla hacía `rows.forEach(...)` sobre la respuesta: con la forma
+  // nueva eso habría reventado en `forEach is not a function` y la galería
+  // quedaba en blanco. Lo cambié EN EL MISMO COMMIT que la ruta, porque el
+  // defecto que más veces ha aparecido en este proyecto es exactamente este
+  // —una pantalla que lee lo que la API ya no devuelve— y romperlo yo mismo
+  // mientras lo persigo habría sido difícil de explicar.
+  //
+  // Se admiten las DOS formas a propósito: durante un despliegue la pantalla
+  // nueva puede hablarle un rato a la versión anterior del servidor.
   useEffect(() => {
     api.getImages()
-      .then(rows => {
+      .then(r => {
+        const rows = Array.isArray(r) ? r : (r?.images ?? []);
         const map = {};
-        rows.forEach(r => { map[r.key] = r.file_id; });
+        rows.forEach(x => { map[x.key] = x.file_id; });
         setImages(map);
         setEdits(map);
+        setAviso(Array.isArray(r) ? null : (r?.aviso ?? null));
       })
       .catch(console.error)
       .finally(() => setLoading(false));
@@ -2414,6 +2724,16 @@ function ImageAdmin({ showNotif }) {
   return (
     <div>
       <h1 style={{ fontSize: 22, fontWeight: 600, color: "var(--color-text-primary)", marginBottom: "0.5rem" }}>Administración de Imágenes — Google Drive</h1>
+      {/* GOS-141 · El motivo de una galería vacía, dicho. Sin esto, «no cargué
+          ninguna imagen» y «la galería está rota» se ven exactamente igual, y
+          es el defecto que este proyecto ya pagó diez veces con las pantallas
+          sin endpoint. */}
+      {aviso && (
+        <div style={{ background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 10,
+                      padding: "12px 16px", marginBottom: "1rem", fontSize: 13, color: "#92400e" }}>
+          {aviso}
+        </div>
+      )}
       <div style={{ background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: 10, padding: "12px 16px", marginBottom: "1.5rem", fontSize: 13, color: "#1e40af" }}>
         <p style={{ margin: "0 0 6px", fontWeight: 600 }}>Instrucciones para subir imágenes:</p>
         <ol style={{ margin: 0, paddingLeft: 20 }}>

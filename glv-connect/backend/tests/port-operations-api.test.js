@@ -16,8 +16,8 @@ const portOpsRouter = require("../routes/portOps");
 
 // Tres perfiles distintos para comprobar que el eje de acciones manda.
 function seedUser(username, role) {
-  db.prepare(`INSERT OR IGNORE INTO users (username, password, role, name, email, active)
-              VALUES (?,'x',?,?,?,1)`).run(username, role, username, `${username}@test.local`);
+  db.prepare(`INSERT OR IGNORE INTO users (username, password, role, name, email, active, organization_id)
+              VALUES (?,'x',?,?,?,1, (SELECT id FROM organizations WHERE code='GLV'))`).run(username, role, username, `${username}@test.local`);
   return db.prepare("SELECT id FROM users WHERE username = ?").get(username).id;
 }
 const ADMIN_ID  = seedUser("p_admin",  "SUPER_ADMIN");
@@ -353,6 +353,181 @@ test("el saldo de bodega resta las salidas de los ingresos", async () => {
   assert.equal(row.balance_kg, 70000);
 });
 
+// ─── GOS-101 · EL AJUSTE DE INVENTARIO TIENE QUE DECIR POR QUÉ ──────────────
+//
+// El AJUSTE era el único movimiento que podía cambiar el inventario sin
+// explicarse: el mismo formulario que un ingreso, con las notas opcionales.
+//
+// Un ajuste sin causa escrita es como se cuadra un inventario que no cuadra, y
+// no hace falta mala fe: al cierre faltan 800 kg, alguien registra un AJUSTE y
+// el saldo vuelve a cuadrar. El faltante desaparece del sistema sin que nadie
+// lo haya decidido, y la merma que el cliente asume —el 2 % de la respuesta 19
+// del dueño— deja de poderse medir contra nada.
+
+test("GOS-101: un ajuste sin causa no entra", async () => {
+  const loc = db.prepare("SELECT id FROM port_locations WHERE code = 'BOD-01'").get().id;
+  const { status, body } = await call("POST", "/port-ops/warehouse-movements", ADMIN,
+    { movement_type: "AJUSTE", location_id: loc, product: "Urea AJ", qty_kg: -800 });
+  assert.equal(status, 400, JSON.stringify(body));
+  assert.equal(body.error, "CAUSA_DE_AJUSTE_REQUERIDA");
+  assert.deepEqual(body.validas, ["MERMA", "SOBRANTE", "RECLASIFICACION", "OTRO"]);
+});
+
+test("GOS-101: un ajuste con causa pero sin motivo tampoco", async () => {
+  // La causa clasifica; el motivo es lo que alguien va a leer en seis meses.
+  // Una causa sola convierte el ajuste en una estadística: «doce mermas este
+  // mes» sin una sola línea de dónde se perdió el peso.
+  const loc = db.prepare("SELECT id FROM port_locations WHERE code = 'BOD-01'").get().id;
+  const { status, body } = await call("POST", "/port-ops/warehouse-movements", ADMIN,
+    { movement_type: "AJUSTE", location_id: loc, product: "Urea AJ",
+      qty_kg: -800, adjustment_cause: "MERMA" });
+  assert.equal(status, 400, JSON.stringify(body));
+  assert.equal(body.error, "MOTIVO_DE_AJUSTE_REQUERIDO");
+});
+
+test("GOS-101: una MERMA que SUMA se rechaza, y dice cuál es la causa correcta", async () => {
+  // NO ES UNA REGLA DE NEGOCIO: es lo que significan las palabras. Una merma es
+  // peso que se perdió. Y el signo del AJUSTE es lo único que decide en qué
+  // dirección se mueve el inventario, porque `/stock` lo suma tal como venga:
+  // una merma de +800 AUMENTABA el saldo mientras la causa decía lo contrario.
+  //
+  // Es la misma clase que el defecto 43 —dos casillas que describen lo mismo y
+  // nada obliga a que concuerden—, y acá la contradicción mueve inventario.
+  const loc = db.prepare("SELECT id FROM port_locations WHERE code = 'BOD-01'").get().id;
+  const { status, body } = await call("POST", "/port-ops/warehouse-movements", ADMIN,
+    { movement_type: "AJUSTE", location_id: loc, product: "Urea AJ", qty_kg: 800,
+      adjustment_cause: "MERMA", notes: "Se perdió en el trasiego" });
+  assert.equal(status, 400, JSON.stringify(body));
+  assert.equal(body.error, "MERMA_NO_SUMA");
+  // El mensaje tiene que decir la salida: si el peso apareció, la causa es
+  // SOBRANTE. Un rechazo que solo dice «no» se resuelve cambiando el signo, que
+  // es el dato verdadero, en vez de la causa, que es el equivocado.
+  assert.match(body.detail, /SOBRANTE/);
+});
+
+test("GOS-101: un SOBRANTE que RESTA se rechaza igual", async () => {
+  const loc = db.prepare("SELECT id FROM port_locations WHERE code = 'BOD-01'").get().id;
+  const { status, body } = await call("POST", "/port-ops/warehouse-movements", ADMIN,
+    { movement_type: "AJUSTE", location_id: loc, product: "Urea AJ", qty_kg: -800,
+      adjustment_cause: "SOBRANTE", notes: "Apareció un lote" });
+  assert.equal(status, 400, JSON.stringify(body));
+  assert.equal(body.error, "SOBRANTE_NO_RESTA");
+  assert.match(body.detail, /MERMA/);
+});
+
+// ─── GOS-110 · ESTA PRUEBA CAMBIÓ, Y EL MOTIVO IMPORTA ─────────────────────
+//
+// Decía «la RECLASIFICACION admite los dos signos, a propósito» y comprobaba
+// que las dos patas entran por separado. La descripción era correcta y el
+// control estaba a medias: nada obligaba a que la segunda pata existiera.
+//
+// El auditor adversario registró un `+800` solo, con causa y nota, y el saldo
+// total subió 800 kilos de carga que nadie recibió. Reclasificar es el mismo
+// peso cambiando de clase: el saldo total no se mueve.
+//
+// Ahora es UNA petición con dos patas atadas por `reclass_group`.
+test("GOS-110: una reclasificación escribe las DOS patas y el saldo total no cambia", async () => {
+  const loc = db.prepare("SELECT id FROM port_locations WHERE code = 'BOD-01'").get().id;
+  const antes = db.prepare(`SELECT COALESCE(SUM(CASE
+      WHEN movement_type IN ('INGRESO','AJUSTE') THEN qty_kg ELSE -qty_kg END),0) s
+    FROM warehouse_movements WHERE location_id = ?`).get(loc).s;
+
+  const r = await call("POST", "/port-ops/warehouse-movements", ADMIN,
+    { movement_type: "AJUSTE", location_id: loc, lot_ref: "L-RECLA",
+      product: "Urea primera", qty_kg: 1000,
+      adjustment_cause: "RECLASIFICACION",
+      reclass_to: { product: "Urea segunda" },
+      notes: "De primera a segunda por humedad" });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.out.qty_kg, -1000, "la pata que resta es la que nadie escribía");
+  assert.equal(r.body.in.qty_kg, 1000);
+  assert.ok(r.body.reclass_group, "las dos patas quedan atadas por su grupo");
+
+  const despues = db.prepare(`SELECT COALESCE(SUM(CASE
+      WHEN movement_type IN ('INGRESO','AJUSTE') THEN qty_kg ELSE -qty_kg END),0) s
+    FROM warehouse_movements WHERE location_id = ?`).get(loc).s;
+  assert.equal(despues, antes, "el saldo total de la bodega no se movió");
+
+  // Y las dos patas están de verdad en la base, con el mismo grupo.
+  const patas = db.prepare(
+    "SELECT qty_kg, product FROM warehouse_movements WHERE reclass_group = ? ORDER BY qty_kg")
+    .all(r.body.reclass_group);
+  assert.equal(patas.length, 2);
+  assert.equal(patas[0].product, "Urea primera");
+  assert.equal(patas[1].product, "Urea segunda");
+});
+
+test("GOS-110: una reclasificación de una sola pata se rechaza", async () => {
+  // El hallazgo del auditor, tal como lo ejecutó.
+  const loc = db.prepare("SELECT id FROM port_locations WHERE code = 'BOD-01'").get().id;
+  const { status, body } = await call("POST", "/port-ops/warehouse-movements", ADMIN,
+    { movement_type: "AJUSTE", location_id: loc, product: "Urea primera", qty_kg: 800,
+      adjustment_cause: "RECLASIFICACION", notes: "Cuadrar el saldo" });
+  assert.equal(status, 400, JSON.stringify(body));
+  assert.equal(body.error, "RECLASIFICACION_SIN_DESTINO");
+  assert.match(body.detail, /MERMA/, "dice cuál es la causa correcta si el saldo SÍ cambia");
+});
+
+test("GOS-110: un peso que no se puede sumar sin perder precisión se rechaza", async () => {
+  // 1e308 kilos entraban. No es un tope de negocio: `/stock` suma estos
+  // valores y un sumando así convierte el saldo en infinito.
+  const loc = db.prepare("SELECT id FROM port_locations WHERE code = 'BOD-01'").get().id;
+  const { status, body } = await call("POST", "/port-ops/warehouse-movements", ADMIN,
+    { movement_type: "INGRESO", location_id: loc, product: "Urea", qty_kg: 1e308 });
+  assert.equal(status, 400, JSON.stringify(body));
+  assert.equal(body.error, "PESO_FUERA_DE_RANGO");
+});
+
+test("GOS-110: un ingreso normal de miles de toneladas sigue entrando", async () => {
+  // La mitad que impide que el guardia de arriba estorbe: un buque de 30.000
+  // toneladas es un ingreso legítimo y tiene que entrar.
+  const loc = db.prepare("SELECT id FROM port_locations WHERE code = 'BOD-01'").get().id;
+  const { status, body } = await call("POST", "/port-ops/warehouse-movements", ADMIN,
+    { movement_type: "INGRESO", location_id: loc, product: "Urea granel",
+      qty_kg: 30000000 });
+  assert.equal(status, 200, JSON.stringify(body));
+});
+
+test("GOS-101: el ajuste completo entra, con su causa guardada", async () => {
+  // La mitad que más importa: que el control no estorbe donde el dato está
+  // bien. Y la causa tiene que QUEDAR guardada, no solo pasar la validación:
+  // un informe de «cuánta merma hubo este mes» se responde con esta columna.
+  const loc = db.prepare("SELECT id FROM port_locations WHERE code = 'BOD-01'").get().id;
+  const { status, body } = await call("POST", "/port-ops/warehouse-movements", ADMIN,
+    { movement_type: "AJUSTE", location_id: loc, product: "Urea AJOK", lot_ref: "L-AJOK",
+      qty_kg: -800, adjustment_cause: "merma",
+      notes: "Faltante del conteo físico del 30, barrido de bodega" });
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.equal(body.adjustment_cause, "MERMA", "la causa se normaliza a mayúsculas");
+  const fila = db.prepare(`SELECT adjustment_cause, notes, qty_kg FROM warehouse_movements
+    WHERE movement_number = ?`).get(body.movement_number);
+  assert.equal(fila.adjustment_cause, "MERMA");
+  assert.match(fila.notes, /conteo físico/);
+  assert.equal(fila.qty_kg, -800);
+});
+
+test("GOS-101: una causa de ajuste en un movimiento que NO es ajuste se rechaza", async () => {
+  // Guardarla dejaría un INGRESO con causa «MERMA» que después nadie sabe leer,
+  // y un informe de mermas que suma ingresos.
+  const loc = db.prepare("SELECT id FROM port_locations WHERE code = 'BOD-01'").get().id;
+  const { status, body } = await call("POST", "/port-ops/warehouse-movements", ADMIN,
+    { movement_type: "INGRESO", location_id: loc, product: "Urea X", qty_kg: 1000,
+      adjustment_cause: "MERMA" });
+  assert.equal(status, 400, JSON.stringify(body));
+  assert.equal(body.error, "CAUSA_SOLO_EN_AJUSTE");
+});
+
+test("GOS-101: el INGRESO y la SALIDA siguen sin pedir explicación", async () => {
+  // Un ingreso se explica solo —llegó el camión— y exigirle la misma
+  // justificación que al ajuste sería estorbar donde no hay riesgo. Esta prueba
+  // es la que impide que el control de arriba se extienda por simetría.
+  const loc = db.prepare("SELECT id FROM port_locations WHERE code = 'BOD-01'").get().id;
+  const r = await call("POST", "/port-ops/warehouse-movements", ADMIN,
+    { movement_type: "INGRESO", location_id: loc, product: "Urea LIBRE", qty_kg: 5000 });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.adjustment_cause, undefined);
+});
+
 // ─── Equipos ─────────────────────────────────────────────────────────────────
 
 test("la orden de equipo exige equipo y fecha de turno", async () => {
@@ -443,4 +618,61 @@ test("todos los listados responden a un usuario con acceso", async () => {
     const { status } = await call("GET", `/port-ops${r}`, ADMIN);
     assert.equal(status, 200, `falló ${r}`);
   }
+});
+
+// ─── GOS-47 · Dos defectos del auditor de seguridad ─────────────────────────
+
+test("un nombre de maestro heredado de Object no revienta la consulta", async () => {
+  // Era `MASTERS[req.params.kind]`. Con `kind = "constructor"` eso devuelve el
+  // constructor de Object, que es un valor VERDADERO, así que la guarda
+  // `if (!m)` no disparaba y la línea siguiente armaba `SELECT * FROM
+  // undefined`: error de SQL y 500 con el rastro en los registros.
+  //
+  // Un 500 donde correspondía un 404 no es cosmético: le dice a quien prueba
+  // que encontró algo, y llena los registros de errores que esconden los de
+  // verdad.
+  for (const kind of ["constructor", "__proto__", "toString", "hasOwnProperty",
+                      "valueOf", "prototype"]) {
+    const { status } = await call("GET", `/port-ops/masters/${kind}`, ADMIN);
+    assert.equal(status, 404,
+      `GET /port-ops/masters/${kind} tiene que ser 404, no ${status}`);
+
+    const post = await call("POST", `/port-ops/masters/${kind}`, ADMIN, { name: "x" });
+    assert.equal(post.status, 404,
+      `POST /port-ops/masters/${kind} tiene que ser 404, no ${post.status}`);
+  }
+});
+
+test("la bitácora de un maestro guarda qué campos se tocaron, no los datos del conductor", async () => {
+  // `audit(req, ..., req.body)` guardaba el cuerpo COMPLETO. Para el maestro
+  // de conductores eso es documento de identidad, nombre, número de licencia y
+  // teléfono, en claro, en una tabla que cualquier auditor consulta con
+  // buscador.
+  //
+  // Un conductor no es cliente ni empleado de GLV: es un tercero, y sus datos
+  // no viven en la bitácora. Lo que la auditoría necesita es QUÉ se tocó; el
+  // valor está en la tabla del maestro, que tiene su propia puerta.
+  const r = await call("POST", "/port-ops/masters/drivers", ADMIN, {
+    document_id: "CC-99887766",
+    name: "Conductor De Prueba",
+    license_number: "LIC-SECRETA-123",
+    phone: "+57 300 1112233",
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+
+  const fila = db.prepare(`SELECT details FROM audit_log
+    WHERE action = 'PORT_MASTER_CREATE' ORDER BY id DESC LIMIT 1`).get();
+  assert.ok(fila, "la creación tiene que dejar rastro");
+
+  const texto = String(fila.details || "");
+  for (const dato of ["CC-99887766", "LIC-SECRETA-123", "300 1112233",
+                      "Conductor De Prueba"]) {
+    assert.ok(!texto.includes(dato),
+      `la bitácora guardó un dato personal del conductor: ${dato}`);
+  }
+
+  const guardado = JSON.parse(texto);
+  assert.deepEqual(guardado.campos.sort(),
+    ["document_id", "license_number", "name", "phone"],
+    "sí tiene que quedar QUÉ campos se tocaron");
 });

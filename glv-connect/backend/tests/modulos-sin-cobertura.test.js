@@ -95,8 +95,27 @@ before(() => new Promise(done => {
   // nivel no entrarían a nada de esto; por función, sí.
   aduaneroFn  = usuario("sc_adu_fn", "AGENTE",
     cargoConAcciones("P_ADUANAS", "customs", ["VER", "CREAR", "EDITAR", "APROBAR"]));
+  // GOS-48 · Este cargo recibe los verbos de INVENTARIO, no los simples.
+  //
+  // POR QUÉ CAMBIÓ, Y QUÉ SIGUE AFIRMANDO IGUAL
+  //
+  // Antes decía ["VER","CREAR","EDITAR","APROBAR"] y eso abría la puerta de
+  // inventario, porque `procurement.VER` lo compartían la puerta de compras
+  // (nivel 40) y la de inventario (nivel 45). Esa es la escalada que GOS-48
+  // cerró: la función «Solicitud de compra», cuya descripción dice «crear
+  // solicitudes de compra», abría de refilón EMITIR una orden y crear bodegas.
+  // Quien pide no ordena, y este sistema tiene un motor de segregación de
+  // funciones entero para eso.
+  //
+  // Lo que esta prueba vigila NO cambia: un usuario de nivel 40 tiene que
+  // poder llegar a la puerta de 45 por la función, sin que nadie le suba el
+  // nivel de rol. Eso es para lo que se construyó el eje aditivo y sigue
+  // valiendo. Lo único que cambió es que ahora hay que conceder el verbo del
+  // recurso que se quiere abrir, en vez de uno que abre dos.
   compradorFn = usuario("sc_com_fn", "AGENTE",
-    cargoConAcciones("P_INVENT", "procurement", ["VER", "CREAR", "EDITAR", "APROBAR"]));
+    cargoConAcciones("P_INVENT", "procurement",
+      ["VER", "CREAR", "EDITAR", "APROBAR",
+       "VER_INVENTARIO", "CREAR_INVENTARIO", "EDITAR_INVENTARIO"]));
   preciosFn   = usuario("sc_pre_fn", "AGENTE",
     cargoConAcciones("P_PRECIOS", "price-center", ["VER", "CREAR", "EDITAR"]));
 

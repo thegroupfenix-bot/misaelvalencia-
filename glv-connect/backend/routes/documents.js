@@ -1,11 +1,14 @@
 const express = require("express");
 const db = require("../db/database");
+const { bitacora, guard, cifrasDelCuerpo } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
+const fecha = require("../utils/fechaLocal");
 const { authenticate } = require("../middleware/auth");
 const { requireLevel, ROLE_LEVEL, DIRECTORS } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 const { sendDocumentEmail } = require("../utils/email");
 const pii = require("../utils/piiCrypto");
 const { genId } = require("../utils/docId");
+const tenant = require("../services/tenantScope");
 
 const router = express.Router();
 router.use(authenticate);
@@ -30,6 +33,56 @@ const DOC_STATUS_TRANSITIONS = {
  * - AGENTE/lower staff: own documents (agent = username)
  * - CLIENT/SUPPLIER: only documents linked to their linked_client_id
  */
+// ─── GOS-232 · EL ALCANCE DE EMPRESA DEL DOCUMENTO COMERCIAL ────────────────
+//
+// `documents` no tenía columna de empresa, así que no había con qué filtrar:
+// cualquier director de cualquier empresa del grupo abría el documento de otra
+// por su número, con su cliente, su destino y su valor total.
+//
+// EL RANGO NO ES LA FRONTERA, otra vez: `canAccessDoc` devolvía «sí» a todo
+// nivel 70 o más sin mirar la empresa. El nivel dice cuánto alcanza alguien
+// DENTRO de su empresa; la empresa dice hasta dónde llega.
+//
+// LAS FILAS SIN EMPRESA NO SE ESCONDEN. Un filtro estricto las haría
+// desaparecer de todas las listas y eso rompe lo que funciona: alguien buscaría
+// un documento que existe y concluiría que se perdió. Se ven, se marcan y se
+// cuentan — y las nuevas nacen con su empresa, así que el hueco solo encoge.
+//
+// Falla cerrado: un usuario cuya empresa no se resuelve está mal configurado.
+function filtroDeEmpresa(req) {
+  const f = tenant.filterFor(req.user, {});
+  if (!f.ok) return { ok: false, error: f.error, detail: f.detail };
+  const cruza = (f.sql || "1=1") === "1=1" ? 1 : 0;
+  return { ok: true, cruza, idEmpresa: cruza ? null : f.args[0],
+    // El nombre de la columna queda A LA VISTA en el texto de la consulta, que
+    // es lo que la detectora de fugas puede leer. Y el `IS NULL` es la
+    // decisión escrita arriba: lo no atribuido se ve.
+    sql: "(? = 1 OR organization_id = ? OR organization_id IS NULL)",
+    params: [cruza, cruza ? null : f.args[0]] };
+}
+
+// La empresa a la que pertenece un documento nuevo: la de quien lo emite. Un
+// operador de plataforma —que cruza empresas— tiene que decir en cuál, porque
+// escribirle la suya metería el documento en una empresa que estaba mirando de
+// paso.
+function empresaDelActor(req) {
+  const s = tenant.scope(req.user);
+  if (!s.ok) return null;
+  if (s.crossOrg) {
+    const pedida = Number(req.body?.organization_id);
+    return Number.isInteger(pedida) && pedida > 0 ? pedida : (s.organizationId ?? null);
+  }
+  return s.organizationId ?? null;
+}
+
+function esDeOtraEmpresa(doc, req) {
+  const f = filtroDeEmpresa(req);
+  if (!f.ok) return true;
+  if (f.cruza) return false;
+  if (doc.organization_id == null) return false;   // no atribuido: no se esconde
+  return doc.organization_id !== f.idEmpresa;
+}
+
 function canAccessDoc(doc, user) {
   if ((ROLE_LEVEL[user.role] || 0) >= 70) return true;
   if (user.role === "CLIENT" || user.role === "SUPPLIER") {
@@ -122,6 +175,9 @@ function toRow(d) {
     productCategory: d.product_category,
     lang: d.lang,
     commercialData: parseCommercialData(d.commercial_data),
+    // GOS-232 · Lo no atribuido se VE marcado. Esconderlo rompería lo que
+    // funciona; no marcarlo haría que el hueco deje de verse y nunca se cierre.
+    sin_empresa: d.organization_id == null,
   };
 }
 
@@ -131,34 +187,44 @@ router.get("/", (req, res) => {
   const level = ROLE_LEVEL[req.user.role] || 0;
   const isClient = req.user.role === "CLIENT" || req.user.role === "SUPPLIER";
 
+  const emp = filtroDeEmpresa(req);
+  if (!emp.ok) return res.status(403).json({ error: emp.error, detail: emp.detail });
+
   let rows;
   if (isClient) {
     // CLIENT/SUPPLIER: only documents linked to their client record
     const cid = req.user.linked_client_id;
     if (!cid) return res.json([]);
     const sql = type
-      ? "SELECT * FROM documents WHERE client_id = ? AND type = ? AND (deleted = 0 OR deleted IS NULL) ORDER BY date DESC"
-      : "SELECT * FROM documents WHERE client_id = ? AND (deleted = 0 OR deleted IS NULL) ORDER BY date DESC";
-    rows = type ? db.prepare(sql).all(cid, type) : db.prepare(sql).all(cid);
+      ? `SELECT * FROM documents WHERE client_id = ? AND type = ? AND (deleted = 0 OR deleted IS NULL) AND ${emp.sql} ORDER BY date DESC`
+      : `SELECT * FROM documents WHERE client_id = ? AND (deleted = 0 OR deleted IS NULL) AND ${emp.sql} ORDER BY date DESC`;
+    rows = type ? db.prepare(sql).all(cid, type, ...emp.params)
+                : db.prepare(sql).all(cid, ...emp.params);
   } else if (level < 70) {
     // AGENTE / restricted staff: own documents by agent username
     const sql = type
-      ? "SELECT * FROM documents WHERE agent = ? AND type = ? AND (deleted = 0 OR deleted IS NULL) ORDER BY date DESC"
-      : "SELECT * FROM documents WHERE agent = ? AND (deleted = 0 OR deleted IS NULL) ORDER BY date DESC";
-    rows = type ? db.prepare(sql).all(req.user.username, type) : db.prepare(sql).all(req.user.username);
+      ? `SELECT * FROM documents WHERE agent = ? AND type = ? AND (deleted = 0 OR deleted IS NULL) AND ${emp.sql} ORDER BY date DESC`
+      : `SELECT * FROM documents WHERE agent = ? AND (deleted = 0 OR deleted IS NULL) AND ${emp.sql} ORDER BY date DESC`;
+    rows = type ? db.prepare(sql).all(req.user.username, type, ...emp.params)
+                : db.prepare(sql).all(req.user.username, ...emp.params);
   } else {
     // Directors and above: all documents
     const sql = type
-      ? "SELECT * FROM documents WHERE type = ? AND (deleted = 0 OR deleted IS NULL) ORDER BY date DESC"
-      : "SELECT * FROM documents WHERE (deleted = 0 OR deleted IS NULL) ORDER BY date DESC";
-    rows = type ? db.prepare(sql).all(type) : db.prepare(sql).all();
+      ? `SELECT * FROM documents WHERE type = ? AND (deleted = 0 OR deleted IS NULL) AND ${emp.sql} ORDER BY date DESC`
+      : `SELECT * FROM documents WHERE (deleted = 0 OR deleted IS NULL) AND ${emp.sql} ORDER BY date DESC`;
+    rows = type ? db.prepare(sql).all(type, ...emp.params) : db.prepare(sql).all(...emp.params);
   }
   res.json(rows.map(toRow));
 });
 
 // GET /documents/:id
 router.get("/:id", (req, res) => {
-  const doc = db.prepare("SELECT * FROM documents WHERE id = ?").get(req.params.id);
+  const emp = filtroDeEmpresa(req);
+  if (!emp.ok) return res.status(403).json({ error: emp.error, detail: emp.detail });
+  const doc = db.prepare(`SELECT * FROM documents
+    WHERE id = ? AND ${emp.sql}`).get(req.params.id, ...emp.params);
+  // 404 y no 403 para lo ajeno: la diferencia entre «existe pero no es suyo» y
+  // «no existe» ya dice que existe, y con el número en la mano, de quién es.
   if (!doc) return res.status(404).json({ error: "Documento no encontrado" });
   if (!canAccessDoc(doc, req.user)) {
     return res.status(403).json({ error: "Acceso denegado" });
@@ -181,7 +247,21 @@ const crearDoc = requirePermOrLevel("sco", "CREAR", 40);
 const cambiarEstado = requirePermOrLevel("sco", "APROBAR", 75);
 const anularDoc = requirePermOrLevel("sco", "ANULAR", 40);
 
-router.post("/", crearDoc, async (req, res) => {
+// ─── GOS-229 · EL MANEJADOR ASÍNCRONO SIN RED ───────────────────────────────
+//
+// Este manejador es `async` y no tenía envoltura de error. En Express, un throw
+// dentro de un manejador asíncrono NO produce un 500: produce un rechazo que
+// nadie atiende, y **la petición queda colgada para siempre**. El cliente gira
+// y la persona no recibe ni el documento ni un error.
+//
+// Eso es lo que escondió los otros dos defectos de este ciclo: la columna
+// `currency` que no existía y la serie sin reconciliar hacían fallar la
+// inserción, y en vez de un 500 que alguien habría reportado, la pantalla se
+// quedaba esperando. Un defecto que no responde es más difícil de encontrar que
+// uno que grita.
+//
+// `guard` es el envoltorio que el resto de los enrutadores ya usa.
+router.post("/", crearDoc, guard(async (req, res) => {
   const {
     type, client, clientCountry, clientRepresentative,
     clientEmail, clientPhone, destination, product,
@@ -243,8 +323,31 @@ router.post("/", crearDoc, async (req, res) => {
   const pricePerKg   = destInfo.price ?? catalogPrice ?? null;
 
   // Quantity from explicit params only — never from commercial_data.summary
-  const effectiveAvgWeight  = parseFloat(avgWeight) || parseFloat(cdRow0.specs?.avgWeight || cdRow0.avgWeight || 0) || null;
-  const effectiveHeadcount  = parseFloat(headcount) || parseFloat(cdRow0.specs?.headCount || cdRow0.quantity || 0) || null;
+  // ─── GOS-246 · LAS DOS CIFRAS QUE DECIDEN EL VALOR DEL CONTRATO ───────────
+  //
+  // `parseFloat` NO protege de nada acá: `parseFloat("1.500")` es 1,5. Y de
+  // estas dos sale todo lo demás:
+  //
+  //   totalKg    = cabezas × peso promedio
+  //   totalValue = totalKg × precio por kilo
+  //
+  // Así que un ganado de 1.500 cabezas tecleado «1.500» convierte una oferta
+  // de ciento ochenta mil dólares en ciento ochenta. Y el precio por kilo NO
+  // viene del cuerpo —sale del catálogo, y eso está bien—, así que el error
+  // entra solo por estas dos y se multiplica en el total.
+  //
+  // Se niega a adivinar en vez de elegir una lectura: el documento comercial es
+  // lo que el cliente firma.
+  // Los nombres son los que esta ruta usa en su cuerpo (`avgWeight`); el
+  // middleware de GOS-121 ya acepta las dos convenciones, así que quien mande
+  // `avg_weight` también queda validado.
+  const numD = cifrasDelCuerpo(req.body, { headcount: {}, avgWeight: {} });
+  if (!numD.ok) return res.status(400).json(numD.error);
+
+  const effectiveAvgWeight  = numD.vals.avgWeight
+    ?? (parseFloat(cdRow0.specs?.avgWeight || cdRow0.avgWeight || 0) || null);
+  const effectiveHeadcount  = numD.vals.headcount
+    ?? (parseFloat(cdRow0.specs?.headCount || cdRow0.quantity || 0) || null);
   const totalKg             = (effectiveHeadcount || 0) * (effectiveAvgWeight || 0);
 
   // Recalculate total from authoritative price. Do NOT use commercial_data.summary.contractValue.
@@ -252,7 +355,23 @@ router.post("/", crearDoc, async (req, res) => {
 
   const id     = genId(type, db);
   const status = type === "SPA" ? "Activo" : "Emitido";
-  const date   = new Date().toISOString().split("T")[0];
+  // GOS-246 · La fecha del documento sale del día de la OPERACIÓN, no del reloj
+  // del proceso. En UTC, desde las 19:00 de Bogotá, el documento nacía fechado
+  // MAÑANA: una oferta comercial con fecha futura, y el consecutivo del día ya
+  // gastado. Es el mismo defecto de reloj que el sistema cerró en la
+  // facturación y en el fletamento.
+  const date   = fecha.hoy();
+
+  // GOS-31 · Si viene la cédula escaneada y no hay clave de cifrado en
+
+  // producción, no se guarda. Guardar el documento de identidad de una
+
+  // persona en claro no se puede deshacer; que el formulario no funcione
+
+  // se arregla con una variable de entorno.
+
+  if (client_id_doc_b64 && pii.bloqueaSinCifrado(res, "la cédula escaneada")) return;
+
 
   db.prepare(`
     INSERT INTO documents
@@ -261,8 +380,8 @@ router.post("/", crearDoc, async (req, res) => {
        total_value, currency, payment_method, exporter, domain, gacc_note, parent_id, observations,
        payment_option, doc_trigger, has_guarantee, guarantee_type, guarantee_bank,
        validity_days, custom_product_name, custom_product_desc, custom_unit,
-       fco_confirmed, client_id_doc_b64, commercial_data)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+       fco_confirmed, client_id_doc_b64, commercial_data, organization_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
   `).run(
     id, type, status, client, resolvedClientId || null,
     clientCountry || null, clientRepresentative || null,
@@ -276,22 +395,36 @@ router.post("/", crearDoc, async (req, res) => {
     parseInt(validity_days) || 15,
     custom_product_name || null, custom_product_desc || null, custom_unit || null,
     fco_confirmed ? 1 : 0,
+    // GOS-31 · `client_id_doc_b64` es la CÉDULA ESCANEADA del representante.
+    // Sin clave de cifrado se guardaba en texto plano, y la guarda que las
+    // otras rutas tienen faltaba acá. El bloqueo está arriba, antes de
+    // insertar, y solo se activa si de verdad viene un documento: negar la
+    // creación de todo documento comercial por una variable de entorno sería
+    // peor que el defecto.
     (client_id_doc_b64 && pii.isConfigured()) ? pii.encrypt(client_id_doc_b64) : (client_id_doc_b64 || null),
-    commercial_data ? JSON.stringify(commercial_data) : null
+    commercial_data ? JSON.stringify(commercial_data) : null,
+    // GOS-232 · La empresa se ESTAMPA al crear. Un documento que nace sin
+    // dueño no se puede acotar después, y es lo que dejó la tabla entera
+    // abierta: la columna no existía, así que ninguna fila sabía de quién era.
+    empresaDelActor(req)
   );
 
-  db.prepare(
-    "INSERT INTO audit_log (username, action, doc_id, ip) VALUES (?, ?, ?, ?)"
-  ).run(req.user.username, `${type} generado`, id, req.ip);
+  bitacora(req, { action: `${type} generado`, username: req.user.username, docId: id, ip: req.ip });
 
-  const newDoc = toRow(db.prepare("SELECT * FROM documents WHERE id = ?").get(id));
+  // La fila es propia por construcción —se acaba de insertar con la empresa del
+  // actor— y el filtro va igual: una consulta abierta en medio de un archivo
+  // acotado es la que alguien copia para otra cosa.
+  const empN = filtroDeEmpresa(req);
+  const newDoc = toRow(db.prepare(`SELECT * FROM documents
+    WHERE id = ? AND ${empN.ok ? empN.sql : "organization_id IS NULL"}`)
+    .get(id, ...(empN.ok ? empN.params : [])));
 
   sendDocumentEmail(newDoc, req.user).catch(err =>
     console.error("[email] Error enviando notificación:", err.message)
   );
 
   res.status(201).json(newDoc);
-});
+}));
 
 // PATCH /documents/:id/status — DIRECTOR+ (level 75) only
 router.patch("/:id/status", cambiarEstado, (req, res) => {
@@ -305,7 +438,13 @@ router.patch("/:id/status", cambiarEstado, (req, res) => {
     });
   }
 
-  const doc = db.prepare("SELECT * FROM documents WHERE id = ?").get(req.params.id);
+  // GOS-232 · Acá la fuga era PEOR que leer: sin filtro de empresa, una empresa
+  // del grupo podía cambiarle el estado al documento de otra —firmarlo,
+  // anularlo— sobre un negocio que no es suyo.
+  const empE = filtroDeEmpresa(req);
+  if (!empE.ok) return res.status(403).json({ error: empE.error, detail: empE.detail });
+  const doc = db.prepare(`SELECT * FROM documents
+    WHERE id = ? AND ${empE.sql}`).get(req.params.id, ...empE.params);
   if (!doc) return res.status(404).json({ error: "Documento no encontrado" });
 
   const current = doc.status || "Emitido";
@@ -317,16 +456,28 @@ router.patch("/:id/status", cambiarEstado, (req, res) => {
     });
   }
 
-  db.prepare("UPDATE documents SET status = ? WHERE id = ?").run(status, req.params.id);
-  db.prepare("INSERT INTO audit_log (username, action, doc_id, ip) VALUES (?, ?, ?, ?)")
-    .run(req.user.username, `doc_status: ${current} → ${status}`, req.params.id, req.ip);
+  // La escritura deriva su propio filtro y no se apoya en la lectura de arriba:
+  // la guarda vecina se borra en un refactor y el UPDATE queda abierto.
+  const cambio = db.prepare(`UPDATE documents SET status = ?
+    WHERE id = ? AND ${empE.sql}`).run(status, req.params.id, ...empE.params);
+  if (!cambio.changes) return res.status(404).json({ error: "Documento no encontrado" });
+  bitacora(req, {
+    action: `doc_status: ${current} → ${status}`,
+    username: req.user.username,
+    docId: req.params.id,
+    ip: req.ip
+  });
 
-  res.json(toRow(db.prepare("SELECT * FROM documents WHERE id = ?").get(req.params.id)));
+  res.json(toRow(db.prepare(`SELECT * FROM documents
+    WHERE id = ? AND ${empE.sql}`).get(req.params.id, ...empE.params)));
 });
 
 // DELETE /documents/:id — soft delete
 router.delete("/:id", anularDoc, (req, res) => {
-  const doc = db.prepare("SELECT * FROM documents WHERE id = ?").get(req.params.id);
+  const empD = filtroDeEmpresa(req);
+  if (!empD.ok) return res.status(403).json({ error: empD.error, detail: empD.detail });
+  const doc = db.prepare(`SELECT * FROM documents
+    WHERE id = ? AND ${empD.sql}`).get(req.params.id, ...empD.params);
   if (!doc) return res.status(404).json({ error: "Documento no encontrado" });
   if (doc.deleted) return res.status(410).json({ error: "Documento ya eliminado" });
 
@@ -340,10 +491,17 @@ router.delete("/:id", anularDoc, (req, res) => {
     return res.status(403).json({ error: "Solo puede eliminar documentos en estado Emitido o Pendiente" });
   }
 
-  db.prepare("UPDATE documents SET deleted = 1, deleted_at = datetime('now'), deleted_by = ? WHERE id = ?")
-    .run(req.user.username, req.params.id);
-  db.prepare("INSERT INTO audit_log (username, action, doc_id, ip) VALUES (?, ?, ?, ?)")
-    .run(req.user.username, `eliminado (soft delete)`, req.params.id, req.ip);
+  const borrado = db.prepare(`UPDATE documents
+    SET deleted = 1, deleted_at = datetime('now'), deleted_by = ?
+    WHERE id = ? AND ${empD.sql}`)
+    .run(req.user.username, req.params.id, ...empD.params);
+  if (!borrado.changes) return res.status(404).json({ error: "Documento no encontrado" });
+  bitacora(req, {
+    action: `eliminado (soft delete)`,
+    username: req.user.username,
+    docId: req.params.id,
+    ip: req.ip
+  });
 
   res.json({ ok: true, id: req.params.id });
 });

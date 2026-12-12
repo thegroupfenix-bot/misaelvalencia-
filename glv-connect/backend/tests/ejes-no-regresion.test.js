@@ -251,7 +251,7 @@ test("una función revocada no concede, aunque el cargo la traiga", () => {
 
   const fnId = db.prepare("SELECT function_id FROM position_functions WHERE position_id=?")
                  .get(pos).function_id;
-  db.prepare("INSERT INTO user_functions (user_id,function_id,granted) VALUES (?,?,0)")
+  db.prepare("INSERT INTO user_functions (user_id,function_id,granted,valid_from) VALUES (?,?,0,'2000-01-01')")
     .run(u.id, fnId);
 
   assert.equal(canByEither(u, g.modulo, g.accion, g.legado).ok, false,

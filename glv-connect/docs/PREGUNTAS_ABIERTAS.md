@@ -1,0 +1,1058 @@
+# Preguntas abiertas, en orden para responder
+
+**Actualizado: 2026-12-08, 22:40 UTC**
+
+**Las 24 primeras preguntas de este documento YA LAS CONTESTÓ el dueño**, en un
+solo mensaje el 2026-12-08. Sus respuestas están en
+`docs/RESPUESTAS_DEL_DUENO.md`, que es el documento que manda: si el código y
+ese documento se contradicen, manda el documento y el código está mal.
+
+Lo que sigue son las que quedan **abiertas de verdad**, renumeradas y ordenadas
+por **cuánto desbloquean**. Se puede contestar suelto: con cada respuesta avanza
+lo que depende de ella.
+
+Las preguntas 1 a 24 del final se conservan tal como se escribieron, por
+historia: muestran qué se preguntó y en qué orden.
+
+---
+
+## LAS 33 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
+
+**Actualizado: 2026-12-11.** El dueño pidió la lista numerada de corrido para
+contestar una por una. **Estos números son los que valen**: P1 a P34. Los códigos
+viejos (A1, B6, C7, E4…) quedan en la columna «antes» para no perder el rastro.
+
+Cada punto tiene hoy un comportamiento razonado, así que ninguno me bloquea,
+**salvo P1 a P4**, que sí paran trabajo.
+
+| P | Qué decide | Antes | Qué hace el sistema mientras |
+|---|-----------|-------|------------------------------|
+| **P1** | **¿Autorizo borrar las 5 tablas duplicadas?** (`delegations`, `ct_connectors`, `user_roles`, `role_group_members`, `workflow_templates`/`workflow_steps`) | — | quedan vacías y a la vista; es irreversible, no lo hago solo |
+| **P2** | **Sanidad animal: qué pruebas exige cada destino, qué organismo certifica, cómo se identifica cada animal** | — | 6 tablas vacías; el ganado no puede cruzar frontera |
+| **P3** | **¿Cómo se llama su programa contable y cuál es su formato de importación?** | C6 | el asiento se arma y no se puede exportar |
+| **P4** | **Asignar a cada persona su cargo del catálogo** — no es pregunta, es media hora suya | B6 | el total de la nómina sale en CERO y lo dice |
+| P5 | **¿Cuál de los dos pesajes manda?** báscula del puerto o despacho | E4 | avisa la diferencia, no bloquea |
+| P6 | **¿A qué cargos se les concede la aprobación técnica?** | E5 | por omisión no aprueban; concedido, sí |
+| P7 | **¿Desde qué monto un ajuste de inventario pide segunda firma?** | E1 | exige causa y motivo, sin tope |
+| P8 | **¿Qué pasa con lo que quedó a nombre de quien se va?** | nueva | la sesión muere; sus tareas siguen asignadas |
+| P9 | **¿Una sola persona factura por las tres empresas?** | E2 | hoy no: la sede es la empresa |
+| P10 | **¿Un costeo de agro debe aprobarse antes de cotizar?** | E6 | la función existe y no separa nada |
+| P11 | **¿Una factura de total cero debe declararse como muestra?** | E3 | entra y lo dice en el documento |
+| P12 | **Los cuatro numerales de la declaración de cambio** | D2 | valida los que usted ya confirmó |
+| P13 | **Firma asistida de un permiso de alturas: ¿quién debe tener el cargo verificado?** | GOS-158 | se exige al que opera el dispositivo |
+| P14 | **Si una empresa no tiene a nadie en el cargo que debe recibir un aviso, ¿a quién le llega?** | GOS-164 | le llega a alguien de otra empresa |
+| P15 | **¿Cuánto cuesta ensacar una tonelada, y lo absorbe GLV o lo paga el cliente?** | GOS-174 | el kilo en saco vale lo mismo que a granel |
+| P16 | **¿El motivo del cambio es obligatorio al emitir una versión de un documento?** | GOS-183 | se crea sin él y el sistema avisa |
+| P17 | **¿Las tareas deben quedar separadas por empresa?** | GOS-182 | un supervisor ve las tareas de las tres |
+| P18 | **¿Rechazar un cambio de razón social exige escribir el motivo?** | GOS-185 | se puede rechazar sin motivo; la pantalla lo pide |
+| P19 | **¿Un camión con autorización sanitaria vencida puede cargar?** | GOS-187 | avisa y no bloquea |
+| P20 | **¿Una postulación de proveedor rechazada hay que marcarla?** | GOS-188 | el estado nunca se mueve; la pantalla deriva el real |
+| P21 | **¿Una cotización del índice de precios mal tomada se corrige, o se registra otra?** | GOS-196 | no se sobrescribe: se rechaza nombrando la que ya está |
+| P22 | **¿Con qué umbrales la torre de control debe alertar sola?** | GOS-197 | no alerta sola: el operador la levanta |
+| P23 | **¿A cuántos metros de un punto de control cuenta como que el camión pasó?** | GOS-198 | no se declara el paso: el plan se compara a ojo |
+| P24 | **¿Las auditorías y hallazgos del sistema de gestión son por empresa o del grupo?** | GOS-200 | por empresa: cada una ve solo los suyos |
+| P25 | **¿Los indicadores del sistema de gestión se miden por empresa o para el grupo?** | GOS-209 | una sola medición por período, del grupo |
+| P26 | **¿Qué documentos exige activar un proveedor, y uno vencido impide pagarle?** | GOS-215 | tipo libre; el vencido avisa y no bloquea |
+| P27 | **¿Qué escala usa la matriz de riesgos, y con qué umbrales es ALTO?** | GOS-217 | se guarda el nivel que usted ponga; no se calcula |
+| P28 | **`PATCH /users/:id/active`: ¿lo borro?** Es un segundo camino para activar un usuario | GOS-199 | existe sin pantalla; la de administración usa el otro camino |
+| P29 | **¿Quién es su contador y bajo qué marco firma?** El balance que GOS emita lo firma una persona, y el catálogo de cuentas se arma según lo que ella declare | GOS-223 | sembradas solo las nueve clases del PUC (Decreto 2650 de 1993), con su fundamento legal |
+| P30 | **¿Qué campos son obligatorios para abrir un fletamento?** La auditoría proponía buque, carga y tipo de flete; no lo apliqué porque es decisión comercial y `freight_type` hoy no alimenta ningún cálculo | GOS-245 | se exige que traiga **alguno** de sus campos propios; un cuerpo vacío se rechaza para no gastar un consecutivo |
+| ~~P31~~ | ~~El catálogo de tipos de buque no tiene «ganadero»~~ | **CONTESTADA** (2026-12-11) | **hecho** en GOS-246: `LIVESTOCK_CARRIER` entró al CHECK, al enrutador y al desplegable |
+| P32 | **¿Qué concentración de H2S y de CO debe BLOQUEAR un permiso de trabajo?** Hoy ninguna: las dos mediciones se guardan y se muestran, y desde GOS-246 se rechaza la cifra ambigua o ilegible, pero no hay límite que impida emitir. El oxígeno sí tiene rango (19,5–23,5 %) y el LEL tope en 10 % | GOS-246 | se registra sin límite; poner un límite es decisión con peso legal y no la invento |
+| P33 | **¿Separan el buque ganadero de cubierta abierta del de cubierta cerrada?** Para algunos destinos no es un detalle. Hoy es un solo tipo | GOS-246 | un solo `LIVESTOCK_CARRIER`; partirlo en dos es una línea |
+| P34 | **Las siete cuentas sembradas que nadie puede usar: ¿se restablecen o se desactivan?** Son `agent.rodriguez`, `agent.silva`, `agent.park`, `agent.osei`, `agent.lima`, `juridico` y `contabilidad`. Están **activas**, tienen rol real y comparten una contraseña aleatoria que el sistema no imprime ni guarda. No es una fuga —nadie adivina 16 bytes— pero nadie puede entrar a ellas. `juridico` y `contabilidad` parecen cuentas de área que usted sí quiere; los cinco agentes puede que sean de ejemplo | GOS-259 | existen y están activas; el arranque ahora **avisa** con la cuenta exacta y qué hacer, pero no decide |
+
+**Cómo contestar:** «P5: manda la del puerto» alcanza. No hace falta orden ni
+todas de una vez.
+
+Las que llevan «reexplicada» son las dos que usted dijo no entender. La culpa
+era del enunciado, no suya: estaban escritas con vocabulario de permisos.
+
+### Sobre la 12, que apareció cerrando una fuga
+
+Seis consultas del sistema buscan personas **por cargo** para avisarles:
+cumplimiento cuando se registra un proveedor, dirección comercial cuando entra
+una cotización, y así.
+
+Esas consultas **no miran la empresa**. Hoy eso significa que si la empresa de
+Miami no tiene a nadie en cumplimiento, el aviso le llega al de Colombia.
+
+Acotarlas tiene un costo claro: el aviso **no le llegaría a nadie**, y un aviso
+que cae en el vacío es peor que no tenerlo, porque alguien cree que se envió.
+Este sistema ya tomó esa decisión en otro sitio —cuando un área no tiene jefe,
+el aviso va a dirección en lugar de perderse—, pero entre empresas es distinto y
+no lo decido yo.
+
+Las tres salidas: le llega a quien tenga el cargo en **cualquier** empresa del
+grupo (lo de hoy); le llega a **dirección** de su propia empresa; o **no se
+puede** registrar hasta que la empresa tenga a alguien en ese cargo.
+
+### Sobre la 13, que salió de construir la pantalla de agro
+
+El sistema pasa un precio por tonelada al precio del bulto así: precio × kilos
+del bulto ÷ 1000. Nada más. O sea que **hoy el kilo en saco de 50 vale
+exactamente lo mismo que el kilo a granel**, y ensacar sale gratis en la
+cotización.
+
+El catálogo tiene tres columnas que el cálculo no usa: `packaging_cost`
+—**en null en las cuatro presentaciones**, nunca se configuró—, la merma de
+proceso (0,5 % a granel, 1 % en saco) y la tara (120 gramos en el saco de 50).
+El comentario del código dice «ensacar cuesta y el costo va sobre la tonelada»,
+así que alguien lo pensó y no quedó hecho.
+
+No lo sumo yo. Cuánto cuesta ensacar es un dato suyo, y si lo invento entra a
+una cotización real; y quién lo absorbe —GLV o el cliente— es decisión
+comercial, no técnica. Tres cosas me hacen falta: el **costo por tonelada de
+ensacar** en saco de 50, en saco de 25 y en big bag; si ese costo **se suma al
+precio** o se absorbe; y si la **merma** se le cobra al cliente o la asume GLV.
+
+Mientras tanto la pantalla muestra las tres cifras al lado del resultado y dice,
+con esas palabras, que el precio no las incluye. Y hay una prueba que fija la
+aritmética exacta, para que el día que alguien sume el empaque se entere de que
+está cambiando un precio que ya se cotiza.
+
+### Sobre la 11, que es nueva y chica pero conviene que la vea
+
+Un permiso de trabajo en alturas **exige que el cargo del firmante esté
+verificado**: es la única guarda que separa a alguien de subirse a un andamio, y
+hoy funciona.
+
+Lo que no está decidido es el caso de la **firma asistida**: el supervisor
+sostiene el teléfono y firma el soldador. Hoy el sistema verifica el cargo
+**del que opera el dispositivo**, y la norma lo que pide calificado es al
+soldador. No lo cambié porque es su decisión y porque la conducta de hoy es la
+que el sistema ya tenía; está nombrada con prueba, así que se cambia en una
+línea el día que usted diga.
+
+---
+
+**P35.** ¿Cuáles son **las etapas del viaje del ganado** en GLV? Hoy el sistema
+usa seis —ORIGEN, CUARENTENA, VIAJE, PUERTO, EMBARQUE, DESTINO— y la tasa de
+mortalidad se reporta por etapa. *Si sus etapas son otras o son menos, dígalo:
+una etapa que no corresponde a su proceso pone la muerte en la fase equivocada,
+y esa es la cifra con la que una autoridad decide si vuelve a autorizar la ruta.*
+
+**P36.** ¿Cómo se **identifica cada animal**: chapeta con número, bolo ruminal,
+tatuaje? ¿La numeración es del ICA o propia de GLV? *Hoy la columna del esquema
+trae `CARAVANA` por omisión, o sea que un animal registrado sin decir cómo se
+identifica queda marcado como si llevara caravana. Mientras no me lo diga, el
+registro individual de animales no se construye: el expediente diría algo que
+nadie afirmó.*
+
+**P37.** ¿La contabilidad necesita los **impuestos y las retenciones
+desglosados por tipo**? Hoy la factura guarda **un solo número** de impuestos y
+**uno solo** de retenciones, así que el asiento solo puede mover una cuenta de
+impuestos y una de retenciones. *Si para declarar hace falta separar IVA de
+impuesto al consumo, y retención de fuente de IVA y de ICA, hay que desglosarlo
+en la FACTURA primero: eso cambia el documento, no solo el asiento.*
+
+**P38.** ¿**En qué momento** se reconoce contablemente una factura: al
+numerarla, al enviarla, o cuando la DIAN la acepta? *Hoy el asiento se hace
+cuando alguien lo pide, con la fecha de emisión del documento. La diferencia
+cae entre dos meses cuando la factura se numera el 31 y se acepta el 1, y un mes
+ya declarado no se corrige a la ligera. Con su respuesta, la factura se
+contabiliza sola en ese momento y nadie tiene que acordarse.*
+
+**P39.** ¿Qué es una **liquidación de nómina** para GLV, como documento? Hoy el
+costo de personal **se calcula al vuelo** y no se guarda en ninguna parte, así
+que **no hay nada que contabilizar**: un asiento necesita un documento que diga
+quién lo aprobó, cuándo, y con qué cifras. Necesito tres cosas: *¿es una por
+empresa y por mes? ¿quién la aprueba? ¿y una vez aprobada queda congelada, o se
+recalcula si alguien corrige un salario del mes pasado?* **Medido hoy:** cero
+personas con cargo costeado de ocho activas, así que el total de la nómina sale
+en cero de todos modos hasta que se resuelva la tarea de asignar cargos.
+
+**P40.** ¿Con qué **tasa de cambio** se consolidan los estados financieros, y a
+qué fecha? **Medido hoy (GOS-285):** el balance de prueba, el balance general y
+el estado de resultados sumaban pesos con dólares en el mismo renglón y se
+presentaban como si cuadraran. Hoy cada moneda se presenta **entera y por
+separado**, que es correcto y verificable, y es la misma decisión que se tomó
+para la valorización del inventario. Lo que falta para poder consolidar en una
+sola cifra es suyo: *¿la tasa es la del cierre, la del día de cada asiento, o
+una promedio? ¿de dónde se toma —TRM de la Superfinanciera, la del banco— y
+quién la registra?* No la elijo yo: el número consolidado es el que alguien
+firma. Mientras tanto el sistema **no consolida y lo dice**, en vez de mostrar
+una cifra que no es de ninguna moneda.
+
+**P41.** ¿Dónde entra el **costo de empaque** y la **merma de proceso** de cada
+presentación de agro? **Medido hoy (GOS-289):** el catálogo los guarda
+—`packaging_cost`, `cost_currency`, `process_loss_pct`— y **ninguna consulta los
+leía**. El precio por bulto es solo la conversión de tonelada a unidad, y el
+costeo recibe el empaque tecleado aparte, así que aplicarlos en el precio los
+sumaría dos veces. Lo que necesito saber: *¿el precio del bulto debe incluir el
+ensacado, o se cotiza aparte? ¿la merma de proceso encarece la tonelada vendible
+como la merma de transporte, o es otra cosa?* Mientras tanto el sistema los
+**nombra y no los aplica**, en vez de meterlos en un precio por su cuenta.
+
+**P42.** ¿Qué debe pasar cuando un producto de agro está marcado como que
+**exige permiso del ICA** y no lo tiene? La columna `requires_ica` existe y
+**ninguna consulta la lee**, así que hoy marcarla no hace nada: quien la
+configura cree que queda exigido. Tres salidas: *bloquea la cotización, bloquea
+el despacho, o solo avisa.* No la decido yo porque es un permiso de autoridad
+sanitaria, igual que su respuesta 18 sobre la tarjeta del veterinario.
+
+**P43.** ¿Y cuando una **tarea de logística** está marcada como que **exige
+evidencia**? `logistics_task_templates.requires_evidence` tampoco la lee nadie.
+Mismo caso que los soportes de caja menor, que usted ya resolvió: *¿se puede
+cerrar la tarea sin la evidencia, o no?*
+
+**P44.** ¿Qué pasa con un **anticipo del cliente cuando la operación NO se
+hace**: se devuelve, se abona a otra operación, o se retiene? Su respuesta C1
+resolvió el cruce con la factura —se factura el total, se abona el anticipo, el
+saldo va en nota con los soportes— y eso **ya está construido** (GOS-291). Esta
+parte de la pregunta quedó sin contestar, así que el estado DEVUELTO existe en
+la tabla y **ningún camino lo escribe**: inventarme cuál de las tres es la buena
+sería decidir por usted sobre plata del cliente.
+
+**P45.** ¿Quién debe ver **la galería del Media Center**? Su respuesta 9 decía
+«esta galería solo algunos perfiles deben tener acceso… pero la galería solo
+quien la carga y el super usuario». **Medido hoy (GOS-297):** hay **dos**
+bibliotecas de imágenes y la regla estaba aplicada solo en la chica. En el Media
+Center —33 columnas, categorías, miniaturas— `uploaded_by` existía y **ninguna
+consulta lo usaba**, así que cualquiera con acceso veía lo de todos.
+
+Lo apliqué con esta lectura, que cumple las dos mitades de su respuesta: **cada
+quien ve lo que cargó**, y el **perfil de medios y el superusuario ven la
+biblioteca entera**. El motivo del segundo es medido, no un gusto: la pantalla
+que arma el perfil de imágenes de un producto **elige del catálogo**, y ese
+perfil es justamente lo que pone las imágenes dentro de los documentos —la otra
+mitad de su respuesta—. Acotarlo por autor a secas la dejaría sin candidatas.
+
+*Si prefiere otra cosa —por ejemplo que ni el perfil de medios vea lo ajeno, y
+que el perfil de imágenes se arme solo con lo propio— se cambia en una línea.*
+
+**P46.** ¿De qué **empresa del grupo** es un lead que entra por el formulario
+web? **Medido hoy (GOS-300):** `quote_leads` **no tiene columna de empresa**, así
+que quien pueda ver un lead ve los de las tres empresas: compañía, contacto,
+correo, teléfono, destino, producto y cantidad. Es la cartera comercial del
+grupo entera.
+
+No es un descuido con solución obvia: el lead entra **por el portal, sin
+usuario**, así que no hay de quién deducir la empresa al recibirlo. Tres salidas:
+*se le asigna la empresa del agente cuando se le asigna agente —y mientras tanto
+los sin asignar los ve quien atiende la bolsa común—; se pregunta el destino en
+el formulario; o se queda como está porque la bolsa de leads es del grupo a
+propósito.* La tercera es una respuesta válida, pero hoy nadie la ha dado: está
+así por omisión.
+
+**P47.** El formulario de cotización se guarda **cifrado**, y la ruta se niega a
+recibirlo si no hay clave de cifrado. Pero **nombre, correo y teléfono también se
+guardan EN CLARO** en sus propias columnas, porque son las que permiten listar y
+buscar leads. Para esos tres campos el cifrado no protege nada. ¿Qué prefiere:
+*cifrarlos también —y perder la búsqueda y el listado por nombre o correo—, o
+dejarlo así y aceptar que la guarda no cubre esos tres?* No lo decido yo: es dato
+personal de un tercero.
+
+## AVISO URGENTE, NO PREGUNTA · El respaldo estaba roto y el volumen sigue sin montar
+
+**2026-12-09, GOS-143.** Encontré y cerré un defecto en el **respaldo** que
+conviene que sepa, porque hoy el respaldo es la **única** red: el arranque avisa
+que el volumen de datos no está montado y **la base es efímera**.
+
+**Qué estaba mal.** El respaldo copiaba los bytes del archivo de la base
+**mientras la aplicación escribía en él**. El archivo de SQLite solo es
+consistente en los límites de una transacción, así que esa copia puede capturar
+una página a medio escribir: **un archivo que no se puede restaurar**. Y la
+pantalla de restauración le dice a quien lo use que reemplace la base con ese
+archivo. Nadie lo comprobaba, y el día que hiciera falta era el día en que se
+descubría.
+
+**Qué quedó.** La copia se toma con la función de respaldo de SQLite —una
+instantánea consistente de una base viva— y **se abre y se comprueba antes de
+subirla**. Si no pasa, **no se sube** y se dice por qué: una copia corrupta en la
+lista es peor que una copia que falta, porque la lista muestra una fila más y
+alguien duerme tranquilo. También se rechaza una base **íntegra y vacía**, que es
+el caso que una comprobación perezosa deja pasar.
+
+**Lo que no puedo hacer yo, y es lo que le pido:** montar el volumen de datos.
+Mientras no esté, cada despliegue empieza con la base en blanco y lo único que
+queda del trabajo anterior es el respaldo — que ahora al menos se sabe que abre.
+
+---
+
+## PREGUNTA NUEVA, Y ES LA MÁS GRANDE DE LA LISTA · ¿Cómo factura Miami?
+
+**2026-12-09.** Medido: las empresas de **Miami** y **Brasil** pueden emitir
+factura por la vía de la **DIAN** —con resolución, CUFE y estados «aceptada por
+la DIAN»— y hasta hoy el sistema no decía una palabra. Miami está **fuera** de la
+DIAN y Brasil usa **NF-e**: una factura de Miami con estados de la DIAN *parece
+transmitida* y no lo está.
+
+**Lo que hice, y por qué no bloqueé.** Ahora **avisa**, al crear y al abrir el
+documento: «esta empresa no factura ante la DIAN». No lo bloqueé porque hoy la
+sede de Miami podría estar usando ese módulo a propósito como factura comercial
+—no toda factura es electrónica— y pararlo detendría trabajo que funciona. Lo que
+**sí** está bloqueado, desde ayer, es lo que de verdad cuesta plata: numerar con
+la resolución de otra empresa.
+
+**Lo que necesito de usted, en una línea cada una:**
+
+1. **¿Miami emite factura, y con qué?** ¿Un sistema de allá, una plantilla, o
+   debería emitirla GOS como factura comercial sin transmitir nada?
+2. **¿Brasil ya factura con algún sistema y con cuál?** Es la pregunta 7
+   original y sigue sin respuesta. Construir NF-e contra un sistema que ya
+   existe allá, o desde cero, son dos trabajos distintos.
+
+Con la respuesta 1 decido si el aviso se convierte en bloqueo o en un camino
+propio para Miami. Sin ella, el aviso es lo más que puedo afirmar sin inventarle
+una regla.
+
+---
+
+## AVISO, NO PREGUNTA · El código de operación cambió de forma
+
+**2026-12-09.** Desde hoy una operación nueva nace con un código así:
+
+    CO-GR-GLV-2026-004      antes era     CO-GR-2026-004
+
+La empresa entró entre la categoría y el año. **Lo ya emitido NO se renumeró**:
+los códigos viejos se quedan exactamente como están, y los que están citados en
+correos y documentos siguen siendo los mismos.
+
+**Por qué no pude dejarlo como estaba.** Ese código es la *llave primaria* de la
+tabla de operaciones. Con una sola serie para las tres empresas, la cuarta
+exportación de granos de Colombia de la **segunda** empresa pide
+`CO-GR-2026-004`, que la primera ya emitió, y **el alta revienta**: no es un
+código feo, es una operación que no se puede crear. Su propia regla
+—«dos empresas del grupo no pueden compartir numeración»— es la que lo resuelve.
+
+**Lo único que le pregunto, y no es urgente:** si prefiere la empresa en otro
+lugar del código —al principio, por ejemplo— o no quiere verla ahí, dígamelo y
+cambio el formato de los códigos nuevos. Hoy va donde va porque es el sitio que
+deja intacta la lectura del resto del código.
+
+---
+
+## Grupo A · Paran trabajo que ya está escrito y esperando
+
+### A1. ¿Qué separa un proveedor RECURRENTE de uno MENOR?
+
+El sistema ya distingue los dos y el acceso al portal depende de eso: el
+RECURRENTE entra, el MENOR no. Lo escribí según su respuesta 10 —«recurrentes
+contratistas de servicios continuos de bajo valor»; «menores de un solo día o
+una semana»— pero **eso es una descripción, no un criterio**, y quien registre
+un proveedor tiene que poder decidir en el momento.
+
+**Mi propuesta, para que solo diga sí o corrija:** es RECURRENTE si tiene
+contrato u orden de servicio vigente, o si lleva más de X operaciones en los
+últimos 12 meses. ¿Cuál es ese X?
+
+### A2. ¿Cuál es el tope de caja menor en dólares?
+
+En pesos quedó en **200.000**, que es su respuesta 3. En dólares puse **50**
+como marcador y está marcado en el código como pendiente de confirmar. Si la
+sede de Miami maneja caja menor, hace falta el número real.
+
+### A3. ¿El tope de caja menor es uno solo, o cambia por tipo de gasto?
+
+Hoy hay un tope general por moneda. La tabla admite topes por categoría de
+gasto —combustible, papelería, transporte— y nadie los ha fijado. ¿Van todos
+contra el mismo tope, o hay gastos con tope propio?
+
+### A4. ¿Quién es «el jefe del área» para las notificaciones?
+
+Su respuesta 3 pide avisarle al jefe del área cuando contabilidad paga a un
+proveedor. Hoy el sistema elige **al de mayor nivel de rol dentro del área**, que
+funciona pero es una deducción.
+
+**La pregunta concreta:** ¿quiere una marca explícita de «este cargo es el jefe
+del área» en el catálogo de cargos? Con dos directores en la misma área, hoy el
+aviso le llega a los dos.
+
+---
+
+## Grupo B · Nómina · cinco datos y una tarea
+
+Son los que dejé con valor por omisión **visible y editable**. Donde no sabía
+tomé el que **no subestima el costo**: equivocarse hacia arriba avisa de un costo
+que no existe, hacia abajo esconde uno que sí.
+
+### B1. ¿Qué clase de riesgo de ARL tiene cada cargo? — LA MÁS IMPORTANTE
+
+Va de **0,522 % a 6,96 %** del salario y es la única que el sistema no puede
+rellenar sola. Un cargo sin clase sale con el costo **incompleto** y lo dice.
+
+No hace falta cargo por cargo de una vez: con decirme la clase de los grupos
+—administrativo, bodega y transporte, operación portuaria— quedan casi todos.
+
+### B2. ¿Las tres sociedades están exoneradas del artículo 114-1?
+
+Si son declarantes de renta, no pagan SENA, ICBF ni la salud del empleador por
+quien gane menos de 10 salarios mínimos. **Son 13,5 puntos del salario**: sobre
+dos millones, 270.000 pesos al mes por persona.
+
+**Lo dejé en SÍ.** Solo necesito que lo confirme con su contador. Y una duda que
+no resolví: las fuentes se contradicen sobre si la **caja de compensación** (4 %)
+también se exonera; tomé la lectura estricta —que no— para no subestimar.
+
+### B3. ¿En qué régimen tributario está GLV Global Food Services Brasil Ltda?
+
+Dentro del **Simples Nacional** el INSS patronal, el RAT y los terceros van
+dentro del DAS. Sobre 5.000 reales la diferencia es **6.372 contra 7.812**: un
+22 %. Lo dejé FUERA del Simples, que es el más caro.
+
+### B4. ¿Qué RAT tiene asignado la empresa de Brasil?
+
+De 1 % a 3 % según el CNAE, por el FAP. Lo puse en **3**, el máximo, porque
+transporte y manipulación de carga son de riesgo alto. Su contador brasileño lo
+tiene a mano.
+
+### B5. ¿Qué tarifa de reemployment tax tiene la empresa de Miami?
+
+Puse **2,7 %**, que es la del empleador nuevo en Florida. Con experiencia va de
+0,1 % a 5,4 % y el estado la asigna cada año.
+
+### B6. No es pregunta, es una tarea de media hora suya
+
+> **2026-12-09 · REEXPLICADA.** Usted contestó «no entiendo?», y la culpa era
+> del enunciado: estaba escrito con palabras del sistema y no de su operación.
+> Dicho de nuevo, sin vocabulario técnico:
+>
+> En GOS hay dos sitios donde aparece el cargo de una persona. Uno es un
+> **texto libre** que alguien escribió al crearla —«Coordinador», «Jefe de
+> patio»— y el otro es el **cargo del catálogo**, que es el que tiene salario,
+> clase de riesgo y módulos asignados.
+>
+> Hoy **seis de ocho personas solo tienen el texto libre**. Para el sistema eso
+> no es un cargo: es una nota. Así que cuando suma lo que cuesta la nómina, no
+> encuentra a nadie con cargo costeado y el total sale en **cero**.
+>
+> Lo que hace falta es abrir la pantalla de usuarios y, en cada persona, elegir
+> su cargo de la lista. Nada más.
+>
+> **No lo hice yo emparejando por parecido de texto**, y es a propósito: «Jefe
+> de patio» se parece a dos cargos distintos del catálogo, y acertar al 90 %
+> significa pagarle a alguien el salario de otro cargo. Ese error no se ve en
+> ninguna pantalla hasta que alguien reclama.
+
+**Ningún usuario tiene cargo del catálogo asignado**: seis de ocho lo tienen
+escrito como texto libre. Por eso el total de la nómina sale en cero y el
+sistema lo marca como «piso, no nómina». No lo empareja por parecido de texto
+—así se le asigna el salario de un cargo a la persona equivocada—. Es asignarle
+el cargo a cada persona en la pantalla de usuarios.
+
+---
+
+## Grupo C · Plata que ya se mueve y queda a medio cerrar
+
+### C1. ¿Cómo se liquida un anticipo de cliente contra el cobro final?
+
+Lo que su respuesta 17 pedía está hecho: un anticipo solo se cobra con proforma.
+Lo que **no** existe es el registro del anticipo que el cliente paga. Tres
+preguntas:
+
+- ¿el saldo se cobra por el total **menos** el anticipo, o el documento del saldo
+  se emite por el total completo y el anticipo se descuenta en la cuenta?
+- si el cliente paga el anticipo y la operación no se hace, ¿se devuelve, se
+  abona a otra, o se retiene?
+- ¿quiere ver en la ficha del cliente cuánto tiene anticipado y sin aplicar?
+
+### C2. ¿El redondeo va por línea o al final?
+
+Su respuesta 13 fijó **dos decimales siempre**. Lo verifiqué en vez de repetirlo
+—GOS-155— y conviene que lo lea con precisión, porque son tres cosas distintas:
+
+- **El cálculo** va con seis decimales internos y redondea **una sola vez al
+  final**, que es más preciso que guardar dos decimales extra y es lo que evita
+  la pérdida que a usted le preocupaba.
+- **El almacenamiento** usa la unidad menor de cada moneda: dos decimales para
+  el peso y el dólar.
+- **La pantalla** muestra **dos decimales siempre**, con el motivo escrito en el
+  código: un importe sin centavos invita a pensar que es redondo cuando no lo
+  es.
+
+La única excepción, y es deliberada: **dos mensajes** del módulo de autoridad
+—los que nombran un techo de dinero— muestran los pesos **sin centavos**, porque
+así se lee un tope en Colombia. Nada más en el sistema lo hace.
+
+Lo que queda es dónde se redondea: si cada línea de la factura se redondea a dos
+decimales y después se suman, o se suma con toda la precisión y se redondea una
+sola vez. En una factura de treinta líneas la diferencia son centavos; en treinta
+mil toneladas, no.
+
+**Mi propuesta:** redondear una sola vez al final, que es lo que hace hoy el
+motor de dinero.
+
+### C3. ¿Cuál es la novedad más cara que han tenido que descontar de un flete?
+
+El sistema avisa cuando el anticipo es el **100 %** del flete, porque ahí el
+saldo es cero. Avisar desde el 90 % o el 95 % sería más útil, pero ese número
+depende de cuánto vale una novedad típica y sería un número mío.
+
+### C4. ¿Hasta cuándo puede estirarse una fecha de vencimiento?
+
+Su respuesta 17 dice «según lo acordado», y por eso no le puse techo. Un
+vencimiento tecleado a 2099 entra igual que uno a treinta días. **¿Cuál es el
+plazo más largo que han acordado de verdad?** Con eso el sistema avisa sin
+bloquear.
+
+### C5. Cuando aparezcan dos clientes con el mismo NIT, ¿qué hace el sistema?
+
+Ya no se pueden crear duplicados. Lo que falta es qué hacer con los que **ya
+existan**: ¿los fusiona —y entonces hay que decidir qué expediente gana— o marca
+uno como duplicado y lo deja de solo lectura?
+
+### C6. ¿Descuentan facturas en un banco, o lo han pensado?
+
+Es lo único que decide si hace falta **RADIAN**. Sin RADIAN una factura no es
+negociable: no se puede llevar a factoring. Si nunca van a descontar facturas,
+RADIAN sale de la lista y no se construye.
+
+---
+
+## Grupo C-bis · La que decide si GOS lleva contabilidad o no
+
+### C7. ¿La contabilidad vive en Siigo, o GOS debe llevar libro propio?
+
+## ⚠ YA ESTÁ CONTESTADA, Y EL ERROR ES MÍO (2026-12-09, GOS-150)
+
+**Usted la contestó en su respuesta C6** —«el ERP solo almacenará los estados de
+los eventos tributarios… omitiendo completamente cualquier desarrollo
+relacionado con RADIAN»— y en `docs/RESPUESTAS_DEL_DUENO.md` yo mismo escribí la
+conclusión: **«GOS no lleva libro contable»**, o sea el **camino A** de los dos
+que están descritos aquí abajo.
+
+Y sin embargo la dejé en esta lista **como la pregunta número 2 en importancia**,
+y se la repetí en varios informes. Eso es lo mismo que llevo todo el día
+cerrando en el código —un documento que da por pendiente algo que ya está
+resuelto— y aquí lo cometí yo, en el documento que usted lee para decidir.
+
+**Lo que queda de esta entrada no es una pregunta, es trabajo.** Eran dos:
+
+1. ~~El **estado de los eventos tributarios** de las compras a crédito~~
+   **HECHO (GOS-151).** Cada factura de proveedor admite constancias del trámite
+   que alguien hizo a mano en la plataforma externa: qué evento, con qué
+   referencia de la plataforma y cuándo. Sin la referencia no se registra, y la
+   factura sin constancias **lo dice**. **Nada de RADIAN**, que usted lo excluyó.
+
+   El tipo de evento lo **escribe quien registra**, y eso es a propósito:
+   inventarle yo el catálogo de eventos tributarios sería inventarle una
+   taxonomía fiscal al negocio, y cada nombre que yo pusiera parecería oficial.
+   Si quiere una lista cerrada, dígame los nombres y la cierro.
+
+2. La **salida hacia el programa contable**, y acá hay que separar dos cosas:
+
+   **HECHA la mitad que no depende de usted (GOS-153).** Hay un extracto en CSV
+   de **ventas** y de **compras**, por periodo, acotado a su empresa, con las
+   columnas nombradas en claro y descargable desde la pantalla de facturación.
+   Su contador lo puede abrir hoy. Cada fila es un **documento con sus
+   importes**, y el propio archivo dice que **no es un asiento contable**: GOS no
+   tiene plan de cuentas y no me corresponde inventarle uno.
+
+   **FALTA el mapeo, y necesita un dato suyo** —no una decisión—: **qué programa
+   es y qué formato acepta.** Su respuesta 1 nombró Siigo. Qué columna del
+   extracto corresponde a qué campo del programa no lo puedo adivinar, y un
+   archivo que el programa rechaza no sirve de nada. Con el formato, o con un
+   archivo de ejemplo de los que ese programa importa, el mapeo es trabajo de un
+   rato sobre el extracto que ya existe.
+
+---
+
+**Lo que esta entrada decía cuando creía que estaba abierta:**
+
+Iba a construir los dos módulos contables que faltaban —el **comprobante de
+diario** y la **conciliación bancaria**— y los dos están bloqueados por lo
+mismo: **GOS no tiene libro contable.** No hay plan de cuentas, ni asientos, ni
+cuentas bancarias, ni extractos.
+
+Un comprobante de diario sin libro mayor es la carátula de algo que no existe
+—el mismo error que habría sido el soporte de nómina sin módulo de nómina—. Y lo
+mismo la conciliación: sin extractos bancarios no hay nada que conciliar.
+
+Su respuesta 1 dice que la facturación en Colombia se trabaja **con Siigo**, que
+es un sistema contable completo. Así que hay dos caminos y la diferencia es de
+meses de trabajo:
+
+- **A · La contabilidad es de Siigo.** GOS produce los datos y Siigo los
+  contabiliza. Entonces el comprobante de diario y la conciliación **salen de la
+  lista** y lo que hay que construir es la **salida hacia Siigo**: qué
+  movimientos exporta GOS, en qué formato y con qué periodicidad.
+- **B · GOS lleva libro propio.** Entonces hay que construir plan de cuentas,
+  asientos, cuentas bancarias y extractos **antes** de cualquiera de los dos
+  módulos, y hay que decidir qué pasa con Siigo: o se deja de usar, o los dos
+  llevan la misma contabilidad y alguien cuadra las dos todos los meses.
+
+**Mi recomendación es A**, y la razón es la que vengo repitiendo todo el día:
+dos sistemas que llevan lo mismo acaban distintos, y el que nadie mira es el que
+miente. Si Siigo ya es el libro, GOS no debería tener otro.
+
+Lo que **no** le pregunto es si construir la exportación: eso lo puedo medir y
+proponer solo. Lo que no decido es si GOS pasa a ser un sistema contable.
+
+---
+
+## Grupo D · Confirmaciones de una línea
+
+### D1. El cliente ve el estado del viaje, ¿y el costo del flete que GLV paga?
+
+Su respuesta 4 dice que el cliente ve el estado del viaje y que el flete se
+factura aparte con el 10 % encima. Entiendo que **el cliente NO ve lo que GLV le
+paga al transportador**. Solo confírmelo: es lo que decide qué campos viajan al
+portal del cliente.
+
+### D2. Los cuatro numerales de la declaración de cambio
+
+La declaración de cambio por exportación tiene numerales cambiarios y el sistema
+hoy acepta los que le manden. ¿Usan siempre los mismos cuatro? Con la lista, el
+sistema valida en vez de aceptar cualquier cosa.
+
+---
+
+## Historia · las 24 preguntas originales, ya contestadas
+
+## Grupo 1 · Paran trabajo que ya está listo para hacerse
+
+### 1. ¿Todas las facturas electrónicas que ya existen son de GLV?
+
+**Sí / No, hay de otra empresa.**
+
+Es lo ÚNICO que falta para cerrar la deuda de alcance por empresa: trece
+consultas de facturación electrónica. Todo el resto del sistema ya está
+acotado. Si la respuesta es sí, la columna se rellena con GLV y queda cerrado
+el mismo día. Si no, hace falta saber cuáles son de quién: **una factura
+emitida no se reasigna de empresa sin más**, y por eso no lo decido yo.
+
+### 2. ¿Un proveedor es una fila en la tabla de clientes, o una tabla propia?
+
+Hoy el KYC de un proveedor se guarda como cliente `'buyer'`: el tipo se valida,
+se archiva y se descarta. Las dos salidas son defendibles y la diferencia no es
+técnica: **un proveedor tiene cuentas por pagar y un cliente por cobrar**, y si
+comparten tabla comparten expediente, historial y cartera.
+
+De esta respuesta depende todo el portal de proveedor, que hoy **no existe**.
+
+### 3. Una factura que sube un proveedor, ¿qué dispara?
+
+Es la que más cambia el diseño:
+
+- ¿Queda en un buzón para que contabilidad la capture a mano, o entra al
+  documento soporte y a cuentas por pagar?
+- ¿La tiene que **aprobar** alguien antes de contabilizarse?
+- ¿Contra qué se **valida**: una orden de compra, una orden de servicio, un
+  despacho, o nada?
+
+### 4. ¿El cliente ve el flete de su despacho, o solo el estado del viaje?
+
+El flete es lo que GLV le cobra al cliente y también lo que le paga al
+transportador. **Mostrar el estado no es lo mismo que mostrar el costo.**
+
+Hoy el cliente no ve ni puerto ni despacho terrestre. Con la respuesta le abro
+el estado; el costo solo si usted lo dice.
+
+### 5. ¿Cuál es el proveedor tecnológico de facturación electrónica?
+
+Ya está decidido que GOS no se registra como software facturador y que se
+contrata uno licenciado. Falta **cuál**, porque su API define el formato de
+salida. Sin eso el módulo prepara los datos y no los transmite.
+
+---
+
+## Grupo 2 · Una respuesta corta y se abre un módulo
+
+### 6. ¿Descuentan facturas en banco, o lo han pensado?
+
+**Sí / No.** Decide si hace falta RADIAN. Sin RADIAN una factura no es
+negociable: no se puede cobrar hoy una factura a 90 días.
+
+### 7. ¿La operación de Brasil ya factura por algún sistema, y cuál?
+
+Brasil exige **NF-e modelo 55** con CFOP, que no se parece a Colombia en nada.
+Si ya facturan con algo, GOS se conecta; si no, es un módulo nuevo.
+
+### 8. Declaración de cambio: ¿cuál es el plazo de reintegro vigente y desde cuándo se cuenta?
+
+Es el único dato que falta para que los vencimientos se calculen solos.
+**Confirme también los cuatro numerales** contra la circular vigente. Lo cargo
+con su fuente y su fecha de vigencia, no quemado en el código.
+
+### 9. El código del proveedor, ¿sigue la misma serie que el del cliente?
+
+La del cliente es `GLV-CO-CLI-<año>-<n>`. Lo coherente sería
+`GLV-CO-PRO-<año>-<n>` con su propia secuencia, pero **el prefijo queda impreso
+en documentos**, así que lo decide usted.
+
+Su regla de que el código asignado sea el usuario ya está implementada para el
+cliente; para el proveedor hace falta esto.
+
+### 10. ¿Un proveedor ve las operaciones en las que participó?
+
+Un transportador podría querer ver sus despachos y sus anticipos. Eso es
+**abrirle la torre de control a un tercero** y necesita decidirse explícito.
+
+### 11. ¿Qué documentos sube un proveedor, además de la factura?
+
+Usted nombró la factura. Normalmente van también certificado bancario, RUT o su
+equivalente, cámara de comercio, póliza y hoja de vida del proveedor. **No los
+doy por supuestos.**
+
+---
+
+## Grupo 3 · Cifras y políticas, una línea cada una
+
+### 12. ¿Qué moneda tienen los anticipos de flete y los movimientos de inventario YA cargados?
+
+Dos columnas de dinero sin columna de moneda, en un sistema que maneja COP, USD
+y BRL. Hoy se asume el peso y **la respuesta lo dice** en vez de callarlo.
+Agregar la columna es una decisión sobre datos que ya existen.
+
+### 13. ¿El redondeo va por línea o al final?
+
+Medido con cuatro líneas: **33,35 al final, 33,37 por línea. Dos centavos.**
+
+Hoy va al final. Una factura normalmente redondea por línea; un informe de
+inventario normalmente no. El cambio es de una línea de código, pero **mueve
+totales ya calculados** y eso no se cambia sin avisar. Es pregunta para su
+contador.
+
+### 14. Los códigos de operación ya emitidos, ¿se conservan o se renumeran?
+
+Hoy se conservan y la serie nueva arranca donde quedó. **Renumerar cambia una
+referencia que puede estar en correos y documentos**, así que no lo hice.
+
+### 15. ¿Qué cantidades son verosímiles por producto y unidad?
+
+Es el defecto 37, el último de la auditoría de funcionalidad. Quince mil
+toneladas de urea no caben en el buque que las trae, pero **el rango lo conoce
+usted**. Sin eso no puedo avisar, y avisar con un umbral inventado es ruido que
+se acaba apagando.
+
+### 16. ¿Se bloquea tocar un expediente CERRADO, o se permite con marca?
+
+Hoy **se permite y queda marcado** con su propia clase de evento, y quien lo
+aporta recibe el aviso. Bloquear detendría un caso legítimo que hoy funciona
+—el certificado que llega al día siguiente— pero el margen de esa operación ya
+se liquidó contra el contenido anterior.
+
+### 17. ¿Cuántos días de adelanto admite una fecha de factura?
+
+Hoy **uno**, que es el único adelanto que la auditoría documenta como real
+—facturar el último día del mes el día anterior—. Si su operación necesita más,
+es un número configurable.
+
+### 18. ¿Una credencial profesional vencida o sin verificar bloquea un dictamen veterinario?
+
+Hoy **no bloquea**: el dictamen se registra y dice que la licencia no se
+comprobó. Bloquear es defendible —el dictamen es el papel con el que embarca el
+lote— pero dejaría un embarque parado por un trámite.
+
+### 19. La tolerancia de merma a granel, ¿cuál es y de dónde sale?
+
+Hoy aplica a carga pesada y **no** a carga contada —680 sacos deben llegar
+680—. Falta el porcentaje y su fuente: si es un pacto con el cliente va por
+contrato, y si es norma va con su cita.
+
+### 20. ¿Un faltante bloquea el cierre del despacho?
+
+Hoy no. Avisa, deja la novedad y deduce el responsable por el lugar.
+
+### 21. Cuando se corrige un conteo, ¿qué pasa con la novedad ya abierta?
+
+Se contaron 674 de 680, se abrió la novedad, y después aparecen los seis sacos.
+¿La novedad se anula, se cierra con motivo, o queda con su historia?
+
+### 22. ¿Qué novedades solo se detectan EN la entrega?
+
+El plazo para protestar depende de eso. Hoy una novedad detectada antes de la
+entrega hace que el reclamo salga siempre en plazo, porque no hay forma de
+distinguirlas.
+
+### 23. Caja menor — cuatro de una vez
+
+- ¿Desde qué monto un gasto necesita que alguien lo apruebe?
+- ¿Qué áreas manejan caja menor, con cuánto, y quién responde por cada fondo?
+- ¿Un gasto rechazado que no se puede justificar lo asume la persona?
+- ¿Quiere un tipo de documento de reembolso, o el exceso se maneja por nómina?
+
+### 24. ¿Quién puede firmar QUÉ?
+
+Hoy la pantalla ordena una lista y comprueba la identidad de quien firma —que
+la calidad declarada sea una que la persona tenga—. Lo que **no** hay es una
+regla de autorización: si un permiso de trabajo en alturas lo puede firmar
+cualquiera cuyo cargo el sistema reconozca, o si hay cargos concretos por tipo
+de documento.
+
+---
+
+## 25. ¿Hasta cuándo puede estirarse una fecha de vencimiento? (GOS-93)
+
+La respuesta 17 dice que el vencimiento «sí puede ser futuro **según lo
+acordado**». Eso no fija ningún máximo, y por eso la columna `due_date` no
+tiene techo: ponerle uno sería inventarme una regla de negocio.
+
+Lo que queda sin red es el **dedo**: un vencimiento tecleado a 2099 entra igual
+que uno a treinta días, y nadie lo nota hasta que alguien pregunta por qué esa
+factura no figura en la cartera vencida.
+
+No es urgente —una factura con vencimiento imposible se descubre al cobrarla—
+pero bastaría un número: *¿cuál es el plazo más largo que GLV ha acordado de
+verdad?* Con eso el sistema puede avisar sin bloquear por encima de él.
+
+---
+
+## 26. ¿Cómo se liquida un anticipo contra el cobro final? (GOS-96)
+
+Su respuesta 17 dice que para los anticipos se emite **proforma** y no factura
+final. Eso quedó hecho: un anticipo solo puede cobrarse con proforma, y el
+sistema lo rechaza si alguien intenta una factura comercial.
+
+Lo que **no** quedó, porque usted no lo dijo y no me lo invento: **no existe en
+GOS ningún registro del anticipo que el cliente paga.** Hoy la única huella del
+anticipo es la proforma con la que se le pidió.
+
+Lo que haría falta decidir, cuando le sirva:
+
+- ¿El saldo se cobra por el total menos el anticipo, o el documento del saldo
+  se emite por el valor completo y el anticipo se descuenta en la cuenta?
+- Si un cliente paga el anticipo y la operación no se hace, ¿ese anticipo se
+  devuelve, se abona a otra operación, o se retiene?
+- ¿Quiere ver en la ficha del cliente cuánto tiene anticipado y sin aplicar?
+
+Con esas tres respuestas se puede construir el registro del anticipo. Sin
+ellas, construirlo sería decidir por usted cómo se cruza la plata.
+
+---
+
+## 27. ¿Desde qué anticipo de flete hay que avisar? (GOS-99)
+
+El sistema ya avisa cuando el anticipo es el **100 %** del flete, porque ahí el
+saldo es **cero**: no queda nada contra lo que descontar un faltante, una avería
+o una demora. Eso es un hecho, no un juicio, y por eso lo puse yo.
+
+Lo que no puse, porque sería un número mío: **el aviso desde más abajo.** Un
+anticipo del 95 % tiene casi el mismo problema —el saldo que queda no alcanza
+para absorber una novedad normal— pero cuánto saldo hace falta depende de
+cuánto vale una novedad típica en su operación.
+
+La pregunta concreta: **¿cuál es la novedad más cara que han tenido que
+descontar de un flete?** Con esa cifra el sistema puede avisar cuando el saldo
+no la cubra, que es la regla útil de verdad. El aviso ya está escrito; solo
+cambia desde dónde salta.
+
+---
+
+## Lo que sigo haciendo sin esperar ninguna respuesta
+
+1. Que el cliente pueda **subir** documentos a su propio expediente. El
+   catálogo de tipos ya existe y el patrón «el cliente aporta, alguien
+   aprueba» ya funciona en el cambio de razón social. No necesita nada.
+2. Seguir buscando defectos de clase: los últimos cuatro commits salieron de
+   medir dónde más vivía un defecto que ya había encontrado, y en los cuatro
+   el hallazgo fue más ancho que el caso original.
+
+---
+
+## 28 a 32 · Nómina (GOS-102) — cinco datos que no me invento
+
+El módulo ya calcula qué cuesta un cargo al mes en los tres países, con las
+tarifas de ley vigentes y su fuente. Cinco cosas quedaron con un valor por
+omisión **visible y editable en pantalla**, porque son decisiones de la empresa
+y no normas:
+
+### 28. ¿GLV Services SAS está exonerada del artículo 114-1?
+
+Una sociedad declarante de renta no paga SENA (2 %), ICBF (3 %) ni la salud del
+empleador (8,5 %) por quien gane menos de 10 salarios mínimos. **Son 13,5 puntos
+del salario**: con un salario de 2.000.000 son 270.000 pesos al mes por persona.
+
+Lo dejé en **sí** para las tres sociedades, porque las tres son sociedades
+declarantes, y lo dejé marcado en pantalla para que se vea bajo qué supuesto
+está calculado el costo. Si el contador dice otra cosa, se cambia con un clic y
+el costo sube.
+
+Y una duda que no resolví: las fuentes se contradicen sobre si la **caja de
+compensación** (4 %) también se exonera. Tomé la lectura estricta —que **no** se
+exonera—, que es la que no subestima el costo.
+
+### 29. ¿En qué régimen tributario está la empresa de Brasil?
+
+Dentro del **Simples Nacional** el INSS patronal (20 %), el RAT y los terceros
+(5,8 %) van dentro del DAS y no se pagan aparte. Fuera del Simples se pagan
+todos. La diferencia en un salario de 5.000 reales es de **6.372 a 7.812**: un
+22 % del costo.
+
+Lo dejé **fuera del Simples**, que es el más caro, por una razón: equivocarse
+hacia arriba avisa de un costo que no existe, y equivocarse hacia abajo esconde
+uno que sí.
+
+### 30. ¿Qué RAT tiene asignado la empresa de Brasil?
+
+Va de 1 % a 3 % según el CNAE, multiplicado por el FAP. Lo sembré en **3**, el
+máximo, porque transporte y manipulación de carga son actividades de riesgo
+alto. Es el dato que su contador brasileño tiene a mano.
+
+### 31. ¿Qué clase de riesgo de ARL tiene cada cargo en Colombia?
+
+**Esta es la más importante de las cinco**, y la única que el sistema no puede
+rellenar con un valor por omisión razonable: la ARL va de **0,522 % a 6,96 %**
+del salario, y un cargo sin clase sale con el costo **incompleto** y lo dice.
+Un operario de patio no está en la misma clase que un analista.
+
+Es un dato por cargo, no por empresa, así que se fija al fijar el salario.
+
+### 32. ¿Qué tarifa de reemployment tax tiene la empresa de Miami?
+
+Sembré **2,7 %**, que es la tarifa del empleador nuevo en Florida y rige hasta
+haber reportado 10 trimestres. Con experiencia va de 0,1 % a 5,4 %. El estado le
+asigna una tarifa cada año y es la que hay que cargar.
+
+---
+
+## 33. Lo que BLOQUEA el total de la nómina, y es un dato, no una decisión
+
+Medido al construir el módulo: **ningún usuario del sistema tiene cargo del
+catálogo asignado.** Seis de ocho tienen el cargo escrito como texto libre, que
+no apunta a ningún cargo costeable.
+
+Consecuencia: el total de la nómina de la empresa sale en **cero**, como si no
+hubiera costo de personal. El sistema lo dice en voz alta —marca el total como
+«piso, no nómina» y cuenta cuánta gente quedó fuera— pero el total no va a ser
+real hasta que cada persona quede asociada a su cargo.
+
+**No lo arreglé adivinando**: emparejar «Jefe de Operación» con el cargo
+`JEFE_OPERACION_TIERRA` por parecido de texto es como se le asigna el salario de
+un cargo a la persona equivocada. Es una tarea de media hora en la pantalla de
+usuarios, y después el total es de verdad.
+
+---
+
+## Grupo E · Las que salieron de los auditores · con valor por omisión ya puesto
+
+Ninguna de estas me bloquea. Todas tienen hoy un comportamiento razonado, y lo
+digo para que usted cambie el que no le sirva, no para esperar.
+
+### E1. ¿Desde qué monto un ajuste de inventario necesita segunda firma?
+
+Hoy un ajuste exige **causa** y **motivo escrito**, no deja el saldo en
+negativo, y una reclasificación no puede cambiar el total. Lo que NO tiene es
+tope: un ajuste de diez kilos y uno de diez mil pasan por el mismo camino.
+
+Un tope me lo inventaría yo, y en inventario un tope mal puesto estorba todos
+los días. Con la cifra, el sistema pide una segunda firma por encima de ella.
+
+### E2. ¿Una sola persona debe poder facturar por las tres empresas?
+
+Hoy no puede, y es consecuencia del arreglo de la fuga entre empresas: la sede
+de la proforma **es** la empresa del grupo, así que emitir con la de Miami es
+actuar como Miami.
+
+Las dos salidas limpias:
+
+- **un usuario por empresa** para esa persona, o
+- marcarla como **operador de plataforma**, que es la columna que cruza la
+  frontera a propósito y queda registrada en cada consulta que cruza.
+
+La segunda es más cómoda y deja menos rastro de en nombre de quién se emitió
+cada documento. Por eso no la elegí yo.
+
+### E3. ¿Una factura comercial de total CERO debe declararse como muestra?
+
+Hoy entra y lo **dice**: el documento lleva un aviso que viaja a la pantalla y
+a la impresión. Lo que ya NO entra es un total **negativo** ni una cantidad
+cero o negativa: eso no es una factura, es una nota crédito.
+
+El total cero sí tiene caso legítimo —la muestra sin valor comercial— así que
+no lo bloqueé. Si usted quiere que una muestra tenga que declararse como tal
+para poder emitirse con valor cero, el sistema lo exige el día que lo diga.
+
+### E4. ¿Cuál de los dos pesajes manda: la báscula del puerto o el del despacho?
+
+El mismo camión se pesa en la báscula del puerto —tiquete, con su operador y su
+certificado de calibración— y se registra en el despacho terrestre. Hasta hoy
+los dos números convivían **sin que nada los comparara**, y en la liquidación
+se usaba el que alguien copiara a mano.
+
+Ya no: los dos cuelgan de la misma visita del camión, así que el sistema los
+cruza y **dice la diferencia** en la respuesta del pesaje, en la bitácora del
+despacho y en su detalle. Cuatro toneladas de diferencia es el faltante que se
+le reclama al transportador, así que la cifra ya no pasa en silencio.
+
+Lo que no hice es **bloquear**, porque eso sí exige su decisión:
+
+- si manda **la báscula**, el despacho no debería poder registrar otro número;
+- si manda **el despacho**, el tiquete deja de ser la medición de referencia y
+  hay que decir para qué sirve entonces;
+- o **ninguno manda** y la diferencia abre una novedad que alguien resuelve,
+  que es lo que el sistema hace hoy a medias.
+
+Con su respuesta, lo que hoy avisa pasa a bloquear o a abrir novedad.
+
+### E5. ¿A qué cargos se les concede la aprobación técnica?
+
+El umbral de «aprobar» es el mismo para todos los módulos y es directivo. Eso
+funciona en finanzas y **no** en los módulos donde aprobar es un acto técnico:
+
+- el **jefe de operación en tierra** es quien autoriza un permiso de trabajo en
+  altura, y hoy espera la firma de un director que no estuvo allí;
+- **cumplimiento** es quien libera un embarque contra el certificado;
+- el **auditor interno** es quien cierra el hallazgo que él abrió.
+
+**Lo medí y el sistema ya lo permite:** concederle la función correspondiente a
+ese cargo abre la puerta, sin tocar el valor por omisión. Lo que falta no es
+código: es decidir a qué cargos se les concede, y eso es quién manda en su
+operación, no una decisión técnica.
+
+Dígame los cargos y lo configuro. Hay prueba de las dos mitades: sin la
+concesión no pasa, con la concesión pasa.
+
+### E6. ¿Un costeo de agro tiene que aprobarse antes de cotizar con él?
+
+El catálogo de funciones declara una separación —«aprobación de precio»— que
+**ninguna ruta aplica**: no hay un paso de aprobar un costeo, así que conceder
+esa función no abre nada y la separación es una línea en una tabla.
+
+Si un costeo tiene que aprobarse antes de que un comercial cotice con él, el
+paso se construye y la función empieza a separar de verdad. Si no, la función
+sobra y la quito del catálogo, que es mejor que dejarla pareciendo un control.
+
+### E7. ¿Qué pasa con lo que quedó a nombre de quien se va? — REEXPLICADA
+
+Usted contestó «no comprendo esta pregunta a qué hace referencia» a una versión
+anterior, y tenía razón: estaba escrita con vocabulario de permisos. Dicho con
+lo que pasa de verdad en la operación:
+
+Cuando alguien **deja de trabajar en GLV**, se le desactiva en el sistema. Eso
+ya funciona bien y lo medí: su sesión deja de valer **de inmediato**, no cuando
+expire, y no vuelve a entrar.
+
+Lo que **nadie ha decidido** es qué pasa con lo que estaba en sus manos:
+
+- las **tareas asignadas** a esa persona siguen asignadas a ella y siguen
+  contando como pendientes, así que el panel de tareas abiertas incluye trabajo
+  que nadie va a hacer;
+- los **documentos en borrador** que creó quedan a su nombre y nadie más los ve
+  como suyos para terminarlos.
+
+Las aprobaciones **no** tienen ese problema, y lo comprobé: una aprobación se le
+pide a una **autoridad** —no a una persona— así que otro que tenga esa autoridad
+puede firmar. Eso ya está bien.
+
+Las tres salidas posibles, y la diferencia es suya de decidir:
+
+- **pasan al jefe del área** de quien se fue;
+- **pasan a una bandeja del área** y quien pueda las toma;
+- **se quedan como están** y solo se marcan «de una persona inactiva», para que
+  quien lea el panel sepa que ese trabajo no tiene dueño.
+
+Mi recomendación es la **primera**: alguien tiene que responder por ese trabajo,
+y una bandeja sin dueño es donde las cosas se quedan. Pero no la aplico sin que
+usted lo diga, porque significa cargarle trabajo a una persona concreta.
+
+### E8. ¿Emitir la remisión es obligatorio antes de que salga el camión?
+
+La remisión ya existe (GOS-123) y arregló algo que costaba plata: el acta de
+recibo comparaba lo recibido contra lo **planeado**, así que un despacho
+planeado en 32.000 kg que cargó 31.400 y entregó 31.400 producía un faltante de
+600 kg reclamado a un transportador que entregó todo lo que recibió. Y al revés:
+un faltante real de 600 podía aparecer como un sobrante de 1.400.
+
+Ahora el acta compara contra la remisión. **Lo que no decidí:** si emitirla es
+obligatorio antes de despachar.
+
+Hoy **no bloquea**: si el despacho sale sin remisión, el acta se compara contra
+el plan y lo **dice** —en la respuesta y en la pantalla— nombrando que un
+faltante medido contra un plan es más débil. No lo bloqueé porque hay cargas que
+salen con la remisión del cliente y no de GLV, y eso es su operación, no una
+decisión técnica.
+
+Si la respuesta es que siempre debe haber remisión de GLV, el sistema impide
+registrar el acta sin ella.

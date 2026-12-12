@@ -1,4 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
+import PostulacionesDeProveedor from "./PostulacionesDeProveedor.jsx";
+import RecibirMercancia from "./RecibirMercancia.jsx";
+import MonedaDeBodega from "./MonedaDeBodega.jsx";
+import ReservasDeInventario from "./ReservasDeInventario.jsx";
 import { apiFetch as api } from "../api.js";
 
 const card = { background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 12, padding: "1.25rem" };
@@ -12,6 +16,12 @@ function Table({ columns, rows, empty = "Sin registros" }) {
   if (!rows.length) return <p style={{ color: "var(--color-text-secondary)", fontSize: 13 }}>{empty}</p>;
   return <div style={{ overflowX: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}><thead><tr>{columns.map(c => <th key={c.label} style={{ textAlign: "left", padding: "9px 8px", color: "var(--color-text-secondary)", borderBottom: "1px solid var(--color-border-tertiary)", fontWeight: 600 }}>{c.label}</th>)}</tr></thead><tbody>{rows.map((row, i) => <tr key={row.id || i}>{columns.map(c => <td key={c.label} style={{ padding: "10px 8px", borderBottom: "1px solid var(--color-border-tertiary)" }}>{c.render ? c.render(row) : row[c.key]}</td>)}</tr>)}</tbody></table></div>;
 }
+
+import { OrdenesDeServicio } from "./OrdenesDeServicio.jsx";
+// GOS-86 · El proveedor como ente aparte. Va bajo Compras y no bajo Clientes
+// porque es quien trata con proveedores, y porque el dueño los separó: uno
+// tiene cuentas por cobrar y el otro por pagar.
+import { Proveedores } from "./Proveedores.jsx";
 
 export default function ProcurementInventory({ user, showNotif }) {
   const [tab, setTab] = useState("overview");
@@ -41,7 +51,17 @@ export default function ProcurementInventory({ user, showNotif }) {
     try { await api(path, { method: "POST", body: JSON.stringify(payload) }); showNotif?.(message, "success"); await load(); }
     catch (e) { showNotif?.(e.message, "error"); }
   };
-  const nav = [["overview","Resumen"],["catalog","Catálogo"],["requests","Solicitudes"],["orders","Órdenes"],["stock","Inventario"]];
+  // GOS-67 · La pestaña de SERVICIOS.
+  //
+  // «Órdenes» son órdenes de COMPRA: se cierran cuando llega la mercancía. Un
+  // servicio no trae mercancía, se cierra cuando alguien acepta que se prestó,
+  // y por eso es una pestaña aparte y no una fila más en la de compras.
+  // GOS-86 · La pestaña de PROVEEDORES.
+  //
+  // Va acá y no en Clientes porque un proveedor no es un cliente: a él se le
+  // paga y con él se cruzan cuentas. Compartir pantalla sería compartir
+  // expediente, que es justo lo que el dueño decidió separar.
+  const nav = [["overview","Resumen"],["suppliers","Proveedores"],["catalog","Catálogo"],["requests","Solicitudes"],["orders","Órdenes"],["services","Servicios"],["stock","Inventario"]];
   if (loading) return <div style={{ padding: "2rem" }}>Cargando compras e inventario...</div>;
   return <div style={{ maxWidth: 1400 }}>
     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
@@ -52,6 +72,8 @@ export default function ProcurementInventory({ user, showNotif }) {
     <div style={{ display: "flex", gap: 7, flexWrap: "wrap", marginBottom: 16 }}>{nav.map(([id,label]) => <button key={id} onClick={() => setTab(id)} style={{ ...button, background: tab === id ? "#1B2A4A" : "#fff", color: tab === id ? "#fff" : "#1B2A4A", border: "1px solid #1B2A4A" }}>{label}</button>)}</div>
 
     {tab === "overview" && <Overview report={data.report} />}
+    {tab === "services" && <OrdenesDeServicio />}
+    {tab === "suppliers" && <Proveedores />}
     {tab === "catalog" && <div style={{ display: "grid", gridTemplateColumns: "minmax(280px, 0.9fr) minmax(0, 1.5fr)", gap: 16 }}>
       <div style={card}><h3 style={{ marginTop: 0 }}>Nuevo artículo</h3><form onSubmit={e => submit(e, "/procurement/items", Object.fromEntries(new FormData(e.currentTarget)), "Artículo creado.")}>
         <Field label="SKU"><input required name="sku" style={input}/></Field><Field label="Nombre"><input required name="name" style={input}/></Field><Field label="Unidad"><input required name="unit" defaultValue="und" style={input}/></Field><Field label="Stock mínimo"><input name="minimum_stock" type="number" min="0" defaultValue="0" style={input}/></Field><Field label="Costo estándar"><input name="standard_cost" type="number" min="0" step="0.01" defaultValue="0" style={input}/></Field><Field label="Moneda"><input name="currency" defaultValue="USD" style={input}/></Field><button style={button}>Crear artículo</button></form>
@@ -72,7 +94,48 @@ export default function ProcurementInventory({ user, showNotif }) {
       <div style={card}><h3 style={{marginTop:0}}>Órdenes de compra</h3><Table rows={data.orders} columns={[{label:"Código",key:"code"},{label:"Proveedor",key:"supplier_name"},{label:"Estado",key:"status"},{label:"Esperada",key:"expected_date"},{label:"Total",render:r=>Number(r.total||0).toLocaleString()+" "+r.currency},{label:"Acción",render:r=>r.status==="draft"&&["SUPER_ADMIN","CORPORATE_ADMIN","DIRECTOR","DIRECTIVO","CFO","COMPLIANCE"].includes(user?.role)&&<button style={{...button,padding:"5px 7px"}} onClick={()=>submit({preventDefault:()=>{}},`/procurement/orders/${r.id}/issue`,{},"Orden emitida.")}>Emitir</button>}]}/></div>
     </div>}
 
-    {tab === "stock" && <div style={{display:"grid",gridTemplateColumns:"minmax(280px,.8fr) minmax(0,1.7fr)",gap:16}}><div style={card}><h3 style={{marginTop:0}}>Movimiento manual</h3><form onSubmit={e=>{const f=new FormData(e.currentTarget);submit(e,"/procurement/movements",{item_id:Number(f.get("item_id")),warehouse_id:Number(f.get("warehouse_id")),movement_type:f.get("movement_type"),quantity:Number(f.get("quantity")),unit_cost:Number(f.get("unit_cost")||0),notes:f.get("notes")||null},"Movimiento registrado.");}}><Field label="Artículo"><select required name="item_id" style={input}><option value="">Seleccionar</option>{data.items.map(x=><option key={x.id} value={x.id}>{x.sku} · {x.name}</option>)}</select></Field><Field label="Bodega"><select required name="warehouse_id" style={input}><option value="">Seleccionar</option>{data.warehouses.map(x=><option key={x.id} value={x.id}>{x.code} · {x.name}</option>)}</select></Field><Field label="Tipo"><select name="movement_type" style={input}><option value="issue">Salida</option><option value="adjustment_in">Ajuste entrada</option><option value="adjustment_out">Ajuste salida</option></select></Field><Field label="Cantidad"><input required name="quantity" type="number" min="0.001" step="0.001" style={input}/></Field><Field label="Costo unitario"><input name="unit_cost" type="number" min="0" step="0.01" defaultValue="0" style={input}/></Field><Field label="Nota"><input name="notes" style={input}/></Field><button style={button}>Registrar movimiento</button></form></div><div style={card}><h3 style={{marginTop:0}}>Existencias y valorización</h3><Table rows={data.stock} columns={[{label:"Artículo",render:r=>r.sku+" · "+r.name},{label:"Bodega",render:r=>r.warehouse_code+" · "+r.warehouse_name},{label:"Físico",key:"physical"},{label:"Reservado",key:"reserved"},{label:"Disponible",key:"available"},{label:"Mínimo",key:"minimum_stock"},{label:"Valor",render:r=>Number(r.inventory_value||0).toLocaleString()}]}/></div></div>}
+    {tab === "stock" && <div style={{display:"grid",gridTemplateColumns:"minmax(280px,.8fr) minmax(0,1.7fr)",gap:16}}><div style={card}><h3 style={{marginTop:0}}>Movimiento manual</h3><form onSubmit={e=>{const f=new FormData(e.currentTarget);submit(e,"/procurement/movements",{item_id:Number(f.get("item_id")),warehouse_id:Number(f.get("warehouse_id")),movement_type:f.get("movement_type"),quantity:Number(f.get("quantity")),unit_cost:Number(f.get("unit_cost")||0),notes:f.get("notes")||null,adjustment_cause:String(f.get("movement_type")||"").startsWith("adjustment")?(f.get("adjustment_cause")||null):null},"Movimiento registrado.");}}><Field label="Artículo"><select required name="item_id" style={input}><option value="">Seleccionar</option>{data.items.map(x=><option key={x.id} value={x.id}>{x.sku} · {x.name}</option>)}</select></Field><Field label="Bodega"><select required name="warehouse_id" style={input}><option value="">Seleccionar</option>{data.warehouses.map(x=><option key={x.id} value={x.id}>{x.code} · {x.name}</option>)}</select></Field><Field label="Tipo"><select name="movement_type" style={input}><option value="issue">Salida</option><option value="adjustment_in">Ajuste entrada</option><option value="adjustment_out">Ajuste salida</option></select></Field><Field label="Cantidad"><input required name="quantity" type="number" min="0.001" step="0.001" style={input}/></Field><Field label="Costo unitario"><input name="unit_cost" type="number" min="0" step="0.01" defaultValue="0" style={input}/></Field>{/* GOS-101 · La causa del ajuste. El backend la exige para los dos tipos de
+            ajuste, así que la pantalla tiene que ofrecerla: si no, el formulario
+            falla y la persona no sabe qué le falta. Un control nuevo en el
+            servidor sin su casilla en pantalla es un módulo roto, no un módulo
+            protegido. */}
+        <Field label="Causa del ajuste"><select name="adjustment_cause" style={input}><option value="">— solo para ajustes —</option><option value="MERMA">Merma (sale stock)</option><option value="SOBRANTE">Sobrante (entra stock)</option><option value="RECLASIFICACION">Reclasificación</option><option value="OTRO">Otro</option></select></Field><Field label="Nota" hint="Obligatoria en un ajuste: qué pasó, no solo la causa."><input name="notes" style={input}/></Field><button style={button}>Registrar movimiento</button></form></div><div style={card}><h3 style={{marginTop:0}}>Existencias y valorización</h3><Table rows={data.stock} columns={[{label:"Artículo",render:r=>r.sku+" · "+r.name},{label:"Bodega",render:r=>r.warehouse_code+" · "+r.warehouse_name},{label:"Físico",key:"physical"},{label:"Reservado",key:"reserved"},{label:"Disponible",key:"available"},{label:"Mínimo",key:"minimum_stock"},{label:"Moneda",render:r=>r.warehouse_currency||"— sin declarar —"},{label:"Valor",render:r=>{
+      // GOS-103 · El valor va CON su moneda, o no va.
+      //
+      // Antes era `Number(r.inventory_value||0).toLocaleString()`: un número
+      // suelto, sin moneda, que sumaba costos de monedas distintas. Ahora el
+      // servidor devuelve un valor POR MONEDA y aquí se muestran todos; si hay
+      // dos, se ven las dos en vez de una suma que no significa nada.
+      const porMoneda = r.inventory_value_by_currency || {};
+      const claves = Object.keys(porMoneda).filter(k => k !== "SIN_MONEDA");
+      const partes = claves.map(k => `${Number(porMoneda[k]).toLocaleString()} ${k}`);
+      if (porMoneda.SIN_MONEDA !== undefined) {
+        partes.push(`${Number(porMoneda.SIN_MONEDA).toLocaleString()} sin moneda`);
+      }
+      return partes.length ? partes.join(" · ") : "—";
+    }}]}/></div></div>}
+
+    {/* GOS-188 · Las postulaciones de proveedor que llegan del sitio web. El
+        sistema crea una tarea que pide revisarlas y no había dónde revisarlas,
+        ni forma de ver lo que el proveedor escribió. */}
+    {/* GOS-208 · Recibir mercancía contra una orden. El endpoint movía el
+        inventario, creaba el lote y marcaba la línea, y no tenía pantalla —ni
+        se podía construir: ninguna consulta devolvía lo que falta por recibir. */}
+    <div style={{ marginTop: 20 }}><RecibirMercancia /></div>
+
+    {/* GOS-213 · La moneda de cada bodega. El endpoint para declararla existía
+        sin pantalla, y la lista de bodegas de arriba no mostraba la moneda: ni
+        se veía cuáles le faltan. Una bodega sin moneda hace que la valorización
+        de su inventario sea un número sin unidad. */}
+    <div style={{ marginTop: 20 }}><MonedaDeBodega /></div>
+
+    {/* GOS-218 · Las reservas. La tabla se LEÍA en dos sitios —la grilla calcula
+        `disponible = físico − reservado` y la guarda de salidas bloquea con
+        ella— y nadie la escribía: «disponible» era siempre igual a «físico», así
+        que el sistema dejaba prometer dos veces la misma mercancía. */}
+    <div style={{ marginTop: 20 }}><ReservasDeInventario /></div>
+
+    <div style={{ marginTop: 20 }}><PostulacionesDeProveedor /></div>
   </div>;
 }
 function Overview({ report }) {

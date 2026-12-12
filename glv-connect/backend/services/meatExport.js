@@ -18,6 +18,8 @@
 // acepte. El sistema dice qué falta cargar en lugar de dejar pasar.
 
 const db = require("../db/database");
+const cifras = require("../utils/cifras");
+const fecha = require("../utils/fechaLocal");
 
 const SPECIES = ["BOVINO", "BUFALINO", "OVINO", "CAPRINO", "PORCINO", "POLLO"];
 const THERMAL = ["CONGELADO", "REFRIGERADO"];
@@ -138,7 +140,7 @@ function registerPlant({ plantCode, plantName, country, scheme, destination = nu
 
 // Estado del registro de una planta para un destino y una especie.
 function plantStatus({ plantCode, scheme, destination = null, species = null, asOf = null }) {
-  const today = asOf || new Date().toISOString().slice(0, 10);
+  const today = asOf || fecha.hoy();
   const sc = String(scheme).toUpperCase();
   const dest = destination ? String(destination).toUpperCase() : null;
 
@@ -212,6 +214,16 @@ function recordCertificate({ lotCode, scheme, bodyCode = null, certificateNumber
     }
   }
 
+  // ─── GOS-249 · LOS KILOS DEL CERTIFICADO DEL LOTE ─────────────────────────
+  //
+  // Es la cantidad que declara un certificado halal, kósher o GACC, y ese
+  // papel viaja con el embarque: la autoridad del país de destino compara lo
+  // que dice el certificado con lo que llega. Un certificado por 1,5 kg de
+  // carne cuando llegan 1.500 es una discrepancia documental en el puerto de
+  // destino, que es donde cuesta más caro descubrirla.
+  const numCert = cifras.leerCifra(quantityKg, "quantity_kg", { permitirCero: true });
+  if (!numCert.ok) return { ok: false, ...numCert };
+
   const info = db.prepare(`
     INSERT INTO lot_certificates
       (operation_id, operation_code, lot_code, scheme_code, body_code, certificate_number,
@@ -220,7 +232,7 @@ function recordCertificate({ lotCode, scheme, bodyCode = null, certificateNumber
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
     .run(operationId, operationCode, lotCode, sch.scheme_code, bodyCode, certificateNumber,
          issuedAt, validUntil, plantCode, species ? String(species).toUpperCase() : null,
-         productCode, quantityKg, marblingScale, marblingGrade, userId);
+         productCode, numCert.value, marblingScale, marblingGrade, userId);
 
   return { ok: true, id: info.lastInsertRowid };
 }
@@ -244,7 +256,7 @@ function evaluateShipment({ destination, species, productCode = null,
                             transitDays = null, marbling = null, asOf = null }) {
   const blocking = [];
   const warnings = [];
-  const today = asOf || new Date().toISOString().slice(0, 10);
+  const today = asOf || fecha.hoy();
 
   if (!destination) {
     return { ok: false, error: "DESTINO_REQUERIDO",
