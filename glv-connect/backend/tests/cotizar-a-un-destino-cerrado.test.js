@@ -366,3 +366,71 @@ test("Argelia y los otros diez árabes están en el catálogo", () => {
     "diciendo que nadie cargó los requisitos, y para habilitarla hace falta que " +
     "una persona la confirme");
 });
+
+// ─── GOS-356 · LAS DOS MITADES TIENEN QUE HABLAR DEL MISMO PAÍS ─────────────
+//
+// `confirmarRuta` valida la ESPECIE contra su catálogo, con el motivo escrito:
+// confirmar «CO→DZ (BOVINO)» mientras los lotes viajan como BOV_NOVILLO deja una
+// fila que dice que la ruta está confirmada y un expediente que sigue
+// advirtiendo, sin que nadie entienda por qué.
+//
+// El mismo argumento vale para el PAÍS, y nadie lo había aplicado. El formato
+// admite dos o tres letras, así que «SDN» pasaba: quedaba una ruta «habilitada»
+// que la cotización —validada contra el catálogo desde GOS-354— nunca empareja.
+
+test("no se puede confirmar una ruta a un país que no existe", () => {
+  const u = H.seed("gos356_vet", "VETERINARIO");
+  for (const malo of ["SDN", "XX", "ZZZ"]) {
+    const r = hreq.confirmarRuta(
+      { origin_country: "CO", destination_country: malo,
+        species_code: "BOV_NOVILLO", source: "protocolo" }, u.id);
+    assert.equal(r.ok, false, `«${malo}» no debería aceptarse`);
+    assert.equal(r.error, "PAIS_DESCONOCIDO",
+      `«${malo}» pasa el formato —que admite tres letras— pero no es un país. ` +
+      `Dejaría una ruta «habilitada» que la cotización nunca empareja. ` +
+      JSON.stringify(r));
+  }
+});
+
+test("tampoco se le pueden cargar requisitos a un país que no existe", () => {
+  const u = H.seed("gos356_vet2", "VETERINARIO");
+  const r = hreq.crearRequisito(
+    { origin_country: "CO", destination_country: "SDN",
+      species_code: "BOV_NOVILLO", requirement_kind: "CERTIFICADO",
+      name: "Certificado sanitario" }, u.id);
+  assert.equal(r.error, "PAIS_DESCONOCIDO",
+    "si se aceptara, el expediente de CO→SD seguiría diciendo que nadie cargó " +
+    `nada mientras los requisitos existen bajo otro nombre. ${JSON.stringify(r)}`);
+});
+
+test("con el código correcto las dos mitades quedan DE ACUERDO", async () => {
+  // El contrapeso, y es lo que de verdad se está defendiendo: que lo que una
+  // persona confirma sea exactamente lo que el bloqueo de la cotización mira.
+  const { server, base } = await H.start(H.makeApp());
+  const pedir = H.client(base);
+  try {
+    const u = H.seed("gos356_vet3", "VETERINARIO");
+    const com = H.seed("gos356_com", "COMMERCIAL_DIRECTOR");
+
+    const req = hreq.crearRequisito(
+      { origin_country: "CO", destination_country: "LY",
+        species_code: "BOV_NOVILLO", requirement_kind: "CERTIFICADO",
+        name: "Certificado sanitario de exportación" }, u.id);
+    assert.equal(req.ok, true, JSON.stringify(req));
+
+    const conf = hreq.confirmarRuta(
+      { origin_country: "CO", destination_country: "LY",
+        species_code: "BOV_NOVILLO", source: "protocolo bilateral" }, u.id);
+    assert.equal(conf.ok, true, JSON.stringify(conf));
+
+    // Y la cotización la encuentra: mismo país, misma fila.
+    assert.equal(hreq.admisibilidadDeRuta("CO", "LY").estado, "CONFIRMADA");
+    const r = await pedir("POST", "/commercial/quotes", {
+      token: com.token,
+      body: { ...COT, origin_country: "CO", destination_country: "LY" } });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.equal(r.body.aviso_ruta ?? null, null,
+      "la ruta está confirmada, así que no debe avisar nada: si avisara, las " +
+      "dos mitades estarían mirando cosas distintas");
+  } finally { server.close(); }
+});

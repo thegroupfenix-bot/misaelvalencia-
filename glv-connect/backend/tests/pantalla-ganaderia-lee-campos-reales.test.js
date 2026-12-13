@@ -318,13 +318,19 @@ test("cada campo que la pantalla lee existe en alguna respuesta", async () => {
   // campos. Se confirma de verdad, porque la fila confirmada es la única que
   // trae `confirmed_by_name` y `confirmed_at`.
   const reqRuta = await call("POST", "/livestock/health-requirements", { ...t, body: {
-    origin_country: "CO", destination_country: "ZZ", species_code: "BOV_NOVILLO",
+    // GOS-356 · «ZZ» pasó a ser «YE»: confirmar una ruta y cargarle requisitos
+    // ahora exige que el país exista en el catálogo. «ZZ» no es un país, y una
+    // ruta confirmada hacia un país inexistente deja una fila que dice
+    // «habilitada» y que la cotización —validada desde GOS-354— nunca empareja.
+    // Yemen es un país real del catálogo y sirve igual para lo que esta prueba
+    // mide: que la pantalla lea campos que la API de verdad devuelve.
+    origin_country: "CO", destination_country: "YE", species_code: "BOV_NOVILLO",
     requirement_kind: "IDENTIFICACION", name: "Identificación del barrido",
     legal_basis: "Prueba del barrido de campos" } });
   assert.equal(reqRuta.status, 200, JSON.stringify(reqRuta.body));
 
   const confirmada = await call("POST", "/livestock/requirement-routes", { ...t, body: {
-    origin_country: "CO", destination_country: "ZZ", species_code: "BOV_NOVILLO",
+    origin_country: "CO", destination_country: "YE", species_code: "BOV_NOVILLO",
     source: "Fuente del barrido de campos, 2026-12" } });
   assert.equal(confirmada.status, 200, JSON.stringify(confirmada.body));
   anotar(confirmada.body);

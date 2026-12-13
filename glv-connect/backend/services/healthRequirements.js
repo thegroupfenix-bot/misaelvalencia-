@@ -115,6 +115,43 @@ function requisitos({ origen = null, destino = null, especie = null,
     sin_fuente: filas.filter(r => !r.legal_basis).length };
 }
 
+// GOS-356 · ¿EXISTE ESE PAÍS? El argumento ya estaba escrito, una columna al lado.
+//
+// `confirmarRuta` valida la ESPECIE contra su catálogo, con el motivo explicado:
+// «se podría confirmar CO→DZ (BOVINO) mientras los lotes viajan como
+// BOV_NOVILLO, y la confirmación no se aplicaría a ningún lote: quedaría una
+// fila que dice que la ruta está confirmada y un expediente que sigue
+// advirtiendo, sin que nadie entienda por qué».
+//
+// El mismo argumento, palabra por palabra, vale para el PAÍS, y nadie lo hizo.
+// Hoy se puede confirmar «CO→SDN» o cargarle requisitos: el formato lo acepta
+// —admite dos o tres letras— y queda una fila diciendo que la ruta está
+// habilitada que la cotización, ya validada contra el catálogo (GOS-354), nunca
+// va a emparejar. Los dos lados en desacuerdo, cada uno convencido de tener
+// razón, y el expediente de «CO→SD» seguiría diciendo que nadie cargó nada
+// mientras los requisitos existen bajo otro nombre.
+//
+// Va en una sola función y no copiada en cada sitio: la regla escrita dos veces
+// es lo que se arregla una sola vez, y es el defecto que más veces he cerrado en
+// este repositorio.
+function paisDelCatalogo(code) {
+  return db.prepare(
+    "SELECT 1 FROM country_catalog WHERE code = ? AND active = 1").get(code);
+}
+
+function fallaDePais(origen, destino) {
+  for (const [campo, valor] of [["origen", origen], ["destino", destino]]) {
+    if (!paisDelCatalogo(valor)) {
+      return fail("PAIS_DESCONOCIDO",
+        `«${valor}» no es un país del catálogo (${campo}). Use el código de dos ` +
+        `letras: CO, DZ, SA. Un país que no está en el catálogo deja una fila ` +
+        `que dice que la ruta está habilitada y que la cotización nunca va a ` +
+        `emparejar, porque ella sí valida contra el catálogo.`);
+    }
+  }
+  return null;
+}
+
 function crearRequisito(b = {}, userId = null) {
   const a = actor(userId);
   if (!a.ok) return a;
@@ -128,6 +165,11 @@ function crearRequisito(b = {}, userId = null) {
   if (!/^[A-Z]{2,3}$/.test(origen) || !/^[A-Z]{2,3}$/.test(destino)) {
     return fail("PAIS_INVALIDO",
       "El origen y el destino van como código de país (CO, BR, DZ, CN, AE).");
+  }
+  {
+    // El formato no alcanza: admite tres letras, así que «SDN» pasaba.
+    const mal = fallaDePais(origen, destino);
+    if (mal) return mal;
   }
   if (!CLASES[clase]) {
     return fail("CLASE_INVALIDA",
@@ -354,6 +396,16 @@ function confirmarRuta(b = {}, userId = null) {
     return fail("RUTA_INCOMPLETA",
       "La confirmación va por origen, destino y especie: lo que exige Argelia " +
       "para bovino no es lo que exige para ovino.");
+  }
+
+  // GOS-356 · El país, con el mismo argumento que la especie de veinte líneas
+  // más abajo: confirmar «CO→SDN» dejaría una fila que dice que la ruta está
+  // habilitada y que la cotización —que sí valida contra el catálogo— nunca va a
+  // emparejar, mientras el expediente de «CO→SD» sigue diciendo que nadie cargó
+  // nada.
+  {
+    const mal = fallaDePais(origen, destino);
+    if (mal) return mal;
   }
 
   // La especie va contra el catálogo, igual que al cargar un requisito. Sin
