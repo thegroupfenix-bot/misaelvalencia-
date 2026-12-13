@@ -313,6 +313,33 @@ test("cada campo que la pantalla lee existe en alguna respuesta", async () => {
     "los dos animales cargados tienen que contarse: ese conteo es el que el " +
     "requisito de identificación mira para pasar de FALTA a CUMPLE");
 
+  // GOS-337 · La confirmación del catálogo de una ruta. Mismo criterio que la
+  // identificación de arriba: la ruta se agrega al barrido, no se exentan los
+  // campos. Se confirma de verdad, porque la fila confirmada es la única que
+  // trae `confirmed_by_name` y `confirmed_at`.
+  const reqRuta = await call("POST", "/livestock/health-requirements", { ...t, body: {
+    origin_country: "CO", destination_country: "ZZ", species_code: "BOV_NOVILLO",
+    requirement_kind: "IDENTIFICACION", name: "Identificación del barrido",
+    legal_basis: "Prueba del barrido de campos" } });
+  assert.equal(reqRuta.status, 200, JSON.stringify(reqRuta.body));
+
+  const confirmada = await call("POST", "/livestock/requirement-routes", { ...t, body: {
+    origin_country: "CO", destination_country: "ZZ", species_code: "BOV_NOVILLO",
+    source: "Fuente del barrido de campos, 2026-12" } });
+  assert.equal(confirmada.status, 200, JSON.stringify(confirmada.body));
+  anotar(confirmada.body);
+
+  const rutasConf = await call("GET", "/livestock/requirement-routes", t);
+  assert.equal(rutasConf.status, 200, JSON.stringify(rutasConf.body));
+  anotar(rutasConf.body);
+  anotar(rutasConf.body.rutas?.[0] ?? {});
+  assert.ok((rutasConf.body.rutas || []).length >= 1,
+    "la ruta recién confirmada tiene que venir en la lista, o la pantalla " +
+    "muestra vacío sobre una confirmación que existe");
+  assert.ok(rutasConf.body.rutas[0].confirmed_by_name,
+    "y tiene que traer el nombre de quien confirmó: «completo» sin decir " +
+    "quién lo dice no se puede defender ante nadie");
+
   const falla = await call("POST", "/livestock/journey", { ...t, body: {
     speciesFamily: "ESPECIE_QUE_NO_EXISTE", totalHours: 10 } });
   assert.notEqual(falla.status, 200, JSON.stringify(falla.body));

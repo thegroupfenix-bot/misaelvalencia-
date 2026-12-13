@@ -60,6 +60,39 @@ module.exports = function animalHealthSchema(db, safeAlter) {
       UNIQUE(origin_country, destination_country, species_code, requirement_kind, name)
     );
 
+    -- ─── GOS-337 · Quién dice que el catálogo de una ruta está completo ─────
+    --
+    -- health_requirements dice QUÉ se cargó. No decía NADA sobre si lo
+    -- cargado es todo lo que el destino exige, y el expediente daba
+    -- «COMPLETO» con un solo requisito cumplido. Medido: un requisito de los
+    -- doce que una ruta real exige, satisfecho, y el veredicto salía COMPLETO
+    -- con el aviso en nulo.
+    --
+    -- Eso hace que cargar un catálogo PARCIAL sea peor que no cargar nada: sin
+    -- requisitos el sistema avisa «nadie los ha cargado, consúltelos con la
+    -- autoridad», y con tres de doce dice «completo».
+    --
+    -- Esta tabla guarda la afirmación de una PERSONA: «para esta ruta y esta
+    -- especie, contra esta fuente y en esta fecha, el catálogo está completo».
+    -- Sin esa fila, el expediente nunca lee COMPLETO.
+    CREATE TABLE IF NOT EXISTS health_requirement_routes (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      origin_country  TEXT    NOT NULL,
+      destination_country TEXT NOT NULL,
+      species_code    TEXT    NOT NULL,
+      -- Contra qué se confirmó: el certificado bilateral, la resolución, la
+      -- consulta a la autoridad. Sin esto la confirmación no se puede defender.
+      source          TEXT    NOT NULL,
+      confirmed_by    INTEGER REFERENCES users(id),
+      confirmed_at    TEXT    NOT NULL,
+      -- Se puede retirar: una ruta confirmada en 2024 no sigue confirmada
+      -- cuando el destino cambia sus exigencias.
+      withdrawn_at    TEXT,
+      withdrawn_by    INTEGER REFERENCES users(id),
+      withdraw_reason TEXT,
+      UNIQUE(origin_country, destination_country, species_code)
+    );
+
     -- Lote de animales. La unidad que se mueve y se certifica.
     CREATE TABLE IF NOT EXISTS animal_lots (
       id              INTEGER PRIMARY KEY AUTOINCREMENT,

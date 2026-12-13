@@ -197,6 +197,158 @@ function crearRequisito(b = {}, userId = null) {
     ].filter(Boolean) };
 }
 
+// ─── GOS-337 · La confirmación de que el catálogo de una ruta está completo ──
+//
+// `health_requirements` dice qué se cargó, y NADA decía si lo cargado es todo
+// lo que el destino exige. Medido: con UN requisito de los doce que una ruta
+// real exige, satisfecho, `expedienteDeLote` respondía `verdicto: "COMPLETO"`
+// y `aviso: null`.
+//
+// O sea que cargar un catálogo PARCIAL era peor que no cargar nada: sin
+// requisitos el sistema avisa «nadie los ha cargado, consúltelos con la
+// autoridad antes de embarcar», y con tres de doce decía «completo» sin una
+// sola salvedad. El dueño pidió en P2 que se carguen los requisitos reales de
+// la zona MENA, Argelia, China y el golfo pérsico; cargarlos ENCIMA de este
+// defecto habría convertido un aviso honesto en un verde falso.
+//
+// Por eso la confirmación es de una PERSONA y contra una FUENTE, y no un
+// recuento de filas: el sistema no puede saber si faltan requisitos que nadie
+// cargó. Es exactamente la misma razón por la que un requisito de clase no
+// automática sale MANUAL en vez de darse por cumplido.
+function rutaConfirmada(origen, destino, especie) {
+  return db.prepare(`SELECT * FROM health_requirement_routes
+     WHERE origin_country = ? AND destination_country = ?
+       AND species_code = ? AND withdrawn_at IS NULL`)
+    .get(String(origen || "").toUpperCase(),
+         String(destino || "").toUpperCase(),
+         String(especie || "").toUpperCase()) || null;
+}
+
+/** Las rutas con catálogo confirmado, para que la pantalla muestre cuáles. */
+function rutasConfirmadas(userId = null) {
+  // El nombre del confirmador va acotado: un LEFT JOIN pelado sobre `users`
+  // nombra al personal de otra empresa, que es el defecto que cerré en la
+  // bitácora del cliente en GOS-221. El catálogo de rutas SÍ es común a las
+  // tres —esa es la decisión de diseño, porque lo que exige Argelia no cambia
+  // según quién exporte— pero el nombre de quien confirmó no lo es.
+  const f = tenant.filterFor({ id: userId }, { alias: "u" });
+  const sql = f.ok ? (f.sql || "1=1") : "1=1";
+  const args = f.ok ? (f.args || []) : [];
+  const filas = db.prepare(`SELECT r.*, u.name AS confirmed_by_name
+      FROM health_requirement_routes r
+      LEFT JOIN users u ON u.id = r.confirmed_by AND ${sql}
+     ORDER BY r.origin_country, r.destination_country, r.species_code`).all(...args);
+  return { ok: true,
+    // Queda la procedencia sin nombrar a una persona ajena: «confirmado» sin
+    // decir por quién no se puede defender, y el nombre del empleado de otra
+    // empresa no es asunto de quien lee.
+    rutas: filas.map(r => ({ ...r,
+      confirmed_by_name: r.confirmed_by_name
+        ?? (r.confirmed_by ? "otra empresa del grupo" : null) })) };
+}
+
+/** Una persona afirma que el catálogo de una ruta está completo. */
+function confirmarRuta(b = {}, userId = null) {
+  const a = actor(userId);
+  if (!a.ok) return a;
+
+  const origen = String(b.origin_country ?? "").trim().toUpperCase();
+  const destino = String(b.destination_country ?? "").trim().toUpperCase();
+  const especie = String(b.species_code ?? "").trim().toUpperCase();
+  if (!origen || !destino || !especie) {
+    return fail("RUTA_INCOMPLETA",
+      "La confirmación va por origen, destino y especie: lo que exige Argelia " +
+      "para bovino no es lo que exige para ovino.");
+  }
+
+  // La especie va contra el catálogo, igual que al cargar un requisito. Sin
+  // esto se podría confirmar «CO→DZ (BOVINO)» mientras los lotes viajan como
+  // BOV_NOVILLO, y la confirmación no se aplicaría a ningún lote: quedaría una
+  // fila que dice que la ruta está confirmada y un expediente que sigue
+  // advirtiendo, sin que nadie entienda por qué. Una confirmación que no
+  // confirma nada es peor que ninguna. Lo encontré escribiendo la prueba: mis
+  // propios casos usaban «BOVINO», que no es un código del catálogo, y la
+  // confirmación lo aceptaba mientras que cargar un requisito con esa especie
+  // ya se rechazaba desde antes.
+  if (especie !== "*" && !db.prepare(
+      "SELECT 1 FROM animal_species WHERE code = ? AND active = 1").get(especie)) {
+    return fail("ESPECIE_DESCONOCIDA",
+      `'${especie}' no es una especie activa del catálogo. Use el código tal ` +
+      `como lo trae 'GET /livestock/species', o '*' si la confirmación cubre ` +
+      `todas.`);
+  }
+
+  // Sin fuente no hay confirmación. Es la misma regla que el requisito «de
+  // palabra», pero acá no admite excepción: el requisito sin fuente se carga y
+  // queda MARCADO, mientras que esta fila es la que APAGA el aviso del
+  // expediente. Una afirmación que apaga un aviso tiene que poder defenderse.
+  const fuente = String(b.source ?? "").trim();
+  if (fuente.length < 10) {
+    return fail("FUENTE_REQUERIDA",
+      "Diga contra qué se confirmó: el certificado bilateral, la resolución, " +
+      "la consulta a la autoridad y su fecha. Esta fila es la que hace que el " +
+      "expediente deje de advertir, así que tiene que poder defenderse ante " +
+      "quien pregunte por qué el lote salió.");
+  }
+
+  // Confirmar una ruta SIN requisitos cargados diría «completo: no exige
+  // nada», que de ningún destino es cierto.
+  const cuantos = db.prepare(`SELECT COUNT(*) c FROM health_requirements
+     WHERE origin_country = ? AND destination_country = ?
+       AND (species_code = ? OR species_code = '*') AND active = 1`)
+    .get(origen, destino, especie).c;
+  if (cuantos === 0) {
+    return fail("RUTA_SIN_REQUISITOS",
+      `No hay un solo requisito cargado para ${origen}→${destino} (${especie}). ` +
+      `Confirmar que el catálogo está completo cuando está vacío diría que el ` +
+      `destino no exige nada, y eso no es cierto de ningún destino.`);
+  }
+
+  const ya = rutaConfirmada(origen, destino, especie);
+  if (ya) {
+    return fail("RUTA_YA_CONFIRMADA",
+      `La ruta ${origen}→${destino} (${especie}) ya está confirmada desde el ` +
+      `${ya.confirmed_at}. Retírela si cambió lo que el destino exige.`);
+  }
+
+  const info = db.prepare(`INSERT INTO health_requirement_routes
+      (origin_country, destination_country, species_code, source,
+       confirmed_by, confirmed_at)
+    VALUES (?,?,?,?,?,?)
+    ON CONFLICT(origin_country, destination_country, species_code) DO UPDATE SET
+      source = excluded.source, confirmed_by = excluded.confirmed_by,
+      confirmed_at = excluded.confirmed_at,
+      withdrawn_at = NULL, withdrawn_by = NULL, withdraw_reason = NULL`)
+    .run(origen, destino, especie, fuente, userId, fecha.hoy());
+
+  return { ok: true, id: info.lastInsertRowid,
+    origin_country: origen, destination_country: destino,
+    species_code: especie, requisitos_al_confirmar: cuantos };
+}
+
+/** Retira la confirmación: el destino cambió lo que exige. */
+function retirarRuta(b = {}, userId = null) {
+  const a = actor(userId);
+  if (!a.ok) return a;
+
+  const origen = String(b.origin_country ?? "").trim().toUpperCase();
+  const destino = String(b.destination_country ?? "").trim().toUpperCase();
+  const especie = String(b.species_code ?? "").trim().toUpperCase();
+  const motivo = String(b.reason ?? "").trim();
+  if (motivo.length < 10) {
+    return fail("MOTIVO_REQUERIDO",
+      "Retirar la confirmación vuelve a poner el expediente en advertencia: " +
+      "diga por qué, para que quien lo lea sepa qué cambió.");
+  }
+  const ya = rutaConfirmada(origen, destino, especie);
+  if (!ya) return fail("RUTA_NO_CONFIRMADA", "Esa ruta no está confirmada.");
+
+  db.prepare(`UPDATE health_requirement_routes
+     SET withdrawn_at = ?, withdrawn_by = ?, withdraw_reason = ?
+     WHERE id = ?`).run(fecha.hoy(), userId, motivo, ya.id);
+  return { ok: true, id: ya.id };
+}
+
 function desactivarRequisito(id, { reason } = {}, userId = null) {
   const a = actor(userId);
   if (!a.ok) return a;
@@ -392,6 +544,29 @@ function expedienteDeLote(lotId, userId = null, { fechaEmbarque = null } = {}) {
   const obligatoriosQueFaltan = faltan.filter(e => e.mandatory);
   const manuales = evaluados.filter(e => e.estado === "MANUAL");
 
+  // GOS-337 · Con el nombre de quien confirmó, para que el expediente no diga
+  // solo «confirmado» sino quién lo confirmó y contra qué.
+  const confirmada = (() => {
+    const f = rutaConfirmada(lote.origin_country, lote.destination_country,
+                             lote.species_code);
+    if (!f) return null;
+    // La detectora de fugas marcó mi primera versión —`SELECT name FROM users
+    // WHERE id = ?` sin filtro— y tiene razón. Acotarlo a secas dejaría
+    // «COMPLETO» sin decir quién lo dice, que es lo que lo hace defendible, así
+    // que el nombre sale solo cuando es de la propia empresa y si no se dice
+    // que fue otra del grupo.
+    let nombre = null;
+    if (f.confirmed_by) {
+      const fu = tenant.filterFor({ id: userId });
+      const sqlU = fu.ok ? (fu.sql || "1=1") : "1=1";
+      const argsU = fu.ok ? (fu.args || []) : [];
+      const u = db.prepare(`SELECT name FROM users WHERE id = ? AND ${sqlU}`)
+        .get(f.confirmed_by, ...argsU);
+      nombre = u?.name ?? "otra empresa del grupo";
+    }
+    return { ...f, confirmed_by_name: nombre };
+  })();
+
   return { ok: true, lote,
     fecha_de_corte: corte,
     requisitos: evaluados,
@@ -399,12 +574,25 @@ function expedienteDeLote(lotId, userId = null, { fechaEmbarque = null } = {}) {
     faltan: faltan.length,
     manuales: manuales.length,
     sin_fuente: evaluados.filter(e => e.sin_fuente).length,
+    // GOS-337 · Quién afirmó que el catálogo de esta ruta está completo. Sin
+    // esa afirmación, el veredicto NO puede leer COMPLETO: con un requisito de
+    // los doce que una ruta real exige, satisfecho, decía «completo» y sin
+    // aviso. El sistema no puede saber si faltan requisitos que nadie cargó.
+    catalogo_confirmado: !!confirmada,
+    catalogo_confirmado_por: confirmada?.confirmed_by_name ?? null,
+    catalogo_confirmado_el: confirmada?.confirmed_at ?? null,
+    catalogo_fuente: confirmada?.source ?? null,
     // El veredicto NO dice «apto»: dice si hay algo obligatorio que falte. Un
     // expediente con requisitos de verificación manual pendientes no es apto
     // por omisión, y el sistema no se puede atribuir esa firma.
     verdicto: reqs.length === 0 ? "SIN_REQUISITOS"
       : obligatoriosQueFaltan.length ? "INCOMPLETO"
       : manuales.length ? "FALTA_VERIFICACION_HUMANA"
+      // Todo lo cargado se cumple, pero nadie afirmó que lo cargado sea todo.
+      // Es un estado distinto de COMPLETO y se dice con su propio nombre: un
+      // sinónimo de «completo» acá sería la mentira que este cambio existe
+      // para no decir.
+      : !confirmada ? "CUMPLE_LO_CARGADO"
       : "COMPLETO",
     aviso: reqs.length === 0
       ? `No hay requisitos cargados para ${lote.origin_country}→` +
@@ -414,6 +602,14 @@ function expedienteDeLote(lotId, userId = null, { fechaEmbarque = null } = {}) {
       : manuales.length
         ? `${manuales.length} requisito(s) los tiene que verificar una persona: ` +
           `el sistema no puede comprobarlos y no se los da por cumplidos.`
+      : !confirmada
+        ? `Se cumple ${reqs.length === 1 ? "el único requisito CARGADO" :
+             `los ${reqs.length} requisitos CARGADOS`}, y nadie ha ` +
+          `confirmado que ${reqs.length === 1 ? "ese sea el único" : "esos sean todos"} ` +
+          `que ${lote.destination_country} ` +
+          `exige para ${lote.species_code}. Mientras la ruta no esté ` +
+          `confirmada contra su fuente, esto no es un expediente completo: es ` +
+          `un expediente que cumple lo que alguien alcanzó a cargar.`
         : null };
 }
 
@@ -581,4 +777,5 @@ module.exports = {
   CLASES, clases, requisitos, crearRequisito, desactivarRequisito,
   reactivarRequisito, autoridades, crearAutoridad, expedienteDeLote,
   RESULTADOS, clavesDeLaRuta, registrarPrueba, pruebasDeLote,
+  rutaConfirmada, rutasConfirmadas, confirmarRuta, retirarRuta,
 };

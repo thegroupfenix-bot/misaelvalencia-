@@ -396,6 +396,31 @@ router.get("/event-catalogs", requirePerm(M, "VER"), guard((_req, res) => {
 //
 // Va ANTES de que nada la necesite: sin estas rutas el requisito existe y no
 // hay con qué satisfacerlo.
+// ─── GOS-337 · Confirmar que el catálogo de una ruta está completo ──────────
+//
+// Sin esta afirmación el expediente no puede leer COMPLETO. Va antes de las
+// rutas de `/lots/:id/...` por el mismo motivo que `GET /masters` en GOS-335:
+// una paramétrica vecina se come un segmento literal si queda después.
+router.get("/requirement-routes", requirePerm(M, "VER"), guard((req, res) => {
+  send(res, hreq.rutasConfirmadas(req.user?.id));
+}));
+
+router.post("/requirement-routes", requirePerm(M, "APROBAR"), guard((req, res) => {
+  const r = hreq.confirmarRuta(req.body || {}, req.user?.id);
+  if (r.ok) audit(req, "RUTA_SANITARIA_CONFIRMADA", "health_requirement_routes",
+                  r.id, { ruta: `${r.origin_country}→${r.destination_country}`,
+                          especie: r.species_code,
+                          requisitos: r.requisitos_al_confirmar });
+  send(res, r);
+}));
+
+router.post("/requirement-routes/withdraw", requirePerm(M, "APROBAR"), guard((req, res) => {
+  const r = hreq.retirarRuta(req.body || {}, req.user?.id);
+  if (r.ok) audit(req, "RUTA_SANITARIA_RETIRADA", "health_requirement_routes",
+                  r.id, { motivo: req.body?.reason });
+  send(res, r);
+}));
+
 router.get("/tag-kinds", requirePerm(M, "VER"), guard((_req, res) => {
   res.json({ ok: true, tag_kinds: ah.TAG_KINDS, sexes: ah.SEXOS,
              unfit_reasons: ah.UNFIT_REASONS });

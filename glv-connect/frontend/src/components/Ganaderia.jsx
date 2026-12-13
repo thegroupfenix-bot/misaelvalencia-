@@ -924,6 +924,113 @@ function Bitacora({ obrando, correr }) {
 const TONO_ESTADO = { CUMPLE: "ok", FALTA: "danger", VENCIDO: "danger",
                       MANUAL: "warn" };
 
+// ─── GOS-337 · Quién afirma que el catálogo de una ruta está completo ───────
+//
+// Medido antes de construir: con UN requisito de los doce que una ruta real
+// exige, satisfecho, el expediente respondía `verdicto: "COMPLETO"` y el aviso
+// en nulo. O sea que cargar un catálogo PARCIAL era peor que no cargar nada —
+// sin requisitos el sistema avisa «nadie los ha cargado, consúltelos con la
+// autoridad», y con tres de doce decía «completo».
+//
+// El dueño pidió cargar los requisitos reales de MENA, Argelia, China y el
+// golfo pérsico. Cargarlos encima de ese defecto habría convertido un aviso
+// honesto en un verde falso, así que esto va PRIMERO.
+//
+// LO QUE ESTA PANTALLA NO HACE: no deduce la confirmación del número de
+// requisitos cargados. El sistema no puede saber cuántos faltan que nadie
+// cargó; solo una persona que miró la fuente puede afirmarlo, y por eso la
+// fuente es obligatoria y queda escrita al lado de su nombre.
+function RutasConfirmadas() {
+  const rutas = useDatos("/livestock/requirement-routes");
+  const { obrando, correr, Aviso } = useAccion({ onHecho: rutas.recargar });
+  const [f, setF] = useState({ origin_country: "", destination_country: "",
+                               species_code: "", source: "" });
+
+  const confirmar = () => apiFetch("/livestock/requirement-routes",
+    { method: "POST", body: f });
+  const retirar = (r) => {
+    const motivo = window.prompt(
+      "¿Por qué se retira la confirmación? El expediente vuelve a advertir, " +
+      "así que quien lo lea tiene que saber qué cambió.");
+    if (!motivo) return null;
+    return apiFetch("/livestock/requirement-routes/withdraw", { method: "POST",
+      body: { origin_country: r.origin_country,
+              destination_country: r.destination_country,
+              species_code: r.species_code, reason: motivo } });
+  };
+
+  const vigentes = (rutas.datos?.rutas || []).filter(r => !r.withdrawn_at);
+
+  return (
+    <div style={{ marginTop: 14, paddingTop: 12,
+                  borderTop: "1px solid var(--line)" }}>
+      <div style={titulo}>
+        <strong>Rutas con catálogo confirmado</strong>
+        <Chip tone={vigentes.length ? "ok" : "warn"}>
+          {vigentes.length} confirmada(s)
+        </Chip>
+      </div>
+      <p style={{ fontSize: 13, color: "var(--muted)" }}>
+        Mientras una ruta no esté confirmada, el expediente de sus lotes dice{" "}
+        <strong>«cumple lo cargado»</strong> y no «completo»:{" "}
+        <em>el sistema no puede saber si faltan requisitos que nadie cargó.</em>
+      </p>
+      {rutas.error && <Fallo error={rutas.error} que="las rutas confirmadas"
+        onRecargar={rutas.recargar} />}
+      <Aviso />
+
+      <div style={fila}>
+        <Txt label="Origen" value={f.origin_country} ph="CO"
+          onChange={v => setF({ ...f, origin_country: v })} />
+        <Txt label="Destino" value={f.destination_country} ph="DZ"
+          onChange={v => setF({ ...f, destination_country: v })} />
+        <Txt label="Especie" value={f.species_code} ph="BOVINO"
+          hint="lo que exige Argelia para bovino no es lo de ovino"
+          onChange={v => setF({ ...f, species_code: v })} />
+      </div>
+      <div style={{ ...fila, marginTop: 8 }}>
+        <Txt label="Contra qué se confirmó" value={f.source}
+          ph="Certificado bilateral ICA–MADR Argelia, rev. 2026-03"
+          hint="esta frase es la que se le muestra a quien pregunte por qué el lote salió"
+          onChange={v => setF({ ...f, source: v })} />
+        <Btn variant="primary"
+          disabled={obrando || !f.origin_country.trim() ||
+                    !f.destination_country.trim() || !f.species_code.trim() ||
+                    f.source.trim().length < 10}
+          onClick={() => correr(confirmar, "Ruta confirmada")}>
+          Confirmar la ruta
+        </Btn>
+      </div>
+
+      <Table head={["Ruta", "Especie", "Fuente", "Confirmó", "Fecha", ""]}>
+        {(rutas.datos?.rutas || []).map(r => (
+          <tr key={r.id} style={{ opacity: r.withdrawn_at ? 0.5 : 1 }}>
+            <td style={{ fontFamily: "monospace" }}>
+              {r.origin_country}→{r.destination_country}
+            </td>
+            <td>{r.species_code}</td>
+            <td>{r.source}</td>
+            <td>{r.confirmed_by_name || "—"}</td>
+            <td>{r.confirmed_at}</td>
+            <td>
+              {r.withdrawn_at
+                ? <Chip tone="warn">retirada {r.withdrawn_at}</Chip>
+                : <Btn disabled={obrando}
+                       onClick={() => correr(() => retirar(r), "Confirmación retirada")}>
+                    Retirar
+                  </Btn>}
+            </td>
+          </tr>
+        ))}
+      </Table>
+      {(rutas.datos?.rutas || []).length === 0 && (
+        <Empty icon="○" title="Ninguna ruta confirmada"
+          hint="Todo expediente dirá «cumple lo cargado» hasta que alguien confirme contra la fuente que el catálogo de esa ruta está completo." />
+      )}
+    </div>
+  );
+}
+
 function Requisitos() {
   const clases = useDatos("/livestock/health-requirement-kinds");
   const [filtro, setFiltro] = useState({ origen: "", destino: "" });
@@ -992,6 +1099,8 @@ function Requisitos() {
             onChange={v => setFiltro({ ...filtro, destino: v })} />
           <Btn onClick={lista.recargar}>Buscar</Btn>
         </div>
+
+        <RutasConfirmadas />
 
         <Table head={["Ruta", "Especie", "Clase", "Requisito", "Clave", "Antelación",
                       "Vigencia", "Fuente", "Estado", ""]}>
@@ -1238,6 +1347,21 @@ function Expediente() {
             <div style={{ padding: 10, borderRadius: 8, border: "1px solid var(--line)",
                           fontSize: 13, margin: "8px 0" }}>
               {d.aviso}
+            </div>
+          )}
+          {/* GOS-337 · Quién afirmó que el catálogo de la ruta está completo, y
+              contra qué. Sin esto el veredicto COMPLETO no se puede defender
+              ante nadie: diría «completo» sin decir quién lo dice. */}
+          {d.requisitos?.length > 0 && (
+            <div style={{ fontSize: 13, margin: "8px 0" }}>
+              {d.catalogo_confirmado
+                ? <>Catálogo de la ruta <strong>confirmado</strong>
+                    {d.catalogo_confirmado_por ? <> por {d.catalogo_confirmado_por}</> : null}
+                    {d.catalogo_confirmado_el ? <> el {d.catalogo_confirmado_el}</> : null}
+                    {d.catalogo_fuente ? <> · <em>{d.catalogo_fuente}</em></> : null}
+                  </>
+                : <>Catálogo de la ruta <strong>sin confirmar</strong>: nadie ha
+                    afirmado que lo cargado sea todo lo que el destino exige.</>}
             </div>
           )}
           {d.requisitos?.length > 0 && (
