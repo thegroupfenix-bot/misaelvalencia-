@@ -7029,6 +7029,69 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-318 · Los prospectos del sitio web no tenían ninguna pantalla
+
+Última pareja real de las catorce escrituras sin pantalla, y resultó ser más que
+dos escrituras: **el módulo entero no tenía interfaz**. Cuatro rutas —listar, ver
+el detalle, asignar y reintentar el aviso al agente— y **cero pantallas**.
+
+### Lo que pasaba
+
+El formulario del sitio escribe el prospecto por `POST /quotes/intake`. El
+sistema crea una tarea que pide revisarlo. Y **no había dónde revisarlo**: entraba
+un prospecto comercial y nadie podía verlo sin pegarle a la API a mano.
+
+### Cuatro cosas que la pantalla respeta, y ninguna es obvia
+
+1. **La lista no trae correo ni teléfono, y la pantalla no finge que sí.** El
+   servidor los omite a propósito: la lista se ve desde nivel 65 y el contacto
+   solo con 70. Una columna vacía donde debería ir un correo se lee como «este
+   prospecto no dejó correo» — lo contrario de lo que pasa, y haría descartar a
+   alguien que sí dejó cómo contactarlo.
+2. **El estado del aviso al agente se ve.** Asignar dispara un correo que puede
+   quedar pendiente o fallido. **Asignado no quiere decir avisado**, y sin verlo
+   se asigna un prospecto sin saber si el agente se enteró — que es exactamente
+   el caso en que el prospecto se pierde. El botón de reintentar aparece solo
+   donde tiene sentido: ofrecerlo sobre un aviso ya enviado haría dudar de que se
+   haya enviado.
+3. **Los agentes salen del servidor**, que los acota por empresa. Un selector de
+   usuarios cualquiera ofrecería agentes de otra empresa del grupo, y el servidor
+   los rechaza.
+4. **El motivo del rechazo va tal como lo escribe el servidor.** Son tres
+   distintos —no es agente comercial, no es de esta empresa, no tiene correo
+   corporativo— y mandan a arreglar cosas diferentes. Una frase propia los
+   volvería uno solo.
+
+La pestaña se muestra **desde nivel 65**, que es lo que el servidor exige para
+listar: un menú que lleva a un 403 enseña a desconfiar del menú.
+
+### Lo que esta pantalla NO decide
+
+A qué empresa pertenece un prospecto que llega del formulario: la tabla **no
+tiene columna de empresa**. Está en las preguntas abiertas y no me lo invento.
+
+### Mi defecto: mi prueba acusó código correcto, otra vez
+
+La prueba de «está montada» miraba **una lista de archivos que yo escribí**
+—`App.jsx` y `ModulePanels.jsx`—, la monté en `CommercialWorkspace.jsx`, y la
+prueba la dio por no montada.
+
+Arreglé la prueba: ahora **recorre todo el frontend** buscando quién la importa y
+la pinta. Una lista de sitios donde «deberían» montarse las pantallas es una copia
+a mano del diseño, y se desfasa el día que haya un sitio más. **Segunda vez en dos
+ciclos** que un detector mío marca algo que está bien, y las dos veces la salida
+fue arreglar el detector, no el código.
+
+Y una de las de siempre, octava vez: la prueba del estado del aviso medía el
+nombre del campo, que queda en el mapa de tonos y en la condición del botón, así
+que apagar la rama que lo pinta la dejaba verde.
+
+**4.429 pruebas, 0 fallas** en las tres zonas.
+
+### Queda una
+
+`POST /agro/costings`: el panel lista los costeos y no hay dónde crear uno.
+
 ## GOS-317 · La retención estaba apagada entera y no había dónde encenderla
 
 ### Primero, la cuenta honesta del barrido
