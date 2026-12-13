@@ -53,6 +53,121 @@ const plata = (v, moneda = "COP") => {
   } catch { return `${v} ${moneda}`; }
 };
 
+// ─── GOS-315 · ABRIR UN FONDO DE CAJA MENOR ─────────────────────────────────
+//
+// EL HUECO QUE ESTO CIERRA
+//
+// `POST /cash-documents/funds` no lo llamaba ninguna pantalla, y el día del
+// arreglo había **cero fondos**. Todo gasto de caja menor se descarga contra un
+// fondo, así que el módulo entero —cargar el gasto, presentarlo, autorizarlo,
+// pagarlo, los soportes, las reglas de gasto, el informe a recursos humanos—
+// estaba construido sobre algo que nadie podía crear desde la aplicación.
+//
+// No era «falta una pantalla»: el módulo no arrancaba.
+//
+// LO QUE ESTA PANTALLA DECIDE, Y POR QUÉ
+//
+// 1 · LA MONEDA SE PIDE AL ABRIR, y solo acá. Un fondo no puede mezclar
+//     monedas, así que éste es el único momento en que se elige: después no hay
+//     dónde cambiarla sin volver inconsistente lo ya gastado.
+//
+// 2 · EL CÓDIGO REPETIDO SE TRADUCE. El servicio contesta `FONDO_YA_EXISTE`, y
+//     mostrar esa constante en mayúsculas hace parecer una falla del sistema lo
+//     que es «cambie el código». El resto de errores se muestran como vienen:
+//     el servidor ya los escribe en frases.
+//
+// 3 · EL BOTÓN DEPENDE DE LO OBLIGATORIO. El servicio rechaza sin código o sin
+//     nombre; ofrecer el botón para que falle enseña que los botones mienten.
+//
+// 4 · EL MONTO NO SE RELLENA CON CERO. Un fondo abierto en cero no tiene de
+//     dónde gastar, y un cero prellenado invita a confirmarlo sin mirar.
+function AbrirFondo({ onAbierto }) {
+  const [abriendo, setAbriendo] = useState(false);
+  const [f, setF] = useState({ fund_code: "", name: "", area: "",
+                               currency: "COP", assigned_amount: "" });
+  const [error, setError] = useState(null);
+  const [obrando, setObrando] = useState(false);
+
+  const set = (k) => (e) => setF(v => ({ ...v, [k]: e.target.value }));
+
+  async function abrir() {
+    setObrando(true); setError(null);
+    try {
+      const r = await apiFetch("/cash-documents/funds", { method: "POST", body: {
+        fund_code: f.fund_code.trim(), name: f.name.trim(),
+        area: f.area.trim() || undefined, currency: f.currency,
+        assigned_amount: f.assigned_amount.trim() || undefined } });
+      if (r?.ok === false) {
+        setError(r.error === "FONDO_YA_EXISTE"
+          ? `Ya hay un fondo con el código ${f.fund_code.trim()}. Use otro ` +
+            `código: el del fondo que existe no se puede reusar aunque esté ` +
+            `cerrado, porque sus movimientos siguen colgando de él.`
+          : (r.detail || r.error));
+        return;
+      }
+      setF({ fund_code: "", name: "", area: "", currency: "COP",
+             assigned_amount: "" });
+      setAbriendo(false);
+      onAbierto?.();
+    } catch (e) { setError(e.message); }
+    finally { setObrando(false); }
+  }
+
+  if (!abriendo) {
+    return (
+      <div style={{ marginTop: 10 }}>
+        <Btn variant="primary" onClick={() => setAbriendo(true)}>Abrir un fondo</Btn>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ marginTop: 12, paddingTop: 12,
+                  borderTop: "1px solid var(--line)", display: "grid", gap: 10 }}>
+      <strong style={{ fontSize: 13.5 }}>Abrir un fondo</strong>
+      <div style={{ display: "grid", gap: 10,
+                    gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))" }}>
+        <Field label="Código *" hint="No se puede repetir ni reusar.">
+          <input style={inp} value={f.fund_code} disabled={obrando}
+                 onChange={set("fund_code")} />
+        </Field>
+        <Field label="Nombre *">
+          <input style={inp} value={f.name} disabled={obrando}
+                 onChange={set("name")} />
+        </Field>
+        <Field label="Área">
+          <input style={inp} value={f.area} disabled={obrando}
+                 onChange={set("area")} />
+        </Field>
+        <Field label="Moneda *"
+               hint="Un fondo no mezcla monedas: esto solo se elige al abrirlo.">
+          <select style={inp} value={f.currency} disabled={obrando}
+                  onChange={set("currency")}>
+            <option value="COP">COP</option>
+            <option value="USD">USD</option>
+            <option value="BRL">BRL</option>
+          </select>
+        </Field>
+        <Field label="Monto asignado"
+               hint="Con lo que arranca el saldo. Sin separador de miles.">
+          <input style={inp} value={f.assigned_amount} disabled={obrando}
+                 onChange={set("assigned_amount")} />
+        </Field>
+      </div>
+
+      {error && <Card tone="danger" compact>{error}</Card>}
+
+      <div style={{ display: "flex", gap: 8 }}>
+        <Btn variant="primary"
+             disabled={obrando || !f.fund_code.trim() || !f.name.trim()}
+             onClick={abrir}>Abrir fondo</Btn>
+        <Btn variant="ghost" disabled={obrando}
+             onClick={() => { setAbriendo(false); setError(null); }}>Cancelar</Btn>
+      </div>
+    </div>
+  );
+}
+
 // ─── Los fondos de caja menor ───────────────────────────────────────────────
 
 function Fondos({ fondos, onRecargar }) {
@@ -73,13 +188,25 @@ function Fondos({ fondos, onRecargar }) {
         <strong>Fondos de caja menor</strong>
         <Empty icon="○" title="Sin fondos abiertos"
                hint="Un fondo se abre entregando plata a un área, y arranca con ese monto como saldo." />
+        {/* GOS-315 · El vacío EXPLICABA cómo se abre un fondo y no ofrecía
+            hacerlo. Sin fondo no hay de dónde gastar, así que el módulo
+            completo —cargar, presentar, autorizar, pagar, los soportes, las
+            reglas de gasto— colgaba de algo que nadie podía crear desde la
+            aplicación. Medido el día del arreglo: cero fondos. */}
+        <AbrirFondo onAbierto={onRecargar} />
       </Card>
     );
   }
 
   return (
     <Card>
-      <strong>Fondos de caja menor</strong>
+      <div style={{ display: "flex", justifyContent: "space-between",
+                    alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <strong>Fondos de caja menor</strong>
+        {/* Abrir también con fondos ya abiertos: cada área lleva el suyo, así
+            que un botón que solo apareciera en el vacío dejaría abrir UNO. */}
+        <AbrirFondo onAbierto={onRecargar} />
+      </div>
       <div style={{ marginTop: 10, display: "grid", gap: 8 }}>
         {fondos.map(f => {
           const vacio = Number(f.balance) <= 0;
