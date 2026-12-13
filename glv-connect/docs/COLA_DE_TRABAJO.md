@@ -7029,6 +7029,74 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-319 · El costeo de agro se podía calcular y no se podía guardar
+
+**La última de las catorce.** `POST /agro/costings` no lo llamaba ninguna
+pantalla: el panel calculaba el valor en aduana con cuatro cifras y nada más. El
+costeo completo —arancel, IVA, merma, costos en puerto, margen y **precio de
+venta por tonelada**— se podía calcular, mirar en pantalla, y perder.
+
+Lo dice el comentario de la propia ruta: «la etapa COSTOS de la cadena no tenía
+de dónde sacar el dato». Una escritura sin pantalla que rompe una cadena entera.
+
+### Por qué no bastaba con «un botón de guardar»
+
+El formulario del valor en aduana toma **cuatro** cifras; el costeo toma **doce**.
+Un botón de guardar sobre ese formulario habría guardado un costeo con arancel
+cero, IVA cero y margen cero — y **un costeo con margen cero no es incompleto:
+dice que se vende al costo**.
+
+### Tres cosas que la pantalla dice
+
+1. **El incoterm decide qué NO se suma.** En CIF el flete y el seguro ya vienen
+   en el precio del proveedor. Las casillas se **deshabilitan en vez de
+   esconderse**: esconderlas haría creer que el costeo las ignoró.
+2. **Las cifras que se muestran son las del motor.** La ruta recalcula a
+   propósito —«un costeo guardado con cifras que no salen del motor no se puede
+   auditar»—, así que mostrar lo tecleado haría creer que se guardó eso.
+3. **El aviso de magnitud llega al guardar**, comparado contra la historia de
+   esta empresa.
+
+### Lo que el sabotaje destapó: dos propiedades sin defender
+
+Saboteando el motor encontré que mi prueba del incoterm cubría **media
+propiedad**:
+
+- Miraba el flete y **no el seguro**. Son dos reglas distintas —CFR incluye flete
+  y **no** seguro—, así que una sola afirmación dejaba la otra mitad abierta. Un
+  costeo CFR con el seguro en cero queda **por debajo** de lo que cuesta.
+- No cubría **el incoterm en minúscula**, que es el caso real que el propio
+  código describe: alguien escribe «cif», la comparación con la lista en
+  mayúsculas falla, el precio CIF se trata como FOB y **se le vuelve a sumar lo
+  que ya traía**. Un costeo inflado sin un solo aviso, y el precio de venta sale
+  de ahí.
+
+Las dos quedan con prueba. El código ya estaba bien; lo que faltaba era que
+alguien lo defendiera.
+
+### Mis defectos: tres, y los tres de pruebas mías
+
+1. **Mi extracción tomó un valor por omisión como nombre de campo** —el `false`
+   de `vatExcluded = false`— y reportó que el formulario no mandaba un campo
+   llamado «false». Tercera vez en tres ciclos que una prueba mía acusa código
+   correcto.
+2. **Mi patrón casó la ruta equivocada.** `computeCosting` lo llaman **dos**
+   rutas —la de previsualizar y la de guardar— y mi expresión suelta casaba la
+   primera, así que el sabotaje de la segunda pasaba verde. Anclado a la ruta que
+   guarda.
+3. Y las dos propiedades a medias de arriba.
+
+Nueve sabotajes, los nueve rojos al final.
+
+**4.436 pruebas, 0 fallas** en las tres zonas.
+
+### Con esto se cierra el frente
+
+De las catorce escrituras sin pantalla que midió GOS-315: **cuatro eran falsos
+positivos** del barrido, **dos** correctas por diseño (las entradas del sitio
+web), y **ocho** eran reales y están cerradas —GOS-308, 314, 315, 316, 317, 318 y
+319—. El frente queda en cero.
+
 ## GOS-318 · Los prospectos del sitio web no tenían ninguna pantalla
 
 Última pareja real de las catorce escrituras sin pantalla, y resultó ser más que
