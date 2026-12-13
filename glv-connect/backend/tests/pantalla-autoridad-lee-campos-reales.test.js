@@ -126,6 +126,32 @@ test("cada campo que la pantalla lee existe en alguna respuesta", async () => {
   const barrido = await call("POST", "/authority/sweep", { ...t, body: {} });
   anotar(barrido.body);
 
+  // GOS-342 · La comprobación de lo autorizado. Se agrega al barrido en vez de
+  // exentar su campo: la pantalla lee `detail`, que el servidor SÍ devuelve pero
+  // solo en las respuestas de FALLO —«lo que se va a ejecutar no es lo que se
+  // autorizó»—, y un barrido que solo pasa por los caminos felices no lo ve.
+  //
+  // Hace falta una solicitud REAL y autorizada: sobre un id que no existe la
+  // respuesta es `NOT_FOUND` a secas, sin `detail`, y el barrido seguiría sin
+  // ver el campo. Lo comprobé antes de escribir esto en vez de suponerlo.
+  const solicitud = db.prepare(`INSERT INTO authorization_requests
+      (request_code, subject, request_kind, scope, description, origin,
+       requested_by, requested_at, status, amount_minor, currency,
+       payload_json, payload_hash, organization_id)
+      VALUES ('AUT-CAMPOS-1', 'Anticipo', 'PAGO', 'OPERACION', 'Del barrido',
+              'MANUAL', ?, '2026-12-13', 'AUTORIZADA', 1000, 'COP',
+              '{"a":1}', 'huella-que-no-coincide', ?)`)
+    .run(JEFE.id, GLV).lastInsertRowid;
+
+  const comprobar = await call("POST", `/authority/requests/${solicitud}/verify`,
+    { ...t, body: { payload: { a: 2 } } });
+  anotar(comprobar.body);
+  assert.equal(comprobar.body.error, "CONTENIDO_ALTERADO",
+    `el contenido no coincide con la huella guardada: ${JSON.stringify(comprobar.body)}`);
+  assert.ok(comprobar.body.detail,
+    "y la respuesta tiene que traer la FRASE, que es lo que la pantalla " +
+    "muestra a quien discute el monto");
+
   assert.ok(vistas.size > 15,
     `las respuestas trajeron ${vistas.size} claves: si son tan pocas, las rutas ` +
     `no devolvieron las filas creadas y la comparación no significa nada`);

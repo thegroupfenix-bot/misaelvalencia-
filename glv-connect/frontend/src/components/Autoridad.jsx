@@ -482,10 +482,113 @@ function Barrido({ obrando, correr }) {
 
 // ─── La pantalla ────────────────────────────────────────────────────────────
 
+// ─── GOS-342 · «Yo autoricé otra cosa» ──────────────────────────────────────
+//
+// El servicio `verifyPayload` existe desde hace ciclos, está probado, tiene
+// ruta —`POST /authority/requests/:id/verify`— y **ninguna pantalla lo
+// llamaba**. Su propio comentario dice para qué está: «la disputa clásica es
+// *yo autoricé otra cosa*; se resuelve comparando el hash de lo que se aprobó
+// contra lo que se fue a ejecutar».
+//
+// O sea: la prueba documental que resuelve esa disputa estaba construida y no
+// se podía pedir desde la aplicación. Es la clase que este proyecto lleva
+// cerrando entero —un control correcto que nadie invoca—, y acá la mitad que
+// faltaba era la pantalla.
+//
+// LO QUE ESTA PANTALLA NO HACE, Y POR QUÉ
+//
+// No se cablea sola antes de ejecutar. Decidir QUÉ operaciones exigen una
+// autorización previa es una regla del negocio —qué monto, qué módulo, qué
+// cargo— y no la invento. Lo que sí se puede hacer sin decidir nada es que una
+// persona pueda pedir la comprobación cuando la necesite, que es exactamente
+// para lo que el servicio se escribió.
+//
+// El contenido se pega tal cual: TIENE que ser el JSON que se va a ejecutar,
+// porque la huella es sobre el texto exacto. Si la pantalla lo "arreglara"
+// —reordenara claves, quitara espacios— la comprobación diría «alterado» sobre
+// algo idéntico, y entonces nadie volvería a creerle.
+function Comprobar() {
+  const { obrando, correr, Aviso } = useAccion();
+  const [id, setId] = useState("");
+  const [texto, setTexto] = useState("");
+  const [res, setRes] = useState(null);
+  const [malFormado, setMalFormado] = useState(null);
+
+  async function comprobar() {
+    setRes(null); setMalFormado(null);
+    let payload;
+    try {
+      payload = JSON.parse(texto);
+    } catch (e) {
+      // Un JSON mal pegado NO se manda: el servidor calcularía la huella de un
+      // texto roto y respondería «alterado», que es la respuesta equivocada a
+      // un problema de copiado.
+      setMalFormado(e.message);
+      return { ok: false, error: "CONTENIDO_ILEGIBLE" };
+    }
+    const r = await apiFetch(`/authority/requests/${Number(id)}/verify`,
+      { method: "POST", body: { payload } });
+    setRes(r);
+    return r;
+  }
+
+  return (
+    <Card>
+      <strong style={{ display: "block", marginBottom: 8 }}>
+        Lo autorizado contra lo que se va a ejecutar
+      </strong>
+      <p style={{ fontSize: 13, color: "var(--muted)" }}>
+        Resuelve la disputa de <em>«yo autoricé otra cosa»</em>: compara la huella
+        de lo que se aprobó contra el contenido que se va a ejecutar.{" "}
+        <strong>Pegue el contenido exacto</strong> — la huella es sobre el texto,
+        así que reordenar una clave ya da distinto.
+      </p>
+      <Aviso />
+
+      <div style={fila}>
+        <Txt label="Número de solicitud" value={id} tipo="number"
+          onChange={setId} />
+      </div>
+      <Field label="Contenido que se va a ejecutar (JSON)"
+        hint="tal cual, sin reacomodar">
+        <textarea style={{ ...inputEstilo, minHeight: 140, fontFamily: "monospace" }}
+          value={texto} placeholder={'{"concepto":"...","monto":1000000}'}
+          onChange={e => setTexto(e.target.value)} />
+      </Field>
+      <div style={{ ...fila, marginTop: 8 }}>
+        <Btn variant="primary" disabled={obrando || !id || !texto.trim()}
+          onClick={() => correr(comprobar, "Comprobación hecha")}>
+          Comprobar
+        </Btn>
+      </div>
+
+      {malFormado && (
+        <Card tone="danger" compact style={{ marginTop: 12 }}>
+          <strong>El contenido no es JSON válido</strong> y por eso no se mandó:{" "}
+          {malFormado}. Si se enviara, la huella de un texto roto saldría
+          «alterada» y el problema parecería del contenido autorizado cuando es
+          del copiado.
+        </Card>
+      )}
+
+      {res && (
+        <Card tone={res.ok ? "ok" : "danger"} compact style={{ marginTop: 12 }}>
+          {res.ok
+            ? <><strong>Coincide.</strong> Lo que se va a ejecutar es
+                exactamente lo que se autorizó.</>
+            : <><strong>{String(res.error || "").replace(/_/g, " ")}.</strong>{" "}
+                {res.detail || "La comprobación no pasó."}</>}
+        </Card>
+      )}
+    </Card>
+  );
+}
+
 const PESTANAS = [
   { k: "conceder", t: "Conceder y revocar", C: Conceder },
   { k: "delegar", t: "Delegar turno", C: Delegar },
   { k: "barrido", t: "Vencidas", C: Barrido },
+  { k: "comprobar", t: "Comprobar lo autorizado", C: Comprobar },
 ];
 
 export function Autoridad() {
