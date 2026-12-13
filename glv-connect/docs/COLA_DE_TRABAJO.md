@@ -7029,6 +7029,82 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-332 · «Esta columna no se mueve»: el panel que lo confesaba y no hacía nada
+
+El dueño pidió, textualmente: «deseo que los paneles sus botones estén activos,
+sean geniales y haya suficiente botones de utilidad, necesito que esto esté
+funcional y podamos cargar información».
+
+### Lo que medí, y lo que tuve que descartar de mi propia medición
+
+Busqué en los 80 paneles cuáles no pueden cargar nada. Mi primera medición marcó
+**30** y era **falsa**: no contaba los que guardan por el ayudante `api`.
+Corregida dio **diez**, y de ésas **seis eran falsos positivos míos** — visores de
+PDF, componentes controlados que guardan a través de su pantalla padre, y uno que
+sube archivos por `FormData`.
+
+**Una era real**, y es exactamente lo que el dueño describe.
+
+### El panel que lo confesaba
+
+`PostulacionesDeProveedor` tenía **un solo botón: «Ver»**. Y su propia celda del
+estado lo decía, escrito en la pantalla:
+
+> «esta columna no se mueve»
+
+Un proveedor se postula desde el sitio, el sistema crea una tarea pidiendo
+revisarla, alguien la abre… y no podía hacer nada. **Un panel que avisa de que su
+propio dato no sirve es un panel que no sirve.**
+
+Y la tarjeta del detalle remataba: «el alta se hace en la pantalla de
+proveedores, con este código de postulación para que quede ligada» — o sea,
+mandaba a hacer a mano, en otro sitio, un paso cuyo camino el servidor **ya tenía
+servido**: `POST /suppliers` acepta `application_id` desde hace ciclos.
+
+### Lo que un ciclo anterior ya había resuelto bien
+
+El estado **no se mueve a propósito**, y está documentado: «qué estados son
+legítimos es una decisión del dueño». En cambio la respuesta del detalle trae
+`ya_procesada`, derivado de si existe un proveedor ligado — «entre una columna de
+estado que nadie mueve y la existencia real del proveedor, el que no miente es el
+segundo».
+
+**Eso estaba solo en el detalle.** La lista no lo traía, y por eso la pantalla caía
+en la columna quieta. Ahora lo deriva también la lista, **en el servidor**: una
+pantalla que lo dedujera por su cuenta se desincronizaría del detalle.
+
+### Lo que se agregó
+
+- La celda muestra **«proveedor creado» / «pendiente de alta»**, con el estado
+  original debajo y en pequeño — sigue siendo lo que la postulación trae, pero
+  deja de ser lo que se lee de un vistazo.
+- **El alta, ahí mismo**, con la razón social **prellenada** desde la postulación
+  —hacerla teclear de nuevo es donde se cambia una letra y nace un proveedor que
+  no se puede cruzar con su postulación— y mandando `application_id`, sin lo cual
+  la postulación seguiría diciendo que nadie la procesó.
+- El código lo pone quien da de alta, **no se inventa en la pantalla**: un
+  consecutivo armado acá choca con el del servidor, y el choque sale como un
+  error que parece del sistema.
+- Y el alta **solo se ofrece si no hay proveedor ya creado**: un duplicado parte
+  en dos su historial de pagos y de documentos.
+
+### Mi defecto: cuatro de cinco sabotajes no mordieron, los cuatro por lo mismo
+
+Medí **el nombre** en vez del efecto, cuatro veces en una sola prueba:
+
+- `ya_procesada` también elige el color del chip, así que volver a mostrar la
+  columna quieta pasaba;
+- el patrón de «no ofrecer dos veces» casaba con el ternario del chip de la
+  lista, que no decide nada sobre el botón;
+- `company` aparece en los respaldos de lectura, así que quitar el prellenado
+  pasaba;
+- y el alias `AS ya_procesada` sobrevivió a reemplazar la subconsulta por un `0`,
+  con lo cual la respuesta mentía «ninguna procesada» para todas.
+
+Ya van **doce veces** en esta sesión. No es descuido: es que escribir
+`assert.match(archivo, /nombre/)` es lo primero que sale, y casi nunca es la
+propiedad. Las cuatro quedaron exigiendo la expresión que de verdad decide.
+
 ## GOS-331 · La puerta salió ROJA, y encontró algo peor que lo que yo buscaba
 
 El ciclo anterior empujé antes de que la puerta terminara, diciendo qué quedaba
