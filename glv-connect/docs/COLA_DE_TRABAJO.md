@@ -7029,6 +7029,69 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-325 · El veterinario llenaba el dictamen entero para enterarse al final
+
+Segunda de las diez lecturas sin pantalla: `GET /credentials/puedo-firmar`.
+Contesta, **antes de empezar**, si quien va a firmar puede hacerlo — y si no, por
+qué, con cuatro motivos distintos y una frase propia para cada uno: sin
+credencial, sin número, sin verificar, vencida. Ninguna pantalla la consultaba.
+
+### Por qué es un defecto de orden, no de información
+
+El bloqueo existe porque el dueño lo pidió en su respuesta 18: un dictamen
+firmado con tarjeta vencida **no vale** ante la autoridad sanitaria del país de
+destino — el embarque parecería tener dictamen y no lo tendría, y eso se descubre
+en el puerto de llegada.
+
+Pero la pantalla validaba **el formulario** —que cada animal marcado no apto
+tenga su causa— y recién al final el servidor rechazaba por la credencial. El
+veterinario llenaba el lote completo, apretaba «Firmar el dictamen», y ahí se
+enteraba.
+
+**Es exactamente el defecto que ya cerré una vez en los soportes de caja menor**,
+donde lo anoté como lección. Volvió, en otro módulo.
+
+### Lo que había antes, y por qué no alcanzaba
+
+Había un aviso, escrito por mí: «este dictamen lo firma un veterinario con
+tarjeta vigente». Pero era **fijo**: le decía lo mismo a todo el mundo. Al que
+tiene la tarjeta al día lo asustaba sin motivo; al que la tiene vencida no le
+decía que era **su** caso. Ahora dice con qué credencial firma y hasta cuándo, o
+cuál es el problema concreto.
+
+El motivo que se muestra es **el del servidor, sin reescribir**: registrar la
+credencial, ponerle el número, pedir que la verifiquen o renovarla son cuatro
+acciones distintas. Y la regla **no se recalcula** en la pantalla: preguntar no es
+decidir, y dos copias de la misma regla se desincronizan.
+
+### Mi defecto, dos veces en el mismo archivo y el mismo ciclo
+
+Dos pruebas mías tomaron **la coincidencia equivocada** de un archivo de mil
+líneas:
+
+- `Ganaderia.jsx` tiene **tres** variables llamadas `puede`, en tres componentes
+  —capacidad, horas, dictamen—, y mi patrón tomó la primera, que no sabe nada de
+  credenciales;
+- y pinta `{a.detalle}` en otros **dos** componentes, así que cambié la frase de
+  la credencial por una propia y la prueba siguió verde.
+
+Dos veces seguidas no es descuido: **buscar por nombre en un archivo grande no
+sirve**, hay que delimitar el trozo antes de afirmar nada. Las dos quedaron
+acotadas —una al componente del botón, otra a la tarjeta— y las dos muerden.
+
+Y una tercera, de la familia que vengo arrastrando: iba a exigir que el `disabled`
+del botón nombrara la credencial, cuando lo correcto es que la nombre a través de
+una sola condición que reúne todo lo que impide firmar. **Quinta vez en cinco
+ciclos**, pero ésta la vi **antes** de tocar el código.
+
+### Un defecto mío de bulto
+
+La función que quita comentarios recibe **una ruta** y yo le pasé el **contenido
+ya leído**. Falló con «nombre demasiado largo» — ruidoso, que es la forma buena de
+equivocarse.
+
+Cuatro sabotajes, los cuatro rojos al final.
+
 ## GOS-324 · La puerta parecía colgarse, y era yo lanzándola tres veces
 
 Dos corridas de la puerta se quedaron pegadas en la primera zona horaria. La
