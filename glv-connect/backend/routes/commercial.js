@@ -23,6 +23,7 @@ const OT = require("../services/operationTerms");
 // instante '2026-12-07 00:14:49' le quitaba un día a toda vigencia.
 const fecha = require("../utils/fechaLocal");
 const tenant = require("../services/tenantScope");
+const hreq = require("../services/healthRequirements");
 
 // ─── GOS-233 · El alcance de empresa en comercial ───────────────────────────
 //
@@ -654,6 +655,33 @@ router.post("/quotes", crear40, (req, res) => {
       return res.status(400).json({ error: `Incoterm inválido. Válidos: ${VALID_INCOTERMS.join(", ")}` });
     }
 
+    // GOS-352 · ¿Está abierto ese destino? La pregunta que nadie hacía.
+    //
+    // `health_requirement_routes` registra qué parejas origen-destino alguien
+    // confirmó y cuáles RETIRÓ, y hasta hoy ninguna línea fuera del módulo de
+    // ganadería la consultaba. Se podía cotizar a un destino que una persona
+    // cerró a propósito, con fecha, autor y motivo escritos en la tabla.
+    //
+    // RETIRADA bloquea porque es una afirmación de una persona. SIN_DATO no
+    // bloquea porque es silencio: el sistema no puede distinguir «esta ruta está
+    // cerrada» de «esta ruta no se ha cargado todavía», y bloquear con el
+    // catálogo a medio llenar dejaría al grupo sin poder cotizar a ningún
+    // destino. El motivo completo está en `services/healthRequirements.js`.
+    const adm = hreq.admisibilidadDeRuta(origin_country, destination_country);
+    if (adm.estado === "RETIRADA") {
+      return res.status(409).json({
+        error: "RUTA_RETIRADA",
+        detail: `La ruta ${String(origin_country).toUpperCase()} → ` +
+          `${String(destination_country).toUpperCase()} fue RETIRADA` +
+          (adm.desde ? ` el ${String(adm.desde).slice(0, 10)}` : "") +
+          (adm.motivo ? `: ${adm.motivo}` : ".") +
+          " Cotizar a un destino cerrado es el error que cuesta un contenedor " +
+          "devuelto. Si la habilitación se recuperó, vuelva a confirmar la ruta " +
+          "en Ganadería antes de cotizar.",
+        origin_country, destination_country,
+      });
+    }
+
     let product_name_es = null;
     if (product_id) {
       const prod = db.prepare("SELECT name_es FROM pc_products WHERE id = ?").get(product_id);
@@ -690,7 +718,26 @@ router.post("/quotes", crear40, (req, res) => {
     quoteAudit(quote.id, "QUOTE_CREATED", req.user.username, req.user.role,
       null, { quote_number, status: "DRAFT", quantity, origin_country, destination_country }, "OK");
 
-    return res.status(201).json(quote);
+    // GOS-352 · El silencio queda REGISTRADO, no solo mostrado.
+    //
+    // Cuando nadie ha confirmado ni retirado la ruta, la cotización se emite
+    // —es silencio, no un cierre— pero el hecho entra a la bitácora de la
+    // cotización. Un aviso que solo se pinta en la pantalla se pierde con el
+    // refresco, y después nadie puede decir si se cotizó a ciegas o sobre una
+    // ruta comprobada. Con la línea en la bitácora, el día que un embarque se
+    // devuelva se puede saber cuál de las dos cosas pasó.
+    let aviso = null;
+    if (adm.estado === "SIN_DATO") {
+      aviso = `Nadie ha confirmado todavía la ruta ` +
+        `${String(origin_country).toUpperCase()} → ` +
+        `${String(destination_country).toUpperCase()}. La cotización se emite, ` +
+        `pero el expediente sanitario de esa ruta está sin verificar: ` +
+        `confírmela en Ganadería antes de comprometer el embarque.`;
+      quoteAudit(quote.id, "RUTA_SIN_CONFIRMAR", req.user.username, req.user.role,
+        null, { origin_country, destination_country }, "AVISO", aviso);
+    }
+
+    return res.status(201).json(aviso ? { ...quote, aviso_ruta: aviso } : quote);
   } catch (e) {
     console.error("[POST /commercial/quotes]", e.message);
     return res.status(500).json({ error: "Error creando cotización." });

@@ -224,6 +224,76 @@ function rutaConfirmada(origen, destino, especie) {
          String(especie || "").toUpperCase()) || null;
 }
 
+// GOS-352 · ¿Se puede COTIZAR a este destino?
+//
+// EL DEFECTO QUE CIERRA
+//
+// `health_requirement_routes` dice qué parejas origen-destino alguien confirmó y
+// cuáles retiró, y NADA fuera del módulo de ganadería la consultaba. Medido: la
+// única referencia a esta tabla en todo el servidor estaba en
+// `routes/livestock.js`. O sea que hoy se puede emitir una cotización a un
+// destino cuya ruta una persona RETIRÓ a propósito, y nadie se entera hasta el
+// puerto de llegada. La nota de la cola lo dice sin rodeos: «cotizar a un
+// destino cerrado es exactamente el error que cuesta un contenedor devuelto».
+//
+// LAS TRES RESPUESTAS, Y POR QUÉ NO SON DOS
+//
+// La nota pedía «no avisar, BLOQUEAR». Aplicado tal cual sobre una tabla que
+// está a medio cargar, mañana no se podría cotizar a NINGÚN destino: el catálogo
+// tiene 50 países y las rutas confirmadas son muchas menos. Eso no es mejorar,
+// es romper lo que funciona, y se habría revertido en un día.
+//
+// La distinción que lo resuelve sin decidir nada que no me toque:
+//
+//   RETIRADA  · una PERSONA afirmó que esa ruta está cerrada, con fecha, autor y
+//               motivo. Eso es una afirmación, y se BLOQUEA.
+//   SIN_DATO  · nadie ha dicho nada. Eso es silencio, no una afirmación, y el
+//               sistema no puede saber si la ruta está cerrada o si solo falta
+//               cargarla. Se AVISA y queda registrado, no se bloquea.
+//   CONFIRMADA· alguien respondió por ella y sigue vigente. Pasa.
+//
+// Tratar el silencio como un cierre sería inventar una regla de negocio; tratar
+// un cierre declarado como un aviso sería desoír a quien lo declaró. Son dos
+// errores distintos y cada uno tiene su respuesta.
+//
+// POR ESPECIE, NO: medido y dicho. `pc_products` —de donde sale el producto de
+// una cotización— NO declara especie, así que no hay forma honesta de resolver
+// qué especie se está cotizando. Por eso la pregunta se hace por PAREJA
+// origen-destino: si alguna ruta de esa pareja sigue vigente, el destino está
+// abierto para algo; si TODAS fueron retiradas, está cerrado. Inventar un puente
+// de categoría a especie habría puesto un bloqueo sobre una equivalencia que
+// nadie confirmó, y un bloqueo mal fundado se desactiva entero a la primera
+// queja, con lo cual el que sí estaba bien se va con él.
+function admisibilidadDeRuta(origen, destino) {
+  const o = String(origen || "").trim().toUpperCase();
+  const d = String(destino || "").trim().toUpperCase();
+  if (!o || !d) return { estado: "SIN_DATO", vigentes: 0, retiradas: 0 };
+
+  // ALCANCE GLOBAL A PROPOSITO: el catálogo de rutas es común a las tres
+  // empresas, y es la decisión de diseño que ya está escrita veinte líneas más
+  // abajo: lo que exige Argelia no cambia según quién exporte.
+  const filas = db.prepare(
+    `SELECT withdrawn_at, withdraw_reason, species_code, withdrawn_by
+       FROM health_requirement_routes
+      WHERE origin_country = ? AND destination_country = ?`).all(o, d);
+
+  const vigentes = filas.filter(f => !f.withdrawn_at);
+  const retiradas = filas.filter(f => f.withdrawn_at);
+
+  if (vigentes.length) {
+    return { estado: "CONFIRMADA", vigentes: vigentes.length,
+             retiradas: retiradas.length };
+  }
+  if (retiradas.length) {
+    const u = retiradas[retiradas.length - 1];
+    return { estado: "RETIRADA", vigentes: 0, retiradas: retiradas.length,
+             // El motivo viaja con la respuesta: un bloqueo que no dice por qué
+             // se lee como una falla del sistema y alguien lo termina quitando.
+             motivo: u.withdraw_reason || null, desde: u.withdrawn_at || null };
+  }
+  return { estado: "SIN_DATO", vigentes: 0, retiradas: 0 };
+}
+
 /** Las rutas con catálogo confirmado, para que la pantalla muestre cuáles. */
 function rutasConfirmadas(userId = null) {
   // El nombre del confirmador va acotado: un LEFT JOIN pelado sobre `users`
@@ -778,4 +848,5 @@ module.exports = {
   reactivarRequisito, autoridades, crearAutoridad, expedienteDeLote,
   RESULTADOS, clavesDeLaRuta, registrarPrueba, pruebasDeLote,
   rutaConfirmada, rutasConfirmadas, confirmarRuta, retirarRuta,
+  admisibilidadDeRuta,
 };
