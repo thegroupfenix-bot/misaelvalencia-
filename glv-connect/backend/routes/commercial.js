@@ -635,9 +635,13 @@ router.post("/quotes", crear40, (req, res) => {
   try {
     const {
       product_id, product_code, quantity, unit = "kg",
-      origin_country, destination_country, incoterm = "CIF", currency = "USD",
+      incoterm = "CIF", currency = "USD",
       client_id, payment_conditions, validity_days = 15, internal_notes,
     } = req.body;
+    // GOS-354 · Con `let` porque se NORMALIZAN más abajo: el código validado es
+    // el que se guarda y el que consulta la admisibilidad. Guardar lo que llegó
+    // del formulario y consultar lo normalizado deja las dos cosas en desacuerdo.
+    let { origin_country, destination_country } = req.body;
 
     if (!origin_country || !destination_country || quantity == null) {
       return res.status(400).json({ error: "origin_country, destination_country y quantity son obligatorios." });
@@ -667,6 +671,44 @@ router.post("/quotes", crear40, (req, res) => {
     // cerrada» de «esta ruta no se ha cargado todavía», y bloquear con el
     // catálogo a medio llenar dejaría al grupo sin poder cotizar a ningún
     // destino. El motivo completo está en `services/healthRequirements.js`.
+    // GOS-354 · EL PAÍS TIENE QUE EXISTIR, y es lo que hacía esquivable el
+    // bloqueo que yo mismo acababa de poner.
+    //
+    // Nada validaba los códigos de país al cotizar. Dos consecuencias, y la
+    // segunda es mía:
+    //
+    //   1 · se podía cotizar a un país que no existe —«XX», «Pepe»— y la
+    //       cotización quedaba guardada con un destino que nadie puede embarcar;
+    //   2 · el bloqueo de ruta retirada o vencida (GOS-352, GOS-353) se ESQUIVA
+    //       escribiendo el destino distinto: con «DZA» o «Argelia» en vez de
+    //       «DZ», la consulta no encuentra la ruta cerrada y el sistema responde
+    //       «nadie ha confirmado» en vez de bloquear. Una guarda cuya premisa
+    //       nadie hace cumplir es una guarda que PARECE estar.
+    //
+    // No inventa una convención: `routes/clients.js` ya valida el código contra
+    // `country_catalog` antes de asociarle un país a un cliente. Esto aplica la
+    // misma, en el sitio donde se compromete el dinero.
+    const paisValido = (c) => db.prepare(
+      "SELECT 1 FROM country_catalog WHERE code = ? AND active = 1").get(c);
+    const oPais = String(origin_country).trim().toUpperCase();
+    const dPais = String(destination_country).trim().toUpperCase();
+    for (const [campo, valor] of [["origin_country", oPais], ["destination_country", dPais]]) {
+      if (!paisValido(valor)) {
+        return res.status(400).json({
+          error: "PAIS_DESCONOCIDO",
+          detail: `«${valor}» no es un país del catálogo. Use el código de dos ` +
+            `letras (CO, DZ, SA). Un destino que no está en el catálogo deja la ` +
+            `cotización con una ruta que nadie puede comprobar ni bloquear.`,
+          campo,
+        });
+      }
+    }
+
+    // Normalizados: la consulta de admisibilidad se hace con el MISMO código que
+    // se validó, no con lo que llegó del formulario.
+    origin_country = oPais;
+    destination_country = dPais;
+
     const adm = hreq.admisibilidadDeRuta(origin_country, destination_country);
 
     // GOS-353 · La habilitación caducó. Bloquea igual que la retirada —una fecha

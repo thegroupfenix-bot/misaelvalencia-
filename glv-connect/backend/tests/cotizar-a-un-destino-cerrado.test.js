@@ -282,3 +282,87 @@ test("confirmar una ruta ACEPTA la vigencia, y rechaza una ilegible", () => {
        WHERE origin_country='CO' AND destination_country='OM'`).get().valid_until,
     "2030-06-30", "y se guarda de verdad, no solo se responde");
 });
+
+// ─── GOS-354 · EL ESCAPE DE MI PROPIO BLOQUEO ───────────────────────────────
+//
+// Nada validaba los códigos de país al cotizar. Lo encontré porque mis propias
+// pruebas de GOS-352 usaban «DZ» como destino y pasaban, cuando Argelia NO
+// estaba en el catálogo de países. Si el país no se valida, el bloqueo que
+// acababa de construir se esquiva escribiendo el destino distinto.
+
+test("el bloqueo NO se esquiva escribiendo el destino distinto", async () => {
+  const { server, base } = await H.start(H.makeApp());
+  const pedir = H.client(base);
+  try {
+    const u = H.seed("gos354_com", "COMMERCIAL_DIRECTOR");
+    ruta("CO", "SD", "BOV_NOVILLO", { retirada: true });
+
+    // Primero, que el bloqueo funcione con el código correcto.
+    const bien = await pedir("POST", "/commercial/quotes", {
+      token: u.token,
+      body: { ...COT, origin_country: "CO", destination_country: "SD" } });
+    assert.equal(bien.body.error, "RUTA_RETIRADA", JSON.stringify(bien.body));
+
+    // Y ahora el escape: tres formas de nombrar el mismo país.
+    for (const variante of ["SDN", "Sudan", "sudán"]) {
+      const r = await pedir("POST", "/commercial/quotes", {
+        token: u.token,
+        body: { ...COT, origin_country: "CO", destination_country: variante } });
+      assert.equal(r.status, 400,
+        `«${variante}» no es un código del catálogo y tiene que rechazarse. ` +
+        `Si se acepta, la consulta no encuentra la ruta cerrada y el sistema ` +
+        `responde «nadie ha confirmado» en vez de bloquear: una guarda cuya ` +
+        `premisa nadie hace cumplir es una guarda que PARECE estar. ` +
+        JSON.stringify(r.body));
+      assert.equal(r.body.error, "PAIS_DESCONOCIDO");
+    }
+
+    // Acotado a ESTE destino: contar todas las de origen CO recogía las que
+    // crearon las otras pruebas del archivo, porque comparten la base. Una
+    // afirmación que mide de más falla por el motivo equivocado.
+    assert.equal(
+      H.db.prepare(`SELECT COUNT(*) c FROM commercial_quotes
+         WHERE destination_country IN ('SD','SDN','Sudan','sudán')`).get().c, 0,
+      "y ninguna de las variantes dejó una cotización guardada");
+  } finally { server.close(); }
+});
+
+test("el código se guarda NORMALIZADO, no como lo tecleó el formulario", async () => {
+  const { server, base } = await H.start(H.makeApp());
+  const pedir = H.client(base);
+  try {
+    const u = H.seed("gos354_com2", "COMMERCIAL_DIRECTOR");
+
+    const r = await pedir("POST", "/commercial/quotes", {
+      token: u.token,
+      // TN y no DZ: la primera prueba del archivo retira la ruta CO→DZ, y las
+      // pruebas comparten la base. Elegir una pareja que otra prueba cerró hace
+      // fallar por el motivo equivocado, que es lo que acaba de pasarme.
+      body: { ...COT, origin_country: " co ", destination_country: "tn" } });
+
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    // Guardar lo que llegó del formulario y consultar lo normalizado deja las
+    // dos cosas en desacuerdo: la fila diría «dz» y el bloqueo miraría «DZ».
+    assert.equal(r.body.origin_country, "CO");
+    assert.equal(r.body.destination_country, "TN");
+  } finally { server.close(); }
+});
+
+test("Argelia y los otros diez árabes están en el catálogo", () => {
+  // El dueño nombró Argelia y pidió «todos los árabes». De los 22 miembros de la
+  // Liga Árabe el catálogo tenía 11.
+  const faltan = ["DZ","TN","LY","SD","MR","SO","DJ","KM","YE","SY","PS"]
+    .filter(c => !H.db.prepare(
+      "SELECT 1 FROM country_catalog WHERE code = ? AND active = 1").get(c));
+  assert.deepEqual(faltan, [], "estos once tienen que estar cargados");
+
+  // Y el contrapeso que impide leer esto como «ya se puede exportar allá»:
+  // cargar el país NO carga un solo requisito sanitario.
+  const conRequisitos = H.db.prepare(
+    `SELECT COUNT(*) c FROM health_requirements WHERE destination_country = 'DZ'`)
+    .get().c;
+  assert.equal(conRequisitos, 0,
+    "cargar el país no finge que la ruta esté habilitada: el expediente sigue " +
+    "diciendo que nadie cargó los requisitos, y para habilitarla hace falta que " +
+    "una persona la confirme");
+});

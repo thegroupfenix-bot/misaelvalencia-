@@ -2803,6 +2803,34 @@ function seedGos06Catalogs() {
   ].forEach(r => insRG.run(...r)))();
 
   // Country catalog seed (core trading countries for GLV)
+  //
+  // GOS-354 · LOS ONCE MIEMBROS DE LA LIGA ÁRABE QUE FALTABAN.
+  //
+  // El dueño pidió «toda la zona MENA, Argelia, China, los del golfo pérsico» y,
+  // en la nota de la cola, «el fuerte es algunos países árabes y TODOS los
+  // árabes». Medido: de los 22 miembros de la Liga Árabe el catálogo tenía 11, y
+  // ARGELIA —que él nombró por su nombre— no estaba. El golfo sí estaba completo
+  // (AE, BH, KW, OM, QA, SA) y China también.
+  //
+  // Esto es dato de REFERENCIA, no cifra sanitaria: un código ISO, un nombre y
+  // una región. Lo que ningún país nuevo trae es un solo requisito sanitario, y
+  // por eso su expediente sigue diciendo que nadie los cargó. Cargar el país no
+  // finge que la ruta esté habilitada: para eso hace falta que una persona la
+  // confirme, que es lo que GOS-352 y GOS-353 hacen cumplir.
+  //
+  // Las REGIONES salen del vocabulario que ya existe y no se inventa ninguna: la
+  // nota advierte que los perfiles sanitarios resuelven por país y caen al
+  // perfil base de la UE cuando no encuentran uno propio, así que una clave
+  // nueva rompería esa resolución en silencio.
+  //
+  // ISRAEL queda FUERA a propósito, y lo digo en vez de decidirlo: es el único
+  // país de MENA que no entra, porque Turquía e Irán ya estaban. Listar un
+  // destino en el catálogo de una exportadora de ganado en pie a mercados halal
+  // no es una decisión técnica, y no me toca tomarla por el dueño.
+  //
+  // Las coordenadas son centroides de país, igual que las 50 filas que ya
+  // estaban. Dejarlas nulas habría hecho que estos once se comporten distinto de
+  // los demás en cualquier pantalla que las use.
   const insCC = db.prepare("INSERT OR IGNORE INTO country_catalog (code,name,name_es,region,subregion,latitude,longitude) VALUES (?,?,?,?,?,?,?)");
   db.transaction(() => [
     ["AE","United Arab Emirates","Emiratos Árabes Unidos","Middle East","Gulf Region",23.42,53.85],
@@ -2855,7 +2883,19 @@ function seedGos06Catalogs() {
     ["BO","Bolivia","Bolivia","Americas","South America",-16.29,-63.59],
     ["EC","Ecuador","Ecuador","Americas","South America",-1.83,-78.18],
     ["CA","Canada","Canadá","Americas","North America",56.13,-106.35],
-  ].forEach(r => insCC.run(...r)))();
+      // ── GOS-354 · Liga Árabe: los once que faltaban ──────────────────────
+    ["DZ","Algeria","Argelia","Africa","North Africa",28.03,1.66],
+    ["TN","Tunisia","Túnez","Africa","North Africa",33.89,9.54],
+    ["LY","Libya","Libia","Africa","North Africa",26.34,17.23],
+    ["SD","Sudan","Sudán","Africa","North Africa",12.86,30.22],
+    ["MR","Mauritania","Mauritania","Africa","West Africa",21.01,-10.94],
+    ["SO","Somalia","Somalia","Africa","East Africa",5.15,46.20],
+    ["DJ","Djibouti","Yibuti","Africa","East Africa",11.83,42.59],
+    ["KM","Comoros","Comoras","Africa","East Africa",-11.88,43.87],
+    ["YE","Yemen","Yemen","Middle East","Middle East",15.55,48.52],
+    ["SY","Syria","Siria","Middle East","Middle East",34.80,38.99],
+    ["PS","Palestine","Palestina","Middle East","Middle East",31.95,35.23],
+].forEach(r => insCC.run(...r)))();
 }
 
 // ─── GOS-07: Módulos, Cargos y Accesos ───────────────────────────────────────
