@@ -668,6 +668,25 @@ router.post("/quotes", crear40, (req, res) => {
     // catálogo a medio llenar dejaría al grupo sin poder cotizar a ningún
     // destino. El motivo completo está en `services/healthRequirements.js`.
     const adm = hreq.admisibilidadDeRuta(origin_country, destination_country);
+
+    // GOS-353 · La habilitación caducó. Bloquea igual que la retirada —una fecha
+    // de vencimiento solo existe si una persona la escribió, así que es una
+    // afirmación y no silencio— pero el mensaje es OTRO a propósito: el papel se
+    // renueva, el destino no se cerró. Mandar a renovar un protocolo y mandar a
+    // averiguar por qué cerró un país son dos tareas distintas, y un solo
+    // mensaje para las dos manda a la persona a buscar el problema equivocado.
+    if (adm.estado === "VENCIDA") {
+      return res.status(409).json({
+        error: "RUTA_VENCIDA",
+        detail: `La habilitación de la ruta ${String(origin_country).toUpperCase()} → ` +
+          `${String(destination_country).toUpperCase()} VENCIÓ` +
+          (adm.vencio ? ` el ${String(adm.vencio).slice(0, 10)}` : "") +
+          ". El destino no está cerrado: el protocolo caducó. Renuévelo y " +
+          "vuelva a confirmar la ruta en Ganadería con la nueva vigencia.",
+        origin_country, destination_country, vencio: adm.vencio ?? null,
+      });
+    }
+
     if (adm.estado === "RETIRADA") {
       return res.status(409).json({
         error: "RUTA_RETIRADA",

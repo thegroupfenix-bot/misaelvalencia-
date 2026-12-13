@@ -273,20 +273,45 @@ function admisibilidadDeRuta(origen, destino) {
   // empresas, y es la decisión de diseño que ya está escrita veinte líneas más
   // abajo: lo que exige Argelia no cambia según quién exporte.
   const filas = db.prepare(
-    `SELECT withdrawn_at, withdraw_reason, species_code, withdrawn_by
+    `SELECT withdrawn_at, withdraw_reason, species_code, withdrawn_by, valid_until
        FROM health_requirement_routes
       WHERE origin_country = ? AND destination_country = ?`).all(o, d);
 
-  const vigentes = filas.filter(f => !f.withdrawn_at);
   const retiradas = filas.filter(f => f.withdrawn_at);
+  const noRetiradas = filas.filter(f => !f.withdrawn_at);
+
+  // GOS-353 · LA HABILITACIÓN QUE CADUCÓ.
+  //
+  // `fecha.vencido` compara contra el día LOCAL de la operación y no contra el
+  // reloj del servidor, que corre en UTC: en Bogotá son cinco horas menos, y una
+  // comparación en UTC declara vencido un papel que todavía vale durante cinco
+  // horas de cada día. Es el mismo defecto del reloj que esta sesión ya cerró
+  // tres veces, así que se usa el ayudante y no `new Date()`.
+  //
+  // Y hereda de ahí otra cosa que importa: un `valid_until` ILEGIBLE no se
+  // declara vencido. Es el mismo criterio que el silencio de GOS-352 — no
+  // interpretar lo que no se entiende— y evita que un dato mal tecleado cierre
+  // un destino abierto.
+  const vigentes  = noRetiradas.filter(f => !fecha.vencido(f.valid_until));
+  const vencidas  = noRetiradas.filter(f =>  fecha.vencido(f.valid_until));
 
   if (vigentes.length) {
     return { estado: "CONFIRMADA", vigentes: vigentes.length,
-             retiradas: retiradas.length };
+             retiradas: retiradas.length, vencidas: vencidas.length };
+  }
+
+  // VENCIDA antes que RETIRADA cuando hay de las dos: quien lo lea tiene que
+  // saber que el papel caducó —se renueva— y no que el destino se cerró, que es
+  // otro problema y se busca en otro lado.
+  if (vencidas.length) {
+    const u = vencidas[vencidas.length - 1];
+    return { estado: "VENCIDA", vigentes: 0, retiradas: retiradas.length,
+             vencidas: vencidas.length, vencio: u.valid_until || null };
   }
   if (retiradas.length) {
     const u = retiradas[retiradas.length - 1];
     return { estado: "RETIRADA", vigentes: 0, retiradas: retiradas.length,
+             vencidas: vencidas.length,
              // El motivo viaja con la respuesta: un bloqueo que no dice por qué
              // se lee como una falla del sistema y alguien lo termina quitando.
              motivo: u.withdraw_reason || null, desde: u.withdrawn_at || null };
@@ -381,19 +406,57 @@ function confirmarRuta(b = {}, userId = null) {
       `${ya.confirmed_at}. Retírela si cambió lo que el destino exige.`);
   }
 
+  // GOS-353 · HASTA CUÁNDO vale la confirmación, opcional y validada.
+  //
+  // Es la palanca que hace útil a la columna. Sin esto, `valid_until` sería una
+  // columna que nadie puede llenar: exactamente el defecto GOS-92, donde de
+  // cuatro columnas de reglas de gasto solo una se consultaba y quien
+  // configuraba las otras creía haber configurado algo.
+  //
+  // OPCIONAL a propósito: no todo protocolo trae fecha de caducidad, y exigirla
+  // obligaría a inventar una. Una ruta sin fecha no vence nunca, que es el
+  // comportamiento de hoy y no empeora nada.
+  //
+  // Pero si viene, se VALIDA. Una fecha ilegible guardada tal cual haría que el
+  // día de mañana `fecha.vencido` no la entienda, no la declare vencida —ése es
+  // su criterio, y es el correcto— y la ruta quedara vigente para siempre
+  // pareciendo que tiene control de vigencia. Un control que parece estar y no
+  // está es peor que no tenerlo.
+  let validUntil = null;
+  if (b.valid_until !== undefined && b.valid_until !== null && String(b.valid_until).trim() !== "") {
+    const v = String(b.valid_until).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v + "T00:00:00Z"))) {
+      return fail("VIGENCIA_INVALIDA",
+        `«${v}» no es una fecha. La vigencia va en formato AAAA-MM-DD. Una fecha ` +
+        `ilegible dejaría la ruta vigente para siempre pareciendo que tiene ` +
+        `control de vencimiento.`);
+    }
+    // Una vigencia que YA venció al escribirla es casi siempre un error de
+    // tecleo, y guardarla dejaría la ruta bloqueada desde el primer día sin que
+    // nadie entienda por qué. Se rechaza nombrando el caso legítimo.
+    if (fecha.vencido(v)) {
+      return fail("VIGENCIA_YA_VENCIDA",
+        `Esa vigencia (${v}) ya está vencida hoy, así que la ruta quedaría ` +
+        `bloqueada desde el primer día. Si lo que quiere es cerrar la ruta, ` +
+        `retírela con su motivo en vez de confirmarla vencida.`);
+    }
+    validUntil = v;
+  }
+
   const info = db.prepare(`INSERT INTO health_requirement_routes
       (origin_country, destination_country, species_code, source,
-       confirmed_by, confirmed_at)
-    VALUES (?,?,?,?,?,?)
+       confirmed_by, confirmed_at, valid_until)
+    VALUES (?,?,?,?,?,?,?)
     ON CONFLICT(origin_country, destination_country, species_code) DO UPDATE SET
       source = excluded.source, confirmed_by = excluded.confirmed_by,
-      confirmed_at = excluded.confirmed_at,
+      confirmed_at = excluded.confirmed_at, valid_until = excluded.valid_until,
       withdrawn_at = NULL, withdrawn_by = NULL, withdraw_reason = NULL`)
-    .run(origen, destino, especie, fuente, userId, fecha.hoy());
+    .run(origen, destino, especie, fuente, userId, fecha.hoy(), validUntil);
 
   return { ok: true, id: info.lastInsertRowid,
     origin_country: origen, destination_country: destino,
-    species_code: especie, requisitos_al_confirmar: cuantos };
+    species_code: especie, requisitos_al_confirmar: cuantos,
+    valid_until: validUntil };
 }
 
 /** Retira la confirmación: el destino cambió lo que exige. */

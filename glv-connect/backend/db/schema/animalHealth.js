@@ -524,6 +524,26 @@ module.exports = function animalHealthSchema(db, safeAlter) {
   // De dónde salió el requisito, para distinguir lo que trae el sistema con su
   // fuente de lo que alguien tecleó: las dos cosas valen, y no son iguales.
   safeAlter("ALTER TABLE health_requirements ADD COLUMN source_kind TEXT DEFAULT 'MANUAL'");
+
+  // GOS-353 · LA HABILITACIÓN CADUCA, y hasta hoy no tenía cómo decirlo.
+  //
+  // El comentario de `health_requirement_routes` ya anticipaba el problema —«una
+  // ruta confirmada en 2024 no sigue confirmada cuando el destino cambia sus
+  // exigencias»— y la única salida era que alguien la RETIRARA a mano. Un
+  // protocolo sanitario con fecha de vencimiento escrita en el papel quedaba
+  // confirmado para siempre hasta que una persona se acordara.
+  //
+  // POR QUÉ ESTA SÍ PUEDE BLOQUEAR, con el criterio de GOS-352:
+  // una fecha de caducidad solo existe si una persona la escribió. O sea que una
+  // ruta vencida es una AFIRMACIÓN («este papel vale hasta tal día»), igual que
+  // una retirada, y no silencio. Una ruta sin fecha no vence nunca: la ausencia
+  // de fecha es silencio y no se interpreta.
+  //
+  // Y se distingue de RETIRADA a propósito: quien lo lea necesita saber si el
+  // destino se cerró o si solo caducó el papel. Lo primero puede ser un brote;
+  // lo segundo se arregla renovando el protocolo. Un solo estado para las dos
+  // cosas mandaría a la persona a buscar el problema equivocado.
+  safeAlter("ALTER TABLE health_requirement_routes ADD COLUMN valid_until TEXT");
   safeAlter("ALTER TABLE health_requirements ADD COLUMN created_by INTEGER REFERENCES users(id)");
   safeAlter("ALTER TABLE health_requirements ADD COLUMN created_at TEXT");
   safeAlter("ALTER TABLE health_requirements ADD COLUMN deactivated_by INTEGER REFERENCES users(id)");

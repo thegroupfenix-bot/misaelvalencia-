@@ -64,7 +64,7 @@ test("una ruta RETIRADA bloquea la cotización, y dice por qué", async () => {
   const pedir = H.client(base);
   try {
     const u = H.seed("gos352_com", "COMMERCIAL_DIRECTOR");
-    ruta("CO", "DZ", "BOVINO", { retirada: true });
+    ruta("CO", "DZ", "BOV_NOVILLO", { retirada: true });
 
     const r = await pedir("POST", "/commercial/quotes", {
       token: u.token,
@@ -93,7 +93,7 @@ test("una ruta VIGENTE deja cotizar sin aviso", async () => {
   const pedir = H.client(base);
   try {
     const u = H.seed("gos352_com2", "COMMERCIAL_DIRECTOR");
-    ruta("CO", "SA", "BOVINO");
+    ruta("CO", "SA", "BOV_NOVILLO");
 
     const r = await pedir("POST", "/commercial/quotes", {
       token: u.token,
@@ -146,8 +146,8 @@ test("una ruta retirada y OTRA vigente de la misma pareja deja cotizar", () => {
   // del bovino no cierra la del ovino. Si el bloqueo mirara «¿hay alguna
   // retirada?» en vez de «¿queda alguna vigente?», cerrar una especie habría
   // cerrado el destino entero para todos los productos.
-  ruta("UY", "CN", "BOVINO", { retirada: true });
-  ruta("UY", "CN", "OVINO");
+  ruta("UY", "CN", "BOV_NOVILLO", { retirada: true });
+  ruta("UY", "CN", "OVI_CORDERO");
 
   const a = hreq.admisibilidadDeRuta("UY", "CN");
   assert.equal(a.estado, "CONFIRMADA",
@@ -159,7 +159,7 @@ test("la pregunta no distingue mayúsculas ni espacios", () => {
   // Los códigos de país llegan de un formulario. `co` y `CO ` son el mismo
   // país, y si la consulta no normaliza, el bloqueo se esquiva escribiendo el
   // destino en minúsculas: la peor clase de guarda, la que parece estar.
-  ruta("BR", "QA", "BOVINO", { retirada: true });
+  ruta("BR", "QA", "BOV_NOVILLO", { retirada: true });
   assert.equal(hreq.admisibilidadDeRuta(" br ", "qa").estado, "RETIRADA",
     "normalizar no es cosmético: sin eso el bloqueo se esquiva con minúsculas");
 });
@@ -167,4 +167,118 @@ test("la pregunta no distingue mayúsculas ni espacios", () => {
 test("sin origen o sin destino no inventa un veredicto", () => {
   assert.equal(hreq.admisibilidadDeRuta("", "DZ").estado, "SIN_DATO");
   assert.equal(hreq.admisibilidadDeRuta("CO", null).estado, "SIN_DATO");
+});
+
+// ─── GOS-353 · LA HABILITACIÓN QUE CADUCA ───────────────────────────────────
+//
+// El comentario de la tabla ya anticipaba el problema —«una ruta confirmada en
+// 2024 no sigue confirmada cuando el destino cambia sus exigencias»— y la única
+// salida era que una persona la retirara a mano. Un protocolo con fecha de
+// vencimiento escrita en el papel quedaba confirmado para siempre hasta que
+// alguien se acordara.
+//
+// Por qué ESTA sí bloquea, con el criterio de GOS-352: una fecha de caducidad
+// solo existe si una persona la escribió, así que es una afirmación y no
+// silencio. Una ruta SIN fecha no vence nunca.
+
+function conVigencia(origen, destino, especie, hasta) {
+  H.db.prepare(
+    `INSERT INTO health_requirement_routes
+       (origin_country, destination_country, species_code, source, confirmed_by,
+        confirmed_at, valid_until)
+     VALUES (?, ?, ?, 'prueba', 1, '2026-01-01', ?)`)
+    .run(origen, destino, especie, hasta);
+}
+
+test("una habilitación VENCIDA bloquea, y dice que es el papel y no el país", async () => {
+  const { server, base } = await H.start(H.makeApp());
+  const pedir = H.client(base);
+  try {
+    const u = H.seed("gos353_com", "COMMERCIAL_DIRECTOR");
+    conVigencia("CO", "KW", "BOV_NOVILLO", "2026-03-31");
+
+    const r = await pedir("POST", "/commercial/quotes", {
+      token: u.token,
+      body: { ...COT, origin_country: "CO", destination_country: "KW" },
+    });
+
+    assert.equal(r.status, 409, JSON.stringify(r.body));
+    assert.equal(r.body.error, "RUTA_VENCIDA",
+      "tiene que ser VENCIDA y no RETIRADA: renovar un protocolo y averiguar " +
+      "por qué cerró un país son dos tareas distintas, y un solo mensaje para " +
+      "las dos manda a la persona a buscar el problema equivocado");
+    assert.match(String(r.body.detail), /no está cerrado/,
+      "y tiene que decirlo con todas las letras");
+    assert.match(String(r.body.detail), /2026-03-31/,
+      "con la fecha, que es lo que la persona necesita para renovar");
+  } finally { server.close(); }
+});
+
+test("una ruta SIN fecha de vigencia no vence nunca", () => {
+  // El contrapeso que impide que esto rompa lo que funciona: las rutas ya
+  // confirmadas no tienen fecha, y si la ausencia contara como vencida, todas
+  // habrían quedado bloqueadas el día del despliegue.
+  ruta("AR", "MY", "BOV_NOVILLO");
+  assert.equal(hreq.admisibilidadDeRuta("AR", "MY").estado, "CONFIRMADA",
+    "sin fecha no hay afirmación de vencimiento, y la ausencia no se interpreta");
+});
+
+test("una vigencia futura deja cotizar", () => {
+  const manana = new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10);
+  conVigencia("BR", "AE", "BOV_NOVILLO", manana);
+  assert.equal(hreq.admisibilidadDeRuta("BR", "AE").estado, "CONFIRMADA");
+});
+
+test("una vigencia ILEGIBLE no declara vencida la ruta", () => {
+  // Hereda el criterio de `fecha.vencido`, y es el mismo del silencio: no
+  // interpretar lo que no se entiende. Un dato mal tecleado no puede cerrar un
+  // destino abierto.
+  conVigencia("UY", "EG", "BOV_NOVILLO", "no se sabe");
+  assert.equal(hreq.admisibilidadDeRuta("UY", "EG").estado, "CONFIRMADA",
+    "un valor ilegible no es una fecha vencida");
+});
+
+test("con una vencida y otra vigente, el destino sigue abierto", () => {
+  conVigencia("CL", "CN", "BOV_NOVILLO", "2026-02-01");
+  ruta("CL", "CN", "OVI_CORDERO");
+  const a = hreq.admisibilidadDeRuta("CL", "CN");
+  assert.equal(a.estado, "CONFIRMADA",
+    "que caduque el papel del bovino no caduca el del ovino");
+  assert.equal(a.vencidas, 1, "y la vencida sigue contada");
+});
+
+test("confirmar una ruta ACEPTA la vigencia, y rechaza una ilegible", () => {
+  // Sin esto `valid_until` sería una columna que nadie puede llenar: el defecto
+  // GOS-92, donde de cuatro columnas de reglas de gasto solo una se consultaba.
+  const u = H.seed("gos353_vet", "VETERINARIO");
+  H.db.prepare(`INSERT INTO health_requirements
+      (origin_country, destination_country, species_code, requirement_kind, name,
+       mandatory, active, created_by)
+     VALUES ('CO','OM','BOV_NOVILLO','PRUEBA','Brucelosis',1,1,?)`).run(u.id);
+
+  const mala = hreq.confirmarRuta(
+    { origin_country: "CO", destination_country: "OM", species_code: "BOV_NOVILLO",
+      source: "protocolo bilateral", valid_until: "31/12/2027" }, u.id);
+  assert.equal(mala.ok, false);
+  assert.equal(mala.error, "VIGENCIA_INVALIDA",
+    "una fecha ilegible guardada tal cual dejaría la ruta vigente para siempre " +
+    "pareciendo que tiene control de vencimiento");
+
+  const vieja = hreq.confirmarRuta(
+    { origin_country: "CO", destination_country: "OM", species_code: "BOV_NOVILLO",
+      source: "protocolo bilateral", valid_until: "2020-01-01" }, u.id);
+  assert.equal(vieja.error, "VIGENCIA_YA_VENCIDA",
+    "y una ya vencida dejaría la ruta bloqueada desde el primer día");
+  assert.match(String(vieja.detail ?? vieja.message ?? ""), /retírela/i,
+    "diciendo cuál es el camino correcto si lo que quiere es cerrarla");
+
+  const buena = hreq.confirmarRuta(
+    { origin_country: "CO", destination_country: "OM", species_code: "BOV_NOVILLO",
+      source: "protocolo bilateral", valid_until: "2030-06-30" }, u.id);
+  assert.equal(buena.ok, true, JSON.stringify(buena));
+  assert.equal(buena.valid_until, "2030-06-30");
+  assert.equal(
+    H.db.prepare(`SELECT valid_until FROM health_requirement_routes
+       WHERE origin_country='CO' AND destination_country='OM'`).get().valid_until,
+    "2030-06-30", "y se guarda de verdad, no solo se responde");
 });
