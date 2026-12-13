@@ -437,6 +437,13 @@ export const api = {
   // ─── Commercial Workspace ─────────────────────────────────────────────────────
   getCommercialMatrix:      (params={}) => { const q=new URLSearchParams(params).toString(); return request("GET", `/commercial/price-matrix${q?"?"+q:""}`); },
   createCommercialMatrix:   (data)      => request("POST",  "/commercial/price-matrix", data),
+  // GOS-326 · Los tipos de operación y la evaluación del margen contra el tipo
+  // elegido. El formulario de precios no podía elegir el tipo, así que el
+  // servidor caía a VENTA_PRODUCTO y tres de los cuatro tipos quedaban con el
+  // mínimo equivocado, en silencio.
+  listOperationTerms:       ()          => request("GET",   "/operation-terms"),
+  evaluarMargen:            (code, pct) => request("GET",
+    `/operation-terms/${encodeURIComponent(code)}/evaluar-margen?margen=${encodeURIComponent(pct)}`),
   updateCommercialMatrix:   (id, data)  => request("PATCH", `/commercial/price-matrix/${id}`, data),
   getCommercialRules:       (params={}) => { const q=new URLSearchParams(params).toString(); return request("GET", `/commercial/rules${q?"?"+q:""}`); },
   createCommercialRule:     (data)      => request("POST",  "/commercial/rules", data),

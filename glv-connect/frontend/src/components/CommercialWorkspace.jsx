@@ -924,10 +924,62 @@ function CommercialMatrix({ user, showNotif }) {
   );
 }
 
+// GOS-326 · EL PRECIO SE ARMABA CONTRA EL MÍNIMO DEL TIPO EQUIVOCADO.
+//
+// Este formulario no podía elegir el tipo de operación. El servidor toma
+// `operation_terms_code` del cuerpo y, si no viene, usa `VENTA_PRODUCTO`. Este
+// formulario no lo mandaba nunca.
+//
+// Y los cuatro tipos activos tienen mínimos DISTINTOS: armado de descargue 12 %,
+// armado de transporte 8 %, compra 0 %, venta de producto 12 % con objetivo
+// hasta 15 %. O sea que un precio de armado de transporte se armaba contra el
+// 12 % y su mínimo autorizado salía MÁS ALTO de lo que la regla manda —bloqueando
+// un precio aceptable—, y una compra quedaba sujeta al 12 % sin que nadie lo
+// hubiera decidido. Tres de los cuatro tipos, con la regla equivocada, en
+// silencio.
+//
+// Y DE PASO, EL MARGEN SE EVALÚA MIENTRAS SE COMPONE
+//
+// El servidor ya contestaba esa pregunta —`/evaluar-margen`— y ninguna pantalla
+// la hacía. Distingue TRES estados, no dos: no alcanza el mínimo, lo alcanza, y
+// está dentro del objetivo. El servicio lo dice con sus palabras: «alcanzar es no
+// perder, estar en el objetivo es el negocio que se quería». Y da los puntos
+// exactos que faltan, que es lo que evita tantear.
+//
+// La regla NO se recalcula acá: se pregunta. Dos copias de un mínimo se
+// desincronizan, y entonces una de las dos miente.
 function NewMatrixForm({ onCreated, showNotif }) {
-  const [f, setF] = useState({ origin_country: "", destination_country: "", incoterm: "CIF", base_cost: "", freight_cost: "", insurance_cost: "", operational_cost: "", target_margin: "", valid_from: "", valid_until: "" });
+  const [f, setF] = useState({ operation_terms_code: "", origin_country: "", destination_country: "", incoterm: "CIF", base_cost: "", freight_cost: "", insurance_cost: "", operational_cost: "", target_margin: "", valid_from: "", valid_until: "" });
   const [saving, setSaving] = useState(false);
+  const [tipos, setTipos] = useState([]);
+  const [evaluacion, setEvaluacion] = useState(null);
   const set = (k, v) => setF(p => ({ ...p, [k]: v }));
+
+  useEffect(() => {
+    let vivo = true;
+    api.listOperationTerms()
+      .then(r => { if (vivo) setTipos(Array.isArray(r) ? r : (r?.terms ?? r?.items ?? [])); })
+      .catch(() => { if (vivo) setTipos([]); });
+    return () => { vivo = false; };
+  }, []);
+
+  // El margen se evalúa cuando hay tipo Y margen. `target_margin` viaja como
+  // fracción —0.20 es 20 %— y el servicio espera porcentaje, así que se
+  // multiplica acá, en un solo sitio y con el motivo escrito: las dos
+  // convenciones conviven en el sistema y confundirlas es el defecto que este
+  // repositorio ya pagó con tarifas de retención.
+  useEffect(() => {
+    const pct = Number(f.target_margin) * 100;
+    if (!f.operation_terms_code || !Number.isFinite(pct) || !String(f.target_margin).trim()) {
+      setEvaluacion(null);
+      return;
+    }
+    let vivo = true;
+    api.evaluarMargen(f.operation_terms_code, pct)
+      .then(r => { if (vivo) setEvaluacion(r); })
+      .catch(() => { if (vivo) setEvaluacion(null); });
+    return () => { vivo = false; };
+  }, [f.operation_terms_code, f.target_margin]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -935,6 +987,7 @@ function NewMatrixForm({ onCreated, showNotif }) {
       const body = { ...f };
       ["base_cost","freight_cost","insurance_cost","operational_cost","target_margin"].forEach(k => { if (body[k]) body[k] = Number(body[k]); else delete body[k]; });
       if (!body.valid_until) delete body.valid_until;
+      if (!body.operation_terms_code) delete body.operation_terms_code;
       await api.createCommercialMatrix(body);
       showNotif("Matriz creada");
       onCreated();
@@ -955,10 +1008,48 @@ function NewMatrixForm({ onCreated, showNotif }) {
         <div><label style={{ fontSize: 11, fontWeight: 600, color: "var(--color-text-secondary)", display: "block", marginBottom: 4 }}>Flete</label><input type="number" step="0.01" value={f.freight_cost} onChange={e => set("freight_cost", e.target.value)} style={inp} /></div>
         <div><label style={{ fontSize: 11, fontWeight: 600, color: "var(--color-text-secondary)", display: "block", marginBottom: 4 }}>Seguro</label><input type="number" step="0.01" value={f.insurance_cost} onChange={e => set("insurance_cost", e.target.value)} style={inp} /></div>
         <div><label style={{ fontSize: 11, fontWeight: 600, color: "var(--color-text-secondary)", display: "block", marginBottom: 4 }}>Operativo</label><input type="number" step="0.01" value={f.operational_cost} onChange={e => set("operational_cost", e.target.value)} style={inp} /></div>
+        {/* EL TIPO DE OPERACIÓN decide el mínimo. La lista viene del servidor:
+            una copia escrita acá se desfasa el día que alguien agregue un tipo
+            en Condiciones Comerciales, y el formulario ofrecería una lista
+            vieja. */}
+        <div><label style={{ fontSize: 11, fontWeight: 600, color: "var(--color-text-secondary)", display: "block", marginBottom: 4 }}>Tipo de operación *</label><select value={f.operation_terms_code} onChange={e => set("operation_terms_code", e.target.value)} style={inp}><option value="">Seleccione</option>{tipos.map(t => <option key={t.code} value={t.code}>{t.name || t.code}{t.margin_min_pct != null ? ` (mín. ${t.margin_min_pct} %)` : ""}</option>)}</select></div>
         <div><label style={{ fontSize: 11, fontWeight: 600, color: "var(--color-text-secondary)", display: "block", marginBottom: 4 }}>Margen objetivo *</label><input type="number" step="0.01" placeholder="ej. 0.20" value={f.target_margin} onChange={e => set("target_margin", e.target.value)} style={inp} /></div>
         <div><label style={{ fontSize: 11, fontWeight: 600, color: "var(--color-text-secondary)", display: "block", marginBottom: 4 }}>Vigencia desde *</label><input type="date" value={f.valid_from} onChange={e => set("valid_from", e.target.value)} style={inp} /></div>
         <div><label style={{ fontSize: 11, fontWeight: 600, color: "var(--color-text-secondary)", display: "block", marginBottom: 4 }}>Vigencia hasta</label><input type="date" value={f.valid_until} onChange={e => set("valid_until", e.target.value)} style={inp} /></div>
       </div>
+
+      {/* LOS TRES ESTADOS DEL MARGEN, mientras se compone.
+          
+          No son dos. Alcanzar el mínimo es no perder; estar dentro del objetivo
+          es el negocio que se quería. El servicio los distingue y da los puntos
+          exactos que faltan — sin la cifra, «no alcanza» obliga a tantear. */}
+      {evaluacion && evaluacion.ok !== false && (
+        <div style={{ marginTop: 12, padding: "9px 12px", borderRadius: 8, fontSize: 12.5, lineHeight: 1.55,
+                      border: "1px solid " + (!evaluacion.alcanza ? "#dc2626" : evaluacion.en_objetivo ? "#059669" : "#d97706"),
+                      color: !evaluacion.alcanza ? "#dc2626" : evaluacion.en_objetivo ? "#059669" : "#d97706" }}>
+          {!evaluacion.alcanza ? (
+            <>
+              <strong>No alcanza el mínimo.</strong> Faltan{" "}
+              <strong>{evaluacion.faltante} puntos</strong> para el {evaluacion.minimo} %
+              que exige {evaluacion.tipo}. {evaluacion.detail}
+            </>
+          ) : evaluacion.en_objetivo ? (
+            <>
+              <strong>Dentro del objetivo.</strong> El {evaluacion.margen} % está en el
+              rango que {evaluacion.tipo} busca
+              {evaluacion.objetivo ? ` (${evaluacion.objetivo.desde} %${evaluacion.objetivo.hasta != null ? ` a ${evaluacion.objetivo.hasta} %` : " en adelante"})` : ""}.
+            </>
+          ) : (
+            <>
+              <strong>Alcanza el mínimo, pero no el objetivo.</strong> El{" "}
+              {evaluacion.margen} % pasa el mínimo del {evaluacion.minimo} %
+              {evaluacion.objetivo ? `, y el objetivo empieza en ${evaluacion.objetivo.desde} %` : ""}.
+              Alcanzar es no perder; el objetivo es el negocio que se quería.
+            </>
+          )}
+        </div>
+      )}
+
       <button onClick={handleSave} disabled={saving} style={{ marginTop: "1rem", padding: "8px 18px", background: "#059669", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
         {saving ? "Guardando..." : "Guardar"}
       </button>
