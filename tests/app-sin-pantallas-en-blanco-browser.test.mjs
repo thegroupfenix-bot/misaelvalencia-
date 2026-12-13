@@ -72,6 +72,30 @@ const json = (route, body, status = 200) =>
 // mañana otra se apague sin que nada avise.
 const SIN_PANEL_A_PROPOSITO = new Set([]);
 
+// ─── GOS-348 · EL BARRIDO VA POR ROL, NO SOLO POR SUPERADMINISTRADOR ─────────
+//
+// El barrido original usaba SUPER_ADMIN, que ve los 29 módulos. Pero quien hace
+// el trabajo diario NO es superadministrador, y los paneles que solo abre un rol
+// estrecho no los miraba nadie: son justamente donde vivieron las pantallas
+// vacías de las dos auditorías anteriores.
+//
+// Los pisos están MEDIDOS hoy, uno por uno, y van como piso y no como cifra
+// exacta: agregar un módulo a un rol no debe romper la prueba, perderlo sí.
+//
+//   SUPER_ADMIN 29 · CORPORATE_ADMIN 29 · COMPLIANCE 21 · ACCOUNTING 19
+//   TREASURY 19 · LOGISTICS 18 · AGENTE 15 · MEDIA_MANAGER 4
+//
+// Se barren CUATRO y no los ocho: cada uno abre un navegador y recorre su menú
+// entero, así que ocho multiplicarían el tiempo de la puerta sin medir mucho más
+// —CORPORATE_ADMIN ve lo mismo que SUPER_ADMIN, y TREASURY casi lo de
+// ACCOUNTING—. Se eligen los que cubren conjuntos DISTINTOS de módulos.
+const ROLES = [
+  { rol: 'SUPER_ADMIN', piso: 29 },
+  { rol: 'COMPLIANCE', piso: 21 },
+  { rol: 'LOGISTICS', piso: 18 },
+  { rol: 'AGENTE', piso: 15 },
+];
+
 // GOS-347 · `images` se agregó porque FALTABA: la pantalla de imágenes pide
 // `/images`, ese camino caía al servidor de archivos, recibía index.html y
 // reventaba al interpretarlo como JSON. Era hueco DEL ARNÉS y no de la
@@ -82,7 +106,7 @@ const SIN_PANEL_A_PROPOSITO = new Set([]);
 // `comercial-confirmacion-en-linea-browser`, que ya los tenía medidos.
 const RUTAS_DE_API = /^\/(auth|commercial|clients|tasks|documents|audit|users|notifications|media|admin|operations|finance|reports|governance|access|control-tower|authority|agro|livestock|sst|tariffs|suppliers|procurement|price-center|vessel-charter|port|port-ops|credentials|data-scope|accounting|calendario|einvoicing|health|api|cash-documents|withholdings|payroll|purchase-support|doc-support|management|meat-export|cargo-intelligence|client-reports|customs|firmas|operations-spine|operations-logistics|visual-evidence|quotes|cotizacion|registration|extracto-contable|images)\b/;
 
-async function abrir() {
+async function abrir(rol = 'SUPER_ADMIN') {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const errores = [];
   await ctx.route('**/*', (route) => {
@@ -92,8 +116,17 @@ async function abrir() {
     // SUPER_ADMIN para que el menú muestre TODOS los módulos: con un rol
     // estrecho la prueba diría verde habiendo recorrido cuatro pantallas.
     if (p === '/auth/me') {
-      return json(route, { id: 1, username: 'prueba', role: 'SUPER_ADMIN',
-                           name: 'Prueba Ficticia', email: 'p@example.invalid' });
+      // `profile_completed` va en true a propósito. Sin él, los roles de agente
+      // —AGENTE, LOGISTICS— caen en la pantalla de «completa tu perfil», que es
+      // el portón de primer acceso funcionando BIEN, y el barrido recorrería
+      // CERO vistas creyendo que no encontró problemas. Lo medí: con el portón
+      // puesto el menú trae 0 ítems para esos dos roles.
+      //
+      // Es el mismo riesgo que el piso de abajo: un barrido que no barrió nada
+      // no está verde.
+      return json(route, { id: 1, username: 'prueba', role: rol,
+                           name: 'Prueba Ficticia', email: 'p@example.invalid',
+                           profile_completed: true });
     }
     // La regla va al revés de como la escribí primero, y el motivo vale: mi
     // primera versión continuaba solo lo que TENÍA EXTENSIÓN y devolvía `[]` a
@@ -122,14 +155,18 @@ async function abrir() {
   return { page, ctx, errores };
 }
 
-test('ninguna pantalla del menú sale en blanco con la API vacía', async () => {
-  const { page, ctx, errores } = await abrir();
+for (const { rol, piso } of ROLES) test(
+    `ninguna pantalla del menú sale en blanco con la API vacía · ${rol}`, async () => {
+  const { page, ctx, errores } = await abrir(rol);
   try {
     const vistas = await page.$$eval('[data-view]', (bs) => bs.map((b) => b.dataset.view));
-    assert.ok(vistas.length >= 20,
-      `el menú trajo ${vistas.length} ítems. Con tan pocos, un verde no diría ` +
-      `nada: la sesión simulada es SUPER_ADMIN y tiene que ver todos los ` +
-      `módulos. Revise el arnés antes de creerle a esta prueba.`);
+    // El piso es POR ROL y está medido. Un barrido que no barrió nada no está
+    // verde: sin esto, un rol cuyo menú quedara vacío —por el portón de perfil,
+    // por un cambio en la matriz de accesos— reportaría «cero problemas».
+    assert.ok(vistas.length >= piso,
+      `con el rol ${rol} el menú trajo ${vistas.length} ítems y el piso medido ` +
+      `es ${piso}. O el rol perdió módulos, o el arnés dejó de abrir el menú. ` +
+      `En cualquiera de los dos casos este barrido no midió lo que dice medir.`);
 
     const enBlanco = [];
     const rotas = [];
@@ -149,9 +186,26 @@ test('ninguna pantalla del menú sale en blanco con la API vacía', async () => 
       // inocente: perdí un buen rato buscando el defecto en `audit` cuando
       // `audit` solo era la que venía después.
       if (await page.locator('[data-view]').count() === 0) {
+        // ─── EL MENSAJE NO CULPA A UNA VISTA, PORQUE NO PUEDE PROBARLO ─────
+        //
+        // Antes decía «se DESMONTÓ tras X» nombrando la última vista completada,
+        // y ESO ME COSTÓ UN CICLO ENTERO: construí un diagnóstico de «caída de
+        // secuencia» sobre esa atribución, con cinco variables descartadas,
+        // cuando el culpable real reventaba SOLO y yo nunca lo había probado
+        // aislado. El mensaje señalaba a la vecina y yo le creí.
+        //
+        // La comprobación corre entre dos vistas, así que lo único que el
+        // detector SABE es que la caída ocurrió entre la última completada y la
+        // que iba a abrirse. Nombra las dos y dice cómo averiguar cuál: abrirlas
+        // SUELTAS. Un mensaje que afirma más de lo que midió manda a buscar al
+        // sitio equivocado, y eso cuesta tiempo real.
         const ultimo = errores.length ? errores[errores.length - 1] : errorPrevio;
-        desmontada = `la aplicación se DESMONTÓ tras «${anterior}» (el menú quedó ` +
-                     `en cero ítems). ${ultimo || 'sin error en la consola'}`;
+        desmontada = `la aplicación se DESMONTÓ entre «${anterior}» y «${v}» ` +
+                     `(el menú quedó en cero ítems). ` +
+                     `${ultimo || 'sin error en la consola'}. ` +
+                     `CUÁL de las dos: ábralas SUELTAS, una por una — no deduzca ` +
+                     `la culpable de este orden, que es lo que me hizo perder un ` +
+                     `ciclo buscando en la vista equivocada.`;
         break;
       }
       if (process.env.GOS_DIAG) console.error(`  -> ${v}`);
