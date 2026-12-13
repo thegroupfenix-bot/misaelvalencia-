@@ -114,3 +114,70 @@ test("el aviso del mes incompleto no tapa el de las horas", () => {
   assert.ok(!/superan las/.test(String(sinDato.aviso)),
     "y NO puede afirmar que superan un tope que el sistema no conoce");
 });
+
+// ─── GOS-366 · EL COSTO «SIN ASIGNAR» SALÍA NEGATIVO Y CALLADO ──────────────
+//
+// Consecuencia directa de lo anterior: si un cargo puede acumular más horas que
+// las del mes, lo asignado supera el costo real de la nómina y la resta se va a
+// negativo.
+//
+// Medido: un cargo dedicado 200 horas a cada una de tres operaciones en un mes
+// de 210 da 9.514.643 asignados sobre una nómina de 3.330.125, y «sin asignar»
+// sale en −6.184.518 SIN UN SOLO AVISO. El informe le decía al dueño que
+// «−6.184.518 no está asignado», que no significa nada.
+//
+// NO SE RECORTA A CERO, y es la decisión que importa: recortar haría
+// desaparecer la señal —«0 sin asignar» se lee como «todo asignado, perfecto»— y
+// la sobre-asignación quedaría invisible justo en la pantalla que existe para
+// verla. El número se deja y se EXPLICA.
+//
+// Y es la otra mitad del aviso de GOS-365: aquél lo ve quien registra UNA
+// operación; éste lo ve quien mira el total de la empresa, que es quien puede
+// notar que la suma no cierra.
+
+test("sobre-asignar el mes se EXPLICA, no sale como un número negativo a secas", () => {
+  const u2 = H.seed("gos366_cfo", "CFO");
+  const cargo2 = H.db.prepare(
+    "SELECT id FROM positions WHERE active = 1 AND id <> ? LIMIT 1").get(cargo.id)
+    || cargo;
+  pr.fijarSalario({ organizationId: H.GLV, positionId: cargo2.id,
+    monthlyMinor: 200000000, currency: "COP", riskClass: "I",
+    riskJustification: "oficina", validFrom: "2026-01-01" }, u2.id);
+  H.db.prepare("UPDATE users SET position_id = ? WHERE id = ?").run(cargo2.id, u2.id);
+
+  for (let i = 0; i < 3; i++) {
+    const o = nuevaOperacion(`366-${i}`);
+    pr.registrarDedicacion({ operationId: o, positionId: cargo2.id,
+      period: "2026-11", hours: 200, userId: u2.id });
+  }
+
+  const r = pr.costoSinAsignar({ organizationId: H.GLV, period: "2026-11" });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.over_assigned, true,
+    "con más dedicación que nómina, el informe tiene que DECIRLO: antes salía " +
+    "un negativo sin explicación y quien lo leyera tenía que interpretar un signo");
+  assert.match(String(r.detail), /SOBRE-ASIGNADO/);
+  assert.match(String(r.detail), /varias veces/,
+    "nombrando la causa —el costo de alguien se cuenta más de una vez— y no " +
+    "solo el síntoma");
+  assert.match(String(r.detail), /no es personal de estructura/,
+    "y descartando la lectura equivocada: el negativo NO es personal de " +
+    "estructura, que es lo que dice el texto del caso normal");
+
+  // NO SE RECORTA: el número sigue ahí, porque recortarlo a cero haría
+  // desaparecer la señal en la pantalla que existe para verla.
+  assert.ok(Number(r.unassigned) < 0,
+    "el número no se maquilla: «0 sin asignar» se leería como «todo está " +
+    "asignado, perfecto», que es justo lo contrario de lo que pasa");
+});
+
+test("sin sobre-asignación el informe sigue diciendo lo de siempre", () => {
+  // El contrapeso. Si el texto de sobre-asignación saliera siempre, el informe
+  // normal quedaría alarmista y nadie distinguiría el mes que sí tiene problema.
+  const r = pr.costoSinAsignar({ organizationId: H.GLV, period: "2026-12" });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.over_assigned, false);
+  assert.match(String(r.detail), /personal de estructura/,
+    "el mes sin dedicaciones de más conserva su explicación de siempre");
+  assert.ok(!/SOBRE-ASIGNADO/.test(String(r.detail)));
+});

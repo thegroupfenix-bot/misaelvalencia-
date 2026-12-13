@@ -545,16 +545,48 @@ function costoSinAsignar({ organizationId, period } = {}) {
 
   const total = M.fromMinor(empresaTotal.total_minor, moneda);
   const sin = M.sub(total, asignado);
+
+  // GOS-366 · SE ASIGNÓ MÁS DE LO QUE CUESTA LA NÓMINA.
+  //
+  // Medido: con un cargo dedicado 200 horas a cada una de tres operaciones en un
+  // mes de 210, lo asignado da 9.514.643 sobre una nómina de 3.330.125 y «sin
+  // asignar» sale en −6.184.518, SIN UN SOLO AVISO. El informe le decía al dueño
+  // que «−6.184.518 no está asignado», que no significa nada.
+  //
+  // Y es peor que un número sin sentido: ESCONDE el problema. Lo que de verdad
+  // pasa es que hay casi el triple de dedicación de la que existe, y un negativo
+  // no dice eso: dice que alguien tiene que interpretar un signo.
+  //
+  // NO SE RECORTA A CERO. Recortar haría desaparecer la señal: el informe diría
+  // «0 sin asignar», que se lee como «todo está asignado, perfecto», y la
+  // sobre-asignación quedaría invisible justo en la pantalla que existe para
+  // verla. El número se deja como está y se EXPLICA.
+  //
+  // El registro de cada dedicación ya avisa al pasarse del mes (GOS-365). Esto es
+  // la otra mitad: el aviso de allá lo ve quien registra UNA operación; éste lo
+  // ve quien mira el total de la empresa, que es quien puede notar que la suma
+  // no cierra.
+  const sobreAsignado = M.compare(asignado, total) > 0;
+
   return {
     ok: true, organization_id: organizationId, period, currency: moneda,
     total_minor: empresaTotal.total_minor,
     assigned_minor: M.toMinor(asignado), assigned: M.toDecimal(asignado),
     unassigned_minor: M.toMinor(sin), unassigned: M.toDecimal(sin),
     operations: ops.length,
-    detail: `De ${empresaTotal.total} ${moneda} de costo de personal en ${period}, ` +
-            `${M.toDecimal(asignado)} está asignado a ${ops.length} operación(es) y ` +
-            `${M.toDecimal(sin)} no. Lo no asignado es personal de estructura o ` +
-            `dedicación que nadie registró, y el sistema no adivina cuál de las dos.`,
+    over_assigned: sobreAsignado,
+    detail: sobreAsignado
+      ? `SOBRE-ASIGNADO: en ${period} se repartieron ${M.toDecimal(asignado)} ` +
+        `${moneda} entre ${ops.length} operación(es), pero el costo de personal ` +
+        `de la empresa es ${empresaTotal.total}. Eso significa que algún cargo ` +
+        `tiene más horas dedicadas que las que tiene el mes, así que su costo se ` +
+        `está contando varias veces. El «sin asignar» sale en negativo por eso: ` +
+        `no es personal de estructura, es una dedicación de más. Revise las ` +
+        `horas del período antes de usar estas cifras.`
+      : `De ${empresaTotal.total} ${moneda} de costo de personal en ${period}, ` +
+        `${M.toDecimal(asignado)} está asignado a ${ops.length} operación(es) y ` +
+        `${M.toDecimal(sin)} no. Lo no asignado es personal de estructura o ` +
+        `dedicación que nadie registró, y el sistema no adivina cuál de las dos.`,
   };
 }
 
