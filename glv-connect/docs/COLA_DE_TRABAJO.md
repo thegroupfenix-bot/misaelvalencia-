@@ -7029,6 +7029,57 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-320 · Un punto ciego mío: había un segundo árbol de pruebas que yo no corría
+
+Al empujar GOS-319 el remoto rechazó el envío: otra sesión había subido trabajo.
+Lo traje y lo fusioné —sin forzar nada— y al mirar qué traía apareció algo que me
+toca decir de frente.
+
+### Lo que encontré
+
+**En la raíz del repositorio hay un segundo árbol de pruebas** que yo no estaba
+corriendo: catorce archivos `.test.mjs`, con sus propios guiones en el
+`package.json` de la raíz. Pruebas de navegador con Playwright, de la PWA, del
+registro GACC, del formulario de clientes.
+
+Llevo muchos ciclos reportando «4.436 pruebas, 0 fallas» **como si fuera el
+cuadro completo**, y no lo era. Mi puerta de calidad miraba
+`glv-connect/backend/tests/` y nada más.
+
+### Lo que medí, una por una
+
+| | |
+|---|---|
+| `deploy-htaccess`, `gacc-presence`, `proveedores-reception`, `pwa-security` | **pasan** |
+| `playwright-pwa` | **falla**: importa `playwright` como módulo ESM desde la raíz y no resuelve |
+| `pwa-install-behavior` | **falla**: una afirmación real sobre el mensaje de instalación |
+| las ocho de navegador | necesitan un build servido |
+
+**Ninguna de las dos fallas es mía.** Leen `index.html` de la raíz, que mis
+cambios no tocan —van todos bajo `glv-connect/`—, y la última vez que ese archivo
+cambió fue por trabajo de otra línea.
+
+### La prueba de navegador que llegó en la fusión
+
+La corrí con el paquete que este entorno sí tiene y contra un build real:
+**falla esperando un botón del menú**. Y la corrí también en un árbol de trabajo
+puesto en **su propio commit, antes de cualquier cambio mío**: falla igual.
+
+Así que no es una regresión de mi trabajo, y **no la voy a «arreglar» aflojándola**
+— es de otra línea de trabajo y seguramente necesita algo del entorno donde se
+escribió. Queda anotada con su error exacto.
+
+### Lo que cambio de aquí en adelante
+
+Las cuatro que pasan entran en mi puerta de calidad, para no romperlas sin
+enterarme. Las dos que fallan quedan **nombradas como preexistentes con su
+causa**, no silenciadas: si alguna empieza a fallar por otra razón, se nota.
+
+Y lo digo porque es lo que importa del hallazgo: **medir la parte y reportarla
+como el todo es la misma clase de error que llevo diez ciclos encontrando en el
+código** —una cifra que parece completa y no lo es—. Esta vez el defecto estaba en
+cómo reporto, no en lo que construyo.
+
 ## GOS-319 · El costeo de agro se podía calcular y no se podía guardar
 
 **La última de las catorce.** `POST /agro/costings` no lo llamaba ninguna
