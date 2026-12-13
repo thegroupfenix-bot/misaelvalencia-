@@ -52,9 +52,13 @@ const PANTALLA = path.join(__dirname, "..", "..", "frontend", "src",
 const RUTA = path.join(__dirname, "..", "routes", "credentials.js");
 const SERVICIO = path.join(__dirname, "..", "services", "credentials.js");
 
+// GOS-334 · El filtro compartido, que NO se come el código.
+// La copia local usaba `replace(/\/\*…\*\//g, "")`, y en los archivos
+// con una cadena que contiene «/*» eso borra miles de caracteres de
+// código real. Esta prueba lee uno de esos archivos.
+const { sinComentarios: quitar } = require("./helpers/fuente");
 function sinComentarios(archivo) {
-  const s = fs.readFileSync(archivo, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-  return s.split("\n").filter(l => !l.trim().startsWith("//")).join("\n");
+  return quitar(require("node:fs").readFileSync(archivo, "utf8"));
 }
 
 test("el servicio sigue distinguiendo los cuatro motivos", () => {
