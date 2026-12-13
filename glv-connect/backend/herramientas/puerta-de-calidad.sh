@@ -75,9 +75,39 @@ BACK="$RAIZ/glv-connect/backend"
 #
 # Todas las demás rutas del guion ya son absolutas y salen de `$RAIZ`, así que
 # esto no cambia nada más.
+# ─── GOS-373 · EL AYUDANTE SE RESUELVE ANTES DE MOVERSE, Y SU AUSENCIA ABORTA ─
+#
+# El defecto que cierra, y lo introduje yo en GOS-351 al agregar el `cd` de
+# arriba: la línea que carga el ayudante usaba una ruta RELATIVA
+# --`$(dirname "${BASH_SOURCE[0]}")`--, y cuando la puerta se lanza como
+# `bash herramientas/puerta-de-calidad.sh` desde `glv-connect/backend`, ese
+# dirname vale «herramientas», que después del `cd` se resuelve contra la RAÍZ
+# del repositorio, donde no hay ninguna carpeta `herramientas`. El ayudante no
+# cargaba.
+#
+# Qué pasaba entonces: `correr_node_test` quedaba sin definir, así que las
+# etapas 2 y 3 --pruebas de la raíz y de navegador-- devolvían 127 y la puerta
+# las contaba ROJAS. Es decir que FALLABA CERRADO, que es la dirección buena,
+# pero por suerte y no por diseño: `set -u` no ve una función que falta. Y una
+# puerta que se pone roja por un motivo ajeno al código es peor que una lenta,
+# porque enseña a no mirar el rojo.
+#
+# Dos cambios: la ruta se vuelve ABSOLUTA antes de cualquier `cd`, y si el
+# ayudante no está la puerta ABORTA diciéndolo. Un instrumento al que le falta
+# una pieza no da un veredicto peor: no da ninguno, y tiene que decirlo.
+HERRAMIENTAS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$RAIZ" || { echo "No se pudo entrar a la raíz del repositorio: $RAIZ"; exit 1; }
+if [ ! -r "$HERRAMIENTAS/veredicto-node-test.sh" ]; then
+  echo "PUERTA ROJA — falta el ayudante del veredicto: $HERRAMIENTAS/veredicto-node-test.sh"
+  echo "Sin él, 'correr_node_test' no existe y las etapas 2 y 3 se reportarían rojas por un motivo ajeno al código."
+  exit 1
+fi
 # shellcheck source=veredicto-node-test.sh
-. "$(dirname "${BASH_SOURCE[0]}")/veredicto-node-test.sh"
+. "$HERRAMIENTAS/veredicto-node-test.sh"
+if ! declare -F correr_node_test >/dev/null; then
+  echo "PUERTA ROJA — el ayudante cargó pero no define 'correr_node_test'."
+  exit 1
+fi
 FALLAS=0
 
 # ─── UN SOLO CORRIDO A LA VEZ ───────────────────────────────────────────────

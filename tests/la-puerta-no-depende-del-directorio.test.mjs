@@ -54,3 +54,45 @@ test('y las pruebas de la raíz que leen rutas relativas siguen existiendo', asy
     'si esta prueba pasa a leer con rutas absolutas, revise si el cd de la ' +
     'puerta sigue haciendo falta en vez de darlo por sentado');
 });
+
+test('GOS-373 · el ayudante del veredicto se resuelve ANTES del cd, y su ausencia aborta', async () => {
+  // El defecto que esta prueba fija, y lo introdujo el arreglo de ARRIBA: el cd
+  // a $RAIZ se agregó encima de una linea que cargaba el ayudante con una ruta
+  // RELATIVA, asi que lanzando la puerta como `bash herramientas/puerta-de-calidad.sh`
+  // desde `glv-connect/backend` el dirname valia «herramientas» y despues del cd
+  // se resolvia contra la raiz, donde no existe. `correr_node_test` quedaba sin
+  // definir y las etapas 2 y 3 se reportaban rojas por un motivo ajeno al codigo.
+  //
+  // Se mide el ORDEN, no que el texto este escrito, por la misma razon que la
+  // prueba de arriba: una linea correcta puesta despues del cd no sirve de nada.
+  const g = await readFile('glv-connect/backend/herramientas/puerta-de-calidad.sh', 'utf8');
+
+  const mDir = /^HERRAMIENTAS="\$\(cd "\$\(dirname "\$\{BASH_SOURCE\[0\]\}"\)" && pwd\)"/m.exec(g);
+  assert.ok(mDir, 'la puerta tiene que resolver su propia carpeta a ruta ABSOLUTA');
+  const mCd = /^cd "\$RAIZ" \|\|/m.exec(g);
+  assert.ok(mCd, 'no encontre el cd a $RAIZ');
+  assert.ok(mDir.index < mCd.index,
+    'la carpeta del guion tiene que quedar resuelta ANTES del cd: resolverla ' +
+    'despues la vuelve relativa a la raiz, que es justo el defecto');
+
+  // Y la carga tiene que usar esa variable, no volver al dirname relativo.
+  const mSrc = /^\. "\$HERRAMIENTAS\/veredicto-node-test\.sh"/m.exec(g);
+  assert.ok(mSrc, 'el ayudante se carga desde $HERRAMIENTAS, no desde un dirname relativo');
+  assert.ok(mCd.index < mSrc.index, 'la carga va despues del cd, como estaba');
+
+  // La ausencia del ayudante tiene que ABORTAR. Fallar cerrado por suerte no es
+  // fallar cerrado: sin esta guarda, `set -u` no ve una funcion que falta.
+  assert.match(g, /declare -F correr_node_test/,
+    'la puerta tiene que comprobar que el ayudante DEFINIO la funcion, no solo que el archivo existe');
+  assert.match(g, /PUERTA ROJA — falta el ayudante del veredicto/,
+    'si el ayudante no esta, la puerta tiene que decirlo y abortar, no dar un veredicto a medias');
+});
+
+test('y el ayudante existe y define la funcion de verdad', async () => {
+  // El contrapeso: las comprobaciones de arriba defienden una guarda. Esta mide
+  // que lo que la guarda protege sigue estando, para que la guarda no quede
+  // cuidando un archivo que ya nadie usa.
+  const a = await readFile('glv-connect/backend/herramientas/veredicto-node-test.sh', 'utf8');
+  assert.match(a, /^correr_node_test\(\)/m,
+    'el ayudante tiene que seguir definiendo correr_node_test');
+});
