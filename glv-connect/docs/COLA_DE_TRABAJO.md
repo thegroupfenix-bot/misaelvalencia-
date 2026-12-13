@@ -7029,6 +7029,51 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-321 · La puerta de calidad, las dos suites, en un comando
+
+GOS-320 encontró el punto ciego: dos árboles de pruebas y yo corría uno. Un punto
+ciego que depende de que alguien se acuerde **vuelve**, así que esto lo convierte
+en un comando: `backend/herramientas/puerta-de-calidad.sh`.
+
+Corre la suite del backend en las **tres zonas horarias** —la que atrapa los
+defectos de reloj— y las pruebas de la raíz que no necesitan navegador. Lo que no
+corre queda escrito **en el propio guion, con su motivo**, no en la cabeza de
+nadie.
+
+### Las dos que fallan: nombradas, no silenciadas
+
+`playwright-pwa` y `pwa-install-behavior` quedan exentas **por nombre, nunca por
+conteo**. Con un número, el día que una tercera empiece a fallar el total sigue
+cuadrando y nadie se entera.
+
+Y la exención tiene fecha de vencimiento automática: si una de esas dos **empieza
+a pasar**, la puerta se pone **roja a propósito** para obligar a sacarla de la
+lista. Una exención que sobrevive a su motivo es una exención que tapa.
+
+### El defecto que encontré saboteando mi propia puerta
+
+Moví el guion de sitio para probar una de sus ramas, la ruta quedó mal, y **la
+puerta dijo VERDE con una sola línea que decía `*`**.
+
+Así funciona el intérprete: si el patrón no casa ningún archivo, el bucle corre
+una vez con el literal, `node --test` no encuentra nada, informa «0 fallas», y la
+puerta da permiso **habiendo medido cero**.
+
+Una puerta que pasa cuando no midió nada **es peor que no tener puerta**. Ahora
+cuenta primero y exige un piso —seis, las que hay hoy sin contar las de
+navegador—; es un piso y no un número exacto, para que agregar pruebas no la rompa
+y perderlas sí.
+
+Tres sabotajes, los tres rojos: una prueba de la raíz que pasa puesta a fallar, la
+ruta rota, y una exención que sobrevive a su motivo.
+
+### Lo que esto no arregla
+
+Las ocho de navegador siguen sin correr acá: necesitan un build servido y el
+paquete de Playwright con el nombre que este entorno expone. La que llegó en la
+fusión **falla en su propio commit**, así que no es mía y no la toco. Cómo
+correrlas a mano queda escrito arriba.
+
 ## GOS-320 · Un punto ciego mío: había un segundo árbol de pruebas que yo no corría
 
 Al empujar GOS-319 el remoto rechazó el envío: otra sesión había subido trabajo.
