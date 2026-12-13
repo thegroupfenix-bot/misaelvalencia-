@@ -272,7 +272,24 @@ echo "═══ 3 · Pruebas de navegador (Chromium)"
 #     una, `customs` en otra. Y ninguna de las dos revienta POR SÍ SOLA:
 #     comprobado abriéndolas sueltas, el menú queda en 29.
 #   · O sea que es una respuesta TARDÍA de un panel anterior que aterriza
-#     cuando ya hay otro montado. Encontrar cuál necesita más sondas.
+#     cuando ya hay otro montado.
+#
+# GOS-347 · LO QUE SE DESCARTÓ BUSCÁNDOLA, para que nadie repita el camino:
+#
+#   · NO es el tipo de build: pasa igual con el minificado y sin minificar.
+#   · NO es el tiempo de espera entre vistas: 350 ms y 400 ms dan lo mismo.
+#   · NO es leer el `main` entre clics.
+#   · NO es la lista de prefijos que la simulación responde con `[]`: se igualó
+#     a la de la prueba y tampoco.
+#   · NO es ninguna vista por sí sola: `procurement` y `customs` abiertas
+#     sueltas dejan el menú en 29, y tampoco revientan los prefijos de 11, 16,
+#     19 y 21 vistas reproducidos FUERA de la prueba.
+#
+# Reproduce DENTRO de `node --test` y no fuera, con las mismas vistas, el mismo
+# build, la misma espera y la misma simulación. Esa diferencia es el siguiente
+# hilo: algo del entorno del corredor de pruebas —no de la aplicación— cambia el
+# tiempo lo suficiente para que la respuesta tardía caiga en el peor momento.
+# Se deja medido y no adivinado.
 #
 # Queda nombrada y no silenciada: el día que pase a verde, la puerta falla a
 # propósito para que alguien la saque de acá.
