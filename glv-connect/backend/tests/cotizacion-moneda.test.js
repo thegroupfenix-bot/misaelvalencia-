@@ -72,8 +72,38 @@ before(async () => {
 
 // Cada caso usa su propia ruta para no chocar con las matrices de otras
 // pruebas: la búsqueda de matriz es por origen, destino e incoterm.
+//
+// GOS-355 · Los destinos pasaron de `Z1`, `Z2`… a PAÍSES REALES, y el cambio no
+// afloja nada.
+//
+// Cotizar ahora valida que el país exista en `country_catalog`: sin esa
+// validación, el bloqueo de una ruta retirada o vencida se esquivaba escribiendo
+// el destino distinto —«SDN» en vez de «SD»—, porque la consulta no encontraba
+// la ruta cerrada.
+//
+// `Z1` no es un país. Acá se usaba solo como «un destino que ninguna otra prueba
+// toca», y cualquier país real sin matriz sirve igual. Lo que esta prueba deja
+// de afirmar, de paso, es que se puede cotizar a un país inventado.
+//
+// El fondo se AGOTA con error en vez de dar la vuelta: reutilizar un destino
+// haría que dos casos compartieran matriz, que es exactamente el choque que el
+// comentario de arriba existe para evitar, y el síntoma sería un número
+// inexplicable en otra prueba.
+const DESTINOS_LIBRES = [
+  "VN", "TH", "PH", "ID", "MY", "PK", "IN", "KE", "TZ", "ET",
+  "GH", "CI", "SN", "ZA", "NL", "ES", "GB", "CA", "AU", "RU",
+];
 let rutaSeq = 0;
-const nuevaRuta = () => `Z${++rutaSeq}`;
+const nuevaRuta = () => {
+  const c = DESTINOS_LIBRES[rutaSeq++];
+  if (!c) {
+    throw new Error(
+      `Se acabaron los destinos libres (${DESTINOS_LIBRES.length}). Agregue más ` +
+      `códigos REALES de country_catalog: repetir uno haría que dos casos ` +
+      `compartan matriz de precios y el síntoma sería un número inexplicable.`);
+  }
+  return c;
+};
 
 async function sembrarMatriz({ origen, destino, moneda = "USD", base, flete = 0,
                                seguro = 0, operativo = 0, venta, minimo }) {
