@@ -7029,6 +7029,66 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-316 · El sistema recomendaba topes de gasto y no había dónde aceptarlos
+
+Segunda de las catorce escrituras sin pantalla que midió GOS-315.
+
+### Lo que había
+
+Las seis reglas de gasto son **todas del comodín `*`** —dos por empresa, COP
+200.000 y USD 50, los valores que el dueño contestó en su A2—. No se podía crear
+ninguna **por categoría**, que es justamente para lo que sirven: un tope distinto
+para combustible que para papelería.
+
+Y el detalle que lo vuelve absurdo: la pantalla **ya muestra la recomendación del
+sistema** —fondo por área, gasto individual, punto de reposición, cada cifra con
+su razón y su advertencia— y **no había dónde aceptarla**. Lo único que se podía
+hacer con ella era leerla y copiar los números a mano a una pantalla que no
+existía.
+
+### Las tres palancas, las tres
+
+GOS-92 encontró que de las cuatro columnas de la regla **solo el tope se
+consultaba**: quien configuraba que un gasto exige soporte creía que quedaba
+exigido y no quedaba. Eso se cerró — pero sin poder **crearlas**, ese arreglo no
+servía de nada. El formulario manda las tres, y la tabla ahora **muestra las dos
+que faltaban**: desde cuánto pide autorización y si exige soporte. Una palanca
+que no se ve es una que nadie sabe si está puesta.
+
+### El cero tiene que poder escribirse
+
+«Siempre exige autorización» se escribe con un **cero**. El atajo natural en
+JavaScript —`valor || undefined`— lo convierte en vacío, y entonces **la regla más
+estricta queda inexpresable**: justo la categoría más delicada sería la que no se
+puede configurar. Se compara contra la cadena vacía, y la tabla muestra
+«siempre» para el cero y «—» para el vacío, porque son dos reglas distintas.
+
+Y hay un botón para **llevar la cifra recomendada al tope**, en vez de copiarla:
+copiar a mano es donde se pierde un cero.
+
+### Mis defectos: dos sabotajes que no mordieron, por motivos distintos
+
+**El primero, la debilidad de siempre, séptima vez**: la prueba medía que la
+palabra «recomendación» apareciera, y es el nombre del parámetro — queda en el
+bloque aunque el atajo se borre. Ahora exige la expresión que lleva la cifra al
+campo.
+
+**El segundo no era una prueba débil: era una prueba que no escribí.** El
+sabotaje que quita la condición del botón pasó verde porque **nada la medía**. Lo
+anoto con cuidado porque cambia cómo leo un sabotaje que no muerde: a veces
+señala una afirmación floja, y a veces señala un hueco en lo que me acordé de
+afirmar.
+
+Siete sabotajes, los siete rojos al final.
+
+**4.416 pruebas, 0 fallas** en las tres zonas.
+
+### Quedan cinco de las catorce
+
+`POST /withholdings/concepts`, `POST /purchase-support/:id/send`,
+`POST /firmas/integridad/...`, los dos de prospectos (`assign`, `notify-agent`), y
+`POST /agro/costings`.
+
 ## GOS-315 · La caja menor era inusable: no había forma de abrir un fondo
 
 ### El cambio de método: medir la clase entera, no un aviso a la vez
