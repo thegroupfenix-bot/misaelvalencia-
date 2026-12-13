@@ -80,6 +80,17 @@ for (const [nombre, viewport] of [['escritorio 1440', { width: 1440, height: 900
   const { page, ctx, reg, errores } = await abrir(viewport);
   const tag = nombre;
   try {
+    // ── Sin papelera, y la explicacion donde la persona la busca (GOS-372) ──
+    // El dueno cerro el borrado de personas: "borrar no es viable hay que
+    // bloquearlo y desactivar es diferente". El servidor ya responde 409 en
+    // DELETE /admin/users/:id; esto comprueba la otra mitad, que la pantalla
+    // no ofrezca una accion que va a ser rechazada y diga por que.
+    const papeleras = await page.locator('button:has-text("Eliminar"), [title*="Eliminar"], .ti-trash').count();
+    check(papeleras === 0, `${tag}: la pantalla no ofrece papelera (halladas ${papeleras})`);
+    const nota = page.locator('[data-nota-eliminar]');
+    const hayNota = await nota.count() === 1 && await nota.isVisible();
+    check(hayNota && /[Dd]esactivar/.test(await nota.innerText()), `${tag}: explica que se desactiva y se conserva el historial`);
+
     // ── Crear ───────────────────────────────────────────────────────────────
     await page.click('[data-abrir-crear]');
     let p = await enLinea(page);
@@ -135,6 +146,11 @@ const SRC = 'glv-connect/frontend/src';
 for (const f of ['App.jsx', 'components/AdminUsers.jsx', 'components/MediaCenter.jsx', 'components/PriceCenterView.jsx', 'components/OperationsLogistics.jsx']) {
   const t = fs.readFileSync(path.join(SRC, f), 'utf8');
   check(!/position:\s*["']fixed["']\s*,\s*inset:\s*0/.test(t), `${f}: sin position:fixed + inset:0`);
+}
+// El borrado de personas no vuelve por la puerta de atras: ni handler ni ruta.
+{
+  const t = fs.readFileSync(path.join(SRC, 'components/AdminUsers.jsx'), 'utf8');
+  check(!/adminDeleteUser|method:\s*["']DELETE["']/.test(t), 'AdminUsers.jsx: sin handler de borrado');
 }
 
 await browser.close(); server.close();

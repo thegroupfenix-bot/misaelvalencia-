@@ -240,14 +240,23 @@ export function AdminUsers({ showNotif }) {
     } catch (e) { showNotif(e.message, "error"); }
   };
 
-  const deleteUser = async (user) => {
-    if (!window.confirm(`¿Eliminar permanentemente al usuario "${user.name}" (@${user.username})?\n\nEsta acción no se puede deshacer.`)) return;
-    try {
-      await api.adminDeleteUser(user.id);
-      showNotif(`Usuario ${user.username} eliminado`);
-      load();
-    } catch (e) { showNotif(e.message, "error"); }
-  };
+  // GOS-372 · LA PAPELERA SE VA DE ESTA PANTALLA TAMBIÉN.
+  //
+  // El dueño cerró el borrado en GOS-368: «borrar no es viable, hay que
+  // bloquearlo; y desactivar es diferente: desactivar es para perder su ingreso y
+  // conservar historial». El servidor responde 409 BORRADO_NO_DISPONIBLE a
+  // todos, incluido el superusuario.
+  //
+  // Pero HAY DOS PANTALLAS DE USUARIOS —«Usuarios» y «Gestión Usuarios»— y
+  // GOS-368 solo apagó el botón en la primera. Acá seguía vivo, con un
+  // «¿Eliminar permanentemente? Esta acción no se puede deshacer» que PROMETE lo
+  // contrario de lo que el servidor hace. Un botón que miente, y de la peor
+  // clase: la promesa era irreversible.
+  //
+  // Es el costo exacto de la redundancia: el mismo arreglo hay que hacerlo dos
+  // veces y la segunda se olvida. Cuál de las dos pantallas sobrevive es
+  // decisión del dueño y está reportado; mientras tanto, ninguna puede ofrecer
+  // lo que el sistema rechaza.
 
   const filtered = users.filter(u =>
     !filter || u.name.toLowerCase().includes(filter.toLowerCase()) || u.username.includes(filter.toLowerCase()) || u.role.includes(filter.toUpperCase())
@@ -259,6 +268,15 @@ export function AdminUsers({ showNotif }) {
         <div>
           <h1 style={{ fontSize: 22, fontWeight: 600, color: "var(--color-text-primary)", margin: "0 0 4px" }}>Gestión de Usuarios Corporativos</h1>
           <p style={{ color: "var(--color-text-secondary)", fontSize: 13, margin: 0 }}>{users.length} usuarios en el sistema</p>
+          {/* GOS-372 · Por qué ya no hay papelera. Quien venga a quitar a alguien
+              tiene que encontrar la respuesta donde la busca, no toparse con que
+              la acción simplemente desapareció. Misma explicación que la otra
+              pantalla de usuarios, para que las dos digan lo mismo. */}
+          <p data-nota-eliminar style={{ color: "var(--color-text-secondary)", fontSize: 12, margin: "6px 0 0" }}>
+            Las personas <strong>no se eliminan</strong>: el borrado dejaría sin
+            autor cada registro que crearon, aprobaron o firmaron.{" "}
+            <strong>Desactivar</strong> les quita el ingreso y conserva el historial.
+          </p>
         </div>
         <button data-abrir-crear onClick={() => setShowCreate(true)}
           style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 18px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 14, fontWeight: 500, cursor: "pointer" }}>
@@ -319,10 +337,6 @@ export function AdminUsers({ showNotif }) {
                         style={{ padding: "4px 9px", borderRadius: 6, border: "none", cursor: "pointer", fontSize: 11,
                           background: u.active ? "#fee2e2" : "#dcfce7", color: u.active ? "#991b1b" : "#166534" }}>
                         <i className={`ti ${u.active ? "ti-user-off" : "ti-user-check"}`} style={{ fontSize: 13 }} />
-                      </button>
-                      <button onClick={() => deleteUser(u)} title="Eliminar usuario"
-                        style={{ padding: "4px 9px", borderRadius: 6, border: "none", cursor: "pointer", fontSize: 11, background: "#fee2e2", color: "#991b1b" }}>
-                        <i className="ti ti-trash" style={{ fontSize: 13 }} />
                       </button>
                     </div>
                   </td>
