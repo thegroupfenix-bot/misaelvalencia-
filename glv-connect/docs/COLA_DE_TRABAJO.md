@@ -7029,6 +7029,71 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-326 · El precio se armaba contra el mínimo del tipo equivocado
+
+Tercera de las diez lecturas sin pantalla: `GET /:code/evaluar-margen`, que
+contesta mientras se compone el precio si el margen alcanza el mínimo del tipo de
+operación. **Pero al medirlo apareció algo peor, y es lo que este ciclo arregla.**
+
+### El defecto
+
+El formulario que crea precios **no podía elegir el tipo de operación**. El
+servidor toma `operation_terms_code` del cuerpo y, si no viene, usa
+`VENTA_PRODUCTO`. El formulario **no lo mandaba nunca**.
+
+Y los cuatro tipos activos tienen mínimos **distintos**:
+
+| Tipo | Mínimo | Objetivo |
+|---|---|---|
+| ARMADO_DESCARGUE | 12 % | 12 % en adelante |
+| ARMADO_TRANSPORTE | **8 %** | 8 % en adelante |
+| COMPRA | **0 %** | — |
+| VENTA_PRODUCTO | 12 % | 12 a 15 % |
+
+Así que un precio de **armado de transporte** —mínimo 8 %— se armaba contra el
+12 %, y su mínimo autorizado salía **más alto de lo que la regla manda**:
+bloqueaba un precio que era aceptable. Y una **compra**, con mínimo cero, quedaba
+sujeta al 12 % sin que nadie lo hubiera decidido.
+
+**Tres de los cuatro tipos, con la regla equivocada, en silencio** — porque no
+falla: aplica otro mínimo y sigue.
+
+### Y de paso, los tres estados del margen
+
+El servidor ya contestaba esa pregunta y ninguna pantalla la hacía. Distingue
+**tres** estados, no dos, y el servicio lo dice con sus palabras: «alcanzar es no
+perder, estar en el objetivo es el negocio que se quería». Ahora el formulario
+muestra los tres, con **los puntos exactos que faltan** — sin la cifra, «no
+alcanza» obliga a tantear.
+
+La regla **no se recalcula** en la pantalla: se pregunta. Dos copias de un mínimo
+se desincronizan, y entonces una de las dos miente.
+
+### Lo que medí y resultó NO ser un defecto
+
+El campo de margen dice «ej. 0.20» —una fracción— mientras el mínimo del servidor
+está en por ciento. Olía al defecto de unidades que este repositorio ya pagó con
+las tarifas de retención. **No lo es**: la pantalla manda fracción, el servidor
+valida fracción entre 0 y 0,99, y el mínimo en por ciento se divide entre cien
+donde corresponde. La conversión para evaluar va en **un solo sitio y con el
+motivo escrito**, porque las dos convenciones conviven en el sistema.
+
+Lo verifiqué en el código antes de reportarlo. Un hallazgo que no se mide es una
+sospecha con pretensiones.
+
+### Mis defectos: tres pruebas, las tres de la misma familia
+
+1. Exigía la ruta escrita **dentro del componente**, y este archivo llama al
+   servidor por el ayudante `api`, como todo el resto. **Sexta vez en seis
+   ciclos.** Ahora la propiedad se afirma **cruzando los dos archivos**: que el
+   formulario llame al ayudante, y que el ayudante apunte a la ruta de verdad.
+2. Buscaba el nombre del campo del tipo, que aparece en cuatro sitios, en vez de
+   exigir que **viaje en la petición**.
+3. Buscaba `en_objetivo`, que también se usa para el color del borde, así que
+   apagar la rama del texto la dejaba verde. **Séptima vez.**
+
+Las tres las encontró un sabotaje. Siete sabotajes, los siete rojos al final.
+
 ## GOS-325 · El veterinario llenaba el dictamen entero para enterarse al final
 
 Segunda de las diez lecturas sin pantalla: `GET /credentials/puedo-firmar`.
