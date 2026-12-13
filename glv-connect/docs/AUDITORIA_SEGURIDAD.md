@@ -792,8 +792,11 @@ evita volver a gastar el tiempo.
    rechazar. Y el precio mínimo autorizado queda fotografiado en la cotización,
    de modo que cambiar la matriz después no altera lo aprobado.
 
-### Lo que esta pasada NO cubrió
+### Lo que quedaba pendiente, ya cerrado
 
-Las once funciones de servicio que escriben dos o más veces sin transacción y que
-quedaron SIN VERIFICAR (ver `docs/COLA_DE_TRABAJO.md`). Tres se revisaron: una
-era falso positivo y dos deliberadas. No se dan por buenas.
+Las 14 funciones de servicio que escriben dos o más veces sin transacción se
+revisaron LAS CATORCE: cero defectos reales. Tres son ramas excluyentes —ternario,
+`if/else` o retorno temprano—, dos deliberadas con su motivo escrito, y el resto
+pares «escritura + aviso» donde la transacción sería un error, porque desharía una
+firma legítima por no haber podido notificar. El detalle está en
+`docs/COLA_DE_TRABAJO.md`.

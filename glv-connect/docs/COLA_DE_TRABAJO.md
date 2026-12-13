@@ -62,13 +62,27 @@ puede ser de cualquier país, así que validar contra un catálogo PARCIAL
 convertiría «país que todavía no cargamos» en «país inválido». La validación se
 queda donde un código equivocado ANULA UN BLOQUEO DE SEGURIDAD.
 
-**Una medición que no hace falta repetir.** De 603 funciones de servicio, 14
-escriben dos o más veces sin envolver en `db.transaction`. Revisé tres: una es
-falso positivo —los dos UPDATE son ramas de un ternario, solo una corre— y dos
-son DELIBERADAS, con el motivo escrito en el código (conservar el acta de
-recepción aunque falle la novedad, porque borrarla sería peor: la mercancía
-llegó). Las otras once quedan SIN VERIFICAR, y eso se dice en vez de darlas por
-buenas. Un trinquete estático aquí tendría falsos positivos y se desactivaría.
+**Una medición CERRADA, que no hace falta repetir.** De 603 funciones de
+servicio, 14 escriben dos o más veces sin envolver en `db.transaction`. Se
+revisaron LAS CATORCE, una por una, y el resultado es CERO defectos reales:
+
+- **3 son excluyentes**: `reserveNumber` (dos UPDATE en las ramas de un
+  ternario), `proponer` (un `if/else` por tipo de catálogo) y `guardarRegla`
+  (un `if (ya) { UPDATE; return }` seguido del INSERT). Solo una corre por
+  llamada.
+- **2 son DELIBERADAS**, con el motivo en el código: conservar el acta de
+  recepción aunque falle la novedad —borrarla sería peor, la mercancía llegó— y
+  el rechazo de caja menor, que YA está envuelto.
+- **Las demás son pares «escritura + AVISO»** (`sig_requests` +
+  `authority_notices`, y equivalentes). Ahí la transacción sería un ERROR:
+  desharía una firma legítima porque no se pudo notificar. El aviso que no sale
+  es una notificación degradada, no un registro corrupto.
+
+CONCLUSIÓN PARA LA MIGRACIÓN AL SERVIDOR PROPIO: las secuencias genuinamente
+acopladas de este repositorio ya están en transacción. Y la conclusión sobre el
+INSTRUMENTO: contar escrituras por texto es mal predictor —3 de 14 eran ramas que
+nunca corren juntas—, así que un trinquete estático aquí marcaría falsos
+positivos y se desactivaría en una semana. Por eso no se construyó.
 
 ---
 
