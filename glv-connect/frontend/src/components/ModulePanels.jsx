@@ -1190,6 +1190,18 @@ export function EinvoicingPanel() {
 // operación de un camión— existía por API y no tenía dónde hacerse clic.
 function CtDespacho({ id, maquina, onCambio, onCerrar }) {
   const d = useDatos(`/control-tower/dispatches/${id}`);
+  // GOS-327 · ¿Este despacho tiene remisión viva?
+  //
+  // El sistema avisaba del problema en el ACTA DE RECIBO —GOS-312—, donde ya no
+  // tiene arreglo: sin remisión, el faltante se compara contra el plan y no se le
+  // puede cobrar al transportador. El momento en que SÍ tiene arreglo es acá, y
+  // el propio aviso del servicio lo dice: «emita la remisión antes de que salga
+  // el camión».
+  //
+  // La ruta devuelve la lista Y cuál está viva, a propósito: un despacho cuya
+  // única remisión fue anulada está SIN RESPALDO, y contar cuántas hay diría que
+  // tiene una.
+  const rem = useDatos(`/remissions/despacho/${id}`);
   const { obrando, correr, Aviso } = useAccion({ onHecho: () => { d.recargar(); onCambio?.(); } });
   const [tara, setTara] = useState("");
   const [bruto, setBruto] = useState("");
@@ -1213,7 +1225,44 @@ function CtDespacho({ id, maquina, onCambio, onCerrar }) {
           <Chip tone={maquina?.terminales?.includes(x.state) ? "neutral" : "ok"}>
             {x.state}
           </Chip>
+          {/* El chip va JUNTO AL ESTADO, que es lo que se mira al abrir el
+              despacho. Un aviso al pie se lee después de decidir. */}
+          {rem.datos && (
+            <Chip tone={rem.datos.viva ? "ok" : "danger"} mono>
+              {rem.datos.viva ? `remisión ${rem.datos.viva.code || "viva"}`
+                              : "SIN remisión"}
+            </Chip>
+          )}
         </div>
+
+      {/* EL AVISO, y distingue «anulada» de «nunca hubo».
+          
+          Son dos situaciones distintas y mandan a hacer cosas distintas: una
+          pide emitir, la otra pide averiguar por qué se anuló antes de emitir
+          otra. Si la pantalla solo dijera «sin remisión», la segunda se leería
+          como la primera.
+          
+          NO BLOQUEA el despacho. Emitir la remisión puede depender de cosas que
+          el sistema no sabe, y bloquear por eso detendría un camión cargado. */}
+      {rem.datos && !rem.datos.viva && (
+        <Card tone="danger" compact style={{ marginTop: 10 }}>
+          <strong style={{ fontSize: 13.5 }}>
+            {rem.datos.total > 0
+              ? "La remisión de este despacho está anulada"
+              : "Este despacho no tiene remisión"}
+          </strong>
+          <p style={{ margin: "4px 0 0", fontSize: 12.5, lineHeight: 1.55 }}>
+            {rem.datos.total > 0
+              ? `Hubo ${rem.datos.total}, y ninguna está viva. Averigüe por qué se
+                 anuló antes de emitir otra: puede haber un motivo.`
+              : "Todavía está a tiempo: emítala antes de que salga el camión."}
+            {" "}Sin remisión viva, lo que se reciba se compara contra lo
+            <strong> planeado</strong>, y un faltante medido contra un plan no
+            prueba que el transportador haya entregado menos de lo que se le dio
+            — no se le puede cobrar.
+          </p>
+        </Card>
+      )}
         <Btn variant="ghost" onClick={onCerrar}>Cerrar</Btn>
       </div>
 
