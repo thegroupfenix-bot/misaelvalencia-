@@ -331,6 +331,27 @@ test("ninguna omisión se queda sin decir qué defecto espera", () => {
       if (/^\s*(\/\/|\*)/.test(l)) return;
       if (!/\bskip\s*:/.test(l)) return;
       if (/skip:\s*"defecto/.test(l)) return;
+      // ─── GOS-345 · UN `skip:true` DENTRO DE UNA CADENA NO ES UNA OMISIÓN ───
+      //
+      // `puerta-veredicto-node-test.test.js` escribe archivos de prueba de
+      // mentira para comprobar que el veredicto de la puerta rechaza una
+      // corrida sin casos aprobados, y uno de ellos es el TEXTO
+      // `"test('a',{skip:true},()=>{});"`. Eso es un maniquí que se escribe a
+      // disco, no una prueba de esta suite apagada.
+      //
+      // ESTE CAMBIO LA HACE MÁS PRECISA, NO MÁS LAXA, y la diferencia importa
+      // porque ensanchar una detectora para que una prueba pase es lo que la
+      // convierte en un sello de goma. Lo que se corrige es QUÉ mira: estaba
+      // midiendo TEXTO y tiene que medir CÓDIGO.
+      //
+      // No se resuelve quitando las cadenas de la línea, que fue mi primera
+      // idea: la forma BUENA es `skip: "motivo largo"`, con el motivo DENTRO de
+      // una cadena, así que borrarlas dejaría de marcar un motivo demasiado
+      // corto —que sí es un defecto—. Lo que se comprueba es si el `skip:`
+      // MISMO cae dentro de una cadena: comillas sin cerrar antes de él.
+      const antes = l.slice(0, l.search(/\bskip\s*:/));
+      const impar = (q) => (antes.split(q).length - 1) % 2 === 1;
+      if (impar('"') || impar("'") || impar("`")) return;
       // Otros motivos valen, siempre que sean una frase y no `true`.
       const m = l.match(/skip:\s*(true|"([^"]*)")/);
       if (!m) return;
