@@ -138,9 +138,17 @@ test("sin confirmar NO se ve igual que confirmado", () => {
   // también para lo que estaba mal.
   //
   // Lo que se exige es que las TRES salidas existan y digan cosas distintas.
-  const estados = ["inactivo", "confirmado", "SIN confirmar"];
-  for (const e of estados) {
-    assert.ok(todo.includes(e),
+  // SE BUSCAN DENTRO DE LA TABLA, no en todo el archivo. Reemplacé el chip de
+  // «SIN confirmar» por el de «confirmado» y la prueba siguió verde, porque la
+  // frase quedaba en el TEXTO DE AYUDA que yo mismo escribí en la casilla. Es
+  // la misma trampa del comentario que satisface al detector, ahora disfrazada
+  // de ayuda al usuario — y por eso se delimita el trozo que de verdad decide.
+  const i = todo.indexOf("!c.active ?");
+  assert.ok(i > 0,
+    "la tabla ya no decide el estado del concepto: esta prueba no mide nada");
+  const decision = todo.slice(i, i + 400);
+  for (const e of ["inactivo", "confirmado", "SIN confirmar"]) {
+    assert.ok(decision.includes(e),
       `la tabla no muestra el estado «${e}»: sin los tres, una tarifa por ` +
       `verificar se lee como una vigente`);
   }
@@ -157,8 +165,11 @@ test("los tipos de retención salen del servidor, no de la pantalla", () => {
   const ruta = sinComentarios(RUTA);
   assert.match(ruta, /rt\.TIPOS/,
     "la ruta no valida el tipo contra la lista del servicio");
-  assert.match(ruta, /router\.get\("\/concept-kinds"|TIPOS[\s\S]{0,80}res\.json/,
-    "la ruta no expone los tipos, así que la pantalla tendría que inventarlos");
+  // Se exige que DEVUELVA la lista del servicio, no que la ruta exista: con la
+  // respuesta vaciada, el selector no ofrece ningún tipo y la prueba pasaba.
+  assert.match(ruta, /concept_kinds:\s*rt\.TIPOS/,
+    "la ruta no devuelve la lista de tipos del servicio: el selector quedaría " +
+    "vacío y no se podría elegir ninguno");
 });
 
 test("el botón no se habilita sin código, nombre ni tarifa", () => {
@@ -171,4 +182,23 @@ test("el botón no se habilita sin código, nombre ni tarifa", () => {
   assert.ok(gobierna.length > 0,
     "el botón de crear no depende del código y el nombre: ofrecería mandar algo " +
     `que el servidor rechaza. Encontrado: ${des.join(" | ")}`);
+});
+
+test("«confirmado» y «activar» vienen apagados", () => {
+  // Esta prueba FALTABA y el sabotaje que enciende «confirmado» pasó verde.
+  //
+  // Importa porque confirmar es decir «esto lo revisé» y queda a nombre de
+  // quien registra: si viniera encendido, confirmar SIN MIRAR sería el camino de
+  // menor resistencia, y un certificado de retención es el papel que el vendedor
+  // usa en su declaración de renta.
+  const b = bloque();
+  const inicial = b.slice(b.indexOf("useState({"), b.indexOf("});"));
+  assert.ok(inicial.length > 40,
+    "no se pudo leer el estado inicial del formulario: esta prueba no mide nada");
+  assert.match(inicial, /confirmed:\s*false/,
+    "la casilla de confirmado viene encendida: confirmar sin mirar quedaría " +
+    "como el camino de menor resistencia");
+  assert.match(inicial, /active:\s*false/,
+    "la casilla de activar viene encendida: el concepto empezaría a retener de " +
+    "verdad sin que nadie lo decida");
 });
