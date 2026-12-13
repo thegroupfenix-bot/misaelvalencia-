@@ -290,15 +290,15 @@ function Portal() {
   return (
     <div style={{ display: "flex", minHeight: "100vh", background: "var(--color-background-tertiary)", fontFamily: "var(--font-sans)" }}>
       <Sidebar user={user} view={view} setView={safeSetView} onLogout={logout} lang={lang} setLang={setLang} onOpenProfile={() => setShowProfileSettings(true)} />
-      {showProfileSettings && (
-        <ProfileModal
-          user={user}
-          existingProfile={agentProfile}
-          editMode={true}
-          onComplete={async () => { await refreshProfile(); setShowProfileSettings(false); }}
-        />
-      )}
       <main style={{ flex: 1, padding: "2rem", overflowY: "auto" }}>
+        {showProfileSettings && (
+          <ProfileModal
+            user={user}
+            existingProfile={agentProfile}
+            editMode={true}
+            onComplete={async () => { await refreshProfile(); setShowProfileSettings(false); }}
+          />
+        )}
         {notification && <Notification msg={notification.msg} type={notification.type} />}
         {view === "dashboard"    && <Dashboard user={user} setView={safeSetView} setModal={setModal} />}
         {view === "sco"          && <DocList type="SCO" user={user} setModal={setModal} setView={safeSetView} showNotif={showNotif} />}

@@ -81,17 +81,30 @@ export function ProfileModal({ user, onComplete, existingProfile = null, editMod
 
   const isComplete = !!(form.phone && form.signature_b64);
 
-  return (
-    <div style={{
-      position: "fixed", inset: 0, background: "rgba(0,0,0,0.75)",
-      display: "flex", alignItems: "center", justifyContent: "center",
-      zIndex: 9999, padding: "1rem"
-    }}>
-      <div style={{
+  // Modo edición: panel integrado en el flujo de la página (sin diálogo ni capa
+  // que cubra el viewport). Modo de primer acceso: sigue siendo obligatorio y modal.
+  const outerStyle = editMode
+    ? { width: "100%", marginBottom: "1.5rem" }
+    : {
+        position: "fixed", inset: 0, background: "rgba(0,0,0,0.75)",
+        display: "flex", alignItems: "center", justifyContent: "center",
+        zIndex: 9999, padding: "1rem"
+      };
+  const innerStyle = editMode
+    ? {
+        background: "#fff", borderRadius: 16, width: "100%", maxWidth: 580,
+        padding: "2rem", border: "1px solid #e5e7eb"
+      }
+    : {
         background: "#fff", borderRadius: 16, width: "100%", maxWidth: 580,
         maxHeight: "90vh", overflowY: "auto", padding: "2rem",
         boxShadow: "0 8px 48px rgba(0,0,0,0.28)"
-      }}>
+      };
+
+  return (
+    <div style={outerStyle} data-testid={editMode ? "profile-panel" : "profile-setup-modal"}
+      {...(editMode ? { role: "region", "aria-label": "Mi Perfil" } : {})}>
+      <div style={innerStyle}>
         <div style={{ textAlign: "center", marginBottom: "1.5rem" }}>
           <div style={{
             width: 56, height: 56, borderRadius: 50, background: "#1B2A4A",
