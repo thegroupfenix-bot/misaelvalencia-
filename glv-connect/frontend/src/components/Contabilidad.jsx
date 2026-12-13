@@ -20,6 +20,7 @@ import React, { useState, useMemo } from "react";
 import { apiFetch } from "../api.js";
 import { Card, Btn, Chip, Field, Empty, Fallo, Table } from "./ui/Kit.jsx";
 import { PanelShell, useDatos, Cifras, Lista } from "./ui/Panel.jsx";
+import ExtractoContable from "./ExtractoContable.jsx";
 import { useAccion, AccionConMotivo } from "./ui/Acciones.jsx";
 
 const inp = { width: "100%", padding: "6px 8px", border: "1px solid var(--line)",
@@ -1996,6 +1997,15 @@ function LegalizacionesSinAsentar() {
 }
 
 const PESTANAS = [
+  // GOS-323 · El extracto para el contador va PRIMERO, y es a propósito.
+  //
+  // El dueño no tiene programa contable: trabaja en Excel. Las demás pestañas
+  // construyen el libro —y ninguna puede asentar una cifra hasta que su contador
+  // defina las reglas de cuentas—, pero ésta entrega los datos que YA existen, en
+  // el formato con el que de verdad trabajan, sin esperar ninguna respuesta.
+  //
+  // Ponerla de última la dejaría detrás de doce pestañas que todavía no sirven.
+  ["extracto-contable", "Extracto para el contador", ExtractoContable],
   ["diario", "Comprobante de diario", Comprobantes],
   ["catalogo", "Catálogo de cuentas", Catalogo],
   ["balance", "Balance de prueba", Balance],
