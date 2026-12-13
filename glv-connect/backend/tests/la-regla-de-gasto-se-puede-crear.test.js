@@ -139,8 +139,30 @@ test("la recomendación se puede adoptar, no solo leer", () => {
   const todo = sinComentarios(PANTALLA);
   assert.match(todo, /expense-rules\/recommended/,
     "la pantalla dejó de pedir la recomendación: esta prueba mediría otra cosa");
+  // SE EXIGE EL ATAJO QUE LA ADOPTA, no que la palabra aparezca: «recomendacion»
+  // es el nombre del parámetro y queda en el bloque aunque el atajo se borre.
+  // Séptima vez en esta sesión que mido el nombre en vez del efecto, y la
+  // séptima vez lo encontró un sabotaje.
   const b = bloque();
-  assert.match(b, /recomendad|recomendac/i,
-    "el formulario no ofrece partir de la recomendación: quien la lea tiene que " +
-    "copiar las cifras a mano, y copiar a mano es donde se pierde un cero");
+  assert.match(b, /setF\([\s\S]{0,120}max_amount:\s*String\(sugerido\)/,
+    "el formulario no deja llevar la cifra recomendada al tope: quien la lea " +
+    "tiene que copiarla a mano, y copiar a mano es donde se pierde un cero");
+  assert.match(b, /plata\(sugerido\)/,
+    "el formulario no muestra cuánto recomienda el sistema, así que el atajo " +
+    "pondría una cifra que nadie vio");
+});
+
+test("el botón no se habilita sin categoría", () => {
+  // Esta prueba FALTABA: el sabotaje que quita la condición del botón pasó
+  // verde porque no había nada que la midiera. Un sabotaje que no muerde no
+  // siempre señala una prueba débil — a veces señala una que no escribí.
+  //
+  // Sin categoría el servidor contesta CATEGORIA_REQUERIDA, y ofrecer el botón
+  // para que falle enseña que los botones mienten.
+  const b = bloque();
+  const deshabilitado = b.match(/disabled=\{([^}]*)\}/g) || [];
+  const gobierna = deshabilitado.filter(d => /expense_category|categoria/.test(d));
+  assert.ok(gobierna.length > 0,
+    "el botón de crear no depende de la categoría: ofrecería mandar algo que " +
+    `el servidor rechaza. Encontrado: ${deshabilitado.join(" | ")}`);
 });
