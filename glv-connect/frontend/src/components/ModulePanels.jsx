@@ -1202,6 +1202,15 @@ function CtDespacho({ id, maquina, onCambio, onCerrar }) {
   // única remisión fue anulada está SIN RESPALDO, y contar cuántas hay diría que
   // tiene una.
   const rem = useDatos(`/remissions/despacho/${id}`);
+  // GOS-329 · Y la otra mitad del cierre: ¿tiene acta de recibo?
+  //
+  // La remisión importa ANTES de que salga el camión; el acta, DESPUÉS de que
+  // llegó. El despacho mostraba solo la primera, o sea la mitad de su propio
+  // cierre.
+  //
+  // La ruta trae el acta CON SU DIFERENCIA ya calculada —cuánto faltó y contra
+  // qué se comparó—, así que acá no se calcula nada.
+  const act = useDatos(`/receptions/despacho/${id}`);
   const { obrando, correr, Aviso } = useAccion({ onHecho: () => { d.recargar(); onCambio?.(); } });
   const [tara, setTara] = useState("");
   const [bruto, setBruto] = useState("");
@@ -1233,6 +1242,15 @@ function CtDespacho({ id, maquina, onCambio, onCerrar }) {
                               : "SIN remisión"}
             </Chip>
           )}
+          {/* El chip del acta solo aparece cuando YA CORRESPONDE: un despacho
+              que va en camino no debe recibir reproche por un acta que todavía
+              no se puede levantar. La condición es la misma que usa el
+              servidor —entregado o llegado—, leída del mismo dato. */}
+          {act.datos && (x.delivered_at || x.arrived_at) && (
+            <Chip tone={act.datos.encontrado ? "ok" : "danger"} mono>
+              {act.datos.encontrado ? "con acta" : "SIN acta"}
+            </Chip>
+          )}
         </div>
 
       {/* EL AVISO, y distingue «anulada» de «nunca hubo».
@@ -1244,6 +1262,60 @@ function CtDespacho({ id, maquina, onCambio, onCerrar }) {
           
           NO BLOQUEA el despacho. Emitir la remisión puede depender de cosas que
           el sistema no sabe, y bloquear por eso detendría un camión cargado. */}
+      {/* EL ACTA, y lo que encontró.
+          
+          Dos casos, y mandan a cosas distintas: sin acta, hay una entrega que no
+          se puede defender —así lo dice el servicio— y alguien tiene que
+          levantarla; con acta y diferencia, hay un faltante que reclamar, y la
+          cifra ya viene calculada contra lo que corresponda.
+          
+          Solo se muestra DESPUÉS de que el camión llegó. Antes no hay nada que
+          reprochar, y un aviso que no corresponde se aprende a ignorar.
+          
+          NO BLOQUEA: un acta se levanta con el camión descargado delante, y el
+          sistema no puede obligar a que exista — solo puede dejar de callárselo. */}
+      {act.datos && (x.delivered_at || x.arrived_at) && !act.datos.encontrado && (
+        <Card tone="danger" compact style={{ marginTop: 10 }}>
+          <strong style={{ fontSize: 13.5 }}>Este despacho llegó y no tiene acta</strong>
+          <p style={{ margin: "4px 0 0", fontSize: 12.5, lineHeight: 1.55 }}>
+            Una entrega sin acta es una entrega que no se puede defender: no queda
+            constancia de cuánto se recibió ni de quién lo recibió. Levántela desde
+            Actas de recibo.
+          </p>
+        </Card>
+      )}
+
+      {act.datos?.encontrado && act.datos.acta && (
+        <Card tone={act.datos.acta.hay_diferencia ? "warn" : "ok"} compact
+              style={{ marginTop: 10 }}>
+          <strong style={{ fontSize: 13.5 }}>
+            {act.datos.acta.hay_diferencia
+              ? "El acta encontró una diferencia"
+              : "Recibido completo según el acta"}
+          </strong>
+          {act.datos.acta.hay_diferencia && (
+            <p style={{ margin: "4px 0 0", fontSize: 12.5, lineHeight: 1.55 }}>
+              {act.datos.acta.falta ? "Faltan" : "Sobran"}{" "}
+              <strong>
+                {Math.abs(act.datos.acta.cargo_measure === "UNIDADES"
+                  ? act.datos.acta.diferencia_unidades
+                  : act.datos.acta.diferencia_kg)}{" "}
+                {act.datos.acta.cargo_measure === "UNIDADES"
+                  ? (act.datos.acta.cargo_unit_name || "unidades") : "kg"}
+              </strong>
+              {/* Contra qué se comparó, que es lo que decide si el faltante se
+                  puede reclamar — GOS-312. Sin remisión se compara contra el
+                  plan, y eso no se le cobra a nadie. */}
+              {act.datos.acta.comparado_contra
+                ? `, comparado contra ${act.datos.acta.comparado_contra === "PLAN"
+                    ? "lo PLANEADO (sin remisión, no se le puede cobrar al transportador)"
+                    : "la remisión"}`
+                : ""}.
+            </p>
+          )}
+        </Card>
+      )}
+
       {rem.datos && !rem.datos.viva && (
         <Card tone="danger" compact style={{ marginTop: 10 }}>
           <strong style={{ fontSize: 13.5 }}>
