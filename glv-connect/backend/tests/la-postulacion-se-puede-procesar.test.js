@@ -69,7 +69,12 @@ test("el servidor sigue derivando la verdad en vez de copiarla", () => {
   // alias `AS ya_procesada` sobrevivió, así que la prueba pasó con la respuesta
   // mintiendo «ninguna procesada» para todas.
   const ruta = sinComentarios(RUTA);
-  assert.match(ruta, /EXISTS \(SELECT 1 FROM suppliers s WHERE s\.application_id = a\.id\)/,
+  // SE AFIRMA LA PROPIEDAD, no el texto exacto. Mi primera versión clavaba la
+  // subconsulta carácter por carácter, y al agregarle el filtro de empresa
+  // —por una razón buena, que la detectora de fugas me señaló— mi propia prueba
+  // se puso roja. Una prueba que se rompe cuando el código mejora pide que el
+  // código no mejore.
+  assert.match(ruta, /EXISTS \(SELECT 1 FROM suppliers s[\s\S]{0,160}application_id = a\.id/,
     "la ruta dejó de derivar si ya hay proveedor: devolvería el mismo valor para " +
     "todas las postulaciones, y la pantalla mostraría «pendiente» incluso para " +
     "las que ya se procesaron");
@@ -138,4 +143,37 @@ test("la razón social llega llena, porque es lo único obligatorio", () => {
     "teclear a mano un dato que ya está en pantalla, y ahí es donde se cambia " +
     "una letra sin querer y nace un proveedor que no se puede cruzar con su " +
     "postulación");
+});
+
+// ─── GOS-333 · Y QUE EL DATO DERIVADO NO CRUCE DE EMPRESA ───────────────────
+//
+// Al agregar `ya_procesada` a la lista NO le puse el filtro de empresa, y la
+// detectora de fugas lo marcó con la línea exacta. Tenía razón, y el daño era
+// de los dos lados:
+//
+//   · la empresa B habría visto «proveedor creado» por un alta que hizo la
+//     empresa A —información de otra empresa—;
+//   · y peor: a B se le habría ESCONDIDO el botón de dar de alta su propio
+//     proveedor, porque la postulación figuraba ya procesada.
+//
+// El detalle ya lo resolvía con `filtro(req, "s")`. La regla estaba escrita una
+// vez y yo escribí la segunda sin mirarla — el defecto que más veces he cerrado
+// en este repositorio, cometido por mí.
+//
+// Esta prueba es de FORMA, y se dice: comprueba que el filtro esté DENTRO de la
+// subconsulta. La de conducta la cubre `tenant-isolation`, que es la que lo
+// encontró.
+test("el dato derivado se filtra DENTRO de la subconsulta", () => {
+  const ruta = sinComentarios(RUTA);
+  const i = ruta.indexOf('router.get("/applications"');
+  assert.ok(i > 0, "no se encontró la lista de postulaciones");
+  const lista = ruta.slice(i, ruta.indexOf("});", i));
+
+  assert.match(lista, /EXISTS \(SELECT 1 FROM suppliers s[\s\S]{0,120}AND \$\{fp\.sql\}\)/,
+    "la subconsulta que deriva `ya_procesada` no filtra por empresa: la lista " +
+    "diría «proveedor creado» por un alta de otra empresa del grupo, y le " +
+    "escondería el botón a la empresa que todavía no lo creó");
+  assert.match(lista, /\.all\(\.\.\.fp\.params\)/,
+    "el filtro se arma y no se le pasan sus parámetros: la consulta compararía " +
+    "contra un valor ausente, que en SQL no es igual a nada");
 });

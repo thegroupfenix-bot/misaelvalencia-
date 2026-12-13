@@ -144,12 +144,25 @@ router.get("/applications", authenticate, verPostul, (req, res) => {
     // es el dato que no miente. Se calcula ACÁ y no en la pantalla: una pantalla
     // que deduzca esto por su cuenta se desincroniza del detalle, que ya lo
     // resolvía así.
+    // Y EL FILTRO DE EMPRESA VA DENTRO DE LA SUBCONSULTA.
+    //
+    // Mi primera versión no lo puso, y la detectora de fugas lo marcó con la
+    // línea exacta. Tenía razón, y el daño era de los dos lados: la empresa B
+    // habría visto «proveedor creado» por un alta de la empresa A, y —peor— se
+    // le habría ESCONDIDO el botón de dar de alta su propio proveedor, porque la
+    // postulación figuraba ya procesada.
+    //
+    // El detalle ya lo resolvía así, con `filtro(req, "s")`. La regla estaba
+    // escrita una vez y yo escribí la segunda sin mirarla: el defecto que más
+    // veces he cerrado en este repositorio, cometido por mí.
+    const fp = filtro(req, "s");
     res.json(db.prepare(`SELECT a.id, a.glv_code, a.kind, a.company, a.country,
         a.status, a.received_at, a.last_seen_at, a.receipts,
-        EXISTS (SELECT 1 FROM suppliers s WHERE s.application_id = a.id)
+        EXISTS (SELECT 1 FROM suppliers s
+                 WHERE s.application_id = a.id AND ${fp.sql})
           AS ya_procesada
       FROM supplier_applications a
-      ORDER BY a.received_at DESC LIMIT 500`).all());
+      ORDER BY a.received_at DESC LIMIT 500`).all(...fp.params));
   } catch (e) {
     console.error("[GET /suppliers/applications]", e.message);
     res.status(500).json({ error: "Error recuperando solicitudes." });
