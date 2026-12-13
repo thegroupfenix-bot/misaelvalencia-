@@ -254,6 +254,11 @@ export const api = {
   getClientView:       (id)          => request("GET",  `/client-reports/operations/${id}/client-view`),
 
   // Operación portuaria — /port-ops/*
+  // GOS-335 · El registro de los catálogos del puerto: qué campos tiene cada
+  // uno y cuáles son obligatorios. La pantalla construye el formulario con esto
+  // en vez de copiar la lista, que se desfasa el día que el servidor cambie un
+  // obligatorio.
+  listPortMasterDefs:  ()            => request("GET",  "/port-ops/masters"),
   getPortMasters:      (kind)        => request("GET",  `/port-ops/masters/${kind}`),
   createPortMaster:    (kind, data)  => request("POST", `/port-ops/masters/${kind}`, data),
   updatePortMaster:    (kind, id, d) => request("PATCH",`/port-ops/masters/${kind}/${id}`, d),

@@ -123,6 +123,21 @@ function camposTocados(m, body) {
   return [...m.fields, "active"].filter(f => Object.hasOwn(body, f));
 }
 
+// GOS-335 · EL REGISTRO DE LOS CATÁLOGOS, para que la pantalla no lo copie.
+//
+// Arriba hay un registro con los campos de cada maestro y cuáles son
+// obligatorios. La pantalla del puerto podía LEER los maestros y no crearlos, y
+// construir el formulario exigía o bien copiar ese registro —que se desfasa el
+// día que el servidor cambie un obligatorio— o bien adivinar.
+//
+// Va ANTES de `/masters/:kind`, que es paramétrica: la trampa de orden que este
+// repositorio documenta y que ya dejó un endpoint inalcanzable.
+router.get("/masters", requirePerm(M, "VER"), (req, res) => {
+  res.json({ ok: true, maestros: Object.fromEntries(
+    Object.entries(MASTERS).map(([k, m]) => [k, {
+      tabla: m.table, campos: m.fields, obligatorios: m.required }])) });
+});
+
 router.get("/masters/:kind", requirePerm(M, "VER"), (req, res) => {
   const m = maestro(req.params.kind);
   if (!m) return res.status(404).json({ ok: false, error: "UNKNOWN_MASTER" });
