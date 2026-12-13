@@ -92,6 +92,26 @@ test("en CIF el flete y el seguro NO se suman otra vez", () => {
     `(${fob.cif_usd_t}), porque en FOB hay que sumarle el flete y el seguro`);
   assert.equal(cif.freight_usd_t, 0,
     "en CIF el flete se está sumando otra vez: ya viene en el precio");
+  // EL SEGURO TAMBIÉN. Lo tenía sin defender: saboteé su lista y la prueba
+  // siguió verde porque solo miraba el flete. Son dos reglas distintas —CFR
+  // incluye flete y NO seguro— y una sola afirmación cubre media propiedad.
+  assert.equal(cif.insurance_usd_t, 0,
+    "en CIF el seguro se está sumando otra vez: ya viene en el precio");
+  const cfr = ag.computeCosting({ ...base, incoterm: "CFR" });
+  assert.equal(cfr.freight_usd_t, 0, "CFR incluye el flete");
+  assert.ok(cfr.insurance_usd_t > 0,
+    "CFR NO incluye el seguro, así que hay que sumarlo: si sale en cero, un " +
+    "costeo CFR queda por debajo de lo que de verdad cuesta");
+
+  // Y EL INCOTERM EN MINÚSCULA. Es el caso real que el propio código describe:
+  // alguien escribe «cif», la comparación con la lista en mayúsculas falla, el
+  // precio CIF se trata como FOB y se le vuelve a sumar lo que ya traía. Un
+  // costeo inflado sin un solo aviso, y el precio de venta sale de ahí.
+  const minuscula = ag.computeCosting({ ...base, incoterm: "cif" });
+  assert.equal(minuscula.ok, true, JSON.stringify(minuscula));
+  assert.equal(minuscula.cif_usd_t, cif.cif_usd_t,
+    "«cif» en minúscula da un valor en aduana distinto que «CIF»: el texto " +
+    "dejó de normalizarse y el precio CIF se está tratando como FOB");
 });
 
 test("la aplicación puede GUARDAR un costeo", () => {
