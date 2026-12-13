@@ -55,6 +55,21 @@ async function request(method, path, body, signal) {
     // entero en `e.body`, así que ninguna pantalla que decida POR CÓDIGO
     // cambia —medido: ninguna compara contra `message`.
     const e = new Error(err.detail || err.error || "Error de red");
+    // GOS-330 · LA SALIDA DEL BLOQUEO VIAJA CON EL ERROR.
+    //
+    // Cuando una credencial vencida bloquea a alguien, el servidor contesta con
+    // tres cosas: el código, el motivo y `como_se_levanta` — cómo salir. Lo
+    // tercero no llegaba a ninguna pantalla.
+    //
+    // El propio middleware dice por qué existe ese campo: «un bloqueo que no
+    // dice cómo se levanta se resuelve llamando al administrador, y el
+    // administrador acaba desactivando el control». Así que tirarlo no deja a
+    // alguien sin un dato: termina con el control apagado.
+    //
+    // Se adjunta al error en vez de concatenarlo al mensaje: así cada pantalla
+    // decide cómo mostrarlo —aparte, en otro tono— y el mensaje principal sigue
+    // siendo una sola frase.
+    if (err.como_se_levanta) e.comoSeLevanta = err.como_se_levanta;
     e.status = res.status;
     // ─── GOS-171 · EL CUERPO DEL ERROR VIAJA CON LA EXCEPCIÓN ──────────────
     //
@@ -100,7 +115,13 @@ export async function descargarArchivo(path, nombrePorOmision = "archivo.csv") {
   }
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
-    const e = new Error(err.error || err.detail || "No se pudo descargar");
+    // GOS-330 · LA FRASE ANTES QUE EL CÓDIGO, igual que en `request()`.
+    //
+    // Estaba al revés: `err.error` primero, que es una constante en mayúsculas
+    // —CREDENCIAL_VENCIDA— donde debería ir la frase que explica qué hacer.
+    // GOS-283 arregló el orden en `request()` y esta función hermana no lo
+    // heredó: la regla escrita dos veces y arreglada una sola.
+    const e = new Error(err.detail || err.error || "No se pudo descargar");
     e.status = res.status;
     throw e;
   }

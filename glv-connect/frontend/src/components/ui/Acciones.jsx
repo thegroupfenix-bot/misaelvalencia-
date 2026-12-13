@@ -120,14 +120,35 @@ export function useAccion({ onHecho } = {}) {
       onHecho?.(r);
       return r;
     } catch (e) {
-      setAviso({ t: "danger", m: e.message });
+      // GOS-330 · LA SALIDA DEL BLOQUEO, cuando el servidor la nombra.
+      //
+      // Un 403 por credencial vencida trae `como_se_levanta`: cómo salir del
+      // bloqueo. El propio middleware dice por qué lo manda —«un bloqueo que no
+      // dice cómo se levanta se resuelve llamando al administrador, y el
+      // administrador acaba desactivando el control»— y no llegaba a ninguna
+      // pantalla.
+      //
+      // Va ACÁ, en el enganche compartido, y no en cada pantalla: lo usan
+      // decenas, y repetirlo en cada una garantiza que alguna se quede sin él.
+      setAviso({ t: "danger", m: e.message, salida: e.comoSeLevanta || null });
       return null;
     } finally { setObrando(false); }
   }
 
   const Aviso = () => aviso
     ? <Card tone={aviso.t === "ok" ? "ok" : aviso.t === "warn" ? "warn" : "danger"}
-            compact style={{ marginTop: 10 }}>{aviso.m}</Card>
+            compact style={{ marginTop: 10 }}>
+        {aviso.m}
+        {/* La salida va APARTE y más tenue: es lo que hay que hacer, no lo que
+            pasó, y mezclarlas en una sola frase hace que se lea como un reproche
+            más largo. */}
+        {aviso.salida && (
+          <div style={{ marginTop: 6, fontSize: 12.5, lineHeight: 1.55,
+                        opacity: 0.9 }}>
+            {aviso.salida}
+          </div>
+        )}
+      </Card>
     : null;
 
   return { obrando, aviso, setAviso, correr, Aviso };
