@@ -54,6 +54,8 @@ set -u
 # puede probar sin moverlo, y lo que no se puede probar no se sabe si sirve.
 RAIZ="${GOS_RAIZ:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
 BACK="$RAIZ/glv-connect/backend"
+# shellcheck source=veredicto-node-test.sh
+. "$(dirname "${BASH_SOURCE[0]}")/veredicto-node-test.sh"
 FALLAS=0
 
 # ─── UN SOLO CORRIDO A LA VEZ ───────────────────────────────────────────────
@@ -195,9 +197,9 @@ for t in "$RAIZ"/tests/*.test.mjs; do
   esperada_roja=no
   for p in $PREEXISTENTES; do [ "$n" = "$p" ] && esperada_roja=si; done
 
-  salida="$(cd "$RAIZ" && timeout 120 node --test "$t" 2>&1 | grep -E '^# (pass|fail)' | tr '\n' ' ')"
   verde=no
-  case "$salida" in *"# fail 0"*) verde=si ;; esac
+  if correr_node_test "$t" 120; then verde=si; fi
+  salida="$VEREDICTO_RESUMEN"
 
   if [ "$esperada_roja" = "si" ]; then
     if [ "$verde" = "si" ]; then
@@ -272,12 +274,11 @@ else
     esperada_roja=no
     for p in $BROWSER_ROJAS; do [ "$n" = "$p" ] && esperada_roja=si; done
 
-    salida="$(cd "$RAIZ" && PLAYWRIGHT_CORE="${PLAYWRIGHT_CORE:-playwright}" \
-              CHROME_PATH="$CHROME_BIN" DIST="$DIST_PUERTA" \
-              timeout 300 node --test "$t" 2>/dev/null \
-              | grep -E '^# (pass|fail)' | tr '\n' ' ')"
+    # Formato fijado y código de salida real: ver veredicto-node-test.sh.
     verde=no
-    case "$salida" in *"# fail 0"*) verde=si ;; esac
+    if PLAYWRIGHT_CORE="${PLAYWRIGHT_CORE:-playwright}" CHROME_PATH="$CHROME_BIN" \
+       DIST="$DIST_PUERTA" correr_node_test "$t" 300; then verde=si; fi
+    salida="$VEREDICTO_RESUMEN"
 
     if [ "$esperada_roja" = "si" ]; then
       if [ "$verde" = "si" ]; then
