@@ -940,11 +940,127 @@ const TONO_ESTADO = { CUMPLE: "ok", FALTA: "danger", VENCIDO: "danger",
 // requisitos cargados. El sistema no puede saber cuántos faltan que nadie
 // cargó; solo una persona que miró la fuente puede afirmarlo, y por eso la
 // fuente es obligatoria y queda escrita al lado de su nombre.
+// GOS-358 · Cargar el país que falta, donde se descubre que falta.
+//
+// El catálogo es «core trading countries»: PARCIAL a propósito. Y desde GOS-354
+// cotizar exige que el país esté cargado, así que un destino nuevo no se puede
+// cotizar hasta que alguien lo agregue. GOS-357 abrió la ruta; sin este control,
+// esa ruta solo se podía usar desde la API y la persona que la necesita —la que
+// está confirmando una ruta a un destino nuevo— se quedaba mirando una lista sin
+// su país.
+//
+// La REGIÓN se ofrece desde las que ya existen, derivadas del catálogo que la
+// pantalla ya cargó. No es cosmético: los perfiles sanitarios resuelven por país
+// y caen al perfil base de la UE cuando no encuentran uno propio, así que una
+// región nueva rompería esa resolución en silencio. El servidor lo rechaza
+// igual; la pantalla no ofrece lo que va a ser rechazado.
+function CargarPais({ paises, onCargado }) {
+  const [abierto, setAbierto] = useState(false);
+  const { obrando, correr, Aviso } = useAccion({ onHecho: onCargado });
+  const [np, setNp] = useState({ code: "", name: "", name_es: "", region: "" });
+
+  // Pares región/subregión que el sistema ya conoce, sin repetir.
+  const regiones = [...new Set((paises || [])
+    .filter(c => c.region && c.subregion)
+    .map(c => `${c.region} / ${c.subregion}`))].sort();
+
+  const cargar = () => {
+    const [region, subregion] = np.region.split(" / ");
+    return apiFetch("/clients/catalog/countries", { method: "POST",
+      body: { code: np.code, name: np.name, name_es: np.name_es || np.name,
+              region, subregion } });
+  };
+
+  if (!abierto) {
+    return (
+      <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 8 }}>
+        ¿No está el país en la lista?{" "}
+        <button type="button" data-cargar-pais onClick={() => setAbierto(true)}
+          style={{ background: "none", border: "none", padding: 0,
+                   color: "var(--link, #2563eb)", cursor: "pointer",
+                   textDecoration: "underline", font: "inherit" }}>
+          Cárguelo al catálogo
+        </button>
+      </p>
+    );
+  }
+
+  return (
+    <div style={{ marginTop: 10, padding: 10, borderRadius: 8,
+                  border: "1px dashed var(--line)" }}>
+      <strong style={{ fontSize: 13 }}>Cargar un país al catálogo</strong>
+      <p style={{ fontSize: 12, color: "var(--muted)", margin: "4px 0 8px" }}>
+        El catálogo lo comparten las tres empresas. El código va en dos letras
+        (ISO): con tres, el mismo país quedaría cargado dos veces y los bloqueos
+        de ruta mirarían el código equivocado.
+      </p>
+      <Aviso />
+      <div style={fila}>
+        <Txt label="Código (2 letras)" value={np.code} ph="PA"
+          /* `txt` y no `v`: `v` es una RAÍZ del detector de campos —significa «una
+             fila de respuesta»— y llamarle un método encima hace que el detector
+             lea `v.to…` como un campo que ninguna respuesta devuelve. Renombrar
+             es lo correcto; meterlo en la lista de exenciones del detector sería
+             pedirle que mida menos. */
+          onChange={txt => setNp({ ...np, code: txt.toUpperCase().slice(0, 2) })} />
+        <Txt label="Nombre" value={np.name} ph="Panama"
+          onChange={v => setNp({ ...np, name: v })} />
+        <Txt label="Nombre en español" value={np.name_es} ph="Panamá"
+          onChange={v => setNp({ ...np, name_es: v })} />
+      </div>
+      <div style={{ ...fila, marginTop: 8 }}>
+        <Sel label="Región" value={np.region} opciones={regiones}
+          vacio={regiones.length ? "— elija la región —" : "cargando…"}
+          hint="solo las que el sistema ya conoce: una región nueva rompería la resolución de perfiles sanitarios"
+          onChange={v => setNp({ ...np, region: v })} />
+        <Btn variant="primary" data-guardar-pais
+          disabled={obrando || !/^[A-Z]{2}$/.test(np.code) ||
+                    !np.name.trim() || !np.region}
+          onClick={() => correr(cargar, `País ${np.code} cargado`)}>
+          Cargar el país
+        </Btn>
+        <Btn onClick={() => setAbierto(false)}>Cancelar</Btn>
+      </div>
+    </div>
+  );
+}
+
 function RutasConfirmadas() {
   const rutas = useDatos("/livestock/requirement-routes");
+  // GOS-358 · El país y la especie salen de SU CATÁLOGO, no de un campo libre.
+  //
+  // Los tres campos eran texto libre, y el servidor ya no los acepta así: desde
+  // GOS-356 confirmar una ruta exige que el país esté en `country_catalog` y la
+  // especie en `animal_species`. Un campo libre delante de una validación
+  // cerrada solo produce rechazos.
+  //
+  // Y había algo peor que un campo libre: el ejemplo del campo de especie decía
+  // «BOVINO», que NO ES UN CÓDIGO VÁLIDO —el catálogo usa BOV_NOVILLO,
+  // OVI_CORDERO y demás—. La pantalla estaba ENSEÑANDO el valor que el servidor
+  // rechaza. Es el mismo defecto de los botones que mienten, en la forma más
+  // barata de cometer: un texto de ayuda escrito de memoria.
+  const paises  = useDatos("/clients/catalog/countries");
+  const especies = useDatos("/livestock/species");
   const { obrando, correr, Aviso } = useAccion({ onHecho: rutas.recargar });
   const [f, setF] = useState({ origin_country: "", destination_country: "",
-                               species_code: "", source: "" });
+                               species_code: "", source: "", valid_until: "" });
+
+  // Los nombres se LEYERON del servidor, no se adivinaron: `/clients/catalog/
+  // countries` devuelve un arreglo pelado y `/livestock/species` devuelve
+  // `{ ok, species }`. Mi primera versión ponía alternativas —`?? countries`,
+  // `?? especies`— y esa red es el problema: si el nombre fuera otro, la lista
+  // saldría VACÍA y nadie sabría que no miró nada. Un respaldo sobre un nombre
+  // inventado esconde el error en vez de evitarlo.
+  //
+  // `animal_species` NO tiene `name_es` —lo comprobé en el esquema—, así que la
+  // etiqueta cae al nombre, que sí existe.
+  const listaPaises = Array.isArray(paises.datos) ? paises.datos : [];
+  const opcPaises = listaPaises
+    .map(c => ({ v: c.code, t: `${c.code} · ${c.name_es || c.name}` }));
+  const listaEspecies = Array.isArray(especies.datos?.species)
+    ? especies.datos.species : [];
+  const opcEspecies = listaEspecies
+    .map(e => ({ v: e.code, t: `${e.code} · ${e.name}` }));
 
   const confirmar = () => apiFetch("/livestock/requirement-routes",
     { method: "POST", body: f });
@@ -980,11 +1096,14 @@ function RutasConfirmadas() {
       <Aviso />
 
       <div style={fila}>
-        <Txt label="Origen" value={f.origin_country} ph="CO"
+        <Sel label="Origen" value={f.origin_country} opciones={opcPaises}
+          vacio={opcPaises.length ? "— elija el país —" : "cargando…"}
           onChange={v => setF({ ...f, origin_country: v })} />
-        <Txt label="Destino" value={f.destination_country} ph="DZ"
+        <Sel label="Destino" value={f.destination_country} opciones={opcPaises}
+          vacio={opcPaises.length ? "— elija el país —" : "cargando…"}
           onChange={v => setF({ ...f, destination_country: v })} />
-        <Txt label="Especie" value={f.species_code} ph="BOVINO"
+        <Sel label="Especie" value={f.species_code} opciones={opcEspecies}
+          vacio={opcEspecies.length ? "— elija la especie —" : "cargando…"}
           hint="lo que exige Argelia para bovino no es lo de ovino"
           onChange={v => setF({ ...f, species_code: v })} />
       </div>
@@ -993,6 +1112,15 @@ function RutasConfirmadas() {
           ph="Certificado bilateral ICA–MADR Argelia, rev. 2026-03"
           hint="esta frase es la que se le muestra a quien pregunte por qué el lote salió"
           onChange={v => setF({ ...f, source: v })} />
+        {/* GOS-358 · La vigencia, que el servidor acepta desde GOS-353 y ninguna
+            pantalla pedía. Sin este campo, la caducidad de la habilitación era
+            una columna que nadie podía llenar: el mismo defecto que encontré en
+            las reglas de gasto, donde de cuatro columnas solo una se consultaba.
+            Es OPCIONAL —no todo protocolo trae caducidad— y una ruta sin fecha
+            no vence nunca. */}
+        <Txt label="Vence el (opcional)" value={f.valid_until} tipo="date"
+          hint="si el protocolo tiene caducidad: vencida, la ruta deja de habilitar y la cotización se bloquea"
+          onChange={v => setF({ ...f, valid_until: v })} />
         <Btn variant="primary"
           disabled={obrando || !f.origin_country.trim() ||
                     !f.destination_country.trim() || !f.species_code.trim() ||
@@ -1001,6 +1129,8 @@ function RutasConfirmadas() {
           Confirmar la ruta
         </Btn>
       </div>
+
+      <CargarPais paises={listaPaises} onCargado={paises.recargar} />
 
       <Table head={["Ruta", "Especie", "Fuente", "Confirmó", "Fecha", ""]}>
         {(rutas.datos?.rutas || []).map(r => (
