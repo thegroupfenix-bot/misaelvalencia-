@@ -205,18 +205,28 @@ test("las dos rutas destructivas de usuarios siguen exigiendo rol", () => {
   assert.match(admin, /router\.patch\("\/users\/:id",\s*editarUsuario/);
 });
 
-test("desactivar a un compañero sigue en nivel puro, que es la pregunta abierta", () => {
-  // `routes/users.js` tiene escrito, de antes de este cambio, que agregar
-  // EDITAR ahí «seria una decision que no me toca: hace falta saber si
-  // desactivar a un companero es una funcion que se concede o un acto reservado
-  // a administracion».
+test("desactivar a un compañero YA pasa por el eje: el dueño contestó", () => {
+  // GOS-349 · ESTA PRUEBA ESTABA AL REVÉS Y SE DIO VUELTA, con el motivo dentro.
   //
-  // Esa pregunta sigue abierta, así que la desactivación se queda donde estaba.
-  // Lo que se migró es el LISTADO, que no es la pregunta.
+  // Afirmaba que la desactivación «se queda en nivel puro hasta que el dueño
+  // responda», apoyada en el comentario que `routes/users.js` llevaba escrito:
+  // «hace falta saber si desactivar a un compañero es una función que se concede
+  // o un acto reservado a administración».
+  //
+  // El dueño respondió: «o mejor créame un usuario de seguridad que tenga la
+  // facultad de agregar y eliminar usuarios, para asignar a una persona que solo
+  // active y desactive SIN QUITARLE PODERES AL SUPERUSUARIO». O sea: es una
+  // función que se concede.
+  //
+  // Así que la prueba no se borró ni se aflojó: ahora exige lo CONTRARIO de lo
+  // que exigía, y el piso de nivel se conserva dentro de la misma guarda para
+  // que nadie que hoy puede desactivar pierda el acceso.
   const users = sinComentarios(
     fs.readFileSync(path.join(RAIZ, "routes", "users.js"), "utf8"));
-  assert.match(users, /router\.patch\("\/:id\/active",\s*requireLevel\(75\)/,
-    "la desactivación se queda en nivel puro hasta que el dueño responda");
+  assert.match(users,
+    /router\.patch\("\/:id\/active",\s*requirePermOrLevel\("admin-users",\s*"ANULAR",\s*75\)/,
+    "la desactivación pasa por el eje aditivo CON el piso de 75 conservado: " +
+    "migrar un verbo quitando el piso le corta el acceso a quien hoy lo tiene");
   assert.match(users, /router\.get\("\/",\s*verListaUsuarios/,
-    "y el listado sí usa la unión de ejes");
+    "y el listado sigue usando la unión de ejes");
 });

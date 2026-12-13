@@ -384,10 +384,18 @@ const SIN_PANTALLA = [
   // ahí vacía para siempre y sin forma de llenarla. La lectura también estaba
   // —segundo ciclo seguido en que la regla de búsqueda de GOS-209 acierta—.
 
-  // Activa o desactiva un usuario. La pantalla de administración desactiva por
-  // `adminUpdateUser` —otra ruta—, así que éste es con mucha probabilidad un
-  // camino DUPLICADO: candidato a borrarse antes que a ponerle pantalla.
-  "PATCH /users/:id/active",
+  // GOS-349 · `PATCH /users/:id/active` SALIÓ DE ESTA LISTA porque ya tiene
+  // pantalla, y el trinquete lo exigió él solo: una exención que deja de ser
+  // cierta pone la puerta en rojo hasta que alguien la saque, que es justo para
+  // lo que sirve.
+  //
+  // La nota vieja decía que «con mucha probabilidad es un camino DUPLICADO:
+  // candidato a borrarse antes que a ponerle pantalla». Era una suposición mía y
+  // resultó al revés: el dueño pidió que una persona de recursos humanos o de
+  // seguridad pueda activar y desactivar sin ser administrador, así que esta
+  // ruta es el camino BUENO —pasa por el eje aditivo— y el duplicado es el otro,
+  // `adminUpdateUser`, que exige ser administrador. Queda nombrado en la cola de
+  // trabajo en vez de borrado a la ligera.
 
   // GOS-214 cerró `POST /tariffs/terminals/:id/coverage`. Era un análisis que
   // nadie podía pedir: la pregunta que se hace ANTES de elegir dónde atracar,
