@@ -76,6 +76,23 @@ fi
 echo $$ > "$CERROJO/pid"
 trap 'rm -rf "$CERROJO"' EXIT INT TERM
 
+# ─── UN VERDE SOBRE CÓDIGO QUE SE MOVIÓ NO ES UN VERDE ──────────────────────
+#
+# GOS-328 · Una corrida dio «Bogota 4455» y «Tokyo 4460»: las dos zonas midieron
+# CÓDIGO DISTINTO, porque yo agregué pruebas mientras la puerta corría. Las
+# cifras distintas fueron la evidencia; sin ellas, el verde habría pasado por
+# bueno.
+#
+# Una corrida que atraviesa un cambio no valida ninguno de los dos estados: ni el
+# de antes, porque no terminó sobre él, ni el de después, porque no empezó ahí.
+#
+# Así que se anota la huella del árbol al empezar y se compara al terminar. No
+# bloquea el trabajo —se puede seguir programando mientras corre—, pero el
+# veredicto dice sobre qué se pronunció, y si el árbol se movió, lo dice y la
+# puerta queda roja.
+HUELLA_INICIAL="$( (cd "$RAIZ" && git rev-parse HEAD 2>/dev/null; \
+                   cd "$RAIZ" && git status --porcelain 2>/dev/null) | md5sum | cut -d' ' -f1)"
+
 echo "═══ 1 · Suite del backend, tres zonas horarias"
 for z in America/Bogota Asia/Tokyo Etc/GMT+12; do
   printf '  %-16s ' "$z"
@@ -194,6 +211,18 @@ for t in "$RAIZ"/tests/*.test.mjs; do
 done
 
 echo
+# La comparación va al FINAL, cuando ya se midió todo: adelantarla no serviría de
+# nada, porque el árbol puede moverse en el último minuto.
+HUELLA_FINAL="$( (cd "$RAIZ" && git rev-parse HEAD 2>/dev/null; \
+                 cd "$RAIZ" && git status --porcelain 2>/dev/null) | md5sum | cut -d' ' -f1)"
+if [ "$HUELLA_INICIAL" != "$HUELLA_FINAL" ]; then
+  echo "EL ÁRBOL SE MOVIÓ MIENTRAS LA PUERTA CORRÍA."
+  echo "Las zonas horarias midieron código distinto entre sí, así que este"
+  echo "veredicto no se pronuncia sobre ningún estado completo. Vuelva a correrla"
+  echo "con el árbol quieto."
+  FALLAS=$((FALLAS + 1))
+fi
+
 if [ "$FALLAS" -eq 0 ]; then
   echo "PUERTA VERDE · las dos suites"
   exit 0

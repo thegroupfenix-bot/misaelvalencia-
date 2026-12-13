@@ -7029,6 +7029,62 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-328 · Dos copias de una regla, y un verde sobre código que se movió
+
+### Lo que encontré, y lo que NO es
+
+Quinta de las diez lecturas sin pantalla: `GET /receptions/lugares`. Devuelve
+dónde se puede recibir **y quién responde por un faltante en cada sitio** — en
+transporte, la transportadora; en bodega del cliente, el cliente; en puerto y
+bodega propia, nadie en particular.
+
+La pantalla del acta **sí lo dice**. Pero con una **copia local** de la regla, y
+nunca llama a esa ruta.
+
+**No hay defecto vivo.** Las medí y coinciden: los cuatro lugares son los mismos
+y los dos responsables también. Lo digo así de claro porque reportar esto como un
+defecto encontrado sería inflar el trabajo.
+
+### Por qué un trinquete y no una reescritura
+
+La regla del dueño es «mejorar, no dañar lo que funciona». Reescribir una pantalla
+que anda bien cuesta, y el beneficio llega el día que alguien agregue un quinto
+lugar. Lo que ese día sale mal: el lugar nuevo **no aparecería en el selector**,
+así que un sitio real de recepción quedaría inalcanzable; y si tuviera
+responsable, la pantalla **no diría quién responde** — que es lo único para lo que
+ese dato existe.
+
+Un trinquete cuesta un archivo y atrapa ese día. Ésa es la proporción.
+
+Seis sabotajes, los seis rojos — incluido el caso exacto que el trinquete existe
+para vigilar: un quinto lugar en el servidor.
+
+### El hallazgo del ciclo está en MI PROPIA PUERTA
+
+Una corrida dio **«Bogota 4455»** y **«Tokyo 4460»**. Las dos zonas midieron
+**código distinto**, porque yo agregué pruebas mientras la puerta corría.
+
+Las cifras distintas fueron la evidencia. **Sin ellas, el verde habría pasado por
+bueno** — y una corrida que atraviesa un cambio no valida ninguno de los dos
+estados: ni el de antes, porque no terminó sobre él, ni el de después, porque no
+empezó ahí.
+
+Ahora la puerta anota la huella del árbol al empezar y la compara al terminar. No
+impide seguir programando mientras corre, pero **el veredicto dice sobre qué se
+pronunció**, y si el árbol se movió lo dice y queda roja. Las dos ramas medidas.
+
+Y de paso quedó comprobado el cerrojo de GOS-324 en uso real: al intentar probar
+esto se negó, porque había otra puerta corriendo. Hizo exactamente su trabajo.
+
+### Mi defecto en el trinquete
+
+Mi comprobación de las etiquetas pedía que **existiera una** frase de ocho letras
+o más. Con cuatro etiquetas eso se cumple aunque tres se vuelvan códigos pelados:
+cambié una por «TRANS» y la prueba siguió verde.
+
+**«Al menos una» casi nunca es la propiedad que uno quiere.** Ahora se exigen
+todas.
+
 ## GOS-327 · El despacho no decía si tenía remisión, que es cuando se puede emitir
 
 Cuarta de las diez lecturas sin pantalla: `GET /remissions/despacho/:id`.
