@@ -648,9 +648,65 @@ function fijarSalario({ organizationId, positionId, monthlyMinor, currency,
                 "INCOMPLETO: la ARL va de 0,522 % a 6,96 % del salario.");
   }
 
+  // GOS-364 · UNA VIGENCIA HACIA ATRÁS CAMBIA LO QUE YA COSTÓ, Y SE DICE.
+  //
+  // Medido: con un salario vigente desde enero, fijar otro desde FEBRERO se
+  // aceptaba sin un solo aviso, y el costo de marzo pasaba de 3.330.125 a
+  // 7.592.600 —más del doble— para un mes que ya pasó.
+  //
+  // AVISA Y NO BLOQUEA, con el mismo criterio que el aviso del salario mínimo
+  // veinte líneas más arriba: un aumento retroactivo es legítimo y frecuente —se
+  // acuerda en marzo y se aplica desde enero—, así que bloquearlo impediría
+  // registrar algo correcto. Lo que no puede es pasar en silencio: quien lo haga
+  // tiene que enterarse de CUÁNTOS meses de costo ya calculado acaba de cambiar,
+  // porque esas cifras pueden estar en un informe que ya se entregó.
+  //
+  // El día se compara con `fecha.hoy()` —el día de la OPERACIÓN— y no con el
+  // reloj del servidor en UTC: en Bogotá son cinco horas menos, y en UTC el
+  // primero del mes empieza cinco horas antes de que empiece en la oficina.
+  if (desde < fecha.hoy()) {
+    const d1 = new Date(Date.parse(`${desde}T12:00:00Z`));
+    const d2 = new Date(Date.parse(`${fecha.hoy()}T12:00:00Z`));
+    const meses = Math.max(1,
+      (d2.getUTCFullYear() - d1.getUTCFullYear()) * 12
+      + (d2.getUTCMonth() - d1.getUTCMonth()));
+    avisos.push(
+      `La vigencia empieza el ${desde}, que ya pasó: esto CAMBIA el costo de ` +
+      `${meses} mes(es) ya calculado(s). Si alguna de esas cifras se entregó en ` +
+      `un informe, el informe deja de coincidir con el sistema.`);
+  }
+
   // La vigencia anterior se CIERRA en lugar de sobreescribirse. Es lo que
   // permite recalcular diciembre después del aumento de enero.
   const previa = salarioDeCargo({ organizationId, positionId, dia: desde });
+
+  // GOS-364 · YA HAY UN SALARIO CON ESA MISMA FECHA DE VIGENCIA.
+  //
+  // Lo encontré sondeando si se puede cambiar retroactivamente lo que costó un
+  // mes cerrado. La respuesta tranquilizadora es que NO: una restricción UNIQUE
+  // sobre (empresa, cargo, valid_from) lo impide, y la transacción deshace el
+  // cierre de la vigencia anterior cuando el INSERT falla, así que la historia
+  // no queda corrupta. Eso ya estaba bien.
+  //
+  // Lo que estaba mal es CÓMO se entera quien lo intenta: la restricción salía
+  // como SqliteError sin atrapar, así que la ruta responde 500 «Error interno» y
+  // la persona no tiene idea de qué corregir. Un 500 por un dato repetido es un
+  // defecto, no una validación: el sistema SÍ sabía lo que pasaba y no lo dijo.
+  //
+  // Se comprueba ANTES de la transacción y con su propio motivo, nombrando las
+  // dos salidas reales: otra fecha, o cerrar la vigencia que ya existe.
+  const mismaFecha = db.prepare(
+    `SELECT monthly_minor, currency FROM pr_position_salaries
+      WHERE organization_id = ? AND position_id = ? AND valid_from = ?`)
+    .get(organizationId, positionId, desde);
+  if (mismaFecha) {
+    return { ok: false, error: "VIGENCIA_DUPLICADA",
+      detail: `Ya hay un salario para este cargo con vigencia desde ${desde}. ` +
+        `Dos salarios con la misma fecha de inicio harían que el costo de un mes ` +
+        `dependiera de cuál se lea primero. Use otra fecha de inicio, o corrija ` +
+        `el salario que ya existe desde ese día.`,
+      valid_from: desde };
+  }
   db.transaction(() => {
     if (previa && !previa.valid_until) {
       const diaAntes = new Date(Date.parse(`${desde}T12:00:00Z`) - 86400000)
