@@ -141,7 +141,19 @@ test("este trinquete no ata las etiquetas, y es a propósito", () => {
   // usuario, que no es su trabajo.
   const p = sinComentarios(PANTALLA);
   const m = p.match(/ETIQUETA_LUGAR\s*=\s*\{([\s\S]*?)\}/);
-  assert.match(m[1], /:\s*"[^"]{8,}"/,
-    "las etiquetas dejaron de ser frases para la gente: si fueran los códigos " +
-    "pelados, la pantalla mostraría «BODEGA_CLIENTE» a quien llena el acta");
+  // SE EXIGEN TODAS, no «alguna». Mi primera versión pedía que existiera UNA
+  // etiqueta de ocho letras o más, y con cuatro etiquetas eso se cumple aunque
+  // tres se vuelvan códigos pelados: cambié una por «TRANS» y la prueba siguió
+  // verde. «Al menos una» casi nunca es la propiedad que uno quiere.
+  const etiquetas = [...m[1].matchAll(/([A-Z_]+):\s*"([^"]*)"/g)]
+    .map(x => ({ codigo: x[1], texto: x[2] }));
+  assert.ok(etiquetas.length >= 2,
+    "no se pudieron leer las etiquetas: esta prueba no mide nada");
+  const pelados = etiquetas.filter(e => e.texto.trim().length < 8
+                                     || e.texto === e.codigo
+                                     || /^[A-Z_]+$/.test(e.texto.trim()));
+  assert.deepEqual(pelados.map(e => e.codigo), [],
+    `estas etiquetas dejaron de ser frases para la gente: ` +
+    `${pelados.map(e => `${e.codigo}="${e.texto}"`).join(", ")}. La pantalla ` +
+    `mostraría el código pelado a quien llena el acta`);
 });
