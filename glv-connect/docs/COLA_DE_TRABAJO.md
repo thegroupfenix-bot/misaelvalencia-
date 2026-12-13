@@ -7029,6 +7029,84 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-315 · La caja menor era inusable: no había forma de abrir un fondo
+
+### El cambio de método: medir la clase entera, no un aviso a la vez
+
+Los cinco hallazgos anteriores salieron de mirar un aviso cada ciclo. En vez de
+seguir uno por uno, medí **la clase completa**: toda escritura del servidor que
+ninguna pantalla llama **con método de escritura**.
+
+Esa precisión resultó ser lo importante. Mi primer barrido buscaba el camino de
+la ruta en el frontend **sin mirar el método**, y por eso `POST /agro/costings`
+quedó invisible: el panel llama ese mismo camino con GET para listar. **Una
+escritura cuya ruta coincide con una lectura queda escondida.** Corregido:
+catorce candidatas en vez de cuatro.
+
+### Lo que el barrido acierta y lo que no, dicho antes de los hallazgos
+
+Da **falsos positivos** cuando la pantalla arma la ruta en una variable —el
+manejador de caja menor hace `apiFetch(path, …)` y el literal queda lejos—, así
+que verifiqué las catorce a mano. Dos son **correctas por diseño**: las entradas
+del formulario web (`/quotes/intake`, `/suppliers/intake`) las llama el sitio
+público, no la aplicación.
+
+### El hallazgo, y es el más grave de la tanda
+
+`POST /cash-documents/funds` —abrir un fondo— no lo llamaba ninguna pantalla. Y
+medido hoy: **cero fondos**.
+
+Todo gasto de caja menor se descarga contra un fondo. Sin fondo no hay de dónde
+gastar, así que el módulo completo —cargar el gasto, presentarlo, autorizarlo,
+pagarlo, los soportes, las reglas de gasto, el informe a recursos humanos que
+arreglé el ciclo pasado— estaba construido sobre algo que **nadie podía crear
+desde la aplicación**.
+
+No era «falta una pantalla»: **el módulo no arrancaba**.
+
+Y el detalle que lo retrata: el estado vacío **explicaba cómo se abre un fondo**
+—«entregando plata a un área, y arranca con ese monto como saldo»— y no ofrecía
+hacerlo.
+
+### Cuatro decisiones de la pantalla
+
+1. **La moneda se pide al abrir, y solo ahí.** Un fondo no mezcla monedas, así
+   que éste es el único momento en que se elige: después no hay dónde cambiarla
+   sin volver inconsistente lo ya gastado.
+2. **El código repetido se traduce.** El servicio contesta `FONDO_YA_EXISTE`;
+   mostrar esa constante hace parecer una falla del sistema lo que es «cambie el
+   código». El resto de errores se muestran como vienen, porque el servidor ya
+   los escribe en frases.
+3. **El botón depende de lo obligatorio**, para no ofrecer algo que el servidor
+   va a rechazar.
+4. **El monto no se prellena en cero.** Un fondo en cero no tiene de dónde
+   gastar, y un cero puesto invita a confirmarlo sin mirar.
+
+Y el formulario se monta **también cuando ya hay fondos**: cada área lleva el
+suyo, así que un botón solo en el vacío dejaría abrir uno.
+
+### Mi defecto: la misma debilidad, sexta vez
+
+Dos de cinco sabotajes no mordieron porque la prueba medía **que el nombre del
+campo apareciera en el bloque** — y queda en el estado inicial, en la casilla y
+en su `onChange`. Borrarlo del cuerpo enviado la dejaba verde.
+
+Ahora se exige que el campo **viaje en la petición**. Tener la casilla y no
+mandar el dato es **peor** que no tenerla: pide algo, lo muestra escrito, y lo
+tira.
+
+Siete sabotajes, los siete rojos al final.
+
+**4.410 pruebas, 0 fallas** en las tres zonas.
+
+### Lo que queda de las catorce
+
+Verificadas a mano, quedan por revisar: `POST /cash-documents/expense-rules`
+(crear una regla de gasto — las seis que hay se sembraron, no se pueden crear
+más), `POST /withholdings/concepts`, `POST /purchase-support/:id/send`,
+`POST /firmas/integridad/...`, y los dos de prospectos (`assign` y
+`notify-agent`). Más `POST /agro/costings`, que el barrido corregido sí ve.
+
 ## GOS-314 · No había forma de ABRIR una operación desde la aplicación
 
 ### Primero: el último de los seis avisos NO era un defecto
