@@ -7029,6 +7029,64 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-331 · La puerta salió ROJA, y encontró algo peor que lo que yo buscaba
+
+El ciclo anterior empujé antes de que la puerta terminara, diciendo qué quedaba
+sin verificar. **Salió roja**: dos fallas, iguales en las tres zonas. Las informo
+acá con lo que resultaron ser.
+
+### Lo que rompí, y no era el código
+
+`el-error-dice-la-frase` —la prueba de GOS-283— dejó de pasar. El código estaba
+**intacto**: `e.error` y `e.body` seguían exactamente donde estaban.
+
+Esa prueba corta una ventana de **2.600 caracteres** desde el inicio de la rama de
+error. Mi comentario de doce líneas **empujó el código hacia afuera**: `e.error`
+quedó a 2.667 caracteres. La prueba decía que había desaparecido algo que estaba
+ahí.
+
+La salida **no** era ensanchar la ventana —eso es aflojar un detector para que mi
+propio cambio pase—: fue **dejar de contar comentarios**, que es lo que hacen
+todas las detectoras nuevas desde GOS-309.
+
+La segunda falla, igual de boba: el patrón exigía
+`setAviso({ t: "danger", m: e.message })` **cerrado con llave**, y GOS-330 le
+agregó un campo al lado. Una prueba que se rompe porque al lado creció algo mide
+la forma del vecindario, no la propiedad.
+
+### Y arreglándola apareció lo serio
+
+Al sabotear para comprobar que la prueba reparada **seguía atrapando lo suyo**, el
+sabotaje más importante **no mordió**: invertir el orden en `request()` —el
+defecto que esa prueba existe para prevenir— la dejaba verde.
+
+El motivo: GOS-330 arregló el mismo orden en `descargarArchivo()`, la función de
+abajo. Con eso, la ventana de 2.600 caracteres **pasó a alcanzarla**, el patrón
+bueno apareció **dos veces**, y la prueba casaba con el acierto de la otra
+función.
+
+**Al arreglar la segunda función desarmé sin querer la prueba que cuida la
+primera.** Y no lo habría visto nunca sin sabotear: la prueba pasaba, el código
+estaba bien, y el guardián estaba desarmado.
+
+Ahora la ventana se cierra **donde termina la función**, no a tantos caracteres —
+una ventana medida en caracteres no sabe dónde termina lo que está mirando—, y hay
+una comprobación de que no se mete en la vecina.
+
+### La división de trabajo entre las dos pruebas, comprobada
+
+- `el-error-dice-la-frase` cuida el orden **de `request()`**.
+- La de GOS-330 cuida que **las dos funciones coincidan**.
+
+Lo verifiqué sabotaje por sabotaje en vez de suponerlo: invertir `request()` cae
+en la primera, invertir `descargarArchivo()` cae en la segunda.
+
+### Lo que esto dice de haber empujado antes de tiempo
+
+Empujé con la puerta a medias y avisé de lo que faltaba. Salió roja, y lo que
+viajó a la rama fue **una prueba fallando**, no código malo. Es el costo de haber
+empujado temprano, y es menor que el de callarlo — pero es un costo.
+
 ## GOS-330 · El bloqueo nombraba la salida y la pantalla la tiraba
 
 ### El barrido que hubo que estrechar antes de que sirviera
