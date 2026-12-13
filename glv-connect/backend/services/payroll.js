@@ -759,14 +759,67 @@ function registrarDedicacion({ operationId, positionId, period, hours, userId = 
   // Más horas en un mes que las que tiene un mes es un dedo, y se avisa en vez
   // de bloquear: existen los meses con horas extras, y el tope de horas-mes es
   // una convención del sistema, no un hecho.
-  const t = tarifas(String(empresa(op.organization_id)?.country || "").toUpperCase(),
-                    `${period}-28`);
+  // El país se guarda en una variable porque el aviso de abajo lo nombra: mi
+  // primera versión escribió `org?.country` de memoria y `org` no existe en esta
+  // función. Lo atrapó la sonda al EJECUTAR, no al cargar el módulo —cargar no
+  // prueba nada de lo que vive dentro de una función—.
+  const paisDeLaOperacion =
+    String(empresa(op.organization_id)?.country || "").toUpperCase();
+  const t = tarifas(paisDeLaOperacion, `${period}-28`);
   const horasMes = numeroDe(t.get("HORAS_MES"));
-  const aviso = horasMes && h > horasMes
-    ? `${h} horas superan las ${horasMes} horas que el sistema cuenta en un mes: la ` +
-      `dedicación va a dar más del 100 % del costo del cargo. Revise si son horas ` +
-      `extras o un dedo.`
-    : undefined;
+  // GOS-365 · DOS HUECOS EN ESTE MISMO AVISO, los dos silenciosos.
+  //
+  // 1 · CUANDO FALTAN LAS HORAS-MES, NO AVISABA NADA. La condición era
+  //     `horasMes && h > horasMes`, así que con el dato ausente la comprobación
+  //     simplemente no ocurría y nadie se enteraba de que no había ocurrido.
+  //     Medido, y no es hipotético: `HORAS_MES` de COLOMBIA solo está cargada
+  //     desde el 2026-07-15 —el escalón de la reforma laboral—, mientras Brasil
+  //     y Estados Unidos la tienen desde enero. O sea que para todo el primer
+  //     semestre colombiano este aviso estaba muerto.
+  //
+  //     `costoDeOperacion` ya resuelve esto bien treinta líneas más arriba: dice
+  //     «no hay horas-mes cargadas para este país en esa fecha». La misma
+  //     pregunta estaba contestada con honestidad en una función y en silencio
+  //     en la otra.
+  //
+  // 2 · COMPARABA UN REGISTRO, NO LA SUMA. El tope se medía contra ESTA
+  //     dedicación, no contra lo que el cargo ya lleva en el mes. Medido: 200
+  //     horas en una operación y 200 en otra del mismo mes se aceptaban sin un
+  //     aviso, con 400 horas en un mes de 210. La persona cuesta casi el doble
+  //     de lo que cuesta, repartido entre operaciones, y cada operación por
+  //     separado parece razonable.
+  //
+  // AVISA Y NO BLOQUEA, con el criterio del resto del archivo: existen los meses
+  // con horas extras y existe el trabajo repartido entre varias operaciones, así
+  // que bloquear impediría registrar algo correcto. Lo que no puede es callarse.
+  const yaEnElMes = db.prepare(
+    `SELECT COALESCE(SUM(hours), 0) AS s FROM pr_operation_dedications
+      WHERE position_id = ? AND period = ? AND organization_id = ?
+        AND NOT (operation_id = ? AND user_id IS ?)`)
+    // `forUserId` y NO `userId`: la clave de conflicto es
+    // (operation_id, position_id, user_id, period), y `user_id` sale de
+    // `forUserId` —la persona dedicada—, mientras `userId` es quien REGISTRA.
+    // Mi primera versión excluyó por el campo equivocado y la suma contaba dos
+    // veces la fila que esta misma llamada reemplaza: corregir 200 por 100
+    // avisaba de 300. Lo atrapó la prueba de corrección, que existe para eso.
+    .get(positionId, period, op.organization_id, op.id, forUserId ?? null).s;
+  const totalDelMes = Number(yaEnElMes) + h;
+
+  let aviso;
+  if (!horasMes) {
+    aviso = `No hay horas-mes cargadas para ${paisDeLaOperacion || "este país"} ` +
+      `en ${period}, así que NO se pudo comprobar si estas horas caben en el mes. ` +
+      `El dato se carga en las tarifas legales.`;
+  } else if (totalDelMes > horasMes) {
+    aviso = yaEnElMes > 0
+      ? `Con estas ${h} horas, el cargo acumula ${totalDelMes} horas en ${period} ` +
+        `entre todas sus operaciones, y el mes tiene ${horasMes}. Su costo va a ` +
+        `repartirse por más del 100 %: revise si son horas extras o si alguna ` +
+        `dedicación está de más.`
+      : `${h} horas superan las ${horasMes} horas que el sistema cuenta en un mes: la ` +
+        `dedicación va a dar más del 100 % del costo del cargo. Revise si son horas ` +
+        `extras o un dedo.`;
+  }
 
   db.prepare(`INSERT INTO pr_operation_dedications
     (organization_id, operation_id, position_id, user_id, period, hours, notes,
