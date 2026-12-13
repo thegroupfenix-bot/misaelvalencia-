@@ -284,6 +284,39 @@ todo pasa por el Media Center?* No la borro de rebote: borrar una pantalla es
 decisión sobre el producto. Mientras tanto **la pantalla lo dice**, y dice dónde
 sí hay que cargarlas.
 
+**P49.** ¿La **numeración de las caravanas** es del ICA o propia de GLV? Al
+cerrar GOS-336 construí el registro individual de animales —antes no existía, y
+por eso el requisito de identificación de cualquier expediente salía en FALTA
+para siempre y el certificado sanitario no se podía emitir—. El **medio** de
+identificación se elige de una lista cerrada (caravana, bolo ruminal, tatuaje,
+marca a fuego, microchip) y eso ya está. Lo que **no** impuse es el formato del
+número: hoy es texto libre, porque imponer un formato rechazaría las caravanas
+reales. *Si la numeración la asigna el ICA con una estructura fija, dígame cuál
+y el sistema valida en vez de aceptar cualquier cosa.* Mientras tanto se carga
+en tanda con rango y prefijo, y no se pueden identificar más animales que
+cabezas tiene el lote.
+
+**P50.** ¿**Quién** puede confirmar que el catálogo de requisitos de una ruta
+está completo? Hoy lo puede hacer quien tenga APROBAR en el módulo de ganadería.
+**Lo que esta confirmación hace (GOS-337):** mientras una ruta no esté
+confirmada contra su fuente, el expediente de sus lotes dice *«cumple lo
+cargado»* y **no** «completo» — porque el sistema no puede saber si faltan
+requisitos que nadie cargó. *Si esa firma debe ser del veterinario con tarjeta
+vigente, o suya, dígamelo y se acota.* Es la fila que apaga la advertencia, así
+que es la decisión de quién responde por un embarque.
+
+**P51 · La otra mitad de su P2, ya desbloqueada.** Usted pidió cargar los
+requisitos reales de la zona MENA, Argelia, China y el golfo pérsico, más los de
+origen de Brasil, Colombia, Uruguay, Argentina y Chile. **No los he cargado
+todavía, a propósito**: con el defecto de GOS-337 vivo, cargarlos a medias habría
+sido peor que no cargarlos —sin catálogo el sistema manda a consultar a la
+autoridad; con tres de doce decía «completo»—. Ese defecto ya está cerrado, así
+que ahora se pueden cargar sin que un catálogo parcial mienta. *Lo que necesito:
+¿tiene los certificados bilaterales o los protocolos sanitarios de esos destinos
+—aunque sea en PDF—?* Cada requisito que yo cargue sin fuente citada queda
+**marcado como «de palabra»** en la lista y en el expediente, y prefiero cargar
+diez con su respaldo que cuarenta de memoria.
+
 ## AVISO URGENTE, NO PREGUNTA · El respaldo estaba roto y el volumen sigue sin montar
 
 **2026-12-09, GOS-143.** Encontré y cerré un defecto en el **respaldo** que
