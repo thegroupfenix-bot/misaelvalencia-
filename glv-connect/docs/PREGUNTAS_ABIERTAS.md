@@ -16,7 +16,7 @@ historia: muestran qué se preguntó y en qué orden.
 
 ---
 
-## LAS 43 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
+## LAS 46 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
 
 **Actualizado: 2026-12-12 (GOS-303).** El dueño pidió la lista numerada de
 corrido para contestar una por una. **Estos números son los que valen**: P1 a
@@ -37,7 +37,7 @@ dueño abre para contestar:
 - Y desde entonces se agregaron **trece** preguntas nuevas, P35 a P47, que el
   encabezado no contaba.
 
-**La cuenta de hoy: 43 abiertas** —P5 a P30, P32 a P34, y P35 a P48—.
+**La cuenta de hoy: 46 abiertas** —P5 a P30, P32 a P51—.
 
 ### Lo que de verdad bloquea trabajo hoy
 
@@ -305,7 +305,7 @@ requisitos que nadie cargó. *Si esa firma debe ser del veterinario con tarjeta
 vigente, o suya, dígamelo y se acota.* Es la fila que apaga la advertencia, así
 que es la decisión de quién responde por un embarque.
 
-**P51 · La otra mitad de su P2, ya desbloqueada.** Usted pidió cargar los
+**P51.** **La otra mitad de su P2, ya desbloqueada.** Usted pidió cargar los
 requisitos reales de la zona MENA, Argelia, China y el golfo pérsico, más los de
 origen de Brasil, Colombia, Uruguay, Argentina y Chile. **No los he cargado
 todavía, a propósito**: con el defecto de GOS-337 vivo, cargarlos a medias habría

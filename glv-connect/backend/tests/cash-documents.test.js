@@ -177,18 +177,119 @@ test("el saldo guardado CUADRA con la suma de los movimientos", async () => {
   assert.equal(v.body.salidas, 750000);
 });
 
-test("y un descuadre se DETECTA, que es para lo que existe", async () => {
-  // Se mueve el saldo por SQL, como lo haría una corrección a mano o un
-  // endpoint futuro mal escrito.
+// GOS-338 · Esta prueba se dio vuelta y quedó MÁS fuerte, con el motivo.
+//
+// Antes tocaba solo `cj_funds.balance` por SQL y exigía el mensaje de «los
+// movimientos no cuadran». Al pasar la aritmética del fondo a unidades menores
+// enteras —`balance_minor`— esta prueba se puso ROJA, y el hallazgo vale más
+// que el cambio que lo produjo: con el saldo partido en dos columnas apareció
+// una invariante nueva, «las dos dicen lo mismo», y NADA la comprobaba. Tocar
+// una sola columna dejaba la conciliación diciendo «cuadra».
+//
+// Ahora se comprueban los DOS descuadres por separado, porque se arreglan de
+// forma distinta: uno es revisar los movimientos, el otro es que alguien
+// escribió una sola de las dos columnas.
+test("un descuadre entre las DOS COLUMNAS del saldo se detecta y se nombra aparte", async () => {
   const f = abrirFondo(1000000);
   await call("POST", "/cash-documents", ADMIN, gastoDeCampo(f.id, { amount: 100000 }));
+  // Una corrección a mano, o un respaldo restaurado a medias: solo la decimal.
   db.prepare("UPDATE cj_funds SET balance = 50 WHERE id = ?").run(f.id);
 
   const v = await call("GET", `/cash-documents/funds/${f.id}/verify`, ADMIN);
   assert.equal(v.body.cuadra, false);
+  assert.equal(v.body.espejo_de_acuerdo, false,
+    "la columna entera dice 900000 y la decimal dice 50: no coinciden ENTRE SÍ");
   assert.equal(v.body.balance_guardado, 50);
   assert.equal(v.body.balance_calculado, 900000);
+  assert.match(v.body.detail, /no coincide CONSIGO MISMO/,
+    "el diagnóstico tiene que decir CUÁL de los dos descuadres es: revisar los " +
+    "movimientos no arregla que alguien haya escrito una sola columna");
+  assert.match(v.body.detail, /no se sabe cuánta plata hay/);
+});
+
+test("y un descuadre de los MOVIMIENTOS se detecta, que es para lo que existe", async () => {
+  const f = abrirFondo(1000000);
+  await call("POST", "/cash-documents", ADMIN, gastoDeCampo(f.id, { amount: 100000 }));
+  // Las DOS columnas movidas a la vez y de forma coherente: el saldo es
+  // consistente consigo mismo y aun así no cuadra con los movimientos. Ése es
+  // el descuadre que esta función existía para encontrar.
+  db.prepare("UPDATE cj_funds SET balance = 50, balance_minor = 5000 WHERE id = ?")
+    .run(f.id);
+
+  const v = await call("GET", `/cash-documents/funds/${f.id}/verify`, ADMIN);
+  assert.equal(v.body.cuadra, false);
+  assert.equal(v.body.espejo_de_acuerdo, true,
+    "las dos columnas concuerdan: el problema no es el saldo consigo mismo");
+  assert.equal(v.body.comparacion, "EXACTA_EN_UNIDADES_MENORES",
+    "y la comparación ya no usa la tolerancia de medio centavo, que tapaba " +
+    "cualquier descuadre menor que eso");
   assert.match(v.body.detail, /se aplicó dos veces o se perdió/);
+});
+
+test("el saldo del fondo no deriva: 300 gastos de a 0,10 dejan el entero EXACTO", async () => {
+  // ESTE es el defecto que GOS-338 cierra. Con `balance = balance - ?` sobre
+  // REAL, 300 restas de 0,10 dejan 969,9999999999932 en vez de 970 —medido
+  // sobre SQLite puro antes de empezar—, así que el saldo nunca se puede
+  // comparar por igualdad y la conciliación necesitaba media tolerancia.
+  //
+  // Son 30 y no 300 para no tardar: con 30 la deriva ya aparece en la columna
+  // REAL, y lo que se afirma es que el ENTERO no la tiene.
+  const f = abrirFondo(1000);
+  for (let i = 0; i < 30; i++) {
+    const r = await call("POST", "/cash-documents", ADMIN,
+      gastoDeCampo(f.id, { amount: 0.10 }));
+    assert.ok(r.status < 400, `el gasto ${i + 1} falló: ${JSON.stringify(r.body)}`);
+  }
+
+  const fila = db.prepare("SELECT balance, balance_minor FROM cj_funds WHERE id = ?")
+    .get(f.id);
+  assert.equal(fila.balance_minor, 99700,
+    "1000,00 menos treinta veces 0,10 son 997,00 exactos: 99700 centavos. Si " +
+    "esto falla, la aritmética volvió a la coma flotante");
+
+  const v = await call("GET", `/cash-documents/funds/${f.id}/verify`, ADMIN);
+  assert.equal(v.body.cuadra, true,
+    `el fondo tiene que cuadrar tras treinta gastos: ${JSON.stringify(v.body)}`);
+  assert.equal(v.body.comparacion, "EXACTA_EN_UNIDADES_MENORES");
+});
+
+// GOS-338 · Un fondo VIEJO, sin su entero relleno, lo dice en vez de callarlo.
+//
+// Esta prueba existe por un sabotaje que NO mordió, y la razón conviene
+// escribirla porque es una limitación de verdad y no una prueba floja:
+//
+// Volví el veredicto a la tolerancia de medio centavo dejando la etiqueta en
+// «exacta», y la suite se quedó verde. Al medir por qué: la menor diferencia
+// posible en unidades menores es UN CENTAVO, y la tolerancia de medio centavo
+// también la caza. Las dos comparaciones dan la misma respuesta para cualquier
+// descuadre alcanzable; solo difieren ante la deriva de la coma flotante, que
+// necesita del orden de mil millones de operaciones para llegar a medio
+// centavo. O sea que ese sabotaje es un no-op de conducta, y fabricar una
+// prueba que lo cazara sería fijar la implementación en vez de la propiedad.
+//
+// Lo que sí se arregló por ese sabotaje es estructural: el modo y el veredicto
+// salían de expresiones DISTINTAS, así que la respuesta podía afirmar que
+// comparó al centavo mientras comparaba con margen. Ahora salen de la misma.
+//
+// Y lo que esta prueba defiende es que la etiqueta describa el ESTADO REAL del
+// fondo: con el entero en nulo tiene que decir que comparó con tolerancia, y
+// avisar, porque un descuadre menor que medio centavo no se vería.
+test("un fondo sin su saldo entero DICE que comparó con tolerancia", async () => {
+  const f = abrirFondo(1000);
+  // Una fila como las que había antes de esta migración, o una que el relleno
+  // de arranque no alcanzó a tocar.
+  db.prepare("UPDATE cj_funds SET balance_minor = NULL WHERE id = ?").run(f.id);
+
+  const v = await call("GET", `/cash-documents/funds/${f.id}/verify`, ADMIN);
+  assert.equal(v.body.comparacion, "TOLERANCIA_DE_MEDIO_CENTAVO",
+    "la etiqueta tiene que describir con qué se comparó DE VERDAD: decir " +
+    "«exacta» sobre una fila sin entero es afirmar una precisión que no hubo");
+  assert.equal(v.body.balance_minor, null);
+  assert.match(String(v.body.aviso_comparacion), /no se vería/,
+    "y tiene que avisar qué se pierde con esa tolerancia, no solo nombrarla");
+  assert.equal(v.body.cuadra, true,
+    "el fondo recién abierto cuadra igual: la tolerancia no lo rompe, solo " +
+    "compara con menos precisión");
 });
 
 test("un gasto en otra moneda que el fondo se rechaza", async () => {

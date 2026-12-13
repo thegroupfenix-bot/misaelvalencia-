@@ -60,6 +60,39 @@ const ESTADOS_VIVOS = ["BORRADOR", "PRESENTADO", "AUTORIZADO", "PAGADO"];
 
 const ALGO_HUELLA = "v1";
 
+// ─── GOS-338 · Mover el saldo de un fondo, en un solo sitio ──────────────────
+//
+// Había CUATRO `UPDATE cj_funds SET balance = balance ± ?` repartidos por este
+// archivo: el gasto que descuenta, el rechazo que devuelve, la transición que
+// vuelve a descontar y la anulación que devuelve. Cuatro copias de la misma
+// regla, y este repositorio ya pagó varias veces el precio de arreglar una de
+// las copias y dejar las otras.
+//
+// Lo que cambia además de la repetición: la aritmética pasa a `balance_minor`,
+// que es INTEGER. `balance = balance - ?` sobre REAL es coma flotante dentro de
+// SQLite —300 gastos de 0,10 dejan 969,9999999999932 en vez de 970— y eso
+// impide comparar el saldo por igualdad, que es lo que un fondo de caja menor
+// necesita: tiene que coincidir con los billetes de la caja.
+//
+// `balance_minor = balance_minor ± ?` es entero: EXACTO y atómico a la vez. No
+// se lee-y-escribe desde JavaScript a propósito, aunque el motor de dinero
+// estuviera a mano: eso abriría una ventana entre el SELECT y el UPDATE, hoy no
+// alcanzable —un proceso, better-sqlite3 síncrono— y alcanzable con PostgreSQL.
+// Es el mismo error que GOS-48 tuvo que corregir en su segunda pasada.
+//
+// La columna REAL se mueve en el MISMO UPDATE para que nada de lo que la lee se
+// rompa. Es un espejo, no la fuente: la conciliación compara los enteros.
+function moverSaldo(fundId, signo, montoDecimal, currency, alcance) {
+  const menor = M.toMinor(M.fromDecimal(montoDecimal, currency || M.DEFAULT_CURRENCY));
+  const op = signo === "-" ? "-" : "+";
+  return db.prepare(`UPDATE cj_funds
+       SET balance_minor = COALESCE(balance_minor, 0) ${op} ?,
+           balance       = balance ${op} ?
+     WHERE id = ? AND (? = 1 OR organization_id IS ?)`)
+    .run(menor, montoDecimal, fundId,
+         alcance?.crossOrg ? 1 : 0, alcance?.organizationId ?? null);
+}
+
 const numeroCanonico = (v) =>
   v === null || v === undefined || v === "" ? null : Number(v);
 
@@ -187,13 +220,18 @@ function abrirFondo({ fundCode, name, area, holderId, currency = "COP",
   // entregó. Arrancar en cero y esperar un «recibo de caja» para cargarlo
   // sería más puro y menos cierto: la plata se entrega al abrirlo.
   try {
+    // GOS-338 · El saldo va también en unidades menores ENTERAS, que es la
+    // columna sobre la que se hace la aritmética. La REAL se mantiene como
+    // espejo para lo que ya la lee.
+    const menor = M.toMinor(M.fromDecimal(monto.value, currency));
     const info = db.prepare(`INSERT INTO cj_funds
       (fund_code, name, organization_id, area, holder_id, currency,
-       assigned_amount, balance, created_by)
-      VALUES (?,?,?,?,?,?,?,?,?)`)
+       assigned_amount, balance, assigned_amount_minor, balance_minor, created_by)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
       .run(fundCode, name, organizationId ?? null, area ?? null, holderId ?? null,
-           currency, monto.value, monto.value, userId ?? null);
-    return { ok: true, id: info.lastInsertRowid, balance: monto.value };
+           currency, monto.value, monto.value, menor, menor, userId ?? null);
+    return { ok: true, id: info.lastInsertRowid, balance: monto.value,
+             balance_minor: menor };
   } catch (e) {
     if (/UNIQUE/i.test(e.message)) {
       return { ok: false, error: "FONDO_YA_EXISTE", fund_code: fundCode };
@@ -255,14 +293,80 @@ function verificarFondo(fundId, alcance) {
       : M.zero(f.currency),
     M.fromDecimal(mov.salidas, f.currency)));
 
-  const cuadra = Math.abs(Number(f.balance) - esperado) < 0.005;
+  // ─── GOS-338 · La comparación es EXACTA, sobre unidades menores enteras ────
+  //
+  // Acá había `Math.abs(Number(f.balance) - esperado) < 0.005`: una tolerancia
+  // de medio centavo que existía porque `balance` es REAL y `balance = balance
+  // - ?` acumula coma flotante dentro de SQLite. Demostrado: 300 gastos de 0,10
+  // dejan 969,9999999999932 en vez de 970.
+  //
+  // Esa tolerancia hacía su trabajo —sin ella el fondo salía descuadrado por
+  // 10⁻¹²— y al hacerlo TAPABA cualquier descuadre real menor que medio
+  // centavo. Un fondo de caja menor es el único número del sistema que tiene
+  // que coincidir con los billetes de la caja, así que medio centavo de margen
+  // es medio centavo que nadie va a buscar.
+  //
+  // Con la aritmética en `balance_minor` la comparación es de enteros y no
+  // necesita margen. Mientras una fila vieja no tenga su entero relleno
+  // —`balance_minor` en nulo— se cae a la comparación con tolerancia y SE DICE
+  // cuál se usó: una conciliación que no dice con qué precisión comparó no se
+  // puede auditar.
+  const esperadoMenor = M.toMinor(M.fromDecimal(esperado, f.currency));
+  const exacta = f.balance_minor !== null && f.balance_minor !== undefined;
+
+  // ─── Y LAS DOS COLUMNAS TIENEN QUE DECIR LO MISMO ─────────────────────────
+  //
+  // Esto salió de una prueba que se puso roja con mi propio cambio, y el
+  // hallazgo vale más que el cambio: la prueba simula una corrección a mano
+  // —`UPDATE cj_funds SET balance = 50`— y comprobaba que la conciliación la
+  // detecte. Con la comparación pasada a enteros, `balance_minor` seguía
+  // teniendo el valor bueno y la conciliación respondía «cuadra».
+  //
+  // O sea que al partir el saldo en dos columnas creé una invariante nueva
+  // —«las dos dicen lo mismo»— y nada la comprobaba. Una invariante que nada
+  // comprueba es una que se rompe: cualquier corrección a mano, respaldo
+  // restaurado a medias o endpoint futuro que toque una sola columna dejaría
+  // las dos en desacuerdo, y el espejo es lo que la pantalla muestra.
+  //
+  // Un desacuerdo entre las dos es un descuadre POR SÍ MISMO, y se nombra
+  // aparte: no es «el saldo no coincide con los movimientos», es «el saldo no
+  // coincide consigo mismo», y se arregla de otra forma.
+  const espejoMenor = M.toMinor(M.fromDecimal(Number(f.balance || 0), f.currency));
+  const espejoDeAcuerdo = !exacta || Number(f.balance_minor) === espejoMenor;
+
+  const cuadra = (exacta
+    ? Number(f.balance_minor) === esperadoMenor
+    : Math.abs(Number(f.balance) - esperado) < 0.005) && espejoDeAcuerdo;
   return { ok: true, fund_id: fundId, balance_guardado: Number(f.balance),
            balance_calculado: esperado, asignado: Number(f.assigned_amount),
+           balance_minor: exacta ? Number(f.balance_minor) : null,
+           balance_calculado_minor: esperadoMenor,
+           // Con qué se comparó, para que la respuesta se pueda auditar.
+           comparacion: exacta ? "EXACTA_EN_UNIDADES_MENORES"
+                               : "TOLERANCIA_DE_MEDIO_CENTAVO",
+           ...(exacta ? {} : {
+             aviso_comparacion:
+               "Este fondo todavía no tiene su saldo en unidades menores " +
+               "enteras, así que la comparación usó una tolerancia de medio " +
+               "centavo y un descuadre menor que eso no se vería. Se rellena " +
+               "solo en el próximo arranque.",
+           }),
            salidas: Number(mov.salidas), entradas: Number(mov.entradas), cuadra,
+           espejo_de_acuerdo: espejoDeAcuerdo,
+           ...(espejoDeAcuerdo ? {} : { balance_espejo_minor: espejoMenor }),
+           // Los dos descuadres se nombran APARTE porque se arreglan de forma
+           // distinta: uno es revisar los movimientos, el otro es que alguien
+           // escribió una sola de las dos columnas del saldo.
            ...(cuadra ? {} : {
-             detail: "El saldo guardado no coincide con la suma de los movimientos. " +
-                     "Alguno se aplicó dos veces o se perdió: hay que revisar los " +
-                     "movimientos del fondo antes de seguir usándolo.",
+             detail: !espejoDeAcuerdo
+               ? "El saldo no coincide CONSIGO MISMO: la columna entera dice " +
+                 `${Number(f.balance_minor)} y la decimal dice ${Number(f.balance)}. ` +
+                 "Algo escribió una sola de las dos —una corrección a mano, un " +
+                 "respaldo restaurado a medias—. No siga usando el fondo: hasta " +
+                 "saber cuál de las dos es la buena, no se sabe cuánta plata hay."
+               : "El saldo guardado no coincide con la suma de los movimientos. " +
+                 "Alguno se aplicó dos veces o se perdió: hay que revisar los " +
+                 "movimientos del fondo antes de seguir usándolo.",
            }) };
 }
 
@@ -498,10 +602,7 @@ function crear({ docType, organizationId, area, fundId, counterpartyName,
       // documento. Fuera de ella, un fallo entre las dos dejaría un gasto que no
       // se descontó o un descuento sin gasto.
       if (tipo.deFondo) {
-        db.prepare(`UPDATE cj_funds SET balance = balance - ?
-          WHERE id = ? AND (? = 1 OR organization_id IS ?)`)
-          .run(monto.value, fundId, alcance.crossOrg ? 1 : 0,
-               alcance.organizationId ?? null);
+        moverSaldo(fundId, "-", monto.value, currency, alcance);
       }
       return info.lastInsertRowid;
     })();
@@ -683,10 +784,7 @@ function rechazar({ documentId, reason, sinAutorizacion = false, alcance },
   // lo paga la persona— es decisión del negocio y está en la cola. Lo que no
   // puede es quedarse descontado en el limbo.
   if (d.fund_id) {
-    db.prepare(`UPDATE cj_funds SET balance = balance + ?
-      WHERE id = ? AND (? = 1 OR organization_id IS ?)`)
-      .run(d.amount, d.fund_id, alcance?.crossOrg ? 1 : 0,
-           alcance?.organizationId ?? null);
+    moverSaldo(d.fund_id, "+", d.amount, d.currency, alcance);
   }
   if (sinAutorizacion && d.created_by) {
     db.prepare(`UPDATE cj_documents SET owed_by_user_id = ?, owed_amount = ?
@@ -995,10 +1093,7 @@ function transicionar({ documentId, to, detail, alcance }, userId = null) {
       WHERE id = ? AND organization_id IS ?`).run(to, documentId, d.organization_id);
 
     if (vuelveAEstarVivo && d.fund_id && d.direction === "SALIDA") {
-      db.prepare(`UPDATE cj_funds SET balance = balance - ?
-        WHERE id = ? AND (? = 1 OR organization_id IS ?)`)
-        .run(d.amount, d.fund_id, alcance?.crossOrg ? 1 : 0,
-             alcance?.organizationId ?? null);
+      moverSaldo(d.fund_id, "-", d.amount, d.currency, alcance);
     }
     evento(documentId, "TRANSICION", d.state, to, detail ?? null, userId, d.organization_id);
   });
@@ -1030,10 +1125,7 @@ function anular({ documentId, reason, alcance }, userId = null) {
     // Devuelve al fondo lo que había sacado, si estaba vivo. Un documento ya
     // rechazado no devuelve dos veces: eso infla el fondo.
     if (d.fund_id && ESTADOS_VIVOS.includes(d.state)) {
-      db.prepare(`UPDATE cj_funds SET balance = balance + ?
-        WHERE id = ? AND (? = 1 OR organization_id IS ?)`)
-        .run(d.amount, d.fund_id, alcance?.crossOrg ? 1 : 0,
-             alcance?.organizationId ?? null);
+      moverSaldo(d.fund_id, "+", d.amount, d.currency, alcance);
     }
   })();
   evento(documentId, "ANULACION", d.state, "ANULADO", String(reason).trim(), userId,

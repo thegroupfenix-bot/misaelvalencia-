@@ -336,6 +336,104 @@ module.exports = function cashDocumentsSchema(db, safeAlter) {
   safeAlter("ALTER TABLE cj_documents ADD COLUMN owed_settled_at TEXT");
   safeAlter("ALTER TABLE cj_documents ADD COLUMN owed_settled_ref TEXT");
 
+  // ─── GOS-338 · El saldo del fondo, en unidades menores enteras ─────────────
+  //
+  // La tarea 1 del orden establecido es «precisión monetaria: las columnas de
+  // dinero en REAL». Antes de migrar nada medí DÓNDE duele de verdad, y el
+  // resultado conviene escribirlo porque fue casi todo negativo:
+  //
+  //   · La contabilidad ya está en enteros y suma con BigInt.
+  //   · La factura electrónica, la retención y el certificado suman con el
+  //     motor de dinero entero y solo guardan decimales en la frontera.
+  //   · Ninguna suma de dinero en todo el backend esquiva ese motor.
+  //
+  // El único sitio que hace aritmética de dinero FUERA del motor es éste:
+  //
+  //     UPDATE cj_funds SET balance = balance - ?
+  //
+  // Eso es coma flotante dentro de SQLite. Demostrado: 300 gastos de 0,10
+  // dejan el saldo en 969,9999999999932 en vez de 970, y diez centavos sueltos
+  // dan 492,11999999999995 en vez de 492,12. La deriva por operación es de
+  // 10⁻¹², así que NO es un problema de plata —harían falta mil millones de
+  // gastos para perder un centavo—, y por eso no lo presento como un robo.
+  //
+  // Lo que sí rompe es la COMPARACIÓN. El saldo nunca se puede comparar por
+  // igualdad: la conciliación del fondo usa una tolerancia de medio centavo
+  // (`Math.abs(... ) < 0.005`), y esa tolerancia tapa cualquier descuadre real
+  // menor que medio centavo. Un fondo de caja menor es el único número del
+  // sistema que tiene que coincidir EXACTAMENTE con los billetes de la caja.
+  //
+  // POR QUÉ ENTEROS EN LA COLUMNA Y NO EL MOTOR EN JAVASCRIPT
+  //
+  // La forma obvia sería leer el saldo, restar con el motor y escribirlo. Pero
+  // `balance = balance - ?` es ATÓMICO en SQL, y leer-y-escribir abre una
+  // ventana entre las dos: hoy no es alcanzable —un proceso, better-sqlite3
+  // síncrono— y se vuelve alcanzable con PostgreSQL, que es exactamente el
+  // error que GOS-48 tuvo que corregir en su segunda pasada.
+  //
+  // Con la columna en unidades menores, `balance_minor = balance_minor - ?` es
+  // aritmética ENTERA dentro de SQLite: exacta y atómica a la vez. No hay que
+  // elegir entre las dos cosas.
+  //
+  // La columna REAL se mantiene al día como espejo para que nada de lo que la
+  // lee se rompa, y la conciliación pasa a comparar los enteros SIN tolerancia.
+  safeAlter("ALTER TABLE cj_funds ADD COLUMN balance_minor INTEGER");
+  safeAlter("ALTER TABLE cj_funds ADD COLUMN assigned_amount_minor INTEGER");
+
+  // Relleno de las filas que ya existen. El factor sale de la moneda y no de un
+  // 100 escrito a mano: el peso chileno y el yen no tienen decimales, y un
+  // factor fijo pondría el saldo cien veces mayor en esas monedas. Se usa el
+  // mismo motor que el resto del sistema.
+  //
+  // La conversión va por `fromDecimal` + `toMinor` y NO por un `Math.round`
+  // sobre un factor calculado acá: el motor ya sabe cuántos decimales tiene
+  // cada moneda —el yen y el won no tienen ninguno— y aplica su propio
+  // redondeo, el mismo que usa el resto del sistema. Un factor escrito a mano
+  // pondría el saldo cien veces mayor en el yen, y redondear distinto que el
+  // resto haría que la migración discrepara del cálculo que la sigue.
+  //
+  // Comprobado: `fromDecimal(969.9999999999932, "COP")` da 97000 centavos y no
+  // 96999 — truncar habría perdido un centavo en la propia migración que
+  // existe para no perder centavos.
+  try {
+    const M = require("../../services/money");
+    // ALCANCE GLOBAL A PROPOSITO: esto es una MIGRACIÓN de arranque, no una
+    // consulta de un usuario. Corre antes de que exista una sesión y su trabajo
+    // es rellenar el saldo entero de TODOS los fondos de las tres empresas:
+    // acotarla por organización dejaría sin rellenar los de las otras dos, y
+    // esos fondos se quedarían conciliando con la tolerancia de medio centavo
+    // para siempre sin que nadie sepa por qué. La detectora marcó las dos
+    // consultas y tiene razón en marcarlas; la marca es la respuesta, con el
+    // motivo, y no un filtro que rompería la migración.
+    const pendientes = db.prepare(
+      `SELECT id, currency, assigned_amount, balance FROM cj_funds
+        WHERE balance_minor IS NULL OR assigned_amount_minor IS NULL`).all();
+    if (pendientes.length) {
+      // ALCANCE GLOBAL A PROPOSITO: el mismo relleno de arranque. Va por `id`,
+      // uno por uno, sobre las filas que la consulta de arriba ya trajo.
+      const upd = db.prepare(`UPDATE cj_funds
+         SET balance_minor = ?, assigned_amount_minor = ? WHERE id = ?`);
+      const tx = db.transaction(() => {
+        for (const f of pendientes) {
+          const cur = f.currency || M.DEFAULT_CURRENCY;
+          upd.run(M.toMinor(M.fromDecimal(Number(f.balance || 0), cur)),
+                  M.toMinor(M.fromDecimal(Number(f.assigned_amount || 0), cur)),
+                  f.id);
+        }
+      });
+      tx();
+      console.log(`[DB] GOS-338 · saldo de ${pendientes.length} fondo(s) de caja ` +
+                  `menor pasado a unidades menores enteras.`);
+    }
+  } catch (e) {
+    // Un relleno que falla NO puede tumbar el arranque: el sistema sigue
+    // funcionando con la columna REAL, que es lo que usaba hasta ahora. Pero se
+    // DICE, porque un relleno silencioso que no corrió deja el saldo entero en
+    // nulo y la conciliación exacta no se puede aplicar.
+    console.log("[DB] GOS-338 · ATENCIÓN: no se pudo pasar el saldo de los fondos " +
+                "a unidades menores: " + e.message);
+  }
+
   // ─── El módulo, sus permisos y dos funciones distintas ────────────────────
   //
   // Son DOS funciones y no una, y la diferencia es el punto del eje aditivo:
