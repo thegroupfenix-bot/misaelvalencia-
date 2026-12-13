@@ -2672,8 +2672,12 @@ function UsersPanel() {
   const [abierto, setAbierto] = useState(false);
   const [aviso, setAviso] = useState(null);
   const [obrando, setObrando] = useState(false);
-  const [f, setF] = useState({ username: "", name: "", email: "", role: "",
-                               position_id: "", temporary_password: "" });
+  const obrandoRef = useRef(false);
+  // Confirmación EN LÍNEA del borrado: id de la fila que espera confirmación.
+  const [porEliminar, setPorEliminar] = useState(null);
+  const FORM_VACIO = { username: "", name: "", email: "", role: "",
+                       position_id: "", temporary_password: "" };
+  const [f, setF] = useState(FORM_VACIO);
 
   const lista = (x) => (Array.isArray(x) ? x : []);
 
@@ -2697,19 +2701,25 @@ function UsersPanel() {
   }, []);
 
   const correr = async (fn, exito) => {
+    if (obrandoRef.current) return false; // sin envíos duplicados
+    obrandoRef.current = true;
     setObrando(true); setAviso(null);
     try {
-      const r = await fn();
+      await fn();
       setAviso({ mal: false, texto: exito });
       cargar();
-      return r;
+      return true;
     } catch (e) {
       // El servidor manda la frase en `detail`; mostrarla es lo que hace que un
       // rechazo sea accionable. El caso que más importa: «no se puede eliminar,
       // tiene historia — desactívela».
       setAviso({ mal: true, texto: e.message });
-    } finally { setObrando(false); }
+      return false;
+    } finally { obrandoRef.current = false; setObrando(false); }
   };
+
+  // El secreto no sobrevive al formulario: al cerrar o completar el alta se limpia.
+  const cerrarAlta = () => { setF(FORM_VACIO); setAbierto(false); };
 
   const faltan = ["username", "name", "email", "role", "position_id", "temporary_password"]
     .filter(k => !String(f[k] || "").trim());
@@ -2719,7 +2729,7 @@ function UsersPanel() {
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem", gap: 12, flexWrap: "wrap" }}>
         <h1 style={{ fontSize: 22, fontWeight: 600, color: "var(--color-text-primary)", margin: 0 }}>Gestión de Usuarios</h1>
         {puedo?.crear && (
-          <button data-alta onClick={() => setAbierto(v => !v)}
+          <button data-alta onClick={() => (abierto ? cerrarAlta() : setAbierto(true))}
             style={{ background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, padding: "9px 14px", fontWeight: 600, cursor: "pointer" }}>
             {abierto ? "Cerrar" : "Dar de alta una persona"}
           </button>
@@ -2752,7 +2762,8 @@ function UsersPanel() {
               ["temporary_password", "Contraseña temporal"]].map(([k, label]) => (
               <label key={k} style={{ fontSize: 12, color: "var(--color-text-secondary)" }}>{label} *
                 <input value={f[k]} onChange={e => setF({ ...f, [k]: e.target.value })}
-                  type={k === "email" ? "email" : "text"}
+                  type={k === "email" ? "email" : k === "temporary_password" ? "password" : "text"}
+                  {...(k === "temporary_password" ? { autoComplete: "new-password", "data-temporary-password": true } : {})}
                   style={{ width: "100%", boxSizing: "border-box", marginTop: 4, padding: "9px 10px", borderRadius: 8, border: "0.5px solid var(--color-border-secondary)" }} />
               </label>
             ))}
@@ -2782,8 +2793,11 @@ function UsersPanel() {
           </p>
           <div style={{ marginTop: 12 }}>
             <button data-crear disabled={obrando || faltan.length > 0}
-              onClick={() => correr(() => api.crearUsuario({ ...f, position_id: Number(f.position_id) }),
-                                    `${f.username} quedó dado de alta.`)}
+              onClick={async () => {
+                const datos = { ...f, position_id: Number(f.position_id) };
+                const ok = await correr(() => api.crearUsuario(datos), `${datos.username} quedó dado de alta.`);
+                if (ok) cerrarAlta();
+              }}
               style={{ background: faltan.length ? "#94a3b8" : "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, padding: "9px 14px", fontWeight: 600, cursor: faltan.length ? "not-allowed" : "pointer" }}>
               Crear
             </button>
@@ -2828,22 +2842,36 @@ function UsersPanel() {
                         {u.active ? "Desactivar" : "Activar"}
                       </button>
                     )}
-                    {puedo?.eliminar && (
+                    {puedo?.eliminar && porEliminar !== u.id && (
                       <button data-eliminar disabled={obrando}
-                        onClick={() => {
-                          // Se confirma porque es lo único irreversible de la
-                          // pantalla. Y si la persona tiene historia, el servidor
-                          // lo rechaza y dice que la desactive: esa frase se
-                          // muestra tal cual en el aviso de arriba.
-                          if (!window.confirm(
-                            `¿Eliminar a ${u.username}? Esto borra la fila para siempre.\n\n` +
-                            `Si esta persona creó, aprobó o firmó algo, el sistema lo va a ` +
-                            `rechazar y habrá que desactivarla en su lugar.`)) return;
-                          correr(() => api.eliminarUsuario(u.id), `${u.username} fue eliminado.`);
-                        }}
+                        onClick={() => setPorEliminar(u.id)}
                         style={{ background: "transparent", border: "1px solid #fecaca", color: "#991b1b", borderRadius: 6, padding: "5px 9px", cursor: "pointer", fontSize: 12, marginLeft: 6 }}>
                         Eliminar
                       </button>
+                    )}
+                    {puedo?.eliminar && porEliminar === u.id && (
+                      // Confirmación en línea (sin window.confirm ni capa): el
+                      // servidor sigue rechazando a quien tiene historia y esa
+                      // frase se muestra en el aviso de arriba.
+                      <div data-confirmar-eliminar role="group" aria-label={`Confirmar eliminación de ${u.username}`}
+                        style={{ display: "block", marginTop: 6, padding: "8px 10px", border: "1px solid #fecaca", background: "#fef2f2", borderRadius: 8, whiteSpace: "normal", fontSize: 12, color: "#991b1b" }}>
+                        <div><strong>¿Eliminar a {u.username}?</strong> Esto borra la fila para siempre.
+                          Si esta persona creó, aprobó o firmó algo, el sistema lo va a rechazar y habrá que desactivarla en su lugar.</div>
+                        <div style={{ marginTop: 6, display: "flex", gap: 6 }}>
+                          <button data-cancelar-eliminar disabled={obrando} onClick={() => setPorEliminar(null)}
+                            style={{ background: "transparent", border: "1px solid var(--color-border-secondary)", borderRadius: 6, padding: "5px 9px", cursor: "pointer", fontSize: 12 }}>
+                            Cancelar
+                          </button>
+                          <button data-confirmar disabled={obrando}
+                            onClick={async () => {
+                              await correr(() => api.eliminarUsuario(u.id), `${u.username} fue eliminado.`);
+                              setPorEliminar(null);
+                            }}
+                            style={{ background: "#991b1b", color: "#fff", border: "none", borderRadius: 6, padding: "5px 9px", cursor: "pointer", fontSize: 12 }}>
+                            Confirmar
+                          </button>
+                        </div>
+                      </div>
                     )}
                   </td>
                 </tr>

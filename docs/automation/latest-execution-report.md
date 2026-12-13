@@ -1,3 +1,32 @@
+# Ejecución: Gestión de Usuarios · confirmación en línea y contraseña temporal (instrucción sobre `096b54a`)
+
+SHA base probado: `096b54a` más el cambio de esta entrega (el commit que lo contiene lo sigue en la rama del PR). Node 24, Chromium del sistema, `playwright-core` fuera del repositorio (`/tmp/pw`). Sin merge ni despliegue.
+
+## Cambio
+
+- `glv-connect/frontend/src/App.jsx` (`UsersPanel`): se quita `window.confirm` de `data-eliminar`. «Eliminar» abre una confirmación en línea dentro de la fila (`data-confirmar-eliminar`) con el usuario identificado, aviso de borrado permanente, **Cancelar** y **Confirmar**. Un `useRef` impide envíos duplicados (doble clic = una petición). Los permisos (`puedo.eliminar`) y el rechazo del servidor a quien tiene historia no cambian; el aviso del servidor se sigue mostrando.
+- Alta: la contraseña temporal es `type="password"` y `autocomplete="new-password"`. El formulario se reinicia (`cerrarAlta`) al pulsar «Cerrar» y al completar el alta con éxito; si el servidor rechaza, se conserva para corregir.
+- `tests/usuarios-confirmacion-en-linea-browser.test.mjs` (nuevo, escritorio 1440 y móvil 390, API simulada, datos ficticios) y encadenado en `test:pwa-browser`.
+
+## Comandos y resultados
+
+| Comando | Resultado |
+|---|---|
+| `VITE_API_URL= npx vite build --outDir /tmp/glv-dist` (frontend) | construye |
+| `node tests/usuarios-confirmacion-en-linea-browser.test.mjs` | 32 PASS, 0 FAIL (16 por viewport) |
+| `npm run test:pwa` | 2 pasan, 0 fallan |
+| `npm run test:pwa-browser` (incluye `index.html`, estructura corporativa, cotización, Mi Perfil, primer acceso y la nueva) | exit 0, 0 FAIL |
+
+La prueba nueva comprueba: campo oculto y con `new-password`; secreto limpio tras cerrar y tras completar el alta; una sola petición de alta; confirmación en línea con usuario y aviso de borrado permanente; sin diálogo nativo ni capa de pantalla completa; Cancelar sin petición; Confirmar con doble clic = un `DELETE /admin/users/12` (la fila elegida); sin errores de JavaScript.
+
+## Pendientes
+
+- `registro-clientes.html` no cambió; lo cubren `test:pwa-browser`/`test:pwa` existentes y `test:forms-browser`, que no se ejecutó completo en esta entrega (se interrumpió por tiempo): pendiente de correrlo en CI.
+- No se verificó en Safari real de iPhone/iPad.
+- Sabotaje no medido: no se verificó que la prueba se ponga roja al restituir `window.confirm`.
+
+---
+
 # Ejecución: ESLint reproducible para las comprobaciones de pantallas (instrucción sobre `671b735`)
 
 SHA base probado: `671b735` más el cambio de esta entrega (el commit que lo contiene lo sigue en la rama del PR). Node 24, Chromium del sistema, `playwright-core` instalado fuera del repositorio (`/tmp/pw`).
