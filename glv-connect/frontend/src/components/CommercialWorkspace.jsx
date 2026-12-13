@@ -71,31 +71,35 @@ function LoadingState() {
   );
 }
 
-function ConfirmModal({ title, body, onConfirm, onCancel, confirmLabel = "Confirmar", confirmColor = "#059669", requireReason = false }) {
+// Confirmación en línea: aparece dentro del flujo de la página (sin modal, backdrop ni capa fija).
+function InlineConfirm({ title, body, onConfirm, onCancel, confirmLabel = "Confirmar", confirmColor = "#059669", requireReason = false, testId }) {
   const [reason, setReason] = useState("");
   const [err, setErr] = useState("");
+  const [sent, setSent] = useState(false);
 
   const handleConfirm = () => {
+    if (sent) return; // bloqueo contra envíos duplicados
     if (requireReason && !reason.trim()) { setErr("Este campo es obligatorio."); return; }
+    setSent(true);
     onConfirm(reason.trim());
   };
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", zIndex: 999, display: "flex", alignItems: "center", justifyContent: "center" }}>
-      <div style={{ background: "var(--color-background-primary)", borderRadius: 14, padding: "1.75rem", width: 420, boxShadow: "0 8px 32px rgba(0,0,0,0.2)" }}>
-        <h3 style={{ margin: "0 0 0.75rem", fontSize: 17, fontWeight: 700, color: "var(--color-text-primary)" }}>{title}</h3>
-        {body && <p style={{ margin: "0 0 1rem", fontSize: 13, color: "var(--color-text-secondary)" }}>{body}</p>}
-        <textarea
-          placeholder={requireReason ? "Motivo (obligatorio)" : "Comentario (opcional)"}
-          value={reason} onChange={e => { setReason(e.target.value); setErr(""); }}
-          rows={3}
-          style={{ width: "100%", resize: "vertical", padding: "8px 10px", borderRadius: 8, border: `1px solid ${err ? "#dc2626" : "var(--color-border-tertiary)"}`, fontSize: 13, fontFamily: "var(--font-sans)", boxSizing: "border-box", background: "var(--color-background-secondary)", color: "var(--color-text-primary)" }}
-        />
-        {err && <p style={{ color: "#dc2626", fontSize: 12, margin: "4px 0 0" }}>{err}</p>}
-        <div style={{ display: "flex", gap: 10, marginTop: "1rem", justifyContent: "flex-end" }}>
-          <button onClick={onCancel} style={{ padding: "8px 18px", borderRadius: 8, border: "1px solid var(--color-border-tertiary)", background: "none", cursor: "pointer", fontSize: 13, color: "var(--color-text-primary)" }}>Cancelar</button>
-          <button onClick={handleConfirm} style={{ padding: "8px 18px", borderRadius: 8, border: "none", background: confirmColor, color: "#fff", cursor: "pointer", fontSize: 13, fontWeight: 600 }}>{confirmLabel}</button>
-        </div>
+    <div role="group" aria-label={title} data-testid={testId} data-inline-confirm="true"
+      style={{ position: "static", background: "var(--color-background-secondary)", border: `1px solid ${confirmColor}`, borderRadius: 10, padding: "1rem 1.25rem", margin: "0.75rem 0", maxWidth: 520, boxSizing: "border-box", width: "100%" }}>
+      <h3 style={{ margin: "0 0 0.5rem", fontSize: 15, fontWeight: 700, color: "var(--color-text-primary)" }}>{title}</h3>
+      {body && <p style={{ margin: "0 0 0.75rem", fontSize: 13, color: "var(--color-text-secondary)" }}>{body}</p>}
+      <textarea
+        aria-label={requireReason ? "Motivo (obligatorio)" : "Comentario (opcional)"}
+        placeholder={requireReason ? "Motivo (obligatorio)" : "Comentario (opcional)"}
+        value={reason} onChange={e => { setReason(e.target.value); setErr(""); }}
+        rows={3} disabled={sent}
+        style={{ width: "100%", resize: "vertical", padding: "8px 10px", borderRadius: 8, border: `1px solid ${err ? "#dc2626" : "var(--color-border-tertiary)"}`, fontSize: 13, fontFamily: "var(--font-sans)", boxSizing: "border-box", background: "var(--color-background-primary)", color: "var(--color-text-primary)" }}
+      />
+      {err && <p role="alert" style={{ color: "#dc2626", fontSize: 12, margin: "4px 0 0" }}>{err}</p>}
+      <div style={{ display: "flex", gap: 10, marginTop: "0.75rem", justifyContent: "flex-end", flexWrap: "wrap" }}>
+        <button type="button" onClick={onCancel} disabled={sent} style={{ padding: "8px 18px", borderRadius: 8, border: "1px solid var(--color-border-tertiary)", background: "none", cursor: "pointer", fontSize: 13, color: "var(--color-text-primary)" }}>Cancelar</button>
+        <button type="button" onClick={handleConfirm} disabled={sent} data-action="confirm" style={{ padding: "8px 18px", borderRadius: 8, border: "none", background: sent ? "#6b7280" : confirmColor, color: "#fff", cursor: sent ? "not-allowed" : "pointer", fontSize: 13, fontWeight: 600 }}>{confirmLabel}</button>
       </div>
     </div>
   );
@@ -645,6 +649,14 @@ function CommercialQuoteDetail({ quoteId, user, onNavigate, showNotif }) {
         </div>
       </div>
 
+      {/* Confirmación en línea */}
+      {modal?.type === "approve" && (
+        <InlineConfirm testId="confirm-detail-approve" title="Aprobar cotización" body={`¿Aprobar ${quote.quote_number}?`} onConfirm={doApprove} onCancel={() => setModal(null)} confirmLabel="Aprobar" confirmColor="#059669" requireReason={false} />
+      )}
+      {modal?.type === "reject" && (
+        <InlineConfirm testId="confirm-detail-reject" title="Rechazar cotización" body={`¿Rechazar ${quote.quote_number}?`} onConfirm={doReject} onCancel={() => setModal(null)} confirmLabel="Rechazar" confirmColor="#dc2626" requireReason={true} />
+      )}
+
       {/* Info grid */}
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem", marginBottom: "1rem" }}>
         <SectionCard title="Datos comerciales">
@@ -749,13 +761,6 @@ function CommercialQuoteDetail({ quoteId, user, onNavigate, showNotif }) {
         </SectionCard>
       )}
 
-      {/* Modals */}
-      {modal?.type === "approve" && (
-        <ConfirmModal title="Aprobar cotización" body={`¿Aprobar ${quote.quote_number}?`} onConfirm={doApprove} onCancel={() => setModal(null)} confirmLabel="Aprobar" confirmColor="#059669" requireReason={false} />
-      )}
-      {modal?.type === "reject" && (
-        <ConfirmModal title="Rechazar cotización" body={`¿Rechazar ${quote.quote_number}?`} onConfirm={doReject} onCancel={() => setModal(null)} confirmLabel="Rechazar" confirmColor="#dc2626" requireReason={true} />
-      )}
     </div>
   );
 }
@@ -1099,14 +1104,14 @@ function CommercialApprovals({ user, onNavigate, showNotif }) {
             </table>
           </div>
         )}
+        {/* Confirmación en línea: fuera del contenedor con scroll horizontal, dentro del flujo de la página */}
+        {modal?.type === "approve" && (
+          <InlineConfirm testId="confirm-list-approve" title="Aprobar cotización" body={`¿Aprobar ${modal.quoteNumber}?`} onConfirm={doApprove} onCancel={() => setModal(null)} confirmLabel="Aprobar" confirmColor="#059669" requireReason={false} />
+        )}
+        {modal?.type === "reject" && (
+          <InlineConfirm testId="confirm-list-reject" title="Rechazar cotización" body={`¿Rechazar ${modal.quoteNumber}?`} onConfirm={doReject} onCancel={() => setModal(null)} confirmLabel="Rechazar" confirmColor="#dc2626" requireReason={true} />
+        )}
       </SectionCard>
-
-      {modal?.type === "approve" && (
-        <ConfirmModal title="Aprobar cotización" body={`¿Aprobar ${modal.quoteNumber}?`} onConfirm={doApprove} onCancel={() => setModal(null)} confirmLabel="Aprobar" confirmColor="#059669" requireReason={false} />
-      )}
-      {modal?.type === "reject" && (
-        <ConfirmModal title="Rechazar cotización" body={`¿Rechazar ${modal.quoteNumber}?`} onConfirm={doReject} onCancel={() => setModal(null)} confirmLabel="Rechazar" confirmColor="#dc2626" requireReason={true} />
-      )}
     </div>
   );
 }
