@@ -1595,6 +1595,102 @@ router.get("/catalog/countries", verCli, (_req, res) => {
   res.json(db.prepare("SELECT * FROM country_catalog WHERE active=1 ORDER BY name").all());
 });
 
+// GOS-357 · AGREGAR UN PAÍS AL CATÁLOGO, desde la aplicación.
+//
+// POR QUÉ HACE FALTA
+//
+// El catálogo se declara a sí mismo «core trading countries»: es PARCIAL a
+// propósito, y hasta hoy solo crecía con un cambio de código y un despliegue.
+// Medido: no existía una sola ruta para agregar un país.
+//
+// Eso bloquea dos cosas reales. Panamá —jurisdicción plausible para una sociedad
+// del grupo— no está, y tampoco los destinos asiáticos o africanos que mañana
+// aparezcan. Y desde GOS-354 cotizar EXIGE que el país esté en el catálogo, así
+// que un destino nuevo no se puede cotizar hasta que alguien lo cargue.
+//
+// Sin esta ruta, la validación de GOS-354 sería una muralla: convertiría «país
+// que todavía no cargamos» en «país inválido», y nadie en GLV podría arreglarlo
+// sin tocar el código. Una guarda que solo el programador puede destrabar no es
+// una guarda, es una dependencia.
+//
+// Es la misma forma de la respuesta del dueño a P2 —«debemos agregarlos con cada
+// operación desde el super administrador, así dejamos abierto esto a agregar
+// requisitos según el destino»— aplicada al catálogo de países.
+//
+// LA REGIÓN SALE DEL VOCABULARIO QUE YA EXISTE, derivada de la tabla y no de una
+// lista escrita acá. Dos motivos: una lista a mano se desfasa con el primer país
+// de una región nueva, y —el que importa— los perfiles sanitarios resuelven por
+// país y caen al perfil base de la UE cuando no encuentran uno propio, así que
+// una clave de región inventada rompería esa resolución EN SILENCIO. Quien
+// cargue un país de una región que el sistema no conoce tiene que enterarse
+// ahora, no el día que un expediente salga con el perfil equivocado.
+router.post("/catalog/countries", crearVinculo, (req, res) => {
+  const b = req.body || {};
+  const code = String(b.code ?? "").trim().toUpperCase();
+  const name = String(b.name ?? "").trim();
+  const nameEs = String(b.name_es ?? "").trim() || name;
+  const region = String(b.region ?? "").trim();
+  const subregion = String(b.subregion ?? "").trim();
+
+  // ISO 3166-1 alfa-2: DOS letras. Tres («SDN») es justo lo que hacía esquivable
+  // el bloqueo de ruta cerrada, porque la cotización normaliza a dos.
+  if (!/^[A-Z]{2}$/.test(code)) {
+    return res.status(400).json({
+      error: "CODIGO_INVALIDO",
+      detail: "El código de país va en ISO 3166-1 alfa-2: dos letras (CO, DZ, " +
+        "PA). Con tres letras el mismo país quedaría cargado dos veces y los " +
+        "bloqueos de ruta mirarían el código equivocado.",
+    });
+  }
+  if (!name) {
+    return res.status(400).json({
+      error: "NOMBRE_REQUERIDO",
+      detail: "Un país sin nombre no se puede mostrar en una lista ni en un " +
+        "documento.",
+    });
+  }
+
+  const ya = db.prepare("SELECT code, active FROM country_catalog WHERE code = ?")
+    .get(code);
+  if (ya) {
+    // Reactivar NO es crear: si el país existe desactivado, se dice, en vez de
+    // pisar su nombre y su región con lo que venga en esta petición.
+    return res.status(409).json({
+      error: ya.active ? "PAIS_YA_EXISTE" : "PAIS_DESACTIVADO",
+      detail: ya.active
+        ? `«${code}» ya está en el catálogo.`
+        : `«${code}» ya está en el catálogo pero desactivado. Reactívelo en vez ` +
+          `de volver a cargarlo, para no perder los expedientes que lo nombran.`,
+    });
+  }
+
+  const regiones = db.prepare(
+    "SELECT DISTINCT region, subregion FROM country_catalog WHERE active = 1").all();
+  const conocida = regiones.some(r => r.region === region && r.subregion === subregion);
+  if (!conocida) {
+    return res.status(400).json({
+      error: "REGION_DESCONOCIDA",
+      detail: `«${region} / ${subregion}» no es una región del sistema. Los ` +
+        `perfiles sanitarios resuelven por país y caen al perfil base de la UE ` +
+        `cuando no encuentran uno propio: una región nueva rompería esa ` +
+        `resolución sin avisar. Use una de las que ya existen, o pídale al ` +
+        `desarrollo que agregue la región con su perfil.`,
+      regiones: regiones.map(r => `${r.region} / ${r.subregion}`).sort(),
+    });
+  }
+
+  db.prepare(`INSERT INTO country_catalog
+      (code, name, name_es, region, subregion, latitude, longitude, active)
+    VALUES (?,?,?,?,?,?,?,1)`)
+    .run(code, name, nameEs, region, subregion,
+         // Las coordenadas son opcionales: inventar un centroide aproximado
+         // sería un dato falso con apariencia de dato cargado.
+         b.latitude ?? null, b.longitude ?? null);
+
+  return res.status(201).json(
+    db.prepare("SELECT * FROM country_catalog WHERE code = ?").get(code));
+});
+
 // GET /clients/catalog/entity-types
 router.get("/catalog/entity-types", verCli, (_req, res) => {
   res.json(db.prepare("SELECT * FROM entity_types WHERE active=1 ORDER BY category,name").all());
