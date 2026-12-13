@@ -37,7 +37,14 @@
 # sacarla de la lista. Las dos cosas son lo que se quiere.
 set -u
 
-RAIZ="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+# La raíz se deduce de dónde está este guion, y se puede forzar con GOS_RAIZ.
+#
+# La perilla NO es un adorno: dos veces quise probar las ramas de esta puerta
+# copiándola al cuaderno de notas, la raíz dejó de resolver, y las tres variantes
+# salieron rojas POR LA RAZÓN EQUIVOCADA —cero pruebas encontradas— en vez de por
+# lo que yo quería medir. Un guion que solo funciona desde su propio sitio no se
+# puede probar sin moverlo, y lo que no se puede probar no se sabe si sirve.
+RAIZ="${GOS_RAIZ:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
 BACK="$RAIZ/glv-connect/backend"
 FALLAS=0
 
@@ -55,7 +62,30 @@ done
 echo
 echo "═══ 2 · Pruebas de la raíz que no necesitan navegador"
 # Preexistentes, con su motivo en GOS-320. Por NOMBRE, no por conteo.
-PREEXISTENTES="playwright-pwa pwa-install-behavior"
+#
+# GOS-322 · La lista está VACÍA porque otra línea de trabajo borró las dos que
+# fallaban, reemplazándolas por comprobaciones de navegador. O sea que la
+# exención se venció sola el mismo día que la escribí.
+#
+# Se deja la lista, vacía, y no se borra el mecanismo: el día que aparezca otra
+# falla preexistente hay dónde nombrarla con su motivo, en vez de la tentación de
+# eximirla por conteo.
+PREEXISTENTES=""
+
+# ─── UNA EXENCIÓN QUE NOMBRA ALGO QUE YA NO EXISTE TAMBIÉN TAPA ─────────────
+#
+# El mismo día que escribí la lista, las dos que nombraba desaparecieron. Una
+# exención que apunta a un archivo borrado no hace daño hoy, pero mañana alguien
+# lee «playwright-pwa está exenta» y cree que existe y que se revisó.
+#
+# Así que se comprueba: cada nombre de la lista tiene que corresponder a una
+# prueba que de verdad está ahí.
+for p in $PREEXISTENTES; do
+  if [ ! -f "$RAIZ/tests/$p.test.mjs" ]; then
+    echo "  La exención nombra «$p» y esa prueba ya no existe: quítela de la lista."
+    FALLAS=$((FALLAS + 1))
+  fi
+done
 
 # ─── UNA PUERTA QUE NO ENCONTRÓ NADA NO ESTÁ VERDE ──────────────────────────
 #
@@ -67,18 +97,40 @@ PREEXISTENTES="playwright-pwa pwa-install-behavior"
 # quedó mal, y dijo verde con una sola línea que decía «*». Una puerta que pasa
 # cuando no midió nada es peor que no tener puerta, porque da permiso.
 #
-# Así que primero se cuenta, y se exige que haya al menos tantas como las que
-# hay hoy sin contar las de navegador. Es un piso, no un número exacto: agregar
-# pruebas no debe romper la puerta, perderlas sí.
-PISO_RAIZ=6
-halladas=0
+# Así que primero se cuenta. Y se cuentan DOS cosas por separado, que es la
+# corrección que me faltaba:
+#
+#   · las que esta puerta de verdad corre —las que no son de navegador—, porque
+#     ésas son las que su verde respalda;
+#   · y el TOTAL, porque las de navegador no las corre nadie acá y si
+#     desaparecieran, un piso puesto sobre las cuatro que sí corren las dejaría
+#     irse sin que nada avise.
+#
+# Mi primera versión contaba las doce y exigía cuatro: habría dado verde con las
+# ocho de navegador borradas. Un piso sobre el total equivocado es un piso que no
+# sostiene nada.
+#
+# Son pisos, no números exactos: agregar pruebas no debe romper la puerta,
+# perderlas sí.
+PISO_CORRIDAS=4
+PISO_TOTAL=12
+corridas=0
+total=0
 for t in "$RAIZ"/tests/*.test.mjs; do
-  [ -f "$t" ] && halladas=$((halladas + 1))
+  [ -f "$t" ] || continue
+  total=$((total + 1))
+  case "$(basename "$t")" in *browser*) ;; *) corridas=$((corridas + 1)) ;; esac
 done
-if [ "$halladas" -lt "$PISO_RAIZ" ]; then
-  echo "  NO SE ENCONTRARON LAS PRUEBAS DE LA RAÍZ: $halladas de al menos $PISO_RAIZ."
+if [ "$corridas" -lt "$PISO_CORRIDAS" ]; then
+  echo "  NO SE ENCONTRARON LAS PRUEBAS QUE ESTA PUERTA CORRE: $corridas de al menos $PISO_CORRIDAS."
   echo "  Se buscaron en: $RAIZ/tests/"
   echo "  Una puerta que no midió nada no está verde."
+  FALLAS=$((FALLAS + 1))
+fi
+if [ "$total" -lt "$PISO_TOTAL" ]; then
+  echo "  FALTAN PRUEBAS EN LA RAÍZ: $total de al menos $PISO_TOTAL."
+  echo "  Las de navegador no las corre esta puerta, así que si desaparecen nadie"
+  echo "  más lo nota. Si se borraron a propósito, baje el piso y diga por qué."
   FALLAS=$((FALLAS + 1))
 fi
 

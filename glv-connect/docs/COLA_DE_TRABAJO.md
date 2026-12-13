@@ -7029,6 +7029,54 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-322 · La exención se venció el mismo día, y mi piso no sostenía nada
+
+Al empujar GOS-321 el remoto volvió a rechazar el envío. Otra línea de trabajo
+había **borrado las dos pruebas que yo acababa de eximir por nombre**,
+reemplazándolas por comprobaciones de navegador —952 líneas fuera, 27 dentro—.
+
+Lo comprobé antes de opinar: las que entraron son **sustantivas** —que ninguna
+capa tape la pantalla, que la guía de instalación no cubra el botón de WhatsApp—,
+así que no fue un borrado para poner las cosas en verde. Pero viven en una prueba
+de navegador que **este entorno no corre**, así que acá esas propiedades quedan
+sin verificar. Lo digo como dato, no como reproche.
+
+### Dos defectos de mi puerta, encontrados el día que la escribí
+
+**1 · La exención apuntaba a archivos borrados.** No hace daño hoy, pero mañana
+alguien lee «playwright-pwa está exenta» y cree que existe y que alguien la
+revisó. La puerta ahora comprueba que **cada nombre de la lista corresponda a una
+prueba que de verdad está ahí**. La lista queda **vacía**, y el mecanismo se
+queda: el día que haya otra falla preexistente hay dónde nombrarla con su motivo,
+en vez de la tentación de eximirla por conteo.
+
+**2 · Mi piso no sostenía nada.** Contaba las doce pruebas de la raíz y exigía
+cuatro — así que **habría dado verde con las ocho de navegador borradas**. Ahora
+cuenta dos cosas por separado: las que la puerta de verdad corre, porque son las
+que su verde respalda, y el total, porque las de navegador no las corre nadie acá
+y si desaparecieran nada avisaría.
+
+### Y una perilla que no es un adorno
+
+**Dos veces** quise probar las ramas de esta puerta copiándola al cuaderno de
+notas, la raíz dejó de resolver, y las tres variantes salieron rojas **por la
+razón equivocada** —cero pruebas encontradas— en vez de por lo que yo quería
+medir. Un guion que solo funciona desde su propio sitio no se puede probar sin
+moverlo, y **lo que no se puede probar no se sabe si sirve**. Ahora acepta
+`GOS_RAIZ`.
+
+Con la perilla, las cuatro ramas quedaron medidas una por una: la sana en verde, y
+las tres fallas cada una con su mensaje propio.
+
+### El patrón que se repite, y conviene nombrarlo
+
+Tres veces en dos ciclos el arnés con el que pruebo ha fallado en silencio y me ha
+dado un resultado que no significaba lo que yo creía. Las tres las vi porque el
+resultado **no tenía sentido**, no porque el arnés avisara. Por eso existe el
+guion que falla ruidosamente cuando un sabotaje no se aplica, y por eso esta
+puerta ahora falla cuando no encontró nada: **la herramienta que mide tiene que
+delatar su propia avería**.
+
 ## GOS-321 · La puerta de calidad, las dos suites, en un comando
 
 GOS-320 encontró el punto ciego: dos árboles de pruebas y yo corría uno. Un punto
