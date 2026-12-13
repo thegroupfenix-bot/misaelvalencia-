@@ -1,3 +1,36 @@
+# Ejecución: instalación PWA en `registro-clientes.html` (instrucción sobre `49df9d8`)
+
+SHA base probado: `49df9d8` más el cambio de esta entrega (el commit que lo contiene lo sigue en la rama del PR). Node 24, Chromium del sistema, `playwright-core` fuera del repositorio (`/tmp/pw`).
+
+## Cambio
+
+- `registro-clientes.html`: botón de escritorio `#pwa-install-nav-btn`, hamburguesa `#navHamburger` y panel acotado `#mobMenuOverlay` (Inicio, Cotizar y `#mobInstallBtn`), guía en línea `#pwaGuide` (genérica y Safari iPhone/iPad/iPadOS), CSS `PWA INSTALL` sin `position:fixed`, `inset:0` ni backdrop, `<link rel="manifest">`, registro de `/sw.js` y script con `beforeinstallprompt` (prompt solo al pulsar), detección standalone y `appinstalled`. Adaptado del patrón ya vigente en `cotizacion.html`. El formulario, la verificación en línea, los idiomas y los permisos no se tocaron.
+- Aviso: el commit `43765f2` (PR 180) no existe en este clon ni se pudo traer (`git fetch` lo rechaza), así que se tomó el patrón de `cotizacion.html`. Manifiesto y `sw.js` no cambian.
+- `tests/pwa-install-browser.test.mjs`: la expectativa `install === false` pasa a exigir los controles presentes y sin backdrop, conservando las comprobaciones de capas y scroll.
+- `tests/pwa-security.test.mjs`: ya no prohíbe `beforeinstallprompt` en `registro-clientes.html`; exige controles, manifiesto y registro del SW, CSS sin fixed/inset:0/backdrop, sin `role=dialog`/`aria-modal` y sin bloqueo de scroll.
+- `tests/registro-clientes-pwa-browser.test.mjs` (nuevo) y encadenado en `test:pwa-browser`.
+
+## Comandos y resultados
+
+| Comando | Resultado |
+|---|---|
+| `npm run test:pwa` | 2 pasan, 0 fallan |
+| `VITE_API_URL= npx vite build --outDir /tmp/glv-dist` | construye |
+| `npm run test:pwa-browser` | exit 0 |
+| `node tests/registro-clientes-pwa-browser.test.mjs` | 9/9 |
+| `node tests/registro-clientes-verification-browser.test.mjs` | 3 viewports PASS |
+| `node tests/cotizacion-quote-panel-browser.test.mjs` | 3 viewports PASS |
+
+La prueba nueva cubre: botón visible en escritorio; botón dentro del menú móvil a 320 y 390 px; prompt nativo solo al pulsar; guía breve y cerrable sin prompt; Safari en iPhone e iPadOS de escritorio; controles ocultos en standalone y tras `appinstalled`; envío y verificación con datos ficticios con la guía abierta; ninguna capa fija a pantalla completa, modal ni bloqueo de scroll.
+
+## Pendientes
+
+- Sin verificar en Safari real de iPhone/iPad; la guía se probó con agentes de usuario simulados.
+- Sabotaje no medido: no se comprobó que las pruebas nuevas se pongan rojas al quitar los controles.
+- Sin merge ni despliegue.
+
+---
+
 # Ejecución: Gestión de Usuarios · confirmación en línea y contraseña temporal (instrucción sobre `096b54a`)
 
 SHA base probado: `096b54a` más el cambio de esta entrega (el commit que lo contiene lo sigue en la rama del PR). Node 24, Chromium del sistema, `playwright-core` fuera del repositorio (`/tmp/pw`). Sin merge ni despliegue.
