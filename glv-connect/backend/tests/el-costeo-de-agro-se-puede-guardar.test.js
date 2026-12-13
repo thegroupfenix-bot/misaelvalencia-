@@ -140,9 +140,17 @@ test("se muestran las cifras del MOTOR, no las del formulario", () => {
   // La ruta recalcula a propósito: «un costeo guardado con cifras que no salen
   // del motor no se puede auditar». Mostrar lo tecleado haría creer que se
   // guardó eso.
+  // SE ANCLA EN LA RUTA QUE GUARDA, no en el archivo: `computeCosting` también
+  // lo llama la ruta de PREVISUALIZACIÓN (`POST /costing`, en singular), así que
+  // mi patrón suelto casaba esa y el sabotaje de la ruta que guarda pasaba
+  // verde. Dos rutas que llaman al mismo motor y solo una guarda.
   const ruta = sinComentarios(RUTA);
-  assert.match(ruta, /ag\.computeCosting\(req\.body/,
-    "la ruta dejó de recalcular el costeo: entonces guardaría lo que mande el " +
+  const i = ruta.indexOf('router.post("/costings"');
+  assert.ok(i > 0,
+    "no existe la ruta que guarda el costeo: esta prueba no mide nada");
+  const guardar = ruta.slice(i, ruta.indexOf("}));", i));
+  assert.match(guardar, /ag\.computeCosting\(req\.body/,
+    "la ruta que GUARDA dejó de recalcular el costeo: guardaría lo que mande el " +
     "cliente y no se podría auditar");
 
   const b = bloque();
