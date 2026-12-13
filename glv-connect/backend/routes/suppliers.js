@@ -133,8 +133,23 @@ const verPostul = requirePermOrLevel("clients", "VER", 65);
 
 router.get("/applications", authenticate, verPostul, (req, res) => {
   try {
-    res.json(db.prepare(`SELECT id, glv_code, kind, company, country, status, received_at, last_seen_at, receipts
-      FROM supplier_applications ORDER BY received_at DESC LIMIT 500`).all());
+    // GOS-332 · LA LISTA TRAE LA VERDAD DERIVADA, no solo la columna quieta.
+    //
+    // `status` nace en PENDING_REVIEW y nada lo mueve —eso está decidido y
+    // documentado abajo, en el detalle—, así que la pantalla mostraba una
+    // columna que nunca cambia. Tanto, que la propia pantalla lo confesaba en
+    // su texto: «esta columna no se mueve».
+    //
+    // `ya_procesada` sale de si existe un proveedor ligado a la postulación, que
+    // es el dato que no miente. Se calcula ACÁ y no en la pantalla: una pantalla
+    // que deduzca esto por su cuenta se desincroniza del detalle, que ya lo
+    // resolvía así.
+    res.json(db.prepare(`SELECT a.id, a.glv_code, a.kind, a.company, a.country,
+        a.status, a.received_at, a.last_seen_at, a.receipts,
+        EXISTS (SELECT 1 FROM suppliers s WHERE s.application_id = a.id)
+          AS ya_procesada
+      FROM supplier_applications a
+      ORDER BY a.received_at DESC LIMIT 500`).all());
   } catch (e) {
     console.error("[GET /suppliers/applications]", e.message);
     res.status(500).json({ error: "Error recuperando solicitudes." });

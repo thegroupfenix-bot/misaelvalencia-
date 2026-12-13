@@ -39,7 +39,9 @@
 // de postulación a la mano para pegarlo en el alta.
 
 import { useState } from "react";
-import { Card, Btn, Chip, Empty, Fallo, Table } from "./ui/Kit.jsx";
+import { Card, Btn, Chip, Empty, Fallo, Field, Table } from "./ui/Kit.jsx";
+import { inputEstilo } from "./ui/Acciones.jsx";
+import { apiFetch } from "../api.js";
 import { useDatos, fmtFecha } from "./ui/Panel.jsx";
 
 // Los campos del contenido que vale la pena mostrar primero, con el nombre en
@@ -55,6 +57,97 @@ const PRIMEROS = [
   ["pais", "País"],
   ["representante", "Representante legal"],
 ];
+
+// GOS-332 · EL ALTA, ACÁ MISMO.
+//
+// Antes esta tarjeta decía «el alta se hace en la pantalla de proveedores, con
+// este código de postulación para que quede ligada» — o sea, mandaba a hacer a
+// mano, en otro sitio, un paso cuyo camino el servidor ya tenía servido:
+// `POST /suppliers` acepta `application_id`.
+//
+// El dueño lo pidió así: «deseo que los paneles sus botones estén activos […]
+// podamos cargar información». Éste era el panel del botón que no hacía nada.
+//
+// TRES COSAS QUE HACE, Y POR QUÉ
+//
+// 1 · LA RAZÓN SOCIAL VIENE PRELLENADA con la empresa de la postulación. Es lo
+//     único que el servicio exige, y está en pantalla: hacerlo teclear de nuevo
+//     es donde se cambia una letra sin querer y nace un proveedor que no se
+//     puede cruzar con su postulación.
+//
+// 2 · MANDA `application_id`. Sin eso el proveedor queda suelto y la postulación
+//     sigue diciendo que nadie la procesó — que es el defecto de origen.
+//
+// 3 · EL CÓDIGO LO PONE QUIEN DA DE ALTA, no se inventa acá. Un consecutivo
+//     armado en la pantalla choca con el que el servidor lleve, y el choque sale
+//     como un error que parece del sistema.
+function AltaDesdePostulacion({ id, empresa, onCreado }) {
+  const [abierto, setAbierto] = useState(false);
+  const [f, setF] = useState({ supplier_code: "", legal_name: "" });
+  const [error, setError] = useState(null);
+  const [obrando, setObrando] = useState(false);
+
+  // La empresa de la postulación llega cuando el detalle carga, así que el
+  // prellenado se hace al abrir el formulario y no en el estado inicial.
+  function abrir() {
+    setF({ supplier_code: "", legal_name: empresa || "" });
+    setError(null);
+    setAbierto(true);
+  }
+
+  async function crear() {
+    setObrando(true); setError(null);
+    try {
+      const r = await apiFetch("/suppliers", { method: "POST", body: {
+        supplier_code: f.supplier_code.trim() || undefined,
+        legal_name: f.legal_name.trim(),
+        application_id: id } });
+      if (r?.ok === false) { setError(r.detail || r.error); return; }
+      setAbierto(false);
+      onCreado?.();
+    } catch (e) { setError(e.message); }
+    finally { setObrando(false); }
+  }
+
+  if (!abierto) {
+    return (
+      <Card tone="warn" compact>
+        <strong>Todavía no hay proveedor creado desde esta postulación.</strong>
+        <p style={{ margin: "4px 0 8px", fontSize: 12.5, lineHeight: 1.55 }}>
+          Al crearlo desde acá queda <strong>ligado a la postulación</strong>, y la
+          lista deja de mostrarla como pendiente.
+        </p>
+        <Btn variant="primary" onClick={abrir}>Crear el proveedor</Btn>
+      </Card>
+    );
+  }
+
+  return (
+    <Card tone="warn" compact>
+      <strong>Crear el proveedor desde esta postulación</strong>
+      <div style={{ marginTop: 10, display: "grid", gap: 10,
+                    gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))" }}>
+        <Field label="Razón social *" hint="Viene de la postulación; corríjala si hace falta.">
+          <input style={inputEstilo} value={f.legal_name} disabled={obrando}
+                 onChange={e => setF(v => ({ ...v, legal_name: e.target.value }))} />
+        </Field>
+        <Field label="Código" hint="Si lo deja vacío, el servidor asigna el consecutivo.">
+          <input style={inputEstilo} value={f.supplier_code} disabled={obrando}
+                 onChange={e => setF(v => ({ ...v, supplier_code: e.target.value }))} />
+        </Field>
+      </div>
+
+      {error && <Card tone="danger" compact style={{ marginTop: 10 }}>{error}</Card>}
+
+      <div style={{ marginTop: 10, display: "flex", gap: 8 }}>
+        <Btn variant="primary" disabled={obrando || !f.legal_name.trim()}
+             onClick={crear}>Crear</Btn>
+        <Btn variant="ghost" disabled={obrando}
+             onClick={() => setAbierto(false)}>Cancelar</Btn>
+      </div>
+    </Card>
+  );
+}
 
 function Contenido({ id }) {
   const d = useDatos(`/suppliers/applications/${id}`);
@@ -92,11 +185,9 @@ function Contenido({ id }) {
           </Chip>
         </Card>
       ) : (
-        <Card tone="warn" compact>
-          <strong>Todavía no hay proveedor creado desde esta postulación.</strong>{" "}
-          El alta se hace en la pantalla de proveedores, con este código de
-          postulación para que quede ligada.
-        </Card>
+        <AltaDesdePostulacion id={id}
+          empresa={d.datos?.postulacion?.company || c?.empresa || c?.company || ""}
+          onCreado={() => d.recargar()} />
       )}
 
       {c ? (
@@ -163,10 +254,24 @@ export default function PostulacionesDeProveedor() {
                   ? <Chip tone="warn">{a.receipts} veces</Chip>
                   : a.receipts}
               </td>
+              {/* GOS-332 · LA COLUMNA QUE SÍ SE MUEVE.
+                  
+                  Acá se mostraba `status`, que nace en PENDING_REVIEW y nada lo
+                  cambia nunca — tanto, que esta misma celda lo confesaba con un
+                  «esta columna no se mueve» debajo. Un panel que avisa de que su
+                  propio dato no sirve es un panel que no sirve.
+                  
+                  Ahora muestra `ya_procesada`, que el servidor deriva de si
+                  existe un proveedor ligado a la postulación: el dato que no
+                  miente. El estado original se conserva al lado y en pequeño,
+                  porque sigue siendo lo que la postulación trae, pero deja de
+                  ser lo que se lee de un vistazo. */}
               <td>
-                <Chip tone="neutral" mono>{a.status}</Chip>
+                <Chip tone={a.ya_procesada ? "ok" : "warn"}>
+                  {a.ya_procesada ? "proveedor creado" : "pendiente de alta"}
+                </Chip>
                 <div style={{ fontSize: 10.5, color: "var(--muted)", marginTop: 2 }}>
-                  esta columna no se mueve
+                  {a.status}
                 </div>
               </td>
               <td>

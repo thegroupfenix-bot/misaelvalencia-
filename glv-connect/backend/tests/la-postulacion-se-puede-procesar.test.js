@@ -1,0 +1,127 @@
+"use strict";
+// GOS-332 · «Esta columna no se mueve»: el panel que lo confiesa y no hace nada.
+//
+// DE DÓNDE SALIÓ
+//
+// El dueño pidió, textualmente, que «los paneles sus botones estén activos […]
+// necesito que esto esté funcional y podamos cargar información».
+//
+// Medí los 80 paneles buscando cuáles no pueden cargar nada. Mi primera medición
+// marcó **30** y era falsa: no contaba los que guardan por el ayudante `api`.
+// Corregida dio **diez**, y de ésas **seis eran falsos positivos míos** —visores
+// de PDF, componentes controlados que guardan a través de su pantalla padre, y
+// uno que sube archivos por `FormData` y no por el ayudante—.
+//
+// Queda UNA real, y es exactamente lo que el dueño describe.
+//
+// EL PANEL QUE LO CONFIESA
+//
+// `PostulacionesDeProveedor` tiene **un solo botón: «Ver»**. Y su propia pantalla
+// lo dice, escrito en la celda del estado:
+//
+//     «esta columna no se mueve»
+//
+// Un proveedor se postula desde el sitio, el sistema crea una tarea pidiendo
+// revisarla, alguien la abre… y no puede hacer nada.
+//
+// LO QUE EL SERVIDOR YA RESOLVIÓ, Y LA PANTALLA IGNORA
+//
+// Un ciclo anterior pensó esto con cuidado y lo dejó escrito en la ruta:
+//
+//   · `supplier_applications.status` nace en PENDING_REVIEW y **nada lo mueve**,
+//     a propósito: qué estados son legítimos es una decisión del dueño.
+//   · En cambio la respuesta trae **`ya_procesada`**, derivado de si existe un
+//     proveedor creado desde esa postulación —leyendo `suppliers.application_id`—,
+//     «porque entre una columna de estado que nadie mueve y la existencia real
+//     del proveedor, el que no miente es el segundo».
+//   · Y `registrar` acepta `application_id`, así que el proveedor puede quedar
+//     ligado a la postulación de la que salió.
+//
+// O sea: la pantalla muestra **la columna que miente** y tira el dato derivado, y
+// el botón que faltaba —crear el proveedor desde la postulación— tiene su camino
+// servido en el servidor desde hace ciclos.
+//
+// LO QUE ESTA PRUEBA NO PIDE
+//
+// NO pide mover `status`. Esa decisión sigue siendo del dueño y no la invento: lo
+// que se muestra es la verdad derivada, no una columna nueva.
+
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+process.env.DB_PATH = process.env.DB_PATH || ":memory:";
+process.env.JWT_SECRET = process.env.JWT_SECRET || "prueba-postulacion";
+
+const PANTALLA = path.join(__dirname, "..", "..", "frontend", "src",
+                           "components", "PostulacionesDeProveedor.jsx");
+const RUTA = path.join(__dirname, "..", "routes", "suppliers.js");
+const SERVICIO = path.join(__dirname, "..", "services", "suppliers.js");
+
+function sinComentarios(archivo) {
+  const s = fs.readFileSync(archivo, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  return s.split("\n").filter(l => !l.trim().startsWith("//")).join("\n");
+}
+
+test("el servidor sigue derivando la verdad en vez de copiarla", () => {
+  const ruta = sinComentarios(RUTA);
+  assert.match(ruta, /ya_procesada/,
+    "la ruta dejó de decir si la postulación ya se procesó: la pantalla " +
+    "quedaría mostrando una columna de estado que nadie mueve");
+
+  const servicio = sinComentarios(SERVICIO);
+  assert.match(servicio, /application_id/,
+    "el proveedor dejó de poder ligarse a la postulación de la que salió");
+});
+
+test("la pantalla muestra la verdad derivada, no la columna que no se mueve", () => {
+  const p = sinComentarios(PANTALLA);
+  assert.match(p, /ya_procesada/,
+    "la pantalla no lee si la postulación ya se procesó, y muestra en su lugar " +
+    "la columna de estado que nace en PENDING_REVIEW y nunca cambia");
+  // Y que no quede el texto que confiesa el defecto: si sigue ahí, es que el
+  // defecto sigue ahí.
+  assert.doesNotMatch(p, /esta columna no se mueve/,
+    "la pantalla todavía dice «esta columna no se mueve»: el aviso sobra cuando " +
+    "ya se muestra el dato que sí se mueve");
+});
+
+test("se puede CREAR el proveedor desde la postulación", () => {
+  // Es el botón que el dueño pidió: uno que sirva. El camino está servido en el
+  // servidor desde hace ciclos y nadie lo llamaba.
+  const p = sinComentarios(PANTALLA);
+  assert.match(p, /method:\s*"POST"|api\.\w*[Ss]upplier/,
+    "la pantalla no puede crear el proveedor: el panel se queda en «Ver», que es " +
+    "el botón que el dueño señaló como inútil");
+  assert.match(p, /application_id/,
+    "el proveedor se crearía SIN ligarlo a su postulación, y entonces " +
+    "`ya_procesada` seguiría diciendo que no se ha procesado");
+});
+
+test("no se ofrece crear dos veces el mismo proveedor", () => {
+  // Si la postulación ya se procesó, ofrecer el botón invita al duplicado — y un
+  // proveedor duplicado parte su historial de pagos y de documentos en dos.
+  const p = sinComentarios(PANTALLA);
+  assert.match(p, /!\s*\w*\.?ya_procesada|ya_procesada\s*\?/,
+    "el botón de crear no mira si la postulación ya se procesó: invitaría a " +
+    "crear el proveedor dos veces, y un duplicado parte en dos su historial");
+});
+
+test("la razón social llega llena, porque es lo único obligatorio", () => {
+  // `registrar` exige `legal_name` y nada más. La postulación trae `company`, así
+  // que el formulario puede venir con eso puesto en vez de hacer que alguien lo
+  // vuelva a teclear mirando la pantalla de al lado.
+  const servicio = sinComentarios(SERVICIO);
+  assert.match(servicio, /\["legal_name"\]\.filter/,
+    "cambió lo que el servicio exige: esta prueba mediría otra cosa");
+
+  const p = sinComentarios(PANTALLA);
+  assert.match(p, /legal_name/,
+    "el formulario no manda la razón social, que es lo único que el servicio " +
+    "exige");
+  assert.match(p, /\.company\b/,
+    "la razón social no se prellena con la empresa de la postulación: haría " +
+    "teclear a mano un dato que ya está en pantalla, y ahí es donde se cambia " +
+    "una letra sin querer");
+});
