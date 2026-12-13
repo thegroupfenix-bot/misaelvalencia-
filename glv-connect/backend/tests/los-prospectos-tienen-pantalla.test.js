@@ -125,9 +125,16 @@ test("la lista no finge tener el correo ni el teléfono", () => {
 
 test("el estado del aviso al agente se ve, y se puede reintentar", () => {
   const p = pantalla();
-  assert.match(p, /agent_notify_state/,
-    "la pantalla no muestra si el agente se enteró: se asignaría un prospecto " +
-    "sin saber si el aviso salió, que es justo cuando se pierde");
+  // SE EXIGE EL RENDERIZADO, no el nombre: `agent_notify_state` queda también
+  // en el mapa de tonos y en la condición del botón de reintentar, así que
+  // apagar la rama que lo pinta dejaba la prueba verde. Octava vez en esta
+  // sesión, y la octava la encontró un sabotaje.
+  assert.match(p, /\{\s*l\.agent_notify_state\s*\n/,
+    "la pantalla no PINTA el estado del aviso: se asignaría un prospecto sin " +
+    "saber si el agente se enteró, que es justo cuando se pierde");
+  // Y que la condición que decide pintarlo salga del dato, no de una constante.
+  assert.match(p, /\{l\.agent_notify_state\s*\n\s*\?\s*<Chip/,
+    "la decisión de mostrar el estado dejó de depender del estado");
   assert.match(p, /notify-agent/,
     "la pantalla no deja reintentar el aviso, y la ruta existe para eso");
 });
