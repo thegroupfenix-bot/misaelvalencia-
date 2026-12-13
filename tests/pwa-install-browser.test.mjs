@@ -126,5 +126,32 @@ await t('modo standalone oculta botones y guía; appinstalled también', async (
   assert.ok(!(await vis(p, '#mobInstallBtn')));
 });
 
+await t('registro-clientes.html: sin controles de instalación ni capas a pantalla completa', async () => {
+  const p = await open();
+  await p.goto(base + 'registro-clientes.html', { waitUntil: 'domcontentloaded' });
+  const r = await p.evaluate(() => {
+    const vw = innerWidth, vh = innerHeight;
+    const big = [...document.querySelectorAll('body *')].filter((e) => {
+      const c = getComputedStyle(e); if (c.position !== 'fixed' || c.display === 'none' || c.visibility === 'hidden') return false;
+      const b = e.getBoundingClientRect(); return b.width >= vw * 0.85 && b.height >= vh * 0.85;
+    }).map((e) => e.id || e.tagName);
+    const inline = [...document.querySelectorAll('[style]')].filter((e) => /position\s*:\s*fixed/.test(e.getAttribute('style')) && /inset\s*:\s*0/.test(e.getAttribute('style'))).length;
+    return { big, inline, install: !!document.querySelector('#pwa-install-nav-btn,#mobInstallBtn,#pwaGuide,#iosGuideBackdrop'), overflow: document.body.style.overflow };
+  });
+  assert.deepEqual(r.big, []); assert.equal(r.inline, 0); assert.equal(r.install, false); assert.equal(r.overflow, '');
+});
+await t('guía abierta no tapa WhatsApp: elementFromPoint lo devuelve', async () => {
+  const p = await open();
+  await p.click('#pwa-install-nav-btn');
+  assert.ok(await vis(p, '#pwaGuide'));
+  const ok = await p.evaluate(() => {
+    const a = document.querySelector('a.wa-btn'); if (!a) return false;
+    const b = a.getBoundingClientRect(); if (!b.width) return false;
+    const e = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+    return !!e && !!e.closest('a.wa-btn') && getComputedStyle(a).pointerEvents !== 'none';
+  });
+  assert.ok(ok);
+});
+
 await browser.close(); server.close();
 console.log(`OK ${results.length}/${results.length}`);
