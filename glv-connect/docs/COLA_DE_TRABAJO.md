@@ -7029,6 +7029,58 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-327 · El despacho no decía si tenía remisión, que es cuando se puede emitir
+
+Cuarta de las diez lecturas sin pantalla: `GET /remissions/despacho/:id`.
+Contesta si **ese** despacho tiene remisión y cuál está **viva**. Nadie la
+llamaba.
+
+### Por qué importa, y cómo se conecta con GOS-312
+
+GOS-312 arregló el acta de recibo para que diga contra qué comparó el faltante:
+sin remisión, lo recibido se compara contra el **plan**, y un faltante medido
+contra un plan **no se le puede cobrar al transportador** — nadie probó que se le
+haya entregado esa cantidad.
+
+Eso arregló **la lectura** del faltante. Pero el momento en que todavía se puede
+**evitar** es antes, en el despacho — el propio aviso del servicio lo dice:
+«emita la remisión antes de que salga el camión». Y la pantalla del despacho no
+mencionaba la remisión en ninguna parte.
+
+**El sistema avisaba cuando ya no tenía arreglo, y se callaba cuando todavía lo
+tenía.**
+
+### Tres decisiones
+
+1. **El chip va junto al estado**, que es lo que se mira al abrir el despacho. Un
+   aviso al pie se lee después de decidir.
+2. **Se distingue «anulada» de «nunca hubo».** Son dos situaciones distintas: una
+   pide emitir, la otra pide averiguar por qué se anuló antes de emitir otra. La
+   ruta devuelve la lista **y** la viva precisamente por eso — contar cuántas hay
+   diría que un despacho con su única remisión anulada tiene respaldo.
+3. **No bloquea el despacho.** Emitir la remisión puede depender de cosas que el
+   sistema no sabe, y bloquear por eso **detendría un camión cargado**. Hay una
+   prueba que exige que el avance de etapa **no** quede atado a esto.
+
+### Mis defectos: dos patrones, los dos ya conocidos
+
+1. **La trampa de subcadena.** Saboteé la ruta cambiando `viva:` por `_viva:` y la
+   prueba siguió verde, porque **`_viva:` contiene `viva:`**. Arreglado con
+   frontera de palabra.
+2. **El nombre que sobrevive en otro sitio.** Cambié la condición del aviso de «no
+   hay viva» a «no hay ninguna», y la prueba siguió verde porque `.viva` también
+   se lee para el chip. Y con esa condición, **un despacho con su única remisión
+   anulada no recibiría aviso** — justo el caso que la distinción existe para
+   cubrir. Ahora se exige la condición del aviso, no el nombre.
+
+Siete sabotajes, los siete rojos al final.
+
+### Y una corrección de método mía
+
+Dos veces en este ciclo creí que la puerta se había colgado. La segunda la medí
+con el reloj **del proceso** —`etime`— en vez de restar horas a ojo: llevaba dos
+minutos. Un vistazo al reloj de pared no dice cuánto lleva corriendo algo.
+
 ## GOS-326 · El precio se armaba contra el mínimo del tipo equivocado
 
 Tercera de las diez lecturas sin pantalla: `GET /:code/evaluar-margen`, que
