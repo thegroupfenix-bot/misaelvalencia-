@@ -42,8 +42,13 @@ const path = require("node:path");
 
 const FRONT = path.join(__dirname, "..", "..", "frontend");
 
+// ESLint es dependencia de desarrollo del BACKEND (donde corre esta prueba en
+// CI con `npm ci`), no del frontend: así un checkout limpio lo tiene sin un
+// segundo `npm ci`. Se ejecuta con la configuración del frontend y su `cwd`.
 function correrEslint() {
-  return spawnSync("npx", ["--no-install", "eslint", "src", "-f", "json"],
+  const bin = path.join(__dirname, "..", "node_modules", "eslint", "bin", "eslint.js");
+  return spawnSync(process.execPath,
+    [bin, "--config", path.join(FRONT, "eslint.config.mjs"), "src", "-f", "json"],
     { cwd: FRONT, encoding: "utf8", timeout: 240000 });
 }
 

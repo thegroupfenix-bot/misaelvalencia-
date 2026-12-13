@@ -1,3 +1,34 @@
+# Ejecución: ESLint reproducible para las comprobaciones de pantallas (instrucción sobre `671b735`)
+
+SHA base probado: `671b735` más el cambio de esta entrega (el commit que lo contiene lo sigue en la rama del PR). Node 24, Chromium del sistema, `playwright-core` instalado fuera del repositorio (`/tmp/pw`).
+
+## Defecto
+
+`glv-connect/backend/tests/pantalla-sin-identificador-inventado.test.js` ejecutaba `npx --no-install eslint` con `cwd` en `glv-connect/frontend`. ESLint no estaba declarado en ningún `package.json`, y el job *Backend tests* solo instala el backend (`npm ci` en `glv-connect/backend`). En un checkout limpio ESLint no existía y dos de las cuatro comprobaciones fallaban.
+
+## Cambio
+
+- `glv-connect/backend/package.json` y `package-lock.json`: `eslint@^9.39.5` como devDependency del backend (instalada con `npm install --save-dev --ignore-scripts`).
+- La prueba ahora ejecuta `node_modules/eslint/bin/eslint.js` del backend con `--config frontend/eslint.config.mjs`, con `cwd` en el frontend. La configuración (solo `no-undef`) no cambia. No se tocó `.github/workflows` (la app no puede modificarlo), y no hace falta: el `npm ci` existente del backend ya instala ESLint.
+- Se conservan las cuatro comprobaciones, incluida «el detector SÍ muerde: un identificador inventado se marca».
+
+## Comandos y resultados
+
+| Comando | Resultado |
+|---|---|
+| `node tests/pantalla-sin-identificador-inventado.test.js` (backend) | 4 pasan, 0 fallas |
+| `npm ci --ignore-scripts` (backend, desde cero) y repetición de la prueba | ESLint resuelto desde el lockfile, 4 pasan |
+| `npm run test:pwa` | 2 pasan, 0 fallas |
+| `VITE_API_URL= npx vite build --outDir /tmp/glv-dist` + `DIST=/tmp/glv-dist CHROME_PATH=/usr/bin/chromium node portal-browser.test.mjs` (datos simulados) | 7 escenarios PASS |
+
+## Pendientes y límites
+
+- No se ejecutó la suite completa del backend: `better-sqlite3` no compila con Node 24 en este entorno (`npm install` sin `--ignore-scripts` falla en node-gyp). El job de CI usa Node 20 y no se ve afectado. La confirmación definitiva es el job *Backend tests* en el SHA nuevo.
+- `npm run test:pwa-browser` completo no se ejecutó; solo la prueba del portal pedida.
+- Sin merge, sin despliegue.
+
+---
+
 # Ejecución: el primer acceso del portal deja de usar capas de pantalla completa (instrucción sobre `dfb2cb8`)
 
 SHA base probado: `dfb2cb8` más el cambio de esta entrega (el commit que lo contiene lo sigue en la rama del PR). Node 24, Chromium del sistema (`/usr/bin/chromium`), `playwright-core` instalado con `npm i --no-save --ignore-scripts playwright-core`, frontend compilado con `VITE_API_URL= npx vite build --outDir /tmp/glv-dist` sobre el árbol con el cambio.
