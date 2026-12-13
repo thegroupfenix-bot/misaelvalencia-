@@ -544,6 +544,35 @@ module.exports = function animalHealthSchema(db, safeAlter) {
   // lo segundo se arregla renovando el protocolo. Un solo estado para las dos
   // cosas mandaría a la persona a buscar el problema equivocado.
   safeAlter("ALTER TABLE health_requirement_routes ADD COLUMN valid_until TEXT");
+
+  // GOS-360 · REABRIR UNA RUTA NO PUEDE BORRAR POR QUÉ SE CERRÓ.
+  //
+  // Lo encontré haciendo de agente de lógica ilógica sobre lo que construí hoy,
+  // y lo medí antes de afirmarlo: confirmar una ruta ya retirada ejecuta
+  // `ON CONFLICT ... DO UPDATE SET withdrawn_at = NULL, withdrawn_by = NULL,
+  // withdraw_reason = NULL`. O sea que «brote de fiebre aftosa en la zona de
+  // origen» queda en NULO.
+  //
+  // El escenario, que no es rebuscado: una ruta se cierra por un brote; una
+  // venta queda bloqueada por eso (GOS-352); alguien con permiso de ganadería
+  // la reconfirma para destrabar la venta, y el motivo del cierre desaparece.
+  // Queda rastro de quién confirmó, pero no de QUÉ se borró, así que nadie
+  // puede saber después que esa ruta estuvo cerrada por sanidad.
+  //
+  // NO SE BLOQUEA LA REAPERTURA: una ruta se reabre de verdad cuando el brote
+  // termina, y bloquear dejaría el destino cerrado para siempre. Lo que se
+  // guarda es la HISTORIA, que es lo que permite auditar la decisión.
+  //
+  // Y se guarda en la FILA, no solo en una bitácora aparte: un dato que solo
+  // vive en un registro que nadie consulta es un dato que en la práctica no
+  // existe. Acá viaja con la ruta y sale en la lista.
+  //
+  // `withdrawn_at IS NULL` SIGUE SIGNIFICANDO «activa» —no se toca— para no
+  // cambiarle el sentido a las consultas que ya lo usan.
+  safeAlter("ALTER TABLE health_requirement_routes ADD COLUMN prev_withdrawn_at TEXT");
+  safeAlter("ALTER TABLE health_requirement_routes ADD COLUMN prev_withdraw_reason TEXT");
+  safeAlter("ALTER TABLE health_requirement_routes ADD COLUMN reopened_by INTEGER REFERENCES users(id)");
+  safeAlter("ALTER TABLE health_requirement_routes ADD COLUMN reopened_at TEXT");
   safeAlter("ALTER TABLE health_requirements ADD COLUMN created_by INTEGER REFERENCES users(id)");
   safeAlter("ALTER TABLE health_requirements ADD COLUMN created_at TEXT");
   safeAlter("ALTER TABLE health_requirements ADD COLUMN deactivated_by INTEGER REFERENCES users(id)");

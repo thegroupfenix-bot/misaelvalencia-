@@ -315,7 +315,8 @@ function admisibilidadDeRuta(origen, destino) {
   // empresas, y es la decisión de diseño que ya está escrita veinte líneas más
   // abajo: lo que exige Argelia no cambia según quién exporte.
   const filas = db.prepare(
-    `SELECT withdrawn_at, withdraw_reason, species_code, withdrawn_by, valid_until
+    `SELECT withdrawn_at, withdraw_reason, species_code, withdrawn_by, valid_until,
+            prev_withdraw_reason, prev_withdrawn_at, reopened_at
        FROM health_requirement_routes
       WHERE origin_country = ? AND destination_country = ?`).all(o, d);
 
@@ -338,8 +339,17 @@ function admisibilidadDeRuta(origen, destino) {
   const vencidas  = noRetiradas.filter(f =>  fecha.vencido(f.valid_until));
 
   if (vigentes.length) {
+    // GOS-360 · Si alguna de las vigentes fue REABIERTA tras un cierre, se dice.
+    // La ruta está habilitada —no se bloquea— pero quien cotiza merece saber que
+    // ese destino estuvo cerrado y por qué: es la diferencia entre una ruta que
+    // nunca tuvo problema y una que se reabrió después de un brote.
+    const reabierta = vigentes.find(f => f.prev_withdraw_reason);
     return { estado: "CONFIRMADA", vigentes: vigentes.length,
-             retiradas: retiradas.length, vencidas: vencidas.length };
+             retiradas: retiradas.length, vencidas: vencidas.length,
+             ...(reabierta ? {
+               reabierta_tras: reabierta.prev_withdraw_reason,
+               reabierta_el: reabierta.reopened_at ?? null,
+             } : {}) };
   }
 
   // VENCIDA antes que RETIRADA cuando hay de las dos: quien lo lea tiene que
@@ -495,6 +505,18 @@ function confirmarRuta(b = {}, userId = null) {
     validUntil = v;
   }
 
+  // GOS-360 · Si esta confirmación REABRE una ruta retirada, el motivo del
+  // cierre se CONSERVA en vez de borrarse.
+  //
+  // El DO UPDATE ponía `withdraw_reason` en nulo, así que «brote de fiebre
+  // aftosa» desaparecía: alguien que reconfirma para destrabar una venta
+  // bloqueada borraba la evidencia de por qué estaba bloqueada. No se impide
+  // reabrir —una ruta se reabre de verdad cuando el brote termina— pero la
+  // historia queda, y queda EN LA FILA para que salga en la lista sin que nadie
+  // tenga que ir a buscar una bitácora aparte.
+  //
+  // `COALESCE` y no asignación directa: una ruta que se reabre por segunda vez
+  // no puede perder el primer cierre si el segundo vino sin motivo.
   const info = db.prepare(`INSERT INTO health_requirement_routes
       (origin_country, destination_country, species_code, source,
        confirmed_by, confirmed_at, valid_until)
@@ -502,6 +524,16 @@ function confirmarRuta(b = {}, userId = null) {
     ON CONFLICT(origin_country, destination_country, species_code) DO UPDATE SET
       source = excluded.source, confirmed_by = excluded.confirmed_by,
       confirmed_at = excluded.confirmed_at, valid_until = excluded.valid_until,
+      prev_withdrawn_at = COALESCE(health_requirement_routes.withdrawn_at,
+                                   health_requirement_routes.prev_withdrawn_at),
+      prev_withdraw_reason = COALESCE(health_requirement_routes.withdraw_reason,
+                                      health_requirement_routes.prev_withdraw_reason),
+      reopened_by = CASE WHEN health_requirement_routes.withdrawn_at IS NOT NULL
+                         THEN excluded.confirmed_by
+                         ELSE health_requirement_routes.reopened_by END,
+      reopened_at = CASE WHEN health_requirement_routes.withdrawn_at IS NOT NULL
+                         THEN excluded.confirmed_at
+                         ELSE health_requirement_routes.reopened_at END,
       withdrawn_at = NULL, withdrawn_by = NULL, withdraw_reason = NULL`)
     .run(origen, destino, especie, fuente, userId, fecha.hoy(), validUntil);
 

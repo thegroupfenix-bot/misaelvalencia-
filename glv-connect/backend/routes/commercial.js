@@ -788,6 +788,20 @@ router.post("/quotes", crear40, (req, res) => {
     // ruta comprobada. Con la línea en la bitácora, el día que un embarque se
     // devuelva se puede saber cuál de las dos cosas pasó.
     let aviso = null;
+    // GOS-360 · La ruta está habilitada pero fue REABIERTA tras un cierre. No
+    // bloquea —alguien con autoridad la reabrió— pero quien cotiza tiene que
+    // saber que ese destino estuvo cerrado y por qué. La diferencia entre un
+    // destino sin historia y uno que se reabrió tras un brote es exactamente lo
+    // que alguien querría esconder reconfirmando la ruta, así que se dice.
+    if (adm.estado === "CONFIRMADA" && adm.reabierta_tras) {
+      aviso = `La ruta ${String(origin_country).toUpperCase()} → ` +
+        `${String(destination_country).toUpperCase()} está habilitada, pero ` +
+        `estuvo RETIRADA y se reabrió` +
+        (adm.reabierta_el ? ` el ${String(adm.reabierta_el).slice(0, 10)}` : "") +
+        `. Motivo del cierre anterior: ${adm.reabierta_tras}.`;
+      quoteAudit(quote.id, "RUTA_REABIERTA", req.user.username, req.user.role,
+        null, { origin_country, destination_country }, "AVISO", aviso);
+    }
     if (adm.estado === "SIN_DATO") {
       aviso = `Nadie ha confirmado todavía la ruta ` +
         `${String(origin_country).toUpperCase()} → ` +

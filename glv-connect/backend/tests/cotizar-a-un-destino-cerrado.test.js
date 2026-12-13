@@ -434,3 +434,100 @@ test("con el código correcto las dos mitades quedan DE ACUERDO", async () => {
       "dos mitades estarían mirando cosas distintas");
   } finally { server.close(); }
 });
+
+// ─── GOS-360 · REABRIR UNA RUTA NO PUEDE BORRAR POR QUÉ SE CERRÓ ────────────
+//
+// Lo encontré haciendo de agente de lógica ilógica sobre lo que construí hoy:
+// ¿cómo destrabaría una venta alguien que no quiere que se note?
+//
+// Reconfirmando la ruta. El `ON CONFLICT ... DO UPDATE` ponía `withdraw_reason`
+// en NULO, así que «brote de fiebre aftosa en la zona de origen» desaparecía.
+// Quedaba rastro de quién confirmó, pero no de QUÉ se borró.
+//
+// NO se bloquea la reapertura: una ruta se reabre de verdad cuando el brote
+// termina, y bloquear dejaría el destino cerrado para siempre. Lo que se guarda
+// es la HISTORIA, y se guarda EN LA FILA: un dato que solo vive en una bitácora
+// que nadie consulta es un dato que en la práctica no existe.
+
+test("reabrir una ruta CONSERVA el motivo por el que se cerró", () => {
+  const u = H.seed("gos360_vet", "VETERINARIO");
+  H.db.prepare(`INSERT INTO health_requirements
+      (origin_country, destination_country, species_code, requirement_kind, name,
+       mandatory, active, created_by)
+     VALUES ('CO','YE','BOV_NOVILLO','CERTIFICADO','Certificado',1,1,?)`).run(u.id);
+
+  assert.equal(hreq.confirmarRuta({ origin_country: "CO", destination_country: "YE",
+    species_code: "BOV_NOVILLO", source: "protocolo bilateral 2026" }, u.id).ok, true);
+
+  assert.equal(hreq.retirarRuta({ origin_country: "CO", destination_country: "YE",
+    species_code: "BOV_NOVILLO",
+    reason: "brote de fiebre aftosa en la zona de origen" }, u.id).ok, true);
+
+  // Y ahora la reapertura, con una «fuente» que no explica nada: el servidor
+  // solo le exige diez caracteres, así que esto entra.
+  assert.equal(hreq.confirmarRuta({ origin_country: "CO", destination_country: "YE",
+    species_code: "BOV_NOVILLO", source: "yo digo que ya pasó" }, u.id).ok, true,
+    "reabrir NO se bloquea: una ruta se reabre de verdad cuando el brote termina");
+
+  const r = H.db.prepare(
+    `SELECT withdrawn_at, withdraw_reason, prev_withdraw_reason, prev_withdrawn_at,
+            reopened_at, reopened_by
+       FROM health_requirement_routes
+      WHERE origin_country='CO' AND destination_country='YE'`).get();
+
+  assert.equal(r.withdrawn_at, null, "la ruta queda activa, como debe");
+  assert.match(String(r.prev_withdraw_reason), /fiebre aftosa/,
+    "PERO el motivo del cierre tiene que sobrevivir: es lo que alguien querría " +
+    "borrar al reconfirmar para destrabar una venta");
+  assert.ok(r.prev_withdrawn_at, "con la fecha del cierre");
+  assert.ok(r.reopened_at, "y la fecha de la reapertura");
+  assert.equal(r.reopened_by, u.id, "y quién la reabrió");
+});
+
+test("la cotización AVISA que la ruta fue reabierta, y lo deja en la bitácora", async () => {
+  const { server, base } = await H.start(H.makeApp());
+  const pedir = H.client(base);
+  try {
+    const vet = H.seed("gos360_vet2", "VETERINARIO");
+    const com = H.seed("gos360_com", "COMMERCIAL_DIRECTOR");
+    H.db.prepare(`INSERT INTO health_requirements
+        (origin_country, destination_country, species_code, requirement_kind, name,
+         mandatory, active, created_by)
+       VALUES ('CO','TN','BOV_NOVILLO','CERTIFICADO','Certificado',1,1,?)`).run(vet.id);
+
+    hreq.confirmarRuta({ origin_country: "CO", destination_country: "TN",
+      species_code: "BOV_NOVILLO", source: "protocolo bilateral 2026" }, vet.id);
+    hreq.retirarRuta({ origin_country: "CO", destination_country: "TN",
+      species_code: "BOV_NOVILLO", reason: "suspensión sanitaria del destino" }, vet.id);
+    hreq.confirmarRuta({ origin_country: "CO", destination_country: "TN",
+      species_code: "BOV_NOVILLO", source: "se levantó la suspensión" }, vet.id);
+
+    const r = await pedir("POST", "/commercial/quotes", {
+      token: com.token,
+      body: { ...COT, origin_country: "CO", destination_country: "TN" } });
+
+    assert.equal(r.status, 201,
+      `la ruta está habilitada, así que la cotización SE EMITE. ${JSON.stringify(r.body)}`);
+    assert.match(String(r.body.aviso_ruta), /RETIRADA y se reabri/,
+      "pero quien cotiza tiene que saber que ese destino estuvo cerrado");
+    assert.match(String(r.body.aviso_ruta), /suspensión sanitaria/,
+      "con el motivo del cierre anterior, que es el dato que importa");
+
+    const linea = H.db.prepare(
+      `SELECT result, detail FROM commercial_quote_audit
+        WHERE quote_id = ? AND action = 'RUTA_REABIERTA'`).get(r.body.id);
+    assert.ok(linea,
+      "y queda en la bitácora de la cotización: un aviso que solo se pinta se " +
+      "pierde con el refresco");
+  } finally { server.close(); }
+});
+
+test("una ruta sin historia NO avisa nada", () => {
+  // El contrapeso: si avisara siempre, el aviso dejaría de leerse y entonces el
+  // de la ruta reabierta tampoco se leería.
+  ruta("CO", "MR", "BOV_NOVILLO");
+  const a = hreq.admisibilidadDeRuta("CO", "MR");
+  assert.equal(a.estado, "CONFIRMADA");
+  assert.equal(a.reabierta_tras ?? null, null,
+    "una ruta que nunca se cerró no tiene nada que avisar");
+});
