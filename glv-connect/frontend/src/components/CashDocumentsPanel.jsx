@@ -53,6 +53,138 @@ const plata = (v, moneda = "COP") => {
   } catch { return `${v} ${moneda}`; }
 };
 
+// ─── GOS-316 · CREAR UN TOPE DE GASTO ───────────────────────────────────────
+//
+// EL HUECO
+//
+// Medido: las seis reglas que hay son todas del COMODÍN `*` —dos por empresa,
+// COP 200.000 y USD 50, que son los valores que el dueño contestó—. No se podía
+// crear ninguna POR CATEGORÍA, que es justamente para lo que sirven: un tope
+// distinto para combustible que para papelería.
+//
+// Y lo que lo vuelve absurdo: la pantalla ya muestra la RECOMENDACIÓN del
+// sistema —fondo por área, gasto individual, punto de reposición, cada cifra con
+// su razón— y no había dónde aceptarla. Lo único que se podía hacer con ella era
+// leerla y copiar los números a mano a una pantalla que no existía.
+//
+// LAS TRES PALANCAS, LAS TRES
+//
+// GOS-92 encontró que de las cuatro columnas de la regla solo el tope se
+// consultaba: quien configuraba que un gasto exige soporte creía que quedaba
+// exigido y no quedaba. Eso se cerró, pero sin poder CREARLAS el arreglo no
+// servía de nada. Así que este formulario manda las tres.
+//
+// EL CERO TIENE QUE PODER ESCRIBIRSE
+//
+// «Siempre exige autorización» se escribe con un cero. El atajo natural en
+// JavaScript —`valor || undefined`— convierte el cero en vacío, y entonces la
+// regla más estricta queda INEXPRESABLE: justo la categoría más delicada sería
+// la que no se puede configurar. Por eso se compara contra la cadena vacía y no
+// se usa `||`.
+function CrearReglaDeGasto({ recomendacion, onCreada }) {
+  const [f, setF] = useState({ expense_category: "", currency: "COP",
+                               max_amount: "", requires_auth_above: "",
+                               requires_attachment: true, note: "" });
+  const [error, setError] = useState(null);
+  const [obrando, setObrando] = useState(false);
+
+  const set = (k) => (e) => setF(v => ({ ...v, [k]: e.target.value }));
+
+  // Vacío es vacío y cero es cero. `trim() === ""` distingue las dos cosas;
+  // `|| undefined` las confunde.
+  const cifra = (v) => String(v).trim() === "" ? undefined : String(v).trim();
+
+  async function crear() {
+    setObrando(true); setError(null);
+    try {
+      const r = await apiFetch("/cash-documents/expense-rules", {
+        method: "POST", body: {
+          expense_category: f.expense_category.trim(),
+          currency: f.currency,
+          max_amount: cifra(f.max_amount),
+          requires_auth_above: cifra(f.requires_auth_above),
+          requires_attachment: f.requires_attachment ? 1 : 0,
+          note: f.note.trim() || undefined } });
+      if (r?.ok === false) { setError(r.detail || r.error); return; }
+      onCreada?.();
+    } catch (e) { setError(e.message); }
+    finally { setObrando(false); }
+  }
+
+  // Partir de la recomendación en vez de copiarla a mano. La cifra que se trae
+  // es la del gasto individual, que es la que corresponde a un tope de gasto;
+  // el fondo por área y la reposición son otra cosa y no se mezclan acá.
+  const sugerido = recomendacion?.gasto_individual?.maximo_pesos ?? null;
+
+  return (
+    <div style={{ marginTop: 12, paddingTop: 12,
+                  borderTop: "1px solid var(--line)", display: "grid", gap: 10 }}>
+      <strong style={{ fontSize: 13.5 }}>Crear un tope de gasto</strong>
+
+      {sugerido != null && (
+        <div style={{ fontSize: 12.5 }}>
+          <span style={{ color: "var(--muted)" }}>
+            El sistema recomienda {plata(sugerido)} por gasto individual.{" "}
+          </span>
+          <Btn onClick={() => setF(v => ({ ...v, max_amount: String(sugerido) }))}>
+            Usar lo recomendado
+          </Btn>
+        </div>
+      )}
+
+      <div style={{ display: "grid", gap: 10,
+                    gridTemplateColumns: "repeat(auto-fit, minmax(175px, 1fr))" }}>
+        <Field label="Categoría *"
+               hint="COMBUSTIBLE, PAPELERIA… Una regla sin categoría es el comodín, que ya existe.">
+          <input style={inp} value={f.expense_category} disabled={obrando}
+                 onChange={set("expense_category")} />
+        </Field>
+        <Field label="Moneda *">
+          <select style={inp} value={f.currency} disabled={obrando}
+                  onChange={set("currency")}>
+            <option value="COP">COP</option>
+            <option value="USD">USD</option>
+            <option value="BRL">BRL</option>
+          </select>
+        </Field>
+        <Field label="Tope del gasto" hint="Sin separador de miles.">
+          <input style={inp} value={f.max_amount} disabled={obrando}
+                 onChange={set("max_amount")} />
+        </Field>
+        <Field label="Exige autorización desde"
+               hint="Un CERO quiere decir «siempre». Vacío quiere decir «no se exige por monto».">
+          <input style={inp} value={f.requires_auth_above} disabled={obrando}
+                 onChange={set("requires_auth_above")} />
+        </Field>
+      </div>
+
+      <label style={{ display: "flex", gap: 8, alignItems: "flex-start",
+                      fontSize: 12.5, cursor: "pointer" }}>
+        <input type="checkbox" checked={f.requires_attachment} disabled={obrando}
+               onChange={e => setF(v => ({ ...v, requires_attachment: e.target.checked }))}
+               style={{ marginTop: 2 }} />
+        <span>
+          Exige <strong>soporte</strong> para poder pagarse.
+          <span style={{ display: "block", color: "var(--muted)", fontSize: 11.5 }}>
+            Sin el soporte cargado, el pago se bloquea.
+          </span>
+        </span>
+      </label>
+
+      <Field label="Nota" hint="Por qué este tope. Un número sin razón solo se obedece o se ignora.">
+        <input style={inp} value={f.note} disabled={obrando} onChange={set("note")} />
+      </Field>
+
+      {error && <Card tone="danger" compact>{error}</Card>}
+
+      <div style={{ display: "flex", gap: 8 }}>
+        <Btn variant="primary" disabled={obrando || !f.expense_category.trim()}
+             onClick={crear}>Crear tope</Btn>
+      </div>
+    </div>
+  );
+}
+
 // ─── GOS-315 · ABRIR UN FONDO DE CAJA MENOR ─────────────────────────────────
 //
 // EL HUECO QUE ESTO CIERRA
@@ -808,6 +940,7 @@ export function CashDocumentsPanel() {
   const deudasD = useDatos("/cash-documents/owed");
   const uvtD = useDatos("/cash-documents/uvt");
   const [verRecomendacion, setVerRecomendacion] = useState(false);
+  const [creandoRegla, setCreandoRegla] = useState(false);
 
   const [cargando, setCargando] = useState(false);
   const [abierto, setAbierto] = useState(null);
@@ -920,20 +1053,53 @@ export function CashDocumentsPanel() {
                 : `${reglasD.datos.reglas.length} tope(s) registrado(s).`}
             </p>
           </div>
-          <Btn onClick={() => setVerRecomendacion(v => !v)}>
-            {verRecomendacion ? "Ocultar" : "Ver la recomendación"}
-          </Btn>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <Btn onClick={() => setVerRecomendacion(v => !v)}>
+              {verRecomendacion ? "Ocultar" : "Ver la recomendación"}
+            </Btn>
+            {/* GOS-316 · Crear la regla. El sistema RECOMENDABA topes y no
+                había dónde aceptarlos: lo único que se podía hacer con la
+                recomendación era leerla, y copiar cifras a mano es donde se
+                pierde un cero. */}
+            <Btn variant="primary" onClick={() => setCreandoRegla(v => !v)}>
+              {creandoRegla ? "Cancelar" : "Crear un tope"}
+            </Btn>
+          </div>
         </div>
+
+        {creandoRegla && (
+          <CrearReglaDeGasto
+            recomendacion={reglasD.datos?.recomendacion ?? null}
+            onCreada={() => { setCreandoRegla(false); reglasD.recargar(); }} />
+        )}
 
         {(reglasD.datos?.reglas ?? []).length > 0 && (
           <div style={{ marginTop: 12 }}>
-            <Table head={["Categoría", "Tope", "De dónde viene", "Nota"]}>
+            {/* GOS-316 · Las OTRAS DOS palancas, que la tabla no mostraba. Quien
+                    mira los topes tiene que poder ver si la categoría exige
+                    soporte y desde cuánto pide autorización: son las que
+                    GOS-92 conectó, y una palanca que no se ve es una que
+                    nadie sabe si está puesta. */}
+            <Table head={["Categoría", "Tope", "Autoriza desde", "Soporte",
+                          "De dónde viene", "Nota"]}>
               {reglasD.datos.reglas.map(r => (
                 <tr key={r.id}>
                   <td style={{ padding: "8px 13px" }}>{r.expense_category}</td>
                   <td style={{ padding: "8px 13px" }}>
                     {plata(r.max_amount, r.currency)}
                     {r.max_uvt ? ` (${r.max_uvt} UVT)` : ""}
+                  </td>
+                  {/* El CERO se escribe «siempre», no se confunde con vacío:
+                      son dos reglas distintas y `||` las haría una sola. */}
+                  <td style={{ padding: "8px 13px" }}>
+                    {r.requires_auth_above === 0 ? "siempre"
+                      : r.requires_auth_above == null ? "—"
+                      : plata(r.requires_auth_above, r.currency)}
+                  </td>
+                  <td style={{ padding: "8px 13px" }}>
+                    {r.requires_attachment
+                      ? <Chip tone="info">exige</Chip>
+                      : <span style={{ opacity: .7 }}>no</span>}
                   </td>
                   <td style={{ padding: "8px 13px" }}>
                     {/* De dónde viene la regla se MUESTRA. Una que yo sugerí no
