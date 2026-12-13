@@ -3347,6 +3347,16 @@ safeAlter("ALTER TABLE user_modules     ADD COLUMN reason TEXT");
     ["AUDITORIA_CONSULTA","Consulta de auditoría","Ver el registro de auditoría del sistema","CUMPLIMIENTO"],
     ["MEDIA_GESTION","Gestión de contenido","Administrar activos digitales","MEDIA"],
     ["ADMIN_USUARIOS","Administración de usuarios","Crear funcionarios y asignarles cargo","ADMIN"],
+    // GOS-349 · Respuesta del dueño: «o mejor créame un usuario de seguridad que
+    // tenga la facultad de agregar y eliminar usuarios, para asignar a una
+    // persona que solo active y desactive SIN QUITARLE PODERES AL SUPERUSUARIO;
+    // puede ser de recursos humanos o del área de seguridad.»
+    //
+    // Es una FUNCIÓN y no un rol nuevo justamente por esa frase: una función se
+    // concede a una persona y no le quita nada a nadie. Un rol habría que
+    // insertarlo en la escala de niveles, y eso reparte poder en sitios que él
+    // no pidió tocar.
+    ["SEGURIDAD_DE_ACCESOS","Seguridad de accesos","Dar de alta a una persona y activarla o desactivarla, sin administrar el resto del sistema","CUMPLIMIENTO"],
     ["ADMIN_ACCESOS","Administración de accesos","Definir cargos, funciones y permisos","ADMIN"],
   ].forEach(r => insFn.run(...r)))();
 
@@ -3388,6 +3398,12 @@ safeAlter("ALTER TABLE user_modules     ADD COLUMN reason TEXT");
     AUDITORIA_CONSULTA:      [["audit","VER"],["audit","EXPORTAR"]],
     MEDIA_GESTION:           [["media-center","VER"],["media-center","CREAR"],["media-center","EDITAR"],["media-center","ANULAR"],["media-center","EXPORTAR"]],
     ADMIN_USUARIOS:          [["admin-users","VER"],["admin-users","CREAR"],["admin-users","EDITAR"],["usuarios","VER"]],
+    // SIN `EDITAR`, y es la mitad del diseño: editar un usuario permite
+    // cambiarle el ROL, así que quien solo debe activar y desactivar podría
+    // ascenderse a sí mismo o ascender a otro. Ésa es la diferencia entre
+    // «seguridad de accesos» y «administración de usuarios», y es lo que hace
+    // que las dos funciones existan por separado en vez de una sola más cómoda.
+    SEGURIDAD_DE_ACCESOS:    [["admin-users","VER"],["admin-users","CREAR"],["admin-users","ANULAR"],["usuarios","VER"]],
     ADMIN_ACCESOS:           [["admin-access","VER"],["admin-access","CREAR"],["admin-access","EDITAR"],["admin-access","APROBAR"]],
   };
   // ─── GOS-48 · Qué recibe cada función de los verbos nuevos ───────────────

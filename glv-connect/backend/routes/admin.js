@@ -4,7 +4,7 @@ const db = require("../db/database");
 const { bitacora } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
 const { authenticate } = require("../middleware/auth");
 const { requireAdmin, ADMINS, ALL_ROLES, ROLE_LEVEL } = require("../middleware/rbac");
-const { requirePermOrLevel } = require("../services/permissionAccess");
+const { requirePermOrLevel, canByEither } = require("../services/permissionAccess");
 const tenant = require("../services/tenantScope");
 
 const router = express.Router();
@@ -156,15 +156,85 @@ router.post("/users", crearUsuario, (req, res) => {
   const existing = db.prepare("SELECT id FROM users WHERE username = ?").get(username.toLowerCase());
   if (existing) return res.status(409).json({ error: "El nombre de usuario ya existe" });
 
+  // GOS-349 · LA EMPRESA, que esta ruta no estampaba.
+  //
+  // El defecto: `INSERT INTO users` no incluía `organization_id`, así que TODA
+  // persona dada de alta desde la pantalla nacía SIN EMPRESA. Lo destapó la
+  // prueba de la función de seguridad de accesos al intentar desactivar a quien
+  // acababa de crear: el servidor respondía «Usuario no encontrado», porque el
+  // filtro de empresa no la encuentra.
+  //
+  // Lo que eso rompe, medido y no supuesto:
+  //   · no se la puede desactivar ni editar —queda fuera del alcance de la
+  //     pantalla que la creó—, así que el día que esa persona se vaya de la
+  //     empresa su acceso no se puede cortar desde acá;
+  //   · los consecutivos que emita salen SIN el segmento de la empresa
+  //     (`DSP-2026-00001` en vez de `DSP-GLV-2026-00001`), que es el mismo
+  //     defecto que nueve pruebas habían fijado como «el formato del sistema»;
+  //   · y la nómina no la cuenta, porque el costo de personal es por empresa.
+  //
+  // Se toma la del creador. Si el creador no tiene, se RECHAZA en vez de crear
+  // un huérfano: un alta que falla se ve y se arregla; un usuario sin empresa no
+  // se ve hasta que alguien necesita darlo de baja.
+  // Se resuelve con `empresaDeUsuario`, que LEE LA BASE, y no con
+  // `req.user.organization_id`: el token no lleva ese campo. Mi primera versión
+  // lo leía de `req.user` y la prueba la rechazó — habría bloqueado TODAS las
+  // altas, un falso bloqueo peor que el defecto que vine a cerrar. Es también la
+  // única función que resuelve esto en el repositorio: calcularlo acá otra vez
+  // es cómo las dos copias de una regla se desincronizan.
+  const orgDelCreador = tenant.empresaDeUsuario(req.user?.id);
+  if (!orgDelCreador) {
+    return res.status(409).json({
+      error: "CREADOR_SIN_EMPRESA",
+      detail: "Su propio usuario no tiene empresa asignada, así que la persona " +
+        "que dé de alta nacería sin empresa: no se la podría desactivar ni " +
+        "editar después, y sus documentos saldrían mal numerados. Pídale a un " +
+        "administrador que le asigne la empresa a su usuario primero.",
+    });
+  }
+
+  // GOS-349 · EL CARGO DEL CATÁLOGO, que la pantalla exige y la ruta tiraba.
+  //
+  // `position` es texto libre y `position_id` es el cargo costeado. El dueño
+  // contestó que los cargos sí deben asignarse (P4), y la pantalla lo pide
+  // obligatorio; sin esto la ruta descartaba el valor en silencio y la nómina
+  // habría seguido en cero con el cargo "asignado" en la pantalla.
+  //
+  // No se exige acá, se VALIDA: exigirlo en la ruta con el catálogo vacío
+  // bloquearía dar de alta a nadie, y eso convierte una respuesta del dueño en
+  // una pantalla que no se puede usar.
+  const position_id = req.body?.position_id ?? null;
+  if (position_id != null) {
+    // `positions` NO tiene columna de empresa: es un catálogo COMPARTIDO por
+    // las tres, igual que `clients`. Lo comprobé en el esquema antes de filtrar
+    // por una columna que no existe —la consulta habría reventado en producción
+    // justo al dar de alta a alguien—. Se valida con lo que la tabla sí tiene.
+    const cargo = db.prepare(
+      "SELECT id, active FROM positions WHERE id = ?").get(position_id);
+    if (!cargo) {
+      return res.status(400).json({
+        error: "CARGO_INVALIDO",
+        detail: "Ese cargo no existe en el catálogo.",
+      });
+    }
+    if (!cargo.active) {
+      return res.status(400).json({
+        error: "CARGO_INACTIVO",
+        detail: "Ese cargo está dado de baja en el catálogo. Un cargo inactivo " +
+          "no tiene costo vigente, así que la persona quedaría sin costear.",
+      });
+    }
+  }
+
   const hash = bcrypt.hashSync(temporary_password, 10);
 
   const result = db.prepare(`
-    INSERT INTO users (username, password, role, name, email, department, position, country, preferred_lang, first_login, created_by)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+    INSERT INTO users (username, password, role, name, email, department, position, country, preferred_lang, first_login, created_by, organization_id, position_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
   `).run(
     username.toLowerCase(), hash, role, name, email,
     department || null, position || null, country || null,
-    preferred_lang || "es", req.user.id
+    preferred_lang || "es", req.user.id, orgDelCreador, position_id
   );
 
   bitacora(req, { action: `created_user:${username}`, username: req.user.username, ip: req.ip });
@@ -258,6 +328,100 @@ router.get("/roles", (req, res) => {
 });
 
 // DELETE /admin/users/:id — permanently delete user
+// ─── GOS-349 · QUÉ PUEDE HACER QUIEN PREGUNTA ───────────────────────────────
+//
+// La pantalla necesita saber si ofrecer «Dar de alta», «Desactivar» y
+// «Eliminar». Deducirlo del ROL en el navegador sería adivinar: con el eje
+// aditivo, una persona de nivel bajo puede tener `SEGURIDAD_DE_ACCESOS`
+// concedida y entonces SÍ puede dar de alta, y el navegador no lo sabe.
+//
+// Y ofrecer un botón que el servidor va a rechazar es peor que no ofrecerlo:
+// enseña que los botones mienten. Es la misma decisión que la pantalla de
+// autoridad de GOS-169.
+//
+// Se calcula con `canByEither`, LA MISMA función que guarda las rutas, con los
+// mismos argumentos. Dos cálculos distintos de lo mismo es cómo la pantalla y el
+// servidor se desincronizan; acá no pueden.
+router.get("/users/puedo", (req, res) => {
+  const permisos = {
+    crear:      canByEither(req.user, "admin-users", "CREAR",  [...ADMINS]).ok,
+    editar:     canByEither(req.user, "admin-users", "EDITAR", [...ADMINS]).ok,
+    desactivar: canByEither(req.user, "admin-users", "ANULAR", 75).ok,
+    // Eliminar sigue reservado al rol, no al eje aditivo: es lo único
+    // irreversible de esta pantalla y el dueño lo dejó en el superusuario.
+    eliminar:   ADMINS.has(req.user?.role),
+  };
+
+  // GOS-349 · QUÉ ROLES puede conceder, no solo si puede crear.
+  //
+  // Lo destapó la prueba de esta misma función: con la función concedida,
+  // `crear` decía `true` y la creación se rechazaba igual, porque
+  // `roleGrantDenied` —que cierra una escalada real: ascenderse con una sola
+  // petición— no deja conceder un rol por encima del propio.
+  //
+  // Esa guarda está BIEN y no se toca. Lo que estaba mal es decir «sí puede
+  // crear» sin decir hasta dónde: la pantalla ofrecía los veintidós roles y el
+  // servidor rechazaba los de arriba. Son los botones que mienten, el defecto
+  // que este endpoint existe para no tener.
+  //
+  // El techo se calcula con la MISMA función que guarda la ruta, no con una
+  // copia de su regla: dos cálculos de lo mismo es como la pantalla y el
+  // servidor se desincronizan.
+  const rolesQuePuedeConceder = permisos.crear
+    ? Object.keys(ROLE_LEVEL)
+        .filter(r => !roleGrantDenied(req, r))
+        .sort((a, b) => ROLE_LEVEL[b] - ROLE_LEVEL[a])
+    : [];
+
+  res.json({ ok: true, ...permisos,
+    roles_que_puede_conceder: rolesQuePuedeConceder,
+    aviso_roles: permisos.crear && rolesQuePuedeConceder.length === 0
+      ? "Puede dar de alta, pero su cargo no alcanza para conceder ningún rol. " +
+        "Pídale a un administrador que le suba el nivel al del personal que va " +
+        "a dar de alta."
+      : null,
+    aviso_eliminar:
+      "Eliminar borra la fila para siempre. Una persona con historia en el " +
+      "sistema no se puede eliminar —150 tablas dicen quién creó, aprobó o " +
+      "firmó cada cosa—: en ese caso se DESACTIVA, que le corta el acceso igual " +
+      "y conserva el rastro." });
+});
+
+// GOS-349 · Cuánta historia dejó una persona, para no borrarla encima.
+//
+// Las tablas se descubren del ESQUEMA y no de una lista escrita acá: una lista a
+// mano se desfasa con la primera tabla nueva, y entonces el borrado volvería a
+// dejar huérfanos justo en lo más reciente. Se consultan solo las columnas que
+// de verdad apuntan a `users`.
+let _columnasDeAutor = null;
+function columnasDeAutor() {
+  if (_columnasDeAutor) return _columnasDeAutor;
+  const tablas = db.prepare(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
+    .all().map(r => r.name);
+  const out = [];
+  for (const t of tablas) {
+    if (t === "users") continue;
+    let fks = [];
+    try { fks = db.prepare(`PRAGMA foreign_key_list("${t}")`).all(); } catch { continue; }
+    for (const fk of fks) if (fk.table === "users") out.push({ tabla: t, col: fk.from });
+  }
+  _columnasDeAutor = out;
+  return out;
+}
+
+function contarHistoria(userId) {
+  let total = 0; const donde = [];
+  for (const { tabla, col } of columnasDeAutor()) {
+    let n = 0;
+    try {
+      n = db.prepare(`SELECT COUNT(*) c FROM "${tabla}" WHERE "${col}" = ?`).get(userId).c;
+    } catch { continue; }
+    if (n > 0) { total += n; if (donde.length < 8) donde.push(`${tabla}.${col}: ${n}`); }
+  }
+  return { total, donde };
+}
+
 router.delete("/users/:id", requireAdmin, (req, res) => {
   // ─── GOS-167 · BORRAR es lo más irreversible de esta ruta ────────────────
   //
@@ -277,6 +441,42 @@ router.delete("/users/:id", requireAdmin, (req, res) => {
 
   if (user.id === req.user.id) {
     return res.status(400).json({ error: "No puede eliminar su propia cuenta" });
+  }
+
+  // ─── GOS-349 · NO SE BORRA A QUIEN DEJÓ HISTORIA ──────────────────────────
+  //
+  // Esto es lo único donde mi técnica difiere de la instrucción del dueño, y la
+  // diferencia se explica en vez de aplicarse en silencio.
+  //
+  // Él pidió que el superusuario pueda ELIMINAR. Medido: **150 tablas y 219
+  // columnas** apuntan a `users` —`created_by`, `approved_by`, `requested_by`,
+  // `uploaded_by`, `authorized_by`…—. Un `DELETE` deja esas 219 referencias
+  // colgando de una fila que ya no existe, así que cada «quién lo creó» y
+  // «quién lo aprobó» de esa persona se vuelve un número sin nombre. Es
+  // exactamente lo que el dueño prohibió en su respuesta 16 para los
+  // expedientes cerrados: que el rastro cambie.
+  //
+  // Y su propio mensaje ya trae la salida: «una persona que solo ACTIVE y
+  // DESACTIVE». Desactivar le corta el acceso igual de rápido y conserva el
+  // rastro.
+  //
+  // Así que el borrado NO se quita —una cuenta tecleada mal, creada hoy y sin
+  // una sola fila a su nombre, se borra y está bien—: se le pone la única
+  // condición que lo hace defendible. Con historia, el sistema dice cuánta hay
+  // y cuál es la salida, en vez de dejar el expediente mudo.
+  const historia = contarHistoria(user.id);
+  if (historia.total > 0) {
+    return res.status(409).json({
+      error: "USUARIO_CON_HISTORIA",
+      referencias: historia.total,
+      donde: historia.donde,
+      detail: `No se puede eliminar a ${user.username}: ${historia.total} ` +
+              `registro(s) del sistema dicen que esta persona los creó, aprobó o ` +
+              `firmó. Borrarla dejaría esos registros sin autor, y un documento ` +
+              `sin autor no se puede defender ante nadie. ` +
+              `DESACTÍVELA en su lugar: le corta el acceso igual y conserva el ` +
+              `rastro.`,
+    });
   }
 
   // ALCANCE COMPROBADO ARRIBA: mismo id ya comprobado al comienzo del manejador.

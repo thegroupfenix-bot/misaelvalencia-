@@ -2638,23 +2638,170 @@ function AuditLog() {
 }
 
 // ─── Users Panel ──────────────────────────────────────────────────────────────
+// ─── GOS-349 · La pantalla de usuarios, que era la ÚNICA sin un solo control ──
+//
+// Medido en navegador (GOS-347): de las 29 vistas del menú, 28 ofrecían al menos
+// un botón o un campo. Ésta no ofrecía NINGUNO: listaba y nada más.
+//
+// El dueño contestó qué debe hacer: «debe listar y también eliminar y dar de
+// alta; a esa pantalla solo tiene acceso el superadministrador con esas
+// funciones, el resto solo puede ver pero no hacer nada. O mejor, créame un
+// usuario de seguridad que tenga la facultad de agregar y eliminar usuarios,
+// para asignar a una persona que solo active y desactive sin quitarle poderes al
+// superusuario; puede ser de recursos humanos o del área de seguridad».
+//
+// QUÉ PUEDE CADA QUIEN LO DICE EL SERVIDOR, NO ESTA PANTALLA
+//
+// Los tres controles se muestran según `GET /admin/users/puedo`, que lo calcula
+// con `canByEither` —la MISMA función que guarda las rutas—. Deducirlo del rol
+// acá sería adivinar: con el eje aditivo, alguien de nivel bajo con
+// `SEGURIDAD_DE_ACCESOS` concedida sí puede dar de alta, y el navegador no lo
+// sabe. Y ofrecer un botón que el servidor va a rechazar es peor que no
+// ofrecerlo: enseña que los botones mienten.
+//
+// EL CARGO ES OBLIGATORIO, y no es un capricho de formulario
+//
+// Hoy ninguna persona tiene cargo del catálogo asignado, y por eso el costo de
+// nómina sale en CERO y el sistema lo marca como «piso, no nómina». Sin cargo,
+// una persona nueva nace con el mismo problema. Así que el alta lo exige.
 function UsersPanel() {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [puedo, setPuedo] = useState(null);
+  const [cargos, setCargos] = useState([]);
+  const [abierto, setAbierto] = useState(false);
+  const [aviso, setAviso] = useState(null);
+  const [obrando, setObrando] = useState(false);
+  const [f, setF] = useState({ username: "", name: "", email: "", role: "",
+                               position_id: "", temporary_password: "" });
+
+  const lista = (x) => (Array.isArray(x) ? x : []);
+
+  const cargar = () => {
+    setLoading(true);
+    api.getUsers().then(r => setUsers(lista(r))).catch(e => setAviso({ mal: true, texto: e.message }))
+      .finally(() => setLoading(false));
+  };
 
   useEffect(() => {
-    api.getUsers().then(setUsers).catch(console.error).finally(() => setLoading(false));
+    cargar();
+    api.puedoConUsuarios().then(setPuedo).catch(() => setPuedo({}));
+    api.getPositions().then(r => setCargos(lista(r?.positions ?? r))).catch(() => setCargos([]));
+    // GOS-349 · Los roles del desplegable salen de `roles_que_puede_conceder`,
+    // que el servidor calcula con LA MISMA función que guarda la ruta. Antes se
+    // pedía la lista completa de roles y el servidor rechazaba los de arriba
+    // —«no puede conceder un rol por encima del suyo»—: un desplegable que
+    // ofrece lo que va a ser rechazado enseña que los botones mienten. Se
+    // eliminó la segunda llamada: dos fuentes para lo mismo es cómo se
+    // desincronizan.
   }, []);
+
+  const correr = async (fn, exito) => {
+    setObrando(true); setAviso(null);
+    try {
+      const r = await fn();
+      setAviso({ mal: false, texto: exito });
+      cargar();
+      return r;
+    } catch (e) {
+      // El servidor manda la frase en `detail`; mostrarla es lo que hace que un
+      // rechazo sea accionable. El caso que más importa: «no se puede eliminar,
+      // tiene historia — desactívela».
+      setAviso({ mal: true, texto: e.message });
+    } finally { setObrando(false); }
+  };
+
+  const faltan = ["username", "name", "email", "role", "position_id", "temporary_password"]
+    .filter(k => !String(f[k] || "").trim());
 
   return (
     <div>
-      <h1 style={{ fontSize: 22, fontWeight: 600, color: "var(--color-text-primary)", marginBottom: "1.5rem" }}>Gestión de Usuarios</h1>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem", gap: 12, flexWrap: "wrap" }}>
+        <h1 style={{ fontSize: 22, fontWeight: 600, color: "var(--color-text-primary)", margin: 0 }}>Gestión de Usuarios</h1>
+        {puedo?.crear && (
+          <button data-alta onClick={() => setAbierto(v => !v)}
+            style={{ background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, padding: "9px 14px", fontWeight: 600, cursor: "pointer" }}>
+            {abierto ? "Cerrar" : "Dar de alta una persona"}
+          </button>
+        )}
+      </div>
+
+      {puedo && !puedo.crear && !puedo.desactivar && !puedo.eliminar && (
+        <p style={{ fontSize: 13, color: "var(--color-text-secondary)", marginBottom: 14 }}>
+          Esta pantalla es de <strong>consulta</strong> para su cargo: puede ver el
+          directorio y no modificarlo. Dar de alta, activar o desactivar requiere
+          la función <strong>Seguridad de accesos</strong> o un cargo de
+          administración.
+        </p>
+      )}
+
+      {aviso && (
+        <div style={{ padding: "10px 12px", borderRadius: 8, marginBottom: 14, fontSize: 13,
+                      border: "1px solid " + (aviso.mal ? "#fecaca" : "#bbf7d0"),
+                      background: aviso.mal ? "#fef2f2" : "#f0fdf4",
+                      color: aviso.mal ? "#991b1b" : "#166534" }}>
+          {aviso.texto}
+        </div>
+      )}
+
+      {abierto && puedo?.crear && (
+        <div style={{ background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 12, padding: "1.25rem", marginBottom: 16 }}>
+          <strong style={{ display: "block", marginBottom: 10 }}>Nueva persona</strong>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(190px,1fr))", gap: 10 }}>
+            {[["username", "Usuario"], ["name", "Nombre completo"], ["email", "Correo corporativo"],
+              ["temporary_password", "Contraseña temporal"]].map(([k, label]) => (
+              <label key={k} style={{ fontSize: 12, color: "var(--color-text-secondary)" }}>{label} *
+                <input value={f[k]} onChange={e => setF({ ...f, [k]: e.target.value })}
+                  type={k === "email" ? "email" : "text"}
+                  style={{ width: "100%", boxSizing: "border-box", marginTop: 4, padding: "9px 10px", borderRadius: 8, border: "0.5px solid var(--color-border-secondary)" }} />
+              </label>
+            ))}
+            <label style={{ fontSize: 12, color: "var(--color-text-secondary)" }}>Rol *
+              <select value={f.role} onChange={e => setF({ ...f, role: e.target.value })}
+                style={{ width: "100%", boxSizing: "border-box", marginTop: 4, padding: "9px 10px", borderRadius: 8, border: "0.5px solid var(--color-border-secondary)" }}>
+                <option value="">— elija el rol —</option>
+                {lista(puedo?.roles_que_puede_conceder).map(r => <option key={r} value={r}>{r}</option>)}
+              </select>
+            </label>
+            {puedo?.aviso_roles && (
+              <p data-aviso-roles style={{ fontSize: 12, margin: 0, color: "var(--color-text-secondary)" }}>
+                {puedo.aviso_roles}
+              </p>
+            )}
+            <label style={{ fontSize: 12, color: "var(--color-text-secondary)" }}>Cargo del catálogo *
+              <select value={f.position_id} onChange={e => setF({ ...f, position_id: e.target.value })}
+                style={{ width: "100%", boxSizing: "border-box", marginTop: 4, padding: "9px 10px", borderRadius: 8, border: "0.5px solid var(--color-border-secondary)" }}>
+                <option value="">— elija el cargo —</option>
+                {cargos.map(c => <option key={c.id} value={c.id}>{c.name || c.code}</option>)}
+              </select>
+            </label>
+          </div>
+          <p style={{ fontSize: 12, color: "var(--color-text-secondary)", margin: "10px 0 0" }}>
+            El <strong>cargo</strong> es obligatorio a propósito: sin él, el costo de
+            personal de esta persona sale en cero y la nómina no se puede defender.
+          </p>
+          <div style={{ marginTop: 12 }}>
+            <button data-crear disabled={obrando || faltan.length > 0}
+              onClick={() => correr(() => api.crearUsuario({ ...f, position_id: Number(f.position_id) }),
+                                    `${f.username} quedó dado de alta.`)}
+              style={{ background: faltan.length ? "#94a3b8" : "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, padding: "9px 14px", fontWeight: 600, cursor: faltan.length ? "not-allowed" : "pointer" }}>
+              Crear
+            </button>
+            {faltan.length > 0 && (
+              <span style={{ marginLeft: 10, fontSize: 12, color: "var(--color-text-secondary)" }}>
+                Faltan: {faltan.join(", ")}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
       {loading ? <LoadingSpinner /> : (
         <div style={{ background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 12, overflow: "hidden" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}>
             <thead>
               <tr style={{ background: "var(--color-background-secondary)" }}>
-                {["Usuario", "Nombre", "Rol", "Email", "Estado"].map(h => (
+                {["Usuario", "Nombre", "Rol", "Email", "Estado", ""].map(h => (
                   <th key={h} style={{ padding: "12px 16px", textAlign: "left", fontSize: 12, fontWeight: 600, color: "var(--color-text-secondary)" }}>{h}</th>
                 ))}
               </tr>
@@ -2671,10 +2818,43 @@ function UsersPanel() {
                   <td style={{ padding: "12px 16px" }}>
                     <span style={{ fontSize: 12, padding: "3px 10px", borderRadius: 20, background: u.active ? "#dcfce7" : "#fee2e2", color: u.active ? "#166534" : "#991b1b" }}>{u.active ? "Activo" : "Inactivo"}</span>
                   </td>
+                  <td style={{ padding: "12px 16px", whiteSpace: "nowrap" }}>
+                    {puedo?.desactivar && (
+                      <button data-activar disabled={obrando}
+                        onClick={() => correr(() => api.activarUsuario(u.id, !u.active),
+                          u.active ? `${u.username} quedó desactivado: ya no puede entrar.`
+                                   : `${u.username} quedó activo.`)}
+                        style={{ background: "transparent", border: "1px solid var(--color-border-secondary)", borderRadius: 6, padding: "5px 9px", cursor: "pointer", fontSize: 12 }}>
+                        {u.active ? "Desactivar" : "Activar"}
+                      </button>
+                    )}
+                    {puedo?.eliminar && (
+                      <button data-eliminar disabled={obrando}
+                        onClick={() => {
+                          // Se confirma porque es lo único irreversible de la
+                          // pantalla. Y si la persona tiene historia, el servidor
+                          // lo rechaza y dice que la desactive: esa frase se
+                          // muestra tal cual en el aviso de arriba.
+                          if (!window.confirm(
+                            `¿Eliminar a ${u.username}? Esto borra la fila para siempre.\n\n` +
+                            `Si esta persona creó, aprobó o firmó algo, el sistema lo va a ` +
+                            `rechazar y habrá que desactivarla en su lugar.`)) return;
+                          correr(() => api.eliminarUsuario(u.id), `${u.username} fue eliminado.`);
+                        }}
+                        style={{ background: "transparent", border: "1px solid #fecaca", color: "#991b1b", borderRadius: 6, padding: "5px 9px", cursor: "pointer", fontSize: 12, marginLeft: 6 }}>
+                        Eliminar
+                      </button>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
+          {users.length === 0 && (
+            <p style={{ padding: "14px 16px", fontSize: 13, color: "var(--color-text-secondary)", margin: 0 }}>
+              No hay personas en el directorio de su empresa.
+            </p>
+          )}
         </div>
       )}
     </div>

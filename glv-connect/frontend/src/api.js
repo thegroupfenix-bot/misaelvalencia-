@@ -193,6 +193,15 @@ export const api = {
 
   // Users (legacy list)
   getUsers: () => request("GET", "/users"),
+  // ─── GOS-349 · La pantalla de usuarios pasa de solo-leer a operar ──────────
+  //
+  // `puedoConUsuarios` lo calcula el SERVIDOR con la misma función que guarda
+  // las rutas. Deducirlo del rol acá sería adivinar: con el eje aditivo, alguien
+  // de nivel bajo con `SEGURIDAD_DE_ACCESOS` concedida sí puede dar de alta.
+  puedoConUsuarios: ()       => request("GET",   "/admin/users/puedo"),
+  crearUsuario:     (datos)  => request("POST",  "/admin/users", datos),
+  activarUsuario:   (id, on) => request("PATCH", `/users/${id}/active`, { active: !!on }),
+  eliminarUsuario:  (id)     => request("DELETE", `/admin/users/${id}`),
 
   // Profile
   getProfile:    () => request("GET", "/profile/me"),

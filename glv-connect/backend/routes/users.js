@@ -95,7 +95,24 @@ router.get("/", verListaUsuarios, (req, res) => {
   res.json(rows);
 });
 
-router.patch("/:id/active", requireLevel(75), (req, res) => {
+// ─── GOS-349 · LA PREGUNTA QUE ESTE ARCHIVO DEJÓ ESCRITA, CONTESTADA ────────
+//
+// El comentario de arriba decía: «hace falta saber si desactivar a un compañero
+// es una función que se concede —coordinador de área puede dar de baja a su
+// gente— o un acto reservado a administración. Las dos respuestas son
+// defendibles.»
+//
+// El dueño contestó: es una FUNCIÓN que se concede. Sus palabras: «créame un
+// usuario de seguridad que tenga la facultad de agregar y eliminar usuarios,
+// para asignar a una persona que solo active y desactive, sin quitarle poderes
+// al superusuario; puede ser de recursos humanos o del área de seguridad».
+//
+// Así que la ruta pasa al eje aditivo Y CONSERVA EL PISO DE NIVEL 75. Las dos
+// puertas conviven a propósito: traducir la guarda de nivel a una de función
+// habría QUITADO el acceso a quien hoy desactiva por nivel, y eso es el error
+// que GOS-53 tuvo el cuidado de no cometer al revés. Nadie pierde nada; se
+// agrega un camino.
+router.patch("/:id/active", requirePermOrLevel("admin-users", "ANULAR", 75), (req, res) => {
   const { active } = req.body;
   if (active === undefined) return res.status(400).json({ error: "active requerido" });
 
