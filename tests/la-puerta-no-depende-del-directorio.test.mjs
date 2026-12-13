@@ -1,0 +1,56 @@
+// GOS-351 · El veredicto de la puerta no puede depender de dónde se la lance.
+//
+// CÓMO APARECIÓ
+//
+// La puerta salió ROJA con `deploy-htaccess · salida=1` mientras esa misma
+// prueba pasaba al correrla suelta. No era el código: `correr_node_test`
+// ejecuta `node --test <archivo>` SIN cambiar de directorio, y varias pruebas de
+// la raíz leen con rutas relativas (`.cpanel.yml`, `.htaccess`). Lanzada desde
+// la raíz la puerta daba verde; lanzada desde `glv-connect`, roja.
+//
+// POR QUÉ IMPORTA MÁS DE LO QUE PARECE
+//
+// En un sentido es ruido: una roja que no es un defecto enseña a desconfiar de
+// la puerta, y una puerta en la que no se confía se termina ignorando. En el
+// otro sentido es peor: el día que `.htaccess` SÍ pierda su política de
+// seguridad, el síntoma sería idéntico al de hoy y nadie podría distinguirlos.
+//
+// Esta prueba exige la línea que lo arregla. No comprueba «que el guion
+// contenga un cd» en general: comprueba que entre a `$RAIZ` y que lo haga ANTES
+// de correr nada, que es lo que hace que el veredicto sea el mismo siempre.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+test('la puerta se para en la raíz antes de correr cualquier suite', async () => {
+  const g = await readFile('glv-connect/backend/herramientas/puerta-de-calidad.sh', 'utf8');
+
+  // AL PRINCIPIO DE SU LÍNEA, y esto me lo enseñó un sabotaje propio: mi primera
+  // versión buscaba el texto `cd "$RAIZ" ||` con `indexOf`, y al sabotearla con
+  // `true || cd "$RAIZ" ||` —un cd que YA NO SE EJECUTA— la prueba siguió verde.
+  // Buscar una subcadena mide que el texto esté escrito, no que corra.
+  const m = /^cd "\$RAIZ" \|\|/m.exec(g);
+  const iCd = m ? m.index : -1;
+  assert.ok(iCd > 0,
+    'la puerta tiene que entrar a $RAIZ. Sin eso, las pruebas de la raíz que ' +
+    'leen con rutas relativas pasan o fallan según desde dónde se la lance, y ' +
+    'un veredicto que depende del directorio del que lo llamaron no es un veredicto');
+
+  // ANTES de la primera suite: ponerlo después dejaría la sección 1 corriendo
+  // en el directorio de quien llamó, y el defecto volvería a medias.
+  const iPrimera = g.indexOf('for z in America/Bogota');
+  assert.ok(iPrimera > 0, 'no encontré el bucle de zonas horarias');
+  assert.ok(iCd < iPrimera,
+    'el cambio de directorio tiene que estar ANTES de la primera suite');
+});
+
+test('y las pruebas de la raíz que leen rutas relativas siguen existiendo', async () => {
+  // El contrapeso. Si mañana ninguna prueba de la raíz leyera rutas relativas,
+  // la prueba de arriba estaría defendiendo una línea que ya no hace falta, y
+  // habría que decirlo en vez de dejarla puesta por costumbre.
+  const t = await readFile('tests/deploy-htaccess.test.mjs', 'utf8');
+  assert.match(t, /readFile\('\.cpanel\.yml'/,
+    'si esta prueba pasa a leer con rutas absolutas, revise si el cd de la ' +
+    'puerta sigue haciendo falta en vez de darlo por sentado');
+});

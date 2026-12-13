@@ -54,6 +54,28 @@ set -u
 # puede probar sin moverlo, y lo que no se puede probar no se sabe si sirve.
 RAIZ="${GOS_RAIZ:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
 BACK="$RAIZ/glv-connect/backend"
+
+# GOS-351 · LA PUERTA SE PARA EN LA RAÍZ, PASE LO QUE PASE.
+#
+# El defecto: `correr_node_test` ejecuta `node --test <archivo>` sin cambiar de
+# directorio, y varias pruebas de la raíz leen con rutas RELATIVAS
+# (`.cpanel.yml`, `.htaccess`). Así que el veredicto dependía de DESDE DÓNDE se
+# lanzara la puerta: lanzada desde la raíz, verde; lanzada desde `glv-connect`,
+# `deploy-htaccess` se cae con ENOENT y la puerta sale ROJA sin que el código
+# tenga nada malo.
+#
+# Un veredicto que cambia según el directorio del que lo llamaron no es un
+# veredicto: es ruido que enseña a desconfiar de la puerta, y una puerta en la
+# que no se confía se termina ignorando. Peor aún en la otra dirección —el día
+# que `.htaccess` SÍ pierda su política, una corrida lanzada desde el sitio
+# equivocado lo reportaría igual que hoy y nadie sabría distinguirlo.
+#
+# Lo reproduje antes de tocar nada: `node --test ../tests/deploy-htaccess.test.mjs`
+# desde `glv-connect` falla con «ENOENT: .cpanel.yml», y desde la raíz pasa.
+#
+# Todas las demás rutas del guion ya son absolutas y salen de `$RAIZ`, así que
+# esto no cambia nada más.
+cd "$RAIZ" || { echo "No se pudo entrar a la raíz del repositorio: $RAIZ"; exit 1; }
 # shellcheck source=veredicto-node-test.sh
 . "$(dirname "${BASH_SOURCE[0]}")/veredicto-node-test.sh"
 FALLAS=0
