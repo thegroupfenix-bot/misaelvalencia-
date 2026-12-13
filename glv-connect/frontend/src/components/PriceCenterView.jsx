@@ -125,13 +125,14 @@ function PriceHistoryModal({ productId, productName, onClose }) {
 }
 
 // ─── Product Detail Modal ─────────────────────────────────────────────────────
-function ProductModal({ product: p, onClose, isModal, isAdmin, onEdit, onArchive, onDuplicate, onHistoryOpen }) {
+function ProductModal({ product: p, onClose, isAdmin, onEdit, onArchive, onDuplicate, onHistoryOpen }) {
   if (!p) return null;
   const status = getPriceStatus(p.price_updated_at);
 
+  // Detalle EN LA PÁGINA: sin capa fija ni fondo oscuro.
   return (
-    <div style={{ position: isModal ? "fixed" : "relative", inset: isModal ? 0 : "auto", background: isModal ? "rgba(0,0,0,0.6)" : "transparent", zIndex: isModal ? 1200 : 1, display: "flex", alignItems: isModal ? "center" : "stretch", justifyContent: isModal ? "center" : "stretch", padding: isModal ? "1rem" : 0 }}>
-      <div style={{ background: "#fff", borderRadius: 16, width: "100%", maxWidth: 700, maxHeight: "92vh", overflowY: "auto", boxShadow: "0 20px 60px rgba(0,0,0,0.3)" }}>
+    <div data-detalle-producto style={{ position: "relative", width: "100%" }}>
+      <div style={{ background: "#fff", borderRadius: 16, width: "100%", maxWidth: 700 }}>
         {/* Header */}
         <div style={{ background: "linear-gradient(135deg,#1B2A4A,#2d4070)", padding: "1.5rem", borderRadius: "16px 16px 0 0", color: "#fff" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
@@ -140,9 +141,7 @@ function ProductModal({ product: p, onClose, isModal, isAdmin, onEdit, onArchive
               <h2 style={{ fontSize: 20, fontWeight: 700, margin: "0 0 8px" }}>{p.name_es}</h2>
               {p.commercial_name && <p style={{ fontSize: 13, opacity: 0.85, margin: 0 }}>{p.commercial_name}</p>}
             </div>
-            {isModal && (
-              <button onClick={onClose} style={{ background: "rgba(255,255,255,0.15)", border: "none", color: "#fff", fontSize: 20, cursor: "pointer", borderRadius: 8, padding: "4px 10px" }}>✕</button>
-            )}
+            <button type="button" data-cerrar-detalle onClick={onClose} aria-label="Cerrar ficha del producto" style={{ background: "rgba(255,255,255,0.15)", border: "none", color: "#fff", fontSize: 20, cursor: "pointer", borderRadius: 8, padding: "4px 10px" }}>✕</button>
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
             <PriceStatusBadge status={status} />
@@ -756,11 +755,10 @@ export function PriceCenterView({ user, isModal = false, onClose, onSelectRefere
       {/* Product detail modal */}
       {detailProduct && (
         <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA}>
-          <div style={{ background: "#fff", borderRadius: 16, width: "100%", maxWidth: 700, maxHeight: "92vh", overflowY: "auto", boxShadow: "0 20px 60px rgba(0,0,0,0.3)" }}>
+          <div style={{ background: "#fff", borderRadius: 16, width: "100%", maxWidth: 700, border: "1px solid #e5e7eb" }}>
             <ProductModal
               product={detailProduct}
               onClose={() => setDetailProduct(null)}
-              isModal
               isAdmin={isAdmin}
               onEdit={(p) => { setDetailProduct(null); setAdminModal(p); }}
               onArchive={(p) => { handleArchive(p); setDetailProduct(null); }}
