@@ -1947,6 +1947,200 @@ export function ManagementPanel({ user }) {
   );
 }
 
+// ─── GOS-319 · GUARDAR UN COSTEO DE AGRO ────────────────────────────────────
+//
+// EL HUECO, Y ES EL ÚLTIMO DE LAS CATORCE
+//
+// `POST /agro/costings` no lo llamaba ninguna pantalla. El panel calcula el
+// VALOR EN ADUANA con cuatro cifras y nada más: el costeo completo —arancel,
+// IVA, merma, costos en puerto, margen y precio de venta por tonelada— se podía
+// calcular, mirar en pantalla, y perder.
+//
+// Lo dice el comentario de la ruta: «la etapa COSTOS de la cadena no tenía de
+// dónde sacar el dato». Una escritura sin pantalla que rompe una cadena entera.
+//
+// POR QUÉ NO BASTABA CON «UN BOTÓN DE GUARDAR»
+//
+// El formulario de arriba toma CUATRO cifras y el costeo toma DOCE. Un botón de
+// guardar sobre ese formulario habría guardado un costeo con arancel cero, IVA
+// cero y margen cero — y un costeo con margen cero no es incompleto: dice que se
+// vende al costo.
+//
+// TRES COSAS QUE ESTA PANTALLA DICE
+//
+// 1 · EL INCOTERM DECIDE QUÉ NO SE SUMA. En CIF el flete y el seguro ya vienen
+//     en el precio del proveedor; sumarlos los cuenta dos veces. El motor ya lo
+//     resuelve —hay prueba de que en CIF el flete entra en cero—, pero si la
+//     pantalla no lo dice, alguien teclea el flete «para que quede completo».
+//
+// 2 · LAS CIFRAS QUE SE MUESTRAN SON LAS DEL MOTOR. La ruta recalcula a
+//     propósito: «un costeo guardado con cifras que no salen del motor no se
+//     puede auditar». Mostrar lo tecleado haría creer que se guardó eso.
+//
+// 3 · LA TRM ES OBLIGATORIA y tiene su propio lector, con el rango de
+//     plausibilidad del par peso/dólar. Sin ella el motor no puede pasar de
+//     dólares a pesos y todo lo demás sobra.
+function GuardarCosteo({ productos, onGuardado }) {
+  const [abierto, setAbierto] = useState(false);
+  const [f, setF] = useState({
+    incoterm: "CIF", product_id: "", quantity_t: "",
+    fobUsdT: "", freightUsdT: "", insurancePct: "", trm: "",
+    tariffPct: "", vatPct: "", vatExcluded: false,
+    portCostCopT: "", storageCopT: "", packagingCopT: "", shrinkagePct: "",
+    inlandFreightCopT: "", financialCopT: "", overheadCopT: "", marginPct: "",
+  });
+  const [res, setRes] = useState(null);
+  const [obrando, setObrando] = useState(false);
+
+  const set = (k) => (e) => setF(v => ({ ...v, [k]: e.target.value }));
+  // Vacío es vacío y cero es cero: un margen de cero es una decisión —vender al
+  // costo— y `|| 0` la confundiría con «no lo escribí».
+  const n = (v) => String(v).trim() === "" ? undefined : String(v).trim();
+
+  // En CIF el flete y el seguro ya vienen incluidos. Se deshabilitan en vez de
+  // esconderse: esconderlos haría creer que el costeo los ignoró.
+  const yaIncluidos = ["CIF", "CIP", "DAP", "DDP"].includes(f.incoterm);
+
+  async function guardar() {
+    setObrando(true); setRes(null);
+    try {
+      const r = await apiFetch("/agro/costings", { method: "POST", body: {
+        incoterm: f.incoterm,
+        product_id: n(f.product_id), quantity_t: n(f.quantity_t),
+        fobUsdT: n(f.fobUsdT), freightUsdT: n(f.freightUsdT),
+        insurancePct: n(f.insurancePct), trm: n(f.trm),
+        tariffPct: n(f.tariffPct), vatPct: n(f.vatPct),
+        vatExcluded: f.vatExcluded === true,
+        portCostCopT: n(f.portCostCopT), storageCopT: n(f.storageCopT),
+        packagingCopT: n(f.packagingCopT), shrinkagePct: n(f.shrinkagePct),
+        inlandFreightCopT: n(f.inlandFreightCopT),
+        financialCopT: n(f.financialCopT), overheadCopT: n(f.overheadCopT),
+        marginPct: n(f.marginPct) } });
+      setRes(r);
+      if (r?.ok) onGuardado?.();
+    } catch (e) { setRes({ ok: false, error: e.message }); }
+    finally { setObrando(false); }
+  }
+
+  if (!abierto) {
+    return (
+      <Card>
+        <div style={{ display: "flex", justifyContent: "space-between",
+                      alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <div>
+            <strong>Costeo completo</strong>
+            <p style={{ margin: "4px 0 0", fontSize: 12.5, color: "var(--muted)" }}>
+              Hasta el precio de venta por tonelada. Es lo que la etapa de costos
+              de la operación lee después.
+            </p>
+          </div>
+          <Btn variant="primary" onClick={() => setAbierto(true)}>Costear</Btn>
+        </div>
+      </Card>
+    );
+  }
+
+  const campos = [
+    ["fobUsdT", "FOB USD/t *", null],
+    ["freightUsdT", "Flete USD/t", yaIncluidos],
+    ["insurancePct", "Seguro %", yaIncluidos],
+    ["trm", "TRM *", null],
+    ["tariffPct", "Arancel %", null],
+    ["vatPct", "IVA %", null],
+    ["portCostCopT", "Puerto COP/t", null],
+    ["storageCopT", "Almacenaje COP/t", null],
+    ["packagingCopT", "Ensacado COP/t", null],
+    ["shrinkagePct", "Merma %", null],
+    ["inlandFreightCopT", "Flete interno COP/t", null],
+    ["financialCopT", "Financiero COP/t", null],
+    ["overheadCopT", "Indirectos COP/t", null],
+    ["marginPct", "Margen %", null],
+  ];
+
+  return (
+    <Card>
+      <strong>Costeo completo</strong>
+
+      <div style={{ marginTop: 10, display: "grid", gap: 10,
+                    gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))" }}>
+        <Field label="Incoterm *"
+               hint="Decide qué NO se suma: en CIF el flete y el seguro ya vienen en el precio.">
+          <select style={inputEstilo} value={f.incoterm} disabled={obrando}
+                  onChange={set("incoterm")}>
+            {["FOB", "CFR", "CIF", "DAP", "DDP", "EXW", "FCA", "CPT", "CIP"]
+              .map(i => <option key={i} value={i}>{i}</option>)}
+          </select>
+        </Field>
+        <Field label="Producto">
+          <select style={inputEstilo} value={f.product_id} disabled={obrando}
+                  onChange={set("product_id")}>
+            <option value="">—</option>
+            {(productos ?? []).map(p => (
+              <option key={p.id} value={p.id}>{p.name || p.code}</option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Toneladas" hint="Se compara contra la historia de esta empresa.">
+          <input style={inputEstilo} value={f.quantity_t} disabled={obrando}
+                 onChange={set("quantity_t")} />
+        </Field>
+        {campos.map(([k, etiqueta, apagado]) => (
+          <Field key={k} label={etiqueta}
+                 hint={apagado ? "Ya incluido en este incoterm." : undefined}>
+            <input style={inputEstilo} value={f[k]} disabled={obrando || !!apagado}
+                   onChange={set(k)} />
+          </Field>
+        ))}
+      </div>
+
+      <label style={{ marginTop: 10, display: "flex", gap: 8,
+                      alignItems: "center", fontSize: 12.5, cursor: "pointer" }}>
+        <input type="checkbox" checked={f.vatExcluded} disabled={obrando}
+               onChange={e => setF(v => ({ ...v, vatExcluded: e.target.checked }))} />
+        <span>El producto está <strong>excluido de IVA</strong>.</span>
+      </label>
+
+      <div style={{ marginTop: 12, display: "flex", gap: 8 }}>
+        <Btn variant="primary"
+             disabled={obrando || !String(f.fobUsdT).trim() || !String(f.trm).trim()}
+             onClick={guardar}>Guardar costeo</Btn>
+        <Btn variant="ghost" disabled={obrando}
+             onClick={() => { setAbierto(false); setRes(null); }}>Cerrar</Btn>
+      </div>
+
+      {res && !res.ok && (
+        <Card tone="danger" compact style={{ marginTop: 12 }}>
+          {res.detail || res.error || "No se pudo guardar."}
+        </Card>
+      )}
+
+      {res?.ok && (
+        <Card tone="ok" compact style={{ marginTop: 12 }}>
+          <strong>Costeo {res.costing_code} guardado</strong>
+          {/* LAS CIFRAS SON LAS DEL MOTOR, no las tecleadas: la ruta recalcula
+              para que el costeo guardado se pueda auditar. */}
+          <div style={{ marginTop: 6, display: "grid", gap: 3, fontSize: 12.5 }}>
+            <div>
+              <span style={{ color: "var(--muted)" }}>Costo total: </span>
+              {res.costing?.total_cost_cop_t} COP/t
+            </div>
+            <div>
+              <span style={{ color: "var(--muted)" }}>Precio de venta: </span>
+              <strong>{res.costing?.sale_price_cop_t} COP/t</strong>
+            </div>
+          </div>
+          {(res.warnings ?? []).map((w, i) => (
+            <p key={i} style={{ margin: "6px 0 0", fontSize: 12.5,
+                                lineHeight: 1.55, color: "var(--warn, #b26a00)" }}>
+              {w.mensaje}
+            </p>
+          ))}
+        </Card>
+      )}
+    </Card>
+  );
+}
+
 export function AgroPanel() {
   const prods = useDatos("/agro/products");
   const costeos = useDatos("/agro/costings");
@@ -1978,6 +2172,9 @@ export function AgroPanel() {
         { label: "Presentaciones", value: (pres.datos?.presentations ?? []).length },
         { label: "Costeos guardados", value: (costeos.datos?.costings ?? []).length },
       ]} />
+
+      <GuardarCosteo productos={prods.datos?.products ?? []}
+                     onGuardado={() => costeos.recargar()} />
 
       <Card tone="info">
         <strong>Valor en aduana</strong>
