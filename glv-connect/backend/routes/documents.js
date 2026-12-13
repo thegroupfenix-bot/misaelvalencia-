@@ -569,11 +569,34 @@ router.patch("/:id/status", cambiarEstado, (req, res) => {
   const current = doc.status || "Emitido";
   const allowed = DOC_STATUS_TRANSITIONS[current] || [];
 
-  if (req.user.role !== "SUPER_ADMIN" && !allowed.includes(status)) {
+  // ─── GOS-341 · La excepción del superusuario queda ANOTADA ────────────────
+  //
+  // La máquina de transiciones SÍ se aplica —`Rechazado` y `Archivado` son
+  // terminales, `Activo` solo va a `Cancelado`— y el superusuario la salta. Eso
+  // es coherente con la respuesta 16 del dueño y se queda.
+  //
+  // Lo que estaba mal: la línea de bitácora salía `doc_status: Cancelado →
+  // Activo`, EXACTAMENTE igual que una transición legítima. O sea que resucitar
+  // un documento cancelado —el caso que el dueño describió como «despachar un
+  // camión, borrarlo y volver a ingresar el producto»— se lee en el registro
+  // como un cambio de estado cualquiera.
+  //
+  // Ahora la línea lo dice y la respuesta también. No se bloquea: se nombra.
+  const fueraDeLaMaquina = !allowed.includes(status);
+  if (req.user.role !== "SUPER_ADMIN" && fueraDeLaMaquina) {
     return res.status(400).json({
       error: `Transición inválida: "${current}" → "${status}". Transiciones permitidas: ${allowed.join(", ") || "(ninguna — estado terminal)"}`,
     });
   }
+  const marcaTransicion = fueraDeLaMaquina ? {
+    transicion_fuera_de_la_maquina: true,
+    transiciones_permitidas: allowed,
+    aviso_transicion:
+      `"${current}" → "${status}" no es una transición permitida y pasó por la ` +
+      `excepción del superusuario. Queda anotado: sin esto, resucitar un ` +
+      `documento cancelado se lee en el registro igual que un cambio de estado ` +
+      `cualquiera.`,
+  } : {};
 
   // La escritura deriva su propio filtro y no se apoya en la lectura de arriba:
   // la guarda vecina se borra en un refactor y el UPDATE queda abierto.
@@ -581,14 +604,19 @@ router.patch("/:id/status", cambiarEstado, (req, res) => {
     WHERE id = ? AND ${empE.sql}`).run(status, req.params.id, ...empE.params);
   if (!cambio.changes) return res.status(404).json({ error: "Documento no encontrado" });
   bitacora(req, {
-    action: `doc_status: ${current} → ${status}`,
+    // La marca va EN el texto de la acción y no en un campo aparte: la bitácora
+    // se lee como una lista de líneas, y un campo que la pantalla no muestra no
+    // le dice nada a quien revisa.
+    action: `doc_status: ${current} → ${status}` +
+            (fueraDeLaMaquina ? " · FUERA DE LA MAQUINA (llave de superusuario)" : ""),
     username: req.user.username,
     docId: req.params.id,
     ip: req.ip
   });
 
-  res.json(toRow(db.prepare(`SELECT * FROM documents
-    WHERE id = ? AND ${empE.sql}`).get(req.params.id, ...empE.params)));
+  res.json({ ...toRow(db.prepare(`SELECT * FROM documents
+    WHERE id = ? AND ${empE.sql}`).get(req.params.id, ...empE.params)),
+    ...marcaTransicion });
 });
 
 // DELETE /documents/:id — soft delete

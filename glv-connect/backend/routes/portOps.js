@@ -10,7 +10,7 @@ const db      = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const ops = require("../services/portOperations");
-const { topeLimite, audit, cifrasDelCuerpo } = require("./_helpers");
+const { topeLimite, audit, cifrasDelCuerpo, marcaDeAutoaprobacion } = require("./_helpers");
 const { numeroAmbiguo } = require("../utils/cifras");
 // GOS-70 · Fase 5 del alcance en las cuatro tablas de operación portuaria.
 //
@@ -289,8 +289,15 @@ router.post("/loading-orders/:id/authorize", requirePerm(M, "APROBAR"), (req, re
     db.prepare(`UPDATE loading_orders SET status = 'AUTORIZADA', authorized_by = ?,
       authorized_at = datetime('now') WHERE id = ? AND ${a.sql}`)
       .run(req.user.id, o.id, ...a.params);
-    audit(req, "LOADING_ORDER_AUTHORIZE", "loading_order", o.id, { number: o.order_number });
-    return ok(res, {});
+    // GOS-341 · Si quien autoriza es quien creó la orden, pasó por la excepción
+    // del superusuario y queda ANOTADO. Sin esto la bitácora dice
+    // `LOADING_ORDER_AUTHORIZE` igual que cuando autoriza una segunda persona, y
+    // el control que la segregación de funciones existe para dejar por escrito
+    // no queda por escrito en ninguna parte.
+    const marca = marcaDeAutoaprobacion(o.created_by, req);
+    audit(req, "LOADING_ORDER_AUTHORIZE", "loading_order", o.id,
+          { number: o.order_number, ...marca });
+    return ok(res, marca);
   } catch (e) {
     console.error("[POST /port-ops/loading-orders/:id/authorize]", e.message);
     return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });

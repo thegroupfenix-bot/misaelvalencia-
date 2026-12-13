@@ -394,5 +394,47 @@ function cifrasDelCuerpo(body, campos) {
   return { ok: true, vals };
 }
 
+// ─── GOS-341 · La llave del superusuario funciona Y DEJA MARCA ───────────────
+//
+// Tres rutas bloquean que quien crea algo lo apruebe —orden de cargue, tarifa,
+// liquidación— y las tres exceptúan al superusuario:
+//
+//     if (x.created_by === req.user.id && req.user.role !== "SUPER_ADMIN")
+//
+// La excepción es COHERENTE con la decisión del dueño (su respuesta 16: «solo
+// un superusuario podrá hacerlo»), así que no se quita. Lo que estaba mal es
+// que la aprobación resultante queda en la bitácora **idéntica** a una
+// aprobación legítima de una segunda persona: `TARIFF_APPROVE`,
+// `LOADING_ORDER_AUTHORIZE`, sin una sola palabra sobre que el que aprobó es el
+// que cargó.
+//
+// El dato es DERIVABLE —`created_by` y `approved_by` están los dos en la
+// fila— y nadie lo deriva. Esta es la clase que el repositorio lleva todo el
+// proyecto cerrando: un hecho que el sistema sabe y no dice. La segregación de
+// funciones existe para que un control quede por escrito; una excepción que no
+// se distingue de la regla no deja nada por escrito.
+//
+// Es el mismo patrón de GOS-97, donde el superusuario sí puede tocar un
+// expediente cerrado y la marca —`EVIDENCIA_TRAS_CIERRE`— queda con su nombre.
+//
+// Devuelve `{}` cuando no hubo autoaprobación, para poder esparcirlo sin
+// condicionales en cada sitio.
+function marcaDeAutoaprobacion(creadorId, req) {
+  if (creadorId == null || req?.user?.id == null) return {};
+  if (Number(creadorId) !== Number(req.user.id)) return {};
+  return {
+    autoaprobacion: true,
+    // El rol con el que pasó, porque el día que la excepción se amplíe a otro
+    // rol hay que poder ver cuál la usó sin leer el código de ese día.
+    autoaprobacion_rol: req.user.role ?? null,
+    aviso_autoaprobacion:
+      "Quien creó esto es quien lo aprobó. Pasó por la excepción del " +
+      "superusuario, que existe a propósito; queda anotado porque una " +
+      "excepción que no se distingue de la regla no deja ningún control por " +
+      "escrito.",
+  };
+}
+
 module.exports = { ok, bad, audit, bitacora, organizacionPropia, send, guard, CONFLICT, topeLimite,
-                   corrimiento, camposNumericos, cifrasDelCuerpo, ipDeLaPeticion };
+                   corrimiento, camposNumericos, cifrasDelCuerpo, ipDeLaPeticion,
+                   marcaDeAutoaprobacion };

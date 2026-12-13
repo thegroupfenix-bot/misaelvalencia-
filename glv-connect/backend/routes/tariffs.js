@@ -61,7 +61,7 @@ const bad = (res, code, extra = {}) => res.status(400).json({ ok: false, error: 
 // NOT NULL, así que la inserción fallaba siempre y el try/catch silencioso se
 // lo tragaba. Cinco copias del mismo error es lo que pasa cuando se duplica
 // una función en lugar de importarla.
-const { audit, cifrasDelCuerpo } = require("./_helpers");
+const { audit, cifrasDelCuerpo, marcaDeAutoaprobacion } = require("./_helpers");
 // GOS-72 · Fase 5 del alcance en `tariff_settlements`.
 //
 // Cuatro consultas tocaban la liquidación de tarifa portuaria sin comprobar de
@@ -252,8 +252,13 @@ router.post("/:id/approve", requirePerm(M, "APROBAR"), (req, res) => {
   if (!items) return bad(res, "TARIFF_HAS_NO_ITEMS", { detail: "Cargue los conceptos antes de aprobar." });
   db.prepare(`UPDATE tariffs SET status = 'VIGENTE', approved_by = ?, approved_at = datetime('now')
               WHERE id = ?`).run(req.user.id, t.id);
-  audit(req, "TARIFF_APPROVE", "tariff", t.id, { code: t.code });
-  return ok(res);
+  // GOS-341 · Quien carga una tarifa no la pone en vigencia, salvo el
+  // superusuario. La excepción es del dueño y se queda; lo que se agrega es que
+  // se DISTINGA de una aprobación de dos personas. Una tarifa en vigencia es el
+  // precio con el que se le cobra al cliente.
+  const marca = marcaDeAutoaprobacion(t.created_by, req);
+  audit(req, "TARIFF_APPROVE", "tariff", t.id, { code: t.code, ...marca });
+  return ok(res, marca);
 });
 
 // ─── Conceptos y escalones ───────────────────────────────────────────────────
@@ -529,8 +534,12 @@ router.post("/settlements/:id/approve", requirePerm(M, "APROBAR"), (req, res) =>
   db.prepare(`UPDATE tariff_settlements SET status = 'APROBADA', approved_by = ?,
     approved_at = datetime('now') WHERE id = ? AND ${u.sql}`)
     .run(req.user.id, s.id, ...u.params);
-  audit(req, "TARIFF_SETTLEMENT_APPROVE", "tariff_settlement", s.id, { code: s.settlement_code });
-  return ok(res);
+  // GOS-341 · La tercera del mismo patrón. Una liquidación aprobada es lo que
+  // se le factura al cliente por el paso de su carga por el puerto.
+  const marca = marcaDeAutoaprobacion(s.created_by, req);
+  audit(req, "TARIFF_SETTLEMENT_APPROVE", "tariff_settlement", s.id,
+        { code: s.settlement_code, ...marca });
+  return ok(res, marca);
 });
 
 module.exports = router;
