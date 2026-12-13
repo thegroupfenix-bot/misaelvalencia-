@@ -16,7 +16,7 @@ historia: muestran qué se preguntó y en qué orden.
 
 ---
 
-## LAS 46 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
+## LAS 47 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
 
 **Actualizado: 2026-12-12 (GOS-303).** El dueño pidió la lista numerada de
 corrido para contestar una por una. **Estos números son los que valen**: P1 a
@@ -37,7 +37,7 @@ dueño abre para contestar:
 - Y desde entonces se agregaron **trece** preguntas nuevas, P35 a P47, que el
   encabezado no contaba.
 
-**La cuenta de hoy: 46 abiertas** —P5 a P30, P32 a P51—.
+**La cuenta de hoy: 47 abiertas** —P5 a P30, P32 a P52—.
 
 ### Lo que de verdad bloquea trabajo hoy
 
@@ -316,6 +316,30 @@ que ahora se pueden cargar sin que un catálogo parcial mienta. *Lo que necesito
 —aunque sea en PDF—?* Cada requisito que yo cargue sin fuente citada queda
 **marcado como «de palabra»** en la lista y en el expediente, y prefiero cargar
 diez con su respaldo que cuarenta de memoria.
+
+**P52.** ¿**Leer** debe pasar por el permiso, o basta con el nivel del cargo?
+Medido hoy (GOS-340): hay **63 permisos que el sistema concede y ninguna ruta
+exige con su nombre**, y doce de ellos son de **VER**. Comprobado: `GET /tasks`
+solo exige estar autenticado, así que conceder `tasks.VER` no abre nada y
+quitarlo tampoco cierra nada. Lo mismo con la lectura de documentos
+comerciales, que se gobierna por nivel de cargo y por empresa.
+
+**No lo cambié por mi cuenta, y el motivo importa:** ponerle la guardia a una
+lectura que hoy está abierta **restringe el acceso de gente que hoy trabaja**.
+Es el espejo del error que el sistema tuvo el cuidado de no cometer al revés
+—traducir una guarda de rol a un nivel y ampliar el acceso sin querer—.
+
+*Dos salidas: (a) leer sigue por nivel, y entonces el verbo VER se retira del
+catálogo de esos módulos para que nadie lo conceda creyendo que hace algo;
+(b) leer pasa al permiso, y entonces hay que revisar cargo por cargo quién
+pierde acceso antes de aplicarlo.* Mientras tanto queda fijado con trinquete:
+la lista no puede crecer ni intercambiarse.
+
+Los otros 51: **EXPORTAR** (25) ya está preguntado más arriba —solo tres rutas
+exportan de verdad y las tres sí lo exigen—, y **EDITAR, ANULAR y APROBAR** (26)
+son verbos del catálogo sin la ruta que les corresponde: no hay endpoint para
+editar un costeo de agro ni para anular una tarifa. Cada uno es una función por
+construir, no un defecto por reparar.
 
 ## AVISO URGENTE, NO PREGUNTA · El respaldo estaba roto y el volumen sigue sin montar
 

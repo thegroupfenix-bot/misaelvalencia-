@@ -299,7 +299,25 @@ function tipoGuardado(req) {
 
 // Fabrica una guardia que decide el módulo EN LA PETICIÓN, no al cargar el
 // archivo. `legacy` es el piso de nivel que cada acción ya tenía y se conserva.
-function guardiaPorTipo(action, legacy, deDonde) {
+//
+// ─── POR QUÉ LAS TRES GUARDIAS SE FABRICAN CON EL NOMBRE LITERAL ────────────
+//
+// La primera versión llamaba `requirePermOrLevel(modulo, action, legacy)` con
+// el módulo en una VARIABLE, dentro del manejador. Funcionaba, y dejaba ciegas
+// a las detectoras del repositorio: `funciones-que-abren-algo` recolecta los
+// permisos exigidos leyendo el TEXTO de las rutas, y un nombre que solo existe
+// en tiempo de petición no aparece en ningún texto.
+//
+// Es la segunda vez en el día que una detectora se queda ciega ante algo que
+// escribí yo —la otra fue la de fugas ante un `LEFT JOIN`—, y acá sí se puede
+// arreglar sin ensanchar nada: se fabrica UNA guardia por tipo, al cargar el
+// archivo, con el nombre del módulo escrito como literal. La conducta es
+// idéntica —el manejador sigue eligiendo por el tipo de la petición— y los tres
+// permisos vuelven a ser visibles para quien lea el archivo, detectora
+// incluida.
+//
+// Un código que se deja auditar vale más que uno que solo funciona.
+function guardiaPorTipo(action, legacy, deDonde, porModulo) {
   return (req, res, next) => {
     if (!req.user) return res.status(401).json({ error: "No autenticado" });
     const crudo = deDonde(req);
@@ -322,13 +340,31 @@ function guardiaPorTipo(action, legacy, deDonde) {
                 `documento. Los tipos son: ${Object.keys(MODULO_DE_TIPO).join(", ")}.`,
         valid: Object.keys(MODULO_DE_TIPO) });
     }
-    return requirePermOrLevel(modulo, action, legacy)(req, res, next);
+    return porModulo[modulo](req, res, next);
   };
 }
 
-const crearDoc = guardiaPorTipo("CREAR", 40, (req) => req.body?.type);
-const cambiarEstado = guardiaPorTipo("APROBAR", 75, tipoGuardado);
-const anularDoc = guardiaPorTipo("ANULAR", 40, tipoGuardado);
+// Los nueve permisos, escritos. El piso de nivel de cada acción es el que ya
+// tenía antes de este cambio: CREAR 40, APROBAR 75, ANULAR 40.
+const CREAR_POR_MODULO = {
+  sco: requirePermOrLevel("sco", "CREAR", 40),
+  fco: requirePermOrLevel("fco", "CREAR", 40),
+  spa: requirePermOrLevel("spa", "CREAR", 40),
+};
+const APROBAR_POR_MODULO = {
+  sco: requirePermOrLevel("sco", "APROBAR", 75),
+  fco: requirePermOrLevel("fco", "APROBAR", 75),
+  spa: requirePermOrLevel("spa", "APROBAR", 75),
+};
+const ANULAR_POR_MODULO = {
+  sco: requirePermOrLevel("sco", "ANULAR", 40),
+  fco: requirePermOrLevel("fco", "ANULAR", 40),
+  spa: requirePermOrLevel("spa", "ANULAR", 40),
+};
+
+const crearDoc = guardiaPorTipo("CREAR", 40, (req) => req.body?.type, CREAR_POR_MODULO);
+const cambiarEstado = guardiaPorTipo("APROBAR", 75, tipoGuardado, APROBAR_POR_MODULO);
+const anularDoc = guardiaPorTipo("ANULAR", 40, tipoGuardado, ANULAR_POR_MODULO);
 
 // ─── GOS-229 · EL MANEJADOR ASÍNCRONO SIN RED ───────────────────────────────
 //
