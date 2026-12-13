@@ -72,9 +72,15 @@ const json = (route, body, status = 200) =>
 // mañana otra se apague sin que nada avise.
 const SIN_PANEL_A_PROPOSITO = new Set([]);
 
+// GOS-347 · `images` se agregó porque FALTABA: la pantalla de imágenes pide
+// `/images`, ese camino caía al servidor de archivos, recibía index.html y
+// reventaba al interpretarlo como JSON. Era hueco DEL ARNÉS y no de la
+// aplicación —comprobado— y una prueba que acusa por su propia omisión es peor
+// que no tenerla.
+//
 // Los prefijos de la API, tomados del arnés de
 // `comercial-confirmacion-en-linea-browser`, que ya los tenía medidos.
-const RUTAS_DE_API = /^\/(auth|commercial|clients|tasks|documents|audit|users|notifications|media|admin|operations|finance|reports|governance|access|control-tower|authority|agro|livestock|sst|tariffs|suppliers|procurement|price-center|vessel-charter|port|port-ops|credentials|data-scope|accounting|calendario|einvoicing|health|api|cash-documents|withholdings|payroll|purchase-support|doc-support|management|meat-export|cargo-intelligence|client-reports|customs|firmas|operations-spine|operations-logistics|visual-evidence|quotes|cotizacion|registration|extracto-contable)\b/;
+const RUTAS_DE_API = /^\/(auth|commercial|clients|tasks|documents|audit|users|notifications|media|admin|operations|finance|reports|governance|access|control-tower|authority|agro|livestock|sst|tariffs|suppliers|procurement|price-center|vessel-charter|port|port-ops|credentials|data-scope|accounting|calendario|einvoicing|health|api|cash-documents|withholdings|payroll|purchase-support|doc-support|management|meat-export|cargo-intelligence|client-reports|customs|firmas|operations-spine|operations-logistics|visual-evidence|quotes|cotizacion|registration|extracto-contable|images)\b/;
 
 async function abrir() {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });

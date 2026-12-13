@@ -12,9 +12,15 @@ const button = { background: "#1B2A4A", color: "#fff", border: "none", borderRad
 function Field({ label, children }) {
   return <label style={{ display: "block", fontSize: 12, color: "var(--color-text-secondary)", marginBottom: 10 }}>{label}<div style={{ marginTop: 5 }}>{children}</div></label>;
 }
+// GOS-347 · La misma tabla artesanal que en CustomsDesk, con el mismo defecto:
+// `rows.length` sobre indefinido desmonta la aplicación entera, porque no hay
+// barrera de errores en la raíz. Un componente de presentación no puede poder
+// hacer eso. Se blinda aunque hoy ningún llamador le pase indefinido: el día
+// que uno lo haga, el peor caso tiene que ser una tabla vacía.
 function Table({ columns, rows, empty = "Sin registros" }) {
-  if (!rows.length) return <p style={{ color: "var(--color-text-secondary)", fontSize: 13 }}>{empty}</p>;
-  return <div style={{ overflowX: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}><thead><tr>{columns.map(c => <th key={c.label} style={{ textAlign: "left", padding: "9px 8px", color: "var(--color-text-secondary)", borderBottom: "1px solid var(--color-border-tertiary)", fontWeight: 600 }}>{c.label}</th>)}</tr></thead><tbody>{rows.map((row, i) => <tr key={row.id || i}>{columns.map(c => <td key={c.label} style={{ padding: "10px 8px", borderBottom: "1px solid var(--color-border-tertiary)" }}>{c.render ? c.render(row) : row[c.key]}</td>)}</tr>)}</tbody></table></div>;
+  const filas = Array.isArray(rows) ? rows : [];
+  if (!filas.length) return <p style={{ color: "var(--color-text-secondary)", fontSize: 13 }}>{empty}</p>;
+  return <div style={{ overflowX: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}><thead><tr>{columns.map(c => <th key={c.label} style={{ textAlign: "left", padding: "9px 8px", color: "var(--color-text-secondary)", borderBottom: "1px solid var(--color-border-tertiary)", fontWeight: 600 }}>{c.label}</th>)}</tr></thead><tbody>{filas.map((row, i) => <tr key={row.id || i}>{columns.map(c => <td key={c.label} style={{ padding: "10px 8px", borderBottom: "1px solid var(--color-border-tertiary)" }}>{c.render ? c.render(row) : row[c.key]}</td>)}</tr>)}</tbody></table></div>;
 }
 
 import { OrdenesDeServicio } from "./OrdenesDeServicio.jsx";

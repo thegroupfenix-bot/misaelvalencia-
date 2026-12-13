@@ -255,45 +255,25 @@ echo "═══ 3 · Pruebas de navegador (Chromium)"
 #
 # Se deja la lista, vacía: el día que haya otra roja hay dónde nombrarla con su
 # motivo, en vez de la tentación de eximirla por conteo.
-# GOS-346 · UNA ROJA NOMBRADA, con su diagnóstico medido y no con una excusa.
+# GOS-347 · La lista está VACÍA otra vez, y esta vez porque la roja SE CERRÓ.
 #
-# `app-sin-pantallas-en-blanco-browser` es nueva: abre la aplicación de GOS en
-# Chromium con la API devolviendo LISTA VACÍA —el caso más duro— y recorre el
-# menú ítem por ítem. Ya pagó su construcción: encontró que abrir el panel de
-# seguridad TUMBABA LA APLICACIÓN ENTERA, no dejaba una pantalla en blanco. Eso
-# está cerrado.
+# `app-sin-pantallas-en-blanco-browser` estuvo nombrada un ciclo con su
+# diagnóstico, y la puerta falló a propósito al verla verde para obligar a
+# sacarla. Lo que resultó ser, después de descartar cinco variables:
 #
-# Lo que queda, con lo que SÍ se midió:
+#   · La aplicación se desmontaba por `Table({rows})` haciendo `rows.length`
+#     con `rows` INDEFINIDO. Sin barrera de errores en la raíz, React desmonta
+#     el árbol entero: el menú desaparece y hay que recargar. No era una
+#     pantalla en blanco de un módulo; era la aplicación muerta por una tabla.
+#   · El `undefined` venía de `setOverdue(overview.overdue)` en Aduanas, sin
+#     comprobar que fuera un arreglo. Misma familia que `a?.entries ?? []` de
+#     GOS-346.
+#   · Y mi atribución estaba MAL todo el tiempo: culpé a `procurement` y a
+#     `customs` según la corrida, cuando `customs` revienta SOLA. Nunca la
+#     había probado aislada: le creí a lo que mi propia prueba atribuía.
 #
-#   · Recorriendo el menú completo, la aplicación se desmonta —el menú queda en
-#     CERO ítems y hay que recargar— con `Cannot read properties of undefined
-#     (reading 'length')`.
-#   · La vista a la que se le atribuye CAMBIA entre corridas: `procurement` en
-#     una, `customs` en otra. Y ninguna de las dos revienta POR SÍ SOLA:
-#     comprobado abriéndolas sueltas, el menú queda en 29.
-#   · O sea que es una respuesta TARDÍA de un panel anterior que aterriza
-#     cuando ya hay otro montado.
-#
-# GOS-347 · LO QUE SE DESCARTÓ BUSCÁNDOLA, para que nadie repita el camino:
-#
-#   · NO es el tipo de build: pasa igual con el minificado y sin minificar.
-#   · NO es el tiempo de espera entre vistas: 350 ms y 400 ms dan lo mismo.
-#   · NO es leer el `main` entre clics.
-#   · NO es la lista de prefijos que la simulación responde con `[]`: se igualó
-#     a la de la prueba y tampoco.
-#   · NO es ninguna vista por sí sola: `procurement` y `customs` abiertas
-#     sueltas dejan el menú en 29, y tampoco revientan los prefijos de 11, 16,
-#     19 y 21 vistas reproducidos FUERA de la prueba.
-#
-# Reproduce DENTRO de `node --test` y no fuera, con las mismas vistas, el mismo
-# build, la misma espera y la misma simulación. Esa diferencia es el siguiente
-# hilo: algo del entorno del corredor de pruebas —no de la aplicación— cambia el
-# tiempo lo suficiente para que la respuesta tardía caiga en el peor momento.
-# Se deja medido y no adivinado.
-#
-# Queda nombrada y no silenciada: el día que pase a verde, la puerta falla a
-# propósito para que alguien la saque de acá.
-BROWSER_ROJAS="app-sin-pantallas-en-blanco-browser"
+# Se deja la lista, vacía: el día que haya otra roja hay dónde nombrarla.
+BROWSER_ROJAS=""
 
 for p in $BROWSER_ROJAS; do
   if [ ! -f "$RAIZ/tests/$p.test.mjs" ]; then

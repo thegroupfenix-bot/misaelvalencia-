@@ -16,7 +16,7 @@ historia: muestran qué se preguntó y en qué orden.
 
 ---
 
-## LAS 47 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
+## LAS 49 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
 
 **Actualizado: 2026-12-12 (GOS-303).** El dueño pidió la lista numerada de
 corrido para contestar una por una. **Estos números son los que valen**: P1 a
@@ -37,7 +37,7 @@ dueño abre para contestar:
 - Y desde entonces se agregaron **trece** preguntas nuevas, P35 a P47, que el
   encabezado no contaba.
 
-**La cuenta de hoy: 47 abiertas** —P5 a P30, P32 a P52—.
+**La cuenta de hoy: 49 abiertas** —P5 a P30, P32 a P54—.
 
 ### Lo que de verdad bloquea trabajo hoy
 
@@ -340,6 +340,23 @@ exportan de verdad y las tres sí lo exigen—, y **EDITAR, ANULAR y APROBAR** (
 son verbos del catálogo sin la ruta que les corresponde: no hay endpoint para
 editar un costeo de agro ni para anular una tarifa. Cada uno es una función por
 construir, no un defecto por reparar.
+
+**P53.** ¿La pantalla de **Usuarios** debe poder crear uno, o solo listar?
+Medido hoy en navegador (GOS-347): de las 29 vistas del menú, **28 ofrecen al
+menos un control con el que una persona puede hacer algo** —«Nueva Operación»,
+«Nuevo SCO», «Cargar uno nuevo», «Nueva Contraparte»—. La única sin **ningún**
+botón ni campo es **Usuarios**: lista y nada más.
+
+*No le agrego un botón por mi cuenta* porque crear un usuario es decidir quién
+entra al sistema, y eso pasa por su eje de permisos y por el cargo. Dos salidas:
+(a) la pantalla es solo de consulta y el alta vive en Administración —y entonces
+conviene que lo diga, para que nadie la busque ahí—, o (b) debe poder dar de
+alta, y entonces construyo el formulario con el cargo obligatorio, que es lo que
+hoy falta para que la nómina salga del piso.
+
+**P54.** La pantalla de **Leads de cotización** tiene tres campos de filtro y
+**ningún botón de acción**. ¿Un lead se convierte en cliente desde ahí, o solo se
+consulta y el alta se hace en Clientes? Hoy se consulta y nada más.
 
 ## AVISO URGENTE, NO PREGUNTA · El respaldo estaba roto y el volumen sigue sin montar
 
