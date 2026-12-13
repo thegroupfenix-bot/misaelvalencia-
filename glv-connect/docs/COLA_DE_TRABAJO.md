@@ -7029,6 +7029,62 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-329 · El despacho mostraba la mitad de su propio cierre
+
+Sexta y última de las diez lecturas sin pantalla: `GET /receptions/despacho/:id`.
+Es **la pareja de GOS-327**, y juntas cierran el ciclo de un despacho:
+
+| Cuándo importa | Qué | Estado |
+|---|---|---|
+| **Antes** de que salga | la remisión — sin ella el faltante se mide contra el plan | GOS-327 |
+| **Después** de que llegó | el acta — una entrega sin acta no se puede defender | **éste** |
+
+El despacho mostraba solo la primera.
+
+Y la ruta devuelve más que «sí o no»: trae el acta **con su diferencia ya
+calculada** —cuánto faltó y **contra qué se comparó**—, así que la pantalla no
+calcula nada y puede decir si el faltante se le puede reclamar a alguien.
+
+### Dos decisiones
+
+1. **El aviso solo aparece después de que el camión llegó.** La condición es la
+   misma que usa el servidor —entregado o llegado— leída del mismo dato, no
+   recopiada. Reprocharle un acta a un camión en camino es ruido, y el ruido se
+   aprende a ignorar: entonces se pierde también para cuando sí corresponde.
+2. **No bloquea.** Un acta se levanta con el camión descargado delante; el
+   sistema no puede obligar a que exista, **solo puede dejar de callárselo**.
+
+### Mis defectos: cuatro, y uno es de otra clase
+
+1. **Una prueba pasaba antes de escribir el código.** Buscaba `delivered_at` y
+   `arrived_at`, que ya se usaban ahí para otra cosa. **Esta vez lo vi al correr
+   la prueba por primera vez**, no al sabotear — que es el único progreso real
+   que puedo mostrar en esto.
+2. **Contar no es comprobar.** Mi guarda pedía «al menos dos bloques
+   condicionados»; quité la guarda de la tarjeta que reclama y el conteo seguía
+   dando dos, porque el chip y la otra tarjeta la conservaban.
+3. **El nombre que sirve para otra cosa**: aceptaba `hay_diferencia`, que elige
+   el color de la tarjeta, así que borrar el texto que dice cuánto faltó dejaba
+   la prueba verde.
+4. **Y uno que no es un defecto de prueba sino de honestidad**: un sabotaje **no
+   se aplicó** —el ancla no existía, el avance de etapa no es un botón con
+   `disabled` sino un componente— y el verde que vi después **no medía nada**.
+   Eso no es «pasó», es «no se probó», y hay que decirlo así. Con el ancla real,
+   muerde.
+
+Seis sabotajes, los seis rojos al final.
+
+### Con esto se cierra el frente de las diez lecturas
+
+De las diez que ninguna pantalla pedía: **seis eran huecos reales** y están
+cerrados; **dos** las usa ahora la pantalla del extracto (GOS-323); y **dos no
+eran huecos** — la regla del anticipo ya está en la tabla de Condiciones
+Comerciales con sus notas, y el atajo que la resuelve por tipo es innecesario.
+
+Decirlo completo importa: de veinte rutas que mis dos barridos marcaron, **seis
+eran falsos positivos míos**. El barrido sirve para saber dónde mirar, no para
+contar hallazgos.
+
 ## GOS-328 · Dos copias de una regla, y un verde sobre código que se movió
 
 ### Lo que encontré, y lo que NO es
