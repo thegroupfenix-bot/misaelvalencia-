@@ -1,5 +1,8 @@
 // Prueba de navegador: verificación de correo de registro-clientes.html (HTML y glv-forms.js reales).
-// Apps Script simulado con page.route; sin tráfico externo. Datos ficticios.
+// GOS-344 · Backend de GOS simulado con page.route; sin tráfico externo. Datos
+// ficticios. Antes decía «Apps Script simulado» y esa era la prueba del desfase:
+// la página se movió a /registration/* y esta cabecera se quedó nombrando al
+// servidor anterior.
 // Requiere: playwright-core ; CHROME_PATH=/usr/bin/chromium
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -24,26 +27,59 @@ const GLV = 'GLV-CL-2026-000001', GOOD = '123456';
 async function open(viewport) {
   const ctx = await browser.newContext({ viewport, hasTouch: viewport.width < 500 });
   const calls = [];
+  // ─── GOS-344 · SE SIMULA EL BACKEND QUE LA PÁGINA USA DE VERDAD ──────────
+  //
+  // Esta prueba simulaba APPS SCRIPT, o sea que se escribió cuando
+  // `registro-clientes.html` usaba el flujo compartido de `glv-forms.js`. La
+  // página se movió al backend de GOS —`/registration/request-code`,
+  // `/verify-code`, `/resend-code`— y la prueba se quedó midiendo el contrato
+  // de otro servidor: por eso llevaba roja desde entonces, y nadie lo vio
+  // porque la puerta no corría las de navegador hasta GOS-343.
+  //
+  // Y una CORRECCIÓN de lo que yo mismo escribí al encontrarla: dije que esta
+  // página «no tiene los cinco intentos ni el vencimiento» del componente
+  // compartido. Es FALSO. Los impone el SERVIDOR —CODE_EXPIRY de 15 minutos,
+  // MAX_ATTEMPTS 5, MAX_RESENDS 3 en `routes/registration.js`—, que es más
+  // fuerte que hacerlo en el navegador: lo del navegador se salta con la
+  // consola. Lo único que sí le falta es el multiidioma.
+  //
+  // Las respuestas que se simulan abajo son las FORMAS REALES, leídas de
+  // `routes/registration.js` y de lo que la página lee de ellas, no inventadas:
+  //
+  //   request-code  → { ok, state:'PENDING', email: enmascarado, resend_at }
+  //   verify-code   → { ok, glv_code, registeredAt }  |  400/404/410/429 con
+  //                   { error, expired?, too_many_attempts? }
+  //   resend-code   → { ok, resent_at, resend_at, resends_remaining }
   await ctx.route('**/*', (route) => {
     const u = route.request().url();
     if (u.startsWith('http://127.0.0.1')) return route.continue();
-    if (u.startsWith('https://script.google.com/')) {
+    const m = /\/registration\/(request-code|verify-code|resend-code)$/.exec(u);
+    if (m) {
       const req = route.request();
-      if (req.method() === 'GET') return route.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ ok: true, origin: new URL(u).searchParams.get('origin'), channel: new URL(u).searchParams.get('channel'), issued: Date.now() - 5000, signature: 'sim' }) });
       const body = JSON.parse(req.postData() || '{}');
-      calls.push(body.action || 'submit');
-      let out;
-      if (!body.action) out = { ok: true, state: 'PENDIENTE', resendAt: new Date(Date.now() + 2000).toISOString() };
-      else if (body.action === 'resend') out = { ok: true, state: 'PENDIENTE', resendAt: new Date(Date.now() + 60000).toISOString() };
-      else if (body.verificationCode === GOOD) out = { ok: true, code: GLV, mailStatus: 'SENT', registeredAt: new Date().toISOString() };
-      else out = { ok: false, error: 'INVALID_CODE' };
-      return route.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(out) });
+      calls.push(m[1]);
+      const json = (status, out) => route.fulfill({ status, contentType: 'application/json',
+        headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(out) });
+      if (m[1] === 'request-code') {
+        return json(200, { ok: true, state: 'PENDING', email: 'f***@example.invalid',
+                           resend_at: new Date(Date.now() + 2000).toISOString() });
+      }
+      if (m[1] === 'resend-code') {
+        return json(200, { ok: true, resent_at: new Date().toISOString(),
+                           resend_at: new Date(Date.now() + 60000).toISOString(),
+                           resends_remaining: 2 });
+      }
+      if (String(body.code) === GOOD) {
+        return json(200, { ok: true, glv_code: GLV, registeredAt: new Date().toISOString() });
+      }
+      // El 400 con su frase es lo que la página pinta en el `role="alert"`.
+      return json(400, { ok: false, error: 'Código incorrecto.' });
     }
     return route.abort();
   });
   const page = await ctx.newPage();
   await page.goto(base, { waitUntil: 'domcontentloaded' });
-  await page.waitForFunction(() => window.GLVForms);
+  await page.waitForFunction(() => typeof window.submitKYC === 'function');
   // Rellena el formulario real con datos ficticios.
   await page.evaluate(() => {
     const set = (id, v) => { const e = document.getElementById(id); if (!e) throw new Error('falta ' + id); if (e.tagName === 'SELECT') { e.selectedIndex = Math.max(1, e.selectedIndex); } else e.value = v; };
@@ -93,7 +129,11 @@ for (const vp of [{ width: 1280, height: 800 }, { width: 390, height: 844 }, { w
   await page.focus('#glv-verification-code');
   // Código incorrecto
   await page.fill('#glv-verification-code', '000000');
-  await page.click(`${panel} button[type=submit]`);
+  // GOS-344 · `[data-verify]` y no `button[type=submit]`: el panel de esta página
+  // vive DENTRO de `#kycForm` y un formulario no anida otro, así que su botón de
+  // verificar no puede ser `submit` sin enviar el KYC entero con Enter. El
+  // gancho es el mismo contrato; la etiqueta HTML no puede serlo.
+  await page.click(`${panel} [data-verify]`);
   await page.waitForFunction((s) => /ncorrecto/.test(document.querySelector(s + ' [role=status]').textContent), panel);
   assert.equal(await page.locator('#kycSuccess.show').count(), 0, name + ': el código incorrecto no confirma');
   assert.equal(await page.getAttribute('#glv-verification-code', 'aria-invalid'), 'true');
@@ -102,7 +142,9 @@ for (const vp of [{ width: 1280, height: 800 }, { width: 390, height: 844 }, { w
   await page.waitForFunction((s) => !document.querySelector(s + ' [data-resend]').disabled, panel, { timeout: 8000 });
   await resend.click();
   await page.waitForFunction((s) => /Nuevo código/.test(document.querySelector(s + ' [role=status]').textContent), panel);
-  assert.ok(calls.includes('resend'), name + ': reenvío enviado a Apps Script');
+  // Los nombres son los EXTREMOS REALES, no apodos: si mañana la página llama a
+  // otro, la prueba lo dice en vez de pasar por casualidad.
+  assert.ok(calls.includes('resend-code'), name + ': reenvío pedido al backend de GOS');
   // Retorno al formulario
   await page.click(`${panel} [data-back]`);
   assert.equal(await page.locator(panel).count(), 0, name + ': el panel se cierra');
@@ -112,12 +154,17 @@ for (const vp of [{ width: 1280, height: 800 }, { width: 390, height: 844 }, { w
   await page.waitForSelector(panel, { timeout: 15000 });
   assert.equal(await page.evaluate(() => document.activeElement.id), 'glv-verification-code');
   await page.fill('#glv-verification-code', GOOD);
-  await page.click(`${panel} button[type=submit]`);
+  // GOS-344 · `[data-verify]` y no `button[type=submit]`: el panel de esta página
+  // vive DENTRO de `#kycForm` y un formulario no anida otro, así que su botón de
+  // verificar no puede ser `submit` sin enviar el KYC entero con Enter. El
+  // gancho es el mismo contrato; la etiqueta HTML no puede serlo.
+  await page.click(`${panel} [data-verify]`);
   await page.waitForSelector('#kycSuccess.show', { timeout: 15000 });
   assert.match(await page.textContent('#cliCodeDisplay'), new RegExp(GLV), name + ': número GLV visible');
   assert.equal(await page.locator(panel).count(), 0, name + ': el panel desaparece al confirmar');
   assert.ok(!(await page.locator('#kycForm').isVisible()));
-  assert.ok(calls.filter((c) => c === 'verify').length >= 2);
+  assert.ok(calls.filter((c) => c === 'verify-code').length >= 2,
+    name + ': se verificó dos veces — la fallida y la buena');
   await ctx.close();
   results.push(name); console.log('  PASS verificación en línea a ' + name);
 }

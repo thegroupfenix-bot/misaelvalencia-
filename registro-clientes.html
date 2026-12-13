@@ -877,6 +877,12 @@ function _glvShowCodeDialog(email, pendingData, empresa) {
   _glvClosePanel();
   var panel = document.createElement('section');
   panel.id = 'glvVerifyPanel';
+  // GOS-344 · El MISMO atributo que el panel del componente compartido de
+  // `glv-forms.js`. Esta página habla con otro backend —el de GOS— y por eso
+  // tiene su propio panel, pero el contrato de SELECTORES se comparte: así una
+  // sola prueba de navegador comprueba los mismos requisitos en las dos
+  // páginas, y una tercera no puede divergir en silencio.
+  panel.setAttribute('data-glv-verification', '');
   panel.setAttribute('role', 'region');
   panel.setAttribute('aria-labelledby', 'glvVerifyTitle');
   panel.style.cssText = 'margin-top:1.2rem;padding:1rem 1.1rem;background:#0d1724;border:1px solid rgba(201,168,76,0.35);border-radius:10px';
@@ -888,18 +894,23 @@ function _glvShowCodeDialog(email, pendingData, empresa) {
   p1.style.cssText = 'color:#e2e8f0;font-size:.92rem;margin:0 0 .8rem';
   p1.textContent = 'Ingrese el código de 6 dígitos enviado a ' + masked + '. Puede cerrar esta guía y continuar editando el formulario.';
   var lbl = document.createElement('label');
-  lbl.setAttribute('for', '_glv_inp');
+  lbl.setAttribute('for', 'glv-verification-code');
   lbl.style.cssText = 'display:block;color:#94a3b8;font-size:.8rem;margin-bottom:4px';
   lbl.textContent = 'Código de verificación';
   var inp = document.createElement('input');
-  inp.type = 'text'; inp.id = '_glv_inp'; inp.maxLength = 6;
+  inp.type = 'text'; inp.id = 'glv-verification-code'; inp.maxLength = 6;
   inp.setAttribute('maxlength', '6');
   inp.setAttribute('inputmode', 'numeric'); inp.setAttribute('pattern', '[0-9]*');
   inp.setAttribute('autocomplete', 'one-time-code'); inp.placeholder = '000000';
   inp.setAttribute('aria-describedby', '_glv_err _glv_tmr_wrap');
   inp.style.cssText = 'width:100%;box-sizing:border-box;text-align:center;font-size:1.6rem;letter-spacing:.4em;padding:10px;background:#1e2d3e;border:1px solid rgba(201,168,76,0.3);border-radius:8px;color:#C9A84C;font-family:monospace';
   var err = document.createElement('div');
-  err.id = '_glv_err'; err.setAttribute('role', 'alert');
+  // `role=status` y no `alert`: por acá pasan el error del código Y los avisos
+  // («Nuevo código enviado»), y `alert` interrumpe al lector de pantalla cada
+  // vez. `aria-live=polite` dice lo mismo sin cortar. Es además el gancho que el
+  // componente compartido usa.
+  err.id = '_glv_err'; err.setAttribute('role', 'status');
+  err.setAttribute('aria-live', 'polite');
   err.style.cssText = 'color:#f87171;font-size:.85rem;margin:6px 0 0;min-height:20px';
   var tw = document.createElement('div');
   tw.id = '_glv_tmr_wrap';
@@ -909,10 +920,25 @@ function _glvShowCodeDialog(email, pendingData, empresa) {
   tw.appendChild(tmrEl); tw.appendChild(document.createTextNode(' restantes'));
   var row = document.createElement('div');
   row.style.cssText = 'display:flex;gap:10px;flex-wrap:wrap;margin-top:10px';
-  function mk(id, txt, css) { var b = document.createElement('button'); b.type = 'button'; b.id = id; b.textContent = txt; b.style.cssText = css; return b; }
-  var vb = mk('_glv_vbtn', 'Verificar código', 'flex:1;background:#C9A84C;color:#0d1724;border:none;border-radius:6px;padding:10px 14px;font-weight:700;cursor:pointer');
-  var rb = mk('_glv_rbtn', 'Reenviar código', 'flex:1;background:transparent;color:#94a3b8;border:1px solid rgba(148,163,184,0.3);border-radius:6px;padding:10px 14px;cursor:pointer');
-  var cb = mk('_glv_cbtn', 'Cerrar', 'background:transparent;color:#94a3b8;border:1px solid rgba(148,163,184,0.3);border-radius:6px;padding:10px 14px;cursor:pointer');
+  // GOS-344 · Los MISMOS ganchos que el panel del componente compartido:
+  // `data-verify`, `data-resend`, `data-back`. Son atributos, así que no cambian
+  // una coma del comportamiento, y con ellos una sola prueba de navegador
+  // comprueba los mismos requisitos en las dos páginas.
+  //
+  // LO QUE NO SE COPIA, Y POR QUÉ: el compartido pone su botón de verificar como
+  // `type=submit` dentro de su propio `<form>`. Acá NO se puede: este panel se
+  // añade DENTRO de `#kycForm`, un formulario no puede anidar otro, y un
+  // `type=submit` ahí enviaría el formulario KYC entero con Enter. Se quedan en
+  // `type=button` con su gancho, que es la forma correcta en este sitio.
+  function mk(id, txt, css, gancho) {
+    var b = document.createElement('button'); b.type = 'button'; b.id = id;
+    b.textContent = txt; b.style.cssText = css;
+    if (gancho) b.setAttribute(gancho, '');
+    return b;
+  }
+  var vb = mk('_glv_vbtn', 'Verificar código', 'flex:1;background:#C9A84C;color:#0d1724;border:none;border-radius:6px;padding:10px 14px;font-weight:700;cursor:pointer', 'data-verify');
+  var rb = mk('_glv_rbtn', 'Reenviar código', 'flex:1;background:transparent;color:#94a3b8;border:1px solid rgba(148,163,184,0.3);border-radius:6px;padding:10px 14px;cursor:pointer', 'data-resend');
+  var cb = mk('_glv_cbtn', 'Cerrar', 'background:transparent;color:#94a3b8;border:1px solid rgba(148,163,184,0.3);border-radius:6px;padding:10px 14px;cursor:pointer', 'data-back');
   cb.setAttribute('aria-label', 'Cerrar guía de verificación');
   row.appendChild(vb); row.appendChild(rb); row.appendChild(cb);
   [h, p1, lbl, inp, err, tw, row].forEach(function(n){ panel.appendChild(n); });
@@ -942,14 +968,26 @@ function _glvShowCodeDialog(email, pendingData, empresa) {
 }
 
 function _glvVerifyCode(email) {
-  var inp = document.getElementById('_glv_inp');
+  var inp = document.getElementById('glv-verification-code');
   var errEl = document.getElementById('_glv_err');
   var vbtn  = document.getElementById('_glv_vbtn');
   if (!inp) return;
+  // GOS-344 · El campo se MARCA como inválido, no solo se escribe el error al
+  // lado. La página no ponía `aria-invalid` ni una vez —el componente compartido
+  // sí lo hace—, así que un lector de pantalla anunciaba el texto del error sin
+  // decir QUÉ campo está mal. En un panel de un solo campo parece obvio; para
+  // quien navega por campos, no lo es.
+  //
+  // Va en un ayudante y no repetido en los cuatro sitios que escriben el error:
+  // cuatro copias de la misma regla es como tres se quedan sin arreglar.
+  function _glvMarca(malo, texto) {
+    inp.setAttribute('aria-invalid', malo ? 'true' : 'false');
+    if (errEl) errEl.textContent = texto || '';
+  }
   var code = inp.value.trim();
-  if (!/^\d{6}$/.test(code)) { if(errEl) errEl.textContent='El código debe ser 6 dígitos numéricos.'; return; }
+  if (!/^\d{6}$/.test(code)) { _glvMarca(true, 'El código debe ser 6 dígitos numéricos.'); return; }
   if (vbtn) { vbtn.disabled=true; vbtn.textContent='Verificando...'; }
-  if (errEl) errEl.textContent='';
+  _glvMarca(false, '');
   fetch(GLV_API + '/registration/verify-code', {
     method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({email:email, code:code})
@@ -971,12 +1009,12 @@ function _glvVerifyCode(email) {
       alert(res.d.error||'El código ha expirado o se superaron los intentos. Reinicie el proceso.');
     } else {
       if(vbtn){vbtn.disabled=false;vbtn.textContent='Verificar código';}
-      if(errEl) errEl.textContent = res.d.error||'Código incorrecto.';
+      _glvMarca(true, res.d.error||'Código incorrecto.');
     }
   })
   .catch(function(err) {
     if(vbtn){vbtn.disabled=false;vbtn.textContent='Verificar código';}
-    if(errEl) errEl.textContent='Error de conexión. Intente nuevamente.';
+    _glvMarca(true, 'Error de conexión. Intente nuevamente.');
     console.error('[GLV] verify-code:', err);
   });
 }
@@ -992,7 +1030,18 @@ function _glvResendCode(email) {
   .then(function(r){ return r.json().then(function(d){ return {s:r.status,d:d}; }); })
   .then(function(res) {
     if (res.d.ok) {
-      if(errEl) errEl.textContent='';
+      // GOS-344 · La confirmación va a la REGIÓN DE ESTADO y no solo al texto
+      // del botón, y dice lo que de verdad importa: QUE EL ANTERIOR YA NO VALE.
+      //
+      // Verificado en el servidor antes de escribirlo: `resend-code` hace
+      // `UPDATE registration_codes SET invalidated=1` y emite uno nuevo. Antes
+      // esto no se decía en ninguna parte, así que el cliente que tecleara el
+      // código del primer correo quemaba uno de sus cinco intentos sin poder
+      // saber por qué. Y un lector de pantalla anuncia los cambios de
+      // `role=status`, no el cambio de etiqueta de un botón.
+      if(errEl) errEl.textContent='Nuevo código enviado. El anterior ya no es válido.';
+      var _inp = document.getElementById('glv-verification-code');
+      if(_inp){ _inp.value=''; _inp.setAttribute('aria-invalid','false'); _inp.focus({preventScroll:true}); }
       if(rbtn){
         rbtn.textContent='✓ Código reenviado';
         setTimeout(function(){if(rbtn){rbtn.disabled=false;rbtn.textContent='Reenviar código';}},30000);

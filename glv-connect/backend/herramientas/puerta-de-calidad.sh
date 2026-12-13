@@ -240,7 +240,20 @@ echo "═══ 3 · Pruebas de navegador (Chromium)"
 #     anterior.
 #
 # Una prueba que nadie corre no es una prueba: es un archivo.
-BROWSER_ROJAS="registro-clientes-verification-browser"
+# GOS-344 · La lista está VACÍA: la única que nombraba pasó a verde al día
+# siguiente, y la puerta falló a propósito para obligar a sacarla de acá. El
+# mecanismo hizo exactamente su trabajo.
+#
+# Lo que resultó ser, y conviene dejarlo escrito porque mi primer diagnóstico
+# fue FALSO: no era que la página no tuviera los cinco intentos ni el
+# vencimiento —los impone el SERVIDOR, que es más fuerte—. Era que la prueba
+# simulaba APPS SCRIPT mientras la página habla con /registration/*, así que
+# medía el contrato de otro servidor. Al reescribirla contra el backend real
+# aparecieron tres defectos de la página que nadie veía.
+#
+# Se deja la lista, vacía: el día que haya otra roja hay dónde nombrarla con su
+# motivo, en vez de la tentación de eximirla por conteo.
+BROWSER_ROJAS=""
 
 for p in $BROWSER_ROJAS; do
   if [ ! -f "$RAIZ/tests/$p.test.mjs" ]; then
@@ -284,10 +297,8 @@ else
         echo "  $n · VERDE, y estaba en la lista de rojas: quítela de ahí"
         FALLAS=$((FALLAS + 1))
       else
-        echo "  $n · roja y nombrada — registro-clientes.html se escribió su PROPIO"
-        echo "      panel de verificación (glvVerifyPanel, _glv_inp) en vez de usar"
-        echo "      el compartido de glv-forms.js, así que no tiene sus cinco"
-        echo "      intentos, su vencimiento ni sus cinco idiomas. No cuenta hoy."
+        echo "  $n · roja y nombrada — no cuenta hoy. El motivo vive en la"
+        echo "      lista BROWSER_ROJAS, donde se escribe al nombrarla."
       fi
     else
       if [ "$verde" = "si" ]; then
