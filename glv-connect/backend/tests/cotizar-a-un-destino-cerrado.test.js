@@ -531,3 +531,143 @@ test("una ruta sin historia NO avisa nada", () => {
   assert.equal(a.reabierta_tras ?? null, null,
     "una ruta que nunca se cerró no tiene nada que avisar");
 });
+
+// ─── GOS-361 · UNA CONFIRMACIÓN SIN REQUISITOS NO CONFIRMA NADA ─────────────
+//
+// Misma pregunta que GOS-360: ¿cómo haría esto alguien que no quiere que se
+// note? Medido antes de afirmarlo: confirmar la ruta, desactivar su único
+// requisito, y la ruta sigue CONFIRMADA con cero requisitos activos.
+//
+// `confirmarRuta` prohíbe confirmar con cero —«confirmar que el catálogo está
+// completo cuando está vacío diría que el destino no exige nada, y eso no es
+// cierto de ningún destino»— pero desactivar el último DESPUÉS llega al mismo
+// estado, y nada lo notaba.
+//
+// LA DISTINCIÓN QUE SE APLICÓ, y es la mitad del arreglo: la ADMISIBILIDAD
+// responde «¿alguien cerró este destino?», y una ruta que alguien confirmó es
+// una afirmación de que está abierto aunque falte cargar el catálogo. El
+// EXPEDIENTE afirma otra cosa: «el catálogo está completo». Solo la segunda se
+// cae sin requisitos, así que solo esa se tocó.
+
+test("una ruta confirmada SIN requisitos activos deja de sostener un COMPLETO", () => {
+  const u = H.seed("gos361_vet", "VETERINARIO");
+  const ins = H.db.prepare(`INSERT INTO health_requirements
+      (origin_country, destination_country, species_code, requirement_kind, name,
+       mandatory, active, created_by)
+     VALUES ('CO','DJ','BOV_NOVILLO','CERTIFICADO','Certificado',1,1,?)`).run(u.id);
+
+  assert.equal(hreq.confirmarRuta({ origin_country: "CO", destination_country: "DJ",
+    species_code: "BOV_NOVILLO", source: "protocolo bilateral" }, u.id).ok, true);
+
+  // Con el requisito puesto, la confirmación vale.
+  assert.ok(hreq.confirmacionVigente("CO", "DJ", "BOV_NOVILLO"),
+    "con al menos un requisito activo, la confirmación sostiene el COMPLETO");
+
+  // Se desactiva el único requisito. ESTO NO SE BLOQUEA: quitar un requisito
+  // que de verdad dejó de aplicar es legítimo.
+  const d = hreq.desactivarRequisito(ins.lastInsertRowid,
+    { reason: "el destino dejó de exigirlo segun consulta a la autoridad" }, u.id);
+  assert.equal(d.ok, true, JSON.stringify(d));
+
+  // Y ahora la confirmación ya no vale, aunque la fila siga ahí.
+  assert.ok(H.db.prepare(
+    `SELECT 1 FROM health_requirement_routes
+      WHERE origin_country='CO' AND destination_country='DJ' AND withdrawn_at IS NULL`).get(),
+    "la fila sigue sin retirar");
+  assert.equal(hreq.confirmacionVigente("CO", "DJ", "BOV_NOVILLO"), null,
+    "pero la confirmación NO puede sostener un «catálogo completo» cuando no " +
+    "hay nada cargado: el expediente diría «cumple todo» porque no hay nada " +
+    "contra qué compararlo, que es el peor resultado posible de este módulo");
+});
+
+test("la confirmación vuelve a valer sola al cargar un requisito", () => {
+  // El contrapeso: no hace falta reconfirmar la ruta a mano. Si hiciera falta,
+  // alguien tendría que acordarse, y lo que nadie recuerda no pasa.
+  const u = H.seed("gos361_vet2", "VETERINARIO");
+  H.db.prepare(`INSERT INTO health_requirements
+      (origin_country, destination_country, species_code, requirement_kind, name,
+       mandatory, active, created_by)
+     VALUES ('CO','KM','BOV_NOVILLO','CERTIFICADO','Cert',1,1,?)`).run(u.id);
+  hreq.confirmarRuta({ origin_country: "CO", destination_country: "KM",
+    species_code: "BOV_NOVILLO", source: "protocolo bilateral" }, u.id);
+
+  H.db.prepare(`UPDATE health_requirements SET active = 0
+     WHERE destination_country = 'KM'`).run();
+  assert.equal(hreq.confirmacionVigente("CO", "KM", "BOV_NOVILLO"), null);
+
+  H.db.prepare(`UPDATE health_requirements SET active = 1
+     WHERE destination_country = 'KM'`).run();
+  assert.ok(hreq.confirmacionVigente("CO", "KM", "BOV_NOVILLO"),
+    "al volver a haber requisitos, la confirmación vale otra vez sin que nadie " +
+    "tenga que acordarse de reconfirmar");
+});
+
+test("una vigencia vencida tampoco sostiene un COMPLETO", () => {
+  const u = H.seed("gos361_vet3", "VETERINARIO");
+  H.db.prepare(`INSERT INTO health_requirements
+      (origin_country, destination_country, species_code, requirement_kind, name,
+       mandatory, active, created_by)
+     VALUES ('CO','SY','BOV_NOVILLO','CERTIFICADO','Cert',1,1,?)`).run(u.id);
+  hreq.confirmarRuta({ origin_country: "CO", destination_country: "SY",
+    species_code: "BOV_NOVILLO", source: "protocolo bilateral" }, u.id);
+  H.db.prepare(`UPDATE health_requirement_routes SET valid_until = '2026-01-01'
+     WHERE destination_country = 'SY'`).run();
+
+  assert.equal(hreq.confirmacionVigente("CO", "SY", "BOV_NOVILLO"), null,
+    "el expediente de un lote no puede apoyarse en un protocolo caducado, igual " +
+    "que la cotización no puede (GOS-353)");
+});
+
+test("el EXPEDIENTE de un lote deja de decir COMPLETO sin requisitos", () => {
+  // ESTA PRUEBA EXISTE PORQUE UN SABOTAJE NO DIO ROJO.
+  //
+  // Las tres de arriba comprueban `confirmacionVigente` directamente. Cambié el
+  // expediente para que volviera a usar la búsqueda CRUDA —el defecto— y las
+  // tres siguieron verdes: medían la función, no su efecto. Es «probé la puerta,
+  // no la salida», el mismo error que cometí esta misma jornada con la exención
+  // de credenciales.
+  //
+  // Un cableado que ninguna prueba recorre se desconecta en el primer refactor
+  // y nadie se entera.
+  const u = H.seed("gos361_vet4", "VETERINARIO");
+  const ins = H.db.prepare(`INSERT INTO health_requirements
+      (origin_country, destination_country, species_code, requirement_kind, name,
+       mandatory, active, created_by)
+     VALUES ('CO','MR','BOV_NOVILLO','CERTIFICADO','Certificado',1,1,?)`).run(u.id);
+  hreq.confirmarRuta({ origin_country: "CO", destination_country: "MR",
+    species_code: "BOV_NOVILLO", source: "protocolo bilateral" }, u.id);
+
+  const lote = H.db.prepare(`INSERT INTO animal_lots
+      (lot_code, species_code, head_count, origin_country, destination_country,
+       status, created_by, organization_id)
+     VALUES ('L-GOS361', 'BOV_NOVILLO', 10, 'CO', 'MR', 'EN_PREPARACION', ?, ?)`)
+    .run(u.id, H.GLV);
+
+  const conReq = hreq.expedienteDeLote(lote.lastInsertRowid, u.id);
+  assert.equal(conReq.ok, true, JSON.stringify(conReq));
+  const antes = JSON.stringify(conReq);
+
+  H.db.prepare("UPDATE health_requirements SET active = 0 WHERE id = ?")
+    .run(ins.lastInsertRowid);
+
+  const sinReq = hreq.expedienteDeLote(lote.lastInsertRowid, u.id);
+  assert.equal(sinReq.ok, true, JSON.stringify(sinReq));
+
+  // SOBRE EL CAMPO EXACTO que el cableado controla, y esto también lo aprendí de
+  // un sabotaje: mi primera versión comparaba el expediente entero contra su
+  // versión anterior, y seguía verde con el cableado roto, porque el expediente
+  // CAMBIA de todos modos al desactivarse el requisito. Una comparación que
+  // cambia por otro motivo no mide lo que uno cree.
+  //
+  // `catalogo_confirmado` es lo único que esa confirmación decide, y es
+  // exactamente la afirmación que no se puede sostener sin requisitos.
+  assert.equal(conReq.catalogo_confirmado, true,
+    "con el requisito puesto, el catálogo sí está confirmado");
+  assert.equal(sinReq.catalogo_confirmado, false,
+    "sin un solo requisito cargado, el expediente NO puede declarar el catálogo " +
+    "confirmado: diría «cumple todo» porque no hay nada contra qué compararlo, " +
+    "que es el peor resultado posible de este módulo");
+  assert.equal(sinReq.catalogo_confirmado_por ?? null, null,
+    "ni nombrar a quien lo confirmó, porque esa persona confirmó otra cosa");
+  assert.notEqual(JSON.stringify(sinReq), antes);
+});

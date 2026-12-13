@@ -257,6 +257,53 @@ function crearRequisito(b = {}, userId = null) {
 // recuento de filas: el sistema no puede saber si faltan requisitos que nadie
 // cargó. Es exactamente la misma razón por la que un requisito de clase no
 // automática sale MANUAL en vez de darse por cumplido.
+// GOS-361 · UNA CONFIRMACIÓN SIN REQUISITOS NO CONFIRMA NADA.
+//
+// Lo encontré con la misma pregunta que GOS-360 —¿cómo haría esto alguien que no
+// quiere que se note?— y lo medí antes de afirmarlo:
+//
+//   confirmar ruta CO→LY           → ok (1 requisito)
+//   desactivar ese requisito       → ok
+//   requisitos activos: 0 · ruta SIGUE CONFIRMADA: true
+//
+// `confirmarRuta` PROHÍBE confirmar con cero requisitos, y el motivo está
+// escrito: «confirmar que el catálogo está completo cuando está vacío diría que
+// el destino no exige nada, y eso no es cierto de ningún destino». Pero
+// desactivar el último requisito DESPUÉS llega al mismo estado prohibido, y
+// nada lo notaba. La guarda estaba en una puerta y al estado se llegaba por
+// otra: exactamente el patrón de GOS-360.
+//
+// Lo que eso rompe: `expedienteDeLote` usa la confirmación para decir COMPLETO,
+// y con cero requisitos la lista de faltantes está vacía. O sea que el
+// expediente diría «cumple todo» porque NO HAY NADA contra qué compararlo. Un
+// expediente que parece en regla por ausencia de exigencias es el peor resultado
+// posible de este módulo.
+//
+// SE DERIVA, no se bloquea el desactivar: quitar un requisito que de verdad dejó
+// de aplicar es legítimo, y bloquearlo amurallaría una acción correcta. Lo que
+// cambia es que la confirmación deja de valer mientras no haya nada que
+// confirmar, y vuelve a valer sola en cuanto se cargue un requisito.
+//
+// NO va dentro de `rutaConfirmada` —que es la búsqueda cruda de la fila— porque
+// `retirarRuta` la usa para comprobar que hay algo que retirar: si devolviera
+// nulo, no se podría retirar una ruta para dejar escrito su motivo, que es
+// justamente lo que uno querría poder hacer en este caso.
+function confirmacionVigente(origen, destino, especie) {
+  const fila = rutaConfirmada(origen, destino, especie);
+  if (!fila) return null;
+  if (fecha.vencido(fila.valid_until)) return null;
+
+  const cuantos = db.prepare(`SELECT COUNT(*) c FROM health_requirements
+     WHERE origin_country = ? AND destination_country = ?
+       AND (species_code = ? OR species_code = '*') AND active = 1`)
+    .get(String(origen || "").toUpperCase(),
+         String(destino || "").toUpperCase(),
+         String(especie || "").toUpperCase()).c;
+  if (cuantos === 0) return null;
+
+  return fila;
+}
+
 function rutaConfirmada(origen, destino, especie) {
   return db.prepare(`SELECT * FROM health_requirement_routes
      WHERE origin_country = ? AND destination_country = ?
@@ -764,7 +811,9 @@ function expedienteDeLote(lotId, userId = null, { fechaEmbarque = null } = {}) {
   // GOS-337 · Con el nombre de quien confirmó, para que el expediente no diga
   // solo «confirmado» sino quién lo confirmó y contra qué.
   const confirmada = (() => {
-    const f = rutaConfirmada(lote.origin_country, lote.destination_country,
+    // GOS-361 · La DERIVADA: una confirmación cuyo catálogo quedó vacío —o cuya
+    // vigencia caducó— no puede sostener un «COMPLETO».
+    const f = confirmacionVigente(lote.origin_country, lote.destination_country,
                              lote.species_code);
     if (!f) return null;
     // La detectora de fugas marcó mi primera versión —`SELECT name FROM users
@@ -994,6 +1043,6 @@ module.exports = {
   CLASES, clases, requisitos, crearRequisito, desactivarRequisito,
   reactivarRequisito, autoridades, crearAutoridad, expedienteDeLote,
   RESULTADOS, clavesDeLaRuta, registrarPrueba, pruebasDeLote,
-  rutaConfirmada, rutasConfirmadas, confirmarRuta, retirarRuta,
+  rutaConfirmada, confirmacionVigente, rutasConfirmadas, confirmarRuta, retirarRuta,
   admisibilidadDeRuta,
 };
