@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import PerfilDeImagenes from "./PerfilDeImagenes.jsx";
 import { api } from "../api.js";
+import { PANEL_EN_LINEA, alMontar } from "./panelEnLinea.js";
 
 const PALETTE = {
   navy: "#1B2A4A", gold: "#C8A84B", green: "#16a34a", yellow: "#d97706",
@@ -114,8 +115,7 @@ function UploadModal({ onClose, onUploaded, user }) {
   };
 
   return (
-    <div style={{ position:"fixed", inset:0, background:"rgba(0,0,0,0.55)", zIndex:1000,
-      display:"flex", alignItems:"center", justifyContent:"center" }}>
+    <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA}>
       <div style={{ background:PALETTE.white, borderRadius:16, width:"min(600px,95vw)",
         maxHeight:"90vh", overflowY:"auto", boxShadow:"0 20px 60px rgba(0,0,0,0.3)" }}>
         <div style={{ padding:"20px 24px", borderBottom:`1px solid ${PALETTE.border}`,
@@ -242,8 +242,7 @@ function AssetDetailModal({ asset, onClose, onUpdated, canEdit }) {
   };
 
   return (
-    <div style={{ position:"fixed", inset:0, background:"rgba(0,0,0,0.55)", zIndex:1001,
-      display:"flex", alignItems:"center", justifyContent:"center" }}>
+    <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA}>
       <div style={{ background:PALETTE.white, borderRadius:16, width:"min(700px,95vw)",
         maxHeight:"90vh", overflowY:"auto", boxShadow:"0 20px 60px rgba(0,0,0,0.3)" }}>
         <div style={{ padding:"16px 24px", borderBottom:`1px solid ${PALETTE.border}`,
@@ -780,8 +779,7 @@ export function MediaCenterModal({ user, onClose, onSelect, productCategory }) {
   }, [productCategory]);
 
   return (
-    <div style={{ position:"fixed", inset:0, background:"rgba(0,0,0,0.55)", zIndex:1000,
-      display:"flex", alignItems:"center", justifyContent:"center" }}>
+    <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA}>
       <div style={{ background:"#fff", borderRadius:16, width:"min(700px,95vw)",
         maxHeight:"85vh", overflowY:"auto", boxShadow:"0 20px 60px rgba(0,0,0,0.3)" }}>
         <div style={{ padding:"16px 24px", borderBottom:"1px solid #e2e8f0",

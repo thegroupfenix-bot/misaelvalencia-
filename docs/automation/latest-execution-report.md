@@ -1,3 +1,36 @@
+# Ejecución: modales de pantalla completa → secciones en la página (vistas tocadas por `134aff0`)
+
+Base: `134aff0` más el cambio de esta entrega (el commit que lo contiene lo sigue en la rama). Node 24, Chromium del sistema, `playwright-core` fuera del repo (`/tmp/pw`).
+
+## Cambio
+
+- `glv-connect/frontend/src/components/panelEnLinea.js` (nuevo): `PANEL_EN_LINEA` (`position:relative`, sin `fixed`/`inset`/fondo) y `alMontar` (referencia estable que lleva el panel a la vista).
+- `AdminUsers.jsx`: `CreateUserModal`, `EditUserModal` y `ResetPwdModal` pasan a secciones en la página. Validaciones, mínimo de 6 caracteres, contraseña temporal oculta y aviso de cambio obligatorio en el primer inicio no se tocaron. Contraste (GOS-370): tarjetas, campos y etiquetas usan tokens del tema en lugar de `#fff`/`#374151`, para que `var(--accent)` conserve contraste en modo oscuro.
+- Mismo tratamiento a los overlays `fixed + inset:0` restantes de `App.jsx` (6: eliminar documento, nueva operación, detalle/nueva contraparte, selector de agente, detalle de documento), `MediaCenter.jsx` (3), `OperationsLogistics.jsx` (`s.modal`, 5 usos) y `PriceCenterView.jsx` (4). El toast `position:fixed` de `App.jsx` es una notificación de 20 px, no cubre la pantalla; se dejó.
+- `tests/admin-users-sin-capa-browser.test.mjs` (nuevo, encadenado en `test:pwa-browser`): abre Crear, Editar y Restablecer en escritorio 1440 y móvil 390; verifica que el panel no es `fixed`, está a la vista, no hay `dialog`/`aria-modal`/capa ≥85 % del viewport, y que validaciones y peticiones (una sola, a la fila elegida) siguen intactas. Más guarda estática: ninguno de los 5 archivos vuelve a escribir `position:fixed` + `inset:0`.
+
+## Comandos y resultados
+
+| Comando | Resultado |
+|---|---|
+| `VITE_API_URL= npx vite build --outDir /tmp/glv-dist` | construye |
+| `npm run test:pwa` | 2 pasan, 0 fallan |
+| `npm run test:pwa-browser` (incluye `registro-clientes-pwa-browser.test.mjs` y la prueba nueva) | exit 0; 143 PASS, 0 FAIL |
+| `node tests/admin-users-sin-capa-browser.test.mjs` | todo OK, escritorio y móvil |
+| `node --test glv-connect/backend/tests/el-azul-de-marca-sale-del-tema.test.js` | 3 pasan |
+| Sabotaje: `AdminUsers.jsx` original (con overlay) + prueba nueva | exit 1, FAIL en Crear/Editar/Restablecer |
+
+`registro-clientes-pwa-browser.test.mjs` cubre botón único de escritorio, botón en el menú móvil, prompt nativo, guía no bloqueante sin prompt, Safari en iPhone/iPadOS y botones ocultos en modo instalado.
+
+## Pendientes
+
+- Los sitios de `App.jsx`, `MediaCenter`, `OperationsLogistics` y `PriceCenterView` se convirtieron de forma mecánica; solo `AdminUsers` tiene prueba de navegador que abre cada acción. Falta cubrir las demás.
+- Tarjetas con fondo blanco fijo en `MediaCenter` y `PriceCenterView` siguen con `#fff`; con el acento claro de modo oscuro su contraste es bajo. Conviene decidirlo junto con el token «sobre el acento» que espera respuesta del dueño.
+- La suite completa del backend no se ejecutó (sin `node_modules` de backend); solo la prueba de GOS-370.
+- Sin verificar en Safari real de iPhone/iPad. Sin merge ni despliegue.
+
+---
+
 # Ejecución: instalación PWA en `registro-clientes.html` (instrucción sobre `49df9d8`)
 
 SHA base probado: `49df9d8` más el cambio de esta entrega (el commit que lo contiene lo sigue en la rama del PR). Node 24, Chromium del sistema, `playwright-core` fuera del repositorio (`/tmp/pw`).

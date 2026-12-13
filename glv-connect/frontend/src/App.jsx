@@ -51,6 +51,7 @@ import { DRIVE_IMAGES, driveUrl } from "./config/driveImages.js";
 import { validateDocForm } from "./utils/validateDoc.js";
 import { loadAuditState } from "./utils/auditResponse.js";
 import { LANGUAGES, t } from "./i18n.js";
+import { PANEL_EN_LINEA, alMontar } from "./components/panelEnLinea.js";
 
 // Las vistas que tienen pantalla.
 //
@@ -1019,7 +1020,7 @@ function DocList({ type, user, setModal, setView, showNotif }) {
     <div>
       {/* Delete confirmation modal */}
       {deleteTarget && (
-        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 2000 }}>
+        <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA}>
           <div style={{ background: "#fff", borderRadius: 12, padding: "1.75rem", maxWidth: 420, width: "100%", margin: "1rem" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
               <div style={{ width: 36, height: 36, borderRadius: 8, background: "#fee2e2", display: "flex", alignItems: "center", justifyContent: "center" }}>
@@ -1679,7 +1680,7 @@ function CreateOperationModal({ onClose, onCreated, showNotif }) {
   };
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 3000, padding: "1rem" }}>
+    <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA}>
       <div style={{ background: "var(--color-background-primary)", borderRadius: 16, width: "100%", maxWidth: 820, maxHeight: "92vh", overflowY: "auto", padding: "2rem", boxShadow: "0 8px 48px rgba(0,0,0,0.25)" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "1.5rem" }}>
           <h2 style={{ fontSize: 19, fontWeight: 700, color: "var(--color-text-primary)", margin: 0 }}>Nueva Operación Comercial</h2>
@@ -1961,7 +1962,7 @@ function ClientDetailModal({ client, user, onClose, onSaved, onDeleted, showNoti
   const tc = TYPE_COLORS[form.type] || { bg: "#f3f4f6", text: "#374151" };
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 3000, padding: "1rem" }}>
+    <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA}>
       <div style={{ background: "var(--color-background-primary)", borderRadius: 16, width: "100%", maxWidth: 620, maxHeight: "92vh", overflowY: "auto", padding: "2rem", boxShadow: "0 8px 48px rgba(0,0,0,0.25)" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "1.5rem" }}>
           <div>
@@ -2212,7 +2213,7 @@ function ClientsView({ user, showNotif, setView }) {
 
       {/* Agent picker mini-modal */}
       {showAgentPicker && (
-        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.4)", zIndex: 9999, display: "flex", alignItems: "center", justifyContent: "center" }}>
+        <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA}>
           <div style={{ background: "var(--color-background-primary)", borderRadius: 12, padding: 24, width: 340, boxShadow: "0 20px 60px rgba(0,0,0,.3)" }}>
             <h3 style={{ margin: "0 0 16px", fontSize: 15 }}>Seleccionar agente</h3>
             {agents.filter(a => a.role !== "SUPER_ADMIN").map(a => (
@@ -2372,7 +2373,7 @@ function CreateClientModal({ onClose, onCreated }) {
   };
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 3000, padding: "1rem" }}>
+    <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA}>
       <div style={{ background: "var(--color-background-primary)", borderRadius: 16, width: "100%", maxWidth: 580, maxHeight: "90vh", overflowY: "auto", padding: "2rem", boxShadow: "0 8px 48px rgba(0,0,0,0.25)" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "1.5rem" }}>
           <h2 style={{ fontSize: 19, fontWeight: 700, color: "var(--color-text-primary)", margin: 0 }}>Nueva Contraparte</h2>
@@ -3108,7 +3109,7 @@ function DocPreviewModal({ doc, onClose }) {
   };
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000, padding: "1rem" }} onClick={onClose}>
+    <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA} onClick={onClose}>
       <div onClick={e => e.stopPropagation()}
         style={{ background: "var(--color-background-primary)", borderRadius: 16, width: "100%", maxWidth: 680, maxHeight: "90vh", overflowY: "auto", padding: "2rem" }}>
         <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", marginBottom: "1.5rem" }}>

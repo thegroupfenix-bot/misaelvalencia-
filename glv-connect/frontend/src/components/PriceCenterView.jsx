@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { api } from "../api.js";
+import { PANEL_EN_LINEA, alMontar } from "./panelEnLinea.js";
 
 // ─── Price status helpers ─────────────────────────────────────────────────────
 function getPriceStatus(updatedAt) {
@@ -70,7 +71,7 @@ function PriceHistoryModal({ productId, productName, onClose }) {
   const fieldLabel = (f) => f === "fob_price" ? "FOB" : f === "cif_price" ? "CIF" : f;
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.65)", zIndex: 1400, display: "flex", alignItems: "center", justifyContent: "center", padding: "1rem" }}>
+    <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA}>
       <div style={{ background: "#fff", borderRadius: 14, width: "100%", maxWidth: 560, maxHeight: "80vh", display: "flex", flexDirection: "column", overflow: "hidden" }}>
         <div style={{ padding: "1.25rem 1.5rem", borderBottom: "1px solid #e5e7eb", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <div>
@@ -462,7 +463,7 @@ function AdminProductModal({ categories, product, onSave, onClose }) {
   const isEdit = !!product;
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 1300, display: "flex", alignItems: "center", justifyContent: "center", padding: "1rem" }}>
+    <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA}>
       <div style={{ background: "#fff", borderRadius: 14, width: "100%", maxWidth: 680, maxHeight: "90vh", overflowY: "auto", padding: "1.5rem" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
           <h3 style={{ fontSize: 17, fontWeight: 700, color: "var(--accent)", margin: 0 }}>{isEdit ? "Editar Producto" : "Nuevo Producto"}</h3>
@@ -623,13 +624,10 @@ export function PriceCenterView({ user, isModal = false, onClose, onSelectRefere
     } finally { setBulkLoading(false); }
   };
 
-  const containerStyle = isModal ? {
-    position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 1100,
-    display: "flex", alignItems: "center", justifyContent: "center", padding: "1rem",
-  } : {};
+  const containerStyle = isModal ? { ...PANEL_EN_LINEA } : {};
   const innerStyle = isModal ? {
     background: "#fff", borderRadius: 16, width: "100%", maxWidth: 1100,
-    height: "92vh", display: "flex", flexDirection: "column", overflow: "hidden",
+    minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden",
   } : {};
 
   const content = (
@@ -757,7 +755,7 @@ export function PriceCenterView({ user, isModal = false, onClose, onSelectRefere
 
       {/* Product detail modal */}
       {detailProduct && (
-        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.65)", zIndex: 1200, display: "flex", alignItems: "center", justifyContent: "center", padding: "1rem" }}>
+        <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA}>
           <div style={{ background: "#fff", borderRadius: 16, width: "100%", maxWidth: 700, maxHeight: "92vh", overflowY: "auto", boxShadow: "0 20px 60px rgba(0,0,0,0.3)" }}>
             <ProductModal
               product={detailProduct}

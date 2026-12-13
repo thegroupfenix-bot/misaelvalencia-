@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { api } from "../api.js";
 import { roleLevel as rl } from "../roleLevels.js";
+import { PANEL_EN_LINEA, alMontar } from "./panelEnLinea.js";
 
 
 // ── Status config ─────────────────────────────────────────────────────────────
@@ -64,7 +65,7 @@ const s = {
   empty:      { textAlign:"center", padding:"60px 20px", color:"var(--color-text-secondary)" },
   emptyIcon:  { fontSize:"40px", marginBottom:"12px" },
   back:       { display:"inline-flex", alignItems:"center", gap:"6px", background:"none", border:"none", cursor:"pointer", color:"var(--color-text-secondary)", fontFamily:"var(--font-sans)", fontSize:"13px", marginBottom:"12px" },
-  modal:      { position:"fixed", inset:0, background:"rgba(0,0,0,0.5)", display:"flex", alignItems:"center", justifyContent:"center", zIndex:1000 },
+  modal:      { ...PANEL_EN_LINEA, marginBottom:"16px" },
   modalBox:   { background:"var(--color-background-primary)", borderRadius:"12px", padding:"24px", width:"440px", maxWidth:"90vw" },
   section:    { marginBottom:"20px" },
   sectionTitle:{ fontSize:"13px", fontWeight:700, color:"var(--accent)", textTransform:"uppercase", letterSpacing:"0.05em", marginBottom:"10px" },
@@ -99,7 +100,7 @@ function Loading() {
 function ConfirmModal({ title, body, onConfirm, onCancel, confirmLabel, confirmColor="#dc2626", requireReason }) {
   const [reason, setReason] = useState("");
   return (
-    <div style={s.modal} onClick={onCancel}>
+    <div ref={alMontar} data-panel-en-linea style={s.modal} onClick={onCancel}>
       <div style={s.modalBox} onClick={e => e.stopPropagation()}>
         <h3 style={{ margin:"0 0 12px", color:"var(--accent)" }}>{title}</h3>
         {body && <p style={{ margin:"0 0 12px", color:"var(--color-text-secondary)", fontSize:"13px" }}>{body}</p>}
@@ -579,7 +580,7 @@ function DetalleOperacion({ user, opId, setSubview, showNotif }) {
             ) : <EmptyState icon="ship" text="Sin datos de viaje registrados"/>}
           </div>
           {voyageForm && (
-            <div style={s.modal} onClick={() => setVoyageForm(null)}>
+            <div ref={alMontar} data-panel-en-linea style={s.modal} onClick={() => setVoyageForm(null)}>
               <div style={{ ...s.modalBox, width:"600px" }} onClick={e=>e.stopPropagation()}>
                 <h3 style={{ margin:"0 0 16px", color:"var(--accent)" }}>Datos del viaje</h3>
                 <div style={s.grid2}>
@@ -647,7 +648,7 @@ function DetalleOperacion({ user, opId, setSubview, showNotif }) {
             </table>
           ) : <EmptyState icon="box" text="Sin contenedores registrados"/>}
           {containerForm && (
-            <div style={s.modal} onClick={() => setContainerForm(null)}>
+            <div ref={alMontar} data-panel-en-linea style={s.modal} onClick={() => setContainerForm(null)}>
               <div style={s.modalBox} onClick={e=>e.stopPropagation()}>
                 <h3 style={{ margin:"0 0 16px", color:"var(--accent)" }}>Añadir contenedor</h3>
                 <div style={s.grid2}>
@@ -728,7 +729,7 @@ function DetalleOperacion({ user, opId, setSubview, showNotif }) {
             </table>
           ) : <EmptyState icon="timeline" text="Sin hitos registrados"/>}
           {milestoneForm && (
-            <div style={s.modal} onClick={() => setMilestoneForm(null)}>
+            <div ref={alMontar} data-panel-en-linea style={s.modal} onClick={() => setMilestoneForm(null)}>
               <div style={s.modalBox} onClick={e=>e.stopPropagation()}>
                 <h3 style={{ margin:"0 0 16px", color:"var(--accent)" }}>Añadir hito</h3>
                 <div style={{ display:"flex", flexDirection:"column", gap:"10px" }}>
@@ -798,7 +799,7 @@ function DetalleOperacion({ user, opId, setSubview, showNotif }) {
             </table>
           ) : <EmptyState icon="alert-circle" text="Sin incidencias"/>}
           {incidentForm && (
-            <div style={s.modal} onClick={() => setIncidentForm(null)}>
+            <div ref={alMontar} data-panel-en-linea style={s.modal} onClick={() => setIncidentForm(null)}>
               <div style={s.modalBox} onClick={e=>e.stopPropagation()}>
                 <h3 style={{ margin:"0 0 16px", color:"var(--accent)" }}>Reportar incidencia</h3>
                 <div style={{ display:"flex", flexDirection:"column", gap:"10px" }}>
@@ -954,7 +955,7 @@ function ProveedoresLogisticos({ user, showNotif }) {
         </table>
       )}
       {form && (
-        <div style={s.modal} onClick={() => setForm(null)}>
+        <div ref={alMontar} data-panel-en-linea style={s.modal} onClick={() => setForm(null)}>
           <div style={s.modalBox} onClick={e=>e.stopPropagation()}>
             <h3 style={{ margin:"0 0 16px", color:"var(--accent)" }}>Nuevo proveedor logístico</h3>
             <div style={{ display:"flex", flexDirection:"column", gap:"10px" }}>
