@@ -532,7 +532,16 @@ function Aptitud({ obrando, correr }) {
   const causas = useDatos("/livestock/unfit-reasons");
   const conTag = filas.filter(x => x.tag_number.trim());
   const sinCausa = conTag.filter(x => x.decision === "NO_APTO" && !x.reason_code);
-  const puede = lote && conTag.length > 0 && sinCausa.length === 0;
+  // La credencial se pregunta al servidor, no se deduce acá. `disciplina`
+  // acota la pregunta: habilitar para firmar un dictamen veterinario no es lo
+  // mismo que habilitar para cualquier cosa.
+  const firma = useDatos("/credentials/puedo-firmar?disciplina=VETERINARIA");
+  // Mientras la respuesta no llega, `puede` NO se bloquea por la credencial: un
+  // formulario deshabilitado mientras carga se lee como roto. Lo que no se hace
+  // es habilitarlo cuando el servidor ya dijo que no.
+  const credencialBloquea = firma.datos ? firma.datos.puede === false : false;
+  const puede = lote && conTag.length > 0 && sinCausa.length === 0
+             && !credencialBloquea;
 
   return (
     <Card>
@@ -550,15 +559,46 @@ function Aptitud({ obrando, correr }) {
       </div>
       <Fallo error={lotes.error} que="los lotes" onRecargar={lotes.recargar} />
 
-      {/* LA CREDENCIAL. Es lo primero que se dice, antes del formulario: quien
-          la tenga vencida no va a poder firmar, y enterarse después de llenar
-          treinta animales es peor que saberlo antes. */}
-      <Card tone="warn" compact style={{ marginTop: 10 }}>
-        Este dictamen lo firma un veterinario con <strong>tarjeta profesional
-        vigente</strong>. Con la credencial vencida el sistema no lo registra: un
-        dictamen firmado con tarjeta vencida no vale ante la autoridad sanitaria
-        del país de destino, y eso se descubre en el puerto de llegada.
-      </Card>
+      {/* GOS-325 · LA CREDENCIAL DE QUIEN ESTÁ MIRANDO, no una advertencia
+          general.
+          
+          Antes acá había un aviso fijo que le decía lo mismo a todo el mundo: al
+          que tiene la tarjeta vigente lo asustaba sin motivo, y al que la tiene
+          vencida no le decía que era SU caso. El servidor contesta esa pregunta
+          —`/credentials/puedo-firmar`— con cuatro motivos distintos y una frase
+          propia para cada uno, y ninguna pantalla la consultaba.
+          
+          El motivo que se muestra es EL DEL SERVIDOR, sin reescribir: registrar
+          la credencial, ponerle el número, pedir que la verifiquen o renovarla
+          son cuatro acciones distintas, y una frase propia acá las volvería una
+          sola. La regla tampoco se recalcula: la pantalla PREGUNTA, no decide. */}
+      {firma.datos && !firma.datos.puede ? (
+        <Card tone="danger" compact style={{ marginTop: 10 }}>
+          <strong style={{ fontSize: 13.5 }}>Usted no puede firmar este dictamen</strong>
+          <p style={{ margin: "4px 0 0", fontSize: 12.5, lineHeight: 1.55 }}>
+            {firma.datos.detalle}
+          </p>
+          <p style={{ margin: "6px 0 0", fontSize: 12.5, lineHeight: 1.55 }}>
+            Un dictamen firmado con tarjeta vencida <strong>no vale</strong> ante
+            la autoridad sanitaria del país de destino, y eso se descubre en el
+            puerto de llegada. Arregle la credencial en su perfil y vuelva.
+          </p>
+        </Card>
+      ) : (
+        <Card tone={firma.datos?.puede ? "ok" : "warn"} compact
+              style={{ marginTop: 10 }}>
+          {firma.datos?.puede ? (
+            <>Firma con <strong>{firma.datos.credencial?.kind_label || "su credencial"}</strong>
+            {firma.datos.credencial?.number ? ` N° ${firma.datos.credencial.number}` : ""}
+            {firma.datos.credencial?.valid_until
+              ? `, vigente hasta el ${firma.datos.credencial.valid_until}` : ""}.</>
+          ) : (
+            <>Este dictamen lo firma un veterinario con <strong>tarjeta
+            profesional vigente</strong>. Con la credencial vencida el sistema no
+            lo registra.</>
+          )}
+        </Card>
+      )}
 
       <div style={{ ...fila, marginTop: 12 }}>
         <Field label="Lote">
