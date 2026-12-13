@@ -1,3 +1,34 @@
+# Ejecución: la puerta de calidad leía mal el resultado de las pruebas de navegador (instrucción sobre `9ecf963`)
+
+SHA base probado: `9ecf963` más el cambio de esta entrega (el commit que lo contiene lo sigue en la rama del PR). Node 24.22.3, Chromium del sistema (`/usr/bin/chromium`), `playwright-core` instalado fuera del repositorio (`/tmp/pw`) y apuntado con `PLAYWRIGHT_CORE=/tmp/pw/node_modules/playwright-core` y `CHROME_PATH=/usr/bin/chromium`.
+
+## Defecto
+
+`puerta-de-calidad.sh` filtraba la salida de `node --test` con `^# (pass|fail)` (formato TAP). Con Node 24 el reporter por omisión es `spec` (`ℹ pass 1`), así que el filtro no hallaba nada y una prueba que sí pasó quedaba en rojo. Además la tubería (`| grep`) descartaba el código de salida real.
+
+## Cambio
+
+- Nuevo `glv-connect/backend/herramientas/veredicto-node-test.sh`: `correr_node_test` fija `--test-reporter=tap`, conserva el código de salida real (124 = tiempo agotado) y exige salida 0, **al menos un caso aprobado, cero fallas y cero canceladas**; si no puede leer el resumen, no es verde.
+- `puerta-de-calidad.sh` lo usa en la sección 3 (las pruebas de navegador, y con ello cada una de las tres PWA) y también en la sección 2, que tenía el mismo filtro.
+- Nueva regresión `glv-connect/backend/tests/puerta-veredicto-node-test.test.js` (8 casos): acepta una ejecución válida; rechaza todos-saltados (sin casos aprobados), caso fallido, salida distinta de 0, archivo inexistente, tiempo agotado y un resumen en formato spec; y comprueba que la puerta usa el veredicto.
+- **Sabotaje:** cambiar la exigencia `pass >= 1` por `>= 0` pone roja la regresión (2 fallas); restaurado.
+
+## Comandos y resultados
+
+| Comando | Resultado |
+|---|---|
+| `cd glv-connect/backend && node --test tests/puerta-veredicto-node-test.test.js` | 8 pasan, 0 fallas |
+| `npm run test:pwa` | 2 pruebas, 0 fallas |
+| `npm run test:pwa-browser` (Chromium) | exit 0: 8/8, 8/8, 9/9 |
+| `correr_node_test` sobre las tres pruebas PWA de navegador | las tres VERDE (`salida=0 pass=1 fail=0 cancelled=0`) |
+
+## No ejecutado
+
+- La puerta completa (`puerta-de-calidad.sh`, tres zonas horarias, build del frontend): solo se probó el veredicto y la sintaxis (`bash -n`); la sección 1 conserva su filtro `^# (pass|fail)` sobre `npm test`, que no se tocó por quedar fuera de la instrucción.
+- Safari real en iPhone/iPad; el resto de la suite de backend GOS. Sin merge ni despliegue.
+
+---
+
 # Ejecución: cobertura PWA desactualizada (instrucción sobre `140bd54`)
 
 SHA base probado: `140bd54` más el cambio de esta entrega (el commit que lo contiene lo sigue en la rama del PR). Node 24, Chromium del sistema (`/usr/bin/chromium`), `playwright-core` instalado fuera del repositorio (`/tmp/pw`) y apuntado con `PLAYWRIGHT_CORE` / `CHROME_PATH`.
