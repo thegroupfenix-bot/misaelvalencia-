@@ -722,3 +722,78 @@ deja saber qué quedó cubierto:
 `SUPER_ADMIN` a secas, o pasar al eje aditivo como una función concedible
 —`SALTA_SEGREGACION`— que se pueda dar y quitar. Hoy es del rol, y un rol no se
 puede retirar por un rato.
+
+---
+
+## 2026-12-13 · Pasada de lógica ilógica sobre el módulo de admisibilidad
+
+El dueño pidió un cuarto agente que haga «todas esas cosas inverosímiles que uno
+puede creer que alguien no haría». Esta pasada no buscó errores: buscó respuestas
+a una sola pregunta, **¿cómo haría esto alguien que no quiere que se note?**, y
+cada respuesta se MIDIÓ antes de afirmarla.
+
+### El patrón que apareció dos veces
+
+En los dos hallazgos reales, **la guarda estaba puesta en una puerta y al estado
+prohibido se llegaba por otra**. Ninguno de los dos exige hacer algo indebido:
+las dos operaciones son legítimas y tienen permiso legítimo. Lo que nadie había
+pensado es su efecto lateral.
+
+Vale escribirlo porque es una forma de buscar, no un defecto suelto: donde el
+sistema prohíbe CREAR un estado, hay que preguntarse si se llega a ese estado
+EDITANDO.
+
+### Hallazgo 1 (GOS-360) · Reabrir una ruta borraba por qué se cerró
+
+`confirmarRuta` ejecutaba `ON CONFLICT ... DO UPDATE SET withdrawn_at = NULL,
+withdrawn_by = NULL, withdraw_reason = NULL`. Medido:
+
+    confirmar → retirar («brote de fiebre aftosa») → reconfirmar
+    withdraw_reason → NULL
+
+Escenario: una ruta se cierra por un brote, una venta queda bloqueada por eso
+(GOS-352), alguien con permiso de ganadería la reconfirma para destrabarla, y la
+evidencia del cierre desaparece. Y la «fuente» que justifica la reapertura solo
+se comprueba por LONGITUD: «yo digo que ya pasó» entra como justificación.
+
+CERRADO conservando la historia —motivo, fecha, quién reabrió— en la FILA, no
+solo en una bitácora: un dato que solo vive en un registro que nadie consulta es
+un dato que en la práctica no existe. La reapertura NO se bloquea: una ruta se
+reabre de verdad cuando el brote termina.
+
+### Hallazgo 2 (GOS-361) · Una confirmación sin requisitos no confirma nada
+
+`confirmarRuta` PROHÍBE confirmar con cero requisitos —«confirmar que el catálogo
+está completo cuando está vacío diría que el destino no exige nada»— pero
+desactivar el último requisito DESPUÉS llega al mismo estado. Medido: requisitos
+activos 0, ruta SIGUE CONFIRMADA.
+
+Efecto: `expedienteDeLote` declaraba `catalogo_confirmado` y la lista de
+faltantes quedaba vacía, así que el expediente decía «cumple todo» PORQUE NO HAY
+NADA contra qué compararlo.
+
+CERRADO derivando la confirmación en vez de bloquear el desactivar: quitar un
+requisito que de verdad dejó de aplicar es legítimo.
+
+### Intentos que NO prosperaron (medidos, sin hallazgo)
+
+Se anotan porque un negativo comprobado también sirve: dice qué quedó cubierto y
+evita volver a gastar el tiempo.
+
+1. **Marcar un requisito como NO OBLIGATORIO para esconderlo.** No funciona:
+   sigue listado en el expediente con su estado, el campo `mandatory` viaja en
+   cada fila, y la pantalla lo rotula «(opcional)».
+
+2. **Cambiar el precio de una cotización aprobada.** No hay ninguna ruta de
+   edición, y `calculate` exige `price_locked` libre Y estado DRAFT o REJECTED.
+
+3. **Aprobar, rechazar y recalcular más barato.** Cerrado: `reject` solo admite
+   `PENDING_APPROVAL` o `DRAFT`, así que una cotización APROBADA no se puede
+   rechazar. Y el precio mínimo autorizado queda fotografiado en la cotización,
+   de modo que cambiar la matriz después no altera lo aprobado.
+
+### Lo que esta pasada NO cubrió
+
+Las once funciones de servicio que escriben dos o más veces sin transacción y que
+quedaron SIN VERIFICAR (ver `docs/COLA_DE_TRABAJO.md`). Tres se revisaron: una
+era falso positivo y dos deliberadas. No se dan por buenas.
