@@ -91,10 +91,26 @@ test("muestra el motivo del servidor, no una frase propia", () => {
   // Tres rechazos mandan a arreglar cosas distintas. Una frase escrita en la
   // pantalla los volvería uno solo, y además se quedaría vieja el día que el
   // servicio agregue un quinto motivo.
+  // SE ACOTA A LA TARJETA DE LA CREDENCIAL. El archivo pinta `{a.detalle}` en
+  // otros DOS componentes —los avisos de otras pantallas— y mi patrón suelto
+  // casaba ésos: cambié la frase de la credencial por una propia y la prueba
+  // siguió verde.
+  //
+  // Es el MISMO error que acabo de cometer con `puede` en este mismo archivo y
+  // en este mismo ciclo: un nombre que vive en varios componentes y un patrón
+  // que toma el primero que encuentra. Dos veces seguidas, así que no es
+  // descuido: es que buscar por nombre en un archivo de mil líneas no sirve, y
+  // hay que delimitar el trozo antes de afirmar nada.
   const p = sinComentarios(PANTALLA);
-  assert.match(p, /\{\s*\w+(\.\w+)*\.detalle\s*\}/,
-    "la pantalla no PINTA la frase del servidor: mostraría un código en " +
-    "mayúsculas, o una frase propia que se desfasa");
+  const j = p.indexOf("Usted no puede firmar");
+  assert.ok(j > 0,
+    "no se encontró la tarjeta que avisa que no puede firmar: esta prueba no " +
+    "mide nada");
+  const tarjeta = p.slice(j, j + 700);
+  assert.match(tarjeta, /\{\s*firma\.datos\.detalle\s*\}/,
+    "la tarjeta no PINTA la frase del servidor: mostraría un código en " +
+    "mayúsculas, o una frase propia que se desfasa el día que el servicio " +
+    "agregue un quinto motivo");
 });
 
 test("el botón de firmar no se ofrece cuando el servidor ya dijo que no", () => {
