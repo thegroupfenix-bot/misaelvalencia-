@@ -324,3 +324,47 @@ test("la función llega a una base QUE YA EXISTE, sin tocarla a mano", () => {
     "con sus cuatro permisos: sembrar la función sin sus permisos la deja " +
     "inerte, que es el defecto que el trinquete de permisos inertes vigila");
 });
+
+test("DESACTIVAR conserva el historial: la otra mitad de la regla", async () => {
+  // GOS-369 · Lo señaló la auditoría del PR y es un hueco REAL: se probaba que
+  // desactivar corta el acceso, y NO que conserva el rastro.
+  //
+  // La regla del dueño tiene dos mitades —«desactivar es para perder su ingreso
+  // Y CONSERVAR HISTORIAL»— y solo la primera estaba defendida. Media regla
+  // probada es media regla: el día que alguien «limpie» al desactivar, las dos
+  // pruebas de acceso seguirían verdes mientras los documentos se quedan sin
+  // autor.
+  const { server, base } = await H.start(H.makeApp());
+  const pedir = H.client(base);
+  try {
+    const jefe = H.seed("gos369_jefe", "SUPER_ADMIN");
+    const quienSeVa = H.seed("gos369_sale", "AGENTE");
+
+    // Deja rastro: una fila que dice que esta persona la creó.
+    const tarea = H.db.prepare(`INSERT INTO tasks (title, status, created_by, organization_id)
+      VALUES ('Tarea de quien se va', 'PENDIENTE', ?, ?)`)
+      .run(quienSeVa.id, H.GLV).lastInsertRowid;
+
+    const baja = await pedir("PATCH", `/users/${quienSeVa.id}/active`,
+      { token: jefe.token, body: { active: false } });
+    assert.ok(baja.status < 400, JSON.stringify(baja.body));
+
+    // MITAD UNO: pierde el ingreso.
+    assert.equal(
+      H.db.prepare("SELECT active FROM users WHERE id = ?").get(quienSeVa.id).active, 0,
+      "desactivar tiene que cortarle el acceso");
+
+    // MITAD DOS, la que faltaba: el rastro queda, y el autor sigue teniendo
+    // NOMBRE. Una fila que apunta a una persona borrada deja un número sin
+    // nombre, y un documento sin autor no se puede defender ante nadie.
+    const fila = H.db.prepare(
+      `SELECT t.created_by, u.username, u.name
+         FROM tasks t JOIN users u ON u.id = t.created_by
+        WHERE t.id = ?`).get(tarea);
+    assert.ok(fila, "la fila tiene que seguir existiendo tras la desactivación");
+    assert.equal(fila.created_by, quienSeVa.id, "con la misma persona como autora");
+    assert.equal(fila.username, "gos369_sale",
+      "y el autor sigue teniendo nombre: ÉSE es el motivo por el que se " +
+      "desactiva en vez de borrar");
+  } finally { server.close(); }
+});
