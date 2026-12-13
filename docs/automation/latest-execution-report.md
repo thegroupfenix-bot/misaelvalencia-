@@ -1,3 +1,36 @@
+# Ejecución: confirmación en línea de aprobar y rechazar cotizaciones
+
+SHA base verificado: `243c42bd4fa77306719a943ffe87c58ed98f1897` (el commit de esta entrega sigue a este SHA en la rama del PR). Node 24.22.3, Chromium del sistema, `playwright-core` instalado fuera del repositorio (`/tmp/pw`).
+
+## Cambio
+
+- `glv-connect/frontend/src/components/CommercialWorkspace.jsx`: `ConfirmModal` (`position: fixed; inset: 0`) se sustituye por `InlineConfirm`, un panel `position: static` dentro del flujo de la página.
+  - Detalle de cotización: aparece bajo el encabezado, antes de las tarjetas.
+  - Cola de aprobaciones (listado): aparece bajo la tabla, fuera del contenedor con scroll horizontal, para que en móvil quede visible.
+  - Se conservan: motivo obligatorio al rechazar, botón Cancelar, y bloqueo de envíos duplicados (tras el primer clic en confirmar, el botón y el campo quedan deshabilitados).
+- `tests/comercial-confirmacion-en-linea-browser.test.mjs` (nuevo) y script `npm run test:comercial-browser`.
+- No se tocó el `ConfirmModal` propio de `OperationsLogistics.jsx` (fuera del alcance pedido).
+
+## Comandos y resultados
+
+| Comando | Resultado |
+|---|---|
+| `cd glv-connect/frontend && npm ci && VITE_API_URL= npx vite build --outDir /tmp/glv-dist` | compila |
+| `DIST=/tmp/glv-dist PLAYWRIGHT_CORE=/tmp/pw/node_modules/playwright-core node tests/comercial-confirmacion-en-linea-browser.test.mjs` | **OK 8 escenarios** (4 confirmaciones × escritorio 1280 y móvil 390) |
+| `npm run test:pwa-browser` | exit 0: 6/6, 8/8, 9/9 |
+| `npm run test:pwa` | sin fallas |
+
+La prueba nueva, en cada escenario: abre la confirmación; verifica que no hay `dialog`/`aria-modal`, ningún elemento `fixed` a pantalla completa, ni `fixed + inset:0` en línea, ni scroll bloqueado; que la confirmación es `position: static`, sin ancestro `fixed` y sin desbordar el ancho; que rechazar sin motivo no envía nada; que Cancelar cierra sin enviar; y que un doble clic en confirmar envía una sola petición.
+
+**Sabotaje:** con `InlineConfirm` devuelto a `position: fixed; inset: 0` la prueba falla («confirmación dentro de un contenedor fixed; position=fixed»). Restaurado.
+Un primer intento puso la confirmación dentro de la tabla y la prueba móvil lo detectó (desbordaba el ancho); se movió fuera del scroll de la tabla.
+
+## No ejecutado
+
+Suite backend, `test:forms-browser`, Safari real. Sin merge ni despliegue.
+
+---
+
 # Ejecución: Portal de Clientes GLV
 
 ## Alcance añadido
