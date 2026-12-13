@@ -347,9 +347,13 @@ router.get("/users/puedo", (req, res) => {
     crear:      canByEither(req.user, "admin-users", "CREAR",  [...ADMINS]).ok,
     editar:     canByEither(req.user, "admin-users", "EDITAR", [...ADMINS]).ok,
     desactivar: canByEither(req.user, "admin-users", "ANULAR", 75).ok,
-    // Eliminar sigue reservado al rol, no al eje aditivo: es lo único
-    // irreversible de esta pantalla y el dueño lo dejó en el superusuario.
-    eliminar:   ADMINS.has(req.user?.role),
+    // GOS-368 · ELIMINAR YA NO EXISTE PARA NADIE, ni para el superusuario.
+    //
+    // El dueño lo cerró: «borrar no es viable, hay que bloquearlo». Si esto
+    // siguiera en `true` para administración, la pantalla pintaría un botón que
+    // el servidor rechaza siempre: botones que mienten, el defecto que este
+    // endpoint existe para no tener.
+    eliminar:   false,
   };
 
   // GOS-349 · QUÉ ROLES puede conceder, no solo si puede crear.
@@ -381,10 +385,10 @@ router.get("/users/puedo", (req, res) => {
         "a dar de alta."
       : null,
     aviso_eliminar:
-      "Eliminar borra la fila para siempre. Una persona con historia en el " +
-      "sistema no se puede eliminar —150 tablas dicen quién creó, aprobó o " +
-      "firmó cada cosa—: en ese caso se DESACTIVA, que le corta el acceso igual " +
-      "y conserva el rastro." });
+      "Eliminar usuarios no está disponible: el borrado es irreversible y deja " +
+      "sin autor cada registro que la persona creó, aprobó o firmó —150 tablas " +
+      "guardan ese dato—. DESACTIVAR es la salida: le quita el ingreso de " +
+      "inmediato y conserva el historial." });
 });
 
 // GOS-349 · Cuánta historia dejó una persona, para no borrarla encima.
@@ -460,30 +464,46 @@ router.delete("/users/:id", requireAdmin, (req, res) => {
   // DESACTIVE». Desactivar le corta el acceso igual de rápido y conserva el
   // rastro.
   //
-  // Así que el borrado NO se quita —una cuenta tecleada mal, creada hoy y sin
-  // una sola fila a su nombre, se borra y está bien—: se le pone la única
-  // condición que lo hace defendible. Con historia, el sistema dice cuánta hay
-  // y cuál es la salida, en vez de dejar el expediente mudo.
+  // GOS-368 · EL DUEÑO CERRÓ EL BORRADO DEL TODO, Y CORRIGIÓ MI MEDIA MEDIDA.
+  //
+  // Su respuesta: «borrar no es viable, hay que bloquearlo; y desactivar es
+  // diferente: desactivar es para perder su ingreso y conservar historial».
+  //
+  // Yo había dejado el borrado vivo con UNA condición —sin historia, se borra—
+  // razonando que una cuenta tecleada mal el mismo día no le hace daño a nadie.
+  // Su regla es más simple y más segura, y el motivo es el que yo no vi: «sin
+  // historia» es una foto de HOY. Una cuenta recién creada puede no tener una
+  // sola fila a su nombre y aparecer mañana en la bitácora de accesos, en un
+  // correo enviado, en una sesión registrada. Mi condición no era falsa: era
+  // una verdad con fecha de vencimiento, y el borrado es irreversible.
+  //
+  // Además, mi `contarHistoria` recorre las 150 tablas que apuntan a `users` y
+  // nadie puede garantizar que las recorra TODAS para siempre: una tabla nueva
+  // que nadie registre convierte «sin historia» en una respuesta equivocada que
+  // borra de verdad. Una comprobación que tiene que estar completa para ser
+  // segura es una comprobación que un día va a estar incompleta.
+  //
+  // DESACTIVAR ES LA SALIDA, y hace exactamente lo que él describe: le quita el
+  // ingreso y conserva el rastro. La diferencia entre las dos cosas es la que
+  // su mensaje señala y la que el sistema ahora respeta.
+  //
+  // La ruta se conserva en vez de borrarse para que quien la llame reciba el
+  // MOTIVO: quitarla devolvería 404 «no existe», y un 404 se lee como «me
+  // equivoqué de dirección», no como «esto no se hace».
   const historia = contarHistoria(user.id);
-  if (historia.total > 0) {
-    return res.status(409).json({
-      error: "USUARIO_CON_HISTORIA",
-      referencias: historia.total,
-      donde: historia.donde,
-      detail: `No se puede eliminar a ${user.username}: ${historia.total} ` +
-              `registro(s) del sistema dicen que esta persona los creó, aprobó o ` +
-              `firmó. Borrarla dejaría esos registros sin autor, y un documento ` +
-              `sin autor no se puede defender ante nadie. ` +
-              `DESACTÍVELA en su lugar: le corta el acceso igual y conserva el ` +
-              `rastro.`,
-    });
-  }
-
-  // ALCANCE COMPROBADO ARRIBA: mismo id ya comprobado al comienzo del manejador.
-  db.prepare("DELETE FROM users WHERE id = ?").run(req.params.id);
-  bitacora(req, { action: `deleted_user:${user.username}`, username: req.user.username, ip: req.ip });
-
-  res.json({ ok: true });
+  return res.status(409).json({
+    error: "BORRADO_NO_DISPONIBLE",
+    referencias: historia.total,
+    donde: historia.donde,
+    detail: `Eliminar usuarios no está disponible: el borrado es irreversible y ` +
+            `deja sin autor cada registro que la persona creó, aprobó o firmó` +
+            (historia.total > 0
+              ? ` —hoy son ${historia.total}—`
+              : `, y una cuenta sin registros hoy puede tenerlos mañana`) +
+            `. DESACTÍVELA: le corta el ingreso de inmediato y conserva el ` +
+            `historial, que es lo que permite defender un documento ante quien ` +
+            `pregunte quién lo firmó.`,
+  });
 });
 
 module.exports = router;

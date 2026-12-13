@@ -2736,6 +2736,23 @@ function UsersPanel() {
         )}
       </div>
 
+      {/* GOS-368 · Por qué no hay botón de eliminar.
+          El dueño cerró el borrado: «borrar no es viable, hay que bloquearlo; y
+          desactivar es diferente: desactivar es para perder su ingreso y
+          conservar historial». El botón se apaga solo porque el servidor dice
+          `eliminar: false`, pero quien venga a quitar a alguien necesita
+          encontrar la respuesta donde la busca, no quedarse sin saber qué hacer.
+          Una pantalla que simplemente no ofrece la acción parece incompleta; una
+          que explica la diferencia enseña la regla. */}
+      {puedo?.desactivar && !puedo?.eliminar && (
+        <p data-nota-eliminar style={{ fontSize: 13, color: "var(--color-text-secondary)", marginBottom: 14 }}>
+          Las personas <strong>no se eliminan</strong>: el borrado es
+          irreversible y dejaría sin autor cada registro que creó, aprobó o
+          firmó. <strong>Desactivar</strong> le quita el ingreso de inmediato y
+          conserva el historial.
+        </p>
+      )}
+
       {puedo && !puedo.crear && !puedo.desactivar && !puedo.eliminar && (
         <p style={{ fontSize: 13, color: "var(--color-text-secondary)", marginBottom: 14 }}>
           Esta pantalla es de <strong>consulta</strong> para su cargo: puede ver el

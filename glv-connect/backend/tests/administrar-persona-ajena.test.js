@@ -205,17 +205,37 @@ test("GOS-167: no se borra a una persona de otra empresa", async () => {
     `es lo más irreversible que esta ruta puede hacer, y no miraba la empresa.`);
 });
 
-test("GOS-167: y sí se borra a una persona propia, que es la puerta buena",
+test("GOS-368: a una persona PROPIA tampoco se la borra, y el motivo es otro",
      async () => {
+  // ESTA PRUEBA SE DIO VUELTA, y conserva lo que de verdad defendía.
+  //
+  // Afirmaba que borrar a alguien de la PROPIA empresa funciona —«la puerta
+  // buena»— para que el aislamiento de GOS-167 no se leyera como «borrar está
+  // roto para todos». Medía la frontera entre empresas, no el borrado.
+  //
+  // El dueño cerró el borrado: «borrar no es viable, hay que bloquearlo; y
+  // desactivar es diferente: desactivar es para perder su ingreso y conservar
+  // historial». Así que la puerta buena ya no es borrar.
+  //
+  // Lo que se conserva, y es el punto: LOS DOS RECHAZOS SON DISTINTOS. A una
+  // persona ajena el sistema responde que no existe —la frontera—; a una propia,
+  // que el borrado no está disponible —la regla—. Si los dos dieran el mismo
+  // error, el aislamiento dejaría de poder comprobarse: no se sabría si la
+  // negativa vino de la frontera o de la regla, y una frontera que no se puede
+  // distinguir de otra cosa es una frontera que nadie puede defender.
   const sacrificable = db.prepare(`INSERT INTO users
     (username, password, role, name, email, active, organization_id)
     VALUES ('aje_borrable','x','AGENTE','Borrable','b@t.glv',1,?)`)
     .run(GLV).lastInsertRowid;
 
   const r = await call("DELETE", `/admin/users/${sacrificable}`, { token: DE_GLV.token });
-  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.status, 409, JSON.stringify(r.body));
+  assert.equal(r.body.error, "BORRADO_NO_DISPONIBLE",
+    "a una persona propia el rechazo es LA REGLA, no la frontera");
+  assert.match(String(r.body.detail), /DESACT[IÍ]VELA/,
+    "y nombra la salida: desactivar");
   assert.equal(db.prepare("SELECT COUNT(*) c FROM users WHERE id = ?")
-    .get(sacrificable).c, 0);
+    .get(sacrificable).c, 1, "la persona sigue ahí");
 });
 
 test("GOS-167: no se firma a nombre de alguien de otra empresa", () => {

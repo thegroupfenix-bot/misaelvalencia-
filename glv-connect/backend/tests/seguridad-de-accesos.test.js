@@ -150,7 +150,7 @@ test("la función NO deja cambiar el rol de nadie", async () => {
   } finally { server.close(); }
 });
 
-test("eliminar a quien dejó historia se RECHAZA y dice qué hacer", async () => {
+test("ELIMINAR NO ESTÁ DISPONIBLE PARA NADIE, y el rechazo dice por qué", async () => {
   const { server, base } = await H.start(H.makeApp());
   const pedir = H.client(base);
   try {
@@ -165,7 +165,10 @@ test("eliminar a quien dejó historia se RECHAZA y dice qué hacer", async () =>
     const r = await pedir("DELETE", `/admin/users/${conHistoria.id}`,
       { token: jefe.token });
     assert.equal(r.status, 409, JSON.stringify(r.body));
-    assert.equal(r.body.error, "USUARIO_CON_HISTORIA");
+    assert.equal(r.body.error, "BORRADO_NO_DISPONIBLE",
+      "GOS-368 · el dueño cerró el borrado del todo: «borrar no es viable, hay " +
+      "que bloquearlo; y desactivar es diferente: desactivar es para perder su " +
+      "ingreso y conservar historial»");
     assert.ok(r.body.referencias >= 1,
       "la respuesta tiene que decir CUÁNTAS referencias hay: sin el número, " +
       "quien lo lea no sabe si es una fila o diez mil");
@@ -176,24 +179,57 @@ test("eliminar a quien dejó historia se RECHAZA y dice qué hacer", async () =>
   } finally { server.close(); }
 });
 
-test("eliminar a una cuenta SIN historia sí funciona", async () => {
+test("tampoco se elimina una cuenta SIN historia: esta prueba se dio vuelta", async () => {
+  // GOS-368 · ESTA PRUEBA AFIRMABA LO CONTRARIO Y SE DIO VUELTA, con el motivo.
+  //
+  // Decía: «una cuenta tecleada mal, sin una sola fila a su nombre, se borra y
+  // está bien», y la defendía como contrapeso de no convertir una instrucción
+  // del dueño en algo imposible.
+  //
+  // El dueño cerró el borrado del todo, y el motivo es el que yo no había visto:
+  // «sin historia» es una FOTO DE HOY. Una cuenta recién creada puede no tener
+  // una sola fila a su nombre y aparecer mañana en la bitácora de accesos, en un
+  // correo enviado, en una sesión registrada. Mi condición no era falsa: era una
+  // verdad con fecha de vencimiento, y el borrado es irreversible.
+  //
+  // Y hay un segundo motivo que vale escrito: `contarHistoria` recorre las
+  // tablas que apuntan a `users`, y nadie garantiza que las recorra TODAS para
+  // siempre. Una tabla nueva que nadie registre convierte «sin historia» en una
+  // respuesta equivocada que borra de verdad. Una comprobación que tiene que
+  // estar completa para ser segura es una que un día va a estar incompleta.
   const { server, base } = await H.start(H.makeApp());
   const pedir = H.client(base);
   try {
     const jefe = H.seed("gos349_jefe2", "SUPER_ADMIN");
     const recienCreada = H.seed("gos349_vacia", "AGENTE");
 
-    // El contrapeso. Si la guarda bloqueara SIEMPRE, habría convertido una
-    // instrucción del dueño —«el superusuario puede eliminar»— en algo que no
-    // se puede hacer nunca, y eso no es aplicar la técnica: es desobedecer con
-    // otro nombre. Una cuenta tecleada mal, sin una sola fila a su nombre, se
-    // borra y está bien.
     const r = await pedir("DELETE", `/admin/users/${recienCreada.id}`,
       { token: jefe.token });
-    assert.ok(r.status < 400,
-      `una cuenta sin historia sí se elimina: ${JSON.stringify(r.body)}`);
-    assert.ok(!H.db.prepare("SELECT 1 FROM users WHERE id = ?").get(recienCreada.id),
-      "y se fue de verdad");
+    assert.equal(r.status, 409,
+      `ni siquiera una cuenta sin historia se elimina. ${JSON.stringify(r.body)}`);
+    assert.equal(r.body.error, "BORRADO_NO_DISPONIBLE");
+    assert.match(String(r.body.detail), /DESACT[IÍ]VELA/,
+      "y el rechazo tiene que nombrar la salida, que es desactivar");
+    assert.ok(H.db.prepare("SELECT 1 FROM users WHERE id = ?").get(recienCreada.id),
+      "la cuenta sigue ahí: el rechazo no borra nada a medias");
+  } finally { server.close(); }
+});
+
+test("la pantalla NO ofrece eliminar, ni al superusuario", async () => {
+  // Si `puedo.eliminar` siguiera en true para administración, la pantalla
+  // pintaría un botón que el servidor rechaza siempre. Botones que mienten.
+  const { server, base } = await H.start(H.makeApp());
+  const pedir = H.client(base);
+  try {
+    const jefe = H.seed("gos368_jefe", "SUPER_ADMIN");
+    const r = await pedir("GET", "/admin/users/puedo", { token: jefe.token });
+    assert.ok(r.status < 400, JSON.stringify(r.body));
+    assert.equal(r.body.eliminar, false,
+      "ni el superusuario puede eliminar: el dueño lo cerró para todos");
+    assert.equal(r.body.desactivar, true,
+      "pero desactivar SÍ, que es la salida que su mensaje nombra");
+    assert.match(String(r.body.aviso_eliminar), /DESACTIVAR es la salida/,
+      "y el aviso tiene que explicar la diferencia entre las dos cosas");
   } finally { server.close(); }
 });
 
@@ -224,13 +260,20 @@ test("el servidor dice QUÉ puede hacer quien pregunta, y no se contradice", asy
     const delJefe = await pedir("GET", "/admin/users/puedo", { token: jefe.token });
     assert.ok(delJefe.status < 400, JSON.stringify(delJefe.body));
     assert.equal(delJefe.body.crear, true);
-    assert.equal(delJefe.body.eliminar, true);
+    // GOS-368 · `eliminar` pasó a false PARA TODOS. Esta línea afirmaba que el
+    // superusuario podía, y el dueño cerró el borrado: «borrar no es viable,
+    // hay que bloquearlo».
+    assert.equal(delJefe.body.eliminar, false);
+    assert.equal(delJefe.body.desactivar, true,
+      "desactivar sigue disponible: es la salida, no una versión suave del borrado");
 
     const deLaMirona = await pedir("GET", "/admin/users/puedo", { token: mirona.token });
     // Sin función y bajo el piso: no puede nada, y la pantalla lo refleja en vez
     // de ofrecer botones que el servidor va a rechazar.
     assert.equal(deLaMirona.body?.crear ?? false, false);
     assert.equal(deLaMirona.body?.eliminar ?? false, false);
+    assert.equal(deLaMirona.body?.desactivar ?? false, false,
+      "sin función y bajo el piso, tampoco desactiva");
 
     // Y LA COHERENCIA, que es el punto de que exista este endpoint: lo que dice
     // tiene que ser lo que las rutas hacen. Dos cálculos distintos de lo mismo
