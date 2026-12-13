@@ -15,6 +15,63 @@ otro desarrollador, GPT— no tenga que reconstruir el contexto desde cero.
 
 ---
 
+## ESTADO AL 2026-12-13 · lo que ya NO hay que hacer
+
+Esta sección se escribe para que nadie —ni yo en el próximo ciclo— vuelva a
+empezar por trabajo terminado. Cada punto está MEDIDO, no supuesto.
+
+**Las cinco deudas estructurales están en CERO.** Endpoints sin pantalla,
+servicios sin camino HTTP, módulos sin pantalla, módulos sin cobertura y tablas
+que nadie escribe: las cinco listas quedaron vacías. Todo endpoint que escribe
+tiene pantalla o es una exención declarada con su motivo (páginas públicas y la
+restauración de respaldo).
+
+**Los dieciséis defectos de la auditoría de funcionalidad están cerrados** — los
+de doble clic (48-51), escritura en estado cerrado (53, 54, 56), números
+ambiguos (44, 45, 47), fechas (34, 35, 36), y 52, 55, 57, 58. Verificados uno
+por uno contra `docs/AUDITORIA_FUNCIONALIDAD.md`.
+
+**El documento soporte en adquisiciones a no obligados a facturar YA ESTÁ
+construido**: seis tablas propias —documentos, líneas, eventos, adjuntos,
+consecutivos y reglas por jurisdicción—, servicio, rutas y pantalla. Y
+`doc_issuances` existe, contra lo que este documento decía antes.
+
+**La tarea 8 (admisibilidad MENA) quedó SUPERADA, y el modelo que proponía era
+un duplicado.** La propuesta de crear `market_admissibility` habría dejado dos
+nociones de «este destino está abierto» viviendo en paralelo: ya existían
+`health_requirements` —origen, destino, especie, clase, obligatoriedad, días de
+antelación, vigencia, quién emite, base legal— y `health_requirement_routes`, la
+pareja origen-destino-especie CON quién la confirmó y cuándo. Lo que faltaba de
+verdad se cerró entre GOS-352 y GOS-358:
+
+- la cotización no consultaba la habilitación: se podía cotizar a un destino que
+  una persona había cerrado a propósito (GOS-352);
+- la habilitación no podía caducar (GOS-353);
+- el bloqueo se esquivaba escribiendo el país distinto, «SDN» por «SD»
+  (GOS-354), y entraron los once miembros de la Liga Árabe que faltaban,
+  Argelia incluida;
+- confirmar una ruta o cargarle requisitos no validaba el país (GOS-356);
+- no había forma de agregar un país desde la aplicación (GOS-357);
+- la pantalla pedía texto libre donde el servidor ya exigía catálogo, enseñaba
+  un código de especie inválido y no tenía campo para la vigencia (GOS-358).
+
+**Lo que NO se hizo, con su motivo.** No se validó el país en
+`legal_entities.country_code` ni en el país de un proveedor logístico: una
+sociedad puede estar constituida en cualquier jurisdicción y un transportador
+puede ser de cualquier país, así que validar contra un catálogo PARCIAL
+convertiría «país que todavía no cargamos» en «país inválido». La validación se
+queda donde un código equivocado ANULA UN BLOQUEO DE SEGURIDAD.
+
+**Una medición que no hace falta repetir.** De 603 funciones de servicio, 14
+escriben dos o más veces sin envolver en `db.transaction`. Revisé tres: una es
+falso positivo —los dos UPDATE son ramas de un ternario, solo una corre— y dos
+son DELIBERADAS, con el motivo escrito en el código (conservar el acta de
+recepción aunque falle la novedad, porque borrarla sería peor: la mercancía
+llegó). Las otras once quedan SIN VERIFICAR, y eso se dice en vez de darlas por
+buenas. Un trinquete estático aquí tendría falsos positivos y se desactivaría.
+
+---
+
 ## Orden establecido
 
 | # | Tarea | Estado | Razón de su posición |

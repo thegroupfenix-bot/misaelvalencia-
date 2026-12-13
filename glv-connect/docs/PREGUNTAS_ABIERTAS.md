@@ -1,6 +1,33 @@
 # Preguntas abiertas, en orden para responder
 
-**Actualizado: 2026-12-08, 22:40 UTC**
+**Actualizado: 2026-12-13, 17:10 UTC**
+
+## LO QUE BLOQUEA MÓDULOS ENTEROS, EN ORDEN
+
+Cuatro cosas, y las cuatro esperan al dueño. Todo lo demás del sistema avanza sin
+ellas.
+
+**1 · ¿Quién es su contador y bajo qué marco firma?** Los seis caminos al libro
+contable están construidos y probados y NINGUNO puede asentar una cifra sin esto.
+Es lo que lleva más tiempo parado: más de veinte ciclos. El balance que GOS emita
+lo firma una persona, y el catálogo de cuentas se arma según lo que ella declara.
+
+**2 · Los protocolos sanitarios reales** de Argelia, el Golfo y China. Desde
+GOS-352 a GOS-358 el mecanismo está completo y vacío a propósito: cargar el país
+NO finge que la ruta esté abierta, y el expediente sigue diciendo que nadie cargó
+los requisitos. En cuanto lleguen los documentos se cargan.
+
+**3 · ¿Qué certificadores halal acepta cada destino?** NO hace falta construir
+nada: se expresa como un requisito obligatorio de clase CERTIFICADO con el
+certificador en `issued_by` y el protocolo en `legal_basis`. Lo que no se deduce
+es qué entidad acepta cada país —Arabia Saudita y Malasia no reconocen las
+mismas— y un certificado emitido por quien el destino no acepta se descubre en el
+puerto de llegada.
+
+**4 · Media hora en la pantalla de usuarios:** asignarle a cada persona su cargo
+del catálogo. Hasta entonces el costo de nómina sale en cero y el sistema lo
+marca como «piso, no nómina». No se empareja por parecido de texto: así se le
+asigna el salario de un cargo a la persona equivocada.
 
 **Las 24 primeras preguntas de este documento YA LAS CONTESTÓ el dueño**, en un
 solo mensaje el 2026-12-08. Sus respuestas están en
