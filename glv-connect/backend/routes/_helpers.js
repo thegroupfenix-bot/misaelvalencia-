@@ -198,8 +198,30 @@ const CONFLICT = new Set([
 ]);
 
 // Envuelve un resultado de servicio en una respuesta HTTP.
+//
+// ─── GOS-336 · `null` es «no existe», no «todo bien» ────────────────────────
+//
+// Antes, un servicio que devolvía `null` salía por la primera línea y respondía
+// **200 con `{ok:true, result:null}`**. La convención del repositorio es que un
+// servicio devuelve `null` cuando la entidad no existe O NO ES DE ESTA EMPRESA
+// —404 y no 403, para no revelar que existe— y hay 77 `return null` en
+// `services/`. O sea que la frontera entre empresas terminaba contestando
+// «todo bien» con el cuerpo vacío.
+//
+// Lo destapó la prueba de aislamiento de la identificación individual:
+// `GET /livestock/lots/:ajeno/individuals` respondía 200. Al medir las rutas
+// vecinas, `events` y `mortality` hacían lo mismo.
+//
+// Un cuerpo `{ok:true, result:null}` no es una respuesta útil en ningún caso:
+// no lleva dato, y quien lo recibe tiene que adivinar si no encontró nada o si
+// no tenía permiso. Por eso el cambio va acá, en el único sitio por donde
+// pasan todas, y no ruta por ruta.
 function send(res, result) {
-  if (!result || typeof result !== "object") return ok(res, { result });
+  if (result === null || result === undefined) {
+    return res.status(404).json({ ok: false, error: "NOT_FOUND",
+      detail: "No existe, o no es de esta empresa." });
+  }
+  if (typeof result !== "object") return ok(res, { result });
   if (result.ok === false) {
     const status = result.error === "NOT_FOUND" ? 404
                  : CONFLICT.has(result.error) ? 409

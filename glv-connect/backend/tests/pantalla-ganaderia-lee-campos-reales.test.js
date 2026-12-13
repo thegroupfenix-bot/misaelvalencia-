@@ -287,6 +287,32 @@ test("cada campo que la pantalla lee existe en alguna respuesta", async () => {
     "el defecto, dos tablas distintas y la tasa en cero");
   assert.equal(tasaLote.body.by_stage.VIAJE, 1);
 
+  // GOS-336 · La identificación individual. El detector marcó
+  // `identificados` e `identificacion_completa` como campos que la pantalla
+  // lee y la API no devuelve, y tenía razón: la ruta era nueva y el barrido no
+  // pasaba por ella. Se agrega la ruta, no se exentan los campos — exentar un
+  // campo para que una prueba pase es lo que convierte el detector en un sello
+  // de goma.
+  const medios = await call("GET", "/livestock/tag-kinds", t);
+  assert.equal(medios.status, 200, JSON.stringify(medios.body));
+  anotar(medios.body);
+  anotar(medios.body.tag_kinds?.[0] ?? {});
+
+  const cargados = await call("POST",
+    `/livestock/lots/${lote.body.id}/individuals`,
+    { ...t, body: { desde: 1, hasta: 2, tag_kind: "CARAVANA" } });
+  assert.equal(cargados.status, 200, JSON.stringify(cargados.body));
+  anotar(cargados.body);
+
+  const animales = await call("GET",
+    `/livestock/lots/${lote.body.id}/individuals`, t);
+  assert.equal(animales.status, 200, JSON.stringify(animales.body));
+  anotar(animales.body);
+  anotar(animales.body.animales?.[0] ?? {});
+  assert.equal(animales.body.identificados, 2,
+    "los dos animales cargados tienen que contarse: ese conteo es el que el " +
+    "requisito de identificación mira para pasar de FALTA a CUMPLE");
+
   const falla = await call("POST", "/livestock/journey", { ...t, body: {
     speciesFamily: "ESPECIE_QUE_NO_EXISTE", totalHours: 10 } });
   assert.notEqual(falla.status, 200, JSON.stringify(falla.body));

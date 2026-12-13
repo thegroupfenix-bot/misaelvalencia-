@@ -1106,6 +1106,269 @@ function eventosDelLote(lotId, userId = null) {
   };
 }
 
+// ─── GOS-336 · LA IDENTIFICACIÓN INDIVIDUAL, QUE NO TENÍA CÓMO CARGARSE ─────
+//
+// `animal_individuals` estaba en CERO y **ninguna ruta, ningún servicio y
+// ninguna prueba la escribía**: cero INSERT en todo el repositorio. Mientras
+// tanto `healthRequirements.expedienteDeLote` cuenta esa tabla para el
+// requisito de clase `IDENTIFICACION`:
+//
+//     identificados >= lote.head_count ? CUMPLE : FALTA
+//
+// O sea: un lote de 300 cabezas responde «Hay 0 animales identificados y el
+// lote tiene 300: 300 sin identificar no pueden entrar en un certificado»
+// PARA SIEMPRE, y si el destino declara ese requisito como obligatorio el
+// certificado sanitario no se puede emitir nunca. El evaluador sabía
+// comprobarlo y no había con qué alimentarlo — la misma clase que la
+// mortalidad de arriba y que los maestros del puerto de GOS-335.
+//
+// Tres decisiones, y ninguna inventa una regla del negocio:
+//
+// 1. **Se carga en tanda, no de a uno.** 300 cabezas no se tipean una por una;
+//    una pantalla que solo acepta de a uno es una pantalla que nadie usa y el
+//    requisito se queda en FALTA igual. Se acepta una lista, o un rango
+//    `desde`–`hasta` con prefijo, que es como vienen numeradas las caravanas.
+// 2. **No se pueden identificar más animales que cabezas tiene el lote.** No
+//    es regla de negocio: es aritmética del propio lote, igual que la
+//    mortalidad que no puede superar el 100 %.
+// 3. **Todo o nada.** Si la caravana 150 de 300 está repetida, una carga
+//    parcial dejaría el lote a medio identificar sin que nadie sepa dónde se
+//    cortó. La tanda va en transacción y el error dice CUÁL repitió.
+//
+// Lo que NO decido y queda preguntado: si la numeración es del ICA o propia de
+// GLV, y cuáles de estos medios usa GLV de verdad. Por eso `tag_number` es
+// texto libre sin formato impuesto —imponer uno rechazaría las caravanas
+// reales— y la lista de medios lleva `OTRO`, igual que las causas de no
+// aptitud y los tipos de parada.
+const TAG_KINDS = [
+  { code: "CARAVANA",     label: "Caravana o chapeta auricular" },
+  { code: "BOLO_RUMINAL", label: "Bolo ruminal electrónico" },
+  { code: "TATUAJE",      label: "Tatuaje" },
+  { code: "MARCA_FUEGO",  label: "Marca a fuego" },
+  { code: "MICROCHIP",    label: "Microchip subcutáneo" },
+  { code: "OTRO",         label: "Otro medio (detallar en observaciones)" },
+];
+
+const SEXOS = ["MACHO", "HEMBRA"];
+
+/**
+ * Los animales de un lote, con el conteo que el requisito de identificación
+ * mira. Devuelve `null` si el lote no es de esta empresa (404, no 403).
+ */
+function individuosDelLote(lotId, userId = null) {
+  const f = filtroDeUsuario(userId);
+  const lot = db.prepare(
+    `SELECT id, lot_code, head_count FROM animal_lots WHERE id = ? AND ${f.sql}`)
+    .get(Number(lotId), ...f.params);
+  if (!lot) return null;
+
+  const animales = db.prepare(
+    `SELECT * FROM animal_individuals WHERE lot_id = ?
+      ORDER BY tag_number`).all(lot.id);
+
+  const noAptos = animales.filter(a => a.fit_for_transport === 0).length;
+  return {
+    lot_id: lot.id,
+    lot_code: lot.lot_code,
+    head_count: lot.head_count,
+    identificados: animales.length,
+    faltan_por_identificar: Math.max(0, (lot.head_count || 0) - animales.length),
+    no_aptos: noAptos,
+    // El mismo veredicto que lee `expedienteDeLote`, calculado en UN solo
+    // sitio para que la pantalla no tenga que repetir la comparación y quede
+    // una segunda copia que se desfase.
+    identificacion_completa: (lot.head_count || 0) > 0 &&
+                             animales.length >= lot.head_count,
+    animales,
+  };
+}
+
+/**
+ * Registra animales de un lote. Acepta `individuos: [{tag_number, …}]` o un
+ * rango `{ desde, hasta, prefijo, tag_kind }`. Todo o nada.
+ */
+function registrarIndividuos(lotId, b = {}, userId = null) {
+  const f = filtroDeUsuario(userId);
+  const lot = db.prepare(
+    `SELECT id, head_count FROM animal_lots WHERE id = ? AND ${f.sql}`)
+    .get(Number(lotId), ...f.params);
+  // 404 y no 403: decir «no tiene permiso» ya revela que el lote existe.
+  if (!lot) return { ok: false, error: "LOTE_NO_ENCONTRADO" };
+
+  // ── Qué se va a crear: una lista explícita, o un rango expandido.
+  let filas = [];
+  const rangoPedido = b.desde !== undefined && b.desde !== null && b.desde !== "";
+
+  if (Array.isArray(b.individuos) && b.individuos.length) {
+    filas = b.individuos.map(x => ({ ...x }));
+  } else if (rangoPedido) {
+    const desde = Number(b.desde), hasta = Number(b.hasta ?? b.desde);
+    if (!Number.isInteger(desde) || !Number.isInteger(hasta) ||
+        desde < 0 || hasta < desde) {
+      return { ok: false, error: "RANGO_INVALIDO",
+        detail: "El rango va de un entero a otro mayor o igual: «desde 1 hasta " +
+                "300». Al revés o con decimales no se puede expandir." };
+    }
+    const cuantos = hasta - desde + 1;
+    // Un rango mal tecleado —un cero de más— generaría miles de filas antes de
+    // que nadie lo note. El techo es el propio lote, que es el único número
+    // que el sistema sabe con certeza.
+    if (lot.head_count > 0 && cuantos > lot.head_count) {
+      return { ok: false, error: "RANGO_SUPERA_EL_LOTE",
+        cabezas: lot.head_count, pedidos: cuantos,
+        detail: `El rango pide ${cuantos} animales y el lote tiene ` +
+                `${lot.head_count} cabezas. Revise el «hasta»: un dígito de ` +
+                `más crea miles de caravanas que después hay que borrar a mano.` };
+    }
+    const prefijo = String(b.prefijo ?? "").trim();
+    const ancho = Number.isInteger(Number(b.ancho)) && Number(b.ancho) > 0
+      ? Number(b.ancho) : String(hasta).length;
+    for (let n = desde; n <= hasta; n++) {
+      filas.push({ tag_number: prefijo + String(n).padStart(ancho, "0"),
+                   tag_kind: b.tag_kind, sex: b.sex, breed: b.breed });
+    }
+  } else {
+    return { ok: false, error: "NADA_QUE_REGISTRAR",
+      detail: "Mande `individuos` con al menos un animal, o un rango con " +
+              "`desde` y `hasta`." };
+  }
+
+  // ── Validación de cada fila ANTES de abrir la transacción, para que el
+  // mensaje diga qué fila está mal y no «falló la carga».
+  const limpias = [];
+  for (let i = 0; i < filas.length; i++) {
+    const x = filas[i];
+    const tag = String(x.tag_number ?? "").trim();
+    if (!tag) {
+      return { ok: false, error: "MARCA_REQUERIDA", fila: i + 1,
+        detail: `El animal ${i + 1} va sin número de marca. Un animal sin ` +
+                `identificación no puede entrar en un certificado, que es ` +
+                `justamente lo que este registro existe para poder afirmar.` };
+    }
+    const kind = String(x.tag_kind ?? "").trim().toUpperCase() || "CARAVANA";
+    if (!TAG_KINDS.some(k => k.code === kind)) {
+      return { ok: false, error: "MEDIO_INVALIDO", fila: i + 1,
+        detail: "El medio de identificación va de una lista cerrada. Un texto " +
+                "libre haría que «chapeta» y «CARAVANA» cuenten como medios " +
+                "distintos en el mismo lote.",
+        valid: TAG_KINDS.map(k => k.code) };
+    }
+    const sexo = x.sex === undefined || x.sex === null || x.sex === ""
+      ? null : String(x.sex).trim().toUpperCase();
+    if (sexo && !SEXOS.includes(sexo)) {
+      return { ok: false, error: "SEXO_INVALIDO", fila: i + 1, valid: SEXOS };
+    }
+    const apto = x.fit_for_transport === undefined || x.fit_for_transport === null ||
+                 x.fit_for_transport === "" ? null : (x.fit_for_transport ? 1 : 0);
+    const causa = x.unfit_reason ? String(x.unfit_reason).trim().toUpperCase() : null;
+    if (causa && !UNFIT_REASONS.includes(causa)) {
+      return { ok: false, error: "CAUSA_INVALIDA", fila: i + 1,
+        valid: UNFIT_REASONS };
+    }
+    // Un animal marcado no apto SIN causa deja el expediente sin con qué
+    // explicarle a la autoridad por qué se bajó del camión.
+    if (apto === 0 && !causa) {
+      return { ok: false, error: "CAUSA_REQUERIDA", fila: i + 1,
+        detail: `El animal ${tag} está marcado como no apto y sin causa. La ` +
+                `causa es lo que se le muestra a la autoridad sanitaria.`,
+        valid: UNFIT_REASONS };
+    }
+    limpias.push({
+      tag_number: tag, tag_kind: kind, sex: sexo,
+      age_months: Number.isFinite(Number(x.age_months)) && x.age_months !== null &&
+                  x.age_months !== "" ? Math.trunc(Number(x.age_months)) : null,
+      weight_kg: Number.isFinite(Number(x.weight_kg)) && x.weight_kg !== null &&
+                 x.weight_kg !== "" ? Number(x.weight_kg) : null,
+      breed: x.breed ? String(x.breed).trim() : null,
+      fit_for_transport: apto, unfit_reason: causa,
+      notes: x.notes ? String(x.notes).trim() : null,
+    });
+  }
+
+  // Repetidos DENTRO de la misma tanda: el índice único los atraparía, pero el
+  // mensaje saldría de SQLite y no diría nada útil.
+  const vistos = new Set();
+  for (const r of limpias) {
+    if (vistos.has(r.tag_number)) {
+      return { ok: false, error: "MARCA_REPETIDA_EN_LA_TANDA",
+        marca: r.tag_number,
+        detail: `La marca ${r.tag_number} viene dos veces en la misma carga.` };
+    }
+    vistos.add(r.tag_number);
+  }
+
+  // Más identificados que cabezas es imposible, igual que una mortalidad
+  // mayor al 100 %. Se mide contra lo YA registrado, no solo contra la tanda.
+  const ya = db.prepare(
+    "SELECT COUNT(*) c FROM animal_individuals WHERE lot_id = ?").get(lot.id).c;
+  if (lot.head_count > 0 && ya + limpias.length > lot.head_count) {
+    return { ok: false, error: "SUPERA_LAS_CABEZAS_DEL_LOTE",
+      cabezas: lot.head_count, ya_identificados: ya, intento: limpias.length,
+      detail: `El lote tiene ${lot.head_count} cabezas y ya hay ${ya} ` +
+              `identificadas. ${limpias.length} más daría ` +
+              `${ya + limpias.length}, que es más animales de los que se ` +
+              `embarcaron.` };
+  }
+
+  // `INSERT … SELECT` para que el alcance no dependa de que la consulta de
+  // arriba siga estando cerca: convención del repositorio desde GOS-193.
+  const fi = filtroDeUsuario(userId, "l");
+  const ins = db.prepare(`INSERT INTO animal_individuals
+      (lot_id, tag_number, tag_kind, sex, age_months, weight_kg, breed,
+       fit_for_transport, unfit_reason, status, notes)
+    SELECT l.id, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVO', ?
+      FROM animal_lots l WHERE l.id = ? AND ${fi.sql}`);
+
+  try {
+    const ids = db.transaction(() => {
+      const out = [];
+      for (const r of limpias) {
+        const info = ins.run(r.tag_number, r.tag_kind, r.sex, r.age_months,
+                             r.weight_kg, r.breed, r.fit_for_transport,
+                             r.unfit_reason, r.notes, lot.id, ...fi.params);
+        if (info.changes === 0) throw new Error("LOTE_NO_ENCONTRADO");
+        out.push(info.lastInsertRowid);
+      }
+      return out;
+    })();
+
+    const total = ya + ids.length;
+    return {
+      ok: true, lot_id: lot.id, creados: ids.length, ids,
+      identificados: total,
+      faltan_por_identificar: Math.max(0, (lot.head_count || 0) - total),
+      // Lo que el requisito de identificación va a responder ahora, dicho acá
+      // para que quien carga sepa si ya cerró el expediente o le falta.
+      identificacion_completa: (lot.head_count || 0) > 0 && total >= lot.head_count,
+    };
+  } catch (e) {
+    const m = String(e.message);
+    if (m === "LOTE_NO_ENCONTRADO") return { ok: false, error: "LOTE_NO_ENCONTRADO" };
+    if (/UNIQUE constraint failed: animal_individuals/.test(m)) {
+      // Cuál repitió: sin esto el usuario tiene que adivinar entre 300.
+      //
+      // El alcance va DENTRO de esta consulta y no se apoya en que `lot.id`
+      // venga de la consulta acotada de arriba. La detectora de aislamiento
+      // marcó la primera versión y tiene razón: una guarda que está unas líneas
+      // más arriba se borra en un refactor sin que nada avise. Convención del
+      // repositorio desde GOS-219.
+      const fr = filtroDeUsuario(userId, "l");
+      const repetidas = limpias
+        .map(r => r.tag_number)
+        .filter(t => db.prepare(
+          `SELECT 1 FROM animal_individuals i
+             JOIN animal_lots l ON l.id = i.lot_id
+            WHERE i.lot_id = ? AND i.tag_number = ? AND ${fr.sql}`)
+          .get(lot.id, t, ...fr.params));
+      return { ok: false, error: "MARCA_YA_REGISTRADA", marcas: repetidas,
+        detail: `Ya está registrada en este lote: ${repetidas.join(", ")}. No ` +
+                `se creó ninguno de los ${limpias.length}: una carga a medias ` +
+                `dejaría el lote identificado hasta un punto que nadie sabe.` };
+    }
+    throw e;
+  }
+}
+
 module.exports = {
   UNFIT_REASONS, READINESS_ITEMS, STOP_KINDS,
   profileFor, densityRule, vehicleCapacity, checkStocking,
@@ -1114,4 +1377,5 @@ module.exports = {
   registrarVehiculo, vehiculos, registrarAlistamiento, alistamientos,
   registrarParada, bitacoraDeViaje,
   EVENT_KINDS, EVENT_STAGES, registrarEvento, eventosDelLote,
+  TAG_KINDS, SEXOS, individuosDelLote, registrarIndividuos,
 };

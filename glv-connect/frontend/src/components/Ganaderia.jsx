@@ -1221,6 +1221,8 @@ function Expediente() {
           onRecargar={exp.recargar} />}
       </Card>
 
+      {lote && <IdentificacionDelLote lote={lote} onHecho={exp.recargar} />}
+
       {lote && <PruebasDelLote lote={lote} onHecho={exp.recargar} />}
 
       {d && (
@@ -1275,6 +1277,151 @@ function Expediente() {
 // ESTE lote, y la pantalla las ofrece: teclearla a mano dejaría que
 // «BRUCELOSSIS» se guarde y el requisito quede en FALTA sin que nadie entienda
 // por qué.
+// ─── GOS-336 · La identificación individual ─────────────────────────────────
+//
+// `animal_individuals` estaba en cero y nada en el backend la escribía, pero
+// `expedienteDeLote` la cuenta para el requisito de clase IDENTIFICACION. Un
+// lote de 300 cabezas respondía «0 identificados, 300 sin identificar no
+// pueden entrar en un certificado» para siempre: la rama era inalcanzable,
+// igual que las pruebas diagnósticas antes de la pantalla de abajo.
+//
+// SE CARGA EN TANDA, no de a uno. Una pantalla que solo acepta un animal por
+// vez es una pantalla que nadie usa con 300 cabezas, y el requisito se queda
+// en FALTA igual. Por eso el rango: «de la 1 a la 300 con prefijo CO».
+//
+// LO QUE ESTA PANTALLA NO HACE: no preselecciona el medio de identificación.
+// El esquema trae `DEFAULT 'CARAVANA'` y aceptarlo registraría como caravana
+// un lote marcado con bolo ruminal — lo que la autoridad del destino lee en el
+// certificado. Quien carga sabe con qué está marcado; el sistema no.
+//
+// Y las tres listas las sirve el servidor, `GET /livestock/tag-kinds`, sin
+// respaldo escrito acá.
+function IdentificacionDelLote({ lote, onHecho }) {
+  const cat = useDatos("/livestock/tag-kinds");
+  const ind = useDatos(`/livestock/lots/${lote}/individuals`);
+  const { obrando, correr, Aviso } = useAccion({
+    onHecho: () => { ind.recargar(); onHecho?.(); } });
+  const [f, setF] = useState({ desde: "", hasta: "", prefijo: "", tag_kind: "",
+                               sex: "", breed: "" });
+  const d = ind.datos;
+
+  // Cuántos va a crear el rango, dicho ANTES de crearlos: un dígito de más en
+  // el «hasta» son miles de caravanas que después hay que borrar a mano.
+  const desde = Number(f.desde), hasta = Number(f.hasta || f.desde);
+  const cuantos = Number.isInteger(desde) && Number.isInteger(hasta) &&
+                  f.desde !== "" && hasta >= desde ? hasta - desde + 1 : 0;
+  const faltan = d?.faltan_por_identificar ?? null;
+  const seExcede = cuantos > 0 && faltan !== null && cuantos > faltan;
+
+  async function cargar() {
+    const r = await apiFetch(`/livestock/lots/${lote}/individuals`,
+      { method: "POST", body: { desde: Number(f.desde),
+                                hasta: Number(f.hasta || f.desde),
+                                prefijo: f.prefijo || undefined,
+                                tag_kind: f.tag_kind,
+                                sex: f.sex || undefined,
+                                breed: f.breed || undefined } });
+    if (r?.ok) setF({ ...f, desde: "", hasta: "" });
+    return r;
+  }
+
+  return (
+    <Card>
+      <div style={titulo}>
+        <strong>Identificación individual</strong>
+        {d && (
+          <Chip tone={d.identificacion_completa ? "ok" : "warn"}>
+            {d.identificados} de {d.head_count} identificados
+          </Chip>
+        )}
+      </div>
+      <p style={{ fontSize: 13, color: "var(--muted)" }}>
+        Mientras falte un animal por identificar, el requisito de identificación
+        del expediente sale como <strong>FALTA</strong>:{" "}
+        <em>un animal sin marca no puede entrar en un certificado</em>.
+      </p>
+      {cat.error && <Fallo error={cat.error} que="los medios de identificación"
+        onRecargar={cat.recargar} />}
+      {ind.error && <Fallo error={ind.error} que="los animales del lote"
+        onRecargar={ind.recargar} />}
+      <Aviso />
+
+      <div style={fila}>
+        <Txt label="Desde el número" value={f.desde} tipo="number" ph="1"
+          onChange={v => setF({ ...f, desde: v })} />
+        <Txt label="Hasta el número" value={f.hasta} tipo="number" ph="300"
+          hint="vacío registra uno solo"
+          onChange={v => setF({ ...f, hasta: v })} />
+        <Txt label="Prefijo" value={f.prefijo} ph="CO"
+          hint="va antes del número, si las marcas lo llevan"
+          onChange={v => setF({ ...f, prefijo: v })} />
+        <Field label="Medio de identificación"
+          hint="lo que va escrito en el certificado">
+          <select style={inputEstilo} value={f.tag_kind}
+            onChange={e => setF({ ...f, tag_kind: e.target.value })}>
+            <option value="">— elija el medio —</option>
+            {(cat.datos?.tag_kinds || []).map(k => (
+              <option key={k.code} value={k.code}>{k.label}</option>
+            ))}
+          </select>
+        </Field>
+      </div>
+      <div style={{ ...fila, marginTop: 8 }}>
+        <Field label="Sexo (opcional, para toda la tanda)">
+          <select style={inputEstilo} value={f.sex}
+            onChange={e => setF({ ...f, sex: e.target.value })}>
+            <option value="">— sin declarar —</option>
+            {(cat.datos?.sexes || []).map(s => (
+              <option key={s} value={s}>{s}</option>
+            ))}
+          </select>
+        </Field>
+        <Txt label="Raza (opcional)" value={f.breed}
+          onChange={v => setF({ ...f, breed: v })} />
+        <Btn variant="primary"
+          disabled={obrando || cuantos === 0 || !f.tag_kind || seExcede}
+          onClick={() => correr(cargar, `${cuantos} animales identificados`)}>
+          {cuantos > 0 ? `Registrar ${cuantos} animales` : "Registrar animales"}
+        </Btn>
+      </div>
+      {cuantos > 0 && (
+        <div style={{ marginTop: 8, padding: 8, borderRadius: 8,
+                      border: "1px solid var(--line)", fontSize: 13 }}>
+          {seExcede
+            ? `Este rango crea ${cuantos} animales y al lote le faltan ${faltan} ` +
+              `por identificar. Revise el «hasta»: no se pueden identificar más ` +
+              `animales de los que se embarcaron.`
+            : `Se van a crear ${cuantos} animales, de ` +
+              `${(f.prefijo || "") + String(desde)} a ` +
+              `${(f.prefijo || "") + String(hasta)}.`}
+        </div>
+      )}
+
+      <Table head={["Marca", "Medio", "Sexo", "Raza", "Peso", "Apto", "Causa"]}>
+        {(d?.animales || []).map(a => (
+          <tr key={a.id}>
+            <td style={{ fontFamily: "monospace" }}>{a.tag_number}</td>
+            <td>{a.tag_kind}</td>
+            <td>{a.sex || "—"}</td>
+            <td>{a.breed || "—"}</td>
+            <td>{a.weight_kg ?? "—"}</td>
+            <td>{a.fit_for_transport === null || a.fit_for_transport === undefined
+              ? <Chip tone="warn">sin dictamen</Chip>
+              : <Chip tone={a.fit_for_transport ? "ok" : "danger"}>
+                  {a.fit_for_transport ? "apto" : "no apto"}
+                </Chip>}</td>
+            <td>{a.unfit_reason || "—"}</td>
+          </tr>
+        ))}
+      </Table>
+      {(d?.animales || []).length === 0 && (
+        <Empty icon="○" title="Ningún animal identificado"
+          hint="Mientras no haya animales cargados, el requisito de identificación sale como FALTA y el certificado no se puede cerrar." />
+      )}
+    </Card>
+  );
+}
+
 function PruebasDelLote({ lote, onHecho }) {
   const claves = useDatos(`/livestock/lots/${lote}/test-keys`);
   const pruebas = useDatos(`/livestock/lots/${lote}/health-tests`);

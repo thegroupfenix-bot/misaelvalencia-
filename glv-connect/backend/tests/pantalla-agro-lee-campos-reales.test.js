@@ -233,7 +233,18 @@ test("un parámetro SIN_DATO no cuenta para el veredicto", async () => {
     "«conforme» es lo que impide cerrar un lote con un análisis a medias");
 });
 
-test("una presentación inservible responde 200 y sin precio", async () => {
+// GOS-336 · Esta prueba se dio vuelta, con el motivo escrito.
+//
+// Antes afirmaba que una presentación inservible «responde 200 y sin precio», y
+// su propio mensaje decía por qué eso estaba mal: «la pantalla NO puede
+// guiarse por el código de estado». Era una queja fijada como si fuera la
+// regla — el servicio devolvía `null` y el ayudante `send` lo envolvía como
+// éxito con el cuerpo vacío.
+//
+// Ahora el servicio dice QUÉ está mal y con qué dato, y el código de estado se
+// puede creer. No aflojé la prueba para que pasara: le exijo más de lo que le
+// exigía, porque un 200 vacío obliga a la pantalla a adivinar.
+test("una presentación inservible se rechaza con el motivo, no con un 200 vacío", async () => {
   const t = { token: JEFE.token };
 
   for (const mala of [{ name: "cero", kg_per_unit: 0 },
@@ -242,12 +253,16 @@ test("una presentación inservible responde 200 y sin precio", async () => {
     const r = await call("POST", "/agro/price-by-presentation", { ...t, body: {
       pricePerTonne: 1_000_000, presentation: mala } });
 
-    assert.equal(r.status, 200,
-      `la presentación «${mala.name}» responde 200: el servicio devuelve null y ` +
-      `el ayudante lo envuelve como éxito. ${JSON.stringify(r.body)}`);
+    assert.equal(r.status, 400,
+      `la presentación «${mala.name}» tiene que rechazarse: 0 kg por unidad no ` +
+      `es «no encontrado», es un dato con el que no se puede dividir. ` +
+      JSON.stringify(r.body));
+    assert.equal(r.body.error, "PRESENTACION_INSERVIBLE");
+    assert.match(String(r.body.detail), /kilos por unidad|cuántos kilos/,
+      `el motivo tiene que nombrar el dato que falta, no decir «no se pudo»: ` +
+      JSON.stringify(r.body));
     assert.equal(r.body.price_per_unit, undefined,
-      `pero no trae precio. La pantalla NO puede guiarse por el código de ` +
-      `estado: ${JSON.stringify(r.body)}`);
+      "y sigue sin traer precio: lo que cambió es que ahora lo dice");
   }
 });
 

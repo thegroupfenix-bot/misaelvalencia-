@@ -252,9 +252,18 @@ test("el saco de 25 kg da el doble de unidades por tonelada", () => {
   assert.equal(p.price_per_unit, 50000);
 });
 
-test("una presentación sin kilos por unidad no calcula precio", () => {
-  assert.equal(ag.priceByPresentation({ pricePerTonne: 100, presentation: { kg_per_unit: 0 } }), null);
-  assert.equal(ag.priceByPresentation({ pricePerTonne: 100, presentation: {} }), null);
+// GOS-336 · Antes exigía `null`, que el ayudante `send` convertía en un 200 con
+// el cuerpo vacío: la pantalla tenía que deducir el fallo de que faltara un
+// campo. Ahora exige el rechazo CON MOTIVO, que es más de lo que exigía.
+test("una presentación sin kilos por unidad se rechaza con el motivo", () => {
+  for (const p of [{ kg_per_unit: 0 }, {}, { kg_per_unit: "mucho" }]) {
+    const r = ag.priceByPresentation({ pricePerTonne: 100, presentation: p });
+    assert.equal(r.ok, false, `debía rechazarse: ${JSON.stringify(p)}`);
+    assert.equal(r.error, "PRESENTACION_INSERVIBLE");
+    assert.match(String(r.detail), /kilos por unidad|cuántos kilos/,
+      "el motivo tiene que nombrar el dato que falta");
+    assert.equal(r.price_per_unit, undefined, "y no inventa un precio");
+  }
 });
 
 test("cada presentación declara su merma de proceso y su tara", () => {

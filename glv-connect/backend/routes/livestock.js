@@ -386,4 +386,33 @@ router.get("/event-catalogs", requirePerm(M, "VER"), guard((_req, res) => {
   res.json({ ok: true, event_kinds: ah.EVENT_KINDS, stages: ah.EVENT_STAGES });
 }));
 
+// ─── GOS-336 · La identificación individual ─────────────────────────────────
+//
+// Mismo defecto que los eventos de arriba, una tabla más allá:
+// `animal_individuals` tenía sus columnas y su índice único,
+// `expedienteDeLote` la contaba para el requisito de IDENTIFICACION, y
+// ninguna ruta la escribía. Un lote de 300 cabezas respondía «0 identificados»
+// para siempre y el certificado sanitario no se podía cerrar nunca.
+//
+// Va ANTES de que nada la necesite: sin estas rutas el requisito existe y no
+// hay con qué satisfacerlo.
+router.get("/tag-kinds", requirePerm(M, "VER"), guard((_req, res) => {
+  res.json({ ok: true, tag_kinds: ah.TAG_KINDS, sexes: ah.SEXOS,
+             unfit_reasons: ah.UNFIT_REASONS });
+}));
+
+router.get("/lots/:id(\\d+)/individuals", requirePerm(M, "VER"), guard((req, res) => {
+  send(res, ah.individuosDelLote(Number(req.params.id), req.user?.id));
+}));
+
+router.post("/lots/:id(\\d+)/individuals", requirePerm(M, "CREAR"), guard((req, res) => {
+  const r = ah.registrarIndividuos(Number(req.params.id), req.body || {},
+                                   req.user?.id);
+  if (r.ok) audit(req, "ANIMALES_IDENTIFICADOS", "animal_individuals", r.ids?.[0],
+                  { lote: r.lot_id, creados: r.creados,
+                    identificados: r.identificados,
+                    completa: r.identificacion_completa });
+  send(res, r);
+}));
+
 module.exports = router;

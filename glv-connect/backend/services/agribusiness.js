@@ -427,7 +427,23 @@ function priceByPresentation({ pricePerTonne, presentation, presentationId = nul
 
   const usada = fila || presentation;
   const kg = Number(usada?.kg_per_unit);
-  if (!Number.isFinite(kg) || kg <= 0) return null;
+  // GOS-336 · Acá había un `return null` pelado, que el ayudante `send`
+  // envolvía como **200 con el cuerpo vacío**. Una prueba de GOS-289 lo dejó
+  // fijado, y su propio mensaje era una queja, no una bendición: «la pantalla
+  // NO puede guiarse por el código de estado».
+  //
+  // Una presentación de 0 kg por unidad no es «no existe»: es un dato
+  // inservible, y dividir por él daría un precio infinito o cero. Eso es 400 y
+  // con el motivo escrito, para que la pantalla pueda decir QUÉ está mal en vez
+  // de mostrar un precio en blanco sin explicación.
+  if (!Number.isFinite(kg) || kg <= 0) {
+    return { ok: false, error: "PRESENTACION_INSERVIBLE",
+      kg_per_unit: usada?.kg_per_unit ?? null,
+      detail: "La presentación no dice cuántos kilos trae por unidad, o dice " +
+              "cero. Sin ese número no hay precio por unidad que calcular: " +
+              "dividir el precio por tonelada entre cero no da un precio, da " +
+              "un disparate que después alguien cotiza." };
+  }
 
   const perUnit = round(Number(pricePerTonne) * kg / 1000);
 

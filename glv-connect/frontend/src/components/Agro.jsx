@@ -82,7 +82,15 @@ function Precio({ presentaciones }) {
     }, "Precio calculado.");
   }
 
-  // `result: null` dentro de un 200: el servicio no pudo con la presentación.
+  // GOS-336 · Antes esto era «`result: null` dentro de un 200: el servicio no
+  // pudo con la presentación», y la pantalla tenía que deducirlo de la ausencia
+  // del campo porque el código de estado decía 200. Ahora el servidor responde
+  // 400 con `PRESENTACION_INSERVIBLE` y la frase que nombra el dato que falta,
+  // así que `useAccion` la pinta sola.
+  //
+  // La tarjeta se queda como RED, no como camino principal: si mañana otra
+  // rama vuelve a devolver un éxito sin precio, el usuario tiene que verlo en
+  // vez de quedarse mirando una tarjeta en blanco.
   const sinPrecio = res && res.price_per_unit === undefined;
 
   return (

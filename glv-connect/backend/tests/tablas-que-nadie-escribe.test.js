@@ -11,9 +11,15 @@
 //
 // El contador de pantallas no podía verlo —mide endpoints sin pantalla, no
 // endpoints que nadie puede alcanzar— así que lo busqué a mano. No es un caso
-// aislado: hay VEINTIOCHO tablas cuyo nombre no aparece ni una vez en
-// `services/`, `routes/`, `utils/` ni en la siembra. No es que les falte un
-// INSERT: es que el código no sabe que existen.
+// aislado: cuando se escribió esta prueba había VEINTIOCHO tablas cuyo nombre
+// no aparecía ni una vez en `services/`, `routes/`, `utils/` ni en la siembra.
+// No es que les faltara un INSERT: es que el código no sabía que existían.
+//
+// GOS-336 · QUEDAN DOS. El rótulo de abajo decía «LAS VEINTIOCHO» mucho
+// después de que la lista hubiera bajado a dos, y un rótulo que miente es peor
+// que no tenerlo: quien lo lee cree que hay veintiséis tablas de trabajo
+// pendiente que ya no existen. El número ahora lo cuenta la propia prueba, así
+// que no se puede volver a desfasar.
 //
 // QUÉ MIDE Y QUÉ NO
 //
@@ -58,7 +64,7 @@ for (const f of fs.readdirSync(path.join(RAIZ, "routes")).filter(x => x.endsWith
   try { require(path.join(RAIZ, "routes", f)); } catch (_) { /* uno que no se monta solo */ }
 }
 
-// ─── LAS VEINTIOCHO ──────────────────────────────────────────────────────────
+// ─── LAS QUE QUEDAN ─────────────────────────────────────────────────────────
 //
 // Agrupadas por módulo, con lo que cada grupo deja sin registrar. El motivo no
 // es decorativo: es lo que permite decidir si se construye o se borra.
@@ -69,12 +75,26 @@ const NADIE_LAS_NOMBRA = {
   // una autoridad: la inspección del camión se evaluaba y se descartaba, y la
   // bitácora de bienestar no tenía una sola fila.
   //
-  // Quedan TRES, y son el expediente sanitario del animal. Ninguna se puede
-  // llenar sin decisiones del dueño: qué pruebas exige cada destino, qué
-  // organismo certifica, cómo se identifica cada animal.
-  animal_individuals:
-    "El animal individual del lote, con su identificación. Sin esto el lote " +
-    "es un número de cabezas y no un conjunto de animales trazables.",
+  // Quedan DOS, y son el expediente sanitario del animal. Ninguna se puede
+  // llenar sin decisiones del dueño: qué pruebas exige cada destino y qué
+  // organismo certifica.
+  //
+  // GOS-336 · `animal_individuals` SALE de esta lista, y el hallazgo vale
+  // escrito porque es el tercero de la misma clase en este módulo:
+  // `expedienteDeLote` contaba esta tabla para el requisito de clase
+  // `IDENTIFICACION` —`identificados >= head_count ? CUMPLE : FALTA`— y NADIE
+  // la escribía. O sea que un lote de 300 cabezas respondía «0 identificados,
+  // 300 sin identificar no pueden entrar en un certificado» PARA SIEMPRE, y con
+  // ese requisito declarado obligatorio el certificado sanitario no se podía
+  // emitir nunca. Misma forma que `health_tests` en GOS-226 y que
+  // `animal_events` en GOS-264: un evaluador que sabe comprobar algo y nada
+  // con qué alimentarlo.
+  //
+  // Lo que yo había anotado acá como motivo para no construirla —«cómo se
+  // identifica cada animal» es decisión del dueño— era CIERTO y aun así no
+  // justificaba dejarla vacía: el medio de identificación se elige de una
+  // lista al cargar, no se decide en el código. La decisión que sigue abierta
+  // es si la numeración es del ICA o propia de GLV, y eso no impide registrar.
   health_certificates:
     "El certificado sanitario del lote. Es el documento con el que el ganado " +
     "cruza una frontera.",
@@ -248,6 +268,27 @@ test("cada tabla declarada dice QUÉ queda sin registrar", () => {
       `decir qué queda sin registrar, porque eso es lo que permite decidir ` +
       `entre construirla y borrarla: "${motivo}"`);
   }
+});
+
+// GOS-336 · El número del encabezado no se puede volver a desfasar.
+//
+// El rótulo decía «LAS VEINTIOCHO» cuando la lista llevaba tiempo en dos. Un
+// comentario con una cifra envejece en silencio: nadie lo corre. Esta prueba
+// lo corre, y falla con el número de verdad escrito en el mensaje.
+test("el encabezado dice cuántas quedan, y son las que quedan", () => {
+  const fuente = fs.readFileSync(__filename, "utf8");
+  const cuantas = Object.keys(NADIE_LAS_NOMBRA).length;
+  const PALABRA = { 0: "CERO", 1: "UNA", 2: "DOS", 3: "TRES", 4: "CUATRO",
+                    5: "CINCO", 6: "SEIS", 7: "SIETE", 8: "OCHO",
+                    9: "NUEVE", 10: "DIEZ" };
+  const dicho = PALABRA[cuantas];
+  assert.ok(dicho,
+    `la lista tiene ${cuantas} entradas y el diccionario de palabras no llega ` +
+    `tan lejos: agregue la palabra o cambie el encabezado a dígitos`);
+  assert.match(fuente, new RegExp(`QUEDAN ${dicho}\\b`),
+    `el encabezado no dice «QUEDAN ${dicho}» y la lista tiene ${cuantas} ` +
+    `entradas. Corrija el encabezado: un rótulo que miente hace creer que hay ` +
+    `trabajo pendiente que ya no existe, o que no hay el que sí existe.`);
 });
 
 test("las escritas por un constructor genérico NO se acusan", () => {
