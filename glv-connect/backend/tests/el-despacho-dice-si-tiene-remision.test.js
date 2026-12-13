@@ -71,7 +71,10 @@ test("la ruta distingue la lista de la remisión VIVA", () => {
   const ruta = sinComentarios(RUTA);
   assert.match(ruta, /router\.get\("\/despacho\/:dispatchId"/,
     "desapareció la ruta que contesta por despacho");
-  assert.match(ruta, /viva:/,
+  // CON FRONTERA DE PALABRA. Saboteé la ruta cambiando `viva:` por `_viva:` y
+  // la prueba siguió verde: «_viva:» CONTIENE «viva:». Es la trampa de
+  // subcadena, y se arregla exigiendo que la clave empiece donde dice.
+  assert.match(ruta, /(^|[^_\w])viva:/m,
     "la ruta dejó de decir cuál remisión está viva, así que una anulada se " +
     "contaría como respaldo");
 
@@ -91,10 +94,14 @@ test("el detalle del despacho PREGUNTA por su remisión", () => {
 test("avisa cuando NO hay remisión viva, y dice qué hacer", () => {
   // El aviso tiene que nombrar la acción, no solo el estado: «sin remisión» no
   // le dice a nadie que todavía está a tiempo.
+  // SE EXIGE EN LA CONDICIÓN DEL AVISO, no en cualquier parte: `.viva` también
+  // se lee para el chip del encabezado, así que cambiar la condición de la
+  // tarjeta a «cuántas hay» dejaba la prueba verde — y con esa condición, un
+  // despacho cuya única remisión fue ANULADA no recibiría aviso.
   const b = bloqueDelDespacho();
-  assert.match(b, /\.viva\b/,
-    "la pantalla no lee cuál remisión está viva: contaría una anulada como " +
-    "respaldo");
+  assert.match(b, /rem\.datos\s*&&\s*!rem\.datos\.viva\s*&&/,
+    "el aviso no cuelga de que NO haya remisión viva: si cuelga de cuántas hay, " +
+    "un despacho con su única remisión anulada no recibe aviso");
   assert.match(b, /antes de que salga|antes de despachar|todavía está a tiempo/i,
     "el aviso no dice que todavía se puede emitir: sin eso es un reproche, no " +
     "una advertencia");
