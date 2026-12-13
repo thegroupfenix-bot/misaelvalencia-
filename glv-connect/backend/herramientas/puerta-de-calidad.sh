@@ -255,7 +255,28 @@ echo "═══ 3 · Pruebas de navegador (Chromium)"
 #
 # Se deja la lista, vacía: el día que haya otra roja hay dónde nombrarla con su
 # motivo, en vez de la tentación de eximirla por conteo.
-BROWSER_ROJAS=""
+# GOS-346 · UNA ROJA NOMBRADA, con su diagnóstico medido y no con una excusa.
+#
+# `app-sin-pantallas-en-blanco-browser` es nueva: abre la aplicación de GOS en
+# Chromium con la API devolviendo LISTA VACÍA —el caso más duro— y recorre el
+# menú ítem por ítem. Ya pagó su construcción: encontró que abrir el panel de
+# seguridad TUMBABA LA APLICACIÓN ENTERA, no dejaba una pantalla en blanco. Eso
+# está cerrado.
+#
+# Lo que queda, con lo que SÍ se midió:
+#
+#   · Recorriendo el menú completo, la aplicación se desmonta —el menú queda en
+#     CERO ítems y hay que recargar— con `Cannot read properties of undefined
+#     (reading 'length')`.
+#   · La vista a la que se le atribuye CAMBIA entre corridas: `procurement` en
+#     una, `customs` en otra. Y ninguna de las dos revienta POR SÍ SOLA:
+#     comprobado abriéndolas sueltas, el menú queda en 29.
+#   · O sea que es una respuesta TARDÍA de un panel anterior que aterriza
+#     cuando ya hay otro montado. Encontrar cuál necesita más sondas.
+#
+# Queda nombrada y no silenciada: el día que pase a verde, la puerta falla a
+# propósito para que alguien la saque de acá.
+BROWSER_ROJAS="app-sin-pantallas-en-blanco-browser"
 
 for p in $BROWSER_ROJAS; do
   if [ ! -f "$RAIZ/tests/$p.test.mjs" ]; then

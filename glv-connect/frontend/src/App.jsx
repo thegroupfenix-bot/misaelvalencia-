@@ -707,7 +707,16 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
       </div>
       <div style={{ padding: "0.75rem 0.75rem", flex: 1, overflowY: "auto" }}>
         {navItems.map(item => (
-          <button key={item.id} onClick={() => setView(item.id)}
+          // GOS-346 · `data-view` con el id del módulo. Es un atributo: no
+          // cambia una coma del comportamiento, y es lo que permite que una
+          // prueba de NAVEGADOR recorra el menú entero y compruebe que ninguna
+          // pantalla sale en blanco.
+          //
+          // Sin él, la única forma de pulsar un ítem desde una prueba es por el
+          // TEXTO de la etiqueta, que cambia con el idioma y con cualquier
+          // retoque de redacción: una prueba así se rompe por motivos que no
+          // son defectos, y a la tercera vez alguien la borra.
+          <button key={item.id} data-view={item.id} onClick={() => setView(item.id)}
             style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, padding: "9px 12px", borderRadius: 8, border: "none",
               background: view === item.id ? "rgba(255,255,255,0.15)" : "transparent",
               color: view === item.id ? "#fff" : "rgba(255,255,255,0.65)",

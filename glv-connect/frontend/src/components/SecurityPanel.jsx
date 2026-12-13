@@ -21,10 +21,31 @@ export function SecurityPanel({ user, showNotif }) {
     Promise.all([
       api.getFunctions(), api.getSodRisks(), api.getSodViolations(), api.getPermissionAudit(),
     ]).then(([f, r, v, a]) => {
-      setFunctions(f?.functions ?? []);
-      setRisks(r?.risks ?? []);
-      setViolations(v?.violations ?? []);
-      setAuditLog(a?.entries ?? []);
+      // ─── GOS-346 · `a?.entries ?? []` ERA UNA GUARDA QUE NO GUARDABA ──────
+      //
+      // Esta línea TUMBABA LA APLICACIÓN ENTERA —no dejaba una pantalla en
+      // blanco: el menú desaparecía y había que recargar— y el motivo es tan
+      // fino que vale escribirlo:
+      //
+      // Cuando la respuesta es un ARREGLO, `a?.entries` NO es indefinido: es
+      // `Array.prototype.entries`, el método incorporado. Una función. El `??`
+      // solo atrapa `null` y `undefined`, así que la función PASA, React la
+      // recibe como actualizador de estado, la invoca con el estado anterior
+      // y revienta con «Cannot convert undefined or null to object».
+      //
+      // Por eso los tres hermanos estaban bien y éste no: `functions`, `risks`
+      // y `violations` no son métodos de Array y salen `undefined`, así que su
+      // `??` sí funciona. Comprobado uno por uno.
+      //
+      // `Array.isArray` es la comprobación que de verdad distingue un arreglo
+      // de un método que se llama igual. Se aplica a los cuatro aunque hoy
+      // solo uno choque: el día que el servidor devuelva un campo llamado
+      // `keys` o `values`, la guarda ya está puesta.
+      const lista = (x) => (Array.isArray(x) ? x : []);
+      setFunctions(lista(f?.functions));
+      setRisks(lista(r?.risks));
+      setViolations(lista(v?.violations));
+      setAuditLog(lista(a?.entries));
     }).catch(e => showNotif(e.message, "error")).finally(() => setLoading(false));
   }, [showNotif]);
   useEffect(() => { load(); }, [load]);

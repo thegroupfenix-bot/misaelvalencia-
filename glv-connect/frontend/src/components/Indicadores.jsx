@@ -131,7 +131,12 @@ function Medicion({ indicatorId, onHecho }) {
   if (d.cargando) return <Card compact><em>Cargando…</em></Card>;
 
   const ind = d.datos?.indicator ?? {};
-  const valores = d.datos?.values ?? [];
+  // GOS-346 · `d.datos?.values ?? []` es la MISMA trampa que tumbó el panel de
+  // seguridad: si `d.datos` llega como arreglo, `?.values` no es indefinido —es
+  // `Array.prototype.values`, el método— y el `??` no lo atrapa, así que
+  // `valores` queda siendo una función y todo lo que la recorra se comporta
+  // raro. `Array.isArray` es lo único que distingue el dato del método.
+  const valores = Array.isArray(d.datos?.values) ? d.datos.values : [];
 
   // El resultado que va a quedar, calculado igual que en el servidor: con
   // denominador es porcentaje, sin denominador es el numerador tal cual. Se
