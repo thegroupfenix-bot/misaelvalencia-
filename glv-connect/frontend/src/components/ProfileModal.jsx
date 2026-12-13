@@ -81,14 +81,14 @@ export function ProfileModal({ user, onComplete, existingProfile = null, editMod
 
   const isComplete = !!(form.phone && form.signature_b64);
 
-  // Modo edición: panel integrado en el flujo de la página (sin diálogo ni capa
-  // que cubra el viewport). Modo de primer acceso: sigue siendo obligatorio y modal.
+  // Ambos modos son bloques del flujo de la página (sin diálogo ni capa que
+  // cubra el viewport). El primer acceso sigue siendo obligatorio: App.jsx no
+  // monta el portal hasta que este paso termina.
   const outerStyle = editMode
     ? { width: "100%", marginBottom: "1.5rem" }
     : {
-        position: "fixed", inset: 0, background: "rgba(0,0,0,0.75)",
-        display: "flex", alignItems: "center", justifyContent: "center",
-        zIndex: 9999, padding: "1rem"
+        minHeight: "100vh", width: "100%", boxSizing: "border-box", background: "#f3f4f6",
+        display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "2rem 1rem"
       };
   const innerStyle = editMode
     ? {
@@ -97,13 +97,12 @@ export function ProfileModal({ user, onComplete, existingProfile = null, editMod
       }
     : {
         background: "#fff", borderRadius: 16, width: "100%", maxWidth: 580,
-        maxHeight: "90vh", overflowY: "auto", padding: "2rem",
-        boxShadow: "0 8px 48px rgba(0,0,0,0.28)"
+        padding: "2rem", border: "1px solid #e5e7eb"
       };
 
   return (
     <div style={outerStyle} data-testid={editMode ? "profile-panel" : "profile-setup-modal"}
-      {...(editMode ? { role: "region", "aria-label": "Mi Perfil" } : {})}>
+      {...(editMode ? { role: "region", "aria-label": "Mi Perfil" } : { role: "main", "aria-label": "Completa tu perfil" })}>
       <div style={innerStyle}>
         <div style={{ textAlign: "center", marginBottom: "1.5rem" }}>
           <div style={{

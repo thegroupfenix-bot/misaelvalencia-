@@ -155,18 +155,16 @@ function AuthProvider({ children }) {
 
   return (
     <AuthContext.Provider value={{ user, login, logout, agentProfile, refreshProfile, lang, setLang }}>
-      {/* PASO 2: Cambio de contraseña obligatorio en primer acceso */}
-      {needsPasswordChange && (
+      {/* Primer acceso: dos pasos obligatorios EN EL FLUJO de la página (sin capa).
+          Mientras falte alguno no se monta el portal: contraseña primero, perfil después. */}
+      {needsPasswordChange ? (
         <ChangePasswordModal isFirstLogin onComplete={async () => {
           const updated = await api.me();
           setUser(updated);
         }} />
-      )}
-      {/* PASO 3: Completar perfil (solo si contraseña ya cambiada y perfil incompleto) */}
-      {needsProfileSetup && (
+      ) : needsProfileSetup ? (
         <ProfileModal user={user} onComplete={handleProfileComplete} />
-      )}
-      {children}
+      ) : children}
     </AuthContext.Provider>
   );
 }
