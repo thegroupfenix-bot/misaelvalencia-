@@ -9,10 +9,39 @@ frontend y los archivos de prueba.
 
 | Pregunta | Respuesta |
 |---|---|
-| ¿Cuántos módulos existen? | **37 registrados** |
-| ¿Cuántos están completos? | **12** |
-| ¿Cuántos faltan por completar? | **25** |
+| ¿Cuántos módulos existen? | **43 registrados** |
+| ¿Cuántos están completos? | **31** |
+| ¿Cuántos faltan por completar? | **12, y la mayoría no es lo que parece — ver abajo** |
 | ¿Cuántos faltan por agregar? | **8 identificados** |
+
+## VUELTO A MEDIR EL 2026-12-13 (GOS-339), y el número anterior envejeció mal
+
+Esta tabla decía **12 de 37** desde el 7 de diciembre. Vuelta a medir con la
+**misma** definición de cuatro capas: **31 de 43**. Un documento que afirma que
+quedan veinticinco módulos por completar hace planear una montaña de trabajo que
+ya no existe, y es la segunda vez en el día que corrijo una cifra así —la cola de
+trabajo decía «89 columnas de dinero» donde hay 41—.
+
+**Y de los 12 que salieron incompletos, la mayoría es un error mío de medición.**
+Los doce aparecían con el mismo patrón —sin ruta, sin pantalla, sin prueba—, que
+es la forma de un detector equivocado y no de doce defectos. Lo era: mi barrido
+suponía que **el código del módulo es el prefijo de la URL**, y no lo es.
+`admin-users` es un código de **permiso** cuyas rutas viven en `/admin/users`;
+`fco` y `spa` son **tipos de documento** servidos por la ruta compartida
+`/documents`. Rehecho por el permiso —que es como el sistema los nombra de
+verdad—, **ocho de los doce sí tienen ruta**.
+
+**Lo que el error destapó, y valía más que el inventario:** al mirar quién guarda
+la ruta compartida de documentos salió que las tres guardias de escritura pedían
+`sco`.<acción> para **cualquier** tipo. `fco.CREAR` y `spa.CREAR` no habilitaban
+nada, y el 403 al crear un FCO decía «falta sco.CREAR», así que el administrador
+concedía el módulo equivocado. Cerrado en GOS-339.
+
+**Los cinco sin ruta propia** —`admin-security`, `dashboard`, `fco`, `gos-leads`,
+`spa`— están activos y asignados a **cero** roles y **cero** cargos, así que hoy
+nadie los ve en su menú. Los cinco **sí pintan componente** en `App.jsx`, o sea
+que no son pantallas en blanco. Siguen anotados porque un administrador puede
+concederlos.
 
 Un módulo se cuenta completo cuando tiene las cuatro capas: ruta HTTP,
 consumo desde el frontend, pruebas y funciones asignadas a sus permisos. Un
