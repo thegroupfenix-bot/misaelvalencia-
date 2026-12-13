@@ -48,6 +48,34 @@ RAIZ="${GOS_RAIZ:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
 BACK="$RAIZ/glv-connect/backend"
 FALLAS=0
 
+# ─── UN SOLO CORRIDO A LA VEZ ───────────────────────────────────────────────
+#
+# GOS-324 · Lancé tres corridas de esta puerta encimadas sin darme cuenta, y las
+# tres se quedaron pegadas en la primera zona horaria: nueve procesos de prueba
+# compitiendo por la misma máquina. Desde afuera **parecía que la puerta se
+# colgaba**, y el diagnóstico equivocado habría sido «la puerta no sirve».
+#
+# El cerrojo no es comodidad: una herramienta de medición que se vuelve lenta
+# cuando se la usa de más se lee como una herramienta rota, y entonces se deja
+# de usar. Se avisa con el número del proceso que ya corre, para poder mirarlo
+# en vez de adivinar.
+CERROJO="${TMPDIR:-/tmp}/gos-puerta-de-calidad.lock"
+if ! mkdir "$CERROJO" 2>/dev/null; then
+  otro="$(cat "$CERROJO/pid" 2>/dev/null || echo desconocido)"
+  if [ "$otro" != "desconocido" ] && kill -0 "$otro" 2>/dev/null; then
+    echo "YA HAY UNA PUERTA CORRIENDO (proceso $otro)."
+    echo "Dos corridas a la vez se estorban y parecen colgadas. Espere a que"
+    echo "termine, o deténgala."
+    exit 2
+  fi
+  # El cerrojo quedó de una corrida muerta: se limpia y se sigue. Un cerrojo
+  # que sobrevive a su dueño bloquea para siempre, que es peor que no tenerlo.
+  echo "  (había un cerrojo de una corrida que ya no existe; se limpió)"
+  rm -rf "$CERROJO" && mkdir "$CERROJO" || { echo "no se pudo tomar el cerrojo"; exit 2; }
+fi
+echo $$ > "$CERROJO/pid"
+trap 'rm -rf "$CERROJO"' EXIT INT TERM
+
 echo "═══ 1 · Suite del backend, tres zonas horarias"
 for z in America/Bogota Asia/Tokyo Etc/GMT+12; do
   printf '  %-16s ' "$z"

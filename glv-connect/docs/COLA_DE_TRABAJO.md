@@ -7029,6 +7029,140 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-324 · La puerta parecía colgarse, y era yo lanzándola tres veces
+
+Dos corridas de la puerta se quedaron pegadas en la primera zona horaria. La
+lectura fácil habría sido «la puerta no sirve». Miré los procesos: había **tres
+corridas vivas a la vez** —las lancé yo encimadas, sin darme cuenta— y **nueve
+procesos de prueba** compitiendo por la misma máquina.
+
+No estaba colgada: estaba compartiendo la máquina conmigo mismo.
+
+### Por qué esto merece un cerrojo y no solo cuidado
+
+Una herramienta de medición que se vuelve lenta cuando se la usa de más **se lee
+como una herramienta rota**, y entonces se deja de usar. Y la que se deja de usar
+no mide nada.
+
+Así que la puerta ahora toma un cerrojo:
+
+- si ya hay una corriendo, **se niega y dice el número del proceso**, para poder
+  mirarlo en vez de adivinar;
+- si el cerrojo quedó de una corrida muerta, **lo limpia y sigue** — un cerrojo
+  que sobrevive a su dueño bloquea para siempre, que es peor que no tenerlo.
+
+Las dos ramas medidas: con el cerrojo tomado por un proceso vivo se niega y sale
+con código 2; con un cerrojo huérfano lo limpia y arranca.
+
+### Y una cosa mía en la medición, pequeña pero del mismo tipo
+
+Al comprobar el código de salida leí **0** y casi lo reporto como defecto: el 0
+era de `head`, no del guion —en una tubería el código que vuelve es el del último
+eslabón—. Lo verifiqué sin tubería y es 2, como debe ser.
+
+Es el mismo error de fondo que vengo encontrando: **medir una cosa y leerla como
+si fuera otra**. Esta vez me duró treinta segundos porque ya desconfío del
+resultado que no cuadra.
+
+### Cómo lo diagnostiqué, y dónde me volví a equivocar leyendo
+
+Vi las tres corridas «paradas en el mismo archivo de pruebas» y eso tenía dos
+lecturas: o ese archivo cuelga, o es competencia. Lo medí —maté todo y corrí ese
+archivo solo: pasa en segundos, 27 afirmaciones, cero fallas—. Era competencia.
+
+**Pero «paradas en el mismo archivo» era una sobre-lectura mía, y el motivo es
+más simple de lo que escribí primero.** La suite corre con
+`node --test tests/*.test.js`: **un solo proceso para todos los archivos**. Lo que
+`ps` muestra no es el archivo en curso, son **los argumentos del comando** — los
+primeros nombres que el patrón expandió, siempre los mismos. Así que ver «el mismo
+archivo» tres veces no dice absolutamente nada sobre dónde va la corrida. No es
+que me cayera dos veces el mismo nombre por coincidencia: ese nombre es lo único
+que `ps` puede mostrar.
+
+A eso se sumaron dos lecturas mal hechas más: un código de salida 0 que era de la
+tubería y no del guion, y unos procesos que di por huérfanos leyendo mal el reloj
+—tenían noventa segundos de vida—.
+
+Un vistazo no es una medición. Dos vistazos tampoco.
+
+Si no lo hubiera medido, habría «arreglado» una prueba que no tenía nada malo —
+que es exactamente el error que cometí cuatro veces esta sesión en la otra
+dirección, con detectores míos acusando código correcto.
+
+### Un detalle de mi propia limpieza
+
+`pkill` mató las envolturas y **dejó los guiones huérfanos**, con el padre en 1,
+siguiendo adelante. O sea que mi limpieza no limpió: tuve que ir por los números
+de proceso uno por uno. Matar al padre no mata al hijo, y yo lo di por hecho.
+
+### Lo que esto NO arregla
+
+Correr la puerta completa toma unos diez minutos, y eso no cambia. Lo que cambia
+es que ahora es diez minutos **una vez**, y no treinta repartidos entre tres
+copias estorbándose.
+
+## GOS-323 · El extracto para el contador no se podía bajar de ninguna parte
+
+Cerrado el frente de las escrituras sin pantalla, medí **la clase inversa**: las
+LECTURAS que ninguna pantalla pide. Diez. La más grande es ésta: cuatro rutas de
+`extracto-contable`, **dos de ellas exportaciones CSV**.
+
+### Por qué ésta y no otra de las diez
+
+Porque es **lo único que el dueño puede usar hoy sin contestar nada**. Su P3 fue:
+«no tenemos programa contable, trabajamos en excel, por eso deseo programa propio
+para todo el grupo». Y el encabezado del módulo, escrito en GOS-153, dice:
+
+> «El MAPEO a los campos de ese programa no está acá y es a propósito […]. Lo que
+> sí sale de lo que GOS tiene no depende de su respuesta, no se pierde cuando
+> llegue, y su contador lo puede usar hoy.»
+
+**Lo podía usar hoy, y no había dónde bajarlo.** La ruta JSON hasta dice en su
+comentario «y en JSON, para la pantalla»: una pantalla que nunca se construyó.
+
+La pestaña va **primera** en contabilidad, a propósito: las otras doce construyen
+el libro y ninguna puede asentar una cifra hasta que llegue P29. Ésta entrega los
+datos que ya existen, en el formato con el que de verdad trabajan.
+
+### Tres cosas que la pantalla respeta
+
+1. **El aviso de truncado va antes de la tabla**, porque quien mire los renglones
+   tiene que saber que no están todos **antes** de contarlos. Un extracto cortado
+   que parece completo deja un periodo contabilizado al que le faltan
+   movimientos.
+2. **El aviso del servicio va completo y sin reescribir** — es el que explica que
+   las monedas no se convierten. Reescribirlo haría dos versiones de la misma
+   advertencia y una se quedaría vieja.
+3. **El periodo que se baja es el que se muestra**, por una sola variable
+   compartida. La descarga queda en la bitácora con su periodo: si la pantalla
+   mostrara uno y bajara otro, la bitácora diría una cosa y el archivo traería
+   otra.
+
+### Mi defecto, y ya es un patrón: cuatro pruebas acusaron código correcto
+
+Las cuatro afirmaban **una forma que yo imaginé**, no la forma correcta:
+
+- buscaba la ruta escrita literal, y la pantalla la arma **desde una variable** —
+  que es justamente como se evita que la consulta y la descarga se
+  desincronicen;
+- exigía **dos** llamadas de descarga, y hay **una parametrizada**, que es la
+  forma buena por el mismo motivo;
+- exigía `<ExtractoContable />`, y este panel monta sus pestañas en una **tabla de
+  componentes** que un renderizador común pinta.
+
+**Cuarta vez en cuatro ciclos.** La corrección no es escribir patrones más
+anchos: es afirmar **la propiedad** en vez de la forma. La prueba del montaje
+ahora exige que alguien la importe **y la use fuera del import** —así un import
+sin uso, que es el defecto real, sigue cayendo—, y hay un sabotaje que lo mide.
+
+Seis sabotajes, los seis rojos.
+
+### Lo que queda de las diez lecturas
+
+`operation-terms` (evaluar margen, condiciones de anticipo), `receptions`
+(lugares, por despacho), `credentials/puedo-firmar`, `remissions/despacho`. Y las
+dos rutas JSON del extracto, que esta pantalla ya usa.
+
 ## GOS-322 · La exención se venció el mismo día, y mi piso no sostenía nada
 
 Al empujar GOS-321 el remoto volvió a rechazar el envío. Otra línea de trabajo
