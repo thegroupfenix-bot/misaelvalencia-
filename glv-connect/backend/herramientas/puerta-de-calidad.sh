@@ -20,9 +20,17 @@
 #
 # Lo que NO corre, con su motivo:
 #
-#   · Las de navegador (`*-browser.test.mjs`) necesitan un build servido y un
-#     paquete de Playwright que este entorno expone con otro nombre. Se corren a
-#     mano con PLAYWRIGHT_CORE y DIST; está escrito en COLA_DE_TRABAJO.md.
+#   3. Las de navegador (`*-browser.test.mjs`), desde GOS-343.
+#
+# LO QUE DECÍA ESTE ENCABEZADO Y ERA FALSO
+#
+# Decía que las de navegador «necesitan un build servido y un paquete de
+# Playwright que este entorno expone con otro nombre», y por eso no corrían. Lo
+# primero es un comando y lo segundo son dos variables. El precio de esa frase:
+# TRES de las ocho estaban rojas y nadie lo sabía, sobre las páginas PÚBLICAS
+# que ve el cliente. Dos eran defectos de verdad y se cerraron en GOS-343.
+#
+# Lo que NO corre hoy: nada. Las tres suites corren.
 #
 # LAS DOS QUE FALLAN HOY, NOMBRADAS Y NO SILENCIADAS
 #
@@ -209,6 +217,97 @@ for t in "$RAIZ"/tests/*.test.mjs; do
     fi
   fi
 done
+
+echo
+echo "═══ 3 · Pruebas de navegador (Chromium)"
+# ─── GOS-343 · EL MOTIVO POR EL QUE NO CORRÍAN YA NO ERA CIERTO ─────────────
+#
+# El encabezado de esta puerta decía que las de navegador «necesitan un build
+# servido y un paquete de Playwright que este entorno expone con otro nombre».
+# Lo primero es un comando; lo segundo son dos variables. Medido: las OCHO
+# corren con PLAYWRIGHT_CORE=playwright y el Chromium de /opt/pw-browsers.
+#
+# LO QUE COSTÓ QUE NO CORRIERAN, y es el motivo de esta sección: tres estaban
+# ROJAS y nadie lo sabía, sobre las páginas PÚBLICAS que ve el cliente. Dos eran
+# defectos de verdad y están cerrados en este mismo ciclo:
+#
+#   · `modalMsg()` se llamaba sin argumento en el envío por WhatsApp del
+#     catálogo, así que lanzaba TypeError y NO SE ABRÍA NADA: el cliente
+#     verificaba su correo y no pasaba nada.
+#   · `options.isStale` —la guarda que `glv-forms.js` ya comprueba antes de
+#     levantar el panel— no se pasaba desde `cotizacion.html`, así que cambiar
+#     de producto mientras llegaba la respuesta mostraba la verificación del
+#     anterior.
+#
+# Una prueba que nadie corre no es una prueba: es un archivo.
+BROWSER_ROJAS="registro-clientes-verification-browser"
+
+for p in $BROWSER_ROJAS; do
+  if [ ! -f "$RAIZ/tests/$p.test.mjs" ]; then
+    echo "  La exención nombra «$p» y esa prueba ya no existe: quítela de la lista."
+    FALLAS=$((FALLAS + 1))
+  fi
+done
+
+CHROME_BIN="${CHROME_PATH:-/opt/pw-browsers/chromium}"
+if [ ! -x "$CHROME_BIN" ]; then
+  echo "  No hay Chromium ejecutable en $CHROME_BIN: las de navegador NO se corrieron."
+  echo "  Una puerta que se salta una suite en silencio es una puerta que miente."
+  FALLAS=$((FALLAS + 1))
+else
+  # El build que tres de ellas sirven. Va a un directorio temporal propio para no
+  # pisar el `dist` del repositorio.
+  DIST_PUERTA="${DIST:-/tmp/glv-dist-puerta}"
+  if ! (cd "$RAIZ/glv-connect/frontend" && VITE_API_URL= npx vite build --outDir "$DIST_PUERTA" >/dev/null 2>&1); then
+    echo "  El frontend no compiló: las de navegador que sirven el build no pueden correr."
+    FALLAS=$((FALLAS + 1))
+  fi
+
+  nav=0
+  for t in "$RAIZ"/tests/*-browser.test.mjs; do
+    [ -f "$t" ] || continue
+    nav=$((nav + 1))
+    n="$(basename "$t" .test.mjs)"
+
+    esperada_roja=no
+    for p in $BROWSER_ROJAS; do [ "$n" = "$p" ] && esperada_roja=si; done
+
+    salida="$(cd "$RAIZ" && PLAYWRIGHT_CORE="${PLAYWRIGHT_CORE:-playwright}" \
+              CHROME_PATH="$CHROME_BIN" DIST="$DIST_PUERTA" \
+              timeout 300 node --test "$t" 2>/dev/null \
+              | grep -E '^# (pass|fail)' | tr '\n' ' ')"
+    verde=no
+    case "$salida" in *"# fail 0"*) verde=si ;; esac
+
+    if [ "$esperada_roja" = "si" ]; then
+      if [ "$verde" = "si" ]; then
+        echo "  $n · VERDE, y estaba en la lista de rojas: quítela de ahí"
+        FALLAS=$((FALLAS + 1))
+      else
+        echo "  $n · roja y nombrada — registro-clientes.html se escribió su PROPIO"
+        echo "      panel de verificación (glvVerifyPanel, _glv_inp) en vez de usar"
+        echo "      el compartido de glv-forms.js, así que no tiene sus cinco"
+        echo "      intentos, su vencimiento ni sus cinco idiomas. No cuenta hoy."
+      fi
+    else
+      if [ "$verde" = "si" ]; then
+        echo "  $n · $salida"
+      else
+        echo "  $n · ROJA — $salida"
+        FALLAS=$((FALLAS + 1))
+      fi
+    fi
+  done
+
+  # El mismo piso que las otras dos suites: una sección que no encontró nada no
+  # está verde. Son ocho; el piso va en siete para que agregar no rompa y perder
+  # sí.
+  if [ "$nav" -lt 7 ]; then
+    echo "  SOLO SE ENCONTRARON $nav PRUEBAS DE NAVEGADOR, de al menos 7."
+    echo "  Se buscaron en: $RAIZ/tests/*-browser.test.mjs"
+    FALLAS=$((FALLAS + 1))
+  fi
+fi
 
 echo
 # La comparación va al FINAL, cuando ya se midió todo: adelantarla no serviría de

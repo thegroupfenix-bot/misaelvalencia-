@@ -1919,9 +1919,28 @@ function modalMsg(s) {
     + '\nDestino/Cantidad: ' + s.d + '\nObservaciones: ' + s.o
     + '\n\nPor favor enviar precio CIF, specs tecnicas y condiciones de pago.';
 }
+// GOS-343 · Acá había DOS defectos en una línea, y el envío por WhatsApp del
+// catálogo estaba roto de plano:
+//
+//   1 · `modalMsg()` se llamaba SIN ARGUMENTO. La función es `modalMsg(s)` y
+//       usa `s.product`, así que con `s` indefinido lanzaba TypeError ANTES de
+//       `window.open`. El cliente llenaba el formulario, verificaba su correo
+//       y no se abría nada: ni WhatsApp, ni mensaje, ni número GLV.
+//
+//   2 · `modalSnapshot()` —escrita con el comentario «captura inmutable del
+//       producto y de los datos de UN envío»— no se llamaba desde NINGÚN sitio.
+//       Existía la protección y no estaba cableada, que es lo que deja que el
+//       cliente cambie de producto mientras llega la respuesta y el WhatsApp
+//       salga con el producto de uno y el número del otro.
+//
+// La captura se toma ANTES de la petición, que es lo único que la hace servir:
+// tomarla dentro del `success` leería los campos como quedaron después.
 function modalSendWA(){
-  return _glvBackendFirst('catalog',{extra:{_product:mProdName},success:function(result){
-    window.open('https://wa.me/573160865294?text='+encodeURIComponent(modalMsg()+'\nNúmero GLV: '+result.code),'_blank');
+  var s = modalSnapshot();
+  return _glvBackendFirst('catalog',{extra:{_product:s.product},
+    isStale:function(){ return s.seq !== mSeq; },
+    success:function(result){
+    window.open('https://wa.me/573160865294?text='+encodeURIComponent(modalMsg(s)+'\nNúmero GLV: '+result.code),'_blank');
   }});
 }
 function modalSendEmail(){
@@ -2057,16 +2076,38 @@ window.addEventListener('scroll', function() {
     });
     return out;
   }
+  // GOS-343 · `isStale`: el llamador dice que su envío ya NO es el vigente.
+  //
+  // EL NOMBRE NO ES NUEVO, Y ESO ES EL HALLAZGO. `glv-forms.js` ya comprueba
+  // `options.isStale()` antes de levantar el panel de verificación —con su
+  // comentario escrito: «si el panel cambió de contexto mientras llegaba la
+  // respuesta, no se muestra una verificación ajena»—. La guarda estaba hecha y
+  // `cotizacion.html` NO LA PASABA.
+  //
+  // Mi primer intento inventó una opción `stale` propia y falló igual: el panel
+  // no lo levanta este envoltorio sino `GLVForms.submit`, y la guarda tenía que
+  // llegar HASTA ALLÁ. Se unifica al nombre que ya existe, porque dos nombres
+  // para lo mismo es el principio de que uno de los dos deje de comprobarse.
+  //
+  // Acá se comprueba ADEMÁS, para el camino en que el servidor sí devuelve
+  // código y `GLVForms.submit` no llega a correr. Es OPCIONAL a propósito: los
+  // otros seis formularios no tienen contexto que cambie y no se tocan.
   window._glvBackendFirst = function(formType, gasOptions) {
     var fields = collectFields(ROOTS[formType]);
     Object.assign(fields, gasOptions && gasOptions.extra || {});
+    var caduco = function(){
+      return !!(gasOptions && typeof gasOptions.isStale === 'function' && gasOptions.isStale());
+    };
     fetch(GLV_API + '/cotizacion/request', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({form_type:formType, fields:fields}) })
     .then(function(r){return r.json();})
     .then(function(result){
+      // Se comprueba al LLEGAR la respuesta, no al enviarla: el cambio de
+      // contexto ocurre mientras la petición viaja, que es el caso entero.
+      if (caduco()) return;
       if (result && result.ok && result.code) { if (typeof gasOptions.success==='function') gasOptions.success(result); }
       else { GLVForms.submit(formType, gasOptions); }
     })
-    .catch(function(){ GLVForms.submit(formType, gasOptions); });
+    .catch(function(){ if (caduco()) return; GLVForms.submit(formType, gasOptions); });
   };
 }());
 </script>
