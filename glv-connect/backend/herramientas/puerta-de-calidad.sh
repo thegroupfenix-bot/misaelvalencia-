@@ -323,7 +323,7 @@ if [ "$HUELLA_INICIAL" != "$HUELLA_FINAL" ]; then
 fi
 
 if [ "$FALLAS" -eq 0 ]; then
-  echo "PUERTA VERDE · las dos suites"
+  echo "PUERTA VERDE · las tres suites"
   exit 0
 fi
 echo "PUERTA ROJA · $FALLAS punto(s) a revisar"
