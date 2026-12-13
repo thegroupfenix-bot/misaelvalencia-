@@ -132,10 +132,23 @@ test("el formulario pide el tipo de operación, con la lista del servidor", () =
 test("el tipo elegido VIAJA en la petición", () => {
   // Tenerlo en pantalla y no mandarlo deja el defecto intacto con una casilla
   // encima. Es el mismo error que ya medí dos veces en caja menor y en el costeo.
+  // SE EXIGE EN EL CUERPO DE LA PETICIÓN. El nombre aparece también en el
+  // estado inicial, en el selector y en el `delete` que lo quita si viene vacío,
+  // así que una prueba que solo lo busque sigue verde aunque el tipo no viaje.
   const b = bloqueDelFormulario();
-  assert.match(b, /operation_terms_code["']?\s*[,:]|operation_terms_code"\s*\]/,
-    "el tipo se pide y no se manda: el servidor seguiría cayendo al tipo por " +
-    "omisión, con una casilla en pantalla que hace creer lo contrario");
+  const cuerpo = b.slice(b.indexOf("const body = { ...f }"), b.indexOf("createCommercialMatrix"));
+  assert.ok(cuerpo.length > 20,
+    "no se pudo leer el armado del cuerpo: esta prueba no mide nada");
+  // El cuerpo se arma con `{ ...f }`, así que el tipo viaja si está en `f`. Lo
+  // que se exige es que el estado lo declare Y que el `delete` solo lo quite
+  // cuando está vacío —borrarlo siempre dejaría el defecto con una casilla
+  // encima—.
+  assert.match(b, /useState\(\{\s*operation_terms_code:/,
+    "el estado del formulario no declara el tipo, así que `{ ...f }` no lo " +
+    "manda y el servidor sigue cayendo al tipo por omisión");
+  assert.match(cuerpo, /if\s*\(!body\.operation_terms_code\)\s*delete/,
+    "el tipo se borra del cuerpo sin condición, o no se limpia cuando está " +
+    "vacío: en el primer caso nunca viaja, en el segundo viaja una cadena vacía");
 });
 
 test("el margen se evalúa contra ese tipo mientras se compone", () => {
@@ -158,10 +171,19 @@ test("los tres estados se muestran distinto", () => {
   // Dos estados —pasa o no pasa— perderían la diferencia entre «no pierdo» y «es
   // el negocio que quería». El servicio la calcula; la pantalla tiene que
   // mostrarla.
+  // SE EXIGE LA RAMA QUE LO PINTA, no el nombre: `en_objetivo` aparece también
+  // en el cálculo del color del borde, así que apagar la rama del texto dejaba la
+  // prueba verde. Séptima vez en siete ciclos, y la séptima la encontró un
+  // sabotaje.
   const b = bloqueDelFormulario();
-  assert.match(b, /en_objetivo/,
-    "la pantalla no distingue estar dentro del objetivo de solo alcanzar el " +
-    "mínimo");
+  assert.match(b, /evaluacion\.en_objetivo\s*\?\s*\(/,
+    "la pantalla no PINTA el caso «dentro del objetivo»: el campo puede estar " +
+    "leído para el color y el texto decir otra cosa");
+  assert.match(b, /Dentro del objetivo/,
+    "no hay texto propio para el estado «dentro del objetivo»");
+  assert.match(b, /Alcanza el mínimo, pero no el objetivo/,
+    "no hay texto propio para el estado intermedio: sin él, alcanzar el mínimo " +
+    "y estar en el objetivo se leen igual");
   assert.match(b, /faltante/,
     "la pantalla no dice cuántos puntos faltan: «no alcanza» sin la cifra " +
     "obliga a tantear");
