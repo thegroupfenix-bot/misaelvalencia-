@@ -3,6 +3,7 @@ import { api } from "../api.js";
 import { WORLD_COUNTRIES } from "../config/worldCountries.js";
 import { roleLevel } from "../roleLevels.js";
 import CondicionesComerciales from "./CondicionesComerciales.jsx";
+import Prospectos from "./Prospectos.jsx";
 
 
 
@@ -1177,6 +1178,8 @@ export default function CommercialWorkspace({ user, setView, showNotif, initialQ
   const canCreate = level >= 40 && !isClient;
   const canApprove = level >= 70;
   const canMatrix = level >= 40;
+  // Listar prospectos pide 65 en el servidor; el detalle con contacto, 70.
+  const canLeads = level >= 65;
 
   const [subview, setSubview] = useState(initialQuoteId ? "quote-detail" : (isClient ? "mis-cotizaciones" : "centro"));
   const [activeQuoteId, setActiveQuoteId] = useState(initialQuoteId || null);
@@ -1200,6 +1203,15 @@ export default function CommercialWorkspace({ user, setView, showNotif, initialQ
       // pantalla lo dice.
       ...(canMatrix ? [{ id: "condiciones", icon: "ti-adjustments",
                          label: "Condiciones comerciales" }] : []),
+      // GOS-318 · Los prospectos del formulario del sitio web. El módulo tenía
+      // cuatro rutas y CERO pantallas: entraba una solicitud, el sistema creaba
+      // una tarea que pedía revisarla, y no había dónde revisarla.
+      //
+      // La pestaña se muestra desde nivel 65, que es lo que el servidor exige
+      // para listar. Mostrarla más abajo daría una pantalla que contesta 403 —y
+      // un menú que lleva a un error enseña a desconfiar del menú—.
+      ...(canLeads ? [{ id: "prospectos", icon: "ti-inbox",
+                        label: "Prospectos del sitio" }] : []),
     ]),
   ];
 
@@ -1230,6 +1242,9 @@ export default function CommercialWorkspace({ user, setView, showNotif, initialQ
       )}
       {subview === "condiciones" && canMatrix && (
         <CondicionesComerciales user={user} />
+      )}
+      {subview === "prospectos" && canLeads && (
+        <Prospectos />
       )}
       {subview === "mis-cotizaciones" && isClient && (
         <ClientQuoteList user={user} onNavigate={navigate} />
