@@ -7029,6 +7029,83 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-317 · La retención estaba apagada entera y no había dónde encenderla
+
+### Primero, la cuenta honesta del barrido
+
+GOS-315 midió catorce escrituras sin pantalla. Verificándolas una por una,
+**cuatro eran falsos positivos**: dos entradas del formulario web
+(`/quotes/intake`, `/suppliers/intake`) que llama el sitio público y no la
+aplicación, y dos que **sí** se llaman pero con el camino separado del
+`method: "POST"` por un salto de línea, fuera de la ventana que mira mi barrido
+— `/purchase-support/:id/send` y `/firmas/integridad/...`.
+
+**El barrido acierta la clase y no el caso.** Sirve para saber dónde mirar, no
+para contar hallazgos. Lo digo antes de los números porque un barrido reportado
+como lista de defectos infla el trabajo hecho.
+
+### Lo que sí es real, y medido hoy
+
+```
+conceptos de retención: 1
+ese único concepto: active = 0, confirmed = 0
+```
+
+Su nota lo explica: es la compra de ganado en pie, 1,5 % sobre base de 70 UVT, y
+el régimen está en disputa. Dice, textualmente, «confirmar con contador antes de
+activar».
+
+Así que **la retención estaba apagada entera**, y no había dónde encenderla ni
+dónde registrar lo que el contador respondiera. El panel leía los conceptos, las
+retenciones, los certificados y las que faltan, y no podía crear ni uno.
+
+### Por qué esto NO es la P29, aunque se le parezca
+
+**Cuál** es la tarifa es una decisión del contador, y no me toca. **Poder
+registrarla** es una pantalla, y eso sí. Estaban las dos cosas juntas, y
+separarlas es lo que permite que el día que llegue la respuesta, **tenga dónde
+entrar**.
+
+### Cuatro decisiones
+
+1. **«Confirmado» y «activar» son casillas aparte y vienen apagadas.** Confirmar
+   es decir «esto lo revisé» y queda a nombre de quien registra; venir encendidas
+   haría que confirmar sin mirar fuera el camino de menor resistencia.
+2. **La fuente es obligatoria.** Una tarifa sin fuente no se puede discutir ni
+   defender ante la DIAN: solo obedecer o ignorar, y las dos son malas.
+3. **Los tipos vienen del servidor**, porque RENTA, IVA e ICA no se retienen
+   igual y una copia escrita se desfasaría.
+4. **El aviso de lo que cuesta equivocarse va a la vista**: una retención
+   practicada por menos de lo que manda la ley la responde GLV ante la DIAN con
+   sanción, y una por más se le descontó de más a un tercero.
+
+### Mis defectos: cuatro, y uno nuevo
+
+**Mi patrón acusó código correcto.** La tabla ya distinguía los tres estados
+—inactivo, activo y confirmado, activo SIN confirmar— y mi expresión no casaba esa
+forma. **Arreglé la prueba, no el código**: un detector que marca lo que está
+bien se desactiva en una semana, y entonces se pierde también para lo que está
+mal.
+
+**Mi propio texto de ayuda satisfizo a mi propio detector.** Reemplacé el chip de
+«SIN confirmar» por el de «confirmado» y la prueba siguió verde, porque la frase
+quedaba en la ayuda de la casilla que yo mismo escribí. Es la trampa del
+comentario, **disfrazada de ayuda al usuario** — ya van cinco veces con la del
+comentario, y ésta es una forma nueva. Ahora el estado se busca dentro del trozo
+que de verdad decide.
+
+Más dos ya conocidos: una prueba que exigía que la ruta existiera en vez de que
+**devolviera** la lista, y una prueba que **no escribí** —nada medía que las
+casillas vinieran apagadas—.
+
+Diez sabotajes, los diez rojos al final.
+
+**4.423 pruebas, 0 fallas** en las tres zonas.
+
+### Quedan dos reales
+
+Los dos de prospectos (`assign`, `notify-agent`) y `POST /agro/costings`.
+
 ## GOS-316 · El sistema recomendaba topes de gasto y no había dónde aceptarlos
 
 Segunda de las catorce escrituras sin pantalla que midió GOS-315.
