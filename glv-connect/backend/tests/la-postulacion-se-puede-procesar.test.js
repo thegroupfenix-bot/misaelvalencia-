@@ -65,10 +65,14 @@ function sinComentarios(archivo) {
 }
 
 test("el servidor sigue derivando la verdad en vez de copiarla", () => {
+  // SE EXIGE EL CÁLCULO, no el alias. Reemplacé la subconsulta por un `0` y el
+  // alias `AS ya_procesada` sobrevivió, así que la prueba pasó con la respuesta
+  // mintiendo «ninguna procesada» para todas.
   const ruta = sinComentarios(RUTA);
-  assert.match(ruta, /ya_procesada/,
-    "la ruta dejó de decir si la postulación ya se procesó: la pantalla " +
-    "quedaría mostrando una columna de estado que nadie mueve");
+  assert.match(ruta, /EXISTS \(SELECT 1 FROM suppliers s WHERE s\.application_id = a\.id\)/,
+    "la ruta dejó de derivar si ya hay proveedor: devolvería el mismo valor para " +
+    "todas las postulaciones, y la pantalla mostraría «pendiente» incluso para " +
+    "las que ya se procesaron");
 
   const servicio = sinComentarios(SERVICIO);
   assert.match(servicio, /application_id/,
@@ -76,10 +80,13 @@ test("el servidor sigue derivando la verdad en vez de copiarla", () => {
 });
 
 test("la pantalla muestra la verdad derivada, no la columna que no se mueve", () => {
+  // SE EXIGE LO QUE SE PINTA EN LA CELDA, no que el nombre aparezca: también se
+  // usa para el color del chip, así que volver a poner `{a.status}` como texto
+  // dejaba la prueba verde.
   const p = sinComentarios(PANTALLA);
-  assert.match(p, /ya_procesada/,
-    "la pantalla no lee si la postulación ya se procesó, y muestra en su lugar " +
-    "la columna de estado que nace en PENDING_REVIEW y nunca cambia");
+  assert.match(p, /\{a\.ya_procesada \? "proveedor creado" : "pendiente de alta"\}/,
+    "la celda no muestra si la postulación ya se procesó: volvería a mostrar la " +
+    "columna de estado que nace en PENDING_REVIEW y nunca cambia");
   // Y que no quede el texto que confiesa el defecto: si sigue ahí, es que el
   // defecto sigue ahí.
   assert.doesNotMatch(p, /esta columna no se mueve/,
@@ -102,10 +109,13 @@ test("se puede CREAR el proveedor desde la postulación", () => {
 test("no se ofrece crear dos veces el mismo proveedor", () => {
   // Si la postulación ya se procesó, ofrecer el botón invita al duplicado — y un
   // proveedor duplicado parte su historial de pagos y de documentos en dos.
+  // LA GUARDA REAL es el `prov ? … : <alta>` del detalle: el alta solo se ofrece
+  // cuando NO hay proveedor. Mi primer patrón casaba con el ternario del chip de
+  // la lista, que no decide nada sobre el botón.
   const p = sinComentarios(PANTALLA);
-  assert.match(p, /!\s*\w*\.?ya_procesada|ya_procesada\s*\?/,
-    "el botón de crear no mira si la postulación ya se procesó: invitaría a " +
-    "crear el proveedor dos veces, y un duplicado parte en dos su historial");
+  assert.match(p, /\{prov \?[\s\S]{0,600}<AltaDesdePostulacion/,
+    "el alta no cuelga de que NO exista ya el proveedor: invitaría a crearlo dos " +
+    "veces, y un duplicado parte en dos su historial de pagos y documentos");
 });
 
 test("la razón social llega llena, porque es lo único obligatorio", () => {
@@ -120,8 +130,12 @@ test("la razón social llega llena, porque es lo único obligatorio", () => {
   assert.match(p, /legal_name/,
     "el formulario no manda la razón social, que es lo único que el servicio " +
     "exige");
-  assert.match(p, /\.company\b/,
+  // SE EXIGE EL PRELLENADO, no que la palabra «company» aparezca —aparece en
+  // los respaldos de lectura del contenido—. Lo que importa es que el valor
+  // inicial del campo salga de la postulación.
+  assert.match(p, /legal_name:\s*empresa/,
     "la razón social no se prellena con la empresa de la postulación: haría " +
     "teclear a mano un dato que ya está en pantalla, y ahí es donde se cambia " +
-    "una letra sin querer");
+    "una letra sin querer y nace un proveedor que no se puede cruzar con su " +
+    "postulación");
 });
