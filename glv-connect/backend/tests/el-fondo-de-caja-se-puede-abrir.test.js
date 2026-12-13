@@ -104,7 +104,19 @@ test("pide el código, el nombre y la moneda, que son lo que el servicio exige",
   assert.match(servicio, /CODIGO_Y_NOMBRE_REQUERIDOS/,
     "el servicio dejó de exigir código y nombre: esta prueba mediría otra cosa");
 
+  // SE EXIGE QUE EL CAMPO VIAJE EN LA PETICIÓN, no que el nombre aparezca en el
+  // bloque. El nombre queda en el estado inicial, en la casilla y en su
+  // `onChange`, así que borrarlo del cuerpo enviado dejaba la prueba verde: lo
+  // comprobé saboteando, y es la sexta vez en esta sesión que mido el nombre en
+  // vez del efecto.
+  //
+  // Tener la casilla y no mandar el dato es PEOR que no tenerla: pide algo,
+  // lo muestra escrito, y lo tira.
   const bloque = bloqueDelFormulario();
+  const cuerpo = bloque.slice(bloque.indexOf("body: {"),
+                              bloque.indexOf("} });") + 1);
+  assert.ok(cuerpo.length > 40,
+    "no se pudo leer el cuerpo de la petición: esta prueba no mide nada");
   for (const [campo, porque] of [
     ["fund_code", "sin código el servicio lo rechaza"],
     ["name", "sin nombre el servicio lo rechaza"],
@@ -112,8 +124,8 @@ test("pide el código, el nombre y la moneda, que son lo que el servicio exige",
                  "momento en que se elige la suya"],
     ["assigned_amount", "un fondo sin monto asignado no tiene de dónde gastar"],
   ]) {
-    assert.ok(bloque.includes(campo),
-      `el formulario no manda «${campo}»: ${porque}`);
+    assert.match(cuerpo, new RegExp(`${campo}:`),
+      `el formulario no manda «${campo}» en la petición: ${porque}`);
   }
 });
 
