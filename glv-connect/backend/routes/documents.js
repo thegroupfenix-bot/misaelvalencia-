@@ -243,9 +243,92 @@ router.get("/:id", (req, res) => {
 // 
 // Cambiar el estado de un documento comercial quedo en APROBAR: el nivel
 // 75 que ya pedia dice que es una decision, no una edicion.
-const crearDoc = requirePermOrLevel("sco", "CREAR", 40);
-const cambiarEstado = requirePermOrLevel("sco", "APROBAR", 75);
-const anularDoc = requirePermOrLevel("sco", "ANULAR", 40);
+// ─── GOS-339 · LA GUARDIA MIRA EL TIPO DEL DOCUMENTO ────────────────────────
+//
+// Las tres guardias de escritura pedían `sco`.<acción> para CUALQUIER tipo, y
+// el tipo viaja en el cuerpo de la petición. `sco`, `fco` y `spa` son tres
+// módulos registrados, cada uno con sus seis permisos —VER, CREAR, EDITAR,
+// APROBAR, ANULAR, EXPORTAR—, así que el sistema ofrece una llave por tipo y
+// la cerradura era siempre la misma.
+//
+// Las dos direcciones del defecto, y la segunda es la grave:
+//
+//   1 · `fco.CREAR` y `spa.CREAR` NO HACÍAN NADA. Quien los concedía creía que
+//       habilitaba la confirmación de venta, y el servidor seguía pidiendo
+//       `sco.CREAR`. Una llave que no abre nada es peor que no tenerla: quien
+//       la recibe cree que puede, y quien la concede cree que concedió.
+//
+//   2 · `sco.CREAR` CREABA LOS TRES. Con la confirmación de pedido concedida
+//       se podía emitir un FCO —confirmación de venta en firme— y un SPA
+//       —el contrato—, que nadie le concedió. Es exactamente el salto de un
+//       área a otra que la auditoría ilógica busca: la llave de la puerta
+//       chica abría las tres.
+//
+// Lo que NO se afloja: el SPA conserva además su piso de nivel 75, que ya
+// estaba. Las dos puertas conviven —el eje aditivo y el nivel— y quitar una
+// porque la otra existe es lo que convirtió esto en un defecto.
+const MODULO_DE_TIPO = { SCO: "sco", FCO: "fco", SPA: "spa" };
+
+// El tipo de un documento que ya existe se lee de la BASE y no del cuerpo: si
+// viniera del cliente, cualquiera podría declarar «este es un SCO» para que le
+// pidieran la llave que sí tiene. Va acotado por empresa, porque el id llega en
+// la URL.
+// Devuelve `NO_ESTA` cuando no hay fila: eso NO es «un tipo que no sé
+// clasificar», es «no existe o no es de esta empresa», y se responde 404 igual
+// que lo haría el manejador. Confundir los dos casos hacía que el documento de
+// otra empresa contestara 400 en vez de 404 —lo cazaron las tres pruebas de
+// aislamiento de documentos—, y un 400 ahí es peor que inútil: dice «tu
+// petición está mal formada» sobre una petición bien formada contra un
+// documento ajeno, y de paso la distingue de una contra un id inexistente.
+const NO_ESTA = Symbol("documento no encontrado");
+
+function tipoGuardado(req) {
+  const emp = filtroDeEmpresa(req);
+  if (!emp.ok) return NO_ESTA;
+  // El id va TAL CUAL y no por `Number()`. El de un documento comercial es
+  // TEXTO —`SCO-GLV-2026-003`, el consecutivo con su empresa y su año— y
+  // `Number("SCO-GLV-2026-003")` es NaN, así que la consulta no encontraba
+  // NINGÚN documento y la guardia respondía 404 sobre los propios. Lo cazó la
+  // prueba de aislamiento de documentos al exigir que la dueña SÍ pueda tocar
+  // el suyo: «acotar no es apagar».
+  const row = db.prepare(
+    `SELECT type FROM documents WHERE id = ? AND ${emp.sql}`)
+    .get(req.params.id, ...emp.params);
+  return row ? row.type : NO_ESTA;
+}
+
+// Fabrica una guardia que decide el módulo EN LA PETICIÓN, no al cargar el
+// archivo. `legacy` es el piso de nivel que cada acción ya tenía y se conserva.
+function guardiaPorTipo(action, legacy, deDonde) {
+  return (req, res, next) => {
+    if (!req.user) return res.status(401).json({ error: "No autenticado" });
+    const crudo = deDonde(req);
+    // 404 y no 403: decir «no tiene permiso» ya revela que el documento existe
+    // y de quién es. Es la convención del repositorio.
+    if (crudo === NO_ESTA) {
+      return res.status(404).json({ error: "NOT_FOUND",
+        detail: "No existe, o no es de esta empresa." });
+    }
+    const tipo = String(crudo ?? "").toUpperCase();
+    const modulo = MODULO_DE_TIPO[tipo];
+    if (!modulo) {
+      // Un tipo que no está en el mapa NO se deja pasar con la llave de otro:
+      // sin módulo no hay permiso que comprobar, y dejarlo pasar sería abrir
+      // la puerta justo en el caso que no se supo clasificar. El 400 del tipo
+      // inválido lo da el manejador; acá solo se niega la llave.
+      return res.status(400).json({
+        error: "TIPO_DESCONOCIDO",
+        detail: `No se puede comprobar el permiso sin saber el tipo del ` +
+                `documento. Los tipos son: ${Object.keys(MODULO_DE_TIPO).join(", ")}.`,
+        valid: Object.keys(MODULO_DE_TIPO) });
+    }
+    return requirePermOrLevel(modulo, action, legacy)(req, res, next);
+  };
+}
+
+const crearDoc = guardiaPorTipo("CREAR", 40, (req) => req.body?.type);
+const cambiarEstado = guardiaPorTipo("APROBAR", 75, tipoGuardado);
+const anularDoc = guardiaPorTipo("ANULAR", 40, tipoGuardado);
 
 // ─── GOS-229 · EL MANEJADOR ASÍNCRONO SIN RED ───────────────────────────────
 //
