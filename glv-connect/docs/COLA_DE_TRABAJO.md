@@ -7029,6 +7029,67 @@ que buscara.
 
 **4.103 pruebas, 0 fallas** en las tres zonas (eran 4.095).
 
+## GOS-330 · El bloqueo nombraba la salida y la pantalla la tiraba
+
+### El barrido que hubo que estrechar antes de que sirviera
+
+Empecé midiendo «escrituras cuya respuesta la pantalla tira»: **93**. Un número
+así **no es un hallazgo**. La mayoría de las escrituras tira su respuesta con toda
+razón —un borrado exitoso no devuelve nada que mostrar—, y un barrido que marca
+noventa y tres sitios no dice dónde mirar: dice que está mal planteado.
+
+Lo estreché al cruce que importa: escrituras que devuelven una **consecuencia**
+—una deuda, algo pendiente, un aviso, algo afectado— y de ésas, cuáles no lee
+nadie. **Dieciséis** escrituras, **tres** claves sin leer. De las tres, dos son
+correctas por diseño. La tercera es ésta.
+
+### El hallazgo
+
+Cuando una credencial vencida bloquea a alguien, el servidor contesta con tres
+cosas: el código, el motivo, y **`como_se_levanta`** — la salida. Y el propio
+middleware dice por qué existe:
+
+> «Un bloqueo que no dice cómo se levanta se resuelve llamando al administrador,
+> y el administrador acaba desactivando el control.»
+
+**Ninguna pantalla leía ese campo.** Así que el bloqueo que el dueño pidió en su
+respuesta 18 llegaba sin la única parte que lo vuelve manejable, y el final que
+ese comentario predice es que alguien apague el control.
+
+Arreglado en **el enganche compartido**, no en cada pantalla: lo usan decenas, y
+repetirlo garantiza que alguna se quede sin él. La salida va **aparte y más
+tenue** que el motivo: es lo que hay que hacer, no lo que pasó, y mezclarlas en
+una sola frase la vuelve un reproche más largo.
+
+### Y el segundo, que es el defecto de siempre
+
+`api.js` tiene dos funciones que leen el error del servidor:
+
+```
+request()           err.detail || err.error    ← la frase primero
+descargarArchivo()  err.error || err.detail    ← el CÓDIGO primero
+```
+
+GOS-283 arregló el orden en la primera y **la segunda no lo heredó**. La regla
+escrita dos veces y arreglada una sola, otra vez. Se nota en que una descarga
+fallida mostraba «CREDENCIAL_VENCIDA» en lugar de la frase que explica qué hacer.
+
+El trinquete **no fija cuál es el orden en cada función**: exige que las dos lean
+en **el mismo** orden y que sea el correcto. Así el día que haya una tercera
+función, queda atada sola.
+
+### Mi defecto
+
+La prueba de «la salida llega a la pantalla» pedía que el nombre apareciera **en
+algún lado del frontend** — y con `api.js` sola ya se cumplía: el campo se
+recogería y no se mostraría. Ahora exige **las dos puntas**: que `api.js` lo
+recoja y que el enganche lo pinte.
+
+**Octava vez** que mido el nombre en vez del camino completo. Esta vez lo vi antes
+de sabotear.
+
+Cinco sabotajes, los cinco rojos a la primera.
+
 ## GOS-329 · El despacho mostraba la mitad de su propio cierre
 
 Sexta y última de las diez lecturas sin pantalla: `GET /receptions/despacho/:id`.
