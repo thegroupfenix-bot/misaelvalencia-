@@ -111,7 +111,7 @@ export function ProfileModal({ user, onComplete, existingProfile = null, editMod
           }}>
             <i className="ti ti-user-check" style={{ fontSize: 26, color: "#fff" }} />
           </div>
-          <h2 style={{ fontSize: 20, fontWeight: 700, color: "#1B2A4A", margin: "0 0 4px" }}>
+          <h2 style={{ fontSize: 20, fontWeight: 700, color: "var(--accent)", margin: "0 0 4px" }}>
             {editMode ? "Mi Perfil" : "Completa tu perfil de agente"}
           </h2>
           <p style={{ fontSize: 13, color: "#6b7280", margin: 0 }}>

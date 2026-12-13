@@ -199,7 +199,7 @@ function OverviewTab({ summary }) {
           {recent.slice(0, 6).map(doc => (
             <div key={doc.id} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", borderBottom: "0.5px solid var(--color-border-tertiary)" }}>
               <div>
-                <span style={{ fontSize: 12, fontWeight: 600, color: "#1B2A4A", fontFamily: "monospace" }}>{doc.id}</span>
+                <span style={{ fontSize: 12, fontWeight: 600, color: "var(--accent)", fontFamily: "monospace" }}>{doc.id}</span>
                 <span style={{ fontSize: 11, color: "var(--color-text-secondary)", marginLeft: 8 }}>{doc.client}</span>
               </div>
               <span style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-primary)" }}>
@@ -229,7 +229,7 @@ function InvoicesTab({ invoices }) {
             <tr><td colSpan={8} style={{ textAlign: "center", padding: "3rem", color: "var(--color-text-secondary)" }}>Sin operaciones registradas</td></tr>
           ) : invoices.map((inv, i) => (
             <tr key={i} style={{ borderTop: "0.5px solid var(--color-border-tertiary)" }}>
-              <td style={{ padding: "10px 14px", fontFamily: "monospace", fontSize: 12, color: "#1B2A4A", fontWeight: 600 }}>{inv.operation_id}</td>
+              <td style={{ padding: "10px 14px", fontFamily: "monospace", fontSize: 12, color: "var(--accent)", fontWeight: 600 }}>{inv.operation_id}</td>
               <td style={{ padding: "10px 14px", color: "var(--color-text-primary)" }}>{inv.client_name || "—"}</td>
               <td style={{ padding: "10px 14px", color: "var(--color-text-secondary)", fontSize: 12 }}>{inv.agent_name || "—"}</td>
               <td style={{ padding: "10px 14px", color: "var(--color-text-secondary)" }}>{inv.destination_country || "—"}</td>

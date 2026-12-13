@@ -56,7 +56,7 @@ function CreateUserModal({ onClose, onCreated }) {
     <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 3000, padding: "1rem" }}>
       <div style={{ background: "#fff", borderRadius: 16, width: "100%", maxWidth: 600, maxHeight: "90vh", overflowY: "auto", padding: "2rem", boxShadow: "0 8px 48px rgba(0,0,0,0.25)" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "1.5rem" }}>
-          <h2 style={{ fontSize: 19, fontWeight: 700, color: "#1B2A4A", margin: 0 }}>Crear Nuevo Usuario</h2>
+          <h2 style={{ fontSize: 19, fontWeight: 700, color: "var(--accent)", margin: 0 }}>Crear Nuevo Usuario</h2>
           <button onClick={onClose} style={{ background: "none", border: "none", cursor: "pointer", fontSize: 22, color: "#6b7280" }}>×</button>
         </div>
 
@@ -139,7 +139,7 @@ function EditUserModal({ user, onClose, onUpdated, showNotif }) {
       <div style={{ background: "#fff", borderRadius: 16, width: "100%", maxWidth: 560, maxHeight: "90vh", overflowY: "auto", padding: "2rem", boxShadow: "0 8px 48px rgba(0,0,0,0.25)" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "1.5rem" }}>
           <div>
-            <h2 style={{ fontSize: 19, fontWeight: 700, color: "#1B2A4A", margin: "0 0 2px" }}>Editar Usuario</h2>
+            <h2 style={{ fontSize: 19, fontWeight: 700, color: "var(--accent)", margin: "0 0 2px" }}>Editar Usuario</h2>
             <p style={{ fontSize: 13, color: "#6b7280", margin: 0 }}>@{user.username}</p>
           </div>
           <button onClick={onClose} style={{ background: "none", border: "none", cursor: "pointer", fontSize: 22, color: "#6b7280" }}>×</button>
@@ -200,7 +200,7 @@ function ResetPwdModal({ user, onClose, showNotif }) {
   return (
     <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 3100 }}>
       <div style={{ background: "#fff", borderRadius: 12, padding: "2rem", maxWidth: 420, width: "100%", boxShadow: "0 8px 32px rgba(0,0,0,0.2)" }}>
-        <h3 style={{ fontSize: 17, fontWeight: 700, color: "#1B2A4A", margin: "0 0 8px" }}>Restablecer contraseña</h3>
+        <h3 style={{ fontSize: 17, fontWeight: 700, color: "var(--accent)", margin: "0 0 8px" }}>Restablecer contraseña</h3>
         <p style={{ fontSize: 13, color: "#6b7280", margin: "0 0 16px" }}>Asignar nueva contraseña temporal para <strong>{user.name}</strong> ({user.username})</p>
         <F label="Nueva contraseña temporal">
           <I value={pwd} onChange={setPwd} placeholder="Mín. 6 caracteres" type="password" />

@@ -30,7 +30,7 @@ export function ChangePasswordModal({ isFirstLogin, onComplete }) {
           <div style={{ width: 52, height: 52, borderRadius: 50, background: "#dc2626", display: "inline-flex", alignItems: "center", justifyContent: "center", marginBottom: 12 }}>
             <i className="ti ti-lock-exclamation" style={{ fontSize: 24, color: "#fff" }} />
           </div>
-          <h2 style={{ fontSize: 19, fontWeight: 700, color: "#1B2A4A", margin: "0 0 6px" }}>
+          <h2 style={{ fontSize: 19, fontWeight: 700, color: "var(--accent)", margin: "0 0 6px" }}>
             {isFirstLogin ? "Cambio de Contraseña Obligatorio" : "Cambiar Contraseña"}
           </h2>
           <p style={{ fontSize: 13, color: "#6b7280", margin: 0 }}>

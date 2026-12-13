@@ -468,7 +468,7 @@ function LoginScreen() {
           <div style={{ width: 64, height: 64, borderRadius: 16, background: "#1B2A4A", display: "inline-flex", alignItems: "center", justifyContent: "center", marginBottom: 12 }}>
             <span style={{ color: "#fff", fontSize: 28, fontWeight: 700 }}>G</span>
           </div>
-          <h1 style={{ fontSize: 20, fontWeight: 700, color: "#1B2A4A", margin: "0 0 4px", letterSpacing: "-0.3px" }}>{forgotMode ? "Recuperar acceso" : "GLV GOS"}</h1>
+          <h1 style={{ fontSize: 20, fontWeight: 700, color: "var(--accent)", margin: "0 0 4px", letterSpacing: "-0.3px" }}>{forgotMode ? "Recuperar acceso" : "GLV GOS"}</h1>
           <p style={{ fontSize: 12, color: "#6b7280", margin: "0 0 2px" }}>Global Operating System</p>
           <p style={{ fontSize: 11, color: "#9ca3af", margin: 0 }}>Enterprise Export & Operations Infrastructure</p>
         </div>
@@ -504,7 +504,7 @@ function LoginScreen() {
           {loading ? "Verificando..." : forgotMode ? "Enviar instrucciones" : "Acceder a GLV GOS"}
         </button>
         <button type="button" onClick={() => { setForgotMode(v => !v); setError(""); setRecoveryMessage(""); }}
-          style={{ width: "100%", marginTop: 10, padding: 4, background: "transparent", border: "none", color: "#1B2A4A", cursor: "pointer", fontSize: 12 }}>
+          style={{ width: "100%", marginTop: 10, padding: 4, background: "transparent", border: "none", color: "var(--accent)", cursor: "pointer", fontSize: 12 }}>
           {forgotMode ? "Volver al inicio de sesión" : "¿Olvidó su contraseña?"}
         </button>
         <p style={{ fontSize: 11, color: "#9ca3af", textAlign: "center", marginTop: 16 }}>Acceso restringido — GLV Holding Group © 2026 · GLV GOS v1.0</p>
@@ -542,7 +542,7 @@ function ResetPasswordScreen() {
 
   return <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#0d1b2a", padding: "1rem", boxSizing: "border-box" }}>
     <div style={{ width: "100%", maxWidth: 420, background: "#fff", borderRadius: 16, padding: "2.5rem", boxShadow: "0 4px 32px rgba(0,0,0,0.18)" }}>
-      <h1 style={{ fontSize: 20, color: "#1B2A4A", margin: "0 0 8px" }}>Crear nueva contraseña</h1>
+      <h1 style={{ fontSize: 20, color: "var(--accent)", margin: "0 0 8px" }}>Crear nueva contraseña</h1>
       <p style={{ fontSize: 13, color: "#6b7280", margin: "0 0 20px" }}>Use una contraseña de al menos 12 caracteres.</p>
       {completed ? <>
         <p style={{ fontSize: 13, color: "#166534", background: "#f0fdf4", padding: "10px 12px", borderRadius: 8 }}>Contraseña actualizada. Ya puede iniciar sesión.</p>
@@ -566,11 +566,11 @@ function OnboardingScreen({ user, onContinue }) {
           <div style={{ width: 56, height: 56, borderRadius: 50, background: "#1B2A4A", display: "inline-flex", alignItems: "center", justifyContent: "center", marginBottom: 12 }}>
             <i className="ti ti-shield-check" style={{ fontSize: 26, color: "#fff" }} />
           </div>
-          <h2 style={{ fontSize: 20, fontWeight: 600, color: "#1B2A4A", margin: "0 0 4px" }}>Bienvenido a GLV Global Operating System</h2>
+          <h2 style={{ fontSize: 20, fontWeight: 600, color: "var(--accent)", margin: "0 0 4px" }}>Bienvenido a GLV Global Operating System</h2>
           <p style={{ fontSize: 14, color: "#6b7280" }}>Hola, {user.name}. Su acceso ha sido autorizado.</p>
         </div>
         <div style={{ background: "#f8fafc", borderRadius: 10, padding: "1.25rem 1.5rem", border: "1px solid #e2e8f0", marginBottom: "1.5rem" }}>
-          <p style={{ fontSize: 14, fontWeight: 600, color: "#1B2A4A", marginBottom: 12 }}>Usted ha sido autorizado para representar a GLV Global Food Services LLC en los mercados internacionales.</p>
+          <p style={{ fontSize: 14, fontWeight: 600, color: "var(--accent)", marginBottom: 12 }}>Usted ha sido autorizado para representar a GLV Global Food Services LLC en los mercados internacionales.</p>
           <p style={{ fontSize: 13, color: "#374151", marginBottom: 12, fontWeight: 600 }}>Reglas de Oro:</p>
           {[
             "Toda SCO emitida es enviada automáticamente a la dirección financiera para auditoría.",
@@ -684,7 +684,7 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
       <div style={{ padding: "0 1.25rem 1.25rem", borderBottom: "1px solid rgba(255,255,255,0.1)" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
           <div style={{ width: 36, height: 36, borderRadius: 8, background: "#fff", display: "flex", alignItems: "center", justifyContent: "center" }}>
-            <span style={{ color: "#1B2A4A", fontSize: 18, fontWeight: 700 }}>G</span>
+            <span style={{ color: "var(--accent)", fontSize: 18, fontWeight: 700 }}>G</span>
           </div>
           <div>
             <p style={{ color: "#fff", fontSize: 14, fontWeight: 600, margin: 0 }}>GLV GOS</p>
@@ -879,7 +879,7 @@ function Dashboard({ user, setView, setModal }) {
                     return (
                       <div key={op.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 0", borderBottom: "0.5px solid var(--color-border-tertiary)" }}>
                         <div>
-                          <p style={{ fontSize: 12, fontWeight: 600, margin: 0, color: "#1B2A4A", fontFamily: "monospace" }}>{op.operation_id || op.id}</p>
+                          <p style={{ fontSize: 12, fontWeight: 600, margin: 0, color: "var(--accent)", fontFamily: "monospace" }}>{op.operation_id || op.id}</p>
                           <p style={{ fontSize: 11, color: "var(--color-text-secondary)", margin: 0 }}>{op.counterpart_name || cd?.product || "—"}</p>
                         </div>
                         <span style={{ fontSize: 11, padding: "2px 8px", borderRadius: 20,
@@ -1025,7 +1025,7 @@ function DocList({ type, user, setModal, setView, showNotif }) {
               <div style={{ width: 36, height: 36, borderRadius: 8, background: "#fee2e2", display: "flex", alignItems: "center", justifyContent: "center" }}>
                 <i className="ti ti-trash" style={{ fontSize: 18, color: "#dc2626" }} />
               </div>
-              <h3 style={{ fontSize: 16, fontWeight: 700, color: "#1B2A4A", margin: 0 }}>Eliminar documento</h3>
+              <h3 style={{ fontSize: 16, fontWeight: 700, color: "var(--accent)", margin: 0 }}>Eliminar documento</h3>
             </div>
             <p style={{ fontSize: 14, color: "#374151", marginBottom: 6 }}>
               ¿Confirma la eliminación de <strong>{deleteTarget.id}</strong>?
@@ -1361,7 +1361,7 @@ function NewDocForm({ type, user, setView, showNotif }) {
           <FormSection title="Programa Comercial de Exportación">
             <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>
               <button type="button" onClick={() => setShowPriceCenter(true)}
-                style={{ padding: "7px 14px", borderRadius: 8, border: "1px solid #1B2A4A", background: "#f0f4ff", color: "#1B2A4A", cursor: "pointer", fontSize: 12, fontWeight: 600, display: "flex", alignItems: "center", gap: 6 }}>
+                style={{ padding: "7px 14px", borderRadius: 8, border: "1px solid #1B2A4A", background: "#f0f4ff", color: "var(--accent)", cursor: "pointer", fontSize: 12, fontWeight: 600, display: "flex", alignItems: "center", gap: 6 }}>
                 <i className="ti ti-database" style={{ fontSize: 14 }} />
                 Consultar Price Center
               </button>
@@ -1553,7 +1553,7 @@ function OperationsView({ user, setView, showNotif }) {
                     style={{ background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 8, padding: "10px 12px", cursor: "pointer", boxShadow: "none" }}
                     onMouseEnter={e => e.currentTarget.style.boxShadow = "0 2px 8px rgba(27,42,74,0.13)"}
                     onMouseLeave={e => e.currentTarget.style.boxShadow = "none"}>
-                    <div style={{ fontSize: 11, fontFamily: "var(--font-mono)", color: "#1B2A4A", fontWeight: 700, marginBottom: 4 }}>{op.operation_id || op.id}</div>
+                    <div style={{ fontSize: 11, fontFamily: "var(--font-mono)", color: "var(--accent)", fontWeight: 700, marginBottom: 4 }}>{op.operation_id || op.id}</div>
                     <div style={{ fontSize: 12, color: "var(--color-text-primary)", fontWeight: 500, marginBottom: 4, lineHeight: 1.3 }}>{op.counterpart_name || "—"}</div>
                     {contractValue && (
                       <div style={{ fontSize: 11, color: "var(--color-text-secondary)" }}>
@@ -1619,7 +1619,7 @@ function OperationsView({ user, setView, showNotif }) {
                   <tr key={op.id} onClick={() => setView(`op-detail:${op.id}`)} style={{ borderTop: "0.5px solid var(--color-border-tertiary)", cursor: "pointer" }}
                     onMouseEnter={e => e.currentTarget.style.background = "var(--color-background-secondary)"}
                     onMouseLeave={e => e.currentTarget.style.background = ""}>
-                    <td style={{ padding: "10px 14px", fontFamily: "var(--font-mono)", fontSize: 12, color: "#1B2A4A", fontWeight: 600 }}>{op.operation_id || op.id}</td>
+                    <td style={{ padding: "10px 14px", fontFamily: "var(--font-mono)", fontSize: 12, color: "var(--accent)", fontWeight: 600 }}>{op.operation_id || op.id}</td>
                     <td style={{ padding: "10px 14px", color: "var(--color-text-primary)" }}>
                       <span style={{ fontSize: 12 }}>{op.product_name || commercial?.product || "—"}</span>
                       {commercial?.category && <span style={{ display: "block", fontSize: 11, color: "var(--color-text-secondary)" }}>{commercial.category}</span>}
@@ -1853,7 +1853,7 @@ function OperationDetail({ opId, user, setView, showNotif }) {
             <tbody>
               {docs.map(doc => (
                 <tr key={doc.id} style={{ borderTop: "0.5px solid var(--color-border-tertiary)" }}>
-                  <td style={{ padding: "8px 12px", fontWeight: 600, fontFamily: "monospace", fontSize: 12, color: "#1B2A4A" }}>{doc.id}</td>
+                  <td style={{ padding: "8px 12px", fontWeight: 600, fontFamily: "monospace", fontSize: 12, color: "var(--accent)" }}>{doc.id}</td>
                   <td style={{ padding: "8px 12px" }}><DocTypeBadge type={doc.type} /></td>
                   <td style={{ padding: "8px 12px", color: "var(--color-text-primary)", fontSize: 12 }}>{doc.client}</td>
                   <td style={{ padding: "8px 12px", fontWeight: 500, fontSize: 12, color: "var(--color-text-primary)" }}>{doc.totalValue ? fmt(doc.totalValue) : "—"}</td>
@@ -3127,7 +3127,7 @@ function DocPreviewModal({ doc, onClose }) {
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <div>
               <p style={{ fontSize: 11, color: "#6b7280", margin: "0 0 2px", fontWeight: 600, letterSpacing: 1 }}>VENDEDOR</p>
-              <p style={{ fontSize: 14, fontWeight: 700, color: "#1B2A4A", margin: "0 0 2px" }}>{doc.exporter || "GLV Global Food Services LLC"}</p>
+              <p style={{ fontSize: 14, fontWeight: 700, color: "var(--accent)", margin: "0 0 2px" }}>{doc.exporter || "GLV Global Food Services LLC"}</p>
               <p style={{ fontSize: 12, color: "#6b7280", margin: 0 }}>19790 W Dixie Hwy, Unit 1115, Miami, FL 33180 | {doc.domain || "glvglobalfoodservices.com"}</p>
               {isChina && <p style={{ fontSize: 12, fontWeight: 700, color: "#d97706", margin: "4px 0 0" }}>GACC No. YA11000PDY110K805</p>}
             </div>
@@ -3168,7 +3168,7 @@ function DocPreviewModal({ doc, onClose }) {
           <div style={{ border: "0.5px solid var(--color-border-tertiary)", borderRadius: 8, padding: "12px 14px", marginBottom: 16 }}>
             <p style={{ fontSize: 11, color: "#6b7280", margin: "0 0 6px", fontWeight: 600 }}>FIRMA DEL AGENTE</p>
             <img src={agentProfile.signature_b64} alt="Firma" style={{ maxHeight: 50, maxWidth: 160, objectFit: "contain" }} />
-            <p style={{ fontSize: 12, fontWeight: 600, color: "#1B2A4A", margin: "4px 0 0" }}>{agentProfile.name}</p>
+            <p style={{ fontSize: 12, fontWeight: 600, color: "var(--accent)", margin: "4px 0 0" }}>{agentProfile.name}</p>
             {agentProfile.cargo && <p style={{ fontSize: 11, color: "#374151", margin: 0 }}>{agentProfile.cargo} — GLV Global Food Services LLC</p>}
           </div>
         )}

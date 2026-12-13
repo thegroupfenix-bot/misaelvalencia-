@@ -356,7 +356,7 @@ function IncotermSelector({ selected, onChange, prices, onPriceChange, commercia
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(160px,1fr))", gap: 10 }}>
           {PRICED_INCOTERMS.filter(i => selected.includes(i)).map(inc => (
             <div key={inc} style={{ background: "var(--color-background-secondary)", borderRadius: 8, padding: "10px 12px", border: "0.5px solid var(--color-border-tertiary)" }}>
-              <label style={{ fontSize: 11, fontWeight: 600, color: "#1B2A4A", display: "block", marginBottom: 5 }}>
+              <label style={{ fontSize: 11, fontWeight: 600, color: "var(--accent)", display: "block", marginBottom: 5 }}>
                 Precio {inc} <span style={{ color: "#2563eb", fontWeight: 700 }}>{priceUnitLabel}</span>
               </label>
               <input type="number" value={prices[inc] ?? ""} onChange={e => onPriceChange(inc, e.target.value)} placeholder="0.00" min="0" step="0.01" style={s.input} />

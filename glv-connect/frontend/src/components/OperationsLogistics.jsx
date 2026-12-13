@@ -25,7 +25,7 @@ const STATUS_LIST = Object.keys(STATUS_CFG);
 const s = {
   page:       { padding:"24px", fontFamily:"var(--font-sans)", color:"var(--color-text-primary)", minHeight:"100vh" },
   header:     { display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:"20px" },
-  title:      { fontSize:"22px", fontWeight:700, color:"#1B2A4A", margin:0 },
+  title:      { fontSize:"22px", fontWeight:700, color:"var(--accent)", margin:0 },
   tabs:       { display:"flex", gap:"4px", borderBottom:"2px solid var(--color-border-tertiary)", marginBottom:"20px" },
   tab:        (active) => ({
     padding:"8px 16px", border:"none", background:"none", cursor:"pointer",
@@ -67,7 +67,7 @@ const s = {
   modal:      { position:"fixed", inset:0, background:"rgba(0,0,0,0.5)", display:"flex", alignItems:"center", justifyContent:"center", zIndex:1000 },
   modalBox:   { background:"var(--color-background-primary)", borderRadius:"12px", padding:"24px", width:"440px", maxWidth:"90vw" },
   section:    { marginBottom:"20px" },
-  sectionTitle:{ fontSize:"13px", fontWeight:700, color:"#1B2A4A", textTransform:"uppercase", letterSpacing:"0.05em", marginBottom:"10px" },
+  sectionTitle:{ fontSize:"13px", fontWeight:700, color:"var(--accent)", textTransform:"uppercase", letterSpacing:"0.05em", marginBottom:"10px" },
   detailGrid: { display:"grid", gridTemplateColumns:"1fr 1fr", gap:"8px" },
   detailItem: { padding:"8px 0", borderBottom:"1px solid var(--color-border-tertiary)" },
   detailKey:  { fontSize:"11px", color:"var(--color-text-secondary)", textTransform:"uppercase" },
@@ -101,7 +101,7 @@ function ConfirmModal({ title, body, onConfirm, onCancel, confirmLabel, confirmC
   return (
     <div style={s.modal} onClick={onCancel}>
       <div style={s.modalBox} onClick={e => e.stopPropagation()}>
-        <h3 style={{ margin:"0 0 12px", color:"#1B2A4A" }}>{title}</h3>
+        <h3 style={{ margin:"0 0 12px", color:"var(--accent)" }}>{title}</h3>
         {body && <p style={{ margin:"0 0 12px", color:"var(--color-text-secondary)", fontSize:"13px" }}>{body}</p>}
         {requireReason && (
           <div style={{ marginBottom:"12px" }}>
@@ -464,7 +464,7 @@ function DetalleOperacion({ user, opId, setSubview, showNotif }) {
       {/* Header */}
       <div style={{ ...s.card, display:"flex", alignItems:"center", justifyContent:"space-between" }}>
         <div>
-          <div style={{ fontSize:"18px", fontWeight:700, color:"#1B2A4A" }}>{op.operation_number}</div>
+          <div style={{ fontSize:"18px", fontWeight:700, color:"var(--accent)" }}>{op.operation_number}</div>
           <div style={{ display:"flex", gap:"8px", marginTop:"6px", alignItems:"center" }}>
             <StatusBadge status={op.status}/>
             <span style={{ fontSize:"12px", color:"var(--color-text-secondary)" }}>
@@ -581,7 +581,7 @@ function DetalleOperacion({ user, opId, setSubview, showNotif }) {
           {voyageForm && (
             <div style={s.modal} onClick={() => setVoyageForm(null)}>
               <div style={{ ...s.modalBox, width:"600px" }} onClick={e=>e.stopPropagation()}>
-                <h3 style={{ margin:"0 0 16px", color:"#1B2A4A" }}>Datos del viaje</h3>
+                <h3 style={{ margin:"0 0 16px", color:"var(--accent)" }}>Datos del viaje</h3>
                 <div style={s.grid2}>
                   {[
                     ["vessel_name","Buque","text"],["imo_number","IMO","text"],
@@ -649,7 +649,7 @@ function DetalleOperacion({ user, opId, setSubview, showNotif }) {
           {containerForm && (
             <div style={s.modal} onClick={() => setContainerForm(null)}>
               <div style={s.modalBox} onClick={e=>e.stopPropagation()}>
-                <h3 style={{ margin:"0 0 16px", color:"#1B2A4A" }}>Añadir contenedor</h3>
+                <h3 style={{ margin:"0 0 16px", color:"var(--accent)" }}>Añadir contenedor</h3>
                 <div style={s.grid2}>
                   <div>
                     <label style={s.label}>Número contenedor *</label>
@@ -730,7 +730,7 @@ function DetalleOperacion({ user, opId, setSubview, showNotif }) {
           {milestoneForm && (
             <div style={s.modal} onClick={() => setMilestoneForm(null)}>
               <div style={s.modalBox} onClick={e=>e.stopPropagation()}>
-                <h3 style={{ margin:"0 0 16px", color:"#1B2A4A" }}>Añadir hito</h3>
+                <h3 style={{ margin:"0 0 16px", color:"var(--accent)" }}>Añadir hito</h3>
                 <div style={{ display:"flex", flexDirection:"column", gap:"10px" }}>
                   <div>
                     <label style={s.label}>Clave del hito *</label>
@@ -800,7 +800,7 @@ function DetalleOperacion({ user, opId, setSubview, showNotif }) {
           {incidentForm && (
             <div style={s.modal} onClick={() => setIncidentForm(null)}>
               <div style={s.modalBox} onClick={e=>e.stopPropagation()}>
-                <h3 style={{ margin:"0 0 16px", color:"#1B2A4A" }}>Reportar incidencia</h3>
+                <h3 style={{ margin:"0 0 16px", color:"var(--accent)" }}>Reportar incidencia</h3>
                 <div style={{ display:"flex", flexDirection:"column", gap:"10px" }}>
                   <div>
                     <label style={s.label}>Tipo</label>
@@ -956,7 +956,7 @@ function ProveedoresLogisticos({ user, showNotif }) {
       {form && (
         <div style={s.modal} onClick={() => setForm(null)}>
           <div style={s.modalBox} onClick={e=>e.stopPropagation()}>
-            <h3 style={{ margin:"0 0 16px", color:"#1B2A4A" }}>Nuevo proveedor logístico</h3>
+            <h3 style={{ margin:"0 0 16px", color:"var(--accent)" }}>Nuevo proveedor logístico</h3>
             <div style={{ display:"flex", flexDirection:"column", gap:"10px" }}>
               <div>
                 <label style={s.label}>Nombre *</label>

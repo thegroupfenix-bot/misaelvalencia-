@@ -237,7 +237,7 @@ export default function MediaPanel({ category, onChange }) {
                 {LAYOUTS.map(l => (
                   <button key={l.id} type="button" onClick={() => setLayout(l.id)}
                     style={{ padding: "12px 14px", borderRadius: 10, border: layout === l.id ? "2px solid #1B2A4A" : "1px solid #d1d5db", background: layout === l.id ? "#f0f4ff" : "#f9fafb", cursor: "pointer", textAlign: "left" }}>
-                    <p style={{ fontSize: 13, fontWeight: 600, color: "#1B2A4A", margin: "0 0 3px" }}>{l.label}</p>
+                    <p style={{ fontSize: 13, fontWeight: 600, color: "var(--accent)", margin: "0 0 3px" }}>{l.label}</p>
                     <p style={{ fontSize: 11, color: "#6b7280", margin: 0 }}>{l.desc}</p>
                   </button>
                 ))}

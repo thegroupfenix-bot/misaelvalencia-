@@ -35,7 +35,7 @@ function DetailRow({ label, value }) {
   return (
     <div style={{ background: "#f8fafc", borderRadius: 8, padding: "8px 12px" }}>
       <p style={{ fontSize: 11, color: "#6b7280", margin: "0 0 2px", fontWeight: 600, textTransform: "uppercase" }}>{label}</p>
-      <p style={{ fontSize: 13, color: "#1B2A4A", margin: 0, fontWeight: 500 }}>{value}</p>
+      <p style={{ fontSize: 13, color: "var(--accent)", margin: 0, fontWeight: 500 }}>{value}</p>
     </div>
   );
 }
@@ -74,7 +74,7 @@ function PriceHistoryModal({ productId, productName, onClose }) {
       <div style={{ background: "#fff", borderRadius: 14, width: "100%", maxWidth: 560, maxHeight: "80vh", display: "flex", flexDirection: "column", overflow: "hidden" }}>
         <div style={{ padding: "1.25rem 1.5rem", borderBottom: "1px solid #e5e7eb", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <div>
-            <h3 style={{ fontSize: 16, fontWeight: 700, color: "#1B2A4A", margin: 0 }}>Historial de Precios</h3>
+            <h3 style={{ fontSize: 16, fontWeight: 700, color: "var(--accent)", margin: 0 }}>Historial de Precios</h3>
             <p style={{ fontSize: 12, color: "#6b7280", margin: "2px 0 0" }}>{productName}</p>
           </div>
           <button onClick={onClose} style={{ border: "none", background: "none", fontSize: 20, cursor: "pointer", color: "#6b7280" }}>✕</button>
@@ -104,7 +104,7 @@ function PriceHistoryModal({ productId, productName, onClose }) {
                     <td style={{ padding: "8px 6px", color: "#6b7280", whiteSpace: "nowrap" }}>
                       {new Date(h.ts).toLocaleDateString("es-CO")} {new Date(h.ts).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}
                     </td>
-                    <td style={{ padding: "8px 6px", fontWeight: 600, color: "#1B2A4A" }}>{fieldLabel(h.field)}</td>
+                    <td style={{ padding: "8px 6px", fontWeight: 600, color: "var(--accent)" }}>{fieldLabel(h.field)}</td>
                     <td style={{ padding: "8px 6px", textAlign: "right", color: "#ef4444", textDecoration: "line-through" }}>
                       {h.old_value != null ? fmt(h.old_value) : "—"}
                     </td>
@@ -249,7 +249,7 @@ function ProductModal({ product: p, onClose, isModal, isAdmin, onEdit, onArchive
                 {Object.entries(p.specs).map(([k, v]) => (
                   <div key={k} style={{ background: "#f8f9fa", borderRadius: 6, padding: "6px 10px" }}>
                     <p style={{ fontSize: 10, color: "#6b7280", margin: "0 0 2px", textTransform: "uppercase", fontWeight: 600 }}>{k.replace(/_/g, " ")}</p>
-                    <p style={{ fontSize: 12, color: "#1B2A4A", margin: 0, fontWeight: 500 }}>{String(v)}</p>
+                    <p style={{ fontSize: 12, color: "var(--accent)", margin: 0, fontWeight: 500 }}>{String(v)}</p>
                   </div>
                 ))}
               </div>
@@ -289,7 +289,7 @@ function ProductCard({ product: p, onClick, isAdmin, onEdit, onArchive, onRestor
 
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 10, paddingLeft: isAdmin ? 22 : 0 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <h3 style={{ fontSize: 14, fontWeight: 700, color: "#1B2A4A", margin: "0 0 3px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name_es}</h3>
+          <h3 style={{ fontSize: 14, fontWeight: 700, color: "var(--accent)", margin: "0 0 3px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name_es}</h3>
           {p.commercial_name && <p style={{ fontSize: 11, color: "#6b7280", margin: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.commercial_name}</p>}
         </div>
         {!isArchived && <PriceStatusBadge status={status} />}
@@ -465,7 +465,7 @@ function AdminProductModal({ categories, product, onSave, onClose }) {
     <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 1300, display: "flex", alignItems: "center", justifyContent: "center", padding: "1rem" }}>
       <div style={{ background: "#fff", borderRadius: 14, width: "100%", maxWidth: 680, maxHeight: "90vh", overflowY: "auto", padding: "1.5rem" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
-          <h3 style={{ fontSize: 17, fontWeight: 700, color: "#1B2A4A", margin: 0 }}>{isEdit ? "Editar Producto" : "Nuevo Producto"}</h3>
+          <h3 style={{ fontSize: 17, fontWeight: 700, color: "var(--accent)", margin: 0 }}>{isEdit ? "Editar Producto" : "Nuevo Producto"}</h3>
           <button onClick={onClose} style={{ border: "none", background: "none", fontSize: 20, cursor: "pointer" }}>✕</button>
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>

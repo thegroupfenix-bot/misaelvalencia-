@@ -786,7 +786,7 @@ export function MediaCenterModal({ user, onClose, onSelect, productCategory }) {
         maxHeight:"85vh", overflowY:"auto", boxShadow:"0 20px 60px rgba(0,0,0,0.3)" }}>
         <div style={{ padding:"16px 24px", borderBottom:"1px solid #e2e8f0",
           display:"flex", justifyContent:"space-between", alignItems:"center" }}>
-          <div style={{ fontWeight:700, fontSize:16, color:"#1B2A4A" }}>
+          <div style={{ fontWeight:700, fontSize:16, color:"var(--accent)" }}>
             🎯 Seleccionar imagen de Media Center
           </div>
           <button onClick={onClose} style={{ background:"none", border:"none",
@@ -814,7 +814,7 @@ export function MediaCenterModal({ user, onClose, onSelect, productCategory }) {
                     <div style={{ height:110, background:"#f1f5f9", display:"flex",
                       alignItems:"center", justifyContent:"center", fontSize:36 }}>📁</div>
                   )}
-                  <div style={{ padding:"6px 8px", fontSize:11, color:"#1B2A4A",
+                  <div style={{ padding:"6px 8px", fontSize:11, color:"var(--accent)",
                     overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>
                     {a.original_name}
                   </div>

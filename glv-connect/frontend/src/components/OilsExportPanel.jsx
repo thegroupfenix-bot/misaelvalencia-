@@ -72,7 +72,7 @@ const s = {
     background: active ? color : "#faf5ff", color: active ? "#fff" : "#6d28d9",
   }),
   stat:     { background: "#fff", border: "1px solid #e9d5ff", borderRadius: 8, padding: "8px 12px", flex: 1, minWidth: 110 },
-  statVal:  { fontSize: 15, fontWeight: 800, color: "#1B2A4A", marginBottom: 2 },
+  statVal:  { fontSize: 15, fontWeight: 800, color: "var(--accent)", marginBottom: 2 },
   statLbl:  { fontSize: 10, color: "#6d28d9", fontWeight: 600, textTransform: "uppercase" },
   badge:    (ok) => ({ display: "inline-block", padding: "3px 12px", borderRadius: 10, fontSize: 11, fontWeight: 700, background: ok ? "#d1fae5" : "#fee2e2", color: ok ? "#065f46" : "#991b1b" }),
   title:    (c = "#4c1d95") => ({ fontSize: 12, fontWeight: 800, color: c, marginBottom: 8, textTransform: "uppercase", letterSpacing: 0.5 }),
