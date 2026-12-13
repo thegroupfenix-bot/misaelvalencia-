@@ -103,12 +103,13 @@ test("no reclama el acta antes de que el camión llegue", () => {
     "el aviso del acta no cuelga de que el despacho ya haya llegado: " +
     "reclamaría un acta a un camión que va en camino, y un aviso que no " +
     "corresponde se aprende a ignorar");
-  // Las DOS tarjetas —la que reclama y la que informa— tienen que respetarlo:
-  // basta con que una se escape para que el reproche salga antes de tiempo.
-  const guardadas = [...b.matchAll(/\{act\.datos[\s\S]{0,120}?&& \(/g)].length;
-  assert.ok(guardadas >= 2,
-    `solo ${guardadas} bloque(s) del acta están condicionados: alguno se muestra ` +
-    `sin mirar si el camión llegó`);
+  // LA TARJETA QUE RECLAMA, por separado. Un conteo de «cuántos bloques están
+  // condicionados» no sirve: quité la guarda de esa tarjeta y el conteo seguía
+  // dando dos, porque el chip y la tarjeta informativa la conservaban. Contar no
+  // es comprobar.
+  assert.match(b, /\{act\.datos && \(x\.delivered_at \|\| x\.arrived_at\) && !act\.datos\.encontrado/,
+    "la tarjeta que RECLAMA el acta no mira si el camión llegó: le reprocharía " +
+    "a un despacho en camino un acta que todavía no se puede levantar");
 });
 
 test("cuando hay acta, muestra lo que encontró", () => {
@@ -116,20 +117,36 @@ test("cuando hay acta, muestra lo que encontró", () => {
   // justo el dato por el que el acta existe.
   const b = bloqueDelDespacho();
   assert.match(b, /\.acta\b/, "la pantalla no lee el acta devuelta");
-  assert.match(b, /diferencia_|hay_diferencia|faltan|sobran/,
-    "la pantalla dice que hay acta y no dice qué encontró: el faltante es el " +
-    "motivo por el que el acta existe");
+  // SE EXIGE LA CIFRA PINTADA. Mi primera versión aceptaba que apareciera
+  // «hay_diferencia», que se usa para elegir el color de la tarjeta: borré el
+  // texto que dice cuánto faltó y la prueba siguió verde.
+  assert.match(b, /act\.datos\.acta\.diferencia_unidades/,
+    "la pantalla no pinta la diferencia en unidades");
+  assert.match(b, /act\.datos\.acta\.diferencia_kg/,
+    "la pantalla no pinta la diferencia en kilos");
+  assert.match(b, /Faltan|Sobran/,
+    "la pantalla muestra un número sin decir si falta o sobra, que son cosas " +
+    "opuestas");
+  // Y contra qué se comparó, que es lo que decide si se puede reclamar — GOS-312.
+  assert.match(b, /comparado_contra/,
+    "la pantalla no dice contra qué se comparó el faltante: sin remisión se " +
+    "compara contra el plan, y eso no se le puede cobrar a nadie");
 });
 
 test("no bloquea nada", () => {
   // Un acta se levanta con el camión descargado delante. El sistema no puede
   // obligar a que exista; solo puede dejar de callárselo.
+  // EL ANCLA REAL. El avance de etapa no es un botón con `disabled`: es el
+  // componente `AccionesDeEstado`, que recibe el estado y las transiciones. Mi
+  // sabotaje contra un `disabled` inexistente NO SE APLICÓ, y el verde que vi
+  // después no medía nada — eso no es «pasó», es «no se probó».
   const b = bloqueDelDespacho();
-  const transiciones = [...b.matchAll(/transition[\s\S]{0,400}?disabled=\{([^}]*)\}/g)]
-    .map(m => m[1]);
-  for (const t of transiciones) {
-    assert.doesNotMatch(t, /acta/i,
-      `el avance de etapa quedó atado al acta: «${t}». Un acta se levanta con el ` +
-      `camión delante, y bloquear por eso trabaría el despacho`);
-  }
+  const i = b.indexOf("<AccionesDeEstado");
+  assert.ok(i > 0,
+    "no se encontró el avance de etapa: esta prueba no mide nada");
+  const avance = b.slice(i, b.indexOf("/>", i) + 2);
+  assert.doesNotMatch(avance, /acta|act\.datos/i,
+    `el avance de etapa quedó atado al acta: «${avance.slice(0, 120)}». Un acta ` +
+    `se levanta con el camión descargado delante, y bloquear por eso trabaría el ` +
+    `despacho`);
 });
