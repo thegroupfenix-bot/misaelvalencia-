@@ -48,6 +48,7 @@ export function WithholdingsPanel() {
   const [sujeto, setSujeto] = useState("");
   const [ano, setAno] = useState(String(new Date().getFullYear()));
   const [abierto, setAbierto] = useState(null);
+  const [creando, setCreando] = useState(false);
 
   const cs = conceptos.datos?.concepts ?? [];
   const activos = cs.filter(c => c.active);
@@ -244,7 +245,22 @@ export function WithholdingsPanel() {
           confirmó se MUESTRA: una referencia que busqué yo no puede parecer una
           norma verificada. */}
       <Card>
-        <strong>Conceptos y tarifas</strong>
+        <div style={{ display: "flex", justifyContent: "space-between",
+                      alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
+          <strong>Conceptos y tarifas</strong>
+          {/* GOS-317 · Crear el concepto. Medido: un solo concepto, sin
+              confirmar y sin activar, con una nota que pide confirmarlo con el
+              contador. La retención estaba apagada entera y no había dónde
+              encenderla ni dónde registrar lo que el contador respondiera. */}
+          <Btn variant="primary" onClick={() => setCreando(v => !v)}>
+            {creando ? "Cancelar" : "Registrar un concepto"}
+          </Btn>
+        </div>
+
+        {creando && (
+          <CrearConcepto onCreado={() => { setCreando(false); conceptos.recargar(); }} />
+        )}
+
         <div style={{ marginTop: 10 }}>
           <Table head={["Código", "Concepto", "Tipo", "Tarifa", "Base mínima",
                         "Estado", "De dónde viene"]}>
@@ -275,6 +291,167 @@ export function WithholdingsPanel() {
         </div>
       </Card>
     </PanelShell>
+  );
+}
+
+
+// ─── GOS-317 · REGISTRAR UN CONCEPTO DE RETENCIÓN ───────────────────────────
+//
+// EL HUECO
+//
+// Medido el día del arreglo: **un solo concepto**, con `active = 0` y
+// `confirmed = 0`. Su nota dice que el régimen está en disputa y que hay que
+// «confirmar con contador antes de activar». O sea que la retención estaba
+// apagada entera, y `POST /withholdings/concepts` no lo llamaba ninguna
+// pantalla: el panel leía los conceptos, las retenciones, los certificados y
+// las que faltan, y no podía crear ni uno.
+//
+// POR QUÉ ESTO NO ES LA PREGUNTA ABIERTA DEL CONTADOR, AUNQUE SE LE PAREZCA
+//
+// CUÁL es la tarifa es una decisión del contador, y no me toca. PODER
+// REGISTRARLA es una pantalla, y eso sí. Estaban las dos juntas, y separarlas es
+// lo que permite que el día que llegue la respuesta, tenga dónde entrar.
+//
+// LO QUE ESTA PANTALLA DECIDE
+//
+// 1 · «CONFIRMADO» ES UNA CASILLA APARTE Y VIENE APAGADA. Confirmar una tarifa
+//     es decir «esto lo revisé», y queda a nombre de quien lo registra. Venir
+//     encendida haría que confirmar fuera el camino de menor resistencia.
+//
+// 2 · LA FUENTE ES OBLIGATORIA. Una tarifa sin fuente no se puede discutir ni
+//     defender ante la DIAN: solo obedecer o ignorar, y las dos son malas.
+//
+// 3 · LOS TIPOS VIENEN DEL SERVIDOR. RENTA, IVA e ICA no se retienen igual, y
+//     una copia escrita acá se desfasaría.
+//
+// 4 · EL AVISO DE LO QUE CUESTA EQUIVOCARSE VA A LA VISTA, porque la tarifa
+//     gobierna cada retención del concepto: una practicada por menos de lo que
+//     manda la ley la responde GLV ante la DIAN con sanción, y una por más se le
+//     descontó de más a un tercero.
+function CrearConcepto({ onCreado }) {
+  const tipos = useDatos("/withholdings/concept-kinds");
+  const [f, setF] = useState({ code: "", name: "", tax_kind: "RENTA",
+                               rate_pct: "", min_base_uvt: "", min_base_amount: "",
+                               source: "", note: "", confirmed: false,
+                               active: false });
+  const [error, setError] = useState(null);
+  const [obrando, setObrando] = useState(false);
+
+  const set = (k) => (e) => setF(v => ({ ...v, [k]: e.target.value }));
+  // Vacío es vacío y cero es cero: `|| undefined` los confunde, y una base
+  // mínima de cero quiere decir «se retiene desde el primer peso».
+  const cifra = (v) => String(v).trim() === "" ? undefined : String(v).trim();
+
+  async function crear() {
+    setObrando(true); setError(null);
+    try {
+      const r = await apiFetch("/withholdings/concepts", { method: "POST", body: {
+        code: f.code.trim(), name: f.name.trim(), tax_kind: f.tax_kind,
+        rate_pct: cifra(f.rate_pct), min_base_uvt: cifra(f.min_base_uvt),
+        min_base_amount: cifra(f.min_base_amount),
+        source: f.source.trim(), note: f.note.trim() || undefined,
+        confirmed: f.confirmed === true, active: f.active === true } });
+      if (r?.ok === false) { setError(r.detail || r.error); return; }
+      onCreado?.();
+    } catch (e) { setError(e.message); }
+    finally { setObrando(false); }
+  }
+
+  const lista = tipos.datos?.concept_kinds ?? [];
+
+  return (
+    <div style={{ marginTop: 12, paddingTop: 12,
+                  borderTop: "1px solid var(--line)", display: "grid", gap: 10 }}>
+      <Card tone="warn" compact>
+        <strong style={{ fontSize: 13 }}>Lo que cuesta equivocarse acá</strong>
+        <p style={{ margin: "5px 0 0", fontSize: 12.5, lineHeight: 1.55 }}>
+          Esta tarifa gobierna <strong>cada retención</strong> que use el
+          concepto. Una practicada por menos de lo que manda la ley la responde
+          GLV ante la DIAN, con sanción; una por más se le descontó de más a un
+          tercero y hay que devolvérsela.
+        </p>
+      </Card>
+
+      <div style={{ display: "grid", gap: 10,
+                    gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))" }}>
+        <Field label="Código *">
+          <input style={inputEstilo} value={f.code} disabled={obrando}
+                 onChange={set("code")} />
+        </Field>
+        <Field label="Nombre *">
+          <input style={inputEstilo} value={f.name} disabled={obrando}
+                 onChange={set("name")} />
+        </Field>
+        <Field label="Tipo *" hint="La lista la define el servidor.">
+          <select style={inputEstilo} value={f.tax_kind} disabled={obrando}
+                  onChange={set("tax_kind")}>
+            {lista.map(t => <option key={t} value={t}>{t}</option>)}
+          </select>
+        </Field>
+        <Field label="Tarifa %" hint="2,5 se escribe 2.5 — no 2.500.">
+          <input style={inputEstilo} value={f.rate_pct} disabled={obrando}
+                 onChange={set("rate_pct")} />
+        </Field>
+        <Field label="Base mínima en UVT"
+               hint="Por debajo no se retiene. Cero quiere decir «desde el primer peso».">
+          <input style={inputEstilo} value={f.min_base_uvt} disabled={obrando}
+                 onChange={set("min_base_uvt")} />
+        </Field>
+        <Field label="Base mínima en pesos" hint="Si la norma la fija en pesos y no en UVT.">
+          <input style={inputEstilo} value={f.min_base_amount} disabled={obrando}
+                 onChange={set("min_base_amount")} />
+        </Field>
+      </div>
+
+      <Field label="De dónde sale la tarifa *"
+             hint="Norma, resolución o tabla. Una cifra sin fuente no se puede defender ante la DIAN.">
+        <input style={inputEstilo} value={f.source} disabled={obrando}
+               onChange={set("source")} />
+      </Field>
+      <Field label="Nota">
+        <input style={inputEstilo} value={f.note} disabled={obrando}
+               onChange={set("note")} />
+      </Field>
+
+      {/* LAS DOS CASILLAS VIENEN APAGADAS, a propósito. Confirmar es decir
+          «esto lo revisé» y queda a nombre de quien registra; activar es
+          ponerla a retener de verdad. Venir encendidas haría que confirmar sin
+          mirar fuera el camino de menor resistencia. */}
+      <label style={{ display: "flex", gap: 8, alignItems: "flex-start",
+                      fontSize: 12.5, cursor: "pointer" }}>
+        <input type="checkbox" checked={f.confirmed} disabled={obrando}
+               onChange={e => setF(v => ({ ...v, confirmed: e.target.checked }))}
+               style={{ marginTop: 2 }} />
+        <span>
+          La tarifa está <strong>confirmada</strong>.
+          <span style={{ display: "block", color: "var(--muted)", fontSize: 11.5 }}>
+            Queda a su nombre en la bitácora. Sin marcar, el concepto sale como
+            «SIN confirmar» en la tabla.
+          </span>
+        </span>
+      </label>
+      <label style={{ display: "flex", gap: 8, alignItems: "flex-start",
+                      fontSize: 12.5, cursor: "pointer" }}>
+        <input type="checkbox" checked={f.active} disabled={obrando}
+               onChange={e => setF(v => ({ ...v, active: e.target.checked }))}
+               style={{ marginTop: 2 }} />
+        <span>
+          <strong>Activar</strong> el concepto.
+          <span style={{ display: "block", color: "var(--muted)", fontSize: 11.5 }}>
+            Un concepto activo se usa para practicar retenciones de verdad.
+          </span>
+        </span>
+      </label>
+
+      {error && <Card tone="danger" compact>{error}</Card>}
+
+      <div style={{ display: "flex", gap: 8 }}>
+        <Btn variant="primary"
+             disabled={obrando || !f.code.trim() || !f.name.trim()
+                       || !f.source.trim()}
+             onClick={crear}>Registrar concepto</Btn>
+      </div>
+    </div>
   );
 }
 

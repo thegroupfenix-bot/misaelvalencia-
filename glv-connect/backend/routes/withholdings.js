@@ -51,6 +51,19 @@ router.get("/concepts", requirePermOrLevel(M, "VER", 40), guard((req, res) => {
 
 // Activar o corregir un concepto pide APROBAR y nivel alto: es fijar la tarifa
 // con la que se va a retener plata de un tercero.
+// GOS-317 · Los tipos de retención, para que la pantalla no los invente.
+//
+// La ruta de abajo rechaza un tipo fuera de la lista del servicio. Una copia
+// escrita en la pantalla se desfasaría el día que el servicio agregue uno, y el
+// formulario ofrecería algo que el servidor rechaza.
+//
+// Va ANTES de las rutas paramétricas, igual que `/missing`: hay una prueba que
+// barre los archivos de rutas para que una ruta literal no quede atrapada por
+// un `/:id` declarado más arriba. Ya pasó con `/contingencies`.
+router.get("/concept-kinds", requirePermOrLevel(M, "VER", 40), guard((req, res) => {
+  res.json({ ok: true, concept_kinds: rt.TIPOS });
+}));
+
 router.post("/concepts", requirePermOrLevel(M, "APROBAR", 70), guard((req, res) => {
   const a = conAlcance(req, res); if (!a) return;
   const b = req.body || {};
