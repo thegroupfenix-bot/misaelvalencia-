@@ -739,7 +739,57 @@ const GLOBAL_TABLES = {
   organizations:      "La tabla de inquilinos no se filtra por inquilino.",
   vet_authorities:    "Autoridades sanitarias: entidades externas.",
   operation_stage_catalog: "Catálogo de etapas de la cadena.",
+
+  // ─── GOS-380 · NUEVE QUE SON VOCABULARIO O NORMA, NO DATO DE EMPRESA ───────
+  //
+  // Estaban sin columna, sin registrar y sin declarar: invisibles para las tres
+  // detectoras. Que una tabla no aparezca en ninguna lista no significa que este
+  // bien; significa que nadie dijo nada de ella. Declararlas acá no las «abre»:
+  // dice POR QUE son las mismas para las tres empresas, que es lo que obliga esta
+  // estructura --el valor del objeto es el motivo, no un comentario--.
+  //
+  // Las tres del eje de permisos son el vocabulario con el que el propio sistema
+  // decide quien puede que: si cada empresa tuviera el suyo, conceder una funcion
+  // en una no significaria lo mismo que en otra.
+  role_permissions:   "Que permisos trae cada rol: vocabulario del sistema.",
+  function_permissions: "Que permisos trae cada funcion del eje aditivo.",
+  sod_risk_functions: "Que funciones son incompatibles entre si: la regla de segregacion.",
+
+  // Norma externa. Ninguna de estas tres la escribe GLV: las escribe la ley o la
+  // autoridad del pais de destino, y son iguales para quien exporte desde donde
+  // sea. Separarlas por empresa crearia la posibilidad de que una tenga la regla
+  // vieja --y la regla vieja de densidad de ganado o de certificado de destino es
+  // un embarque rechazado en el puerto de llegada--.
+  reg_density_rules:  "Densidad de carga de ganado vivo: norma, no politica de GLV.",
+  destination_cert_requirements: "Que exige cada destino: lo fija la autoridad de destino.",
+  dsc_jurisdiction_rules: "Reglas por jurisdiccion: norma externa.",
+  cj_uvt:             "Valor de la UVT por anio: lo fija la DIAN, no GLV.",
+
+  // Plantillas y requisitos: el mismo libreto para el grupo.
+  logistics_task_templates: "Plantillas de tareas logisticas: libreto comun.",
+  mg_requirements:    "Requisitos del sistema de gestion: los fija la norma certificada.",
 };
+
+// ─── GOS-380 · LAS DOS QUE MI PROPIA SEÑAL MARCO MAL ─────────────────────────
+//
+// `doc_id_sequences` y `glv_code_sequences` salieron como «candidatas a catalogo
+// compartido» en el barrido automatico --pocas filas, ninguna columna de dinero,
+// ninguna de persona: todas las señales de un catalogo-- y NO LO SON. Son
+// CONTADORES DE NUMERACION.
+//
+// Declararlas globales significaria que dos empresas comparten la misma serie de
+// consecutivos, que es exactamente lo contrario de la regla que este sistema ya
+// tiene: un despacho se numera `DSP-GLV-2026-00001`, con la empresa adentro,
+// justamente para que no la compartan. Cinco ciclos de esta sesion se fueron en
+// defender ese formato.
+//
+// Su alcance va por `entity_code` --GLV-CO, GLV-US, GLV-BR--, que lleva la
+// empresa adentro. Lo que les falta no es declaracion: es que DOS rutas eligen
+// la serie con el codigo escrito fijo (`routes/clients.js` y
+// `services/suppliers.js` usan 'GLV-CO' y 'GLV-CO-PRO'), asi que las series de
+// Miami y Brasil estan sembradas y ninguna ruta las consulta jamas. Queda
+// nombrado acá en vez de declarado mal, porque una declaracion equivocada aquí
+// apaga las tres detectoras sobre la numeracion.
 
 class TenantError extends Error {
   constructor(code, detail) {
