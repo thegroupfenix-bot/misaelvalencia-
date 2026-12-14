@@ -27,6 +27,44 @@ if (!fs.existsSync("/data")) {
     + "Without it the database lives inside the container and every redeploy wipes it.");
 }
 
+// ─── GOS-394 · QUE `/data` EXISTA NO SIGNIFICA QUE ESTE MONTADO ──────────────
+//
+// El defecto que cierra: la comprobación de arriba pregunta si `/data` EXISTE.
+// Un `mkdir /data` la deja contenta, y la base sigue siendo efímera. En un
+// servidor Linux eso es exactamente lo que pasa cuando alguien crea la carpeta
+// antes de montar el disco, o cuando el montaje falla en el arranque y el
+// sistema sigue adelante: la carpeta queda, vacía, y el aviso se calla.
+//
+// Es el mismo error que esta sesión viene corrigiendo en otras guardas: medir un
+// INDICIO (la carpeta está) en vez de la cosa (el disco persiste). Y aquí el
+// precio es el más caro de todos: perder la base entera en el primer despliegue
+// del servidor propio, sin un solo aviso previo.
+//
+// CÓMO SE MIDE, sin dependencias: un punto de montaje tiene un identificador de
+// dispositivo distinto al de su directorio padre. Es el mismo criterio que usa
+// `mountpoint`. Si `/data` y `/` comparten dispositivo, `/data` NO es un montaje
+// aparte: es una carpeta dentro del sistema de archivos raíz.
+//
+// POR QUÉ ES UN AVISO Y NO UN ERROR: hay servidores donde `/` ES el disco
+// persistente, y ahí tener los datos en la raíz es correcto. El sistema no puede
+// saberlo desde adentro. Así que dice lo que midió y lo que no puede saber, en
+// vez de bloquear un arranque legítimo o de callar un caso peligroso.
+if (fs.existsSync("/data")) {
+  try {
+    const dRaiz = fs.statSync("/").dev;
+    const dDatos = fs.statSync("/data").dev;
+    if (dRaiz === dDatos) {
+      console.warn("[DB] WARNING: /data exists but shares a filesystem with / — it is NOT a separate mount.");
+      console.warn("[DB] CHECK: if / is not a persistent disk, the database is EPHEMERAL despite /data existing. "
+        + "Verify with `mountpoint /data` or `findmnt /data` on the host.");
+    }
+  } catch (e) {
+    // No poder medirlo no se traga: un arranque que no pudo comprobar la
+    // persistencia tiene que decirlo, porque el silencio se lee como «está bien».
+    console.warn(`[DB] WARNING: could not verify whether /data is a mount point (${e.message}).`);
+  }
+}
+
 const db = new Database(DB_PATH);
 
 db.pragma("journal_mode = WAL");
