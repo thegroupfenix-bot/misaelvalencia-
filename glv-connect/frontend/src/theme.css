@@ -13,6 +13,36 @@
 
   --accent:       #1B2A4A;
   --accent-soft:  #eef2f9;
+  /* GOS-384 · Lo que va ENCIMA del acento. Sin este token, los botones de accion
+     escribian `color: "#fff"` a mano junto al fondo de marca, y eso funciona en
+     claro --blanco sobre azul marino-- pero en oscuro el acento se vuelve azul
+     CLARO y el blanco encima queda en ~3:1, por debajo de lo legible. El par
+     fondo/texto tiene que voltear junto o no voltea ninguno. */
+  --accent-fg:    #ffffff;
+
+  /* ─── GOS-384 · LA SEGUNDA FAMILIA DE TOKENS, QUE NO TENIA MODO OSCURO ─────
+     Encontrado midiendo el pixel en navegador, no leyendo el codigo: en oscuro
+     los botones «Nueva Operacion», «Nueva SCO», «Nueva FCO» y «Nuevo SPA»
+     salian con FONDO CASI BLANCO Y TEXTO BLANCO --1,05:1, invisible--.
+
+     El mecanismo: hay dos familias de tokens. Esta --`--color-*`-- se definia
+     SOLO en `index.html`, sin un bloque oscuro, ni media query ni data-theme.
+     Se usa 896 veces en 14 componentes. Asi que el FONDO salia de la familia que
+     no voltea y el TEXTO de la que si: cada mitad hacia lo suyo bien y el
+     resultado era un boton que no se puede leer.
+
+     La arregla aca y no en `index.html` a proposito: aca estan los tres bloques
+     --claro, media query y data-theme-- y definirla sobre los tokens que ya
+     voltean hace que las dos familias digan LO MISMO por construccion, en vez de
+     quedar dos listas que alguien tiene que acordarse de sincronizar. Esa es la
+     causa de que hoy esten desfasadas. */
+  --color-background-primary:   var(--surface);
+  --color-background-secondary: var(--surface-alt);
+  --color-background-tertiary:  var(--bg);
+  --color-text-primary:         var(--fg);
+  --color-text-secondary:       var(--muted);
+  --color-border-secondary:     var(--line);
+  --color-border-tertiary:      var(--line-soft);
 
   --chip-bg:      #f1f4f8;
   --chip-fg:      #475569;
@@ -40,6 +70,7 @@
 
     --accent:       #5b8def;
     --accent-soft:  #1a2436;
+    --accent-fg:    #0b1220;
 
     --chip-bg:      #1f2733;
     --chip-fg:      #a9b8cc;
@@ -67,6 +98,7 @@
 
   --accent:       #5b8def;
   --accent-soft:  #1a2436;
+  --accent-fg:    #0b1220;
 
   --chip-bg:      #1f2733;
   --chip-fg:      #a9b8cc;

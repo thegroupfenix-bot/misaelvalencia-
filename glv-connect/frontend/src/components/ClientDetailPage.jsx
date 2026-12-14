@@ -125,7 +125,7 @@ function TabEmpresa({ client, onSave, showNotif }) {
         <div style={{ marginTop: 12 }}><label style={{ fontSize: 11, color: "var(--color-text-secondary)", fontWeight: 500 }}>Dirección</label><input style={inp} value={form.address} onChange={e => set("address", e.target.value)} /></div>
       </Grid2>
       <div style={{ marginTop: 20 }}>
-        <button onClick={save} disabled={saving} style={{ padding: "8px 20px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, cursor: "pointer" }}>
+        <button onClick={save} disabled={saving} style={{ padding: "8px 20px", background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 8, fontSize: 13, cursor: "pointer" }}>
           {saving ? "Guardando…" : "Guardar cambios"}
         </button>
       </div>
@@ -166,7 +166,7 @@ function TabComercial({ client, onSave, showNotif }) {
         </div>
       </Grid2>
       <div style={{ marginTop: 20 }}>
-        <button onClick={save} disabled={saving} style={{ padding: "8px 20px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, cursor: "pointer" }}>
+        <button onClick={save} disabled={saving} style={{ padding: "8px 20px", background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 8, fontSize: 13, cursor: "pointer" }}>
           {saving ? "Guardando…" : "Guardar cambios"}
         </button>
       </div>
@@ -253,7 +253,7 @@ function TabDocumentos({ clientId, showNotif }) {
         </select>
         <input ref={fileRef} type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xls,.xlsx" style={{ fontSize: 12 }} />
         <input value={notes} onChange={e => setNotes(e.target.value)} placeholder="Notas (opcional)" style={{ ...selSt, width: 180 }} />
-        <button onClick={upload} disabled={uploading} style={{ padding: "7px 16px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 7, fontSize: 12, cursor: "pointer" }}>
+        <button onClick={upload} disabled={uploading} style={{ padding: "7px 16px", background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 7, fontSize: 12, cursor: "pointer" }}>
           {uploading ? "Subiendo…" : "Subir"}
         </button>
       </div>

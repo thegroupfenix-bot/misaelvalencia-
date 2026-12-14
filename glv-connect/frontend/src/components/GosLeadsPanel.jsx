@@ -432,7 +432,7 @@ export function GosLeadsPanel({ user, showNotif }) {
                   </td>
                   <td style={{ padding: "10px 12px" }}>
                     <button onClick={() => openLead(lead)}
-                      style={{ padding: "5px 12px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 6, fontSize: 12, cursor: "pointer", fontWeight: 500 }}>
+                      style={{ padding: "5px 12px", background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 6, fontSize: 12, cursor: "pointer", fontWeight: 500 }}>
                       Revisar
                     </button>
                   </td>
@@ -716,7 +716,7 @@ function KycModal({ lead, detail, loading, agents, editMode, saving, statusChang
                           style={{ width: "100%", padding: "10px 12px", border: "0.5px solid var(--color-border-secondary)", borderRadius: 8, fontSize: 13, resize: "vertical", boxSizing: "border-box", background: "var(--color-background-primary)", color: "var(--color-text-primary)" }} />
                         <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
                           <button onClick={() => onSaveNotes(notes)} disabled={saving}
-                            style={{ padding: "7px 16px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 7, fontSize: 13, cursor: "pointer", fontWeight: 500 }}>
+                            style={{ padding: "7px 16px", background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 7, fontSize: 13, cursor: "pointer", fontWeight: 500 }}>
                             {saving ? "Guardando..." : "Guardar Notas"}
                           </button>
                           <button onClick={onToggleEdit}

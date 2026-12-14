@@ -79,7 +79,7 @@ export default class PdfRenderBoundary extends Component {
           onClick={this.handleReset}
           style={{
             padding: "8px 20px", borderRadius: 8,
-            background: "#1B2A4A", color: "#fff",
+            background: "var(--accent)", color: "var(--accent-fg)",
             border: "none", fontSize: 12, fontWeight: 600, cursor: "pointer",
           }}>
           Retry PDF

@@ -7,7 +7,7 @@ import { apiFetch as api } from "../api.js";
 
 const card = { background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 12, padding: "1.25rem" };
 const input = { width: "100%", padding: "9px 10px", border: "0.5px solid var(--color-border-secondary)", borderRadius: 8, boxSizing: "border-box", background: "var(--color-background-primary)", color: "var(--color-text-primary)" };
-const button = { background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, padding: "9px 13px", cursor: "pointer", fontWeight: 600 };
+const button = { background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 8, padding: "9px 13px", cursor: "pointer", fontWeight: 600 };
 
 function Field({ label, children }) {
   return <label style={{ display: "block", fontSize: 12, color: "var(--color-text-secondary)", marginBottom: 10 }}>{label}<div style={{ marginTop: 5 }}>{children}</div></label>;

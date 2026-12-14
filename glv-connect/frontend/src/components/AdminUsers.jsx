@@ -279,7 +279,7 @@ export function AdminUsers({ showNotif }) {
           </p>
         </div>
         <button data-abrir-crear onClick={() => setShowCreate(true)}
-          style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 18px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 14, fontWeight: 500, cursor: "pointer" }}>
+          style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 18px", background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 8, fontSize: 14, fontWeight: 500, cursor: "pointer" }}>
           <i className="ti ti-user-plus" style={{ fontSize: 16 }} />Crear Usuario
         </button>
       </div>

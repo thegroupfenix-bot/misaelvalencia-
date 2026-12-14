@@ -528,7 +528,7 @@ function AdminProductModal({ categories, product, onSave, onClose }) {
         </div>
         <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 20 }}>
           <button onClick={onClose} style={{ padding: "9px 20px", border: "1px solid #d1d5db", borderRadius: 8, background: "none", cursor: "pointer", fontSize: 13 }}>Cancelar</button>
-          <button onClick={handleSave} disabled={saving} style={{ padding: "9px 24px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, cursor: "pointer", fontSize: 13, fontWeight: 600 }}>
+          <button onClick={handleSave} disabled={saving} style={{ padding: "9px 24px", background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 8, cursor: "pointer", fontSize: 13, fontWeight: 600 }}>
             {saving ? "Guardando..." : "Guardar"}
           </button>
         </div>

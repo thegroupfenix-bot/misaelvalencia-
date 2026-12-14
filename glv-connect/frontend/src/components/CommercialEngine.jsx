@@ -144,7 +144,7 @@ function ProgramOptionsPanel({ programs: rawPrograms, onProgramsChange }) {
     panel: { ...s.section, borderLeft: "3px solid #1B2A4A" },
     header: { display: "flex", alignItems: "center", justifyContent: "space-between", cursor: "pointer", userSelect: "none" },
     headerTitle: { fontSize: 13, fontWeight: 600, color: "var(--color-text-primary)", margin: 0, display: "flex", alignItems: "center", gap: 8 },
-    badge: { fontSize: 10, fontWeight: 700, background: "#1B2A4A", color: "#fff", borderRadius: 10, padding: "2px 8px" },
+    badge: { fontSize: 10, fontWeight: 700, background: "var(--accent)", color: "var(--accent-fg)", borderRadius: 10, padding: "2px 8px" },
     chevron: { fontSize: 14, color: "var(--color-text-secondary)", transition: "transform 0.2s", transform: expanded ? "rotate(180deg)" : "rotate(0deg)" },
     templateGrid: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 8, marginBottom: 16, marginTop: 12 },
     templateBtn: (active) => ({ padding: "10px 12px", borderRadius: 8, border: "1px solid var(--color-border-secondary)", background: active ? "#f0f4ff" : "var(--color-background-primary)", cursor: "pointer", textAlign: "left" }),
@@ -440,7 +440,7 @@ function LivestockBreedSelector({ origin, specs, setSpecs }) {
           </p>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
             {selectedBreeds.map(b => (
-              <span key={b.breedId} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "3px 10px", borderRadius: 16, background: "#1B2A4A", color: "#fff", fontSize: 12 }}>
+              <span key={b.breedId} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "3px 10px", borderRadius: 16, background: "var(--accent)", color: "var(--accent-fg)", fontSize: 12 }}>
                 {b.name}{b.custom && " *"}
                 <button type="button" onClick={() => setBreeds(selectedBreeds.filter(x => x.breedId !== b.breedId))}
                   style={{ border: "none", background: "none", color: "rgba(255,255,255,0.7)", cursor: "pointer", fontSize: 13, padding: 0, lineHeight: 1 }}>✕</button>
@@ -458,7 +458,7 @@ function LivestockBreedSelector({ origin, specs, setSpecs }) {
         <div style={{ display: "flex", gap: 8 }}>
           <input value={customBreed} onChange={e => setCustomBreed(e.target.value)} placeholder="Nombre de la raza personalizada"
             onKeyDown={e => e.key === "Enter" && addCustomBreed()} style={{ ...s.input, flex: 1 }} />
-          <button type="button" onClick={addCustomBreed} style={{ padding: "8px 14px", borderRadius: 7, border: "none", background: "#1B2A4A", color: "#fff", cursor: "pointer", fontSize: 12 }}>Agregar</button>
+          <button type="button" onClick={addCustomBreed} style={{ padding: "8px 14px", borderRadius: 7, border: "none", background: "var(--accent)", color: "var(--accent-fg)", cursor: "pointer", fontSize: 12 }}>Agregar</button>
           <button type="button" onClick={() => setShowCustom(false)} style={{ padding: "8px 10px", borderRadius: 7, border: "1px solid #d1d5db", background: "none", cursor: "pointer", fontSize: 12 }}>✕</button>
         </div>
       ) : (

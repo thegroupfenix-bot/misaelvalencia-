@@ -68,7 +68,7 @@ export function TasksView({ user, showNotif }) {
           </p>
         </div>
         <button onClick={() => setShowCreate(true)}
-          style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 18px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 14, fontWeight: 500, cursor: "pointer" }}>
+          style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 18px", background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 8, fontSize: 14, fontWeight: 500, cursor: "pointer" }}>
           <i className="ti ti-plus" style={{ fontSize: 16 }} />Nueva Tarea
         </button>
       </div>
@@ -97,7 +97,7 @@ export function TasksView({ user, showNotif }) {
           <i className="ti ti-checklist" style={{ fontSize: 48, display: "block", marginBottom: 12, opacity: 0.4 }} />
           <p>No hay tareas registradas.</p>
           <button onClick={() => setShowCreate(true)}
-            style={{ marginTop: 12, padding: "9px 20px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 14, cursor: "pointer" }}>
+            style={{ marginTop: 12, padding: "9px 20px", background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 8, fontSize: 14, cursor: "pointer" }}>
             Crear primera tarea
           </button>
         </div>

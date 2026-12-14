@@ -18,7 +18,7 @@ const th = { ...td, fontWeight: 600, color: "#64748b", textAlign: "left" };
 const sel = { padding: "4px 6px", fontSize: 13, border: "1px solid #cbd5e1",
               borderRadius: 6, maxWidth: 260 };
 const btn = { padding: "4px 10px", fontSize: 12, borderRadius: 6, cursor: "pointer",
-              border: "1px solid #1B2A4A", background: "#1B2A4A", color: "#fff" };
+              border: "1px solid #1B2A4A", background: "var(--accent)", color: "var(--accent-fg)" };
 
 export function AsignacionDeCargos({ showNotif }) {
   const [d, setD] = useState(null);

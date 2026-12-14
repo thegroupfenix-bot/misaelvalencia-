@@ -211,7 +211,7 @@ function CommercialCentro({ user, onNavigate }) {
               </button>
             )}
             {canApprove && (
-              <button onClick={() => onNavigate("matrix")} style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 18px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+              <button onClick={() => onNavigate("matrix")} style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 18px", background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
                 <i className="ti ti-table" /> Ver matriz de precios
               </button>
             )}
@@ -737,7 +737,7 @@ function CommercialQuoteDetail({ quoteId, user, onNavigate, showNotif }) {
           <div style={{ display: "flex", gap: 8, marginTop: "1rem" }}>
             <input value={docIdInput} onChange={e => setDocIdInput(e.target.value)} placeholder="ID del documento (ej. SCO-2026-001)"
               style={{ flex: 1, padding: "8px 12px", border: "1px solid var(--color-border-tertiary)", borderRadius: 8, fontSize: 13, background: "var(--color-background-primary)", color: "var(--color-text-primary)" }} />
-            <button onClick={doLinkDoc} disabled={actionLoading || !docIdInput.trim()} style={{ padding: "8px 16px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+            <button onClick={doLinkDoc} disabled={actionLoading || !docIdInput.trim()} style={{ padding: "8px 16px", background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
               Vincular
             </button>
           </div>
@@ -843,7 +843,7 @@ function CommercialMatrix({ user, showNotif }) {
         <div>
           {canEdit && (
             <div style={{ marginBottom: "1rem" }}>
-              <button onClick={() => setShowNewMatrix(v => !v)} style={{ display: "flex", alignItems: "center", gap: 6, padding: "9px 16px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+              <button onClick={() => setShowNewMatrix(v => !v)} style={{ display: "flex", alignItems: "center", gap: 6, padding: "9px 16px", background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
                 <i className={`ti ${showNewMatrix ? "ti-x" : "ti-plus"}`} /> {showNewMatrix ? "Cancelar" : "Nueva matriz"}
               </button>
             </div>
@@ -900,7 +900,7 @@ function CommercialMatrix({ user, showNotif }) {
         <div>
           {canEdit && (
             <div style={{ marginBottom: "1rem" }}>
-              <button onClick={() => setShowNewRule(v => !v)} style={{ display: "flex", alignItems: "center", gap: 6, padding: "9px 16px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+              <button onClick={() => setShowNewRule(v => !v)} style={{ display: "flex", alignItems: "center", gap: 6, padding: "9px 16px", background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
                 <i className={`ti ${showNewRule ? "ti-x" : "ti-plus"}`} /> {showNewRule ? "Cancelar" : "Nueva regla"}
               </button>
             </div>
