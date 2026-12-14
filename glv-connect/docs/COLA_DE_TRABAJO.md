@@ -1693,6 +1693,23 @@ habría marcado como vencido un reporte hecho el lunes, que estaba en plazo.
 
 ## 6 · Faltantes: quién responde, y la tolerancia CERO en unidades
 
+> **CERRADO (verificado en el código el 2026-12-14).** Esta sección describía
+> las dos reglas como pendientes y las dos están implementadas desde GOS-59. Se
+> anota porque un defecto cerrado que un documento sigue dando por abierto
+> cuesta el tiempo de ir a mirar, y la próxima vez puede costar que alguien lo
+> «arregle» de nuevo encima. Es la tercera vez que este repositorio lo paga.
+>
+> - **Regla B, tolerancia cero en carga contada:** `services/controlTower.js`,
+>   con el caso del dueño citado al lado. Si quien registra la novedad teclea el
+>   porcentaje del contrato, el sistema **no lo aplica y lo dice**: «una unidad
+>   no se evapora». Con 680 sacos y un 1 % pactado, la versión anterior
+>   declaraba no reclamable un faltante de seis sacos, en cada despacho.
+> - **Regla A, quién responde según dónde se detectó:** el responsable se deduce
+>   del lugar y viaja como `responsable_sugerido`. Y **no sobrescribe lo que
+>   escribió una persona** —`services/entityCreate.js`—, que es lo correcto: el
+>   sistema sugiere, no decide por encima de quien estuvo ahí.
+
+
 > «Si es en bodega cliente, si es transporte transportadora, para reclamos e
 > informes. Recuerda que hay despachos que son 680 sacos y deben llegar 680, si
 > no llegan este faltante responde la transportadora.»
