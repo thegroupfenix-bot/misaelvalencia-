@@ -133,6 +133,50 @@ for (const [vpName, viewport] of [['escritorio', { width: 1280, height: 800 }], 
     await page.waitForTimeout(100);
     assert.equal(posts.length, 1, label + ': sigue un solo envío');
     await ctx.close(); results.push(label); console.log('PASS', label);
+
+    // ─── GOS-390 · DESPLAZAR LA TABLA Y DESPUES CONFIRMAR ───────────────────
+    //
+    // El caso que produjo el defecto de GOS-388 y que esta prueba NO cubria: lo
+    // que fallaba no era abrir la confirmacion, era abrirla CON LA TABLA
+    // DESPLAZADA. Mientras el que se desplazaba era el contenido entero, ese
+    // desplazamiento arrastraba la confirmacion fuera de la pantalla --medido
+    // entonces: left=-24 sobre 390px--. Ahora la tabla se desplaza DENTRO de su
+    // contenedor, asi que la confirmacion no se debe mover ni un pixel.
+    //
+    // La auditoria lo pidio dos veces y tenia razon: esta prueba pasaba porque
+    // NADA desplazaba la tabla, no porque estuviera demostrado que desplazarla
+    // no arrastre nada. Una prueba que pasa porque el caso no ocurre no mide el
+    // caso. Va en el caso de LISTADO y no en el de detalle, porque la tabla
+    // ancha esta en la cola de aprobaciones.
+    {
+      const { page: p2, ctx: c2, posts: posts2 } = await open(viewport);
+      const etiqueta = `${vpName} · tabla desplazada · ${kind}`;
+      await goApprovals(p2);
+
+      const movida = await p2.evaluate(() => {
+        const env = document.querySelector('.gos-tabla-ancha');
+        if (!env) return { aplica: false, motivo: 'sin contenedor de tabla' };
+        if (env.scrollWidth <= env.clientWidth + 1) return { aplica: false, motivo: 'la tabla cabe' };
+        env.scrollLeft = env.scrollWidth;
+        return { aplica: true, sl: env.scrollLeft, sw: env.scrollWidth };
+      });
+
+      if (movida.aplica) {
+        // Contrapeso: se exige que la tabla se haya desplazado DE VERDAD. Sin
+        // esto, un contenedor que no desplaza nada haria pasar la prueba sin
+        // medir nada, que es el verde vacio que ya costo dos pruebas hoy.
+        assert.ok(movida.sl > 0,
+          `${etiqueta}: la tabla no se desplazo, asi que el caso no se probo`);
+        await p2.getByRole('button', { name: kind === 'approve' ? /^\s*Aprobar/ : /^\s*Rechazar/ }).first().click();
+        await p2.waitForSelector(sel);
+        await assertInFlow(p2, `confirm-list-${kind}`, etiqueta);
+        assert.equal(posts2.length, 0, `${etiqueta}: abrir no envia nada`);
+        console.log('PASS', etiqueta, `(tabla en ${movida.sl}px de ${movida.sw})`);
+      } else {
+        console.log('PASS', etiqueta, `(no aplica: ${movida.motivo})`);
+      }
+      await c2.close();
+    }
   }
   // ── Detalle ────────────────────────────────────────────────────────────────
   for (const kind of ['approve', 'reject']) {
