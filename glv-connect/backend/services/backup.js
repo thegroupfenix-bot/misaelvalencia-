@@ -10,6 +10,7 @@ const gzip = promisify(zlib.gzip);
 const gunzip = promisify(zlib.gunzip);
 
 const os = require("os");
+const fecha = require("../utils/fechaLocal");
 const r2 = require("../storage/r2");
 // GOS-143 · La base viva, para pedirle su propia instantánea.
 const db = require("../db/database");
@@ -354,14 +355,50 @@ async function getBackupStats() {
 /**
  * scheduleDailyBackup() — recursive setTimeout targeting 02:00 local time each day.
  */
+// ─── GOS-395 · EL RESPALDO «DE LAS 2 DE LA MANANA» CORRIA A LAS 9 DE LA NOCHE ─
+//
+// El defecto que cierra, medido y no supuesto: `setHours(2,0,0,0)` fija las dos
+// de la manana DEL RELOJ DEL PROCESO, y en el servidor ese reloj es UTC. Las
+// 02:00 UTC son las 21:00 del dia ANTERIOR en Bogota. Comprobado:
+//
+//   las 02:00 del proceso, en hora de Bogota -> 9:00:00 p. m. del dia anterior
+//
+// O sea que el respaldo diario se tomaba al final de la jornada, con gente
+// todavia escribiendo, en vez de a las dos de la manana cuando no hay nadie. No
+// es perdida de datos --la copia se verifica-- pero si deja la ventana sin
+// proteger mas larga, y hace que el documento de puesta en marcha diga una hora
+// que no es.
+//
+// Es el mismo defecto del reloj que este repositorio ya corrigio en ONCE sitios
+// de numeracion, vivo en el unico proceso que protege lo irrecuperable.
+//
+// `proximasDosDeLaManana` recibe el instante a proposito, para poder probar el
+// limite --que es justo donde fallan estas cosas-- en vez de depender de la hora
+// a la que corra la suite. Es la misma leccion de GOS-381 con el anio de la serie.
+function proximasDosDeLaManana(ahora = new Date(), zona = fecha.zonaDeOperacion()) {
+  // La hora local en la zona de operacion, leida del propio formateador en vez
+  // de calculada con un desfase fijo: Colombia no cambia de hora, pero Brasil y
+  // Miami si, y un desfase escrito a mano se equivoca dos veces al anio.
+  const partes = new Intl.DateTimeFormat("en-CA", {
+    timeZone: zona, hour12: false,
+    hour: "2-digit", minute: "2-digit", second: "2-digit",
+  }).formatToParts(ahora).reduce((a, p) => (a[p.type] = p.value, a), {});
+
+  const h = Number(partes.hour) % 24;
+  const m = Number(partes.minute);
+  const sg = Number(partes.second);
+
+  // Segundos que faltan para las 02:00 locales. Si ya pasaron, van al dia
+  // siguiente.
+  const ahoraSeg = h * 3600 + m * 60 + sg;
+  const destinoSeg = 2 * 3600;
+  let faltan = destinoSeg - ahoraSeg;
+  if (faltan <= 0) faltan += 24 * 3600;
+  return faltan * 1000;
+}
+
 function scheduleDailyBackup() {
-  function msUntilNext2am() {
-    const now = new Date();
-    const next = new Date(now);
-    next.setHours(2, 0, 0, 0);
-    if (next <= now) next.setDate(next.getDate() + 1);
-    return next.getTime() - now.getTime();
-  }
+  const msUntilNext2am = () => proximasDosDeLaManana();
 
   function scheduleNext() {
     const delay = msUntilNext2am();
@@ -392,6 +429,7 @@ function scheduleDailyBackup() {
 }
 
 module.exports = {
+  proximasDosDeLaManana,
   runBackup, listBackups, pruneOldBackups, getBackupStats, scheduleDailyBackup,
   ensayarRestauracion, ultimoIntentoRegistrado,
   get lastBackupResult() { return lastBackupResult; },
