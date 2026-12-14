@@ -1771,6 +1771,66 @@ function seedUsers() {
 }
 
 seedUsers();
+
+// ─── GOS-419 · EL AVISO DE LAS SIETE CUENTAS, EN CADA ARRANQUE ───────────────
+//
+// EL DEFECTO, y es de los avisos, no del código: el aviso de GOS-259 sonaba
+// DENTRO de `seedUsers()`, o sea una sola vez, en el primer arranque de una base
+// vacía. Si nadie estaba mirando el registro en ese minuto —y en una instalación
+// nueva nadie lo está— la advertencia se perdía para siempre, y las cuentas
+// seguían ahí: activas, con rol, y sin que nadie pueda entrar a ellas.
+//
+// Un aviso que suena una sola vez, en el momento en que nadie mira, es casi lo
+// mismo que no tenerlo. Ahora se comprueba en CADA arranque.
+//
+// POR QUÉ SE PREGUNTA POR NOMBRE Y NO POR UNA CONDICIÓN GENERAL
+//
+// «Cuenta activa que nunca entró y nunca cambió su contraseña» describe también
+// a un usuario recién creado que todavía no ha entrado, que es lo NORMAL. Un
+// aviso que suena en operación normal se ignora en una semana, y entonces no
+// avisa de nada. Los siete nombres ya están escritos arriba, así que se
+// pregunta por ellos: sin almacenamiento nuevo y sin falsos positivos.
+//
+// SE CALLA SOLO. En cuanto a una cuenta le restablecen la contraseña
+// —`password_changed`— o alguien entra con ella —`last_login`—, deja de contar.
+// Cuando no queda ninguna, no imprime nada.
+//
+// LO QUE SIGUE SIN HACER, y es decisión del dueño: NO las desactiva ni las
+// borra. `juridico` y `contabilidad` son cuentas de ÁREA que la empresa
+// probablemente quiere, y los cinco agentes son los usuarios de hoy.
+// Desactivarlas por mi cuenta sería decidir quién trabaja mañana.
+function avisarCuentasSinDueno() {
+  const NOMBRES = ["agent.rodriguez", "agent.silva", "agent.park", "agent.osei",
+                   "agent.lima", "juridico", "contabilidad"];
+  try {
+    const marcas = NOMBRES.map(() => "?").join(",");
+    const pendientes = db.prepare(
+      `SELECT username, role FROM users
+        WHERE username IN (${marcas})
+          AND active = 1
+          AND COALESCE(password_changed, 0) = 0
+          AND last_login IS NULL
+        ORDER BY username`).all(...NOMBRES);
+    if (pendientes.length === 0) return;
+    console.warn(`[DB] GOS-259 · ATENCIÓN: ${pendientes.length} cuenta(s) ACTIVAS ` +
+      `con la contraseña de siembra, que NO se imprime y nadie puede recuperar: ` +
+      pendientes.map(u => `${u.username} (${u.role})`).join(", ") + ".");
+    console.warn(`[DB] GOS-259 · ACCIÓN: un administrador tiene que restablecerle la ` +
+      `contraseña a cada una, o desactivar las que no se vayan a usar. Hasta entonces ` +
+      `existen, aparecen en las listas y nadie puede entrar a ellas. Este aviso ` +
+      `desaparece solo cuando ya no quede ninguna.`);
+  } catch (err) {
+    // Si la consulta falla —una columna que no se agregó, por ejemplo— se dice.
+    // Un aviso que se cae en silencio deja de avisar sin que nadie lo note, que
+    // es el mismo defecto que este cambio vino a cerrar.
+    console.warn(`[DB] GOS-259 · no se pudo comprobar el estado de las cuentas ` +
+      `sembradas: ${err.message}`);
+  }
+}
+// La LLAMADA no va aqui: `last_login` se agrega mas abajo --linea ~3079-- y en
+// este punto la consulta falla con «no such column». Lo dijo el manejador de
+// error en el primer intento, que para eso esta: un aviso que se cae en
+// silencio deja de avisar sin que nadie lo note.
 seedPriceCenter();
 seedGos06Catalogs();
 
@@ -3019,6 +3079,11 @@ db.exec(`
 safeAlter("ALTER TABLE users ADD COLUMN position_id INTEGER REFERENCES positions(id)");
 safeAlter("ALTER TABLE users ADD COLUMN phone TEXT");
 safeAlter("ALTER TABLE users ADD COLUMN last_login TEXT");
+
+// GOS-419 · Aqui, y no junto a la siembra: las dos columnas que la comprobacion
+// necesita --`password_changed` y `last_login`-- se agregan por `safeAlter`, y
+// la segunda es esta misma linea de arriba.
+avisarCuentasSinDueno();
 
 // Registro de módulos — min_level replica el acceso actual del sidebar.
 {
