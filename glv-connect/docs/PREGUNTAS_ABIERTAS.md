@@ -385,6 +385,64 @@ hoy falta para que la nómina salga del piso.
 **ningún botón de acción**. ¿Un lead se convierte en cliente desde ahí, o solo se
 consulta y el alta se hace en Clientes? Hoy se consulta y nada más.
 
+**P55. La que destraba más trabajo de toda la lista: ¿las contrapartes son catálogo del grupo, o de cada empresa?**
+
+Hablo de **transportadores, conductores, armadores, corredores, agentes y
+buques** — las tablas `logistics_providers`, `port_carriers`, `port_drivers`,
+`charter_parties` y `vessels`.
+
+Hoy **no tienen alcance de empresa**: cualquiera de las tres ve los de las otras.
+Guardan nombre, correo, teléfono y NIT de terceros.
+
+Las dos salidas tienen costo y por eso no la decido yo:
+
+- **Catálogo del grupo:** un armador se carga una vez y las tres lo usan. Pero
+  cada empresa ve con quién negocian las otras, y eso incluye a sus
+  transportadores propios.
+- **De cada empresa:** nadie ve lo ajeno, pero el mismo transportador hay que
+  cargarlo tres veces, y mañana sus datos difieren entre las tres fichas.
+
+*Mi recomendación, y es solo eso:* **compartido**, porque un transportador es un
+proveedor del mercado y no un secreto — pero **las tarifas que cada empresa le
+paga sí separadas**. Esa combinación es la que usa el resto del sistema: el
+catálogo de productos es compartido y la matriz de precios no.
+
+Esta sola respuesta destraba **nueve tablas** del frente de aislamiento.
+
+---
+
+**P56. ¿Con qué empresa se numera lo que entra por un formulario público?**
+
+`registration_codes`, `cotizacion_leads`, `kyc_submissions` y
+`supplier_applications` guardan correo, teléfono e IP de quien llena un
+formulario **sin sesión**. No hay dato del cual derivar la empresa.
+
+Hoy **todo se numera como colombiano**: hay dos líneas con `GLV-CO` escrito fijo,
+y las series de Miami y Brasil están sembradas sin que ninguna ruta las consulte.
+
+Tres salidas: **todo entra por Colombia** y después se reparte; **el formulario
+pregunta** a qué empresa se dirige; o **cada empresa tiene su propia dirección de
+entrada**.
+
+*Mi propuesta, si hoy el grupo recibe todo por Colombia:* dejarlo como está y
+**decirlo en el código**, que es distinto a que esté así por descuido.
+
+---
+
+**P57. ¿Los tres formatos de código de cliente se unifican?**
+
+Conviven tres: `GLV-CO-CLI-2026-00001` en el alta interna, `GLV-CL-2026-000001`
+en la pública, y las series de Miami y Brasil sin usar. Dos clientes del mismo
+año tienen códigos que no se parecen según por dónde entraron.
+
+Unificarlos **cambia cómo se ven los códigos de los clientes que ya existen**, y
+esos códigos ya salieron en facturas y contratos. Por eso no lo hago solo.
+
+*Mi propuesta:* dejar quietos los ya emitidos y unificar **de aquí en adelante**,
+que no rompe ningún papel que ya salió.
+
+---
+
 ## AVISO URGENTE, NO PREGUNTA · El respaldo estaba roto y el volumen sigue sin montar
 
 **2026-12-09, GOS-143.** Encontré y cerré un defecto en el **respaldo** que
