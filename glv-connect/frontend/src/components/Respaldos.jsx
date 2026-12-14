@@ -51,6 +51,16 @@ export function Respaldos() {
   // servidor se reinició» se veía igual que «nunca corrió».
   const ultimo = s.ultimo_intento || s.last_backup || null;
 
+  // GOS-396 · «El ultimo intento salio bien» no es «estas protegido». Si el
+  // ultimo respaldo correcto fue hace cuarenta dias, el sello de ese intento
+  // sigue siendo verde y la fecha esta al lado en crudo: quien mire de pasada lee
+  // que todo esta bien. El dato que falta no es la fecha, es CUANTO HACE.
+  //
+  // Lo calcula el servidor --es un hecho del sistema, no una decoracion-- y esta
+  // pantalla solo lo muestra. Asi se puede medir con una prueba de servidor y
+  // cualquier otro aviso que lo necesite lo tiene.
+  const edad = s.antiguedad || null;
+
   return (
     <PanelShell
       titulo="Respaldos de la base de datos"
@@ -108,6 +118,25 @@ export function Respaldos() {
             subió sin verificarse no es lo mismo que uno que abrió. */}
         {ultimo && (
           <div style={{ marginTop: 10, fontSize: 13 }}>
+            {edad && (
+              <div data-antiguedad-respaldo style={{ marginBottom: 8 }}>
+                <Chip tone={edad.al_dia ? "ok" : "danger"}>
+                  {edad.al_dia ? "respaldo al día" : "SIN RESPALDO AL DÍA"}
+                </Chip>{" "}
+                {edad.horas != null && (
+                  <span style={{ color: "var(--color-text-secondary)", fontSize: 13 }}>
+                    última copia correcta hace {edad.horas < 48
+                      ? `${Math.round(edad.horas)} hora(s)`
+                      : `${Math.floor(edad.horas / 24)} día(s)`}
+                  </span>
+                )}
+                {edad.aviso && (
+                  <div role="alert" style={{ marginTop: 6, fontSize: 13, color: "#991b1b" }}>
+                    {edad.aviso}
+                  </div>
+                )}
+              </div>
+            )}
             Último intento: <Chip tone={ultimo.ok ? "ok" : "danger"}>
               {ultimo.ok ? "subido" : "falló"}
             </Chip>{" "}

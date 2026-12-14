@@ -312,6 +312,74 @@ async function pruneOldBackups(keepLast = 30) {
  */
 // El último intento que quedó ESCRITO, con su veredicto. Se lee de la bitácora
 // porque es lo único que sobrevive a un reinicio.
+// ─── GOS-396 · «EL ULTIMO INTENTO SALIO BIEN» NO ES «ESTAS PROTEGIDO» ───────
+//
+// El defecto que cierra: la pantalla de respaldos muestra el ultimo intento con
+// un sello verde si salio bien, y su fecha en crudo. Si el ultimo respaldo
+// correcto fue hace cuarenta dias, la pantalla dice «subido · integridad
+// verificada» EN VERDE con una fecha al lado, y quien la mire de pasada lee que
+// todo esta bien.
+//
+// El sello no miente: ESE intento si salio bien. Lo que no dice es que no ha
+// habido otro desde entonces. Es la clase de senial que es tecnicamente cierta y
+// se lee como tranquilizadora mientras el estado real es malo, y el respaldo es
+// el peor sitio posible para eso.
+//
+// Se calcula aca y no en la pantalla porque «cuanto hace que hay una copia
+// buena» es un hecho del sistema, no una decoracion: asi se puede medir con una
+// prueba de servidor, y cualquier otra pantalla o aviso que lo necesite lo tiene.
+//
+// EL UMBRAL ES UN VALOR POR OMISION, NO UNA REGLA DE NEGOCIO: el respaldo es
+// diario, asi que pasadas 48 horas sin una copia verificada algo dejo de
+// funcionar. Si el dueno quiere otro plazo, se cambia aca y queda dicho.
+const HORAS_SIN_RESPALDO_PARA_AVISAR = 48;
+
+function ultimoRespaldoBueno() {
+  try {
+    const db = require("../db/database");
+    // El ultimo intento que ademas SALIO BIEN. No sirve el ultimo intento a
+    // secas: si anoche fallo, el dato que importa es cuando fue el ultimo que
+    // no fallo.
+    const filas = db.prepare(
+      `SELECT ts, details FROM audit_log
+        WHERE action = 'RESPALDO_INTENTO' ORDER BY id DESC LIMIT 200`).all();
+    for (const f of filas) {
+      let d = null;
+      try { d = JSON.parse(f.details); } catch { continue; }
+      if (d?.ok === true) return f.ts;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function antiguedadDelRespaldo(ahora = new Date()) {
+  const ts = ultimoRespaldoBueno();
+  if (!ts) {
+    return { ultimo_ok: null, horas: null, al_dia: false,
+             aviso: "No hay ningun respaldo correcto registrado todavia." };
+  }
+  // `audit_log.ts` lo escribe SQLite con datetime('now'), que es UTC sin zona.
+  const t = Date.parse(/Z$/.test(ts) ? ts : ts.replace(" ", "T") + "Z");
+  if (Number.isNaN(t)) {
+    // Una fecha ilegible no se degrada en silencio a «al dia»: eso convertiria
+    // un dato roto en una tranquilidad falsa, que es justo el defecto de origen.
+    return { ultimo_ok: ts, horas: null, al_dia: false,
+             aviso: `La fecha del ultimo respaldo no se pudo leer: ${ts}.` };
+  }
+  const horas = Math.max(0, (ahora.getTime() - t) / 3600000);
+  const al_dia = horas <= HORAS_SIN_RESPALDO_PARA_AVISAR;
+  return {
+    ultimo_ok: ts,
+    horas: Math.round(horas * 10) / 10,
+    al_dia,
+    aviso: al_dia ? null
+      : `Hace ${Math.floor(horas / 24)} dia(s) que no hay un respaldo correcto. ` +
+        `El respaldo es diario: algo dejo de funcionar.`,
+  };
+}
+
 function ultimoIntentoRegistrado() {
   try {
     const db = require("../db/database");
@@ -345,6 +413,7 @@ async function getBackupStats() {
       // y se pierde al reiniciar, así que «falló anoche y el servidor se
       // reinició» se veía igual que «nunca corrió».
       ultimo_intento: ultimoIntentoRegistrado(),
+      antiguedad: antiguedadDelRespaldo(),
     };
   } catch (e) {
     console.warn("[backup] getBackupStats error:", e.message);
@@ -429,7 +498,7 @@ function scheduleDailyBackup() {
 }
 
 module.exports = {
-  proximasDosDeLaManana,
+  proximasDosDeLaManana, antiguedadDelRespaldo, HORAS_SIN_RESPALDO_PARA_AVISAR,
   runBackup, listBackups, pruneOldBackups, getBackupStats, scheduleDailyBackup,
   ensayarRestauracion, ultimoIntentoRegistrado,
   get lastBackupResult() { return lastBackupResult; },
