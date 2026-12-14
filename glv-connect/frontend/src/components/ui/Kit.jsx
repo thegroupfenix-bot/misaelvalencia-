@@ -33,8 +33,13 @@ export function Card({ children, tone: t = "surface", compact, style, ...rest })
 export function Btn({ children, variant = "default", disabled, style, ...rest }) {
   const V = {
     default: { bg: "var(--surface)", fg: "var(--fg)",      bd: "var(--line)" },
-    primary: { bg: "var(--accent)",  fg: "#fff",            bd: "var(--accent)" },
-    danger:  { bg: "var(--danger-fg)", fg: "#fff",          bd: "var(--danger-fg)" },
+    // GOS-411 · El texto va del TOKEN, no escrito a mano. Los dos fondos
+    // voltean con el tema y `#fff` no: en oscuro el acento se vuelve azul CLARO
+    // --blanco encima, 3,23:1-- y el peligro, rojo CLARO --2,77:1, y ese es el
+    // boton de borrar--. El par fondo/texto voltea junto o no voltea ninguno.
+    // Con los tokens: 14,22 y 5,80 el primario; 6,47 y 6,77 el de peligro.
+    primary: { bg: "var(--accent)",  fg: "var(--accent-fg)", bd: "var(--accent)" },
+    danger:  { bg: "var(--danger-fg)", fg: "var(--on-danger)", bd: "var(--danger-fg)" },
     ghost:   { bg: "transparent",    fg: "var(--muted)",    bd: "transparent" },
   }[variant] || {};
   return (

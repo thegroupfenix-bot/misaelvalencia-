@@ -55,7 +55,15 @@ for (const tema of ['light', 'dark']) {
     if (p === '/auth/me') return route.fulfill({ status: 200, contentType: 'application/json',
       body: JSON.stringify({ id: 1, username: 'prueba', role: 'SUPER_ADMIN', name: 'Prueba Ficticia', email: 'p@example.invalid', profile_completed: 1 }) });
     if (p === '/access/my-modules') return route.fulfill({ status: 200, contentType: 'application/json',
-      body: JSON.stringify({ modules: [{ code: 'dashboard', name: 'Dashboard', icon: 'ti-dashboard' }, { code: 'comercial', name: 'Comercial', icon: 'ti-briefcase' }] }) });
+      body: JSON.stringify({ modules: [{ code: 'dashboard', name: 'Dashboard', icon: 'ti-dashboard' },
+        { code: 'comercial', name: 'Comercial', icon: 'ti-briefcase' },
+        // GOS-411 · `admin-backups` se agrego porque las dos vistas anteriores
+        // NO pintan ningun boton del kit compartido: sabotee el kit --devolvi
+        // `#fff` escrito a mano al boton primario-- y este barrido siguio
+        // verde. O sea que medir solo los TOKENS no defiende su USO, y el
+        // defecto de GOS-411 vivia justamente en el uso. Respaldos pinta un
+        // `<Btn variant="primary">` sin necesitar datos.
+        { code: 'admin-backups', name: 'Respaldos', icon: 'ti-database' }] }) });
     if (/^\/(auth|commercial|clients|tasks|documents|audit|notifications|media|admin|operations|finance|reports|governance|access|profile|api|users)\b/.test(p))
       return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
     return route.continue();
@@ -63,6 +71,10 @@ for (const tema of ['light', 'dark']) {
   const page = await ctx.newPage();
   await page.goto(ORIGIN + '/', { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('[data-view]', { timeout: 20000 });
+  // Se abre la vista que pinta botones del kit, para que el barrido los vea.
+  await page.evaluate(() => document.querySelector('[data-view="admin-backups"]')?.scrollIntoView({ block: 'center' }));
+  await page.click('[data-view="admin-backups"]', { timeout: 10000 }).catch(() => {});
+  await page.waitForTimeout(600);
 
   // El fondo EFECTIVO, compuesto sobre sus padres. Mi primera version comparaba
   // el valor crudo e IGNORABA EL CANAL ALFA, asi que un fondo translucido
@@ -121,20 +133,40 @@ for (const tema of ['light', 'dark']) {
   // que se convirtieron viven en otras pantallas: saboteé `--accent-fg` a blanco
   // en oscuro y el barrido siguio verde, o sea que no defendia la conversion.
   // Medir el par de tokens si la defiende, porque los veinte dependen de el.
-  const par = await page.evaluate(() => {
+  //
+  // GOS-411 · Son DOS pares, no uno. El kit compartido pinta dos botones con
+  // fondo que voltea: el primario sobre `--accent` y el de PELIGRO sobre
+  // `--danger-fg`. Los dos escribian `#fff` a mano, y en oscuro los dos fondos
+  // se vuelven CLAROS: 3,23:1 el primario y 2,77:1 el de peligro --el de borrar
+  // y cancelar, el mas consecuente de todos--. Se miden los dos o se arregla uno
+  // y el otro vuelve.
+  const pares = await page.evaluate(() => {
     const cs = getComputedStyle(document.documentElement);
-    return { bg: cs.getPropertyValue('--accent').trim(),
-             fg: cs.getPropertyValue('--accent-fg').trim() };
+    const v = (k) => cs.getPropertyValue(k).trim();
+    return [
+      { nombre: 'primario', bg: v('--accent'),      fg: v('--accent-fg') },
+      { nombre: 'peligro',  bg: v('--danger-fg'),   fg: v('--on-danger') },
+    ];
   });
+  const par = pares[0];
   const hex = (h) => { const v = h.replace('#',''); const f = v.length === 3
     ? v.split('').map(c => c + c).join('') : v;
     return [0,2,4].map(i => parseInt(f.slice(i, i+2), 16)); };
   check(/^#[0-9a-f]{3,8}$/i.test(par.bg) && /^#[0-9a-f]{3,8}$/i.test(par.fg),
     `${tema}: el tema define --accent y --accent-fg (${par.bg} / ${par.fg})`);
-  const rPar = ratio(hex(par.fg), hex(par.bg));
-  check(rPar >= 4.5,
-    `${tema}: --accent-fg sobre --accent llega a 4.5:1 (${rPar.toFixed(2)}:1, ` +
-    `${par.fg} sobre ${par.bg})`);
+  for (const q of pares) {
+    check(/^#[0-9a-f]{3,8}$/i.test(q.bg) && /^#[0-9a-f]{3,8}$/i.test(q.fg),
+      `${tema}: el tema define el par del boton ${q.nombre} (${q.bg} / ${q.fg})`);
+    if (!/^#[0-9a-f]{3,8}$/i.test(q.bg) || !/^#[0-9a-f]{3,8}$/i.test(q.fg)) continue;
+    const rr = ratio(hex(q.fg), hex(q.bg));
+    check(rr >= 4.5,
+      `${tema}: el texto del boton ${q.nombre} sobre su fondo llega a 4.5:1 ` +
+      `(${rr.toFixed(2)}:1, ${q.fg} sobre ${q.bg})`);
+  }
+  // El contrapeso: si los dos pares se leyeran del mismo token, uno de los dos
+  // estaria mintiendo. Son botones distintos con fondos distintos.
+  check(pares[0].bg !== pares[1].bg,
+    `${tema}: los dos botones tienen fondos distintos (${pares[0].bg} / ${pares[1].bg})`);
 
   const malos = peor.map(x => ({ ...x, r: ratio(parse(x.fg), parse(x.bg)) }))
                     .filter(x => x.r < 4.5);

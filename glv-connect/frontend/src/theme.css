@@ -48,6 +48,13 @@
      se separan. Los `-on-tint` son fijos en los dos temas porque su fondo
      tampoco cambia. */
   --gold:         #7a5f15;
+  /* GOS-411 · Lo que va ENCIMA del boton de peligro. Mismo par que
+     `--accent-fg`, y el mismo defecto: el kit escribia `#fff` a mano junto a un
+     fondo que SI voltea. En claro el fondo es rojo oscuro --blanco encima,
+     6,47:1-- y en oscuro se vuelve rojo CLARO, donde el blanco queda en 2,77:1.
+     Y es el boton de borrar y cancelar: el mas consecuente de todos. */
+  --on-danger:    #ffffff;
+
   --ok-on-tint:   #166534;
   --warn-on-tint: #92400e;
   --danger-on-tint: #991b1b;
@@ -105,6 +112,7 @@
     --accent-fg:    #0b1220;
     /* El dorado de la marca, intacto: sobre superficie oscura da 6,98:1. */
     --gold:         #C8A84B;
+    --on-danger:    #0b1220;
 
     --chip-bg:      #1f2733;
     --chip-fg:      #a9b8cc;
@@ -134,6 +142,7 @@
   --accent-soft:  #1a2436;
   --accent-fg:    #0b1220;
   --gold:         #C8A84B;
+  --on-danger:    #0b1220;
 
   --chip-bg:      #1f2733;
   --chip-fg:      #a9b8cc;
