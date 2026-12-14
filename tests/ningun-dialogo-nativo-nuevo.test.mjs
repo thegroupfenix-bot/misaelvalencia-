@@ -36,7 +36,6 @@ const DIALOGO = /\b(?:window\.)?(?:confirm|prompt|alert)\s*\(/;
 const DEUDA = {
   'components/CargoIntelligence.jsx':   'confirm al borrar un calculo de carga',
   'components/ModulePanels.jsx':        'confirm y alert en acciones de panel',
-  'App.jsx':                            'prompt en ClientDetailModal, que nadie monta',
 };
 
 async function archivos() {

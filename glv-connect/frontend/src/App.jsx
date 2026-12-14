@@ -177,11 +177,38 @@ function RequireAuth({ children }) {
   return children;
 }
 
-function RequireRole({ role, children }) {
-  const { user } = useAuth();
-  if (user?.role !== role) return <Navigate to="/" replace />;
-  return children;
-}
+// ─── GOS-402 · TRES COMPONENTES MUERTOS, Y UNO ERA UNA TRAMPA ───────────────
+//
+// Se quitan `RequireRole`, `OnboardingScreen` y `ClientDetailModal`. Los tres
+// estaban DEFINIDOS Y SIN UNA SOLA REFERENCIA en todo el frontend --comprobado
+// contando las dos formas de montar un componente, como etiqueta `<Nombre>` y
+// como VALOR en un registro de pestanias; mi primer barrido solo miraba la
+// primera y conto 46 muertos donde hay 8--.
+//
+// `RequireRole` no era solo codigo muerto: ERA UNA TRAMPA.
+//
+//     if (user?.role !== role) return <Navigate to="/" replace />;
+//
+// Compara el rol por IGUALDAD EXACTA, que es el modelo que este sistema
+// abandono cuando paso al eje aditivo de permisos: ahi la pregunta es «¿tiene
+// concedida esta funcion?», no «¿su rol es exactamente este?». Una guarda con
+// ese nombre es lo que alguien envolveria alrededor de una pantalla creyendo
+// que la protege, y la dejaria PEOR que sin ella: quien tenga el permiso
+// concedido sin ese rol exacto queda fuera, y el superusuario tambien. Ademas
+// usa enrutamiento que esta aplicacion ya no emplea, asi que ni siquiera
+// funcionaria.
+//
+// `OnboardingScreen` es la version anterior de la pantalla de primer acceso; la
+// viva usa `profile_completed` y tiene su propia prueba de navegador.
+//
+// `ClientDetailModal` tenia adentro el ultimo `window.prompt` de App.jsx --el
+// que GOS-392 dejo nombrado en la deuda como «codigo muerto»--. Al irse el
+// componente, se va el prompt: la deuda baja sin tener que convertir nada.
+//
+// LO QUE NO SE TOCA, y queda nombrado en vez de borrado: cuatro ayudantes de
+// maquetacion en `GlvPDF.jsx` y `MediaCenterModal`. Los de GlvPDF dibujan el
+// PDF, y borrarlos sin mirar el documento generado es arriesgar lo que
+// funciona; eso se revisa con el PDF delante, no por conteo de referencias.
 
 // ─── Static data ─────────────────────────────────────────────────────────────
 const PRICE_TABLE = {
@@ -560,38 +587,6 @@ function ResetPasswordScreen() {
 }
 
 // ─── Onboarding ───────────────────────────────────────────────────────────────
-function OnboardingScreen({ user, onContinue }) {
-  return (
-    <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#0d1b2a" }}>
-      <div style={{ width: 560, background: "#fff", borderRadius: 16, padding: "2.5rem", boxShadow: "0 4px 32px rgba(0,0,0,0.18)" }}>
-        <div style={{ textAlign: "center", marginBottom: "1.5rem" }}>
-          <div style={{ width: 56, height: 56, borderRadius: 50, background: "#1B2A4A", display: "inline-flex", alignItems: "center", justifyContent: "center", marginBottom: 12 }}>
-            <i className="ti ti-shield-check" style={{ fontSize: 26, color: "#fff" }} />
-          </div>
-          <h2 style={{ fontSize: 20, fontWeight: 600, color: "var(--accent)", margin: "0 0 4px" }}>Bienvenido a GLV Global Operating System</h2>
-          <p style={{ fontSize: 14, color: "#6b7280" }}>Hola, {user.name}. Su acceso ha sido autorizado.</p>
-        </div>
-        <div style={{ background: "#f8fafc", borderRadius: 10, padding: "1.25rem 1.5rem", border: "1px solid #e2e8f0", marginBottom: "1.5rem" }}>
-          <p style={{ fontSize: 14, fontWeight: 600, color: "var(--accent)", marginBottom: 12 }}>Usted ha sido autorizado para representar a GLV Global Food Services LLC en los mercados internacionales.</p>
-          <p style={{ fontSize: 13, color: "#374151", marginBottom: 12, fontWeight: 600 }}>Reglas de Oro:</p>
-          {[
-            "Toda SCO emitida es enviada automáticamente a la dirección financiera para auditoría.",
-            "Asegúrese de seleccionar el origen correcto (Brasil, Uruguay, Colombia) para que los protocolos sanitarios coincidan.",
-            "Los contratos finales (SPA) son gestionados exclusivamente por el departamento jurídico tras la firma de la FCO.",
-          ].map((r, i) => (
-            <div key={i} style={{ display: "flex", gap: 10, marginBottom: 8, alignItems: "flex-start" }}>
-              <span style={{ width: 20, height: 20, minWidth: 20, background: "#1B2A4A", color: "#fff", borderRadius: 50, fontSize: 11, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center" }}>{i + 1}</span>
-              <p style={{ fontSize: 13, color: "#374151", margin: 0 }}>{r}</p>
-            </div>
-          ))}
-        </div>
-        <button onClick={onContinue} style={{ width: "100%", padding: "11px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 15, fontWeight: 600, cursor: "pointer" }}>
-          Entendido — Acceder al Portal
-        </button>
-      </div>
-    </div>
-  );
-}
 
 // ─── Sidebar ──────────────────────────────────────────────────────────────────
 function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }) {
@@ -1905,163 +1900,6 @@ function OperationDetail({ opId, user, setView, showNotif }) {
 }
 
 // ─── Client Detail Modal ──────────────────────────────────────────────────────
-function ClientDetailModal({ client, user, onClose, onSaved, onDeleted, showNotif }) {
-  const [form, setForm] = useState({
-    company: client.company || "",
-    name: client.name || "",
-    type: client.type || "CLIENT",
-    country: client.country || "",
-    representative: client.representative || "",
-    email: client.email || "",
-    phone: client.phone || "",
-    tax_id: client.tax_id || "",
-    notes: client.notes || "",
-  });
-  const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [error, setError] = useState("");
-
-  const set = (k, v) => setForm(p => ({ ...p, [k]: v }));
-  const inputSt = { width: "100%", padding: "8px 11px", borderRadius: 7, border: "0.5px solid var(--color-border-secondary)", fontSize: 13, background: "var(--color-background-primary)", color: "var(--color-text-primary)", boxSizing: "border-box" };
-
-  const handleSave = async () => {
-    if (!form.name) { setError("El nombre es obligatorio."); return; }
-    setError(""); setSaving(true);
-    try {
-      await api.updateClient(client.id, form);
-      setSaved(true);
-      setTimeout(() => setSaved(false), 2500);
-      onSaved();
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleDelete = async () => {
-    if (user?.role !== "SUPER_ADMIN") return;
-    const expectedCode = client.glv_code || String(client.id);
-    const input = window.prompt(
-      `Para confirmar la eliminación permanente de "${client.company || client.name}", escriba exactamente:\nDELETE ${expectedCode}`
-    );
-    if (input === null) return;
-    if (input.trim() !== `DELETE ${expectedCode}`) {
-      showNotif("Código incorrecto. Eliminación cancelada.", "error");
-      return;
-    }
-    try {
-      await api.deleteLead(client.id);
-      showNotif(`Cliente ${expectedCode} eliminado permanentemente`);
-      onDeleted();
-    } catch (e) {
-      showNotif(e.message, "error");
-    }
-  };
-
-  const TYPE_COLORS = { CLIENT: { bg: "#dbeafe", text: "#1e40af" }, SUPPLIER: { bg: "#dcfce7", text: "#166534" }, PARTNER: { bg: "#ede9fe", text: "#4c1d95" } };
-  const tc = TYPE_COLORS[form.type] || { bg: "#f3f4f6", text: "#374151" };
-
-  return (
-    <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA}>
-      <div style={{ background: "var(--color-background-primary)", borderRadius: 16, width: "100%", maxWidth: 620, maxHeight: "92vh", overflowY: "auto", padding: "2rem", boxShadow: "0 8px 48px rgba(0,0,0,0.25)" }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "1.5rem" }}>
-          <div>
-            <h2 style={{ fontSize: 19, fontWeight: 700, color: "var(--color-text-primary)", margin: "0 0 4px" }}>Detalle / Editar Contraparte</h2>
-            <span style={{ fontSize: 11, padding: "2px 9px", borderRadius: 20, background: tc.bg, color: tc.text, fontWeight: 500 }}>{form.type}</span>
-          </div>
-          <button onClick={onClose} style={{ background: "none", border: "none", cursor: "pointer", fontSize: 22, color: "var(--color-text-secondary)" }}>×</button>
-        </div>
-
-        {error && <div style={{ background: "#fef2f2", border: "1px solid #fca5a5", borderRadius: 8, padding: "10px 14px", marginBottom: 16, fontSize: 13, color: "#991b1b" }}>{error}</div>}
-        {saved && <div style={{ background: "#f0fdf4", border: "1px solid #86efac", borderRadius: 8, padding: "10px 14px", marginBottom: 16, fontSize: 13, color: "#166534" }}>Cambios guardados correctamente.</div>}
-
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-          <div style={{ gridColumn: "1 / -1" }}>
-            <label style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>Razón Social / Empresa</label>
-            <input value={form.company} onChange={e => set("company", e.target.value)} placeholder="Nombre legal de la empresa" style={inputSt} />
-          </div>
-          <div style={{ gridColumn: "1 / -1" }}>
-            <label style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>Nombre Comercial *</label>
-            <input value={form.name} onChange={e => set("name", e.target.value)} placeholder="Nombre comercial o persona" style={inputSt} />
-          </div>
-          <div>
-            <label style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>Tipo</label>
-            <select value={form.type} onChange={e => set("type", e.target.value)} style={inputSt}>
-              <option value="CLIENT">Cliente</option>
-              <option value="SUPPLIER">Proveedor</option>
-              <option value="PARTNER">Socio Comercial</option>
-            </select>
-          </div>
-          <div>
-            <label style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>País</label>
-            <input value={form.country} onChange={e => set("country", e.target.value)} placeholder="País" style={inputSt} />
-          </div>
-          <div>
-            <label style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>Representante</label>
-            <input value={form.representative} onChange={e => set("representative", e.target.value)} placeholder="Nombre del contacto" style={inputSt} />
-          </div>
-          <div>
-            <label style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>Email</label>
-            <input value={form.email} onChange={e => set("email", e.target.value)} placeholder="correo@empresa.com" style={inputSt} />
-          </div>
-          <div>
-            <label style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>Teléfono</label>
-            <input value={form.phone} onChange={e => set("phone", e.target.value)} placeholder="+1 000 000 0000" style={inputSt} />
-          </div>
-          <div>
-            <label style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>NIT / Tax ID</label>
-            {/* GOS-266 · ACÁ ESTABA PEGADO EL BLOQUE DE NIT DUPLICADO DE
-                `CreateClientModal`, SIN SU ESTADO.
-
-                Referenciaba `yaExiste`, `avisoNit`, `buscandoNit` y
-                `buscarPorNit`, que se declaran en ESE otro componente y no en
-                este. Un identificador no declarado lanza al renderizar, así
-                que este modal no se podía pintar: pantalla en blanco. Hoy no
-                se nota porque el componente no está montado en ninguna parte
-                —está declarado y nadie lo usa— pero era una trampa puesta para
-                quien lo conectara.
-
-                Y el bloque TAMPOCO CORRESPONDE acá. Este es el expediente de
-                un cliente que YA existe: buscar «¿este NIT ya está
-                registrado?» lo encontraría a él mismo y avisaría, en cada
-                apertura, que el cliente duplica al cliente.
-
-                Lo que sí protege el caso real —editar el NIT y ponerle el de
-                OTRO cliente— es el servidor, que lo rechaza nombrando el
-                expediente que ya lo tiene (respuesta C5 del dueño). */}
-            <input value={form.tax_id}
-              onChange={e => set("tax_id", e.target.value)}
-              placeholder="Identificación fiscal" style={inputSt} />
-          </div>
-
-
-          <div style={{ gridColumn: "1 / -1" }}>
-            <label style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>Notas</label>
-            <textarea value={form.notes} onChange={e => set("notes", e.target.value)} rows={3} placeholder="Notas adicionales..."
-              style={{ ...inputSt, resize: "vertical" }} />
-          </div>
-        </div>
-
-        <div style={{ display: "flex", gap: 10, marginTop: 20, alignItems: "center" }}>
-          {user?.role === "SUPER_ADMIN" && (
-            <button onClick={handleDelete}
-              style={{ display: "flex", alignItems: "center", gap: 5, padding: "9px 14px", background: "transparent", color: "#dc2626", border: "0.5px solid #fca5a5", borderRadius: 8, fontSize: 12, cursor: "pointer", fontWeight: 600 }}>
-              <i className="ti ti-trash-x" style={{ fontSize: 13 }} /> ELIMINAR CLIENTE
-            </button>
-          )}
-          <div style={{ marginLeft: "auto", display: "flex", gap: 10 }}>
-            <button onClick={onClose} style={{ padding: "9px 20px", borderRadius: 8, border: "0.5px solid var(--color-border-secondary)", background: "none", cursor: "pointer", fontSize: 13, color: "var(--color-text-primary)" }}>Cerrar</button>
-            <button onClick={handleSave} disabled={saving}
-              style={{ padding: "9px 24px", background: saving ? "#6b7280" : "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 14, fontWeight: 600, cursor: saving ? "not-allowed" : "pointer" }}>
-              {saving ? "Guardando..." : "Guardar cambios"}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 // ─── Clients View ─────────────────────────────────────────────────────────────
 // Los roles que el servidor acepta en `/client-portal/admin/name-change-requests`.
