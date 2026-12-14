@@ -97,8 +97,20 @@ function Loading() {
   return <div style={s.empty}><i className="ti ti-loader" style={{ animation:"spin 1s linear infinite" }}></i> Cargando...</div>;
 }
 
+// ─── GOS-400 · EL AVISO DE «MOTIVO OBLIGATORIO» ERA UN `alert` DEL NAVEGADOR ─
+//
+// No era un dialogo de confirmacion: era el MENSAJE DE VALIDACION de un control
+// que ya esta en linea. Y por eso es peor de lo que su tamanio sugiere: en movil,
+// donde varios navegadores suprimen el `alert`, la persona pulsa Confirmar y NO
+// PASA NADA. Sin mensaje, sin error, sin pista. El boton queda ahi sin responder,
+// y la lectura natural es «la aplicacion esta rota».
+//
+// El comportamiento no cambia --el motivo sigue siendo obligatorio y seguir sin
+// el sigue sin enviar nada-- y solo cambia DONDE SE DICE: en la propia tarjeta,
+// como ya lo hace el componente en linea de las otras vistas.
 function ConfirmModal({ title, body, onConfirm, onCancel, confirmLabel, confirmColor="#dc2626", requireReason }) {
   const [reason, setReason] = useState("");
+  const [error, setError] = useState("");
   return (
     <div ref={alMontar} data-panel-en-linea style={s.modal} onClick={onCancel}>
       <div style={s.modalBox} onClick={e => e.stopPropagation()}>
@@ -112,10 +124,19 @@ function ConfirmModal({ title, body, onConfirm, onCancel, confirmLabel, confirmC
               placeholder="Describe el motivo..."/>
           </div>
         )}
+        {error && (
+          <div role="alert" data-error-motivo
+               style={{ marginBottom:"10px", fontSize:"13px", color:"#991b1b" }}>
+            {error}
+          </div>
+        )}
         <div style={{ display:"flex", gap:"8px", justifyContent:"flex-end" }}>
           <button style={s.btnOutline} onClick={onCancel}>Cancelar</button>
           <button style={s.btn(confirmColor)}
-            onClick={() => { if (requireReason && !reason.trim()) return alert("El motivo es obligatorio"); onConfirm(reason); }}
+            onClick={() => {
+              if (requireReason && !reason.trim()) { setError("El motivo es obligatorio."); return; }
+              setError(""); onConfirm(reason);
+            }}
           >{confirmLabel}</button>
         </div>
       </div>
