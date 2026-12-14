@@ -21,10 +21,18 @@ const limpiar = () =>
 
 // Se siembra por SQL con la forma exacta que escribe `anotarIntento`: lo que se
 // mide es la lectura, no el camino de escritura.
+//
+// `organization_id` va EXPLICITAMENTE EN NULO y no omitida, y eso lo cobro la
+// detectora de arneses: `audit_log` es una tabla acotada, y una fila sin empresa
+// omitida parece un olvido. Aqui el nulo es correcto y deliberado --el respaldo
+// es una accion del SISTEMA, sin usuario y por tanto sin empresa; es lo que
+// `bitacora(null, ...)` escribe de verdad, con su motivo en backup.js-- asi que
+// se declara. Es la convencion de este repositorio: la fila es la misma, pero
+// una lo dice y la otra parece un descuido.
 function sembrar(ts, ok, extra = {}) {
   db.prepare(
-    `INSERT INTO audit_log (username, action, entity, details, ts)
-     VALUES ('sistema', 'RESPALDO_INTENTO', 'backup', ?, ?)`
+    `INSERT INTO audit_log (username, action, entity, details, ts, organization_id)
+     VALUES ('sistema', 'RESPALDO_INTENTO', 'backup', ?, ?, NULL)`
   ).run(JSON.stringify({ ok, ...extra }), ts);
 }
 
