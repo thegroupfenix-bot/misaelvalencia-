@@ -719,7 +719,7 @@ export function PriceCenterView({ user, isModal = false, onClose, onSelectRefere
           )}
           {showArchived && (
             <>
-              <button onClick={() => handleBulk("restore")} disabled={bulkLoading} style={{ padding: "5px 12px", border: "none", borderRadius: 6, background: "#059669", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
+              <button onClick={() => handleBulk("restore")} disabled={bulkLoading} style={{ padding: "5px 12px", border: "none", borderRadius: 6, background: "#047857", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
                 <i className="ti ti-restore" style={{ marginRight: 4 }} />Restaurar seleccionados
               </button>
               <button onClick={() => handleBulk("delete")} disabled={bulkLoading} style={{ padding: "5px 12px", border: "none", borderRadius: 6, background: "#7f1d1d", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
@@ -811,7 +811,7 @@ export function PriceCenterView({ user, isModal = false, onClose, onSelectRefere
             {onSelectReference && (
               <div style={{ padding: "0 1.5rem 1.5rem" }}>
                 <button onClick={() => { onSelectReference(detailProduct); setDetailProduct(null); }}
-                  style={{ width: "100%", padding: "11px", background: "#059669", color: "#fff", border: "none", borderRadius: 8, fontSize: 14, fontWeight: 600, cursor: "pointer" }}>
+                  style={{ width: "100%", padding: "11px", background: "#047857", color: "#fff", border: "none", borderRadius: 8, fontSize: 14, fontWeight: 600, cursor: "pointer" }}>
                   <i className="ti ti-copy" style={{ marginRight: 8 }} />
                   Copiar precios de referencia al portapapeles
                 </button>

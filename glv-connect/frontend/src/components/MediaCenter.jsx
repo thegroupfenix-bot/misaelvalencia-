@@ -669,7 +669,7 @@ export default function MediaCenter({ user }) {
               Archivos en R2 sin indexar: <strong>{syncStatus.r2_objects - syncStatus.db_records}</strong>
             </span>
             <button onClick={handleReconcile} disabled={reconciling}
-              style={{ padding:"6px 14px", background:"#d97706", color:"white", border:"none",
+              style={{ padding:"6px 14px", background:"#b45309", color:"white", border:"none",
                 borderRadius:8, cursor:"pointer", fontWeight:700, fontSize:12, marginLeft:12 }}>
               {reconciling ? "Sincronizando..." : "Sincronizar ahora"}
             </button>

@@ -246,7 +246,7 @@ export default function CargoIntelligence({ user }) {
           Cargo Intelligence
         </h2>
         {lvl >= 40 && (
-          <button onClick={startNew} style={{ background:"#0891b2", color:"#fff", border:"none", borderRadius:6, padding:"8px 16px", cursor:"pointer", display:"flex", alignItems:"center", gap:6 }}>
+          <button onClick={startNew} style={{ background:"#0e7490", color:"#fff", border:"none", borderRadius:6, padding:"8px 16px", cursor:"pointer", display:"flex", alignItems:"center", gap:6 }}>
             <i className="ti ti-plus" /> Nuevo Cálculo
           </button>
         )}
@@ -312,7 +312,7 @@ export default function CargoIntelligence({ user }) {
 
       <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:8 }}>
         <h3 style={{ margin:0, fontSize:15 }}>Líneas de Carga</h3>
-        <button onClick={addLine} style={{ background:"#0891b2", color:"#fff", border:"none", borderRadius:6, padding:"6px 12px", cursor:"pointer", fontSize:12 }}>
+        <button onClick={addLine} style={{ background:"#0e7490", color:"#fff", border:"none", borderRadius:6, padding:"6px 12px", cursor:"pointer", fontSize:12 }}>
           <i className="ti ti-plus" /> Agregar
         </button>
       </div>
@@ -368,7 +368,7 @@ export default function CargoIntelligence({ user }) {
         <button onClick={()=>setView("list")} style={{ padding:"8px 16px", borderRadius:6, border:"1px solid var(--color-border-tertiary,#e2e8f0)", background:"none", cursor:"pointer" }}>
           Cancelar
         </button>
-        <button onClick={saveCalc} disabled={loading} style={{ background:"#0891b2", color:"#fff", border:"none", borderRadius:6, padding:"8px 20px", cursor:"pointer" }}>
+        <button onClick={saveCalc} disabled={loading} style={{ background:"#0e7490", color:"#fff", border:"none", borderRadius:6, padding:"8px 20px", cursor:"pointer" }}>
           {loading ? "Guardando..." : "Guardar Cálculo"}
         </button>
       </div>
@@ -489,7 +489,7 @@ export default function CargoIntelligence({ user }) {
             </button>
           )}
           {canConfirm && (
-            <button onClick={confirm} disabled={loading} style={{ background:"#059669", color:"#fff", border:"none", borderRadius:6, padding:"8px 16px", cursor:"pointer", display:"flex", alignItems:"center", gap:6 }}>
+            <button onClick={confirm} disabled={loading} style={{ background:"#047857", color:"#fff", border:"none", borderRadius:6, padding:"8px 16px", cursor:"pointer", display:"flex", alignItems:"center", gap:6 }}>
               <i className="ti ti-check" /> Confirmar
             </button>
           )}

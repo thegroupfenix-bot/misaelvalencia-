@@ -176,7 +176,7 @@ function CommercialCentro({ user, onNavigate }) {
           <div style={{ flex: 1 }}>
             <strong style={{ fontSize: 13, color: "#92400e" }}>{pending} cotización{pending > 1 ? "es" : ""} esperan aprobación</strong>
           </div>
-          <button onClick={() => onNavigate("approvals")} style={{ background: "#d97706", color: "#fff", border: "none", borderRadius: 8, padding: "6px 14px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}>
+          <button onClick={() => onNavigate("approvals")} style={{ background: "#b45309", color: "#fff", border: "none", borderRadius: 8, padding: "6px 14px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}>
             Ver cola
           </button>
         </div>
@@ -206,7 +206,7 @@ function CommercialCentro({ user, onNavigate }) {
               </button>
             )}
             {canApprove && (
-              <button onClick={() => onNavigate("approvals")} style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 18px", background: "#d97706", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+              <button onClick={() => onNavigate("approvals")} style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 18px", background: "#b45309", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
                 <i className="ti ti-list-check" /> Cola de aprobaciones
               </button>
             )}
@@ -633,7 +633,7 @@ function CommercialQuoteDetail({ quoteId, user, onNavigate, showNotif }) {
           )}
           {quote.status === "PENDING_APPROVAL" && canApprove && (
             <>
-              <button onClick={() => setModal({ type: "approve" })} disabled={actionLoading} style={{ padding: "8px 14px", background: "#059669", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+              <button onClick={() => setModal({ type: "approve" })} disabled={actionLoading} style={{ padding: "8px 14px", background: "#047857", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
                 <i className="ti ti-check" /> Aprobar
               </button>
               <button onClick={() => setModal({ type: "reject" })} disabled={actionLoading} style={{ padding: "8px 14px", background: "#dc2626", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
@@ -1083,7 +1083,7 @@ function NewMatrixForm({ onCreated, showNotif }) {
         </div>
       )}
 
-      <button onClick={handleSave} disabled={saving} style={{ marginTop: "1rem", padding: "8px 18px", background: "#059669", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+      <button onClick={handleSave} disabled={saving} style={{ marginTop: "1rem", padding: "8px 18px", background: "#047857", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
         {saving ? "Guardando..." : "Guardar"}
       </button>
     </div>
@@ -1128,7 +1128,7 @@ function NewRuleForm({ onCreated, showNotif }) {
         <div><label style={{ fontSize: 11, fontWeight: 600, color: "var(--color-text-secondary)", display: "block", marginBottom: 4 }}>Vigencia hasta</label><input type="date" value={f.valid_until} onChange={e => set("valid_until", e.target.value)} style={inp} /></div>
         <div style={{ gridColumn: "1 / -1" }}><label style={{ fontSize: 11, fontWeight: 600, color: "var(--color-text-secondary)", display: "block", marginBottom: 4 }}>Notas</label><input value={f.notes} onChange={e => set("notes", e.target.value)} style={inp} placeholder="Notas internas opcionales" /></div>
       </div>
-      <button onClick={handleSave} disabled={saving} style={{ marginTop: "1rem", padding: "8px 18px", background: "#059669", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+      <button onClick={handleSave} disabled={saving} style={{ marginTop: "1rem", padding: "8px 18px", background: "#047857", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
         {saving ? "Guardando..." : "Guardar"}
       </button>
     </div>
@@ -1213,7 +1213,7 @@ function CommercialApprovals({ user, onNavigate, showNotif }) {
                     <td style={{ padding: "10px" }}>
                       <div style={{ display: "flex", gap: 6 }}>
                         <button onClick={() => setModal({ type: "approve", quoteId: q.id, quoteNumber: q.quote_number })} disabled={actionLoading}
-                          style={{ padding: "5px 12px", background: "#059669", color: "#fff", border: "none", borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: "pointer" }}>
+                          style={{ padding: "5px 12px", background: "#047857", color: "#fff", border: "none", borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: "pointer" }}>
                           <i className="ti ti-check" /> Aprobar
                         </button>
                         <button onClick={() => setModal({ type: "reject", quoteId: q.id, quoteNumber: q.quote_number })} disabled={actionLoading}
