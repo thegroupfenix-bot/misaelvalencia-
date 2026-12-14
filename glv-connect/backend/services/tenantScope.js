@@ -692,6 +692,31 @@ const ORG_SCOPED = new Set([
   // una consulta de `rt_withholdings` que sí está acotada. La detectora de
   // alcance heredado la vigila por ese camino, que es el correcto.
   //
+  // ─── GOS-379 · LAS TRES DE LAYTIME TAMPOCO SE REGISTRAN, Y ESTA COMPROBADO ─
+  //
+  // `laytime_events`, `laytime_calculations` y `statements_of_facts` --los
+  // eventos del puerto, el computo de demoras y el acta de hechos-- cuelgan del
+  // VIAJE, y el viaje deriva su alcance del contrato de fletamento por la union.
+  // Darles columna propia seria el mismo error que arriba: una tercera copia del
+  // dato que puede contradecir a sus padres.
+  //
+  // La diferencia con `rt_certificate_lines`, y por eso esto no es solo una nota:
+  // alli el filtro va CORRELACIONADO dentro de la consulta, y aca las trece
+  // consultas leen por `voyage_id=?` sin unirse a nada. O sea que estaban a
+  // salvo unicamente porque el id les llegaba de `viajePropio`, la puerta que si
+  // filtra. Protegidas por el VECINDARIO, no por si mismas.
+  //
+  // Lo que cerro GOS-379 no fue la forma de las consultas sino la garantia:
+  // cuatro pruebas de conducta, una por cada puerta --agregar evento, leerlos,
+  // firmar el acta y disparar el computo--, cada una comprobando el rechazo Y
+  // que no haya quedado escrito. Saboteado el filtro de `viajePropio`, las
+  // cuatro se ponen rojas; es lo que hace que la dependencia deje de ser una
+  // suposicion.
+  //
+  // Lo que esta en juego no es administrativo: la demora se cobra o se paga por
+  // horas de muelle, y el acta de hechos es el documento con el que se sustenta
+  // el reclamo.
+  //
   // Lo mismo vale para `count_evidence_links`: las dos quedan nombradas acá
   // para que nadie vuelva a buscarlas en la lista de pendientes.
 

@@ -181,3 +181,92 @@ test("un usuario sin empresa no recibe fletamentos de nadie", async () => {
     "un usuario cuya empresa no se resuelve está mal configurado: falla " +
     "cerrado, como el resto del sistema. " + JSON.stringify(r.body));
 });
+
+// ─── GOS-379 · LAS DEMORAS ESTABAN PROTEGIDAS SOLO POR EL VECINDARIO ─────────
+//
+// Lo que estas cuatro pruebas cubren, y por qué no existían: las tres tablas de
+// laytime --eventos del puerto, cómputo de demoras y acta de hechos-- NO llevan
+// columna de empresa, y eso está BIEN: la convención de este repositorio dice
+// que a una tabla hija no se le da una copia propia del dato, porque una tercera
+// copia puede CONTRADECIR a sus padres y entonces la misma fila pertenece a
+// tres empresas según a cuál se le pregunte.
+//
+// Su alcance ES el del viaje, y el viaje lo resuelve `viajePropio`, que sí se
+// une al contrato de fletamento y filtra. El problema medido: las trece
+// consultas de laytime leen por `voyage_id=?` SIN unirse a nada, así que hoy
+// están a salvo únicamente porque el id les llega de esa puerta. Nada lo obliga,
+// y una guarda que vive en la línea de al lado se borra en un refactor sin que
+// nada avise.
+//
+// Por eso la comprobación es de CONDUCTA y va puerta por puerta: lo que hay que
+// defender no es la forma de la consulta, es que ninguna de las cuatro entradas
+// deje pasar un viaje ajeno. Y van en ESTE archivo y no en uno nuevo: duplicar
+// el arnés dejaría dos sitios donde mañana alguien arregla uno solo, que es el
+// defecto que este trabajo viene cerrando en el código.
+//
+// Lo que está en juego no es un dato administrativo: la demora se cobra o se
+// paga por horas de muelle, y el acta de hechos es el documento con el que se
+// sustenta el reclamo.
+function viajeDe(quien, tarifa) {
+  const fixture = fixtureDe(quien, tarifa);
+  const buque = db.prepare(`INSERT INTO vessels (imo_number, vessel_name, vessel_type)
+    VALUES (?,?,'BULK_CARRIER')`)
+    .run(`IMO-${Date.now()}-${Math.random()}`, `Buque ${quien.username}`).lastInsertRowid;
+  return db.prepare(`INSERT INTO vessel_voyages (fixture_id, vessel_id)
+    VALUES (?,?)`).run(fixture, buque).lastInsertRowid;
+}
+
+test("la empresa B no le agrega un evento de laytime al viaje de A", async () => {
+  const viajeA = viajeDe(DE_A, 45);
+  const r = await call("POST", `/vessel-charter/voyages/${viajeA}/laytime-events`, DE_B,
+    { port_type: "LOADING", event_type: "NOR_TENDERED", event_time: "2026-03-01T08:00:00" });
+  assert.equal(r.status, 404, `B escribió en el viaje de A: ${JSON.stringify(r.body)}`);
+
+  // Y lo que importa de verdad: no quedó escrito. Un 404 que igual escribe es
+  // peor que no tener el 404, porque el rechazo se lee como garantía.
+  const n = db.prepare("SELECT COUNT(*) c FROM laytime_events WHERE voyage_id = ?")
+    .get(viajeA).c;
+  assert.equal(n, 0, "el 404 llegó pero el evento quedó guardado");
+});
+
+test("la empresa B no lee los eventos de laytime del viaje de A", async () => {
+  const viajeA = viajeDe(DE_A, 45);
+  // Se siembra por SQL: lo que se mide es quién PUEDE LEER, no el camino de alta.
+  db.prepare(`INSERT INTO laytime_events (voyage_id, port_type, event_type, event_time)
+    VALUES (?, 'LOADING', 'NOR_TENDERED', '2026-03-01T08:00:00')`).run(viajeA);
+
+  const ajeno = await call("GET", `/vessel-charter/voyages/${viajeA}/laytime-events`, DE_B);
+  assert.equal(ajeno.status, 404, `B vio las horas de muelle de A: ${JSON.stringify(ajeno.body)}`);
+
+  // Acotar no es apagar: A sí ve lo suyo. Sin este contrapeso, la prueba de
+  // arriba pasaría también si la ruta estuviera rota para todo el mundo.
+  const propio = await call("GET", `/vessel-charter/voyages/${viajeA}/laytime-events`, DE_A);
+  assert.equal(propio.status, 200, `A no ve sus propios eventos: ${JSON.stringify(propio.body)}`);
+  assert.equal((propio.body || []).length, 1);
+});
+
+test("la empresa B no le firma un acta de hechos al viaje de A", async () => {
+  const viajeA = viajeDe(DE_A, 45);
+  const r = await call("POST", `/vessel-charter/voyages/${viajeA}/sof`, DE_B,
+    { port_type: "LOADING", sof_text: "Hechos inventados", agent_name: "Agente Ficticio" });
+  assert.equal(r.status, 404, `B firmó un acta en el viaje de A: ${JSON.stringify(r.body)}`);
+  const n = db.prepare("SELECT COUNT(*) c FROM statements_of_facts WHERE voyage_id = ?")
+    .get(viajeA).c;
+  assert.equal(n, 0, "el acta quedó escrita pese al 404");
+
+  const leer = await call("GET", `/vessel-charter/voyages/${viajeA}/sof`, DE_B);
+  assert.equal(leer.status, 404, "B leyó el acta de hechos de A");
+});
+
+test("la empresa B no dispara el cómputo de demoras del viaje de A", async () => {
+  // La más cara de las cuatro: el cómputo es lo que decide cuántas horas se
+  // cobran o se pagan. Recalcularlo sobre un viaje ajeno no «mira» nada: lo
+  // CAMBIA, y el número que queda es el que sustenta el reclamo.
+  const viajeA = viajeDe(DE_A, 45);
+  const r = await call("POST", `/vessel-charter/voyages/${viajeA}/calculate-laytime`, DE_B,
+    { port_type: "LOADING" });
+  assert.equal(r.status, 404, `B recalculó las demoras de A: ${JSON.stringify(r.body)}`);
+  const n = db.prepare("SELECT COUNT(*) c FROM laytime_calculations WHERE voyage_id = ?")
+    .get(viajeA).c;
+  assert.equal(n, 0, "el cómputo quedó escrito pese al 404");
+});
