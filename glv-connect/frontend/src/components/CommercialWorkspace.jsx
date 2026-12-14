@@ -223,7 +223,7 @@ function CommercialCentro({ user, onNavigate }) {
       <SectionCard title="Cotizaciones recientes">
         {recent.length === 0 ? <EmptyState icon="ti-file-off" text="No hay cotizaciones" /> : (
           <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+            <div className="gos-tabla-ancha"><table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
               <thead>
                 <tr style={{ borderBottom: "1px solid var(--color-border-tertiary)" }}>
                   {["Código","Producto","Ruta","Valor","Estado"].map(h => (
@@ -244,7 +244,7 @@ function CommercialCentro({ user, onNavigate }) {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           </div>
         )}
       </SectionCard>
@@ -316,7 +316,7 @@ function CommercialQuoteList({ user, onNavigate }) {
           <EmptyState icon="ti-file-off" text="No se encontraron cotizaciones" />
         ) : (
           <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+            <div className="gos-tabla-ancha"><table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
               <thead>
                 <tr style={{ borderBottom: "1px solid var(--color-border-tertiary)" }}>
                   {["Código","Responsable","Producto","Ruta","Qty","Moneda","Valor","Vigencia","Estado",""].map((h, i) => (
@@ -347,7 +347,7 @@ function CommercialQuoteList({ user, onNavigate }) {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           </div>
         )}
       </SectionCard>
@@ -854,7 +854,7 @@ function CommercialMatrix({ user, showNotif }) {
               <EmptyState icon="ti-lock" text={errorM} data-motivo-matriz />
             ) : (matrices || []).length === 0 ? <EmptyState icon="ti-table-off" text="No hay matrices configuradas" /> : (
               <div style={{ overflowX: "auto" }}>
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                <div className="gos-tabla-ancha"><table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
                   <thead>
                     <tr style={{ borderBottom: "1px solid var(--color-border-tertiary)" }}>
                       {["Origen","Destino","Incoterm","Precio venta","Precio mín.","Vigencia desde","Vigencia hasta","Estado",""].map((h, i) => (
@@ -889,7 +889,7 @@ function CommercialMatrix({ user, showNotif }) {
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </table></div>
               </div>
             )}
           </SectionCard>
@@ -911,7 +911,7 @@ function CommercialMatrix({ user, showNotif }) {
               <EmptyState icon="ti-lock" text={errorR} data-motivo-reglas />
             ) : (rules || []).length === 0 ? <EmptyState icon="ti-file-off" text="No hay reglas configuradas" /> : (
               <div style={{ overflowX: "auto" }}>
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                <div className="gos-tabla-ancha"><table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
                   <thead>
                     <tr style={{ borderBottom: "1px solid var(--color-border-tertiary)" }}>
                       {["Producto","Origen","Destino","Incoterm","Vol. mín.","Piso precio","Desc. máx.","Vigencia","Estado",""].map((h, i) => (
@@ -947,7 +947,7 @@ function CommercialMatrix({ user, showNotif }) {
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </table></div>
               </div>
             )}
           </SectionCard>
@@ -1185,7 +1185,7 @@ function CommercialApprovals({ user, onNavigate, showNotif }) {
           <EmptyState icon="ti-check-circle" text="Sin cotizaciones pendientes de aprobación" />
         ) : (
           <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+            <div className="gos-tabla-ancha"><table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
               <thead>
                 <tr style={{ borderBottom: "1px solid var(--color-border-tertiary)" }}>
                   {["Código","Producto","Ruta","Qty","Precio calculado","Precio mínimo","Responsable","Fecha","Acciones"].map((h, i) => (
@@ -1225,7 +1225,7 @@ function CommercialApprovals({ user, onNavigate, showNotif }) {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           </div>
         )}
         {/* Confirmación en línea: fuera del contenedor con scroll horizontal, dentro del flujo de la página */}
@@ -1261,7 +1261,7 @@ function ClientQuoteList({ user, onNavigate }) {
           <EmptyState icon="ti-file-off" text="No tiene cotizaciones aprobadas en este momento." />
         ) : (
           <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+            <div className="gos-tabla-ancha"><table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
               <thead>
                 <tr style={{ borderBottom: "1px solid var(--color-border-tertiary)" }}>
                   {["Código","Producto","Ruta","Cantidad","Precio unitario","Total","Vigencia","Estado","Doc.",""].map((h, i) => (
@@ -1291,7 +1291,7 @@ function ClientQuoteList({ user, onNavigate }) {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           </div>
         )}
       </SectionCard>

@@ -179,4 +179,63 @@ input:disabled, select:disabled, textarea:disabled {
     -webkit-overflow-scrolling: touch;
   }
   .gos-sidebar .gos-nav > * { flex: 0 0 auto; }
+
+  /* ─── GOS-388 · LA TABLA ARRASTRABA LA PANTALLA ENTERA ─────────────────────
+     Lo destapó una prueba que ya existía, y la medicion dice exactamente que
+     pasa: en la vista comercial hay una TABLA DE 776px dentro de una columna de
+     326px. La tabla no encoge, asi que quien terminaba desplazandose de lado era
+     el CONTENIDO ENTERO --`main` quedaba con scrollLeft=81-- y eso arrastraba
+     todo lo demas: el control de confirmacion aparecia en left=-24, o sea con un
+     pedazo fuera de la pantalla.
+
+     El arreglo NO es encoger la tabla. Una tabla de datos con muchas columnas
+     necesita su ancho en un telefono, y apretarla la vuelve ilegible. Lo que se
+     corrige es QUIEN se desplaza: la tabla se desplaza DENTRO DE SI MISMA y el
+     resto de la pagina se queda quieto.
+
+     `display: block` sobre una tabla es la unica forma de que `overflow-x`
+     tenga efecto: una tabla no genera caja de desplazamiento propia. */
+  /* Las tablas anchas se desplazan DENTRO de su propio contenedor, que se pone
+     en el componente (`.gos-tabla-ancha`). Probé antes `display: block` sobre la
+     tabla misma y NO funciona: sus THEAD, TBODY y TR siguen midiendo 776px y
+     contribuyen igual al desplazamiento del contenido --medido: `main`
+     conservaba scrollWidth 778--. Ademas cambia la semantica de la tabla. Una
+     tabla no genera caja de desplazamiento propia; hace falta el contenedor. */
+  /* `min-width: 0` NO es decorativo y me costo tres intentos: un hijo de flex o
+     de grid trae `min-width: auto`, asi que SE NIEGA A ENCOGER por debajo de su
+     contenido. Con eso, el contenedor de la tabla crecia a 776px en vez de
+     desplazarse, y `main` seguia con scrollWidth 778 --medido en los tres
+     intentos: el numero no se movia un pixel, que es la señal de que el arreglo
+     no estaba llegando al mecanismo--. */
+  .gos-shell main .gos-tabla-ancha {
+    overflow-x: auto;
+    min-width: 0;
+    max-width: 100%;
+    -webkit-overflow-scrolling: touch;
+  }
+  .gos-shell main .gos-tabla-ancha > table { min-width: 0; }
+
+  /* Y la trampa de verdad, que medi despues de cuatro intentos fallidos: el que
+     se negaba a encoger NO era el contenedor de la tabla sino UNO DE SUS PADRES.
+     `min-width: auto` es el valor por omision de todo hijo de flex o de grid, y
+     basta UN eslabon de la cadena con ese valor para que el ancho del contenido
+     --776px-- se propague hacia arriba y el contenedor nunca tenga nada que
+     desplazar. Por eso el numero no se movia un pixel en los cuatro intentos.
+     Se aplica a toda la cadena dentro del contenido, solo en telefono. */
+  .gos-shell main * { min-width: 0; }
+
+  /* Y las rejillas de varias columnas pasan a una sola. Medido: ademas de la
+     tabla habia una rejilla de 746px dentro de la misma columna de 326px, asi
+     que arreglar solo la tabla dejaba a `main` desplazandose igual --scrollLeft
+     seguia en 81--. Dos columnas de 160px no son dos columnas: son dos columnas
+     ilegibles.
+
+     Lleva `!important` porque esas rejillas declaran sus columnas en un estilo
+     EN LINEA, y un estilo en linea gana sobre cualquier regla de hoja... salvo
+     una marcada asi. Es el unico caso de esta hoja donde hace falta, y por eso
+     queda dicho. */
+  .gos-shell main [style*="grid-template-columns"],
+  .gos-shell main [style*="gridTemplateColumns"] {
+    grid-template-columns: 1fr !important;
+  }
 }
