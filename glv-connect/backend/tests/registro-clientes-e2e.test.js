@@ -42,6 +42,54 @@ const kycCounts = (glv) => ({
   events: count("SELECT COUNT(*) n FROM audit_log WHERE action = 'KYC_SUBMITTED' AND doc_id = ?", glv),
 });
 const otp = (b, from = 0) => { const m = b.mails.slice(from).reverse().find((x) => /Código de verificación/.test(x.subject)); return m && m.body.match(/es: (\d{6})/)[1]; };
+
+// ─── GOS-429 · EL CÓDIGO SE BUSCA DELIMITADO, NO COMO SUBCADENA ─────────────
+//
+// EL DEFECTO, de esta prueba y no del sistema, medido antes de tocarlo:
+//
+// La comprobación era `!m.body.includes(code)` — «el correo final no repite el
+// código de un solo uso», que es una propiedad REAL y hay que conservarla. Pero
+// `includes` acierta también cuando el código aparece DENTRO de otro número.
+//
+// Capturé un cuerpo real: lleva tres rachas de dígitos —`020004` del
+// consecutivo, `900000001` del NIT y `570000000` del teléfono— que contienen
+// SEIS subcadenas de seis dígitos: 020004, 900000, 000000, 000001, 570000 y
+// 700000. Y el código es de seis dígitos CON ceros a la izquierda (vi `097151`),
+// o sea un millón de valores.
+//
+// Eso da 6 entre un millón por recorrido: ~18 entre diez mil por corrida de 300.
+// Con las corridas de hoy, esperar UN fallo es exactamente lo que pasó: la
+// puerta 83 salió roja en Asia/Tokyo con 299 de 300, y la misma prueba pasó 20
+// veces seguidas en esa zona —6.000 recorridos— sin repetirlo.
+//
+// POR QUÉ ESTO IMPORTA MÁS QUE EL RECORRIDO QUE FALLÓ: una prueba que acusa de
+// FILTRAR UN CÓDIGO DE SEGURIDAD una vez cada tantas corridas enseña a ignorar
+// ese rojo. El día que la filtración sea de verdad, nadie va a mirar.
+//
+// Y DELIMITAR NO BASTA, lo cual descubrió esta misma comprobación en su primera
+// versión: en el número GLV —`GLV-CL-2026-020004`— el consecutivo SÍ está
+// delimitado por guiones, así que un código igual al consecutivo seguiría
+// saltando. Por eso antes de buscar se quita del cuerpo el número GLV, que
+// está ahí POR DISEÑO —la línea de arriba de la comprobación exige que esté—.
+// Se quita lo conocido y benigno, no la propiedad que se defiende.
+//
+// LO QUE NO SE AFLOJA: un código suelto en el texto sigue saltando.
+const codigoSuelto = (cuerpo, code, glv = null) => {
+  const limpio = glv ? cuerpo.split(glv).join(" ") : cuerpo;
+  return new RegExp(`(?<!\\d)${code}(?!\\d)`).test(limpio);
+};
+
+test("el buscador del código distingue una fuga de una coincidencia", () => {
+  // Coincidencia: el código cae DENTRO del NIT o del teléfono. No es fuga.
+  assert.equal(codigoSuelto("NIT 900000001 · Tel +570000000", "000000"), false);
+  // Coincidencia: el código es igual al consecutivo del número GLV, que va en
+  // el correo por diseño. Tampoco es fuga.
+  assert.equal(codigoSuelto("Su número es GLV-CL-2026-020004.", "020004",
+                            "GLV-CL-2026-020004"), false);
+  // Fuga de verdad: el código aparece como su propio valor.
+  assert.equal(codigoSuelto("Su código de verificación fue 000000.", "000000"), true);
+  assert.equal(codigoSuelto("codigo=097151&otro=1", "097151", "GLV-CL-2026-020004"), true);
+});
 let ipn = 0;
 const ip = () => `10.${(ipn >> 16) & 255}.${(ipn >> 8) & 255}.${++ipn & 255}`;
 const post = (body, key = SECRET) => request(app).post("/clients/kyc").set("X-Forwarded-For", ip()).set("X-GLV-Bridge-Key", key).send(body);
@@ -116,7 +164,8 @@ test(`${TOTAL} recorridos completos de registro de clientes`, { timeout: 600000 
         assert.equal(finals.length, 3);
         assert.deepEqual(finals.map((m) => m.to).sort(), ["contabilidad@glvservicesexp.com", `cliente${i}@example.invalid`, "serviciosglvsas@gmail.com"].sort());
         finals.forEach((m) => assert.ok(m.body.includes(done.code)));
-        finals.forEach((m) => assert.ok(!m.body.includes(code)));
+        finals.forEach((m) => assert.ok(!codigoSuelto(m.body, code, done.code),
+          `el correo final repite el código de un solo uso ${code}`));
       }
       // 4) puente → GOS
       const row = () => b.sheets.Clientes.rows[1];
