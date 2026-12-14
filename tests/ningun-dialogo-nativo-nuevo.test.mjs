@@ -35,7 +35,6 @@ const DIALOGO = /\b(?:window\.)?(?:confirm|prompt|alert)\s*\(/;
 // dia que se midio, para que no crezca mientras se convierte.
 const DEUDA = {
   'components/CargoIntelligence.jsx':   'confirm al borrar un calculo de carga',
-  'components/Ganaderia.jsx':           'prompt para el motivo de rechazo sanitario',
   'components/ModulePanels.jsx':        'confirm y alert en acciones de panel',
   'components/OperationsLogistics.jsx': 'alert de resultado de operacion',
   'App.jsx':                            'prompt en ClientDetailModal, que nadie monta',

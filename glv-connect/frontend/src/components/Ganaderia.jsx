@@ -34,6 +34,7 @@ import { useState } from "react";
 import { Card, Btn, Chip, Field, Empty, Fallo, Table } from "./ui/Kit.jsx";
 import { useDatos } from "./ui/Panel.jsx";
 import { useAccion, inputEstilo } from "./ui/Acciones.jsx";
+import { ConfirmacionEnLinea } from "./ConfirmacionEnLinea.jsx";
 import { apiFetch } from "../api.js";
 
 const fila = { display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end" };
@@ -1064,11 +1065,29 @@ function RutasConfirmadas() {
 
   const confirmar = () => apiFetch("/livestock/requirement-routes",
     { method: "POST", body: f });
-  const retirar = (r) => {
-    const motivo = window.prompt(
-      "¿Por qué se retira la confirmación? El expediente vuelve a advertir, " +
-      "así que quien lo lea tiene que saber qué cambió.");
-    if (!motivo) return null;
+  // ─── GOS-399 · EL MOTIVO DEL RETIRO SE PEDIA CON UN `prompt` DEL NAVEGADOR ──
+  //
+  // Un `prompt` nativo NO SE PUEDE PROBAR: no es parte del documento, asi que
+  // ninguna prueba de navegador puede escribir en el ni comprobar que el motivo
+  // llegue. Y en movil varios navegadores lo SUPRIMEN: el cuadro no aparece, la
+  // funcion recibe `null` y el retiro se cancela sin que nadie sepa por que.
+  //
+  // Lo que se pedia ahi no es un detalle: es el motivo por el que se retira la
+  // confirmacion sanitaria de una ruta. El expediente vuelve a advertir y quien
+  // lo lea tiene que saber que cambio. Un control que puede desaparecer en
+  // silencio es el sitio equivocado para eso.
+  //
+  // Pasa al mismo componente en linea que ya usan las otras vistas --nada nuevo,
+  // y por eso no es redundancia-- con el motivo como campo OBLIGATORIO: la regla
+  // de negocio no cambia, antes tambien se cancelaba sin motivo.
+  const [retiroPendiente, setRetiroPendiente] = useState(null);
+
+  const pedirRetiro = (r) => setRetiroPendiente(r);
+
+  const retirar = (motivo) => {
+    const r = retiroPendiente;
+    if (!r) return null;
+    setRetiroPendiente(null);
     return apiFetch("/livestock/requirement-routes/withdraw", { method: "POST",
       body: { origin_country: r.origin_country,
               destination_country: r.destination_country,
@@ -1145,14 +1164,27 @@ function RutasConfirmadas() {
             <td>
               {r.withdrawn_at
                 ? <Chip tone="warn">retirada {r.withdrawn_at}</Chip>
-                : <Btn disabled={obrando}
-                       onClick={() => correr(() => retirar(r), "Confirmación retirada")}>
+                : <Btn disabled={obrando} data-pedir-retiro
+                       onClick={() => pedirRetiro(r)}>
                     Retirar
                   </Btn>}
             </td>
           </tr>
         ))}
       </Table>
+      {retiroPendiente && (
+        <ConfirmacionEnLinea
+          titulo="Retirar la confirmación sanitaria"
+          mensaje={`${retiroPendiente.origin_country} → ${retiroPendiente.destination_country}` +
+                   ` · ${retiroPendiente.species_code}. El expediente vuelve a advertir, así que` +
+                   ` quien lo lea tiene que saber qué cambió.`}
+          peligro
+          campo={{ etiqueta: "¿Por qué se retira?", tipo: "text", requerido: true }}
+          textoConfirmar="Retirar"
+          onConfirmar={(motivo) => correr(() => retirar(motivo), "Confirmación retirada")}
+          onCancelar={() => setRetiroPendiente(null)}
+        />
+      )}
       {(rutas.datos?.rutas || []).length === 0 && (
         <Empty icon="○" title="Ninguna ruta confirmada"
           hint="Todo expediente dirá «cumple lo cargado» hasta que alguien confirme contra la fuente que el catálogo de esa ruta está completo." />
