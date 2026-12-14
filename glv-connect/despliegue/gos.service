@@ -1,0 +1,85 @@
+; ─── GOS · unidad de arranque para systemd ──────────────────────────────────
+;
+; Qué hace: mantiene el servidor de GOS vivo, lo levanta solo al encender la
+; máquina y lo vuelve a levantar si se cae.
+;
+; Dónde va: /etc/systemd/system/gos.service
+; Cómo se enciende:  systemctl daemon-reload && systemctl enable --now gos
+; Cómo se mira:      systemctl status gos    y    journalctl -u gos -f
+;
+; LO QUE ESTÁ VERIFICADO Y LO QUE NO. Este archivo pasó `systemd-analyze verify`
+; sin advertencias, así que la sintaxis y los nombres de las directivas son
+; correctos. NO se pudo arrancar de verdad: el contenedor donde se escribió no
+; tiene init. La primera vez hay que mirar `systemctl status gos` y confirmar
+; que diga `active (running)`.
+
+[Unit]
+Description=GOS · GLV Global Operating System
+Documentation=file:///opt/gos/glv-connect/docs/PUESTA_EN_MARCHA_SERVIDOR_PROPIO.md
+; Espera a que haya red Y a que el disco de la base esté montado. Sin el
+; segundo, un arranque tras un apagón puede encontrar el punto de montaje vacío
+; y SQLite crearía una base nueva ahí: el sistema arrancaría "bien", con cero
+; datos y sin un solo error. Ajuste la ruta si monta el disco en otro lado.
+After=network-online.target
+Wants=network-online.target
+RequiresMountsFor=/var/lib/gos
+
+; EL FRENO VA ACÁ Y NO EN [Service], y lo encontró `systemd-analyze verify`.
+; Escritas en [Service], systemd las IGNORA con un aviso: el freno quedaba
+; escrito y no frenaba nada, así que un fallo de arranque se habría convertido
+; en un bucle de reinicios llenando el disco de bitácora. Es la misma forma de
+; defecto que este proyecto viene cerrando —una opción que se guarda y no
+; decide nada— cometida acá por mí.
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=gos
+Group=gos
+WorkingDirectory=/opt/gos/glv-connect/backend
+; La ruta de node LA ESCRIBE EL INSTALADOR con lo que devuelva `command -v
+; node`, no va adivinada acá: en Ubuntu con el paquete de NodeSource es
+; /usr/bin/node, pero con nvm o con un binario descargado es otra, y una ruta
+; equivocada hace que el servicio falle al arrancar sin explicar por qué.
+ExecStart=__RUTA_DE_NODE__ server.js
+
+; Los secretos van en un archivo aparte con permisos 600, NUNCA en esta unidad:
+; lo que se escribe acá lo puede leer cualquiera con `systemctl cat gos`.
+EnvironmentFile=/etc/gos/gos.env
+
+; Si se cae, vuelve. `RestartSec` evita que un fallo de arranque se convierta en
+; un bucle que llena el disco de bitácora en minutos.
+Restart=always
+RestartSec=5s
+; El freno de reinicios va en [Unit], no acá. Ver la nota de arriba.
+
+; ─── Endurecimiento ────────────────────────────────────────────────────────
+; El servidor queda expuesto a internet, así que corre con lo mínimo.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=false
+
+; `ProtectSystem=strict` deja TODO el disco de solo lectura. Estos dos son los
+; únicos sitios donde GOS escribe: la base y los respaldos locales. Si agrega
+; otro, va acá o el servidor falla al escribir sin decir por qué.
+ReadWritePaths=/var/lib/gos
+ReadWritePaths=/var/backups/gos
+
+; La bitácora va al diario del sistema, que ya rota sola. Redirigirla a un
+; archivo propio es lo que llena un disco sin que nadie lo note.
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=gos
+
+[Install]
+WantedBy=multi-user.target
