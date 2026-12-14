@@ -73,11 +73,34 @@ describe("Document ID — year", () => {
     assert.match(id, /^SCO-GLV-2026-\d{3}$/, "ID should contain year 2026");
   });
 
-  test("genId uses year from injected date (2027)", () => {
+  // GOS-381 · ESTA PRUEBA EXIGIA EL DEFECTO, Y SE DIO VUELTA CON SU MOTIVO
+  //
+  // Afirmaba que `2027-01-01T00:00:00Z` debia numerar en la serie de 2027. Esa
+  // fecha es el 31 DE DICIEMBRE A LAS 19:00 EN BOGOTA: un documento emitido esa
+  // noche en Colombia pertenece a la serie de 2026, y numerarlo en 2027 deja a
+  // la serie que cierra con un hueco que nadie puede explicar despues.
+  //
+  // O sea que la prueba no protegia del defecto del reloj: lo FIJABA. Se
+  // conserva lo que si defendia --que el anio no este escrito fijo y que la
+  // fecha inyectada se respete-- y se corrige lo que afirmaba mal.
+  test("genId toma el anio del DIA DE LA OPERACION, no del reloj UTC", () => {
     const db      = getDb();
     const { genId } = require("../utils/docId");
+    // El instante limite: en UTC ya es 2027, en Bogota todavia es 31-dic-2026.
     const id = genId("FCO", db, new Date("2027-01-01T00:00:00Z"));
-    assert.match(id, /^FCO-GLV-2027-\d{3}$/, "ID should contain year 2027");
+    assert.match(id, /^FCO-GLV-2026-\d{3}$/,
+      "un documento emitido el 31 de diciembre a las 19:00 de Bogota pertenece a " +
+      "la serie de 2026; si sale 2027, la serie que cierra queda con un hueco");
+  });
+
+  test("y una fecha del anio entrante SI numera en el anio entrante", () => {
+    // El contrapeso. Sin esto, la prueba de arriba pasaria tambien si alguien
+    // dejara el anio escrito fijo en 2026, que es el defecto contrario.
+    const db      = getDb();
+    const { genId } = require("../utils/docId");
+    const id = genId("FCO", db, new Date("2027-01-01T12:00:00Z"));
+    assert.match(id, /^FCO-GLV-2027-\d{3}$/,
+      "al mediodia del 1 de enero en Bogota ya es 2027: el anio no puede estar fijo");
   });
 
   test("genId increments counter per type", () => {
