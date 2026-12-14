@@ -290,7 +290,7 @@ router.get("/permits", requirePerm(M, "VER"), (req, res) => {
   q += " ORDER BY id DESC LIMIT ?"; p.push(topeLimite(limit));
   const permits = db.prepare(q).all(...p).map(x => ({
     ...x, effective_status: sst.permitStatus(x),
-    signatures: sst.signaturesOf("sst_work_permit", x.id),
+    signatures: fm.firmasDe("sst_work_permit", x.id),
   }));
   return ok(res, { permits });
 });
@@ -443,7 +443,7 @@ router.get("/ppe", requirePerm(M, "VER"), (req, res) => {
                 ORDER BY id DESC LIMIT 200`).all(...f.params));
   return ok(res, { deliveries: rows.map(d => ({
     ...d, items: JSON.parse(d.items_json || "[]"),
-    signatures: sst.signaturesOf("sst_ppe_delivery", d.id) })) });
+    signatures: fm.firmasDe("sst_ppe_delivery", d.id) })) });
 });
 
 router.post("/ppe", requirePerm(M, "CREAR"), (req, res) => {

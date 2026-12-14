@@ -506,16 +506,32 @@ function nextCode(prefix, table, column, organizationId = null) {
 //
 // Se borra en vez de dejarse: mientras esté exportada, montarle una ruta
 // reintroduce el agujero en una línea.
-function signaturesOf(entityType, entityId) {
-  return db.prepare(`SELECT id, signer_role, signer_name, signer_document, signer_position,
-    method, signed_at, latitude, longitude FROM sig_signatures
-    WHERE entity_type = ? AND entity_id = ? ORDER BY id`).all(entityType, entityId);
-}
+// ─── GOS-434 · Y acá vivía `signaturesOf`, por la misma razón ───────────────
+//
+// Era la SEGUNDA función que leía `sig_signatures`, con una lista de columnas
+// escrita a mano que OMITÍA `revoked_at`, `user_id` y `role_verified`. La otra
+// —`firmas.firmasDe`— devuelve `s.*` más el nombre del usuario, así que las dos
+// leían la misma tabla y NO decían lo mismo.
+//
+// GOS-38 arregló la ruta genérica de firmas para que usara la buena, y dejó el
+// comentario diciendo que la brecha quedaba cerrada. Quedó cerrada en UNO de
+// tres sitios: `GET /sst/permits` y `GET /sst/ppe` seguían usando ésta.
+//
+// Medido por la ruta real antes de tocar nada: un permiso de ALTURAS con la
+// firma ANULADA devolvía la firma como si valiera, sin una sola señal. En un
+// permiso de alturas la firma es lo único que separa a alguien de subirse a un
+// andamio —lo dice el comentario de GOS-51, doce líneas más arriba, sobre el
+// firmante viejo que se borró por este mismo motivo—.
+//
+// Se borra en vez de corregirse, igual que aquél: mientras esté exportada,
+// montarle una ruta reintroduce el defecto en una línea. Las firmas se leen por
+// `firmas.firmasDe` y por ninguna otra parte; si hace falta otra columna, se
+// agrega allí. Trinquete en `tests/firma-anulada-se-ve-anulada.test.js`.
 
 module.exports = {
   PERMIT_TYPES, EXAM_TYPES, PHVA,
   gtc45, permitStatus, validatePermit, leerMediciones, MEDICIONES,
   computeIndicators, planProgress, assessmentScore, upcomingExpirations,
-  nextCode, signaturesOf,
+  nextCode,
   registrarFurat, furatPendientes, TIPOS_REPORTABLES_FURAT,
 };

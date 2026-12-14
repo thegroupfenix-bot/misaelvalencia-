@@ -637,7 +637,7 @@ test("la firma guarda la identidad REAL, la hora y la ubicación", async () => {
     document_hash: "abc123", latitude: 10.96, longitude: -74.79 });
   assert.equal(r.status, 200, JSON.stringify(r.body));
 
-  const sigs = sst.signaturesOf("sst_ppe_delivery", d.body.id);
+  const sigs = fm.firmasDe("sst_ppe_delivery", d.body.id);
   assert.equal(sigs.length, 1);
   assert.notEqual(sigs[0].signer_name, "Rosa Díaz Falsa",
     "el nombre del cuerpo NO puede llegar a la firma");
