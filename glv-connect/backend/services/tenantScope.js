@@ -37,6 +37,24 @@ const fecha = require("../utils/fechaLocal");
 // el detector la declare cubierta sin estarlo.
 const ORG_SCOPED = new Set([
 
+  // ─── GOS-375 · LAS DOS ULTIMAS TABLAS CON COLUMNA DE EMPRESA ──────────────
+  //
+  // Medido contra el esquema vivo, no contra el texto de una prueba: de las 299
+  // tablas, 83 tienen `organization_id`, y estas DOS eran las unicas que no
+  // estaban registradas. Ninguna tiene fuga --revise sus 16 consultas una por
+  // una antes de tocar nada-- asi que esto no cierra un agujero: cierra el
+  // hueco de VIGILANCIA. Una tabla fuera del registro es una que la detectora
+  // no mira, y lo que no se mira es donde aparece la consulta de manana.
+  //
+  // `client_advances` son los anticipos de clientes: la plata que el cliente
+  // adelanta antes de que el servicio se preste, con su saldo por aplicar. Lo
+  // que se veria cruzado no es un dato comercial, es cuanto debe cada quien.
+  //
+  // `acc_posting_rules` dice a que cuenta contable va cada documento. Una regla
+  // de otra empresa aplicada aca no «se ve mal»: asienta la plata en la cuenta
+  // equivocada de un libro que despues alguien firma.
+  "client_advances", "acc_posting_rules",
+
   // ─── GOS-254 · LA BITÁCORA DE AUDITORÍA ───────────────────────────────────
   //
   // Última de las cuatro que quedaban pendientes de registro, y la única de las

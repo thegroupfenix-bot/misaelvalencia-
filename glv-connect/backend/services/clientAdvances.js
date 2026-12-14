@@ -407,8 +407,23 @@ function revertirAbono(applicationId, { reason } = {}, userId = null) {
     }
     // Vuelve a quedar disponible: el estado se recalcula de la suma, no se
     // adivina por el camino que lo trajo hasta acá.
-    const anticipo = db.prepare("SELECT amount_minor FROM client_advances WHERE id = ?")
-      .get(app.advance_id);
+    // GOS-375 · El filtro va DENTRO de la consulta, no en el vecindario. El
+    // `UPDATE` de arriba ya acota por empresa con su `EXISTS`, asi que hoy esta
+    // lectura no puede traer un anticipo ajeno --y la detectora la marco igual,
+    // con razon: el id viene de la peticion, y una guarda que vive en la linea
+    // de al lado se borra en un refactor sin que nada avise. La consulta queda
+    // abierta y sigue pareciendo correcta.
+    const anticipo = db.prepare(
+      "SELECT amount_minor FROM client_advances WHERE id = ? AND organization_id IS ?")
+      .get(app.advance_id, a.organizationId);
+    if (!anticipo) {
+      // No deberia pasar: el UPDATE ya comprobo la pertenencia. Si pasa, el
+      // anticipo se fue entre una linea y la otra, y recalcular su estado con
+      // un dato que no esta es peor que decir que no se pudo.
+      resultado = fail("ANTICIPO_NO_ENCONTRADO",
+        "El anticipo dejo de estar disponible mientras se reversaba el abono.");
+      return;
+    }
     const estado = abonadoDelAnticipo(app.advance_id, a.organizationId)
       >= Number(anticipo.amount_minor)
       ? "APLICADO" : "DISPONIBLE";
