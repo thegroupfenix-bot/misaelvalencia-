@@ -22,7 +22,7 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const ORIGIN = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] });
 
-const QUOTE = { id: 7, quote_number: 'COT-FICT-0007', status: 'PENDING_APPROVAL', product_code: 'PROD-X', origin_country: 'CO', destination_country: 'CN',
+const QUOTE = { id: 7, quote_number: 'COT-FICT-0007', status: 'PENDING_APPROVAL', product_code: 'PROD-FICTICIO-DE-NOMBRE-LARGO-PARA-FORZAR-DESBORDE-EN-MOVIL', origin_country: 'CO', destination_country: 'CN',
   quantity: 100, unit: 'kg', currency: 'USD', price_per_unit: 5, total_value: 500, min_authorized_price: 4, incoterm: 'CIF', created_by: 'ficticio', submitted_by: 'ficticio', audit: [] };
 const json = (route, body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
@@ -95,6 +95,8 @@ async function assertInFlow(page, testId, label) {
 }
 
 const results = [];
+const scrolled = [];
+const skipped = [];
 for (const [vpName, viewport] of [['escritorio', { width: 1280, height: 800 }], ['móvil', { width: 390, height: 844 }]]) {
   // ── Listado (cola de aprobaciones) ──────────────────────────────────────────
   for (const kind of ['approve', 'reject']) {
@@ -153,27 +155,37 @@ for (const [vpName, viewport] of [['escritorio', { width: 1280, height: 800 }], 
       const etiqueta = `${vpName} · tabla desplazada · ${kind}`;
       await goApprovals(p2);
 
-      const movida = await p2.evaluate(() => {
-        const env = document.querySelector('.gos-tabla-ancha');
-        if (!env) return { aplica: false, motivo: 'sin contenedor de tabla' };
-        if (env.scrollWidth <= env.clientWidth + 1) return { aplica: false, motivo: 'la tabla cabe' };
-        env.scrollLeft = env.scrollWidth;
-        return { aplica: true, sl: env.scrollLeft, sw: env.scrollWidth };
-      });
+      // El contenedor de ESTA fila debe existir siempre: si falta, es un fallo, no un "no aplica".
+      const envL = p2.locator('.gos-tabla-ancha', { hasText: 'COT-FICT-0007' }).first();
+      assert.equal(await envL.count(), 1, `${etiqueta}: falta .gos-tabla-ancha con la fila COT-FICT-0007`);
+      const medida = await envL.evaluate((env) => ({ sw: env.scrollWidth, cw: env.clientWidth }));
+      const desborda = medida.sw > medida.cw + 1;
 
-      if (movida.aplica) {
-        // Contrapeso: se exige que la tabla se haya desplazado DE VERDAD. Sin
-        // esto, un contenedor que no desplaza nada haria pasar la prueba sin
-        // medir nada, que es el verde vacio que ya costo dos pruebas hoy.
-        assert.ok(movida.sl > 0,
-          `${etiqueta}: la tabla no se desplazo, asi que el caso no se probo`);
-        await p2.getByRole('button', { name: kind === 'approve' ? /^\s*Aprobar/ : /^\s*Rechazar/ }).first().click();
+      if (!desborda && viewport.width >= 500) {
+        // Unica omision permitida: la tabla cabe en escritorio. Se declara y NO cuenta como PASS.
+        skipped.push(etiqueta);
+        console.log('SKIP', etiqueta, `(la tabla cabe en escritorio: ${medida.sw} <= ${medida.cw}; no se cuenta como PASS)`);
+      } else {
+        // En 390 px la tabla DEBE desbordar (datos largos); si no, el caso no se probo.
+        assert.ok(desborda, `${etiqueta}: la tabla no desborda a ${viewport.width}px (${medida.sw} <= ${medida.cw}), el caso no se probo`);
+        const sl = await envL.evaluate((env) => { env.scrollLeft = env.scrollWidth; return env.scrollLeft; });
+        assert.ok(sl > 0, `${etiqueta}: la tabla no se desplazo, asi que el caso no se probo`);
+        const trig = envL.getByRole('button', { name: kind === 'approve' ? /^\s*Aprobar/ : /^\s*Rechazar/ }).first();
+        assert.equal(await trig.count(), 1, `${etiqueta}: falta el boton dentro del contenedor de la fila`);
+        await trig.click({ force: true });
         await p2.waitForSelector(sel);
+        const despues = await p2.evaluate(() => {
+          const env = document.querySelector('.gos-tabla-ancha');
+          const main = document.querySelector('main');
+          return { envSl: env ? env.scrollLeft : -1, mainSl: main ? main.scrollLeft : -1, docSl: document.documentElement.scrollLeft };
+        });
+        assert.ok(despues.envSl > 0, `${etiqueta}: la tabla ya no esta desplazada al abrir la confirmacion (scrollLeft=${despues.envSl})`);
+        assert.equal(despues.mainSl, 0, `${etiqueta}: main.scrollLeft=${despues.mainSl}, el contenido entero se desplazo`);
+        assert.equal(despues.docSl, 0, `${etiqueta}: el documento se desplazo de lado`);
         await assertInFlow(p2, `confirm-list-${kind}`, etiqueta);
         assert.equal(posts2.length, 0, `${etiqueta}: abrir no envia nada`);
-        console.log('PASS', etiqueta, `(tabla en ${movida.sl}px de ${movida.sw})`);
-      } else {
-        console.log('PASS', etiqueta, `(no aplica: ${movida.motivo})`);
+        scrolled.push(etiqueta);
+        console.log('PASS', etiqueta, `(tabla en ${sl}px de ${medida.sw}; main.scrollLeft=0)`);
       }
       await c2.close();
     }
@@ -213,4 +225,7 @@ for (const [vpName, viewport] of [['escritorio', { width: 1280, height: 800 }], 
 }
 await browser.close(); server.close();
 assert.equal(results.length, 8);
-console.log(`OK ${results.length} escenarios (4 confirmaciones × escritorio y móvil)`);
+// El caso de tabla desplazada es obligatorio en movil (390 px): 2 escenarios. En escritorio solo se omite si la tabla cabe.
+assert.equal(scrolled.filter((e) => e.startsWith('móvil')).length, 2, 'movil: aprobar y rechazar con la tabla desplazada son obligatorios');
+assert.equal(scrolled.length + skipped.length, 4, 'los 4 casos de tabla desplazada deben ejecutarse o declararse omitidos');
+console.log(`OK ${results.length} escenarios (4 confirmaciones × escritorio y móvil) + ${scrolled.length} con tabla desplazada, ${skipped.length} omitidos`);
