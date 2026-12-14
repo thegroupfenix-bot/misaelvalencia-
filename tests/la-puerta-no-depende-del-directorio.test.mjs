@@ -21,7 +21,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 
 test('la puerta se para en la raíz antes de correr cualquier suite', async () => {
   const g = await readFile('glv-connect/backend/herramientas/puerta-de-calidad.sh', 'utf8');
@@ -118,4 +118,33 @@ test('GOS-378 · un rojo de la suite nombra la prueba que fallo', async () => {
   // puerta dejaria de poder decir verde o rojo.
   assert.match(g, /grep -E '\^# \(pass\|fail\)'/,
     'el conteo de pass/fail sigue siendo lo que decide el veredicto');
+});
+
+test('GOS-393 · el registro de pruebas de la raiz coincide con la realidad', async () => {
+  // El defecto que fija, y es el mismo patron que GOS-391 y GOS-392 encontraron
+  // en otras guardas: el piso de la puerta se escribio cuando habia 12 pruebas
+  // en la raiz. Al medirlo habia 27. Quince podian desaparecer y la puerta
+  // seguia dando su piso por bueno, porque un piso que vale la mitad de la
+  // realidad no detecta perder la mitad: solo detecta perderlo todo.
+  //
+  // Esta prueba es la otra mitad del trinquete. La puerta se pone roja si hay
+  // MENOS de lo registrado; esta falla si hay MAS, para obligar a subir el
+  // numero en el mismo commit que agrega la prueba. Sin ella, el registro se
+  // queda atras otra vez y volvemos exactamente al defecto de origen.
+  const g = await readFile('glv-connect/backend/herramientas/puerta-de-calidad.sh', 'utf8');
+  const leer = (nombre) => {
+    const m = new RegExp(`^${nombre}=(\\d+)`, 'm').exec(g);
+    assert.ok(m, `la puerta tiene que declarar ${nombre}`);
+    return Number(m[1]);
+  };
+
+  const archivos = (await readdir('tests')).filter(f => f.endsWith('.test.mjs'));
+  const corridas = archivos.filter(f => !f.includes('browser')).length;
+
+  assert.equal(leer('REGISTRO_TOTAL'), archivos.length,
+    `la puerta registra ${leer('REGISTRO_TOTAL')} pruebas en la raiz y hay ${archivos.length}. ` +
+    'Si se agregaron, suba el numero en la puerta; si se perdieron, averigue cuales ' +
+    'antes de bajarlo.');
+  assert.equal(leer('REGISTRO_CORRIDAS'), corridas,
+    `la puerta registra ${leer('REGISTRO_CORRIDAS')} pruebas sin navegador y hay ${corridas}.`);
 });

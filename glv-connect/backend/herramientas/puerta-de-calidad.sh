@@ -235,10 +235,30 @@ done
 # ocho de navegador borradas. Un piso sobre el total equivocado es un piso que no
 # sostiene nada.
 #
-# Son pisos, no números exactos: agregar pruebas no debe romper la puerta,
-# perderlas sí.
-PISO_CORRIDAS=4
-PISO_TOTAL=12
+# ─── GOS-393 · EL PISO SE QUEDO EN LA MITAD DE LA REALIDAD ───────────────────
+#
+# El defecto que cierra, y es el MISMO PATRON que GOS-391 y GOS-392 encontraron
+# en otras guardas, esta vez dentro de la propia puerta: estos numeros se
+# escribieron cuando habia 12 pruebas en la raiz. Hoy hay 27. O sea que QUINCE
+# podian desaparecer y la puerta seguia dando su piso por bueno.
+#
+# El comentario de arriba decia «son pisos, no numeros exactos: agregar pruebas
+# no debe romper la puerta, perderlas si». La intencion es correcta. Pero un piso
+# que vale la mitad de la realidad no detecta perder la mitad: solo detecta
+# perderlo TODO.
+#
+# Se cambia por un trinquete de dos sentidos, como los de GOS-391 y GOS-392:
+#   · menos de lo registrado -> la puerta se pone ROJA (se perdieron pruebas);
+#   · mas de lo registrado  -> la puerta AVISA y pide subir el numero, sin
+#     ponerse roja, para que agregar una prueba no bloquee el trabajo pero
+#     tampoco pase inadvertido.
+#
+# Asi el numero no puede volver a quedarse atras en silencio, que es lo unico que
+# la version anterior permitia.
+REGISTRO_CORRIDAS=8
+REGISTRO_TOTAL=27
+PISO_CORRIDAS=$REGISTRO_CORRIDAS
+PISO_TOTAL=$REGISTRO_TOTAL
 corridas=0
 total=0
 for t in "$RAIZ"/tests/*.test.mjs; do
@@ -246,6 +266,11 @@ for t in "$RAIZ"/tests/*.test.mjs; do
   total=$((total + 1))
   case "$(basename "$t")" in *browser*) ;; *) corridas=$((corridas + 1)) ;; esac
 done
+if [ "$total" -gt "$REGISTRO_TOTAL" ] || [ "$corridas" -gt "$REGISTRO_CORRIDAS" ]; then
+  echo "  AVISO: hay mas pruebas que las registradas ($corridas/$REGISTRO_CORRIDAS corridas, $total/$REGISTRO_TOTAL totales)."
+  echo "  Suba REGISTRO_CORRIDAS y REGISTRO_TOTAL en esta puerta, o el numero vuelve a"
+  echo "  quedarse atras y dejara de detectar que se pierdan pruebas."
+fi
 if [ "$corridas" -lt "$PISO_CORRIDAS" ]; then
   echo "  NO SE ENCONTRARON LAS PRUEBAS QUE ESTA PUERTA CORRE: $corridas de al menos $PISO_CORRIDAS."
   echo "  Se buscaron en: $RAIZ/tests/"
