@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { api } from "../api.js";
+import { ConfirmacionEnLinea } from "./ConfirmacionEnLinea.jsx";
 import { PANEL_EN_LINEA, alMontar } from "./panelEnLinea.js";
 
 // ─── Price status helpers ─────────────────────────────────────────────────────
@@ -161,7 +162,7 @@ function ProductModal({ product: p, onClose, isAdmin, onEdit, onArchive, onDupli
               <button onClick={() => onHistoryOpen(p)} style={{ padding: "6px 14px", borderRadius: 7, border: "1px solid rgba(255,255,255,0.4)", background: "rgba(255,255,255,0.15)", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
                 <i className="ti ti-history" style={{ marginRight: 5 }} />Historial
               </button>
-              <button onClick={() => { if (confirm(`¿Archivar "${p.name_es}"?`)) { onArchive(p); onClose(); } }} style={{ padding: "6px 14px", borderRadius: 7, border: "1px solid rgba(239,68,68,0.5)", background: "rgba(239,68,68,0.2)", color: "#fca5a5", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
+              <button onClick={() => onArchive(p)} style={{ padding: "6px 14px", borderRadius: 7, border: "1px solid rgba(239,68,68,0.5)", background: "rgba(239,68,68,0.2)", color: "#fca5a5", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
                 <i className="ti ti-archive" style={{ marginRight: 5 }} />Archivar
               </button>
             </div>
@@ -348,7 +349,7 @@ function ProductCard({ product: p, onClick, isAdmin, onEdit, onArchive, onRestor
               <button onClick={stopProp(onHistoryOpen)} style={{ padding: "5px 8px", border: "1px solid #e5e7eb", borderRadius: 6, background: "#fff", cursor: "pointer", fontSize: 11, color: "#6b7280" }} title="Historial de precios">
                 <i className="ti ti-history" />
               </button>
-              <button onClick={(e) => { e.stopPropagation(); if (confirm(`¿Archivar "${p.name_es}"?`)) onArchive(p); }} style={{ padding: "5px 8px", border: "1px solid #fee2e2", borderRadius: 6, background: "#fff", cursor: "pointer", fontSize: 11, color: "#ef4444" }} title="Archivar">
+              <button onClick={(e) => { e.stopPropagation(); onArchive(p); }} style={{ padding: "5px 8px", border: "1px solid #fee2e2", borderRadius: 6, background: "#fff", cursor: "pointer", fontSize: 11, color: "#ef4444" }} title="Archivar">
                 <i className="ti ti-archive" />
               </button>
             </>
@@ -550,6 +551,7 @@ export function PriceCenterView({ user, isModal = false, onClose, onSelectRefere
   const [selectedIds, setSelectedIds]     = useState(new Set());
   const [historyProduct, setHistoryProduct] = useState(null);
   const [bulkLoading, setBulkLoading]       = useState(false);
+  const [pendiente, setPendiente]           = useState(null); // confirmación en línea
 
   const isAdmin = ["SUPER_ADMIN", "CORPORATE_ADMIN"].includes(user?.role);
 
@@ -615,13 +617,25 @@ export function PriceCenterView({ user, isModal = false, onClose, onSelectRefere
   const handleBulk = async (action) => {
     if (!selectedIds.size) return;
     const label = action === "archive" ? "archivar" : action === "restore" ? "restaurar" : "eliminar definitivamente";
-    if (!confirm(`¿${label.charAt(0).toUpperCase() + label.slice(1)} ${selectedIds.size} producto(s)?`)) return;
-    setBulkLoading(true);
-    try {
-      await api.adminBulkPcProducts({ ids: [...selectedIds], action });
-      loadProducts(selected, search, showArchived);
-    } finally { setBulkLoading(false); }
+    const ids = [...selectedIds];
+    setPendiente({
+      titulo: `¿${label.charAt(0).toUpperCase() + label.slice(1)} ${ids.length} producto(s)?`,
+      peligro: action !== "restore", textoConfirmar: label.charAt(0).toUpperCase() + label.slice(1),
+      alConfirmar: async () => {
+        setPendiente(null);
+        setBulkLoading(true);
+        try {
+          await api.adminBulkPcProducts({ ids, action });
+          loadProducts(selected, search, showArchived);
+        } finally { setBulkLoading(false); }
+      },
+    });
   };
+
+  const pedirArchivar = (p) => setPendiente({
+    titulo: `¿Archivar "${p.name_es}"?`, peligro: true, textoConfirmar: "Archivar",
+    alConfirmar: () => { setPendiente(null); handleArchive(p); setDetailProduct(null); },
+  });
 
   const containerStyle = isModal ? { ...PANEL_EN_LINEA } : {};
   const innerStyle = isModal ? {
@@ -735,7 +749,7 @@ export function PriceCenterView({ user, isModal = false, onClose, onSelectRefere
                   selected={selectedIds.has(p.id)}
                   onSelect={toggleSelect}
                   onEdit={(prod) => setAdminModal(prod)}
-                  onArchive={handleArchive}
+                  onArchive={pedirArchivar}
                   onRestore={handleRestore}
                   onDuplicate={handleDuplicate}
                   onHistoryOpen={setHistoryProduct}
@@ -750,6 +764,10 @@ export function PriceCenterView({ user, isModal = false, onClose, onSelectRefere
 
   return (
     <>
+      {pendiente && (
+        <ConfirmacionEnLinea key={pendiente.titulo} titulo={pendiente.titulo} peligro={pendiente.peligro} textoConfirmar={pendiente.textoConfirmar}
+          onConfirmar={pendiente.alConfirmar} onCancelar={() => setPendiente(null)} />
+      )}
       {isModal ? <div style={containerStyle}>{content}</div> : content}
 
       {/* Product detail modal */}
@@ -761,7 +779,7 @@ export function PriceCenterView({ user, isModal = false, onClose, onSelectRefere
               onClose={() => setDetailProduct(null)}
               isAdmin={isAdmin}
               onEdit={(p) => { setDetailProduct(null); setAdminModal(p); }}
-              onArchive={(p) => { handleArchive(p); setDetailProduct(null); }}
+              onArchive={pedirArchivar}
               onDuplicate={(p) => { handleDuplicate(p); setDetailProduct(null); }}
               onHistoryOpen={(p) => { setDetailProduct(null); setHistoryProduct(p); }}
             />

@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { api } from "../api.js";
+import { ConfirmacionEnLinea, AvisoEnLinea } from "./ConfirmacionEnLinea.jsx";
+import { alMontar } from "./panelEnLinea.js";
 
 // ─── Status config ────────────────────────────────────────────────────────────
 const KYC_STATUS_CONFIG = {
@@ -80,6 +82,7 @@ export function GosLeadsPanel({ user, showNotif }) {
   const [modalLoading, setModalLoading] = useState(false);
   const [editMode, setEditMode]         = useState(false);
   const [saving, setSaving]             = useState(false);
+  const [pendiente, setPendiente]       = useState(null); // confirmación en línea (sustituye confirm/prompt)
   const [statusChanging, setStatusChanging]       = useState(false);
   const [lifecycleChanging, setLifecycleChanging] = useState(false);
   const [lifecycleHistory, setLifecycleHistory]   = useState(null);
@@ -126,7 +129,7 @@ export function GosLeadsPanel({ user, showNotif }) {
       .finally(() => setModalLoading(false));
   };
 
-  const closeModal = () => { setSelected(null); setKycDetail(null); setEditMode(false); setLifecycleHistory(null); };
+  const closeModal = () => { setPendiente(null); setSelected(null); setKycDetail(null); setEditMode(false); setLifecycleHistory(null); };
 
   // ── Update KYC status ───────────────────────────────────────────────────────
   const changeStatus = async (kyc_status, lead_status) => {
@@ -193,13 +196,16 @@ export function GosLeadsPanel({ user, showNotif }) {
       DUPLICATE:  `¿Marcar ${selected.glv_code} como duplicado del registro ID ${extraData.duplicate_of}?`,
       REACTIVATE: `¿Reactivar ${selected.glv_code}? El ciclo de vida volverá a ACTIVO.`,
     };
-    if (!window.confirm(confirm_msg[action])) return;
-
-    let reason = null;
+    const ejecutar = (reason) => aplicarLifecycle(action, reason, extraData, ACTION_LABELS);
     if (action === "ON_HOLD" || action === "ARCHIVE") {
-      reason = window.prompt("Motivo (opcional):") || null;
+      setPendiente({ titulo: confirm_msg[action], campo: { etiqueta: "Motivo (opcional)", tipo: "text" }, textoConfirmar: ACTION_LABELS[action], alConfirmar: (v) => ejecutar((v || "").trim() || null) });
+    } else {
+      setPendiente({ titulo: confirm_msg[action], textoConfirmar: ACTION_LABELS[action], alConfirmar: () => ejecutar(null) });
     }
+  };
 
+  const aplicarLifecycle = async (action, reason, extraData, ACTION_LABELS) => {
+    setPendiente(null);
     setLifecycleChanging(true);
     try {
       const updated = await api.updateLifecycle(selected.id, { action, reason, ...extraData });
@@ -216,11 +222,12 @@ export function GosLeadsPanel({ user, showNotif }) {
 
   const markDuplicate = async () => {
     if (!selected) return;
-    const raw = window.prompt(`Ingrese el ID numérico del registro canónico (del cual ${selected.glv_code} es duplicado):`);
-    if (!raw) return;
-    const dup_id = parseInt(raw, 10);
-    if (!dup_id || isNaN(dup_id)) { showNotif("ID inválido", "error"); return; }
-    await updateLifecycle("DUPLICATE", { duplicate_of: dup_id });
+    setPendiente({
+      titulo: `Ingrese el ID numérico del registro canónico (del cual ${selected.glv_code} es duplicado)`,
+      campo: { etiqueta: "ID del registro canónico", tipo: "text", requerido: true, validar: (v) => (/^\d+$/.test(v.trim()) && parseInt(v, 10) > 0 ? "" : "ID inválido") },
+      textoConfirmar: "Continuar",
+      alConfirmar: (v) => updateLifecycle("DUPLICATE", { duplicate_of: parseInt(v, 10) }),
+    });
   };
 
   const loadLifecycleHistory = async () => {
@@ -261,44 +268,58 @@ export function GosLeadsPanel({ user, showNotif }) {
   };
 
   const deleteDoc = async (clientId, docId) => {
-    if (!window.confirm("¿Eliminar este documento? Esta acción no se puede deshacer.")) return;
-    try {
-      await api.deleteClientDocument(clientId, docId);
-      showNotif("Documento eliminado");
-      setDocs(prev => prev.filter(d => d.id !== docId));
-    } catch (e) {
-      showNotif(e.message, "error");
-    }
+    setPendiente({ titulo: "¿Eliminar este documento?", mensaje: "Esta acción no se puede deshacer.", peligro: true, textoConfirmar: "Eliminar documento", alConfirmar: async () => {
+      setPendiente(null);
+      try {
+        await api.deleteClientDocument(clientId, docId);
+        showNotif("Documento eliminado");
+        setDocs(prev => prev.filter(d => d.id !== docId));
+      } catch (e) {
+        showNotif(e.message, "error");
+      }
+    } });
   };
 
   // ── Permanent delete (SUPER_ADMIN only) ────────────────────────────────────
   const permanentDelete = async () => {
     if (!selected) return;
-    if (!window.confirm(`⚠ ELIMINACIÓN PERMANENTE\n\nEsta acción NO se puede deshacer.\nSe eliminará el lead ${selected.glv_code} y todos sus submissions.\n\n¿Confirmar eliminación permanente?`)) return;
-    const confirm2 = window.prompt(`Para confirmar, escriba el GLV code exacto: ${selected.glv_code}`);
-    if (confirm2 !== selected.glv_code) { showNotif("Confirmación incorrecta. Eliminación cancelada.", "error"); return; }
-    try {
-      await api.deleteLead(selected.id);
-      showNotif(`Lead ${selected.glv_code} eliminado permanentemente`);
-      closeModal();
-      load();
-    } catch (e) {
-      showNotif(e.message, "error");
-    }
+    const lead = selected;
+    setPendiente({
+      titulo: "⚠ ELIMINACIÓN PERMANENTE",
+      mensaje: `Esta acción NO se puede deshacer.\nSe eliminará el lead ${lead.glv_code} y todos sus submissions.\n\n¿Confirmar eliminación permanente?`,
+      peligro: true, textoConfirmar: "Continuar",
+      alConfirmar: () => setPendiente({
+        titulo: "Segunda confirmación", mensaje: "Escriba el GLV code exacto para eliminar el lead.", peligro: true, codigo: lead.glv_code, textoConfirmar: "Eliminar definitivamente",
+        alConfirmar: async () => {
+          setPendiente(null);
+          try {
+            await api.deleteLead(lead.id);
+            showNotif(`Lead ${lead.glv_code} eliminado permanentemente`);
+            closeModal();
+            load();
+          } catch (e) {
+            showNotif(e.message, "error");
+          }
+        },
+      }),
+    });
   };
 
   // ── Archive client ──────────────────────────────────────────────────────────
   const archiveClient = async () => {
     if (!selected) return;
-    if (!window.confirm(`¿Archivar cliente ${selected.glv_code}? Se marcará como inactivo pero no se eliminará.`)) return;
-    try {
-      await api.archiveClient(selected.id);
-      showNotif("Cliente archivado");
-      closeModal();
-      load();
-    } catch (e) {
-      showNotif(e.message, "error");
-    }
+    const lead = selected;
+    setPendiente({ titulo: `¿Archivar cliente ${lead.glv_code}?`, mensaje: "Se marcará como inactivo pero no se eliminará.", textoConfirmar: "Archivar", alConfirmar: async () => {
+      setPendiente(null);
+      try {
+        await api.archiveClient(lead.id);
+        showNotif("Cliente archivado");
+        closeModal();
+        load();
+      } catch (e) {
+        showNotif(e.message, "error");
+      }
+    } });
   };
 
   // ── Delete lead ─────────────────────────────────────────────────────────────
@@ -308,15 +329,18 @@ export function GosLeadsPanel({ user, showNotif }) {
       showNotif("No se puede eliminar un cliente activo. Use la función de archivar.", "error");
       return;
     }
-    if (!window.confirm(`¿ELIMINAR PERMANENTEMENTE el lead ${selected.glv_code}?\n\nEsta acción no se puede deshacer. El registro y sus submissions serán eliminados del sistema.`)) return;
-    try {
-      await api.deleteLead(selected.id);
-      showNotif(`Lead ${selected.glv_code} eliminado`);
-      closeModal();
-      load();
-    } catch (e) {
-      showNotif(e.message, "error");
-    }
+    const lead = selected;
+    setPendiente({ titulo: `¿ELIMINAR PERMANENTEMENTE el lead ${lead.glv_code}?`, mensaje: "Esta acción no se puede deshacer. El registro y sus submissions serán eliminados del sistema.", peligro: true, textoConfirmar: "Eliminar lead", alConfirmar: async () => {
+      setPendiente(null);
+      try {
+        await api.deleteLead(lead.id);
+        showNotif(`Lead ${lead.glv_code} eliminado`);
+        closeModal();
+        load();
+      } catch (e) {
+        showNotif(e.message, "error");
+      }
+    } });
   };
 
   // ── Filter ──────────────────────────────────────────────────────────────────
@@ -385,6 +409,7 @@ export function GosLeadsPanel({ user, showNotif }) {
         )}
       </div>
 
+      {!selected && (<>
       {/* Table */}
       {loading ? (
         <div style={{ textAlign: "center", padding: "3rem", color: "var(--color-text-secondary)" }}>
@@ -443,7 +468,9 @@ export function GosLeadsPanel({ user, showNotif }) {
         </div>
       )}
 
-      {/* KYC Detail Modal */}
+      </>)}
+
+      {/* KYC Detail (en línea) */}
       {selected && (
         <KycModal
           lead={selected}
@@ -458,6 +485,8 @@ export function GosLeadsPanel({ user, showNotif }) {
           activeTab={activeTab}
           setActiveTab={setActiveTab}
           onClose={closeModal}
+          pendiente={pendiente}
+          onCancelarPendiente={() => setPendiente(null)}
           onChangeStatus={changeStatus}
           onAssignAgent={assignAgent}
           onSaveNotes={saveNotes}
@@ -482,7 +511,7 @@ export function GosLeadsPanel({ user, showNotif }) {
 }
 
 // ─── KYC Modal ────────────────────────────────────────────────────────────────
-function KycModal({ lead, detail, loading, agents, editMode, saving, statusChanging, lifecycleChanging, lifecycleHistory, docs, docsLoading, docsUploading, onLoadDocs, onUploadDoc, onDeleteDoc, activeTab, setActiveTab, onClose, onChangeStatus, onAssignAgent, onSaveNotes, onArchive, onDelete, onUpdateLifecycle, onMarkDuplicate, onPermanentDelete, onLoadLifecycleHistory, onToggleEdit, user }) {
+function KycModal({ lead, detail, loading, agents, editMode, saving, statusChanging, lifecycleChanging, lifecycleHistory, docs, docsLoading, docsUploading, onLoadDocs, onUploadDoc, onDeleteDoc, activeTab, setActiveTab, onClose, pendiente, onCancelarPendiente, onChangeStatus, onAssignAgent, onSaveNotes, onArchive, onDelete, onUpdateLifecycle, onMarkDuplicate, onPermanentDelete, onLoadLifecycleHistory, onToggleEdit, user }) {
   const client  = detail?.client  || {};
   const kd      = client.kyc_data || {};
   const [notes, setNotes]               = useState("");
@@ -510,8 +539,20 @@ function KycModal({ lead, detail, loading, agents, editMode, saving, statusChang
   ];
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.55)", zIndex: 1000, display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "2rem 1rem", overflowY: "auto" }}>
-      <div style={{ background: "var(--color-background-primary)", borderRadius: 16, width: "100%", maxWidth: 800, boxShadow: "0 8px 40px rgba(0,0,0,0.2)" }}>
+    <section ref={alMontar} data-ficha-kyc aria-label={`Ficha KYC ${lead.glv_code || ""}`} onKeyDown={(e) => { if (e.key === "Escape" && !pendiente) onClose(); }}
+      style={{ position: "relative", display: "flex", justifyContent: "flex-start", margin: "1rem 0" }}>
+      <div style={{ background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-secondary)", borderRadius: 16, width: "100%", maxWidth: 800 }}>
+        <div style={{ padding: "0.75rem 1.5rem 0" }}>
+          <button type="button" data-volver-listado onClick={onClose} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--color-text-secondary)", fontSize: 13, padding: 0 }}>
+            <i className="ti ti-arrow-left" /> Volver al listado
+          </button>
+        </div>
+        {pendiente && (
+          <div style={{ padding: "0 1.5rem" }}>
+            <ConfirmacionEnLinea key={pendiente.titulo} titulo={pendiente.titulo} mensaje={pendiente.mensaje} peligro={pendiente.peligro} codigo={pendiente.codigo}
+              campo={pendiente.campo} textoConfirmar={pendiente.textoConfirmar} onConfirmar={pendiente.alConfirmar} onCancelar={onCancelarPendiente} />
+          </div>
+        )}
 
         {/* Modal header */}
         <div style={{ padding: "1.25rem 1.5rem", borderBottom: "0.5px solid var(--color-border-tertiary)", display: "flex", alignItems: "flex-start", justifyContent: "space-between" }}>
@@ -540,7 +581,7 @@ function KycModal({ lead, detail, loading, agents, editMode, saving, statusChang
               </p>
             )}
           </div>
-          <button onClick={onClose} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--color-text-secondary)", fontSize: 20, padding: 4 }}>
+          <button type="button" onClick={onClose} aria-label="Cerrar ficha y volver al listado" style={{ background: "none", border: "none", cursor: "pointer", color: "var(--color-text-secondary)", fontSize: 20, padding: 4 }}>
             <i className="ti ti-x" />
           </button>
         </div>
@@ -790,7 +831,7 @@ function KycModal({ lead, detail, loading, agents, editMode, saving, statusChang
           </div>
         </div>
       </div>
-    </div>
+    </section>
   );
 }
 
@@ -893,6 +934,7 @@ function DocumentosTab({ clientId, docs, loading, uploading, onLoad, onUpload, o
   const [notes, setNotes]           = useState("");
   const [file, setFile]             = useState(null);
   const [hasLoaded, setHasLoaded]   = useState(false);
+  const [avisoDescarga, setAvisoDescarga] = useState("");
 
   useEffect(() => { if (!hasLoaded) { setHasLoaded(true); onLoad(); } }, []);
 
@@ -912,9 +954,10 @@ function DocumentosTab({ clientId, docs, loading, uploading, onLoad, onUpload, o
   const handleDownload = async (doc) => {
     try {
       const { url } = await onGetUrl(doc.id);
+      setAvisoDescarga("");
       if (url) window.open(url, "_blank");
     } catch (e) {
-      alert("No se pudo obtener el enlace de descarga.");
+      setAvisoDescarga("No se pudo obtener el enlace de descarga.");
     }
   };
 
@@ -929,6 +972,7 @@ function DocumentosTab({ clientId, docs, loading, uploading, onLoad, onUpload, o
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+      <AvisoEnLinea mensaje={avisoDescarga} onCerrar={() => setAvisoDescarga("")} />
       {/* Upload form */}
       <div style={{ border: "0.5px solid var(--color-border-tertiary)", borderRadius: 10, padding: "14px 16px" }}>
         <p style={{ fontSize: 12, fontWeight: 600, color: "var(--color-text-secondary)", margin: "0 0 12px", textTransform: "uppercase", letterSpacing: "0.5px" }}>Subir Documento</p>

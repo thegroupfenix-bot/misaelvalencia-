@@ -1,5 +1,7 @@
 import { useState, useEffect } from "react";
 import { api } from "../api.js";
+import { ConfirmacionEnLinea } from "./ConfirmacionEnLinea.jsx";
+import { alMontar } from "./panelEnLinea.js";
 
 const PRIORITY_COLORS = {
   low:      { bg: "#f3f4f6", text: "#374151", label: "Baja" },
@@ -23,6 +25,7 @@ export function TasksView({ user, showNotif }) {
   const [showCreate, setShowCreate] = useState(false);
   const [filterStatus, setFilterStatus] = useState("");
   const [filterPriority, setFilterPriority] = useState("");
+  const [porEliminar, setPorEliminar] = useState(null);
 
   const load = () => {
     setLoading(true);
@@ -42,8 +45,11 @@ export function TasksView({ user, showNotif }) {
     } catch (e) { showNotif(e.message, "error"); }
   };
 
-  const handleDelete = async (taskId) => {
-    if (!window.confirm("¿Eliminar esta tarea? Esta acción no se puede deshacer.")) return;
+  const handleDelete = (taskId) => setPorEliminar(taskId);
+
+  const eliminarConfirmado = async () => {
+    const taskId = porEliminar;
+    setPorEliminar(null);
     try {
       await api.deleteTask(taskId);
       showNotif("Tarea eliminada");
@@ -73,6 +79,14 @@ export function TasksView({ user, showNotif }) {
         </button>
       </div>
 
+      {porEliminar !== null && (
+        <ConfirmacionEnLinea titulo="¿Eliminar esta tarea?" mensaje="Esta acción no se puede deshacer." peligro textoConfirmar="Eliminar tarea"
+          onConfirmar={eliminarConfirmado} onCancelar={() => setPorEliminar(null)} />
+      )}
+
+      {showCreate ? (
+        <CreateTaskModal onClose={() => setShowCreate(false)} onCreated={() => { showNotif("Tarea creada"); load(); }} />
+      ) : (<>
       {/* Filtros */}
       <div style={{ display: "flex", gap: 10, marginBottom: 16 }}>
         <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)}
@@ -107,7 +121,7 @@ export function TasksView({ user, showNotif }) {
         </div>
       )}
 
-      {showCreate && <CreateTaskModal onClose={() => setShowCreate(false)} onCreated={() => { showNotif("Tarea creada"); load(); }} />}
+      </>)}
     </div>
   );
 }
@@ -210,11 +224,12 @@ function CreateTaskModal({ onClose, onCreated }) {
   };
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 3000, padding: "1rem" }}>
-      <div style={{ background: "var(--color-background-primary)", borderRadius: 16, width: "100%", maxWidth: 520, maxHeight: "90vh", overflowY: "auto", padding: "2rem", boxShadow: "0 8px 48px rgba(0,0,0,0.25)" }}>
+    <section ref={alMontar} data-tarea-en-linea aria-labelledby="titulo-nueva-tarea" onKeyDown={e => { if (e.key === "Escape") onClose(); }}
+      style={{ position: "relative", display: "flex", justifyContent: "flex-start", margin: "1rem 0" }}>
+      <div style={{ background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-secondary)", borderRadius: 16, width: "100%", maxWidth: 520, padding: "2rem" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "1.5rem" }}>
-          <h2 style={{ fontSize: 18, fontWeight: 700, color: "var(--color-text-primary)", margin: 0 }}>Nueva Tarea / Acción Correctiva</h2>
-          <button onClick={onClose} style={{ background: "none", border: "none", cursor: "pointer", fontSize: 22, color: "var(--color-text-secondary)" }}>×</button>
+          <h2 id="titulo-nueva-tarea" style={{ fontSize: 18, fontWeight: 700, color: "var(--color-text-primary)", margin: 0 }}>Nueva Tarea / Acción Correctiva</h2>
+          <button type="button" onClick={onClose} aria-label="Cerrar y volver al listado" style={{ background: "none", border: "none", cursor: "pointer", fontSize: 22, color: "var(--color-text-secondary)" }}>×</button>
         </div>
 
         {error && <div style={{ background: "#fef2f2", border: "1px solid #fca5a5", borderRadius: 8, padding: "10px 14px", marginBottom: 14, fontSize: 13, color: "#991b1b" }}>{error}</div>}
@@ -230,7 +245,7 @@ function CreateTaskModal({ onClose, onCreated }) {
               placeholder="Instrucciones detalladas, contexto..."
               style={{ ...inputSt, resize: "vertical" }} />
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 12 }}>
             <div>
               <label style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>Prioridad</label>
               <select value={form.priority} onChange={e => set("priority", e.target.value)} style={inputSt}>
@@ -255,14 +270,14 @@ function CreateTaskModal({ onClose, onCreated }) {
           </div>
         </div>
 
-        <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 20 }}>
-          <button onClick={onClose} style={{ padding: "9px 20px", borderRadius: 8, border: "0.5px solid var(--color-border-secondary)", background: "none", cursor: "pointer", fontSize: 13, color: "var(--color-text-primary)" }}>Cancelar</button>
+        <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", flexWrap: "wrap", marginTop: 20 }}>
+          <button type="button" data-cancelar-tarea onClick={onClose} style={{ padding: "9px 20px", borderRadius: 8, border: "0.5px solid var(--color-border-secondary)", background: "none", cursor: "pointer", fontSize: 13, color: "var(--color-text-primary)" }}>Cancelar</button>
           <button onClick={handleCreate} disabled={saving}
             style={{ padding: "9px 24px", background: saving ? "#6b7280" : "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 14, fontWeight: 600, cursor: saving ? "not-allowed" : "pointer" }}>
             {saving ? "Creando..." : "Crear Tarea"}
           </button>
         </div>
       </div>
-    </div>
+    </section>
   );
 }

@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { api } from "../api.js";
+import { ConfirmacionEnLinea } from "./ConfirmacionEnLinea.jsx";
 
 const KYC_LABELS = {
   PRE_REGISTRATION: "Pre-registro",
@@ -234,8 +235,11 @@ function TabDocumentos({ clientId, showNotif }) {
     } catch (e) { showNotif(e.message, "error"); }
   };
 
-  const del = async (docId) => {
-    if (!window.confirm("¿Eliminar este documento?")) return;
+  const [porEliminar, setPorEliminar] = useState(null);
+  const del = (docId) => setPorEliminar(docId);
+  const eliminarDoc = async () => {
+    const docId = porEliminar;
+    setPorEliminar(null);
     try {
       await api.deleteClientDocument(clientId, docId);
       showNotif("Documento eliminado");
@@ -247,6 +251,9 @@ function TabDocumentos({ clientId, showNotif }) {
 
   return (
     <div>
+      {porEliminar !== null && (
+        <ConfirmacionEnLinea titulo="¿Eliminar este documento?" peligro textoConfirmar="Eliminar documento" onConfirmar={eliminarDoc} onCancelar={() => setPorEliminar(null)} />
+      )}
       <div style={{ display: "flex", gap: 8, marginBottom: 16, flexWrap: "wrap", alignItems: "center" }}>
         <select style={selSt} value={docType} onChange={e => setDocType(e.target.value)}>
           {Object.entries(DOC_TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -381,6 +388,7 @@ export default function ClientDetailPage({ clientId, setView, user, showNotif })
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState("Resumen");
   const [deleting, setDeleting] = useState(false);
+  const [confirmandoBorrado, setConfirmandoBorrado] = useState(false);
 
   const load = () => {
     setLoading(true);
@@ -388,17 +396,15 @@ export default function ClientDetailPage({ clientId, setView, user, showNotif })
   };
   useEffect(load, [clientId]);
 
-  const handleDelete = async () => {
+  const handleDelete = () => {
+    if (user?.role !== "SUPER_ADMIN") return;
+    setConfirmandoBorrado(true);
+  };
+
+  const borrarConfirmado = async () => {
     if (user?.role !== "SUPER_ADMIN") return;
     const expectedCode = client.glv_code || String(client.id);
-    const input = window.prompt(
-      `Para confirmar la eliminación permanente de "${client.company || client.name}", escriba exactamente:\nDELETE ${expectedCode}`
-    );
-    if (input === null) return;
-    if (input.trim() !== `DELETE ${expectedCode}`) {
-      showNotif("Código incorrecto. Eliminación cancelada.", "error");
-      return;
-    }
+    setConfirmandoBorrado(false);
     setDeleting(true);
     try {
       await api.deleteLead(client.id);
@@ -443,6 +449,13 @@ export default function ClientDetailPage({ clientId, setView, user, showNotif })
           </button>
         )}
       </div>
+
+      {confirmandoBorrado && (
+        <ConfirmacionEnLinea titulo={`Eliminación permanente de "${client.company || client.name}"`}
+          mensaje="Esta acción no se puede deshacer. Escriba el código exacto para confirmar." peligro
+          codigo={`DELETE ${client.glv_code || String(client.id)}`} textoConfirmar="Eliminar cliente"
+          onConfirmar={borrarConfirmado} onCancelar={() => setConfirmandoBorrado(false)} />
+      )}
 
       {/* Tab bar */}
       <div style={{ display: "flex", borderBottom: "0.5px solid var(--color-border-tertiary)", marginBottom: 24, overflowX: "auto" }}>
