@@ -613,7 +613,20 @@ export default function MediaCenter({ user }) {
         </div>
 
         {/* Sync status banner */}
-        {syncStatus && !syncStatus.in_sync && canEdit && (
+        {/* GOS-407 · La alarma sale solo cuando el servidor DIJO que no esta
+            sincronizado, no cuando no dijo nada.
+            `GET /media/reconcile/status` responde `{ configured: false }` --sin
+            `in_sync`-- cuando R2 no esta configurado. La condicion anterior era
+            `!syncStatus.in_sync`, y sobre un campo AUSENTE eso da verdadero: se
+            levantaba una desincronizacion que nadie midio, con
+            `r2_objects - db_records` = undefined - undefined = NaN en pantalla,
+            y un boton «Sincronizar ahora» que lleva a un 503 «R2 not
+            configured». O sea: se invitaba a arreglar un problema que no existe,
+            y el arreglo fallaba. Todo esto JUSTO ENCIMA del cartel que dice que
+            R2 no esta configurado.
+            `=== false` es la unica lectura que distingue «dijo que no» de «no
+            dijo». */}
+        {syncStatus && syncStatus.in_sync === false && canEdit && (
           <div style={{ background:"#fef3c7", border:"1px solid #f59e0b", borderRadius:10,
             padding:"10px 16px", marginBottom:16, fontSize:13, color:"#92400e",
             display:"flex", alignItems:"center", justifyContent:"space-between" }}>
