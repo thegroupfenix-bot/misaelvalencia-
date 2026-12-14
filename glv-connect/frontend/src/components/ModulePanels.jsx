@@ -9,6 +9,7 @@
 
 import React, { useState } from "react";
 import { Card, Btn, Chip, Field, Empty, Fallo } from "./ui/Kit.jsx";
+import { ConfirmacionEnLinea, AvisoEnLinea } from "./ConfirmacionEnLinea.jsx";
 import {
   PanelShell, Cifras, Lista, Bloqueos, useDatos,
   fmtMoneda, fmtFecha, fmtNum, fmtEstado,
@@ -917,6 +918,12 @@ function FeContingencias({ onCambio }) {
   const pend = useDatos("/einvoicing/contingencies/pending");
   const { obrando, correr, Aviso } = useAccion({
     onHecho: () => { abiertas.recargar(); pend.recargar(); onCambio?.(); } });
+  // Que contingencia se esta confirmando. Sube al componente y NO vive en la
+  // celda: la confirmacion tiene que dibujarse FUERA de la tabla, porque en
+  // telefono la tabla se desplaza dentro de su propio contenedor --GOS-388-- y
+  // adentro arrastraria la confirmacion fuera de la pantalla, que es exactamente
+  // el defecto que GOS-390 vino a cubrir en la vista comercial.
+  const [restablecer, setRestablecer] = useState(null);
   const [clase, setClase] = useState("PROVEEDOR");
   const [evidencia, setEvidencia] = useState("");
 
@@ -961,26 +968,59 @@ function FeContingencias({ onCambio }) {
               ["started_at", "Desde"],
               ["evidence", "Falla comprobada"],
               ["id", "", (id) => (
-                <Btn disabled={obrando}
-                  onClick={() => {
-                    // El restablecimiento arranca el reloj de las 48 horas de
-                    // TODAS las facturas amparadas en esta contingencia, y
-                    // después no se puede mover. Por eso se confirma, igual que
-                    // se confirma borrar un usuario.
-                    if (!window.confirm(
-                      "¿El servicio ya responde?\n\nEsto arranca el plazo de 48 horas " +
-                      "calendario para transmitir lo pendiente, y no se puede cambiar " +
-                      "después.")) return;
-                    correr(
-                      () => apiFetch(`/einvoicing/contingencies/${id}/restore`,
-                                     { method: "POST", body: {} }),
-                      "Servicio restablecido. Corren las 48 horas.");
-                  }}>
+                // GOS-404 · El ultimo dialogo nativo del sistema.
+                //
+                // El restablecimiento arranca el reloj de las 48 horas de TODAS
+                // las facturas amparadas en esta contingencia, y despues no se
+                // puede mover. Por eso se confirma, igual que se confirma borrar
+                // un usuario --el motivo lo escribio quien lo construyo y sigue
+                // siendo correcto--.
+                //
+                // Lo que cambia es CON QUE se confirma. En movil varios
+                // navegadores suprimen el cuadro nativo: el boton no responde y
+                // el plazo no arranca, sin una sola explicacion. Un control que
+                // puede desaparecer en silencio es el sitio equivocado para
+                // asumir un plazo legal.
+                //
+                // DOS COSAS QUE NO SE CAMBIAN A PROPOSITO:
+                //  · el TEXTO es el mismo, palabra por palabra, incluida la
+                //    frase «no se puede cambiar despues». Reescribirlo seria
+                //    cambiar lo que la persona lee al asumir el plazo.
+                //  · la FUERZA es la misma: un clic de confirmacion. El
+                //    componente permite exigir que se teclee un codigo exacto
+                //    para lo peligroso, y es tentador usarlo aqui, pero
+                //    endurecer un control que el dueno no pidio endurecer es
+                //    decidir por el. Mi trabajo es que funcione y se pueda
+                //    probar.
+                <Btn disabled={obrando} data-pedir-restablecer
+                  onClick={() => setRestablecer(id)}>
                   Servicio restablecido
                 </Btn>
               )],
             ]} />
         </div>
+      )}
+
+      {/* La confirmacion se dibuja ACA, fuera del contenedor de la tabla y en el
+          flujo normal de la pagina. Dentro de la tabla quedaria dentro de un
+          contenedor con desplazamiento horizontal propio --GOS-388-- y en
+          telefono se iria fuera de la pantalla: es el mismo defecto que GOS-390
+          cerro en la vista comercial, evitado esta vez antes de cometerlo. */}
+      {restablecer && (
+        <ConfirmacionEnLinea
+          titulo="¿El servicio ya responde?"
+          mensaje={"Esto arranca el plazo de 48 horas calendario para transmitir " +
+                   "lo pendiente, y no se puede cambiar después."}
+          textoConfirmar="Servicio restablecido"
+          onConfirmar={() => {
+            const id = restablecer;
+            setRestablecer(null);
+            correr(
+              () => apiFetch(`/einvoicing/contingencies/${id}/restore`,
+                             { method: "POST", body: {} }),
+              "Servicio restablecido. Corren las 48 horas.");
+          }}
+          onCancelar={() => setRestablecer(null)} />
       )}
 
       {/* Declarar. Una sola casilla obligatoria, y es la evidencia: es la
@@ -2851,12 +2891,17 @@ export function AuthorityPanel() {
   const [abierta, setAbierta] = useState(null);
   const [decidiendo, setDecidiendo] = useState(null);
   const [nota, setNota] = useState("");
+  // El motivo por el que el servidor no dejo decidir. Es un estado y no un
+  // cuadro nativo: en movil el cuadro se suprime y la persona ve que el boton
+  // «no hizo nada», cuando lo que paso es que el sistema le dijo que no.
+  const [rechazo, setRechazo] = useState(null);
 
   const pend = pendientes.datos?.pending ?? [];
   const reqs = solicitudes.datos?.requests ?? [];
 
   async function decidir(requestId, approve) {
     setDecidiendo(requestId);
+    setRechazo(null);
     try {
       await apiFetch(`/authority/requests/${requestId}/decide`,
         { method: "POST", body: { approve, note: nota || null } });
@@ -2865,8 +2910,10 @@ export function AuthorityPanel() {
       solicitudes.recargar();
     } catch (e) {
       // El servidor explica por qué no se puede: sin autoridad, por encima del
-      // techo, o es la propia solicitud de quien decide.
-      alert(e.message);
+      // techo, o es la propia solicitud de quien decide. Ese motivo se MUESTRA
+      // --no se traga ni se reescribe--: es la unica forma de que quien decide
+      // entienda por que no pudo.
+      setRechazo(e.message);
     } finally {
       setDecidiendo(null);
     }
@@ -2901,6 +2948,13 @@ export function AuthorityPanel() {
             Le llegan porque usted tiene la autoridad del paso. Nadie decide su
             propia solicitud, y no contestar no aprueba: escala o caduca.
           </p>
+
+          {/* El motivo del rechazo se dibuja junto a los botones que lo
+              produjeron, no al tope de la pantalla: quien pulso tiene que leer
+              la respuesta donde la busca. */}
+          {rechazo && (
+            <AvisoEnLinea mensaje={rechazo} onCerrar={() => setRechazo(null)} />
+          )}
 
           <div style={{ display: "grid", gap: 10 }}>
             {pend.map(p => (

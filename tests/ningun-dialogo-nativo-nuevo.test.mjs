@@ -9,7 +9,7 @@
 //
 //   CargoIntelligence.jsx      confirm
 //   Ganaderia.jsx              window.prompt
-//   ModulePanels.jsx           window.confirm + alert
+//   ModulePanels.jsx           window.confirm + alert   (GOS-404, el ultimo)
 //   OperationsLogistics.jsx    alert
 //   App.jsx                    window.prompt      (en ClientDetailModal, muerto)
 //
@@ -59,9 +59,16 @@ function usaDialogoNativo(codigo) {
 
 // Deuda conocida, con su motivo. No es una exencion permanente: es el estado del
 // dia que se midio, para que no crezca mientras se convierte.
-const DEUDA = {
-  'components/ModulePanels.jsx':        'confirm y alert en acciones de panel',
-};
+// GOS-404 · La deuda llego a CERO. El ultimo era ModulePanels.jsx, con el
+// `window.confirm` del restablecimiento de contingencia y el `alert` del rechazo
+// de una autorizacion.
+//
+// El objeto vacio NO es una guarda apagada, y conviene decir por que: la primera
+// prueba ahora exige que NINGUN componente use dialogos nativos --cualquiera
+// nuevo sale rojo de inmediato-- y la tercera comprueba que la lista de archivos
+// no quedo vacia, que es la unica forma de que las dos primeras den verde
+// comparando nada contra nada.
+const DEUDA = {};
 
 async function archivos() {
   const comps = (await readdir(`${DIR}/components`))
