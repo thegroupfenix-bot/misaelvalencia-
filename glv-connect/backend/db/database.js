@@ -1381,6 +1381,32 @@ db.exec(`
   CREATE UNIQUE INDEX IF NOT EXISTS idx_login_attempts_identifier ON login_attempts(identifier);
 `);
 
+// ─── GOS-418 · El limitador de peticiones, para cuando haya VARIOS procesos ──
+//
+// El limitador de `middleware/rateLimiter.js` guarda sus marcas de tiempo en un
+// `Map` del proceso. Con UN proceso funciona; con varios, cada uno cuenta sus
+// propios intentos y un tope de 4 se vuelve 4 por proceso. Es la consecuencia
+// que la decisión 4 de la puesta en marcha nombra, y es trabajo que se puede
+// hacer ANTES de que esa decisión se tome.
+//
+// Esta tabla es el almacén compartido, y se construye con el mismo mecanismo
+// que `login_attempts` --una tabla-- porque es el que este repositorio ya eligió
+// para exactamente este problema en el acceso, y ya está probado. Introducir
+// Redis para esto seria un servicio mas que mantener a cambio de nada.
+//
+// `bucket` distingue limitadores: hay SIETE y dos comparten ventana y tope
+// --KYC y cotización pública, ambos 15 min / 10--, así que derivar la clave de
+// los números los fundiría en uno solo. El nombre es obligatorio por eso.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS rate_limit_hits (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    bucket  TEXT    NOT NULL,
+    ip      TEXT    NOT NULL,
+    at_ms   INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_rate_limit_hits ON rate_limit_hits(bucket, ip, at_ms);
+`);
+
 db.exec(`
   CREATE TABLE IF NOT EXISTS password_reset_tokens (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,

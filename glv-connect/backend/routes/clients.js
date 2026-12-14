@@ -26,7 +26,7 @@ const router = express.Router();
 const { rateLimit } = require("../middleware/rateLimiter");
 const pii = require("../utils/piiCrypto");
 
-const kycLimiter = rateLimit(15 * 60 * 1000, 10);
+const kycLimiter = rateLimit(15 * 60 * 1000, 10, "kyc");
 const IS_PROD = (process.env.NODE_ENV || "").toLowerCase() === "production";
 
 // ─── Valid KYC status transitions ─────────────────────────────────────────────

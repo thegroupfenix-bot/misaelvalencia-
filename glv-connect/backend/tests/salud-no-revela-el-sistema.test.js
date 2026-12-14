@@ -135,7 +135,14 @@ test("el límite es el de la AMENAZA, no el de su ruta hermana", () => {
   // patrón —una prueba que mira al lado de donde está el defecto—.
   const fuente = require("node:fs").readFileSync(
     require("node:path").join(__dirname, "..", "middleware", "rateLimiter.js"), "utf8");
-  assert.match(fuente, /const resetLimiter\s*=\s*rateLimit\(15 \* 60 \* 1000, 60\)/,
+  // GOS-418 · El patrón termina en `[,)]` y no en `)`: el limitador acepta ahora
+  // un TERCER argumento con su nombre, que es la clave del almacén compartido
+  // para cuando el servidor corra varios procesos. Lo que esta prueba defiende
+  // es el TAMAÑO —60 cada 15 minutos— y eso sigue fijo: con `60,` o con `60)`
+  // casa, con `5` no. Ensanchar el patrón para aceptar un argumento nuevo es
+  // distinto de aflojarlo para que pase un límite distinto; lo segundo lo sigue
+  // poniendo rojo.
+  assert.match(fuente, /const resetLimiter\s*=\s*rateLimit\(15 \* 60 \* 1000, 60[,)]/,
     "el límite de restablecimiento cambió de tamaño: si fue a propósito, " +
     "actualice esta prueba y el motivo escrito al lado del límite");
 });

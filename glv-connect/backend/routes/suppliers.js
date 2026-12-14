@@ -23,7 +23,7 @@ const { rateLimit } = require("../middleware/rateLimiter");
 const fechaLocal = require("../utils/fechaLocal");
 
 const router = express.Router();
-const limiter = rateLimit(15 * 60 * 1000, 60);
+const limiter = rateLimit(15 * 60 * 1000, 60, "proveedores");
 const IS_PROD = (process.env.NODE_ENV || "").toLowerCase() === "production";
 const KINDS = ["supplier", "service", "other"];
 const MAX_BODY = 50 * 1024;

@@ -25,9 +25,9 @@ const resendInFlight = new Set();
 
 const IS_PROD = (process.env.NODE_ENV || "").toLowerCase() === "production";
 
-const requestLimiter = rateLimit(15 * 60 * 1000, 8);
-const verifyLimiter  = rateLimit(15 * 60 * 1000, 15);
-const resendLimiter  = rateLimit(15 * 60 * 1000, 4);
+const requestLimiter = rateLimit(15 * 60 * 1000, 8, "registro-solicitar");
+const verifyLimiter  = rateLimit(15 * 60 * 1000, 15, "registro-verificar");
+const resendLimiter  = rateLimit(15 * 60 * 1000, 4, "registro-reenviar");
 
 // ─── GOS-31 · El secreto del código de verificación falla CERRADO ───────────
 //

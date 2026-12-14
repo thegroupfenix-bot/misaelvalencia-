@@ -158,12 +158,32 @@ Seis decisiones. Las cuatro primeras hay que tomarlas **antes** de instalar.
 3. **Dominio y certificados.** De ahí salen `ALLOWED_ORIGINS` y la configuración
    del proxy inverso.
 
-4. **Cuántos procesos va a correr el servidor.** Y esta es la que tiene una
-   consecuencia que conviene que sepa: **el limitador de peticiones vive en la
-   memoria del proceso.** Con un solo proceso funciona como está. Con varios, el
-   límite se multiplica por el número de procesos y deja de proteger —cada uno
-   cuenta sus propios intentos—. Si va a correr más de uno, el limitador hay que
-   moverlo a un almacén compartido, y eso es trabajo que se puede hacer antes.
+4. **Cuántos procesos va a correr el servidor.** Con un solo proceso todo
+   funciona como está. Con varios había una consecuencia, y **el trabajo ya está
+   hecho (GOS-418)**: basta poner `RATE_LIMIT_ALMACEN=base`.
+
+   **Lo que este punto decía de más, y se midió antes de corregirlo:** afirmaba
+   que «el limitador de peticiones vive en la memoria del proceso» y de ahí
+   deducía que el límite deja de proteger. Era cierto para los **doce
+   limitadores de formulario** —cotización, proveedores, KYC, registro— y **no**
+   para el **bloqueo del acceso**, que es la protección contra fuerza bruta y la
+   que de verdad importa: su contador vive en la tabla `login_attempts`, no en
+   memoria, así que ya era correcta con varios procesos. Quien leyera el párrafo
+   anterior podía creer que las contraseñas quedaban desprotegidas, y no.
+
+   **Cómo quedó.** El limitador tiene dos almacenes. Por omisión usa el de
+   memoria —el de hoy, con su coste cero— y con `RATE_LIMIT_ALMACEN=base` usa
+   una tabla compartida, el mismo mecanismo que el acceso ya usaba para este
+   mismo problema; introducir Redis habría sido un servicio más que mantener a
+   cambio de nada. Cada limitador lleva nombre porque dos comparten ventana y
+   tope —KYC y cotización pública, 15 min y 10— y sin nombre se fundirían en un
+   solo contador; con el almacén compartido, un limitador sin nombre **no
+   arranca**, que es mejor que arrancar limitando mal.
+
+   Probado con procesos de verdad: con el almacén en base dos limitadores
+   comparten la cuenta, y con el de memoria **no** la comparten —esa segunda
+   mitad es la que impide encenderlo por omisión y cobrarle una escritura por
+   petición a quien corre un solo proceso—.
 
 5. **¿SQLite o PostgreSQL?** Hoy es SQLite y funciona. Pasar a PostgreSQL **no
    es cambiar una cadena de conexión: es reescribir la capa de acceso a datos**

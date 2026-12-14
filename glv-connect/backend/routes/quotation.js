@@ -10,7 +10,7 @@ const { requireLevel }  = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 const { rateLimit }     = require("../middleware/rateLimiter");
 
-const quoteLimiter = rateLimit(15 * 60 * 1000, 10);
+const quoteLimiter = rateLimit(15 * 60 * 1000, 10, "cotizacion-publica");
 
 const COT_TYPES = ["quote", "sheep", "eggs", "catalog", "home"];
 const PRV_TYPES = ["supplier", "service", "other"];

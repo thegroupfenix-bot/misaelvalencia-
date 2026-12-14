@@ -25,7 +25,7 @@ const { rateLimit } = require("../middleware/rateLimiter");
 const mailer = require("../utils/email");
 
 const router = express.Router();
-const limiter = rateLimit(15 * 60 * 1000, 120);
+const limiter = rateLimit(15 * 60 * 1000, 120, "cotizaciones");
 const IS_PROD = (process.env.NODE_ENV || "").toLowerCase() === "production";
 const KINDS = ["quote", "sheep", "eggs", "catalog", "home"];
 const AGENT_ROLES = ["AGENTE", "COMMERCIAL_AGENT"];
