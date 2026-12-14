@@ -510,6 +510,32 @@ function DetalleOperacion({ user, opId, setSubview, showNotif }) {
                 </button>
               );
             }).filter(Boolean).slice(0,3)}
+
+            {/* ─── GOS-401 · CANCELAR NO ERA ALCANZABLE DESDE NINGUNA PANTALLA ───
+                Medido en navegador, no leido: el detalle mostraba «Preparacion,
+                Documentos, Carga» y ningun boton para cancelar. La causa es el
+                `.slice(0,3)` de arriba: CANCELADA es el NOVENO de nueve estados,
+                asi que nunca entra en los tres primeros. Lo comprobe para los
+                nueve estados posibles: en ninguno aparece.
+
+                O sea que existia todo el aparato --el control de confirmacion, el
+                motivo obligatorio, el manejador que envia el cambio-- y NINGUN
+                BOTON LO ALCANZABA. Por eso nunca tuvo prueba: el camino estaba
+                muerto.
+
+                Va APARTE y no subiendo el recorte a nueve, por lo que el recorte
+                protege: mostrar solo los proximos estados desalienta saltarse
+                etapas. Pero cancelar NO ES UNA ETAPA, es una excepcion, y por eso
+                su sitio es fuera de esa lista y con aspecto de accion peligrosa.
+                Subir el recorte habria llenado la barra con los nueve estados y
+                roto lo que el recorte cuida. */}
+            {op.status !== "CERRADA" && op.status !== "CANCELADA" && (
+              <button data-cancelar-operacion
+                      style={s.btnSm(STATUS_CFG.CANCELADA.color)}
+                      onClick={() => setModal({ type: "cancel" })}>
+                Cancelar operación
+              </button>
+            )}
           </div>
         )}
       </div>
