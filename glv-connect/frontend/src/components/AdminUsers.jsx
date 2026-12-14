@@ -326,7 +326,7 @@ export function AdminUsers({ showNotif }) {
                   <td style={{ padding: "10px 14px" }}>
                     <div style={{ display: "flex", gap: 5 }}>
                       <button data-abrir-editar onClick={() => setEditUser(u)} title="Editar usuario"
-                        style={{ padding: "4px 9px", borderRadius: 6, border: "0.5px solid var(--color-border-secondary)", background: "none", cursor: "pointer", fontSize: 11, color: "#2563eb" }}>
+                        style={{ padding: "4px 9px", borderRadius: 6, border: "0.5px solid var(--color-border-secondary)", background: "none", cursor: "pointer", fontSize: 11, color: "var(--accent)" }}>
                         <i className="ti ti-pencil" style={{ fontSize: 13 }} />
                       </button>
                       <button data-abrir-restablecer onClick={() => setResetUser(u)} title="Restablecer contraseña"

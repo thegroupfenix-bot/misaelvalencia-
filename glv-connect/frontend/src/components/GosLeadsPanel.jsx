@@ -853,7 +853,7 @@ function KycSection({ fields }) {
           <p style={{ fontSize: 11, fontWeight: 600, color: "var(--color-text-secondary)", margin: "0 0 4px", textTransform: "uppercase", letterSpacing: "0.5px" }}>{f.label}</p>
           {f.isLink && f.value ? (
             <a href={f.value.startsWith("http") ? f.value : `https://${f.value}`} target="_blank" rel="noreferrer"
-              style={{ fontSize: 14, color: "#2563eb", textDecoration: "none" }}>{f.value}</a>
+              style={{ fontSize: 14, color: "var(--accent)", textDecoration: "none" }}>{f.value}</a>
           ) : (
             <p style={{ fontSize: 14, color: f.value ? "var(--color-text-primary)" : "var(--color-text-secondary)", margin: 0, fontWeight: f.value ? 400 : 300, opacity: f.value ? 1 : 0.5, whiteSpace: f.multiline ? "pre-wrap" : "normal" }}>
               {f.value || "—"}
@@ -1049,7 +1049,7 @@ function DocumentosTab({ clientId, docs, loading, uploading, onLoad, onUpload, o
                     <td style={{ padding: "8px 10px" }}>
                       <div style={{ display: "flex", gap: 6 }}>
                         <button onClick={() => handleDownload(doc)} title="Descargar / Ver"
-                          style={{ padding: "4px 8px", border: "0.5px solid var(--color-border-secondary)", borderRadius: 5, background: "var(--color-background-primary)", color: "#2563eb", cursor: "pointer", fontSize: 12 }}>
+                          style={{ padding: "4px 8px", border: "0.5px solid var(--color-border-secondary)", borderRadius: 5, background: "var(--color-background-primary)", color: "var(--accent)", cursor: "pointer", fontSize: 12 }}>
                           <i className="ti ti-download" style={{ fontSize: 12 }} />
                         </button>
                         <button onClick={() => onDelete(doc.id)} title="Eliminar"

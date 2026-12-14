@@ -254,7 +254,7 @@ export default function CargoIntelligence({ user }) {
       {error && <div style={{ ...s, background:"#fef2f2", color:"#dc2626", borderLeft:"4px solid #dc2626" }}>{error}</div>}
       {loading && <div style={{ textAlign:"center", padding:40, color:"#64748b" }}><i className="ti ti-loader-2" style={{ fontSize:24 }} /></div>}
       {!loading && !calculations.length && (
-        <div style={{ ...s, textAlign:"center", color:"#94a3b8", padding:40 }}>
+        <div style={{ ...s, textAlign:"center", color:"var(--muted)", padding:40 }}>
           <i className="ti ti-package-off" style={{ fontSize:40, display:"block", marginBottom:8 }} />
           No hay cálculos de carga registrados
         </div>
@@ -270,7 +270,7 @@ export default function CargoIntelligence({ user }) {
           <div style={{ display:"flex", alignItems:"center", gap:12 }}>
             {c.total_cbm != null && <span style={{ fontSize:12, color:"#0891b2" }}>{c.total_cbm} m³</span>}
             <span style={{ fontSize:11, padding:"2px 8px", borderRadius:12, background:STATUS_COLORS[c.status]+"20", color:STATUS_COLORS[c.status], fontWeight:600 }}>{c.status}</span>
-            <i className="ti ti-chevron-right" style={{ color:"#94a3b8" }} />
+            <i className="ti ti-chevron-right" style={{ color:"var(--muted)" }} />
           </div>
         </div>
       ))}

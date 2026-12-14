@@ -211,7 +211,7 @@ export default function VisualEvidence({ user, setView, showNotif }) {
             display: "flex", alignItems: "center", gap: 8, padding: "8px 10px",
             borderRadius: 7, border: "none", cursor: "pointer", textAlign: "left",
             background: subview === n.id ? "#2563eb18" : "transparent",
-            color: subview === n.id ? "#2563eb" : "var(--color-text-secondary)",
+            color: subview === n.id ? "var(--accent)" : "var(--color-text-secondary)",
             fontFamily: "var(--font-sans)", fontSize: 13, fontWeight: subview === n.id ? 600 : 400
           }}>
             <i className={n.icon} style={{ fontSize: 15 }} />
@@ -241,7 +241,7 @@ export default function VisualEvidence({ user, setView, showNotif }) {
             {dashboard ? (
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 12, marginBottom: 24 }}>
                 {[
-                  { label: "Zonas activas", value: dashboard.active_zones, color: "#2563eb", icon: "ti-map-pin" },
+                  { label: "Zonas activas", value: dashboard.active_zones, color: "var(--accent)", icon: "ti-map-pin" },
                   { label: "Discrepancias abiertas", value: dashboard.open_discrepancies, color: dashboard.open_discrepancies > 0 ? "#dc2626" : "#059669", icon: "ti-alert-triangle" },
                 ].map((s, i) => (
                   <div key={i} style={{ background: "var(--color-background-secondary)", border: "1px solid var(--color-border-tertiary)", borderRadius: 10, padding: 16 }}>
@@ -499,7 +499,7 @@ export default function VisualEvidence({ user, setView, showNotif }) {
                 <div style={{ fontWeight: 600, marginBottom: 8 }}>Evidencias vinculadas</div>
                 {selected.linked_evidence.map(l => (
                   <div key={l.id} style={{ fontSize: 12, display: "flex", gap: 8, alignItems: "center", padding: "4px 0" }}>
-                    <i className="ti-camera" style={{ color: "#2563eb" }} />
+                    <i className="ti-camera" style={{ color: "var(--accent)" }} />
                     {l.evidence_number} {badge(EVIDENCE_COLORS[l.ev_status] || "#6b7280", l.ev_status)}
                     <span style={{ color: "var(--color-text-secondary)" }}>{l.source}</span>
                   </div>

@@ -357,7 +357,7 @@ function IncotermSelector({ selected, onChange, prices, onPriceChange, commercia
           {PRICED_INCOTERMS.filter(i => selected.includes(i)).map(inc => (
             <div key={inc} style={{ background: "var(--color-background-secondary)", borderRadius: 8, padding: "10px 12px", border: "0.5px solid var(--color-border-tertiary)" }}>
               <label style={{ fontSize: 11, fontWeight: 600, color: "var(--accent)", display: "block", marginBottom: 5 }}>
-                Precio {inc} <span style={{ color: "#2563eb", fontWeight: 700 }}>{priceUnitLabel}</span>
+                Precio {inc} <span style={{ color: "var(--accent)", fontWeight: 700 }}>{priceUnitLabel}</span>
               </label>
               <input type="number" value={prices[inc] ?? ""} onChange={e => onPriceChange(inc, e.target.value)} placeholder="0.00" min="0" step="0.01" style={s.input} />
             </div>
@@ -463,7 +463,7 @@ function LivestockBreedSelector({ origin, specs, setSpecs }) {
         </div>
       ) : (
         <button type="button" onClick={() => setShowCustom(true)}
-          style={{ fontSize: 12, color: "#2563eb", background: "none", border: "none", cursor: "pointer", padding: "4px 0" }}>
+          style={{ fontSize: 12, color: "var(--accent)", background: "none", border: "none", cursor: "pointer", padding: "4px 0" }}>
           + Agregar raza personalizada
         </button>
       )}
@@ -534,7 +534,7 @@ function CargoTypeSelector({ value, onChange, category }) {
         })}
       </div>
       {(value || defaultCargo) === "Frozen Cargo" && (
-        <p style={{ fontSize: 11, color: "#2563eb", margin: "5px 0 0" }}>❄ Contenedor Reefer 40FT por defecto. Nota: disponibilidad de 20FT reefer es limitada en mercados internacionales actuales.</p>
+        <p style={{ fontSize: 11, color: "var(--accent)", margin: "5px 0 0" }}>❄ Contenedor Reefer 40FT por defecto. Nota: disponibilidad de 20FT reefer es limitada en mercados internacionales actuales.</p>
       )}
       {(value || defaultCargo) === "Live Animals" && (
         <p style={{ fontSize: 11, color: "#059669", margin: "5px 0 0" }}>🐄 Transporte en buque ganadero especializado, avión de carga o camión con ventilación. No se calculan contenedores estándar.</p>

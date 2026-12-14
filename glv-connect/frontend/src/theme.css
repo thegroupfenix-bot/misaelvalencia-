@@ -48,6 +48,13 @@
      se separan. Los `-on-tint` son fijos en los dos temas porque su fondo
      tampoco cambia. */
   --gold:         #7a5f15;
+  /* GOS-415 · La quinta categoria de los mosaicos de compras. Las otras cuatro
+     --alertas, pendientes, activas, valor-- ya tenian token semantico; el
+     morado era un literal que en oscuro quedaba en 3,00:1, el minimo exacto
+     para texto grande. Con su par: 7,10 en claro y 6,29 en oscuro. Se le hace
+     token por el mismo motivo que al dorado: un valor fijo no puede servir a
+     los dos temas. */
+  --purple-fg:    #6d28d9;
   /* GOS-411 · Lo que va ENCIMA del boton de peligro. Mismo par que
      `--accent-fg`, y el mismo defecto: el kit escribia `#fff` a mano junto a un
      fondo que SI voltea. En claro el fondo es rojo oscuro --blanco encima,
@@ -112,6 +119,7 @@
     --accent-fg:    #0b1220;
     /* El dorado de la marca, intacto: sobre superficie oscura da 6,98:1. */
     --gold:         #C8A84B;
+    --purple-fg:    #a78bfa;
     --on-danger:    #0b1220;
 
     --chip-bg:      #1f2733;
@@ -142,6 +150,7 @@
   --accent-soft:  #1a2436;
   --accent-fg:    #0b1220;
   --gold:         #C8A84B;
+  --purple-fg:    #a78bfa;
   --on-danger:    #0b1220;
 
   --chip-bg:      #1f2733;

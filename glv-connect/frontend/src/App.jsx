@@ -680,8 +680,15 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
     <aside className="gos-sidebar" style={{ width: 230, background: "#1B2A4A", display: "flex", flexDirection: "column", padding: "1.5rem 0", minHeight: "100vh" }}>
       <div style={{ padding: "0 1.25rem 1.25rem", borderBottom: "1px solid rgba(255,255,255,0.1)" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
+          {/* GOS-416 · El LOGOTIPO no sigue el tema, y es lo correcto. La
+              baldosa es blanca fija y la letra iba en `var(--accent)`: en modo
+              oscuro el acento aclara a azul claro y la marca quedaba en 3,23:1
+              sobre blanco. Esta misma barra lateral es azul marino FIJO en los
+              dos temas --decision de marca, no del tema-- asi que su logotipo
+              lleva el mismo azul fijo: 14,22:1 en los dos. Una marca que cambia
+              de color con el tema del sistema deja de ser una marca. */}
           <div style={{ width: 36, height: 36, borderRadius: 8, background: "#fff", display: "flex", alignItems: "center", justifyContent: "center" }}>
-            <span style={{ color: "var(--accent)", fontSize: 18, fontWeight: 700 }}>G</span>
+            <span style={{ color: "#1B2A4A", fontSize: 18, fontWeight: 700 }}>G</span>
           </div>
           <div>
             <p style={{ color: "#fff", fontSize: 14, fontWeight: 600, margin: 0 }}>GLV GOS</p>
@@ -787,7 +794,7 @@ function Dashboard({ user, setView, setModal }) {
 
   const kpis = [
     { label: "Operaciones activas", value: activeOps,   icon: "ti-briefcase",        color: "#0891b2", view: "operations" },
-    { label: "SCO emitidos",        value: scos,        icon: "ti-file-description", color: "#2563eb", view: "sco" },
+    { label: "SCO emitidos",        value: scos,        icon: "ti-file-description", color: "var(--accent)", view: "sco" },
     { label: "FCO / SPA",           value: fcos + spas, icon: "ti-file-check",       color: "#7c3aed", view: "fco" },
     { label: "Valor negociado",     value: fmt(totalValue), icon: "ti-currency-dollar", color: "#d97706", view: null },
   ];
@@ -867,7 +874,7 @@ function Dashboard({ user, setView, setModal }) {
                 <div style={{ background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 12, padding: "1.25rem" }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
                     <h3 style={{ fontSize: 14, fontWeight: 600, margin: 0, color: "var(--color-text-primary)" }}>Operaciones recientes</h3>
-                    <button onClick={() => setView("operations")} style={{ fontSize: 12, color: "#2563eb", background: "none", border: "none", cursor: "pointer" }}>Ver todas →</button>
+                    <button onClick={() => setView("operations")} style={{ fontSize: 12, color: "var(--accent)", background: "none", border: "none", cursor: "pointer" }}>Ver todas →</button>
                   </div>
                   {operations.length === 0 ? (
                     <p style={{ fontSize: 13, color: "var(--color-text-secondary)", textAlign: "center", padding: "1rem 0" }}>Sin operaciones aún</p>
@@ -893,7 +900,7 @@ function Dashboard({ user, setView, setModal }) {
                 <div style={{ background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 12, padding: "1.25rem" }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
                     <h3 style={{ fontSize: 14, fontWeight: 600, margin: 0, color: "var(--color-text-primary)" }}>Documentos recientes</h3>
-                    <button onClick={() => setView("sco")} style={{ fontSize: 12, color: "#2563eb", background: "none", border: "none", cursor: "pointer" }}>Ver todos →</button>
+                    <button onClick={() => setView("sco")} style={{ fontSize: 12, color: "var(--accent)", background: "none", border: "none", cursor: "pointer" }}>Ver todos →</button>
                   </div>
                   {docs.slice(0, 5).map(doc => (
                     <div key={doc.id} onClick={() => setModal(doc)}
@@ -935,7 +942,7 @@ function Dashboard({ user, setView, setModal }) {
                 <div style={{ background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 12, padding: "1.25rem" }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
                     <h3 style={{ fontSize: 14, fontWeight: 600, margin: 0, color: "var(--color-text-primary)" }}>Tareas pendientes</h3>
-                    <button onClick={() => setView("tasks")} style={{ fontSize: 12, color: "#2563eb", background: "none", border: "none", cursor: "pointer" }}>Ver todas →</button>
+                    <button onClick={() => setView("tasks")} style={{ fontSize: 12, color: "var(--accent)", background: "none", border: "none", cursor: "pointer" }}>Ver todas →</button>
                   </div>
                   {tasks.length === 0 ? (
                     <p style={{ fontSize: 13, color: "var(--color-text-secondary)", textAlign: "center", padding: "1rem 0" }}>
@@ -1834,7 +1841,7 @@ function OperationDetail({ opId, user, setView, showNotif }) {
           <h3 style={{ fontSize: 14, fontWeight: 600, color: "var(--color-text-primary)", margin: 0 }}>
             <i className="ti ti-files" style={{ fontSize: 16, marginRight: 6, verticalAlign: -2 }} />Documentos vinculados ({docs.length})
           </h3>
-          <button onClick={() => setView("new-sco")} style={{ fontSize: 12, color: "#2563eb", background: "none", border: "none", cursor: "pointer" }}>+ Nueva SCO →</button>
+          <button onClick={() => setView("new-sco")} style={{ fontSize: 12, color: "var(--accent)", background: "none", border: "none", cursor: "pointer" }}>+ Nueva SCO →</button>
         </div>
         {docs.length === 0 ? (
           <p style={{ fontSize: 13, color: "var(--color-text-secondary)", margin: 0, padding: "0.5rem 0" }}>Sin documentos vinculados aún.</p>
@@ -1872,7 +1879,7 @@ function OperationDetail({ opId, user, setView, showNotif }) {
           <h3 style={{ fontSize: 14, fontWeight: 600, color: "var(--color-text-primary)", margin: 0 }}>
             <i className="ti ti-checklist" style={{ fontSize: 16, marginRight: 6, verticalAlign: -2 }} />Tareas vinculadas ({tasks.length})
           </h3>
-          <button onClick={() => setView("tasks")} style={{ fontSize: 12, color: "#2563eb", background: "none", border: "none", cursor: "pointer" }}>Ver todas →</button>
+          <button onClick={() => setView("tasks")} style={{ fontSize: 12, color: "var(--accent)", background: "none", border: "none", cursor: "pointer" }}>Ver todas →</button>
         </div>
         {tasks.length === 0 ? (
           <p style={{ fontSize: 13, color: "var(--color-text-secondary)", margin: 0, padding: "0.5rem 0" }}>Sin tareas vinculadas a esta operación.</p>
@@ -2116,7 +2123,7 @@ function ClientsView({ user, showNotif, setView }) {
                     </td>
                     <td style={{ padding: "10px 12px", fontFamily: "monospace", fontSize: 11, color: "var(--color-text-secondary)", whiteSpace: "nowrap" }}
                       onClick={() => setView("client-detail:" + c.id)}>
-                      <span style={{ cursor: "pointer", color: "#2563eb" }}>{c.glv_code || `#${c.id}`}</span>
+                      <span style={{ cursor: "pointer", color: "var(--accent)" }}>{c.glv_code || `#${c.id}`}</span>
                     </td>
                     <td style={{ padding: "10px 12px", cursor: "pointer", fontWeight: 600, color: "var(--color-text-primary)", maxWidth: 200 }}
                       onClick={() => setView("client-detail:" + c.id)}>
@@ -2480,7 +2487,7 @@ function AuditLog() {
                   <td style={{ padding: "10px 16px", color: "var(--color-text-secondary)", fontFamily: "var(--font-mono)", fontSize: 12 }}>{log.ts}</td>
                   <td style={{ padding: "10px 16px", fontWeight: 500, color: "var(--color-text-primary)" }}>{log.username}</td>
                   <td style={{ padding: "10px 16px", color: "var(--color-text-primary)" }}>{log.action}</td>
-                  <td style={{ padding: "10px 16px", fontFamily: "var(--font-mono)", fontSize: 12, color: "#2563eb" }}>{log.doc_id || "—"}</td>
+                  <td style={{ padding: "10px 16px", fontFamily: "var(--font-mono)", fontSize: 12, color: "var(--accent)" }}>{log.doc_id || "—"}</td>
                   <td style={{ padding: "10px 16px", fontFamily: "var(--font-mono)", fontSize: 12, color: "var(--color-text-secondary)" }}>{log.ip}</td>
                 </tr>
               ))}

@@ -217,7 +217,7 @@ export function AccessControlPanel({ user, showNotif }) {
               <tbody>
                 {positions.map(p => (
                   <tr key={p.id} data-code={p.code} style={{ borderBottom: "1px solid #f1f5f9", opacity: p.active ? 1 : 0.5 }}>
-                    <td style={{ padding: "6px 0" }}><strong>{p.name}</strong><br /><span style={{ fontSize: 11, color: "#94a3b8" }}>{p.code}</span></td>
+                    <td style={{ padding: "6px 0" }}><strong>{p.name}</strong><br /><span style={{ fontSize: 11, color: "var(--muted)" }}>{p.code}</span></td>
                     <td>{p.area || "—"}</td>
                     <td>{p.default_role || "—"}</td>
                     <td>{p.modules.length}</td>

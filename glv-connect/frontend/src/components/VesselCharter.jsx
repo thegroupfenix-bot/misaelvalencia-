@@ -26,7 +26,7 @@ const css = {
   tab: (active) => ({
     padding: "8px 18px", borderRadius: 8, cursor: "pointer", fontWeight: 600, fontSize: 14,
     background: active ? "var(--accent)" : "var(--surface-alt)",
-    color: active ? "#fff" : "var(--color-text-secondary)",
+    color: active ? "var(--accent-fg)" : "var(--color-text-secondary)",
     border: "none", transition: "all .15s",
   }),
   card: { background: "var(--surface)", borderRadius: 12, padding: 20, marginBottom: 16, border: "1px solid var(--line)" },

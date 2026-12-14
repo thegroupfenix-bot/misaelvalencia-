@@ -8,7 +8,7 @@ import { PANEL_EN_LINEA, alMontar } from "./panelEnLinea.js";
 const STATUS_CFG = {
   PREPARACION:    { color:"#6b7280", label:"Preparación" },
   DOCUMENTOS:     { color:"#7c3aed", label:"Documentos" },
-  BOOKING:        { color:"#2563eb", label:"Booking" },
+  BOOKING:        { color:"var(--accent)", label:"Booking" },
   CARGA:          { color:"#0891b2", label:"Carga" },
   EN_TRANSITO:    { color:"#059669", label:"En Tránsito" },
   ARRIBO:         { color:"#d97706", label:"Arribo" },

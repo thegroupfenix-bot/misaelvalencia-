@@ -126,7 +126,7 @@ function TabBar({ tabs, active, onSelect }) {
     <div style={{ display: "flex", gap: 4, borderBottom: "1px solid var(--color-border-tertiary)", marginBottom: "1.5rem" }}>
       {tabs.map(t => (
         <button key={t.id} onClick={() => onSelect(t.id)}
-          style={{ padding: "10px 16px", fontSize: 13, fontWeight: active === t.id ? 700 : 500, color: active === t.id ? "#2563eb" : "var(--color-text-secondary)", background: "none", border: "none", borderBottom: active === t.id ? "2px solid #2563eb" : "2px solid transparent", cursor: "pointer", display: "flex", alignItems: "center", gap: 6 }}>
+          style={{ padding: "10px 16px", fontSize: 13, fontWeight: active === t.id ? 700 : 500, color: active === t.id ? "var(--accent)" : "var(--color-text-secondary)", background: "none", border: "none", borderBottom: active === t.id ? "2px solid #2563eb" : "2px solid transparent", cursor: "pointer", display: "flex", alignItems: "center", gap: 6 }}>
           <i className={`ti ${t.icon}`} />
           {t.label}
         </button>
@@ -705,7 +705,7 @@ function CommercialQuoteDetail({ quoteId, user, onNavigate, showNotif }) {
             </div>
             <div style={{ background: "var(--color-background-secondary)", borderRadius: 10, padding: "1rem 1.25rem" }}>
               <p style={{ margin: "0 0 4px", fontSize: 11, color: "var(--color-text-secondary)", fontWeight: 600 }}>VALOR TOTAL</p>
-              <p style={{ margin: 0, fontSize: 22, fontWeight: 700, color: "#2563eb" }}>{fmtCurrency(quote.total_value, quote.currency)}</p>
+              <p style={{ margin: 0, fontSize: 22, fontWeight: 700, color: "var(--accent)" }}>{fmtCurrency(quote.total_value, quote.currency)}</p>
             </div>
             {!isClient && quote.min_authorized_price != null && (
               <div style={{ background: "var(--color-background-secondary)", borderRadius: 10, padding: "1rem 1.25rem" }}>
@@ -1199,7 +1199,7 @@ function CommercialApprovals({ user, onNavigate, showNotif }) {
                     onMouseEnter={e => e.currentTarget.style.background = "var(--color-background-secondary)"}
                     onMouseLeave={e => e.currentTarget.style.background = "transparent"}>
                     <td style={{ padding: "10px" }}>
-                      <button onClick={() => onNavigate("quote-detail", q.id)} style={{ background: "none", border: "none", cursor: "pointer", fontWeight: 600, fontFamily: "monospace", fontSize: 12, color: "#2563eb", padding: 0 }}>
+                      <button onClick={() => onNavigate("quote-detail", q.id)} style={{ background: "none", border: "none", cursor: "pointer", fontWeight: 600, fontFamily: "monospace", fontSize: 12, color: "var(--accent)", padding: 0 }}>
                         {q.quote_number}
                       </button>
                     </td>

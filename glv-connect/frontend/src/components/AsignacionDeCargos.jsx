@@ -96,7 +96,7 @@ export function AsignacionDeCargos({ showNotif }) {
             <tr key={p.id}>
               <td style={td}>
                 <strong>{p.name}</strong>
-                <div style={{ color: "#94a3b8", fontSize: 11 }}>{p.username} · {p.role}</div>
+                <div style={{ color: "var(--muted)", fontSize: 11 }}>{p.username} · {p.role}</div>
               </td>
               <td style={{ ...td, color: p.texto_libre ? "#334155" : "#94a3b8" }}>
                 {p.texto_libre || "— sin texto —"}
@@ -115,7 +115,7 @@ export function AsignacionDeCargos({ showNotif }) {
               </td>
               <td style={td}>
                 {p.cargo_actual ? (
-                  <span style={{ color: "#94a3b8", fontSize: 12 }}>ya asignado</span>
+                  <span style={{ color: "var(--muted)", fontSize: 12 }}>ya asignado</span>
                 ) : (
                   <div style={{ display: "flex", gap: 6, alignItems: "center",
                                 flexWrap: "wrap" }}>
@@ -144,7 +144,7 @@ export function AsignacionDeCargos({ showNotif }) {
                     {/* Decir POR QUÉ no hay propuesta evita que alguien crea
                         que el sistema no la buscó. */}
                     {!p.sugerencia && p.sin_sugerencia && (
-                      <span style={{ color: "#94a3b8", fontSize: 11 }}>
+                      <span style={{ color: "var(--muted)", fontSize: 11 }}>
                         {p.sin_sugerencia}
                       </span>
                     )}
