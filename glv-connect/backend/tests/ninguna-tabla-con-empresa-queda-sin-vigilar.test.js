@@ -14,6 +14,16 @@
 // esa lección en esta sesión: una prueba que compara el código contra una copia
 // del código mide lo desactualizada que está la copia, no si el código está
 // bien.
+// La base va EN MEMORIA y se fija ANTES del primer require, porque cargar
+// `db/database` sin DB_PATH escribe en la base de DESARROLLO --compartida y
+// persistente--, y sus filas ponen en rojo a pruebas ajenas en la corrida
+// siguiente senialando al archivo equivocado. Este archivo lo rompio asi en su
+// primera version: copie el patron de un sondeo mio del scratchpad, que
+// apuntaba a la base de desarrollo A PROPOSITO para medir datos reales.
+//
+// Y medir en memoria es ademas MEJOR para lo que esta prueba hace: mide el
+// esquema que el codigo CREA, no el que una base concreta resulte tener.
+process.env.DB_PATH = ":memory:";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const db = require("../db/database");
