@@ -231,7 +231,7 @@ function Item({ item, resultados, deshabilitado, obrando, correr }) {
       </div>
 
       {faltaEvidencia && (
-        <p style={{ margin: "8px 0 0", fontSize: 12, color: "var(--warn, #b45309)" }}>
+        <p style={{ margin: "8px 0 0", fontSize: 12, color: "var(--warn-fg)" }}>
           Una no conformidad tiene que decir qué se buscó y qué se encontró, o
           queda sin con qué sustentarla ante el auditado.
         </p>

@@ -67,23 +67,31 @@ async function definidas() {
   return new Set([...css.matchAll(/(--[a-z0-9-]+)\s*:/gi)].map(m => m[1]));
 }
 
-// `var(--x)` SIN respaldo. Con respaldo --`var(--x, algo)`-- no se mira: ahi
-// quien lo escribio decidio a proposito que puede no existir.
-const SIN_RESPALDO = /var\(\s*(--[a-z0-9-]+)\s*\)/gi;
+// `var(--x)`, CON o SIN respaldo. La version anterior solo miraba las que no
+// tenian respaldo, razonando que un respaldo es una decision deliberada. Eso era
+// falso y lo delato medir: diez sitios usaban `var(--warn, #b26a00)` y nombres
+// asi, con un respaldo que es un color FIJO del tema claro. Funcionan --por eso
+// nadie los vio-- pero NO VOLTEAN: en modo oscuro daban de 2,54 a 4,04:1, y con
+// el token correcto dan 10,25, 6,19 y 5,30. El respaldo no los salvaba, los
+// escondia. Y el dia que alguien defina el nombre, cambian solos.
+//
+// Un respaldo sigue siendo legitimo cuando la variable EXISTE: ahi protege de un
+// navegador viejo, que es para lo que esta.
+const USO_DE_VAR = /var\(\s*(--[a-z0-9-]+)\s*[,)]/gi;
 
 // Variables que NO vienen del tema: las define el propio componente en linea, o
 // las pone el navegador. Se nombran una por una, porque una exencion por patron
 // --«las que empiezan por x»-- deja entrar lo que nadie reviso.
 const NO_SON_DEL_TEMA = new Set([]);
 
-test('ninguna variable de tema usada sin respaldo esta sin definir', async () => {
+test('ninguna variable de tema usada esta sin definir, con respaldo o sin el', async () => {
   const def = await definidas();
   const malas = [];
   for (const rel of await archivosJsx()) {
     const t = await readFile(new URL(rel, SRC), 'utf8');
     const codigo = t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
     const vistas = new Set();
-    for (const m of codigo.matchAll(SIN_RESPALDO)) {
+    for (const m of codigo.matchAll(USO_DE_VAR)) {
       const v = m[1];
       if (def.has(v) || NO_SON_DEL_TEMA.has(v) || vistas.has(v)) continue;
       // Puede definirla el propio archivo, en un estilo en linea.
@@ -93,10 +101,10 @@ test('ninguna variable de tema usada sin respaldo esta sin definir', async () =>
     }
   }
   assert.deepEqual(malas, [],
-    'estas variables se usan SIN RESPALDO y el tema no las define. Una variable ' +
-    'sin definir no da error: el valor queda invalido en silencio --dentro de un ' +
-    '`color-mix` el fondo computa transparente-- asi que el color simplemente no ' +
-    'aparece y nadie lo nota:\n  ' + malas.join('\n  '));
+    'estas variables no las define el tema. Sin respaldo el valor queda ' +
+    'invalido en silencio --dentro de un `color-mix` el fondo computa ' +
+    'transparente-- y CON respaldo es peor de ver: funciona, pero con un color ' +
+    'fijo que no voltea con el tema:\n  ' + malas.join('\n  '));
 });
 
 test('y el tema define variables, o la comprobacion no mide nada', async () => {
@@ -113,7 +121,7 @@ test('y hay usos de var() que revisar', async () => {
   let usos = 0;
   for (const rel of await archivosJsx()) {
     const t = await readFile(new URL(rel, SRC), 'utf8');
-    usos += [...t.matchAll(SIN_RESPALDO)].length;
+    usos += [...t.matchAll(USO_DE_VAR)].length;
   }
   assert.ok(usos >= 200,
     `solo ${usos} usos de var() sin respaldo; se midieron mas de 200 al ` +

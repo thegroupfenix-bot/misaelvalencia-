@@ -41,7 +41,7 @@ function cifra(menores) {
 function AvisoDeMonedas({ aviso }) {
   return !aviso ? null : (
     <div style={{ margin: "10px 0", padding: 10, borderRadius: 8,
-                  border: "1px solid var(--warn, #b45309)", fontSize: 13 }}>
+                  border: "1px solid var(--warn-bd)", fontSize: 13 }}>
       {aviso}
     </div>
   );
@@ -548,7 +548,7 @@ function BloqueDeBalance({ b, conTitulo }) {
       ]} />
       {b.aviso && (
         <div style={{ margin: "10px 0", padding: 10, borderRadius: 8,
-                      border: "1px solid var(--danger, #b00)", fontSize: 13 }}>
+                      border: "1px solid var(--danger-bd)", fontSize: 13 }}>
           <strong>{b.aviso}</strong>
         </div>
       )}
@@ -1043,7 +1043,7 @@ function Estados() {
                 moneda cuadra. Ese aviso va abajo y en tono de advertencia. */}
             {b.aviso && (b.monedas || []).length <= 1 && (
               <div style={{ margin: "0 0 10px", padding: 10, borderRadius: 8,
-                            border: "2px solid var(--danger, #b00)", fontSize: 13 }}>
+                            border: "2px solid var(--danger-bd)", fontSize: 13 }}>
                 <strong>{b.aviso}</strong>
               </div>
             )}

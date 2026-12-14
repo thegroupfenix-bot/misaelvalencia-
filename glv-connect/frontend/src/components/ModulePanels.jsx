@@ -188,7 +188,7 @@ function AbrirOperacion({ onAbierta }) {
           falla del sistema. */}
       {cantidadAmbigua && (
         <p style={{ margin: "10px 0 0", fontSize: 12.5, lineHeight: 1.55,
-                    color: "var(--warn, #b26a00)" }}>
+                    color: "var(--warn-fg)" }}>
           «{f.quantity}» es <strong>ambigua</strong>: puede ser{" "}
           {String(f.quantity).replace(/[.,]/g, "")} o{" "}
           {String(f.quantity).replace(/[.,]/g, m => m === "." ? "." : ".")} con
@@ -225,7 +225,7 @@ function AbrirOperacion({ onAbierta }) {
               sabría que el texto se perdió. */}
           {(res.warnings ?? []).map((w, i) => (
             <p key={i} style={{ margin: "6px 0 0", fontSize: 12.5,
-                                lineHeight: 1.55, color: "var(--warn, #b26a00)" }}>
+                                lineHeight: 1.55, color: "var(--warn-fg)" }}>
               {w.mensaje}
             </p>
           ))}
@@ -1763,7 +1763,7 @@ export function DocSupportPanel() {
             {(() => {
               const t = tsPlantillas.find(x => x.doc_kind === kind);
               return t && t.base_legal_aplica === false ? (
-                <div style={{ fontSize: 12.5, color: "var(--warn, #b26a00)" }}>
+                <div style={{ fontSize: 12.5, color: "var(--warn-fg)" }}>
                   {t.aviso_base_legal}
                 </div>
               ) : null;
@@ -2292,7 +2292,7 @@ function GuardarCosteo({ productos, onGuardado }) {
           </div>
           {(res.warnings ?? []).map((w, i) => (
             <p key={i} style={{ margin: "6px 0 0", fontSize: 12.5,
-                                lineHeight: 1.55, color: "var(--warn, #b26a00)" }}>
+                                lineHeight: 1.55, color: "var(--warn-fg)" }}>
               {w.mensaje}
             </p>
           ))}

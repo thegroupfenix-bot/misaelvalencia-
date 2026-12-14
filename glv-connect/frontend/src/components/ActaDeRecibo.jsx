@@ -337,7 +337,7 @@ function Registrada({ a, obrando, correr }) {
               decide si pone un reclamo. */}
           {a.aviso_comparacion && (
             <div style={{ marginTop: 6, fontSize: 11.5, lineHeight: 1.55,
-                          color: "var(--warn, #b26a00)" }}>
+                          color: "var(--warn-fg)" }}>
               {a.aviso_comparacion}
             </div>
           )}

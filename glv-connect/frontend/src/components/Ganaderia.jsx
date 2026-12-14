@@ -978,7 +978,7 @@ function CargarPais({ paises, onCargado }) {
         ¿No está el país en la lista?{" "}
         <button type="button" data-cargar-pais onClick={() => setAbierto(true)}
           style={{ background: "none", border: "none", padding: 0,
-                   color: "var(--link, #2563eb)", cursor: "pointer",
+                   color: "var(--accent)", cursor: "pointer",
                    textDecoration: "underline", font: "inherit" }}>
           Cárguelo al catálogo
         </button>
