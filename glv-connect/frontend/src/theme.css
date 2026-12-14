@@ -222,7 +222,11 @@ input:disabled, select:disabled, textarea:disabled {
      --776px-- se propague hacia arriba y el contenedor nunca tenga nada que
      desplazar. Por eso el numero no se movia un pixel en los cuatro intentos.
      Se aplica a toda la cadena dentro del contenido, solo en telefono. */
-  .gos-shell main * { min-width: 0; }
+  .gos-shell main,
+  .gos-shell main > *,
+  .gos-shell main > * > *,
+  .gos-shell main > * > * > *,
+  .gos-shell main > * > * > * > * { min-width: 0; }
 
   /* Y las rejillas de varias columnas pasan a una sola. Medido: ademas de la
      tabla habia una rejilla de 746px dentro de la misma columna de 326px, asi
