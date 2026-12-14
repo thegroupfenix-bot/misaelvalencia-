@@ -687,9 +687,9 @@ function KycModal({ lead, detail, loading, agents, editMode, saving, statusChang
           {tabs.map(t => (
             <button key={t.id} onClick={() => setActiveTab(t.id)}
               style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 16px", border: "none",
-                borderBottom: `2px solid ${activeTab === t.id ? "#1B2A4A" : "transparent"}`,
+                borderBottom: `2px solid ${activeTab === t.id ? "var(--accent)" : "transparent"}`,
                 background: "transparent",
-                color: activeTab === t.id ? "#1B2A4A" : "var(--color-text-secondary)",
+                color: activeTab === t.id ? "var(--accent)" : "var(--color-text-secondary)",
                 fontSize: 13, fontWeight: activeTab === t.id ? 600 : 400, cursor: "pointer", whiteSpace: "nowrap" }}>
               <i className={`ti ${t.icon}`} style={{ fontSize: 14 }} />{t.label}
             </button>

@@ -422,8 +422,8 @@ export default function ClientDetailPage({ clientId, setView, user, showNotif })
   const tabBtn = (t) => (
     <button key={t} onClick={() => setTab(t)} style={{
       padding: "8px 16px", fontSize: 13, fontWeight: tab === t ? 600 : 400,
-      color: tab === t ? "#1B2A4A" : "var(--color-text-secondary)",
-      background: "none", border: "none", borderBottom: tab === t ? "2px solid #1B2A4A" : "2px solid transparent",
+      color: tab === t ? "var(--accent)" : "var(--color-text-secondary)",
+      background: "none", border: "none", borderBottom: tab === t ? "2px solid var(--accent)" : "2px solid transparent",
       cursor: "pointer", whiteSpace: "nowrap",
     }}>{t}</button>
   );

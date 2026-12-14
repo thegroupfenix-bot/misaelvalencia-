@@ -97,8 +97,8 @@ export function FinanceView({ showNotif }) {
           <button key={t.id} onClick={() => setTab(t.id)}
             style={{ padding: "8px 16px", border: "none", background: "none", cursor: "pointer", fontSize: 13,
               fontWeight: tab === t.id ? 600 : 400,
-              color: tab === t.id ? "#1B2A4A" : "var(--color-text-secondary)",
-              borderBottom: tab === t.id ? "2px solid #1B2A4A" : "2px solid transparent",
+              color: tab === t.id ? "var(--accent)" : "var(--color-text-secondary)",
+              borderBottom: tab === t.id ? "2px solid var(--accent)" : "2px solid transparent",
               marginBottom: -1 }}>
             {t.label}
           </button>

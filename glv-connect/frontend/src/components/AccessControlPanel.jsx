@@ -144,9 +144,9 @@ export function AccessControlPanel({ user, showNotif }) {
           <button key={k} onClick={() => { setTab(k); setEditing(null); }}
             style={{
               padding: "6px 14px", border: "none", cursor: "pointer", fontSize: 13,
-              borderBottom: tab === k ? "2px solid #1B2A4A" : "2px solid transparent",
+              borderBottom: tab === k ? "2px solid var(--accent)" : "2px solid transparent",
               background: "none", fontWeight: tab === k ? 600 : 400,
-              color: tab === k ? "#1B2A4A" : "#64748b",
+              color: tab === k ? "var(--accent)" : "var(--color-text-secondary)",
             }}>{label}</button>
         ))}
       </div>

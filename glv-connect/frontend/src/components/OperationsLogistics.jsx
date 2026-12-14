@@ -31,8 +31,8 @@ const s = {
   tab:        (active) => ({
     padding:"8px 16px", border:"none", background:"none", cursor:"pointer",
     fontFamily:"var(--font-sans)", fontSize:"14px", fontWeight: active?700:400,
-    color: active?"#1B2A4A":"var(--color-text-secondary)",
-    borderBottom: active?"2px solid #1B2A4A":"2px solid transparent",
+    color: active?"var(--accent)":"var(--color-text-secondary)",
+    borderBottom: active?"2px solid var(--accent)":"2px solid transparent",
     marginBottom:"-2px",
   }),
   btn:        (color="#1B2A4A") => ({
