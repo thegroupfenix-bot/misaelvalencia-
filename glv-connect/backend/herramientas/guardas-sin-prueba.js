@@ -149,8 +149,33 @@ function git(...args) {
   return execFileSync("git", args, { cwd: RAIZ, encoding: "utf8" });
 }
 
+// ─── GOS-422 · LA COMPROBACIÓN MIRA EL ARCHIVO QUE SE TOCÓ, NO EL ÁRBOL ────
+//
+// Antes preguntaba `git status --porcelain` SIN RUTA, o sea por el árbol
+// entero. Lo que esta herramienta necesita saber es una cosa mucho más
+// estrecha: «el archivo que acabo de sabotear, ¿volvió a su sitio?». Cualquier
+// otra cosa en el árbol —un archivo nuevo que alguien esté escribiendo mientras
+// esto corre— no dice nada sobre eso.
+//
+// Y la consecuencia era cara: la corrida aborta en la PRIMERA guarda de
+// dieciocho, después de una suite completa, y no mide nada. Me pasó: cree una
+// prueba nueva mientras el catálogo corría y lo dio por fallido, cuando el
+// archivo saboteado se había restaurado perfectamente.
+//
+// Se mantiene la prudencia —si el archivo NO volvió, se detiene— pero acotada a
+// lo que de verdad importa. Una guarda que se dispara por algo que no vigila es
+// una guarda que enseña a no correrla.
+// El ARRANQUE sí mira el árbol entero, y debe seguir haciéndolo: esta
+// herramienta restaura con `git checkout --`, que BORRA cambios sin confirmar.
+// Negarse a empezar con el árbol sucio protege el trabajo de quien la corre.
+// Son dos preguntas distintas: «¿es seguro empezar?» mira todo; «¿volvió lo que
+// toqué?» mira una sola ruta.
 function arbolLimpio() {
   return git("status", "--porcelain").trim() === "";
+}
+
+function archivoRestaurado(archivo) {
+  return git("status", "--porcelain", "--", archivo).trim() === "";
 }
 
 function suite() {
@@ -254,7 +279,7 @@ function main() {
     fs.writeFileSync(ruta, fuente.replace(c.viejo, c.nuevo));
     const { fallas, rojas } = suite();
     git("checkout", "--", c.archivo);
-    if (!arbolLimpio()) {
+    if (!archivoRestaurado(c.archivo)) {
       console.error(`No se pudo restaurar ${c.archivo}. Se detiene acá para no ` +
         `dejar el árbol sucio.`);
       process.exit(2);
