@@ -29,12 +29,37 @@ import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 
 const DIR = 'glv-connect/frontend/src';
-const DIALOGO = /\b(?:window\.)?(?:confirm|prompt|alert)\s*\(/;
+// GOS-403 · El patron distingue USAR de NOMBRAR, y me lo cobro un falso positivo
+// propio que vivio tres informes: `CargoIntelligence.jsx` declara una funcion
+// PROPIA llamada `confirm()` que habla con el servidor --no abre ningun cuadro--
+// y mi patron la contaba como dialogo nativo.
+//
+// Lo que NO se hace: ignorar todo lo que se llame `confirm`. Si manana alguien
+// declara una funcion propia con ese nombre y adentro llama al dialogo del
+// navegador, ignorarla por el nombre dejaria pasar justo lo que esta guarda
+// existe para atrapar.
+//
+// Lo que si: descartar las DECLARACIONES --`function confirm(`, `const confirm =`,
+// `async confirm(`-- y contar solo las LLAMADAS. Y `window.confirm` cuenta
+// siempre, exista o no una funcion propia, porque ahi no hay ambiguedad.
+const DIALOGO_EXPLICITO = /\bwindow\s*\.\s*(?:confirm|prompt|alert)\s*\(/;
+const DIALOGO_SUELTO    = /(?<![.\w$])(?:confirm|prompt|alert)\s*\(/;
+const DECLARACION = /(?:^|\s)(?:async\s+)?function\s+(?:confirm|prompt|alert)\s*\(|(?:const|let|var)\s+(?:confirm|prompt|alert)\s*=/;
+
+function usaDialogoNativo(codigo) {
+  if (DIALOGO_EXPLICITO.test(codigo)) return true;
+  // Linea por linea: una declaracion no es una llamada, y hay archivos que
+  // tienen las dos cosas.
+  for (const linea of codigo.split("\n")) {
+    if (DECLARACION.test(linea)) continue;
+    if (DIALOGO_SUELTO.test(linea)) return true;
+  }
+  return false;
+}
 
 // Deuda conocida, con su motivo. No es una exencion permanente: es el estado del
 // dia que se midio, para que no crezca mientras se convierte.
 const DEUDA = {
-  'components/CargoIntelligence.jsx':   'confirm al borrar un calculo de carga',
   'components/ModulePanels.jsx':        'confirm y alert en acciones de panel',
 };
 
@@ -52,7 +77,7 @@ async function conDialogo() {
     // no es un `confirm`. Sin esto, los comentarios de GOS-385 y GOS-387 --que
     // dicen «sin window.confirm»-- marcarian sus propios archivos.
     const codigo = t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-    if (DIALOGO.test(codigo)) out.push(rel);
+    if (usaDialogoNativo(codigo)) out.push(rel);
   }
   return out.sort();
 }
