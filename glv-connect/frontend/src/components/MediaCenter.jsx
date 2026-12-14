@@ -3,10 +3,34 @@ import PerfilDeImagenes from "./PerfilDeImagenes.jsx";
 import { api } from "../api.js";
 import { PANEL_EN_LINEA, alMontar } from "./panelEnLinea.js";
 
+// GOS-408 · La paleta se leia del tema, no de once literales.
+//
+// El panel entero se quedaba BLANCO en modo oscuro, dentro de una cascara
+// oscura: `white`, `border` y `gray` eran valores del tema CLARO escritos a
+// mano, asi que no volteaban. Confirmado con captura antes de tocar nada.
+//
+// LA DIVISION DEL AZUL MARINO NO ES COSMETICA, es lo que hace que el cambio sea
+// correcto. `navy` hacia DOS trabajos a la vez:
+//   · TEXTO --etiquetas, nombres de archivo, cifras--, 15 usos. Eso es texto
+//     principal y pasa a `--fg`.
+//   · FONDO de boton, con "white" encima, 5 usos. Eso es una superficie de
+//     acento y pasa a `--accent`, con `--accent-fg` para lo que va encima.
+// Convertir los fondos a oscuro SIN separar las dos mitades dejaria quince
+// etiquetas azul marino sobre superficie oscura: exactamente el 1,3:1 que
+// GOS-406 acaba de cerrar, multiplicado por quince. Van juntas o no va ninguna.
+//
+// `light` y `purple` se van porque tenian CERO usos. Un color en la paleta que
+// nadie usa es una invitacion a usarlo.
 const PALETTE = {
-  navy: "#1B2A4A", gold: "#C8A84B", green: "#16a34a", yellow: "#d97706",
-  red: "#dc2626", blue: "#2563eb", purple: "#7c3aed", gray: "#6b7280",
-  light: "#f8fafc", border: "#e2e8f0", white: "#ffffff",
+  // Superficies y texto: del tema, para que volteen.
+  fg: "var(--fg)", gray: "var(--muted)", bg: "var(--bg)", surfaceAlt: "var(--surface-alt)",
+  border: "var(--color-border-secondary)", white: "var(--surface)",
+  // Acento: el fondo y lo que se lee ENCIMA del fondo, como par.
+  navy: "var(--accent)", onNavy: "var(--accent-fg)",
+  // De estado. Estos NO se tocan: rojo, verde y amarillo significan lo mismo en
+  // los dos temas, y cambiarlos cambiaria lo que el usuario entiende.
+  gold: "#C8A84B", green: "#16a34a", yellow: "#d97706",
+  red: "#dc2626", blue: "#2563eb",
 };
 
 const CATEGORY_ICONS = {
@@ -61,7 +85,7 @@ function UploadZone({ onFiles, uploading }) {
       }}
     >
       <div style={{ fontSize: 36, marginBottom: 8 }}>📤</div>
-      <div style={{ fontWeight: 600, color: PALETTE.navy, marginBottom: 4 }}>
+      <div style={{ fontWeight: 600, color: PALETTE.fg, marginBottom: 4 }}>
         {uploading ? "Subiendo archivos..." : "Arrastra archivos aquí o haz clic para seleccionar"}
       </div>
       <div style={{ fontSize: 13, color: PALETTE.gray }}>
@@ -120,7 +144,7 @@ function UploadModal({ onClose, onUploaded, user }) {
         maxHeight:"90vh", overflowY:"auto", boxShadow:"0 20px 60px rgba(0,0,0,0.3)" }}>
         <div style={{ padding:"20px 24px", borderBottom:`1px solid ${PALETTE.border}`,
           display:"flex", justifyContent:"space-between", alignItems:"center" }}>
-          <div style={{ fontWeight:700, fontSize:18, color:PALETTE.navy }}>📤 Subir Archivos</div>
+          <div style={{ fontWeight:700, fontSize:18, color:PALETTE.fg }}>📤 Subir Archivos</div>
           <button onClick={onClose} style={{ background:"none", border:"none", fontSize:20,
             cursor:"pointer", color:PALETTE.gray }}>×</button>
         </div>
@@ -136,7 +160,7 @@ function UploadModal({ onClose, onUploaded, user }) {
               )}
               <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:12, marginBottom:12 }}>
                 <div>
-                  <label style={{ fontSize:13, fontWeight:600, color:PALETTE.navy }}>Categoría *</label>
+                  <label style={{ fontSize:13, fontWeight:600, color:PALETTE.fg }}>Categoría *</label>
                   <select value={category} onChange={e=>setCategory(e.target.value)}
                     style={{ width:"100%", marginTop:4, padding:"8px 10px", borderRadius:8,
                       border:`1px solid ${PALETTE.border}`, fontSize:13 }}>
@@ -144,21 +168,21 @@ function UploadModal({ onClose, onUploaded, user }) {
                   </select>
                 </div>
                 <div>
-                  <label style={{ fontSize:13, fontWeight:600, color:PALETTE.navy }}>País de origen</label>
+                  <label style={{ fontSize:13, fontWeight:600, color:PALETTE.fg }}>País de origen</label>
                   <input value={country} onChange={e=>setCountry(e.target.value)}
                     placeholder="Colombia, Brazil..." style={{ width:"100%", marginTop:4,
                       padding:"8px 10px", borderRadius:8, border:`1px solid ${PALETTE.border}`,
                       fontSize:13, boxSizing:"border-box" }} />
                 </div>
                 <div>
-                  <label style={{ fontSize:13, fontWeight:600, color:PALETTE.navy }}>Subcategoría</label>
+                  <label style={{ fontSize:13, fontWeight:600, color:PALETTE.fg }}>Subcategoría</label>
                   <input value={subcategory} onChange={e=>setSub(e.target.value)}
                     placeholder="Dorper, Halal, Fresh..." style={{ width:"100%", marginTop:4,
                       padding:"8px 10px", borderRadius:8, border:`1px solid ${PALETTE.border}`,
                       fontSize:13, boxSizing:"border-box" }} />
                 </div>
                 <div>
-                  <label style={{ fontSize:13, fontWeight:600, color:PALETTE.navy }}>Producto relacionado</label>
+                  <label style={{ fontSize:13, fontWeight:600, color:PALETTE.fg }}>Producto relacionado</label>
                   <input value={productRelation} onChange={e=>setProductRel(e.target.value)}
                     placeholder="DORPER, AVOCADO_HASS..." style={{ width:"100%", marginTop:4,
                       padding:"8px 10px", borderRadius:8, border:`1px solid ${PALETTE.border}`,
@@ -166,7 +190,7 @@ function UploadModal({ onClose, onUploaded, user }) {
                 </div>
               </div>
               <div style={{ marginBottom:16 }}>
-                <label style={{ fontSize:13, fontWeight:600, color:PALETTE.navy }}>Tags</label>
+                <label style={{ fontSize:13, fontWeight:600, color:PALETTE.fg }}>Tags</label>
                 <div style={{ display:"flex", gap:8, marginTop:4 }}>
                   <input value={tagInput} onChange={e=>setTagInput(e.target.value)}
                     onKeyDown={e=>e.key==="Enter" && addTag()}
@@ -174,7 +198,7 @@ function UploadModal({ onClose, onUploaded, user }) {
                     style={{ flex:1, padding:"8px 10px", borderRadius:8,
                       border:`1px solid ${PALETTE.border}`, fontSize:13 }} />
                   <button onClick={addTag} style={{ padding:"8px 16px", background:PALETTE.navy,
-                    color:"white", border:"none", borderRadius:8, cursor:"pointer", fontSize:13 }}>+</button>
+                    color:PALETTE.onNavy, border:"none", borderRadius:8, cursor:"pointer", fontSize:13 }}>+</button>
                 </div>
                 <div style={{ display:"flex", flexWrap:"wrap", gap:6, marginTop:8 }}>
                   {tags.map(t => <TagChip key={t} tag={t} onRemove={tag=>setTags(prev=>prev.filter(x=>x!==tag))} />)}
@@ -182,7 +206,7 @@ function UploadModal({ onClose, onUploaded, user }) {
               </div>
               {progress !== null && (
                 <div style={{ marginBottom:12 }}>
-                  <div style={{ height:6, background:"#e2e8f0", borderRadius:3, overflow:"hidden" }}>
+                  <div style={{ height:6, background:PALETTE.border, borderRadius:3, overflow:"hidden" }}>
                     <div style={{ height:"100%", width:`${progress}%`, background:PALETTE.gold,
                       transition:"width 0.3s" }} />
                   </div>
@@ -191,7 +215,7 @@ function UploadModal({ onClose, onUploaded, user }) {
               )}
               <button onClick={doUpload} disabled={!files.length || progress !== null}
                 style={{ width:"100%", padding:"12px", background: files.length ? PALETTE.navy : "#9ca3af",
-                  color:"white", border:"none", borderRadius:10, cursor: files.length ? "pointer":"not-allowed",
+                  color:PALETTE.onNavy, border:"none", borderRadius:10, cursor: files.length ? "pointer":"not-allowed",
                   fontWeight:700, fontSize:15 }}>
                 Subir {files.length} archivo(s)
               </button>
@@ -213,7 +237,7 @@ function UploadModal({ onClose, onUploaded, user }) {
                 </div>
               )}
               <button onClick={onClose} style={{ width:"100%", padding:12, background:PALETTE.navy,
-                color:"white", border:"none", borderRadius:10, cursor:"pointer", fontWeight:700 }}>
+                color:PALETTE.onNavy, border:"none", borderRadius:10, cursor:"pointer", fontWeight:700 }}>
                 Cerrar
               </button>
             </div>
@@ -247,7 +271,7 @@ function AssetDetailModal({ asset, onClose, onUpdated, canEdit }) {
         maxHeight:"90vh", overflowY:"auto", boxShadow:"0 20px 60px rgba(0,0,0,0.3)" }}>
         <div style={{ padding:"16px 24px", borderBottom:`1px solid ${PALETTE.border}`,
           display:"flex", justifyContent:"space-between", alignItems:"center" }}>
-          <div style={{ fontWeight:700, fontSize:16, color:PALETTE.navy }}>{asset.original_name}</div>
+          <div style={{ fontWeight:700, fontSize:16, color:PALETTE.fg }}>{asset.original_name}</div>
           <button onClick={onClose} style={{ background:"none", border:"none", fontSize:20,
             cursor:"pointer", color:PALETTE.gray }}>×</button>
         </div>
@@ -257,7 +281,7 @@ function AssetDetailModal({ asset, onClose, onUpdated, canEdit }) {
               <img src={asset.public_url} alt={asset.original_name}
                 style={{ width:"100%", borderRadius:10, objectFit:"cover", maxHeight:300 }} />
             ) : (
-              <div style={{ height:200, background:"#f1f5f9", borderRadius:10,
+              <div style={{ height:200, background:PALETTE.surfaceAlt, borderRadius:10,
                 display:"flex", alignItems:"center", justifyContent:"center",
                 fontSize:48, color:PALETTE.gray }}>
                 {asset.mime_type === "application/pdf" ? "📄" : "📁"}
@@ -292,13 +316,13 @@ function AssetDetailModal({ asset, onClose, onUpdated, canEdit }) {
                     style={{ flex:1, padding:"6px 8px", borderRadius:6,
                       border:`1px solid ${PALETTE.border}`, fontSize:12 }} />
                   <button onClick={addTag} style={{ padding:"6px 10px", background:PALETTE.navy,
-                    color:"white", border:"none", borderRadius:6, cursor:"pointer", fontSize:12 }}>+</button>
+                    color:PALETTE.onNavy, border:"none", borderRadius:6, cursor:"pointer", fontSize:12 }}>+</button>
                 </div>
               )}
             </div>
             {canEdit && (
               <button onClick={save} disabled={saving} style={{ width:"100%", marginTop:16,
-                padding:"8px", background:PALETTE.navy, color:"white", border:"none",
+                padding:"8px", background:PALETTE.navy, color:PALETTE.onNavy, border:"none",
                 borderRadius:8, cursor:"pointer", fontWeight:600, fontSize:13 }}>
                 {saving ? "Guardando..." : "Guardar cambios"}
               </button>
@@ -315,7 +339,7 @@ function InfoRow({ label, value }) {
   return (
     <div style={{ marginBottom:8 }}>
       <div style={{ fontSize:11, fontWeight:600, color:PALETTE.gray, textTransform:"uppercase" }}>{label}</div>
-      <div style={{ fontSize:13, color:PALETTE.navy }}>{value}</div>
+      <div style={{ fontSize:13, color:PALETTE.fg }}>{value}</div>
     </div>
   );
 }
@@ -354,7 +378,7 @@ function AssetCard({ asset, onSelect }) {
       transition:"all 0.2s", boxShadow:"0 1px 4px rgba(0,0,0,0.06)" }}
       onMouseEnter={e => e.currentTarget.style.boxShadow="0 4px 16px rgba(0,0,0,0.12)"}
       onMouseLeave={e => e.currentTarget.style.boxShadow="0 1px 4px rgba(0,0,0,0.06)"}>
-      <div style={{ height:140, background:"#f1f5f9", overflow:"hidden",
+      <div style={{ height:140, background:PALETTE.surfaceAlt, overflow:"hidden",
         display:"flex", alignItems:"center", justifyContent:"center" }}>
         {isImg && thumb && !imgFailed ? (
           <img
@@ -370,7 +394,7 @@ function AssetCard({ asset, onSelect }) {
         )}
       </div>
       <div style={{ padding:"10px 12px" }}>
-        <div style={{ fontSize:12, fontWeight:600, color:PALETTE.navy,
+        <div style={{ fontSize:12, fontWeight:600, color:PALETTE.fg,
           overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }} title={asset.original_name}>
           {asset.original_name}
         </div>
@@ -516,7 +540,7 @@ export default function MediaCenter({ user }) {
   const pages = Math.ceil(total / PER_PAGE);
 
   return (
-    <div style={{ display:"flex", height:"100%", minHeight:"calc(100vh - 60px)", background:"#f8fafc" }}>
+    <div style={{ display:"flex", height:"100%", minHeight:"calc(100vh - 60px)", background:PALETTE.bg }}>
       {/* Sidebar */}
       <div style={{ width:220, flexShrink:0, background:PALETTE.white,
         borderRight:`1px solid ${PALETTE.border}`, padding:"16px 0", overflowY:"auto" }}>
@@ -527,9 +551,9 @@ export default function MediaCenter({ user }) {
         {CATEGORY_LIST.map(c => (
           <button key={c.value} onClick={() => { setFilterCat(c.value); setPage(0); }}
             style={{ width:"100%", textAlign:"left", padding:"8px 16px", border:"none",
-              cursor:"pointer", fontSize:13, color: filterCat===c.value ? PALETTE.gold : PALETTE.navy,
+              cursor:"pointer", fontSize:13, color: filterCat===c.value ? PALETTE.gold : PALETTE.fg,
               fontWeight: filterCat===c.value ? 700 : 400,
-              background: filterCat===c.value ? "#fef9ee" : "none" }}>
+              background: filterCat===c.value ? PALETTE.surfaceAlt : "none" }}>
             {c.label}
           </button>
         ))}
@@ -541,7 +565,7 @@ export default function MediaCenter({ user }) {
         <button onClick={() => { setFilterCountry(""); setPage(0); }}
           style={{ width:"100%", textAlign:"left", padding:"6px 16px", background:"none",
             border:"none", cursor:"pointer", fontSize:13,
-            color: !filterCountry ? PALETTE.gold : PALETTE.navy,
+            color: !filterCountry ? PALETTE.gold : PALETTE.fg,
             fontWeight: !filterCountry ? 700 : 400 }}>
           Todos
         </button>
@@ -549,7 +573,7 @@ export default function MediaCenter({ user }) {
           <button key={c} onClick={() => { setFilterCountry(c); setPage(0); }}
             style={{ width:"100%", textAlign:"left", padding:"6px 16px", background:"none",
               border:"none", cursor:"pointer", fontSize:13,
-              color: filterCountry===c ? PALETTE.gold : PALETTE.navy,
+              color: filterCountry===c ? PALETTE.gold : PALETTE.fg,
               fontWeight: filterCountry===c ? 700 : 400 }}>
             {c}
           </button>
@@ -561,7 +585,7 @@ export default function MediaCenter({ user }) {
         {/* Header */}
         <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:20 }}>
           <div>
-            <h2 style={{ margin:0, fontSize:22, fontWeight:800, color:PALETTE.navy }}>
+            <h2 style={{ margin:0, fontSize:22, fontWeight:800, color:PALETTE.fg }}>
               🎯 GLV Media Intelligence Center
             </h2>
             <div style={{ fontSize:13, color:PALETTE.gray, marginTop:2 }}>
@@ -586,9 +610,9 @@ export default function MediaCenter({ user }) {
                 finally { setPinging(false); }
               }} disabled={pinging}
                 style={{ fontSize:12, padding:"4px 12px", borderRadius:20, cursor:"pointer",
-                  background: r2Ping ? (r2Ping.ok ? "#dcfce7" : "#fee2e2") : "#f1f5f9",
+                  background: r2Ping ? (r2Ping.ok ? "#dcfce7" : "#fee2e2") : PALETTE.surfaceAlt,
                   color: r2Ping ? (r2Ping.ok ? PALETTE.green : "#dc2626") : PALETTE.gray,
-                  border:"1px solid #e2e8f0", fontWeight:600 }}>
+                  border:`1px solid ${PALETTE.border}`, fontWeight:600 }}>
                 {pinging ? "⏳ Probando..." : r2Ping ? (r2Ping.ok ? "🟢 Conexión OK" : "🔴 Error") : "🔌 Probar R2"}
               </button>
             )}
@@ -603,7 +627,7 @@ export default function MediaCenter({ user }) {
             )}
             {canEdit && (
               <button onClick={() => setShowUpload(true)}
-                style={{ padding:"10px 20px", background:PALETTE.navy, color:"white",
+                style={{ padding:"10px 20px", background:PALETTE.navy, color:PALETTE.onNavy,
                   border:"none", borderRadius:10, cursor:"pointer", fontWeight:700, fontSize:14,
                   display:"flex", alignItems:"center", gap:8 }}>
                 📤 Subir archivos
@@ -713,8 +737,8 @@ export default function MediaCenter({ user }) {
               <div style={{ position:"absolute", inset:0, background:"rgba(248,250,252,0.75)",
                 zIndex:5, display:"flex", alignItems:"center", justifyContent:"center",
                 borderRadius:12, pointerEvents:"none" }}>
-                <div style={{ background:"white", padding:"12px 24px", borderRadius:10,
-                  boxShadow:"0 4px 20px rgba(0,0,0,0.15)", fontSize:13, color:PALETTE.navy, fontWeight:600 }}>
+                <div style={{ background:PALETTE.white, padding:"12px 24px", borderRadius:10,
+                  boxShadow:"0 4px 20px rgba(0,0,0,0.15)", fontSize:13, color:PALETTE.fg, fontWeight:600 }}>
                   ⏳ Actualizando...
                 </div>
               </div>
@@ -793,9 +817,9 @@ export function MediaCenterModal({ user, onClose, onSelect, productCategory }) {
 
   return (
     <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA}>
-      <div style={{ background:"#fff", borderRadius:16, width:"min(700px,95vw)",
+      <div style={{ background:PALETTE.white, borderRadius:16, width:"min(700px,95vw)",
         maxHeight:"85vh", overflowY:"auto", boxShadow:"0 20px 60px rgba(0,0,0,0.3)" }}>
-        <div style={{ padding:"16px 24px", borderBottom:"1px solid #e2e8f0",
+        <div style={{ padding:"16px 24px", borderBottom:`1px solid ${PALETTE.border}`,
           display:"flex", justifyContent:"space-between", alignItems:"center" }}>
           <div style={{ fontWeight:700, fontSize:16, color:"var(--accent)" }}>
             🎯 Seleccionar imagen de Media Center
@@ -815,14 +839,14 @@ export function MediaCenterModal({ user, onClose, onSelect, productCategory }) {
               {assets.map(a => (
                 <div key={a.id} onClick={() => onSelect?.(a)}
                   style={{ borderRadius:10, overflow:"hidden", cursor:"pointer",
-                    border:"2px solid #e2e8f0", transition:"border-color 0.15s" }}
+                    border:`2px solid ${PALETTE.border}`, transition:"border-color 0.15s" }}
                   onMouseEnter={e=>e.currentTarget.style.borderColor="#C8A84B"}
-                  onMouseLeave={e=>e.currentTarget.style.borderColor="#e2e8f0"}>
+                  onMouseLeave={e=>e.currentTarget.style.borderColor=PALETTE.border}>
                   {a.thumbnail_url || a.public_url ? (
                     <img src={a.thumbnail_url || a.public_url} alt={a.original_name}
                       style={{ width:"100%", height:110, objectFit:"cover" }} />
                   ) : (
-                    <div style={{ height:110, background:"#f1f5f9", display:"flex",
+                    <div style={{ height:110, background:PALETTE.surfaceAlt, display:"flex",
                       alignItems:"center", justifyContent:"center", fontSize:36 }}>📁</div>
                   )}
                   <div style={{ padding:"6px 8px", fontSize:11, color:"var(--accent)",
