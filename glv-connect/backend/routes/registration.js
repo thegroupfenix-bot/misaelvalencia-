@@ -12,13 +12,14 @@ const mailer  = require("../utils/email");
 // zona del servidor lo corra. Ver el comentario en la comprobación de vencimiento.
 const fecha   = require("../utils/fechaLocal");
 
+const { codigoDeClientePublico } = require("../utils/glvCode");
+
 const router = express.Router();
 
 const EMAIL_REGEX   = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CODE_EXPIRY   = 15 * 60 * 1000; // 15 minutes
 const MAX_ATTEMPTS  = 5;
 const MAX_RESENDS   = 3;
-const INITIAL_CLIENT_SEQUENCE = 2356;
 
 const resendInFlight = new Set();
 
@@ -89,29 +90,11 @@ function maskEmail(email) {
   return `${m}@${domain}`;
 }
 
-function generateGlvCode() {
-  // GOS-64 · El año de la serie, del día de la OPERACIÓN y no del reloj del
-  // proceso. En UTC, el 31 de diciembre después de las 19:00 de Bogotá el
-  // reloj ya dice el año entrante: el consecutivo saldría en la serie del año
-  // que viene y la que cierra quedaría con un hueco que nadie puede explicar.
-  const year = consecutivo.anioDeLaSerie();
-  const prefix = `GLV-CL-${year}-`;
-  const last = db.prepare(
-    "SELECT glv_code FROM clients WHERE glv_code LIKE ? ORDER BY glv_code DESC LIMIT 1"
-  ).get(prefix + "%");
-  let seq = INITIAL_CLIENT_SEQUENCE;
-  if (last) {
-    const n = parseInt((last.glv_code || "").split("-").pop(), 10);
-    if (!isNaN(n)) seq = Math.max(INITIAL_CLIENT_SEQUENCE, n + 1);
-  }
-  let glvCode, tries = 0;
-  do {
-    glvCode = prefix + String(seq).padStart(6, "0");
-    if (!db.prepare("SELECT id FROM clients WHERE glv_code = ?").get(glvCode)) break;
-    seq++;
-  } while (++tries < 100);
-  return glvCode;
-}
+// GOS-382 · La numeracion de la serie publica vive en `utils/glvCode.js`, junto
+// a la del alta interna: tener dos funciones de codigo de cliente en dos
+// archivos es la redundancia que el dueno prohibio. Se sigue exportando con el
+// nombre viejo para no romper a quien ya la llamaba.
+
 
 // ─── POST /registration/request-code ─────────────────────────────────────────
 router.post("/request-code", requestLimiter, guard(async (req, res) => {
@@ -295,7 +278,7 @@ router.post("/verify-code", verifyLimiter, (req, res) => {
     // Atomic client creation
     let glvCode;
     const txResult = db.transaction(() => {
-      glvCode = generateGlvCode();
+      glvCode = codigoDeClientePublico();
 
       // Guard against duplicates
       const dup = db.prepare(
@@ -470,4 +453,5 @@ router.post("/resend-code", resendLimiter, guard(async (req, res) => {
 }));
 
 module.exports = router;
-module.exports.generateGlvCode = generateGlvCode;
+// Se conserva el nombre con el que ya la llamaban las pruebas.
+module.exports.generateGlvCode = codigoDeClientePublico;

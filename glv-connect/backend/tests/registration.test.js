@@ -117,21 +117,56 @@ test("resend-code: fallo SMTP conserva código y contador; reenvío posterior si
   assert.equal(count("SELECT COUNT(*) n FROM clients WHERE lower(email)=?", em), 1);
 });
 
-test("numeración: mínimo 002356 con base vacía, previo inferior y previo superior", () => {
+// GOS-382 · ESTA PRUEBA FIJABA EL DEFECTO EN SU TERCER TRAMO
+//
+// Afirmaba que, borrando las filas de la serie y sembrando un 003000, el
+// siguiente codigo era 003001. O sea que exigia que BORRAR FILAS MOVIERA LA
+// NUMERACION, que es justo el defecto: `clients` es la unica tabla numerada que
+// se borra de verdad, y asi el codigo del ultimo cliente borrado se volvia a
+// entregar. El numero ya habia salido en papeles.
+//
+// Se conserva lo que SI defendia --el piso de la serie, y que un codigo previo
+// mas bajo no baje el siguiente-- y se corrige lo que afirmaba mal. El año sale
+// del dia de la operacion y no de `new Date().getFullYear()`, que es el reloj
+// del proceso: el 31 de diciembre despues de las 19:00 de Bogota ese reloj ya
+// dice el anio entrante y la prueba buscaria una serie que no es.
+test("numeración: piso de la serie, y borrar filas NO devuelve el número", () => {
   const { generateGlvCode } = require("../routes/registration");
-  const year = new Date().getFullYear();
+  const consecutivo = require("../services/consecutivo");
+  const year = consecutivo.anioDeLaSerie();
+  const serie = `GLV-CL-${year}`;
   const seed = (n) => db.prepare(
     "INSERT INTO clients (type, name, glv_code, kyc_status, active) VALUES ('buyer', 'Ficticio', ?, 'PRE_REGISTRATION', 1)"
-  ).run(`GLV-CL-${year}-${String(n).padStart(6, "0")}`);
-  const clear = () => db.prepare("DELETE FROM clients WHERE glv_code LIKE ?").run(`GLV-CL-${year}-%`);
+  ).run(`${serie}-${String(n).padStart(6, "0")}`);
+  const clear = () => db.prepare("DELETE FROM clients WHERE glv_code LIKE ?").run(`${serie}-%`);
+  const contador = () => db.prepare(
+    "DELETE FROM glv_code_sequences WHERE entity_code = ?").run(serie);
+
   db.pragma("foreign_keys = OFF");
+
+  // 1 · Base vacía: arranca en el piso de la serie.
+  clear(); contador();
+  assert.equal(generateGlvCode(), `${serie}-002356`, "base vacía");
+
+  // 2 · Un código previo MÁS BAJO no baja el siguiente.
+  clear(); contador(); seed(10);
+  assert.equal(generateGlvCode(), `${serie}-002356`, "previo inferior");
+
+  // 3 · Un código previo más alto siembra desde ahí.
+  clear(); contador(); seed(3000);
+  const tras3000 = generateGlvCode();
+  assert.equal(tras3000, `${serie}-003001`, "previo superior");
+
+  // 4 · Y lo que antes estaba al revés: borrar las filas NO devuelve el número.
   clear();
-  assert.equal(generateGlvCode(), `GLV-CL-${year}-002356`, "base vacía");
-  seed(10);
-  assert.equal(generateGlvCode(), `GLV-CL-${year}-002356`, "previo inferior");
-  clear(); seed(3000);
-  assert.equal(generateGlvCode(), `GLV-CL-${year}-003001`, "previo superior");
-  clear();
+  const despues = generateGlvCode();
+  assert.notEqual(despues, tras3000,
+    `${tras3000} se volvió a entregar después de borrar su fila: ese número ya ` +
+    "salió en papeles y pertenecería a dos clientes distintos");
+  const n = (c) => parseInt(String(c).split("-").pop(), 10);
+  assert.ok(n(despues) > n(tras3000), `el contador retrocedió: ${tras3000} → ${despues}`);
+
+  clear(); contador();
   db.pragma("foreign_keys = ON");
 });
 
