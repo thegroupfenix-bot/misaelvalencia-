@@ -1,6 +1,6 @@
 # Preguntas abiertas, en orden para responder
 
-**Actualizado: 2026-12-13, 17:10 UTC**
+**Actualizado: 2026-12-14, 17:35 UTC**
 
 ## LO QUE BLOQUEA MÓDULOS ENTEROS, EN ORDEN
 
@@ -440,6 +440,56 @@ esos códigos ya salieron en facturas y contratos. Por eso no lo hago solo.
 
 *Mi propuesta:* dejar quietos los ya emitidos y unificar **de aquí en adelante**,
 que no rompe ningún papel que ya salió.
+
+---
+
+**P58. ¿Quién puede marcar a alguien como operador que cruza las tres empresas?**
+
+**Medido, no supuesto, y comprobado por conducta en los dos sentidos.** Existe
+una marca en el usuario, `platform_operator`, que es la que permite cruzar la
+frontera entre las tres empresas. Hoy:
+
+- La tienen **0 de 8** usuarios, y arranca apagada para todos por diseño.
+- **Nada en todo el repositorio la enciende**: ni una ruta, ni la pantalla de
+  usuarios, ni un guion de arranque, ni la siembra. Busqué en el backend, el
+  frontend y los guiones; las tres apariciones fuera del motor de alcance son
+  comentarios.
+- Probado: un SUPER_ADMIN sin la marca recibe **403** en las cuatro rutas que
+  gobierna. Encendiéndola **a mano en la base**, las mismas rutas responden
+  200 y 201. **El camino funciona; lo que no existe es la llave.**
+
+**Qué queda imposible hoy:** crear una cuarta empresa, asignarle módulos a una
+empresa, y ser el operador que cruza a propósito —que es exactamente lo que
+usted describió cuando le pregunté si una sola persona debía poder facturar por
+las tres—.
+
+**Qué NO rompe, y por eso esto no es urgente:** las tres empresas del grupo son
+de tipo PROPIA, y para una empresa PROPIA el sistema da por disponible todo
+módulo que exista, sin necesitar ninguna fila de contratación. O sea, la
+maquinaria de «qué módulos tiene contratada esta empresa» sólo aplica a una
+empresa ajena que alquile módulos, y GLV no tiene ninguna.
+
+**Lo que no decido yo:** quién enciende esa marca. El patrón que usted ya fijó
+dos veces —la persona de seguridad de accesos, y su respuesta sobre el operador
+que cruza— es que sea una **función que concede alguien con autoridad**, no un
+nivel de rol: el nivel más alto de una empresa sigue siendo de esa empresa, así
+que ningún nivel sirve para cruzar.
+
+Las tres salidas, y la pregunta es cuál:
+
+1. **Sólo quien ya la tiene** puede concederla. Es lo más cerrado y es
+   consistente; necesita que usted diga a quién se le enciende la primera vez,
+   porque si no hay nadie con la marca, nadie puede encender la de nadie.
+2. **El superusuario** puede concederla, como concede cualquier otra función.
+   Es lo más cómodo y abre la frontera a quien hoy es administrador de una sola
+   empresa.
+3. **Nadie, y se queda así**: la cuarta empresa y el alquiler de módulos se
+   hacen con un cambio en la base por quien administre el servidor. Es defendible
+   mientras sean tres empresas propias; le pediría que lo diga explícitamente
+   para dejarlo escrito y no volver sobre esto.
+
+*Mi propuesta: la 1, con usted como el primero. Es la única que no reparte poder
+que usted no pidió repartir, y deja registrado en cada consulta que cruzó.*
 
 ---
 

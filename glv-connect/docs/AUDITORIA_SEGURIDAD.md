@@ -565,44 +565,82 @@ vivo con una petición concreta):
   una aserción de milisegundos sería frágil): se espía `bcrypt.compareSync` y se
   exige que el login de un usuario inexistente lo ejecute al menos una vez.
 
-### S4. Firma electrónica SST atribuible a un tercero — MEDIO · PENDIENTE (decisión de negocio)
+### S4. Firma electrónica SST atribuible a un tercero — DOS TERCIOS CERRADOS · un tercio es decisión de negocio
 
-- **Dónde:** `backend/routes/sst.js` (`POST /sst/sign`),
-  `backend/services/occupationalSafety.js` (`signDocument`, `signaturesOf`).
-- **Estado:** es el **hallazgo 3** de la primera auditoría, aquí **re-verificado
-  sobre el sistema corriendo**: un usuario con `sst.CREAR` registra una firma con
-  `signer_name`/`signer_role` arbitrarios ("Misael Valencia Barahona",
-  "DIRECTOR") sobre una `entity_id` que ni siquiera existe, y queda asentada.
-- **Por qué no se repara aquí:** *quién puede firmar en nombre de quién* es
-  lógica de negocio. El módulo está pensado para que un responsable registre en
-  una tablet la firma de un trabajador (`method: "TRAZO_TABLET"`); forzar
-  `signer == usuario autenticado` rompería el flujo previsto.
-- **Recomendación:** (1) validar que `(entity_type, entity_id)` existe antes de
-  firmar; (2) exigir una acción más fuerte (p. ej. `sst.APROBAR`) para firmar
-  atribuyéndose un rol directivo; (3) devolver `user_id` y el nombre del usuario
-  que registró la firma en `signaturesOf`, para que una firma fabricada sea
-  distinguible de una legítima.
-- **Prueba:** `backend/tests/sec-identidad-firma.test.js`, con el ataque marcado
-  `{ skip: "…decisión de negocio…" }` y una aserción de constancia de que
-  `signaturesOf` aún no expone el `user_id` del registrante.
+**Revisado el 2026-12-14 contra el código, no contra este documento.** Lo que
+decía arriba estaba desactualizado: el camino vulnerable ya no existe.
 
-### S5. Bloqueo de login eludible rotando IP de origen — MEDIO · PENDIENTE (decisión de negocio)
+- **Lo que GOS-38 y GOS-51 ya cerraron.** `signDocument` —la función que tomaba
+  `signerName` y `signerRole` tal como venían del cuerpo— **se borró**, no se
+  corrigió: mientras estuviera exportada, montarle una ruta reabría el agujero
+  en una línea. El camino real es `firmas.firmar`, que lee la identidad de la
+  base por el id del usuario autenticado y **exige volver a escribir la
+  contraseña**. La tabla guarda `user_id`, `on_behalf_of_user_id`, `reauth_at`,
+  `role_verified` e `ip`.
+- **Recomendación (3), cerrada hoy en GOS-434 y estaba cerrada a medias.** La
+  ruta genérica `/sst/signatures/:tipo/:id` sí devolvía el registrante desde
+  GOS-38, pero **las otras dos lecturas de firmas no lo heredaron**: los
+  permisos de trabajo (`GET /sst/permits`) y las entregas de dotación
+  (`GET /sst/ppe`) usaban `sst.signaturesOf`, una lista de columnas escrita a
+  mano que omitía `user_id`, `role_verified` **y `revoked_at`**.
 
-- **Dónde:** `backend/routes/auth.js` (clave de bloqueo `<ip>:<username>`).
-- **Estado:** es el **hallazgo 4** de la primera auditoría, re-verificado: el
-  bloqueo tras 5 fallos funciona **por par IP-usuario**, no por cuenta, y
-  `POST /auth/login` no lleva `authLimiter`. Desde N orígenes, 4 intentos por IP
-  nunca alcanzan los 5 que bloquean, de modo que el relleno de credenciales
-  distribuido no se frena ni se registra.
-- **Por qué no se repara aquí:** la mitigación natural —bloqueo por cuenta—
-  abre un vector de denegación de servicio (un atacante bloquea a voluntad la
-  cuenta de una víctima). Es una decisión de negocio.
-- **Recomendación:** límite progresivo por cuenta combinado con CAPTCHA tras N
-  fallos, `authLimiter` también en `/login`, y registrar cada fallo con IP en
-  `audit_log` para que el intento distribuido sea visible.
-- **Prueba:** `backend/tests/sec-autenticacion.test.js` incluye la verificación
-  de que el bloqueo por misma IP sí funciona, y el ataque distribuido marcado
-  `{ skip }`.
+  Medido por la ruta real: un permiso de **ALTURAS** con la firma **anulada**
+  devolvía la firma como si valiera. En un permiso de alturas la firma es lo
+  único que separa a alguien de subirse a un andamio.
+
+  La copia pobre se borró y las tres lecturas pasan por `firmas.firmasDe`.
+  Prueba: `tests/firma-anulada-se-ve-anulada.test.js`, con el contrapeso de que
+  la ruta genérica sigue bien —si las tres se pusieran rojas a la vez, el
+  defecto sería de `firmasDe` y no de las copias— y un trinquete que se pone
+  rojo si vuelve a aparecer una segunda consulta a `sig_signatures` fuera de
+  `services/firmas.js`.
+- **Recomendación (1), abierta y pequeña.** `firmar` valida que `entityType` y
+  `entityId` vengan, no que la entidad **exista**. Se puede firmar sobre un
+  `entity_id` que no corresponde a ningún documento. No la cierro en el mismo
+  ciclo porque toca el camino de firma, que es el más delicado del módulo, y
+  quiero el trinquete de arriba corriendo antes.
+- **Recomendación (2), sigue siendo decisión del dueño.** Exigir `sst.APROBAR`
+  para firmar atribuyéndose un cargo directivo. *Quién puede firmar en nombre
+  de quién* es lógica de negocio: el módulo está pensado para que un responsable
+  registre en una tablet la firma de un trabajador, así que forzar
+  `firmante == usuario autenticado` rompería el flujo previsto. **Pero la
+  urgencia bajó**: con (3) cerrada, una firma fabricada ya no es
+  indistinguible de una legítima —el sistema dice quién la tecleó, si el cargo
+  se verificó y a nombre de quién se firmó—.
+
+### S5. Bloqueo de login eludible rotando IP de origen — CERRADO (este documento estaba desactualizado)
+
+**Revisado el 2026-12-14 contra el código y contra las pruebas.** El hallazgo
+describía la clave de bloqueo `<ip>:<usuario>`. **GOS-36 ya la cambió**: el
+contador cuelga del **usuario**, normalizado a minúsculas, así que rotar de IP
+no lo reinicia.
+
+Y la solución que GOS-36 eligió es **mejor que la recomendación de este propio
+documento**. El documento recomendaba bloqueo progresivo por cuenta más CAPTCHA,
+y advertía que el bloqueo por cuenta abre una denegación de servicio: un
+atacante bloquea a voluntad la cuenta de una víctima. Lo que hay es una **demora
+progresiva, no un bloqueo**:
+
+- Los dos primeros fallos no esperan: equivocarse es humano.
+- Del tercero en adelante la respuesta se demora, y el escalón crece.
+- **La contraseña correcta entra de inmediato aunque haya veinte fallos
+  encima**, y el acierto limpia el contador. Por eso no hay denegación de
+  servicio: quien le falle la contraseña a un compañero a propósito no le quita
+  el acceso; lo único que logra es hacer más lento su propio ataque.
+- La demora se aplica exista o no la cuenta, porque si sólo se demoraran las
+  existentes la demora misma sería un oráculo de enumeración —el mismo defecto
+  que el hash señuelo cierra por el otro lado—.
+- Al cruzar el umbral se registra **una** línea en la bitácora con el usuario y
+  la IP: una sola vez, porque un ataque de mil intentos llenaría la auditoría de
+  mil líneas iguales y taparía todo lo demás.
+
+Cubierto por nueve pruebas en `tests/sec-autenticacion.test.js`, entre ellas «el
+contador cuelga de la CUENTA, no del par IP-usuario» y «la demora es igual
+exista o no la cuenta». El ataque distribuido ya no está marcado como omitido.
+
+**Lo que queda, y es menor:** `POST /auth/login` sigue sin `authLimiter`. Con la
+demora progresiva por cuenta el relleno distribuido ya se frena y se registra,
+así que esto es profundidad, no la brecha.
 
 ## Intentos que NO prosperaron (verificados en vivo, sin hallazgo)
 
