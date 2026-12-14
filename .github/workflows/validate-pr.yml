@@ -828,7 +828,12 @@ jobs:
       - name: V8 — Verify GlvPDF oils section is category-gated
         run: |
           FAILED=0
-          for sym in isOilsRow oilsConfig "Export Oils"; do
+          # GOS-374 · El simbolo esperado estaba con las palabras al reves: el componente
+          # rotula la seccion "OILS EXPORT" / "EXPORTACION ACEITES" (GlvPDF.jsx:841),
+          # nunca "Export Oils". Esta guarda no podia pasar jamas. Se comprueban los
+          # DOS idiomas, porque un encabezado que solo existe en ingles deja el PDF
+          # en espaniol sin titulo de seccion, que es un defecto de verdad.
+          for sym in isOilsRow oilsConfig "OILS EXPORT" "EXPORTACIÓN ACEITES"; do
             if ! grep -q "$sym" glv-connect/frontend/src/components/GlvPDF.jsx; then
               echo "::error::V8: GlvPDF.jsx missing V8 oils symbol: $sym"
               FAILED=1
@@ -851,7 +856,7 @@ jobs:
           echo "✅ OilsExportPanel.jsx — no hardcoded prices detected"
           echo "## ✅ V8 No hardcoded prices in UI layer" >> $GITHUB_STEP_SUMMARY
 
-      - name: V8 — Regression guard: existing SCO categories unmodified
+      - name: "V8 — Regression guard: existing SCO categories unmodified"
         run: |
           FAILED=0
           # LIVE_ANIMALS must still have its isolated breed selector
@@ -1298,7 +1303,7 @@ jobs:
           echo "✅ OilsExportPanel.jsx has container mismatch guard"
           echo "## ✅ V9.1 Auto-validation mismatch guard present in OilsExportPanel" >> $GITHUB_STEP_SUMMARY
 
-      - name: V9.1 — Regression: LIVE_ANIMALS formula and engine untouched
+      - name: "V9.1 — Regression: LIVE_ANIMALS formula and engine untouched"
         run: |
           FAILED=0
           # liveAnimals engine must have NO reference to containerMathEngine or oilsConfig
