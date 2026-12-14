@@ -63,23 +63,19 @@ const AREA_MINIMA = 150000;
 const PANELES = [
   { vista: 'media-center', ancla: /categor/i, titulo: 'Media Intelligence Center',
     modulo: { code:'media-center', name:'Media Center', icon:'ti-photo' },
-    // DEUDA MEDIDA, anterior a este cambio y destapada por el medidor nuevo:
-    //  · oscuro 2.86:1 — ambar #d97706 sobre el tinte ambar #fef3c7, en el chip
-    //    «R2 sin configurar». Se arregla con #b45309 (4.51:1), pero ese mismo
-    //    ambar se usa en otro sitio y cambiarlo de paso seria tocar a ciegas.
-    //  · claro 2.18:1 — el dorado de marca #C8A84B sobre superficie clara, en la
-    //    categoria seleccionada. ESTE NO SE ARREGLA CON UN LITERAL: tiene que
-    //    leerse sobre claro Y sobre oscuro, y ningun valor fijo hace las dos
-    //    cosas (#7a5f15 da 5,74:1 en claro y 2,65:1 en oscuro). Necesita un
-    //    token propio en el tema, que es una decision de diseño y no se mete a
-    //    presion en un commit de conversion.
-    deuda: { dark: 2.86, light: 2.18 } },
+    // GOS-410 · DEUDA SALDADA. Era 2,86:1 en oscuro --ambar sobre su propio
+    // tinte-- y 2,18:1 en claro --el dorado de marca sobre superficie clara--.
+    // Las dos eran el mismo defecto: un color haciendo dos trabajos con un solo
+    // nombre. Separados en `--gold` y en los `-on-tint`, ahora 5,69:1 y 5,06:1.
+    // Sin deuda: el piso vuelve a ser 4,5:1 y no puede volver a bajar.
+  },
   { vista: 'price-center', ancla: /categor/i, titulo: 'Global Price Center',
     modulo: { code:'price-center', name:'Price Center', icon:'ti-tag' },
-    //  · claro 4.44:1 — el token `--muted` (#64748b) sobre el fondo de pagina.
-    //    Falla AA por una centesima y afecta a TODA la aplicacion, no a este
-    //    panel. Oscurecerlo es una decision de diseño global.
-    deuda: { dark: 4.5, light: 4.44 } },
+    // GOS-410 · DEUDA SALDADA. Era 4,44:1, el token `--muted` sobre el fondo
+    // de pagina: fallaba AA por una centesima en TODA la aplicacion. Con
+    // #5d6b7f da 5,06:1. Medido en las 29 vistas: los elementos bajo 4,5:1 en
+    // claro pasaron de 81 a 8.
+  },
 ];
 
 for (const panel of PANELES) {

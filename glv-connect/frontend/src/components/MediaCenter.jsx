@@ -29,8 +29,16 @@ const PALETTE = {
   navy: "var(--accent)", onNavy: "var(--accent-fg)",
   // De estado. Estos NO se tocan: rojo, verde y amarillo significan lo mismo en
   // los dos temas, y cambiarlos cambiaria lo que el usuario entiende.
-  gold: "#C8A84B", green: "#16a34a", yellow: "#d97706",
-  red: "#dc2626", blue: "#2563eb",
+  // El dorado de la marca, del tema: conserva #C8A84B en oscuro --6,98:1-- y usa
+  // una variante oscurecida en claro, donde el de marca daba 2,18:1.
+  gold: "var(--gold)",
+  // De estado, para texto sobre superficie NEUTRA. Estos no se tocan: rojo,
+  // verde y ambar significan lo mismo en los dos temas.
+  green: "#16a34a", yellow: "#d97706", red: "#dc2626", blue: "#2563eb",
+  // De estado, para texto sobre SU PROPIO TINTE, que no voltea. Son otros
+  // valores a proposito: los de arriba sobre su tinte dan 3,00 / 2,86 / 3,95:1.
+  greenOnTint: "var(--ok-on-tint)", yellowOnTint: "var(--warn-on-tint)",
+  redOnTint: "var(--danger-on-tint)",
 };
 
 const CATEGORY_ICONS = {
@@ -596,7 +604,8 @@ export default function MediaCenter({ user }) {
             {r2Status && (
               <span style={{ fontSize:12, padding:"4px 12px", borderRadius:20,
                 background: r2Status.configured ? "#dcfce7" : "#fef3c7",
-                color: r2Status.configured ? PALETTE.green : PALETTE.yellow, fontWeight:600 }}>
+                color: r2Status.configured ? PALETTE.greenOnTint : PALETTE.yellowOnTint,
+                fontWeight:600 }}>
                 {r2Status.configured
                   ? `✅ R2 · ${r2Status.auth_mode === "token" ? "API Token" : "S3 Keys"}`
                   : "⚠️ R2 sin configurar"}

@@ -7,7 +7,11 @@
   --surface:      #ffffff;
   --surface-alt:  #f8f9fb;
   --fg:           #16202e;
-  --muted:        #64748b;
+  /* GOS-410 · Era #64748b: 4,44:1 sobre el fondo de pagina, por debajo de AA
+     --4,5:1-- por una centesima, en TODA la aplicacion. #5d6b7f da 5,06:1 sobre
+     el fondo y 5,42:1 sobre superficie blanca. El cambio es minimo a la vista y
+     es la diferencia entre cumplir la norma y no cumplirla. */
+  --muted:        #5d6b7f;
   --line:         #e2e6ec;
   --line-soft:    #eef1f5;
 
@@ -19,6 +23,34 @@
      CLARO y el blanco encima queda en ~3:1, por debajo de lo legible. El par
      fondo/texto tiene que voltear junto o no voltea ninguno. */
   --accent-fg:    #ffffff;
+
+  /* ─── GOS-410 · DOS COLORES QUE HACIAN DOS TRABAJOS CON UN SOLO NOMBRE ────
+     Es la misma leccion de `--accent-fg`, dos niveles mas abajo, y aparecio
+     midiendo contraste en navegador.
+
+     EL DORADO DE MARCA. `#C8A84B` se lee perfecto sobre superficie oscura
+     --6,98:1-- y da 2,18:1 sobre superficie clara. Ningun valor fijo sirve para
+     los dos: #7a5f15 da 5,74:1 en claro y 2,65:1 en oscuro. Asi que el token
+     conserva el dorado de la marca donde YA funciona --oscuro-- y usa una
+     variante oscurecida solo en claro. No se cambia la marca: se la hace
+     legible donde no lo era.
+
+     EL TEXTO SOBRE UN TINTE DE ESTADO. Los tintes --verde, ambar, rojo-- NO
+     voltean a proposito: significan lo mismo en los dos temas. Pero el texto
+     que va encima SI tenia que ser distinto del que va sobre superficie
+     neutra, y era el mismo:
+       · verde  #16a34a sobre #dcfce7 = 3,00:1
+       · ambar  #d97706 sobre #fef3c7 = 2,86:1
+       · rojo   #dc2626 sobre #fee2e2 = 3,95:1
+     Los tres por debajo de AA. Y NO se arregla oscureciendo `--ok` y compania,
+     porque ese mismo verde es texto sobre superficie NEUTRA en otros sitios, y
+     ahi en modo oscuro un verde oscuro queda en 1,6:1. Un nombre, dos trabajos:
+     se separan. Los `-on-tint` son fijos en los dos temas porque su fondo
+     tampoco cambia. */
+  --gold:         #7a5f15;
+  --ok-on-tint:   #166534;
+  --warn-on-tint: #92400e;
+  --danger-on-tint: #991b1b;
 
   /* ─── GOS-384 · LA SEGUNDA FAMILIA DE TOKENS, QUE NO TENIA MODO OSCURO ─────
      Encontrado midiendo el pixel en navegador, no leyendo el codigo: en oscuro
@@ -71,6 +103,8 @@
     --accent:       #5b8def;
     --accent-soft:  #1a2436;
     --accent-fg:    #0b1220;
+    /* El dorado de la marca, intacto: sobre superficie oscura da 6,98:1. */
+    --gold:         #C8A84B;
 
     --chip-bg:      #1f2733;
     --chip-fg:      #a9b8cc;
@@ -99,6 +133,7 @@
   --accent:       #5b8def;
   --accent-soft:  #1a2436;
   --accent-fg:    #0b1220;
+  --gold:         #C8A84B;
 
   --chip-bg:      #1f2733;
   --chip-fg:      #a9b8cc;
