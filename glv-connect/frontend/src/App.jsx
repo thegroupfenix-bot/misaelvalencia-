@@ -287,7 +287,7 @@ function Portal() {
   const hasSupplyAccess  = isDirector || ["LOGISTICS", "ACCOUNTING", "TREASURY", "COMPLIANCE"].includes(user?.role);
 
   return (
-    <div style={{ display: "flex", minHeight: "100vh", background: "var(--color-background-tertiary)", fontFamily: "var(--font-sans)" }}>
+    <div className="gos-shell" style={{ display: "flex", minHeight: "100vh", background: "var(--color-background-tertiary)", fontFamily: "var(--font-sans)" }}>
       <Sidebar user={user} view={view} setView={safeSetView} onLogout={logout} lang={lang} setLang={setLang} onOpenProfile={() => setShowProfileSettings(true)} />
       <main style={{ flex: 1, padding: "2rem", overflowY: "auto" }}>
         {showProfileSettings && (
@@ -681,7 +681,7 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
   const displayName = String(user?.name || user?.username || "Usuario").split(" ")[0];
 
   return (
-    <aside style={{ width: 230, background: "#1B2A4A", display: "flex", flexDirection: "column", padding: "1.5rem 0", minHeight: "100vh" }}>
+    <aside className="gos-sidebar" style={{ width: 230, background: "#1B2A4A", display: "flex", flexDirection: "column", padding: "1.5rem 0", minHeight: "100vh" }}>
       <div style={{ padding: "0 1.25rem 1.25rem", borderBottom: "1px solid rgba(255,255,255,0.1)" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
           <div style={{ width: 36, height: 36, borderRadius: 8, background: "#fff", display: "flex", alignItems: "center", justifyContent: "center" }}>
@@ -704,7 +704,7 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
           ))}
         </div>
       </div>
-      <div style={{ padding: "0.75rem 0.75rem", flex: 1, overflowY: "auto" }}>
+      <div className="gos-nav" style={{ padding: "0.75rem 0.75rem", flex: 1, overflowY: "auto" }}>
         {navItems.map(item => (
           // GOS-346 · `data-view` con el id del módulo. Es un atributo: no
           // cambia una coma del comportamiento, y es lo que permite que una

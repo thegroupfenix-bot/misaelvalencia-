@@ -143,4 +143,40 @@ input:disabled, select:disabled, textarea:disabled {
 /* En pantalla de teléfono las tablas se desplazan solas, sin arrastrar la página. */
 @media (max-width: 768px) {
   body { -webkit-text-size-adjust: 100%; }
+
+  /* ─── GOS-386 · EN TELEFONO LA BARRA DEJABA 160px AL CONTENIDO ─────────────
+     Medido en navegador, no supuesto: a 390px de ancho la barra lateral fija de
+     230px se queda con el 59% de la pantalla y al contenido le quedan 160px. No
+     hay desborde horizontal --por eso ninguna prueba de capas lo veia-- pero una
+     columna de 160px no sirve para trabajar: los titulos de las tarjetas quedan
+     sin ancho y el texto se parte letra por letra.
+
+     La aplicacion se veia «bien» en toda prueba automatica y era inusable en un
+     telefono. Es el mismo patron de los botones blancos sobre blanco: lo que
+     falla es lo que la persona VE, y eso solo aparece midiendo el pixel.
+
+     En telefono la cascara se apila: la barra pasa arriba, a lo ancho, con su
+     navegacion en fila y desplazamiento horizontal propio; el contenido se queda
+     con la pantalla entera. En escritorio no cambia nada.
+
+     Los anchos viven aca y no en el estilo en linea del componente porque un
+     estilo en linea GANA sobre cualquier regla de CSS, asi que una media query
+     no podria corregirlo. */
+  .gos-shell { flex-direction: column; }
+
+  .gos-sidebar {
+    width: 100% !important;
+    min-height: 0 !important;
+    padding: 0.75rem 0 !important;
+  }
+  .gos-sidebar nav,
+  .gos-sidebar .gos-nav {
+    display: flex;
+    flex-direction: row;
+    overflow-x: auto;
+    gap: 6px;
+    padding: 0 0.75rem;
+    -webkit-overflow-scrolling: touch;
+  }
+  .gos-sidebar .gos-nav > * { flex: 0 0 auto; }
 }
