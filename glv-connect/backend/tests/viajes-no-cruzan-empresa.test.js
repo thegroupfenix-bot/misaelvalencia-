@@ -27,6 +27,7 @@ process.env.PII_ENCRYPTION_KEY = process.env.PII_ENCRYPTION_KEY
   || crypto.randomBytes(32).toString("hex");
 
 const H = require("./helpers/func-harness");
+const { imoUnico } = require("./helpers/imo.js");
 const db = H.db;
 
 const ORG_B = H.makeOrg("VYB", "Otra del grupo");
@@ -45,7 +46,7 @@ before(async () => {
   // `vessel_type` también es NOT NULL: leído del esquema en vez de a tientas.
   BUQUE = db.prepare(`INSERT INTO vessels (vessel_name, imo_number, vessel_type)
     VALUES (?,?,'BULK_CARRIER')`)
-    .run("MV Prueba", `IMO${Date.now() % 1e7}`).lastInsertRowid;
+    .run("MV Prueba", imoUnico()).lastInsertRowid;
 });
 after(() => server && server.close());
 

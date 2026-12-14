@@ -37,7 +37,7 @@ function viajeSembrado() {
   ).run(`FIX-LISTAS-${Math.random().toString(36).slice(2, 8)}`, "prueba_listas");
   const v = db.prepare(
     `INSERT INTO vessels (imo_number,vessel_name,vessel_type,created_by) VALUES (?,?,?,?)`
-  ).run(`IMO${Math.floor(Math.random() * 9_000_000) + 1_000_000}`, "M/V Listas",
+  ).run(imoUnico(), "M/V Listas",
         "REEFER", "prueba_listas");
   return db.prepare(
     `INSERT INTO vessel_voyages (fixture_id,vessel_id) VALUES (?,?)`
@@ -103,6 +103,7 @@ test("el rechazo nombra el campo y trae la lista", () => {
 // ─── El lector de cifras: el espacio en blanco ───────────────────────────────
 
 const cifras = require("../utils/cifras");
+const { imoUnico } = require("./helpers/imo.js");
 
 test("un campo con solo espacios no es un cero", () => {
   // Lo encontró una prueba mía de otra cosa: `" "` se guardaba como CERO,

@@ -25,6 +25,7 @@ process.env.PII_ENCRYPTION_KEY = process.env.PII_ENCRYPTION_KEY
   || crypto.randomBytes(32).toString("hex");
 
 const H = require("./helpers/func-harness");
+const { imoUnico } = require("./helpers/imo.js");
 const db = H.db;
 const { valoresPermitidos } = require("../utils/listasDelEsquema");
 const { agregarTiposDeBuque, TIPOS_NUEVOS } = require("../db/schema/tiposDeBuque");
@@ -49,7 +50,6 @@ async function call(metodo, ruta, cuerpo) {
   return { status: res.status, body: json };
 }
 
-const imo = () => `IMO${Math.floor(Math.random() * 9_000_000) + 1_000_000}`;
 
 test("la base acepta el tipo ganadero", () => {
   const tipos = valoresPermitidos("vessels", "vessel_type");
@@ -69,7 +69,7 @@ test("la migración es idempotente y no pierde los buques registrados", () => {
   // Corre en cada arranque: tiene que poder correr mil veces.
   const v = db.prepare(
     `INSERT INTO vessels (imo_number,vessel_name,vessel_type,dwt,created_by)
-     VALUES (?,?,?,?,?)`).run(imo(), "M/V Antes", "BULK_CARRIER", 35000, "prueba_ganadero");
+     VALUES (?,?,?,?,?)`).run(imoUnico(), "M/V Antes", "BULK_CARRIER", 35000, "prueba_ganadero");
   const antes = db.prepare("SELECT COUNT(*) AS n FROM vessels").get().n;
 
   const r = agregarTiposDeBuque(db, () => {});
@@ -124,7 +124,7 @@ test("las claves externas siguen aplicando después de reconstruir la tabla", ()
 
 test("se registra un buque ganadero por la API", async () => {
   const r = await call("POST", "/vessel-charter/vessels",
-    { imo_number: imo(), vessel_name: "M/V Ganadero del Caribe",
+    { imo_number: imoUnico(), vessel_name: "M/V Ganadero del Caribe",
       vessel_type: "LIVESTOCK_CARRIER", dwt: 18500, flag: "PA" });
   assert.equal(r.status, 201, JSON.stringify(r.body));
   const v = db.prepare("SELECT vessel_type, dwt FROM vessels WHERE id=?").get(r.body.id);
@@ -157,7 +157,7 @@ test("se puede fletar un buque ganadero y navegarlo", async () => {
   // Que el tipo entre al catálogo no sirve si el buque no puede hacer el
   // trabajo: lo que GLV vende es el embarque de ganado en pie.
   const v = await call("POST", "/vessel-charter/vessels",
-    { imo_number: imo(), vessel_name: "M/V Ganadero II",
+    { imo_number: imoUnico(), vessel_name: "M/V Ganadero II",
       vessel_type: "LIVESTOCK_CARRIER", dwt: 20000 });
   assert.equal(v.status, 201, JSON.stringify(v.body));
 

@@ -36,6 +36,7 @@ process.env.PII_ENCRYPTION_KEY = process.env.PII_ENCRYPTION_KEY
   || crypto.randomBytes(32).toString("hex");
 
 const H = require("./helpers/func-harness");
+const { imoUnico } = require("./helpers/imo.js");
 const db = H.db;
 const fecha = require("../utils/fechaLocal");
 
@@ -75,7 +76,7 @@ async function viaje() {
     { cargo_description: "ganado en pie", loading_port: "Cartagena" });
   assert.equal(fx.status, 201, JSON.stringify(fx.body));
   const v = await call("POST", "/vessel-charter/vessels",
-    { imo_number: `IMO${Math.floor(Math.random() * 9_000_000) + 1_000_000}`,
+    { imo_number: imoUnico(),
       vessel_name: "M/V Reloj", vessel_type: "REEFER" });
   assert.equal(v.status, 201, JSON.stringify(v.body));
   const vy = await call("POST", "/vessel-charter/voyages",

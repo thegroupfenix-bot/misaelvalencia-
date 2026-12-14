@@ -32,6 +32,7 @@ process.env.PII_ENCRYPTION_KEY = process.env.PII_ENCRYPTION_KEY
   || crypto.randomBytes(32).toString("hex");
 
 const H = require("./helpers/func-harness");
+const { imoUnico } = require("./helpers/imo.js");
 const db = H.db;
 
 let server, base, U;
@@ -153,7 +154,7 @@ test("las horas de laytime, que alimentan la demora, no entran ambiguas", async 
   const fx = await call("POST", "/vessel-charter/fixtures",
     { ...fixtureBase, demurrage_rate_usd_day: 25000 });
   const vessel = await call("POST", "/vessel-charter/vessels",
-    { imo_number: `IMO${Date.now() % 1_000_000}`, vessel_name: "M/V Prueba",
+    { imo_number: imoUnico(), vessel_name: "M/V Prueba",
       vessel_type: "REEFER", dwt: 35000 });
   assert.equal(vessel.status, 201, JSON.stringify(vessel.body));
   const voy = await call("POST", "/vessel-charter/voyages",
