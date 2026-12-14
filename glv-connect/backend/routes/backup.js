@@ -114,12 +114,40 @@ router.post("/restore/:encodedKey", (_req, res) => {
   res.status(501).json({
     ok: false,
     error: "Restore not implemented yet.",
+    // ─── GOS-398 · FALTABA BORRAR LOS ARCHIVOS HERMANOS DEL WAL ──────────────
+    //
+    // Esta base corre en modo WAL (`journal_mode = WAL`, db/database.js), asi que
+    // junto al `.sqlite` viven dos archivos hermanos: `-wal` y `-shm`.
+    //
+    // Si se reemplaza SOLO el archivo principal y se dejan los hermanos viejos,
+    // SQLite puede intentar reaplicar sobre el archivo restaurado unas
+    // escrituras MAS NUEVAS QUE EL, y el resultado es una base incoherente —
+    // justo en el momento en que alguien restaura porque ya perdio algo.
+    //
+    // DICHO CON LA PRECISION QUE TENGO: SQLite compara una marca interna entre el
+    // WAL y la base, y cuando no coinciden descarta el WAL. Pero el respaldo es
+    // del MISMO LINAJE que ese WAL, asi que la marca puede coincidir. No afirmo
+    // que siempre corrompa: afirmo que no se puede descartar, y en una
+    // restauracion eso basta para anadir el paso.
+    //
+    // Es ademas la practica estandar al restaurar una copia de archivo de una
+    // base en WAL, y cuesta una linea.
+    //
+    // POR QUE SIGUE SIN AUTOMATIZARSE, que es una decision y no una omision:
+    // restaurar sobre una base viva, desde una peticion HTTP, es la operacion
+    // mas destructiva que este sistema podria ofrecer. Los pasos a mano obligan
+    // a detener la aplicacion, que es exactamente la garantia que un endpoint no
+    // puede dar.
     instructions: [
       "1. Download the backup file from R2 using the key.",
       "2. Decompress the .sqlite.gz file: gunzip glvconnect-*.sqlite.gz",
       "3. Stop the application.",
       "4. Replace the database file at the DB_PATH location with the decompressed file.",
-      "5. Restart the application.",
+      "5. DELETE the WAL sidecar files next to it: <DB_PATH>-wal and <DB_PATH>-shm. "
+        + "This database runs in WAL mode; leaving a stale -wal can replay writes "
+        + "NEWER than the restored snapshot on top of it and leave the database "
+        + "inconsistent — at the worst possible moment.",
+      "6. Restart the application.",
     ],
     encoded_key: _req.params.encodedKey,
     decoded_key: Buffer.from(_req.params.encodedKey, "base64url").toString("utf8"),
