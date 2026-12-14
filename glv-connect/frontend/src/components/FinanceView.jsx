@@ -1,4 +1,7 @@
 import { useState, useEffect } from "react";
+import { DocumentosComerciales } from "./DocumentosComerciales.jsx";
+import AnticiposDeCliente from "./AnticiposDeCliente.jsx";
+import { DeclaracionDeCambio } from "./DeclaracionDeCambio.jsx";
 import { api } from "../api.js";
 
 const safeCurrency = (currency) => {
@@ -56,6 +59,25 @@ export function FinanceView({ showNotif }) {
     { id: "overview", label: "Resumen General" },
     { id: "invoices", label: "Operaciones" },
     { id: "country",  label: "Por País" },
+    // GOS-57 · El motor de documentos comerciales por fin tiene pantalla.
+    //
+    // Sus siete endpoints existían, estaban probados a fondo y ninguna pantalla
+    // los llamaba. Va como pestaña de finanzas y no como módulo nuevo porque es
+    // donde un usuario lo buscaría, y porque registrar un módulo sin panel es
+    // el defecto de pantalla en blanco que este sistema ya tuvo cuatro veces.
+    { id: "docs",     label: "Documentos comerciales" },
+    // GOS-68 · La declaración de cambio va en finanzas y no en exportaciones a
+    // propósito: no es un documento de la DIAN —por eso se olvida— sino una
+    // obligación cambiaria ante el Banco de la República, y la lleva quien
+    // maneja el dinero.
+    { id: "cambio",   label: "Declaración de cambio" },
+    // GOS-291 · El anticipo del CLIENTE —plata que entra—, que es la respuesta
+    // C1 del dueño y estaba contestada y sin construir. Va en finanzas porque
+    // es cartera: cuánto pagó un cliente por adelantado y cuánto falta por
+    // cobrarle. Los anticipos al TRANSPORTADOR —plata que sale— siguen en torre
+    // de control, que es donde se piden; son dos cosas distintas y comparten
+    // nombre, y por eso cada una vive donde se usa.
+    { id: "anticipos", label: "Anticipos de clientes" },
   ];
 
   return (
@@ -75,8 +97,8 @@ export function FinanceView({ showNotif }) {
           <button key={t.id} onClick={() => setTab(t.id)}
             style={{ padding: "8px 16px", border: "none", background: "none", cursor: "pointer", fontSize: 13,
               fontWeight: tab === t.id ? 600 : 400,
-              color: tab === t.id ? "#1B2A4A" : "var(--color-text-secondary)",
-              borderBottom: tab === t.id ? "2px solid #1B2A4A" : "2px solid transparent",
+              color: tab === t.id ? "var(--accent)" : "var(--color-text-secondary)",
+              borderBottom: tab === t.id ? "2px solid var(--accent)" : "2px solid transparent",
               marginBottom: -1 }}>
             {t.label}
           </button>
@@ -94,6 +116,9 @@ export function FinanceView({ showNotif }) {
           {tab === "overview" && (summary ? <OverviewTab summary={summary} /> : <UnavailableState onRetry={loadFinance} />)}
           {tab === "invoices" && <InvoicesTab invoices={invoices} />}
           {tab === "country"  && <CountryTab byCountry={byCountry} />}
+          {tab === "docs"     && <DocumentosComerciales />}
+          {tab === "cambio"   && <DeclaracionDeCambio />}
+          {tab === "anticipos" && <AnticiposDeCliente />}
         </>
       )}
     </div>
@@ -174,7 +199,7 @@ function OverviewTab({ summary }) {
           {recent.slice(0, 6).map(doc => (
             <div key={doc.id} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", borderBottom: "0.5px solid var(--color-border-tertiary)" }}>
               <div>
-                <span style={{ fontSize: 12, fontWeight: 600, color: "#1B2A4A", fontFamily: "monospace" }}>{doc.id}</span>
+                <span style={{ fontSize: 12, fontWeight: 600, color: "var(--accent)", fontFamily: "monospace" }}>{doc.id}</span>
                 <span style={{ fontSize: 11, color: "var(--color-text-secondary)", marginLeft: 8 }}>{doc.client}</span>
               </div>
               <span style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-primary)" }}>
@@ -204,7 +229,7 @@ function InvoicesTab({ invoices }) {
             <tr><td colSpan={8} style={{ textAlign: "center", padding: "3rem", color: "var(--color-text-secondary)" }}>Sin operaciones registradas</td></tr>
           ) : invoices.map((inv, i) => (
             <tr key={i} style={{ borderTop: "0.5px solid var(--color-border-tertiary)" }}>
-              <td style={{ padding: "10px 14px", fontFamily: "monospace", fontSize: 12, color: "#1B2A4A", fontWeight: 600 }}>{inv.operation_id}</td>
+              <td style={{ padding: "10px 14px", fontFamily: "monospace", fontSize: 12, color: "var(--accent)", fontWeight: 600 }}>{inv.operation_id}</td>
               <td style={{ padding: "10px 14px", color: "var(--color-text-primary)" }}>{inv.client_name || "—"}</td>
               <td style={{ padding: "10px 14px", color: "var(--color-text-secondary)", fontSize: 12 }}>{inv.agent_name || "—"}</td>
               <td style={{ padding: "10px 14px", color: "var(--color-text-secondary)" }}>{inv.destination_country || "—"}</td>

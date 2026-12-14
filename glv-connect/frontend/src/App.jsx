@@ -1,23 +1,34 @@
-import { useState, useEffect, useRef, createContext, useContext } from "react";
+import { useState, useEffect, useRef, createContext, useContext, Fragment } from "react";
 import { Routes, Route, Navigate, useNavigate, useLocation } from "react-router-dom";
-import { api } from "./api.js";
+import { api, descargarArchivo } from "./api.js";
 import { applySeo } from "./utils/seo.js";
 import { downloadPDF } from "./components/GlvPDF.jsx";
 import { bindMediaForDocument } from "./services/mediaAutoBinding.js";
 import { ProfileModal } from "./components/ProfileModal.jsx";
+import ContabilidadPanel from "./components/Contabilidad.jsx";
 import { PaymentSelector } from "./components/PaymentSelector.jsx";
 import { ChangePasswordModal } from "./components/ChangePasswordModal.jsx";
 import { AdminUsers } from "./components/AdminUsers.jsx";
 import { AccessControlPanel } from "./components/AccessControlPanel.jsx";
 import { SecurityPanel } from "./components/SecurityPanel.jsx";
+// GOS-144 · La pantalla de respaldos. El módulo tenía cinco endpoints y ninguna
+// pantalla: un respaldo que solo se comprueba con `curl` es uno que nadie
+// comprueba, y hoy es la única red porque la base es efímera.
+import { Respaldos } from "./components/Respaldos.jsx";
 import { PortOpsPanel } from "./components/PortOpsPanel.jsx";
 import {
   OperationSpinePanel, MeatExportPanel, EinvoicingPanel, ControlTowerPanel,
   DocSupportPanel, ManagementPanel, AgroPanel, LivestockPanel,
   TariffsPanel, SstPanel, AuthorityPanel,
 } from "./components/ModulePanels.jsx";
-import { ModuloSinPanel } from "./components/ui/Panel.jsx";
+import { ModuloSinPanel, SinAcceso } from "./components/ui/Panel.jsx";
 import { ClientReportsPanel } from "./components/ClientReportsPanel.jsx";
+import { FirmasPanel } from "./components/Firmas.jsx";
+// GOS-102 · Nómina y costo de personal.
+import { Nomina } from "./components/Nomina.jsx";
+import { PurchaseSupportPanel } from "./components/PurchaseSupportPanel.jsx";
+import { CashDocumentsPanel } from "./components/CashDocumentsPanel.jsx";
+import { WithholdingsPanel } from "./components/WithholdingsPanel.jsx";
 import { CommercialEngine } from "./components/CommercialEngine.jsx";
 import { PriceCenterView, PriceCenterModal } from "./components/PriceCenterView.jsx";
 import MediaCenter from "./components/MediaCenter.jsx";
@@ -25,6 +36,7 @@ import MediaPanel from "./components/MediaPanel.jsx";
 import ClientDetailPage from "./components/ClientDetailPage.jsx";
 import { FinanceView } from "./components/FinanceView.jsx";
 import { TasksView } from "./components/TasksView.jsx";
+import { ConfirmacionEnLinea } from "./components/ConfirmacionEnLinea.jsx";
 import CommercialWorkspace from "./components/CommercialWorkspace.jsx";
 import OperationsLogistics from "./components/OperationsLogistics.jsx";
 import VesselCharter from "./components/VesselCharter.jsx";
@@ -35,10 +47,12 @@ import CustomsDesk from "./components/CustomsDesk.jsx";
 import { GosLeadsPanel } from "./components/GosLeadsPanel.jsx";
 import { QuoteLeadsPanel } from "./components/QuoteLeadsPanel.jsx";
 import ClientPortal from "./components/ClientPortal.jsx";
+import CambiosDeNombre from "./components/CambiosDeNombre.jsx";
 import { DRIVE_IMAGES, driveUrl } from "./config/driveImages.js";
 import { validateDocForm } from "./utils/validateDoc.js";
 import { loadAuditState } from "./utils/auditResponse.js";
 import { LANGUAGES, t } from "./i18n.js";
+import { PANEL_EN_LINEA, alMontar } from "./components/panelEnLinea.js";
 
 // Las vistas que tienen pantalla.
 //
@@ -50,9 +64,10 @@ import { LANGUAGES, t } from "./i18n.js";
 // nada: el módulo mostrará "en construcción" aunque su panel exista, lo que es
 // visible de inmediato y fácil de corregir.
 const VISTAS_CON_PANEL = new Set([
-  "authority", "admin-access", "admin-images", "admin-security", "admin-users", "agro",
+  "accounting", "authority", "admin-access", "admin-backups", "admin-images", "admin-security", "admin-users", "agro",
   "audit", "cargo-intelligence", "client-reports", "clients", "commercial",
-  "control-tower", "customs", "dashboard", "doc-support", "einvoicing",
+  "control-tower", "customs", "dashboard", "doc-support", "einvoicing", "firmas",
+  "purchase-support", "cash-documents", "withholdings", "payroll",
   "fco", "finance", "gos-leads", "livestock", "management", "meat-export",
   "media-center", "new-fco", "new-sco", "new-spa", "operations",
   "operations-logistics", "operations-spine", "port-ops", "price-center",
@@ -142,18 +157,16 @@ function AuthProvider({ children }) {
 
   return (
     <AuthContext.Provider value={{ user, login, logout, agentProfile, refreshProfile, lang, setLang }}>
-      {/* PASO 2: Cambio de contraseña obligatorio en primer acceso */}
-      {needsPasswordChange && (
+      {/* Primer acceso: dos pasos obligatorios EN EL FLUJO de la página (sin capa).
+          Mientras falte alguno no se monta el portal: contraseña primero, perfil después. */}
+      {needsPasswordChange ? (
         <ChangePasswordModal isFirstLogin onComplete={async () => {
           const updated = await api.me();
           setUser(updated);
         }} />
-      )}
-      {/* PASO 3: Completar perfil (solo si contraseña ya cambiada y perfil incompleto) */}
-      {needsProfileSetup && (
+      ) : needsProfileSetup ? (
         <ProfileModal user={user} onComplete={handleProfileComplete} />
-      )}
-      {children}
+      ) : children}
     </AuthContext.Provider>
   );
 }
@@ -164,11 +177,38 @@ function RequireAuth({ children }) {
   return children;
 }
 
-function RequireRole({ role, children }) {
-  const { user } = useAuth();
-  if (user?.role !== role) return <Navigate to="/" replace />;
-  return children;
-}
+// ─── GOS-402 · TRES COMPONENTES MUERTOS, Y UNO ERA UNA TRAMPA ───────────────
+//
+// Se quitan `RequireRole`, `OnboardingScreen` y `ClientDetailModal`. Los tres
+// estaban DEFINIDOS Y SIN UNA SOLA REFERENCIA en todo el frontend --comprobado
+// contando las dos formas de montar un componente, como etiqueta `<Nombre>` y
+// como VALOR en un registro de pestanias; mi primer barrido solo miraba la
+// primera y conto 46 muertos donde hay 8--.
+//
+// `RequireRole` no era solo codigo muerto: ERA UNA TRAMPA.
+//
+//     if (user?.role !== role) return <Navigate to="/" replace />;
+//
+// Compara el rol por IGUALDAD EXACTA, que es el modelo que este sistema
+// abandono cuando paso al eje aditivo de permisos: ahi la pregunta es «¿tiene
+// concedida esta funcion?», no «¿su rol es exactamente este?». Una guarda con
+// ese nombre es lo que alguien envolveria alrededor de una pantalla creyendo
+// que la protege, y la dejaria PEOR que sin ella: quien tenga el permiso
+// concedido sin ese rol exacto queda fuera, y el superusuario tambien. Ademas
+// usa enrutamiento que esta aplicacion ya no emplea, asi que ni siquiera
+// funcionaria.
+//
+// `OnboardingScreen` es la version anterior de la pantalla de primer acceso; la
+// viva usa `profile_completed` y tiene su propia prueba de navegador.
+//
+// `ClientDetailModal` tenia adentro el ultimo `window.prompt` de App.jsx --el
+// que GOS-392 dejo nombrado en la deuda como «codigo muerto»--. Al irse el
+// componente, se va el prompt: la deuda baja sin tener que convertir nada.
+//
+// LO QUE NO SE TOCA, y queda nombrado en vez de borrado: cuatro ayudantes de
+// maquetacion en `GlvPDF.jsx` y `MediaCenterModal`. Los de GlvPDF dibujan el
+// PDF, y borrarlos sin mirar el documento generado es arriesgar lo que
+// funciona; eso se revisa con el PDF delante, no por conteo de referencias.
 
 // ─── Static data ─────────────────────────────────────────────────────────────
 const PRICE_TABLE = {
@@ -275,31 +315,49 @@ function Portal() {
   const hasSupplyAccess  = isDirector || ["LOGISTICS", "ACCOUNTING", "TREASURY", "COMPLIANCE"].includes(user?.role);
 
   return (
-    <div style={{ display: "flex", minHeight: "100vh", background: "var(--color-background-tertiary)", fontFamily: "var(--font-sans)" }}>
+    <div className="gos-shell" style={{ display: "flex", minHeight: "100vh", background: "var(--color-background-tertiary)", fontFamily: "var(--font-sans)" }}>
       <Sidebar user={user} view={view} setView={safeSetView} onLogout={logout} lang={lang} setLang={setLang} onOpenProfile={() => setShowProfileSettings(true)} />
-      {showProfileSettings && (
-        <ProfileModal
-          user={user}
-          existingProfile={agentProfile}
-          editMode={true}
-          onComplete={async () => { await refreshProfile(); setShowProfileSettings(false); }}
-        />
-      )}
       <main style={{ flex: 1, padding: "2rem", overflowY: "auto" }}>
+        {showProfileSettings && (
+          <ProfileModal
+            user={user}
+            existingProfile={agentProfile}
+            editMode={true}
+            onComplete={async () => { await refreshProfile(); setShowProfileSettings(false); }}
+          />
+        )}
         {notification && <Notification msg={notification.msg} type={notification.type} />}
         {view === "dashboard"    && <Dashboard user={user} setView={safeSetView} setModal={setModal} />}
         {view === "sco"          && <DocList type="SCO" user={user} setModal={setModal} setView={safeSetView} showNotif={showNotif} />}
         {view === "fco"          && <DocList type="FCO" user={user} setModal={setModal} setView={safeSetView} showNotif={showNotif} />}
-        {view === "spa"          && isDirector && <DocList type="SPA" user={user} setModal={setModal} setView={safeSetView} showNotif={showNotif} />}
+        {view === "spa" && (isDirector
+          ? <DocList type="SPA" user={user} setModal={setModal} setView={safeSetView} showNotif={showNotif} />
+          : <SinAcceso code="spa" rol={user?.role}
+                        pide="un rol de dirección (director, directivo, CFO, director comercial o administrador)" />)}
         {view === "operations"         && <OperationsView user={user} setView={safeSetView} showNotif={showNotif} />}
         {view?.startsWith?.("op-detail:") && <OperationDetail opId={view.split(":")[1]} user={user} setView={safeSetView} showNotif={showNotif} />}
         {view === "clients"      && <ClientsView user={user} showNotif={showNotif} setView={safeSetView} />}
         {view?.startsWith?.("client-detail:") && <ClientDetailPage clientId={Number(view.split(":")[1])} user={user} setView={safeSetView} showNotif={showNotif} />}
-        {view === "gos-leads"    && GOS_ROLES.has(user?.role) && <GosLeadsPanel user={user} showNotif={showNotif} />}
-        {view === "quote-leads"  && GOS_ROLES.has(user?.role) && <QuoteLeadsPanel user={user} showNotif={showNotif} />}
-        {view === "finance"      && hasFinanceAccess && <FinanceView showNotif={showNotif} />}
-        {view === "procurement"  && hasSupplyAccess && <ProcurementInventory user={user} showNotif={showNotif} />}
-        {view === "customs"      && hasSupplyAccess && <CustomsDesk showNotif={showNotif} />}
+        {view === "gos-leads" && (GOS_ROLES.has(user?.role)
+          ? <GosLeadsPanel user={user} showNotif={showNotif} />
+          : <SinAcceso code="gos-leads" rol={user?.role}
+                        pide="un rol de dirección o de cumplimiento" />)}
+        {view === "quote-leads" && (GOS_ROLES.has(user?.role)
+          ? <QuoteLeadsPanel user={user} showNotif={showNotif} />
+          : <SinAcceso code="quote-leads" rol={user?.role}
+                        pide="un rol de dirección o de cumplimiento" />)}
+        {view === "finance" && (hasFinanceAccess
+          ? <FinanceView showNotif={showNotif} />
+          : <SinAcceso code="finance" rol={user?.role}
+                        pide="un rol de dirección, contabilidad o tesorería" />)}
+        {view === "procurement" && (hasSupplyAccess
+          ? <ProcurementInventory user={user} showNotif={showNotif} />
+          : <SinAcceso code="procurement" rol={user?.role}
+                        pide="un rol de dirección, logística, contabilidad, tesorería o cumplimiento" />)}
+        {view === "customs" && (hasSupplyAccess
+          ? <CustomsDesk showNotif={showNotif} />
+          : <SinAcceso code="customs" rol={user?.role}
+                        pide="un rol de dirección, logística, contabilidad, tesorería o cumplimiento" />)}
         {view === "price-center"  && <PriceCenterView user={user} />}
         {view === "media-center"  && <MediaCenter user={user} />}
         {view === "tasks"        && <TasksView user={user} showNotif={showNotif} />}
@@ -309,30 +367,63 @@ function Portal() {
         {view === "cargo-intelligence"  && <CargoIntelligence user={user} setView={safeSetView} showNotif={showNotif} />}
         {view === "visual-evidence"     && <VisualEvidence user={user} setView={safeSetView} showNotif={showNotif} />}
         {view?.startsWith?.("commercial-quote:") && <CommercialWorkspace user={user} setView={safeSetView} showNotif={showNotif} initialQuoteId={view.split(":")[1]} />}
-        {view === "audit"        && hasAuditAccess && <AuditLog />}
-        {view === "usuarios"     && isDirector && <UsersPanel />}
-        {view === "admin-users"  && isAdmin    && <AdminUsers showNotif={showNotif} />}
-        {view === "admin-access" && isAdmin    && <AccessControlPanel user={user} showNotif={showNotif} />}
-        {view === "admin-security" && isAdmin  && <SecurityPanel user={user} showNotif={showNotif} />}
+        {view === "audit" && (hasAuditAccess
+          ? <AuditLog />
+          : <SinAcceso code="audit" rol={user?.role}
+                        pide="un rol de dirección, auditoría o cumplimiento" />)}
+        {view === "usuarios" && (isDirector
+          ? <UsersPanel />
+          : <SinAcceso code="usuarios" rol={user?.role}
+                        pide="un rol de dirección" />)}
+        {view === "admin-users" && (isAdmin
+          ? <AdminUsers showNotif={showNotif} />
+          : <SinAcceso code="admin-users" rol={user?.role}
+                        pide="un rol de administración (administrador corporativo o superusuario)" />)}
+        {view === "admin-access" && (isAdmin
+          ? <AccessControlPanel user={user} showNotif={showNotif} />
+          : <SinAcceso code="admin-access" rol={user?.role}
+                        pide="un rol de administración" />)}
+        {view === "admin-security" && (isAdmin
+          ? <SecurityPanel user={user} showNotif={showNotif} />
+          : <SinAcceso code="admin-security" rol={user?.role}
+                        pide="un rol de administración" />)}
         {view === "port-ops"               && <PortOpsPanel user={user} showNotif={showNotif} />}
         {view === "client-reports"         && <ClientReportsPanel user={user} showNotif={showNotif} />}
-        {view === "admin-images" && isAdmin    && <ImageAdmin showNotif={showNotif} />}
+        {view === "admin-backups" && (isAdmin
+          ? <Respaldos />
+          : <SinAcceso code="admin-backups" rol={user?.role}
+                        pide="un rol de administración" />)}
+        {view === "admin-images" && (isAdmin
+          ? <ImageAdmin showNotif={showNotif} />
+          : <SinAcceso code="admin-images" rol={user?.role}
+                        pide="un rol de administración" />)}
         {view === "new-sco"      && <NewDocForm key={newDocKey} type="SCO" user={user} setView={safeSetView} showNotif={showNotif} />}
         {view === "new-fco"      && <NewDocForm key={newDocKey} type="FCO" user={user} setView={safeSetView} showNotif={showNotif} />}
-        {view === "new-spa"      && isDirector && <NewDocForm key={newDocKey} type="SPA" user={user} setView={safeSetView} showNotif={showNotif} />}
+        {view === "new-spa" && (isDirector
+          ? <NewDocForm key={newDocKey} type="SPA" user={user} setView={safeSetView} showNotif={showNotif} />
+          : <SinAcceso code="new-spa" rol={user?.role}
+                        pide="un rol de dirección" />)}
 
         {/* Los diez módulos que tenían backend y no tenían pantalla. */}
         {view === "operations-spine" && <OperationSpinePanel />}
         {view === "meat-export"      && <MeatExportPanel />}
         {view === "einvoicing"       && <EinvoicingPanel />}
+        {view === "payroll"          && <Nomina />}
         {view === "control-tower"    && <ControlTowerPanel />}
         {view === "doc-support"      && <DocSupportPanel />}
-        {view === "management"       && <ManagementPanel />}
+        {view === "management"       && <ManagementPanel user={user} />}
         {view === "agro"             && <AgroPanel />}
         {view === "livestock"        && <LivestockPanel />}
         {view === "tariffs"          && <TariffsPanel />}
         {view === "sst"              && <SstPanel />}
         {view === "authority"        && <AuthorityPanel />}
+        {/* GOS-223 · P3 · El libro propio: el dueño contestó que no hay
+            programa contable y que quiere programa propio para el grupo. */}
+        {view === "accounting"       && <ContabilidadPanel />}
+        {view === "firmas"           && <FirmasPanel user={user} />}
+        {view === "purchase-support" && <PurchaseSupportPanel />}
+        {view === "cash-documents"   && <CashDocumentsPanel />}
+        {view === "withholdings"     && <WithholdingsPanel />}
 
         {/* Respaldo.
 
@@ -406,7 +497,7 @@ function LoginScreen() {
           <div style={{ width: 64, height: 64, borderRadius: 16, background: "#1B2A4A", display: "inline-flex", alignItems: "center", justifyContent: "center", marginBottom: 12 }}>
             <span style={{ color: "#fff", fontSize: 28, fontWeight: 700 }}>G</span>
           </div>
-          <h1 style={{ fontSize: 20, fontWeight: 700, color: "#1B2A4A", margin: "0 0 4px", letterSpacing: "-0.3px" }}>{forgotMode ? "Recuperar acceso" : "GLV GOS"}</h1>
+          <h1 style={{ fontSize: 20, fontWeight: 700, color: "var(--accent)", margin: "0 0 4px", letterSpacing: "-0.3px" }}>{forgotMode ? "Recuperar acceso" : "GLV GOS"}</h1>
           <p style={{ fontSize: 12, color: "#6b7280", margin: "0 0 2px" }}>Global Operating System</p>
           <p style={{ fontSize: 11, color: "#9ca3af", margin: 0 }}>Enterprise Export & Operations Infrastructure</p>
         </div>
@@ -442,7 +533,7 @@ function LoginScreen() {
           {loading ? "Verificando..." : forgotMode ? "Enviar instrucciones" : "Acceder a GLV GOS"}
         </button>
         <button type="button" onClick={() => { setForgotMode(v => !v); setError(""); setRecoveryMessage(""); }}
-          style={{ width: "100%", marginTop: 10, padding: 4, background: "transparent", border: "none", color: "#1B2A4A", cursor: "pointer", fontSize: 12 }}>
+          style={{ width: "100%", marginTop: 10, padding: 4, background: "transparent", border: "none", color: "var(--accent)", cursor: "pointer", fontSize: 12 }}>
           {forgotMode ? "Volver al inicio de sesión" : "¿Olvidó su contraseña?"}
         </button>
         <p style={{ fontSize: 11, color: "#9ca3af", textAlign: "center", marginTop: 16 }}>Acceso restringido — GLV Holding Group © 2026 · GLV GOS v1.0</p>
@@ -480,7 +571,7 @@ function ResetPasswordScreen() {
 
   return <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#0d1b2a", padding: "1rem", boxSizing: "border-box" }}>
     <div style={{ width: "100%", maxWidth: 420, background: "#fff", borderRadius: 16, padding: "2.5rem", boxShadow: "0 4px 32px rgba(0,0,0,0.18)" }}>
-      <h1 style={{ fontSize: 20, color: "#1B2A4A", margin: "0 0 8px" }}>Crear nueva contraseña</h1>
+      <h1 style={{ fontSize: 20, color: "var(--accent)", margin: "0 0 8px" }}>Crear nueva contraseña</h1>
       <p style={{ fontSize: 13, color: "#6b7280", margin: "0 0 20px" }}>Use una contraseña de al menos 12 caracteres.</p>
       {completed ? <>
         <p style={{ fontSize: 13, color: "#166534", background: "#f0fdf4", padding: "10px 12px", borderRadius: 8 }}>Contraseña actualizada. Ya puede iniciar sesión.</p>
@@ -496,38 +587,6 @@ function ResetPasswordScreen() {
 }
 
 // ─── Onboarding ───────────────────────────────────────────────────────────────
-function OnboardingScreen({ user, onContinue }) {
-  return (
-    <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#0d1b2a" }}>
-      <div style={{ width: 560, background: "#fff", borderRadius: 16, padding: "2.5rem", boxShadow: "0 4px 32px rgba(0,0,0,0.18)" }}>
-        <div style={{ textAlign: "center", marginBottom: "1.5rem" }}>
-          <div style={{ width: 56, height: 56, borderRadius: 50, background: "#1B2A4A", display: "inline-flex", alignItems: "center", justifyContent: "center", marginBottom: 12 }}>
-            <i className="ti ti-shield-check" style={{ fontSize: 26, color: "#fff" }} />
-          </div>
-          <h2 style={{ fontSize: 20, fontWeight: 600, color: "#1B2A4A", margin: "0 0 4px" }}>Bienvenido a GLV Global Operating System</h2>
-          <p style={{ fontSize: 14, color: "#6b7280" }}>Hola, {user.name}. Su acceso ha sido autorizado.</p>
-        </div>
-        <div style={{ background: "#f8fafc", borderRadius: 10, padding: "1.25rem 1.5rem", border: "1px solid #e2e8f0", marginBottom: "1.5rem" }}>
-          <p style={{ fontSize: 14, fontWeight: 600, color: "#1B2A4A", marginBottom: 12 }}>Usted ha sido autorizado para representar a GLV Global Food Services LLC en los mercados internacionales.</p>
-          <p style={{ fontSize: 13, color: "#374151", marginBottom: 12, fontWeight: 600 }}>Reglas de Oro:</p>
-          {[
-            "Toda SCO emitida es enviada automáticamente a la dirección financiera para auditoría.",
-            "Asegúrese de seleccionar el origen correcto (Brasil, Uruguay, Colombia) para que los protocolos sanitarios coincidan.",
-            "Los contratos finales (SPA) son gestionados exclusivamente por el departamento jurídico tras la firma de la FCO.",
-          ].map((r, i) => (
-            <div key={i} style={{ display: "flex", gap: 10, marginBottom: 8, alignItems: "flex-start" }}>
-              <span style={{ width: 20, height: 20, minWidth: 20, background: "#1B2A4A", color: "#fff", borderRadius: 50, fontSize: 11, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center" }}>{i + 1}</span>
-              <p style={{ fontSize: 13, color: "#374151", margin: 0 }}>{r}</p>
-            </div>
-          ))}
-        </div>
-        <button onClick={onContinue} style={{ width: "100%", padding: "11px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 15, fontWeight: 600, cursor: "pointer" }}>
-          Entendido — Acceder al Portal
-        </button>
-      </div>
-    </div>
-  );
-}
 
 // ─── Sidebar ──────────────────────────────────────────────────────────────────
 function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }) {
@@ -583,13 +642,29 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
       { id: "admin-users",  icon: "ti-user-cog", label: "Gestión Usuarios" },
       { id: "admin-access", icon: "ti-lock-cog", label: "Cargos y Accesos" },
       { id: "admin-security", icon: "ti-shield-lock", label: "Seguridad" },
+      { id: "admin-backups", icon: "ti-database-export", label: "Respaldos" },
       { id: "admin-images", icon: "ti-photo",    label: "Imágenes Drive" },
     ] : []),
   ];
 
-  const navItems = assigned?.length
-    ? assigned.map(m => ({ id: m.code, icon: m.icon || "ti-circle", label: m.name }))
-    : staticNavItems;
+  // GOS-38 · La bandeja de firmas va en los DOS casos, y no es un descuido.
+  //
+  // Cuando el cargo tiene módulos asignados, el menú son SOLO esos módulos. Si
+  // las firmas fueran un módulo más, el jefe en turno a quien le mandan a
+  // firmar un permiso de trabajo no vería la bandeja: justamente se le manda
+  // porque es el jefe, no porque administre SST. El camino que el dueño pidió
+  // —«enviarlo al coordinador o jefe en turno vía ERP interna»— no tendría
+  // dónde terminar.
+  //
+  // Es transversal por la misma razón que las notificaciones: le llega a
+  // cualquiera, así que tiene que estar visible para cualquiera. Lo que se
+  // puede firmar lo sigue decidiendo el permiso del módulo, en el servidor.
+  const navItems = [
+    ...(assigned?.length
+      ? assigned.map(m => ({ id: m.code, icon: m.icon || "ti-circle", label: m.name }))
+      : staticNavItems),
+    { id: "firmas", icon: "ti-signature", label: "Firmas" },
+  ];
 
   const ROLE_COLORS = {
     SUPER_ADMIN: "#dc2626", CORPORATE_ADMIN: "#7c3aed", CFO: "#0369a1",
@@ -602,11 +677,18 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
   const displayName = String(user?.name || user?.username || "Usuario").split(" ")[0];
 
   return (
-    <aside style={{ width: 230, background: "#1B2A4A", display: "flex", flexDirection: "column", padding: "1.5rem 0", minHeight: "100vh" }}>
+    <aside className="gos-sidebar" style={{ width: 230, background: "var(--brand)", display: "flex", flexDirection: "column", padding: "1.5rem 0", minHeight: "100vh" }}>
       <div style={{ padding: "0 1.25rem 1.25rem", borderBottom: "1px solid rgba(255,255,255,0.1)" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
+          {/* GOS-416 · El LOGOTIPO no sigue el tema, y es lo correcto. La
+              baldosa es blanca fija y la letra iba en `var(--accent)`: en modo
+              oscuro el acento aclara a azul claro y la marca quedaba en 3,23:1
+              sobre blanco. Esta misma barra lateral es azul marino FIJO en los
+              dos temas --decision de marca, no del tema-- asi que su logotipo
+              lleva el mismo azul fijo: 14,22:1 en los dos. Una marca que cambia
+              de color con el tema del sistema deja de ser una marca. */}
           <div style={{ width: 36, height: 36, borderRadius: 8, background: "#fff", display: "flex", alignItems: "center", justifyContent: "center" }}>
-            <span style={{ color: "#1B2A4A", fontSize: 18, fontWeight: 700 }}>G</span>
+            <span style={{ color: "var(--brand)", fontSize: 18, fontWeight: 700 }}>G</span>
           </div>
           <div>
             <p style={{ color: "#fff", fontSize: 14, fontWeight: 600, margin: 0 }}>GLV GOS</p>
@@ -625,9 +707,18 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
           ))}
         </div>
       </div>
-      <div style={{ padding: "0.75rem 0.75rem", flex: 1, overflowY: "auto" }}>
+      <div className="gos-nav" style={{ padding: "0.75rem 0.75rem", flex: 1, overflowY: "auto" }}>
         {navItems.map(item => (
-          <button key={item.id} onClick={() => setView(item.id)}
+          // GOS-346 · `data-view` con el id del módulo. Es un atributo: no
+          // cambia una coma del comportamiento, y es lo que permite que una
+          // prueba de NAVEGADOR recorra el menú entero y compruebe que ninguna
+          // pantalla sale en blanco.
+          //
+          // Sin él, la única forma de pulsar un ítem desde una prueba es por el
+          // TEXTO de la etiqueta, que cambia con el idioma y con cualquier
+          // retoque de redacción: una prueba así se rompe por motivos que no
+          // son defectos, y a la tercera vez alguien la borra.
+          <button key={item.id} data-view={item.id} onClick={() => setView(item.id)}
             style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, padding: "9px 12px", borderRadius: 8, border: "none",
               background: view === item.id ? "rgba(255,255,255,0.15)" : "transparent",
               color: view === item.id ? "#fff" : "rgba(255,255,255,0.65)",
@@ -703,7 +794,7 @@ function Dashboard({ user, setView, setModal }) {
 
   const kpis = [
     { label: "Operaciones activas", value: activeOps,   icon: "ti-briefcase",        color: "#0891b2", view: "operations" },
-    { label: "SCO emitidos",        value: scos,        icon: "ti-file-description", color: "#2563eb", view: "sco" },
+    { label: "SCO emitidos",        value: scos,        icon: "ti-file-description", color: "var(--accent)", view: "sco" },
     { label: "FCO / SPA",           value: fcos + spas, icon: "ti-file-check",       color: "#7c3aed", view: "fco" },
     { label: "Valor negociado",     value: fmt(totalValue), icon: "ti-currency-dollar", color: "#d97706", view: null },
   ];
@@ -783,7 +874,7 @@ function Dashboard({ user, setView, setModal }) {
                 <div style={{ background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 12, padding: "1.25rem" }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
                     <h3 style={{ fontSize: 14, fontWeight: 600, margin: 0, color: "var(--color-text-primary)" }}>Operaciones recientes</h3>
-                    <button onClick={() => setView("operations")} style={{ fontSize: 12, color: "#2563eb", background: "none", border: "none", cursor: "pointer" }}>Ver todas →</button>
+                    <button onClick={() => setView("operations")} style={{ fontSize: 12, color: "var(--accent)", background: "none", border: "none", cursor: "pointer" }}>Ver todas →</button>
                   </div>
                   {operations.length === 0 ? (
                     <p style={{ fontSize: 13, color: "var(--color-text-secondary)", textAlign: "center", padding: "1rem 0" }}>Sin operaciones aún</p>
@@ -792,7 +883,7 @@ function Dashboard({ user, setView, setModal }) {
                     return (
                       <div key={op.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 0", borderBottom: "0.5px solid var(--color-border-tertiary)" }}>
                         <div>
-                          <p style={{ fontSize: 12, fontWeight: 600, margin: 0, color: "#1B2A4A", fontFamily: "monospace" }}>{op.operation_id || op.id}</p>
+                          <p style={{ fontSize: 12, fontWeight: 600, margin: 0, color: "var(--accent)", fontFamily: "monospace" }}>{op.operation_id || op.id}</p>
                           <p style={{ fontSize: 11, color: "var(--color-text-secondary)", margin: 0 }}>{op.counterpart_name || cd?.product || "—"}</p>
                         </div>
                         <span style={{ fontSize: 11, padding: "2px 8px", borderRadius: 20,
@@ -809,7 +900,7 @@ function Dashboard({ user, setView, setModal }) {
                 <div style={{ background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 12, padding: "1.25rem" }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
                     <h3 style={{ fontSize: 14, fontWeight: 600, margin: 0, color: "var(--color-text-primary)" }}>Documentos recientes</h3>
-                    <button onClick={() => setView("sco")} style={{ fontSize: 12, color: "#2563eb", background: "none", border: "none", cursor: "pointer" }}>Ver todos →</button>
+                    <button onClick={() => setView("sco")} style={{ fontSize: 12, color: "var(--accent)", background: "none", border: "none", cursor: "pointer" }}>Ver todos →</button>
                   </div>
                   {docs.slice(0, 5).map(doc => (
                     <div key={doc.id} onClick={() => setModal(doc)}
@@ -851,7 +942,7 @@ function Dashboard({ user, setView, setModal }) {
                 <div style={{ background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 12, padding: "1.25rem" }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
                     <h3 style={{ fontSize: 14, fontWeight: 600, margin: 0, color: "var(--color-text-primary)" }}>Tareas pendientes</h3>
-                    <button onClick={() => setView("tasks")} style={{ fontSize: 12, color: "#2563eb", background: "none", border: "none", cursor: "pointer" }}>Ver todas →</button>
+                    <button onClick={() => setView("tasks")} style={{ fontSize: 12, color: "var(--accent)", background: "none", border: "none", cursor: "pointer" }}>Ver todas →</button>
                   </div>
                   {tasks.length === 0 ? (
                     <p style={{ fontSize: 13, color: "var(--color-text-secondary)", textAlign: "center", padding: "1rem 0" }}>
@@ -932,13 +1023,13 @@ function DocList({ type, user, setModal, setView, showNotif }) {
     <div>
       {/* Delete confirmation modal */}
       {deleteTarget && (
-        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 2000 }}>
+        <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA}>
           <div style={{ background: "#fff", borderRadius: 12, padding: "1.75rem", maxWidth: 420, width: "100%", margin: "1rem" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
               <div style={{ width: 36, height: 36, borderRadius: 8, background: "#fee2e2", display: "flex", alignItems: "center", justifyContent: "center" }}>
                 <i className="ti ti-trash" style={{ fontSize: 18, color: "#dc2626" }} />
               </div>
-              <h3 style={{ fontSize: 16, fontWeight: 700, color: "#1B2A4A", margin: 0 }}>Eliminar documento</h3>
+              <h3 style={{ fontSize: 16, fontWeight: 700, color: "var(--accent)", margin: 0 }}>Eliminar documento</h3>
             </div>
             <p style={{ fontSize: 14, color: "#374151", marginBottom: 6 }}>
               ¿Confirma la eliminación de <strong>{deleteTarget.id}</strong>?
@@ -1274,7 +1365,7 @@ function NewDocForm({ type, user, setView, showNotif }) {
           <FormSection title="Programa Comercial de Exportación">
             <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>
               <button type="button" onClick={() => setShowPriceCenter(true)}
-                style={{ padding: "7px 14px", borderRadius: 8, border: "1px solid #1B2A4A", background: "#f0f4ff", color: "#1B2A4A", cursor: "pointer", fontSize: 12, fontWeight: 600, display: "flex", alignItems: "center", gap: 6 }}>
+                style={{ padding: "7px 14px", borderRadius: 8, border: "1px solid #1B2A4A", background: "#f0f4ff", color: "var(--accent)", cursor: "pointer", fontSize: 12, fontWeight: 600, display: "flex", alignItems: "center", gap: 6 }}>
                 <i className="ti ti-database" style={{ fontSize: 14 }} />
                 Consultar Price Center
               </button>
@@ -1466,7 +1557,7 @@ function OperationsView({ user, setView, showNotif }) {
                     style={{ background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 8, padding: "10px 12px", cursor: "pointer", boxShadow: "none" }}
                     onMouseEnter={e => e.currentTarget.style.boxShadow = "0 2px 8px rgba(27,42,74,0.13)"}
                     onMouseLeave={e => e.currentTarget.style.boxShadow = "none"}>
-                    <div style={{ fontSize: 11, fontFamily: "var(--font-mono)", color: "#1B2A4A", fontWeight: 700, marginBottom: 4 }}>{op.operation_id || op.id}</div>
+                    <div style={{ fontSize: 11, fontFamily: "var(--font-mono)", color: "var(--accent)", fontWeight: 700, marginBottom: 4 }}>{op.operation_id || op.id}</div>
                     <div style={{ fontSize: 12, color: "var(--color-text-primary)", fontWeight: 500, marginBottom: 4, lineHeight: 1.3 }}>{op.counterpart_name || "—"}</div>
                     {contractValue && (
                       <div style={{ fontSize: 11, color: "var(--color-text-secondary)" }}>
@@ -1532,7 +1623,7 @@ function OperationsView({ user, setView, showNotif }) {
                   <tr key={op.id} onClick={() => setView(`op-detail:${op.id}`)} style={{ borderTop: "0.5px solid var(--color-border-tertiary)", cursor: "pointer" }}
                     onMouseEnter={e => e.currentTarget.style.background = "var(--color-background-secondary)"}
                     onMouseLeave={e => e.currentTarget.style.background = ""}>
-                    <td style={{ padding: "10px 14px", fontFamily: "var(--font-mono)", fontSize: 12, color: "#1B2A4A", fontWeight: 600 }}>{op.operation_id || op.id}</td>
+                    <td style={{ padding: "10px 14px", fontFamily: "var(--font-mono)", fontSize: 12, color: "var(--accent)", fontWeight: 600 }}>{op.operation_id || op.id}</td>
                     <td style={{ padding: "10px 14px", color: "var(--color-text-primary)" }}>
                       <span style={{ fontSize: 12 }}>{op.product_name || commercial?.product || "—"}</span>
                       {commercial?.category && <span style={{ display: "block", fontSize: 11, color: "var(--color-text-secondary)" }}>{commercial.category}</span>}
@@ -1592,7 +1683,7 @@ function CreateOperationModal({ onClose, onCreated, showNotif }) {
   };
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 3000, padding: "1rem" }}>
+    <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA}>
       <div style={{ background: "var(--color-background-primary)", borderRadius: 16, width: "100%", maxWidth: 820, maxHeight: "92vh", overflowY: "auto", padding: "2rem", boxShadow: "0 8px 48px rgba(0,0,0,0.25)" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "1.5rem" }}>
           <h2 style={{ fontSize: 19, fontWeight: 700, color: "var(--color-text-primary)", margin: 0 }}>Nueva Operación Comercial</h2>
@@ -1750,7 +1841,7 @@ function OperationDetail({ opId, user, setView, showNotif }) {
           <h3 style={{ fontSize: 14, fontWeight: 600, color: "var(--color-text-primary)", margin: 0 }}>
             <i className="ti ti-files" style={{ fontSize: 16, marginRight: 6, verticalAlign: -2 }} />Documentos vinculados ({docs.length})
           </h3>
-          <button onClick={() => setView("new-sco")} style={{ fontSize: 12, color: "#2563eb", background: "none", border: "none", cursor: "pointer" }}>+ Nueva SCO →</button>
+          <button onClick={() => setView("new-sco")} style={{ fontSize: 12, color: "var(--accent)", background: "none", border: "none", cursor: "pointer" }}>+ Nueva SCO →</button>
         </div>
         {docs.length === 0 ? (
           <p style={{ fontSize: 13, color: "var(--color-text-secondary)", margin: 0, padding: "0.5rem 0" }}>Sin documentos vinculados aún.</p>
@@ -1766,7 +1857,7 @@ function OperationDetail({ opId, user, setView, showNotif }) {
             <tbody>
               {docs.map(doc => (
                 <tr key={doc.id} style={{ borderTop: "0.5px solid var(--color-border-tertiary)" }}>
-                  <td style={{ padding: "8px 12px", fontWeight: 600, fontFamily: "monospace", fontSize: 12, color: "#1B2A4A" }}>{doc.id}</td>
+                  <td style={{ padding: "8px 12px", fontWeight: 600, fontFamily: "monospace", fontSize: 12, color: "var(--accent)" }}>{doc.id}</td>
                   <td style={{ padding: "8px 12px" }}><DocTypeBadge type={doc.type} /></td>
                   <td style={{ padding: "8px 12px", color: "var(--color-text-primary)", fontSize: 12 }}>{doc.client}</td>
                   <td style={{ padding: "8px 12px", fontWeight: 500, fontSize: 12, color: "var(--color-text-primary)" }}>{doc.totalValue ? fmt(doc.totalValue) : "—"}</td>
@@ -1788,7 +1879,7 @@ function OperationDetail({ opId, user, setView, showNotif }) {
           <h3 style={{ fontSize: 14, fontWeight: 600, color: "var(--color-text-primary)", margin: 0 }}>
             <i className="ti ti-checklist" style={{ fontSize: 16, marginRight: 6, verticalAlign: -2 }} />Tareas vinculadas ({tasks.length})
           </h3>
-          <button onClick={() => setView("tasks")} style={{ fontSize: 12, color: "#2563eb", background: "none", border: "none", cursor: "pointer" }}>Ver todas →</button>
+          <button onClick={() => setView("tasks")} style={{ fontSize: 12, color: "var(--accent)", background: "none", border: "none", cursor: "pointer" }}>Ver todas →</button>
         </div>
         {tasks.length === 0 ? (
           <p style={{ fontSize: 13, color: "var(--color-text-secondary)", margin: 0, padding: "0.5rem 0" }}>Sin tareas vinculadas a esta operación.</p>
@@ -1816,142 +1907,15 @@ function OperationDetail({ opId, user, setView, showNotif }) {
 }
 
 // ─── Client Detail Modal ──────────────────────────────────────────────────────
-function ClientDetailModal({ client, user, onClose, onSaved, onDeleted, showNotif }) {
-  const [form, setForm] = useState({
-    company: client.company || "",
-    name: client.name || "",
-    type: client.type || "CLIENT",
-    country: client.country || "",
-    representative: client.representative || "",
-    email: client.email || "",
-    phone: client.phone || "",
-    tax_id: client.tax_id || "",
-    notes: client.notes || "",
-  });
-  const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [error, setError] = useState("");
-
-  const set = (k, v) => setForm(p => ({ ...p, [k]: v }));
-  const inputSt = { width: "100%", padding: "8px 11px", borderRadius: 7, border: "0.5px solid var(--color-border-secondary)", fontSize: 13, background: "var(--color-background-primary)", color: "var(--color-text-primary)", boxSizing: "border-box" };
-
-  const handleSave = async () => {
-    if (!form.name) { setError("El nombre es obligatorio."); return; }
-    setError(""); setSaving(true);
-    try {
-      await api.updateClient(client.id, form);
-      setSaved(true);
-      setTimeout(() => setSaved(false), 2500);
-      onSaved();
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleDelete = async () => {
-    if (user?.role !== "SUPER_ADMIN") return;
-    const expectedCode = client.glv_code || String(client.id);
-    const input = window.prompt(
-      `Para confirmar la eliminación permanente de "${client.company || client.name}", escriba exactamente:\nDELETE ${expectedCode}`
-    );
-    if (input === null) return;
-    if (input.trim() !== `DELETE ${expectedCode}`) {
-      showNotif("Código incorrecto. Eliminación cancelada.", "error");
-      return;
-    }
-    try {
-      await api.deleteLead(client.id);
-      showNotif(`Cliente ${expectedCode} eliminado permanentemente`);
-      onDeleted();
-    } catch (e) {
-      showNotif(e.message, "error");
-    }
-  };
-
-  const TYPE_COLORS = { CLIENT: { bg: "#dbeafe", text: "#1e40af" }, SUPPLIER: { bg: "#dcfce7", text: "#166534" }, PARTNER: { bg: "#ede9fe", text: "#4c1d95" } };
-  const tc = TYPE_COLORS[form.type] || { bg: "#f3f4f6", text: "#374151" };
-
-  return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 3000, padding: "1rem" }}>
-      <div style={{ background: "var(--color-background-primary)", borderRadius: 16, width: "100%", maxWidth: 620, maxHeight: "92vh", overflowY: "auto", padding: "2rem", boxShadow: "0 8px 48px rgba(0,0,0,0.25)" }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "1.5rem" }}>
-          <div>
-            <h2 style={{ fontSize: 19, fontWeight: 700, color: "var(--color-text-primary)", margin: "0 0 4px" }}>Detalle / Editar Contraparte</h2>
-            <span style={{ fontSize: 11, padding: "2px 9px", borderRadius: 20, background: tc.bg, color: tc.text, fontWeight: 500 }}>{form.type}</span>
-          </div>
-          <button onClick={onClose} style={{ background: "none", border: "none", cursor: "pointer", fontSize: 22, color: "var(--color-text-secondary)" }}>×</button>
-        </div>
-
-        {error && <div style={{ background: "#fef2f2", border: "1px solid #fca5a5", borderRadius: 8, padding: "10px 14px", marginBottom: 16, fontSize: 13, color: "#991b1b" }}>{error}</div>}
-        {saved && <div style={{ background: "#f0fdf4", border: "1px solid #86efac", borderRadius: 8, padding: "10px 14px", marginBottom: 16, fontSize: 13, color: "#166534" }}>Cambios guardados correctamente.</div>}
-
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-          <div style={{ gridColumn: "1 / -1" }}>
-            <label style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>Razón Social / Empresa</label>
-            <input value={form.company} onChange={e => set("company", e.target.value)} placeholder="Nombre legal de la empresa" style={inputSt} />
-          </div>
-          <div style={{ gridColumn: "1 / -1" }}>
-            <label style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>Nombre Comercial *</label>
-            <input value={form.name} onChange={e => set("name", e.target.value)} placeholder="Nombre comercial o persona" style={inputSt} />
-          </div>
-          <div>
-            <label style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>Tipo</label>
-            <select value={form.type} onChange={e => set("type", e.target.value)} style={inputSt}>
-              <option value="CLIENT">Cliente</option>
-              <option value="SUPPLIER">Proveedor</option>
-              <option value="PARTNER">Socio Comercial</option>
-            </select>
-          </div>
-          <div>
-            <label style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>País</label>
-            <input value={form.country} onChange={e => set("country", e.target.value)} placeholder="País" style={inputSt} />
-          </div>
-          <div>
-            <label style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>Representante</label>
-            <input value={form.representative} onChange={e => set("representative", e.target.value)} placeholder="Nombre del contacto" style={inputSt} />
-          </div>
-          <div>
-            <label style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>Email</label>
-            <input value={form.email} onChange={e => set("email", e.target.value)} placeholder="correo@empresa.com" style={inputSt} />
-          </div>
-          <div>
-            <label style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>Teléfono</label>
-            <input value={form.phone} onChange={e => set("phone", e.target.value)} placeholder="+1 000 000 0000" style={inputSt} />
-          </div>
-          <div>
-            <label style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>NIT / Tax ID</label>
-            <input value={form.tax_id} onChange={e => set("tax_id", e.target.value)} placeholder="Identificación fiscal" style={inputSt} />
-          </div>
-          <div style={{ gridColumn: "1 / -1" }}>
-            <label style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>Notas</label>
-            <textarea value={form.notes} onChange={e => set("notes", e.target.value)} rows={3} placeholder="Notas adicionales..."
-              style={{ ...inputSt, resize: "vertical" }} />
-          </div>
-        </div>
-
-        <div style={{ display: "flex", gap: 10, marginTop: 20, alignItems: "center" }}>
-          {user?.role === "SUPER_ADMIN" && (
-            <button onClick={handleDelete}
-              style={{ display: "flex", alignItems: "center", gap: 5, padding: "9px 14px", background: "transparent", color: "#dc2626", border: "0.5px solid #fca5a5", borderRadius: 8, fontSize: 12, cursor: "pointer", fontWeight: 600 }}>
-              <i className="ti ti-trash-x" style={{ fontSize: 13 }} /> ELIMINAR CLIENTE
-            </button>
-          )}
-          <div style={{ marginLeft: "auto", display: "flex", gap: 10 }}>
-            <button onClick={onClose} style={{ padding: "9px 20px", borderRadius: 8, border: "0.5px solid var(--color-border-secondary)", background: "none", cursor: "pointer", fontSize: 13, color: "var(--color-text-primary)" }}>Cerrar</button>
-            <button onClick={handleSave} disabled={saving}
-              style={{ padding: "9px 24px", background: saving ? "#6b7280" : "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 14, fontWeight: 600, cursor: saving ? "not-allowed" : "pointer" }}>
-              {saving ? "Guardando..." : "Guardar cambios"}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 // ─── Clients View ─────────────────────────────────────────────────────────────
+// Los roles que el servidor acepta en `/client-portal/admin/name-change-requests`.
+// Está escrito acá con el nombre de la ruta para que se pueda encontrar si
+// cambia: el servidor es el que decide, y esto solo evita mostrarle un 403 a
+// quien no le corresponde.
+const REVISAN_NOMBRES = new Set(["SUPER_ADMIN", "CORPORATE_ADMIN", "DIRECTOR",
+                                 "DIRECTIVO", "COMPLIANCE"]);
+
 function ClientsView({ user, showNotif, setView }) {
   const [clients, setClients]     = useState([]);
   const [loading, setLoading]     = useState(true);
@@ -1964,10 +1928,13 @@ function ClientsView({ user, showNotif, setView }) {
   const [agents, setAgents]       = useState([]);
   const [showAgentPicker, setShowAgentPicker] = useState(false);
   const [bulkWorking, setBulkWorking] = useState(false);
+  // Confirmación en línea de Archivar/Reactivar: guarda la acción y los ids elegidos al pedirla.
+  const [pendienteLote, setPendienteLote] = useState(null);
 
   const load = () => {
     setLoading(true);
     setSelectedIds(new Set());
+    setPendienteLote(null);
     api.getClients().then(setClients).catch(e => showNotif(e.message, "error")).finally(() => setLoading(false));
   };
   useEffect(load, []);
@@ -1997,33 +1964,34 @@ function ClientsView({ user, showNotif, setView }) {
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv],{type:"text/csv"})); a.download = "clientes.csv"; a.click();
   };
 
-  // ── Bulk archive ─────────────────────────────────────────────────────────────
-  const bulkArchive = async () => {
-    if (!window.confirm(`Archivar ${selectedIds.size} cliente(s)?`)) return;
-    setBulkWorking(true);
-    const ids = [...selectedIds];
-    for (const id of ids) {
-      try { await api.updateLifecycle(id, { action: "ARCHIVE", reason: "Archivado en lote" }); }
-      catch (e) { showNotif(`Error en ${id}: ${e.message}`, "error"); }
-    }
-    showNotif(`${ids.length} cliente(s) archivado(s)`);
-    setBulkWorking(false);
-    load();
+  // ── Bulk archive / reactivate (confirmación EN LÍNEA, sin window.confirm) ──
+  const pedirLote = (accion) => {
+    if (bulkWorking || selectedIds.size === 0) return;
+    setPendienteLote({ accion, ids: [...selectedIds] });
   };
+  // Si cambia la selección mientras se pide confirmar, se cancela: no se actúa sobre otra cosa.
+  useEffect(() => {
+    if (!pendienteLote) return;
+    const mismos = pendienteLote.ids.length === selectedIds.size && pendienteLote.ids.every(id => selectedIds.has(id));
+    if (!mismos) setPendienteLote(null);
+  }, [selectedIds, pendienteLote]);
 
-  // ── Bulk reactivate ───────────────────────────────────────────────────────────
-  const bulkReactivate = async () => {
-    if (!window.confirm(`Reactivar ${selectedIds.size} cliente(s)?`)) return;
+  const ejecutarLote = async () => {
+    if (!pendienteLote || bulkWorking) return;
+    const { accion, ids } = pendienteLote;
+    setPendienteLote(null);
     setBulkWorking(true);
-    const ids = [...selectedIds];
+    const archivar = accion === "ARCHIVE";
     for (const id of ids) {
-      try { await api.updateLifecycle(id, { action: "REACTIVATE", reason: "Reactivado en lote" }); }
+      try { await api.updateLifecycle(id, { action: accion, reason: archivar ? "Archivado en lote" : "Reactivado en lote" }); }
       catch (e) { showNotif(`Error en ${id}: ${e.message}`, "error"); }
     }
-    showNotif(`${ids.length} cliente(s) reactivado(s)`);
+    showNotif(`${ids.length} cliente(s) ${archivar ? "archivado(s)" : "reactivado(s)"}`);
     setBulkWorking(false);
     load();
   };
+  const bulkArchive = () => pedirLote("ARCHIVE");
+  const bulkReactivate = () => pedirLote("REACTIVATE");
 
   // ── Bulk assign agent ─────────────────────────────────────────────────────────
   const openAgentPicker = () => {
@@ -2092,10 +2060,21 @@ function ClientsView({ user, showNotif, setView }) {
           <button onClick={() => setSelectedIds(new Set())} style={{ marginLeft: "auto", fontSize: 12, background: "none", border: "none", color: "#6b7280", cursor: "pointer" }}>Limpiar selección</button>
         </div>
       )}
+      {pendienteLote && (
+        <div data-confirmar-lote={pendienteLote.accion}>
+          <ConfirmacionEnLinea
+            titulo={`${pendienteLote.accion === "ARCHIVE" ? "¿Archivar" : "¿Reactivar"} ${pendienteLote.ids.length} cliente(s)?`}
+            mensaje={`Acción: ${pendienteLote.accion === "ARCHIVE" ? "Archivar" : "Reactivar"} · Cantidad: ${pendienteLote.ids.length}`}
+            peligro={pendienteLote.accion === "ARCHIVE"}
+            textoConfirmar={`${pendienteLote.accion === "ARCHIVE" ? "Archivar" : "Reactivar"} ${pendienteLote.ids.length}`}
+            onConfirmar={ejecutarLote}
+            onCancelar={() => setPendienteLote(null)} />
+        </div>
+      )}
 
       {/* Agent picker mini-modal */}
       {showAgentPicker && (
-        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.4)", zIndex: 9999, display: "flex", alignItems: "center", justifyContent: "center" }}>
+        <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA}>
           <div style={{ background: "var(--color-background-primary)", borderRadius: 12, padding: 24, width: 340, boxShadow: "0 20px 60px rgba(0,0,0,.3)" }}>
             <h3 style={{ margin: "0 0 16px", fontSize: 15 }}>Seleccionar agente</h3>
             {agents.filter(a => a.role !== "SUPER_ADMIN").map(a => (
@@ -2144,7 +2123,7 @@ function ClientsView({ user, showNotif, setView }) {
                     </td>
                     <td style={{ padding: "10px 12px", fontFamily: "monospace", fontSize: 11, color: "var(--color-text-secondary)", whiteSpace: "nowrap" }}
                       onClick={() => setView("client-detail:" + c.id)}>
-                      <span style={{ cursor: "pointer", color: "#2563eb" }}>{c.glv_code || `#${c.id}`}</span>
+                      <span style={{ cursor: "pointer", color: "var(--accent)" }}>{c.glv_code || `#${c.id}`}</span>
                     </td>
                     <td style={{ padding: "10px 12px", cursor: "pointer", fontWeight: 600, color: "var(--color-text-primary)", maxWidth: 200 }}
                       onClick={() => setView("client-detail:" + c.id)}>
@@ -2183,6 +2162,18 @@ function ClientsView({ user, showNotif, setView }) {
       )}
 
       {showCreate && <CreateClientModal onClose={() => setShowCreate(false)} onCreated={() => { showNotif("Contraparte registrada"); load(); }} />}
+
+      {/* GOS-185 · Las solicitudes de cambio de razón social. El cliente las
+          pide desde su portal y no había dónde responderle: se quedaban
+          pendientes para siempre. Solo la ve quien puede revisarlas —el
+          servidor responde 403 a los demás— así que el bloque se esconde por
+          rol para no mostrarle un error a quien no le corresponde. La lista de
+          roles es la del servidor, no una mía. */}
+      {REVISAN_NOMBRES.has(user?.role) && (
+        <div style={{ marginTop: 24 }}>
+          <CambiosDeNombre />
+        </div>
+      )}
     </div>
   );
 }
@@ -2191,6 +2182,39 @@ function CreateClientModal({ onClose, onCreated }) {
   const [form, setForm] = useState({ company: "", name: "", type: "CLIENT", country: "", representative: "", email: "", phone: "", tax_id: "", notes: "" });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  // GOS-63 · Defecto 51 de la auditoría: «el mismo NIT en dos clientes
+  // distintos». El comercial no encuentra al cliente buscando por NOMBRE
+  // —está escrito «S.A.S.» y él busca «SAS»— y lo crea de nuevo. Desde ahí hay
+  // dos expedientes, dos carteras y dos historiales del mismo contribuyente, y
+  // el KYC se hace sobre uno de los dos.
+  //
+  // La auditoría pidió esto literalmente: «en la pantalla, búsqueda por NIT
+  // antes de dejar crear». El servidor rechaza el duplicado de todos modos,
+  // pero rechazar al final del formulario es tarde: la persona ya escribió
+  // todo. Buscar al salir del campo del NIT le ahorra el trabajo y, sobre
+  // todo, le da lo que venía a buscar: el expediente que ya existe.
+  const [yaExiste, setYaExiste] = useState(null);
+  const [avisoNit, setAvisoNit] = useState("");
+  const [buscandoNit, setBuscandoNit] = useState(false);
+
+  const buscarPorNit = async () => {
+    const v = (form.tax_id || "").trim();
+    setYaExiste(null); setAvisoNit("");
+    if (v.length < 5) return;
+    setBuscandoNit(true);
+    try {
+      const r = await api.clientePorNit(v);
+      if (r.encontrado) setYaExiste(r.cliente);
+      // El aviso del dígito de verificación no bloquea: el sistema registra
+      // compradores del exterior, cuyo identificador no es un NIT.
+      if (r.aviso) setAvisoNit(r.aviso);
+    } catch {
+      // Si la consulta falla no se estorba el alta: el servidor rechaza el
+      // duplicado igual. Callar un error de red acá es mejor que impedir
+      // registrar a un cliente por no poder comprobar algo.
+    } finally { setBuscandoNit(false); }
+  };
 
   const set = (k, v) => setForm(p => ({ ...p, [k]: v }));
   const inputSt = { width: "100%", padding: "8px 11px", borderRadius: 7, border: "0.5px solid var(--color-border-secondary)", fontSize: 13, background: "var(--color-background-primary)", color: "var(--color-text-primary)", boxSizing: "border-box" };
@@ -2210,7 +2234,7 @@ function CreateClientModal({ onClose, onCreated }) {
   };
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 3000, padding: "1rem" }}>
+    <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA}>
       <div style={{ background: "var(--color-background-primary)", borderRadius: 16, width: "100%", maxWidth: 580, maxHeight: "90vh", overflowY: "auto", padding: "2rem", boxShadow: "0 8px 48px rgba(0,0,0,0.25)" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "1.5rem" }}>
           <h2 style={{ fontSize: 19, fontWeight: 700, color: "var(--color-text-primary)", margin: 0 }}>Nueva Contraparte</h2>
@@ -2276,28 +2300,168 @@ function CreateClientModal({ onClose, onCreated }) {
 }
 
 // ─── Audit Log ────────────────────────────────────────────────────────────────
+// GOS-158 · El buscador por acción, con el atajo de las firmas.
+//
+// El servidor acepta varias acciones separadas por coma desde GOS-158, y la
+// pantalla no tenía ni una casilla para filtrar: la capacidad quedaba sin
+// camino, que es exactamente el hueco que vengo cerrando en otros módulos.
+//
+// El atajo existe porque el caso que destapó todo esto no es adivinable: la
+// misma acción está anotada con DOS nombres históricos —`FIRMA_REGISTRADA` por
+// una ruta y `SST_SIGN` por la otra—, y nadie puede saber que hay que escribir
+// los dos. Con un solo término se ve la mitad del rastro y nada lo dice.
+//
+// No se renombran los registros viejos: reescribirlos dejaría la bitácora
+// diciendo que esas firmas no ocurrieron.
+const ATAJOS_DE_AUDITORIA = [
+  { etiqueta: "Firmas", accion: "FIRMA_REGISTRADA,SST_SIGN",
+    nota: "los dos nombres con que quedó anotado firmar" },
+  { etiqueta: "Dinero", accion: "PAGO_REGISTRADO,CJ_,ANTICIPO" },
+  { etiqueta: "Accesos", accion: "LOGIN,PERMISO,AUTORIDAD" },
+];
+
 function AuditLog() {
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [total, setTotal] = useState(0);
+  const [accion, setAccion] = useState("");
+  const [buscado, setBuscado] = useState("");
+  const [exportando, setExportando] = useState(false);
+  const [avisoExport, setAvisoExport] = useState(null);
 
-  const loadAudit = async () => {
+  const loadAudit = async (filtro = accion) => {
     setLoading(true);
     setError("");
-    const state = await loadAuditState(() => api.getAudit());
+    const state = await loadAuditState(() => api.getAudit(200, filtro));
     if (state.cause) console.error("[audit]", state.cause);
     setLogs(state.logs);
     setTotal(state.total);
     setError(state.error);
+    setBuscado(filtro);
     setLoading(false);
   };
 
-  useEffect(() => { loadAudit(); }, []);
+  const buscar = (filtro) => { setAccion(filtro); loadAudit(filtro); };
+
+  useEffect(() => { loadAudit(""); }, []);
 
   return (
     <div>
       <h1 style={{ fontSize: 22, fontWeight: 600, color: "var(--color-text-primary)", marginBottom: "1.5rem" }}>Registro de Auditoría</h1>
+
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap",
+                    marginBottom: "1rem" }}>
+        <input value={accion} onChange={e => setAccion(e.target.value)}
+               onKeyDown={e => { if (e.key === "Enter") buscar(accion); }}
+               placeholder="Acción, o varias separadas por coma"
+               aria-label="Filtrar por acción"
+               style={{ flex: "1 1 280px", minWidth: 180, padding: "8px 11px",
+                        borderRadius: 8, fontSize: 13,
+                        border: "0.5px solid var(--color-border-tertiary)",
+                        background: "var(--color-background-primary)",
+                        color: "var(--color-text-primary)" }} />
+        <button onClick={() => buscar(accion)} disabled={loading}
+                style={{ border: "none", borderRadius: 8, padding: "8px 14px",
+                         background: "#2563eb", color: "#fff", fontWeight: 600,
+                         fontSize: 13, cursor: loading ? "default" : "pointer" }}>
+          Buscar
+        </button>
+        {/* GOS-279 · EL BOTÓN QUE LE FALTABA A UN PERMISO QUE YA EXISTÍA.
+
+            `audit.EXPORTAR` concede la exportación desde que existe el catálogo
+            de funciones, y `GET /audit/export.csv` está construido desde
+            GOS-153 —con el mismo alcance y los mismos filtros que el listado,
+            con tope de 50.000 filas y un AVISO en la última fila cuando se
+            alcanza, porque una exportación truncada que no avisa es un registro
+            falseado—. No lo llamaba nada: el permiso concedía algo a lo que
+            nadie podía llegar.
+
+            Se descarga con `descargarArchivo` y no con `apiFetch`: un CSV no se
+            puede leer como JSON, y el ayudante además libera el blob —un
+            archivo de cincuenta mil filas no es pequeño—.
+
+            SE EXPORTA LO QUE SE ESTÁ VIENDO: se manda el mismo filtro de acción
+            que la pantalla tiene aplicado. Exportar algo distinto de lo que está
+            en la lista es como un informe deja de ser comprobable. */}
+        <button onClick={async () => {
+                  setExportando(true);
+                  setAvisoExport(null);
+                  try {
+                    const q = new URLSearchParams();
+                    if (buscado) q.set("action", buscado);
+                    const r = await descargarArchivo(
+                      `/audit/export.csv${q.toString() ? `?${q}` : ""}`,
+                      "auditoria.csv");
+                    setAvisoExport({ tono: "ok", texto: `Descargado ${r.nombre}.` });
+                  } catch (e) {
+                    // El motivo del servidor, tal cual: «no tiene permiso» y
+                    // «sin alcance» se arreglan de formas distintas.
+                    setAvisoExport({ tono: "danger", texto: e.message });
+                  } finally {
+                    setExportando(false);
+                  }
+                }}
+                disabled={loading || exportando}
+                style={{ border: "1px solid var(--color-border-secondary)",
+                         borderRadius: 8, padding: "8px 14px", background: "transparent",
+                         color: "var(--color-text-primary)", fontWeight: 600,
+                         fontSize: 13,
+                         cursor: (loading || exportando) ? "default" : "pointer" }}>
+          {exportando ? "Exportando…" : "Exportar CSV"}
+        </button>
+        {/* El resultado se DICE. Sin esto, un rechazo por permiso o por alcance
+            dejaría el botón como si no hubiera pasado nada, y quien exporta
+            creería tener el archivo. */}
+        {avisoExport && (
+          <span style={{ fontSize: 12.5, alignSelf: "center",
+                         color: avisoExport.tono === "ok" ? "#15803d" : "#b91c1c" }}>
+            {avisoExport.texto}
+          </span>
+        )}
+        {buscado && (
+          <button onClick={() => buscar("")} disabled={loading}
+                  style={{ border: "0.5px solid var(--color-border-tertiary)",
+                           borderRadius: 8, padding: "8px 12px", fontSize: 13,
+                           background: "transparent",
+                           color: "var(--color-text-secondary)",
+                           cursor: loading ? "default" : "pointer" }}>
+            Ver todo
+          </button>
+        )}
+        {ATAJOS_DE_AUDITORIA.map(a => (
+          <button key={a.etiqueta} onClick={() => buscar(a.accion)} disabled={loading}
+                  title={a.nota ? `${a.accion} — ${a.nota}` : a.accion}
+                  style={{ border: "0.5px solid var(--color-border-tertiary)",
+                           borderRadius: 999, padding: "6px 12px", fontSize: 12.5,
+                           background: buscado === a.accion
+                             ? "var(--color-background-secondary)" : "transparent",
+                           color: "var(--color-text-secondary)",
+                           cursor: loading ? "default" : "pointer" }}>
+            {a.etiqueta}
+          </button>
+        ))}
+      </div>
+
+      {/* Qué se está mirando, dicho. Una tabla filtrada que parece completa es
+          peor que no filtrar: quien la lee concluye que no hay más. */}
+      {buscado && !loading && !error && (
+        <p style={{ margin: "0 0 .75rem", fontSize: 12.5,
+                    color: "var(--color-text-secondary)" }}>
+          {/* Las etiquetas NO van dentro de la cadena: JSX escapa el texto, así
+              que `join("</strong>")` pintaría `</strong>` literal en pantalla.
+              Lo vi releyendo lo que acababa de escribir, no al compilar: el
+              build pasa igual, porque para JSX es texto válido. */}
+          Filtrado por{" "}
+          {buscado.split(",").map((a, i) => (
+            <Fragment key={a}>
+              {i > 0 && ", "}<strong>{a.trim()}</strong>
+            </Fragment>
+          ))}
+          . Esto <strong>no</strong> es el rastro completo.
+        </p>
+      )}
+
       {loading ? <LoadingSpinner /> : error ? (
         <div role="alert" style={{ background: "#fef2f2", border: "1px solid #fca5a5", borderRadius: 12, padding: "1rem", color: "#991b1b", maxWidth: 700 }}>
           <p style={{ margin: "0 0 .75rem" }}>{error}</p>
@@ -2323,7 +2487,7 @@ function AuditLog() {
                   <td style={{ padding: "10px 16px", color: "var(--color-text-secondary)", fontFamily: "var(--font-mono)", fontSize: 12 }}>{log.ts}</td>
                   <td style={{ padding: "10px 16px", fontWeight: 500, color: "var(--color-text-primary)" }}>{log.username}</td>
                   <td style={{ padding: "10px 16px", color: "var(--color-text-primary)" }}>{log.action}</td>
-                  <td style={{ padding: "10px 16px", fontFamily: "var(--font-mono)", fontSize: 12, color: "#2563eb" }}>{log.doc_id || "—"}</td>
+                  <td style={{ padding: "10px 16px", fontFamily: "var(--font-mono)", fontSize: 12, color: "var(--accent)" }}>{log.doc_id || "—"}</td>
                   <td style={{ padding: "10px 16px", fontFamily: "var(--font-mono)", fontSize: 12, color: "var(--color-text-secondary)" }}>{log.ip}</td>
                 </tr>
               ))}
@@ -2336,23 +2500,201 @@ function AuditLog() {
 }
 
 // ─── Users Panel ──────────────────────────────────────────────────────────────
+// ─── GOS-349 · La pantalla de usuarios, que era la ÚNICA sin un solo control ──
+//
+// Medido en navegador (GOS-347): de las 29 vistas del menú, 28 ofrecían al menos
+// un botón o un campo. Ésta no ofrecía NINGUNO: listaba y nada más.
+//
+// El dueño contestó qué debe hacer: «debe listar y también eliminar y dar de
+// alta; a esa pantalla solo tiene acceso el superadministrador con esas
+// funciones, el resto solo puede ver pero no hacer nada. O mejor, créame un
+// usuario de seguridad que tenga la facultad de agregar y eliminar usuarios,
+// para asignar a una persona que solo active y desactive sin quitarle poderes al
+// superusuario; puede ser de recursos humanos o del área de seguridad».
+//
+// QUÉ PUEDE CADA QUIEN LO DICE EL SERVIDOR, NO ESTA PANTALLA
+//
+// Los tres controles se muestran según `GET /admin/users/puedo`, que lo calcula
+// con `canByEither` —la MISMA función que guarda las rutas—. Deducirlo del rol
+// acá sería adivinar: con el eje aditivo, alguien de nivel bajo con
+// `SEGURIDAD_DE_ACCESOS` concedida sí puede dar de alta, y el navegador no lo
+// sabe. Y ofrecer un botón que el servidor va a rechazar es peor que no
+// ofrecerlo: enseña que los botones mienten.
+//
+// EL CARGO ES OBLIGATORIO, y no es un capricho de formulario
+//
+// Hoy ninguna persona tiene cargo del catálogo asignado, y por eso el costo de
+// nómina sale en CERO y el sistema lo marca como «piso, no nómina». Sin cargo,
+// una persona nueva nace con el mismo problema. Así que el alta lo exige.
 function UsersPanel() {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [puedo, setPuedo] = useState(null);
+  const [cargos, setCargos] = useState([]);
+  const [abierto, setAbierto] = useState(false);
+  const [aviso, setAviso] = useState(null);
+  const [obrando, setObrando] = useState(false);
+  const obrandoRef = useRef(false);
+  // Confirmación EN LÍNEA del borrado: id de la fila que espera confirmación.
+  const [porEliminar, setPorEliminar] = useState(null);
+  const FORM_VACIO = { username: "", name: "", email: "", role: "",
+                       position_id: "", temporary_password: "" };
+  const [f, setF] = useState(FORM_VACIO);
+
+  const lista = (x) => (Array.isArray(x) ? x : []);
+
+  const cargar = () => {
+    setLoading(true);
+    api.getUsers().then(r => setUsers(lista(r))).catch(e => setAviso({ mal: true, texto: e.message }))
+      .finally(() => setLoading(false));
+  };
 
   useEffect(() => {
-    api.getUsers().then(setUsers).catch(console.error).finally(() => setLoading(false));
+    cargar();
+    api.puedoConUsuarios().then(setPuedo).catch(() => setPuedo({}));
+    api.getPositions().then(r => setCargos(lista(r?.positions ?? r))).catch(() => setCargos([]));
+    // GOS-349 · Los roles del desplegable salen de `roles_que_puede_conceder`,
+    // que el servidor calcula con LA MISMA función que guarda la ruta. Antes se
+    // pedía la lista completa de roles y el servidor rechazaba los de arriba
+    // —«no puede conceder un rol por encima del suyo»—: un desplegable que
+    // ofrece lo que va a ser rechazado enseña que los botones mienten. Se
+    // eliminó la segunda llamada: dos fuentes para lo mismo es cómo se
+    // desincronizan.
   }, []);
+
+  const correr = async (fn, exito) => {
+    if (obrandoRef.current) return false; // sin envíos duplicados
+    obrandoRef.current = true;
+    setObrando(true); setAviso(null);
+    try {
+      await fn();
+      setAviso({ mal: false, texto: exito });
+      cargar();
+      return true;
+    } catch (e) {
+      // El servidor manda la frase en `detail`; mostrarla es lo que hace que un
+      // rechazo sea accionable. El caso que más importa: «no se puede eliminar,
+      // tiene historia — desactívela».
+      setAviso({ mal: true, texto: e.message });
+      return false;
+    } finally { obrandoRef.current = false; setObrando(false); }
+  };
+
+  // El secreto no sobrevive al formulario: al cerrar o completar el alta se limpia.
+  const cerrarAlta = () => { setF(FORM_VACIO); setAbierto(false); };
+
+  const faltan = ["username", "name", "email", "role", "position_id", "temporary_password"]
+    .filter(k => !String(f[k] || "").trim());
 
   return (
     <div>
-      <h1 style={{ fontSize: 22, fontWeight: 600, color: "var(--color-text-primary)", marginBottom: "1.5rem" }}>Gestión de Usuarios</h1>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem", gap: 12, flexWrap: "wrap" }}>
+        <h1 style={{ fontSize: 22, fontWeight: 600, color: "var(--color-text-primary)", margin: 0 }}>Gestión de Usuarios</h1>
+        {puedo?.crear && (
+          <button data-alta onClick={() => (abierto ? cerrarAlta() : setAbierto(true))}
+            style={{ background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, padding: "9px 14px", fontWeight: 600, cursor: "pointer" }}>
+            {abierto ? "Cerrar" : "Dar de alta una persona"}
+          </button>
+        )}
+      </div>
+
+      {/* GOS-368 · Por qué no hay botón de eliminar.
+          El dueño cerró el borrado: «borrar no es viable, hay que bloquearlo; y
+          desactivar es diferente: desactivar es para perder su ingreso y
+          conservar historial». El botón se apaga solo porque el servidor dice
+          `eliminar: false`, pero quien venga a quitar a alguien necesita
+          encontrar la respuesta donde la busca, no quedarse sin saber qué hacer.
+          Una pantalla que simplemente no ofrece la acción parece incompleta; una
+          que explica la diferencia enseña la regla. */}
+      {puedo?.desactivar && !puedo?.eliminar && (
+        <p data-nota-eliminar style={{ fontSize: 13, color: "var(--color-text-secondary)", marginBottom: 14 }}>
+          Las personas <strong>no se eliminan</strong>: el borrado es
+          irreversible y dejaría sin autor cada registro que creó, aprobó o
+          firmó. <strong>Desactivar</strong> le quita el ingreso de inmediato y
+          conserva el historial.
+        </p>
+      )}
+
+      {puedo && !puedo.crear && !puedo.desactivar && !puedo.eliminar && (
+        <p style={{ fontSize: 13, color: "var(--color-text-secondary)", marginBottom: 14 }}>
+          Esta pantalla es de <strong>consulta</strong> para su cargo: puede ver el
+          directorio y no modificarlo. Dar de alta, activar o desactivar requiere
+          la función <strong>Seguridad de accesos</strong> o un cargo de
+          administración.
+        </p>
+      )}
+
+      {aviso && (
+        <div style={{ padding: "10px 12px", borderRadius: 8, marginBottom: 14, fontSize: 13,
+                      border: "1px solid " + (aviso.mal ? "#fecaca" : "#bbf7d0"),
+                      background: aviso.mal ? "#fef2f2" : "#f0fdf4",
+                      color: aviso.mal ? "#991b1b" : "#166534" }}>
+          {aviso.texto}
+        </div>
+      )}
+
+      {abierto && puedo?.crear && (
+        <div style={{ background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 12, padding: "1.25rem", marginBottom: 16 }}>
+          <strong style={{ display: "block", marginBottom: 10 }}>Nueva persona</strong>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(190px,1fr))", gap: 10 }}>
+            {[["username", "Usuario"], ["name", "Nombre completo"], ["email", "Correo corporativo"],
+              ["temporary_password", "Contraseña temporal"]].map(([k, label]) => (
+              <label key={k} style={{ fontSize: 12, color: "var(--color-text-secondary)" }}>{label} *
+                <input value={f[k]} onChange={e => setF({ ...f, [k]: e.target.value })}
+                  type={k === "email" ? "email" : k === "temporary_password" ? "password" : "text"}
+                  {...(k === "temporary_password" ? { autoComplete: "new-password", "data-temporary-password": true } : {})}
+                  style={{ width: "100%", boxSizing: "border-box", marginTop: 4, padding: "9px 10px", borderRadius: 8, border: "0.5px solid var(--color-border-secondary)" }} />
+              </label>
+            ))}
+            <label style={{ fontSize: 12, color: "var(--color-text-secondary)" }}>Rol *
+              <select value={f.role} onChange={e => setF({ ...f, role: e.target.value })}
+                style={{ width: "100%", boxSizing: "border-box", marginTop: 4, padding: "9px 10px", borderRadius: 8, border: "0.5px solid var(--color-border-secondary)" }}>
+                <option value="">— elija el rol —</option>
+                {lista(puedo?.roles_que_puede_conceder).map(r => <option key={r} value={r}>{r}</option>)}
+              </select>
+            </label>
+            {puedo?.aviso_roles && (
+              <p data-aviso-roles style={{ fontSize: 12, margin: 0, color: "var(--color-text-secondary)" }}>
+                {puedo.aviso_roles}
+              </p>
+            )}
+            <label style={{ fontSize: 12, color: "var(--color-text-secondary)" }}>Cargo del catálogo *
+              <select value={f.position_id} onChange={e => setF({ ...f, position_id: e.target.value })}
+                style={{ width: "100%", boxSizing: "border-box", marginTop: 4, padding: "9px 10px", borderRadius: 8, border: "0.5px solid var(--color-border-secondary)" }}>
+                <option value="">— elija el cargo —</option>
+                {cargos.map(c => <option key={c.id} value={c.id}>{c.name || c.code}</option>)}
+              </select>
+            </label>
+          </div>
+          <p style={{ fontSize: 12, color: "var(--color-text-secondary)", margin: "10px 0 0" }}>
+            El <strong>cargo</strong> es obligatorio a propósito: sin él, el costo de
+            personal de esta persona sale en cero y la nómina no se puede defender.
+          </p>
+          <div style={{ marginTop: 12 }}>
+            <button data-crear disabled={obrando || faltan.length > 0}
+              onClick={async () => {
+                const datos = { ...f, position_id: Number(f.position_id) };
+                const ok = await correr(() => api.crearUsuario(datos), `${datos.username} quedó dado de alta.`);
+                if (ok) cerrarAlta();
+              }}
+              style={{ background: faltan.length ? "#94a3b8" : "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, padding: "9px 14px", fontWeight: 600, cursor: faltan.length ? "not-allowed" : "pointer" }}>
+              Crear
+            </button>
+            {faltan.length > 0 && (
+              <span style={{ marginLeft: 10, fontSize: 12, color: "var(--color-text-secondary)" }}>
+                Faltan: {faltan.join(", ")}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
       {loading ? <LoadingSpinner /> : (
         <div style={{ background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 12, overflow: "hidden" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}>
             <thead>
               <tr style={{ background: "var(--color-background-secondary)" }}>
-                {["Usuario", "Nombre", "Rol", "Email", "Estado"].map(h => (
+                {["Usuario", "Nombre", "Rol", "Email", "Estado", ""].map(h => (
                   <th key={h} style={{ padding: "12px 16px", textAlign: "left", fontSize: 12, fontWeight: 600, color: "var(--color-text-secondary)" }}>{h}</th>
                 ))}
               </tr>
@@ -2369,10 +2711,57 @@ function UsersPanel() {
                   <td style={{ padding: "12px 16px" }}>
                     <span style={{ fontSize: 12, padding: "3px 10px", borderRadius: 20, background: u.active ? "#dcfce7" : "#fee2e2", color: u.active ? "#166534" : "#991b1b" }}>{u.active ? "Activo" : "Inactivo"}</span>
                   </td>
+                  <td style={{ padding: "12px 16px", whiteSpace: "nowrap" }}>
+                    {puedo?.desactivar && (
+                      <button data-activar disabled={obrando}
+                        onClick={() => correr(() => api.activarUsuario(u.id, !u.active),
+                          u.active ? `${u.username} quedó desactivado: ya no puede entrar.`
+                                   : `${u.username} quedó activo.`)}
+                        style={{ background: "transparent", border: "1px solid var(--color-border-secondary)", borderRadius: 6, padding: "5px 9px", cursor: "pointer", fontSize: 12 }}>
+                        {u.active ? "Desactivar" : "Activar"}
+                      </button>
+                    )}
+                    {puedo?.eliminar && porEliminar !== u.id && (
+                      <button data-eliminar disabled={obrando}
+                        onClick={() => setPorEliminar(u.id)}
+                        style={{ background: "transparent", border: "1px solid #fecaca", color: "#991b1b", borderRadius: 6, padding: "5px 9px", cursor: "pointer", fontSize: 12, marginLeft: 6 }}>
+                        Eliminar
+                      </button>
+                    )}
+                    {puedo?.eliminar && porEliminar === u.id && (
+                      // Confirmación en línea (sin window.confirm ni capa): el
+                      // servidor sigue rechazando a quien tiene historia y esa
+                      // frase se muestra en el aviso de arriba.
+                      <div data-confirmar-eliminar role="group" aria-label={`Confirmar eliminación de ${u.username}`}
+                        style={{ display: "block", marginTop: 6, padding: "8px 10px", border: "1px solid #fecaca", background: "#fef2f2", borderRadius: 8, whiteSpace: "normal", fontSize: 12, color: "#991b1b" }}>
+                        <div><strong>¿Eliminar a {u.username}?</strong> Esto borra la fila para siempre.
+                          Si esta persona creó, aprobó o firmó algo, el sistema lo va a rechazar y habrá que desactivarla en su lugar.</div>
+                        <div style={{ marginTop: 6, display: "flex", gap: 6 }}>
+                          <button data-cancelar-eliminar disabled={obrando} onClick={() => setPorEliminar(null)}
+                            style={{ background: "transparent", border: "1px solid var(--color-border-secondary)", borderRadius: 6, padding: "5px 9px", cursor: "pointer", fontSize: 12 }}>
+                            Cancelar
+                          </button>
+                          <button data-confirmar disabled={obrando}
+                            onClick={async () => {
+                              await correr(() => api.eliminarUsuario(u.id), `${u.username} fue eliminado.`);
+                              setPorEliminar(null);
+                            }}
+                            style={{ background: "#991b1b", color: "#fff", border: "none", borderRadius: 6, padding: "5px 9px", cursor: "pointer", fontSize: 12 }}>
+                            Confirmar
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
+          {users.length === 0 && (
+            <p style={{ padding: "14px 16px", fontSize: 13, color: "var(--color-text-secondary)", margin: 0 }}>
+              No hay personas en el directorio de su empresa.
+            </p>
+          )}
         </div>
       )}
     </div>
@@ -2385,14 +2774,29 @@ function ImageAdmin({ showNotif }) {
   const [loading, setLoading] = useState(true);
   const [edits, setEdits] = useState({});
   const [saving, setSaving] = useState({});
+  const [aviso, setAviso] = useState(null);
 
+  // GOS-141 · La respuesta pasó de ser un arreglo a `{ ok, images, alcance,
+  // aviso }` cuando la galería se acotó a quien carga y al superusuario.
+  //
+  // Esta pantalla hacía `rows.forEach(...)` sobre la respuesta: con la forma
+  // nueva eso habría reventado en `forEach is not a function` y la galería
+  // quedaba en blanco. Lo cambié EN EL MISMO COMMIT que la ruta, porque el
+  // defecto que más veces ha aparecido en este proyecto es exactamente este
+  // —una pantalla que lee lo que la API ya no devuelve— y romperlo yo mismo
+  // mientras lo persigo habría sido difícil de explicar.
+  //
+  // Se admiten las DOS formas a propósito: durante un despliegue la pantalla
+  // nueva puede hablarle un rato a la versión anterior del servidor.
   useEffect(() => {
     api.getImages()
-      .then(rows => {
+      .then(r => {
+        const rows = Array.isArray(r) ? r : (r?.images ?? []);
         const map = {};
-        rows.forEach(r => { map[r.key] = r.file_id; });
+        rows.forEach(x => { map[x.key] = x.file_id; });
         setImages(map);
         setEdits(map);
+        setAviso(Array.isArray(r) ? null : (r?.aviso ?? null));
       })
       .catch(console.error)
       .finally(() => setLoading(false));
@@ -2414,6 +2818,16 @@ function ImageAdmin({ showNotif }) {
   return (
     <div>
       <h1 style={{ fontSize: 22, fontWeight: 600, color: "var(--color-text-primary)", marginBottom: "0.5rem" }}>Administración de Imágenes — Google Drive</h1>
+      {/* GOS-141 · El motivo de una galería vacía, dicho. Sin esto, «no cargué
+          ninguna imagen» y «la galería está rota» se ven exactamente igual, y
+          es el defecto que este proyecto ya pagó diez veces con las pantallas
+          sin endpoint. */}
+      {aviso && (
+        <div style={{ background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 10,
+                      padding: "12px 16px", marginBottom: "1rem", fontSize: 13, color: "#92400e" }}>
+          {aviso}
+        </div>
+      )}
       <div style={{ background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: 10, padding: "12px 16px", marginBottom: "1.5rem", fontSize: 13, color: "#1e40af" }}>
         <p style={{ margin: "0 0 6px", fontWeight: 600 }}>Instrucciones para subir imágenes:</p>
         <ol style={{ margin: 0, paddingLeft: 20 }}>
@@ -2421,6 +2835,29 @@ function ImageAdmin({ showNotif }) {
           <li>Copie el ID del archivo desde la URL: drive.google.com/file/d/<strong>[ESTE_ID]</strong>/view</li>
           <li>Pegue el ID en el campo correspondiente y haga clic en "Guardar".</li>
         </ol>
+      </div>
+      {/* ─── GOS-304 · DÓNDE SE USAN ESTAS IMÁGENES, Y DÓNDE NO ───────────────
+          Medido: el componente que mostraría estas imágenes —`DriveImage`—
+          está exportado y NADIE lo monta, y los documentos comerciales toman
+          sus imágenes del Media Center, no de acá. O sea que alguien puede
+          pegar los catorce identificadores creyendo que configuró las imágenes
+          de los documentos, y no aparecerían en ninguno.
+
+          No se borra la pantalla: puede ser un camino a medio cablear, y eso lo
+          decide el dueño (P48). Lo que sí se hace es que nadie configure catorce
+          imágenes creyendo algo que no pasa. */}
+      <div style={{ background: "#fffbeb", border: "1px solid #fcd34d", borderRadius: 10,
+                    padding: "12px 16px", marginBottom: "1.5rem", fontSize: 13, color: "#92400e" }}>
+        <p style={{ margin: "0 0 6px", fontWeight: 600 }}>
+          Estas imágenes NO salen hoy en los documentos.
+        </p>
+        <p style={{ margin: 0 }}>
+          Los documentos comerciales —SCO, FCO, SPA— toman sus imágenes del{" "}
+          <strong>Media Center</strong>, que es otro camino. Esta biblioteca de
+          Google Drive se guarda bien y <strong>ninguna pantalla la muestra
+          todavía</strong>. Si lo que quiere es que una imagen aparezca en un
+          documento, cárguela en el Media Center.
+        </p>
       </div>
       {loading ? <LoadingSpinner /> : (
         <div style={{ background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 12, overflow: "hidden" }}>
@@ -2533,7 +2970,7 @@ function DocPreviewModal({ doc, onClose }) {
   };
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000, padding: "1rem" }} onClick={onClose}>
+    <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA} onClick={onClose}>
       <div onClick={e => e.stopPropagation()}
         style={{ background: "var(--color-background-primary)", borderRadius: 16, width: "100%", maxWidth: 680, maxHeight: "90vh", overflowY: "auto", padding: "2rem" }}>
         <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", marginBottom: "1.5rem" }}>
@@ -2552,7 +2989,7 @@ function DocPreviewModal({ doc, onClose }) {
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <div>
               <p style={{ fontSize: 11, color: "#6b7280", margin: "0 0 2px", fontWeight: 600, letterSpacing: 1 }}>VENDEDOR</p>
-              <p style={{ fontSize: 14, fontWeight: 700, color: "#1B2A4A", margin: "0 0 2px" }}>{doc.exporter || "GLV Global Food Services LLC"}</p>
+              <p style={{ fontSize: 14, fontWeight: 700, color: "var(--accent)", margin: "0 0 2px" }}>{doc.exporter || "GLV Global Food Services LLC"}</p>
               <p style={{ fontSize: 12, color: "#6b7280", margin: 0 }}>19790 W Dixie Hwy, Unit 1115, Miami, FL 33180 | {doc.domain || "glvglobalfoodservices.com"}</p>
               {isChina && <p style={{ fontSize: 12, fontWeight: 700, color: "#d97706", margin: "4px 0 0" }}>GACC No. YA11000PDY110K805</p>}
             </div>
@@ -2593,7 +3030,7 @@ function DocPreviewModal({ doc, onClose }) {
           <div style={{ border: "0.5px solid var(--color-border-tertiary)", borderRadius: 8, padding: "12px 14px", marginBottom: 16 }}>
             <p style={{ fontSize: 11, color: "#6b7280", margin: "0 0 6px", fontWeight: 600 }}>FIRMA DEL AGENTE</p>
             <img src={agentProfile.signature_b64} alt="Firma" style={{ maxHeight: 50, maxWidth: 160, objectFit: "contain" }} />
-            <p style={{ fontSize: 12, fontWeight: 600, color: "#1B2A4A", margin: "4px 0 0" }}>{agentProfile.name}</p>
+            <p style={{ fontSize: 12, fontWeight: 600, color: "var(--accent)", margin: "4px 0 0" }}>{agentProfile.name}</p>
             {agentProfile.cargo && <p style={{ fontSize: 11, color: "#374151", margin: 0 }}>{agentProfile.cargo} — GLV Global Food Services LLC</p>}
           </div>
         )}

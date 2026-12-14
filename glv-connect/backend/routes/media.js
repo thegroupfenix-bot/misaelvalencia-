@@ -16,7 +16,7 @@ function getSharp() {
 }
 
 const { ROLE_LEVEL, requirePermission } = require("../middleware/rbac");
-const { topeLimite, corrimiento } = require("./_helpers");
+const { topeLimite, corrimiento, bitacora, guard } = require("./_helpers");
 
 const router = express.Router();
 router.use(authenticate);
@@ -30,26 +30,78 @@ function requireAdmin(req, res, next) {
 }
 
 // Media access: MEDIA_MANAGER or level >= 40 (AGENTE+)
+// ─── GOS-53 · La función MEDIA_GESTION por fin abre algo ────────────────────
+//
+// EL DEFECTO
+//
+// `MEDIA_GESTION` —«Gestión de contenido: administrar activos digitales»—
+// concede los cinco verbos de `media-center`, y NINGUNA ruta exigía ninguno:
+// estas dos guardas miran el rol y el nivel. El super usuario la concedía, la
+// pantalla decía «concedida», y no abría nada. Comprobado por el auditor:
+//
+//   userCan(media-center, VER)   = true
+//   GET /media/  ->  HTTP 403 {"error":"Acceso al Media Center denegado"}
+//
+// El servicio concedía y la petición negaba.
+//
+// POR QUÉ NO SE PUEDE TRADUCIR A UN NIVEL, QUE ES LA TRAMPA DE ESTE CASO
+//
+// `MEDIA_MANAGER` es nivel 35, o sea POR DEBAJO del 40 que la propia guarda
+// admite. La regla de verdad es «el rol MEDIA_MANAGER, O nivel 40 o más», y son
+// dos condiciones que ningún nivel solo expresa:
+//
+//   con nivel 40  -> MEDIA_MANAGER (35) PIERDE el Media Center, que es
+//                    literalmente el rol que existe para administrarlo
+//   con nivel 35  -> entran todos los roles de 35 a 40 que hoy no entran
+//
+// Las dos son daños. `canByEither` acepta una lista de roles o un nivel, pero no
+// las dos a la vez, así que la unión se compone acá: pasa quien tenga la función
+// O quien pasaba antes, con la regla heredada intacta.
+//
+// Se conserva el mensaje de error de cada guarda tal como estaba: hay clientes
+// y pruebas que lo leen.
+const { canByEither } = require("../services/permissionAccess");
+
+// El rol va primero y aparte; el resto lo resuelve `canByEither` con el NIVEL
+// REAL de cada guarda. Así la medición del eje —`permission_axis_usage`, que el
+// esquema llama «el insumo para decidir qué se rompe al cerrar la puerta del
+// nivel»— registra la regla verdadera y no un número inventado. Mi primera
+// versión pasaba un nivel 999 para neutralizar la rama heredada: funcionaba y
+// dejaba la medición diciendo «nivel>=999», que no es la regla de nadie.
 function requireMediaAccess(req, res, next) {
-  const role = req.user?.role;
-  if (role === "MEDIA_MANAGER") return next();
-  if ((ROLE_LEVEL[role] || 0) >= 40) return next();
+  if (!req.user) return res.status(401).json({ error: "No autenticado" });
+  // MEDIA_MANAGER es nivel 35, por debajo del 40: no lo cubre ningún nivel.
+  if (req.user.role === "MEDIA_MANAGER") return next();
+  if (canByEither(req.user, "media-center", "VER", 40).ok) return next();
   return res.status(403).json({ error: "Acceso al Media Center denegado" });
 }
 
 // Media write: MEDIA_MANAGER or level >= 65 (COMPLIANCE+) or SUPER_ADMIN
+//
+// UN SOLO VERBO PARA TODA ESCRITURA, Y HAY QUE DECIRLO
+//
+// Esta guarda cubre altas, ediciones, anulaciones y exportaciones con un solo
+// `EDITAR`. Es el olor que GOS-48 cerró en quince verbos: un verbo que gobierna
+// escrituras de distinto peso. Acá no lo separo porque `requireMediaWrite` está
+// montada en muchos endpoints y partirla es una migración aparte, no un efecto
+// colateral de arreglar la función. Queda anotado como trabajo pendiente.
 function requireMediaWrite(req, res, next) {
-  const role = req.user?.role;
-  if (role === "SUPER_ADMIN" || role === "MEDIA_MANAGER") return next();
-  if ((ROLE_LEVEL[role] || 0) >= 65) return next();
+  if (!req.user) return res.status(401).json({ error: "No autenticado" });
+  if (req.user.role === "SUPER_ADMIN" || req.user.role === "MEDIA_MANAGER") return next();
+  if (canByEither(req.user, "media-center", "EDITAR", 65).ok) return next();
   return res.status(403).json({ error: "Se requiere permiso de Media Manager o Compliance+" });
 }
 
 // Audit helper
 function mediaAudit(req, action, entityId) {
   try {
-    db.prepare("INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?,?,?,?,?)")
-      .run(req.user?.username, action, String(entityId ?? ""), null, req.ip);
+    bitacora(req, {
+      action: action,
+      username: req.user?.username,
+      docId: String(entityId ?? ""),
+      clientId: null,
+      ip: req.ip
+    });
   } catch { /* audit never breaks the main operation */ }
 }
 
@@ -70,11 +122,37 @@ function validateUploadSecurity(buffer, mimetype, originalname) {
   const ext = path.extname(originalname).toLowerCase();
 
   if (mimetype === "image/svg+xml" || ext === ".svg") {
-    // Scan first 4096 bytes for dangerous SVG patterns
-    const sample = buffer.slice(0, 4096).toString("utf8");
-    if (/<script/i.test(sample))     return { ok: false, reason: "SVG contains <script> tag" };
-    if (/javascript:/i.test(sample)) return { ok: false, reason: "SVG contains javascript: URI" };
-    if (/on\w+\s*=/i.test(sample))   return { ok: false, reason: "SVG contains inline event handler" };
+    // GOS-46 · Se escanea el ARCHIVO COMPLETO, no los primeros 4096 bytes.
+    //
+    // Miraba `buffer.slice(0, 4096)`. Comprobado contra el código tal como
+    // estaba: un comentario de relleno de 4200 caracteres y el guion detrás
+    // devolvía `{ok: true}`. Lo mismo con un `onload=`.
+    //
+    // ESTO ES EL CONTROL SECUNDARIO Y HAY QUE SABERLO
+    //
+    // Una lista negra sobre SVG no se puede ganar: entidades XML, CDATA,
+    // `<use href="data:...">`, `<foreignObject>`, atributos con saltos de
+    // línea en medio. Escanear todo el archivo cierra lo que se conoce, no la
+    // clase. La clase la cierra `aplicarCabecerasDeArchivo`, que le quita al
+    // archivo la capacidad de ejecutarse pase lo que pase con su contenido.
+    //
+    // Se mantiene igual porque rechazar en la puerta es mejor que servir algo
+    // neutralizado: lo segundo depende de que el navegador respete la CSP, y
+    // además un SVG con un guion adentro es casi siempre un ataque y vale
+    // avisarlo a quien lo subió.
+    const texto = buffer.toString("utf8");
+    if (/<script/i.test(texto))         return { ok: false, reason: "SVG contains <script> tag" };
+    if (/javascript:/i.test(texto))     return { ok: false, reason: "SVG contains javascript: URI" };
+    // `[\s/]` y no solo `\s`: los navegadores aceptan `<svg/onload=x>` con la
+    // barra como separador de atributo, así que exigir espacio dejaría pasar
+    // justo la variante que se usa para evadir filtros.
+    if (/[\s/]on\w+\s*=/i.test(texto))  return { ok: false, reason: "SVG contains inline event handler" };
+    // `<foreignObject>` mete HTML dentro del SVG, que es el camino corto para
+    // todo lo anterior sin usar ninguna de las tres palabras de arriba.
+    if (/<foreignObject/i.test(texto))  return { ok: false, reason: "SVG contains <foreignObject>" };
+    // Una entidad o una referencia externa: la puerta de XXE y de traer el
+    // guion de otro archivo.
+    if (/<!ENTITY|<!DOCTYPE[^>]*\[/i.test(texto)) return { ok: false, reason: "SVG declares XML entities" };
     return { ok: true, reason: null };
   }
 
@@ -98,8 +176,98 @@ function validateUploadSecurity(buffer, mimetype, originalname) {
   return { ok: true, reason: null };
 }
 
-// Blocked extensions (server-side executables and scripts)
-const BLOCKED_EXTENSIONS = new Set([".exe",".dll",".bat",".cmd",".scr",".vbs",".js",".msi",".com",".pif",".jar",".sh",".ps1"]);
+// ─── GOS-46 · Servir un archivo subido sin que pueda ejecutarse ─────────────
+//
+// Esto es el control PRINCIPAL del hallazgo bloqueante, y el escaneo del
+// contenido es el secundario. El orden importa y vale explicarlo:
+//
+// El escaneo buscaba `<script`, `javascript:` y `on\w+=` en los primeros 4096
+// bytes de un SVG. Dos problemas:
+//
+//   1. 4096 bytes. Un comentario de relleno y el guion detrás pasaba.
+//      Comprobado: `<svg><!-- 4200 caracteres --><script>...</script></svg>`
+//      devolvía `{ok: true}`.
+//   2. Aunque se escanee el archivo completo, una lista negra sobre SVG es una
+//      carrera que se pierde: entidades XML, CDATA, `<use href="data:...">`,
+//      `<foreignObject>`, atributos con espacios o saltos de línea en medio.
+//      Alargar la lista no cierra la clase.
+//
+// Lo que SÍ cierra la clase es quitarle al archivo la capacidad de ejecutarse,
+// pase lo que pase con su contenido:
+//
+//   nosniff      el navegador no adivina el tipo. Sin esto, un archivo servido
+//                como binario pero que PARECE HTML se interpreta como HTML.
+//   CSP sandbox  un documento servido con `default-src 'none'; sandbox` no
+//                ejecuta guion, no carga nada y no tiene origen propio. Un SVG
+//                así se sigue viendo como imagen y no corre código.
+//   frame-ancestors  nadie lo mete en un marco para engañar a un usuario.
+//   Disposition  lo que no es imagen ni PDF se descarga en vez de mostrarse.
+//
+// Con esas cuatro, un SVG o un HTML malicioso que se cuele por el filtro de
+// subida sigue siendo inofensivo. Es defensa en profundidad de verdad: no dos
+// listas negras, sino un control que no depende de adivinar el ataque.
+
+// Tipos que el navegador puede MOSTRAR sin peligro cuando además va con
+// nosniff y la CSP de sandbox. El SVG entra porque la CSP lo neutraliza; sin
+// la CSP no debería estar acá.
+const TIPOS_MOSTRABLES = new Set([
+  "image/jpeg", "image/png", "image/webp", "image/gif", "image/svg+xml",
+  "application/pdf",
+  "video/mp4", "video/quicktime",
+]);
+
+function aplicarCabecerasDeArchivo(res, tipoDeclarado, nombre = null) {
+  const limpio = String(tipoDeclarado || "").split(";")[0].trim().toLowerCase();
+  const mostrable = TIPOS_MOSTRABLES.has(limpio);
+
+  res.setHeader("Content-Type", mostrable ? limpio : "application/octet-stream");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Content-Security-Policy",
+    "default-src 'none'; style-src 'unsafe-inline'; img-src data:; " +
+    "sandbox; frame-ancestors 'none'");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "no-referrer");
+
+  // El nombre va entre comillas y sin saltos de línea: un nombre de archivo con
+  // CR o LF adentro partiría la cabecera en dos e inyectaría las que quisiera.
+  const seguro = nombre
+    ? String(nombre).replace(/[\r\n"\\]/g, "_").slice(0, 120)
+    : null;
+  const disp = mostrable ? "inline" : "attachment";
+  res.setHeader("Content-Disposition",
+    seguro ? `${disp}; filename="${seguro}"` : disp);
+}
+
+// GOS-46 · Lo que el negocio sube de verdad, y nada más.
+//
+// Salió de las categorías que el propio Media Center declara más abajo —fotos
+// de producto, certificados halal y sanitarios, documentos de operación,
+// logos y plantillas de marca, video de cargue— y de los tipos que el filtro
+// viejo ya aceptaba a propósito (.psd, .ai para diseño; .zip para entregas).
+//
+// Si falta uno, se agrega acá con su motivo. Es una línea de trabajo; un
+// archivo ejecutándose en el origen de la aplicación es robo de sesión.
+const EXTENSIONES_PERMITIDAS = new Set([
+  // Imagen
+  ".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg",
+  // Documento
+  ".pdf",
+  // Video de operación (cargue, inspección)
+  ".mp4", ".mov",
+  // Diseño y entregas
+  ".psd", ".ai", ".zip",
+]);
+
+// Se conserva la lista negra ADEMÁS de la blanca, y no es redundancia inútil:
+// si algún día alguien amplía la blanca sin pensarlo, estas siguen cerradas.
+// Cuesta una línea y cubre el error humano más probable.
+const BLOCKED_EXTENSIONS = new Set([
+  ".exe",".dll",".bat",".cmd",".scr",".vbs",".js",".mjs",".msi",".com",".pif",
+  ".jar",".sh",".ps1",
+  // Las que faltaban y por las que entraba el ataque:
+  ".html",".htm",".xhtml",".xht",".shtml",".svgz",".xml",".xsl",".xslt",
+  ".phtml",".php",".asp",".aspx",".jsp",".cgi",
+]);
 
 // Allowed mime types — GOS-07A: images, docs, video, design, archives
 const ALLOWED_MIMES = new Set([
@@ -116,12 +284,50 @@ const ALLOWED_MIMES = new Set([
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 50 * 1024 * 1024 },
+  // GOS-46 · El filtro pasa de lista negra a lista BLANCA de extensiones.
+  //
+  // EL DEFECTO
+  //
+  // Eran dos listas independientes: una negra de extensiones y una blanca de
+  // tipos MIME. Y la blanca contenía `application/octet-stream`, que es «un
+  // binario cualquiera»: un comodín. Como la lista negra no tenía `.html`, el
+  // resultado era que esto pasaba el filtro completo:
+  //
+  //   pagina.html   declarado application/octet-stream   -> PASA
+  //   x.xhtml       declarado application/octet-stream   -> PASA
+  //   logo.svgz     declarado application/octet-stream   -> PASA
+  //   x.mjs         declarado application/octet-stream   -> PASA
+  //
+  // Comprobado contra el código tal como estaba. Con el proxy reflejando el
+  // Content-Type del almacenamiento, un `.html` subido así se servía como HTML
+  // desde el origen de la aplicación. No hacía falta ningún truco con SVG.
+  //
+  // POR QUÉ LISTA BLANCA Y NO UNA LISTA NEGRA MÁS LARGA
+  //
+  // Agregar `.html`, `.htm`, `.xhtml`, `.svgz`, `.mjs` cerraría estos cinco y
+  // dejaría abiertos los que no se me ocurran hoy. Una lista negra tiene que
+  // acertar en todo; una blanca solo tiene que nombrar lo que el negocio sube.
+  // El que falta se nota al primer intento y se agrega; el que sobra en una
+  // lista negra no se nota nunca.
+  //
+  // El tipo MIME lo declara el navegador y no se puede creer, así que se exige
+  // que la EXTENSIÓN esté permitida. El contenido real lo comprueba
+  // `validateUploadSecurity` con los bytes, y las cabeceras de
+  // `aplicarCabecerasDeArchivo` lo neutralizan al servirlo.
   fileFilter(_req, file, cb) {
     const ext = path.extname(file.originalname).toLowerCase();
-    if (BLOCKED_EXTENSIONS.has(ext)) return cb(new Error(`Extensión bloqueada: ${ext}`), false);
-    if (ALLOWED_MIMES.has(file.mimetype)) return cb(null, true);
-    if ([".psd",".ai",".zip",".mp4",".mov"].includes(ext)) return cb(null, true);
-    cb(new Error(`Tipo de archivo no permitido: ${file.mimetype}`), false);
+    if (!ext) {
+      return cb(new Error("El archivo tiene que traer extensión"), false);
+    }
+    if (BLOCKED_EXTENSIONS.has(ext)) {
+      return cb(new Error(`Extensión bloqueada: ${ext}`), false);
+    }
+    if (!EXTENSIONES_PERMITIDAS.has(ext)) {
+      return cb(new Error(
+        `Extensión no permitida: ${ext}. Permitidas: ` +
+        [...EXTENSIONES_PERMITIDAS].join(" ")), false);
+    }
+    cb(null, true);
   },
 });
 
@@ -171,11 +377,68 @@ function serializeAsset(r) {
   };
 }
 
+// ─── GOS-297 · LA GALERÍA SE ACOTA A QUIEN LA CARGÓ ─────────────────────────
+//
+// LO QUE SE MIDIÓ
+//
+// `media_assets` tiene `uploaded_by` y `visibility` desde el principio, y
+// **ninguna consulta de este archivo las usaba para filtrar nada**: cualquiera
+// con acceso al Media Center veía todo lo que cargó cualquiera. Son dos
+// columnas del patrón de GOS-92 —puestas y sin leer— y son justamente las que
+// la respuesta 9 del dueño necesita.
+//
+// LA RESPUESTA 9, ENTERA
+//
+//   «Esta galería solo ALGUNOS PERFILES deben tener acceso. El resto solo
+//    recibir las imágenes en los documentos que emiten, pero la galería solo
+//    quien la carga y el super usuario. Determina lo mejor.»
+//
+// Son dos mitades y hay que cumplir las dos. La primera ya estaba: el acceso al
+// módulo exige el rol de medios o la función, no cualquier autenticado. La
+// segunda no: faltaba acotar POR AUTOR.
+//
+// CÓMO SE COMPONEN SIN ROMPER UN TRABAJO REAL
+//
+// Medido antes de tocar: `PerfilDeImagenes` arma el perfil de imágenes de un
+// producto ELIGIENDO del catálogo. Acotar por autor a secas dejaría a esa
+// pantalla sin candidatas —y el perfil de imágenes es justamente lo que pone
+// las imágenes DENTRO de los documentos, que es la otra mitad de la respuesta—.
+//
+// Así que el autor acota a quien entra por el NIVEL genérico, y el perfil de
+// medios —el «algunos perfiles» de la respuesta— sigue viendo la biblioteca
+// entera. Es la lectura que cumple las dos mitades; queda preguntado en P45
+// para que el dueño la confirme o la corrija, no asumida en silencio.
+//
+// EL AUTOR SE COMPARA POR NOMBRE DE USUARIO, Y ME COSTÓ UN DEFECTO PROPIO
+//
+// `uploaded_by` es TEXT NOT NULL y guarda `req.user.username` —lo escribe así
+// la carga, en cuatro sitios—. Mi primera versión de este filtro comparaba
+// contra `req.user.id`, y eso en producción **no casa con nada**: la galería
+// habría salido VACÍA para todo el que no sea perfil de medios, que es el
+// defecto de pantalla en blanco en su peor forma, porque parece una regla
+// aplicada.
+//
+// Mi propia prueba pasó porque sembré el id en esa columna: la siembra y la
+// aserción compartieron el mismo malentendido. Lo cazó la restricción NOT NULL
+// al obligarme a mirar el tipo de la columna.
+//
+// Y por eso NO hay filas sin autor: la columna no admite nulo. La nota de
+// GOS-141 sobre imágenes huérfanas es de la OTRA biblioteca, donde la columna
+// se agregó después.
+function veTodaLaBiblioteca(user) {
+  return user?.role === "SUPER_ADMIN" || user?.role === "MEDIA_MANAGER";
+}
+
 // GET /media — list assets (includes deleted when ?include_deleted=1, MEDIA_MANAGER+ only)
 router.get("/", requireMediaAccess, (req, res) => {
   const { category, country, product, search, archived = 0, limit = 100, offset = 0 } = req.query;
-  let base = "SELECT * FROM media_assets WHERE status != 'deleted' AND archived = ?";
-  const filterParams = [+archived];
+  const todas = veTodaLaBiblioteca(req.user);
+  // El filtro de autor va EN la consulta y falla cerrado por los PARÁMETROS, no
+  // cambiando el texto: la detectora de fugas lee el texto de la sentencia.
+  let base = "SELECT * FROM media_assets WHERE status != 'deleted' AND archived = ?"
+    + " AND (? = 1 OR uploaded_by IS ?)";
+  const filterParams = [+archived, todas ? 1 : 0,
+    todas ? null : (req.user?.username ?? null)];
   if (category)  { base += " AND category LIKE ?"; filterParams.push(`${category}%`); }
   if (country)   { base += " AND country_origin = ?"; filterParams.push(country); }
   if (product)   { base += " AND product_relation = ?"; filterParams.push(product); }
@@ -187,7 +450,14 @@ router.get("/", requireMediaAccess, (req, res) => {
     .all(...filterParams, topeLimite(limit, { porDefecto: 100 }), corrimiento(offset))
     .map(serializeAsset);
   const total = db.prepare(base.replace("SELECT *", "SELECT COUNT(*) AS c")).get(...filterParams).c;
-  res.json({ assets: rows, total });
+  // La respuesta DICE su alcance y por qué puede salir vacía. Una galería en
+  // blanco sin explicación es indistinguible de una galería rota, y es el
+  // defecto que este proyecto ya pagó diez veces.
+  res.json({ assets: rows, total, alcance: todas ? "TODAS" : "PROPIAS",
+    ...(rows.length || todas ? {} : { aviso:
+      "La galería muestra solo las imágenes que usted cargó. Las que cargó otra " +
+      "persona no se listan acá, y las imágenes de los documentos que usted " +
+      "emite no dependen de esta pantalla." }) });
 });
 
 // GET /media/categories — folder structure
@@ -378,7 +648,8 @@ router.get("/r2-traverse-test", requireAdmin, async (_req, res) => {
 // NOTE: both /bind and /bind-preview are static-path routes and MUST appear
 // before the /:id wildcard route below.
 
-const { bindMedia, validateProductAssetMatch } = require("../services/mediaBinding");
+const { bindMedia, validateProductAssetMatch,
+        validarPerfilDeProducto } = require("../services/mediaBinding");
 
 // POST /media/bind — smart media binding for SCO/FCO document generation
 // Body: { category, productCode, origin, tags[], limit }  (all optional; limit defaults to 6)
@@ -506,14 +777,19 @@ router.post("/product-profiles/:productCode", requireMediaWrite, (req, res) => {
     const product = db.prepare("SELECT * FROM product_master WHERE product_code = ?").get(productCode);
     if (!product) return res.status(404).json({ error: "Producto no encontrado en Product Master" });
 
-    if (mainAssetId) {
-      const asset = db.prepare("SELECT * FROM media_assets WHERE id = ? AND status = 'active' AND archived = 0").get(mainAssetId);
-      if (!asset) return res.status(400).json({ error: "mainAssetId no es un activo válido/activo" });
-      const validation = validateProductAssetMatch(asset, productCode);
-      if (!validation.ok) {
-        console.warn(`[media-bind] rejected product-profile assignment for ${productCode}: ${validation.reason}`);
-        return res.status(409).json({ error: `Imagen incompatible con el producto: ${validation.reason}` });
+    // GOS-184 · Se comprueban las TRES, no solo la principal. Antes la galería
+    // admitía la foto de un producto hermano y el número de un activo borrado
+    // —que en pantalla es una imagen rota— mientras la principal quedaba
+    // vigilada.
+    const v = validarPerfilDeProducto(db, productCode,
+      { mainAssetId, secondaryAssetIds, brandingAssetId });
+    if (!v.ok) {
+      for (const p of v.problemas) {
+        console.warn(`[media-bind] rejected ${productCode} ${p.papel}: ${p.detail}`);
       }
+      return res.status(409).json({ ok: false, error: "PERFIL_INVALIDO",
+        problemas: v.problemas,
+        detail: v.problemas.map(p => `${p.papel}: ${p.detail}`).join(" · ") });
     }
 
     db.prepare(`
@@ -533,7 +809,8 @@ router.post("/product-profiles/:productCode", requireMediaWrite, (req, res) => {
       req.user?.username || "system"
     );
 
-    res.json({ ok: true, product_code: productCode });
+    res.json({ ok: true, product_code: productCode,
+               ...(v.aviso ? { aviso: v.aviso } : {}) });
   } catch (err) {
     console.error("[POST /media/product-profiles/:productCode] Error:", err.message);
     res.status(500).json({ error: err.message });
@@ -542,7 +819,7 @@ router.post("/product-profiles/:productCode", requireMediaWrite, (req, res) => {
 
 // GET /media/proxy — server-side proxy for R2 public URLs (bypasses browser CORS for PDF base64)
 // Query: ?url=<encoded_r2_url>
-router.get("/proxy", requireMediaAccess, async (req, res) => {
+router.get("/proxy", requireMediaAccess, guard(async (req, res) => {
   const { url } = req.query;
   if (!url) return res.status(400).json({ error: "url query param required" });
   let target;
@@ -551,15 +828,37 @@ router.get("/proxy", requireMediaAccess, async (req, res) => {
   } catch {
     return res.status(400).json({ error: "Invalid url encoding" });
   }
-  let configuredHost = null;
-  try { configuredHost = process.env.R2_PUBLIC_URL ? new URL(process.env.R2_PUBLIC_URL).hostname : null; } catch {}
-  const isR2Host = target.hostname.endsWith(".r2.dev") || target.hostname.endsWith(".r2.cloudflarestorage.com");
-  const isAllowedHost = target.protocol === "https:" && (target.hostname === configuredHost || isR2Host);
-  if (!isAllowedHost) {
-    console.warn("[proxy] Blocked URL — host not allowlisted:", target.hostname);
-    return res.status(403).json({ error: "URL not from allowed domain" });
+  // GOS-46 · El permiso de host sale de `r2.hostsPublicos()`, que lo deriva de
+  // la misma configuración con la que el sistema ARMA sus URLs.
+  //
+  // Antes decía:
+  //
+  //   const isR2Host = target.hostname.endsWith(".r2.dev") ||
+  //                    target.hostname.endsWith(".r2.cloudflarestorage.com");
+  //
+  // Esos sufijos son de Cloudflare, no de GLV. Cualquiera abre un bucket ahí,
+  // sube `pagina.html` y pide `/media/proxy?url=https://suyo.r2.dev/pagina.html`:
+  // el servidor se lo traía y lo servía desde el origen de la aplicación con el
+  // Content-Type que el atacante pusiera. Robo de sesión sin subir nada a GLV.
+  const permitidos = r2.hostsPublicos();
+  if (permitidos.size === 0) {
+    // Falla cerrado. Sin almacenamiento configurado no hay nada legítimo que
+    // traer, y dejarlo abierto convierte el proxy en un traedor de lo que sea.
+    return res.status(503).json({ error: "STORAGE_NOT_CONFIGURED" });
   }
-  console.log("[proxy] Fetching R2 asset:", target.hostname);
+  const hostPermitido = target.protocol === "https:" && permitidos.has(target.hostname);
+  if (!hostPermitido) {
+    console.warn("[proxy] Host no permitido:", target.hostname);
+    return res.status(403).json({ error: "URL not from allowed domain",
+      detail: "El proxy solo trae archivos del almacenamiento configurado de " +
+              "este sistema. Un sufijo compartido como .r2.dev no basta: " +
+              "cualquiera puede tener un bucket ahí." });
+  }
+  // GOS-262 · Acá había `console.log("[proxy] Fetching R2 asset:", hostname)`,
+  // una escritura sincrónica por CADA imagen servida —el camino más caliente
+  // del sistema— y el único dato que traía era el hostname, que es siempre el
+  // mismo. Costo por petición, cero información. El registro estructurado de
+  // `middleware/requestLogger.js` ya deja la ruta, el estado y la duración.
   try {
     const https = require("https");
     const upstreamRequest = https.get(target, { timeout: 10000 }, (upstream) => {
@@ -568,9 +867,23 @@ router.get("/proxy", requireMediaAccess, async (req, res) => {
         res.status(upstream.statusCode || 502).json({ error: "Upstream error" });
         return;
       }
-      const ct = upstream.headers["content-type"] || "application/octet-stream";
-      res.setHeader("Content-Type", ct);
-      res.setHeader("Cache-Control", "public, max-age=3600");
+      // GOS-46 · El Content-Type NO se refleja: se traduce contra una lista.
+      //
+      // EL DEFECTO
+      //
+      // Decía `upstream.headers["content-type"]` y lo pasaba tal cual. Quien
+      // controlara el archivo controlaba con qué tipo lo servía el ORIGEN DE LA
+      // APLICACIÓN, donde vive la cookie de sesión. `text/html` o
+      // `image/svg+xml` ahí es ejecución de guion con la sesión de quien abra:
+      // el atacante le lee la cartera de clientes, concede permisos, lo que el
+      // nivel de la víctima alcance.
+      //
+      // Un tipo que no esté en la lista no se bloquea: se sirve como binario
+      // para descargar. Bloquearlo rompería un archivo legítimo con un tipo
+      // raro, y lo que hay que quitar no es el archivo, es su capacidad de
+      // ejecutarse.
+      aplicarCabecerasDeArchivo(res, upstream.headers["content-type"]);
+      res.setHeader("Cache-Control", "private, max-age=3600");
       upstream.pipe(res);
     });
     upstreamRequest.on("timeout", () => upstreamRequest.destroy(new Error("Upstream timeout")));
@@ -582,11 +895,40 @@ router.get("/proxy", requireMediaAccess, async (req, res) => {
     console.error("[GET /media/proxy] Error:", err.message);
     res.status(500).json({ error: err.message });
   }
-});
+}));
 
 // GET /media/:id
+// ─── GOS-298 · EL DETALLE SE ACOTA IGUAL QUE LA LISTA ───────────────────────
+//
+// GOS-297 acotó la LISTA a quien cargó cada imagen, y dejó esta abierta: leía
+// por id a secas, así que la regla se saltaba **adivinando un número**. Es el
+// mismo patrón de «dos puertas al mismo cuarto» que el propio GOS-297 encontró
+// entre las dos bibliotecas, ahora dentro del mismo módulo.
+//
+// 404 Y NO 403: decir «no tiene permiso» ya revela que esa imagen existe, y
+// quién la cargó. Es la convención del resto del sistema.
+//
+// LO QUE SIGUE ABIERTO A PROPÓSITO, Y POR QUÉ
+//
+// `GET /bind-preview` elige imágenes por categoría y producto para ponerlas
+// DENTRO de los documentos. Ésa es literalmente la otra mitad de la respuesta 9
+// del dueño —«el resto solo recibir las imágenes en los documentos que
+// emiten»—, así que acotarla por autor rompería lo que él pidió que funcionara.
+//
+// `GET /proxy` recibe una URL, no un id: no lista ni busca nada de la galería,
+// y tiene sus propias guardas de host.
+//
+// Las ESCRITURAS —`PATCH`, `DELETE`, archivar, restaurar— siguen gobernadas por
+// `requireMediaWrite`. La respuesta 9 habla de quién VE la galería; quién la
+// edita es otra pregunta y no se decide de rebote acá.
 router.get("/:id", requireMediaAccess, (req, res) => {
-  const row = db.prepare("SELECT * FROM media_assets WHERE id = ?").get(req.params.id);
+  const todas = veTodaLaBiblioteca(req.user);
+  // El filtro va EN la consulta y falla cerrado por los PARÁMETROS, no
+  // cambiando el texto de la sentencia.
+  const row = db.prepare(
+    "SELECT * FROM media_assets WHERE id = ? AND (? = 1 OR uploaded_by IS ?)")
+    .get(req.params.id, todas ? 1 : 0,
+         todas ? null : (req.user?.username ?? null));
   if (!row) return res.status(404).json({ error: "No encontrado" });
   res.json(serializeAsset(row));
 });
@@ -610,7 +952,7 @@ function isCategoryAllowed(cat) {
 }
 
 // POST /media/upload — single or multiple files (up to 50)
-router.post("/upload", requireMediaWrite, upload.array("files", 50), async (req, res) => {
+router.post("/upload", requireMediaWrite, upload.array("files", 50), guard(async (req, res) => {
   if (!req.files?.length) return res.status(400).json({ error: "Sin archivos" });
 
   let { category = "general", subcategory, country_origin, product_relation,
@@ -756,7 +1098,7 @@ router.post("/upload", requireMediaWrite, upload.array("files", 50), async (req,
   }
 
   res.status(201).json({ uploaded });
-});
+}));
 
 // PATCH /media/:id — update metadata/tags/relations
 router.patch("/:id", requireMediaWrite, (req, res) => {
@@ -818,7 +1160,7 @@ router.post("/:id/archive", requireMediaWrite, (req, res) => {
 });
 
 // DELETE /media/:id/purge — HARD DELETE from R2 (SUPER_ADMIN only)
-router.delete("/:id/purge", requireAdmin, async (req, res) => {
+router.delete("/:id/purge", requireAdmin, guard(async (req, res) => {
   const row = db.prepare("SELECT id, r2_key, thumbnail_key, status FROM media_assets WHERE id = ?").get(req.params.id);
   if (!row) return res.status(404).json({ error: "No encontrado" });
   if (row.status !== "deleted") return res.status(409).json({ error: "El archivo debe estar en papelera antes de purgar. Use DELETE primero." });
@@ -829,13 +1171,35 @@ router.delete("/:id/purge", requireAdmin, async (req, res) => {
   db.prepare("DELETE FROM media_assets WHERE id = ?").run(req.params.id);
   mediaAudit(req, "PURGE_MEDIA", req.params.id);
   res.json({ ok: true, purged_id: Number(req.params.id) });
-});
+}));
 
-// GET /media/match/:category — smart matching for SCO/FCO
+// ─── GOS-299 · LA TERCERA PUERTA A LA MISMA GALERÍA ─────────────────────────
+//
+// GOS-297 acotó la lista, GOS-298 el detalle, y ésta seguía abierta: leía la
+// biblioteca entera por categoría, sin mirar quién cargó cada imagen. Tres
+// puertas al mismo cuarto, cerradas de a una por ciclo, y es mi propio arreglo
+// el que quedaba incompleto las dos veces.
+//
+// SU COMENTARIO DECÍA «smart matching for SCO/FCO», Y NO ES VERDAD
+//
+// Si alimentara los documentos quedaría abierta, como `bind-preview`: ésa es la
+// otra mitad de la respuesta 9 del dueño. Lo medí en vez de creerle al
+// comentario: su ÚNICO consumidor es `MediaCenterModal`, que es un SELECTOR
+// —el usuario elige una imagen— y que además **está exportado y nadie lo
+// importa**. O sea que esta ruta no alimenta ningún documento: es una puerta de
+// la galería cuyo único usuario es código muerto.
+//
+// Se acota en vez de borrarse. Borrar una ruta que alguien puede estar por
+// cablear es una decisión sobre el producto; cerrarla es la regla que el dueño
+// ya dio. El selector muerto queda nombrado en la cola de trabajo, no borrado
+// de rebote.
 router.get("/match/:category", requireMediaAccess, (req, res) => {
   const { country, limit = 6 } = req.query;
-  let sql = "SELECT * FROM media_assets WHERE status = 'active' AND archived = 0";
-  const params = [];
+  const todas = veTodaLaBiblioteca(req.user);
+  // El filtro va EN la consulta y falla cerrado por los PARÁMETROS.
+  let sql = "SELECT * FROM media_assets WHERE status = 'active' AND archived = 0"
+    + " AND (? = 1 OR uploaded_by IS ?)";
+  const params = [todas ? 1 : 0, todas ? null : (req.user?.username ?? null)];
   const catMap = {
     "LIVE_ANIMALS": "products/live-animals", "LIVESTOCK": "products/live-animals",
     "FROZEN_MEAT": "products/meat", "FROZEN_POULTRY": "products/meat",
@@ -871,7 +1235,21 @@ router.get("/reconcile/status", requireAdmin, async (_req, res) => {
 });
 
 // POST /media/reconcile — scan ALL R2 objects (full cursor pagination), restore missing DB records
-router.post("/reconcile", requireAdmin, async (_req, res) => {
+// GOS-71 · `_req` PASÓ A `req`, Y NO ERA COSMÉTICO
+//
+// Este manejador se declaraba `(_req, res)` y su cuerpo llama
+// `bitacora(req, { ... username: req.user.username, ip: req.ip })`. `req` no
+// existía ahí: lanzaba `ReferenceError`.
+//
+// Y el efecto no era un 500, que se habría notado. La llamada está dentro de un
+// `try { } catch { /* audit failures must not break reconcile */ }`, así que el
+// error se lo tragaba el catch: `/media/reconcile` RESTAURA registros de medios
+// —una acción administrativa que toca el inventario de archivos— y NUNCA dejaba
+// rastro en la bitácora. En silencio.
+//
+// Lo encontró el detector de `_req` que escribí en este mismo commit después de
+// que ese defecto me mordiera seis veces a mí. No era mío.
+router.post("/reconcile", requireAdmin, guard(async (req, res) => {
   if (!r2.isConfigured()) return res.status(503).json({ error: "R2 not configured" });
 
   const MIME_MAP = {
@@ -896,7 +1274,7 @@ router.post("/reconcile", requireAdmin, async (_req, res) => {
     const thumbIndex = new Set(allObjects.filter(o => o.key.startsWith("thumbnails/")).map(o => o.key));
     console.log(`[reconcile] R2 total=${allObjects.length} main=${mainAssets.length} thumbs=${thumbIndex.size}`);
 
-    // Sample first 3 keys for visibility in Railway logs
+    // Sample first 3 keys for visibility in the server logs
     mainAssets.slice(0, 3).forEach((o, i) =>
       console.log(`[reconcile] sample[${i}] key="${o.key}" size=${o.size}`)
     );
@@ -953,8 +1331,12 @@ router.post("/reconcile", requireAdmin, async (_req, res) => {
     console.log(`[reconcile] Done. scanned=${mainAssets.length} restored=${toInsert.length} skipped=${skippedDuplicate} totalInDb=${totalInDb}`);
     // D) Audit log for reconcile
     try {
-      db.prepare("INSERT INTO audit_log (username, action, doc_id, ip) VALUES (?, ?, ?, ?)")
-        .run(req.user.username, `media_reconcile:restored=${toInsert.length}`, null, req.ip);
+      bitacora(req, {
+        action: `media_reconcile:restored=${toInsert.length}`,
+        username: req.user.username,
+        docId: null,
+        ip: req.ip
+      });
     } catch { /* audit failures must not break reconcile */ }
     res.json({
       ok: true,
@@ -967,6 +1349,6 @@ router.post("/reconcile", requireAdmin, async (_req, res) => {
     console.error("[reconcile] Error:", err.message, err.stack);
     res.status(500).json({ ok: false, error: err.message });
   }
-});
+}));
 
 module.exports = router;

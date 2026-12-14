@@ -1,3 +1,14 @@
+// GOS-168 · Los consecutivos llevan el PREFIJO DE LA EMPRESA.
+//
+// Estas afirmaciones esperaban `FIX-2026-0001`, que es el formato que sale
+// cuando el usuario NO tiene empresa: el arnés lo sembraba sin
+// `organization_id`, así que `consecutivo` no tenía empresa que poner y la
+// prueba fijó ese formato como si fuera el del sistema.
+//
+// Con el usuario bien configurado el código real lleva la empresa, porque la
+// serie es POR EMPRESA desde GOS-126: dos empresas del grupo no comparten
+// numeración. La expresión ahora EXIGE ese segmento, así que si volviera a
+// salir sin él —numerando sin saber de quién es el documento— se pone roja.
 "use strict";
 
 process.env.DB_PATH    = ":memory:";
@@ -43,7 +54,7 @@ before(async () => {
   for (const [uname, h, email, role, name] of users) {
     const row = db.prepare("SELECT id FROM users WHERE username=?").get(uname);
     if (!row) {
-      db.prepare("INSERT INTO users (username,password,name,email,role,active) VALUES (?,?,?,?,?,1)").run(uname,h,name,email,role);
+      db.prepare("INSERT INTO users (username,password,name,email,role,active, organization_id) VALUES (?,?,?,?,?,1, (SELECT id FROM organizations WHERE code='GLV'))").run(uname,h,name,email,role);
     } else {
       db.prepare("UPDATE users SET role=?,active=1 WHERE username=?").run(role,uname);
     }
@@ -171,7 +182,7 @@ describe("Vessel Charter & Chartering Core", () => {
       });
     assert.equal(r.status, 201);
     assert.ok(r.body.id);
-    assert.ok(/^FIX-\d{4}-\d{4}$/.test(r.body.fixture_number));
+    assert.ok(/^FIX-[A-Z]+-\d{4}-\d{4}$/.test(r.body.fixture_number));
     fixtureId = r.body.id;
   });
 

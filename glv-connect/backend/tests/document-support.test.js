@@ -291,3 +291,110 @@ for (const t of ds.listTemplates()) {
     assert.ok(r.areas.length >= 1);
   });
 }
+
+// ─── GOS-135 · LA PLANTILLA POR TIPO DE DOCUMENTO Y POR ENTIDAD ─────────────
+//
+// El dueño: «no una plantilla con el logo cambiado: un documento de Brasil
+// lleva otros campos obligatorios que uno de Colombia».
+
+test("GOS-135: sin excepción, la entidad usa la plantilla general", () => {
+  // El piso de todo lo demás, y la mitad que protege lo que ya funciona: si
+  // esto se rompe, los catorce tipos de soporte cambian de comportamiento.
+  const br = db.prepare("SELECT id FROM organizations WHERE code = 'GLVBR'").get().id;
+  const t = ds.plantillaPara("ACTA_RECIBO", br);
+  assert.equal(t.plantilla_origen, "GENERAL");
+  assert.equal(t.override_id, null);
+  assert.equal(t.copies_json, ds.plantillaPara("ACTA_RECIBO", null).copies_json);
+});
+
+test("GOS-135: la entidad declara solo lo que cambia y hereda el resto", () => {
+  const br = db.prepare("SELECT id FROM organizations WHERE code = 'GLVBR'").get().id;
+  const general = ds.plantillaPara("ACTA_DESCARGUE", null);
+
+  const r = ds.registrarPlantillaDeEntidad({ docKind: "ACTA_DESCARGUE",
+    organizationId: br,
+    cambios: { signers_json: ["Pelo cliente", "Motorista"], retention_years: 10 } });
+  assert.equal(r.ok, true, JSON.stringify(r));
+
+  const t = ds.plantillaPara("ACTA_DESCARGUE", br);
+  assert.equal(t.plantilla_origen, "ENTIDAD");
+  assert.equal(t.retention_years, 10, "lo declarado manda");
+  assert.deepEqual(JSON.parse(t.signers_json), ["Pelo cliente", "Motorista"]);
+  assert.equal(t.copies_json, general.copies_json,
+    "y lo NO declarado se hereda: una plantilla sin copias no se puede emitir");
+  assert.equal(t.name, general.name);
+});
+
+test("GOS-135: una excepción vacía se rechaza", () => {
+  // Una fila que no cambia nada hace creer que la entidad tiene plantilla
+  // propia cuando no la tiene, y eso es exactamente la clase de afirmación
+  // falsa que este sistema ya pagó con la tabla de documentos.
+  const us = db.prepare("SELECT id FROM organizations WHERE code = 'GLVUS'").get().id;
+  const r = ds.registrarPlantillaDeEntidad({ docKind: "ACTA_RECIBO",
+    organizationId: us, cambios: {} });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "SIN_CAMBIOS");
+});
+
+test("GOS-135: una excepción sin entidad se rechaza", () => {
+  const r = ds.registrarPlantillaDeEntidad({ docKind: "ACTA_RECIBO",
+    organizationId: null, cambios: { retention_years: 3 } });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "ORGANIZACION_REQUERIDA");
+});
+
+// ─── La base legal que NO aplica ────────────────────────────────────────────
+
+test("GOS-135: la base legal colombiana NO se da por buena en otro país", () => {
+  // EL DEFECTO, LATENTE Y COMPROBABLE: cuatro plantillas citan normas o
+  // deberes COLOMBIANOS —el Decreto 1072, el RNDC, el plazo de la ARL, los
+  // veinte años de los EPP— y un documento emitido por la empresa de Brasil o
+  // la de Miami heredaba la cita. Hoy ninguna pantalla la imprime, así que es
+  // latente, y lo digo así en vez de inflarlo.
+  const br = db.prepare("SELECT id FROM organizations WHERE code = 'GLVBR'").get().id;
+  const co = db.prepare(
+    "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1").get().id;
+
+  const colombiana = ds.plantillaPara("PERMISO_TRABAJO", co);
+  assert.equal(colombiana.base_legal_aplica, true,
+    "en Colombia el Decreto 1072 sí aplica");
+  assert.equal(colombiana.aviso_base_legal, undefined);
+
+  const brasilena = ds.plantillaPara("PERMISO_TRABAJO", br);
+  assert.equal(brasilena.base_legal_aplica, false);
+  assert.match(brasilena.aviso_base_legal, /NO le aplica/);
+  assert.match(brasilena.aviso_base_legal, /BR/,
+    "el aviso nombra el país de la entidad, que es de donde sale la conclusión");
+});
+
+test("GOS-135: una base legal que no es de ningún país aplica en todos", () => {
+  // «Prueba del estado de la carga; base del reclamo por faltante» dice PARA
+  // QUÉ sirve el papel, no qué norma lo exige. Marcar eso como colombiano
+  // habría ensanchado la marca hasta que no signifique nada.
+  const br = db.prepare("SELECT id FROM organizations WHERE code = 'GLVBR'").get().id;
+  const t = ds.plantillaPara("TIQUETE_BASCULA", br);
+  assert.ok(t.legal_basis, "esta plantilla sí trae base legal");
+  assert.equal(t.legal_basis_country, null, "y no es de ningún país");
+  assert.equal(t.base_legal_aplica, true);
+});
+
+test("GOS-135: la entidad puede registrar SU base legal y entonces sí aplica", () => {
+  // La salida del defecto de arriba, y la que el dueño pidió: la entidad
+  // declara la suya. El sistema no la inventa —no sé la norma brasileña— pero
+  // deja registrarla y entonces deja de avisar.
+  const br = db.prepare("SELECT id FROM organizations WHERE code = 'GLVBR'").get().id;
+  const r = ds.registrarPlantillaDeEntidad({ docKind: "PERMISO_TRABAJO",
+    organizationId: br,
+    cambios: { legal_basis: "NR-33 e NR-35", legal_basis_country: "BR" } });
+  assert.equal(r.ok, true, JSON.stringify(r));
+
+  const t = ds.plantillaPara("PERMISO_TRABAJO", br);
+  assert.equal(t.legal_basis, "NR-33 e NR-35");
+  assert.equal(t.base_legal_aplica, true);
+  assert.equal(t.aviso_base_legal, undefined);
+
+  // Y la de Colombia no se movió: la excepción es de una entidad, no del tipo.
+  const co = db.prepare(
+    "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1").get().id;
+  assert.match(ds.plantillaPara("PERMISO_TRABAJO", co).legal_basis, /Decreto 1072/);
+});

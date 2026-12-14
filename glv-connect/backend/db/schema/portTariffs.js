@@ -121,6 +121,57 @@ module.exports = function portTariffsSchema(db, safeAlter) {
       created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
     );
 
+    -- ─── GOS-98 · DEFECTO 16 · EL TOTAL DE CADA MONEDA, SIN PERDER NINGUNO ───
+    --
+    -- El servicio hacía bien lo difícil: sumaba por moneda y devolvía
+    -- "totals_by_currency" con "mixed_currency" marcado, con su comentario
+    -- escrito —«un total que mezcla dólares y pesos no es un total»—. La ruta
+    -- descartaba las dos cosas y guardaba solo "total_amount", que es el total
+    -- de la moneda DE LA TARIFA.
+    --
+    -- Resultado medido por la auditoría: una tarifa en USD con un renglón de
+    -- porteo en COP produce una liquidación con un renglón de 1.200.000 COP, y
+    -- la fila guardada dice 1.840 USD. Un millón doscientos mil pesos
+    -- desaparecen del registro, y la consulta de liquidaciones repite ese total
+    -- sin mencionar el renglón en pesos.
+    --
+    -- POR QUÉ UNA TABLA HIJA Y NO UNA COLUMNA JSON
+    --
+    -- Un total por moneda es un dato que se consulta y se suma —«cuánto se
+    -- liquidó en pesos este mes»—, y eso en JSON obliga a parsear en SQL o a
+    -- traerse todas las filas al código. La liquidación ya tiene su JSON para
+    -- lo que de verdad es una foto que nadie consulta: "rate_snapshot".
+    --
+    -- ─── Y POR QUÉ EL COMENTARIO DE LA RUTA ES CORTO ────────────────────────
+    --
+    -- El motivo largo vive acá y no junto a la consulta, y eso lo decidió una
+    -- detectora. La de alcance heredado busca la prueba de que una consulta
+    -- está acotada en una ventana de VEINTICINCO LÍNEAS alrededor de ella. Puse
+    -- primero el INSERT de los totales con un comentario de veintidós líneas, y
+    -- la detectora marcó dos fugas: la mía Y LA DE AL LADO, el INSERT de los
+    -- renglones, que llevaba meses acotado. Mi comentario lo había empujado
+    -- fuera de la ventana.
+    --
+    -- Es un efecto real y vale la pena dejarlo escrito: junto a una consulta
+    -- acotada, un comentario largo ROMPE la prueba de que está acotada. La
+    -- explicación va donde no estorba —acá— y junto a la consulta queda lo que
+    -- hay que leer para entenderla en su sitio.
+    --
+    -- "total_amount" y "currency" SE QUEDAN donde están. Son la cifra de
+    -- cabecera que ya usan la pantalla y los informes, y quitarlas rompería lo
+    -- que funciona. Lo que cambia es que ya no son LO ÚNICO que se guarda.
+    CREATE TABLE IF NOT EXISTS tariff_settlement_totals (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      settlement_id INTEGER NOT NULL REFERENCES tariff_settlements(id) ON DELETE CASCADE,
+      currency      TEXT    NOT NULL,
+      amount        REAL    NOT NULL,
+      -- La moneda de la tarifa, que es la que "total_amount" repite. Marcarla
+      -- deja ver de un vistazo cuál es la cifra de cabecera y cuáles son las
+      -- que antes se perdían.
+      is_base       INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(settlement_id, currency)
+    );
+
     CREATE TABLE IF NOT EXISTS tariff_settlement_lines (
       id            INTEGER PRIMARY KEY AUTOINCREMENT,
       settlement_id INTEGER NOT NULL REFERENCES tariff_settlements(id) ON DELETE CASCADE,
@@ -145,6 +196,26 @@ module.exports = function portTariffsSchema(db, safeAlter) {
   // Migración: las tarifas creadas antes de existir los terminales.
   safeAlter("ALTER TABLE tariffs ADD COLUMN terminal_id INTEGER REFERENCES port_terminals(id)");
   safeAlter("ALTER TABLE tariffs ADD COLUMN scope TEXT NOT NULL DEFAULT 'TERMINAL'");
+
+  // ─── GOS-191 · LA LLAVE DE IDEMPOTENCIA DE LA LIQUIDACIÓN ─────────────────
+  //
+  // Liquidar una tarifa portuaria crea un cobro con su consecutivo. Sin llave,
+  // dos clics seguidos en «Liquidar» producen DOS liquidaciones del mismo
+  // movimiento, con dos consecutivos, y dos cobros al cliente por lo mismo.
+  //
+  // Es el defecto 48-51 de la auditoría —duplicados por doble clic— que el
+  // sistema ya resolvió en caja menor, documento soporte, facturación
+  // electrónica y anticipos, y que faltaba acá: cuatro módulos con llave y el
+  // quinto sin ella.
+  //
+  // El índice es ÚNICO y PARCIAL, igual que los otros cuatro: parcial porque
+  // una liquidación sin llave es legítima —las que ya existen, y las que entran
+  // por un camino que no es la pantalla— y un índice único sobre nulos las
+  // haría choque entre ellas.
+  safeAlter("ALTER TABLE tariff_settlements ADD COLUMN idempotency_key TEXT");
+  safeAlter(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tset_idem
+             ON tariff_settlements(idempotency_key)
+             WHERE idempotency_key IS NOT NULL`);
 
   // Terminales del puerto de Barranquilla. Cada sociedad portuaria tiene su
   // oferta: lo que no presta hay que contratarlo con un tercero.

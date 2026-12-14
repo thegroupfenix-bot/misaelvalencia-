@@ -3,7 +3,23 @@ import { API_BASE as BASE } from "./apiBase.js";
 // Authentication is exclusively via httpOnly cookie set by the server.
 // No token is stored in localStorage or sent in headers from the browser.
 async function request(method, path, body, signal) {
-  const headers = { "Content-Type": "application/json" };
+  // ─── GOS-180 · UN ARCHIVO NO VIAJA COMO JSON ──────────────────────────────
+  //
+  // Esta función convertía TODO con `JSON.stringify`, así que subir un archivo
+  // era imposible desde cualquier pantalla: `JSON.stringify(unFormData)` da
+  // `{}` y el servidor recibía una petición sin archivo.
+  //
+  // El efecto no era cosmético. El pago de un gasto de caja menor se BLOQUEA
+  // cuando falta un soporte que la regla exige —`SOPORTES_INCOMPLETOS`— y la
+  // única ruta para adjuntarlo pide `multipart/form-data`. O sea que un gasto
+  // que exigía soporte no se podía pagar nunca desde la aplicación.
+  //
+  // Con `FormData` NO se pone `Content-Type`: lo pone el navegador, con el
+  // límite entre partes que él mismo genera. Escribirlo a mano produce una
+  // petición que el servidor no puede separar, y es el error clásico de este
+  // cambio.
+  const esArchivo = typeof FormData !== "undefined" && body instanceof FormData;
+  const headers = esArchivo ? {} : { "Content-Type": "application/json" };
 
   let res;
   try {
@@ -11,7 +27,9 @@ async function request(method, path, body, signal) {
       method,
       headers,
       credentials: "include",
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: esArchivo ? body
+          : body !== undefined ? JSON.stringify(body)
+          : undefined,
       signal,
     });
   } catch (e) {
@@ -21,16 +39,121 @@ async function request(method, path, body, signal) {
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
-    const e = new Error(err.error || "Error de red");
+    // ─── GOS-283 · EL MENSAJE ES LA FRASE, NO EL CÓDIGO ────────────────────
+    //
+    // Antes `message` era `err.error`, que en la mayoría de los endpoints es
+    // un CÓDIGO: la pantalla mostraba «DOCUMENTOS_SIN_ASENTAR» o
+    // «PERIODO_EN_CURSO» y la frase que explica qué hacer —que el servidor
+    // manda en `detail`— se quedaba sin mostrar.
+    //
+    // Lo encontré al cerrar GOS-283: escribí un aviso que nombra cuántos
+    // documentos quedarían fuera del libro, y ese aviso no llegaba a nadie.
+    // Alcanza a las 44 pantallas que usan `useAccion`, no solo a ésta.
+    //
+    // `detail` manda cuando viene; si no, se mantiene exactamente la conducta
+    // anterior. El código sigue disponible aparte en `e.error` y el cuerpo
+    // entero en `e.body`, así que ninguna pantalla que decida POR CÓDIGO
+    // cambia —medido: ninguna compara contra `message`.
+    const e = new Error(err.detail || err.error || "Error de red");
+    // GOS-330 · LA SALIDA DEL BLOQUEO VIAJA CON EL ERROR.
+    //
+    // Cuando una credencial vencida bloquea a alguien, el servidor contesta con
+    // tres cosas: el código, el motivo y `como_se_levanta` — cómo salir. Lo
+    // tercero no llegaba a ninguna pantalla.
+    //
+    // El propio middleware dice por qué existe ese campo: «un bloqueo que no
+    // dice cómo se levanta se resuelve llamando al administrador, y el
+    // administrador acaba desactivando el control». Así que tirarlo no deja a
+    // alguien sin un dato: termina con el control apagado.
+    //
+    // Se adjunta al error en vez de concatenarlo al mensaje: así cada pantalla
+    // decide cómo mostrarlo —aparte, en otro tono— y el mensaje principal sigue
+    // siendo una sola frase.
+    if (err.como_se_levanta) e.comoSeLevanta = err.como_se_levanta;
     e.status = res.status;
+    // ─── GOS-171 · EL CUERPO DEL ERROR VIAJA CON LA EXCEPCIÓN ──────────────
+    //
+    // Antes se descartaba: la excepción llevaba solo el mensaje, y todo lo
+    // demás que el servidor manda con un «no» se perdía.
+    //
+    // Eso importa porque varios endpoints contestan con código de error cuando
+    // la RESPUESTA es «no», y traen la cifra: el piso del flete devuelve
+    // `FREIGHT_BELOW_MINIMUM` con el flete, el mínimo y cuánto falta. Sin el
+    // cuerpo, una pantalla solo podía mostrar el nombre del error, que es
+    // justamente el dato que no sirve: «no se puede» sin decir cuánto falta.
+    //
+    // Solo AGREGA información —`message` y `status` siguen igual—, así que
+    // ninguna pantalla existente cambia de conducta.
+    e.body = err;
+    e.error = err.error ?? null;
     throw e;
   }
   return res.json();
 }
 
+// ─── GOS-154 · DESCARGAR UN ARCHIVO, QUE NO ES LO MISMO QUE PEDIR JSON ──────
+//
+// `request` termina en `res.json()`: sirve para todo lo que el sistema pide,
+// y para un CSV no sirve —`json()` revienta con el archivo adentro—.
+//
+// Así que la descarga tiene su propia función, con las dos cosas que un archivo
+// necesita y una respuesta JSON no:
+//
+//   · lee el cuerpo como BLOB, no como texto ni como JSON;
+//   · y toma el NOMBRE del `Content-Disposition` que manda el servidor, en vez
+//     de inventarlo acá. El servidor ya lo nombra con su fecha, y dos sitios
+//     nombrando el mismo archivo es como empiezan a llamarse distinto.
+//
+// El error sí se lee como JSON: cuando el servidor rechaza, responde JSON, y
+// descargar un archivo llamado «error» sería la peor forma de avisar.
+export async function descargarArchivo(path, nombrePorOmision = "archivo.csv") {
+  let res;
+  try {
+    res = await fetch(`${BASE}${path}`, { method: "GET", credentials: "include" });
+  } catch {
+    throw new Error("Error de red");
+  }
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    // GOS-330 · LA FRASE ANTES QUE EL CÓDIGO, igual que en `request()`.
+    //
+    // Estaba al revés: `err.error` primero, que es una constante en mayúsculas
+    // —CREDENCIAL_VENCIDA— donde debería ir la frase que explica qué hacer.
+    // GOS-283 arregló el orden en `request()` y esta función hermana no lo
+    // heredó: la regla escrita dos veces y arreglada una sola.
+    const e = new Error(err.detail || err.error || "No se pudo descargar");
+    e.status = res.status;
+    throw e;
+  }
+
+  const disp = res.headers.get("content-disposition") || "";
+  const m = /filename="([^"]+)"/.exec(disp);
+  const nombre = m ? m[1] : nombrePorOmision;
+
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  try {
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = nombre;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } finally {
+    // Sin esto el blob se queda en memoria hasta que se recarga la pestaña, y
+    // un extracto de cincuenta mil filas no es pequeño.
+    URL.revokeObjectURL(url);
+  }
+  return { ok: true, nombre };
+}
+
 export async function apiFetch(path, options = {}) {
   const { method = "GET", body, signal } = options;
   let payload = body;
+  // Un `FormData` pasa tal cual: ni se interpreta como JSON ni se toca.
+  if (typeof FormData !== "undefined" && body instanceof FormData) {
+    return request(method, path, body, signal);
+  }
   if (typeof body === "string") {
     try { payload = JSON.parse(body); } catch { throw new Error("Solicitud inválida"); }
   }
@@ -60,10 +183,25 @@ export const api = {
   deleteDoc:    (id) => request("DELETE", `/documents/${id}`),
 
   // Audit
-  getAudit: (limit = 200) => request("GET", `/audit?limit=${limit}`),
+  // GOS-158 · `accion` admite VARIAS separadas por coma, y el servidor las
+  // busca todas en una consulta. Hace falta porque la misma acción quedó
+  // anotada con dos nombres históricos —firmar es `FIRMA_REGISTRADA` por una
+  // ruta y `SST_SIGN` por la otra—, y con un solo término ninguna búsqueda
+  // traía las dos: quien auditaba las firmas veía la mitad del rastro.
+  getAudit: (limit = 200, accion = "") => request("GET",
+    `/audit?limit=${limit}${accion ? `&action=${encodeURIComponent(accion)}` : ""}`),
 
   // Users (legacy list)
   getUsers: () => request("GET", "/users"),
+  // ─── GOS-349 · La pantalla de usuarios pasa de solo-leer a operar ──────────
+  //
+  // `puedoConUsuarios` lo calcula el SERVIDOR con la misma función que guarda
+  // las rutas. Deducirlo del rol acá sería adivinar: con el eje aditivo, alguien
+  // de nivel bajo con `SEGURIDAD_DE_ACCESOS` concedida sí puede dar de alta.
+  puedoConUsuarios: ()       => request("GET",   "/admin/users/puedo"),
+  crearUsuario:     (datos)  => request("POST",  "/admin/users", datos),
+  activarUsuario:   (id, on) => request("PATCH", `/users/${id}/active`, { active: !!on }),
+  eliminarUsuario:  (id)     => request("DELETE", `/admin/users/${id}`),
 
   // Profile
   getProfile:    () => request("GET", "/profile/me"),
@@ -85,6 +223,10 @@ export const api = {
   getClients:   (type)   => request("GET",  `/clients${type ? `?type=${type}` : ""}`),
   getClient:    (id)     => request("GET",  `/clients/${id}`),
   createClient: (data)   => request("POST", "/clients", data),
+  // GOS-63 · Defecto 51: buscar por NIT ANTES de dejar crear otro expediente.
+  // No encontrarlo responde 200 con encontrado:false, no 404: es una respuesta
+  // a la pregunta, no un error.
+  clientePorNit: (taxId) => request("GET", `/clients/por-nit/${encodeURIComponent(taxId)}`),
   updateClient: (id, data) => request("PUT", `/clients/${id}`, data),
 
   // GOS Leads (KYC pipeline — Sprint 1.5)
@@ -121,6 +263,11 @@ export const api = {
   getClientView:       (id)          => request("GET",  `/client-reports/operations/${id}/client-view`),
 
   // Operación portuaria — /port-ops/*
+  // GOS-335 · El registro de los catálogos del puerto: qué campos tiene cada
+  // uno y cuáles son obligatorios. La pantalla construye el formulario con esto
+  // en vez de copiar la lista, que se desfasa el día que el servidor cambie un
+  // obligatorio.
+  listPortMasterDefs:  ()            => request("GET",  "/port-ops/masters"),
   getPortMasters:      (kind)        => request("GET",  `/port-ops/masters/${kind}`),
   createPortMaster:    (kind, data)  => request("POST", `/port-ops/masters/${kind}`, data),
   updatePortMaster:    (kind, id, d) => request("PATCH",`/port-ops/masters/${kind}/${id}`, d),
@@ -209,6 +356,26 @@ export const api = {
   getFinanceSummary:   () => request("GET", "/finance/summary"),
   getFinanceInvoices:  () => request("GET", "/finance/invoices"),
   getFinanceByCountry: () => request("GET", "/finance/by-country"),
+
+  // ─── GOS-57 · Documentos comerciales ───────────────────────────────────────
+  //
+  // Estos siete endpoints existían, estaban probados a fondo y NINGUNA pantalla
+  // los llamaba: un motor de dinero completo -validación de línea, pesos,
+  // monedas, emisión, anulación- al que no se podía llegar desde la aplicación.
+  //
+  // La lista de excepciones del detector de paneles lo excusaba diciendo que
+  // «los documentos comerciales se crean desde el motor comercial, que es otro
+  // panel», y era falso: `grep` de `commercial-document` sobre todo el frontend
+  // daba cero.
+  getCurrencies:        () => request("GET",  "/finance/currencies"),
+  getLegalEntities:     () => request("GET",  "/finance/legal-entities"),
+  createLegalEntity:    (d) => request("POST", "/finance/legal-entities", d),
+  getCommercialDocs:    () => request("GET",  "/finance/commercial-documents"),
+  getCommercialDoc:    (id) => request("GET",  `/finance/commercial-documents/${id}`),
+  createCommercialDoc:  (d) => request("POST", "/finance/commercial-documents", d),
+  issueCommercialDoc:  (id) => request("POST", `/finance/commercial-documents/${id}/issue`),
+  cancelCommercialDoc: (id, reason) =>
+    request("POST", `/finance/commercial-documents/${id}/cancel`, { reason }),
 
   // Tasks / Quality ISO (Phase 8)
   getTasks:   (params = {}) => {
@@ -305,6 +472,13 @@ export const api = {
   // ─── Commercial Workspace ─────────────────────────────────────────────────────
   getCommercialMatrix:      (params={}) => { const q=new URLSearchParams(params).toString(); return request("GET", `/commercial/price-matrix${q?"?"+q:""}`); },
   createCommercialMatrix:   (data)      => request("POST",  "/commercial/price-matrix", data),
+  // GOS-326 · Los tipos de operación y la evaluación del margen contra el tipo
+  // elegido. El formulario de precios no podía elegir el tipo, así que el
+  // servidor caía a VENTA_PRODUCTO y tres de los cuatro tipos quedaban con el
+  // mínimo equivocado, en silencio.
+  listOperationTerms:       ()          => request("GET",   "/operation-terms"),
+  evaluarMargen:            (code, pct) => request("GET",
+    `/operation-terms/${encodeURIComponent(code)}/evaluar-margen?margen=${encodeURIComponent(pct)}`),
   updateCommercialMatrix:   (id, data)  => request("PATCH", `/commercial/price-matrix/${id}`, data),
   getCommercialRules:       (params={}) => { const q=new URLSearchParams(params).toString(); return request("GET", `/commercial/rules${q?"?"+q:""}`); },
   createCommercialRule:     (data)      => request("POST",  "/commercial/rules", data),
@@ -339,6 +513,11 @@ export const api = {
   getLogisticsDashboard:    ()          => request("GET",   "/operations-logistics/dashboard/summary"),
 
   // ─── Vessel Charter & Chartering Core ─────────────────────────────────────
+  // GOS-246 · Los catálogos del módulo salen del ESQUEMA de la base. La
+  // pantalla no lleva su propia copia de los tipos de buque: la tenía, y cuando
+  // el dueño pidió el buque ganadero el tipo quedó en la base sin forma de
+  // elegirlo.
+  getCharterCatalogs:      () => request("GET", "/vessel-charter/catalogs"),
   getVessels:              (params={}) => { const q=new URLSearchParams(params).toString(); return request("GET", `/vessel-charter/vessels${q?"?"+q:""}`); },
   getVessel:               (id)        => request("GET",   `/vessel-charter/vessels/${id}`),
   createVessel:            (data)      => request("POST",  "/vessel-charter/vessels", data),

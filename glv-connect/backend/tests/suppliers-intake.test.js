@@ -39,7 +39,7 @@ const body = (i, extra = {}) => ({
 const post = (b, key) => { const r = request(app).post("/suppliers/intake").set("X-Forwarded-For", ip()); if (key !== undefined) r.set("X-GLV-Bridge-Key", key); return r.send(b); };
 
 function cookieFor(role, username) {
-  const id = db.prepare("INSERT INTO users (username, password, role, name, email, active) VALUES (?, 'x', ?, ?, ?, 1)")
+  const id = db.prepare("INSERT INTO users (username, password, role, name, email, active, organization_id) VALUES (?, 'x', ?, ?, ?, 1, (SELECT id FROM organizations WHERE code='GLV'))")
     .run(username, role, `${username} ficticio`, `${username}@example.invalid`).lastInsertRowid;
   return `glv_token=${jwt.sign({ id, username, role }, process.env.JWT_SECRET)}`;
 }

@@ -33,6 +33,53 @@ module.exports = function documentSupportSchema(db, safeAlter) {
       active         INTEGER NOT NULL DEFAULT 1
     );
 
+    -- ─── GOS-135 · LA PLANTILLA POR ENTIDAD ─────────────────────────────────
+    --
+    -- El dueño lo pidió así: «no una plantilla con el logo cambiado: un
+    -- documento de Brasil lleva otros campos obligatorios que uno de
+    -- Colombia».
+    --
+    -- POR QUÉ UNA TABLA DE EXCEPCIONES Y NO UNA FILA POR EMPRESA
+    --
+    -- La lectura obvia de esa frase es «que 'doc_templates' tenga empresa», y
+    -- eso NO se puede hacer sin reconstruir la tabla: 'doc_kind' es UNIQUE, así
+    -- que dos filas del mismo tipo no entran. Quitar un UNIQUE en SQLite exige
+    -- recrear la tabla con sus catorce filas y los módulos que ya la consultan,
+    -- y el beneficio sería el mismo que esto.
+    --
+    -- Acá la plantilla general sigue siendo la que ya funciona, y una entidad
+    -- puede CAMBIAR las columnas que le apliquen. Lo que no declara, lo hereda.
+    -- Es aditivo: si no hay excepción, el sistema se comporta exactamente como
+    -- antes.
+    --
+    -- NOTA DE UN DEFECTO MÍO, DEL MINUTO PASADO: este comentario llevaba los
+    -- nombres de columna entre acentos invertidos, como todos los comentarios
+    -- de JavaScript del repositorio. Acá adentro NO se puede: el bloque vive
+    -- dentro de una plantilla de texto delimitada por acentos invertidos, así
+    -- que el primero la CERRABA y la base no arrancaba. Lo cazó 'node --check'.
+    --
+    -- Las columnas en NULO significan «lo que diga la general», que no es lo
+    -- mismo que «vacío»: por eso no llevan valor por omisión.
+    CREATE TABLE IF NOT EXISTS doc_template_overrides (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      doc_kind       TEXT    NOT NULL,
+      organization_id INTEGER NOT NULL REFERENCES organizations(id),
+      name           TEXT,
+      copies_json    TEXT,
+      areas_json     TEXT,
+      retention_years INTEGER,
+      requires_signature INTEGER,
+      signers_json   TEXT,
+      legal_basis    TEXT,
+      -- El país al que pertenece la base legal de ESTA excepción. Sirve para lo
+      -- mismo que en la general: no imprimir una norma que no aplica.
+      legal_basis_country TEXT,
+      active         INTEGER NOT NULL DEFAULT 1,
+      created_by     INTEGER REFERENCES users(id),
+      created_at     TEXT    NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(doc_kind, organization_id)
+    );
+
     -- Cada soporte emitido. Es la guía en el sistema.
     CREATE TABLE IF NOT EXISTS doc_issuances (
       id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -175,4 +222,38 @@ module.exports = function documentSupportSchema(db, safeAlter) {
      JSON.stringify(["COM", "OPP"]), 5, 1,
      JSON.stringify(["Por GLV", "Por el cliente"]), null],
   ].forEach(r => ins.run(...r)))();
+
+  // ─── GOS-135 · DE QUÉ PAÍS ES LA BASE LEGAL DE CADA PLANTILLA ─────────────
+  //
+  // EL DEFECTO, LATENTE Y COMPROBABLE
+  //
+  // Siete plantillas traen `legal_basis`, y cuatro de ellas son normas o
+  // deberes COLOMBIANOS:
+  //
+  //   PERMISO_TRABAJO   «Decreto 1072 de 2015 y Resolución 4272 de 2021»
+  //   REMESA_TERRESTRE  «Registro Nacional de Despachos de Carga» (el RNDC)
+  //   REPORTE_ACCIDENTE «Reporte a la aseguradora dentro de dos días hábiles»
+  //   ENTREGA_EPP       «Conservación de veinte años desde el retiro»
+  //
+  // Un documento emitido por la empresa de Brasil o la de Miami heredaba la
+  // cita colombiana. Hoy ninguna pantalla la imprime —lo comprobé—, así que es
+  // un defecto LATENTE y lo digo así en vez de inflarlo: está en el dato y en
+  // lo que devuelve la ruta, y el día que se imprima sale una norma que no
+  // aplica en el documento de otro país.
+  //
+  // POR QUÉ SOLO ESTAS CUATRO
+  //
+  // Las otras tres —el tiquete de báscula, el acta de descargue y la
+  // inspección BASC— dicen PARA QUÉ sirve el papel, no qué norma lo exige, y
+  // eso vale en cualquier país. Marcarlas también sería ensanchar la marca
+  // hasta que no signifique nada.
+  //
+  // Lo que esto NO hace: inventar la base legal de Brasil ni la de Miami. No
+  // la sé y no se adivina. El sistema dirá que para esa entidad no hay base
+  // registrada, que es la verdad.
+  safeAlter("ALTER TABLE doc_templates ADD COLUMN legal_basis_country TEXT");
+  const marcar = db.prepare(
+    "UPDATE doc_templates SET legal_basis_country = 'CO' WHERE doc_kind = ?");
+  db.transaction(() => ["PERMISO_TRABAJO", "REMESA_TERRESTRE",
+                        "REPORTE_ACCIDENTE", "ENTREGA_EPP"].forEach(k => marcar.run(k)))();
 };

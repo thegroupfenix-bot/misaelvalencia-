@@ -675,3 +675,128 @@ lista de precios de una empresa queda visible para la otra. Dentro de la deuda
 de alcance de la Fase 5 (233 tablas pendientes), ésta no es una más: es la
 tabla cuyo contenido vale dinero para un competidor. Debería ir primero en esa
 cola, no por orden alfabético.
+
+---
+
+## Hallazgo del 2026-12-13 (GOS-341) · La llave del superusuario no dejaba marca
+
+**Clase:** no es un escalamiento de privilegio. Es un **control que no quedaba
+por escrito**, que a efectos de una revisión posterior es parecido.
+
+**Qué se midió.** Cuatro sitios exceptúan al superusuario de una regla:
+
+| Sitio | La regla que salta |
+|---|---|
+| `POST /port-ops/loading-orders/:id/authorize` | quien crea la orden de cargue no la autoriza |
+| `POST /tariffs/:id/approve` | quien carga una tarifa no la pone en vigencia |
+| `POST /tariffs/settlements/:id/approve` | quien liquida no aprueba su liquidación |
+| `PATCH /documents/:id/status` | la máquina de transiciones del documento |
+
+**La excepción es del dueño y se queda** (su respuesta 16: «solo un superusuario
+podrá hacerlo»). Lo que estaba mal es que el resultado quedaba en la bitácora
+**idéntico a un acto legítimo**: `TARIFF_APPROVE` sin una palabra sobre que el
+que aprobó es el que cargó, y `doc_status: Cancelado → Activo` igual que una
+transición permitida —resucitar un documento cancelado se leía como un cambio de
+estado cualquiera—.
+
+El dato era **derivable** —`created_by` y `approved_by` están los dos en la
+fila— y nadie lo derivaba.
+
+**Cerrado nombrándolo, no bloqueándolo.** Mismo patrón que GOS-97: la llave abre
+y la marca queda. La regla vive en un solo ayudante,
+`marcaDeAutoaprobacion`, y no en cuatro copias.
+
+**Lo que se verificó y está BIEN**, porque un informe que solo trae problemas no
+deja saber qué quedó cubierto:
+
+- El rol se **relee de la base** en cada petición, así que un token viejo de
+  alguien ya degradado no abre la llave.
+- La máquina de transiciones **se aplica** a todos los demás: un
+  `CORPORATE_ADMIN` sigue sin poder resucitar un documento cancelado, con
+  prueba.
+- `tariffs` no tiene columna de empresa porque es catálogo **del terminal**, no
+  de la empresa: la consulta sin filtro de alcance que aparece ahí **no es
+  fuga**.
+
+**Queda abierto en este frente:** si la excepción debe seguir siendo del rol
+`SUPER_ADMIN` a secas, o pasar al eje aditivo como una función concedible
+—`SALTA_SEGREGACION`— que se pueda dar y quitar. Hoy es del rol, y un rol no se
+puede retirar por un rato.
+
+---
+
+## 2026-12-13 · Pasada de lógica ilógica sobre el módulo de admisibilidad
+
+El dueño pidió un cuarto agente que haga «todas esas cosas inverosímiles que uno
+puede creer que alguien no haría». Esta pasada no buscó errores: buscó respuestas
+a una sola pregunta, **¿cómo haría esto alguien que no quiere que se note?**, y
+cada respuesta se MIDIÓ antes de afirmarla.
+
+### El patrón que apareció dos veces
+
+En los dos hallazgos reales, **la guarda estaba puesta en una puerta y al estado
+prohibido se llegaba por otra**. Ninguno de los dos exige hacer algo indebido:
+las dos operaciones son legítimas y tienen permiso legítimo. Lo que nadie había
+pensado es su efecto lateral.
+
+Vale escribirlo porque es una forma de buscar, no un defecto suelto: donde el
+sistema prohíbe CREAR un estado, hay que preguntarse si se llega a ese estado
+EDITANDO.
+
+### Hallazgo 1 (GOS-360) · Reabrir una ruta borraba por qué se cerró
+
+`confirmarRuta` ejecutaba `ON CONFLICT ... DO UPDATE SET withdrawn_at = NULL,
+withdrawn_by = NULL, withdraw_reason = NULL`. Medido:
+
+    confirmar → retirar («brote de fiebre aftosa») → reconfirmar
+    withdraw_reason → NULL
+
+Escenario: una ruta se cierra por un brote, una venta queda bloqueada por eso
+(GOS-352), alguien con permiso de ganadería la reconfirma para destrabarla, y la
+evidencia del cierre desaparece. Y la «fuente» que justifica la reapertura solo
+se comprueba por LONGITUD: «yo digo que ya pasó» entra como justificación.
+
+CERRADO conservando la historia —motivo, fecha, quién reabrió— en la FILA, no
+solo en una bitácora: un dato que solo vive en un registro que nadie consulta es
+un dato que en la práctica no existe. La reapertura NO se bloquea: una ruta se
+reabre de verdad cuando el brote termina.
+
+### Hallazgo 2 (GOS-361) · Una confirmación sin requisitos no confirma nada
+
+`confirmarRuta` PROHÍBE confirmar con cero requisitos —«confirmar que el catálogo
+está completo cuando está vacío diría que el destino no exige nada»— pero
+desactivar el último requisito DESPUÉS llega al mismo estado. Medido: requisitos
+activos 0, ruta SIGUE CONFIRMADA.
+
+Efecto: `expedienteDeLote` declaraba `catalogo_confirmado` y la lista de
+faltantes quedaba vacía, así que el expediente decía «cumple todo» PORQUE NO HAY
+NADA contra qué compararlo.
+
+CERRADO derivando la confirmación en vez de bloquear el desactivar: quitar un
+requisito que de verdad dejó de aplicar es legítimo.
+
+### Intentos que NO prosperaron (medidos, sin hallazgo)
+
+Se anotan porque un negativo comprobado también sirve: dice qué quedó cubierto y
+evita volver a gastar el tiempo.
+
+1. **Marcar un requisito como NO OBLIGATORIO para esconderlo.** No funciona:
+   sigue listado en el expediente con su estado, el campo `mandatory` viaja en
+   cada fila, y la pantalla lo rotula «(opcional)».
+
+2. **Cambiar el precio de una cotización aprobada.** No hay ninguna ruta de
+   edición, y `calculate` exige `price_locked` libre Y estado DRAFT o REJECTED.
+
+3. **Aprobar, rechazar y recalcular más barato.** Cerrado: `reject` solo admite
+   `PENDING_APPROVAL` o `DRAFT`, así que una cotización APROBADA no se puede
+   rechazar. Y el precio mínimo autorizado queda fotografiado en la cotización,
+   de modo que cambiar la matriz después no altera lo aprobado.
+
+### Lo que quedaba pendiente, ya cerrado
+
+Las 14 funciones de servicio que escriben dos o más veces sin transacción se
+revisaron LAS CATORCE: cero defectos reales. Tres son ramas excluyentes —ternario,
+`if/else` o retorno temprano—, dos deliberadas con su motivo escrito, y el resto
+pares «escritura + aviso» donde la transacción sería un error, porque desharía una
+firma legítima por no haber podido notificar. El detalle está en
+`docs/COLA_DE_TRABAJO.md`.

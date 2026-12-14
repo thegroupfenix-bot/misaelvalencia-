@@ -74,7 +74,7 @@ test("clave válida: alta única; reintentos 200 duplicate, mismo client_id, 1/1
 test("permisos: una sesión de usuario (cookie) sin clave no sirve para /clients/kyc", async () => {
   process.env.KYC_BRIDGE_SECRET = SECRET;
   const jwt = require("jsonwebtoken");
-  const id = db.prepare("INSERT INTO users (username, password, role, name, email, active) VALUES ('adm_auth','x','SUPER_ADMIN','a','a@example.invalid',1)").run().lastInsertRowid;
+  const id = db.prepare("INSERT INTO users (username, password, role, name, email, active, organization_id) VALUES ('adm_auth','x','SUPER_ADMIN','a','a@example.invalid',1, (SELECT id FROM organizations WHERE code='GLV'))").run().lastInsertRowid;
   const cookie = `glv_token=${jwt.sign({ id, username: "adm_auth", role: "SUPER_ADMIN" }, process.env.JWT_SECRET)}`;
   assert.equal((await post(body("GLV-CL-AUTH-E0"), { Cookie: cookie })).status, 401);
   assert.deepEqual(rows("GLV-CL-AUTH-E0"), none);

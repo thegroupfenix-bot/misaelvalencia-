@@ -226,7 +226,7 @@ test("AMBOS aparece cuando la función está de verdad concedida", async () => {
   db.prepare("INSERT INTO function_permissions (function_id,permission_id) VALUES (?,?)")
     .run(fn, permId);
   const u = usuario("ej_admin_fn", "CORPORATE_ADMIN");
-  db.prepare("INSERT INTO user_functions (user_id,function_id,granted) VALUES (?,?,1)")
+  db.prepare("INSERT INTO user_functions (user_id,function_id,granted,valid_from) VALUES (?,?,1,'2000-01-01')")
     .run(u.id, fn);
 
   assert.equal((await call("/t/solo-admin", u)).status, 200);

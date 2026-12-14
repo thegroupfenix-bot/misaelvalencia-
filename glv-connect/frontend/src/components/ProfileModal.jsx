@@ -81,17 +81,29 @@ export function ProfileModal({ user, onComplete, existingProfile = null, editMod
 
   const isComplete = !!(form.phone && form.signature_b64);
 
-  return (
-    <div style={{
-      position: "fixed", inset: 0, background: "rgba(0,0,0,0.75)",
-      display: "flex", alignItems: "center", justifyContent: "center",
-      zIndex: 9999, padding: "1rem"
-    }}>
-      <div style={{
+  // Ambos modos son bloques del flujo de la página (sin diálogo ni capa que
+  // cubra el viewport). El primer acceso sigue siendo obligatorio: App.jsx no
+  // monta el portal hasta que este paso termina.
+  const outerStyle = editMode
+    ? { width: "100%", marginBottom: "1.5rem" }
+    : {
+        minHeight: "100vh", width: "100%", boxSizing: "border-box", background: "#f3f4f6",
+        display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "2rem 1rem"
+      };
+  const innerStyle = editMode
+    ? {
         background: "#fff", borderRadius: 16, width: "100%", maxWidth: 580,
-        maxHeight: "90vh", overflowY: "auto", padding: "2rem",
-        boxShadow: "0 8px 48px rgba(0,0,0,0.28)"
-      }}>
+        padding: "2rem", border: "1px solid #e5e7eb"
+      }
+    : {
+        background: "#fff", borderRadius: 16, width: "100%", maxWidth: 580,
+        padding: "2rem", border: "1px solid #e5e7eb"
+      };
+
+  return (
+    <div style={outerStyle} data-testid={editMode ? "profile-panel" : "profile-setup-modal"}
+      {...(editMode ? { role: "region", "aria-label": "Mi Perfil" } : { role: "main", "aria-label": "Completa tu perfil" })}>
+      <div style={innerStyle}>
         <div style={{ textAlign: "center", marginBottom: "1.5rem" }}>
           <div style={{
             width: 56, height: 56, borderRadius: 50, background: "#1B2A4A",
@@ -99,7 +111,7 @@ export function ProfileModal({ user, onComplete, existingProfile = null, editMod
           }}>
             <i className="ti ti-user-check" style={{ fontSize: 26, color: "#fff" }} />
           </div>
-          <h2 style={{ fontSize: 20, fontWeight: 700, color: "#1B2A4A", margin: "0 0 4px" }}>
+          <h2 style={{ fontSize: 20, fontWeight: 700, color: "var(--accent)", margin: "0 0 4px" }}>
             {editMode ? "Mi Perfil" : "Completa tu perfil de agente"}
           </h2>
           <p style={{ fontSize: 13, color: "#6b7280", margin: 0 }}>

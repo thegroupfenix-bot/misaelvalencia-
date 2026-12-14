@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { api } from "../api.js";
 import { Card, Btn, Chip, Table, Empty, Stat, Field } from "./ui/Kit.jsx";
 import { printDocument } from "./ui/printDoc.js";
+import { inputEstilo } from "./ui/Acciones.jsx";
 
 // Operación portuaria — patio, báscula, bodega y equipos.
 
@@ -126,6 +127,11 @@ export function PortOpsPanel({ user, showNotif }) {
           Patio, báscula, bodega y equipos.
         </p>
       </header>
+
+      {/* GOS-335 · Los maestros van ARRIBA de todo: sin transportadora, vehículo
+          y conductor no se puede emitir una orden de cargue, así que es lo
+          primero que hay que cargar en un puerto que arranca. */}
+      <MaestrosDelPuerto />
 
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 16 }}>
         <Stat label="Camiones en patio" value={enPatio.length} tone={enPatio.length ? "info" : "neutral"} />
@@ -269,6 +275,197 @@ export function PortOpsPanel({ user, showNotif }) {
     </div>
   );
 }
+
+// ─── GOS-335 · LOS MAESTROS DEL PUERTO, QUE NO SE PODÍAN CARGAR ─────────────
+//
+// EL HUECO
+//
+// `port_carriers`, `port_vehicles` y `port_drivers` estaban en CERO y son
+// requisito de las órdenes de cargue y las visitas de camión. El servidor sí
+// sabía crearlos —`POST /port-ops/masters/:kind`, con su registro de campos
+// obligatorios— y `api.js` tenía los ayudantes.
+//
+// Pero ninguna pantalla los llamaba: `getPortMasters` se usaba para LEER, y
+// `createPortMaster` no lo usaba nadie. El panel listaba transportadoras,
+// vehículos y conductores que nunca se podían crear, los selectores salían
+// vacíos, y **el módulo completo no arrancaba**.
+//
+// POR QUÉ ESTE FORMULARIO ES GENÉRICO
+//
+// Son seis catálogos con campos distintos, y el servidor ya tiene el registro de
+// cuáles son y cuáles obligatorios. Escribir seis formularios a mano significa
+// seis copias de esa lista que se desfasan el día que el servidor cambie un
+// obligatorio — y entonces el formulario deja mandar algo que va a ser rechazado,
+// o exige algo que ya no hace falta.
+//
+// Así que los campos SE PIDEN. La pantalla no sabe qué lleva una báscula.
+//
+// LO QUE SÍ DECIDE LA PANTALLA
+//
+// · Marcar los obligatorios con asterisco y no dejar enviar sin ellos: el
+//   servidor contesta `REQUIRED_FIELDS` con la lista, y ofrecer el botón para que
+//   falle enseña que los botones mienten.
+// · Traducir `DUPLICATE`: el servidor lo distingue del resto, y «ya existe uno
+//   con ese código» manda a cambiar un dato, no a llamar a soporte.
+// · Dejar CORREGIR uno ya creado. Un conductor con la licencia mal tecleada
+//   bloquea un cargue, y sin edición habría que crear otro y dejar el malo ahí.
+function MaestrosDelPuerto() {
+  const [defs, setDefs] = useState(null);
+  const [kind, setKind] = useState("carriers");
+  const [items, setItems] = useState([]);
+  const [f, setF] = useState({});
+  const [editando, setEditando] = useState(null);
+  const [error, setError] = useState(null);
+  const [obrando, setObrando] = useState(false);
+  const [abierto, setAbierto] = useState(false);
+
+  useEffect(() => {
+    let vivo = true;
+    api.listPortMasterDefs()
+      .then(r => { if (vivo) setDefs(r?.maestros ?? null); })
+      .catch(() => { if (vivo) setDefs(null); });
+    return () => { vivo = false; };
+  }, []);
+
+  const recargar = useCallback(() => {
+    api.getPortMasters(kind)
+      .then(r => setItems(r?.items ?? []))
+      .catch(() => setItems([]));
+  }, [kind]);
+
+  useEffect(() => { recargar(); }, [recargar]);
+
+  const def = defs?.[kind] ?? null;
+  const campos = def?.campos ?? [];
+  const obligatorios = def?.obligatorios ?? [];
+  const faltan = obligatorios.filter(c => !String(f[c] ?? "").trim());
+
+  async function guardar() {
+    setObrando(true); setError(null);
+    try {
+      const cuerpo = {};
+      for (const c of campos) {
+        const v = String(f[c] ?? "").trim();
+        if (v !== "") cuerpo[c] = v;
+      }
+      const r = editando
+        ? await api.updatePortMaster(kind, editando, cuerpo)
+        : await api.createPortMaster(kind, cuerpo);
+      if (r?.ok === false) {
+        // El servidor distingue el duplicado del resto. Mostrar «DUPLICATE» manda
+        // a llamar a soporte; decir qué pasó manda a cambiar un dato.
+        setError(r.error === "DUPLICATE"
+          ? "Ya existe uno con ese código o documento. Revise la lista de abajo: " +
+            "puede que solo haya que corregir el que ya está."
+          : r.error === "REQUIRED_FIELDS"
+            ? `Faltan datos obligatorios: ${(r.fields || []).join(", ")}.`
+            : (r.detail || r.error));
+        return;
+      }
+      setF({}); setEditando(null); setAbierto(false);
+      recargar();
+    } catch (e) { setError(e.message); }
+    finally { setObrando(false); }
+  }
+
+  function editar(it) {
+    const copia = {};
+    for (const c of campos) if (it[c] != null) copia[c] = String(it[c]);
+    setF(copia); setEditando(it.id); setAbierto(true); setError(null);
+  }
+
+  return (
+    <Card style={{ marginTop: 16 }}>
+      <div style={{ display: "flex", justifyContent: "space-between",
+                    alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
+        <div>
+          <strong>Maestros del puerto</strong>
+          <p style={{ margin: "4px 0 0", fontSize: 12.5, color: "var(--muted)" }}>
+            Transportadoras, vehículos, conductores, básculas, ubicaciones y
+            equipos. <strong>Sin ellos no se puede emitir una orden de cargue</strong>.
+          </p>
+        </div>
+        {!abierto && (
+          <Btn variant="primary"
+               onClick={() => { setF({}); setEditando(null); setError(null); setAbierto(true); }}>
+            Cargar uno nuevo
+          </Btn>
+        )}
+      </div>
+
+      <div style={{ marginTop: 12, display: "flex", gap: 8, flexWrap: "wrap" }}>
+        {Object.keys(defs || {}).map(k => (
+          <Btn key={k} variant={kind === k ? "primary" : "default"}
+               onClick={() => { setKind(k); setF({}); setEditando(null); setError(null); }}>
+            {ETIQUETA_MAESTRO[k] || k}
+          </Btn>
+        ))}
+      </div>
+
+      {abierto && def && (
+        <div style={{ marginTop: 12, paddingTop: 12,
+                      borderTop: "1px solid var(--line)", display: "grid", gap: 10 }}>
+          <strong style={{ fontSize: 13.5 }}>
+            {editando ? "Corregir" : "Cargar"} — {ETIQUETA_MAESTRO[kind] || kind}
+          </strong>
+          <div style={{ display: "grid", gap: 10,
+                        gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))" }}>
+            {campos.map(c => (
+              <Field key={c} label={`${c}${obligatorios.includes(c) ? " *" : ""}`}>
+                <input style={inputEstilo} value={f[c] ?? ""} disabled={obrando}
+                       onChange={e => setF(v => ({ ...v, [c]: e.target.value }))} />
+              </Field>
+            ))}
+          </div>
+
+          {error && <Card tone="danger" compact>{error}</Card>}
+
+          <div style={{ display: "flex", gap: 8 }}>
+            <Btn variant="primary" disabled={obrando || faltan.length > 0}
+                 onClick={guardar}>{editando ? "Guardar cambios" : "Cargar"}</Btn>
+            <Btn variant="ghost" disabled={obrando}
+                 onClick={() => { setAbierto(false); setEditando(null); setError(null); }}>
+              Cancelar
+            </Btn>
+            {faltan.length > 0 && (
+              <span style={{ fontSize: 12.5, color: "var(--muted)", alignSelf: "center" }}>
+                Faltan: {faltan.join(", ")}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div style={{ marginTop: 12 }}>
+        {items.length === 0 ? (
+          <Empty title={`Sin ${ETIQUETA_MAESTRO[kind] || kind}`}
+                 hint="Cárguelos acá: una orden de cargue necesita transportadora,
+                       vehículo y conductor." />
+        ) : (
+          <Table head={[...campos.slice(0, 5), ""]}>
+            {items.map(it => (
+              <tr key={it.id}>
+                {campos.slice(0, 5).map(c => (
+                  <td key={c} style={{ padding: "7px 12px", fontSize: 12.5 }}>
+                    {it[c] ?? "—"}
+                  </td>
+                ))}
+                <td style={{ padding: "7px 12px" }}>
+                  <Btn onClick={() => editar(it)}>Corregir</Btn>
+                </td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+const ETIQUETA_MAESTRO = {
+  carriers: "Transportadoras", vehicles: "Vehículos", drivers: "Conductores",
+  scales: "Básculas", locations: "Ubicaciones", equipment: "Equipos",
+};
 
 function CloseWeighInline({ onClose, busy }) {
   const [w, setW] = useState("");

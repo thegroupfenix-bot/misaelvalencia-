@@ -218,7 +218,7 @@ test("una acción que el nivel del rol no alcanza solo llega por una función", 
 
   // Con la función concedida, APROBAR aparece y lo demás se conserva.
   const fn = db.prepare("SELECT id FROM functions WHERE code='CARNE_LIBERACION'").get().id;
-  db.prepare("INSERT INTO user_functions (user_id, function_id, granted) VALUES (?,?,1)")
+  db.prepare("INSERT INTO user_functions (user_id, function_id, granted, valid_from) VALUES (?,?,1,'2000-01-01')")
     .run(nadieId, fn);
   try {
     const conFuncion = await call("POST", "/meat-export/release", { token: NADIE, body: {} });

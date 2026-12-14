@@ -829,3 +829,171 @@ describe("Migration — name_pii_cleared_at: clients.name se limpia para registr
       "legacy records without kyc_data must not be altered by migration (requires manual review)");
   });
 });
+
+// ─── 8. GOS-78 · El usuario del portal no se le quita a su dueño ─────────────
+//
+// EL DEFECTO
+//
+// El usuario del portal del cliente sale de `glv_code || glv_code_permanent`,
+// y al activar se hacía:
+//
+//   SELECT id FROM users WHERE username = ?
+//   -> si existe: UPDATE users SET linked_client_id = ?, role='CLIENT', email = ?
+//
+// Sin mirar de quién era esa cuenta. El cliente legítimo perdía su portal y su
+// correo quedaba reemplazado por el del otro expediente —y con ese correo se
+// pide el enlace de contraseña, así que es la cuenta entera—.
+//
+// CÓMO SE LLEGA A QUE EXISTA
+//
+// Son DOS espacios de nombres sin garantía de unicidad entre ellos:
+// `glv_code` lo manda el formulario web en el cuerpo de `POST /clients/kyc` y
+// no tenía índice único; `glv_code_permanent` lo acuña el sistema con la
+// secuencia y sí lo tiene. Un `glv_code` igual a un `glv_code_permanent` ya
+// acuñado da el mismo usuario de portal, y el formato es predecible.
+//
+// No es alcanzable desde fuera —`POST /clients/kyc` exige el secreto del
+// puente— pero sí por colisión entre los dos espacios, y el daño no lo hacía
+// la colisión sino cómo se atendía.
+
+describe("GOS-78 · activar un cliente no reasigna la cuenta de portal de otro", () => {
+  let agente;
+  let clienteA, clienteB;
+
+  // LA COLISIÓN ES ENTRE LAS DOS COLUMNAS, NO DENTRO DE UNA
+  //
+  // Mi primera versión de esta prueba sembraba DOS clientes con el mismo
+  // `glv_code`, y el `before` se cayó con SQLITE_CONSTRAINT_UNIQUE: el índice
+  // único que este mismo commit agrega ya lo impide. O sea que la prueba me
+  // demostró que la otra mitad del arreglo funciona.
+  //
+  // El caso que SIGUE siendo alcanzable —y el que de verdad pasa— es entre los
+  // dos espacios de nombres, que tienen índices separados:
+  //
+  //   el cliente A lleva el código en `glv_code_permanent`, acuñado por el
+  //   sistema, y su cuenta de portal se llama así;
+  //
+  //   el formulario web manda para el cliente B un `glv_code` con ESE MISMO
+  //   texto. Ningún índice se queja, porque son columnas distintas.
+  //
+  // Y el formato del permanente es predecible: `GLV-CO-CLI-<año>-<5 dígitos>`.
+  const codigo = "GLV-CO-CLI-2026-09999";
+
+  before(async () => {
+    agente = await loginAsAdmin();
+
+    // Cliente A: el código en la columna PERMANENTE, y su cuenta de portal.
+    clienteA = db.prepare(`INSERT INTO clients
+      (type, name, glv_code_permanent, email, lead_status, kyc_status,
+       registration_source, active)
+      VALUES ('buyer','Cliente A',?, 'a@cliente.test','QUALIFIED','ACTIVE_CLIENT','MANUAL',1)`)
+      .run(codigo).lastInsertRowid;
+    db.prepare(`INSERT INTO users
+      (username, password, role, name, email, linked_client_id, active, organization_id)
+      VALUES (?, 'x', 'CLIENT', 'Cliente A', 'a@cliente.test', ?, 1, (SELECT id FROM organizations WHERE code='GLV'))`)
+      .run(codigo.toLowerCase(), clienteA);
+
+    // Cliente B: OTRO expediente, con ese texto en la columna del formulario.
+    clienteB = db.prepare(`INSERT INTO clients
+      (type, name, glv_code, email, lead_status, kyc_status, registration_source, active)
+      VALUES ('buyer','Cliente B',?, 'b@otro.test','QUALIFIED','COMMERCIAL_APPROVED','MANUAL',1)`)
+      .run(codigo).lastInsertRowid;
+  });
+
+  test("el índice único impide, además, dos expedientes con el mismo glv_code", () => {
+    // La otra mitad del arreglo. `glv_code` no tenía índice único y es el que
+    // llega del formulario web.
+    assert.throws(() => db.prepare(`INSERT INTO clients
+      (type, name, glv_code, lead_status, kyc_status, registration_source, active)
+      VALUES ('buyer','Cliente C',?, 'QUALIFIED','PRE_REGISTRATION','WEB_KYC',1)`)
+      .run(codigo), /UNIQUE/i);
+  });
+
+  test("activar al segundo expediente se rechaza con 409 y dice qué corregir", async () => {
+    const res = await agente
+      .patch(`/clients/${clienteB}/kyc-status`)
+      .send({ kyc_status: "ACTIVE_CLIENT" });
+
+    assert.equal(res.status, 409, JSON.stringify(res.body));
+    assert.equal(res.body.error, "CLIENT_PORTAL_USERNAME_EN_USO");
+    // El mensaje tiene que decir qué hacer: reintentar no va a funcionar nunca.
+    assert.match(res.body.detail, /corrija el código/i);
+    assert.ok(!/int[eé]ntelo de nuevo/i.test(JSON.stringify(res.body)),
+      "un choque de código no se arregla reintentando, y el mensaje no debe sugerirlo");
+  });
+
+  test("la cuenta del cliente A quedó intacta: su cliente y su correo", () => {
+    const cuenta = db.prepare(
+      "SELECT linked_client_id, email, role FROM users WHERE username = ?")
+      .get(codigo.toLowerCase());
+    assert.equal(cuenta.linked_client_id, clienteA,
+      "la cuenta de A quedó apuntando a otro cliente");
+    assert.equal(cuenta.email, "a@cliente.test",
+      "el correo de A fue reemplazado: con ese correo se pide la contraseña");
+    assert.equal(cuenta.role, "CLIENT");
+  });
+
+  test("y el cliente B NO quedó activado: la transacción se revirtió entera", () => {
+    const b = db.prepare("SELECT kyc_status, glv_code_permanent FROM clients WHERE id = ?")
+      .get(clienteB);
+    assert.equal(b.kyc_status, "COMMERCIAL_APPROVED",
+      "B quedó activado sin cuenta de portal propia");
+    assert.equal(b.glv_code_permanent, null,
+      "se consumió un código permanente para una activación que no ocurrió");
+  });
+
+  test("reactivar al MISMO cliente sigue funcionando", async () => {
+    // Es el caso legítimo de esa rama y no se puede haber dañado: la cuenta ya
+    // existe y hay que volver a habilitarla.
+    const res = await agente
+      .patch(`/clients/${clienteA}/kyc-status`)
+      .send({ kyc_status: "ACTIVE_CLIENT" });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const cuenta = db.prepare(
+      "SELECT linked_client_id, active FROM users WHERE username = ?").get(codigo.toLowerCase());
+    assert.equal(cuenta.linked_client_id, clienteA);
+    assert.equal(cuenta.active, 1);
+  });
+
+  test("un expediente sin código recibe uno al activarse, y ese es su usuario", async () => {
+    // ERROR MÍO, Y LA PRUEBA ME CORRIGIÓ
+    //
+    // Escribí esta prueba esperando un 409 `CLIENT_PORTAL_USERNAME_MISSING`,
+    // porque el código lanza ese error cuando no hay código. Devolvió 200.
+    //
+    // La razón: la activación acuña el código permanente cuando falta
+    // —`if (ACTIVE_CLIENT && !client.glv_code_permanent)`— y `''` es falso,
+    // así que mi cliente «sin código» recibió uno. Después de ese paso
+    // `glv_code || glv_code_permanent` NUNCA está vacío.
+    //
+    // O sea que `CLIENT_PORTAL_USERNAME_MISSING` es CÓDIGO MUERTO. El mapeo a
+    // 409 se conserva porque no cuesta nada y queda correcto si la acuñación
+    // cambia, pero no se puede decir que sea un camino vivo.
+    //
+    // Lo que esta prueba fija es el invariante de verdad, que es más fuerte:
+    // toda activación deja al expediente con código, y el usuario del portal
+    // sale de él.
+    const sinCodigo = db.prepare(`INSERT INTO clients
+      (type, name, glv_code, glv_code_permanent, email, lead_status, kyc_status,
+       registration_source, active)
+      VALUES ('buyer','Sin codigo', NULL, NULL, 'sc@cliente.test','QUALIFIED',
+              'COMMERCIAL_APPROVED','MANUAL',1)`).run().lastInsertRowid;
+
+    const res = await agente
+      .patch(`/clients/${sinCodigo}/kyc-status`)
+      .send({ kyc_status: "ACTIVE_CLIENT" });
+
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const fila = db.prepare(
+      "SELECT glv_code, glv_code_permanent FROM clients WHERE id = ?").get(sinCodigo);
+    assert.ok(fila.glv_code_permanent, "la activación no asignó código permanente");
+    assert.match(fila.glv_code_permanent, /^GLV-CO-CLI-\d{4}-\d{5}$/);
+
+    // Y la cuenta de portal se llama como ese código, que es la regla del dueño.
+    const cuenta = db.prepare(
+      "SELECT username FROM users WHERE linked_client_id = ? AND role = 'CLIENT'")
+      .get(sinCodigo);
+    assert.ok(cuenta, "no se creó la cuenta de portal");
+    assert.equal(cuenta.username, fila.glv_code_permanent.toLowerCase());
+  });
+});

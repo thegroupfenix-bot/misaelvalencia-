@@ -33,8 +33,13 @@ export function Card({ children, tone: t = "surface", compact, style, ...rest })
 export function Btn({ children, variant = "default", disabled, style, ...rest }) {
   const V = {
     default: { bg: "var(--surface)", fg: "var(--fg)",      bd: "var(--line)" },
-    primary: { bg: "var(--accent)",  fg: "#fff",            bd: "var(--accent)" },
-    danger:  { bg: "var(--danger-fg)", fg: "#fff",          bd: "var(--danger-fg)" },
+    // GOS-411 · El texto va del TOKEN, no escrito a mano. Los dos fondos
+    // voltean con el tema y `#fff` no: en oscuro el acento se vuelve azul CLARO
+    // --blanco encima, 3,23:1-- y el peligro, rojo CLARO --2,77:1, y ese es el
+    // boton de borrar--. El par fondo/texto voltea junto o no voltea ninguno.
+    // Con los tokens: 14,22 y 5,80 el primario; 6,47 y 6,77 el de peligro.
+    primary: { bg: "var(--accent)",  fg: "var(--accent-fg)", bd: "var(--accent)" },
+    danger:  { bg: "var(--danger-fg)", fg: "var(--on-danger)", bd: "var(--danger-fg)" },
     ghost:   { bg: "transparent",    fg: "var(--muted)",    bd: "transparent" },
   }[variant] || {};
   return (
@@ -142,6 +147,56 @@ export function Empty({ icon = "○", title, hint }) {
       <div style={{ fontSize: 26, opacity: .35, marginBottom: 8 }} aria-hidden>{icon}</div>
       <div style={{ fontSize: 14, fontWeight: 550, marginBottom: 3 }}>{title}</div>
       {hint && <div style={{ fontSize: 12.5, color: "var(--muted)", maxWidth: 380, margin: "0 auto", lineHeight: 1.55 }}>{hint}</div>}
+    </div>
+  );
+}
+
+// ─── GOS-111 · UN FALLO NO SE MUESTRA COMO «NO HAY NADA» ────────────────────
+//
+// Lo encontró el auditor de uso real, y el caso que lo destapó es el peor
+// posible: `GET /receptions` respondía 500 el 100 % de las veces —un nombre de
+// campo equivocado en el servicio— y la pantalla de actas de recibo lo mostraba
+// como «Sin actas todavía».
+//
+// Así que quien acababa de registrar un acta —el documento con el que se cierra
+// una entrega y se mide el faltante— abría la lista y veía que no había nada. La
+// conclusión razonable es que el acta se perdió, y la siguiente acción es
+// volver a registrarla.
+//
+// Un error que la pantalla traduce a «no hay datos» es PEOR que un error
+// visible: el visible se reporta, éste se interpreta mal. Y es exactamente lo
+// que el dueño pidió que no pasara cuando dijo que ninguna pantalla puede
+// quedar en blanco ni mentir sobre lo que hay.
+//
+// `useDatos` ya devolvía `error` y siete pantallas no lo leían. Esto es el
+// componente que lo dice, para que no haya que escribirlo siete veces.
+export function Fallo({ error, que = "estos datos", onRecargar }) {
+  if (!error) return null;
+  const detalle = error?.message || String(error || "");
+  return (
+    <div role="alert" style={{
+      padding: "16px 18px",
+      // GOS-413 · `--danger` NO EXISTE. Esto funcionaba solo por el respaldo
+      // `#b4232a`, que es fijo y no voltea; y el dia que alguien defina
+      // `--danger` la tarjeta cambiaria sola. Los tokens que si existen son
+      // `--danger-bg` y `--danger-bd`, y ademas voltean con el tema.
+      border: "1px solid var(--danger-bd)",
+      borderRadius: 10,
+      background: "var(--danger-bg)",
+    }}>
+      <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 4 }}>
+        No se pudieron cargar {que}
+      </div>
+      <div style={{ fontSize: 12.5, color: "var(--muted)", lineHeight: 1.55 }}>
+        Esto <strong>no significa que no haya datos</strong>: significa que la
+        consulta falló. No vuelva a registrar lo que ya registró.
+        {detalle && <> El servidor dijo: <code>{detalle}</code>.</>}
+      </div>
+      {onRecargar && (
+        <div style={{ marginTop: 10 }}>
+          <Btn kind="ghost" onClick={onRecargar}>Reintentar</Btn>
+        </div>
+      )}
     </div>
   );
 }

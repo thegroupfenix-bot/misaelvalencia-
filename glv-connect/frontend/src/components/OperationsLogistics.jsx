@@ -1,20 +1,14 @@
 import { useState, useEffect, useCallback } from "react";
 import { api } from "../api.js";
+import { roleLevel as rl } from "../roleLevels.js";
+import { PANEL_EN_LINEA, alMontar } from "./panelEnLinea.js";
 
-// ── Role level map ────────────────────────────────────────────────────────────
-const RL = {
-  SUPER_ADMIN:100, CORPORATE_ADMIN:90, CFO:80, DIRECTOR:75, DIRECTIVO:75,
-  COMMERCIAL_MANAGER:72, COMMERCIAL_DIRECTOR:70, COMPLIANCE:65, ACCOUNTING:60,
-  TREASURY:60, AUDIT:55, TAX_REVIEWER:50, COUNTRY_ACCOUNTANT:50, LOGISTICS:45,
-  COMMERCIAL_AGENT:42, AGENTE:40, MEDIA_MANAGER:35, CLIENT:20, SUPPLIER:20,
-};
-const rl = (role) => RL[role] || 0;
 
 // ── Status config ─────────────────────────────────────────────────────────────
 const STATUS_CFG = {
   PREPARACION:    { color:"#6b7280", label:"Preparación" },
   DOCUMENTOS:     { color:"#7c3aed", label:"Documentos" },
-  BOOKING:        { color:"#2563eb", label:"Booking" },
+  BOOKING:        { color:"var(--accent)", label:"Booking" },
   CARGA:          { color:"#0891b2", label:"Carga" },
   EN_TRANSITO:    { color:"#059669", label:"En Tránsito" },
   ARRIBO:         { color:"#d97706", label:"Arribo" },
@@ -32,13 +26,13 @@ const STATUS_LIST = Object.keys(STATUS_CFG);
 const s = {
   page:       { padding:"24px", fontFamily:"var(--font-sans)", color:"var(--color-text-primary)", minHeight:"100vh" },
   header:     { display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:"20px" },
-  title:      { fontSize:"22px", fontWeight:700, color:"#1B2A4A", margin:0 },
+  title:      { fontSize:"22px", fontWeight:700, color:"var(--accent)", margin:0 },
   tabs:       { display:"flex", gap:"4px", borderBottom:"2px solid var(--color-border-tertiary)", marginBottom:"20px" },
   tab:        (active) => ({
     padding:"8px 16px", border:"none", background:"none", cursor:"pointer",
     fontFamily:"var(--font-sans)", fontSize:"14px", fontWeight: active?700:400,
-    color: active?"#1B2A4A":"var(--color-text-secondary)",
-    borderBottom: active?"2px solid #1B2A4A":"2px solid transparent",
+    color: active?"var(--accent)":"var(--color-text-secondary)",
+    borderBottom: active?"2px solid var(--accent)":"2px solid transparent",
     marginBottom:"-2px",
   }),
   btn:        (color="#1B2A4A") => ({
@@ -71,10 +65,10 @@ const s = {
   empty:      { textAlign:"center", padding:"60px 20px", color:"var(--color-text-secondary)" },
   emptyIcon:  { fontSize:"40px", marginBottom:"12px" },
   back:       { display:"inline-flex", alignItems:"center", gap:"6px", background:"none", border:"none", cursor:"pointer", color:"var(--color-text-secondary)", fontFamily:"var(--font-sans)", fontSize:"13px", marginBottom:"12px" },
-  modal:      { position:"fixed", inset:0, background:"rgba(0,0,0,0.5)", display:"flex", alignItems:"center", justifyContent:"center", zIndex:1000 },
+  modal:      { ...PANEL_EN_LINEA, marginBottom:"16px" },
   modalBox:   { background:"var(--color-background-primary)", borderRadius:"12px", padding:"24px", width:"440px", maxWidth:"90vw" },
   section:    { marginBottom:"20px" },
-  sectionTitle:{ fontSize:"13px", fontWeight:700, color:"#1B2A4A", textTransform:"uppercase", letterSpacing:"0.05em", marginBottom:"10px" },
+  sectionTitle:{ fontSize:"13px", fontWeight:700, color:"var(--accent)", textTransform:"uppercase", letterSpacing:"0.05em", marginBottom:"10px" },
   detailGrid: { display:"grid", gridTemplateColumns:"1fr 1fr", gap:"8px" },
   detailItem: { padding:"8px 0", borderBottom:"1px solid var(--color-border-tertiary)" },
   detailKey:  { fontSize:"11px", color:"var(--color-text-secondary)", textTransform:"uppercase" },
@@ -103,12 +97,24 @@ function Loading() {
   return <div style={s.empty}><i className="ti ti-loader" style={{ animation:"spin 1s linear infinite" }}></i> Cargando...</div>;
 }
 
+// ─── GOS-400 · EL AVISO DE «MOTIVO OBLIGATORIO» ERA UN `alert` DEL NAVEGADOR ─
+//
+// No era un dialogo de confirmacion: era el MENSAJE DE VALIDACION de un control
+// que ya esta en linea. Y por eso es peor de lo que su tamanio sugiere: en movil,
+// donde varios navegadores suprimen el `alert`, la persona pulsa Confirmar y NO
+// PASA NADA. Sin mensaje, sin error, sin pista. El boton queda ahi sin responder,
+// y la lectura natural es «la aplicacion esta rota».
+//
+// El comportamiento no cambia --el motivo sigue siendo obligatorio y seguir sin
+// el sigue sin enviar nada-- y solo cambia DONDE SE DICE: en la propia tarjeta,
+// como ya lo hace el componente en linea de las otras vistas.
 function ConfirmModal({ title, body, onConfirm, onCancel, confirmLabel, confirmColor="#dc2626", requireReason }) {
   const [reason, setReason] = useState("");
+  const [error, setError] = useState("");
   return (
-    <div style={s.modal} onClick={onCancel}>
+    <div ref={alMontar} data-panel-en-linea style={s.modal} onClick={onCancel}>
       <div style={s.modalBox} onClick={e => e.stopPropagation()}>
-        <h3 style={{ margin:"0 0 12px", color:"#1B2A4A" }}>{title}</h3>
+        <h3 style={{ margin:"0 0 12px", color:"var(--accent)" }}>{title}</h3>
         {body && <p style={{ margin:"0 0 12px", color:"var(--color-text-secondary)", fontSize:"13px" }}>{body}</p>}
         {requireReason && (
           <div style={{ marginBottom:"12px" }}>
@@ -118,10 +124,19 @@ function ConfirmModal({ title, body, onConfirm, onCancel, confirmLabel, confirmC
               placeholder="Describe el motivo..."/>
           </div>
         )}
+        {error && (
+          <div role="alert" data-error-motivo
+               style={{ marginBottom:"10px", fontSize:"13px", color:"#991b1b" }}>
+            {error}
+          </div>
+        )}
         <div style={{ display:"flex", gap:"8px", justifyContent:"flex-end" }}>
           <button style={s.btnOutline} onClick={onCancel}>Cancelar</button>
           <button style={s.btn(confirmColor)}
-            onClick={() => { if (requireReason && !reason.trim()) return alert("El motivo es obligatorio"); onConfirm(reason); }}
+            onClick={() => {
+              if (requireReason && !reason.trim()) { setError("El motivo es obligatorio."); return; }
+              setError(""); onConfirm(reason);
+            }}
           >{confirmLabel}</button>
         </div>
       </div>
@@ -471,7 +486,7 @@ function DetalleOperacion({ user, opId, setSubview, showNotif }) {
       {/* Header */}
       <div style={{ ...s.card, display:"flex", alignItems:"center", justifyContent:"space-between" }}>
         <div>
-          <div style={{ fontSize:"18px", fontWeight:700, color:"#1B2A4A" }}>{op.operation_number}</div>
+          <div style={{ fontSize:"18px", fontWeight:700, color:"var(--accent)" }}>{op.operation_number}</div>
           <div style={{ display:"flex", gap:"8px", marginTop:"6px", alignItems:"center" }}>
             <StatusBadge status={op.status}/>
             <span style={{ fontSize:"12px", color:"var(--color-text-secondary)" }}>
@@ -495,6 +510,32 @@ function DetalleOperacion({ user, opId, setSubview, showNotif }) {
                 </button>
               );
             }).filter(Boolean).slice(0,3)}
+
+            {/* ─── GOS-401 · CANCELAR NO ERA ALCANZABLE DESDE NINGUNA PANTALLA ───
+                Medido en navegador, no leido: el detalle mostraba «Preparacion,
+                Documentos, Carga» y ningun boton para cancelar. La causa es el
+                `.slice(0,3)` de arriba: CANCELADA es el NOVENO de nueve estados,
+                asi que nunca entra en los tres primeros. Lo comprobe para los
+                nueve estados posibles: en ninguno aparece.
+
+                O sea que existia todo el aparato --el control de confirmacion, el
+                motivo obligatorio, el manejador que envia el cambio-- y NINGUN
+                BOTON LO ALCANZABA. Por eso nunca tuvo prueba: el camino estaba
+                muerto.
+
+                Va APARTE y no subiendo el recorte a nueve, por lo que el recorte
+                protege: mostrar solo los proximos estados desalienta saltarse
+                etapas. Pero cancelar NO ES UNA ETAPA, es una excepcion, y por eso
+                su sitio es fuera de esa lista y con aspecto de accion peligrosa.
+                Subir el recorte habria llenado la barra con los nueve estados y
+                roto lo que el recorte cuida. */}
+            {op.status !== "CERRADA" && op.status !== "CANCELADA" && (
+              <button data-cancelar-operacion
+                      style={s.btnSm(STATUS_CFG.CANCELADA.color)}
+                      onClick={() => setModal({ type: "cancel" })}>
+                Cancelar operación
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -586,9 +627,9 @@ function DetalleOperacion({ user, opId, setSubview, showNotif }) {
             ) : <EmptyState icon="ship" text="Sin datos de viaje registrados"/>}
           </div>
           {voyageForm && (
-            <div style={s.modal} onClick={() => setVoyageForm(null)}>
+            <div ref={alMontar} data-panel-en-linea style={s.modal} onClick={() => setVoyageForm(null)}>
               <div style={{ ...s.modalBox, width:"600px" }} onClick={e=>e.stopPropagation()}>
-                <h3 style={{ margin:"0 0 16px", color:"#1B2A4A" }}>Datos del viaje</h3>
+                <h3 style={{ margin:"0 0 16px", color:"var(--accent)" }}>Datos del viaje</h3>
                 <div style={s.grid2}>
                   {[
                     ["vessel_name","Buque","text"],["imo_number","IMO","text"],
@@ -654,9 +695,9 @@ function DetalleOperacion({ user, opId, setSubview, showNotif }) {
             </table>
           ) : <EmptyState icon="box" text="Sin contenedores registrados"/>}
           {containerForm && (
-            <div style={s.modal} onClick={() => setContainerForm(null)}>
+            <div ref={alMontar} data-panel-en-linea style={s.modal} onClick={() => setContainerForm(null)}>
               <div style={s.modalBox} onClick={e=>e.stopPropagation()}>
-                <h3 style={{ margin:"0 0 16px", color:"#1B2A4A" }}>Añadir contenedor</h3>
+                <h3 style={{ margin:"0 0 16px", color:"var(--accent)" }}>Añadir contenedor</h3>
                 <div style={s.grid2}>
                   <div>
                     <label style={s.label}>Número contenedor *</label>
@@ -735,9 +776,9 @@ function DetalleOperacion({ user, opId, setSubview, showNotif }) {
             </table>
           ) : <EmptyState icon="timeline" text="Sin hitos registrados"/>}
           {milestoneForm && (
-            <div style={s.modal} onClick={() => setMilestoneForm(null)}>
+            <div ref={alMontar} data-panel-en-linea style={s.modal} onClick={() => setMilestoneForm(null)}>
               <div style={s.modalBox} onClick={e=>e.stopPropagation()}>
-                <h3 style={{ margin:"0 0 16px", color:"#1B2A4A" }}>Añadir hito</h3>
+                <h3 style={{ margin:"0 0 16px", color:"var(--accent)" }}>Añadir hito</h3>
                 <div style={{ display:"flex", flexDirection:"column", gap:"10px" }}>
                   <div>
                     <label style={s.label}>Clave del hito *</label>
@@ -805,9 +846,9 @@ function DetalleOperacion({ user, opId, setSubview, showNotif }) {
             </table>
           ) : <EmptyState icon="alert-circle" text="Sin incidencias"/>}
           {incidentForm && (
-            <div style={s.modal} onClick={() => setIncidentForm(null)}>
+            <div ref={alMontar} data-panel-en-linea style={s.modal} onClick={() => setIncidentForm(null)}>
               <div style={s.modalBox} onClick={e=>e.stopPropagation()}>
-                <h3 style={{ margin:"0 0 16px", color:"#1B2A4A" }}>Reportar incidencia</h3>
+                <h3 style={{ margin:"0 0 16px", color:"var(--accent)" }}>Reportar incidencia</h3>
                 <div style={{ display:"flex", flexDirection:"column", gap:"10px" }}>
                   <div>
                     <label style={s.label}>Tipo</label>
@@ -961,9 +1002,9 @@ function ProveedoresLogisticos({ user, showNotif }) {
         </table>
       )}
       {form && (
-        <div style={s.modal} onClick={() => setForm(null)}>
+        <div ref={alMontar} data-panel-en-linea style={s.modal} onClick={() => setForm(null)}>
           <div style={s.modalBox} onClick={e=>e.stopPropagation()}>
-            <h3 style={{ margin:"0 0 16px", color:"#1B2A4A" }}>Nuevo proveedor logístico</h3>
+            <h3 style={{ margin:"0 0 16px", color:"var(--accent)" }}>Nuevo proveedor logístico</h3>
             <div style={{ display:"flex", flexDirection:"column", gap:"10px" }}>
               <div>
                 <label style={s.label}>Nombre *</label>

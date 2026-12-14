@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { api } from "../api.js";
 import { ALL_ROLES } from "../config/productCategories.js";
 import { LANGUAGES } from "../i18n.js";
+import { PANEL_EN_LINEA, alMontar } from "./panelEnLinea.js";
 
 const ROLE_COLORS = {
   SUPER_ADMIN: "#dc2626", CORPORATE_ADMIN: "#7c3aed", CFO: "#0369a1",
@@ -53,10 +54,10 @@ function CreateUserModal({ onClose, onCreated }) {
   };
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 3000, padding: "1rem" }}>
-      <div style={{ background: "#fff", borderRadius: 16, width: "100%", maxWidth: 600, maxHeight: "90vh", overflowY: "auto", padding: "2rem", boxShadow: "0 8px 48px rgba(0,0,0,0.25)" }}>
+    <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA}>
+      <div style={{ background: "var(--color-background-primary)", border: "1px solid var(--color-border-tertiary)", borderRadius: 16, width: "100%", maxWidth: 600, padding: "2rem", boxShadow: "0 8px 48px rgba(0,0,0,0.25)" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "1.5rem" }}>
-          <h2 style={{ fontSize: 19, fontWeight: 700, color: "#1B2A4A", margin: 0 }}>Crear Nuevo Usuario</h2>
+          <h2 style={{ fontSize: 19, fontWeight: 700, color: "var(--accent)", margin: 0 }}>Crear Nuevo Usuario</h2>
           <button onClick={onClose} style={{ background: "none", border: "none", cursor: "pointer", fontSize: 22, color: "#6b7280" }}>×</button>
         </div>
 
@@ -92,7 +93,7 @@ function CreateUserModal({ onClose, onCreated }) {
 
         <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
           <button onClick={onClose} style={{ padding: "9px 20px", borderRadius: 8, border: "1px solid #d1d5db", background: "none", cursor: "pointer", fontSize: 13 }}>Cancelar</button>
-          <button onClick={handleCreate} disabled={saving}
+          <button data-crear-usuario onClick={handleCreate} disabled={saving}
             style={{ padding: "9px 24px", background: saving ? "#6b7280" : "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 14, fontWeight: 600, cursor: saving ? "not-allowed" : "pointer" }}>
             {saving ? "Creando..." : "Crear Usuario"}
           </button>
@@ -135,11 +136,11 @@ function EditUserModal({ user, onClose, onUpdated, showNotif }) {
   };
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 3200, padding: "1rem" }}>
-      <div style={{ background: "#fff", borderRadius: 16, width: "100%", maxWidth: 560, maxHeight: "90vh", overflowY: "auto", padding: "2rem", boxShadow: "0 8px 48px rgba(0,0,0,0.25)" }}>
+    <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA}>
+      <div style={{ background: "var(--color-background-primary)", border: "1px solid var(--color-border-tertiary)", borderRadius: 16, width: "100%", maxWidth: 560, padding: "2rem", boxShadow: "0 8px 48px rgba(0,0,0,0.25)" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "1.5rem" }}>
           <div>
-            <h2 style={{ fontSize: 19, fontWeight: 700, color: "#1B2A4A", margin: "0 0 2px" }}>Editar Usuario</h2>
+            <h2 style={{ fontSize: 19, fontWeight: 700, color: "var(--accent)", margin: "0 0 2px" }}>Editar Usuario</h2>
             <p style={{ fontSize: 13, color: "#6b7280", margin: 0 }}>@{user.username}</p>
           </div>
           <button onClick={onClose} style={{ background: "none", border: "none", cursor: "pointer", fontSize: 22, color: "#6b7280" }}>×</button>
@@ -169,7 +170,7 @@ function EditUserModal({ user, onClose, onUpdated, showNotif }) {
 
         <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 20 }}>
           <button onClick={onClose} style={{ padding: "9px 20px", borderRadius: 8, border: "1px solid #d1d5db", background: "none", cursor: "pointer", fontSize: 13 }}>Cancelar</button>
-          <button onClick={handleSave} disabled={saving}
+          <button data-guardar-usuario onClick={handleSave} disabled={saving}
             style={{ padding: "9px 24px", background: saving ? "#6b7280" : "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 14, fontWeight: 600, cursor: saving ? "not-allowed" : "pointer" }}>
             {saving ? "Guardando..." : "Guardar cambios"}
           </button>
@@ -198,16 +199,16 @@ function ResetPwdModal({ user, onClose, showNotif }) {
   };
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 3100 }}>
-      <div style={{ background: "#fff", borderRadius: 12, padding: "2rem", maxWidth: 420, width: "100%", boxShadow: "0 8px 32px rgba(0,0,0,0.2)" }}>
-        <h3 style={{ fontSize: 17, fontWeight: 700, color: "#1B2A4A", margin: "0 0 8px" }}>Restablecer contraseña</h3>
+    <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA}>
+      <div style={{ background: "var(--color-background-primary)", border: "1px solid var(--color-border-tertiary)", borderRadius: 12, padding: "2rem", maxWidth: 420, width: "100%", boxShadow: "0 8px 32px rgba(0,0,0,0.2)" }}>
+        <h3 style={{ fontSize: 17, fontWeight: 700, color: "var(--accent)", margin: "0 0 8px" }}>Restablecer contraseña</h3>
         <p style={{ fontSize: 13, color: "#6b7280", margin: "0 0 16px" }}>Asignar nueva contraseña temporal para <strong>{user.name}</strong> ({user.username})</p>
         <F label="Nueva contraseña temporal">
           <I value={pwd} onChange={setPwd} placeholder="Mín. 6 caracteres" type="password" />
         </F>
         <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 16 }}>
           <button onClick={onClose} style={{ padding: "8px 18px", borderRadius: 8, border: "1px solid #d1d5db", background: "none", cursor: "pointer", fontSize: 13 }}>Cancelar</button>
-          <button onClick={handleReset} disabled={saving}
+          <button data-restablecer-clave onClick={handleReset} disabled={saving}
             style={{ padding: "8px 20px", background: "#dc2626", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
             {saving ? "..." : "Restablecer"}
           </button>
@@ -239,14 +240,23 @@ export function AdminUsers({ showNotif }) {
     } catch (e) { showNotif(e.message, "error"); }
   };
 
-  const deleteUser = async (user) => {
-    if (!window.confirm(`¿Eliminar permanentemente al usuario "${user.name}" (@${user.username})?\n\nEsta acción no se puede deshacer.`)) return;
-    try {
-      await api.adminDeleteUser(user.id);
-      showNotif(`Usuario ${user.username} eliminado`);
-      load();
-    } catch (e) { showNotif(e.message, "error"); }
-  };
+  // GOS-372 · LA PAPELERA SE VA DE ESTA PANTALLA TAMBIÉN.
+  //
+  // El dueño cerró el borrado en GOS-368: «borrar no es viable, hay que
+  // bloquearlo; y desactivar es diferente: desactivar es para perder su ingreso y
+  // conservar historial». El servidor responde 409 BORRADO_NO_DISPONIBLE a
+  // todos, incluido el superusuario.
+  //
+  // Pero HAY DOS PANTALLAS DE USUARIOS —«Usuarios» y «Gestión Usuarios»— y
+  // GOS-368 solo apagó el botón en la primera. Acá seguía vivo, con un
+  // «¿Eliminar permanentemente? Esta acción no se puede deshacer» que PROMETE lo
+  // contrario de lo que el servidor hace. Un botón que miente, y de la peor
+  // clase: la promesa era irreversible.
+  //
+  // Es el costo exacto de la redundancia: el mismo arreglo hay que hacerlo dos
+  // veces y la segunda se olvida. Cuál de las dos pantallas sobrevive es
+  // decisión del dueño y está reportado; mientras tanto, ninguna puede ofrecer
+  // lo que el sistema rechaza.
 
   const filtered = users.filter(u =>
     !filter || u.name.toLowerCase().includes(filter.toLowerCase()) || u.username.includes(filter.toLowerCase()) || u.role.includes(filter.toUpperCase())
@@ -258,9 +268,18 @@ export function AdminUsers({ showNotif }) {
         <div>
           <h1 style={{ fontSize: 22, fontWeight: 600, color: "var(--color-text-primary)", margin: "0 0 4px" }}>Gestión de Usuarios Corporativos</h1>
           <p style={{ color: "var(--color-text-secondary)", fontSize: 13, margin: 0 }}>{users.length} usuarios en el sistema</p>
+          {/* GOS-372 · Por qué ya no hay papelera. Quien venga a quitar a alguien
+              tiene que encontrar la respuesta donde la busca, no toparse con que
+              la acción simplemente desapareció. Misma explicación que la otra
+              pantalla de usuarios, para que las dos digan lo mismo. */}
+          <p data-nota-eliminar style={{ color: "var(--color-text-secondary)", fontSize: 12, margin: "6px 0 0" }}>
+            Las personas <strong>no se eliminan</strong>: el borrado dejaría sin
+            autor cada registro que crearon, aprobaron o firmaron.{" "}
+            <strong>Desactivar</strong> les quita el ingreso y conserva el historial.
+          </p>
         </div>
-        <button onClick={() => setShowCreate(true)}
-          style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 18px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 14, fontWeight: 500, cursor: "pointer" }}>
+        <button data-abrir-crear onClick={() => setShowCreate(true)}
+          style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 18px", background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 8, fontSize: 14, fontWeight: 500, cursor: "pointer" }}>
           <i className="ti ti-user-plus" style={{ fontSize: 16 }} />Crear Usuario
         </button>
       </div>
@@ -306,11 +325,11 @@ export function AdminUsers({ showNotif }) {
                   </td>
                   <td style={{ padding: "10px 14px" }}>
                     <div style={{ display: "flex", gap: 5 }}>
-                      <button onClick={() => setEditUser(u)} title="Editar usuario"
-                        style={{ padding: "4px 9px", borderRadius: 6, border: "0.5px solid var(--color-border-secondary)", background: "none", cursor: "pointer", fontSize: 11, color: "#2563eb" }}>
+                      <button data-abrir-editar onClick={() => setEditUser(u)} title="Editar usuario"
+                        style={{ padding: "4px 9px", borderRadius: 6, border: "0.5px solid var(--color-border-secondary)", background: "none", cursor: "pointer", fontSize: 11, color: "var(--accent)" }}>
                         <i className="ti ti-pencil" style={{ fontSize: 13 }} />
                       </button>
-                      <button onClick={() => setResetUser(u)} title="Restablecer contraseña"
+                      <button data-abrir-restablecer onClick={() => setResetUser(u)} title="Restablecer contraseña"
                         style={{ padding: "4px 9px", borderRadius: 6, border: "0.5px solid var(--color-border-secondary)", background: "none", cursor: "pointer", fontSize: 11, color: "#d97706" }}>
                         <i className="ti ti-key" style={{ fontSize: 13 }} />
                       </button>
@@ -318,10 +337,6 @@ export function AdminUsers({ showNotif }) {
                         style={{ padding: "4px 9px", borderRadius: 6, border: "none", cursor: "pointer", fontSize: 11,
                           background: u.active ? "#fee2e2" : "#dcfce7", color: u.active ? "#991b1b" : "#166534" }}>
                         <i className={`ti ${u.active ? "ti-user-off" : "ti-user-check"}`} style={{ fontSize: 13 }} />
-                      </button>
-                      <button onClick={() => deleteUser(u)} title="Eliminar usuario"
-                        style={{ padding: "4px 9px", borderRadius: 6, border: "none", cursor: "pointer", fontSize: 11, background: "#fee2e2", color: "#991b1b" }}>
-                        <i className="ti ti-trash" style={{ fontSize: 13 }} />
                       </button>
                     </div>
                   </td>
@@ -340,9 +355,9 @@ export function AdminUsers({ showNotif }) {
 }
 
 // ─── Shared ───────────────────────────────────────────────────────────────────
-const inputSt = { width: "100%", padding: "8px 11px", borderRadius: 7, border: "1px solid #d1d5db", fontSize: 13, boxSizing: "border-box" };
+const inputSt = { width: "100%", padding: "8px 11px", borderRadius: 7, border: "1px solid var(--color-border-secondary)", fontSize: 13, boxSizing: "border-box", background: "var(--color-background-primary)", color: "var(--color-text-primary)" };
 function F({ label, children }) {
-  return <div style={{ marginBottom: 12 }}><label style={{ fontSize: 12, fontWeight: 500, color: "#374151", display: "block", marginBottom: 5 }}>{label}</label>{children}</div>;
+  return <div style={{ marginBottom: 12 }}><label style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-primary)", display: "block", marginBottom: 5 }}>{label}</label>{children}</div>;
 }
 function I({ value, onChange, placeholder, type = "text" }) {
   return <input type={type} value={value ?? ""} onChange={e => onChange(e.target.value)} placeholder={placeholder} style={inputSt} />;

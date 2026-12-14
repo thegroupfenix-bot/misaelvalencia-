@@ -769,3 +769,51 @@ test("miles bien agrupados se aceptan en las dos convenciones", () => {
   assert.equal(str(M.fromDecimal("12.345", "COP")), "12345.00");
   assert.equal(str(M.fromDecimal("123.456", "COP")), "123456.00");
 });
+
+// ─── Tasas y precios unitarios ──────────────────────────────────────────────
+//
+// La distinción entre un IMPORTE y una TASA, que aprendí rompiéndola.
+//
+// Sumé los cuatro costos unitarios de la matriz de precios con `sum`, que
+// redondea al exponente de la moneda, y un costo de 0,0042 dólares por kilo se
+// convirtió en CERO: el precio de venta de esa ruta quedó en cero. Lo detectó
+// una prueba del precio unitario que había escrito diez minutos antes para
+// otra cosa.
+
+test("sumRates conserva los decimales que una moneda no tiene", () => {
+  // Un costo por kilo de menos de un centavo es legítimo en comercio de
+  // commodities: se vende por toneladas. Redondearlo a centavos lo borra.
+  assert.equal(M.sumRates([0.0042], "USD"), 0.0042);
+  assert.equal(M.sumRates([0.0042, 0.0008], "USD"), 0.005);
+  assert.notEqual(M.sumRates([0.0042], "USD"), 0,
+    "si esto da cero, el precio de venta de la ruta queda en cero");
+});
+
+test("sum SÍ redondea al exponente, y por eso no sirve para tasas", () => {
+  // No es un defecto de `sum`: es su trabajo. Un importe tiene que caer en el
+  // exponente porque no se puede facturar medio centavo. La prueba existe
+  // para que la diferencia entre las dos funciones quede escrita.
+  assert.equal(M.toDecimal(M.sum([M.fromDecimal(0.0042, "USD")], "USD")), 0);
+});
+
+test("sumRates no arrastra el error de coma flotante", () => {
+  // Cuatro veces 0,07 con `+` da 0.27999999999999997.
+  assert.equal(M.sumRates([0.07, 0.07, 0.07, 0.07], "USD"), 0.28);
+  assert.equal(M.sumRates([0.1, 0.2], "USD"), 0.3);
+});
+
+test("sumRates trata el nulo y el ausente como cero", () => {
+  // Los tres costos accesorios de la matriz tienen 0 por omisión y pueden
+  // llegar nulos. Un nulo no puede envenenar la suma entera.
+  assert.equal(M.sumRates([10, null, undefined, 0], "USD"), 10);
+  assert.equal(M.sumRates([], "USD"), 0);
+});
+
+test("sumRates respeta el exponente de cada moneda sobre la escala extra", () => {
+  // La escala es exponente + 6, así que el dinar kuwaití (3 decimales) llega
+  // a nueve y el yen (0) a seis. Lo que importa es que ninguno pierda lo que
+  // su moneda sí distingue.
+  assert.equal(M.sumRates([0.0001, 0.0002], "KWD"), 0.0003);
+  assert.equal(M.sumRates([0.5, 0.25], "JPY"), 0.75,
+    "el yen no tiene decimales como importe, pero una tasa por unidad sí");
+});

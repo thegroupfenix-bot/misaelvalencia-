@@ -7,12 +7,101 @@
   --surface:      #ffffff;
   --surface-alt:  #f8f9fb;
   --fg:           #16202e;
-  --muted:        #64748b;
+  /* GOS-410 · Era #64748b: 4,44:1 sobre el fondo de pagina, por debajo de AA
+     --4,5:1-- por una centesima, en TODA la aplicacion. #5d6b7f da 5,06:1 sobre
+     el fondo y 5,42:1 sobre superficie blanca. El cambio es minimo a la vista y
+     es la diferencia entre cumplir la norma y no cumplirla. */
+  --muted:        #5d6b7f;
   --line:         #e2e6ec;
   --line-soft:    #eef1f5;
 
   --accent:       #1B2A4A;
   --accent-soft:  #eef2f9;
+  /* GOS-384 · Lo que va ENCIMA del acento. Sin este token, los botones de accion
+     escribian `color: "#fff"` a mano junto al fondo de marca, y eso funciona en
+     claro --blanco sobre azul marino-- pero en oscuro el acento se vuelve azul
+     CLARO y el blanco encima queda en ~3:1, por debajo de lo legible. El par
+     fondo/texto tiene que voltear junto o no voltea ninguno. */
+  --accent-fg:    #ffffff;
+
+  /* ─── GOS-410 · DOS COLORES QUE HACIAN DOS TRABAJOS CON UN SOLO NOMBRE ────
+     Es la misma leccion de `--accent-fg`, dos niveles mas abajo, y aparecio
+     midiendo contraste en navegador.
+
+     EL DORADO DE MARCA. `#C8A84B` se lee perfecto sobre superficie oscura
+     --6,98:1-- y da 2,18:1 sobre superficie clara. Ningun valor fijo sirve para
+     los dos: #7a5f15 da 5,74:1 en claro y 2,65:1 en oscuro. Asi que el token
+     conserva el dorado de la marca donde YA funciona --oscuro-- y usa una
+     variante oscurecida solo en claro. No se cambia la marca: se la hace
+     legible donde no lo era.
+
+     EL TEXTO SOBRE UN TINTE DE ESTADO. Los tintes --verde, ambar, rojo-- NO
+     voltean a proposito: significan lo mismo en los dos temas. Pero el texto
+     que va encima SI tenia que ser distinto del que va sobre superficie
+     neutra, y era el mismo:
+       · verde  #16a34a sobre #dcfce7 = 3,00:1
+       · ambar  #d97706 sobre #fef3c7 = 2,86:1
+       · rojo   #dc2626 sobre #fee2e2 = 3,95:1
+     Los tres por debajo de AA. Y NO se arregla oscureciendo `--ok` y compania,
+     porque ese mismo verde es texto sobre superficie NEUTRA en otros sitios, y
+     ahi en modo oscuro un verde oscuro queda en 1,6:1. Un nombre, dos trabajos:
+     se separan. Los `-on-tint` son fijos en los dos temas porque su fondo
+     tampoco cambia. */
+  /* ─── GOS-417 · EL AZUL DE LA MARCA, QUE A PROPOSITO NO VOLTEA ───────────
+     Se define aqui y NO se redefine en los bloques oscuros: eso es la decision,
+     no un olvido. `--accent` es el azul FUNCIONAL --lo que el tema usa para
+     botones y enlaces, y que debe voltear para leerse--. `--brand` es la MARCA,
+     y vive sobre superficies que tampoco voltean: la barra lateral es azul
+     marino fijo en los dos temas y la baldosa del logotipo es blanca fija.
+     Una marca que cambia de color con el tema del sistema deja de ser una marca.
+     Sobre su baldosa blanca da 14,22:1 en los dos temas.
+     Esto NO afloja el trinquete de GOS-370 --que prohibe escribir el azul de
+     marca a mano como texto--: lo satisface, porque el color sale del tema. Lo
+     que aquella guarda persigue es el literal suelto, no el proposito. */
+  --brand:        #1B2A4A;
+
+  --gold:         #7a5f15;
+  /* GOS-415 · La quinta categoria de los mosaicos de compras. Las otras cuatro
+     --alertas, pendientes, activas, valor-- ya tenian token semantico; el
+     morado era un literal que en oscuro quedaba en 3,00:1, el minimo exacto
+     para texto grande. Con su par: 7,10 en claro y 6,29 en oscuro. Se le hace
+     token por el mismo motivo que al dorado: un valor fijo no puede servir a
+     los dos temas. */
+  --purple-fg:    #6d28d9;
+  /* GOS-411 · Lo que va ENCIMA del boton de peligro. Mismo par que
+     `--accent-fg`, y el mismo defecto: el kit escribia `#fff` a mano junto a un
+     fondo que SI voltea. En claro el fondo es rojo oscuro --blanco encima,
+     6,47:1-- y en oscuro se vuelve rojo CLARO, donde el blanco queda en 2,77:1.
+     Y es el boton de borrar y cancelar: el mas consecuente de todos. */
+  --on-danger:    #ffffff;
+
+  --ok-on-tint:   #166534;
+  --warn-on-tint: #92400e;
+  --danger-on-tint: #991b1b;
+
+  /* ─── GOS-384 · LA SEGUNDA FAMILIA DE TOKENS, QUE NO TENIA MODO OSCURO ─────
+     Encontrado midiendo el pixel en navegador, no leyendo el codigo: en oscuro
+     los botones «Nueva Operacion», «Nueva SCO», «Nueva FCO» y «Nuevo SPA»
+     salian con FONDO CASI BLANCO Y TEXTO BLANCO --1,05:1, invisible--.
+
+     El mecanismo: hay dos familias de tokens. Esta --`--color-*`-- se definia
+     SOLO en `index.html`, sin un bloque oscuro, ni media query ni data-theme.
+     Se usa 896 veces en 14 componentes. Asi que el FONDO salia de la familia que
+     no voltea y el TEXTO de la que si: cada mitad hacia lo suyo bien y el
+     resultado era un boton que no se puede leer.
+
+     La arregla aca y no en `index.html` a proposito: aca estan los tres bloques
+     --claro, media query y data-theme-- y definirla sobre los tokens que ya
+     voltean hace que las dos familias digan LO MISMO por construccion, en vez de
+     quedar dos listas que alguien tiene que acordarse de sincronizar. Esa es la
+     causa de que hoy esten desfasadas. */
+  --color-background-primary:   var(--surface);
+  --color-background-secondary: var(--surface-alt);
+  --color-background-tertiary:  var(--bg);
+  --color-text-primary:         var(--fg);
+  --color-text-secondary:       var(--muted);
+  --color-border-secondary:     var(--line);
+  --color-border-tertiary:      var(--line-soft);
 
   --chip-bg:      #f1f4f8;
   --chip-fg:      #475569;
@@ -40,6 +129,11 @@
 
     --accent:       #5b8def;
     --accent-soft:  #1a2436;
+    --accent-fg:    #0b1220;
+    /* El dorado de la marca, intacto: sobre superficie oscura da 6,98:1. */
+    --gold:         #C8A84B;
+    --purple-fg:    #a78bfa;
+    --on-danger:    #0b1220;
 
     --chip-bg:      #1f2733;
     --chip-fg:      #a9b8cc;
@@ -67,6 +161,10 @@
 
   --accent:       #5b8def;
   --accent-soft:  #1a2436;
+  --accent-fg:    #0b1220;
+  --gold:         #C8A84B;
+  --purple-fg:    #a78bfa;
+  --on-danger:    #0b1220;
 
   --chip-bg:      #1f2733;
   --chip-fg:      #a9b8cc;
@@ -111,4 +209,103 @@ input:disabled, select:disabled, textarea:disabled {
 /* En pantalla de teléfono las tablas se desplazan solas, sin arrastrar la página. */
 @media (max-width: 768px) {
   body { -webkit-text-size-adjust: 100%; }
+
+  /* ─── GOS-386 · EN TELEFONO LA BARRA DEJABA 160px AL CONTENIDO ─────────────
+     Medido en navegador, no supuesto: a 390px de ancho la barra lateral fija de
+     230px se queda con el 59% de la pantalla y al contenido le quedan 160px. No
+     hay desborde horizontal --por eso ninguna prueba de capas lo veia-- pero una
+     columna de 160px no sirve para trabajar: los titulos de las tarjetas quedan
+     sin ancho y el texto se parte letra por letra.
+
+     La aplicacion se veia «bien» en toda prueba automatica y era inusable en un
+     telefono. Es el mismo patron de los botones blancos sobre blanco: lo que
+     falla es lo que la persona VE, y eso solo aparece midiendo el pixel.
+
+     En telefono la cascara se apila: la barra pasa arriba, a lo ancho, con su
+     navegacion en fila y desplazamiento horizontal propio; el contenido se queda
+     con la pantalla entera. En escritorio no cambia nada.
+
+     Los anchos viven aca y no en el estilo en linea del componente porque un
+     estilo en linea GANA sobre cualquier regla de CSS, asi que una media query
+     no podria corregirlo. */
+  .gos-shell { flex-direction: column; }
+
+  .gos-sidebar {
+    width: 100% !important;
+    min-height: 0 !important;
+    padding: 0.75rem 0 !important;
+  }
+  .gos-sidebar nav,
+  .gos-sidebar .gos-nav {
+    display: flex;
+    flex-direction: row;
+    overflow-x: auto;
+    gap: 6px;
+    padding: 0 0.75rem;
+    -webkit-overflow-scrolling: touch;
+  }
+  .gos-sidebar .gos-nav > * { flex: 0 0 auto; }
+
+  /* ─── GOS-388 · LA TABLA ARRASTRABA LA PANTALLA ENTERA ─────────────────────
+     Lo destapó una prueba que ya existía, y la medicion dice exactamente que
+     pasa: en la vista comercial hay una TABLA DE 776px dentro de una columna de
+     326px. La tabla no encoge, asi que quien terminaba desplazandose de lado era
+     el CONTENIDO ENTERO --`main` quedaba con scrollLeft=81-- y eso arrastraba
+     todo lo demas: el control de confirmacion aparecia en left=-24, o sea con un
+     pedazo fuera de la pantalla.
+
+     El arreglo NO es encoger la tabla. Una tabla de datos con muchas columnas
+     necesita su ancho en un telefono, y apretarla la vuelve ilegible. Lo que se
+     corrige es QUIEN se desplaza: la tabla se desplaza DENTRO DE SI MISMA y el
+     resto de la pagina se queda quieto.
+
+     `display: block` sobre una tabla es la unica forma de que `overflow-x`
+     tenga efecto: una tabla no genera caja de desplazamiento propia. */
+  /* Las tablas anchas se desplazan DENTRO de su propio contenedor, que se pone
+     en el componente (`.gos-tabla-ancha`). Probé antes `display: block` sobre la
+     tabla misma y NO funciona: sus THEAD, TBODY y TR siguen midiendo 776px y
+     contribuyen igual al desplazamiento del contenido --medido: `main`
+     conservaba scrollWidth 778--. Ademas cambia la semantica de la tabla. Una
+     tabla no genera caja de desplazamiento propia; hace falta el contenedor. */
+  /* `min-width: 0` NO es decorativo y me costo tres intentos: un hijo de flex o
+     de grid trae `min-width: auto`, asi que SE NIEGA A ENCOGER por debajo de su
+     contenido. Con eso, el contenedor de la tabla crecia a 776px en vez de
+     desplazarse, y `main` seguia con scrollWidth 778 --medido en los tres
+     intentos: el numero no se movia un pixel, que es la señal de que el arreglo
+     no estaba llegando al mecanismo--. */
+  .gos-shell main .gos-tabla-ancha {
+    overflow-x: auto;
+    min-width: 0;
+    max-width: 100%;
+    -webkit-overflow-scrolling: touch;
+  }
+  .gos-shell main .gos-tabla-ancha > table { min-width: 0; }
+
+  /* Y la trampa de verdad, que medi despues de cuatro intentos fallidos: el que
+     se negaba a encoger NO era el contenedor de la tabla sino UNO DE SUS PADRES.
+     `min-width: auto` es el valor por omision de todo hijo de flex o de grid, y
+     basta UN eslabon de la cadena con ese valor para que el ancho del contenido
+     --776px-- se propague hacia arriba y el contenedor nunca tenga nada que
+     desplazar. Por eso el numero no se movia un pixel en los cuatro intentos.
+     Se aplica a toda la cadena dentro del contenido, solo en telefono. */
+  .gos-shell main,
+  .gos-shell main > *,
+  .gos-shell main > * > *,
+  .gos-shell main > * > * > *,
+  .gos-shell main > * > * > * > * { min-width: 0; }
+
+  /* Y las rejillas de varias columnas pasan a una sola. Medido: ademas de la
+     tabla habia una rejilla de 746px dentro de la misma columna de 326px, asi
+     que arreglar solo la tabla dejaba a `main` desplazandose igual --scrollLeft
+     seguia en 81--. Dos columnas de 160px no son dos columnas: son dos columnas
+     ilegibles.
+
+     Lleva `!important` porque esas rejillas declaran sus columnas en un estilo
+     EN LINEA, y un estilo en linea gana sobre cualquier regla de hoja... salvo
+     una marcada asi. Es el unico caso de esta hoja donde hace falta, y por eso
+     queda dicho. */
+  .gos-shell main [style*="grid-template-columns"],
+  .gos-shell main [style*="gridTemplateColumns"] {
+    grid-template-columns: 1fr !important;
+  }
 }

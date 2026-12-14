@@ -19,7 +19,7 @@
  *   - Dev/test only: localhost (http/https), 127.0.0.1, and *.up.railway.app
  *     are auto-allowed regardless of the list.
  *   - Production with empty list → ALL cross-origin requests are rejected.
- *   - Production with non-empty list → only listed HTTPS origins; Railway
+ *   - Production with non-empty list → only listed HTTPS origins; the hosting platform
  *     subdomains are rejected unless they appear explicitly in the list.
  */
 

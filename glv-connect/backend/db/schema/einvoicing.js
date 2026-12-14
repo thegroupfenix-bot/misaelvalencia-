@@ -160,8 +160,114 @@ module.exports = function einvoicingSchema(db, safeAlter) {
   // un doble clic simultáneo puede pasar la comprobación dos veces antes de
   // que ninguna inserte, y la restricción es lo único que lo detiene.
   safeAlter("ALTER TABLE fe_documents ADD COLUMN idempotency_key TEXT");
-  try {
-    db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_fedoc_idem
-             ON fe_documents(idempotency_key) WHERE idempotency_key IS NOT NULL`);
-  } catch { /* el índice ya existe */ }
+  // GOS-262 · Acá había `catch { /* el índice ya existe */ }`, y el comentario
+  // era falso: con `IF NOT EXISTS` un índice que ya está no lanza nada. Lo que
+  // sí lanza es un UNIQUE sobre datos que ya tienen repetidos — y entonces la
+  // restricción que es «lo único que detiene un doble clic simultáneo», tres
+  // líneas más arriba en este mismo archivo, NO QUEDA CREADA y se emiten dos
+  // facturas. Ese silencio era el más caro del archivo.
+  (db.safeIndex || ((sql) => db.exec(sql)))(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_fedoc_idem
+     ON fe_documents(idempotency_key) WHERE idempotency_key IS NOT NULL`);
+
+  // Defecto 55 · Con qué algoritmo se calculó la huella.
+  //
+  // Hace falta porque la huella cambió de forma: la primera versión resumía las
+  // líneas calculadas y no era reproducible desde la base, así que un documento
+  // intacto daba «alterado». La nueva resume una proyección canónica.
+  //
+  // Sin esta columna, todos los documentos anteriores pasarían a decir
+  // «ALTERADO» el día del cambio, y eso es exactamente lo que no debe hacer un
+  // mecanismo de integridad: acusar a documentos que nadie tocó. Con la
+  // columna, un documento con huella vieja dice «no verificable» —que es la
+  // verdad— en lugar de acusarlo o absolverlo.
+  safeAlter("ALTER TABLE fe_documents ADD COLUMN payload_hash_algo TEXT");
+
+  // ─── GOS-93 · LA FECHA DE VENCIMIENTO, QUE SÍ PUEDE SER FUTURA ─────────────
+  //
+  // > «Generación y transmisión inmediata: el mismo día en que ocurre la venta
+  // >  o la prestación. FECHA DE VENCIMIENTO SÍ PUEDE SER FUTURA según lo
+  // >  acordado.»                                              (respuesta 17)
+  //
+  // La tabla tenía UNA sola fecha, `issue_date`, y el dueño acaba de decir que
+  // son dos cosas distintas con reglas opuestas: la de emisión no se adelanta
+  // ni un día, la de vencimiento se acuerda y vive en el futuro.
+  //
+  // POR QUÉ LA COLUMNA VA EN EL MISMO CAMBIO QUE EL BLOQUEO
+  //
+  // Si solo se cerrara la fecha de emisión a HOY, quien acordó «pago el 30»
+  // se queda sin ningún lugar donde escribirlo —y el único campo de fecha que
+  // vería en pantalla sería el de emisión—. Cerrar la puerta sin abrir la que
+  // corresponde es cómo se enseña a la gente a usar mal un campo: el plazo
+  // acabaría metido en la fecha de emisión, que es justo el error que esto
+  // bloquea. Las dos mitades de la respuesta 17 son una sola.
+  //
+  // `payment_term_days` de `operation_terms` NO sirve para esto: ese es el
+  // plazo pactado del tipo de negocio —«30 días contra descargue»—, un
+  // parámetro de la negociación. Esto es la fecha concreta que lleva impresa
+  // ESTA factura, y la DIAN la pide en el documento.
+  safeAlter("ALTER TABLE fe_documents ADD COLUMN due_date TEXT");
+
+  // ─── GOS-94 · LA CONTINGENCIA POR FALLA TECNOLÓGICA ────────────────────────
+  //
+  // > «Excepción por contingencia: SOLO CON FALLA TECNOLÓGICA COMPROBADA, 48
+  // >  horas calendario después de restablecido el servicio.»  (respuesta 17)
+  //
+  // Dos palabras de esa frase son el diseño entero.
+  //
+  // «COMPROBADA» — por eso `evidence` es NOT NULL y el servicio rechaza una
+  // declaración sin ella. Una contingencia es la única excusa válida para no
+  // haber transmitido el mismo día, así que una contingencia que se declara
+  // sola, con un clic y sin papel, no es una excepción: es un botón para
+  // borrar el incumplimiento. Lo que hace la diferencia entre las dos cosas es
+  // exigir la prueba EN EL MOMENTO de declararla, cuando existe, y no después,
+  // cuando hay que justificar.
+  //
+  // «DESPUÉS DE RESTABLECIDO» — por eso `restored_at` es una columna aparte y
+  // admite nulo. Mientras la falla sigue, el plazo NO ha empezado: no se puede
+  // exigir transmitir contra un servicio que no responde. El reloj de las 48
+  // horas arranca cuando el servicio vuelve, y ese instante es un dato que
+  // alguien registra, no una deducción.
+  //
+  // POR QUÉ NO ES UNA BANDERA EN `fe_documents`
+  //
+  // Una falla del proveedor no afecta a UNA factura: afecta a todas las de esa
+  // ventana. Con una bandera por documento habría que marcarlas una por una
+  // —y las que entren mañana, también—, y la pregunta «¿por qué estas treinta
+  // facturas salieron tarde?» no tendría una sola respuesta que leer. Es un
+  // hecho de la empresa con fechas propias, así que es una fila propia.
+  //
+  // CON COLUMNA DE EMPRESA, Y NO HEREDADA
+  //
+  // Una falla en el proveedor de GLV Services SAS no excusa a GLV Global Food
+  // Services LLC: son obligaciones ante autoridades distintas. Nace con
+  // `organization_id` NOT NULL, así que es alcance de primera clase —no hija
+  // de nadie— y queda registrada en ORG_SCOPED para que la detectora exija el
+  // filtro en cada consulta que la toque.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS fe_contingencies (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      organization_id INTEGER NOT NULL REFERENCES organizations(id),
+      -- Qué falló. No es decorativo: la contingencia del proveedor
+      -- tecnológico, la de los servicios de la DIAN y la propia se resuelven
+      -- con gente distinta, y el informe de cada una va a otro sitio.
+      kind            TEXT    NOT NULL
+                      CHECK (kind IN ('PROVEEDOR','DIAN','PROPIA')),
+      provider_id     INTEGER REFERENCES fe_providers(id),
+      started_at      TEXT    NOT NULL,
+      restored_at     TEXT,
+      -- «Comprobada». Sin esto no hay contingencia, hay una afirmación.
+      evidence        TEXT    NOT NULL,
+      evidence_ref    TEXT,
+      declared_by     INTEGER REFERENCES users(id),
+      restored_by     INTEGER REFERENCES users(id),
+      notes           TEXT,
+      created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_fecont_abierta
+      ON fe_contingencies(organization_id, restored_at);
+    CREATE INDEX IF NOT EXISTS idx_fecont_ventana
+      ON fe_contingencies(organization_id, started_at);
+  `);
 };

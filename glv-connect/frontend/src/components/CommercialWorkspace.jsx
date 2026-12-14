@@ -1,15 +1,11 @@
 import { useState, useEffect, useCallback } from "react";
 import { api } from "../api.js";
 import { WORLD_COUNTRIES } from "../config/worldCountries.js";
+import { roleLevel } from "../roleLevels.js";
+import CondicionesComerciales from "./CondicionesComerciales.jsx";
+import Prospectos from "./Prospectos.jsx";
 
-const ROLE_LEVEL = {
-  SUPER_ADMIN: 100, CORPORATE_ADMIN: 90, CFO: 80, DIRECTOR: 75, DIRECTIVO: 75,
-  COMMERCIAL_MANAGER: 72, COMMERCIAL_DIRECTOR: 70, COMPLIANCE: 65, ACCOUNTING: 60,
-  TREASURY: 60, AUDIT: 55, TAX_REVIEWER: 50, COUNTRY_ACCOUNTANT: 50, LOGISTICS: 45,
-  AGENTE: 40, COMMERCIAL_AGENT: 42, MEDIA_MANAGER: 35, CLIENT: 20, SUPPLIER: 20,
-};
 
-function roleLevel(role) { return ROLE_LEVEL[role] || 0; }
 
 const STATUS_COLORS = {
   DRAFT: "#6b7280",
@@ -75,31 +71,35 @@ function LoadingState() {
   );
 }
 
-function ConfirmModal({ title, body, onConfirm, onCancel, confirmLabel = "Confirmar", confirmColor = "#059669", requireReason = false }) {
+// Confirmación en línea: aparece dentro del flujo de la página (sin modal, backdrop ni capa fija).
+function InlineConfirm({ title, body, onConfirm, onCancel, confirmLabel = "Confirmar", confirmColor = "#059669", requireReason = false, testId }) {
   const [reason, setReason] = useState("");
   const [err, setErr] = useState("");
+  const [sent, setSent] = useState(false);
 
   const handleConfirm = () => {
+    if (sent) return; // bloqueo contra envíos duplicados
     if (requireReason && !reason.trim()) { setErr("Este campo es obligatorio."); return; }
+    setSent(true);
     onConfirm(reason.trim());
   };
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", zIndex: 999, display: "flex", alignItems: "center", justifyContent: "center" }}>
-      <div style={{ background: "var(--color-background-primary)", borderRadius: 14, padding: "1.75rem", width: 420, boxShadow: "0 8px 32px rgba(0,0,0,0.2)" }}>
-        <h3 style={{ margin: "0 0 0.75rem", fontSize: 17, fontWeight: 700, color: "var(--color-text-primary)" }}>{title}</h3>
-        {body && <p style={{ margin: "0 0 1rem", fontSize: 13, color: "var(--color-text-secondary)" }}>{body}</p>}
-        <textarea
-          placeholder={requireReason ? "Motivo (obligatorio)" : "Comentario (opcional)"}
-          value={reason} onChange={e => { setReason(e.target.value); setErr(""); }}
-          rows={3}
-          style={{ width: "100%", resize: "vertical", padding: "8px 10px", borderRadius: 8, border: `1px solid ${err ? "#dc2626" : "var(--color-border-tertiary)"}`, fontSize: 13, fontFamily: "var(--font-sans)", boxSizing: "border-box", background: "var(--color-background-secondary)", color: "var(--color-text-primary)" }}
-        />
-        {err && <p style={{ color: "#dc2626", fontSize: 12, margin: "4px 0 0" }}>{err}</p>}
-        <div style={{ display: "flex", gap: 10, marginTop: "1rem", justifyContent: "flex-end" }}>
-          <button onClick={onCancel} style={{ padding: "8px 18px", borderRadius: 8, border: "1px solid var(--color-border-tertiary)", background: "none", cursor: "pointer", fontSize: 13, color: "var(--color-text-primary)" }}>Cancelar</button>
-          <button onClick={handleConfirm} style={{ padding: "8px 18px", borderRadius: 8, border: "none", background: confirmColor, color: "#fff", cursor: "pointer", fontSize: 13, fontWeight: 600 }}>{confirmLabel}</button>
-        </div>
+    <div role="group" aria-label={title} data-testid={testId} data-inline-confirm="true"
+      style={{ position: "static", background: "var(--color-background-secondary)", border: `1px solid ${confirmColor}`, borderRadius: 10, padding: "1rem 1.25rem", margin: "0.75rem 0", maxWidth: 520, boxSizing: "border-box", width: "100%" }}>
+      <h3 style={{ margin: "0 0 0.5rem", fontSize: 15, fontWeight: 700, color: "var(--color-text-primary)" }}>{title}</h3>
+      {body && <p style={{ margin: "0 0 0.75rem", fontSize: 13, color: "var(--color-text-secondary)" }}>{body}</p>}
+      <textarea
+        aria-label={requireReason ? "Motivo (obligatorio)" : "Comentario (opcional)"}
+        placeholder={requireReason ? "Motivo (obligatorio)" : "Comentario (opcional)"}
+        value={reason} onChange={e => { setReason(e.target.value); setErr(""); }}
+        rows={3} disabled={sent}
+        style={{ width: "100%", resize: "vertical", padding: "8px 10px", borderRadius: 8, border: `1px solid ${err ? "#dc2626" : "var(--color-border-tertiary)"}`, fontSize: 13, fontFamily: "var(--font-sans)", boxSizing: "border-box", background: "var(--color-background-primary)", color: "var(--color-text-primary)" }}
+      />
+      {err && <p role="alert" style={{ color: "#dc2626", fontSize: 12, margin: "4px 0 0" }}>{err}</p>}
+      <div style={{ display: "flex", gap: 10, marginTop: "0.75rem", justifyContent: "flex-end", flexWrap: "wrap" }}>
+        <button type="button" onClick={onCancel} disabled={sent} style={{ padding: "8px 18px", borderRadius: 8, border: "1px solid var(--color-border-tertiary)", background: "none", cursor: "pointer", fontSize: 13, color: "var(--color-text-primary)" }}>Cancelar</button>
+        <button type="button" onClick={handleConfirm} disabled={sent} data-action="confirm" style={{ padding: "8px 18px", borderRadius: 8, border: "none", background: sent ? "#6b7280" : confirmColor, color: "#fff", cursor: sent ? "not-allowed" : "pointer", fontSize: 13, fontWeight: 600 }}>{confirmLabel}</button>
       </div>
     </div>
   );
@@ -126,7 +126,7 @@ function TabBar({ tabs, active, onSelect }) {
     <div style={{ display: "flex", gap: 4, borderBottom: "1px solid var(--color-border-tertiary)", marginBottom: "1.5rem" }}>
       {tabs.map(t => (
         <button key={t.id} onClick={() => onSelect(t.id)}
-          style={{ padding: "10px 16px", fontSize: 13, fontWeight: active === t.id ? 700 : 500, color: active === t.id ? "#2563eb" : "var(--color-text-secondary)", background: "none", border: "none", borderBottom: active === t.id ? "2px solid #2563eb" : "2px solid transparent", cursor: "pointer", display: "flex", alignItems: "center", gap: 6 }}>
+          style={{ padding: "10px 16px", fontSize: 13, fontWeight: active === t.id ? 700 : 500, color: active === t.id ? "var(--accent)" : "var(--color-text-secondary)", background: "none", border: "none", borderBottom: active === t.id ? "2px solid #2563eb" : "2px solid transparent", cursor: "pointer", display: "flex", alignItems: "center", gap: 6 }}>
           <i className={`ti ${t.icon}`} />
           {t.label}
         </button>
@@ -176,7 +176,7 @@ function CommercialCentro({ user, onNavigate }) {
           <div style={{ flex: 1 }}>
             <strong style={{ fontSize: 13, color: "#92400e" }}>{pending} cotización{pending > 1 ? "es" : ""} esperan aprobación</strong>
           </div>
-          <button onClick={() => onNavigate("approvals")} style={{ background: "#d97706", color: "#fff", border: "none", borderRadius: 8, padding: "6px 14px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}>
+          <button onClick={() => onNavigate("approvals")} style={{ background: "#b45309", color: "#fff", border: "none", borderRadius: 8, padding: "6px 14px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}>
             Ver cola
           </button>
         </div>
@@ -206,12 +206,12 @@ function CommercialCentro({ user, onNavigate }) {
               </button>
             )}
             {canApprove && (
-              <button onClick={() => onNavigate("approvals")} style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 18px", background: "#d97706", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+              <button onClick={() => onNavigate("approvals")} style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 18px", background: "#b45309", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
                 <i className="ti ti-list-check" /> Cola de aprobaciones
               </button>
             )}
             {canApprove && (
-              <button onClick={() => onNavigate("matrix")} style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 18px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+              <button onClick={() => onNavigate("matrix")} style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 18px", background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
                 <i className="ti ti-table" /> Ver matriz de precios
               </button>
             )}
@@ -223,7 +223,7 @@ function CommercialCentro({ user, onNavigate }) {
       <SectionCard title="Cotizaciones recientes">
         {recent.length === 0 ? <EmptyState icon="ti-file-off" text="No hay cotizaciones" /> : (
           <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+            <div className="gos-tabla-ancha"><table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
               <thead>
                 <tr style={{ borderBottom: "1px solid var(--color-border-tertiary)" }}>
                   {["Código","Producto","Ruta","Valor","Estado"].map(h => (
@@ -244,7 +244,7 @@ function CommercialCentro({ user, onNavigate }) {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           </div>
         )}
       </SectionCard>
@@ -316,7 +316,7 @@ function CommercialQuoteList({ user, onNavigate }) {
           <EmptyState icon="ti-file-off" text="No se encontraron cotizaciones" />
         ) : (
           <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+            <div className="gos-tabla-ancha"><table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
               <thead>
                 <tr style={{ borderBottom: "1px solid var(--color-border-tertiary)" }}>
                   {["Código","Responsable","Producto","Ruta","Qty","Moneda","Valor","Vigencia","Estado",""].map((h, i) => (
@@ -347,7 +347,7 @@ function CommercialQuoteList({ user, onNavigate }) {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           </div>
         )}
       </SectionCard>
@@ -633,7 +633,7 @@ function CommercialQuoteDetail({ quoteId, user, onNavigate, showNotif }) {
           )}
           {quote.status === "PENDING_APPROVAL" && canApprove && (
             <>
-              <button onClick={() => setModal({ type: "approve" })} disabled={actionLoading} style={{ padding: "8px 14px", background: "#059669", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+              <button onClick={() => setModal({ type: "approve" })} disabled={actionLoading} style={{ padding: "8px 14px", background: "#047857", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
                 <i className="ti ti-check" /> Aprobar
               </button>
               <button onClick={() => setModal({ type: "reject" })} disabled={actionLoading} style={{ padding: "8px 14px", background: "#dc2626", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
@@ -648,6 +648,14 @@ function CommercialQuoteDetail({ quoteId, user, onNavigate, showNotif }) {
           )}
         </div>
       </div>
+
+      {/* Confirmación en línea */}
+      {modal?.type === "approve" && (
+        <InlineConfirm testId="confirm-detail-approve" title="Aprobar cotización" body={`¿Aprobar ${quote.quote_number}?`} onConfirm={doApprove} onCancel={() => setModal(null)} confirmLabel="Aprobar" confirmColor="#059669" requireReason={false} />
+      )}
+      {modal?.type === "reject" && (
+        <InlineConfirm testId="confirm-detail-reject" title="Rechazar cotización" body={`¿Rechazar ${quote.quote_number}?`} onConfirm={doReject} onCancel={() => setModal(null)} confirmLabel="Rechazar" confirmColor="#dc2626" requireReason={true} />
+      )}
 
       {/* Info grid */}
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem", marginBottom: "1rem" }}>
@@ -697,7 +705,7 @@ function CommercialQuoteDetail({ quoteId, user, onNavigate, showNotif }) {
             </div>
             <div style={{ background: "var(--color-background-secondary)", borderRadius: 10, padding: "1rem 1.25rem" }}>
               <p style={{ margin: "0 0 4px", fontSize: 11, color: "var(--color-text-secondary)", fontWeight: 600 }}>VALOR TOTAL</p>
-              <p style={{ margin: 0, fontSize: 22, fontWeight: 700, color: "#2563eb" }}>{fmtCurrency(quote.total_value, quote.currency)}</p>
+              <p style={{ margin: 0, fontSize: 22, fontWeight: 700, color: "var(--accent)" }}>{fmtCurrency(quote.total_value, quote.currency)}</p>
             </div>
             {!isClient && quote.min_authorized_price != null && (
               <div style={{ background: "var(--color-background-secondary)", borderRadius: 10, padding: "1rem 1.25rem" }}>
@@ -729,7 +737,7 @@ function CommercialQuoteDetail({ quoteId, user, onNavigate, showNotif }) {
           <div style={{ display: "flex", gap: 8, marginTop: "1rem" }}>
             <input value={docIdInput} onChange={e => setDocIdInput(e.target.value)} placeholder="ID del documento (ej. SCO-2026-001)"
               style={{ flex: 1, padding: "8px 12px", border: "1px solid var(--color-border-tertiary)", borderRadius: 8, fontSize: 13, background: "var(--color-background-primary)", color: "var(--color-text-primary)" }} />
-            <button onClick={doLinkDoc} disabled={actionLoading || !docIdInput.trim()} style={{ padding: "8px 16px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+            <button onClick={doLinkDoc} disabled={actionLoading || !docIdInput.trim()} style={{ padding: "8px 16px", background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
               Vincular
             </button>
           </div>
@@ -753,13 +761,6 @@ function CommercialQuoteDetail({ quoteId, user, onNavigate, showNotif }) {
         </SectionCard>
       )}
 
-      {/* Modals */}
-      {modal?.type === "approve" && (
-        <ConfirmModal title="Aprobar cotización" body={`¿Aprobar ${quote.quote_number}?`} onConfirm={doApprove} onCancel={() => setModal(null)} confirmLabel="Aprobar" confirmColor="#059669" requireReason={false} />
-      )}
-      {modal?.type === "reject" && (
-        <ConfirmModal title="Rechazar cotización" body={`¿Rechazar ${quote.quote_number}?`} onConfirm={doReject} onCancel={() => setModal(null)} confirmLabel="Rechazar" confirmColor="#dc2626" requireReason={true} />
-      )}
     </div>
   );
 }
@@ -772,18 +773,47 @@ function CommercialMatrix({ user, showNotif }) {
   const [rules, setRules] = useState(null);
   const [loadingM, setLoadingM] = useState(true);
   const [loadingR, setLoadingR] = useState(true);
+  const [errorM, setErrorM] = useState(null);
+  const [errorR, setErrorR] = useState(null);
   const [showNewMatrix, setShowNewMatrix] = useState(false);
   const [showNewRule, setShowNewRule] = useState(false);
   const level = roleLevel(user?.role);
   const canEdit = level >= 70;
 
+  // El mensaje que se muestra sale del servidor cuando lo trae. El cliente de la
+  // API pone `detail || error` en `e.message` y conserva `e.status`, asi que no
+  // hay que adivinar nombres de campo: eso ya me costo una pantalla que decia
+  // «0 en su bandeja» mirando un campo inexistente.
+  const motivoDeRechazo = (e) => {
+    if (e?.status === 403) {
+      return e.message || "No tiene acceso a los precios de su empresa. " +
+        "Si su usuario no tiene empresa asignada, pidale a un administrador que se la asigne.";
+    }
+    if (e?.status === 401) return "Su sesion expiro. Vuelva a entrar.";
+    return e?.message || "No se pudieron cargar los datos. Intente de nuevo.";
+  };
+
+  // GOS-377 · El motivo del rechazo se muestra, no se traga. Estas dos lecturas
+  // ahora pueden responder 403 --un usuario sin empresa asignada no puede ver
+  // precios, porque no hay forma de saber cuales son los suyos-- y el `.catch`
+  // de antes dejaba la lista vacia: la pantalla decia «No hay matrices
+  // configuradas», que es una respuesta FALSA a una pregunta distinta. Quien la
+  // lee sale a configurar lo que ya esta configurado.
   const loadMatrices = useCallback(() => {
     setLoadingM(true);
-    api.getCommercialMatrix().then(d => setMatrices(Array.isArray(d) ? d : (d?.matrices || []))).catch(() => setMatrices([])).finally(() => setLoadingM(false));
+    setErrorM(null);
+    api.getCommercialMatrix()
+      .then(d => setMatrices(Array.isArray(d) ? d : (d?.matrices || [])))
+      .catch(e => { setMatrices([]); setErrorM(motivoDeRechazo(e)); })
+      .finally(() => setLoadingM(false));
   }, []);
   const loadRules = useCallback(() => {
     setLoadingR(true);
-    api.getCommercialRules().then(d => setRules(Array.isArray(d) ? d : (d?.rules || []))).catch(() => setRules([])).finally(() => setLoadingR(false));
+    setErrorR(null);
+    api.getCommercialRules()
+      .then(d => setRules(Array.isArray(d) ? d : (d?.rules || [])))
+      .catch(e => { setRules([]); setErrorR(motivoDeRechazo(e)); })
+      .finally(() => setLoadingR(false));
   }, []);
 
   useEffect(() => { loadMatrices(); loadRules(); }, [loadMatrices, loadRules]);
@@ -813,16 +843,18 @@ function CommercialMatrix({ user, showNotif }) {
         <div>
           {canEdit && (
             <div style={{ marginBottom: "1rem" }}>
-              <button onClick={() => setShowNewMatrix(v => !v)} style={{ display: "flex", alignItems: "center", gap: 6, padding: "9px 16px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+              <button onClick={() => setShowNewMatrix(v => !v)} style={{ display: "flex", alignItems: "center", gap: 6, padding: "9px 16px", background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
                 <i className={`ti ${showNewMatrix ? "ti-x" : "ti-plus"}`} /> {showNewMatrix ? "Cancelar" : "Nueva matriz"}
               </button>
             </div>
           )}
           {showNewMatrix && canEdit && <NewMatrixForm onCreated={() => { setShowNewMatrix(false); loadMatrices(); }} showNotif={showNotif} />}
           <SectionCard>
-            {loadingM ? <LoadingState /> : (matrices || []).length === 0 ? <EmptyState icon="ti-table-off" text="No hay matrices configuradas" /> : (
+            {loadingM ? <LoadingState /> : errorM ? (
+              <EmptyState icon="ti-lock" text={errorM} data-motivo-matriz />
+            ) : (matrices || []).length === 0 ? <EmptyState icon="ti-table-off" text="No hay matrices configuradas" /> : (
               <div style={{ overflowX: "auto" }}>
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                <div className="gos-tabla-ancha"><table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
                   <thead>
                     <tr style={{ borderBottom: "1px solid var(--color-border-tertiary)" }}>
                       {["Origen","Destino","Incoterm","Precio venta","Precio mín.","Vigencia desde","Vigencia hasta","Estado",""].map((h, i) => (
@@ -857,7 +889,7 @@ function CommercialMatrix({ user, showNotif }) {
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </table></div>
               </div>
             )}
           </SectionCard>
@@ -868,16 +900,18 @@ function CommercialMatrix({ user, showNotif }) {
         <div>
           {canEdit && (
             <div style={{ marginBottom: "1rem" }}>
-              <button onClick={() => setShowNewRule(v => !v)} style={{ display: "flex", alignItems: "center", gap: 6, padding: "9px 16px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+              <button onClick={() => setShowNewRule(v => !v)} style={{ display: "flex", alignItems: "center", gap: 6, padding: "9px 16px", background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
                 <i className={`ti ${showNewRule ? "ti-x" : "ti-plus"}`} /> {showNewRule ? "Cancelar" : "Nueva regla"}
               </button>
             </div>
           )}
           {showNewRule && canEdit && <NewRuleForm onCreated={() => { setShowNewRule(false); loadRules(); }} showNotif={showNotif} />}
           <SectionCard>
-            {loadingR ? <LoadingState /> : (rules || []).length === 0 ? <EmptyState icon="ti-file-off" text="No hay reglas configuradas" /> : (
+            {loadingR ? <LoadingState /> : errorR ? (
+              <EmptyState icon="ti-lock" text={errorR} data-motivo-reglas />
+            ) : (rules || []).length === 0 ? <EmptyState icon="ti-file-off" text="No hay reglas configuradas" /> : (
               <div style={{ overflowX: "auto" }}>
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                <div className="gos-tabla-ancha"><table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
                   <thead>
                     <tr style={{ borderBottom: "1px solid var(--color-border-tertiary)" }}>
                       {["Producto","Origen","Destino","Incoterm","Vol. mín.","Piso precio","Desc. máx.","Vigencia","Estado",""].map((h, i) => (
@@ -913,7 +947,7 @@ function CommercialMatrix({ user, showNotif }) {
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </table></div>
               </div>
             )}
           </SectionCard>
@@ -923,10 +957,62 @@ function CommercialMatrix({ user, showNotif }) {
   );
 }
 
+// GOS-326 · EL PRECIO SE ARMABA CONTRA EL MÍNIMO DEL TIPO EQUIVOCADO.
+//
+// Este formulario no podía elegir el tipo de operación. El servidor toma
+// `operation_terms_code` del cuerpo y, si no viene, usa `VENTA_PRODUCTO`. Este
+// formulario no lo mandaba nunca.
+//
+// Y los cuatro tipos activos tienen mínimos DISTINTOS: armado de descargue 12 %,
+// armado de transporte 8 %, compra 0 %, venta de producto 12 % con objetivo
+// hasta 15 %. O sea que un precio de armado de transporte se armaba contra el
+// 12 % y su mínimo autorizado salía MÁS ALTO de lo que la regla manda —bloqueando
+// un precio aceptable—, y una compra quedaba sujeta al 12 % sin que nadie lo
+// hubiera decidido. Tres de los cuatro tipos, con la regla equivocada, en
+// silencio.
+//
+// Y DE PASO, EL MARGEN SE EVALÚA MIENTRAS SE COMPONE
+//
+// El servidor ya contestaba esa pregunta —`/evaluar-margen`— y ninguna pantalla
+// la hacía. Distingue TRES estados, no dos: no alcanza el mínimo, lo alcanza, y
+// está dentro del objetivo. El servicio lo dice con sus palabras: «alcanzar es no
+// perder, estar en el objetivo es el negocio que se quería». Y da los puntos
+// exactos que faltan, que es lo que evita tantear.
+//
+// La regla NO se recalcula acá: se pregunta. Dos copias de un mínimo se
+// desincronizan, y entonces una de las dos miente.
 function NewMatrixForm({ onCreated, showNotif }) {
-  const [f, setF] = useState({ origin_country: "", destination_country: "", incoterm: "CIF", base_cost: "", freight_cost: "", insurance_cost: "", operational_cost: "", target_margin: "", valid_from: "", valid_until: "" });
+  const [f, setF] = useState({ operation_terms_code: "", origin_country: "", destination_country: "", incoterm: "CIF", base_cost: "", freight_cost: "", insurance_cost: "", operational_cost: "", target_margin: "", valid_from: "", valid_until: "" });
   const [saving, setSaving] = useState(false);
+  const [tipos, setTipos] = useState([]);
+  const [evaluacion, setEvaluacion] = useState(null);
   const set = (k, v) => setF(p => ({ ...p, [k]: v }));
+
+  useEffect(() => {
+    let vivo = true;
+    api.listOperationTerms()
+      .then(r => { if (vivo) setTipos(Array.isArray(r) ? r : (r?.terms ?? r?.items ?? [])); })
+      .catch(() => { if (vivo) setTipos([]); });
+    return () => { vivo = false; };
+  }, []);
+
+  // El margen se evalúa cuando hay tipo Y margen. `target_margin` viaja como
+  // fracción —0.20 es 20 %— y el servicio espera porcentaje, así que se
+  // multiplica acá, en un solo sitio y con el motivo escrito: las dos
+  // convenciones conviven en el sistema y confundirlas es el defecto que este
+  // repositorio ya pagó con tarifas de retención.
+  useEffect(() => {
+    const pct = Number(f.target_margin) * 100;
+    if (!f.operation_terms_code || !Number.isFinite(pct) || !String(f.target_margin).trim()) {
+      setEvaluacion(null);
+      return;
+    }
+    let vivo = true;
+    api.evaluarMargen(f.operation_terms_code, pct)
+      .then(r => { if (vivo) setEvaluacion(r); })
+      .catch(() => { if (vivo) setEvaluacion(null); });
+    return () => { vivo = false; };
+  }, [f.operation_terms_code, f.target_margin]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -934,6 +1020,7 @@ function NewMatrixForm({ onCreated, showNotif }) {
       const body = { ...f };
       ["base_cost","freight_cost","insurance_cost","operational_cost","target_margin"].forEach(k => { if (body[k]) body[k] = Number(body[k]); else delete body[k]; });
       if (!body.valid_until) delete body.valid_until;
+      if (!body.operation_terms_code) delete body.operation_terms_code;
       await api.createCommercialMatrix(body);
       showNotif("Matriz creada");
       onCreated();
@@ -954,11 +1041,49 @@ function NewMatrixForm({ onCreated, showNotif }) {
         <div><label style={{ fontSize: 11, fontWeight: 600, color: "var(--color-text-secondary)", display: "block", marginBottom: 4 }}>Flete</label><input type="number" step="0.01" value={f.freight_cost} onChange={e => set("freight_cost", e.target.value)} style={inp} /></div>
         <div><label style={{ fontSize: 11, fontWeight: 600, color: "var(--color-text-secondary)", display: "block", marginBottom: 4 }}>Seguro</label><input type="number" step="0.01" value={f.insurance_cost} onChange={e => set("insurance_cost", e.target.value)} style={inp} /></div>
         <div><label style={{ fontSize: 11, fontWeight: 600, color: "var(--color-text-secondary)", display: "block", marginBottom: 4 }}>Operativo</label><input type="number" step="0.01" value={f.operational_cost} onChange={e => set("operational_cost", e.target.value)} style={inp} /></div>
+        {/* EL TIPO DE OPERACIÓN decide el mínimo. La lista viene del servidor:
+            una copia escrita acá se desfasa el día que alguien agregue un tipo
+            en Condiciones Comerciales, y el formulario ofrecería una lista
+            vieja. */}
+        <div><label style={{ fontSize: 11, fontWeight: 600, color: "var(--color-text-secondary)", display: "block", marginBottom: 4 }}>Tipo de operación *</label><select value={f.operation_terms_code} onChange={e => set("operation_terms_code", e.target.value)} style={inp}><option value="">Seleccione</option>{tipos.map(t => <option key={t.code} value={t.code}>{t.name || t.code}{t.margin_min_pct != null ? ` (mín. ${t.margin_min_pct} %)` : ""}</option>)}</select></div>
         <div><label style={{ fontSize: 11, fontWeight: 600, color: "var(--color-text-secondary)", display: "block", marginBottom: 4 }}>Margen objetivo *</label><input type="number" step="0.01" placeholder="ej. 0.20" value={f.target_margin} onChange={e => set("target_margin", e.target.value)} style={inp} /></div>
         <div><label style={{ fontSize: 11, fontWeight: 600, color: "var(--color-text-secondary)", display: "block", marginBottom: 4 }}>Vigencia desde *</label><input type="date" value={f.valid_from} onChange={e => set("valid_from", e.target.value)} style={inp} /></div>
         <div><label style={{ fontSize: 11, fontWeight: 600, color: "var(--color-text-secondary)", display: "block", marginBottom: 4 }}>Vigencia hasta</label><input type="date" value={f.valid_until} onChange={e => set("valid_until", e.target.value)} style={inp} /></div>
       </div>
-      <button onClick={handleSave} disabled={saving} style={{ marginTop: "1rem", padding: "8px 18px", background: "#059669", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+
+      {/* LOS TRES ESTADOS DEL MARGEN, mientras se compone.
+          
+          No son dos. Alcanzar el mínimo es no perder; estar dentro del objetivo
+          es el negocio que se quería. El servicio los distingue y da los puntos
+          exactos que faltan — sin la cifra, «no alcanza» obliga a tantear. */}
+      {evaluacion && evaluacion.ok !== false && (
+        <div style={{ marginTop: 12, padding: "9px 12px", borderRadius: 8, fontSize: 12.5, lineHeight: 1.55,
+                      border: "1px solid " + (!evaluacion.alcanza ? "#dc2626" : evaluacion.en_objetivo ? "#059669" : "#d97706"),
+                      color: !evaluacion.alcanza ? "#dc2626" : evaluacion.en_objetivo ? "#059669" : "#d97706" }}>
+          {!evaluacion.alcanza ? (
+            <>
+              <strong>No alcanza el mínimo.</strong> Faltan{" "}
+              <strong>{evaluacion.faltante} puntos</strong> para el {evaluacion.minimo} %
+              que exige {evaluacion.tipo}. {evaluacion.detail}
+            </>
+          ) : evaluacion.en_objetivo ? (
+            <>
+              <strong>Dentro del objetivo.</strong> El {evaluacion.margen} % está en el
+              rango que {evaluacion.tipo} busca
+              {evaluacion.objetivo ? ` (${evaluacion.objetivo.desde} %${evaluacion.objetivo.hasta != null ? ` a ${evaluacion.objetivo.hasta} %` : " en adelante"})` : ""}.
+            </>
+          ) : (
+            <>
+              <strong>Alcanza el mínimo, pero no el objetivo.</strong> El{" "}
+              {evaluacion.margen} % pasa el mínimo del {evaluacion.minimo} %
+              {evaluacion.objetivo ? `, y el objetivo empieza en ${evaluacion.objetivo.desde} %` : ""}.
+              Alcanzar es no perder; el objetivo es el negocio que se quería.
+            </>
+          )}
+        </div>
+      )}
+
+      <button onClick={handleSave} disabled={saving} style={{ marginTop: "1rem", padding: "8px 18px", background: "#047857", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
         {saving ? "Guardando..." : "Guardar"}
       </button>
     </div>
@@ -1003,7 +1128,7 @@ function NewRuleForm({ onCreated, showNotif }) {
         <div><label style={{ fontSize: 11, fontWeight: 600, color: "var(--color-text-secondary)", display: "block", marginBottom: 4 }}>Vigencia hasta</label><input type="date" value={f.valid_until} onChange={e => set("valid_until", e.target.value)} style={inp} /></div>
         <div style={{ gridColumn: "1 / -1" }}><label style={{ fontSize: 11, fontWeight: 600, color: "var(--color-text-secondary)", display: "block", marginBottom: 4 }}>Notas</label><input value={f.notes} onChange={e => set("notes", e.target.value)} style={inp} placeholder="Notas internas opcionales" /></div>
       </div>
-      <button onClick={handleSave} disabled={saving} style={{ marginTop: "1rem", padding: "8px 18px", background: "#059669", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+      <button onClick={handleSave} disabled={saving} style={{ marginTop: "1rem", padding: "8px 18px", background: "#047857", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
         {saving ? "Guardando..." : "Guardar"}
       </button>
     </div>
@@ -1060,7 +1185,7 @@ function CommercialApprovals({ user, onNavigate, showNotif }) {
           <EmptyState icon="ti-check-circle" text="Sin cotizaciones pendientes de aprobación" />
         ) : (
           <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+            <div className="gos-tabla-ancha"><table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
               <thead>
                 <tr style={{ borderBottom: "1px solid var(--color-border-tertiary)" }}>
                   {["Código","Producto","Ruta","Qty","Precio calculado","Precio mínimo","Responsable","Fecha","Acciones"].map((h, i) => (
@@ -1074,7 +1199,7 @@ function CommercialApprovals({ user, onNavigate, showNotif }) {
                     onMouseEnter={e => e.currentTarget.style.background = "var(--color-background-secondary)"}
                     onMouseLeave={e => e.currentTarget.style.background = "transparent"}>
                     <td style={{ padding: "10px" }}>
-                      <button onClick={() => onNavigate("quote-detail", q.id)} style={{ background: "none", border: "none", cursor: "pointer", fontWeight: 600, fontFamily: "monospace", fontSize: 12, color: "#2563eb", padding: 0 }}>
+                      <button onClick={() => onNavigate("quote-detail", q.id)} style={{ background: "none", border: "none", cursor: "pointer", fontWeight: 600, fontFamily: "monospace", fontSize: 12, color: "var(--accent)", padding: 0 }}>
                         {q.quote_number}
                       </button>
                     </td>
@@ -1088,7 +1213,7 @@ function CommercialApprovals({ user, onNavigate, showNotif }) {
                     <td style={{ padding: "10px" }}>
                       <div style={{ display: "flex", gap: 6 }}>
                         <button onClick={() => setModal({ type: "approve", quoteId: q.id, quoteNumber: q.quote_number })} disabled={actionLoading}
-                          style={{ padding: "5px 12px", background: "#059669", color: "#fff", border: "none", borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: "pointer" }}>
+                          style={{ padding: "5px 12px", background: "#047857", color: "#fff", border: "none", borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: "pointer" }}>
                           <i className="ti ti-check" /> Aprobar
                         </button>
                         <button onClick={() => setModal({ type: "reject", quoteId: q.id, quoteNumber: q.quote_number })} disabled={actionLoading}
@@ -1100,17 +1225,17 @@ function CommercialApprovals({ user, onNavigate, showNotif }) {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           </div>
         )}
+        {/* Confirmación en línea: fuera del contenedor con scroll horizontal, dentro del flujo de la página */}
+        {modal?.type === "approve" && (
+          <InlineConfirm testId="confirm-list-approve" title="Aprobar cotización" body={`¿Aprobar ${modal.quoteNumber}?`} onConfirm={doApprove} onCancel={() => setModal(null)} confirmLabel="Aprobar" confirmColor="#059669" requireReason={false} />
+        )}
+        {modal?.type === "reject" && (
+          <InlineConfirm testId="confirm-list-reject" title="Rechazar cotización" body={`¿Rechazar ${modal.quoteNumber}?`} onConfirm={doReject} onCancel={() => setModal(null)} confirmLabel="Rechazar" confirmColor="#dc2626" requireReason={true} />
+        )}
       </SectionCard>
-
-      {modal?.type === "approve" && (
-        <ConfirmModal title="Aprobar cotización" body={`¿Aprobar ${modal.quoteNumber}?`} onConfirm={doApprove} onCancel={() => setModal(null)} confirmLabel="Aprobar" confirmColor="#059669" requireReason={false} />
-      )}
-      {modal?.type === "reject" && (
-        <ConfirmModal title="Rechazar cotización" body={`¿Rechazar ${modal.quoteNumber}?`} onConfirm={doReject} onCancel={() => setModal(null)} confirmLabel="Rechazar" confirmColor="#dc2626" requireReason={true} />
-      )}
     </div>
   );
 }
@@ -1136,7 +1261,7 @@ function ClientQuoteList({ user, onNavigate }) {
           <EmptyState icon="ti-file-off" text="No tiene cotizaciones aprobadas en este momento." />
         ) : (
           <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+            <div className="gos-tabla-ancha"><table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
               <thead>
                 <tr style={{ borderBottom: "1px solid var(--color-border-tertiary)" }}>
                   {["Código","Producto","Ruta","Cantidad","Precio unitario","Total","Vigencia","Estado","Doc.",""].map((h, i) => (
@@ -1166,7 +1291,7 @@ function ClientQuoteList({ user, onNavigate }) {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           </div>
         )}
       </SectionCard>
@@ -1182,6 +1307,8 @@ export default function CommercialWorkspace({ user, setView, showNotif, initialQ
   const canCreate = level >= 40 && !isClient;
   const canApprove = level >= 70;
   const canMatrix = level >= 40;
+  // Listar prospectos pide 65 en el servidor; el detalle con contacto, 70.
+  const canLeads = level >= 65;
 
   const [subview, setSubview] = useState(initialQuoteId ? "quote-detail" : (isClient ? "mis-cotizaciones" : "centro"));
   const [activeQuoteId, setActiveQuoteId] = useState(initialQuoteId || null);
@@ -1198,6 +1325,22 @@ export default function CommercialWorkspace({ user, setView, showNotif, initialQ
       ...(canCreate ? [{ id: "new-quote", icon: "ti-plus", label: "Nueva cotización" }] : []),
       ...(canApprove ? [{ id: "approvals", icon: "ti-checks", label: "Aprobaciones" }] : []),
       ...(canMatrix ? [{ id: "matrix", icon: "ti-table", label: "Matriz de precios" }] : []),
+      // GOS-179 · Las condiciones comerciales por tipo de operación. Va acá y
+      // no en administración porque el margen mínimo es lo que decide si una
+      // cotización se autoriza sola: quien cotiza tiene que poder VERLO, y la
+      // lectura la autoriza el servidor desde nivel 40. Escribir pide 75, y la
+      // pantalla lo dice.
+      ...(canMatrix ? [{ id: "condiciones", icon: "ti-adjustments",
+                         label: "Condiciones comerciales" }] : []),
+      // GOS-318 · Los prospectos del formulario del sitio web. El módulo tenía
+      // cuatro rutas y CERO pantallas: entraba una solicitud, el sistema creaba
+      // una tarea que pedía revisarla, y no había dónde revisarla.
+      //
+      // La pestaña se muestra desde nivel 65, que es lo que el servidor exige
+      // para listar. Mostrarla más abajo daría una pantalla que contesta 403 —y
+      // un menú que lleva a un error enseña a desconfiar del menú—.
+      ...(canLeads ? [{ id: "prospectos", icon: "ti-inbox",
+                        label: "Prospectos del sitio" }] : []),
     ]),
   ];
 
@@ -1225,6 +1368,12 @@ export default function CommercialWorkspace({ user, setView, showNotif, initialQ
       )}
       {subview === "matrix" && canMatrix && (
         <CommercialMatrix user={user} showNotif={showNotif} />
+      )}
+      {subview === "condiciones" && canMatrix && (
+        <CondicionesComerciales user={user} />
+      )}
+      {subview === "prospectos" && canLeads && (
+        <Prospectos />
       )}
       {subview === "mis-cotizaciones" && isClient && (
         <ClientQuoteList user={user} onNavigate={navigate} />

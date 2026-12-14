@@ -428,3 +428,100 @@ test("la cadena de servicios declara cuáles son obligatorios", () => {
   assert.ok(req.includes("CARGUE_CAMION"));
   assert.ok(req.includes("BASCULA"));
 });
+
+// ─── GOS-76 · El importe de la línea pasa por el motor de dinero ────────────
+//
+// EL DEFECTO, MEDIDO, Y ES LO QUE SE LE COBRA A UN CLIENTE
+//
+// Era `round(it.rate_value * qty)` con `round` fijo en DOS decimales y
+// multiplicación en coma flotante. El tramo ESCALONADO ya usaba el motor y el
+// total de la liquidación también: el motor estaba en los dos extremos y
+// faltaba en el medio. Misma clase que el defecto 60 —«la retención era el
+// único importe que no pasaba por el motor de dinero»—.
+
+const M = require("../services/money");
+
+// El código lleva un contador y no solo la moneda y la tarifa: mi primera
+// versión lo armaba con `moneda-rate-tipo` y dos tarifas en dólares con la
+// misma tasa chocaron contra el UNIQUE. Un arnés que depende de que sus datos
+// no se parezcan es un arnés que falla cuando se le agrega un caso.
+let nTarifas = 0;
+function tarifaEn(moneda, { rate, tipo = "POR_TONELADA", min = null }) {
+  const t = db.prepare(`INSERT INTO tariffs
+    (code,name,provider,valid_from,status,currency)
+    VALUES (?,?,'Proveedor','2026-01-01','VIGENTE',?)`)
+    .run(`MON-${moneda}-${++nTarifas}`, `Tarifa ${moneda}`, moneda).lastInsertRowid;
+  db.prepare(`INSERT INTO tariff_items
+    (tariff_id, service_code, name, rate_type, rate_value, uom, currency, min_charge)
+    VALUES (?,'MANEJO','Manejo',?,?,'TON',?,?)`)
+    .run(t, tipo, rate, moneda, min);
+  return t;
+}
+
+test("una moneda de TRES decimales no se redondea a dos", () => {
+  // El dinar kuwaití tiene tres decimales y este sistema lo maneja: es un
+  // destino de la expansión MENA. 1,375 × 3 son 4,125 dinares; redondear a dos
+  // le quita un dígito al importe.
+  const r = pt.settle({ tariffId: tarifaEn("KWD", { rate: 1.375 }), quantityT: 3 });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(r.lines[0].amount, 4.125,
+    "redondeó a dos decimales una moneda que tiene tres");
+  assert.equal(r.total, 4.125);
+});
+
+test("una moneda SIN decimales no recibe medio yen", () => {
+  // 120,5 × 7 son 843,5, y medio yen no existe. El motor redondea al exponente
+  // de la moneda: 844.
+  const r = pt.settle({ tariffId: tarifaEn("JPY", { rate: 120.5 }), quantityT: 7 });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(r.lines[0].amount, 844,
+    "dejó medio yen en una factura japonesa");
+});
+
+test("el doble inexacto no se lleva un centavo", () => {
+  // 1,005 × 3 da 3.0149999999999997 en coma flotante, y `toFixed(2)` lo deja
+  // en 3,01 cuando en dólares son 3,02. Es el mismo defecto que
+  // `routes/commercial.js` ya tenía documentado para el total de una
+  // cotización.
+  const r = pt.settle({ tariffId: tarifaEn("USD", { rate: 1.005 }), quantityT: 3 });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(r.lines[0].amount, 3.02);
+});
+
+test("un importe EXACTAMENTE igual al mínimo no cobra el mínimo por un resto binario", () => {
+  // Era `amount < it.min_charge` entre flotantes. Un importe que da justo el
+  // mínimo puede quedar por debajo por un resto binario, y entonces se cobra
+  // el mínimo donde correspondía el calculado. Se compara en unidades menores
+  // enteras, igual que el piso de precio de `commercial.js`.
+  //
+  // 0,1 × 3 en coma flotante es 0.30000000000000004, que NO es 0,3.
+  const t = tarifaEn("USD", { rate: 0.1, min: 0.3 });
+  const r = pt.settle({ tariffId: t, quantityT: 3 });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(r.lines[0].amount, 0.3);
+});
+
+test("el mínimo sigue aplicando cuando el importe SÍ queda por debajo", () => {
+  // Lo que protege a lo que ya funcionaba: el mínimo existe y tiene que ganar.
+  const r = pt.settle({ tariffId: tarifaEn("USD", { rate: 0.1, min: 50 }), quantityT: 3 });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(r.lines[0].amount, 50);
+});
+
+test("la línea POR_EVENTO usa el mismo motor que la de tonelada", () => {
+  // Las dos tenían el mismo `round` crudo, y arreglar una sola habría dejado
+  // la otra con el defecto: es cómo una de dos copias se arregla sola.
+  const t = tarifaEn("KWD", { rate: 1.375, tipo: "POR_EVENTO" });
+  const r = pt.settle({ tariffId: t, quantityT: 1, events: { MANEJO: 3 } });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(r.lines[0].amount, 4.125);
+});
+
+test("las liquidaciones que ya daban bien siguen dando igual", () => {
+  // El cambio NO debe mover una liquidación en dólares con cifras normales,
+  // que es la que el sistema hace todos los días.
+  const r = pt.settle({ tariffId: tarifaEn("USD", { rate: 12.5 }), quantityT: 15000 });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(r.lines[0].amount, 187500);
+  assert.equal(r.total, 187500);
+});

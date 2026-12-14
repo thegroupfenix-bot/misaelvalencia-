@@ -40,13 +40,14 @@ test("legacy finance tables gain currency and retain historical values", () => {
       created_by INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
     );
   `);
-  legacy.prepare(`INSERT INTO documents
-    (id, type, status, client, agent, date, destination, product, total_value, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+  // ESTA BASE ES HEREDADA A PROPÓSITO: se construye a mano, sin columna de
+  // empresa, porque lo que la prueba mide es que la migración se la AGREGUE.
+  // Sembrarla con la columna haría que la prueba no midiera nada.
+  legacy.prepare(`INSERT INTO documents (id, type, status, client, agent, date, destination, product, total_value, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run("SCO-LEGACY", "SCO", "Emitido", "Cliente", "agente", "2026-01-01", "CO", "Producto", 1250, "2026-01-01 12:00:00");
-  legacy.prepare(`INSERT INTO operations
-    (id, status, product_category, contract_value, destination_country, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)`)
+  legacy.prepare(`INSERT INTO operations (id, status, product_category, contract_value, destination_country, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`)
     .run("OP-LEGACY", "active", "LEGACY", 2200, "CO", "2026-01-01 12:00:00", "2026-01-01 12:00:00");
   legacy.close();
 

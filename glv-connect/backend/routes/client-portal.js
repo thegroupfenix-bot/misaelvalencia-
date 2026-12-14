@@ -2,6 +2,7 @@
 
 const express = require("express");
 const db = require("../db/database");
+const { bitacora } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
 const pii = require("../utils/piiCrypto");
 const { authenticate } = require("../middleware/auth");
 
@@ -50,6 +51,9 @@ function publicProfile(client, user) {
 router.get("/me", (req, res) => {
   const client = requireClient(req, res);
   if (!client) return;
+  // ALCANCE GLOBAL A PROPOSITO: el id es el de LA PROPIA SESIÓN, así que la
+  // frontera la da el token y no hay empresa que filtrar. Acotar acá exigiría
+  // conocer la empresa de quien pregunta para poder leer a quien pregunta.
   const user = db.prepare("SELECT id, username, email FROM users WHERE id = ?").get(req.user.id);
   res.json(publicProfile(client, user));
 });
@@ -58,6 +62,9 @@ router.get("/me", (req, res) => {
 router.patch("/contact", (req, res) => {
   const client = requireClient(req, res);
   if (!client) return;
+  // GOS-31 · El propio cliente edita su KYC acá. Sin clave de cifrado no se
+  // guarda en claro: tres rutas ya se protegían así y ésta no.
+  if (pii.bloqueaSinCifrado(res, "el KYC que edita el cliente")) return;
   const { email, phone, whatsapp, address } = req.body || {};
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email))) {
     return res.status(400).json({ error: "Ingrese un correo válido." });
@@ -76,12 +83,23 @@ router.patch("/contact", (req, res) => {
   db.transaction(() => {
     db.prepare("UPDATE clients SET email=?, phone=?, whatsapp=?, address=?, kyc_data=? WHERE id=?")
       .run(emailNorm, phone ? String(phone).trim() : null, whatsapp ? String(whatsapp).trim() : null, address ? String(address).trim() : null, encrypted, client.id);
-    db.prepare("UPDATE users SET email=? WHERE id=?").run(emailNorm, req.user.id);
-    db.prepare("INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)")
-      .run(req.user.username, "CLIENT_CONTACT_UPDATED", client.glv_code, client.id, req.ip);
+    // ALCANCE GLOBAL A PROPOSITO: el id es el de LA PROPIA SESIÓN, así que la
+  // frontera la da el token y no hay empresa que filtrar. Acotar acá exigiría
+  // conocer la empresa de quien pregunta para poder leer a quien pregunta.
+  db.prepare("UPDATE users SET email=? WHERE id=?").run(emailNorm, req.user.id);
+    bitacora(req, {
+      action: "CLIENT_CONTACT_UPDATED",
+      username: req.user.username,
+      docId: client.glv_code,
+      clientId: client.id,
+      ip: req.ip
+    });
   })();
 
   const updated = db.prepare("SELECT * FROM clients WHERE id=?").get(client.id);
+  // ALCANCE GLOBAL A PROPOSITO: el id es el de LA PROPIA SESIÓN, así que la
+  // frontera la da el token y no hay empresa que filtrar. Acotar acá exigiría
+  // conocer la empresa de quien pregunta para poder leer a quien pregunta.
   const user = db.prepare("SELECT id, username, email FROM users WHERE id=?").get(req.user.id);
   res.json(publicProfile(updated, user));
 });
@@ -114,8 +132,13 @@ router.post("/name-change-requests", (req, res) => {
     (client_id, requested_name, reason, evidence_document_id, status)
     VALUES (?, ?, ?, ?, 'PENDING')`).run(client.id, name, String(reason || "").trim() || null, evidence_document_id);
 
-  db.prepare("INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)")
-    .run(req.user.username, "CLIENT_NAME_CHANGE_REQUESTED", client.glv_code, client.id, req.ip);
+  bitacora(req, {
+    action: "CLIENT_NAME_CHANGE_REQUESTED",
+    username: req.user.username,
+    docId: client.glv_code,
+    clientId: client.id,
+    ip: req.ip
+  });
   res.status(201).json(db.prepare("SELECT * FROM client_name_change_requests WHERE id=?").get(ins.lastInsertRowid));
 });
 
@@ -134,6 +157,7 @@ router.get("/admin/name-change-requests", (req, res) => {
 
 // PATCH /client-portal/admin/name-change-requests/:id/review
 router.patch("/admin/name-change-requests/:id/review", (req, res) => {
+  if (pii.bloqueaSinCifrado(res, "el KYC del cliente")) return;
   const allowed = new Set(["SUPER_ADMIN", "CORPORATE_ADMIN", "DIRECTOR", "DIRECTIVO", "COMPLIANCE"]);
   if (!allowed.has(req.user.role)) return res.status(403).json({ error: "Acceso denegado." });
   const { status, review_notes } = req.body || {};
@@ -141,9 +165,18 @@ router.patch("/admin/name-change-requests/:id/review", (req, res) => {
   const request = db.prepare("SELECT * FROM client_name_change_requests WHERE id=? AND status='PENDING'").get(req.params.id);
   if (!request) return res.status(404).json({ error: "Solicitud pendiente no encontrada." });
 
+  // GOS-185 · El nombre que el cliente tenía ANTES, guardado antes de
+  // sobrescribirlo. Se lee fuera de la transacción a propósito: es el estado de
+  // partida, y leerlo después del UPDATE devolvería el nuevo.
+  const anterior = db.prepare("SELECT company FROM clients WHERE id=?")
+                     .get(request.client_id)?.company ?? null;
+
   db.transaction(() => {
-    db.prepare("UPDATE client_name_change_requests SET status=?, reviewed_by=?, review_notes=?, reviewed_at=datetime('now') WHERE id=?")
-      .run(status, req.user.id, String(review_notes || "").trim() || null, request.id);
+    db.prepare(`UPDATE client_name_change_requests SET status=?, reviewed_by=?,
+                review_notes=?, reviewed_at=datetime('now'), previous_name=?
+                WHERE id=?`)
+      .run(status, req.user.id, String(review_notes || "").trim() || null,
+           anterior, request.id);
     if (status === "APPROVED") {
       const client = db.prepare("SELECT * FROM clients WHERE id=?").get(request.client_id);
       const kyc = clientData(client);
@@ -151,8 +184,13 @@ router.patch("/admin/name-change-requests/:id/review", (req, res) => {
       const encrypted = pii.isConfigured() ? pii.encrypt(JSON.stringify(kyc)) : JSON.stringify(kyc);
       db.prepare("UPDATE clients SET company=?, kyc_data=? WHERE id=?").run(request.requested_name, encrypted, client.id);
     }
-    db.prepare("INSERT INTO audit_log (username, action, doc_id, client_id, ip) VALUES (?, ?, ?, ?, ?)")
-      .run(req.user.username, status === "APPROVED" ? "CLIENT_NAME_CHANGE_APPROVED" : "CLIENT_NAME_CHANGE_REJECTED", String(request.id), request.client_id, req.ip);
+    bitacora(req, {
+      action: status === "APPROVED" ? "CLIENT_NAME_CHANGE_APPROVED" : "CLIENT_NAME_CHANGE_REJECTED",
+      username: req.user.username,
+      docId: String(request.id),
+      clientId: request.client_id,
+      ip: req.ip
+    });
   })();
   res.json(db.prepare("SELECT * FROM client_name_change_requests WHERE id=?").get(request.id));
 });

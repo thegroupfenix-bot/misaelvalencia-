@@ -41,6 +41,36 @@ module.exports = function occupationalSafetySchema(db, safeAlter) {
     -- Matriz de peligros bajo GTC 45.
     CREATE TABLE IF NOT EXISTS sst_hazards (
       id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      -- GOS-56 · La empresa dueña del registro.
+      --
+      -- Once tablas sst_* no tenían alcance de organización, y eran invisibles
+      -- para las dos detectoras de fuga: la estricta exige organization_id en
+      -- la consulta y una tabla SIN la columna nunca entra a su lista, así que
+      -- el punto ciego era la ausencia de la columna y no la consulta.
+      --
+      -- Acá pesa más que en otros módulos: un permiso de trabajo en altura, un
+      -- examen médico ocupacional y un accidente son de UNA empresa. Si el
+      -- grupo opera dos, el responsable de SST de una no tiene por qué ver los
+      -- accidentes de la otra, y menos los exámenes médicos de su gente.
+      --
+      -- Las cuatro tablas hijas -inspection_items, plan_activities,
+      -- self_assessment_items y los adjuntos- NO llevan la columna: su alcance
+      -- viene del padre por la clave externa, que es como el resto del sistema
+      -- lo resuelve.
+      --
+      -- SIN REFERENCES organizations(id), Y NO ES DESCUIDO
+      --
+      -- Este archivo de esquema se carga ANTES que db/schema/tenancy.js, que es
+      -- el que crea la tabla organizations. Con la clave externa declarada,
+      -- SQLite falla al PREPARAR el primer INSERT de la siembra de peligros:
+      -- "no such table: main.organizations". Lo comprobé.
+      --
+      -- Los módulos que SÍ la declaran -dsc_documents, cj_documents- se cargan
+      -- después de tenancy y por eso pueden. Mover el orden de carga para poder
+      -- poner una clave externa sería tocar la secuencia de arranque de todo el
+      -- esquema por una restricción de integridad que acá no agrega nada: el
+      -- valor lo escribe el sello de la petición y no un formulario.
+      organization_id INTEGER,
       code            TEXT    NOT NULL UNIQUE,
       process_id      INTEGER REFERENCES mg_processes(id),
       activity        TEXT    NOT NULL,
@@ -71,6 +101,7 @@ module.exports = function occupationalSafetySchema(db, safeAlter) {
     -- Permisos de trabajo de alto riesgo. Vencen el mismo día o turno.
     CREATE TABLE IF NOT EXISTS sst_work_permits (
       id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      organization_id INTEGER,  -- GOS-56
       permit_number   TEXT    NOT NULL UNIQUE,
       permit_type     TEXT    NOT NULL,
       task            TEXT    NOT NULL,
@@ -98,6 +129,7 @@ module.exports = function occupationalSafetySchema(db, safeAlter) {
     -- Inspecciones de seguridad con sus hallazgos.
     CREATE TABLE IF NOT EXISTS sst_inspections (
       id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      organization_id INTEGER,  -- GOS-56
       inspection_code TEXT   NOT NULL UNIQUE,
       inspection_type TEXT   NOT NULL DEFAULT 'GENERAL',
       process_id     INTEGER REFERENCES mg_processes(id),
@@ -126,6 +158,7 @@ module.exports = function occupationalSafetySchema(db, safeAlter) {
     -- Entrega de elementos de protección personal. Conservar 20 años.
     CREATE TABLE IF NOT EXISTS sst_ppe_deliveries (
       id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      organization_id INTEGER,  -- GOS-56
       delivery_code TEXT    NOT NULL UNIQUE,
       person_name   TEXT    NOT NULL,
       person_document TEXT  NOT NULL,
@@ -142,6 +175,7 @@ module.exports = function occupationalSafetySchema(db, safeAlter) {
     -- Accidentes e incidentes. El reporte a la aseguradora va en 2 días hábiles.
     CREATE TABLE IF NOT EXISTS sst_incidents (
       id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      organization_id INTEGER,  -- GOS-56
       incident_code   TEXT    NOT NULL UNIQUE,
       incident_type   TEXT    NOT NULL DEFAULT 'INCIDENTE',
       occurred_at     TEXT    NOT NULL,
@@ -175,6 +209,7 @@ module.exports = function occupationalSafetySchema(db, safeAlter) {
     -- es dato sensible bajo la Ley 1581 y queda en custodia del médico.
     CREATE TABLE IF NOT EXISTS sst_medical_exams (
       id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      organization_id INTEGER,  -- GOS-56
       exam_code       TEXT    NOT NULL UNIQUE,
       person_name     TEXT    NOT NULL,
       person_document TEXT    NOT NULL,
@@ -194,6 +229,7 @@ module.exports = function occupationalSafetySchema(db, safeAlter) {
     -- Plan anual de trabajo bajo ciclo de mejora.
     CREATE TABLE IF NOT EXISTS sst_annual_plans (
       id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      organization_id INTEGER,  -- GOS-56
       year        INTEGER NOT NULL UNIQUE,
       budget      REAL,
       approved_by INTEGER REFERENCES users(id),
@@ -222,6 +258,7 @@ module.exports = function occupationalSafetySchema(db, safeAlter) {
     -- Autoevaluación de estándares mínimos. Si da 85 % o menos, hay plan de mejora.
     CREATE TABLE IF NOT EXISTS sst_self_assessments (
       id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      organization_id INTEGER,  -- GOS-56
       year        INTEGER NOT NULL UNIQUE,
       standard_set TEXT   NOT NULL DEFAULT '60',
       total_score REAL,
@@ -293,4 +330,176 @@ module.exports = function occupationalSafetySchema(db, safeAlter) {
      "Accidente de tránsito", "Trauma grave o muerte", 12,
      "Plan estratégico de seguridad vial, control de fatiga, mantenimiento"],
   ].forEach(r => insHaz.run(...r)))();
+  // ─── GOS-38 · La identidad del firmante sale del usuario autenticado ──────
+  //
+  // EL DEFECTO
+  //
+  // `signDocument` recibía `signerName` y `signerRole` del CUERPO de la
+  // petición, y `user_id` era opcional. Con eso cualquiera firmaba un permiso
+  // de trabajo en alturas como «Juan Pérez, DIRECTOR» sin ser Juan Pérez ni
+  // director. La tabla cita la Ley 527 y el Decreto 2364 —identidad, vínculo
+  // con el documento, detección de alteración— y la identidad era un campo de
+  // texto libre.
+  //
+  // LO QUE EL DUEÑO PIDIÓ
+  //
+  //   «Son documentos en línea, cada usuario tiene su identificador. Al ser en
+  //    línea debemos facilitar que en la celda de firma aparezca dónde
+  //    ingresar el identificador o autenticarse ahí mismo, en ese formato en
+  //    línea. Pero también que el funcionario generador pueda enviarlo al
+  //    coordinador o jefe en turno vía ERP interna; éste abre el mensaje, que
+  //    es el formato, y lo firma, el cual vuelve al funcionario firmado y
+  //    autenticado. Esto debe aplicarse a todo lo que necesite firma de
+  //    soporte o autorización en el ERP.»
+  //
+  // Las columnas nuevas sirven a eso. Se agregan a la tabla que ya existe y no
+  // en una tabla paralela: dos tablas de firmas significarían que una pantalla
+  // consulta la que no tiene nada, y ese defecto ya apareció hoy con la tabla
+  // de niveles de rol siete veces.
+
+  // Firma ASISTIDA. El dueño no lo nombró así, pero es el caso real: el
+  // soldador no tiene el teléfono en la mano y el supervisor opera el
+  // dispositivo mientras él firma.
+  //
+  // Quedan los DOS nombres a propósito. Si solo quedara el del firmante, una
+  // firma asistida sería indistinguible de una suplantación; si solo quedara
+  // el del operador, el documento no diría de quién es la firma.
+  safeAlter("ALTER TABLE sig_signatures ADD COLUMN on_behalf_of_user_id INTEGER REFERENCES users(id)");
+  safeAlter("ALTER TABLE sig_signatures ADD COLUMN on_behalf_of_name TEXT");
+  safeAlter("ALTER TABLE sig_signatures ADD COLUMN on_behalf_of_document TEXT");
+
+  // Cuándo se volvió a autenticar quien firmó.
+  //
+  // Es lo que distingue una firma de un clic. Una sesión abierta en un
+  // computador de patio la usa cualquiera que pase; pedir la contraseña en el
+  // momento de firmar es lo que ata la firma a la persona y no al navegador.
+  safeAlter("ALTER TABLE sig_signatures ADD COLUMN reauth_at TEXT");
+
+  // ¿El cargo que dice la firma se comprobó contra lo que esa persona es?
+  //
+  // Se guarda el resultado y no solo el cargo, porque un documento de hace dos
+  // años tiene que poder decir si en su momento se verificó o si se aceptó sin
+  // comprobar. Si solo se guardara el cargo, no habría forma de distinguirlo.
+  safeAlter("ALTER TABLE sig_signatures ADD COLUMN role_verified INTEGER NOT NULL DEFAULT 0");
+
+  // Una firma NO se borra: se anula con motivo y queda.
+  //
+  // Borrarla deja un documento con un hueco que nadie puede explicar, y en una
+  // investigación la ausencia de una firma y su anulación son cosas
+  // distintas.
+  safeAlter("ALTER TABLE sig_signatures ADD COLUMN revoked_at TEXT");
+  safeAlter("ALTER TABLE sig_signatures ADD COLUMN revoked_reason TEXT");
+  safeAlter("ALTER TABLE sig_signatures ADD COLUMN revoked_by INTEGER REFERENCES users(id)");
+
+  // ─── La reautenticación la registra el SERVIDOR ───────────────────────────
+  //
+  // Un agujero en mi propia primera versión: `firmar` recibía `reauthAt` del
+  // CUERPO de la petición. Cualquiera mandaba la hora actual y se saltaba la
+  // reautenticación entera.
+  //
+  // Es exactamente el defecto que este módulo vino a cerrar —confiarle al
+  // cliente un dato que debe probar algo— un nivel más arriba: arreglé el
+  // nombre del firmante y dejé que el cliente afirmara haber escrito su
+  // contraseña.
+  //
+  // Ahora el servidor anota la reautenticación cuando comprueba la contraseña,
+  // y `firmar` la CONSULTA. El cliente no manda ninguna hora.
+  //
+  // Una fila por usuario: la reautenticación más reciente es la única que
+  // importa, y guardar el historial de cada una llenaría la tabla sin que
+  // nadie lo mire. Lo que sí queda es la firma, que lleva su `reauth_at`.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sig_reauth (
+      user_id    INTEGER PRIMARY KEY REFERENCES users(id),
+      at         TEXT    NOT NULL,
+      ip         TEXT,
+      -- Para qué documento se autenticó. Sin esto, autenticarse para firmar un
+      -- recibo de caja serviría para firmar un permiso de alturas en los
+      -- siguientes cinco minutos, y eso no es lo que la persona autorizó.
+      scope_type TEXT,
+      scope_id   INTEGER
+    );
+  `);
+
+  // ─── Envío a firma por el ERP interno ─────────────────────────────────────
+  //
+  // «el funcionario generador pueda enviarlo al coordinador o jefe en turno vía
+  // ERP interna; éste abre el mensaje, que es el formato, y lo firma, el cual
+  // vuelve al funcionario firmado y autenticado»
+  //
+  // El mensaje NO lleva el documento adentro: lleva a QUÉ documento apunta. Si
+  // llevara una copia, el jefe firmaría una copia y el original podría haber
+  // cambiado en el camino; y la copia en el mensaje sería un segundo lugar
+  // donde vive el mismo dato.
+  //
+  // Lo que sí se congela es el HASH en el momento del envío: así, si el
+  // documento cambia entre el envío y la firma, se puede detectar y avisar en
+  // lugar de firmar algo distinto de lo que se mandó.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sig_requests (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      entity_type    TEXT    NOT NULL,
+      entity_id      INTEGER NOT NULL,
+      -- El cargo en que se pide firmar: responsable de SST, jefe de turno.
+      requested_role TEXT    NOT NULL,
+      requested_by   INTEGER NOT NULL REFERENCES users(id),
+      requested_to   INTEGER NOT NULL REFERENCES users(id),
+      message        TEXT,
+      -- El resumen del documento TAL COMO ESTABA al enviarlo.
+      hash_at_request TEXT   NOT NULL,
+      state          TEXT    NOT NULL DEFAULT 'PENDIENTE'
+                     CHECK(state IN ('PENDIENTE','FIRMADA','RECHAZADA','CANCELADA','VENCIDA')),
+      -- Una solicitud de firma sin fecha de respuesta se queda pendiente para
+      -- siempre y nadie la reclama. El silencio no firma.
+      due_at         TEXT,
+      signature_id   INTEGER REFERENCES sig_signatures(id),
+      decided_at     TEXT,
+      decided_note   TEXT,
+      created_at     TEXT    NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_sigreq_para   ON sig_requests(requested_to, state);
+    CREATE INDEX IF NOT EXISTS idx_sigreq_doc    ON sig_requests(entity_type, entity_id);
+    CREATE INDEX IF NOT EXISTS idx_sigreq_estado ON sig_requests(state, due_at);
+  `);
+
+
+  // ─── GOS-61 · Excepciones al calendario de festivos ──────────────────────
+  //
+  // El calendario lo CALCULA `utils/festivos.js` con la regla de la Ley 51 de
+  // 1983 y la Pascua, así que no hay que cargar una tabla cada diciembre —y el
+  // año que alguien se olvidara, el sistema diría que no hay festivos y
+  // calcularía mal todos los plazos, en silencio—.
+  //
+  // Lo que el cálculo NO puede saber: un decreto puede declarar un festivo que
+  // no está en la regla, y un día puede dejar de serlo. Eso se carga acá.
+  //
+  // `source` es obligatorio y dice de dónde salió la excepción. Una fecha
+  // festiva sin fuente es un plazo legal movido por nadie sabe quién.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS cal_holiday_exceptions (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      holiday_date TEXT   NOT NULL,
+      name        TEXT    NOT NULL,
+      -- DECRETO agrega un festivo; EXCLUIDO quita uno que el cálculo puso.
+      kind        TEXT    NOT NULL DEFAULT 'DECRETO'
+                  CHECK(kind IN ('DECRETO','EXCLUIDO')),
+      source      TEXT    NOT NULL,
+      country     TEXT    NOT NULL DEFAULT 'CO',
+      created_by  INTEGER REFERENCES users(id),
+      created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(holiday_date, country)
+    );
+  `);
+
+  // GOS-56 · En las bases que ya existen, el CREATE TABLE IF NOT EXISTS no
+  // agrega la columna nueva.
+  safeAlter("ALTER TABLE sst_hazards ADD COLUMN organization_id INTEGER");
+  safeAlter("ALTER TABLE sst_work_permits ADD COLUMN organization_id INTEGER");
+  safeAlter("ALTER TABLE sst_inspections ADD COLUMN organization_id INTEGER");
+  safeAlter("ALTER TABLE sst_ppe_deliveries ADD COLUMN organization_id INTEGER");
+  safeAlter("ALTER TABLE sst_incidents ADD COLUMN organization_id INTEGER");
+  safeAlter("ALTER TABLE sst_medical_exams ADD COLUMN organization_id INTEGER");
+  safeAlter("ALTER TABLE sst_annual_plans ADD COLUMN organization_id INTEGER");
+  safeAlter("ALTER TABLE sst_self_assessments ADD COLUMN organization_id INTEGER");
+
 };

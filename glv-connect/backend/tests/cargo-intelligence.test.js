@@ -24,16 +24,16 @@ before(async () => {
 
   const hash = await bcrypt.hash("Admin1234!", 10);
 
-  db.prepare("INSERT INTO users (username,password,name,email,role,active) VALUES (?,?,?,?,?,1)")
+  db.prepare("INSERT INTO users (username,password,name,email,role,active, organization_id) VALUES (?,?,?,?,?,1, (SELECT id FROM organizations WHERE code='GLV'))")
     .run("cargo_admin_test", hash, "Cargo Admin", "cargo_admin@test.com", "SUPER_ADMIN");
 
   const adminUser = db.prepare("SELECT id FROM users WHERE username='cargo_admin_test'").get();
   const clientRow = db.prepare("INSERT INTO clients (name, type, created_by) VALUES (?,?,?)").run("Cargo Test Client","exporter",adminUser.id);
   const clientId  = clientRow.lastInsertRowid;
 
-  db.prepare("INSERT INTO users (username,password,name,email,role,active) VALUES (?,?,?,?,?,1)")
+  db.prepare("INSERT INTO users (username,password,name,email,role,active, organization_id) VALUES (?,?,?,?,?,1, (SELECT id FROM organizations WHERE code='GLV'))")
     .run("cargo_logistics_test", hash, "Cargo Logistics", "cargo_log@test.com", "LOGISTICS");
-  db.prepare("INSERT INTO users (username,password,name,email,role,linked_client_id,active) VALUES (?,?,?,?,?,?,1)")
+  db.prepare("INSERT INTO users (username,password,name,email,role,linked_client_id,active, organization_id) VALUES (?,?,?,?,?,?,1, (SELECT id FROM organizations WHERE code='GLV'))")
     .run("cargo_client_test", hash, "Cargo Client", "cargo_cli@test.com", "CLIENT", clientId);
 
   const r1 = await request(app).post("/auth/login").send({ username:"cargo_admin_test",    password:"Admin1234!" });

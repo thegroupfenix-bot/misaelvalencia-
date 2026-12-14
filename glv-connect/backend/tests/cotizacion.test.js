@@ -19,8 +19,8 @@ const db = require("../db/database");
 const quotationRouter = require("../routes/quotation");
 
 // Seed a test user so authenticate() can find them in the in-memory DB
-db.prepare(`INSERT OR IGNORE INTO users (username, password, role, name, email, active)
-  VALUES ('testuser', 'x', 'COMPLIANCE', 'Test User', 'test@test.com', 1)`).run();
+db.prepare(`INSERT OR IGNORE INTO users (username, password, role, name, email, active, organization_id)
+  VALUES ('testuser', 'x', 'COMPLIANCE', 'Test User', 'test@test.com', 1, (SELECT id FROM organizations WHERE code='GLV'))`).run();
 const TEST_USER = db.prepare("SELECT id FROM users WHERE username='testuser'").get();
 const TEST_TOKEN = jwt.sign({ id: TEST_USER.id, username: "testuser", role: "COMPLIANCE" },
   process.env.JWT_SECRET, { expiresIn: "1h" });

@@ -35,6 +35,26 @@
 // siempre es lo mismo: el peso colombiano se calcula con dos decimales porque
 // un precio por kilo los necesita, pero se factura y se muestra sin centavos,
 // porque en Colombia no circulan.
+//
+// ─── GOS-155 · QUIÉN LEE `displayExponent`, PORQUE CASI LA BORRO ────────────
+//
+// La lee `format()` de este mismo archivo, como valor por omisión de su opción
+// `decimals`. De ahí la consumen los dos mensajes de `services/authority.js`
+// que nombran un techo de dinero.
+//
+// Lo escribo porque fui a quitarla creyéndola configuración muerta: busqué
+// `displayExponent` con grep y solo la vi en esta tabla y en dos comentarios.
+// La lectura real está DESESTRUCTURADA —`decimals = info.displayExponent`— y un
+// grep del nombre de la clave no la encuentra en esa forma.
+//
+// Me frenó la prueba «el peso colombiano calcula con dos decimales y se muestra
+// sin centavos», que existía justamente para esto. Sin ella habría borrado una
+// conducta viva con un commit que decía estar limpiando algo muerto.
+//
+// Y para que quede dicho: la PANTALLA no pasa por acá. `fmtMoneda` del frontend
+// pone dos decimales siempre —la respuesta 13 del dueño—, así que un importe en
+// pesos se ve con centavos en las tablas y sin centavos en esos dos mensajes de
+// autoridad. Las dos cosas son a propósito y ahora están escritas.
 
 const CURRENCIES = {
   USD: { exponent: 2, displayExponent: 2, symbol: "US$", name: "Dólar estadounidense" },
@@ -505,7 +525,28 @@ function percent(a, pct, opts = {}) {
 function lineTotal({ unitPrice, quantity, currency = DEFAULT_CURRENCY, mode = ROUND.HALF_UP, scale = RATE_SCALE }) {
   const info = currencyInfo(currency);
   const price = decimalToMinorBig(unitPrice, info.exponent + scale, mode, info.code);
-  const qty = decimalToMinorBig(quantity, scale, mode);
+
+  // Defecto 44 · Las dos casillas de la misma línea hablaban idiomas distintos.
+  //
+  // El precio se leía con la convención de la MONEDA del documento y la cantidad
+  // con la convención por omisión del módulo, que es la del dólar. En una
+  // factura en pesos, «1.500» en el precio eran mil quinientos y «1.500» en la
+  // cantidad era uno con cinco. Quien captura no tenía forma de saberlo.
+  //
+  // Leer las dos con la misma convención no pierde nada: con la del peso,
+  // «1.500» da 1500 (punto con tres dígitos detrás, agrupado: son miles) y
+  // «1.5» sigue dando 1,5 (un dígito detrás, no agrupa: es el decimal). Las dos
+  // lecturas legítimas se conservan.
+  //
+  // ESTO NO CIERRA EL DEFECTO POR SÍ SOLO, y la razón la dio el dueño:
+  // «trabajamos en pesos pero vendemos en dólares». Un funcionario colombiano
+  // que llena una factura en dólares y escribe «1.500» toneladas quiere decir
+  // mil quinientas, y la convención del dólar lee 1,5. La moneda del documento
+  // no es la convención de quien teclea. Por eso la cifra ambigua se RECHAZA en
+  // el borde donde llega el texto —`computeTotals`—, que es donde se puede
+  // pedir que la reescriban. Acá solo se deja de usar dos reglas para la misma
+  // línea.
+  const qty = decimalToMinorBig(quantity, scale, mode, info.code);
   const product = price * qty; // escala: exponent + 2*scale
   return make(divRound(product, pow10(scale * 2), mode), info.code);
 }
@@ -669,8 +710,224 @@ function marginPct(revenue, cost) {
   return Number(divRound(profit * 10000n, BigInt(r.minor), ROUND.HALF_UP)) / 100;
 }
 
+// ─── Tasas y precios unitarios: NO son importes ─────────────────────────────
+//
+// LA DISTINCIÓN QUE ESTO EXISTE PARA MARCAR
+//
+// Un importe se liquida: tiene que caer en el exponente de su moneda, porque
+// no se puede facturar medio centavo. Un precio unitario NO se liquida: se
+// multiplica por una cantidad y es el PRODUCTO el que se liquida.
+//
+// Por eso un costo de 0,0042 dólares por kilo es perfectamente legítimo, y
+// 0,0042 × 250.000 kg = 1.050,00 es un importe exacto.
+//
+// Lo aprendí rompiéndolo. Sumé los cuatro costos unitarios de la matriz de
+// precios con `sum`, que redondea al exponente de la moneda, y un costo de
+// 0,0042 por kilo se convirtió en CERO. El precio de venta de esa ruta quedó
+// en cero y la prueba que lo detectó la había escrito yo mismo diez minutos
+// antes para otra cosa.
+//
+// Así que las tasas se suman a `exponent + scale` —seis decimales extra por
+// omisión, los mismos que usa `lineTotal` para el precio unitario— y el
+// redondeo al exponente ocurre una sola vez, al calcular el total de la línea.
+function sumRates(values, currency = DEFAULT_CURRENCY, scale = RATE_SCALE) {
+  const info = currencyInfo(currency);
+  const escala = info.exponent + scale;
+  let acc = 0n;
+  for (const v of values) {
+    acc += decimalToMinorBig(v == null ? 0 : v, escala, ROUND.HALF_UP, info.code);
+  }
+  // Se devuelve decimal, no Money: un Money a esta escala mentiría sobre lo
+  // que es, porque `minor` dejaría de ser unidades menores de la moneda.
+  return Number(acc) / Number(pow10(escala));
+}
+
+// Lee una TASA desde texto o número: tasa de cambio, TRM, factor.
+//
+// DEFECTOS 45 Y 46 · El mismo error en dos sitios.
+//
+//   45. `services/einvoicing.js`: la tasa del documento solo se comprobaba con
+//       `!exchangeRate`. Un texto entraba tal cual en la columna y la
+//       conversión posterior daba NaN o cero según quién la hiciera.
+//   46. `services/agribusiness.js`: `Number(trm)`. Una TRM tecleada «3.900»
+//       se leía como 3,9 y el costeo entero salía mil veces menor —valor en
+//       aduana, arancel, base de IVA, costo por tonelada, precio de venta—,
+//       **coherente consigo mismo**, que es lo que lo volvía indetectable.
+//       Y asimétrico: con «4.215,73» sí fallaba, porque `Number()` de eso es
+//       NaN. El error se detectaba o no según cuántos separadores llevara.
+//
+// POR QUÉ NO ES `fromDecimal`, QUE ES LO QUE RECOMENDABA LA AUDITORÍA
+//
+// La auditoría dice «la TRM es un importe y debería leerse con
+// `money.fromDecimal(trm, "COP")`». La mitad es correcta: la convención del
+// peso resuelve el único caso ambiguo —«3.900» son tres mil novecientos en
+// pesos y tres con nueve en dólares— y eso es exactamente lo que hace falta.
+//
+// La otra mitad no: `fromDecimal` REDONDEA AL EXPONENTE DE LA MONEDA, porque
+// un importe se liquida y no se puede facturar medio centavo. Una tasa no se
+// liquida: se multiplica. Leerla como importe en COP la recorta a dos
+// decimales, y leerla como importe en una moneda de exponente 0 —yen, won— la
+// recorta a enteros. Es el mismo error que me costó un precio de venta en cero
+// al sumar costos unitarios con `sum`, treinta líneas más arriba.
+//
+// Así que se usa la CONVENCIÓN de la moneda para desambiguar, y la escala de
+// tasas para no perder precisión. Son dos cosas distintas que `fromDecimal`
+// junta porque para un importe coinciden.
+// ─── GOS-96 · Leer una CIFRA que no es dinero ni tasa ───────────────────────
+//
+// POR QUÉ EXISTE, Y ES UN DEFECTO MÍO DE HACE QUINCE MINUTOS
+//
+// Escribí los campos de proyecto de la proforma —«textos, cifras, valores»— y
+// para la CIFRA tomé prestado `parseRate`, porque ya leía «12.500,75» con la
+// convención correcta y no quería duplicar la lectura del texto.
+//
+// Estaba mal, y lo vi al probar el lector con valores de borde antes de
+// empujar. `parseRate` lee una TASA DE CAMBIO y por eso rechaza el cero y los
+// negativos: una tasa en cero es una división por cero esperando a ocurrir.
+// Una cifra de proyecto no tiene esa regla. «Días de demora: 0» es un dato
+// legítimo, y «variación: -3» también. Y el mensaje habría sido absurdo: «una
+// tasa de cambio debe ser mayor que cero» en un campo que dice «Toneladas».
+//
+// Tomar prestada una función por lo que SABE HACER y heredarle de paso sus
+// REGLAS es la clase de defecto que este repositorio paga una y otra vez. La
+// corrección no es agregar un segundo lector de texto: es separar lo que de
+// verdad se comparte —leer «12.500,75» sin convertirlo en 12,5— de lo que es
+// propio de una tasa. Así que `parseRate` se expresa ahora SOBRE este lector y
+// le añade lo suyo, y no hay dos lecturas del mismo texto que puedan
+// separarse.
+function parseDecimal(input, { convention = "COP", scale = RATE_SCALE } = {}) {
+  if (input === null || input === undefined || input === "") {
+    return { ok: false, error: "CIFRA_REQUERIDA" };
+  }
+  let valor;
+  try {
+    const minor = decimalToMinorBig(input, scale, ROUND.HALF_UP, convention);
+    valor = Number(minor) / Number(pow10(scale));
+  } catch {
+    return { ok: false, error: "CIFRA_INVALIDA",
+             detail: `No se puede leer ${JSON.stringify(String(input))} como cifra.` };
+  }
+  if (!Number.isFinite(valor)) {
+    return { ok: false, error: "CIFRA_INVALIDA", detail: "La cifra no es un número finito." };
+  }
+  return { ok: true, value: valor };
+}
+
+function parseRate(input, { convention = "COP", scale = RATE_SCALE } = {}) {
+  // GOS-96 · La lectura del texto es la de `parseDecimal` —`convention` solo
+  // aporta la convención de separadores, y la escala es la de tasas y no el
+  // exponente de esa moneda—. Lo que esta función agrega es lo que es PROPIO
+  // de una tasa, y está abajo. Los nombres de error se conservan: son parte
+  // del contrato de quien ya la llama.
+  const leida = parseDecimal(input, { convention, scale });
+  if (!leida.ok) {
+    return leida.error === "CIFRA_REQUERIDA"
+      ? { ok: false, error: "TASA_REQUERIDA" }
+      : { ok: false, error: "TASA_INVALIDA",
+          detail: leida.detail
+            ? leida.detail.replace("como cifra", "como tasa")
+                          .replace("La cifra no es", "La tasa no es")
+            : undefined };
+  }
+  const valor = leida.value;
+  // Cero o negativo no es una tasa de cambio plausible: es una división por
+  // cero esperando a ocurrir, o un signo invertido que da importes negativos.
+  //
+  // El RANGO de plausibilidad —«una TRM de 3,9 pesos por dólar no existe»— no
+  // va acá y sí va en quien llama. `services/agribusiness.js` ya tiene el suyo,
+  // 100 a 50.000, y bloquea en lugar de avisar porque un costeo mil veces fuera
+  // de escala es coherente consigo mismo y nadie lo nota al revisarlo. Ese
+  // rango vale para el peso contra el dólar y no para cualquier par: una tasa
+  // euro/dólar de 1,08 lo incumpliría. Por eso el rango es de quien conoce el
+  // par, y este lector solo garantiza que «3.900» no se convierta en 3,9.
+  if (valor <= 0) {
+    return { ok: false, error: "TASA_NO_POSITIVA", value: valor,
+             detail: `Una tasa de cambio debe ser mayor que cero, llegó ${valor}.` };
+  }
+  // ─── GOS-288 · LA LECTURA SE MANTIENE, Y SE AVISA DE LA OTRA ──────────────
+  //
+  // «3.900» en una moneda cuyo separador de miles es el punto se lee 3900, y eso
+  // NO se toca: es la decisión de GOS-96, defendida por cuatro pruebas. Mi
+  // primera versión de este cambio la revertía, y las cuatro se pusieron rojas
+  // —que es exactamente para lo que están—.
+  //
+  // Lo que sí falta es que la otra lectura no desaparezca sin decir nada. Medido:
+  //
+  //   parseRate("5.421", { convention: "BRL" })  →  5421
+  //
+  // 5,421 reales por dólar es la tasa real del real; 5421 es mil veces esa. Con
+  // un IMPORTE la convención resuelve la ambigüedad; con una TASA las dos
+  // lecturas son plausibles y se diferencian en mil veces. Y dos de los seis
+  // llamadores pasan `convention: currency`, así que la moneda del documento
+  // decide cómo se lee lo que teclea una persona.
+  //
+  // El rango de plausibilidad es de quien conoce el par —`agribusiness` tiene el
+  // suyo, 100 a 50.000, y bloquea—. Lo que esta función puede hacer sin saber el
+  // par es NO callarse: devuelve el valor decidido y, junto a él, el aviso de
+  // cuál fue la otra lectura. Quien no lo mire se comporta igual que antes, así
+  // que no rompe nada; quien lo muestre deja de perder la pregunta.
+  if (typeof input === "string") {
+    const t = input.trim();
+    const m = /^-?\d{1,3}([.,])\d{3}$/.exec(t);
+    if (m && m[1] !== decimalSeparatorFor(convention)) {
+      return { ok: true, value: valor,
+        aviso: `Se leyó ${JSON.stringify(t)} como ${valor}, tomando «${m[1]}» ` +
+               `como separador de miles. Si quiso decir ${t.replace(m[1], ".")}, ` +
+               `escríbalo con punto decimal: se diferencian en mil veces.` };
+    }
+  }
+
+  return { ok: true, value: valor };
+}
+
+// ─── Agregados que vienen de SQL ────────────────────────────────────────────
+//
+// EL PROBLEMA QUE RESUELVE
+//
+// Ochenta columnas de dinero de este sistema son REAL, en unidades mayores
+// con decimales. Un viaje de ida y vuelta por una de ellas es seguro: 1234.56
+// se guarda como 1234.5599999999999 y se lee de vuelta como 1234.56.
+//
+// Lo que no es seguro es `SUM()` en SQL, porque acumula el error de cada
+// término. Medido en esta base:
+//
+//   SELECT SUM(v) de cien filas con 0.07  →  7.000000000000001
+//
+// Eso es lo que hoy sale por HTTP hacia el navegador como el total de una
+// orden de compra, como el valor del inventario y como el total de demoras.
+// No es un error de centavos: es un número que se ve roto en pantalla, y un
+// total que no vuelve a dar igual si alguien lo compara con `===`.
+//
+// POR QUÉ NO SE ARREGLA MIGRANDO LAS COLUMNAS
+//
+// Se arreglará —está en la cola— pero migrar ochenta columnas a enteros toca
+// cada lectura y cada escritura de cada módulo. Mientras eso pasa, el error
+// ya está saliendo por la API. Esto lo corta en el borde, que es donde se ve,
+// con una línea por consulta en lugar de una migración por tabla.
+//
+// POR QUÉ FALLA EN VOZ ALTA
+//
+// Si el agregado no es un número finito, significa que algo guardado está
+// corrupto. Devolver 0 lo esconde, y este sistema ya tiene demasiados sitios
+// donde el dato malo pasa por bueno. Así que lanza, y el `guard` de la ruta
+// lo convierte en un error visible. Un tablero que se cae se arregla; un
+// tablero que miente, no se nota.
+function roundAggregate(value, currency = DEFAULT_CURRENCY) {
+  if (value === null || value === undefined) return 0;
+  const n = Number(value);
+  if (!Number.isFinite(n)) {
+    fail("AGREGADO_NO_FINITO",
+      `La suma dio ${value}, que no es un número: hay un valor corrupto en la columna`);
+  }
+  // El viaje por unidades menores enteras aplica el exponente de la moneda:
+  // dos decimales para USD, tres para KWD, cero para JPY. Redondear "a dos"
+  // en todas partes sería inventar centavos donde no existen.
+  return toDecimal(fromDecimal(n, currency));
+}
+
 module.exports = {
   CURRENCIES, DEFAULT_CURRENCY, RATE_SCALE, ROUND, MoneyError,
+  roundAggregate, sumRates, parseRate, parseDecimal,
   currencyInfo, isMoney,
   fromDecimal, fromMinor, zero, coerce,
   toDecimal, toMinor, toString, format,

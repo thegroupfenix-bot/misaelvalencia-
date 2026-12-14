@@ -184,7 +184,7 @@ test("quitarle el CARGO devuelve al usuario al nivel de rol, no lo deja sin nada
 
 test("una concesión directa al usuario se suma a la del cargo", async () => {
   const fn = db.prepare("SELECT id FROM functions WHERE code='CARNE_LIBERACION'").get().id;
-  db.prepare("INSERT INTO user_functions (user_id, function_id, granted) VALUES (?,?,1)")
+  db.prepare("INSERT INTO user_functions (user_id, function_id, granted, valid_from) VALUES (?,?,1,'2000-01-01')")
     .run(catalogador.id, fn);
   try {
     const r = await call("POST", "/meat-export/release", { user: catalogador,
@@ -198,7 +198,7 @@ test("una concesión directa al usuario se suma a la del cargo", async () => {
 test("una revocación al usuario gana sobre la del cargo", async () => {
   // Es la regla de precedencia del eje: lo revocado manda sobre lo concedido.
   const fn = db.prepare("SELECT id FROM functions WHERE code='CARNE_CATALOGO'").get().id;
-  db.prepare("INSERT INTO user_functions (user_id, function_id, granted) VALUES (?,?,0)")
+  db.prepare("INSERT INTO user_functions (user_id, function_id, granted, valid_from) VALUES (?,?,0,'2000-01-01')")
     .run(catalogador.id, fn);
   try {
     const r = await call("GET", "/meat-export/catalog", { user: catalogador });
@@ -242,7 +242,7 @@ test("configurar a un usuario no le quita el acceso a los demás", () => {
   // Se configura a un tercero. Antes, esto los tumbaba a los dos.
   const otro = mk("mig_otro", "AGENTE");
   const fn = db.prepare("SELECT id FROM functions WHERE code='CARNE_CATALOGO'").get().id;
-  db.prepare("INSERT INTO user_functions (user_id,function_id,granted) VALUES (?,?,1)")
+  db.prepare("INSERT INTO user_functions (user_id,function_id,granted,valid_from) VALUES (?,?,1,'2000-01-01')")
     .run(otro.id, fn);
 
   assert.equal(pa.userCan(cfo, "finance", "VER"), true,

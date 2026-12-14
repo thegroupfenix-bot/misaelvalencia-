@@ -77,6 +77,26 @@ module.exports = function controlTowerSchema(db, safeAlter) {
       client_name     TEXT,
       product         TEXT,
       lot_ref         TEXT,
+      -- GOS-59 · CÓMO SE MIDE LA CARGA, y por qué el sistema necesita saberlo.
+      --
+      -- El dueño lo dijo así: «hay despachos que son 680 sacos y deben llegar
+      -- 680, si no llegan este faltante responde la transportadora».
+      --
+      -- Hasta ahora el modelo solo tenía kilos, y la evaluación de una novedad
+      -- aplicaba una tolerancia PORCENTUAL a todo. Con 680 sacos y un 1% eso le
+      -- regala SEIS SACOS por despacho a la transportadora, en cada despacho, y
+      -- el sistema declararía el reclamo no reclamable.
+      --
+      -- La merma por peso existe —granel que se humedece, se asienta, se
+      -- derrama— y es la razón por la que la tolerancia se pactó. Pero un saco
+      -- no se evapora: la carga CONTADA no tiene merma, y aplicarle un
+      -- porcentaje es confundir dos físicas distintas.
+      --
+      -- 'PESO' por omisión: es la conducta de hoy, así que ningún despacho ya
+      -- registrado cambia de evaluación por este campo.
+      cargo_measure   TEXT    NOT NULL DEFAULT 'PESO',
+      planned_units   INTEGER,
+      cargo_unit_name TEXT,
       planned_kg      REAL,
       tare_kg         REAL,
       gross_kg        REAL,
@@ -175,9 +195,39 @@ module.exports = function controlTowerSchema(db, safeAlter) {
       protest_deadline TEXT,
       within_deadline  INTEGER,
       quantity_kg      REAL,
+      -- GOS-59 · El faltante CONTADO, en unidades. No es lo mismo que el peso:
+      -- seis sacos faltantes son seis sacos, no «el 1% del peso».
+      quantity_units   INTEGER,
+      -- Y DÓNDE se detectó, que es lo que decide quién responde.
+      --
+      -- El dueño: «si es en bodega cliente, si es transporte transportadora,
+      -- para reclamos e informes».
+      --
+      -- La regla de fondo es la custodia: una vez la carga entró a la bodega del
+      -- cliente, el riesgo pasó. Un faltante detectado en transporte lo responde
+      -- quien tenía la carga.
+      detected_place   TEXT,
       estimated_value  REAL,
       tolerance_kg     REAL,
       excess_kg        REAL,
+      -- GOS-66 · La tolerancia y el exceso CONTADOS.
+      --
+      -- GOS-59 enseñó al evaluador a calcularlos —una carga contada no tiene
+      -- tolerancia de merma: 680 sacos despachados son 680 entregados— y los
+      -- devolvía en la respuesta. Pero no se guardaban y la tabla no tenía
+      -- columnas, así que para una carga contada la fila quedaba sin tolerancia
+      -- NI exceso: tolerance_kg y excess_kg son nulos porque la medida es
+      -- unidades.
+      --
+      -- El dato salía una vez por pantalla y se perdía. Un informe de
+      -- «qué faltantes pasaron la tolerancia» solo podía responder por la carga
+      -- a granel, que es justo la que SÍ tiene tolerancia.
+      --
+      -- Se guarda lo aplicado EN SU MOMENTO y no se recalcula al leer: si la
+      -- regla de tolerancia cambia, un reclamo viejo tiene que seguir diciendo
+      -- con qué tolerancia se evaluó. Es la lección de GOS-52.
+      tolerance_units  INTEGER,
+      excess_units     INTEGER,
       responsible      TEXT,
       evidence         TEXT,
       status           TEXT    NOT NULL DEFAULT 'ABIERTA',
@@ -236,23 +286,24 @@ module.exports = function controlTowerSchema(db, safeAlter) {
       attempts      INTEGER NOT NULL DEFAULT 0,
       last_attempt_at TEXT,
       idempotency_key TEXT UNIQUE,
+      -- GOS-51 · Qué documento del RNDC es este envío: REMESA, MANIFIESTO u
+      -- OTRO. Lo declara quien encola, porque quien encola lo sabe.
+      --
+      -- POR QUÉ NO SE DEDUCE DEL process_id
+      --
+      -- El RNDC numera sus procesos, y yo sé de memoria qué número es cada
+      -- uno. Pero este repositorio ya tiene un defecto anotado por escribir un
+      -- número legal sin fuente ni fecha de vigencia -las ocho horas de cargue
+      -- en controlTower.js-, y la numeración del Ministerio de Transporte
+      -- cambia. Un número que yo recuerde no es una fuente.
+      --
+      -- Declararlo es además más honesto: el operador que reporta sabe si está
+      -- radicando una remesa o un manifiesto, y el sistema no tiene que
+      -- adivinarlo para decidir en qué columna del despacho va el radicado.
+      document_kind TEXT,
       created_at    TEXT    NOT NULL DEFAULT (datetime('now'))
     );
 
-    -- Conectores por transportadora. Admite modo degradado sin API.
-    CREATE TABLE IF NOT EXISTS ct_connectors (
-      id            INTEGER PRIMARY KEY AUTOINCREMENT,
-      carrier_id    INTEGER REFERENCES port_carriers(id),
-      carrier_name  TEXT    NOT NULL,
-      mode          TEXT    NOT NULL DEFAULT 'MANUAL',
-      base_url      TEXT,
-      webhook_token TEXT,
-      provider      TEXT,
-      event_mapping TEXT,
-      active        INTEGER NOT NULL DEFAULT 1,
-      last_seen_at  TEXT,
-      notes         TEXT
-    );
 
     CREATE INDEX IF NOT EXISTS idx_ctd_state    ON ct_dispatches(state);
     CREATE INDEX IF NOT EXISTS idx_ctd_carrier  ON ct_dispatches(carrier_id);
@@ -284,4 +335,47 @@ module.exports = function controlTowerSchema(db, safeAlter) {
     ["BAQ-VPR", "Barranquilla a Valledupar", "Barranquilla", "Valledupar",  300,  7, "MEDIO"],
     ["BAQ-STM", "Barranquilla a Santa Marta","Barranquilla", "Santa Marta",  95,  2, "BAJO"],
   ].forEach(r => insR.run(...r)))();
+
+  // GOS-51 · En las bases que ya existen, el CREATE TABLE IF NOT EXISTS no
+  // agrega la columna nueva.
+  safeAlter("ALTER TABLE ct_rndc_queue ADD COLUMN document_kind TEXT");
+
+  // GOS-59 · La medida de la carga y el faltante contado.
+  safeAlter("ALTER TABLE ct_dispatches ADD COLUMN cargo_measure TEXT NOT NULL DEFAULT 'PESO'");
+  safeAlter("ALTER TABLE ct_dispatches ADD COLUMN planned_units INTEGER");
+  safeAlter("ALTER TABLE ct_dispatches ADD COLUMN cargo_unit_name TEXT");
+  safeAlter("ALTER TABLE ct_delivery_issues ADD COLUMN quantity_units INTEGER");
+  safeAlter("ALTER TABLE ct_delivery_issues ADD COLUMN detected_place TEXT");
+
+  // GOS-66 · La tolerancia y el exceso contados, que GOS-59 calculaba y no
+  // guardaba. Ver el motivo en el CREATE TABLE de arriba.
+  safeAlter("ALTER TABLE ct_delivery_issues ADD COLUMN tolerance_units INTEGER");
+  safeAlter("ALTER TABLE ct_delivery_issues ADD COLUMN excess_units INTEGER");
+
+  // ─── GOS-137 · LA MONEDA DEL ANTICIPO DE FLETE ─────────────────────────────
+  //
+  // `docs/COLA_DE_TRABAJO.md` lo tenía anotado como defecto de integridad
+  // financiera: tres columnas de dinero —`freight_value`, `advance_value` y
+  // `settled_value`— sin una columna que diga de qué moneda son. En un sistema
+  // que mueve COP, USD y BRL, un monto sin moneda es un número que no se sabe
+  // qué vale.
+  //
+  // LO QUE MEDÍ ANTES DE TOCAR NADA, Y LA NOTA ESTABA A MEDIAS
+  //
+  // La nota nombraba dos tablas. `inventory_movements` YA tiene `currency` y YA
+  // se escribe, desde la moneda de la bodega: esa mitad estaba hecha y la nota
+  // no lo sabía. La que de verdad faltaba es esta.
+  //
+  // DE DÓNDE SALE, Y POR QUÉ NO SE INVENTA
+  //
+  // `ct_dispatches.freight_currency` existe y se escribe —con COP por omisión,
+  // que es la moneda del anticipo de ruta del transporte terrestre colombiano—.
+  // El anticipo es contra ESE flete, así que su moneda es la del despacho: no es
+  // una regla nueva, es dejar de perder una que el sistema ya tenía.
+  //
+  // Queda NULA y no en COP para las filas que ya existen y para el anticipo que
+  // nace sin despacho. Nulo dice «no se sabe», que es la verdad; ponerle COP
+  // diría que alguien lo decidió. La respuesta lo informa en vez de callarlo,
+  // igual que hace el inventario.
+  safeAlter("ALTER TABLE ct_advances ADD COLUMN currency TEXT");
 };

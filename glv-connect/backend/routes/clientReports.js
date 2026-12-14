@@ -7,7 +7,28 @@ const db      = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const cr = require("../services/clientReports");
-const { topeLimite, audit } = require("./_helpers");
+const { topeLimite, audit, cifrasDelCuerpo } = require("./_helpers");
+// GOS-71 · Fase 5 del alcance en `client_operations`.
+//
+// Ocho consultas tocaban la operación que se le reporta al cliente sin
+// comprobar de qué empresa era. De ella cuelgan los documentos que el cliente
+// VE y las entregas que se le hacen, así que acotarla acota las dos.
+//
+// No se acota por el padre: `client_operations.operation_id` ni siquiera entra
+// en el INSERT —defecto 17 de la auditoría, abierto— así que está en nulo.
+const tenant = require("../services/tenantScope");
+
+// La misma forma que `routes/sst.js` y `routes/portOps.js`. Una tercera forma
+// propia del mismo fragmento es cómo se desincronizan.
+function filtro(req, alias = "") {
+  const f = tenant.filterFor(req.user, alias ? { alias } : {});
+  return { sql: f.sql || "1=1", params: f.args || [] };
+}
+
+function organizacionDe(req) {
+  const s = tenant.scope(req.user);
+  return s.ok ? (s.organizationId ?? null) : null;
+}
 
 const M = "client-reports";
 const ok  = (res, d = {}) => res.json({ ok: true, ...d });
@@ -33,10 +54,14 @@ router.get("/catalog", requirePerm(M, "VER"), (req, res) => {
 });
 
 // ─── Perfiles de cliente ─────────────────────────────────────────────────────
-router.get("/profiles", requirePerm(M, "VER"), (_req, res) => {
+router.get("/profiles", requirePerm(M, "VER"), (req, res) => {
   const profiles = db.prepare("SELECT * FROM client_op_profiles WHERE active = 1 ORDER BY client_name").all();
+  // El conteo por perfil, acotado: sin esto el tablero de un cliente decía
+  // cuántas operaciones tiene en TODAS las empresas del grupo.
+  const a = filtro(req);
   const counts = db.prepare(
-    "SELECT profile_id, COUNT(*) n FROM client_operations GROUP BY profile_id").all();
+    `SELECT profile_id, COUNT(*) n FROM client_operations
+      WHERE ${a.sql} GROUP BY profile_id`).all(...a.params);
   const byProfile = new Map(counts.map(c => [c.profile_id, c.n]));
   return ok(res, { profiles: profiles.map(p => ({
     ...p,
@@ -110,18 +135,22 @@ router.put("/profiles/:id/reports", requirePerm(M, "APROBAR"), (req, res) => {
 // ─── Operaciones ─────────────────────────────────────────────────────────────
 router.get("/operations", requirePerm(M, "VER"), (req, res) => {
   const { status, profile_id, limit = 100 } = req.query;
-  let q = "SELECT * FROM client_operations WHERE 1=1";
-  const p = [];
+  const a = filtro(req);
+  let q = `SELECT * FROM client_operations WHERE ${a.sql}`;
+  const p = [...a.params];
   if (status)     { q += " AND status = ?";     p.push(status); }
   if (profile_id) { q += " AND profile_id = ?"; p.push(profile_id); }
   q += " ORDER BY id DESC LIMIT ?"; p.push(topeLimite(limit));
-  const rows = db.prepare(q).all(...p).map(o => cr.operationSummary(o.id));
+  const rows = db.prepare(q).all(...p).map(o => cr.operationSummary(o.id, req.user?.id));
   return ok(res, { operations: rows });
 });
 
 router.get("/operations/:id", requirePerm(M, "VER"), (req, res) => {
-  const summary = cr.operationSummary(Number(req.params.id));
+  const summary = cr.operationSummary(Number(req.params.id), req.user?.id);
   if (!summary) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+  // ALCANCE COMPROBADO ARRIBA: `summary` sale de `cr.operationSummary(id, userId)`,
+  // que recibe el usuario y devuelve null si el expediente no es de su empresa
+  // —hay prueba de que ni llamando directo al servicio se cruza—.
   const docs = db.prepare(
     "SELECT * FROM operation_documents WHERE operation_id = ? ORDER BY media_kind, id DESC").all(summary.id);
   const reports = cr.applicableReports(summary.cargo_type, summary.operation_type);
@@ -136,16 +165,32 @@ router.post("/operations", requirePerm(M, "CREAR"), (req, res) => {
     if (!b.client_name) return bad(res, "CLIENT_NAME_REQUIRED");
     if (b.cargo_type && !cr.CARGO_TYPES.includes(b.cargo_type)) return bad(res, "INVALID_CARGO_TYPE");
     if (b.operation_type && !cr.OPERATION_TYPES.includes(b.operation_type)) return bad(res, "INVALID_OPERATION_TYPE");
-    const code = cr.nextCode("OPC", "client_operations", "operation_code");
+    // ─── GOS-250 · LOS TRES PESOS DE LA OPERACIÓN DEL CLIENTE ────────────────
+    //
+    // Declarado, recibido y entregado. De ellos NO sale un dato informativo:
+    // sale la MERMA que se le reporta al cliente —`merma_descargue_pct` y
+    // `merma_total_pct` en `services/clientReports.js`— y la merma es lo que un
+    // cliente discute y lo que sustenta o hunde un reclamo al transportador o
+    // al armador.
+    //
+    // Entraban crudos, así que un declarado de 1.500 toneladas leído como 1,5
+    // contra un recibido correcto da una merma de -99.900 %: un número que no
+    // significa nada, en el informe que se le manda al cliente.
+    const numOP = cifrasDelCuerpo(b, {
+      declared_kg: {}, received_kg: {}, delivered_kg: {},
+    });
+    if (!numOP.ok) return res.status(400).json({ ok: false, ...numOP.error });
+    const code = cr.nextCode("OPC", "client_operations", "operation_code", organizacionDe(req));
     const info = db.prepare(`INSERT INTO client_operations
       (operation_code, profile_id, client_name, cargo_type, operation_type, vessel_name,
        voyage_ref, bl_reference, product, declared_kg, received_kg, delivered_kg,
-       port_code, started_at, finished_at, created_by)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, b.profile_id ?? null, b.client_name,
+       port_code, started_at, finished_at, created_by, organization_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, b.profile_id ?? null, b.client_name,
       b.cargo_type || "CARGA_SUELTA", b.operation_type || "VENTA", b.vessel_name ?? null,
       b.voyage_ref ?? null, b.bl_reference ?? null, b.product ?? null,
-      b.declared_kg ?? null, b.received_kg ?? null, b.delivered_kg ?? null,
-      b.port_code ?? null, b.started_at ?? null, b.finished_at ?? null, req.user.id);
+      numOP.vals.declared_kg, numOP.vals.received_kg, numOP.vals.delivered_kg,
+      b.port_code ?? null, b.started_at ?? null, b.finished_at ?? null, req.user.id,
+      organizacionDe(req));
     audit(req, "CLIENT_OPERATION_CREATE", "client_operation", info.lastInsertRowid, { code });
     return ok(res, { id: info.lastInsertRowid, operation_code: code });
   } catch (e) {
@@ -156,17 +201,42 @@ router.post("/operations", requirePerm(M, "CREAR"), (req, res) => {
 
 router.patch("/operations/:id", requirePerm(M, "EDITAR"), (req, res) => {
   try {
-    const o = db.prepare("SELECT id FROM client_operations WHERE id = ?").get(req.params.id);
+    const a = filtro(req);
+    const o = db.prepare(
+      `SELECT id FROM client_operations WHERE id = ? AND ${a.sql}`)
+      .get(req.params.id, ...a.params);
+    // Una operación de otra empresa responde «no existe»: un 403 diría qué ids
+    // existen en las otras empresas del grupo.
     if (!o) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
     const b = req.body || {};
     const cols = ["vessel_name","voyage_ref","bl_reference","product","declared_kg","received_kg",
                   "delivered_kg","port_code","started_at","finished_at","status"]
       .filter(c => b[c] !== undefined);
     if (!cols.length) return bad(res, "NO_FIELDS");
-    db.prepare(`UPDATE client_operations SET ${cols.map(c => `${c} = ?`).join(", ")} WHERE id = ?`)
-      .run(...cols.map(c => b[c]), o.id);
+    // El UPDATE acotado igual, aunque la fila ya vino acotada.
+    //
+    // El filtro se vuelve a derivar ACÁ y no se reusa el de quince líneas
+    // arriba. No es redundancia: este mismo archivo de pruebas dice que «una
+    // comprobación que de verdad protege a una consulta está escrita junto a
+    // ella, y no cincuenta líneas más arriba», y tiene razón —un filtro lejano
+    // es un filtro que alguien borra sin notar qué protegía—.
+    const u = filtro(req);
+    // La cláusula SET se arma AFUERA, y no es estilo.
+    //
+    // Estaba como `${cols.map(c => `${c} = ?`).join(", ")}` —una plantilla
+    // anidada dentro de la plantilla del SQL— y eso rompe la extracción del
+    // detector de fugas: el analizador corta el SQL en la comilla interior, así
+    // que no llegaba a ver el `${u.sql}` del final y marcaba la consulta como
+    // sin filtro aunque lo tuviera.
+    //
+    // Se podría haber ensanchado el analizador. Preferí quitar el anidamiento:
+    // un SQL que una herramienta no puede leer tampoco lo lee bien una persona.
+    const asignaciones = cols.map(c => `${c} = ?`).join(", ");
+    db.prepare(`UPDATE client_operations SET ${asignaciones}
+       WHERE id = ? AND ${u.sql}`)
+      .run(...cols.map(c => b[c]), o.id, ...u.params);
     audit(req, "CLIENT_OPERATION_UPDATE", "client_operation", o.id, b);
-    return ok(res, { summary: cr.operationSummary(o.id) });
+    return ok(res, { summary: cr.operationSummary(o.id, req.user?.id) });
   } catch (e) {
     console.error("[PATCH /client-reports/operations]", e.message);
     return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
@@ -176,13 +246,18 @@ router.patch("/operations/:id", requirePerm(M, "EDITAR"), (req, res) => {
 // ─── Documentos y evidencia ──────────────────────────────────────────────────
 router.post("/operations/:id/documents", requirePerm(M, "CREAR"), (req, res) => {
   try {
-    const o = db.prepare("SELECT id FROM client_operations WHERE id = ?").get(req.params.id);
+    const a = filtro(req);
+    const o = db.prepare(
+      `SELECT id FROM client_operations WHERE id = ? AND ${a.sql}`)
+      .get(req.params.id, ...a.params);
     if (!o) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
     const b = req.body || {};
     if (!b.doc_type) return bad(res, "DOC_TYPE_REQUIRED");
     if (!b.title)    return bad(res, "TITLE_REQUIRED");
     const MEDIA = ["DOCUMENTO", "FOTO", "VIDEO"];
     if (b.media_kind && !MEDIA.includes(b.media_kind)) return bad(res, "INVALID_MEDIA_KIND", { valid: MEDIA });
+    // ALCANCE COMPROBADO ARRIBA: el documento cuelga de `o.id`, y `o` se trajo
+    // acotado al comienzo de este manejador.
     const info = db.prepare(`INSERT INTO operation_documents
       (operation_id, doc_type, title, file_ref, media_kind, issued_at, issuer,
        visible_to_client, uploaded_by, notes) VALUES (?,?,?,?,?,?,?,?,?,?)`).run(
@@ -200,10 +275,41 @@ router.post("/operations/:id/documents", requirePerm(M, "CREAR"), (req, res) => 
 
 // Cambiar la visibilidad de un documento es decisión de quien aprueba entregas.
 router.patch("/documents/:id/visibility", requirePerm(M, "APROBAR"), (req, res) => {
-  const d = db.prepare("SELECT id, title FROM operation_documents WHERE id = ?").get(req.params.id);
+  // ─── GOS-159 · Acotado por el EXPEDIENTE del documento ───────────────────
+  //
+  // Las dos consultas buscaban `WHERE id = ?` a secas. `operation_documents`
+  // no tiene columna de empresa: se acota por `operations_spine`, que sí la
+  // tiene.
+  //
+  // ES LA FUGA MÁS GRAVE DE SU CLASE EN ESTE SISTEMA, porque no se queda
+  // adentro: con `visible_to_client` en verdadero el documento aparece en el
+  // portal del CLIENTE de la otra empresa. Así que una empresa del grupo le
+  // publicaba a un cliente ajeno un documento que su proveedor no decidió
+  // publicar, o se lo escondía después de que ya lo había mostrado. Las demás
+  // fugas dejaban a una empresa viendo lo de otra; esta cambia lo que ve un
+  // tercero.
+  // EL PADRE ES `client_operations`, NO `operations_spine`. Escribí
+  // `operations_spine` de memoria y el EXISTS no encontraba nada, así que TODO
+  // cambio de visibilidad respondía 404: el arreglo del alcance habría roto la
+  // función para todos. Lo destapó la prueba vecina del valor booleano, que
+  // recibió NOT_FOUND donde esperaba VISIBLE_BOOLEAN_REQUIRED.
+  //
+  // La clave foránea lo dice: `operation_id INTEGER NOT NULL REFERENCES
+  // client_operations(id)`. Es la cuarta vez en esta sesión que escribo un
+  // nombre de memoria en vez de leerlo, y lo que me salva siempre es que las
+  // pruebas de borde existen.
+  const fDoc = filtro(req, "o");
+  const d = db.prepare(`SELECT t.id, t.title FROM operation_documents t
+     WHERE t.id = ?
+       AND EXISTS (SELECT 1 FROM client_operations o
+                    WHERE o.id = t.operation_id AND ${fDoc.sql})`)
+    .get(req.params.id, ...fDoc.params);
+  // 404 y no 403: un 403 sobre el id ajeno confirma que ese documento existe.
   if (!d) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
   const visible = req.body?.visible_to_client;
   if (typeof visible !== "boolean") return bad(res, "VISIBLE_BOOLEAN_REQUIRED");
+  // ALCANCE COMPROBADO ARRIBA: `d.id` salió de la consulta acotada de arriba,
+  // en este mismo manejador y sin consulta intermedia que lo cambie.
   db.prepare("UPDATE operation_documents SET visible_to_client = ? WHERE id = ?")
     .run(visible ? 1 : 0, d.id);
   audit(req, "DOCUMENT_VISIBILITY_SET", "operation_document", d.id, { visible, title: d.title });
@@ -213,7 +319,10 @@ router.patch("/documents/:id/visibility", requirePerm(M, "APROBAR"), (req, res) 
 // ─── Entregas ────────────────────────────────────────────────────────────────
 router.post("/operations/:id/deliveries", requirePerm(M, "EXPORTAR"), (req, res) => {
   try {
-    const o = db.prepare("SELECT id, client_name FROM client_operations WHERE id = ?").get(req.params.id);
+    const a = filtro(req);
+    const o = db.prepare(
+      `SELECT id, client_name FROM client_operations WHERE id = ? AND ${a.sql}`)
+      .get(req.params.id, ...a.params);
     if (!o) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
     const b = req.body || {};
     const docs = Array.isArray(b.document_ids) ? b.document_ids : [];
@@ -227,12 +336,18 @@ router.post("/operations/:id/deliveries", requirePerm(M, "EXPORTAR"), (req, res)
       return res.status(409).json({ ok: false, error: "DOCUMENTS_NOT_VISIBLE", documents: hidden,
         detail: "Hay documentos marcados como internos." });
     }
-    const code = cr.nextCode("ENT", "client_deliveries", "delivery_code");
+    // GOS-128 · La empresa se escribe Y se cuenta. Contar por una columna que
+    // nadie llena sería contar filas en nulo: el código diría `ENT-GLV-…` y la
+    // serie seguiría siendo una sola para las tres empresas, o sea el defecto
+    // con mejor apariencia.
+    const empresa = organizacionDe(req);
+    const code = cr.nextCode("ENT", "client_deliveries", "delivery_code", empresa);
     const info = db.prepare(`INSERT INTO client_deliveries
       (delivery_code, operation_id, report_code, channel, recipient, document_ids,
-       sent_at, sent_by, status) VALUES (?,?,?,?,?,?,datetime('now'),?,'ENVIADA')`).run(
+       sent_at, sent_by, status, organization_id)
+      VALUES (?,?,?,?,?,?,datetime('now'),?,'ENVIADA',?)`).run(
       code, o.id, b.report_code ?? null, b.channel || "PORTAL", b.recipient ?? null,
-      JSON.stringify(docs), req.user.id);
+      JSON.stringify(docs), req.user.id, empresa);
     audit(req, "CLIENT_DELIVERY", "client_delivery", info.lastInsertRowid,
       { code, client: o.client_name, documents: docs.length });
     return ok(res, { id: info.lastInsertRowid, delivery_code: code });
@@ -244,7 +359,7 @@ router.post("/operations/:id/deliveries", requirePerm(M, "EXPORTAR"), (req, res)
 
 // Lo que vería el cliente: solo documentos visibles y reportes habilitados.
 router.get("/operations/:id/client-view", requirePerm(M, "VER"), (req, res) => {
-  const summary = cr.operationSummary(Number(req.params.id));
+  const summary = cr.operationSummary(Number(req.params.id), req.user?.id);
   if (!summary) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
   const enabled = summary.profile_id ? cr.clientReports(summary.profile_id) : null;
   return ok(res, {

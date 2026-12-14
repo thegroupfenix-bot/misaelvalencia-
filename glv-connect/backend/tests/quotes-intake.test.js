@@ -31,7 +31,12 @@ const body = (i, extra = {}) => ({
 const post = (b, key) => { const r = request(app).post("/quotes/intake").set("X-Forwarded-For", ip()); if (key !== undefined) r.set("X-GLV-Bridge-Key", key); return r.send(b); };
 const lead = (i) => db.prepare("SELECT * FROM quote_leads WHERE glv_code = ?").get(code(i));
 function user(role, username, email = `${username}@example.invalid`) {
-  const id = db.prepare("INSERT INTO users (username, password, role, name, email, active) VALUES (?, 'x', ?, ?, ?, 1)").run(username, role, `${username} ficticio`, email).lastInsertRowid;
+  // GOS-166 · CON empresa: `puedeSobreUsuario` exige que quien asigna y el
+  // agente asignado sean de la misma, y dos nulos no son la misma empresa sino
+  // dos usuarios mal configurados. Sin esto, la asignación manual de un lead
+  // queda roja por el arnés y no por el sistema.
+  const org = db.prepare("SELECT id FROM organizations WHERE code = 'GLV'").get().id;
+  const id = db.prepare("INSERT INTO users (username, password, role, name, email, active, organization_id) VALUES (?, 'x', ?, ?, ?, 1, ?)").run(username, role, `${username} ficticio`, email, org).lastInsertRowid;
   return { id, cookie: `glv_token=${jwt.sign({ id, username, role }, process.env.JWT_SECRET)}` };
 }
 

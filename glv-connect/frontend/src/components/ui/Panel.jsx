@@ -48,7 +48,18 @@ export function useDatos(path, { auto = true } = {}) {
   useEffect(() => () => { vivo.current = false; }, []);
 
   const recargar = useCallback(async () => {
-    if (!path) return;
+    // GOS-160 · Sin ruta, `cargando` se apaga.
+    //
+    // Antes salía sin tocarlo, y `cargando` arranca en verdadero: una pantalla
+    // que llama `useDatos(abierto ? ruta : null)` y pinta un indicador de carga
+    // sobre `cargando` lo dejaba girando PARA SIEMPRE mientras no hubiera nada
+    // seleccionado, que es el estado inicial de cualquiera de esas pantallas.
+    //
+    // Hoy hay tres llamadores con ruta condicional y NINGUNO lee `cargando`
+    // —lo comprobé antes de tocar esto—, así que la trampa estaba latente y no
+    // viva. La cierro igual porque falso es el estado verdadero: sin ruta no se
+    // está cargando nada.
+    if (!path) { setCargando(false); return; }
     setCargando(true);
     setError(null);
     try {
@@ -243,6 +254,55 @@ export function ModuloSinPanel({ code, nombre }) {
           falta es la pantalla. Mientras tanto no hay nada que ver aquí, y eso es
           esperado: no es una falla.
         </p>
+        <p style={{ margin: "8px 0 0", fontSize: 12, opacity: 0.7 }}>
+          Código del módulo: <code>{code}</code>
+        </p>
+      </Card>
+    </PanelShell>
+  );
+}
+
+// ─── GOS-112 · LA PANTALLA QUE EL ROL NIEGA, EXPLICADA ──────────────────────
+//
+// Lo encontró el auditor de uso real, y es el mismo defecto que `ModuloSinPanel`
+// cerró para los módulos sin pantalla, vivo en el otro camino: TRECE vistas
+// tienen panel —así que el respaldo de «en construcción» no aplica— y están
+// además condicionadas a un conjunto de ROLES en el navegador.
+//
+// Cuando el cargo tiene el módulo concedido y el rol no está en ese conjunto,
+// la vista no pinta NADA: ni el panel, ni una explicación. El menú muestra la
+// entrada —se genera de los módulos del cargo— y pulsarla deja la pantalla en
+// blanco. Una puerta que se ve y no abre, otra vez.
+//
+// LO QUE ESTE COMPONENTE NO HACE, Y ES A PROPÓSITO
+//
+// No abre nada. El sistema tiene DOS ejes —el aditivo del servidor, por módulo
+// y acción, y este conjunto de roles del navegador— y quitar el segundo
+// expondría paneles cuya ruta puede no estar acotada con el mismo criterio.
+// Eso es un trabajo aparte, anotado en docs/COLA_DE_TRABAJO.md.
+//
+// Lo que hace es decir la verdad: que el acceso existe, que su rol no alcanza,
+// y QUÉ PEDIR. Un usuario que entiende por qué no entra pide lo correcto; uno
+// que ve una pantalla en blanco reporta que el sistema está roto.
+export function SinAcceso({ code, nombre, rol, pide }) {
+  return (
+    <PanelShell
+      titulo={nombre || code}
+      subtitulo="Su cargo tiene este módulo, pero su rol no alcanza para esta pantalla."
+    >
+      <Card tone="warn">
+        <strong>Acceso insuficiente para esta pantalla</strong>
+        <p style={{ margin: "8px 0 0", fontSize: 13, lineHeight: 1.55 }}>
+          Esta pantalla no se abre con el rol <code>{rol || "sin rol"}</code>.
+          No es una falla del sistema y no hay nada roto: es un permiso que no
+          tiene.
+        </p>
+        {pide && (
+          <p style={{ margin: "8px 0 0", fontSize: 13, lineHeight: 1.55 }}>
+            Para abrirla hace falta {pide}. Pídalo a quien administra los
+            accesos, citando el código del módulo.
+          </p>
+        )}
         <p style={{ margin: "8px 0 0", fontSize: 12, opacity: 0.7 }}>
           Código del módulo: <code>{code}</code>
         </p>

@@ -1,9 +1,120 @@
 const express = require("express");
 const db = require("../db/database");
+const { camposNumericos, cifrasDelCuerpo } = require("./_helpers");
+// Estos tres estaban requeridos a mitad del archivo, debajo de código que los
+// usa. Funcionaba mientras el uso estuviera dentro de una función, y reventó
+// en cuanto una guarda nueva se usó como argumento de `router.get`, que se
+// evalúa al cargar. Los imports van arriba: es la única posición en la que no
+// hay que razonar sobre el orden.
 const { authenticate } = require("../middleware/auth");
 const { ADMINS } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 
+// GOS-25 · Los dos precios del catálogo, validados antes de guardarse en los
+// DOS caminos: crear y actualizar. Son los que alimentan toda cotización que
+// arranque del centro de precios.
+//
+// Se declara aquí arriba y no junto al primer handler que la usa: en la
+// versión anterior quedaba declarada DESPUÉS de uno de sus dos usos y
+// funcionaba solo porque ese uso está dentro de una función que corre más
+// tarde. Ese tipo de dependencia de orden ya rompió tres cosas en este
+// sistema, siempre en una instalación nueva y nunca en la de desarrollo.
+const PRECIOS_PRODUCTO = ["fob_price", "cif_price"];
+
+// Declarada ACÁ ARRIBA y no junto a las demás guardas, porque esta se usa como
+// argumento de `router.get` y eso se evalúa al cargar el módulo: declararla
+// después de la ruta la deja en `undefined` y express revienta al arrancar.
+//
+// Es la tercera vez que una dependencia de orden muerde en este archivo. Las
+// otras dos funcionaban por casualidad —el uso estaba dentro de una función
+// que corre más tarde— y esta no, así que al menos falló de frente.
+const verHistorialPrecios = requirePermOrLevel("price-center", "VER", 40);
+
+// ─── GOS-28 · Quién ve precios, y de qué productos ──────────────────────────
+//
+// LA PREGUNTA Y LA RESPUESTA
+//
+// `GET /price-center/products` solo exigía estar autenticado, y la consulta es
+// `SELECT *` sobre una tabla que tiene `fob_price` y `cif_price`. Los roles
+// CLIENT y SUPPLIER son nivel 20 y pasaban.
+//
+// Le pregunté al dueño si el proveedor debe ver esos precios. Respondió que
+// no, y que el cliente solo lo que se le cotiza.
+//
+// POR QUÉ IMPORTABA MÁS DE LO QUE PARECÍA
+//
+// Que un CLIENTE vea la lista de precios es lo que se quiere: para eso existe
+// una lista de precios. Que un PROVEEDOR vea el FOB y el CIF de lo que él
+// mismo nos vende es otra cosa: con el precio al que le compramos —que él
+// conoce— tiene nuestro margen exacto. Es información de negociación entrando
+// en manos de la contraparte, por una pantalla de consulta que nadie pensó
+// como pública.
+//
+// CÓMO SE HACE
+//
+// Al proveedor se le quitan los precios del resultado, no el catálogo: puede
+// seguir viendo qué productos se manejan, sus especificaciones y sus puertos
+// —que es lo que necesita para ofrecer— sin ver a cuánto se revenden.
+//
+// Al cliente se le acotan los PRODUCTOS a los que aparecen en cotizaciones
+// suyas. El vínculo sale de `users.linked_client_id`, que `authenticate` relee
+// de la base en cada petición y no del token: un vínculo retirado surte
+// efecto de inmediato.
+//
+// Nadie más se toca. Quien trabaja adentro sigue viendo todo.
+const CAMPOS_DE_PRECIO = ["fob_price", "cif_price", "price_updated_at", "price_status"];
+
+function sinPrecios(producto) {
+  const limpio = { ...producto };
+  for (const c of CAMPOS_DE_PRECIO) delete limpio[c];
+  // Se dice que están ocultos en lugar de callarlo: si la pantalla no los
+  // encuentra y no sabe por qué, va a mostrar "undefined" o un cero, y un
+  // cero en un precio es peor que la ausencia.
+  limpio.prices_hidden = true;
+  limpio.prices_hidden_reason = "El rol no tiene visibilidad de precios de venta.";
+  return limpio;
+}
+
+// Los códigos y los id de producto que este cliente tiene cotizados. Se
+// consultan las dos columnas porque la cotización referencia al producto por
+// id o por código, según cómo se haya creado.
+function productosCotizadosA(clientId) {
+  if (!clientId) return { ids: [], codes: [] };
+  // ─── GOS-237 · ALCANCE GLOBAL A PROPOSITO: cotizaciones-del-propio-cliente ─
+  //
+  // Esto corre para el PORTAL DEL CLIENTE: decide qué productos ve un cliente,
+  // y la regla es «los que le hemos cotizado». Las cotizaciones son de las
+  // empresas del grupo, pero el cliente es del grupo: si GLV Colombia le cotizó
+  // urea y la operación de Brasil le cotizó soya, las dos son SUS cotizaciones.
+  //
+  // Acotarlo por empresa sería el defecto al revés: **le esconderíamos al
+  // cliente productos que efectivamente le cotizamos**, y no protege nada,
+  // porque el cliente no ve la cotización ajena —ve el producto que a él le
+  // ofrecieron—.
+  const filas = db.prepare(
+    `SELECT DISTINCT product_id, product_code FROM commercial_quotes WHERE client_id = ?`)
+    .all(clientId);
+  return {
+    ids:   filas.map(f => f.product_id).filter(v => v != null),
+    codes: filas.map(f => f.product_code).filter(v => v != null),
+  };
+}
+
+// Aplica las dos reglas a una lista de productos ya leída.
+function visiblesPara(user, productos) {
+  const rol = user?.role;
+  if (rol === "SUPPLIER") return productos.map(sinPrecios);
+  if (rol === "CLIENT") {
+    const { ids, codes } = productosCotizadosA(user?.linked_client_id);
+    if (!ids.length && !codes.length) return [];
+    const setIds = new Set(ids.map(Number));
+    const setCodes = new Set(codes.map(String));
+    return productos.filter(p => setIds.has(Number(p.id)) ||
+      (p.commercial_name && setCodes.has(String(p.commercial_name))) ||
+      setCodes.has(String(p.id)));
+  }
+  return productos;
+}
 const router = express.Router();
 router.use(authenticate);
 
@@ -61,18 +172,35 @@ router.get("/products", (req, res) => {
     params.push(`%${search}%`, `%${search}%`, `%${search}%`);
   }
   sql += " ORDER BY category_slug, name_es";
-  res.json(db.prepare(sql).all(...params).map(formatProduct));
+  res.json(visiblesPara(req.user, db.prepare(sql).all(...params).map(formatProduct)));
 });
 
 // GET /price-center/products/:id
 router.get("/products/:id", (req, res) => {
   const p = db.prepare("SELECT * FROM pc_products WHERE id = ?").get(req.params.id);
   if (!p) return res.status(404).json({ error: "Producto no encontrado" });
-  res.json(formatProduct(p));
+  // El acotamiento vale igual pedido de uno en uno: si solo se aplicara al
+  // listado, bastaría recorrer los id a mano para ver todo el catálogo.
+  const [visible] = visiblesPara(req.user, [formatProduct(p)]);
+  if (!visible) return res.status(404).json({ error: "Producto no encontrado" });
+  res.json(visible);
 });
 
 // GET /price-center/products/:id/price-history
-router.get("/products/:id/price-history", (req, res) => {
+// GOS-28 · El historial de precios es interno.
+//
+// Esto respondía a cualquiera autenticado, y devuelve `old_value` y
+// `new_value`: no el precio, sino CÓMO SE MOVIÓ. Un cliente que ve que el
+// precio bajó un 20 % el mes pasado tiene con qué pedir el mismo descuento, y
+// un proveedor que ve que subió sabe cuánto puede subirnos a nosotros.
+//
+// Es información distinta de la lista de precios y merece una puerta distinta:
+// la lista es para vender, el historial es para decidir cómo vender.
+//
+// El nivel 40 deja fuera a CLIENT y SUPPLIER, que son nivel 20, y deja dentro
+// a todo el que trabaja adentro. Verificado antes de cerrarlo: la única
+// pantalla que lo consume es PriceCenterView, que es interna.
+router.get("/products/:id/price-history", verHistorialPrecios, (req, res) => {
   const rows = db.prepare(
     "SELECT * FROM pc_price_history WHERE product_id = ? ORDER BY ts DESC LIMIT 100"
   ).all(req.params.id);
@@ -99,6 +227,11 @@ const admAnular = requirePermOrLevel("price-center", "ANULAR", ADMINS);
 router.post("/products", admCrear, (req, res) => {
   const b = req.body;
   if (!b.category_slug || !b.name_es) return res.status(400).json({ error: "category_slug y name_es requeridos" });
+  // GOS-25 · Los precios faltaban por validar en LOS DOS caminos, no solo en
+  // el PATCH. Un producto nuevo con fob_price = "4,50" —con coma, que es como
+  // se escribe en Colombia— se guardaba como texto y rompía la cotización.
+  const maloNum = camposNumericos(b, PRECIOS_PRODUCTO);
+  if (maloNum) return res.status(400).json({ error: maloNum });
   const result = db.prepare(`
     INSERT INTO pc_products (category_slug, name_es, name_en, commercial_name, subcategory,
       origin_countries, fob_price, cif_price, incoterms, moq, packaging, units_per_box,
@@ -132,6 +265,12 @@ router.patch("/products/:id", admEditar, (req, res) => {
     "packaging","shelf_life","hs_code","container_capacity","image_url","availability","export_notes",
     "supplier_name","reefer_required","frozen_required","cargo_type","pallet_config","loading_config"];
   const jsonFields = ["origin_countries","incoterms","images","certifications","ports","market_segments","specs"];
+
+  // GOS-25 · Antes de tocar nada: los dos precios tienen que ser números.
+  // Un texto se guarda como texto en la columna REAL por afinidad de SQLite y
+  // revienta al cotizar, en otra pantalla y otro día.
+  const maloNum = camposNumericos(b, PRECIOS_PRODUCTO);
+  if (maloNum) return res.status(400).json({ error: maloNum });
 
   const priceChanged = (b.fob_price !== undefined && b.fob_price !== existing.fob_price) ||
                        (b.cif_price !== undefined && b.cif_price !== existing.cif_price);
@@ -248,8 +387,13 @@ router.patch("/categories/:id", admEditar, (req, res) => {
 router.post("/breeds", admCrear, (req, res) => {
   const { species, name, name_en, origin_countries, avg_weight_kg, weight_range, cargo_type, notes } = req.body;
   if (!species || !name) return res.status(400).json({ error: "species y name requeridos" });
+  // GOS-250 · El peso promedio de la raza. Es el dato con el que se estima
+  // cuántas cabezas caben en un embarque y cuánto va a pesar, así que un
+  // promedio de 1,5 kg en vez de 450 convierte la estimación en nada.
+  const numB = cifrasDelCuerpo(req.body, { avg_weight_kg: {} });
+  if (!numB.ok) return res.status(400).json(numB.error);
   const r = db.prepare("INSERT INTO pc_breeds (species,name,name_en,origin_countries,avg_weight_kg,weight_range,cargo_type,notes) VALUES (?,?,?,?,?,?,?,?)")
-    .run(species.toUpperCase(), name, name_en||null, JSON.stringify(origin_countries||[]), avg_weight_kg||null, weight_range||null, cargo_type||"Live Animals", notes||null);
+    .run(species.toUpperCase(), name, name_en||null, JSON.stringify(origin_countries||[]), numB.vals.avg_weight_kg, weight_range||null, cargo_type||"Live Animals", notes||null);
   res.status(201).json({ id: r.lastInsertRowid, ok: true });
 });
 

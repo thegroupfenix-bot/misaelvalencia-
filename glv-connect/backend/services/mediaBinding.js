@@ -355,6 +355,75 @@ function validateProductAssetMatch(asset, productCode) {
   return { ok: true };
 }
 
+// ─── GOS-184 · LA GUARDA ESTABA SOLO EN LA IMAGEN PRINCIPAL ─────────────────
+//
+// `POST /media/product-profiles/:productCode` comprueba `mainAssetId` por dos
+// lados: que el activo exista y esté activo, y que no sea la foto de un producto
+// hermano. A `secondaryAssetIds` y a `brandingAssetId` NO les comprueba nada.
+//
+// O sea que la galería de GANADO admitía una foto de ovejas, y admitía también
+// el número de un activo archivado o borrado —que en pantalla es una imagen
+// rota— mientras la principal quedaba vigilada. Es la misma forma de defecto
+// que ya cerré dos veces: la guarda puesta en la puerta y la ruta de al lado
+// entrando por el costado.
+//
+// DOS COMPROBACIONES DISTINTAS, Y LA DIFERENCIA IMPORTA
+//
+//   · QUE EL ACTIVO EXISTA Y ESTÉ ACTIVO no es una regla de negocio: es
+//     integridad. Un perfil que apunta a una imagen borrada muestra un hueco.
+//   · QUE LA IMAGEN SEA DEL PRODUCTO sí es una regla, y es la que el módulo ya
+//     tomó para la principal. Extenderla a la galería del MISMO producto no
+//     inventa nada: una foto de ovejas en la galería de ganado es el mismo error
+//     con la misma consecuencia, principal o secundaria. Y la comprobación es
+//     estrecha —solo salta cuando la imagen coincide con la palabra clave de un
+//     producto HERMANO y con ninguna propia—, así que una foto de bodega o de
+//     camión pasa sin ruido.
+//
+// Se devuelven TODOS los incumplimientos, no el primero: quien está curando una
+// galería necesita la lista para arreglarla de una vez, no un rechazo por
+// intento.
+function validarPerfilDeProducto(db, productCode, { mainAssetId, secondaryAssetIds = [],
+                                                    brandingAssetId } = {}) {
+  const problemas = [];
+
+  const traer = (id) => db.prepare(
+    "SELECT * FROM media_assets WHERE id = ? AND status = 'active' AND archived = 0")
+    .get(id);
+
+  const revisar = (id, papel) => {
+    if (id === null || id === undefined || id === "") return;
+    const asset = traer(id);
+    if (!asset) {
+      problemas.push({ papel, asset_id: id, error: "ACTIVO_INEXISTENTE",
+        detail: `El activo #${id} de ${papel} no existe, está archivado o no ` +
+                `está activo. Un perfil que apunta a una imagen borrada ` +
+                `muestra un hueco en la ficha del producto.` });
+      return;
+    }
+    const v = validateProductAssetMatch(asset, productCode);
+    if (!v.ok) {
+      problemas.push({ papel, asset_id: id, error: "IMAGEN_DE_OTRO_PRODUCTO",
+        detail: v.reason });
+    }
+  };
+
+  revisar(mainAssetId, "imagen principal");
+  const lista = Array.isArray(secondaryAssetIds) ? secondaryAssetIds : [];
+  lista.forEach((id, i) => revisar(id, `imagen secundaria ${i + 1}`));
+  revisar(brandingAssetId, "imagen de marca");
+
+  // La misma imagen dos veces en la galería no es dos imágenes. No se rechaza
+  // —no rompe nada— pero se dice, porque en pantalla se ve como un carrusel que
+  // se repite y nadie sabe por qué.
+  const repetidas = lista.filter((id, i) => id && lista.indexOf(id) !== i);
+  const aviso = repetidas.length
+    ? `La galería repite el activo #${[...new Set(repetidas)].join(", #")}. ` +
+      `La misma imagen dos veces se ve como un carrusel que se repite.`
+    : null;
+
+  return { ok: problemas.length === 0, problemas, ...(aviso ? { aviso } : {}) };
+}
+
 /**
  * Resolve the explicit MediaProfile for a product_code, if one exists and
  * passes validation. This is the PREFERRED resolution path — it bypasses
@@ -548,4 +617,5 @@ function bindMedia(db, { category, productCode, origin, tags = [], limit = 6 } =
   };
 }
 
-module.exports = { bindMedia, resolveProductMedia, validateProductAssetMatch };
+module.exports = { bindMedia, resolveProductMedia, validateProductAssetMatch,
+                   validarPerfilDeProducto };

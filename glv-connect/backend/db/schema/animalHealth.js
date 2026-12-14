@@ -60,6 +60,39 @@ module.exports = function animalHealthSchema(db, safeAlter) {
       UNIQUE(origin_country, destination_country, species_code, requirement_kind, name)
     );
 
+    -- ─── GOS-337 · Quién dice que el catálogo de una ruta está completo ─────
+    --
+    -- health_requirements dice QUÉ se cargó. No decía NADA sobre si lo
+    -- cargado es todo lo que el destino exige, y el expediente daba
+    -- «COMPLETO» con un solo requisito cumplido. Medido: un requisito de los
+    -- doce que una ruta real exige, satisfecho, y el veredicto salía COMPLETO
+    -- con el aviso en nulo.
+    --
+    -- Eso hace que cargar un catálogo PARCIAL sea peor que no cargar nada: sin
+    -- requisitos el sistema avisa «nadie los ha cargado, consúltelos con la
+    -- autoridad», y con tres de doce dice «completo».
+    --
+    -- Esta tabla guarda la afirmación de una PERSONA: «para esta ruta y esta
+    -- especie, contra esta fuente y en esta fecha, el catálogo está completo».
+    -- Sin esa fila, el expediente nunca lee COMPLETO.
+    CREATE TABLE IF NOT EXISTS health_requirement_routes (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      origin_country  TEXT    NOT NULL,
+      destination_country TEXT NOT NULL,
+      species_code    TEXT    NOT NULL,
+      -- Contra qué se confirmó: el certificado bilateral, la resolución, la
+      -- consulta a la autoridad. Sin esto la confirmación no se puede defender.
+      source          TEXT    NOT NULL,
+      confirmed_by    INTEGER REFERENCES users(id),
+      confirmed_at    TEXT    NOT NULL,
+      -- Se puede retirar: una ruta confirmada en 2024 no sigue confirmada
+      -- cuando el destino cambia sus exigencias.
+      withdrawn_at    TEXT,
+      withdrawn_by    INTEGER REFERENCES users(id),
+      withdraw_reason TEXT,
+      UNIQUE(origin_country, destination_country, species_code)
+    );
+
     -- Lote de animales. La unidad que se mueve y se certifica.
     CREATE TABLE IF NOT EXISTS animal_lots (
       id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -178,6 +211,25 @@ module.exports = function animalHealthSchema(db, safeAlter) {
     CREATE INDEX IF NOT EXISTS idx_hcert_lot       ON health_certificates(lot_id);
     CREATE INDEX IF NOT EXISTS idx_htest_lot       ON health_tests(lot_id);
     CREATE INDEX IF NOT EXISTS idx_aev_lot         ON animal_events(lot_id);
+  `);
+
+  // ─── GOS-264 · De dónde salió la muerte ───────────────────────────────────
+  //
+  // La mortalidad que se anota en una parada de bienestar tiene que entrar en
+  // la historia del lote, porque es ahí donde la tasa la lee. Pero si además
+  // alguien la registra a mano, el mismo animal se cuenta dos veces y la tasa
+  // se infla. Esta columna ata el evento a su parada, y el índice ÚNICO —
+  // parcial, porque los eventos registrados a mano no tienen parada de origen—
+  // hace que registrar la misma parada otra vez no agregue una muerte más.
+  //
+  // Va DESPUÉS del CREATE, que es la trampa de orden de GOS-262.
+  safeAlter("ALTER TABLE animal_events ADD COLUMN source_welfare_log_id INTEGER REFERENCES journey_welfare_log(id)");
+  (db.safeIndex || ((sql) => db.exec(sql)))(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_aev_parada
+       ON animal_events(source_welfare_log_id)
+     WHERE source_welfare_log_id IS NOT NULL`);
+
+  db.exec(`
   `);
 
   // Perfil regulatorio por país. La base es el reglamento europeo, que es el
@@ -452,4 +504,78 @@ module.exports = function animalHealthSchema(db, safeAlter) {
     // Fuera del negocio: el cerdo se exporta como canal y cortes, no en pie.
     ["POR_ENGORDE", "EQU_CABALLO"].forEach(c => off.run(c));
   })();
+
+  // ─── GOS-226 · P2 · LA CLAVE DE VERIFICACIÓN DE UN REQUISITO ──────────────
+  //
+  // El dueño pidió que los requisitos sanitarios se mantengan abiertos y se
+  // apliquen en cada operación. Para APLICARLOS hay que poder decir si un lote
+  // los cumple, y eso exige saber QUÉ dato los satisface.
+  //
+  // `satisfies_with` es esa clave, y es EXPLÍCITA a propósito: el requisito
+  // declara qué enfermedad o qué nombre de prueba lo cumple, y el expediente
+  // compara exacto. La alternativa era emparejar por parecido de texto entre
+  // el nombre del requisito y el de la prueba, y eso es exactamente cómo se da
+  // por cumplido un requisito con la prueba equivocada —y un lote sale con un
+  // dictamen que no vale en el puerto de llegada—.
+  //
+  // Un requisito SIN clave no se da por incumplido ni por cumplido: se marca
+  // como «de verificación manual», que es la verdad.
+  safeAlter("ALTER TABLE health_requirements ADD COLUMN satisfies_with TEXT");
+  // De dónde salió el requisito, para distinguir lo que trae el sistema con su
+  // fuente de lo que alguien tecleó: las dos cosas valen, y no son iguales.
+  safeAlter("ALTER TABLE health_requirements ADD COLUMN source_kind TEXT DEFAULT 'MANUAL'");
+
+  // GOS-353 · LA HABILITACIÓN CADUCA, y hasta hoy no tenía cómo decirlo.
+  //
+  // El comentario de `health_requirement_routes` ya anticipaba el problema —«una
+  // ruta confirmada en 2024 no sigue confirmada cuando el destino cambia sus
+  // exigencias»— y la única salida era que alguien la RETIRARA a mano. Un
+  // protocolo sanitario con fecha de vencimiento escrita en el papel quedaba
+  // confirmado para siempre hasta que una persona se acordara.
+  //
+  // POR QUÉ ESTA SÍ PUEDE BLOQUEAR, con el criterio de GOS-352:
+  // una fecha de caducidad solo existe si una persona la escribió. O sea que una
+  // ruta vencida es una AFIRMACIÓN («este papel vale hasta tal día»), igual que
+  // una retirada, y no silencio. Una ruta sin fecha no vence nunca: la ausencia
+  // de fecha es silencio y no se interpreta.
+  //
+  // Y se distingue de RETIRADA a propósito: quien lo lea necesita saber si el
+  // destino se cerró o si solo caducó el papel. Lo primero puede ser un brote;
+  // lo segundo se arregla renovando el protocolo. Un solo estado para las dos
+  // cosas mandaría a la persona a buscar el problema equivocado.
+  safeAlter("ALTER TABLE health_requirement_routes ADD COLUMN valid_until TEXT");
+
+  // GOS-360 · REABRIR UNA RUTA NO PUEDE BORRAR POR QUÉ SE CERRÓ.
+  //
+  // Lo encontré haciendo de agente de lógica ilógica sobre lo que construí hoy,
+  // y lo medí antes de afirmarlo: confirmar una ruta ya retirada ejecuta
+  // `ON CONFLICT ... DO UPDATE SET withdrawn_at = NULL, withdrawn_by = NULL,
+  // withdraw_reason = NULL`. O sea que «brote de fiebre aftosa en la zona de
+  // origen» queda en NULO.
+  //
+  // El escenario, que no es rebuscado: una ruta se cierra por un brote; una
+  // venta queda bloqueada por eso (GOS-352); alguien con permiso de ganadería
+  // la reconfirma para destrabar la venta, y el motivo del cierre desaparece.
+  // Queda rastro de quién confirmó, pero no de QUÉ se borró, así que nadie
+  // puede saber después que esa ruta estuvo cerrada por sanidad.
+  //
+  // NO SE BLOQUEA LA REAPERTURA: una ruta se reabre de verdad cuando el brote
+  // termina, y bloquear dejaría el destino cerrado para siempre. Lo que se
+  // guarda es la HISTORIA, que es lo que permite auditar la decisión.
+  //
+  // Y se guarda en la FILA, no solo en una bitácora aparte: un dato que solo
+  // vive en un registro que nadie consulta es un dato que en la práctica no
+  // existe. Acá viaja con la ruta y sale en la lista.
+  //
+  // `withdrawn_at IS NULL` SIGUE SIGNIFICANDO «activa» —no se toca— para no
+  // cambiarle el sentido a las consultas que ya lo usan.
+  safeAlter("ALTER TABLE health_requirement_routes ADD COLUMN prev_withdrawn_at TEXT");
+  safeAlter("ALTER TABLE health_requirement_routes ADD COLUMN prev_withdraw_reason TEXT");
+  safeAlter("ALTER TABLE health_requirement_routes ADD COLUMN reopened_by INTEGER REFERENCES users(id)");
+  safeAlter("ALTER TABLE health_requirement_routes ADD COLUMN reopened_at TEXT");
+  safeAlter("ALTER TABLE health_requirements ADD COLUMN created_by INTEGER REFERENCES users(id)");
+  safeAlter("ALTER TABLE health_requirements ADD COLUMN created_at TEXT");
+  safeAlter("ALTER TABLE health_requirements ADD COLUMN deactivated_by INTEGER REFERENCES users(id)");
+  safeAlter("ALTER TABLE health_requirements ADD COLUMN deactivated_at TEXT");
+  safeAlter("ALTER TABLE health_requirements ADD COLUMN deactivate_reason TEXT");
 };

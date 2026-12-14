@@ -13,6 +13,7 @@ const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const { bad, audit, send, guard } = require("./_helpers");
 const sp = require("../services/operationSpine");
+const mag = require("../services/magnitud");
 const ts = require("../services/tenantScope");
 
 const M = "operations-spine";
@@ -24,6 +25,16 @@ router.use(authenticate);
 // cada etapa y cuáles están trabadas.
 router.get("/overview", requirePerm(M, "VER"), guard((req, res) => {
   res.json({ ok: true, operations: sp.overview(req.user?.id) });
+}));
+
+// GOS-314 · Los tipos de operación, para que la pantalla no los invente.
+//
+// `open()` rechaza un tipo que no esté en su lista cerrada. Si la pantalla
+// trajera una copia escrita, el día que el servicio agregue un séptimo tipo el
+// formulario ofrecería una lista vieja —o peor, ofrecería uno que el servidor
+// rechaza, que es enseñar que los botones mienten—.
+router.get("/kinds", requirePerm(M, "VER"), guard((req, res) => {
+  res.json({ ok: true, operation_kinds: sp.OPERATION_KINDS });
 }));
 
 router.get("/stages", requirePerm(M, "VER"), guard((req, res) => {
@@ -103,10 +114,30 @@ router.post("/", requirePerm(M, "CREAR"), guard((req, res) => {
   const sc = ts.scope(req.user);
   if (!sc.ok) return res.status(403).json({ ok: false, ...sc });
 
+  // GOS-37 · El aviso de magnitud, defecto 37. Antes de abrir, porque después
+  // la propia operación entraría en la historia y subiría la referencia.
+  //
+  // La comparación es por producto Y por unidad: 15.000 kilos y 15.000
+  // toneladas son cantidades muy distintas, y la otra mitad del defecto 37 era
+  // justamente una cantidad en kilos con la unidad en toneladas.
+  const magnitud = mag.magnitudDeOperacion({
+    product: req.body?.product, productCode: req.body?.product_code,
+    quantity: req.body?.quantity, uom: req.body?.uom,
+    // La historia se compara DENTRO de la organización de quien abre, no
+    // contra todo el sistema: las cantidades de otra empresa no son referencia
+    // de las nuestras, y además decirlo por el aviso delataría sus volúmenes.
+    organizationId: sc.organizationId,
+  });
+
   const r = sp.open({ ...req.body, organizationId: sc.organizationId,
                       userId: req.user?.id });
-  if (r.ok) audit(req, "OPERACION_ABIERTA", "operations_spine", r.id, { code: r.operation_code });
-  send(res, r);
+  if (r.ok) {
+    audit(req, "OPERACION_ABIERTA", "operations_spine", r.id,
+          { code: r.operation_code, aviso_magnitud: magnitud.aviso?.tipo || null });
+  }
+  send(res, r.ok
+    ? { ...r, warnings: magnitud.aviso ? [magnitud.aviso] : [], magnitud }
+    : r);
 }));
 
 // ─── Avanzar etapa ───────────────────────────────────────────────────────────
@@ -154,6 +185,8 @@ router.get("/:id/log", requirePerm(M, "VER"), guard((req, res) => {
   // propia consulta: el alcance se verifica aquí contra la operación padre.
   const scoped = operationInScope(req, Number(req.params.id));
   if (!scoped.ok) return res.status(scoped.status).json(scoped.body);
+  // ALCANCE COMPROBADO ARRIBA: `operationInScope(req, id)` ya contestó por el
+  // expediente padre, dos líneas más arriba.
   res.json({ ok: true, log: db.prepare(`
     SELECT l.*, u.name AS user_name FROM operation_log l
       LEFT JOIN users u ON u.id = l.user_id

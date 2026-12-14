@@ -1,13 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
+import { roleLevel } from "../roleLevels.js";
 
-const ROLE_LEVEL = {
-  SUPER_ADMIN:100,CORPORATE_ADMIN:90,CFO:80,DIRECTOR:75,DIRECTIVO:75,
-  COMMERCIAL_MANAGER:72,COMMERCIAL_DIRECTOR:70,COMPLIANCE:65,ACCOUNTING:60,
-  TREASURY:60,AUDIT:55,TAX_REVIEWER:50,COUNTRY_ACCOUNTANT:50,LOGISTICS:45,
-  AGENTE:40,COMMERCIAL_AGENT:42,MEDIA_MANAGER:35,CLIENT:20,SUPPLIER:20,
-};
-function roleLevel(role) { return ROLE_LEVEL[role] || 0; }
 
 const STATUS_COLORS = { DRAFT:"#2563eb", CONFIRMED:"#059669", SUPERSEDED:"#6b7280" };
 
@@ -128,6 +122,8 @@ export default function CargoIntelligence({ user }) {
   const [cargoTypes, setTypes]    = useState([]);
   const [selected, setSelected]   = useState(null);
   const [placements, setPlacements] = useState([]);
+  // GOS-290 · Las piezas que no caben en el equipo del plan.
+  const [sinUbicar, setSinUbicar] = useState([]);
   const [form, setForm]           = useState({ reference:"", mode:"container", notes:"", lines:[] });
   const [loading, setLoading]     = useState(false);
   const [error, setError]         = useState("");
@@ -196,15 +192,20 @@ export default function CargoIntelligence({ user }) {
     finally { setLoading(false); }
   }
 
+  // GOS-290 · La respuesta del cálculo SE GUARDA. Antes se descartaba, y con
+  // ella se perdían las piezas que no caben en el equipo: el plan mostraba los
+  // contenedores y nadie se enteraba de lo que quedó fuera. Un aviso que no
+  // llega a la pantalla es un aviso que no existe.
   async function compute() {
     if (!selected) return;
     setLoading(true); setError("");
     try {
-      await api.computeCargoCalculation(selected.id);
+      const plan = await api.computeCargoCalculation(selected.id);
       const detail = await api.getCargoCalculation(selected.id);
       const places = await api.getCargoCalculationPlacements(selected.id).catch(()=>[]);
       setSelected(detail);
       setPlacements(places);
+      setSinUbicar(plan?.sin_ubicar || []);
     } catch(e) { setError(e.message || "Error calculando"); }
     finally { setLoading(false); }
   }
@@ -245,7 +246,7 @@ export default function CargoIntelligence({ user }) {
           Cargo Intelligence
         </h2>
         {lvl >= 40 && (
-          <button onClick={startNew} style={{ background:"#0891b2", color:"#fff", border:"none", borderRadius:6, padding:"8px 16px", cursor:"pointer", display:"flex", alignItems:"center", gap:6 }}>
+          <button onClick={startNew} style={{ background:"#0e7490", color:"#fff", border:"none", borderRadius:6, padding:"8px 16px", cursor:"pointer", display:"flex", alignItems:"center", gap:6 }}>
             <i className="ti ti-plus" /> Nuevo Cálculo
           </button>
         )}
@@ -253,7 +254,7 @@ export default function CargoIntelligence({ user }) {
       {error && <div style={{ ...s, background:"#fef2f2", color:"#dc2626", borderLeft:"4px solid #dc2626" }}>{error}</div>}
       {loading && <div style={{ textAlign:"center", padding:40, color:"#64748b" }}><i className="ti ti-loader-2" style={{ fontSize:24 }} /></div>}
       {!loading && !calculations.length && (
-        <div style={{ ...s, textAlign:"center", color:"#94a3b8", padding:40 }}>
+        <div style={{ ...s, textAlign:"center", color:"var(--muted)", padding:40 }}>
           <i className="ti ti-package-off" style={{ fontSize:40, display:"block", marginBottom:8 }} />
           No hay cálculos de carga registrados
         </div>
@@ -269,7 +270,7 @@ export default function CargoIntelligence({ user }) {
           <div style={{ display:"flex", alignItems:"center", gap:12 }}>
             {c.total_cbm != null && <span style={{ fontSize:12, color:"#0891b2" }}>{c.total_cbm} m³</span>}
             <span style={{ fontSize:11, padding:"2px 8px", borderRadius:12, background:STATUS_COLORS[c.status]+"20", color:STATUS_COLORS[c.status], fontWeight:600 }}>{c.status}</span>
-            <i className="ti ti-chevron-right" style={{ color:"#94a3b8" }} />
+            <i className="ti ti-chevron-right" style={{ color:"var(--muted)" }} />
           </div>
         </div>
       ))}
@@ -311,7 +312,7 @@ export default function CargoIntelligence({ user }) {
 
       <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:8 }}>
         <h3 style={{ margin:0, fontSize:15 }}>Líneas de Carga</h3>
-        <button onClick={addLine} style={{ background:"#0891b2", color:"#fff", border:"none", borderRadius:6, padding:"6px 12px", cursor:"pointer", fontSize:12 }}>
+        <button onClick={addLine} style={{ background:"#0e7490", color:"#fff", border:"none", borderRadius:6, padding:"6px 12px", cursor:"pointer", fontSize:12 }}>
           <i className="ti ti-plus" /> Agregar
         </button>
       </div>
@@ -367,7 +368,7 @@ export default function CargoIntelligence({ user }) {
         <button onClick={()=>setView("list")} style={{ padding:"8px 16px", borderRadius:6, border:"1px solid var(--color-border-tertiary,#e2e8f0)", background:"none", cursor:"pointer" }}>
           Cancelar
         </button>
-        <button onClick={saveCalc} disabled={loading} style={{ background:"#0891b2", color:"#fff", border:"none", borderRadius:6, padding:"8px 20px", cursor:"pointer" }}>
+        <button onClick={saveCalc} disabled={loading} style={{ background:"#0e7490", color:"#fff", border:"none", borderRadius:6, padding:"8px 20px", cursor:"pointer" }}>
           {loading ? "Guardando..." : "Guardar Cálculo"}
         </button>
       </div>
@@ -399,6 +400,28 @@ export default function CargoIntelligence({ user }) {
           </span>
         </div>
         {error && <div style={{ ...s, background:"#fef2f2", color:"#dc2626", borderLeft:"4px solid #dc2626" }}>{error}</div>}
+
+        {/* GOS-290 · Lo que NO cabe va ARRIBA del resumen, porque el resumen
+            dice cuántos equipos y esa cifra se lee como «todo está ubicado».
+            Antes estas piezas se ubicaban igual: una de 15 m entraba en un
+            contenedor de 12,03 y una de 30 t en uno de 26,46 de máximo. */}
+        {sinUbicar.length > 0 && (
+          <div style={{ ...s, background:"#fffbeb", color:"#92400e", borderLeft:"4px solid #d97706" }}>
+            <strong>{sinUbicar.length} pieza(s) no caben en el equipo de este plan
+            y NO están contadas abajo.</strong>
+            <ul style={{ margin:"6px 0 0 18px", padding:0, fontSize:13 }}>
+              {sinUbicar.map((p, i) => (
+                <li key={i}>
+                  {p.largo_m} × {p.ancho_m} × {p.alto_m} m · {p.peso_kg} kg — {p.motivo}
+                </li>
+              ))}
+            </ul>
+            <div style={{ marginTop:6, fontSize:12.5 }}>
+              Carga fuera de medida se mueve como break-bulk o en flat rack, y eso
+              se cotiza aparte.
+            </div>
+          </div>
+        )}
 
         {/* Summary cards */}
         {selected.total_cbm != null && (
@@ -466,7 +489,7 @@ export default function CargoIntelligence({ user }) {
             </button>
           )}
           {canConfirm && (
-            <button onClick={confirm} disabled={loading} style={{ background:"#059669", color:"#fff", border:"none", borderRadius:6, padding:"8px 16px", cursor:"pointer", display:"flex", alignItems:"center", gap:6 }}>
+            <button onClick={confirm} disabled={loading} style={{ background:"#047857", color:"#fff", border:"none", borderRadius:6, padding:"8px 16px", cursor:"pointer", display:"flex", alignItems:"center", gap:6 }}>
               <i className="ti ti-check" /> Confirmar
             </button>
           )}

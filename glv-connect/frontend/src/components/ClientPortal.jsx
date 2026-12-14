@@ -82,7 +82,7 @@ export default function ClientPortal({ user, logout }) {
       <p role={bad ? "alert" : "status"} data-testid="portal-state" data-state={status}>{msgs[status] || msgs.error}</p>
       <div style={{ display: "flex", gap: 10 }}>
         {(status === "error" || status === "loading") && <button onClick={() => load()} style={{ padding: "9px 12px", cursor: "pointer" }}>Reintentar</button>}
-        <button onClick={logout} style={{ border: "1px solid #1B2A4A", color: "#1B2A4A", background: "#fff", borderRadius: 7, padding: "9px 12px", cursor: "pointer" }}>Cerrar sesión</button>
+        <button onClick={logout} style={{ border: "1px solid #1B2A4A", color: "var(--accent)", background: "#fff", borderRadius: 7, padding: "9px 12px", cursor: "pointer" }}>Cerrar sesión</button>
       </div>
     </main>;
   }
@@ -91,22 +91,22 @@ export default function ClientPortal({ user, logout }) {
   return <main style={{ minHeight: "100vh", background: "#f3f4f6", padding: "24px", fontFamily: "Arial, sans-serif", boxSizing: "border-box" }}>
     <div style={{ maxWidth: 900, margin: "0 auto" }}>
       <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
-        <div><h1 style={{ margin: 0, color: "#1B2A4A", fontSize: 24 }}>Portal de Clientes GLV</h1><p style={{ margin: "5px 0 0", color: "#6b7280", fontSize: 13 }}>Usuario: <b>{profile.username}</b> · Código GLV: <b>{profile.glv_code}</b></p></div>
-        <button onClick={logout} style={{ border: "1px solid #1B2A4A", color: "#1B2A4A", background: "#fff", borderRadius: 7, padding: "9px 12px", cursor: "pointer" }}>Cerrar sesión</button>
+        <div><h1 style={{ margin: 0, color: "var(--accent)", fontSize: 24 }}>Portal de Clientes GLV</h1><p style={{ margin: "5px 0 0", color: "#6b7280", fontSize: 13 }}>Usuario: <b>{profile.username}</b> · Código GLV: <b>{profile.glv_code}</b></p></div>
+        <button onClick={logout} style={{ border: "1px solid #1B2A4A", color: "var(--accent)", background: "#fff", borderRadius: 7, padding: "9px 12px", cursor: "pointer" }}>Cerrar sesión</button>
       </header>
       {notice && <p style={{ background: "#dcfce7", color: "#166534", padding: 12, borderRadius: 8 }}>{notice}</p>}
       {requestsError && <p style={{ background: "#fef3c7", color: "#92400e", padding: 12, borderRadius: 8 }}>{requestsError} <button onClick={() => load({ background: true })} style={{ marginLeft: 8, cursor: "pointer" }}>Reintentar</button></p>}
       {error && <p style={{ background: "#fee2e2", color: "#991b1b", padding: 12, borderRadius: 8 }}>{error}</p>}
 
       <section style={card}>
-        <h2 style={{ marginTop: 0, color: "#1B2A4A", fontSize: 18 }}>Cuenta de cliente</h2>
+        <h2 style={{ marginTop: 0, color: "var(--accent)", fontSize: 18 }}>Cuenta de cliente</h2>
         <p style={{ margin: "4px 0", color: "#374151" }}><b>Razón social:</b> {profile.company}</p>
         <p style={{ margin: "4px 0", color: "#374151" }}><b>Estado:</b> {profile.kyc_status}</p>
         <p style={{ margin: "12px 0 0", fontSize: 13, color: "#6b7280" }}>La razón social no se edita directamente. Use la solicitud con certificado vigente para revisión.</p>
       </section>
 
       <section style={card}>
-        <h2 style={{ marginTop: 0, color: "#1B2A4A", fontSize: 18 }}>Datos de contacto</h2>
+        <h2 style={{ marginTop: 0, color: "var(--accent)", fontSize: 18 }}>Datos de contacto</h2>
         <label style={label}>Correo electrónico<input type="email" value={contact.email} onChange={e=>setContact({...contact,email:e.target.value})} style={input} /></label>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 14 }}>
           <label style={label}>Teléfono<input value={contact.phone} onChange={e=>setContact({...contact,phone:e.target.value})} style={input} /></label>
@@ -117,7 +117,7 @@ export default function ClientPortal({ user, logout }) {
       </section>
 
       <section style={card}>
-        <h2 style={{ marginTop: 0, color: "#1B2A4A", fontSize: 18 }}>Cambiar contraseña</h2>
+        <h2 style={{ marginTop: 0, color: "var(--accent)", fontSize: 18 }}>Cambiar contraseña</h2>
         <label style={label}>Contraseña actual<input type="password" value={password.currentPassword} onChange={e=>setPassword({...password,currentPassword:e.target.value})} style={input} /></label>
         <label style={label}>Nueva contraseña, mínimo 12 caracteres<input type="password" value={password.newPassword} onChange={e=>setPassword({...password,newPassword:e.target.value})} style={input} /></label>
         <label style={label}>Confirmar nueva contraseña<input type="password" value={password.confirm} onChange={e=>setPassword({...password,confirm:e.target.value})} style={input} /></label>
@@ -128,7 +128,7 @@ export default function ClientPortal({ user, logout }) {
       </section>
 
       <section style={card}>
-        <h2 style={{ marginTop: 0, color: "#1B2A4A", fontSize: 18 }}>Solicitud de cambio de razón social</h2>
+        <h2 style={{ marginTop: 0, color: "var(--accent)", fontSize: 18 }}>Solicitud de cambio de razón social</h2>
         <p style={{ fontSize: 13, color: "#6b7280" }}>Adjunte primero el certificado de Cámara de Comercio o certificado comercial vigente. GLV revisará la solicitud antes de cambiar el nombre.</p>
         <label style={label}>Certificado<input type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={e=>setFile(e.target.files?.[0]||null)} style={input} /></label>
         <label style={label}>Nueva razón social<input value={nameChange.requested_name} onChange={e=>setNameChange({...nameChange,requested_name:e.target.value})} style={input} /></label>

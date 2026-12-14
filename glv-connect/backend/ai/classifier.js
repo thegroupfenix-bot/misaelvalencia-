@@ -1,5 +1,5 @@
 // AI-powered media classification using Claude vision (Haiku — fast + cheap)
-// Requires ANTHROPIC_API_KEY in Railway environment variables
+// Requires ANTHROPIC_API_KEY in the server environment
 
 let _client = null;
 

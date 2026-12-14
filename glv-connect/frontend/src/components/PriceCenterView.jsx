@@ -1,5 +1,32 @@
 import { useState, useEffect, useCallback } from "react";
 import { api } from "../api.js";
+import { ConfirmacionEnLinea } from "./ConfirmacionEnLinea.jsx";
+import { PANEL_EN_LINEA, alMontar } from "./panelEnLinea.js";
+
+// ─── GOS-409 · Los colores de superficie se leen del tema ────────────────────
+//
+// El panel conservaba superficies NEUTRAS escritas a mano --valores del tema
+// claro-- asi que en modo oscuro la banda del buscador y la tarjeta de
+// categorias quedaban blancas sobre la pagina oscura. Confirmado con captura.
+//
+// LAS DOS MITADES VAN JUNTAS, que es lo que hace correcto el cambio: al oscurecer
+// una superficie, el texto neutro que vive encima tiene que seguirla. Si no,
+// `#374151` sobre superficie oscura es el mismo defecto al reves --y lo cometi a
+// mitad del Media Center, GOS-408--.
+//
+// LO QUE NO ENTRA AQUI, a proposito:
+//  · los TINTES DE ESTADO --#f0fdf4 verde, #fef3c7 y #fef9c3 ambar, #eff6ff
+//    informativo-- y el texto oscuro que va pegado a cada uno. Significan lo
+//    mismo en los dos temas y se leen; separarlos de su tinte si romperia algo.
+//  · los 17 `#fff` que quedan: son TEXTO sobre degradado, azul marino, rojo o
+//    verde. Ahi el blanco es correcto en los dos temas.
+const TEMA = {
+  surface:    "var(--surface)",
+  surfaceAlt: "var(--surface-alt)",
+  fg:         "var(--fg)",
+  muted:      "var(--muted)",
+  accent:     "var(--accent)",
+};
 
 // ─── Price status helpers ─────────────────────────────────────────────────────
 function getPriceStatus(updatedAt) {
@@ -33,9 +60,9 @@ const fmt = (v, currency = "USD") => v != null
 function DetailRow({ label, value }) {
   if (!value) return null;
   return (
-    <div style={{ background: "#f8fafc", borderRadius: 8, padding: "8px 12px" }}>
-      <p style={{ fontSize: 11, color: "#6b7280", margin: "0 0 2px", fontWeight: 600, textTransform: "uppercase" }}>{label}</p>
-      <p style={{ fontSize: 13, color: "#1B2A4A", margin: 0, fontWeight: 500 }}>{value}</p>
+    <div style={{ background: TEMA.surfaceAlt, borderRadius: 8, padding: "8px 12px" }}>
+      <p style={{ fontSize: 11, color: TEMA.muted, margin: "0 0 2px", fontWeight: 600, textTransform: "uppercase" }}>{label}</p>
+      <p style={{ fontSize: 13, color: "var(--accent)", margin: 0, fontWeight: 500 }}>{value}</p>
     </div>
   );
 }
@@ -43,7 +70,7 @@ function DetailRow({ label, value }) {
 function InfoSection({ title, children }) {
   return (
     <div style={{ marginBottom: 16 }}>
-      <p style={{ fontSize: 12, fontWeight: 700, color: "#374151", margin: "0 0 8px", textTransform: "uppercase", letterSpacing: 0.5 }}>{title}</p>
+      <p style={{ fontSize: 12, fontWeight: 700, color: TEMA.fg, margin: "0 0 8px", textTransform: "uppercase", letterSpacing: 0.5 }}>{title}</p>
       {children}
     </div>
   );
@@ -70,48 +97,48 @@ function PriceHistoryModal({ productId, productName, onClose }) {
   const fieldLabel = (f) => f === "fob_price" ? "FOB" : f === "cif_price" ? "CIF" : f;
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.65)", zIndex: 1400, display: "flex", alignItems: "center", justifyContent: "center", padding: "1rem" }}>
-      <div style={{ background: "#fff", borderRadius: 14, width: "100%", maxWidth: 560, maxHeight: "80vh", display: "flex", flexDirection: "column", overflow: "hidden" }}>
+    <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA}>
+      <div style={{ background: TEMA.surface, borderRadius: 14, width: "100%", maxWidth: 560, maxHeight: "80vh", display: "flex", flexDirection: "column", overflow: "hidden" }}>
         <div style={{ padding: "1.25rem 1.5rem", borderBottom: "1px solid #e5e7eb", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <div>
-            <h3 style={{ fontSize: 16, fontWeight: 700, color: "#1B2A4A", margin: 0 }}>Historial de Precios</h3>
-            <p style={{ fontSize: 12, color: "#6b7280", margin: "2px 0 0" }}>{productName}</p>
+            <h3 style={{ fontSize: 16, fontWeight: 700, color: "var(--accent)", margin: 0 }}>Historial de Precios</h3>
+            <p style={{ fontSize: 12, color: TEMA.muted, margin: "2px 0 0" }}>{productName}</p>
           </div>
-          <button onClick={onClose} style={{ border: "none", background: "none", fontSize: 20, cursor: "pointer", color: "#6b7280" }}>✕</button>
+          <button onClick={onClose} style={{ border: "none", background: "none", fontSize: 20, cursor: "pointer", color: TEMA.muted }}>✕</button>
         </div>
         <div style={{ overflowY: "auto", flex: 1, padding: "1rem 1.5rem" }}>
           {loading ? (
-            <p style={{ color: "#6b7280", fontSize: 13, textAlign: "center", padding: "2rem 0" }}>Cargando historial...</p>
+            <p style={{ color: TEMA.muted, fontSize: 13, textAlign: "center", padding: "2rem 0" }}>Cargando historial...</p>
           ) : history.length === 0 ? (
             <div style={{ textAlign: "center", padding: "2rem 0" }}>
               <i className="ti ti-history" style={{ fontSize: 36, color: "#d1d5db", display: "block", marginBottom: 8 }} />
-              <p style={{ color: "#6b7280", fontSize: 13 }}>Sin cambios de precio registrados</p>
+              <p style={{ color: TEMA.muted, fontSize: 13 }}>Sin cambios de precio registrados</p>
             </div>
           ) : (
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
               <thead>
                 <tr style={{ borderBottom: "2px solid #e5e7eb" }}>
-                  <th style={{ textAlign: "left", padding: "8px 6px", fontSize: 11, color: "#6b7280", fontWeight: 700, textTransform: "uppercase" }}>Fecha</th>
-                  <th style={{ textAlign: "left", padding: "8px 6px", fontSize: 11, color: "#6b7280", fontWeight: 700, textTransform: "uppercase" }}>Campo</th>
-                  <th style={{ textAlign: "right", padding: "8px 6px", fontSize: 11, color: "#6b7280", fontWeight: 700, textTransform: "uppercase" }}>Anterior</th>
-                  <th style={{ textAlign: "right", padding: "8px 6px", fontSize: 11, color: "#6b7280", fontWeight: 700, textTransform: "uppercase" }}>Nuevo</th>
-                  <th style={{ textAlign: "left", padding: "8px 6px", fontSize: 11, color: "#6b7280", fontWeight: 700, textTransform: "uppercase" }}>Usuario</th>
+                  <th style={{ textAlign: "left", padding: "8px 6px", fontSize: 11, color: TEMA.muted, fontWeight: 700, textTransform: "uppercase" }}>Fecha</th>
+                  <th style={{ textAlign: "left", padding: "8px 6px", fontSize: 11, color: TEMA.muted, fontWeight: 700, textTransform: "uppercase" }}>Campo</th>
+                  <th style={{ textAlign: "right", padding: "8px 6px", fontSize: 11, color: TEMA.muted, fontWeight: 700, textTransform: "uppercase" }}>Anterior</th>
+                  <th style={{ textAlign: "right", padding: "8px 6px", fontSize: 11, color: TEMA.muted, fontWeight: 700, textTransform: "uppercase" }}>Nuevo</th>
+                  <th style={{ textAlign: "left", padding: "8px 6px", fontSize: 11, color: TEMA.muted, fontWeight: 700, textTransform: "uppercase" }}>Usuario</th>
                 </tr>
               </thead>
               <tbody>
                 {history.map(h => (
                   <tr key={h.id} style={{ borderBottom: "1px solid #f3f4f6" }}>
-                    <td style={{ padding: "8px 6px", color: "#6b7280", whiteSpace: "nowrap" }}>
+                    <td style={{ padding: "8px 6px", color: TEMA.muted, whiteSpace: "nowrap" }}>
                       {new Date(h.ts).toLocaleDateString("es-CO")} {new Date(h.ts).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}
                     </td>
-                    <td style={{ padding: "8px 6px", fontWeight: 600, color: "#1B2A4A" }}>{fieldLabel(h.field)}</td>
+                    <td style={{ padding: "8px 6px", fontWeight: 600, color: "var(--accent)" }}>{fieldLabel(h.field)}</td>
                     <td style={{ padding: "8px 6px", textAlign: "right", color: "#ef4444", textDecoration: "line-through" }}>
                       {h.old_value != null ? fmt(h.old_value) : "—"}
                     </td>
                     <td style={{ padding: "8px 6px", textAlign: "right", color: "#16a34a", fontWeight: 600 }}>
                       {h.new_value != null ? fmt(h.new_value) : "—"}
                     </td>
-                    <td style={{ padding: "8px 6px", color: "#6b7280" }}>{h.changed_by}</td>
+                    <td style={{ padding: "8px 6px", color: TEMA.muted }}>{h.changed_by}</td>
                   </tr>
                 ))}
               </tbody>
@@ -124,13 +151,14 @@ function PriceHistoryModal({ productId, productName, onClose }) {
 }
 
 // ─── Product Detail Modal ─────────────────────────────────────────────────────
-function ProductModal({ product: p, onClose, isModal, isAdmin, onEdit, onArchive, onDuplicate, onHistoryOpen }) {
+function ProductModal({ product: p, onClose, isAdmin, onEdit, onArchive, onDuplicate, onHistoryOpen }) {
   if (!p) return null;
   const status = getPriceStatus(p.price_updated_at);
 
+  // Detalle EN LA PÁGINA: sin capa fija ni fondo oscuro.
   return (
-    <div style={{ position: isModal ? "fixed" : "relative", inset: isModal ? 0 : "auto", background: isModal ? "rgba(0,0,0,0.6)" : "transparent", zIndex: isModal ? 1200 : 1, display: "flex", alignItems: isModal ? "center" : "stretch", justifyContent: isModal ? "center" : "stretch", padding: isModal ? "1rem" : 0 }}>
-      <div style={{ background: "#fff", borderRadius: 16, width: "100%", maxWidth: 700, maxHeight: "92vh", overflowY: "auto", boxShadow: "0 20px 60px rgba(0,0,0,0.3)" }}>
+    <div data-detalle-producto style={{ position: "relative", width: "100%" }}>
+      <div style={{ background: TEMA.surface, borderRadius: 16, width: "100%", maxWidth: 700 }}>
         {/* Header */}
         <div style={{ background: "linear-gradient(135deg,#1B2A4A,#2d4070)", padding: "1.5rem", borderRadius: "16px 16px 0 0", color: "#fff" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
@@ -139,9 +167,7 @@ function ProductModal({ product: p, onClose, isModal, isAdmin, onEdit, onArchive
               <h2 style={{ fontSize: 20, fontWeight: 700, margin: "0 0 8px" }}>{p.name_es}</h2>
               {p.commercial_name && <p style={{ fontSize: 13, opacity: 0.85, margin: 0 }}>{p.commercial_name}</p>}
             </div>
-            {isModal && (
-              <button onClick={onClose} style={{ background: "rgba(255,255,255,0.15)", border: "none", color: "#fff", fontSize: 20, cursor: "pointer", borderRadius: 8, padding: "4px 10px" }}>✕</button>
-            )}
+            <button type="button" data-cerrar-detalle onClick={onClose} aria-label="Cerrar ficha del producto" style={{ background: "rgba(255,255,255,0.15)", border: "none", color: "#fff", fontSize: 20, cursor: "pointer", borderRadius: 8, padding: "4px 10px" }}>✕</button>
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
             <PriceStatusBadge status={status} />
@@ -161,7 +187,7 @@ function ProductModal({ product: p, onClose, isModal, isAdmin, onEdit, onArchive
               <button onClick={() => onHistoryOpen(p)} style={{ padding: "6px 14px", borderRadius: 7, border: "1px solid rgba(255,255,255,0.4)", background: "rgba(255,255,255,0.15)", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
                 <i className="ti ti-history" style={{ marginRight: 5 }} />Historial
               </button>
-              <button onClick={() => { if (confirm(`¿Archivar "${p.name_es}"?`)) { onArchive(p); onClose(); } }} style={{ padding: "6px 14px", borderRadius: 7, border: "1px solid rgba(239,68,68,0.5)", background: "rgba(239,68,68,0.2)", color: "#fca5a5", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
+              <button onClick={() => onArchive(p)} style={{ padding: "6px 14px", borderRadius: 7, border: "1px solid rgba(239,68,68,0.5)", background: "rgba(239,68,68,0.2)", color: "#fca5a5", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
                 <i className="ti ti-archive" style={{ marginRight: 5 }} />Archivar
               </button>
             </div>
@@ -180,13 +206,13 @@ function ProductModal({ product: p, onClose, isModal, isAdmin, onEdit, onArchive
             {p.fob_price != null && (
               <div style={{ background: "#f0fdf4", borderRadius: 10, padding: "14px 16px", border: "1px solid #bbf7d0" }}>
                 <p style={{ fontSize: 11, color: "#166534", margin: "0 0 4px", fontWeight: 600, textTransform: "uppercase" }}>Precio FOB Referencia</p>
-                <p style={{ fontSize: 22, fontWeight: 700, color: "#15803d", margin: 0 }}>{fmt(p.fob_price)}<span style={{ fontSize: 13, color: "#6b7280", fontWeight: 400 }}>/kg</span></p>
+                <p style={{ fontSize: 22, fontWeight: 700, color: "#15803d", margin: 0 }}>{fmt(p.fob_price)}<span style={{ fontSize: 13, color: TEMA.muted, fontWeight: 400 }}>/kg</span></p>
               </div>
             )}
             {p.cif_price != null && (
               <div style={{ background: "#eff6ff", borderRadius: 10, padding: "14px 16px", border: "1px solid #bfdbfe" }}>
                 <p style={{ fontSize: 11, color: "#1e40af", margin: "0 0 4px", fontWeight: 600, textTransform: "uppercase" }}>Precio CIF Referencia</p>
-                <p style={{ fontSize: 22, fontWeight: 700, color: "#2563eb", margin: 0 }}>{fmt(p.cif_price)}<span style={{ fontSize: 13, color: "#6b7280", fontWeight: 400 }}>/kg</span></p>
+                <p style={{ fontSize: 22, fontWeight: 700, color: TEMA.accent, margin: 0 }}>{fmt(p.cif_price)}<span style={{ fontSize: 13, color: TEMA.muted, fontWeight: 400 }}>/kg</span></p>
               </div>
             )}
           </div>
@@ -240,16 +266,16 @@ function ProductModal({ product: p, onClose, isModal, isAdmin, onEdit, onArchive
           )}
           {p.export_notes && (
             <InfoSection title="Notas de Exportación">
-              <p style={{ fontSize: 13, color: "#374151", margin: 0, lineHeight: 1.6 }}>{p.export_notes}</p>
+              <p style={{ fontSize: 13, color: TEMA.fg, margin: 0, lineHeight: 1.6 }}>{p.export_notes}</p>
             </InfoSection>
           )}
           {p.specs && Object.keys(p.specs).length > 0 && (
             <InfoSection title="Especificaciones Técnicas">
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                 {Object.entries(p.specs).map(([k, v]) => (
-                  <div key={k} style={{ background: "#f8f9fa", borderRadius: 6, padding: "6px 10px" }}>
-                    <p style={{ fontSize: 10, color: "#6b7280", margin: "0 0 2px", textTransform: "uppercase", fontWeight: 600 }}>{k.replace(/_/g, " ")}</p>
-                    <p style={{ fontSize: 12, color: "#1B2A4A", margin: 0, fontWeight: 500 }}>{String(v)}</p>
+                  <div key={k} style={{ background: TEMA.surfaceAlt, borderRadius: 6, padding: "6px 10px" }}>
+                    <p style={{ fontSize: 10, color: TEMA.muted, margin: "0 0 2px", textTransform: "uppercase", fontWeight: 600 }}>{k.replace(/_/g, " ")}</p>
+                    <p style={{ fontSize: 12, color: "var(--accent)", margin: 0, fontWeight: 500 }}>{String(v)}</p>
                   </div>
                 ))}
               </div>
@@ -273,7 +299,7 @@ function ProductCard({ product: p, onClick, isAdmin, onEdit, onArchive, onRestor
   const stopProp = (fn) => (e) => { e.stopPropagation(); fn(p); };
 
   return (
-    <div style={{ background: isArchived ? "#fafafa" : "#fff", border: `1px solid ${selected ? "#1B2A4A" : "#e5e7eb"}`, borderRadius: 12, padding: "1rem", cursor: "pointer", transition: "box-shadow 0.15s, border-color 0.15s", boxSizing: "border-box", position: "relative", opacity: isArchived ? 0.8 : 1 }}
+    <div style={{ background: isArchived ? TEMA.surfaceAlt : TEMA.surface, border: `1px solid ${selected ? "#1B2A4A" : "#e5e7eb"}`, borderRadius: 12, padding: "1rem", cursor: "pointer", transition: "box-shadow 0.15s, border-color 0.15s", boxSizing: "border-box", position: "relative", opacity: isArchived ? 0.8 : 1 }}
       onClick={() => onClick(p)}
       onMouseEnter={e => { if (!selected) { e.currentTarget.style.boxShadow = "0 4px 20px rgba(27,42,74,0.15)"; e.currentTarget.style.borderColor = "#1B2A4A"; } }}
       onMouseLeave={e => { if (!selected) { e.currentTarget.style.boxShadow = "none"; e.currentTarget.style.borderColor = "#e5e7eb"; } }}>
@@ -281,7 +307,7 @@ function ProductCard({ product: p, onClick, isAdmin, onEdit, onArchive, onRestor
       {/* Bulk select checkbox (admin) */}
       {isAdmin && (
         <div onClick={e => { e.stopPropagation(); onSelect(p.id); }} style={{ position: "absolute", top: 10, left: 10 }}>
-          <div style={{ width: 16, height: 16, borderRadius: 4, border: `2px solid ${selected ? "#1B2A4A" : "#d1d5db"}`, background: selected ? "#1B2A4A" : "#fff", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
+          <div style={{ width: 16, height: 16, borderRadius: 4, border: `2px solid ${selected ? "#1B2A4A" : "#d1d5db"}`, background: selected ? "#1B2A4A" : TEMA.surface, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
             {selected && <i className="ti ti-check" style={{ fontSize: 10, color: "#fff" }} />}
           </div>
         </div>
@@ -289,11 +315,11 @@ function ProductCard({ product: p, onClick, isAdmin, onEdit, onArchive, onRestor
 
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 10, paddingLeft: isAdmin ? 22 : 0 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <h3 style={{ fontSize: 14, fontWeight: 700, color: "#1B2A4A", margin: "0 0 3px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name_es}</h3>
-          {p.commercial_name && <p style={{ fontSize: 11, color: "#6b7280", margin: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.commercial_name}</p>}
+          <h3 style={{ fontSize: 14, fontWeight: 700, color: "var(--accent)", margin: "0 0 3px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name_es}</h3>
+          {p.commercial_name && <p style={{ fontSize: 11, color: TEMA.muted, margin: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.commercial_name}</p>}
         </div>
         {!isArchived && <PriceStatusBadge status={status} />}
-        {isArchived && <span style={{ background: "#f3f4f6", color: "#6b7280", padding: "2px 8px", borderRadius: 20, fontSize: 10, fontWeight: 600 }}>ARCHIVADO</span>}
+        {isArchived && <span style={{ background: TEMA.surfaceAlt, color: TEMA.muted, padding: "2px 8px", borderRadius: 20, fontSize: 10, fontWeight: 600 }}>ARCHIVADO</span>}
       </div>
 
       {!isArchived && (
@@ -301,13 +327,13 @@ function ProductCard({ product: p, onClick, isAdmin, onEdit, onArchive, onRestor
           {p.fob_price != null && (
             <div style={{ flex: 1, background: "#f0fdf4", borderRadius: 8, padding: "8px 10px" }}>
               <p style={{ fontSize: 10, color: "#166534", margin: "0 0 2px", fontWeight: 700 }}>FOB REF.</p>
-              <p style={{ fontSize: 15, fontWeight: 700, color: "#15803d", margin: 0 }}>{fmt(p.fob_price)}<span style={{ fontSize: 10, fontWeight: 400, color: "#6b7280" }}>/kg</span></p>
+              <p style={{ fontSize: 15, fontWeight: 700, color: "#15803d", margin: 0 }}>{fmt(p.fob_price)}<span style={{ fontSize: 10, fontWeight: 400, color: TEMA.muted }}>/kg</span></p>
             </div>
           )}
           {p.cif_price != null && (
             <div style={{ flex: 1, background: "#eff6ff", borderRadius: 8, padding: "8px 10px" }}>
               <p style={{ fontSize: 10, color: "#1e40af", margin: "0 0 2px", fontWeight: 700 }}>CIF REF.</p>
-              <p style={{ fontSize: 15, fontWeight: 700, color: "#2563eb", margin: 0 }}>{fmt(p.cif_price)}<span style={{ fontSize: 10, fontWeight: 400, color: "#6b7280" }}>/kg</span></p>
+              <p style={{ fontSize: 15, fontWeight: 700, color: TEMA.accent, margin: 0 }}>{fmt(p.cif_price)}<span style={{ fontSize: 10, fontWeight: 400, color: TEMA.muted }}>/kg</span></p>
             </div>
           )}
         </div>
@@ -320,15 +346,15 @@ function ProductCard({ product: p, onClick, isAdmin, onEdit, onArchive, onRestor
             {p.incoterms?.slice(0, 3).map(i => <Tag key={i} text={i} color="#2563eb" />)}
           </div>
           <div style={{ display: "flex", gap: 8 }}>
-            {p.moq && <span style={{ fontSize: 11, color: "#6b7280" }}>MOQ: {p.moq}</span>}
-            {p.hs_code && <span style={{ fontSize: 11, color: "#6b7280" }}>HS: {p.hs_code}</span>}
+            {p.moq && <span style={{ fontSize: 11, color: TEMA.muted }}>MOQ: {p.moq}</span>}
+            {p.hs_code && <span style={{ fontSize: 11, color: TEMA.muted }}>HS: {p.hs_code}</span>}
           </div>
           {p.certifications?.length > 0 && (
             <div style={{ marginTop: 8, display: "flex", gap: 4, flexWrap: "wrap" }}>
               {p.certifications.slice(0, 3).map(c => (
                 <span key={c} style={{ fontSize: 10, background: "#f0fdf4", color: "#166534", padding: "1px 6px", borderRadius: 4, border: "1px solid #bbf7d0" }}>{c}</span>
               ))}
-              {p.certifications.length > 3 && <span style={{ fontSize: 10, color: "#6b7280" }}>+{p.certifications.length - 3}</span>}
+              {p.certifications.length > 3 && <span style={{ fontSize: 10, color: TEMA.muted }}>+{p.certifications.length - 3}</span>}
             </div>
           )}
         </>
@@ -339,16 +365,16 @@ function ProductCard({ product: p, onClick, isAdmin, onEdit, onArchive, onRestor
         <div style={{ display: "flex", gap: 4, marginTop: 10, paddingTop: 8, borderTop: "1px solid #f3f4f6" }} onClick={e => e.stopPropagation()}>
           {!isArchived ? (
             <>
-              <button onClick={stopProp(onEdit)} style={{ flex: 1, padding: "5px", border: "1px solid #e5e7eb", borderRadius: 6, background: "#fff", cursor: "pointer", fontSize: 11, color: "#374151", fontWeight: 600 }}>
+              <button onClick={stopProp(onEdit)} style={{ flex: 1, padding: "5px", border: "1px solid #e5e7eb", borderRadius: 6, background: TEMA.surface, cursor: "pointer", fontSize: 11, color: TEMA.fg, fontWeight: 600 }}>
                 <i className="ti ti-edit" style={{ marginRight: 3 }} />Editar
               </button>
-              <button onClick={stopProp(onDuplicate)} style={{ flex: 1, padding: "5px", border: "1px solid #e5e7eb", borderRadius: 6, background: "#fff", cursor: "pointer", fontSize: 11, color: "#374151", fontWeight: 600 }}>
+              <button onClick={stopProp(onDuplicate)} style={{ flex: 1, padding: "5px", border: "1px solid #e5e7eb", borderRadius: 6, background: TEMA.surface, cursor: "pointer", fontSize: 11, color: TEMA.fg, fontWeight: 600 }}>
                 <i className="ti ti-copy" style={{ marginRight: 3 }} />Duplicar
               </button>
-              <button onClick={stopProp(onHistoryOpen)} style={{ padding: "5px 8px", border: "1px solid #e5e7eb", borderRadius: 6, background: "#fff", cursor: "pointer", fontSize: 11, color: "#6b7280" }} title="Historial de precios">
+              <button onClick={stopProp(onHistoryOpen)} style={{ padding: "5px 8px", border: "1px solid #e5e7eb", borderRadius: 6, background: TEMA.surface, cursor: "pointer", fontSize: 11, color: TEMA.muted }} title="Historial de precios">
                 <i className="ti ti-history" />
               </button>
-              <button onClick={(e) => { e.stopPropagation(); if (confirm(`¿Archivar "${p.name_es}"?`)) onArchive(p); }} style={{ padding: "5px 8px", border: "1px solid #fee2e2", borderRadius: 6, background: "#fff", cursor: "pointer", fontSize: 11, color: "#ef4444" }} title="Archivar">
+              <button onClick={(e) => { e.stopPropagation(); onArchive(p); }} style={{ padding: "5px 8px", border: "1px solid #fee2e2", borderRadius: 6, background: TEMA.surface, cursor: "pointer", fontSize: 11, color: "#ef4444" }} title="Archivar">
                 <i className="ti ti-archive" />
               </button>
             </>
@@ -369,11 +395,11 @@ function CategorySidebar({ categories, selected, onSelect, counts }) {
   const childCats  = (parentSlug) => categories.filter(c => c.parent_slug === parentSlug);
 
   return (
-    <div style={{ width: 220, minWidth: 220, background: "#f8fafc", border: "1px solid #e5e7eb", borderRadius: 12, padding: "1rem", overflowY: "auto" }}>
-      <p style={{ fontSize: 11, fontWeight: 700, color: "#6b7280", margin: "0 0 12px", textTransform: "uppercase", letterSpacing: 1 }}>Categorías</p>
+    <div style={{ width: 220, minWidth: 220, background: TEMA.surfaceAlt, border: "1px solid #e5e7eb", borderRadius: 12, padding: "1rem", overflowY: "auto" }}>
+      <p style={{ fontSize: 11, fontWeight: 700, color: TEMA.muted, margin: "0 0 12px", textTransform: "uppercase", letterSpacing: 1 }}>Categorías</p>
 
       <button onClick={() => onSelect(null)}
-        style={{ width: "100%", textAlign: "left", padding: "8px 10px", borderRadius: 8, border: "none", cursor: "pointer", marginBottom: 4, background: !selected ? "#1B2A4A" : "none", color: !selected ? "#fff" : "#374151", fontSize: 13, fontWeight: !selected ? 700 : 400 }}>
+        style={{ width: "100%", textAlign: "left", padding: "8px 10px", borderRadius: 8, border: "none", cursor: "pointer", marginBottom: 4, background: !selected ? "#1B2A4A" : "none", color: !selected ? "#fff" : TEMA.fg, fontSize: 13, fontWeight: !selected ? 700 : 400 }}>
         Todos los productos {counts.total ? `(${counts.total})` : ""}
       </button>
 
@@ -383,19 +409,19 @@ function CategorySidebar({ categories, selected, onSelect, counts }) {
         return (
           <div key={cat.slug}>
             <button onClick={() => onSelect(cat.slug)}
-              style={{ width: "100%", textAlign: "left", padding: "8px 10px", borderRadius: 8, border: "none", cursor: "pointer", marginBottom: 2, background: isSelected ? cat.color + "20" : "none", color: isSelected ? cat.color : "#374151", fontSize: 13, fontWeight: isSelected ? 700 : 400, display: "flex", alignItems: "center", gap: 6 }}>
+              style={{ width: "100%", textAlign: "left", padding: "8px 10px", borderRadius: 8, border: "none", cursor: "pointer", marginBottom: 2, background: isSelected ? cat.color + "20" : "none", color: isSelected ? cat.color : TEMA.fg, fontSize: 13, fontWeight: isSelected ? 700 : 400, display: "flex", alignItems: "center", gap: 6 }}>
               <i className={`ti ${cat.icon || "ti-package"}`} style={{ fontSize: 14, color: cat.color }} />
               <span style={{ flex: 1 }}>{cat.name_es}</span>
-              {counts[cat.slug] > 0 && <span style={{ fontSize: 11, background: "#f3f4f6", color: "#6b7280", borderRadius: 10, padding: "1px 6px" }}>{counts[cat.slug]}</span>}
+              {counts[cat.slug] > 0 && <span style={{ fontSize: 11, background: TEMA.surfaceAlt, color: TEMA.muted, borderRadius: 10, padding: "1px 6px" }}>{counts[cat.slug]}</span>}
             </button>
             {children.map(child => {
               const isChildSelected = selected === child.slug;
               return (
                 <button key={child.slug} onClick={() => onSelect(child.slug)}
-                  style={{ width: "100%", textAlign: "left", padding: "6px 10px 6px 28px", borderRadius: 8, border: "none", cursor: "pointer", marginBottom: 2, background: isChildSelected ? child.color + "15" : "none", color: isChildSelected ? child.color : "#6b7280", fontSize: 12, fontWeight: isChildSelected ? 600 : 400 }}>
+                  style={{ width: "100%", textAlign: "left", padding: "6px 10px 6px 28px", borderRadius: 8, border: "none", cursor: "pointer", marginBottom: 2, background: isChildSelected ? child.color + "15" : "none", color: isChildSelected ? child.color : TEMA.muted, fontSize: 12, fontWeight: isChildSelected ? 600 : 400 }}>
                   <i className={`ti ${child.icon || "ti-corner-down-right"}`} style={{ fontSize: 12, marginRight: 5 }} />
                   {child.name_es}
-                  {counts[child.slug] > 0 && <span style={{ marginLeft: 6, fontSize: 10, background: "#f3f4f6", borderRadius: 8, padding: "1px 5px" }}>{counts[child.slug]}</span>}
+                  {counts[child.slug] > 0 && <span style={{ marginLeft: 6, fontSize: 10, background: TEMA.surfaceAlt, borderRadius: 8, padding: "1px 5px" }}>{counts[child.slug]}</span>}
                 </button>
               );
             })}
@@ -458,14 +484,14 @@ function AdminProductModal({ categories, product, onSave, onClose }) {
   };
 
   const inp = { width: "100%", padding: "8px 10px", border: "1px solid #d1d5db", borderRadius: 7, fontSize: 13, boxSizing: "border-box" };
-  const lbl = { fontSize: 12, fontWeight: 600, color: "#374151", display: "block", marginBottom: 4 };
+  const lbl = { fontSize: 12, fontWeight: 600, color: TEMA.fg, display: "block", marginBottom: 4 };
   const isEdit = !!product;
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 1300, display: "flex", alignItems: "center", justifyContent: "center", padding: "1rem" }}>
-      <div style={{ background: "#fff", borderRadius: 14, width: "100%", maxWidth: 680, maxHeight: "90vh", overflowY: "auto", padding: "1.5rem" }}>
+    <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA}>
+      <div style={{ background: TEMA.surface, borderRadius: 14, width: "100%", maxWidth: 680, maxHeight: "90vh", overflowY: "auto", padding: "1.5rem" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
-          <h3 style={{ fontSize: 17, fontWeight: 700, color: "#1B2A4A", margin: 0 }}>{isEdit ? "Editar Producto" : "Nuevo Producto"}</h3>
+          <h3 style={{ fontSize: 17, fontWeight: 700, color: "var(--accent)", margin: 0 }}>{isEdit ? "Editar Producto" : "Nuevo Producto"}</h3>
           <button onClick={onClose} style={{ border: "none", background: "none", fontSize: 20, cursor: "pointer" }}>✕</button>
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
@@ -528,7 +554,7 @@ function AdminProductModal({ categories, product, onSave, onClose }) {
         </div>
         <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 20 }}>
           <button onClick={onClose} style={{ padding: "9px 20px", border: "1px solid #d1d5db", borderRadius: 8, background: "none", cursor: "pointer", fontSize: 13 }}>Cancelar</button>
-          <button onClick={handleSave} disabled={saving} style={{ padding: "9px 24px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, cursor: "pointer", fontSize: 13, fontWeight: 600 }}>
+          <button onClick={handleSave} disabled={saving} style={{ padding: "9px 24px", background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 8, cursor: "pointer", fontSize: 13, fontWeight: 600 }}>
             {saving ? "Guardando..." : "Guardar"}
           </button>
         </div>
@@ -550,6 +576,7 @@ export function PriceCenterView({ user, isModal = false, onClose, onSelectRefere
   const [selectedIds, setSelectedIds]     = useState(new Set());
   const [historyProduct, setHistoryProduct] = useState(null);
   const [bulkLoading, setBulkLoading]       = useState(false);
+  const [pendiente, setPendiente]           = useState(null); // confirmación en línea
 
   const isAdmin = ["SUPER_ADMIN", "CORPORATE_ADMIN"].includes(user?.role);
 
@@ -615,21 +642,30 @@ export function PriceCenterView({ user, isModal = false, onClose, onSelectRefere
   const handleBulk = async (action) => {
     if (!selectedIds.size) return;
     const label = action === "archive" ? "archivar" : action === "restore" ? "restaurar" : "eliminar definitivamente";
-    if (!confirm(`¿${label.charAt(0).toUpperCase() + label.slice(1)} ${selectedIds.size} producto(s)?`)) return;
-    setBulkLoading(true);
-    try {
-      await api.adminBulkPcProducts({ ids: [...selectedIds], action });
-      loadProducts(selected, search, showArchived);
-    } finally { setBulkLoading(false); }
+    const ids = [...selectedIds];
+    setPendiente({
+      titulo: `¿${label.charAt(0).toUpperCase() + label.slice(1)} ${ids.length} producto(s)?`,
+      peligro: action !== "restore", textoConfirmar: label.charAt(0).toUpperCase() + label.slice(1),
+      alConfirmar: async () => {
+        setPendiente(null);
+        setBulkLoading(true);
+        try {
+          await api.adminBulkPcProducts({ ids, action });
+          loadProducts(selected, search, showArchived);
+        } finally { setBulkLoading(false); }
+      },
+    });
   };
 
-  const containerStyle = isModal ? {
-    position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 1100,
-    display: "flex", alignItems: "center", justifyContent: "center", padding: "1rem",
-  } : {};
+  const pedirArchivar = (p) => setPendiente({
+    titulo: `¿Archivar "${p.name_es}"?`, peligro: true, textoConfirmar: "Archivar",
+    alConfirmar: () => { setPendiente(null); handleArchive(p); setDetailProduct(null); },
+  });
+
+  const containerStyle = isModal ? { ...PANEL_EN_LINEA } : {};
   const innerStyle = isModal ? {
-    background: "#fff", borderRadius: 16, width: "100%", maxWidth: 1100,
-    height: "92vh", display: "flex", flexDirection: "column", overflow: "hidden",
+    background: TEMA.surface, borderRadius: 16, width: "100%", maxWidth: 1100,
+    minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden",
   } : {};
 
   const content = (
@@ -683,7 +719,7 @@ export function PriceCenterView({ user, isModal = false, onClose, onSelectRefere
           )}
           {showArchived && (
             <>
-              <button onClick={() => handleBulk("restore")} disabled={bulkLoading} style={{ padding: "5px 12px", border: "none", borderRadius: 6, background: "#059669", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
+              <button onClick={() => handleBulk("restore")} disabled={bulkLoading} style={{ padding: "5px 12px", border: "none", borderRadius: 6, background: "#047857", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
                 <i className="ti ti-restore" style={{ marginRight: 4 }} />Restaurar seleccionados
               </button>
               <button onClick={() => handleBulk("delete")} disabled={bulkLoading} style={{ padding: "5px 12px", border: "none", borderRadius: 6, background: "#7f1d1d", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
@@ -695,12 +731,12 @@ export function PriceCenterView({ user, isModal = false, onClose, onSelectRefere
       )}
 
       {/* Search bar */}
-      <div style={{ padding: "12px 16px", background: "#f8fafc", borderBottom: "1px solid #e5e7eb", flexShrink: 0 }}>
+      <div style={{ padding: "12px 16px", background: TEMA.surfaceAlt, borderBottom: "1px solid #e5e7eb", flexShrink: 0 }}>
         <div style={{ position: "relative", maxWidth: 500 }}>
           <i className="ti ti-search" style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "#9ca3af", fontSize: 16 }} />
           <input value={search} onChange={e => setSearch(e.target.value)}
             placeholder="Buscar producto, categoría, certificación..."
-            style={{ width: "100%", padding: "9px 12px 9px 36px", border: "1px solid #d1d5db", borderRadius: 8, fontSize: 13, boxSizing: "border-box", background: "#fff" }} />
+            style={{ width: "100%", padding: "9px 12px 9px 36px", border: "1px solid #d1d5db", borderRadius: 8, fontSize: 13, boxSizing: "border-box", background: TEMA.surface }} />
         </div>
       </div>
 
@@ -721,12 +757,12 @@ export function PriceCenterView({ user, isModal = false, onClose, onSelectRefere
           )}
           {loading ? (
             <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: 200 }}>
-              <p style={{ color: "#6b7280", fontSize: 14 }}>Cargando productos...</p>
+              <p style={{ color: TEMA.muted, fontSize: 14 }}>Cargando productos...</p>
             </div>
           ) : products.length === 0 ? (
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: 200 }}>
               <i className="ti ti-database-off" style={{ fontSize: 40, color: "#d1d5db", marginBottom: 12 }} />
-              <p style={{ color: "#6b7280", fontSize: 14 }}>{showArchived ? "No hay productos archivados" : "No se encontraron productos"}</p>
+              <p style={{ color: TEMA.muted, fontSize: 14 }}>{showArchived ? "No hay productos archivados" : "No se encontraron productos"}</p>
             </div>
           ) : (
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: 14 }}>
@@ -738,7 +774,7 @@ export function PriceCenterView({ user, isModal = false, onClose, onSelectRefere
                   selected={selectedIds.has(p.id)}
                   onSelect={toggleSelect}
                   onEdit={(prod) => setAdminModal(prod)}
-                  onArchive={handleArchive}
+                  onArchive={pedirArchivar}
                   onRestore={handleRestore}
                   onDuplicate={handleDuplicate}
                   onHistoryOpen={setHistoryProduct}
@@ -753,30 +789,33 @@ export function PriceCenterView({ user, isModal = false, onClose, onSelectRefere
 
   return (
     <>
+      {pendiente && (
+        <ConfirmacionEnLinea key={pendiente.titulo} titulo={pendiente.titulo} peligro={pendiente.peligro} textoConfirmar={pendiente.textoConfirmar}
+          onConfirmar={pendiente.alConfirmar} onCancelar={() => setPendiente(null)} />
+      )}
       {isModal ? <div style={containerStyle}>{content}</div> : content}
 
       {/* Product detail modal */}
       {detailProduct && (
-        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.65)", zIndex: 1200, display: "flex", alignItems: "center", justifyContent: "center", padding: "1rem" }}>
-          <div style={{ background: "#fff", borderRadius: 16, width: "100%", maxWidth: 700, maxHeight: "92vh", overflowY: "auto", boxShadow: "0 20px 60px rgba(0,0,0,0.3)" }}>
+        <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA}>
+          <div style={{ background: TEMA.surface, borderRadius: 16, width: "100%", maxWidth: 700, border: "1px solid #e5e7eb" }}>
             <ProductModal
               product={detailProduct}
               onClose={() => setDetailProduct(null)}
-              isModal
               isAdmin={isAdmin}
               onEdit={(p) => { setDetailProduct(null); setAdminModal(p); }}
-              onArchive={(p) => { handleArchive(p); setDetailProduct(null); }}
+              onArchive={pedirArchivar}
               onDuplicate={(p) => { handleDuplicate(p); setDetailProduct(null); }}
               onHistoryOpen={(p) => { setDetailProduct(null); setHistoryProduct(p); }}
             />
             {onSelectReference && (
               <div style={{ padding: "0 1.5rem 1.5rem" }}>
                 <button onClick={() => { onSelectReference(detailProduct); setDetailProduct(null); }}
-                  style={{ width: "100%", padding: "11px", background: "#059669", color: "#fff", border: "none", borderRadius: 8, fontSize: 14, fontWeight: 600, cursor: "pointer" }}>
+                  style={{ width: "100%", padding: "11px", background: "#047857", color: "#fff", border: "none", borderRadius: 8, fontSize: 14, fontWeight: 600, cursor: "pointer" }}>
                   <i className="ti ti-copy" style={{ marginRight: 8 }} />
                   Copiar precios de referencia al portapapeles
                 </button>
-                <p style={{ fontSize: 11, color: "#6b7280", textAlign: "center", margin: "6px 0 0" }}>Los precios NO se auto-rellenan en la SCO. Ingrese los valores manualmente.</p>
+                <p style={{ fontSize: 11, color: TEMA.muted, textAlign: "center", margin: "6px 0 0" }}>Los precios NO se auto-rellenan en la SCO. Ingrese los valores manualmente.</p>
               </div>
             )}
           </div>

@@ -1,4 +1,23 @@
+// GOS-168 · Los consecutivos llevan el PREFIJO DE LA EMPRESA.
+//
+// Estas afirmaciones esperaban `FIX-2026-0001`, que es el formato que sale
+// cuando el usuario NO tiene empresa: el arnés lo sembraba sin
+// `organization_id`, así que `consecutivo` no tenía empresa que poner y la
+// prueba fijó ese formato como si fuera el del sistema.
+//
+// Con el usuario bien configurado el código real lleva la empresa, porque la
+// serie es POR EMPRESA desde GOS-126: dos empresas del grupo no comparten
+// numeración. La expresión ahora EXIGE ese segmento, así que si volviera a
+// salir sin él —numerando sin saber de quién es el documento— se pone roja.
 "use strict";
+// GOS-73 · La base en memoria, antes del primer `require`.
+//
+// Sin esto el archivo escribía en la base de desarrollo del disco, compartida
+// y persistente. Las evidencias que sembraba se quedaban ahí: cuando lo
+// encontré había 216 filas `EVD-%` acumuladas, y eran las que ponían en rojo a
+// `anio-de-la-serie` por un UNIQUE, una prueba que nadie había tocado.
+process.env.DB_PATH = ":memory:";
+
 const { test, before, after, describe } = require("node:test");
 const assert   = require("node:assert/strict");
 const request  = require("supertest");
@@ -45,7 +64,7 @@ before(async () => {
   const hash = bcrypt.hashSync("Test1234!", 10);
   for (const [key, u] of Object.entries(USERS)) {
     db.prepare(
-      "INSERT OR IGNORE INTO users (username,password,role,name,email,active,first_login,profile_completed,password_changed) VALUES (?,?,?,?,?,1,0,1,1)"
+      "INSERT OR IGNORE INTO users (username,password,role,name,email,active,first_login,profile_completed,password_changed, organization_id) VALUES (?,?,?,?,?,1,0,1,1, (SELECT id FROM organizations WHERE code='GLV'))"
     ).run(u.username, hash, u.role, u.name, u.email);
   }
   // Link clients
@@ -105,7 +124,7 @@ describe("Visual Evidence — Evidence CRUD", () => {
       .set("Cookie", cookies.ve_admin)
       .send({ description: "Prueba interna", visibility: "INTERNAL", source: "MANUAL", zone_id: zoneId });
     assert.equal(res.status, 201);
-    assert.match(res.body.evidence?.evidence_number, /^EVD-\d{4}-\d{4}$/);
+    assert.match(res.body.evidence?.evidence_number, /^EVD-[A-Z]+-\d{4}-\d{4}$/);
     evidenceId = res.body.evidence.id;
   });
 
@@ -177,7 +196,7 @@ describe("Visual Evidence — Count Events", () => {
       .set("Cookie", cookies.ve_logi)
       .send({ expected_count: 100, actual_count: 100, count_type: "MANUAL", notes: "Todo OK" });
     assert.equal(res.status, 201);
-    assert.match(res.body.count_event?.event_number, /^CNT-\d{4}-\d{4}$/);
+    assert.match(res.body.count_event?.event_number, /^CNT-[A-Z]+-\d{4}-\d{4}$/);
     countEventId = res.body.count_event.id;
   });
 

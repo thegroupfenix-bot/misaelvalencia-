@@ -144,7 +144,7 @@ function ProgramOptionsPanel({ programs: rawPrograms, onProgramsChange }) {
     panel: { ...s.section, borderLeft: "3px solid #1B2A4A" },
     header: { display: "flex", alignItems: "center", justifyContent: "space-between", cursor: "pointer", userSelect: "none" },
     headerTitle: { fontSize: 13, fontWeight: 600, color: "var(--color-text-primary)", margin: 0, display: "flex", alignItems: "center", gap: 8 },
-    badge: { fontSize: 10, fontWeight: 700, background: "#1B2A4A", color: "#fff", borderRadius: 10, padding: "2px 8px" },
+    badge: { fontSize: 10, fontWeight: 700, background: "var(--accent)", color: "var(--accent-fg)", borderRadius: 10, padding: "2px 8px" },
     chevron: { fontSize: 14, color: "var(--color-text-secondary)", transition: "transform 0.2s", transform: expanded ? "rotate(180deg)" : "rotate(0deg)" },
     templateGrid: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 8, marginBottom: 16, marginTop: 12 },
     templateBtn: (active) => ({ padding: "10px 12px", borderRadius: 8, border: "1px solid var(--color-border-secondary)", background: active ? "#f0f4ff" : "var(--color-background-primary)", cursor: "pointer", textAlign: "left" }),
@@ -356,8 +356,8 @@ function IncotermSelector({ selected, onChange, prices, onPriceChange, commercia
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(160px,1fr))", gap: 10 }}>
           {PRICED_INCOTERMS.filter(i => selected.includes(i)).map(inc => (
             <div key={inc} style={{ background: "var(--color-background-secondary)", borderRadius: 8, padding: "10px 12px", border: "0.5px solid var(--color-border-tertiary)" }}>
-              <label style={{ fontSize: 11, fontWeight: 600, color: "#1B2A4A", display: "block", marginBottom: 5 }}>
-                Precio {inc} <span style={{ color: "#2563eb", fontWeight: 700 }}>{priceUnitLabel}</span>
+              <label style={{ fontSize: 11, fontWeight: 600, color: "var(--accent)", display: "block", marginBottom: 5 }}>
+                Precio {inc} <span style={{ color: "var(--accent)", fontWeight: 700 }}>{priceUnitLabel}</span>
               </label>
               <input type="number" value={prices[inc] ?? ""} onChange={e => onPriceChange(inc, e.target.value)} placeholder="0.00" min="0" step="0.01" style={s.input} />
             </div>
@@ -440,7 +440,7 @@ function LivestockBreedSelector({ origin, specs, setSpecs }) {
           </p>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
             {selectedBreeds.map(b => (
-              <span key={b.breedId} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "3px 10px", borderRadius: 16, background: "#1B2A4A", color: "#fff", fontSize: 12 }}>
+              <span key={b.breedId} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "3px 10px", borderRadius: 16, background: "var(--accent)", color: "var(--accent-fg)", fontSize: 12 }}>
                 {b.name}{b.custom && " *"}
                 <button type="button" onClick={() => setBreeds(selectedBreeds.filter(x => x.breedId !== b.breedId))}
                   style={{ border: "none", background: "none", color: "rgba(255,255,255,0.7)", cursor: "pointer", fontSize: 13, padding: 0, lineHeight: 1 }}>✕</button>
@@ -458,12 +458,12 @@ function LivestockBreedSelector({ origin, specs, setSpecs }) {
         <div style={{ display: "flex", gap: 8 }}>
           <input value={customBreed} onChange={e => setCustomBreed(e.target.value)} placeholder="Nombre de la raza personalizada"
             onKeyDown={e => e.key === "Enter" && addCustomBreed()} style={{ ...s.input, flex: 1 }} />
-          <button type="button" onClick={addCustomBreed} style={{ padding: "8px 14px", borderRadius: 7, border: "none", background: "#1B2A4A", color: "#fff", cursor: "pointer", fontSize: 12 }}>Agregar</button>
+          <button type="button" onClick={addCustomBreed} style={{ padding: "8px 14px", borderRadius: 7, border: "none", background: "var(--accent)", color: "var(--accent-fg)", cursor: "pointer", fontSize: 12 }}>Agregar</button>
           <button type="button" onClick={() => setShowCustom(false)} style={{ padding: "8px 10px", borderRadius: 7, border: "1px solid #d1d5db", background: "none", cursor: "pointer", fontSize: 12 }}>✕</button>
         </div>
       ) : (
         <button type="button" onClick={() => setShowCustom(true)}
-          style={{ fontSize: 12, color: "#2563eb", background: "none", border: "none", cursor: "pointer", padding: "4px 0" }}>
+          style={{ fontSize: 12, color: "var(--accent)", background: "none", border: "none", cursor: "pointer", padding: "4px 0" }}>
           + Agregar raza personalizada
         </button>
       )}
@@ -534,7 +534,7 @@ function CargoTypeSelector({ value, onChange, category }) {
         })}
       </div>
       {(value || defaultCargo) === "Frozen Cargo" && (
-        <p style={{ fontSize: 11, color: "#2563eb", margin: "5px 0 0" }}>❄ Contenedor Reefer 40FT por defecto. Nota: disponibilidad de 20FT reefer es limitada en mercados internacionales actuales.</p>
+        <p style={{ fontSize: 11, color: "var(--accent)", margin: "5px 0 0" }}>❄ Contenedor Reefer 40FT por defecto. Nota: disponibilidad de 20FT reefer es limitada en mercados internacionales actuales.</p>
       )}
       {(value || defaultCargo) === "Live Animals" && (
         <p style={{ fontSize: 11, color: "#059669", margin: "5px 0 0" }}>🐄 Transporte en buque ganadero especializado, avión de carga o camión con ventilación. No se calculan contenedores estándar.</p>

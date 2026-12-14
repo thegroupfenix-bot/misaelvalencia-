@@ -30,11 +30,28 @@ const cookieParser = require("cookie-parser");
 const db = require("../db/database");
 const adminRouter = require("../routes/admin");
 
+// GOS-166 · Los usuarios se siembran CON empresa.
+//
+// `tenant.puedeSobreUsuario` exige que el actor y el sujeto sean de la MISMA
+// empresa, y dos usuarios con `organization_id` nulo NO lo son: son dos
+// usuarios mal configurados, y la función lo dice a propósito desde GOS-84.
+//
+// Este arnés los sembraba sin empresa, así que al poner la guarda en las rutas
+// de administración estas pruebas quedaron rojas por el ARNÉS y no por el
+// sistema. Es la undécima vez en este proyecto, y el arreglo nunca es aflojar la
+// guarda: ningún usuario real nace sin empresa.
+//
+// `tests/arnes-realista.test.js` tiene una detectora para esto, y no cubría
+// `users` porque la tabla no está registrada en `ORG_SCOPED` —el proyecto que
+// quedó medido y pendiente en docs/COLA_DE_TRABAJO.md—.
+const ORG_PRUEBA = db.prepare(
+  "SELECT id FROM organizations WHERE code = 'GLV'").get().id;
+
 function seedUser(username, role) {
   db.prepare(`INSERT OR IGNORE INTO users
-    (username, password, role, name, email, active)
-    VALUES (?,'x',?,?,?,1)`)
-    .run(username, role, username, `${username}@test.local`);
+    (username, password, role, name, email, active, organization_id)
+    VALUES (?,'x',?,?,?,1,?)`)
+    .run(username, role, username, `${username}@test.local`, ORG_PRUEBA);
   return db.prepare("SELECT id, username, role FROM users WHERE username = ?").get(username);
 }
 

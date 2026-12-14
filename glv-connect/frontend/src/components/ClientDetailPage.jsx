@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { api } from "../api.js";
+import { ConfirmacionEnLinea } from "./ConfirmacionEnLinea.jsx";
 
 const KYC_LABELS = {
   PRE_REGISTRATION: "Pre-registro",
@@ -125,7 +126,7 @@ function TabEmpresa({ client, onSave, showNotif }) {
         <div style={{ marginTop: 12 }}><label style={{ fontSize: 11, color: "var(--color-text-secondary)", fontWeight: 500 }}>Dirección</label><input style={inp} value={form.address} onChange={e => set("address", e.target.value)} /></div>
       </Grid2>
       <div style={{ marginTop: 20 }}>
-        <button onClick={save} disabled={saving} style={{ padding: "8px 20px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, cursor: "pointer" }}>
+        <button onClick={save} disabled={saving} style={{ padding: "8px 20px", background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 8, fontSize: 13, cursor: "pointer" }}>
           {saving ? "Guardando…" : "Guardar cambios"}
         </button>
       </div>
@@ -166,7 +167,7 @@ function TabComercial({ client, onSave, showNotif }) {
         </div>
       </Grid2>
       <div style={{ marginTop: 20 }}>
-        <button onClick={save} disabled={saving} style={{ padding: "8px 20px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, cursor: "pointer" }}>
+        <button onClick={save} disabled={saving} style={{ padding: "8px 20px", background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 8, fontSize: 13, cursor: "pointer" }}>
           {saving ? "Guardando…" : "Guardar cambios"}
         </button>
       </div>
@@ -234,8 +235,11 @@ function TabDocumentos({ clientId, showNotif }) {
     } catch (e) { showNotif(e.message, "error"); }
   };
 
-  const del = async (docId) => {
-    if (!window.confirm("¿Eliminar este documento?")) return;
+  const [porEliminar, setPorEliminar] = useState(null);
+  const del = (docId) => setPorEliminar(docId);
+  const eliminarDoc = async () => {
+    const docId = porEliminar;
+    setPorEliminar(null);
     try {
       await api.deleteClientDocument(clientId, docId);
       showNotif("Documento eliminado");
@@ -247,13 +251,16 @@ function TabDocumentos({ clientId, showNotif }) {
 
   return (
     <div>
+      {porEliminar !== null && (
+        <ConfirmacionEnLinea titulo="¿Eliminar este documento?" peligro textoConfirmar="Eliminar documento" onConfirmar={eliminarDoc} onCancelar={() => setPorEliminar(null)} />
+      )}
       <div style={{ display: "flex", gap: 8, marginBottom: 16, flexWrap: "wrap", alignItems: "center" }}>
         <select style={selSt} value={docType} onChange={e => setDocType(e.target.value)}>
           {Object.entries(DOC_TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
         <input ref={fileRef} type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xls,.xlsx" style={{ fontSize: 12 }} />
         <input value={notes} onChange={e => setNotes(e.target.value)} placeholder="Notas (opcional)" style={{ ...selSt, width: 180 }} />
-        <button onClick={upload} disabled={uploading} style={{ padding: "7px 16px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 7, fontSize: 12, cursor: "pointer" }}>
+        <button onClick={upload} disabled={uploading} style={{ padding: "7px 16px", background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 7, fontSize: 12, cursor: "pointer" }}>
           {uploading ? "Subiendo…" : "Subir"}
         </button>
       </div>
@@ -381,6 +388,7 @@ export default function ClientDetailPage({ clientId, setView, user, showNotif })
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState("Resumen");
   const [deleting, setDeleting] = useState(false);
+  const [confirmandoBorrado, setConfirmandoBorrado] = useState(false);
 
   const load = () => {
     setLoading(true);
@@ -388,17 +396,15 @@ export default function ClientDetailPage({ clientId, setView, user, showNotif })
   };
   useEffect(load, [clientId]);
 
-  const handleDelete = async () => {
+  const handleDelete = () => {
+    if (user?.role !== "SUPER_ADMIN") return;
+    setConfirmandoBorrado(true);
+  };
+
+  const borrarConfirmado = async () => {
     if (user?.role !== "SUPER_ADMIN") return;
     const expectedCode = client.glv_code || String(client.id);
-    const input = window.prompt(
-      `Para confirmar la eliminación permanente de "${client.company || client.name}", escriba exactamente:\nDELETE ${expectedCode}`
-    );
-    if (input === null) return;
-    if (input.trim() !== `DELETE ${expectedCode}`) {
-      showNotif("Código incorrecto. Eliminación cancelada.", "error");
-      return;
-    }
+    setConfirmandoBorrado(false);
     setDeleting(true);
     try {
       await api.deleteLead(client.id);
@@ -416,8 +422,8 @@ export default function ClientDetailPage({ clientId, setView, user, showNotif })
   const tabBtn = (t) => (
     <button key={t} onClick={() => setTab(t)} style={{
       padding: "8px 16px", fontSize: 13, fontWeight: tab === t ? 600 : 400,
-      color: tab === t ? "#1B2A4A" : "var(--color-text-secondary)",
-      background: "none", border: "none", borderBottom: tab === t ? "2px solid #1B2A4A" : "2px solid transparent",
+      color: tab === t ? "var(--accent)" : "var(--color-text-secondary)",
+      background: "none", border: "none", borderBottom: tab === t ? "2px solid var(--accent)" : "2px solid transparent",
       cursor: "pointer", whiteSpace: "nowrap",
     }}>{t}</button>
   );
@@ -443,6 +449,13 @@ export default function ClientDetailPage({ clientId, setView, user, showNotif })
           </button>
         )}
       </div>
+
+      {confirmandoBorrado && (
+        <ConfirmacionEnLinea titulo={`Eliminación permanente de "${client.company || client.name}"`}
+          mensaje="Esta acción no se puede deshacer. Escriba el código exacto para confirmar." peligro
+          codigo={`DELETE ${client.glv_code || String(client.id)}`} textoConfirmar="Eliminar cliente"
+          onConfirmar={borrarConfirmado} onCancelar={() => setConfirmandoBorrado(false)} />
+      )}
 
       {/* Tab bar */}
       <div style={{ display: "flex", borderBottom: "0.5px solid var(--color-border-tertiary)", marginBottom: 24, overflowX: "auto" }}>

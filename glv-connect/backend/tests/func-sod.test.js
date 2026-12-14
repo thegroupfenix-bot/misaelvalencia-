@@ -339,11 +339,17 @@ describe("asignar funciones por HTTP respeta la segregación", () => {
     assert.equal(r.status, 403, "el nivel 75 no alcanza: asignar accesos exige 90");
   });
 
-  // El reemplazo de un conjunto de funciones se simula SUMANDO al conjunto
-  // anterior, pero al guardar el conjunto anterior se BORRA. La simulación
-  // evalúa un estado que nunca va a existir.
-  test("reemplazar la función de un usuario por la contraria debería poderse",
-       { skip: "defecto 5 del informe" }, async () => {
+  // ─── GOS-117 · DEFECTO 5 · SUMAR O REEMPLAZAR NO ES LO MISMO ─────────────
+  //
+  // `PUT /access/users/:id/functions` BORRA las concesiones del usuario y
+  // escribe las nuevas, y la simulación de segregación evaluaba «lo que ya
+  // tiene» ∪ «lo que se le concede»: un estado que nunca iba a existir.
+  //
+  // Lo que costaba: un contador que registra y pasa a aprobar —deja de
+  // registrar— se rechazaba por «registra y aprueba». Y la única salida que el
+  // error ofrecía era `accept_risk`, o sea registrar un riesgo aceptado que no
+  // existe. El control enseñaba a saltárselo.
+  test("reemplazar la función de un usuario por la contraria se puede", async () => {
     const u = H.seed("sod_reemplazo", "ACCOUNTING");
     const alta = await call("PUT", `/access/users/${u.id}/functions`, {
       token: CORP.token, body: { grant: [fid("FINANZAS_REGISTRO")],
@@ -351,24 +357,50 @@ describe("asignar funciones por HTTP respeta la segregación", () => {
     assert.equal(alta.status, 200, JSON.stringify(alta.body));
 
     // Deja de registrar y pasa a aprobar: el conjunto RESULTANTE es una sola
-    // función y no tiene ningún conflicto. Debería guardarse sin más.
+    // función y no tiene ningún conflicto.
     const cambio = await call("PUT", `/access/users/${u.id}/functions`, {
       token: CORP.token, body: { grant: [fid("FINANZAS_APROBACION")],
                                  reason: "ahora aprueba", valid_until: "2027-12-31" } });
     assert.equal(cambio.status, 200,
       `el conjunto final no tiene conflicto: ${JSON.stringify(cambio.body)}`);
+
+    // Y quedó de verdad con una sola: si el guardado sumara, el reemplazo no
+    // sería un reemplazo y esta prueba pasaría sin que nada cambiara.
+    const fns = db.prepare(
+      "SELECT function_id FROM user_functions WHERE user_id = ? AND granted = 1")
+      .all(u.id).map(r => r.function_id);
+    assert.deepEqual(fns, [fid("FINANZAS_APROBACION")]);
   });
 
-  test("hoy ese reemplazo se rechaza con un conflicto que no va a existir", async () => {
-    const u = H.seed("sod_reemplazo2", "ACCOUNTING");
-    await call("PUT", `/access/users/${u.id}/functions`, {
-      token: CORP.token, body: { grant: [fid("FINANZAS_REGISTRO")],
-                                 reason: "registra", valid_until: "2027-12-31" } });
-    const cambio = await call("PUT", `/access/users/${u.id}/functions`, {
+  test("el reemplazo que SÍ crea el conflicto sigue rechazándose", async () => {
+    // La mitad que impide que el arreglo apague el control: pedir las dos
+    // caras del riesgo en el mismo reemplazo tiene que seguir dando 409.
+    const u = H.seed("sod_reemplazo_malo", "ACCOUNTING");
+    const r = await call("PUT", `/access/users/${u.id}/functions`, {
+      token: CORP.token, body: {
+        grant: [fid("FINANZAS_REGISTRO"), fid("FINANZAS_APROBACION")],
+        reason: "las dos a la vez", valid_until: "2027-12-31" } });
+    assert.equal(r.status, 409, JSON.stringify(r.body));
+    assert.ok(r.body.blocking.map(b => b.code).includes("SOD_REGISTRA_APRUEBA_FIN"));
+  });
+
+  test("lo que el CARGO concede sigue contando en el conjunto final", async () => {
+    // El PUT borra `user_functions` y NO toca lo que concede el cargo, así que
+    // el cargo tiene que entrar en el conjunto que se evalúa. Si no entrara,
+    // se podría conceder por usuario la cara contraria a la que el cargo ya
+    // da y el conflicto no se vería: el agujero que abre un reemplazo mal
+    // simulado por el otro lado.
+    const pos = db.prepare("SELECT id FROM positions WHERE active = 1 LIMIT 1").get().id;
+    H.grantPositionFunction(pos, "FINANZAS_REGISTRO");
+    const u = H.seed("sod_cargo_registra", "ACCOUNTING", { positionCode:
+      db.prepare("SELECT code FROM positions WHERE id = ?").get(pos).code });
+    const r = await call("PUT", `/access/users/${u.id}/functions`, {
       token: CORP.token, body: { grant: [fid("FINANZAS_APROBACION")],
-                                 reason: "ahora aprueba", valid_until: "2027-12-31" } });
-    assert.equal(cambio.status, 409);
-    assert.ok(cambio.body.blocking.map(b => b.code).includes("SOD_REGISTRA_APRUEBA_FIN"));
+                                 reason: "aprueba, y el cargo ya registra",
+                                 valid_until: "2027-12-31" } });
+    assert.equal(r.status, 409,
+      `el cargo concede REGISTRO y se concede APROBACION: ${JSON.stringify(r.body)}`);
+    H.clearFunctionConfig();
   });
 });
 
@@ -438,39 +470,56 @@ describe("las reglas que deben bloquear, bloquean", () => {
     assert.equal(r.status, 200, JSON.stringify(r.body));
   });
 
-  // El comentario de routes/meat-export.js dice que SOD_CERTIFICA_Y_LIBERA
-  // vigila que quien carga el certificado no libere el embarque. El riesgo
-  // existe en el catálogo, pero la ruta de liberación no mira quién cargó el
-  // certificado: solo mira el permiso.
-  test("quien carga el certificado no debería liberar el embarque",
-       { skip: "defecto 6 del informe" }, async () => {
+  // ─── GOS-117 · DEFECTO 6 YA ESTABA CERRADO, Y EL ARNÉS LO ESCONDÍA ───────
+  //
+  // La omisión decía que la liberación «no mira quién cargó el certificado».
+  // La comprobación EXISTE —`selfReleaseCheck`, en la ruta, con el usuario del
+  // token— y lo medí:
+  //
+  //   mismo usuario → 409 CERTIFICA_Y_LIBERA, nombrando el esquema y el lote
+  //   otro usuario  → pasa la segregación y se bloquea por requisitos, si falta
+  //
+  // Por qué la prueba fallaba: su arnés mandaba `code`, `schemeCode`,
+  // `certBodyCode` e `issuedOn`, y el servicio lee `plantCode`, `scheme`,
+  // `bodyCode` e `issuedAt`. Así que NUNCA se creó un certificado, y sin
+  // certificado la segregación no tiene a quién comparar: el 409 que llegaba
+  // era por requisitos faltantes y la prueba lo leía como que el control no
+  // existe.
+  //
+  // Encima lo tapaba a propósito: `assert.ok([200,400,409].includes(...))`
+  // acepta cualquier resultado. Un arnés que acepta todo no mide nada, y es la
+  // QUINTA vez en esta sesión que el arnés resulta menos realista que el
+  // sistema.
+  test("quien carga el certificado no libera el embarque", async () => {
     const quienCertifica = H.seed("sod_certifica", "CORPORATE_ADMIN");
-    const planta = await call("POST", "/meat-export/plants", { token: quienCertifica.token,
-      body: { code: "PL-SOD-1", name: "Planta SoD", country: "CO", species: ["BOVINO"] } });
-    assert.ok([200, 400].includes(planta.status));
+    const cert = await call("POST", "/meat-export/certificates", {
+      token: quienCertifica.token,
+      body: { lotCode: "LOTE-SOD-1", scheme: "HALAL", bodyCode: "HALAL",
+              issuedAt: "2026-01-01", validUntil: "2027-01-01", species: "BOVINO" } });
+    assert.equal(cert.status, 200, `el certificado TIENE que quedar: ${JSON.stringify(cert.body)}`);
 
-    const cert = await call("POST", "/meat-export/certificates", { token: quienCertifica.token,
-      body: { lotCode: "LOTE-SOD-1", schemeCode: "HALAL", certBodyCode: "X",
-              issuedOn: "2026-01-01", validUntil: "2027-01-01" } });
-    assert.ok([200, 400, 409].includes(cert.status));
-
-    // La misma persona libera. Debería recibir 409 por segregación.
     const lib = await call("POST", "/meat-export/release", { token: quienCertifica.token,
       body: { destination: "AE", species: "BOVINO", lotCode: "LOTE-SOD-1" } });
-    assert.equal(lib.status, 409);
-    assert.match(String(lib.body.error), /SOD|SEGREGACION/);
+    assert.equal(lib.status, 409, JSON.stringify(lib.body));
+    assert.equal(lib.body.error, "CERTIFICA_Y_LIBERA");
+    assert.deepEqual(lib.body.schemes, ["HALAL"],
+      "dice QUÉ esquema cargó, que es lo que la persona necesita para saber a quién pedirle la liberación");
   });
 
-  test("hoy la liberación no mira quién cargó el certificado", async () => {
-    const quien = H.seed("sod_certifica2", "CORPORATE_ADMIN");
-    const lib = await call("POST", "/meat-export/release", { token: quien.token,
+  test("otra persona SÍ pasa la segregación del certificado", async () => {
+    // La mitad que impide que el control se vuelva un bloqueo general: si
+    // nadie pudiera liberar, el embarque no sale y el control estorba en vez
+    // de separar. El 409 que llega acá es por requisitos del destino, no por
+    // segregación, y eso es exactamente la diferencia que importa.
+    const quienCertifica = H.seed("sod_certifica2", "CORPORATE_ADMIN");
+    await call("POST", "/meat-export/certificates", { token: quienCertifica.token,
+      body: { lotCode: "LOTE-SOD-2", scheme: "HALAL", bodyCode: "HALAL",
+              issuedAt: "2026-01-01", validUntil: "2027-01-01", species: "BOVINO" } });
+
+    const otro = H.seed("sod_libera", "CORPORATE_ADMIN");
+    const lib = await call("POST", "/meat-export/release", { token: otro.token,
       body: { destination: "AE", species: "BOVINO", lotCode: "LOTE-SOD-2" } });
-    // Cualquiera de los dos resultados posibles sirve: lo que importa es que
-    // el motivo NUNCA es la segregación de funciones.
-    assert.ok([200, 400, 409].includes(lib.status));
-    if (lib.body?.error) {
-      assert.ok(!/SOD|SEGREGACION/.test(String(lib.body.error)),
-        "si algún día bloquea por segregación, actualice el defecto 6");
-    }
+    assert.notEqual(lib.body.error, "CERTIFICA_Y_LIBERA",
+      `otra persona no puede ser rechazada por segregación: ${JSON.stringify(lib.body)}`);
   });
 });

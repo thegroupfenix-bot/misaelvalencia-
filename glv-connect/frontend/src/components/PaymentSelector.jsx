@@ -49,7 +49,7 @@ function PaymentBlock({ id, title, required, value, onChange, docTrigger, onDocT
     <div style={{ border: `1px solid ${enabled ? "#c7d2fe" : "#e5e7eb"}`, borderRadius: 10, padding: "14px 16px", marginBottom: 12, background: enabled ? "#f8f9ff" : "#fafafa" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: enabled ? 14 : 0 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span style={{ fontSize: 13, fontWeight: 600, color: "#1B2A4A" }}>{title}</span>
+          <span style={{ fontSize: 13, fontWeight: 600, color: "var(--accent)" }}>{title}</span>
           {required && <span style={st.badge(true)}>OBLIGATORIO</span>}
           {!required && <span style={st.badge(enabled)}>OPCIONAL</span>}
         </div>
@@ -140,7 +140,7 @@ function LivestockBlock({ avOption, setAvOption }) {
               <span style={{ fontSize: 12, fontWeight: 700, color: avOption === opt.id ? "#1B2A4A" : "#6b7280" }}>{opt.id}</span>
               {opt.badge && <span style={{ fontSize: 10, padding: "2px 8px", borderRadius: 20, fontWeight: 700, background: opt.badge.bg, color: opt.badge.color }}>{opt.badge.text}</span>}
             </div>
-            <p style={{ fontSize: 13, fontWeight: 600, color: "#1B2A4A", margin: "0 0 4px" }}>{opt.title}</p>
+            <p style={{ fontSize: 13, fontWeight: 600, color: "var(--accent)", margin: "0 0 4px" }}>{opt.title}</p>
             <p style={{ fontSize: 12, color: "#6b7280", margin: 0 }}>{opt.desc}</p>
           </button>
         ))}

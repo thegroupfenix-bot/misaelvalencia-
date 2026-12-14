@@ -154,10 +154,28 @@ test("la merma se reparte sobre la tonelada que sí se vende", () => {
   assert.equal(con.shrinkage_cop_t, ag.round(sin.total_cost_cop_t * (1 / 99)));
 });
 
-test("una merma del cien por ciento no rompe el cálculo", () => {
+test("una merma del cien por ciento se rechaza sin romper el cálculo", () => {
+  // Esta prueba afirmaba que una merma del 100 % costaba CERO y no rompía
+  // nada. La segunda mitad sigue siendo cierta y es lo que importaba; la
+  // primera era el defecto 41: la fórmula divide por (100 - merma), así que
+  // en 100 no hay resultado posible, y devolver cero convertía la división
+  // imposible en un costo de merma inexistente.
+  //
+  // Ahora rechaza, que es la otra forma de no romper nada: ninguna de las dos
+  // revienta, pero solo una dice la verdad.
   const r = ag.computeCosting({ ...BASE, vatExcluded: true, shrinkagePct: 100 });
-  assert.equal(r.shrinkage_cop_t, 0);
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "PORCENTAJE_FUERA_DE_RANGO");
+  assert.equal(r.field, "shrinkagePct");
+});
+
+test("una merma del 99.99 % sigue siendo calculable", () => {
+  // El límite es 100, no 99: justo por debajo la fórmula tiene resultado, y
+  // el rechazo no puede haberse comido el borde legítimo.
+  const r = ag.computeCosting({ ...BASE, vatExcluded: true, shrinkagePct: 99.99 });
+  assert.notEqual(r.ok, false, JSON.stringify(r));
   assert.ok(Number.isFinite(r.total_cost_cop_t));
+  assert.ok(r.shrinkage_cop_t > 0);
 });
 
 test("el margen se aplica como porcentaje del precio de venta", () => {
@@ -234,9 +252,18 @@ test("el saco de 25 kg da el doble de unidades por tonelada", () => {
   assert.equal(p.price_per_unit, 50000);
 });
 
-test("una presentación sin kilos por unidad no calcula precio", () => {
-  assert.equal(ag.priceByPresentation({ pricePerTonne: 100, presentation: { kg_per_unit: 0 } }), null);
-  assert.equal(ag.priceByPresentation({ pricePerTonne: 100, presentation: {} }), null);
+// GOS-336 · Antes exigía `null`, que el ayudante `send` convertía en un 200 con
+// el cuerpo vacío: la pantalla tenía que deducir el fallo de que faltara un
+// campo. Ahora exige el rechazo CON MOTIVO, que es más de lo que exigía.
+test("una presentación sin kilos por unidad se rechaza con el motivo", () => {
+  for (const p of [{ kg_per_unit: 0 }, {}, { kg_per_unit: "mucho" }]) {
+    const r = ag.priceByPresentation({ pricePerTonne: 100, presentation: p });
+    assert.equal(r.ok, false, `debía rechazarse: ${JSON.stringify(p)}`);
+    assert.equal(r.error, "PRESENTACION_INSERVIBLE");
+    assert.match(String(r.detail), /kilos por unidad|cuántos kilos/,
+      "el motivo tiene que nombrar el dato que falta");
+    assert.equal(r.price_per_unit, undefined, "y no inventa un precio");
+  }
 });
 
 test("cada presentación declara su merma de proceso y su tara", () => {

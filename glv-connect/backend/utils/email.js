@@ -12,13 +12,63 @@ function createTransport() {
   });
 }
 
+// ─── GOS-147 · EL CORREO QUE NO SALE TIENE QUE DEJAR RASTRO ─────────────────
+//
+// LO QUE MEDÍ ANTES DE TOCAR NADA, Y NO ES UN DEFECTO
+//
+// De los seis envíos de este archivo, TRES lanzan error cuando no hay SMTP y
+// TRES devuelven en silencio. Parecía una inconsistencia; no lo es:
+//
+//   LANZAN los tres donde el correo ES el mecanismo —el código de
+//   verificación, el restablecimiento de contraseña y el aviso de asignación
+//   de un lead—: sin ese correo la persona no puede registrarse, no puede
+//   recuperar su cuenta, o el agente nunca sabe que le asignaron algo. Y
+//   `routes/registration.js` lo trata bien: invalida el código y responde 503
+//   con «intente nuevamente», que es lo correcto.
+//
+//   DEVUELVEN los tres que son una COPIA de cortesía —«se generó un
+//   documento», «bienvenido», «recibimos su solicitud»—: la operación del
+//   negocio ya ocurrió, y tumbarla porque no salió un correo informativo sería
+//   peor. Sus llamadores usan `.catch(() => {})` a propósito.
+//
+// Así que el reparto está bien y NO lo cambio. Lo que sí falta es lo otro.
+//
+// EL HUECO DE VERDAD: NADIE PUEDE VER QUE NO SALIERON
+//
+// Los tres silenciosos solo dejan un `console.warn`, y la consola de un
+// servidor desplegado nadie la mira. El dueño no tendría forma de saber que sus
+// clientes no están recibiendo confirmaciones: cada envío omitido es invisible.
+//
+// Es el mismo hueco que GOS-146 cerró en el respaldo, con el mismo remedio: la
+// bitácora, que es durable, está acotada por empresa y se puede exportar.
+//
+// NO CAMBIA NINGUNA CONDUCTA DEL NEGOCIO. Un envío omitido sigue siendo
+// omitido y la operación sigue adelante; lo único nuevo es que queda escrito.
+function anotarNoEnviado(tipo, detalle = {}) {
+  try {
+    // Se requiere ACÁ DENTRO: `routes/_helpers` requiere la base, y este
+    // archivo lo cargan módulos que corren durante el arranque. Es la trampa
+    // de orden que este repositorio documenta cuatro veces y que ya me rompió
+    // un arranque hoy.
+    const { bitacora } = require("../routes/_helpers");
+    bitacora(null, { action: "CORREO_NO_ENVIADO", entity: "email",
+      details: { tipo, motivo: "SMTP_NO_CONFIGURADO", ...detalle } });
+  } catch { /* la bitácora nunca detiene una operación */ }
+}
+
 const fmt = (n) =>
   n != null
     ? new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(n)
     : "—";
 
 async function sendDocumentEmail(doc, agent) {
-  if (!process.env.SMTP_USER || !process.env.SMTP_PASS) return;
+  if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
+    // Acá no había ni un `console.warn`: era el más silencioso de los seis.
+    console.warn("[email] SMTP not configured — document email not sent:", doc?.id);
+    anotarNoEnviado("DOCUMENTO_GENERADO", { documento: doc?.id ?? null,
+                                            tipo_documento: doc?.type ?? null });
+    return;
+  }
 
   const transporter = createTransport();
 
@@ -143,6 +193,7 @@ async function sendVerificationCode(to, code, empresa, lang) {
 async function sendRegistrationConfirmation(to, glvCode, empresa, lang) {
   if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
     console.warn("[email] SMTP not configured — confirmation not sent for:", glvCode);
+    anotarNoEnviado("CONFIRMACION_DE_REGISTRO", { glv_code: glvCode ?? null });
     return;
   }
   const transporter = createTransport();
@@ -194,6 +245,8 @@ async function sendRegistrationConfirmation(to, glvCode, empresa, lang) {
 async function sendQuoteNotification(to, glvCode, empresa, formType, fields) {
   if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
     console.warn("[email] SMTP not configured — quote notification not sent for:", glvCode);
+    anotarNoEnviado("AVISO_DE_COTIZACION", { glv_code: glvCode ?? null,
+                                             formulario: formType ?? null });
     return;
   }
   const transporter = createTransport();
