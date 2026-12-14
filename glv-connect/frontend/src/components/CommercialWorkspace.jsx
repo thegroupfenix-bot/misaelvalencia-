@@ -773,18 +773,47 @@ function CommercialMatrix({ user, showNotif }) {
   const [rules, setRules] = useState(null);
   const [loadingM, setLoadingM] = useState(true);
   const [loadingR, setLoadingR] = useState(true);
+  const [errorM, setErrorM] = useState(null);
+  const [errorR, setErrorR] = useState(null);
   const [showNewMatrix, setShowNewMatrix] = useState(false);
   const [showNewRule, setShowNewRule] = useState(false);
   const level = roleLevel(user?.role);
   const canEdit = level >= 70;
 
+  // El mensaje que se muestra sale del servidor cuando lo trae. El cliente de la
+  // API pone `detail || error` en `e.message` y conserva `e.status`, asi que no
+  // hay que adivinar nombres de campo: eso ya me costo una pantalla que decia
+  // «0 en su bandeja» mirando un campo inexistente.
+  const motivoDeRechazo = (e) => {
+    if (e?.status === 403) {
+      return e.message || "No tiene acceso a los precios de su empresa. " +
+        "Si su usuario no tiene empresa asignada, pidale a un administrador que se la asigne.";
+    }
+    if (e?.status === 401) return "Su sesion expiro. Vuelva a entrar.";
+    return e?.message || "No se pudieron cargar los datos. Intente de nuevo.";
+  };
+
+  // GOS-377 · El motivo del rechazo se muestra, no se traga. Estas dos lecturas
+  // ahora pueden responder 403 --un usuario sin empresa asignada no puede ver
+  // precios, porque no hay forma de saber cuales son los suyos-- y el `.catch`
+  // de antes dejaba la lista vacia: la pantalla decia «No hay matrices
+  // configuradas», que es una respuesta FALSA a una pregunta distinta. Quien la
+  // lee sale a configurar lo que ya esta configurado.
   const loadMatrices = useCallback(() => {
     setLoadingM(true);
-    api.getCommercialMatrix().then(d => setMatrices(Array.isArray(d) ? d : (d?.matrices || []))).catch(() => setMatrices([])).finally(() => setLoadingM(false));
+    setErrorM(null);
+    api.getCommercialMatrix()
+      .then(d => setMatrices(Array.isArray(d) ? d : (d?.matrices || [])))
+      .catch(e => { setMatrices([]); setErrorM(motivoDeRechazo(e)); })
+      .finally(() => setLoadingM(false));
   }, []);
   const loadRules = useCallback(() => {
     setLoadingR(true);
-    api.getCommercialRules().then(d => setRules(Array.isArray(d) ? d : (d?.rules || []))).catch(() => setRules([])).finally(() => setLoadingR(false));
+    setErrorR(null);
+    api.getCommercialRules()
+      .then(d => setRules(Array.isArray(d) ? d : (d?.rules || [])))
+      .catch(e => { setRules([]); setErrorR(motivoDeRechazo(e)); })
+      .finally(() => setLoadingR(false));
   }, []);
 
   useEffect(() => { loadMatrices(); loadRules(); }, [loadMatrices, loadRules]);
@@ -821,7 +850,9 @@ function CommercialMatrix({ user, showNotif }) {
           )}
           {showNewMatrix && canEdit && <NewMatrixForm onCreated={() => { setShowNewMatrix(false); loadMatrices(); }} showNotif={showNotif} />}
           <SectionCard>
-            {loadingM ? <LoadingState /> : (matrices || []).length === 0 ? <EmptyState icon="ti-table-off" text="No hay matrices configuradas" /> : (
+            {loadingM ? <LoadingState /> : errorM ? (
+              <EmptyState icon="ti-lock" text={errorM} data-motivo-matriz />
+            ) : (matrices || []).length === 0 ? <EmptyState icon="ti-table-off" text="No hay matrices configuradas" /> : (
               <div style={{ overflowX: "auto" }}>
                 <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
                   <thead>
@@ -876,7 +907,9 @@ function CommercialMatrix({ user, showNotif }) {
           )}
           {showNewRule && canEdit && <NewRuleForm onCreated={() => { setShowNewRule(false); loadRules(); }} showNotif={showNotif} />}
           <SectionCard>
-            {loadingR ? <LoadingState /> : (rules || []).length === 0 ? <EmptyState icon="ti-file-off" text="No hay reglas configuradas" /> : (
+            {loadingR ? <LoadingState /> : errorR ? (
+              <EmptyState icon="ti-lock" text={errorR} data-motivo-reglas />
+            ) : (rules || []).length === 0 ? <EmptyState icon="ti-file-off" text="No hay reglas configuradas" /> : (
               <div style={{ overflowX: "auto" }}>
                 <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
                   <thead>

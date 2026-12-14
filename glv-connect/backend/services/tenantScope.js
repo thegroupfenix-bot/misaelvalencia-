@@ -55,6 +55,16 @@ const ORG_SCOPED = new Set([
   // equivocada de un libro que despues alguien firma.
   "client_advances", "acc_posting_rules",
 
+  // ─── GOS-377 · LA MATRIZ DE PRECIOS COMERCIALES ───────────────────────────
+  //
+  // Guarda `base_cost`, `target_margin`, `min_authorized_price` y `sale_price`:
+  // la estructura de costo y el piso por debajo del cual no se vende. Nueve
+  // consultas en tres rutas la leian sin mirar de quien era cada fila, y la
+  // peor no era la pantalla sino el calculo de la cotizacion: tomaba la entrada
+  // «mas especifica» de cualquier empresa, asi que el piso de una podia
+  // gobernar la cotizacion de otra y el resultado salia coherente consigo mismo.
+  "commercial_price_matrix", "commercial_rules",
+
   // ─── GOS-254 · LA BITÁCORA DE AUDITORÍA ───────────────────────────────────
   //
   // Última de las cuatro que quedaban pendientes de registro, y la única de las

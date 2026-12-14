@@ -133,6 +133,54 @@ module.exports = function operationTermsSchema(db, safeAlter) {
   safeAlter("ALTER TABLE commercial_price_matrix ADD COLUMN operation_terms_code TEXT " +
             "NOT NULL DEFAULT 'VENTA_PRODUCTO'");
 
+  // ─── GOS-377 · DE QUE EMPRESA ES CADA PRECIO ──────────────────────────────
+  //
+  // La matriz guarda `base_cost`, `target_margin`, `min_authorized_price` y
+  // `sale_price`: la estructura de costo y EL PISO POR DEBAJO DEL CUAL NO SE
+  // VENDE. Sin columna de empresa, las nueve consultas que la tocan veian las
+  // filas de las tres, y la peor no es la pantalla sino el calculo de la
+  // cotizacion: tomaba la entrada mas especifica sin mirar de quien era, asi
+  // que una cotizacion de Miami podia quedar gobernada por el piso de Colombia.
+  safeAlter("ALTER TABLE commercial_price_matrix ADD COLUMN organization_id INTEGER " +
+            "REFERENCES organizations(id)");
+
+  // Atribucion de lo que ya existe, DERIVADA DEL DATO y no supuesta: cada fila
+  // guarda en `created_by` el nombre de usuario de quien la creo, y ese usuario
+  // tiene empresa. Solo lo que no se puede derivar --creador desconocido o
+  // borrado-- cae a la fundadora, y eso queda dicho acá en vez de escondido.
+  //
+  // ALCANCE GLOBAL A PROPOSITO: es la siembra de la columna de alcance. Acotarla
+  // por empresa seria circular --busca justamente las filas sin empresa-- y
+  // corre una sola vez, sin usuario que preguntar.
+  // Y la tabla hermana, por el mismo motivo y en el mismo ciclo: `commercial_rules`
+  // guarda `min_price_floor` y `max_discount_pct`, o sea el descuento maximo
+  // autorizado. El calculo de la cotizacion EXIGE una regla vigente y la buscaba
+  // sin mirar de quien era: sin esto, la cotizacion de una empresa quedaba
+  // autorizada por el descuento maximo de otra. Separarlas en dos ciclos habria
+  // dejado media cadena cerrada, y es la misma decision --que precio se autoriza--.
+  safeAlter("ALTER TABLE commercial_rules ADD COLUMN organization_id INTEGER " +
+            "REFERENCES organizations(id)");
+
+  {
+    for (const t of ["commercial_price_matrix", "commercial_rules"]) {
+      db.prepare(`UPDATE ${t}
+                     SET organization_id = (SELECT u.organization_id FROM users u
+                                             WHERE u.username = ${t}.created_by)
+                   WHERE organization_id IS NULL
+                     AND created_by IS NOT NULL`).run();
+    }
+
+    const fundadora = db.prepare(
+      "SELECT id FROM organizations WHERE kind = 'PROPIA' ORDER BY id LIMIT 1")
+      .get()?.id ?? null;
+    if (fundadora != null) {
+      for (const t of ["commercial_price_matrix", "commercial_rules"]) {
+        db.prepare(`UPDATE ${t} SET organization_id = ? WHERE organization_id IS NULL`)
+          .run(fundadora);
+      }
+    }
+  }
+
   // La función que concede configurar estas condiciones. Existe para que el
   // dueño pueda dársela a quien corresponda sin tener que ascenderlo a
   // dirección, que es justo para lo que se construyó el eje aditivo: conceder

@@ -147,12 +147,18 @@ router.get("/price-matrix", verCom, (req, res) => {
     return res.status(403).json({ error: "Acceso denegado — clientes externos no acceden a la matriz de precios." });
   }
   try {
+    // GOS-377 · El filtro de empresa va DENTRO de la consulta. Lo que esta lista
+    // muestra es la estructura de costo y el piso autorizado: ver el de otra
+    // empresa del grupo es ver hasta donde puede negociar el vecino.
+    const emp = filtroDeEmpresa(req);
+    if (!emp.ok) return res.status(403).json({ error: emp.error, detail: emp.detail });
     const rows = db.prepare(`
       SELECT m.*, p.name_es AS product_name
       FROM commercial_price_matrix m
       LEFT JOIN pc_products p ON p.id = m.product_id
+      WHERE ${emp.sql.replace(/organization_id/g, "m.organization_id")}
       ORDER BY m.updated_at DESC
-    `).all();
+    `).all(...emp.params);
     return res.json(rows);
   } catch (e) {
     console.error("[GET /commercial/price-matrix]", e.message);
@@ -288,6 +294,20 @@ router.post("/price-matrix", crear70, (req, res) => {
       operation_terms_code = "VENTA_PRODUCTO",
     } = req.body;
 
+    // GOS-377 · De que empresa es este precio, y se decide ANTES de validar el
+    // formulario: si no se puede establecer, el aviso llega antes de que alguien
+    // llene doce campos. Un precio sin empresa seria visible para las tres, y el
+    // filtro de lectura deja pasar las filas con empresa nula a proposito --es
+    // la convencion de este archivo para lo heredado--, asi que una escritura
+    // sin estampar abriria el hueco por el otro lado.
+    const empresaActual = empresaDelActor(req);
+    if (empresaActual == null) {
+      return res.status(403).json({ ok: false, error: "SIN_EMPRESA",
+        detail: "Su usuario no tiene empresa asignada, y un precio sin empresa " +
+                "quedaria visible para todo el grupo. Pidale a un administrador " +
+                "que se la asigne." });
+    }
+
     if (!origin_country || !destination_country || base_cost == null) {
       return res.status(400).json({ error: "origin_country, destination_country y base_cost son obligatorios." });
     }
@@ -318,8 +338,8 @@ router.post("/price-matrix", crear70, (req, res) => {
         (product_id, product_code, origin_country, destination_country, incoterm,
          currency, unit, base_cost, freight_cost, insurance_cost, operational_cost,
          target_margin, min_authorized_price, sale_price, valid_from, valid_until, created_by,
-         operation_terms_code)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         operation_terms_code, organization_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       product_id || null, product_code || null, origin_country, destination_country, incoterm,
       currency, unit, base_cost, freight_cost || 0, insurance_cost || 0, operational_cost || 0,
@@ -327,10 +347,17 @@ router.post("/price-matrix", crear70, (req, res) => {
       valid_from || fecha.hoy(),
       valid_until || null,
       req.user.username,
-      operation_terms_code
+      operation_terms_code,
+      empresaActual
     );
 
-    const matrix = db.prepare("SELECT * FROM commercial_price_matrix WHERE id = ?").get(result.lastInsertRowid);
+    // La relectura se acota tambien: el id es propio --viene del INSERT de esta
+    // misma peticion-- pero la detectora la marca igual, y tiene razon. Una
+    // consulta que depende de que la linea de arriba siga ahi se abre el dia que
+    // alguien la mueve, y queda pareciendo correcta.
+    const matrix = db.prepare(
+      "SELECT * FROM commercial_price_matrix WHERE id = ? AND organization_id IS ?")
+      .get(result.lastInsertRowid, empresaActual);
     bitacora(req, {
       action: 'PRICE_MATRIX_CREATED',
       username: req.user.username,
@@ -347,7 +374,18 @@ router.post("/price-matrix", crear70, (req, res) => {
 // PATCH /commercial/price-matrix/:id  (level >= 70)
 router.patch("/price-matrix/:id", editar70, (req, res) => {
   try {
-    const existing = db.prepare("SELECT * FROM commercial_price_matrix WHERE id = ?").get(req.params.id);
+    // GOS-377 · El id viene de la peticion, asi que la pertenencia se comprueba
+    // EN LA CONSULTA. A una entrada ajena se responde «no encontrada» y no
+    // «no autorizado»: decir que existe pero es de otro ya revela que esa ruta
+    // y ese producto tienen precio en otra empresa del grupo.
+    const empresaActual = empresaDelActor(req);
+    if (empresaActual == null) {
+      return res.status(403).json({ ok: false, error: "SIN_EMPRESA",
+        detail: "Su usuario no tiene empresa asignada." });
+    }
+    const existing = db.prepare(
+      "SELECT * FROM commercial_price_matrix WHERE id = ? AND organization_id IS ?")
+      .get(req.params.id, empresaActual);
     if (!existing) return res.status(404).json({ error: "Entrada de matriz no encontrada." });
 
     const allowed = ["origin_country","destination_country","incoterm","currency","unit",
@@ -387,7 +425,12 @@ router.patch("/price-matrix/:id", editar70, (req, res) => {
     sets.push("sale_price = ?", "min_authorized_price = ?", "updated_at = datetime('now')");
     params.push(sale_price, min_authorized_price, req.params.id);
 
-    db.prepare(`UPDATE commercial_price_matrix SET ${sets.join(", ")} WHERE id = ?`).run(...params);
+    // La escritura se acota POR SI MISMA y no por la lectura de arriba: una
+    // guarda que vive unas lineas mas arriba se borra en un refactor sin que
+    // nada avise, y el UPDATE queda abierto pareciendo correcto.
+    params.push(empresaActual);
+    db.prepare(`UPDATE commercial_price_matrix SET ${sets.join(", ")} WHERE id = ? AND organization_id IS ?`)
+      .run(...params);
     bitacora(req, {
       action: 'PRICE_MATRIX_UPDATED',
       username: req.user.username,
@@ -395,7 +438,9 @@ router.patch("/price-matrix/:id", editar70, (req, res) => {
       ip: req.ip || ""
     });
 
-    return res.json(db.prepare("SELECT * FROM commercial_price_matrix WHERE id = ?").get(req.params.id));
+    return res.json(db.prepare(
+      "SELECT * FROM commercial_price_matrix WHERE id = ? AND organization_id IS ?")
+      .get(req.params.id, empresaActual));
   } catch (e) {
     console.error("[PATCH /commercial/price-matrix/:id]", e.message);
     return res.status(500).json({ error: "Error actualizando la matriz de precios." });
@@ -410,12 +455,17 @@ router.get("/rules", verCom, (req, res) => {
     return res.status(403).json({ error: "Acceso denegado — clientes externos no acceden a reglas comerciales." });
   }
   try {
+    // GOS-377 · Mismo motivo que la matriz: lo que esta lista muestra es el
+    // descuento maximo autorizado y el piso de precio de cada ruta.
+    const emp = filtroDeEmpresa(req);
+    if (!emp.ok) return res.status(403).json({ error: emp.error, detail: emp.detail });
     const rows = db.prepare(`
       SELECT r.*, p.name_es AS product_name
       FROM commercial_rules r
       LEFT JOIN pc_products p ON p.id = r.product_id
+      WHERE ${emp.sql.replace(/organization_id/g, "r.organization_id")}
       ORDER BY r.updated_at DESC
-    `).all();
+    `).all(...emp.params);
     return res.json(rows);
   } catch (e) {
     console.error("[GET /commercial/rules]", e.message);
@@ -486,6 +536,14 @@ router.post("/rules", crear70, (req, res) => {
       min_price_floor, max_discount_pct = 0, valid_from, valid_until, notes,
     } = req.body;
 
+    // De que empresa es esta regla, ANTES de validar el formulario.
+    const empresaDeLaRegla = empresaDelActor(req);
+    if (empresaDeLaRegla == null) {
+      return res.status(403).json({ ok: false, error: "SIN_EMPRESA",
+        detail: "Su usuario no tiene empresa asignada, y una regla sin empresa " +
+                "autorizaria descuentos en todo el grupo." });
+    }
+
     const maloRegla = validarRegla({ max_discount_pct, min_price_floor, min_volume });
     if (maloRegla) return res.status(400).json({ error: maloRegla });
 
@@ -493,18 +551,21 @@ router.post("/rules", crear70, (req, res) => {
       INSERT INTO commercial_rules
         (product_id, product_code, origin_country, destination_country, incoterm,
          min_volume, min_volume_unit, currency, min_price_floor, max_discount_pct,
-         valid_from, valid_until, notes, created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         valid_from, valid_until, notes, created_by, organization_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       product_id || null, product_code || null, origin_country || null, destination_country || null, incoterm || null,
       min_volume || null, min_volume_unit, currency,
       min_price_floor || null, max_discount_pct,
       valid_from || fecha.hoy(),
       valid_until || null, notes || null,
-      req.user.username
+      req.user.username,
+      empresaDeLaRegla
     );
 
-    const rule = db.prepare("SELECT * FROM commercial_rules WHERE id = ?").get(result.lastInsertRowid);
+    const rule = db.prepare(
+      "SELECT * FROM commercial_rules WHERE id = ? AND organization_id IS ?")
+      .get(result.lastInsertRowid, empresaDeLaRegla);
     bitacora(req, {
       action: 'COMMERCIAL_RULE_CREATED',
       username: req.user.username,
@@ -521,7 +582,14 @@ router.post("/rules", crear70, (req, res) => {
 // PATCH /commercial/rules/:id  (level >= 70)
 router.patch("/rules/:id", editar70, (req, res) => {
   try {
-    const existing = db.prepare("SELECT * FROM commercial_rules WHERE id = ?").get(req.params.id);
+    const empresaDeLaRegla = empresaDelActor(req);
+    if (empresaDeLaRegla == null) {
+      return res.status(403).json({ ok: false, error: "SIN_EMPRESA",
+        detail: "Su usuario no tiene empresa asignada." });
+    }
+    const existing = db.prepare(
+      "SELECT * FROM commercial_rules WHERE id = ? AND organization_id IS ?")
+      .get(req.params.id, empresaDeLaRegla);
     if (!existing) return res.status(404).json({ error: "Regla no encontrada." });
 
     const allowed = ["product_id","product_code","origin_country","destination_country","incoterm",
@@ -545,14 +613,19 @@ router.patch("/rules/:id", editar70, (req, res) => {
     sets.push("updated_at = datetime('now')");
     params.push(req.params.id);
 
-    db.prepare(`UPDATE commercial_rules SET ${sets.join(", ")} WHERE id = ?`).run(...params);
+    // Se acota por si misma, no por la lectura de arriba.
+    params.push(empresaDeLaRegla);
+    db.prepare(`UPDATE commercial_rules SET ${sets.join(", ")} WHERE id = ? AND organization_id IS ?`)
+      .run(...params);
     bitacora(req, {
       action: 'COMMERCIAL_RULE_UPDATED',
       username: req.user.username,
       docId: String(req.params.id),
       ip: req.ip || ""
     });
-    return res.json(db.prepare("SELECT * FROM commercial_rules WHERE id = ?").get(req.params.id));
+    return res.json(db.prepare(
+      "SELECT * FROM commercial_rules WHERE id = ? AND organization_id IS ?")
+      .get(req.params.id, empresaDeLaRegla));
   } catch (e) {
     console.error("[PATCH /commercial/rules/:id]", e.message);
     return res.status(500).json({ error: "Error actualizando regla comercial." });
@@ -839,14 +912,28 @@ router.post("/quotes/:id/calculate", crear40, (req, res) => {
     }
 
     // Find active matrix entry — most specific first, then fall back to route-only
+    //
+    // GOS-377 · La busqueda se acota por la empresa DE LA COTIZACION, no por la
+    // del actor. Es mas preciso: un operador que cruza a proposito calculando
+    // una cotizacion de Miami tiene que gobernarse por el piso de Miami, no por
+    // el suyo. Sin esto, la entrada «mas especifica» se tomaba sin mirar de
+    // quien era, asi que el precio autorizado de una empresa podia gobernar la
+    // cotizacion de otra --y el resultado sale coherente consigo mismo, que es
+    // lo que lo hace dificil de ver--.
+    //
+    // Si la cotizacion no tiene empresa, no encuentra matriz y la ruta responde
+    // que no hay precio autorizado. Es la falla segura: se niega a cotizar en
+    // vez de cotizar con el piso de otro.
     let matrix = null;
-    const routeParams = [quote.origin_country, quote.destination_country, quote.incoterm];
+    const routeParams = [quote.origin_country, quote.destination_country, quote.incoterm,
+                         quote.organization_id ?? null];
 
     if (quote.product_id) {
       matrix = db.prepare(`
         SELECT * FROM commercial_price_matrix
         WHERE status = 'ACTIVE'
           AND origin_country = ? AND destination_country = ? AND incoterm = ?
+          AND organization_id IS ?
           AND product_id = ?
           AND ${fecha.vigenteSql()}
         ORDER BY id DESC LIMIT 1
@@ -858,6 +945,7 @@ router.post("/quotes/:id/calculate", crear40, (req, res) => {
         SELECT * FROM commercial_price_matrix
         WHERE status = 'ACTIVE'
           AND origin_country = ? AND destination_country = ? AND incoterm = ?
+          AND organization_id IS ?
           AND product_code = ?
           AND ${fecha.vigenteSql()}
         ORDER BY id DESC LIMIT 1
@@ -870,6 +958,7 @@ router.post("/quotes/:id/calculate", crear40, (req, res) => {
         SELECT * FROM commercial_price_matrix
         WHERE status = 'ACTIVE'
           AND origin_country = ? AND destination_country = ? AND incoterm = ?
+          AND organization_id IS ?
           AND product_id IS NULL AND product_code IS NULL
           AND ${fecha.vigenteSql()}
         ORDER BY id DESC LIMIT 1
@@ -890,6 +979,7 @@ router.post("/quotes/:id/calculate", crear40, (req, res) => {
     const rule = db.prepare(`
       SELECT * FROM commercial_rules
       WHERE status = 'ACTIVE'
+        AND organization_id IS ?
         AND (product_id = ? OR product_id IS NULL)
         AND (origin_country = ? OR origin_country IS NULL)
         AND (destination_country = ? OR destination_country IS NULL)
@@ -904,6 +994,9 @@ router.post("/quotes/:id/calculate", crear40, (req, res) => {
         id DESC
       LIMIT 1
     `).get(
+      // Por la empresa DE LA COTIZACION, igual que la matriz: una cotizacion de
+      // Miami tiene que autorizarse con el descuento maximo de Miami.
+      quote.organization_id ?? null,
       quote.product_id || null,
       quote.origin_country, quote.destination_country, quote.incoterm,
       quote.quantity
