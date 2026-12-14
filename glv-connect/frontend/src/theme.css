@@ -47,6 +47,19 @@
      ahi en modo oscuro un verde oscuro queda en 1,6:1. Un nombre, dos trabajos:
      se separan. Los `-on-tint` son fijos en los dos temas porque su fondo
      tampoco cambia. */
+  /* ─── GOS-417 · EL AZUL DE LA MARCA, QUE A PROPOSITO NO VOLTEA ───────────
+     Se define aqui y NO se redefine en los bloques oscuros: eso es la decision,
+     no un olvido. `--accent` es el azul FUNCIONAL --lo que el tema usa para
+     botones y enlaces, y que debe voltear para leerse--. `--brand` es la MARCA,
+     y vive sobre superficies que tampoco voltean: la barra lateral es azul
+     marino fijo en los dos temas y la baldosa del logotipo es blanca fija.
+     Una marca que cambia de color con el tema del sistema deja de ser una marca.
+     Sobre su baldosa blanca da 14,22:1 en los dos temas.
+     Esto NO afloja el trinquete de GOS-370 --que prohibe escribir el azul de
+     marca a mano como texto--: lo satisface, porque el color sale del tema. Lo
+     que aquella guarda persigue es el literal suelto, no el proposito. */
+  --brand:        #1B2A4A;
+
   --gold:         #7a5f15;
   /* GOS-415 · La quinta categoria de los mosaicos de compras. Las otras cuatro
      --alertas, pendientes, activas, valor-- ya tenian token semantico; el

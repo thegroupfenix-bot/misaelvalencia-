@@ -677,7 +677,7 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
   const displayName = String(user?.name || user?.username || "Usuario").split(" ")[0];
 
   return (
-    <aside className="gos-sidebar" style={{ width: 230, background: "#1B2A4A", display: "flex", flexDirection: "column", padding: "1.5rem 0", minHeight: "100vh" }}>
+    <aside className="gos-sidebar" style={{ width: 230, background: "var(--brand)", display: "flex", flexDirection: "column", padding: "1.5rem 0", minHeight: "100vh" }}>
       <div style={{ padding: "0 1.25rem 1.25rem", borderBottom: "1px solid rgba(255,255,255,0.1)" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
           {/* GOS-416 · El LOGOTIPO no sigue el tema, y es lo correcto. La
@@ -688,7 +688,7 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
               lleva el mismo azul fijo: 14,22:1 en los dos. Una marca que cambia
               de color con el tema del sistema deja de ser una marca. */}
           <div style={{ width: 36, height: 36, borderRadius: 8, background: "#fff", display: "flex", alignItems: "center", justifyContent: "center" }}>
-            <span style={{ color: "#1B2A4A", fontSize: 18, fontWeight: 700 }}>G</span>
+            <span style={{ color: "var(--brand)", fontSize: 18, fontWeight: 700 }}>G</span>
           </div>
           <div>
             <p style={{ color: "#fff", fontSize: 14, fontWeight: 600, margin: 0 }}>GLV GOS</p>
