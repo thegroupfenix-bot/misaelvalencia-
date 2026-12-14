@@ -36,6 +36,7 @@ import MediaPanel from "./components/MediaPanel.jsx";
 import ClientDetailPage from "./components/ClientDetailPage.jsx";
 import { FinanceView } from "./components/FinanceView.jsx";
 import { TasksView } from "./components/TasksView.jsx";
+import { ConfirmacionEnLinea } from "./components/ConfirmacionEnLinea.jsx";
 import CommercialWorkspace from "./components/CommercialWorkspace.jsx";
 import OperationsLogistics from "./components/OperationsLogistics.jsx";
 import VesselCharter from "./components/VesselCharter.jsx";
@@ -2082,10 +2083,13 @@ function ClientsView({ user, showNotif, setView }) {
   const [agents, setAgents]       = useState([]);
   const [showAgentPicker, setShowAgentPicker] = useState(false);
   const [bulkWorking, setBulkWorking] = useState(false);
+  // Confirmación en línea de Archivar/Reactivar: guarda la acción y los ids elegidos al pedirla.
+  const [pendienteLote, setPendienteLote] = useState(null);
 
   const load = () => {
     setLoading(true);
     setSelectedIds(new Set());
+    setPendienteLote(null);
     api.getClients().then(setClients).catch(e => showNotif(e.message, "error")).finally(() => setLoading(false));
   };
   useEffect(load, []);
@@ -2115,33 +2119,34 @@ function ClientsView({ user, showNotif, setView }) {
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv],{type:"text/csv"})); a.download = "clientes.csv"; a.click();
   };
 
-  // ── Bulk archive ─────────────────────────────────────────────────────────────
-  const bulkArchive = async () => {
-    if (!window.confirm(`Archivar ${selectedIds.size} cliente(s)?`)) return;
-    setBulkWorking(true);
-    const ids = [...selectedIds];
-    for (const id of ids) {
-      try { await api.updateLifecycle(id, { action: "ARCHIVE", reason: "Archivado en lote" }); }
-      catch (e) { showNotif(`Error en ${id}: ${e.message}`, "error"); }
-    }
-    showNotif(`${ids.length} cliente(s) archivado(s)`);
-    setBulkWorking(false);
-    load();
+  // ── Bulk archive / reactivate (confirmación EN LÍNEA, sin window.confirm) ──
+  const pedirLote = (accion) => {
+    if (bulkWorking || selectedIds.size === 0) return;
+    setPendienteLote({ accion, ids: [...selectedIds] });
   };
+  // Si cambia la selección mientras se pide confirmar, se cancela: no se actúa sobre otra cosa.
+  useEffect(() => {
+    if (!pendienteLote) return;
+    const mismos = pendienteLote.ids.length === selectedIds.size && pendienteLote.ids.every(id => selectedIds.has(id));
+    if (!mismos) setPendienteLote(null);
+  }, [selectedIds, pendienteLote]);
 
-  // ── Bulk reactivate ───────────────────────────────────────────────────────────
-  const bulkReactivate = async () => {
-    if (!window.confirm(`Reactivar ${selectedIds.size} cliente(s)?`)) return;
+  const ejecutarLote = async () => {
+    if (!pendienteLote || bulkWorking) return;
+    const { accion, ids } = pendienteLote;
+    setPendienteLote(null);
     setBulkWorking(true);
-    const ids = [...selectedIds];
+    const archivar = accion === "ARCHIVE";
     for (const id of ids) {
-      try { await api.updateLifecycle(id, { action: "REACTIVATE", reason: "Reactivado en lote" }); }
+      try { await api.updateLifecycle(id, { action: accion, reason: archivar ? "Archivado en lote" : "Reactivado en lote" }); }
       catch (e) { showNotif(`Error en ${id}: ${e.message}`, "error"); }
     }
-    showNotif(`${ids.length} cliente(s) reactivado(s)`);
+    showNotif(`${ids.length} cliente(s) ${archivar ? "archivado(s)" : "reactivado(s)"}`);
     setBulkWorking(false);
     load();
   };
+  const bulkArchive = () => pedirLote("ARCHIVE");
+  const bulkReactivate = () => pedirLote("REACTIVATE");
 
   // ── Bulk assign agent ─────────────────────────────────────────────────────────
   const openAgentPicker = () => {
@@ -2208,6 +2213,17 @@ function ClientsView({ user, showNotif, setView }) {
           {bulkBtn("Asignar agente", openAgentPicker)}
           {bulkBtn("Exportar CSV", exportCSV)}
           <button onClick={() => setSelectedIds(new Set())} style={{ marginLeft: "auto", fontSize: 12, background: "none", border: "none", color: "#6b7280", cursor: "pointer" }}>Limpiar selección</button>
+        </div>
+      )}
+      {pendienteLote && (
+        <div data-confirmar-lote={pendienteLote.accion}>
+          <ConfirmacionEnLinea
+            titulo={`${pendienteLote.accion === "ARCHIVE" ? "¿Archivar" : "¿Reactivar"} ${pendienteLote.ids.length} cliente(s)?`}
+            mensaje={`Acción: ${pendienteLote.accion === "ARCHIVE" ? "Archivar" : "Reactivar"} · Cantidad: ${pendienteLote.ids.length}`}
+            peligro={pendienteLote.accion === "ARCHIVE"}
+            textoConfirmar={`${pendienteLote.accion === "ARCHIVE" ? "Archivar" : "Reactivar"} ${pendienteLote.ids.length}`}
+            onConfirmar={ejecutarLote}
+            onCancelar={() => setPendienteLote(null)} />
         </div>
       )}
 
