@@ -96,3 +96,26 @@ test('y el ayudante existe y define la funcion de verdad', async () => {
   assert.match(a, /^correr_node_test\(\)/m,
     'el ayudante tiene que seguir definiendo correr_node_test');
 });
+
+test('GOS-378 · un rojo de la suite nombra la prueba que fallo', async () => {
+  // El defecto que fija: la etapa de las tres zonas se quedaba solo con los
+  // conteos --`# pass N # fail M`-- y tiraba el resto, asi que un rojo informaba
+  // que algo paso y nada mas. Eso costo cuatro rondas de busqueda a ciegas,
+  // descartando diecisiete archivos de prueba uno por uno, para algo que la
+  // propia salida sabia desde el primer segundo: el nombre lo tuvo que dar
+  // GitHub, no la puerta.
+  const g = await readFile('glv-connect/backend/herramientas/puerta-de-calidad.sh', 'utf8');
+
+  // Se mide que la rama del ROJO imprima las lineas `not ok`, no que el texto
+  // aparezca en alguna parte del archivo: una linea correcta fuera de esa rama
+  // no se ejecutaria nunca, que es la misma leccion que las pruebas de arriba.
+  const rama = /\*\)\s*\n\s*FALLAS=\$\(\(FALLAS \+ 1\)\)\n([\s\S]{0,400}?);;/m.exec(g);
+  assert.ok(rama, 'no encontre la rama que marca el rojo de las tres zonas');
+  assert.match(rama[1], /grep -E '\^not ok/,
+    'la rama del rojo tiene que imprimir las pruebas que fallaron, no solo el conteo');
+
+  // Y el conteo se conserva: es el veredicto. Si el detalle lo reemplazara, la
+  // puerta dejaria de poder decir verde o rojo.
+  assert.match(g, /grep -E '\^# \(pass\|fail\)'/,
+    'el conteo de pass/fail sigue siendo lo que decide el veredicto');
+});

@@ -155,14 +155,32 @@ trap 'rm -rf "$CERROJO"' EXIT INT TERM
 HUELLA_INICIAL="$( (cd "$RAIZ" && git rev-parse HEAD 2>/dev/null; \
                    cd "$RAIZ" && git status --porcelain 2>/dev/null) | md5sum | cut -d' ' -f1)"
 
+# ─── GOS-378 · UN ROJO TIENE QUE DECIR QUE PRUEBA FALLO ─────────────────────
+#
+# Esta etapa se quedaba SOLO con los conteos y tiraba el resto, asi que un rojo
+# informaba que algo paso y nada mas. Hoy me costo cuatro rondas de busqueda a
+# ciegas --descartando diecisiete archivos de prueba uno por uno-- para algo que
+# la propia salida sabia desde el primer segundo. Al final el nombre lo tuvo que
+# dar GitHub, no la puerta.
+#
+# Un instrumento que dice «hay algo mal» sin decir donde obliga a repetir el
+# trabajo que acaba de hacer. El conteo se conserva igual --es el veredicto-- y
+# la salida completa queda en un archivo para poder mirar el detalle que no cabe.
 echo "═══ 1 · Suite del backend, tres zonas horarias"
 for z in America/Bogota Asia/Tokyo Etc/GMT+12; do
   printf '  %-16s ' "$z"
-  salida="$(cd "$BACK" && TZ="$z" npm test 2>&1 | grep -E '^# (pass|fail)' | tr '\n' ' ')"
+  cruda="${TMPDIR:-/tmp}/gos-suite-$(echo "$z" | tr '/+' '--').log"
+  (cd "$BACK" && TZ="$z" npm test > "$cruda" 2>&1)
+  salida="$(grep -E '^# (pass|fail)' "$cruda" | tr '\n' ' ')"
   echo "$salida"
   case "$salida" in
     *"# fail 0"*) ;;
-    *) FALLAS=$((FALLAS + 1)); echo "  ↑ ROJO en $z" ;;
+    *)
+      FALLAS=$((FALLAS + 1))
+      echo "  ↑ ROJO en $z"
+      grep -E '^not ok [0-9]+' "$cruda" | head -20 | sed 's/^/      /'
+      echo "      (salida completa: $cruda)"
+      ;;
   esac
 done
 

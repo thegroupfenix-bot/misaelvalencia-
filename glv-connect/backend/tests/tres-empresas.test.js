@@ -117,9 +117,20 @@ test("ningún sitio del sistema vuelve a escribir la consulta a mano", () => {
   //                               dentro de la inicialización de `db/database`
   //                               y siembra la empresa de las filas de
   //                               inventario que ya existían.
+  //   db/schema/operationTerms.js  GOS-378 · el mismo caso, y esta detectora me
+  //                               lo cobró: en GOS-377 copié el patrón de
+  //                               `procurementInventory.js` para sembrar la
+  //                               empresa de los precios que ya existían, la
+  //                               consulta escrita a mano incluida, PERO NO SU
+  //                               EXENCIÓN. Comprobado antes de agregarlo, no
+  //                               supuesto: `services/tenantScope.js:28` requiere
+  //                               `db/database`, y `db/database.js:4231` carga
+  //                               este archivo, así que requerir el ayudante
+  //                               desde acá es un ciclo de verdad.
   const permitidos = new Set(["db/schema/tenancyFase5.js", "db/database.js",
                               "db/schema/cashDocuments.js",
                               "db/schema/procurementInventory.js",
+                              "db/schema/operationTerms.js",
                               "services/tenantScope.js"]);
   const copias = [];
 
