@@ -176,9 +176,13 @@ export function Fallo({ error, que = "estos datos", onRecargar }) {
   return (
     <div role="alert" style={{
       padding: "16px 18px",
-      border: "1px solid var(--danger, #b4232a)",
+      // GOS-413 · `--danger` NO EXISTE. Esto funcionaba solo por el respaldo
+      // `#b4232a`, que es fijo y no voltea; y el dia que alguien defina
+      // `--danger` la tarjeta cambiaria sola. Los tokens que si existen son
+      // `--danger-bg` y `--danger-bd`, y ademas voltean con el tema.
+      border: "1px solid var(--danger-bd)",
       borderRadius: 10,
-      background: "color-mix(in srgb, var(--danger, #b4232a) 8%, var(--surface-alt))",
+      background: "var(--danger-bg)",
     }}>
       <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 4 }}>
         No se pudieron cargar {que}

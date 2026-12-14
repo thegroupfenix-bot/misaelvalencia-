@@ -215,7 +215,7 @@ function Nueva({ cat, obrando, correr }) {
           {total?.ok && (
             <div style={{ padding: "10px 13px", borderRadius: 8,
                           border: "1px solid var(--line)",
-                          background: "color-mix(in srgb, var(--ok) 7%, transparent)" }}>
+                          background: "var(--ok-bg)" }}>
               <strong style={{ fontSize: 15 }}>
                 {total.total.toLocaleString("es-CO")} {total.currency}
               </strong>

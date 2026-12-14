@@ -24,7 +24,7 @@ import ExtractoContable from "./ExtractoContable.jsx";
 import { useAccion, AccionConMotivo } from "./ui/Acciones.jsx";
 
 const inp = { width: "100%", padding: "6px 8px", border: "1px solid var(--line)",
-              borderRadius: 6, background: "var(--surface)", color: "var(--text)" };
+              borderRadius: 6, background: "var(--surface)", color: "var(--fg)" };
 
 // GOS-285 · UNA CIFRA QUE PUEDE NO EXISTIR.
 //

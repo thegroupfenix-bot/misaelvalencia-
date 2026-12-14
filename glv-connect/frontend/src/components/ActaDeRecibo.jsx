@@ -167,8 +167,8 @@ function Pendiente({ d, obrando, correr }) {
           {/* A quién le va a quedar la novedad, dicho ANTES de guardar. */}
           {f.place && RESPONSABLE[f.place] && (
             <div style={{ fontSize: 12.5, padding: "8px 11px", borderRadius: 7,
-                          background: "color-mix(in srgb, var(--warn) 9%, transparent)",
-                          border: "1px solid var(--warn)" }}>
+                          background: "var(--warn-bg)",
+                          border: "1px solid var(--warn-bd)" }}>
               Si falta carga, la novedad va a sugerir que responde{" "}
               <strong>{RESPONSABLE[f.place]}</strong>.
             </div>
@@ -291,7 +291,7 @@ function Registrada({ a, obrando, correr }) {
 
   return (
     <div style={{
-      border: `1px solid ${a.hay_diferencia ? "var(--warn)" : "var(--line)"}`,
+      border: `1px solid ${a.hay_diferencia ? "var(--warn-bd)" : "var(--line)"}`,
       borderRadius: 8, padding: "10px 12px",
     }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 10,

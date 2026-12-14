@@ -21,19 +21,19 @@ const NOMBRE_TIPO = {
 const css = {
   wrap: { padding: "24px", fontFamily: "inherit" },
   header: { display: "flex", alignItems: "center", gap: 12, marginBottom: 24 },
-  title: { fontSize: 22, fontWeight: 700, color: "var(--text-primary)" },
+  title: { fontSize: 22, fontWeight: 700, color: "var(--color-text-primary)" },
   tabs: { display: "flex", gap: 8, marginBottom: 24, flexWrap: "wrap" },
   tab: (active) => ({
     padding: "8px 18px", borderRadius: 8, cursor: "pointer", fontWeight: 600, fontSize: 14,
-    background: active ? "var(--accent)" : "var(--surface-2)",
-    color: active ? "#fff" : "var(--text-secondary)",
+    background: active ? "var(--accent)" : "var(--surface-alt)",
+    color: active ? "#fff" : "var(--color-text-secondary)",
     border: "none", transition: "all .15s",
   }),
-  card: { background: "var(--surface-1)", borderRadius: 12, padding: 20, marginBottom: 16, border: "1px solid var(--border)" },
+  card: { background: "var(--surface)", borderRadius: 12, padding: 20, marginBottom: 16, border: "1px solid var(--line)" },
   grid2: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 16 },
   grid3: { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12, marginBottom: 16 },
-  label: { fontSize: 12, color: "var(--text-secondary)", marginBottom: 4, fontWeight: 600 },
-  val: { fontSize: 15, color: "var(--text-primary)" },
+  label: { fontSize: 12, color: "var(--color-text-secondary)", marginBottom: 4, fontWeight: 600 },
+  val: { fontSize: 15, color: "var(--color-text-primary)" },
   badge: (c) => ({
     display: "inline-block", padding: "3px 10px", borderRadius: 20, fontSize: 12, fontWeight: 700,
     background: c === "green" ? "#d1fae5" : c === "red" ? "#fee2e2" : c === "yellow" ? "#fef9c3" : "#e0e7ff",
@@ -41,26 +41,26 @@ const css = {
   }),
   btn: (variant = "primary") => ({
     padding: "9px 20px", borderRadius: 8, cursor: "pointer", fontWeight: 600, fontSize: 14, border: "none",
-    background: variant === "primary" ? "var(--accent)" : variant === "danger" ? "#ef4444" : "var(--surface-2)",
-    color: variant === "primary" || variant === "danger" ? "#fff" : "var(--text-primary)",
+    background: variant === "primary" ? "var(--accent)" : variant === "danger" ? "#ef4444" : "var(--surface-alt)",
+    color: variant === "primary" || variant === "danger" ? "#fff" : "var(--color-text-primary)",
   }),
   input: {
-    width: "100%", padding: "9px 12px", borderRadius: 8, border: "1px solid var(--border)",
-    background: "var(--surface-2)", color: "var(--text-primary)", fontSize: 14, boxSizing: "border-box",
+    width: "100%", padding: "9px 12px", borderRadius: 8, border: "1px solid var(--line)",
+    background: "var(--surface-alt)", color: "var(--color-text-primary)", fontSize: 14, boxSizing: "border-box",
   },
   select: {
-    width: "100%", padding: "9px 12px", borderRadius: 8, border: "1px solid var(--border)",
-    background: "var(--surface-2)", color: "var(--text-primary)", fontSize: 14,
+    width: "100%", padding: "9px 12px", borderRadius: 8, border: "1px solid var(--line)",
+    background: "var(--surface-alt)", color: "var(--color-text-primary)", fontSize: 14,
   },
   errBox: { background: "#fee2e2", color: "#991b1b", padding: 12, borderRadius: 8, marginBottom: 12 },
   sucBox: { background: "#d1fae5", color: "#065f46", padding: 12, borderRadius: 8, marginBottom: 12 },
   kpiGrid: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 12, marginBottom: 24 },
-  kpi: { background: "var(--surface-1)", borderRadius: 10, padding: 16, border: "1px solid var(--border)", textAlign: "center" },
+  kpi: { background: "var(--surface)", borderRadius: 10, padding: 16, border: "1px solid var(--line)", textAlign: "center" },
   kpiNum: { fontSize: 28, fontWeight: 800, color: "var(--accent)" },
-  kpiLab: { fontSize: 12, color: "var(--text-secondary)", marginTop: 4 },
+  kpiLab: { fontSize: 12, color: "var(--color-text-secondary)", marginTop: 4 },
   table: { width: "100%", borderCollapse: "collapse", fontSize: 14 },
-  th: { textAlign: "left", padding: "10px 12px", borderBottom: "2px solid var(--border)", color: "var(--text-secondary)", fontWeight: 700, fontSize: 12 },
-  td: { padding: "10px 12px", borderBottom: "1px solid var(--border)", color: "var(--text-primary)" },
+  th: { textAlign: "left", padding: "10px 12px", borderBottom: "2px solid var(--line)", color: "var(--color-text-secondary)", fontWeight: 700, fontSize: 12 },
+  td: { padding: "10px 12px", borderBottom: "1px solid var(--line)", color: "var(--color-text-primary)" },
 };
 
 function Field({ label, children }) {
@@ -149,7 +149,7 @@ function Panel({ user }) {
         <div style={css.card}>
           <h3 style={{ marginTop: 0 }}>Alertas Activas</h3>
           {alerts.map(a => (
-            <div key={a.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "8px 0", borderBottom: "1px solid var(--border)" }}>
+            <div key={a.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "8px 0", borderBottom: "1px solid var(--line)" }}>
               <span style={css.badge(a.severity === "HIGH" ? "red" : a.severity === "MEDIUM" ? "yellow" : "blue")}>{a.severity}</span>
               <span style={{ flex: 1 }}>{a.message}</span>
               <button style={css.btn("secondary")} onClick={() => ack(a.id)}>✓ Acusar</button>
@@ -432,7 +432,7 @@ function FixtureDetail({ user, fixture, onBack }) {
         {tab === "resumen" && (
           <div>
             <div style={css.grid3}>
-              <Field label="Buque">{data.vessel_name} <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>IMO: {data.imo_number}</span></Field>
+              <Field label="Buque">{data.vessel_name} <span style={{ fontSize: 12, color: "var(--color-text-secondary)" }}>IMO: {data.imo_number}</span></Field>
               <Field label="Puerto Carga">{data.loading_port}</Field>
               <Field label="Puerto Descarga">{data.discharge_port}</Field>
               <Field label="Carga">{data.cargo_description} — {data.cargo_quantity} {data.cargo_unit}</Field>
@@ -453,7 +453,7 @@ function FixtureDetail({ user, fixture, onBack }) {
             {data.recap_text && (
               <div style={{ marginTop: 12 }}>
                 <div style={css.label}>Recap</div>
-                <pre style={{ background: "var(--surface-2)", padding: 12, borderRadius: 8, fontSize: 13, whiteSpace: "pre-wrap", margin: 0 }}>
+                <pre style={{ background: "var(--surface-alt)", padding: 12, borderRadius: 8, fontSize: 13, whiteSpace: "pre-wrap", margin: 0 }}>
                   {data.recap_text}
                 </pre>
               </div>
@@ -1053,8 +1053,8 @@ function VoyageDetail({ voyage, onBack }) {
         <h4>Cronología</h4>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 20px" }}>
           {events.map(ev => (
-            <div key={ev.k} style={{ display: "flex", justifyContent: "space-between", padding: "4px 0", borderBottom: "1px solid var(--border)" }}>
-              <span style={{ color: "var(--text-secondary)", fontSize: 13 }}>{ev.l}</span>
+            <div key={ev.k} style={{ display: "flex", justifyContent: "space-between", padding: "4px 0", borderBottom: "1px solid var(--line)" }}>
+              <span style={{ color: "var(--color-text-secondary)", fontSize: 13 }}>{ev.l}</span>
               <span style={{ fontWeight: 600, fontSize: 13 }}>{data[ev.k] || "—"}</span>
             </div>
           ))}

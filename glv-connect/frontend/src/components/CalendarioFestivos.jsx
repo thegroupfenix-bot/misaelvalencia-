@@ -116,8 +116,8 @@ export function CalendarioFestivos() {
                 // aviso, no de celebración. Los ya pasados se apagan para que
                 // el aviso siga significando algo —un aviso que sale siempre se
                 // aprende a ignorar, y en este sistema ya hubo uno así—.
-                border: `1px solid ${pasado ? "var(--line)" : "var(--warn)"}`,
-                background: pasado ? "transparent" : "color-mix(in srgb, var(--warn) 9%, transparent)",
+                border: `1px solid ${pasado ? "var(--line)" : "var(--warn-bd)"}`,
+                background: pasado ? "transparent" : "var(--warn-bg)",
                 opacity: pasado ? .5 : 1,
               }}>
                 <div>

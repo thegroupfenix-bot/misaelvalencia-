@@ -116,8 +116,8 @@ export function Credenciales({ user }) {
 function Fila({ c, propia, obrando, correr }) {
   return (
     <div style={{
-      border: `1px solid ${c.sirve_para_firmar ? "var(--ok)"
-                          : c.habilita ? "var(--warn)" : "var(--line)"}`,
+      border: `1px solid ${c.sirve_para_firmar ? "var(--ok-bd)"
+                          : c.habilita ? "var(--warn-bd)" : "var(--line)"}`,
       borderRadius: 8, padding: "10px 12px",
     }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 10,

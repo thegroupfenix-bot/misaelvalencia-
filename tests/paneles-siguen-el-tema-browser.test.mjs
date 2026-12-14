@@ -100,7 +100,20 @@ for (const tema of ['dark', 'light']) {
 
   const r = await page.evaluate(([AREA, ANCLA, TITULO]) => {
     const ancla = new RegExp(ANCLA, 'i');
-    const num = (s) => (String(s).match(/[\d.]+/g) || []).map(Number);
+    // GOS-413 · Lee TAMBIEN `color(srgb r g b / a)`, que es como el navegador
+    // computa un `color-mix`. Sus canales van de 0 a 1 y el lector anterior los
+    // trataba como 0-255: 0,95 se volvia 1, y el fondo del cartel de fallo
+    // compartido salia como `rgb(1,1,1)` --casi negro-- cuando es rosa claro.
+    // Cuatro ciclos reportando ese falso positivo antes de mirarlo.
+    const num = (s) => {
+      const t = String(s);
+      const n = (t.match(/[\d.]+/g) || []).map(Number);
+      if (/^color\(\s*srgb/i.test(t)) {
+        const a = n.length > 3 ? n[3] : 1;
+        return [n[0] * 255, n[1] * 255, n[2] * 255, a];
+      }
+      return n;
+    };
     const lum = (rgb) => { const c = rgb.map(v => v/255).map(v => v <= 0.03928 ? v/12.92 : Math.pow((v+0.055)/1.055, 2.4));
       return 0.2126*c[0] + 0.7152*c[1] + 0.0722*c[2]; };
     const ratio = (a, bb) => { const [x, y] = [lum(a), lum(bb)].sort((p,q)=>q-p); return (x+0.05)/(y+0.05); };

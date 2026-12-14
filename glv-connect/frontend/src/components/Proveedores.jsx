@@ -146,7 +146,7 @@ export function Proveedores() {
               style={{
                 display: "grid", gap: 6, padding: 10, borderRadius: 8,
                 border: "1px solid var(--color-border-tertiary)",
-                background: abierto === p.id ? "var(--color-bg-secondary)" : "transparent",
+                background: abierto === p.id ? "var(--surface-alt)" : "transparent",
               }}
             >
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -360,7 +360,7 @@ function Facturas({ proveedorId, obrando, correr }) {
                   orden de {f.order_kind === "COMPRA" ? "compra" : "servicio"} #{f.order_id}
                 </span>
                 {f.order_valid_until && (
-                  <span style={{ color: vencida ? "var(--color-danger)" : undefined }}>
+                  <span style={{ color: vencida ? "var(--danger-fg)" : undefined }}>
                     vigente hasta {f.order_valid_until}
                     {vencida && " — VENCIDA: pida orden actualizada"}
                   </span>

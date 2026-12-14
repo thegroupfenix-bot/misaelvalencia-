@@ -303,9 +303,9 @@ function Nueva({ cat, obrando, correr }) {
             if (!n) return null;
             return (
               <div style={{ fontSize: 12, padding: "9px 12px", borderRadius: 7,
-                            border: `1px solid ${n.confirmed ? "var(--line)" : "var(--warn)"}`,
+                            border: `1px solid ${n.confirmed ? "var(--line)" : "var(--warn-bd)"}`,
                             background: n.confirmed ? "transparent"
-                              : "color-mix(in srgb, var(--warn) 8%, transparent)" }}>
+                              : "var(--warn-bg)" }}>
                 <div>{n.applies_to}</div>
                 {!n.confirmed && (
                   <div style={{ marginTop: 5, color: "var(--muted)" }}>
@@ -357,7 +357,7 @@ function Pendiente({ d, cat, obrando, correr }) {
 
   return (
     <div style={{
-      border: `1px solid ${d.vencido ? "var(--danger)" : "var(--line)"}`,
+      border: `1px solid ${d.vencido ? "var(--danger-bd)" : "var(--line)"}`,
       borderRadius: 8, padding: "10px 12px",
     }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 10,
@@ -430,7 +430,7 @@ function Declarar({ d, obrando, correr, onCerrar }) {
     <div style={{ marginTop: 12, border: "1px solid var(--line)", borderRadius: 8,
                   padding: 12, display: "grid", gap: 10 }}>
       {!d.numeral && (
-        <div style={{ fontSize: 12.5, color: "var(--danger)" }}>
+        <div style={{ fontSize: 12.5, color: "var(--danger-fg)" }}>
           Falta el <strong>numeral cambiario</strong>. Es parte de los datos
           mínimos: sin él el banco no puede radicar la declaración.
         </div>
