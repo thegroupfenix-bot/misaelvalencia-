@@ -2040,6 +2040,15 @@ function ClientsView({ user, showNotif, setView }) {
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [bulkAction, setBulkAction] = useState("");
   const [agents, setAgents]       = useState([]);
+  // GOS-469 · Los NIT repetidos. La ruta existía desde GOS-63, estaba probada, y
+  // ninguna pantalla la llamaba: el sistema detectaba el mismo contribuyente
+  // escrito de tres formas distintas y no se lo decía a nadie.
+  //
+  // El dueño lo pidió con estas palabras: «si aparecen debe activar verificacion
+  // de cliente, mantener el primero y detener activacion del nuevo informando
+  // nit en uso y registrado». El bloqueo del alta ya existe; faltaba el
+  // «si aparecen».
+  const [nitDup, setNitDup] = useState(null);
   const [showAgentPicker, setShowAgentPicker] = useState(false);
   const [bulkWorking, setBulkWorking] = useState(false);
   // Confirmación en línea de Archivar/Reactivar: guarda la acción y los ids elegidos al pedirla.
@@ -2052,6 +2061,18 @@ function ClientsView({ user, showNotif, setView }) {
     api.getClients().then(setClients).catch(e => showNotif(e.message, "error")).finally(() => setLoading(false));
   };
   useEffect(load, []);
+
+  // GOS-469 · Se pide aparte y su fallo NO rompe la pantalla: un 403 acá —el
+  // informe pide nivel 65— tiene que dejar la lista de clientes funcionando. Si
+  // lo metiera dentro de `load`, quien no tenga ese nivel se quedaría sin
+  // pantalla de clientes por no poder ver un informe accesorio.
+  useEffect(() => {
+    let vivo = true;
+    api.nitDuplicados()
+      .then(r => { if (vivo) setNitDup(r); })
+      .catch(() => { if (vivo) setNitDup(null); });
+    return () => { vivo = false; };
+  }, []);
 
   const KYC_OPTIONS = ["PRE_REGISTRATION","UNDER_REVIEW","COMPLIANCE_APPROVED","COMMERCIAL_APPROVED","ACTIVE_CLIENT","REJECTED"];
   const KYC_LABELS  = { PRE_REGISTRATION:"Pre-registro", UNDER_REVIEW:"En revisión", COMPLIANCE_APPROVED:"Compliance OK", COMMERCIAL_APPROVED:"Comercial OK", ACTIVE_CLIENT:"Cliente Activo", REJECTED:"Rechazado" };
@@ -2166,6 +2187,73 @@ function ClientsView({ user, showNotif, setView }) {
           <i className="ti ti-building-plus" style={{ fontSize: 16 }} />Nueva Contraparte
         </button>
       </div>
+
+      {/* ─── GOS-469 · NIT REPETIDO ─────────────────────────────────────────
+          Va ARRIBA de los filtros y de la lista, a propósito: un NIT repetido se
+          arregla antes de seguir registrando, no después de buscar entre
+          doscientas filas. Si estuviera abajo, nadie lo vería.
+
+          Solo aparece cuando HAY repetidos. Una tarjeta permanente que casi
+          siempre dice «todo bien» es una tarjeta que se deja de leer, y
+          entonces el día que diga otra cosa tampoco se lee. */}
+      {nitDup?.duplicados?.length > 0 && (
+        <div style={{ marginBottom: 12, padding: "12px 16px", borderRadius: 10,
+                      background: "var(--danger-bg)",
+                      border: "1px solid var(--line)" }}>
+          <strong style={{ fontSize: 14 }}>
+            {nitDup.grupos} NIT repetido(s): el mismo contribuyente en más de un registro
+          </strong>
+          <p style={{ margin: "6px 0 10px", fontSize: 13 }}>
+            {/* El motivo viene del servidor y se muestra tal cual: explica que
+                mientras haya repetidos el índice único de la base no se puede
+                crear, que es la consecuencia real y no un consejo. */}
+            {nitDup.nota}
+          </p>
+          <div style={{ display: "grid", gap: 8 }}>
+            {nitDup.duplicados.map((g, i) => (
+              <div key={i} style={{ padding: "8px 11px", borderRadius: 8,
+                                    background: "var(--surface)",
+                                    border: "1px solid var(--line)" }}>
+                <div style={{ fontSize: 12.5, marginBottom: 5 }}>
+                  Escrito como{" "}
+                  {g.escrito_como.map((t, j) => (
+                    <span key={j} style={{ fontFamily: "var(--font-mono)",
+                                           background: "var(--chip-bg)",
+                                           color: "var(--chip-fg)",
+                                           padding: "1px 6px", borderRadius: 4,
+                                           marginRight: 5 }}>{t}</span>
+                  ))}
+                  {/* Las formas se muestran TODAS porque son la explicación de
+                      por qué dos filas son el mismo contribuyente: «890.903.938-8»
+                      y «8909039388» no se parecen a simple vista. */}
+                </div>
+                <div style={{ display: "grid", gap: 4 }}>
+                  {g.clientes.map(c => (
+                    <div key={c.id} style={{ display: "flex", gap: 8, fontSize: 12.5,
+                                             alignItems: "baseline", flexWrap: "wrap" }}>
+                      <span style={{ fontFamily: "var(--font-mono)" }}>
+                        {c.glv_code_permanent || c.glv_code || `#${c.id}`}
+                      </span>
+                      <strong>{c.company || c.name}</strong>
+                      <span style={{ color: "var(--color-text-secondary)" }}>
+                        {c.kyc_status || "sin verificar"}
+                      </span>
+                      <button onClick={() => setView(`client-detail:${c.id}`)}
+                              style={{ marginLeft: "auto", padding: "2px 9px",
+                                       fontSize: 12, borderRadius: 6,
+                                       border: "1px solid var(--line)",
+                                       background: "var(--surface)",
+                                       color: "var(--fg)", cursor: "pointer" }}>
+                        Abrir
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Filters */}
       <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
