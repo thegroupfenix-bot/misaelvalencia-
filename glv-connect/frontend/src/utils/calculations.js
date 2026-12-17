@@ -1,3 +1,4 @@
+import { decimalesDe } from "../lib/plata.js";
 // Commercial Calculation Engine — GLV SAT v3
 // All monetary values returned in the selected currency.
 
@@ -274,7 +275,18 @@ export function calcCommercialSummary({
  */
 export function fmtMoney(value, currency = "USD", compact = false) {
   if (!value && value !== 0) return "—";
-  const opts = { style: "currency", currency, maximumFractionDigits: 0 };
+  // GOS-467 · Los centavos se muestran CUANDO LOS HAY.
+  //
+  // Esto truncaba a cero, así que un valor de embarque de USD 48.320,75 salía
+  // «$48,321» en la oferta. Son los números con los que se cotiza.
+  //
+  // La regla viene de `lib/plata.js` y no está copiada acá: ya tuvimos esa
+  // regla escrita en cinco sitios, en tres versiones distintas. El idioma SÍ se
+  // queda —`en-US` es el formato de los documentos de exportación—, que es lo
+  // único que este formateador tiene de propio.
+  const dec = decimalesDe(value);
+  const opts = { style: "currency", currency,
+                 minimumFractionDigits: dec, maximumFractionDigits: dec };
   if (compact && Math.abs(value) >= 1_000_000) {
     return (value / 1_000_000).toFixed(2) + "M " + currency;
   }

@@ -30,6 +30,8 @@ import { buildCorporatePositioning } from "../core/pdf/CorporatePositioningEngin
 import { buildBuyerConfidence } from "../core/pdf/BuyerConfidenceEngine.js";
 import { buildRiskMitigation } from "../core/pdf/RiskMitigationEngine.js";
 import { buildExecutiveClosing } from "../core/pdf/ExecutiveClosingEngine.js";
+// GOS-467 · La regla de los centavos, escrita una vez.
+import { decimalesDe } from "../lib/plata.js";
 
 // ─── V8.1: Safe PDF context resolver ─────────────────────────────────────────
 // Wraps any field extraction in a try/catch with a typed fallback.
@@ -461,7 +463,14 @@ function ExecOperationSummaryTable({ product, origin, destination, incoterm, tot
   };
   const L = labels[lang === "en" ? "en" : "es"];
 
-  const fmt = (n) => n ? `${currency || "USD"} ${Number(n).toLocaleString("en-US", { maximumFractionDigits: 0 })}` : null;
+  // GOS-467 · Los centavos se muestran cuando los hay. Truncaba a cero, así
+  // que un valor de contrato con centavos salía redondeado en la tabla de resumen de operación del PDF.
+  // La regla viene de `lib/plata.js`: escrita una vez, no cinco.
+  const fmt = (n) => n
+    ? `${currency || "USD"} ${Number(n).toLocaleString("en-US", {
+        minimumFractionDigits: decimalesDe(n),
+        maximumFractionDigits: decimalesDe(n) })}`
+    : null;
   const validStr = validityDays ? `${validityDays} ${lang === "en" ? "days" : "días"}` : null;
 
   const rowMap = {

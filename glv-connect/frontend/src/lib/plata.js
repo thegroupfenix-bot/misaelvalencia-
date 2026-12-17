@@ -61,6 +61,31 @@ const LOCALES = {
 const PREDETERMINADO = "es-CO";
 
 /**
+ * Cuántos decimales lleva este importe: los que tenga, o ninguno.
+ *
+ * GOS-467 · Se exporta aparte porque hay formateadores que NO pueden usar
+ * `plata()` entera: el PDF y el motor comercial escriben en `en-US` —es el
+ * formato de los documentos de exportación— y cambiarles el idioma movería la
+ * coma y el punto en cada papel ya emitido. Lo que sí tienen que compartir es la
+ * REGLA, que es donde estaba el defecto.
+ *
+ * Si cada uno la copiara, volveríamos a tener la regla escrita en cinco sitios,
+ * que es de donde venimos: tres copias de `plata` que no eran iguales.
+ *
+ * Se redondea a centavos antes de preguntar y no se mira `n % 1`: un entero que
+ * viaja como 970.0000000000001 tiene resto y no tiene centavos de más. Ese
+ * residuo es real —GOS-463 lo encontró en los saldos de caja menor—.
+ *
+ * @param {number} n
+ * @returns {0|2}
+ */
+export function decimalesDe(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v)) return 0;
+  return Math.round(v * 100) % 100 === 0 ? 0 : 2;
+}
+
+/**
  * Formatea un importe con su moneda.
  *
  * @param {number|string|null|undefined} valor
@@ -85,7 +110,7 @@ export function plata(valor, moneda = "COP", opciones = {}) {
     // ¿Tiene centavos? Se mira con el valor redondeado a dos decimales, no con
     // `n % 1`: un 1.234,56 guardado como 1234.5600000000001 tiene resto y no
     // tiene centavos de más.
-    : (Math.round(n * 100) % 100 === 0 ? 0 : 2);
+    : decimalesDe(n);
 
   try {
     return new Intl.NumberFormat(LOCALES[mon] || PREDETERMINADO, {
