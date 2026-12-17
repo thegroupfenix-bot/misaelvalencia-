@@ -425,10 +425,18 @@ const SIN_PANTALLA = [
   // como medidas. De 15, 4 eran falsas, así que la deuda real era 11 —y hoy,
   // con tres cerradas desde entonces, son 8—.
 
-  // Una solicitud de autoridad que no se puede ni sustentar ni presentar: sin
-  // evidencia y sin envío, queda abierta sin camino.
-  "POST /authority/requests/:id/evidence",
-  "POST /authority/requests/:id/submit",
+  // GOS-453 · Acá estaban «sustentar» y «presentar» una solicitud de autoridad,
+  // y se cerraron: el expediente tiene ahora el formulario de soporte y el botón
+  // de enviar, los dos solo sobre un BORRADOR.
+  //
+  // Y buscarles pantalla destapó el defecto que de verdad pesaba: la ORDEN DE
+  // SERVICIO creaba su solicitud y no la enviaba, así que el control de techo de
+  // gasto no le llegaba a nadie. Está cerrado en GOS-453 y medido por conducta.
+  //
+  // El soporte va ARRIBA del envío en la pantalla a propósito: una solicitud
+  // externa no se puede enviar sin al menos uno, y con el envío primero el
+  // usuario pulsaría, le saldría SOPORTE_REQUERIDO, y recién ahí vería dónde
+  // cargarlo.
 
   // El estado de un catálogo de credenciales —activar o desactivar un tipo—.
   "POST /credentials/catalogs/:cual/:code/estado",

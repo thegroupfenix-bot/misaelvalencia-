@@ -1355,3 +1355,33 @@ decisión técnica.
 
 Si la respuesta es que siempre debe haber remisión de GLV, el sistema impide
 registrar el acta sin ella.
+
+---
+
+**P61. ¿Qué clases de soporte puede llevar una solicitud de autorización, y hay alguna obligatoria?**
+
+Una solicitud nacida fuera del sistema —un oficio de la autoridad portuaria, una
+resolución, un requerimiento— no se puede enviar sin al menos un soporte: el
+motor lo exige con `SOPORTE_REQUERIDO`, y hace bien, porque sin la prueba de lo
+que se pidió no hay contra qué contrastar lo que se autorizó.
+
+**Lo que encontré al construirle la pantalla (GOS-453):** el campo que dice *qué
+clase de soporte es* —`kind`— es **texto libre**. El servidor solo comprueba que
+no venga vacío. Así que una misma clase de documento va a quedar escrita de
+cinco formas —«oficio», «Oficio», «of.», «oficio recibido», «OFICIO»— y después
+no se puede contar ni buscar.
+
+Es el mismo patrón que usted ya corrigió en los tipos de documento de proveedor:
+un campo libre donde debería haber catálogo.
+
+**Valor por omisión hoy:** campo libre con una ayuda que sugiere «oficio
+recibido, correo, resolución, acta». Funciona, y queda desparejo.
+
+**Lo que necesito de usted:** la lista de clases de soporte que de verdad se
+usan, y si alguna es obligatoria según de dónde venga la solicitud. Con eso lo
+vuelvo desplegable y dejo de depender de cómo lo escriba cada quien.
+
+**Por qué no la invento:** poner una lista de cinco valores que yo me imagine
+significa que el día que llegue un soporte de una clase que no está, la persona
+va a escoger «el más parecido», y entonces el catálogo miente con la apariencia
+de estar ordenado. Peor que el texto libre, que al menos se ve desordenado.

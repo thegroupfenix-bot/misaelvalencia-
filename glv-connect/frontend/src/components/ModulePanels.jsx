@@ -3086,7 +3086,11 @@ export function AuthorityPanel() {
         </div>
       </Card>
 
-      {abierta && <Expediente_ id={abierta} onCerrar={() => setAbierta(null)} />}
+      {abierta && <Expediente_ id={abierta} onCerrar={() => setAbierta(null)}
+                    /* GOS-453 · Enviar una solicitud le cambia el estado, y la
+                       lista de arriba lo muestra: sin esto, el expediente diría
+                       EN_CURSO y la tabla seguiría diciendo BORRADOR. */
+                    onCambio={() => { solicitudes.recargar(); pendientes.recargar(); }} />}
 
       <Card>
         <strong>Catálogo de autoridades</strong>
@@ -3126,13 +3130,26 @@ export function AuthorityPanel() {
   );
 }
 
-function Expediente_({ id, onCerrar }) {
-  const { datos, cargando, error } = useDatos(`/authority/requests/${id}`);
+function Expediente_({ id, onCerrar, onCambio }) {
+  const { datos, cargando, error, recargar } = useDatos(`/authority/requests/${id}`);
+  // GOS-453 · Los ganchos van ANTES de cualquier retorno temprano. React exige
+  // que se llamen siempre en el mismo orden, y ponerlos después de los tres
+  // `return` de abajo revienta la pantalla en cuanto deja de cargar. Es un
+  // error que no se ve al escribirlo y se ve en una pantalla en blanco.
+  const refrescar = () => { recargar(); if (onCambio) onCambio(); };
+  const envio = useAccion({ onHecho: refrescar });
+  const soporte = useAccion({ onHecho: refrescar });
+  const [tipo, setTipo] = useState("");
+  const [referencia, setReferencia] = useState("");
+  const [nota, setNota] = useState("");
+
   if (cargando) return <Card><span style={{ opacity: 0.6 }}>Cargando…</span></Card>;
   if (error) return <Card tone="danger">{error.message}</Card>;
   if (!datos) return null;
 
   const { request, steps = [], evidence = [] } = datos;
+  const borrador = request.status === "BORRADOR";
+  const externa = request.origin === "EXTERNA";
 
   return (
     <Card tone="surface">
@@ -3156,16 +3173,96 @@ function Expediente_({ id, onCerrar }) {
           ]} />
       </div>
 
-      {request.origin === "EXTERNA" && (
+      {/* GOS-453 · Antes esta lista se pintaba SOLO para las externas, y ahora
+          que se pueden cargar soportes desde acá eso dejaría a una solicitud
+          interna recibiendo el soporte sin mostrarlo: el usuario lo carga, el
+          servidor lo guarda, y la pantalla sigue igual. Así que se pinta
+          también cuando HAY soportes, sea cual sea el origen. La explicación de
+          por qué una externa los exige se queda solo para las externas, porque
+          en una interna no viene a cuento. */}
+      {(request.origin === "EXTERNA" || evidence.length > 0) && (
         <div style={{ marginTop: 12 }}>
           <strong style={{ fontSize: 13 }}>Soportes</strong>
-          <p style={{ margin: "4px 0 8px", fontSize: 12, opacity: 0.75 }}>
-            Una solicitud nacida fuera del sistema no se tramita sin la prueba de
-            lo que se pidió: sin ella no hay contra qué contrastar lo autorizado.
-          </p>
+          {request.origin === "EXTERNA" && (
+            <p style={{ margin: "4px 0 8px", fontSize: 12, opacity: 0.75 }}>
+              Una solicitud nacida fuera del sistema no se tramita sin la prueba de
+              lo que se pidió: sin ella no hay contra qué contrastar lo autorizado.
+            </p>
+          )}
           <Lista filas={evidence}
             cols={[["kind", "Tipo"], ["reference", "Referencia"],
                    ["note", "Nota"], ["uploaded_at", "Cargado", fmtFecha]]} />
+        </div>
+      )}
+
+      {/* ─── GOS-453 · Sustentar y enviar: los dos botones que faltaban ─────
+          Una solicitud en BORRADOR no está en la bandeja de nadie: el motor
+          exige EN_CURSO para mostrarla. Sin estos dos botones, una solicitud
+          creada a mano no tenía forma de salir del borrador y se quedaba
+          invisible para siempre.
+
+          Solo sobre un BORRADOR. Sobre una ya enviada el servidor responde
+          YA_ENVIADA, y ofrecer un botón que el servidor va a rechazar es
+          enseñarle al usuario a desconfiar de los botones. */}
+      {borrador && (
+        <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--line)" }}>
+          <strong style={{ fontSize: 13 }}>Esta solicitud todavía no se ha enviado</strong>
+          <p style={{ margin: "4px 0 10px", fontSize: 12, opacity: 0.8 }}>
+            En borrador no le aparece a nadie en su bandeja. Hasta que no se
+            envíe, nadie la va a decidir.
+          </p>
+
+          {/* El soporte va ARRIBA del envío a propósito: una solicitud externa
+              no se puede enviar sin al menos uno, así que si el botón de
+              enviar estuviera primero, el usuario pulsaría, le saldría
+              SOPORTE_REQUERIDO y recién ahí vería dónde cargarlo. */}
+          <div style={{ display: "grid", gap: 8, maxWidth: 520 }}>
+            <Field label="Tipo de soporte"
+                   hint="Qué clase de prueba es: oficio recibido, correo, resolución, acta. Queda tal cual se escriba.">
+              <input style={inputEstilo}
+                     value={tipo} disabled={soporte.obrando}
+                     onChange={e => setTipo(e.target.value)} />
+            </Field>
+            <Field label="Referencia" hint="Número de radicado, de oficio o del correo. Opcional.">
+              <input style={inputEstilo}
+                     value={referencia} disabled={soporte.obrando}
+                     onChange={e => setReferencia(e.target.value)} />
+            </Field>
+            <Field label="Nota" hint="Qué dice el soporte, para quien lo lea sin tenerlo delante. Opcional.">
+              <input style={inputEstilo}
+                     value={nota} disabled={soporte.obrando}
+                     onChange={e => setNota(e.target.value)} />
+            </Field>
+            <div>
+              <Btn disabled={soporte.obrando || !tipo.trim()}
+                   onClick={() => soporte.correr(
+                     () => apiFetch(`/authority/requests/${id}/evidence`,
+                       { method: "POST", body: { kind: tipo.trim(),
+                                                 reference: referencia.trim() || null,
+                                                 note: nota.trim() || null } })
+                       .then(r => { setTipo(""); setReferencia(""); setNota(""); return r; }))}>
+                Agregar soporte
+              </Btn>
+            </div>
+            <soporte.Aviso />
+          </div>
+
+          <div style={{ marginTop: 12 }}>
+            {externa && evidence.length === 0 && (
+              <p style={{ margin: "0 0 8px", fontSize: 12.5, color: "var(--warn-fg, var(--fg))" }}>
+                Es una solicitud <strong>externa</strong> y no tiene ningún
+                soporte: el servidor no la va a dejar enviar. Cargue primero la
+                prueba de lo que se pidió.
+              </p>
+            )}
+            <Btn variant="primary"
+                 disabled={envio.obrando || (externa && evidence.length === 0)}
+                 onClick={() => envio.correr(
+                   () => apiFetch(`/authority/requests/${id}/submit`, { method: "POST" }))}>
+              Enviar a autorización
+            </Btn>
+            <envio.Aviso />
+          </div>
         </div>
       )}
     </Card>
