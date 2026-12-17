@@ -3,6 +3,7 @@ import { DocumentosComerciales } from "./DocumentosComerciales.jsx";
 import AnticiposDeCliente from "./AnticiposDeCliente.jsx";
 import { DeclaracionDeCambio } from "./DeclaracionDeCambio.jsx";
 import { api } from "../api.js";
+import { decimalesDe } from "../lib/plata.js";
 
 const safeCurrency = (currency) => {
   const code = typeof currency === "string" ? currency.trim().toUpperCase() : "";
@@ -16,7 +17,10 @@ const safeCurrency = (currency) => {
 };
 
 const fmt = (n, currency = "USD") =>
-  new Intl.NumberFormat("en-US", { style: "currency", currency: safeCurrency(currency), maximumFractionDigits: 0 }).format(Number(n) || 0);
+  new Intl.NumberFormat("en-US", { style: "currency", currency: safeCurrency(currency),
+    // GOS-467 · Los centavos que existen se muestran. Truncaba a cero.
+    minimumFractionDigits: decimalesDe(n), maximumFractionDigits: decimalesDe(n) })
+    .format(Number(n) || 0);
 
 const formatDate = (value) => value ? String(value).replace(" ", "T").slice(0, 10) : "—";
 

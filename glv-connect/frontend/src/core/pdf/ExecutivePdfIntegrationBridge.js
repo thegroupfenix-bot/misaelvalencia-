@@ -18,6 +18,8 @@ import { buildExecutiveTimeline, buildCompactTimeline, TIMELINE_STAGES }       f
 import { assembleClientSummary }                                                from "./ExecutiveClientSummaryEngine.js";
 import { buildAuditFooterBlock, buildCertificationsBlock, buildTraceabilityBlock } from "./ExecutiveComplianceEngine.js";
 import { EXECUTIVE_COLORS, EXECUTIVE_TYPOGRAPHY, EXECUTIVE_SPACING, BADGE_STYLES } from "./ExecutiveVisualIdentityEngine.js";
+// GOS-467 · La regla de los centavos, escrita una vez.
+import { decimalesDe } from "../../lib/plata.js";
 
 // ─── Re-export visual tokens for GlvPDF.jsx consumption ────────────────────────
 export { EXECUTIVE_COLORS, EXECUTIVE_TYPOGRAPHY, EXECUTIVE_SPACING, BADGE_STYLES };
@@ -78,7 +80,11 @@ export function buildCoverPageData({
     : null;
 
   const fmtValue = totalValue
-    ? `${currency || "USD"} ${Number(totalValue).toLocaleString("en-US", { maximumFractionDigits: 0 })}`
+    // GOS-467 · Los centavos se muestran cuando los hay. Truncaba a cero, así
+    // que un valor de contrato con centavos salía redondeado en el resumen ejecutivo del PDF.
+    ? `${currency || "USD"} ${Number(totalValue).toLocaleString("en-US", {
+        minimumFractionDigits: decimalesDe(totalValue),
+        maximumFractionDigits: decimalesDe(totalValue) })}`
     : null;
 
   const shipmentWindow = containerType
