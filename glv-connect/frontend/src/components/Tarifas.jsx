@@ -464,9 +464,339 @@ function Comparar({ obrando, correr }) {
 
 // ─── La pantalla ────────────────────────────────────────────────────────────
 
+// ─── GOS-455 · El catálogo de tarifas, que no se podía tocar ────────────────
+//
+// LO QUE ENCONTRÉ, MEDIDO CONTRA LA BASE: la siembra trae DOS tarifas, las dos
+// en estado VIGENTE, con dieciséis partidas. Y `POST /tariffs/:id/items` se
+// niega a tocar una vigente —«cree una nueva versión»— mientras que ninguna
+// pantalla llamaba a `POST /tariffs`. O sea que el catálogo estaba congelado en
+// lo que trajo la siembra: el día que un muelle sube su tarifa, no había por
+// dónde cargar la nueva, y la simulación con la que se cotiza seguiría usando
+// la vieja sin que nada avisara.
+//
+// La cadena completa existía en el servidor —crear, cargar partidas, aprobar— y
+// las tres rutas sin pantalla. Ésta es esa pantalla.
+//
+// QUIEN CARGA NO PONE EN VIGENCIA. El servidor lo impide con
+// SELF_APPROVAL_FORBIDDEN y la pantalla lo DICE antes de que alguien pulse: un
+// botón que falla por una regla que no estaba escrita en ninguna parte parece
+// un error del sistema.
+function Catalogo({ obrando, correr }) {
+  const tarifas = useDatos("/tariffs");
+  // Los vocabularios se PIDEN, no se copian: el servidor valida contra sus
+  // propias listas y una copia acá se desfasaría en silencio el día que entre
+  // una clase nueva.
+  const vocab = useDatos("/tariffs/service-chain");
+  const [abierta, setAbierta] = useState(null);
+  const nueva = useAccion({ onHecho: () => tarifas.recargar() });
+
+  const [f, setF] = useState({ code: "", name: "", provider: "", port_code: "",
+                               currency: "COP", valid_from: "", valid_until: "",
+                               document_ref: "", notes: "" });
+  const set = (k) => (v) => setF(x => ({ ...x, [k]: v }));
+  const completo = f.code.trim() && f.name.trim() && f.provider.trim() && f.valid_from;
+
+  const lista = tarifas.datos?.tariffs ?? [];
+
+  if (tarifas.error) return <Fallo error={tarifas.error} />;
+
+  return (
+    <>
+      <Card>
+        <strong>Cargar una versión nueva de tarifa</strong>
+        <p style={{ margin: "6px 0 12px", fontSize: 13 }}>
+          Una tarifa vigente no se modifica: se carga una versión nueva, se le
+          ponen sus conceptos y otra persona la pone en vigencia. Así queda
+          constancia de qué tarifa estaba rigiendo cada día, que es lo que hace
+          falta para defender una liquidación vieja.
+        </p>
+        <div style={{ display: "grid", gap: 9,
+                      gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))" }}>
+          <Txt label="Código" value={f.code} onChange={set("code")} disabled={obrando}
+               ph="SPRC-2027" hint="Cómo la va a nombrar usted. Obligatorio." />
+          <Txt label="Nombre" value={f.name} onChange={set("name")} disabled={obrando}
+               ph="Tarifa 2027 Puerto de Cartagena" hint="Obligatorio." />
+          <Txt label="Proveedor" value={f.provider} onChange={set("provider")}
+               disabled={obrando} ph="Sociedad Portuaria Regional de Cartagena"
+               hint="Quién cobra. Obligatorio." />
+          <Txt label="Código de puerto" value={f.port_code} onChange={set("port_code")}
+               disabled={obrando} ph="COCTG" hint="Opcional." />
+          <Txt label="Moneda" value={f.currency} onChange={set("currency")}
+               disabled={obrando} ph="COP" hint="COP si se deja vacío." />
+          <Txt label="Rige desde" value={f.valid_from} onChange={set("valid_from")}
+               disabled={obrando} tipo="date" hint="Obligatorio." />
+          <Txt label="Rige hasta" value={f.valid_until} onChange={set("valid_until")}
+               disabled={obrando} tipo="date"
+               hint="Opcional. Vacío = sin fecha de fin." />
+          <Txt label="Documento" value={f.document_ref} onChange={set("document_ref")}
+               disabled={obrando} ph="Resolución 014 de 2027"
+               hint="Con qué papel se defiende esta tarifa. Opcional." />
+        </div>
+        <div style={{ marginTop: 10 }}>
+          <Btn variant="primary" disabled={obrando || nueva.obrando || !completo}
+               onClick={() => nueva.correr(
+                 () => apiFetch("/tariffs", { method: "POST", body: {
+                   code: f.code.trim(), name: f.name.trim(),
+                   provider: f.provider.trim(),
+                   port_code: f.port_code.trim() || null,
+                   currency: f.currency.trim() || "COP",
+                   valid_from: f.valid_from,
+                   valid_until: f.valid_until || null,
+                   document_ref: f.document_ref.trim() || null,
+                   notes: f.notes.trim() || null } })
+                   .then(r => { setF({ code: "", name: "", provider: "", port_code: "",
+                                       currency: "COP", valid_from: "", valid_until: "",
+                                       document_ref: "", notes: "" }); return r; }))}>
+            Crear versión en borrador
+          </Btn>
+          <nueva.Aviso />
+        </div>
+      </Card>
+
+      <Card style={{ marginTop: 12 }}>
+        <strong>Tarifas cargadas</strong>
+        <div style={{ marginTop: 10, display: "grid", gap: 8 }}>
+          {lista.length === 0
+            ? <Empty icon="₵" title="Sin tarifas"
+                     hint="Cargue una versión arriba para empezar." />
+            : lista.map(t => (
+                <div key={t.id} style={{ padding: "9px 12px", borderRadius: 8,
+                                         border: "1px solid var(--line)",
+                                         background: "var(--surface)" }}>
+                  <div style={{ display: "flex", gap: 8, alignItems: "baseline",
+                                flexWrap: "wrap" }}>
+                    <strong style={{ fontSize: 13.5 }}>{t.code}</strong>
+                    <span style={{ fontSize: 13 }}>{t.name}</span>
+                    <Chip tone={t.status === "VIGENTE" ? "ok" : "warn"}>
+                      {t.status === "VIGENTE" ? "vigente" : "borrador"}
+                    </Chip>
+                    <span style={{ fontSize: 11.5, color: "var(--muted)" }}>
+                      {t.provider} · desde {fmtFecha(t.valid_from)}
+                      {t.valid_until ? ` hasta ${fmtFecha(t.valid_until)}` : ""}
+                    </span>
+                  </div>
+                  <div style={{ marginTop: 7 }}>
+                    <Btn onClick={() => setAbierta(abierta === t.id ? null : t.id)}>
+                      {abierta === t.id ? "Cerrar conceptos" : "Conceptos"}
+                    </Btn>
+                  </div>
+                  {abierta === t.id && (
+                    <Conceptos tarifa={t} vocab={vocab.datos}
+                               onCambio={() => tarifas.recargar()} />
+                  )}
+                </div>
+              ))}
+        </div>
+      </Card>
+    </>
+  );
+}
+
+// Los conceptos de una tarifa, y el paso de ponerla en vigencia.
+//
+// `escalonado` es el caso que el servidor trata aparte: una tarifa escalonada
+// SIN escalones la rechaza con BRACKETS_REQUIRED. La pantalla no deja pulsar
+// hasta que haya al menos uno, en vez de dejar que falle y explicarlo después.
+function Conceptos({ tarifa, vocab, onCambio }) {
+  const d = useDatos(`/tariffs/${tarifa.id}`);
+  const agregar = useAccion({ onHecho: () => { d.recargar(); onCambio(); } });
+  const vigencia = useAccion({ onHecho: () => { d.recargar(); onCambio(); } });
+
+  const clases = vocab?.rate_types ?? [];
+  const bases = vocab?.basis_types ?? [];
+  const prorrateos = vocab?.prorate_types ?? [];
+
+  const [cpt, setCpt] = useState({ service_code: "", name: "", rate_type: "POR_TONELADA",
+                               rate_value: "", uom: "TM", min_charge: "",
+                               free_days: "", period_days: "",
+                               basis: "PESO_DESCARGADO", prorate: "PERIODO_COMPLETO",
+                               notes: "" });
+  const [escalones, setEscalones] = useState([]);
+  const set = (k) => (v) => setCpt(x => ({ ...x, [k]: v }));
+
+  const vigente = tarifa.status === "VIGENTE";
+  const escalonado = cpt.rate_type === "ESCALONADO";
+  const items = d.datos?.items ?? [];
+  const listo = cpt.name.trim() && (!escalonado || escalones.length > 0);
+
+  const sel = { ...inputEstilo, width: "100%" };
+
+  return (
+    <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--line)" }}>
+      {d.cargando && <span style={{ opacity: 0.6, fontSize: 13 }}>Cargando…</span>}
+
+      {items.length > 0 && (
+        <Table head={["Concepto", "Clase", "Valor", "Base", "Período", "Prorrateo"]}>
+          {items.map(i => (
+            <tr key={i.id}>
+              <td>{i.name}</td>
+              <td style={{ fontFamily: "var(--font-mono)", fontSize: 12 }}>{i.rate_type}</td>
+              <td>{i.rate_value == null ? "—" : String(i.rate_value)}</td>
+              <td style={{ fontFamily: "var(--font-mono)", fontSize: 12 }}>{i.basis}</td>
+              <td>{i.period_days == null ? "—"
+                    : `${i.period_days} d (${i.free_days ?? 0} libres)`}</td>
+              {/* El prorrateo se pinta con color a propósito: es la diferencia
+                  entre cobrar un día y cobrar diez, y en una tabla de texto
+                  gris pasa desapercibida. */}
+              <td>{i.prorate === "PRORRATEADO"
+                    ? <Chip tone="ok">prorrateado</Chip>
+                    : <Chip tone="warn">período completo</Chip>}</td>
+            </tr>
+          ))}
+        </Table>
+      )}
+      {!d.cargando && items.length === 0 && (
+        <Empty icon="∅" title="Sin conceptos"
+               hint="Una tarifa sin conceptos no se puede poner en vigencia ni liquidar nada." />
+      )}
+
+      {vigente ? (
+        <p style={{ margin: "10px 0 0", fontSize: 12.5, color: "var(--muted)" }}>
+          Está <strong>vigente</strong>, así que sus conceptos ya no se tocan.
+          Para cambiar algo se carga una versión nueva: si se editara ésta, una
+          liquidación vieja dejaría de cuadrar con la tarifa que dice haber
+          usado.
+        </p>
+      ) : (
+        <>
+          <div style={{ marginTop: 12 }}>
+            <strong style={{ fontSize: 13 }}>Agregar un concepto</strong>
+            <div style={{ marginTop: 8, display: "grid", gap: 9,
+                          gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" }}>
+              <Txt label="Código de servicio" value={cpt.service_code}
+                   onChange={set("service_code")} disabled={agregar.obrando}
+                   ph="USO_MUELLE" hint="Opcional." />
+              <Txt label="Concepto" value={cpt.name} onChange={set("name")}
+                   disabled={agregar.obrando} ph="Uso de instalaciones portuarias"
+                   hint="Obligatorio." />
+
+              <Field label="Clase de tarifa"
+                     hint="Cómo se calcula. Las ofrece el servidor, no están escritas en la pantalla.">
+                <select style={sel} value={cpt.rate_type} disabled={agregar.obrando}
+                        onChange={e => set("rate_type")(e.target.value)}>
+                  {clases.map(k => <option key={k} value={k}>{k}</option>)}
+                </select>
+              </Field>
+
+              <Txt label="Valor" value={cpt.rate_value} onChange={set("rate_value")}
+                   disabled={agregar.obrando} ph="12.500"
+                   hint="Por la unidad de la clase elegida." />
+              <Txt label="Unidad" value={cpt.uom} onChange={set("uom")}
+                   disabled={agregar.obrando} ph="TM" hint="TM si se deja vacío." />
+              <Txt label="Cobro mínimo" value={cpt.min_charge} onChange={set("min_charge")}
+                   disabled={agregar.obrando} hint="Opcional." />
+
+              <Field label="Base de cobro"
+                     hint="SOBRE QUÉ se cobra. Una base equivocada no da error: da otra cifra.">
+                <select style={sel} value={cpt.basis} disabled={agregar.obrando}
+                        onChange={e => set("basis")(e.target.value)}>
+                  {bases.map(k => <option key={k} value={k}>{k}</option>)}
+                </select>
+              </Field>
+
+              <Txt label="Días libres" value={cpt.free_days} onChange={set("free_days")}
+                   disabled={agregar.obrando} hint="Cuántos no se cobran. 0 si se deja vacío." />
+              <Txt label="Días del período" value={cpt.period_days}
+                   onChange={set("period_days")} disabled={agregar.obrando}
+                   hint="El bloque que se cobra de una. Opcional." />
+
+              <Field label="Prorrateo"
+                     hint="La que más pesa: un período de diez días tocado un solo día cuesta DIEZ VECES más con PERIODO_COMPLETO que con PRORRATEADO.">
+                <select style={sel} value={cpt.prorate} disabled={agregar.obrando}
+                        onChange={e => set("prorate")(e.target.value)}>
+                  {prorrateos.map(k => <option key={k} value={k}>{k}</option>)}
+                </select>
+              </Field>
+            </div>
+
+            {escalonado && (
+              <div style={{ marginTop: 10 }}>
+                <strong style={{ fontSize: 12.5 }}>Escalones</strong>
+                <p style={{ margin: "3px 0 7px", fontSize: 12, opacity: 0.8 }}>
+                  Una tarifa escalonada sin escalones el servidor la rechaza, y
+                  con razón: no habría con qué calcular nada.
+                </p>
+                {escalones.map((e, i) => (
+                  <div key={i} style={{ display: "flex", gap: 7, marginBottom: 6,
+                                        flexWrap: "wrap" }}>
+                    <input style={{ ...inputEstilo, maxWidth: 110 }} placeholder="desde día"
+                           value={e.period_from_day}
+                           onChange={ev => setEscalones(xs => xs.map((x, j) =>
+                             j === i ? { ...x, period_from_day: ev.target.value } : x))} />
+                    <input style={{ ...inputEstilo, maxWidth: 110 }} placeholder="hasta día"
+                           value={e.period_to_day}
+                           onChange={ev => setEscalones(xs => xs.map((x, j) =>
+                             j === i ? { ...x, period_to_day: ev.target.value } : x))} />
+                    <input style={{ ...inputEstilo, maxWidth: 130 }} placeholder="valor"
+                           value={e.rate_value}
+                           onChange={ev => setEscalones(xs => xs.map((x, j) =>
+                             j === i ? { ...x, rate_value: ev.target.value } : x))} />
+                    <Btn variant="ghost"
+                         onClick={() => setEscalones(xs => xs.filter((_, j) => j !== i))}>
+                      Quitar
+                    </Btn>
+                  </div>
+                ))}
+                <Btn onClick={() => setEscalones(xs => [...xs,
+                  { period_from_day: "", period_to_day: "", rate_value: "" }])}>
+                  Agregar escalón
+                </Btn>
+              </div>
+            )}
+
+            <div style={{ marginTop: 10 }}>
+              <Btn variant="primary" disabled={agregar.obrando || !listo}
+                   onClick={() => agregar.correr(
+                     () => apiFetch(`/tariffs/${tarifa.id}/items`, { method: "POST",
+                       body: { ...cpt,
+                               service_code: cpt.service_code.trim() || null,
+                               name: cpt.name.trim(),
+                               notes: cpt.notes.trim() || null,
+                               brackets: escalonado ? escalones : [] } })
+                       .then(r => { setEscalones([]);
+                                    setCpt(x => ({ ...x, service_code: "", name: "",
+                                                 rate_value: "", min_charge: "" }));
+                                    return r; }))}>
+                Agregar concepto
+              </Btn>
+              <agregar.Aviso />
+            </div>
+          </div>
+
+          <div style={{ marginTop: 14, paddingTop: 10, borderTop: "1px solid var(--line)" }}>
+            <strong style={{ fontSize: 13 }}>Poner en vigencia</strong>
+            <p style={{ margin: "4px 0 8px", fontSize: 12.5, opacity: 0.85 }}>
+              <strong>Quien cargó la tarifa no la pone en vigencia.</strong> El
+              servidor lo impide, y no es trámite: es lo que evita que una
+              persona sola decida qué le cobra el puerto al grupo. Si usted la
+              cargó, pídaselo a otra persona.
+            </p>
+            <Btn variant="primary"
+                 disabled={vigencia.obrando || items.length === 0}
+                 onClick={() => vigencia.correr(
+                   () => apiFetch(`/tariffs/${tarifa.id}/approve`, { method: "POST" }))}>
+              Poner en vigencia
+            </Btn>
+            {items.length === 0 && (
+              <span style={{ marginLeft: 9, fontSize: 12.5, color: "var(--muted)" }}>
+                Cargue al menos un concepto primero.
+              </span>
+            )}
+            <vigencia.Aviso />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 const PESTANAS = [
   { k: "liquidar", t: "Liquidar", C: Liquidar },
   { k: "comparar", t: "Comparar muelles", C: Comparar },
+  // GOS-455 · El catálogo: cargar una versión, ponerle conceptos y
+  // ponerla en vigencia. Va al final porque liquidar es lo de todos los
+  // días y cargar una tarifa nueva pasa una vez al año.
+  { k: "catalogo", t: "Catálogo de tarifas", C: Catalogo },
 ];
 
 export function Tarifas() {

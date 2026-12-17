@@ -474,11 +474,25 @@ const SIN_PANTALLA = [
   // ya cerrado, porque anular es el estado de lo que NUNCA se ejecutó y borraría
   // el registro de que el trabajo se hizo.
 
-  // CREAR UNA TARIFA. Con ella se liquida un almacenamiento, y el prorrateo que
-  // trae decide si un período parcial se cobra entero o por fracción: medido,
-  // un período de diez días tocado un día cuesta 1,0 o 0,1. Hoy toda tarifa
-  // nace con el valor por omisión porque no hay dónde elegirlo.
-  "POST /tariffs/:id/items",
+  // GOS-455/456 · Acá estaba «cargar la partida de una tarifa», y se cerró: la
+  // pestaña «Catálogo de tarifas» carga la versión, le pone sus conceptos y la
+  // pone en vigencia, que son las tres rutas de la cadena.
+  //
+  // Con eso queda elegible el PRORRATEO, que era lo que más pesaba: medido, un
+  // período de diez días tocado un solo día cuesta 1,0 o 0,1 según ese campo, y
+  // toda tarifa nacía con el valor por omisión —PERIODO_COMPLETO, el caro—
+  // porque no había dónde elegirlo. El desplegable lo dice con esas palabras.
+  //
+  // Y lo que destapó buscarle pantalla: la siembra trae DOS tarifas, las dos
+  // VIGENTE, y una vigente no admite partidas. Como ninguna pantalla llamaba a
+  // `POST /tariffs`, el catálogo estaba congelado en lo sembrado: el día que un
+  // muelle subiera su tarifa, no había por dónde cargar la nueva y la
+  // simulación con la que se cotiza habría seguido usando la vieja.
+  //
+  // `POST /tariffs` no figuraba en esta lista, y no por descuido: es una ruta
+  // SIN parámetro, y para ésas este barrido solo mide que la pantalla NOMBRE el
+  // camino —está escrito arriba, en el límite de GOS-218—. La pantalla lo leía
+  // para el desplegable, así que el texto estaba y la escritura no.
 
   // GOS-200 cerró `POST /management/audits/:id/checklist`. Era el peor de los
   // once: la pantalla pintaba el visto verde de «todos los requisitos

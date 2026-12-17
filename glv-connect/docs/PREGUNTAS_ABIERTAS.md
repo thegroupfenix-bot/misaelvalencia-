@@ -1385,3 +1385,101 @@ vuelvo desplegable y dejo de depender de cómo lo escriba cada quien.
 significa que el día que llegue un soporte de una clase que no está, la persona
 va a escoger «el más parecido», y entonces el catálogo miente con la apariencia
 de estar ordenado. Peor que el texto libre, que al menos se ve desordenado.
+
+---
+
+**P62. «Operación» son hoy CUATRO tablas distintas. ¿Cuál manda?**
+
+Fui a construirle pantalla a «vincular una pieza a la operación» y encontré algo
+más grande que el botón.
+
+**Lo medido, contra la base, tabla por tabla:** hay **36 tablas con una columna
+`operation_id`**, y esa columna apunta a **cuatro padres distintos**:
+
+| Tabla padre | Columnas | Su código | Cuántas la referencian |
+|---|---|---|---|
+| `operations_spine` | 29 | `operation_code` | 16 |
+| `operations` | 28 | *(sin código)* | 7 |
+| `logistics_ops` | 27 | `operation_number` | 6 |
+| `client_operations` | 21 | `operation_code` | 2 |
+
+Y tres tablas más —`svc_orders`, `lot_certificates`, `fx_declarations`— llevan
+`operation_id` **sin clave foránea declarada**, así que no se puede saber a cuál
+de las cuatro apuntan sin leer el código que las escribe.
+
+**Por qué importa, y no es ordenar por ordenar:** el expediente de una operación
+—lo que se le muestra a un cliente, a una aseguradora o a la DIAN— se arma desde
+`operations_spine`. Las órdenes de compra, los movimientos de inventario, las
+tareas y los casos de aduana cuelgan de `operations`, que es **otra** tabla. O
+sea que el expediente de una operación **no puede ver** lo que esa misma
+operación produjo en inventario o en aduana, porque son dos operaciones distintas
+para la base de datos aunque sean la misma para usted.
+
+**El riesgo que evité:** iba a derivar los vínculos del nombre de la columna
+—36 tablas con `operation_id` parecía un regalo— y habría colgado del expediente
+las tareas y los documentos de **otra** tabla de operaciones. Datos inventados
+dentro de un expediente son mucho peor que un expediente vacío. Por eso comprobé
+las claves foráneas una por una antes de tocar nada.
+
+**Lo que está pasando hoy:** `operation_links` —la tabla que debía unir lo que
+cada módulo produjo— **solo se puede escribir por una ruta HTTP que ninguna
+pantalla llama**, y ningún módulo la escribe solo. El contador «Piezas
+vinculadas» del expediente solo puede marcar cero.
+
+**Lo que necesito de usted, y son dos cosas distintas:**
+
+1. **¿Cuál de las cuatro es «la operación»** para el grupo? Mi lectura es que
+   `operations_spine` es la que usted quiere —tiene empresa, ente jurídico, línea
+   de negocio y etapas—, pero no lo doy por hecho porque las otras tres tienen
+   datos y pantallas.
+
+2. **¿Qué debe aparecer en el expediente de una operación?** Hoy podría mostrar,
+   derivado de las claves que la base YA declara y sin que nadie teclee nada:
+   órdenes de cargue, visitas de camión, tiquetes de báscula, movimientos de
+   bodega, liquidaciones de tarifa, documentos electrónicos, despachos, lotes de
+   animales, soportes de compra, comprobantes de caja y horas de personal. Son
+   once. Cuáles de esas once pertenecen al expediente es decisión suya, no mía.
+
+**Lo que NO voy a hacer sin que usted lo diga:** unificar las cuatro tablas. Eso
+es reescribir medio sistema, con los datos adentro, y el beneficio depende
+enteramente de cuál manda. Lo que sí puedo hacer ya, y es barato, es que el
+expediente muestre las once de arriba que cuelgan de `operations_spine`.
+
+---
+
+**P63. ¿Qué módulos le asigna a cada persona? Sin eso, dieciséis pantallas no las alcanza nadie.**
+
+**Lo medido, contra la base:** hay **8 usuarios activos y CERO con algún módulo
+asignado**.
+
+Y el menú se arma así: si la persona tiene módulos asignados, el menú **son esos
+módulos**; si no tiene ninguno, cae a una lista fija de 28 entradas. Hay 48
+vistas con panel. O sea que hoy, con nadie asignado, **todo el mundo ve la lista
+fija** y dieciséis paneles no los alcanza nadie:
+
+contabilidad, comprobantes de caja, retenciones, facturación electrónica,
+nómina, seguridad y salud, tarifario portuario, autorizaciones, torre de
+control, expedientes de operación, ganadería, agro, exportación de carnes,
+soportes de compra, soportes documentales y sistema de gestión.
+
+Todos con esquema, servicio, rutas, permisos y pantalla. Terminados y sin camino.
+
+**Es la misma forma del hallazgo de nómina** —ningún usuario tiene cargo del
+catálogo asignado— y la misma raíz: el paso de asignación nunca se hizo. Por eso
+el sistema se ve más chico de lo que es.
+
+**Lo que hice mientras tanto (GOS-456):** agregué los dieciséis a la lista fija
+**solo para el administrador**. Que el administrador alcance todo ya era cierto
+de las 28 anteriores, así que eso no inventa una regla nueva: completa la que ya
+había. Usted puede entrar a todo desde ahora.
+
+**Lo que NO hice, y por qué:** repartir esos dieciséis entre los demás roles
+—quién ve nómina, quién ve contabilidad, quién ve el tarifario— es inventar
+reglas de negocio, y eso lo decide usted. Un menú que le muestra nómina a quien
+no debe verla no es un hueco de seguridad —el permiso lo decide el servidor—
+pero sí es una pantalla que se abre para decir «no puede».
+
+**Lo que necesito de usted:** qué módulos lleva cada cargo. Es media hora en la
+pantalla de **Cargos y Accesos**, y con eso el menú de cada persona pasa a ser
+el de su trabajo en vez de una lista genérica. Si prefiere, dígame la lista por
+cargo y la dejo cargada.

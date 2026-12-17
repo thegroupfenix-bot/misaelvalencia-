@@ -143,8 +143,22 @@ router.post("/terminals", requirePerm(M, "CREAR"), (req, res) => {
 // Se expone con `required`, porque es lo que distingue «este terminal no presta
 // algo que SIEMPRE hace falta» de «no presta algo que esta operación no
 // necesita».
+// GOS-455 · Devuelve también los VOCABULARIOS, no solo la cadena.
+//
+// La pantalla que carga una tarifa necesita saber qué clases de tarifa existen,
+// sobre qué base se cobra y cómo se prorratea un período. Esas tres listas
+// viven en `services/portTariffs.js` —RATE_TYPES, BASIS_TYPES, PRORATE— y el
+// servidor las valida contra ellas: una clase de tarifa que no esté en
+// RATE_TYPES la rechaza con INVALID_RATE_TYPE.
+//
+// Copiarlas al frontend sería la SEGUNDA COPIA, y una regla escrita dos veces
+// se arregla una sola: el día que entre una clase nueva, el desplegable seguiría
+// ofreciendo las viejas y nadie avisaría. Por eso la pantalla las pide acá.
 router.get("/service-chain", requirePerm(M, "VER"), (req, res) => {
-  return ok(res, { chain: pt.SERVICE_CHAIN });
+  return ok(res, { chain: pt.SERVICE_CHAIN,
+                   rate_types: pt.RATE_TYPES,
+                   basis_types: pt.BASIS_TYPES,
+                   prorate_types: pt.PRORATE });
 });
 
 // Qué cubre el terminal y qué hay que contratar aparte.

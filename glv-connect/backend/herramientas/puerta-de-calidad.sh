@@ -256,7 +256,7 @@ done
 # Asi el numero no puede volver a quedarse atras en silencio, que es lo unico que
 # la version anterior permitia.
 REGISTRO_CORRIDAS=12
-REGISTRO_TOTAL=37
+REGISTRO_TOTAL=38
 PISO_CORRIDAS=$REGISTRO_CORRIDAS
 PISO_TOTAL=$REGISTRO_TOTAL
 corridas=0

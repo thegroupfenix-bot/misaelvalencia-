@@ -48,7 +48,18 @@ const PANTALLA = path.join(__dirname, "..", "..", "frontend", "src",
 // Las variables con que la pantalla recorre sus listas. `l` son los renglones
 // del cálculo, `s` una liquidación guardada, `c` un terminal comparado y `t` una
 // tarifa del desplegable.
-const RECORRE = ["l", "s", "c", "t"];
+// GOS-456 · Entró `i`: los CONCEPTOS de una tarifa, que la pestaña del catálogo
+// recorre. Hasta ahora no estaba, así que esa parte de la pantalla no la miraba
+// nadie: lo comprobé poniéndole a propósito un campo inventado —
+// `i.campo_que_no_existe_en_ninguna_parte`— y la detectora siguió VERDE.
+//
+// Y de paso un error mío que esto destapó: escribí el estado del formulario de
+// conceptos con la variable `c`, que este archivo YA tenía reservada para «un
+// terminal comparado». La detectora leyó mis campos de formulario como si
+// fueran campos de una respuesta del servidor y acusó cinco que «nadie
+// devuelve». Renombrado a `cpt`: un formulario no es una respuesta, y
+// confundirlos hace que la detectora mida lo que no es.
+const RECORRE = ["l", "s", "c", "t", "i"];
 
 // Lo que la pantalla construye o recibe por otra vía.
 const PROPIOS = [
@@ -119,6 +130,29 @@ test("cada campo que la pantalla lee existe en alguna respuesta de tarifas",
 
   const terms = await call("GET", "/tariffs/terminals", t);
   (terms.body.terminals || []).forEach(anotar);
+
+  // ─── GOS-456 · EL EXPEDIENTE DE UNA TARIFA, QUE FALTABA MUESTREAR ─────────
+  //
+  // Esta detectora acusó a la pantalla nueva del catálogo de leer cinco campos
+  // que «ninguna respuesta devuelve»: basis, prorate, free_days, min_charge y
+  // period_days. Y era FALSO: los cinco son columnas de `tariff_items` y
+  // `GET /tariffs/:id` hace `SELECT *`, así que los devuelve.
+  //
+  // Lo que pasaba es que esa ruta no estaba entre las muestreadas. La detectora
+  // medía «¿existe este campo?» contra un conjunto de rutas incompleto, así que
+  // cualquier pantalla que leyera del expediente de una tarifa salía acusada.
+  //
+  // NO los metí en PROPIOS, que es la salida fácil: PROPIOS dice «este campo
+  // viene por otra vía, créame», y usarlo acá habría tapado el agujero de la
+  // detectora en vez de cerrarlo. Lo que faltaba era muestrear la ruta.
+  //
+  // Y se anotan los ESCALONES también: una tarifa escalonada los trae anidados,
+  // y la pantalla los lee.
+  const exp = await call("GET", `/tariffs/${tar.body.id}`, t);
+  if (exp.body.tariff) anotar(exp.body.tariff);
+  (exp.body.items || []).forEach(i => {
+    anotar(i); (i.brackets || []).forEach(anotar);
+  });
 
   assert.ok(vistas.size > 20,
     `las respuestas trajeron ${vistas.size} claves: si son tan pocas, las rutas ` +

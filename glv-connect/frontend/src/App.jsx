@@ -645,6 +645,58 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
       { id: "admin-backups", icon: "ti-database-export", label: "Respaldos" },
       { id: "admin-images", icon: "ti-photo",    label: "Imágenes Drive" },
     ] : []),
+
+    // ─── GOS-456 · DIECISÉIS PANELES QUE HOY NO ALCANZA NADIE ──────────────
+    //
+    // MEDIDO CONTRA LA BASE, no deducido: hay 8 usuarios activos y CERO con
+    // algún módulo asignado. Y el menú se arma así:
+    //
+    //     assigned?.length ? assigned.map(...) : staticNavItems
+    //
+    // O sea que, sin asignación, todo el mundo cae en esta lista fija. Son 28
+    // entradas para 48 vistas con panel, así que hay VEINTE paneles sin camino
+    // —cuatro de ellos sí tienen otro: firmas se agrega aparte, y los tres
+    // «new-*» se abren desde sus propias pantallas—.
+    //
+    // Los dieciséis que quedaban sin NINGÚN camino: contabilidad, nómina, SST,
+    // tarifario portuario, autorizaciones, ganadería, torre de control,
+    // soportes documentales, facturación electrónica, soportes de compra,
+    // comprobantes de caja, retenciones, gestión, exportación de carnes y la
+    // columna vertebral de operaciones. Módulos con esquema, servicio, rutas y
+    // pantalla, y nadie podía llegar a ellos.
+    //
+    // Es la misma forma del hallazgo de nómina —ningún usuario tenía cargo del
+    // catálogo asignado— y la misma raíz: el paso de asignación nunca se hizo.
+    //
+    // POR QUÉ SOLO PARA EL ADMINISTRADOR, y no para todos los roles: repartir
+    // estos dieciséis entre los demás roles sería inventar reglas de negocio
+    // —quién ve nómina, quién ve contabilidad—, y eso lo decide el dueño. Que
+    // el administrador alcance todo ya es cierto de las 28 de arriba, así que
+    // esto no agrega una regla nueva: completa la que ya había.
+    //
+    // EL ARREGLO DE VERDAD ES ASIGNAR LOS MÓDULOS, que es media hora en la
+    // pantalla de cargos y accesos y es decisión suya. Mientras tanto, esto
+    // evita que el sistema se vea más chico de lo que es. El permiso lo sigue
+    // decidiendo el servidor: un panel al que alguien no deba entrar responde
+    // 403 y la pantalla lo dice, que es como ya se comporta el resto.
+    ...(isAdmin ? [
+      { id: "accounting",       icon: "ti-book",            label: "Contabilidad" },
+      { id: "cash-documents",   icon: "ti-cash",            label: "Comprobantes de caja" },
+      { id: "withholdings",     icon: "ti-receipt-tax",     label: "Retenciones" },
+      { id: "einvoicing",       icon: "ti-file-invoice",    label: "Facturación electrónica" },
+      { id: "payroll",          icon: "ti-users",           label: "Nómina" },
+      { id: "sst",              icon: "ti-first-aid-kit",   label: "Seguridad y Salud" },
+      { id: "tariffs",          icon: "ti-anchor",          label: "Tarifario portuario" },
+      { id: "authority",        icon: "ti-gavel",           label: "Autorizaciones" },
+      { id: "control-tower",    icon: "ti-radar",           label: "Torre de control" },
+      { id: "operations-spine", icon: "ti-sitemap",         label: "Expedientes de operación" },
+      { id: "livestock",        icon: "ti-cow",             label: "Ganadería" },
+      { id: "agro",             icon: "ti-plant",           label: "Agro" },
+      { id: "meat-export",      icon: "ti-meat",            label: "Exportación de carnes" },
+      { id: "purchase-support", icon: "ti-file-text",       label: "Soportes de compra" },
+      { id: "doc-support",      icon: "ti-files",           label: "Soportes documentales" },
+      { id: "management",       icon: "ti-checkup-list",    label: "Sistema de gestión" },
+    ] : []),
   ];
 
   // GOS-38 · La bandeja de firmas va en los DOS casos, y no es un descuido.
