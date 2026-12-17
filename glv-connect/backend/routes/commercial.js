@@ -655,6 +655,22 @@ router.get("/quotes", ver20, (req, res) => {
       sql += " AND q.client_id = ? AND q.status = 'APPROVED'";
       params.push(req.user.linked_client_id);
     }
+
+    // ─── GOS-446 · EL FILTRO DE ESTADO, QUE LA PANTALLA YA MANDABA ──────────
+    //
+    // La bandeja de aprobación pide `?status=PENDING_APPROVAL` y esta ruta no
+    // leía el parámetro, así que devolvía TODAS. La pantalla no vuelve a
+    // filtrar —pinta lo que llega—, de modo que quien aprueba cotizaciones veía
+    // mezcladas las ya aprobadas y las rechazadas. Medido: con una pendiente y
+    // una aprobada sembradas, la bandeja recibía las dos.
+    //
+    // Va DESPUÉS del filtro del cliente y no en su lugar: para el rol CLIENTE
+    // el estado está fijado en APPROVED por su propia regla, y un `?status=`
+    // en la petición no puede aflojarla. Si los dos se piden, se exigen los
+    // dos, y un cliente pidiendo otro estado recibe vacío en vez de lo ajeno.
+    const estado = String(req.query.status || "").trim();
+    if (estado) { sql += " AND q.status = ?"; params.push(estado); }
+
     sql += " ORDER BY q.updated_at DESC LIMIT 100";
 
     const rows = db.prepare(sql).all(...params);
@@ -1237,10 +1253,27 @@ router.post("/quotes/:id/approve", aprobar, (req, res) => {
     `).run(req.user.username, now, quote.id, ...fq.params);
 
     const updated = cotizacionPropia(req, quote.id);
+
+    // ─── GOS-446 · EL COMENTARIO DE LA APROBACIÓN, QUE SE PERDÍA ────────────
+    //
+    // La pantalla manda `{ comment }` al aprobar y esta ruta no lo leía: se
+    // caía entero. El rechazo, en cambio, guarda su motivo en la columna
+    // `rejection_reason` Y en la bitácora. Esa asimetría era el defecto:
+    // «aprobada sujeta a que confirmen el flete» es parte de la aprobación, y
+    // sin ella queda un visto bueno sin su condición.
+    //
+    // Va al `detail` de la bitácora de la cotización, que existe para esto, y
+    // no a una columna nueva: el comentario es del ACTO de aprobar, no un
+    // atributo de la cotización —la próxima aprobación tendría el suyo—.
+    const comentario = String(req.body?.comment || "").trim().slice(0, 500);
+
+    // El comentario va en `detail`, el OCTAVO argumento. Lo puse de séptimo y
+    // cayó en `result`, que es donde va el «OK»: la prueba lo encontró con el
+    // detalle en nulo. Leer la firma habría costado menos que contar.
     quoteAudit(quote.id, "APPROVED", req.user.username, req.user.role,
       { status: "PENDING_APPROVAL" },
       { status: "APPROVED", approved_by: req.user.username, price_locked: 1 },
-      "OK");
+      "OK", comentario || null);
 
     bitacora(req, {
       action: 'COMMERCIAL_QUOTE_APPROVED',
