@@ -272,10 +272,35 @@ router.patch("/users/:id", editarUsuario, (req, res) => {
     return res.status(403).json({ error: negado });
   }
 
+  // ─── GOS-443 · ESTA RUTA YA NO TOCA `active` ──────────────────────────────
+  //
+  // El dueño pidió una persona de seguridad de accesos «que tenga la facultad
+  // de agregar y eliminar usuarios», y el catálogo de funciones lo refleja:
+  //
+  //   ADMIN_USUARIOS        → CREAR, EDITAR, VER    (NO ANULAR)
+  //   SEGURIDAD_DE_ACCESOS  → CREAR, VER, ANULAR    (NO EDITAR)
+  //
+  // Desactivar a alguien le corta el acceso al sistema entero: es un acto de
+  // ANULAR, no de EDITAR. Esta ruta está guardada por EDITAR y escribía
+  // `active` junto al nombre y el correo, así que la separación se saltaba
+  // mandando un campo más en el cuerpo. Medido con un usuario que tenía CREAR,
+  // EDITAR y VER pero no ANULAR: la ruta de activación le daba 403 nombrando el
+  // permiso que le faltaba, y ÉSTA le daba 200 y dejaba la cuenta inactiva.
+  //
+  // SE RECHAZA EN VEZ DE IGNORARSE EN SILENCIO. Ignorar el campo dejaría a la
+  // pantalla creyendo que desactivó a alguien que sigue entrando, que es peor
+  // que no dejarla: un permiso que parece aplicado y no lo está.
+  if (active !== undefined) {
+    return res.status(403).json({ ok: false, error: "DESACTIVAR_EXIGE_ANULAR",
+      detail: "Cambiar el estado de una cuenta le corta o le devuelve el acceso " +
+              "al sistema, así que es una facultad aparte de editar la ficha. " +
+              "Va por PATCH /users/:id/active, que exige el permiso ANULAR.",
+      ruta: `PATCH /users/${req.params.id}/active` });
+  }
+
   db.prepare(`
     UPDATE users SET
       role = COALESCE(?, role),
-      active = COALESCE(?, active),
       department = COALESCE(?, department),
       position = COALESCE(?, position),
       country = COALESCE(?, country),
@@ -283,7 +308,7 @@ router.patch("/users/:id", editarUsuario, (req, res) => {
       name = COALESCE(?, name),
       email = COALESCE(?, email)
     WHERE id = ?
-  `).run(role || null, active !== undefined ? (active ? 1 : 0) : null,
+  `).run(role || null,
          department || null, position || null, country || null,
          preferred_lang || null, name || null, email || null, req.params.id);
 
