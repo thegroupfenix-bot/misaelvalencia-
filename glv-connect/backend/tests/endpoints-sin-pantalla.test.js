@@ -440,9 +440,18 @@ const SIN_PANTALLA = [
   // acotado, y que ninguna pantalla puede configurar.
   "POST /doc-support/templates/:docKind/entity",
 
-  // ANULAR UNA FIRMA. GOS-434 cerró que una firma anulada se viera anulada; lo
-  // que no hay es cómo anularla desde una pantalla.
-  "POST /firmas/:id/anular",
+  // GOS-452 · Acá estaba «anular una firma», y se cerró: la tarjeta de firma
+  // de `Firmas.jsx` tiene ahora el botón, con motivo obligatorio.
+  //
+  // El hueco destapó algo peor que el hueco. El router de firmas tiene
+  // `router.use(authenticate)` y nada más —`guard(...)` es un atrapador de
+  // excepciones, no una guarda de permisos—, así que CUALQUIER usuario con
+  // sesión podía anular CUALQUIER firma. Medido: un usuario de logística sin
+  // facultad anuló la firma del jefe y el sistema respondió 200.
+  //
+  // Ir a construir el botón es lo que lo encontró. La deuda de rutas sin
+  // pantalla no es solo trabajo pendiente: cada una es una función que nadie
+  // ha mirado desde que se escribió.
 
   // Vincular un documento a la columna vertebral de una operación.
   "POST /operations-spine/:id/link",

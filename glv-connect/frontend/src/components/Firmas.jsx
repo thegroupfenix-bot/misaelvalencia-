@@ -47,6 +47,8 @@ import { apiFetch } from "../api.js";
 import MantenimientoDeFirmas from "./MantenimientoDeFirmas.jsx";
 import { Card, Btn, Chip, Field, Empty } from "./ui/Kit.jsx";
 import { PanelShell, useDatos } from "./ui/Panel.jsx";
+// GOS-452 · Para el botón de anular una firma, que no existía.
+import { useAccion, AccionConMotivo } from "./ui/Acciones.jsx";
 
 const inp = {
   width: "100%", padding: "8px 11px", borderRadius: 7,
@@ -69,8 +71,20 @@ const corto = (h) => (h ? String(h).slice(0, 12) : "—");
 
 // ─── Lo que una firma dice de sí misma ───────────────────────────────────────
 
-function Firma({ f }) {
+// GOS-452 · El botón de anular, que no existía.
+//
+// GOS-434 probó que una firma anulada SE VE anulada —tachada, con su motivo y su
+// fecha— y no había NINGUNA forma de anular una. La ruta existía desde que se
+// construyó el módulo y ninguna pantalla la llamaba: el servidor sabía hacerlo y
+// el usuario no tenía por dónde pedirlo.
+//
+// `onAnulada` llega desde quien pinta la lista para recargarla. Si no llega, el
+// botón no se pinta: un botón que obra y no refresca deja la pantalla diciendo
+// que la firma sigue vigente, y el usuario vuelve a pulsarlo. Prefiero no
+// ofrecerlo a ofrecerlo mintiendo.
+function Firma({ f, onAnulada }) {
   const anulada = !!f.revoked_at;
+  const { obrando, correr, Aviso } = useAccion({ onHecho: onAnulada });
   return (
     <div style={{
       padding: "9px 12px", borderRadius: 8,
@@ -107,6 +121,24 @@ function Firma({ f }) {
           {f.revoked_reason && <>: {f.revoked_reason}</>}
           {/* Se muestra y no se borra: una firma anulada que desaparece deja un
               documento que parece no haber sido firmado nunca. */}
+        </div>
+      )}
+
+      {/* Solo sobre una firma VIGENTE: el servidor rechaza anular una ya
+          anulada, y ofrecer un botón que el servidor va a rechazar es enseñarle
+          al usuario a desconfiar de los botones. */}
+      {!anulada && onAnulada && (
+        <div style={{ marginTop: 8 }}>
+          <AccionConMotivo
+            etiqueta="Anular firma"
+            titulo="Motivo de la anulación"
+            hint="Queda escrito junto con su nombre y la fecha. Una firma anulada no se borra: se muestra tachada, para que el documento no parezca no haber sido firmado nunca. Anular la firma de otra persona exige la facultad de anular en el módulo del documento; la suya propia la puede retirar siempre."
+            obrando={obrando}
+            onConfirmar={(motivo) => correr(
+              () => apiFetch(`/firmas/${f.id}/anular`,
+                             { method: "POST", body: { reason: motivo } }))}
+          />
+          <Aviso />
         </div>
       )}
     </div>
@@ -249,7 +281,7 @@ export function CeldaDeFirma({ entityType, entityId, cargo,
           {firmas.length === 0
             ? <Empty icon="✎" title="Sin firmar"
                      hint="Este documento no tiene ninguna firma registrada." />
-            : firmas.map(f => <Firma key={f.id} f={f} />)}
+            : firmas.map(f => <Firma key={f.id} f={f} onAnulada={cargar} />)}
         </div>
       )}
 
@@ -596,7 +628,8 @@ export function FirmasPanel({ user }) {
           {(abierta.firmas ?? []).length > 0 && (
             <div style={{ marginTop: 12, display: "grid", gap: 8 }}>
               <strong style={{ fontSize: 13 }}>Ya firmaron</strong>
-              {abierta.firmas.map(f => <Firma key={f.id} f={f} />)}
+              {abierta.firmas.map(f => <Firma key={f.id} f={f}
+                  onAnulada={() => { pendientes.recargar(); setAbierta(null); }} />)}
             </div>
           )}
 

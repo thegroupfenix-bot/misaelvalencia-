@@ -167,7 +167,16 @@ router.post("/firmar", guard((req, res) => {
 router.post("/:id/anular", guard((req, res) => {
   const r = fm.anular({ signatureId: Number(req.params.id), reason: req.body?.reason },
                        req.user);
-  if (!r.ok) return res.status(r.error === "NO_ENCONTRADA" ? 404 : 400).json(r);
+  // GOS-452 · El 403 es distinto del 400 y hay que decirlo con el código, no
+  // solo en el texto: «le falta la facultad» y «le falta el motivo» son dos
+  // cosas, y una pantalla que las confunda le pedirá al usuario que escriba
+  // mejor el motivo cuando lo que le falta es el permiso.
+  if (!r.ok) {
+    const codigo = r.error === "NO_ENCONTRADA" ? 404
+      : (r.error === "FACULTAD_REQUERIDA" || r.error === "TIPO_SIN_MODULO") ? 403
+      : 400;
+    return res.status(codigo).json(r);
+  }
   audit(req, "FIRMA_ANULADA", "sig_signatures", req.params.id,
         { motivo: req.body?.reason });
   res.json(r);
