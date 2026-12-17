@@ -406,6 +406,29 @@ function Comprobantes() {
                     Contabilizar
                   </Btn>
                 )}
+                {/* ─── GOS-450 · DESCARTAR UN BORRADOR ───────────────────────
+                    Un borrador solo ofrecía «Contabilizar»: si se tecleaba mal,
+                    no había cómo descartarlo y se quedaba en la lista para
+                    siempre. Y un borrador que nadie puede descartar termina
+                    contabilizado por alguien «para limpiar la lista», que es
+                    peor que dejarlo.
+
+                    La ruta existía y NINGUNA pantalla la llamaba; lo destapó el
+                    barrido de GOS-448.
+
+                    SOLO sobre BORRADOR, y no es cosmética: el servidor rechaza
+                    con ESTA_CONTABILIZADO lo que ya está en el libro, porque un
+                    asiento contabilizado NO se anula —se reversa, que es el
+                    botón de al lado—. Ofrecerlo sobre un contabilizado sería
+                    ofrecer lo que va a ser rechazado. */}
+                {v.status === "BORRADOR" && (
+                  <AccionConMotivo titulo="Descartar el borrador" etiqueta="Descartar"
+                    hint="El borrador queda ANULADO con su motivo: no desaparece, deja de contarse. Lo que ya está contabilizado no se anula, se reversa."
+                    onConfirmar={(reason) => correr(
+                      () => apiFetch(`/accounting/vouchers/${v.id}/void`,
+                        { method: "PATCH", body: { reason } }),
+                      "Borrador descartado")} />
+                )}
                 {/* Lo contabilizado NO ofrece editar ni borrar: el servidor lo
                     prohíbe y solo se reversa. */}
                 {v.status === "CONTABILIZADO" && (

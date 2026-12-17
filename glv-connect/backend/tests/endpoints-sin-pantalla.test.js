@@ -357,10 +357,15 @@ const SIN_PANTALLA = [
   // Van en la deuda y no en las exentas: son trabajo pendiente, no decisiones.
   // Lo que cada una deja sin poder hacerse está escrito al lado.
 
-  // Un comprobante que se asienta y no se puede ANULAR. La pantalla contable
-  // tiene el botón de asentar —`/vouchers/${id}/post`— y no el de anular, así
-  // que un asiento equivocado queda en el libro para siempre.
-  "PATCH /accounting/vouchers/:id/void",
+  // GOS-450 cerró `PATCH /accounting/vouchers/:id/void`, y de paso corrigió lo
+  // que yo había escrito acá: decía «un asiento equivocado queda en el libro
+  // para siempre», y ERA FALSO. La pantalla contable sí tiene «Reversar», así
+  // que un comprobante CONTABILIZADO se corrige por el camino correcto —el
+  // original queda y la reversión también—.
+  //
+  // Lo que de verdad faltaba es más chico y era real: un BORRADOR tecleado mal
+  // no se podía descartar, y un borrador que nadie puede descartar termina
+  // contabilizado por alguien «para limpiar la lista», que es peor.
 
   // Los cuatro «post» de anticipos: aplicar un anticipo al libro. El anticipo
   // se registra y no se puede contabilizar desde ninguna pantalla.
