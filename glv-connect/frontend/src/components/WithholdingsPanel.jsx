@@ -25,16 +25,15 @@ import { apiFetch } from "../api.js";
 import { Card, Btn, Chip, Field, Empty, Table, Stat } from "./ui/Kit.jsx";
 import { PanelShell, useDatos, fmtFecha } from "./ui/Panel.jsx";
 import { AccionConMotivo, useAccion, inputEstilo } from "./ui/Acciones.jsx";
+import { plata } from "../lib/plata.js";
 
 const mono = { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" };
 
-const plata = (v, moneda = "COP") => {
-  if (v === null || v === undefined) return "—";
-  try {
-    return new Intl.NumberFormat("es-CO", { style: "currency", currency: moneda,
-      maximumFractionDigits: 0 }).format(Number(v));
-  } catch { return `${v} ${moneda}`; }
-};
+// GOS-464 · Acá vivía una copia de `plata`. Esta truncaba a CERO decimales y además formateaba los reales
+// con el locale de Colombia, así que salía «BRL 1.235» en vez de «R$ 1.234,56».
+// Las tres copias eran distintas, así que el mismo importe se mostraba
+// distinto según la pantalla. Ahora sale de `lib/plata.js`, que muestra los
+// centavos CUANDO LOS HAY: ni los esconde ni los inventa.
 
 export function WithholdingsPanel() {
   const conceptos = useDatos("/withholdings/concepts");

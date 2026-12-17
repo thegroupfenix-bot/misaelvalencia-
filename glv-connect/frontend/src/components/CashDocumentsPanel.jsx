@@ -25,6 +25,7 @@ import { apiFetch } from "../api.js";
 import { Card, Btn, Chip, Field, Empty, Table, Stat } from "./ui/Kit.jsx";
 import { PanelShell, useDatos, fmtFecha } from "./ui/Panel.jsx";
 import Adjuntos from "./Adjuntos.jsx";
+import { plata } from "../lib/plata.js";
 
 const inp = {
   width: "100%", padding: "9px 11px", borderRadius: 7,
@@ -45,13 +46,10 @@ const NOMBRE_TIPO = {
   LEGALIZACION_VIATICOS: "Legalización de viáticos",
 };
 
-const plata = (v, moneda = "COP") => {
-  if (v === null || v === undefined) return "—";
-  try {
-    return new Intl.NumberFormat(moneda === "BRL" ? "pt-BR" : "es-CO",
-      { style: "currency", currency: moneda, maximumFractionDigits: 0 }).format(Number(v));
-  } catch { return `${v} ${moneda}`; }
-};
+// GOS-464 · Acá vivía una copia de `plata`. Esta truncaba a CERO decimales, así que US$ 0,49 salía «US$ 0».
+// Las tres copias eran distintas, así que el mismo importe se mostraba
+// distinto según la pantalla. Ahora sale de `lib/plata.js`, que muestra los
+// centavos CUANDO LOS HAY: ni los esconde ni los inventa.
 
 // ─── GOS-316 · CREAR UN TOPE DE GASTO ───────────────────────────────────────
 //
