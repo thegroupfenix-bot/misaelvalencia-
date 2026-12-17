@@ -3132,11 +3132,39 @@ function InfoBlock({ label, value, highlight }) {
   );
 }
 
+// ─── GOS-441 · El aviso tenía DOS estados y el sistema necesita TRES ────────
+//
+// Antes preguntaba `type === "error"` y todo lo demás salía en VERDE con un
+// visto bueno. O sea: cualquier llamada que mandara «warning» —o cualquier otro
+// tono— se pintaba como un éxito. Lo encontré arreglando el veredicto de
+// tolerancia de báscula, que tiene tres estados: dentro, fuera, y NO SE EVALUÓ.
+// Mi primer arreglo mandaba «warning» y habría sido cosmético: el aviso lo
+// habría pintado verde igual.
+//
+// Y llevaba los colores en hexadecimal fijo, así que no volteaba en modo
+// oscuro: un aviso en un fondo oscuro salía con el fondo claro de siempre. Los
+// tres tonos ahora salen de los tokens del tema, que sí voltean.
+const TONOS_DE_AVISO = {
+  error: { bg: "var(--danger-bg)", bd: "var(--danger-bd)", fg: "var(--danger-fg)",
+           icono: "ti-alert-circle" },
+  warn:  { bg: "var(--warn-bg)",   bd: "var(--warn-bd)",   fg: "var(--warn-fg)",
+           icono: "ti-alert-triangle" },
+  ok:    { bg: "var(--ok-bg)",     bd: "var(--ok-bd)",     fg: "var(--ok-fg)",
+           icono: "ti-circle-check" },
+};
+
 function Notification({ msg, type }) {
+  // Un tono desconocido cae en `warn`, NO en `ok`. Antes caía en verde, y eso
+  // es lo que convertía un tono mal escrito en un éxito silencioso.
+  // Medido: la aplicación llama con «error» 98 veces y con «success» 16, y con
+  // ningún otro tono. Los dos nombres se aceptan por eso, y cualquier otro cae
+  // en `warn`, nunca en verde.
+  const t = TONOS_DE_AVISO[type]
+    || (type === "success" ? TONOS_DE_AVISO.ok : TONOS_DE_AVISO.warn);
   return (
-    <div style={{ position: "fixed", top: 20, right: 20, background: type === "error" ? "#fef2f2" : "#f0fdf4", border: `1px solid ${type === "error" ? "#fca5a5" : "#86efac"}`, borderRadius: 10, padding: "12px 18px", zIndex: 9999, display: "flex", alignItems: "center", gap: 10, maxWidth: 420, boxShadow: "0 4px 16px rgba(0,0,0,0.12)" }}>
-      <i className={`ti ${type === "error" ? "ti-alert-circle" : "ti-circle-check"}`} style={{ fontSize: 20, color: type === "error" ? "#dc2626" : "#16a34a" }} />
-      <p style={{ fontSize: 13, color: type === "error" ? "#991b1b" : "#14532d", margin: 0 }}>{msg}</p>
+    <div data-aviso={type} style={{ position: "fixed", top: 20, right: 20, background: t.bg, border: `1px solid ${t.bd}`, borderRadius: 10, padding: "12px 18px", zIndex: 9999, display: "flex", alignItems: "center", gap: 10, maxWidth: 420, boxShadow: "0 4px 16px rgba(0,0,0,0.12)" }}>
+      <i className={`ti ${t.icono}`} style={{ fontSize: 20, color: t.fg }} />
+      <p style={{ fontSize: 13, color: t.fg, margin: 0 }}>{msg}</p>
     </div>
   );
 }

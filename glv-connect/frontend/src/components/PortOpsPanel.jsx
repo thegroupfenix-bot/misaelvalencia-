@@ -82,8 +82,25 @@ export function PortOpsPanel({ user, showNotif }) {
     setBusy(true);
     try {
       const r = await api.closeWeightTicket(ticket.id, { weight_kg: Number(weight), driver_signed: true });
-      showNotif(`Neto: ${kg(r.net_kg)}${r.within_tolerance === 0 ? " — fuera de tolerancia" : ""}`,
-        r.within_tolerance === 0 ? "error" : "success");
+      // GOS-441 · `within_tolerance` tiene TRES estados, no dos.
+      //
+      // 1 dentro · 0 fuera · null NO SE EVALUÓ. El servidor lo deja en null
+      // cuando el pesaje no cuelga de una orden de cargue, o la orden no tiene
+      // peso autorizado, o el tiquete no tiene tolerancia: comprobado cerrando
+      // un tiquete sin visita, que devolvió `within_tolerance: null`.
+      //
+      // Antes esto preguntaba sólo por `=== 0`, así que el null caía en el
+      // `else` y salía en VERDE, sin una sola salvedad: un pesaje que nunca se
+      // comparó contra nada se veía igual que uno que pasó. Decir «está bien»
+      // cuando lo cierto es «no se puede saber» es la forma de defecto que este
+      // proyecto viene cerrando en todos los módulos.
+      const dentro = r.within_tolerance;
+      showNotif(
+        `Neto: ${kg(r.net_kg)}` + (
+          dentro === 0 ? " — FUERA de tolerancia"
+          : dentro === 1 ? " — dentro de tolerancia"
+          : " — sin comparar: este pesaje no tiene orden de cargue con peso autorizado"),
+        dentro === 0 ? "error" : dentro === 1 ? "success" : "warning");
       load();
     } catch (e) { showNotif(e.message, "error"); } finally { setBusy(false); }
   };
@@ -221,7 +238,15 @@ export function PortOpsPanel({ user, showNotif }) {
                       <div style={{ color: "var(--muted)", fontSize: 11.5 }}>{t.first_weigh_type}</div></td>
                     <td style={{ fontSize: 12.5 }}>{kg(t.second_weight_kg)}</td>
                     <td><strong>{kg(t.net_kg)}</strong>
-                      {t.within_tolerance === 0 && <div><Chip tone="danger">fuera de tolerancia</Chip></div>}</td>
+                      {/* GOS-441 · Los TRES estados. Antes sólo se pintaba el 0,
+                          así que un tiquete cerrado SIN comparar se veía igual
+                          que uno dentro de tolerancia: sin nada. */}
+                      {t.status === "CERRADO" && t.within_tolerance === 0 &&
+                        <div><Chip tone="danger">fuera de tolerancia</Chip></div>}
+                      {t.status === "CERRADO" && t.within_tolerance === 1 &&
+                        <div><Chip tone="ok">dentro de tolerancia</Chip></div>}
+                      {t.status === "CERRADO" && t.within_tolerance == null &&
+                        <div><Chip tone="warn">sin comparar</Chip></div>}</td>
                     <td><Chip tone={t.status === "CERRADO" ? "ok" : t.status === "ANULADO" ? "danger" : "warn"}>
                       {t.status}</Chip></td>
                     <td style={{ whiteSpace: "nowrap" }}>
