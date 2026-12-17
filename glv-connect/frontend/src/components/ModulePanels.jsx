@@ -1642,6 +1642,99 @@ export function ControlTowerPanel() {
   );
 }
 
+
+// ─── GOS-457 · A quién se distribuyó un soporte, y quién acusó recibo ───────
+//
+// `POST /doc-support/issuances/:id/acknowledge` existía desde que se construyó
+// el módulo y ninguna pantalla lo llamaba. Las distribuciones vienen en
+// `GET /doc-support/issuances/:id`, y esa ruta tampoco se llamaba: el listado
+// solo traía el soporte, así que no había dónde ver las áreas ni dónde acusar.
+//
+// POR QUÉ IMPORTA: un acta de recibo o una planilla de despacho se reparte a
+// varias áreas, y el acuse es la prueba de que el área la recibió. Sin él, toda
+// distribución se quedaba en PENDIENTE para siempre, y la pregunta «¿portería
+// recibió el pase de salida?» no tenía respuesta en el sistema.
+function Distribucion({ id, onCerrar, onCambio }) {
+  const d = useDatos(`/doc-support/issuances/${id}`);
+  const acuse = useAccion({ onHecho: () => { d.recargar(); onCambio(); } });
+
+  if (d.cargando) return <Card><span style={{ opacity: 0.6 }}>Cargando…</span></Card>;
+  if (d.error) return <Card tone="danger">{d.error.message}</Card>;
+  if (!d.datos) return null;
+
+  const reparto = d.datos.distributions ?? [];
+  const reimpresiones = d.datos.reprints ?? [];
+  const acusadas = reparto.filter(x => x.status === "ACUSADO").length;
+
+  return (
+    <Card tone="surface">
+      <div style={{ display: "flex", justifyContent: "space-between",
+                    alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
+        <strong>
+          Distribución de {d.datos.doc_number || d.datos.issuance_code}
+        </strong>
+        <Btn onClick={onCerrar}>Cerrar</Btn>
+      </div>
+
+      <p style={{ margin: "7px 0 10px", fontSize: 13 }}>
+        {reparto.length === 0
+          ? "Este soporte no se repartió a ninguna área, así que no hay nada que acusar."
+          : `${acusadas} de ${reparto.length} áreas acusaron recibo. El acuse es ` +
+            `la prueba de que el área lo recibió: sin él, la pregunta «¿lo ` +
+            `recibieron?» no tiene respuesta en el sistema.`}
+      </p>
+
+      {reparto.length > 0 && (
+        <div style={{ display: "grid", gap: 7 }}>
+          {reparto.map(x => (
+            <div key={x.id} style={{ display: "flex", gap: 9, alignItems: "center",
+                                     flexWrap: "wrap", padding: "7px 10px",
+                                     borderRadius: 7, border: "1px solid var(--line)",
+                                     background: "var(--surface)" }}>
+              <strong style={{ fontSize: 13 }}>{x.area_code}</strong>
+              {x.status === "ACUSADO"
+                ? <Chip tone="ok">acusado</Chip>
+                : <Chip tone="warn">sin acusar</Chip>}
+              {x.acknowledged_at && (
+                <span style={{ fontSize: 11.5, color: "var(--muted)" }}>
+                  {fmtFecha(x.acknowledged_at)}
+                </span>
+              )}
+              {/* Solo sobre una SIN acusar: el servidor rechaza acusar dos veces
+                  con ALREADY_ACKNOWLEDGED, y ofrecer el botón igual sería
+                  ofrecer un fallo. */}
+              {x.status !== "ACUSADO" && (
+                <Btn disabled={acuse.obrando}
+                     onClick={() => acuse.correr(
+                       () => apiFetch(`/doc-support/issuances/${id}/acknowledge`,
+                         { method: "POST", body: { areaCode: x.area_code } }))}>
+                  Acusar recibo
+                </Btn>
+              )}
+            </div>
+          ))}
+          <acuse.Aviso />
+        </div>
+      )}
+
+      {reimpresiones.length > 0 && (
+        <div style={{ marginTop: 12 }}>
+          <strong style={{ fontSize: 13 }}>Reimpresiones</strong>
+          <p style={{ margin: "4px 0 8px", fontSize: 12, opacity: 0.8 }}>
+            Se muestran acá porque reimprimir un soporte es cómo se mueve carga
+            dos veces con un solo papel: quien revisa el acuse tiene que ver
+            también cuántas copias andan por ahí.
+          </p>
+          <Lista filas={reimpresiones}
+            cols={[["printed_at", "Cuándo", fmtFecha], ["username", "Quién"],
+                   ["reason", "Motivo"]]} />
+        </div>
+      )}
+    </Card>
+  );
+}
+
+
 export function DocSupportPanel() {
   const plantillas = useDatos("/doc-support/templates");
   const sospechosas = useDatos("/doc-support/monitor/reprints?threshold=3");
@@ -1650,6 +1743,8 @@ export function DocSupportPanel() {
     onHecho: () => { emitidos.recargar(); sospechosas.recargar(); } });
 
   const [emitiendo, setEmitiendo] = useState(false);
+  // GOS-457 · Qué soporte tiene su distribución abierta.
+  const [abierto, setAbierto] = useState(null);
   const [kind, setKind] = useState("");
   const [titulo, setTitulo] = useState("");
   const [numero, setNumero] = useState("");
@@ -1853,12 +1948,25 @@ export function DocSupportPanel() {
                               { method: "POST", body: { reason: m } }),
                             "Anulado, y queda en el registro.")} />
                       )}
+                      {/* GOS-457 · Abrir el soporte para ver A QUIÉN se
+                          distribuyó y acusar recibo. El listado no lo traía:
+                          las distribuciones vienen en `GET /issuances/:id`, y
+                          ninguna pantalla llamaba a esa ruta, así que no había
+                          dónde ver las áreas ni dónde acusar. */}
+                      <Btn onClick={() => setAbierto(abierto === v ? null : v)}>
+                        {abierto === v ? "Cerrar" : "Distribución"}
+                      </Btn>
                     </div>
                   )],
                 ]} />
             )}
         </div>
       </Card>
+
+      {abierto && (
+        <Distribucion id={abierto} onCerrar={() => setAbierto(null)}
+                      onCambio={() => emitidos.recargar()} />
+      )}
 
       <Card>
         <strong>Plantillas de soporte</strong>

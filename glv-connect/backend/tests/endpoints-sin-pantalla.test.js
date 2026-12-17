@@ -441,8 +441,19 @@ const SIN_PANTALLA = [
   // El estado de un catálogo de credenciales —activar o desactivar un tipo—.
   "POST /credentials/catalogs/:cual/:code/estado",
 
-  // Acusar recibo de un documento emitido: la constancia de que llegó.
-  "POST /doc-support/issuances/:id/acknowledge",
+  // GOS-457 · Acá estaba «acusar recibo de un documento emitido», y se cerró:
+  // el listado de soportes abre ahora su DISTRIBUCIÓN —a qué áreas se repartió—
+  // y cada área sin acusar tiene su botón.
+  //
+  // Eran DOS rutas sin pantalla y solo una figuraba acá. La otra,
+  // `GET /doc-support/issuances/:id`, es la que trae las distribuciones, y este
+  // barrido no mide las de LECTURA. Sin ella no había dónde ver las áreas, así
+  // que el botón de acuse no tenía dónde vivir: por eso cerrar una exigió la
+  // otra.
+  //
+  // Lo que estaba pasando: toda distribución se quedaba en PENDIENTE para
+  // siempre, y la pregunta «¿portería recibió el pase de salida?» no tenía
+  // respuesta en el sistema aunque el sistema supiera responderla.
 
   // La plantilla de documento POR EMPRESA. Lo que GOS-439 probó que está bien
   // acotado, y que ninguna pantalla puede configurar.
