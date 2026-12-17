@@ -1,6 +1,6 @@
 # Preguntas abiertas, en orden para responder
 
-**Actualizado: 2026-12-14, 17:35 UTC**
+**Actualizado: 2026-12-17, 11:20 UTC**
 
 ## LO QUE BLOQUEA MÓDULOS ENTEROS, EN ORDEN
 
@@ -440,6 +440,25 @@ esos códigos ya salieron en facturas y contratos. Por eso no lo hago solo.
 
 *Mi propuesta:* dejar quietos los ya emitidos y unificar **de aquí en adelante**,
 que no rompe ningún papel que ya salió.
+
+---
+
+**P59. ¿Asignarle un agente comercial a un cliente debe exigir la facultad de cumplimiento?**
+
+Hoy sí, y no porque alguien lo decidiera: es donde quedó. La **única** ruta que
+escribe el agente asignado es la del estado de KYC, que exige `clients.APROBAR`
+o nivel 65. Así que un director comercial que quiera repartir su cartera entre
+sus vendedores necesita el permiso de cumplimiento.
+
+**Lo encontré porque el botón de asignación masiva estaba mintiendo:** iba por
+la ruta de edición, que no lee ese campo, respondía 200 y anunciaba «Agente
+asignado a N clientes» sin asignar ninguno. Ya va por la ruta que sí asigna, y
+cuenta los que de verdad quedaron.
+
+*Mi propuesta, y no la aplico porque reparte permisos:* que asignar agente sea
+su propia facultad, separada de aprobar el KYC —son dos decisiones distintas, una
+comercial y una de cumplimiento—. Mientras tanto queda como está, que funciona y
+está acotado.
 
 ---
 

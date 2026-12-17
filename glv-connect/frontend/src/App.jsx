@@ -2007,15 +2007,35 @@ function ClientsView({ user, showNotif, setView }) {
     if (!agents.length) api.adminGetUsers().then(setAgents).catch(() => {});
     setShowAgentPicker(true);
   };
+  // ─── GOS-444 · ESTE BOTÓN ANUNCIABA UN ÉXITO Y NO ASIGNABA NADA ───────────
+  //
+  // Iba por `updateClient` —`PUT /clients/:id`—, que NO lee `assigned_agent`:
+  // no está entre los campos que desestructura. La petición devolvía 200, el
+  // aviso decía «Agente asignado a N cliente(s)», y el agente seguía en nulo.
+  // Comprobado por la ruta: 200, y la columna sin tocar.
+  //
+  // La única ruta de clientes que escribe el agente es `/:id/kyc-status`, así
+  // que va por ahí. Exige `clients.APROBAR` o nivel 65, que es la decisión que
+  // el sistema ya tenía tomada; si quien lo intenta no la tiene, ahora se
+  // entera en vez de creer que asignó.
+  //
+  // Y SE CUENTAN LOS QUE DE VERDAD QUEDARON. Antes el mensaje usaba el total
+  // seleccionado pasara lo que pasara, así que con las N peticiones fallando
+  // igual anunciaba las N asignadas.
   const bulkAssign = async (agentId) => {
     setShowAgentPicker(false);
     setBulkWorking(true);
     const ids = [...selectedIds];
+    let logrados = 0;
     for (const id of ids) {
-      try { await api.updateClient(id, { assigned_agent: agentId }); }
+      try { await api.updateKycStatus(id, { assigned_agent: agentId }); logrados++; }
       catch (e) { showNotif(`Error en ${id}: ${e.message}`, "error"); }
     }
-    showNotif(`Agente asignado a ${ids.length} cliente(s)`);
+    showNotif(
+      logrados === ids.length
+        ? `Agente asignado a ${logrados} cliente(s)`
+        : `Agente asignado a ${logrados} de ${ids.length}: los demás fallaron`,
+      logrados === ids.length ? "success" : "warn");
     setBulkWorking(false);
     load();
   };

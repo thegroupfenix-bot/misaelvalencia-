@@ -1109,6 +1109,28 @@ router.put("/:id", editarCli, (req, res) => {
   const { type, name, company, country, representative, email, phone, whatsapp,
           address, tax_id, preferred_lang, active } = req.body;
 
+  // ─── GOS-444 · ESTA RUTA YA NO TOCA `active` ──────────────────────────────
+  //
+  // Archivar un expediente lo saca de circulación comercial, y tiene su propia
+  // facultad: `PATCH /:id/archive` exige `clients.ARCHIVAR` o nivel 75. Esta
+  // ruta exige `clients.EDITAR` o nivel 40, y escribía `active`, así que un
+  // AGENTE archivaba a cualquiera mandando un campo más: 35 niveles de brecha.
+  //
+  // Y DEJABA EL EXPEDIENTE A MEDIO ARCHIVAR. La ruta de archivar pone
+  // `active = 0` Y `lead_status = 'ARCHIVED'`; ésta sólo ponía `active = 0`.
+  // El cliente quedaba inactivo sin marcar, así que no entraba ni en la lista
+  // de activos ni en la de archivados: un expediente que nadie vuelve a mirar.
+  //
+  // Se RECHAZA en vez de ignorarse: ignorarlo dejaría a la pantalla creyendo
+  // que archivó a un cliente que sigue en la lista de activos.
+  if (active !== undefined) {
+    return res.status(403).json({ ok: false, error: "ARCHIVAR_EXIGE_SU_FACULTAD",
+      detail: "Sacar un expediente de circulación —o devolverlo— es una facultad " +
+              "aparte de editar su ficha, y deja constancia del motivo. Va por " +
+              "PATCH /clients/:id/archive, que exige ARCHIVAR o nivel 75.",
+      ruta: `PATCH /clients/${req.params.id}/archive` });
+  }
+
   // LA VERSIÓN OPTIMISTA
   //
   // Quien edita manda la fecha de modificación que leyó. Si no coincide, otro
@@ -1175,14 +1197,14 @@ router.put("/:id", editarCli, (req, res) => {
       -- (Sin comillas invertidas en este comentario: van dentro de una
       --  plantilla de JavaScript y la cierran. Es la cuarta vez que me pasa.)
       tax_id_norm = COALESCE(?, tax_id_norm),
-      preferred_lang = COALESCE(?, preferred_lang), active = COALESCE(?, active),
+      preferred_lang = COALESCE(?, preferred_lang),
       updated_at = ?
     WHERE id = ?
   `).run(
     type||null, name||null, company||null, country||null, representative||null,
     email||null, phone||null, whatsapp||null, address||null, tax_id||null,
     revEdit.canonico || null,
-    preferred_lang||null, active !== undefined ? (active ? 1 : 0) : null,
+    preferred_lang||null,
     ahora, req.params.id
   );
 
