@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import { totalesPorMoneda } from "../lib/totalesPorMoneda.js";
 import { api } from "../api.js";
 import { ROLE_LEVEL as RL } from "../roleLevels.js";
 
@@ -383,6 +384,12 @@ function FixtureDetail({ user, fixture, onBack }) {
   const lvl = RL[user?.role] || 0;
   const isCFO = lvl >= 60;
 
+  // Distingue «no cargado» de «cero». `null` y `undefined` son lo primero;
+  // un 0 escrito a proposito sigue viendose como 0.
+  const cifra = (v) => (v === null || v === undefined || v === "")
+    ? <span style={{ color: "var(--muted)" }}>sin registrar</span>
+    : `$${Number(v).toLocaleString()}`;
+
   const load = useCallback(() => {
     api.getFixture(fixture.id).then(setData).catch(() => {});
   }, [fixture.id]);
@@ -446,9 +453,19 @@ function FixtureDetail({ user, fixture, onBack }) {
               <Field label="Despatch">${data.despatch_rate_usd_day}/día ({data.despatch_on})</Field>
               <Field label="Comisión">{data.commission_pct}%</Field>
               <Field label="Addr. Commission">{data.address_commission_pct}%</Field>
-              {isCFO && <Field label="Costo Viaje">${Number(data.voyage_cost_usd || 0).toLocaleString()}</Field>}
-              {isCFO && <Field label="Margen Esperado">${Number(data.expected_margin_usd || 0).toLocaleString()}</Field>}
-              {isCFO && <Field label="Margen Real">${Number(data.actual_margin_usd || 0).toLocaleString()}</Field>}
+              {/* GOS-447 · «sin registrar» NO es «cero».
+                  Las tres salian como $0 siempre, porque NINGUNA pantalla las
+                  carga: el servidor las acepta y las protege por nivel, y el
+                  frontend no tiene un solo campo que las escriba. Un cero que
+                  nadie puso se lee como un hecho —«este viaje no costo nada»—
+                  y es la forma de defecto que este proyecto viene cerrando en
+                  todos los modulos.
+
+                  El total real de lo cargado esta en la pestana Financieros,
+                  sumado por moneda. */}
+              {isCFO && <Field label="Costo Viaje">{cifra(data.voyage_cost_usd)}</Field>}
+              {isCFO && <Field label="Margen Esperado">{cifra(data.expected_margin_usd)}</Field>}
+              {isCFO && <Field label="Margen Real">{cifra(data.actual_margin_usd)}</Field>}
             </div>
             {data.recap_text && (
               <div style={{ marginTop: 12 }}>
@@ -702,6 +719,44 @@ function FinancialsPanel({ user, fixtureId }) {
             <td style={css.td}><StatusBadge status={r.status} /></td>
           </tr>
         ))}</tbody>
+        {/* ─── GOS-447 · EL TOTAL DE LO QUE EL CFO YA CARGO ───────────────────
+            La pantalla listaba las lineas y no las sumaba, mientras arriba
+            mostraba «Costo Viaje», «Margen Esperado» y «Margen Real» en $0:
+            tres columnas que NINGUNA pantalla carga. O sea, el dato estaba y
+            el numero no aparecia por ningun lado.
+
+            SE SUMA POR MONEDA Y NO EN UN SOLO NUMERO. Cada linea trae la suya
+            —USD, EUR, GBP— y sumarlas juntas daria una cifra que no es de
+            ninguna moneda. Es el defecto de «dinero sin moneda» que este
+            proyecto ya cerro en contabilidad; aca se evita desde el principio.
+
+            Sumar lineas que alguien escribio no inventa ninguna regla: es
+            aritmetica sobre lo que ya esta. Lo que NO hago es escribir el
+            resultado en las columnas de arriba: si el margen guardado debe
+            salir de estas lineas o escribirse aparte es decision del dueno, y
+            queda preguntada. */}
+        {rows.length > 0 && (
+          <tfoot>
+            {totalesPorMoneda(rows).map(({ moneda: mon, ingresos: ingreso, egresos: egreso, neto }) => {
+              return (
+                <tr key={mon} data-total-moneda={mon}>
+                  <td style={css.td} colSpan={2}><strong>Total {mon}</strong></td>
+                  <td style={css.td}>
+                    <div>{mon} {neto.toLocaleString()}</div>
+                    <div style={{ fontSize: 11.5, color: "var(--muted)" }}>
+                      ingresos {ingreso.toLocaleString()} · egresos {egreso.toLocaleString()}
+                    </div>
+                  </td>
+                  <td style={css.td} colSpan={2}>
+                    <span style={css.badge(neto >= 0 ? "green" : "red")}>
+                      {neto >= 0 ? "a favor" : "en contra"}
+                    </span>
+                  </td>
+                </tr>
+              );
+            })}
+          </tfoot>
+        )}
       </table>
     </div>
   );

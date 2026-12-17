@@ -1,6 +1,6 @@
 # Preguntas abiertas, en orden para responder
 
-**Actualizado: 2026-12-17, 11:20 UTC**
+**Actualizado: 2026-12-17, 14:30 UTC**
 
 ## LO QUE BLOQUEA MÓDULOS ENTEROS, EN ORDEN
 
@@ -440,6 +440,36 @@ esos códigos ya salieron en facturas y contratos. Por eso no lo hago solo.
 
 *Mi propuesta:* dejar quietos los ya emitidos y unificar **de aquí en adelante**,
 que no rompe ningún papel que ya salió.
+
+---
+
+**P60. En un fletamento, ¿el margen guardado sale de las líneas financieras o se escribe aparte?**
+
+Un fletamento tiene **tres cifras de dinero** en la base —costo del viaje, margen
+esperado y margen real— protegidas por nivel 60, y al lado un panel donde el
+director financiero carga **líneas de ingreso y egreso** una por una.
+
+**Lo que encontré:** las tres salían en `$0` siempre, porque **ninguna pantalla
+tiene un campo que las escriba**. Y el panel de líneas las listaba **sin
+sumarlas**. O sea: el dato estaba cargado y el número no aparecía en ningún
+lado.
+
+**Lo que hice sin decidir nada suyo:** el panel ahora suma lo que usted cargó,
+**por moneda y nunca en un solo número** —mezclar dólares con euros daría una
+cifra que no es de ninguna moneda—. Y las tres cifras dicen «sin registrar» en
+vez de `$0`, porque un cero que nadie puso se lee como «este viaje no costó
+nada».
+
+**Lo que falta decidir, y es suyo:**
+
+1. ¿El **margen real** y el **costo del viaje** deben salir de esas líneas —el
+   sistema ya tiene con qué calcularlos— o se escriben aparte? Si se escriben
+   aparte pueden contradecir las líneas, y entonces hay dos verdades.
+2. El **margen esperado** es un pronóstico, así que ése sí se escribe. ¿Lo
+   estima el director financiero, o sale de flete por cantidad menos costo?
+
+*Mi propuesta: el real y el costo se calculan de las líneas —así no pueden
+contradecirlas— y el esperado se teclea, que es lo que es: una estimación.*
 
 ---
 
