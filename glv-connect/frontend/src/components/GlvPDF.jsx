@@ -254,10 +254,23 @@ function bi(esText, secText) {
   return `${esText}  /  ${secText}`;
 }
 
-const fmtCurrency = (n) =>
-  n != null
-    ? new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(n)
-    : "—";
+// GOS-465 · Acá vivía `fmtCurrency`, que FIJABA LA MONEDA EN USD.
+//
+// Este mismo archivo importa `resolvePdfCurrency` y lo llama en `DocPDF` —«el
+// resolvedor canónico de moneda, declarado al alcance de la función»— y después
+// imprimía el valor del contrato en dólares pase lo que pase. Una oferta en
+// pesos o en reales salía con el símbolo del dólar.
+//
+// En el mismo documento, dos párrafos más abajo: «All prices are denominated in
+// the currency stated in the offer». El papel promete una cosa y el número dice
+// otra, y es el papel que activa el proceso de SPA.
+//
+// Y de paso truncaba a cero decimales, igual que las tres copias de `plata` que
+// cerró GOS-464.
+//
+// Las cuatro llamadas pasan a `fmtPdfCurrency(valor, resolvedCurrency)`, que ya
+// existía en este archivo, ya trae la red de seguridad de la moneda y desde
+// GOS-464 muestra los centavos cuando los hay.
 
 const COVER_COLORS = {
   SCO: "#1B2A4A",
@@ -1044,7 +1057,7 @@ function DocPDF({ doc, agentProfile, boundMedia, lang = "es" }) {
                 {docLang === "en" ? "ESTIMATED CONTRACT VALUE" : "VALOR ESTIMADO DEL CONTRATO"}
               </Text>
               <Text style={{ fontSize: 28, fontWeight: "bold", color: "#FFFFFF", letterSpacing: 0.5 }}>
-                {fmtCurrency(totalValue)}{" "}
+                {fmtPdfCurrency(totalValue, resolvedCurrency)}{" "}
                 <Text style={{ fontSize: 12, color: "rgba(255,255,255,0.42)" }}>{resolvedCurrency}</Text>
               </Text>
             </View>
@@ -1115,7 +1128,7 @@ function DocPDF({ doc, agentProfile, boundMedia, lang = "es" }) {
                 ? `${new Intl.NumberFormat().format(engineHeads)} ${docLang === "en" ? "heads" : "cabezas"}`
                 : engineQty > 0 ? `${new Intl.NumberFormat().format(engineQty)} ${engineUnitType.split("/")[0].trim() || "units"}` : "—"
             } />
-            <BiInfoBox style={{ width: "48%" }} highlight esLabel={docLang === "en" ? "Contract Value" : "Valor del Contrato"} value={totalValue ? fmtCurrency(totalValue) : "—"} />
+            <BiInfoBox style={{ width: "48%" }} highlight esLabel={docLang === "en" ? "Contract Value" : "Valor del Contrato"} value={totalValue ? fmtPdfCurrency(totalValue, resolvedCurrency) : "—"} />
             <BiInfoBox style={{ width: "48%" }} esLabel="Incoterm" value={cdInc} />
             {portInfo?.transit && (
               <BiInfoBox style={{ width: "48%" }} esLabel={docLang === "en" ? "Estimated Transit" : "Tránsito Estimado"} value={`${portInfo.transit} ${docLang === "en" ? "days" : "días"}`} />
@@ -2163,7 +2176,7 @@ function DocPDF({ doc, agentProfile, boundMedia, lang = "es" }) {
               {L.shipment_val_lbl}
             </Text>
             <Text style={{ fontSize: 22, color: "#FFFFFF", fontWeight: "bold", letterSpacing: 0.5 }}>
-              {fmtCurrency(engineShipmentValue)}
+              {fmtPdfCurrency(engineShipmentValue, resolvedCurrency)}
             </Text>
             <View style={{ height: 1, backgroundColor: EXECUTIVE_COLORS.ACCENT_GOLD, marginTop: 10, width: 36 }} />
           </View>
@@ -2176,7 +2189,7 @@ function DocPDF({ doc, agentProfile, boundMedia, lang = "es" }) {
               {L.total_val_lbl}
             </Text>
             <Text style={{ fontSize: 18, color: EXECUTIVE_COLORS.PRIMARY_DARK, fontWeight: "bold", letterSpacing: 0.5 }}>
-              {fmtCurrency(totalValue)}
+              {fmtPdfCurrency(totalValue, resolvedCurrency)}
             </Text>
           </View>
         )}

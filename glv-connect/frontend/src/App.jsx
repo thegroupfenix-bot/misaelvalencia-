@@ -53,6 +53,10 @@ import { validateDocForm } from "./utils/validateDoc.js";
 import { loadAuditState } from "./utils/auditResponse.js";
 import { LANGUAGES, t } from "./i18n.js";
 import { PANEL_EN_LINEA, alMontar } from "./components/panelEnLinea.js";
+// GOS-465 · El formateador compartido de dinero.
+import { plata } from "./lib/plata.js";
+// GOS-466 · Para no sumar monedas distintas en un solo número.
+import { totalesPorMoneda } from "./lib/totalesPorMoneda.js";
 
 // Las vistas que tienen pantalla.
 //
@@ -237,8 +241,22 @@ const ORIGINS = {
   "Colombia":  "GLV Services SAS",
 };
 
-const fmt = (n) =>
-  new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(n);
+// GOS-465 · Acá vivía un `fmt` que FIJABA LA MONEDA EN USD.
+//
+// Lo usaban cinco sitios, todos mostrando el valor de un documento comercial:
+// el tablero («Valor negociado»), dos tablas de documentos, el valor
+// referencial y el bloque de detalle. La tabla `documents` tiene columna
+// `currency` y la lista la devuelve, así que la moneda estaba a mano y el
+// número salía en dólares igual: una oferta en pesos con símbolo de dólar.
+//
+// Es el mismo defecto que GOS-465 cerró en el PDF, y lo encontró la misma
+// detectora. Pasa a `plata(valor, moneda)`, el formateador compartido, que
+// además muestra los centavos cuando los hay.
+//
+// EL FORMATO DE MILES CAMBIA, y es a propósito: `en-US` ponía «$1,234,567» en
+// pantallas que están en español. `plata` usa el español de Colombia, que es lo
+// que ya usan los demás paneles. Era una inconsistencia, no una decisión.
+const fmt = (n, moneda) => plata(n, moneda || "USD");
 
 function lookupPriceTable(destination) {
   if (!destination) return {};
@@ -849,7 +867,41 @@ function Dashboard({ user, setView, setModal }) {
   const scos       = docs.filter(d => d.type === "SCO").length;
   const fcos       = docs.filter(d => d.type === "FCO").length;
   const spas       = docs.filter(d => d.type === "SPA").length;
-  const totalValue = docs.filter(d => d.type === "SPA" || d.type === "FCO").reduce((s, d) => s + (d.totalValue || 0), 0);
+  // ─── GOS-466 · ESTO SUMABA MONEDAS DISTINTAS ──────────────────────────────
+  //
+  // Era `docs.filter(...).reduce((s, d) => s + (d.totalValue || 0), 0)`: sumaba
+  // el valor de cada SPA y cada FCO sin mirar en qué moneda está. La tabla
+  // `documents` tiene columna `currency` y el backend la resuelve y la valida
+  // documento por documento, así que un contrato en pesos y uno en dólares se
+  // estaban sumando como si fueran la misma cosa.
+  //
+  // Y el resultado salía en el tablero como «Valor negociado», con símbolo de
+  // dólar. Un número que suma pesos con dólares no está mal por poco: no
+  // significa nada, y se ve exactamente igual que uno que sí significa algo.
+  //
+  // Es el mismo defecto que este repositorio ya cerró en el libro contable
+  // —`el-libro-no-suma-monedas`— y en los fletamentos (GOS-447). Se arregla con
+  // `totalesPorMoneda`, que nació en ese ciclo: agrupa por moneda y descarta lo
+  // que no es un número finito, porque un NaN envenena el total entero.
+  //
+  // El valor de un SPA o de un FCO es INGRESO, así que entra con esa dirección.
+  // No fuerzo la función a otra cosa: es lo que el valor de una venta es.
+  //
+  // La dirección se escribe "INCOME", que es el vocabulario que la función
+  // comprueba. Mi primer intento puso "INGRESO" y los totales salieron en CERO
+  // —una línea sin dirección reconocida no se cuenta en ninguno de los dos
+  // lados, a propósito—. Lo atrapó la prueba, que es para lo que está: el
+  // vocabulario se lee de la función, no de la memoria.
+  const porMoneda = totalesPorMoneda(
+    docs.filter(d => d.type === "SPA" || d.type === "FCO")
+        .map(d => ({ currency: d.currency, direction: "INCOME",
+                     amount: d.totalValue })));
+  // Si hay una sola moneda se ve un número, como antes. Si hay varias se ven
+  // TODAS, separadas: mostrar una sola cifra exigiría una tasa de cambio, y de
+  // qué día es decisión del dueño, no mía.
+  const valorNegociado = porMoneda.length === 0
+    ? plata(0, "USD")
+    : porMoneda.map(m => plata(m.ingresos, m.moneda)).join("  ·  ");
   const activeOps  = operations.filter(o => o.status === "ACTIVE" || o.status === "NEGOTIATING").length;
   const overdue    = tasks.filter(t => t.deadline && new Date(t.deadline) < new Date()).length;
 
@@ -857,7 +909,7 @@ function Dashboard({ user, setView, setModal }) {
     { label: "Operaciones activas", value: activeOps,   icon: "ti-briefcase",        color: "#0891b2", view: "operations" },
     { label: "SCO emitidos",        value: scos,        icon: "ti-file-description", color: "var(--accent)", view: "sco" },
     { label: "FCO / SPA",           value: fcos + spas, icon: "ti-file-check",       color: "#7c3aed", view: "fco" },
-    { label: "Valor negociado",     value: fmt(totalValue), icon: "ti-currency-dollar", color: "#d97706", view: null },
+    { label: "Valor negociado",     value: valorNegociado, icon: "ti-currency-dollar", color: "#d97706", view: null },
   ];
 
   const mediaKpis = [
@@ -1144,7 +1196,7 @@ function DocList({ type, user, setModal, setView, showNotif }) {
                   <td style={{ padding: "12px 16px", color: "var(--color-text-primary)" }}>{doc.client}</td>
                   <td style={{ padding: "12px 16px", color: "var(--color-text-secondary)", maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{doc.product}</td>
                   <td style={{ padding: "12px 16px", color: "var(--color-text-secondary)" }}>{doc.destination}</td>
-                  <td style={{ padding: "12px 16px", fontWeight: 500, color: "var(--color-text-primary)" }}>{doc.totalValue ? fmt(doc.totalValue) : "—"}</td>
+                  <td style={{ padding: "12px 16px", fontWeight: 500, color: "var(--color-text-primary)" }}>{doc.totalValue ? fmt(doc.totalValue, doc.currency) : "—"}</td>
                   <td style={{ padding: "12px 16px", color: "var(--color-text-secondary)" }}>{doc.date}</td>
                   <td style={{ padding: "12px 16px" }}><StatusBadge status={doc.status} /></td>
                   <td style={{ padding: "12px 16px" }}>
@@ -1466,7 +1518,7 @@ function NewDocForm({ type, user, setView, showNotif }) {
               <div style={{ background: "var(--color-background-secondary)", borderRadius: 8, padding: "12px", border: "0.5px solid var(--color-border-tertiary)" }}>
                 <p style={{ fontSize: 12, color: "var(--color-text-secondary)", margin: "0 0 6px" }}>Precio CFR ({form.destination})</p>
                 <p style={{ fontSize: 20, fontWeight: 700, color: "var(--color-text-primary)", margin: "0 0 4px" }}>USD {pricePerKg.toFixed(2)}/kg</p>
-                {totalValue > 0 && <p style={{ fontSize: 13, color: "var(--color-text-secondary)", margin: 0 }}>Valor referencial: <strong>{fmt(totalValue)}</strong></p>}
+                {totalValue > 0 && <p style={{ fontSize: 13, color: "var(--color-text-secondary)", margin: 0 }}>Valor referencial: <strong>{fmt(totalValue, commercialData?.currency)}</strong></p>}
               </div>
             )}
           </FormSection>
@@ -1622,7 +1674,7 @@ function OperationsView({ user, setView, showNotif }) {
                     <div style={{ fontSize: 12, color: "var(--color-text-primary)", fontWeight: 500, marginBottom: 4, lineHeight: 1.3 }}>{op.counterpart_name || "—"}</div>
                     {contractValue && (
                       <div style={{ fontSize: 11, color: "var(--color-text-secondary)" }}>
-                        {new Intl.NumberFormat("en-US", { style: "currency", currency: commercial.currency || "USD", maximumFractionDigits: 0 }).format(contractValue)}
+                        {plata(contractValue, commercial.currency)}
                       </div>
                     )}
                   </div>
@@ -1692,7 +1744,7 @@ function OperationsView({ user, setView, showNotif }) {
                     <td style={{ padding: "10px 14px", color: "var(--color-text-primary)" }}>{op.counterpart_name || "—"}</td>
                     <td style={{ padding: "10px 14px", fontWeight: 500, color: "var(--color-text-primary)" }}>
                       {commercial?.summary?.contractValue
-                        ? new Intl.NumberFormat("en-US", { style: "currency", currency: commercial.currency || "USD", maximumFractionDigits: 0 }).format(commercial.summary.contractValue)
+                        ? plata(commercial.summary.contractValue, commercial.currency)
                         : "—"}
                     </td>
                     <td style={{ padding: "10px 14px" }}>
@@ -1829,7 +1881,8 @@ function OperationDetail({ opId, user, setView, showNotif }) {
 
   const commercial = op.commercial_data ? (typeof op.commercial_data === "string" ? parseCommercialData(op.commercial_data) : op.commercial_data) : {};
   const sc = STATUS_COLORS[op.status] || STATUS_COLORS.DRAFT;
-  const fmtVal = (v, c = "USD") => v ? new Intl.NumberFormat("en-US", { style: "currency", currency: c, maximumFractionDigits: 0 }).format(v) : "—";
+  // GOS-465 · Respetaba la moneda pero truncaba los centavos.
+  const fmtVal = (v, c = "USD") => (v ? plata(v, c) : "—");
 
   return (
     <div>
@@ -1921,7 +1974,7 @@ function OperationDetail({ opId, user, setView, showNotif }) {
                   <td style={{ padding: "8px 12px", fontWeight: 600, fontFamily: "monospace", fontSize: 12, color: "var(--accent)" }}>{doc.id}</td>
                   <td style={{ padding: "8px 12px" }}><DocTypeBadge type={doc.type} /></td>
                   <td style={{ padding: "8px 12px", color: "var(--color-text-primary)", fontSize: 12 }}>{doc.client}</td>
-                  <td style={{ padding: "8px 12px", fontWeight: 500, fontSize: 12, color: "var(--color-text-primary)" }}>{doc.totalValue ? fmt(doc.totalValue) : "—"}</td>
+                  <td style={{ padding: "8px 12px", fontWeight: 500, fontSize: 12, color: "var(--color-text-primary)" }}>{doc.totalValue ? fmt(doc.totalValue, doc.currency) : "—"}</td>
                   <td style={{ padding: "8px 12px" }}><StatusBadge status={doc.status} /></td>
                   <td style={{ padding: "8px 12px", color: "var(--color-text-secondary)", fontSize: 12 }}>{doc.date}</td>
                   <td style={{ padding: "8px 12px" }}>
@@ -3090,7 +3143,7 @@ function DocPreviewModal({ doc, onClose }) {
           {isDocAnimal && doc.headcount && <InfoBlock label="Número de cabezas" value={new Intl.NumberFormat().format(doc.headcount)} />}
           {isDocAnimal && doc.avgWeight  && <InfoBlock label="Peso prom. referencia" value={`${doc.avgWeight} kg`} />}
           {doc.pricePerKg && <InfoBlock label="Precio CFR" value={`USD ${Number(doc.pricePerKg).toFixed(2)}/kg`} />}
-          {doc.totalValue && <InfoBlock label="Valor total referencial" value={fmt(doc.totalValue)} highlight />}
+          {doc.totalValue && <InfoBlock label="Valor total referencial" value={fmt(doc.totalValue, doc.currency)} highlight />}
         </div>
 
         {doc.type === "SPA" && (
