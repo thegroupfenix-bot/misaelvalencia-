@@ -339,6 +339,70 @@ const SIN_PANTALLA_A_PROPOSITO = {
 // `/active`— y ninguno aparece ni una vez. No es una lista que el detector
 // propuso y yo copié.
 const SIN_PANTALLA = [
+  // ─── GOS-448 · QUINCE QUE EL BARRIDO NO VEÍA, Y POR QUÉ ────────────────
+  //
+  // Hasta hoy esta deuda decía CERO rutas de escritura sin pantalla, y era
+  // falso. El barrido exigía que cada segmento de la cola apareciera en el
+  // frontend SUELTO, en cualquier parte, así que una ruta quedaba cubierta por
+  // coincidencia de pedazos de camino que viven en otro módulo.
+  //
+  // Medido: `POST /tariffs/:id/items` pasaba porque `/tariffs` está —la
+  // pantalla simula y liquida— y `/items` también, por `/procurement/items` y
+  // `/management/audits/:id/items`. Ninguna pantalla crea una tarifa.
+  //
+  // Con la cola exigida CERCA del prefijo aparecieron estas quince. Comprobé
+  // dos a mano, buscando directo en el frontend: NINGUNA pantalla anula un
+  // comprobante contable, y NINGUNA cierra ni cancela un permiso de trabajo.
+  //
+  // Van en la deuda y no en las exentas: son trabajo pendiente, no decisiones.
+  // Lo que cada una deja sin poder hacerse está escrito al lado.
+
+  // Un comprobante que se asienta y no se puede ANULAR. La pantalla contable
+  // tiene el botón de asentar —`/vouchers/${id}/post`— y no el de anular, así
+  // que un asiento equivocado queda en el libro para siempre.
+  "PATCH /accounting/vouchers/:id/void",
+
+  // Los cuatro «post» de anticipos: aplicar un anticipo al libro. El anticipo
+  // se registra y no se puede contabilizar desde ninguna pantalla.
+  "POST /accounting/advance-applications/:id/post",
+  "POST /accounting/advance-settlements/:id/post",
+  "POST /accounting/client-advances/:id/post",
+  "POST /accounting/freight-advances/:id/post",
+
+  // Una solicitud de autoridad que no se puede ni sustentar ni presentar: sin
+  // evidencia y sin envío, queda abierta sin camino.
+  "POST /authority/requests/:id/evidence",
+  "POST /authority/requests/:id/submit",
+
+  // El estado de un catálogo de credenciales —activar o desactivar un tipo—.
+  "POST /credentials/catalogs/:cual/:code/estado",
+
+  // Acusar recibo de un documento emitido: la constancia de que llegó.
+  "POST /doc-support/issuances/:id/acknowledge",
+
+  // La plantilla de documento POR EMPRESA. Lo que GOS-439 probó que está bien
+  // acotado, y que ninguna pantalla puede configurar.
+  "POST /doc-support/templates/:docKind/entity",
+
+  // ANULAR UNA FIRMA. GOS-434 cerró que una firma anulada se viera anulada; lo
+  // que no hay es cómo anularla desde una pantalla.
+  "POST /firmas/:id/anular",
+
+  // Vincular un documento a la columna vertebral de una operación.
+  "POST /operations-spine/:id/link",
+
+  // CERRAR O CANCELAR UN PERMISO DE TRABAJO. En alturas o espacio confinado, un
+  // permiso que se abre y nunca se cierra queda vigente para siempre: el
+  // sistema diría que hay gente autorizada a subir a un andamio meses después.
+  "POST /sst/permits/:id/cancel",
+  "POST /sst/permits/:id/close",
+
+  // CREAR UNA TARIFA. Con ella se liquida un almacenamiento, y el prorrateo que
+  // trae decide si un período parcial se cobra entero o por fracción: medido,
+  // un período de diez días tocado un día cuesta 1,0 o 0,1. Hoy toda tarifa
+  // nace con el valor por omisión porque no hay dónde elegirlo.
+  "POST /tariffs/:id/items",
+
   // GOS-200 cerró `POST /management/audits/:id/checklist`. Era el peor de los
   // once: la pantalla pintaba el visto verde de «todos los requisitos
   // respondidos» cuando no había ítems, así que una auditoría recién creada
@@ -529,7 +593,14 @@ function escriturasSinPantalla() {
 
     for (const m of t.matchAll(/^router\.(post|patch|put|delete)\(\s*"([^"]*)"/gm)) {
       total++;
-      const ruta = (base[nombre] + m[2]).replace(/\/+$/, "") || base[nombre];
+      // GOS-448 · El sufijo de express —:id seguido de un parentesis— se quita
+      // aca. No aporta nada a esta medicion y obliga a contar barras invertidas
+      // en tres capas de escape cada vez que una ruta entra en la lista de
+      // deuda; las conte mal a la primera. Para lo que esto mide son la misma
+      // ruta.
+      const ruta = (base[nombre] + m[2])
+        .replace(/\([^)]*\)/g, "")
+        .replace(/\/+$/, "") || base[nombre];
       // El frontend arma las URL con plantilla, así que se busca el trozo
       // estático de la ruta: todo lo que va antes del primer parámetro.
       if (!front.includes(ruta.split("/:")[0])) {
@@ -559,10 +630,45 @@ function escriturasSinPantalla() {
       // aparecer en el frontend. La plantilla del frontend los contiene
       // literalmente (`/lots/${id}/welfare-log`), así que esto no inventa una
       // convención nueva: lee la que ya se usa.
+      // ─── GOS-448 · LA COLA TIENE QUE APARECER CERCA DEL PREFIJO ───────────
+      //
+      // El arreglo de GOS-199 exigía que cada segmento de la cola apareciera en
+      // el frontend, pero SUELTO, en cualquier parte. Eso deja pasar esto, que
+      // medí:
+      //
+      //   `POST /tariffs/:id/items` crea las tarifas con las que se liquida un
+      //   almacenamiento. NINGUNA pantalla la llama. Pasaba el barrido porque
+      //   el prefijo `/tariffs` está —la pantalla simula y liquida— y la cola
+      //   `/items` también… por `/procurement/items` y
+      //   `/management/audits/:id/items`, otros dos módulos.
+      //
+      // DOS INTENTOS MÍOS ANTES DE ESTA REGLA, los dos medidos:
+      //
+      //   1. Exigir el camino con el parámetro de plantilla en medio
+      //      —`/cases/${id}/requirements`— marcó la aduana, que está bien
+      //      escrita: arma la URL CONCATENANDO
+      //      (`"/customs/cases/" + c.id + "/requirements"`). Falso positivo.
+      //   2. Permitir «cualquier cosa sin barras» en medio marcó 189 rutas,
+      //      entre ellas varias que sé que tienen pantalla: se me fue la barra
+      //      que separa el prefijo del identificador.
+      //
+      // La regla que quedó no depende de cómo se escriba la URL: la cola tiene
+      // que aparecer A MENOS DE 60 CARACTERES del prefijo. Eso cubre
+      // `/clients/${id}/archive` y `"/customs/cases/" + c.id + "/requirements"`
+      // por igual, y no cubre un `/items` que vive en otro archivo a miles de
+      // caracteres de distancia.
       const cola = m[2].replace(/^[^:]*/, "").split("/").slice(1)
         .filter(x => x && !x.startsWith(":"));
-      if (cola.length && !cola.every(c => front.includes(`/${c}`))) {
-        sin.push(`${m[1].toUpperCase()} ${ruta}`);
+      if (cola.length) {
+        // El prefijo, sin el `(\\d+)` que express admite dentro del parámetro.
+        const prefijo = ruta.split("/:")[0];
+        const ultimo = `/${cola[cola.length - 1]}`;
+        let cerca = false;
+        for (let k = front.indexOf(ultimo); k !== -1; k = front.indexOf(ultimo, k + 1)) {
+          const ventana = front.slice(Math.max(0, k - 60), k);
+          if (ventana.includes(prefijo)) { cerca = true; break; }
+        }
+        if (!cerca) sin.push(`${m[1].toUpperCase()} ${ruta}`);
       }
 
       // ─── GOS-218 · LO QUE ESTE BARRIDO NO PUEDE VER, MEDIDO ───────────────
