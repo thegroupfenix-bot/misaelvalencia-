@@ -341,7 +341,22 @@ function Fondos({ fondos, onRecargar }) {
       </div>
       <div style={{ marginTop: 10, display: "grid", gap: 8 }}>
         {fondos.map(f => {
-          const vacio = Number(f.balance) <= 0;
+          // GOS-463 · El vacío se decide con el ENTERO, no con el decimal.
+          //
+          // `balance` es REAL y acumula error de coma flotante: un fondo
+          // vaciado a cero dejaba 1,88e-14 ahí, así que `balance <= 0` daba
+          // FALSO y un fondo sin un peso no se marcaba vacío. El formateador
+          // muestra «$0,00», o sea que la persona veía cero pesos y ninguna
+          // señal de que se acabó.
+          //
+          // GOS-463 arregló la ruta para que entregue el saldo reconstruido
+          // desde el entero, así que `balance` ya llega limpio. Esto va de
+          // todas formas con `balance_minor` porque es EXACTO por
+          // construcción: una comparación por igualdad sobre un entero no
+          // depende de que nadie haya metido un decimal en el camino.
+          const vacio = f.balance_minor != null
+            ? Number(f.balance_minor) <= 0
+            : Number(f.balance) <= 0;
           return (
             <div key={f.id} style={{ border: "1px solid var(--line)", borderRadius: 8,
                                      padding: "10px 12px" }}>
@@ -502,6 +517,18 @@ function Cargar({ tipos, fondos, onCargado, onCancelar }) {
 
   const fondo = fondos.find(f => String(f.id) === String(campos.fund_id));
   const monto = Number(String(campos.amount).replace(/[^\d.-]/g, "")) || 0;
+  // GOS-463 · Esta resta sigue en decimales, y queda dicho por qué.
+  //
+  // `fondo.balance` ya llega limpio —la ruta lo reconstruye desde el entero—,
+  // así que el residuo de coma flotante que hacía fallar el marcador de vacío
+  // no está acá. Lo que sigue siendo cierto es que es una resta de decimales en
+  // el navegador.
+  //
+  // NO la pasé a unidades menores porque para eso haría falta el exponente de
+  // cada moneda, y el frontend no lo tiene: agregarlo sería una SEGUNDA tabla
+  // de monedas, y una regla escrita dos veces se arregla una sola. Este número
+  // es solo la vista previa; quien decide si el gasto alcanza es el servidor, y
+  // ahí la resta la hace el motor de dinero con enteros.
   const quedaria = fondo ? Number(fondo.balance) - monto : null;
 
   async function cargar(e) {

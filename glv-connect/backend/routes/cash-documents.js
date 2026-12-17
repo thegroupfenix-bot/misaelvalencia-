@@ -29,6 +29,9 @@ const { authenticate } = require("../middleware/auth");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 const { audit, send, guard, topeLimite, cifrasDelCuerpo } = require("./_helpers");
 const cj = require("../services/cashDocuments");
+// GOS-463 · El motor de dinero, para reconstruir el saldo desde el entero en
+// vez de entregar el REAL derivado.
+const dinero = require("../services/money");
 const { montarAdjuntos } = require("./_adjuntos");
 const ts = require("../services/tenantScope");
 
@@ -57,14 +60,52 @@ router.get("/types", requirePermOrLevel(M, "VER", 40), guard((req, res) => {
 
 // ─── Los fondos de caja menor ───────────────────────────────────────────────
 
+// ─── GOS-463 · EL SALDO QUE SALE DE ACÁ NO PUEDE ESTAR DERIVADO ─────────────
+//
+// `cj_funds` lleva DOS columnas del mismo saldo: `balance_minor`, que es
+// INTEGER y es la verdad, y `balance`, que es REAL y se mueve en el mismo
+// UPDATE para que lo que la lea no se quede atrás. Eso está explicado en
+// `services/cashDocuments.js` y es deliberado.
+//
+// LO QUE NADIE HABÍA MEDIDO es que las dos SE SEPARAN. `balance = balance - ?`
+// sobre REAL es coma flotante dentro de SQLite, así que acumula error mientras
+// el entero no. Medido con el caso que el propio comentario cita: 300 gastos de
+// 0,10 sobre un fondo de 1.000 dejan el entero en 97000 —970 exactos— y el REAL
+// en 969,9999999999932.
+//
+// LA CONSECUENCIA, TAMBIÉN MEDIDA: un fondo vaciado a CERO deja el entero en 0
+// y el REAL en 1,88e-14. La pantalla marca un fondo vacío con
+// `Number(f.balance) <= 0`, y con ese residuo da FALSO: un fondo sin un peso no
+// se marca vacío. El formateador muestra «$0,00», así que la persona ve cero
+// pesos y ninguna señal de que el fondo se acabó.
+//
+// LO QUE NO PASA, y lo digo porque fue lo primero que sospeché y era falso: la
+// decisión de si un gasto alcanza NO se equivoca. El guardia del servidor
+// convierte el REAL con el motor de dinero y `fromDecimal(969,9999999999932)`
+// da los mismos 97000 enteros. La deriva se absorbe al convertir.
+//
+// EL ARREGLO VA ACÁ Y NO EN LA PANTALLA porque el defecto es entregar un número
+// derivado: cualquier pantalla que lo lea hereda el residuo, y hoy son tres
+// —el marcador de vacío, la resta de «cuánto quedaría» y el propio importe—.
+// Reconstruirlo desde el entero lo arregla para todas a la vez, y para
+// cualquiera que se escriba después.
 router.get("/funds", requirePermOrLevel(M, "VER", 40), guard((req, res) => {
   const a = conAlcance(req, res); if (!a) return;
-  res.json({ ok: true,
-    funds: db.prepare(`SELECT f.*, u.name AS holder_name FROM cj_funds f
-        LEFT JOIN users u ON u.id = f.holder_id
-       WHERE (? = 1 OR f.organization_id IS ?)
-       ORDER BY f.active DESC, f.fund_code`)
-      .all(a.crossOrg ? 1 : 0, a.organizationId) });
+  const filas = db.prepare(`SELECT f.*, u.name AS holder_name FROM cj_funds f
+      LEFT JOIN users u ON u.id = f.holder_id
+     WHERE (? = 1 OR f.organization_id IS ?)
+     ORDER BY f.active DESC, f.fund_code`)
+    .all(a.crossOrg ? 1 : 0, a.organizationId);
+
+  res.json({ ok: true, funds: filas.map(f => {
+    // Las filas viejas pueden no tener el entero todavía: ahí se entrega el
+    // REAL tal cual, que es lo único que hay. Reemplazarlo por cero sería
+    // inventar un saldo, y un saldo inventado en caja menor es peor que uno
+    // con un residuo de 1e-14.
+    if (f.balance_minor == null) return f;
+    return { ...f, balance: dinero.toDecimal(
+      dinero.fromMinor(f.balance_minor, f.currency || "COP")) };
+  }) });
 }));
 
 // Abrir un fondo es entregar plata, así que pide APROBAR y no CREAR: no es
