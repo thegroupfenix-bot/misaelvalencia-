@@ -213,8 +213,14 @@ test('quien no puede administrarlo no ve la tarjeta', async () => {
   // puede cumplir, y enseña a desconfiar de los botones.
   const { page, ctx } = await abrir({ prohibido: true });
   try {
+    // CONTAR UNA AUSENCIA EXIGE PRIMERO UNA PRESENCIA. Esperar unos
+    // milisegundos y contar cero es lo mismo que no medir nada: bajo carga, la
+    // tarjeta podría no haberse pintado todavía y la prueba daría verde por la
+    // razón equivocada. Así que primero se espera algo que SÍ tiene que estar
+    // —el formulario de registrar una credencial, que no depende del permiso de
+    // administrar el catálogo— y recién ahí se cuenta la ausencia.
     await page.getByText(/Credenciales/i).first().waitFor({ timeout: 15000 });
-    await page.waitForTimeout(900);
+    await page.getByText(/registrar|credencial/i).first().waitFor({ timeout: 15000 });
     assert.equal(await page.getByText(/Catálogo de tipos y disciplinas/i).count(), 0,
       'la tarjeta se muestra a quien el servidor le responde 403. Se abre, ' +
       'ofrece botones y ninguno puede funcionar.');

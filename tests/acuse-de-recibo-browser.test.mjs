@@ -151,6 +151,14 @@ test('el detalle lista las áreas a las que se repartió el soporte', async () =
 test('acusar manda el código del área que acusa, no el de otra', async () => {
   const { page, ctx, errores, enviados } = await abrir();
   try {
+    // ESPERAR ANTES DE CONTAR. La primera versión contaba de una, y pasaba sola
+    // y fallaba dentro de la suite completa: «esperaba un botón y encontré 0».
+    // No era el código —el panel se pinta igual— sino que bajo carga todavía no
+    // se había pintado cuando yo contaba. Una prueba cuyo resultado depende de
+    // lo ocupada que esté la máquina es peor que no tenerla: enseña a mirar un
+    // rojo y volver a correr.
+    await page.getByText(/áreas acusaron recibo/i).first().waitFor({ timeout: 15000 });
+
     const botones = page.getByRole('button', { name: /Acusar recibo/i });
 
     // UNO solo: el área ya acusada no debe ofrecerlo. Si hubiera dos, la

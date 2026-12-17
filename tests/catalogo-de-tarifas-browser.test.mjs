@@ -152,6 +152,12 @@ test('los tres desplegables traen las opciones que manda el servidor', async () 
     await page.getByRole('button', { name: /^Conceptos$/i }).first()
       .click({ timeout: 15000 });
 
+    // ESPERAR ANTES DE LEER. Contar sin esperar pasa sola y falla dentro de la
+    // suite completa, no porque el código cambie sino porque bajo carga el
+    // formulario todavía no se pintó. Una prueba cuyo resultado depende de lo
+    // ocupada que esté la máquina enseña a mirar un rojo y volver a correr.
+    await page.getByText(/Agregar un concepto/i).first().waitFor({ timeout: 15000 });
+
     const opciones = await page.evaluate(() =>
       [...document.querySelectorAll('select')].map(s =>
         [...s.options].map(o => o.value)));
