@@ -455,9 +455,18 @@ const SIN_PANTALLA = [
   // siempre, y la pregunta «¿portería recibió el pase de salida?» no tenía
   // respuesta en el sistema aunque el sistema supiera responderla.
 
-  // La plantilla de documento POR EMPRESA. Lo que GOS-439 probó que está bien
-  // acotado, y que ninguna pantalla puede configurar.
-  "POST /doc-support/templates/:docKind/entity",
+  // GOS-458 · Acá estaba «la plantilla de documento POR EMPRESA», y se cerró.
+  //
+  // Era la peor forma de este defecto: el panel de soportes YA detectaba las
+  // plantillas cuya base legal es de otro país —GLV emite en tres países y una
+  // norma colombiana no respalda un documento brasileño— y el aviso decía,
+  // literal, «registre la plantilla de esta empresa con su propia base legal
+  // antes de usar estos soportes como respaldo ante una autoridad».
+  //
+  // No había cómo. Un aviso que le manda al usuario hacer algo que el sistema
+  // no le deja hacer es peor que no avisar: lo deja creyendo que no entendió la
+  // instrucción. El formulario va en ese mismo aviso, en la fila de la
+  // plantilla que lo provocó.
 
   // GOS-452 · Acá estaba «anular una firma», y se cerró: la tarjeta de firma
   // de `Firmas.jsx` tiene ahora el botón, con motivo obligatorio.

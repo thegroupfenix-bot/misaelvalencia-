@@ -1643,6 +1643,133 @@ export function ControlTowerPanel() {
 }
 
 
+
+// ─── GOS-458 · La plantilla de ESTA empresa, con su propia base legal ───────
+//
+// EL AVISO LA PEDÍA Y NO HABÍA CÓMO. El panel de soportes ya detectaba las
+// plantillas cuya base legal es de otro país —GLV tiene tres empresas en tres
+// países y una norma colombiana no respalda un documento brasileño— y el texto
+// decía, literal: «registre la plantilla de esta empresa con su propia base
+// legal antes de usar estos soportes como respaldo ante una autoridad».
+//
+// `POST /doc-support/templates/:docKind/entity` existía desde GOS-439 —que
+// probó que acota bien por empresa— y NINGUNA pantalla lo llamaba. Un aviso que
+// le manda al usuario hacer algo que el sistema no le deja hacer es peor que no
+// avisar: lo deja creyendo que no entendió la instrucción.
+//
+// SE PRECARGA CON LO DE LA PLANTILLA GENERAL, a propósito. Una excepción de
+// empresa se parece en casi todo a la general —cambia la norma, a veces la
+// retención— y obligar a reescribir los ocho campos desde cero es como se
+// pierde un dato que estaba bien.
+//
+// LAS TRES LISTAS VAN SEPARADAS POR COMA y no como JSON: copias, áreas y
+// firmantes se guardan en la base como JSON, y pedirle a una persona que
+// escriba JSON en un formulario no es una pantalla. Se arman acá y se mandan ya
+// convertidas; si alguna queda vacía, no se manda y la general sigue rigiendo
+// para ese campo.
+function PlantillaDeEmpresa({ docKind, general, onCerrar, onHecho }) {
+  const { obrando, correr, Aviso } = useAccion({ onHecho });
+  const [f, setF] = useState({
+    name: general?.name ?? "",
+    legal_basis: "",
+    legal_basis_country: general?.pais_entidad ?? "",
+    retention_years: general?.retention_years ?? "",
+    requires_signature: general?.requires_signature ? "1" : "0",
+    copies: "", areas: "", signers: "",
+  });
+  const set = (k) => (v) => setF(x => ({ ...x, [k]: v }));
+
+  const lista = (t) => t.split(",").map(x => x.trim()).filter(Boolean);
+  // La norma es lo único verdaderamente obligatorio: es lo que el aviso vino a
+  // arreglar. Sin ella, registrar la excepción no resuelve nada.
+  const listo = f.legal_basis.trim() && f.legal_basis_country.trim();
+
+  const inp = { ...inputEstilo, width: "100%" };
+
+  return (
+    <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--line)" }}>
+      <strong style={{ fontSize: 13 }}>
+        Plantilla de esta empresa para {docKind}
+      </strong>
+      <p style={{ margin: "4px 0 10px", fontSize: 12.5, opacity: 0.85 }}>
+        Lo que deje vacío sigue rigiendo como lo dice la plantilla general. Lo
+        que llene vale solo para esta empresa.
+      </p>
+
+      <div style={{ display: "grid", gap: 9,
+                    gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))" }}>
+        <Field label="Norma que respalda este soporte *"
+               hint="La que rige donde emite ESTA empresa. Es lo que el aviso vino a arreglar.">
+          <input style={inp} value={f.legal_basis} disabled={obrando}
+                 placeholder="Decreto 1165 de 2019, art. 54"
+                 onChange={e => set("legal_basis")(e.target.value)} />
+        </Field>
+        <Field label="País de esa norma *"
+               hint="Tiene que ser el país donde esta empresa emite, o el aviso vuelve a salir.">
+          <input style={inp} value={f.legal_basis_country} disabled={obrando}
+                 placeholder="CO" onChange={e => set("legal_basis_country")(e.target.value)} />
+        </Field>
+        <Field label="Nombre local"
+               hint="Cómo se llama este soporte en esta empresa. Vacío = el de la general.">
+          <input style={inp} value={f.name} disabled={obrando}
+                 onChange={e => set("name")(e.target.value)} />
+        </Field>
+        <Field label="Años de retención"
+               hint="Cuántos años hay que guardarlo. Cambia por país.">
+          <input style={inp} value={f.retention_years} disabled={obrando}
+                 onChange={e => set("retention_years")(e.target.value)} />
+        </Field>
+        <Field label="¿Exige firma?"
+               hint="Si la exige y no la tiene, el panel lo cuenta como soporte sin firma.">
+          <select style={inp} value={f.requires_signature} disabled={obrando}
+                  onChange={e => set("requires_signature")(e.target.value)}>
+            <option value="0">No</option>
+            <option value="1">Sí</option>
+          </select>
+        </Field>
+        <Field label="Copias" hint="Separadas por coma. Ej.: ORIGINAL, COPIA 1, COPIA 2.">
+          <input style={inp} value={f.copies} disabled={obrando}
+                 placeholder="ORIGINAL, COPIA 1" onChange={e => set("copies")(e.target.value)} />
+        </Field>
+        <Field label="Áreas a las que se reporta" hint="Separadas por coma. Ej.: PORTERIA, BODEGA.">
+          <input style={inp} value={f.areas} disabled={obrando}
+                 placeholder="PORTERIA, BODEGA" onChange={e => set("areas")(e.target.value)} />
+        </Field>
+        <Field label="Quién firma" hint="Los cargos, separados por coma. Ej.: JEFE_DE_AREA.">
+          <input style={inp} value={f.signers} disabled={obrando}
+                 placeholder="JEFE_DE_AREA" onChange={e => set("signers")(e.target.value)} />
+        </Field>
+      </div>
+
+      <div style={{ marginTop: 10, display: "flex", gap: 8 }}>
+        <Btn variant="primary" disabled={obrando || !listo}
+             onClick={() => correr(
+               () => apiFetch(`/doc-support/templates/${docKind}/entity`,
+                 { method: "POST", body: {
+                     name: f.name.trim() || null,
+                     legal_basis: f.legal_basis.trim(),
+                     legal_basis_country: f.legal_basis_country.trim().toUpperCase(),
+                     retention_years: f.retention_years === "" ? null
+                       : Number(f.retention_years),
+                     requires_signature: Number(f.requires_signature),
+                     copies_json: lista(f.copies).length
+                       ? JSON.stringify(lista(f.copies)) : null,
+                     areas_json: lista(f.areas).length
+                       ? JSON.stringify(lista(f.areas)) : null,
+                     signers_json: lista(f.signers).length
+                       ? JSON.stringify(lista(f.signers)) : null,
+                   } }),
+               "Registrada. Esta empresa emite este soporte con su propia norma.")}>
+          Registrar
+        </Btn>
+        <Btn variant="ghost" disabled={obrando} onClick={onCerrar}>Cancelar</Btn>
+      </div>
+      <Aviso />
+    </div>
+  );
+}
+
+
 // ─── GOS-457 · A quién se distribuyó un soporte, y quién acusó recibo ───────
 //
 // `POST /doc-support/issuances/:id/acknowledge` existía desde que se construyó
@@ -1745,6 +1872,8 @@ export function DocSupportPanel() {
   const [emitiendo, setEmitiendo] = useState(false);
   // GOS-457 · Qué soporte tiene su distribución abierta.
   const [abierto, setAbierto] = useState(null);
+  // GOS-458 · De qué plantilla se está registrando la excepción de empresa.
+  const [plantillaDe, setPlantillaDe] = useState(null);
   const [kind, setKind] = useState("");
   const [titulo, setTitulo] = useState("");
   const [numero, setNumero] = useState("");
@@ -1828,7 +1957,27 @@ export function DocSupportPanel() {
                    ["legal_basis_country", "De qué país"],
                    ["plantilla_origen", "Viene de",
                     v => v === "ENTIDAD" ? "esta empresa" : "la general"],
-                   ["aviso_base_legal", "Por qué"]]} />
+                   ["aviso_base_legal", "Por qué"],
+                   ["doc_kind", "", (v) => (
+                     <Btn onClick={() => setPlantillaDe(plantillaDe === v ? null : v)}>
+                       {plantillaDe === v ? "Cerrar" : "Registrar la de esta empresa"}
+                     </Btn>
+                   )]]} />
+
+          {/* GOS-458 · El botón que este aviso llevaba pidiendo.
+              El texto de arriba dice «registre la plantilla de esta empresa con
+              su propia base legal», y NO HABÍA CÓMO:
+              `POST /doc-support/templates/:docKind/entity` existía y ninguna
+              pantalla lo llamaba. Un aviso que le manda al usuario hacer algo
+              que el sistema no le deja hacer es peor que no avisar: lo deja
+              creyendo que no entendió. */}
+          {plantillaDe && (
+            <PlantillaDeEmpresa
+              docKind={plantillaDe}
+              general={baseAjena.find(t => t.doc_kind === plantillaDe)}
+              onCerrar={() => setPlantillaDe(null)}
+              onHecho={() => { setPlantillaDe(null); plantillas.recargar(); }} />
+          )}
         </Card>
       )}
 
