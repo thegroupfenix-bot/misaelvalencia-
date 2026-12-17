@@ -31,20 +31,40 @@ const tenant = require("./tenantScope");
 // pantalla. Una lista copiada en el código se separa de la que valida, y este
 // repositorio ya pagó eso con siete copias de otra condición.
 
-function tiposActivos() {
+// GOS-459 · `incluirRetirados` existe para que RETIRAR SEA REVERSIBLE.
+//
+// Estas dos listas devolvían solo ACTIVO y PROPUESTO, que es lo correcto para
+// llenar un desplegable: un tipo retirado no debe ofrecerse al registrar una
+// credencial.
+//
+// Pero al construir la pantalla que retira —`POST /catalogs/:cual/:code/estado`,
+// que existía sin pantalla— eso convertía el botón en una TRAMPA: se retira por
+// error, el tipo desaparece de la única lista que hay, y no queda forma de
+// volverlo a activar desde la pantalla. El servidor sí acepta reactivarlo; lo
+// que no había era cómo verlo para pedirlo.
+//
+// Un botón irreversible por un descuido de la lectura es peor que no tener
+// botón. Con la bandera, la pantalla de administración los muestra con su
+// estado y el desplegable de registro sigue pidiendo solo los vigentes.
+function tiposActivos(incluirRetirados = false) {
+  const estados = incluirRetirados
+    ? "'ACTIVO','PROPUESTO','RETIRADO'" : "'ACTIVO','PROPUESTO'";
   return db.prepare(
     `SELECT code, label, habilita, status FROM prof_credential_kinds
-      WHERE status IN ('ACTIVO','PROPUESTO') ORDER BY habilita DESC, label`).all();
+      WHERE status IN (${estados}) ORDER BY habilita DESC, label`).all();
 }
 
-function disciplinasActivas() {
+function disciplinasActivas(incluirRetirados = false) {
+  const estados = incluirRetirados
+    ? "'ACTIVO','PROPUESTO','RETIRADO'" : "'ACTIVO','PROPUESTO'";
   return db.prepare(
     `SELECT code, label, status FROM prof_disciplines
-      WHERE status IN ('ACTIVO','PROPUESTO') ORDER BY label`).all();
+      WHERE status IN (${estados}) ORDER BY label`).all();
 }
 
-function catalogos() {
-  return { kinds: tiposActivos(), disciplines: disciplinasActivas() };
+function catalogos({ incluirRetirados = false } = {}) {
+  return { kinds: tiposActivos(incluirRetirados),
+           disciplines: disciplinasActivas(incluirRetirados) };
 }
 
 // ─── Registrar ──────────────────────────────────────────────────────────────

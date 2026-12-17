@@ -438,8 +438,22 @@ const SIN_PANTALLA = [
   // usuario pulsaría, le saldría SOPORTE_REQUERIDO, y recién ahí vería dónde
   // cargarlo.
 
-  // El estado de un catálogo de credenciales —activar o desactivar un tipo—.
-  "POST /credentials/catalogs/:cual/:code/estado",
+  // GOS-459 · Acá estaba «el estado de un catálogo de credenciales», y se
+  // cerró: la pantalla de credenciales tiene ahora su tarjeta de
+  // administración, con «volver oficial», «retirar» y «reactivar».
+  //
+  // Lo que estaba pasando: la pantalla YA dejaba agregar un tipo al menú y
+  // decía «agregado como PROPUESTO». Nada podía volverlo oficial, así que todo
+  // tipo nuevo se quedaba propuesto para siempre y el desplegable de registrar
+  // una credencial se iba llenando de «· propuesto».
+  //
+  // Y construirlo destapó una trampa que había que cerrar ANTES de poner el
+  // botón: `GET /credentials/catalogs` devolvía solo ACTIVO y PROPUESTO —lo
+  // correcto para un desplegable de registro—, así que retirar por error sacaba
+  // el tipo de la única lista que había y no quedaba forma de pedir que lo
+  // reactivaran. Un botón irreversible por un descuido de la lectura, y no por
+  // una decisión, es peor que no tener botón. Entró `?retirados=1`, que solo
+  // pide la tarjeta de administración.
 
   // GOS-457 · Acá estaba «acusar recibo de un documento emitido», y se cerró:
   // el listado de soportes abre ahora su DISTRIBUCIÓN —a qué áreas se repartió—

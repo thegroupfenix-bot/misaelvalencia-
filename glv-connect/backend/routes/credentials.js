@@ -33,7 +33,13 @@ const atesta = requirePermOrLevel("management", "APROBAR", 65);
 // ─── Catálogos ──────────────────────────────────────────────────────────────
 
 router.get("/catalogs", guard((req, res) => {
-  res.json({ ok: true, ...cred.catalogos() });
+  // GOS-459 · `?retirados=1` para la pantalla que administra el catálogo. Sin
+  // ella, retirar un tipo lo saca de la única lista que hay y no queda forma de
+  // reactivarlo: el botón de retirar sería irreversible por un descuido de la
+  // lectura, no por una decisión. El desplegable de registro NO la manda, así
+  // que ahí se siguen ofreciendo solo los vigentes, que es lo correcto.
+  res.json({ ok: true, ...cred.catalogos({
+    incluirRetirados: req.query.retirados === "1" }) });
 }));
 
 // ─── Lectura ────────────────────────────────────────────────────────────────
