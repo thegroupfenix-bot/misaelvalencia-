@@ -1483,3 +1483,51 @@ pero sí es una pantalla que se abre para decir «no puede».
 pantalla de **Cargos y Accesos**, y con eso el menú de cada persona pasa a ser
 el de su trabajo en vez de una lista genérica. Si prefiere, dígame la lista por
 cargo y la dejo cargada.
+
+---
+
+**P64. Noventa y cuatro funciones del cliente de API no las llama nadie. ¿Cuáles necesitan pantalla y cuáles sobran?**
+
+**Esto corrige una cifra que le vengo reportando.** Mi detectora de «rutas sin
+pantalla» mide que el frontend **nombre** el camino de la ruta. Y `api.js` —el
+cliente de API— lo nombra: su trabajo es nombrar cada ruta del servidor.
+
+O sea que una ruta cuyo único rastro es una función de `api.js` **que nadie
+llama** pasa esa detectora como cubierta. La deuda que le reporté como «1» cuenta
+solo las rutas que ni siquiera están en `api.js`.
+
+**Medido:** de **281** funciones del cliente de API, **94 no tienen un solo
+llamador**. Un tercio. Y de las que escriben —POST, PATCH, PUT, DELETE— son del
+orden de **64**.
+
+Algunas de las que escriben, para que vea de qué se trata:
+
+| Qué hace | Dónde |
+|---|---|
+| Autorizar y anular una orden de cargue | operaciones portuarias |
+| Anular un tiquete de báscula | operaciones portuarias |
+| Cerrar una orden de equipo y registrar su tiempo muerto | operaciones portuarias |
+| Mitigar una violación de segregación de funciones | accesos |
+| Fijar las funciones de un cargo y de un usuario | accesos |
+| Archivar, restaurar y purgar un archivo | centro de medios |
+| Los países, productos y tipos de ente de un cliente | clientes |
+| Las notas y la línea de tiempo de un cliente | clientes |
+
+**Por qué no lo cierro yo solo:** una función sin llamador puede ser **tres
+cosas distintas**, y mezclarlas es lo que vuelve inútil una lista así.
+
+1. **Una pantalla que falta** — deuda real, la construyo.
+2. **Una función que sobra** — hay que borrarla, no construirle pantalla. Una
+   pantalla para algo que nadie va a usar es peor que el hueco: ocupa menú y
+   hace creer que el sistema hace más de lo que hace.
+3. **El cliente de una ruta que consume otro sistema** — y entonces está bien
+   que ninguna pantalla la llame.
+
+**Lo que hice mientras tanto (GOS-468):** la lista quedó fijada **por nombre**
+para que no crezca. Noventa y cuatro es lo que hay; noventa y cinco sería una
+función nueva escrita sin pantalla, y eso se ve de inmediato. Va por nombre y no
+por número porque un techo deja que una entre mientras otra sale.
+
+**Lo que necesito de usted:** no las 94 de una. Dígame por bloques cuáles de los
+de la tabla de arriba se usan de verdad en la operación, y empiezo por esos. Los
+que no se usen los borro, que es más barato que construirles pantalla.

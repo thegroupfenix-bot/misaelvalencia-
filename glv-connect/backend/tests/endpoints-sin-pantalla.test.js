@@ -592,6 +592,31 @@ const SIN_PANTALLA = [
   // con el buque atracado cuesta tiempo de muelle. Faltaba además exponer la
   // CADENA de servicios contra la que compara, que vivía solo en el servicio.
 ];
+// ─── GOS-468 · LO QUE ESTE NÚMERO NO CUENTA, Y HAY QUE DECIRLO ──────────────
+//
+// Este barrido mide que el frontend NOMBRE el camino de la ruta. Y `api.js` lo
+// nombra: es el cliente de API, su trabajo es nombrar cada ruta del servidor.
+//
+// O sea que una ruta cuyo único rastro en el frontend es una función de
+// `api.js` QUE NADIE LLAMA pasa por acá como cubierta, y no lo está: el usuario
+// no tiene por dónde pedirla.
+//
+// MEDIDO: de 281 funciones del cliente de API, NOVENTA Y CUATRO no tienen un
+// solo llamador. De las que escriben son del orden de sesenta y cuatro.
+//
+// O sea que el número de abajo NO es «las rutas de escritura que un usuario no
+// puede alcanzar». Es «las que ni siquiera están en `api.js`». La diferencia es
+// grande y la reporté mal varias veces.
+//
+// Lo que cuida ese otro frente es `tests/el-cliente-de-api-no-cria-funciones-muertas.test.mjs`,
+// que fija las 94 por nombre para que no crezcan. Las dos pruebas juntas cubren
+// el camino entero: ésta mira si la ruta está nombrada, aquélla si lo nombrado
+// se usa.
+//
+// NO AMPLIÉ ESTE BARRIDO para que también exija un llamador. Mezclar las dos
+// medidas en un número haría que la deuda saltara de 1 a 65 de golpe, sin
+// distinguir «falta la pantalla» de «sobra la función», que son dos trabajos
+// distintos y uno de ellos es decisión del dueño (P64).
 const DEUDA_SIN_PANTALLA = SIN_PANTALLA.length;
 
 // ─── GOS-180 · LOS COMENTARIOS NO CUENTAN COMO PANTALLA ─────────────────────
