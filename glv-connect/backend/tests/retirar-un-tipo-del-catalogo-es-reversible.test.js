@@ -140,9 +140,16 @@ test("retirar un tipo no borra lo que ya se registró con él", async () => {
   // habría roto la siembra en vez de medir el retiro.
   const antes = db.prepare(
     "SELECT COUNT(*) n FROM prof_credentials WHERE kind = ?").get(CODIGO).n;
-  db.prepare(`INSERT INTO prof_credentials (user_id, kind, title, number, active)
-              VALUES (?, ?, 'Credencial de prueba', 'X-1', 1)`)
-    .run(JEFE.id, CODIGO);
+  // CON SU EMPRESA. `prof_credentials` lleva `organization_id` y sembrarla sin
+  // él es justo lo que la detectora de arneses vigila —y me atrapó—: un arnés
+  // que siembra una tabla acotada sin empresa deja filas que ninguna consulta
+  // filtrada encuentra, así que una prueba de aislamiento pasaría midiendo
+  // nada. Es el defecto que la campaña de los ciclos anteriores cerró en 48
+  // sitios, y acabo de reabrirlo en uno.
+  db.prepare(`INSERT INTO prof_credentials
+                (user_id, kind, title, number, active, organization_id)
+              VALUES (?, ?, 'Credencial de prueba', 'X-1', 1, ?)`)
+    .run(JEFE.id, CODIGO, H.GLV);
 
   const r = await call("POST", `/credentials/catalogs/kind/${CODIGO}/estado`, JEFE,
     { status: "RETIRADO" });
