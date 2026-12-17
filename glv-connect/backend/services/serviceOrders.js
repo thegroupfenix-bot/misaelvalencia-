@@ -279,6 +279,39 @@ function enviarAAprobacion(id, user) {
              authorities: sol.authorities, scope: alcanceSolicitud };
   }
 
+  // ─── GOS-453 · CREAR LA SOLICITUD NO ES REPARTIRLA ────────────────────────
+  //
+  // Acá faltaba `submit`, y sin él todo el control de techo de gasto no
+  // enrutaba a NADIE. `authority.createRequest` inserta SIEMPRE en estado
+  // BORRADOR —está literal en su INSERT— y `pendingFor` exige
+  // `r.status = 'EN_CURSO'` para mostrar algo. O sea que la solicitud quedaba
+  // creada, con su número, enlazada a la orden… y en la bandeja de nadie.
+  //
+  // MEDIDO, NO DEDUCIDO: la orden llegaba a EN_APROBACION, la solicitud se
+  // quedaba en BORRADOR, no aparecía en la bandeja de quien tenía la autoridad
+  // concedida, y al intentar decidirla el motor respondía NO_ESTA_EN_CURSO.
+  // Como la orden en aprobación tampoco se puede editar —el módulo lo impide, y
+  // con razón—, quedaba atascada sin salida.
+  //
+  // POR QUÉ NO LO VIO LA PRUEBA QUE YA EXISTÍA: «con autoridad concedida, la
+  // orden entra en aprobación» afirma `assert.ok(authorization_request_id)`, o
+  // sea que la solicitud SE CREÓ. Eso pasa igual si nunca se reparte. Una
+  // prueba que comprueba que algo se creó no comprueba que haya llegado.
+  //
+  // EL ENVÍO VA ANTES DEL UPDATE, A PROPÓSITO. Si falla, la orden NO se mueve
+  // de BORRADOR: dejarla en EN_APROBACION con una solicitud sin repartir es
+  // exactamente el atasco que vine a cerrar, y es peor que no haberlo
+  // intentado, porque el estado dice que va en camino.
+  const env = authority.submit({ requestId: sol.id, userId: user?.id ?? null });
+  if (!env.ok) {
+    return { ok: false, error: env.error,
+             detail: env.detail ||
+               `La solicitud ${sol.request_code} se creó pero no se pudo ` +
+               `enviar (${env.error}), así que no le llegaría a nadie. La ` +
+               `orden sigue en BORRADOR.`,
+             authorization_request_id: sol.id, request_code: sol.request_code };
+  }
+
   const fo = filtroDeOrden(user);
   db.prepare(`UPDATE svc_orders
      SET status = 'EN_APROBACION', authorization_request_id = ?,
