@@ -391,11 +391,15 @@ const SIN_PANTALLA = [
   // Vincular un documento a la columna vertebral de una operación.
   "POST /operations-spine/:id/link",
 
-  // CERRAR O CANCELAR UN PERMISO DE TRABAJO. En alturas o espacio confinado, un
-  // permiso que se abre y nunca se cierra queda vigente para siempre: el
-  // sistema diría que hay gente autorizada a subir a un andamio meses después.
-  "POST /sst/permits/:id/cancel",
-  "POST /sst/permits/:id/close",
+  // GOS-449 cerró `POST /sst/permits/:id/close` y `/cancel`, que eran los dos
+  // más graves de los quince: un permiso de ALTURAS o de ESPACIO CONFINADO que
+  // se abre y nunca se cierra queda vigente para siempre, y el sistema diría
+  // que hay gente autorizada a subir a un andamio meses después.
+  //
+  // El botón de cerrar sale SÓLO desde ABIERTO —el servidor responde NOT_OPEN
+  // en cualquier otro estado— y el de anular pide motivo y no aparece sobre uno
+  // ya cerrado, porque anular es el estado de lo que NUNCA se ejecutó y borraría
+  // el registro de que el trabajo se hizo.
 
   // CREAR UNA TARIFA. Con ella se liquida un almacenamiento, y el prorrateo que
   // trae decide si un período parcial se cobra entero o por fracción: medido,

@@ -2755,6 +2755,17 @@ export function SstPanel() {
   const yo = useDatos("/auth/me");
   const planes = useDatos("/sst/plans");   // GOS-32: era "/sst/annual-plans", que no existe
   const permisos = useDatos("/sst/permits?limit=50");
+
+  // GOS-449 · Cerrar y anular un permiso de trabajo.
+  //
+  // Las dos rutas existían desde antes y NINGUNA pantalla las llamaba: lo
+  // destapó el barrido de GOS-448, que hasta entonces las daba por cubiertas
+  // porque otro módulo tenía un `/close` en su camino.
+  //
+  // Un permiso de ALTURAS o de ESPACIO CONFINADO que se abre y nunca se cierra
+  // queda vigente para siempre: el sistema diría que hay gente autorizada a
+  // subir a un andamio meses después de que el trabajo terminó.
+  const { Aviso: AvisoPermiso, ...accionPermiso } = useAccion({ onHecho: () => permisos.recargar() });
   const [abierto, setAbierto] = useState(null);
 
   const lista = permisos.datos?.permits ?? [];
@@ -2797,6 +2808,12 @@ export function SstPanel() {
           ? <Empty icon="○" title="Sin permisos emitidos" />
           : (
             <div style={{ display: "grid", gap: 8 }}>
+              {/* GOS-449 · El aviso de la acción va ACÁ y no dentro de la
+                  fila: dentro se pintaría uno por permiso, y el mensaje de
+                  «cerrado» saldría tantas veces como permisos haya en la
+                  lista. Sin pintarlo en ningún lado, cerrar un permiso no
+                  diría nada —ni éxito ni el motivo del rechazo—. */}
+              <AvisoPermiso />
               {lista.map(p => {
                 const firmado = (p.signatures ?? []).some(s => !s.revoked_at);
                 return (
@@ -2824,8 +2841,42 @@ export function SstPanel() {
                         </div>
                       </div>
                       <Btn onClick={() => setAbierto(abierto === p.id ? null : p.id)}>
-                        {abierto === p.id ? "Cerrar" : "Firmas"}
+                        {/* GOS-449 · Decía «Cerrar», y lo que cierra es este
+                            panel, no el permiso. Con el botón de cerrar el
+                            permiso al lado, dos «Cerrar» en la misma fila de un
+                            registro de seguridad invitan al clic equivocado. */}
+                        {abierto === p.id ? "Ocultar firmas" : "Firmas"}
                       </Btn>
+
+                      {/* Sólo desde ABIERTO: el servidor responde NOT_OPEN en
+                          cualquier otro estado, y un botón que va a ser
+                          rechazado enseña que los botones mienten. */}
+                      {p.status === "ABIERTO" && (
+                        <Btn variant="primary" disabled={accionPermiso.obrando}
+                             onClick={() => accionPermiso.correr(
+                               () => apiFetch(`/sst/permits/${p.id}/close`, { method: "POST" }),
+                               `Permiso ${p.permit_number} cerrado`)}>
+                          Cerrar permiso
+                        </Btn>
+                      )}
+
+                      {/* Anular pide MOTIVO —el servidor lo exige— y sólo tiene
+                          sentido sobre uno que no se cerró: un permiso CERRADO
+                          no se anula, porque anular es el estado de lo que
+                          NUNCA se ejecutó y borraría el registro de que el
+                          trabajo se hizo. El servidor lo rechaza con 409. */}
+                      {p.status !== "CERRADO" && p.status !== "ANULADO" && (
+                        <AccionConMotivo
+                          titulo={`Anular el permiso ${p.permit_number}`}
+                          hint="Anular es para un permiso que NO se ejecutó. Si el trabajo se hizo, ciérrelo."
+                          etiqueta="Anular"
+                          obrando={accionPermiso.obrando}
+                          onConfirmar={(motivo) => accionPermiso.correr(
+                            () => apiFetch(`/sst/permits/${p.id}/cancel`,
+                              { method: "POST", body: JSON.stringify({ reason: motivo }) }),
+                            `Permiso ${p.permit_number} anulado`)}
+                        />
+                      )}
                     </div>
 
                     {abierto === p.id && (
