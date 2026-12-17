@@ -64,14 +64,14 @@ const s = {
   label:    (c = "#6d28d9") => ({ fontSize: 11, fontWeight: 700, color: c, textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 4, display: "block" }),
   row:      { display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 8 },
   field:    { flex: 1, minWidth: 140 },
-  select:   { width: "100%", padding: "6px 8px", borderRadius: 6, border: "1px solid #c4b5fd", fontSize: 12, background: "#fff" },
-  input:    { width: "100%", padding: "6px 8px", borderRadius: 6, border: "1px solid #c4b5fd", fontSize: 12, background: "#fff", boxSizing: "border-box" },
+  select:   { width: "100%", padding: "6px 8px", borderRadius: 6, border: "1px solid #c4b5fd", fontSize: 12, background: "var(--surface)" },
+  input:    { width: "100%", padding: "6px 8px", borderRadius: 6, border: "1px solid #c4b5fd", fontSize: 12, background: "var(--surface)", boxSizing: "border-box" },
   chip:     (active, color = "#7c3aed") => ({
     padding: "4px 12px", borderRadius: 16, fontSize: 11, cursor: "pointer", fontWeight: active ? 700 : 400,
     border: active ? `2px solid ${color}` : "1px solid #ddd6fe",
     background: active ? color : "#faf5ff", color: active ? "#fff" : "#6d28d9",
   }),
-  stat:     { background: "#fff", border: "1px solid #e9d5ff", borderRadius: 8, padding: "8px 12px", flex: 1, minWidth: 110 },
+  stat:     { background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 8, padding: "8px 12px", flex: 1, minWidth: 110 },
   statVal:  { fontSize: 15, fontWeight: 800, color: "var(--accent)", marginBottom: 2 },
   statLbl:  { fontSize: 10, color: "#6d28d9", fontWeight: 600, textTransform: "uppercase" },
   badge:    (ok) => ({ display: "inline-block", padding: "3px 12px", borderRadius: 10, fontSize: 11, fontWeight: 700, background: ok ? "#d1fae5" : "#fee2e2", color: ok ? "#065f46" : "#991b1b" }),
@@ -134,7 +134,7 @@ function OilSkuCard({ sku, onChange, onRemove }) {
   const errors = validateOilSku(sku);
 
   return (
-    <div style={{ background: "#fff", border: "1.5px solid #ddd6fe", borderRadius: 8, padding: "10px 12px", marginBottom: 8 }}>
+    <div style={{ background: "var(--surface)", border: "1.5px solid var(--line)", borderRadius: 8, padding: "10px 12px", marginBottom: 8 }}>
       <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8 }}>
         <span style={{ fontSize: 11, fontWeight: 700, color: "#6d28d9" }}>SKU #{sku._id}</span>
         <button style={s.rmBtn} onClick={onRemove}>✕</button>

@@ -316,7 +316,7 @@ export function AdminUsers({ showNotif }) {
                     <span style={{ fontSize: 11, padding: "2px 9px", borderRadius: 20, background: u.active ? "#dcfce7" : "#fee2e2", color: u.active ? "#166534" : "#991b1b" }}>
                       {u.active ? "Activo" : "Inactivo"}
                     </span>
-                    {u.first_login ? <span style={{ fontSize: 10, padding: "1px 7px", borderRadius: 20, background: "#fef3c7", color: "#92400e", marginLeft: 4 }}>1er login</span> : null}
+                    {u.first_login ? <span style={{ fontSize: 10, padding: "1px 7px", borderRadius: 20, background: "var(--warn-bg)", color: "var(--warn-fg)", marginLeft: 4 }}>1er login</span> : null}
                   </td>
                   <td style={{ padding: "10px 14px" }}>
                     <span style={{ fontSize: 11, color: u.profile_completed ? "#059669" : "#d97706" }}>

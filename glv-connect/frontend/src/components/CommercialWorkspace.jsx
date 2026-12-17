@@ -171,7 +171,7 @@ function CommercialCentro({ user, onNavigate }) {
 
       {/* Alert banners */}
       {canApprove && pending > 0 && (
-        <div style={{ background: "#fffbeb", border: "1px solid #fcd34d", borderRadius: 10, padding: "12px 16px", marginBottom: "1rem", display: "flex", alignItems: "center", gap: 12 }}>
+        <div style={{ background: "var(--warn-bg)", border: "1px solid #fcd34d", borderRadius: 10, padding: "12px 16px", marginBottom: "1rem", display: "flex", alignItems: "center", gap: 12 }}>
           <i className="ti ti-alert-triangle" style={{ color: "#d97706", fontSize: 18 }} />
           <div style={{ flex: 1 }}>
             <strong style={{ fontSize: 13, color: "#92400e" }}>{pending} cotización{pending > 1 ? "es" : ""} esperan aprobación</strong>

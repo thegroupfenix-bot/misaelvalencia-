@@ -92,11 +92,11 @@ export function ProfileModal({ user, onComplete, existingProfile = null, editMod
       };
   const innerStyle = editMode
     ? {
-        background: "#fff", borderRadius: 16, width: "100%", maxWidth: 580,
+        background: "var(--surface)", borderRadius: 16, width: "100%", maxWidth: 580,
         padding: "2rem", border: "1px solid #e5e7eb"
       }
     : {
-        background: "#fff", borderRadius: 16, width: "100%", maxWidth: 580,
+        background: "var(--surface)", borderRadius: 16, width: "100%", maxWidth: 580,
         padding: "2rem", border: "1px solid #e5e7eb"
       };
 
@@ -245,7 +245,7 @@ export function ProfileModal({ user, onComplete, existingProfile = null, editMod
             {form.signature_b64 ? "✓ Firma cargada — click para cambiar" : "Click para subir imagen de firma"}
           </button>
           {form.signature_b64 && (
-            <div style={{ marginTop: 8, padding: 8, border: "1px solid #e2e8f0", borderRadius: 8, background: "#fff", textAlign: "center" }}>
+            <div style={{ marginTop: 8, padding: 8, border: "1px solid #e2e8f0", borderRadius: 8, background: "var(--surface)", textAlign: "center" }}>
               <img src={form.signature_b64} alt="Firma" style={{ maxHeight: 80, maxWidth: "100%", objectFit: "contain" }} />
             </div>
           )}

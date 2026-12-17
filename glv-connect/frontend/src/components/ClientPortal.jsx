@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
 
 const PORTAL_TIMEOUT_MS = 15000;
-const card = { background: "#fff", border: "1px solid #e5e7eb", borderRadius: 12, padding: 20, marginBottom: 16 };
+const card = { background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 12, padding: 20, marginBottom: 16 };
 const input = { width: "100%", padding: "10px 12px", border: "1px solid #d1d5db", borderRadius: 8, boxSizing: "border-box", marginTop: 5 };
 
 export default function ClientPortal({ user, logout }) {
@@ -82,7 +82,7 @@ export default function ClientPortal({ user, logout }) {
       <p role={bad ? "alert" : "status"} data-testid="portal-state" data-state={status}>{msgs[status] || msgs.error}</p>
       <div style={{ display: "flex", gap: 10 }}>
         {(status === "error" || status === "loading") && <button onClick={() => load()} style={{ padding: "9px 12px", cursor: "pointer" }}>Reintentar</button>}
-        <button onClick={logout} style={{ border: "1px solid #1B2A4A", color: "var(--accent)", background: "#fff", borderRadius: 7, padding: "9px 12px", cursor: "pointer" }}>Cerrar sesión</button>
+        <button onClick={logout} style={{ border: "1px solid #1B2A4A", color: "var(--accent)", background: "var(--surface)", borderRadius: 7, padding: "9px 12px", cursor: "pointer" }}>Cerrar sesión</button>
       </div>
     </main>;
   }
@@ -92,10 +92,10 @@ export default function ClientPortal({ user, logout }) {
     <div style={{ maxWidth: 900, margin: "0 auto" }}>
       <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
         <div><h1 style={{ margin: 0, color: "var(--accent)", fontSize: 24 }}>Portal de Clientes GLV</h1><p style={{ margin: "5px 0 0", color: "#6b7280", fontSize: 13 }}>Usuario: <b>{profile.username}</b> · Código GLV: <b>{profile.glv_code}</b></p></div>
-        <button onClick={logout} style={{ border: "1px solid #1B2A4A", color: "var(--accent)", background: "#fff", borderRadius: 7, padding: "9px 12px", cursor: "pointer" }}>Cerrar sesión</button>
+        <button onClick={logout} style={{ border: "1px solid #1B2A4A", color: "var(--accent)", background: "var(--surface)", borderRadius: 7, padding: "9px 12px", cursor: "pointer" }}>Cerrar sesión</button>
       </header>
       {notice && <p style={{ background: "#dcfce7", color: "#166534", padding: 12, borderRadius: 8 }}>{notice}</p>}
-      {requestsError && <p style={{ background: "#fef3c7", color: "#92400e", padding: 12, borderRadius: 8 }}>{requestsError} <button onClick={() => load({ background: true })} style={{ marginLeft: 8, cursor: "pointer" }}>Reintentar</button></p>}
+      {requestsError && <p style={{ background: "var(--warn-bg)", color: "#92400e", padding: 12, borderRadius: 8 }}>{requestsError} <button onClick={() => load({ background: true })} style={{ marginLeft: 8, cursor: "pointer" }}>Reintentar</button></p>}
       {error && <p style={{ background: "#fee2e2", color: "#991b1b", padding: 12, borderRadius: 8 }}>{error}</p>}
 
       <section style={card}>

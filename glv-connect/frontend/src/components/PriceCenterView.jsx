@@ -210,7 +210,7 @@ function ProductModal({ product: p, onClose, isAdmin, onEdit, onArchive, onDupli
               </div>
             )}
             {p.cif_price != null && (
-              <div style={{ background: "#eff6ff", borderRadius: 10, padding: "14px 16px", border: "1px solid #bfdbfe" }}>
+              <div style={{ background: "var(--info-bg)", borderRadius: 10, padding: "14px 16px", border: "1px solid #bfdbfe" }}>
                 <p style={{ fontSize: 11, color: "#1e40af", margin: "0 0 4px", fontWeight: 600, textTransform: "uppercase" }}>Precio CIF Referencia</p>
                 <p style={{ fontSize: 22, fontWeight: 700, color: TEMA.accent, margin: 0 }}>{fmt(p.cif_price)}<span style={{ fontSize: 13, color: TEMA.muted, fontWeight: 400 }}>/kg</span></p>
               </div>
@@ -331,7 +331,7 @@ function ProductCard({ product: p, onClick, isAdmin, onEdit, onArchive, onRestor
             </div>
           )}
           {p.cif_price != null && (
-            <div style={{ flex: 1, background: "#eff6ff", borderRadius: 8, padding: "8px 10px" }}>
+            <div style={{ flex: 1, background: "var(--info-bg)", borderRadius: 8, padding: "8px 10px" }}>
               <p style={{ fontSize: 10, color: "#1e40af", margin: "0 0 2px", fontWeight: 700 }}>CIF REF.</p>
               <p style={{ fontSize: 15, fontWeight: 700, color: TEMA.accent, margin: 0 }}>{fmt(p.cif_price)}<span style={{ fontSize: 10, fontWeight: 400, color: TEMA.muted }}>/kg</span></p>
             </div>
@@ -750,7 +750,7 @@ export function PriceCenterView({ user, isModal = false, onClose, onSelectRefere
 
         <div style={{ flex: 1, overflowY: "auto", padding: "1.25rem" }}>
           {showArchived && (
-            <div style={{ marginBottom: 16, padding: "10px 14px", background: "#fef3c7", border: "1px solid #f59e0b", borderRadius: 8, fontSize: 13, color: "#92400e" }}>
+            <div style={{ marginBottom: 16, padding: "10px 14px", background: "var(--warn-bg)", border: "1px solid #f59e0b", borderRadius: 8, fontSize: 13, color: "#92400e" }}>
               <i className="ti ti-archive" style={{ marginRight: 6 }} />
               <strong>Productos archivados</strong> — Visibles solo para administradores. Restaura o elimina definitivamente.
             </div>
