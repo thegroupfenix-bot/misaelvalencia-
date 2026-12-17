@@ -6,7 +6,7 @@ const s = {
   header: { display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 16px", cursor: "pointer", background: "linear-gradient(135deg,#1B2A4A 0%,#2d4070 100%)" },
   body: { padding: "14px 16px" },
   tab: (active) => ({ padding: "6px 14px", borderRadius: 20, border: active ? "2px solid #1B2A4A" : "1px solid #d1d5db", background: active ? "#1B2A4A" : "#f9fafb", color: active ? "#fff" : "#374151", fontSize: 12, fontWeight: active ? 600 : 400, cursor: "pointer" }),
-  imgCard: (selected) => ({ border: selected ? "2px solid #2563eb" : "1px solid #e5e7eb", borderRadius: 8, overflow: "hidden", cursor: "pointer", position: "relative", background: "#f9fafb" }),
+  imgCard: (selected) => ({ border: selected ? "2px solid #2563eb" : "1px solid #e5e7eb", borderRadius: 8, overflow: "hidden", cursor: "pointer", position: "relative", background: "var(--surface-alt)" }),
   grid: { display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(110px,1fr))", gap: 10, marginTop: 10 },
   checkBadge: { position: "absolute", top: 4, right: 4, width: 20, height: 20, borderRadius: "50%", background: "#2563eb", color: "#fff", fontSize: 12, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700 },
   slotBadge: { position: "absolute", top: 4, left: 4, width: 18, height: 18, borderRadius: "50%", background: "rgba(0,0,0,0.55)", color: "#fff", fontSize: 10, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700 },
@@ -245,7 +245,7 @@ export default function MediaPanel({ category, onChange }) {
             </div>
           )}
 
-          <p style={{ fontSize: 10, color: "#9ca3af", margin: "12px 0 0", fontStyle: "italic" }}>
+          <p style={{ fontSize: 10, color: "var(--muted)", margin: "12px 0 0", fontStyle: "italic" }}>
             Si no seleccionas imágenes, el sistema usará auto-binding automático al generar el PDF.
           </p>
         </div>

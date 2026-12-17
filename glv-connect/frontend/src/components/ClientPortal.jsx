@@ -78,7 +78,7 @@ export default function ClientPortal({ user, logout }) {
       expired: "Su sesión venció. Cierre sesión e ingrese de nuevo.",
     };
     const bad = status !== "loading";
-    return <main style={{ minHeight: "100vh", background: "#f3f4f6", padding: 30, color: "#374151", fontFamily: "Arial, sans-serif" }}>
+    return <main style={{ minHeight: "100vh", background: "var(--chip-bg)", padding: 30, color: "#374151", fontFamily: "Arial, sans-serif" }}>
       <p role={bad ? "alert" : "status"} data-testid="portal-state" data-state={status}>{msgs[status] || msgs.error}</p>
       <div style={{ display: "flex", gap: 10 }}>
         {(status === "error" || status === "loading") && <button onClick={() => load()} style={{ padding: "9px 12px", cursor: "pointer" }}>Reintentar</button>}
@@ -88,7 +88,7 @@ export default function ClientPortal({ user, logout }) {
   }
 
   const label = { display: "block", fontSize: 13, fontWeight: 600, color: "#374151", marginTop: 12 };
-  return <main style={{ minHeight: "100vh", background: "#f3f4f6", padding: "24px", fontFamily: "Arial, sans-serif", boxSizing: "border-box" }}>
+  return <main style={{ minHeight: "100vh", background: "var(--chip-bg)", padding: "24px", fontFamily: "Arial, sans-serif", boxSizing: "border-box" }}>
     <div style={{ maxWidth: 900, margin: "0 auto" }}>
       <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
         <div><h1 style={{ margin: 0, color: "var(--accent)", fontSize: 24 }}>Portal de Clientes GLV</h1><p style={{ margin: "5px 0 0", color: "#6b7280", fontSize: 13 }}>Usuario: <b>{profile.username}</b> · Código GLV: <b>{profile.glv_code}</b></p></div>

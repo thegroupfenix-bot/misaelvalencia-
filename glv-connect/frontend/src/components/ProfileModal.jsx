@@ -87,17 +87,17 @@ export function ProfileModal({ user, onComplete, existingProfile = null, editMod
   const outerStyle = editMode
     ? { width: "100%", marginBottom: "1.5rem" }
     : {
-        minHeight: "100vh", width: "100%", boxSizing: "border-box", background: "#f3f4f6",
+        minHeight: "100vh", width: "100%", boxSizing: "border-box", background: "var(--bg)",
         display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "2rem 1rem"
       };
   const innerStyle = editMode
     ? {
         background: "var(--surface)", borderRadius: 16, width: "100%", maxWidth: 580,
-        padding: "2rem", border: "1px solid #e5e7eb"
+        padding: "2rem", border: "1px solid var(--line)"
       }
     : {
         background: "var(--surface)", borderRadius: 16, width: "100%", maxWidth: 580,
-        padding: "2rem", border: "1px solid #e5e7eb"
+        padding: "2rem", border: "1px solid var(--line)"
       };
 
   return (
@@ -145,19 +145,19 @@ export function ProfileModal({ user, onComplete, existingProfile = null, editMod
         {/* READ-ONLY: Nombre completo */}
         <div style={{ marginBottom: 14 }}>
           <label style={{ fontSize: 13, fontWeight: 500, color: "#374151", display: "block", marginBottom: 6 }}>
-            Nombre completo <span style={{ fontSize: 11, color: "#9ca3af" }}>(administrado por SUPER ADMIN)</span>
+            Nombre completo <span style={{ fontSize: 11, color: "var(--muted)" }}>(administrado por SUPER ADMIN)</span>
           </label>
           <input value={user?.name || ""} readOnly
-            style={{ width: "100%", padding: "9px 12px", borderRadius: 8, border: "1px solid #e5e7eb", fontSize: 14, background: "#f9fafb", color: "#9ca3af", boxSizing: "border-box" }} />
+            style={{ width: "100%", padding: "9px 12px", borderRadius: 8, border: "1px solid var(--line)", fontSize: 14, background: "var(--surface-alt)", color: "var(--muted)", boxSizing: "border-box" }} />
         </div>
 
         {/* READ-ONLY: Cargo / Rol */}
         <div style={{ marginBottom: 14 }}>
           <label style={{ fontSize: 13, fontWeight: 500, color: "#374151", display: "block", marginBottom: 6 }}>
-            Cargo / Rol <span style={{ fontSize: 11, color: "#9ca3af" }}>(administrado por SUPER ADMIN)</span>
+            Cargo / Rol <span style={{ fontSize: 11, color: "var(--muted)" }}>(administrado por SUPER ADMIN)</span>
           </label>
           <input value={existingProfile?.cargo || user?.role || ""} readOnly
-            style={{ width: "100%", padding: "9px 12px", borderRadius: 8, border: "1px solid #e5e7eb", fontSize: 14, background: "#f9fafb", color: "#9ca3af", boxSizing: "border-box" }} />
+            style={{ width: "100%", padding: "9px 12px", borderRadius: 8, border: "1px solid var(--line)", fontSize: 14, background: "var(--surface-alt)", color: "var(--muted)", boxSizing: "border-box" }} />
         </div>
 
         {/* EDITABLE: Email */}
@@ -283,7 +283,7 @@ export function ProfileModal({ user, onComplete, existingProfile = null, editMod
           </button>
         </div>
 
-        <p style={{ fontSize: 11, color: "#9ca3af", textAlign: "center", margin: "12px 0 0" }}>
+        <p style={{ fontSize: 11, color: "var(--muted)", textAlign: "center", margin: "12px 0 0" }}>
           Solo teléfono y firma son requeridos. Cargo y nombre son gestionados por SUPER ADMIN.
         </p>
       </div>

@@ -76,6 +76,34 @@ const PANELES = [
     // #5d6b7f da 5,06:1. Medido en las 29 vistas: los elementos bajo 4,5:1 en
     // claro pasaron de 81 a 8.
   },
+
+  // ─── GOS-461 · TRES PANELES MÁS, medidos y arreglados ────────────────────
+  //
+  // Medido con una expresión que busca `background` con un literal CLARO, sobre
+  // los 35 archivos de componentes que llevan color a mano: ocho componentes y
+  // DIECIOCHO sitios se quedaban claros en oscuro. No «25 de 80», que es la
+  // cifra que yo venía repitiendo de una medición vieja que nunca verifiqué.
+  //
+  // Los tres de acá son los que tienen camino desde el menú, así que son los
+  // que se pueden medir con el navegador. Los otros cinco —portal de cliente,
+  // dos modales y dos paneles internos— quedan arreglados igual, pero sin
+  // entrada acá porque no se llega a ellos por el menú; decirlo es mejor que
+  // fingir que están cubiertos.
+  { vista: 'gos-leads', ancla: /lead|kyc/i, titulo: 'GOS Leads',
+    modulo: { code:'gos-leads', name:'GOS Leads', icon:'ti-users-group' },
+    // Eran OCHO sitios: siete chips de código —fondo claro con texto gris, que
+    // en oscuro quedan como una pastilla clara dentro de una tarjeta oscura— y
+    // la barra de filtros. Los chips pasaron a `--chip-bg`/`--chip-fg`, que
+    // existen en el tema justo para esto y que yo no estaba usando.
+  },
+  { vista: 'tasks', ancla: /tarea|task/i, titulo: 'Tareas',
+    modulo: { code:'tasks', name:'Tareas', icon:'ti-checklist' },
+    // Un sitio: el chip con el número de operación de cada tarea.
+  },
+  { vista: 'admin-access', ancla: /cargo|acces/i, titulo: 'Cargos y Accesos',
+    modulo: { code:'admin-access', name:'Cargos y Accesos', icon:'ti-lock-cog' },
+    // Un sitio: el recuadro de cada cargo, con su borde claro.
+  },
 ];
 
 for (const panel of PANELES) {
