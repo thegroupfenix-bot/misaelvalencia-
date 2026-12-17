@@ -579,7 +579,7 @@ function SkuCard({ sku, onChange, onRemove, canRemove, index, currency }) {
   const qtyContext = getUnitContext(sku.commercialUnit, "en");
 
   return (
-    <div style={{ border: "1px solid #c4b5fd", borderRadius: 10, padding: "12px 14px", background: "#fff", position: "relative" }}>
+    <div style={{ border: "1px solid #c4b5fd", borderRadius: 10, padding: "12px 14px", background: "var(--surface)", position: "relative" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
         <span style={{ fontSize: 12, fontWeight: 700, color: "#4c1d95", background: "#f5f3ff", padding: "2px 10px", borderRadius: 20 }}>
           SKU {index + 1}
@@ -978,7 +978,7 @@ function ExportFormatEngine({ category, exportFormat, setExportFormat, skus, set
   });
 
   return (
-    <div style={{ marginBottom: 14, padding: "12px 14px", borderRadius: 10, border: "0.5px solid #c4b5fd", background: "#fafafa" }}>
+    <div style={{ marginBottom: 14, padding: "12px 14px", borderRadius: 10, border: "0.5px solid #c4b5fd", background: "var(--surface-alt)" }}>
       <p style={{ fontSize: 11, fontWeight: 700, color: "#374151", margin: "0 0 12px", textTransform: "uppercase", letterSpacing: 0.5 }}>
         Export Format — Formato de Exportación
       </p>
@@ -1152,7 +1152,7 @@ function LiquidPackagingEngine({
 
   const layerStyle = {
     borderRadius: 8, padding: "10px 12px", marginBottom: 10,
-    border: "0.5px solid #e9d5ff", background: "#fff",
+    border: "0.5px solid #e9d5ff", background: "var(--surface)",
   };
   const layerHeader = (num, title, color = "#4c1d95") => (
     <p style={{ fontSize: 10, fontWeight: 700, color, margin: "0 0 8px", letterSpacing: 0.8, textTransform: "uppercase" }}>

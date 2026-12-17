@@ -150,7 +150,7 @@ function TaskCard({ task, user, onStatusChange, onDelete }) {
             <span style={{ fontSize: 11, padding: "2px 8px", borderRadius: 20, fontWeight: 600, background: pc.bg, color: pc.text }}>{pc.label}</span>
             <span style={{ fontSize: 11, padding: "2px 8px", borderRadius: 20, background: sc.bg, color: sc.text }}>{sc.label}</span>
             {isOverdue && <span style={{ fontSize: 11, padding: "2px 8px", borderRadius: 20, background: "#fee2e2", color: "#991b1b", fontWeight: 600 }}>⚠ Vencida</span>}
-            {task.operation_id && <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 20, background: "#f3f4f6", color: "#374151", fontFamily: "monospace" }}>{task.operation_id}</span>}
+            {task.operation_id && <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 20, background: "var(--chip-bg)", color: "var(--chip-fg)", fontFamily: "monospace" }}>{task.operation_id}</span>}
           </div>
           <p style={{ fontSize: 14, fontWeight: 600, color: "var(--color-text-primary)", margin: "0 0 4px" }}>{task.title}</p>
           {task.description && <p style={{ fontSize: 12, color: "var(--color-text-secondary)", margin: 0, lineHeight: 1.4 }}>{task.description}</p>}

@@ -107,7 +107,115 @@ export function Credenciales({ user }) {
       )}
 
       <DeOtraPersona obrando={obrando} correr={correr} yo={user?.id} />
+
+      <AdministrarCatalogo onCambio={() => cat.recargar()} />
     </div>
+  );
+}
+
+// ─── GOS-459 · Volver oficial o retirar un tipo del catálogo ────────────────
+//
+// La pantalla ya dejaba AGREGAR un tipo al menú y decía «agregado como
+// PROPUESTO». Lo que no había era cómo volverlo oficial ni retirarlo:
+// `POST /credentials/catalogs/:cual/:code/estado` existía sin pantalla, así que
+// todo tipo nuevo se quedaba propuesto para siempre y el desplegable de
+// registrar una credencial se iba llenando de «· propuesto».
+//
+// PIDE SU PROPIO CATÁLOGO, con `?retirados=1`, y no reusa el de arriba. El de
+// arriba llena el desplegable de registro y ahí los retirados NO deben salir:
+// ofrecerlos haría que alguien registre una credencial con un tipo que el grupo
+// ya no reconoce. Acá sí tienen que verse, porque sin verlos retirar sería
+// irreversible desde la pantalla —y lo sería por un descuido de la lectura, no
+// por una decisión—.
+function AdministrarCatalogo({ onCambio }) {
+  const cat = useDatos("/credentials/catalogs?retirados=1");
+  const { obrando, correr, Aviso } = useAccion({
+    onHecho: () => { cat.recargar(); onCambio(); } });
+  const [abierto, setAbierto] = useState(false);
+
+  // 403 acá es lo normal, no un fallo: administrar el catálogo pide
+  // `management.APROBAR`. Quien no la tenga simplemente no ve esta tarjeta, en
+  // vez de ver una tarjeta que no puede usar.
+  if (cat.error?.status === 403) return null;
+
+  const kinds = cat.datos?.kinds ?? [];
+  const discs = cat.datos?.disciplines ?? [];
+  const propuestos = [...kinds, ...discs].filter(x => x.status === "PROPUESTO").length;
+
+  const estado = (cual, code, status) => correr(
+    () => apiFetch(`/credentials/catalogs/${cual}/${code}/estado`,
+      { method: "POST", body: { status } }),
+    status === "ACTIVO"
+      ? "Oficial. Ya se ofrece como un tipo más del grupo."
+      : "Retirado del menú. Lo ya registrado con él no se borra.");
+
+  const Fila_ = ({ x, cual }) => (
+    <div style={{ display: "flex", gap: 9, alignItems: "center", flexWrap: "wrap",
+                  padding: "6px 10px", borderRadius: 7,
+                  border: "1px solid var(--line)", background: "var(--surface)" }}>
+      <strong style={{ fontSize: 13 }}>{x.label}</strong>
+      <span style={{ fontSize: 11.5, color: "var(--muted)",
+                     fontFamily: "var(--font-mono)" }}>{x.code}</span>
+      {x.status === "ACTIVO" ? <Chip tone="ok">oficial</Chip>
+        : x.status === "PROPUESTO" ? <Chip tone="warn">propuesto</Chip>
+        : <Chip tone="neutral">retirado</Chip>}
+      {x.habilita ? <Chip tone="info">habilita a firmar</Chip> : null}
+      <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
+        {x.status !== "ACTIVO" && (
+          <Btn disabled={obrando} onClick={() => estado(cual, x.code, "ACTIVO")}>
+            {x.status === "RETIRADO" ? "Reactivar" : "Volver oficial"}
+          </Btn>
+        )}
+        {x.status !== "RETIRADO" && (
+          <Btn variant="ghost" disabled={obrando}
+               onClick={() => estado(cual, x.code, "RETIRADO")}>
+            Retirar
+          </Btn>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <Card>
+      <div style={{ display: "flex", justifyContent: "space-between",
+                    alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
+        <strong>Catálogo de tipos y disciplinas</strong>
+        <Btn onClick={() => setAbierto(a => !a)}>
+          {abierto ? "Cerrar" : "Administrar"}
+        </Btn>
+      </div>
+      <p style={{ margin: "6px 0 0", fontSize: 13 }}>
+        {propuestos > 0
+          ? `${propuestos} tipo(s) esperan volverse oficiales. Mientras tanto se ` +
+            `ofrecen marcados «· propuesto», que es lo que hace que el menú se ` +
+            `vea provisional.`
+          : "Todo lo del menú es oficial. Un tipo retirado no se ofrece al " +
+            "registrar, y lo ya registrado con él no se borra."}
+      </p>
+
+      {abierto && (
+        <div style={{ marginTop: 12, display: "grid", gap: 12 }}>
+          <Aviso />
+          <div>
+            <strong style={{ fontSize: 13 }}>Tipos de credencial</strong>
+            <div style={{ marginTop: 7, display: "grid", gap: 6 }}>
+              {kinds.length === 0
+                ? <Empty icon="∅" title="Sin tipos" />
+                : kinds.map(k => <Fila_ key={k.code} x={k} cual="kind" />)}
+            </div>
+          </div>
+          <div>
+            <strong style={{ fontSize: 13 }}>Disciplinas</strong>
+            <div style={{ marginTop: 7, display: "grid", gap: 6 }}>
+              {discs.length === 0
+                ? <Empty icon="∅" title="Sin disciplinas" />
+                : discs.map(d => <Fila_ key={d.code} x={d} cual="discipline" />)}
+            </div>
+          </div>
+        </div>
+      )}
+    </Card>
   );
 }
 

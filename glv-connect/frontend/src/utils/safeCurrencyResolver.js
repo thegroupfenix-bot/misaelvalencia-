@@ -56,15 +56,37 @@ export function resolvePdfCurrency(firstCdRow = {}, oilsConfig = {}, payload = {
  * @param {string} currency  — ISO code (will be resolved via safeCurrencyResolver)
  * @returns {string}          — formatted string or "—"
  */
+// GOS-464 · LOS CENTAVOS SE MUESTRAN CUANDO LOS HAY, también en el PDF.
+//
+// Esta función truncaba a CERO decimales, igual que dos de las tres copias de
+// `plata` que había en los paneles. Medido: USD 1.234,56 salía «$1,235» y
+// USD 0,49 salía «$0».
+//
+// En una pantalla eso ya es un defecto. Acá es peor, porque el PDF es el
+// documento que se le manda al cliente: una factura o un soporte que dice
+// «$1,235» donde el importe es 1.234,56 no cuadra con lo que se cobró, y quien
+// lo revise va a buscar el error en la cuenta y no en el formato.
+//
+// La regla es la misma que en `lib/plata.js`: se muestran los centavos que
+// existen y no se inventan los que no. Un importe entero sigue saliendo entero,
+// así que ningún PDF en pesos cambia.
+//
+// EL LOCALE NO SE TOCA. `en-US` está acá a propósito —es el formato de los
+// documentos de exportación— y cambiarlo movería la coma y el punto en cada PDF
+// ya emitido. El defecto eran los decimales, no el idioma.
 export function fmtPdfCurrency(value, currency) {
   try {
     const n = parseFloat(value);
     if (!isFinite(n) || isNaN(n)) return "—";
     const c = safeCurrencyResolver(currency);
+    // Se redondea a centavos antes de preguntar: un entero que viaja como
+    // 970.0000000000001 tiene resto y no tiene centavos de más.
+    const decimales = Math.round(n * 100) % 100 === 0 ? 0 : 2;
     return new Intl.NumberFormat("en-US", {
       style: "currency",
       currency: c,
-      maximumFractionDigits: 0,
+      minimumFractionDigits: decimales,
+      maximumFractionDigits: decimales,
     }).format(n);
   } catch {
     return "—";

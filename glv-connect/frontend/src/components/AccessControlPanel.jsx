@@ -168,7 +168,7 @@ export function AccessControlPanel({ user, showNotif }) {
 
           {editing && draft && (
             <div role="region" aria-label="Editor de cargo"
-              style={{ border: "1px solid #cbd5e1", borderRadius: 8, padding: 14, marginBottom: 16, background: "#f8fafc" }}>
+              style={{ border: "1px solid var(--line)", borderRadius: 8, padding: 14, marginBottom: 16, background: "var(--surface-alt)" }}>
               <h3 style={{ marginTop: 0 }}>{editing === "new" ? "Nuevo cargo" : `Editar: ${draft.name}`}</h3>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
                 {editing === "new" && (

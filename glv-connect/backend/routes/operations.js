@@ -129,7 +129,11 @@ function canViewOperation(op, user) {
 
 // GET /operations
 router.get("/", (req, res) => {
-  const { status, category, agent } = req.query;
+  // GOS-446 · `client_id` entra acá porque la pantalla ya lo mandaba y la ruta
+  // lo ignoraba: la ficha de un cliente pedía SUS operaciones y recibía las de
+  // todos, así que mostraba embarques de otro cliente bajo este nombre. No era
+  // un dato de más: era un dato atribuido a quien no es.
+  const { status, category, agent, client_id } = req.query;
 
   // La empresa PRIMERO: es una frontera, no una concesión.
   const emp = filtroDeEmpresa(req);
@@ -160,6 +164,7 @@ router.get("/", (req, res) => {
   if (status)   { conditions.push("o.status = ?");           params.push(status); }
   if (category) { conditions.push("o.product_category = ?"); params.push(category); }
   if (agent)    { conditions.push("o.assigned_agent = ?");   params.push(agent); }
+  if (client_id) { conditions.push("o.client_id = ?");        params.push(Number(client_id)); }
 
   // GOS-34 · El alcance de datos decide si ve las de otros.
   //

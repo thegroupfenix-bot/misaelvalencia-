@@ -147,3 +147,29 @@ Las 58 preguntas están en `docs/PREGUNTAS_ABIERTAS.md`, numeradas de corrido.
 
 **Lo primero que debe hacer quien retome: confirmar que los dos ciclos quedaron
 encendidos.** Si no, decirlo en el informe en vez de seguir trabajando a ciegas.
+
+---
+
+## 4 · La decisión del servidor, tomada el 2026-12-14
+
+**El dueño eligió servidor propio en su oficina** (opción C). Pidió tiempo para
+fijar el segundo operador y conseguir la unidad, y escogió **esperar la unidad**
+en vez de arrancar entretanto en un servidor rentado.
+
+**No se le vuelve a proponer el servidor rentado.** Ya lo consideró y dijo que
+no; insistir sería no escuchar. Si él lo trae de vuelta, el camino está abierto
+—mover GOS es copiar un archivo de 4 MB— pero la propuesta no se repite.
+
+**Lo que quedó listo para ese día: `GOS-435`.** La unidad de arranque, el proxy
+con TLS, un instalador de un comando y la lista de lo que hay que pedirle al
+operador, en `despliegue/` y `docs/INSTALACION_EN_LA_UNIDAD.md`. Verificado con
+las herramientas reales: `systemd-analyze verify` sin advertencias, `nginx -t`
+«test is successful», y el servidor sirviendo la aplicación completa con sesión
+iniciada.
+
+**Lo que sigue esperando de él, y es corto:** el dominio (le propuse un
+subdominio del que ya tiene), confirmar Cloudflare R2 como destino del respaldo
+—ya construido, solo faltan credenciales— y confirmar que seguimos en SQLite,
+que es lo que el código ya es: 1.702 consultas escritas directo contra SQLite
+hacen de un cambio de motor una reescritura de semanas sin beneficio a este
+tamaño.

@@ -43,6 +43,11 @@ const fecha = require("../utils/fechaLocal");
 const au = require("./authority");
 // GOS-157 · La frontera entre empresas del grupo. Este archivo no la conocía.
 const tenant = require("./tenantScope");
+// GOS-452 · La forma NO-middleware de preguntar por una facultad. Hace falta
+// acá y no en la ruta porque la decisión depende de DE QUIÉN es la firma, y eso
+// solo se sabe después de leerla: partir la regla entre ruta y servicio es como
+// una regla termina escrita dos veces y arreglada una sola.
+const { canByEither } = require("./permissionAccess");
 
 // Cuánto vale una reautenticación antes de tener que repetirla. Cinco minutos:
 // suficiente para firmar varios formatos de una misma visita, y poco para que
@@ -603,6 +608,59 @@ function anular({ signatureId, reason }, user) {
   const f = db.prepare("SELECT * FROM sig_signatures WHERE id = ?").get(signatureId);
   if (!f) return { ok: false, error: "NO_ENCONTRADA" };
   if (f.revoked_at) return { ok: false, error: "YA_ANULADA", revoked_at: f.revoked_at };
+
+  // ─── GOS-452 · LA FIRMA AJENA EXIGE FACULTAD; LA PROPIA, NO ───────────────
+  //
+  // Hasta hoy esta función no miraba de quién era la firma, y el router de
+  // firmas solo tiene `router.use(authenticate)`: `guard(...)` es un atrapador
+  // de excepciones, no una guarda de permisos. O sea que CUALQUIER persona con
+  // sesión podía anular CUALQUIER firma. Medido, no deducido: un usuario de
+  // logística sin facultad ninguna anuló la firma del jefe y el sistema
+  // respondió 200.
+  //
+  // Una firma es la pieza que dice «esta persona concreta aprobó esto». Si el
+  // trabajador al que un permiso de alturas le estorba puede quitarle la firma
+  // a quien lo autorizó, el permiso deja de estar autorizado y la bitácora
+  // dirá «anulada por» esa misma persona —que es registro, no barrera—.
+  //
+  // LA REGLA SE DERIVA DE `MODULO_DE`, QUE YA EXISTE. Anular la firma de un
+  // permiso de SST exige `sst.ANULAR`; la de un comprobante de caja exige
+  // `cash-documents.ANULAR`. No escribo una segunda tabla de módulos: una regla
+  // escrita dos veces se arregla una sola, y ese defecto ya apareció tres veces
+  // en este repositorio.
+  //
+  // Y es justo lo contrario de la escalada que el comentario de
+  // `/barrer-vencidas` describe: ahí pedir `sst` para un barrido que toca TODOS
+  // los tipos sería la llave equivocada. Acá la firma es UNA y su tipo se sabe,
+  // así que quien tenga SST no puede tocar una firma de contabilidad.
+  //
+  // LA PROPIA NO EXIGE NADA, y es la mitad que más cuidé: retractarse de la
+  // firma que uno puso por error no es borrar la de otro. Sin esta excepción,
+  // cerrar el hueco dejaría a una persona atada a una aprobación que no quiso
+  // dar, que es un hueco nuevo en lugar del que vine a cerrar.
+  const propia = f.user_id != null && Number(f.user_id) === Number(user.id);
+  if (!propia) {
+    const modulo = MODULO_DE[f.entity_type];
+    // FALLA CERRADO. Un tipo que no está en el mapa es exactamente por donde
+    // apuntaría alguien que quiera anular lo que no le corresponde: basta
+    // sembrar una firma con un `entity_type` inventado para que no haya módulo
+    // que pedir. Si no sé qué facultad pedir, no dejo pasar.
+    if (!modulo) {
+      return { ok: false, error: "TIPO_SIN_MODULO",
+               detail: `El tipo "${f.entity_type}" no está en el mapa de ` +
+                       `módulos, así que no hay facultad que comprobar. Una ` +
+                       `firma de tipo desconocido no se anula.`,
+               entityType: f.entity_type };
+    }
+    const r = canByEither(user, modulo, "ANULAR", 65);
+    if (!r.ok) {
+      return { ok: false, error: "FACULTAD_REQUERIDA",
+               detail: `Anular la firma de otra persona exige ` +
+                       `${modulo}.ANULAR (o ${r.regla}). La firma propia sí se ` +
+                       `puede retirar sin esa facultad.`,
+               modulo, accion: "ANULAR" };
+    }
+  }
 
   db.prepare(`UPDATE sig_signatures SET revoked_at = datetime('now'),
       revoked_reason = ?, revoked_by = ? WHERE id = ?`)

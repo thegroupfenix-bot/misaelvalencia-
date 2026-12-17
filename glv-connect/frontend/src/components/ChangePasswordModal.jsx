@@ -24,8 +24,8 @@ export function ChangePasswordModal({ isFirstLogin, onComplete }) {
 
   return (
     <div data-testid="change-password-step" role="main" aria-label="Cambio de contraseña"
-      style={{ minHeight: "100vh", width: "100%", boxSizing: "border-box", background: "#f3f4f6", display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "2rem 1rem" }}>
-      <div style={{ background: "#fff", borderRadius: 16, width: "100%", maxWidth: 440, padding: "2rem", border: "1px solid #e5e7eb" }}>
+      style={{ minHeight: "100vh", width: "100%", boxSizing: "border-box", background: "var(--bg)", display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "2rem 1rem" }}>
+      <div style={{ background: "var(--surface)", borderRadius: 16, width: "100%", maxWidth: 440, padding: "2rem", border: "1px solid var(--line)" }}>
         <div style={{ textAlign: "center", marginBottom: "1.5rem" }}>
           <div style={{ width: 52, height: 52, borderRadius: 50, background: "#dc2626", display: "inline-flex", alignItems: "center", justifyContent: "center", marginBottom: 12 }}>
             <i className="ti ti-lock-exclamation" style={{ fontSize: 24, color: "#fff" }} />

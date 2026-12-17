@@ -235,7 +235,7 @@ function UploadModal({ onClose, onUploaded, user }) {
                 {result.uploaded?.filter(u=>!u.error)?.length} archivo(s) subidos exitosamente
               </div>
               {result.uploaded?.filter(u=>u.duplicate)?.length > 0 && (
-                <div style={{ background:"#fef3c7", borderRadius:8, padding:"8px 12px", marginBottom:12, fontSize:13 }}>
+                <div style={{ background:"var(--warn-bg)", borderRadius:8, padding:"8px 12px", marginBottom:12, fontSize:13 }}>
                   ⚠️ {result.uploaded.filter(u=>u.duplicate).length} duplicado(s) detectados — no se volvieron a subir
                 </div>
               )}
@@ -629,7 +629,7 @@ export default function MediaCenter({ user }) {
               <button onClick={handleReconcile} disabled={reconciling}
                 style={{ padding:"8px 16px", borderRadius:10, cursor: reconciling ? "not-allowed" : "pointer",
                   fontWeight:700, fontSize:13, border:"1px solid #d97706",
-                  background: reconciling ? "#fef3c7" : "#fffbeb", color:"#92400e",
+                  background: reconciling ? "#fef3c7" : "#fffbeb", color:"var(--warn-fg)",
                   display:"flex", alignItems:"center", gap:6 }}>
                 {reconciling ? "⏳ Sincronizando..." : "🔄 Sincronizar R2"}
               </button>
@@ -660,8 +660,8 @@ export default function MediaCenter({ user }) {
             `=== false` es la unica lectura que distingue «dijo que no» de «no
             dijo». */}
         {syncStatus && syncStatus.in_sync === false && canEdit && (
-          <div style={{ background:"#fef3c7", border:"1px solid #f59e0b", borderRadius:10,
-            padding:"10px 16px", marginBottom:16, fontSize:13, color:"#92400e",
+          <div style={{ background:"var(--warn-bg)", border:"1px solid var(--warn-bd)", borderRadius:10,
+            padding:"10px 16px", marginBottom:16, fontSize:13, color:"var(--warn-fg)",
             display:"flex", alignItems:"center", justifyContent:"space-between" }}>
             <span>
               ⚠️ <strong>Desincronización detectada:</strong> R2 tiene {syncStatus.r2_objects} objetos,
@@ -708,14 +708,14 @@ export default function MediaCenter({ user }) {
 
         {/* R2 warning banner */}
         {r2Status && !r2Status.configured && (
-          <div style={{ background:"#fef3c7", border:"1px solid #fcd34d", borderRadius:10,
-            padding:"12px 16px", marginBottom:20, fontSize:13, color:"#92400e" }}>
+          <div style={{ background:"var(--warn-bg)", border:"1px solid var(--warn-bd)", borderRadius:10,
+            padding:"12px 16px", marginBottom:20, fontSize:13, color:"var(--warn-fg)" }}>
             ⚠️ <strong>R2 no configurado.</strong> Configure las variables de entorno en Railway:
-            <code style={{ margin:"0 4px", background:"#fde68a", padding:"1px 6px", borderRadius:4 }}>CLOUDFLARE_ACCOUNT_ID</code>
-            <code style={{ margin:"0 4px", background:"#fde68a", padding:"1px 6px", borderRadius:4 }}>R2_BUCKET_NAME</code>
-            <code style={{ margin:"0 4px", background:"#fde68a", padding:"1px 6px", borderRadius:4 }}>R2_API_TOKEN</code>
-            (o alternativamente <code style={{ margin:"0 4px", background:"#fde68a", padding:"1px 6px", borderRadius:4 }}>R2_ACCESS_KEY_ID</code>
-            + <code style={{ margin:"0 4px", background:"#fde68a", padding:"1px 6px", borderRadius:4 }}>R2_SECRET_ACCESS_KEY</code>).
+            <code style={{ margin:"0 4px", background:"var(--warn-bg)", color:"var(--warn-fg)", border:"1px solid var(--warn-bd)", padding:"1px 6px", borderRadius:4 }}>CLOUDFLARE_ACCOUNT_ID</code>
+            <code style={{ margin:"0 4px", background:"var(--warn-bg)", color:"var(--warn-fg)", border:"1px solid var(--warn-bd)", padding:"1px 6px", borderRadius:4 }}>R2_BUCKET_NAME</code>
+            <code style={{ margin:"0 4px", background:"var(--warn-bg)", color:"var(--warn-fg)", border:"1px solid var(--warn-bd)", padding:"1px 6px", borderRadius:4 }}>R2_API_TOKEN</code>
+            (o alternativamente <code style={{ margin:"0 4px", background:"var(--warn-bg)", color:"var(--warn-fg)", border:"1px solid var(--warn-bd)", padding:"1px 6px", borderRadius:4 }}>R2_ACCESS_KEY_ID</code>
+            + <code style={{ margin:"0 4px", background:"var(--warn-bg)", color:"var(--warn-fg)", border:"1px solid var(--warn-bd)", padding:"1px 6px", borderRadius:4 }}>R2_SECRET_ACCESS_KEY</code>).
             Los archivos subidos quedan en espera hasta que R2 esté activo.
           </div>
         )}

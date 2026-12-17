@@ -25,6 +25,7 @@ import { Card, Btn, Chip, Field, Empty, Table } from "./ui/Kit.jsx";
 import { PanelShell, useDatos, fmtFecha, fmtNum } from "./ui/Panel.jsx";
 import { CeldaDeFirma } from "./Firmas.jsx";
 import Adjuntos from "./Adjuntos.jsx";
+import { plata } from "../lib/plata.js";
 
 const inp = {
   width: "100%", padding: "8px 11px", borderRadius: 7,
@@ -41,14 +42,10 @@ const TONO_ESTADO = {
 // El formato del dinero sale de la moneda del documento, no del idioma del
 // navegador: una cifra en reales mostrada con separadores colombianos se lee
 // mal justamente donde importa.
-const plata = (v, moneda) => {
-  if (v === null || v === undefined) return "—";
-  try {
-    return new Intl.NumberFormat(moneda === "BRL" ? "pt-BR" : "es-CO",
-      { style: "currency", currency: moneda || "COP",
-        maximumFractionDigits: 2 }).format(Number(v));
-  } catch { return `${v} ${moneda || ""}`; }
-};
+// GOS-464 · Acá vivía una copia de `plata`. Esta truncaba a DOS decimales.
+// Las tres copias eran distintas, así que el mismo importe se mostraba
+// distinto según la pantalla. Ahora sale de `lib/plata.js`, que muestra los
+// centavos CUANDO LOS HAY: ni los esconde ni los inventa.
 
 // ─── La integridad, dicha en palabras ───────────────────────────────────────
 

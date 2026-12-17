@@ -1642,6 +1642,226 @@ export function ControlTowerPanel() {
   );
 }
 
+
+
+// ─── GOS-458 · La plantilla de ESTA empresa, con su propia base legal ───────
+//
+// EL AVISO LA PEDÍA Y NO HABÍA CÓMO. El panel de soportes ya detectaba las
+// plantillas cuya base legal es de otro país —GLV tiene tres empresas en tres
+// países y una norma colombiana no respalda un documento brasileño— y el texto
+// decía, literal: «registre la plantilla de esta empresa con su propia base
+// legal antes de usar estos soportes como respaldo ante una autoridad».
+//
+// `POST /doc-support/templates/:docKind/entity` existía desde GOS-439 —que
+// probó que acota bien por empresa— y NINGUNA pantalla lo llamaba. Un aviso que
+// le manda al usuario hacer algo que el sistema no le deja hacer es peor que no
+// avisar: lo deja creyendo que no entendió la instrucción.
+//
+// SE PRECARGA CON LO DE LA PLANTILLA GENERAL, a propósito. Una excepción de
+// empresa se parece en casi todo a la general —cambia la norma, a veces la
+// retención— y obligar a reescribir los ocho campos desde cero es como se
+// pierde un dato que estaba bien.
+//
+// LAS TRES LISTAS VAN SEPARADAS POR COMA y no como JSON: copias, áreas y
+// firmantes se guardan en la base como JSON, y pedirle a una persona que
+// escriba JSON en un formulario no es una pantalla. Se arman acá y se mandan ya
+// convertidas; si alguna queda vacía, no se manda y la general sigue rigiendo
+// para ese campo.
+function PlantillaDeEmpresa({ docKind, general, onCerrar, onHecho }) {
+  const { obrando, correr, Aviso } = useAccion({ onHecho });
+  const [f, setF] = useState({
+    name: general?.name ?? "",
+    legal_basis: "",
+    legal_basis_country: general?.pais_entidad ?? "",
+    retention_years: general?.retention_years ?? "",
+    requires_signature: general?.requires_signature ? "1" : "0",
+    copies: "", areas: "", signers: "",
+  });
+  const set = (k) => (v) => setF(x => ({ ...x, [k]: v }));
+
+  const lista = (t) => t.split(",").map(x => x.trim()).filter(Boolean);
+  // La norma es lo único verdaderamente obligatorio: es lo que el aviso vino a
+  // arreglar. Sin ella, registrar la excepción no resuelve nada.
+  const listo = f.legal_basis.trim() && f.legal_basis_country.trim();
+
+  const inp = { ...inputEstilo, width: "100%" };
+
+  return (
+    <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--line)" }}>
+      <strong style={{ fontSize: 13 }}>
+        Plantilla de esta empresa para {docKind}
+      </strong>
+      <p style={{ margin: "4px 0 10px", fontSize: 12.5, opacity: 0.85 }}>
+        Lo que deje vacío sigue rigiendo como lo dice la plantilla general. Lo
+        que llene vale solo para esta empresa.
+      </p>
+
+      <div style={{ display: "grid", gap: 9,
+                    gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))" }}>
+        <Field label="Norma que respalda este soporte *"
+               hint="La que rige donde emite ESTA empresa. Es lo que el aviso vino a arreglar.">
+          <input style={inp} value={f.legal_basis} disabled={obrando}
+                 placeholder="Decreto 1165 de 2019, art. 54"
+                 onChange={e => set("legal_basis")(e.target.value)} />
+        </Field>
+        <Field label="País de esa norma *"
+               hint="Tiene que ser el país donde esta empresa emite, o el aviso vuelve a salir.">
+          <input style={inp} value={f.legal_basis_country} disabled={obrando}
+                 placeholder="CO" onChange={e => set("legal_basis_country")(e.target.value)} />
+        </Field>
+        <Field label="Nombre local"
+               hint="Cómo se llama este soporte en esta empresa. Vacío = el de la general.">
+          <input style={inp} value={f.name} disabled={obrando}
+                 onChange={e => set("name")(e.target.value)} />
+        </Field>
+        <Field label="Años de retención"
+               hint="Cuántos años hay que guardarlo. Cambia por país.">
+          <input style={inp} value={f.retention_years} disabled={obrando}
+                 onChange={e => set("retention_years")(e.target.value)} />
+        </Field>
+        <Field label="¿Exige firma?"
+               hint="Si la exige y no la tiene, el panel lo cuenta como soporte sin firma.">
+          <select style={inp} value={f.requires_signature} disabled={obrando}
+                  onChange={e => set("requires_signature")(e.target.value)}>
+            <option value="0">No</option>
+            <option value="1">Sí</option>
+          </select>
+        </Field>
+        <Field label="Copias" hint="Separadas por coma. Ej.: ORIGINAL, COPIA 1, COPIA 2.">
+          <input style={inp} value={f.copies} disabled={obrando}
+                 placeholder="ORIGINAL, COPIA 1" onChange={e => set("copies")(e.target.value)} />
+        </Field>
+        <Field label="Áreas a las que se reporta" hint="Separadas por coma. Ej.: PORTERIA, BODEGA.">
+          <input style={inp} value={f.areas} disabled={obrando}
+                 placeholder="PORTERIA, BODEGA" onChange={e => set("areas")(e.target.value)} />
+        </Field>
+        <Field label="Quién firma" hint="Los cargos, separados por coma. Ej.: JEFE_DE_AREA.">
+          <input style={inp} value={f.signers} disabled={obrando}
+                 placeholder="JEFE_DE_AREA" onChange={e => set("signers")(e.target.value)} />
+        </Field>
+      </div>
+
+      <div style={{ marginTop: 10, display: "flex", gap: 8 }}>
+        <Btn variant="primary" disabled={obrando || !listo}
+             onClick={() => correr(
+               () => apiFetch(`/doc-support/templates/${docKind}/entity`,
+                 { method: "POST", body: {
+                     name: f.name.trim() || null,
+                     legal_basis: f.legal_basis.trim(),
+                     legal_basis_country: f.legal_basis_country.trim().toUpperCase(),
+                     retention_years: f.retention_years === "" ? null
+                       : Number(f.retention_years),
+                     requires_signature: Number(f.requires_signature),
+                     copies_json: lista(f.copies).length
+                       ? JSON.stringify(lista(f.copies)) : null,
+                     areas_json: lista(f.areas).length
+                       ? JSON.stringify(lista(f.areas)) : null,
+                     signers_json: lista(f.signers).length
+                       ? JSON.stringify(lista(f.signers)) : null,
+                   } }),
+               "Registrada. Esta empresa emite este soporte con su propia norma.")}>
+          Registrar
+        </Btn>
+        <Btn variant="ghost" disabled={obrando} onClick={onCerrar}>Cancelar</Btn>
+      </div>
+      <Aviso />
+    </div>
+  );
+}
+
+
+// ─── GOS-457 · A quién se distribuyó un soporte, y quién acusó recibo ───────
+//
+// `POST /doc-support/issuances/:id/acknowledge` existía desde que se construyó
+// el módulo y ninguna pantalla lo llamaba. Las distribuciones vienen en
+// `GET /doc-support/issuances/:id`, y esa ruta tampoco se llamaba: el listado
+// solo traía el soporte, así que no había dónde ver las áreas ni dónde acusar.
+//
+// POR QUÉ IMPORTA: un acta de recibo o una planilla de despacho se reparte a
+// varias áreas, y el acuse es la prueba de que el área la recibió. Sin él, toda
+// distribución se quedaba en PENDIENTE para siempre, y la pregunta «¿portería
+// recibió el pase de salida?» no tenía respuesta en el sistema.
+function Distribucion({ id, onCerrar, onCambio }) {
+  const d = useDatos(`/doc-support/issuances/${id}`);
+  const acuse = useAccion({ onHecho: () => { d.recargar(); onCambio(); } });
+
+  if (d.cargando) return <Card><span style={{ opacity: 0.6 }}>Cargando…</span></Card>;
+  if (d.error) return <Card tone="danger">{d.error.message}</Card>;
+  if (!d.datos) return null;
+
+  const reparto = d.datos.distributions ?? [];
+  const reimpresiones = d.datos.reprints ?? [];
+  const acusadas = reparto.filter(x => x.status === "ACUSADO").length;
+
+  return (
+    <Card tone="surface">
+      <div style={{ display: "flex", justifyContent: "space-between",
+                    alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
+        <strong>
+          Distribución de {d.datos.doc_number || d.datos.issuance_code}
+        </strong>
+        <Btn onClick={onCerrar}>Cerrar</Btn>
+      </div>
+
+      <p style={{ margin: "7px 0 10px", fontSize: 13 }}>
+        {reparto.length === 0
+          ? "Este soporte no se repartió a ninguna área, así que no hay nada que acusar."
+          : `${acusadas} de ${reparto.length} áreas acusaron recibo. El acuse es ` +
+            `la prueba de que el área lo recibió: sin él, la pregunta «¿lo ` +
+            `recibieron?» no tiene respuesta en el sistema.`}
+      </p>
+
+      {reparto.length > 0 && (
+        <div style={{ display: "grid", gap: 7 }}>
+          {reparto.map(x => (
+            <div key={x.id} style={{ display: "flex", gap: 9, alignItems: "center",
+                                     flexWrap: "wrap", padding: "7px 10px",
+                                     borderRadius: 7, border: "1px solid var(--line)",
+                                     background: "var(--surface)" }}>
+              <strong style={{ fontSize: 13 }}>{x.area_code}</strong>
+              {x.status === "ACUSADO"
+                ? <Chip tone="ok">acusado</Chip>
+                : <Chip tone="warn">sin acusar</Chip>}
+              {x.acknowledged_at && (
+                <span style={{ fontSize: 11.5, color: "var(--muted)" }}>
+                  {fmtFecha(x.acknowledged_at)}
+                </span>
+              )}
+              {/* Solo sobre una SIN acusar: el servidor rechaza acusar dos veces
+                  con ALREADY_ACKNOWLEDGED, y ofrecer el botón igual sería
+                  ofrecer un fallo. */}
+              {x.status !== "ACUSADO" && (
+                <Btn disabled={acuse.obrando}
+                     onClick={() => acuse.correr(
+                       () => apiFetch(`/doc-support/issuances/${id}/acknowledge`,
+                         { method: "POST", body: { areaCode: x.area_code } }))}>
+                  Acusar recibo
+                </Btn>
+              )}
+            </div>
+          ))}
+          <acuse.Aviso />
+        </div>
+      )}
+
+      {reimpresiones.length > 0 && (
+        <div style={{ marginTop: 12 }}>
+          <strong style={{ fontSize: 13 }}>Reimpresiones</strong>
+          <p style={{ margin: "4px 0 8px", fontSize: 12, opacity: 0.8 }}>
+            Se muestran acá porque reimprimir un soporte es cómo se mueve carga
+            dos veces con un solo papel: quien revisa el acuse tiene que ver
+            también cuántas copias andan por ahí.
+          </p>
+          <Lista filas={reimpresiones}
+            cols={[["printed_at", "Cuándo", fmtFecha], ["username", "Quién"],
+                   ["reason", "Motivo"]]} />
+        </div>
+      )}
+    </Card>
+  );
+}
+
+
 export function DocSupportPanel() {
   const plantillas = useDatos("/doc-support/templates");
   const sospechosas = useDatos("/doc-support/monitor/reprints?threshold=3");
@@ -1650,6 +1870,10 @@ export function DocSupportPanel() {
     onHecho: () => { emitidos.recargar(); sospechosas.recargar(); } });
 
   const [emitiendo, setEmitiendo] = useState(false);
+  // GOS-457 · Qué soporte tiene su distribución abierta.
+  const [abierto, setAbierto] = useState(null);
+  // GOS-458 · De qué plantilla se está registrando la excepción de empresa.
+  const [plantillaDe, setPlantillaDe] = useState(null);
   const [kind, setKind] = useState("");
   const [titulo, setTitulo] = useState("");
   const [numero, setNumero] = useState("");
@@ -1733,7 +1957,27 @@ export function DocSupportPanel() {
                    ["legal_basis_country", "De qué país"],
                    ["plantilla_origen", "Viene de",
                     v => v === "ENTIDAD" ? "esta empresa" : "la general"],
-                   ["aviso_base_legal", "Por qué"]]} />
+                   ["aviso_base_legal", "Por qué"],
+                   ["doc_kind", "", (v) => (
+                     <Btn onClick={() => setPlantillaDe(plantillaDe === v ? null : v)}>
+                       {plantillaDe === v ? "Cerrar" : "Registrar la de esta empresa"}
+                     </Btn>
+                   )]]} />
+
+          {/* GOS-458 · El botón que este aviso llevaba pidiendo.
+              El texto de arriba dice «registre la plantilla de esta empresa con
+              su propia base legal», y NO HABÍA CÓMO:
+              `POST /doc-support/templates/:docKind/entity` existía y ninguna
+              pantalla lo llamaba. Un aviso que le manda al usuario hacer algo
+              que el sistema no le deja hacer es peor que no avisar: lo deja
+              creyendo que no entendió. */}
+          {plantillaDe && (
+            <PlantillaDeEmpresa
+              docKind={plantillaDe}
+              general={baseAjena.find(t => t.doc_kind === plantillaDe)}
+              onCerrar={() => setPlantillaDe(null)}
+              onHecho={() => { setPlantillaDe(null); plantillas.recargar(); }} />
+          )}
         </Card>
       )}
 
@@ -1853,12 +2097,25 @@ export function DocSupportPanel() {
                               { method: "POST", body: { reason: m } }),
                             "Anulado, y queda en el registro.")} />
                       )}
+                      {/* GOS-457 · Abrir el soporte para ver A QUIÉN se
+                          distribuyó y acusar recibo. El listado no lo traía:
+                          las distribuciones vienen en `GET /issuances/:id`, y
+                          ninguna pantalla llamaba a esa ruta, así que no había
+                          dónde ver las áreas ni dónde acusar. */}
+                      <Btn onClick={() => setAbierto(abierto === v ? null : v)}>
+                        {abierto === v ? "Cerrar" : "Distribución"}
+                      </Btn>
                     </div>
                   )],
                 ]} />
             )}
         </div>
       </Card>
+
+      {abierto && (
+        <Distribucion id={abierto} onCerrar={() => setAbierto(null)}
+                      onCambio={() => emitidos.recargar()} />
+      )}
 
       <Card>
         <strong>Plantillas de soporte</strong>
@@ -2755,6 +3012,17 @@ export function SstPanel() {
   const yo = useDatos("/auth/me");
   const planes = useDatos("/sst/plans");   // GOS-32: era "/sst/annual-plans", que no existe
   const permisos = useDatos("/sst/permits?limit=50");
+
+  // GOS-449 · Cerrar y anular un permiso de trabajo.
+  //
+  // Las dos rutas existían desde antes y NINGUNA pantalla las llamaba: lo
+  // destapó el barrido de GOS-448, que hasta entonces las daba por cubiertas
+  // porque otro módulo tenía un `/close` en su camino.
+  //
+  // Un permiso de ALTURAS o de ESPACIO CONFINADO que se abre y nunca se cierra
+  // queda vigente para siempre: el sistema diría que hay gente autorizada a
+  // subir a un andamio meses después de que el trabajo terminó.
+  const { Aviso: AvisoPermiso, ...accionPermiso } = useAccion({ onHecho: () => permisos.recargar() });
   const [abierto, setAbierto] = useState(null);
 
   const lista = permisos.datos?.permits ?? [];
@@ -2797,6 +3065,12 @@ export function SstPanel() {
           ? <Empty icon="○" title="Sin permisos emitidos" />
           : (
             <div style={{ display: "grid", gap: 8 }}>
+              {/* GOS-449 · El aviso de la acción va ACÁ y no dentro de la
+                  fila: dentro se pintaría uno por permiso, y el mensaje de
+                  «cerrado» saldría tantas veces como permisos haya en la
+                  lista. Sin pintarlo en ningún lado, cerrar un permiso no
+                  diría nada —ni éxito ni el motivo del rechazo—. */}
+              <AvisoPermiso />
               {lista.map(p => {
                 const firmado = (p.signatures ?? []).some(s => !s.revoked_at);
                 return (
@@ -2824,8 +3098,42 @@ export function SstPanel() {
                         </div>
                       </div>
                       <Btn onClick={() => setAbierto(abierto === p.id ? null : p.id)}>
-                        {abierto === p.id ? "Cerrar" : "Firmas"}
+                        {/* GOS-449 · Decía «Cerrar», y lo que cierra es este
+                            panel, no el permiso. Con el botón de cerrar el
+                            permiso al lado, dos «Cerrar» en la misma fila de un
+                            registro de seguridad invitan al clic equivocado. */}
+                        {abierto === p.id ? "Ocultar firmas" : "Firmas"}
                       </Btn>
+
+                      {/* Sólo desde ABIERTO: el servidor responde NOT_OPEN en
+                          cualquier otro estado, y un botón que va a ser
+                          rechazado enseña que los botones mienten. */}
+                      {p.status === "ABIERTO" && (
+                        <Btn variant="primary" disabled={accionPermiso.obrando}
+                             onClick={() => accionPermiso.correr(
+                               () => apiFetch(`/sst/permits/${p.id}/close`, { method: "POST" }),
+                               `Permiso ${p.permit_number} cerrado`)}>
+                          Cerrar permiso
+                        </Btn>
+                      )}
+
+                      {/* Anular pide MOTIVO —el servidor lo exige— y sólo tiene
+                          sentido sobre uno que no se cerró: un permiso CERRADO
+                          no se anula, porque anular es el estado de lo que
+                          NUNCA se ejecutó y borraría el registro de que el
+                          trabajo se hizo. El servidor lo rechaza con 409. */}
+                      {p.status !== "CERRADO" && p.status !== "ANULADO" && (
+                        <AccionConMotivo
+                          titulo={`Anular el permiso ${p.permit_number}`}
+                          hint="Anular es para un permiso que NO se ejecutó. Si el trabajo se hizo, ciérrelo."
+                          etiqueta="Anular"
+                          obrando={accionPermiso.obrando}
+                          onConfirmar={(motivo) => accionPermiso.correr(
+                            () => apiFetch(`/sst/permits/${p.id}/cancel`,
+                              { method: "POST", body: JSON.stringify({ reason: motivo }) }),
+                            `Permiso ${p.permit_number} anulado`)}
+                        />
+                      )}
                     </div>
 
                     {abierto === p.id && (
@@ -3035,7 +3343,11 @@ export function AuthorityPanel() {
         </div>
       </Card>
 
-      {abierta && <Expediente_ id={abierta} onCerrar={() => setAbierta(null)} />}
+      {abierta && <Expediente_ id={abierta} onCerrar={() => setAbierta(null)}
+                    /* GOS-453 · Enviar una solicitud le cambia el estado, y la
+                       lista de arriba lo muestra: sin esto, el expediente diría
+                       EN_CURSO y la tabla seguiría diciendo BORRADOR. */
+                    onCambio={() => { solicitudes.recargar(); pendientes.recargar(); }} />}
 
       <Card>
         <strong>Catálogo de autoridades</strong>
@@ -3075,13 +3387,26 @@ export function AuthorityPanel() {
   );
 }
 
-function Expediente_({ id, onCerrar }) {
-  const { datos, cargando, error } = useDatos(`/authority/requests/${id}`);
+function Expediente_({ id, onCerrar, onCambio }) {
+  const { datos, cargando, error, recargar } = useDatos(`/authority/requests/${id}`);
+  // GOS-453 · Los ganchos van ANTES de cualquier retorno temprano. React exige
+  // que se llamen siempre en el mismo orden, y ponerlos después de los tres
+  // `return` de abajo revienta la pantalla en cuanto deja de cargar. Es un
+  // error que no se ve al escribirlo y se ve en una pantalla en blanco.
+  const refrescar = () => { recargar(); if (onCambio) onCambio(); };
+  const envio = useAccion({ onHecho: refrescar });
+  const soporte = useAccion({ onHecho: refrescar });
+  const [tipo, setTipo] = useState("");
+  const [referencia, setReferencia] = useState("");
+  const [nota, setNota] = useState("");
+
   if (cargando) return <Card><span style={{ opacity: 0.6 }}>Cargando…</span></Card>;
   if (error) return <Card tone="danger">{error.message}</Card>;
   if (!datos) return null;
 
   const { request, steps = [], evidence = [] } = datos;
+  const borrador = request.status === "BORRADOR";
+  const externa = request.origin === "EXTERNA";
 
   return (
     <Card tone="surface">
@@ -3105,16 +3430,96 @@ function Expediente_({ id, onCerrar }) {
           ]} />
       </div>
 
-      {request.origin === "EXTERNA" && (
+      {/* GOS-453 · Antes esta lista se pintaba SOLO para las externas, y ahora
+          que se pueden cargar soportes desde acá eso dejaría a una solicitud
+          interna recibiendo el soporte sin mostrarlo: el usuario lo carga, el
+          servidor lo guarda, y la pantalla sigue igual. Así que se pinta
+          también cuando HAY soportes, sea cual sea el origen. La explicación de
+          por qué una externa los exige se queda solo para las externas, porque
+          en una interna no viene a cuento. */}
+      {(request.origin === "EXTERNA" || evidence.length > 0) && (
         <div style={{ marginTop: 12 }}>
           <strong style={{ fontSize: 13 }}>Soportes</strong>
-          <p style={{ margin: "4px 0 8px", fontSize: 12, opacity: 0.75 }}>
-            Una solicitud nacida fuera del sistema no se tramita sin la prueba de
-            lo que se pidió: sin ella no hay contra qué contrastar lo autorizado.
-          </p>
+          {request.origin === "EXTERNA" && (
+            <p style={{ margin: "4px 0 8px", fontSize: 12, opacity: 0.75 }}>
+              Una solicitud nacida fuera del sistema no se tramita sin la prueba de
+              lo que se pidió: sin ella no hay contra qué contrastar lo autorizado.
+            </p>
+          )}
           <Lista filas={evidence}
             cols={[["kind", "Tipo"], ["reference", "Referencia"],
                    ["note", "Nota"], ["uploaded_at", "Cargado", fmtFecha]]} />
+        </div>
+      )}
+
+      {/* ─── GOS-453 · Sustentar y enviar: los dos botones que faltaban ─────
+          Una solicitud en BORRADOR no está en la bandeja de nadie: el motor
+          exige EN_CURSO para mostrarla. Sin estos dos botones, una solicitud
+          creada a mano no tenía forma de salir del borrador y se quedaba
+          invisible para siempre.
+
+          Solo sobre un BORRADOR. Sobre una ya enviada el servidor responde
+          YA_ENVIADA, y ofrecer un botón que el servidor va a rechazar es
+          enseñarle al usuario a desconfiar de los botones. */}
+      {borrador && (
+        <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--line)" }}>
+          <strong style={{ fontSize: 13 }}>Esta solicitud todavía no se ha enviado</strong>
+          <p style={{ margin: "4px 0 10px", fontSize: 12, opacity: 0.8 }}>
+            En borrador no le aparece a nadie en su bandeja. Hasta que no se
+            envíe, nadie la va a decidir.
+          </p>
+
+          {/* El soporte va ARRIBA del envío a propósito: una solicitud externa
+              no se puede enviar sin al menos uno, así que si el botón de
+              enviar estuviera primero, el usuario pulsaría, le saldría
+              SOPORTE_REQUERIDO y recién ahí vería dónde cargarlo. */}
+          <div style={{ display: "grid", gap: 8, maxWidth: 520 }}>
+            <Field label="Tipo de soporte"
+                   hint="Qué clase de prueba es: oficio recibido, correo, resolución, acta. Queda tal cual se escriba.">
+              <input style={inputEstilo}
+                     value={tipo} disabled={soporte.obrando}
+                     onChange={e => setTipo(e.target.value)} />
+            </Field>
+            <Field label="Referencia" hint="Número de radicado, de oficio o del correo. Opcional.">
+              <input style={inputEstilo}
+                     value={referencia} disabled={soporte.obrando}
+                     onChange={e => setReferencia(e.target.value)} />
+            </Field>
+            <Field label="Nota" hint="Qué dice el soporte, para quien lo lea sin tenerlo delante. Opcional.">
+              <input style={inputEstilo}
+                     value={nota} disabled={soporte.obrando}
+                     onChange={e => setNota(e.target.value)} />
+            </Field>
+            <div>
+              <Btn disabled={soporte.obrando || !tipo.trim()}
+                   onClick={() => soporte.correr(
+                     () => apiFetch(`/authority/requests/${id}/evidence`,
+                       { method: "POST", body: { kind: tipo.trim(),
+                                                 reference: referencia.trim() || null,
+                                                 note: nota.trim() || null } })
+                       .then(r => { setTipo(""); setReferencia(""); setNota(""); return r; }))}>
+                Agregar soporte
+              </Btn>
+            </div>
+            <soporte.Aviso />
+          </div>
+
+          <div style={{ marginTop: 12 }}>
+            {externa && evidence.length === 0 && (
+              <p style={{ margin: "0 0 8px", fontSize: 12.5, color: "var(--warn-fg, var(--fg))" }}>
+                Es una solicitud <strong>externa</strong> y no tiene ningún
+                soporte: el servidor no la va a dejar enviar. Cargue primero la
+                prueba de lo que se pidió.
+              </p>
+            )}
+            <Btn variant="primary"
+                 disabled={envio.obrando || (externa && evidence.length === 0)}
+                 onClick={() => envio.correr(
+                   () => apiFetch(`/authority/requests/${id}/submit`, { method: "POST" }))}>
+              Enviar a autorización
+            </Btn>
+            <envio.Aviso />
+          </div>
         </div>
       )}
     </Card>

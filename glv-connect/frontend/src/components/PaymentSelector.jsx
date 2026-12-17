@@ -26,7 +26,7 @@ const st = {
     display: "inline-block", fontSize: 10, padding: "2px 8px", borderRadius: 20, fontWeight: 700, marginLeft: 8,
     background: active ? "#dcfce7" : "#f3f4f6", color: active ? "#166534" : "#6b7280",
   }),
-  select: { width: "100%", padding: "9px 12px", borderRadius: 8, border: "1px solid #d1d5db", fontSize: 13, background: "#fff", color: "#111", boxSizing: "border-box" },
+  select: { width: "100%", padding: "9px 12px", borderRadius: 8, border: "1px solid #d1d5db", fontSize: 13, background: "var(--surface)", color: "var(--fg)", boxSizing: "border-box" },
   label:  { fontSize: 12, fontWeight: 500, color: "#374151", display: "block", marginBottom: 5 },
   input:  { width: "100%", padding: "8px 11px", borderRadius: 7, border: "1px solid #d1d5db", fontSize: 13, boxSizing: "border-box" },
 };
@@ -129,7 +129,7 @@ function LivestockBlock({ avOption, setAvOption }) {
   ];
   return (
     <div>
-      <div style={{ background: "#fef3c7", border: "1px solid #f59e0b", borderRadius: 8, padding: "10px 14px", marginBottom: 14, fontSize: 12, color: "#92400e" }}>
+      <div style={{ background: "var(--warn-bg)", border: "1px solid #f59e0b", borderRadius: 8, padding: "10px 14px", marginBottom: 14, fontSize: 12, color: "#92400e" }}>
         <strong>Régimen Animales Vivos</strong> — Este producto requiere estructura de pago especial.
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>

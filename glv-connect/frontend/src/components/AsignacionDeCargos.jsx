@@ -68,7 +68,7 @@ export function AsignacionDeCargos({ showNotif }) {
     <div>
       {d.aviso && (
         <div style={{ padding: 10, border: "1px solid #fde68a", borderRadius: 8,
-                      background: "#fffbeb", fontSize: 13, marginBottom: 12 }}>
+                      background: "var(--warn-bg)", fontSize: 13, marginBottom: 12 }}>
           {d.aviso}
         </div>
       )}
@@ -158,7 +158,7 @@ export function AsignacionDeCargos({ showNotif }) {
 
       {cargos.some(c => c.sin_clase_de_riesgo) && (
         <div style={{ padding: 10, border: "1px solid #fde68a", borderRadius: 8,
-                      background: "#fffbeb", fontSize: 13, marginTop: 12 }}>
+                      background: "var(--warn-bg)", fontSize: 13, marginTop: 12 }}>
           Hay cargos con salario costeado y <strong>sin clase de riesgo de ARL</strong>.
           La clase va de 0,522 % a 6,96 % del salario, así que esos cargos salen con
           el costo incompleto. Se asigna por contrato, con justificación escrita,

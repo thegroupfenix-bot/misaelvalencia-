@@ -436,7 +436,7 @@ export function GosLeadsPanel({ user, showNotif }) {
                   onMouseEnter={e => e.currentTarget.style.background = "var(--color-background-secondary)"}
                   onMouseLeave={e => e.currentTarget.style.background = "transparent"}>
                   <td style={{ padding: "10px 12px", whiteSpace: "nowrap" }}>
-                    <code style={{ fontSize: 11, background: "#f3f4f6", padding: "2px 6px", borderRadius: 4, color: "#374151" }}>{lead.glv_code || "—"}</code>
+                    <code style={{ fontSize: 11, background: "var(--chip-bg)", padding: "2px 6px", borderRadius: 4, color: "#374151" }}>{lead.glv_code || "—"}</code>
                   </td>
                   {/* Empresa: clients.company (razón social), fallback to clients.name (commercial) */}
                   <td style={{ padding: "10px 12px" }}>
@@ -558,7 +558,7 @@ function KycModal({ lead, detail, loading, agents, editMode, saving, statusChang
         <div style={{ padding: "1.25rem 1.5rem", borderBottom: "0.5px solid var(--color-border-tertiary)", display: "flex", alignItems: "flex-start", justifyContent: "space-between" }}>
           <div style={{ flex: 1 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4, flexWrap: "wrap" }}>
-              <code style={{ fontSize: 12, background: "#f3f4f6", padding: "2px 8px", borderRadius: 6, color: "#374151", fontWeight: 600 }}>{lead.glv_code || "—"}</code>
+              <code style={{ fontSize: 12, background: "var(--chip-bg)", padding: "2px 8px", borderRadius: 6, color: "var(--chip-fg)", fontWeight: 600 }}>{lead.glv_code || "—"}</code>
               <StatusBadge status={lead.kyc_status} map={KYC_STATUS_CONFIG} />
               <StatusBadge status={lead.lead_status} map={LEAD_STATUS_CONFIG} />
               {lcStatus !== "ACTIVE" && <StatusBadge status={lcStatus} map={LIFECYCLE_CONFIG} />}
@@ -660,7 +660,7 @@ function KycModal({ lead, detail, loading, agents, editMode, saving, statusChang
 
         {/* Lifecycle actions (DIRECTOR 75+) */}
         {isDirector && (
-          <div style={{ padding: "10px 1.5rem", borderBottom: "0.5px solid var(--color-border-tertiary)", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", background: "#fafafa" }}>
+          <div style={{ padding: "10px 1.5rem", borderBottom: "0.5px solid var(--color-border-tertiary)", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", background: "var(--surface-alt)" }}>
             <span style={{ fontSize: 11, fontWeight: 600, color: "var(--color-text-secondary)", textTransform: "uppercase", letterSpacing: "0.5px", marginRight: 4 }}>
               <i className="ti ti-refresh" style={{ fontSize: 12 }} /> Ciclo de Vida
             </span>
@@ -892,7 +892,7 @@ function AuditTab({ detail, lead }) {
           {events.map((e, i) => (
             <div key={i} style={{ display: "flex", gap: 10, padding: "7px 0", borderBottom: "0.5px solid var(--color-border-tertiary)", fontSize: 12 }}>
               <span style={{ color: "var(--color-text-secondary)", whiteSpace: "nowrap" }}>{e.ts}</span>
-              <code style={{ background: "#f3f4f6", padding: "1px 6px", borderRadius: 4, fontSize: 11, color: "#374151" }}>{e.action}</code>
+              <code style={{ background: "var(--chip-bg)", padding: "1px 6px", borderRadius: 4, fontSize: 11, color: "#374151" }}>{e.action}</code>
               <span style={{ color: "var(--color-text-secondary)" }}>{e.username}</span>
             </div>
           ))}
@@ -916,7 +916,7 @@ function AuditTab({ detail, lead }) {
           {subs.map((s, i) => (
             <div key={i} style={{ display: "flex", gap: 10, padding: "7px 0", borderBottom: "0.5px solid var(--color-border-tertiary)", fontSize: 12 }}>
               <span style={{ color: "var(--color-text-secondary)", whiteSpace: "nowrap" }}>{new Date(s.submitted_at).toLocaleString("es")}</span>
-              <code style={{ background: "#f3f4f6", padding: "1px 6px", borderRadius: 4, fontSize: 11, color: "#374151" }}>{s.status}</code>
+              <code style={{ background: "var(--chip-bg)", padding: "1px 6px", borderRadius: 4, fontSize: 11, color: "#374151" }}>{s.status}</code>
               <span style={{ color: "var(--color-text-secondary)" }}>{s.ip_address}</span>
             </div>
           ))}
@@ -1037,7 +1037,7 @@ function DocumentosTab({ clientId, docs, loading, uploading, onLoad, onUpload, o
                       {doc.notes && <p style={{ margin: "2px 0 0", fontSize: 11, color: "var(--color-text-secondary)" }}>{doc.notes}</p>}
                     </td>
                     <td style={{ padding: "8px 10px" }}>
-                      <span style={{ fontSize: 10, padding: "2px 7px", borderRadius: 20, background: "#f3f4f6", color: "#374151", fontWeight: 600, whiteSpace: "nowrap" }}>
+                      <span style={{ fontSize: 10, padding: "2px 7px", borderRadius: 20, background: "var(--chip-bg)", color: "var(--chip-fg)", fontWeight: 600, whiteSpace: "nowrap" }}>
                         {DOC_TYPE_LABELS[doc.document_type] || doc.document_type}
                       </span>
                     </td>
@@ -1087,7 +1087,7 @@ function LifecycleTab({ lead, history, onLoad, lcStatus }) {
         {lead.duplicate_of && (
           <div>
             <p style={{ fontSize: 11, fontWeight: 600, color: "var(--color-text-secondary)", margin: "0 0 4px", textTransform: "uppercase", letterSpacing: "0.5px" }}>Duplicado de (ID)</p>
-            <code style={{ fontSize: 13, background: "#f3f4f6", padding: "2px 8px", borderRadius: 4 }}>{lead.duplicate_of}</code>
+            <code style={{ fontSize: 13, background: "var(--chip-bg)", padding: "2px 8px", borderRadius: 4 }}>{lead.duplicate_of}</code>
           </div>
         )}
       </div>
@@ -1107,7 +1107,7 @@ function LifecycleTab({ lead, history, onLoad, lcStatus }) {
           history.history?.map((e, i) => (
             <div key={i} style={{ display: "flex", gap: 10, padding: "7px 0", borderBottom: "0.5px solid var(--color-border-tertiary)", fontSize: 12 }}>
               <span style={{ color: "var(--color-text-secondary)", whiteSpace: "nowrap" }}>{e.ts}</span>
-              <code style={{ background: "#f3f4f6", padding: "1px 6px", borderRadius: 4, fontSize: 11, color: "#374151" }}>{e.action}</code>
+              <code style={{ background: "var(--chip-bg)", padding: "1px 6px", borderRadius: 4, fontSize: 11, color: "#374151" }}>{e.action}</code>
               <span style={{ color: "var(--color-text-secondary)" }}>{e.actor_name || e.username}</span>
             </div>
           ))

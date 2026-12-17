@@ -129,7 +129,7 @@ function LoadError({ onRetry }) {
   return (
     <div role="alert" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, marginBottom: 20, padding: "12px 14px", border: "1px solid #fca5a5", borderRadius: 10, background: "#fef2f2", color: "#991b1b" }}>
       <span>No se pudieron cargar todos los datos financieros. Los datos disponibles siguen visibles.</span>
-      <button type="button" onClick={onRetry} style={{ flexShrink: 0, padding: "7px 12px", border: "1px solid #b91c1c", borderRadius: 7, background: "white", color: "#991b1b", cursor: "pointer", fontWeight: 600 }}>Reintentar</button>
+      <button type="button" onClick={onRetry} style={{ flexShrink: 0, padding: "7px 12px", border: "1px solid #b91c1c", borderRadius: 7, background: "var(--surface)", color: "#991b1b", cursor: "pointer", fontWeight: 600 }}>Reintentar</button>
     </div>
   );
 }

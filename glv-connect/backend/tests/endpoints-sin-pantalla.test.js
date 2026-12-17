@@ -338,7 +338,196 @@ const SIN_PANTALLA_A_PROPOSITO = {
 // `/receipts`, `/currency`, `/provider-response`, `/investigate`, `/coverage`,
 // `/active`— y ninguno aparece ni una vez. No es una lista que el detector
 // propuso y yo copié.
+// ─── GOS-451 · LA TERCERA LISTA: PANTALLA QUE EXISTE Y EL BARRIDO NO VE ─────
+//
+// CORRIJO UN NÚMERO QUE REPORTÉ COMO HECHO. En GOS-448 apreté el barrido, me
+// dio quince, comprobé DOS a mano y reporté las quince como deuda real. Cuatro
+// NO lo eran, y eran justamente las que presenté como las más graves: dije que
+// los cuatro anticipos eran «plata registrada que no se puede contabilizar».
+//
+// Es falso. `Contabilidad.jsx` tiene un componente genérico —
+// `SinAsentarGenerico`— que recibe la ruta en una propiedad y arma la llamada:
+//
+//     1938:  apiFetch(`${rutaPost}/${d.id}/post`, …)      ← la cola
+//     1960:  rutaPost="/accounting/client-advances"        ← el prefijo
+//
+// Veintidós líneas separan el prefijo de la cola, y mi ventana de cercanía mide
+// sesenta caracteres. El botón «Contabilizar» existe y funciona para los cuatro.
+//
+// POR QUÉ NO AGRANDO LA VENTANA: el prefijo puede estar en cualquier parte —en
+// otro archivo, en un arreglo de configuración, calculado—. Una ventana que
+// alcance este caso alcanza también a cualquier ruta que comparta prefijo con
+// otra, y entonces el barrido vuelve a la ceguera de GOS-448, que es de donde
+// venimos. La proximidad de texto NO PUEDE ver una URL armada por propiedades,
+// y fingir que sí es peor que decirlo.
+//
+// POR QUÉ NO ES UNA EXENCIÓN A SECAS: una lista de «esto está cubierto, créame»
+// se pudre el día que alguien borra el componente. Por eso lleva TESTIGO: una
+// prueba afirma que el componente sigue existiendo, que sigue armando la cola
+// `/post`, y que las cuatro propiedades siguen nombrando estas cuatro rutas. Si
+// cualquiera de esas tres cosas desaparece, la exención deja de valer y la
+// prueba se pone roja.
+const CIEGO_A_LA_RUTA_ARMADA = {
+  "POST /accounting/advance-applications/:id/post":
+    "Contabilidad.jsx arma la URL con `${rutaPost}/${d.id}/post` en el " +
+    "componente SinAsentarGenerico; el prefijo llega por propiedad. Botón " +
+    "«Contabilizar» verificado. Lo vigila la prueba del testigo.",
+  "POST /accounting/advance-settlements/:id/post":
+    "Contabilidad.jsx arma la URL con `${rutaPost}/${d.id}/post` en el " +
+    "componente SinAsentarGenerico; el prefijo llega por propiedad. Botón " +
+    "«Contabilizar» verificado. Lo vigila la prueba del testigo.",
+  "POST /accounting/client-advances/:id/post":
+    "Contabilidad.jsx arma la URL con `${rutaPost}/${d.id}/post` en el " +
+    "componente SinAsentarGenerico; el prefijo llega por propiedad. Botón " +
+    "«Contabilizar» verificado. Lo vigila la prueba del testigo.",
+  "POST /accounting/freight-advances/:id/post":
+    "Contabilidad.jsx arma la URL con `${rutaPost}/${d.id}/post` en el " +
+    "componente SinAsentarGenerico; el prefijo llega por propiedad. Botón " +
+    "«Contabilizar» verificado. Lo vigila la prueba del testigo.",
+};
+
 const SIN_PANTALLA = [
+  // ─── GOS-448 · QUINCE QUE EL BARRIDO NO VEÍA, Y POR QUÉ ────────────────
+  //
+  // Hasta hoy esta deuda decía CERO rutas de escritura sin pantalla, y era
+  // falso. El barrido exigía que cada segmento de la cola apareciera en el
+  // frontend SUELTO, en cualquier parte, así que una ruta quedaba cubierta por
+  // coincidencia de pedazos de camino que viven en otro módulo.
+  //
+  // Medido: `POST /tariffs/:id/items` pasaba porque `/tariffs` está —la
+  // pantalla simula y liquida— y `/items` también, por `/procurement/items` y
+  // `/management/audits/:id/items`. Ninguna pantalla crea una tarifa.
+  //
+  // Con la cola exigida CERCA del prefijo aparecieron estas quince. Comprobé
+  // dos a mano, buscando directo en el frontend: NINGUNA pantalla anula un
+  // comprobante contable, y NINGUNA cierra ni cancela un permiso de trabajo.
+  //
+  // Van en la deuda y no en las exentas: son trabajo pendiente, no decisiones.
+  // Lo que cada una deja sin poder hacerse está escrito al lado.
+
+  // GOS-450 cerró `PATCH /accounting/vouchers/:id/void`, y de paso corrigió lo
+  // que yo había escrito acá: decía «un asiento equivocado queda en el libro
+  // para siempre», y ERA FALSO. La pantalla contable sí tiene «Reversar», así
+  // que un comprobante CONTABILIZADO se corrige por el camino correcto —el
+  // original queda y la reversión también—.
+  //
+  // Lo que de verdad faltaba es más chico y era real: un BORRADOR tecleado mal
+  // no se podía descartar, y un borrador que nadie puede descartar termina
+  // contabilizado por alguien «para limpiar la lista», que es peor.
+
+  // GOS-451 · Acá estaban los cuatro «post» de anticipos, con el motivo «el
+  // anticipo se registra y no se puede contabilizar desde ninguna pantalla».
+  // ERA FALSO y lo reporté como el hueco más grave de los quince. Sí se puede:
+  // el botón existe y lo arma un componente genérico que mi ventana de cercanía
+  // no alcanza a ver. Están en `CIEGO_A_LA_RUTA_ARMADA`, con testigo.
+  //
+  // La lección no es sobre anticipos: comprobé 2 de 15 a mano y reporté las 15
+  // como medidas. De 15, 4 eran falsas, así que la deuda real era 11 —y hoy,
+  // con tres cerradas desde entonces, son 8—.
+
+  // GOS-453 · Acá estaban «sustentar» y «presentar» una solicitud de autoridad,
+  // y se cerraron: el expediente tiene ahora el formulario de soporte y el botón
+  // de enviar, los dos solo sobre un BORRADOR.
+  //
+  // Y buscarles pantalla destapó el defecto que de verdad pesaba: la ORDEN DE
+  // SERVICIO creaba su solicitud y no la enviaba, así que el control de techo de
+  // gasto no le llegaba a nadie. Está cerrado en GOS-453 y medido por conducta.
+  //
+  // El soporte va ARRIBA del envío en la pantalla a propósito: una solicitud
+  // externa no se puede enviar sin al menos uno, y con el envío primero el
+  // usuario pulsaría, le saldría SOPORTE_REQUERIDO, y recién ahí vería dónde
+  // cargarlo.
+
+  // GOS-459 · Acá estaba «el estado de un catálogo de credenciales», y se
+  // cerró: la pantalla de credenciales tiene ahora su tarjeta de
+  // administración, con «volver oficial», «retirar» y «reactivar».
+  //
+  // Lo que estaba pasando: la pantalla YA dejaba agregar un tipo al menú y
+  // decía «agregado como PROPUESTO». Nada podía volverlo oficial, así que todo
+  // tipo nuevo se quedaba propuesto para siempre y el desplegable de registrar
+  // una credencial se iba llenando de «· propuesto».
+  //
+  // Y construirlo destapó una trampa que había que cerrar ANTES de poner el
+  // botón: `GET /credentials/catalogs` devolvía solo ACTIVO y PROPUESTO —lo
+  // correcto para un desplegable de registro—, así que retirar por error sacaba
+  // el tipo de la única lista que había y no quedaba forma de pedir que lo
+  // reactivaran. Un botón irreversible por un descuido de la lectura, y no por
+  // una decisión, es peor que no tener botón. Entró `?retirados=1`, que solo
+  // pide la tarjeta de administración.
+
+  // GOS-457 · Acá estaba «acusar recibo de un documento emitido», y se cerró:
+  // el listado de soportes abre ahora su DISTRIBUCIÓN —a qué áreas se repartió—
+  // y cada área sin acusar tiene su botón.
+  //
+  // Eran DOS rutas sin pantalla y solo una figuraba acá. La otra,
+  // `GET /doc-support/issuances/:id`, es la que trae las distribuciones, y este
+  // barrido no mide las de LECTURA. Sin ella no había dónde ver las áreas, así
+  // que el botón de acuse no tenía dónde vivir: por eso cerrar una exigió la
+  // otra.
+  //
+  // Lo que estaba pasando: toda distribución se quedaba en PENDIENTE para
+  // siempre, y la pregunta «¿portería recibió el pase de salida?» no tenía
+  // respuesta en el sistema aunque el sistema supiera responderla.
+
+  // GOS-458 · Acá estaba «la plantilla de documento POR EMPRESA», y se cerró.
+  //
+  // Era la peor forma de este defecto: el panel de soportes YA detectaba las
+  // plantillas cuya base legal es de otro país —GLV emite en tres países y una
+  // norma colombiana no respalda un documento brasileño— y el aviso decía,
+  // literal, «registre la plantilla de esta empresa con su propia base legal
+  // antes de usar estos soportes como respaldo ante una autoridad».
+  //
+  // No había cómo. Un aviso que le manda al usuario hacer algo que el sistema
+  // no le deja hacer es peor que no avisar: lo deja creyendo que no entendió la
+  // instrucción. El formulario va en ese mismo aviso, en la fila de la
+  // plantilla que lo provocó.
+
+  // GOS-452 · Acá estaba «anular una firma», y se cerró: la tarjeta de firma
+  // de `Firmas.jsx` tiene ahora el botón, con motivo obligatorio.
+  //
+  // El hueco destapó algo peor que el hueco. El router de firmas tiene
+  // `router.use(authenticate)` y nada más —`guard(...)` es un atrapador de
+  // excepciones, no una guarda de permisos—, así que CUALQUIER usuario con
+  // sesión podía anular CUALQUIER firma. Medido: un usuario de logística sin
+  // facultad anuló la firma del jefe y el sistema respondió 200.
+  //
+  // Ir a construir el botón es lo que lo encontró. La deuda de rutas sin
+  // pantalla no es solo trabajo pendiente: cada una es una función que nadie
+  // ha mirado desde que se escribió.
+
+  // Vincular un documento a la columna vertebral de una operación.
+  "POST /operations-spine/:id/link",
+
+  // GOS-449 cerró `POST /sst/permits/:id/close` y `/cancel`, que eran los dos
+  // más graves de los quince: un permiso de ALTURAS o de ESPACIO CONFINADO que
+  // se abre y nunca se cierra queda vigente para siempre, y el sistema diría
+  // que hay gente autorizada a subir a un andamio meses después.
+  //
+  // El botón de cerrar sale SÓLO desde ABIERTO —el servidor responde NOT_OPEN
+  // en cualquier otro estado— y el de anular pide motivo y no aparece sobre uno
+  // ya cerrado, porque anular es el estado de lo que NUNCA se ejecutó y borraría
+  // el registro de que el trabajo se hizo.
+
+  // GOS-455/456 · Acá estaba «cargar la partida de una tarifa», y se cerró: la
+  // pestaña «Catálogo de tarifas» carga la versión, le pone sus conceptos y la
+  // pone en vigencia, que son las tres rutas de la cadena.
+  //
+  // Con eso queda elegible el PRORRATEO, que era lo que más pesaba: medido, un
+  // período de diez días tocado un solo día cuesta 1,0 o 0,1 según ese campo, y
+  // toda tarifa nacía con el valor por omisión —PERIODO_COMPLETO, el caro—
+  // porque no había dónde elegirlo. El desplegable lo dice con esas palabras.
+  //
+  // Y lo que destapó buscarle pantalla: la siembra trae DOS tarifas, las dos
+  // VIGENTE, y una vigente no admite partidas. Como ninguna pantalla llamaba a
+  // `POST /tariffs`, el catálogo estaba congelado en lo sembrado: el día que un
+  // muelle subiera su tarifa, no había por dónde cargar la nueva y la
+  // simulación con la que se cotiza habría seguido usando la vieja.
+  //
+  // `POST /tariffs` no figuraba en esta lista, y no por descuido: es una ruta
+  // SIN parámetro, y para ésas este barrido solo mide que la pantalla NOMBRE el
+  // camino —está escrito arriba, en el límite de GOS-218—. La pantalla lo leía
+  // para el desplegable, así que el texto estaba y la escritura no.
+
   // GOS-200 cerró `POST /management/audits/:id/checklist`. Era el peor de los
   // once: la pantalla pintaba el visto verde de «todos los requisitos
   // respondidos» cuando no había ítems, así que una auditoría recién creada
@@ -529,7 +718,14 @@ function escriturasSinPantalla() {
 
     for (const m of t.matchAll(/^router\.(post|patch|put|delete)\(\s*"([^"]*)"/gm)) {
       total++;
-      const ruta = (base[nombre] + m[2]).replace(/\/+$/, "") || base[nombre];
+      // GOS-448 · El sufijo de express —:id seguido de un parentesis— se quita
+      // aca. No aporta nada a esta medicion y obliga a contar barras invertidas
+      // en tres capas de escape cada vez que una ruta entra en la lista de
+      // deuda; las conte mal a la primera. Para lo que esto mide son la misma
+      // ruta.
+      const ruta = (base[nombre] + m[2])
+        .replace(/\([^)]*\)/g, "")
+        .replace(/\/+$/, "") || base[nombre];
       // El frontend arma las URL con plantilla, así que se busca el trozo
       // estático de la ruta: todo lo que va antes del primer parámetro.
       if (!front.includes(ruta.split("/:")[0])) {
@@ -559,10 +755,45 @@ function escriturasSinPantalla() {
       // aparecer en el frontend. La plantilla del frontend los contiene
       // literalmente (`/lots/${id}/welfare-log`), así que esto no inventa una
       // convención nueva: lee la que ya se usa.
+      // ─── GOS-448 · LA COLA TIENE QUE APARECER CERCA DEL PREFIJO ───────────
+      //
+      // El arreglo de GOS-199 exigía que cada segmento de la cola apareciera en
+      // el frontend, pero SUELTO, en cualquier parte. Eso deja pasar esto, que
+      // medí:
+      //
+      //   `POST /tariffs/:id/items` crea las tarifas con las que se liquida un
+      //   almacenamiento. NINGUNA pantalla la llama. Pasaba el barrido porque
+      //   el prefijo `/tariffs` está —la pantalla simula y liquida— y la cola
+      //   `/items` también… por `/procurement/items` y
+      //   `/management/audits/:id/items`, otros dos módulos.
+      //
+      // DOS INTENTOS MÍOS ANTES DE ESTA REGLA, los dos medidos:
+      //
+      //   1. Exigir el camino con el parámetro de plantilla en medio
+      //      —`/cases/${id}/requirements`— marcó la aduana, que está bien
+      //      escrita: arma la URL CONCATENANDO
+      //      (`"/customs/cases/" + c.id + "/requirements"`). Falso positivo.
+      //   2. Permitir «cualquier cosa sin barras» en medio marcó 189 rutas,
+      //      entre ellas varias que sé que tienen pantalla: se me fue la barra
+      //      que separa el prefijo del identificador.
+      //
+      // La regla que quedó no depende de cómo se escriba la URL: la cola tiene
+      // que aparecer A MENOS DE 60 CARACTERES del prefijo. Eso cubre
+      // `/clients/${id}/archive` y `"/customs/cases/" + c.id + "/requirements"`
+      // por igual, y no cubre un `/items` que vive en otro archivo a miles de
+      // caracteres de distancia.
       const cola = m[2].replace(/^[^:]*/, "").split("/").slice(1)
         .filter(x => x && !x.startsWith(":"));
-      if (cola.length && !cola.every(c => front.includes(`/${c}`))) {
-        sin.push(`${m[1].toUpperCase()} ${ruta}`);
+      if (cola.length) {
+        // El prefijo, sin el `(\\d+)` que express admite dentro del parámetro.
+        const prefijo = ruta.split("/:")[0];
+        const ultimo = `/${cola[cola.length - 1]}`;
+        let cerca = false;
+        for (let k = front.indexOf(ultimo); k !== -1; k = front.indexOf(ultimo, k + 1)) {
+          const ventana = front.slice(Math.max(0, k - 60), k);
+          if (ventana.includes(prefijo)) { cerca = true; break; }
+        }
+        if (!cerca) sin.push(`${m[1].toUpperCase()} ${ruta}`);
       }
 
       // ─── GOS-218 · LO QUE ESTE BARRIDO NO PUEDE VER, MEDIDO ───────────────
@@ -640,8 +871,10 @@ test("la deuda de endpoints sin pantalla no crece ni se intercambia", () => {
   const { sin, total } = escriturasSinPantalla();
 
   const aProposito = Object.keys(SIN_PANTALLA_A_PROPOSITO);
+  const ciegos = Object.keys(CIEGO_A_LA_RUTA_ARMADA);
   const nuevos = sin.filter(e => !SIN_PANTALLA.includes(e)
-                              && !aProposito.includes(e));
+                              && !aProposito.includes(e)
+                              && !ciegos.includes(e));
   const cerrados = SIN_PANTALLA.filter(e => !sin.includes(e));
 
   const porModulo = new Map();
@@ -669,6 +902,46 @@ test("la deuda de endpoints sin pantalla no crece ni se intercambia", () => {
     `Ya cubiertos:\n  ${cerrados.join("\n  ")}`);
 });
 
+// ─── GOS-451 · EL TESTIGO DE LA TERCERA LISTA ───────────────────────────────
+//
+// `CIEGO_A_LA_RUTA_ARMADA` afirma que esas cuatro rutas SÍ tienen botón, y que
+// el barrido no puede verlo. Una afirmación así, sin comprobación, es una
+// licencia para esconder deuda: basta escribir una ruta ahí para que deje de
+// contarse. Esta prueba la convierte en algo medible.
+//
+// Comprueba las TRES piezas de la cadena por separado, porque romper cualquiera
+// deja las cuatro rutas sin botón:
+//   1. el componente genérico existe,
+//   2. sigue armando la cola `/post` desde la propiedad, y
+//   3. cada una de las cuatro rutas sigue llegándole como `rutaPost`.
+//
+// Si alguien borra el componente, le cambia la forma de armar la URL o le quita
+// una de las cuatro propiedades, esto se pone rojo y hay que devolver la ruta a
+// la deuda. Que es exactamente lo que no pasó con mi número de GOS-448.
+test("el componente que arma las rutas ciegas sigue ahí y sigue armándolas", () => {
+  const archivo = path.join(FRONT, "components", "Contabilidad.jsx");
+  const src = fs.readFileSync(archivo, "utf8");
+
+  assert.ok(src.includes("function SinAsentarGenerico"),
+    "SinAsentarGenerico desapareció de Contabilidad.jsx. Las cuatro rutas de " +
+    "CIEGO_A_LA_RUTA_ARMADA dependen de él para tener botón: sin el " +
+    "componente, son deuda real y hay que devolverlas a SIN_PANTALLA.");
+
+  assert.ok(/apiFetch\(\s*`\$\{rutaPost\}\/\$\{[\w.]+\}\/post`/.test(src),
+    "SinAsentarGenerico ya no arma `${rutaPost}/${…}/post`. Si cambió la " +
+    "forma de llamar, la exención dejó de describir el código: vuelva a medir " +
+    "qué rutas llama la pantalla antes de dejarlas fuera de la deuda.");
+
+  for (const ep of Object.keys(CIEGO_A_LA_RUTA_ARMADA)) {
+    // "POST /accounting/client-advances/:id/post" → "/accounting/client-advances"
+    const prefijo = ep.split(" ")[1].replace(/\/:id\/post$/, "");
+    assert.ok(src.includes(`rutaPost="${prefijo}"`),
+      `ninguna pantalla le pasa rutaPost="${prefijo}" a SinAsentarGenerico. ` +
+      `La exención de ${ep} afirmaba que ese botón existe, y ya no existe: ` +
+      `devuélvala a SIN_PANTALLA.`);
+  }
+});
+
 test("este archivo no perdió ninguna prueba por el camino", () => {
   // Borrar una prueba de más es silencioso: nada se pone rojo. Me pasó en este
   // mismo archivo al retirar la prueba que celebraba el hueco del motor de
@@ -684,22 +957,44 @@ test("este archivo no perdió ninguna prueba por el camino", () => {
   // EXACTAMENTE una de las dos listas. Esta afirmación hizo su trabajo —se
   // puso roja al agregar la prueba— y eso es lo que impide que un borrado
   // de más pase en silencio, que es como perdí el trinquete en GOS-57.
-  assert.equal(pruebas, 5,
-    `este archivo tiene que tener 5 pruebas y tiene ${pruebas}. Si agregó una, ` +
+  // GOS-451 · Seis: entró el testigo de `CIEGO_A_LA_RUTA_ARMADA`, la tercera
+  // lista. Sin él, esa lista sería una licencia para sacar rutas de la deuda
+  // escribiendo un motivo bonito.
+  assert.equal(pruebas, 6,
+    `este archivo tiene que tener 6 pruebas y tiene ${pruebas}. Si agregó una, ` +
     `suba el número; si falta una, alguien la borró sin querer.`);
 });
 
-test("cada endpoint sin pantalla está en EXACTAMENTE una de las dos listas", () => {
-  // Sin esto, las dos listas se pueden solapar —un endpoint «a propósito» que
+test("cada endpoint sin pantalla está en EXACTAMENTE una de las tres listas", () => {
+  // Sin esto, las listas se pueden solapar —un endpoint «a propósito» que
   // además figura como deuda infla la cifra— o dejar un hueco: uno que salga de
-  // la deuda sin entrar a la otra lista desaparece de las dos y nadie lo mide.
+  // la deuda sin entrar a otra lista desaparece de todas y nadie lo mide.
+  //
+  // GOS-451 · Son TRES y cada una dice algo distinto:
+  //   SIN_PANTALLA            · falta la pantalla. Es trabajo pendiente.
+  //   SIN_PANTALLA_A_PROPOSITO· no debe tener pantalla. Es una decisión.
+  //   CIEGO_A_LA_RUTA_ARMADA  · TIENE pantalla y el barrido no la ve. Es un
+  //                             límite del detector, y lleva testigo.
   const { sin } = escriturasSinPantalla();
   const aProposito = Object.keys(SIN_PANTALLA_A_PROPOSITO);
+  const ciegos = Object.keys(CIEGO_A_LA_RUTA_ARMADA);
 
-  const enLasDos = SIN_PANTALLA.filter(e => aProposito.includes(e));
-  assert.deepEqual(enLasDos, [],
-    `${enLasDos.length} endpoint(s) están en las DOS listas. Un endpoint es ` +
-    `deuda o es una decisión, no las dos cosas:\n  ${enLasDos.join("\n  ")}`);
+  const enVariasListas = [
+    ...SIN_PANTALLA.filter(e => aProposito.includes(e)),
+    ...SIN_PANTALLA.filter(e => ciegos.includes(e)),
+    ...ciegos.filter(e => aProposito.includes(e)),
+  ];
+  assert.deepEqual(enVariasListas, [],
+    `${enVariasListas.length} endpoint(s) están en más de una lista. Un ` +
+    `endpoint es deuda, o es una decisión, o es un límite del detector: una ` +
+    `sola de las tres cosas.\n  ${enVariasListas.join("\n  ")}`);
+
+  // Y cada motivo de la tercera lista dice algo, igual que los de la segunda.
+  for (const [ep, motivo] of Object.entries(CIEGO_A_LA_RUTA_ARMADA)) {
+    assert.ok(typeof motivo === "string" && motivo.length > 40,
+      `el motivo de «${ep}» es demasiado corto para explicar por qué el ` +
+      `barrido no ve su pantalla: «${motivo}»`);
+  }
 
   // Y los «a propósito» tienen que seguir SIN pantalla: si alguno ya tiene una,
   // la decisión de no hacérsela quedó obsoleta y hay que sacarlo de la lista.

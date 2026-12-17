@@ -492,7 +492,7 @@ function LoginScreen() {
 
   return (
     <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#0d1b2a" }}>
-      <div style={{ width: 420, background: "#fff", borderRadius: 16, padding: "2.5rem", boxShadow: "0 4px 32px rgba(0,0,0,0.18)" }}>
+      <div style={{ width: 420, background: "var(--surface)", borderRadius: 16, padding: "2.5rem", boxShadow: "0 4px 32px rgba(0,0,0,0.18)" }}>
         <div style={{ textAlign: "center", marginBottom: "2rem" }}>
           <div style={{ width: 64, height: 64, borderRadius: 16, background: "#1B2A4A", display: "inline-flex", alignItems: "center", justifyContent: "center", marginBottom: 12 }}>
             <span style={{ color: "#fff", fontSize: 28, fontWeight: 700 }}>G</span>
@@ -570,7 +570,7 @@ function ResetPasswordScreen() {
   };
 
   return <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#0d1b2a", padding: "1rem", boxSizing: "border-box" }}>
-    <div style={{ width: "100%", maxWidth: 420, background: "#fff", borderRadius: 16, padding: "2.5rem", boxShadow: "0 4px 32px rgba(0,0,0,0.18)" }}>
+    <div style={{ width: "100%", maxWidth: 420, background: "var(--surface)", borderRadius: 16, padding: "2.5rem", boxShadow: "0 4px 32px rgba(0,0,0,0.18)" }}>
       <h1 style={{ fontSize: 20, color: "var(--accent)", margin: "0 0 8px" }}>Crear nueva contraseña</h1>
       <p style={{ fontSize: 13, color: "#6b7280", margin: "0 0 20px" }}>Use una contraseña de al menos 12 caracteres.</p>
       {completed ? <>
@@ -645,6 +645,58 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
       { id: "admin-backups", icon: "ti-database-export", label: "Respaldos" },
       { id: "admin-images", icon: "ti-photo",    label: "Imágenes Drive" },
     ] : []),
+
+    // ─── GOS-456 · DIECISÉIS PANELES QUE HOY NO ALCANZA NADIE ──────────────
+    //
+    // MEDIDO CONTRA LA BASE, no deducido: hay 8 usuarios activos y CERO con
+    // algún módulo asignado. Y el menú se arma así:
+    //
+    //     assigned?.length ? assigned.map(...) : staticNavItems
+    //
+    // O sea que, sin asignación, todo el mundo cae en esta lista fija. Son 28
+    // entradas para 48 vistas con panel, así que hay VEINTE paneles sin camino
+    // —cuatro de ellos sí tienen otro: firmas se agrega aparte, y los tres
+    // «new-*» se abren desde sus propias pantallas—.
+    //
+    // Los dieciséis que quedaban sin NINGÚN camino: contabilidad, nómina, SST,
+    // tarifario portuario, autorizaciones, ganadería, torre de control,
+    // soportes documentales, facturación electrónica, soportes de compra,
+    // comprobantes de caja, retenciones, gestión, exportación de carnes y la
+    // columna vertebral de operaciones. Módulos con esquema, servicio, rutas y
+    // pantalla, y nadie podía llegar a ellos.
+    //
+    // Es la misma forma del hallazgo de nómina —ningún usuario tenía cargo del
+    // catálogo asignado— y la misma raíz: el paso de asignación nunca se hizo.
+    //
+    // POR QUÉ SOLO PARA EL ADMINISTRADOR, y no para todos los roles: repartir
+    // estos dieciséis entre los demás roles sería inventar reglas de negocio
+    // —quién ve nómina, quién ve contabilidad—, y eso lo decide el dueño. Que
+    // el administrador alcance todo ya es cierto de las 28 de arriba, así que
+    // esto no agrega una regla nueva: completa la que ya había.
+    //
+    // EL ARREGLO DE VERDAD ES ASIGNAR LOS MÓDULOS, que es media hora en la
+    // pantalla de cargos y accesos y es decisión suya. Mientras tanto, esto
+    // evita que el sistema se vea más chico de lo que es. El permiso lo sigue
+    // decidiendo el servidor: un panel al que alguien no deba entrar responde
+    // 403 y la pantalla lo dice, que es como ya se comporta el resto.
+    ...(isAdmin ? [
+      { id: "accounting",       icon: "ti-book",            label: "Contabilidad" },
+      { id: "cash-documents",   icon: "ti-cash",            label: "Comprobantes de caja" },
+      { id: "withholdings",     icon: "ti-receipt-tax",     label: "Retenciones" },
+      { id: "einvoicing",       icon: "ti-file-invoice",    label: "Facturación electrónica" },
+      { id: "payroll",          icon: "ti-users",           label: "Nómina" },
+      { id: "sst",              icon: "ti-first-aid-kit",   label: "Seguridad y Salud" },
+      { id: "tariffs",          icon: "ti-anchor",          label: "Tarifario portuario" },
+      { id: "authority",        icon: "ti-gavel",           label: "Autorizaciones" },
+      { id: "control-tower",    icon: "ti-radar",           label: "Torre de control" },
+      { id: "operations-spine", icon: "ti-sitemap",         label: "Expedientes de operación" },
+      { id: "livestock",        icon: "ti-cow",             label: "Ganadería" },
+      { id: "agro",             icon: "ti-plant",           label: "Agro" },
+      { id: "meat-export",      icon: "ti-meat",            label: "Exportación de carnes" },
+      { id: "purchase-support", icon: "ti-file-text",       label: "Soportes de compra" },
+      { id: "doc-support",      icon: "ti-files",           label: "Soportes documentales" },
+      { id: "management",       icon: "ti-checkup-list",    label: "Sistema de gestión" },
+    ] : []),
   ];
 
   // GOS-38 · La bandeja de firmas va en los DOS casos, y no es un descuido.
@@ -687,6 +739,15 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
               dos temas --decision de marca, no del tema-- asi que su logotipo
               lleva el mismo azul fijo: 14,22:1 en los dos. Una marca que cambia
               de color con el tema del sistema deja de ser una marca. */}
+          {/* GOS-442 · ESTE FONDO SE QUEDA BLANCO A PROPÓSITO, y no es un
+              descuido: es el respaldo de la marca. La «G» va en `--brand`
+              (#1B2A4A), que NO voltea —decisión de GOS-417: el azul de GLV es
+              el azul de GLV en los dos temas—, así que si este fondo volteara,
+              quedaría azul marino sobre superficie oscura.
+
+              Lo convertí a `var(--surface)` en el barrido de fondos y la prueba
+              de legibilidad lo marcó en las 29 vistas: 1,2:1. El fondo y la
+              marca van emparejados; se cambian juntos o no se cambian. */}
           <div style={{ width: 36, height: 36, borderRadius: 8, background: "#fff", display: "flex", alignItems: "center", justifyContent: "center" }}>
             <span style={{ color: "var(--brand)", fontSize: 18, fontWeight: 700 }}>G</span>
           </div>
@@ -930,8 +991,8 @@ function Dashboard({ user, setView, setModal }) {
                       <QuickAction icon="ti-file-certificate" label="Nuevo SPA"        sub="Contrato — solo directivos" color="#059669" onClick={() => setView("new-spa")} />
                     )}
                   </div>
-                  <div style={{ marginTop: 14, padding: "10px 12px", background: "#fffbeb", borderRadius: 8, border: "1px solid #fde68a" }}>
-                    <p style={{ fontSize: 11, color: "#92400e", margin: 0, fontWeight: 500 }}>
+                  <div style={{ marginTop: 14, padding: "10px 12px", background: "var(--warn-bg)", borderRadius: 8, border: "1px solid var(--warn-bd)" }}>
+                    <p style={{ fontSize: 11, color: "var(--warn-fg)", margin: 0, fontWeight: 500 }}>
                       <i className="ti ti-alert-triangle" style={{ fontSize: 13, marginRight: 5, verticalAlign: -2 }} />
                       Destino CHINA → activa GLV Services SAS (Colombia) + GACC No. YA11000PDY110K805
                     </p>
@@ -1024,7 +1085,7 @@ function DocList({ type, user, setModal, setView, showNotif }) {
       {/* Delete confirmation modal */}
       {deleteTarget && (
         <div ref={alMontar} data-panel-en-linea style={PANEL_EN_LINEA}>
-          <div style={{ background: "#fff", borderRadius: 12, padding: "1.75rem", maxWidth: 420, width: "100%", margin: "1rem" }}>
+          <div style={{ background: "var(--surface)", borderRadius: 12, padding: "1.75rem", maxWidth: 420, width: "100%", margin: "1rem" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
               <div style={{ width: 36, height: 36, borderRadius: 8, background: "#fee2e2", display: "flex", alignItems: "center", justifyContent: "center" }}>
                 <i className="ti ti-trash" style={{ fontSize: 18, color: "#dc2626" }} />
@@ -1038,7 +1099,7 @@ function DocList({ type, user, setModal, setView, showNotif }) {
               El documento será marcado como eliminado. Esta acción queda registrada en el log de auditoría.
             </p>
             <div style={{ display: "flex", gap: 10 }}>
-              <button onClick={() => setDeleteTarget(null)} style={{ flex: 1, padding: "9px", border: "0.5px solid #d1d5db", borderRadius: 8, background: "#fff", cursor: "pointer", fontSize: 14 }}>Cancelar</button>
+              <button onClick={() => setDeleteTarget(null)} style={{ flex: 1, padding: "9px", border: "0.5px solid #d1d5db", borderRadius: 8, background: "var(--surface)", cursor: "pointer", fontSize: 14 }}>Cancelar</button>
               <button onClick={handleDelete} disabled={deleting}
                 style={{ flex: 1, padding: "9px", background: deleting ? "#6b7280" : "#dc2626", color: "#fff", border: "none", borderRadius: 8, cursor: deleting ? "not-allowed" : "pointer", fontSize: 14, fontWeight: 600 }}>
                 {deleting ? "Eliminando..." : "Eliminar"}
@@ -1328,10 +1389,10 @@ function NewDocForm({ type, user, setView, showNotif }) {
       )}
 
       {chinaAlert && (
-        <div style={{ background: "#fef3c7", border: "1px solid #f59e0b", borderRadius: 10, padding: "12px 16px", marginBottom: 20, display: "flex", gap: 10 }}>
+        <div style={{ background: "var(--warn-bg)", border: "1px solid var(--warn-bd)", borderRadius: 10, padding: "12px 16px", marginBottom: 20, display: "flex", gap: 10 }}>
           <i className="ti ti-alert-triangle" style={{ fontSize: 20, color: "#d97706", marginTop: 1 }} />
           <div>
-            <p style={{ fontSize: 14, fontWeight: 600, color: "#92400e", margin: "0 0 4px" }}>Filtro CHINA activado</p>
+            <p style={{ fontSize: 14, fontWeight: 600, color: "var(--warn-fg)", margin: "0 0 4px" }}>Filtro CHINA activado</p>
             <p style={{ fontSize: 13, color: "#78350f", margin: 0 }}>Entidad exportadora bloqueada a <strong>GLV Services SAS (Colombia)</strong>. GACC No. YA11000PDY110K805 insertado automáticamente.</p>
           </div>
         </div>
@@ -1998,15 +2059,35 @@ function ClientsView({ user, showNotif, setView }) {
     if (!agents.length) api.adminGetUsers().then(setAgents).catch(() => {});
     setShowAgentPicker(true);
   };
+  // ─── GOS-444 · ESTE BOTÓN ANUNCIABA UN ÉXITO Y NO ASIGNABA NADA ───────────
+  //
+  // Iba por `updateClient` —`PUT /clients/:id`—, que NO lee `assigned_agent`:
+  // no está entre los campos que desestructura. La petición devolvía 200, el
+  // aviso decía «Agente asignado a N cliente(s)», y el agente seguía en nulo.
+  // Comprobado por la ruta: 200, y la columna sin tocar.
+  //
+  // La única ruta de clientes que escribe el agente es `/:id/kyc-status`, así
+  // que va por ahí. Exige `clients.APROBAR` o nivel 65, que es la decisión que
+  // el sistema ya tenía tomada; si quien lo intenta no la tiene, ahora se
+  // entera en vez de creer que asignó.
+  //
+  // Y SE CUENTAN LOS QUE DE VERDAD QUEDARON. Antes el mensaje usaba el total
+  // seleccionado pasara lo que pasara, así que con las N peticiones fallando
+  // igual anunciaba las N asignadas.
   const bulkAssign = async (agentId) => {
     setShowAgentPicker(false);
     setBulkWorking(true);
     const ids = [...selectedIds];
+    let logrados = 0;
     for (const id of ids) {
-      try { await api.updateClient(id, { assigned_agent: agentId }); }
+      try { await api.updateKycStatus(id, { assigned_agent: agentId }); logrados++; }
       catch (e) { showNotif(`Error en ${id}: ${e.message}`, "error"); }
     }
-    showNotif(`Agente asignado a ${ids.length} cliente(s)`);
+    showNotif(
+      logrados === ids.length
+        ? `Agente asignado a ${logrados} cliente(s)`
+        : `Agente asignado a ${logrados} de ${ids.length}: los demás fallaron`,
+      logrados === ids.length ? "success" : "warn");
     setBulkWorking(false);
     load();
   };
@@ -2051,8 +2132,8 @@ function ClientsView({ user, showNotif, setView }) {
 
       {/* Bulk action bar */}
       {selCount > 0 && (
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12, padding: "10px 16px", background: "#eff6ff", border: "0.5px solid #bfdbfe", borderRadius: 10, flexWrap: "wrap" }}>
-          <span style={{ fontSize: 13, fontWeight: 600, color: "#1e40af" }}>{selCount} seleccionado{selCount > 1 ? "s" : ""}</span>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12, padding: "10px 16px", background: "var(--info-bg)", border: "0.5px solid var(--info-bd)", borderRadius: 10, flexWrap: "wrap" }}>
+          <span style={{ fontSize: 13, fontWeight: 600, color: "var(--info-fg)" }}>{selCount} seleccionado{selCount > 1 ? "s" : ""}</span>
           {bulkBtn("Archivar", bulkArchive)}
           {bulkBtn("Reactivar", bulkReactivate)}
           {bulkBtn("Asignar agente", openAgentPicker)}
@@ -2823,12 +2904,12 @@ function ImageAdmin({ showNotif }) {
           es el defecto que este proyecto ya pagó diez veces con las pantallas
           sin endpoint. */}
       {aviso && (
-        <div style={{ background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 10,
-                      padding: "12px 16px", marginBottom: "1rem", fontSize: 13, color: "#92400e" }}>
+        <div style={{ background: "var(--warn-bg)", border: "1px solid var(--warn-bd)", borderRadius: 10,
+                      padding: "12px 16px", marginBottom: "1rem", fontSize: 13, color: "var(--warn-fg)" }}>
           {aviso}
         </div>
       )}
-      <div style={{ background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: 10, padding: "12px 16px", marginBottom: "1.5rem", fontSize: 13, color: "#1e40af" }}>
+      <div style={{ background: "var(--info-bg)", border: "1px solid var(--info-bd)", borderRadius: 10, padding: "12px 16px", marginBottom: "1.5rem", fontSize: 13, color: "var(--info-fg)" }}>
         <p style={{ margin: "0 0 6px", fontWeight: 600 }}>Instrucciones para subir imágenes:</p>
         <ol style={{ margin: 0, paddingLeft: 20 }}>
           <li>Suba la imagen a Google Drive y configúrela como "Cualquier persona con el enlace puede ver".</li>
@@ -2846,8 +2927,8 @@ function ImageAdmin({ showNotif }) {
           No se borra la pantalla: puede ser un camino a medio cablear, y eso lo
           decide el dueño (P48). Lo que sí se hace es que nadie configure catorce
           imágenes creyendo algo que no pasa. */}
-      <div style={{ background: "#fffbeb", border: "1px solid #fcd34d", borderRadius: 10,
-                    padding: "12px 16px", marginBottom: "1.5rem", fontSize: 13, color: "#92400e" }}>
+      <div style={{ background: "var(--warn-bg)", border: "1px solid var(--warn-bd)", borderRadius: 10,
+                    padding: "12px 16px", marginBottom: "1.5rem", fontSize: 13, color: "var(--warn-fg)" }}>
         <p style={{ margin: "0 0 6px", fontWeight: 600 }}>
           Estas imágenes NO salen hoy en los documentos.
         </p>
@@ -3020,8 +3101,8 @@ function DocPreviewModal({ doc, onClose }) {
         )}
 
         {doc.gaccNote && (
-          <div style={{ background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 8, padding: "10px 14px", marginBottom: 16 }}>
-            <p style={{ fontSize: 13, color: "#92400e", margin: 0 }}><strong>Código GACC China:</strong> {doc.gaccNote}</p>
+          <div style={{ background: "var(--warn-bg)", border: "1px solid var(--warn-bd)", borderRadius: 8, padding: "10px 14px", marginBottom: 16 }}>
+            <p style={{ fontSize: 13, color: "var(--warn-fg)", margin: 0 }}><strong>Código GACC China:</strong> {doc.gaccNote}</p>
           </div>
         )}
 
@@ -3132,11 +3213,39 @@ function InfoBlock({ label, value, highlight }) {
   );
 }
 
+// ─── GOS-441 · El aviso tenía DOS estados y el sistema necesita TRES ────────
+//
+// Antes preguntaba `type === "error"` y todo lo demás salía en VERDE con un
+// visto bueno. O sea: cualquier llamada que mandara «warning» —o cualquier otro
+// tono— se pintaba como un éxito. Lo encontré arreglando el veredicto de
+// tolerancia de báscula, que tiene tres estados: dentro, fuera, y NO SE EVALUÓ.
+// Mi primer arreglo mandaba «warning» y habría sido cosmético: el aviso lo
+// habría pintado verde igual.
+//
+// Y llevaba los colores en hexadecimal fijo, así que no volteaba en modo
+// oscuro: un aviso en un fondo oscuro salía con el fondo claro de siempre. Los
+// tres tonos ahora salen de los tokens del tema, que sí voltean.
+const TONOS_DE_AVISO = {
+  error: { bg: "var(--danger-bg)", bd: "var(--danger-bd)", fg: "var(--danger-fg)",
+           icono: "ti-alert-circle" },
+  warn:  { bg: "var(--warn-bg)",   bd: "var(--warn-bd)",   fg: "var(--warn-fg)",
+           icono: "ti-alert-triangle" },
+  ok:    { bg: "var(--ok-bg)",     bd: "var(--ok-bd)",     fg: "var(--ok-fg)",
+           icono: "ti-circle-check" },
+};
+
 function Notification({ msg, type }) {
+  // Un tono desconocido cae en `warn`, NO en `ok`. Antes caía en verde, y eso
+  // es lo que convertía un tono mal escrito en un éxito silencioso.
+  // Medido: la aplicación llama con «error» 98 veces y con «success» 16, y con
+  // ningún otro tono. Los dos nombres se aceptan por eso, y cualquier otro cae
+  // en `warn`, nunca en verde.
+  const t = TONOS_DE_AVISO[type]
+    || (type === "success" ? TONOS_DE_AVISO.ok : TONOS_DE_AVISO.warn);
   return (
-    <div style={{ position: "fixed", top: 20, right: 20, background: type === "error" ? "#fef2f2" : "#f0fdf4", border: `1px solid ${type === "error" ? "#fca5a5" : "#86efac"}`, borderRadius: 10, padding: "12px 18px", zIndex: 9999, display: "flex", alignItems: "center", gap: 10, maxWidth: 420, boxShadow: "0 4px 16px rgba(0,0,0,0.12)" }}>
-      <i className={`ti ${type === "error" ? "ti-alert-circle" : "ti-circle-check"}`} style={{ fontSize: 20, color: type === "error" ? "#dc2626" : "#16a34a" }} />
-      <p style={{ fontSize: 13, color: type === "error" ? "#991b1b" : "#14532d", margin: 0 }}>{msg}</p>
+    <div data-aviso={type} style={{ position: "fixed", top: 20, right: 20, background: t.bg, border: `1px solid ${t.bd}`, borderRadius: 10, padding: "12px 18px", zIndex: 9999, display: "flex", alignItems: "center", gap: 10, maxWidth: 420, boxShadow: "0 4px 16px rgba(0,0,0,0.12)" }}>
+      <i className={`ti ${t.icono}`} style={{ fontSize: 20, color: t.fg }} />
+      <p style={{ fontSize: 13, color: t.fg, margin: 0 }}>{msg}</p>
     </div>
   );
 }

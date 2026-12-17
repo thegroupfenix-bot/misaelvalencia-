@@ -232,9 +232,18 @@ export function AdminUsers({ showNotif }) {
   };
   useEffect(load, []);
 
+  // GOS-443 · Esto iba por `adminUpdateUser`, que es la ruta de EDITAR la
+  // ficha. Cambiar el estado de una cuenta le corta o le devuelve el acceso al
+  // sistema entero, así que es la facultad ANULAR y no EDITAR —la separación
+  // que el dueño pidió al crear la persona de seguridad de accesos—. Ahora va
+  // por su ruta propia, la misma que ya usaba la otra pantalla de usuarios.
+  //
+  // Si quien lo intenta no tiene ANULAR, el servidor responde 403 nombrando el
+  // permiso que le falta, y el aviso lo muestra tal cual: es más útil que un
+  // «no se pudo» sin motivo.
   const toggleActive = async (user) => {
     try {
-      await api.adminUpdateUser(user.id, { active: !user.active });
+      await api.activarUsuario(user.id, !user.active);
       showNotif(`Usuario ${user.active ? "desactivado" : "activado"}`);
       load();
     } catch (e) { showNotif(e.message, "error"); }
@@ -316,7 +325,7 @@ export function AdminUsers({ showNotif }) {
                     <span style={{ fontSize: 11, padding: "2px 9px", borderRadius: 20, background: u.active ? "#dcfce7" : "#fee2e2", color: u.active ? "#166534" : "#991b1b" }}>
                       {u.active ? "Activo" : "Inactivo"}
                     </span>
-                    {u.first_login ? <span style={{ fontSize: 10, padding: "1px 7px", borderRadius: 20, background: "#fef3c7", color: "#92400e", marginLeft: 4 }}>1er login</span> : null}
+                    {u.first_login ? <span style={{ fontSize: 10, padding: "1px 7px", borderRadius: 20, background: "var(--warn-bg)", color: "var(--warn-fg)", marginLeft: 4 }}>1er login</span> : null}
                   </td>
                   <td style={{ padding: "10px 14px" }}>
                     <span style={{ fontSize: 11, color: u.profile_completed ? "#059669" : "#d97706" }}>
