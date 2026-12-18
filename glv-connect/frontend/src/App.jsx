@@ -61,6 +61,7 @@ import { plata } from "./lib/plata.js";
 import { totalesPorMoneda } from "./lib/totalesPorMoneda.js";
 // GOS-477 · El distintivo de estado que sí se lee en los dos modos.
 import { distintivo } from "./lib/distintivo.js";
+import RedDeSeguridad from "./components/ui/RedDeSeguridad.jsx";
 
 // Las vistas que tienen pantalla.
 //
@@ -340,6 +341,14 @@ function Portal() {
     <div className="gos-shell" style={{ display: "flex", minHeight: "100vh", background: "var(--color-background-tertiary)", fontFamily: "var(--font-sans)" }}>
       <Sidebar user={user} view={view} setView={safeSetView} onLogout={logout} lang={lang} setLang={setLang} onOpenProfile={() => setShowProfileSettings(true)} />
       <main style={{ flex: 1, padding: "2rem", overflowY: "auto" }}>
+        {/* GOS-499 · La red por VISTA. Va DENTRO de <main> y no
+            alrededor de toda la aplicación, para que un error se lleve
+            solo el panel: el menú sigue ahí y el usuario puede irse a
+            otra pantalla en vez de quedarse sin nada.
+            `clave={view}` la rearma al cambiar de vista; sin eso, una
+            vista que falló dejaría su mensaje de error puesto encima
+            de la siguiente, que está sana. */}
+        <RedDeSeguridad clave={view} donde={view}>
         {showProfileSettings && (
           <ProfileModal
             user={user}
@@ -460,6 +469,7 @@ function Portal() {
         {!VISTAS_CON_PANEL.has(view) && !view?.includes?.(":") && (
           <ModuloSinPanel code={view} />
         )}
+        </RedDeSeguridad>
       </main>
       {modal && <DocPreviewModal doc={modal} onClose={() => setModal(null)} />}
     </div>
