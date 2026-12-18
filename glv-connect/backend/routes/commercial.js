@@ -840,7 +840,28 @@ router.post("/quotes", crear40, (req, res) => {
 
     const quote_number = nextQuoteNumber();
     const dias = numQ.vals.validity_days ?? 15;
-    const valid_until = new Date(Date.now() + dias * 86400000).toISOString().slice(0, 10);
+    // ─── GOS-472 · LA VIGENCIA SE CUENTA DESDE EL DÍA DE LA OPERACIÓN ───────
+    //
+    // Decía `new Date(Date.now() + dias * 86400000).toISOString()`, que cuenta
+    // desde el día de UTC. Entre las 19:00 y la medianoche de Bogotá, UTC ya es
+    // mañana: una cotización a 30 días quedaba venciendo a 31 por el calendario
+    // de la operación.
+    //
+    // No es un detalle de presentación: `valid_until` es hasta cuándo el precio
+    // está fijado. Un día de más es un día más de precio fijado que nadie
+    // aprobó, y cinco horas de cada día las cotizaciones salían con ese día.
+    //
+    // POR QUÉ EL BARRIDO QUE YA EXISTE NO LO VIO: `fechas-del-negocio` busca
+    // `new Date().toISOString()` —con paréntesis VACÍOS— y acá la forma es
+    // `new Date(Date.now() + …)`. Misma falta, otra escritura. El barrido se
+    // amplía en ese mismo archivo.
+    //
+    // Se ancla a MEDIODÍA del día local y no a medianoche: sumar días sobre una
+    // medianoche cae en el borde de un cambio de horario y devuelve el día
+    // anterior. El repositorio ya usa ese mediodía en sus pruebas.
+    const valid_until = new Date(
+      Date.parse(`${fecha.hoy()}T12:00:00Z`) + dias * 86400000
+    ).toISOString().slice(0, 10);
 
     const result = db.prepare(`
       INSERT INTO commercial_quotes

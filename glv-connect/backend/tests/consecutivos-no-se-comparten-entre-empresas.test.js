@@ -38,6 +38,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || "prueba-consecutivo-dsc";
 process.env.PII_ENCRYPTION_KEY = process.env.PII_ENCRYPTION_KEY
   || crypto.randomBytes(32).toString("hex");
 
+const fecha = require("../utils/fechaLocal");
 const H = require("./helpers/func-harness");
 const db = H.db;
 
@@ -61,7 +62,23 @@ after(() => server && server.close());
 // La fecha es la de HOY y no una fija: el servicio rechaza una fecha futura, y
 // una fecha quemada en el código convierte la prueba en una bomba de tiempo que
 // se pone roja sola el día que el calendario la pase.
-const hoy = () => new Date().toISOString().slice(0, 10);
+//
+// ─── GOS-472 · PERO TIENE QUE SER EL HOY DE LA OPERACIÓN, NO EL DE UTC ──────
+//
+// Decía `new Date().toISOString().slice(0, 10)`, que es la fecha en UTC. El
+// servicio valida contra `fechaLocal.hoy()`, que es la de Bogotá —UTC menos
+// cinco—. Entre las 19:00 y la medianoche de Bogotá, UTC ya es el día
+// siguiente: la prueba mandaba la fecha de MAÑANA y el servidor la rechazaba,
+// con razón, con FECHA_FUTURA.
+//
+// O sea que esta prueba estaba ROJA CINCO HORAS CADA DÍA desde que se escribió,
+// y las demás corridas cayeron en las otras diecinueve. La encontró un ciclo que
+// disparó a la 01:00 UTC —las 20:00 de Bogotá—.
+//
+// Es el mismo defecto que `vigencia-reloj-de-operacion` vigila en el SQL, con
+// otra cara: ahí es `date('now')`, acá es `toISOString()`. La regla es una sola:
+// la fecha de la operación sale de `utils/fechaLocal`, nunca del reloj de UTC.
+const hoy = () => fecha.hoy();
 
 // Los nombres de los campos salen del ENRUTADOR, no de la memoria: la primera
 // versión de este cuerpo usaba `provider_name` y `amount_minor`, que no

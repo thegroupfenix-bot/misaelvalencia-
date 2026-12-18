@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 // GOS-60 · Las empresas del grupo por fin se pueden crear desde la aplicación.
 import { EmpresasDelGrupo } from "./EmpresasDelGrupo.jsx";
 import { AsignacionDeCargos } from "./AsignacionDeCargos.jsx";
+import { AuditoriaDeAccesos } from "./AuditoriaDeAccesos.jsx";
 import { api } from "../api.js";
 
 // Cargos y Accesos — define cargos y asigna módulos por cargo, rol o usuario.
@@ -140,7 +141,10 @@ export function AccessControlPanel({ user, showNotif }) {
           // GOS-227 · P4 · El dueño contestó que hay que asignar a cada persona
           // su cargo del catálogo. Sin eso, el costo de personal sale en cero
           // porque se calcula POR CARGO.
-          ["asignacion", "Asignar cargos"]].map(([k, label]) => (
+          ["asignacion", "Asignar cargos"],
+          // GOS-471 · La auditoría que el sistema grababa y nadie podía leer.
+          // Las dos rutas existían desde GOS-51 y ninguna pantalla las llamaba.
+          ["auditoria", "Auditoría de accesos"]].map(([k, label]) => (
           <button key={k} onClick={() => { setTab(k); setEditing(null); }}
             style={{
               padding: "6px 14px", border: "none", cursor: "pointer", fontSize: 13,
@@ -156,6 +160,9 @@ export function AccessControlPanel({ user, showNotif }) {
 
       {/* ── Asignar cargos ─────────────────────────────────────────────────── */}
       {tab === "asignacion" && <AsignacionDeCargos showNotif={showNotif} />}
+
+      {/* ── Auditoría de accesos ───────────────────────────────────────────── */}
+      {tab === "auditoria" && <AuditoriaDeAccesos />}
 
       {/* ── Cargos ─────────────────────────────────────────────────────────── */}
       {tab === "positions" && (

@@ -28,6 +28,7 @@ process.env.PII_ENCRYPTION_KEY = process.env.PII_ENCRYPTION_KEY
   || crypto.randomBytes(32).toString("hex");
 
 const H = require("./helpers/func-harness");
+const fecha = require("../utils/fechaLocal");
 const db = H.db;
 
 let server, base, U;
@@ -215,7 +216,10 @@ test("los días de validez de una cotización no entran ambiguos", async () => {
   // la fecha se calculara con el texto, la cotización diría treinta días y
   // vencería en día y medio.
   const dias = Math.round(
-    (Date.parse(`${q.v}T12:00:00Z`) - Date.parse(`${new Date().toISOString().slice(0, 10)}T12:00:00Z`))
+    // GOS-472 · El hoy de la OPERACIÓN, no el de UTC. La vigencia que devuelve
+    // el servidor se calcula con la fecha local; restarle el día de UTC daría 29
+    // en vez de 30 entre las 19:00 y la medianoche de Bogotá.
+    (Date.parse(`${q.v}T12:00:00Z`) - Date.parse(`${fecha.hoy()}T12:00:00Z`))
     / 86_400_000);
   assert.equal(dias, 30, `la fecha de vencimiento está a ${dias} días y dice 30`);
 });
