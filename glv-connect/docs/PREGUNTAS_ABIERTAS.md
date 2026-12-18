@@ -5,7 +5,7 @@
 
 ## HOJA DE RESPUESTA · conteste en una línea, en cualquier orden
 
-**Hay 68 preguntas abiertas en total.** Las de esta tabla son las **trece más
+**Hay 69 preguntas abiertas en total.** Las de esta tabla son las **trece más
 recientes y las que más desbloquean**; la lista completa está más abajo.
 
 > Y conviene que sepa de dónde sale ese 68: el encabezado de la lista decía
@@ -119,7 +119,7 @@ historia: muestran qué se preguntó y en qué orden.
 
 ---
 
-## LAS 68 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
+## LAS 69 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
 
 > **CORREGIDO DOS VECES EL 2026-12-18, y la segunda es peor que la primera.**
 >
@@ -137,7 +137,7 @@ historia: muestran qué se preguntó y en qué orden.
 > faltaban 68.** Y la detectora que existe para impedir exactamente eso estaba
 > EN VERDE, porque cuadraba con lo que ella podía ver.
 >
-> La cuenta ahora cuadra sola: 68 vivas más 5 contestadas son 73, que es el
+> La cuenta ahora cuadra sola: 69 vivas más 5 contestadas son 74, que es el
 > último número asignado, sin huecos. El contador mira los tres formatos, así
 > que un formato nuevo ya no puede esconder nada.
 
@@ -1897,3 +1897,32 @@ la decisión es suya:
 - **Como está hoy.** Funciona, y la separación es más débil de lo que su frase
   pedía.
 
+
+---
+
+## P74 · ¿Se puede despachar una fracción de la unidad del contrato?
+
+**Hoy sí, y nadie lo decidió.** Sondeando qué acepta la imputación de entregas
+con valores imposibles, resultó que **12,7 entra sin más**.
+
+Si la unidad del contrato es **kilos**, 12,7 es perfectamente normal y
+rechazarlo sería un estorbo. Si la unidad es **cabezas**, 12,7 animales vivos
+no significa nada, y aceptarlo deja un saldo que no cuadra con lo que bajó del
+camión.
+
+**No lo decidí yo porque es una regla del negocio, no un asunto técnico.** La
+diferencia con el otro hallazgo del mismo sondeo importa: una cantidad por
+encima de lo que la máquina puede sumar con exactitud **sí** la rechacé sin
+preguntar, porque ahí el problema es que la aritmética deja de ser fiable, y
+eso no es opinable. Cuánto es una entrega válida sí lo es.
+
+**Valor por omisión, hoy funcionando:** se acepta cualquier cantidad con
+decimales, en cualquier unidad.
+
+**Lo que necesito de usted, en una línea:** ¿qué unidades del contrato admiten
+decimales y cuáles no? Lo más probable es «kilos y toneladas sí; cabezas,
+cajas y contenedores no», pero eso es mi suposición y por eso se lo pregunto en
+vez de programarlo.
+
+Con esa respuesta, el sistema rechaza una fracción donde no tiene sentido y la
+sigue aceptando donde sí.
