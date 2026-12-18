@@ -121,3 +121,38 @@ de editar una.
 una explicación que no aparecía en ninguna parte. Igual que una columna de
 empresa llena que ninguna lectura filtra — **la peor forma del defecto, porque
 parece resuelto**.
+
+---
+
+## 8 · Un comentario que afirma una defensa que la prueba de al lado no mide
+
+Dos veces el mismo día.
+
+- El encabezado de `tablero-ejecutivo-no-suma-otras-empresas.test.js` decía que
+  el tablero «calcula su filtro de empresa —**lo usa para el inventario**—», y
+  las tres pruebas del archivo afirmaban **compras**. El valor del inventario
+  salía de `inventory_movements` y nada fijaba su aislamiento: una bodega de
+  otra empresa habría entrado al número sin que nada avisara (GOS-481).
+- `routes/clientReports.js` decía «hay prueba de que ni llamando directo al
+  servicio se cruza». La había para el expediente; **no** para las entregas que
+  cuelgan de él, que llevan el canal y el correo del cliente (GOS-482).
+
+Un comentario no es una prueba. Cuando uno dice que algo está defendido, hay que
+ir a ver **cuál** prueba lo defiende y saboteársela.
+
+## 9 · La propia medición de cobertura es una heurística de texto
+
+El guion que mide «cuántas tablas acotadas tienen prueba de conducta» lista los
+archivos cuyo NOMBRE casa con `no-cruza|aislamiento|entre-empresas|tenant` y
+busca el nombre de la tabla en el texto. Eso significa:
+
+- Una prueba buena con un nombre de archivo que no casa **no se cuenta**.
+- Una prueba que solo MENCIONA la tabla en un comentario **sí se cuenta**.
+
+Cuando una prueba nueva no apareció en la cuenta, la tentación fue renombrarla y
+meterle el nombre de la tabla. **Eso es ajustar la prueba a la medición**, que es
+el mismo vicio del punto 3. Lo correcto fue ponerle el nombre que un humano
+buscaría —el de la hermana que ya existía— y dejar escrito acá que la medición
+es una pista, no una garantía.
+
+**La garantía es el sabotaje, no la cuenta.**

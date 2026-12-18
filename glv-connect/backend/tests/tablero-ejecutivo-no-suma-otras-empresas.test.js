@@ -91,6 +91,39 @@ function comprasDe(org, marca) {
   return { req, ord, proveedor: `Proveedor de ${marca}` };
 }
 
+// GOS-481 · LO QUE EL ENCABEZADO DE ESTE ARCHIVO AFIRMABA Y NADIE PROBABA.
+//
+// Arriba dice que el tablero «calcula su filtro de empresa —lo usa para el
+// inventario—», y las tres pruebas de abajo afirman COMPRAS. El valor del
+// inventario se calcula desde `inventory_movements` y no había nada que fijara
+// su aislamiento: una bodega de otra empresa habría entrado al valor del
+// inventario de esta sin que nada avisara.
+//
+// Es el mismo caso que ya me salió con la tabla de permisos: el comentario
+// describe una defensa que la prueba de al lado no está midiendo.
+//
+// La entrada se siembra con su empresa en las TRES tablas —artículo, bodega y
+// movimiento—: una fila sin empresa es invisible para cualquier consulta
+// acotada, así que sembrarla mal haría pasar la prueba por la razón
+// equivocada.
+function inventarioDe(org, marca, cantidad, costo) {
+  const item = db.prepare(`INSERT INTO inventory_items
+      (sku, name, unit, standard_cost, currency, active, created_by, organization_id)
+    VALUES (?,?, 'KG', ?, 'COP', 1, ?, ?)`)
+    .run(`SKU-${marca}-${++seq}`, `Artículo ${marca}`, costo, DE_A.id, org)
+    .lastInsertRowid;
+  const bod = db.prepare(`INSERT INTO warehouses
+      (code, name, active, currency, organization_id)
+    VALUES (?,?, 1, 'COP', ?)`)
+    .run(`BOD-${marca}-${seq}`, `Bodega ${marca}`, org).lastInsertRowid;
+  db.prepare(`INSERT INTO inventory_movements
+      (item_id, warehouse_id, movement_type, quantity, unit_cost, currency,
+       created_by, organization_id)
+    VALUES (?,?, 'receipt', ?, ?, 'COP', ?, ?)`)
+    .run(item, bod, cantidad, costo, DE_A.id, org);
+  return { item, bod };
+}
+
 const app = express();
 app.use(cookieParser());
 app.use(express.json());
@@ -177,4 +210,37 @@ test("el tablero de B tampoco ve las compras de A", async () => {
   assert.ok(!vencidas.some(o => o.id === deA.ord),
     "el aislamiento tiene que valer en las dos direcciones, no solo a favor " +
     "de la empresa fundadora: " + JSON.stringify(vencidas));
+});
+
+// ─── GOS-481 · EL VALOR DEL INVENTARIO ─────────────────────────────────────
+
+test("el valor del inventario no suma la bodega de otra empresa", async () => {
+  // Control positivo primero: sin esto, un inventario que saliera en cero por
+  // cualquier otra razón haría pasar la comprobación de abajo sin medir nada.
+  const antes = await tablero(DE_A);
+  assert.equal(antes.status, 200, JSON.stringify(antes.body));
+  const base = Number(antes.body.kpis?.inventory_value ?? 0);
+
+  inventarioDe(ORG_A, "INV-A", 10, 1000);
+  const conPropio = await tablero(DE_A);
+  const propio = Number(conPropio.body.kpis?.inventory_value ?? 0);
+  assert.ok(propio > base,
+    `el control positivo falló: el inventario propio no subió el valor ` +
+    `(antes ${base}, después ${propio})`);
+
+  // Y ahora lo que importa: una bodega de la OTRA empresa, con mucho más
+  // valor, no puede moverle el número a esta.
+  inventarioDe(ORG_B, "INV-B", 10000, 50000);
+  const conAjeno = await tablero(DE_A);
+  assert.equal(Number(conAjeno.body.kpis?.inventory_value ?? 0), propio,
+    "el valor del inventario de A cambió al meterle existencias a B: la " +
+    "consulta de movimientos no está acotada por empresa");
+});
+
+test("y el inventario de B no trae el de A", async () => {
+  const antes = Number((await tablero(DE_B)).body.kpis?.inventory_value ?? 0);
+  inventarioDe(ORG_A, "SOLO-INV-A", 7000, 30000);
+  const despues = Number((await tablero(DE_B)).body.kpis?.inventory_value ?? 0);
+  assert.equal(despues, antes,
+    "el aislamiento del inventario tiene que valer en las dos direcciones");
 });
