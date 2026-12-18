@@ -696,3 +696,120 @@ Lo comprobé saboteando **solo el bloque forzado**: la detectora lo acusó por s
 nombre —«OSCURO · forzado»— sin tocar el del sistema. Sin esa contraprueba, una
 detectora que lee los dos bloques y una que lee solo el primero se ven
 exactamente igual en verde.
+
+---
+
+## 25 · La mitad de un par que se veía bien porque la otra mitad también estaba mal
+
+**GOS-497b.** Arreglar los tres textos del punto 24 puso **roja** una prueba de
+contraste que llevaba meses en verde: el aviso «⚠️ R2 sin configurar» cayó a
+**1,5:1**.
+
+La causa no fue el arreglo. El distintivo sacaba el **texto** del tema y tenía
+el **fondo escrito a mano** (`#fef3c7`, el ámbar claro). Mientras el texto
+tampoco volteaba, los dos se quedaban en claro, el par daba un contraste
+correcto y lo único raro era **un bloque claro flotando en una interfaz
+oscura** — feo, pero legible, y por eso ninguna prueba se quejaba.
+
+O sea: **el defecto llevaba ahí desde siempre y estaba escondido detrás de un
+segundo defecto.** Arreglar uno solo no rompió nada; hizo visible lo que ya
+estaba roto. Es importante no confundir las dos cosas, porque la reacción
+natural ante «mi cambio puso algo rojo» es revertir el cambio, y eso habría
+devuelto el bloque claro flotando y dejado los tres textos ilegibles.
+
+**La regla:** cuando un arreglo pone roja una prueba, antes de revertir hay que
+preguntarse si el rojo es nuevo o si acaba de dejar de estar tapado. Un par
+entero escrito a mano se ve igual de bien que un par entero tomado del tema; la
+diferencia solo aparece cuando uno de los dos lados cambia.
+
+### Y lo que encontró buscar el vecindario, no una detectora
+
+Con el defecto a la vista, busqué el mismo patrón **en el resto del archivo** y
+apareció otro igual: el botón «Sincronizar R2», con `#fef3c7` / `#fffbeb` a
+mano y el texto del tema.
+
+**Ninguna prueba lo alcanza**, y no por mal escritas: ese botón solo se dibuja
+cuando R2 está configurado, y el banco de pruebas corre sin configurar. Una
+rama de la interfaz que el banco nunca pinta es una rama que ninguna detectora
+de contraste puede medir, por buena que sea.
+
+No lo encontró una detectora: lo encontró **mirar alrededor del defecto que sí
+encontró una**. Vale anotarlo porque es un método, no una casualidad — un
+defecto de escritura casi nunca está solo en su archivo.
+
+### Dos defectos míos de ejecución, en el mismo sitio
+
+- Metí el comentario JSX **dentro** de `{r2Status && ( ... )}`, que admite un
+  solo hijo, y **tumbé la compilación entera**. Lo vi porque el build falló, no
+  porque lo releyera.
+- En el botón escribí un ternario con **las dos ramas iguales**, que habría
+  borrado la única señal de que está sincronizando. Ese sí lo vi releyendo.
+
+### Y una prueba mía que pedía lo que la puerta no da
+
+`la-app-no-depende-de-internet` exigía `DIST` por variable de entorno. La puerta
+corre las pruebas **sin navegador** en una etapa que no lo define, y esta no
+lleva «browser» en el nombre porque no abre ninguno. Roja por construcción, no
+por defecto del código.
+
+Lo que **no** hice: ponerle un `skip` cuando falta `DIST`. Eso la habría dejado
+verde sin medir nada — verde por ausencia, el modo de falla que estas
+veinticinco lecciones llevan documentando. Si no hay dist, **lo compila**.
+
+---
+
+## 26 · Contar colores escritos a mano no es medir el defecto
+
+**GOS-498.** Llevaba dos ciclos anunciando el siguiente frente así: «**21
+componentes fijan un fondo claro a mano**, así que en modo oscuro se quedan
+blancos». Sonaba a medición. No lo era: era **contar códigos de color en el
+código fuente** y suponer qué producen en pantalla.
+
+Al medir lo que de verdad pasa —superficies grandes que se quedan claras en
+tema oscuro, en las 45 vistas— el resultado fue **cero**. El número 21 era un
+indicio, no un defecto, y lo estaba presentando como lo segundo.
+
+Por qué el indicio engaña: un color claro escrito a mano **no es un defecto por
+sí mismo**. Lo es cuando pinta una superficie grande en una pantalla oscura.
+Pero muchos de esos 21 son pastillas de estado de 300 × 60 px —que se conservan
+a propósito—, textos, bordes, o `GlvPDF.jsx`, cuyos 52 colores claros son
+**correctos**: un PDF va sobre papel blanco, y «arreglarlos» lo volvería
+ilegible. Un barrido guiado por la cuenta de 21 habría roto el PDF.
+
+### El hueco real, que sí estaba
+
+`paneles-siguen-el-tema` ya vigilaba esto, pero en **cinco** paneles. Las otras
+cuarenta vistas no las miraba nadie. Y el barrido de texto —que sí recorre las
+45— **no puede verlo**: un bloque blanco con letra negra dentro de una
+aplicación oscura da 14:1, impecable, y se ve mal igual.
+
+La medida vive **dentro** del barrido de texto, no en un archivo nuevo: ese
+barrido ya navega las 45 vistas en los dos temas, así que medir de paso cuesta
+una evaluación más por vista y **cero navegación**. Un archivo aparte habría
+duplicado servidor, rutas falsas y recorrido para recorrer lo mismo.
+
+### Cero no vale nada sin demostrar que el medidor ve
+
+La primera corrida dio cero. Cero puede ser «la aplicación está bien» o «el
+medidor está ciego», y en verde se ven idénticos. Van **seis casos sintéticos**
+dentro del propio archivo, cada uno por un motivo distinto: panel blanco grande
+(debe acusar), oscuro grande (no, por tamaño), pastilla clara chica (no, son a
+propósito), degradado (no se puede resolver a un color; acusarlo sería inventar
+un valor), translúcido (hereda el fondo oscuro de abajo) y **un panel claro con
+tres hijos claros anidados, que es UN defecto y no cuatro**.
+
+Esa última importa más de lo que parece: si cada anidamiento contara, el informe
+diría en cuántas capas está escrito el defecto, no cuántos sitios hay que
+arreglar, y el número crecería al refactorizar sin que nada empeorara.
+
+### Y la prueba de fuego: contra la aplicación real
+
+Los casos sintéticos demuestran que el medidor distingue HTML. No que atrape un
+defecto **en GOS**. Así que inyecté un panel blanco de 900 × 400 en un
+componente real, compilé y corrí el barrido: lo acusó nombrando el sitio, el
+tamaño (360.000 px²) y la vista (`tasks`). Después lo restauré y volvió a verde.
+
+Dos detectoras saltaron a la vez, desde ángulos distintos: la de superficie por
+el bloque, y la de texto porque encima quedó letra blanca sobre blanco. Eso no
+es redundancia; es que un mismo defecto tiene dos caras y conviene que las dos
+estén vigiladas.

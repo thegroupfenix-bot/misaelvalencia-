@@ -101,6 +101,83 @@ const MEDIDOR = () => {
   return { malos: out, saltados };
 };
 
+// ─── GOS-498 · Y NINGUNA SUPERFICIE GRANDE SE QUEDA CLARA EN OSCURO ─────────
+//
+// Por que vive ACA y no en un archivo propio: este barrido ya navega las 45
+// vistas en los dos temas. Medir las superficies de paso cuesta una
+// evaluacion mas por vista y CERO navegacion; un archivo aparte duplicaria
+// todo el andamiaje --servidor, rutas falsas, recorrido-- para recorrer
+// exactamente lo mismo.
+//
+// El hueco que cierra, medido: `paneles-siguen-el-tema` ya vigila esto, pero
+// en CINCO paneles. Las otras cuarenta vistas no las miraba nadie. Y el texto
+// que SI mide este archivo no lo delata: un bloque blanco con letra negra
+// dentro de una aplicacion oscura da 14:1 --impecable-- y se ve mal igual.
+//
+// Es el defecto que GOS-497b encontro a mano en MediaCenter: fondo escrito a
+// mano en claro con el texto tambien en claro. El par se lee, la pantalla no.
+const AREA_MINIMA = 150000;   // px². Un panel, no una pastilla de estado.
+const CLARA = 0.5;            // luminancia relativa por encima de la cual una
+                              // superficie es «clara» para el ojo.
+
+const MEDIDOR_SUPERFICIE = ({ areaMinima, clara }) => {
+  const lin = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+  const lum = (r, g, b) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  const claras = [];
+  for (const el of document.querySelectorAll('div, section, main, aside, article, form, table, ul')) {
+    const r = el.getBoundingClientRect();
+    if (r.width * r.height < areaMinima) continue;
+    const cs = getComputedStyle(el);
+    // Una superficie pintada con imagen o degradado no se puede resolver a un
+    // color, y acusarla seria inventar. Se deja fuera y se cuenta aparte.
+    if (cs.backgroundImage && cs.backgroundImage !== 'none') continue;
+    const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/.exec(cs.backgroundColor);
+    if (!m) continue;
+    if (m[4] !== undefined && parseFloat(m[4]) < 0.95) continue;  // translucida: hereda
+    const L = lum(+m[1], +m[2], +m[3]);
+    if (L <= clara) continue;
+    claras.push({ el, area: Math.round(r.width * r.height), bg: cs.backgroundColor,
+                  via: el.tagName.toLowerCase() + (el.className && typeof el.className === 'string'
+                        ? '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.') : '') });
+  }
+  // Solo la mas externa de cada anidamiento: si un panel claro contiene tres
+  // divs claros, el defecto es UNO, y reportar cuatro infla la cuenta y
+  // esconde cuantos sitios hay que arreglar de verdad.
+  const externas = claras.filter(a => !claras.some(b => b !== a && b.el.contains(a.el)));
+  return externas.map(({ area, bg, via }) => ({ area, bg, via }));
+};
+
+// LA CONTRAPRUEBA DEL MEDIDOR, Y NO ES OPCIONAL.
+//
+// La primera corrida dio CERO superficies claras en las 45 vistas. Cero puede
+// significar dos cosas que se ven idénticas en verde: que la aplicación está
+// bien, o que el medidor no sabe ver. Este repositorio lleva veinticinco
+// lecciones documentando la segunda.
+//
+// Seis casos sintéticos, cada uno por un motivo:
+//   · un panel blanco grande, para que acuse;
+//   · uno oscuro grande, para que no acuse por tamaño;
+//   · una pastilla clara chica, porque los tintes de estado se conservan
+//     a propósito y acusarlos sería ruido;
+//   · un degradado, que no se puede resolver a un color: acusarlo sería
+//     inventar un valor;
+//   · uno translúcido, que hereda el fondo de abajo y por tanto ya es oscuro;
+//   · y un panel claro con tres hijos claros anidados, que es UN defecto y no
+//     cuatro: si cada anidamiento contara, el informe diría en cuántas capas
+//     está escrito el defecto y no cuántos sitios hay que arreglar.
+const CASOS_SINTETICOS = [
+  ['panel blanco grande', '<div style="width:900px;height:600px;background:#ffffff"></div>', 1],
+  ['panel oscuro grande', '<div style="width:900px;height:600px;background:#161c25"></div>', 0],
+  ['pastilla clara chica', '<div style="width:300px;height:60px;background:#fef3c7"></div>', 0],
+  ['degradado grande', '<div style="width:900px;height:600px;background:linear-gradient(#fff,#000)"></div>', 0],
+  ['claro translucido', '<div style="width:900px;height:600px;background:rgba(255,255,255,.2)"></div>', 0],
+  ['panel claro con tres hijos claros',
+   '<div style="width:900px;height:600px;background:#fff">' +
+   '<div style="width:800px;height:500px;background:#f8fafc">' +
+   '<div style="width:700px;height:450px;background:#ffffff">' +
+   '<div style="width:600px;height:400px;background:#fafbfc"></div></div></div></div>', 1],
+];
+
 const RESUMEN = {};
 for (const tema of ['dark', 'light']) {
   const ctx = await b.newContext({ colorScheme: tema, viewport: { width: 1440, height: 900 } });
@@ -120,6 +197,7 @@ for (const tema of ['dark', 'light']) {
   console.log(`\n═══ ${tema.toUpperCase()} · ${vistas.length} vistas`);
   let totalMedidos = 0; let saltadosTotal = 0;
   const porVista = [];
+  const superficies = [];   // GOS-498 · solo se llena en oscuro
   for (const v of vistas) {
     await page.evaluate(s => document.querySelector(s)?.scrollIntoView({ block:'center' }), `[data-view="${v}"]`);
     await page.click(`[data-view="${v}"]`, { timeout: 10000 }).catch(() => {});
@@ -132,6 +210,10 @@ for (const tema of ['dark', 'light']) {
       malos.sort((x, y) => x.r - y.r);
       porVista.push({ v, n: malos.length, peor: malos.slice(0, 3) });
     }
+    if (tema === 'dark') {
+      const claras = await page.evaluate(MEDIDOR_SUPERFICIE, { areaMinima: AREA_MINIMA, clara: CLARA });
+      for (const c of claras) superficies.push({ v, ...c });
+    }
   }
   console.log(`elementos recorridos: ${totalMedidos} · no medibles por degradado/imagen: ${saltadosTotal}`);
   for (const x of porVista) {
@@ -139,11 +221,46 @@ for (const tema of ['dark', 'light']) {
     for (const m of x.peor) console.log(`      ${m.r}:1  ${m.fg} sobre ${m.bg}  «${m.txt}»`);
   }
   if (!porVista.length) console.log('  ninguna vista con texto bajo 4.5:1');
+  if (tema === 'dark') {
+    // Una misma superficie aparece en varias vistas (la cáscara, por ejemplo).
+    // Se agrupa por cómo se la identifica, para que el informe diga cuántos
+    // SITIOS hay que arreglar y no cuántas veces se vio el mismo.
+    const porSitio = new Map();
+    for (const s of superficies) {
+      const k = `${s.via} ${s.bg}`;
+      if (!porSitio.has(k)) porSitio.set(k, { ...s, vistas: new Set() });
+      porSitio.get(k).vistas.add(s.v);
+    }
+    const sitios = [...porSitio.values()].sort((a, b) => b.area - a.area);
+    console.log(`superficies grandes que se quedan claras en oscuro: ${sitios.length} sitio(s)`);
+    for (const s of sitios.slice(0, 8)) {
+      console.log(`      ${s.area} px²  ${s.bg}  ${s.via}  (en ${s.vistas.size} vista(s): ${[...s.vistas].slice(0, 3).join(', ')})`);
+    }
+    if (!sitios.length) console.log('  ninguna');
+    RESUMEN.superficies = sitios.map(s =>
+      `${s.via} · ${s.bg} · ${s.area} px² · vistas: ${[...s.vistas].slice(0, 4).join(', ')}`);
+  }
   RESUMEN[tema] = { vistas: vistas.length, medidos: totalMedidos, saltados: saltadosTotal,
                     malos: porVista.reduce((a, x) => a + x.n, 0),
                     peores: porVista.flatMap(x => x.peor.map(m => `${x.v}: ${m.r}:1 «${m.txt}»`)).slice(0, 6) };
   await ctx.close();
 }
+// Los seis casos sintéticos, con el navegador todavía abierto.
+{
+  const ctx = await b.newContext({ colorScheme: 'dark', viewport: { width: 1400, height: 1000 } });
+  const p = await ctx.newPage();
+  RESUMEN.sinteticos = [];
+  for (const [nombre, html, esperado] of CASOS_SINTETICOS) {
+    await p.setContent(`<body style="margin:0;background:#0f141b">${html}</body>`);
+    const r = await p.evaluate(MEDIDOR_SUPERFICIE, { areaMinima: AREA_MINIMA, clara: CLARA });
+    if (r.length !== esperado) {
+      RESUMEN.sinteticos.push(`${nombre}: acusó ${r.length}, se esperaba ${esperado}`);
+    }
+  }
+  console.log(`\ncontraprueba del medidor: ${RESUMEN.sinteticos.length ? RESUMEN.sinteticos.join(' | ') : 'distingue los 6 casos'}`);
+  await ctx.close();
+}
+
 await b.close(); server.close();
 
 for (const tema of ['dark', 'light']) {
@@ -154,6 +271,23 @@ for (const tema of ['dark', 'light']) {
       `solo ${r.medidos} elementos recorridos; se midieron 2.322 al escribir esto. ` +
       `Un barrido que no barrio nada no esta verde.`);
   });
+  if (tema === 'dark') {
+    // El orden importa: esta va ANTES de la que cuenta superficies, para que
+    // un medidor roto se denuncie a sí mismo en vez de dejar pasar un cero.
+    test('el medidor de superficies distingue claro de oscuro', () => {
+      assert.equal(RESUMEN.sinteticos.length, 0,
+        'el medidor de superficies no distingue bien, así que su cero no vale nada:\n  ' +
+        RESUMEN.sinteticos.join('\n  '));
+    });
+    test('ninguna superficie grande se queda clara en oscuro', () => {
+      assert.equal(RESUMEN.superficies.length, 0,
+        `${RESUMEN.superficies.length} superficie(s) de más de ${AREA_MINIMA} px² siguen ` +
+        'claras en tema oscuro. Pasa cuando el fondo está escrito a mano en vez de salir ' +
+        'del tema: el texto encima puede dar un contraste impecable y la pantalla verse ' +
+        'mal igual, que es por lo que la medida de texto no las ve.\n  ' +
+        RESUMEN.superficies.join('\n  '));
+    });
+  }
   test(`${tema}: todo el texto llega a 4.5:1`, () => {
     assert.equal(r.malos, 0,
       `${r.malos} elemento(s) por debajo de 4,5:1 en tema ${tema} ` +
