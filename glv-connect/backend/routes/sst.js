@@ -189,7 +189,19 @@ router.use(authenticate);
 // ─── Tablero ─────────────────────────────────────────────────────────────────
 router.get("/dashboard", requirePerm(M, "VER"), (req, res) => {
   try {
-    const period = req.query.period || new Date().toISOString().slice(0, 7);
+    // ─── GOS-474 · EL MES DE LA OPERACIÓN, NO EL DE UTC ───────────────────
+    //
+    // Decía `new Date().toISOString().slice(0, 7)`, que es el mes en UTC. El
+    // último día de cada mes, entre las 19:00 y la medianoche de Bogotá, UTC ya
+    // es el mes siguiente: el tablero mostraba un mes que todavía no empezó.
+    //
+    // Y eso no sale como un número raro: `computeIndicators` acota por el rango
+    // de ese mes, así que sale CERO accidentes, cero días perdidos, cero todo.
+    // Se lee como un mes perfecto justo el día del cierre mensual.
+    //
+    // `fecha.hoy()` da el día de la operación; sus siete primeros caracteres son
+    // su mes.
+    const period = req.query.period || fechaLocal.hoy().slice(0, 7);
     const workers = Number(req.query.workers) || null;
     const exp = sst.upcomingExpirations(Number(req.query.days) || 30, req.user);
     const f = filtro(req);
@@ -1069,7 +1081,10 @@ router.get("/signatures/:entityType/:entityId", requirePerm(M, "VER"), (req, res
 
 // ─── Indicadores ─────────────────────────────────────────────────────────────
 router.get("/indicators", requirePerm(M, "VER"), (req, res) => {
-  const period  = req.query.period || new Date().toISOString().slice(0, 7);
+  // GOS-474 · El mes de la OPERACIÓN. Mismo defecto que el del tablero: el
+  // último día del mes, cinco horas, los indicadores salían del mes siguiente
+  // y por tanto en cero.
+  const period  = req.query.period || fechaLocal.hoy().slice(0, 7);
   const workers = Number(req.query.workers);
   if (!(workers > 0)) return bad(res, "WORKERS_REQUIRED",
     { detail: "Indique el número de trabajadores del período." });
