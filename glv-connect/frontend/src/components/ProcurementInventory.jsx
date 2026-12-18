@@ -4,6 +4,8 @@ import RecibirMercancia from "./RecibirMercancia.jsx";
 import MonedaDeBodega from "./MonedaDeBodega.jsx";
 import ReservasDeInventario from "./ReservasDeInventario.jsx";
 import Kardex from "./Kardex.jsx";
+import ValorPorBodega from "./ValorPorBodega.jsx";
+import { plata } from "../lib/plata.js";
 import { apiFetch as api } from "../api.js";
 
 const card = { background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 12, padding: "1.25rem" };
@@ -188,7 +190,20 @@ function Overview({ report }) {
   const rotulo = mezcla
     ? "en varias monedas"
     : (k.inventory_currency || monedas[0] || "sin moneda declarada");
-  const valorInv = Number(k.inventory_value||0).toLocaleString() + " " + rotulo;
+  // GOS-487 · Por el formateador único, no por `toLocaleString()`.
+  //
+  // `toLocaleString()` sin argumentos sigue el idioma del navegador y redondea a
+  // tres decimales: el mismo valor salía distinto en el navegador de cada
+  // persona, y con un tercer decimal que en plata no existe. `plata()` es el
+  // único formateador —muestra los centavos cuando los hay, nunca los esconde y
+  // nunca los inventa— y es lo que ya usa el resto del sistema desde GOS-464.
+  //
+  // Con monedas mezcladas se pasa la de respaldo solo para dar FORMA al número;
+  // el rótulo sigue diciendo «en varias monedas», que es lo que no se puede
+  // ocultar.
+  const valorInv = plata(Number(k.inventory_value || 0),
+                         mezcla ? "COP" : (k.inventory_currency || monedas[0] || "COP"))
+                   + " " + rotulo;
   const tiles=[["Alertas abiertas",k.open_alerts,"var(--danger-fg)"],["Solicitudes pendientes",k.pending_purchase_requests,"var(--warn-fg)"],["Órdenes activas",k.pending_purchase_orders,"var(--info-fg)"],["Stock bajo mínimo",k.low_stock_items,"var(--purple-fg)"],["Valor inventario",valorInv,mezcla?"var(--warn-fg)":"var(--ok-fg)"]];
   return <><div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(180px,1fr))",gap:14,marginBottom:16}}>{tiles.map(([label,value,color])=><div key={label} style={card}><p style={{margin:"0 0 8px",color:"var(--color-text-secondary)",fontSize:12}}>{label}</p><p style={{margin:0,fontSize:23,fontWeight:700,color}}>{value}</p></div>)}</div>
     {mezcla && <div style={{...card,marginBottom:16,borderLeft:"3px solid #d97706"}}>
@@ -200,5 +215,5 @@ function Overview({ report }) {
         valorización», que las muestra una por una.
       </p>
     </div>}
-    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:16}}><div style={card}><h3 style={{marginTop:0}}>Órdenes vencidas</h3><Table rows={report.overdue_orders||[]} empty="No hay órdenes vencidas." columns={[{label:"Orden",key:"code"},{label:"Proveedor",key:"supplier_name"},{label:"Días",key:"late_days"},{label:"Estado",key:"status"}]}/></div><div style={card}><h3 style={{marginTop:0}}>Valor por bodega</h3><Table rows={report.inventory_by_warehouse||[]} columns={[{label:"Bodega",render:r=>r.code+" · "+r.name},{label:`Valor (${rotulo})`,render:r=>Number(r.value||0).toLocaleString()}]}/></div></div></>;
+    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:16}}><div style={card}><h3 style={{marginTop:0}}>Órdenes vencidas</h3><Table rows={report.overdue_orders||[]} empty="No hay órdenes vencidas." columns={[{label:"Orden",key:"code"},{label:"Proveedor",key:"supplier_name"},{label:"Días",key:"late_days"},{label:"Estado",key:"status"}]}/></div><div style={card}><h3 style={{marginTop:0}}>Valor por bodega</h3><ValorPorBodega filas={report.inventory_by_warehouse||[]} moneda={mezcla ? null : (k.inventory_currency || monedas[0] || null)} mezcla={mezcla} monedasHalladas={monedas} /></div></div></>;
 }
