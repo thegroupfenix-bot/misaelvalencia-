@@ -323,3 +323,37 @@ la captura:
 
 **Ninguna de las dos la habría encontrado una afirmación**, porque las dos son
 sobre la RELACIÓN entre cosas que, por separado, estaban bien.
+
+---
+
+## 16 · El símbolo de moneda sobre un total que mezcla monedas
+
+Tercera vez el mismo día que **mirar el dibujo** encuentra lo que las pruebas no.
+Y esta vez lo que encontró era un defecto **mío, introducido tres horas antes**.
+
+El valor del inventario salía así en el PDF del informe:
+
+```
+    $ 10.000.000
+    en varias monedas (COP, USD)
+```
+
+El número es correcto —el sistema ya avisaba que suma monedas distintas, desde
+GOS-466—. **El que miente es el signo de peso**: viste de pesos una cifra que
+suma pesos con dólares y la hace parecer defendible, que es justo lo que no es.
+
+Y lo escribí yo, en GOS-487, con un comentario que decía que la moneda de
+respaldo era «solo para darle FORMA al número». **La forma incluía el símbolo.**
+
+**EL DEFECTO ESTABA EN DOS NIVELES, Y EL DE ARRIBA ESCONDÍA EL DE ABAJO.** Al
+quitar el símbolo del total, quedó a la vista que el valor de CADA BODEGA
+también lo llevaba — y con monedas mezcladas, ese valor es también una suma
+mezclada, porque el servidor la calcula con una moneda de respaldo. Arreglar
+solo el total habría dejado la mentira en las filas.
+
+**Las dos reglas:**
+
+1. **Una cifra que no tiene una sola moneda se muestra DESNUDA**, con la
+   advertencia al lado. `plata(..., { sinMoneda: true })`.
+2. **Al arreglar un caso, buscar el mismo caso un nivel más abajo.** Un total
+   y sus partes se calculan igual; si el total mentía, las partes también.

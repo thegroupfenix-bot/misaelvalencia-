@@ -175,7 +175,25 @@ router.get("/executive",verEjec,(req,res)=>{
       AND (t.organization_id = ? OR t.organization_id IS NULL OR ? = 1)
     ORDER BY CASE WHEN t.deadline<datetime('now') THEN 0 ELSE 1 END,t.deadline LIMIT 25`)
     .all(idEmpresaT, cruzaT);
-  res.json({generated_at:new Date().toISOString(),kpis:{open_alerts:openAlerts,pending_purchase_requests:pendingRequests,pending_purchase_orders:pendingOrders,low_stock_items:lowStock,inventory_value:inventoryValue,
+  // GOS-489 · DE QUÉ EMPRESA ES ESTE INFORME.
+  //
+  // El tablero no lo decía porque en pantalla se sobreentiende: cada quien ve
+  // el suyo. En un PDF no se sobreentiende NADA: se descarga, se reenvía y se
+  // lee tres meses después sin nadie al lado que lo explique. Un informe
+  // ejecutivo del grupo que no dice a cuál de las tres empresas corresponde no
+  // se puede archivar.
+  //
+  // Sale del alcance de quien pregunta, no de un parámetro: pedirlo por la
+  // petición sería dejar que alguien rotule su informe con el nombre de otra.
+  const alc = tenant.scope(req.user);
+  const empresa = alc.ok && alc.organizationId != null
+    ? db.prepare("SELECT name, code FROM organizations WHERE id = ?")
+        .get(alc.organizationId) : null;
+
+  res.json({generated_at:new Date().toISOString(),
+    organization_name: empresa?.name || null,
+    organization_code: empresa?.code || null,
+    kpis:{open_alerts:openAlerts,pending_purchase_requests:pendingRequests,pending_purchase_orders:pendingOrders,low_stock_items:lowStock,inventory_value:inventoryValue,
       inventory_currency:monedaInventario,
       // Quien lea el tablero tiene derecho a saber que el numero suma monedas
       // distintas. Un total sin moneda parece exacto y no lo es.

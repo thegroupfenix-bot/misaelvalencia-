@@ -6,6 +6,7 @@ import ReservasDeInventario from "./ReservasDeInventario.jsx";
 import Kardex from "./Kardex.jsx";
 import ValorPorBodega from "./ValorPorBodega.jsx";
 import SeriePorMes from "./SeriePorMes.jsx";
+import DescargarInformeEjecutivo from "./DescargarInformeEjecutivo.jsx";
 import { plata } from "../lib/plata.js";
 import { apiFetch as api } from "../api.js";
 
@@ -87,7 +88,7 @@ export default function ProcurementInventory({ user, showNotif }) {
     {error && <div style={{ ...card, borderColor: "var(--danger-bd)", color: "var(--danger-fg)", marginBottom: 14 }}>{error}</div>}
     <div style={{ display: "flex", gap: 7, flexWrap: "wrap", marginBottom: 16 }}>{nav.map(([id,label]) => <button key={id} onClick={() => setTab(id)} style={{ ...button, background: tab === id ? "var(--accent)" : "var(--surface)", color: tab === id ? "var(--accent-fg)" : "var(--accent)", border: "1px solid var(--accent)" }}>{label}</button>)}</div>
 
-    {tab === "overview" && <Overview report={data.report} serie={data.serie} />}
+    {tab === "overview" && <Overview report={data.report} serie={data.serie} usuario={user?.name || user?.username || ""} />}
 
     {/* GOS-473 · Recibe los catálogos que la pantalla ya cargó, para no pedir
         artículos y bodegas una segunda vez por el solo hecho de cambiar de
@@ -184,7 +185,7 @@ export default function ProcurementInventory({ user, showNotif }) {
 // NO SE ESCONDE LA CIFRA cuando mezcla: se muestra con la advertencia al lado.
 // Esconderla dejaría el tablero sin la única cifra de valor que tiene, y el
 // problema no es la cifra sino creer que está en una moneda.
-function Overview({ report, serie }) {
+function Overview({ report, serie, usuario }) {
   if (!report) return null;
   const k=report.kpis||{};
   const mezcla = k.inventory_mixed_currencies === true;
@@ -205,8 +206,15 @@ function Overview({ report, serie }) {
   // Con monedas mezcladas se pasa la de respaldo solo para dar FORMA al número;
   // el rótulo sigue diciendo «en varias monedas», que es lo que no se puede
   // ocultar.
+  // GOS-489 · Con monedas mezcladas, el número va DESNUDO.
+  //
+  // Mi versión anterior le pasaba "COP" «solo para darle forma», y la forma
+  // incluía el signo de peso: salía «$ 10.000.000 en varias monedas». El
+  // símbolo viste de pesos una cifra que suma monedas distintas y la hace
+  // parecer defendible. Lo vi mirando el PDF del informe.
   const valorInv = plata(Number(k.inventory_value || 0),
-                         mezcla ? "COP" : (k.inventory_currency || monedas[0] || "COP"))
+                         k.inventory_currency || monedas[0] || "COP",
+                         mezcla ? { sinMoneda: true } : {})
                    + " " + rotulo;
   const tiles=[["Alertas abiertas",k.open_alerts,"var(--danger-fg)"],["Solicitudes pendientes",k.pending_purchase_requests,"var(--warn-fg)"],["Órdenes activas",k.pending_purchase_orders,"var(--info-fg)"],["Stock bajo mínimo",k.low_stock_items,"var(--purple-fg)"],["Valor inventario",valorInv,mezcla?"var(--warn-fg)":"var(--ok-fg)"]];
   return <><div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(180px,1fr))",gap:14,marginBottom:16}}>{tiles.map(([label,value,color])=><div key={label} style={card}><p style={{margin:"0 0 8px",color:"var(--color-text-secondary)",fontSize:12}}>{label}</p><p style={{margin:0,fontSize:23,fontWeight:700,color}}>{value}</p></div>)}</div>
@@ -219,5 +227,5 @@ function Overview({ report, serie }) {
         valorización», que las muestra una por una.
       </p>
     </div>}
-    <div style={{...card,marginBottom:16}}><h3 style={{marginTop:0}}>Tendencia por mes</h3><SeriePorMes meses={serie?.meses || []} filas={serie?.comercial || []} monedas={serie?.monedas || []} /></div><div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:16}}><div style={card}><h3 style={{marginTop:0}}>Órdenes vencidas</h3><Table rows={report.overdue_orders||[]} empty="No hay órdenes vencidas." columns={[{label:"Orden",key:"code"},{label:"Proveedor",key:"supplier_name"},{label:"Días",key:"late_days"},{label:"Estado",key:"status"}]}/></div><div style={card}><h3 style={{marginTop:0}}>Valor por bodega</h3><ValorPorBodega filas={report.inventory_by_warehouse||[]} moneda={mezcla ? null : (k.inventory_currency || monedas[0] || null)} mezcla={mezcla} monedasHalladas={monedas} /></div></div></>;
+    <div style={{display:"flex",justifyContent:"flex-end",marginBottom:10}}><DescargarInformeEjecutivo report={report} serie={serie} usuario={usuario} /></div><div style={{...card,marginBottom:16}}><h3 style={{marginTop:0}}>Tendencia por mes</h3><SeriePorMes meses={serie?.meses || []} filas={serie?.comercial || []} monedas={serie?.monedas || []} /></div><div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:16}}><div style={card}><h3 style={{marginTop:0}}>Órdenes vencidas</h3><Table rows={report.overdue_orders||[]} empty="No hay órdenes vencidas." columns={[{label:"Orden",key:"code"},{label:"Proveedor",key:"supplier_name"},{label:"Días",key:"late_days"},{label:"Estado",key:"status"}]}/></div><div style={card}><h3 style={{marginTop:0}}>Valor por bodega</h3><ValorPorBodega filas={report.inventory_by_warehouse||[]} moneda={mezcla ? null : (k.inventory_currency || monedas[0] || null)} mezcla={mezcla} monedasHalladas={monedas} /></div></div></>;
 }
