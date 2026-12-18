@@ -115,8 +115,20 @@ test("cada tipo tiene su dirección y su consecutivo", async () => {
   const ce = await call("POST", "/cash-documents", ADMIN, {
     doc_type: "COMPROBANTE_EGRESO", counterparty_name: "X", concept: "y",
     doc_date: "2026-12-07", amount: 1000 });
-  assert.match(rc.body.doc_number, /^RC-\d{4}-\d{6}$/);
-  assert.match(ce.body.doc_number, /^CE-\d{4}-\d{6}$/);
+  // GOS-480 · EXIGE EL SEGMENTO DE LA EMPRESA.
+  //
+  // Esta prueba fijaba `RC-2026-000001`, que es el formato de un comprobante
+  // SIN empresa: el de un defecto de configuración, no el del sistema. Con esa
+  // expresión habría seguido defendiendo que las dos empresas del grupo saquen
+  // el MISMO número. Es el mismo error que cometieron nueve pruebas con el
+  // consecutivo de despachos.
+  //
+  // Ahora exige el segmento, así que si un código volviera a salir sin él
+  // —numerando sin decir de quién es el documento— esto se pone rojo.
+  assert.match(rc.body.doc_number, /^RC-[A-Z]+-\d{4}-\d{6}$/,
+    `el consecutivo tiene que llevar la empresa: ${rc.body.doc_number}`);
+  assert.match(ce.body.doc_number, /^CE-[A-Z]+-\d{4}-\d{6}$/,
+    `el consecutivo tiene que llevar la empresa: ${ce.body.doc_number}`);
 });
 
 // ─── 2 · El saldo del fondo nunca queda negativo ────────────────────────────

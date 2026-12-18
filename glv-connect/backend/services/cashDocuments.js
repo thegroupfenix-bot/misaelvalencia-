@@ -29,6 +29,7 @@ const db     = require("../db/database");
 const M      = require("./money");
 const cifras = require("../utils/cifras");
 const fecha  = require("../utils/fechaLocal");
+const consecutivo = require("./consecutivo");
 
 // El tipo decide la dirección. Un tipo que no esté acá no existe.
 const TIPOS = {
@@ -202,7 +203,29 @@ function siguienteNumero(docType, organizationId) {
     const { last_number } = db.prepare(`SELECT last_number FROM cj_sequences
       WHERE doc_type = ? AND organization_id IS ? AND year = ?`)
       .get(docType, organizationId ?? null, year);
-    return `${PREFIJO[docType]}-${year}-${String(last_number).padStart(6, "0")}`;
+    // GOS-480 · EL CÓDIGO LLEVA LA EMPRESA.
+    //
+    // La serie YA era por empresa —`cj_sequences` tiene su fila por empresa y
+    // por año—, pero el código que se imprimía NO lo decía: las dos empresas
+    // del grupo sacaban `RC-2026-000001`. Dos comprobantes de caja distintos
+    // con el mismo número es exactamente lo que no se puede defender ante
+    // nadie, y es el mismo defecto que el de los despachos, que ya se cerró
+    // exigiendo el segmento.
+    //
+    // Este módulo se había escrito su propio consecutivo en vez de usar el
+    // compartido —`porPrefijoYAnio`, que lo usan ocho de once módulos—, así que
+    // la regla estaba escrita dos veces y se arregló una sola. No cambio el
+    // mecanismo: la tabla de secuencias es MÁS robusta que derivar el número
+    // del máximo de la tabla de documentos, porque borrar un documento no
+    // reusa su número. Lo que tomo prestado es solo el segmento, del mismo
+    // sitio, para que no vuelvan a divergir.
+    //
+    // Sin empresa el formato NO cambia: `serieDeEmpresa(null)` devuelve vacío,
+    // así que los códigos ya emitidos siguen siendo legítimos y no hay que
+    // reescribir ninguno.
+    const empresa = consecutivo.serieDeEmpresa(organizationId);
+    return `${PREFIJO[docType]}-${empresa}${year}-${
+      String(last_number).padStart(6, "0")}`;
   })();
 }
 
