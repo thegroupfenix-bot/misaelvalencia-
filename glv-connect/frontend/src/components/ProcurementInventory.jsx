@@ -5,6 +5,7 @@ import MonedaDeBodega from "./MonedaDeBodega.jsx";
 import ReservasDeInventario from "./ReservasDeInventario.jsx";
 import Kardex from "./Kardex.jsx";
 import ValorPorBodega from "./ValorPorBodega.jsx";
+import SeriePorMes from "./SeriePorMes.jsx";
 import { plata } from "../lib/plata.js";
 import { apiFetch as api } from "../api.js";
 
@@ -43,10 +44,13 @@ export default function ProcurementInventory({ user, showNotif }) {
   const load = async () => {
     setLoading(true);
     try {
-      const [requests, orders, items, warehouses, stock, report] = await Promise.all([
-        api("/procurement/requests"), api("/procurement/orders"), api("/procurement/items"), api("/procurement/warehouses"), api("/procurement/stock"), api("/reports/executive")
+      const [requests, orders, items, warehouses, stock, report, serie] = await Promise.all([
+        api("/procurement/requests"), api("/procurement/orders"), api("/procurement/items"), api("/procurement/warehouses"), api("/procurement/stock"), api("/reports/executive"),
+        // GOS-488 · La tendencia. Si esta ruta fallara, el panel entero se
+        // queda sin cargar: por eso va con su propio respaldo y no tumba al resto.
+        api("/reports/series?meses=12").catch(() => null)
       ]);
-      setData({ requests, orders, items, warehouses, stock, report });
+      setData({ requests, orders, items, warehouses, stock, report, serie });
       setError("");
     } catch (e) { setError(e.message); }
     finally { setLoading(false); }
@@ -83,7 +87,7 @@ export default function ProcurementInventory({ user, showNotif }) {
     {error && <div style={{ ...card, borderColor: "var(--danger-bd)", color: "var(--danger-fg)", marginBottom: 14 }}>{error}</div>}
     <div style={{ display: "flex", gap: 7, flexWrap: "wrap", marginBottom: 16 }}>{nav.map(([id,label]) => <button key={id} onClick={() => setTab(id)} style={{ ...button, background: tab === id ? "var(--accent)" : "var(--surface)", color: tab === id ? "var(--accent-fg)" : "var(--accent)", border: "1px solid var(--accent)" }}>{label}</button>)}</div>
 
-    {tab === "overview" && <Overview report={data.report} />}
+    {tab === "overview" && <Overview report={data.report} serie={data.serie} />}
 
     {/* GOS-473 · Recibe los catálogos que la pantalla ya cargó, para no pedir
         artículos y bodegas una segunda vez por el solo hecho de cambiar de
@@ -180,7 +184,7 @@ export default function ProcurementInventory({ user, showNotif }) {
 // NO SE ESCONDE LA CIFRA cuando mezcla: se muestra con la advertencia al lado.
 // Esconderla dejaría el tablero sin la única cifra de valor que tiene, y el
 // problema no es la cifra sino creer que está en una moneda.
-function Overview({ report }) {
+function Overview({ report, serie }) {
   if (!report) return null;
   const k=report.kpis||{};
   const mezcla = k.inventory_mixed_currencies === true;
@@ -215,5 +219,5 @@ function Overview({ report }) {
         valorización», que las muestra una por una.
       </p>
     </div>}
-    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:16}}><div style={card}><h3 style={{marginTop:0}}>Órdenes vencidas</h3><Table rows={report.overdue_orders||[]} empty="No hay órdenes vencidas." columns={[{label:"Orden",key:"code"},{label:"Proveedor",key:"supplier_name"},{label:"Días",key:"late_days"},{label:"Estado",key:"status"}]}/></div><div style={card}><h3 style={{marginTop:0}}>Valor por bodega</h3><ValorPorBodega filas={report.inventory_by_warehouse||[]} moneda={mezcla ? null : (k.inventory_currency || monedas[0] || null)} mezcla={mezcla} monedasHalladas={monedas} /></div></div></>;
+    <div style={{...card,marginBottom:16}}><h3 style={{marginTop:0}}>Tendencia por mes</h3><SeriePorMes meses={serie?.meses || []} filas={serie?.comercial || []} monedas={serie?.monedas || []} /></div><div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:16}}><div style={card}><h3 style={{marginTop:0}}>Órdenes vencidas</h3><Table rows={report.overdue_orders||[]} empty="No hay órdenes vencidas." columns={[{label:"Orden",key:"code"},{label:"Proveedor",key:"supplier_name"},{label:"Días",key:"late_days"},{label:"Estado",key:"status"}]}/></div><div style={card}><h3 style={{marginTop:0}}>Valor por bodega</h3><ValorPorBodega filas={report.inventory_by_warehouse||[]} moneda={mezcla ? null : (k.inventory_currency || monedas[0] || null)} mezcla={mezcla} monedasHalladas={monedas} /></div></div></>;
 }

@@ -6,6 +6,7 @@ const {requireLevel}=require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 const tenant = require("../services/tenantScope");
 const M = require("../services/money");
+const fechaLocal = require("../utils/fechaLocal");
 
 // ─── GOS-108 · El tablero ejecutivo también es de UNA empresa ───────────────
 //
@@ -182,4 +183,120 @@ router.get("/executive",verEjec,(req,res)=>{
       inventory_currencies_found:monedasInventario},
     overdue_orders:overdueOrders,inventory_by_warehouse:inventoryByWarehouse,open_tasks:openTasks});
 });
+// ─── GOS-488 · LA SERIE POR MES ─────────────────────────────────────────────
+//
+// Un informe ejecutivo sin una tendencia no es un informe ejecutivo: es una
+// foto. `/reports/executive` devuelve el presente —cuánto hay hoy, cuántas
+// órdenes están vencidas hoy— y nada decía si eso sube o baja.
+//
+// DE DÓNDE SALEN LOS MESES, Y POR QUÉ NO DE `created_at`
+//
+// El patrón de la casa agrupa por FECHA DEL NEGOCIO —`voucher_date`,
+// `issue_date`, `doc_date`— y nunca por `created_at`, que es la marca técnica
+// de cuándo se escribió la fila y se guarda con `datetime('now')`, es decir EN
+// UTC. Una operación registrada a las ocho de la noche del 31 en Bogotá tiene
+// `created_at` del día 1 del mes siguiente: agrupar por ahí mueve el cierre de
+// mes cinco horas y mete ventas de un mes en el otro.
+//
+// Por eso la serie NO sale de `operations`, que solo tiene `created_at` y
+// `updated_at`. Sale de las dos tablas que sí llevan fecha de negocio, plata en
+// unidades menores ENTERAS y moneda propia.
+//
+// LAS TRES REGLAS QUE HACEN QUE EL NÚMERO SEA DEFENDIBLE
+//
+//   1. POR MONEDA, NUNCA SUMADAS. Es la misma regla del gráfico de bodegas y de
+//      GOS-465/466: un total que suma pesos con dólares parece exacto y no lo
+//      es. Acá ni siquiera se ofrece el total mezclado — se devuelve una serie
+//      por moneda y quien dibuje decide.
+//
+//   2. POR TIPO DE DOCUMENTO, NUNCA SUMADOS. `commercial_documents` guarda
+//      PROFORMA y COMMERCIAL_INVOICE, y el MISMO embarque pasa por las dos: la
+//      proforma primero, la factura comercial después. Sumarlas cuenta el
+//      embarque DOS VECES y duplica el mes. Separadas dicen además algo que el
+//      total escondería: cuánto se proformó contra cuánto se facturó.
+//
+//   3. LO ANULADO NO CUENTA. Un documento cancelado no es negocio, y dejarlo
+//      dentro infla el mes con plata que nadie va a cobrar.
+//
+// Y la plata se devuelve en UNIDADES MENORES, tal como está guardada. Dividir
+// por cien acá metería coma flotante en el único sitio del sistema donde el
+// dinero es entero.
+router.get("/series", verEjec, (req, res) => {
+  const f = filtro(req, "d");
+  if (!f.ok) return res.status(403).json({ ok: false, error: f.error, detail: f.detail });
+
+  // El tope existe para que una serie larga no se vuelva una consulta sin
+  // límite. Doce meses es un año móvil, que es como se lee una tendencia.
+  const meses = Math.min(Math.max(Number(req.query.meses) || 12, 1), 36);
+  const desde = new Date(Date.parse(`${fechaLocal.hoy()}T12:00:00Z`));
+  desde.setUTCMonth(desde.getUTCMonth() - (meses - 1));
+  const desdeMes = `${desde.getUTCFullYear()}-${String(desde.getUTCMonth() + 1).padStart(2, "0")}`;
+
+  const comercial = db.prepare(`
+    SELECT substr(d.issue_date, 1, 7) AS mes,
+           d.currency_code            AS moneda,
+           d.document_type            AS tipo,
+           COUNT(*)                   AS cuantos,
+           SUM(COALESCE(d.total_minor, 0)) AS total_minor
+      FROM commercial_documents d
+     WHERE d.issue_date IS NOT NULL
+       AND substr(d.issue_date, 1, 7) >= ?
+       AND d.cancelled_at IS NULL
+       AND ${f.sql}
+     GROUP BY mes, moneda, tipo
+     ORDER BY mes, moneda, tipo`).all(desdeMes, ...f.params);
+
+  const fp = filtro(req, "s");
+  const proveedor = db.prepare(`
+    SELECT substr(s.issue_date, 1, 7) AS mes,
+           s.currency                 AS moneda,
+           COUNT(*)                   AS cuantos,
+           SUM(COALESCE(s.total_minor, 0)) AS total_minor
+      FROM supplier_invoices s
+     WHERE s.issue_date IS NOT NULL
+       AND substr(s.issue_date, 1, 7) >= ?
+       AND ${fp.sql}
+     GROUP BY mes, moneda
+     ORDER BY mes, moneda`).all(desdeMes, ...fp.params);
+
+  // Los meses SIN movimiento se devuelven igual, en cero. Un hueco en una
+  // serie se dibuja como una línea que salta de marzo a mayo, y eso se lee como
+  // «no hubo datos» cuando lo que hubo fue CERO: son cosas distintas y la
+  // segunda es información.
+  const etiquetas = [];
+  for (let i = 0; i < meses; i++) {
+    const d = new Date(Date.parse(`${fechaLocal.hoy()}T12:00:00Z`));
+    d.setUTCMonth(d.getUTCMonth() - (meses - 1 - i));
+    etiquetas.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`);
+  }
+
+  // LA CONVERSIÓN A UNIDADES MAYORES VA ACÁ, DONDE ESTÁ EL MOTOR DE DINERO.
+  //
+  // La serie se guarda y se suma en unidades MENORES, enteras, que es lo que
+  // hace que el total sea exacto. Pero un gráfico necesita un número para
+  // calcular el alto de un punto, y dejar que la pantalla divida por cien sería
+  // meter una regla de moneda donde no se sabe de monedas: funciona con el
+  // peso, el dólar y el real —los tres de dos decimales— y se rompe callado el
+  // día que entre una sin centavos.
+  //
+  // Se devuelven LAS DOS: `total_minor` sigue siendo la cifra autoritativa, y
+  // `total` es la misma pasada por el motor, para dibujar.
+  const conMayor = (filas) => filas.map(f => ({
+    ...f,
+    total: M.toDecimal(M.fromMinor(Number(f.total_minor || 0), f.moneda || "COP")),
+  }));
+
+  res.json({
+    generated_at: new Date().toISOString(),
+    meses: etiquetas,
+    // Se dice de dónde salen los meses. Quien lea una tendencia tiene derecho a
+    // saber qué fecha la ordena: no es lo mismo la de emisión que la de pago.
+    fecha_usada: "issue_date",
+    comercial: conMayor(comercial),
+    proveedor: conMayor(proveedor),
+    monedas: [...new Set([...comercial.map(r => r.moneda),
+                          ...proveedor.map(r => r.moneda)].filter(Boolean))],
+  });
+});
+
 module.exports=router;

@@ -61,6 +61,24 @@
   --brand:        #1B2A4A;
 
   --gold:         #7a5f15;
+
+  /* GOS-488 · LOS COLORES DE LAS SERIES DE UN GRÁFICO, QUE NO SON LOS DE LA
+     INTERFAZ.
+     Probé primero con `--accent` y `--gold`, que son los nuestros, y el
+     validador los RECHAZÓ como paleta categórica: el azul marino queda fuera de
+     la banda de luminosidad y los dos tienen tan poca saturación que leen como
+     gris en un gráfico. Sirven para la interfaz —marca, acentos— y no para
+     distinguir dos líneas.
+     Estos dos pasan las cinco comprobaciones en los dos temas: banda de
+     luminosidad, piso de saturación, separación para daltonismo (ΔE 26,6 en
+     protanopía) y contraste contra la superficie. El naranja queda en 2,88:1
+     sobre blanco, por debajo del piso de 3:1 de un elemento gráfico, y eso
+     OBLIGA a relieve: el gráfico lleva etiquetas visibles en el extremo de cada
+     línea y vista de tabla. No es opcional.
+     El valor oscuro está ELEGIDO, no volteado: un color que se voltea solo
+     deja de estar validado contra su fondo. */
+  --serie-1:      #257de0;
+  --serie-2:      #f47230;
   /* GOS-415 · La quinta categoria de los mosaicos de compras. Las otras cuatro
      --alertas, pendientes, activas, valor-- ya tenian token semantico; el
      morado era un literal que en oscuro quedaba en 3,00:1, el minimo exacto
@@ -132,6 +150,8 @@
     --accent-fg:    #0b1220;
     /* El dorado de la marca, intacto: sobre superficie oscura da 6,98:1. */
     --gold:         #C8A84B;
+    --serie-1:      #338ced;
+    --serie-2:      #e76624;
     --purple-fg:    #a78bfa;
     --on-danger:    #0b1220;
 
@@ -163,6 +183,8 @@
   --accent-soft:  #1a2436;
   --accent-fg:    #0b1220;
   --gold:         #C8A84B;
+  --serie-1:      #338ced;
+  --serie-2:      #e76624;
   --purple-fg:    #a78bfa;
   --on-danger:    #0b1220;
 
