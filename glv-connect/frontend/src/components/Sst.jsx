@@ -51,6 +51,8 @@ import { Card, Btn, Chip, Field, Empty, Fallo, Table } from "./ui/Kit.jsx";
 import { useDatos, fmtFecha } from "./ui/Panel.jsx";
 import { useAccion, inputEstilo } from "./ui/Acciones.jsx";
 import { apiFetch } from "../api.js";
+// GOS-475 · El tablero de seguridad, que el servidor calculaba y nadie veía.
+import TableroSst from "./TableroSst.jsx";
 
 // ─── La escala de la GTC 45 ─────────────────────────────────────────────────
 //
@@ -842,6 +844,10 @@ function Actividad({ a, obrando, correr, onHecho }) {
 // ─── La pantalla ────────────────────────────────────────────────────────────
 
 const PESTANAS = [
+  // GOS-475 · El tablero va PRIMERO: es lo que alguien mira para saber si hay
+  // algo vencido hoy. Las demás pestañas son para registrar; ésta es para
+  // enterarse. La ruta existía y ninguna pantalla la llamaba.
+  { k: "tablero", t: "Tablero", C: TableroSst },
   { k: "peligros", t: "Peligros", C: Peligros },
   { k: "inspecciones", t: "Inspecciones", C: Inspecciones },
   { k: "dotacion", t: "Dotación", C: Dotacion },
@@ -851,7 +857,7 @@ const PESTANAS = [
 ];
 
 export function Sst() {
-  const [cual, setCual] = useState("peligros");
+  const [cual, setCual] = useState("tablero");
   const { obrando, correr, Aviso } = useAccion();
   const Actual = (PESTANAS.find(p => p.k === cual) || PESTANAS[0]).C;
 
