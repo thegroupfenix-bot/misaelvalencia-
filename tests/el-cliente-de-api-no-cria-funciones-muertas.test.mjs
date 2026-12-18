@@ -138,7 +138,12 @@ const SIN_LLAMADOR = [
   "updateLogisticsOp",
   "updateLogisticsProvider",
   "updateObservationZone",
-  "updateStatus",
+  // GOS-493 · `updateStatus` SALIÓ DE LA LISTA: ya tiene llamador.
+  // La pantalla de la revisión legal del contrato lo usa para activarlo.
+  // Llevaba sin llamador porque los contratos nacían «Activo» y nadie
+  // necesitaba activarlos nunca — que era justo el defecto que GOS-493
+  // cerró. Una función muerta que revive es la señal de que el hueco
+  // que la dejó muerta estaba de verdad.
   "updateVessel",
   "updateVesselVoyage",
 ];

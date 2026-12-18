@@ -8,6 +8,7 @@ const { requirePermOrLevel } = require("../services/permissionAccess");
 const { sendDocumentEmail } = require("../utils/email");
 const pii = require("../utils/piiCrypto");
 const { genId } = require("../utils/docId");
+const spaLegal = require("../services/spaLegal");
 const tenant = require("../services/tenantScope");
 
 const router = express.Router();
@@ -473,7 +474,21 @@ router.post("/", crearDoc, guard(async (req, res) => {
   const totalValue = (totalKg > 0 && pricePerKg != null) ? totalKg * pricePerKg : null;
 
   const id     = genId(type, db);
-  const status = type === "SPA" ? "Activo" : "Emitido";
+  // ─── GOS-493 · UN CONTRATO NO NACE ACTIVO ────────────────────────────────
+  //
+  // Esta línea decía `type === "SPA" ? "Activo" : "Emitido"`. Un SCO y un FCO
+  // nacían «Emitido» y tenían que recorrer la máquina —Emitido, Pendiente,
+  // Firmado, Activo—; EL CONTRATO SE SALTABA LA MÁQUINA ENTERA y quedaba activo
+  // en el instante en que alguien lo creaba.
+  //
+  // El dueño lo dijo con énfasis y repetido: «en la parte legal SIEMPRE el
+  // abogado deberá revisar el contrato SIEMPRE deberá hacerlo... Eso debe
+  // quedar claro». Un contrato que nace activo sin que nadie lo haya leído es
+  // exactamente lo contrario.
+  //
+  // Nace «Pendiente»: existe, está registrado, se puede consultar y ajustar, y
+  // NO obliga a nadie todavía.
+  const status = type === "SPA" ? "Pendiente" : "Emitido";
   // GOS-246 · La fecha del documento sale del día de la OPERACIÓN, no del reloj
   // del proceso. En UTC, desde las 19:00 de Bogotá, el documento nacía fechado
   // MAÑANA: una oferta comercial con fecha futura, y el consecutivo del día ya
@@ -588,6 +603,41 @@ router.patch("/:id/status", cambiarEstado, (req, res) => {
       error: `Transición inválida: "${current}" → "${status}". Transiciones permitidas: ${allowed.join(", ") || "(ninguna — estado terminal)"}`,
     });
   }
+  // ─── GOS-493 · ACTIVAR UN CONTRATO EXIGE LA REVISIÓN LEGAL ───────────────
+  //
+  // «Siempre el abogado deberá revisar el contrato siempre deberá hacerlo.»
+  //
+  // Y la revisión aprueba UNAS CONDICIONES, no un número de documento: si el
+  // contrato se ajustó después de revisarlo —«hay detalles que se ajustan»— la
+  // revisión queda vencida y hay que volver a revisar. Eso lo decide la huella
+  // de las condiciones, no la fecha.
+  //
+  // ESTO SÍ BLOQUEA, CUANDO CASI TODO LO DEMÁS AVISA. En esta sesión la regla
+  // ha sido avisar y no bloquear mientras el dueño no dé la regla: la
+  // credencial vencida avisa, el halal avisa, el destino sin datos avisa. Acá
+  // la dio, con énfasis y dos veces.
+  //
+  // Y NO LO SALTA EL SUPERUSUARIO. La excepción de GOS-341 existe para que la
+  // máquina de estados no deje un expediente trabado; ésta es una regla del
+  // NEGOCIO que el dueño pidió sin excepciones. Un superusuario que se la salta
+  // la convierte en un consejo.
+  if (String(doc.type || "").toUpperCase() === "SPA" && status === "Activo") {
+    const rev = spaLegal.revisionVigente(req.params.id, req.user);
+    if (!rev.ok) {
+      return res.status(403).json({ ok: false, error: rev.error, detail: rev.detail });
+    }
+    if (!rev.habilita) {
+      return res.status(409).json({
+        ok: false, error: "SIN_REVISION_LEGAL", motivo: rev.motivo,
+        detail: rev.detalle,
+        como_se_levanta: "El área jurídica tiene que revisar el contrato y " +
+                         "dejarlo CONFORME. Si ya lo revisó y después se le " +
+                         "ajustó algo, hay que volver a revisarlo: lo que el " +
+                         "abogado leyó ya no es lo que dice el contrato.",
+      });
+    }
+  }
+
   const marcaTransicion = fueraDeLaMaquina ? {
     transicion_fuera_de_la_maquina: true,
     transiciones_permitidas: allowed,
@@ -652,5 +702,46 @@ router.delete("/:id", anularDoc, (req, res) => {
 
   res.json({ ok: true, id: req.params.id });
 });
+
+// ─── GOS-493 · LA REVISIÓN LEGAL DEL CONTRATO ───────────────────────────────
+//
+// «Siempre el abogado deberá revisar el contrato siempre deberá hacerlo, hay
+// detalles que se ajustan no siempre son las mismas condiciones.»
+//
+// La facultad `spa.REVISION_LEGAL` es PROPIA y no la de aprobar comercialmente:
+// si fueran la misma, quien cierra el negocio se autorizaría a sí mismo el
+// contrato y «el abogado debe revisar» no significaría nada. A quién se le da
+// esa facultad es decisión del dueño.
+
+router.post("/:id/revision-legal", guard((req, res) => {
+  const b = req.body || {};
+  const r = spaLegal.registrar({ documentId: req.params.id,
+    veredicto: b.veredicto, observaciones: b.observaciones }, req.user);
+  if (!r.ok) {
+    const codigo = r.error === "PERMISO_INSUFICIENTE" ? 403
+                 : r.error === "DOCUMENTO_NO_ENCONTRADO" ? 404 : 400;
+    return res.status(codigo).json({ ok: false, error: r.error,
+      detail: r.detail, validos: r.validos, tipo: r.tipo });
+  }
+  // QUEDA EN LA BITÁCORA. El rastro de quién revisó y qué dijo es justamente
+  // lo que hay que poder mostrar después, y es la mitad del valor de esto.
+  bitacora(req, r.veredicto === "CONFORME"
+    ? "CONTRATO_REVISION_LEGAL_CONFORME" : "CONTRATO_REVISION_LEGAL_OBSERVADO",
+    "spa_revisiones_legales", r.revision_id,
+    { document_id: req.params.id, veredicto: r.veredicto });
+  return res.json(r);
+}));
+
+// El estado de la revisión, para que la pantalla no tenga que provocar un 409
+// para enterarse de que falta.
+router.get("/:id/revision-legal", guard((req, res) => {
+  const r = spaLegal.revisionVigente(req.params.id, req.user);
+  if (!r.ok) {
+    return res.status(r.error === "DOCUMENTO_NO_ENCONTRADO" ? 404 : 403)
+      .json({ ok: false, error: r.error, detail: r.detail });
+  }
+  const h = spaLegal.historial(req.params.id, req.user);
+  return res.json({ ...r, historial: h.ok ? h.revisiones : [] });
+}));
 
 module.exports = router;

@@ -391,3 +391,40 @@ las dos cargas estuvieran bien.
 Eso no la hace inútil —encontró un defecto real— pero sí quiere decir que
 **pasar la detectora no prueba que los fallos se manejen**: basta mencionar
 `.error` en cualquier parte. Vale para encontrar, no para certificar.
+
+---
+
+## 18 · Una puerta lanzada sobre un árbol que sigue cambiando no mide nada
+
+Lancé la corrida de tres zonas con el cambio del servidor hecho y **la pantalla
+todavía sin escribir**. La corrida marcó «la deuda de endpoints sin pantalla
+crece» — con razón, en ese instante. Para cuando leí el resultado, la pantalla
+ya existía y la detectora pasaba.
+
+**El resultado no era falso: era de otro código.** Una puerta de cuarenta
+minutos sobre un árbol que se edita mientras corre mide una mezcla de versiones
+que no existió nunca.
+
+**La regla:** la puerta se lanza cuando el árbol queda quieto. Si hay que seguir
+editando, se detiene y se relanza — cuesta cuarenta minutos y ahorra creer un
+veredicto que no corresponde a nada.
+
+## 19 · El bloqueo que deja el trabajo sin salida
+
+Casi publico una guarda que habría **parado toda la operación**.
+
+El contrato dejó de nacer «Activo» y pasó a nacer «Pendiente», con la activación
+exigiendo revisión legal. Correcto y pedido por el dueño. Pero al ir a hacer la
+pantalla encontré que **ninguna pantalla llamaba a `updateStatus`** — como los
+contratos nacían activos, nunca hizo falta activar uno.
+
+O sea: el cambio del servidor, solo, habría dejado **todos los contratos nuevos
+pendientes para siempre**, sin ninguna forma de activarlos desde la aplicación.
+
+**Antes de poner una guarda, hay que comprobar que existe el camino para
+pasarla.** Un bloqueo sin salida no protege la operación: la detiene. Y se ve
+igual de bien en el código que uno que funciona.
+
+*Señal de que la función que levanta el bloqueo no existe en la pantalla: está
+en la lista de funciones del cliente de API sin llamador.* `updateStatus`
+llevaba meses ahí, y eso ERA el síntoma.

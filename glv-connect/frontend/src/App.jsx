@@ -6,6 +6,7 @@ import { downloadPDF } from "./components/GlvPDF.jsx";
 import { bindMediaForDocument } from "./services/mediaAutoBinding.js";
 import { ProfileModal } from "./components/ProfileModal.jsx";
 import ContabilidadPanel from "./components/Contabilidad.jsx";
+import RevisionLegalDeContrato from "./components/RevisionLegalDeContrato.jsx";
 import { PaymentSelector } from "./components/PaymentSelector.jsx";
 import { ChangePasswordModal } from "./components/ChangePasswordModal.jsx";
 import { AdminUsers } from "./components/AdminUsers.jsx";
@@ -1115,6 +1116,12 @@ function DocList({ type, user, setModal, setView, showNotif }) {
   const [deleting, setDeleting] = useState(false);
   const newViewMap = { SCO: "new-sco", FCO: "new-fco", SPA: "new-spa" };
   const isAdmin = ["DIRECTIVO","SUPER_ADMIN","CORPORATE_ADMIN","DIRECTOR"].includes(user?.role);
+  // GOS-493 · Quién ve el botón de revisar. Se espeja el respaldo del servidor
+  // —COMPLIANCE y arriba— para no ofrecer un botón que el servidor rechazaría:
+  // un botón que siempre falla es peor que no tenerlo. El control de verdad
+  // está en el servidor, acá solo se evita el viaje en balde.
+  const puedeRevisarLegal = ["COMPLIANCE","CFO","DIRECTIVO","DIRECTOR",
+    "CORPORATE_ADMIN","SUPER_ADMIN"].includes(user?.role);
 
   const loadDocs = () => api.getDocs(type).then(setDocs).catch(e => showNotif(e.message, "error")).finally(() => setLoading(false));
   useEffect(() => { loadDocs(); }, [type]);
@@ -1205,7 +1212,25 @@ function DocList({ type, user, setModal, setView, showNotif }) {
                   <td style={{ padding: "12px 16px", color: "var(--color-text-secondary)" }}>{doc.destination}</td>
                   <td style={{ padding: "12px 16px", fontWeight: 500, color: "var(--color-text-primary)" }}>{doc.totalValue ? fmt(doc.totalValue, doc.currency) : "—"}</td>
                   <td style={{ padding: "12px 16px", color: "var(--color-text-secondary)" }}>{doc.date}</td>
-                  <td style={{ padding: "12px 16px" }}><StatusBadge status={doc.status} /></td>
+                  <td style={{ padding: "12px 16px" }}>
+                    <StatusBadge status={doc.status} />
+                    {/* GOS-493 · SOLO EN LOS CONTRATOS. Un SCO o un FCO son
+                        ofertas: no obligan a nadie y no necesitan abogado. El
+                        contrato sí, y el dueño lo pidió sin excepciones.
+                        Sin esto, el cambio del servidor dejaría todos los
+                        contratos pendientes para siempre, porque ninguna
+                        pantalla llamaba a `updateStatus`. */}
+                    {doc.type === "SPA" && (
+                      <div style={{ marginTop: 6 }}>
+                        <RevisionLegalDeContrato
+                          documentId={doc.id}
+                          estadoDocumento={doc.status}
+                          puedeRevisar={puedeRevisarLegal}
+                          puedeActivar={isAdmin}
+                          onCambio={loadDocs} />
+                      </div>
+                    )}
+                  </td>
                   <td style={{ padding: "12px 16px" }}>
                     <div style={{ display: "flex", gap: 6 }}>
                       <button onClick={() => setModal(doc)}
