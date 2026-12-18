@@ -897,7 +897,59 @@ sistema valida en vez de aceptar cualquier cosa.
 
 ---
 
-## Historia · las 24 preguntas originales, ya contestadas
+## P70 · ¿Cuál es la tolerancia de merma a granel, y de dónde sale?
+
+**Promovida el 2026-12-18 (GOS-486).** Estaba como pregunta 19 de la lista
+original, archivada bajo un encabezado que decía «ya contestadas», y **el código
+la sigue citando como pendiente**. Usted nunca la vio en la lista abierta. Es mi
+error de archivo, no suyo.
+
+**Es la que bloquea el control de mermas** (Tarea 4 de la cola), y la merma ya
+está construida: se calcula, se le reporta al cliente, tiene regla de signo en
+el puerto y encarece la tonelada vendible en agro. Lo único que falta es esto.
+
+Hoy la tolerancia **no se aplica sola**: entra por `tolerance_pct` en cada acta
+cuando alguien la escribe. Y está bien que sea así mientras no haya respuesta —
+un aviso que sale en cada acta de granel se aprende a ignorar.
+
+Lo que necesito:
+
+- **El porcentaje**, y si es uno solo o cambia **por producto** (no es lo mismo
+  un grano que un fertilizante) o **por cliente**.
+- **De dónde sale**: si es un pacto con el cliente va por contrato y cada uno
+  puede tener el suyo; si es norma, va con su cita y es igual para todos. Son
+  dos construcciones distintas, por eso pregunto antes.
+- **Qué pasa al pasarse**: ¿avisa, bloquea el cierre del acta, o abre una
+  novedad con responsable?
+
+**Lo que ya está decidido y no cambia:** la carga **contada** no tiene
+tolerancia. 680 sacos despachados son 680 entregados. Eso ya está construido
+(GOS-59) y la tolerancia solo aplica a lo que se pesa.
+
+## Historia · las 24 preguntas originales
+
+> **CORREGIDO EL 2026-12-18, GOS-486.** Este encabezado decía «ya contestadas»
+> y **no es cierto de todas**. El dueño contestó la mayoría en tandas (A1-A4,
+> B1-B6, C1-C6, D1-D2), pero varias nunca se contestaron, y archivarlas bajo
+> «contestadas» las dejó donde él no las vuelve a ver.
+>
+> Lo detecté porque el CÓDIGO las sigue citando: `controlTower.js` cita «la
+> pregunta 21» tres veces, `receptions.js` la 19, y hay referencias a la 12, 17,
+> 18, 20, 23 y 24. Un comentario del código que cita una pregunta pendiente es
+> la prueba de que sigue pendiente.
+>
+> **Dos avisos para quien lea esta sección:**
+>
+> 1. **Los números de acá no son los de la lista de arriba.** La «pregunta 21»
+>    que cita el control de torre es la **P23** de la lista actual. Al renumerar
+>    se perdió el rastro en los comentarios del código, que siguen con la
+>    numeración vieja.
+> 2. **No dar por contestada ninguna de acá sin comprobarlo.** Esta sección se
+>    conserva porque el texto original dice cosas que la versión renumerada no
+>    repite, no porque su estado sea de fiar.
+>
+> La que faltaba de verdad en la lista abierta —la tolerancia de merma a
+> granel, número 19— está promovida arriba como **P70**.
 
 ## Grupo 1 · Paran trabajo que ya está listo para hacerse
 
