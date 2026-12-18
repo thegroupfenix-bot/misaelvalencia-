@@ -324,6 +324,9 @@ export const api = {
   updateKycStatus:     (id, data)    => request("PATCH", `/clients/${id}/kyc-status`, data),
   archiveClient:       (id)          => request("PATCH", `/clients/${id}/archive`),
   deleteLead:          (id)          => request("DELETE", `/clients/${id}`),
+  // GOS-469 · El informe de NIT repetido. La ruta existía desde GOS-63, está
+  // probada, y NINGUNA pantalla la llamaba: ni siquiera había función acá.
+  nitDuplicados:       ()            => request("GET",   "/clients/nit-duplicados"),
   updateLifecycle:     (id, data)    => request("PATCH", `/clients/${id}/lifecycle`, data),
   getLifecycleHistory: (id)          => request("GET",   `/clients/${id}/lifecycle-history`),
 
