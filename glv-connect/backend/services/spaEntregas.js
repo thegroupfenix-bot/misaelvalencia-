@@ -63,6 +63,30 @@ function imputar({ documentId, cantidad, fecha: cuando, operationId, nota }, use
                      "Una entrega de cero no es una entrega." };
   }
 
+  // ─── GOS-501 · NI MÁS ALLÁ DE DONDE LA ARITMÉTICA ES FIABLE ──────────────
+  //
+  // Probando qué acepta esta función con valores absurdos --lo que intentaría
+  // un empleado saboteando-- resultó que `1e21` entraba sin más: una entrega
+  // de un trillón de cabezas, y el saldo del contrato quedaba en -1e21 para
+  // siempre.
+  //
+  // Esto NO es una regla del negocio y por eso lo arreglo sin preguntar: por
+  // encima de MAX_SAFE_INTEGER (9.007.199.254.740.991) los enteros de
+  // JavaScript dejan de ser exactos EN SILENCIO --sumar uno puede no cambiar
+  // nada-- así que cualquier saldo calculado con esos números es basura
+  // aritmética, no una cifra grande. El límite es técnico, no comercial: no
+  // dice cuánto se puede despachar, dice hasta dónde la máquina sabe sumar.
+  //
+  // Lo que sí sería una regla del negocio --cuánto es «demasiado» para un
+  // contrato-- queda sin decidir, porque decidirlo yo sería inventárselo.
+  if (q > Number.MAX_SAFE_INTEGER) {
+    return { ok: false, error: "CANTIDAD_FUERA_DE_RANGO",
+             detail: "Esa cantidad es mayor que el mayor número entero que el " +
+                     "sistema puede sumar sin perder exactitud, así que el " +
+                     "saldo que saldría no sería confiable. Revise la cifra: " +
+                     "casi siempre es un error de tecleo o de unidad." };
+  }
+
   // La fecha es del NEGOCIO —cuándo salió el embarque— y por omisión el día
   // LOCAL de la operación, no el del reloj del servidor, que corre en UTC: a
   // las siete de la noche en Bogotá, `new Date()` ya dice mañana.

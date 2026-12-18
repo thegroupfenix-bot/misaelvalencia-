@@ -127,4 +127,52 @@ test("lo anulado no cuenta para decidir si hay mezcla", () => {
   assert.equal(s.sin_saldo, null);
 });
 
+
+// ─── GOS-501 · VALORES ABSURDOS ─────────────────────────────────────────────
+//
+// Salieron de sondear la funcion con lo que intentaria un empleado
+// saboteando. De ocho valores imposibles, seis ya se rechazaban --negativo,
+// cero, texto, infinito, NaN, nulo-- y DOS entraban.
+
+test("una cantidad mayor de lo que la aritmetica aguanta se rechaza", () => {
+  // `1e21` entraba sin mas, y el saldo quedaba en -1e21 para siempre.
+  // Por encima de MAX_SAFE_INTEGER los enteros de JavaScript dejan de ser
+  // exactos EN SILENCIO, asi que cualquier saldo calculado con ellos es
+  // basura aritmetica. El limite es tecnico, no comercial: no dice cuanto se
+  // puede despachar, dice hasta donde la maquina sabe sumar.
+  const id = contrato({ cabezas: 1000 });
+  const r = ent.imputar({ documentId: id, cantidad: 1e21, fecha: "2026-12-18" }, ADMIN);
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "CANTIDAD_FUERA_DE_RANGO");
+
+  // Y que no haya quedado nada escrito: un rechazo que igual inserta es peor
+  // que no rechazar, porque deja el dato y ademas dice que no lo dejo.
+  const s = ent.saldo(id, ADMIN);
+  assert.equal(s.entregado, 0, "un rechazo no puede dejar la fila escrita");
+  assert.equal(s.restante, 1000);
+});
+
+test("el borde exacto de lo que si se puede sumar sigue entrando", () => {
+  // El contrapeso. Sin esto, una guarda demasiado estrecha --o puesta por
+  // error en `>=`-- rechazaria cifras legitimas y la prueba de arriba seguiria
+  // verde, porque solo comprueba que lo imposible se rechaza.
+  const id = contrato({ cabezas: 1000 });
+  const r = ent.imputar({ documentId: id, cantidad: Number.MAX_SAFE_INTEGER,
+                          fecha: "2026-12-18" }, ADMIN);
+  assert.equal(r.ok, true, "el mayor entero exacto todavia es un numero sumable");
+});
+
+test("las seis formas que ya se rechazaban siguen rechazandose", () => {
+  // No las arregle yo; estaban bien. Van escritas para que un refactor de la
+  // validacion no las pierda sin que nada avise: es justo el tipo de guarda
+  // que desaparece al reescribir un `if`.
+  const id = contrato({ cabezas: 1000 });
+  for (const malo of [-500, 0, "ochocientas", Infinity, NaN, null]) {
+    const r = ent.imputar({ documentId: id, cantidad: malo, fecha: "2026-12-18" }, ADMIN);
+    assert.equal(r.ok, false, `deberia rechazar ${String(malo)}`);
+    assert.equal(r.error, "CANTIDAD_INVALIDA", `por el motivo correcto: ${String(malo)}`);
+  }
+  assert.equal(ent.saldo(id, ADMIN).entregado, 0, "ninguno pudo escribir");
+});
+
 });
