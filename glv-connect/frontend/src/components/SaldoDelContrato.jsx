@@ -118,8 +118,17 @@ export default function SaldoDelContrato({ documentId, puedeImputar = false }) {
         // Se DICE por qué no hay saldo. Un cero se lee como «ya se entregó todo».
         <p data-sin-saldo="1"
            style={{ fontSize: 11.5, color: "var(--muted)", margin: 0 }}>
-          {d.sin_saldo} Despachado hasta ahora: <strong>{d.entregado}</strong>
-          {" "}{d.unidad}.
+          {/* GOS-500 · «Despachado hasta ahora» SOLO si hay un número.
+              Desde que el saldo se niega a sumar unidades distintas,
+              `entregado` puede venir en nulo, y React dibuja el nulo como
+              nada: quedaba «Despachado hasta ahora: cabezas.», una frase
+              coja que parece un fallo de la pantalla cuando en realidad es
+              la respuesta correcta. Si no hay cifra, el motivo ya lo
+              explica todo y la frase sobra. */}
+          {d.sin_saldo}
+          {Number.isFinite(d.entregado) && (
+            <> Despachado hasta ahora: <strong>{d.entregado}</strong> {d.unidad}.</>
+          )}
         </p>
       ) : (
         <div style={{ display: "flex", gap: 14, flexWrap: "wrap",

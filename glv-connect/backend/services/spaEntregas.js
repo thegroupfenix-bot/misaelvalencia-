@@ -117,6 +117,54 @@ function saldo(documentId, user) {
   const c = contratado(doc);
   const entregado = Number(total) || 0;
 
+  // ─── GOS-500 · NO SE SUMAN CANTIDADES DE UNIDADES DISTINTAS ───────────────
+  //
+  // El `SUM(cantidad)` de arriba no mira la columna `unidad`. Hoy eso no hace
+  // daño, y conviene decirlo sin inflarlo: la unidad se copia del contrato al
+  // imputar, y NO existe ninguna ruta que permita cambiar `custom_unit`
+  // después --lo verifiqué: solo hay INSERT--, así que todas las entregas de
+  // un contrato llevan hoy la misma.
+  //
+  // Pero `unidad` se guarda y nunca se lee, y una columna que no decide nada
+  // es exactamente como se veían las fugas entre empresas de los ciclos
+  // pasados: la columna estaba llena y ninguna consulta la miraba. El
+  // comentario del esquema ya anticipa el caso --«si mañana alguien corrige la
+  // unidad del contrato, lo ya despachado se despachó en la unidad que decía
+  // entonces»-- y lo deja sin guardar.
+  //
+  // Si esos datos llegan alguna vez --una ruta de edición futura, una
+  // corrección directa en la base, una importación-- sumar 2.900 cabezas con
+  // 500 kg da 3.400 contra un contrato de 4.000, y sobre ese número se
+  // autoriza un embarque. Es la misma clase de defecto que mezclar monedas en
+  // un total, y en esa se decidió no dar la cifra en vez de darla mal.
+  //
+  // Así que acá tampoco se adivina: si hay más de una unidad, o si la unidad
+  // de lo despachado ya no es la del contrato, se dice y no se entrega saldo.
+  const unidades = db.prepare(
+    `SELECT DISTINCT COALESCE(unidad, '') AS u FROM spa_entregas
+      WHERE document_id = ? AND anulada_en IS NULL
+        AND (? = 1 OR organization_id IS ?)`)
+    .all(String(documentId), a.cruza, a.orgId)
+    .map((r) => r.u)
+    .filter((u) => u !== "");
+
+  const ajenas = unidades.filter((u) => u !== c.unidad);
+  if (unidades.length > 1 || ajenas.length) {
+    return {
+      ok: true, contratado: c.cantidad, entregado: null, unidad: c.unidad,
+      restante: null, pct: null, excedido: false,
+      estado_contrato: doc.status,
+      unidades_mezcladas: [...new Set([...unidades])].sort(),
+      sin_saldo:
+        `Lo despachado contra este contrato está registrado en ` +
+        `${unidades.length > 1 ? "más de una unidad" : "una unidad distinta a la del contrato"} ` +
+        `(${[...new Set(unidades)].sort().join(", ")}), y el contrato está en ` +
+        `${c.unidad}. No se suma: un total que mezcla unidades se ve como un ` +
+        `número correcto y no lo es. Revise las entregas antes de despachar ` +
+        `contra este saldo.`,
+    };
+  }
+
   // SIN CANTIDAD CONTRATADA NO HAY SALDO, Y SE DICE. Devolver cero haría creer
   // que ya se entregó todo.
   if (c.cantidad === null) {
