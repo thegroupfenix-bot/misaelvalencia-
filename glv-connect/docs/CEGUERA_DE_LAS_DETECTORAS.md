@@ -481,3 +481,31 @@ cree que ya está.
 registro, (2) el filtro en TODA consulta que la toque —incluidas las que se
 apoyan en que el padre ya vino acotado— y (3) una prueba de conducta en las dos
 direcciones.
+
+---
+
+## 22 · El contador de preguntas decía 49 y eran 62
+
+La detectora `la-lista-de-preguntas-no-miente` existe para que el encabezado del
+documento no mienta sobre cuántas preguntas quedan. Estaba en verde.
+
+**Y el número estaba mal igual: decía 49 y eran 62.**
+
+El contador reconoce dos formatos —`| P12 |` en tabla y `**P40.**` en prosa— y
+yo escribí trece preguntas con un tercero: `## P65 · …`. **No las contaba, así
+que el encabezado cuadraba con lo que la detectora podía ver y no con la
+realidad.** Entre las invisibles estaban las cuatro que más le vengo insistiendo
+al dueño.
+
+Se destapó por casualidad: al armar una hoja de respuesta puse las trece en una
+tabla, el contador por fin las vio, y la detectora se puso roja. **La corrida
+roja no delataba mi tabla: delataba el número que llevaba tiempo mintiendo.**
+
+**La lección, y es la más incómoda del documento:** una detectora en verde
+prueba que lo que mira está bien, no que esté mirando todo. Un formato nuevo que
+no casa con su patrón es invisible, y la detectora sigue verde mientras el
+defecto crece debajo.
+
+**Cómo se habría visto antes:** el contador debería contar los TRES formatos, o
+mejor, el documento debería tener uno solo. Lo segundo es más barato y es lo que
+hay que hacer cuando se vuelva a tocar esa lista.

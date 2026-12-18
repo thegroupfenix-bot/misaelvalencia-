@@ -5,10 +5,19 @@
 
 ## HOJA DE RESPUESTA · conteste en una línea, en cualquier orden
 
-Trece preguntas abiertas, y no son todas del mismo esfuerzo. **Esta tabla separa
-las que usted contesta ahora mismo de las que necesitan que alguien busque un
-dato.** Con contestar UNA se cierra su módulo; no hay orden obligatorio y no
-hace falta el paquete completo.
+**Hay 62 preguntas abiertas en total.** Las de esta tabla son las **trece más
+recientes y las que más desbloquean**; la lista completa está más abajo.
+
+> Y conviene que sepa de dónde sale ese 62: el encabezado de la lista decía
+> **49**. Trece llevaban tiempo invisibles para la cuenta —éstas— porque las
+> escribí con un formato que el contador no reconoce. Se destapó al ponerlas en
+> esta tabla. El documento que usted abre para contestar le estaba diciendo que
+> faltaban menos de las que faltan.
+
+No son todas del mismo esfuerzo. **Esta tabla separa las que usted contesta
+ahora mismo de las que necesitan que alguien busque un dato.** Con contestar UNA
+se cierra su módulo; no hay orden obligatorio y no hace falta el paquete
+completo.
 
 Para contestar basta con el número: «P65: sí», «P73: solo jurídica».
 
@@ -107,7 +116,18 @@ historia: muestran qué se preguntó y en qué orden.
 
 ---
 
-## LAS 49 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
+## LAS 62 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
+
+> **CORREGIDO EL 2026-12-18.** Este encabezado decía **49** y hay **62**. No es
+> que aparecieran trece preguntas nuevas: **trece llevaban tiempo invisibles
+> para la cuenta** —P61 a P73— porque las escribí con un formato de encabezado
+> que el contador de la detectora no reconoce. Entre ellas las cuatro que más
+> le vengo insistiendo.
+>
+> Lo descubrió la detectora `la-lista-de-preguntas-no-miente` cuando la hoja de
+> respuesta las puso en una tabla y por fin se contaron. Dicho de otro modo:
+> **el documento que usted abre para contestar le estaba diciendo que faltaban
+> menos de las que faltan.**
 
 **Actualizado: 2026-12-12 (GOS-303).** El dueño pidió la lista numerada de
 corrido para contestar una por una. **Estos números son los que valen**: P1 a
