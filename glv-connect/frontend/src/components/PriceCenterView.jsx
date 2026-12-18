@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback } from "react";
 import { api } from "../api.js";
 import { ConfirmacionEnLinea } from "./ConfirmacionEnLinea.jsx";
 import { PANEL_EN_LINEA, alMontar } from "./panelEnLinea.js";
+// GOS-477 · El distintivo de estado que sí se lee en los dos modos.
+import { distintivo } from "../lib/distintivo.js";
 
 // ─── GOS-409 · Los colores de superficie se leen del tema ────────────────────
 //
@@ -78,7 +80,7 @@ function InfoSection({ title, children }) {
 
 function Tag({ text, color }) {
   return (
-    <span style={{ padding: "3px 10px", borderRadius: 20, fontSize: 11, fontWeight: 600, background: color + "15", color, border: `1px solid ${color}30` }}>{text}</span>
+    <span style={{ padding: "3px 10px", borderRadius: 20, fontSize: 11, fontWeight: 600, ...distintivo(color), border: `1px solid ${color}30` }}>{text}</span>
   );
 }
 

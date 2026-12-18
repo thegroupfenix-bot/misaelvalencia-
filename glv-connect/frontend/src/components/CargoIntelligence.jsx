@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
 import { roleLevel } from "../roleLevels.js";
+// GOS-477 · El distintivo de estado que sí se lee en los dos modos.
+import { distintivo } from "../lib/distintivo.js";
 
 
 const STATUS_COLORS = { DRAFT:"#2563eb", CONFIRMED:"#059669", SUPERSEDED:"#6b7280" };
@@ -395,7 +397,7 @@ export default function CargoIntelligence({ user }) {
               {selected.mode === "container" ? "Contenedor" : "Granel"} · v{selected.version} · {selected.creator_name}
             </div>
           </div>
-          <span style={{ padding:"4px 12px", borderRadius:16, background:statusColor+"20", color:statusColor, fontWeight:700, fontSize:12 }}>
+          <span style={{ padding:"4px 12px", borderRadius:16, ...distintivo(statusColor), fontWeight:700, fontSize:12 }}>
             {selected.status}
           </span>
         </div>

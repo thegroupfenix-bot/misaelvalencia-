@@ -9,6 +9,8 @@ import { CONTAINER_TYPES as CONTAINER_TYPES_ENGINE, getContainerLabel } from "..
 // V8: Oils Export Engine panel — only renders when category === "OILS"
 import OilsExportPanel from "./OilsExportPanel.jsx";
 import { getCategoryProfile } from "../engines/categoryProfiles.js";
+// GOS-477 · El distintivo de estado que sí se lee en los dos modos.
+import { distintivo } from "../lib/distintivo.js";
 import {
   BULK_INDUSTRIAL_OPTIONS, RETAIL_CONSUMER_OPTIONS, RETAIL_BOX_ENGINE_TYPES,
   LIQUID_SIZE_RETAIL, LIQUID_SIZE_INDUSTRIAL, COMMERCIAL_SALE_UNITS, getSaleUnitsForProfile,
@@ -1482,7 +1484,7 @@ function ProductRowPanel({ rowId, initial, onChange, onRemove, index, isOnly }) 
       {/* Row header */}
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 16px", background: "var(--color-background-secondary)", cursor: "pointer" }} onClick={() => setCollapsed(v => !v)}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          {catDef && <span style={{ fontSize: 11, padding: "2px 10px", borderRadius: 20, background: catDef.color + "20", color: catDef.color, fontWeight: 600 }}>{catDef.label?.es || cat}</span>}
+          {catDef && <span style={{ fontSize: 11, padding: "2px 10px", borderRadius: 20, ...distintivo(catDef.color), fontWeight: 600 }}>{catDef.label?.es || cat}</span>}
           {product && <span style={{ fontSize: 12, color: "var(--color-text-secondary)" }}>— {PRODUCT_CATEGORIES[cat]?.products?.[product]?.label?.es || product}</span>}
           {!catDef && <span style={{ fontSize: 12, color: "var(--color-text-secondary)" }}>Producto {index + 1} — sin categoría</span>}
           {summary?.contractValue > 0 && <span style={{ fontSize: 12, fontWeight: 600, color: "#059669" }}>{fmtMoney(summary.contractValue, currency)}</span>}

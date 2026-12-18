@@ -153,6 +153,16 @@ function StatCard({ label, value, sub, icon, color }) {
     <div style={{ background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 12, padding: "1.25rem" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
         <span style={{ fontSize: 12, color: "var(--color-text-secondary)", fontWeight: 500 }}>{label}</span>
+        {/* GOS-477 · ESTE TINTE SE QUEDA, y lo comprobé en vez de suponerlo.
+            Es una caja con un ÍCONO, no con texto: el piso de la norma para un
+            gráfico es 3:1, no 4,5. Medido sobre los siete colores del sistema,
+            el ícono sobre su propio tinte al 10% da entre 3,0 y 5,2 en los dos
+            modos — pasa en seis de siete. El único al margen es el ámbar
+            #d97706, con 2,68 en claro, y su significado va duplicado en la
+            etiqueta de al lado.
+            Los DISTINTIVOS con texto sí se cambiaron: ahí el piso es 4,5 y
+            fallaban entre 1,37 y 4,4. No es el mismo caso y por eso no se tocó
+            en bloque. */}
         <div style={{ width: 34, height: 34, borderRadius: 8, background: color + "1a", display: "flex", alignItems: "center", justifyContent: "center" }}>
           <i className={`ti ${icon}`} style={{ fontSize: 17, color }} />
         </div>

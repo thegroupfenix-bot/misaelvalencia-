@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback } from "react";
 import { api } from "../api.js";
 import { roleLevel as rl } from "../roleLevels.js";
 import { PANEL_EN_LINEA, alMontar } from "./panelEnLinea.js";
+// GOS-477 · El distintivo de estado que sí se lee en los dos modos.
+import { distintivo } from "../lib/distintivo.js";
 
 
 // ── Status config ─────────────────────────────────────────────────────────────
@@ -69,7 +71,7 @@ const s = {
   //
   // Arreglarlo de verdad es separar cada color en su par claro/oscuro, como se
   // hizo con `--ok-bg`/`--ok-on-tint`. Es un ciclo propio, no un remiendo.
-  badge:      (color) => ({ display:"inline-block", padding:"2px 8px", borderRadius:"9999px", background:color+"22", color:color, fontSize:"11px", fontWeight:600 }),
+  badge:      (color) => ({ display:"inline-block", padding:"2px 8px", borderRadius:"9999px", ...distintivo(color), fontSize:"11px", fontWeight:600 }),
   input:      { padding:"8px 12px", border:"1px solid var(--color-border-secondary)", borderRadius:"6px", width:"100%", fontFamily:"var(--font-sans)", fontSize:"13px", boxSizing:"border-box", background:"var(--color-background-primary)", color:"var(--color-text-primary)" },
   select:     { padding:"8px 12px", border:"1px solid var(--color-border-secondary)", borderRadius:"6px", width:"100%", fontFamily:"var(--font-sans)", fontSize:"13px", background:"var(--color-background-primary)", color:"var(--color-text-primary)" },
   label:      { display:"block", fontSize:"12px", fontWeight:600, color:"var(--color-text-secondary)", marginBottom:"4px" },

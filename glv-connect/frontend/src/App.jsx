@@ -57,6 +57,8 @@ import { PANEL_EN_LINEA, alMontar } from "./components/panelEnLinea.js";
 import { plata } from "./lib/plata.js";
 // GOS-466 · Para no sumar monedas distintas en un solo número.
 import { totalesPorMoneda } from "./lib/totalesPorMoneda.js";
+// GOS-477 · El distintivo de estado que sí se lee en los dos modos.
+import { distintivo } from "./lib/distintivo.js";
 
 // Las vistas que tienen pantalla.
 //
@@ -810,7 +812,12 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
       <div style={{ padding: "0.75rem 0.75rem", borderTop: "1px solid rgba(255,255,255,0.1)" }}>
         <div style={{ padding: "8px 12px", marginBottom: 6 }}>
           <p style={{ color: "#fff", fontSize: 13, fontWeight: 500, margin: "0 0 4px" }}>{displayName}</p>
-          <span style={{ fontSize: 10, padding: "2px 8px", borderRadius: 20, background: roleColor + "33", color: "#fff", border: `1px solid ${roleColor}55` }}>{user.role}</span>
+          <span style={{ fontSize: 10, padding: "2px 8px", borderRadius: 20, // GOS-477 · ERA EL PEOR DE TODOS: texto BLANCO sobre un tinte al 20% del
+              // color del rol. Medido sobre superficie clara: entre 1,37 y 1,58:1
+              // contra un piso de 4,5 — el rol era prácticamente invisible en modo
+              // claro, y perfecto en oscuro. Ahora el fondo es el color sólido,
+              // oscurecido lo justo para que el blanco se lea en los dos modos.
+              ...distintivo(roleColor), border: `1px solid ${roleColor}55` }}>{user.role}</span>
         </div>
         <button onClick={onOpenProfile}
           style={{ width: "100%", display: "flex", alignItems: "center", gap: 8, padding: "7px 12px", borderRadius: 8, border: "none", background: "transparent", color: "rgba(255,255,255,0.6)", cursor: "pointer", fontSize: 13, marginBottom: 2 }}>
