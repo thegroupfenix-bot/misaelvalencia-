@@ -156,3 +156,33 @@ buscaría —el de la hermana que ya existía— y dejar escrito acá que la med
 es una pista, no una garantía.
 
 **La garantía es el sabotaje, no la cuenta.**
+
+---
+
+## 10 · Buscar una subcadena es ciego a comentar la línea
+
+La lección del punto 3 escrita al revés, y la volví a pisar **el mismo día en que
+escribí este documento**.
+
+La prueba del despliegue comprobaba el blindaje de la unidad de systemd así:
+
+```js
+assert.ok(unidad.includes("NoNewPrivileges=true"));
+```
+
+Comenté la línea en el archivo —`#NoNewPrivileges=true`— y la prueba **siguió
+verde**: el comentario CONTIENE la subcadena. Un servicio expuesto a internet se
+habría quedado sin blindaje con la prueba en verde.
+
+Lo descubrí porque saboteé cada comprobación una por una. De los siete sabotajes
+de ese archivo, **dos no fueron atrapados a la primera**: éste, y otro donde el
+sabotaje ni siquiera se aplicó —el rango de `sed` terminaba en la primera
+coincidencia, que estaba en un comentario del encabezado—.
+
+**Dos cosas, y las dos cuestan lo mismo de olvidar:**
+
+1. Quitar los comentarios antes de mirar, y anclar al principio de línea
+   (`/^Directiva=valor$/m`), no buscar la subcadena suelta.
+2. **Verificar que el sabotaje se aplicó**, imprimiendo la línea saboteada. Un
+   verde con el sabotaje sin aplicar se lee igual que una prueba floja, y lleva
+   a «arreglar» una prueba que estaba bien.
