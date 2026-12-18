@@ -428,3 +428,29 @@ igual de bien en el código que uno que funciona.
 *Señal de que la función que levanta el bloqueo no existe en la pantalla: está
 en la lista de funciones del cliente de API sin llamador.* `updateStatus`
 llevaba meses ahí, y eso ERA el síntoma.
+
+---
+
+## 20 · Casi publico sin prueba la única salida de un bloqueo que yo puse
+
+La pantalla de la revisión legal es **la única forma de activar un contrato**
+desde que el contrato dejó de nacer activo. Si está rota, ningún contrato se
+activa y se para la facturación.
+
+**Iba a mezclarla sin prueba de navegador.** El servidor tenía diez pruebas de
+conducta con los cuatro sabotajes atrapados; la pantalla, ninguna. Y la pantalla
+es lo que convierte el bloqueo en algo que se puede atravesar.
+
+**La regla que faltaba decir:** una pantalla que es la SALIDA de un bloqueo se
+prueba siempre, aunque el servidor esté cubierto. No por simetría con las demás:
+porque el día que falle, lo que se cae no es una gráfica — es la operación.
+
+Y al escribir la prueba apareció, otra vez, **el defecto del punto sobre las
+ramas**: el atributo que la prueba busca estaba solo en la rama normal, no en la
+de carga ni en la de error. La prueba del caso de error fallaba por tiempo
+agotado, no por lo que venía a medir.
+
+**Lo había documentado tres horas antes, con el estado vacío del gráfico de
+bodegas, y lo volví a cometer.** Documentar un error no evita repetirlo; lo que
+lo evita es la prueba que lo atrapa, y por eso la prueba va aunque el servidor
+esté cubierto.

@@ -104,19 +104,32 @@ export default function RevisionLegalDeContrato({ documentId, estadoDocumento,
     } finally { setObrando(false); }
   }
 
+  // EL ATRIBUTO VA EN TODAS LAS RAMAS. Lo escribí sin él en la carga y en el
+  // fallo, y una prueba que espera el panel se quedaba esperando el caso del
+  // error: fallaba por tiempo agotado en vez de por lo que venía a medir.
+  // Es el MISMO defecto que ya había documentado con el estado vacío del
+  // gráfico de bodegas, cometido otra vez tres horas después.
   if (cargando) {
-    return <p style={{ fontSize: 12, color: "var(--muted)", margin: 0 }}>
-      Consultando la revisión legal…
-    </p>;
+    return (
+      <div data-revision-legal={documentId} data-cargando="1">
+        <p style={{ fontSize: 12, color: "var(--muted)", margin: 0 }}>
+          Consultando la revisión legal…
+        </p>
+      </div>
+    );
   }
   if (fallo) {
-    return <p data-fallo-revision="1"
-              style={{ fontSize: 12, margin: 0, padding: "6px 8px",
-                       background: "var(--danger-bg)", color: "var(--on-danger)",
-                       borderRadius: 6 }}>
-      No se pudo consultar la revisión legal: {fallo}. Esto no significa que el
-      contrato no esté revisado.
-    </p>;
+    return (
+      <div data-revision-legal={documentId}>
+        <p data-fallo-revision="1"
+           style={{ fontSize: 12, margin: 0, padding: "6px 8px",
+                    background: "var(--danger-bg)", color: "var(--on-danger)",
+                    borderRadius: 6 }}>
+          No se pudo consultar la revisión legal: {fallo}. Esto no significa que
+          el contrato no esté revisado.
+        </p>
+      </div>
+    );
   }
 
   const motivo = datos?.habilita ? "CONFORME" : (datos?.motivo || "SIN_REVISION");
