@@ -177,9 +177,16 @@ function anular(entregaId, motivo, user) {
                      "nadie puede explicar." };
   }
 
+  // EL FILTRO DE EMPRESA VA ADEMÁS, aunque hoy sea redundante: la fila se buscó
+  // con filtro tres líneas arriba. Es correcta hoy y frágil mañana —el día que
+  // alguien cambie cómo se busca, esto anula de otra empresa sin que nada
+  // avise—. Mismo criterio que `consecutivo.js`, y la segunda vez que las
+  // detectoras me lo señalan hoy: la primera fueron cuatro consultas del
+  // costeo.
   db.prepare(`UPDATE spa_entregas
       SET anulada_en = datetime('now'), anulada_por = ?, anulada_motivo = ?
-    WHERE id = ?`).run(user?.id ?? null, m, e.id);
+    WHERE id = ? AND (? = 1 OR organization_id IS ?)`)
+    .run(user?.id ?? null, m, e.id, a.cruza, a.orgId);
 
   // SE ANULA, NO SE BORRA: el rastro de que hubo una entrega y por qué se quitó
   // es justamente lo que hay que poder mostrar.

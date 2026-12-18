@@ -454,3 +454,30 @@ agotado, no por lo que venía a medir.
 bodegas, y lo volví a cometer.** Documentar un error no evita repetirlo; lo que
 lo evita es la prueba que lo atrapa, y por eso la prueba va aunque el servidor
 esté cubierto.
+
+---
+
+## 21 · Registrar la tabla no basta: hay que filtrar cada consulta
+
+Segunda vez el mismo día, y ya con la lección «aprendida».
+
+En GOS-491 las detectoras me marcaron cuatro consultas del costeo sin filtro de
+empresa. Aprendí la mitad: en GOS-494 **registré la tabla como acotada antes de
+que me lo pidieran** —eso sí lo hice bien— y **se me pasó ponerle el filtro a
+una consulta**, el `UPDATE` que anula una entrega.
+
+Las dos veces la consulta era **correcta hoy**: la fila se había buscado tres
+líneas arriba con su filtro. Y las dos veces era **frágil mañana**: el día que
+alguien cambie cómo se busca el padre, la escritura cruza de empresa sin que
+nada avise.
+
+**Son dos pasos, no uno.** Registrar la tabla hace que las detectoras la miren;
+poner el filtro es lo que la protege. Acordarse del primero y no del segundo
+deja la tabla vigilada y desprotegida — que es, además, el peor de los tres
+estados posibles, porque las detectoras pasan a verde cuando se arregla y uno
+cree que ya está.
+
+**La regla, dicha entera:** una tabla acotada nueva necesita (1) su nombre en el
+registro, (2) el filtro en TODA consulta que la toque —incluidas las que se
+apoyan en que el padre ya vino acotado— y (3) una prueba de conducta en las dos
+direcciones.
