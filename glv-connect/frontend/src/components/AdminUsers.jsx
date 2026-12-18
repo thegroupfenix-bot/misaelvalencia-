@@ -3,6 +3,7 @@ import { api } from "../api.js";
 import { ALL_ROLES } from "../config/productCategories.js";
 import { LANGUAGES } from "../i18n.js";
 import { PANEL_EN_LINEA, alMontar } from "./panelEnLinea.js";
+import { distintivo } from "../lib/distintivo.js";
 
 const ROLE_COLORS = {
   SUPER_ADMIN: "#dc2626", CORPORATE_ADMIN: "#7c3aed", CFO: "#0369a1",
@@ -17,7 +18,10 @@ function RoleBadge({ role }) {
   const label = ALL_ROLES.find(r => r.id === role)?.label?.es || role;
   return (
     <span style={{ fontSize: 11, padding: "2px 10px", borderRadius: 20, fontWeight: 600,
-      background: color + "18", color, border: `1px solid ${color}44` }}>
+      // GOS-477 · Era `color+"18"` con el MISMO color de texto: medido, entre
+      // 2,6 y 4,4:1 según el color, contra un piso de 4,5. Ahora el fondo es
+      // sólido con texto blanco y el borde se queda, que es lo que le da forma.
+      ...distintivo(color), border: `1px solid ${color}44` }}>
       {label}
     </span>
   );

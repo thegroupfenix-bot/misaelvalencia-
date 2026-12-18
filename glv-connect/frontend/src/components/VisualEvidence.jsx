@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { api } from "../api.js";
 import { roleLevel as rl } from "../roleLevels.js";
+import { distintivo } from "../lib/distintivo.js";
 
 
 const EVIDENCE_COLORS = {
@@ -12,7 +13,9 @@ const COUNT_COLORS = {
 
 const badge = (color, label) => (
   <span style={{
-    background: color + "18", color, border: `1px solid ${color}40`,
+    // GOS-477 · Fondo sólido con texto blanco: el par anterior —color sobre su
+    // propio tinte— no llegaba al piso de 4,5:1 en ninguno de los dos modos.
+    ...distintivo(color), border: `1px solid ${color}40`,
     borderRadius: 6, padding: "2px 8px", fontSize: 11, fontWeight: 600, whiteSpace: "nowrap"
   }}>{label}</span>
 );
