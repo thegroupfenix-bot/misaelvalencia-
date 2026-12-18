@@ -279,3 +279,47 @@ HTML, donde el ancho en porcentaje funciona y la etiqueta se acomoda sola.
    recortado en las bodegas de valor pequeño. La conclusión —sacarlo a una lista
    aparte— era peor que el problema que evitaba. La respuesta era una tercera
    columna, que no se me ocurrió hasta ver el dibujo.
+
+---
+
+## 14 · Los colores de la interfaz no sirven como colores de serie
+
+Iba a pintar las dos líneas del gráfico de tendencia con los tokens de la
+aplicación —`--accent`, el azul marino de la marca, y `--gold`—. Parecen bien
+distinguibles.
+
+**El validador los rechazó:** el azul marino queda **fuera de la banda de
+luminosidad** y los dos tienen tan poca saturación que **leen como gris** en un
+gráfico. Pasaban el contraste y la separación para daltonismo; fallaban en ser
+colores de serie.
+
+Son tokens de **interfaz** —marca, acentos, bordes—, hechos para que el texto se
+lea encima y para no gritar. Un color de serie tiene el trabajo contrario:
+distinguirse de otro color de serie a simple vista y con daltonismo.
+
+**La parte de color es computable, así que se computa.** Mi ojo decía que sí;
+las cinco comprobaciones decían que no, y las cinco tenían razón. `--serie-1` y
+`--serie-2` salieron del validador, con el valor de cada tema **elegido** y
+validado contra su propia superficie, no volteado.
+
+**Y un aviso no se descarta.** El naranja queda en 2,88:1 sobre blanco, por
+debajo del piso de 3:1. El método dice que eso **obliga** a relieve: el nombre
+de cada línea va escrito en su extremo, además de la leyenda, y hay vista de
+tabla. No es decoración; es lo que hace legal ese color.
+
+## 15 · Mirar el dibujo, otra vez, y otra vez encontró algo
+
+Segunda vez el mismo día. Seis pruebas en verde sobre la tendencia por mes, y en
+la captura:
+
+- **Las dos etiquetas se pisaban.** Con las dos series terminando en el mismo
+  valor —dos meses en cero—, los nombres se dibujaban uno encima del otro:
+  «Pacfourmaaddo». Ahora, si los extremos quedan a menos de doce unidades, se
+  separan.
+- **No había ninguna cifra en el eje.** La forma de la línea se lee igual con un
+  pico de nueve millones que con uno de nueve mil. Se escribe el techo de la
+  escala: una cifra por punto sería una mancha, y el resto está en la tabla y al
+  pasar el puntero.
+
+**Ninguna de las dos la habría encontrado una afirmación**, porque las dos son
+sobre la RELACIÓN entre cosas que, por separado, estaban bien.
