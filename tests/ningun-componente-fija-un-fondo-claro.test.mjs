@@ -37,6 +37,16 @@ const A_PROPOSITO = {
     'Genera el PDF. Un PDF no tiene modo oscuro ni variables de CSS: el color ' +
     'tiene que ir fijo, y además tiene que ser el claro, porque se imprime ' +
     'sobre papel blanco. Son 415 literales y los 415 están bien.',
+
+  // GOS-489 · El informe ejecutivo en PDF. Mismo motivo, con una vuelta más:
+  // acá el literal marcado es el FONDO DE LA PÁGINA, y una página de PDF es
+  // papel. `@react-pdf/renderer` no entiende `var(--bg)` ni tiene modo oscuro,
+  // y un informe impreso en oscuro gastaría el tóner de la empresa en pintar
+  // el fondo. Es UNO SOLO y es el correcto.
+  'InformeEjecutivoPdf.jsx':
+    'Genera el PDF del informe ejecutivo. El literal es el fondo de la ' +
+    'página, que es papel blanco: un PDF no tiene modo oscuro ni variables ' +
+    'de CSS, y el mismo criterio que exime a GlvPDF.jsx lo exime a él.',
 };
 
 // Lo que cuenta como «claro»: los grises y blancos del tema claro que aparecen

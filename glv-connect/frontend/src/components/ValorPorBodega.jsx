@@ -97,7 +97,10 @@ export default function ValorPorBodega({ filas = [], moneda, mezcla = false,
             </td>
             <td style={{ padding: "4px 0", textAlign: "right", color: "var(--fg)",
                          fontVariantNumeric: "tabular-nums" }}>
-              {plata(f.value, moneda || "COP")}
+              {/* GOS-489 · Con monedas mezcladas el valor de cada bodega es
+                  también una suma mezclada: el servidor la calcula con una
+                  moneda de respaldo. Sin símbolo, igual que el total. */}
+              {plata(f.value, moneda || "COP", mezcla ? { sinMoneda: true } : {})}
             </td>
           </tr>
         ))}

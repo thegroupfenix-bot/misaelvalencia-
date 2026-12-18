@@ -112,6 +112,24 @@ export function plata(valor, moneda = "COP", opciones = {}) {
     // tiene centavos de más.
     : decimalesDe(n);
 
+  // GOS-489 · `sinMoneda`: el número SIN símbolo, para cuando no hay una sola
+  // moneda que ponerle.
+  //
+  // Lo encontré mirando el PDF del informe: el valor del inventario salía como
+  // «$ 10.000.000» con «en varias monedas (COP, USD)» debajo. El signo de peso
+  // está MINTIENDO — viste de pesos una cifra que suma monedas distintas y la
+  // hace parecer defendible, que es justo lo que no es.
+  //
+  // Es el defecto de GOS-466 en otra forma, y lo introduje yo al pasar ese
+  // total por el formateador «solo para darle forma»: la forma incluía el
+  // símbolo. Un total mezclado se muestra DESNUDO, con la advertencia al lado.
+  if (opciones.sinMoneda) {
+    return new Intl.NumberFormat(LOCALES[mon] || PREDETERMINADO, {
+      minimumFractionDigits: decimales,
+      maximumFractionDigits: decimales,
+    }).format(n);
+  }
+
   try {
     return new Intl.NumberFormat(LOCALES[mon] || PREDETERMINADO, {
       style: "currency",
