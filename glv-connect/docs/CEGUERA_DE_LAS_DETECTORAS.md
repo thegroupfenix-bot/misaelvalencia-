@@ -647,3 +647,52 @@ La detectora vigila las dos mitades y cada una lleva su contraprueba. La del
 botón mudo incluye una tercera: que **no** acuse al botón que sí lleva texto al
 lado. Sin esa, el día que alguien la "arregle" de más, pondría rótulos
 redundantes en los 122 que no los necesitan.
+
+---
+
+## 24 · El fondo volteó y la letra no
+
+**GOS-497.** Renderizando la aplicación en **modo oscuro** —que nunca había
+mirado— el distintivo **«Revisión legal conforme»**, el que dice si un contrato
+puede activarse, quedaba casi invisible: verde oscuro sobre verde casi negro.
+
+Medido, no a ojo:
+
+| | claro | oscuro |
+|---|---|---|
+| `--ok-on-tint` sobre `--ok-bg` | 6,41:1 | **2,15:1** |
+| `--warn-on-tint` sobre `--warn-bg` | 6,45:1 | **2,22:1** |
+| `--danger-on-tint` sobre `--danger-bg` | 7,28:1 | **2,07:1** |
+
+El mínimo legible es 4,5:1. Los tres tintes de fondo **sí** tenían versión
+oscura; los tres textos que van encima, **no**. Así que el fondo volteaba, la
+letra se quedaba, y el par dejaba de leerse.
+
+Y el usuario **no puede escaparse**: GOS no tiene interruptor de tema. Lo decide
+el sistema operativo de cada empleado, así que cualquiera con Windows en oscuro
+venía viendo esos distintivos ilegibles.
+
+### Por qué no lo vio la detectora que existía para esto
+
+GOS-384 ya vigilaba exactamente este modo de falla —fondo que voltea, texto que
+no— pero **para un solo par**: el del acento. Una detectora escrita contra el
+caso que la motivó, no contra la clase de defecto. La generalización cuesta lo
+mismo: la nueva mide **doce pares** leyendo el CSS, sin navegador, en
+milisegundos. De los doce, nueve ya estaban bien; encontró exactamente los tres
+rotos y ningún falso positivo.
+
+### Y la trampa, que es la de siempre: el arreglo a medias
+
+**El tema oscuro está escrito dos veces**: una para cuando lo pide el sistema
+operativo (`@media (prefers-color-scheme: dark)`) y otra para cuando se fuerza
+(`:root[data-theme="dark"]`). Arreglar solo uno deja el defecto vivo en la mitad
+de los casos, y la captura se vería bien, porque el navegador usa el primero.
+
+Es el error del punto 21 —el incotérmino normalizado en dos sitios y arreglado
+en uno— con otra ropa. Por eso la detectora separa los **tres ámbitos** y
+nombra cuál falla.
+
+Lo comprobé saboteando **solo el bloque forzado**: la detectora lo acusó por su
+nombre —«OSCURO · forzado»— sin tocar el del sistema. Sin esa contraprueba, una
+detectora que lee los dos bloques y una que lee solo el primero se ven
+exactamente igual en verde.
