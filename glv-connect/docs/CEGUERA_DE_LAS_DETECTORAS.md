@@ -357,3 +357,37 @@ solo el total habría dejado la mentira en las filas.
    advertencia al lado. `plata(..., { sinMoneda: true })`.
 2. **Al arreglar un caso, buscar el mismo caso un nivel más abajo.** Un total
    y sus partes se calculan igual; si el total mentía, las partes también.
+
+---
+
+## 17 · La puerta en rojo fue la mejor noticia del día
+
+Primera corrida roja en muchos ciclos, y las dos fallas eran mías, sobre código
+escrito veinte minutos antes. **Las detectoras hicieron exactamente su trabajo**,
+y encontraron algo que yo no habría buscado.
+
+**La primera cadena.** Registrar mis dos tablas nuevas como acotadas —que es lo
+que exige la detectora de aislamiento— **destapó dos detectoras más**: cuatro
+consultas sin filtro de empresa. Las cuatro eran **correctas hoy** —el padre ya
+venía acotado— y **frágiles**: el día que alguien cambie cómo se busca el padre,
+cruzan sin que nada avise. Se les puso el filtro de todas formas, con el mismo
+criterio que ya estaba escrito en `consecutivo.js`.
+
+**La segunda, y es la que enseña algo nuevo.** La detectora
+`fallo-no-es-lista-vacia` me marcó la pantalla del costeo. Yo SÍ manejaba el
+error de la carga principal. Lo que no manejaba era **el de la segunda carga**:
+si el catálogo de categorías no llega, el desplegable sale vacío, nadie puede
+agregar una línea y **un 500 se lee como «no hay categorías»**.
+
+**Una pantalla con dos cargas tiene dos fallos que contar, y es fácil acordarse
+solo del primero.**
+
+**Y la detectora acertó por el motivo equivocado.** Busca `<Fallo`, `error =`,
+`error:` o `.error`. Mi código tenía `const { datos, cargando, error } =
+useDatos(...)` y después `if (error) return ...`: maneja el error y **no casa
+con ninguno de los cuatro patrones**. O sea que me habría marcado igual aunque
+las dos cargas estuvieran bien.
+
+Eso no la hace inútil —encontró un defecto real— pero sí quiere decir que
+**pasar la detectora no prueba que los fallos se manejen**: basta mencionar
+`.error` en cualquier parte. Vale para encontrar, no para certificar.

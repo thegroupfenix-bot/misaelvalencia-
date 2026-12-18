@@ -47,6 +47,16 @@ export default function CosteoDeOperacion({ operationId, puedeEditar = true }) {
   if (error) return <Card tone="danger">{error.message}</Card>;
 
   const costeo = datos?.costeo || null;
+
+  // GOS-491 · EL FALLO DEL CATÁLOGO TAMBIÉN SE DICE.
+  //
+  // Manejaba el error de la carga principal y NO el de la segunda. Si el
+  // catálogo de categorías no carga, el desplegable sale vacío: un 500 se lee
+  // como «no hay categorías», nadie puede agregar una línea y nadie sabe por
+  // qué. Lo encontró la detectora `fallo-no-es-lista-vacia`, que existe
+  // exactamente para esto.
+  const falloCatalogo = cat.error ? cat.error.message : null;
+
   const categorias = cat.datos?.categorias || [];
   const traenFlete = cat.datos?.ya_traen_flete || [];
   const traenSeguro = cat.datos?.ya_traen_seguro || [];
@@ -189,6 +199,16 @@ export default function CosteoDeOperacion({ operationId, puedeEditar = true }) {
 
           {abierto && puedeEditar && (
             <div style={{ marginTop: 10 }}>
+              {falloCatalogo && (
+                <p data-fallo-catalogo="1"
+                   style={{ margin: "0 0 8px", fontSize: 11.5, padding: "6px 8px",
+                            background: "var(--danger-bg)",
+                            color: "var(--on-danger)", borderRadius: 6 }}>
+                  No se pudo cargar el catálogo de categorías: {falloCatalogo}.
+                  Sin él no se puede agregar una línea — y el desplegable vacío
+                  no significa que no haya categorías.
+                </p>
+              )}
               {!cuadro ? (
                 <div style={{ display: "flex", gap: 8 }}>
                   <Btn onClick={() => setCuadro(true)}>Agregar una línea</Btn>

@@ -82,9 +82,21 @@ function abrir({ operationId, currency, note }, user) {
                      "moneda de presentación no hay total que defender." };
   }
 
+  // EL FILTRO DE EMPRESA VA ADEMÁS, aunque hoy sea redundante.
+  //
+  // Las cuatro consultas de este archivo que tocan las tablas del costeo
+  // llegan con el padre YA ACOTADO: la operación se buscó con filtro, el
+  // costeo también. Son correctas hoy. Y son frágiles: el día que alguien
+  // cambie cómo se busca el padre, cruzan de empresa sin que nada avise.
+  //
+  // Es el mismo criterio que ya está escrito en `consecutivo.js` —«el filtro
+  // va ADEMÁS del prefijo; es redundante hoy y es lo que impide que un cambio
+  // futuro vuelva a mezclar sin que nada avise»— y lo exige la detectora de
+  // fugas, que marcó las cuatro.
   const ya = db.prepare(
     `SELECT id FROM operation_costings
-      WHERE operation_id = ? AND status = 'BORRADOR'`).get(op.id);
+      WHERE operation_id = ? AND status = 'BORRADOR'
+        AND (? = 1 OR organization_id IS ?)`).get(op.id, a.cruza, a.orgId);
   if (ya) {
     return { ok: false, error: "YA_HAY_COSTEO_ABIERTO", costing_id: ya.id,
              detail: "Esta operación ya tiene un costeo en borrador. Dos " +
@@ -215,7 +227,8 @@ function resumen(costingId, user) {
 
   const lineas = db.prepare(
     `SELECT * FROM operation_costing_lines WHERE costing_id = ?
-      ORDER BY category, id`).all(c.id);
+        AND (? = 1 OR organization_id IS ?)
+      ORDER BY category, id`).all(c.id, a.cruza, a.orgId);
 
   // Se suma SIEMPRE el importe ya convertido, nunca el original: sumar
   // `amount_minor` de líneas en monedas distintas da un número que no es nada.
@@ -267,7 +280,9 @@ function cerrar(costingId, user) {
     return { ok: false, error: "COSTEO_CERRADO", closed_at: c.closed_at };
   }
   const cuantas = db.prepare(
-    "SELECT COUNT(*) n FROM operation_costing_lines WHERE costing_id = ?").get(c.id).n;
+    `SELECT COUNT(*) n FROM operation_costing_lines
+      WHERE costing_id = ? AND (? = 1 OR organization_id IS ?)`)
+    .get(c.id, a.cruza, a.orgId).n;
   if (!cuantas) {
     return { ok: false, error: "COSTEO_SIN_LINEAS",
              detail: "Un costeo sin una sola línea cierra en cero, y un cero " +
@@ -275,7 +290,8 @@ function cerrar(costingId, user) {
   }
   db.prepare(`UPDATE operation_costings
       SET status = 'CERRADO', closed_at = datetime('now'), closed_by = ?
-    WHERE id = ?`).run(user?.id ?? null, c.id);
+    WHERE id = ? AND (? = 1 OR organization_id IS ?)`)
+    .run(user?.id ?? null, c.id, a.cruza, a.orgId);
   return { ok: true, costing_id: c.id, lineas: cuantas };
 }
 

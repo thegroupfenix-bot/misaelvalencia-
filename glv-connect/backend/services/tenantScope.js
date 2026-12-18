@@ -361,6 +361,11 @@ const ORG_SCOPED = new Set([
   // conducta en `tests/costeo-de-agro-no-cruza-empresa.test.js`.
   "agro_costings",
   "operations_spine",
+  // GOS-491 · El costeo de la operación. Es la estructura de costo con la que
+  // se compite: que una empresa del grupo vea la de otra es la fuga que más
+  // cuesta de todas.
+  "operation_costings",
+  "operation_costing_lines",
   // ─── GOS-200 · Las dos tablas del sistema de gestión ──────────────────────
   //
   // `mg_audits` y `mg_findings` tenían la columna desde su alta y NINGUNA
