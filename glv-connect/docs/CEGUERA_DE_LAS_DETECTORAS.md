@@ -506,6 +506,22 @@ prueba que lo que mira está bien, no que esté mirando todo. Un formato nuevo q
 no casa con su patrón es invisible, y la detectora sigue verde mientras el
 defecto crece debajo.
 
-**Cómo se habría visto antes:** el contador debería contar los TRES formatos, o
-mejor, el documento debería tener uno solo. Lo segundo es más barato y es lo que
-hay que hacer cuando se vuelva a tocar esa lista.
+**Cómo se cerró, y el número era peor de lo que creí:** al hacer que el contador
+reconociera los tres formatos aparecieron **seis más**. No eran 49 ni 62:
+**eran 68**. Diecinueve preguntas escritas, numeradas y sin contestar que la
+cuenta no veía — P55 a P64 por llevar el punto dentro de las negritas, y P65 a
+P73 por ser encabezados.
+
+La cuenta ahora cuadra sola: 68 vivas más 5 contestadas son 73, el último número
+asignado, sin huecos. Esa comprobación —que los números no tengan saltos— es lo
+que habría delatado el hueco años antes, y no estaba.
+
+**Y una cosa que el sabotaje NO pudo demostrar.** Quitar el patrón de encabezado
+no pone roja la detectora, porque la hoja de respuesta lista esas nueve en una
+tabla y el otro patrón las recoge. Los dos se cubren entre sí, igual que las dos
+normalizaciones del incotérmino (punto 21 de este documento).
+
+Así que en vez de un sabotaje va una prueba **contra un documento sintético**
+donde la pregunta existe SOLO como encabezado. Es la única forma de demostrar
+que ese patrón sirve: el día que alguien quite la tabla, es lo único que impide
+que vuelvan a ser invisibles.

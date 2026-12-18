@@ -5,14 +5,17 @@
 
 ## HOJA DE RESPUESTA · conteste en una línea, en cualquier orden
 
-**Hay 62 preguntas abiertas en total.** Las de esta tabla son las **trece más
+**Hay 68 preguntas abiertas en total.** Las de esta tabla son las **trece más
 recientes y las que más desbloquean**; la lista completa está más abajo.
 
-> Y conviene que sepa de dónde sale ese 62: el encabezado de la lista decía
-> **49**. Trece llevaban tiempo invisibles para la cuenta —éstas— porque las
-> escribí con un formato que el contador no reconoce. Se destapó al ponerlas en
-> esta tabla. El documento que usted abre para contestar le estaba diciendo que
-> faltaban menos de las que faltan.
+> Y conviene que sepa de dónde sale ese 68: el encabezado de la lista decía
+> **49**. **Diecinueve preguntas eran invisibles para la cuenta** —no borradas:
+> escritas, numeradas y sin contestar— porque se escribieron con formatos que
+> el contador no reconocía. Se destapó al poner trece de ellas en esta tabla, y
+> al arreglar el contador aparecieron seis más.
+>
+> El documento que usted abre para contestar le estaba diciendo que faltaban
+> **49** cuando faltaban **68**.
 
 No son todas del mismo esfuerzo. **Esta tabla separa las que usted contesta
 ahora mismo de las que necesitan que alguien busque un dato.** Con contestar UNA
@@ -116,18 +119,27 @@ historia: muestran qué se preguntó y en qué orden.
 
 ---
 
-## LAS 62 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
+## LAS 68 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
 
-> **CORREGIDO EL 2026-12-18.** Este encabezado decía **49** y hay **62**. No es
-> que aparecieran trece preguntas nuevas: **trece llevaban tiempo invisibles
-> para la cuenta** —P61 a P73— porque las escribí con un formato de encabezado
-> que el contador de la detectora no reconoce. Entre ellas las cuatro que más
-> le vengo insistiendo.
+> **CORREGIDO DOS VECES EL 2026-12-18, y la segunda es peor que la primera.**
 >
-> Lo descubrió la detectora `la-lista-de-preguntas-no-miente` cuando la hoja de
-> respuesta las puso en una tabla y por fin se contaron. Dicho de otro modo:
-> **el documento que usted abre para contestar le estaba diciendo que faltaban
-> menos de las que faltan.**
+> Este encabezado decía **49**. Lo corregí a **62** al descubrir que trece
+> preguntas no se contaban. Después arreglé el contador para que reconociera
+> los tres formatos que de verdad usa el documento, y **el número real resultó
+> ser 68**.
+>
+> **Diecinueve preguntas eran invisibles para la cuenta.** No desaparecieron ni
+> se borraron: estaban escritas, numeradas y sin contestar, y el contador no
+> las veía porque cada grupo usaba un formato distinto —P55 a P64 con el punto
+> dentro de las negritas, P65 a P73 como encabezado—.
+>
+> **El documento que usted abre para contestar le decía que faltaban 49 cuando
+> faltaban 68.** Y la detectora que existe para impedir exactamente eso estaba
+> EN VERDE, porque cuadraba con lo que ella podía ver.
+>
+> La cuenta ahora cuadra sola: 68 vivas más 5 contestadas son 73, que es el
+> último número asignado, sin huecos. El contador mira los tres formatos, así
+> que un formato nuevo ya no puede esconder nada.
 
 **Actualizado: 2026-12-12 (GOS-303).** El dueño pidió la lista numerada de
 corrido para contestar una por una. **Estos números son los que valen**: P1 a
