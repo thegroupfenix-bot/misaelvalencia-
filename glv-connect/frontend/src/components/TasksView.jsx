@@ -75,7 +75,7 @@ export function TasksView({ user, showNotif }) {
         </div>
         <button onClick={() => setShowCreate(true)}
           style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 18px", background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 8, fontSize: 14, fontWeight: 500, cursor: "pointer" }}>
-          <i className="ti ti-plus" style={{ fontSize: 16 }} />Nueva Tarea
+          <i aria-hidden="true" className="ti ti-plus" style={{ fontSize: 16 }} />Nueva Tarea
         </button>
       </div>
 
@@ -103,12 +103,12 @@ export function TasksView({ user, showNotif }) {
 
       {loading ? (
         <div style={{ textAlign: "center", padding: "4rem", color: "var(--color-text-secondary)" }}>
-          <i className="ti ti-loader-2" style={{ fontSize: 36, display: "block", marginBottom: 12, opacity: 0.5 }} />
+          <i aria-hidden="true" className="ti ti-loader-2" style={{ fontSize: 36, display: "block", marginBottom: 12, opacity: 0.5 }} />
           <p>Cargando tareas...</p>
         </div>
       ) : tasks.length === 0 ? (
         <div style={{ textAlign: "center", padding: "4rem", color: "var(--color-text-secondary)" }}>
-          <i className="ti ti-checklist" style={{ fontSize: 48, display: "block", marginBottom: 12, opacity: 0.4 }} />
+          <i aria-hidden="true" className="ti ti-checklist" style={{ fontSize: 48, display: "block", marginBottom: 12, opacity: 0.4 }} />
           <p>No hay tareas registradas.</p>
           <button onClick={() => setShowCreate(true)}
             style={{ marginTop: 12, padding: "9px 20px", background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 8, fontSize: 14, cursor: "pointer" }}>
@@ -155,9 +155,9 @@ function TaskCard({ task, user, onStatusChange, onDelete }) {
           <p style={{ fontSize: 14, fontWeight: 600, color: "var(--color-text-primary)", margin: "0 0 4px" }}>{task.title}</p>
           {task.description && <p style={{ fontSize: 12, color: "var(--color-text-secondary)", margin: 0, lineHeight: 1.4 }}>{task.description}</p>}
           <div style={{ display: "flex", gap: 12, marginTop: 8, fontSize: 11, color: "var(--color-text-secondary)" }}>
-            {task.assigned_name && <span><i className="ti ti-user" style={{ fontSize: 12, marginRight: 4, verticalAlign: -1 }} />{task.assigned_name}</span>}
-            {task.deadline && <span><i className="ti ti-calendar" style={{ fontSize: 12, marginRight: 4, verticalAlign: -1 }} />{task.deadline}</span>}
-            <span><i className="ti ti-clock" style={{ fontSize: 12, marginRight: 4, verticalAlign: -1 }} />{task.created_at?.split("T")[0]}</span>
+            {task.assigned_name && <span><i aria-hidden="true" className="ti ti-user" style={{ fontSize: 12, marginRight: 4, verticalAlign: -1 }} />{task.assigned_name}</span>}
+            {task.deadline && <span><i aria-hidden="true" className="ti ti-calendar" style={{ fontSize: 12, marginRight: 4, verticalAlign: -1 }} />{task.deadline}</span>}
+            <span><i aria-hidden="true" className="ti ti-clock" style={{ fontSize: 12, marginRight: 4, verticalAlign: -1 }} />{task.created_at?.split("T")[0]}</span>
           </div>
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-end" }}>
@@ -172,7 +172,7 @@ function TaskCard({ task, user, onStatusChange, onDelete }) {
             </button>
             <button onClick={() => onDelete(task.id)} title="Eliminar"
               style={{ padding: "4px 8px", borderRadius: 6, border: "none", background: "#fee2e2", cursor: "pointer", fontSize: 12, color: "#991b1b" }}>
-              <i className="ti ti-trash" style={{ fontSize: 13 }} />
+              <i aria-hidden="true" className="ti ti-trash" style={{ fontSize: 13 }} />
             </button>
           </div>
         </div>

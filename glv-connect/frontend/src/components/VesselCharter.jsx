@@ -1159,7 +1159,7 @@ export default function VesselCharter({ user }) {
   return (
     <div style={css.wrap}>
       <div style={css.header}>
-        <i className="ti ti-anchor" style={{ fontSize: 28, color: "var(--accent)" }} />
+        <i aria-hidden="true" className="ti ti-anchor" style={{ fontSize: 28, color: "var(--accent)" }} />
         <span style={css.title}>Buques & Chartering</span>
       </div>
 

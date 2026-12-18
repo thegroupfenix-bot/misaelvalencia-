@@ -109,7 +109,7 @@ function EmptyState({ icon, text }) {
 }
 
 function Loading() {
-  return <div style={s.empty}><i className="ti ti-loader" style={{ animation:"spin 1s linear infinite" }}></i> Cargando...</div>;
+  return <div style={s.empty}><i aria-hidden="true" className="ti ti-loader" style={{ animation:"spin 1s linear infinite" }}></i> Cargando...</div>;
 }
 
 // ─── GOS-400 · EL AVISO DE «MOTIVO OBLIGATORIO» ERA UN `alert` DEL NAVEGADOR ─
@@ -199,7 +199,7 @@ function PanelOperativo({ user, setSubview }) {
 
       <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"16px" }}>
         <div style={s.card}>
-          <div style={s.sectionTitle}>Próximos ETD <i className="ti ti-ship"/></div>
+          <div style={s.sectionTitle}>Próximos ETD <i aria-hidden="true" className="ti ti-ship"/></div>
           {data.upcoming_etd?.length ? (
             <table style={s.table}>
               <thead><tr><th style={s.th}>Operación</th><th style={s.th}>Buque</th><th style={s.th}>ETD</th></tr></thead>
@@ -216,7 +216,7 @@ function PanelOperativo({ user, setSubview }) {
           ) : <EmptyState icon="calendar-off" text="Sin ETD próximos"/>}
         </div>
         <div style={s.card}>
-          <div style={s.sectionTitle}>Próximos ETA <i className="ti ti-anchor"/></div>
+          <div style={s.sectionTitle}>Próximos ETA <i aria-hidden="true" className="ti ti-anchor"/></div>
           {data.upcoming_eta?.length ? (
             <table style={s.table}>
               <thead><tr><th style={s.th}>Operación</th><th style={s.th}>Buque</th><th style={s.th}>ETA</th></tr></thead>
@@ -272,7 +272,7 @@ function OperacionesList({ user, setSubview, setSelectedOpId }) {
         </div>
         {level >= 40 && user?.role !== "CLIENT" && (
           <button style={s.btn()} onClick={() => setSubview("new-op")}>
-            <i className="ti ti-plus"/> Nueva Operación
+            <i aria-hidden="true" className="ti ti-plus"/> Nueva Operación
           </button>
         )}
       </div>
@@ -304,7 +304,7 @@ function OperacionesList({ user, setSubview, setSelectedOpId }) {
                 <td style={s.td}>{op.responsible_username||"—"}</td>
                 <td style={s.td}>
                   <button style={s.btnSm()} onClick={() => { setSelectedOpId(op.id); setSubview("op-detail"); }}>
-                    Ver <i className="ti ti-chevron-right"/>
+                    Ver <i aria-hidden="true" className="ti ti-chevron-right"/>
                   </button>
                 </td>
               </tr>
@@ -347,7 +347,7 @@ function NuevaOperacion({ user, setSubview, setSelectedOpId, showNotif }) {
   return (
     <div>
       <button style={s.back} onClick={() => setSubview("operaciones")}>
-        <i className="ti ti-arrow-left"/> Volver
+        <i aria-hidden="true" className="ti ti-arrow-left"/> Volver
       </button>
       <div style={s.card}>
         <div style={s.sectionTitle}>Nueva Operación Logística</div>
@@ -411,7 +411,7 @@ function NuevaOperacion({ user, setSubview, setSelectedOpId, showNotif }) {
         </div>
         <div style={{ marginTop:"16px", display:"flex", gap:"8px" }}>
           <button style={s.btn()} onClick={submit} disabled={saving}>
-            {saving ? "Creando..." : <><i className="ti ti-plus"/> Crear Operación</>}
+            {saving ? "Creando..." : <><i aria-hidden="true" className="ti ti-plus"/> Crear Operación</>}
           </button>
           <button style={s.btnOutline} onClick={() => setSubview("operaciones")}>Cancelar</button>
         </div>
@@ -495,7 +495,7 @@ function DetalleOperacion({ user, opId, setSubview, showNotif }) {
   return (
     <div>
       <button style={s.back} onClick={() => setSubview("operaciones")}>
-        <i className="ti ti-arrow-left"/> Volver a Operaciones
+        <i aria-hidden="true" className="ti ti-arrow-left"/> Volver a Operaciones
       </button>
 
       {/* Header */}
@@ -611,7 +611,7 @@ function DetalleOperacion({ user, opId, setSubview, showNotif }) {
             <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:"12px" }}>
               <div style={s.sectionTitle}>Datos del viaje</div>
               {canEdit && <button style={s.btn()} onClick={() => setVoyageForm(op.voyage||{})}>
-                <i className="ti ti-pencil"/> {op.voyage ? "Editar" : "Registrar viaje"}
+                <i aria-hidden="true" className="ti ti-pencil"/> {op.voyage ? "Editar" : "Registrar viaje"}
               </button>}
             </div>
             {op.voyage ? (
@@ -683,7 +683,7 @@ function DetalleOperacion({ user, opId, setSubview, showNotif }) {
         <div>
           <div style={{ display:"flex", justifyContent:"flex-end", marginBottom:"12px" }}>
             {canEdit && <button style={s.btn()} onClick={() => setContainerForm({ container_number:"", container_type:"40GP" })}>
-              <i className="ti ti-plus"/> Añadir contenedor
+              <i aria-hidden="true" className="ti ti-plus"/> Añadir contenedor
             </button>}
           </div>
           {op.containers?.length ? (
@@ -762,7 +762,7 @@ function DetalleOperacion({ user, opId, setSubview, showNotif }) {
         <div>
           <div style={{ display:"flex", justifyContent:"flex-end", marginBottom:"12px" }}>
             {canEdit && <button style={s.btn()} onClick={() => setMilestoneForm({ milestone_key:"", milestone_label:"", planned_date:"" })}>
-              <i className="ti ti-plus"/> Añadir hito
+              <i aria-hidden="true" className="ti ti-plus"/> Añadir hito
             </button>}
           </div>
           {op.milestones?.length ? (
@@ -831,7 +831,7 @@ function DetalleOperacion({ user, opId, setSubview, showNotif }) {
         <div>
           <div style={{ display:"flex", justifyContent:"flex-end", marginBottom:"12px" }}>
             {canEdit && <button style={s.btn("#d97706")} onClick={() => setIncidentForm({ type:"DELAY", severity:"MEDIUM", description:"" })}>
-              <i className="ti ti-alert-triangle"/> Reportar incidencia
+              <i aria-hidden="true" className="ti ti-alert-triangle"/> Reportar incidencia
             </button>}
           </div>
           {op.incidents?.length ? (
@@ -989,7 +989,7 @@ function ProveedoresLogisticos({ user, showNotif }) {
         <div style={s.sectionTitle}>Proveedores y Operadores Logísticos</div>
         {level >= 45 && (
           <button style={s.btn()} onClick={() => setForm({ name:"", type:"NAVIERA", country:"" })}>
-            <i className="ti ti-plus"/> Nuevo proveedor
+            <i aria-hidden="true" className="ti ti-plus"/> Nuevo proveedor
           </button>
         )}
       </div>
@@ -1108,7 +1108,7 @@ function MisOperaciones({ user, setSubview, setSelectedOpId }) {
   return (
     <div>
       <div style={{ marginBottom:"16px", fontSize:"13px", color:"var(--color-text-secondary)" }}>
-        <i className="ti ti-info-circle"/> Visualiza el estado de tus exportaciones activas.
+        <i aria-hidden="true" className="ti ti-info-circle"/> Visualiza el estado de tus exportaciones activas.
       </div>
       {loading ? <Loading /> : ops.length === 0 ? (
         <EmptyState icon="ship" text="Sin operaciones activas"/>
@@ -1131,7 +1131,7 @@ function MisOperaciones({ user, setSubview, setSelectedOpId }) {
                 <td style={s.td}>{op.estimated_delivery_date||"—"}</td>
                 <td style={s.td}>
                   <button style={s.btnSm()} onClick={() => { setSelectedOpId(op.id); setSubview("op-detail"); }}>
-                    Ver <i className="ti ti-chevron-right"/>
+                    Ver <i aria-hidden="true" className="ti ti-chevron-right"/>
                   </button>
                 </td>
               </tr>
@@ -1165,7 +1165,7 @@ export default function OperationsLogistics({ user, setView, showNotif }) {
   return (
     <div style={s.page}>
       <div style={s.header}>
-        <h1 style={s.title}><i className="ti ti-container" style={{ marginRight:"8px" }}/>Operaciones y Logística</h1>
+        <h1 style={s.title}><i aria-hidden="true" className="ti ti-container" style={{ marginRight:"8px" }}/>Operaciones y Logística</h1>
       </div>
 
       {subview !== "op-detail" && (

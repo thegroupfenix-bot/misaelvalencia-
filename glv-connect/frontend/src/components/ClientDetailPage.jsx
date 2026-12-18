@@ -433,7 +433,7 @@ export default function ClientDetailPage({ clientId, setView, user, showNotif })
       {/* Header */}
       <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 20, flexWrap: "wrap" }}>
         <button onClick={() => setView("clients")} style={{ background: "none", border: "0.5px solid var(--color-border-secondary)", borderRadius: 8, padding: "7px 14px", fontSize: 13, cursor: "pointer", color: "var(--color-text-primary)", display: "flex", alignItems: "center", gap: 6 }}>
-          <i className="ti ti-arrow-left" /> Volver
+          <i aria-hidden="true" className="ti ti-arrow-left" /> Volver
         </button>
         <div style={{ flex: 1 }}>
           <h1 style={{ fontSize: 20, fontWeight: 700, margin: 0, color: "var(--color-text-primary)" }}>
@@ -444,7 +444,7 @@ export default function ClientDetailPage({ clientId, setView, user, showNotif })
         {user?.role === "SUPER_ADMIN" && (
           <button onClick={handleDelete} disabled={deleting}
             style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 16px", background: "transparent", color: "#dc2626", border: "0.5px solid #fca5a5", borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: deleting ? "not-allowed" : "pointer", whiteSpace: "nowrap" }}>
-            <i className="ti ti-trash-x" style={{ fontSize: 14 }} />
+            <i aria-hidden="true" className="ti ti-trash-x" style={{ fontSize: 14 }} />
             {deleting ? "Eliminando…" : "ELIMINAR CLIENTE"}
           </button>
         )}

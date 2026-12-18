@@ -201,22 +201,40 @@ export default function SaldoDelContrato({ documentId, puedeImputar = false }) {
         <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid",
                      gap: 3 }}>
           {entregas.map((e) => (
+            // GOS-496 · EL BOTÓN EN SU PROPIA COLUMNA, NO PEGADO AL TEXTO.
+            // Iba justo después de la nota, así que el borde izquierdo de
+            // cada «Anular» caía donde terminara el texto de esa entrega:
+            // tres botones en tres sitios distintos, un borde serrucho.
+            // Lo vi mirando la captura. Con la columna fija quedan
+            // alineados y la lista se lee de un vistazo.
             <li key={e.id} style={{ fontSize: 11,
-                                    color: e.anulada_en ? "var(--muted)" : "var(--fg)" }}>
-              {/* LA ANULADA SE VE, TACHADA. Se anula, no se borra: el rastro de
-                  que hubo una entrega y por qué se quitó es lo que hay que
-                  poder mostrar. */}
-              <span style={{ textDecoration: e.anulada_en ? "line-through" : "none" }}>
-                {e.fecha} · {e.cantidad} {e.unidad}
+                                    color: e.anulada_en ? "var(--muted)" : "var(--fg)",
+                                    display: "grid",
+                                    gridTemplateColumns: "1fr auto",
+                                    gap: 10, alignItems: "baseline" }}>
+              <span>
+                {/* LA ANULADA SE VE, TACHADA. Se anula, no se borra: el rastro
+                    de que hubo una entrega y por qué se quitó es lo que hay
+                    que poder mostrar. */}
+                <span style={{ textDecoration: e.anulada_en ? "line-through" : "none" }}>
+                  {e.fecha} · {e.cantidad} {e.unidad}
+                </span>
+                {e.nota ? ` · ${e.nota}` : ""}
+                {e.anulada_en ? ` · anulada: ${e.anulada_motivo}` : ""}
               </span>
-              {e.nota ? ` · ${e.nota}` : ""}
-              {e.anulada_en
-                ? ` · anulada: ${e.anulada_motivo}`
-                : (puedeImputar && (
+              {!e.anulada_en
+                && (puedeImputar && (
                     <span data-accion="anular-entrega"
-                          style={{ marginLeft: 6, display: "inline-block" }}>
+                          style={{ display: "inline-block" }}>
+                      {/* VARIANTE DISCRETA, NO LA ROJA. Con `danger` salía un
+                          bloque rojo por cada entrega, y lo más llamativo de
+                          la pantalla pasaba a ser la acción MENOS importante:
+                          tres botones de anular gritando sobre una lista de
+                          embarques que están bien. Lo vi en la captura, no en
+                          las pruebas. La confirmación sigue pidiendo motivo. */}
                       <AccionConMotivo
-                        etiqueta="anular"
+                        etiqueta="Anular"
+                        variant="default"
                         titulo="¿Por qué se anula esta entrega?"
                         hint={"Sin motivo escrito, el saldo cambia y después " +
                               "nadie puede explicar el descuadre."}

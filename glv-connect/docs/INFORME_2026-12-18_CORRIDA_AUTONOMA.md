@@ -22,6 +22,38 @@ veinticuatro mensajes de commit tampoco. **Si solo va a leer una sección, lea l
 **Hoy van 25 commits y 17 solicitudes de incorporación, todas fusionadas con la
 verificación en verde.** Usted no vio ninguna.
 
+### GOS-496 · LA NOCHE DEL 18 · GOS deja de necesitar internet para verse
+
+Lo encontré **mirando una captura**, y al principio lo descarté como defecto de
+mi banco de pruebas. Era al revés: el banco estaba mostrando lo que usted vería.
+
+Hasta hoy, cada vez que alguien abría GOS el navegador salía a internet a pedir
+dos cosas a servidores públicos: la tipografía a Google y **los 129 iconos** a
+un CDN. Eso significa que **el día que se cae el enlace —el día exacto para el
+que usted está contratando el segundo operador— el servidor de su oficina sigue
+sano, a tres metros, y la aplicación igual se ve rota.** Los iconos desaparecen
+y quedan recuadros vacíos.
+
+Dos cosas más que no son estéticas: los iconos se pedían con `@latest`, así que
+la versión podía cambiar sola sin un despliegue nuestro; y un CDN comprometido
+mete hojas de estilo arbitrarias dentro de un ERP que maneja contratos y plata.
+
+**Ya no.** La tipografía y los iconos viajan dentro de la aplicación y salen del
+mismo servidor. Pesa 5,3 MB más en disco, pero el navegador **descarga lo mismo
+que antes**: unos 830 KB la primera vez, los mismos que bajaba del CDN. Lo único
+que cambió es de dónde salen. Y el proxy ahora los cachea para siempre, cosa
+que antes no hacía, así que la segunda visita no vuelve a pedirlos.
+
+**Y al arreglarlo se destapó algo que llevaba meses vivo.** Una prueba en verde
+se puso roja: el glifo del icono entraba en el nombre del botón, así que un
+lector de pantalla venía anunciando un carácter mudo antes de cada «Aprobar».
+En producción, con internet, **eso ya pasaba**; la prueba estaba verde solo
+porque el banco corría sin red. Los 129 iconos quedaron marcados como
+decorativos, y los **siete botones que son solo un icono** —borrar, volver,
+cerrar, actualizar— llevan ahora nombre y rótulo al pasar el ratón, porque
+esconderles el dibujito sin ponerles nombre los habría dejado mudos del todo:
+mejorar 122 dañando 7 es exactamente lo que no se puede hacer.
+
 ### Lo que ahora se puede hacer y antes no
 
 | | |

@@ -111,7 +111,7 @@ export function FinanceView({ showNotif }) {
 
       {loading ? (
         <div style={{ textAlign: "center", padding: "4rem", color: "var(--color-text-secondary)" }}>
-          <i className="ti ti-loader-2" style={{ fontSize: 36, display: "block", marginBottom: 12, opacity: 0.5 }} />
+          <i aria-hidden="true" className="ti ti-loader-2" style={{ fontSize: 36, display: "block", marginBottom: 12, opacity: 0.5 }} />
           <p>Cargando datos financieros...</p>
         </div>
       ) : (
@@ -141,7 +141,7 @@ function LoadError({ onRetry }) {
 function UnavailableState({ onRetry }) {
   return (
     <div role="status" style={{ textAlign: "center", padding: "4rem 1rem", color: "var(--color-text-secondary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 12, background: "var(--color-background-primary)" }}>
-      <i className="ti ti-chart-bar-off" style={{ fontSize: 32, display: "block", marginBottom: 12 }} />
+      <i aria-hidden="true" className="ti ti-chart-bar-off" style={{ fontSize: 32, display: "block", marginBottom: 12 }} />
       <p style={{ margin: "0 0 14px" }}>El resumen financiero no está disponible por ahora.</p>
       <button type="button" onClick={onRetry} style={{ padding: "8px 14px", border: "none", borderRadius: 7, background: "#1B2A4A", color: "white", cursor: "pointer", fontWeight: 600 }}>Reintentar carga</button>
     </div>

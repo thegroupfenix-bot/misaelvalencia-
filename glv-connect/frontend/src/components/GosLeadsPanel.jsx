@@ -404,7 +404,7 @@ export function GosLeadsPanel({ user, showNotif }) {
         {(kycFilter || countryFilter || agentFilter || search) && (
           <button onClick={() => { setKycFilter(""); setCountryFilter(""); setAgentFilter(""); setSearch(""); }}
             style={{ padding: "8px 12px", border: "0.5px solid var(--color-border-secondary)", borderRadius: 8, fontSize: 13, background: "var(--color-background-primary)", color: "var(--color-text-secondary)", cursor: "pointer" }}>
-            <i className="ti ti-x" style={{ fontSize: 13 }} /> Limpiar
+            <i aria-hidden="true" className="ti ti-x" style={{ fontSize: 13 }} /> Limpiar
           </button>
         )}
       </div>
@@ -413,11 +413,11 @@ export function GosLeadsPanel({ user, showNotif }) {
       {/* Table */}
       {loading ? (
         <div style={{ textAlign: "center", padding: "3rem", color: "var(--color-text-secondary)" }}>
-          <i className="ti ti-loader ti-spin" style={{ fontSize: 28, display: "block", marginBottom: 8 }} />Cargando leads...
+          <i aria-hidden="true" className="ti ti-loader ti-spin" style={{ fontSize: 28, display: "block", marginBottom: 8 }} />Cargando leads...
         </div>
       ) : filtered.length === 0 ? (
         <div style={{ textAlign: "center", padding: "4rem", color: "var(--color-text-secondary)" }}>
-          <i className="ti ti-users-group" style={{ fontSize: 48, display: "block", marginBottom: 12, opacity: 0.3 }} />
+          <i aria-hidden="true" className="ti ti-users-group" style={{ fontSize: 48, display: "block", marginBottom: 12, opacity: 0.3 }} />
           <p style={{ margin: 0 }}>No se encontraron leads con los filtros seleccionados.</p>
         </div>
       ) : (
@@ -544,7 +544,7 @@ function KycModal({ lead, detail, loading, agents, editMode, saving, statusChang
       <div style={{ background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-secondary)", borderRadius: 16, width: "100%", maxWidth: 800 }}>
         <div style={{ padding: "0.75rem 1.5rem 0" }}>
           <button type="button" data-volver-listado onClick={onClose} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--color-text-secondary)", fontSize: 13, padding: 0 }}>
-            <i className="ti ti-arrow-left" /> Volver al listado
+            <i aria-hidden="true" className="ti ti-arrow-left" /> Volver al listado
           </button>
         </div>
         {pendiente && (
@@ -576,13 +576,13 @@ function KycModal({ lead, detail, loading, agents, editMode, saving, statusChang
             {/* Representante: always from clients.representative */}
             {(client.representative || lead.representative) && (
               <p style={{ fontSize: 12, color: "var(--color-text-secondary)", margin: "2px 0 0", display: "flex", alignItems: "center", gap: 5 }}>
-                <i className="ti ti-user" style={{ fontSize: 12 }} />
+                <i aria-hidden="true" className="ti ti-user" style={{ fontSize: 12 }} />
                 {client.representative || lead.representative}
               </p>
             )}
           </div>
           <button type="button" onClick={onClose} aria-label="Cerrar ficha y volver al listado" style={{ background: "none", border: "none", cursor: "pointer", color: "var(--color-text-secondary)", fontSize: 20, padding: 4 }}>
-            <i className="ti ti-x" />
+            <i aria-hidden="true" className="ti ti-x" />
           </button>
         </div>
 
@@ -601,7 +601,7 @@ function KycModal({ lead, detail, loading, agents, editMode, saving, statusChang
                     color: active ? cfg.text : done ? "#14532d" : "var(--color-text-secondary)",
                     border: `2px solid ${active ? cfg.border || cfg.bg : done ? "#22c55e" : "var(--color-border-secondary)"}`,
                   }}>
-                    {done ? <i className="ti ti-check" style={{ fontSize: 12 }} /> : i + 1}
+                    {done ? <i aria-hidden="true" className="ti ti-check" style={{ fontSize: 12 }} /> : i + 1}
                   </div>
                   <span style={{ fontSize: 9, color: active ? cfg.text : "var(--color-text-secondary)", fontWeight: active ? 600 : 400, textAlign: "center", maxWidth: 70, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{cfg.label}</span>
                 </div>
@@ -614,7 +614,7 @@ function KycModal({ lead, detail, loading, agents, editMode, saving, statusChang
           {currentStatus === "REJECTED" && (
             <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 6 }}>
               <div style={{ width: 28, height: 28, borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", background: "#fee2e2", border: "2px solid #f87171" }}>
-                <i className="ti ti-x" style={{ fontSize: 12, color: "#991b1b" }} />
+                <i aria-hidden="true" className="ti ti-x" style={{ fontSize: 12, color: "#991b1b" }} />
               </div>
               <span style={{ fontSize: 9, color: "#991b1b", fontWeight: 600 }}>Rechazado</span>
             </div>
@@ -624,7 +624,7 @@ function KycModal({ lead, detail, loading, agents, editMode, saving, statusChang
         {/* Assign Agent + workflow action buttons */}
         <div style={{ padding: "12px 1.5rem", borderBottom: "0.5px solid var(--color-border-tertiary)", display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
-            <i className="ti ti-user-check" style={{ fontSize: 16, color: "var(--color-text-secondary)" }} />
+            <i aria-hidden="true" className="ti ti-user-check" style={{ fontSize: 16, color: "var(--color-text-secondary)" }} />
             <select value={selectedAgent} onChange={e => setSelectedAgent(e.target.value)}
               style={{ padding: "6px 10px", border: "0.5px solid var(--color-border-secondary)", borderRadius: 7, fontSize: 13, background: "var(--color-background-primary)", color: "var(--color-text-primary)", cursor: "pointer" }}>
               <option value="">Sin agente asignado</option>
@@ -662,7 +662,7 @@ function KycModal({ lead, detail, loading, agents, editMode, saving, statusChang
         {isDirector && (
           <div style={{ padding: "10px 1.5rem", borderBottom: "0.5px solid var(--color-border-tertiary)", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", background: "var(--surface-alt)" }}>
             <span style={{ fontSize: 11, fontWeight: 600, color: "var(--color-text-secondary)", textTransform: "uppercase", letterSpacing: "0.5px", marginRight: 4 }}>
-              <i className="ti ti-refresh" style={{ fontSize: 12 }} /> Ciclo de Vida
+              <i aria-hidden="true" className="ti ti-refresh" style={{ fontSize: 12 }} /> Ciclo de Vida
             </span>
             {lcStatus === "ACTIVE" && (
               <>
@@ -700,7 +700,7 @@ function KycModal({ lead, detail, loading, agents, editMode, saving, statusChang
         <div style={{ padding: "1.5rem", maxHeight: "50vh", overflowY: "auto" }}>
           {loading ? (
             <div style={{ textAlign: "center", padding: "3rem", color: "var(--color-text-secondary)" }}>
-              <i className="ti ti-loader ti-spin" style={{ fontSize: 24, display: "block", marginBottom: 8 }} />Cargando expediente...
+              <i aria-hidden="true" className="ti ti-loader ti-spin" style={{ fontSize: 24, display: "block", marginBottom: 8 }} />Cargando expediente...
             </div>
           ) : (
             <>
@@ -773,7 +773,7 @@ function KycModal({ lead, detail, loading, agents, editMode, saving, statusChang
                         </div>
                         <button onClick={onToggleEdit}
                           style={{ padding: "7px 12px", border: "0.5px solid var(--color-border-secondary)", borderRadius: 7, fontSize: 13, cursor: "pointer", background: "var(--color-background-primary)", color: "var(--color-text-secondary)" }}>
-                          <i className="ti ti-edit" style={{ fontSize: 13 }} /> Editar
+                          <i aria-hidden="true" className="ti ti-edit" style={{ fontSize: 13 }} /> Editar
                         </button>
                       </div>
                     )}
@@ -819,13 +819,13 @@ function KycModal({ lead, detail, loading, agents, editMode, saving, statusChang
             {isDirector && (
               <button onClick={onArchive}
                 style={{ display: "flex", alignItems: "center", gap: 5, padding: "6px 12px", background: "transparent", color: "#6b7280", border: "0.5px solid #d1d5db", borderRadius: 7, fontSize: 12, cursor: "pointer" }}>
-                <i className="ti ti-archive" style={{ fontSize: 13 }} /> Archivar (KYC)
+                <i aria-hidden="true" className="ti ti-archive" style={{ fontSize: 13 }} /> Archivar (KYC)
               </button>
             )}
             {isSuperAdmin && currentStatus !== "ACTIVE_CLIENT" && (
               <button onClick={onPermanentDelete}
                 style={{ display: "flex", alignItems: "center", gap: 5, padding: "6px 12px", background: "transparent", color: "#dc2626", border: "0.5px solid #fca5a5", borderRadius: 7, fontSize: 12, cursor: "pointer", fontWeight: 600 }}>
-                <i className="ti ti-trash-x" style={{ fontSize: 13 }} /> ELIMINAR PERMANENTE
+                <i aria-hidden="true" className="ti ti-trash-x" style={{ fontSize: 13 }} /> ELIMINAR PERMANENTE
               </button>
             )}
           </div>
@@ -869,7 +869,7 @@ function CheckRow({ label, checked }) {
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0", borderBottom: "0.5px solid var(--color-border-tertiary)" }}>
       <div style={{ width: 20, height: 20, borderRadius: "50%", background: checked ? "#dcfce7" : "#f3f4f6", border: `1px solid ${checked ? "#22c55e" : "#d1d5db"}`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-        {checked && <i className="ti ti-check" style={{ fontSize: 11, color: "#16a34a" }} />}
+        {checked && <i aria-hidden="true" className="ti ti-check" style={{ fontSize: 11, color: "#16a34a" }} />}
       </div>
       <span style={{ fontSize: 13, color: "var(--color-text-primary)" }}>{label}</span>
       <span style={{ marginLeft: "auto", fontSize: 11, color: checked ? "#16a34a" : "#9ca3af", fontWeight: 500, whiteSpace: "nowrap" }}>
@@ -997,7 +997,7 @@ function DocumentosTab({ clientId, docs, loading, uploading, onLoad, onUpload, o
         </div>
         <button onClick={handleUpload} disabled={!file || uploading}
           style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 12, padding: "7px 16px", background: !file || uploading ? "#9ca3af" : "#1B2A4A", color: "#fff", border: "none", borderRadius: 7, fontSize: 13, cursor: !file || uploading ? "not-allowed" : "pointer", fontWeight: 500 }}>
-          <i className="ti ti-upload" style={{ fontSize: 13 }} />{uploading ? "Subiendo..." : "Subir Documento"}
+          <i aria-hidden="true" className="ti ti-upload" style={{ fontSize: 13 }} />{uploading ? "Subiendo..." : "Subir Documento"}
         </button>
       </div>
 
@@ -1007,13 +1007,13 @@ function DocumentosTab({ clientId, docs, loading, uploading, onLoad, onUpload, o
           <p style={{ fontSize: 12, fontWeight: 600, color: "var(--color-text-secondary)", margin: 0, textTransform: "uppercase", letterSpacing: "0.5px" }}>
             Expediente Documental ({docs.length})
           </p>
-          <button onClick={onLoad} style={{ padding: "4px 10px", border: "0.5px solid var(--color-border-secondary)", borderRadius: 6, fontSize: 12, background: "var(--color-background-primary)", color: "var(--color-text-secondary)", cursor: "pointer" }}>
-            <i className="ti ti-refresh" style={{ fontSize: 12 }} />
+          <button aria-label="Actualizar" title="Actualizar" onClick={onLoad} style={{ padding: "4px 10px", border: "0.5px solid var(--color-border-secondary)", borderRadius: 6, fontSize: 12, background: "var(--color-background-primary)", color: "var(--color-text-secondary)", cursor: "pointer" }}>
+            <i aria-hidden="true" className="ti ti-refresh" style={{ fontSize: 12 }} />
           </button>
         </div>
         {loading ? (
           <div style={{ textAlign: "center", padding: "2rem", color: "var(--color-text-secondary)" }}>
-            <i className="ti ti-loader ti-spin" style={{ fontSize: 20, display: "block", marginBottom: 6 }} />Cargando documentos...
+            <i aria-hidden="true" className="ti ti-loader ti-spin" style={{ fontSize: 20, display: "block", marginBottom: 6 }} />Cargando documentos...
           </div>
         ) : docs.length === 0 ? (
           <p style={{ color: "var(--color-text-secondary)", fontSize: 13, textAlign: "center", padding: "1.5rem 0", opacity: 0.6 }}>
@@ -1050,11 +1050,11 @@ function DocumentosTab({ clientId, docs, loading, uploading, onLoad, onUpload, o
                       <div style={{ display: "flex", gap: 6 }}>
                         <button onClick={() => handleDownload(doc)} title="Descargar / Ver"
                           style={{ padding: "4px 8px", border: "0.5px solid var(--color-border-secondary)", borderRadius: 5, background: "var(--color-background-primary)", color: "var(--accent)", cursor: "pointer", fontSize: 12 }}>
-                          <i className="ti ti-download" style={{ fontSize: 12 }} />
+                          <i aria-hidden="true" className="ti ti-download" style={{ fontSize: 12 }} />
                         </button>
                         <button onClick={() => onDelete(doc.id)} title="Eliminar"
                           style={{ padding: "4px 8px", border: "0.5px solid #fca5a5", borderRadius: 5, background: "transparent", color: "#dc2626", cursor: "pointer", fontSize: 12 }}>
-                          <i className="ti ti-trash" style={{ fontSize: 12 }} />
+                          <i aria-hidden="true" className="ti ti-trash" style={{ fontSize: 12 }} />
                         </button>
                       </div>
                     </td>
@@ -1096,7 +1096,7 @@ function LifecycleTab({ lead, history, onLoad, lcStatus }) {
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
           <p style={{ fontSize: 12, fontWeight: 600, color: "var(--color-text-secondary)", margin: 0, textTransform: "uppercase", letterSpacing: "0.5px" }}>Historial de Transiciones</p>
           <button onClick={onLoad} style={{ padding: "4px 10px", border: "0.5px solid var(--color-border-secondary)", borderRadius: 6, fontSize: 12, background: "var(--color-background-primary)", color: "var(--color-text-secondary)", cursor: "pointer" }}>
-            <i className="ti ti-refresh" style={{ fontSize: 12 }} /> Cargar
+            <i aria-hidden="true" className="ti ti-refresh" style={{ fontSize: 12 }} /> Cargar
           </button>
         </div>
         {!history ? (

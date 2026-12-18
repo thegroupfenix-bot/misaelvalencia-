@@ -67,7 +67,7 @@ function EmptyState({ icon = "ti-inbox", text }) {
 function LoadingState() {
   return (
     <div style={{ textAlign: "center", padding: "3rem 1rem", color: "var(--color-text-secondary)" }}>
-      <i className="ti ti-loader-2" style={{ fontSize: 28, display: "block", marginBottom: 8, opacity: 0.5 }} />
+      <i aria-hidden="true" className="ti ti-loader-2" style={{ fontSize: 28, display: "block", marginBottom: 8, opacity: 0.5 }} />
       <p style={{ margin: 0, fontSize: 13 }}>Cargando...</p>
     </div>
   );
@@ -174,7 +174,7 @@ function CommercialCentro({ user, onNavigate }) {
       {/* Alert banners */}
       {canApprove && pending > 0 && (
         <div style={{ background: "var(--warn-bg)", border: "1px solid #fcd34d", borderRadius: 10, padding: "12px 16px", marginBottom: "1rem", display: "flex", alignItems: "center", gap: 12 }}>
-          <i className="ti ti-alert-triangle" style={{ color: "#d97706", fontSize: 18 }} />
+          <i aria-hidden="true" className="ti ti-alert-triangle" style={{ color: "#d97706", fontSize: 18 }} />
           <div style={{ flex: 1 }}>
             <strong style={{ fontSize: 13, color: "#92400e" }}>{pending} cotización{pending > 1 ? "es" : ""} esperan aprobación</strong>
           </div>
@@ -185,7 +185,7 @@ function CommercialCentro({ user, onNavigate }) {
       )}
       {recentRejected > 0 && (
         <div style={{ background: "#fef2f2", border: "1px solid #fca5a5", borderRadius: 10, padding: "12px 16px", marginBottom: "1rem", display: "flex", alignItems: "center", gap: 12 }}>
-          <i className="ti ti-x-circle" style={{ color: "#dc2626", fontSize: 18 }} />
+          <i aria-hidden="true" className="ti ti-x-circle" style={{ color: "#dc2626", fontSize: 18 }} />
           <span style={{ fontSize: 13, color: "#7f1d1d" }}>{recentRejected} cotización{recentRejected > 1 ? "es" : ""} rechazada{recentRejected > 1 ? "s" : ""} en los últimos 7 días</span>
         </div>
       )}
@@ -204,17 +204,17 @@ function CommercialCentro({ user, onNavigate }) {
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
             {canCreate && (
               <button onClick={() => onNavigate("new-quote")} style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 18px", background: "#2563eb", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
-                <i className="ti ti-plus" /> Nueva cotización
+                <i aria-hidden="true" className="ti ti-plus" /> Nueva cotización
               </button>
             )}
             {canApprove && (
               <button onClick={() => onNavigate("approvals")} style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 18px", background: "#b45309", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
-                <i className="ti ti-list-check" /> Cola de aprobaciones
+                <i aria-hidden="true" className="ti ti-list-check" /> Cola de aprobaciones
               </button>
             )}
             {canApprove && (
               <button onClick={() => onNavigate("matrix")} style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 18px", background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
-                <i className="ti ti-table" /> Ver matriz de precios
+                <i aria-hidden="true" className="ti ti-table" /> Ver matriz de precios
               </button>
             )}
           </div>
@@ -289,7 +289,7 @@ function CommercialQuoteList({ user, onNavigate }) {
         <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: "var(--color-text-primary)" }}>Cotizaciones</h2>
         {roleLevel(user?.role) >= 40 && user?.role !== "CLIENT" && user?.role !== "SUPPLIER" && (
           <button onClick={() => onNavigate("new-quote")} style={{ display: "flex", alignItems: "center", gap: 6, padding: "9px 16px", background: "#2563eb", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
-            <i className="ti ti-plus" /> Nueva cotización
+            <i aria-hidden="true" className="ti ti-plus" /> Nueva cotización
           </button>
         )}
       </div>
@@ -437,8 +437,8 @@ function CommercialNewQuote({ user, onNavigate, showNotif }) {
   return (
     <div style={{ maxWidth: 700 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: "1.5rem" }}>
-        <button onClick={() => onNavigate("quotes")} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--color-text-secondary)", fontSize: 20, padding: 0, lineHeight: 1 }}>
-          <i className="ti ti-arrow-left" />
+        <button aria-label="Volver" title="Volver" onClick={() => onNavigate("quotes")} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--color-text-secondary)", fontSize: 20, padding: 0, lineHeight: 1 }}>
+          <i aria-hidden="true" className="ti ti-arrow-left" />
         </button>
         <div>
           <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: "var(--color-text-primary)" }}>Nueva cotización</h2>
@@ -611,8 +611,8 @@ function CommercialQuoteDetail({ quoteId, user, onNavigate, showNotif }) {
     <div style={{ maxWidth: 860 }}>
       {/* Header */}
       <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: "1.5rem" }}>
-        <button onClick={() => onNavigate("quotes")} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--color-text-secondary)", fontSize: 22, padding: 0, lineHeight: 1 }}>
-          <i className="ti ti-arrow-left" />
+        <button aria-label="Volver" title="Volver" onClick={() => onNavigate("quotes")} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--color-text-secondary)", fontSize: 22, padding: 0, lineHeight: 1 }}>
+          <i aria-hidden="true" className="ti ti-arrow-left" />
         </button>
         <div style={{ flex: 1 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
@@ -625,27 +625,27 @@ function CommercialQuoteDetail({ quoteId, user, onNavigate, showNotif }) {
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           {quote.status === "DRAFT" && canCalculate && !hasPriceCalculated && (
             <button onClick={doCalculate} disabled={actionLoading} style={{ padding: "8px 14px", background: "#2563eb", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
-              <i className="ti ti-calculator" /> Calcular precio
+              <i aria-hidden="true" className="ti ti-calculator" /> Calcular precio
             </button>
           )}
           {quote.status === "DRAFT" && canSubmit && hasPriceCalculated && (
             <button onClick={doSubmit} disabled={actionLoading} style={{ padding: "8px 14px", background: "#7c3aed", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
-              <i className="ti ti-send" /> Solicitar aprobación
+              <i aria-hidden="true" className="ti ti-send" /> Solicitar aprobación
             </button>
           )}
           {quote.status === "PENDING_APPROVAL" && canApprove && (
             <>
               <button onClick={() => setModal({ type: "approve" })} disabled={actionLoading} style={{ padding: "8px 14px", background: "#047857", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
-                <i className="ti ti-check" /> Aprobar
+                <i aria-hidden="true" className="ti ti-check" /> Aprobar
               </button>
               <button onClick={() => setModal({ type: "reject" })} disabled={actionLoading} style={{ padding: "8px 14px", background: "#dc2626", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
-                <i className="ti ti-x" /> Rechazar
+                <i aria-hidden="true" className="ti ti-x" /> Rechazar
               </button>
             </>
           )}
           {["DRAFT","PENDING_APPROVAL"].includes(quote.status) && canApprove && quote.status !== "PENDING_APPROVAL" && (
             <button onClick={() => setModal({ type: "reject" })} disabled={actionLoading} style={{ padding: "8px 14px", background: "#dc2626", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
-              <i className="ti ti-ban" /> Anular
+              <i aria-hidden="true" className="ti ti-ban" /> Anular
             </button>
           )}
         </div>
@@ -729,7 +729,7 @@ function CommercialQuoteDetail({ quoteId, user, onNavigate, showNotif }) {
       <SectionCard title="Documento vinculado">
         {quote.doc_id ? (
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <i className="ti ti-file-check" style={{ color: "#059669", fontSize: 18 }} />
+            <i aria-hidden="true" className="ti ti-file-check" style={{ color: "#059669", fontSize: 18 }} />
             <span style={{ fontWeight: 600, fontFamily: "monospace", fontSize: 13 }}>{quote.doc_id}</span>
           </div>
         ) : (
@@ -1216,11 +1216,11 @@ function CommercialApprovals({ user, onNavigate, showNotif }) {
                       <div style={{ display: "flex", gap: 6 }}>
                         <button onClick={() => setModal({ type: "approve", quoteId: q.id, quoteNumber: q.quote_number })} disabled={actionLoading}
                           style={{ padding: "5px 12px", background: "#047857", color: "#fff", border: "none", borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: "pointer" }}>
-                          <i className="ti ti-check" /> Aprobar
+                          <i aria-hidden="true" className="ti ti-check" /> Aprobar
                         </button>
                         <button onClick={() => setModal({ type: "reject", quoteId: q.id, quoteNumber: q.quote_number })} disabled={actionLoading}
                           style={{ padding: "5px 12px", background: "#dc2626", color: "#fff", border: "none", borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: "pointer" }}>
-                          <i className="ti ti-x" /> Rechazar
+                          <i aria-hidden="true" className="ti ti-x" /> Rechazar
                         </button>
                       </div>
                     </td>
