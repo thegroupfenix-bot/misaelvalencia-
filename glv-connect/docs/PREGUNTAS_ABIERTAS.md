@@ -1707,3 +1707,34 @@ pase por ahí la «arregla».
 
 Quedó escrito en `db/database.js`, justo encima de la tabla, para que quien se
 tiente de agregarle la columna lea primero por qué no la tiene.
+
+## P71 · Transporte de animales vivos: ¿cuáles son los umbrales de a bordo?
+
+**Salió de remedir la Tarea 7 (GOS-490).** El sistema tiene las dos mitades —los
+buques con sus fletamentos y los lotes de animales con sus certificados— y
+**nada las conecta**: un lote no enlaza a un viaje, y no hay dónde registrar la
+mortalidad, la densidad, el agua ni el alimento.
+
+**El vínculo y el registro los construyo sin preguntarle**, porque son
+estructura. **Los umbrales no**, porque son norma, cambian por destino y por
+bandera del buque, y un número inventado acá es un embarque rechazado en el
+puerto de llegada o un animal muerto.
+
+Lo que necesito, por la ruta que opera:
+
+- **La densidad máxima** por cabeza según peso, que es lo que determina cuántos
+  animales caben y es la cifra que primero mira una inspección.
+- **Las raciones de agua y alimento** por día y por cabeza, y cada cuánto se
+  registran.
+- **La mortalidad que obliga a reportar**, y a quién: hay destinos donde pasado
+  cierto porcentaje hay que avisar durante el viaje, no al llegar.
+- **Si va veterinario a bordo** y qué tiene que firmar.
+
+**Y por qué esto no es solo bienestar animal:** el comprador paga lo que llega
+vivo. La mortalidad a bordo es lo que decide si el viaje ganó o perdió, y hoy no
+hay dónde anotarla.
+
+Mientras no conteste, el sistema registra lo que pase **sin bloquear nada**: es
+lo mismo que decidí con la credencial vencida y con el halal, y por el mismo
+motivo — bloquear por una regla que no puedo citar paraliza embarques que hoy
+salen.
