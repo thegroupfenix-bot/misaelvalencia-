@@ -186,6 +186,33 @@ db.exec(`
 
 
 // ─── Clients / Counterparties ─────────────────────────────────────────────────
+//
+// GOS-485 · ESTA TABLA NO LLEVA `organization_id`, Y ANTES DE AGREGARLA LEA ESTO
+//
+// No es un olvido de la Fase 5. Medido contra el código: el maestro de clientes
+// es DEL GRUPO, y lo que CADA EMPRESA hizo con ese cliente sí va acotado.
+//
+//   · `GET /clients` lista todos los clientes, sin filtro de empresa, pero su
+//     `operations_count` cuenta solo las operaciones de quien pregunta.
+//   · La bitácora del cliente sí se acota (GOS-221, y GOS-254 volvió a escribir
+//     la condición en cada consulta para que se vea donde se usa).
+//   · Las cotizaciones, las operaciones, los anticipos y la historia del
+//     cliente tienen su propia columna de empresa y su prueba de conducta.
+//
+// Y tiene sentido comercial: un comprador en Arabia Saudita es comprador DEL
+// GRUPO, no de una de las tres empresas. Un expediente de debida diligencia por
+// comprador es además mejor práctica que tres expedientes divergentes del mismo
+// comprador — por eso `client_documents` tampoco lleva la columna.
+//
+// AGREGARLE LA COLUMNA PARTIRÍA EL MAESTRO EN TRES y obligaría a cada empresa a
+// volver a pedirle al mismo comprador su cámara de comercio y su pasaporte. Eso
+// no se hace por simetría con las otras 85 tablas.
+//
+// LO QUE NO ESTÁ DECIDIDO, Y ES DEL DUEÑO, NO MÍO: si las tres empresas DEBEN
+// verse los clientes entre sí. Hoy se ven. Está preguntado como P69 en
+// `docs/PREGUNTAS_ABIERTAS.md`, con lo que cambiaría en cada caso. Mientras no
+// conteste, esto se queda como está: es lo que el sistema hace hoy y lo que la
+// operación supone.
 db.exec(`
   CREATE TABLE IF NOT EXISTS clients (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,

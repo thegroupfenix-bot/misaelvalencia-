@@ -211,3 +211,34 @@ estaba destapado, cuando lo que esa media hora hace es tapar lo que sobra.
 2. **Corregir en el sitio, no borrar.** Cuando una cifra se cae, se tacha con la
    corrección al lado y la fecha. Borrarla deja el documento limpio y a quien lo
    lea sin saber que ahí hubo un error — y a mí sin el recordatorio.
+
+---
+
+## 12 · Una pregunta archivada bajo «ya contestada» es una pregunta perdida
+
+Peor que una cifra rancia, porque el dueño ni siquiera sabe que existe.
+
+`docs/PREGUNTAS_ABIERTAS.md` tenía una sección titulada **«las 24 preguntas
+originales, ya contestadas»**. No era cierto de todas: el dueño contestó la
+mayoría en tandas, pero varias nunca se contestaron y quedaron ahí dentro. Entre
+ellas **la tolerancia de merma a granel**, que es lo único que bloquea el control
+de mermas entero.
+
+**Cómo se detecta, y es objetivo:** el CÓDIGO cita las preguntas pendientes.
+`controlTower.js` cita «la pregunta 21» tres veces, `receptions.js` la 19, y hay
+referencias a la 12, 17, 18, 20, 23 y 24. **Un comentario del código que cita
+una pregunta como pendiente es prueba de que sigue pendiente** — y si esa
+pregunta está archivada como contestada, una de las dos cosas está mal.
+
+```bash
+grep -rhoE "pregunta [0-9]+" services/ routes/ | sort | uniq -c | sort -rn
+```
+
+**El daño colateral de renumerar:** la «pregunta 21» que cita el control de torre
+es la **P23** de la lista actual. Al renumerar se perdió el rastro en los
+comentarios, así que un número en un comentario **no se puede leer contra la
+lista de hoy**. Al renumerar hay que arrastrar el número viejo, y esta vez se
+hizo en la lista pero no en el código.
+
+**La regla:** antes de archivar una pregunta como contestada, buscar su número en
+el código. Si alguien la cita como pendiente, no está contestada.
