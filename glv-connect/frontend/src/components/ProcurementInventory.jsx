@@ -3,6 +3,7 @@ import PostulacionesDeProveedor from "./PostulacionesDeProveedor.jsx";
 import RecibirMercancia from "./RecibirMercancia.jsx";
 import MonedaDeBodega from "./MonedaDeBodega.jsx";
 import ReservasDeInventario from "./ReservasDeInventario.jsx";
+import Kardex from "./Kardex.jsx";
 import { apiFetch as api } from "../api.js";
 
 const card = { background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 12, padding: "1.25rem" };
@@ -67,7 +68,10 @@ export default function ProcurementInventory({ user, showNotif }) {
   // Va acá y no en Clientes porque un proveedor no es un cliente: a él se le
   // paga y con él se cruzan cuentas. Compartir pantalla sería compartir
   // expediente, que es justo lo que el dueño decidió separar.
-  const nav = [["overview","Resumen"],["suppliers","Proveedores"],["catalog","Catálogo"],["requests","Solicitudes"],["orders","Órdenes"],["services","Servicios"],["stock","Inventario"]];
+  const nav = [["overview","Resumen"],["suppliers","Proveedores"],["catalog","Catálogo"],["requests","Solicitudes"],["orders","Órdenes"],["services","Servicios"],["stock","Inventario"],
+    // GOS-473 · El kardex. La ruta existía y ninguna pantalla la llamaba: se
+    // podía registrar una salida y no ver ninguna salida registrada.
+    ["kardex","Kardex"]];
   if (loading) return <div style={{ padding: "2rem" }}>Cargando compras e inventario...</div>;
   return <div style={{ maxWidth: 1400 }}>
     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
@@ -78,6 +82,11 @@ export default function ProcurementInventory({ user, showNotif }) {
     <div style={{ display: "flex", gap: 7, flexWrap: "wrap", marginBottom: 16 }}>{nav.map(([id,label]) => <button key={id} onClick={() => setTab(id)} style={{ ...button, background: tab === id ? "var(--accent)" : "var(--surface)", color: tab === id ? "var(--accent-fg)" : "var(--accent)", border: "1px solid var(--accent)" }}>{label}</button>)}</div>
 
     {tab === "overview" && <Overview report={data.report} />}
+
+    {/* GOS-473 · Recibe los catálogos que la pantalla ya cargó, para no pedir
+        artículos y bodegas una segunda vez por el solo hecho de cambiar de
+        pestaña. */}
+    {tab === "kardex" && <Kardex items={data.items} warehouses={data.warehouses} />}
     {tab === "services" && <OrdenesDeServicio />}
     {tab === "suppliers" && <Proveedores />}
     {tab === "catalog" && <div style={{ display: "grid", gridTemplateColumns: "minmax(280px, 0.9fr) minmax(0, 1.5fr)", gap: 16 }}>
