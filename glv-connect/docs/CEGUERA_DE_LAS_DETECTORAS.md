@@ -156,3 +156,58 @@ buscaría —el de la hermana que ya existía— y dejar escrito acá que la med
 es una pista, no una garantía.
 
 **La garantía es el sabotaje, no la cuenta.**
+
+---
+
+## 10 · Buscar una subcadena es ciego a comentar la línea
+
+La lección del punto 3 escrita al revés, y la volví a pisar **el mismo día en que
+escribí este documento**.
+
+La prueba del despliegue comprobaba el blindaje de la unidad de systemd así:
+
+```js
+assert.ok(unidad.includes("NoNewPrivileges=true"));
+```
+
+Comenté la línea en el archivo —`#NoNewPrivileges=true`— y la prueba **siguió
+verde**: el comentario CONTIENE la subcadena. Un servicio expuesto a internet se
+habría quedado sin blindaje con la prueba en verde.
+
+Lo descubrí porque saboteé cada comprobación una por una. De los siete sabotajes
+de ese archivo, **dos no fueron atrapados a la primera**: éste, y otro donde el
+sabotaje ni siquiera se aplicó —el rango de `sed` terminaba en la primera
+coincidencia, que estaba en un comentario del encabezado—.
+
+**Dos cosas, y las dos cuestan lo mismo de olvidar:**
+
+1. Quitar los comentarios antes de mirar, y anclar al principio de línea
+   (`/^Directiva=valor$/m`), no buscar la subcadena suelta.
+2. **Verificar que el sabotaje se aplicó**, imprimiendo la línea saboteada. Un
+   verde con el sabotaje sin aplicar se lee igual que una prueba floja, y lleva
+   a «arreglar» una prueba que estaba bien.
+
+---
+
+## 11 · Las cifras de un informe envejecen, y se siguen citando
+
+No es una detectora que mide mal: soy yo repitiendo un número que ya no era
+cierto.
+
+Escribí que «dieciséis paneles terminados están escondidos para todos» y que era
+media hora del dueño destaparlos. **Yo mismo lo había arreglado** en GOS-455/456,
+varios ciclos antes de escribirlo, y se lo repetí **dos veces** después. Medido
+contra el código: 48 de 48 vistas con panel son alcanzables.
+
+Peor que el número equivocado: la conclusión iba **al revés**. Hoy el menú, sin
+módulos asignados, cae a una lista con TODO, así que asignarlos **oculta** en vez
+de revelar. Le estaba pidiendo al dueño media hora para destapar lo que ya
+estaba destapado, cuando lo que esa media hora hace es tapar lo que sobra.
+
+**Las dos reglas:**
+
+1. **Remedir antes de citar.** Un número que salió de una medición de hace tres
+   ciclos no es un hecho, es un recuerdo. Cuesta un comando.
+2. **Corregir en el sitio, no borrar.** Cuando una cifra se cae, se tacha con la
+   corrección al lado y la fecha. Borrarla deja el documento limpio y a quien lo
+   lea sin saber que ahí hubo un error — y a mí sin el recordatorio.

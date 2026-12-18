@@ -131,6 +131,83 @@ Dos cosas de esa frase definen el alcance, y conviene no perderlas:
 2. **"el fuerte es algunos países árabes y todos los árabes"** — la Liga Árabe
    completa es el objetivo, con prioridad en los que ya se operan.
 
+### REMEDIDO EL 2026-12-18 · GOS-484 · esta tarea está casi toda hecha
+
+**Léase esto antes que lo de abajo, que quedó viejo en cuatro datos.** Lo
+remedí contra el código y la base, no contra esta nota, y el resultado cambia
+qué queda por hacer. La nota original se conserva íntegra después, porque
+explica POR QUÉ existe la tarea y eso sigue valiendo.
+
+**1 · El catálogo ya no tiene 50 países: tiene 61.** Y `country_catalog` **no
+tiene columna de moneda** —son `code, name, name_es, region, subregion,
+latitude, longitude, active`—, así que la línea «cargar los 32 países con
+región, subregión y moneda» pide algo que el esquema no tiene.
+
+**2 · Todo lo que el dueño pidió por su nombre YA ESTÁ CARGADO.** Él contestó
+la pregunta así: «podrías trabajar los que hoy exigen toda la zona mena,
+argelia, china, los del golfo persico. también agregar los de origen de los
+países brasil, colombia, uruguay, argentina, chile». Medido hoy:
+
+| Lo que pidió | Estado |
+|---|---|
+| Golfo Pérsico (SA, AE, QA, KW, BH, OM, IQ, IR) | **8 de 8** |
+| MENA resto (EG, DZ, MA, TN, LY, JO, LB, YE, SY, TR, PS, SD, MR) | **13 de 13** |
+| China (CN) | **presente** |
+| Orígenes (BR, CO, UY, AR, CL) | **5 de 5** |
+
+Argelia (DZ) está. No falta ninguno de los que nombró.
+
+**3 · LAS REGLAS DE BLOQUEO ESTÁN CONSTRUIDAS, y mejor de lo que esta nota
+pedía.** `services/healthRequirements.js` las tiene, verificadas en los tres
+caminos que deciden:
+
+- **Cotizar** → `admisibilidadDeRuta`. La nota pedía «no avisar, bloquear».
+  Aplicado tal cual sobre una tabla a medio cargar, mañana no se podría cotizar
+  a NINGÚN destino. Por eso son **cuatro** estados y no dos: `RETIRADA`
+  bloquea, `VENCIDA` bloquea y dice que el papel caducó —que se renueva, no es
+  lo mismo que un cierre—, `SIN_DATO` avisa y queda en bitácora, `CONFIRMADA`
+  pasa. Tratar el silencio como un cierre habría sido inventar una regla del
+  negocio.
+- **Evaluar el lote** → `confirmacionVigente`, que comprueba la caducidad y
+  devuelve nulo.
+- **Confirmar y retirar** → `rutaConfirmada`, la búsqueda CRUDA de la fila, sin
+  mirar caducidad **a propósito**: si devolviera nulo no se podría retirar una
+  ruta vencida para dejar escrito su motivo.
+
+Y la caducidad se compara contra el **día local de la operación**, no contra el
+reloj del servidor: en UTC un papel que todavía vale cinco horas sale vencido.
+
+**4 · NO SE DEBE CONSTRUIR `market_admissibility`.** El modelo que esta nota
+propone ya existe, con otro nombre y **más rico**:
+`health_requirement_routes` lleva origen, destino, especie, fuente, hasta
+cuándo vale, **quién** confirmó y cuándo, **quién** retiró, con qué motivo, y si
+se reabrió después de un cierre. La tabla propuesta no tiene nada de eso.
+
+Y el halal no va como dos columnas: `health_requirements` ya guarda requisitos
+por pareja con `requirement_kind`, `mandatory`, `issued_by` y `legal_basis`, que
+es exactamente la forma que el problema pide —Arabia Saudita y Malasia no
+aceptan los mismos certificadores, así que un certificador es un EMISOR de un
+requisito, no una bandera—.
+
+Construir la tabla propuesta sería escribir la misma regla dos veces, que es el
+defecto que esta sesión ha encontrado más veces: se arregla una y se olvida la
+otra.
+
+**LO QUE DE VERDAD QUEDA DE ESTA TAREA, Y ES POCO:**
+
+- **Cargar qué certificador halal acepta cada destino.** Es un dato del
+  negocio, no técnico, y queda como pregunta abierta. La estructura para
+  guardarlo ya está.
+- **Cargar las parejas origen-destino reales** con sus protocolos firmados. La
+  nota de abajo ya lo decía y sigue siendo cierto: eso no se puede hacer sin el
+  negocio, y mientras tanto el sistema funciona porque `SIN_DATO` avisa en vez
+  de bloquear.
+
+De las 24 horas estimadas abajo, quedan las 10 de carga de datos, y las dos
+partidas dependen del dueño. Las 14 de construcción están hechas.
+
+---
+
 ### Estado verificado del sistema (auditado el 2026-12-07)
 
 El catálogo `country_catalog` tiene **50 países**. No está vacío ni es un
