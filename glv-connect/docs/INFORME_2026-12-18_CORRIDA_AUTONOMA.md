@@ -141,19 +141,40 @@ Está escrito en las detectoras para el próximo.
 
 ## 5 · Lo que necesito de usted
 
-Esto es lo que bloquea trabajo **ya terminado**. No hace falta contestarlo todo
-de una: cada respuesta desbloquea su parte.
+No hace falta contestarlo todo de una: cada respuesta desbloquea su parte.
 
-### P63 · Qué módulos lleva cada cargo ← *la que más desbloquea*
+**Y una advertencia sobre esta lista**, porque ya me pasó: **las cifras de un
+informe envejecen**. Una que decía «dieciséis paneles escondidos» siguió acá
+después de que yo mismo lo arreglara, y se la repetí al dueño dos veces. Las
+preguntas siguen valiendo; **los números hay que remedirlos antes de citarlos**,
+y cuando uno se cae, se corrige acá en vez de borrarlo — para que se vea que se
+cayó. El registro de lo que mide mal está en
+`docs/CEGUERA_DE_LAS_DETECTORAS.md`.
 
-Hay **8 usuarios activos y cero con módulos asignados**. El menú se arma de los
-módulos asignados; sin ninguno cae a una lista fija, y por eso **dieciséis
-paneles terminados están escondidos para todos**: contabilidad, nómina, SST,
-tarifario, autorizaciones, torre de control, ganadería, agro, exportación de
-carnes y siete más.
+### P63 · Qué módulos lleva cada cargo
 
-Son media hora en la pantalla de **Cargos y Accesos**. Si prefiere, dígame la
-lista por cargo y la dejo cargada.
+> **CORREGIDO EL 2026-12-18, GOS-484.** Lo que decía acá era **falso**, y lo
+> escribí yo. Decía que «dieciséis paneles terminados están escondidos para
+> todos» y que era media hora suya para destaparlos. **Eso ya lo había
+> arreglado yo mismo en GOS-455/456**, varios ciclos antes de escribirlo, y
+> seguí repitiendo el número viejo.
+>
+> **Medido hoy contra el código: 48 de 48 vistas con panel son alcanzables.**
+> 44 están en el menú y las tres de crear SCO, FCO y SPA se abren con botones
+> desde el flujo comercial, que es donde corresponde.
+
+Lo que la pregunta **sí** es, y va al revés de como la planteé:
+
+Hay **12 usuarios activos y cero con módulos asignados**. El menú se arma de los
+módulos asignados, y **sin ninguno cae a una lista fija con todo**. Así que
+asignar módulos **no revela pantallas: las oculta**.
+
+Hoy un operario ve en su barra lateral la entrada de contabilidad. **No puede
+usarla** —los permisos del servidor sí aguantan, verificados ruta por ruta— pero
+la ve. P63 es que cada persona vea solo lo suyo, no desbloquear nada.
+
+**Y por eso no lo toco yo:** restringir el menú de golpe le vacía la barra a once
+de doce personas y las deja sin poder trabajar. Esa es su decisión.
 
 ### P64 · De 63 funciones sin pantalla, cuáles se usan
 
