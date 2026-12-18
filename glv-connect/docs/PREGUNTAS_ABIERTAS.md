@@ -1618,3 +1618,40 @@ aviso desaparece — y las que no estén, siguen avisando.
 
 No hay prisa técnica: el sistema funciona así de forma deliberada. La prisa es
 del negocio, si prefiere que el aviso se convierta en un bloqueo.
+
+## P69 · ¿Las tres empresas deben verse los clientes entre sí?
+
+**Salió de remedir la Tarea 2 (GOS-485).** Hoy **sí se ven**, y no es un olvido:
+el maestro de clientes es del grupo a propósito, y lo que cada empresa hizo con
+ese cliente sí va acotado.
+
+- `GET /clients` lista todos los clientes del grupo, pero el conteo de
+  operaciones de cada uno cuenta **solo las de quien pregunta**.
+- La bitácora del cliente, sus cotizaciones, sus operaciones y sus anticipos
+  **sí** se acotan por empresa, cada uno con su prueba.
+- El expediente de debida diligencia (`client_documents`) **tampoco** se acota:
+  un comprador, un expediente.
+
+Tiene sentido comercial: un comprador en Arabia Saudita es comprador **del
+grupo**. Y un expediente por comprador es mejor práctica que tres expedientes
+divergentes del mismo comprador.
+
+**Pero es su decisión, no mía**, y por eso pregunto en vez de cambiarlo:
+
+- **Como está hoy:** las tres empresas se ven los clientes y comparten el
+  expediente. Nadie le vuelve a pedir el pasaporte al mismo comprador.
+- **La alternativa:** cada empresa ve solo sus clientes. Eso parte el maestro en
+  tres y obliga a volver a recolectar los mismos papeles del mismo comprador en
+  cada empresa. También significa que si Colombia ya hizo la debida diligencia
+  de un comprador, Miami no se entera y la repite.
+- **La intermedia:** el maestro compartido, pero el expediente de debida
+  diligencia acotado. Es la más cara de las tres en trabajo y la que menos
+  sentido de cumplimiento tiene, así que la menciono solo para descartarla
+  explícitamente.
+
+**Mi recomendación es dejarlo como está**, y lo pregunto porque una decisión
+deliberada que no está escrita se ve igual que un descuido — y el próximo que
+pase por ahí la «arregla».
+
+Quedó escrito en `db/database.js`, justo encima de la tabla, para que quien se
+tiente de agregarle la columna lea primero por qué no la tiene.
