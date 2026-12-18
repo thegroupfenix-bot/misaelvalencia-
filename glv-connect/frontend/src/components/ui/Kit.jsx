@@ -65,10 +65,18 @@ export function Btn({ children, variant = "default", disabled, style, ...rest })
   );
 }
 
-export function Chip({ children, tone: t = "neutral", mono }) {
+// GOS-479 · `title` pasa al elemento. Antes se descartaba en silencio: una
+// pantalla le pasaba una explicación al distintivo y no aparecía en ninguna
+// parte. Un prop que no hace nada es peor que no tenerlo, porque quien lo
+// escribe cree que explicó algo.
+//
+// El texto del distintivo tiene que bastar por sí solo de todos modos: en una
+// pantalla táctil no hay dónde posar el puntero, así que `title` AMPLÍA y no
+// SUSTITUYE.
+export function Chip({ children, tone: t = "neutral", mono, title }) {
   const c = tone(t);
   return (
-    <span style={{
+    <span title={title} style={{
       display: "inline-block",
       padding: "2px 8px",
       fontSize: mono ? 11 : 11.5,

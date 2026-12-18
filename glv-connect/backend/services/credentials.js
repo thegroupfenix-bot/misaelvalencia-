@@ -24,6 +24,7 @@ const db = require("../db/database");
 const fecha = require("../utils/fechaLocal");
 const { valorDeLista } = require("../utils/listas");
 const tenant = require("./tenantScope");
+const { canByEither } = require("./permissionAccess");
 
 // ─── Los catálogos, desde la base ───────────────────────────────────────────
 //
@@ -275,19 +276,40 @@ function dePersona(userId, user) {
 // en cada pantalla: si está verificada, si venció y si sirve para firmar.
 function adornar(c) {
   const info = db.prepare(
-    `SELECT label, habilita FROM prof_credential_kinds WHERE code = ?`).get(c.kind);
+    `SELECT label, habilita, status FROM prof_credential_kinds WHERE code = ?`)
+    .get(c.kind);
   const vencida = c.valid_until ? fecha.vencido(c.valid_until) : false;
+  // GOS-479 · UN TIPO RETIRADO NO HABILITA A FIRMAR.
+  //
+  // Esta consulta buscaba el tipo SOLO POR CÓDIGO y no miraba el estado, así
+  // que retirar un tipo de credencial —acción guardada por management.APROBAR,
+  // cuyo propio aviso dice «RETIRADO lo saca del menú»— lo sacaba del
+  // desplegable y NO revocaba nada: las credenciales ya registradas bajo ese
+  // tipo seguían habilitando firmas. El botón guardado no hacía lo que dice.
+  //
+  // Lo que NO cambia: las firmas YA PUESTAS siguen válidas. Eran válidas cuando
+  // se pusieron, y reescribir el pasado por un cambio de catálogo de hoy es
+  // justo lo que haría indefendible un dictamen viejo. Esto solo decide si se
+  // puede firmar DE AQUÍ EN ADELANTE.
+  //
+  // PROPUESTO se deja habilitando a propósito: si un tipo propuesto cuenta
+  // mientras espera aprobación es una REGLA DEL NEGOCIO, y el dueño dijo «no
+  // asumas reglas sin antes preguntar». Queda anotada como pregunta abierta.
+  const retirado = info?.status === "RETIRADO";
   return {
     ...c,
     kind_label: info?.label || c.kind,
-    habilita: !!info?.habilita,
+    kind_status: info?.status || null,
+    habilita: !!info?.habilita && !retirado,
+    tipo_retirado: retirado,
     verificada: !!c.verified_at,
     vencida,
     // La afirmación que el resto del sistema consulta. Las tres condiciones
     // juntas, en un solo sitio: habilitar a firmar es lo que esta tabla existe
     // para decidir, y repartirlo en tres comprobaciones sueltas es cómo se
     // desincroniza.
-    sirve_para_firmar: !!info?.habilita && !!c.verified_at && !vencida && !!c.number,
+    sirve_para_firmar: !!info?.habilita && !retirado
+      && !!c.verified_at && !vencida && !!c.number,
   };
 }
 
@@ -312,11 +334,31 @@ function habilitanteDe(userId, discipline = null) {
      FROM prof_credentials c
      JOIN prof_credential_kinds k ON k.code = c.kind
     WHERE c.user_id = ? AND c.active = 1 AND k.habilita = 1
+      AND k.status <> 'RETIRADO'
       ${discipline ? "AND c.discipline = ?" : ""}
     ORDER BY c.verified_at IS NULL, c.id`)
     .all(...(discipline ? [userId, discipline] : [userId]));
 
   if (!filas.length) {
+    // GOS-479 · Si lo único que tiene es una credencial de un tipo RETIRADO,
+    // decirle «no tiene registrada ninguna» es FALSO: sí la tiene, y el motivo
+    // es otro. Un motivo equivocado manda a la persona a registrar de nuevo lo
+    // que ya registró, y el que decide no se entera de que el catálogo cambió.
+    const porRetiro = db.prepare(`SELECT k.label, k.code
+       FROM prof_credentials c
+       JOIN prof_credential_kinds k ON k.code = c.kind
+      WHERE c.user_id = ? AND c.active = 1 AND k.habilita = 1
+        AND k.status = 'RETIRADO'
+        ${discipline ? "AND c.discipline = ?" : ""}
+      ORDER BY c.id DESC LIMIT 1`)
+      .get(...(discipline ? [userId, discipline] : [userId]));
+    if (porRetiro) {
+      return { ok: false, motivo: "TIPO_RETIRADO", kind: porRetiro.code,
+               detalle: `Su credencial es de tipo «${porRetiro.label}», que la ` +
+                        `administración retiró del catálogo. La credencial sigue ` +
+                        `registrada, pero ese tipo ya no habilita a firmar. ` +
+                        `Esto se resuelve en el catálogo, no registrando otra vez.` };
+    }
     return { ok: false, motivo: "SIN_CREDENCIAL",
              detalle: discipline
                ? `No tiene registrada una credencial que habilite en ${discipline}.`
@@ -388,18 +430,37 @@ function proponer(cual, { code, label, habilita = 0 }, user) {
     return { ok: false, error: "YA_EXISTE", code: limpio, status: ya.status,
              detail: `«${limpio}» ya está en la lista.` };
   }
+  // GOS-479 · `habilita` ES LA FACULTAD DE FIRMAR, NO UN ADORNO DEL CATÁLOGO.
+  //
+  // Proponer un tipo está abierto a propósito: quien está en campo y encuentra
+  // una credencial que falta la agrega sin esperar, y otro la vuelve oficial.
+  // Eso NO lo cambio, es diseño del negocio.
+  //
+  // Lo que sí era un defecto: `habilita` llegaba CRUDO del cuerpo de la
+  // petición. Cualquier usuario autenticado podía crear un tipo que habilita a
+  // firmar. No completaba la cadena —verificar exige management.APROBAR— pero
+  // dejaba que quien no tiene autoridad DEFINIERA de qué depende la autoridad,
+  // y quien después verifica ve ese tipo en el desplegable igual que cualquier
+  // otro. Ahora solo lo pone quien podría aprobarlo, y al que no, se le dice.
+  const puedeHabilitar = habilita
+    ? canByEither(user, "management", "APROBAR", 65).ok : true;
+  const habilitaFinal = habilita && puedeHabilitar ? 1 : 0;
   if (cual === "kind") {
     db.prepare(`INSERT INTO prof_credential_kinds
       (code, label, habilita, status, created_by) VALUES (?,?,?,'PROPUESTO',?)`)
-      .run(limpio, texto, habilita ? 1 : 0, user?.id ?? null);
+      .run(limpio, texto, habilitaFinal, user?.id ?? null);
   } else {
     db.prepare(`INSERT INTO prof_disciplines (code, label, status, created_by)
       VALUES (?,?,'PROPUESTO',?)`).run(limpio, texto, user?.id ?? null);
   }
-  return { ok: true, code: limpio, status: "PROPUESTO",
+  return { ok: true, code: limpio, status: "PROPUESTO", habilita: habilitaFinal,
            aviso: `«${texto}» queda disponible marcado como PROPUESTO. Se puede ` +
                   `usar desde ya, y alguien de dirección decide después si pasa ` +
-                  `a ser una categoría oficial del sistema.` };
+                  `a ser una categoría oficial del sistema.`
+                  + (habilita && !puedeHabilitar
+                    ? ` Pidió que este tipo HABILITE A FIRMAR y eso no se lo puedo `
+                      + `dar: queda sin habilitar. Habilitar a firmar lo decide `
+                      + `quien aprueba, al volverlo oficial.` : "") };
 }
 
 // ─── GOS-104 · EL BLOQUEO POR CREDENCIAL VENCIDA · respuesta 18 ─────────────
@@ -479,6 +540,20 @@ function bloqueoPorVencimiento(userId, discipline = null) {
      FROM prof_credentials c
      JOIN prof_credential_kinds k ON k.code = c.kind
     WHERE c.user_id = ? AND c.active = 1 AND k.habilita = 1
+      -- GOS-479 · HOY ESTA LÍNEA NO DECIDE NADA, Y QUEDA DICHO.
+      --
+      -- La escribí creyendo que cerraba el mismo agujero que las otras dos, la
+      -- saboteé para comprobarlo, y la prueba siguió verde. El motivo: esta
+      -- función sale temprano si habilitanteDe no dice VENCIDA (arriba), y con
+      -- el tipo retirado el motivo ya es TIPO_RETIRADO, así que esta consulta
+      -- NO SE ALCANZA con un tipo retirado.
+      --
+      -- Se queda por si esa salida temprana cambia. Pero se queda DICHO que no
+      -- está defendiendo nada hoy: un filtro que parece protección y no lo es
+      -- es peor que no tenerlo, porque nadie busca el agujero donde ya ve un
+      -- candado. Si algún día alguien la hace alcanzable, la prueba que la
+      -- acompaña dice exactamente qué habría que empezar a afirmar.
+      AND k.status <> 'RETIRADO'
       AND (c.valid_until IS NULL OR substr(c.valid_until, 1, 10) >= ?)
       ${discipline ? "AND c.discipline = ?" : ""}
     ORDER BY c.id DESC LIMIT 1`)
@@ -558,6 +633,11 @@ function avisarVencimientos({ hoy = null } = {}) {
      JOIN prof_credential_kinds k ON k.code = c.kind
      JOIN users u ON u.id = c.user_id
     WHERE c.active = 1 AND u.active = 1 AND k.habilita = 1
+      -- GOS-479 · Avisar «renueve» de un tipo RETIRADO es pedirle a alguien
+      -- que renueve algo que ya no habilita nada: la misma clase que GOS-458,
+      -- el aviso que ordenaba hacer lo imposible. Si el tipo vuelve a ACTIVO,
+      -- el aviso vuelve solo, porque la clave es por credencial y por hito.
+      AND k.status <> 'RETIRADO'
       AND c.valid_until IS NOT NULL AND c.valid_until <= ?
     ORDER BY c.valid_until`).all(limite);
 
