@@ -1,0 +1,202 @@
+# Informe de la corrida autónoma · 17 y 18 de diciembre de 2026
+
+Veinticuatro commits, trece solicitudes de incorporación, todas fusionadas en
+`main` con la verificación en verde. Usted no vio ninguna: salieron de los
+ciclos automáticos mientras no había nadie del otro lado.
+
+Este documento existe porque trece informes en un chat no se leen, y
+veinticuatro mensajes de commit tampoco. **Si solo va a leer una sección, lea la
+última.**
+
+---
+
+## 1 · El hilo que une casi todo
+
+Casi todos estos defectos tienen la misma forma:
+
+> **El servidor sabía hacerlo. Nadie podía pedírselo.**
+
+Una ruta construida, probada y sin pantalla. Un dato que se graba y no se
+muestra. Un aviso que manda hacer algo que el sistema no deja hacer.
+
+No es desorden: es lo que pasa cuando se construye el servidor primero y la
+pantalla queda para después, y el «después» no llega. Cada uno de estos cierres
+empezó por ir a construir ese botón que faltaba, y casi siempre el botón era lo
+de menos — lo que aparecía al mirar era el defecto de verdad.
+
+---
+
+## 2 · Lo que de verdad pesaba
+
+### Firmas · cualquiera podía anular la de cualquiera
+
+El router de firmas tenía solo `authenticate`. **Medido:** un usuario de
+logística sin facultad ninguna anuló la firma del jefe y el sistema respondió
+200.
+
+Una firma es la pieza que dice «esta persona aprobó esto»: es lo que se le
+muestra a un inspector, a una aseguradora o a un juez. Si al trabajador le
+estorba un permiso de alturas, podía quitarle la firma a quien lo autorizó.
+
+Ahora la firma ajena exige la facultad de anular **del módulo del documento**, y
+la propia no exige nada: retractarse de lo que uno firmó por error no es borrar
+lo de otro.
+
+### Órdenes de servicio · el techo de gasto no le llegaba a nadie
+
+La orden creaba su solicitud de autorización y **no la enviaba**. Quedaba en
+borrador, fuera de la bandeja de quien tenía la autoridad, y la orden atascada
+en «en aprobación» sin poder editarse ni aprobarse.
+
+Todo el control de techo de gasto sobre órdenes de servicio no enrutaba a
+ninguna persona.
+
+### Cotizaciones · un día de más de precio fijado
+
+`valid_until` se calculaba con el reloj de UTC. Entre las 19:00 y la medianoche
+de Bogotá, una cotización a 30 días vencía a **31**: un día más de precio
+fijado que nadie aprobó, cinco horas de cada día.
+
+### Tablero de seguridad · un mes perfecto el día del cierre
+
+El mes por omisión también salía de UTC. El último día de cada mes, cinco horas,
+el tablero mostraba el mes **siguiente** — y como el período acota la consulta,
+salía **cero accidentes, cero días perdidos, cero todo**. Se leía como un mes
+perfecto justo el día en que alguien lo mira para cerrarlo.
+
+### Dinero · tres defectos de cómo se muestra
+
+- **El PDF del cliente imprimía dólares pasara lo que pasara.** La moneda estaba
+  escrita literal en cuatro llamadas que imprimen el valor del contrato, mientras
+  el mismo archivo ya resolvía la moneda de verdad. Y en las condiciones
+  generales del papel: «*All prices are denominated in the currency stated in the
+  offer*».
+- **El mismo importe se mostraba distinto según la pantalla.** Tres copias del
+  formateador, distintas entre sí: USD 0,49 salía **«US$ 0»** en el panel de
+  retenciones, que son cifras de impuestos.
+- **El tablero sumaba pesos con dólares** en un solo número con símbolo de dólar.
+  Un número así no está mal por poco: no significa nada, y se ve igual que uno
+  que sí.
+
+### Caja menor · un fondo vacío no se marcaba vacío
+
+Las dos columnas del saldo se separan por coma flotante. Un fondo vaciado a cero
+dejaba `1,88e-14` en la columna REAL, y la pantalla marca el vacío con
+`balance <= 0`. La persona veía «$0,00» y ninguna señal de que se acabó.
+
+### Contraste · el rol era invisible en modo claro
+
+El distintivo de rol ponía texto blanco sobre un tinte al 20%: **1,37:1** contra
+un piso de 4,5. Y los distintivos de estado fallaban en los **dos** modos, en
+seis de siete colores.
+
+---
+
+## 3 · Lo que se puede hacer ahora y antes no
+
+| Pantalla | Qué permite |
+|---|---|
+| **NIT repetido** | El aviso que usted pidió: el mismo contribuyente en más de un registro, con las tres formas en que está escrito |
+| **Kardex de inventario** | Qué entró, qué salió, quién lo registró y con qué causa. Antes se podía registrar una salida y no ver ninguna |
+| **Tablero de SST** | Permisos y exámenes **vencidos** arriba de todo, frecuencia y severidad con su cuenta, avance del plan y lo ejecutado sin evidencia |
+| **Auditoría de accesos** | Qué decide cada puerta —el nivel o la función— e intentos de cruzar entre las tres empresas |
+| **Catálogo de tarifas** | Cargar una versión nueva cuando un muelle sube su tarifa. Estaba congelado en lo sembrado |
+| **Acuse de recibo** | A qué áreas se repartió un soporte y cuál acusó |
+| **Plantilla por empresa** | La base legal propia de cada país. El aviso lo pedía y no había cómo |
+| **Catálogo de credenciales** | Volver oficial o retirar un tipo, y **reactivarlo**: retirar era irreversible |
+| **Anular una firma** | Con motivo, y solo quien tiene la facultad |
+| **Enviar una solicitud** | Sustentarla y presentarla; antes se quedaba en borrador sin camino |
+
+---
+
+## 4 · Mis propios defectos, sin maquillar
+
+Seis, y los cuento porque el patrón importa más que cada uno:
+
+1. **Le reporté quince huecos y cuatro eran falsos.** Comprobé dos a mano y
+   presenté los quince como medidos.
+2. **Dos cifras infladas**: no eran 2.222 colores a mano sino 1.708, y 415 están
+   en el generador de PDF donde el color fijo es correcto. Y los fondos claros no
+   eran «25 de 80 componentes» sino **8 y 18 sitios**.
+3. **Reabrí en un sitio el defecto que cerré en cuarenta y ocho**: sembré una
+   tabla acotada sin empresa. Me atrapó mi propia detectora, el mismo día.
+4. **Estuve a punto de borrar una pantalla que ya existía** —el extracto
+   contable— por confiar en una medición con falsos positivos. Lo noté porque la
+   herramienta dijo «actualizado» y no «creado».
+5. **Mi arreglo del modo oscuro dejó 24 etiquetas ilegibles**: convertí los
+   fondos y no miré el texto que iba encima. `1,79:1` contra un piso de 4,5.
+6. **Varias pruebas mías dependían de la carga de la máquina**: contaban botones
+   sin esperar el render. Pasaban solas y fallaban en la suite.
+
+**El patrón de los seis es uno solo:** medir una vez, no comprobar el efecto, y
+reportar la medición como si fuera un hecho. Y el caso 4 es el que más cerca
+estuvo de costarle trabajo suyo.
+
+**La ceguera técnica detrás de tres de ellos también es una sola:** una ruta
+armada en partes —un prefijo en una propiedad, un segmento que es la variable, un
+nombre que se menciona sin llamarse— **no se puede encontrar buscando su texto**.
+Está escrito en las detectoras para el próximo.
+
+---
+
+## 5 · Lo que necesito de usted
+
+Esto es lo que bloquea trabajo **ya terminado**. No hace falta contestarlo todo
+de una: cada respuesta desbloquea su parte.
+
+### P63 · Qué módulos lleva cada cargo ← *la que más desbloquea*
+
+Hay **8 usuarios activos y cero con módulos asignados**. El menú se arma de los
+módulos asignados; sin ninguno cae a una lista fija, y por eso **dieciséis
+paneles terminados están escondidos para todos**: contabilidad, nómina, SST,
+tarifario, autorizaciones, torre de control, ganadería, agro, exportación de
+carnes y siete más.
+
+Son media hora en la pantalla de **Cargos y Accesos**. Si prefiere, dígame la
+lista por cargo y la dejo cargada.
+
+### P64 · De 63 funciones sin pantalla, cuáles se usan
+
+De 281 funciones del cliente de API, **94 no las llama nadie**; 63 de ellas
+escriben. **Ninguna apunta a una ruta inexistente** —lo medí—, así que no hay
+nada que borrar por criterio técnico: cuáles se usan de verdad lo sabe usted.
+
+No las 94 de una. Por bloques: **operaciones portuarias**, **accesos**,
+**medios**, **clientes**. Las que no se usen las borro, que es más barato que
+construirles pantalla.
+
+### P62 · Cuál de las cuatro tablas es «la operación»
+
+Hay 36 tablas con columna `operation_id` apuntando a **cuatro padres distintos**.
+El expediente de una operación se arma desde una de ellas, y las órdenes de
+compra y los casos de aduana cuelgan de **otra** — así que el expediente no puede
+ver lo que esa misma operación produjo en inventario o en aduana.
+
+### P61 · Qué clases de soporte existen
+
+La clase de soporte de una solicitud de autoridad es **texto libre**. Es el mismo
+patrón que usted ya corrigió en los tipos de documento de proveedor.
+
+### El servidor propio
+
+Esperando la unidad y el segundo operador, según lo que usted decidió. Lo que
+falta de su lado: **dominio** (recomiendo un subdominio del que ya tiene),
+**credenciales de Cloudflare R2** para el respaldo fuera del sitio, y
+**confirmar que seguimos en SQLite** — medido, cambiar de motor es reescribir
+1.702 consultas sin un defecto detrás.
+
+---
+
+## 6 · Dónde está todo
+
+| Qué | Dónde |
+|---|---|
+| Sus decisiones pendientes, con el valor por omisión de cada una | `docs/PREGUNTAS_ABIERTAS.md` — 30 preguntas |
+| Qué rutas de escritura siguen sin pantalla | la prueba `endpoints-sin-pantalla` — **1**, y espera P62 |
+| Qué funciones del cliente de API no llama nadie | la prueba `el-cliente-de-api-no-cria-funciones-muertas` — **94** |
+| Cómo instalar en la unidad propia | `docs/INSTALACION_EN_LA_UNIDAD.md` |
+
+**Verificación de todo lo anterior:** 4.750 pruebas del backend en tres zonas
+horarias y 53 archivos de prueba de raíz con navegador real, cero fallas. Cada
+arreglo saboteado en sus piezas —por número de línea, no por texto— y comprobado
+que la prueba se pone roja.
