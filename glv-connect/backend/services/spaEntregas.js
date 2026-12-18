@@ -1,0 +1,189 @@
+"use strict";
+// GOS-494 · LAS ENTREGAS DE UN CONTRATO Y SU SALDO · las reglas
+//
+// El motivo largo está en `db/schema/spaEntregas.js`. Lo que importa acá:
+//
+//   1. SE REGISTRA Y SE MUESTRA, NO SE BLOQUEA. Ni entregar contra un contrato
+//      que todavía no está activo, ni pasarse de lo contratado. Las dos cosas
+//      SE AVISAN. Lo que el sistema deba hacer al pasarse es la única pregunta
+//      que la respuesta del dueño dejó abierta (P72), y decidirla por él sería
+//      inventarse una regla del negocio.
+//
+//   2. LO ANULADO NO CUENTA, y anular exige motivo.
+//
+//   3. SI NO HAY CANTIDAD CONTRATADA, NO HAY SALDO, Y SE DICE. Un saldo
+//      calculado sobre una cantidad que nadie declaró es un número inventado
+//      con cara de cifra.
+//
+//   4. ACOTADO POR EMPRESA.
+
+const db = require("../db/database");
+const fecha = require("../utils/fechaLocal");
+const tenant = require("./tenantScope");
+
+function alcance(user) {
+  const a = tenant.scope(user);
+  if (!a.ok) return { ok: false, error: a.error, detail: a.detail };
+  return { ok: true, cruza: a.crossOrg ? 1 : 0, orgId: a.organizationId ?? null };
+}
+
+const contratoEnAlcance = (id, a) => db.prepare(
+  `SELECT * FROM documents
+    WHERE id = ? AND (? = 1 OR organization_id IS ?)`).get(String(id), a.cruza, a.orgId);
+
+// La cantidad contratada y su unidad, tal como las guarda el documento.
+// `headcount` es el número de cabezas en el ganado en pie; `custom_unit` deja
+// que otro producto use la suya.
+function contratado(doc) {
+  const n = Number(doc.headcount);
+  return {
+    cantidad: Number.isFinite(n) && n > 0 ? n : null,
+    unidad: doc.custom_unit || "cabezas",
+  };
+}
+
+// ─── Imputar una entrega ────────────────────────────────────────────────────
+
+function imputar({ documentId, cantidad, fecha: cuando, operationId, nota }, user) {
+  const a = alcance(user);
+  if (!a.ok) return { ok: false, error: a.error, detail: a.detail };
+
+  const doc = contratoEnAlcance(documentId, a);
+  if (!doc) return { ok: false, error: "CONTRATO_NO_ENCONTRADO" };
+  if (String(doc.type || "").toUpperCase() !== "SPA") {
+    return { ok: false, error: "NO_ES_UN_CONTRATO", tipo: doc.type,
+             detail: "Las entregas se imputan a un contrato. Una oferta no " +
+                     "obliga a entregar nada." };
+  }
+
+  const q = Number(cantidad);
+  if (!Number.isFinite(q) || q <= 0) {
+    return { ok: false, error: "CANTIDAD_INVALIDA",
+             detail: "La cantidad entregada va en número y mayor que cero. " +
+                     "Una entrega de cero no es una entrega." };
+  }
+
+  // La fecha es del NEGOCIO —cuándo salió el embarque— y por omisión el día
+  // LOCAL de la operación, no el del reloj del servidor, que corre en UTC: a
+  // las siete de la noche en Bogotá, `new Date()` ya dice mañana.
+  const dia = String(cuando ?? "").trim() || fecha.hoy();
+
+  const { unidad } = contratado(doc);
+  const info = db.prepare(`INSERT INTO spa_entregas
+      (document_id, operation_id, cantidad, unidad, fecha, nota, created_by,
+       organization_id)
+    VALUES (?,?,?,?,?,?,?,?)`)
+    .run(String(documentId), operationId ? Number(operationId) : null,
+         q, unidad, dia, nota || null, user?.id ?? null,
+         doc.organization_id ?? null);
+
+  const s = saldo(documentId, user);
+  const r = { ok: true, entrega_id: info.lastInsertRowid, saldo: s.ok ? s : null };
+
+  // ─── LOS DOS AVISOS, QUE NO BLOQUEAN ─────────────────────────────────────
+  const avisos = [];
+  if (doc.status !== "Activo") {
+    avisos.push(`El contrato está en «${doc.status}», no activo. La entrega ` +
+                `queda registrada igual: no bloqueo porque cuándo se puede ` +
+                `empezar a despachar es una regla del negocio que nadie me ha ` +
+                `dado. Pero conviene mirarlo.`);
+  }
+  if (s.ok && s.excedido) {
+    avisos.push(`Con esta entrega lo despachado supera lo contratado: ` +
+                `${s.entregado} de ${s.contratado} ${s.unidad}. ` +
+                `En commodities suele haber una tolerancia pactada; mientras no ` +
+                `esté cargada en el contrato, el sistema lo dice y no lo impide.`);
+  }
+  if (avisos.length) r.aviso = avisos.join(" ");
+  return r;
+}
+
+// ─── El saldo ───────────────────────────────────────────────────────────────
+
+function saldo(documentId, user) {
+  const a = alcance(user);
+  if (!a.ok) return { ok: false, error: a.error, detail: a.detail };
+  const doc = contratoEnAlcance(documentId, a);
+  if (!doc) return { ok: false, error: "CONTRATO_NO_ENCONTRADO" };
+
+  // Lo ANULADO no cuenta. Una entrega anulada que siguiera sumando dejaría el
+  // saldo mintiendo justo después de corregir un error.
+  const { total } = db.prepare(
+    `SELECT COALESCE(SUM(cantidad), 0) AS total FROM spa_entregas
+      WHERE document_id = ? AND anulada_en IS NULL
+        AND (? = 1 OR organization_id IS ?)`)
+    .get(String(documentId), a.cruza, a.orgId);
+
+  const c = contratado(doc);
+  const entregado = Number(total) || 0;
+
+  // SIN CANTIDAD CONTRATADA NO HAY SALDO, Y SE DICE. Devolver cero haría creer
+  // que ya se entregó todo.
+  if (c.cantidad === null) {
+    return { ok: true, contratado: null, entregado, unidad: c.unidad,
+             restante: null, pct: null, excedido: false,
+             sin_saldo: "El contrato no declara una cantidad mayor que cero, " +
+                        "así que no hay contra qué restar lo entregado. Lo " +
+                        "despachado sí se ve." };
+  }
+
+  const restante = c.cantidad - entregado;
+  return {
+    ok: true,
+    contratado: c.cantidad, entregado, unidad: c.unidad,
+    restante,
+    pct: Math.round((entregado / c.cantidad) * 1000) / 10,
+    excedido: entregado > c.cantidad,
+    estado_contrato: doc.status,
+    sin_saldo: null,
+  };
+}
+
+// ─── La lista, y anular ─────────────────────────────────────────────────────
+
+function lista(documentId, user) {
+  const a = alcance(user);
+  if (!a.ok) return { ok: false, error: a.error, detail: a.detail };
+  const doc = contratoEnAlcance(documentId, a);
+  if (!doc) return { ok: false, error: "CONTRATO_NO_ENCONTRADO" };
+  const filas = db.prepare(
+    `SELECT e.*, u.name AS registrada_por
+       FROM spa_entregas e
+       LEFT JOIN users u ON u.id = e.created_by
+      WHERE e.document_id = ? AND (? = 1 OR e.organization_id IS ?)
+      ORDER BY e.fecha DESC, e.id DESC`)
+    .all(String(documentId), a.cruza, a.orgId);
+  return { ok: true, entregas: filas };
+}
+
+function anular(entregaId, motivo, user) {
+  const a = alcance(user);
+  if (!a.ok) return { ok: false, error: a.error, detail: a.detail };
+
+  const e = db.prepare(
+    `SELECT * FROM spa_entregas
+      WHERE id = ? AND (? = 1 OR organization_id IS ?)`)
+    .get(Number(entregaId), a.cruza, a.orgId);
+  if (!e) return { ok: false, error: "ENTREGA_NO_ENCONTRADA" };
+  if (e.anulada_en) {
+    return { ok: false, error: "YA_ESTABA_ANULADA", anulada_en: e.anulada_en };
+  }
+
+  const m = String(motivo ?? "").trim();
+  if (m.length < 5) {
+    return { ok: false, error: "MOTIVO_REQUERIDO",
+             detail: "Diga por qué se anula. Una entrega que desaparece del " +
+                     "saldo sin motivo escrito es un descuadre que después " +
+                     "nadie puede explicar." };
+  }
+
+  db.prepare(`UPDATE spa_entregas
+      SET anulada_en = datetime('now'), anulada_por = ?, anulada_motivo = ?
+    WHERE id = ?`).run(user?.id ?? null, m, e.id);
+
+  // SE ANULA, NO SE BORRA: el rastro de que hubo una entrega y por qué se quitó
+  // es justamente lo que hay que poder mostrar.
+  return { ok: true, entrega_id: e.id, saldo: saldo(e.document_id, user) };
+}
+
+module.exports = { imputar, saldo, lista, anular, contratado };

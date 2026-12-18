@@ -369,6 +369,9 @@ const ORG_SCOPED = new Set([
   // GOS-493 · La revisión legal del contrato. Qué dijo el abogado de un
   // contrato de otra empresa del grupo no es asunto de nadie más.
   "spa_revisiones_legales",
+  // GOS-494 · Las entregas de un contrato. Cuánto lleva despachado un contrato
+  // de otra empresa del grupo es información comercial, no de dominio común.
+  "spa_entregas",
   // ─── GOS-200 · Las dos tablas del sistema de gestión ──────────────────────
   //
   // `mg_audits` y `mg_findings` tenían la columna desde su alta y NINGUNA

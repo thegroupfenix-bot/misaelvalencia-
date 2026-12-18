@@ -7,6 +7,7 @@ import { bindMediaForDocument } from "./services/mediaAutoBinding.js";
 import { ProfileModal } from "./components/ProfileModal.jsx";
 import ContabilidadPanel from "./components/Contabilidad.jsx";
 import RevisionLegalDeContrato from "./components/RevisionLegalDeContrato.jsx";
+import SaldoDelContrato from "./components/SaldoDelContrato.jsx";
 import { PaymentSelector } from "./components/PaymentSelector.jsx";
 import { ChangePasswordModal } from "./components/ChangePasswordModal.jsx";
 import { AdminUsers } from "./components/AdminUsers.jsx";
@@ -1228,6 +1229,13 @@ function DocList({ type, user, setModal, setView, showNotif }) {
                           puedeRevisar={puedeRevisarLegal}
                           puedeActivar={isAdmin}
                           onCambio={loadDocs} />
+                        {/* GOS-494 · El saldo: cuánto queda por despachar. Es
+                            la cifra que decide si hay que salir a comprar, y
+                            hasta ahora vivía en la cabeza de alguien. */}
+                        <div style={{ marginTop: 6 }}>
+                          <SaldoDelContrato documentId={doc.id}
+                                            puedeImputar={isAdmin} />
+                        </div>
                       </div>
                     )}
                   </td>

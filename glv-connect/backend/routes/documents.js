@@ -9,6 +9,7 @@ const { sendDocumentEmail } = require("../utils/email");
 const pii = require("../utils/piiCrypto");
 const { genId } = require("../utils/docId");
 const spaLegal = require("../services/spaLegal");
+const spaEntregas = require("../services/spaEntregas");
 const tenant = require("../services/tenantScope");
 
 const router = express.Router();
@@ -743,5 +744,58 @@ router.get("/:id/revision-legal", guard((req, res) => {
   const h = spaLegal.historial(req.params.id, req.user);
   return res.json({ ...r, historial: h.ok ? h.revisiones : [] });
 }));
+
+// ─── GOS-494 · LAS ENTREGAS DEL CONTRATO Y SU SALDO ─────────────────────────
+//
+// «Vendemos sí por contrato una sola entrega y por varias entregas.»
+//
+// El contrato existía como documento y NADA decía cuántas de esas cabezas ya
+// salieron. La cifra que decide si hay que salir a comprar —cuánto queda por
+// despachar— vivía en la cabeza de alguien.
+//
+// Una entrega sola no es un caso distinto: es un contrato con un embarque.
+
+router.get("/:id/entregas", guard((req, res) => {
+  const s = spaEntregas.saldo(req.params.id, req.user);
+  if (!s.ok) {
+    return res.status(s.error === "CONTRATO_NO_ENCONTRADO" ? 404 : 403)
+      .json({ ok: false, error: s.error, detail: s.detail });
+  }
+  const l = spaEntregas.lista(req.params.id, req.user);
+  return res.json({ ...s, entregas: l.ok ? l.entregas : [] });
+}));
+
+router.post("/:id/entregas", requirePermOrLevel("spa", "CREAR", 40), guard((req, res) => {
+  const b = req.body || {};
+  const r = spaEntregas.imputar({ documentId: req.params.id,
+    cantidad: b.cantidad, fecha: b.fecha, operationId: b.operation_id,
+    nota: b.nota }, req.user);
+  if (!r.ok) {
+    const codigo = r.error === "CONTRATO_NO_ENCONTRADO" ? 404 : 400;
+    return res.status(codigo).json({ ok: false, error: r.error,
+      detail: r.detail, tipo: r.tipo });
+  }
+  // EL AVISO QUEDA EN LA BITÁCORA, no solo en la respuesta. Quien revise
+  // después tiene que poder ver que el sistema avisó de un exceso y que
+  // alguien siguió igual: avisar sin dejar rastro es avisarle a nadie.
+  bitacora(req, r.aviso ? "CONTRATO_ENTREGA_CON_AVISO" : "CONTRATO_ENTREGA",
+    "spa_entregas", r.entrega_id,
+    { document_id: req.params.id, cantidad: b.cantidad, aviso: r.aviso || null });
+  return res.json(r);
+}));
+
+router.post("/entregas/:entregaId/anular", requirePermOrLevel("spa", "ANULAR", 40),
+  guard((req, res) => {
+    const r = spaEntregas.anular(req.params.entregaId,
+      (req.body || {}).motivo, req.user);
+    if (!r.ok) {
+      const codigo = r.error === "ENTREGA_NO_ENCONTRADA" ? 404 : 400;
+      return res.status(codigo).json({ ok: false, error: r.error,
+        detail: r.detail, anulada_en: r.anulada_en });
+    }
+    bitacora(req, "CONTRATO_ENTREGA_ANULADA", "spa_entregas", r.entrega_id,
+      { motivo: (req.body || {}).motivo });
+    return res.json(r);
+  }));
 
 module.exports = router;
