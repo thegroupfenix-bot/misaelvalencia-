@@ -10,6 +10,7 @@
 import React, { useState } from "react";
 import { Card, Btn, Chip, Field, Empty, Fallo } from "./ui/Kit.jsx";
 import { ConfirmacionEnLinea, AvisoEnLinea } from "./ConfirmacionEnLinea.jsx";
+import CosteoDeOperacion from "./CosteoDeOperacion.jsx";
 import {
   PanelShell, Cifras, Lista, Bloqueos, useDatos,
   fmtMoneda, fmtFecha, fmtNum, fmtEstado,
@@ -347,6 +348,13 @@ function Expediente({ id, onCerrar, onCambio }) {
         { label: "Evidencia obligatoria", value: `${datos.mandatory_provided ?? 0}/${datos.mandatory_total ?? 0}` },
         { label: "Piezas vinculadas", value: links.length },
       ]} />
+
+      {/* GOS-491 · El costeo. Hasta ahora la etapa COSTOS avanzaba con una
+          casilla de evidencia; acá está el costo de verdad, con su costo por
+          unidad. Un expediente cerrado no se edita, así que el costeo tampoco. */}
+      <div style={{ marginTop: 14 }}>
+        <CosteoDeOperacion operationId={operation?.id ?? id} puedeEditar={!cerrada} />
+      </div>
 
       {/* LO QUE FALTA, PRIMERO Y CON SU BOTÓN.
           La etapa no avanza sin su evidencia obligatoria. Mostrar «Avanzar» sin
