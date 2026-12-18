@@ -144,7 +144,7 @@ export function ProfileModal({ user, onComplete, existingProfile = null, editMod
 
         {/* READ-ONLY: Nombre completo */}
         <div style={{ marginBottom: 14 }}>
-          <label style={{ fontSize: 13, fontWeight: 500, color: "#374151", display: "block", marginBottom: 6 }}>
+          <label style={{ fontSize: 13, fontWeight: 500, color: "var(--fg)", display: "block", marginBottom: 6 }}>
             Nombre completo <span style={{ fontSize: 11, color: "var(--muted)" }}>(administrado por SUPER ADMIN)</span>
           </label>
           <input value={user?.name || ""} readOnly
@@ -153,7 +153,7 @@ export function ProfileModal({ user, onComplete, existingProfile = null, editMod
 
         {/* READ-ONLY: Cargo / Rol */}
         <div style={{ marginBottom: 14 }}>
-          <label style={{ fontSize: 13, fontWeight: 500, color: "#374151", display: "block", marginBottom: 6 }}>
+          <label style={{ fontSize: 13, fontWeight: 500, color: "var(--fg)", display: "block", marginBottom: 6 }}>
             Cargo / Rol <span style={{ fontSize: 11, color: "var(--muted)" }}>(administrado por SUPER ADMIN)</span>
           </label>
           <input value={existingProfile?.cargo || user?.role || ""} readOnly
@@ -162,7 +162,7 @@ export function ProfileModal({ user, onComplete, existingProfile = null, editMod
 
         {/* EDITABLE: Email */}
         <div style={{ marginBottom: 14 }}>
-          <label style={{ fontSize: 13, fontWeight: 500, color: "#374151", display: "block", marginBottom: 6 }}>Email de contacto</label>
+          <label style={{ fontSize: 13, fontWeight: 500, color: "var(--fg)", display: "block", marginBottom: 6 }}>Email de contacto</label>
           <input value={form.email} onChange={e => setField("email", e.target.value)}
             type="email" placeholder="correo@empresa.com"
             style={{ width: "100%", padding: "9px 12px", borderRadius: 8, border: "1px solid #d1d5db", fontSize: 14, boxSizing: "border-box" }} />
@@ -170,7 +170,7 @@ export function ProfileModal({ user, onComplete, existingProfile = null, editMod
 
         {/* EDITABLE: Teléfono * */}
         <div style={{ marginBottom: 14 }}>
-          <label style={{ fontSize: 13, fontWeight: 500, color: "#374151", display: "block", marginBottom: 6 }}>
+          <label style={{ fontSize: 13, fontWeight: 500, color: "var(--fg)", display: "block", marginBottom: 6 }}>
             Teléfono / WhatsApp <span style={{ color: "#dc2626" }}>*</span>
           </label>
           <input value={form.phone} onChange={e => setField("phone", e.target.value)}
@@ -180,7 +180,7 @@ export function ProfileModal({ user, onComplete, existingProfile = null, editMod
 
         {/* EDITABLE: País */}
         <div style={{ marginBottom: 14 }}>
-          <label style={{ fontSize: 13, fontWeight: 500, color: "#374151", display: "block", marginBottom: 6 }}>País de operación</label>
+          <label style={{ fontSize: 13, fontWeight: 500, color: "var(--fg)", display: "block", marginBottom: 6 }}>País de operación</label>
           <input value={form.country} onChange={e => setField("country", e.target.value)}
             placeholder="País de residencia/operación"
             style={{ width: "100%", padding: "9px 12px", borderRadius: 8, border: "1px solid #d1d5db", fontSize: 14, boxSizing: "border-box" }} />
@@ -188,7 +188,7 @@ export function ProfileModal({ user, onComplete, existingProfile = null, editMod
 
         {/* EDITABLE: Idioma preferido */}
         <div style={{ marginBottom: 14 }}>
-          <label style={{ fontSize: 13, fontWeight: 500, color: "#374151", display: "block", marginBottom: 8 }}>Idioma preferido de documentos</label>
+          <label style={{ fontSize: 13, fontWeight: 500, color: "var(--fg)", display: "block", marginBottom: 8 }}>Idioma preferido de documentos</label>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             {LANG_CODES.map(code => (
               <button key={code} type="button" onClick={() => setField("preferred_lang", code)}
@@ -207,7 +207,7 @@ export function ProfileModal({ user, onComplete, existingProfile = null, editMod
 
         {/* EDITABLE: Idiomas hablados */}
         <div style={{ marginBottom: 14 }}>
-          <label style={{ fontSize: 13, fontWeight: 500, color: "#374151", display: "block", marginBottom: 8 }}>Idiomas de trabajo</label>
+          <label style={{ fontSize: 13, fontWeight: 500, color: "var(--fg)", display: "block", marginBottom: 8 }}>Idiomas de trabajo</label>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
             {LANGUAGES_OPTIONS.map(lang => (
               <button key={lang} type="button" onClick={() => toggleLang(lang)}
@@ -226,7 +226,7 @@ export function ProfileModal({ user, onComplete, existingProfile = null, editMod
 
         {/* EDITABLE: Número de registro (opcional) */}
         <div style={{ marginBottom: 14 }}>
-          <label style={{ fontSize: 13, fontWeight: 500, color: "#374151", display: "block", marginBottom: 6 }}>Número de registro (opcional)</label>
+          <label style={{ fontSize: 13, fontWeight: 500, color: "var(--fg)", display: "block", marginBottom: 6 }}>Número de registro (opcional)</label>
           <input value={form.reg_number} onChange={e => setField("reg_number", e.target.value)}
             placeholder="Número de licencia o registro de agente"
             style={{ width: "100%", padding: "9px 12px", borderRadius: 8, border: "1px solid #d1d5db", fontSize: 14, boxSizing: "border-box" }} />
@@ -234,7 +234,7 @@ export function ProfileModal({ user, onComplete, existingProfile = null, editMod
 
         {/* EDITABLE: Firma digital * */}
         <div style={{ marginBottom: 14 }}>
-          <label style={{ fontSize: 13, fontWeight: 500, color: "#374151", display: "block", marginBottom: 6 }}>
+          <label style={{ fontSize: 13, fontWeight: 500, color: "var(--fg)", display: "block", marginBottom: 6 }}>
             Firma digital <span style={{ color: "#dc2626" }}>*</span>
             <span style={{ fontSize: 11, color: "#6b7280", fontWeight: 400 }}> (PNG recomendada, fondo transparente)</span>
           </label>
@@ -253,7 +253,7 @@ export function ProfileModal({ user, onComplete, existingProfile = null, editMod
 
         {/* EDITABLE: Foto de perfil (opcional) */}
         <div style={{ marginBottom: 20 }}>
-          <label style={{ fontSize: 13, fontWeight: 500, color: "#374151", display: "block", marginBottom: 6 }}>
+          <label style={{ fontSize: 13, fontWeight: 500, color: "var(--fg)", display: "block", marginBottom: 6 }}>
             Foto de perfil <span style={{ fontSize: 11, color: "#6b7280", fontWeight: 400 }}>(opcional)</span>
           </label>
           <input type="file" ref={photoRef} accept="image/*" onChange={e => handleFileChange(e, "photo_b64")}
@@ -273,7 +273,7 @@ export function ProfileModal({ user, onComplete, existingProfile = null, editMod
         <div style={{ display: "flex", gap: 10 }}>
           {editMode && (
             <button type="button" onClick={onComplete}
-              style={{ flex: 1, padding: "11px", background: "none", color: "#374151", border: "1px solid #d1d5db", borderRadius: 8, fontSize: 14, cursor: "pointer" }}>
+              style={{ flex: 1, padding: "11px", background: "none", color: "var(--fg)", border: "1px solid #d1d5db", borderRadius: 8, fontSize: 14, cursor: "pointer" }}>
               Cerrar
             </button>
           )}

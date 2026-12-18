@@ -520,19 +520,19 @@ function LoginScreen() {
           <p style={{ fontSize: 11, color: "#9ca3af", margin: 0 }}>Enterprise Export & Operations Infrastructure</p>
         </div>
         {forgotMode ? <div style={{ marginBottom: 20 }}>
-          <label style={{ fontSize: 13, fontWeight: 500, color: "#374151", display: "block", marginBottom: 6 }}>Correo corporativo</label>
+          <label style={{ fontSize: 13, fontWeight: 500, color: "var(--fg)", display: "block", marginBottom: 6 }}>Correo corporativo</label>
           <input type="email" value={recoveryEmail} onChange={e => setRecoveryEmail(e.target.value)} placeholder="nombre@empresa.com"
             style={{ width: "100%", padding: "10px 12px", border: "1px solid #d1d5db", borderRadius: 8, fontSize: 14, boxSizing: "border-box" }}
             onKeyDown={e => e.key === "Enter" && handleForgotPassword()} />
         </div> : <>
         <div style={{ marginBottom: 14 }}>
-          <label style={{ fontSize: 13, fontWeight: 500, color: "#374151", display: "block", marginBottom: 6 }}>Usuario</label>
+          <label style={{ fontSize: 13, fontWeight: 500, color: "var(--fg)", display: "block", marginBottom: 6 }}>Usuario</label>
           <input value={username} onChange={e => setUsername(e.target.value)} placeholder="usuario.apellido"
             style={{ width: "100%", padding: "10px 12px", border: "1px solid #d1d5db", borderRadius: 8, fontSize: 14, boxSizing: "border-box" }}
             onKeyDown={e => e.key === "Enter" && handleLogin()} />
         </div>
         <div style={{ marginBottom: 20 }}>
-          <label style={{ fontSize: 13, fontWeight: 500, color: "#374151", display: "block", marginBottom: 6 }}>Contraseña</label>
+          <label style={{ fontSize: 13, fontWeight: 500, color: "var(--fg)", display: "block", marginBottom: 6 }}>Contraseña</label>
           <div style={{ position: "relative" }}>
             <input type={showPass ? "text" : "password"} value={password} onChange={e => setPassword(e.target.value)} placeholder="••••••••"
               style={{ width: "100%", padding: "10px 40px 10px 12px", border: "1px solid #d1d5db", borderRadius: 8, fontSize: 14, boxSizing: "border-box" }}
@@ -1144,7 +1144,7 @@ function DocList({ type, user, setModal, setView, showNotif }) {
               </div>
               <h3 style={{ fontSize: 16, fontWeight: 700, color: "var(--accent)", margin: 0 }}>Eliminar documento</h3>
             </div>
-            <p style={{ fontSize: 14, color: "#374151", marginBottom: 6 }}>
+            <p style={{ fontSize: 14, color: "var(--fg)", marginBottom: 6 }}>
               ¿Confirma la eliminación de <strong>{deleteTarget.id}</strong>?
             </p>
             <p style={{ fontSize: 13, color: "#6b7280", marginBottom: 20 }}>
@@ -3253,6 +3253,11 @@ function DocPreviewModal({ doc, onClose }) {
             <p style={{ fontSize: 11, color: "#6b7280", margin: "0 0 6px", fontWeight: 600 }}>FIRMA DEL AGENTE</p>
             <img src={agentProfile.signature_b64} alt="Firma" style={{ maxHeight: 50, maxWidth: 160, objectFit: "contain" }} />
             <p style={{ fontSize: 12, fontWeight: 600, color: "var(--accent)", margin: "4px 0 0" }}>{agentProfile.name}</p>
+            {/* GOS-476 · Este #374151 SE QUEDA fijo, y no es descuido: va sobre
+                    `#fee2e2`, un rojo claro que tampoco voltea. Los dos fijos
+                    se leen bien en los dos modos; convertir solo el texto a
+                    `var(--fg)` lo dejaría CLARO sobre ese rojo claro en modo
+                    oscuro. Es el par el que importa, no el color suelto. */}
             {agentProfile.cargo && <p style={{ fontSize: 11, color: "#374151", margin: 0 }}>{agentProfile.cargo} — GLV Global Food Services LLC</p>}
           </div>
         )}

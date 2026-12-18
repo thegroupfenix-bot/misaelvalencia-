@@ -42,7 +42,7 @@ export function ChangePasswordModal({ isFirstLogin, onComplete }) {
 
         {!isFirstLogin && (
           <div style={{ marginBottom: 14 }}>
-            <label style={{ fontSize: 13, fontWeight: 500, color: "#374151", display: "block", marginBottom: 6 }}>Contraseña actual</label>
+            <label style={{ fontSize: 13, fontWeight: 500, color: "var(--fg)", display: "block", marginBottom: 6 }}>Contraseña actual</label>
             <input type="password" value={currentPwd} onChange={e => setCurrentPwd(e.target.value)}
               placeholder="Contraseña actual"
               style={{ width: "100%", padding: "10px 12px", border: "1px solid #d1d5db", borderRadius: 8, fontSize: 14, boxSizing: "border-box" }} />
@@ -50,14 +50,14 @@ export function ChangePasswordModal({ isFirstLogin, onComplete }) {
         )}
 
         <div style={{ marginBottom: 14 }}>
-          <label style={{ fontSize: 13, fontWeight: 500, color: "#374151", display: "block", marginBottom: 6 }}>Nueva contraseña *</label>
+          <label style={{ fontSize: 13, fontWeight: 500, color: "var(--fg)", display: "block", marginBottom: 6 }}>Nueva contraseña *</label>
           <input type="password" value={newPwd} onChange={e => setNewPwd(e.target.value)}
             placeholder="Mínimo 8 caracteres"
             style={{ width: "100%", padding: "10px 12px", border: "1px solid #d1d5db", borderRadius: 8, fontSize: 14, boxSizing: "border-box" }} />
         </div>
 
         <div style={{ marginBottom: 20 }}>
-          <label style={{ fontSize: 13, fontWeight: 500, color: "#374151", display: "block", marginBottom: 6 }}>Confirmar nueva contraseña *</label>
+          <label style={{ fontSize: 13, fontWeight: 500, color: "var(--fg)", display: "block", marginBottom: 6 }}>Confirmar nueva contraseña *</label>
           <input type="password" value={confirm} onChange={e => setConfirm(e.target.value)}
             placeholder="Repetir contraseña"
             style={{ width: "100%", padding: "10px 12px", border: "1px solid #d1d5db", borderRadius: 8, fontSize: 14, boxSizing: "border-box" }}

@@ -78,7 +78,7 @@ export default function ClientPortal({ user, logout }) {
       expired: "Su sesión venció. Cierre sesión e ingrese de nuevo.",
     };
     const bad = status !== "loading";
-    return <main style={{ minHeight: "100vh", background: "var(--chip-bg)", padding: 30, color: "#374151", fontFamily: "Arial, sans-serif" }}>
+    return <main style={{ minHeight: "100vh", background: "var(--chip-bg)", padding: 30, color: "var(--fg)", fontFamily: "Arial, sans-serif" }}>
       <p role={bad ? "alert" : "status"} data-testid="portal-state" data-state={status}>{msgs[status] || msgs.error}</p>
       <div style={{ display: "flex", gap: 10 }}>
         {(status === "error" || status === "loading") && <button onClick={() => load()} style={{ padding: "9px 12px", cursor: "pointer" }}>Reintentar</button>}
@@ -87,7 +87,7 @@ export default function ClientPortal({ user, logout }) {
     </main>;
   }
 
-  const label = { display: "block", fontSize: 13, fontWeight: 600, color: "#374151", marginTop: 12 };
+  const label = { display: "block", fontSize: 13, fontWeight: 600, color: "var(--fg)", marginTop: 12 };
   return <main style={{ minHeight: "100vh", background: "var(--chip-bg)", padding: "24px", fontFamily: "Arial, sans-serif", boxSizing: "border-box" }}>
     <div style={{ maxWidth: 900, margin: "0 auto" }}>
       <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
@@ -100,8 +100,8 @@ export default function ClientPortal({ user, logout }) {
 
       <section style={card}>
         <h2 style={{ marginTop: 0, color: "var(--accent)", fontSize: 18 }}>Cuenta de cliente</h2>
-        <p style={{ margin: "4px 0", color: "#374151" }}><b>Razón social:</b> {profile.company}</p>
-        <p style={{ margin: "4px 0", color: "#374151" }}><b>Estado:</b> {profile.kyc_status}</p>
+        <p style={{ margin: "4px 0", color: "var(--fg)" }}><b>Razón social:</b> {profile.company}</p>
+        <p style={{ margin: "4px 0", color: "var(--fg)" }}><b>Estado:</b> {profile.kyc_status}</p>
         <p style={{ margin: "12px 0 0", fontSize: 13, color: "#6b7280" }}>La razón social no se edita directamente. Use la solicitud con certificado vigente para revisión.</p>
       </section>
 
