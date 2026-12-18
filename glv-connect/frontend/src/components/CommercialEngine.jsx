@@ -979,7 +979,7 @@ function ExportFormatEngine({ category, exportFormat, setExportFormat, skus, set
 
   return (
     <div style={{ marginBottom: 14, padding: "12px 14px", borderRadius: 10, border: "0.5px solid #c4b5fd", background: "var(--surface-alt)" }}>
-      <p style={{ fontSize: 11, fontWeight: 700, color: "#374151", margin: "0 0 12px", textTransform: "uppercase", letterSpacing: 0.5 }}>
+      <p style={{ fontSize: 11, fontWeight: 700, color: "var(--fg)", margin: "0 0 12px", textTransform: "uppercase", letterSpacing: 0.5 }}>
         Export Format — Formato de Exportación
       </p>
 

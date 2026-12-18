@@ -27,7 +27,10 @@ const st = {
     background: active ? "#dcfce7" : "#f3f4f6", color: active ? "#166534" : "#6b7280",
   }),
   select: { width: "100%", padding: "9px 12px", borderRadius: 8, border: "1px solid #d1d5db", fontSize: 13, background: "var(--surface)", color: "var(--fg)", boxSizing: "border-box" },
-  label:  { fontSize: 12, fontWeight: 500, color: "#374151", display: "block", marginBottom: 5 },
+  // GOS-476 · Era `#374151` sobre `var(--surface)`, que SÍ voltea: en modo
+  // oscuro daba 1,79:1 contra un piso de 4,5. El fondo estaba tematizado y el
+  // texto no, que es la mitad de un cambio.
+  label:  { fontSize: 12, fontWeight: 500, color: "var(--fg)", display: "block", marginBottom: 5 },
   input:  { width: "100%", padding: "8px 11px", borderRadius: 7, border: "1px solid #d1d5db", fontSize: 13, boxSizing: "border-box" },
 };
 

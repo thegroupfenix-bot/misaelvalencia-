@@ -56,6 +56,19 @@ const s = {
   table:      { width:"100%", borderCollapse:"collapse", fontSize:"13px" },
   th:         { textAlign:"left", padding:"8px 10px", borderBottom:"2px solid var(--color-border-tertiary)", color:"var(--color-text-secondary)", fontWeight:600, fontSize:"11px", textTransform:"uppercase" },
   td:         { padding:"8px 10px", borderBottom:"1px solid var(--color-border-tertiary)", verticalAlign:"middle" },
+  // ─── GOS-476 · ESTE DISTINTIVO NO ESTÁ TEMATIZADO, Y QUEDA DICHO ────────
+  //
+  // Pinta su propio tinte del MISMO color: `background: color+"22"` —13% de
+  // opacidad— y `color: color` encima. En modo claro funciona; en oscuro, el
+  // tinte sobre una superficie oscura queda oscuro y el texto encima también.
+  //
+  // NO LO ARREGLÉ A MEDIAS, y el motivo es la lección que este repositorio ya
+  // pagó con el azul marino del Media Center: los SIETE estados usan el mismo
+  // patrón, así que tematizar solo el gris de «Cerrada» —que es el peor— dejaría
+  // seis hermanos desparejos y la pantalla se vería a medio hacer.
+  //
+  // Arreglarlo de verdad es separar cada color en su par claro/oscuro, como se
+  // hizo con `--ok-bg`/`--ok-on-tint`. Es un ciclo propio, no un remiendo.
   badge:      (color) => ({ display:"inline-block", padding:"2px 8px", borderRadius:"9999px", background:color+"22", color:color, fontSize:"11px", fontWeight:600 }),
   input:      { padding:"8px 12px", border:"1px solid var(--color-border-secondary)", borderRadius:"6px", width:"100%", fontFamily:"var(--font-sans)", fontSize:"13px", boxSizing:"border-box", background:"var(--color-background-primary)", color:"var(--color-text-primary)" },
   select:     { padding:"8px 12px", border:"1px solid var(--color-border-secondary)", borderRadius:"6px", width:"100%", fontFamily:"var(--font-sans)", fontSize:"13px", background:"var(--color-background-primary)", color:"var(--color-text-primary)" },

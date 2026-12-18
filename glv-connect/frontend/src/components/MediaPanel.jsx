@@ -45,7 +45,7 @@ function AssetCard({ asset, slotIndex, onToggle, selectedIds }) {
       {isSelected && <div style={s.checkBadge}>✓</div>}
       {isSelected && <div style={s.slotBadge}>{SLOT_LABELS[slotPos] || slotPos + 1}</div>}
       <div style={{ padding: "4px 6px" }}>
-        <p style={{ fontSize: 9, color: "#374151", margin: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{asset.original_name}</p>
+        <p style={{ fontSize: 9, color: "var(--fg)", margin: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{asset.original_name}</p>
       </div>
     </div>
   );
