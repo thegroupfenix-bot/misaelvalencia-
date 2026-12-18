@@ -1738,3 +1738,37 @@ Mientras no conteste, el sistema registra lo que pase **sin bloquear nada**: es
 lo mismo que decidí con la credencial vencida y con el halal, y por el mismo
 motivo — bloquear por una regla que no puedo citar paraliza embarques que hoy
 salen.
+
+## P72 · Contratos de commodities: ¿qué pasa cuando el embarque no cuadra con lo pactado?
+
+**Salió de medir la Tarea 5 (GOS-492).** Es la única de las siete que estaba
+como la nota decía: **no hay una sola tabla de contratos**. Lo que hay es una
+tabla de **cotizaciones** —con su precio, su margen y su flujo de aprobación— y
+otra de **documentos** —proforma y factura comercial—. Un contrato no tiene
+dónde vivir.
+
+Y lo que un contrato hace, y una cotización no, es **obligar a lo largo de
+varios embarques**. Hoy nadie puede ver **cuánto queda por despachar** de un
+contrato, que es la cifra que decide si hay que salir a comprar.
+
+**La estructura la construyo sin preguntarle:** el contrato con sus términos,
+los embarques que se le imputan, y el saldo. Lo que no invento son estas cuatro,
+porque cada una es plata o es un incumplimiento:
+
+- **La tolerancia de cantidad.** En commodities casi siempre se pacta un margen
+  —más o menos 5 %, o 10 %— y quien embarca decide dentro de ese rango.
+  ¿Cuál usan ustedes, y se pacta por contrato o es uno solo?
+- **Qué pasa al pasarse.** ¿El sistema **bloquea** el embarque que excede lo
+  pactado, **avisa**, o lo deja y abre una novedad? No es lo mismo pasarse 2 %
+  que 30 %.
+- **El precio: ¿se fija una vez o por embarque?** Un contrato a precio fijo y
+  uno indexado a un índice publicado se liquidan distinto, y el margen de cada
+  embarque sale de ahí.
+- **Qué cierra un contrato.** ¿Se cierra al completar la cantidad, al vencer el
+  plazo, o a mano? Y si vence con saldo pendiente, ¿eso es un incumplimiento que
+  hay que reportar, o se renegocia?
+
+Mientras no conteste, lo construyo **registrando y mostrando el saldo, sin
+bloquear nada** — igual que con la credencial vencida, el halal y los umbrales
+de a bordo, y por el mismo motivo: bloquear por una regla que no puedo citar
+paraliza embarques que hoy salen.
