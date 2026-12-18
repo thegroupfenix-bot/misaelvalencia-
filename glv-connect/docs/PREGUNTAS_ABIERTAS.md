@@ -1531,3 +1531,47 @@ por número porque un techo deja que una entre mientras otra sale.
 **Lo que necesito de usted:** no las 94 de una. Dígame por bloques cuáles de los
 de la tabla de arriba se usan de verdad en la operación, y empiezo por esos. Los
 que no se usen los borro, que es más barato que construirles pantalla.
+
+---
+
+## P65 · ¿Un tipo de credencial PROPUESTO habilita a firmar mientras espera aprobación?
+
+**Salió de GOS-479.** El catálogo de tipos de credencial tiene tres estados:
+PROPUESTO (lo agregó cualquiera), ACTIVO (dirección lo volvió oficial) y
+RETIRADO. Y tiene una columna que decide quién puede FIRMAR dictámenes.
+
+Hoy un tipo PROPUESTO habilita igual que uno ACTIVO. Lo dejo así a propósito
+porque es regla del negocio, no decisión técnica, y porque lo contrario tiene
+un costo real: un veterinario que registró su tarjeta bajo un tipo recién
+propuesto se quedaría sin poder dictaminar un embarque hasta que alguien de
+dirección apruebe el tipo, y «alguien aprueba» no tiene plazo.
+
+- **Como está hoy:** lo propuesto habilita. Más fluido, menos control.
+- **La alternativa:** solo lo ACTIVO habilita. Más control, y alguien tiene que
+  estar aprobando tipos para que la operación no se frene.
+
+**Ya cerrado sin preguntarle, porque era técnico:** un tipo RETIRADO ya no
+habilita. Retirar estaba guardado por `management.APROBAR` y su propio aviso
+decía «lo saca del menú» — lo sacaba del menú y los veterinarios seguían
+firmando con él.
+
+## P66 · ¿Retirar un tipo de credencial debe liberar su código?
+
+Hoy no. La comprobación de que un código no se repita mira TODAS las filas sin
+importar el estado, así que un código usado una vez queda tomado para siempre:
+retirarlo no lo libera y nadie puede volver a crearlo con ese nombre.
+
+Eso tiene una consecuencia que conviene que sepa: **proponer un tipo está
+abierto a cualquier usuario autenticado, a propósito** —quien está en campo
+agrega la credencial que falta sin esperar—, así que cualquiera puede tomar un
+código y dejarlo tomado. No es robo de autoridad: desde GOS-479 quien no puede
+aprobar tampoco puede crear un tipo que habilite a firmar. Es estorbo: el día
+que dirección quiera crear el tipo bueno con ese nombre, no va a poder.
+
+- **Como está hoy:** el código tomado no se libera nunca.
+- **La alternativa:** retirar libera el código, y crear uno nuevo con ese
+  nombre queda permitido. Ojo: entonces dos tipos distintos comparten código a
+  lo largo del tiempo, y una credencial vieja apuntaría al tipo nuevo.
+- **La tercera:** dejar proponer solo a quien tiene algún permiso de gestión.
+  Cierra el estorbo de raíz, pero le quita a la gente de campo la posibilidad
+  de agregar lo que falta.

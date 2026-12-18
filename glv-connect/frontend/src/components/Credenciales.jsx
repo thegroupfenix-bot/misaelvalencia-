@@ -245,7 +245,21 @@ function Fila({ c, propia, obrando, correr }) {
                      : !c.verificada ? "SIN VERIFICAR"
                      : "vencida"}
                   </Chip>
-                : <Chip tone="neutral">acredita, no habilita</Chip>}
+                // GOS-479 · El tipo RETIRADO va en AVISO y con su propio texto.
+                // Sin esto caía en «acredita, no habilita» —el gris de los
+                // tipos que NUNCA habilitaron— y la persona leería que su
+                // tarjeta profesional no sirve para firmar y nunca sirvió. Lo
+                // que pasó es otra cosa: la administración retiró el tipo, la
+                // credencial sigue registrada, y se arregla en el catálogo, no
+                // volviéndola a registrar.
+                : c.tipo_retirado
+                  ? <Chip tone="warn" title={
+                      "La administración retiró este tipo del catálogo. Su " +
+                      "credencial sigue registrada; el tipo ya no habilita a " +
+                      "firmar. Se resuelve en el catálogo de tipos."}>
+                      TIPO RETIRADO
+                    </Chip>
+                  : <Chip tone="neutral">acredita, no habilita</Chip>}
           </div>
           <div style={{ marginTop: 4, fontSize: 11.5, color: "var(--muted)" }}>
             {c.number ? `N° ${c.number}` : "sin número"}
