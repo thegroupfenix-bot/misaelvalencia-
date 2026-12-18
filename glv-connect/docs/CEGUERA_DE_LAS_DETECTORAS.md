@@ -1,0 +1,123 @@
+# Por dónde se le escapan las cosas a una detectora
+
+Notas para reusar. Cada entrada salió de un barrido que reportó un defecto que
+no existía, o que no vio uno que sí. Están acá para no volver a gastar un ciclo
+descubriéndolas.
+
+**La regla que las resume todas:** una detectora que busca una FORMA DE ESCRITURA
+mide cómo se escribe el código, no qué hace. Si el barrido reporta muchos
+hallazgos, lo primero que hay que dudar es del barrido.
+
+---
+
+## 1 · Las cuatro formas en que una guarda de permiso se vuelve invisible
+
+Barrido de rutas de escritura sin guarda, diciembre de 2026. Reportó **18**.
+Resultaron ser **1 defecto real y 17 correctas**. Las cuatro formas:
+
+**a · La guarda está en el archivo, no en la ruta.** `router.use(authenticate,
+requireAdmin)` arriba, y después rutas aparentemente desnudas. Una detectora que
+mire solo la lista de argumentos de cada `router.post` las acusa a todas.
+
+**b · La guarda tiene otro nombre.** `escribir`, `archivarExp`, `accessCrear`,
+`atesta`. Buscar la palabra «require» o «perm» no las encuentra. Son guardas.
+
+**c · La guarda está DENTRO del manejador.** No como segundo argumento, sino
+como `if` en el cuerpo:
+
+```js
+if ((ROLE_LEVEL[req.user.role] || 0) < 65) return res.status(403)...
+const allowed = new Set([...]); if (!allowed.has(req.user.role)) return ...
+```
+
+**d · La guarda es una llamada dentro del manejador.** La más difícil de ver:
+
+```js
+if (!exigirModulo(req, res, req.params.entityType)) return;
+```
+
+Deriva el módulo del tipo de entidad y corta. Parece una validación cualquiera.
+
+**Cómo buscar en serio:** contar señales de guarda INTERNA por manejador
+(`403`, `ROLE_LEVEL`, `canByEither`, `exigir*`, `PERMISO_INSUFICIENTE`) además
+del segundo argumento, y **leer una por una** las que quedan en cero. En ese
+barrido quedaron tres en cero y solo una era defecto.
+
+---
+
+## 2 · Una ruta armada por partes no se encuentra buscando su texto
+
+Cuatro formas vistas, cada una costó un hallazgo falso o uno perdido:
+
+- El prefijo viene en una propiedad del componente (GOS-451).
+- El nombre se menciona pero nunca se llama (GOS-468).
+- El segmento **es** la variable: `` useDatos(`/extracto-contable/${cual}`) ``
+  (GOS-470 — por esto casi borro un archivo que funcionaba y estaba montado).
+- La guarda o la ruta se arma dentro del manejador (arriba).
+
+---
+
+## 3 · Una prueba que compara el código contra una copia del código mide lo
+desactualizada que está la copia
+
+Una tabla escrita a mano de «lo que cada módulo exige» se desfasó y la prueba
+siguió acusando a una función de no separar nada mucho después de que separara.
+**Derivar del enrutador, nunca transcribir.**
+
+---
+
+## 4 · Afirmar contra un camino que nunca corre
+
+El error que más veces he cometido. La prueba pasa, el sabotaje no la pone roja,
+y parece que el código está bien defendido.
+
+- «Lo no asignado es mayor que cero» sin poner a nadie en un cargo costeado:
+  probaba que `0 > 0` es falso.
+- «La cuenta ajena no aparece en el balance» sembrando un comprobante en
+  borrador y vacío: el balance solo suma los contabilizados con líneas.
+- «El bloqueo no cuenta un tipo retirado como renovación en trámite»: esa
+  función sale temprano y su consulta **no se alcanza** con un tipo retirado
+  (GOS-479).
+- «El prorrateo da menos que el período completo»: cierto con 9.999 y con 1. No
+  afirmaba la magnitud, que es lo único que decide plata.
+
+**El remedio, y es barato:** antes de dar una prueba por buena, **romper a
+propósito lo que dice defender y ver que se ponga roja**, con el número de línea
+del sabotaje anotado. Si sigue verde, la prueba no defiende eso.
+
+Y **control positivo primero**: antes de afirmar «no aparece», afirmar que **sí
+aparece** cuando debe. Sin eso, un camino roto por cualquier otra razón hace
+pasar todas las pruebas de abajo.
+
+---
+
+## 5 · La regla escrita dos veces se arregla una sola
+
+Visto tres veces. Un filtro de empresa que su función hermana sí llevaba y esta
+no heredó; un aviso de magnitud que comparaba contra la historia del grupo; y en
+GOS-479, **tres consultas** con la misma forma `k.habilita = 1` y ninguna
+mirando el estado. Al editar, **contar cuántas veces aparece el patrón** antes
+de editar una.
+
+---
+
+## 6 · Confiar en lo que una herramienta reporta, sin ver el efecto
+
+- Una sustitución dijo «0 cambiados» y lo reporté sin abrir el archivo.
+- Un `sed` por número de línea le pegó a la línea de al lado, el sabotaje nunca
+  se aplicó, y leí el verde como «la prueba es floja» cuando era «el sabotaje no
+  pasó». **Un sabotaje hay que verificarlo imprimiendo la línea saboteada.**
+- Un `| head -16` devolvió el código de salida de `head` y escondió el
+  resultado de una suite entera.
+- Lancé una puerta de quince minutos sobre un archivo que **no compilaba**:
+  backticks dentro de un literal de plantilla. Salieron 434 fallas que eran
+  una. `node -e 'require("./x")'` cuesta un segundo y había que correrlo antes.
+
+---
+
+## 7 · Un prop o una columna que no hace nada
+
+`Chip` no aceptaba `title` y lo descartaba en silencio: la pantalla le pasaba
+una explicación que no aparecía en ninguna parte. Igual que una columna de
+empresa llena que ninguna lectura filtra — **la peor forma del defecto, porque
+parece resuelto**.
