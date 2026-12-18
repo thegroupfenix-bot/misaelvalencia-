@@ -1575,3 +1575,46 @@ que dirección quiera crear el tipo bueno con ese nombre, no va a poder.
 - **La tercera:** dejar proponer solo a quien tiene algún permiso de gestión.
   Cierra el estorbo de raíz, pero le quita a la gente de campo la posibilidad
   de agregar lo que falta.
+
+## P67 · ¿Qué certificadora halal acepta cada destino?
+
+**Salió de remedir la Tarea 8 (GOS-484).** Esta es la única parte de la
+expansión a MENA y el Golfo que no puedo hacer solo, y no la invento porque un
+certificado que el destino no reconoce es un contenedor devuelto.
+
+El sistema ya sabe guardarlo: los requisitos van por pareja origen-destino con
+su emisor y su base legal, así que una certificadora es el **emisor** de un
+requisito. Lo que falta es el dato.
+
+Lo que necesito, por destino de los que ya operan:
+
+- **Qué entidad certificadora acepta** ese destino. Arabia Saudita y Malasia no
+  aceptan las mismas, así que «tiene certificado halal» no alcanza como
+  respuesta.
+- **Si el certificado se exige por embarque o por planta**, porque de eso
+  depende si se pide una vez o cada vez.
+- **Cuánto vale** antes de renovarse.
+
+Mientras tanto el expediente **no se bloquea** por halal: no hay dato cargado, y
+bloquear por una regla que no puedo citar paralizaría embarques que hoy salen.
+Esto es lo mismo que decidí con la credencial vencida y por el mismo motivo.
+
+**Lo que ya está hecho y no necesita respuesta suya:** los 8 países del Golfo
+Pérsico, los 13 del resto de MENA —Argelia incluida—, China y los cinco
+orígenes están cargados. Y cotizar a un destino cerrado o con el papel vencido
+**ya se bloquea**, con el motivo distinguido: «caducó, se renueva» no es lo
+mismo que «se cerró».
+
+## P68 · ¿Las parejas origen-destino reales, con sus protocolos firmados?
+
+La otra mitad del mismo asunto. El sistema distingue a propósito entre «nadie ha
+dicho nada» y «alguien lo cerró»: el silencio **avisa** y no bloquea, porque
+tratar lo que falta por cargar como un cierre dejaría la operación parada.
+
+Eso significa que hoy se puede cotizar a cualquier destino que nadie haya
+cerrado, con un aviso. En cuanto usted me pase los protocolos firmados con cada
+autoridad, esas parejas pasan a confirmadas con su fecha de vencimiento y el
+aviso desaparece — y las que no estén, siguen avisando.
+
+No hay prisa técnica: el sistema funciona así de forma deliberada. La prisa es
+del negocio, si prefiere que el aviso se convierta en un bloqueo.
