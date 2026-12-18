@@ -242,3 +242,40 @@ hizo en la lista pero no en el código.
 
 **La regla:** antes de archivar una pregunta como contestada, buscar su número en
 el código. Si alguien la cita como pendiente, no está contestada.
+
+---
+
+## 13 · Siete pruebas en verde sobre un gráfico ilegible
+
+El caso más claro de todo este documento: **las pruebas pasaban y el gráfico no
+se podía leer.**
+
+El valor del inventario por bodega salió en barras. Siete pruebas en verde: las
+barras existían, eran proporcionales al valor —medido el ancho REAL en pantalla,
+no el atributo—, iban de mayor a menor, se distinguían del fondo en los dos temas
+con el contraste calculado, y la consola estaba limpia.
+
+**Y los nombres de las bodegas estaban en una lista DEBAJO de las tres barras.**
+Había que contar para saber cuál barra era cuál. El gráfico entero no servía.
+
+Ninguna afirmación razonable lo habría atrapado: cada pieza estaba bien, y lo
+que fallaba era la RELACIÓN entre dos piezas correctas. Lo vi **mirando la
+captura**, que es el último paso del método y el que más se salta.
+
+**Antes de eso, el mismo gráfico ya había fallado de otra forma**, y ésa sí la
+atrapó una prueba: era un `<svg>` y el atributo `x` de un `<text>` es una
+LONGITUD, no acepta `calc()`. El navegador registró
+«Expected length, "calc(max(8px, 100%) + 8px)"» y las etiquetas se fueron encima
+de las barras. **El SVG era válido como texto y falso como dibujo.** Se rehízo en
+HTML, donde el ancho en porcentaje funciona y la etiqueta se acomoda sola.
+
+**Las dos reglas:**
+
+1. **Una captura, y mirarla.** No «correr la prueba de captura»: abrirla y
+   verla. Una prueba comprueba lo que se le ocurrió a quien la escribió; una
+   mirada comprueba lo que la persona va a ver.
+2. **Cuidado con el razonamiento que resuelve bien el problema equivocado.** Mi
+   comentario decía, correctamente, que el nombre dentro de la barra quedaría
+   recortado en las bodegas de valor pequeño. La conclusión —sacarlo a una lista
+   aparte— era peor que el problema que evitaba. La respuesta era una tercera
+   columna, que no se me ocurrió hasta ver el dibujo.
