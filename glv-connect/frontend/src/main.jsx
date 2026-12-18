@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
+import RedDeSeguridad from "./components/ui/RedDeSeguridad.jsx";
 import App from "./App.jsx";
 
 /* ─── GOS-496 · LA TIPOGRAFÍA Y LOS ICONOS VIAJAN CON LA APLICACIÓN ───
@@ -22,10 +23,19 @@ import "@tabler/icons-webfont/dist/tabler-icons.min.css";
 
 import "./theme.css";
 
+/* GOS-499 · LA RED DE ÚLTIMO RECURSO.
+   La red por vista vive dentro de <main> y cubre el panel. Esta cubre lo que
+   queda fuera: la cáscara, el menú, el arranque de sesión y el propio App.
+   Sin ella, un error en cualquiera de esos sitios sigue dejando la página
+   completamente en blanco, que es justo lo que no puede pasar.
+   No sustituye a la de adentro: si esta fuera la única, cualquier error se
+   llevaría también el menú y el usuario no tendría a dónde ir. */
 ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>
-    <BrowserRouter>
-      <App />
-    </BrowserRouter>
+    <RedDeSeguridad donde="la aplicación">
+      <BrowserRouter>
+        <App />
+      </BrowserRouter>
+    </RedDeSeguridad>
   </React.StrictMode>
 );
