@@ -157,9 +157,24 @@ test("ningún servicio calcula un DÍA del negocio con el reloj del proceso", ()
   // Un barrido que busca UNA escritura de un defecto que tiene DOS da verde
   // sobre el defecto. Ahora busca las dos, y la segunda nace en VERDE: medido,
   // no quedaba ningún otro sitio en servicios, rutas ni utilidades.
+  // GOS-474 · Y TAMBIÉN EL MES. Lo anterior buscaba `slice(0, 10)` —el DÍA— y
+  // por eso dejó pasar dos sitios en `routes/sst.js` que sacaban el MES de UTC
+  // con `slice(0, 7)`: el tablero de seguridad y sus indicadores.
+  //
+  // El último día de cada mes, entre las 19:00 y la medianoche de Bogotá, UTC ya
+  // es el mes siguiente. Y no salía un número raro: el período acota la
+  // consulta, así que salía CERO accidentes, cero días perdidos, cero todo. Se
+  // leía como un mes perfecto justo el día del cierre mensual.
+  //
+  // Es la SEGUNDA vez que este barrido se amplía por el mismo motivo: su
+  // expresión describía una escritura del defecto y el defecto tenía otra. La
+  // lección queda acá: cuando este barrido deje pasar uno, lo que falta no es
+  // una exención, es otra forma en la lista.
   const FORMAS = [
     /new Date\(\)\.toISOString\(\)\.slice\(0,\s*10\)/g,
     /new Date\(\s*Date\.now\(\)[^)]*\)\.toISOString\(\)\.slice\(0,\s*10\)/g,
+    /new Date\(\)\.toISOString\(\)\.slice\(0,\s*7\)/g,
+    /new Date\(\s*Date\.now\(\)[^)]*\)\.toISOString\(\)\.slice\(0,\s*7\)/g,
   ];
 
   const EXENTOS = {
