@@ -813,3 +813,69 @@ Dos detectoras saltaron a la vez, desde ángulos distintos: la de superficie por
 el bloque, y la de texto porque encima quedó letra blanca sobre blanco. Eso no
 es redundancia; es que un mismo defecto tiene dos caras y conviene que las dos
 estén vigiladas.
+
+---
+
+## 27 · Una pantalla rota no rompe una pantalla: rompe las cuarenta y cinco
+
+**GOS-499.** Fui a medir las «38 pantallas sin camino» que llevaba ciclos
+citando. **Son cuatro** — otra cifra que repetí sin volver a medir, como la de
+los 21 componentes del punto 26. Pero al recorrer el grafo apareció algo peor
+que lo que iba buscando.
+
+**El único límite de error de toda la aplicación vivía dentro de
+`MediaCenter`.** Las otras cuarenta y cinco vistas no tenían ninguno.
+
+Y había **tres redes escritas y sin conectar** —`PdfErrorBoundary`,
+`pdf/PdfRenderBoundary`, `pdf/PdfRenderSupervisor`—, dos duplicadas entre sí.
+Eran tres de las cuatro «pantallas sin camino». **Una red que nadie conecta es
+peor que no tener red**, porque al leer el código parece que el riesgo está
+cubierto y nadie vuelve a mirarlo.
+
+### La medición, y el número que no esperaba
+
+Envenenando la API —un objeto donde el código espera una lista, que es como una
+API real rompe una pantalla— **ocho** de las cuarenta y cinco vistas revientan.
+
+Esperaba entonces ocho pantallas en blanco sin la red. **Son cuarenta y
+cuatro.**
+
+Porque React 18 no rompe el panel que falló: **desmonta el árbol entero**. La
+primera vista que revienta se lleva la aplicación completa, el menú incluido, y
+a partir de ahí ya no hay a dónde ir — las otras treinta y siete, que aguantan
+el dato malo perfectamente, quedan inalcanzables detrás de una página vacía.
+
+Con la red: **cero en blanco**, ocho con su mensaje y el menú en pie.
+
+Ese salto de 8 a 44 es la lección. Yo habría descrito el riesgo como «ocho
+pantallas frágiles», y el riesgo real era **la aplicación entera, detonada por
+cualquiera de las ocho**.
+
+### Por qué ninguna prueba lo veía, y no por estar mal escritas
+
+`app-sin-pantallas-en-blanco` recorre el menú y comprueba que cada vista dibuja
+algo. Pero lo hace **con datos de prueba sanos**, así que nunca provoca el error
+que un dato raro de producción sí provoca.
+
+**Comprobar que una pantalla funciona cuando todo va bien no dice nada sobre
+qué pasa cuando algo va mal.** Son dos preguntas distintas, y de las dos solo
+una estaba hecha. La nueva no exige que la vista funcione: exige que, cuando
+falle, quede un mensaje y el menú siga ahí.
+
+El veneno entra por el único camino por el que entra un dato raro en
+producción: la respuesta de la API. No hay que editar un componente para
+romperlo, y por eso la prueba sigue valiendo cuando el componente cambie.
+
+### Dos niveles, y ninguno sobra
+
+La red **por vista** vive dentro de `<main>`: un error se lleva solo el panel y
+el menú sigue ahí. La **general**, en `main.jsx`, cubre la cáscara, el menú y el
+arranque. Con solo la general, cualquier error dejaría al usuario encerrado sin
+menú; con solo la de adentro, un fallo en la cáscara seguiría dejando la página
+en blanco.
+
+`clave={view}` la rearma al cambiar de vista: sin eso, una vista que falló
+dejaría su mensaje puesto encima de la siguiente, que está sana. Va en
+`getDerivedStateFromProps` y no en un efecto porque tiene que pasar **antes** de
+dibujar; en un efecto, el usuario alcanzaría a ver el error ajeno durante un
+cuadro.
