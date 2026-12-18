@@ -592,6 +592,39 @@ const SIN_PANTALLA = [
   // con el buque atracado cuesta tiempo de muelle. Faltaba además exponer la
   // CADENA de servicios contra la que compara, que vivía solo en el servicio.
 ];
+// ─── GOS-470 · POR QUÉ ESTE BARRIDO NO MIDE LAS RUTAS DE LECTURA ────────────
+//
+// Lo intenté y lo descarté MIDIENDO, no por criterio. Barrí las 368 rutas GET
+// montadas y la cuenta dio 31 «sin pantalla». Comprobé una a mano —el informe
+// de NIT repetido, que cerró GOS-469— y era real. Supuse que el resto también.
+//
+// CUATRO ERAN FALSAS, y casi me cuestan borrar trabajo que funcionaba: las de
+// `/extracto-contable/*`. Su pantalla EXISTE —es una pestaña de contabilidad,
+// «Extracto para el contador»—, la construyó una sesión anterior, y el barrido
+// no la veía porque el componente arma la ruta así:
+//
+//     useDatos(`/extracto-contable/${cual}`)
+//
+// El último segmento ES la variable. Ni una búsqueda literal de
+// `/extracto-contable/ventas` ni la regla de cercanía pueden verlo: no hay
+// ningún `/ventas` que encontrar, porque la pantalla nunca lo escribe.
+//
+// ES LA TERCERA VEZ QUE LA MISMA CEGUERA ME MUERDE. GOS-451 fueron cuatro
+// falsos positivos por un prefijo que llegaba en una propiedad; GOS-468, una
+// función de `api.js` que nombra la ruta sin que nadie la llame; y ahora un
+// segmento que es la variable. El patrón es uno solo: UNA RUTA ARMADA EN PARTES
+// NO SE PUEDE ENCONTRAR BUSCANDO SU TEXTO.
+//
+// Por eso las lecturas no entran a este trinquete. Una lista con un cuarto de
+// falsos positivos no es una lista de deuda: es una invitación a construir
+// pantallas que ya existen, o a borrar las que sí están.
+//
+// De las 28 que quedaron tras la segunda medición, comprobé cinco A MANO y son
+// reales: el kardex de inventario —solo se nombra en un comentario—, el tablero
+// y los indicadores de SST, y las dos de accesos que sirven la medición del eje
+// de permisos y las negaciones de alcance. Ésas son las que valen, y se cierran
+// una por una comprobando cada una, no en lote.
+
 // ─── GOS-468 · LO QUE ESTE NÚMERO NO CUENTA, Y HAY QUE DECIRLO ──────────────
 //
 // Este barrido mide que el frontend NOMBRE el camino de la ruta. Y `api.js` lo
