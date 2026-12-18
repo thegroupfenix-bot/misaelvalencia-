@@ -113,7 +113,7 @@ function PriceHistoryModal({ productId, productName, onClose }) {
             <p style={{ color: TEMA.muted, fontSize: 13, textAlign: "center", padding: "2rem 0" }}>Cargando historial...</p>
           ) : history.length === 0 ? (
             <div style={{ textAlign: "center", padding: "2rem 0" }}>
-              <i className="ti ti-history" style={{ fontSize: 36, color: "#d1d5db", display: "block", marginBottom: 8 }} />
+              <i aria-hidden="true" className="ti ti-history" style={{ fontSize: 36, color: "#d1d5db", display: "block", marginBottom: 8 }} />
               <p style={{ color: TEMA.muted, fontSize: 13 }}>Sin cambios de precio registrados</p>
             </div>
           ) : (
@@ -181,16 +181,16 @@ function ProductModal({ product: p, onClose, isAdmin, onEdit, onArchive, onDupli
           {isAdmin && (
             <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
               <button onClick={() => onEdit(p)} style={{ padding: "6px 14px", borderRadius: 7, border: "1px solid rgba(255,255,255,0.4)", background: "rgba(255,255,255,0.15)", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
-                <i className="ti ti-edit" style={{ marginRight: 5 }} />Editar
+                <i aria-hidden="true" className="ti ti-edit" style={{ marginRight: 5 }} />Editar
               </button>
               <button onClick={() => onDuplicate(p)} style={{ padding: "6px 14px", borderRadius: 7, border: "1px solid rgba(255,255,255,0.4)", background: "rgba(255,255,255,0.15)", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
-                <i className="ti ti-copy" style={{ marginRight: 5 }} />Duplicar
+                <i aria-hidden="true" className="ti ti-copy" style={{ marginRight: 5 }} />Duplicar
               </button>
               <button onClick={() => onHistoryOpen(p)} style={{ padding: "6px 14px", borderRadius: 7, border: "1px solid rgba(255,255,255,0.4)", background: "rgba(255,255,255,0.15)", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
-                <i className="ti ti-history" style={{ marginRight: 5 }} />Historial
+                <i aria-hidden="true" className="ti ti-history" style={{ marginRight: 5 }} />Historial
               </button>
               <button onClick={() => onArchive(p)} style={{ padding: "6px 14px", borderRadius: 7, border: "1px solid rgba(239,68,68,0.5)", background: "rgba(239,68,68,0.2)", color: "#fca5a5", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
-                <i className="ti ti-archive" style={{ marginRight: 5 }} />Archivar
+                <i aria-hidden="true" className="ti ti-archive" style={{ marginRight: 5 }} />Archivar
               </button>
             </div>
           )}
@@ -310,7 +310,7 @@ function ProductCard({ product: p, onClick, isAdmin, onEdit, onArchive, onRestor
       {isAdmin && (
         <div onClick={e => { e.stopPropagation(); onSelect(p.id); }} style={{ position: "absolute", top: 10, left: 10 }}>
           <div style={{ width: 16, height: 16, borderRadius: 4, border: `2px solid ${selected ? "#1B2A4A" : "#d1d5db"}`, background: selected ? "#1B2A4A" : TEMA.surface, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
-            {selected && <i className="ti ti-check" style={{ fontSize: 10, color: "#fff" }} />}
+            {selected && <i aria-hidden="true" className="ti ti-check" style={{ fontSize: 10, color: "#fff" }} />}
           </div>
         </div>
       )}
@@ -368,21 +368,21 @@ function ProductCard({ product: p, onClick, isAdmin, onEdit, onArchive, onRestor
           {!isArchived ? (
             <>
               <button onClick={stopProp(onEdit)} style={{ flex: 1, padding: "5px", border: "1px solid #e5e7eb", borderRadius: 6, background: TEMA.surface, cursor: "pointer", fontSize: 11, color: TEMA.fg, fontWeight: 600 }}>
-                <i className="ti ti-edit" style={{ marginRight: 3 }} />Editar
+                <i aria-hidden="true" className="ti ti-edit" style={{ marginRight: 3 }} />Editar
               </button>
               <button onClick={stopProp(onDuplicate)} style={{ flex: 1, padding: "5px", border: "1px solid #e5e7eb", borderRadius: 6, background: TEMA.surface, cursor: "pointer", fontSize: 11, color: TEMA.fg, fontWeight: 600 }}>
-                <i className="ti ti-copy" style={{ marginRight: 3 }} />Duplicar
+                <i aria-hidden="true" className="ti ti-copy" style={{ marginRight: 3 }} />Duplicar
               </button>
               <button onClick={stopProp(onHistoryOpen)} style={{ padding: "5px 8px", border: "1px solid #e5e7eb", borderRadius: 6, background: TEMA.surface, cursor: "pointer", fontSize: 11, color: TEMA.muted }} title="Historial de precios">
-                <i className="ti ti-history" />
+                <i aria-hidden="true" className="ti ti-history" />
               </button>
               <button onClick={(e) => { e.stopPropagation(); onArchive(p); }} style={{ padding: "5px 8px", border: "1px solid #fee2e2", borderRadius: 6, background: TEMA.surface, cursor: "pointer", fontSize: 11, color: "#ef4444" }} title="Archivar">
-                <i className="ti ti-archive" />
+                <i aria-hidden="true" className="ti ti-archive" />
               </button>
             </>
           ) : (
             <button onClick={stopProp(onRestore)} style={{ flex: 1, padding: "6px", border: "1px solid #d1fae5", borderRadius: 6, background: "#f0fdf4", cursor: "pointer", fontSize: 11, color: "#166534", fontWeight: 600 }}>
-              <i className="ti ti-restore" style={{ marginRight: 4 }} />Restaurar
+              <i aria-hidden="true" className="ti ti-restore" style={{ marginRight: 4 }} />Restaurar
             </button>
           )}
         </div>
@@ -677,7 +677,7 @@ export function PriceCenterView({ user, isModal = false, onClose, onSelectRefere
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
           <div>
             <h1 style={{ fontSize: 20, fontWeight: 700, margin: "0 0 4px" }}>
-              <i className="ti ti-database" style={{ marginRight: 8 }} />
+              <i aria-hidden="true" className="ti ti-database" style={{ marginRight: 8 }} />
               Global Price Center
             </h1>
             <p style={{ fontSize: 13, opacity: 0.75, margin: 0 }}>Base de datos de referencia — GLV Global Food Services</p>
@@ -704,7 +704,7 @@ export function PriceCenterView({ user, isModal = false, onClose, onSelectRefere
           </div>
         </div>
         <div style={{ marginTop: 10, background: "rgba(234,179,8,0.15)", border: "1px solid rgba(234,179,8,0.3)", borderRadius: 8, padding: "8px 12px", fontSize: 12, color: "#fbbf24" }}>
-          <i className="ti ti-alert-triangle" style={{ marginRight: 6 }} />
+          <i aria-hidden="true" className="ti ti-alert-triangle" style={{ marginRight: 6 }} />
           <strong>MÓDULO DE REFERENCIA:</strong> Los precios aquí publicados son orientativos. El agente debe verificar y negociar valores finales antes de emitir cualquier SCO.
         </div>
       </div>
@@ -716,16 +716,16 @@ export function PriceCenterView({ user, isModal = false, onClose, onSelectRefere
           <button onClick={() => setSelectedIds(new Set())} style={{ padding: "5px 12px", border: "1px solid rgba(255,255,255,0.3)", borderRadius: 6, background: "none", color: "#fff", cursor: "pointer", fontSize: 12 }}>Deseleccionar</button>
           {!showArchived && (
             <button onClick={() => handleBulk("archive")} disabled={bulkLoading} style={{ padding: "5px 12px", border: "none", borderRadius: 6, background: "#dc2626", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
-              <i className="ti ti-archive" style={{ marginRight: 4 }} />Archivar seleccionados
+              <i aria-hidden="true" className="ti ti-archive" style={{ marginRight: 4 }} />Archivar seleccionados
             </button>
           )}
           {showArchived && (
             <>
               <button onClick={() => handleBulk("restore")} disabled={bulkLoading} style={{ padding: "5px 12px", border: "none", borderRadius: 6, background: "#047857", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
-                <i className="ti ti-restore" style={{ marginRight: 4 }} />Restaurar seleccionados
+                <i aria-hidden="true" className="ti ti-restore" style={{ marginRight: 4 }} />Restaurar seleccionados
               </button>
               <button onClick={() => handleBulk("delete")} disabled={bulkLoading} style={{ padding: "5px 12px", border: "none", borderRadius: 6, background: "#7f1d1d", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
-                <i className="ti ti-trash" style={{ marginRight: 4 }} />Eliminar definitivamente
+                <i aria-hidden="true" className="ti ti-trash" style={{ marginRight: 4 }} />Eliminar definitivamente
               </button>
             </>
           )}
@@ -735,7 +735,7 @@ export function PriceCenterView({ user, isModal = false, onClose, onSelectRefere
       {/* Search bar */}
       <div style={{ padding: "12px 16px", background: TEMA.surfaceAlt, borderBottom: "1px solid #e5e7eb", flexShrink: 0 }}>
         <div style={{ position: "relative", maxWidth: 500 }}>
-          <i className="ti ti-search" style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "#9ca3af", fontSize: 16 }} />
+          <i aria-hidden="true" className="ti ti-search" style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "#9ca3af", fontSize: 16 }} />
           <input value={search} onChange={e => setSearch(e.target.value)}
             placeholder="Buscar producto, categoría, certificación..."
             style={{ width: "100%", padding: "9px 12px 9px 36px", border: "1px solid #d1d5db", borderRadius: 8, fontSize: 13, boxSizing: "border-box", background: TEMA.surface }} />
@@ -753,7 +753,7 @@ export function PriceCenterView({ user, isModal = false, onClose, onSelectRefere
         <div style={{ flex: 1, overflowY: "auto", padding: "1.25rem" }}>
           {showArchived && (
             <div style={{ marginBottom: 16, padding: "10px 14px", background: "var(--warn-bg)", border: "1px solid #f59e0b", borderRadius: 8, fontSize: 13, color: "#92400e" }}>
-              <i className="ti ti-archive" style={{ marginRight: 6 }} />
+              <i aria-hidden="true" className="ti ti-archive" style={{ marginRight: 6 }} />
               <strong>Productos archivados</strong> — Visibles solo para administradores. Restaura o elimina definitivamente.
             </div>
           )}
@@ -763,7 +763,7 @@ export function PriceCenterView({ user, isModal = false, onClose, onSelectRefere
             </div>
           ) : products.length === 0 ? (
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: 200 }}>
-              <i className="ti ti-database-off" style={{ fontSize: 40, color: "#d1d5db", marginBottom: 12 }} />
+              <i aria-hidden="true" className="ti ti-database-off" style={{ fontSize: 40, color: "#d1d5db", marginBottom: 12 }} />
               <p style={{ color: TEMA.muted, fontSize: 14 }}>{showArchived ? "No hay productos archivados" : "No se encontraron productos"}</p>
             </div>
           ) : (
@@ -814,7 +814,7 @@ export function PriceCenterView({ user, isModal = false, onClose, onSelectRefere
               <div style={{ padding: "0 1.5rem 1.5rem" }}>
                 <button onClick={() => { onSelectReference(detailProduct); setDetailProduct(null); }}
                   style={{ width: "100%", padding: "11px", background: "#047857", color: "#fff", border: "none", borderRadius: 8, fontSize: 14, fontWeight: 600, cursor: "pointer" }}>
-                  <i className="ti ti-copy" style={{ marginRight: 8 }} />
+                  <i aria-hidden="true" className="ti ti-copy" style={{ marginRight: 8 }} />
                   Copiar precios de referencia al portapapeles
                 </button>
                 <p style={{ fontSize: 11, color: TEMA.muted, textAlign: "center", margin: "6px 0 0" }}>Los precios NO se auto-rellenan en la SCO. Ingrese los valores manualmente.</p>

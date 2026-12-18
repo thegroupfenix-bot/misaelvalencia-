@@ -35,12 +35,37 @@ const texto = fs.readFileSync(DOC, "utf8");
 // excluyendo las tachadas con `~~`.
 const vivasEnTabla = [...texto.matchAll(/^\|\s*(?:\*\*)?P(\d+)(?:\*\*)?\s*\|/gm)]
   .map(m => Number(m[1]));
-// Las vivas en prosa: `**P40.** ¿…`
-const vivasEnProsa = [...texto.matchAll(/^\*\*P(\d+)\.\*\*/gm)].map(m => Number(m[1]));
+// Las vivas en prosa: `**P40.** ¿…` Y TAMBIÉN `**P61. ¿Qué…**`, con el punto
+// DENTRO de las negritas: las dos formas se usan en el documento, y el patrón
+// viejo —que exigía `**P40.**` exacto— solo veía la primera.
+const vivasEnProsa = [...texto.matchAll(/^\*\*P(\d+)\.(?:\*\*|\s)/gm)].map(m => Number(m[1]));
+
+// ─── GOS-495 · Y LAS DE ENCABEZADO: `## P65 · ¿…?` ─────────────────────────
+//
+// ESTE ERA EL HUECO, Y ESTUVO ABIERTO SIN QUE NADA AVISARA.
+//
+// El contador reconocía dos formatos. Trece preguntas se escribieron con un
+// tercero —`## P65 · …`— y NO SE CONTABAN: el encabezado del documento decía
+// 49 cuando había 62, y esta detectora estaba EN VERDE mientras tanto, porque
+// cuadraba con lo que ella podía ver.
+//
+// Entre las invisibles estaban las cuatro que más se le insisten al dueño.
+//
+// Se destapó por casualidad, al poner esas trece en una tabla para la hoja de
+// respuesta: el contador por fin las vio y la detectora se puso roja.
+//
+// LA LECCIÓN, QUE VALE PARA CUALQUIER DETECTORA DE ESTE REPOSITORIO: estar en
+// verde prueba que lo que mira está bien, no que esté mirando todo. Un formato
+// nuevo que no casa con el patrón es invisible, y el defecto crece debajo de
+// la luz verde.
+//
+// Contar los TRES formatos es más barato que normalizar un documento de mil
+// ochocientas líneas, y cierra el hueco igual.
+const vivasEnEncabezado = [...texto.matchAll(/^##\s+P(\d+)\b/gm)].map(m => Number(m[1]));
 const contestadas = [...texto.matchAll(/^\|\s*~~P(\d+)~~/gm)].map(m => Number(m[1]));
 
 test("el número del encabezado es el número de preguntas vivas", () => {
-  const vivas = new Set([...vivasEnTabla, ...vivasEnProsa]);
+  const vivas = new Set([...vivasEnTabla, ...vivasEnProsa, ...vivasEnEncabezado]);
   const m = texto.match(/##\s+LAS\s+(\d+)\s+PREGUNTAS\s+ABIERTAS/i);
   assert.ok(m, "desapareció el encabezado con el número de preguntas abiertas");
   const declaradas = Number(m[1]);
@@ -90,4 +115,41 @@ test("el detector reconoce las dos formas del documento", () => {
   // Y que no confunda una contestada con una viva.
   assert.ok(!/^\|\s*(?:\*\*)?P(\d+)(?:\*\*)?\s*\|/m.test("| ~~P31~~ | x | y | z |"),
     "cuenta como viva una pregunta tachada");
+});
+
+test("el contador ve una pregunta escrita SOLO como encabezado", () => {
+  // POR QUÉ ESTA PRUEBA, Y NO UN SABOTAJE
+  //
+  // Quitar `vivasEnEncabezado` del conjunto NO pone roja la detectora, porque
+  // hoy la hoja de respuesta lista P65 a P73 en una tabla y el patrón de tabla
+  // las recoge igual. Los dos patrones se cubren entre sí.
+  //
+  // Eso quiere decir que un sabotaje no demuestra que el patrón de encabezado
+  // sirva. Lo que sí lo demuestra es probarlo contra un documento donde la
+  // pregunta exista SOLO en ese formato — que es exactamente el caso que
+  // escondió diecinueve preguntas.
+  //
+  // El día que alguien quite esa tabla, este patrón es lo único que impide que
+  // vuelvan a ser invisibles.
+  const sintetico = [
+    "## LAS 2 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO",
+    "",
+    "| P1 | en tabla |",
+    "",
+    "## P99 · ¿solo como encabezado?",
+    "",
+  ].join("\n");
+
+  const deTabla = [...sintetico.matchAll(/^\|\s*(?:\*\*)?P(\d+)(?:\*\*)?\s*\|/gm)]
+    .map(m => Number(m[1]));
+  const deEncabezado = [...sintetico.matchAll(/^##\s+P(\d+)\b/gm)].map(m => Number(m[1]));
+
+  assert.deepEqual(deTabla, [1], "el patrón de tabla cambió y ya no mide lo mismo");
+  assert.deepEqual(deEncabezado, [99],
+    "el patrón de encabezado NO ve una pregunta escrita solo así: es el hueco " +
+    "que dejó el encabezado del documento diciendo 49 cuando había 68");
+  // Y que el encabezado del propio documento sintético no se confunda con una
+  // pregunta: «## LAS 2 PREGUNTAS» no empieza por `## P<número>`.
+  assert.ok(!deEncabezado.includes(2),
+    "el contador confundió el encabezado del documento con una pregunta");
 });

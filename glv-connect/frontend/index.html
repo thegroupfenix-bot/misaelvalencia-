@@ -22,10 +22,12 @@
     <meta name="twitter:title"       content="GLV GOS — Global Operating System | GLV Holding Group" />
     <meta name="twitter:description" content="Enterprise Export &amp; Operations Infrastructure — GLV Global Food Services LLC | GLV Holding Group." />
     <meta name="twitter:image"       content="https://www.glvservicesexp.com/imagenes/og-glv-corporate.png" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/tabler-icons.min.css" />
+    <!-- GOS-496 · La tipografía Inter y los iconos Tabler ya NO se piden a
+         internet: los importa src/main.jsx desde node_modules y Vite los
+         empaqueta, así que salen del mismo servidor que la aplicación.
+         No vuelva a poner acá un <link> a un CDN: en el servidor de la
+         oficina, sin internet la aplicación se vería rota aunque el
+         servidor esté sano, y lo vigila una prueba. -->
     <style>
       *, *::before, *::after { box-sizing: border-box; }
       :root {

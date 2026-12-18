@@ -506,6 +506,144 @@ prueba que lo que mira está bien, no que esté mirando todo. Un formato nuevo q
 no casa con su patrón es invisible, y la detectora sigue verde mientras el
 defecto crece debajo.
 
-**Cómo se habría visto antes:** el contador debería contar los TRES formatos, o
-mejor, el documento debería tener uno solo. Lo segundo es más barato y es lo que
-hay que hacer cuando se vuelva a tocar esa lista.
+**Cómo se cerró, y el número era peor de lo que creí:** al hacer que el contador
+reconociera los tres formatos aparecieron **seis más**. No eran 49 ni 62:
+**eran 68**. Diecinueve preguntas escritas, numeradas y sin contestar que la
+cuenta no veía — P55 a P64 por llevar el punto dentro de las negritas, y P65 a
+P73 por ser encabezados.
+
+La cuenta ahora cuadra sola: 68 vivas más 5 contestadas son 73, el último número
+asignado, sin huecos. Esa comprobación —que los números no tengan saltos— es lo
+que habría delatado el hueco años antes, y no estaba.
+
+**Y una cosa que el sabotaje NO pudo demostrar.** Quitar el patrón de encabezado
+no pone roja la detectora, porque la hoja de respuesta lista esas nueve en una
+tabla y el otro patrón las recoge. Los dos se cubren entre sí, igual que las dos
+normalizaciones del incotérmino (punto 21 de este documento).
+
+Así que en vez de un sabotaje va una prueba **contra un documento sintético**
+donde la pregunta existe SOLO como encabezado. Es la única forma de demostrar
+que ese patrón sirve: el día que alguien quite la tabla, es lo único que impide
+que vuelvan a ser invisibles.
+
+---
+
+## 23 · Lo que no se puede ver desde dentro: el recurso que viene de internet
+
+**GOS-496.** Encontré este mirando una captura, y al principio **lo descarté
+como defecto de mi propio banco de pruebas.** Esa equivocación es la lección.
+
+En la pantalla de contratos había, al lado de «Ver», **un recuadro rojo vacío**.
+Pensé: el banco corta la red, no carga la fuente de iconos, el botón de borrar
+sale sin su dibujito; artefacto de laboratorio, no defecto.
+
+Era exactamente al revés. **El banco estaba mostrando la verdad**, y la verdad
+era que el `index.html` pedía dos cosas a servidores públicos de internet cada
+vez que alguien abría GOS:
+
+- la tipografía Inter a `fonts.googleapis.com`
+- los **129 iconos** a `cdn.jsdelivr.net`, y pedidos con **`@latest`**
+
+El dueño va a instalar GOS en un servidor de su propia oficina. Eso significa
+que **el día que se cae el enlace a internet —el día exacto para el que está
+contratando un segundo operador— el servidor sigue sano, a tres metros, en la
+misma red, y la aplicación igual se ve rota.** Los 129 iconos desaparecen y
+quedan recuadros vacíos, como el que yo vi y descarté.
+
+Y dos cosas más que no son estéticas:
+
+- **`@latest`** quiere decir que la versión del icono puede cambiar sola, sin un
+  despliegue nuestro.
+- Un CDN comprometido mete hojas de estilo arbitrarias dentro de un ERP que
+  maneja contratos y plata. Es una puerta abierta que no controlamos.
+
+### Por qué ninguna prueba lo vio, y ninguna podía
+
+**Todas las pruebas de navegador corrían con la red cortada.** Es lo correcto:
+una prueba que salga a internet es lenta y falla por motivos ajenos. Pero eso
+quiere decir que **todas corrían ya en el escenario roto** y ninguna se quejaba,
+porque ninguna miraba los iconos. El defecto no estaba escondido: estaba a la
+vista en cada captura que generé durante semanas, y yo lo leía como ruido.
+
+**La regla:** cuando algo se ve mal en el banco de pruebas y la explicación
+cómoda es «es el banco», hay que comprobarlo, no suponerlo. El banco se parece
+mucho más al servidor de la oficina —aislado, sin internet— que a mi navegador.
+
+### Cómo quedó vigilado
+
+La detectora mide el **resultado compilado**, no el código fuente: un `import`
+de más dentro de una librería aparece en el `dist` aunque el código se vea
+limpio. Busca lo que el navegador **carga** (`<link rel=stylesheet>`,
+`<script src>`, `url(...)` en CSS, `@import`), y deja en paz las etiquetas
+`og:image`, que son metadatos de vista previa y no los carga nadie al abrir.
+
+Lleva **dos contrapruebas**, porque esta detectora se puede poner verde de dos
+maneras falsas:
+
+1. **Verde por no saber ver.** Un documento sintético con un CDN dentro
+   demuestra que sí lo reconoce — y que no acusa al `og:image`.
+2. **Verde por ausencia de todo.** Si alguien quita el `import` de `main.jsx`,
+   no hay CDN y la primera prueba sigue verde… con la aplicación sin un solo
+   icono. Por eso la segunda exige que la fuente de iconos y la tipografía
+   **estén de verdad dentro del `dist`**. Verde por ausencia es el modo de falla
+   que más veces ha aparecido en este documento.
+
+### La medición, para que nadie la repita a ojo
+
+Pesa **5,3 MB más en disco** del servidor. Pero el navegador del usuario
+**descarga lo mismo que antes**: el `@font-face` ofrece woff2 primero y el
+navegador nunca toca el `.ttf` (2,3 MB) ni el `.woff` (1,2 MB), que quedan en
+disco como respaldo para navegadores que ya no existen. Y la tipografía trae
+28 rangos unicode, así que para español baja solo el subconjunto latino.
+
+Son ~830 KB en la primera visita, cacheados para siempre — los mismos ~830 KB
+que antes bajaba del CDN. **Lo único que cambió es de dónde salen.**
+
+### Lo que destapó al arreglarlo: una prueba verde que medía la aplicación rota
+
+Al compilar sin el CDN, **una prueba que llevaba meses en verde se puso roja.**
+Buscaba el botón «Aprobar» con el nombre anclado al principio (`/^\s*Aprobar/`)
+y dejó de encontrarlo.
+
+El motivo: `<i className="ti ti-check" /> Aprobar` dibuja el icono con un
+`::before`, y **el contenido generado entra en el nombre accesible del botón.**
+Mientras la fuente no cargaba, el `::before` no existía y el nombre era
+«Aprobar» a secas. Con la fuente cargada el nombre pasa a ser «\uea5e Aprobar»:
+un carácter del área de uso privado, mudo, delante de la palabra.
+
+Léalo otra vez, porque es lo importante: **en producción, con internet, eso ya
+estaba pasando.** La prueba no estaba en verde porque la aplicación estuviera
+bien; estaba en verde porque el banco corría sin red. Un lector de pantalla
+venía anunciando un glifo sin significado antes de cada botón desde el primer
+día, y ninguna de las 62 pruebas de la raíz lo sabía.
+
+Es la misma ceguera del punto 23 vista desde el otro lado. Allá el banco sin red
+**mostraba** un defecto que yo descarté; acá el banco sin red **escondía** uno
+que llevaba meses vivo. Un entorno de prueba que no se parece a producción no es
+neutral: miente en las dos direcciones a la vez.
+
+**El arreglo fue en la aplicación, no en la prueba.** `aria-hidden="true"` en
+los 129 iconos. Son decorativos —cada uno acompaña un texto que ya dice lo
+mismo— así que esconderlos del árbol de accesibilidad es lo correcto, y de paso
+devuelve el nombre limpio.
+
+### Y la trampa dentro del arreglo, que casi me lleva
+
+Hay siete botones que son **solo** el icono: borrar un documento, volver,
+cerrar, actualizar. En esos, esconder el glifo deja el botón **sin ningún
+nombre**: el lector anuncia «botón» y nada más.
+
+Antes anunciaba un carácter mudo, que no servía. Después habría anunciado
+**nada**, que es peor. O sea: el arreglo habría mejorado 122 casos empeorando 7,
+y eso es precisamente lo que no se puede hacer. Lleva la regla del dueño
+escrita: *mejorar, no dañar lo que funciona.*
+
+Los siete llevan ahora `aria-label` y `title`. El primero para el lector de
+pantalla; el segundo para que a cualquiera que dude le salga el rótulo al pasar
+el ratón, porque un recuadro rojo con un dibujito y sin explicación tampoco se
+entiende mirándolo — que es, exactamente, como empezó todo esto.
+
+La detectora vigila las dos mitades y cada una lleva su contraprueba. La del
+botón mudo incluye una tercera: que **no** acuse al botón que sí lleva texto al
+lado. Sin esa, el día que alguien la "arregle" de más, pondría rótulos
+redundantes en los 122 que no los necesitan.

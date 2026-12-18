@@ -823,11 +823,11 @@ function Sidebar({ user, view, setView, onLogout, lang, setLang, onOpenProfile }
         </div>
         <button onClick={onOpenProfile}
           style={{ width: "100%", display: "flex", alignItems: "center", gap: 8, padding: "7px 12px", borderRadius: 8, border: "none", background: "transparent", color: "rgba(255,255,255,0.6)", cursor: "pointer", fontSize: 13, marginBottom: 2 }}>
-          <i className="ti ti-user-edit" style={{ fontSize: 16 }} />Mi Perfil
+          <i aria-hidden="true" className="ti ti-user-edit" style={{ fontSize: 16 }} />Mi Perfil
         </button>
         <button onClick={onLogout}
           style={{ width: "100%", display: "flex", alignItems: "center", gap: 8, padding: "7px 12px", borderRadius: 8, border: "none", background: "transparent", color: "rgba(255,255,255,0.5)", cursor: "pointer", fontSize: 13 }}>
-          <i className="ti ti-logout" style={{ fontSize: 16 }} />Cerrar sesión
+          <i aria-hidden="true" className="ti ti-logout" style={{ fontSize: 16 }} />Cerrar sesión
         </button>
       </div>
     </aside>
@@ -939,7 +939,7 @@ function Dashboard({ user, setView, setModal }) {
       {/* Alerta tareas vencidas — solo roles comerciales */}
       {!isMediaOnly && overdue > 0 && (
         <div onClick={() => setView("tasks")} style={{ display: "flex", alignItems: "center", gap: 10, background: "#fef2f2", border: "1px solid #fca5a5", borderRadius: 10, padding: "10px 16px", marginBottom: 20, cursor: "pointer" }}>
-          <i className="ti ti-alert-circle" style={{ fontSize: 18, color: "#dc2626" }} />
+          <i aria-hidden="true" className="ti ti-alert-circle" style={{ fontSize: 18, color: "#dc2626" }} />
           <p style={{ fontSize: 13, color: "#991b1b", margin: 0, fontWeight: 500 }}>
             Tienes <strong>{overdue}</strong> tarea{overdue > 1 ? "s" : ""} vencida{overdue > 1 ? "s" : ""}. Haz clic para revisar.
           </p>
@@ -1054,7 +1054,7 @@ function Dashboard({ user, setView, setModal }) {
                   </div>
                   <div style={{ marginTop: 14, padding: "10px 12px", background: "var(--warn-bg)", borderRadius: 8, border: "1px solid var(--warn-bd)" }}>
                     <p style={{ fontSize: 11, color: "var(--warn-fg)", margin: 0, fontWeight: 500 }}>
-                      <i className="ti ti-alert-triangle" style={{ fontSize: 13, marginRight: 5, verticalAlign: -2 }} />
+                      <i aria-hidden="true" className="ti ti-alert-triangle" style={{ fontSize: 13, marginRight: 5, verticalAlign: -2 }} />
                       Destino CHINA → activa GLV Services SAS (Colombia) + GACC No. YA11000PDY110K805
                     </p>
                   </div>
@@ -1068,7 +1068,7 @@ function Dashboard({ user, setView, setModal }) {
                   </div>
                   {tasks.length === 0 ? (
                     <p style={{ fontSize: 13, color: "var(--color-text-secondary)", textAlign: "center", padding: "1rem 0" }}>
-                      <i className="ti ti-circle-check" style={{ fontSize: 22, display: "block", marginBottom: 6, color: "#059669" }} />
+                      <i aria-hidden="true" className="ti ti-circle-check" style={{ fontSize: 22, display: "block", marginBottom: 6, color: "#059669" }} />
                       Sin tareas pendientes
                     </p>
                   ) : tasks.slice(0, 4).map(task => {
@@ -1155,7 +1155,7 @@ function DocList({ type, user, setModal, setView, showNotif }) {
           <div style={{ background: "var(--surface)", borderRadius: 12, padding: "1.75rem", maxWidth: 420, width: "100%", margin: "1rem" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
               <div style={{ width: 36, height: 36, borderRadius: 8, background: "#fee2e2", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                <i className="ti ti-trash" style={{ fontSize: 18, color: "#dc2626" }} />
+                <i aria-hidden="true" className="ti ti-trash" style={{ fontSize: 18, color: "#dc2626" }} />
               </div>
               <h3 style={{ fontSize: 16, fontWeight: 700, color: "var(--accent)", margin: 0 }}>Eliminar documento</h3>
             </div>
@@ -1184,12 +1184,12 @@ function DocList({ type, user, setModal, setView, showNotif }) {
         </div>
         <button onClick={() => setView(newViewMap[type])}
           style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 18px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 14, fontWeight: 500, cursor: "pointer" }}>
-          <i className="ti ti-plus" style={{ fontSize: 16 }} />Nuevo {type}
+          <i aria-hidden="true" className="ti ti-plus" style={{ fontSize: 16 }} />Nuevo {type}
         </button>
       </div>
       {loading ? <LoadingSpinner /> : docs.length === 0 ? (
         <div style={{ textAlign: "center", padding: "4rem", color: "var(--color-text-secondary)" }}>
-          <i className="ti ti-file-off" style={{ fontSize: 48, display: "block", marginBottom: 12, opacity: 0.4 }} />
+          <i aria-hidden="true" className="ti ti-file-off" style={{ fontSize: 48, display: "block", marginBottom: 12, opacity: 0.4 }} />
           <p>No hay documentos {type} aún.</p>
         </div>
       ) : (
@@ -1204,7 +1204,9 @@ function DocList({ type, user, setModal, setView, showNotif }) {
             </thead>
             <tbody>
               {docs.map(doc => (
-                <tr key={doc.id} style={{ borderTop: "0.5px solid var(--color-border-tertiary)" }}>
+                <Fragment key={doc.id}>
+                { (
+                <tr style={{ borderTop: "0.5px solid var(--color-border-tertiary)" }}>
                   <td style={{ padding: "12px 16px", fontWeight: 600, color: "var(--color-text-primary)", whiteSpace: "nowrap" }}>
                     <DocTypeBadge type={type} /> {doc.id}
                   </td>
@@ -1215,43 +1217,53 @@ function DocList({ type, user, setModal, setView, showNotif }) {
                   <td style={{ padding: "12px 16px", color: "var(--color-text-secondary)" }}>{doc.date}</td>
                   <td style={{ padding: "12px 16px" }}>
                     <StatusBadge status={doc.status} />
-                    {/* GOS-493 · SOLO EN LOS CONTRATOS. Un SCO o un FCO son
-                        ofertas: no obligan a nadie y no necesitan abogado. El
-                        contrato sí, y el dueño lo pidió sin excepciones.
-                        Sin esto, el cambio del servidor dejaría todos los
-                        contratos pendientes para siempre, porque ninguna
-                        pantalla llamaba a `updateStatus`. */}
-                    {doc.type === "SPA" && (
-                      <div style={{ marginTop: 6 }}>
-                        <RevisionLegalDeContrato
-                          documentId={doc.id}
-                          estadoDocumento={doc.status}
-                          puedeRevisar={puedeRevisarLegal}
-                          puedeActivar={isAdmin}
-                          onCambio={loadDocs} />
-                        {/* GOS-494 · El saldo: cuánto queda por despachar. Es
-                            la cifra que decide si hay que salir a comprar, y
-                            hasta ahora vivía en la cabeza de alguien. */}
-                        <div style={{ marginTop: 6 }}>
-                          <SaldoDelContrato documentId={doc.id}
-                                            puedeImputar={isAdmin} />
-                        </div>
-                      </div>
-                    )}
                   </td>
                   <td style={{ padding: "12px 16px" }}>
                     <div style={{ display: "flex", gap: 6 }}>
                       <button onClick={() => setModal(doc)}
                         style={{ background: "none", border: "0.5px solid var(--color-border-secondary)", borderRadius: 6, padding: "5px 10px", cursor: "pointer", fontSize: 12, color: "var(--color-text-primary)" }}>Ver</button>
                       {canDelete(doc) && (
-                        <button onClick={() => setDeleteTarget(doc)}
+                        <button aria-label="Eliminar" title="Eliminar" onClick={() => setDeleteTarget(doc)}
                           style={{ background: "none", border: "0.5px solid #fca5a5", borderRadius: 6, padding: "5px 8px", cursor: "pointer", fontSize: 12, color: "#dc2626" }}>
-                          <i className="ti ti-trash" style={{ fontSize: 13 }} />
+                          <i aria-hidden="true" className="ti ti-trash" style={{ fontSize: 13 }} />
                         </button>
                       )}
                     </div>
                   </td>
                 </tr>
+                ) }
+                {/* ─── GOS-495 · EL CONTRATO, EN SU PROPIA FILA A LO ANCHO ───
+                    Metí la revisión legal y el saldo DENTRO de la celda
+                    «Estado», que está hecha para un distintivo de tres
+                    palabras. La fila quedaba enorme y los dos paneles
+                    apretados en cuatrocientos píxeles, con la lista de
+                    embarques partida en tres renglones.
+                    Lo vi MIRANDO LA CAPTURA: ninguna prueba lo atrapa, porque
+                    cada panel por separado estaba bien. Lo que fallaba era
+                    dónde los puse.
+                    Un SCO o un FCO no llevan esta fila: son ofertas, no
+                    obligan a nadie y no tienen ni abogado ni saldo. */}
+                {doc.type === "SPA" && (
+                  <tr key={`${doc.id}-contrato`}>
+                    <td colSpan={8}
+                        style={{ padding: "0 16px 14px",
+                                 background: "var(--color-background-secondary)" }}>
+                      <div style={{ display: "grid",
+                                    gridTemplateColumns: "minmax(280px, 1fr) minmax(280px, 1fr)",
+                                    gap: 18, alignItems: "start" }}>
+                        <RevisionLegalDeContrato
+                          documentId={doc.id}
+                          estadoDocumento={doc.status}
+                          puedeRevisar={puedeRevisarLegal}
+                          puedeActivar={isAdmin}
+                          onCambio={loadDocs} />
+                        <SaldoDelContrato documentId={doc.id}
+                                          puedeImputar={isAdmin} />
+                      </div>
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
               ))}
             </tbody>
           </table>
@@ -1469,7 +1481,7 @@ function NewDocForm({ type, user, setView, showNotif }) {
       {validationErrors.length > 0 && (
         <div style={{ background: "#fef2f2", border: "1px solid #fca5a5", borderRadius: 10, padding: "12px 16px", marginBottom: 20 }}>
           <p style={{ fontSize: 14, fontWeight: 600, color: "#991b1b", margin: "0 0 8px" }}>
-            <i className="ti ti-alert-circle" style={{ marginRight: 6, verticalAlign: -2 }} />
+            <i aria-hidden="true" className="ti ti-alert-circle" style={{ marginRight: 6, verticalAlign: -2 }} />
             Por favor corrija los siguientes errores antes de continuar:
           </p>
           <ul style={{ margin: 0, paddingLeft: 20 }}>
@@ -1482,7 +1494,7 @@ function NewDocForm({ type, user, setView, showNotif }) {
 
       {chinaAlert && (
         <div style={{ background: "var(--warn-bg)", border: "1px solid var(--warn-bd)", borderRadius: 10, padding: "12px 16px", marginBottom: 20, display: "flex", gap: 10 }}>
-          <i className="ti ti-alert-triangle" style={{ fontSize: 20, color: "#d97706", marginTop: 1 }} />
+          <i aria-hidden="true" className="ti ti-alert-triangle" style={{ fontSize: 20, color: "#d97706", marginTop: 1 }} />
           <div>
             <p style={{ fontSize: 14, fontWeight: 600, color: "var(--warn-fg)", margin: "0 0 4px" }}>Filtro CHINA activado</p>
             <p style={{ fontSize: 13, color: "#78350f", margin: 0 }}>Entidad exportadora bloqueada a <strong>GLV Services SAS (Colombia)</strong>. GACC No. YA11000PDY110K805 insertado automáticamente.</p>
@@ -1493,7 +1505,7 @@ function NewDocForm({ type, user, setView, showNotif }) {
       {/* Profile status banner — only for agent roles, only when incomplete */}
       {AGENT_PROFILE_ROLES.has(user?.role) && agentProfile !== null && agentProfile?.completed !== 1 && (
         <div style={{ background: "#fff7ed", border: "1px solid #fed7aa", borderRadius: 10, padding: "12px 16px", marginBottom: 20, display: "flex", alignItems: "center", gap: 12 }}>
-          <i className="ti ti-user-exclamation" style={{ fontSize: 22, color: "#ea580c", flexShrink: 0 }} />
+          <i aria-hidden="true" className="ti ti-user-exclamation" style={{ fontSize: 22, color: "#ea580c", flexShrink: 0 }} />
           <div style={{ flex: 1 }}>
             <p style={{ fontSize: 14, fontWeight: 600, color: "#9a3412", margin: "0 0 2px" }}>Perfil incompleto — complétalo para emitir documentos</p>
             <p style={{ fontSize: 12, color: "#7c2d12", margin: 0 }}>
@@ -1519,7 +1531,7 @@ function NewDocForm({ type, user, setView, showNotif }) {
             <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>
               <button type="button" onClick={() => setShowPriceCenter(true)}
                 style={{ padding: "7px 14px", borderRadius: 8, border: "1px solid #1B2A4A", background: "#f0f4ff", color: "var(--accent)", cursor: "pointer", fontSize: 12, fontWeight: 600, display: "flex", alignItems: "center", gap: 6 }}>
-                <i className="ti ti-database" style={{ fontSize: 14 }} />
+                <i aria-hidden="true" className="ti ti-database" style={{ fontSize: 14 }} />
                 Consultar Price Center
               </button>
             </div>
@@ -1624,7 +1636,7 @@ function NewDocForm({ type, user, setView, showNotif }) {
               {signedFCOs.map(f => <option key={f.id} value={f.id}>{f.id} — {f.client}</option>)}
             </SelectField>
             <div style={{ background: "#ede9fe", borderRadius: 8, padding: "10px 12px", fontSize: 12, color: "#4c1d95" }}>
-              <i className="ti ti-lock" style={{ fontSize: 14, marginRight: 6, verticalAlign: -2 }} />
+              <i aria-hidden="true" className="ti ti-lock" style={{ fontSize: 14, marginRight: 6, verticalAlign: -2 }} />
               El SPA activa 43 cláusulas legales del modelo SPA2026-03-01.
             </div>
           </FormSection>
@@ -1653,7 +1665,7 @@ function NewDocForm({ type, user, setView, showNotif }) {
           style={{ padding: "10px 20px", borderRadius: 8, border: "0.5px solid var(--color-border-secondary)", background: "none", cursor: "pointer", fontSize: 14, color: "var(--color-text-primary)" }}>Cancelar</button>
         <button onClick={handleSubmit} disabled={submitting}
           style={{ padding: "10px 24px", background: submitting ? "#6b7280" : "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 14, fontWeight: 600, cursor: submitting ? "not-allowed" : "pointer" }}>
-          <i className="ti ti-file-plus" style={{ fontSize: 16, marginRight: 6, verticalAlign: -2 }} />
+          <i aria-hidden="true" className="ti ti-file-plus" style={{ fontSize: 16, marginRight: 6, verticalAlign: -2 }} />
           {submitting ? "Generando..." : `Generar ${type} y enviar a auditoría`}
         </button>
       </div>
@@ -1742,14 +1754,14 @@ function OperationsView({ user, setView, showNotif }) {
           </button>
           <button onClick={() => setShowCreate(true)}
             style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 18px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 14, fontWeight: 500, cursor: "pointer" }}>
-            <i className="ti ti-plus" style={{ fontSize: 16 }} />Nueva Operación
+            <i aria-hidden="true" className="ti ti-plus" style={{ fontSize: 16 }} />Nueva Operación
           </button>
         </div>
       </div>
 
       {loading ? <LoadingSpinner /> : operations.length === 0 ? (
         <div style={{ textAlign: "center", padding: "4rem", color: "var(--color-text-secondary)" }}>
-          <i className="ti ti-briefcase-off" style={{ fontSize: 48, display: "block", marginBottom: 12, opacity: 0.4 }} />
+          <i aria-hidden="true" className="ti ti-briefcase-off" style={{ fontSize: 48, display: "block", marginBottom: 12, opacity: 0.4 }} />
           <p>No hay operaciones registradas aún.</p>
           <button onClick={() => setShowCreate(true)}
             style={{ marginTop: 12, padding: "9px 20px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 14, cursor: "pointer" }}>
@@ -1993,7 +2005,7 @@ function OperationDetail({ opId, user, setView, showNotif }) {
       <div style={{ background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 12, padding: "1.25rem", marginBottom: 16 }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
           <h3 style={{ fontSize: 14, fontWeight: 600, color: "var(--color-text-primary)", margin: 0 }}>
-            <i className="ti ti-files" style={{ fontSize: 16, marginRight: 6, verticalAlign: -2 }} />Documentos vinculados ({docs.length})
+            <i aria-hidden="true" className="ti ti-files" style={{ fontSize: 16, marginRight: 6, verticalAlign: -2 }} />Documentos vinculados ({docs.length})
           </h3>
           <button onClick={() => setView("new-sco")} style={{ fontSize: 12, color: "var(--accent)", background: "none", border: "none", cursor: "pointer" }}>+ Nueva SCO →</button>
         </div>
@@ -2031,7 +2043,7 @@ function OperationDetail({ opId, user, setView, showNotif }) {
       <div style={{ background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 12, padding: "1.25rem" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
           <h3 style={{ fontSize: 14, fontWeight: 600, color: "var(--color-text-primary)", margin: 0 }}>
-            <i className="ti ti-checklist" style={{ fontSize: 16, marginRight: 6, verticalAlign: -2 }} />Tareas vinculadas ({tasks.length})
+            <i aria-hidden="true" className="ti ti-checklist" style={{ fontSize: 16, marginRight: 6, verticalAlign: -2 }} />Tareas vinculadas ({tasks.length})
           </h3>
           <button onClick={() => setView("tasks")} style={{ fontSize: 12, color: "var(--accent)", background: "none", border: "none", cursor: "pointer" }}>Ver todas →</button>
         </div>
@@ -2224,7 +2236,7 @@ function ClientsView({ user, showNotif, setView }) {
         </div>
         <button onClick={() => setShowCreate(true)}
           style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 18px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 14, fontWeight: 500, cursor: "pointer" }}>
-          <i className="ti ti-building-plus" style={{ fontSize: 16 }} />Nueva Contraparte
+          <i aria-hidden="true" className="ti ti-building-plus" style={{ fontSize: 16 }} />Nueva Contraparte
         </button>
       </div>
 
@@ -2354,7 +2366,7 @@ function ClientsView({ user, showNotif, setView }) {
 
       {loading ? <LoadingSpinner /> : filtered.length === 0 ? (
         <div style={{ textAlign: "center", padding: "4rem", color: "var(--color-text-secondary)" }}>
-          <i className="ti ti-building-off" style={{ fontSize: 48, display: "block", marginBottom: 12, opacity: 0.4 }} />
+          <i aria-hidden="true" className="ti ti-building-off" style={{ fontSize: 48, display: "block", marginBottom: 12, opacity: 0.4 }} />
           <p>{filter || typeFilter || kycFilter ? "Sin resultados." : "No hay contrapartes registradas."}</p>
         </div>
       ) : (
@@ -3304,7 +3316,7 @@ function DocPreviewModal({ doc, onClose }) {
 
         {genError && (
           <div style={{ background: "#fef2f2", border: "1px solid #fca5a5", borderRadius: 8, padding: "10px 14px", marginBottom: 12, fontSize: 13, color: "#991b1b" }}>
-            <i className="ti ti-alert-circle" style={{ marginRight: 6, verticalAlign: -2 }} />{genError}
+            <i aria-hidden="true" className="ti ti-alert-circle" style={{ marginRight: 6, verticalAlign: -2 }} />{genError}
           </div>
         )}
         <div style={{ borderTop: "0.5px solid var(--color-border-tertiary)", paddingTop: 14 }}>
@@ -3334,7 +3346,7 @@ function DocPreviewModal({ doc, onClose }) {
               </div>
               <button onClick={handleDownload} disabled={downloading}
                 style={{ padding: "8px 16px", border: "0.5px solid var(--color-border-secondary)", borderRadius: 8, background: "none", cursor: downloading ? "not-allowed" : "pointer", fontSize: 13, color: "var(--color-text-primary)" }}>
-                <i className="ti ti-download" style={{ fontSize: 15, marginRight: 5, verticalAlign: -2 }} />
+                <i aria-hidden="true" className="ti ti-download" style={{ fontSize: 15, marginRight: 5, verticalAlign: -2 }} />
                 {downloading ? downloadLabel : "PDF"}
               </button>
               <button onClick={onClose} style={{ padding: "8px 16px", background: "#1B2A4A", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, cursor: "pointer" }}>Cerrar</button>
@@ -3439,7 +3451,7 @@ function Notification({ msg, type }) {
 function LoadingSpinner() {
   return (
     <div style={{ textAlign: "center", padding: "4rem", color: "var(--color-text-secondary)" }}>
-      <i className="ti ti-loader-2" style={{ fontSize: 36, display: "block", marginBottom: 12, opacity: 0.5 }} />
+      <i aria-hidden="true" className="ti ti-loader-2" style={{ fontSize: 36, display: "block", marginBottom: 12, opacity: 0.5 }} />
       <p style={{ fontSize: 14 }}>Cargando...</p>
     </div>
   );

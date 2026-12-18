@@ -293,7 +293,7 @@ export function AdminUsers({ showNotif }) {
         </div>
         <button data-abrir-crear onClick={() => setShowCreate(true)}
           style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 18px", background: "var(--accent)", color: "var(--accent-fg)", border: "none", borderRadius: 8, fontSize: 14, fontWeight: 500, cursor: "pointer" }}>
-          <i className="ti ti-user-plus" style={{ fontSize: 16 }} />Crear Usuario
+          <i aria-hidden="true" className="ti ti-user-plus" style={{ fontSize: 16 }} />Crear Usuario
         </button>
       </div>
 
@@ -340,11 +340,11 @@ export function AdminUsers({ showNotif }) {
                     <div style={{ display: "flex", gap: 5 }}>
                       <button data-abrir-editar onClick={() => setEditUser(u)} title="Editar usuario"
                         style={{ padding: "4px 9px", borderRadius: 6, border: "0.5px solid var(--color-border-secondary)", background: "none", cursor: "pointer", fontSize: 11, color: "var(--accent)" }}>
-                        <i className="ti ti-pencil" style={{ fontSize: 13 }} />
+                        <i aria-hidden="true" className="ti ti-pencil" style={{ fontSize: 13 }} />
                       </button>
                       <button data-abrir-restablecer onClick={() => setResetUser(u)} title="Restablecer contraseña"
                         style={{ padding: "4px 9px", borderRadius: 6, border: "0.5px solid var(--color-border-secondary)", background: "none", cursor: "pointer", fontSize: 11, color: "#d97706" }}>
-                        <i className="ti ti-key" style={{ fontSize: 13 }} />
+                        <i aria-hidden="true" className="ti ti-key" style={{ fontSize: 13 }} />
                       </button>
                       <button onClick={() => toggleActive(u)} title={u.active ? "Desactivar" : "Activar"}
                         style={{ padding: "4px 9px", borderRadius: 6, border: "none", cursor: "pointer", fontSize: 11,
@@ -376,5 +376,5 @@ function I({ value, onChange, placeholder, type = "text" }) {
   return <input type={type} value={value ?? ""} onChange={e => onChange(e.target.value)} placeholder={placeholder} style={inputSt} />;
 }
 function LoadingSpinner() {
-  return <div style={{ textAlign: "center", padding: "3rem", color: "var(--color-text-secondary)" }}><i className="ti ti-loader-2" style={{ fontSize: 32, display: "block", marginBottom: 10, opacity: 0.5 }} /><p>Cargando...</p></div>;
+  return <div style={{ textAlign: "center", padding: "3rem", color: "var(--color-text-secondary)" }}><i aria-hidden="true" className="ti ti-loader-2" style={{ fontSize: 32, display: "block", marginBottom: 10, opacity: 0.5 }} /><p>Cargando...</p></div>;
 }

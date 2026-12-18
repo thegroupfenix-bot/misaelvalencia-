@@ -244,20 +244,20 @@ export default function CargoIntelligence({ user }) {
     <div style={{ fontFamily:"var(--font-sans,sans-serif)", color:"var(--color-text-primary,#1e293b)" }}>
       <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:20 }}>
         <h2 style={{ margin:0, display:"flex", alignItems:"center", gap:8 }}>
-          <i className="ti ti-package" style={{ fontSize:24, color:"#0891b2" }} />
+          <i aria-hidden="true" className="ti ti-package" style={{ fontSize:24, color:"#0891b2" }} />
           Cargo Intelligence
         </h2>
         {lvl >= 40 && (
           <button onClick={startNew} style={{ background:"#0e7490", color:"#fff", border:"none", borderRadius:6, padding:"8px 16px", cursor:"pointer", display:"flex", alignItems:"center", gap:6 }}>
-            <i className="ti ti-plus" /> Nuevo Cálculo
+            <i aria-hidden="true" className="ti ti-plus" /> Nuevo Cálculo
           </button>
         )}
       </div>
       {error && <div style={{ ...s, background:"#fef2f2", color:"#dc2626", borderLeft:"4px solid #dc2626" }}>{error}</div>}
-      {loading && <div style={{ textAlign:"center", padding:40, color:"#64748b" }}><i className="ti ti-loader-2" style={{ fontSize:24 }} /></div>}
+      {loading && <div style={{ textAlign:"center", padding:40, color:"#64748b" }}><i aria-hidden="true" className="ti ti-loader-2" style={{ fontSize:24 }} /></div>}
       {!loading && !calculations.length && (
         <div style={{ ...s, textAlign:"center", color:"var(--muted)", padding:40 }}>
-          <i className="ti ti-package-off" style={{ fontSize:40, display:"block", marginBottom:8 }} />
+          <i aria-hidden="true" className="ti ti-package-off" style={{ fontSize:40, display:"block", marginBottom:8 }} />
           No hay cálculos de carga registrados
         </div>
       )}
@@ -272,7 +272,7 @@ export default function CargoIntelligence({ user }) {
           <div style={{ display:"flex", alignItems:"center", gap:12 }}>
             {c.total_cbm != null && <span style={{ fontSize:12, color:"#0891b2" }}>{c.total_cbm} m³</span>}
             <span style={{ fontSize:11, padding:"2px 8px", borderRadius:12, background:STATUS_COLORS[c.status]+"20", color:STATUS_COLORS[c.status], fontWeight:600 }}>{c.status}</span>
-            <i className="ti ti-chevron-right" style={{ color:"var(--muted)" }} />
+            <i aria-hidden="true" className="ti ti-chevron-right" style={{ color:"var(--muted)" }} />
           </div>
         </div>
       ))}
@@ -283,8 +283,8 @@ export default function CargoIntelligence({ user }) {
   if (view === "new") return (
     <div style={{ fontFamily:"var(--font-sans,sans-serif)", color:"var(--color-text-primary,#1e293b)" }}>
       <div style={{ display:"flex", alignItems:"center", gap:12, marginBottom:20 }}>
-        <button onClick={()=>setView("list")} style={{ background:"none", border:"none", cursor:"pointer", color:"#64748b", fontSize:20 }}>
-          <i className="ti ti-arrow-left" />
+        <button aria-label="Volver" title="Volver" onClick={()=>setView("list")} style={{ background:"none", border:"none", cursor:"pointer", color:"#64748b", fontSize:20 }}>
+          <i aria-hidden="true" className="ti ti-arrow-left" />
         </button>
         <h2 style={{ margin:0 }}>Nuevo Cálculo de Carga</h2>
       </div>
@@ -315,14 +315,14 @@ export default function CargoIntelligence({ user }) {
       <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:8 }}>
         <h3 style={{ margin:0, fontSize:15 }}>Líneas de Carga</h3>
         <button onClick={addLine} style={{ background:"#0e7490", color:"#fff", border:"none", borderRadius:6, padding:"6px 12px", cursor:"pointer", fontSize:12 }}>
-          <i className="ti ti-plus" /> Agregar
+          <i aria-hidden="true" className="ti ti-plus" /> Agregar
         </button>
       </div>
 
       {form.lines.map((line, i) => (
         <div key={i} style={{ ...s, position:"relative" }}>
-          <button onClick={()=>removeLine(i)} style={{ position:"absolute", top:8, right:8, background:"none", border:"none", cursor:"pointer", color:"#dc2626" }}>
-            <i className="ti ti-x" />
+          <button aria-label="Cerrar" title="Cerrar" onClick={()=>removeLine(i)} style={{ position:"absolute", top:8, right:8, background:"none", border:"none", cursor:"pointer", color:"#dc2626" }}>
+            <i aria-hidden="true" className="ti ti-x" />
           </button>
           <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr", gap:8, marginBottom:8 }}>
             <div>
@@ -388,8 +388,8 @@ export default function CargoIntelligence({ user }) {
     return (
       <div style={{ fontFamily:"var(--font-sans,sans-serif)", color:"var(--color-text-primary,#1e293b)" }}>
         <div style={{ display:"flex", alignItems:"center", gap:12, marginBottom:20 }}>
-          <button onClick={()=>{ setView("list"); load(); }} style={{ background:"none", border:"none", cursor:"pointer", color:"#64748b", fontSize:20 }}>
-            <i className="ti ti-arrow-left" />
+          <button aria-label="Volver" title="Volver" onClick={()=>{ setView("list"); load(); }} style={{ background:"none", border:"none", cursor:"pointer", color:"#64748b", fontSize:20 }}>
+            <i aria-hidden="true" className="ti ti-arrow-left" />
           </button>
           <div style={{ flex:1 }}>
             <h2 style={{ margin:0 }}>{selected.reference}</h2>
@@ -447,7 +447,7 @@ export default function CargoIntelligence({ user }) {
         {hasPlacements && (
           <div style={{ ...s, marginBottom:16 }}>
             <h3 style={{ margin:"0 0 12px 0", fontSize:14, display:"flex", alignItems:"center", gap:6 }}>
-              <i className="ti ti-3d-cube-sphere" style={{ color:"#0891b2" }} /> Visualización Isométrica
+              <i aria-hidden="true" className="ti ti-3d-cube-sphere" style={{ color:"#0891b2" }} /> Visualización Isométrica
             </h3>
             <IsometricView placements={placements} />
           </div>
@@ -487,17 +487,17 @@ export default function CargoIntelligence({ user }) {
         <div style={{ display:"flex", gap:8, flexWrap:"wrap" }}>
           {canCompute && (
             <button onClick={compute} disabled={loading} style={{ background:"#2563eb", color:"#fff", border:"none", borderRadius:6, padding:"8px 16px", cursor:"pointer", display:"flex", alignItems:"center", gap:6 }}>
-              <i className="ti ti-calculator" /> {loading?"Calculando...":"Calcular"}
+              <i aria-hidden="true" className="ti ti-calculator" /> {loading?"Calculando...":"Calcular"}
             </button>
           )}
           {canConfirm && (
             <button onClick={confirm} disabled={loading} style={{ background:"#047857", color:"#fff", border:"none", borderRadius:6, padding:"8px 16px", cursor:"pointer", display:"flex", alignItems:"center", gap:6 }}>
-              <i className="ti ti-check" /> Confirmar
+              <i aria-hidden="true" className="ti ti-check" /> Confirmar
             </button>
           )}
           {canVersion && (
             <button onClick={newVersion} disabled={loading} style={{ background:"#7c3aed", color:"#fff", border:"none", borderRadius:6, padding:"8px 16px", cursor:"pointer", display:"flex", alignItems:"center", gap:6 }}>
-              <i className="ti ti-git-branch" /> Nueva Versión
+              <i aria-hidden="true" className="ti ti-git-branch" /> Nueva Versión
             </button>
           )}
         </div>

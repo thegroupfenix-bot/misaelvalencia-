@@ -31,8 +31,24 @@ import { plata } from "../lib/plata";
 // lleva su nombre ESCRITO en el extremo —no solo en la leyenda— y hay vista de
 // tabla. La identidad nunca depende solo del color.
 
-const ANCHO = 620, ALTO = 170;
-const PAD = { arriba: 14, derecha: 118, abajo: 24, izquierda: 8 };
+// EL ANCHO SE ACERCA AL REAL DE LA TARJETA, Y EL DIBUJO NO SE ESTIRA.
+//
+// Estaba en 620 con `width="100%"`: en una pantalla ancha el SVG se estiraba a
+// mil y pico y EL TEXTO SE ESTIRABA CON ÉL. Los meses y los nombres de las
+// series salían al doble del tamaño del resto de la aplicación — el gráfico
+// parecía de otro programa.
+//
+// Lo vi mirando la captura del tablero con todo junto. Ninguna prueba lo
+// atrapa: el contraste estaba bien, las líneas estaban bien, y lo que fallaba
+// era la ESCALA frente a lo que tiene al lado.
+//
+// Se deja el ancho cerca del real y `maxWidth: 100%`: en pantalla ancha va
+// casi uno a uno y la tipografía queda a tono; en una angosta se encoge
+// entero, que es lo que un teléfono necesita de todas formas. La alternativa
+// —medir el contenedor con un observador de tamaño— cuesta más de lo que
+// arregla.
+const ANCHO = 1080, ALTO = 240;
+const PAD = { arriba: 18, derecha: 130, abajo: 28, izquierda: 8 };
 
 const TIPOS = [
   { clave: "PROFORMA", rotulo: "Proformado", color: "var(--serie-1)" },
@@ -142,8 +158,9 @@ export default function SeriePorMes({ meses = [], filas = [], monedas = [] }) {
             <p style={{ fontSize: 11.5, color: "var(--muted)", margin: "0 0 2px" }}>
               {moneda}
             </p>
-            <svg viewBox={`0 0 ${ANCHO} ${ALTO}`} width="100%"
-                 style={{ display: "block", height: "auto", overflow: "visible" }}
+            <svg viewBox={`0 0 ${ANCHO} ${ALTO}`} width={ANCHO}
+                 style={{ display: "block", maxWidth: "100%", height: "auto",
+                          overflow: "visible" }}
                  role="img"
                  aria-label={`Tendencia por mes en ${moneda}. ` +
                    porTipo.map(t => `${t.rotulo}: ` +
