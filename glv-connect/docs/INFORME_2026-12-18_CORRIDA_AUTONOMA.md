@@ -10,6 +10,103 @@ veinticuatro mensajes de commit tampoco. **Si solo va a leer una sección, lea l
 
 ---
 
+
+---
+
+## 0 · LA TARDE DEL 18 · léase esto primero, lo de abajo es de la mañana
+
+> Este informe se escribió a media mañana y lo de abajo **no incluye nada de la
+> tarde**. Se conserva porque explica el hilo de la corrida; lo que sigue es lo
+> que cambió después, y en un punto **contradice** lo de abajo —está marcado—.
+
+**Hoy van 25 commits y 17 solicitudes de incorporación, todas fusionadas con la
+verificación en verde.** Usted no vio ninguna.
+
+### Lo que ahora se puede hacer y antes no
+
+| | |
+|---|---|
+| **Ver si el negocio sube o baja** | Una tendencia por mes, de lo proformado y lo facturado, **una gráfica por moneda**. Antes el tablero solo decía cuánto hay hoy. |
+| **Llevarse el informe** | Se descarga en PDF, con las cifras, las dos gráficas, la empresa, quién lo generó y cuándo. |
+| **Saber qué costó de verdad una operación** | Un costeo con sus conceptos y su **costo por tonelada puesta**. La etapa COSTOS avanzaba con una casilla marcada. |
+| **Ver el inventario por bodega de un vistazo** | En barras, y **sin barras cuando hay varias monedas** — porque entonces los largos no se pueden comparar. |
+
+### Lo que cerré, y qué significa cada cosa
+
+- **El aislamiento entre empresas quedó cerrado: 85 de 85 tablas con prueba de
+  conducta**, no solo con la detectora que comprueba que la columna exista. Las
+  dos fugas reales de la corrida tenían la columna llena y ninguna lectura la
+  filtraba.
+- **Retirar un tipo de credencial ahora de verdad revoca.** Estaba guardado por
+  permiso y su propio aviso decía «lo saca del menú» — lo sacaba del menú y los
+  veterinarios **seguían firmando con él**.
+- **Dos empresas sacaban el mismo número de comprobante de caja.** Pedir «el
+  recibo RC-2026-000001» devolvía dos documentos de dos empresas.
+- **Los archivos con los que GOS se instala en su servidor están vigilados.** Un
+  defecto ahí no lo ve nadie hasta el día de la instalación, con usted delante.
+- **Los informes ejecutivos: gráficos, tablas y PDF.** Tarea 3 de la cola,
+  cerrada.
+- **El costeo de operación.** Tarea 6, cerrada.
+
+### LA CORRECCIÓN QUE CONTRADICE LO DE ABAJO
+
+**El apartado 5 decía que «dieciséis paneles terminados están escondidos para
+todos» y que era media hora suya destaparlos. Era falso cuando lo escribí.** Yo
+mismo lo había arreglado ciclos antes. Medido: **48 de 48 vistas con panel son
+alcanzables**. La corrección completa está en su sitio, más abajo.
+
+Y la galería de imágenes, que también reporté como pendiente, **ya estaba hecha
+tal como usted la decidió**: solo quien la cargó y el superusuario.
+
+**Van nueve estados míos que resultaron viejos, todos en la misma dirección:**
+yo reportando como pendiente algo ya hecho. Escribo el estado cuando encuentro
+el problema y no vuelvo a tocarlo cuando lo arreglo. Por eso ahora mido antes de
+afirmar, también sobre mi propio trabajo.
+
+### La cola de trabajo, medida entera
+
+Las siete tareas. **Tres cerradas hoy. Una por construir. Y cinco construidas y
+esperando un dato suyo.**
+
+| Tarea | Estado |
+|---|---|
+| 1 · Precisión monetaria | Cerrada |
+| 2 · Columna de empresa | Cerrada · 85 de 85 |
+| 3 · Informes ejecutivos | **Cerrada hoy** |
+| 4 · Mermas | Construida · falta **la tolerancia** (P70) |
+| 5 · Contratos de commodities | **Nada construido.** La única que estaba como la nota decía |
+| 6 · Costeo de desembarque | **Cerrada hoy** |
+| 7 · Animales vivos | Las dos mitades existen y **nada las conecta** · faltan los **umbrales** (P71) |
+| 8 · MENA | Construida · faltan **halal y protocolos** (P67, P68) |
+
+**Ocho remediciones, siete cambiaron lo que había que hacer.** Dos me ahorraron
+reconstruir algo que ya existía; una evitó que le aplicara **tributos
+colombianos a una exportación desde Brasil**, con el número saliendo con toda la
+pinta de estar bien.
+
+### Lo que necesito de usted, por lo que desbloquea
+
+Las cinco preguntas que paran trabajo **ya construido** son de la misma clase:
+**cifras que si me las invento producen un embarque rechazado en el puerto, un
+incumplimiento de contrato o un animal muerto.** Por eso no les pongo un valor
+por omisión.
+
+1. **P70 · La tolerancia de merma a granel.** Cuál es, si cambia por producto o
+   por cliente, si sale de contrato o de norma. *Esta estuvo archivada por
+   error bajo «preguntas ya contestadas» y usted nunca la vio.*
+2. **P67 · Qué certificadora halal acepta cada destino.** Arabia Saudita y
+   Malasia no aceptan las mismas.
+3. **P71 · Los umbrales de a bordo:** densidad por cabeza, agua, alimento, y la
+   mortalidad que obliga a reportar.
+4. **P72 · Las reglas de contrato:** la tolerancia de cantidad, qué pasa al
+   pasarse, si el precio se fija una vez o por embarque.
+5. **P68 · Los protocolos firmados** con cada autoridad.
+
+Y las tres del servidor, que siguen igual: **dominio, respaldo en Cloudflare R2
+y confirmar que seguimos en SQLite.**
+
+---
+
 ## 1 · El hilo que une casi todo
 
 Casi todos estos defectos tienen la misma forma:

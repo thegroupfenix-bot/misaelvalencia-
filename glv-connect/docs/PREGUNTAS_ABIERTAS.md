@@ -7,6 +7,19 @@
 Cuatro cosas, y las cuatro esperan al dueño. Todo lo demás del sistema avanza sin
 ellas.
 
+> **REMEDIDO EL 2026-12-18 CONTRA LA BASE, y las dos que se pueden medir siguen
+> siendo ciertas.** Hoy nueve afirmaciones mías resultaron viejas, así que esta
+> lista también se verifica en vez de repetirse:
+>
+> · **El punto 1 sigue en pie:** `acc_accounts`, `acc_periods` y `acc_vouchers`
+>   están en **cero filas**. El plan contable está vacío y por eso nada puede
+>   asentarse.
+> · **El punto 4 sigue en pie:** 12 usuarios activos, **ninguno** con cargo del
+>   catálogo, y 23 cargos disponibles para asignar.
+>
+> Los puntos 2 y 3 son documentos que tienen que llegar de fuera; no hay nada
+> que medir en la base.
+
 **1 · ¿Quién es su contador y bajo qué marco firma?** Los seis caminos al libro
 contable están construidos y probados y NINGUNO puede asentar una cifra sin esto.
 Es lo que lleva más tiempo parado: más de veinte ciclos. El balance que GOS emita
@@ -1739,36 +1752,61 @@ lo mismo que decidí con la credencial vencida y con el halal, y por el mismo
 motivo — bloquear por una regla que no puedo citar paraliza embarques que hoy
 salen.
 
-## P72 · Contratos de commodities: ¿qué pasa cuando el embarque no cuadra con lo pactado?
+## P72 · Contratos de commodities · **parcialmente contestada**
 
-**Salió de medir la Tarea 5 (GOS-492).** Es la única de las siete que estaba
-como la nota decía: **no hay una sola tabla de contratos**. Lo que hay es una
-tabla de **cotizaciones** —con su precio, su margen y su flujo de aprobación— y
-otra de **documentos** —proforma y factura comercial—. Un contrato no tiene
-dónde vivir.
+> **CONTESTADA EN PARTE, 2026-12-18.** El dueño respondió: *«Vendemos sí por
+> contrato una sola entrega y por varias entregas, así vendemos actualmente
+> pero en la parte legal siempre el abogado deberá revisar el contrato siempre
+> deberá hacerlo, hay detalles que se ajustan no siempre son las mismas
+> condiciones.»*
+>
+> **Lo que eso resolvió, y no hace falta volver a preguntar:**
+>
+> 1. **Se vende de las dos formas.** Una sola entrega es simplemente un
+>    contrato con un embarque; no son dos cosas distintas.
+> 2. **Las condiciones NO son iguales de un contrato a otro.** Eso contesta
+>    sola la pregunta de si la tolerancia de cantidad es un ajuste del sistema:
+>    **no lo es**. Va en cada contrato, la pone quien lo registra y la revisa el
+>    abogado. Un valor global habría sido inventarse una regla que el dueño
+>    acaba de decir que no existe.
+> 3. **El abogado revisa siempre.** Ya está construido (GOS-493): el contrato
+>    nace Pendiente, no se activa sin revisión conforme, y si se le ajusta algo
+>    después de revisado la revisión se vence.
 
-Y lo que un contrato hace, y una cotización no, es **obligar a lo largo de
-varios embarques**. Hoy nadie puede ver **cuánto queda por despachar** de un
-contrato, que es la cifra que decide si hay que salir a comprar.
+**Lo que sigue abierto, y es una sola cosa:**
 
-**La estructura la construyo sin preguntarle:** el contrato con sus términos,
-los embarques que se le imputan, y el saldo. Lo que no invento son estas cuatro,
-porque cada una es plata o es un incumplimiento:
+Cuando un embarque se pasa de la cantidad pactada **más su tolerancia**, ¿el
+sistema **bloquea** el embarque, **avisa** y lo deja pasar, o lo registra y abre
+una novedad con responsable?
 
-- **La tolerancia de cantidad.** En commodities casi siempre se pacta un margen
-  —más o menos 5 %, o 10 %— y quien embarca decide dentro de ese rango.
-  ¿Cuál usan ustedes, y se pacta por contrato o es uno solo?
-- **Qué pasa al pasarse.** ¿El sistema **bloquea** el embarque que excede lo
-  pactado, **avisa**, o lo deja y abre una novedad? No es lo mismo pasarse 2 %
-  que 30 %.
-- **El precio: ¿se fija una vez o por embarque?** Un contrato a precio fijo y
-  uno indexado a un índice publicado se liquidan distinto, y el margen de cada
-  embarque sale de ahí.
-- **Qué cierra un contrato.** ¿Se cierra al completar la cantidad, al vencer el
-  plazo, o a mano? Y si vence con saldo pendiente, ¿eso es un incumplimiento que
-  hay que reportar, o se renegocia?
+No es lo mismo pasarse un 2 % que un 30 %, y no es lo mismo un cliente que lleva
+años que uno nuevo. Mientras no conteste, **se registra y se muestra el saldo
+sin bloquear nada** — igual que con la credencial vencida y el halal, y por el
+mismo motivo: bloquear por una regla que no puedo citar paraliza embarques que
+hoy salen.
 
-Mientras no conteste, lo construyo **registrando y mostrando el saldo, sin
-bloquear nada** — igual que con la credencial vencida, el halal y los umbrales
-de a bordo, y por el mismo motivo: bloquear por una regla que no puedo citar
-paraliza embarques que hoy salen.
+## P73 · ¿Quién revisa legalmente los contratos?
+
+**Salió de construir GOS-493.** Usted pidió que el abogado revise siempre, y ya
+está: un contrato nace Pendiente y no se activa sin revisión conforme.
+
+Lo que falta es **a quién se le da esa facultad**. Hoy la tiene quien esté en
+COMPLIANCE o por encima —dirección, CFO—, que es el respaldo mientras no haya
+permisos configurados.
+
+**Y eso tiene un problema que conviene que vea:** si la dirección y el CFO
+pueden revisar legalmente, entonces **quien cierra el negocio puede autorizarse
+a sí mismo el contrato**, y la separación deja de separar nada.
+
+Lo dejé así porque cerrarlo a solo jurídica, sin que usted lo diga, podría dejar
+contratos trabados si el abogado está de viaje o la cuenta no está creada. Pero
+la decisión es suya:
+
+- **Solo el área jurídica.** Es lo que su frase pide al pie de la letra, y lo
+  que recomiendo. Hace falta asegurarse de que haya siempre alguien con esa
+  facultad.
+- **Jurídica y un suplente nombrado.** Para que un viaje no pare un embarque.
+  Dígame quién.
+- **Como está hoy.** Funciona, y la separación es más débil de lo que su frase
+  pedía.
+

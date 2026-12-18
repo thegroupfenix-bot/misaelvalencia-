@@ -391,3 +391,66 @@ las dos cargas estuvieran bien.
 Eso no la hace inútil —encontró un defecto real— pero sí quiere decir que
 **pasar la detectora no prueba que los fallos se manejen**: basta mencionar
 `.error` en cualquier parte. Vale para encontrar, no para certificar.
+
+---
+
+## 18 · Una puerta lanzada sobre un árbol que sigue cambiando no mide nada
+
+Lancé la corrida de tres zonas con el cambio del servidor hecho y **la pantalla
+todavía sin escribir**. La corrida marcó «la deuda de endpoints sin pantalla
+crece» — con razón, en ese instante. Para cuando leí el resultado, la pantalla
+ya existía y la detectora pasaba.
+
+**El resultado no era falso: era de otro código.** Una puerta de cuarenta
+minutos sobre un árbol que se edita mientras corre mide una mezcla de versiones
+que no existió nunca.
+
+**La regla:** la puerta se lanza cuando el árbol queda quieto. Si hay que seguir
+editando, se detiene y se relanza — cuesta cuarenta minutos y ahorra creer un
+veredicto que no corresponde a nada.
+
+## 19 · El bloqueo que deja el trabajo sin salida
+
+Casi publico una guarda que habría **parado toda la operación**.
+
+El contrato dejó de nacer «Activo» y pasó a nacer «Pendiente», con la activación
+exigiendo revisión legal. Correcto y pedido por el dueño. Pero al ir a hacer la
+pantalla encontré que **ninguna pantalla llamaba a `updateStatus`** — como los
+contratos nacían activos, nunca hizo falta activar uno.
+
+O sea: el cambio del servidor, solo, habría dejado **todos los contratos nuevos
+pendientes para siempre**, sin ninguna forma de activarlos desde la aplicación.
+
+**Antes de poner una guarda, hay que comprobar que existe el camino para
+pasarla.** Un bloqueo sin salida no protege la operación: la detiene. Y se ve
+igual de bien en el código que uno que funciona.
+
+*Señal de que la función que levanta el bloqueo no existe en la pantalla: está
+en la lista de funciones del cliente de API sin llamador.* `updateStatus`
+llevaba meses ahí, y eso ERA el síntoma.
+
+---
+
+## 20 · Casi publico sin prueba la única salida de un bloqueo que yo puse
+
+La pantalla de la revisión legal es **la única forma de activar un contrato**
+desde que el contrato dejó de nacer activo. Si está rota, ningún contrato se
+activa y se para la facturación.
+
+**Iba a mezclarla sin prueba de navegador.** El servidor tenía diez pruebas de
+conducta con los cuatro sabotajes atrapados; la pantalla, ninguna. Y la pantalla
+es lo que convierte el bloqueo en algo que se puede atravesar.
+
+**La regla que faltaba decir:** una pantalla que es la SALIDA de un bloqueo se
+prueba siempre, aunque el servidor esté cubierto. No por simetría con las demás:
+porque el día que falle, lo que se cae no es una gráfica — es la operación.
+
+Y al escribir la prueba apareció, otra vez, **el defecto del punto sobre las
+ramas**: el atributo que la prueba busca estaba solo en la rama normal, no en la
+de carga ni en la de error. La prueba del caso de error fallaba por tiempo
+agotado, no por lo que venía a medir.
+
+**Lo había documentado tres horas antes, con el estado vacío del gráfico de
+bodegas, y lo volví a cometer.** Documentar un error no evita repetirlo; lo que
+lo evita es la prueba que lo atrapa, y por eso la prueba va aunque el servidor
+esté cubierto.
