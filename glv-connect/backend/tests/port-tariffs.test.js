@@ -268,15 +268,53 @@ test("una fecha ausente o inválida no inventa días", () => {
 
 // ─── Prorrateo ───────────────────────────────────────────────────────────────
 
-test("con prorrateo los días se cobran proporcionales", () => {
+// ─── GOS-478 · EL FACTOR, NO SOLO LA DIRECCIÓN ──────────────────────────────
+//
+// Esta prueba decía `assert.ok(prorrat.total < completo.total)`, y eso pasa
+// igual con 9.999 que con 1. O sea que afirmaba el SENTIDO del prorrateo y no
+// su magnitud, que es justo lo único que importa acá: la diferencia entre las
+// dos formas es de hasta DIEZ VECES.
+//
+// Medido sobre el mismo escalón, con quince días libres y períodos de diez:
+//
+//   días   cobrables   completo   prorrateado   factor
+//    16        1         10.000       1.000       0,10   ← diez veces
+//    20        5         10.000       5.000       0,50
+//    25       10         10.000      10.000       1,00   ← convergen
+//
+// El caso de 16 días es el que decide plata de verdad: tocar UN día de un
+// período de diez cuesta el período entero con una forma y una décima con la
+// otra. Una prueba que solo dice «menos» no habría notado un prorrateo de 0,9
+// en vez de 0,1, y ése es un error de nueve veces a favor o en contra del
+// cliente según de qué lado esté la factura.
+//
+// El cálculo está BIEN —lo comprobé antes de tocar nada—. Lo flojo era la
+// prueba.
+test("el prorrateo cobra la fracción exacta del período, no solo «menos»", () => {
   const brackets = [{ sequence: 1, label: "Primera", period_from_day: 16,
                       period_to_day: 25, rate_value: 1, rate_type: "PCT_CIF" }];
-  const completo = pt.settleStorage({ storageDays: 20, freeDays: 15, periodDays: 10,
-    brackets, cifValue: 1000000, prorate: "PERIODO_COMPLETO" });
-  const prorrat = pt.settleStorage({ storageDays: 20, freeDays: 15, periodDays: 10,
-    brackets, cifValue: 1000000, prorate: "PRORRATEADO" });
-  assert.equal(completo.total, 10000);
-  assert.ok(prorrat.total < completo.total);
+  const liquidar = (storageDays, prorate) => pt.settleStorage({
+    storageDays, freeDays: 15, periodDays: 10, brackets,
+    cifValue: 1000000, prorate }).total;
+
+  // Un día cobrable: el período entero contra una décima.
+  assert.equal(liquidar(16, "PERIODO_COMPLETO"), 10000);
+  assert.equal(liquidar(16, "PRORRATEADO"), 1000,
+    "tocar UN día de un período de diez tiene que cobrar una décima, no el " +
+    "período entero: es la diferencia de diez veces que distingue las dos formas");
+
+  // La mitad del período.
+  assert.equal(liquidar(20, "PERIODO_COMPLETO"), 10000);
+  assert.equal(liquidar(20, "PRORRATEADO"), 5000,
+    "cinco días de diez son medio período");
+
+  // Y el período completo: ahí las dos formas tienen que COINCIDIR. Si el
+  // prorrateo siguiera cobrando menos con el período lleno, estaría descontando
+  // algo que nadie pactó.
+  assert.equal(liquidar(25, "PERIODO_COMPLETO"), 10000);
+  assert.equal(liquidar(25, "PRORRATEADO"), 10000,
+    "con el período lleno las dos formas cobran lo mismo: si el prorrateo " +
+    "cobrara menos, estaría descontando algo que nadie pactó");
 });
 
 // ─── Copia de la tarifa ──────────────────────────────────────────────────────
