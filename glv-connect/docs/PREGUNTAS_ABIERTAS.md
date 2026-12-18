@@ -2,6 +2,66 @@
 
 **Actualizado: 2026-12-17, 14:30 UTC**
 
+
+## HOJA DE RESPUESTA · conteste en una línea, en cualquier orden
+
+**Hay 62 preguntas abiertas en total.** Las de esta tabla son las **trece más
+recientes y las que más desbloquean**; la lista completa está más abajo.
+
+> Y conviene que sepa de dónde sale ese 62: el encabezado de la lista decía
+> **49**. Trece llevaban tiempo invisibles para la cuenta —éstas— porque las
+> escribí con un formato que el contador no reconoce. Se destapó al ponerlas en
+> esta tabla. El documento que usted abre para contestar le estaba diciendo que
+> faltaban menos de las que faltan.
+
+No son todas del mismo esfuerzo. **Esta tabla separa las que usted contesta
+ahora mismo de las que necesitan que alguien busque un dato.** Con contestar UNA
+se cierra su módulo; no hay orden obligatorio y no hace falta el paquete
+completo.
+
+Para contestar basta con el número: «P65: sí», «P73: solo jurídica».
+
+### A · Cinco decisiones · una palabra cada una
+
+| | La pregunta, en una línea | Hoy hace | Si no contesta |
+|---|---|---|---|
+| **P65** | ¿Un tipo de credencial recién propuesto ya habilita a firmar, o espera aprobación? | **Habilita** | Sigue habilitando |
+| **P66** | Al retirar un tipo de credencial, ¿su código queda libre para volver a usarse? | **No se libera nunca** | Un nombre usado queda tomado para siempre |
+| **P69** | ¿Las tres empresas se ven los clientes entre sí? | **Sí**, y comparten el expediente de debida diligencia | Sigue compartido *(lo recomiendo así)* |
+| **P72** | Cuando un embarque se pasa de lo pactado, ¿bloquea, avisa, o abre una novedad? | **Avisa** | Sigue avisando |
+| **P73** | ¿Quién revisa legalmente un contrato: solo jurídica, o con un suplente? | **Jurídica y arriba** — incluye dirección y CFO | Quien cierra el negocio puede autorizarse su propio contrato |
+
+### B · Cuatro datos · alguien tiene que buscarlos
+
+| | Qué necesito | Qué desbloquea |
+|---|---|---|
+| **P70** | El **porcentaje** de tolerancia de merma a granel, y si sale de contrato o de norma | El control de mermas, que ya está construido |
+| **P67** | Qué **certificadora halal** acepta cada destino que operan | Cierra MENA |
+| **P68** | Los **protocolos firmados** con cada autoridad sanitaria | Convierte el aviso en certeza |
+| **P71** | Densidad por cabeza, raciones de agua y alimento, y la **mortalidad que obliga a reportar** | El transporte de animales vivos |
+
+### C · Cuatro de organización · media hora suya en el sistema
+
+| | Qué hay que hacer | Hoy pasa |
+|---|---|---|
+| **P63** | Asignarle a cada persona sus módulos | Los 12 usuarios ven todos los módulos, un operario incluido |
+| **P61** | Decir qué clases de soporte existen | El tipo es texto libre |
+| **P62** | Decir cuál de las cuatro tablas es «la operación» | Una ruta se quedó sin pantalla |
+| **P64** | De 94 funciones sin pantalla, cuáles se usan | Las que no, se borran |
+
+### Por qué ninguna tiene un valor por omisión puesto por mí
+
+Las del grupo **B** comparten una propiedad: si me las invento, **el sistema
+entrega un número que parece correcto**. Un contenedor devuelto en el puerto de
+llegada, un contrato incumplido, un animal muerto. Prefiero que el sistema diga
+«no sé» antes que decir un número bonito y falso, y por eso avisa en vez de
+bloquear mientras tanto.
+
+**La única donde el sistema SÍ bloquea** es la revisión legal del contrato,
+porque esa regla usted ya la dio, con énfasis y dos veces.
+
+---
+
 ## LO QUE BLOQUEA MÓDULOS ENTEROS, EN ORDEN
 
 Cuatro cosas, y las cuatro esperan al dueño. Todo lo demás del sistema avanza sin
@@ -56,7 +116,18 @@ historia: muestran qué se preguntó y en qué orden.
 
 ---
 
-## LAS 49 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
+## LAS 62 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
+
+> **CORREGIDO EL 2026-12-18.** Este encabezado decía **49** y hay **62**. No es
+> que aparecieran trece preguntas nuevas: **trece llevaban tiempo invisibles
+> para la cuenta** —P61 a P73— porque las escribí con un formato de encabezado
+> que el contador de la detectora no reconoce. Entre ellas las cuatro que más
+> le vengo insistiendo.
+>
+> Lo descubrió la detectora `la-lista-de-preguntas-no-miente` cuando la hoja de
+> respuesta las puso en una tabla y por fin se contaron. Dicho de otro modo:
+> **el documento que usted abre para contestar le estaba diciendo que faltaban
+> menos de las que faltan.**
 
 **Actualizado: 2026-12-12 (GOS-303).** El dueño pidió la lista numerada de
 corrido para contestar una por una. **Estos números son los que valen**: P1 a
@@ -1512,7 +1583,11 @@ expediente muestre las once de arriba que cuelgan de `operations_spine`.
 
 ---
 
-**P63. ¿Qué módulos le asigna a cada persona? Sin eso, dieciséis pantallas no las alcanza nadie.**
+**P63. ¿Qué módulos le asigna a cada persona?**  
+*(El encabezado decía «sin eso, dieciséis pantallas no las alcanza nadie». **Era falso** y lo
+escribí yo: ya lo había arreglado antes. Medido el 2026-12-18: **48 de 48 vistas son
+alcanzables**. Asignar módulos no DESTAPA pantallas — las OCULTA, que es lo que hace falta:
+hoy sus 12 usuarios ven todos los módulos, un operario incluido.)*
 
 **Lo medido, contra la base:** hay **8 usuarios activos y CERO con algún módulo
 asignado**.
