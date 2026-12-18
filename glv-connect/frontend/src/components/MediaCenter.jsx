@@ -601,9 +601,17 @@ export default function MediaCenter({ user }) {
             </div>
           </div>
           <div style={{ display:"flex", gap:10, alignItems:"center" }}>
+            {/* GOS-497 · El fondo también es un token, no una constante.
+                Acá el TEXTO salía del tema y el FONDO estaba escrito a mano
+                en verde y ámbar claros. Mientras el texto tampoco volteaba,
+                el par se veía bien y lo único raro era un bloque claro
+                flotando en una interfaz oscura. Al darle versión oscura al
+                texto, el par quedó en 1,5:1: ilegible. Era la mitad de un
+                par la que estaba mal desde el principio; arreglar la otra
+                mitad solo lo hizo visible. */}
             {r2Status && (
               <span style={{ fontSize:12, padding:"4px 12px", borderRadius:20,
-                background: r2Status.configured ? "#dcfce7" : "#fef3c7",
+                background: r2Status.configured ? "var(--ok-bg)" : "var(--warn-bg)",
                 color: r2Status.configured ? PALETTE.greenOnTint : PALETTE.yellowOnTint,
                 fontWeight:600 }}>
                 {r2Status.configured
@@ -628,8 +636,17 @@ export default function MediaCenter({ user }) {
             {canEdit && r2Status?.configured && (
               <button onClick={handleReconcile} disabled={reconciling}
                 style={{ padding:"8px 16px", borderRadius:10, cursor: reconciling ? "not-allowed" : "pointer",
-                  fontWeight:700, fontSize:13, border:"1px solid #d97706",
-                  background: reconciling ? "#fef3c7" : "#fffbeb", color:"var(--warn-fg)",
+                  // GOS-497 · El mismo defecto del distintivo de arriba, y
+                  // ninguna prueba lo alcanza: este botón solo se dibuja con
+                  // R2 configurado, y el banco corre sin configurar. O sea
+                  // que no lo encontró una detectora, lo encontró buscar el
+                  // mismo patrón en el archivo donde ya había aparecido uno.
+                  fontWeight:700, fontSize:13, border:"1px solid var(--warn-bd)",
+                  // Mientras sincroniza se tiñe de ámbar; en reposo va sobre
+                  // la superficie normal. Puse las dos ramas iguales en el
+                  // primer intento, lo que habría borrado la única señal de
+                  // que el botón está trabajando.
+                  background: reconciling ? "var(--warn-bg)" : "var(--surface)", color:"var(--warn-fg)",
                   display:"flex", alignItems:"center", gap:6 }}>
                 {reconciling ? "⏳ Sincronizando..." : "🔄 Sincronizar R2"}
               </button>

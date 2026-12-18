@@ -32,10 +32,41 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const DIST = process.env.DIST;
+// GOS-497 · ESTA PRUEBA SE CONSIGUE SU PROPIO `dist`.
+//
+// La primera versión exigía DIST por variable de entorno y se puso roja en
+// la puerta: la puerta corre las pruebas SIN navegador en una etapa que no
+// define DIST, y esta no lleva «browser» en el nombre porque no abre
+// ninguno. Defecto de la prueba, no del código.
+//
+// Lo que NO hice: ponerle un `skip` cuando falta DIST. Eso la habría
+// dejado verde sin medir nada, que es el modo de falla que este
+// repositorio lleva veinticuatro lecciones documentando. Si no hay dist,
+// lo compila: tarda unos segundos y mide de verdad.
+function distDisponible() {
+  if (process.env.DIST && existsSync(join(process.env.DIST, "index.html"))) {
+    return process.env.DIST;
+  }
+  const destino = join(tmpdir(), "glv-dist-sin-internet");
+  const r = spawnSync("npx", ["vite", "build", "--outDir", destino, "--emptyOutDir"], {
+    cwd: "glv-connect/frontend",
+    env: { ...process.env, VITE_API_URL: "" },
+    encoding: "utf8",
+  });
+  assert.equal(
+    r.status,
+    0,
+    "no pude compilar el frontend para medirlo:\n" + (r.stderr || r.stdout || "").slice(-800),
+  );
+  return destino;
+}
+
+const DIST = distDisponible();
 
 function archivos(dir, acc = []) {
   for (const n of readdirSync(dir)) {
@@ -56,8 +87,6 @@ const CARGAS = [
 ];
 
 test("el dist no pide nada a internet para verse completo", () => {
-  assert.ok(DIST, "Hace falta DIST=<carpeta compilada>");
-
   const culpables = [];
   for (const f of archivos(DIST)) {
     if (!/\.(html|css|js|mjs)$/.test(f)) continue;
@@ -111,7 +140,6 @@ test("la detectora sí reconoce un CDN cuando existe", () => {
 // import de main.jsx, la prueba de arriba sigue verde —no hay CDN— y la
 // aplicación queda sin un solo icono. Verde por ausencia de todo.
 test("la fuente de iconos y la tipografía viajan dentro del dist", () => {
-  assert.ok(DIST, "Hace falta DIST=<carpeta compilada>");
   const nombres = archivos(DIST).map((f) => f.slice(DIST.length + 1));
 
   assert.ok(
