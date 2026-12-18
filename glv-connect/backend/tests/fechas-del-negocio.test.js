@@ -142,7 +142,25 @@ test("ningún servicio calcula un DÍA del negocio con el reloj del proceso", ()
   // Lo que se busca es el DÍA —`slice(0, 10)`— sacado del reloj del proceso.
   // No se busca `new Date()` a secas: comparar dos instantes con él es
   // correcto, y marcarlo haría que el detector acuse a lo que funciona.
-  const re = /new Date\(\)\.toISOString\(\)\.slice\(0,\s*10\)/g;
+  // ─── GOS-472 · DOS FORMAS, NO UNA ──────────────────────────────────────
+  //
+  // Este barrido buscaba solo `new Date().toISOString()` —con paréntesis
+  // VACÍOS— y por eso dejó pasar el defecto que encontró GOS-472:
+  //
+  //     new Date(Date.now() + dias * 86400000).toISOString().slice(0, 10)
+  //
+  // en `routes/commercial.js`, calculando hasta cuándo queda fijado el precio
+  // de una cotización. Misma falta, otra escritura: entre las 19:00 y la
+  // medianoche de Bogotá una cotización a 30 días vencía a 31, o sea un día más
+  // de precio fijado que nadie aprobó.
+  //
+  // Un barrido que busca UNA escritura de un defecto que tiene DOS da verde
+  // sobre el defecto. Ahora busca las dos, y la segunda nace en VERDE: medido,
+  // no quedaba ningún otro sitio en servicios, rutas ni utilidades.
+  const FORMAS = [
+    /new Date\(\)\.toISOString\(\)\.slice\(0,\s*10\)/g,
+    /new Date\(\s*Date\.now\(\)[^)]*\)\.toISOString\(\)\.slice\(0,\s*10\)/g,
+  ];
 
   const EXENTOS = {
     // Ninguno hoy. La lista existe para que el día que haga falta uno, el
@@ -161,9 +179,11 @@ test("ningún servicio calcula un DÍA del negocio con el reloj del proceso", ()
       // revés, y ahí me costó tres intentos.
       const codigo = texto.replace(/\/\*[\s\S]*?\*\//g, " ")
                           .replace(/(^|[^:])\/\/[^\n]*/g, "$1");
-      for (const _ of codigo.matchAll(re)) {
-        const clave = `${dir}/${f}`;
-        if (!(clave in EXENTOS)) hallados.push(clave);
+      for (const re of FORMAS) {
+        for (const _ of codigo.matchAll(re)) {
+          const clave = `${dir}/${f}`;
+          if (!(clave in EXENTOS)) hallados.push(clave);
+        }
       }
     }
   }

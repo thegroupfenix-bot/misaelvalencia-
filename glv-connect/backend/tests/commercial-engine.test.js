@@ -13,6 +13,7 @@ process.env.NODE_ENV  = "test";
 
 const app = require("../server");
 const db  = require("../db/database");
+const fecha = require("../utils/fechaLocal");
 
 // ── helpers ────────────────────────────────────────────────────────────────────
 function loginAs(username, password = "Admin1234!") {
@@ -646,7 +647,12 @@ describe("Suite 12 — SCO/FCO/SPA linked to approved quote without duplicating 
   let linkQuoteId, scoDocId, fcoDocId;
 
   before(async () => {
-    const today = new Date().toISOString().slice(0, 10);
+    // GOS-472 · La fecha del negocio sale de `fechaLocal`, no del reloj de UTC.
+    // Acá se siembra directo en la base, así que hoy no rompe nada; va igual
+    // porque sembrar un día del negocio con UTC es cómo nace el defecto que
+    // `fechas-del-negocio` vigila, y porque la siguiente prueba que copie este
+    // bloque sí puede mandarlo por una ruta que lo valide.
+    const today = fecha.hoy();
     scoDocId = `SCO-TEST-LINK-${Date.now()}`;
     fcoDocId = `FCO-TEST-LINK-${Date.now()}`;
 
