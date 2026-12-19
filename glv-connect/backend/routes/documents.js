@@ -10,6 +10,7 @@ const pii = require("../utils/piiCrypto");
 const { genId } = require("../utils/docId");
 const spaLegal = require("../services/spaLegal");
 const spaEntregas = require("../services/spaEntregas");
+const spaExcesos = require("../services/spaExcesos");
 const tenant = require("../services/tenantScope");
 
 const router = express.Router();
@@ -781,6 +782,52 @@ router.post("/:id/entregas", requirePermOrLevel("spa", "CREAR", 40), guard((req,
   bitacora(req, r.aviso ? "CONTRATO_ENTREGA_CON_AVISO" : "CONTRATO_ENTREGA",
     "spa_entregas", r.entrega_id,
     { document_id: req.params.id, cantidad: b.cantidad, aviso: r.aviso || null });
+  return res.json(r);
+}));
+
+// ─── GOS-505b · LAS NOVEDADES POR EXCESO, Y CÓMO SE HABILITAN ──────────────
+//
+//   «Avisa, genera la novedad y bloquea hasta habilitación del funcionario
+//    que agregue y tenga esa facultad.»  (P72)
+//
+// Sin estas dos rutas el bloqueo no tiene salida, y un bloqueo sin salida es
+// peor que no bloquear: detiene la operación y no da forma de seguir. Es el
+// mismo defecto que una detectora de este repositorio ya me señaló hoy con
+// otras rutas, en sentido contrario.
+//
+// VER las novedades pide lo mismo que ver el contrato. RESOLVERLAS no pide un
+// permiso más alto acá, y es deliberado: quien decide no es el permiso del
+// módulo sino la FACULTAD concedida, y eso lo comprueba el servicio. Poner
+// además un nivel mínimo acá daría dos puertas para la misma decisión, y la
+// que primero se desactualiza es la que sobra.
+router.get("/:id/excesos", guard((req, res) => {
+  const a = tenant.scope(req.user);
+  if (!a.ok) return res.status(403).json({ ok: false, error: a.error, detail: a.detail });
+  const lista = spaExcesos.listar(req.params.id,
+    { ok: true, orgId: a.organizationId, cruza: a.crossOrg ? 1 : 0 });
+  return res.json({ ok: true, excesos: lista });
+}));
+
+router.post("/excesos/:novedadId/resolver", guard((req, res) => {
+  const a = tenant.scope(req.user);
+  if (!a.ok) return res.status(403).json({ ok: false, error: a.error, detail: a.detail });
+  const b = req.body || {};
+  const r = spaExcesos.resolver({
+    novedadId: req.params.novedadId,
+    decision: String(b.decision || "").toUpperCase(),
+    motivo: b.motivo,
+    user: req.user,
+    alcance: { ok: true, orgId: a.organizationId, cruza: a.crossOrg ? 1 : 0 },
+  });
+  if (!r.ok) {
+    const codigo = r.error === "NOVEDAD_NO_ENCONTRADA" ? 404
+                 : r.error === "SIN_FACULTAD_PARA_HABILITAR" ? 403 : 400;
+    return res.status(codigo).json(r);
+  }
+  // QUEDA EN LA BITÁCORA, no solo en la tabla. Habilitar un exceso es la
+  // clase de decisión que alguien va a querer reconstruir dentro de un año.
+  bitacora(req, `CONTRATO_EXCESO_${r.estado}`, "spa_excesos", r.novedad_id,
+    { facultad: r.facultad, motivo: b.motivo });
   return res.json(r);
 }));
 

@@ -33,8 +33,11 @@ const ent = require("../services/spaEntregas");
 const exc = require("../services/spaExcesos");
 const authority = require("../services/authority");
 
-let srv;
-before(async () => { const s = await H.start(H.makeApp()); srv = s.server; });
+let srv, call;
+before(async () => {
+  const s = await H.start(H.makeApp());
+  srv = s.server; call = H.client(s.base);
+});
 after(() => srv.close());
 
 const ADMIN = H.seed("exc_admin", "SUPER_ADMIN");
@@ -233,6 +236,59 @@ test("la tolerancia es CERO mientras no llegue la de la norma", () => {
   assert.equal(r.ok, false, "medio punto de más también bloquea hoy");
   assert.match(r.detail, /tolerancia está en cero/i,
     "y la respuesta tiene que DECIR que la tolerancia está sin cargar");
+});
+
+
+// ─── 5 · EL CICLO COMPLETO POR HTTP, QUE ES COMO SE VA A USAR ──────────────
+
+test("por HTTP: se bloquea, se habilita y entonces entra", async () => {
+  const id = contrato({ cabezas: 1000 });
+  const A = { token: ADMIN.token };
+
+  // 1 · El intento se bloquea y devuelve 400 con la novedad.
+  const primera = await call("POST", `/documents/${id}/entregas`,
+    { ...A, body: { cantidad: 1200, nota: "Sobrepeso de origen" } });
+  assert.equal(primera.status, 400, JSON.stringify(primera.body).slice(0, 250));
+  assert.equal(primera.body.error, "EXCESO_SIN_HABILITAR");
+
+  // 2 · La novedad se puede VER. Sin esto, quien tiene que habilitar no sabe
+  //     qué hay pendiente ni por qué: el bloqueo sería invisible.
+  const vistas = await call("GET", `/documents/${id}/excesos`, A);
+  assert.equal(vistas.status, 200);
+  assert.equal(vistas.body.excesos.length, 1);
+  const nov = vistas.body.excesos[0];
+  assert.equal(nov.estado, "PENDIENTE");
+  assert.match(nov.informe, /Sobrepeso/);
+
+  // 3 · Sin facultad, 403 aunque sea superusuario.
+  const sinFacultad = await call("POST", `/documents/excesos/${nov.id}/resolver`,
+    { ...A, body: { decision: "HABILITADA", motivo: "Lo autorizo sin facultad" } });
+  assert.equal(sinFacultad.status, 403);
+  assert.equal(sinFacultad.body.error, "SIN_FACULTAD_PARA_HABILITAR");
+
+  // 4 · Con facultad, se habilita.
+  const jefe = H.seed("exc_http_jefe", "LOGISTICS");
+  conFacultad(jefe, "JEFE_AREA");
+  const hab = await call("POST", `/documents/excesos/${nov.id}/resolver`,
+    { token: jefe.token,
+      body: { decision: "HABILITADA",
+              motivo: "El buque ya zarpó con 1.200 y el cliente lo acepta" } });
+  assert.equal(hab.status, 200, JSON.stringify(hab.body).slice(0, 250));
+  assert.equal(hab.body.facultad, "JEFE_AREA");
+
+  // 5 · Y ahora sí entra.
+  const segunda = await call("POST", `/documents/${id}/entregas`,
+    { ...A, body: { cantidad: 1200 } });
+  assert.equal(segunda.status, 200, JSON.stringify(segunda.body).slice(0, 250));
+  assert.equal(segunda.body.habilitacion_usada, nov.id);
+
+  // 6 · Y la habilitación quedó gastada: el siguiente exceso vuelve a
+  //     bloquear. Sin esta comprobación, una habilitación reutilizable
+  //     pasaría por buena y sería una puerta abierta, no una excepción.
+  const tercera = await call("POST", `/documents/${id}/entregas`,
+    { ...A, body: { cantidad: 100 } });
+  assert.equal(tercera.status, 400);
+  assert.equal(tercera.body.error, "EXCESO_SIN_HABILITAR");
 });
 
 });
