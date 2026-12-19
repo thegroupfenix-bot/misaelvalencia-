@@ -231,6 +231,51 @@ test("una carga a granel se compara por peso, y sí tiene tolerancia", async () 
     "sin porcentaje de merma configurado no hay tolerancia que aplicar");
 });
 
+// ─── GOS-507b · LA TOLERANCIA SEGÚN EL LUGAR ───────────────────────────────
+//
+// La prueba de arriba decía «sin porcentaje configurado no hay tolerancia», y
+// su comentario explicaba el motivo: el sistema no tenía de dónde deducirlo.
+// Dejó de ser cierto cuando el dueño contestó la P70 con el marco legal.
+//
+// Sigue pasando igual, y eso es correcto: TRANSPORTE es trayecto terrestre, y
+// ahí la ley NO fija número --el Código de Comercio habla de merma natural sin
+// cifra-- así que no hay nada que aplicar. Lo que cambió es que ahora el
+// sistema SABE por qué no aplica, en vez de no tener de dónde sacarlo.
+//
+// Lo que sigue prueba la otra mitad, y sin ella el cambio estaría verde por
+// ausencia: que un recibo EN PUERTO sí reciba el 5 % de la DIAN.
+test("un recibo en PUERTO sí trae la tolerancia de la DIAN", async () => {
+  const d = despachoGranel({ kg: 30000 });
+  const r = await call("POST", "/receptions", PATIO, {
+    dispatch_id: d, place: "PUERTO", received_kg: 29850,
+    receiver_name: "Jairo Peña", receiver_document: "80123456" });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+
+  const n = db.prepare("SELECT * FROM ct_delivery_issues WHERE id = ?")
+    .get(r.body.issue_id);
+
+  // 5 % de 30.000 kg son 1.500. La diferencia de 150 kg cabe de sobra.
+  assert.equal(n.tolerance_kg, 1500,
+    "descargue de buque: el Decreto 1165 de 2019 admite hasta el 5 %");
+  assert.equal(n.quantity_kg, 150);
+});
+
+test("y el MISMO despacho en TRANSPORTE no la trae: son normas distintas", async () => {
+  // El contrapeso, y es el defecto que una prueba me atrapó: la primera
+  // versión aplicaba el 5 % de PUERTO a toda recepción. En 30.000 kg eso
+  // habría dejado pasar 1.500 kg como «dentro de tolerancia» cuando en tierra
+  // se pacta entre 0,2 % y 0,5 %: hasta 1.350 kg de pérdida aceptada en
+  // silencio por mirar la norma equivocada.
+  const d = despachoGranel({ kg: 30000 });
+  const r = await call("POST", "/receptions", PATIO, {
+    dispatch_id: d, place: "TRANSPORTE", received_kg: 29850,
+    receiver_name: "Jairo Peña", receiver_document: "80123456" });
+  const n = db.prepare("SELECT * FROM ct_delivery_issues WHERE id = ?")
+    .get(r.body.issue_id);
+  assert.equal(n.tolerance_kg, null,
+    "trayecto terrestre: la ley no fija número, así que no se compara nada");
+});
+
 test("una carga a granel sin peso se rechaza", async () => {
   const d = despachoGranel({ kg: 30000 });
   const r = await call("POST", "/receptions", PATIO, {

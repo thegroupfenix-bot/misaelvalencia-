@@ -228,7 +228,8 @@ function registrar(datos, user) {
       // Solo aplica a la carga a granel: una carga contada no tiene tolerancia
       // —680 sacos despachados son 680 entregados—, y el evaluador ya lo sabe.
       //
-      // GOS-507 · YA NO HAY QUE TECLEARLA: el sistema la sabe.
+      // GOS-507 · YA NO HAY QUE TECLEARLA: el sistema la sabe. Y la sabe
+      // SEGÚN EL LUGAR, que es lo que fallaba en la primera versión.
       //
       // El comentario anterior decía «el sistema no tiene de dónde deducirlo»,
       // y era cierto hasta que el dueño contestó la P70 con el marco legal.
@@ -242,7 +243,13 @@ function registrar(datos, user) {
       // Si la etapa no tiene porcentaje --el trayecto terrestre y el
       // ensacado-- se sigue sin comparar, y se sigue sin avisar: un aviso que
       // sale en cada acta de granel se aprende a ignorar.
-      tolerance_pct: b.tolerance_pct ?? toleranciaMerma.pctDe("PUERTO_ADUANA") ?? undefined,
+      // LA ETAPA SALE DEL LUGAR DE RECIBO. Mi primera versión ponía la de
+      // PUERTO para todo, y una prueba lo atrapó: un recibo en TRANSPORTE
+      // habría usado el 5 % de la DIAN en vez de lo pactado en tierra, y en
+      // 30.000 kg eso son 1.350 kg de pérdida aceptada en silencio por
+      // mirar la norma equivocada.
+      tolerance_pct: b.tolerance_pct
+        ?? toleranciaMerma.pctDeLugar(lugar.value) ?? undefined,
       evidence: `Acta ${code}. Despachado: ` +
         `${contada ? `${d.planned_units} ${d.cargo_unit_name || "unidades"}`
                    : `${d.planned_kg} kg`}. Recibido: ` +

@@ -17,6 +17,38 @@ const db = require("../db/database");
 
 const ETAPAS = ["PUERTO_ADUANA", "TERRESTRE", "ENSACADO"];
 
+// ─── GOS-507b · QUÉ ETAPA LE CORRESPONDE A CADA LUGAR DE RECIBO ────────────
+//
+// Esto lo encontró una prueba, y era un defecto caro. La primera versión
+// aplicaba la tolerancia de PUERTO --el 5 % de la DIAN-- a TODA recepción,
+// incluidas las de camión. En un despacho de 30.000 kg eso habría dejado
+// pasar 1.500 kg como «dentro de tolerancia» cuando en tierra lo que se
+// pacta es entre 0,2 % y 0,5 %: hasta 1.350 kg de pérdida aceptada en
+// silencio por mirar la norma equivocada.
+//
+// La correspondencia es factual, no comercial: PUERTO es descargue de buque
+// y por tanto control aduanero; los otros tres son llegada por carretera y
+// por tanto transporte terrestre. Si algún lugar debiera ir a otra norma, se
+// cambia acá y en un solo sitio.
+const ETAPA_POR_LUGAR = {
+  PUERTO: "PUERTO_ADUANA",
+  TRANSPORTE: "TERRESTRE",
+  BODEGA_CLIENTE: "TERRESTRE",
+  BODEGA_PROPIA: "TERRESTRE",
+};
+
+function etapaDeLugar(lugar) {
+  return ETAPA_POR_LUGAR[String(lugar || "").toUpperCase()] || null;
+}
+
+// El porcentaje que le toca a un lugar de recibo, o nulo. Nulo cuando el
+// lugar no se reconoce y cuando su etapa no tiene porcentaje cargado: en los
+// dos casos lo correcto es no comparar, no comparar contra algo inventado.
+function pctDeLugar(lugar) {
+  const e = etapaDeLugar(lugar);
+  return e ? pctDe(e) : null;
+}
+
 function de(etapa) {
   const e = String(etapa || "").toUpperCase();
   if (!ETAPAS.includes(e)) {
@@ -71,4 +103,5 @@ function todas() {
   return ETAPAS.map((e) => de(e));
 }
 
-module.exports = { de, pctDe, todas, ETAPAS };
+module.exports = { de, pctDe, todas, ETAPAS,
+                   etapaDeLugar, pctDeLugar, ETAPA_POR_LUGAR };
