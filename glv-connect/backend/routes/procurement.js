@@ -8,6 +8,7 @@ const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 const tenant = require("../services/tenantScope");
 const M = require("../services/money");
+const importCosting = require("../services/importCosting");
 const { cifrasDelCuerpo, topeLimite } = require("./_helpers");
 
 // GOS-65 · POR QUÉ NO SE REDONDEA POR LÍNEA
@@ -1360,6 +1361,31 @@ router.get("/events/:type/:id", verEventos, (req, res) => {
       LEFT JOIN users u ON u.id = e.actor_id
      WHERE e.entity_type = ? AND e.entity_id = ?
      ORDER BY e.created_at DESC`).all(req.params.type, String(req.params.id)));
+});
+
+// ─── GOS-503 · EL COSTEO DE NACIONALIZACIÓN DE UNA ORDEN ────────────────────
+//
+// Dos rutas y ninguna lógica: el cálculo vive en el servicio, que a su vez
+// reutiliza el motor aduanero de `agribusiness`. Una tercera copia de la
+// fórmula en la capa de rutas es como se separan las tres.
+//
+// Leer el costeo pide VER compras; escribirlo pide EDITAR. No va bajo
+// APROBAR: cargar el flete y el arancel es trabajo de quien arma la
+// importación, no una autorización.
+router.get("/orders/:id(\\d+)/costeo", verCompra, (req, res) => {
+  const r = importCosting.leer(req.params.id, req.user);
+  if (!r.ok) return res.status(r.error === "ORDEN_NO_ENCONTRADA" ? 404 : 403).json(r);
+  res.json(r);
+});
+
+router.put("/orders/:id(\\d+)/costeo", editarCompra, (req, res) => {
+  const r = importCosting.guardar(req.params.id, req.body || {}, req.user);
+  if (!r.ok) {
+    const estado = r.error === "ORDEN_NO_ENCONTRADA" ? 404
+                 : r.error === "USUARIO_SIN_ALCANCE" ? 403 : 400;
+    return res.status(estado).json(r);
+  }
+  res.json(r);
 });
 
 module.exports=router;
