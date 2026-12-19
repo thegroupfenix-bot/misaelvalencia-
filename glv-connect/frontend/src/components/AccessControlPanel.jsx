@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import AreasYSusModulos from "./AreasYSusModulos.jsx";
 // GOS-60 · Las empresas del grupo por fin se pueden crear desde la aplicación.
 import { EmpresasDelGrupo } from "./EmpresasDelGrupo.jsx";
 import { AsignacionDeCargos } from "./AsignacionDeCargos.jsx";
@@ -141,6 +142,10 @@ export function AccessControlPanel({ user, showNotif }) {
           // GOS-227 · P4 · El dueño contestó que hay que asignar a cada persona
           // su cargo del catálogo. Sin eso, el costo de personal sale en cero
           // porque se calcula POR CARGO.
+          // GOS-504 · P63 · «Cada área solo ve lo que se le asigna y
+          // corresponde a su área.» Las rutas sin esta pestaña serían una
+          // función que nadie puede ejecutar.
+          ["areas", "Qué ve cada área"],
           ["asignacion", "Asignar cargos"],
           // GOS-471 · La auditoría que el sistema grababa y nadie podía leer.
           // Las dos rutas existían desde GOS-51 y ninguna pantalla las llamaba.
@@ -159,6 +164,7 @@ export function AccessControlPanel({ user, showNotif }) {
       {tab === "empresas" && <EmpresasDelGrupo />}
 
       {/* ── Asignar cargos ─────────────────────────────────────────────────── */}
+      {tab === "areas" && <AreasYSusModulos user={user} showNotif={showNotif} />}
       {tab === "asignacion" && <AsignacionDeCargos showNotif={showNotif} />}
 
       {/* ── Auditoría de accesos ───────────────────────────────────────────── */}

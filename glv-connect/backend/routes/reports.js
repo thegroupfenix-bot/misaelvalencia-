@@ -104,12 +104,30 @@ router.get("/executive",verEjec,(req,res)=>{
   // hacer con eso —convertir a una moneda de presentacion con que TRM, o
   // mostrar el valor separado por moneda— es decision del propietario, y esta
   // como pregunta en docs/COLA_DE_TRABAJO.md.
+  // GOS-502 · AHORA LA MONEDA SE LEE DEL PROPIO MOVIMIENTO.
+  //
+  // El comentario de arriba decia que `inventory_movements` NO guarda moneda.
+  // Era cierto cuando se escribio y dejo de serlo: la columna existe, los dos
+  // escritores de ajuste siempre la llenaron, y desde GOS-502 la recepcion
+  // tambien --tomandola de la orden, que es quien la conoce--.
+  //
+  // El JOIN de antes solo veia lo que entro por recepcion. Un ajuste manual,
+  // un traslado o una salida aportaban su costo a un total cuya moneda se
+  // habia deducido de OTROS movimientos, asi que el aviso de monedas
+  // mezcladas podia callarse justo cuando habia mezcla.
+  //
+  // Se conserva el camino viejo como respaldo, y no por prudencia vaga: los
+  // movimientos escritos ANTES de este cambio tienen la columna en nulo, y
+  // sin el respaldo su moneda se perderia y el aviso diria que no hay mezcla
+  // donde la hay. El respaldo se puede quitar el dia que no quede ninguno.
   const fmc = filtro(req, "m");
-  const monedasInventario = db.prepare(`SELECT DISTINCT o.currency AS c
+  const monedasInventario = db.prepare(`SELECT DISTINCT
+      COALESCE(m.currency, o.currency) AS c
     FROM inventory_movements m
-    JOIN goods_receipts g ON g.id = m.reference_id AND m.reference_type = 'goods_receipt'
-    JOIN purchase_orders o ON o.id = g.purchase_order_id
-    WHERE o.currency IS NOT NULL AND ${fmc.sql}`).all(...fmc.params).map(r => r.c);
+    LEFT JOIN goods_receipts g ON g.id = m.reference_id AND m.reference_type = 'goods_receipt'
+    LEFT JOIN purchase_orders o ON o.id = g.purchase_order_id
+    WHERE COALESCE(m.currency, o.currency) IS NOT NULL AND ${fmc.sql}`)
+    .all(...fmc.params).map(r => r.c);
   const monedaInventario = monedasInventario.length === 1
     ? monedasInventario[0] : M.DEFAULT_CURRENCY;
   // El signo por tipo de movimiento, en un solo lugar: estaba escrito dos

@@ -8,6 +8,7 @@ const { requireLevel, ROLE_LEVEL } = require("../middleware/rbac");
 const { requirePermOrLevel } = require("../services/permissionAccess");
 const tenant = require("../services/tenantScope");
 const M = require("../services/money");
+const importCosting = require("../services/importCosting");
 const { cifrasDelCuerpo, topeLimite } = require("./_helpers");
 
 // GOS-65 · POR QUÉ NO SE REDONDEA POR LÍNEA
@@ -567,8 +568,32 @@ router.post("/orders/:id/receipts", editarInv, (req, res) => {
     const receiveLine = db.prepare("UPDATE purchase_order_items SET received_quantity=received_quantity+? WHERE id=?");
     const findLot = db.prepare("SELECT id FROM inventory_lots WHERE item_id=? AND lot_code=?");
     const createLot = db.prepare("INSERT INTO inventory_lots (item_id,lot_code,supplier_name,expiry_date,operation_id) VALUES (?,?,?,?,?)");
-    const movement = db.prepare(`INSERT INTO inventory_movements (item_id,lot_id,warehouse_id,movement_type,quantity,unit_cost,operation_id,reference_type,reference_id,notes,created_by,organization_id)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`);
+    // ─── GOS-502 · EL COSTO RECIBIDO VIAJA CON SU MONEDA ────────────────────
+    //
+    // Hasta acá la recepción guardaba `unit_cost` SIN moneda, siendo el único
+    // de los tres escritores de movimientos que no la ponía --los dos de
+    // ajuste sí, tomándola de la bodega-- y siendo además el único que la
+    // CONOCE con certeza: viene de la orden de compra.
+    //
+    // `inventory_movements.currency` existe desde hace tiempo, admite nulo, y
+    // esta ruta nunca la llenaba. Una columna que se guarda y no decide nada
+    // es el mismo patrón de las fugas entre empresas y del `unidad` del saldo
+    // de contratos: está ahí, parece que cubre el riesgo, y no cubre nada.
+    //
+    // Hoy el informe ejecutivo recupera la moneda volviendo a la orden por un
+    // JOIN. Funciona para lo que entró por recepción y NO para lo demás, así
+    // que un ajuste manual aporta su costo a un total cuya moneda se dedujo
+    // de otros movimientos. Con la moneda escrita en el movimiento, el dato
+    // es cierto por sí mismo y no por su vecindario.
+    //
+    // LO QUE ESTO NO HACE, Y ES A PROPÓSITO: no convierte. Si la orden está en
+    // dólares y la bodega declara pesos, el movimiento queda en dólares y
+    // dice que está en dólares. Convertir exige una TRM --cuál y de qué
+    // fecha-- y eso es la P40, que el dueño no ha contestado. Inventarme una
+    // tasa sería poner un número que parece correcto, que es justo lo que no
+    // se hace acá.
+    const movement = db.prepare(`INSERT INTO inventory_movements (item_id,lot_id,warehouse_id,movement_type,quantity,unit_cost,currency,operation_id,reference_type,reference_id,notes,created_by,organization_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`);
     for (const line of items) {
       const source = orderLine.get(line.purchase_order_item_id, order.id);
       const qty = line._num.quantity;
@@ -592,7 +617,7 @@ router.post("/orders/:id/receipts", editarInv, (req, res) => {
         const existing = findLot.get(source.item_id, line.lot_code);
         lotId = existing?.id || createLot.run(source.item_id, line.lot_code, order.supplier_name, line.expiry_date || null, order.operation_id).lastInsertRowid;
       }
-      if (source.item_id) movement.run(source.item_id, lotId, warehouse_id, "receipt", qty, source.unit_cost, order.operation_id, "goods_receipt", result.lastInsertRowid, notes, req.user.id, empresa);
+      if (source.item_id) movement.run(source.item_id, lotId, warehouse_id, "receipt", qty, source.unit_cost, order.currency ?? null, order.operation_id, "goods_receipt", result.lastInsertRowid, notes, req.user.id, empresa);
     }
     // ALCANCE COMPROBADO ARRIBA: cuelga de `order.id`, y la orden se trajo
     // acotada y comprobada contra la empresa de la bodega (el 409 de
@@ -1336,6 +1361,31 @@ router.get("/events/:type/:id", verEventos, (req, res) => {
       LEFT JOIN users u ON u.id = e.actor_id
      WHERE e.entity_type = ? AND e.entity_id = ?
      ORDER BY e.created_at DESC`).all(req.params.type, String(req.params.id)));
+});
+
+// ─── GOS-503 · EL COSTEO DE NACIONALIZACIÓN DE UNA ORDEN ────────────────────
+//
+// Dos rutas y ninguna lógica: el cálculo vive en el servicio, que a su vez
+// reutiliza el motor aduanero de `agribusiness`. Una tercera copia de la
+// fórmula en la capa de rutas es como se separan las tres.
+//
+// Leer el costeo pide VER compras; escribirlo pide EDITAR. No va bajo
+// APROBAR: cargar el flete y el arancel es trabajo de quien arma la
+// importación, no una autorización.
+router.get("/orders/:id(\\d+)/costeo", verCompra, (req, res) => {
+  const r = importCosting.leer(req.params.id, req.user);
+  if (!r.ok) return res.status(r.error === "ORDEN_NO_ENCONTRADA" ? 404 : 403).json(r);
+  res.json(r);
+});
+
+router.put("/orders/:id(\\d+)/costeo", editarCompra, (req, res) => {
+  const r = importCosting.guardar(req.params.id, req.body || {}, req.user);
+  if (!r.ok) {
+    const estado = r.error === "ORDEN_NO_ENCONTRADA" ? 404
+                 : r.error === "USUARIO_SIN_ALCANCE" ? 403 : 400;
+    return res.status(estado).json(r);
+  }
+  res.json(r);
 });
 
 module.exports=router;
