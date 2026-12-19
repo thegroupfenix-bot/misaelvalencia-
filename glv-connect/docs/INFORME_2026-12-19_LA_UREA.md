@@ -60,6 +60,20 @@ alguien pregunte de dónde sale ese 5 %, la respuesta está en la pantalla.
 Y donde no hay cifra, **lo dice** en vez de inventar una. Un 0,35 % por estar
 en medio del rango se vería igual de correcto que uno pactado.
 
+### Exigir la evidencia que permite invocar el 5 %
+
+El sistema aplicaba la tolerancia de aduana **sin capturar nada de lo que la
+norma exige para poder usarla**. Un acta podía decir «dentro de tolerancia»
+sin que existiera la certificación: la cifra se ve bien y no protege de nada.
+
+Ahora el acta de puerto registra **con qué se pesó** —báscula portuaria
+autorizada o inspección de calados, los dos que nombra el Decreto 1165— y la
+**justificación técnica** de la merma. Si falta, el acta sale igual
+—bloquearla es decisión suya— pero **lo advierte diciendo qué se arriesga**.
+
+Los campos aparecen **solo en puerto**. En una bodega serían dos casillas que
+nadie llena, y eso enseña a saltarse el formulario entero.
+
 ### Que cada área vea lo suyo
 
 Las nueve áreas tienen sus módulos asignados por especialidad, con una regla
