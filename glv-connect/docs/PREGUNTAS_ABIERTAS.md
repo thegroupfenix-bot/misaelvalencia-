@@ -5,7 +5,7 @@
 
 ## HOJA DE RESPUESTA · conteste en una línea, en cualquier orden
 
-**Hay 69 preguntas abiertas en total.** Las de esta tabla son las **trece más
+**Hay 67 preguntas abiertas en total.** Las de esta tabla son las **trece más
 recientes y las que más desbloquean**; la lista completa está más abajo.
 
 > Y conviene que sepa de dónde sale ese 68: el encabezado de la lista decía
@@ -31,14 +31,14 @@ Para contestar basta con el número: «P65: sí», «P73: solo jurídica».
 | **P65** | ¿Un tipo de credencial recién propuesto ya habilita a firmar, o espera aprobación? | **Habilita** | Sigue habilitando |
 | **P66** | Al retirar un tipo de credencial, ¿su código queda libre para volver a usarse? | **No se libera nunca** | Un nombre usado queda tomado para siempre |
 | **P69** | ¿Las tres empresas se ven los clientes entre sí? | **Sí**, y comparten el expediente de debida diligencia | Sigue compartido *(lo recomiendo así)* |
-| **P72** | Cuando un embarque se pasa de lo pactado, ¿bloquea, avisa, o abre una novedad? | **Avisa** | Sigue avisando |
+| ~~P72~~ | **CONTESTADA** · avisa, abre novedad y **bloquea** hasta habilitación de jefe, director o coordinador | — |
 | **P73** | ¿Quién revisa legalmente un contrato: solo jurídica, o con un suplente? | **Jurídica y arriba** — incluye dirección y CFO | Quien cierra el negocio puede autorizarse su propio contrato |
 
 ### B · Cuatro datos · alguien tiene que buscarlos
 
 | | Qué necesito | Qué desbloquea |
 |---|---|---|
-| **P70** | El **porcentaje** de tolerancia de merma a granel, y si sale de contrato o de norma | El control de mermas, que ya está construido |
+| **P70** | **La fuente ya está contestada: la norma.** Falta el **porcentaje** para urea a granel | El control de mermas, que ya está construido |
 | **P67** | Qué **certificadora halal** acepta cada destino que operan | Cierra MENA |
 | **P68** | Los **protocolos firmados** con cada autoridad sanitaria | Convierte el aviso en certeza |
 | **P71** | Densidad por cabeza, raciones de agua y alimento, y la **mortalidad que obliga a reportar** | El transporte de animales vivos |
@@ -47,7 +47,7 @@ Para contestar basta con el número: «P65: sí», «P73: solo jurídica».
 
 | | Qué hay que hacer | Hoy pasa |
 |---|---|---|
-| **P63** | Asignarle a cada persona sus módulos | Los 12 usuarios ven todos los módulos, un operario incluido |
+| ~~P63~~ | **CONTESTADA** · cada área ve lo suyo; lo que cruza son soportes, no módulos | Falta la lista de áreas y sus módulos |
 | **P61** | Decir qué clases de soporte existen | El tipo es texto libre |
 | **P62** | Decir cuál de las cuatro tablas es «la operación» | Una ruta se quedó sin pantalla |
 | **P64** | De 94 funciones sin pantalla, cuáles se usan | Las que no, se borran |
@@ -119,7 +119,7 @@ historia: muestran qué se preguntó y en qué orden.
 
 ---
 
-## LAS 69 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
+## LAS 67 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
 
 > **CORREGIDO DOS VECES EL 2026-12-18, y la segunda es peor que la primera.**
 >
@@ -137,7 +137,7 @@ historia: muestran qué se preguntó y en qué orden.
 > faltaban 68.** Y la detectora que existe para impedir exactamente eso estaba
 > EN VERDE, porque cuadraba con lo que ella podía ver.
 >
-> La cuenta ahora cuadra sola: 69 vivas más 5 contestadas son 74, que es el
+> La cuenta ahora cuadra sola: 67 vivas más 7 contestadas son 74, que es el
 > último número asignado, sin huecos. El contador mira los tres formatos, así
 > que un formato nuevo ya no puede esconder nada.
 
@@ -993,7 +993,7 @@ sistema valida en vez de aceptar cualquier cosa.
 
 ---
 
-## P70 · ¿Cuál es la tolerancia de merma a granel, y de dónde sale?
+## ~~P70~~ · **CONTESTADA el 19-12-2026** · la fuente es la norma; falta solo el porcentaje. Véase al final del documento.
 
 **Promovida el 2026-12-18 (GOS-486).** Estaba como pregunta 19 de la lista
 original, archivada bajo un encabezado que decía «ya contestadas», y **el código
@@ -1595,7 +1595,7 @@ expediente muestre las once de arriba que cuelgan de `operations_spine`.
 
 ---
 
-**P63. ¿Qué módulos le asigna a cada persona?**  
+**~~P63~~ · CONTESTADA el 19-12-2026.** Cada área ve lo suyo; lo que cruza son soportes, no módulos. La respuesta completa está al final del documento.
 *(El encabezado decía «sin eso, dieciséis pantallas no las alcanza nadie». **Era falso** y lo
 escribí yo: ya lo había arreglado antes. Medido el 2026-12-18: **48 de 48 vistas son
 alcanzables**. Asignar módulos no DESTAPA pantallas — las OCULTA, que es lo que hace falta:
@@ -1839,7 +1839,7 @@ lo mismo que decidí con la credencial vencida y con el halal, y por el mismo
 motivo — bloquear por una regla que no puedo citar paraliza embarques que hoy
 salen.
 
-## P72 · Contratos de commodities · **parcialmente contestada**
+## ~~P72~~ · **CONTESTADA el 19-12-2026** · avisa, abre novedad y BLOQUEA hasta habilitación. Véase al final del documento.
 
 > **CONTESTADA EN PARTE, 2026-12-18.** El dueño respondió: *«Vendemos sí por
 > contrato una sola entrega y por varias entregas, así vendemos actualmente
@@ -1926,3 +1926,100 @@ vez de programarlo.
 
 Con esa respuesta, el sistema rechaza una fracción donde no tiene sentido y la
 sigue aceptando donde sí.
+
+---
+
+# RESPUESTAS DEL DUEÑO · 19 de diciembre de 2026
+
+Contestadas en el chat, transcritas acá con sus palabras para que no se
+pierdan y para que cualquiera pueda comprobar que lo construido corresponde a
+lo que pidió, y no a mi interpretación.
+
+## ~~P70~~ — CONTESTADA EN PARTE · la tolerancia de merma sale de la norma
+
+> *Sigue contando como viva arriba, y debe seguir: la FUENTE está decidida, el PORCENTAJE no.*
+
+> «De la norma de mermas, y adicionamos el tema en el contrato ahora que lo
+> reestructuremos.»
+
+**Lo que queda decidido:** la fuente es **la norma**, no el contrato. Y cuando
+reestructuren el contrato, el contrato también la traerá.
+
+**Lo que esto define en el sistema:** la tolerancia es un dato del catálogo
+—por producto o por norma aplicable— y no un campo que se teclea en cada
+costeo. El contrato podrá **sobrescribirla** cuando exista, con el valor de la
+norma como respaldo.
+
+**LO QUE TODAVÍA ME FALTA, y es un número:** cuál es ese porcentaje. Saber que
+sale de la norma no me dice cuánto es, y la norma de mermas depende del
+producto y del modo de transporte. Para la urea a granel necesito la cifra, o
+el nombre exacto de la norma para buscarla y que usted la confirme.
+
+Mientras tanto la merma arranca en **cero** y el costeo lo dice. Cero no es un
+valor «típico» inventado: es la ausencia declarada.
+
+## ~~P72~~ — CONTESTADA · pasarse de lo pactado bloquea, y hay que habilitarlo
+
+> «Avisa, genera la novedad y bloquea hasta habilitación del funcionario que
+> agregue y tenga esa facultad: un jefe, director o coordinador, agregando
+> informe y trazabilidad de esto.»
+
+**Esto cambia lo que hay hoy.** Hoy el sistema **avisa y deja pasar**. La
+respuesta pide las tres cosas juntas y en este orden:
+
+1. **Avisa.**
+2. **Genera la novedad** — queda un registro abierto, no solo un mensaje.
+3. **Bloquea** — y no se puede seguir hasta que alguien lo habilite.
+
+**Quién habilita:** un funcionario **con esa facultad**, y la respuesta nombra
+tres cargos: **jefe de área, director o coordinador**. Nótese que dice «que
+tenga esa facultad», no «que tenga ese cargo»: la facultad se concede, y el
+cargo es quién puede recibirla.
+
+**Qué queda registrado:** un **informe** y la **trazabilidad** de la
+habilitación — quién, cuándo, por qué y sobre qué embarque.
+
+**Lo que no me dijo y voy a suponer con el valor a la vista:** si la
+habilitación vale para ese embarque solo o para el contrato entero. Lo
+construyo **por embarque**, que es lo restrictivo, y queda dicho acá para que
+me corrija si debía ser por contrato.
+
+## ~~P63~~ · **CONTESTADA el 19-12-2026** · cada área ve lo suyo. Véase al final del documento.
+
+> «Cada funcionario ve lo suyo nada más, cada área solo ve lo que se le asigna
+> y corresponde a su área. Tareas compartidas o dependientes solo emitirán
+> soportes compartidos, no módulos.»
+
+Y los dos ejemplos, que son los que definen el diseño:
+
+> «Si logística completa cargamento y envía informe de listo, este debe llegar
+> a contabilidad para disparar el siguiente cobro pactado en el contrato si
+> esto está pactado, pero igual debe notificar al área correspondiente para
+> activar servicios.»
+
+> «El área logística necesita confirmar transporte, contenedor o barco; el área
+> de compras confirma pagos de estos servicios, pero al área logística no le
+> importa o no debe ver valores. Cuando los servicios se confirman con el
+> proveedor, este debe emitir aviso al área logística con todo, desde
+> contabilidad.»
+
+**El principio, que es lo que hay que programar:** un área no ve el módulo de
+otra. Lo que cruza de un área a otra es un **soporte** o un **aviso** —el
+hecho— **y no la plata**. Logística tiene que saber que el transporte quedó
+confirmado; no tiene que ver cuánto costó.
+
+**Las tres piezas que esto exige, y ninguna existe hoy:**
+
+1. **Asignación por área**, no solo por persona. Hoy los módulos se asignan
+   usuario por usuario; esto pide que el área sea la unidad.
+2. **Un soporte que cruza áreas** llevando el hecho y no el valor. Hoy, o se
+   ve el módulo entero o no se ve nada.
+3. **Disparadores entre áreas**: «logística marca listo» → avisa a
+   contabilidad para el cobro pactado **y** al área que activa servicios.
+
+**Lo que esto desbloquea de inmediato:** hoy los doce usuarios ven todos los
+módulos, un operario incluido. Con la asignación por área eso se acaba.
+
+**Lo que necesito de usted para terminarlo, y es corto:** la lista de las
+áreas y qué módulos le corresponden a cada una. Con eso lo configuro; sin eso,
+la mecánica queda construida y vacía.

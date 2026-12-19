@@ -27,6 +27,7 @@
 const db = require("../db/database");
 const A = require("./agribusiness");
 const { scope } = require("./tenantScope");
+const M = require("./money");
 
 // Las catorce cifras que el costeo acepta, con su nombre en la tabla y su
 // nombre en el motor. Está en UN solo sitio porque tenerlo en dos --al
@@ -70,12 +71,33 @@ function ordenEnAlcance(poId, a) {
 // el mismo precio en dos sitios. Si la orden tiene varias líneas se usa el
 // promedio ponderado por cantidad, que es lo que significa «el costo por
 // tonelada de esta orden» cuando trae más de un ítem.
-function fobDeLaOrden(poId) {
-  const r = db.prepare(
-    `SELECT SUM(quantity * unit_cost) AS valor, SUM(quantity) AS cantidad
-       FROM purchase_order_items WHERE purchase_order_id = ?`).get(Number(poId));
-  if (!r || !r.cantidad) return null;
-  return { fobUsdT: r.valor / r.cantidad, toneladas: r.cantidad };
+//
+// LA SUMA NO VA EN SQL, y lo atrapó una detectora antes de que llegara a
+// `main`. La primera versión hacía `SUM(quantity * unit_cost)` dentro de la
+// consulta: `SUM()` sobre columnas REAL arrastra el error de redondeo de cada
+// término, y redondear el total después NO lo recupera. Con una línea da
+// igual; con las decenas de líneas de una importación grande, no.
+//
+// Las filas se leen y se suman con el motor de dinero, en unidades menores.
+function fobDeLaOrden(poId, moneda) {
+  const filas = db.prepare(
+    `SELECT quantity, unit_cost FROM purchase_order_items
+      WHERE purchase_order_id = ?`).all(Number(poId));
+  if (!filas.length) return null;
+
+  const toneladas = filas.reduce((a, f) => a + (Number(f.quantity) || 0), 0);
+  if (!toneladas) return null;
+
+  // El valor de cada línea es precio × cantidad: se calcula línea por línea y
+  // se suma con el motor, en vez de dejar que la base multiplique y acumule
+  // en coma flotante.
+  const porLinea = filas.map(
+    (f) => (Number(f.unit_cost) || 0) * (Number(f.quantity) || 0));
+  const valor = M.sumRates(porLinea, moneda || M.DEFAULT_CURRENCY, 2);
+
+  // El FOB por tonelada de la orden: promedio ponderado por cantidad, que es
+  // lo que significa «el costo por tonelada de esta orden» con varias líneas.
+  return { fobUsdT: Number(valor) / toneladas, toneladas };
 }
 
 function guardar(poId, datos, user) {
@@ -161,7 +183,7 @@ function leer(poId, user) {
                       "inventario no entre al precio del proveedor a secas." };
   }
 
-  const fob = fobDeLaOrden(orden.id);
+  const fob = fobDeLaOrden(orden.id, orden.currency);
   if (!fob) {
     return { ok: true, orden: orden.code, tiene_costeo: true, costeo: null,
              detalle: "La orden no tiene líneas con cantidad, así que no hay " +
