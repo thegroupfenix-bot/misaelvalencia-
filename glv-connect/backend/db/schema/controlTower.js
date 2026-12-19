@@ -378,4 +378,28 @@ module.exports = function controlTowerSchema(db, safeAlter) {
   // diría que alguien lo decidió. La respuesta lo informa en vez de callarlo,
   // igual que hace el inventario.
   safeAlter("ALTER TABLE ct_advances ADD COLUMN currency TEXT");
+
+  // ─── GOS-509 · CON QUÉ SE PESÓ, Y POR QUÉ SE JUSTIFICA LA MERMA ──────────
+  //
+  // Sale de la respuesta del dueño a la P70, que no se agota en el 5 %:
+  //
+  //   «Para que la merma no genere sanción aduanera, debe justificarse
+  //    técnicamente por la naturaleza del producto --higroscopicidad,
+  //    volatilidad, manipulación mecánica o condiciones atmosféricas-- y
+  //    certificarse mediante el pesaje en básculas portuarias autorizadas o
+  //    inspección de calados (draft survey).»
+  //
+  // El sistema ya aplicaba el 5 % del Decreto 1165 y NO capturaba nada de
+  // eso. O sea que un acta podía decir «dentro de tolerancia» sin que exista
+  // la certificación que permite invocarla: la cifra se vería bien y no
+  // protegería de nada.
+  //
+  // Van como ALTER y no dentro del CREATE: la tabla ya existe en toda base
+  // instalada, y `CREATE TABLE IF NOT EXISTS` no agrega columnas. Ese error
+  // ya lo cometí hoy con otra tabla y habría tumbado el servidor al
+  // arrancar.
+  const alterar = db.safeAlter
+    || ((sql) => { try { db.exec(sql); } catch { /* ya existe */ } });
+  alterar("ALTER TABLE ct_delivery_issues ADD COLUMN weighing_method TEXT");
+  alterar("ALTER TABLE ct_delivery_issues ADD COLUMN technical_justification TEXT");
 };
