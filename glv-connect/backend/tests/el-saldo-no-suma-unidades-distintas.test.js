@@ -156,7 +156,19 @@ test("el borde exacto de lo que si se puede sumar sigue entrando", () => {
   // El contrapeso. Sin esto, una guarda demasiado estrecha --o puesta por
   // error en `>=`-- rechazaria cifras legitimas y la prueba de arriba seguiria
   // verde, porque solo comprueba que lo imposible se rechaza.
-  const id = contrato({ cabezas: 1000 });
+  //
+  // GOS-505 · VA CONTRA UN CONTRATO SIN CANTIDAD DECLARADA, a proposito.
+  // Desde que pasarse de lo pactado BLOQUEA (P72, contestada por el dueno),
+  // una cifra enorme contra un contrato de mil chocaria con ESE bloqueo y no
+  // con el limite aritmetico, y la prueba ya no mediria lo que dice medir.
+  // Sin cantidad contratada no hay contra que pasarse, asi que lo unico que
+  // puede rechazarla es el borde de la aritmetica, que es el punto.
+  const id = `SPA-UNI-SIN-${++n}`;
+  db.prepare(`INSERT INTO documents
+      (id, type, status, client, agent, date, destination, product, organization_id)
+    VALUES (?, 'SPA', 'Activo', 'C', 'A', '2026-12-18', 'AE', 'Bovino', ?)`)
+    .run(id, ORG);
+
   const r = ent.imputar({ documentId: id, cantidad: Number.MAX_SAFE_INTEGER,
                           fecha: "2026-12-18" }, ADMIN);
   assert.equal(r.ok, true, "el mayor entero exacto todavia es un numero sumable");

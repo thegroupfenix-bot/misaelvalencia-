@@ -5,7 +5,7 @@
 
 ## HOJA DE RESPUESTA · conteste en una línea, en cualquier orden
 
-**Hay 67 preguntas abiertas en total.** Las de esta tabla son las **trece más
+**Hay 68 preguntas abiertas en total.** Las de esta tabla son las **trece más
 recientes y las que más desbloquean**; la lista completa está más abajo.
 
 > Y conviene que sepa de dónde sale ese 68: el encabezado de la lista decía
@@ -119,7 +119,7 @@ historia: muestran qué se preguntó y en qué orden.
 
 ---
 
-## LAS 67 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
+## LAS 68 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
 
 > **CORREGIDO DOS VECES EL 2026-12-18, y la segunda es peor que la primera.**
 >
@@ -137,7 +137,7 @@ historia: muestran qué se preguntó y en qué orden.
 > faltaban 68.** Y la detectora que existe para impedir exactamente eso estaba
 > EN VERDE, porque cuadraba con lo que ella podía ver.
 >
-> La cuenta ahora cuadra sola: 67 vivas más 7 contestadas son 74, que es el
+> La cuenta ahora cuadra sola: 68 vivas más 7 contestadas son 75, que es el
 > último número asignado, sin huecos. El contador mira los tres formatos, así
 > que un formato nuevo ya no puede esconder nada.
 
@@ -2023,3 +2023,35 @@ módulos, un operario incluido. Con la asignación por área eso se acaba.
 **Lo que necesito de usted para terminarlo, y es corto:** la lista de las
 áreas y qué módulos le corresponden a cada una. Con eso lo configuro; sin eso,
 la mecánica queda construida y vacía.
+
+---
+
+## P75 · ¿El techo de monto de una facultad debe limitar también un exceso de cantidad?
+
+**Salió de construir el bloqueo de la P72, y no la decido yo.**
+
+Al conectar la habilitación de excesos con el sistema de facultades apareció
+algo que vale la pena que usted vea: el motor **exige un techo de monto** al
+conceder COORDINADOR, JEFE_AREA o AUTORIZA_EXCEPCION. Su propio mensaje lo
+explica bien: *«dejarlo abierto equivale a autoridad ilimitada sin decirlo»*.
+
+Pero un exceso de contrato se mide en **cantidad**, no en plata. Hoy, por lo
+tanto, **el techo no se compara contra nada**: un coordinador con techo de
+cincuenta millones puede habilitar un exceso que vale dos mil millones.
+
+**Las dos opciones, y ninguna es obviamente la correcta:**
+
+1. **Que el techo aplique.** El exceso se valora —toneladas de más por el
+   precio del contrato— y se compara contra el techo de quien habilita. Es
+   coherente con el resto del sistema, pero exige que el contrato traiga un
+   precio utilizable, y no todos lo traen igual.
+
+2. **Que no aplique.** La facultad de habilitar un exceso es una decisión
+   operativa, no un gasto, y el techo de dinero es para aprobar pagos.
+
+**Valor por omisión, hoy funcionando:** no aplica. El techo se exige al
+conceder la facultad —lo pide el motor— y no se compara al habilitar.
+
+**Lo que necesito de usted, en una línea:** ¿el coordinador que puede
+habilitar hasta cincuenta millones de pago puede habilitar un exceso de
+cualquier tamaño, o debería toparse con el mismo límite?
