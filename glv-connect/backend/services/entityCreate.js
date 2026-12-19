@@ -738,7 +738,21 @@ function createIssue(b = {}, userId = null) {
     // El responsable sugerido NO sobreescribe lo que escribió una persona: si
     // vino en el cuerpo, manda el cuerpo. El sistema deduce y propone; no
     // decide a quién se le cobra.
-    responsible: b.responsible ?? evaluacion.responsable_sugerido });
+    responsible: b.responsible ?? evaluacion.responsable_sugerido,
+    // GOS-509 · LA EVIDENCIA QUE PERMITE INVOCAR LA TOLERANCIA.
+    //
+    // El Decreto 1165 admite hasta el 5 % a granel, pero la respuesta del
+    // dueño recuerda que estar dentro NO basta: hay que justificar la merma
+    // técnicamente y certificar el pesaje con báscula portuaria autorizada o
+    // inspección de calados.
+    //
+    // Se guarda CON la novedad y no aparte, porque la novedad es lo que se
+    // muestra el día que haya que sustentar la diferencia. Esta línea faltaba
+    // y lo atrapó la prueba: el acta recibía el método, lo validaba, dejaba
+    // de avisar... y lo tiraba. Habría quedado un acta sin aviso y sin
+    // sustento, que es peor que una con aviso.
+    weighing_method: b.weighing_method ?? null,
+    technical_justification: b.technical_justification ?? null });
 
   // POR QUÉ NO HAY AVISO CUANDO FALTA LA TOLERANCIA, Y ME LO ENSEÑÓ UNA PRUEBA
   //

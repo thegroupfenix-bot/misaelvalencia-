@@ -56,6 +56,19 @@ const ds = require("./documentSupport");
 // lugar que no dispare nada.
 const LUGARES = ["TRANSPORTE", "BODEGA_CLIENTE", "PUERTO", "BODEGA_PROPIA"];
 
+// ─── GOS-509 · CON QUÉ SE PESÓ ─────────────────────────────────────────────
+//
+// Los dos que nombra la norma que dio el dueño, más uno para lo demás:
+//
+//   «...certificarse mediante el pesaje en básculas portuarias autorizadas o
+//    inspección de calados (draft survey).»
+//
+// No son una lista inventada: son los dos medios que el Decreto 1165 acepta
+// para sustentar una diferencia a granel. OTRO existe porque un acta de
+// bodega se pesa con la báscula de la bodega y obligarla a mentir diciendo
+// «portuaria» sería peor que admitir que fue otra cosa.
+const METODOS_PESAJE = ["BASCULA_PORTUARIA", "DRAFT_SURVEY", "BASCULA_CAMIONERA", "OTRO"];
+
 // Lo que llegó, leído con cuidado.
 //
 // Defecto 44/47 de la auditoría: «2.500» se leía como 2,5. Una cantidad de
@@ -140,6 +153,16 @@ function registrar(datos, user) {
   const lugar = listas.valorDeLista(b.place, LUGARES, "lugar de recibo",
                                     { requerido: true });
   if (!lugar.ok) return lugar;
+
+  // El método es OPCIONAL: exigirlo bloquearía todas las actas de bodega, y
+  // qué actas deben exigirlo es decisión del dueño, no mía. Pero si viene,
+  // tiene que ser uno de los que la norma reconoce: un texto libre acá
+  // volvería a dejar el sustento en «lo que alguien escribió».
+  const metodo = b.weighing_method
+    ? listas.valorDeLista(b.weighing_method, METODOS_PESAJE, "método de pesaje",
+                          { requerido: false })
+    : { ok: true, value: null };
+  if (!metodo.ok) return metodo;
 
   const cuando = b.received_at ? String(b.received_at) : fecha.ahora();
   if (Number.isNaN(fecha.instanteDe(cuando))) {
@@ -250,6 +273,12 @@ function registrar(datos, user) {
       // mirar la norma equivocada.
       tolerance_pct: b.tolerance_pct
         ?? toleranciaMerma.pctDeLugar(lugar.value) ?? undefined,
+      // GOS-509 · La evidencia que la norma exige para poder INVOCAR la
+      // tolerancia. Se guarda con la novedad y no aparte: el día que haya
+      // que sustentar la diferencia, lo que se muestra es la novedad.
+      weighing_method: metodo.value,
+      technical_justification: b.technical_justification
+        ? String(b.technical_justification).trim() : null,
       evidence: `Acta ${code}. Despachado: ` +
         `${contada ? `${d.planned_units} ${d.cargo_unit_name || "unidades"}`
                    : `${d.planned_kg} kg`}. Recibido: ` +
@@ -266,6 +295,30 @@ function registrar(datos, user) {
       salida.issue_code = novedad.issue_code;
       salida.responsable_sugerido = novedad.responsable_sugerido;
       salida.en_plazo = novedad.within_deadline;
+
+      // ─── GOS-509 · EL 5 % NO PROTEGE SOLO ────────────────────────────────
+      //
+      //   «Para que la merma no genere sanción aduanera, debe justificarse
+      //    técnicamente... y certificarse mediante el pesaje en básculas
+      //    portuarias autorizadas o inspección de calados.»
+      //
+      // Cuando se está aplicando la tolerancia de aduana y NO hay
+      // certificación, el acta sale igual --bloquearla es decisión del
+      // dueño-- pero lo DICE. Sin este aviso, el acta diría «dentro de
+      // tolerancia» y quien la lea creería que está sustentada.
+      //
+      // El aviso sale SOLO en recibos de puerto, que es donde la tolerancia
+      // de aduana aplica. En una bodega sería un aviso que sale siempre, y
+      // un aviso que sale siempre se aprende a ignorar.
+      if (toleranciaMerma.etapaDeLugar(lugar.value) === "PUERTO_ADUANA"
+          && !metodo.value) {
+        salida.aviso_sustento =
+          "Esta acta aplica el 5 % que admite el Decreto 1165 de 2019, pero " +
+          "no dice con qué se pesó. Estar dentro de la tolerancia NO basta: " +
+          "para invocarla hace falta pesaje en báscula portuaria autorizada " +
+          "o inspección de calados, y la justificación técnica de la merma. " +
+          "Sin eso, la diferencia puede generar sanción aduanera.";
+      }
       if (novedad.aviso) avisos.push(novedad.aviso);
       if (novedad.warning) avisos.push(novedad.warning);
     } else {

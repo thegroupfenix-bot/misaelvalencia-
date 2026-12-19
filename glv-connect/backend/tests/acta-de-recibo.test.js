@@ -276,6 +276,76 @@ test("y el MISMO despacho en TRANSPORTE no la trae: son normas distintas", async
     "trayecto terrestre: la ley no fija número, así que no se compara nada");
 });
 
+// ─── GOS-509 · EL 5 % NO PROTEGE SOLO ──────────────────────────────────────
+//
+// La respuesta del dueño a la P70 no se agota en el porcentaje:
+//
+//   «Para que la merma no genere sanción aduanera, debe justificarse
+//    técnicamente por la naturaleza del producto y certificarse mediante el
+//    pesaje en básculas portuarias autorizadas o inspección de calados.»
+//
+// El sistema aplicaba el 5 % y no capturaba NADA de eso. Un acta podía decir
+// «dentro de tolerancia» sin que existiera la certificación que permite
+// invocarla: la cifra se ve bien y no protege de nada.
+
+test("un recibo en puerto SIN decir con qué se pesó lo advierte", async () => {
+  const d = despachoGranel({ kg: 30000 });
+  const r = await call("POST", "/receptions", PATIO, {
+    dispatch_id: d, place: "PUERTO", received_kg: 29850,
+    receiver_name: "Jairo Peña", receiver_document: "80123456" });
+  assert.equal(r.status, 201);
+
+  // El acta SALE --bloquearla es decisión del dueño, no mía-- pero lo dice.
+  assert.ok(r.body.aviso_sustento, "tiene que advertir que falta el sustento");
+  assert.match(r.body.aviso_sustento, /1165/);
+  assert.match(r.body.aviso_sustento, /calados|portuaria/i);
+  assert.match(r.body.aviso_sustento, /sanci/i,
+    "y decir qué se arriesga, no solo que falta un campo");
+});
+
+test("con el método de pesaje declarado, el aviso desaparece", async () => {
+  // El contrapeso. Sin esto, un aviso que saliera SIEMPRE pasaría la prueba
+  // de arriba, y un aviso que sale siempre se aprende a ignorar.
+  const d = despachoGranel({ kg: 30000 });
+  const r = await call("POST", "/receptions", PATIO, {
+    dispatch_id: d, place: "PUERTO", received_kg: 29850,
+    weighing_method: "DRAFT_SURVEY",
+    technical_justification: "Merma por higroscopicidad de la urea en travesía",
+    receiver_name: "Jairo Peña", receiver_document: "80123456" });
+  assert.equal(r.status, 201);
+  assert.equal(r.body.aviso_sustento, undefined,
+    "con el sustento declarado no hay nada que advertir");
+
+  // Y queda GUARDADO con la novedad, que es lo que se muestra el día que
+  // haya que sustentar la diferencia ante la DIAN.
+  const n = db.prepare("SELECT * FROM ct_delivery_issues WHERE id = ?")
+    .get(r.body.issue_id);
+  assert.equal(n.weighing_method, "DRAFT_SURVEY");
+  assert.match(n.technical_justification, /higroscopicidad/);
+});
+
+test("un recibo en TRANSPORTE no lleva ese aviso: la norma es otra", async () => {
+  // El 5 % es de aduana. En carretera no aplica, así que advertir que falta
+  // el sustento aduanero sería un aviso fuera de lugar en cada acta de
+  // camión, y los avisos fuera de lugar se aprenden a ignorar.
+  const d = despachoGranel({ kg: 30000 });
+  const r = await call("POST", "/receptions", PATIO, {
+    dispatch_id: d, place: "TRANSPORTE", received_kg: 29850,
+    receiver_name: "Jairo Peña", receiver_document: "80123456" });
+  assert.equal(r.body.aviso_sustento, undefined);
+});
+
+test("un método de pesaje inventado se rechaza", async () => {
+  // Texto libre acá dejaría el sustento en «lo que alguien escribió», que es
+  // exactamente lo que la certificación existe para evitar.
+  const d = despachoGranel({ kg: 30000 });
+  const r = await call("POST", "/receptions", PATIO, {
+    dispatch_id: d, place: "PUERTO", received_kg: 29850,
+    weighing_method: "A_OJO",
+    receiver_name: "Jairo Peña", receiver_document: "80123456" });
+  assert.equal(r.status, 400, JSON.stringify(r.body).slice(0, 200));
+});
+
 test("una carga a granel sin peso se rechaza", async () => {
   const d = despachoGranel({ kg: 30000 });
   const r = await call("POST", "/receptions", PATIO, {
