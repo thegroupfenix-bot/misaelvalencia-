@@ -111,6 +111,8 @@ function Pendiente({ d, obrando, correr }) {
   const [f, setF] = useState({
     place: "", received_units: "", received_kg: "",
     receiver_name: "", receiver_document: "", observations: "", tolerance_pct: "",
+    // GOS-509 · Con qué se pesó y por qué se justifica la merma.
+    weighing_method: "", technical_justification: "",
   });
 
   // La diferencia, calculada mientras se escribe. Es el punto de la pantalla:
@@ -184,7 +186,8 @@ function Pendiente({ d, obrando, correr }) {
               </Field>
             ) : (
               <Field label="kilos que llegaron">
-                <input value={f.received_kg} style={{ ...inputEstilo, width: 140 }}
+                <input value={f.received_kg} data-kg-recibido
+                       style={{ ...inputEstilo, width: 140 }}
                        inputMode="decimal"
                        onChange={e => setF({ ...f, received_kg: e.target.value })} />
               </Field>
@@ -227,6 +230,50 @@ function Pendiente({ d, obrando, correr }) {
             </Field>
           </div>
 
+          {/* ─── GOS-509 · LA EVIDENCIA QUE PERMITE INVOCAR EL 5 % ──────────
+              La respuesta del dueño sobre la merma no se agota en el
+              porcentaje: «para que la merma no genere sanción aduanera, debe
+              justificarse técnicamente y certificarse mediante el pesaje en
+              básculas portuarias autorizadas o inspección de calados».
+
+              Los campos son OPCIONALES: exigirlos bloquearía toda acta de
+              bodega, y qué actas deben exigirlos es decisión del dueño. Pero
+              se PIDEN acá, en el momento del recibo, porque quien está en el
+              muelle es el único que sabe con qué se pesó. Preguntárselo a
+              otro la semana siguiente produce una respuesta inventada.
+
+              Solo se muestran en PUERTO. En una bodega serían dos campos que
+              nadie llena y que enseñan a saltarse el formulario. */}
+          {f.place === "PUERTO" && (
+            <div style={{ display: "grid", gap: 8,
+                          background: "var(--surface-alt)",
+                          border: "1px solid var(--line-soft)",
+                          borderRadius: 8, padding: "10px 12px" }}>
+              <span style={{ fontSize: 11.5, color: "var(--muted)" }}>
+                Estar dentro del <strong>5 %</strong> que admite el Decreto
+                1165 de 2019 <strong>no basta</strong>: para invocarlo hace
+                falta certificar cómo se pesó y justificar la merma.
+              </span>
+              <Field label="con qué se pesó">
+                <select value={f.weighing_method} style={inputEstilo}
+                        data-metodo-pesaje
+                        onChange={e => setF({ ...f, weighing_method: e.target.value })}>
+                  <option value="">Sin declarar</option>
+                  <option value="BASCULA_PORTUARIA">Báscula portuaria autorizada</option>
+                  <option value="DRAFT_SURVEY">Inspección de calados (draft survey)</option>
+                  <option value="BASCULA_CAMIONERA">Báscula camionera</option>
+                  <option value="OTRO">Otro</option>
+                </select>
+              </Field>
+              <Field label="justificación técnica de la merma">
+                <input value={f.technical_justification} style={inputEstilo}
+                       data-justificacion
+                       placeholder="Higroscopicidad, volatilidad, manipulación mecánica, condiciones atmosféricas…"
+                       onChange={e => setF({ ...f, technical_justification: e.target.value })} />
+              </Field>
+            </div>
+          )}
+
           <Field label="observaciones">
             <input value={f.observations} style={inputEstilo}
                    placeholder="Estado de la carga, sellos, novedades del viaje…"
@@ -234,7 +281,11 @@ function Pendiente({ d, obrando, correr }) {
           </Field>
 
           <div>
-            <Btn variant="primary" disabled={obrando || !listo}
+            {/* GOS-509b · Ancla estable para la prueba. El botón de ABRIR el
+                formulario dice lo mismo que el de enviarlo --«Registrar
+                acta»-- así que buscarlo por texto da el equivocado. Es un
+                atributo: no cambia una coma del comportamiento. */}
+            <Btn data-enviar-acta variant="primary" disabled={obrando || !listo}
                  onClick={() => correr(
                    () => apiFetch("/receptions", { method: "POST", body: {
                      dispatch_id: d.id, place: f.place,
@@ -244,6 +295,9 @@ function Pendiente({ d, obrando, correr }) {
                      receiver_name: f.receiver_name.trim() || undefined,
                      receiver_document: f.receiver_document.trim() || undefined,
                      observations: f.observations.trim() || undefined,
+                     weighing_method: f.weighing_method || undefined,
+                     technical_justification:
+                       f.technical_justification.trim() || undefined,
                    } }),
                    "Acta registrada.")}>
               Registrar acta
