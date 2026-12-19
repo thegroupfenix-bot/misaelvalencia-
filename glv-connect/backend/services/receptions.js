@@ -29,6 +29,7 @@
 // del dueño.
 
 const db = require("../db/database");
+const toleranciaMerma = require("./toleranciaMerma");
 const fecha = require("../utils/fechaLocal");
 const cifras = require("../utils/cifras");
 const listas = require("../utils/listas");
@@ -227,17 +228,21 @@ function registrar(datos, user) {
       // Solo aplica a la carga a granel: una carga contada no tiene tolerancia
       // —680 sacos despachados son 680 entregados—, y el evaluador ya lo sabe.
       //
-      // Hoy el porcentaje SOLO puede llegar por el cuerpo de la petición: el
-      // sistema no tiene de dónde deducirlo. El tiquete de báscula tiene su
-      // propia columna `tolerance_pct` y las condiciones comerciales por tipo de
-      // operación existen, pero ninguna está conectada acá.
+      // GOS-507 · YA NO HAY QUE TECLEARLA: el sistema la sabe.
       //
-      // NO se pone un aviso cuando falta, a propósito: un faltante a granel sin
-      // tolerancia configurada sería un aviso en cada acta de granel, y un aviso
-      // que sale siempre se aprende a ignorar. La pregunta —¿de dónde sale la
-      // tolerancia de merma, por producto o por cliente?— está en
-      // docs/COLA_DE_TRABAJO.md.
-      tolerance_pct: b.tolerance_pct ?? undefined,
+      // El comentario anterior decía «el sistema no tiene de dónde deducirlo»,
+      // y era cierto hasta que el dueño contestó la P70 con el marco legal.
+      // Un acta de recepción de buque es la etapa PUERTO_ADUANA, y ahí la
+      // DIAN fija el 5 % por el Decreto 1165 de 2019.
+      //
+      // El cuerpo manda sobre el catálogo, a propósito: si en una operación
+      // concreta se pactó otra cosa, la pactada gana. Lo que cambia es el
+      // valor por omisión: antes era «nada» y ahora es la norma.
+      //
+      // Si la etapa no tiene porcentaje --el trayecto terrestre y el
+      // ensacado-- se sigue sin comparar, y se sigue sin avisar: un aviso que
+      // sale en cada acta de granel se aprende a ignorar.
+      tolerance_pct: b.tolerance_pct ?? toleranciaMerma.pctDe("PUERTO_ADUANA") ?? undefined,
       evidence: `Acta ${code}. Despachado: ` +
         `${contada ? `${d.planned_units} ${d.cargo_unit_name || "unidades"}`
                    : `${d.planned_kg} kg`}. Recibido: ` +

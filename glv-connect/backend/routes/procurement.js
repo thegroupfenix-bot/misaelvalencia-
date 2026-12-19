@@ -9,6 +9,7 @@ const { requirePermOrLevel } = require("../services/permissionAccess");
 const tenant = require("../services/tenantScope");
 const M = require("../services/money");
 const importCosting = require("../services/importCosting");
+const toleranciaMerma = require("../services/toleranciaMerma");
 const { cifrasDelCuerpo, topeLimite } = require("./_helpers");
 
 // GOS-65 · POR QUÉ NO SE REDONDEA POR LÍNEA
@@ -1386,6 +1387,16 @@ router.put("/orders/:id(\\d+)/costeo", editarCompra, (req, res) => {
     return res.status(estado).json(r);
   }
   res.json(r);
+});
+
+// ─── GOS-507 · LAS TOLERANCIAS DE MERMA, CON SU FUNDAMENTO ──────────────────
+//
+// Quien recibe un buque tiene derecho a ver de dónde sale el 5 % que el
+// sistema aplica, sin buscarlo en un decreto. Y a ver que el trayecto
+// terrestre NO tiene porcentaje cargado, con el motivo, en vez de suponer
+// que el sistema está comparando algo que no compara.
+router.get("/tolerancias-merma", verCompra, (_req, res) => {
+  res.json({ ok: true, tolerancias: toleranciaMerma.todas() });
 });
 
 module.exports=router;
