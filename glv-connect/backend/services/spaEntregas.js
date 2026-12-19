@@ -19,6 +19,7 @@
 
 const db = require("../db/database");
 const fecha = require("../utils/fechaLocal");
+const excesos = require("./spaExcesos");
 const tenant = require("./tenantScope");
 
 function alcance(user) {
@@ -93,6 +94,23 @@ function imputar({ documentId, cantidad, fecha: cuando, operationId, nota }, use
   const dia = String(cuando ?? "").trim() || fecha.hoy();
 
   const { unidad } = contratado(doc);
+
+  // ─── GOS-505 · PASARSE DE LO PACTADO BLOQUEA ─────────────────────────────
+  //
+  //   «Avisa, genera la novedad y bloquea hasta habilitación del funcionario
+  //    que agregue y tenga esa facultad: un jefe, director o coordinador,
+  //    agregando informe y trazabilidad de esto.»  (P72, contestada)
+  //
+  // Antes esto solo avisaba, y era el valor por omisión DECLARADO mientras la
+  // pregunta estuviera abierta. Ya está contestada.
+  //
+  // LA TOLERANCIA ES CERO hasta que llegue la de la norma (P70, sin el
+  // porcentaje todavía). No es un descuido: poner un 0,5 % «típico» dejaría
+  // pasar 150 toneladas de urea sin que nadie las autorice.
+  const bloqueo = excesos.revisarAntesDeImputar(
+    { doc, cantidad: q, unidad, informe: nota, user, alcance: a });
+  if (!bloqueo.ok) return bloqueo;
+
   const info = db.prepare(`INSERT INTO spa_entregas
       (document_id, operation_id, cantidad, unidad, fecha, nota, created_by,
        organization_id)
@@ -101,8 +119,16 @@ function imputar({ documentId, cantidad, fecha: cuando, operationId, nota }, use
          q, unidad, dia, nota || null, user?.id ?? null,
          doc.organization_id ?? null);
 
+  // Si esta entrega iba contra una habilitación, queda GASTADA y atada a la
+  // entrega. Una habilitación que sirviera dos veces no sería una excepción
+  // autorizada: sería una puerta abierta.
+  if (bloqueo.habilitacion_id) {
+    excesos.marcarUsada(bloqueo.habilitacion_id, info.lastInsertRowid, a);
+  }
+
   const s = saldo(documentId, user);
-  const r = { ok: true, entrega_id: info.lastInsertRowid, saldo: s.ok ? s : null };
+  const r = { ok: true, entrega_id: info.lastInsertRowid, saldo: s.ok ? s : null,
+              habilitacion_usada: bloqueo.habilitacion_id ?? null };
 
   // ─── LOS DOS AVISOS, QUE NO BLOQUEAN ─────────────────────────────────────
   const avisos = [];

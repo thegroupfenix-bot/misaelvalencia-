@@ -140,18 +140,36 @@ test("anular una entrega la quita del saldo, y exige motivo", () => {
 
 // ─── 4 y 5 · LOS DOS AVISOS, QUE NO BLOQUEAN ───────────────────────────────
 
-test("pasarse de lo contratado se avisa y NO se bloquea", () => {
+// ─── GOS-505 · ESTA REGLA CAMBIÓ, Y POR LA MEJOR RAZÓN ─────────────────────
+//
+// Esta prueba decía «pasarse se avisa y NO se bloquea», y era correcta cuando
+// se escribió: era el valor por omisión DECLARADO mientras la P72 estuviera
+// sin contestar, con el motivo escrito --bloquear por una regla que no se
+// puede citar paraliza embarques que hoy salen--.
+//
+// El dueño la contestó el 19 de diciembre de 2026:
+//
+//   «Avisa, genera la novedad y bloquea hasta habilitación del funcionario
+//    que agregue y tenga esa facultad: un jefe, director o coordinador,
+//    agregando informe y trazabilidad de esto.»
+//
+// Así que ahora bloquea. La prueba no se borró: se dio vuelta, y queda el
+// rastro de que el comportamiento anterior era deliberado y no un descuido.
+test("pasarse de lo contratado BLOQUEA y abre una novedad", () => {
   const id = contrato({ cabezas: 1000 });
   const r = ent.imputar({ documentId: id, cantidad: 1200 }, ADMIN);
-  assert.equal(r.ok, true,
-    "bloqueó un exceso: qué hacer al pasarse es una regla del negocio que " +
-    "nadie me ha dado, y bloquear por una regla que no puedo citar paraliza " +
-    "embarques que hoy salen");
-  assert.match(r.aviso || "", /supera lo contratado/,
-    `no avisó del exceso: ${JSON.stringify(r)}`);
+
+  assert.equal(r.ok, false, "desde la respuesta del dueño, pasarse bloquea");
+  assert.equal(r.error, "EXCESO_SIN_HABILITAR");
+  assert.ok(r.novedad_id, "y deja la novedad abierta, que es el rastro");
+  assert.equal(r.exceso, 200);
+
+  // Y LO QUE MÁS IMPORTA: la entrega NO quedó escrita. Un bloqueo que igual
+  // inserta es peor que no bloquear, porque deja el dato y además dice que no
+  // lo dejó.
   const s = ent.saldo(id, ADMIN);
-  assert.equal(s.excedido, true);
-  assert.equal(s.restante, -200, "el saldo negativo es la información, no un error");
+  assert.equal(s.entregado, 0, "un bloqueo no puede dejar la entrega escrita");
+  assert.equal(s.restante, 1000);
 });
 
 test("entregar contra un contrato no activo se avisa y NO se bloquea", () => {

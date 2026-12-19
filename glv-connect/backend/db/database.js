@@ -4572,6 +4572,7 @@ require("./schema/spaLegal")(db);
 require("./schema/spaEntregas")(db);
 require("./schema/importCosting")(db);
 require("./schema/areaModules")(db);
+require("./schema/spaExcesos")(db);
 db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description, mythic_name, mythic_meaning)
   VALUES ('accounting','Contabilidad','ti-book','ADMIN',17,65,
           'Catálogo de cuentas por empresa, comprobante de diario con partida doble, cierre de período y balance de prueba',

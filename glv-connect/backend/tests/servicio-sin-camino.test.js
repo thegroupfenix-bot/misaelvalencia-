@@ -65,6 +65,19 @@ const SIN_CAMINO_A_PROPOSITO = new Map([
   // comparen y sumen sin volver a escribir la regla de redondeo. Que hoy
   // ninguna ruta llame a `isZero` directamente es lo esperado y lo correcto:
   // una ruta no debería estar comparando centavos a mano.
+  // GOS-505c · `spaExcesos.ALCANCE` es el ámbito sobre el que se concede la
+  // facultad de habilitar un exceso: la cadena "spa". Se exporta para que la
+  // prueba no vuelva a escribir ese literal, y eso NO es un adorno.
+  //
+  // Si la prueba lo escribiera a mano, el día que el ámbito cambiara el
+  // servicio pediría uno y la prueba concedería otro: la prueba quedaría
+  // verde concediendo una facultad que ya no sirve, que es exactamente la
+  // clase de prueba que este repositorio lleva veintisiete lecciones
+  // documentando --una que compara el código contra una copia del código--.
+  //
+  // Dentro del servicio sí se usa, en la consulta de la facultad y en el
+  // mensaje que le dice al usuario qué le falta.
+  ["spaExcesos.ALCANCE", "Constante del ámbito de la facultad: se exporta para que la prueba no duplique el literal y quede midiendo una copia desactualizada."],
   ["money.eq", "Primitiva de aritmética de dinero: vocabulario para los servicios, no una operación de negocio."],
   ["money.lte", "Primitiva de aritmética de dinero: vocabulario para los servicios."],
   ["money.gte", "Primitiva de aritmética de dinero: vocabulario para los servicios."],

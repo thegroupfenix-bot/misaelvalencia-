@@ -62,6 +62,7 @@ import { totalesPorMoneda } from "./lib/totalesPorMoneda.js";
 // GOS-477 · El distintivo de estado que sí se lee en los dos modos.
 import { distintivo } from "./lib/distintivo.js";
 import RedDeSeguridad from "./components/ui/RedDeSeguridad.jsx";
+import NovedadesPorExceso from "./components/NovedadesPorExceso.jsx";
 
 // Las vistas que tienen pantalla.
 //
@@ -1267,8 +1268,24 @@ function DocList({ type, user, setModal, setView, showNotif }) {
                           puedeRevisar={puedeRevisarLegal}
                           puedeActivar={isAdmin}
                           onCambio={loadDocs} />
-                        <SaldoDelContrato documentId={doc.id}
-                                          puedeImputar={isAdmin} />
+                        {/* GOS-505b · El saldo y sus novedades van en UNA
+                            columna, envueltos juntos.
+                            La primera versión los puso como hermanos sueltos,
+                            y la rejilla es de DOS columnas: el tercer hijo se
+                            iba al renglón de abajo, debajo de la revisión
+                            legal, como si la novedad fuera cosa del abogado.
+                            Lo vi mirando la captura; compilaba igual de bien.
+                            Van juntos porque quien ve que el saldo no cuadra
+                            es quien tiene que ver por qué no deja despachar:
+                            en otro sitio habría que acordarse de ir a
+                            mirarlo, y nadie se acuerda. */}
+                        <div style={{ display: "grid", gap: 10 }}>
+                          <SaldoDelContrato documentId={doc.id}
+                                            puedeImputar={isAdmin} />
+                          <NovedadesPorExceso documentId={doc.id}
+                                              puedeResolver={isAdmin}
+                                              onCambio={loadDocs} />
+                        </div>
                       </div>
                     </td>
                   </tr>

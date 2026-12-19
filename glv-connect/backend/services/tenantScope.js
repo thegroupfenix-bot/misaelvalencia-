@@ -372,6 +372,7 @@ const ORG_SCOPED = new Set([
   // GOS-494 · Las entregas de un contrato. Cuánto lleva despachado un contrato
   // de otra empresa del grupo es información comercial, no de dominio común.
   "spa_entregas",
+  "spa_excesos",
   "import_costings",
   // ─── GOS-200 · Las dos tablas del sistema de gestión ──────────────────────
   //
